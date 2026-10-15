@@ -131,9 +131,9 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		procs::signal(app, host, vec![(pid, process)], signal);
 		return Ok(json!({ "pid": pid, "signal": name, "signaled": true }));
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	let result = stencil_procs::signal(pid, signal);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let result: std::io::Result<()> = {
 		let _ = signal;
 		Err(std::io::Error::new(

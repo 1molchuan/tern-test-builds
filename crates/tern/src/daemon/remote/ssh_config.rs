@@ -85,7 +85,7 @@ pub(super) fn lookup(host: &str, user: Option<&str>) -> HostConfig {
 /// In file order, each once (case insensitive, as matching is), following
 /// `Include`s whatever block they sit in. Patterns with `*` or `?` and
 /// negations name no one host and are left out; a missing file names none.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn ssh_hosts() -> Vec<String> {
 	let home = crate::session::home_dir();
 	let ssh = home.join(".ssh");
@@ -96,7 +96,7 @@ pub fn ssh_hosts() -> Vec<String> {
 
 /// Adds the hosts the file at `path` names (if readable) to `out`; `base`
 /// roots relative `Include`s.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn list(path: &Path, base: &Path, home: &Path, out: &mut Vec<String>, depth: u8) {
 	if let Ok(text) = std::fs::read_to_string(path) {
 		aliases(&text, base, home, out, depth);
@@ -105,7 +105,7 @@ fn list(path: &Path, base: &Path, home: &Path, out: &mut Vec<String>, depth: u8)
 
 /// Adds the concrete hosts configuration `text` names to `out` (see
 /// [`ssh_hosts`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn aliases(text: &str, base: &Path, home: &Path, out: &mut Vec<String>, depth: u8) {
 	for (keyword, args) in text.lines().filter_map(directive) {
 		match keyword.as_str() {

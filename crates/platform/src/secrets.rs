@@ -23,6 +23,8 @@
 //! usually the app id ([`app_identity`](crate::app_identity)).
 
 use crate::HostError;
+#[cfg(target_os = "android")]
+use crate::android::secrets as imp;
 #[cfg(target_os = "ios")]
 use crate::ios::secrets as imp;
 #[cfg(target_os = "linux")]

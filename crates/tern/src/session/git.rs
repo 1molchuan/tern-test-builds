@@ -74,7 +74,7 @@ impl Pane {
 /// snapshots under Tern's cache directory unless `ephemeral` (headless
 /// sessions cache nothing), with AI help from the user's omp
 /// ([`stencil_login::omp`]); every other host's run through its link.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 	let mut repos = Repos::new(settings, stencil_git::Waker::default());
 	if super::hosts::runs_git_here(super::hosts::LOCAL) {
@@ -92,7 +92,7 @@ pub(super) fn repos(settings: &GitSettings, ephemeral: bool) -> Repos {
 
 /// The window's repositories over `settings`: every host's run through its
 /// link (this build runs no git of its own).
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 pub(super) fn repos(settings: &GitSettings, _ephemeral: bool) -> Repos {
 	Repos::new(settings, stencil_git::Waker::default())
 }

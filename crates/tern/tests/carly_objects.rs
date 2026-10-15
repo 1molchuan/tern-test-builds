@@ -1,6 +1,6 @@
 //! Carly inspects native objects, edits preferences and invokes registered
 //! actions through the same headless window used by consumers.
-#![cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
 mod hermetic;
 

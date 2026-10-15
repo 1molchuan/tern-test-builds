@@ -5,10 +5,10 @@
 //! ([`open_url`]); on a machine that serves its sessions, the sheet shows
 //! this machine's code ([`sheet`]).
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod sheet;
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub use sheet::{Script, Sheet, Step, mount, open, poll, state};
 use stencil_kit::ToastLevel;
 

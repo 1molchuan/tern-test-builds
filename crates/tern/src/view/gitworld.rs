@@ -7,7 +7,7 @@
 use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_git::fixture;
 use stencil_git::{
 	ai_stage::Outcome,
@@ -37,7 +37,7 @@ pub enum Git {
 	/// The repository is [`fixture::repo`]. A git block on it already in the
 	/// tab takes focus instead. Settles once the repository was read (as every
 	/// `git open` does). Where git runs in process: the fixture is made here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op("git open fixture")]
 	#[op("git open")]
 	Open,
@@ -45,7 +45,7 @@ pub enum Git {
 	/// image, SVG and 3D model.
 	///
 	/// The repository is [`fixture::media`].
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op("git open media")]
 	OpenMedia,
 	/// Opens a git block on the repository containing a directory.
@@ -308,9 +308,9 @@ impl Git {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		let _span = tracing::trace_span!("git_world_command").entered();
 		let dir = match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Open => Some(fixture::repo()),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::OpenMedia => Some(fixture::media()),
 			Self::OpenDir(dir) => Some(Ok(dir.path().to_owned())),
 			_ => None,
@@ -320,7 +320,7 @@ impl Git {
 		}
 		let (id, origin) = need(app)?;
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Open | Self::OpenMedia => {},
 			Self::OpenDir(_) => {},
 			Self::Select(target) => return select(app, id, &origin, target),

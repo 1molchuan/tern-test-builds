@@ -1350,53 +1350,53 @@ impl Command {
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::CheckForUpdates => super::update::applies(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::RestartToUpdate => super::update::pending(app).is_some(),
 			// The web client and iOS don't update or restart themselves.
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => false,
 			#[cfg(not(target_arch = "wasm32"))]
 			Self::RestartSessionDaemon => super::daemon::restartable(app),
 			#[cfg(target_arch = "wasm32")]
 			Self::RestartSessionDaemon => false,
 			// A desktop window: Install until Tern manages omp, then the rest.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::InstallOmp => super::omp::applies(app) && !super::omp::managed(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				super::omp::applies(app) && super::omp::managed(app)
 			},
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => false,
 			// A connected host running an older Tern.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::UpdateRemoteHost => hosts::update::any(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::UpdateRemoteHost => false,
 			// A machine that serves its sessions: macOS and Linux.
-			Self::ConnectMobile => cfg!(all(unix, not(target_os = "ios"))),
+			Self::ConnectMobile => cfg!(all(unix, not(any(target_os = "ios", target_os = "android")))),
 			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
 			// Cloud).
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::SendToCloud => cfg!(cloud) && super::cloud::available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::SendToCloud => false,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::BringBackFromCloud => cfg!(cloud) && super::cloud::back_unavailable(app).is_none(),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::BringBackFromCloud => false,
 			// This machine's pane in a git checkout, signed in for Stencil
 			// Cloud.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::CloudEnvironment => cfg!(cloud) && super::cloud_env::available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::CloudEnvironment => false,
 			// Where Cloud environment… is offered, while no send runs.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::SetUpCloudEnvironment => cfg!(cloud) && super::cloud::discover_available(app),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::SetUpCloudEnvironment => false,
 			// Where this machine's processes can be read, or the current
 			// session's host's daemon reads its own.
@@ -1967,7 +1967,7 @@ impl Command {
 				return;
 			},
 			Self::ConnectMobile => {
-				#[cfg(all(unix, not(target_os = "ios")))]
+				#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 				super::pair::open(app);
 				return;
 			},
@@ -1985,25 +1985,25 @@ impl Command {
 			},
 			Self::SendToCloud => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				super::cloud::start(app);
 				return;
 			},
 			Self::BringBackFromCloud => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				super::cloud::bring_back(app);
 				return;
 			},
 			Self::CloudEnvironment => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				super::cloud_env::open(app);
 				return;
 			},
 			Self::SetUpCloudEnvironment => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				super::cloud::set_up(app);
 				return;
 			},
@@ -2106,7 +2106,7 @@ impl Command {
 			},
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				match self {
 					Self::InstallOmp => super::omp::install(app),
 					Self::CheckOmpUpdates => super::omp::check(app),
@@ -2115,7 +2115,7 @@ impl Command {
 			},
 			Self::CheckForUpdates | Self::RestartToUpdate | Self::RestartTern => {
 				palette::close(app);
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				match self {
 					Self::RestartToUpdate => super::update::restart(app),
 					Self::RestartTern => super::update::relaunch(app),

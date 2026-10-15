@@ -10,7 +10,7 @@ use super::Tern;
 use crate::{session::hosts::LOCAL, view::commands::Command};
 
 /// An install running on its thread, and the source typed for the next.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Default)]
 pub struct Install {
 	/// What the Install… field holds.
@@ -162,14 +162,14 @@ fn folder(app: &mut Tern, sec: NodeId) {
 			<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:open/>"Open plugins folder"</button>
 		);
 	}
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	{
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
 			<div class="pf-status"><i:info/><span>"Add plugins in the Files app: On My iPad › Tern › Plugins"</span></div>
 		);
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	install_row(app, sec);
 }
 
@@ -196,7 +196,7 @@ fn open_folder(app: &mut Tern) {
 }
 
 /// The Install… row: a source (a directory or git URL) and its button.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn install_row(app: &mut Tern, sec: NodeId) {
 	let ctl = actions(
 		app,
@@ -224,7 +224,7 @@ fn install_row(app: &mut Tern, sec: NodeId) {
 }
 
 /// Installs the typed source on a thread; [`poll`] reports the outcome.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn install(app: &mut Tern) {
 	let source = app.prefs.install.source.trim().to_owned();
 	if source.is_empty() || app.prefs.install.running.is_some() {
@@ -246,7 +246,7 @@ fn install(app: &mut Tern) {
 
 /// Reports a finished install as a toast, then reloads both contexts and
 /// the page.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn poll(app: &mut Tern) {
 	let Some(rx) = &app.prefs.install.running else {
 		return;

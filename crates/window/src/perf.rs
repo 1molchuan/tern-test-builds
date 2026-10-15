@@ -198,7 +198,7 @@ pub fn thread_cpu_ms() -> f64 {
 }
 
 /// CPU time the calling thread has run, in ms (`CLOCK_THREAD_CPUTIME_ID`).
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn thread_cpu_ms() -> f64 {
 	use std::ffi::{c_int, c_long};
 	/// `CLOCK_THREAD_CPUTIME_ID` in `<time.h>`.

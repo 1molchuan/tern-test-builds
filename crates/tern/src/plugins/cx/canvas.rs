@@ -303,7 +303,7 @@ mod tests {
 		assert_eq!(get(&s, pane).unwrap().view.unwrap()["c"][0]["p"]["text"], "passing");
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn carly_can_open_and_focus_more_than_three_canvases() {
 		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
@@ -380,7 +380,7 @@ mod tests {
 	}
 
 	/// Runs Carly's `lua` tool with `code` to its answer.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn carly_lua(app: &mut crate::view::Tern, code: &str) {
 		use crate::view::carly::{lua, tools::Outcome};
 
@@ -410,7 +410,7 @@ mod tests {
 		assert!(!answer.error, "{}", answer.text);
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn session_events_reach_canvas_handlers_as_clicks() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };

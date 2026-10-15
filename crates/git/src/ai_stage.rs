@@ -21,12 +21,12 @@
 //! [`Job::StageUnits`]: crate::worker::Job::StageUnits
 
 use std::{collections::HashMap, fmt::Write as _};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::{io::Read as _, path::Path};
 
 use serde_json::{Value, json};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::{Repo, lines};
 use crate::{
 	ai::{self, Ai, Gateway},
@@ -199,7 +199,7 @@ pub fn units(
 	(out, paths)
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 /// The head of an untracked file as text (`…` marks a longer file);
 /// `None` when it is binary (a NUL) or unreadable.
 pub fn read_head(path: &Path) -> Option<String> {
@@ -225,7 +225,7 @@ pub fn read_head(path: &Path) -> Option<String> {
 	})
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 /// The units of `repo`'s unstaged changes to the `tracked` paths (their
 /// hunks) and the `untracked` files (their heads) ([`Job::StageUnits`]).
 ///

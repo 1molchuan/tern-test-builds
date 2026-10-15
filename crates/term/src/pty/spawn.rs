@@ -475,9 +475,9 @@ unsafe fn prepare(plan: &mut Plan) -> Failure {
 		};
 		#[cfg(not(target_os = "linux"))]
 		let tty = plan.slave;
-		#[cfg(target_os = "linux")]
+		#[cfg(any(target_os = "linux", target_os = "android"))]
 		let controlling = libc::ioctl(tty, libc::TIOCSCTTY, 0);
-		#[cfg(not(target_os = "linux"))]
+		#[cfg(not(any(target_os = "linux", target_os = "android")))]
 		let controlling = libc::ioctl(tty, libc::c_ulong::from(libc::TIOCSCTTY), 0);
 		if controlling == -1 {
 			return Failure::now(Step::Terminal);

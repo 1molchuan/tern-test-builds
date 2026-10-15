@@ -155,10 +155,17 @@ extern "C" fn on_signal(sig: libc::c_int) {
 }
 
 /// This thread's `errno`.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn errno() -> *mut libc::c_int {
 	// SAFETY: returns this thread's `errno` location.
 	unsafe { libc::__errno_location() }
+}
+
+/// This thread's `errno`.
+#[cfg(target_os = "android")]
+fn errno() -> *mut libc::c_int {
+	// SAFETY: returns this thread's `errno` location.
+	unsafe { libc::__errno() }
 }
 
 /// This thread's `errno`.

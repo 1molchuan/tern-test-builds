@@ -88,6 +88,9 @@ accesskit_windows = "0.35.1"
 # capability, `unstable_subagents` for `subagent_update`, `session_message(_chunk)`
 # and the `subagents` capability.
 agent-client-protocol-schema = { version = "=1.10.2", default-features = false, features = ["unstable_session_fork", "unstable_session_notices", "unstable_session_compaction", "unstable_plan_operations", "unstable_subagents"] }
+# stencil-platform (Android): the NativeActivity glue (lifecycle, input,
+# the native window, and the NDK bindings it re-exports).
+android-activity = { version = "0.6.1", features = ["native-activity"] }
 # stencil-platform (macOS, Linux): `safeStorage` encryption with a key the
 # keychain (Secret Service on Linux) holds.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc"] }
@@ -196,6 +199,9 @@ indexmap = { version = "2.14.2", features = ["serde"] }
 # `js`: `Timestamp::now` and the system time zone through the JS runtime on
 # wasm32-unknown-unknown (inert on other targets).
 jiff = { version = "0.2.37", features = ["js"] }
+# stencil-platform (Android): the camera permission through the activity
+# (android-activity's own version).
+jni = "0.22.4"
 js-sys = "0.3"
 # One build: runtime enables `spin_no_std`; logos-codegen (protox's lexer)
 # leaves it off.
@@ -236,6 +242,10 @@ n0-error = "1.0.1"
 # stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
 # own naga).
 naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
+# stencil-platform (Android): the camera's frames through an `AImageReader`
+# (`media`), and the camera2 NDK bindings (android-activity's versions).
+ndk = { version = "0.9.0", default-features = false, features = ["media", "api-level-28"] }
+ndk-sys = "0.6.0"
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
 # stencil-platform (macOS): playing the app's sounds (`AVAudioPlayer`).
@@ -368,6 +378,9 @@ noq = { version = "1.3.0", default-features = false, features = ["runtime-tokio"
 rav1d = { package = "sqzer-rav1d", version = "0.1.0", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
 # Tern remoting: self-signed host certificates from the pinned host key.
 rcgen = { version = "0.14.10", default-features = false, features = ["ring"] }
+# stencil-tern (iOS, Android): the in-app scanner reads "Connect from mobile"
+# codes off the camera's frames (pure Rust; no `image` integration).
+rqrr = { version = "0.11.0", default-features = false }
 # Tern remoting: `rsa-sha2-512` SSH signatures (key files sign, hosts verify).
 # `getrandom`: the private-key operation's blinding takes the OS's randomness.
 rsa = { version = "0.9.10", default-features = false, features = ["getrandom", "std", "sha2"] }
@@ -398,6 +411,9 @@ rusqlite = { version = "0.40.2", default-features = false, features = [
 ] }
 # Tern remoting: TLS 1.3 for QUIC on ring.
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
+# Tern Android: initialize the platform certificate verifier before iroh or
+# any other HTTPS client uses Android's JVM-backed trust manager.
+rustls-platform-verifier = "0.7.1"
 # `alloc` and `rc` (and serde_json's features), one build: runtime enables
 # them; syntect's dump (stencil-kit build script) and htmlize's entity table
 # (merman's build script) leave them off.

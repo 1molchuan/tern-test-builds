@@ -3712,7 +3712,7 @@ pub fn memory_db(sql: &str) -> Db {
 	db
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 mod host_tests {
 	use std::{path::Path, time::Duration};
 

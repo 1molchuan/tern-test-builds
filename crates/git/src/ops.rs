@@ -3,14 +3,14 @@
 
 use std::path::PathBuf;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use exec::{clone, execute, init};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) use exec::{current_branch, delete_branches, git, git_input, kind, rev, switch_to};
 
 use crate::model::{LfsOp, LineSel, Oid, PullMode, Record, ResetMode};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod exec;
 #[cfg(test)]
 pub(crate) use exec::{local_exists, tests};

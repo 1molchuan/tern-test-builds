@@ -33,7 +33,7 @@ use crate::{
 
 /// Where this window's Carly thinks.
 #[cfg_attr(
-	not(any(target_arch = "wasm32", target_os = "ios")),
+	not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")),
 	expect(
 		clippy::large_enum_variant,
 		reason = "one per window: boxing the host half saves nothing"
@@ -41,7 +41,7 @@ use crate::{
 )]
 pub enum Brain {
 	/// The in-process engine (desktop windows).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Local(Box<stencil_carly::Agent>),
 	/// The agent hosted on the Carly host's daemon (a browser tab, iOS).
 	Host(HostBrain),
@@ -122,7 +122,7 @@ impl Brain {
 	/// `context` ahead.
 	pub fn ask(&mut self, text: &str, attached: Vec<(u32, Attachment)>, context: &str) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.ask(text, attached, context),
 			Self::Host(host) => host.ask(text, attached, context),
 		}
@@ -131,7 +131,7 @@ impl Brain {
 	/// Sends a user-clicked canvas action.
 	pub fn act(&mut self, text: &str, context: &str) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.act(text, context),
 			Self::Host(host) => host.act(text, context),
 		}
@@ -141,7 +141,7 @@ impl Brain {
 	/// reach).
 	pub fn run_task(&mut self, id: TaskId, title: &str, text: &str, context: &str) -> bool {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.run_task(id, title, text, context),
 			Self::Host(host) => host.run_task(id, title, text, context),
 		}
@@ -150,7 +150,7 @@ impl Brain {
 	/// Asks for the conversation so far ([`Event::History`]).
 	pub fn history(&mut self) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.history(),
 			Self::Host(host) => host.send(Request::History),
 		}
@@ -159,7 +159,7 @@ impl Brain {
 	/// Starts a new conversation.
 	pub fn new_conversation(&mut self) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.new_conversation(),
 			Self::Host(host) => host.send(Request::NewConversation),
 		}
@@ -168,7 +168,7 @@ impl Brain {
 	/// Stops the running turn and the questions waiting behind it.
 	pub fn abort(&mut self) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.abort(),
 			Self::Host(host) => host.send(Request::Abort),
 		}
@@ -177,7 +177,7 @@ impl Brain {
 	/// Answers host tool call `id`.
 	pub fn answer(&mut self, id: &str, answer: Answer) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.answer(id, answer),
 			Self::Host(host) => host.send(Request::Answer { id: id.to_owned(), answer }),
 		}
@@ -186,7 +186,7 @@ impl Brain {
 	/// Uses model selector `model` from the next request on.
 	pub fn set_model(&mut self, model: &str) {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.set_model(model),
 			Self::Host(host) => host.set_model(model),
 		}
@@ -194,12 +194,12 @@ impl Brain {
 
 	/// Whether a job or turn is in flight or waiting.
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
+		any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
 		allow(clippy::missing_const_for_fn, reason = "the in-process engine's is not const")
 	)]
 	pub fn busy(&self) -> bool {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.busy(),
 			Self::Host(host) => host.state.busy,
 		}
@@ -208,7 +208,7 @@ impl Brain {
 	/// The conversation's identity.
 	pub const fn conversation(&self) -> u64 {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.conversation(),
 			Self::Host(host) => host.state.conversation,
 		}
@@ -217,7 +217,7 @@ impl Brain {
 	/// The current turn's identity.
 	pub const fn turn(&self) -> u64 {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.turn(),
 			Self::Host(host) => host.state.turn,
 		}
@@ -226,7 +226,7 @@ impl Brain {
 	/// What she said since the last call.
 	pub fn poll(&mut self, now: Instant) -> Vec<Event> {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.poll(now),
 			Self::Host(host) => {
 				let _ = now;
@@ -238,19 +238,19 @@ impl Brain {
 	/// When she next has something to do on her own (a hosted Carly's
 	/// replies wake the window themselves).
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
+		any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
 		allow(clippy::missing_const_for_fn, reason = "the in-process engine's is not const")
 	)]
 	pub fn due(&self) -> Option<Instant> {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(agent) => agent.due(),
 			Self::Host(_) => None,
 		}
 	}
 
 	/// The in-process engine, which alone has the realtime voice.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn local(&mut self) -> Option<&mut stencil_carly::Agent> {
 		match self {
 			Self::Local(agent) => Some(&mut **agent),
@@ -261,7 +261,7 @@ impl Brain {
 	/// Whether she runs in this process.
 	pub const fn is_local(&self) -> bool {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(_) => true,
 			Self::Host(_) => false,
 		}
@@ -270,7 +270,7 @@ impl Brain {
 	/// The hosted Carly.
 	pub const fn host(&self) -> Option<&HostBrain> {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(_) => None,
 			Self::Host(host) => Some(host),
 		}
@@ -279,7 +279,7 @@ impl Brain {
 	/// The hosted Carly, mutably.
 	pub const fn host_mut(&mut self) -> Option<&mut HostBrain> {
 		match self {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(_) => None,
 			Self::Host(host) => Some(host),
 		}

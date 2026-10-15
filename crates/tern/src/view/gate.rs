@@ -21,7 +21,7 @@
 //! account avatar (`view::hosts`, [`signed_in_as`]; its picture:
 //! [`picture`]) sign out ([`sign_out`]), which shows the gate again.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::sync::{
 	Arc,
 	atomic::{AtomicBool, Ordering},
@@ -36,7 +36,7 @@ use stencil_window::grammar::Grammar;
 use stencil_window::{CommandError, Settle};
 
 use super::{Tern, fixture::Fixture, menus, palette, picture::Source};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::account::{self, Check, Flow, SignIn, Stored, Worker};
 
 /// The public beta's landing page ("Request access").
@@ -113,18 +113,18 @@ pub struct Gate {
 	/// The authorize URL of the sign-in being waited for.
 	url:       Option<String>,
 	/// The current sign-in's id (older sign-ins' results are ignored).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	flow:      u64,
 	/// What was rendered last.
 	shown:     Option<Shown>,
 	/// Cancels the sign-in being waited for.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	cancel:    Option<Arc<AtomicBool>>,
 	/// The account worker, once the window can be woken.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	worker:    Option<Worker>,
 	/// The secret store, taken on the UI thread at launch.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	secrets:   Option<stencil_window::Secrets>,
 }
 
@@ -164,7 +164,7 @@ pub fn picture(app: &Tern) -> Option<&Source> {
 }
 
 /// The picture of `account`, when it has one.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn picture_of(account: &account::Account) -> Option<Source> {
 	(!account.picture.is_empty()).then(|| Source::Url(account.picture.clone()))
 }
@@ -227,11 +227,11 @@ fn issuer(app: &Tern) -> String {
 
 /// The issuer origin sign-ins go to.
 fn origin() -> String {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	{
 		account::origin()
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	{
 		String::from("https://auth.stencil.so")
 	}
@@ -239,11 +239,11 @@ fn origin() -> String {
 
 /// The waitlist page at the issuer.
 fn waitlist_url() -> String {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	{
 		account::waitlist_url(&origin())
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	{
 		format!("{}/waitlist?app=tern", origin())
 	}
@@ -481,9 +481,9 @@ fn key(app: &mut Tern, ev: &mut Event) {
 /// Starts a sign-in: listens on the loopback, opens the authorize page in
 /// the browser and waits there; `prompt_login` asks for another account.
 pub fn sign_in(app: &mut Tern, prompt_login: bool) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	start(app, prompt_login);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	{
 		let _ = prompt_login;
 		app.gate.phase = Phase::Failed(String::from("Signing in needs Tern for the desktop."));
@@ -492,7 +492,7 @@ pub fn sign_in(app: &mut Tern, prompt_login: bool) {
 }
 
 /// [`sign_in`] on the desktop.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn start(app: &mut Tern, prompt_login: bool) {
 	let _span = tracing::debug_span!("sign_in").entered();
 	tracing::debug!("account sign in starting");
@@ -530,7 +530,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 
 /// Gives up the sign-in being waited for, if any.
 fn stop_waiting(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if let Some(cancel) = app.gate.cancel.take() {
 		cancel.store(true, Ordering::Relaxed);
 	}
@@ -561,7 +561,7 @@ pub fn sign_out(app: &mut Tern) {
 	if !signed_in(app) {
 		return;
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if let Some(worker) = &app.gate.worker {
 		worker.sign_out();
 	}
@@ -576,7 +576,7 @@ pub fn sign_out(app: &mut Tern) {
 /// A desktop window's launch: gates it until the account worker read the
 /// stored session ([`attach`], [`loaded`]); the store may first ask to
 /// unlock its keyring, which must not hold up the window.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn launch(app: &mut Tern) {
 	let gate = &mut app.gate;
 	gate.applies = true;
@@ -587,7 +587,7 @@ pub fn launch(app: &mut Tern) {
 
 /// Starts the account worker once the window can be woken, reading the
 /// stored session first.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 	let gate = &mut app.gate;
 	if !gate.applies || gate.worker.is_some() {
@@ -614,7 +614,7 @@ pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
 /// with a token makes the window usable (refreshed in the background once
 /// a day old). A store that would not hand it over (a keyring left locked)
 /// says so, offering to try again.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn loaded(app: &mut Tern, read: Result<Option<Stored>, String>) {
 	let gate = &mut app.gate;
 	gate.phase = match read {
@@ -644,7 +644,7 @@ fn loaded(app: &mut Tern, read: Result<Option<Stored>, String>) {
 /// Reads the stored session again: the system asks to unlock its keyring
 /// once more.
 fn read_again(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if let Some(worker) = &app.gate.worker {
 		app.gate.phase = Phase::Reading;
 		worker.load();
@@ -654,13 +654,13 @@ fn read_again(app: &mut Tern) {
 
 /// How other threads (the updater) get access tokens for Stencil services:
 /// `None` until the account worker runs, and in ungated windows.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn access(app: &Tern) -> Option<account::Access> {
 	app.gate.worker.as_ref().map(Worker::access)
 }
 
 /// Applies what the account worker found.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn poll(app: &mut Tern) {
 	let events = app.gate.worker.as_ref().map_or_default(Worker::poll);
 	if events.is_empty() {
@@ -701,7 +701,7 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// Applies how the current sign-in ended.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn finished(app: &mut Tern, outcome: SignIn) {
 	tracing::debug!(
 		kind = match &outcome {

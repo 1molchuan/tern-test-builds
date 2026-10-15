@@ -14,7 +14,7 @@ use stencil_window::{
 };
 
 use super::{Tern, hosts, world};
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::daemon::remote::{SetupEvent, SetupStep};
 use crate::{
 	daemon::{
@@ -90,24 +90,24 @@ pub enum Remote {
 	///
 	/// No engine is behind it: `remote setup-step` and `remote setup-fail`
 	/// move it along.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op("remote setup {destination}")]
 	Setup(String),
 	/// Moves the dialog's setup to a step, with a note when one is given.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op("remote setup-step {step} {note...}")]
 	Step(SetupStep, String),
 	/// Fails the dialog's setup at a step.
 	///
 	/// `terminal` after the error: ssh needs one to ask a password.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op("remote setup-fail {step} {failure...}")]
 	Fail(SetupStep, Failure),
 	/// Marks a failed host as one a setup over SSH may fix.
 	///
 	/// The host is one `remote stage` staged and `remote state … failed`
 	/// failed: the dialog offers the setup.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op("remote setup-offer {name}")]
 	Offer(String),
 	/// Opens a host's popover, the current host's without a name.
@@ -267,7 +267,7 @@ impl Arg for Names {}
 /// word `terminal` when ssh needs a terminal to ask a password.
 ///
 /// A flag after text no form can say, hence its own reading.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
 	/// Why, as one sentence.
@@ -276,7 +276,7 @@ pub struct Failure {
 	pub needs_terminal: bool,
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl FromStr for Failure {
 	type Err = String;
 
@@ -286,7 +286,7 @@ impl FromStr for Failure {
 }
 
 /// The error as one word, then `terminal` when ssh needs one.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl fmt::Display for Failure {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		grammar::word(f, &self.error)?;
@@ -297,7 +297,7 @@ impl fmt::Display for Failure {
 	}
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Arg for Failure {
 	fn from_rest(tokens: &[grammar::Token]) -> Result<Self, String> {
 		let (error, needs_terminal) = match tokens {
@@ -390,9 +390,9 @@ impl Remote {
 				hosts::set_ssh_hosts(app, names.clone());
 				return Ok(Settle::After(SETTLED_MS));
 			},
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Setup(destination) => hosts::stage_setup(app, destination),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Step(step, note) => {
 				let mut events = vec![SetupEvent::Step(*step)];
 				if !note.is_empty() {
@@ -400,7 +400,7 @@ impl Remote {
 				}
 				hosts::setup_events(app, events);
 			},
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Fail(step, Failure { error, needs_terminal }) => {
 				hosts::setup_events(app, vec![SetupEvent::Failed {
 					step:           *step,
@@ -408,7 +408,7 @@ impl Remote {
 					needs_terminal: *needs_terminal,
 				}]);
 			},
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Offer(name) => {
 				let id = host(app, name)?;
 				app.session.offer_setup(id);
@@ -572,7 +572,7 @@ fn peer_leave(app: &mut Tern, from: &str) -> Result<(), String> {
 	}
 }
 
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
 	use super::*;
 

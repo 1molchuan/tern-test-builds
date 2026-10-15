@@ -1,7 +1,7 @@
 //! Shared readers agree with native fixture models and keep surface reads
 //! bounded.
 
-#![cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
 mod hermetic;
 

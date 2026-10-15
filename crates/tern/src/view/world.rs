@@ -210,7 +210,7 @@ pub enum World {
 	#[op(flatten)]
 	Phone(super::phone::Script),
 	/// The Connect from mobile sheet ([`super::pair::Script`]).
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	#[op(flatten)]
 	Pair(super::pair::Script),
 	/// A surface protocol recording replayed into the focused pane
@@ -270,15 +270,15 @@ pub enum World {
 	#[op(flatten)]
 	Account(super::gate::Script),
 	/// Auto update ([`super::update::Script`]).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
 	Update(super::update::Script),
 	/// Send to cloud's pill ([`super::cloud::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
 	Cloud(super::cloud::Script),
 	/// Carly, the assistant ([`super::carly::world::Script`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
 	Carly(super::carly::world::Script),
 	/// Plugins.
@@ -551,7 +551,7 @@ impl scenario::World for World {
 			},
 			Self::Nav(command) => return command.run(app),
 			Self::Phone(script) => return script.run(app),
-			#[cfg(all(unix, not(target_os = "ios")))]
+			#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 			Self::Pair(script) => return script.run(app),
 			Self::Sess(command) => return command.run(app),
 			Self::Remote(command) => return command.run(app),
@@ -612,11 +612,11 @@ impl scenario::World for World {
 				return script.run(app);
 			},
 			Self::Account(script) => return script.run(app),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Self::Update(script) => return script.run(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Cloud(script) => return script.run(app),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
@@ -922,7 +922,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let Launch { file, command, .. } = launch;
 	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	// Where this Tern is installed, before an update could rename it.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if !headless {
 		crate::update::locate();
 	}
@@ -942,7 +942,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// Screen blocks in shots and `serve` share the synthetic test pattern,
 	// in this process or through an in-process daemon: never the screen
 	// these runs happen on.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if headless {
 		stencil_screen::source::force_synthetic();
 	}
@@ -952,7 +952,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let integrate = !headless && (cfg!(windows) || settings.desktop_integration);
 	let mut session = Session::new(settings, dir.clone(), headless);
 	// A restart's replacement shows the windows that quit, as they were.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if !headless && let Some(windows) = crate::update::restored_windows() {
 		session.restore_windows(windows);
 	}
@@ -961,16 +961,16 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		session.launch_in(dir, command);
 	}
 	// Windows keep their programs in the session daemon; headless runs
-	// never touch it. iOS runs none: its panes are remote hosts'. While
-	// the move is offered it waits for the answer (no daemon from the
-	// copy that is leaving).
+	// never touch it. iOS and Android run none: their panes are remote
+	// hosts'. While the move is offered it waits for the answer (no daemon
+	// from the copy that is leaving).
 	#[cfg(target_os = "macos")]
 	if relocation.is_some() {
 		session.defer_daemon();
 	} else if !headless {
 		session.attach_daemon();
 	}
-	#[cfg(not(any(target_os = "ios", target_os = "macos")))]
+	#[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
 	if !headless {
 		session.attach_daemon();
 	}
@@ -981,7 +981,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if integrate {
 		crate::firstrun::integrate(crate::firstrun::Integration::Refresh);
 	}
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	if !headless {
 		session.remote_only();
 	}
@@ -991,10 +991,10 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut app = Tern::new(session);
 	// Offscreen frames have no desktop behind them to show through (nor do
 	// iOS windows).
-	if !headless && !cfg!(target_os = "ios") {
+	if !headless && !cfg!(any(target_os = "ios", target_os = "android")) {
 		stencil_kit::set_glass(&mut app.ui);
 	}
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	if !headless {
 		ios_launch(&mut app);
 	}
@@ -1015,7 +1015,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	}
 	// The closed beta: a desktop window needs a Stencil account with Tern
 	// access (shots, goldens and `serve` render ungated).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if !headless {
 		super::gate::launch(&mut app);
 		// A desktop window manages omp once the user asks.
@@ -1271,7 +1271,7 @@ pub const DEVICE_KEY_ENV: &str = "TERN_DEVICE_KEY";
 /// makes or loads its own) and publishes its public half beside the
 /// settings. Until a host is added, the window shows how to connect one
 /// (`phone`'s welcome).
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn ios_launch(app: &mut Tern) {
 	let secrets = stencil_window::secrets();
 	let key = match std::env::var_os(DEVICE_KEY_ENV) {
@@ -1418,7 +1418,7 @@ impl Tern {
 		state["park"] = super::park::state(self);
 		state["phone"] = super::phone::state(self);
 		state["softkeys"] = super::softkeys::state(self);
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		{
 			state["connect_mobile"] = super::pair::state(self);
 		}
@@ -1444,7 +1444,7 @@ impl Tern {
 		}
 		state["faces"] = Value::Object(faces);
 		state["tabs_out"] = json!(super::sidebar::out(self));
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		{
 			state["update"] = super::update::state(self);
 		}

@@ -25,30 +25,30 @@ pub mod ai;
 pub mod ai_stage;
 pub mod asset;
 pub mod avatars;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cache;
 pub mod diff;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod fixture;
 pub mod formatting;
 pub mod graph;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod lines;
 pub mod model;
 pub mod notes;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;
 pub mod ops;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod read;
 pub mod repo;
 pub mod repos;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod run;
 pub mod settings;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod stream;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod undo;
 mod waker;
 mod wire;
@@ -56,9 +56,9 @@ pub mod worker;
 
 use std::path::PathBuf;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use run::{base_command, discover, run};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) use run::{log_exit, redact};
 use serde::{Deserialize, Serialize};
 pub use waker::Waker;
@@ -68,7 +68,7 @@ pub use waker::Waker;
 /// That is its own repositories with the `git` executable, worker threads,
 /// omp and avatar fetches. A browser tab and iOS run none of that; their
 /// repositories run on an attached host.
-pub const IN_PROCESS: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
+pub const IN_PROCESS: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// A failed git call or repository operation.
 #[derive(Debug, thiserror::Error)]

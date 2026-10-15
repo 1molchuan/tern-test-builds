@@ -266,7 +266,7 @@ fn resize(app: &mut Tern, pane: u64, side: Dir, cells: f64) -> bool {
 	app.session.resize_pane(pane, side, step, floor)
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 mod tests {
 	use super::*;
 	use crate::{

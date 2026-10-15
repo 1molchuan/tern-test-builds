@@ -93,7 +93,7 @@ pub enum OmpFailure {
 	Refused(String),
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl From<stencil_git::omp::OmpError> for OmpFailure {
 	fn from(error: stencil_git::omp::OmpError) -> Self {
 		use stencil_git::omp::OmpError;

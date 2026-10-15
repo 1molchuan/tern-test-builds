@@ -1687,7 +1687,7 @@ async fn welcome(session: &mut Session, shared: &Weak<Shared>) -> Result<Welcome
 	}
 }
 
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
 	use std::path::Path;
 

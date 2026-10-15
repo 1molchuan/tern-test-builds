@@ -387,7 +387,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 	Ok(Arrange { session, tabs, rest })
 }
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 mod tests {
 	use std::path::PathBuf;
 

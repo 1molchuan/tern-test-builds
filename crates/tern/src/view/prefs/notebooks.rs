@@ -44,7 +44,7 @@ fn kernel(app: &mut Tern) {
 	let sec = section(app, "Kernel");
 	// A path on this machine: only where its kernels run (a browser tab
 	// and iOS run every kernel on a host, with the host's own choice).
-	if cfg!(not(any(target_arch = "wasm32", target_os = "ios"))) {
+	if cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))) {
 		text(
 			app,
 			sec,

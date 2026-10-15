@@ -696,11 +696,11 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let images = app.notebooks.images.clone();
 	// Web pages are written here on process targets; a browser tab makes
 	// `blob:` pages instead, and iOS shows interactive output as static HTML.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	let runtime = crate::notebook::host::runtime_dir();
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let runtime = PathBuf::new();
-	let interactive = settings.interactive_html && cfg!(not(target_os = "ios"));
+	let interactive = settings.interactive_html && cfg!(not(any(target_os = "ios", target_os = "android")));
 	let note = kernel::note(app, id);
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.notebook_mut(id) else {
@@ -2122,7 +2122,7 @@ mod tests {
 
 	/// A notebook on a host whose daemon predates notebook sessions loads
 	/// through its hub but shows the too-old bar, and runs nothing there.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn a_notebook_on_a_host_too_old_for_kernels_shows_the_too_old_bar() {
 		use std::{path::PathBuf, time::Duration};

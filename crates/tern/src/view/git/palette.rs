@@ -182,7 +182,7 @@ pub enum Action {
 	/// Stage (`true`) or unstage the open working-tree file.
 	StageOpen(bool),
 	/// Open the open file in the external editor.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	EditOpen,
 	/// Edit the open working-tree file in a file block.
 	EditFile,
@@ -228,7 +228,7 @@ pub enum Action {
 	/// Open a shell block in the repository.
 	OpenTerminal,
 	/// Open the repository in the external editor.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	ExternalEditor,
 	/// Search the graph.
 	SearchCommits,
@@ -453,7 +453,7 @@ pub struct RepoCtx<'a> {
 	/// open (the first changed file, or the selected commit's first file).
 	pub file:      Option<DiffRequest>,
 	/// The repository is on this machine: the external editor opens it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub here:      bool,
 }
 
@@ -745,7 +745,7 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 		},
 		None => {},
 	}
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if ctx.repo.as_ref().is_some_and(|r| r.here) {
 		items.push(
 			Item::new(g, "Open file in external editor", Icon::Open, Action::EditOpen).keys("code"),
@@ -924,7 +924,7 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, items: &mut Vec<Item>) {
 			.keys("push force"),
 	);
 	items.push(Item::new(g, "Add remote…", Icon::Globe, Action::AddRemote).keys("github gitea url"));
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if repo.here {
 		items.push(
 			Item::new(g, "Open in external editor", Icon::Open, Action::ExternalEditor).keys("code"),
@@ -1242,7 +1242,7 @@ fn repo_context<'a>(app: &Tern, origin: &Origin, repo: &'a RepoSession) -> RepoC
 		back: repo.can_travel(Travel::Back),
 		forward: repo.can_travel(Travel::Forward),
 		file: context_file(repo),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		here: menus::here(origin),
 	}
 }
@@ -1499,7 +1499,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 				git(app, op);
 			}
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Action::EditOpen => {
 			if let Some((path, ..)) = open_path(app, origin) {
 				menus::external_editor(app, origin, Some(&path));
@@ -1549,7 +1549,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		Action::Undo => toolbar::undo(app, origin),
 		Action::Redo => toolbar::redo(app, origin),
 		Action::OpenTerminal => menus::external_terminal(app, origin),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Action::ExternalEditor => menus::external_editor(app, origin, None),
 		Action::SearchCommits => in_block(app, origin, |app, id| {
 			with(app, origin, |repo, _| {

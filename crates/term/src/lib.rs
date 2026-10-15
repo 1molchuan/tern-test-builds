@@ -42,6 +42,8 @@ mod reflow;
 mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 mod shell;
+#[cfg(unix)]
+mod shm;
 pub mod status;
 pub mod surface;
 mod terminfo;

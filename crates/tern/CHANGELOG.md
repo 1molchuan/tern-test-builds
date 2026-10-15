@@ -24,6 +24,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 ### Changed
 
 - Touchscreens: a finger scrolls omp's chat as it does a terminal, and a flick keeps either scrolling after you let go
+- Android: content stays clear of system bars and the keyboard, with readable status icons in light and dark themes
 
 ### Fixed
 

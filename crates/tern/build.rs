@@ -59,7 +59,7 @@ fn main() {
 fn cloud() {
 	println!("cargo::rustc-check-cfg=cfg(cloud)");
 	let desktop = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch != "wasm32")
-		&& env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios");
+		&& env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os != "ios" && os != "android");
 	if desktop && env::var_os("CARGO_FEATURE_CLOUD").is_some() {
 		println!("cargo::rustc-cfg=cloud");
 	}

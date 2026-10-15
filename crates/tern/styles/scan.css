@@ -1,0 +1,147 @@
+/* ---------- The in-app scanner (`view/scan.rs`): a sheet from the bottom, as
+   the phone's palette is, its top the camera's picture edge to edge. Phone
+   chrome: it keeps its size whatever the font size. */
+.tn-sc-back {
+	position: fixed;
+	inset: 0;
+	z-index: 97;
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	align-items: center;
+	padding: 0 8px calc(var(--ph-home, 0px) * 0.4 + 8px);
+	background: light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.6));
+	animation: tnHdFade 0.2s var(--ease);
+	&[hidden] {
+		display: none;
+	}
+}
+.tn-sc {
+	--sc-side: min(calc(100vw - 16px), 440px);
+	width: var(--sc-side);
+	box-sizing: border-box;
+	border-radius: 22px;
+	overflow: hidden;
+	background: var(--pop-bg);
+	-webkit-backdrop-filter: blur(28px) saturate(185%);
+	backdrop-filter: blur(28px) saturate(185%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 30px 80px -20px light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.8));
+	animation: phSheetUp 0.32s var(--out);
+	zoom: 1;
+	.tn-sc-view {
+		position: relative;
+		width: var(--sc-side);
+		height: var(--sc-side);
+		background: #0c0c0e;
+	}
+	.tn-sc-feed {
+		position: absolute;
+		inset: 0;
+		opacity: 0;
+		transition: opacity 0.25s var(--ease);
+		&.live {
+			opacity: 1;
+		}
+	}
+	/* Where to hold the code: a rounded square of corner marks over the
+	   middle of the picture. */
+	.tn-sc-aim {
+		position: absolute;
+		inset: 18%;
+		border-radius: 22px;
+		border: 3px solid rgba(255, 255, 255, 0.9);
+		mask:
+			linear-gradient(#000 0 0) top / 44% 3px no-repeat exclude,
+			linear-gradient(#000 0 0) bottom / 44% 3px no-repeat exclude,
+			linear-gradient(#000 0 0) left / 3px 44% no-repeat exclude,
+			linear-gradient(#000 0 0) right / 3px 44% no-repeat exclude,
+			linear-gradient(#000 0 0);
+		pointer-events: none;
+	}
+	.tn-sc-status {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		padding: 0 36px;
+		text-align: center;
+		font-size: 15px;
+		line-height: 21px;
+		font-weight: 500;
+		color: rgba(255, 255, 255, 0.86);
+		&[hidden] {
+			display: none;
+		}
+		&.bad {
+			color: #fff;
+			background: rgba(0, 0, 0, 0.4);
+		}
+	}
+	.tn-sc-tip {
+		position: absolute;
+		left: 12px;
+		right: 12px;
+		bottom: 14px;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.tn-sc-hint {
+		padding: 6px 12px;
+		border-radius: 999px;
+		font-size: 13px;
+		line-height: 18px;
+		font-weight: 500;
+		text-align: center;
+		color: #fff;
+		background: rgba(0, 0, 0, 0.5);
+		-webkit-backdrop-filter: blur(12px);
+		backdrop-filter: blur(12px);
+		&.other {
+			background: rgb(from var(--warn) r g b/85%);
+		}
+	}
+	.tn-sc-body {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		padding: 16px 20px 4px;
+		text-align: center;
+	}
+	.tn-sc-t {
+		font-size: 17px;
+		font-weight: 600;
+		letter-spacing: -0.014em;
+		color: var(--t1);
+	}
+	.tn-sc-s {
+		font-size: 14px;
+		line-height: 20px;
+		color: var(--t3);
+		b {
+			font-weight: 550;
+			color: var(--t2);
+		}
+	}
+	.tn-sc-foot {
+		display: flex;
+		gap: 8px;
+		padding: 14px 14px 14px;
+		.btn {
+			flex: 1;
+			justify-content: center;
+			height: 46px;
+			border-radius: 999px;
+			font-size: 15px;
+			font-weight: 550;
+		}
+		.btn[hidden] {
+			display: none;
+		}
+	}
+}

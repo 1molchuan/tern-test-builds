@@ -11,5 +11,5 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod env;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;

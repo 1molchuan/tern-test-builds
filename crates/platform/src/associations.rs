@@ -32,6 +32,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "android")]
+use crate::android::associations as imp;
 #[cfg(target_os = "ios")]
 use crate::ios::associations as imp;
 #[cfg(target_os = "linux")]

@@ -73,7 +73,7 @@ pub fn options() -> WindowOptions {
 		// An iOS window has no desktop behind it. Elsewhere the material is
 		// macOS's vibrancy, Windows' Acrylic, or on Linux a translucent
 		// surface the compositor blurs where it can.
-		material: (!cfg!(target_os = "ios")).then_some(Material::Hud),
+		material: (!cfg!(any(target_os = "ios", target_os = "android"))).then_some(Material::Hud),
 		// The tab bar is the title bar everywhere: Linux and Windows get
 		// Tern's own window controls unless the settings pick the system's
 		// title bar ([`super::csd`]).
@@ -215,7 +215,7 @@ fn notebook_items(app: &Tern, menu: Menu) -> Menu {
 
 /// The app menu's Check for Updates… item, reading Restart to Update while
 /// a build is pending; none where the window doesn't update.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn update_item(app: &Tern) -> Option<Action> {
 	let label = if super::update::pending(app).is_some() {
 		"Restart to Update"
@@ -226,7 +226,7 @@ fn update_item(app: &Tern) -> Option<Action> {
 }
 
 /// The web client and iOS don't update themselves.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 const fn update_item(_app: &Tern) -> Option<Action> {
 	None
 }
@@ -282,12 +282,12 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	crate::settings::flush();
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if last {
 			super::update::quitting(app);
 		}
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let _ = last;
 }
 
@@ -498,7 +498,8 @@ impl Doc for Tern {
 		self.profiles.set_wake(wake.clone());
 		#[cfg(not(target_arch = "wasm32"))]
 		self.picture.set_wake(wake.clone());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		self.scan.set_wake(wake.clone());
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			super::gate::attach(self, wake.clone());
 			super::update::start(self, wake.clone());
@@ -658,12 +659,15 @@ impl Doc for Tern {
 		// The key row rides the keyboard only while a terminal's cells
 		// have the keys (`softkeys`). The phone shell runs to the screen's
 		// foot, under the home indicator, keeping out of its reach.
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		{
-			let row = super::softkeys::key_row(self);
-			if self.softkeys.row != Some(row) {
-				self.softkeys.row = Some(row);
-				host.set_key_row(row.then(key_row));
+			#[cfg(target_os = "ios")]
+			{
+				let row = super::softkeys::key_row(self);
+				if self.softkeys.row != Some(row) {
+					self.softkeys.row = Some(row);
+					host.set_key_row(row.then(key_row));
+				}
 			}
 			host.set_under_home_indicator(super::phone::on(self));
 			super::phone::set_home(self, host.home_indicator());
@@ -813,7 +817,7 @@ impl Doc for Tern {
 				if super::hangs::dialog(self, *id, result) {
 					return;
 				}
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				if super::omp::dialog(self, *id, result) {
 					return;
 				}

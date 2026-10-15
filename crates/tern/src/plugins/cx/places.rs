@@ -202,7 +202,7 @@ impl UserData for HostsCx<'_> {
 				&host_row(&app, app.session.current_host()).map_err(mlua::Error::runtime)?,
 			)
 		});
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		methods.add_method("add", |lua, cx, address: String| {
 			let mut app = borrow(&cx.app)?;
 			let id = app
@@ -266,7 +266,7 @@ impl UserData for HostsCx<'_> {
 
 /// Holds a host connection until attached, failed or removed; verification
 /// stays pending.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<mlua::AnyUserData> {
 	crate::plugins::pending::hold(
 		lua,
@@ -282,7 +282,7 @@ fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<m
 	)
 }
 
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
 	use mlua::Lua;
 

@@ -63,7 +63,7 @@ use crate::daemon::{
 const CLOSE_RETRY_MOST: Duration = Duration::from_secs(30);
 
 /// The shortest interval between lifecycle checks for a reconnecting host.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const CLOUD_RESUME_EVERY: Duration = Duration::from_secs(30);
 
 /// A host's slot in the session (the top byte of its tagged ids).
@@ -308,7 +308,7 @@ pub struct Host {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) named:     bool,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	cloud_resume:         CloudResume,
 	/// Its last connection attempt failed in a way setting the machine up
 	/// over SSH may fix (no answer, refused, nothing to log in with): the
@@ -359,7 +359,7 @@ impl Host {
 			spec: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			named: false,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			staged: None,
@@ -431,7 +431,7 @@ fn link_state(link: LinkState) -> HostState {
 
 /// Whether to check a reconnecting host's saved cloud machine. An unknown
 /// record is resolved on the worker; a known non-cloud host never resumes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn cloud_resume_due(
 	cloud_record: Option<bool>,
 	in_flight: bool,
@@ -447,7 +447,7 @@ fn cloud_resume_due(
 
 /// Lifecycle worker ownership is separate from its display: a connected link
 /// clears the overlay immediately, but cannot start another concurrent worker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Debug, Default)]
 struct CloudResume {
 	in_flight:    Option<Instant>,
@@ -457,7 +457,7 @@ struct CloudResume {
 	pending:      Option<HostState>,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl CloudResume {
 	fn link_changed(&mut self, link: LinkState) -> HostState {
 		self.reconnecting = matches!(link, LinkState::Reconnecting { .. });
@@ -506,17 +506,17 @@ pub(super) enum Attempt {
 	/// it calls `name`.
 	Paired { host: HostId, result: Result<(Client, Welcome), ConnectError>, name: String },
 	/// The provider is waking the paused machine.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Resuming { host: HostId, started: Option<Instant> },
 	/// A lifecycle check finished; the client still owns reconnecting.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	ResumeFinished {
 		host:    HostId,
 		started: Instant,
 		result:  Result<Option<ResumeAction>, String>,
 	},
 	/// The provider no longer has this machine.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Gone { host: HostId, started: Option<Instant> },
 }
 
@@ -797,14 +797,14 @@ impl Session {
 			return false;
 		};
 		let back = link == LinkState::Connected && host.state != HostState::Stalled;
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.resume_reconnecting_host(id, &link);
 		let host = self.host_mut(id).expect("the host remains registered");
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			host.state = host.cloud_resume.link_changed(link);
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		{
 			host.state = link_state(link);
 		}
@@ -1111,7 +1111,7 @@ impl Session {
 			client: None,
 			git: None,
 			spec: Some(spec),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
 			staged: None,
@@ -1198,7 +1198,7 @@ impl Session {
 	///
 	/// # Errors
 	/// When every host slot is taken.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub fn add_set_up_host(&mut self, spec: &HostSpec, name: &str) -> Result<HostId, String> {
 		let id = self.add_host(&spec.to_string())?;
 		if !self.ephemeral
@@ -1218,7 +1218,7 @@ impl Session {
 
 	/// Marks failed host `id` as one setting up over SSH may fix
 	/// (automation: goldens show the dialog's offer without a network).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub fn offer_setup(&mut self, id: HostId) {
 		if let Some(host) = self
 			.host_mut(id)
@@ -1232,7 +1232,7 @@ impl Session {
 	/// Opens a tab on this machine running shell command line `command`
 	/// in the home directory, switching to this machine's sessions first
 	/// when another host's show.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub fn open_here(&mut self, command: String) {
 		self.switch_host(LOCAL);
 		let home = self.home.clone();
@@ -1269,14 +1269,14 @@ impl Session {
 		let wake = self.wake.clone();
 		let options =
 			remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		let secrets = stencil_window::secrets();
 		let spawned = std::thread::Builder::new()
 			.name(String::from("tern-connect"))
 			.spawn(move || {
 				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
 				let mut result = remote::connect_with(&spec, &options);
-				#[cfg(not(target_os = "ios"))]
+				#[cfg(not(any(target_os = "ios", target_os = "android")))]
 				if matches!(&result, Err(ConnectError::Unreachable(_))) {
 					match resume_cloud(
 						&spec.to_string(),
@@ -1313,7 +1313,7 @@ impl Session {
 	}
 
 	/// Checks a dropped link's cloud lifecycle without replacing its client.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn resume_reconnecting_host(&mut self, id: HostId, link: &LinkState) {
 		let Some(host) = self.host_mut(id) else {
 			return;
@@ -1359,7 +1359,7 @@ impl Session {
 	}
 
 	/// Releases a lifecycle worker, retaining the client's latest link state.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn finish_cloud_resume(
 		&mut self,
 		id: HostId,
@@ -1382,7 +1382,7 @@ impl Session {
 	}
 
 	/// Forgets a saved host whose provider has discarded its machine.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn cloud_host_gone(&mut self, id: HostId) {
 		if let Some(host) = self.host(id) {
 			let name = host.name.clone();
@@ -1501,7 +1501,7 @@ impl Session {
 				.map(|shown| Show::At(shown.space, shown.tab));
 			// iOS keeps no local structure naming the session shown: the
 			// first host shows its own saved one.
-			let show = show.or_else(|| (cfg!(target_os = "ios") && i == 0).then_some(Show::Saved));
+			let show = show.or_else(|| (cfg!(any(target_os = "ios", target_os = "android")) && i == 0).then_some(Show::Saved));
 			let id = match self.register_host(spec, name, show) {
 				Ok(id) => id,
 				Err(error) => {
@@ -1524,7 +1524,7 @@ impl Session {
 			let (host, result, paired) = match attempt {
 				Attempt::Finished { host, result } => (host, result, None),
 				Attempt::Paired { host, result, name } => (host, result, Some(name)),
-				#[cfg(not(target_os = "ios"))]
+				#[cfg(not(any(target_os = "ios", target_os = "android")))]
 				Attempt::Resuming { host, started } => {
 					if let Some(h) = self.host_mut(host) {
 						match started {
@@ -1534,12 +1534,12 @@ impl Session {
 					}
 					continue;
 				},
-				#[cfg(not(target_os = "ios"))]
+				#[cfg(not(any(target_os = "ios", target_os = "android")))]
 				Attempt::ResumeFinished { host, started, result } => {
 					self.finish_cloud_resume(host, started, result);
 					continue;
 				},
-				#[cfg(not(target_os = "ios"))]
+				#[cfg(not(any(target_os = "ios", target_os = "android")))]
 				Attempt::Gone { host, started } => {
 					if let Some(started) = started {
 						self.finish_cloud_resume(host, started, Ok(Some(ResumeAction::Gone)));
@@ -1564,7 +1564,7 @@ impl Session {
 					// iOS runs nothing locally: its placeholder session (a pane
 					// explaining that shells run on hosts) goes once one attaches;
 					// it comes back only when no host's session is left.
-					#[cfg(target_os = "ios")]
+					#[cfg(any(target_os = "ios", target_os = "android"))]
 					if self.spaces.iter().any(|s| host_of(s.id) != LOCAL) {
 						self.drop_host_state(LOCAL);
 					}
@@ -1630,7 +1630,7 @@ impl Session {
 }
 
 /// What reopening a stored cloud machine must do before another handshake.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ResumeAction {
 	Resume,
@@ -1638,7 +1638,7 @@ pub(super) enum ResumeAction {
 	Gone,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn resume_decision(
 	state: Result<stencil_e2b::State, stencil_e2b::Error>,
 ) -> Result<ResumeAction, stencil_e2b::Error> {
@@ -1652,7 +1652,7 @@ fn resume_decision(
 
 /// Applies lifecycle recovery with injectable provider and persistence
 /// operations.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn recover_cloud(
 	state: Result<stencil_e2b::State, stencil_e2b::Error>,
 	resuming: impl FnOnce(),
@@ -1679,14 +1679,14 @@ fn recover_cloud(
 }
 
 /// The saved identity and its authenticated provider, resolved only on workers.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 struct CloudRecovery {
 	store:    crate::cloud::machines::Store,
 	sandbox:  String,
 	provider: crate::cloud::provider::Provider,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn cloud_recovery(
 	host: &str,
 	secrets: stencil_window::Secrets,
@@ -1723,7 +1723,7 @@ fn cloud_recovery(
 }
 
 /// Wakes a saved machine, leaving reconnecting to the caller or its client.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn wake_cloud(
 	host: &str,
 	secrets: stencil_window::Secrets,
@@ -1750,7 +1750,7 @@ fn wake_cloud(
 	.map(Some)
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn resume_cloud(
 	host: &str,
 	secrets: stencil_window::Secrets,
@@ -1792,7 +1792,7 @@ mod tests {
 	use super::*;
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
 		let now = Instant::now();
 		let link = LinkState::Reconnecting { attempt: 1, error: String::from("paused") };
@@ -1818,7 +1818,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn reconnecting_displays_resuming_until_link_returns() {
 		let started = Instant::now();
 		let mut resume = CloudResume {
@@ -1858,7 +1858,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn finished_resume_restores_latest_attempt_and_ignores_stale_workers() {
 		let started = Instant::now();
 		let mut resume = CloudResume {
@@ -1890,7 +1890,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn running_cloud_needs_no_lifecycle_change() {
 		assert_eq!(
 			recover_cloud(
@@ -1905,7 +1905,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn resume_state_table() {
 		use stencil_e2b::{Error, State};
 		assert_eq!(resume_decision(Ok(State::Paused)).unwrap(), ResumeAction::Resume);
@@ -1915,7 +1915,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn resume_failure_does_not_forget() {
 		assert!(
 			recover_cloud(
@@ -1929,7 +1929,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn paused_cloud_wakes_once_and_gone_cloud_forgets_record() {
 		use std::{
 			cell::Cell,

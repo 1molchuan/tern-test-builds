@@ -479,6 +479,28 @@ tern-ios-sim *args:
     tools/ios/run-sim.sh {{ args }}
 
 # ---------------------------------------------------------------------------
+# Android
+# ---------------------------------------------------------------------------
+
+# Build target/android/Tern.apk (arm64, debug-signed), e.g. `just tern-android --release`.
+[group('android')]
+tern-android *args:
+    tools/android/build.sh {{ args }}
+
+# Build Tern.apk, boot an emulator (the first AVD), install, launch and screenshot to target/android/shot.png.
+[group('android')]
+tern-android-emu *args:
+    tools/android/run-emu.sh {{ args }}
+
+# Typecheck Tern for Android.
+[group('android')]
+check-tern-android:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source tools/android/env.sh
+    cargo check -p stencil-tern-android -p stencil-tern --locked --target aarch64-linux-android
+
+# ---------------------------------------------------------------------------
 # Housekeeping
 # ---------------------------------------------------------------------------
 

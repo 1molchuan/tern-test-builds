@@ -10,7 +10,7 @@ use mlua::{Function, Lua, Table, Value};
 use crate::vm::{Awaitable, Cap, Profile, State};
 
 /// How a process ended.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(super) struct Exit {
 	/// Exit status; -1 when killed or signaled.
 	pub(super) status:    i32,
@@ -53,7 +53,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 }
 
 /// The callback's argument for `exit`.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(super) fn table(lua: &Lua, exit: &Exit) -> mlua::Result<Table> {
 	let t = lua.create_table()?;
 	t.set("status", exit.status)?;
@@ -63,7 +63,7 @@ pub(super) fn table(lua: &Lua, exit: &Exit) -> mlua::Result<Table> {
 	Ok(t)
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn spawn(
 	_state: &Rc<State>,
 	_argv: &[String],
@@ -76,7 +76,7 @@ fn spawn(
 
 /// Applies `opts`' `cwd` and `env` to `cmd`; returns its `stdin` and
 /// `timeout_ms`.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn options(
 	state: &State,
 	cmd: &mut std::process::Command,
@@ -97,7 +97,7 @@ fn options(
 	Ok((stdin, super::timeout(opts)?))
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn spawn(
 	state: &Rc<State>,
 	argv: &[String],

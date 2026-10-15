@@ -25,7 +25,7 @@ impl Conn {
 	}
 
 	/// Opens a unidirectional stream.
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	pub(super) async fn open_uni(&self) -> Result<SendStream, ConnectionError> {
 		match self {
 			Self::Direct(conn) => conn.open_uni().await,
@@ -34,7 +34,7 @@ impl Conn {
 	}
 
 	/// The next bidirectional stream the peer opens.
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	pub(super) async fn accept_bi(&self) -> Result<(SendStream, RecvStream), ConnectionError> {
 		match self {
 			Self::Direct(conn) => conn.accept_bi().await,

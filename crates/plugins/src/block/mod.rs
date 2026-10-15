@@ -88,7 +88,7 @@ pub(crate) fn blob(out: &mut Vec<u8>, id: &str, mime: &str, data: &[u8]) {
 }
 
 /// The id of blob `data`: its SHA-256, hex.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(crate) fn blob_id(data: &[u8]) -> String {
 	use sha2::Digest as _;
 	stencil_encoding::hex::encode(&sha2::Sha256::digest(data))

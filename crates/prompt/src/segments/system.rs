@@ -851,12 +851,19 @@ fn load_average() -> Option<String> {
 }
 
 /// The load average p10k shows.
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn load_average() -> Option<String> {
 	let mut loads = [0.0_f64; 3];
 	// SAFETY: `loads` has room for the 3 averages requested.
 	let n = unsafe { libc::getloadavg(loads.as_mut_ptr(), 3) };
 	(usize::try_from(n).ok()? > LOAD_WHICH).then(|| format!("{:.2}", loads[LOAD_WHICH]))
+}
+
+/// None: Android keeps `/proc/loadavg` from apps and its libc has no
+/// `getloadavg`.
+#[cfg(target_os = "android")]
+const fn load_average() -> Option<String> {
+	None
 }
 
 /// The system load average.

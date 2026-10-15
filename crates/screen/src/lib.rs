@@ -30,7 +30,7 @@
 //! (goldens, tests).
 //!
 //! ```no_run
-//! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+//! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 //! # {
 //! use std::sync::Arc;
 //!
@@ -55,15 +55,15 @@ pub mod keys;
 mod mirror;
 mod pb;
 pub mod proto;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod scale;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod server;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod source;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod stream;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod synthetic;
 
 #[cfg(target_os = "linux")]
@@ -74,12 +74,12 @@ mod mac;
 mod win;
 
 pub use mirror::{Mirror, Region};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use server::Server;
 
 /// Whether this target can host a screen ([`Server`] and [`source`] exist).
 /// Every target can view one ([`Mirror`]).
-pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
+pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// Wakes the side that drains a [`Server`]'s events.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;

@@ -2,13 +2,18 @@
 //! window (a DXGI flip-model swapchain on a `DirectComposition` visual over
 //! its client area, below its child windows; the window itself on the
 //! Vulkan and OpenGL fallbacks) on Windows, a Wayland surface or an X window
-//! on Linux, an HTML canvas on wasm32.
+//! on Linux, an `ANativeWindow` on Android, an HTML canvas on wasm32.
 
 #[cfg(windows)]
 use std::num::NonZeroIsize;
 #[cfg(target_os = "linux")]
 use std::num::NonZeroU32;
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "linux"))]
+#[cfg(any(
+	target_os = "macos",
+	target_os = "ios",
+	target_os = "linux",
+	target_os = "android"
+))]
 use std::{ffi::c_void, ptr::NonNull};
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -39,16 +44,21 @@ pub enum Acquired {
 }
 
 /// A presentable swapchain on a `CAMetalLayer`, a Win32 window, a Wayland
-/// surface, an X window or an HTML canvas.
+/// surface, an X window, an `ANativeWindow` or an HTML canvas.
 pub struct Surface {
 	pub(crate) inner:      wgpu::Surface<'static>,
 	pub(crate) config:     wgpu::SurfaceConfiguration,
 	pub(crate) configured: bool,
+	/// Optional content placement inside a larger native surface, device
+	/// pixels `[left, top, width, height]`; other hosts use the full surface.
+	pub(crate) content:    Option<[u32; 4]>,
 	/// The alpha mode compositing premultiplied content with transparency,
 	/// if the surface supports one.
 	translucent:           Option<wgpu::CompositeAlphaMode>,
 	/// The present modes the surface offers.
 	present_modes:         Vec<wgpu::PresentMode>,
+	/// The alpha mode that ignores alpha ([`opaque_mode`]).
+	opaque:                wgpu::CompositeAlphaMode,
 	/// The `CAMetalLayer` backing the surface.
 	#[cfg(any(target_os = "macos", target_os = "ios"))]
 	layer:                 NonNull<c_void>,
@@ -179,6 +189,29 @@ impl Surface {
 		Ok(Self::new(surface, config, caps))
 	}
 
+	/// Wraps the Android window `window` (an `ANativeWindow`).
+	///
+	/// # Safety
+	///
+	/// `window` must be live and outlive the returned surface.
+	#[cfg(target_os = "android")]
+	pub unsafe fn from_android_window(gpu: &Gpu, window: NonNull<c_void>) -> Result<Self, Error> {
+		use wgpu::rwh::{
+			AndroidDisplayHandle, AndroidNdkWindowHandle, RawDisplayHandle, RawWindowHandle,
+		};
+		// SAFETY: the caller guarantees the window is live and outlives the
+		// surface.
+		let surface = unsafe {
+			gpu.instance
+				.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+					raw_display_handle: Some(RawDisplayHandle::Android(AndroidDisplayHandle::new())),
+					raw_window_handle:  RawWindowHandle::AndroidNdk(AndroidNdkWindowHandle::new(window)),
+				})
+		}?;
+		let (config, caps) = configuration(gpu, &surface)?;
+		Ok(Self::new(surface, config, caps))
+	}
+
 	/// Presents into `canvas` through the browser's WebGPU canvas context.
 	/// [`Self::configure`] also sets the canvas's backing size.
 	#[cfg(target_arch = "wasm32")]
@@ -208,11 +241,14 @@ impl Surface {
 			[wgpu::CompositeAlphaMode::PreMultiplied, wgpu::CompositeAlphaMode::PostMultiplied]
 				.into_iter()
 				.find(|mode| caps.alpha_modes.contains(mode));
+		let opaque = config.alpha_mode;
 		Self {
 			inner,
 			config,
 			configured: false,
+			content: None,
 			translucent,
+			opaque,
 			present_modes: caps.present_modes,
 			#[cfg(any(target_os = "macos", target_os = "ios"))]
 			layer,
@@ -229,6 +265,19 @@ impl Surface {
 		(self.config.width, self.config.height)
 	}
 
+	/// Places the document inside a native surface that also contains
+	/// system decorations. Rendering retains the document's pixel density,
+	/// clears the surrounding pixels, and clips the final blit to this
+	/// rectangle. A zero extent skips presentation.
+	pub fn set_content_rect(&mut self, rect: [u32; 4]) {
+		self.content = Some(rect);
+	}
+
+	/// The document's actual drawable rectangle, bounded by the swapchain.
+	pub(crate) fn content_rect(&self) -> [u32; 4] {
+		content_rect([self.config.width, self.config.height], self.content)
+	}
+
 	/// Makes the swapchain opaque (the default: alpha is ignored) or
 	/// composited with its alpha, so a transparent clear color and
 	/// translucent content show what lies behind (e.g. a macOS vibrancy
@@ -242,7 +291,7 @@ impl Surface {
 	/// when configured, else applies with the next [`Self::configure`].
 	pub fn set_opaque(&mut self, gpu: &Gpu, opaque: bool) -> bool {
 		let mode = if opaque {
-			Some(wgpu::CompositeAlphaMode::Opaque)
+			Some(self.opaque)
 		} else {
 			self.translucent
 		};
@@ -366,6 +415,15 @@ impl Surface {
 	}
 }
 
+/// Bounds placement without rescaling or allowing a GPU viewport outside
+/// the target, including during a native resize.
+fn content_rect([width, height]: [u32; 2], requested: Option<[u32; 4]>) -> [u32; 4] {
+	let [left, top, w, h] = requested.unwrap_or([0, 0, width, height]);
+	let left = left.min(width);
+	let top = top.min(height);
+	[left, top, w.min(width - left), h.min(height - top)]
+}
+
 /// A display server connection handed to the instance for EGL: a Wayland
 /// `wl_display` ([`Gpu::new_on_wayland`]) or an `xcb_connection_t` and its
 /// screen ([`Gpu::new_on_xcb`]).
@@ -427,6 +485,21 @@ fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
 		.unwrap_or(Fifo)
 }
 
+/// `Opaque` where the surface offers it, else the first mode it offers
+/// (Android's Vulkan swapchains offer only `Inherit`: the window's own,
+/// opaque without a translucent theme).
+fn opaque_mode(caps: &wgpu::SurfaceCapabilities) -> wgpu::CompositeAlphaMode {
+	if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+		wgpu::CompositeAlphaMode::Opaque
+	} else {
+		caps
+			.alpha_modes
+			.first()
+			.copied()
+			.unwrap_or(wgpu::CompositeAlphaMode::Auto)
+	}
+}
+
 /// The unconfigured (zero-size) swapchain setup for `surface` and its
 /// capabilities: the first 8-bit non-sRGB format it offers, the default
 /// [`RenderOptions`]' presentation, opaque.
@@ -440,6 +513,7 @@ fn configuration(
 		.find(|f| caps.formats.contains(f))
 		.ok_or(Error::NoSurfaceFormat)?;
 	let defaults = RenderOptions::default();
+	let alpha_mode = opaque_mode(&caps);
 	let config = wgpu::SurfaceConfiguration {
 		usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
 		format,
@@ -448,8 +522,21 @@ fn configuration(
 		height: 0,
 		present_mode: present_mode(&caps.present_modes, defaults.vsync),
 		desired_maximum_frame_latency: defaults.frame_latency,
-		alpha_mode: wgpu::CompositeAlphaMode::Opaque,
+		alpha_mode,
 		view_formats: Vec::new(),
 	};
 	Ok((config, caps))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::content_rect;
+
+	#[test]
+	fn stale_or_empty_content_cannot_escape_the_surface() {
+		assert_eq!(content_rect([1080, 1200], Some([0, 113, 1080, 2368])), [0, 113, 1080, 1087]);
+		assert_eq!(content_rect([1080, 1200], Some([2000, 1300, 10, 10])), [1080, 1200, 0, 0]);
+		assert_eq!(content_rect([0, 0], Some([0, 113, 1080, 2368])), [0, 0, 0, 0]);
+		assert_eq!(content_rect([1080, 2520], Some([0, 0, 0, 0])), [0, 0, 0, 0]);
+	}
 }

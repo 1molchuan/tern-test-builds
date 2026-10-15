@@ -352,11 +352,11 @@ const fn admits(peer: libc::uid_t, me: libc::uid_t) -> bool {
 /// When the system call fails.
 #[cfg(unix)]
 pub(in crate::daemon) fn peer_uid(stream: &impl AsRawFd) -> io::Result<libc::uid_t> {
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "android"))]
 	{
 		Ok(peer_cred(stream)?.uid)
 	}
-	#[cfg(not(target_os = "linux"))]
+	#[cfg(not(any(target_os = "linux", target_os = "android")))]
 	{
 		let (mut uid, mut gid) = (0, 0);
 		// SAFETY: a valid socket and two out-parameters.
@@ -375,7 +375,7 @@ pub(in crate::daemon) fn peer_uid(stream: &impl AsRawFd) -> io::Result<libc::uid
 /// When the system call fails, or the platform does not say.
 #[cfg(unix)]
 pub(in crate::daemon) fn peer_pid(stream: &impl AsRawFd) -> io::Result<u32> {
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "android"))]
 	{
 		u32::try_from(peer_cred(stream)?.pid).map_err(io::Error::other)
 	}
@@ -399,7 +399,7 @@ pub(in crate::daemon) fn peer_pid(stream: &impl AsRawFd) -> io::Result<u32> {
 		}
 		u32::try_from(pid).map_err(io::Error::other)
 	}
-	#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+	#[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
 	{
 		let _ = stream;
 		Err(io::Error::from(io::ErrorKind::Unsupported))
@@ -421,7 +421,7 @@ pub(in crate::daemon) fn peer_pid(stream: &Stream) -> io::Result<u32> {
 ///
 /// # Errors
 /// When the system call fails.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn peer_cred(stream: &impl AsRawFd) -> io::Result<libc::ucred> {
 	// SAFETY: ucred is plain data; getsockopt fills at most `len` bytes.
 	let mut cred: libc::ucred = unsafe { std::mem::zeroed() };

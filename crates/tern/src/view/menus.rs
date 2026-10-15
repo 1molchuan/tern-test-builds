@@ -16,7 +16,7 @@ use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, tabbar};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::settings::cloud::MachineSize;
 use crate::{
 	limits::{Limits, Room},
@@ -603,7 +603,7 @@ fn send_row(app: &mut Tern, limits: Limits) -> (MenuItem<Tern>, [NodeId; 3]) {
 }
 
 /// Size `size`'s name, as the tab menu's tile tooltips say it.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const fn size_name(size: MachineSize) -> &'static str {
 	match size {
 		MachineSize::Small => "Small",
@@ -614,7 +614,7 @@ const fn size_name(size: MachineSize) -> &'static str {
 
 /// Rings size tile `tile` (`.rec`) when `rec`, and names it for
 /// assistive tech.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn mark(ui: &mut Ui<Tern>, tile: NodeId, size: MachineSize, rec: bool) {
 	ui.toggle_class(tile, "rec", rec);
 	let cue = if rec { ", recommended" } else { "" };
@@ -627,7 +627,7 @@ fn mark(ui: &mut Ui<Tern>, tile: NodeId, size: MachineSize, rec: bool) {
 
 /// Moves the tab menu's recommended size tile to the size the sliders'
 /// draft calls for.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn recommend(app: &mut Tern) {
 	let Some(Draft { tiles: Some(tiles), now, .. }) = app.menus.draft else {
 		return;
@@ -678,7 +678,7 @@ fn limit_slider<T: Copy + Ord + 'static>(
 			if let (Some(d), Some(&v)) = (app.menus.draft.as_mut(), steps.get(i)) {
 				set(&mut d.now, v);
 			}
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			recommend(app);
 		})
 }

@@ -216,9 +216,9 @@ pub fn general(app: &mut Tern) {
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	system(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	crate::view::update::section(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	crate::view::omp::section(app);
 }
 

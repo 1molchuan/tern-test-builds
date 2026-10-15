@@ -304,16 +304,16 @@ pub struct Prefs {
 	/// The open dialog the Databases page waits on, and what it picks.
 	dialog:         Option<(stencil_window::DialogId, databases::Picking)>,
 	/// The Plugins page's Install… field and running install.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	install:        plugins::Install,
 	/// Whether the Hosts › Cloud section's self-hosted API key is saved.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	api_key:        hosts::ApiKey,
 }
 
 /// Reports a finished Plugins › Install… and applies a finished Hosts ›
 /// Cloud API key read, store or clear (`Tern::poll`).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn poll(app: &mut Tern) {
 	plugins::poll(app);
 	hosts::poll(app);
@@ -334,7 +334,7 @@ fn discrete(settings: &Settings) -> Settings {
 		notebook: notebooks::discrete(&settings.notebook),
 		carly: carly::discrete(&settings.carly),
 		agents: agents::discrete(&settings.agents),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud: hosts::discrete(&settings.cloud),
 		..settings.clone()
 	}
@@ -385,13 +385,13 @@ impl PrefsApp for Tern {
 			.is_some_and(|seen| seen.renderer != self.session.settings.renderer);
 		// Choosing a cloud provider shows (or hides) the self-hosted rows
 		// (typing an http:// URL rebuilds through `sync`'s discrete check).
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		let cloud = self
 			.prefs
 			.seen
 			.as_ref()
 			.is_some_and(|seen| seen.cloud.provider != self.session.settings.cloud.provider);
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let cloud = false;
 		seen(self);
 		self.session.save_settings();
@@ -417,12 +417,12 @@ impl PrefsApp for Tern {
 			.hosts()
 			.iter()
 			.map(|h| {
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				let update = (
 					super::hosts::update::status(self, h.id),
 					super::hosts::update::offered(self, h.id),
 				);
-				#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+				#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 				let update = ();
 				(
 					h.id,
@@ -441,9 +441,9 @@ impl PrefsApp for Tern {
 			.then(|| git::key(self));
 		let plugins = (self.session.plugin_version, self.plugins.version());
 		let tasks = super::carly::tasks::digest(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		let agents = self.session.agents.rev();
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let agents = 0;
 		(hosts, attached, self.dark_slot(), git, plugins, tasks, agents)
 	}

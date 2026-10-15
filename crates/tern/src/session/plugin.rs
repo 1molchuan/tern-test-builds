@@ -14,9 +14,9 @@
 //! first pane on, feeding it lens captures, block input and pane hooks and
 //! applying what it sends back in [`Session::poll`].
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::collections::HashMap;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::path::Path;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -27,12 +27,12 @@ use stencil_plugins::{
 	catalog::{Catalog, Status},
 	effect::Effect,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_plugins::{
 	host::{BlockLaunch, HostEvent, Out, PaneInfo, Runtime, SpawnSpec, Target},
 	manifest::Paths,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_term::{Inbox, Terminal};
 use stencil_term::{Screen, SurfaceId, SurfaceMode};
 use web_time::Instant;
@@ -42,7 +42,7 @@ use super::{
 	file::Where,
 	hosts::{self, HostId},
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use super::{hosts::LOCAL, profile};
 
 /// How long a lens view waits for its block to show.
@@ -87,7 +87,7 @@ pub(super) struct PendingView {
 
 /// This machine's plugins, run in the window while no daemon runs its
 /// panes.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) struct Local {
 	/// The host runtime.
 	runtime: Runtime,
@@ -433,10 +433,10 @@ impl Session {
 		let host = hosts::host_of(pane);
 		if let Some(client) = self.host(host).and_then(|h| h.client.as_ref()) {
 			client.block_event(hosts::native(pane), block, event);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(local) = &self.plugins
 			&& host == LOCAL
 		{
@@ -455,7 +455,7 @@ impl Session {
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
 			client.reload_plugins();
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			let paths = crate::plugins::paths();
 			let switches = crate::plugins::switches_for(self);
@@ -490,7 +490,7 @@ impl Session {
 	/// `catalog`, from this machine's runtime here, as this machine's,
 	/// unless a daemon runs its panes (whose catalog is then this
 	/// machine's).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn hear_local_catalog(&mut self, catalog: Catalog) {
 		if !self.attached() {
 			self.set_catalog(LOCAL, catalog);
@@ -500,7 +500,7 @@ impl Session {
 	/// Starts this machine's plugins here: a window's own (a headless
 	/// session's only with fixtures in place, so goldens never see the
 	/// user's), once the wake exists.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn start_local_plugins(&mut self) {
 		if self.ephemeral && !crate::plugins::overridden() {
 			return;
@@ -520,7 +520,7 @@ impl Session {
 	}
 
 	/// This machine's plugins here, started on first use.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn local_plugins(&mut self) -> Option<&mut Local> {
 		if self.plugins.is_none() {
 			self.start_local_plugins();
@@ -532,7 +532,7 @@ impl Session {
 	/// their workers, the rest are the built-in lenses.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(local) = self.local_plugins() {
 			return local.runtime.lenses_for(id);
 		}
@@ -551,7 +551,7 @@ impl Session {
 		cwd: &mut PathBuf,
 		env: &mut Vec<(String, String)>,
 	) {
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(local) = self.local_plugins() {
 			let mut spec = SpawnSpec {
 				program: std::mem::take(program),
@@ -567,13 +567,13 @@ impl Session {
 				*cwd = dir;
 			}
 		}
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let _ = (program, args, cwd, env);
 	}
 
 	/// Starts plugin block `plugin` as pane `id` in `cwd` on this machine's
 	/// runtime here.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
 		let panes = self.pane_infos_here(Some(id));
@@ -635,7 +635,7 @@ impl Session {
 	/// (`tern.pane.list()`).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn sync_panes_here(&self) {
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(local) = &self.plugins {
 			local.runtime.set_panes(self.pane_infos_here(None));
 		}
@@ -644,7 +644,7 @@ impl Session {
 	/// This machine's running panes here, and pane `starting` (a block about
 	/// to start, listed before its `init` runs), as `tern.pane.list()` shows
 	/// them.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn pane_infos_here(&self, starting: Option<u64>) -> Vec<PaneInfo> {
 		self
 			.panes
@@ -667,7 +667,7 @@ impl Session {
 	/// when their directory changed); true when the session changed.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn poll_plugins(&mut self) -> bool {
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		{
 			let stale = self.plugins.as_ref().is_some_and(|l| l.runtime.stale());
 			let switches = stale.then(|| crate::plugins::switches_for(self));
@@ -692,13 +692,13 @@ impl Session {
 			}
 			changed
 		}
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		false
 	}
 
 	/// Applies one output of this machine's plugins here; true when the
 	/// session changed.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn apply_out(&mut self, out: Out) -> bool {
 		match out {
 			Out::LensView { pane, block, view } => return self.put_lens_view(pane, block, view),
@@ -738,7 +738,7 @@ impl Session {
 	/// exited (`exits`). Nothing while a daemon runs them (its plugins
 	/// hear them there).
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
+		any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
 		expect(
 			clippy::missing_const_for_fn,
 			clippy::unused_self,
@@ -746,7 +746,7 @@ impl Session {
 		)
 	)]
 	pub(super) fn hook_here(&self, heard: usize, exits: &[(u64, i32)]) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			use crate::plugins::Event;
 			let Some(local) = self.plugins.as_ref().filter(|_| !self.attached()) else {
@@ -784,7 +784,7 @@ impl Session {
 				local.runtime.hook(HostEvent::PaneExited { pane, status });
 			}
 		}
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let _ = (heard, exits);
 	}
 }

@@ -161,7 +161,7 @@ impl Procs {
 		let feed = self.feeds.entry(hosts::LOCAL).or_default();
 		if !matches!(feed.source, Source::Here(_)) {
 			#[cfg_attr(
-				any(target_arch = "wasm32", target_os = "ios"),
+				any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
 				expect(clippy::default_constructed_unit_structs, reason = "the stand-in sampler")
 			)]
 			let mut live = live::Live::default();
@@ -280,7 +280,7 @@ impl Feed {
 
 /// Where the sampler runs: desktop builds read processes, the web client
 /// and iOS cannot (their blocks say so).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
@@ -348,7 +348,7 @@ mod live {
 
 /// Where the sampler runs: desktop builds read processes, the web client
 /// and iOS cannot (their blocks say so).
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 

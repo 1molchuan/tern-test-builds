@@ -13,7 +13,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use stencil_lens::{Invocation, Lens, OutputLine, command::Command};
 
 use crate::catalog::Catalog;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::host::{In, LensRun, Msg, Router};
 
 /// The lens claims every replica of one host shares; windows update theirs
@@ -49,7 +49,7 @@ pub struct Lenses {
 	/// The built-in lenses, asked when no plugin claims the command.
 	builtin: stencil_lens::Registry,
 	/// The pane's link to the plugins' workers, on the host.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	host:    Option<HostLink>,
 }
 
@@ -61,14 +61,14 @@ impl Lenses {
 		Arc::new(Self {
 			rules,
 			builtin: stencil_lens::Registry,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			host: None,
 		})
 	}
 
 	/// Lenses for a pane of the host running the plugins: claimed commands
 	/// open a [`HostLens`] feeding the plugin's worker through `link`.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[must_use]
 	pub fn host(rules: Rules, link: HostLink) -> Arc<Self> {
 		Arc::new(Self { rules, builtin: stencil_lens::Registry, host: Some(link) })
@@ -81,7 +81,7 @@ impl stencil_term::Lenses for Lenses {
 			&& let Some(claim) = self.rules.get().claim(&cmd)
 		{
 			tracing::debug!(lens = claim, "plugin lens claimed");
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			if let Some(link) = &self.host {
 				return Some(Box::new(HostLens::new(&claim, run, &cmd, link.clone())));
 			}
@@ -93,7 +93,7 @@ impl stencil_term::Lenses for Lenses {
 
 /// A host pane's link to the plugins' workers: lens captures go to the
 /// worker serving the claiming plugin when the capture opens.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Clone, Debug)]
 pub struct HostLink {
 	/// The pane.
@@ -102,7 +102,7 @@ pub struct HostLink {
 	router: Router,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl HostLink {
 	/// The link of pane `pane`.
 	pub(crate) const fn new(pane: u64, router: Router) -> Self {
@@ -115,7 +115,7 @@ impl HostLink {
 /// It feeds the capture to the plugin's worker (the one serving the plugin
 /// when the block opened, even across a reload) and shows no view of its
 /// own; the worker's view arrives out of band like a mirror's.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Debug)]
 pub struct HostLens {
 	/// `plugin.<plugin>.<lens>`.
@@ -132,7 +132,7 @@ pub struct HostLens {
 	finished: bool,
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl HostLens {
 	/// The lens for claim `claim` (`<plugin>.<lens>`) of `cmd`.
 	fn new(claim: &str, run: &Invocation<'_>, cmd: &Command<'_>, link: HostLink) -> Self {
@@ -155,7 +155,7 @@ impl HostLens {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl Lens for HostLens {
 	fn id(&self) -> &str {
 		&self.id
@@ -194,7 +194,7 @@ impl Lens for HostLens {
 	}
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl Drop for HostLens {
 	fn drop(&mut self) {
 		if !self.finished {

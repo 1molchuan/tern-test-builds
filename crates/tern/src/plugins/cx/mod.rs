@@ -31,30 +31,30 @@ use crate::{
 pub mod actions;
 pub mod agents;
 mod ask;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod board;
 mod browser;
 pub mod canvas;
 mod carly;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod db;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod docs;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod git;
 mod layout;
 pub mod layout_ext;
 mod notebook;
 pub mod places;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub mod procs;
 mod read;
 mod screen;
 mod session;
 pub mod settings;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod settle;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod whiteboard;
 mod workspace;
 
@@ -70,7 +70,7 @@ impl UserData for SessionCx<'_> {
 		layout_ext::session_methods(methods);
 		read::methods(methods);
 		canvas::session_methods(methods);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		settle::methods(methods);
 	}
 }
@@ -108,23 +108,23 @@ pub const SPACES: &[Space] = &[
 	Space { name: "hosts", luau: "HostsCx" },
 	Space { name: "layout", luau: "LayoutCx" },
 	Space { name: "canvas", luau: "CanvasCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Space { name: "whiteboard", luau: "WhiteboardCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Space { name: "docs", luau: "DocsCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Space { name: "board", luau: "BoardCx" },
 	Space { name: "browser", luau: "BrowserCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Space { name: "db", luau: "DbCx" },
 	Space { name: "settings", luau: "SettingsCx" },
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Space { name: "git", luau: "GitCx" },
 	Space { name: "notebook", luau: "NotebookCx" },
 	Space { name: "screen", luau: "ScreenCx" },
 	Space { name: "actions", luau: "ActionsCx" },
 	Space { name: "agents", luau: "AgentsCx" },
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Space { name: "procs", luau: "ProcsCx" },
 ];
 
@@ -143,23 +143,23 @@ fn space<'scope, 'env>(
 		"hosts" => scope.create_userdata(places::HostsCx { app }),
 		"layout" => scope.create_userdata(LayoutCx { app, caller }),
 		"canvas" => scope.create_userdata(canvas::CanvasCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		"whiteboard" => scope.create_userdata(whiteboard::WhiteboardCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		"docs" => scope.create_userdata(docs::DocsCx { app, caller }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		"board" => scope.create_userdata(board::BoardCx { app }),
 		"browser" => scope.create_userdata(browser::BrowserCx { app }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		"db" => scope.create_userdata(db::DbCx { app }),
 		"settings" => scope.create_userdata(settings::SettingsCx { app }),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		"git" => scope.create_userdata(git::GitCx { app }),
 		"notebook" => scope.create_userdata(notebook::NotebookCx { app }),
 		"screen" => scope.create_userdata(screen::ScreenCx { app }),
 		"actions" => scope.create_userdata(actions::ActionsCx { app }),
 		"agents" => scope.create_userdata(agents::AgentsCx { app, caller }),
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"procs" => scope.create_userdata(procs::ProcsCx { app }),
 		_ => Err(mlua::Error::runtime(format!("no cx namespace `{name}`"))),
 	}

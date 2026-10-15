@@ -890,6 +890,12 @@ html.tn-phone {
 			width: 17px;
 			height: 17px;
 		}
+		&[hidden] {
+			display: none;
+		}
+		& + .hl-add {
+			margin-top: 10px;
+		}
 	}
 }
 @keyframes phHello {

@@ -2921,7 +2921,7 @@ mod tests {
 		Ui::dispatch_pending(app, |app: &mut Tern| &mut app.ui);
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn canvas_actions_are_delivered_without_a_layout_pass() {
 		use stencil_plugins::catalog::CANVAS;

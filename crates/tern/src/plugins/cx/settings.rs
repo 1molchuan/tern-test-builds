@@ -165,7 +165,7 @@ mod tests {
 			json!({"notebook": {}, "notebook.start_on_open": true}),
 			json!({"layout": "Typo"}),
 			json!({"keymap": "Typo"}),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			json!({"cloud.size": "Typo"}),
 			json!({"prompt_style": "Typo"}),
 			json!({"prompt_parts.palette": "Typo"}),

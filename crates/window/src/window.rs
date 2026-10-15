@@ -5,7 +5,7 @@
 use std::{rc::Rc, sync::Arc};
 
 use stencil_kit::TooltipLayer;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use stencil_platform::menu::{self, Target};
 use stencil_platform::{
 	App as PlatformApp, EditCommand, Event, FrameTime, Host, MouseButton, Size, WebViewEvent,
@@ -20,11 +20,11 @@ use stencil_ui::{
 use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::drawn_menu::{DrawnMenu, Route};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::live::Live;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
 use crate::{
 	Doc, HostSync, SystemEvent, WebReport, clear_color,
@@ -170,7 +170,7 @@ pub struct DocWindow<D: Doc> {
 	/// Spell checking of the document's text fields.
 	spelling:               crate::spelling::WindowSpelling,
 	/// The context menu drawn in the document (Linux has no native ones).
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "android"))]
 	drawn:                  DrawnMenu,
 }
 
@@ -467,7 +467,7 @@ impl<D: Doc> DocWindow<D> {
 			live: Live::default(),
 			opens: Vec::new(),
 			spelling: crate::spelling::WindowSpelling::default(),
-			#[cfg(target_os = "linux")]
+			#[cfg(any(target_os = "linux", target_os = "android"))]
 			drawn: DrawnMenu::default(),
 		}
 	}
@@ -622,7 +622,7 @@ impl<D: Doc> DocWindow<D> {
 			host.request_frame();
 		}
 		self.push_web_calls(host);
-		#[cfg(target_os = "linux")]
+		#[cfg(any(target_os = "linux", target_os = "android"))]
 		self.sync_drawn_menu(host);
 		if let Some(menus) = self.doc.menus() {
 			menus.push(host);
@@ -646,7 +646,7 @@ impl<D: Doc> DocWindow<D> {
 	/// Ends the drawn context menu that closed itself (its choice and
 	/// `MenuClosed` come from the host), then shows or closes the one the
 	/// document asks for, taking the request from [`crate::Menus::push`].
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn sync_drawn_menu(&mut self, host: &mut Host) {
 		if let Some(ended) = self.drawn.ended(self.doc.ui()) {
 			host.end_drawn_menu(ended.chosen);
@@ -670,28 +670,28 @@ impl<D: Doc> DocWindow<D> {
 
 	/// Removes the drawn context menu, if one shows, and ends it without a
 	/// choice: `MenuClosed` follows from the host.
-	#[cfg(target_os = "linux")]
+	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn end_drawn_menu(&mut self, host: &mut Host) {
 		if self.drawn.close(self.doc.ui()) {
 			host.end_drawn_menu(None);
 		}
 	}
 
-	/// Closes the shown context menu (the host's, or on Linux the drawn
-	/// one); `MenuClosed` follows.
+	/// Closes the shown context menu (the host's, or on Linux and Android
+	/// the drawn one); `MenuClosed` follows.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[cfg_attr(
-		not(target_os = "linux"),
+		not(any(target_os = "linux", target_os = "android")),
 		expect(
 			clippy::unused_self,
 			clippy::needless_pass_by_ref_mut,
-			reason = "only Linux's drawn menu needs `self`"
+			reason = "only the drawn menu (Linux, Android) needs `self`"
 		)
 	)]
 	pub(crate) fn close_popup(&mut self, host: &mut Host) {
-		#[cfg(target_os = "linux")]
+		#[cfg(any(target_os = "linux", target_os = "android"))]
 		self.end_drawn_menu(host);
-		#[cfg(not(target_os = "linux"))]
+		#[cfg(not(any(target_os = "linux", target_os = "android")))]
 		host.close_popup_menu();
 	}
 
@@ -888,7 +888,7 @@ impl<D: Doc> DocWindow<D> {
 	/// on `app-region: drag` areas move the window (a double click zooms it
 	/// like a titlebar). `time` is the event's host time, when known.
 	fn input(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
-		#[cfg(target_os = "linux")]
+		#[cfg(any(target_os = "linux", target_os = "android"))]
 		match self.drawn.route(self.doc.ui(), &event) {
 			Route::Pass => {},
 			Route::Swallow => return true,
@@ -932,7 +932,7 @@ impl<D: Doc> DocWindow<D> {
 			} else {
 				Vec::new()
 			};
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let touch_down = matches!(event, Event::PointerDown {
 			pointer: stencil_platform::Pointer { kind: stencil_platform::PointerKind::Touch, .. },
 			..
@@ -963,7 +963,7 @@ impl<D: Doc> DocWindow<D> {
 		});
 		// iOS recognizes pinches itself: it hands further fingers over raw
 		// where the document asks for them (`touch-action`).
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if touch_down {
 			host.set_raw_touches(self.doc.ui().input.raw_touches());
 		}
@@ -1146,6 +1146,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				Surface::from_xcb(&self.gpu, connection, screen, window)
 			},
 		};
+		#[cfg(target_os = "android")]
+		// SAFETY: the activity's window lives until `surface_destroyed`, which
+		// drops the surface first.
+		let surface = unsafe { Surface::from_android_window(&self.gpu, host.native_window()) };
 		#[cfg(target_arch = "wasm32")]
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());
 		match surface {
@@ -1199,6 +1203,23 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		host.request_frame();
 	}
 
+	#[cfg(target_os = "android")]
+	fn surface_destroyed(&mut self, _host: &mut Host) {
+		self.surface = None;
+	}
+
+	#[cfg(target_os = "android")]
+	fn surface_created(&mut self, host: &mut Host) {
+		// SAFETY: as in `attached`.
+		match unsafe { Surface::from_android_window(&self.gpu, host.native_window()) } {
+			Ok(surface) => {
+				self.surface = Some(surface);
+				self.stale = true;
+			},
+			Err(err) => tracing::error!(%err, "cannot create the window surface again"),
+		}
+	}
+
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
 		self.stale = true;
 		self
@@ -1206,8 +1227,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			.ui()
 			.set_viewport(size.width as f32, size.height as f32, scale as f32);
 		if let Some(surface) = &mut self.surface {
-			let px = |v: f64| (v * scale).round() as u32;
-			surface.configure(&self.gpu, px(size.width), px(size.height));
+			#[cfg(not(target_os = "android"))]
+			{
+				let px = |v: f64| (v * scale).round() as u32;
+				surface.configure(&self.gpu, px(size.width), px(size.height));
+			}
+			#[cfg(target_os = "android")]
+			{
+				let [width, height] = host.surface_size();
+				surface.set_content_rect(host.content_rect());
+				if surface.size() != (width, height) {
+					surface.configure(&self.gpu, width, height);
+				}
+			}
 			#[cfg(target_os = "macos")]
 			surface.set_present_with_transaction(host.live_resizing());
 		}
@@ -1260,7 +1292,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let clear = self.round_corners(host, clear);
 		let options = self.doc.render_options();
 		// Around the view (status bar, home indicator) shows the page's color.
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.

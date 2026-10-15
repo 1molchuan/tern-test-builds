@@ -4,11 +4,19 @@
 //! (the session daemon's stop handler).
 
 /// This thread's `errno` location.
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(target_os = "linux")]
 #[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
 pub fn location() -> Option<*mut libc::c_int> {
 	// SAFETY: returns this thread's `errno` location.
 	Some(unsafe { libc::__errno_location() })
+}
+
+/// This thread's `errno` location.
+#[cfg(target_os = "android")]
+#[expect(clippy::unnecessary_wraps, reason = "other targets may have no location to give")]
+pub fn location() -> Option<*mut libc::c_int> {
+	// SAFETY: returns this thread's `errno` location.
+	Some(unsafe { libc::__errno() })
 }
 
 /// This thread's `errno` location.

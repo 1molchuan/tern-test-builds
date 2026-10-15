@@ -401,7 +401,7 @@ impl Object {
 		// SAFETY: shm_open reads the NUL-terminated name and returns a
 		// descriptor this function owns. It sets close-on-exec itself, as
 		// POSIX has it; macOS refuses `O_CLOEXEC` with EINVAL.
-		let fd = unsafe { libc::shm_open(cname.as_ptr(), access, 0) };
+		let fd = unsafe { crate::shm::open(cname.as_ptr(), access, 0) };
 		if fd == -1 {
 			return Err(failed(std::io::Error::last_os_error()));
 		}
@@ -474,7 +474,7 @@ impl Object {
 		// SAFETY: shm_open reads the NUL-terminated name; the descriptor is
 		// closed at once.
 		unsafe {
-			let fd = libc::shm_open(self.name.as_ptr(), libc::O_RDONLY, 0);
+			let fd = crate::shm::open(self.name.as_ptr(), libc::O_RDONLY, 0);
 			if fd == -1 {
 				return false;
 			}
@@ -486,7 +486,7 @@ impl Object {
 	/// Removes the object's name; the mapping stays valid.
 	fn unlink(&self) {
 		// SAFETY: shm_unlink reads the NUL-terminated name.
-		unsafe { libc::shm_unlink(self.name.as_ptr()) };
+		unsafe { crate::shm::unlink(self.name.as_ptr()) };
 	}
 }
 
@@ -520,7 +520,7 @@ pub(crate) mod fixtures {
 		// SAFETY: shm_open reads the name; the descriptor, the mapping and
 		// the writes stay in this function and its `len` bytes.
 		unsafe {
-			let fd = libc::shm_open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, mode);
+			let fd = crate::shm::open(cname.as_ptr(), libc::O_CREAT | libc::O_EXCL | libc::O_RDWR, mode);
 			assert!(fd >= 0, "shm_open {name}: {}", std::io::Error::last_os_error());
 			assert_eq!(libc::ftruncate(fd, libc::off_t::try_from(len).expect("len")), 0);
 			let map = libc::mmap(
@@ -553,7 +553,7 @@ pub(crate) mod fixtures {
 	pub(crate) fn remove(name: &str) {
 		let cname = CString::new(name).expect("name");
 		// SAFETY: shm_unlink reads the name.
-		unsafe { libc::shm_unlink(cname.as_ptr()) };
+		unsafe { crate::shm::unlink(cname.as_ptr()) };
 	}
 }
 

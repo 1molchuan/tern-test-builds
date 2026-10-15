@@ -325,6 +325,10 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 		case 0u: {
 			return textureLoad(src, q, 0);
 		}
+		// COPY_OFFSET: v0.xy is the destination's content origin.
+		case 18u: {
+			return textureLoad(src, q - vec2i(fp.v[0].xy), 0);
+		}
 		// RESAMPLE: v0 = (ratio.xy, offset.xy) in source px, v1.xy = source
 		// used extent; flags bit 0 keeps taps inside it (clamp-to-edge).
 		case 1u: {

@@ -64,6 +64,8 @@ pub mod fmode {
 	pub const DILATE: u32 = 16;
 	/// One ink, light parts knocked out ([`crate::Filter::Monochrome`]).
 	pub const MONOCHROME: u32 = 17;
+	/// Texel copy into an inset surface; v0.xy is the target origin.
+	pub const COPY_OFFSET: u32 = 18;
 }
 
 /// Per-pass uniforms for the primitive and composite pipelines (256-byte

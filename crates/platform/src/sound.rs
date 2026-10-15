@@ -39,9 +39,9 @@ impl fmt::Debug for Sound {
 	}
 }
 
-#[cfg(any(target_os = "ios", target_arch = "wasm32"))]
+#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
 impl crate::Host {
-	/// Plays nothing: iOS and the web play no sounds.
+	/// Plays nothing: iOS, Android and the web play no sounds.
 	///
 	/// # Errors
 	/// Always [`HostError::Unsupported`](crate::HostError::Unsupported).

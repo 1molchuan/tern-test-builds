@@ -51,7 +51,7 @@ pub(crate) struct Finished {
 /// What a process or request ended with.
 enum Outcome {
 	/// `tern.process.run`'s exit.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Process(process::Exit),
 	/// `tern.fetch`'s whole response, or why none arrived.
 	Fetch(Result<fetch::Answer, ureq::Error>),
@@ -108,7 +108,7 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 	let mut ready = Vec::with_capacity(done.len());
 	for f in done {
 		let callback = state.callbacks.borrow_mut().remove(&f.id);
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if state.profile == Profile::Carly
 			&& let Outcome::Process(exit) = &f.outcome
 		{
@@ -118,7 +118,7 @@ pub(crate) fn finished(lua: &Lua, state: &State) -> Vec<(Instant, Ready)> {
 				.push((f.id, exit.status == 0 && !exit.timed_out));
 		}
 		let (hook, result) = match &f.outcome {
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Outcome::Process(exit) => ("process", process::table(lua, exit)),
 			Outcome::Fetch(response) => ("fetch", fetch::table(lua, response)),
 			Outcome::Bytes(result) => {

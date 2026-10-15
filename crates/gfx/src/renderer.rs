@@ -1435,6 +1435,10 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> Result<Presented, Error> {
+		let [left, top, width, height] = surface.content_rect();
+		if width == 0 || height == 0 {
+			return Ok(Presented::Hidden);
+		}
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("acquire").entered();
 		let acquired = surface.acquire(gpu)?;
@@ -1447,8 +1451,18 @@ impl Renderer {
 		let view = frame
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
-		let (w, h) = (surface.config.width, surface.config.height);
-		self.draw_frame(gpu, &view, surface.config.format, [w, h], scene, glyphs, scale, clear);
+		let origin = surface.content.map(|_| [left, top]);
+		self.draw_frame(
+			gpu,
+			&view,
+			surface.config.format,
+			[width, height],
+			origin,
+			scene,
+			glyphs,
+			scale,
+			clear,
+		);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("present").entered();
 		gpu.queue.present(frame);
@@ -1504,7 +1518,7 @@ impl Renderer {
 			return;
 		};
 		self.root.timings.acquire_ms = 0.0;
-		self.draw_frame(gpu, &view, format, [w, h], scene, glyphs, scale, clear);
+		self.draw_frame(gpu, &view, format, [w, h], None, scene, glyphs, scale, clear);
 		self.root.timings.present_ms = 0.0;
 		self.end_window_frame();
 	}
@@ -1538,9 +1552,9 @@ impl Renderer {
 		out
 	}
 
-	/// Plans, encodes and submits one window frame into `view` (a `size`
-	/// texture in `format`): the passes of every fragment canvas planned,
-	/// the root canvas's, then the blit of the root surface.
+	/// Plans, encodes and submits a `size` document canvas into `view` in
+	/// `format`: fragment passes, root passes, then a 1:1 blit at `origin`
+	/// when the native surface also contains system decorations.
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn draw_frame(
 		&mut self,
@@ -1548,6 +1562,7 @@ impl Renderer {
 		view: &wgpu::TextureView,
 		format: wgpu::TextureFormat,
 		[w, h]: [u32; 2],
+		origin: Option<[u32; 2]>,
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
@@ -1565,7 +1580,12 @@ impl Renderer {
 			.and_then(crate::timing::GpuTimer::first_stamp);
 		let (rendered, views) =
 			self.plan_frame(gpu, scene, glyphs, w, h, scale, clear, stamp.as_ref());
-		let blit_params = self.root.push_fparams(FParams::new(fmode::COPY));
+		let mut blit = FParams::new(fmode::COPY);
+		if let Some([left, top]) = origin {
+			blit.mode = fmode::COPY_OFFSET;
+			blit.v[0][..2].copy_from_slice(&[left as f32, top as f32]);
+		}
+		let blit_params = self.root.push_fparams(blit);
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil frame") });
@@ -1585,6 +1605,12 @@ impl Renderer {
 		let env = Env { sh: &self.sh, frags: &views };
 		let passes = rendered.passes + self.root.encode(env, &mut encoder, &mut writes) + 1;
 		let unstamped = writes.is_some();
+		let background = if origin.is_some() {
+			let [r, g, b, a] = clear.premultiply().0.map(f64::from);
+			wgpu::Color { r, g, b, a }
+		} else {
+			wgpu::Color::BLACK
+		};
 		{
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("stencil present"),
@@ -1594,12 +1620,16 @@ impl Renderer {
 					depth_slice: None,
 					resolve_target: None,
 					ops: wgpu::Operations {
-						load:  wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+						load:  wgpu::LoadOp::Clear(background),
 						store: wgpu::StoreOp::Store,
 					},
 				})],
 				..Default::default()
 			});
+			if let Some([left, top]) = origin {
+				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
+				pass.set_scissor_rect(left, top, w, h);
+			}
 			let root = self
 				.root
 				.frame_target

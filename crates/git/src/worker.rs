@@ -8,7 +8,7 @@
 //! or file request drops the queued older one of its kind (the UI only wants
 //! the latest); a newer diff also cancels the one streaming.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use runner::Worker;
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
 	ops::{Op, Outcome},
 };
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod runner;
 
 /// Commits a snapshot reads until the UI pages for more.

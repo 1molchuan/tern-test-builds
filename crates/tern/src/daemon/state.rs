@@ -590,7 +590,7 @@ pub(super) fn typed_reopen(
 /// session `file`: `omp --resume 'FILE'` quoted for it ([`typed_reopen`]).
 /// `None` for a shell of no known flavor, or a file that is malformed or not
 /// on disk.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn typed_resume(shell: &str, file: &str) -> Option<String> {
 	let handle = Handle::Omp { file: file.to_owned(), restore: false };
 	typed_reopen(shell, &[], Some(&handle), Reopen::Resume)

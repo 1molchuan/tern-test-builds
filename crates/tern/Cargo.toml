@@ -34,6 +34,8 @@ stencil-editor.workspace = true
 # SQLite blocks: table encodings and Browse Data's clipboard parsing.
 encoding_rs.workspace = true
 regex.workspace = true
+# The in-app scanner: "Connect from mobile" codes in the camera's frames.
+rqrr.workspace = true
 stencil-encoding.workspace = true
 stencil-files.workspace = true
 # Git blocks: the repository model, views' state and AI help on every target;
@@ -111,14 +113,14 @@ ureq.workspace = true
 
 # The remote service's host key and access policy: it serves from a Unix
 # host; iOS and Windows are only clients.
-[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
 # "Connect from mobile": the pairing link as a QR code.
 qrcodegen.workspace = true
 rcgen.workspace = true
 toml.workspace = true
 
 # Desktop windows only.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 # Updates made from the build installed and a patch (`update::tree`).
 stencil-hpatch.workspace = true
 stencil-acp.workspace = true

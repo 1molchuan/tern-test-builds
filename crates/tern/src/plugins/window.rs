@@ -1259,7 +1259,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.iter()
 		.filter_map(|p| p.vm.next_deadline())
 		.min();
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	let deadline = deadline
 		.into_iter()
 		.chain(carly::deadline(&app.plugins))

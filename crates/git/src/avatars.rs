@@ -18,12 +18,12 @@
 //! four fetch threads (`fetch`, native only). `GITHUB_TOKEN` / `GH_TOKEN` (when
 //! set) authenticate API calls.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use fetch::Avatars;
 use stencil_color::{PremulRgba, PremulRgba8};
 use stencil_image::{Bitmap, Format, Limits};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod fetch;
 
 /// Avatar edge length in pixels.

@@ -704,7 +704,7 @@ pub fn poll(app: &mut Tern) {
 		return;
 	}
 	// The `carly tool` world commands run where omp does, not on iOS.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if matches!(app.carly.world, Some(Pending::Lua(_))) {
 		return;
 	}

@@ -90,7 +90,7 @@ fn main() -> ExitCode {
 	}
 	#[cfg(not(target_arch = "wasm32"))]
 	trace(command.as_deref());
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	stencil_tern::update::take_restart_marker();
 	// Panes keep the relocations Tern honors (its settings directory and
 	// daemon socket), so a `tern` run in one finds the same; a macOS Tern
@@ -107,7 +107,7 @@ fn main() -> ExitCode {
 	// `PATH`, where `/usr/bin/git` is the Xcode shim. The login's fallback
 	// (the Nix profiles on Linux) comes last, for a login shell that never
 	// answers.
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	stencil_vcs::git::program::set_login_path(
 		stencil_login::env::shell_path,
 		stencil_login::env::fallback_path,
@@ -154,26 +154,26 @@ fn main() -> ExitCode {
 			stencil_platform::open_files::raise();
 			stencil_tern::daemon::remote::main()
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("web") => {
 			#[cfg(unix)]
 			stencil_platform::open_files::raise();
 			stencil_tern::daemon::web::main()
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("--version" | "-V") => {
 			println!("tern {}", stencil_tern::view::update::this_build());
 			ExitCode::SUCCESS
 		},
 		#[cfg(not(target_arch = "wasm32"))]
 		Some("whoami") => stencil_tern::daemon::whoami(),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		Some("ssh") => stencil_tern::ssh::main(),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("cloud") => stencil_tern::cloud::main(),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("acp") => stencil_tern::acp::main(),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
@@ -181,7 +181,7 @@ fn main() -> ExitCode {
 			// A restart's duplicate (the window that quit started Tern more
 			// than once) leaves the window to the first, which opens once
 			// the Tern that quit is gone.
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			{
 				if stencil_tern::update::superseded() {
 					return ExitCode::SUCCESS;

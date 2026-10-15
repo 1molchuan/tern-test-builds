@@ -52,9 +52,9 @@ pub mod caret_list;
 pub mod carly;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub mod clawdi;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cloud;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cloud_env;
 pub mod commands;
 pub mod complete;
@@ -91,7 +91,7 @@ pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
 pub mod notebook;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod open;
@@ -120,6 +120,7 @@ pub mod relocate;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod remoteworld;
 pub mod runs;
+pub mod scan;
 pub mod screen;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod screenshot;
@@ -141,7 +142,7 @@ pub mod termlinks;
 pub mod theme_picker;
 pub mod thumbs;
 pub mod tmux;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod upload;
@@ -192,6 +193,7 @@ const SHEETS: &[Sheet] = &[
 	sheet!("sessions.css", "../../styles/sessions.css"),
 	sheet!("hosts.css", "../../styles/hosts.css"),
 	sheet!("pair.css", "../../styles/pair.css"),
+	sheet!("scan.css", "../../styles/scan.css"),
 	sheet!("style.css", "../../styles/style.css"),
 	sheet!("tern-prefs.css", "../../styles/prefs.css"),
 	sheet!("files.css", "../../styles/files.css"),
@@ -433,24 +435,26 @@ pub struct Tern {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub clawdi:         clawdi::Seen,
 	/// Auto update: the updater, where it stands, the Restart pills.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub update:         update::View,
 	/// The omp manager: where Tern's omp stands.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub omp:            omp::View,
 	/// Send to cloud: the running job, the machines, the progress pills.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud:          cloud::View,
 	/// The Cloud environment… sheet, while it is open.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud_env:      cloud_env::Sheet,
 	/// The Connect from mobile sheet ([`pair`]).
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	pub pair:           pair::Sheet,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub uploads:        upload::Uploads,
+	/// The in-app scanner for pairing codes ([`scan`]).
+	pub scan:           scan::Sheet,
 	/// What the git blocks and the Files pane's git tabs share.
 	pub git:            git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
@@ -563,18 +567,19 @@ impl Tern {
 			windows: windows::Window::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			clawdi: clawdi::Seen::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			update: update::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			omp: omp::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud: cloud::View::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_env: cloud_env::Sheet::default(),
-			#[cfg(all(unix, not(target_os = "ios")))]
+			#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 			pair: pair::Sheet::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
+			scan: scan::Sheet::default(),
 			git,
 			carly: carly::Carly::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -609,11 +614,11 @@ impl Tern {
 		hosts::mount(&mut app);
 		prefs::mount(&mut app);
 		gate::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::mount(&mut app);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud::mount(&mut app);
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		pair::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
@@ -679,14 +684,14 @@ impl Tern {
 		complete::sync(self);
 		crumbs::sync(self);
 		gate::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::sync(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud::sync(self);
 		carly::configure(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		daemon::offer(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.session.toast_repo_notes();
 		for toast in std::mem::take(&mut self.session.toasts) {
 			match toast.pane {
@@ -762,6 +767,7 @@ impl Tern {
 		file::poll(self);
 		procs::poll(self);
 		screen::poll(self);
+		scan::poll(self);
 		git::poll(self);
 		sqlite::poll(self);
 		notebook::poll(self);
@@ -773,19 +779,19 @@ impl Tern {
 		hosts::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		open::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		gate::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		picture::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		update::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		omp::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud::poll(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud_env::poll(self);
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		pair::poll(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		upload::poll(self);
@@ -805,7 +811,7 @@ impl Tern {
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		prefs::poll(self);
 		if self.session.take_window_reload() {
 			crate::plugins::reload(self);

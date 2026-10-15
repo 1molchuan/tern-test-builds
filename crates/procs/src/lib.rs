@@ -15,7 +15,7 @@
 //! where [`SUPPORTED`] is true (desktop macOS, Linux and Windows).
 //!
 //! ```no_run
-//! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+//! # #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 //! # {
 //! use std::{sync::Arc, time::Duration};
 //!
@@ -32,29 +32,29 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod gpu;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod monitor;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod sampler;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod signal;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod threads;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod users;
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use monitor::Monitor;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use sampler::Sampler;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use signal::signal;
 
 /// Whether this target can sample processes ([`Sampler`], [`Monitor`] and
 /// [`signal`] exist).
-pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
+pub const SUPPORTED: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// The most a group of processes could be given on this machine
 /// ([`capacity`]; Tern's tab resource limits).
@@ -67,7 +67,7 @@ pub struct Capacity {
 }
 
 /// This machine's [`Capacity`].
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn capacity() -> Capacity {
 	use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 

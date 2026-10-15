@@ -7,7 +7,7 @@ use stencil_encoding::hex;
 use crate::cloud::environment::Definition;
 
 /// Executes the Unix-only boot runtime.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub(crate) fn main(args: &[String]) -> std::process::ExitCode {
 	runtime::main(args)
 }
@@ -184,7 +184,7 @@ pub enum Source {
 		sha256: String,
 	},
 }
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod runtime {
 	use std::{
 		fs,

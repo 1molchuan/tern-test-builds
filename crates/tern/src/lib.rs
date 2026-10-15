@@ -37,18 +37,18 @@
 //! document; `web` boots it in a browser tab (wasm32), its panes in the
 //! daemon `tern web serve` fronts.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod account;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod acp;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod agents;
 #[cfg(not(target_arch = "wasm32"))]
 mod bounded;
 pub mod browse;
 pub mod canvas;
 pub mod changelog;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cloud;
 #[cfg(windows)]
 pub mod crashlog;
@@ -68,7 +68,7 @@ pub mod inbox;
 pub mod layout;
 pub mod limits;
 pub mod notebook;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;
 pub mod paste;
 pub mod pathlink;
@@ -76,18 +76,18 @@ mod pb;
 pub mod plugins;
 pub mod profile;
 pub mod program;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod sandbox;
 pub mod session;
 pub mod settings;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub mod snippet;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub mod ssh;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sshkey;
 pub mod themes;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 pub mod view;
 #[cfg(target_arch = "wasm32")]

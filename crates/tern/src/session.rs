@@ -954,7 +954,7 @@ pub struct Session {
 	/// ([`git`]).
 	pub repos:             stencil_git::repos::Repos,
 	/// The ACP agents this machine can open chats with ([`crate::agents`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub agents:            crate::agents::Agents,
 	/// Bumped when Tern itself may have made or removed a checkout (a
 	/// local command finished, a clone or init completed), so answers
@@ -992,7 +992,7 @@ pub struct Session {
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	plugins:               Option<plugin::Local>,
 }
 
@@ -1098,7 +1098,7 @@ impl Session {
 			git: crate::gitinfo::GitInfo::default(),
 			files: crate::filetree::Files::new(ephemeral),
 			repos,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			#[cfg(not(target_arch = "wasm32"))]
@@ -1112,7 +1112,7 @@ impl Session {
 			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
 		};
 		session.new_tab();
@@ -1167,7 +1167,7 @@ impl Session {
 		self.themes.watch(wake.clone());
 		// Headless sessions list no agents, so their output does not depend
 		// on this machine.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if !self.ephemeral {
 			self.agents.start(wake.clone(), &self.settings.agents);
 		}
@@ -1197,7 +1197,7 @@ impl Session {
 	/// iOS, where no daemon runs on the device: the remote hosts the last
 	/// launch used reconnect once the wake exists ([`Self::set_wake`]), the
 	/// first of them shown.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	pub fn remote_only(&mut self) {
 		self.restore.get_or_insert_with(hosts::Restore::default);
 	}
@@ -1528,7 +1528,7 @@ impl Session {
 			return;
 		};
 		// iOS runs no programs of its own: this device's panes wait for a host.
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if host == hosts::LOCAL {
 			pane.error = Some(String::from(
 				"Shells run on your hosts: add a machine running `tern remote serve` (⌃⌘N)",
@@ -1622,7 +1622,7 @@ impl Session {
 		let Some(wake) = self.wake.clone() else {
 			return;
 		};
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
 			self.start_block_here(id, &plugin, cwd);
 			return;
@@ -1667,7 +1667,7 @@ impl Session {
 			.collect();
 		let base_env = stencil_login::env::pane(program, &args);
 		// Tern's omp, once installed, is the `omp` every pane runs.
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		crate::omp::pane_path(&mut env, base_env);
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
@@ -3353,7 +3353,7 @@ impl Session {
 			self.settings = Settings::load();
 		}
 		self.repos.configure(&self.settings.git);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
@@ -3399,7 +3399,7 @@ impl Session {
 	pub fn save_settings(&mut self) {
 		self.touch();
 		self.repos.configure(&self.settings.git);
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
@@ -3572,7 +3572,7 @@ impl Session {
 						#[cfg(not(target_arch = "wasm32"))]
 						if local {
 							self.git.refresh(&pane.cwd);
-							#[cfg(not(target_os = "ios"))]
+							#[cfg(not(any(target_os = "ios", target_os = "android")))]
 							{
 								// It may also have made or removed a checkout.
 								self.checkout_epoch += 1;
@@ -3817,7 +3817,7 @@ impl Session {
 		}
 		changed |= self.poll_repos();
 		changed |= self.themes.poll();
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			changed |= self.agents.poll();
 		}
@@ -4859,7 +4859,7 @@ mod tests {
 	/// and a split into it do, a new tab's pane doesn't, and lifting the
 	/// limits restarts them unconfined. A daemon that would ignore the
 	/// limits starts nothing there and the pane says why.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn a_limited_tabs_panes_start_in_its_sandbox() {
 		use std::num::{NonZeroU16, NonZeroU32};

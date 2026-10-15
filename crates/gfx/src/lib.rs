@@ -71,6 +71,9 @@ const BACKENDS: wgpu::Backends = wgpu::Backends::BROWSER_WEBGPU;
 /// one is NVK on a Kepler GPU ([`gl_over_nvk_kepler`]).
 #[cfg(target_os = "linux")]
 const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
+/// Vulkan, with GL (EGL) where the device has no Vulkan driver.
+#[cfg(target_os = "android")]
+const BACKENDS: wgpu::Backends = wgpu::Backends::VULKAN.union(wgpu::Backends::GL);
 
 /// Backends [`Gpu::open`] tries in turn, each on an instance of its own,
 /// while [`BACKENDS`] has no hardware adapter the renderer runs on.

@@ -12,7 +12,7 @@
 //! when newer parked kernels push it out ([`MAX_PARKED`]). This build of
 //! the daemon on iOS runs none: it refuses every session.
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use std::{
 	collections::{BTreeMap, HashMap},
 	path::{Path, PathBuf},
@@ -26,9 +26,9 @@ use std::{
 
 use bytes::Bytes;
 use crossbeam_channel::Sender;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use parking_lot::Mutex;
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_notebook::{
 	Notebook, Output, Stream,
 	kernel::{self, Event, FigureFormat, Info, Kind, Process, RequestId},
@@ -36,50 +36,50 @@ use stencil_notebook::{
 };
 
 use super::{Daemon, queue};
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use super::{Note, park};
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::daemon::notebook::Running;
 use crate::daemon::{
 	notebook::{NotebookReply, NotebookRequest},
 	wire::Reply,
 };
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use crate::{daemon::identity::Actor, notebook::host};
 
 /// Most notebook sessions one client may keep open.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_NOTEBOOKS: usize = 32;
 /// Most kernels one client may run (started, starting or adopted).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_KERNELS: usize = 8;
 /// Most parked kernels per daemon: past it the oldest shuts down.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_PARKED: usize = 16;
 /// Most kernels starting at once per daemon.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_NOTEBOOK_STARTS: usize = 4;
 /// Most interpreter listings, exports, removals and namings running at
 /// once per daemon.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_NOTEBOOK_JOBS: usize = 8;
 /// How long a parked kernel waits for its window.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(super) const PARK_TTL: Duration = Duration::from_hours(1);
 /// Most bytes of a kernel's events kept for a resume.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const BACKLOG_BYTES: usize = 16 << 20;
 /// The largest event sent: a larger output becomes a note naming its size.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const NOTEBOOK_EVENT_MAX: usize = crate::daemon::wire::MAX_FRAME / 4;
 
 /// What a parked kernel waits under: the acting hop's actor, the window
 /// key, the client nonce and the block.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 type ParkKey = (Actor, String, u128, u64);
 
 /// A client's notebook session.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(Debug, Default)]
 pub(super) struct Session {
 	/// Its kernel (live or starting), a key into [`Kernels`].
@@ -87,7 +87,7 @@ pub(super) struct Session {
 }
 
 /// A kernel the daemon runs.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct Hosted {
 	/// Its key in [`Kernels`].
 	id:          u64,
@@ -111,7 +111,7 @@ struct Hosted {
 	backlog:     park::Backlog,
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Hosted {
 	/// Forwards `request`, noting its id.
 	fn forward(&mut self, request: &kernel::Request) {
@@ -178,7 +178,7 @@ impl Hosted {
 
 /// `events` with each run of stream chunks of one request and stream made
 /// one chunk.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn merged(events: Vec<Event>) -> Vec<Event> {
 	let mut out: Vec<Event> = Vec::with_capacity(events.len());
 	for event in events {
@@ -200,7 +200,7 @@ fn merged(events: Vec<Event>) -> Vec<Event> {
 
 /// `event`, or for an output past [`NOTEBOOK_EVENT_MAX`] a stderr note
 /// naming its size.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn capped(event: Event) -> Event {
 	let Event::Output { request, .. } = &event else {
 		return event;
@@ -219,7 +219,7 @@ fn capped(event: Event) -> Event {
 }
 
 /// A kernel starting on a worker.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct Starting {
 	/// The client and session that asked.
 	owner:  (u64, u64),
@@ -232,11 +232,11 @@ struct Starting {
 }
 
 /// A start's answer: the process and the interpreter it runs, or why not.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 type Started = Result<(Process, PathBuf), String>;
 
 /// The daemon's kernels: live, starting and parked.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub(super) struct Kernels {
 	/// Kernels someone holds, by id.
 	live:     HashMap<u64, Hosted>,
@@ -254,7 +254,7 @@ pub(super) struct Kernels {
 	jobs:     Arc<AtomicUsize>,
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Default for Kernels {
 	fn default() -> Self {
 		Self {
@@ -269,7 +269,7 @@ impl Default for Kernels {
 	}
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Kernels {
 	/// How many kernels client `client` runs or starts.
 	fn owned_by(&self, client: u64) -> usize {
@@ -305,7 +305,7 @@ impl Kernels {
 
 /// Shuts `kernels` down on a thread of their own: each gets its grace to
 /// exit, which must not hold up the loop.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn stop(kernels: Vec<Hosted>) {
 	if kernels.is_empty() {
 		return;
@@ -330,7 +330,7 @@ fn send_notebook(tx: &Sender<Bytes>, id: u64, reply: &NotebookReply) {
 }
 
 /// `path` as the string payloads carry, or why it can't be.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn path_string(path: PathBuf) -> Result<String, String> {
 	path
 		.into_os_string()
@@ -341,7 +341,7 @@ fn path_string(path: PathBuf) -> Result<String, String> {
 impl Daemon {
 	/// Hands client `from`'s notebook session `id` a request (see the
 	/// module docs); sessions past [`MAX_NOTEBOOKS`] are refused.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub(super) fn notebook_request(&mut self, from: u64, id: u64, json: &str) {
 		let request = match serde_json::from_str::<NotebookRequest>(json) {
 			Ok(request) => request,
@@ -432,7 +432,7 @@ impl Daemon {
 	}
 
 	/// Refuses notebook sessions: this device can't run Python.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	pub(super) fn notebook_request(&mut self, from: u64, id: u64, json: &str) {
 		let Some(client) = self.clients.get(&from) else {
 			return;
@@ -447,7 +447,7 @@ impl Daemon {
 	}
 
 	/// Client `from`'s session `id`'s live kernel.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_live(&mut self, from: u64, id: u64) -> Option<&mut Hosted> {
 		let kernel = self.clients.get(&from)?.notebooks.get(&id)?.kernel?;
 		self.kernels.live.get_mut(&kernel)
@@ -455,7 +455,7 @@ impl Daemon {
 
 	/// Ends the kernel client `from`'s session `id` holds or starts (a start
 	/// in flight is dropped when its worker answers).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_end(&mut self, from: u64, id: u64) {
 		let Some(kernel) = self
 			.clients
@@ -474,7 +474,7 @@ impl Daemon {
 
 	/// Starts a kernel for client `from`'s session `id` (`key`: nonce and
 	/// block) on a worker; [`Self::notebook_events`] takes the answer.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_start(
 		&mut self,
 		from: u64,
@@ -543,7 +543,7 @@ impl Daemon {
 
 	/// Forwards a kernel request of client `from`'s session `id`, in order
 	/// (queued while its kernel starts; dropped without one).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_forward(&mut self, from: u64, id: u64, request: kernel::Request) {
 		let Some(kernel) = self
 			.clients
@@ -565,7 +565,7 @@ impl Daemon {
 	/// actor, window key and `(nonce, block)`, hearing the events after
 	/// `seq`; `running: None` when none waits there or what it missed is
 	/// gone.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_attach(
 		&mut self,
 		from: u64,
@@ -631,7 +631,7 @@ impl Daemon {
 	/// Runs a notebook job on a worker (at most [`MAX_NOTEBOOK_JOBS`] at
 	/// once, else `refused`); its reply goes to client `from`'s session
 	/// `id`.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_job(
 		&self,
 		from: u64,
@@ -666,7 +666,7 @@ impl Daemon {
 	/// Kernel `kernel` has news: its start's answer, or events, numbered,
 	/// kept in its backlog and sent to its holder (a parked kernel's
 	/// backlog overflowing ends it).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub(super) fn notebook_events(&mut self, kernel: u64) {
 		self.notebook_started(kernel);
 		if let Some(hosted) = self.kernels.live.get_mut(&kernel) {
@@ -703,7 +703,7 @@ impl Daemon {
 	/// Takes kernel `kernel`'s start's answer once its worker gave it: the
 	/// kernel goes live (its queued requests sent) and its session hears
 	/// [`NotebookReply::Started`].
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn notebook_started(&mut self, kernel: u64) {
 		let answered = self
 			.kernels
@@ -777,7 +777,7 @@ impl Daemon {
 	/// Client `client` went: its kernels park for its reconnect, or shut
 	/// down when its window closed for good (`closed`); its starts are
 	/// dropped as their workers answer.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub(super) fn notebooks_gone(&mut self, client: u64, closed: bool) {
 		self.kernels.starting.retain(|_, s| s.owner.0 != client);
 		let held: Vec<u64> = self
@@ -801,7 +801,7 @@ impl Daemon {
 	}
 
 	/// Shuts down the kernels parked past [`PARK_TTL`].
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub(super) fn sweep_notebooks(&mut self) {
 		if self.kernels.parked.is_empty() {
 			return;
@@ -814,7 +814,7 @@ impl Daemon {
 	}
 }
 
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod tests {
 	use std::{
 		path::{Path, PathBuf},

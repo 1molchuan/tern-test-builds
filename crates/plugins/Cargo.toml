@@ -37,7 +37,7 @@ winnow.workspace = true
 # `tern.fetch`: blocking HTTP/1.1, one thread per request.
 ureq.workspace = true
 
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 crossbeam-channel.workspace = true
 # Plugin blocks' TSP blobs are named by their SHA-256.
 sha2.workspace = true

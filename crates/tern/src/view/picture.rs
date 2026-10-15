@@ -194,16 +194,16 @@ fn load(source: &Source) -> Result<Vec<PremulBitmap>, String> {
 			let bytes = read(path).map_err(|e| format!("{}: {e}", path.display()))?;
 			levels(&bytes)
 		},
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		Source::Url(url) => fetch(url),
-		#[cfg(target_os = "ios")]
+		#[cfg(any(target_os = "ios", target_os = "android"))]
 		Source::Url(url) => Err(format!("{url}: not fetched on iOS")),
 	}
 }
 
 /// The picture at `url`: from the cache, else downloaded (and cached once
 /// it decodes).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn fetch(url: &str) -> Result<Vec<PremulBitmap>, String> {
 	use sha2::{Digest, Sha256};
 	use stencil_encoding::hex;
@@ -272,7 +272,7 @@ fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 /// Writes `bytes` to `path` whole (a rename); failing only costs a refetch.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn store(path: &Path, bytes: &[u8]) {
 	let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
 	let stored = path

@@ -1,12 +1,17 @@
 //! Moving files to the user's trash and putting them back: `NSFileManager`
 //! on Apple platforms, the freedesktop.org trash specification on Linux and
-//! the Recycle Bin (`IFileOperation`) on Windows. Every call returns where
-//! the item went, so a trash can be undone with [`untrash`].
+//! the Recycle Bin (`IFileOperation`) on Windows; Android has no trash, so
+//! every trash fails there. Every call returns where the item went, so a
+//! trash can be undone with [`untrash`].
 
 use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{fs, io, path::Path};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+use android as imp;
 #[cfg(target_vendor = "apple")]
 mod apple;
 #[cfg(target_vendor = "apple")]
@@ -82,7 +87,7 @@ pub fn has_trash(path: &Path) -> bool {
 /// # Errors
 /// [`io::ErrorKind::AlreadyExists`] when `to` exists,
 /// [`io::ErrorKind::CrossesDevices`] across volumes, or the rename's error.
-#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 	imp::rename_new(from, to)
 }

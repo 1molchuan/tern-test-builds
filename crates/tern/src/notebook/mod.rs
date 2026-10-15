@@ -5,7 +5,7 @@
 //! process targets: the daemon serves it to other hosts' windows and this
 //! machine's view calls it directly.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod host;
 
 use std::path::{Path, PathBuf};

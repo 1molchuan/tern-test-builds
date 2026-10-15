@@ -220,16 +220,20 @@
 #[cfg(not(any(
 	target_os = "macos",
 	target_os = "ios",
+	target_os = "android",
 	windows,
 	target_os = "linux",
 	target_arch = "wasm32"
 )))]
-compile_error!("stencil-platform supports macOS, iOS, Windows, Linux and wasm32 only");
+compile_error!("stencil-platform supports macOS, iOS, Android, Windows, Linux and wasm32 only");
 
 mod accelerator;
 mod agent;
+#[cfg(target_os = "android")]
+pub mod android;
 mod associations;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod camera;
 pub mod console;
 #[cfg_attr(
 	target_os = "macos",
@@ -345,6 +349,8 @@ pub use input::{
 	PointerKind, PointerSample, ScrollPhase, SwipeDirection, keyboard_layout, vk::us_physical,
 };
 pub use instance::single_instance;
+#[cfg(target_os = "android")]
+pub use android::{Host, Proxy};
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
@@ -362,7 +368,7 @@ pub use system::{
 	Notification, PowerEvent, Progress,
 };
 pub use trash::Trashed;
-#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
+#[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 pub use trash::rename_new;
 #[cfg(not(target_arch = "wasm32"))]
 pub use trash::{has_trash, trash, untrash};
@@ -733,6 +739,17 @@ pub trait App: 'static {
 	/// after it. Wakes coalesce: one call stands for every wake posted since
 	/// the last one started, so drain all pending work, not one item.
 	fn wake(&mut self, _host: &mut Host) {}
+
+	/// Android: the system is destroying the window (the app left the
+	/// screen); drop the GPU surface. No frame is drawn until
+	/// [`surface_created`](Self::surface_created).
+	#[cfg(target_os = "android")]
+	fn surface_destroyed(&mut self, _host: &mut Host) {}
+
+	/// Android: a new window replaced the one destroyed; create the GPU
+	/// surface again. [`resized`](Self::resized) and a frame follow.
+	#[cfg(target_os = "android")]
+	fn surface_created(&mut self, _host: &mut Host) {}
 }
 
 /// The app's launch timer ([`set_launch_marker`]).
@@ -764,6 +781,14 @@ pub fn launch_mark(name: &'static str) {
 #[cfg(target_os = "macos")]
 pub fn run(options: WindowOptions, app: impl App) -> ! {
 	mac::run(options, Box::new(app))
+}
+
+/// Runs the NativeActivity [`android::set_activity`] handed over, driving
+/// its window with `app` until the system destroys the activity. Must be
+/// called on the thread `android_main` runs on; never returns.
+#[cfg(target_os = "android")]
+pub fn run(options: WindowOptions, app: impl App) -> ! {
+	android::run(options, Box::new(app))
 }
 
 /// Runs the UIKit application (`UIApplicationMain`), opening the window on

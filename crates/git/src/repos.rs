@@ -43,7 +43,7 @@ use crate::{
 	settings::GitSettings,
 	worker::Engine,
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::{
 	avatars::Avatars,
 	omp::{self, Omp},
@@ -154,7 +154,7 @@ pub enum Create {
 impl Create {
 	/// Runs it with `config` on this machine, then finds the new worktree's
 	/// root.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn run(&self, config: &GitConfig) -> Found {
 		let made = match self {
 			Self::Init { dir, branch } => crate::ops::init(config, dir, branch),
@@ -209,12 +209,12 @@ enum Route<'a> {
 	/// Through the host's link.
 	Link(&'a dyn Link),
 	/// In process ([`Repos::run_here`]).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Here,
 }
 
 /// This machine's in-process engine ([`Repos::run_here`]).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 struct Here {
 	/// Where snapshot caches live; `None` caches nothing.
 	cache:   Option<PathBuf>,
@@ -254,7 +254,7 @@ pub struct Repos {
 	/// Open repositories by place.
 	entries:      BTreeMap<Place, Entry>,
 	/// This machine's in-process engine, once [`Self::run_here`] started it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	here:         Option<Here>,
 	/// Commit help asked and not answered yet, by ticket: the repository
 	/// and the task.
@@ -297,7 +297,7 @@ impl Repos {
 			creating: None,
 			version: 1,
 			entries: BTreeMap::new(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			here: None,
 			asks: HashMap::new(),
 			gateways: BTreeMap::new(),
@@ -319,7 +319,7 @@ impl Repos {
 	/// `cache` (`None` caches nothing: ephemeral, headless sessions), and AI
 	/// help from one omp inference server started from the command `launch`
 	/// builds.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn run_here(&mut self, cache: Option<PathBuf>, launch: omp::Launcher) {
 		let local = omp::Local::new(Omp::new(launch), self.waker.callback());
 		self.gateways.insert(LOCAL, Ok(Box::new(local)));
@@ -423,7 +423,7 @@ impl Repos {
 
 	/// Whether host `host`'s repositories run in process: [`LOCAL`] without
 	/// a link, once [`Self::run_here`] was called.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn runs_here(&self, host: u8) -> bool {
 		host == LOCAL && self.here.is_some() && !self.linked(host)
 	}
@@ -434,7 +434,7 @@ impl Repos {
 		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
 			return Ok(Route::Link(link.as_ref()));
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if self.runs_here(host) {
 			return Ok(Route::Here);
 		}
@@ -540,7 +540,7 @@ impl Repos {
 				link.find(&dir.root, &config.for_remote(), Box::new(done));
 				None
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Ok(Route::Here) => {
 				let path = dir.root.clone();
 				std::thread::Builder::new()
@@ -572,7 +572,7 @@ impl Repos {
 			Route::Link(link) => {
 				RepoSession::with_engine(root.clone(), link.open(&root.root, config.for_remote()))
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Route::Here => {
 				let cache = self.here.as_ref().and_then(|here| here.cache.clone());
 				RepoSession::open(root.root.clone(), config, cache, &self.waker)
@@ -737,7 +737,7 @@ impl Repos {
 				link.create(how, &config.for_remote(), Box::new(done));
 				None
 			},
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Ok(Route::Here) => std::thread::Builder::new()
 				.name(String::from("git-create"))
 				.spawn(move || {
@@ -777,7 +777,7 @@ impl Repos {
 			link.avatar(email, github);
 			return;
 		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if self.runs_here(host)
 			&& let Some(here) = &self.here
 		{
@@ -798,12 +798,12 @@ impl Repos {
 			.values()
 			.filter_map(|linked| linked.link.as_ref())
 			.flat_map(|link| link.avatars());
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		let here = self
 			.here
 			.as_ref()
 			.map_or_default(|here| here.avatars.lock().as_ref().map_or_default(Avatars::drain));
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let here = Vec::new();
 		linked.chain(here).collect()
 	}

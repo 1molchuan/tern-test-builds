@@ -53,7 +53,7 @@ pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
 /// [`ServerMsg::Denied`]'s reason for every refused authentication,
 /// whatever the cause (the server's log says which): no key or identity
 /// may log in, or the proof failed.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub(super) const DENIED: &str = "permission denied";
 /// [`ServerMsg::Denied`]'s reason when the client authenticated but its
 /// session could not start (the login, PAM, the user's daemon).
@@ -334,7 +334,7 @@ impl From<pb::Service> for Service {
 	}
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl From<&crate::update::Offer> for Build {
 	fn from(offer: &crate::update::Offer) -> Self {
 		Self {
@@ -350,7 +350,7 @@ impl From<&crate::update::Offer> for Build {
 	}
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl From<Build> for crate::update::Offer {
 	fn from(b: Build) -> Self {
 		Self {
@@ -411,7 +411,7 @@ pub(super) async fn write_frame(
 /// # Errors
 /// When the stream fails, or the frame is too large or not a message this
 /// build handles.
-#[cfg(any(all(unix, not(target_os = "ios")), test))]
+#[cfg(any(all(unix, not(any(target_os = "ios", target_os = "android"))), test))]
 pub(super) async fn read_client(r: &mut (impl AsyncRead + Unpin)) -> io::Result<ClientMsg> {
 	let payload = read_frame(r, MAX_AUTH_FRAME).await?;
 	decode::<pb::ClientMsg, _>(&payload)

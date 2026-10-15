@@ -17,7 +17,7 @@ stencil-image.workspace = true
 tracing.workspace = true
 
 # Hosting a screen: the session engine's thread and its queues.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 crossbeam-channel.workspace = true
 
 # macOS hosts.

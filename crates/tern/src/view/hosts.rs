@@ -49,14 +49,14 @@ use crate::{
 	session::hosts::{self, Host, HostId, HostState},
 };
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod setup;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod update;
 
 /// Whether this build sets machines up over SSH (not in a browser tab or
 /// on iOS, which have no ssh to run).
-const SETUP: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios")));
+const SETUP: bool = cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
 /// Gap between the popover and the viewport edge (px).
 const EDGE: f32 = 8.0;
@@ -88,16 +88,16 @@ impl Pick {
 
 	/// Whether host `host` is one to pick.
 	#[cfg_attr(
-		any(target_arch = "wasm32", target_os = "ios"),
+		any(target_arch = "wasm32", target_os = "ios", target_os = "android"),
 		expect(clippy::missing_const_for_fn, reason = "the desktop asks for a host's update")
 	)]
 	pub fn lists(self, app: &Tern, host: &Host) -> bool {
 		match self {
 			Self::Switch | Self::NewSession => true,
 			Self::Disconnect => !host.is_local(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Update => update::offered(app, host.id).is_some(),
-			#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::Update => {
 				let _ = app;
 				false
@@ -198,10 +198,10 @@ struct Dialog {
 	/// The host state last shown (host, state, a setup showing).
 	shown:    Option<(Option<HostId>, Option<HostState>, bool)>,
 	/// The setup step.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup:    setup::Panel,
 	/// iOS: the row showing this device's public key, once built.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	device:   Option<NodeId>,
 	/// What held focus when it opened (it gets it back on cancel).
 	prev:     Option<NodeId>,
@@ -271,7 +271,7 @@ pub struct Hosts {
 	/// What the palette's Hosts scope does.
 	pub pick:  Pick,
 	/// Updates of remote hosts under way.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	updates:   update::Updates,
 }
 
@@ -926,7 +926,7 @@ pub fn disconnect(app: &mut Tern, id: HostId) {
 	else {
 		return;
 	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if let Some(machine) = super::cloud::machine_of(app, id).map(|m| m.sandbox.clone()) {
 		super::ask::discard(app, id, machine, &name);
 		return;
@@ -958,12 +958,12 @@ pub fn pick(app: &mut Tern, id: HostId) {
 			app.session.new_space_on(id, None);
 		},
 		Pick::Disconnect => return disconnect(app, id),
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Pick::Update => {
 			app.hosts.pick = Pick::Switch;
 			return update::start(app, id);
 		},
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		Pick::Update => {},
 	}
 	app.hosts.pick = Pick::Switch;
@@ -1066,7 +1066,7 @@ fn mount_dialog(app: &mut Tern) {
 		print: r.print,
 		..Dialog::default()
 	};
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::mount(app, r.card);
 }
 
@@ -1075,7 +1075,7 @@ fn mount_dialog(app: &mut Tern) {
 pub fn open_dialog(app: &mut Tern, address: &str) {
 	palette::close(app);
 	close_popover(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
 	let prev = app.ui.focused();
 	let d = &mut app.hosts.dialog;
@@ -1094,7 +1094,7 @@ pub fn open_dialog(app: &mut Tern, address: &str) {
 	if !app.session.is_ephemeral() {
 		discover(app);
 	}
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	show_device_key(app);
 	render_peers(app);
 	sync_dialog(app);
@@ -1104,7 +1104,7 @@ pub fn open_dialog(app: &mut Tern, address: &str) {
 /// iOS: shows this device's public key (the line the host's
 /// `authorized_keys` needs) under the address fields, with a Copy button;
 /// built the first time the dialog opens.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 fn show_device_key(app: &mut Tern) {
 	if app.hosts.dialog.device.is_some() {
 		return;
@@ -1161,9 +1161,9 @@ fn discover(app: &mut Tern) {
 		.spawn(move || {
 			let _span = tracing::debug_span!("host_discovery").entered();
 			tracing::debug!("host discovery started");
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			let ssh = crate::daemon::remote::ssh_hosts();
-			#[cfg(target_os = "ios")]
+			#[cfg(any(target_os = "ios", target_os = "android"))]
 			let ssh = Vec::new();
 			let _ = tx.send(Found::Ssh(ssh));
 			if let Some(wake) = &wake {
@@ -1205,7 +1205,7 @@ pub fn poll(app: &mut Tern) {
 			Found::Peers(peers) => set_peers(app, peers),
 		}
 	}
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	{
 		setup::poll(app);
 		update::poll(app);
@@ -1395,7 +1395,7 @@ fn press_primary(app: &mut Tern) {
 	match primary(app) {
 		Primary::Connect => submit(app),
 		Primary::SetUp | Primary::SetUpInstead => {
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			setup::start_typed(app);
 		},
 	}
@@ -1428,7 +1428,7 @@ fn trust(app: &mut Tern) {
 /// Cancel: a host still waiting on its key is dropped, a setup running
 /// stops.
 fn cancel_dialog(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::cancel(app);
 	let d = &mut app.hosts.dialog;
 	let root = d.root;
@@ -1471,7 +1471,7 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				.pending
 				.and_then(|id| app.session.host(id))
 				.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			if !verifying && setup::showing(app) {
 				setup::enter(app);
 				ev.prevent();
@@ -1484,7 +1484,7 @@ fn dialog_key(app: &mut Tern, ev: &mut Event) {
 				press_primary(app);
 			}
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some(Key::Escape) if setup::showing(app) => setup::back(app),
 		Some(Key::Escape) => cancel_dialog(app),
 		_ => return,
@@ -1543,7 +1543,7 @@ pub fn follow(app: &mut Tern, id: HostId) {
 
 /// Opens the dialog setting `destination` up over SSH with no engine
 /// behind it (automation: [`setup_events`] plays its news).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn stage_setup(app: &mut Tern, destination: &str) {
 	if !dialog_open(app) {
 		open_dialog(app, destination);
@@ -1552,7 +1552,7 @@ pub fn stage_setup(app: &mut Tern, destination: &str) {
 }
 
 /// Plays setup news `events` on the setup the dialog shows (automation).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn setup_events(app: &mut Tern, events: Vec<crate::daemon::remote::SetupEvent>) {
 	setup::apply(app, events);
 }
@@ -1566,11 +1566,11 @@ fn show_error(app: &mut Tern, error: &str) {
 
 /// Whether the dialog shows a setup's steps.
 const fn setting_up(app: &Tern) -> bool {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	{
 		setup::showing(app)
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	{
 		let _ = app;
 		false
@@ -1590,7 +1590,7 @@ fn sync_dialog(app: &mut Tern) {
 	let verifying = pending
 		.and_then(|id| app.session.host(id))
 		.is_some_and(|h| matches!(h.state, HostState::Verify(_)));
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	setup::sync(app, verifying);
 	let setting_up = setting_up(app);
 	let host = pending.and_then(|id| app.session.host(id));
@@ -1624,7 +1624,7 @@ fn sync_dialog(app: &mut Tern) {
 		},
 		Some(HostState::Connected) => {
 			ui.set_attr(error, "hidden", true);
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			setup::cancel(app);
 			let root = app.hosts.dialog.root;
 			app.hosts.dialog.pending = None;
@@ -1646,9 +1646,9 @@ fn sync_dialog(app: &mut Tern) {
 pub fn state(app: &Tern) -> serde_json::Value {
 	let dialog = dialog_open(app).then(|| {
 		let host = app.hosts.dialog.pending.and_then(|id| app.session.host(id));
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		let setup = setup::state(app);
-		#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+		#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 		let setup = serde_json::Value::Null;
 		serde_json::json!({
 			"address": address(app),
@@ -1678,7 +1678,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 
 /// How host `id` is offered an update, or how its update goes, for
 /// automation.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn update_state(app: &Tern, id: HostId) -> serde_json::Value {
 	if let Some(status) = update::status(app, id) {
 		return serde_json::Value::String(update::describe(&status));
@@ -1691,7 +1691,7 @@ fn update_state(app: &Tern, id: HostId) -> serde_json::Value {
 }
 
 /// None: this client updates no host.
-#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 const fn update_state(_: &Tern, _: HostId) -> serde_json::Value {
 	serde_json::Value::Null
 }

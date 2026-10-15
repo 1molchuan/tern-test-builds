@@ -73,10 +73,10 @@ use crate::{
 
 /// Whether this build is the phone client: its compact windows take the
 /// shell.
-const CLIENT: bool = cfg!(target_os = "ios");
+const CLIENT: bool = cfg!(any(target_os = "ios", target_os = "android"));
 /// Whether this build runs no programs of its own
 /// ([`crate::limits::this_room`]): its sessions wait for a host.
-const HOSTLESS: bool = cfg!(target_os = "ios");
+const HOSTLESS: bool = cfg!(any(target_os = "ios", target_os = "android"));
 /// The widest window that takes the shell (px): an iPhone in portrait, an
 /// iPad's Slide Over.
 const COMPACT: f32 = 600.0;
@@ -383,6 +383,11 @@ pub fn mount(app: &mut Tern) {
 			on:pointermove={press_move} on:pointerup={release} on:pointercancel={release}/>
 	);
 	let panel = app.regions.panel;
+	let step = if stencil_platform::camera::SUPPORTED {
+		"Tap Scan code and point this device at the code."
+	} else {
+		"Point this device's Camera at the code and open it in Tern."
+	};
 	let hello = ui!(ui, panel =>
 		<section class="tn-hello" aria-labelledby="tn-hello-t" hidden>
 			<div class="hl-card">
@@ -391,15 +396,19 @@ pub fn mount(app: &mut Tern) {
 				<p class="hl-lead">"Tern here runs the sessions on your Mac or PC."</p>
 				<ol class="hl-steps">
 					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
-					<li><span class="hl-n">"2"</span><span>"Point this device's Camera at the code and open it in Tern."</span></li>
+					<li><span class="hl-n">"2"</span><span>{step}</span></li>
 				</ol>
+				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| super::scan::open(app)}>
+					<i:scan-qr/>"Scan code"
+				</button>
 				<button class="btn hl-add" on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}>
 					<i:server/>"Add a host by address"
 				</button>
 			</div>
 		</section>
-	)
-	.root;
+	);
+	ui.set_attr(hello.scan, "hidden", !stencil_platform::camera::SUPPORTED);
+	let hello = hello.root;
 	app.phone.hello = hello;
 	app.phone.win = win;
 	app.phone.bar = Bar {

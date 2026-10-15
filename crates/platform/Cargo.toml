@@ -88,6 +88,13 @@ wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 xkbcommon-dl.workspace = true
 
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity.workspace = true
+jni.workspace = true
+libc.workspace = true
+ndk.workspace = true
+ndk-sys.workspace = true
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
 wasm-bindgen.workspace = true

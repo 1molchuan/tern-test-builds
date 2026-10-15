@@ -2731,7 +2731,7 @@ mod tests {
 		assert_eq!(shown(&s).len(), 3);
 	}
 
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn a_sent_tab_opens_with_its_splits_sizes_focus_name_and_color() {
 		use crate::{

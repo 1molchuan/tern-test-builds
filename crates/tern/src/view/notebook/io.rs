@@ -16,13 +16,13 @@ use std::path::{Path, PathBuf};
 
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_notebook::store;
 use stencil_notebook::{Notebook, store::Export};
 use stencil_window::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{Phase, kernel, model::Model};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::notebook::host;
 use crate::{
 	daemon::notebook::{NotebookReply, NotebookRequest},
@@ -503,7 +503,7 @@ fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 /// Removes the notebook a rename left behind, with its checkpoint: on a
 /// worker here, by its host's daemon elsewhere.
 fn remove(app: &mut Tern, old: FileRef) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if kernel::runs_here(old.host) {
 		let spawned = std::thread::Builder::new()
 			.name(String::from("notebook-remove"))
@@ -944,7 +944,7 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 	};
 	let host = host_of(id);
 	if kernel::runs_here(host) {
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		export_here(app, nb, what, path);
 	} else {
 		let notebook = nb.to_json();
@@ -959,7 +959,7 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 }
 
 /// Writes `nb`'s export to `path` on this machine, on a worker.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn export_here(app: &mut Tern, nb: Notebook, what: Export, path: &Path) {
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let wake = app.notebooks.wake();
@@ -1048,7 +1048,7 @@ pub fn new_notebook(app: &mut Tern) {
 /// elsewhere (the block opens when the name arrives).
 pub fn create_in(app: &mut Tern, dir: FileRef) {
 	let taken = app.session.notebook_paths(dir.host);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if kernel::runs_here(dir.host) {
 		let path = host::untitled(&dir.path, &taken);
 		open_untitled(app, FileRef { host: dir.host, path });

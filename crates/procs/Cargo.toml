@@ -12,12 +12,12 @@ serde.workspace = true
 
 # Browsers and iOS have no process table to sample: only the data types build
 # there.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 parking_lot.workspace = true
 sysinfo.workspace = true
 tracing.workspace = true
 
-[target.'cfg(all(unix, not(target_os = "ios")))'.dependencies]
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
 libc.workspace = true
 
 # Per-process GPU time and device utilization (IOAccelerator registry entries).

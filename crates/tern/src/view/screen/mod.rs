@@ -82,7 +82,7 @@ const ACCESSIBILITY: &str =
 
 /// A session hosted in this process: the engine and the mirror its frames
 /// decode into.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 struct Local {
 	/// The host's side.
 	server: stencil_screen::Server,
@@ -95,7 +95,7 @@ enum Link {
 	/// The pane's host's daemon.
 	Daemon(ScreenSession),
 	/// This process (headless runs, which attach no daemon).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Local(Box<Local>),
 }
 
@@ -104,7 +104,7 @@ impl Link {
 	fn send(&self, request: Request) {
 		match self {
 			Self::Daemon(session) => session.send(request),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(local) => local.server.send(request),
 		}
 	}
@@ -113,7 +113,7 @@ impl Link {
 	fn try_recv(&self) -> Option<Event> {
 		match self {
 			Self::Daemon(session) => session.try_recv(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(local) => loop {
 				let event = local.server.try_recv()?;
 				if let Some(event) = local.mirror.apply(event) {
@@ -127,7 +127,7 @@ impl Link {
 	fn mirror(&self) -> &Mirror {
 		match self {
 			Self::Daemon(session) => session.mirror(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Local(local) => &local.mirror,
 		}
 	}
@@ -495,7 +495,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 			tracing::debug!(id, host, "screen session opening");
 			view.link = Some(Link::Daemon(client.screen_session()));
 		},
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		(None, None) if here => {
 			let Some(wake) = wake else {
 				return;
@@ -514,7 +514,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		},
 		_ => {},
 	}
-	#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let _ = (here, wake);
 	let Some(applied) = view
 		.applied

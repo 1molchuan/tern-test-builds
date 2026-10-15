@@ -11,7 +11,7 @@
 //! surface's view or its code block ([`forget`]); Stop interrupts it
 //! ([`stop`]). Windows, iOS and the browser run nothing: Run reports why.
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 use std::sync::Arc;
 
 use stencil_surface::{Ran, RunId, Shell};
@@ -19,7 +19,7 @@ use stencil_term::SurfaceId;
 use stencil_window::Wake;
 
 use super::Tern;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 use crate::snippet::{End, Snippet};
 use crate::{
 	program::Program,
@@ -33,15 +33,15 @@ const ELSEWHERE: &str = "code runs only for programs on this machine";
 #[derive(Default)]
 pub struct Runs {
 	/// Wakes the window when a run has something to show.
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	wake: Option<Wake>,
 	/// The runs under way.
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	jobs: Vec<Job>,
 }
 
 /// One run under way.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 struct Job {
 	/// Its pane.
 	pane:    u64,
@@ -53,7 +53,7 @@ struct Job {
 	snippet: Snippet,
 }
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 impl Job {
 	/// Whether it is run `id` of surface `surface` in pane `pane`.
 	fn is(&self, pane: u64, surface: SurfaceId, id: RunId) -> bool {
@@ -65,11 +65,11 @@ impl Runs {
 	/// Sets the window's wake, which runs call when they have something to
 	/// show.
 	pub fn set_wake(&mut self, wake: Wake) {
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		{
 			self.wake = Some(wake);
 		}
-		#[cfg(not(all(unix, not(target_os = "ios"))))]
+		#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 		let _ = wake;
 	}
 }
@@ -78,7 +78,7 @@ impl Runs {
 /// ([`stencil_surface::Env::run_code`]): its program runs on this machine,
 /// in a directory here, and is not a connection to another one (ssh).
 pub fn here(session: &Session, pane: u64) -> bool {
-	cfg!(all(unix, not(target_os = "ios")))
+	cfg!(all(unix, not(any(target_os = "ios", target_os = "android"))))
 		&& hosts::on_this_machine(hosts::host_of(pane))
 		&& session.pane(pane).is_some_and(|p| {
 			p.cwd_host.is_none()
@@ -93,7 +93,7 @@ pub fn here(session: &Session, pane: u64) -> bool {
 /// `code` with `shell` in the pane's folder; a pane that doesn't offer Run
 /// ([`here`]) reports why at once.
 pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Shell, code: String) {
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	if here(&app.session, pane)
 		&& let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone())
 	{
@@ -103,35 +103,35 @@ pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Sh
 		app.runs.jobs.push(Job { pane, surface, id, snippet });
 		return;
 	}
-	#[cfg(not(all(unix, not(target_os = "ios"))))]
+	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 	let _ = (shell, code);
 	report(app, pane, surface, id, Ran::Failed(ELSEWHERE));
 }
 
 /// Interrupts run `id` of surface `surface` of pane `pane` (Stop).
 #[cfg_attr(
-	not(all(unix, not(target_os = "ios"))),
+	not(all(unix, not(any(target_os = "ios", target_os = "android")))),
 	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
 )]
 pub fn stop(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	if let Some(job) = app.runs.jobs.iter().find(|job| job.is(pane, surface, id)) {
 		job.snippet.interrupt();
 	}
-	#[cfg(not(all(unix, not(target_os = "ios"))))]
+	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 	let _ = (app, pane, surface, id);
 }
 
 /// Ends run `id` of surface `surface` of pane `pane`, whose code block is
 /// gone: it is killed and reports nothing more.
 #[cfg_attr(
-	not(all(unix, not(target_os = "ios"))),
+	not(all(unix, not(any(target_os = "ios", target_os = "android")))),
 	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
 )]
 pub fn forget(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	app.runs.jobs.retain(|job| !job.is(pane, surface, id));
-	#[cfg(not(all(unix, not(target_os = "ios"))))]
+	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 	let _ = (app, pane, surface, id);
 }
 
@@ -141,11 +141,11 @@ pub fn forget(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId) {
 /// ended go, and so do those whose pane or surface view is gone (killing
 /// them). True when a view was shown anything: the pane views sync again.
 #[cfg_attr(
-	not(all(unix, not(target_os = "ios"))),
+	not(all(unix, not(any(target_os = "ios", target_os = "android")))),
 	expect(clippy::missing_const_for_fn, reason = "only a Unix desktop runs code blocks")
 )]
 pub fn poll(app: &mut Tern) -> bool {
-	#[cfg(all(unix, not(target_os = "ios")))]
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	{
 		if app.runs.jobs.is_empty() {
 			return false;
@@ -178,7 +178,7 @@ pub fn poll(app: &mut Tern) -> bool {
 		});
 		shown
 	}
-	#[cfg(not(all(unix, not(target_os = "ios"))))]
+	#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 	{
 		let _ = app;
 		false

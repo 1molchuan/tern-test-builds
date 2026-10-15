@@ -31,7 +31,7 @@ use crate::{
 	repos::Place as RepoPlace,
 	worker::{Engine, Event, Job},
 };
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::{Repo, Waker, worker::Worker};
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
@@ -527,7 +527,7 @@ impl AiStaging {
 
 impl RepoSession {
 	/// Opens `root` (already resolved to a toplevel) and starts loading it.
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn open(
 		root: PathBuf,
 		config: GitConfig,

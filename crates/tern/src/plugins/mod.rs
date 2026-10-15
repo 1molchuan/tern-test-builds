@@ -60,7 +60,7 @@ pub fn dir() -> Option<PathBuf> {
 	if overridden.is_some() {
 		return overridden;
 	}
-	if cfg!(target_os = "ios") {
+	if cfg!(any(target_os = "ios", target_os = "android")) {
 		return stencil_platform::user::home().map(|home| home.join("Documents").join("Plugins"));
 	}
 	crate::settings::config_dir().map(|dir| dir.join("plugins"))
@@ -97,7 +97,7 @@ pub fn switches_for(session: &Session) -> Switches {
 /// Its command, directory, raw output, width and (once done) exit status,
 /// for a worker that never saw its capture; `None` for a surface that is
 /// no lens block.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn lens_seed(
 	surface: &stencil_term::surface::Surface,
 ) -> Option<stencil_plugins::host::LensSeed> {

@@ -301,7 +301,7 @@ pub(super) fn transport(idle: Duration, bidi: u32, uni: u32) -> QuicTransportCon
 ///
 /// # Errors
 /// When the sockets cannot be bound.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub(super) async fn server(
 	secret: iroh::SecretKey,
 	infra: &Infra,
@@ -335,13 +335,13 @@ pub(super) async fn server(
 
 /// How long the relay may be out of reach (from the start, or after it
 /// was connected) before that is worth a warning.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 const RELAY_GRACE: Duration = Duration::from_secs(15);
 
 /// Logs the service's relay connection: when it is up, and one warning
 /// (with why) per outage longer than [`RELAY_GRACE`]. Ends with the
 /// endpoint.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 async fn watch_relay(mut status: impl iroh::Watcher<Value = Vec<RelayStatus>>, relay: RelayUrl) {
 	// Since when the relay is out of reach, and whether that was said.
 	let mut down = Some(tokio::time::Instant::now());
@@ -389,16 +389,16 @@ fn relay_error(status: &[RelayStatus]) -> String {
 
 /// The first wait before publishing again after a failure; it doubles with
 /// each failure in a row, up to the republish interval.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 const PUBLISH_RETRY: Duration = Duration::from_secs(1);
 /// How long one publish may take (the HTTP client has no timeout: a
 /// server that takes the connection and never answers would hold it).
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The service's publisher to a pkarr server (iroh's, with backoff and
 /// logging of our own: see [`publish`]).
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 #[derive(Debug)]
 struct Publisher {
 	/// The pkarr server.
@@ -410,7 +410,7 @@ struct Publisher {
 
 /// [`Publisher`] at work: iroh hands it the endpoint's addresses when they
 /// change; its task publishes them.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 #[derive(Debug)]
 struct Publishing {
 	/// The latest addresses, for the task.
@@ -421,14 +421,14 @@ struct Publishing {
 	task:   tokio::task::AbortHandle,
 }
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 impl Drop for Publishing {
 	fn drop(&mut self) {
 		self.task.abort();
 	}
 }
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 impl iroh::address_lookup::AddressLookupBuilder for Publisher {
 	fn into_address_lookup(
 		self,
@@ -453,7 +453,7 @@ impl iroh::address_lookup::AddressLookupBuilder for Publisher {
 	}
 }
 
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 impl iroh::address_lookup::AddressLookup for Publishing {
 	fn publish(&self, data: &iroh::address_lookup::EndpointData) {
 		let data = data.apply_filter(&self.filter).into_owned();
@@ -466,7 +466,7 @@ impl iroh::address_lookup::AddressLookup for Publishing {
 /// interval. A failure is retried with backoff from [`PUBLISH_RETRY`], and
 /// warned about once per run of failures (the first: what failed, where,
 /// and the proxy hint); the endpoint serves through its relay meanwhile.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 async fn publish(
 	client: PkarrRelayClient,
 	pkarr: Url,

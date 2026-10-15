@@ -30,9 +30,9 @@ objc2-quartz-core.workspace = true
 objc2-metal.workspace = true
 
 # Vulkan (Mesa's drivers, lavapipe without a GPU) with GL (EGL) as the
-# fallback on Linux; on Windows, Vulkan and GL (WGL) behind DX12 where it has
-# no hardware adapter (`fallbacks`).
-[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# fallback on Linux and Android; on Windows, Vulkan and GL (WGL) behind DX12
+# where it has no hardware adapter (`fallbacks`).
+[target.'cfg(any(target_os = "linux", target_os = "android", windows))'.dependencies]
 wgpu = { workspace = true, features = ["gles", "vulkan"] }
 
 # Whether the process runs on the interactive desktop (`interactive`).

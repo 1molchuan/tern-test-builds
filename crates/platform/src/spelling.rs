@@ -24,6 +24,8 @@
 
 use std::ops::Range;
 
+#[cfg(target_os = "android")]
+use crate::android::spelling as imp;
 #[cfg(target_os = "ios")]
 use crate::ios::spelling as imp;
 #[cfg(target_os = "linux")]

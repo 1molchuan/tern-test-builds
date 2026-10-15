@@ -225,7 +225,7 @@ pub fn doc(owner: &str, field: &str) -> String {
 		include_str!("notebook.rs"),
 		include_str!("sqlite.rs"),
 		include_str!("../../../term/src/prompt_bar/design.rs"),
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		include_str!("cloud.rs"),
 		include_str!("../../../git/src/settings.rs"),
 	];

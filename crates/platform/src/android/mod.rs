@@ -1,0 +1,493 @@
+//! NativeActivity host: the activity's one window, its `ANativeWindow` as
+//! the GPU surface, and the activity's looper as the event loop
+//! (`android-activity`). The library's `android_main` hands the activity
+//! over ([`set_activity`]) before [`run`](crate::run).
+//!
+//! The system destroys the window whenever the app leaves the screen and
+//! creates a new one when it returns: the app hears
+//! [`App::surface_destroyed`](crate::App::surface_destroyed) and
+//! [`App::surface_created`](crate::App::surface_created) around it, and no
+//! frame is drawn meanwhile. NativeActivity's surface includes the system
+//! bars; its content rectangle defines the visible view inside that surface
+//! and above the software keyboard (`adjustResize`).
+//!
+//! Input: fingers and styluses are touch and pen pointers through the iOS
+//! host's gesture recognizer (a second finger pinches or swipes unless the
+//! document asked for raw touches), a mouse is the mouse, its wheel
+//! scrolls. Keys arrive with their evdev scan codes mapped to `kVK_*` codes
+//! as on Linux, under the PC keymap; Back is Escape. Text comes from the
+//! characters of key presses (the software keyboard's included). There is
+//! no clipboard, menu sheet, dialog, notification, web view or
+//! accessibility adapter yet. The back camera streams through camera2
+//! ([`crate::camera`]).
+
+pub mod associations;
+pub(crate) mod camera;
+#[path = "../ios/gesture.rs"]
+#[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
+mod gesture;
+mod host;
+mod input;
+pub mod secrets;
+pub mod spelling;
+
+use std::{
+	cell::{Cell, RefCell},
+	rc::Rc,
+	sync::{
+		Arc, OnceLock,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::Duration,
+};
+
+/// The NativeActivity glue: what `android_main` receives.
+pub use android_activity::AndroidApp;
+use android_activity::{
+	InputStatus, MainEvent, PollEvent,
+	input::InputEvent,
+	ndk::{configuration::UiModeNight, native_window::NativeWindow},
+};
+pub use host::{Host, Proxy};
+
+use crate::{App, Event, Point, Rect, Size, WindowOptions, conventions::Press, menu::Entry};
+
+/// The activity `android_main` received.
+static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
+
+/// Hands the activity `android_main` received to the host; call it before
+/// [`run`](crate::run).
+pub fn set_activity(activity: AndroidApp) {
+	if ACTIVITY.set(activity).is_err() {
+		tracing::warn!("activity already set");
+	}
+}
+
+/// The activity [`set_activity`] handed over.
+pub fn activity() -> Option<&'static AndroidApp> {
+	ACTIVITY.get()
+}
+
+/// Seconds on `CLOCK_MONOTONIC`, the clock of input events' times.
+pub(crate) fn now() -> f64 {
+	let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+	// SAFETY: `clock_gettime` writes a `timespec` through a valid pointer.
+	unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &raw mut time) };
+	time.tv_sec as f64 + time.tv_nsec as f64 / 1e9
+}
+
+/// What the host and the app's [`Host`] share.
+pub(crate) struct State {
+	/// The activity.
+	activity:      AndroidApp,
+	/// Its window, while it has one.
+	window:        RefCell<Option<NativeWindow>>,
+	/// The view's size in points.
+	size:          Cell<Size>,
+	/// The full native surface's last measured size, in device pixels.
+	surface_size:  Cell<[u32; 2]>,
+	/// Visible content inside that surface, in device pixels.
+	content:       Cell<[u32; 4]>,
+	/// A content callback has supplied geometry for this surface size.
+	content_valid: Cell<bool>,
+	/// Device pixels per point.
+	scale:         Cell<f64>,
+	/// The night theme is in effect.
+	dark:          Cell<bool>,
+	/// Icon contrast last requested for the system bars.
+	light_bars:    Cell<Option<bool>>,
+	/// A frame was requested.
+	frame:         Cell<bool>,
+	/// When a timed frame is due ([`now`]'s clock).
+	due:           Cell<Option<f64>>,
+	/// The caret while text input is on.
+	caret:         Cell<Option<Rect>>,
+	/// The software keyboard is shown.
+	keyboard:      Cell<bool>,
+	/// A finger touched the view since text input last changed.
+	touched:       Cell<bool>,
+	/// The window menu's resolved entries (accelerators).
+	menu:          RefCell<Vec<Entry>>,
+	/// Events posted during a callback, delivered after it.
+	posted:        RefCell<Vec<Event>>,
+	/// When the event being delivered happened.
+	event_time:    Cell<Option<f64>>,
+	/// Touch contacts and their gestures.
+	fingers:       RefCell<gesture::Fingers>,
+	/// The last mouse, touch or pen press (multi-click counting).
+	last_press:    Cell<Option<Press>>,
+	/// Where the mouse is, while over the view.
+	mouse:         Cell<Option<Point>>,
+	/// Set while a [`Proxy::wake`] waits for the loop.
+	wake_queued:   Arc<AtomicBool>,
+}
+
+impl State {
+	/// The state of `activity` before its window exists.
+	fn new(activity: AndroidApp) -> Self {
+		Self {
+			activity,
+			window: RefCell::new(None),
+			size: Cell::new(Size::default()),
+			surface_size: Cell::new([0, 0]),
+			content: Cell::new([0, 0, 0, 0]),
+			content_valid: Cell::new(false),
+			scale: Cell::new(1.0),
+			dark: Cell::new(false),
+			light_bars: Cell::new(None),
+			frame: Cell::new(false),
+			due: Cell::new(None),
+			caret: Cell::new(None),
+			keyboard: Cell::new(false),
+			touched: Cell::new(false),
+			menu: RefCell::new(Vec::new()),
+			posted: RefCell::new(Vec::new()),
+			event_time: Cell::new(None),
+			fingers: RefCell::new(gesture::Fingers::default()),
+			last_press: Cell::new(None),
+			mouse: Cell::new(None),
+			wake_queued: Arc::new(AtomicBool::new(false)),
+		}
+	}
+
+	/// Posts `event` for delivery after the running callback.
+	pub(crate) fn post(&self, event: Event) {
+		self.posted.borrow_mut().push(event);
+	}
+
+	/// Shows or hides the software keyboard as text input and touches ask:
+	/// shown once a finger touched the view while text input is on.
+	fn sync_keyboard(&self) {
+		let show = self.caret.get().is_some() && (self.keyboard.get() || self.touched.get());
+		if show == self.keyboard.get() {
+			return;
+		}
+		self.keyboard.set(show);
+		if show {
+			self.activity.show_soft_input(true);
+		} else {
+			self.activity.hide_soft_input(false);
+		}
+	}
+
+	/// The density's scale (160 dpi is 1) and the night theme, from the
+	/// activity's configuration.
+	fn read_config(&self) {
+		let config = self.activity.config();
+		let scale = config.density().map_or(1.0, |dpi| f64::from(dpi) / 160.0);
+		self.scale.set(scale.max(0.5));
+		self.dark.set(config.ui_mode_night() == UiModeNight::Yes);
+	}
+
+	/// Publishes content and surface geometry before app callbacks. A raw
+	/// resize can arrive before the matching content rectangle: wait for
+	/// that callback rather than showing the old viewport at the new size.
+	fn measure(&self, content_changed: bool) -> Option<(Size, f64)> {
+		let window = self.window.borrow();
+		let Some(window) = window.as_ref() else {
+			if content_changed {
+				self.content_valid.set(true);
+			}
+			return None;
+		};
+		let surface = [window.width().max(0) as u32, window.height().max(0) as u32];
+		let previous = self.surface_size.replace(surface);
+		if content_changed {
+			self.content_valid.set(true);
+		} else if previous != [0, 0] && previous != surface {
+			self.content_valid.set(false);
+		}
+		let rect = self.activity.content_rect();
+		let valid = self.content_valid.get()
+			&& rect.left >= 0
+			&& rect.top >= 0
+			&& rect.right > rect.left
+			&& rect.bottom > rect.top
+			&& rect.right <= surface[0] as i32
+			&& rect.bottom <= surface[1] as i32;
+		let content = if valid {
+			[
+				rect.left as u32,
+				rect.top as u32,
+				(rect.right - rect.left) as u32,
+				(rect.bottom - rect.top) as u32,
+			]
+		} else {
+			[0, 0, 0, 0]
+		};
+		self.content.set(content);
+		let scale = self.scale.get();
+		let size =
+			Size { width: f64::from(content[2]) / scale, height: f64::from(content[3]) / scale };
+		self.size.set(size);
+		Some((size, scale))
+	}
+
+	/// Window-local native input as content-local logical coordinates.
+	fn point(&self, x: f32, y: f32) -> Point {
+		let [left, top, ..] = self.content.get();
+		let scale = self.scale.get();
+		Point {
+			x: (f64::from(x) - f64::from(left)) / scale,
+			y: (f64::from(y) - f64::from(top)) / scale,
+		}
+	}
+}
+
+/// The host's event loop around the app.
+struct Looper {
+	/// The shared state.
+	state:    Rc<State>,
+	/// The app.
+	app:      Box<dyn App>,
+	/// The app's handle.
+	host:     Host,
+	/// [`App::attached`] ran.
+	attached: bool,
+	/// The surface, content rectangle and scale last reported.
+	reported: Option<([u32; 2], [u32; 4], f64)>,
+	/// The activity was not destroyed.
+	running:  bool,
+}
+
+/// Runs `app` in the activity [`set_activity`] handed over until the system
+/// destroys it.
+pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
+	let activity = ACTIVITY
+		.get()
+		.cloned()
+		.expect("android_main must call stencil_platform::android::set_activity before run");
+	tracing::info!(title = %options.title, "app launched");
+	let state = Rc::new(State::new(activity));
+	state.read_config();
+	let mut looper = Looper {
+		host: Host::new(Rc::clone(&state)),
+		state,
+		app,
+		attached: false,
+		reported: None,
+		running: true,
+	};
+	while looper.running {
+		looper.turn();
+	}
+	tracing::info!("activity destroyed");
+	std::process::exit(0)
+}
+
+impl Looper {
+	/// One turn: waits for the activity, input, a wake or the next frame,
+	/// handles what came, then draws a frame when one is due.
+	fn turn(&mut self) {
+		let activity = self.state.activity.clone();
+		activity.poll_events(self.timeout(), |event| self.poll_event(event));
+		// The looper may return for something else with a wake queued (the
+		// camera's callbacks run on this thread); while the flag stays set,
+		// no proxy wakes the looper again.
+		if self.attached && self.state.wake_queued.swap(false, Ordering::AcqRel) {
+			self.app.wake(&mut self.host);
+		}
+		self.input(&activity);
+		self.deliver_posted();
+		let due = self.state.due.get().is_some_and(|due| due <= now());
+		if due {
+			self.state.due.set(None);
+		}
+		if (self.state.frame.get() || due) && self.state.window.borrow().is_some() {
+			self.frame();
+		}
+	}
+
+	/// How long the loop may sleep: not at all with a frame requested, until
+	/// a timed frame, else until something happens.
+	fn timeout(&self) -> Option<Duration> {
+		if !self.attached
+			|| self.state.window.borrow().is_none()
+			|| self.state.content.get()[2..].contains(&0)
+		{
+			return None;
+		}
+		if self.state.frame.get() || !self.state.posted.borrow().is_empty() {
+			return Some(Duration::ZERO);
+		}
+		self
+			.state
+			.due
+			.get()
+			.map(|due| Duration::from_secs_f64((due - now()).max(0.0)))
+	}
+
+	/// Handles one event of the activity's looper.
+	fn poll_event(&mut self, event: PollEvent<'_>) {
+		match event {
+			PollEvent::Main(main) => self.main_event(main),
+			_ => {},
+		}
+	}
+
+	/// Handles one lifecycle event.
+	fn main_event(&mut self, event: MainEvent<'_>) {
+		match event {
+			MainEvent::InitWindow { .. } => self.window_created(),
+			MainEvent::TerminateWindow { .. } => self.window_destroyed(),
+			MainEvent::WindowResized { .. } | MainEvent::InsetsChanged { .. } => self.measure(false),
+			MainEvent::ContentRectChanged { .. } => self.measure(true),
+			MainEvent::ConfigChanged { .. } => {
+				let dark = self.state.dark.get();
+				self.state.read_config();
+				if self.attached && self.state.dark.get() != dark {
+					let dark = self.state.dark.get();
+					self.dispatch(Event::Appearance { dark });
+				}
+				self.measure(false);
+			},
+			MainEvent::RedrawNeeded { .. } => {
+				if self.state.window.borrow().is_some() {
+					self.frame();
+				}
+			},
+			MainEvent::GainedFocus => {
+				self.dispatch(Event::WindowFocus(true));
+			},
+			MainEvent::LostFocus => {
+				self.dispatch(Event::WindowFocus(false));
+			},
+			MainEvent::LowMemory => tracing::warn!("low memory"),
+			MainEvent::Pause => {
+				tracing::debug!("activity paused");
+				camera::lifecycle(true);
+			},
+			MainEvent::Resume { .. } => {
+				tracing::debug!("activity resumed");
+				camera::lifecycle(false);
+			},
+			MainEvent::Destroy => self.running = false,
+			_ => {},
+		}
+	}
+
+	/// The activity has a (new) window: attaches the app to the first one,
+	/// gives later ones to its surface, then sizes and draws.
+	fn window_created(&mut self) {
+		let Some(window) = self.state.activity.native_window() else {
+			return;
+		};
+		tracing::debug!(width = window.width(), height = window.height(), "window created");
+		self.state.window.replace(Some(window));
+		let _ = self.state.measure(false);
+		self.reported = None;
+		if self.attached {
+			self.app.surface_created(&mut self.host);
+		} else {
+			self.attached = true;
+			self.app.attached(&mut self.host);
+		}
+		self.measure(false);
+	}
+
+	/// The window is going away: the app drops its surface before the host
+	/// lets go of the window.
+	fn window_destroyed(&mut self) {
+		tracing::debug!("window destroyed");
+		if self.attached {
+			self.app.surface_destroyed(&mut self.host);
+		}
+		self.state.window.replace(None);
+	}
+
+	/// Reports changed content, backing surface or density, then draws the
+	/// frame [`App::resized`] promises.
+	fn measure(&mut self, content_changed: bool) {
+		let Some((size, scale)) = self.state.measure(content_changed) else {
+			return;
+		};
+		let geometry = (self.state.surface_size.get(), self.state.content.get(), scale);
+		if !self.attached || self.reported == Some(geometry) {
+			return;
+		}
+		self.reported = Some(geometry);
+		self.app.resized(&mut self.host, size, scale);
+		self.frame();
+	}
+
+	/// Draws a frame.
+	fn frame(&mut self) {
+		if !self.attached || self.state.content.get()[2..].contains(&0) {
+			return;
+		}
+		self.state.frame.set(false);
+		let now = now();
+		self
+			.app
+			.frame(&mut self.host, crate::FrameTime { now, target: now + 1.0 / 60.0 });
+		self.deliver_posted();
+	}
+
+	/// Delivers `event` to the app, then what it posted meanwhile.
+	fn dispatch(&mut self, event: Event) -> bool {
+		if !self.attached {
+			return false;
+		}
+		let consumed = self.app.event(&mut self.host, event);
+		self.deliver_posted();
+		consumed
+	}
+
+	/// Delivers the events posted during callbacks, in order.
+	fn deliver_posted(&mut self) {
+		loop {
+			let posted = std::mem::take(&mut *self.state.posted.borrow_mut());
+			if posted.is_empty() {
+				return;
+			}
+			for event in posted {
+				self.app.event(&mut self.host, event);
+			}
+		}
+	}
+
+	/// Handles the input events waiting in the activity's queue.
+	fn input(&mut self, activity: &AndroidApp) {
+		let Ok(mut events) = activity.input_events_iter() else {
+			return;
+		};
+		while events.next(|event| self.input_event(activity, event)) {}
+	}
+
+	/// Handles one input event; whether the app took it (an untaken key
+	/// goes on to the system: Back leaves the app).
+	fn input_event(&mut self, activity: &AndroidApp, event: &InputEvent<'_>) -> InputStatus {
+		let taken = match event {
+			InputEvent::MotionEvent(motion) => {
+				for (event, time) in input::motion(&self.state, motion) {
+					self.state.event_time.set(Some(time));
+					let touch_down = matches!(event, Event::PointerDown {
+						pointer: crate::Pointer { kind: crate::PointerKind::Touch, .. },
+						..
+					});
+					self.dispatch(event);
+					if touch_down {
+						self.state.touched.set(true);
+						self.state.sync_keyboard();
+					}
+				}
+				self.state.event_time.set(None);
+				true
+			},
+			InputEvent::KeyEvent(key) => {
+				let time = key.event_time() as f64 / 1e9;
+				self.state.event_time.set(Some(time));
+				let state = Rc::clone(&self.state);
+				let taken = input::key(&state, activity, key, |event| self.dispatch(event));
+				self.state.event_time.set(None);
+				taken
+			},
+			_ => false,
+		};
+		if taken {
+			InputStatus::Handled
+		} else {
+			InputStatus::Unhandled
+		}
+	}
+}

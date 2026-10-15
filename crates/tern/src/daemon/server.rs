@@ -108,7 +108,7 @@ mod fork;
 mod handoff;
 mod notebooks;
 #[cfg_attr(
-	target_os = "ios",
+	any(target_os = "ios", target_os = "android"),
 	allow(dead_code, reason = "hosted sessions park only where they run")
 )]
 mod park;
@@ -155,35 +155,35 @@ const MAX_GITS: usize = 32;
 /// Most profile sessions (recordings followed) one client may keep open.
 const MAX_PROFILES: usize = 16;
 /// Most process sessions (samplers) one client may keep open.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_PROCS: usize = 4;
 /// Most omp gateway posts one client may have in flight, across its omp
 /// sessions (AI staging fans out 16 at once).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_OMP_POSTS: usize = 64;
 /// Most omp sessions one client may hold a hosted Carly through.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_CARLY_SESSIONS: usize = 1;
 /// Most live hosted Carlys per daemon: each holds an omp child of hundreds
 /// of megabytes until it idles out.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_HOSTED: usize = 8;
 /// How long a hosted Carly nobody holds stays parked.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const CARLY_PARK: Duration = Duration::from_mins(10);
 /// Most parked hosted Carlys (the oldest is retired first).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const CARLY_PARKED: usize = 8;
 /// Most bytes of a hosted Carly's replies kept for a reconnect.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const CARLY_BACKLOG: usize = 1 << 20;
 
 /// A hosted Carly's key: who acts and the window key.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 type CarlyKey = (super::identity::Actor, String);
 
 /// A hosted Carly ([`super::omp::OmpRequest::Agent`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct Hosted {
 	/// Her thread.
 	worker:  stencil_carly::worker::Worker,
@@ -197,7 +197,7 @@ struct Hosted {
 
 /// Where hosted Carlys keep their files: the memory (`config/carly`) and
 /// Tern's Carly cache folder (`cache/Tern/carly`).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(Clone, Debug)]
 struct CarlyDirs {
 	/// The memory workspace.
@@ -207,7 +207,7 @@ struct CarlyDirs {
 }
 
 /// A client's process session: the sampler, and the last sample sent.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct ProcsFeed {
 	/// The sampler thread.
 	monitor: stencil_procs::Monitor,
@@ -216,28 +216,28 @@ struct ProcsFeed {
 }
 
 /// A client's process session: never one where processes cannot be read.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 enum ProcsFeed {}
 
 /// A git session's engine (one repository's git thread).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 type GitWorker = stencil_git::worker::Worker;
 
 /// A git session's engine: never one where the git client core is not
 /// built.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 enum GitWorker {}
 
 /// A screen sharing session the daemon hosts.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 type Screen = stencil_screen::Server;
 
 /// A screen sharing session the daemon hosts: never one on a target that
 /// cannot host ([`stencil_screen::SUPPORTED`]).
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 enum Screen {}
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 impl Screen {
 	/// Never starts.
 	fn start(_: stencil_screen::Wake) -> io::Result<Self> {
@@ -258,7 +258,7 @@ impl Screen {
 /// What the other threads tell the loop.
 enum Note {
 	/// The machine keeper asks whether current omp panes wrote recently.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Keepalive(Sender<super::keepalive::Decision>),
 	/// A window connected; frames for it go to this sender.
 	Joined(u64, Sender<Bytes>),
@@ -292,7 +292,7 @@ enum Note {
 		id:     u64,
 	},
 	/// A client's avatar fetcher resolved pictures.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	GitAvatars {
 		/// The client.
 		client: u64,
@@ -322,11 +322,11 @@ enum Note {
 	/// ([`Daemon::prompt_values`]).
 	Prompt,
 	/// A hosted Carly queued replies ([`Daemon::carly_events`]).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Carly(CarlyKey),
 	/// A kernel ([`notebooks::Kernels`]) queued events, or its start
 	/// answered ([`Daemon::notebook_events`]).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	Notebook {
 		/// The kernel.
 		kernel: u64,
@@ -623,20 +623,20 @@ struct Client {
 	/// ([`MAX_PROFILES`] at most).
 	profiles:  HashMap<u64, super::profile::Key>,
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	finds:     Arc<GitFinds>,
 	/// Its git sessions' avatar fetcher, once one asked.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	avatars:   Option<GitAvatars>,
 	/// Its omp sessions' posts by session id.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	omps:      HashMap<u64, Arc<OmpPosts>>,
 	/// Its omp posts in flight, across its sessions ([`MAX_OMP_POSTS`] at
 	/// most).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	posting:   Arc<std::sync::atomic::AtomicUsize>,
 	/// Its notebook sessions by session id.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	notebooks: HashMap<u64, notebooks::Session>,
 	/// Its SQLite sessions' feeds ([`sqlite::Feeds`]) by session id.
 	sqlites:   HashMap<u64, u64>,
@@ -775,7 +775,7 @@ struct Daemon {
 	/// automated browser block lives in; CLIs' opens in flight.
 	relay:          Relay,
 	/// The host halves of this machine's plugins (`None`: none load here).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	plugins:        Option<stencil_plugins::host::Runtime>,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
@@ -790,26 +790,26 @@ struct Daemon {
 	prompts:        crate::session::prompt::Prompts,
 	/// The user's `omp auth-gateway stdio`, shared by every client's omp
 	/// session posts (`None` until the first).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	omp:            Option<stencil_git::omp::Omp>,
 	/// Builds the gateway's omp command (the user's omp; tests stand one in).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	omp_launcher:   stencil_git::omp::Launcher,
 	/// Hosted Carlys someone holds.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	carlys:         HashMap<CarlyKey, Hosted>,
 	/// Hosted Carlys whose holder went, for a reconnect to adopt.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	parked_carlys:  park::Parked<CarlyKey, Hosted>,
 	/// Builds hosted Carlys' omp command (tests stand one in).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	carly_launcher: stencil_carly::Launcher,
 	/// Where hosted Carlys keep their files (`None`: no config or cache
 	/// folder).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	carly_dirs:     Option<CarlyDirs>,
 	/// The kernels notebook sessions run, live, starting and parked.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	kernels:        notebooks::Kernels,
 	/// The engines SQLite sessions run, live and parked.
 	sqlites:        sqlite::Feeds,
@@ -862,7 +862,7 @@ pub(super) fn serve_process(socket: &Path, handoff: Option<&Path>) -> io::Result
 
 /// The omp and folders hosted Carlys get on the daemons tests serve, by
 /// socket ([`carly_for_tests`]).
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 static CARLY_FOR_TESTS: parking_lot::Mutex<
 	std::collections::BTreeMap<PathBuf, (stencil_carly::Launcher, CarlyDirs)>,
 > = parking_lot::Mutex::new(std::collections::BTreeMap::new());
@@ -870,7 +870,7 @@ static CARLY_FOR_TESTS: parking_lot::Mutex<
 /// Has the daemon a test is about to serve on `socket` run hosted Carlys
 /// with `launcher`, keeping their memory in `workspace` and their state in
 /// `cache`.
-#[cfg(all(test, not(target_os = "ios")))]
+#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 pub fn carly_for_tests(
 	socket: &Path,
 	launcher: stencil_carly::Launcher,
@@ -952,7 +952,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	{
 		daemon.held = held;
 	}
-	#[cfg(all(test, not(target_os = "ios")))]
+	#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 	{
 		let hosted = CARLY_FOR_TESTS.lock().remove(socket);
 		if let Some((launcher, dirs)) = hosted {
@@ -986,7 +986,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			}
 		},
 	}
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	{
 		let keeper_notes = daemon.notes.try_clone()?;
 		super::keepalive::start(move || {
@@ -1187,30 +1187,30 @@ impl Daemon {
 			canvases,
 			notes_told: false,
 			relay: Relay::default(),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			plugins: None,
 			puts: None,
 			prompt: PromptConfig::default(),
 			preview: None,
 			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			omp: None,
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			omp_launcher: stencil_login::omp::command,
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carlys: HashMap::new(),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			parked_carlys: park::Parked::new(CARLY_PARK, CARLY_PARKED),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carly_launcher: Arc::new(crate::omp::carly_command),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carly_dirs: crate::settings::config_dir()
 				.zip(stencil_platform::user::Env::current().cache_dir("Tern"))
 				.map(|(config, cache)| CarlyDirs {
 					workspace: config.join("carly"),
 					cache:     cache.join("carly"),
 				}),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			kernels: notebooks::Kernels::default(),
 			sqlites: sqlite::Feeds::default(),
 			recordings: recordings::Recordings::default(),
@@ -1505,9 +1505,9 @@ impl Daemon {
 				self.follow_dirs();
 				followed = Instant::now();
 			}
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			self.sweep_carlys();
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			self.sweep_notebooks();
 			self.sweep_sqlites(Instant::now());
 			#[cfg(unix)]
@@ -2193,15 +2193,15 @@ impl Daemon {
 					gits: HashMap::new(),
 					procs: HashMap::new(),
 					profiles: HashMap::new(),
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					finds: Arc::default(),
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					avatars: None,
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					omps: HashMap::new(),
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					posting: Arc::default(),
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					notebooks: HashMap::new(),
 					sqlites: HashMap::new(),
 					browsers: false,
@@ -2229,21 +2229,21 @@ impl Daemon {
 					// Its recordings go on, followed by others or none.
 					self.recordings.leave(id);
 					// Finds still running answer nobody.
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					client.finds.gone.store(true, Ordering::Relaxed);
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					retire(client.avatars.take().into_iter().collect());
 					// Nor do omp posts.
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					for posts in client.omps.values() {
 						posts.gone.store(true, Ordering::Relaxed);
 					}
 					// Its hosted Carly parks, or ends with a window closed
 					// for good.
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					self.carly_release(|holder| holder.0 == id, !client.closed);
 					// Its kernels park, or end with a window closed for good.
-					#[cfg(not(target_os = "ios"))]
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
 					self.notebooks_gone(id, client.closed);
 					// Its databases park, or close with a window closed for
 					// good.
@@ -2284,7 +2284,7 @@ impl Daemon {
 			},
 			Note::Fs { client, id } => self.fs_events(client, id),
 			Note::Git { client, id } => self.git_events(client, id),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Note::GitAvatars { client } => self.git_avatars(client),
 			Note::Screen { client, id } => self.screen_events(client, id),
 			Note::Procs { client, id } => self.procs_events(client, id),
@@ -2292,7 +2292,7 @@ impl Daemon {
 				let sends = self.recordings.events(key);
 				self.send_profiles(sends);
 			},
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Note::Keepalive(reply) => {
 				let output = self
 					.panes
@@ -2307,9 +2307,9 @@ impl Daemon {
 			Note::Tmux { pane, client, answer } => self.tmux_answered(pane, &client, answer),
 			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
 			Note::Prompt => self.prompt_values(),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Note::Carly(key) => self.carly_events(&key),
-			#[cfg(not(target_os = "ios"))]
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			Note::Notebook { kernel } => self.notebook_events(kernel),
 			Note::Sqlite { feed } => self.sqlite_events(feed),
 		}
@@ -2785,7 +2785,7 @@ impl Daemon {
 	/// goes to the engine and `Close` ends it; `Create` makes a repository
 	/// on a thread of its own ([`git_create`]) and `Avatar` asks the
 	/// client's avatar fetcher ([`GitAvatars`]).
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn git_request(&mut self, from: u64, id: u64, json: &str) {
 		use stencil_files::proto::path_string;
 		use stencil_git::{
@@ -2874,7 +2874,7 @@ impl Daemon {
 
 	/// Sends client `client` the avatars its fetcher resolved, each under
 	/// the git session that last asked for it.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn git_avatars(&self, client: u64) {
 		let Some(c) = self.clients.get(&client) else {
 			return;
@@ -2889,13 +2889,13 @@ impl Daemon {
 	}
 
 	/// Drops git requests: this build has no git client core.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	fn git_request(&mut self, from: u64, id: u64, _: &str) {
 		tracing::warn!(from, id, "git request on a daemon without git");
 	}
 
 	/// Sends client `client` what its git session `id` queued.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn git_events(&self, client: u64, id: u64) {
 		let Some(c) = self.clients.get(&client) else {
 			return;
@@ -2909,7 +2909,7 @@ impl Daemon {
 	}
 
 	/// Never called: there is no git session.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
 	const fn git_events(&self, _: u64, _: u64) {}
 
@@ -2919,7 +2919,7 @@ impl Daemon {
 	/// fail), later ones set its interval or pause it, `Refresh` samples at
 	/// once, `Signal` signals processes on this machine and answers how it
 	/// went, and `Close` ends the session.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn procs_request(&mut self, from: u64, id: u64, json: &str) {
 		use super::procs::{ProcsReply, ProcsRequest, Refusal};
 
@@ -2985,7 +2985,7 @@ impl Daemon {
 	}
 
 	/// Answers process requests: this machine cannot read its processes.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	fn procs_request(&mut self, from: u64, id: u64, _: &str) {
 		if let Some(client) = self.clients.get(&from) {
 			let reply =
@@ -2996,7 +2996,7 @@ impl Daemon {
 
 	/// Sends client `client` the newest sample of its process session `id`
 	/// when it has not had it yet.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn procs_events(&mut self, client: u64, id: u64) {
 		let Some(c) = self.clients.get_mut(&client) else {
 			return;
@@ -3012,7 +3012,7 @@ impl Daemon {
 	}
 
 	/// Never called: there is no process session.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	#[allow(clippy::unused_self, reason = "the desktop build's signature")]
 	const fn procs_events(&mut self, _: u64, _: u64) {}
 
@@ -3101,7 +3101,7 @@ impl Daemon {
 	/// (at most [`MAX_OMP_POSTS`] in flight per client: more are refused),
 	/// `Cancel` drops a ticket's answer and `Close` drops every answer the
 	/// session has in flight.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn omp_request(&mut self, from: u64, id: u64, json: &str) {
 		use super::omp::{OmpFailure, OmpReply, OmpRequest};
 
@@ -3186,7 +3186,7 @@ impl Daemon {
 	/// Carly: [`Request::Open`](stencil_carly::remote::Request::Open) holds
 	/// her ([`Self::carly_open`]); the rest go to her worker when this
 	/// session holds her, and are dropped otherwise.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_request(&mut self, from: u64, id: u64, request: stencil_carly::remote::Request) {
 		use stencil_carly::remote::Request as CarlyRequest;
 
@@ -3211,7 +3211,7 @@ impl Daemon {
 	/// the parked one, else a new one (at most [`MAX_HOSTED`] live). The
 	/// window then hears what it missed: the replies after `open.seen`, or
 	/// for a new window process only the host calls still unanswered.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_open(&mut self, from: u64, id: u64, open: stencil_carly::remote::Open) {
 		use stencil_carly::remote::{Reply as CarlyReply, Request as CarlyRequest, State};
 
@@ -3305,7 +3305,7 @@ impl Daemon {
 
 	/// A new hosted Carly for `key`, her state in her actor's folder of
 	/// `dirs`, her wake noting [`Note::Carly`].
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_spawn(
 		&self,
 		key: &CarlyKey,
@@ -3344,7 +3344,7 @@ impl Daemon {
 	/// Sends the holder of hosted Carly `key` what her worker queued, each
 	/// [`Reply::Events`](stencil_carly::remote::Reply::Events) numbered and
 	/// kept in her backlog.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_events(&mut self, key: &CarlyKey) {
 		let Some(hosted) = self.carlys.get_mut(key) else {
 			return;
@@ -3359,7 +3359,7 @@ impl Daemon {
 
 	/// Lets go of the hosted Carlys whose holder `held` says: each parks
 	/// (`park`) for a reconnect to adopt, releasing her lease, or is retired.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_release(&mut self, held: impl Fn((u64, u64)) -> bool, park: bool) {
 		let keys: Vec<CarlyKey> = self
 			.carlys
@@ -3391,7 +3391,7 @@ impl Daemon {
 
 	/// Retires hosted Carlys parked past [`CARLY_PARK`]: dropping a worker
 	/// reaps her omp.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn sweep_carlys(&mut self) {
 		if !self.parked_carlys.is_empty() {
 			retire(self.parked_carlys.sweep(Instant::now()));
@@ -3399,7 +3399,7 @@ impl Daemon {
 	}
 
 	/// Refuses omp requests: this build cannot run omp.
-	#[cfg(target_os = "ios")]
+	#[cfg(any(target_os = "ios", target_os = "android"))]
 	fn omp_request(&mut self, from: u64, id: u64, json: &str) {
 		use super::omp::{OmpFailure, OmpReply, OmpRequest};
 
@@ -3778,7 +3778,7 @@ impl Daemon {
 			.collect();
 		let base_env = stencil_login::env::pane(&program, &argv);
 		// Tern's omp, once installed, is the `omp` every pane runs.
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		crate::omp::pane_path(&mut env, base_env);
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
@@ -4303,7 +4303,7 @@ fn send_omp(tx: &Sender<Bytes>, id: u64, reply: &super::omp::OmpReply) {
 /// Sends hosted Carly's `reply` to her holder: a
 /// [`Reply::Events`](stencil_carly::remote::Reply::Events) gets the next
 /// number and is kept in her backlog.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn carly_deliver(hosted: &mut Hosted, tx: &Sender<Bytes>, mut reply: stencil_carly::remote::Reply) {
 	let numbered = if let stencil_carly::remote::Reply::Events { seq, .. } = &mut reply {
 		hosted.seq += 1;
@@ -4329,7 +4329,7 @@ fn carly_deliver(hosted: &mut Hosted, tx: &Sender<Bytes>, mut reply: stencil_car
 /// after `seen`, or for a new window process (`None`) only the host calls
 /// still waiting on a window (replaying answered ones would run tools
 /// twice; the conversation shows again through her history).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn carly_catch_up(hosted: &mut Hosted, tx: &Sender<Bytes>, seen: Option<u64>) {
 	use stencil_carly::{Event, remote::Reply as CarlyReply};
 
@@ -4353,7 +4353,7 @@ fn carly_catch_up(hosted: &mut Hosted, tx: &Sender<Bytes>, seen: Option<u64>) {
 
 /// `text` as one path component: letters, digits, `-` and `_` kept, the
 /// rest `_`.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn sanitized(text: &str) -> String {
 	text
 		.chars()
@@ -4369,14 +4369,14 @@ fn sanitized(text: &str) -> String {
 
 /// The folder of `actor`'s hosted Carlys' state: their principal, method
 /// and user.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn actor_dir(actor: &super::identity::Actor) -> String {
 	sanitized(&format!("{}-{:?}-{}", actor.principal, actor.method, actor.user))
 }
 
 /// Sends git session `id`'s `reply` on a client's frame queue (from the
 /// loop or a thread of its own).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn send_git(tx: &Sender<Bytes>, id: u64, reply: &super::git::GitReply) {
 	if let Some(json) = git_json(id, reply, GIT_REPLY_MAX) {
 		queue(tx, &Reply::Git { id, json });
@@ -4385,13 +4385,13 @@ fn send_git(tx: &Sender<Bytes>, id: u64, reply: &super::git::GitReply) {
 
 /// The most JSON one git reply carries: well inside a frame
 /// ([`wire::MAX_FRAME`]), which a remote link refuses to pass whole.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const GIT_REPLY_MAX: usize = wire::MAX_FRAME / 4;
 
 /// `reply` as JSON of at most `max` bytes: a larger event is answered in
 /// its place with a failure under its ticket (`Event::Done` failing for an
 /// operation), so its asker stops waiting and the link stays up.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String> {
 	use stencil_git::worker::Event;
 
@@ -4426,7 +4426,7 @@ fn git_json(id: u64, reply: &super::git::GitReply, max: usize) -> Option<String>
 }
 
 /// A client's repository finds ([`Daemon::git_request`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(Debug, Default)]
 struct GitFinds {
 	/// Finds running.
@@ -4438,21 +4438,21 @@ struct GitFinds {
 }
 
 /// Most repository finds one client may have running at once.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_GIT_FINDS: usize = 8;
 
 /// Most clones and inits one client may have running at once.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_GIT_CREATES: usize = 2;
 
 /// Most distinct avatars one client may ask for; more are dropped.
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 const MAX_GIT_AVATARS: usize = 4096;
 
 /// Creates the repository `how` says for client `client`'s git session `id`
 /// on a thread of its own (at most [`MAX_GIT_CREATES`] at once), then
 /// answers the new worktree's root ([`super::git::GitReply::Created`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn git_create(client: &Client, id: u64, how: super::git::Create, config: stencil_git::GitConfig) {
 	use stencil_files::proto::path_string;
 
@@ -4494,7 +4494,7 @@ fn git_create(client: &Client, id: u64, how: super::git::Create, config: stencil
 /// A client's avatar fetcher ([`super::git::GitRequest::Avatar`]): cached
 /// under Tern's cache directory, as the engines' snapshots are; each
 /// resolved picture nudges the loop ([`Note::GitAvatars`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 struct GitAvatars {
 	/// The fetcher.
 	fetcher: stencil_git::avatars::Avatars,
@@ -4503,7 +4503,7 @@ struct GitAvatars {
 	asked:   HashMap<String, u64>,
 }
 
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl GitAvatars {
 	/// Starts client `client`'s fetcher, nudging the loop through `notes`.
 	fn new(client: u64, notes: Arc<Notes>) -> Self {
@@ -4529,7 +4529,7 @@ impl GitAvatars {
 }
 
 /// An omp session's posts in flight ([`Daemon::omp_request`]).
-#[cfg(not(target_os = "ios"))]
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(Debug, Default)]
 struct OmpPosts {
 	/// Tickets in flight, each with whether it was cancelled (its answer is
@@ -4828,7 +4828,7 @@ done
 	}
 
 	/// The hosted Carly replies waiting on `rx`.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn carly_heard(rx: &Receiver<Bytes>) -> Vec<stencil_carly::remote::Reply> {
 		use super::super::omp::OmpReply;
 		heard(rx)
@@ -4844,7 +4844,7 @@ done
 	}
 
 	#[test]
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	fn hosted_carly_parks_per_actor_and_key_and_a_swept_park_starts_over() {
 		use stencil_carly::remote::{Open, Reply as CarlyReply, Request as CarlyRequest};
 

@@ -330,7 +330,7 @@ pub mod git;
 pub mod identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod json;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod keepalive;
 pub(crate) mod legacy;
 pub mod notebook;
@@ -351,14 +351,14 @@ mod server;
 pub mod sqlite;
 #[cfg(not(target_arch = "wasm32"))]
 mod state;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) use state::typed_resume;
 #[cfg(not(target_arch = "wasm32"))]
 mod tmux;
 #[cfg(not(target_arch = "wasm32"))]
 mod transport;
 // The browser bridge serves from a desktop host; an iOS app is only a client.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod web;
 #[cfg(target_arch = "wasm32")]
 pub mod websocket;
@@ -370,7 +370,7 @@ use std::path::PathBuf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::process::ExitCode;
 
-#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios"))))]
+#[cfg(all(test, not(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))))]
 pub(crate) use server::carly_for_tests;
 /// Runs a session daemon on `socket` in this process until it idles out
 /// (`tern daemon`, and in-process stand-ins for hosts in goldens and

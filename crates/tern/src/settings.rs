@@ -1393,7 +1393,7 @@ pub struct Settings {
 	/// views (Settings › Git).
 	pub git:                     stencil_git::settings::GitSettings,
 	/// Send to cloud's preferences (Settings › Hosts › Cloud).
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud:                   cloud::CloudSettings,
 	/// SQLite blocks: their preferences and the recent databases
 	/// (Settings › Databases).
@@ -1660,7 +1660,7 @@ impl Default for Settings {
 			files: FileSettings::default(),
 			file_tree: FileTreeSettings::default(),
 			git: stencil_git::settings::GitSettings::default(),
-			#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud: cloud::CloudSettings::default(),
 			sqlite: sqlite::SqliteSettings::default(),
 			notebook: notebook::NotebookSettings::default(),
@@ -2020,7 +2020,7 @@ pub fn flush() {
 
 pub mod agents;
 pub mod carly;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cloud;
 pub mod notebook;
 pub mod prompt;

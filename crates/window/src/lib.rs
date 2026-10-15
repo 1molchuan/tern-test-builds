@@ -202,7 +202,7 @@ pub mod control;
 mod convert;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod devtools;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod drawn_menu;
 pub mod dump;
 pub mod grammar;

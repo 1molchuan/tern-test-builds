@@ -251,7 +251,7 @@
 //! `tern remote boot FILE` provisions a cloud machine and serves it or builds
 //! its environment.
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod boot;
 mod service;
 mod spec;
@@ -276,17 +276,17 @@ mod conn;
 mod discover;
 // The service's side of the doctor is Unix-only like the service; an iOS
 // app has no command line.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod doctor;
 // The service side (logins, PAM, utmpx, the access policy) serves from a
 // Unix host; an iOS app or a Windows machine is only ever a client.
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod install;
 #[cfg(not(target_arch = "wasm32"))]
 mod known;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod limit;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod login;
 #[cfg(not(target_arch = "wasm32"))]
 mod overlay;
@@ -294,18 +294,18 @@ mod overlay;
 // serving side.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pair;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod pam;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod proto;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod serve;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod strict;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod setup;
 #[cfg(not(target_arch = "wasm32"))]
 mod ssh_config;
@@ -318,12 +318,12 @@ mod tls;
 pub(crate) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
 	tls::endpoint_fingerprint(id)
 }
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod update;
 // Updating a host resolves its build with this machine's Stencil sign-in.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod upgrade;
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod utmp;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -341,11 +341,11 @@ pub use known::{Check, KnownHosts};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use overlay::{hint as iroh_hint, use_infra as iroh_use_infra};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use ssh_config::ssh_hosts;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use upgrade::{HostUpdate, UpdateEvent};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
@@ -361,7 +361,7 @@ pub fn main() -> ExitCode {
 	// keep; without this they would be a throwaway in-memory store's. The
 	// service's side (`doctor --host`, perhaps under sudo) has no business
 	// there.
-	#[cfg(not(target_os = "ios"))]
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	if command == "setup"
 		|| (command == "update" && !rest.is_empty())
 		|| (command == "doctor" && rest.first().is_none_or(|a| a != "--host"))
@@ -370,24 +370,24 @@ pub fn main() -> ExitCode {
 	}
 	match command {
 		// From a client to a host; without one, this machine's own service.
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"update" if !rest.is_empty() => upgrade::main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"boot" => boot::main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"serve" => serve::main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"host-key" => serve::host_key_main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"install" => install::main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"update" => update::main(rest),
-		#[cfg(all(unix, not(target_os = "ios")))]
+		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"login" => login::main(rest),
 		"trust" => trust_main(rest),
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"setup" => setup::main(rest),
-		#[cfg(not(target_os = "ios"))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"doctor" => doctor::main(rest),
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
@@ -422,7 +422,7 @@ pub fn main() -> ExitCode {
 
 /// Makes this process's secret store the one Tern's windows use: the same
 /// app identity first, which names the store.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn use_window_secrets() {
 	use stencil_window::App as _;
 	stencil_platform::set_app_identity(crate::view::Tern::identity());
@@ -438,7 +438,7 @@ fn use_window_secrets() {
 /// What to print when the setting is off.
 ///
 /// [`Settings::share_sessions`]: crate::settings::Settings::share_sessions
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 	if crate::settings::Settings::load().share_sessions {
 		Ok(())
@@ -458,7 +458,7 @@ pub(super) fn ensure_sharing_on() -> Result<(), &'static str> {
 ///
 /// # Errors
 /// Why the peer is not admitted (for the log).
-#[cfg(all(unix, not(target_os = "ios")))]
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn tailnet_identity(
 	access: &std::path::Path,
 	peer: std::net::SocketAddr,
