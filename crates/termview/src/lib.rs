@@ -177,10 +177,10 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	PointerType, Sheet, TimerId, Ui, WheelScroll,
+	PointerType, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
-	input::Preedit,
+	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
 	paint::client_rect,
 	sheet, ui,
 };
@@ -573,6 +573,8 @@ pub struct Grid {
 	on_url:        bool,
 	/// The finger on the grid, while one is down.
 	touch:         Option<Touch>,
+	/// A flick coasting on after the finger lifted ([`coast`]).
+	coast:         Option<Coast>,
 	/// What the drag extends by (double-click: words, triple: lines).
 	mode:          SelectionMode,
 	/// The pointer during a selection drag (viewport px), for auto-scroll.
@@ -796,9 +798,9 @@ struct Block {
 	ruler:  Ruler,
 }
 
-/// A finger on the grid (a primary touch off surface content): its pans
-/// scroll like the wheel, and a tap reports a click to a mouse-tracking
-/// program. It never selects.
+/// A finger on the grid or a chat's transcript: its pans scroll like the
+/// wheel and a flick coasts on ([`Coast`]); a tap reports a click to a
+/// mouse-tracking program. It never selects.
 #[derive(Clone, Copy, Debug)]
 struct Touch {
 	/// Where it touched down (viewport px).
@@ -807,7 +809,37 @@ struct Touch {
 	y:      f32,
 	/// It moved past [`stencil_ui::input::TOUCH_SLOP`]: a pan, not a tap.
 	panned: bool,
+	/// When it last moved (document ms).
+	last:   f64,
+	/// How fast it scrolls (px per ms, wheel convention: positive toward
+	/// the live screen), smoothed over its moves.
+	speed:  f32,
 }
+
+impl Touch {
+	/// A finger touching down at `ev`.
+	const fn new(ev: &Event) -> Self {
+		Self { start: (ev.x, ev.y), y: ev.y, panned: false, last: ev.time, speed: 0.0 }
+	}
+}
+
+/// A finger's flick coasting on after it lifted, slowing by
+/// [`FLING_DECAY`] per ms as a scroll view's momentum does, until slower
+/// than [`FLING_STOP`], at an end, or stopped by a press or the wheel.
+#[derive(Clone, Debug)]
+struct Coast {
+	/// Velocity (px per ms, wheel convention).
+	speed: f32,
+	/// When it last stepped (document ms).
+	last:  f64,
+	/// The lift, whose position and modifiers each step scrolls with.
+	lift:  Event,
+}
+
+/// How long a finger may rest before lifting and still flick (ms).
+const FLICK_REST_MS: f64 = 60.0;
+/// Interval of a coast's steps (ms; one 120 Hz frame).
+const COAST_MS: f64 = 1000.0 / 120.0;
 
 /// The dock as the blocks, the scrollbar's track and the back pill were
 /// last styled for ([`Grid::dock_styles`]).
@@ -3606,6 +3638,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		};
 		grid.motion.clear();
 		grid.glide = None;
+		grid.coast = None;
 		// Surface content keeps the press (its actions, text selection);
 		// keys still go to the program, so the press's default action must
 		// not move focus off the grid (it would blur: surface content has
@@ -3622,6 +3655,11 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				Pressed::Back
 			} else if !secondary(ev) {
 				grid.surface_press = ev.button == PointerButton::Primary;
+				// A finger on a chat's transcript pans it like the cells
+				// ([`pointermove`]); a tap still clicks what it landed on.
+				if ev.pointer.kind == PointerType::Touch && grid.surface_press {
+					grid.touch = Some(Touch::new(ev));
+				}
 				return;
 			} else {
 				// Keeps the document selection a ⌃-click would clear.
@@ -3636,7 +3674,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 			// slop comes back as moves that scroll ([`pointermove`]).
 			ui.clear_selection();
 			grid.focus(ui);
-			grid.touch = Some(Touch { start: (ev.x, ev.y), y: ev.y, panned: false });
+			grid.touch = Some(Touch::new(ev));
 			if let Some(term) = term {
 				term.screen_mut().clear_selection();
 				grid.draw(ui, term);
@@ -3834,6 +3872,12 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	if let Some(touch) = &mut grid.touch {
 		let dy = touch.y - ev.y;
 		touch.y = ev.y;
+		#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
+		let dt = (ev.time - touch.last) as f32;
+		if dt > 0.0 {
+			touch.speed = touch.speed.mul_add(0.4, dy / dt * 0.6);
+			touch.last = ev.time;
+		}
 		let (x0, y0) = touch.start;
 		touch.panned |= (ev.x - x0).hypot(ev.y - y0) > stencil_ui::input::TOUCH_SLOP;
 		if touch.panned {
@@ -3905,8 +3949,21 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		let link = grid.link.take();
 		let dragged = grid.press.take().is_some();
 		let surface = std::mem::take(&mut grid.surface_press);
-		let tap = grid.touch.take().is_some_and(|t| !t.panned);
+		let touch = grid.touch.take();
+		let tap = touch.is_some_and(|t| !t.panned);
 		grid.pointer = None;
+		// A pan the finger flicked off coasts on.
+		if let Some(t) = touch.filter(|t| t.panned)
+			&& ev.time - t.last <= FLICK_REST_MS
+			&& t.speed.abs() >= FLING_MIN
+			&& !ui.reduced_motion
+		{
+			// Its steps are momentum: an end bounces it once.
+			let mut lift = ev.clone();
+			lift.momentum = ScrollPhase::Changed;
+			grid.coast = Some(Coast { speed: t.speed, last: ui.now, lift });
+			ui.after(COAST_MS, move |app: &mut A| coast(app, id));
+		}
 		// A tap clicks where it landed in a program tracking the mouse
 		// (the finger's press went unreported: it might have panned).
 		if tap
@@ -4083,6 +4140,31 @@ fn spring_back<A: 'static>(ui: &mut Ui<A>, grid: &Grid) {
 		.set(P::Transform, TransformFn::translate_y(0.0));
 }
 
+/// One step of a flick's [`Coast`]: the travel its decaying speed covers
+/// since the last step, scrolled as the finger would; the next step while
+/// it is faster than [`FLING_STOP`] and short of an end.
+fn coast<A: TermHost>(app: &mut A, id: u64) {
+	let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+		return;
+	};
+	let Some(mut c) = grid.coast.take() else {
+		return;
+	};
+	#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
+	let dt = (ui.now - c.last) as f32;
+	c.last = ui.now;
+	// Exponential decay: the distance is the speed's integral over `dt`.
+	let decay = FLING_DECAY.powf(dt);
+	let travel = c.speed * (1.0 - decay) / -FLING_DECAY.ln();
+	c.speed *= decay;
+	scroll_by(ui, grid, term, id, &c.lift, travel, true);
+	// At an end, the band takes the rest of the flick and springs back.
+	if c.speed.abs() >= FLING_STOP && grid.band.over == 0.0 {
+		grid.coast = Some(c);
+		ui.after(COAST_MS, move |app: &mut A| coast(app, id));
+	}
+}
+
 /// Wheel: reported to a program tracking the mouse, else scrolls the
 /// scrollback by pixels or whole lines, or sends arrow keys to a full-screen
 /// program (alternate screen).
@@ -4103,6 +4185,7 @@ fn wheel<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	ev.prevent();
 	ev.stop();
+	grid.coast = None;
 	scroll_by(ui, grid, term, id, ev, ev.delta[1], ev.precise);
 }
 
