@@ -17,9 +17,14 @@
 //! beside each added or modified block, a wedge above a block where lines
 //! were deleted ([`update_marks`]).
 //!
+//! It marks find's matches on screen under the selection, the current one
+//! apart, fading for [`crate::find::FADE_MS`] after the bar closes
+//! ([`super::find::marks`]).
+//!
 //! Colors come from custom properties (`--mde-caret`, `--mde-sel`,
-//! `--mde-sel-blur`, `--ed-git-add`, `--ed-git-mod`, `--ed-git-del`), so
-//! themes restyle it with no rebuild.
+//! `--mde-sel-blur`, `--ed-git-add`, `--ed-git-mod`, `--ed-git-del`, and the
+//! code view's find marks `--ed-mark`, `--ed-hit`), so themes restyle it
+//! with no rebuild.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -76,16 +81,29 @@ pub struct Overlay {
 	/// Git change marks: a block's rect and what changed in it
 	/// ([`Kind::Deleted`]: lines deleted above it).
 	pub marks:  Vec<(gfx::Rect, Kind)>,
+	/// Find's matches on screen, each with whether it is the current one.
+	pub found:  Vec<(gfx::Rect, bool)>,
+	/// The matches fade out until this time (ms; 0: not fading).
+	pub fade:   f64,
 	/// Colors: caret, selection, unfocused selection, added, modified,
-	/// deleted, read from their properties when they change.
-	vars:       [VarColor; 6],
+	/// deleted, match, current match, read from their properties when they
+	/// change.
+	vars:       [VarColor; 8],
 	/// The colors as last read ([`VARS`]' order).
-	colors:     [Rgba; 6],
+	colors:     [Rgba; 8],
 }
 
 /// The custom properties of the colors.
-const VARS: [&str; 6] =
-	["--mde-caret", "--mde-sel", "--mde-sel-blur", "--ed-git-add", "--ed-git-mod", "--ed-git-del"];
+const VARS: [&str; 8] = [
+	"--mde-caret",
+	"--mde-sel",
+	"--mde-sel-blur",
+	"--ed-git-add",
+	"--ed-git-mod",
+	"--ed-git-del",
+	"--ed-mark",
+	"--ed-hit",
+];
 
 /// Fills the outline of `rect`, `w` wide, with `ink`.
 fn outline(scene: &mut gfx::Scene, rect: gfx::Rect, w: f32, ink: &gfx::Paint) {
@@ -126,6 +144,22 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				),
 			};
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
+		}
+		let fade = if o.fade > 0.0 {
+			((o.fade - cx.now) / crate::find::FADE_MS).clamp(0.0, 1.0) as f32
+		} else {
+			1.0
+		};
+		for (r, current) in &o.found {
+			let ink = if *current { o.colors[7] } else { o.colors[6] };
+			cx.scene.fill(
+				gfx::Rect::new(x0 + r.x, y0 + r.y, r.w, r.h),
+				gfx::Radii::all(SEL_RADIUS),
+				&gfx::Paint::Solid(ink.fade(fade)),
+			);
+		}
+		if fade < 1.0 && !o.found.is_empty() {
+			cx.request_frame();
 		}
 		let sel = if o.hollow { o.colors[2] } else { o.colors[1] };
 		for r in &o.sel {
@@ -207,6 +241,8 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 		.gap_cursor_rect(ui)
 		.filter(|_| editable)
 		.map(to_col);
+	let mut found = std::mem::take(&mut ed.overlay.borrow_mut().found);
+	super::find::marks(ed, ui, col, &mut found);
 	let caret = sync_preedit(ed, ui, col).or_else(|| ed.editor.caret_rect(ui));
 	if let Some(c) = caret {
 		ui.set_edit_caret(ed.editor.root(), gfx::Rect::new(c.x, c.y, crate::cursor::THIN, c.h));
@@ -224,6 +260,8 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	follow_caret(ed, ui, caret);
 	let mut o = ed.overlay.borrow_mut();
 	o.sel = sel;
+	o.found = found;
+	o.fade = ed.find.fade();
 	o.caret = caret;
 	o.gap = gap;
 	o.ring = ring;

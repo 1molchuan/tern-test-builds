@@ -686,6 +686,11 @@ fn hint(action: &Action) -> String {
 			 the kitty keyboard protocol."
 		},
 		Action::Edit(_) => "In editors and text fields.",
+		Action::Code(
+			stencil_editor::keys::Chord::Find(_)
+			| stencil_editor::keys::Chord::FindStep(_)
+			| stencil_editor::keys::Chord::UseSelection,
+		) => "In code and hex views and rendered Markdown.",
 		Action::Code(_) => "In code and hex views.",
 		Action::Markdown(_) => "In rendered Markdown.",
 		Action::Git(_) => "In git blocks and the Files pane's Changes and Refs tabs.",

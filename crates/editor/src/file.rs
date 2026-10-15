@@ -1121,7 +1121,9 @@ impl FileView {
 			ui.toggle_class(code.root(), "ed-off", !text);
 		}
 		if let Some(md) = &self.markdown {
-			ui.toggle_class(md.root(), "ed-off", self.mode != Mode::Rendered);
+			let off = self.mode != Mode::Rendered;
+			ui.toggle_class(md.root(), "ed-off", off);
+			ui.toggle_class(md.find_host(), "ed-off", off);
 		}
 		if let Some(hex) = &self.hex {
 			ui.toggle_class(hex.root(), "ed-off", self.mode != Mode::Hex);

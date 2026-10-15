@@ -437,6 +437,12 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// The notebook's find bar searches every cell: a cell editor's own
 		// find chords (⌥⌘F) give way to it.
 		Action::Code(CodeChord::Find(_)) if cell_editor => false,
+		// Rendered Markdown finds over the text it draws.
+		Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection)
+			if file == Some(Mode::Rendered) =>
+		{
+			true
+		},
 		Action::Code(_) => {
 			file.is_some_and(|m| m.is_code() || m == Mode::Hex) || sql_editor || cell_editor
 		},
@@ -855,7 +861,9 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 			}
 		},
 		Action::Code(chord) => {
-			if let Some(id) = super::file::focused(app) {
+			if let Some(id) = super::file::focused(app)
+				&& !stencil_editor::markdown::find_chord(app, id, chord)
+			{
 				stencil_editor::code::run_chord(app, id, 0, chord);
 			}
 		},

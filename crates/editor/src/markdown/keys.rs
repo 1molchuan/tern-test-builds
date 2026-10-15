@@ -9,7 +9,10 @@
 //! text-system command; the view takes them from the key press
 //! (`EditorHost::markdown_chord`, by default [`chord`] over [`DEFAULTS`];
 //! a host that rebinds keys names chords by [`Chord::id`]).
-//! ⌘E (Rendered ↔ Source) and ⌘K (the palette) are the host's.
+//! ⌘E (Rendered ↔ Source) and ⌘K (the palette) are the host's. Find takes
+//! the code view's keys (`EditorHost::chord`: [`crate::keys`]' ⌘F, ⌘G /
+//! ⇧⌘G, Use Selection for Find) and its bar, over the text the view draws
+//! (`super::find`).
 //!
 //! | Keys | Rendered Markdown |
 //! |---|---|
@@ -20,7 +23,9 @@
 //! | ⇧⏎ | a hard break |
 //! | Tab / ⇧Tab | nest / lift a list item; in a table, the next / previous cell (a new row past the last) |
 //! | ⌫ at a block's start | a heading, list item or quote becomes text; text joins the block before |
-//! | Esc | one layer: menu or popover, the slash menu, then block selection; with nothing open, select the block |
+//! | ⌘F (⌥⌘F too) | find in the drawn text (no replace) |
+//! | ⌘G / ⇧⌘G, ⏎ / ⇧⏎ in the find field | next / previous match |
+//! | Esc | one layer: menu or popover, the slash menu, the find bar, then block selection; with nothing open, select the block |
 //! | ⇧↑ / ⇧↓ in block selection | extend it by a block |
 //! | ⌥↑ / ⌥↓ | move the block (or the selected blocks) up / down |
 //! | ⌘D in block selection | duplicate the block |

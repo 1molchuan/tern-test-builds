@@ -25,13 +25,16 @@
 //! - **Chrome.** Menus and popovers around the document (slash menu, bubble
 //!   bar, block handle, link card, source popovers, language chip, drops) plug
 //!   in at the dispatch points of [`chrome`].
+//! - **Find.** The code view's find bar searches the text the view draws
+//!   ([`find`]).
 //!
 //! **DOM.** `div.mde` (the scroller) holds `div.mde-col` (the reading
 //! column), which holds the editor's view root (`div.md`, the focus node
 //! with the edit context: one `section.mde-chunk` per run of top-level
 //! blocks, `content-visibility: auto`), the overlay painter
 //! (`div.mde-over`) and, while composing, the marked text
-//! (`span.mde-preedit`).
+//! (`span.mde-preedit`). The find bar's host (`div.ed-findhost`) is the
+//! scroller's sibling, so the bar stays put while the document scrolls.
 //!
 //! **Positions.** The host speaks source offsets (selections, the ⌘E
 //! anchor, goto, git lines); the editor maps them to tree positions
@@ -52,6 +55,7 @@
 
 mod a11y;
 mod chrome;
+pub(crate) mod find;
 mod input;
 pub mod keys;
 pub mod nodes;
@@ -62,6 +66,7 @@ mod tests;
 use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 
 pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
+pub use find::find_chord;
 pub use input::run_chord;
 use stencil_kit::{
 	caret::{self, CursorStyle},
@@ -78,6 +83,7 @@ use self::{input::Did, nodes::KitViews, overlay::Overlay};
 use crate::{
 	Document, EditorHost, Waker,
 	document::{Change, Since},
+	find::{FindBar, Target},
 };
 
 /// Where the rendered and source views line up across the ⌘E toggle.
@@ -150,6 +156,12 @@ pub struct MarkdownEditor {
 	a11y_of:     Option<(TreeSelection, u64, [f32; 2], [f32; 2])>,
 	/// When the window is due (0: not due).
 	a11y_due:    f64,
+	/// The find bar.
+	find:        FindBar,
+	/// `div.ed-findhost`, the bar's host beside the scroller.
+	find_host:   NodeId,
+	/// The text find searches, as last made ([`find`]).
+	haystack:    Option<find::Haystack>,
 }
 
 /// Kit's hooks for block `id`: figures' Open shows the diagram large on
@@ -181,6 +193,8 @@ impl MarkdownEditor {
 		let overlay = Rc::new(RefCell::new(Overlay::default()));
 		ui.set_painter(over, Some(overlay::painter(Rc::clone(&overlay))));
 		input::wire(ui, r.root, editor.root(), id);
+		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
+		let find = FindBar::mount(ui, find_host, id, Target::Markdown);
 		Self {
 			id,
 			root: r.root,
@@ -207,6 +221,9 @@ impl MarkdownEditor {
 			a11y: a11y::Window::default(),
 			a11y_of: None,
 			a11y_due: 0.0,
+			find,
+			find_host,
+			haystack: None,
 		}
 	}
 
@@ -215,10 +232,38 @@ impl MarkdownEditor {
 		self.root
 	}
 
-	/// The selection (document offsets).
+	/// The find bar's host element (shown and hidden with [`Self::root`]).
+	pub const fn find_host(&self) -> NodeId {
+		self.find_host
+	}
+
+	/// The selection (document offsets): a text range starts at the first
+	/// byte it draws, past syntax opening that text (`**bold**` selected
+	/// whole is `bold`), so Source mode selects what this view did.
 	pub fn selection(&self) -> Selection {
-		let (anchor, head) = self.editor.selection_offsets();
+		let (mut anchor, mut head) = self.editor.selection_offsets();
+		let sel = self.editor.state().selection;
+		if sel.is_text() && !sel.empty() {
+			let from = self.drawn_offset(sel.from());
+			if sel.anchor() < sel.head() {
+				anchor = from;
+			} else {
+				head = from;
+			}
+		}
 		Selection::new(anchor, head)
+	}
+
+	/// The source offset of the first byte drawn after position `pos`:
+	/// [`Editor::offset_of`] (at a run's end, before the syntax closing it)
+	/// moved past the syntax between it and the next drawn byte.
+	fn drawn_offset(&self, pos: usize) -> usize {
+		let len = self.editor.text().len();
+		let mut at = self.editor.offset_of(pos);
+		while at < len && self.editor.pos_of(at + 1) == pos {
+			at += 1;
+		}
+		at
 	}
 
 	/// Textblocks drawn or redrawn so far (perf checks: a keystroke redraws
@@ -305,6 +350,7 @@ impl MarkdownEditor {
 			.editor
 			.read_text(ui, &edits, &src, selection, &mut self.kit.views(&hooks));
 		self.version = Some(doc.version);
+		self.find.edited();
 		// Selection changes only: the host reads the selection when told.
 		self.settle();
 		self.dirty = true;
@@ -402,6 +448,7 @@ impl MarkdownEditor {
 		}
 		let current = self.version == Some(doc.version);
 		doc.apply(&tx);
+		self.find.edited();
 		// The editor already shows its own change; out of step, it reads
 		// the whole text again.
 		self.version = current.then_some(doc.version);
@@ -745,6 +792,11 @@ impl MarkdownEditor {
 		}
 		self.show(ui, doc);
 		self.place_taken(ui);
+		// The count's landings update the bar's label; marks done fading go.
+		self.find.pull();
+		if self.find.tick(ui, now) {
+			self.dirty = true;
+		}
 		let hooks = hooks::<A>(self.id);
 		more |= self.kit.tick(ui, self.editor.view_mut(), &hooks);
 		let requests = self.kit.take_requests();

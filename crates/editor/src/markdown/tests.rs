@@ -575,3 +575,135 @@ fn line_carets_agree(app: &mut App, text: &str, style: Option<&str>) {
 		);
 	}
 }
+
+/// Find in the rendered view: ⌘F, the bar's field, ⌘G and ⇧⏎, over the
+/// text the view draws.
+mod find {
+	use super::*;
+
+	/// `bold` shows in bold text, a link's text and a code block; a link's
+	/// hidden target holds it too.
+	const SRC: &str =
+		"Some **bold** words.\n\nA [link](https://bold.example) to [bold](x.md).\n\n```\nbold\n```\n";
+
+	/// The source ranges of the drawn `bold`s, in order.
+	fn drawn() -> [(usize, usize); 3] {
+		let at = |s: &str, skip: usize| SRC.find(s).expect(s) + skip;
+		[at("**bold**", 2), at("[bold]", 1), at("```\nbold", 4)].map(|s| (s, s + 4))
+	}
+
+	/// Presses `key` with ⌘ (and ⇧).
+	fn cmd(app: &mut App, key: Key, shift: bool) {
+		let mods = Modifiers { meta: true, shift, ..Modifiers::default() };
+		app.send(InputEvent::KeyDown {
+			key: key.clone(),
+			mods,
+			repeat: false,
+			physical: Default::default(),
+		});
+		app.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
+	}
+
+	/// The selection (source offsets, low to high).
+	fn selected(app: &mut App) -> (usize, usize) {
+		let s = app.md().selection();
+		(s.anchor.min(s.head), s.anchor.max(s.head))
+	}
+
+	/// Opens the bar with ⌘F and types `query` into it.
+	fn find(app: &mut App, query: &str) {
+		cmd(app, Key::Char('f'), false);
+		assert!(app.md().find.is_open(), "⌘F opens the find bar in rendered Markdown");
+		app.type_text(query);
+	}
+
+	/// The matches counted, once the count finished.
+	fn counted(app: &mut App) -> usize {
+		let start = std::time::Instant::now();
+		let mut now = 100.0;
+		while !app.md().find.hits.done {
+			assert!(start.elapsed().as_secs() < 30, "the count never finished");
+			std::thread::sleep(std::time::Duration::from_millis(1));
+			now += 16.0;
+			frame(app, now);
+		}
+		app.md().find.hits.starts.len()
+	}
+
+	#[test]
+	fn steps_through_the_drawn_text_never_its_hidden_markup() {
+		let mut app = app(SRC);
+		let m = drawn();
+		find(&mut app, "bold");
+		assert_eq!(selected(&mut app), m[0], "the first match after the caret, inside `**`");
+		let found = app.md().overlay.borrow().found.clone();
+		assert_eq!(found.len(), 3, "each match on screen is marked: {found:?}");
+		assert_eq!(found.iter().filter(|(_, current)| *current).count(), 1);
+		cmd(&mut app, Key::Char('g'), false);
+		assert_eq!(selected(&mut app), m[1], "the link's text, not its target");
+		cmd(&mut app, Key::Char('g'), false);
+		assert_eq!(selected(&mut app), m[2], "the code block's text, not its fence");
+		cmd(&mut app, Key::Char('g'), false);
+		assert_eq!(selected(&mut app), m[0], "wraps to the first");
+		let shift = Modifiers { shift: true, ..Modifiers::default() };
+		app.send(InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     shift,
+			repeat:   false,
+			physical: Default::default(),
+		});
+		assert_eq!(selected(&mut app), m[2], "⇧⏎ steps back, wrapping");
+		assert_eq!(counted(&mut app), 3, "the link target's `bold` is not counted");
+	}
+
+	#[test]
+	fn markup_alone_finds_nothing() {
+		let mut app = app(SRC);
+		let before = selected(&mut app);
+		find(&mut app, "**");
+		assert_eq!(app.md().find.current(), None);
+		assert_eq!(selected(&mut app), before, "the selection stays");
+		assert_eq!(counted(&mut app), 0);
+	}
+
+	#[test]
+	fn a_match_stays_selected_in_source_mode() {
+		let mut app = app(SRC);
+		let m = drawn();
+		find(&mut app, "bold");
+		cmd(&mut app, Key::Char('g'), false);
+		{
+			let App { ui, view, doc, .. } = &mut app;
+			view
+				.as_mut()
+				.expect("mounted")
+				.set_mode(ui, Some(&*doc), Mode::Source);
+		}
+		// A fresh source view takes the selection once it laid out.
+		frame(&mut app, 50.0);
+		frame(&mut app, 66.0);
+		let code = app
+			.view
+			.as_mut()
+			.and_then(FileView::code_mut)
+			.expect("source shown");
+		let p = code.selections().primary();
+		assert_eq!((p.start(), p.end()), m[1]);
+	}
+
+	#[test]
+	fn use_selection_for_find_takes_the_word_and_esc_closes_the_bar() {
+		let mut app = app(SRC);
+		let words = SRC.find("words").expect("words");
+		goto(&mut app, words + 2);
+		crate::context_command(&mut app, 1, crate::ContextCommand::FindSelection);
+		let (md, ui, _) = app.parts();
+		assert!(md.find.is_open());
+		assert_eq!(md.find.query(ui), "words", "the word at the caret");
+		assert_eq!(selected(&mut app), (words, words + 5));
+		// The text kept focus: Esc closes the bar before selecting the block.
+		app.key(Key::Escape);
+		assert!(!app.md().find.is_open());
+		assert_eq!(selected(&mut app), (words, words + 5), "the match stays selected");
+	}
+}

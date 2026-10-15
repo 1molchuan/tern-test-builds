@@ -1954,7 +1954,8 @@ mod tests {
 			Action::Sqlite(SqliteChord::Log),
 		]);
 		// A git block's find first, then Tern's scrollback find; in files
-		// neither applies and the editor's find bar opens.
+		// (code, hex and rendered Markdown) neither applies and the editor's
+		// find bar opens.
 		assert_eq!(map.get(&keys("cmd+f")), [
 			Action::Git(GitKey::Find),
 			Action::Run(Command::Find),
@@ -2126,6 +2127,10 @@ mod tests {
 		const TEXT: &[Place] = &[Place::Code, Place::Markdown];
 		let places: &[Place] = match action {
 			Action::Git(_) => &[Place::Git],
+			// Rendered Markdown finds with the code view's keys.
+			Action::Code(CodeChord::Find(_) | CodeChord::FindStep(_) | CodeChord::UseSelection) => {
+				&[Place::Code, Place::Markdown]
+			},
 			Action::Code(_) | Action::Run(Command::ToggleWrap) => &[Place::Code],
 			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
 			Action::Sqlite(_) => &[Place::Sqlite],

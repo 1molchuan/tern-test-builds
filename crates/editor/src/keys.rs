@@ -52,6 +52,9 @@
 //! | ⇞ / ⇟ (⇧ extends) | caret a viewport of rows less one up / down, the view scrolling with it (at the ends: the first / last line, then the document's start / end) | caret a page of rows up / down |
 //! | Home / End | smart line start (first non-blank, then column 0) / line end (PCs: ⌃ the document's ends) | row start / end (PCs) |
 //!
+//! Rendered Markdown takes find's chords (⌘F, ⌘G / ⇧⌘G, Use Selection for
+//! Find) too, searching the text it draws ([`crate::markdown::keys`]).
+//!
 //! Pointer: click places the caret, drag selects characters, double-click
 //! and drag words, triple-click lines, four clicks everything; ⇧-click
 //! extends the selection by the last pick's unit (words after a

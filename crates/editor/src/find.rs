@@ -1,6 +1,6 @@
-//! The find bar of the code and hex views: floating glass at the view's
-//! top-right that drops to the bottom-right when it would cover the current
-//! match. It never reflows the view.
+//! The find bar of the code, hex and rendered Markdown views: floating
+//! glass at the view's top-right that drops to the bottom-right when it
+//! would cover the current match. It never reflows the view.
 //!
 //! - Query field, match count (`3 of 1,204`, `100,000+` past the cap), toggles
 //!   Aa (case), `ab` (whole word), `.*` (regex), `⌶` (in selection); ⌥⌘F
@@ -11,11 +11,13 @@
 //! - ⌃G reuses the bar as a one-field "go to" (a line in code, an offset in
 //!   hex).
 //!
-//! The bar owns the options and the results ([`Hits`]: the matches in the
-//! viewport, the current match, the streamed count and the scrollbar
-//! ticks); the views run the searches — the code view through
-//! `stencil_textbuf::search` on a worker ([`Count`]), the hex view over its
-//! bytes.
+//! The bar owns the options, the matcher and the results ([`Hits`]: the
+//! matches in the viewport, the current match, the streamed count and the
+//! scrollbar ticks) and searches the text a view hands it
+//! ([`FindBar::search`], [`FindBar::find_next`], [`FindBar::scan`],
+//! counting on a worker: [`Count`]): the code view its document, rendered
+//! Markdown the text it draws (`crate::markdown::find`). The hex view
+//! searches its bytes itself.
 
 use std::ops::Range;
 
@@ -30,6 +32,7 @@ use crate::{
 	code::{CodeView, edit},
 	host::Waker,
 	limits,
+	markdown::find as markdown,
 	work::{self, Budget, Handle, Task},
 };
 
@@ -43,6 +46,8 @@ pub enum Target {
 	Code(u32),
 	/// The hex view.
 	Hex,
+	/// The rendered Markdown editor.
+	Markdown,
 }
 
 /// What the bar is doing.
@@ -396,7 +401,7 @@ impl FindBar {
 	}
 
 	/// Flips toggle `i` (case, word, regex, within).
-	fn flip<A: 'static>(&mut self, ui: &mut Ui<A>, i: usize) {
+	pub(crate) fn flip<A: 'static>(&mut self, ui: &mut Ui<A>, i: usize) {
 		let o = &mut self.opts;
 		let on = match i {
 			0 => {
@@ -488,6 +493,89 @@ impl FindBar {
 			ui.remove_class(self.root, "low");
 		}
 	}
+
+	/// Sets the range "in selection" searches (offsets in the searched
+	/// text).
+	pub(crate) const fn set_within(&mut self, within: Option<Range<usize>>) {
+		self.within = within;
+	}
+
+	/// The text changed since the last search: step searches again first.
+	pub(crate) const fn is_stale(&self) -> bool {
+		self.stale
+	}
+
+	/// Searches `text` (the view's searched text) for the query with the
+	/// options: a new matcher and count (`wake`: the count's landings), and
+	/// the first match at or after `from` becomes current (incremental
+	/// search). `None`: no query, a bad one, or no match.
+	pub(crate) fn search<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		text: &Rope,
+		from: usize,
+		wake: Waker,
+	) -> Option<Range<usize>> {
+		self.hits.clear();
+		self.counting = None;
+		self.stale = false;
+		let pattern = self.query(ui).to_owned();
+		let _span =
+			tracing::trace_span!("find_changed", query_len = pattern.len(), regex = self.opts.regex)
+				.entered();
+		let o = self.opts;
+		let within = if o.within { self.within.clone() } else { None };
+		let query = Query { pattern, case: o.case, word: o.word, regex: o.regex, within };
+		self.matcher = if query.pattern.is_empty() {
+			None
+		} else {
+			Matcher::new(&query).ok()
+		};
+		ui.toggle_class(self.query, "bad", !query.pattern.is_empty() && self.matcher.is_none());
+		let matcher = self.matcher.as_ref()?;
+		let r = matcher.find_next(text, from.min(text.len()), false);
+		if let Ok(count_matcher) = Matcher::new(&query) {
+			let end = query.within.as_ref().map_or(text.len(), |r| r.end);
+			let start = query.within.as_ref().map_or(0, |r| r.start);
+			self.counting = Some(count(text, count_matcher, start..end, wake));
+		}
+		self.hits.current.clone_from(&r);
+		r
+	}
+
+	/// The next match from `from` in `text` (`back`: the previous one before
+	/// it), wrapping, becomes current.
+	pub(crate) fn find_next(
+		&mut self,
+		text: &Rope,
+		from: usize,
+		back: bool,
+	) -> Option<Range<usize>> {
+		let r = self
+			.matcher
+			.as_ref()?
+			.find_next(text, from.min(text.len()), back)?;
+		self.hits.current = Some(r.clone());
+		Some(r)
+	}
+
+	/// Scans `range` of `text` (what the viewport shows) for the marks
+	/// while the bar is open or fading, or the host marks.
+	pub(crate) fn scan(&mut self, text: &Rope, range: Range<usize>) {
+		self.hits.visible.clear();
+		if !(self.open || self.fade > 0.0 || self.marking) {
+			return;
+		}
+		let Some(matcher) = &self.matcher else {
+			return;
+		};
+		for r in matcher.matches(text, range) {
+			if self.hits.visible.len() >= 4_096 {
+				break;
+			}
+			self.hits.visible.push(r);
+		}
+	}
 }
 
 // ------------------------------------------------------------- handlers
@@ -505,6 +593,7 @@ fn changed<A: EditorHost>(app: &mut A, id: u64, target: Target) {
 				view.find_changed(ui);
 			}
 		},
+		Target::Markdown => markdown::changed(app, id),
 	}
 }
 
@@ -527,6 +616,7 @@ fn toggle<A: EditorHost>(app: &mut A, id: u64, target: Target, i: usize) {
 				view.find_changed(ui);
 			}
 		},
+		Target::Markdown => markdown::toggle(app, id, i),
 	}
 }
 
@@ -544,6 +634,7 @@ fn step<A: EditorHost>(app: &mut A, id: u64, target: Target, back: bool) {
 				view.find_step(ui, back);
 			}
 		},
+		Target::Markdown => markdown::step(app, id, back),
 	}
 }
 
@@ -560,10 +651,12 @@ fn close<A: EditorHost>(app: &mut A, id: u64, target: Target) {
 				view.close_find(ui);
 			}
 		},
+		Target::Markdown => markdown::close(app, id),
 	}
 }
 
-/// Replace the current match (`all`: every match, one undo step).
+/// Replace the current match (`all`: every match, one undo step; code views
+/// only).
 fn replace<A: EditorHost>(app: &mut A, id: u64, target: Target, all: bool) {
 	let Target::Code(slot) = target else {
 		return;
@@ -623,6 +716,8 @@ fn field_key<A: EditorHost>(
 				Target::Hex => app
 					.hex(id)
 					.is_some_and(|h| h.view.find_mut().mode() == Mode::Goto),
+				// Rendered Markdown has no go-to.
+				Target::Markdown => false,
 			};
 			if goto {
 				submit_goto(app, id, target);
@@ -691,6 +786,7 @@ fn submit_goto<A: EditorHost>(app: &mut A, id: u64, target: Target) {
 				}
 			}
 		},
+		Target::Markdown => {},
 	}
 }
 
@@ -820,45 +916,8 @@ impl CodeView {
 		if self.find.mode() != Mode::Find {
 			return;
 		}
-		self.find.hits.clear();
-		self.find.counting = None;
-		self.find.stale = false;
-		let pattern = self.find.query(ui).to_owned();
-		let _span = tracing::trace_span!(
-			"find_changed",
-			query_len = pattern.len(),
-			regex = self.find.opts.regex
-		)
-		.entered();
-		let o = self.find.opts;
-		let within = if o.within {
-			self.find.within.clone()
-		} else {
-			None
-		};
-		let query = Query { pattern, case: o.case, word: o.word, regex: o.regex, within };
-		self.find.matcher = if query.pattern.is_empty() {
-			None
-		} else {
-			Matcher::new(&query).ok()
-		};
-		ui.toggle_class(
-			self.find.query,
-			"bad",
-			!query.pattern.is_empty() && self.find.matcher.is_none(),
-		);
-		let Some(matcher) = &self.find.matcher else {
-			self.layout(ui, doc);
-			return;
-		};
-		if let Ok(count_matcher) = Matcher::new(&query) {
-			let end = query.within.as_ref().map_or(doc.text.len(), |r| r.end);
-			let start = query.within.as_ref().map_or(0, |r| r.start);
-			self.find.counting = Some(count(&doc.text, count_matcher, start..end, waker(doc)));
-		}
 		let from = self.selections().primary().start();
-		if let Some(r) = matcher.find_next(&doc.text, from, false) {
-			self.find.hits.current = Some(r.clone());
+		if let Some(r) = self.find.search(ui, &doc.text, from, waker(doc)) {
 			self.set_selections(ui, doc, Selections::single(Selection::new(r.start, r.end)));
 			self.avoid_bar(ui, doc);
 		} else {
@@ -872,17 +931,13 @@ impl CodeView {
 		if self.find.stale {
 			self.find_changed(ui, doc);
 		}
-		let Some(matcher) = &self.find.matcher else {
-			return;
-		};
 		let p = self.selections().primary();
 		let from = if back {
 			p.start()
 		} else {
 			p.end().max(p.start() + usize::from(p.is_empty()))
 		};
-		if let Some(r) = matcher.find_next(&doc.text, from.min(doc.text.len()), back) {
-			self.find.hits.current = Some(r.clone());
+		if let Some(r) = self.find.find_next(&doc.text, from, back) {
 			self.set_selections(ui, doc, Selections::single(Selection::new(r.start, r.end)));
 			self.avoid_bar(ui, doc);
 		}
@@ -924,24 +979,6 @@ impl CodeView {
 			self.find_step(ui, doc, false);
 		}
 		Some(tx)
-	}
-
-	/// Scans the viewport's byte range for marks (while the bar is open or
-	/// fading).
-	pub(crate) fn scan_find(&mut self, text: &Rope, range: Range<usize>) {
-		self.find.hits.visible.clear();
-		if !(self.find.is_open() || self.find.fade() > 0.0 || self.find.marking) {
-			return;
-		}
-		let Some(matcher) = &self.find.matcher else {
-			return;
-		};
-		for r in matcher.matches(text, range) {
-			if self.find.hits.visible.len() >= 4_096 {
-				break;
-			}
-			self.find.hits.visible.push(r);
-		}
 	}
 
 	/// Moves the bar out of the way of the current match.

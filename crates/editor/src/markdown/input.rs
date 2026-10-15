@@ -11,7 +11,7 @@
 //! `menu`).
 
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, KeyPress, Modifiers, NodeId, PointerButton, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
 	paint,
 };
 
@@ -212,8 +212,8 @@ impl MarkdownEditor {
 		true
 	}
 
-	/// A key press: the chrome's menus first, then the host's Markdown
-	/// chords, then the editor's keymap. Whether it was handled.
+	/// A key press: the chrome's menus first, then Esc closes the find bar,
+	/// then the editor's keymap. Whether it was handled.
 	fn key<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -226,6 +226,10 @@ impl MarkdownEditor {
 			// document.
 			self.drain(ui, doc, out);
 			overlay::update(self, ui);
+			return true;
+		}
+		if press.key == Key::Escape && press.mods == Modifiers::default() && self.find.is_open() {
+			self.close_find(ui);
 			return true;
 		}
 		let handled = self
@@ -268,6 +272,13 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 	if let Some(chord) = app.markdown_chord(&press)
 		&& run_chord(app, id, chord)
+	{
+		ev.prevent();
+		return;
+	}
+	// Find's keys are the code view's (⌘F, ⌘G / ⇧⌘G).
+	if let Some(chord) = app.chord(&press)
+		&& super::find_chord(app, id, chord)
 	{
 		ev.prevent();
 		return;

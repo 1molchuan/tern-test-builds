@@ -2174,7 +2174,7 @@ impl CodeView {
 				.map(|(a, b)| doc.text.line_to_byte(a)..doc.text.line_range(b).end)
 		};
 		if let Some(span) = span {
-			self.scan_find(&doc.text, span.clone());
+			self.find.scan(&doc.text, span.clone());
 			self.scan_occur(ui, doc, span);
 		}
 		self.frame.borrow_mut().marks_fade = self.find.fade();

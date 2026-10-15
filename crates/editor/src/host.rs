@@ -597,6 +597,10 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			}
 		},
 		(Mode::Hex, _) => {},
+		(Mode::Rendered, ContextCommand::FindSelection) => {
+			drop(doc);
+			crate::markdown::find::use_selection(app, id);
+		},
 		(_, ContextCommand::FindSelection) => {
 			if let (Some(code), Some(doc)) = (view.code_mut(), doc.as_deref()) {
 				code.use_selection_for_find(ui, doc);

@@ -8,7 +8,8 @@
 //! object replacement character (U+FFFC) for each inline atom (images,
 //! math, HTML) and leaf block (math and HTML blocks, dividers). An
 //! assistive technology's selection in the window comes back through
-//! [`Window::pos_at`].
+//! [`Window::pos_at`]. Find searches the same text over the whole document
+//! ([`document_text`]).
 
 use stencil_markdown::edit::{Node, NodeType};
 use stencil_ui::{AccessibleText, Ui, gfx, paint};
@@ -239,6 +240,37 @@ impl Builder {
 	}
 }
 
+/// The builder filled with the blocks of `doc` overlapping `from..to`
+/// (document positions), at most `cap` characters.
+fn build(doc: &Node, from: usize, to: usize, cap: usize) -> Builder {
+	let size = doc.content().size();
+	let mut b = Builder { text: String::new(), chars: 0, cap, segs: Vec::new(), lines: Vec::new() };
+	let mut full = false;
+	// Through the block the bottom position is in (or before).
+	doc.nodes_between(from, (to + 1).min(size), &mut |node, pos, _, _| {
+		if full {
+			return false;
+		}
+		if node.is_textblock() {
+			full = !b.textblock(node, pos, from, to);
+			return false;
+		}
+		if node.is_block() && node.is_leaf() {
+			full = !(b.line(pos, pos, true) && b.atom(pos, node.node_size()));
+			return false;
+		}
+		true
+	});
+	b
+}
+
+/// The text all of `doc` draws, as the window would hold it, with its map
+/// to document positions: what find searches.
+pub fn document_text(doc: &Node) -> (String, Window) {
+	let b = build(doc, 0, doc.content().size(), usize::MAX);
+	(b.text, Window { segs: b.segs })
+}
+
 /// Publishes the window over the blocks on screen to assistive
 /// technologies (at most [`limits::A11Y_CHARS`] characters) and keeps it
 /// for [`Window::pos_at`].
@@ -262,29 +294,7 @@ pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stenc
 		.pos_at_coords(ui, x, (view.y + view.h).min(column.y + column.h) - 1.0)
 		.map_or(size, |p| p.pos)
 		.max(from);
-	let mut b = Builder {
-		text:  String::new(),
-		chars: 0,
-		cap:   limits::A11Y_CHARS,
-		segs:  Vec::new(),
-		lines: Vec::new(),
-	};
-	let mut full = false;
-	// Through the block the bottom position is in (or before).
-	doc.nodes_between(from, (to + 1).min(size), &mut |node, pos, _, _| {
-		if full {
-			return false;
-		}
-		if node.is_textblock() {
-			full = !b.textblock(node, pos, from, to);
-			return false;
-		}
-		if node.is_block() && node.is_leaf() {
-			full = !(b.line(pos, pos, true) && b.atom(pos, node.node_size()));
-			return false;
-		}
-		true
-	});
+	let b = build(&doc, from, to, limits::A11Y_CHARS);
 	let rects = line_rects(ed, ui, &b.lines, column);
 	let window = Window { segs: b.segs };
 	let (anchor, head) = {
