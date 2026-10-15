@@ -14,43 +14,41 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
-- Added Android platform support
-- **iPhone layout**: swipe from the left edge (or tap the menu button) for every session's tabs, Hosts, Files and Settings; chats get a full-width composer, the keyboard comes up only when you tap where you type, and Settings open as a list of pages
-- **Connect from mobile**: Connect from mobile… in the palette shows a QR code; scan it with Scan code in the Tern app on iPhone or Android (or your iPhone's Camera) and the app connects to this computer's sessions, with no addresses to type or keys to copy. Each code works once, for 10 minutes, and if remote access is off the sheet turns it on with one button
-- **Start at login**: Settings › Sessions › Start at login brings up only the session daemon when you log in, with no window, so the sessions it kept come back on their own
-- omp: after a crash, power loss or session daemon restart, an omp that supports it comes back picking up where it left off, its subagents included
-- Settings › Terminal › Scrolling › Three-finger swipes turns off the trackpad swipes for the tab peek, Mission Control and switching tabs (macOS and Linux)
-- Remote hosts: Retry in the host's menu (and the iPhone menu) reconnects at once while a host isn't answering or is reconnecting
+- **Android app**: the Tern app now runs on Android phones, as on iPhone
+- **iPhone layout**: swipe from the left edge for tabs, Hosts, Files and Settings; chats get a full-width composer
+- **Connect from mobile**: scan the code from Connect from mobile… (palette) in the iPhone or Android app to connect, with no addresses or keys to copy
+- **Start at login** (Settings › Sessions): your sessions come back when you log in, without opening a window
+- omp: sessions resume after a crash, power loss or session daemon restart (needs a recent omp)
+- Settings › Terminal › Scrolling › Three-finger swipes can turn off Tern's swipe gestures (macOS and Linux)
+- Remote hosts: Retry in a host's menu reconnects right away
 
 ### Changed
 
-- Restricted interactive HTML and setup features to desktop platforms to align with mobile limitations
-- Touchscreens: a finger scrolls omp's chat as it does a terminal, and a flick keeps either scrolling after you let go
-- Android: content stays clear of system bars and the keyboard, with readable status icons in light and dark themes
+- Touchscreens: a finger scrolls omp chats like terminals, and a flick keeps both scrolling
+- After an update, an outdated session daemon restarts on its own when no running program would be lost
 
 ### Fixed
 
-- iPhone and iPad: the screen no longer looks stretched while the device turns, Tern's window resizes or the keyboard comes up
-- Remote hosts: connecting or reconnecting over a slow link (an iPhone on cellular, a relayed connection) no longer gives up while a large session downloads; the host connects and each screen fills in as it arrives
-- Windows: Ctrl+C in a pane stops the running program (`ping -t`, scripts, commands in PowerShell or cmd) instead of only clearing the prompt
-- Windows: `tern new tab` and `tern split` use the shell set in Settings, and a quoted program path after `--` (such as `"C:\Program Files\…\app.exe" arg`) runs in PowerShell
-- Windows and Linux: opening Tern again while it starts or runs brings its window forward, with a tab where you asked for one, instead of opening a second window
-- After an update, a session daemon still on the previous version restarts by itself when no program would end; otherwise Tern asks at each launch until it's restarted
-- Remote windows: files dragged or pasted from this computer into a pane or Carly on a remote host are copied there and attached, instead of being refused or pasted as paths the host can't open
-- omp: scrolling up while a response streams no longer pulls the view back down through the message
-- omp: scrolling through a long chat with the trackpad no longer drops frames
-- omp: long questions no longer run off the top of the pane; the question and its options scroll while the buttons stay in view
-- omp: the composer's caret stops blinking, and stops using power, while Tern is in the background
-- Command blocks in native view show the prompt a command waits on (such as brew's `[y/N]`) and their latest lines, so they no longer look stuck; on a block taller than the pane the Native/Raw switch shows at the top of what's visible
-- Rendered Markdown: ⌘F (Ctrl+F on Windows and Linux) finds in the text as shown, marking and stepping through matches, and Use Selection for Find works there too
-- Carly: her heartbeat and your questions no longer pick up what an omp or other agent block on screen shows, such as a refusal
-- Carly: the message box grows as a long message wraps, up to 8 lines, instead of hiding its start
-- macOS: scrolling with two fingers while your palm rests on the trackpad no longer opens the tab peek or switches tabs
-- Graphics memory no longer grows with every tab and window: each window starts smaller, a closed tab frees its memory at once, and background tabs free theirs after half a minute
-- `tern web serve` on a phone shows the phone layout, keeps the composer above the keyboard without zooming in, and brings the keyboard up when you tap where you type
-- Linux: agents, omp and git installed through Nix profiles (NixOS) are found even when Tern can't read your login shell's PATH
-- Linux: programs that copy to the primary selection with OSC 52 now set it, and long copies no longer land on the clipboard instead
-- Linux: the CPU renderer (Settings › Advanced › Rendering) draws on the CPU with Mesa instead of staying on the graphics card; without Mesa's software renderer, Settings says what to install
+- iPhone and iPad: the screen no longer stretches while rotating, resizing or showing the keyboard
+- Remote hosts: connecting over a slow link (cellular, relays) no longer gives up while a large session loads
+- Windows: Ctrl+C stops the running program instead of only clearing the prompt
+- Windows: `tern new tab` and `tern split` use your shell from Settings, and quoted program paths after `--` run in PowerShell
+- Windows and Linux: launching Tern again brings its window forward instead of opening a second one
+- Remote windows: files dragged or pasted into a pane or Carly reach the remote host instead of being refused
+- omp: scrolling up while a response streams no longer snaps back down
+- omp: trackpad scrolling through long chats no longer drops frames
+- omp: long questions scroll instead of running off the top of the pane
+- omp: the composer caret no longer blinks or uses power while Tern is in the background
+- Command blocks in native view no longer look stuck: they show their latest lines and any prompt waiting on you, such as `[y/N]`
+- Rendered Markdown: ⌘F (Ctrl+F on Windows and Linux) now searches the rendered text
+- Carly no longer picks up what omp or other agent blocks show on screen
+- Carly: the message box grows up to 8 lines instead of hiding the start of long messages
+- macOS: a palm resting on the trackpad no longer turns two-finger scrolls into tab peeks or tab switches
+- Graphics memory no longer grows with every tab and window
+- `tern web serve` on a phone shows the phone layout and no longer zooms in when you type
+- Linux: agents, omp and git installed with Nix (NixOS) are found even without your login shell's PATH
+- Linux: OSC 52 copies to the primary selection no longer go missing or land on the clipboard
+- Linux: the CPU renderer (Settings › Advanced › Rendering) actually renders on the CPU, or says what to install
 
 ## 0.8.3
 
