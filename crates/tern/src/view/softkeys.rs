@@ -1,5 +1,6 @@
-//! The software keyboard on a touch client (the iOS app): what brings it up,
-//! and the key row riding it.
+//! The software keyboard on a touch client (the iOS app, the web client in a
+//! phone's browser): what brings it up, and the key row riding it (the iOS
+//! app's).
 //!
 //! On a phone the keyboard is the user's to raise, not the app's. A finger
 //! raises it only by pressing what takes typing ([`types`]): a text field, a
@@ -91,8 +92,8 @@ pub fn mount(app: &mut Tern) {
 		});
 }
 
-/// Whether the keyboard is the user's to raise: the iOS app, or a window a
-/// scenario made its stand-in.
+/// Whether the keyboard is the user's to raise: the iOS app, the web client
+/// on a touch-first device, or a window a scenario made its stand-in.
 const fn touch_client(app: &Tern) -> bool {
 	super::phone::client(app)
 }

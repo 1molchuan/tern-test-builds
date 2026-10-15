@@ -5,7 +5,11 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::HtmlCanvasElement;
 
-use super::{drag, share, shared::Shared, webview};
+use super::{
+	drag, share,
+	shared::{Shared, TOUCH_FIRST_QUERY},
+	webview,
+};
 use crate::{
 	Backdrop, Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData,
 	Size, Tray, WebNav, WebViewId, WebViewLook,
@@ -140,6 +144,18 @@ impl Host {
 	/// `prefers-contrast: more`; false if unsupported by the browser.
 	pub fn increase_contrast(&self) -> bool {
 		self.shared.increase_contrast.get()
+	}
+
+	/// Whether the page runs on a touch-first device, such as a phone's or a
+	/// tablet's browser: `pointer: coarse` (its primary pointer is a finger).
+	pub fn touch_first(&self) -> bool {
+		self
+			.shared
+			.window
+			.match_media(TOUCH_FIRST_QUERY)
+			.ok()
+			.flatten()
+			.is_some_and(|list| list.matches())
 	}
 
 	/// No standardized browser media query exposes Differentiate Without Color.

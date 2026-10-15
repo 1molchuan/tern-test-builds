@@ -39,6 +39,11 @@ pub const REDUCE_MOTION_QUERY: &str = "(prefers-reduced-motion: reduce)";
 pub const REDUCE_TRANSPARENCY_QUERY: &str = "(prefers-reduced-transparency: reduce)";
 /// Media query for the preference for higher contrast.
 pub const INCREASE_CONTRAST_QUERY: &str = "(prefers-contrast: more)";
+/// Media query for a touch-first device: its primary pointer is a finger.
+pub const TOUCH_FIRST_QUERY: &str = "(pointer: coarse)";
+/// Smallest font size (CSS px) of the text-input element: iOS Safari zooms
+/// the page into a focused field whose text is smaller.
+pub const INPUT_FONT_MIN: f64 = 16.0;
 
 /// The app together with the host handle it is called with.
 pub struct Client {
@@ -718,6 +723,24 @@ impl Shared {
 		}
 	}
 
+	/// A finger lifted off the canvas: the user gesture phones' browsers
+	/// raise the software keyboard in. Runs the frame the touch asked for now
+	/// (it lays out the field the touch focused, which turns text input on),
+	/// then focuses the text-input element, again if it already had focus,
+	/// while text input is on.
+	pub fn touch_lifted(&self) {
+		if self.frame_requested.replace(false) {
+			let now = self.now();
+			let ran = self.with_client(|app, host| app.frame(host, FrameTime { now, target: now }));
+			if ran.is_none() {
+				self.frame_requested.set(true);
+			}
+		}
+		if self.caret.get().is_some() && self.focused.get() {
+			focus(&self.textarea);
+		}
+	}
+
 	/// Whether `element` is the page's focused element.
 	pub fn is_active(&self, element: &HtmlElement) -> bool {
 		self
@@ -769,11 +792,12 @@ impl Shared {
 		let left = origin.x + caret.x;
 		let top = origin.y + caret.y;
 		let height = caret.height.max(1.0);
+		let font = height.max(INPUT_FONT_MIN);
 		let style = self.textarea.style();
 		let _ = style.set_property("left", &format!("{left}px"));
 		let _ = style.set_property("top", &format!("{top}px"));
 		let _ = style.set_property("height", &format!("{height}px"));
-		let _ = style.set_property("font-size", &format!("{height}px"));
+		let _ = style.set_property("font-size", &format!("{font}px"));
 	}
 
 	/// Detaches everything: listeners, observers, timers, the text-input

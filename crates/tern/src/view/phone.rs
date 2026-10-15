@@ -1,7 +1,8 @@
 //! The phone shell: Tern on an iPhone.
 //!
-//! The iOS client ([`CLIENT`], or any window a scenario's `phone on` makes
-//! one) under [`COMPACT`] px wide trades its layout's chrome for a phone's
+//! The iOS client ([`CLIENT`], the web client in a phone's or tablet's
+//! browser, or any window a scenario's `phone on` makes one) under
+//! [`COMPACT`] px wide trades its layout's chrome for a phone's
 //! (`html.tn-phone`, `styles/phone.css`; no `lay-*` class applies meanwhile
 //! and [`super::shell::layout`] is `None`):
 //!
@@ -107,7 +108,8 @@ const SLIDE_MS: f64 = 420.0;
 pub struct Phone {
 	/// The shell shows (`html.tn-phone`).
 	on:       bool,
-	/// A scenario made this window the phone client (`phone on`).
+	/// A scenario (`phone on`), or a touch-first device under the web client,
+	/// made this window the phone client.
 	client:   bool,
 	/// A scenario made it run no programs of its own (`phone no-host`).
 	hostless: bool,
@@ -247,11 +249,11 @@ struct Sheet {
 	user:   Option<String>,
 	/// The connection, for a remote host: its words, tone and detail.
 	link:   Option<(&'static str, &'static str, String)>,
-	/// Tabs, sessions and running panes on the host.
-	counts: [usize; 3],
 	/// Whether it offers Retry: a remote host whose link is stalled,
 	/// reconnecting or failed.
 	retry:  bool,
+	/// Tabs, sessions and running panes on the host.
+	counts: [usize; 3],
 	/// The host's sessions, the current one first.
 	spaces: Vec<Space>,
 	/// The current session's parked panes.
@@ -431,10 +433,19 @@ pub const fn on(app: &Tern) -> bool {
 	app.phone.on
 }
 
-/// Whether the window is the touch-first phone client (the iOS app, or a
-/// window a scenario's `phone on` made one), at any width.
+/// Whether the window is the touch-first phone client (the iOS app, the web
+/// client in a phone's or tablet's browser, or a window a scenario's
+/// `phone on` made one), at any width.
 pub const fn client(app: &Tern) -> bool {
 	CLIENT || app.phone.client
+}
+
+/// Makes the web client the phone client when its browser runs on a
+/// touch-first device (`touch_first`); a desktop browser keeps the desktop's
+/// layout and rules.
+#[cfg(target_arch = "wasm32")]
+pub const fn touch_first(app: &mut Tern, touch_first: bool) {
+	app.phone.client = touch_first;
 }
 
 /// Whether the window should show the shell: a phone client's, at most
@@ -689,6 +700,7 @@ fn sheet(app: &Tern) -> Sheet {
 			let (words, tone) = link(&h.state);
 			(words, tone, h.state.describe())
 		}),
+		retry: host.is_some_and(|h| !h.is_local() && h.state.retryable()),
 		counts: [tabs.len(), spaces.len(), running],
 		spaces,
 		parked: s.park().len(),
@@ -700,7 +712,6 @@ fn sheet(app: &Tern) -> Sheet {
 /// Tab `tab`'s panes in reading order, when it is split (none otherwise).
 fn panes_of(s: &crate::session::Session, tab: &crate::session::Tab) -> Vec<PaneItem> {
 	let leaves = tab.root.leaves();
-		retry: host.is_some_and(|h| !h.is_local() && h.state.retryable()),
 	if leaves.len() < 2 {
 		return Vec::new();
 	}
@@ -752,6 +763,16 @@ fn sync_drawer(app: &mut Tern) {
 	if let Some((words, tone, detail)) = &next.link {
 		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{*words}</span>);
 	}
+	if next.retry {
+		ui!(ui, d.handle =>
+			<button class="dw-retry" title={format!("Reconnect to {}", next.host)}
+				on:click={|app: &mut Tern, _| {
+					#[cfg(not(target_arch = "wasm32"))]
+					app.session.retry_host(app.session.current_host());
+					app.render();
+				}}>"Retry"</button>
+		);
+	}
 	ui.clear_children(d.counts);
 	let [tabs, sessions, running] = next.counts;
 	for (n, one, many) in
@@ -763,16 +784,6 @@ fn sync_drawer(app: &mut Tern) {
 	}
 	ui.clear_children(d.spaces);
 	for space in &next.spaces {
-	if next.retry {
-		ui!(ui, d.handle =>
-			<button class="dw-retry" title={format!("Reconnect to {}", next.host)}
-				on:click={|app: &mut Tern, _| {
-					#[cfg(not(target_arch = "wasm32"))]
-					app.session.retry_host(app.session.current_host());
-					app.render();
-				}}>"Retry"</button>
-		);
-	}
 		list_space(ui, d.spaces, space);
 	}
 	ui.set_attr(d.parked, "hidden", next.parked == 0);

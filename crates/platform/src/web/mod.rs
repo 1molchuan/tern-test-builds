@@ -60,7 +60,7 @@ mod webview;
 use std::rc::Rc;
 
 pub use host::{Host, Proxy};
-use shared::Shared;
+use shared::{INPUT_FONT_MIN, Shared};
 use web_sys::HtmlCanvasElement;
 
 use crate::{App, WindowOptions};
@@ -127,7 +127,8 @@ pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>
 }
 
 /// Styles the text-input element (invisible, inert to the pointer, sized by
-/// the caret) and inserts it after the canvas so it scrolls with it.
+/// the caret, its text never small enough for iOS to zoom into) and inserts
+/// it after the canvas so it scrolls with it.
 fn prepare_text_input(shared: &Shared) {
 	let textarea = &shared.textarea;
 	for (name, value) in [
@@ -163,6 +164,7 @@ fn prepare_text_input(shared: &Shared) {
 	] {
 		let _ = style.set_property(property, value);
 	}
+	let _ = style.set_property("font-size", &format!("{INPUT_FONT_MIN}px"));
 	let next = shared.canvas.next_sibling();
 	let inserted = shared
 		.canvas

@@ -177,7 +177,8 @@ fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 
 /// Last button release, or a pen or finger lifting: [`Event::DragEnded`]
 /// with `None` when the press was armed for a drag that never started, then
-/// [`Event::PointerUp`] (capture ends by itself).
+/// [`Event::PointerUp`] (capture ends by itself); a finger's then raises the
+/// software keyboard for the field it focused ([`Shared::touch_lifted`]).
 fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	drag::abandon(shared);
@@ -201,6 +202,9 @@ fn pointer_up(shared: &Shared, event: &web_sys::Event) {
 			pointer,
 			mods: Held::of_mouse(event).modifiers(shared.keymap),
 		});
+		if pointer.kind == PointerKind::Touch {
+			shared.touch_lifted();
+		}
 	}
 }
 
