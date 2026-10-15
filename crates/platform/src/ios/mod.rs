@@ -5,7 +5,8 @@
 //! menus, alerts and document pickers, the share sheet, notifications
 //! (`UNUserNotificationCenter`), the Keychain, `UITextChecker` and
 //! `WKWebView`s over the view. There is no accessibility adapter, Dock,
-//! tray, global shortcut, cursor or drag and drop out of the view.
+//! tray, global shortcut, cursor or drag and drop out of the view. The back
+//! camera streams through AVFoundation ([`crate::camera`]).
 //!
 //! Input: fingers and Apple Pencil are touch and pen pointers, a move per
 //! coalesced touch at its own time, with Apple Pencil's predicted touches
@@ -24,6 +25,7 @@
 
 mod app;
 pub mod associations;
+pub(crate) mod camera;
 mod clipboard;
 mod dialog;
 mod gesture;
