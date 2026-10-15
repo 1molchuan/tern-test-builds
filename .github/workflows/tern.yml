@@ -78,8 +78,8 @@ jobs:
          - name: Install Rust
            run: rustup toolchain install
 
-         # wasm-pack fetches the wasm-bindgen CLI matching Cargo.lock and
-         # binaryen's wasm-opt itself.
+         # wasm-pack fetches the wasm-bindgen CLI matching Cargo.lock itself,
+         # and takes the wasm-opt on PATH (the next step's) over its own.
          - name: Install wasm-pack
            run: |
               version=v0.15.0
@@ -89,6 +89,19 @@ jobs:
               echo "c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a  $RUNNER_TEMP/wasm-pack.tar.gz" | sha256sum -c -
               tar -xzf "$RUNNER_TEMP/wasm-pack.tar.gz" -C "$RUNNER_TEMP"
               echo "$RUNNER_TEMP/$archive" >>"$GITHUB_PATH"
+
+         # wasm-pack's own wasm-opt is binaryen version_117, a static musl
+         # build whose allocator stalls its threads: -O3 on this wasm took 21
+         # minutes. version_123 and later link mimalloc instead
+         # (WebAssembly/binaryen#5561).
+         - name: Install binaryen
+           run: |
+              version=version_133
+              curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+                 "https://github.com/WebAssembly/binaryen/releases/download/$version/binaryen-$version-x86_64-linux.tar.gz"
+              echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
+              tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+              echo "$RUNNER_TEMP/binaryen-$version/bin" >>"$GITHUB_PATH"
 
          - name: Restore the build cache
            uses: actions/cache/restore@v4
