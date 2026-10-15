@@ -2862,17 +2862,6 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 }
 
 #[test]
-fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
-	use ScrollPhase::{Began, Changed, Ended};
-	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
-	let (mut app, s, item) = swipe_app(true);
-	send(&mut app, fingers(0.0, 0.0, Began), Some(item));
-	send(&mut app, fingers(-40.0, 0.0, Changed), Some(item));
-	app.ui.remove(item);
-	for (dx, phase) in [(-100.0, Changed), (0.0, Ended)] {
-		send(&mut app, fingers(dx, 0.0, phase), Some(s));
-	}
-#[test]
 fn three_touches_while_two_fingers_scroll_are_no_swipe() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let fingers = |dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
@@ -2970,6 +2959,17 @@ fn finger_swipes_off_offers_only_two_finger_swipes() {
 	assert_eq!(app.log, ["wheel", "wheel", "Scroll Right Began 0.00"]);
 }
 
+#[test]
+fn a_claimed_swipe_whose_element_is_removed_goes_on_to_its_claimant() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };
+	let (mut app, s, item) = swipe_app(true);
+	send(&mut app, fingers(0.0, 0.0, Began), Some(item));
+	send(&mut app, fingers(-40.0, 0.0, Changed), Some(item));
+	app.ui.remove(item);
+	for (dx, phase) in [(-100.0, Changed), (0.0, Ended)] {
+		send(&mut app, fingers(dx, 0.0, phase), Some(s));
+	}
 	assert_eq!(app.log, [
 		"Fingers Left Began 0.00",
 		"Fingers Left Changed 0.16",

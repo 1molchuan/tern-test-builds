@@ -406,12 +406,12 @@ pub struct Tern {
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_offered: bool,
-	/// The GPUs that stopped responding while windows drew ([`hangs`]).
-	#[cfg(not(target_arch = "wasm32"))]
 	/// The open question whether to restart the outdated daemon
 	/// ([`daemon::offer`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub daemon_restart: Option<stencil_window::DialogId>,
+	/// The GPUs that stopped responding while windows drew ([`hangs`]).
+	#[cfg(not(target_arch = "wasm32"))]
 	pub hangs:          hangs::Hangs,
 	/// The open question whether to move to Applications
 	/// ([`relocate::ask`]).
@@ -546,14 +546,14 @@ impl Tern {
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_offered: false,
 			#[cfg(not(target_arch = "wasm32"))]
+			daemon_restart: None,
+			#[cfg(not(target_arch = "wasm32"))]
 			hangs: hangs::Hangs::default(),
 			#[cfg(target_os = "macos")]
 			relocate: None,
 			whats_new: None,
 			gate: gate::Gate::default(),
 			picture: picture::Picture::default(),
-			daemon_restart: None,
-			#[cfg(not(target_arch = "wasm32"))]
 			windows: windows::Window::default(),
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			clawdi: clawdi::Seen::default(),
@@ -625,6 +625,7 @@ impl Tern {
 		}
 		self.screens_stale = false;
 		self.ui.rubber_band = self.session.settings.overscroll;
+		self.ui.finger_swipes = self.session.settings.three_finger_swipes;
 		self.ui.smooth_scroll = self.session.settings.smooth_scroll;
 		self.ui.wheel_scale = self.session.settings.wheel_scale();
 		let reduce = self
@@ -633,7 +634,6 @@ impl Tern {
 			.reduce_motion
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
-		self.ui.finger_swipes = self.session.settings.three_finger_swipes;
 		self.apply_text_snap();
 		self.apply_theme();
 		plugins::sync_css(self);
@@ -700,6 +700,9 @@ impl Tern {
 		if let Some(text) = self.session.clipboard.take() {
 			self.ui.input.copied = Some(text);
 		}
+		if let Some(text) = self.session.primary.take() {
+			self.ui.input.primary = Some(text);
+		}
 		ask::sync(self);
 		#[cfg(not(target_arch = "wasm32"))]
 		open::sync(self);
@@ -708,9 +711,6 @@ impl Tern {
 
 	/// Pastes `text` into pane `pane` at its cursor (bracketed when its
 	/// program asked; the clipboard's other `flavors` offered to one that
-		if let Some(text) = self.session.primary.take() {
-			self.ui.input.primary = Some(text);
-		}
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {

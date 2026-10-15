@@ -461,6 +461,13 @@ impl Doc for Tern {
 		self.session.enable_control_routes();
 	}
 
+	// A phone's or tablet's browser gets the phone client's shell and
+	// software-keyboard rules, as the iOS app does.
+	#[cfg(target_arch = "wasm32")]
+	fn attached(&mut self, host: &mut Host) {
+		super::phone::touch_first(self, host.touch_first());
+	}
+
 	fn gpu(&mut self, info: &stencil_ui::gfx::GpuInfo) {
 		#[cfg(not(target_arch = "wasm32"))]
 		super::hangs::attach(self);
@@ -469,13 +476,6 @@ impl Doc for Tern {
 
 	#[cfg(not(target_arch = "wasm32"))]
 	fn gpu_hung(&mut self, info: &stencil_ui::gfx::GpuInfo, hangs: u64) {
-	// A phone's or tablet's browser gets the phone client's shell and
-	// software-keyboard rules, as the iOS app does.
-	#[cfg(target_arch = "wasm32")]
-	fn attached(&mut self, host: &mut Host) {
-		super::phone::touch_first(self, host.touch_first());
-	}
-
 		super::hangs::stopped(self, info, hangs);
 	}
 
@@ -821,6 +821,12 @@ impl Doc for Tern {
 				super::file::open_files(self, paths);
 				return;
 			},
+			// A browser tab never gets one: each page is its own instance.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::SecondInstance { args, cwd } => {
+				super::world::second_launch(self, args, cwd);
+				return;
+			},
 			// A heartbeat alert's notification: Carly shows what she found.
 			SystemEvent::NotificationClicked { id, .. } if id == super::carly::NOTIFICATION => {
 				super::carly::open(self);
@@ -836,12 +842,6 @@ impl Doc for Tern {
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(not(target_arch = "wasm32"))]
 				if super::pair::open_url(self, url) {
-			// A browser tab never gets one: each page is its own instance.
-			#[cfg(not(target_arch = "wasm32"))]
-			SystemEvent::SecondInstance { args, cwd } => {
-				super::world::second_launch(self, args, cwd);
-				return;
-			},
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();
