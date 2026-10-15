@@ -59,7 +59,10 @@ pub mod lens;
 pub mod api;
 // iOS reads and updates canvases its hosts run; only a host runs blocks.
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code, reason = "block output is written by hosts"))]
+#[cfg_attr(
+	any(target_os = "ios", target_os = "android"),
+	allow(dead_code, reason = "block output is written by hosts")
+)]
 pub mod block;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod host;
