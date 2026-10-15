@@ -327,6 +327,8 @@ pub use agent::{
 	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
 	unregister_login_agent,
 };
+#[cfg(target_os = "android")]
+pub use android::{Host, Proxy};
 #[cfg(target_os = "linux")]
 pub use associations::is_current as associations_current;
 #[cfg(windows)]
@@ -349,8 +351,6 @@ pub use input::{
 	PointerKind, PointerSample, ScrollPhase, SwipeDirection, keyboard_layout, vk::us_physical,
 };
 pub use instance::single_instance;
-#[cfg(target_os = "android")]
-pub use android::{Host, Proxy};
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
@@ -783,7 +783,7 @@ pub fn run(options: WindowOptions, app: impl App) -> ! {
 	mac::run(options, Box::new(app))
 }
 
-/// Runs the NativeActivity [`android::set_activity`] handed over, driving
+/// Runs the `NativeActivity` [`android::init`] handed over, driving
 /// its window with `app` until the system destroys the activity. Must be
 /// called on the thread `android_main` runs on; never returns.
 #[cfg(target_os = "android")]

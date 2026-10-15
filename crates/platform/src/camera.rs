@@ -7,14 +7,14 @@
 //! show). Frames the sink is too slow for are skipped, never queued.
 //! Dropping the [`Camera`] stops it.
 //!
-//! Android needs the `CAMERA` permission first ([`access`],
-//! [`request_access`]). Elsewhere [`SUPPORTED`] is false and [`open`] fails
-//! with [`CameraError::Unsupported`].
+//! Android (`camera2`) and iOS (`AVFoundation`) ask the user first
+//! ([`access`], [`request_access`]). Elsewhere [`SUPPORTED`] is false and
+//! [`open`] fails with [`CameraError::Unsupported`].
 
 use std::fmt;
 
 /// Whether this target has a camera [`open`] can start.
-pub const SUPPORTED: bool = cfg!(target_os = "android");
+pub const SUPPORTED: bool = cfg!(any(target_os = "android", target_os = "ios"));
 
 /// The longest side a frame is given at: enough for a code across a
 /// third of the picture, little enough to convert every frame.
@@ -33,7 +33,9 @@ pub struct Frame {
 
 impl fmt::Debug for Frame {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.debug_struct("Frame").field("side", &self.side).finish_non_exhaustive()
+		f.debug_struct("Frame")
+			.field("side", &self.side)
+			.finish_non_exhaustive()
 	}
 }
 
@@ -105,8 +107,8 @@ pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
 /// A YUV 4:2:0 picture's planes, as cameras hand them over: chroma at half
 /// the resolution in both directions, interleaved or not (`uv_pixel`).
 #[cfg_attr(
-	not(target_os = "android"),
-	allow(dead_code, reason = "only the Android camera converts yet; tested everywhere")
+	not(any(target_os = "android", target_os = "ios")),
+	allow(dead_code, reason = "only mobile cameras convert; tested everywhere")
 )]
 pub(crate) struct Planes<'a> {
 	/// The picture's width, in pixels.
@@ -132,8 +134,8 @@ pub(crate) struct Planes<'a> {
 /// Full-range BT.601, as camera YUV is; bytes missing from a plane read as
 /// black luma and neutral chroma.
 #[cfg_attr(
-	not(target_os = "android"),
-	allow(dead_code, reason = "only the Android camera converts yet; tested everywhere")
+	not(any(target_os = "android", target_os = "ios")),
+	allow(dead_code, reason = "only mobile cameras convert; tested everywhere")
 )]
 pub(crate) fn square(planes: &Planes<'_>, rotation: u32, max_side: u32) -> Frame {
 	let n = planes.width.min(planes.height) as usize;
@@ -173,18 +175,15 @@ fn rgb(y: u8, cb: u8, cr: u8) -> [u8; 4] {
 	let cb = i32::from(cb) - 128;
 	let cr = i32::from(cr) - 128;
 	let clamp = |v: i32| ((v + (1 << 15)) >> 16).clamp(0, 255) as u8;
-	[
-		clamp(y + 91_881 * cr),
-		clamp(y - 22_554 * cb - 46_802 * cr),
-		clamp(y + 116_130 * cb),
-		255,
-	]
+	[clamp(y + 91_881 * cr), clamp(y - 22_554 * cb - 46_802 * cr), clamp(y + 116_130 * cb), 255]
 }
 
 #[cfg(target_os = "android")]
 use crate::android::camera as imp;
+#[cfg(target_os = "ios")]
+use crate::ios::camera as imp;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod imp {
 	use super::{CameraError, Sink};
 
@@ -210,7 +209,16 @@ mod tests {
 
 	/// A 4×2 picture whose luma counts up row by row, chroma neutral.
 	fn picture(y: &[u8]) -> Planes<'_> {
-		Planes { width: 4, height: 2, y, y_row: 4, u: &[128; 2], v: &[128; 2], uv_row: 2, uv_pixel: 1 }
+		Planes {
+			width: 4,
+			height: 2,
+			y,
+			y_row: 4,
+			u: &[128; 2],
+			v: &[128; 2],
+			uv_row: 2,
+			uv_pixel: 1,
+		}
 	}
 
 	/// The center square is cropped and turned the way the sensor says,
@@ -247,7 +255,16 @@ mod tests {
 	/// Short planes read as black and neutral instead of panicking.
 	#[test]
 	fn short_planes_read_as_black() {
-		let p = Planes { width: 2, height: 2, y: &[], y_row: 2, u: &[], v: &[], uv_row: 1, uv_pixel: 1 };
+		let p = Planes {
+			width:    2,
+			height:   2,
+			y:        &[],
+			y_row:    2,
+			u:        &[],
+			v:        &[],
+			uv_row:   1,
+			uv_pixel: 1,
+		};
 		assert_eq!(square(&p, 0, 720).rgba, [0, 0, 0, 255].repeat(4));
 	}
 }
