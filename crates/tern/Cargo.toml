@@ -96,6 +96,8 @@ stencil-login.workspace = true
 mlua.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
+# The global allocator (`main.rs`; `lib.rs` on Android).
+mimalloc.workspace = true
 n0-error.workspace = true
 noq.workspace = true
 p256.workspace = true

@@ -232,6 +232,10 @@ memchr = "2.8.3"
 # stencil-diagram: merman 0.8.0 gates each diagram type behind a feature; the
 # page renders any of them, as before the gating.
 merman = { version = "0.8.0", default-features = false, features = ["svg", "all-diagrams"] }
+# The global allocator of the app binaries (tern, reel, stencil-app) on every
+# native target; Rust allocations only, system code keeps the system malloc.
+# Not on wasm32 (its C doesn't build there).
+mimalloc = "0.1.52"
 # stencil-plugins: the Luau VM Tern plugins run in. Its `luau-jit` feature
 # adds the native code generator in release builds of desktop Tern (iOS
 # forbids JIT; no VM on wasm32); dev builds interpret.

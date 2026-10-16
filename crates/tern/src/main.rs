@@ -69,6 +69,15 @@
 
 use std::process::ExitCode;
 
+#[cfg(not(target_arch = "wasm32"))]
+use mimalloc::MiMalloc;
+
+/// Every allocation Tern's Rust code makes (window, daemon and every
+/// command-line mode); `lib.rs` declares the same for Android.
+#[cfg(not(target_arch = "wasm32"))]
+#[global_allocator]
+static ALLOC: MiMalloc = MiMalloc;
+
 /// `tern daemon`, `tern remote …`, `tern whoami` and the scripting
 /// commands serve, inspect and drive sessions ([`stencil_tern::daemon`]),
 /// `tern cloud` applies a transferred checkout ([`stencil_tern::cloud`]),

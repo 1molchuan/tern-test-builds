@@ -127,6 +127,11 @@ pub fn exe() -> Option<&'static str> {
 	EXE.as_deref()
 }
 
+/// The allocator of `libtern.so`, as `main.rs` declares it for the binary.
+#[cfg(target_os = "android")]
+#[global_allocator]
+static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Tern on Android: the `NativeActivity` loads this library as `libtern.so`
 /// (`tools/android/build.sh`) and calls this on a thread of its own, which
 /// runs Tern's window as `tern` with no arguments does.
