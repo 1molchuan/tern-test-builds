@@ -19,6 +19,10 @@
 //!   so the layout holds still.
 //! - A figure's state outlives the DOM rebuilt on each append: it is kept per
 //!   markdown view root and fence position.
+//! - No answer leaves a figure blank for good: a drawing still in preparation
+//!   after [`LOST_MS`] is asked for again, and a failed drawing cached by
+//!   another figure, or before the figure's last build, is asked for once more
+//!   ([`request`]).
 //!
 //! [`settle_figures`] waits for pending drawings (offscreen captures).
 //! wasm32 has no threads: there a drawing is prepared when the painter
@@ -51,6 +55,10 @@ use crate::fonts;
 
 /// Least time between two drawings of a figure still being written, in ms.
 pub const STREAM_MS: f64 = 200.0;
+
+/// Longest a drawing stays in preparation before its figure asks for it
+/// again, in ms: a job whose answer never came would leave it blank.
+const LOST_MS: f64 = 10_000.0;
 
 /// Finished drawings kept for figures mounted again (a view scrolled back
 /// into its window, a theme switched back).
@@ -153,8 +161,8 @@ pub(crate) struct State {
 	fig:     Option<NodeId>,
 	/// `--fig-<token>` as last read.
 	colors:  [VarColor; TOKENS.len()],
-	/// The palette they make.
-	palette: Palette,
+	/// The palette they make; `None` until first read.
+	palette: Option<Palette>,
 	/// The drawing shown and its key.
 	shown:   Option<(u64, Rc<Drawing>)>,
 	/// The drawing in preparation: its key, and whether it is a partial's
@@ -162,23 +170,32 @@ pub(crate) struct State {
 	flying:  Option<(u64, bool)>,
 	/// When the last drawing was requested (document ms).
 	sent:    f64,
+	/// The key this figure last asked for since its last build: a failure
+	/// cached for it is final only then.
+	tried:   Option<u64>,
 }
 
 impl State {
-	/// The palette `style` holds, read again only when a token changed.
+	/// The palette `style` holds, read again only when a token changed;
+	/// tokens it does not set take its text color, else black.
 	fn palette(&mut self, style: &ComputedStyle) -> Palette {
 		let mut changed = false;
 		for (color, token) in self.colors.iter_mut().zip(TOKENS) {
 			changed |= color.sync(style, &format!("--fig-{token}"));
 		}
-		if changed {
-			let fg = self.colors[0]
-				.color()
-				.map_or(Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
-			self.palette =
-				Palette(std::array::from_fn(|at| self.colors[at].color().map_or(fg, |c| c.to_rgba8())));
+		match self.palette {
+			Some(palette) if !changed => palette,
+			_ => {
+				let fg = self.colors[0]
+					.color()
+					.map_or(Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
+				let palette = Palette(std::array::from_fn(|at| {
+					self.colors[at].color().map_or(fg, |c| c.to_rgba8())
+				}));
+				self.palette = Some(palette);
+				palette
+			},
 		}
-		self.palette
 	}
 }
 
@@ -301,17 +318,22 @@ struct Figures {
 }
 
 thread_local! {
-	static FIGURES: RefCell<Figures> = RefCell::new(Figures {
-		worker:  Worker::new(),
-		pending: FxHashSet::default(),
-		done:    FxHashMap::default(),
-		order:   VecDeque::new(),
-		states:  FxHashMap::default(),
-		checked: FxHashMap::default(),
-	});
+	static FIGURES: RefCell<Figures> = RefCell::new(Figures::new());
 }
 
 impl Figures {
+	/// Nothing asked for yet.
+	fn new() -> Self {
+		Self {
+			worker:  Worker::new(),
+			pending: FxHashSet::default(),
+			done:    FxHashMap::default(),
+			order:   VecDeque::new(),
+			states:  FxHashMap::default(),
+			checked: FxHashMap::default(),
+		}
+	}
+
 	/// Takes finished drawings; with `block`, waits for every pending one.
 	/// Returns whether any arrived.
 	fn receive(&mut self, block: bool) -> bool {
@@ -349,7 +371,8 @@ impl Figures {
 		sent
 	}
 
-	/// Drops finished partial drawing `key` (shown now, never asked again).
+	/// Drops finished drawing `key`: a partial's once shown (never asked
+	/// again), or a failure to ask for again.
 	fn forget(&mut self, key: u64) {
 		self.done.remove(&key);
 		self.order.retain(|k| *k != key);
@@ -426,6 +449,8 @@ pub(crate) fn fence<A: 'static>(
 		text.clone_into(&mut st.text);
 		st.source = source;
 		st.partial = partial;
+		// Each build asks once more for a drawing that failed.
+		st.tried = None;
 	}
 	Fence::Figure { state, size }
 }
@@ -443,10 +468,11 @@ fn fresh() -> State {
 		partial: false,
 		fig:     None,
 		colors:  Default::default(),
-		palette: Palette::default(),
+		palette: None,
 		shown:   None,
 		flying:  None,
 		sent:    f64::NEG_INFINITY,
+		tried:   None,
 	}
 }
 
@@ -462,54 +488,18 @@ pub(crate) fn attach<A: 'static>(
 }
 
 /// The figure painter: requests the drawing of the current source and
-/// palette (throttled while streaming) and draws the last one prepared over
-/// the content box.
+/// palette ([`request`]) and draws the last one prepared over the content
+/// box.
 fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
 	let mut st = state.borrow_mut();
 	let palette = st.palette(cx.style);
-	FIGURES.with_borrow_mut(|f| {
+	let due = FIGURES.with_borrow_mut(|f| {
 		f.receive(false);
-		if let Some((key, partial)) = st.flying {
-			match f.done.get(&key).cloned() {
-				Some(drawing) => {
-					st.flying = None;
-					if let Some(drawing) = drawing {
-						st.shown = Some((key, drawing));
-					}
-					if partial {
-						f.forget(key);
-					}
-				},
-				None if !f.pending.contains(&key) => st.flying = None,
-				None => {},
-			}
-		}
-		let Some((hash_of, source)) = st.source.clone() else {
-			return;
-		};
-		let key = hash((hash_of, palette));
-		if st.flying.is_some() || st.shown.as_ref().is_some_and(|(k, _)| *k == key) {
-			return;
-		}
-		match f.done.get(&key) {
-			Some(Some(drawing)) => st.shown = Some((key, Rc::clone(drawing))),
-			// It does not parse: the last drawing stays.
-			Some(None) => {},
-			None => {
-				let due = if st.partial && st.shown.is_some() {
-					st.sent + STREAM_MS
-				} else {
-					cx.now
-				};
-				if cx.now < due {
-					cx.request_frame_at(due);
-				} else if f.send(key, source, palette) {
-					st.flying = Some((key, st.partial));
-					st.sent = cx.now;
-				}
-			},
-		}
+		request(&mut st, f, palette, cx.now)
 	});
+	if let Some(due) = due {
+		cx.request_frame_at(due);
+	}
 	if st.flying.is_some() {
 		cx.request_frame();
 	}
@@ -517,6 +507,64 @@ fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
 		let rect = cx.content;
 		draw(cx, drawing, rect);
 	}
+}
+
+/// Brings figure `st`'s drawing up to date with `palette` at document time
+/// `now`: takes the drawing in preparation once it landed, gives up on one
+/// in preparation past [`LOST_MS`], shows the current source's when it is
+/// ready and else asks for it (no more often than every [`STREAM_MS`] while
+/// streaming). A failed drawing stays failed only once `st` asked for it
+/// itself since its last build. Returns when to ask again, while
+/// throttled.
+fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Option<f64> {
+	if let Some((key, partial)) = st.flying {
+		match f.done.get(&key).cloned() {
+			Some(drawing) => {
+				st.flying = None;
+				if let Some(drawing) = drawing {
+					st.shown = Some((key, drawing));
+				}
+				if partial {
+					f.forget(key);
+				}
+			},
+			None if !f.pending.contains(&key) => st.flying = None,
+			None if now - st.sent > LOST_MS => {
+				f.pending.remove(&key);
+				st.flying = None;
+			},
+			None => {},
+		}
+	}
+	let (hash_of, source) = st.source.clone()?;
+	let key = hash((hash_of, palette));
+	if st.flying.is_some() || st.shown.as_ref().is_some_and(|(k, _)| *k == key) {
+		return None;
+	}
+	match f.done.get(&key).cloned() {
+		Some(Some(drawing)) => {
+			st.shown = Some((key, drawing));
+			return None;
+		},
+		// It does not parse: the last drawing stays.
+		Some(None) if st.tried == Some(key) => return None,
+		Some(None) => f.forget(key),
+		None => {},
+	}
+	let due = if st.partial && st.shown.is_some() {
+		st.sent + STREAM_MS
+	} else {
+		now
+	};
+	if now < due {
+		return Some(due);
+	}
+	if f.send(key, source, palette) {
+		st.flying = Some((key, st.partial));
+		st.sent = now;
+		st.tried = Some(key);
+	}
+	None
 }
 
 /// The source of the figure element `el` is in (the whole fence as
@@ -540,7 +588,7 @@ pub fn palette_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Palette> {
 			f.states
 				.values()
 				.find(|s| s.borrow().fig == Some(n))
-				.map(|s| s.borrow().palette)
+				.and_then(|s| s.borrow().palette)
 		})
 	})
 }
@@ -625,6 +673,65 @@ mod tests {
 			assert!(pixels(families) == sans, "{families} draws in the sans face");
 		}
 		assert!(pixels("ui-monospace") == mono, "ui-monospace draws in the mono face");
+	}
+
+	/// A finished figure state drawing `svg`, and the key of its drawing in
+	/// the default palette.
+	fn finished(svg: &str) -> (State, u64) {
+		let source: Arc<str> = Arc::from(svg);
+		let hash_of = hash(&*source);
+		let mut st = fresh();
+		st.source = Some((hash_of, source));
+		(st, hash((hash_of, Palette::default())))
+	}
+
+	const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#;
+
+	#[test]
+	fn a_failure_cached_for_another_figure_is_asked_for_again_once_per_build() {
+		let mut f = Figures::new();
+		let (mut st, key) = finished(SQUARE);
+		let palette = Palette::default();
+		f.done.insert(key, None);
+		assert_eq!(request(&mut st, &mut f, palette, 0.0), None);
+		assert_eq!(st.flying, Some((key, false)), "asks again");
+		f.receive(true);
+		request(&mut st, &mut f, palette, 1.0);
+		assert!(st.shown.as_ref().is_some_and(|(k, _)| *k == key), "and shows the drawing");
+
+		// Its own failure stays until its next build.
+		let (mut st, key) = finished(SQUARE);
+		st.tried = Some(key);
+		f.done.insert(key, None);
+		request(&mut st, &mut f, palette, 2.0);
+		assert!(st.flying.is_none() && f.pending.is_empty(), "no retry loop");
+		st.tried = None;
+		request(&mut st, &mut f, palette, 3.0);
+		assert_eq!(st.flying, Some((key, false)), "the next build asks once more");
+	}
+
+	#[test]
+	fn a_drawing_whose_answer_never_came_is_asked_for_again() {
+		let mut f = Figures::new();
+		let (mut st, key) = finished(SQUARE);
+		let palette = Palette::default();
+		// Marked in preparation with no job behind it.
+		f.pending.insert(key);
+		st.flying = Some((key, false));
+		st.sent = 0.0;
+		request(&mut st, &mut f, palette, LOST_MS);
+		assert_eq!(st.flying, Some((key, false)), "waits up to the limit");
+		request(&mut st, &mut f, palette, LOST_MS + 1.0);
+		assert_eq!(st.sent, LOST_MS + 1.0, "then asks again");
+		f.receive(true);
+		request(&mut st, &mut f, palette, LOST_MS + 2.0);
+		assert!(st.shown.as_ref().is_some_and(|(k, _)| *k == key), "and shows the drawing");
+	}
+
+	#[test]
+	fn a_palette_read_before_its_tokens_are_set_is_not_transparent() {
+		let palette = fresh().palette(&ComputedStyle::default());
+		assert!(palette.0.iter().all(|c| c.0[3] == u8::MAX), "{palette:?}");
 	}
 
 	#[test]
