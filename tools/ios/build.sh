@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds Tern for iOS and assembles target/ios/<sim|device>/Tern.app.
 #
-#   tools/ios/build.sh [sim|device] [--release]
+#   tools/ios/build.sh [sim|device] [--release | --profile NAME] [-- CARGO_ARGS...]
 #
 # sim: aarch64-apple-ios-sim, ad-hoc signed. As Xcode does for the
 # simulator, tools/ios/Tern.entitlements (the application identifier the
@@ -10,34 +10,50 @@
 # simulator refuses for an ad-hoc identity.
 # device: aarch64-apple-ios, signed when TERN_IOS_IDENTITY (a codesigning
 # identity) and TERN_IOS_PROFILE (a .mobileprovision for so.stencil.tern or the
-# team's wildcard) are set; otherwise left unsigned.
-# --release: the app's executable ships without its symbol table or dyld
-# export trie, as macOS packages do (tools/build/package-tern.sh); the
-# unstripped one stays at target/<target>/release/tern, which `atos -o`
-# symbolicates crash reports against.
+# team's wildcard) are set; otherwise left unsigned. An Apple Distribution
+# identity and an App Store Connect profile sign it for TestFlight
+# (tools/ios/testflight.sh).
+# Cargo builds the dev profile, --release's or the one named (TestFlight
+# builds `ci`), handing it CARGO_ARGS. Profiles but dev ship the app's
+# executable without its symbol table or dyld export trie, as macOS packages
+# do (tools/build/package-tern.sh); the unstripped one stays at
+# target/<target>/<profile>/tern, which `atos -o` symbolicates crash reports
+# against.
+# The app's version is $TERN_VERSION (the release), else the workspace's, as
+# MAJOR.MINOR.PATCH: App Store Connect takes no pre-release. Its build number
+# is $TERN_IOS_BUILD_NUMBER, else that MAJOR.MINOR.PATCH. Info.plist records
+# the SDK and Xcode as Xcode's builds do (App Store Connect refuses a build
+# without), and the bundle carries tools/ios/PrivacyInfo.xcprivacy.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-
-# The iOS SDKs come with Xcode, not the Command Line Tools xcode-select may
-# point at.
-if [[ -z ${DEVELOPER_DIR:-} ]] && ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
-	for xcode in /Applications/Xcode.app /Applications/Xcode*.app; do
-		if [[ -d $xcode/Contents/Developer ]]; then
-			export DEVELOPER_DIR=$xcode/Contents/Developer
-			break
-		fi
-	done
-fi
+source tools/ios/env.sh
 
 kind=${1:-sim}
 shift || true
+# $profile is Cargo's output directory: dev builds into debug.
 profile=debug
 flags=()
-for arg in "$@"; do
-	case $arg in
-	--release) profile=release flags+=(--release) ;;
-	*) echo "build.sh: unknown argument $arg" >&2; exit 2 ;;
+cargo_args=()
+while (($#)); do
+	case $1 in
+	--release) profile=release flags=(--release) ;;
+	--profile)
+		if [[ -z ${2:-} ]]; then
+			echo "build.sh: --profile needs a name" >&2
+			exit 2
+		fi
+		profile=$2 flags=(--profile "$2")
+		[[ $profile == dev ]] && profile=debug
+		shift
+		;;
+	--)
+		shift
+		cargo_args=("$@")
+		break
+		;;
+	*) echo "build.sh: unknown argument $1" >&2; exit 2 ;;
 	esac
+	shift
 done
 case $kind in
 sim) target=aarch64-apple-ios-sim platform=iPhoneSimulator sdk=iphonesimulator ;;
@@ -52,21 +68,42 @@ if [[ $kind == sim ]]; then
 fi
 # Without exports (crates/tern/build.rs), strip can drop the weak C++
 # definitions (Luau's) dyld would otherwise need to coalesce.
-if [[ $profile == release ]]; then
+if [[ $profile != debug ]]; then
 	export TERN_NO_EXPORTS=1
 fi
-cargo build -p stencil-tern --bin tern --target "$target" "${flags[@]}"
+cargo build -p stencil-tern --bin tern --target "$target" ${flags[@]+"${flags[@]}"} \
+	${cargo_args[@]+"${cargo_args[@]}"}
 
 app="target/ios/$kind/Tern.app"
 rm -rf "$app"
 mkdir -p "$app"
-if [[ $profile == release ]]; then
+if [[ $profile != debug ]]; then
 	xcrun strip -o "$app/Tern" "target/$target/$profile/tern"
 else
 	cp "target/$target/$profile/tern" "$app/Tern"
 fi
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-sed -e "s/@VERSION@/$version/g" -e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
+version=${TERN_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
+version=${version%%[-+]*}
+sed -e "s/@VERSION@/$version/g" -e "s/@BUILD@/${TERN_IOS_BUILD_NUMBER:-$version}/g" \
+	-e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
+cp tools/ios/PrivacyInfo.xcprivacy "$app/"
+# The SDK and Xcode, as Xcode records them: `xcodebuild -version` prints
+# `Xcode 27.0.1` and `Build version 27A…`, DTXcode is 2701.
+sdk_version=$(xcrun --sdk "$sdk" --show-sdk-version)
+sdk_build=$(xcrun --sdk "$sdk" --show-sdk-build-version)
+xcode=$(xcodebuild -version)
+IFS=. read -r xcode_major xcode_minor xcode_patch <<<"$(sed -n 's/^Xcode //p' <<<"$xcode")"
+/usr/libexec/PlistBuddy \
+	-c "Add :BuildMachineOSBuild string $(sw_vers -buildVersion)" \
+	-c 'Add :DTCompiler string com.apple.compilers.llvm.clang.1_0' \
+	-c "Add :DTPlatformBuild string $sdk_build" \
+	-c "Add :DTPlatformName string $sdk" \
+	-c "Add :DTPlatformVersion string $sdk_version" \
+	-c "Add :DTSDKBuild string $sdk_build" \
+	-c "Add :DTSDKName string $sdk$sdk_version" \
+	-c "Add :DTXcode string $(printf '%02d%d%d' "$xcode_major" "${xcode_minor:-0}" "${xcode_patch:-0}")" \
+	-c "Add :DTXcodeBuild string $(sed -n 's/^Build version //p' <<<"$xcode")" \
+	"$app/Info.plist" >/dev/null
 
 # The app icon (crates/tern/assets/icon/ios, `just tern-icons`): an asset
 # catalog compiled into Assets.car, whose Info.plist keys (CFBundleIcons,

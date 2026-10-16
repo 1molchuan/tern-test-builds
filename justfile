@@ -498,7 +498,7 @@ tern-ios-sim *args:
 # Android
 # ---------------------------------------------------------------------------
 
-# Build target/android/Tern.apk (arm64, debug-signed), e.g. `just tern-android --release`.
+# Build target/android/Tern.apk (arm64; debug-signed unless TERN_ANDROID_KEYSTORE is set), e.g. `just tern-android --release`.
 [group('android')]
 tern-android *args:
     tools/android/build.sh {{ args }}

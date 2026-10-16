@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Builds Tern for iOS devices as App Store Connect takes it, packages the
+# .ipa and, with --upload, uploads it, from where TestFlight hands it to
+# testers once processed.
+#
+#   tools/ios/testflight.sh VERSION OUT_DIR [--upload]
+#
+#   TERN_IOS_IDENTITY='Apple Distribution' TERN_IOS_PROFILE=Tern.mobileprovision \
+#     TERN_IOS_BUILD_NUMBER=412 tools/ios/testflight.sh 0.9.0 dist --upload
+#
+# tools/ios/build.sh builds the `ci` profile as package-tern.sh ships it, but
+# without Luau's native code generator (iOS lets no app map executable
+# memory), and signs it with TERN_IOS_IDENTITY, an Apple Distribution
+# identity, and TERN_IOS_PROFILE, an App Store Connect provisioning profile
+# for so.stencil.tern. The app's version is VERSION's MAJOR.MINOR.PATCH; App
+# Store Connect takes each build number once per version, so
+# $TERN_IOS_BUILD_NUMBER (CI: the workflow's run number) must be new for it.
+#
+# It writes into OUT_DIR, printing each file's path on a line of its own:
+# Tern-VERSION-ios.ipa, Tern.app with the Symbols App Store Connect
+# symbolicates TestFlight crash reports with, and
+# Tern-VERSION-ios-symbols.zip, tern.dSYM, which `atos` and LLDB read.
+#
+# --upload sends the .ipa with Xcode's altool and an App Store Connect API key
+# of the Developer role or above, the one package-tern.sh notarizes with:
+# $APPLE_API_KEY_PATH (its .p8), $APPLE_API_KEY_ID and $APPLE_API_ISSUER_ID.
+set -euo pipefail
+
+upload=
+args=()
+for arg in "$@"; do
+	case $arg in
+	--upload) upload=1 ;;
+	*) args+=("$arg") ;;
+	esac
+done
+if ((${#args[@]} != 2)); then
+	echo "usage: $0 VERSION OUT_DIR [--upload]" >&2
+	exit 2
+fi
+version=${args[0]}
+mkdir -p "${args[1]}"
+out=$(cd "${args[1]}" && pwd)
+cd "$(dirname "$0")/../.."
+source tools/ios/env.sh
+
+: "${TERN_IOS_IDENTITY:?is unset: name an Apple Distribution identity}"
+: "${TERN_IOS_PROFILE:?is unset: name an App Store Connect provisioning profile}"
+if [[ -n $upload ]]; then
+	: "${APPLE_API_KEY_PATH:?is unset: name the App Store Connect API key (.p8)}"
+	: "${APPLE_API_KEY_ID:?is unset}" "${APPLE_API_ISSUER_ID:?is unset}"
+fi
+
+export TERN_VERSION=$version
+export TERN_BUILD_COMMIT=${TERN_BUILD_COMMIT:-${GITHUB_SHA:-}}
+# As package-tern.sh: no incremental state, and rustc writes the line tables
+# to tern.dSYM before build.sh strips the executable.
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed
+tools/ios/build.sh device --profile ci -- --no-default-features --locked >&2
+
+app=target/ios/device/Tern.app
+dsym=target/aarch64-apple-ios/ci/tern.dSYM
+name=Tern-$version-ios
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/Payload" "$stage/Symbols"
+ditto "$app" "$stage/Payload/Tern.app"
+xcrun symbols -noTextInSOD -noDaemon -arch all -symbolsPackageDir "$stage/Symbols" "$dsym" >&2
+ipa=$out/$name.ipa
+symbols=$out/$name-symbols.zip
+rm -f "$ipa" "$symbols"
+(cd "$stage" && zip -qry -X "$ipa" Payload Symbols)
+# Cargo links tern.dSYM to rustc's; zip stores what the link points at.
+(cd "$(dirname "$dsym")" && zip -qr -X "$symbols" tern.dSYM)
+
+if [[ -n $upload ]]; then
+	# altool finds the key by its ID in a directory of AuthKey_<ID>.p8 files.
+	mkdir "$stage/keys"
+	cp "$APPLE_API_KEY_PATH" "$stage/keys/AuthKey_$APPLE_API_KEY_ID.p8"
+	API_PRIVATE_KEYS_DIR=$stage/keys xcrun altool --upload-package "$ipa" \
+		--api-key "$APPLE_API_KEY_ID" --api-issuer "$APPLE_API_ISSUER_ID" >&2
+fi
+echo "$ipa"
+echo "$symbols"

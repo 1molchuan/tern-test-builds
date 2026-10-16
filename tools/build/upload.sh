@@ -12,7 +12,7 @@
 # build.stencil.so), declares the build with each file's name, size and
 # sha256, PUTs every file straight to R2 through the presigned URL the service
 # returns, then publishes the build. PLATFORM is macos, linux, linux-musl,
-# windows or web; ARCH is arm64, x86_64, universal or wasm32; KIND is archive
+# windows, android or web; ARCH is arm64, x86_64, universal or wasm32; KIND is archive
 # (the default: the portable package the app updates itself from), installer
 # (what people download and run), symbols (the target's debug symbols, for
 # admins, kept after the build is gone) or web (a file of the product's web

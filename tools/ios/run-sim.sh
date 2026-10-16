@@ -11,16 +11,7 @@
 # (SIMCTL_CHILD_TERN_*), e.g. TERN_DEVICE_KEY=/path/to/id_ed25519.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-
-# simctl comes with Xcode, not the Command Line Tools.
-if [[ -z ${DEVELOPER_DIR:-} ]] && ! xcrun simctl help >/dev/null 2>&1; then
-	for xcode in /Applications/Xcode.app /Applications/Xcode*.app; do
-		if [[ -d $xcode/Contents/Developer ]]; then
-			export DEVELOPER_DIR=$xcode/Contents/Developer
-			break
-		fi
-	done
-fi
+source tools/ios/env.sh
 
 device= shot=target/ios/sim/shot.png wait=5 args=()
 while (($#)); do

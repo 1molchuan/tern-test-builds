@@ -6,9 +6,10 @@
 #   tools/build/package-tern.sh macos-arm64 0.1.0 dist
 #
 # TARGET is one of macos-arm64, macos-x86_64, linux-x86_64, linux-arm64,
-# linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64. The
-# host is Linux of either arch for macOS, Windows and musl targets, which are
-# cross-compiled, and of the target's arch for glibc ones:
+# linux-musl-x86_64, linux-musl-arm64, windows-x86_64, windows-arm64,
+# android-arm64. The host is Linux of either arch for macOS, Windows and musl
+# targets, which are cross-compiled, of the target's arch for glibc ones, and
+# x86_64 Linux or macOS for Android:
 #   macOS    clang and LLVM's ld64.lld link against the macOS SDK (pinned
 #            below); a host build of Tern packages the executable
 #            (`tern bundle --exe`), rcodesign signs and notarizes, and
@@ -28,10 +29,14 @@
 #            and Vulkan can be dlopened; apk installs the packages (checked
 #            against Alpine's signing keys) once under target/cross, in an
 #            alpine container (Docker required)
-# Pinned downloads (SDK, cargo-xwin, rcodesign, ConPTY) are SHA-256 checked;
-# the tools are kept under target/cross. The host provides curl, git, zip,
-# unzip, clang, lld and llvm (ld64.lld, lld-link, llvm-ar, llvm-rc on PATH
-# or in llvm-config's bindir), and for macOS targets cmake, zlib and bzip2
+#   Android  tools/android/build.sh with the NDK's clang, against the
+#            Android SDK packages (pinned below) that the pinned command-line
+#            tools' sdkmanager installs; a JDK 17 or newer runs them
+# Pinned downloads (SDK, cargo-xwin, rcodesign, ConPTY, Android command-line
+# tools) are SHA-256 checked; the tools are kept under target/cross. The host
+# provides curl, git, zip, unzip, clang, lld and llvm (ld64.lld, lld-link,
+# llvm-ar, llvm-rc on PATH or in llvm-config's bindir; Android needs none of
+# the LLVM tools), and for macOS targets cmake, zlib and bzip2
 # headers and mkfs.hfsplus (Ubuntu: clang lld llvm cmake zlib1g-dev
 # libbz2-dev hfsprogs zip unzip); glibc legs use their container's objcopy,
 # musl legs llvm-objcopy.
@@ -55,6 +60,10 @@
 #            (its installer is package-tern-setup.sh's);
 #            Tern-VERSION-TARGET-symbols.zip: tern/tern.pdb and
 #            tern/tern_console.pdb (tern.com's)
+#   Android  Tern-VERSION-TARGET.apk: what people install (Android Tern never
+#            updates itself, so there is no archive);
+#            Tern-VERSION-TARGET-symbols.tar.gz: arm64-v8a/libtern.so
+#            unstripped, which ndk-stack and llvm-symbolizer read
 # The fonts are compiled into the executable (stencil-kit), so the build needs
 # the LFS-tracked assets/fonts and the packages carry none.
 #
@@ -111,6 +120,11 @@
 # notarized and stapled likewise. Without an identity the bundle is ad-hoc
 # signed: it runs, but Gatekeeper and the keychain know it by its hash
 # alone, so each build is a stranger to the last.
+#
+# Android signing: with $TERN_ANDROID_KEYSTORE and its password in
+# $TERN_ANDROID_KEYSTORE_PASSWORD (Tern's release key, tools/android/build.sh)
+# the APK is signed with it. Without, it is signed with this host's debug key,
+# and Android refuses it as an update to an install signed with any other.
 set -euo pipefail
 
 if (($# != 3)); then
@@ -123,11 +137,12 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
 
-if [[ $(uname -s) != Linux ]]; then
-	echo "$0: builds on Linux hosts only" >&2
+if [[ $(uname -s) != Linux && $target != android-* ]]; then
+	echo "$0: builds $target on Linux hosts only" >&2
 	exit 2
 fi
 case $target in
+android-arm64) triple=aarch64-linux-android ;;
 macos-arm64) triple=aarch64-apple-darwin ;;
 macos-x86_64) triple=x86_64-apple-darwin ;;
 linux-x86_64) triple=x86_64-unknown-linux-gnu ;;
@@ -237,6 +252,56 @@ tool() {
 	fi
 	echo "$dir"
 }
+
+case $target in
+android-*)
+	# The SDK packages tools/android/build.sh takes, installed once under
+	# target/cross by sdkmanager, which checks each against Google's
+	# repository; the NDK is named, not the newest of $ANDROID_HOME/ndk.
+	sdk=$tools/android-sdk
+	ndk=27.1.12297006
+	sdk_packages=('platforms;android-34' 'build-tools;35.0.0' "ndk;$ndk")
+	if [[ ! -f $sdk/.installed || $(<"$sdk/.installed") != "${sdk_packages[*]}" ]]; then
+		case $(uname -s)-$host_arch in
+		Linux-x86_64)
+			cmdline=commandlinetools-linux-16111833_latest.zip
+			sum=0877a1d048fe4a24efe2eff536ca4223f7adeb58648bb81909d33c446918cfa8
+			;;
+		Darwin-arm64)
+			cmdline=commandlinetools-mac_arm64-16111833_latest.zip
+			sum=58da8f215781cc0208743e88b65ae259780c55e7eb40e50373d377cf369232d6
+			;;
+		*)
+			echo "$0: no Android NDK for $(uname -s) $host_arch hosts" >&2
+			exit 1
+			;;
+		esac
+		fetch "https://dl.google.com/android/repository/$cmdline" "$stage/cmdline-tools.zip" "$sum"
+		unzip -q "$stage/cmdline-tools.zip" -d "$stage"
+		rm -rf "$sdk/cmdline-tools"
+		mkdir -p "$sdk/cmdline-tools"
+		mv "$stage/cmdline-tools" "$sdk/cmdline-tools/latest"
+		"$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install "${sdk_packages[@]}" \
+			</dev/null >&2
+		echo "${sdk_packages[*]}" >"$sdk/.installed"
+	fi
+	export ANDROID_HOME=$sdk ANDROID_NDK_HOME=$sdk/ndk/$ndk
+	unset ANDROID_SDK_ROOT
+	# Without Luau's native code generator: it calls compiler-rt's
+	# __clear_cache, which rustc's link leaves out, so the library would
+	# fail to load.
+	tools/android/build.sh --profile ci -- --no-default-features --locked >&2
+	artifact=$out/$name.apk
+	symbols=$out/$name-symbols.tar.gz
+	cp target/android/Tern.apk "$artifact"
+	mkdir -p "$stage/symbols/arm64-v8a"
+	cp "target/$triple/ci/libstencil_tern.so" "$stage/symbols/arm64-v8a/libtern.so"
+	tar -C "$stage/symbols" -czf "$symbols" arm64-v8a
+	echo "$artifact"
+	echo "$symbols"
+	exit
+	;;
+esac
 
 rustup target add "$triple" >&2
 packages=(-p stencil-tern)
