@@ -732,7 +732,6 @@ pub fn sync(app: &mut Tern) {
 		}
 		app.tabbar.shown = Some(rows);
 	}
-	fit_faces(app);
 	sync_line(app);
 }
 
@@ -1176,13 +1175,11 @@ fn fill(
 	}
 }
 
-/// Sizes the tabs' session icons by their ink ([`deck::fit_faces`]) once
-/// every tab's faces are mounted, so one layout measures them all; faces
-/// of a strip laid out at no size (hidden) wait for it to show.
-fn fit_faces(app: &mut Tern) {
-	for item in &app.tabbar.items {
-		deck::fit_faces(&mut app.ui, item.fc);
-	}
+/// Post-layout pass: sizes the tabs' session icons by their ink
+/// ([`deck::fit_faces`]) once laid out and again at another zoom; faces of a
+/// strip laid out at no size (hidden) wait for it to show.
+pub fn fit(app: &mut Tern) {
+	deck::fit_faces(&mut app.ui, app.tabbar.items.iter().map(|item| item.fc));
 }
 
 /// Every shown tab's box in the strip's content coordinates (what an

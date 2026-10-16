@@ -648,7 +648,8 @@ impl Document {
 	}
 
 	/// The box around the pixels `node`'s text draws, in the effect anchor's
-	/// local CSS px ([`Self::glyph_info`]'s space): where its glyphs put ink,
+	/// local px ([`Self::glyph_info`]'s space; window px under a `zoom`, as
+	/// [`Self::box_size`] is): where its glyphs put ink,
 	/// color glyphs' transparent margins left out ([`text::FontSystem::ink`]).
 	/// `None` without ink. Lays out first; each glyph is measured once.
 	pub fn glyph_ink(&mut self, node: NodeId) -> Option<gfx::Rect> {

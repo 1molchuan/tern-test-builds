@@ -649,6 +649,7 @@ impl Doc for Tern {
 		stage::fit(self);
 		peek::fit(self);
 		super::park::fit(self);
+		tabbar::fit(self);
 		super::prefs::fit(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);

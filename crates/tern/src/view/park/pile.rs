@@ -527,9 +527,7 @@ pub(super) fn fit(app: &mut Tern) {
 	if std::mem::take(&mut app.park.pile.recheck) {
 		check_dodge(app);
 	}
-	for card in &app.park.pile.cards {
-		fit_icons(&mut app.ui, card.parts);
-	}
+	fit_icons(&mut app.ui, app.park.pile.cards.iter().map(|card| card.parts));
 }
 
 /// Zooms the pile for the stage's size times the size it was given (at its

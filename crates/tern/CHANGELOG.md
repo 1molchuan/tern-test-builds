@@ -35,6 +35,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A session's icon (the 🧪 in 🧪 FLAKY) on tabs and parked cards matches the other icons' size and stays centered at any text size, instead of growing and sitting low
 - Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
 - iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
 - iPad: Apple Pencil draws, clicks and selects again everywhere outside text fields, including on canvases, instead of every stroke being taken for handwriting

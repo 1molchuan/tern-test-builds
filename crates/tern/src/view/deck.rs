@@ -39,7 +39,7 @@
 use stencil_icons::Icon;
 use stencil_term::status::State;
 use stencil_ui::{
-	NodeId, Ui,
+	AttrValue, NodeId, Ui,
 	css::{Keyword, Length, Property},
 	ui,
 };
@@ -322,42 +322,100 @@ fn fit(ui: &mut Ui<Tern>, node: NodeId) {
 	}
 }
 
-/// Sizes and centers each text face's session icon among `parent`'s children
-/// ([`face`]) by its ink, once per face.
+/// A text face [`fit_faces`] fits this frame.
+struct Due {
+	/// The face (`span.tn-face.g`).
+	node:   NodeId,
+	/// The span holding its glyph, which the fit sizes and moves.
+	glyph:  NodeId,
+	/// The face's box (window px).
+	size:   [f32; 2],
+	/// The face's zoom
+	/// ([`Document::current_zoom`](stencil_ui::Document::current_zoom)).
+	zoom:   f32,
+	/// The glyph's size (em of the face's).
+	scale:  f32,
+	/// The glyph's offset from where it lays out (the face's px).
+	offset: [f32; 2],
+}
+
+/// Sizes and centers the session icon of each text face ([`face`]) among
+/// `parents`' children by its ink.
 ///
-/// Whatever its font draws (a Nerd Fonts glyph small or large in its cell,
-/// an emoji with a margin), its ink's longer side spans [`FACE_INK`] of the
-/// face, centered on it. Lays the document out to measure: run it once the
-/// faces are all mounted.
-pub fn fit_faces(ui: &mut Ui<Tern>, parent: NodeId) {
-	for node in ui.children(parent).to_vec() {
-		if !ui.has_class(node, "g") || ui.has_class(node, "fit") {
-			continue;
+/// Fits a face once it lays out, and again whenever its zoom changes (the
+/// interface's size, a park pile's): a fit made at one zoom sits off center
+/// at another. Whatever its font draws (a Nerd Fonts glyph small or large in
+/// its cell, an emoji with a margin), its ink's longer side spans
+/// [`FACE_INK`] of the face, centered on it. Reads the frame's layout, and
+/// lays it out twice more when some face needs a fit: run it from a
+/// post-layout pass (`Doc::fit`), once for all of a view's hosts.
+pub fn fit_faces(ui: &mut Ui<Tern>, parents: impl IntoIterator<Item = NodeId>) {
+	let mut due = Vec::new();
+	for parent in parents {
+		for i in 0..ui.children(parent).len() {
+			let node = ui.children(parent)[i];
+			if !ui.has_class(node, "g") {
+				continue;
+			}
+			let Some(&glyph) = ui.children(node).first() else {
+				continue;
+			};
+			let zoom = ui.current_zoom(node);
+			let fitted = matches!(
+				ui.attr(node, "data-fit"),
+				Some(&AttrValue::Num(at)) if at == f64::from(zoom)
+			);
+			let size = ui.box_size(node);
+			// Laid out at no size (a hidden strip): fitted once it shows.
+			if fitted || size[0] <= 0.0 || size[1] <= 0.0 {
+				continue;
+			}
+			due.push(Due { node, glyph, size, zoom, scale: 1.0, offset: [0.0; 2] });
 		}
-		let Some(&glyph) = ui.children(node).first() else {
-			continue;
+	}
+	if due.is_empty() {
+		return;
+	}
+	// Measured at its own size and place, without another zoom's fit.
+	for d in &due {
+		ui.set_attr(d.node, "data-fit", d.zoom);
+		ui.style(d.glyph)
+			.clear(Property::FontSize)
+			.clear(Property::Left)
+			.clear(Property::Top);
+	}
+	// Each pass measures every face before it writes, so the document lays
+	// out once per pass. Boxes and ink are window px; offsets written into a
+	// style are multiplied by its zoom.
+	due.retain_mut(|d| {
+		let Some(ink) = ui
+			.glyph_ink(d.node)
+			.filter(|ink| ink.w > 0.0 && ink.h > 0.0)
+		else {
+			return false;
 		};
-		let zoom = ui.current_zoom(node);
-		let [w, h] = ui.box_size(node).map(|v| v / zoom);
-		// Laid out at no size (a hidden strip): fitted once it shows.
-		if w <= 0.0 || h <= 0.0 {
-			continue;
-		}
-		ui.add_class(node, "fit");
-		// The ink scales with the glyph's size; centering waits for the
-		// size to land, the line box moving with it.
-		let Some(ink) = ui.glyph_ink(node).filter(|ink| ink.w > 0.0 && ink.h > 0.0) else {
-			continue;
+		d.scale = FACE_INK * d.size[0].min(d.size[1]) / ink.w.max(ink.h);
+		true
+	});
+	for d in &due {
+		ui.style(d.glyph)
+			.set(Property::FontSize, Length::Em(d.scale));
+	}
+	// The ink scales with the glyph's size; centering waits for the size to
+	// land, the line box moving with it.
+	due.retain_mut(|d| {
+		let Some(ink) = ui.glyph_ink(d.node) else {
+			return false;
 		};
-		let scale = FACE_INK * w.min(h) / ink.w.max(ink.h);
-		ui.style(glyph).set(Property::FontSize, Length::Em(scale));
-		let Some(ink) = ui.glyph_ink(node) else {
-			continue;
-		};
-		ui.style(glyph)
+		let [w, h] = d.size;
+		d.offset = [((w - ink.w) / 2.0 - ink.x) / d.zoom, ((h - ink.h) / 2.0 - ink.y) / d.zoom];
+		true
+	});
+	for d in &due {
+		ui.style(d.glyph)
 			.set(Property::Position, Keyword::Relative)
-			.set(Property::Left, (w - ink.w) / 2.0 - ink.x)
-			.set(Property::Top, (h - ink.h) / 2.0 - ink.y);
+			.set(Property::Left, d.offset[0])
+			.set(Property::Top, d.offset[1]);
 	}
 }
 

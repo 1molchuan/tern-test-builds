@@ -359,12 +359,12 @@ fn fill(ui: &mut Ui<Tern>, parts: Parts, look: &Look, before: Option<&Look>) {
 	}
 }
 
-/// Sizes card `parts`' session icons by their ink once laid out
-/// ([`deck::fit_faces`]; a hidden back's wait until it turns up).
-fn fit_icons(ui: &mut Ui<Tern>, parts: Parts) {
-	for host in [parts.icon, parts.bicon, parts.corner] {
-		deck::fit_faces(ui, host);
-	}
+/// Sizes the session icons of `cards`' parts by their ink once laid out and
+/// again at another zoom ([`deck::fit_faces`]; a hidden back's wait until it
+/// turns up).
+fn fit_icons(ui: &mut Ui<Tern>, cards: impl IntoIterator<Item = Parts>) {
+	let hosts = cards.into_iter().flat_map(|p| [p.icon, p.bicon, p.corner]);
+	deck::fit_faces(ui, hosts);
 }
 
 /// Installs pane `pane`'s face on `parts` (its tile while it has none).
@@ -945,9 +945,7 @@ pub fn sync(app: &mut Tern) {
 /// ([`fit_icons`]), then starts the next waiting face capture.
 pub fn fit(app: &mut Tern) {
 	pile::fit(app);
-	for card in &app.park.cards {
-		fit_icons(&mut app.ui, card.parts);
-	}
+	fit_icons(&mut app.ui, app.park.cards.iter().map(|card| card.parts));
 	face::fit(app);
 }
 
