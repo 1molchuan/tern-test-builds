@@ -289,6 +289,8 @@ App effects appear in the appropriate fields, such as `file_blocks` and
 | `webview <selector> history <true\|false> <true\|false>` | Reports whether back and forward history exist. |
 | `webview <selector> focus on\|off` | Reports page keyboard focus. |
 | `webview <selector> new-window <URL>` | Reports a page's request for a new window. |
+| `webview <selector> inspector-page <URL>` | Reports a page's Web Inspector served as a page at this address. |
+| `webview <selector> inspector-unavailable <message>` | Reports where a page's Web Inspector is instead of opening, for the user. |
 | `spelling [WORD[=GUESS,...]...]` | Marks exactly these words as misspelled, with optional replacement suggestions. |
 | `spelling off` | Turns spell checking off. |
 

@@ -114,6 +114,9 @@ pub enum Command {
 	OpenUrlInSplit,
 	/// Focus the focused browser block's address field.
 	FocusAddress,
+	/// Open the focused browser block's Web Inspector (Edge's `DevTools` on
+	/// Windows).
+	InspectPage,
 	/// Split the focused pane side by side.
 	SplitRight,
 	/// Split the focused pane stacked.
@@ -439,7 +442,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 210] = [
+	pub const ALL: [Self; 211] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -484,6 +487,7 @@ impl Command {
 		Self::NewCanvasBlock,
 		Self::OpenCanvas,
 		Self::FocusAddress,
+		Self::InspectPage,
 		Self::SplitRight,
 		Self::SplitDown,
 		Self::Zoom,
@@ -687,6 +691,7 @@ impl Command {
 			Self::OpenCanvas => "Open canvas file…",
 			Self::OpenUrlInSplit => "Open URL in split",
 			Self::FocusAddress => "Focus address field",
+			Self::InspectPage => "Inspect page",
 			Self::SplitRight => "Split right",
 			Self::SplitDown => "Split down",
 			Self::ClosePane => "Close block",
@@ -919,6 +924,7 @@ impl Command {
 			Self::OpenCanvas => "open_canvas",
 			Self::OpenUrlInSplit => "open_url_in_split",
 			Self::FocusAddress => "focus_address",
+			Self::InspectPage => "inspect_page",
 			Self::SplitRight => "split_right",
 			Self::SplitDown => "split_down",
 			Self::ClosePane => "close_pane",
@@ -1167,6 +1173,7 @@ impl Command {
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
+			Self::InspectPage => Icon::Code,
 			Self::NewTaskManagerBlock => Icon::Activity,
 			Self::ProfileProcess => Icon::Flame,
 			Self::NewScreenBlock => Icon::Monitor,
@@ -1442,6 +1449,8 @@ impl Command {
 				.is_some_and(stencil_termview::Grid::has_marks),
 			// Only macOS keeps other apps from reading the keys.
 			Self::SecureKeyboardEntry => cfg!(target_os = "macos"),
+			// A browser block to inspect.
+			Self::InspectPage => super::browser::focused(app),
 			// Only hosts that open the pet's or devtools' window.
 			Self::Clawdi | Self::Devtools => {
 				cfg!(any(target_os = "macos", target_os = "linux", windows))
@@ -1647,6 +1656,10 @@ impl Command {
 				} else {
 					super::browser::focus_field(app);
 				}
+				return;
+			},
+			Self::InspectPage => {
+				super::browser::inspect(app);
 				return;
 			},
 			Self::SplitRight => s.split(Axis::Row),

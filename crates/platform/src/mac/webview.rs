@@ -36,6 +36,11 @@
 //! delegate methods are the few `WebKit` has no default for, so they behave
 //! exactly as the engine shows them. Each view keeps its cookies and storage
 //! in the website data store of its profile ([`super::webstore`]).
+//!
+//! Every view is inspectable from Safari's Develop menu and has developer
+//! extras on (the context menu's Inspect Element), and
+//! [`crate::Host::inspect_webview`] opens its Web Inspector in a window of
+//! its own ([`WebViews::inspect`]).
 
 use std::{
 	cell::{Cell, RefCell},
@@ -68,7 +73,7 @@ use objc2_web_kit::{
 
 use super::{view::StencilView, webcall::Driver, webinput, webstore};
 use crate::{
-	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -418,6 +423,15 @@ impl WebView {
 		if let Some(profile) = profile {
 			// SAFETY: setting the store of a configuration no view uses yet.
 			unsafe { configuration.setWebsiteDataStore(&webstore::store(profile, mtm)) };
+		}
+		// The Web Inspector ([`WebViews::inspect`]) and the context menu's
+		// Inspect Element.
+		// SAFETY: a plain property read on the main thread.
+		let preferences = unsafe { configuration.preferences() };
+		if preferences.respondsToSelector(sel!(_setDeveloperExtrasEnabled:)) {
+			// SAFETY: selector presence checked on the line above; it takes a
+			// BOOL, on preferences no view uses yet.
+			let () = unsafe { msg_send![&preferences, _setDeveloperExtrasEnabled: true] };
 		}
 		let this = mtm
 			.alloc::<Self>()
@@ -1094,6 +1108,27 @@ impl WebViews {
 				WebNav::Stop => web.stopLoading(),
 			}
 		}
+	}
+
+	/// Opens web view `id`'s Web Inspector in a window of its own
+	/// (`_WKInspector`'s `show`, `WebKit`'s private API, as Safari's Develop
+	/// menu does); where it lacks that, Safari's Develop menu inspects the
+	/// page (the view is inspectable).
+	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
+		let web = self.get(id)?;
+		if !web.respondsToSelector(sel!(_inspector)) {
+			return Some(WebInspector::Unavailable(String::from(
+				"Inspect it from Safari: Develop › this Mac › the page",
+			)));
+		}
+		// SAFETY: selector presence checked above; it returns the view's
+		// inspector (autoreleased, possibly nil) on the main thread.
+		let inspector: Option<Retained<AnyObject>> = unsafe { msg_send![web, _inspector] };
+		let inspector = inspector?;
+		tracing::debug!(id = id.0, "web view inspector opening");
+		// SAFETY: `_WKInspector`'s `show` takes nothing and returns nothing.
+		let () = unsafe { msg_send![&inspector, show] };
+		None
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the app.

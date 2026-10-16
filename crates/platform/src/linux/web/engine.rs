@@ -23,7 +23,7 @@ use super::{
 	webkit::{self, Report, View},
 	wpe,
 };
-use crate::{MouseButton, WebNav, WebViewSnapshot, conventions::Held};
+use crate::{MouseButton, WebInspector, WebNav, WebViewSnapshot, conventions::Held};
 
 /// A page's frame, handed to the presenter while the engine's callback
 /// runs.
@@ -466,6 +466,18 @@ impl Page {
 		match self {
 			Self::Wpe(_) => then(Err(String::from("pdf: WPE WebKit cannot print"))),
 			Self::Gtk(page) => page.print_pdf(path, then),
+		}
+	}
+
+	/// Opens the page's Web Inspector in WebKitGTK's own window (`None`), or
+	/// says where WPE WebKit's is ([`wpe::inspector`]).
+	pub fn inspect(&self) -> Option<WebInspector> {
+		match self {
+			Self::Wpe(_) => Some(wpe::inspector()),
+			Self::Gtk(page) => {
+				page.inspect();
+				None
+			},
 		}
 	}
 

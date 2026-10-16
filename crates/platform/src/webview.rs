@@ -96,6 +96,18 @@ pub enum WebViewEvent {
 	Page(WebPageEvent),
 }
 
+/// Where a page's Web Inspector is when it does not open in a window of its
+/// own ([`Host::inspect_webview`](crate::Host::inspect_webview)).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebInspector {
+	/// A web page at this address, for the app to show (WPE WebKit's
+	/// inspector server).
+	Page(String),
+	/// Nowhere in the app: for the user, where to inspect the page instead
+	/// (Safari on a Mac, the browser's developer tools) or why it cannot be.
+	Unavailable(String),
+}
+
 /// A still of a web view's page, in device pixels.
 #[derive(Clone, PartialEq, Eq)]
 pub struct WebViewSnapshot {

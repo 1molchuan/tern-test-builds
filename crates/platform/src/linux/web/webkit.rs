@@ -60,6 +60,7 @@ api! {
 		fn webkit_web_view_execute_editing_command_with_argument(*mut c_void, *const c_char, *const c_char);
 		fn webkit_web_view_get_settings(*mut c_void) -> *mut c_void;
 		fn webkit_settings_set_user_agent(*mut c_void, *const c_char);
+		fn webkit_settings_set_enable_developer_extras(*mut c_void, c_int);
 		fn webkit_script_dialog_get_dialog_type(*mut c_void) -> c_uint;
 		fn webkit_script_dialog_get_message(*mut c_void) -> *const c_char;
 		fn webkit_script_dialog_prompt_get_default_text(*mut c_void) -> *const c_char;

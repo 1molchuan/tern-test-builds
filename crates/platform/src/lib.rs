@@ -206,7 +206,10 @@
 //! document's web view slots (`stencil_ui::Document::embed_web`). Their
 //! pages can be driven ([`WebCall`]: scripts, images, trusted input,
 //! cookies, dialogs, downloads, …) on macOS and Linux; other hosts answer
-//! that they cannot.
+//! that they cannot. `Host::inspect_webview` opens a page's Web Inspector
+//! ([`WebInspector`]): Safari's on macOS, Edge's `DevTools` on Windows,
+//! WebKitGTK's in a window of its own, WPE WebKit's as a page served by its
+//! inspector server; iOS and the web point the user elsewhere.
 //!
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The exceptions need no [`Host`] and run on any
@@ -402,7 +405,9 @@ pub use webcall::{
 	DialogKind, DownloadState, ImageEncoding, PointerAction, WebAnswer, WebCall, WebCookie, WebEdit,
 	WebInput, WebPageEvent, WebScript, WebWorld,
 };
-pub use webview::{WebNav, WebViewEvent, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot};
+pub use webview::{
+	WebInspector, WebNav, WebViewEvent, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot,
+};
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};
 

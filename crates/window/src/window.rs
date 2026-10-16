@@ -632,6 +632,7 @@ impl<D: Doc> DocWindow<D> {
 		if self.webviews.sync(host, self.doc.ui()) {
 			host.request_frame();
 		}
+		self.deliver_inspectors(host);
 		self.push_web_calls(host);
 		#[cfg(any(target_os = "linux", target_os = "android"))]
 		self.sync_drawn_menu(host);
@@ -704,6 +705,17 @@ impl<D: Doc> DocWindow<D> {
 		self.end_drawn_menu(host);
 		#[cfg(not(any(target_os = "linux", target_os = "android")))]
 		host.close_popup_menu();
+	}
+
+	/// Tells each element whose Web Inspector opened somewhere other than a
+	/// window of its own where it is ([`stencil_ui::WebEvent::Inspector`]).
+	fn deliver_inspectors(&mut self, host: &mut Host) {
+		for (node, inspector) in self.webviews.take_inspectors() {
+			let event = stencil_ui::WebEvent::Inspector(convert::web_inspector(inspector));
+			if Ui::web_event(&mut self.doc, D::ui, node, event) {
+				host.request_frame();
+			}
+		}
 	}
 
 	/// Tells the document which elements' web views just opened, then hands

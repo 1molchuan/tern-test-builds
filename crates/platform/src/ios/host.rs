@@ -606,6 +606,14 @@ impl Host {
 		self.webviews.snapshot(id);
 	}
 
+	/// Opens web view `id`'s Web Inspector in a window of its own (`None`,
+	/// also when there is no such view), or says where it is instead.
+	///
+	/// iOS: never in the app; Safari on a Mac inspects the page.
+	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
+		self.webviews.inspect(id)
+	}
+
 	/// Opens a Core Animation transaction without implicit animations for
 	/// this frame's web view placements (see the macOS host's).
 	pub fn begin_geometry(&mut self) {

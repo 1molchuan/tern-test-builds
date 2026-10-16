@@ -89,7 +89,9 @@ use super::{
 	webfile::Scope,
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
-use crate::{Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot};
+use crate::{
+	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+};
 
 /// The container windows' class.
 const FRAME_CLASS: PCWSTR = windows::core::w!("StencilWebFrame");
@@ -393,6 +395,30 @@ impl WebViews {
 		if let Err(e) = result {
 			tracing::debug!(id = id.0, nav = ?nav, error = %e, "web view navigation command failed");
 		}
+	}
+
+	/// Opens web view `id`'s `DevTools` in a window of their own
+	/// (`OpenDevToolsWindow`); a page whose controller is not made yet
+	/// cannot have them.
+	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
+		// Cloned out of the borrow: the window may activate as it opens.
+		let web = {
+			let views = self.views.borrow();
+			let entry = views.iter().find(|e| e.id == id)?;
+			entry.web.clone()
+		};
+		let Some(web) = web else {
+			return Some(WebInspector::Unavailable(String::from(
+				"The page is still opening: try again in a moment",
+			)));
+		};
+		tracing::debug!(id = id.0, "web view DevTools opening");
+		// SAFETY: a live web view on its own thread.
+		if let Err(e) = unsafe { web.OpenDevToolsWindow() } {
+			tracing::warn!(id = id.0, error = %e, "web view DevTools did not open");
+			return Some(WebInspector::Unavailable(format!("DevTools did not open ({e})")));
+		}
+		None
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the window.

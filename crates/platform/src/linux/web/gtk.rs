@@ -19,10 +19,14 @@
 //! GTK pop-ups cannot show from an offscreen window, so the context menu,
 //! `<select>` pop-up menus and tooltips are suppressed (a `<select>` still
 //! changes with the keyboard). File choosers open as GTK's own windows on
-//! GDK's connection. A page's `window.print()` does nothing, as in a
-//! `WKWebView` and on WPE WebKit: WebKitGTK's print dialog runs a modal loop
-//! (`gtk_dialog_run`) inside the host's dispatch of the main context, which
-//! would hold the whole window until the dialog closed.
+//! GDK's connection, and so does a page's Web Inspector ([`Page::inspect`]):
+//! WebKit would dock it into the inspected view, inside the offscreen
+//! window where it gets no input, so a dock is undone into WebKit's own
+//! inspector window ([`on_inspector_attach`]). A page's `window.print()`
+//! does nothing, as in a `WKWebView` and on WPE WebKit: WebKitGTK's print
+//! dialog runs a modal loop (`gtk_dialog_run`) inside the host's dispatch of
+//! the main context, which would hold the whole window until the dialog
+//! closed.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -108,6 +112,9 @@ api! {
 		fn gtk_print_settings_set(*mut c_void, *const c_char, *const c_char);
 		fn gtk_clipboard_get(*mut c_void) -> *mut c_void;
 		fn gtk_clipboard_set_text(*mut c_void, *const c_char, c_int);
+		fn webkit_web_view_get_inspector(*mut c_void) -> *mut c_void;
+		fn webkit_web_inspector_show(*mut c_void);
+		fn webkit_web_inspector_detach(*mut c_void);
 	}
 }
 
@@ -124,6 +131,8 @@ const REGION_VISIBLE: c_uint = 0;
 const REGION_FULL_DOCUMENT: c_uint = 1;
 /// `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`.
 const ACCELERATION_NEVER: c_uint = 2;
+/// `G_PRIORITY_DEFAULT_IDLE`.
+const PRIORITY_DEFAULT_IDLE: c_int = 200;
 /// `GDK_SELECTION_CLIPBOARD` (a predefined atom).
 const SELECTION_CLIPBOARD: usize = 69;
 /// GTK's setting pages follow for `prefers-color-scheme`.
@@ -608,14 +617,15 @@ impl Engine {
 			let raw = (self.glib.api.g_object_ref_sink)(raw);
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
 			(gtk.webkit_settings_set_hardware_acceleration_policy)(settings, ACCELERATION_NEVER);
+			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, 1);
 			raw
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
 		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
 		// SAFETY: plain GTK calls on a new toplevel and the live view; the
-		// window keeps a reference to the view; the handlers match their
-		// signals and use no data but the engine's table, which lives for
-		// the process.
+		// window keeps a reference to the view, the view one to its
+		// inspector; the handlers match their signals and use no data but
+		// the engine and its table, which live for the process.
 		let window = unsafe {
 			let window = (gtk.gtk_offscreen_window_new)();
 			if window.is_null() {
@@ -643,6 +653,11 @@ impl Engine {
 			self
 				.glib
 				.connect(raw, c"print", print, std::ptr::null_mut(), None);
+			let attach: glib::Callback =
+				std::mem::transmute(on_inspector_attach as unsafe extern "C" fn(_, _) -> _);
+			let inspector = (gtk.webkit_web_view_get_inspector)(raw);
+			let engine = (&raw const *self).cast_mut().cast();
+			self.glib.connect(inspector, c"attach", attach, engine, None);
 			window
 		};
 		let state = Box::new(State {
@@ -991,6 +1006,17 @@ impl Page {
 				.glib
 				.connect(op, c"finished", on_finished, printing.cast(), None);
 			(gtk.webkit_print_operation_print)(op);
+		}
+	}
+
+	/// Shows the page's Web Inspector, in WebKit's own inspector window
+	/// ([`on_inspector_attach`] keeps it out of the offscreen one).
+	pub fn inspect(&self) {
+		let gtk = &self.engine.gtk;
+		// SAFETY: a live view, which owns its inspector.
+		unsafe {
+			let inspector = (gtk.webkit_web_view_get_inspector)(self.view.raw());
+			(gtk.webkit_web_inspector_show)(inspector);
 		}
 	}
 
@@ -1423,6 +1449,37 @@ const unsafe extern "C" fn on_print(
 	_data: *mut c_void,
 ) -> c_int {
 	1
+}
+
+/// The inspector's `attach`: WebKit docks the inspector into a view large
+/// enough (by default, and from the inspector's dock button), which here
+/// is inside the offscreen window, where it would get no input. Handled,
+/// so WebKit docks nothing, and undone on the next idle
+/// ([`detach_inspector`]): detaching a shown inspector opens it in WebKit's
+/// own window, and makes later opens start there.
+unsafe extern "C" fn on_inspector_attach(inspector: *mut c_void, data: *mut c_void) -> c_int {
+	// SAFETY: `data` is the engine, which lives for the process; the source
+	// owns a reference to the live inspector, released when it goes, so a
+	// page closed meanwhile leaves it valid.
+	unsafe {
+		let api = &(*data.cast::<Engine>()).glib.api;
+		(api.g_idle_add_full)(
+			PRIORITY_DEFAULT_IDLE,
+			detach_inspector,
+			(api.g_object_ref)(inspector),
+			Some(api.g_object_unref),
+		);
+	}
+	1
+}
+
+/// Detaches inspector `data` ([`on_inspector_attach`]), once.
+unsafe extern "C" fn detach_inspector(data: *mut c_void) -> c_int {
+	if let Some(super::engine::Engine::Gtk(engine)) = super::engine::Engine::loaded() {
+		// SAFETY: the inspector the source holds a reference to.
+		unsafe { (engine.gtk.webkit_web_inspector_detach)(data) };
+	}
+	0
 }
 
 /// `query-tooltip`: no tooltip (it cannot show from an offscreen window).

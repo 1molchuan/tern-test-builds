@@ -824,6 +824,16 @@ impl Host {
 		self.win.webviews.snapshot(id);
 	}
 
+	/// Opens web view `id`'s Web Inspector in a window of its own (`None`,
+	/// also when there is no such view), or says where it is instead.
+	///
+	/// Linux: WebKitGTK's inspector window; WPE WebKit's inspector server
+	/// as a page when the app was started with
+	/// `WEBKIT_INSPECTOR_HTTP_SERVER`, else how to inspect the page.
+	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
+		self.win.webviews.inspect(id)
+	}
+
 	/// Whether web views move in the same displayed frame as what the app
 	/// presents: on Wayland, whose subsurfaces' changes wait for the
 	/// window's next commit; not on X11, where a page's child window moves,

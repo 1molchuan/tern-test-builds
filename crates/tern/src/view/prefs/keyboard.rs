@@ -788,6 +788,7 @@ const fn topic(command: Command) -> usize {
 		| Command::OpenRecentDatabase
 		| Command::OpenUrlInSplit
 		| Command::FocusAddress
+		| Command::InspectPage
 		| Command::SplitRight
 		| Command::SplitDown
 		| Command::ClosePane

@@ -398,6 +398,17 @@ impl Host {
 	/// meanwhile).
 	pub const fn webview_snapshot(&mut self, _id: WebViewId) {}
 
+	/// Opens web view `id`'s Web Inspector in a window of its own (`None`),
+	/// or says where it is instead.
+	///
+	/// Web: never in the app; the frame is part of the browser tab, which
+	/// its developer tools inspect.
+	pub fn inspect_webview(&mut self, _id: WebViewId) -> Option<crate::WebInspector> {
+		Some(crate::WebInspector::Unavailable(String::from(
+			"Inspect it with this browser's developer tools: the page is a frame of this tab",
+		)))
+	}
+
 	/// Whether web views move in the same displayed frame as the canvas:
 	/// yes, their CSS changes render with the page's frame.
 	pub const fn webviews_in_step(&self) -> bool {

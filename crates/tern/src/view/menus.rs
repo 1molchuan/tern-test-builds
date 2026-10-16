@@ -202,7 +202,8 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// which the press focused.
 ///
 /// A browser or task-manager block gets only the splits, zoom and close (a
-/// task-manager block also its filter, a screen block its modes first).
+/// browser block also Inspect page, a task-manager block its filter, a
+/// screen block its modes first).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let (x, y) = (menu.x, menu.y);
 	open_pane_menu(app, id, Some(menu), x, y);
@@ -236,6 +237,7 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	let pane = app.session.pane(id);
 	let shell = pane.is_some_and(|p| p.term.is_some() || p.ended.is_some());
 	let procs = pane.is_some_and(|p| p.procs().is_some());
+	let page = pane.is_some_and(|p| p.page().is_some());
 	let target = app.session.settings.link_target;
 	let mut items = press
 		.as_ref()
@@ -251,6 +253,11 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	items.extend(super::canvas::pane_items(app, id));
 	// A screen block: fit or actual size, control or view only, reconnect.
 	items.extend(super::screen::pane_items(app, id));
+	// A browser block: its page's Web Inspector.
+	if page {
+		items.push(item(Command::InspectPage));
+		items.push(MenuItem::separator());
+	}
 	let block = press.as_ref().and_then(|p| {
 		app.stage
 			.surfaces(id)

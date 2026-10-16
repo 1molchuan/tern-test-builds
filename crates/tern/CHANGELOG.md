@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Inspect page**: ⌥⌘I or F12 in a browser block opens the page's Web Inspector (Edge's DevTools on Windows); on iOS, Safari on a Mac inspects it
+
 ## 0.9.1
 
 ### Changed

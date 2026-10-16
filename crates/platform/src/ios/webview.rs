@@ -6,6 +6,8 @@
 //! and the web view reports becoming and resigning first responder; all of
 //! it reaches the app as [`Event::WebView`]. A page asking for a new window
 //! opens nothing: the request is reported ([`WebViewEvent::NewWindow`]).
+//! Every view is inspectable: Safari's Web Inspector on a Mac attaches to it
+//! ([`WebViews::inspect`]).
 
 use std::{
 	cell::{Cell, RefCell},
@@ -20,6 +22,7 @@ use objc2::{
 	msg_send,
 	rc::{Allocated, Retained, Weak},
 	runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol},
+	sel,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
@@ -33,7 +36,7 @@ use super::{
 	view::StencilView,
 };
 use crate::{
-	Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -361,6 +364,12 @@ impl WebView {
 			let this = Self::alloc(mtm).set_ivars(Target { id, view: Weak::from(view) });
 			msg_send![super(this), initWithFrame: frame(rect), configuration: &*configuration]
 		};
+		// Safari's Web Inspector on a Mac (iOS 16.4+, [`WebViews::inspect`]).
+		if web.class().responds_to(sel!(setInspectable:)) {
+			// SAFETY: selector presence checked on the line above; it takes a
+			// BOOL.
+			let _: () = unsafe { msg_send![&*web, setInspectable: true] };
+		}
 		let watcher = Watcher::install(mtm, &web, Target { id, view: Weak::from(view) });
 		web.load(url);
 		(web, watcher)
@@ -823,6 +832,16 @@ impl WebViews {
 				},
 			}
 		}
+	}
+
+	/// Where web view `id`'s Web Inspector is: iOS opens none in the app,
+	/// but Safari on a Mac inspects the page (the view is inspectable).
+	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
+		self.get(id)?;
+		Some(WebInspector::Unavailable(String::from(
+			"Inspect it from Safari on a Mac: turn on Web Inspector in Settings › Apps › Safari › \
+			 Advanced, then pick this device in Safari's Develop menu",
+		)))
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the app.

@@ -828,6 +828,14 @@ impl Host {
 		self.shared.webviews.snapshot(&self.shared, id);
 	}
 
+	/// Opens web view `id`'s Web Inspector in a window of its own (`None`,
+	/// also when there is no such view), or says where it is instead.
+	///
+	/// Windows: `WebView2`'s `DevTools` window (Microsoft Edge's).
+	pub fn inspect_webview(&mut self, id: WebViewId) -> Option<crate::WebInspector> {
+		self.shared.webviews.inspect(id)
+	}
+
 	/// Whether web views move in the same displayed frame as the app's
 	/// surface: no, child windows move when placed (apps show stills during
 	/// motion).

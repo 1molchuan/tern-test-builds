@@ -39,6 +39,8 @@ execute its JavaScript. The command also works in a live window.
 | `webview <selector> history <true\|false> <true\|false>` | Sets whether Back and Forward are available, in that order. |
 | `webview <selector> focus <on\|off>` | Reports whether the page has keyboard focus. |
 | `webview <selector> new-window <url>` | Reports a request to open another page; ordinarily opens a browser block beside this one. |
+| `webview <selector> inspector-page <url>` | Reports the page's Web Inspector as a page at this address (WPE WebKit's inspector server); opens a browser block on it beside this one. |
+| `webview <selector> inspector-unavailable <message>` | Reports that the page's Web Inspector cannot open in Tern; shows the message as a toast. |
 
 The selector targets the first matching element that has a web view.
 For the focused browser block, use `".tn-pane.on .kit-web-page"`; for a

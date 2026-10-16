@@ -115,5 +115,5 @@ pub use style::{
 pub use tree::{
 	AttrValue, Dirty, Document, ElementState, ImageKey, Node, NodeId, NodeKind, Nodes, Tag, Ui,
 };
-pub use webview::{WebEvent, WebHole, WebLayer, WebNav, WebRequests, WebSlot};
+pub use webview::{WebEvent, WebHole, WebInspector, WebLayer, WebNav, WebRequests, WebSlot};
 pub use wheel_scroll::WheelScroll;

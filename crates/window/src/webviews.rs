@@ -3,11 +3,12 @@
 //!
 //! Two paths keep them in step. [`WebViews::sync`], after every event,
 //! wake and frame, carries the document's requests: it creates and destroys
-//! views, loads addresses, passes on history, focus and snapshot requests,
-//! and (on hosts whose views do not move with the frame) hides views the
-//! app hid right away. Geometry is the frame's: [`WebViews::stage`] works
-//! out every view's [`WebLook`] from the paint order and computed style
-//! ([`Document::web_layers`]) and [`WebViews::push`] hands the host what
+//! views, loads addresses, passes on history, focus, snapshot and Web
+//! Inspector requests, and (on hosts whose views do not move with the
+//! frame) hides views the app hid right away. Geometry is the frame's:
+//! [`WebViews::stage`] works out every view's [`WebLook`] from the paint
+//! order and computed style ([`Document::web_layers`]) and
+//! [`WebViews::push`] hands the host what
 //! changed (rectangles, looks, visibility, stacking order), inside the
 //! transaction the window presents that frame in, so a page never moves a
 //! frame ahead of the chrome drawn around it.
@@ -24,7 +25,7 @@
 //! origin, invisible and taking no input, behind the shown ones, where the
 //! host can show pages translucent; elsewhere it hides as any other.
 
-use stencil_platform::{Host, Rect, Size, WebViewHole, WebViewId, WebViewLook};
+use stencil_platform::{Host, Rect, Size, WebInspector, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
 	Document, NodeId, WebHole, WebLayer,
 	css::{Keyword, Property},
@@ -198,6 +199,9 @@ pub struct WebViews {
 	/// Calls whose view went before they were answered, since
 	/// [`Self::take_orphans`]: the element and the call's id.
 	orphans:  Vec<(NodeId, u64)>,
+	/// Web Inspectors that opened elsewhere than a window of their own,
+	/// since [`Self::take_inspectors`]: the element and where it is.
+	inspectors: Vec<(NodeId, WebInspector)>,
 	/// This frame's layers ([`Document::web_layers`]).
 	layers:   Vec<WebLayer>,
 	/// Their holes.
@@ -218,10 +222,11 @@ impl WebViews {
 	/// Brings the host's web views in step with `doc`'s slots, geometry
 	/// aside ([`Self::stage`]): creates views once a slot has an address
 	/// (hidden until the next frame places them), loads re-pointed
-	/// addresses, passes on history, focus and snapshot requests, and
-	/// destroys the views of slots that went. On hosts whose views do not
-	/// move with the frame, views the app hid hide now. Returns whether a
-	/// frame is needed to place new views.
+	/// addresses, passes on history, focus, snapshot and Web Inspector
+	/// requests ([`Self::take_inspectors`]), and destroys the views of slots
+	/// that went. On hosts whose views do not move with the frame, views the
+	/// app hid hide now. Returns whether a frame is needed to place new
+	/// views.
 	pub fn sync(&mut self, host: &mut Host, doc: &mut Document) -> bool {
 		let slots = doc.web_slots();
 		let (awaited, orphans) = (&mut self.awaited, &mut self.orphans);
@@ -266,6 +271,11 @@ impl WebViews {
 					if let Some(focus) = requests.focus {
 						host.focus_webview(live.id, focus);
 					}
+					if requests.inspect
+						&& let Some(inspector) = host.inspect_webview(live.id)
+					{
+						self.inspectors.push((node, inspector));
+					}
 				},
 				// Until it has an address the element shows what the
 				// document draws there.
@@ -286,6 +296,11 @@ impl WebViews {
 					}
 					if requests.snapshot {
 						host.webview_snapshot(id);
+					}
+					if requests.inspect
+						&& let Some(inspector) = host.inspect_webview(id)
+					{
+						self.inspectors.push((node, inspector));
 					}
 					let look = WebLook {
 						rect,
@@ -476,6 +491,13 @@ impl WebViews {
 	/// element and the call's id, each once.
 	pub fn take_orphans(&mut self) -> Vec<(NodeId, u64)> {
 		std::mem::take(&mut self.orphans)
+	}
+
+	/// Takes the Web Inspectors [`Self::sync`] opened somewhere other than a
+	/// window of their own since the last call: the element and where it
+	/// is, oldest first.
+	pub fn take_inspectors(&mut self) -> Vec<(NodeId, WebInspector)> {
+		std::mem::take(&mut self.inspectors)
 	}
 }
 

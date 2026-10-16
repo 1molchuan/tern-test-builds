@@ -139,13 +139,15 @@
 //!     `SERVICE` (default `cancel`: nothing shared); fails when none is shown.
 //!     Headless only: a live window's share UI is native.
 //! - `webview SELECTOR title "T" | url "U" | loading P | failed "MESSAGE" |
-//!   history BACK FORWARD | focus on|off | new-window "U"`: what the web view
-//!   of the first element matching `SELECTOR` (one token: quote selectors with
-//!   spaces) reports, as a page would
-//!   ([`Ui::web_event`](stencil_ui::Ui::web_event)): its title, the address it
-//!   shows, load progress `0..=1` (`1`: done), a failure, whether history goes
-//!   back and forward (`true`/`false`), keyboard focus, a new window it asks
-//!   for. Fails when no match has a web view
+//!   history BACK FORWARD | focus on|off | new-window "U" | inspector-page "U"
+//!   | inspector-unavailable "MESSAGE"`: what the web view of the first
+//!   element matching `SELECTOR` (one token: quote selectors with spaces)
+//!   reports, as a page would ([`Ui::web_event`](stencil_ui::Ui::web_event)):
+//!   its title, the address it shows, load progress `0..=1` (`1`: done), a
+//!   failure, whether history goes back and forward (`true`/`false`),
+//!   keyboard focus, a new window it asks for, where its Web Inspector is
+//!   when it did not open in a window of its own (a page to show, or a
+//!   message for the user). Fails when no match has a web view
 //!   ([`Document::embed_web`](stencil_ui::Document::embed_web)). Headless there
 //!   are no pages, so this is how scripts show one.
 //! - `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`,
@@ -168,7 +170,7 @@ use stencil_platform::{
 	Accelerator, ClipboardData, DragData, DropOp, GlobalInput, HapticOutcome, HostError, Modifiers,
 	Permission, PowerEvent, ScrollPhase, SwipeDirection, accesskit::Action,
 };
-use stencil_ui::WebEvent;
+use stencil_ui::{WebEvent, WebInspector};
 
 use crate::grammar::{Grammar, Token, quoted, tokenize, word};
 
@@ -496,9 +498,10 @@ pub enum Op {
 	/// `drag-end [copy|move|link|none]`: the system ends the drag out of the
 	/// window with the operation the target performed.
 	DragEnd(Option<DropOp>),
-	/// `webview SELECTOR title|url|failed|new-window "TEXT" | loading P |
-	/// history BACK FORWARD | focus on|off`: the web view of the first
-	/// matching element reports `event`.
+	/// `webview SELECTOR
+	/// title|url|failed|new-window|inspector-page|inspector-unavailable "TEXT"
+	/// | loading P | history BACK FORWARD | focus on|off`: the web view of the
+	/// first matching element reports `event`.
 	WebView {
 		/// The element (one of whose matches has a web view).
 		selector: String,
@@ -1143,6 +1146,10 @@ impl fmt::Display for Op {
 					WebEvent::Url(text) => ("url", text),
 					WebEvent::Failed(text) => ("failed", text),
 					WebEvent::NewWindow(text) => ("new-window", text),
+					WebEvent::Inspector(WebInspector::Page(text)) => ("inspector-page", text),
+					WebEvent::Inspector(WebInspector::Unavailable(text)) => {
+						("inspector-unavailable", text)
+					},
 					WebEvent::Progress(p) => return write!(f, " loading {p}"),
 					WebEvent::History { back, forward } => {
 						return write!(f, " history {back} {forward}");
@@ -1636,12 +1643,14 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 	Ok(Op::Drop { target, data, op, hold })
 }
 
-/// Parses `webview SELECTOR title|url|failed|new-window "TEXT"`, `webview
-/// SELECTOR loading P`, `webview SELECTOR history BACK FORWARD` and `webview
-/// SELECTOR focus on|off`.
+/// Parses `webview SELECTOR
+/// title|url|failed|new-window|inspector-page|inspector-unavailable "TEXT"`,
+/// `webview SELECTOR loading P`, `webview SELECTOR history BACK FORWARD` and
+/// `webview SELECTOR focus on|off`.
 fn parse_webview(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "webview: expected SELECTOR title|url|failed|new-window \"TEXT\", loading \
-	                     P, history BACK FORWARD or focus on|off";
+	const USAGE: &str = "webview: expected SELECTOR \
+	                     title|url|failed|new-window|inspector-page|inspector-unavailable \
+	                     \"TEXT\", loading P, history BACK FORWARD or focus on|off";
 	let [selector, kind, value @ ..] = a.args else {
 		return Err(USAGE.to_owned());
 	};
@@ -1659,6 +1668,8 @@ fn parse_webview(a: &Args<'_>) -> Result<Op, String> {
 		"url" => WebEvent::Url(text()?),
 		"failed" => WebEvent::Failed(text()?),
 		"new-window" => WebEvent::NewWindow(text()?),
+		"inspector-page" => WebEvent::Inspector(WebInspector::Page(text()?)),
+		"inspector-unavailable" => WebEvent::Inspector(WebInspector::Unavailable(text()?)),
 		"loading" => {
 			let args = Args { head: "webview loading", args: value };
 			args.arity(1)?;
@@ -2359,7 +2370,8 @@ mod tests {
 		           https://example.com/\nwebview .page loading 0.5\nwebview .page loading 1\nwebview \
 		           .page failed \"Not \\\"found\\\"\"\nwebview .page history true false\nwebview \
 		           .page focus on\nwebview .page new-window \"https://x.dev/a b\"\nwebview .page \
-		           title \"\"\n";
+		           title \"\"\nwebview .page inspector-page http://127.0.0.1:9222/\nwebview .page \
+		           inspector-unavailable \"Use Safari\"\n";
 		let cmds: Vec<_> = parse::<Run>(src, "w.txt")
 			.unwrap()
 			.into_iter()
@@ -2377,14 +2389,17 @@ mod tests {
 			web(".page", WebEvent::Focus(true)),
 			web(".page", WebEvent::NewWindow("https://x.dev/a b".to_owned())),
 			web(".page", WebEvent::Title(String::new())),
+			web(".page", WebEvent::Inspector(WebInspector::Page("http://127.0.0.1:9222/".to_owned()))),
+			web(".page", WebEvent::Inspector(WebInspector::Unavailable("Use Safari".to_owned()))),
 		]);
 		for cmd in cmds {
 			assert!(matches!(&cmd, Command::Op(op) if !op.is_input()), "`{cmd}` is no input");
 			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
 		}
 		let line = |src| parse_line::<Run>(src).unwrap_err();
-		let usage = "webview: expected SELECTOR title|url|failed|new-window \"TEXT\", loading P, \
-		             history BACK FORWARD or focus on|off";
+		let usage = "webview: expected SELECTOR \
+		             title|url|failed|new-window|inspector-page|inspector-unavailable \"TEXT\", \
+		             loading P, history BACK FORWARD or focus on|off";
 		assert_eq!(line("webview .page"), usage);
 		assert_eq!(line("webview .page reload"), usage);
 		assert_eq!(line("webview .page title a b"), "webview title: expected one \"TEXT\"");

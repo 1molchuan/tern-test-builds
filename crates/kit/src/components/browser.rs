@@ -30,7 +30,9 @@
 //! The address field loads what it holds on ↵ ([`target`]: an address, else
 //! a web search; the same address reloads), Esc puts the page's address
 //! back, and either way the page takes keyboard focus again. ⌘L is the app's
-//! shortcut: it calls [`BrowserView::focus_address`]. A mouse's back and
+//! shortcut: it calls [`BrowserView::focus_address`]. [`BrowserView::inspect`]
+//! opens the page's Web Inspector, in a window of its own where the platform
+//! has one, else where [`BrowserHost::inspector`] shows it. A mouse's back and
 //! forward side buttons anywhere over the view move through the page's
 //! history, as in a browser: hosts whose engine ignores them (`WebKit`) hand
 //! those presses over the native page to the document, `WebView2` goes
@@ -63,6 +65,13 @@
 //! 	fn open_outside(&mut self, _id: u64, url: &str) {
 //! 		self.system.open_url(url);
 //! 	}
+//!
+//! 	fn inspector(&mut self, id: u64, inspector: &WebInspector) {
+//! 		match inspector {
+//! 			WebInspector::Page(url) => self.open_outside(id, url),
+//! 			WebInspector::Unavailable(why) => self.toast(why),
+//! 		}
+//! 	}
 //! }
 //!
 //! app.web = Some(BrowserView::mount(&mut app.ui, panel, 0, Page::new(url)));
@@ -80,7 +89,7 @@ use std::{fmt::Write as _, rc::Rc};
 use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, Ui, WebEvent,
-	WebNav,
+	WebInspector, WebNav,
 	css::{Length, Property as P},
 	gfx, ui,
 };
@@ -193,7 +202,10 @@ impl Page {
 				self.back = *back;
 				self.forward = *forward;
 			},
-			WebEvent::Focus(_) | WebEvent::NewWindow(_) | WebEvent::Snapshot { .. } => {},
+			WebEvent::Focus(_)
+			| WebEvent::NewWindow(_)
+			| WebEvent::Snapshot { .. }
+			| WebEvent::Inspector(_) => {},
 		}
 		*self != before
 	}
@@ -300,6 +312,11 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn new_window(&mut self, id: u64, url: &str) {
 		self.navigate(id, url);
 	}
+
+	/// View `id`'s Web Inspector ([`BrowserView::inspect`]) did not open in
+	/// a window of its own: hosts show its page (WPE WebKit serves one) and
+	/// tell the user where to inspect instead when it has none.
+	fn inspector(&mut self, id: u64, inspector: &WebInspector);
 
 	/// A still of view `id`'s page arrived ([`stencil_ui::WebSlot::still`],
 	/// asked for by [`BrowserView::prepare`] or [`BrowserView::freeze`]); a
@@ -530,6 +547,12 @@ impl BrowserView {
 		ui.select_input(self.field);
 	}
 
+	/// Opens the page's Web Inspector: in a window of its own where the
+	/// platform has one, else where [`BrowserHost::inspector`] shows it.
+	pub fn inspect<A: 'static>(&self, ui: &mut Ui<A>) {
+		ui.web_inspect(self.page_el);
+	}
+
 	/// Syncs the toolbar, the card, the loading bar and the web view with
 	/// `page`.
 	fn render<A: 'static>(&mut self, ui: &mut Ui<A>, page: &Page) {
@@ -693,6 +716,7 @@ fn reported<A: BrowserHost>(app: &mut A, id: u64, ev: &Event) {
 		// The host sees it bubble (see the module docs).
 		WebEvent::Focus(_) => {},
 		WebEvent::NewWindow(url) => app.new_window(id, url),
+		WebEvent::Inspector(inspector) => app.inspector(id, inspector),
 		// The slot keeps it; the still draws once the page area repaints.
 		WebEvent::Snapshot { .. } => {
 			if let Some(BrowserMut { ui, view }) = app.browser(id) {
@@ -770,6 +794,8 @@ mod tests {
 		}
 
 		fn open_outside(&mut self, _id: u64, _url: &str) {}
+
+		fn inspector(&mut self, _id: u64, _inspector: &WebInspector) {}
 	}
 
 	/// Presses and releases `button` over the middle of `node`.

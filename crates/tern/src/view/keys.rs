@@ -97,7 +97,7 @@
 //! | ⌥ held over a picture in picture | see-through and click-through while held |
 //! | ⇧⌥⌘←↑→↓ | move the focused pane past its neighbor that way (or to that edge of the tab); the palette's Move pane to tab… moves it into another tab. With the mouse: drag a pane's grip |
 //! | ⌘, | settings (the preferences page; on macOS the menu bar's Settings… item takes it first). Open: ⌘F searches, Esc clears the search or closes, ⌘W closes |
-//! | ⌥⌘I, F12 | developer tools for Tern's own interface, open or closed (F12 alone on PCs; `"f12": "unbind"` hands F12 to programs) |
+//! | ⌥⌘I, F12 | in a browser block, its page's Web Inspector (Edge's `DevTools` on Windows); elsewhere developer tools for Tern's own interface, open or closed (F12 alone on PCs; `"f12": "unbind"` hands F12 to programs) |
 //! | ⌘P, ⌘O | open a file (the palette's Files scope: fuzzy over the focused pane's directory) |
 //! | ⌥⌘N | new note: an empty Markdown block beside the focused one, rendered, kept with the session (no file to name; closing it offers Undo) |
 //! | ⌘Z | while a closed note's Undo toast is up: bring the note back (else ⌘Z is the focused view's own) |
@@ -467,6 +467,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			super::file::note_undo_pending(app) || super::canvas::undo_pending(app)
 		},
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
+		Action::Run(Command::InspectPage) => browser,
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {

@@ -56,8 +56,8 @@ use super::{
 	window::Win,
 };
 use crate::{
-	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebNav, WebViewEvent, WebViewId,
-	WebViewLook, WebViewSnapshot,
+	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebViewEvent,
+	WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -321,6 +321,14 @@ impl WebViews {
 		if let Some(web) = self.find(id) {
 			web.with_page(|page| page.load(url));
 		}
+	}
+
+	/// Opens web view `id`'s Web Inspector (`None`, also without such a
+	/// view or a page), or says where it is instead ([`Page::inspect`]).
+	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
+		let web = self.find(id)?;
+		let page = web.page.try_borrow().ok()?;
+		page.as_ref()?.inspect()
 	}
 
 	/// Moves web view `id` through history, reloads or stops it.

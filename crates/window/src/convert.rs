@@ -5,7 +5,7 @@
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
 	Document, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, PointerType,
-	SwipeDirection, WebEvent, WebNav,
+	SwipeDirection, WebEvent, WebInspector, WebNav,
 	a11y::{self, accesskit},
 	gfx,
 	input::{
@@ -132,6 +132,14 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
 		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
 	})
+}
+
+/// Platform → document Web Inspector location.
+pub fn web_inspector(inspector: platform::WebInspector) -> WebInspector {
+	match inspector {
+		platform::WebInspector::Page(url) => WebInspector::Page(url),
+		platform::WebInspector::Unavailable(why) => WebInspector::Unavailable(why),
+	}
 }
 
 /// Document → platform web view command.

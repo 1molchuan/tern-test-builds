@@ -16,6 +16,12 @@
 //! `bwrap` that cannot make its namespaces aborts the process launching
 //! them (the app's) on the first page, so WPE WebKit counts as missing
 //! where `bwrap` does not run ([`sandbox_starts`]).
+//!
+//! WPE WebKit has no Web Inspector in a window, only its inspector server,
+//! which it starts when `WEBKIT_INSPECTOR_HTTP_SERVER` (`ADDRESS:PORT`) is
+//! set; the host never sets it (any local process could drive pages through
+//! the server), and inspecting a page points at the server when the app was
+//! started with it ([`inspector`]).
 
 use std::{
 	cell::{Cell, RefCell},
@@ -35,7 +41,7 @@ use super::{
 	glib::{self, Destroy, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{MouseButton, conventions::Held, linux::now};
+use crate::{MouseButton, WebInspector, conventions::Held, linux::now};
 
 api! {
 	/// libwpe (reached through WebKit, which links it).
@@ -506,6 +512,11 @@ impl Engine {
 		if raw.is_null() {
 			return Err(String::from("WPE WebKit cannot make a web view"));
 		}
+		// SAFETY: a live view; its settings object lives with it.
+		unsafe {
+			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
+			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, 1);
+		}
 		// SAFETY: a new view of this engine, whose reference is handed over.
 		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
 		// SAFETY: a live backend.
@@ -797,6 +808,21 @@ fn sandbox_starts() -> Result<(), String> {
 			"bubblewrap cannot sandbox its web processes here \
 			 (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 runs them unsandboxed)",
 		))
+	}
+}
+
+/// Where a page's Web Inspector is: the index of WebKit's inspector server,
+/// which lists the inspectable pages, when the app was started with
+/// `WEBKIT_INSPECTOR_HTTP_SERVER` (which WebKit reads at its first web
+/// context), else how to get one.
+pub fn inspector() -> WebInspector {
+	match std::env::var("WEBKIT_INSPECTOR_HTTP_SERVER") {
+		Ok(addr) if !addr.is_empty() => WebInspector::Page(format!("http://{addr}/")),
+		_ => WebInspector::Unavailable(String::from(
+			"WPE WebKit inspects pages remotely: start the app with \
+			 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set, or with STENCIL_WEBKIT=gtk \
+			 for WebKitGTK's Web Inspector",
+		)),
 	}
 }
 

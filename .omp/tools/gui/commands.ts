@@ -571,10 +571,20 @@ export function commands(z: Zod): Command[] {
          name: 'webview',
          tier: 'write',
          description:
-            'What the web view of the first element matching `selector` that has one reports, as its page would (gui_stats lists web views): `title`, `url`, `failed` or `new-window` with `text`, `loading` with `progress` 0–1 (1: done), `history` with `back`/`forward`, `focus` with `focused`. Fails when no match has a web view.',
+            'What the web view of the first element matching `selector` that has one reports, as its page would (gui_stats lists web views): `title`, `url`, `failed`, `new-window`, `inspector-page` (its Web Inspector served at a URL) or `inspector-unavailable` (a message for the user) with `text`, `loading` with `progress` 0–1 (1: done), `history` with `back`/`forward`, `focus` with `focused`. Fails when no match has a web view.',
          params: params({
             selector,
-            report: z.enum(['title', 'url', 'loading', 'failed', 'history', 'focus', 'new-window']),
+            report: z.enum([
+               'title',
+               'url',
+               'loading',
+               'failed',
+               'history',
+               'focus',
+               'new-window',
+               'inspector-page',
+               'inspector-unavailable',
+            ]),
             text: z.string().optional(),
             progress: z.number().min(0).max(1).optional(),
             back: z.boolean().optional(),

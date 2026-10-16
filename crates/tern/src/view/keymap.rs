@@ -734,8 +734,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("apple:shift+cmd+e", "focus_files"),
 	("pc:ctrl+digit_0", "focus_files"),
 	("shift+cmd+i", "inbox"),
-	// Chrome's: ⌥⌘I, and F12 everywhere (PCs' Ctrl+Shift+I is the inbox).
+	// Chrome's: ⌥⌘I, and F12 everywhere (PCs' Ctrl+Shift+I is the inbox):
+	// in a browser block its page's inspector, elsewhere Tern's own.
+	("apple:alt+cmd+i", "inspect_page"),
 	("apple:alt+cmd+i", "devtools"),
+	("f12", "inspect_page"),
 	("f12", "devtools"),
 	("apple:cmd+,", "preferences"),
 	("pc:ctrl+,", "preferences"),
@@ -2144,6 +2147,7 @@ mod tests {
 			Action::FindStep(_) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
+			Action::Run(Command::InspectPage) => &[Place::Browser],
 			Action::Run(Command::InsertPath) => &[Place::Terminal, Place::Code, Place::Markdown],
 			Action::Run(
 				Command::Save

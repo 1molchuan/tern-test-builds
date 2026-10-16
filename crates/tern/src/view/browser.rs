@@ -9,7 +9,10 @@
 //! draw a still of its page, `peek`); the focused block's page has keyboard
 //! focus unless its address field holds it; clicking the page focuses the
 //! block; ⌘L focuses the address field; a page asking for a new window gets
-//! a browser block beside. The page zooms with the font size (⌘+ ⌘−) as
+//! a browser block beside. ⌥⌘I and F12 open the focused block's Web
+//! Inspector ([`inspect`]): in a window of its own, or (WPE WebKit) as a
+//! page in a browser block beside, or a toast says where to inspect it
+//! instead (iOS, the web). The page zooms with the font size (⌘+ ⌘−) as
 //! everything in panes does ([`super::zoom`]), a browser's page zoom, times
 //! its own: a pinch over the page zooms it alone, kept with the block's page
 //! ([`super::zoom::magnify_page`]).
@@ -21,7 +24,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::target;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
-use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebNav};
+use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebInspector, WebNav};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
@@ -99,16 +102,41 @@ impl BrowserHost for Tern {
 		} else {
 			id
 		};
-		let beside = self.session.pip(id).map_or(id, |p| p.owner);
-		self.session.focus(beside);
-		self.session.new_browser(url, Where::Beside);
-		self.render();
+		open_beside(self, id, url);
+	}
+
+	/// Its page opens in a browser block beside block `id`; a toast says
+	/// where to inspect it when it has none.
+	fn inspector(&mut self, id: u64, inspector: &WebInspector) {
+		match inspector {
+			WebInspector::Page(url) => {
+				tracing::debug!(id, "browser inspector opening beside");
+				open_beside(self, id, url);
+			},
+			WebInspector::Unavailable(why) => {
+				stencil_kit::toast_level(
+					&mut self.ui,
+					stencil_kit::ToastLevel::Info,
+					"Tern can't open the Web Inspector here",
+					why,
+				);
+			},
+		}
 	}
 
 	/// The block's tab thumbnails may be waiting for it.
 	fn page_still(&mut self, id: u64) {
 		super::thumbs::page_still(self, id);
 	}
+}
+
+/// Opens a browser block on `url` beside block `id` (beside its owner when
+/// it floats).
+fn open_beside(app: &mut Tern, id: u64, url: &str) {
+	let beside = app.session.pip(id).map_or(id, |p| p.owner);
+	app.session.focus(beside);
+	app.session.new_browser(url, Where::Beside);
+	app.render();
 }
 
 /// Records only a web address's scheme and host, never credentials or its path.
@@ -188,6 +216,14 @@ pub fn offered(app: &Tern) -> Option<String> {
 pub fn focus_field(app: &mut Tern) {
 	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
 		view.focus_address(&mut app.ui);
+	}
+}
+
+/// Opens the focused browser block's Web Inspector (⌥⌘I, F12).
+pub fn inspect(app: &mut Tern) {
+	if let Some(view) = app.session.focus_id().and_then(|id| app.stage.web(id)) {
+		tracing::debug!("browser inspector requested");
+		view.inspect(&mut app.ui);
 	}
 }
 

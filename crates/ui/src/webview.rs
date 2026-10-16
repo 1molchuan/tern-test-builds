@@ -93,6 +93,21 @@ pub enum WebEvent {
 		/// Width and height in device pixels.
 		size: [u32; 2],
 	},
+	/// The Web Inspector asked for with [`Document::web_inspect`] did not
+	/// open in a window of its own: where it is instead.
+	Inspector(WebInspector),
+}
+
+/// Where a page's Web Inspector is when it does not open in a window of its
+/// own ([`WebEvent::Inspector`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebInspector {
+	/// A web page at this address, for the app to show (WPE WebKit's
+	/// inspector server).
+	Page(String),
+	/// Nowhere in the app: for the user, where to inspect the page instead
+	/// (Safari on a Mac, the browser's developer tools) or why it cannot be.
+	Unavailable(String),
 }
 
 /// How a web view slot's page shows this frame ([`Document::web_layers`]),
@@ -217,6 +232,8 @@ pub struct WebSlot {
 	focus:         Option<bool>,
 	/// A still was asked for and not taken by the driver yet.
 	snapshot:      bool,
+	/// The Web Inspector was asked for and not opened by the driver yet.
+	inspect:       bool,
 }
 
 /// What a driver owes a slot's web view ([`Document::take_web_requests`]).
@@ -231,6 +248,8 @@ pub struct WebRequests {
 	pub focus:    Option<bool>,
 	/// Take a still of the page ([`Document::web_snapshot`]).
 	pub snapshot: bool,
+	/// Open the page's Web Inspector ([`Document::web_inspect`]).
+	pub inspect:  bool,
 }
 
 impl Document {
@@ -321,6 +340,7 @@ impl Document {
 				navs: Vec::new(),
 				focus: None,
 				snapshot: false,
+				inspect: false,
 			});
 			tracing::debug!(id = ?node, "web view slot created");
 			self.web.len() - 1
@@ -399,6 +419,15 @@ impl Document {
 		}
 	}
 
+	/// Opens element `node`'s page's Web Inspector (ignored without a web
+	/// view): in a window of its own, or where the host says instead
+	/// ([`WebEvent::Inspector`]). Headless drivers never open one.
+	pub fn web_inspect(&mut self, node: NodeId) {
+		if let Some(slot) = self.web_slot_mut(node) {
+			slot.inspect = true;
+		}
+	}
+
 	/// Fills `layers` with how every web view slot's page shows now (the
 	/// ones that do not show first, in slot order; then the shown ones in
 	/// paint order, back to front: native views stack that way) and
@@ -429,7 +458,7 @@ impl Document {
 
 	/// Takes what element `node`'s web view is owed since the driver last
 	/// asked: a load of its address, history commands, a focus change, a
-	/// still.
+	/// still, the Web Inspector.
 	pub fn take_web_requests(&mut self, node: NodeId) -> WebRequests {
 		self
 			.web_slot_mut(node)
@@ -438,6 +467,7 @@ impl Document {
 				navs:     std::mem::take(&mut slot.navs),
 				focus:    slot.focus.take(),
 				snapshot: std::mem::take(&mut slot.snapshot),
+				inspect:  std::mem::take(&mut slot.inspect),
 			})
 	}
 
@@ -531,11 +561,13 @@ mod tests {
 		doc.web_nav(page, WebNav::Reload);
 		doc.web_focus(page, true);
 		doc.web_focus(page, true);
+		doc.web_inspect(page);
 		assert_eq!(doc.take_web_requests(page), WebRequests {
 			load:     true,
 			navs:     vec![WebNav::Reload],
 			focus:    Some(true),
 			snapshot: false,
+			inspect:  true,
 		});
 		doc.embed_web(page, "https://example.com/");
 		assert_eq!(doc.take_web_requests(page), WebRequests::default());
