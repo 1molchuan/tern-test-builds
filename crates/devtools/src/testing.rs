@@ -3,7 +3,9 @@
 //! through the real agent and front-end.
 
 use serde_json::{Value as Json, json};
-use stencil_ui::{Document, EventKind, HasUi, InputEvent, NodeId, Ui};
+use stencil_ui::{
+	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
+};
 
 use crate::{Clock, Devtools, Inspector, Media, Request, Target};
 
@@ -164,6 +166,32 @@ impl Pair {
 	pub fn wait(&mut self, ms: f64) {
 		self.now += ms;
 		self.settle();
+	}
+
+	/// A mouse press and release of `button` at (`x`, `y`) in the devtools
+	/// window, then [`Pair::settle`].
+	pub fn press(&mut self, x: f32, y: f32, button: PointerButton) {
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		for event in [
+			InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods },
+			InputEvent::PointerUp { x, y, button, pointer, mods },
+		] {
+			Ui::handle_input(&mut self.front, <Devtools as HasUi>::ui, event);
+		}
+		self.settle();
+	}
+
+	/// The menus open in the devtools window, by their top-left corner.
+	pub fn menus(&mut self) -> Vec<[f32; 2]> {
+		let ui = &mut self.front.ui;
+		let menus = ui.query_all("body > .pop").unwrap_or_default();
+		menus
+			.into_iter()
+			.map(|m| {
+				let r = ui.rect(m);
+				[r.x, r.y]
+			})
+			.collect()
 	}
 
 	/// One round trip: the inspected document updates a frame later, the

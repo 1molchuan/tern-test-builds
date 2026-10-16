@@ -19,7 +19,7 @@
 
 use std::{cell::Ref, path::PathBuf};
 
-use stencil_kit::{Axis, Menu, MenuItem, Split, SplitHandle, Theme};
+use stencil_kit::{Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Theme};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Sheet, Tag, Ui, sheet, ui,
 };
@@ -165,6 +165,17 @@ pub struct Devtools {
 	theme:           Option<bool>,
 	/// The core model version last rendered.
 	seen:            u64,
+	/// The open menu: one at a time, closed by a press outside it.
+	menu:            Option<OpenMenu>,
+}
+
+/// A menu [`Devtools`] opened.
+#[derive(Clone, Copy, Debug)]
+struct OpenMenu {
+	/// The mounted menu.
+	handle: MenuHandle,
+	/// The button it drops from, which toggles it; `None` for a context menu.
+	anchor: Option<NodeId>,
 }
 
 impl HasUi for Devtools {
@@ -205,6 +216,7 @@ impl Devtools {
 			system_dark: false,
 			theme: None,
 			seen: u64::MAX,
+			menu: None,
 		};
 		dt.refresh();
 		dt
@@ -401,6 +413,48 @@ impl Devtools {
 		ui.toggle_class(self.shell.device, "on", view.device);
 	}
 
+	/// Opens `menu` under toolbar button `anchor`, closing any open menu;
+	/// when the open one is `anchor`'s own, only closes it (the button
+	/// toggles its menu).
+	pub(crate) fn open_menu_below(&mut self, menu: Menu<Self>, anchor: NodeId) {
+		if self.close_menu().is_some_and(|m| m.anchor == Some(anchor)) {
+			return;
+		}
+		let handle = menu.open_below(&mut self.ui, anchor);
+		self.menu = Some(OpenMenu { handle, anchor: Some(anchor) });
+	}
+
+	/// Opens `menu` as a context menu at viewport (`x`, `y`), kept on
+	/// screen, closing any open menu.
+	pub(crate) fn open_menu_at(&mut self, menu: Menu<Self>, x: f32, y: f32) {
+		self.close_menu();
+		let handle = menu.open_at(&mut self.ui, x, y);
+		self.menu = Some(OpenMenu { handle, anchor: None });
+	}
+
+	/// Closes the open menu; returns it when one was still open.
+	fn close_menu(&mut self) -> Option<OpenMenu> {
+		let open = self.menu.take().filter(|m| m.handle.is_open(&self.ui))?;
+		open.handle.close(&mut self.ui);
+		Some(open)
+	}
+
+	/// A press on `target` (capture phase, any button) closes the open menu
+	/// when it lands outside the menu and its button. The menu's own
+	/// focus-out misses such presses: a secondary press moves no focus, and
+	/// focus going back where it was when the menu opened (the Elements
+	/// tree under its context menu) leaves the menu open.
+	fn press(&mut self, target: NodeId) {
+		let Some(open) = self.menu.filter(|m| m.handle.is_open(&self.ui)) else {
+			return;
+		};
+		let ui = &self.ui;
+		let within = |n: NodeId| ui.inclusive_ancestors(target).any(|a| a == n);
+		if !within(open.handle.root) && !open.anchor.is_some_and(within) {
+			self.close_menu();
+		}
+	}
+
 	/// Applies the theme setting over the system appearance.
 	fn apply_theme(&mut self) {
 		let dark = self.theme.unwrap_or(self.system_dark);
@@ -429,7 +483,7 @@ impl Devtools {
 					.sub("⌥⌘I")
 					.on_click(Self::close),
 			);
-		menu.open_below(&mut self.ui, self.shell.gear);
+		self.open_menu_below(menu, self.shell.gear);
 	}
 
 	/// The More panels menu: every panel and drawer tab, wherever the strip
@@ -454,7 +508,7 @@ impl Devtools {
 					.on_click(move |dt: &mut Self| dt.show_drawer(Some(tab))),
 			);
 		}
-		menu.open_below(&mut self.ui, self.shell.more);
+		self.open_menu_below(menu, self.shell.more);
 	}
 
 	/// The shell's keys (panels see theirs first).
@@ -677,6 +731,7 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 	// target the body, outside the shell.
 	let root = ui.root();
 	ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| dt.key(ev));
+	ui.on_capture(root, EventKind::PointerDown, |dt: &mut Devtools, ev| dt.press(ev.target));
 	let shell = Shell {
 		root: r.root,
 		pick: r.pick,
@@ -693,4 +748,25 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 	};
 	let hosts = Hosts { panels, side, drawer, device: r.device_bar, issues: r.issues };
 	(shell, hosts)
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::PointerButton::Primary;
+
+	use crate::testing::Pair;
+
+	#[test]
+	fn a_second_press_on_a_toolbar_button_closes_its_menu() {
+		let mut p = Pair::default();
+		p.settle();
+		let r = p.front.ui.rect(p.front.shell.gear);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		p.press(x, y, Primary);
+		assert_eq!(p.menus().len(), 1);
+		p.press(x, y, Primary);
+		assert!(p.menus().is_empty());
+		p.press(x, y, Primary);
+		assert_eq!(p.menus().len(), 1, "and a third opens it again");
+	}
 }

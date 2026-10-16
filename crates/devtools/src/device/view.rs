@@ -221,5 +221,5 @@ fn presets(dt: &mut Devtools) {
 		);
 	}
 	let anchor = dt.panels.device.preset;
-	menu.open_below(&mut dt.ui, anchor);
+	dt.open_menu_below(menu, anchor);
 }

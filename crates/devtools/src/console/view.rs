@@ -713,7 +713,7 @@ fn levels_menu(dt: &mut Devtools) {
 			refilter(dt);
 		}));
 	let anchor = dt.panels.console.levels_btn;
-	menu.open_below(&mut dt.ui, anchor);
+	dt.open_menu_below(menu, anchor);
 }
 
 /// Shows or hides the timestamps.

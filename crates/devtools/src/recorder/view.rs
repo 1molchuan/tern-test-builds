@@ -389,12 +389,12 @@ fn speed_menu(dt: &mut Devtools) {
 			.radio(speed == current)
 			.on_click(move |dt: &mut Devtools| dt.send(Request::Recorder(R::Speed(speed))))
 	});
-	let anchor = dt.panels.recorder.speed;
-	Menu::<Devtools>::default()
+	let menu = Menu::<Devtools>::default()
 		.label("Replay speed")
 		.item(MenuItem::section("Replay speed"))
-		.items(items)
-		.open_below(&mut dt.ui, anchor);
+		.items(items);
+	let anchor = dt.panels.recorder.speed;
+	dt.open_menu_below(menu, anchor);
 }
 
 /// Saves the script to the path field's file.

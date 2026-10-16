@@ -1024,7 +1024,7 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 			dt.send(Request::Select(Some(node)));
 			dt.show(Tab::Accessibility);
 		}));
-	menu.open(&mut dt.ui, x, y);
+	dt.open_menu_at(menu, x, y);
 }
 
 /// Appends an empty-state line to `pane`.

@@ -15,7 +15,22 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Drag a pane onto + in the tab bar to give it a tab of its own, or grab a tab's only pane by its grip and drop it on another tab to merge the two
 - CUDA syntax highlighting for `.cu` and `.cuh` files, and for `cuda` code blocks in Markdown
+
+### Changed
+
+#### Tabs
+
+- A working tab's icons pulse one after another in a wave that runs into its title, instead of all at once
+
+### Fixed
+
+#### omp & agent chats
+
+- SVG figures and table charts far down a long chat no longer show as blank boxes
+- Text and icons far down a long chat no longer look jagged or lose their anti-aliasing, most visibly on iPhone after zooming in
+- An image a tool showed while you were in another tab or scrolled up still shows after its file is deleted, instead of "Not found"
 
 ## 0.9.1
 
