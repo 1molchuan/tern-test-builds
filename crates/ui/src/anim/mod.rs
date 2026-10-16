@@ -176,12 +176,10 @@ pub struct AnimState {
 	pending:      FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes while
-	/// the boundaries in `hiding` hide; a detached subtree ([`disconnected`],
-	/// [`lifted`]) clears it (its answers move with it), a freed node drops
-	/// its own.
+	/// the same boundaries hide ([`crate::style::hiding_changed`]); a
+	/// detached subtree ([`disconnected`], [`lifted`]) clears it (its answers
+	/// move with it), a freed node drops its own.
 	below_hidden: FxHashMap<NodeId, bool>,
-	/// The boundaries hiding when `below_hidden` was answered, sorted.
-	hiding:       Vec<NodeId>,
 	/// Reused ancestor path of that walk.
 	path:         Vec<NodeId>,
 	/// Finished CSS transitions kept for inspection, oldest first, while
@@ -577,11 +575,9 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 	stack.extend(doc.anim.pending.iter().copied());
 	let mut below = std::mem::take(&mut doc.anim.below_hidden);
 	let mut path = std::mem::take(&mut doc.anim.path);
-	let mut hiding = std::mem::take(&mut doc.anim.hiding);
-	if crate::style::hiding_changed(doc, &mut hiding) {
+	if crate::style::hiding_changed(doc) {
 		below.clear();
 	}
-	doc.anim.hiding = hiding;
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		let Some(n) = doc.nodes.get(node) else {

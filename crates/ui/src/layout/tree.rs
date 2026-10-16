@@ -123,6 +123,7 @@ impl BoxData {
 		last:        None,
 		styled:      0,
 		inner:       0,
+		written:     0,
 		escapes:     false,
 		placed:      false,
 		visible:     false,
@@ -173,6 +174,10 @@ pub(super) struct BoxData {
 	/// a box inside it: its subtree's output is written again that pass,
 	/// else it stands ([`Tree::emit_box`]).
 	pub inner:       u64,
+	/// Pass that last wrote a different unrounded layout for this box (or
+	/// wrote it outside Taffy): while it is not this pass and nothing inside
+	/// changed, its output stands and its parent skips it ([`Tree::emit_box`]).
+	pub written:     u64,
 	/// Whether the subtree holds out-of-flow boxes other than markers: they
 	/// are placed against a containing block that may lie outside it, so
 	/// the subtree is always emitted.
@@ -296,9 +301,21 @@ impl Tree<'_> {
 	}
 
 	/// Records that `id`'s unrounded layout was written this pass: the
-	/// subtrees holding it are emitted again ([`BoxData::inner`]). Every
-	/// write of a layout goes through here.
+	/// subtrees holding it are emitted again ([`BoxData::inner`]), the box
+	/// itself included ([`BoxData::written`]). Every write of a layout goes
+	/// through here or, when it wrote the value it replaced,
+	/// [`Tree::rewrote`].
 	pub(super) fn wrote(&mut self, id: taffy::NodeId) {
+		if let Ref::Node(n) = decode(id) {
+			self.doc.nodes[n].layout.data.written = self.doc.layout.pass;
+		}
+		self.rewrote(id);
+	}
+
+	/// Records that `id`'s unrounded layout was written this pass with the
+	/// value it had: the subtrees holding it are emitted again
+	/// ([`BoxData::inner`]), but the box's own output stands.
+	fn rewrote(&mut self, id: taffy::NodeId) {
 		let pass = self.doc.layout.pass;
 		let mut at = match decode(id) {
 			Ref::Node(n) => self.doc.nodes[n].parent,
@@ -824,7 +841,8 @@ impl Tree<'_> {
 		if kind != Kind::Input && !own_ifc {
 			self.doc.nodes[n].layout.inline = None;
 		}
-		let shift = if kind == Kind::Block && self.doc.nodes[n].tag() == Some(Tag::Button) {
+		let button = self.doc.nodes[n].tag() == Some(Tag::Button);
+		let shift = if kind == Kind::Block && button {
 			self.button_shift(n)
 		} else {
 			0.0
@@ -835,6 +853,9 @@ impl Tree<'_> {
 			let c = self.doc.nodes[n].layout.data.children[i];
 			match decode(c) {
 				Ref::Node(c) => {
+					if !button && self.stands(c, n) {
+						continue;
+					}
 					let dy = if self.doc.nodes[c].layout.data.absolute {
 						0.0
 					} else {
@@ -874,6 +895,27 @@ impl Tree<'_> {
 		let escapes = std::mem::replace(&mut self.escapes, outer);
 		self.doc.nodes[n].layout.data.escapes = escapes;
 		self.escapes |= escapes;
+	}
+
+	/// Whether the output of in-flow or contained box `c` of `parent` (not
+	/// a button, which shifts its content) stands as the last pass emitted
+	/// it: it had a box there, its unrounded layout was not changed
+	/// ([`BoxData::written`]) nor anything inside it ([`BoxData::inner`])
+	/// this pass, and it holds no out-of-flow boxes, text field or virtual
+	/// items, whose output reads more than that. Its parent then skips it,
+	/// so moving one child of a box does not emit every sibling again.
+	fn stands(&self, c: NodeId, parent: NodeId) -> bool {
+		let pass = self.doc.layout.pass;
+		let l = &self.doc.nodes[c].layout;
+		let d = &l.data;
+		l.has_box
+			&& l.parent == Some(parent)
+			&& d.written != pass
+			&& d.inner != pass
+			&& d.stamp != pass
+			&& !d.escapes
+			&& d.kind != Kind::Input
+			&& !self.doc.virtuals.contains_key(&c)
 	}
 
 	/// The containing block of out-of-flow box `c`: the box its layout is
@@ -1318,8 +1360,14 @@ impl LayoutPartialTree for Tree<'_> {
 	}
 
 	fn set_unrounded_layout(&mut self, id: taffy::NodeId, layout: &Layout) {
-		*self.layout_mut(id) = *layout;
-		self.wrote(id);
+		let slot = self.layout_mut(id);
+		let same = *slot == *layout;
+		*slot = *layout;
+		if same {
+			self.rewrote(id);
+		} else {
+			self.wrote(id);
+		}
 	}
 
 	fn compute_child_layout(&mut self, id: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -2032,6 +2080,7 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 						let from = data.unrounded.location;
 						let shifted = shift.filter(|d| d.x != 0.0 || d.y != 0.0).map(|d| {
 							data.unrounded.location = Point { x: from.x + d.x, y: from.y + d.y };
+							data.written = pass;
 							from
 						});
 						pending.push((node, shifted));

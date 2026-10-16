@@ -59,6 +59,14 @@ use crate::{
 const SHEET: Sheet = sheet!("clawdi.css", "../../styles/clawdi.css");
 /// Edit-pop randomness of headless sessions (deterministic goldens).
 const HEADLESS_SEED: u64 = 0x00c1_a7d1;
+/// The window frame is read back from the system at least this often, ms.
+/// It moves only when the pet moves it (read back while that settles) or the
+/// displays change (read at once), so this catches only moves by others; a
+/// read costs an AppKit screen query on macOS, too much for every frame.
+const FRAME_REFRESH_MS: f64 = 500.0;
+/// After the pet moves its window, every sync reads the frame back for this
+/// long, ms: a window manager may apply the move a few frames late.
+const FRAME_SETTLE_MS: f64 = 250.0;
 
 /// The pet window's options.
 ///
@@ -125,6 +133,11 @@ pub struct Pet {
 	primary_height:     f64,
 	/// A frame the window moves to at the next sync.
 	pending_frame:      Option<Rect>,
+	/// Document ms until which every sync reads the window frame back (a
+	/// move settling).
+	frame_settle_until: f64,
+	/// Document ms of the next periodic window frame read.
+	frame_due:          f64,
 	/// The frame to restore after the stretch sequence.
 	restore_frame:      Option<Rect>,
 	/// The cursor (screen points).
@@ -224,6 +237,8 @@ impl Pet {
 			work_area: place::FALLBACK_WORK_AREA,
 			primary_height: place::FALLBACK_WORK_AREA.height,
 			pending_frame: None,
+			frame_settle_until: f64::NEG_INFINITY,
+			frame_due: f64::NEG_INFINITY,
 			restore_frame: None,
 			mouse: Point { x: size.width / 2.0, y: size.height / 2.0 },
 			stroke_until: 0.0,
@@ -565,6 +580,7 @@ impl Doc for Pet {
 		window.set_frame(frame);
 		window.show(false);
 		self.frame = frame;
+		self.frame_settle_until = self.ui.now + FRAME_SETTLE_MS;
 		self.update_displays(&displays);
 		if let Some(mouse) = host.cursor_position() {
 			self.mouse = mouse;
@@ -626,7 +642,11 @@ impl Doc for Pet {
 		}
 		let window = host.window();
 		let before = self.frame;
-		self.frame = window.frame();
+		let now = self.ui.now;
+		if now < self.frame_settle_until || now >= self.frame_due {
+			self.frame = window.frame();
+			self.frame_due = now + FRAME_REFRESH_MS;
+		}
 		if let Some(mouse) = host.cursor_position() {
 			self.mouse = mouse;
 		}
@@ -634,6 +654,7 @@ impl Doc for Pet {
 		if let Some(frame) = self.pending_frame.take() {
 			window.set_frame(frame);
 			self.frame = frame;
+			self.frame_settle_until = now + FRAME_SETTLE_MS;
 		}
 		if self.frame != before || std::mem::take(&mut self.displays_dirty) {
 			self.update_displays(&host.displays());
@@ -660,7 +681,10 @@ impl Doc for Pet {
 		match event {
 			SystemEvent::GlobalInput(GlobalInput::KeyDown) => self.key_down(),
 			SystemEvent::GlobalInput(GlobalInput::Scroll { .. }) => self.scroll(),
-			SystemEvent::DisplaysChanged => self.displays_dirty = true,
+			SystemEvent::DisplaysChanged => {
+				self.displays_dirty = true;
+				self.frame_due = f64::NEG_INFINITY;
+			},
 			event => self.handle_system_event(event),
 		}
 	}

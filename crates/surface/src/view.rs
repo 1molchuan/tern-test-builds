@@ -34,7 +34,8 @@
 //! single layout (all shown whole, measured, then cut), so a resize lays out
 //! once per depth rather than once per sibling. Output windows and carets
 //! settle after the depth's geometry writes share a layout. A fit pass with
-//! nothing due reads the layout and writes nothing.
+//! nothing due reads the layout and writes nothing; after one that changed
+//! nothing, a fit is idle until either document changes.
 //!
 //! `main` is an engine virtual container ([`stencil_ui::Document::sync_items`])
 //! whose items are its blocks, keyed by id ([`Blocks`]): the engine keeps
@@ -770,8 +771,6 @@ pub struct State {
 	pass:               u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
 	pub(crate) images:  kinds::media::ImageCache,
-	/// Code and diff highlights of blocks virtualized away.
-	pub(crate) memo:    kinds::code::Memo,
 	/// [`Surfaces::blob_version`] the images were drawn with: a blob that
 	/// came since may be one a drawn image waits for
 	/// ([`kinds::media::arrived`]).
@@ -900,6 +899,11 @@ pub struct State {
 	aside:              bool,
 	/// The engine virtual containers in the regions ([`State::track_items`]).
 	tracked:            FxHashSet<NodeId>,
+	/// The UI document's generation and the surface document's version at
+	/// the last [`View::fit`], when it changed nothing in the UI document
+	/// (else `None`): while both hold and nothing local waits, a fit is
+	/// idle ([`State::fit_idle`]).
+	settled:            Option<(u64, u64)>,
 }
 
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs
@@ -1010,6 +1014,17 @@ impl Blocks {
 			prompts:  Vec::new(),
 			order:    Vec::new(),
 			listed:   FxHashSet::default(),
+		}
+	}
+}
+
+impl Drop for State {
+	/// Leaves the finished highlights of the code and diff blocks still
+	/// drawn in the app-wide [`kinds::code::Memo`], so a view showing them
+	/// again (the session reopened, the pane back) paints them at once.
+	fn drop(&mut self) {
+		for m in self.nodes.values_mut().chain(self.orphans.values_mut()) {
+			kinds::keep_highlight(m);
 		}
 	}
 }
@@ -1157,6 +1172,34 @@ impl State {
 			&& self.sheets_version == surface.sheets_version()
 			&& self.blob_version == env.surfaces.blob_version()
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
+	}
+
+	/// Whether a [`View::fit`] now would find nothing due and change
+	/// nothing: the last one left the documents as it found them, and since
+	/// then neither the UI document (its generation moves with every DOM,
+	/// style, layout and scroll change) nor the surface's (its `reveal` and
+	/// `scroll` requests too) changed, and nothing local waits (queued fits,
+	/// arrivals, folds, a glide, a pin, a find match, the bar's own due fit).
+	/// Windows that still want items and overlays fitted on every pass
+	/// always fit.
+	fn fit_idle<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> bool {
+		self.settled == Some((ui.generation(), surface.doc().version()))
+			&& self.refit.is_empty()
+			&& self.fits.is_empty()
+			&& self.arrivals.is_empty()
+			&& self.fold_due.is_empty()
+			&& self.orphans.is_empty()
+			&& self.flip.is_none()
+			&& self.pin.is_none()
+			&& self.hit.is_none()
+			&& self.scroll.is_some()
+			&& !self.bar.due
+			&& !ui.items_pending(self.regions[0])
+			&& self.tracked.iter().all(|&c| !ui.items_pending(c))
+			&& self
+				.fitters
+				.values()
+				.all(|when| !when.always && when.items.is_none_or(|c| !ui.items_pending(c)))
 	}
 
 	/// Registers `container`, an engine virtual container a kind mounts
@@ -1466,7 +1509,6 @@ impl View {
 			flip_anim: None,
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
-			memo: kinds::code::Memo::default(),
 			blob_version: 0,
 			runs: kinds::run::Runs::default(),
 			toasts: FxHashMap::default(),
@@ -1519,6 +1561,7 @@ impl View {
 			blocks: Blocks::new(),
 			aside: false,
 			tracked: FxHashSet::default(),
+			settled: None,
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
@@ -1772,7 +1815,9 @@ impl View {
 	/// measures `main`.
 	///
 	/// Reads the layout as it is: nothing is flushed unless a fit wrote
-	/// what the next one reads.
+	/// what the next one reads. Idle (nothing fits, nothing is written)
+	/// while the last fit changed nothing and neither document changed since
+	/// ([`State::fit_idle`]): a still frame costs no fit work.
 	///
 	/// A `main` out of the render tree (its host hidden, as a pane in a tab
 	/// out of sight is) has no layout to read. The fits wait until it is
@@ -1792,6 +1837,13 @@ impl View {
 			st.flip = None;
 			return synced;
 		}
+		// The blob store evicts on its own clock: an idle fit still lets go
+		// of the uploads it dropped.
+		if !synced && st.fit_idle(ui, surface) {
+			st.images.prune(ui, env.surfaces);
+			return false;
+		}
+		let at = ui.generation();
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		measure_fold(&mut cx);
 		glide_in(&mut cx);
@@ -1815,6 +1867,7 @@ impl View {
 		cx.st.images.prune(cx.ui, env.surfaces);
 		repin(cx.ui, cx.st);
 		changed |= find::fit(&mut cx);
+		cx.st.settled = (cx.ui.generation() == at).then_some((at, surface.doc().version()));
 		changed
 	}
 

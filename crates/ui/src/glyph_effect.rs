@@ -52,11 +52,12 @@
 use std::{
 	cell::{Ref, RefCell},
 	collections::VecDeque,
+	hash::{Hash, Hasher},
 	ops::Range,
 	rc::Rc,
 };
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 
 use crate::{
@@ -366,6 +367,7 @@ struct CssMotion {
 	stagger:   f32,
 	from:      gfx::GlyphEffect,
 	duration:  f64,
+	/// [`text_layout`] of the entry's target when its snapshot was captured.
 	layout:    u64,
 	direction: f32,
 }
@@ -910,7 +912,14 @@ fn css_owner(doc: &Document, node: NodeId) -> Option<NodeId> {
 	})
 }
 
-fn css_config(doc: &Document, owner: NodeId, previous: Option<CssMotion>) -> CssMotion {
+/// The CSS motion `owner` configures for the entry of `target` (an inclusive
+/// descendant of `owner`).
+fn css_config(
+	doc: &Document,
+	target: NodeId,
+	owner: NodeId,
+	previous: Option<CssMotion>,
+) -> CssMotion {
 	let n = doc.node(owner);
 	let style = &n.style.computed;
 	let mode = css_mode(style);
@@ -952,8 +961,104 @@ fn css_config(doc: &Document, owner: NodeId, previous: Option<CssMotion>) -> Css
 			blur: style.px(Property::StencilTextBlur, n.layout.width).max(0.0),
 		},
 		duration,
-		layout: doc.glyph_effects.layout_epoch,
+		layout: text_layout(doc, target),
 		direction: previous.map_or(1.0, |css| css.direction),
+	}
+}
+
+/// Fingerprint of what [`crate::paint::text::capture_glyphs`] reads from
+/// layout for `target`: its capture anchor, and each holder's box and
+/// paragraph relative to that anchor. Where the anchor sits is left out, so
+/// moving an ancestor (scrolling) keeps a capture valid and only an owner's
+/// own text layout changing re-captures.
+fn text_layout(doc: &Document, target: NodeId) -> u64 {
+	let mut h = FxHasher::default();
+	let first = layout::inline_layout(doc, target).map(|(holder, _)| holder);
+	let anchor = if doc.node(target).layout.has_box {
+		target
+	} else {
+		first.unwrap_or_else(|| {
+			doc.inclusive_ancestors(target)
+				.find(|&id| doc.node(id).layout.has_box)
+				.unwrap_or(target)
+		})
+	};
+	anchor.hash(&mut h);
+	if let Some(holder) = first {
+		// An enclosing paragraph holds siblings too; only `target`'s runs count.
+		hash_holder(doc, &mut h, holder, anchor, (holder != target).then_some(target));
+	}
+	hash_holders(doc, &mut h, target, anchor, first);
+	h.finish()
+}
+
+/// Hashes every inline layout holder in `node`'s subtree but `skip`, in
+/// [`crate::paint::text::capture_glyphs`] order.
+fn hash_holders(
+	doc: &Document,
+	h: &mut FxHasher,
+	node: NodeId,
+	anchor: NodeId,
+	skip: Option<NodeId>,
+) {
+	let n = doc.node(node);
+	if (n.layout.inline.is_some() || !n.layout.anonymous.is_empty()) && skip != Some(node) {
+		hash_holder(doc, h, node, anchor, None);
+	}
+	for &child in &n.children {
+		hash_holders(doc, h, child, anchor, skip);
+	}
+}
+
+/// Hashes `holder`'s box relative to `anchor` and its paragraphs' runs,
+/// keeping only runs inside `within` when given.
+fn hash_holder(
+	doc: &Document,
+	h: &mut FxHasher,
+	holder: NodeId,
+	anchor: NodeId,
+	within: Option<NodeId>,
+) {
+	let l = &doc.node(holder).layout;
+	holder.hash(h);
+	let relative = relative_origin(doc, holder, anchor);
+	for value in relative
+		.into_iter()
+		.chain([l.width, l.height])
+		.chain(l.border)
+		.chain(l.padding)
+	{
+		h.write_u32(value.to_bits());
+	}
+	for inline in l.inline.iter().chain(&l.anonymous) {
+		h.write_u32(inline.origin[0].to_bits());
+		h.write_u32(inline.origin[1].to_bits());
+		for line in &inline.paragraph.lines {
+			for value in [line.y, line.height, line.baseline, line.width] {
+				h.write_u32(value.to_bits());
+			}
+			for run in &line.runs {
+				let Some(&span) = inline.spans.get(run.span as usize) else {
+					continue;
+				};
+				if within.is_some_and(|target| !doc.inclusive_ancestors(span).any(|id| id == target)) {
+					continue;
+				}
+				span.hash(h);
+				h.write_u32(run.font);
+				for value in [run.size, run.x, run.width] {
+					h.write_u32(value.to_bits());
+				}
+				h.write_usize(run.text_range.start);
+				h.write_usize(run.text_range.end);
+				for glyph in &run.glyphs {
+					h.write_u16(glyph.glyph);
+					h.write_u32(glyph.x.to_bits());
+					h.write_u32(glyph.y.to_bits());
+					h.write_u32(glyph.cluster);
+				}
+			}
+		}
 	}
 }
 
@@ -1012,7 +1117,7 @@ pub(crate) fn css_set_text(doc: &mut Document, node: NodeId, value: &str) -> boo
 	let Some(owner) = css_owner(doc, node) else {
 		return false;
 	};
-	let mut config = css_config(doc, owner, None);
+	let mut config = css_config(doc, node, owner, None);
 	if !matches!(config.mode, TextEffect::Morph | TextEffect::Numeric) {
 		return false;
 	}
@@ -1044,7 +1149,7 @@ pub(crate) fn css_set_text(doc: &mut Document, node: NodeId, value: &str) -> boo
 		},
 		numeric,
 	);
-	config = css_config(doc, owner, Some(config));
+	config = css_config(doc, node, owner, Some(config));
 	if let Some(entry) = doc.glyph_effects.entries.get_mut(&node) {
 		let timed = entry.timed();
 		apply_css(entry, config);
@@ -1084,7 +1189,7 @@ pub(crate) fn css_tick(doc: &mut Document) {
 			&& !entries.contains_key(&node)
 			&& (pending.contains(&node) || layout_changed || preference_changed)
 		{
-			let config = css_config(doc, node, None);
+			let config = css_config(doc, node, node, None);
 			let snapshot = crate::paint::text::capture_glyphs(doc, node);
 			entries.insert(node, Entry {
 				snapshot,
@@ -1116,7 +1221,7 @@ pub(crate) fn css_tick(doc: &mut Document) {
 		if !pending.contains(&previous.owner) && !layout_changed && !preference_changed {
 			return true;
 		}
-		let config = css_config(doc, previous.owner, Some(previous));
+		let config = css_config(doc, target, previous.owner, Some(previous));
 		if doc.reduced_motion || config.mode != previous.mode {
 			dirty.push(target);
 			return false;
@@ -1872,6 +1977,41 @@ mod tests {
 		doc.flush();
 		assert!(!doc.glyph_effects_active(node));
 		assert_eq!(doc.text_content(node), "119");
+	}
+
+	#[test]
+	fn css_owner_recaptures_only_when_its_own_text_layout_changes() {
+		let (mut doc, wrapper) = label("");
+		let node = doc.create(Tag::Div);
+		doc.append(wrapper, node);
+		doc.set_text(node, "12");
+		let style = |width: u32| {
+			format!(
+				"-stencil-text-effect:numeric;-stencil-text-duration:10s;width:{width}px;text-align:\
+				 right"
+			)
+		};
+		doc.set_style(node, style(200));
+		doc.flush();
+		doc.set_text(node, "13");
+		let captured = |doc: &Document| {
+			let snapshot = &doc.glyph_effects.entries[&node].snapshot;
+			(snapshot.clusters.as_ptr(), snapshot.clusters[1].glyphs[0].at)
+		};
+		let (clusters, at) = captured(&doc);
+		let (epoch, before) = (doc.glyph_effects.layout_epoch, origin(&doc, node));
+		doc.set_style(wrapper, "padding-top:40px");
+		doc.flush();
+		assert_ne!(doc.glyph_effects.layout_epoch, epoch);
+		assert_ne!(origin(&doc, node), before, "the owner moved");
+		assert_eq!(captured(&doc), (clusters, at), "moving an ancestor keeps the capture");
+		doc.set_style(node, style(300));
+		doc.flush();
+		let (resized, resized_at) = captured(&doc);
+		assert_ne!(resized, clusters, "a resized owner re-captures");
+		assert!((resized_at[0] - at[0] - 100.0).abs() < 0.01);
+		doc.set_text(node, "14");
+		assert_eq!(doc.glyph_effects.entries[&node].snapshot.clusters[1].text, "4");
 	}
 
 	#[test]

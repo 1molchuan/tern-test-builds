@@ -564,40 +564,95 @@ fn snap_wheel_tick(doc: &mut Document, path: &[NodeId], delta: [f32; 2]) -> bool
 	false
 }
 
+/// A mouse-wheel transaction: unphased ticks going to the element the first
+/// of them hit ([`wheel_target`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Ticks {
+	/// The element the ticks go to.
+	target: NodeId,
+	/// Where the pointer rests, viewport CSS px.
+	pos:    [f32; 2],
+	/// The modifier keys the ticks hold.
+	mods:   Modifiers,
+	/// Document time (ms) of the last tick.
+	at:     f64,
+}
+
+/// Ends the mouse-wheel transaction on a press (`moved_to` is `None`) or a
+/// pointer move away from where it scrolls.
+pub(super) fn end_ticks(doc: &mut Document, moved_to: Option<[f32; 2]>) {
+	if doc
+		.input
+		.wheel_ticks
+		.is_some_and(|t| Some(t.pos) != moved_to)
+	{
+		doc.input.wheel_ticks = None;
+	}
+}
+
 /// The element the Wheel events of a scroll go to (UI Events' wheel event
-/// transaction): a phased trackpad gesture keeps the element its `Began` hit
-/// through its momentum (while that element stays in the document), so
-/// content sliding under still fingers does not take the gesture over;
-/// mouse-wheel ticks go to `hit`.
-fn wheel_target(doc: &mut Document, hit: NodeId, wheel: &Wheel) -> NodeId {
+/// transaction), so content sliding under a still pointer does not take the
+/// scroll over. A phased trackpad gesture keeps the element its `Began` hit
+/// through its momentum. Mouse-wheel ticks keep the element the first tick
+/// hit while each follows the last within [`WHEEL_TICKS_MS`] at the same
+/// pointer position and modifiers; a pointer move or press ([`end_ticks`])
+/// ends the transaction. Either latch lets go once its element leaves the
+/// document. `hit` runs only when no live latch decides.
+///
+/// [`WHEEL_TICKS_MS`]: super::WHEEL_TICKS_MS
+fn wheel_target(
+	doc: &mut Document,
+	wheel: &Wheel,
+	hit: impl FnOnce(&mut Document) -> NodeId,
+) -> NodeId {
 	match (wheel.phase, wheel.momentum) {
 		(ScrollPhase::None, ScrollPhase::None) => {
 			doc.input.wheel_target = None;
-			hit
+			let now = doc.now;
+			let latched = doc
+				.input
+				.wheel_ticks
+				.filter(|t| {
+					t.pos == wheel.pos
+						&& t.mods == wheel.mods
+						&& now - t.at < super::WHEEL_TICKS_MS
+						&& doc.contains(t.target)
+						&& doc.is_attached(t.target)
+				})
+				.map(|t| t.target);
+			let target = latched.unwrap_or_else(|| hit(doc));
+			doc.input.wheel_ticks = Some(Ticks { target, pos: wheel.pos, mods: wheel.mods, at: now });
+			target
 		},
-		(ScrollPhase::Began, _) => *doc.input.wheel_target.insert(hit),
+		(ScrollPhase::Began, _) => {
+			doc.input.wheel_ticks = None;
+			let hit = hit(doc);
+			*doc.input.wheel_target.insert(hit)
+		},
 		_ => {
+			doc.input.wheel_ticks = None;
 			let latched = doc.input.wheel_target.filter(|&n| doc.contains(n));
 			if matches!(wheel.momentum, ScrollPhase::Ended | ScrollPhase::Canceled) {
 				doc.input.wheel_target = None;
 			}
-			latched.unwrap_or(hit)
+			latched.unwrap_or_else(|| hit(doc))
 		},
 	}
 }
 
-/// Wheel over `hit`: updates hover (unless the scroll goes on under a
-/// still pointer, see [`HOVER_HOLD_MS`]), dispatches Wheel (bubbling) at
-/// the gesture's element ([`wheel_target`]), then scrolls unless a handler
-/// prevented it: by the event's delta as the handlers left it. A redirected
-/// step keeps its gesture from becoming a navigation swipe, as a prevented
-/// one does.
+/// Wheel at the point `hit` tests: updates hover (unless the scroll goes on
+/// under a still pointer, see [`HOVER_HOLD_MS`]), dispatches Wheel
+/// (bubbling) at the scroll's element ([`wheel_target`]), then scrolls
+/// unless a handler prevented it: by the event's delta as the handlers left
+/// it. A redirected step keeps its gesture from becoming a navigation swipe,
+/// as a prevented one does. `hit` runs at most once, and not at all for a
+/// latched event under held hover.
 ///
 /// [`HOVER_HOLD_MS`]: super::HOVER_HOLD_MS
 pub(super) fn wheel<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
-	hit: Option<NodeId>,
+	hit: impl Fn(&mut Document) -> Option<NodeId>,
 	wheel: Wheel,
 ) -> bool {
 	let doc: &mut Document = ui_of(app);
@@ -605,15 +660,18 @@ pub(super) fn wheel<A: 'static>(
 	let held = still && doc.input.hover_held(doc.now).is_some();
 	doc.input.pointer = Some(wheel.pos);
 	doc.input.wheel_at = Some(doc.now);
+	let mut found = None;
+	let mut hit_once = |doc: &mut Document| *found.get_or_insert_with(|| hit(doc));
 	let mut ran = false;
 	if !held {
 		let p = PointerInput::at(wheel.pos, wheel.mods);
-		ran = pointer::hover(app, ui_of, hit, &p);
+		let doc: &mut Document = ui_of(app);
+		let under = hit_once(doc);
+		ran = pointer::hover(app, ui_of, under, &p);
 		pointer::update_cursor(ui_of(app), wheel.pos);
 	}
 	let doc: &mut Document = ui_of(app);
-	let hit = hit.unwrap_or_else(|| doc.root());
-	let target = wheel_target(doc, hit, &wheel);
+	let target = wheel_target(doc, &wheel, |doc| hit_once(doc).unwrap_or_else(|| doc.root()));
 	if wheel.precise {
 		wheel_smooth::cancel_path(doc, target);
 	}

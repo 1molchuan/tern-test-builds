@@ -73,17 +73,18 @@
 //! (DOM, attributes, text, state, handlers, the longhands the tree reads)
 //! and every node whose geometry changes (boxes moved or resized by layout,
 //! inline content reflowed, scrolling, transforms). An update rebuilds the
-//! changed nodes and their ancestors (whose names may come from their
-//! content), the elements naming or describing themselves after them by
-//! `id` or `<label>`, and scroll containers around moved content; moved
+//! changed nodes, those of their ancestors whose names come from their
+//! content (the others only gather their children again) and the elements
+//! naming or describing themselves after them by `id` or `<label>`; moved
 //! subtrees only refresh their bounds, down to content whose place in its
-//! scroll container's content space stands (scrolling one sends it alone).
-//! Everything else is reused as the last update left it. The update
-//! carries the nodes whose value changed (a parent whose children changed
-//! among them) and every node newly reachable; the platform drops what is
-//! no longer reachable. The first update, and one asked for with `full`
-//! (an assistive technology just activated), carries the complete tree and
-//! its [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
+//! scroll container's content space stands (scrolling one sends it alone,
+//! moving a layer the layer alone). Everything else is reused as the last
+//! update left it. The update carries the nodes whose value changed (a
+//! parent whose children changed among them) and every node newly
+//! reachable; the platform drops what is no longer reachable. The first
+//! update, and one asked for with `full` (an assistive technology just
+//! activated), carries the complete tree and its
+//! [`TreeInfo`](accesskit::TreeInfo); incremental ones leave it out.
 //!
 //! Updates coalesce: [`Document::accessibility_pending`] tells a host whether
 //! the changes since the last update are urgent (the first tree, a focus
@@ -92,6 +93,8 @@
 //! which case the host sends them at most every [`DEFER_MS`]. Platform
 //! adapters pay per updated node (macOS filters each through its ancestry),
 //! so a document changing every frame reaches them ten times a second.
+//! While a wheel scroll goes on, geometry alone waits for it to pause, as
+//! hover does: a scroll reaches them once it settles.
 //!
 //! # Actions
 //!
@@ -261,7 +264,9 @@ pub const DEFER_MS: f64 = 100.0;
 /// should reach the platform (see [Updates](self#updates)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pending {
-	/// Nothing the tree shows changed.
+	/// Nothing to send yet: nothing the tree shows changed, or only
+	/// geometry while a wheel scroll goes on (the document asks for a frame
+	/// when the scroll pauses, see [`crate::Ui::next_timer_due`]).
 	None,
 	/// Changes away from the focus (content arriving, layout, scrolling,
 	/// the title): they may wait and coalesce, [`DEFER_MS`] apart.
@@ -560,9 +565,22 @@ impl Document {
 				scanned += 1;
 			}
 		}
+		let retitled = state.title.as_deref() != title;
+		// Geometry alone waits for a wheel scroll to pause, as hover does:
+		// the scroll reaches the platform once, where it settles.
+		let geometry =
+			!record.is_empty() && record.changed.is_empty() && record.subtrees.is_empty() && !retitled;
+		let held = if geometry {
+			self.input.hover_held(self.now)
+		} else {
+			None
+		};
 		let pending = if urgent {
 			Pending::Urgent
-		} else if !record.is_empty() || state.title.as_deref() != title {
+		} else if let Some(until) = held {
+			self.wake_at(until);
+			Pending::None
+		} else if !record.is_empty() || retitled {
 			Pending::Deferrable
 		} else {
 			Pending::None

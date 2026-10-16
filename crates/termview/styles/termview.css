@@ -534,8 +534,11 @@
 		background: var(--l3);
 	}
 }
+/* placed by Grid::sync_ticks with transform: translateY(…), which moves a
+   tick without layout */
 .tv-mark {
 	position: absolute;
+	top: 0;
 	left: 0;
 	right: 0;
 	height: 9px;

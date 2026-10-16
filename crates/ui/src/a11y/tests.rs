@@ -12,8 +12,8 @@ use rustc_hash::FxHashSet;
 
 use super::{Pending, WINDOW, node_id};
 use crate::{
-	AccessibleText, EditContext, Event, EventKind, InlineStyle, NodeId, PointerButton, Tag, Ui,
-	css::Property, gfx,
+	AccessibleText, EditContext, Event, EventKind, InlineStyle, InputEvent, Modifiers, NodeId,
+	PointerButton, ScrollPhase, Tag, Ui, css::Property, gfx,
 };
 
 struct App {
@@ -479,6 +479,55 @@ fn a_moved_layer_carries_its_content() {
 }
 
 #[test]
+fn a_moved_block_sends_itself_and_what_sticks_in_it() {
+	let mut app = app();
+	let body = app.ui.body();
+	// A clipping pane of placed blocks, as a terminal places its surfaces:
+	// each block a layer whose bar sticks to the pane's top over its rows.
+	let pane = el(&mut app, body, Tag::Div, &[("aria-label", "Pane")]);
+	app.ui
+		.set_style(pane, "position:relative;height:200px;overflow:hidden");
+	let place =
+		|top: f32| InlineStyle::from("position:absolute;left:0;width:300px").with(Property::Top, top);
+	let mut blocks = Vec::new();
+	let mut boxes = vec![pane];
+	for (index, top) in [0.0, 120.0].into_iter().enumerate() {
+		let block = el(&mut app, pane, Tag::Section, &[("aria-label", "Block")]);
+		app.ui.set_style(block, place(top));
+		let bar = el(&mut app, block, Tag::H2, &[]);
+		app.ui
+			.set_style(bar, "position:sticky;top:0;height:10px;margin:0");
+		app.ui.append_text(bar, &format!("block {index}"));
+		boxes.extend([block, bar]);
+		for row in 0..4 {
+			let p = el(&mut app, block, Tag::P, &[]);
+			app.ui.set_style(p, "height:20px;margin:0");
+			app.ui.append_text(p, &format!("row {row}"));
+			boxes.push(p);
+		}
+		blocks.push(block);
+	}
+	let mut platform = Platform::new(&mut app);
+	check_rects(&platform, &app, &boxes, "start");
+
+	// In view its bar keeps its place in the block: the block's transform
+	// alone changes.
+	app.ui.set_style(blocks[0], place(30.0));
+	assert_eq!(platform.sync(&mut app, "moved"), 1, "the block alone, not its bar or rows");
+	check_rects(&platform, &app, &boxes, "moved");
+
+	// Above the pane's top, its bar sticks: the block, the bar and its text.
+	app.ui.set_style(blocks[0], place(-40.0));
+	assert_eq!(platform.sync(&mut app, "stuck"), 3, "the block and its stuck bar");
+	check_rects(&platform, &app, &boxes, "stuck");
+
+	// The other block moving leaves the first and its stuck bar be.
+	app.ui.set_style(blocks[1], place(100.0));
+	assert_eq!(platform.sync(&mut app, "other moved"), 1, "the other block alone");
+	check_rects(&platform, &app, &boxes, "other moved");
+}
+
+#[test]
 fn changes_away_from_the_focus_may_wait() {
 	let mut app = app();
 	let body = app.ui.body();
@@ -515,6 +564,34 @@ fn changes_away_from_the_focus_may_wait() {
 	assert_eq!(pending(&mut app, "T"), Pending::Urgent, "inside the focused element");
 	send(&mut app);
 	assert_eq!(pending(&mut app, "Renamed"), Pending::Deferrable, "the title");
+
+	// Geometry alone waits for a wheel scroll to pause, waking the host then.
+	let scroller = el(&mut app, body, Tag::Div, &[]);
+	app.ui.add_class(scroller, "scroll");
+	let tall = el(&mut app, scroller, Tag::P, &[]);
+	app.ui.set_style(tall, "height:200px;margin:0");
+	app.ui.append_text(tall, "Tall");
+	app.ui.update(0.0);
+	let r = crate::paint::client_rect(&app.ui, scroller);
+	let wheel = InputEvent::Wheel {
+		x:        r.x + 5.0,
+		y:        r.y + 5.0,
+		dx:       0.0,
+		dy:       10.0,
+		precise:  false,
+		phase:    ScrollPhase::None,
+		momentum: ScrollPhase::None,
+		mods:     Modifiers::default(),
+	};
+	// The first tick also moves hover onto the scroller.
+	Ui::handle_input(&mut app, ui_of, wheel.clone());
+	app.ui.update(0.0);
+	app.ui.accessibility_update(Some("T"), false);
+	Ui::handle_input(&mut app, ui_of, wheel);
+	assert_eq!(pending(&mut app, "T"), Pending::None, "scrolling under the wheel");
+	assert!(app.ui.wake.is_some_and(|at| at <= 100.0), "a frame when the scroll pauses");
+	app.ui.update(150.0);
+	assert_eq!(app.ui.accessibility_pending(Some("T")), Pending::Deferrable, "paused");
 }
 
 #[test]

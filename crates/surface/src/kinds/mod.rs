@@ -186,6 +186,16 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
+/// Leaves a `code` or `diff` block's finished highlight in the app-wide
+/// [`code::Memo`] as it goes; nothing for any other node.
+pub fn keep_highlight(m: &mut Mounted) {
+	match m.kind {
+		Kind::Code => code::unmount(m),
+		Kind::Diff => diff::unmount(m),
+		_ => {},
+	}
+}
+
 /// Releases what dropping `m`'s element does not (images, the host's media
 /// viewers).
 ///
@@ -198,8 +208,7 @@ pub fn unmount<A: 'static>(
 	m: &mut Mounted,
 ) {
 	match m.kind {
-		Kind::Code => code::unmount(st, m),
-		Kind::Diff => diff::unmount(st, m),
+		Kind::Code | Kind::Diff => keep_highlight(m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),

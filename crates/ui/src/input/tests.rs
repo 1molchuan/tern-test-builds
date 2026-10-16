@@ -2181,6 +2181,35 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	assert_eq!(scrolls(&app), ([50.0, 0.0], 60.0), "sideways travel scrolls the box");
 }
 
+/// Mouse-wheel ticks form a transaction: while the pointer rests and ticks
+/// keep coming, they go to the element the first one hit, without hit
+/// testing, though content slid another under the pointer; a pointer move
+/// or a pause ends it.
+#[test]
+fn mouse_wheel_ticks_stay_with_the_element_their_transaction_began_on() {
+	let (mut app, _, items) = scroller_app("");
+	let (a, b) = (items[0], items[1]);
+	log(&mut app, a, EventKind::Wheel, "a");
+	log(&mut app, b, EventKind::Wheel, "b");
+	let tick = wheel(10.0, ScrollPhase::None, ScrollPhase::None);
+	send(&mut app, tick.clone(), Some(a));
+	send(&mut app, tick.clone(), Some(b));
+	let no_hit =
+		|_: &Document, _: f32, _: f32| -> Option<NodeId> { panic!("a latched tick hit-tests") };
+	handle(&mut app, ui_of, tick.clone(), &no_hit);
+	assert_eq!(app.log, ["a", "a", "a"], "the first tick's element keeps the ticks");
+
+	send(&mut app, move_at(5.0, 5.0), Some(b));
+	send(&mut app, tick.clone(), Some(b));
+	assert_eq!(app.log, ["a", "a", "a", "b"], "a pointer move ends the transaction");
+	app.ui.update(16.0);
+	send(&mut app, tick.clone(), Some(a));
+	assert_eq!(app.log, ["a", "a", "a", "b", "b"], "ticks keep coming");
+	app.ui.update(1000.0);
+	send(&mut app, tick, Some(a));
+	assert_eq!(app.log, ["a", "a", "a", "b", "b", "a"], "a pause ends it");
+}
+
 /// A `Wheel` handler that rewrites the delta redirects the default scroll:
 /// a strip that scrolls only sideways turns vertical travel sideways, the
 /// page around it staying put, and travel its end leaves untaken never

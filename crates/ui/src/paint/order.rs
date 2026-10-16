@@ -605,6 +605,11 @@ pub struct Plan {
 	moves:               Vec<Moved>,
 	/// More than [`MAX_MOVES`] came: the next update rebuilds.
 	overflowed:          bool,
+	/// Boxes whose placed geometry changed since [`Plan::take_shifted`] last
+	/// took them, and whether an order was built afresh since (every box may
+	/// have moved then).
+	shifted:             Vec<NodeId>,
+	rebuilt:             bool,
 	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
 	/// walk found no longer fitting (a walk that found any is void).
 	misfits:             Vec<NodeId>,
@@ -700,6 +705,8 @@ impl Plan {
 		self.spaces.clear();
 		self.transforms.clear();
 		self.recs.clear();
+		self.shifted.clear();
+		self.rebuilt = true;
 		// The viewport's origin (the root's base) and space.
 		self
 			.geos
@@ -724,6 +731,21 @@ impl Plan {
 	/// its first (its [`Item::Push`] when layered), as the last walk left it.
 	pub fn span(&self, node: NodeId) -> Option<u32> {
 		self.recs.get(node).map(|rec| rec.len)
+	}
+
+	/// Hands `f` every box whose placement in its space changed since the
+	/// last call while the order kept its arenas: what a fragment
+	/// ([`Document::set_fragment`]) recorded of such a box inside it is stale,
+	/// though nothing repainted (a sticky box held against a scrollport
+	/// outside, as the fragment moves). `false`, calling nothing, when an
+	/// order was built afresh since: every box may have moved.
+	pub fn take_shifted(&mut self, f: impl FnMut(NodeId)) -> bool {
+		if std::mem::take(&mut self.rebuilt) {
+			self.shifted.clear();
+			return false;
+		}
+		self.shifted.drain(..).for_each(f);
+		true
 	}
 
 	/// Notes child list change `m`.
@@ -1013,9 +1035,13 @@ impl Plan {
 				};
 				let snap = self.geos[parent as usize].snap;
 				let g = &mut self.geos[geo as usize];
-				g.origin =
+				let origin =
 					[base[0] + l.x + sticky[0] - scroll[0], base[1] + l.y + sticky[1] - scroll[1]];
-				g.snap = snap;
+				if g.origin != origin || g.snap != snap {
+					g.origin = origin;
+					g.snap = snap;
+					self.shifted.push(node);
+				}
 				true
 			},
 			Step::Transform { transform, outcome } => {
@@ -1147,7 +1173,15 @@ impl Plan {
 		};
 		let sticky = look.sticky;
 		let space = self.geos[parent as usize].space;
-		let unplaced = Geo { origin: [0.0; 2], clip, space, snap: [0.0; 2] };
+		// Placed where it was, if anywhere: a walk reports a box as shifted
+		// only when it moved ([`Plan::take_shifted`]).
+		let [origin, snap] = if slots.place == NONE {
+			[[0.0; 2]; 2]
+		} else {
+			let g = self.geos[slots.place as usize];
+			[g.origin, g.snap]
+		};
+		let unplaced = Geo { origin, clip, space, snap };
 		let geo = self.geo_in(&mut slots.place, unplaced);
 		self.record(doc, Step::Place { node, geo, base, parent, scroll, sticky });
 		geo

@@ -22,11 +22,12 @@ pub struct FrameTimings {
 	/// canvas with its instance data upload.
 	pub plan_ms:      f64,
 	/// Rendering the fragment canvases planned this frame (wall time): each
-	/// planned, uploaded, encoded and its command buffer finished, possibly
-	/// on planning threads.
+	/// planned, uploaded and encoded, possibly on planning threads (which
+	/// finish a command buffer each).
 	pub fragments_ms: f64,
-	/// Encoding the root canvas's passes and the blit, and submitting every
-	/// command buffer (wall time).
+	/// Encoding the root canvas's passes and the blit, finishing the frame's
+	/// command buffer (the fragment canvases encoded on the caller's thread
+	/// included) and submitting every command buffer (wall time).
 	pub encode_ms:    f64,
 	/// `present` (includes the Core Animation commit during live resize).
 	pub present_ms:   f64,

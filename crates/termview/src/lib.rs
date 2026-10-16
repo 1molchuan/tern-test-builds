@@ -766,7 +766,7 @@ struct Tick {
 	key:   SurfaceId,
 	/// Its mark's index in the block's marks.
 	index: usize,
-	/// Its y on the track (px).
+	/// Its y on the track (px); it shows within a device pixel of it.
 	y:     f32,
 	/// Its tooltip.
 	label: Rc<str>,
@@ -2490,6 +2490,9 @@ impl Grid {
 	/// it while its anchor is not on the main screen.
 	fn layout_blocks<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		for block in &mut self.blocks {
+			for el in std::iter::once(block.el).chain(block.copies.iter().map(|&(_, el)| el)) {
+				window_content(ui, el);
+			}
 			let span = self
 				.anchors
 				.iter()
@@ -2824,9 +2827,13 @@ impl Grid {
 	/// being read: the last starting above [`READING`] of the viewport, or
 	/// during a glide the mark it heads for, so the tick pressed lights at
 	/// once instead of each one the glide passes. Only ticks that changed
-	/// are touched.
+	/// are touched: a tick moves by a paint-only `transform` (no layout),
+	/// and only once it lands on another device pixel, so the sub-pixel
+	/// drift of blocks re-measured while scrolling writes nothing.
 	fn sync_ticks<A: 'static>(&mut self, ui: &mut Ui<A>, track: f32, total: f64) {
 		let lead = self.view_h.mul_add(READING, self.scroll);
+		let scale = ui.scale;
+		let device = |y: f32| (y * scale).round();
 		let Self { anchors, blocks, layout, ticks, tick_at, bar, glide, .. } = self;
 		let mut n = 0;
 		let mut reading = None;
@@ -2851,8 +2858,9 @@ impl Grid {
 				}
 				let el = ticks[n];
 				let old = tick_at.get(n);
-				if old.is_none_or(|t| (t.y - y).abs() >= 0.5) {
-					ui.set_style(el, InlineStyle::new().with(P::Top, y));
+				// Whole device px apart differ by at least 1.
+				if old.is_none_or(|t| (device(t.y) - device(y)).abs() >= 0.5) {
+					ui.style(el).set(P::Transform, TransformFn::translate_y(y));
 				}
 				if old.is_none_or(|t| t.label != mark.label) {
 					ui.set_attr(el, "title", mark.label.to_string());
@@ -3418,6 +3426,20 @@ impl Grid {
 #[expect(clippy::cast_possible_truncation, reason = "viewport-sized values")]
 const fn px(v: f64) -> f32 {
 	v as f32
+}
+
+/// Records what block host `el` holds into windowed fragments
+/// ([`stencil_ui::Document::set_windowed_fragment`]), each the part near
+/// what shows: moving the host with the scroll ([`place_block`]) then only
+/// places their recordings anew, the content as it was not painted again,
+/// however tall it is.
+fn window_content<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
+	for i in 0..ui.children(el).len() {
+		let child = ui.children(el)[i];
+		if !ui.node(child).is_text() {
+			ui.set_windowed_fragment(child, true);
+		}
+	}
 }
 
 /// Puts block host `el` at viewport y `top`. Never a custom property that

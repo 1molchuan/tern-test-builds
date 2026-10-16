@@ -17,12 +17,16 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **Start folder**: choose the folder new windows and sessions start in, such as `~/code`, instead of your home folder (Settings › General › Start folder); pick Start folder under New tabs start in to open new tabs there too
 - **Long output folds**: a command that prints more than two screens folds once it ends, its first and last lines around a "▸ N more lines" marker; click it, or run Fold or unfold long output from the palette, to show the rest
 - **More than terminals from +**: hold, right-click or rest the pointer on the tab bar's + (or press ↓ on it) and it opens into a row of icons for a terminal, browser, note, database, notebook, board, canvas, task manager, screen or git tab; drag an icon onto a pane to open it beside that pane instead; a plain click still opens a terminal tab
+- **Android downloads**: every release has an APK on build.stencil.so to install on your Android phone; later releases install over it
+- **TestFlight**: every release comes to iPhone and iPad through TestFlight
 - Added media snapshotting to persist images and assets when files are deleted or modified while their surface is mounted
 - omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox
 - iPad: Scribble works in Tern's text fields: write into any field with Apple Pencil, scratch out a word to delete it, circle or strike through words to select them, and tapping a field with the pencil no longer brings up the keyboard
 
 ### Changed
 
+- Implemented lazy loading for long diffs to improve performance for large file changes
+- Optimized scrolling and interaction smoothness for long chats and tool output
 - Documented media snapshot behavior for inline and screen surface elements
 - omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
 - Tabs that don't fit the tab bar scroll with a mouse wheel too, and fade out at whichever edge more tabs hide past
@@ -48,7 +52,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
 - omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
 - omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
-- omp: scrolling a long chat stays smooth instead of lagging, and code and diffs you scroll back to show their colors at once; hover highlights wait until the scroll pauses
+- omp: scrolling a long chat stays smooth instead of lagging or stalling at large tool results, and code and diffs you scroll back to show their colors at once; hover highlights wait until the scroll pauses
 - Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
 - omp: long questions in a split or short pane scroll inside it instead of running off the top, and Review's Submit button stays in view
 - A long `git log` or `git pull` no longer pushes earlier commands out of the scrollback; the middle of very long output waits behind a marker that opens all of it in your editor

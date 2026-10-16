@@ -23,11 +23,21 @@ fn count(session: &mut Session<Tern>, selector: &str) -> usize {
 	dump["elements"].as_array().map_or(0, Vec::len)
 }
 
-/// The first element `selector` matches: its left, top, width and height.
+/// The first shown element `selector` matches (other tabs' panes keep
+/// theirs, hidden): its left, top, width and height.
 fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
-	let r = &dump["elements"][0]["rect"];
-	[0, 1, 2, 3].map(|i| r[i].as_f64().unwrap_or_else(|| panic!("{selector}: no rect in {dump}")))
+	dump["elements"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter_map(|e| {
+			let r = e["rect"].as_array()?;
+			let [x, y, w, h] = [0, 1, 2, 3].map(|i| r.get(i).and_then(Json::as_f64));
+			Some([x?, y?, w?, h?])
+		})
+		.find(|r| r[2] > 0.0 && r[3] > 0.0)
+		.unwrap_or_else(|| panic!("{selector}: nothing shown in {dump}"))
 }
 
 /// The tabs in the bar.
@@ -85,11 +95,9 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	run(&mut session, "down");
 	run(&mut session, &format!("move {} {}", x + w / 2.0, y + h / 2.0));
 	let (left, mid) = (x + w * 0.1, y + h / 2.0);
-	let dropped = run(
-		&mut session,
-		&format!("drop {left} {mid} text \"tern-block:new_shell_block\" copy"),
-	)
-	.expect("the browser takes the terminal");
+	let dropped =
+		run(&mut session, &format!("drop {left} {mid} text \"tern-block:new_shell_block\" copy"))
+			.expect("the browser takes the terminal");
 	assert_eq!(dropped["op"], "copy");
 	run(&mut session, "drag-end copy");
 	run(&mut session, "wait 500");
@@ -99,7 +107,7 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 	let [address_x, ..] = rect(&mut session, "input[aria-label=Address]");
 	assert!(
 		term_x + term_w <= x + w / 2.0 + 1.0 && address_x >= x + w / 2.0,
-		"the terminal takes the browser's left half and focus: terminal {term_x}+{term_w}, \
-		 address at {address_x}, pane was {x}+{w}"
+		"the terminal takes the browser's left half and focus: terminal {term_x}+{term_w}, address \
+		 at {address_x}, pane was {x}+{w}"
 	);
 }

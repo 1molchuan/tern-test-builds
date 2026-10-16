@@ -6,12 +6,15 @@
 //! threads read while fragment canvases plan (see `canvas.rs`); every write
 //! (images, SVG rasters, models, the glyph atlas, options) happens on the
 //! caller's thread between those phases, when it holds the only handle. A
-//! frame records one command buffer per planned fragment canvas plus one
-//! for the root (or scratch) canvas and the final blit, submitted together
-//! in that order. The GPU frame timer's start timestamp goes to the first
-//! fragment canvas in that order; when it begins no pass (or none plans)
-//! the root canvas's first pass or the blit takes it, and the passes of
-//! the other fragment canvases then precede the timed span.
+//! frame records the fragment canvases rendered on the caller's thread,
+//! then the root canvas and the final blit (a side render: its scratch
+//! canvas) into one command encoder, finished and submitted once; only
+//! fragment canvases rendered on planning threads add command buffers of
+//! their own, submitted before it (after a buffer holding the levels below
+//! them). The GPU frame timer's start timestamp goes to the first fragment
+//! canvas in submission order; when it begins no pass (or none plans) the
+//! root canvas's first pass or the blit takes it, and the passes of the
+//! other fragment canvases then precede the timed span.
 
 use std::{
 	borrow::Cow,
@@ -900,8 +903,9 @@ struct Frame<'a, 'g> {
 /// when worthwhile), then `canvas` itself on this thread with write access
 /// to the shared state. Fills `canvas`'s counters with the fragments' (and
 /// `fragments_ms` with the wall time they took).
-/// Returns the fragment canvases' command buffers and what they published,
-/// which `canvas` encodes against.
+/// Returns the fragment canvases' work (finished command buffers and the
+/// open encoder `canvas` records into next, [`Rendered::take_encoder`]) and
+/// what they published, which `canvas` encodes against.
 fn plan_into(
 	sh: &mut Arc<Shared>,
 	fragments: &mut Fragments,
@@ -1578,7 +1582,7 @@ impl Renderer {
 			.gpu_timer
 			.as_ref()
 			.and_then(crate::timing::GpuTimer::first_stamp);
-		let (rendered, views) =
+		let (mut rendered, views) =
 			self.plan_frame(gpu, scene, glyphs, w, h, scale, clear, stamp.as_ref());
 		let mut blit = FParams::new(fmode::COPY);
 		if let Some([left, top]) = origin {
@@ -1586,9 +1590,9 @@ impl Renderer {
 			blit.v[0][..2].copy_from_slice(&[left as f32, top as f32]);
 		}
 		let blit_params = self.root.push_fparams(blit);
-		let mut encoder = gpu
-			.device
-			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil frame") });
+		// After the fragment canvases rendered on this thread, in their
+		// encoder: the frame finishes one command buffer.
+		let mut encoder = rendered.take_encoder(&gpu.device, "stencil frame");
 		self.root.upload(&self.sh, &gpu.device, &mut encoder);
 		drop(span);
 		// The fragment canvases' share is `fragments_ms` (`plan_into`).
@@ -1603,7 +1607,8 @@ impl Renderer {
 			.filter(|_| !rendered.stamped)
 			.map(Stamp::writes);
 		let env = Env { sh: &self.sh, frags: &views };
-		let passes = rendered.passes + self.root.encode(env, &mut encoder, &mut writes) + 1;
+		let own = self.root.encode(env, &mut encoder, &mut writes) + 1;
+		let passes = rendered.passes + own;
 		let unstamped = writes.is_some();
 		let background = if origin.is_some() {
 			let [r, g, b, a] = clear.premultiply().0.map(f64::from);
@@ -1645,10 +1650,7 @@ impl Renderer {
 			timer.resolve(&mut encoder);
 		}
 		self.root.finish_upload(&encoder);
-		// Fragment canvases first (children before parents), the root last.
-		let mut buffers = rendered.buffers;
-		buffers.push(encoder.finish());
-		gpu.queue.submit(buffers);
+		self.fragments.submit(&gpu.queue, rendered, encoder, own);
 		self.root.timings.passes = passes;
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.submitted(gpu);
@@ -1708,8 +1710,9 @@ impl Renderer {
 
 	/// Starts a side render of `scene` (`px` device px at `scale`) and plans
 	/// it ([`plan_into`]) into the scratch canvas of its size; records that
-	/// canvas's passes into a new encoder labeled `label`. Returns the
-	/// encoder, the scratch canvas index and the fragment canvases' work.
+	/// canvas's passes after the fragment canvases' in their open encoder
+	/// (else a new one labeled `label`). Returns the encoder, the scratch
+	/// canvas index and the fragment canvases' work.
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn side_render(
 		&mut self,
@@ -1722,7 +1725,7 @@ impl Renderer {
 		label: &str,
 	) -> (wgpu::CommandEncoder, usize, Rendered) {
 		let i = self.scratch_for(&gpu.device, px);
-		let (rendered, views) = plan_into(
+		let (mut rendered, views) = plan_into(
 			&mut self.sh,
 			&mut self.fragments,
 			&mut self.pool,
@@ -1730,9 +1733,7 @@ impl Renderer {
 			gpu,
 			Frame { scene, glyphs, px, scale, clear, stamp: None },
 		);
-		let mut encoder = gpu
-			.device
-			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+		let mut encoder = rendered.take_encoder(&gpu.device, label);
 		let canvas = &mut self.scratch[i].canvas;
 		canvas.upload(&self.sh, &gpu.device, &mut encoder);
 		let env = Env { sh: &self.sh, frags: &views };
@@ -1740,9 +1741,9 @@ impl Renderer {
 		(encoder, i, rendered)
 	}
 
-	/// Submits a side render's `encoder` after the fragment canvases' buffers
-	/// and ends its frame for the scratch canvas `i` and the fragments it
-	/// planned.
+	/// Finishes and submits a side render's `encoder` after the fragment
+	/// canvases' finished buffers and ends its frame for the scratch canvas
+	/// `i` and the fragments it planned.
 	fn submit_side_render(
 		&mut self,
 		gpu: &Gpu,
@@ -1754,9 +1755,9 @@ impl Renderer {
 		let scratch = &mut self.scratch[i];
 		scratch.used = frame;
 		scratch.canvas.finish_upload(&encoder);
-		let mut buffers = rendered.buffers;
-		buffers.push(encoder.finish());
-		gpu.queue.submit(buffers);
+		// `side_render` counted the scratch canvas's passes after theirs.
+		let own = scratch.canvas.timings.passes - rendered.passes;
+		self.fragments.submit(&gpu.queue, rendered, encoder, own);
 		self.sh.recycler.age(frame);
 		scratch.canvas.end_frame(&self.sh.recycler, frame);
 		let t = scratch.canvas.timings;

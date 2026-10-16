@@ -1117,6 +1117,8 @@ pub struct InputState {
 	latch:              Option<NodeId>,
 	/// The element the Wheel events of the trackpad scroll gesture go to.
 	wheel_target:       Option<NodeId>,
+	/// The mouse-wheel transaction under way (see `scroll::wheel_target`).
+	wheel_ticks:        Option<scroll::Ticks>,
 	/// Document time (ms) of the last Wheel event: hover holds still while
 	/// the scroll goes on ([`HOVER_HOLD_MS`]).
 	wheel_at:           Option<f64>,
@@ -1529,6 +1531,12 @@ const MAX_MOVED: usize = 1024;
 /// the scroll pauses, not on every frame of it, as browsers do.
 const HOVER_HOLD_MS: f64 = 100.0;
 
+/// How long (ms) a mouse-wheel transaction waits for its next tick before
+/// ending: the ticks of one scroll keep the element the first one hit (see
+/// `scroll::wheel_target`), as Chrome's 500 ms wheel latching does
+/// (Firefox waits 1.5 s).
+const WHEEL_TICKS_MS: f64 = 500.0;
+
 impl InputState {
 	/// `node`'s box or subtree moved or changed (layout moved it or it
 	/// restyled): the next [`Ui::update_hover`] hit-tests again if the
@@ -1564,8 +1572,9 @@ impl InputState {
 	}
 
 	/// While a scroll holds hover still at document time `now`
-	/// ([`HOVER_HOLD_MS`]), when it lets go.
-	fn hover_held(&self, now: f64) -> Option<f64> {
+	/// ([`HOVER_HOLD_MS`]), when it lets go. Accessibility geometry holds
+	/// with it ([`crate::Document::accessibility_pending`]).
+	pub(crate) fn hover_held(&self, now: f64) -> Option<f64> {
 		self
 			.wheel_at
 			.map(|at| at + HOVER_HOLD_MS)
@@ -1669,6 +1678,7 @@ fn handle<A: 'static>(
 			let target = hit(app, x, y);
 			// The hit is fresh: hover is up to date with the flushed layout.
 			ui_of(app).input.hover_settled();
+			scroll::end_ticks(ui_of(app), Some([x, y]));
 			let p = pointer::PointerInput {
 				pos: [x, y],
 				button: PointerButton::Primary,
@@ -1686,6 +1696,7 @@ fn handle<A: 'static>(
 		},
 		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
 			let target = hit(app, x, y);
+			scroll::end_ticks(ui_of(app), None);
 			if let Some(target) = target {
 				wheel_smooth::cancel_path(ui_of(app), target);
 			}
@@ -1732,11 +1743,12 @@ fn handle<A: 'static>(
 		},
 		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, ui_of, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
-			let target = hit(app, x, y);
 			let scale = ui_of(app).wheel_scale;
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
-			let ran = scroll::wheel(app, ui_of, target, wheel);
+			// Latched events skip the hit test (see `scroll::wheel`).
+			let hit = |doc: &mut Document| pointer::target(doc, hit_test(doc, x, y));
+			let ran = scroll::wheel(app, ui_of, hit, wheel);
 			kinetic::track(ui_of(app), &wheel);
 			ran
 		},

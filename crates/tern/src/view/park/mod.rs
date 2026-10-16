@@ -940,9 +940,9 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// Post-layout pass: sizes the pile to the stage, fits the shown cards'
-/// session icons ([`fit_icons`]), then starts the next waiting face
-/// capture.
+/// Post-layout pass: sizes the pile to the stage and keeps it out of the
+/// caret's way ([`pile::dodge`]), fits the shown cards' session icons
+/// ([`fit_icons`]), then starts the next waiting face capture.
 pub fn fit(app: &mut Tern) {
 	pile::fit(app);
 	for card in &app.park.cards {

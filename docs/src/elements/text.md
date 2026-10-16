@@ -555,7 +555,8 @@ changed, unless either line is over 1000 bytes or both sides are mostly rewritte
 `⋯ N unchanged lines` (`⋯` alone when the gap is unknown) and the enclosing function from the next hunk's `@@`
 header; the first hunk's header text is not drawn. On added and removed lines indented by 2 or more cells,
 faint guides mark each indent unit (a tab stop with tabs, 4 cells for a multiple of 4 spaces, else 2) through
-the leading whitespace.
+the leading whitespace. A diff of more than 64 rows (in the layout shown) puts them in `div.sf-dgrp` groups of
+64, laid out only near the viewport (until then each stands in at its rows' estimated height).
 
 **The Tab width setting.** Tabs here, in [`code`](#code) and in Markdown code stop every N columns, N being
 Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; `--sf-tab` on the regions).
@@ -577,6 +578,8 @@ Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; 
 			<div class="sf-dl half del">…</div>
 			<div class="sf-dl half add">…</div>
 		</div>
+		<!-- over 64 rows: the rows in groups of 64 -->
+		<div class="sf-dgrp" style="content-visibility:auto;contain-intrinsic-height:auto …px">…</div>
 	</div>
 </div>
 ```
@@ -586,6 +589,7 @@ Tern's "Tab width" setting (Settings › Appearance › Programs, 3 by default; 
 | The node | `.sf-diff`, `.sf-diff.split` |
 | Body | `.sf-diff-body` (inner, may change) |
 | Empty | `.sf-diff-empty` (inner) |
+| Row group of a long diff | `.sf-dgrp` (inner, laid out only near view) |
 | Fold row between hunks | `.sf-dsep`, `.sf-dsep .fn` (inner) |
 | A line | `.sf-dl.ctx`, `.sf-dl.add`, `.sf-dl.del` (inner) |
 | Split row and halves | `.sf-dr`, `.sf-dl.half`, `.nil` on the blank side (inner) |

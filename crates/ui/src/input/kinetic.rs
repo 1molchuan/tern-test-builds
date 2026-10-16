@@ -185,7 +185,7 @@ fn emit<A: 'static>(
 	// Hit testing reads laid-out spans (see `handle`).
 	doc.flush();
 	let pos = doc.input.pointer.unwrap_or(fling.pos);
-	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]));
+	let hit = |doc: &mut Document| pointer::target(doc, hit_test(doc, pos[0], pos[1]));
 	let wheel =
 		Wheel { pos, delta, precise: true, phase: ScrollPhase::None, momentum, mods: fling.mods };
 	scroll::wheel(app, ui_of, hit, wheel)

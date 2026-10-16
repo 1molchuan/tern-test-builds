@@ -19,7 +19,11 @@
 //! and otherwise referenced as last recorded. Its own layer (opacity,
 //! transform, filters) and what it paints outside its border box (outer
 //! shadows, outline) stay in the parent. Inside a recording culling stops at
-//! the fragment's own box, never the clips around it.
+//! the fragment's own box, never the clips around it. A windowed root
+//! ([`Document::set_windowed_fragment`]) records only a window of its ink
+//! around what the clips around it show, so a tall one moved by layout (a
+//! terminal block scrolling by) keeps its recording while the window still
+//! covers what shows, and is merely referenced at its new place.
 
 use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 
@@ -47,6 +51,13 @@ use crate::{
 /// edges move up to half a CSS px), anti-aliased edges of shapes and clips
 /// and the renderer's texel of shadow outset.
 const CULL_SLACK: f32 = 2.0;
+
+/// Room a windowed fragment's window keeps past what shows of it along each
+/// axis (at most as much again as shows), CSS px: moving that far on
+/// re-places its recording before it records again. Bounded so the window
+/// (what shows of a pane-tall root and as much again either way) stays
+/// within a texture's size at device scale 2.
+const WINDOW_MARGIN: f32 = 768.0;
 
 /// Scene writer for one build.
 pub struct Emitter<'a> {
@@ -462,12 +473,12 @@ impl<'a> Emitter<'a> {
 		};
 		let view = self.view.and_then(|(rect, s)| (s == space).then_some(rect));
 		self.outer_ink(node, origin, view, false);
-		let l = &self.doc.node(node).layout;
-		let size = [l.width, l.height];
-		let fragment = self.record(plan, push, end);
+		let seen = view.map(|v| v.translate(-origin[0], -origin[1]));
+		let (fragment, at) = self.record(plan, push, end, seen);
+		let [w, h] = fragment.size;
 		self
 			.scene
-			.fragment(gfx::Rect::new(origin[0], origin[1], size[0], size[1]), &fragment);
+			.fragment(gfx::Rect::new(origin[0] + at[0], origin[1] + at[1], w, h), &fragment);
 		self.outer_ink(node, origin, view, true);
 		if translation.is_none() {
 			self.close(plan);
@@ -479,37 +490,79 @@ impl<'a> Emitter<'a> {
 	/// border-box content and descendants recorded afresh at the device scale
 	/// into a new version. Clips around the root are left to where the
 	/// fragment is referenced; culling inside stops at its border box.
-	fn record(&mut self, plan: &Plan, push: usize, end: usize) -> Arc<gfx::Fragment> {
+	///
+	/// A windowed root ([`Document::set_windowed_fragment`]) whose shown part
+	/// `seen` (border-box local, the clips' bounds around it) is known
+	/// records only its window: what of its ink shows, grown by
+	/// [`WINDOW_MARGIN`] when only the shown part moved past the last window
+	/// (the content as recorded), so moving it on re-places the recording.
+	/// Returns the recording with its window's origin in border-box space.
+	fn record(
+		&mut self,
+		plan: &Plan,
+		push: usize,
+		end: usize,
+		seen: Option<gfx::Rect>,
+	) -> (Arc<gfx::Fragment>, [f32; 2]) {
 		let (Item::Push { node, geo, .. }, Item::Box { geo: inner, .. }) =
 			(plan.items[push], plan.items[push + 1])
 		else {
 			unreachable!("fragment_end checked the items");
 		};
 		let n = self.doc.node(node);
-		let size = [n.layout.width, n.layout.height];
+		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
 		let generation = n.paint.generation;
+		let windowed = self
+			.doc
+			.paint
+			.fragments
+			.borrow()
+			.get(&node)
+			.is_some_and(|state| state.windowed);
+		// What of the root must show: all of its border box, or a windowed
+		// one's ink within the shown part.
+		let ink = seen
+			.filter(|_| windowed)
+			.map(|_| source_ink(self.doc, node));
+		let want = seen.zip(ink).map(|(v, ink)| v.intersect(&ink));
+		let ink = ink.unwrap_or(whole);
 		let held = {
 			let mut fragments = self.doc.paint.fragments.borrow_mut();
 			let state = fragments
 				.get_mut(&node)
 				.expect("fragment roots keep their state");
 			state.used = self.frame;
-			let holds = !state.stale && state.generation == generation && state.scale == self.device;
+			let current = !state.stale && state.generation == generation && state.scale == self.device;
+			let covers =
+				want.map_or(state.window == whole, |w| w.is_empty() || within(&w, &state.window));
 			match state.last.take() {
-				Some(last) if holds && last.size == size => {
+				Some(last) if current && covers => {
 					state.last = Some(Arc::clone(&last));
-					Ok(last)
+					Ok((last, [state.window.x, state.window.y]))
 				},
-				last => Err((state.id, state.version + 1, last)),
+				last => Err((state.id, state.version + 1, last, current)),
 			}
 		};
-		let (id, version, last) = match held {
+		let (id, version, last, current) = match held {
 			Ok(last) => {
 				self.counts.reused += 1;
 				return last;
 			},
 			Err(stale) => stale,
 		};
+		let window = want.map_or(whole, |w| {
+			if w.is_empty() {
+				gfx::Rect::default()
+			} else if current {
+				// Only the shown part moved: room to move on.
+				let m = [w.w.min(WINDOW_MARGIN), w.h.min(WINDOW_MARGIN)];
+				let grown = gfx::Rect::new(w.x - m[0], w.y - m[1], w.w + 2.0 * m[0], w.h + 2.0 * m[1]);
+				on_grid(grown.intersect(&ink), self.device)
+			} else {
+				on_grid(w, self.device)
+			}
+		});
+		let size = [window.w, window.h];
 		// The last recording's buffers, unless something still holds it.
 		let mut recording = last
 			.and_then(Arc::into_inner)
@@ -538,9 +591,19 @@ impl<'a> Emitter<'a> {
 		self.synced = Some(outer.clip);
 		self.scale = self.device;
 		self.offset = [0.0; 2];
-		let bound = gfx::Rect::new(0.0, 0.0, size[0], size[1]).outset(self.slack());
+		let bound = window.outset(self.slack());
 		self.bound = Some((bound, inner.space, self.clips.layers.len()));
 		self.view = self.cull.then_some((bound, inner.space));
+		// The canvas holds the window: border-box space moves by its origin
+		// (whole device px, so the layer copies its texels 1:1).
+		let shifted = window.x != 0.0 || window.y != 0.0;
+		if shifted {
+			let mut layer = gfx::Layer::new(window);
+			layer.transform = geometry::translate(-window.x, -window.y);
+			layer.raster_scale = Some(self.device);
+			layer.raster_offset = Some([0.0; 2]);
+			self.scene.push_layer(layer);
+		}
 		self.sync(plan, inner.clip);
 		self.snap = inner.snap;
 		let view = self
@@ -550,6 +613,9 @@ impl<'a> Emitter<'a> {
 		self.items(plan, push + 2..end, None, None);
 		// Pops the recording's clips, as the end of a layer.
 		self.sync(plan, self.base);
+		if shifted {
+			self.scene.pop_layer();
+		}
 		if let Some((base, start, scale, offset)) = self.clips.layers.pop() {
 			self.base = base;
 			self.start = start;
@@ -573,9 +639,10 @@ impl<'a> Emitter<'a> {
 			state.scale = self.device;
 			state.stale = false;
 			state.images = images;
+			state.window = window;
 		}
 		self.counts.recorded += 1;
-		fragment
+		(fragment, [window.x, window.y])
 	}
 
 	/// The recording of fragment root `node` for
@@ -623,7 +690,7 @@ impl<'a> Emitter<'a> {
 		self.view = None;
 		self.scale = self.device;
 		self.offset = [0.0; 2];
-		Ok(self.record(plan, push, end))
+		Ok(self.record(plan, push, end, None).0)
 	}
 
 	/// Paints what of fragment root `node` (box at `origin`) lies outside its
@@ -1288,6 +1355,30 @@ fn clip_bounds(plan: &Plan, chain: &[u32], slack: f32) -> Option<(gfx::Rect, u32
 /// Whether `ink` lies wholly outside `view` (never for NaN edges).
 pub(super) fn outside(ink: &gfx::Rect, view: &gfx::Rect) -> bool {
 	ink.right() < view.x || view.right() < ink.x || ink.bottom() < view.y || view.bottom() < ink.y
+}
+
+/// Whether `r` lies within `outer`.
+fn within(r: &gfx::Rect, outer: &gfx::Rect) -> bool {
+	r.x >= outer.x && r.y >= outer.y && r.right() <= outer.right() && r.bottom() <= outer.bottom()
+}
+
+/// `r` grown out to the grid of the smallest whole number of CSS px that
+/// is whole device px at `scale` (one at integer scales): a windowed
+/// fragment's canvas starts on a device pixel, so its window's layer copies
+/// its texels 1:1 and its glyphs snap as they would in place.
+fn on_grid(r: gfx::Rect, scale: f32) -> gfx::Rect {
+	let step = (1..=8u8)
+		.map(f32::from)
+		.find(|k| {
+			let px = k * scale;
+			(px - px.round()).abs() < 1e-3
+		})
+		.unwrap_or(1.0);
+	let x = (r.x / step).floor() * step;
+	let y = (r.y / step).floor() * step;
+	let right = (r.right() / step).ceil() * step;
+	let bottom = (r.bottom() / step).ceil() * step;
+	gfx::Rect::new(x, y, right - x, bottom - y)
 }
 
 /// Paints box decorations of `style` over `g`: outer shadows, background (or

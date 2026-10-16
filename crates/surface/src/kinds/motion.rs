@@ -14,7 +14,7 @@
 //!   dot circling a ring). The starburst of omp's working row (`omp.working`)
 //!   is the Stencil mark's Spindle loop instead
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
-//!   rasterized once each.
+//!   rasterized once each and replayed every loop, also while it moves.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index. Where its CSS sets
 //!   `--sf-swap` (a time), a new label keeps the old one's spans in a
@@ -69,6 +69,10 @@ const LAYER_LAG_MS: [f64; 3] = [0.0, 120.0, 240.0];
 /// Frames per loop, each rasterized once and then replayed: one per 120 Hz
 /// display frame.
 const SPINDLE_FRAMES: u32 = 144;
+/// How long a running mark holds still, ms, before its frames are drawn at
+/// its own sub-pixel phase: moves in between (a rubber band, a transition,
+/// wheel steps between paints) keep the phase drawn so far.
+const REST_MS: f64 = 100.0;
 /// A layer's turn, degrees, at each tenth of its turn (a sine ease-in-out).
 const TURN_DEG: [f32; 11] = [0.0, 2.2, 8.59, 18.55, 31.09, 45.0, 58.91, 71.45, 81.41, 87.8, 90.0];
 /// At angular speed k (sin, 1 mid-turn) a layer shows mix(currentColor,
@@ -252,62 +256,121 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
-	let start = Cell::new(Some(ui.now));
-	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&start, cx));
+	let spindle = Spindle { start: Cell::new(Some(ui.now)), placed: Cell::new(None) };
+	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&spindle, cx));
 	ui.set_painter(mark, Some(painter));
 	ui.append(el, mark);
 }
 
+/// A Spindle mark's paint state.
+struct Spindle {
+	/// When the running loop started, ms; `None` while still.
+	start:  Cell<Option<f64>>,
+	/// Where the running mark last painted.
+	placed: Cell<Option<Placed>>,
+}
+
+/// Where a running mark last painted, and the sub-pixel phase its frames
+/// are drawn at.
+#[derive(Clone, Copy)]
+struct Placed {
+	/// The view box's top-left, device px.
+	at:    [f32; 2],
+	/// When `at` last changed, ms.
+	moved: f64,
+	/// The quarter-pixel phase of its frames, device px.
+	phase: [f32; 2],
+}
+
+impl Spindle {
+	/// The quarter-pixel phase to draw the view box at device px `at` with,
+	/// at `now`. A still mark, and a running one at rest for [`REST_MS`],
+	/// draws at its own phase; a running one on the move keeps the phase it
+	/// drew at, so its loop replays cached frames (landing on the whole
+	/// device px nearest) instead of rasterizing a loop per phase it passes.
+	fn phase(&self, at: [f32; 2], now: f64, running: bool) -> [f32; 2] {
+		let own = at.map(quarter);
+		if !running {
+			self.placed.set(None);
+			return own;
+		}
+		let placed = match self.placed.get() {
+			None => Placed { at, moved: f64::NEG_INFINITY, phase: own },
+			Some(p) if p.at.map(f32::to_bits) != at.map(f32::to_bits) => {
+				Placed { at, moved: now, ..p }
+			},
+			Some(p) if now - p.moved >= REST_MS => Placed { phase: own, ..p },
+			Some(p) => p,
+		};
+		self.placed.set(Some(placed));
+		placed.phase
+	}
+}
+
+/// The quarter-pixel phase of device px `v`: its fraction rounded to a
+/// quarter, 0 where that rounds up to the next whole px.
+fn quarter(v: f32) -> f32 {
+	let q = ((v - v.floor()) * 4.0).round() / 4.0;
+	if q >= 1.0 { 0.0 } else { q }
+}
+
+/// The loop frame shown `elapsed` ms into a running loop.
+fn loop_frame(elapsed: f64) -> u32 {
+	let t = elapsed.rem_euclid(SPINDLE_MS);
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "0..=SPINDLE_FRAMES"
+	)]
+	let f = (t * f64::from(SPINDLE_FRAMES) / SPINDLE_MS).round() as u32;
+	f % SPINDLE_FRAMES
+}
+
+/// The raster cache key of loop `frame` in `color` at `k` device px per user
+/// unit and sub-pixel `phase`.
+fn frame_key(frame: u32, color: [f32; 4], k: f32, phase: [f32; 2]) -> u64 {
+	let mut h = FxHasher::default();
+	("sf-spindle", frame, color.map(f32::to_bits), k.to_bits(), phase.map(f32::to_bits))
+		.hash(&mut h);
+	h.finish()
+}
+
 /// Paints the Spindle mark into `cx.content` (its view box fit and centered)
-/// in `currentColor`: the loop's frame since `start`, or its resting frame
+/// in `currentColor`: the loop's frame since its start, or its resting frame
 /// under `--sf-spindle: still`, after which the loop restarts at the next
 /// running paint.
 ///
 /// Each of the loop's [`SPINDLE_FRAMES`] frames is rasterized once per
 /// color, size and quarter-pixel phase into the paint raster cache; a running
-/// mark then only replays them as one image per paint.
-fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
+/// mark then only replays them as one image per paint, moving or not
+/// ([`Spindle::phase`]).
+fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 	let r = cx.content;
 	let s = cx.scale;
 	if r.w <= 0.0 || r.h <= 0.0 || s <= 0.0 {
 		return;
 	}
-	let frame = if cx
+	let running = cx
 		.style
 		.var("--sf-spindle")
-		.is_some_and(|v| v.trim() == "still")
-	{
-		start.set(None);
-		0
-	} else {
-		let t0 = start.get().unwrap_or(cx.now);
-		start.set(Some(t0));
+		.is_none_or(|v| v.trim() != "still");
+	let frame = if running {
+		let t0 = spindle.start.get().unwrap_or(cx.now);
+		spindle.start.set(Some(t0));
 		cx.request_frame();
-		let t = (cx.now - t0).rem_euclid(SPINDLE_MS);
-		#[expect(
-			clippy::cast_possible_truncation,
-			clippy::cast_sign_loss,
-			reason = "0..=SPINDLE_FRAMES"
-		)]
-		let f = (t * f64::from(SPINDLE_FRAMES) / SPINDLE_MS).round() as u32;
-		f % SPINDLE_FRAMES
+		loop_frame(cx.now - t0)
+	} else {
+		spindle.start.set(None);
+		0
 	};
 	let [_, _, vw, vh] = SPINDLE_VIEW;
 	// Device px per user unit.
 	let k = (r.w / vw).min(r.h / vh) * s;
-	// The view box's top-left in device px: a whole pixel and a quarter-pixel
-	// phase, so a mark that stays put keeps hitting the same rasters.
-	let snap = |v: f32| {
-		let whole = v.floor();
-		let q = ((v - whole) * 4.0).round() / 4.0;
-		if q >= 1.0 {
-			(whole + 1.0, 0.0)
-		} else {
-			(whole, q)
-		}
-	};
-	let (x0, fx) = snap(r.x.mul_add(s, (r.w * s - vw * k) * 0.5));
-	let (y0, fy) = snap(r.y.mul_add(s, (r.h * s - vh * k) * 0.5));
+	// The view box's top-left in device px: a whole pixel plus a
+	// quarter-pixel phase, so a mark keeps hitting the same rasters.
+	let at = [r.x.mul_add(s, (r.w * s - vw * k) * 0.5), r.y.mul_add(s, (r.h * s - vh * k) * 0.5)];
+	let [fx, fy] = spindle.phase(at, cx.now, running);
+	let (x0, y0) = ((at[0] - fx).round(), (at[1] - fy).round());
 	// A pixel of margin around the view box for antialiasing.
 	#[expect(
 		clippy::cast_possible_truncation,
@@ -316,13 +379,10 @@ fn paint_spindle(start: &Cell<Option<f64>>, cx: &mut PaintCx<'_>) {
 	)]
 	let size = [vw.mul_add(k, fx).ceil() as u32 + 2, vh.mul_add(k, fy).ceil() as u32 + 2];
 	let color = cx.style.color(Property::Color).0;
-	let mut h = FxHasher::default();
-	("sf-spindle", frame, color.map(f32::to_bits), k.to_bits(), fx.to_bits(), fy.to_bits())
-		.hash(&mut h);
 	let t = f64::from(frame) * SPINDLE_MS / f64::from(SPINDLE_FRAMES);
 	let origin = [fx + 1.0, fy + 1.0];
 	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| draw_spindle(pix, t, color, k, origin);
-	let Some(image) = cx.raster_image(h.finish(), size, &draw) else {
+	let Some(image) = cx.raster_image(frame_key(frame, color, k, [fx, fy]), size, &draw) else {
 		return;
 	};
 	#[expect(clippy::cast_precision_loss, reason = "small pixel sizes")]
@@ -550,4 +610,49 @@ struct Progress {
 	fill:  Option<NodeId>,
 	/// The label.
 	label: Option<NodeId>,
+}
+
+#[cfg(test)]
+mod tests {
+	use std::cell::Cell;
+
+	use rustc_hash::FxHashSet;
+
+	use super::{REST_MS, SPINDLE_FRAMES, SPINDLE_MS, Spindle, frame_key, loop_frame, quarter};
+
+	/// A running mark moving by fractions of a device px (a rubber band
+	/// following wheel steps at half the paint rate) rasterizes one loop's
+	/// frames and replays them from the cache in the next loop; at rest it
+	/// draws at its own quarter-pixel phase again.
+	#[test]
+	fn a_moving_spindle_replays_its_first_loop() {
+		let spindle = Spindle { start: Cell::new(None), placed: Cell::new(None) };
+		let (color, k) = ([0.9, 0.9, 0.9, 1.0], 0.25);
+		let x = 40.25;
+		let mut y = 300.5_f32;
+		let mut keys = FxHashSet::default();
+		let mut misses = (0, 0);
+		let mut now = 0.0;
+		for i in 0..2 * SPINDLE_FRAMES {
+			now = f64::from(i) * SPINDLE_MS / f64::from(SPINDLE_FRAMES);
+			if i % 2 == 1 {
+				y += 0.37;
+			}
+			let phase = spindle.phase([x, y], now, true);
+			if keys.insert(frame_key(loop_frame(now), color, k, phase)) {
+				if i < SPINDLE_FRAMES {
+					misses.0 += 1;
+				} else {
+					misses.1 += 1;
+				}
+			}
+		}
+		assert_eq!(misses, (SPINDLE_FRAMES, 0), "one loop of rasters, then replays");
+		assert_eq!(spindle.phase([x, y], now + 1.0, true), [0.25, 0.5], "moving keeps its phase");
+		assert_eq!(
+			spindle.phase([x, y], now + REST_MS + 1.0, true),
+			[quarter(x), quarter(y)],
+			"at rest, its own phase"
+		);
+	}
 }

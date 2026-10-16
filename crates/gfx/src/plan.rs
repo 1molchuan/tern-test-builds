@@ -1045,6 +1045,7 @@ impl Canvas {
 		self.timings.backdrops = 0;
 		self.missing = 0;
 		self.model_passes.clear();
+		self.path_tiles.begin();
 		// The last plan's instances and glyph runs stay readable for reuse.
 		std::mem::swap(&mut self.prims, &mut self.prev_prims);
 		self.prims.clear();
@@ -1418,48 +1419,43 @@ impl Canvas {
 			return None;
 		}
 		let edges = path.edges(surf.scale * stretch, stroke);
-		let mut tiles = std::mem::take(&mut self.path_tiles);
 		let support = visible.outset(1.0 / surf.scale).intersect(&surf.bounds);
-		if !tiles.prepare(&edges, transform, support, surf.scale) {
-			self.path_tiles = tiles;
-			return None;
-		}
-		let base =
-			self.push_data(&[[tiles.bounds.x, tiles.bounds.y, tiles.size, tiles.width as f32], [
-				tiles.height as f32,
-				flag(rule == tiny_skia::FillRule::EvenOdd),
-				flag(path.antialias()),
-				0.0,
-			]]);
-		let records = self.data.len();
-		self.data.resize(records + tiles.count * 2, [0.0; 4]);
-		let edge_base = self.push_data(&tiles.tile_edges);
-		for (i, (bin, reference)) in tiles.bins[..tiles.count]
-			.iter()
-			.zip(&tiles.references)
-			.enumerate()
-		{
-			let [factor, first] = tiles.splits[i];
+		let (bounds, grid) = self
+			.path_tiles
+			.prepare(&edges, transform, support, surf.scale)?;
+		// `grid` borrows the cache: rows go straight into `data`.
+		let data = &mut self.data;
+		let base = data.len() as u32;
+		data.push([bounds.x, bounds.y, grid.size, grid.width as f32]);
+		data.push([
+			grid.height as f32,
+			flag(rule == tiny_skia::FillRule::EvenOdd),
+			flag(path.antialias()),
+			0.0,
+		]);
+		let records = data.len();
+		data.resize(records + grid.count() * 2, [0.0; 4]);
+		let edge_base = data.len() as u32;
+		data.extend_from_slice(&grid.tile_edges);
+		for (i, (bin, reference)) in grid.bins().zip(&grid.references).enumerate() {
+			let [factor, first] = grid.splits[i];
 			if factor > 0 {
-				self.data[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
-				self.data[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
+				data[records + 2 * i] = [(records + 2 * first as usize) as f32, 0.0, 0.0, 0.0];
+				data[records + 2 * i + 1] = [0.0, factor as f32, 0.0, 0.0];
 				continue;
 			}
-			let indices = self.data.len();
+			let indices = data.len();
 			// Four indices per row; endpoints are clipped and tile-relative.
 			for chunk in bin.chunks(4) {
 				let mut row = [0.0; 4];
 				for (dst, &src) in row.iter_mut().zip(chunk) {
 					*dst = (edge_base + src) as f32;
 				}
-				self.data.push(row);
+				data.push(row);
 			}
-			self.data[records + 2 * i] =
-				[indices as f32, bin.len() as f32, reference[0], reference[1]];
-			self.data[records + 2 * i + 1] = [reference[2], 0.0, 0.0, 0.0];
+			data[records + 2 * i] = [indices as f32, bin.len() as f32, reference[0], reference[1]];
+			data[records + 2 * i + 1] = [reference[2], 0.0, 0.0, 0.0];
 		}
-		let bounds = tiles.bounds;
-		self.path_tiles = tiles;
 		Some((bounds, base))
 	}
 

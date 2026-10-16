@@ -174,6 +174,9 @@ pub struct Pile {
 	press:    Option<Press>,
 	/// The caret is under the cards: the pile is see-through.
 	dodging:  bool,
+	/// The caret or the pile may have moved since the pile last looked: the
+	/// next [`fit`] checks again ([`dodge`]).
+	recheck:  bool,
 	/// Panes just parked: their cards rise in.
 	arriving: Vec<u64>,
 	/// The zoom it wears ([`zoom`] times its size; 0 before the first
@@ -514,10 +517,16 @@ fn zoom(stage: [f32; 2]) -> f32 {
 	(z.clamp(1.0, MAX_ZOOM) * 20.0).round() / 20.0
 }
 
-/// Post-layout pass: zooms and places the pile ([`wear`]) and fits its
+/// Post-layout pass: zooms and places the pile ([`wear`]), keeps it out of
+/// the caret's way when that may have changed ([`check_dodge`]) and fits its
 /// cards' session icons.
 pub(super) fn fit(app: &mut Tern) {
 	wear(app);
+	// After `wear`, whose writes move the cards. Reads the frame's layout,
+	// laid out again here only when `wear` or an earlier view's fit wrote.
+	if std::mem::take(&mut app.park.pile.recheck) {
+		check_dodge(app);
+	}
 	for card in &app.park.pile.cards {
 		fit_icons(&mut app.ui, card.parts);
 	}
@@ -696,13 +705,26 @@ fn meets(a: gfx::Rect, b: gfx::Rect) -> bool {
 	a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-/// The caret or the pile moved: the pile turns see-through while the line
-/// being typed reaches under its cards.
+/// The caret or the pile moved: the next [`fit`] checks whether the pile
+/// turns see-through ([`check_dodge`]).
+///
+/// The check reads that frame's layout, so renders and typing force no
+/// style and layout pass of their own. Between frames (typing) it asks for
+/// one.
+pub fn dodge(app: &mut Tern) {
+	if !std::mem::replace(&mut app.park.pile.recheck, true) {
+		let now = app.ui.now;
+		app.ui.wake_at(now);
+	}
+}
+
+/// The pile turns see-through while the line being typed reaches under its
+/// cards.
 ///
 /// That is while the focused pane's caret, with [`CARET_PAD`] around it, is
 /// under a card or past one on its row, so what was just typed stays
 /// readable too.
-pub fn dodge(app: &mut Tern) {
+fn check_dodge(app: &mut Tern) {
 	let under = !app.park.pile.cards.is_empty()
 		&& !app.park.is_open()
 		&& caret(app).is_some_and(|c| {

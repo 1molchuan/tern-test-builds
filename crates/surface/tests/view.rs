@@ -967,6 +967,49 @@ fn a_code_block_scrolled_back_in_shows_its_colors_at_once() {
 }
 
 #[test]
+fn a_code_block_shown_again_in_a_new_pane_shows_its_colors_at_once() {
+	let frame = json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "c", "k": "code", "p": {"text": rust_lines(4), "lang": "rust"}}
+	]}]]);
+	let mut pane = Pane::new();
+	pane.frame(frame.clone());
+	pane.sync();
+	stencil_kit::highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "highlighted");
+	drop(pane);
+
+	// The session reopened: a new view of the same block, its highlight
+	// never settled.
+	let mut pane = Pane::new();
+	pane.frame(frame);
+	pane.sync();
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "colored without highlighting again");
+}
+
+#[test]
+fn a_long_diff_lays_out_only_its_row_groups_near_view() {
+	let mut pane = Pane::new();
+	let added = rust_lines(300).replace('\n', "\n+");
+	pane.clip(300.0);
+	pane.main(&[json!({"id": "d", "k": "diff",
+		"p": {"text": format!("@@ -0,0 +1,300 @@\n+{added}\n"), "mode": "unified"}})]);
+	pane.sync();
+	let groups = all(&pane, "[data-id='d'] .sf-dgrp");
+	assert_eq!(groups.len(), 5, "300 rows in groups of 64");
+	let ui = &pane.app.ui;
+	let laid_out = |g: NodeId| {
+		ui.children(g)
+			.iter()
+			.map(|&r| ui.node(r).layout.has_box)
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(laid_out(groups[0]), [true; 64], "the first group's rows are laid out");
+	assert!(laid_out(groups[4]).iter().all(|&b| !b), "a group far below the viewport is skipped");
+}
+
+#[test]
 fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	let mut pane = Pane::new();
 	let (blob, wire) = image_png(2, 1);
@@ -6174,4 +6217,83 @@ fn a_run_follows_its_code_block_and_ends_when_the_code_does() {
 	pane.frame(json!([["del", "m"]]));
 	pane.sync();
 	assert_eq!(pane.view.take(), [Output::Forget(id)]);
+}
+
+#[test]
+fn a_fit_with_nothing_changed_does_no_work() {
+	// Fits of every trigger: a clamped code block (its box, width and rows
+	// window), an output preview (its visible part) and the composer's bar.
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "c", "k": "code", "p": {"text": rust_lines(20), "preview": {"lines": 6}}},
+			{"id": "out", "k": "ansi", "p": {"text": "one\ntwo\nthree\nfour", "preview": {"lines": 2}}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+					{"id": "model", "k": "text", "p": {"text": "Opus"}},
+				]},
+			]},
+		]}],
+	]));
+	for _ in 0..4 {
+		pane.sync();
+	}
+	let generation = pane.app.ui.generation();
+	let _ = std::mem::take(&mut pane.app.ui.flush_times);
+	assert!(!pane.sync(), "nothing changed");
+	let t = std::mem::take(&mut pane.app.ui.flush_times);
+	assert_eq!((t.restyled, t.laid_out), (0, 0), "an idle fit restyles and lays out nothing");
+	assert_eq!(pane.app.ui.generation(), generation, "an idle fit writes nothing");
+	// A change fits again: the preview's note follows the longer output.
+	pane.frame(json!([["set", "out", {"text": "one\ntwo\nthree\nfour\nfive"}]]));
+	pane.sync();
+	assert_eq!(pane.ansi_more("out").as_deref(), Some("3 more lines"));
+}
+
+#[test]
+fn a_clamped_tool_lays_out_only_the_stacked_children_near_its_preview() {
+	// omp's tool output: a collapsed tool's body holds a section of many
+	// small blocks, and the clamp (the body's clip) shows the first lines.
+	let chunk = |i: usize| {
+		(0..10)
+			.map(|l| format!("chunk{i}line{l}"))
+			.collect::<Vec<_>>()
+			.join("\n")
+	};
+	let codes: Vec<Value> = (0..30)
+		.map(|i| json!({"id": format!("c{i}"), "k": "code", "p": {"text": chunk(i)}}))
+		.collect();
+	let mut pane = Pane::new();
+	pane.clip(600.0);
+	pane.main(&[json!({"id": "t", "k": "tool", "p": {"name": "edit", "title": "Edit",
+		"status": "done", "collapsible": true, "collapsed": true, "preview": {"lines": 5}}, "c": [
+		{"id": "s", "k": "section", "c": codes},
+	]})]);
+	pane.sync();
+	pane.sync();
+	let tool = pane.el("t").expect("tool drawn");
+	assert!(pane.app.ui.has_class(tool, "clamped"), "the preview clamps the body");
+	let skipped = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("child drawn");
+		pane.app.ui.document().skips_contents(el)
+	};
+	assert!(!skipped(&pane, "c0") && laid_out(&pane, "chunk0line0"), "the first child shows");
+	assert!(skipped(&pane, "c29"), "a child far below the clamp skips its contents");
+	assert!(!laid_out(&pane, "chunk29line0"), "its lines have no layout");
+
+	// Open, the body lays out the children its pane scrolls near.
+	let head = pane.child(tool, "sf-tool-head");
+	pane.click(head);
+	pane.sync();
+	assert!(!pane.app.ui.has_class(tool, "clamped"), "open, the body is whole");
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 600.0, height);
+	pane.sync_range(height - 600.0, height);
+	assert!(
+		!skipped(&pane, "c29") && laid_out(&pane, "chunk29line0"),
+		"scrolled near, the last child shows"
+	);
 }

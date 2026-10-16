@@ -29,15 +29,17 @@
 //! frame), each encoding into a command buffer of its own, while the
 //! caller renders the rest; otherwise, and always on wasm32, canvases
 //! render in turn on the caller's thread. Canvases rendered on the caller's
-//! thread record into one shared command encoder, finished once per run of
-//! them (before a level's worker buffers, which must follow the levels
-//! below in submission, and at the end). Workers own what
+//! thread record into one shared command encoder, which the root (or
+//! scratch) canvas then continues ([`Rendered::encoder`]), so a frame
+//! without workers finishes one command buffer; it is finished early only
+//! before a level's worker buffers, which must follow the levels below in
+//! submission. Workers own what
 //! they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
-//! and the frame submits every command buffer at once, fragment canvases
-//! first in children-first order. Canvases share nothing mutable while
+//! and the frame submits every command buffer at once, in children-first
+//! order, the shared encoder's last. Canvases share nothing mutable while
 //! planning but the [`Recycler`] (below), whose targets every use clears,
 //! so the output does not depend on which thread planned what.
 //!
@@ -397,8 +399,9 @@ pub struct Canvas {
 	pub(crate) globals: Vec<Globals>,
 	pub(crate) fparams: Vec<FParams>,
 	pub(crate) ops: Vec<Op>,
-	/// Reusable transformed path geometry, tile bins and winding sweep scratch.
-	pub(crate) path_tiles: crate::path::Tiles,
+	/// Path tile bins of recent plans, reused by paths drawn again, and the
+	/// scratch preparing new ones.
+	pub(crate) path_tiles: crate::path::TileCache,
 	/// Targets by `Tex::Pool` index (`None`: taken out this frame). Free
 	/// ones idle for [`POOL_FRAMES`] move to the [`Recycler`].
 	pub(crate) pool: Vec<Option<Target>>,
@@ -684,7 +687,7 @@ impl Canvas {
 			globals: Vec::new(),
 			fparams: Vec::new(),
 			ops: Vec::new(),
-			path_tiles: crate::path::Tiles::default(),
+			path_tiles: crate::path::TileCache::default(),
 			pool: Vec::new(),
 			cache: FxHashMap::default(),
 			backdrops: FxHashMap::default(),
@@ -1685,13 +1688,20 @@ impl Shown {
 }
 
 /// The fragment canvases a frame planned, encoded and waiting for
-/// submission ([`Fragments::render`]).
+/// submission ([`Fragments::render`], then [`Fragments::submit`]).
 #[derive(Debug, Default)]
 pub struct Rendered {
-	/// Command buffers in submission order (children first): one per run
-	/// of canvases rendered on the caller's thread, one per canvas rendered
-	/// on a planning worker.
+	/// Finished command buffers in submission order (children first): one
+	/// per canvas rendered on a planning worker, and before a level's worker
+	/// buffers the caller's thread's encoder so far (the levels below).
 	pub(crate) buffers: Vec<wgpu::CommandBuffer>,
+	/// The encoder the canvases rendered on the caller's thread since the
+	/// last of `buffers` recorded into: left open for the frame's own canvas
+	/// ([`Self::take_encoder`]), which finishes it last.
+	pub(crate) encoder: Option<wgpu::CommandEncoder>,
+	/// The canvases recorded into `encoder` and the render passes each
+	/// began: they share the cost of finishing it ([`Fragments::charge`]).
+	members:            Vec<(FragmentId, u32)>,
 	/// The fragments rendered, children before their parents.
 	pub(crate) planned: Vec<FragmentId>,
 	/// Render passes they began.
@@ -1700,17 +1710,19 @@ pub struct Rendered {
 	pub(crate) stamped: bool,
 }
 
-/// The command encoder the fragment canvases rendered on the caller's
-/// thread record into in submission order, finished once per run of them
-/// ([`Fragments::render`]).
-struct Batch<'s> {
-	/// The open encoder, once a canvas recorded into it.
-	encoder: Option<wgpu::CommandEncoder>,
-	/// The canvases recorded into it and the render passes each began: they
-	/// share the cost of finishing it ([`Fragments::cut`]).
-	members: Vec<(FragmentId, u32)>,
-	/// The frame's start timestamp until a render pass takes it.
-	stamp:   Option<&'s Stamp>,
+impl Rendered {
+	/// The encoder the frame's own canvas records into after the fragment
+	/// canvases: their open [`Self::encoder`], else a new one labeled
+	/// `label`. [`Fragments::submit`] finishes it.
+	pub(crate) fn take_encoder(
+		&mut self,
+		device: &wgpu::Device,
+		label: &str,
+	) -> wgpu::CommandEncoder {
+		self.encoder.take().unwrap_or_else(|| {
+			device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) })
+		})
+	}
 }
 
 /// A canvas a planning worker rendered: its command buffer, the render
@@ -2265,10 +2277,10 @@ impl Fragments {
 	/// thread renders the other ones, then the level's canvases that upload
 	/// while planning, on the caller's thread with write access to `sh`.
 	/// Every canvas the caller's thread renders records into one shared
-	/// encoder ([`Batch`]), finished before a level's worker buffers (which
-	/// must follow every level below in submission) and at the end. The
-	/// first render pass in submission order takes the frame's start
-	/// timestamp `stamp`.
+	/// encoder ([`Rendered::encoder`]), finished early only before a level's
+	/// worker buffers (which must follow every level below in submission)
+	/// and else left open for the frame's own canvas. The first render pass
+	/// in submission order takes the frame's start timestamp `stamp`.
 	pub(crate) fn render(
 		&mut self,
 		sh: &mut Arc<Shared>,
@@ -2285,7 +2297,7 @@ impl Fragments {
 			tracing::trace_span!("render_fragments", canvases = schedule.order.len()).entered();
 		#[cfg(target_arch = "wasm32")]
 		let _ = pool;
-		let mut batch = Batch { encoder: None, members: Vec::new(), stamp };
+		let mut stamp = stamp;
 		for level in &schedule.levels {
 			let level = self.settle(schedule, level);
 			let views = Arc::new(self.views());
@@ -2300,25 +2312,24 @@ impl Fragments {
 				&views,
 				schedule,
 				local,
-				&mut batch,
+				&mut stamp,
 				&mut out,
 			);
 			for &id in &local {
 				let mut access = Access::Read(sh);
-				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut batch, &mut out);
+				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
 			}
 			for &id in &writers {
 				let mut access = Access::Write(shared_mut(sh), gpu);
-				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut batch, &mut out);
+				self.render_local(&mut access, &gpu.device, &views, schedule, id, &mut stamp, &mut out);
 			}
 		}
-		self.cut(&mut batch, &mut out);
 		out
 	}
 
 	/// [`FragCanvas::render`] of the scheduled canvas `id` on the caller's
-	/// thread into `batch`'s encoder (opened when none is); the canvas takes
-	/// the start timestamp when no pass took it yet.
+	/// thread into `out`'s open encoder (opened when none is); the canvas
+	/// takes the start timestamp `stamp` when no pass took it yet.
 	fn render_local(
 		&mut self,
 		sh: &mut Access<'_>,
@@ -2326,42 +2337,56 @@ impl Fragments {
 		views: &FragViews,
 		schedule: &Schedule,
 		id: FragmentId,
-		batch: &mut Batch<'_>,
+		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) {
 		let (Some(recording), Some(f)) = (schedule.latest.get(&id), self.map.get_mut(&id)) else {
 			return;
 		};
-		let encoder = batch.encoder.get_or_insert_with(|| {
+		let encoder = out.encoder.get_or_insert_with(|| {
 			device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-				label: Some("stencil fragment canvases"),
+				label: Some("stencil frame"),
 			})
 		});
-		let mut writes = batch.stamp.map(Stamp::writes);
+		let mut writes = stamp.map(Stamp::writes);
 		let passes = f.render(sh, device, views, id, recording, encoder, &mut writes);
-		if batch.stamp.is_some() && writes.is_none() {
-			batch.stamp = None;
+		if stamp.is_some() && writes.is_none() {
+			*stamp = None;
 			out.stamped = true;
 		}
-		batch.members.push((id, passes));
+		out.members.push((id, passes));
 		out.passes += passes;
 		out.planned.push(id);
 	}
 
-	/// Finishes `batch`'s encoder, if open, into `out`'s next command buffer
-	/// and adds the time that took to the costs of the canvases recorded
-	/// into it, by their share of its render passes (evenly when it began
-	/// none).
-	fn cut(&mut self, batch: &mut Batch<'_>, out: &mut Rendered) {
-		let Some(encoder) = batch.encoder.take() else {
-			return;
-		};
+	/// Finishes `encoder`, the frame's last command buffer: `rendered`'s
+	/// open encoder continued with the frame's own canvas (`passes` render
+	/// passes of it), else that canvas's alone. Submits it after
+	/// `rendered`'s buffers, and charges the fragment canvases recorded
+	/// into it their share of the finish ([`Self::charge`]).
+	pub(crate) fn submit(
+		&mut self,
+		queue: &wgpu::Queue,
+		rendered: Rendered,
+		encoder: wgpu::CommandEncoder,
+		passes: u32,
+	) {
+		let Rendered { mut buffers, members, .. } = rendered;
 		let start = web_time::Instant::now();
-		out.buffers.push(encoder.finish());
+		buffers.push(encoder.finish());
 		let ms = ms_since(start);
-		let passes: u32 = batch.members.iter().map(|&(_, p)| p).sum();
-		let n = batch.members.len().max(1) as f64;
-		for (id, p) in batch.members.drain(..) {
+		let passes = passes + members.iter().map(|&(_, p)| p).sum::<u32>();
+		self.charge(&members, ms, passes);
+		queue.submit(buffers);
+	}
+
+	/// Adds `ms`, the time finishing a command buffer of `passes` render
+	/// passes took, to the costs of `members` (canvases recorded into it,
+	/// with the passes each began) by their share of those passes (evenly
+	/// when it began none).
+	fn charge(&mut self, members: &[(FragmentId, u32)], ms: f64, passes: u32) {
+		let n = members.len().max(1) as f64;
+		for &(id, p) in members {
 			let share = if passes == 0 {
 				1.0 / n
 			} else {
@@ -2371,6 +2396,22 @@ impl Fragments {
 				*cost += ms * share;
 			}
 		}
+	}
+
+	/// Finishes `out`'s open encoder, if any, into its next command buffer
+	/// (a level's worker buffers must follow it) and charges the canvases
+	/// recorded into it their share of the finish ([`Self::charge`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	fn cut(&mut self, out: &mut Rendered) {
+		let Some(encoder) = out.encoder.take() else {
+			return;
+		};
+		let start = web_time::Instant::now();
+		out.buffers.push(encoder.finish());
+		let ms = ms_since(start);
+		let passes = out.members.iter().map(|&(_, p)| p).sum();
+		self.charge(&out.members, ms, passes);
+		out.members.clear();
 	}
 
 	/// Renders a level's read-only canvases `readers` concurrently when
@@ -2388,7 +2429,7 @@ impl Fragments {
 		views: &Arc<FragViews>,
 		schedule: &Schedule,
 		mut readers: Vec<FragmentId>,
-		batch: &mut Batch<'_>,
+		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) -> Vec<FragmentId> {
 		if readers.len() < 2 {
@@ -2411,17 +2452,18 @@ impl Fragments {
 		readers.retain(|_| at.next() == Some(&false));
 		tracing::trace!(workers = remote.len(), caller = readers.len(), "fragment level in parallel");
 		let workers = pool.get_or_insert_with(Workers::spawn);
-		self.render_parallel(sh, device, workers, views, schedule, (&remote, &readers), batch, out);
+		self.render_parallel(sh, device, workers, views, schedule, (&remote, &readers), stamp, out);
 		Vec::new()
 	}
 
 	/// Renders one level's read-only canvases concurrently: `remote` on
 	/// `workers`, each into a command buffer of its own, and `local` on the
-	/// caller's thread meanwhile, into `batch`. `batch` is cut first: the
-	/// workers' buffers follow every level below in submission (and precede
-	/// `batch`'s next buffer, which holds this level's later canvases and
-	/// the levels above). The first canvas sent takes the start timestamp
-	/// when no pass took it yet; worker buffers go out in send order. A
+	/// caller's thread meanwhile, into `out`'s open encoder. That encoder is
+	/// cut first: the workers' buffers follow every level below in
+	/// submission (and precede the encoder opened next, which holds this
+	/// level's later canvases, the levels above and the frame's own canvas).
+	/// The first canvas sent takes the start timestamp `stamp` when no pass
+	/// took it yet; worker buffers go out in send order. A
 	/// canvas whose plan panicked on a worker is dropped (the next frame
 	/// plans it anew).
 	#[cfg(not(target_arch = "wasm32"))]
@@ -2433,10 +2475,10 @@ impl Fragments {
 		views: &Arc<FragViews>,
 		schedule: &Schedule,
 		(remote, local): (&[FragmentId], &[FragmentId]),
-		batch: &mut Batch<'_>,
+		stamp: &mut Option<&Stamp>,
 		out: &mut Rendered,
 	) {
-		self.cut(batch, out);
+		self.cut(out);
 		let mut results: Vec<Option<(FragmentId, Encoded)>> =
 			std::iter::repeat_with(|| None).take(remote.len()).collect();
 		let mut sent = 0;
@@ -2455,7 +2497,7 @@ impl Fragments {
 				sh: Arc::clone(sh),
 				views: Arc::clone(views),
 				device: device.clone(),
-				stamp: batch.stamp.take().cloned(),
+				stamp: stamp.take().cloned(),
 			};
 			match workers.send(job) {
 				None => sent += 1,
@@ -2464,7 +2506,7 @@ impl Fragments {
 			}
 		}
 		for &id in local {
-			self.render_local(&mut Access::Read(sh), device, views, schedule, id, batch, out);
+			self.render_local(&mut Access::Read(sh), device, views, schedule, id, stamp, out);
 		}
 		for _ in 0..sent {
 			let Some(done) = workers.recv() else {
@@ -2860,9 +2902,10 @@ mod tests {
 	}
 
 	/// Cheap fragment canvases, over two dependency levels, render in turn
-	/// on the caller's thread into one shared command buffer.
+	/// on the caller's thread into one encoder left open for the root
+	/// canvas: the frame finishes one command buffer.
 	#[test]
-	fn serial_fragment_canvases_share_one_command_buffer() {
+	fn serial_fragment_canvases_share_the_frame_command_buffer() {
 		let gpu = Gpu::new().unwrap();
 		let mut outer = Scene::new();
 		content(&mut outer);
@@ -2880,7 +2923,8 @@ mod tests {
 		let (rendered, _) =
 			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK, None);
 		assert_eq!(rendered.planned.len(), 3, "both levels rendered");
-		assert_eq!(rendered.buffers.len(), 1, "one finish for every canvas");
+		assert!(rendered.buffers.is_empty(), "nothing finished before the root canvas");
+		assert!(rendered.encoder.is_some(), "the root canvas records into their encoder");
 		#[cfg(not(target_arch = "wasm32"))]
 		assert!(renderer.pool.is_none(), "no canvas went to a worker");
 	}

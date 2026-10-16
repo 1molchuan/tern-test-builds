@@ -43,9 +43,10 @@
 //!
 //! The line painter and the highlight poller ([`paint_line`], [`Hl`],
 //! [`Lit`], [`poll`]) are shared with the `diff` kind; the highlight poller
-//! also colors `editor` code. A block `main` virtualizes away keeps its
-//! finished spans in the view's [`Memo`] (as a `diff` does) and paints them
-//! when it mounts again, instead of highlighting anew.
+//! also colors `editor` code. A block that unmounts (virtualized away, or
+//! its view gone) leaves its finished spans in the app-wide [`Memo`] (as a
+//! `diff` does), and any view mounting the same text paints them at once
+//! instead of highlighting anew.
 
 use std::{
 	cell::RefCell,
@@ -84,49 +85,92 @@ pub fn drawn(line: &str) -> &str {
 	&line[..line.floor_char_boundary(LINE_BYTES)]
 }
 
-/// Lines of spans a [`Memo`] keeps.
-const MEMO_LINES: usize = 64 * 1024;
+/// Lines of spans the [`Memo`] keeps.
+const MEMO_LINES: usize = 128 * 1024;
 
-/// Highlights of blocks virtualized away, by [`memo_key`]: a `code` or
-/// `diff` block leaves its finished spans here as it unmounts and takes them
-/// back as it mounts again. Past [`MEMO_LINES`] lines the oldest go.
+/// Finished highlights by [`memo_key`], shared by every view on the UI
+/// thread.
+///
+/// A `code` or `diff` block leaves its spans here as it unmounts
+/// (virtualized away, or its view gone) and any block mounting the same
+/// text with the same grammar paints a copy at once. Past [`MEMO_LINES`]
+/// lines the least recently used go.
 #[derive(Default)]
 pub struct Memo {
-	/// One spans per line, by key.
-	kept:  FxHashMap<u64, Vec<Spans>>,
-	/// The keys, oldest first.
-	order: VecDeque<u64>,
+	/// The use stamp and one spans per line, by key.
+	kept:  FxHashMap<u64, (u64, Vec<Spans>)>,
+	/// Uses as `(stamp, key)`, oldest first. A use is stale once its key's
+	/// stamp moved on; stale uses are skipped and, past twice the kept keys,
+	/// swept, so a use costs O(1) amortized.
+	order: VecDeque<(u64, u64)>,
+	/// The next use stamp.
+	stamp: u64,
 	/// Lines kept.
 	lines: usize,
 }
 
+thread_local! {
+	/// The UI thread's [`Memo`], outliving the views.
+	static MEMO: RefCell<Memo> = RefCell::default();
+}
+
 impl Memo {
-	/// Keeps `spans` (one per line) under `key`.
-	pub fn put(&mut self, key: u64, spans: Vec<Spans>) {
+	/// Keeps `spans` (one per line) under `key`, replacing what it held.
+	fn put(&mut self, key: u64, spans: Vec<Spans>) {
 		if spans.is_empty() || spans.len() > MEMO_LINES {
 			return;
 		}
-		self.take(key);
+		let stamp = self.stamp;
+		self.stamp += 1;
+		self.order.push_back((stamp, key));
 		self.lines += spans.len();
-		self.kept.insert(key, spans);
-		self.order.push_back(key);
+		if let Some((_, old)) = self.kept.insert(key, (stamp, spans)) {
+			self.lines -= old.len();
+		}
 		while self.lines > MEMO_LINES {
-			let Some(old) = self.order.pop_front() else {
+			let Some((stamp, old)) = self.order.pop_front() else {
 				break;
 			};
-			if let Some(gone) = self.kept.remove(&old) {
+			if self.kept.get(&old).is_some_and(|&(s, _)| s == stamp)
+				&& let Some((_, gone)) = self.kept.remove(&old)
+			{
 				self.lines -= gone.len();
 			}
 		}
+		self.sweep();
 	}
 
-	/// Takes back the spans kept under `key`.
-	pub fn take(&mut self, key: u64) -> Option<Vec<Spans>> {
-		let spans = self.kept.remove(&key)?;
-		self.lines -= spans.len();
-		self.order.retain(|&k| k != key);
+	/// A copy of the spans kept under `key`, now the most recently used.
+	fn get(&mut self, key: u64) -> Option<Vec<Spans>> {
+		let (stamp, spans) = self.kept.get_mut(&key)?;
+		*stamp = self.stamp;
+		let spans = spans.clone();
+		self.order.push_back((self.stamp, key));
+		self.stamp += 1;
+		self.sweep();
 		Some(spans)
 	}
+
+	/// Drops the stale uses once they outnumber the kept keys.
+	fn sweep(&mut self) {
+		if self.order.len() > 2 * self.kept.len() + 64 {
+			let kept = &self.kept;
+			self
+				.order
+				.retain(|(stamp, key)| kept.get(key).is_some_and(|(s, _)| s == stamp));
+		}
+	}
+}
+
+/// Leaves `spans` (one per line) under `key` in the app-wide [`Memo`];
+/// nothing while the thread exits.
+pub fn remember(key: u64, spans: Vec<Spans>) {
+	let _ = MEMO.try_with(|m| m.borrow_mut().put(key, spans));
+}
+
+/// A copy of the spans the app-wide [`Memo`] keeps under `key`.
+pub fn recall(key: u64) -> Option<Vec<Spans>> {
+	MEMO.try_with(|m| m.borrow_mut().get(key)).ok().flatten()
 }
 
 /// The key a [`Memo`] keeps a highlight of `content` with `grammar` under.
@@ -813,9 +857,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if changed || grammar != s.grammar {
 		s.hl = None;
 		if let Some(g) = &grammar {
-			// Scrolled back in: the spans it left as it unmounted.
+			// Scrolled back in, or shown again: the spans a block of this
+			// text left as it unmounted.
 			let kept = fresh
-				.then(|| cx.st.memo.take(memo_key(g, &*s.text)))
+				.then(|| recall(memo_key(g, &*s.text)))
 				.flatten()
 				.filter(|kept| kept.len() == s.lines.len());
 			if let Some(kept) = kept {
@@ -867,9 +912,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 }
 
-/// Leaves a finished highlight's spans in the view's [`Memo`] as the block
-/// unmounts.
-pub fn unmount(st: &mut State, m: &mut Mounted) {
+/// Leaves a finished highlight's spans in the app-wide [`Memo`] as the
+/// block unmounts or its view goes.
+pub fn unmount(m: &mut Mounted) {
 	let Some(s) = m
 		.state
 		.as_mut()
@@ -883,7 +928,7 @@ pub fn unmount(st: &mut State, m: &mut Mounted) {
 	};
 	let key = memo_key(g, &*s.text);
 	if let Some(spans) = s.lines.iter_mut().map(|l| l.spans.take()).collect() {
-		st.memo.put(key, spans);
+		remember(key, spans);
 	}
 }
 

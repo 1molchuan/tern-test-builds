@@ -34,7 +34,12 @@
 //! retained [`gfx::Fragment`] recorded again only when something inside
 //! changed (see `emit`); the paint order makes each one a stacking context in
 //! its own border-box space (like typed effects), so its part of the order
-//! is its layer's.
+//! is its layer's. Moving a root therefore replays one transform, not its
+//! subtree's geometry, and keeps its recording; boxes inside it that move
+//! without a repaint (sticky ones against a scrollport outside) make it
+//! stale. A windowed root ([`Document::set_windowed_fragment`]) records
+//! only the part of its ink near what shows, for content far taller than
+//! its pane.
 
 mod background;
 mod convert;
@@ -444,6 +449,12 @@ struct Fragmented {
 	images:     Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
 	used:       u64,
+	/// Records only a window of it around what shows
+	/// ([`Document::set_windowed_fragment`]).
+	windowed:   bool,
+	/// The part of its border-box space `last` holds: all of its border box
+	/// unless windowed.
+	window:     gfx::Rect,
 }
 
 impl Fragmented {
@@ -464,6 +475,8 @@ impl Fragmented {
 			stale: false,
 			images: Vec::new(),
 			used: 0,
+			windowed: false,
+			window: gfx::Rect::new(0.0, 0.0, 0.0, 0.0),
 		}
 	}
 }
@@ -604,21 +617,44 @@ impl Document {
 	/// (outer shadows, outline), stay in the parent; its content is clipped
 	/// to its border box. Turned off and on again, it keeps its
 	/// [`gfx::FragmentId`] (the renderer's canvas may still be warm) and
-	/// records a newer version.
+	/// records a newer version. A windowed root turned on this way records
+	/// all of its border box again.
 	pub fn set_fragment(&mut self, node: NodeId, on: bool) {
+		self.fragment_root(node, on.then_some(false));
+	}
+
+	/// Like [`Self::set_fragment`], but the recording holds only a window of
+	/// the subtree's ink around what the clips around the root show (its
+	/// border-box overflow included), grown by a margin each time what shows
+	/// moves past it: for a root far taller (or wider) than what shows of
+	/// it, moved by layout, such as a terminal block in its pane. Moving it
+	/// while the window still covers what shows only references the recording
+	/// at its new place. Without clips around it in its layer, or with a layer
+	/// of its own (opacity, filters, a transform beyond a translation), it
+	/// records all of its border box. A window shows nothing past itself, so
+	/// [`crate::Ui::record_fragment_then`] on such a root yields what showed.
+	pub fn set_windowed_fragment(&mut self, node: NodeId, on: bool) {
+		self.fragment_root(node, on.then_some(true));
+	}
+
+	/// Makes `node` a fragment root, windowed or not (`Some`), or paints it
+	/// inline again (`None`).
+	fn fragment_root(&mut self, node: NodeId, mode: Option<bool>) {
 		if !self.contains(node) {
 			return;
 		}
 		let fragments = self.paint.fragments.get_mut();
 		let parked = &mut self.paint.parked;
-		let changed = if on {
+		let changed = if let Some(windowed) = mode {
 			let fresh = !fragments.contains_key(&node);
-			fragments.entry(node).or_insert_with(|| {
+			let state = fragments.entry(node).or_insert_with(|| {
 				parked
 					.remove(&node)
 					.map_or_else(Fragmented::new, |(id, version)| Fragmented::resumed(id, version))
 			});
-			fresh
+			let switched = state.windowed != windowed;
+			state.windowed = windowed;
+			fresh || switched
 		} else if let Some(state) = fragments.remove(&node) {
 			parked.insert(node, (state.id, state.version));
 			true
@@ -648,7 +684,9 @@ impl Document {
 		let ticket = self.paint.next_request;
 		self.paint.next_request += 1;
 		if self.contains(node) {
-			self.set_fragment(node, true);
+			if !self.paint.is_fragment(node) {
+				self.set_fragment(node, true);
+			}
 			self.paint.fragment_requests.push((ticket, node));
 			self.paint.dirty = true;
 		} else {
@@ -802,6 +840,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 		},
 		_ => plan.build(doc),
 	}
+	shifted_fragments(doc, plan);
 	for &node in changed.iter() {
 		if doc.contains(node) {
 			doc.node(node).paint.order_pending.set(false);
@@ -809,6 +848,34 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 	}
 	changed.clear();
 	key
+}
+
+/// Marks stale the recordings of the fragment roots holding a box whose
+/// placement `plan` found changed without a repaint
+/// ([`order::Plan::take_shifted`]): the roots above it, not itself (a root
+/// moved as a whole keeps its recording). Every recording after an order built
+/// afresh.
+fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
+	let mut fragments = doc.paint.fragments.borrow_mut();
+	if fragments.is_empty() {
+		plan.take_shifted(|_| {});
+		return;
+	}
+	let kept = plan.take_shifted(|node| {
+		if !doc.contains(node) {
+			return;
+		}
+		for at in doc.ancestors(node) {
+			if let Some(state) = fragments.get_mut(&at) {
+				state.stale = true;
+			}
+		}
+	});
+	if !kept {
+		for state in fragments.values_mut() {
+			state.stale = true;
+		}
+	}
 }
 
 /// The paint order of `doc` as it is: the cached one brought up to date in
@@ -1409,6 +1476,84 @@ mod tests {
 			"the renderer finds its canvas and replans it"
 		);
 		assert_eq!(references(&doc), 1);
+	}
+
+	/// A clipped pane holding a host placed at `top` with a hundred rows of
+	/// text, recorded as a windowed fragment; returns the host and the rows.
+	fn windowed_page(doc: &mut Document, top: f32) -> [NodeId; 2] {
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;font:14px/20px sans-serif}
+			.pane{position:absolute;left:10px;top:20px;width:200px;height:100px;overflow:hidden}
+			.host{position:absolute;left:0;right:0}
+			.rows{background:#eee}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(400.0, 300.0, 2.0);
+		let body = doc.body();
+		let pane = doc.create(Tag::Div);
+		doc.add_class(pane, "pane");
+		doc.append(body, pane);
+		let host = doc.create(Tag::Div);
+		doc.add_class(host, "host");
+		doc.style(host).set(Property::Top, top);
+		doc.append(pane, host);
+		let rows = doc.create(Tag::Div);
+		doc.add_class(rows, "rows");
+		doc.append(host, rows);
+		for i in 0..100 {
+			let row = doc.create(Tag::Div);
+			doc.append_text(row, &format!("row {i}"));
+			doc.append(rows, row);
+		}
+		doc.set_windowed_fragment(rows, true);
+		[host, rows]
+	}
+
+	/// Moving the host of a tall windowed fragment by layout places its
+	/// recording anew while its window covers what shows (nothing inside is
+	/// painted again), records again once what shows moves past it, and
+	/// paints like a page painted afresh at the final place.
+	#[test]
+	fn moved_windowed_fragments_are_placed_not_recorded() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [host, rows] = windowed_page(&mut doc, 0.0);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		// The first recording holds what shows; the first move grows it.
+		doc.style(host).set(Property::Top, -10.0);
+		assert_eq!(paint(&mut doc, 16.0), (1, 0), "the shown part left the first window");
+		let grown = doc.fragment(rows).expect("recorded");
+		assert!(grown.size[1] < 2000.0, "the window holds {:?} of the rows", grown.size);
+		for (i, top) in [-30.0, -60.0, -40.0].into_iter().enumerate() {
+			doc.style(host).set(Property::Top, top);
+			let t = 32.0 + 16.0 * f64::from(u8::try_from(i).unwrap_or(0));
+			assert_eq!(paint(&mut doc, t), (0, 1), "moved to {top} inside the window");
+		}
+		let kept = doc.fragment(rows).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&grown, &kept));
+		assert_eq!(references(&doc), 1);
+		doc.style(host).set(Property::Top, -1200.0);
+		assert_eq!(paint(&mut doc, 96.0), (1, 0), "moved past the window");
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		windowed_page(&mut fresh, -1200.0);
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.update(0.0);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		assert!(
+			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
+			"the moved recording paints like a fresh one"
+		);
 	}
 
 	/// `record_fragment_then` answers a removed node at once and the others

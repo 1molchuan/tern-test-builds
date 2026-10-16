@@ -2,6 +2,7 @@
 //! Only geometry is prepared on the CPU; winding and coverage run on the GPU.
 
 use std::{
+	collections::hash_map,
 	hash::Hasher,
 	ops::Range,
 	sync::{
@@ -10,9 +11,9 @@ use std::{
 	},
 };
 
-use glam::{Affine2, DVec2, Vec2};
+use glam::{Affine2, DVec2, Mat2, Vec2};
 use parking_lot::Mutex;
-use rustc_hash::FxHasher;
+use rustc_hash::{FxHashMap, FxHasher};
 use tiny_skia::{PathSegment, Stroke};
 
 use crate::{
@@ -233,7 +234,8 @@ fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[f32; 4]> {
 /// A grid bin holding more than [`MAX_BIN_EDGES`] edges is split into a finer
 /// grid of sub-bins, and a sub-bin still over the cap again, up to
 /// [`MAX_BIN_SPLITS`] levels (see [`Tiles::split`]), so no bin's list exceeds
-/// the cap.
+/// the cap. Bins are built relative to the transform's translation, so that
+/// a moved path can reuse them (see [`TileCache`]).
 #[derive(Debug, Default)]
 pub struct Tiles {
 	pub bounds:     Rect,
@@ -243,7 +245,12 @@ pub struct Tiles {
 	/// Bins in use: the `width * height` grid row by row, then the sub-bins
 	/// of each split bin, row by row.
 	pub count:      usize,
+	/// Edges under the transform's linear part: relative to its translation.
 	pub edges:      Vec<[f64; 4]>,
+	/// Bounds of `edges` padded by a device px, `[left, top, right, bottom]`.
+	extent:         [f64; 4],
+	/// Corner of the grid relative to the translation.
+	origin:         [f64; 2],
 	pub tile_edges: Vec<[f32; 4]>,
 	/// Indices into `tile_edges` by bin; lists past `count` are scratch kept
 	/// for their allocations.
@@ -343,6 +350,32 @@ fn tile_edge(e: [f64; 4], origin: [f64; 2], size: f64, pad: f64) -> Option<[f32;
 	])
 }
 
+/// Side of a grid bin in device px.
+const TILE_PX: f32 = 32.0;
+
+/// Where bins with padded local `extent` land under translation `t`: on the
+/// target, clipped to `visible` (empty: nothing visible). Intersects in f64
+/// before narrowing: a far-offscreen edge must not erase a viewport-sized
+/// span through cancellation.
+fn place(extent: [f64; 4], t: DVec2, visible: Rect) -> Rect {
+	let left = (t.x + extent[0]).max(f64::from(visible.x));
+	let top = (t.y + extent[1]).max(f64::from(visible.y));
+	let right = (t.x + extent[2]).min(f64::from(visible.right()));
+	let bottom = (t.y + extent[3]).min(f64::from(visible.bottom()));
+	Rect::new(left as f32, top as f32, (right - left) as f32, (bottom - top) as f32)
+}
+
+/// The corner of the grid covering `bounds` (the shader's `f32` corner)
+/// relative to translation `t`, and its columns and rows.
+fn grid(bounds: Rect, t: DVec2, scale: f32) -> ([f64; 2], usize, usize) {
+	let size = TILE_PX / scale;
+	(
+		[f64::from(bounds.x) - t.x, f64::from(bounds.y) - t.y],
+		(bounds.w / size).ceil() as usize,
+		(bounds.h / size).ceil() as usize,
+	)
+}
+
 impl Tiles {
 	#[cfg(test)]
 	pub fn new(edges: &[[f32; 4]], transform: Affine2, visible: Rect, scale: f32) -> Option<Self> {
@@ -353,7 +386,9 @@ impl Tiles {
 	}
 
 	/// Reuses renderer-owned scratch, including each bin's edge allocation,
-	/// across differently sized paths and successive frames.
+	/// across differently sized paths and successive frames. Everything but
+	/// `bounds` is a function of `edges`, the linear part of `transform`,
+	/// `scale` and what `grid` returns, never of the translation itself.
 	pub fn prepare(
 		&mut self,
 		edges: &[[f32; 4]],
@@ -361,49 +396,25 @@ impl Tiles {
 		visible: Rect,
 		scale: f32,
 	) -> bool {
-		self.edges.clear();
-		self.tile_edges.clear();
-		self.sources.clear();
-		self.references.clear();
-		let transformed = &mut self.edges;
-		let tile_edges = &mut self.tile_edges;
-		let sources = &mut self.sources;
-		let mut min = glam::DVec2::splat(f64::INFINITY);
-		let mut max = glam::DVec2::splat(f64::NEG_INFINITY);
-		let m = transform.to_cols_array().map(f64::from);
-		let point = |x: f32, y: f32| {
-			glam::DVec2::new(
-				m[0] * f64::from(x) + m[2] * f64::from(y) + m[4],
-				m[1] * f64::from(x) + m[3] * f64::from(y) + m[5],
-			)
-		};
-		for e in edges {
-			let a = point(e[0], e[1]);
-			let b = point(e[2], e[3]);
-			if !a.is_finite() || !b.is_finite() {
-				return false;
-			}
-			min = min.min(a).min(b);
-			max = max.max(a).max(b);
-			transformed.push([a.x, a.y, b.x, b.y]);
-		}
-		if transformed.is_empty() {
+		let Some(extent) = self.local(edges, transform.matrix2, scale) else {
 			return false;
-		}
-		let pad = 1.0 / f64::from(scale);
-		// Intersect in f64 before converting bounds as well: a far-offscreen
-		// edge must not erase a viewport-sized span through cancellation.
-		let left = (min.x - pad).max(f64::from(visible.x));
-		let top = (min.y - pad).max(f64::from(visible.y));
-		let right = (max.x + pad).min(f64::from(visible.right()));
-		let bottom = (max.y + pad).min(f64::from(visible.bottom()));
-		let bounds = Rect::new(left as f32, top as f32, (right - left) as f32, (bottom - top) as f32);
+		};
+		let t = transform.translation.as_dvec2();
+		let bounds = place(extent, t, visible);
 		if bounds.is_empty() {
 			return false;
 		}
-		let size = 32.0 / scale;
-		let width = (bounds.w / size).ceil() as usize;
-		let height = (bounds.h / size).ceil() as usize;
+		let (origin, width, height) = grid(bounds, t, scale);
+		self.extent = extent;
+		self.origin = origin;
+		self.tile_edges.clear();
+		self.sources.clear();
+		self.references.clear();
+		let transformed = &self.edges;
+		let tile_edges = &mut self.tile_edges;
+		let sources = &mut self.sources;
+		let pad = 1.0 / f64::from(scale);
+		let size = TILE_PX / scale;
 		if self.bins.len() < width * height {
 			self.bins.resize_with(width * height, Vec::new);
 		}
@@ -419,8 +430,7 @@ impl Tiles {
 			row.clear();
 		}
 		let size64 = f64::from(size);
-		let bx = f64::from(bounds.x);
-		let by = f64::from(bounds.y);
+		let [bx, by] = origin;
 		for (i, e) in transformed.iter().enumerate() {
 			let lo = e[1].min(e[3]);
 			let hi = e[1].max(e[3]);
@@ -526,6 +536,55 @@ impl Tiles {
 			self.split(crowded, pad);
 		}
 		true
+	}
+
+	/// Fills `edges` with `source` under `linear` and returns their bounds
+	/// padded by a device px, `[left, top, right, bottom]`; `None` when there
+	/// are none or some are not finite.
+	fn local(&mut self, source: &[[f32; 4]], linear: Mat2, scale: f32) -> Option<[f64; 4]> {
+		self.edges.clear();
+		let mut min = DVec2::splat(f64::INFINITY);
+		let mut max = DVec2::splat(f64::NEG_INFINITY);
+		let m = linear.to_cols_array().map(f64::from);
+		let point = |x: f32, y: f32| {
+			DVec2::new(
+				m[0] * f64::from(x) + m[2] * f64::from(y),
+				m[1] * f64::from(x) + m[3] * f64::from(y),
+			)
+		};
+		for e in source {
+			let a = point(e[0], e[1]);
+			let b = point(e[2], e[3]);
+			if !a.is_finite() || !b.is_finite() {
+				return None;
+			}
+			min = min.min(a).min(b);
+			max = max.max(a).max(b);
+			self.edges.push([a.x, a.y, b.x, b.y]);
+		}
+		if self.edges.is_empty() {
+			return None;
+		}
+		let pad = 1.0 / f64::from(scale);
+		Some([min.x - pad, min.y - pad, max.x + pad, max.y + pad])
+	}
+
+	/// Copies the bins in use into `grid`, keeping its allocations.
+	fn store(&self, grid: &mut Grid) {
+		grid.extent = self.extent;
+		grid.origin = self.origin;
+		grid.size = self.size;
+		grid.width = self.width;
+		grid.height = self.height;
+		grid.tile_edges.clone_from(&self.tile_edges);
+		grid.lists.clear();
+		grid.ends.clear();
+		for bin in &self.bins[..self.count] {
+			grid.lists.extend_from_slice(bin);
+			grid.ends.push(grid.lists.len() as u32);
+		}
+		grid.references.clone_from(&self.references);
+		grid.splits.clone_from(&self.splits);
 	}
 
 	/// Splits `crowded` into the coarsest grid of 2x2, 4x4 or 8x8 sub-bins
@@ -664,6 +723,186 @@ impl Tiles {
 				.clamp(Vec2::ZERO, Vec2::splat(factor as f32 - 1.0));
 			bin = first as usize + sub.y as usize * factor as usize + sub.x as usize;
 			local -= sub * size;
+		}
+	}
+}
+
+/// Paths a canvas keeps bins for at most.
+const CACHED_PATHS: usize = 1024;
+/// Bytes of cached bins past which no new path is cached.
+const CACHED_BYTES: usize = 8 << 20;
+/// Evicted grids kept for their allocations.
+const SPARE_GRIDS: usize = 32;
+/// Largest evicted grid kept for its allocations.
+const SPARE_BYTES: usize = 64 << 10;
+
+/// One path's bins as [`Tiles`] built them, relative to the translation of
+/// the transform they were built under.
+#[derive(Debug, Default)]
+#[cfg_attr(test, derive(PartialEq))]
+pub struct Grid {
+	/// Bounds of the edges padded by a device px, relative to the
+	/// translation, `[left, top, right, bottom]`.
+	extent:         [f64; 4],
+	/// Corner relative to the translation.
+	origin:         [f64; 2],
+	pub size:       f32,
+	pub width:      usize,
+	pub height:     usize,
+	pub tile_edges: Vec<[f32; 4]>,
+	/// Indices into `tile_edges` of every bin, one bin after another.
+	lists:          Vec<u32>,
+	/// End of each bin's indices in `lists`.
+	ends:           Vec<u32>,
+	/// Bin-local reference point and its winding, by bin.
+	pub references: Vec<[f32; 3]>,
+	/// Subdivision factor (0: not split) and first sub-bin, by bin.
+	pub splits:     Vec<[u32; 2]>,
+}
+
+impl Grid {
+	/// Bins: the `width * height` grid row by row, then the sub-bins.
+	pub const fn count(&self) -> usize {
+		self.ends.len()
+	}
+
+	/// Indices into `tile_edges`, by bin.
+	pub fn bins(&self) -> impl Iterator<Item = &[u32]> {
+		let lists = &self.lists;
+		let mut start = 0;
+		self.ends.iter().map(move |&end| {
+			let list = &lists[start..end as usize];
+			start = end as usize;
+			list
+		})
+	}
+
+	/// Bytes its arrays hold allocated.
+	const fn bytes(&self) -> usize {
+		size_of::<[f32; 4]>() * self.tile_edges.capacity()
+			+ size_of::<u32>() * (self.lists.capacity() + self.ends.capacity())
+			+ size_of::<[f32; 3]>() * self.references.capacity()
+			+ size_of::<[u32; 2]>() * self.splits.capacity()
+	}
+}
+
+/// Bins of the paths a canvas drew in its last two plans, by flattened edges
+/// (their allocation, kept alive with the bins), the linear part of the
+/// transform and the scale. A path drawn again, moved by scrolling say,
+/// reuses its bins exactly when a fresh [`Tiles::prepare`] would build the
+/// same ones: when its grid corner relative to the translation and its
+/// columns and rows match (see `grid`). That holds whenever the translation
+/// is a multiple of the `f32` spacing at the grid corner (any half-px aligned
+/// translation, or any within the corner's power-of-two range), barring
+/// rounding ties, and the support rect clips no side differently; other
+/// draws prepare again.
+#[derive(Debug, Default)]
+pub struct TileCache {
+	/// Scratch preparing the paths that miss.
+	tiles:   Tiles,
+	cached:  FxHashMap<Key, Cached>,
+	/// Bins of a path prepared while the cache is full.
+	scratch: Grid,
+	/// Evicted grids kept for their allocations.
+	spare:   Vec<Grid>,
+	/// Bytes the cached grids hold.
+	bytes:   usize,
+	/// Plans begun.
+	frame:   u64,
+}
+
+/// What a path's bins depend on besides where its grid lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Key {
+	/// Address of the flattened edges.
+	edges:  usize,
+	/// Bits of the transform's linear part.
+	linear: [u32; 4],
+	/// Bits of the device scale.
+	scale:  u32,
+}
+
+/// A cached path's bins.
+#[derive(Debug)]
+struct Cached {
+	/// Keeps the edges whose address is the key's, so it is not reused.
+	_edges: Arc<[[f32; 4]]>,
+	/// Plan that last drew it.
+	used:   u64,
+	grid:   Grid,
+}
+
+impl TileCache {
+	/// Starts a plan: forgets the bins of paths not drawn in the last two.
+	pub fn begin(&mut self) {
+		self.frame += 1;
+		let frame = self.frame;
+		for (_, cached) in self.cached.extract_if(|_, c| frame - c.used > 2) {
+			self.bytes -= cached.grid.bytes();
+			if self.spare.len() < SPARE_GRIDS && cached.grid.bytes() <= SPARE_BYTES {
+				self.spare.push(cached.grid);
+			}
+		}
+	}
+
+	/// The target bounds and bins of `edges` under `transform`, as
+	/// [`Tiles::prepare`] builds them; `None` when nothing shows. Reuses the
+	/// bins of an earlier draw that a fresh prepare would build the same.
+	pub fn prepare(
+		&mut self,
+		edges: &Arc<[[f32; 4]]>,
+		transform: Affine2,
+		visible: Rect,
+		scale: f32,
+	) -> Option<(Rect, &Grid)> {
+		let key = Key {
+			edges:  Arc::as_ptr(edges).cast::<()>().addr(),
+			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
+			scale:  scale.to_bits(),
+		};
+		let t = transform.translation.as_dvec2();
+		let full = self.cached.len() >= CACHED_PATHS || self.bytes >= CACHED_BYTES;
+		match self.cached.entry(key) {
+			hash_map::Entry::Occupied(slot) => {
+				let cached = slot.into_mut();
+				cached.used = self.frame;
+				let bounds = place(cached.grid.extent, t, visible);
+				if bounds.is_empty() {
+					return None;
+				}
+				let (origin, width, height) = grid(bounds, t, scale);
+				let old = &cached.grid;
+				if origin.map(f64::to_bits) != old.origin.map(f64::to_bits)
+					|| width != old.width
+					|| height != old.height
+				{
+					if !self.tiles.prepare(edges, transform, visible, scale) {
+						return None;
+					}
+					self.bytes -= cached.grid.bytes();
+					self.tiles.store(&mut cached.grid);
+					self.bytes += cached.grid.bytes();
+				}
+				Some((bounds, &cached.grid))
+			},
+			hash_map::Entry::Vacant(slot) => {
+				if !self.tiles.prepare(edges, transform, visible, scale) {
+					return None;
+				}
+				let out = if full {
+					&mut self.scratch
+				} else {
+					let grid = self.spare.pop().unwrap_or_default();
+					&mut slot
+						.insert(Cached { _edges: edges.clone(), used: self.frame, grid })
+						.grid
+				};
+				self.tiles.store(out);
+				if !full {
+					self.bytes += out.bytes();
+				}
+				Some((self.tiles.bounds, &*out))
+			},
 		}
 	}
 }
@@ -820,6 +1059,41 @@ mod tests {
 				assert_eq!(bin_winding(&tiles, p), exact_winding(&tiles, p), "point {p:?}");
 			}
 		}
+	}
+
+	#[test]
+	fn moved_paths_reuse_bins_identical_to_fresh_ones() {
+		let mut b = tiny_skia::PathBuilder::new();
+		b.move_to(-30.0, -30.0);
+		b.line_to(60.0, 70.0);
+		b.line_to(-30.0, 70.0);
+		b.line_to(60.0, -30.0);
+		b.close();
+		b.push_circle(15.0, 20.0, 25.0);
+		let p = Path::new(b.finish().unwrap());
+		let linear = Mat2::from_scale_angle(Vec2::new(1.5, 0.75), 0.3);
+		let at = |x: f32, y: f32| Affine2::from_mat2_translation(linear, Vec2::new(x, y));
+		let scale = 2.0;
+		let edges = p.edges(scale * stretch(at(0.0, 0.0)), None);
+		let visible = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+		let mut cache = TileCache::default();
+		cache.begin();
+		assert!(
+			cache
+				.prepare(&edges, at(300.25, 380.5), visible, scale)
+				.is_some()
+		);
+		cache.tiles.edges.clear();
+		// Moved by (7, -25) device px; the grid corners keep their
+		// power-of-two ranges.
+		let moved = at(303.75, 368.0);
+		let (bounds, grid) = cache.prepare(&edges, moved, visible, scale).unwrap();
+		let fresh = Tiles::new(&edges, moved, visible, scale).unwrap();
+		let mut expected = Grid::default();
+		fresh.store(&mut expected);
+		assert_eq!(bounds, fresh.bounds);
+		assert_eq!(*grid, expected);
+		assert!(cache.tiles.edges.is_empty(), "the moved path is not prepared again");
 	}
 
 	#[test]

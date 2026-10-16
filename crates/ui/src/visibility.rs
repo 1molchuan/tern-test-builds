@@ -18,9 +18,12 @@
 //! moved, resized or scrolled since the last check ([`VisibilityState::moved`])
 //! and at the containers whose items changed, unless what changed reaches
 //! everything (the viewport, focus, a new `auto` element, the lazy switch)
-//! or so much that checking all is cheaper. A skipped element becomes relevant
-//! within one clip-viewport extent of its clip viewport on each side and is
-//! skipped again past two, so a viewport moving a little lays nothing out.
+//! or so much that checking all is cheaper. What the walk inside a big moved
+//! box finds stays cached ([`VisibilityState::found`]) until its contents
+//! change, so a box that only moves again costs no walk. A skipped element
+//! becomes relevant within one clip-viewport extent of its clip viewport on
+//! each side and is skipped again past two, so a viewport moving a little
+//! lays nothing out.
 //! Transforms are ignored: boxes are placed by layout offsets and scroll
 //! alone (the one transform moving content, `-stencil-follow`, is a
 //! paint-only spring).
@@ -38,6 +41,12 @@ use crate::{
 /// cheaper.
 const MOVED_MAX: usize = 1024;
 
+/// Nodes a walk inside a moved box visits before what it found is cached.
+const FOUND_MIN: usize = 64;
+
+/// Cached walks [`VisibilityState::found`] holds before it starts over.
+const FOUND_MAX: usize = 16;
+
 /// `content-visibility: auto` state of an element.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Visibility {
@@ -53,6 +62,8 @@ pub struct Visibility {
 	pub auto:       bool,
 	/// Listed in [`VisibilityState::auto`].
 	listed:         bool,
+	/// Keys an entry of [`VisibilityState::found`].
+	cached:         bool,
 }
 
 /// Document-wide `content-visibility` state.
@@ -75,6 +86,10 @@ pub struct VisibilityState {
 	/// overscan: the paint has the next flush check them again
 	/// ([`painted`]).
 	pub awaiting: Vec<NodeId>,
+	/// The `auto` elements a whole walk from a moved box reached (not
+	/// descending into skipped contents), by box: valid until a child list,
+	/// `auto` or skipped state the walk depends on changes ([`restructured`]).
+	pub found:    FxHashMap<NodeId, Vec<NodeId>>,
 	/// Scratch state of [`affected`], reused across checks.
 	scratch:      Scratch,
 	/// Memoized placements, reused across checks.
@@ -92,6 +107,8 @@ struct Scratch {
 	seen:       FxHashSet<NodeId>,
 	/// The walk's stack.
 	stack:      Vec<NodeId>,
+	/// Moved boxes whose cached walk this check used.
+	roots:      Vec<NodeId>,
 }
 
 impl Default for VisibilityState {
@@ -103,6 +120,7 @@ impl Default for VisibilityState {
 			touched:  Vec::new(),
 			lazy:     true,
 			awaiting: Vec::new(),
+			found:    FxHashMap::default(),
 			scratch:  Scratch::default(),
 			geometry: Geometry::default(),
 		}
@@ -280,13 +298,17 @@ pub fn check(doc: &mut Document) -> bool {
 /// Collects into `scratch` the `auto` elements and virtual containers
 /// inside the boxes in `moved`, and the containers holding one of them as
 /// an item; false when the walk would visit more nodes than checking every
-/// element costs.
-fn affected(doc: &Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
-	let Scratch { auto, containers, seen, stack } = scratch;
+/// element costs. A box with a cached walk ([`VisibilityState::found`])
+/// is not walked; a big one walked whole is cached.
+fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
+	let Scratch { auto, containers, seen, stack, roots } = scratch;
 	auto.clear();
 	containers.clear();
 	seen.clear();
+	roots.clear();
 	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
+	// Walks (cached or not) collected from: past one, they may overlap.
+	let mut walks = 0_usize;
 	for &m in moved {
 		if !doc.contains(m) {
 			continue;
@@ -301,6 +323,17 @@ fn affected(doc: &Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
 		if !seen.insert(m) {
 			continue;
 		}
+		walks += 1;
+		if doc.nodes[m].visibility.cached
+			&& let Some(found) = doc.visibility.found.get(&m)
+		{
+			roots.push(m);
+			auto.extend_from_slice(found);
+			continue;
+		}
+		let (from, left) = (auto.len(), budget);
+		// No earlier walk reached into `m`: `auto[from..]` is all it holds.
+		let mut whole = true;
 		stack.clear();
 		stack.push(m);
 		while let Some(n) = stack.pop() {
@@ -319,10 +352,91 @@ fn affected(doc: &Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
 			if node.visibility.skipped {
 				continue;
 			}
-			stack.extend(node.children.iter().copied().filter(|&c| seen.insert(c)));
+			for &c in &node.children {
+				if seen.insert(c) {
+					stack.push(c);
+				} else {
+					whole = false;
+				}
+			}
+		}
+		if whole && left - budget >= FOUND_MIN {
+			remember(doc, m, &auto[from..]);
+		}
+	}
+	if !roots.is_empty() {
+		// Containers are few: found from each up, not cached.
+		for &c in doc.virtuals.keys() {
+			if !containers.contains(&c) && reached(doc, roots, c) {
+				containers.push(c);
+			}
+		}
+		if walks > 1 {
+			auto.sort_unstable();
+			auto.dedup();
 		}
 	}
 	true
+}
+
+/// Whether a walk from one of `roots` reaches `node`: one is an inclusive
+/// ancestor and none from it down to `node`'s parent is skipped.
+fn reached(doc: &Document, roots: &[NodeId], node: NodeId) -> bool {
+	let mut at = node;
+	loop {
+		if roots.contains(&at) {
+			return true;
+		}
+		match doc.nodes[at].parent {
+			Some(p) if !doc.nodes[p].visibility.skipped => at = p,
+			_ => return false,
+		}
+	}
+}
+
+/// Caches `found`, the `auto` elements a whole walk from `root` reached.
+fn remember(doc: &mut Document, root: NodeId, found: &[NodeId]) {
+	let cache = &mut doc.visibility.found;
+	if cache.len() >= FOUND_MAX {
+		for &r in cache.keys() {
+			doc.nodes[r].visibility.cached = false;
+		}
+		cache.clear();
+	}
+	cache.insert(root, found.to_vec());
+	doc.nodes[root].visibility.cached = true;
+}
+
+/// What a walk reaches at or below `node` changed (its child list, or its
+/// own `auto` or skipped state): drops the cached walks
+/// ([`VisibilityState::found`]) from the boxes that reach it.
+pub fn restructured(doc: &mut Document, node: NodeId) {
+	if doc.visibility.found.is_empty() {
+		return;
+	}
+	let mut at = node;
+	loop {
+		let n = &mut doc.nodes[at];
+		let parent = n.parent;
+		if std::mem::take(&mut n.visibility.cached) {
+			doc.visibility.found.remove(&at);
+			if doc.visibility.found.is_empty() {
+				return;
+			}
+		}
+		// A walk from above stops at a skipped box.
+		match parent {
+			Some(p) if !doc.nodes[p].visibility.skipped => at = p,
+			_ => return,
+		}
+	}
+}
+
+/// Node `id`, with state `v`, is freed: its cached walk goes.
+pub fn freed(state: &mut VisibilityState, id: NodeId, v: &Visibility) {
+	if v.cached {
+		state.found.remove(&id);
+	}
 }
 
 /// The `auto` elements holding focus: relevant wherever they are.
@@ -388,6 +502,8 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 /// Skips or lays out `id`'s contents.
 fn set_skipped(doc: &mut Document, id: NodeId, skipped: bool) {
 	doc.nodes[id].visibility.skipped = skipped;
+	restructured(doc, id);
+	style::hiding_touched(doc, id);
 	doc.mark_layout(id);
 	if !skipped {
 		style::reveal_skipped(doc, id);
@@ -411,6 +527,7 @@ pub fn styled(doc: &mut Document, node: NodeId, was: Option<K>, is: Option<K>) {
 			v.listed = true;
 			doc.visibility.auto.push(node);
 		}
+		restructured(doc, node);
 	}
 	style::content_visibility_changed(doc, node, matches!(is, Some(K::Auto | K::Hidden)));
 	doc.visibility.moved(node);

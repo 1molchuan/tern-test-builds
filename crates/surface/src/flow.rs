@@ -1,14 +1,17 @@
-//! Nested columns in a transcript lay their children out only near the
+//! Nested stacks in a transcript lay their children out only near the
 //! viewport.
 //!
-//! A child of a `col` below `main` (not one of `main`'s own blocks,
-//! the items of its virtual container) is a `content-visibility: auto`
-//! box: while far from its clip viewport its contents are skipped and it
-//! stands in at its last laid-out height, else at an estimate from its
-//! content rows ([`view::content_rows`]). A column of thousands of rows so
-//! costs the layout of the few on screen, with every child mounted in
-//! order. A `row`'s children stay laid out: skipped, they would lose their
-//! widths and a wrapping row its lines.
+//! A child stacked vertically below `main` ([`stacks`]: in a `col`, or in
+//! the body of a `section`, `card` or framed `tool`; not one of `main`'s
+//! own blocks, the items of its virtual container) is a
+//! `content-visibility: auto` box: while far from its clip viewport its
+//! contents are skipped and it stands in at its last laid-out height, else
+//! at an estimate from its content rows ([`view::content_rows`]). A column
+//! of thousands of rows so costs the layout of the few on screen, and a
+//! preview-clamped tool body (its own clip viewport) the layout of the
+//! children its clamp shows, with every child mounted in order. A `row`'s
+//! children stay laid out: skipped, they would lose their widths and a
+//! wrapping row its lines.
 
 use stencil_term::{Kind, Node};
 use stencil_ui::{
@@ -16,12 +19,15 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
-use crate::view::{self, Cx};
+use crate::{
+	props::Props,
+	view::{self, Cx},
+};
 
 /// Adds to `style` (node `node`'s inline style) the skipping of its
-/// contents while far from view, when its parent is a column below `main`:
-/// `content-visibility: auto` with its content rows as the intrinsic height
-/// until laid out.
+/// contents while far from view, when its parent below `main` stacks it
+/// ([`stacks`]): `content-visibility: auto` with its content rows as the
+/// intrinsic height until laid out.
 pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> InlineStyle {
 	let doc = cx.doc();
 	let Some(parent) = node
@@ -31,7 +37,7 @@ pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> I
 	else {
 		return style;
 	};
-	if !matches!(parent.kind(), Kind::Col) {
+	if !stacks(parent, node.id()) {
 		return style;
 	}
 	let mut at = parent.parent();
@@ -49,4 +55,22 @@ pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> I
 	style
 		.with(Property::ContentVisibility, Keyword::Auto)
 		.with_text(Property::ContainIntrinsicHeight, &format!("auto {px}px"))
+}
+
+/// Whether `parent` lays its child `child` out in a single vertical stack
+/// (a block column the sheets keep at full width), so skipping the child's
+/// contents keeps its place: a `col`'s children; a `section`'s or `card`'s
+/// body children (`.sf-section-body`, `.sf-card-body`), not the `head`
+/// child drawn in the head row; a framed `tool`'s body children
+/// (`.sf-tool-body`), where omp puts tool output. An inline tool's body is
+/// a wrapping row of pills in the reader sheet, and a `row` or any other
+/// kind places its children otherwise.
+fn stacks(parent: &Node, child: &str) -> bool {
+	let p = Props(parent.props());
+	match parent.kind() {
+		Kind::Col => true,
+		Kind::Section | Kind::Card => p.str("head") != Some(child),
+		Kind::Tool => p.str("frame") != Some("inline"),
+		_ => false,
+	}
 }

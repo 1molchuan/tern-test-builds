@@ -1450,6 +1450,68 @@ fn skipped_elements_carried_into_view_by_an_ancestor_lay_out() {
 }
 
 #[test]
+fn checks_after_a_big_subtree_moves_decide_as_a_full_check() {
+	/// Whether a full check over the layout as it stands changes nothing.
+	fn agrees(d: &mut Document) -> bool {
+		d.visibility.dirty = true;
+		!crate::visibility::check(d)
+	}
+	let mut d = doc(
+		".s{overflow:auto;height:300px}.i{content-visibility:auto;contain-intrinsic-height:auto \
+		 50px}.c{height:120px}.z{content-visibility:auto;height:0}",
+	);
+	let body = d.body();
+	let s = el(&mut d, body, Tag::Div, "s");
+	// Resizing the lead moves the wrapper alone.
+	let lead = el(&mut d, s, Tag::Div, "");
+	let wrapper = el(&mut d, s, Tag::Div, "");
+	let mut items = Vec::new();
+	for _ in 0..40 {
+		let group = el(&mut d, wrapper, Tag::Div, "");
+		for _ in 0..3 {
+			el(&mut d, group, Tag::Div, "");
+		}
+		let i = el(&mut d, group, Tag::Div, "i");
+		el(&mut d, i, Tag::Div, "c");
+		items.push(i);
+	}
+	d.flush();
+	let skipped = |d: &Document| {
+		items
+			.iter()
+			.map(|&i| d.skips_contents(i))
+			.collect::<Vec<_>>()
+	};
+	let lead_to = |d: &mut Document, px: u32| {
+		d.set_style(lead, format!("height:{px}px"));
+		d.flush();
+		assert!(agrees(d), "a full check after a move to {px}px agrees");
+	};
+	let shown = skipped(&d);
+	for px in [3, 6, 9, 12, 15] {
+		lead_to(&mut d, px);
+		assert_eq!(skipped(&d), shown, "moving a few px lays nothing out nor skips anything");
+	}
+	assert!(d.visibility.found.contains_key(&wrapper), "the walk inside the wrapper is cached");
+
+	lead_to(&mut d, 3000);
+	assert!(skipped(&d).iter().all(|&k| k), "far below: every item skipped");
+	lead_to(&mut d, 0);
+	assert!(!d.skips_contents(items[0]) && d.skips_contents(items[39]), "back: the near ones");
+	lead_to(&mut d, 3);
+	assert!(d.visibility.found.contains_key(&wrapper));
+
+	// A new `auto` element inside, moving nothing: the cached walk goes.
+	let group = d.parent(items[0]).expect("a group");
+	let late = el(&mut d, group, Tag::Div, "z");
+	assert!(!d.visibility.found.contains_key(&wrapper), "a child list changed inside");
+	d.flush();
+	assert!(!d.skips_contents(late));
+	lead_to(&mut d, 3000);
+	assert!(d.skips_contents(late), "the next walk finds it");
+}
+
+#[test]
 fn set_lazy_false_lays_out_every_skippable_element() {
 	let (mut d, _, _, children) = skippable_list(50, "");
 	d.set_lazy(false);

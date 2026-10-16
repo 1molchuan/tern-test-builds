@@ -31,7 +31,9 @@
 //! child nodes ([`crate::Node::pseudo`]) whose computed style is the
 //! pseudo-element's style (inheriting from the host) and whose single text
 //! child holds the generated text. Text nodes share their parent's computed
-//! style `Rc` (refreshed whenever the parent's computed style changes).
+//! style `Rc` (refreshed whenever the parent's computed style changes);
+//! elements whose cascade inputs are identical (same matched rules and
+//! parent style, no inline style) may share one base style `Rc`.
 //! Generated text commits bypass DOM glyph-effect capture: the cascade already
 //! owns style resolution, and layout shapes the updated text afterward.
 //!
@@ -528,8 +530,18 @@ pub struct Styles {
 	/// Restyle walk state, kept to reuse its allocations.
 	walk: Walk,
 	/// Opted-in boundaries, so ordinary eager documents do no hidden-effect
-	/// bookkeeping. Removed nodes are pruned at the next style pass.
+	/// bookkeeping. Freed nodes leave it ([`freed`]).
 	hidden_roots: FxHashSet<NodeId>,
+	/// The `hidden_roots` that hid ([`hides`]) at the last restyle.
+	hiding: FxHashSet<NodeId>,
+	/// `hidden_roots` whose [`hides`] may have changed since the last
+	/// restyle (repeats allowed): the only ones it re-checks.
+	hiding_dirty: Vec<NodeId>,
+	/// `hiding` changed since [`hiding_changed`] last answered.
+	hiding_moved: bool,
+	/// Boundaries [`update_hiding`] re-checked, for tests.
+	#[cfg(test)]
+	hiding_examined: usize,
 	/// Demand resolution publishes existing inputs, not a new DOM mutation.
 	pub(crate) demand_resolution: bool,
 	/// Shared `::selection` styles, with a weak handle on the vars they were
@@ -542,24 +554,29 @@ pub struct Styles {
 impl Default for Styles {
 	fn default() -> Self {
 		let mut styles = Self {
-			dirty:              true,
-			index:              RuleIndex::default(),
-			keyframes:          FxHashMap::default(),
-			sheets:             Vec::new(),
-			deps:               AncestorDeps::default(),
-			explicit_inherit:   vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
-			uses_position:      false,
-			uses_siblings:      false,
-			uses_empty:         false,
+			dirty: true,
+			index: RuleIndex::default(),
+			keyframes: FxHashMap::default(),
+			sheets: Vec::new(),
+			deps: AncestorDeps::default(),
+			explicit_inherit: vec![false; Property::LONGHANDS.len()].into_boxed_slice(),
+			uses_position: false,
+			uses_siblings: false,
+			uses_empty: false,
 			uses_glyph_effects: false,
-			sheet_count:        0,
-			full:               true,
-			initial:            initial_style(),
-			walk:               Walk::default(),
-			hidden_roots:       FxHashSet::default(),
-			demand_resolution:  false,
-			selection_cache:    FxHashMap::default(),
-			selection_prune:    SELECTION_PRUNE_MIN,
+			sheet_count: 0,
+			full: true,
+			initial: initial_style(),
+			walk: Walk::default(),
+			hidden_roots: FxHashSet::default(),
+			hiding: FxHashSet::default(),
+			hiding_dirty: Vec::new(),
+			hiding_moved: false,
+			#[cfg(test)]
+			hiding_examined: 0,
+			demand_resolution: false,
+			selection_cache: FxHashMap::default(),
+			selection_prune: SELECTION_PRUNE_MIN,
 		};
 		sheet::load_user_agent(&mut styles);
 		styles
@@ -809,6 +826,126 @@ struct Walk {
 	/// The elements whose children the walk is in, outermost first: the
 	/// walk's own stack ([`visit`]), kept for its allocation.
 	frames:   Vec<Frame>,
+	/// The latest cascade results, for elements whose cascade inputs equal
+	/// theirs ([`Walk::shared_style`]); empty between walks.
+	shared:   Vec<Shared>,
+	/// The entry of `shared` the next result replaces once it is full.
+	oldest:   usize,
+}
+
+/// How many cascade results a walk keeps for sharing: enough for the
+/// distinct token kinds of a code line or the row kinds of a list.
+const SHARED: usize = 8;
+
+/// A cascade result kept for elements with the same inputs ([`Walk::shared`]).
+#[derive(Debug)]
+struct Shared {
+	/// The element that computed it, whose matched rules the inputs compare.
+	source:   NodeId,
+	/// Its parent's computed style, held so a pointer match is that style.
+	parent:   Rc<ComputedStyle>,
+	/// The base style it stored.
+	style:    Rc<ComputedStyle>,
+	/// Its box was blockified.
+	blockify: bool,
+	/// It was its first style: the cascade had no previous custom properties.
+	first:    bool,
+}
+
+impl Walk {
+	/// A base style this walk's cascade gave an earlier element that equals
+	/// what the cascade would compute for element `node` (no inline style,
+	/// presentational hints or animation, as the element giving it had none)
+	/// under `parent` with `blockify`.
+	///
+	/// The cascade reads nothing but its input ([`CascadeInput`]): the
+	/// matched rules (compared by rule identity), the parent's computed style
+	/// (the same `Rc`, held by the entry), `blockify`, and the initial style
+	/// and viewport, fixed for the walk. The previous custom properties only
+	/// decide which equal `vars` map is returned: a styled element takes the
+	/// style only when it holds that very map (the cascade would keep it), a
+	/// first style when the giver's was a first style too or the map is the
+	/// parent's (the one both cascades return then).
+	fn shared_style(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		parent: &Rc<ComputedStyle>,
+		blockify: bool,
+	) -> Option<Rc<ComputedStyle>> {
+		let n = &doc.nodes[node];
+		let styled = n.style.cache.styled;
+		self
+			.shared
+			.iter()
+			.find(|s| {
+				let vars = if styled {
+					Rc::ptr_eq(&n.style.base.vars, &s.style.vars)
+				} else {
+					s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
+				};
+				Rc::ptr_eq(&s.parent, parent)
+					&& s.blockify == blockify
+					&& vars
+					&& doc.nodes.get(s.source).is_some_and(|source| {
+						Rc::ptr_eq(&source.style.base, &s.style)
+							&& source.style.cache.matched == n.style.cache.matched
+					})
+			})
+			.map(|s| Rc::clone(&s.style))
+	}
+
+	/// Keeps `entry` for later elements, replacing the oldest when full.
+	fn keep_shared(&mut self, entry: Shared) {
+		if self.shared.len() < SHARED {
+			self.shared.push(entry);
+		} else {
+			self.shared[self.oldest] = entry;
+			self.oldest = (self.oldest + 1) % SHARED;
+		}
+	}
+
+	/// Drops the kept cascade results: the next walk may see other rules,
+	/// viewport or initial style, and the styles should not outlive their
+	/// elements.
+	fn forget_shared(&mut self) {
+		self.shared.clear();
+		self.oldest = 0;
+	}
+}
+
+/// A cascade result: another element's with the same inputs, or computed
+/// here.
+#[expect(
+	clippy::large_enum_variant,
+	reason = "lives for one element's restyle; boxing would add an allocation to every cascade"
+)]
+enum Cascaded {
+	/// Taken from [`Walk::shared_style`].
+	Shared(Rc<ComputedStyle>),
+	/// Computed by [`cascade`].
+	Own(ComputedStyle),
+}
+
+impl Cascaded {
+	/// The style as an `Rc`, allocating only one computed here.
+	fn into_rc(self) -> Rc<ComputedStyle> {
+		match self {
+			Self::Shared(style) => style,
+			Self::Own(style) => Rc::new(style),
+		}
+	}
+}
+
+impl std::ops::Deref for Cascaded {
+	type Target = ComputedStyle;
+
+	fn deref(&self) -> &ComputedStyle {
+		match self {
+			Self::Shared(style) => style.as_ref(),
+			Self::Own(style) => style,
+		}
+	}
 }
 
 /// Re-runs the cascade for dirty nodes, starts transitions for changed values
@@ -847,11 +984,9 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		walk.revealed = false;
 	}
 	doc.styles.walk = walk;
-	let nodes = &doc.nodes;
-	let roots = &mut doc.styles.hidden_roots;
-	roots.retain(|id| nodes.contains_key(*id));
+	update_hiding(doc);
 	// Nothing parks while every opted-in boundary shows.
-	if roots.iter().any(|&root| hides(nodes, root)) {
+	if !doc.styles.hiding.is_empty() {
 		anim::hide_deferred(doc);
 	}
 	// Generated-node bookkeeping during the walk may have re-set flags that the
@@ -896,10 +1031,10 @@ impl Document {
 		let cache = &mut self.nodes[node].style.cache;
 		if cache.defer_hidden != on {
 			cache.defer_hidden = on;
-			if on {
-				self.styles.hidden_roots.insert(node);
-			} else if !may_skip(&self.nodes[node]) {
-				self.styles.hidden_roots.remove(&node);
+			if on || may_skip(&self.nodes[node]) {
+				add_root(&mut self.styles, node);
+			} else {
+				drop_root(&mut self.styles, node);
 			}
 			self.mark_style(node);
 		}
@@ -981,9 +1116,75 @@ fn may_skip(node: &Node) -> bool {
 /// skip its contents (`on`).
 pub(crate) fn content_visibility_changed(doc: &mut Document, node: NodeId, on: bool) {
 	if on {
-		doc.styles.hidden_roots.insert(node);
-	} else if !doc.nodes[node].style.cache.defer_hidden {
-		doc.styles.hidden_roots.remove(&node);
+		add_root(&mut doc.styles, node);
+	} else if doc.nodes[node].style.cache.defer_hidden {
+		hiding_touched(doc, node);
+	} else {
+		drop_root(&mut doc.styles, node);
+	}
+}
+
+/// Registers `node` as a hidden boundary; the next restyle checks whether it
+/// hides.
+fn add_root(styles: &mut Styles, node: NodeId) {
+	styles.hidden_roots.insert(node);
+	styles.hiding_dirty.push(node);
+}
+
+/// Unregisters `node` as a hidden boundary, which then hides nothing.
+fn drop_root(styles: &mut Styles, node: NodeId) {
+	if styles.hidden_roots.remove(&node) && styles.hiding.remove(&node) {
+		styles.hiding_moved = true;
+	}
+}
+
+/// Drops a freed node from the hidden boundaries.
+pub(crate) fn freed(styles: &mut Styles, node: NodeId) {
+	if !styles.hidden_roots.is_empty() {
+		drop_root(styles, node);
+	}
+}
+
+/// Notes that an input of [`hides`] changed for `node` (its skipped state):
+/// the next restyle re-checks it if it is a hidden boundary.
+pub(crate) fn hiding_touched(doc: &mut Document, node: NodeId) {
+	let styles = &mut doc.styles;
+	if styles.hidden_roots.contains(&node) {
+		styles.hiding_dirty.push(node);
+	}
+}
+
+/// [`hiding_touched`] when `node`'s computed style goes from `old` to `new`
+/// and that changes what [`hides`] reads (`display: none`,
+/// `content-visibility: hidden`).
+fn restyled_boundary(doc: &mut Document, node: NodeId, old: &ComputedStyle, new: &ComputedStyle) {
+	if doc.styles.hidden_roots.is_empty() {
+		return;
+	}
+	let reads = |s: &ComputedStyle| {
+		(s.is(Property::Display, Keyword::None), s.is(Property::ContentVisibility, Keyword::Hidden))
+	};
+	if reads(old) != reads(new) {
+		hiding_touched(doc, node);
+	}
+}
+
+/// Re-checks [`hides`] for the boundaries whose inputs changed since the
+/// last restyle, not for every boundary, keeping `hiding` current.
+fn update_hiding(doc: &mut Document) {
+	let nodes = &doc.nodes;
+	let styles = &mut doc.styles;
+	for id in styles.hiding_dirty.drain(..) {
+		#[cfg(test)]
+		{
+			styles.hiding_examined += 1;
+		}
+		let now = styles.hidden_roots.contains(&id) && nodes.contains_key(id) && hides(nodes, id);
+		styles.hiding_moved |= if now {
+			styles.hiding.insert(id)
+		} else {
+			styles.hiding.remove(&id)
+		};
 	}
 }
 
@@ -993,29 +1194,11 @@ pub(crate) fn reveal_skipped(doc: &mut Document, node: NodeId) {
 	request_resolution(doc, node);
 }
 
-/// Whether the boundaries hiding now ([`hides`]) differ from `last` (sorted),
-/// which then becomes them: the answers of [`hidden_boundary_memo`] hold
-/// across passes until they do (or a subtree moves).
-pub(crate) fn hiding_changed(doc: &Document, last: &mut Vec<NodeId>) -> bool {
-	let nodes = &doc.nodes;
-	let hiding = || {
-		doc.styles
-			.hidden_roots
-			.iter()
-			.copied()
-			.filter(|&id| nodes.contains_key(id) && hides(nodes, id))
-	};
-	let mut count = 0;
-	let same = hiding().all(|id| {
-		count += 1;
-		last.binary_search(&id).is_ok()
-	}) && count == last.len();
-	if !same {
-		last.clear();
-		last.extend(hiding());
-		last.sort_unstable();
-	}
-	!same
+/// Whether the boundaries hiding ([`hides`]) changed since the last call:
+/// the answers of [`hidden_boundary_memo`] hold across passes until they do
+/// (or a subtree moves).
+pub(crate) fn hiding_changed(doc: &mut Document) -> bool {
+	std::mem::take(&mut doc.styles.hiding_moved)
 }
 
 /// Whether the pending restyle may change the computed style of `node` or an
@@ -1361,6 +1544,7 @@ fn visit(doc: &mut Document, root: NodeId, pass: Pass, walk: &mut Walk) {
 		}
 	}
 	walk.frames = frames;
+	walk.forget_shared();
 }
 
 /// Restyles `node`; returns the frame entering its children when the walk
@@ -1569,19 +1753,34 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let n = &doc.nodes[node];
 		let parent_style = parent.map(|p| Rc::clone(&doc.nodes[p].style.computed));
 		let blockify = node == root || parent_style.as_deref().is_some_and(is_flex_or_grid);
-		let hints = presentational_hints(n);
-		let new = cascade(&CascadeInput {
-			matched: &n.style.cache.matched,
-			pseudo: None,
-			inline: n.inline.as_deref(),
-			hints: &hints,
-			parent: parent_style.as_deref(),
-			initial: &doc.styles.initial,
-			viewport: doc.viewport,
-			blockify,
-			svg_content: n.tag().is_some_and(Tag::is_svg_content),
-			old_vars: styled.then_some(&n.style.base.vars),
-		});
+		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
+		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
+		// Without inline style, presentational hints (SVG) or an animation,
+		// the element's cascade reads only what an earlier element's may have
+		// read: identical siblings (code tokens, list rows) take one style.
+		let shares = !has_inline && !hinted && !animated && n.anim.overlay().is_empty();
+		let shared = parent_style
+			.as_ref()
+			.filter(|_| shares)
+			.and_then(|p| walk.shared_style(doc, node, p, blockify));
+		let reused = shared.is_some();
+		let new = if let Some(style) = shared {
+			Cascaded::Shared(style)
+		} else {
+			let hints = presentational_hints(n);
+			Cascaded::Own(cascade(&CascadeInput {
+				matched: &n.style.cache.matched,
+				pseudo: None,
+				inline: n.inline.as_deref(),
+				hints: &hints,
+				parent: parent_style.as_deref(),
+				initial: &doc.styles.initial,
+				viewport: doc.viewport,
+				blockify,
+				svg_content: n.tag().is_some_and(Tag::is_svg_content),
+				old_vars: styled.then_some(&n.style.base.vars),
+			}))
+		};
 		let own_vars = parent_style
 			.as_deref()
 			.is_none_or(|p| !Rc::ptr_eq(&new.vars, &p.vars));
@@ -1595,9 +1794,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				pass.vars
 			};
 		}
-		if !styled || *n.style.base != new {
+		if !styled || *n.style.base != *new {
 			base_changed = true;
-			let new = Rc::new(new);
+			let new = new.into_rc();
 			let old = (styled && !pass.fresh).then(|| Rc::clone(&n.style.base));
 			anim::style_changed(doc, node, old.as_deref(), &new);
 			doc.nodes[node].style.base = new;
@@ -1607,7 +1806,21 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			let base = Rc::clone(&n.style.base);
 			anim::style_changed(doc, node, None, &base);
 		}
-		doc.nodes[node].style.cache.own_vars = own_vars;
+		let cache = &mut doc.nodes[node].style.cache;
+		cache.own_vars = own_vars;
+		cache.had_inline = has_inline;
+		if shares
+			&& !reused
+			&& let Some(parent) = parent_style
+		{
+			walk.keep_shared(Shared {
+				source: node,
+				parent,
+				style: Rc::clone(&doc.nodes[node].style.base),
+				blockify,
+				first: !styled,
+			});
+		}
 	} else if resume_animation {
 		let base = Rc::clone(&doc.nodes[node].style.base);
 		anim::style_changed(doc, node, None, &base);
@@ -1620,7 +1833,17 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			.computed
 			.is(Property::Display, Keyword::None);
 
-	if need_cascade || change.inherit || style_dirty || rematch {
+	// Pseudo-element styles read the element's matched rules (unchanged
+	// without a re-match), its attributes (`attr()`; a change marks it) and,
+	// as their parent, its computed style the way its children's cascades
+	// do: a change of no inherited, explicitly inherited or custom property
+	// and not of `display` (`change.inherit` false) leaves them as they are,
+	// unless one reads the viewport (a resize re-cascades the element).
+	if style_dirty
+		|| rematch
+		|| change.inherit
+		|| (need_cascade && pseudo_reads_viewport(&doc.nodes[node].style))
+	{
 		update_pseudo_styles(doc, node);
 		sync_generated(doc, node);
 	}
@@ -1921,6 +2144,10 @@ fn sync_text(doc: &mut Document, node: NodeId) {
 		return;
 	};
 	let style = Rc::clone(&doc.nodes[parent].style.computed);
+	if !doc.styles.hidden_roots.is_empty() {
+		let old = Rc::clone(&doc.nodes[node].style.computed);
+		restyled_boundary(doc, node, &old, &style);
+	}
 	let n = &mut doc.nodes[node];
 	n.style.base = Rc::clone(&style);
 	n.style.computed = style;
@@ -2016,6 +2243,7 @@ fn finalize(
 	if was != is && doc.nodes[node].pseudo.is_none() {
 		crate::visibility::styled(doc, node, was, is);
 	}
+	restyled_boundary(doc, node, &old, &computed);
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;
@@ -2457,6 +2685,16 @@ fn update_pseudo_styles(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// Whether one of an element's pseudo-element styles reads the viewport
+/// (`vw` / `vh`): a resize re-cascades the element for it
+/// ([`viewport_changed`]).
+fn pseudo_reads_viewport(s: &NodeStyle) -> bool {
+	[&s.before, &s.after, &s.marker, &s.placeholder, &s.selection]
+		.into_iter()
+		.flatten()
+		.any(|p| p.reads_viewport)
+}
+
 /// Creates, updates or removes the generated child nodes of `host` to match
 /// its pseudo-element styles.
 fn sync_generated(doc: &mut Document, host: NodeId) {
@@ -2893,11 +3131,7 @@ pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
 		}
 		let n = &doc.nodes[node];
 		let s = &n.style;
-		let recascade = s.base.reads_viewport
-			|| [&s.before, &s.after, &s.marker, &s.placeholder, &s.selection]
-				.into_iter()
-				.flatten()
-				.any(|p| p.reads_viewport);
+		let recascade = s.base.reads_viewport || pseudo_reads_viewport(s);
 		if recascade {
 			doc.mark_cascade(node);
 		} else if s.computed.reads_viewport {

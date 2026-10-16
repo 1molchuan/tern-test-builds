@@ -69,6 +69,11 @@ fn generated(doc: &Document, host: NodeId, kind: PseudoElement) -> Option<NodeId
 		.find(|&c| doc.node(c).pseudo == Some(kind))
 }
 
+/// The base style of `node`.
+fn base(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
+	Rc::clone(&doc.node(node).style.base)
+}
+
 /// Text of a node's first child text node.
 fn first_text(doc: &Document, node: NodeId) -> Option<String> {
 	let &child = doc.children(node).first()?;
@@ -1580,9 +1585,13 @@ fn unchanged_inline_writes_restyle_nothing() {
 	writes(&mut doc, 4.0);
 	restyle(&mut doc);
 	writes(&mut doc, 4.0);
-	assert!(!doc.node(n).dirty.contains(Dirty::STYLE), "same values");
+	assert!(!doc.node(n).dirty.intersects(Dirty::STYLE | Dirty::CASCADE), "same values");
 	writes(&mut doc, 5.0);
-	assert!(doc.node(n).dirty.contains(Dirty::STYLE), "changed values");
+	let dirty = doc.node(n).dirty;
+	assert!(
+		dirty.contains(Dirty::CASCADE) && !dirty.contains(Dirty::STYLE),
+		"changed values re-cascade without re-matching: {dirty:?}"
+	);
 	assert_eq!(px(&style(&mut doc, n), Property::Top), 5.0);
 }
 
@@ -2093,6 +2102,49 @@ fn deferred_hidden_effects_resume_where_the_timeline_is() {
 }
 
 #[test]
+fn hiding_one_of_many_deferred_boundaries_rechecks_only_it() {
+	let mut doc = doc_with(
+		".pane.off{display:none}
+		 .spin{animation:fade 1000ms linear infinite}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	for _ in 0..50 {
+		let idle = el(&mut doc, body, Tag::Div, "pane off");
+		el(&mut doc, idle, Tag::Div, "spin");
+		doc.set_hidden_styles(idle, HiddenStyles::Deferred);
+	}
+	let pane = el(&mut doc, body, Tag::Div, "pane");
+	let spin = el(&mut doc, pane, Tag::Div, "spin");
+	let other = el(&mut doc, body, Tag::Div, "");
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	assert_eq!(doc.styles.hiding.len(), 50);
+	doc.now = 250.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	let opacity = |doc: &Document| doc.node(spin).style.computed.number(Property::Opacity);
+	assert_eq!(opacity(&doc), Some(0.25));
+
+	doc.styles.hiding_examined = 0;
+	doc.add_class(other, "x");
+	restyle(&mut doc);
+	assert_eq!(doc.styles.hiding_examined, 0, "no boundary changed: none is re-checked");
+	doc.add_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(doc.styles.hiding_examined, 1, "only the boundary that hid is re-checked");
+	assert_eq!(doc.styles.hiding.len(), 51);
+	doc.now = 2500.0;
+	assert!(!crate::anim::tick(&mut doc), "the hidden spinner runs no frames");
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	assert_eq!(doc.styles.hiding_examined, 2);
+	assert_eq!(doc.styles.hiding.len(), 50);
+	assert_eq!(opacity(&doc), Some(0.5), "the spinner resumes in phase");
+	assert_eq!(doc.anim.running(), [spin]);
+}
+
+#[test]
 fn revealing_an_ancestor_starts_the_css_animations_below() {
 	let mut doc = doc_with(
 		".off{display:none}
@@ -2397,4 +2449,109 @@ fn tag_names_round_trip() {
 	}
 	assert_eq!(Tag::from_name("blink"), None);
 	assert_eq!(Tag::from_name("DIV"), None);
+}
+
+/// Identical fresh siblings take one cascade result; a sibling whose rules
+/// differ, or that later changes them, gets its own.
+#[test]
+fn identical_siblings_share_one_style() {
+	let mut doc = doc_with(".tk{color:rgb(1,0,0)} .kw{color:rgb(2,0,0)}");
+	let body = doc.body();
+	let line = el(&mut doc, body, Tag::Div, "");
+	let a = el(&mut doc, line, Tag::Span, "tk");
+	let b = el(&mut doc, line, Tag::Span, "tk");
+	let c = el(&mut doc, line, Tag::Span, "tk kw");
+	restyle(&mut doc);
+	assert!(Rc::ptr_eq(&base(&doc, a), &base(&doc, b)), "identical siblings share");
+	assert!(!Rc::ptr_eq(&base(&doc, a), &base(&doc, c)), "other rules, other style");
+	assert_eq!(rgba(base(&doc, b).color(Property::Color))[0], 1);
+	assert_eq!(rgba(base(&doc, c).color(Property::Color))[0], 2);
+	doc.add_class(a, "kw");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 2);
+	assert!(!Rc::ptr_eq(&base(&doc, a), &base(&doc, b)), "a changed sibling stops sharing");
+	assert_eq!(rgba(base(&doc, b).color(Property::Color))[0], 1, "the other keeps its style");
+}
+
+/// A sibling with inline style, or with a running animation, runs its own
+/// cascade even where its values equal its siblings'.
+#[test]
+fn inline_or_animated_siblings_never_share() {
+	use crate::anim::{Fill, KeyframeSpec, Timing};
+	let mut doc = doc_with(".tk{margin-left:1px} .big{color:rgb(3,0,0)}");
+	let body = doc.body();
+	let line = el(&mut doc, body, Tag::Div, "");
+	let plain = el(&mut doc, line, Tag::Span, "tk");
+	let inline = el(&mut doc, line, Tag::Span, "tk");
+	let moving = el(&mut doc, line, Tag::Span, "tk");
+	doc.style(inline).set(Property::MarginLeft, 1.0);
+	restyle(&mut doc);
+	assert!(*base(&doc, plain) == *base(&doc, inline), "equal values");
+	assert!(!Rc::ptr_eq(&base(&doc, plain), &base(&doc, inline)), "inline style never shares");
+	assert!(Rc::ptr_eq(&base(&doc, plain), &base(&doc, moving)), "not animated yet");
+	let frames = vec![
+		KeyframeSpec {
+			offset: Some(0.0),
+			props: vec![(Property::Opacity, "0".into())],
+			..KeyframeSpec::default()
+		},
+		KeyframeSpec {
+			offset: Some(1.0),
+			props: vec![(Property::Opacity, "1".into())],
+			..KeyframeSpec::default()
+		},
+	];
+	let timing = Timing { duration: 1000.0, fill: Fill::Forwards, ..Timing::default() };
+	doc.animate(moving, frames, timing);
+	doc.now = 500.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	// The parent's inherited color changes: every sibling re-cascades.
+	doc.add_class(line, "big");
+	restyle(&mut doc);
+	for node in [plain, inline, moving] {
+		assert_eq!(rgba(base(&doc, node).color(Property::Color))[0], 3);
+	}
+	assert!(*base(&doc, plain) == *base(&doc, moving), "equal values");
+	assert!(!Rc::ptr_eq(&base(&doc, plain), &base(&doc, moving)), "animated never shares");
+	assert_eq!(doc.node(moving).style.computed.number(Property::Opacity), Some(0.5));
+}
+
+/// An inline write re-cascades with the cached matches; a non-inherited
+/// change keeps the pseudo-element styles, while an inherited one or a
+/// custom property reaches them and the descendants.
+#[test]
+fn inline_writes_recascade_without_rematching() {
+	let mut doc = doc_with(
+		".h{color:rgb(1,0,0)} .h::before{content:'x';margin-left:var(--x,0px)}
+		 .c{margin-left:var(--x,0px)}",
+	);
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "h");
+	let child = el(&mut doc, host, Tag::Div, "c");
+	doc.style(host).set(Property::Top, 1.0);
+	restyle(&mut doc);
+	let matched = doc.node(host).style.cache.matched.as_ptr();
+	let Some(before) = doc.node(host).style.before.clone() else {
+		panic!("::before generates a box");
+	};
+	doc.style(host).set(Property::Top, 2.0);
+	assert_eq!(px(&style(&mut doc, host), Property::Top), 2.0);
+	assert_eq!(doc.node(host).style.cache.matched.as_ptr(), matched, "no re-match");
+	let Some(kept) = doc.node(host).style.before.clone() else {
+		panic!("::before still generates a box");
+	};
+	assert!(Rc::ptr_eq(&kept, &before), "a non-inherited change keeps the pseudo-element style");
+	assert_eq!(rgba(kept.color(Property::Color))[0], 1);
+
+	doc.style(host).text(Property::Color, "rgb(5,0,0)");
+	restyle(&mut doc);
+	let Some(pseudo) = generated(&doc, host, PseudoElement::Before) else {
+		panic!("::before node");
+	};
+	assert_eq!(rgba(doc.node(pseudo).style.computed.color(Property::Color))[0], 5);
+
+	doc.style(host).var("--x", Length::Px(7.0));
+	assert_eq!(px(&style(&mut doc, child), Property::MarginLeft), 7.0, "descendants read it");
+	assert_eq!(px(&doc.node(pseudo).style.computed, Property::MarginLeft), 7.0);
+	assert_eq!(doc.node(host).style.cache.matched.as_ptr(), matched, "still no re-match");
 }

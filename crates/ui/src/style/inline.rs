@@ -586,7 +586,7 @@ impl Style<'_> {
 			node.inline = None;
 		}
 		if changed {
-			self.doc.mark_style(self.id);
+			self.doc.mark_cascade(self.id);
 		}
 		self
 	}

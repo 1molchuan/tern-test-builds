@@ -236,14 +236,15 @@ fn mark<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 		found.boxes.clear();
 		return found.unmark(cx.ui);
 	};
-	// Long Markdown and code lay out only what is near the viewport: their
-	// kinds bring the occurrence's part in, whatever is laid out now.
+	// Long Markdown, code and diffs lay out only what is near the viewport:
+	// their kinds bring the occurrence's part in, whatever is laid out now.
 	let prepared = found.hit.occurrence.as_ref().and_then(|(query, nth)| {
 		let node = cx.doc().get(&found.hit.id)?;
 		let mut mounted = cx.st.nodes.remove(&found.hit.id)?;
 		let target = match mounted.kind {
 			stencil_term::Kind::Md => kinds::md::reveal_hit(cx, node, &mounted, query, *nth),
 			stencil_term::Kind::Code => kinds::code::reveal_hit(cx, &mut mounted, query, *nth),
+			stencil_term::Kind::Diff => kinds::diff::reveal_hit(cx, &mounted, query, *nth),
 			_ => None,
 		};
 		cx.st.nodes.insert(found.hit.id.clone(), mounted);
@@ -333,6 +334,12 @@ fn occurrence<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query, nth: usize) -> 
 	};
 	ui.text_rects(pos(found.start, false), pos(found.end, true))
 		.into_vec()
+}
+
+/// The occurrences of `query` in element `el`'s own drawn text
+/// ([`drawn_text`]), as [`occurrence`] counts them.
+pub(crate) fn count<A: 'static>(ui: &Ui<A>, el: NodeId, query: &Query) -> usize {
+	query.find_in(&drawn_text(ui, el).0).count()
 }
 
 /// Element `el`'s own drawn text, with each text node's (start, node, byte

@@ -1040,6 +1040,7 @@ impl Document {
 	/// CSS boxes, repaint for `svg` elements and SVG content (whose children are
 	/// painted, not laid out).
 	fn children_dirty(&mut self, parent: NodeId) {
+		crate::visibility::restructured(self, parent);
 		if self.nodes[parent].tag() == Some(Tag::Svg) || self.is_svg_content(parent) {
 			self.mark_paint(parent);
 		} else {
@@ -1177,6 +1178,8 @@ impl Document {
 			stack.append(&mut n.children);
 			self.layout.freed(&n.layout);
 			anim::freed(&mut self.anim, node, &n.anim);
+			crate::visibility::freed(&mut self.visibility, node, &n.visibility);
+			style::freed(&mut self.styles, node);
 			self.glyph_effects.freed(node);
 			self.paint.remove_effects(node);
 			self.painter_timelines.remove(&node);
@@ -1382,7 +1385,7 @@ impl Document {
 		let new = (!new.is_empty()).then(|| Box::new(new));
 		if self.nodes[id].inline != new {
 			self.nodes[id].inline = new;
-			self.mark_style(id);
+			self.mark_cascade(id);
 		}
 	}
 
@@ -1486,8 +1489,10 @@ impl Document {
 		self.mark_ancestors(id);
 	}
 
-	/// Marks `id` for a cascade re-run with its cached selector matches (SVG
-	/// presentation attributes or the viewport its values read changed).
+	/// Marks `id` for a cascade re-run with its cached selector matches (its
+	/// inline style, SVG presentation attributes or the viewport its values
+	/// read changed). Selectors never test inline style (`[style]` sees only
+	/// attributes), so writing it cannot change what matches.
 	pub fn mark_cascade(&mut self, id: NodeId) {
 		self.changed(id);
 		self.nodes[id].dirty.insert(Dirty::CASCADE);

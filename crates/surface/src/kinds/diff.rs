@@ -27,19 +27,26 @@
 //! `div.sf-dl.{ctx|add|del} > span.sf-dg (number: the old one on a removed
 //! line, the new one otherwise) + span.sf-dm (marker) + span.sf-dt (text,
 //! `span.sf-em` for emphasis)`; split, `div.sf-dr > div.sf-dl.half` ×2, the
-//! same cells per side (`.nil` for the blank side).
+//! same cells per side (`.nil` for the blank side). A layout of more than
+//! [`GROUP`] rows puts them in `div.sf-dgrp` groups of [`GROUP`], each a
+//! `content-visibility: auto` box standing in at its rows' estimated
+//! height, so only the groups near view are laid out.
 
 use std::{ops::Range, rc::Rc};
 
 use serde_json::Value;
 use stencil_kit::highlight::{Grammar, Spans};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui, css::Length};
+use stencil_ui::{
+	HasUi, NodeId, ScrollBlock, Tag, Ui,
+	css::{Keyword, Length, Property},
+};
 
 use crate::{
+	find::{self, Query},
 	kinds::code::{self, Hl, Lit},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass, State},
+	view::{Cx, FitWhen, Mounted, Pass},
 };
 
 /// Cells past which `auto` shows old and new side by side: a 120-column
@@ -47,6 +54,12 @@ use crate::{
 pub const SPLIT_CELLS: f32 = 112.0;
 /// Lines longer than this (bytes) get no word emphasis.
 const EMPHASIS_MAX_BYTES: usize = 1000;
+/// Rows per lazy `div.sf-dgrp` group, and the most a layout draws ungrouped
+/// (kit's `FENCE_GROUP`).
+const GROUP: usize = 64;
+/// The vertical margins (CSS px) of a fold row (`.sf-dsep`), for group
+/// height estimates.
+const SEP_MARGINS: f32 = 6.0;
 
 /// What a diff line does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -449,6 +462,9 @@ struct DiffState {
 	///
 	/// [`Env::tab_width`]: crate::Env::tab_width
 	tab:     usize,
+	/// A row's estimated height (CSS px: one line) for lazy group
+	/// estimates, kept for redraws from [`fit`].
+	line:    f32,
 	/// The rows must be redrawn (new model or lost spans).
 	stale:   bool,
 }
@@ -548,8 +564,8 @@ fn indent(text: &str, tab: usize) -> Option<(usize, usize)> {
 
 /// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the
 /// gap is unknown or empty), and the enclosing function on the right.
-fn sep<A: 'static>(ui: &mut Ui<A>, body: NodeId, gap: usize, head: &str) {
-	let row = el(ui, body, Tag::Div, "sf-dsep");
+fn sep<A: 'static>(ui: &mut Ui<A>, parent: NodeId, gap: usize, head: &str) {
+	let row = el(ui, parent, Tag::Div, "sf-dsep");
 	ui.set_attr(row, "aria-hidden", "true");
 	let label = match gap {
 		0 => String::from("⋯"),
@@ -580,20 +596,76 @@ fn half<A: 'static>(
 		return;
 	};
 	ui.add_class(h, class);
-	let line = &model.sides[side][i];
-	let marker = match class {
-		"add" => "+",
-		"del" => "−",
-		_ => " ",
-	};
-	let t = cells(ui, h, marker, line, tab);
+	let t = cells(ui, h, marker(class), &model.sides[side][i], tab);
 	model.sides[side][i].el = Some(t);
 }
 
-/// Redraws every row in the unified or split layout.
+/// The marker cell of a line of class `class` (`add`, `del`, `ctx`).
+fn marker(class: &str) -> &'static str {
+	match class {
+		"add" => "+",
+		"del" => "−",
+		_ => " ",
+	}
+}
+
+/// One DOM row of a layout.
+#[derive(Clone, Copy)]
+enum Line {
+	/// Hunk `n`'s fold row.
+	Sep(usize),
+	/// Unified: line `.2` of side `.1`, class `.0` (`ctx`, `del`, `add`).
+	One(&'static str, usize, usize),
+	/// Split: the old and new halves (`None`: the blank side), a change
+	/// (`del` | `add`) or context.
+	Pair(bool, Option<usize>, Option<usize>),
+}
+
+/// The DOM rows of `rows` in the unified or split layout, in order: split
+/// pairs the i-th removed and i-th added line of a change block.
+fn lines(rows: &[Row], split: bool) -> Vec<Line> {
+	let mut out = Vec::with_capacity(rows.len());
+	let mut i = 0;
+	while i < rows.len() {
+		match rows[i] {
+			Row::Sep(k) => out.push(Line::Sep(k)),
+			Row::Ctx(o, n) if split => out.push(Line::Pair(false, Some(o), Some(n))),
+			Row::Del(_) | Row::Add(_) if split => {
+				let end = rows[i..]
+					.iter()
+					.position(|r| !matches!(r, Row::Del(_) | Row::Add(_)))
+					.map_or(rows.len(), |p| i + p);
+				let run = &rows[i..end];
+				let mut dels = run
+					.iter()
+					.filter_map(|r| if let Row::Del(o) = r { Some(*o) } else { None });
+				let mut adds = run
+					.iter()
+					.filter_map(|r| if let Row::Add(n) = r { Some(*n) } else { None });
+				loop {
+					let (o, n) = (dels.next(), adds.next());
+					if o.is_none() && n.is_none() {
+						break;
+					}
+					out.push(Line::Pair(true, o, n));
+				}
+				i = end;
+				continue;
+			},
+			Row::Ctx(_, n) => out.push(Line::One("ctx", 1, n)),
+			Row::Del(o) => out.push(Line::One("del", 0, o)),
+			Row::Add(n) => out.push(Line::One("add", 1, n)),
+		}
+		i += 1;
+	}
+	out
+}
+
+/// Redraws every row in the unified or split layout: more than [`GROUP`]
+/// rows go in lazy `div.sf-dgrp` groups of [`GROUP`] (see the module docs).
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 	ui.clear_children(dom.body);
-	let tab = s.tab;
+	let (tab, line) = (s.tab, s.line);
 	let m = &mut s.model;
 	for side in &mut m.sides {
 		for l in side.iter_mut() {
@@ -604,65 +676,84 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 		let empty = el(ui, dom.body, Tag::Div, "sf-diff-empty");
 		ui.append_text(empty, "No changes");
 	}
-	let rows = m.rows.clone();
-	let mut i = 0;
-	while i < rows.len() {
-		match rows[i] {
-			Row::Sep(k) => {
-				sep(ui, dom.body, m.gaps[k], &m.heads[k]);
-				i += 1;
+	let drawn = lines(&m.rows, split);
+	let grouped = drawn.len() > GROUP;
+	let mut parent = dom.body;
+	for (k, &row) in drawn.iter().enumerate() {
+		if grouped && k % GROUP == 0 {
+			// Stands in at one line per row (a fold row with its margins)
+			// until laid out; then at its measured height.
+			let px: f32 = drawn[k..drawn.len().min(k + GROUP)]
+				.iter()
+				.map(|r| {
+					if matches!(r, Line::Sep(_)) {
+						line + SEP_MARGINS
+					} else {
+						line
+					}
+				})
+				.sum();
+			parent = el(ui, dom.body, Tag::Div, "sf-dgrp");
+			ui.style(parent)
+				.set(Property::ContentVisibility, Keyword::Auto)
+				.text(Property::ContainIntrinsicHeight, &format!("auto {px}px"));
+		}
+		match row {
+			Line::Sep(h) => sep(ui, parent, m.gaps[h], &m.heads[h]),
+			Line::One(class, side, i) => {
+				let r = el(ui, parent, Tag::Div, "sf-dl");
+				ui.add_class(r, class);
+				let t = cells(ui, r, marker(class), &m.sides[side][i], tab);
+				m.sides[side][i].el = Some(t);
 			},
-			Row::Ctx(o, n) if split => {
-				let row = el(ui, dom.body, Tag::Div, "sf-dr");
-				half(ui, row, m, Some((0, o)), "ctx", tab);
-				half(ui, row, m, Some((1, n)), "ctx", tab);
-				i += 1;
-			},
-			Row::Del(_) | Row::Add(_) if split => {
-				let end = rows[i..]
-					.iter()
-					.position(|r| !matches!(r, Row::Del(_) | Row::Add(_)))
-					.map_or(rows.len(), |p| i + p);
-				let dels: Vec<usize> = rows[i..end]
-					.iter()
-					.filter_map(|r| if let Row::Del(o) = r { Some(*o) } else { None })
-					.collect();
-				let adds: Vec<usize> = rows[i..end]
-					.iter()
-					.filter_map(|r| if let Row::Add(n) = r { Some(*n) } else { None })
-					.collect();
-				for k in 0..dels.len().max(adds.len()) {
-					let row = el(ui, dom.body, Tag::Div, "sf-dr");
-					half(ui, row, m, dels.get(k).map(|&o| (0, o)), "del", tab);
-					half(ui, row, m, adds.get(k).map(|&n| (1, n)), "add", tab);
-				}
-				i = end;
-			},
-			Row::Ctx(_, n) => {
-				let row = el(ui, dom.body, Tag::Div, "sf-dl");
-				ui.add_class(row, "ctx");
-				let t = cells(ui, row, " ", &m.sides[1][n], tab);
-				m.sides[1][n].el = Some(t);
-				i += 1;
-			},
-			Row::Del(o) => {
-				let row = el(ui, dom.body, Tag::Div, "sf-dl");
-				ui.add_class(row, "del");
-				let t = cells(ui, row, "−", &m.sides[0][o], tab);
-				m.sides[0][o].el = Some(t);
-				i += 1;
-			},
-			Row::Add(n) => {
-				let row = el(ui, dom.body, Tag::Div, "sf-dl");
-				ui.add_class(row, "add");
-				let t = cells(ui, row, "+", &m.sides[1][n], tab);
-				m.sides[1][n].el = Some(t);
-				i += 1;
+			Line::Pair(change, o, n) => {
+				let (old, new) = if change {
+					("del", "add")
+				} else {
+					("ctx", "ctx")
+				};
+				let r = el(ui, parent, Tag::Div, "sf-dr");
+				half(ui, r, m, o.map(|o| (0, o)), old, tab);
+				half(ui, r, m, n.map(|n| (1, n)), new, tab);
 			},
 		}
 	}
 	s.split = Some(split);
 	s.stale = false;
+}
+
+/// The lazy row group drawing find occurrence `nth` of `query` and the
+/// occurrence's number within it, scrolled into view so it is laid out:
+/// counted in each group's drawn text as the find counts them in the
+/// block's, the last occurrence when the text holds fewer. `None` for a diff
+/// drawn ungrouped (or holding no occurrence).
+pub(crate) fn reveal_hit<A: HasUi>(
+	cx: &mut Cx<'_, A>,
+	m: &Mounted,
+	query: &Query,
+	nth: usize,
+) -> Option<(NodeId, usize)> {
+	let body = m.get::<DiffState>()?.dom?.body;
+	let ui = &*cx.ui;
+	let (mut before, mut last) = (0, None);
+	let mut target = None;
+	for &g in ui.children(body) {
+		if !ui.has_class(g, "sf-dgrp") {
+			continue;
+		}
+		let n = find::count(ui, g, query);
+		if nth < before + n {
+			target = Some((g, nth - before));
+			break;
+		}
+		if n > 0 {
+			last = Some((g, n - 1));
+		}
+		before += n;
+	}
+	let (group, nth) = target.or(last)?;
+	cx.ui.scroll_into_view(group, ScrollBlock::Nearest);
+	Some((group, nth))
 }
 
 /// Shows layout `split` on the block (and draws it when due).
@@ -705,6 +796,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		s.tab = tab;
 		s.stale = true;
 	}
+	s.line = cx.st.css(cx.st.line);
 	// The path only picks the grammar: the enclosing card's head names it.
 	s.path = p
 		.str("path")
@@ -726,11 +818,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 			s.stale = true;
 		}
-		// Scrolled back in: the spans it left as it unmounted.
+		// Scrolled back in, or shown again: the spans a block of these lines
+		// left as it unmounted.
 		let kept = grammar
 			.as_ref()
 			.filter(|_| fresh)
-			.and_then(|g| cx.st.memo.take(s.model.key(g)))
+			.and_then(|g| code::recall(s.model.key(g)))
 			.filter(|kept| kept.len() == s.model.sides.iter().map(Vec::len).sum::<usize>());
 		if let Some(kept) = kept {
 			for (l, spans) in s.model.sides.iter_mut().flatten().zip(kept) {
@@ -788,9 +881,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	show(cx.ui, root, s, dom, width / cell > SPLIT_CELLS);
 }
 
-/// Leaves a finished highlight's spans in the view's [`code::Memo`] as the
-/// block unmounts.
-pub fn unmount(st: &mut State, m: &mut Mounted) {
+/// Leaves a finished highlight's spans in the app-wide [`code::Memo`] as the
+/// block unmounts or its view goes.
+pub fn unmount(m: &mut Mounted) {
 	let Some(s) = m
 		.state
 		.as_mut()
@@ -811,7 +904,7 @@ pub fn unmount(st: &mut State, m: &mut Mounted) {
 		.map(|l| l.spans.take())
 		.collect();
 	if let Some(spans) = spans {
-		st.memo.put(key, spans);
+		code::remember(key, spans);
 	}
 }
 

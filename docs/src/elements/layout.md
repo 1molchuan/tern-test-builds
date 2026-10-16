@@ -55,7 +55,9 @@ its parent either. An empty stack with `grow > 0` is kept: it acts as a flexible
 
 **Large columns stay cheap.** Every child of a `col` below `main` is drawn, but one far from the viewport
 is not laid out: it holds the height it last had (an estimate from its text before it was ever shown), with
-`content-visibility: auto`. You do not opt in, and children keep their state as they scroll in and out.
+`content-visibility: auto`. You do not opt in, and children keep their state as they scroll in and out. The
+same holds for the body children of a `section`, a `card` (not its `head` child) and a framed `tool` below
+`main`; a clamped preview counts as the viewport, so what its clamp hides is not laid out either.
 
 **Build it:** `tern.ui.col(children)` (`gap = "sm"`) or `tern.ui.lines(children)` (`gap = "none"`, for lines of
 one text stream); see [UI Builders](../reference/ui.md#layout). Or `tern.ui.node("col", { gap = "md" }, children)`.

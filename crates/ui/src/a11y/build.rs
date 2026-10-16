@@ -5,10 +5,11 @@
 //! The walk is incremental. [`Cache`] keeps what it made of every node it
 //! visited (an [`Entry`]) and which of those nodes the platform holds.
 //! [`Cache::invalidate`] marks what recorded changes affect: a changed node
-//! goes stale with its ancestors (whose names may come from its content)
-//! and the elements naming or describing themselves after it (by `id` or
-//! `<label>`); a moved node refreshes its subtree's bounds and makes its
-//! scroll-container ancestors stale (their range follows their content).
+//! goes stale with the ancestors whose names come from their content (the
+//! others only gather their children again) and the elements naming or
+//! describing themselves after it (by `id` or `<label>`); a moved node
+//! refreshes its subtree's bounds (layout records a scroll container whose
+//! range its content changed, so its ancestors only descend to it).
 //! A visit rebuilds a stale entry or one built in another context, refreshes
 //! the bounds of a moved one, descends through one with invalidated
 //! descendants and reuses the rest as is. The update carries the nodes whose
@@ -24,8 +25,9 @@
 //! space stands: an element that only grew or shrank leaves its boxes alone
 //! (layout records the boxes it moves) and refreshes its inline content.
 //! Boxes whose place in their space follows what the walk does not descend
-//! for (sticky boxes, boxes placed outside their space root) are
-//! [`Cache::dependents`], refreshed on every geometry change.
+//! for (sticky boxes, fixed boxes in a space root's content space, boxes
+//! placed outside their space root) are [`Cache::dependents`], refreshed
+//! whenever a node above them changes or moves.
 
 use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
@@ -33,6 +35,7 @@ use accesskit::{
 };
 use glam::{Mat4, Vec3, Vec4};
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use super::{
 	Listeners, Names, WINDOW, key, names,
@@ -268,9 +271,12 @@ struct Frame {
 	/// Border box → its space ([`Walk::matrix`]); the identity for a space
 	/// root, whose children are placed in its own content space.
 	m:       Mat4,
-	/// Scroll offset (inline content is placed by it).
+	/// Scroll offset (inline content is placed by it); zero for a space
+	/// root, whose scroll moves none of its content in that space (see
+	/// [`Walk::frame`]).
 	scroll:  [f32; 2],
-	/// Painted scroll offset (child boxes are placed by it).
+	/// Painted scroll offset (child boxes are placed by it); zero for a
+	/// space root.
 	painted: [f32; 2],
 }
 
@@ -375,6 +381,9 @@ struct Scratch {
 	/// Walk-up marks of the invalidation pass on nodes without an entry
 	/// ([`Cache::bare`]).
 	bare:     FxHashMap<NodeId, u8>,
+	/// Whether a node is or is below a recorded node, memoized for the
+	/// invalidation pass ([`Cache::under`]).
+	under:    FxHashMap<NodeId, bool>,
 }
 
 /// What the incremental walk keeps between updates.
@@ -396,9 +405,10 @@ pub(super) struct Cache {
 	/// Elements with `aria-labelledby` or `aria-describedby`.
 	referrers:  FxHashSet<NodeId>,
 	/// Boxes whose place in their space follows the scroll or position of a
-	/// space root without their ancestors' frames changing: sticky boxes
-	/// and boxes placed outside their space root. Every geometry change
-	/// refreshes them.
+	/// space root without their ancestors' frames changing: sticky boxes,
+	/// fixed boxes in a space root's content space and boxes placed outside
+	/// their space root. A change or move of one of their ancestors (all
+	/// their place derives from) refreshes them.
 	dependents: FxHashSet<NodeId>,
 	/// Reused buffers.
 	scratch:    Scratch,
@@ -500,10 +510,14 @@ impl Cache {
 				self.touch_geometry(doc, id);
 			}
 		}
-		if !self.dependents.is_empty() && changes.values().any(|&bits| bits & MOVED != 0) {
+		if !self.dependents.is_empty() {
+			// Their place derives from their ancestors' boxes, scroll offsets
+			// and styles (the sticky scroller, the containing block, the
+			// space roots): what changed elsewhere leaves them be.
 			let dependents = std::mem::take(&mut self.dependents);
+			self.scratch.under.clear();
 			for &id in &dependents {
-				if doc.contains(id) {
+				if doc.contains(id) && self.under(doc, changes, id) {
 					self.touch_geometry(doc, id);
 				}
 			}
@@ -563,9 +577,35 @@ impl Cache {
 		freed && self.holders.keys().any(|&h| !doc.contains(h))
 	}
 
-	/// Node `id` changed: it goes stale with its ancestors (whose names may
-	/// come from its content). Collects the ids and `<label>`s among them
-	/// (elements naming themselves after those are renamed).
+	/// Whether node `id` or one of its ancestors is among the recorded
+	/// `changes` (memoized for the pass in [`Scratch::under`]).
+	fn under(&mut self, doc: &Document, changes: &FxHashMap<NodeId, u8>, id: NodeId) -> bool {
+		let under = &mut self.scratch.under;
+		let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
+		let mut at = Some(id);
+		let hit = loop {
+			let Some(node) = at else {
+				break false;
+			};
+			if let Some(&known) = under.get(&node) {
+				break known;
+			}
+			path.push(node);
+			if changes.contains_key(&node) {
+				break true;
+			}
+			at = doc.node(node).parent;
+		};
+		for node in path {
+			under.insert(node, hit);
+		}
+		hit
+	}
+
+	/// Node `id` changed: it goes stale with the ancestors whose names come
+	/// from their content; the others descend to it (gathering their
+	/// children again). Collects the ids and `<label>`s among them (elements
+	/// naming themselves after those are renamed).
 	fn touch_node<'d>(
 		&mut self,
 		doc: &'d Document,
@@ -586,7 +626,14 @@ impl Cache {
 			}
 			if let Some(e) = self.entries.get_mut(&node) {
 				let done = e.marked(pass, MARK_NODE);
-				e.stale = true;
+				// Nothing else of an ancestor's node reads its content: its
+				// role, states and other names are its own (or follow ids and
+				// `<label>`s, renamed below).
+				e.stale |= node == id
+					|| e
+						.out
+						.node()
+						.is_some_and(|ak| roles::from_content(ak.role()));
 				e.below |= node != id;
 				e.mark(pass, MARK_NODE);
 				if done {
@@ -612,7 +659,8 @@ impl Cache {
 	}
 
 	/// Node `id` moved: it refreshes its subtree's bounds; its ancestors
-	/// descend to it, scroll containers among them go stale.
+	/// descend to it. A scroll container whose range its content changed is
+	/// recorded itself (layout records a box whose scroll extent changed).
 	fn touch_geometry(&mut self, doc: &Document, id: NodeId) {
 		let pass = self.pass;
 		if let Some(e) = self.entries.get_mut(&id) {
@@ -620,11 +668,9 @@ impl Cache {
 		}
 		let mut at = doc.node(id).parent;
 		while let Some(node) = at {
-			let n = doc.node(node);
 			if let Some(e) = self.entries.get_mut(&node) {
 				let done = e.marked(pass, MARK_NODE | MARK_GEOMETRY);
 				e.below = true;
-				e.stale |= scrolls(n);
 				e.mark(pass, MARK_GEOMETRY);
 				if done {
 					break;
@@ -632,7 +678,7 @@ impl Cache {
 			} else if self.bare(node, MARK_GEOMETRY, MARK_NODE | MARK_GEOMETRY) {
 				break;
 			}
-			at = n.parent;
+			at = doc.node(node).parent;
 		}
 	}
 
@@ -1262,7 +1308,8 @@ impl Walk<'_> {
 				self.children(id, inner, moved, force);
 			}
 			let kids = self.cache.scratch.kids.split_off(start);
-			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), true, frame, false);
+			// Skipped content stays unwalked: a refresh does not expose it.
+			self.commit(id, ctx, Out::Ignored(kids), Vec::new(), !skipped, frame, false);
 			return;
 		};
 		let mut node = Node::new(role);
@@ -1632,14 +1679,16 @@ impl Walk<'_> {
 		false
 	}
 
-	/// Element `id`'s frame (it has a box).
+	/// Element `id`'s frame (it has a box). A space root's leaves its scroll
+	/// out: its boxes stay put in its content space as it scrolls (the
+	/// fixed ones that do not are [`Cache::dependents`]), and its inline
+	/// content, placed by its overscroll, refreshes when it scrolls itself
+	/// ([`Moved::of`]).
 	fn frame(&mut self, id: NodeId, n: &DomNode) -> Frame {
-		let m = if self.cache.scratch.roots.contains_key(&id) {
-			Mat4::IDENTITY
-		} else {
-			self.matrix(id)
-		};
-		Frame { m, scroll: n.scroll, painted: n.painted_scroll() }
+		if self.cache.scratch.roots.contains_key(&id) {
+			return Frame { m: Mat4::IDENTITY, scroll: [0.0; 2], painted: [0.0; 2] };
+		}
+		Frame { m: self.matrix(id), scroll: n.scroll, painted: n.painted_scroll() }
 	}
 
 	/// The content space → space matrix of element `id` (with a box, exposed
@@ -1695,13 +1744,14 @@ impl Walk<'_> {
 
 	/// `m`, a matrix into space `from`, as one into the space of `id`: the
 	/// same unless `id` is placed outside its space root (its layout parent
-	/// is above it). Records whether `id` (`sticky`: a sticky box) is one of
-	/// the [`Cache::dependents`].
-	fn in_space(&mut self, id: NodeId, from: Option<NodeId>, m: Mat4, sticky: bool) -> Mat4 {
+	/// is above it). Records whether `id` (`follows`: its place in its space
+	/// follows a scroll offset, see [`Self::matrix`]) is one of the
+	/// [`Cache::dependents`].
+	fn in_space(&mut self, id: NodeId, from: Option<NodeId>, m: Mat4, follows: bool) -> Mat4 {
 		let space = self.space(id);
 		let escaped = from != space;
 		let dependents = &mut self.cache.dependents;
-		if space.is_some() && (escaped || sticky) {
+		if space.is_some() && (escaped || follows) {
 			dependents.insert(id);
 		} else if !dependents.is_empty() {
 			dependents.remove(&id);
@@ -1720,23 +1770,25 @@ impl Walk<'_> {
 			return *m;
 		}
 		let doc = self.doc;
-		let (from, m) = match layout::layout_parent(doc, id) {
+		let (from, m, content) = match layout::layout_parent(doc, id) {
 			// Placed in a space root's content space: its scroll is left out.
 			Some(p) if self.cache.scratch.roots.contains_key(&p) => {
-				(Some(p), paint::to_parent_content(doc, id).1)
+				(Some(p), paint::to_parent_content(doc, id).1, true)
 			},
 			Some(p) => {
 				let m = self.matrix(p);
-				(self.space(p), m * paint::to_parent(doc, id).1)
+				(self.space(p), m * paint::to_parent(doc, id).1, false)
 			},
-			None => (None, paint::to_parent(doc, id).1),
+			None => (None, paint::to_parent(doc, id).1, false),
 		};
-		let sticky = doc
-			.node(id)
-			.style
-			.computed
-			.is(Property::Position, Keyword::Sticky);
-		let m = self.in_space(id, from, m, sticky);
+		// A sticky box follows its scroller's scroll, a fixed one in a space
+		// root's content space the root's (its frame leaves it out).
+		let follows = match doc.node(id).style.computed.keyword(Property::Position) {
+			Some(Keyword::Sticky) => true,
+			Some(Keyword::Fixed) => content,
+			_ => false,
+		};
+		let m = self.in_space(id, from, m, follows);
 		self.cache.scratch.matrices.insert(id, m);
 		m
 	}
