@@ -11,8 +11,8 @@
 //! `menu`).
 
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
-	paint,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton,
+	PointerType, Ui, paint,
 };
 
 use super::{MarkdownEditor, chrome, hooks, keys::Chord, overlay};
@@ -96,6 +96,7 @@ pub fn wire<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, view: NodeId, id: u64) 
 	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, ev));
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, ev));
 	ui.on(root, EventKind::PointerUp, move |app: &mut A, _ev| pointerup(app, id));
+	ui.on(root, EventKind::Click, move |app: &mut A, ev| tap(app, id, ev));
 	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _ev| {
 		let _ = with(app, id, |ed, ui, _| chrome::leave(ed, ui));
 	});
@@ -318,15 +319,38 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
 	ran == Some(true)
 }
 
+/// A press ([`press`]), taken unless a finger's: its primary press waits
+/// for the tap ([`tap`]), so a pan from it scrolls the document and a long
+/// press opens the context menu instead of selecting as it goes.
+fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+	if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
+		// Focus stays where it is: scrolling brings up no keyboard.
+		ev.keep_focus();
+		return;
+	}
+	if press(app, id, ev) {
+		ev.prevent();
+	}
+}
+
+/// A finger's tap: the primary press it held back ([`pointerdown`]).
+fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
+	if ev.pointer.kind == PointerType::Touch {
+		press(app, id, ev);
+	}
+}
+
 /// Primary press: the editor's (caret, words, blocks, atoms, task boxes,
 /// ⌘-click links, the margin); a link opens on any click while read-only;
-/// secondary: the context menu.
-fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
+/// secondary: the context menu, after a finger's long press selected the
+/// word under it. Whether the editor took the press.
+fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 	let (x, y, button, clicks, mods, target) =
 		(ev.x, ev.y, ev.button, ev.clicks, ev.mods, ev.target);
 	if !matches!(button, PointerButton::Primary | PointerButton::Secondary) {
-		return;
+		return false;
 	}
+	let touch = ev.pointer.kind == PointerType::Touch;
 	let mut out = Vec::new();
 	let took = with(app, id, |ed, ui, doc| {
 		// Kit's buttons (figures' Copy and Open) and the chrome take their
@@ -346,21 +370,27 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		let r = paint::client_rect(ui, ed.editor.root());
 		let x = if x > r.x { x.min(r.x + r.w - 1.0) } else { x };
 		let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
-		let took =
-			ed.editor
-				.pointer_down(ui, x, y, button, clicks, mods, &mut ed.kit.views(&hooks::<A>(id)));
+		let views = &mut ed.kit.views(&hooks::<A>(id));
+		if touch && button == PointerButton::Secondary {
+			ed.editor.select_word_at(ui, x, y, views);
+		}
+		let took = ed
+			.editor
+			.pointer_down(ui, x, y, button, clicks, mods, views);
 		ed.drain(ui, doc, &mut out);
 		if ed.editor.dragging() {
-			ed.drag_at = Some((x, y));
-			ui.set_pointer_capture(ed.root);
+			// A tap's press is over: no drag follows it.
+			if touch {
+				ed.editor.pointer_up();
+			} else {
+				ed.drag_at = Some((x, y));
+				ui.set_pointer_capture(ed.root);
+			}
 		}
 		ed.epoch = ui.now;
 		overlay::update(ed, ui);
 		took
 	});
-	if took == Some(true) {
-		ev.prevent();
-	}
 	for did in &mut out {
 		if let Did::Menu(mx, my) = *did {
 			let at = with(app, id, |ed, ui, _| MenuContext::Text {
@@ -377,6 +407,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		}
 	}
 	report(app, id, out);
+	took == Some(true)
 }
 
 /// Pointer moves: a drag extends the selection; otherwise the chrome's

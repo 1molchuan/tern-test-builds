@@ -630,6 +630,31 @@ impl Editor {
 		true
 	}
 
+	/// Selects the word at viewport point (`x`, `y`) (an inline leaf there is
+	/// node-selected); a point inside a range selection keeps it. A finger's
+	/// long press does this before its context menu, as iOS selects on a
+	/// hold.
+	pub fn select_word_at<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		x: f32,
+		y: f32,
+		views: &mut dyn NodeViews<A>,
+	) {
+		let Some(at) = self.view.pos_at_coords(ui, x, y) else {
+			return;
+		};
+		let sel = self.state.selection;
+		if !sel.empty() && (sel.from()..=sel.to()).contains(&at.pos) {
+			return;
+		}
+		let doc = self.state.doc.clone();
+		let word = input::word_selection(&doc, at.pos).or_else(|| input::clicked_leaf(&doc, at.inside));
+		if let Some(word) = word {
+			self.select(ui, word, Motion::default(), true, views);
+		}
+	}
+
 	/// The pointer moved to (`x`, `y`) with the primary button down: a drag
 	/// extends the selection to the point (by words after a double click),
 	/// scrolling the scroll container when the point is past its edge. The

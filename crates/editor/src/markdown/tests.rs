@@ -9,7 +9,8 @@ use std::{fmt::Write as _, sync::Arc};
 
 use stencil_textbuf::{Rope, Transaction, encoding};
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, Ui, gfx::Rect, paint,
+	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, Ui,
+	gfx::Rect, paint,
 };
 
 mod glue;
@@ -428,6 +429,54 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 			assert_eq!(app.head(), end, "a click at x {x} right of {line:?}");
 		}
 	}
+}
+
+#[test]
+fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
+	let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
+	let (button, mods) = (PointerButton::Primary, Modifiers::default());
+	let down = |x, y| InputEvent::PointerDown { x, y, button, clicks: 1, pointer: finger, mods };
+	let to = |x, y| InputEvent::PointerMove { x, y, pointer: finger, mods };
+	let up = |x, y| InputEvent::PointerUp { x, y, button, pointer: finger, mods };
+	let range = |app: &mut App| {
+		let sel = app.md().selection();
+		(sel.anchor.min(sel.head), sel.anchor.max(sel.head))
+	};
+
+	// A drag scrolls the document; the caret stays where it was.
+	let text = corpus(64 << 10);
+	let mut long = app(&text);
+	let root = long.md().root();
+	let before = range(&mut long);
+	long.send(down(400.0, 600.0));
+	for k in 1..=10 {
+		long.send(to(400.0, 40.0f32.mul_add(-(k as f32), 600.0)));
+	}
+	long.send(up(400.0, 200.0));
+	frame(&mut long, 16.0);
+	let scrolled = long.ui.node(root).scroll[1];
+	assert!(scrolled >= 300.0, "the drag scrolled the document by {scrolled}");
+	assert_eq!(range(&mut long), before, "the drag selected nothing");
+
+	// A tap puts the caret under the finger; a hold selects the word there.
+	let text = "Alpha beta gamma.\n";
+	let mut short = app(text);
+	let beta = text.find("beta").expect("beta");
+	goto(&mut short, beta + 2);
+	let rect = short.caret().expect("a caret");
+	let (x, y) = (rect.x + 1.0, rect.y + rect.h / 2.0);
+	goto(&mut short, 0);
+	short.send(down(x, y));
+	short.send(up(x, y));
+	frame(&mut short, 16.0);
+	assert_eq!(range(&mut short), (beta + 2, beta + 2), "the tap placed the caret");
+	goto(&mut short, 0);
+	short.send(down(x, y));
+	short.ui.update(16.0 + stencil_ui::input::LONG_PRESS_MS);
+	stencil_ui::run_callbacks(&mut short);
+	short.send(up(x, y));
+	frame(&mut short, 600.0);
+	assert_eq!(range(&mut short), (beta, beta + 4), "the hold selected the word");
 }
 
 #[test]
