@@ -15,28 +15,26 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Parked pane cards no longer stutter when first shown on high-resolution displays
+
 #### Tabs
 
-- Tiles and Float tabs fit their titles without trailing empty space; crowded Tiles tabs scroll at full width instead of shrinking first
+- Tiles and Float tabs fit their titles; crowded Tiles tabs scroll instead of shrinking
 
 #### omp & agent chats
 
-- Chats use less CPU while an agent works: its working indicator redraws on its own instead of the whole chat every frame
-
-#### Parked panes
-
-- Cards no longer hold up a frame the first time they show on a high-resolution display
+- Chats use less CPU while an agent works
 
 ### Fixed
 
-- Tern stops redrawing every frame once its sign-in screen closes, so it no longer uses power while nothing changes
-- Board blocks no longer lose cards when another program edits the file, such as an agent moving a ticket to Done: the cards already there stay shown, and sections folded in List stay folded
-- A notebook cell changed to another kind (Code, Markdown, Raw) stays in its place instead of jumping to the end of the notebook
+- Tern no longer uses power while idle after the sign-in screen closes
+- Boards keep their cards and folded sections when another program edits the file
+- Changing a notebook cell's kind no longer moves it to the end of the notebook
 
 #### omp & agent chats
 
-- With Fold tool calls on, a folded "Worked for …" row no longer draws over the tool call or message after it
-- omp's settings sheet (`/settings`) shows its pages as clean icons again, without a "…" beside each one
+- Folded "Worked for …" rows no longer overlap what follows them
+- `/settings` page icons no longer show a stray "…"
 
 ## 0.9.0
 

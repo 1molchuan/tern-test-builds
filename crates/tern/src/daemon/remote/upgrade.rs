@@ -14,7 +14,7 @@
 //! new build. Its windows reconnect at once, and its session daemon becomes
 //! the new build in place, every program running on.
 
-use std::{io, process::ExitCode, sync::Arc, thread};
+use std::{io, process::ExitCode, sync::Arc};
 
 use crossbeam_channel::Receiver;
 
