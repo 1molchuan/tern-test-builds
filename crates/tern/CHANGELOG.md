@@ -33,7 +33,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
 - iPad: Apple Pencil draws, clicks and selects again everywhere outside text fields, including on canvases, instead of every stroke being taken for handwriting
 - iPad: the bottom of the window no longer stays empty, as if the on-screen keyboard were up, while the keyboard is hidden (after switching tabs, for one)
-- Touchscreens: a finger scrolls Markdown documents instead of selecting text; tap to place the caret, touch and hold to select a word
+- Touchscreens: a finger scrolls Markdown documents and code files instead of selecting text; tap to place the caret, touch and hold to select a word
 - Float layout: with many tabs open, the tab pill stays inside the window, its tabs scroll, and the tab you open scrolls into view
 - Tiles layout: with many tabs open, tabs keep a readable width and scroll instead of shrinking to icons and covering +
 - Float layout with islands: the top of the window takes clicks again, so Settings' close button works

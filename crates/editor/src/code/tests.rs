@@ -490,7 +490,7 @@ fn page_keys_move_a_viewport_of_rows_keep_the_screen_row_and_stop_at_the_ends() 
 /// middle button.
 mod pointer {
 	use stencil_textbuf::{Selection, Selections};
-	use stencil_ui::Modifiers;
+	use stencil_ui::{Modifiers, PointerType};
 
 	use super::*;
 
@@ -556,6 +556,52 @@ mod pointer {
 
 	fn text(app: &App) -> String {
 		app.doc.text.text(0..app.doc.text.len()).into_owned()
+	}
+
+	#[test]
+	fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
+		let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
+		let send =
+			|app: &mut App, event: InputEvent| Ui::handle_input(app, |a| &mut a.ui, event);
+		let down = |(x, y): (f32, f32)| InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer: finger,
+			mods,
+		};
+		let to = |(x, y): (f32, f32)| InputEvent::PointerMove { x, y, pointer: finger, mods };
+		let up = |(x, y): (f32, f32)| InputEvent::PointerUp { x, y, button, pointer: finger, mods };
+
+		// A drag scrolls the file; the caret stays where it was.
+		let mut long = mounted(&"alpha beta gamma\n".repeat(400));
+		let (x, y) = cell(&mut long, (10, 6));
+		send(&mut long, down((x, y)));
+		for k in 1..=15u8 {
+			send(&mut long, to((x, f32::from(k).mul_add(-10.0, y))));
+		}
+		send(&mut long, up((x, y - 150.0)));
+		frame(&mut long, 32.0);
+		let scrolled = long.view.as_ref().expect("mounted").offset();
+		assert!(scrolled >= 100.0, "the drag scrolled the file by {scrolled}");
+		assert_eq!(primary(&long), (0, 0), "the drag selected nothing");
+
+		// A tap puts the caret under the finger; a hold selects the word there.
+		let mut short = mounted("alpha beta gamma\n");
+		let at = cell(&mut short, (0, 8));
+		send(&mut short, down(at));
+		send(&mut short, up(at));
+		frame(&mut short, 32.0);
+		assert_eq!(primary(&short), (8, 8), "the tap placed the caret");
+		select(&mut short, 0, 0);
+		send(&mut short, down(at));
+		short.ui.update(48.0 + stencil_ui::input::LONG_PRESS_MS);
+		stencil_ui::run_callbacks(&mut short);
+		send(&mut short, up(at));
+		frame(&mut short, 600.0);
+		assert_eq!(primary(&short), (6, 10), "the hold selected the word");
 	}
 
 	#[test]

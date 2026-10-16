@@ -2,9 +2,10 @@
 //! editing commands, pastes), the editor chords the text system has no
 //! command for, the mouse (click, word and line drags, ⌥ carets and column
 //! boxes, the middle button, ⌘-click links, dragging the selection's text,
-//! pointer shapes), the wheel and trackpad (pixel scrolling, rubber
-//! band, notches), pinch (font size) and the scrollbar. The key table is
-//! [`crate::keys`].
+//! pointer shapes), fingers (a pan scrolls and a flick coasts, a tap
+//! presses, a long press selects the word), the wheel and trackpad (pixel
+//! scrolling, rubber band, notches), pinch (font size) and the scrollbar.
+//! The key table is [`crate::keys`].
 //!
 //! Every handler re-borrows the view and its document through
 //! [`EditorHost::code`] and returns the borrow before calling back into the
@@ -12,13 +13,14 @@
 
 use smallvec::SmallVec;
 use stencil_kit::{
-	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
+	scroll::{self, AUTO_MS, Pan, Pull, SETTLE_MS},
 	scrollbar,
 };
 use stencil_platform::Keymap;
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, PointerType,
+	ScrollPhase, Ui,
 	css::{Property as P, TransformFn},
 };
 
@@ -42,6 +44,12 @@ pub(super) fn wire<A: EditorHost>(
 	ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, slot, ev));
 	ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| modifiers(app, id, slot, ev.mods));
 	ui.on(text, EventKind::PointerDown, move |app: &mut A, ev| pointerdown(app, id, slot, ev));
+	ui.on(text, EventKind::Click, move |app: &mut A, ev| tap(app, id, slot, ev));
+	ui.on(root, EventKind::PointerCancel, move |app: &mut A, _| {
+		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
+			view.pan = None;
+		}
+	});
 	ui.on(root, EventKind::PointerMove, move |app: &mut A, ev| pointermove(app, id, slot, ev));
 	ui.on(root, EventKind::PointerLeave, move |app: &mut A, _| {
 		if let Some(CodeMut { ui, view, doc }) = app.code(id, slot) {
@@ -318,11 +326,32 @@ impl CodeView {
 		self.scroll_px(ui, doc, 0.0, dy);
 	}
 
-	/// Drops the glide and any fraction of a wheel notch on ownership changes.
+	/// Drops the glide, a finger's flick and any fraction of a wheel notch on
+	/// ownership changes.
 	pub(super) const fn clear_wheel(&mut self) {
 		self.wheel_x.clear();
 		self.wheel_y.clear();
 		self.wheel = 0.0;
+		self.flick = None;
+	}
+
+	/// One frame of a finger's flick: it scrolls on as the finger did until
+	/// it stops or meets an end, where the band takes the rest.
+	pub(super) fn step_flick<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		doc: &crate::Document,
+		now: f64,
+	) {
+		let Some(mut flick) = self.flick.take() else {
+			return;
+		};
+		let (travel, on) = flick.step(now);
+		let moved = pan(ui, self, doc, travel, ScrollPhase::Changed);
+		if moved && on && self.band.over == 0.0 {
+			self.flick = Some(flick);
+			ui.wake_at(now);
+		}
 	}
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
@@ -480,6 +509,14 @@ impl CodeView {
 					self.drag_to(ui, doc, at, row, col);
 				}
 			},
+		}
+	}
+
+	/// Keeps released `drag`'s pick (word, line, everything) and the
+	/// selections it left for ⇧-click.
+	fn keep_pick(&mut self, drag: &Drag) {
+		if let DragMode::Pick(unit) = drag.mode {
+			self.pick = (unit != Unit::Char).then(|| (unit, drag.origin, self.sels.clone()));
 		}
 	}
 
@@ -1303,35 +1340,82 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 	}
 }
 
-/// Press: focus; the secondary button opens the menu; ⌘-click opens a link
-/// or path; the middle button makes a column box (a click pastes the
-/// primary selection); a primary press on a git marker shows its change,
-/// inside the primary selection holds it for a drag-and-drop, else picks
-/// ([`CodeView::press`]).
+/// A press ([`press`]), taken unless a finger's: its primary press waits
+/// for the tap ([`tap`]), so a pan from it scrolls the view
+/// ([`pointermove`]) and a long press opens the menu instead of selecting
+/// as it goes. A finger touching down stops a flick.
 fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
+		// Focus stays where it is: panning brings up no keyboard.
+		ev.keep_focus();
+		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
+			view.caught = view.flick.is_some();
+			view.clear_wheel();
+			view.pan = Some(Pan::new(ev.x, ev.y, ev.time));
+		}
+		return;
+	}
+	if press(app, id, slot, ev) {
+		ev.prevent();
+	}
+}
+
+/// A finger's tap: the primary press it held back ([`pointerdown`]), unless
+/// it touched down to catch a flick.
+fn tap<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
+	if ev.pointer.kind != PointerType::Touch {
+		return;
+	}
+	let caught = app
+		.code(id, slot)
+		.is_some_and(|CodeMut { view, .. }| std::mem::take(&mut view.caught));
+	if !caught && press(app, id, slot, ev) {
+		ev.prevent();
+	}
+}
+
+/// Press: focus; the secondary button opens the menu (after a finger's long
+/// press selected the word under it); ⌘-click opens a link or path; the
+/// middle button makes a column box (a click pastes the primary selection);
+/// a primary press on a git marker shows its change, inside the primary
+/// selection holds it for a drag-and-drop, else picks ([`CodeView::press`]).
+/// A finger's tap is released at once: no drag follows it. Whether the view
+/// took the press.
+fn press<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 	enum Then {
 		Nothing,
 		Menu(MenuContext),
 		Open(OpenTarget),
 		Moved,
 	}
+	let touch = ev.pointer.kind == PointerType::Touch;
 	let (then, x, y, mods) = {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
-			return;
+			return false;
 		};
 		view.clear_wheel();
 		view.focus(ui);
 		let Some((at, row, col)) = view.hit_at(ui, &doc, ev.x, ev.y) else {
-			return;
+			return false;
 		};
-		ev.prevent();
 		let in_gutter = ev.x < view.text_left(ui, &doc);
 		let secondary = ev.button == PointerButton::Secondary
 			|| (Keymap::HOST.ctrl_click_is_secondary()
 				&& ev.mods.ctrl
 				&& ev.button == PointerButton::Primary);
 		let then = if secondary {
-			if !view.sels.iter().any(|s| s.range().contains(&at)) {
+			let inside = view.sels.iter().any(|s| s.range().contains(&at));
+			if touch {
+				// A long press: the finger is done panning; outside the
+				// selection it selects the word under it, as iOS does.
+				view.pan = None;
+				if !inside {
+					let cell = view.map.hit(&doc.text, row, col.floor());
+					let r = select::unit_at(&doc.text, Unit::Word, cell);
+					let word = Selections::single(Selection::new(r.start, r.end));
+					view.set_selections(ui, &doc, word);
+				}
+			} else if !inside {
 				view.set_caret(ui, &doc, at);
 			}
 			Then::Menu(MenuContext::Text {
@@ -1366,7 +1450,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 			let line = doc.text.byte_to_line(at);
 			// A press on a fold chevron folds or unfolds its line.
 			if in_gutter && view.fold_press(ui, &doc, row, ev.x - origin.x) {
-				return;
+				return true;
 			}
 			// A press on a git marker: inline, it shows or hides the change's
 			// old lines; in the gutter lane alone (or for added lines), it
@@ -1380,20 +1464,22 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				} else {
 					view.open_peek(ui, &doc, line);
 				}
-				return;
+				return true;
 			}
 			// A press on a folded line's `⋯` chip unfolds it.
 			if !in_gutter && view.placeholder_press(ui, &doc, row, col) {
-				return;
+				return true;
 			}
 			// Drag-and-drop: a press inside the primary selection (one click,
-			// no ⇧, no ⌘ on Apple systems, an editable document) holds it; past
-			// the slop after `HOLD_MS` it drags the text, sooner it
-			// selects from the press; a release clicks.
+			// no ⇧, no ⌘ on Apple systems, an editable document; not a
+			// finger's tap, which only clicks) holds it; past the slop after
+			// `HOLD_MS` it drags the text, sooner it selects from the press; a
+			// release clicks.
 			let sel = view.sels.primary();
 			let cell = view.map.hit(&doc.text, row, col.floor());
 			let opens = Keymap::HOST == Keymap::Apple && ev.mods.meta;
-			let hold = !in_gutter
+			let hold = !touch
+				&& !in_gutter
 				&& ev.clicks <= 1
 				&& !ev.mods.shift
 				&& !opens
@@ -1416,6 +1502,9 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 					xy: (ev.x, ev.y),
 				};
 				view.press(ui, &doc, press);
+				if touch && let Some(drag) = view.end_drag(ui, &doc) {
+					view.keep_pick(&drag);
+				}
 				Then::Moved
 			}
 		} else {
@@ -1429,6 +1518,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		Then::Open(target) => app.open(id, &target, mods),
 		Then::Moved => app.selection_changed(id),
 	}
+	true
 }
 
 /// Force click (Force Touch) on a link or path: the host's peek of it
@@ -1522,13 +1612,22 @@ pub fn link_at(
 	})
 }
 
-/// Motion: pointer feedback (the gutter's arrow, a ⌘-link) and, over a git
-/// change, its hover bar. A drag extends; a held selection's text goes with
-/// the pointer past the slop; past the text's edges it auto-scrolls.
+/// Motion: a finger past the slop pans the view; pointer feedback (the
+/// gutter's arrow, a ⌘-link) and, over a git change, its hover bar. A drag
+/// extends; a held selection's text goes with the pointer past the slop;
+/// past the text's edges it auto-scrolls.
 fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
+	if ev.pointer.kind == PointerType::Touch
+		&& let Some(finger) = view.pan.as_mut()
+	{
+		if let Some(travel) = finger.to(ev.x, ev.y, ev.time) {
+			pan(ui, view, &doc, travel, ScrollPhase::None);
+		}
+		return;
+	}
 	view.pointer = Some((ev.x, ev.y));
 	if view.drag.is_none() {
 		let gutter = view.point_at(ui, &doc, ev.x, ev.y, ev.mods);
@@ -1623,6 +1722,8 @@ fn autoscroll<A: EditorHost>(app: &mut A, id: u64, slot: u32) {
 	}
 }
 
+/// A finger lifting off its pan: a stretched band springs back, a flick
+/// coasts on ([`CodeView::step_flick`]); its tap comes as a click ([`tap`]).
 /// Release of the drag's button: a held selection never dragged clicks
 /// where it was pressed; dragged text drops where the drop caret shows,
 /// moved, or copied with ⌥ (PC: Ctrl), as one undo step; a middle click
@@ -1633,6 +1734,20 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 			return;
 		};
+		if ev.pointer.kind == PointerType::Touch
+			&& let Some(finger) = view.pan.take()
+		{
+			// A stretched band springs back; else a flick coasts on.
+			if view.band.over != 0.0 {
+				let (phase, momentum) = (ScrollPhase::Ended, ScrollPhase::None);
+				overscroll(ui, view, (id, slot), phase, momentum, 0.0, false);
+			} else if let Some(flick) = finger.lift(ui, ev.time) {
+				view.flick = Some(flick);
+				let now = ui.now;
+				ui.wake_at(now);
+			}
+			return;
+		}
 		if view.drag.as_ref().is_none_or(|d| d.button != ev.button) {
 			return;
 		}
@@ -1662,8 +1777,8 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 				}
 				Did::Moved
 			},
-			DragMode::Pick(unit) => {
-				view.pick = (unit != Unit::Char).then(|| (unit, drag.origin, view.sels.clone()));
+			DragMode::Pick(_) => {
+				view.keep_pick(&drag);
 				Did::Moved
 			},
 			DragMode::Box(..) => Did::Moved,
@@ -1697,6 +1812,7 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
+	view.flick = None;
 	if ev.precise {
 		view.clear_wheel();
 	}
@@ -1756,22 +1872,46 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 	}
 	let hit_end = view.scroll_px(ui, &doc, dx, dy);
 	if scroll::bounces(ui) {
-		overscroll(ui, view, (id, slot), ev, dy as f32, hit_end);
+		overscroll(ui, view, (id, slot), ev.phase, ev.momentum, dy as f32, hit_end);
 	}
 }
 
-/// Follows a trackpad scroll step of `delta` px on the text's rubber band
-/// ([`scroll::Band`]); `past` when it hit an end. Stretches the band and
-/// schedules the spring back, or springs it back when the fingers lift.
+/// A finger's scroll `travel` (px per axis, positive toward the end), in
+/// `momentum` phase for its flick's steps: an inline view takes only the
+/// sideways travel (the document around it pans the rest), and past the
+/// vertical ends the band stretches (a flick's once). Whether the view
+/// moved.
+fn pan<A: EditorHost>(
+	ui: &mut Ui<A>,
+	view: &mut CodeView,
+	doc: &crate::Document,
+	[dx, dy]: [f64; 2],
+	momentum: ScrollPhase,
+) -> bool {
+	let dy = if view.layout == Layout::Inline { 0.0 } else { dy };
+	let before = (view.scroll_x, view.offset());
+	let hit_end = view.scroll_px(ui, doc, dx, dy);
+	if scroll::bounces(ui) {
+		let ids = (view.id, view.slot);
+		overscroll(ui, view, ids, ScrollPhase::None, momentum, dy as f32, hit_end);
+	}
+	(view.scroll_x, view.offset()) != before
+}
+
+/// Follows a precise scroll step of `delta` px (trackpad, or a finger's pan
+/// and flick) in gesture `phase` and `momentum` phase on the text's rubber
+/// band ([`scroll::Band`]); `past` when it hit an end. Stretches the band
+/// and schedules the spring back, or springs it back when the fingers lift.
 fn overscroll<A: EditorHost>(
 	ui: &mut Ui<A>,
 	view: &mut CodeView,
 	(id, slot): (u64, u32),
-	ev: &Event,
+	phase: ScrollPhase,
+	momentum: ScrollPhase,
 	delta: f32,
 	past: bool,
 ) {
-	let restart = match view.band.pull(delta, past, ev.phase, ev.momentum) {
+	let restart = match view.band.pull(delta, past, phase, momentum) {
 		Pull::Keep => return,
 		Pull::Release => {
 			if let Some(t) = view.settle.take() {

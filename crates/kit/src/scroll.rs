@@ -9,8 +9,16 @@
 //! once: it springs back [`SETTLE_MS`] after it first stretched the band,
 //! and the rest of the coast leaves the band alone ([`Band`]). Views
 //! rubber-band only when [`bounces`] says the document allows it.
+//!
+//! A view that scrolls itself (no CSS scroll container for the engine's
+//! touch pan) follows a finger with [`Pan`]: past
+//! [`TOUCH_SLOP`](stencil_ui::input::TOUCH_SLOP) its moves are scroll
+//! travel, and a quick lift leaves a [`Flick`] the view steps every frame.
 
-use stencil_ui::{Document, ScrollPhase};
+use stencil_ui::{
+	Document, ScrollPhase,
+	input::{FLING_DECAY, FLING_MIN, FLING_STOP, TOUCH_SLOP},
+};
 
 /// Interval of the selection auto-scroll while a drag is held past an edge
 /// (ms).
@@ -18,6 +26,8 @@ pub const AUTO_MS: f64 = 50.0;
 /// Quiet time after the last trackpad event before an overscroll springs
 /// back (ms).
 pub const SETTLE_MS: f64 = 110.0;
+/// How long a finger may rest before lifting and still flick (ms).
+const FLICK_REST_MS: f64 = 60.0;
 /// Farthest a view rubber-bands past an end (px).
 pub const OVER_MAX: f32 = 64.0;
 /// Share of the fingers' travel past an end the view follows.
@@ -93,6 +103,84 @@ impl Band {
 	pub const fn release(&mut self) {
 		self.over = 0.0;
 		self.spent = true;
+	}
+}
+
+/// A finger on a view that scrolls itself: its travel past [`TOUCH_SLOP`]
+/// scrolls the view (a pan, never a selection), and a lift while it still
+/// moves flicks ([`Pan::lift`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Pan {
+	/// Where it touched down (viewport px).
+	start:  [f32; 2],
+	/// Where it last was (viewport px).
+	at:     [f32; 2],
+	/// It moved past the slop: a pan, not a tap.
+	panned: bool,
+	/// When it last moved (document ms).
+	last:   f64,
+	/// Its velocity (px per ms, scroll-delta convention), smoothed over its
+	/// moves.
+	speed:  [f64; 2],
+}
+
+impl Pan {
+	/// A finger touching down at viewport (`x`, `y`) at `time` (ms).
+	#[must_use]
+	pub const fn new(x: f32, y: f32, time: f64) -> Self {
+		Self { start: [x, y], at: [x, y], panned: false, last: time, speed: [0.0; 2] }
+	}
+
+	/// The finger moved to (`x`, `y`) at `time`: the scroll travel since its
+	/// last move (px per axis, positive toward the end) once it panned,
+	/// `None` while it may still tap.
+	pub fn to(&mut self, x: f32, y: f32, time: f64) -> Option<[f64; 2]> {
+		let delta = [f64::from(self.at[0] - x), f64::from(self.at[1] - y)];
+		self.at = [x, y];
+		let dt = time - self.last;
+		if dt > 0.0 {
+			self.speed = [0, 1].map(|i| self.speed[i].mul_add(0.4, delta[i] / dt * 0.6));
+			self.last = time;
+		}
+		self.panned |= (x - self.start[0]).hypot(y - self.start[1]) > TOUCH_SLOP;
+		self.panned.then_some(delta)
+	}
+
+	/// The finger lifted at `time`: the flick it leaves on `doc`'s clock
+	/// when it panned and still moved faster than [`FLING_MIN`], unless
+	/// motion is reduced.
+	#[must_use]
+	pub fn lift(&self, doc: &Document, time: f64) -> Option<Flick> {
+		let fast = self.speed[0].hypot(self.speed[1]) >= f64::from(FLING_MIN);
+		(self.panned && fast && time - self.last <= FLICK_REST_MS && !doc.reduced_motion)
+			.then_some(Flick { speed: self.speed, last: doc.now })
+	}
+}
+
+/// A finger's flick coasting on after it lifted ([`Pan::lift`]), slowing by
+/// [`FLING_DECAY`] per ms as a scroll container's momentum does, until
+/// slower than [`FLING_STOP`]; the view also stops it at an end, a press or
+/// the wheel.
+#[derive(Clone, Copy, Debug)]
+pub struct Flick {
+	/// Velocity (px per ms, scroll-delta convention).
+	speed: [f64; 2],
+	/// When it last stepped (document ms).
+	last:  f64,
+}
+
+impl Flick {
+	/// Steps to `now`: the travel its decaying velocity covers since the last
+	/// step (px per axis, positive toward the end), and whether it goes on.
+	pub fn step(&mut self, now: f64) -> ([f64; 2], bool) {
+		let dt = (now - self.last).max(0.0);
+		self.last = now;
+		let rate = f64::from(FLING_DECAY);
+		// Exponential decay: the distance is the velocity's integral over `dt`.
+		let decay = rate.powf(dt);
+		let travel = self.speed.map(|v| v * (1.0 - decay) / -rate.ln());
+		self.speed = self.speed.map(|v| v * decay);
+		(travel, self.speed[0].hypot(self.speed[1]) >= f64::from(FLING_STOP))
 	}
 }
 

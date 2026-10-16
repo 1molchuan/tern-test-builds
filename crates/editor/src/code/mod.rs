@@ -502,6 +502,12 @@ pub struct CodeView {
 	band:            stencil_kit::scroll::Band,
 	/// The spring-back timer.
 	settle:          Option<TimerId>,
+	/// The finger on the text, while one is down: its pan scrolls the view.
+	pan:             Option<stencil_kit::scroll::Pan>,
+	/// A finger's flick coasting on, stepped every frame.
+	flick:           Option<stencil_kit::scroll::Flick>,
+	/// The finger down caught a flick: its tap does nothing, as iOS does.
+	caught:          bool,
 	/// Wheel travel not yet scrolled (px, for notches).
 	wheel:           f64,
 	/// Discrete wheel travel still gliding on each axis.
@@ -656,6 +662,9 @@ impl CodeView {
 			occur: occur::Occur::default(),
 			band: stencil_kit::scroll::Band::default(),
 			settle: None,
+			pan: None,
+			flick: None,
+			caught: false,
 			wheel: 0.0,
 			wheel_x: WheelScroll::default(),
 			wheel_y: WheelScroll::default(),
@@ -1769,6 +1778,7 @@ impl CodeView {
 			self.layout(ui, doc);
 		}
 		self.step_wheel(ui, doc, now);
+		self.step_flick(ui, doc, now);
 		self.want_highlight(doc);
 		self.blink(ui, now);
 		self.step_caret(ui, now);

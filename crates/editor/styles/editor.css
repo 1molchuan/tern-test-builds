@@ -84,6 +84,12 @@
 .ed-text {
 	position: absolute;
 	inset: 0;
+	/* The view pans itself under a finger (it scrolls without a scroll
+	   container); an inline view leaves vertical pans to the document. */
+	touch-action: pinch-zoom;
+	.ed-code.inline & {
+		touch-action: pan-y pinch-zoom;
+	}
 	&.gutter,
 	&.moving {
 		cursor: default;
