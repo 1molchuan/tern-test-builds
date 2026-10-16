@@ -1157,6 +1157,15 @@ impl Line {
 		&self.cells[..self.len.min(self.cells.len())]
 	}
 
+	/// Whether something was printed into one of the row's cells
+	/// ([`Cell::is_blank`]), reading none of its blank end.
+	pub(crate) fn has_text(&self) -> bool {
+		let cells = self.cells();
+		cells[..self.blank_from.min(cells.len())]
+			.iter()
+			.any(|c| !c.is_blank())
+	}
+
 	/// The row's cells for changing in any way; the row forgets where its
 	/// blank end starts.
 	pub(crate) fn cells_mut(&mut self) -> &mut Vec<Cell> {
