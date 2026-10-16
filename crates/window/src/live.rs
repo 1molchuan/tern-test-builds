@@ -1438,4 +1438,18 @@ impl<A: App> stencil_platform::App for Launch<A> {
 			window.wake(host);
 		}
 	}
+
+	#[cfg(target_os = "android")]
+	fn surface_destroyed(&mut self, host: &mut Host) {
+		if let Some(window) = &mut self.window {
+			window.surface_destroyed(host);
+		}
+	}
+
+	#[cfg(target_os = "android")]
+	fn surface_created(&mut self, host: &mut Host) {
+		if let Some(window) = &mut self.window {
+			window.surface_created(host);
+		}
+	}
 }

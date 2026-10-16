@@ -26,6 +26,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Android: returning to Tern after switching away no longer shows a black screen that only force-stopping the app cleared
+
 #### omp & agent chats
 
 - SVG figures and table charts far down a long chat no longer show as blank boxes
