@@ -202,7 +202,7 @@ pub fn refresh(n: &mut Node) {
 	if n.is_text() {
 		return;
 	}
-	let NodePaint { style, look, native, memo, .. } = &mut n.paint;
+	let NodePaint { style, look, native, memo, radii, .. } = &mut n.paint;
 	if !style
 		.as_ref()
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
@@ -210,8 +210,39 @@ pub fn refresh(n: &mut Node) {
 		native.borrow_mut().refresh(&n.style.computed);
 		*look = Look::of(&n.style.computed);
 		*style = Some(Rc::clone(&n.style.computed));
+		radii.set(None);
 	}
 	*memo.get_mut() = None;
+}
+
+/// The border-box radii of `n` at `w`×`h` ([`convert::radii`]): none for
+/// a box whose cached look is square, else cached in its [`NodePaint`] per
+/// size while its computed style is the one its look was derived from
+/// ([`refresh`] drops them with that style).
+pub fn radii(n: &Node, w: f32, h: f32) -> gfx::Radii {
+	let p = &n.paint;
+	if !p
+		.style
+		.as_ref()
+		.is_some_and(|style| Rc::ptr_eq(style, &n.style.computed))
+	{
+		return if Look::cached(n).is_none_or(|look| look.rounded) {
+			convert::radii(&n.style.computed, w, h)
+		} else {
+			gfx::Radii::ZERO
+		};
+	}
+	if !p.look.rounded {
+		return gfx::Radii::ZERO;
+	}
+	if let Some((size, radii)) = p.radii.get()
+		&& size == [w, h]
+	{
+		return radii;
+	}
+	let radii = convert::radii(&n.style.computed, w, h);
+	p.radii.set(Some(([w, h], radii)));
+	radii
 }
 
 /// Whether any `mask-image` layer is set.

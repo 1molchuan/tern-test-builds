@@ -15,11 +15,17 @@
 //! A fragment root ([`Document::set_fragment`]) paints its border-box
 //! content and descendants into its own [`gfx::Fragment`], in border-box
 //! local coordinates, recorded again only when something inside changed
-//! (its content generation, size, the device scale or an image it samples)
-//! and otherwise referenced as last recorded. Its own layer (opacity,
-//! transform, filters) and what it paints outside its border box (outer
-//! shadows, outline) stay in the parent. Inside a recording culling stops at
-//! the fragment's own box, never the clips around it. A windowed root
+//! (a repaint in its subtree, its size, the device scale or an image it
+//! samples) and otherwise referenced as last recorded. Its own layer
+//! (opacity, transform, filters) and what it paints outside its border box
+//! (outer shadows, outline) stay in the parent. Inside a recording culling
+//! stops at the fragment's own box, never the clips around it. A root
+//! nested in a recording and drawn there at a plain translation is a
+//! barrier: a change inside it records it alone, after the build painted,
+//! while the recording around it is kept (as long as the root is drawn
+//! there alike) and shows its newest recording, which the renderer is
+//! handed. Under a layer rastered at another scale than the device's, a
+//! nested root paints inline. A windowed root
 //! ([`Document::set_windowed_fragment`]) records only a window of its ink
 //! around what the clips around it show, so a tall one moved by layout (a
 //! terminal block scrolling by) keeps its recording while the window still
@@ -221,9 +227,12 @@ impl<'a> Emitter<'a> {
 		}
 	}
 
-	/// Paints every item of `plan`.
+	/// Paints every item of `plan`, then records the barrier roots inside
+	/// recordings it kept ([`Self::record_barriers`]).
 	pub fn run(&mut self, plan: &Plan) {
+		self.check_barriers(plan);
 		self.run_selected(plan, None);
+		self.record_barriers(plan);
 	}
 
 	/// Paints only `root` and its descendants. Ancestor effect layers and
@@ -322,12 +331,21 @@ impl<'a> Emitter<'a> {
 			}
 			match item {
 				Item::Push { node, geo, space } => {
-					if root.is_none()
-						&& let Some(end) = self.fragment_end(plan, at - 1)
-					{
-						self.fragment_root(plan, at - 1, end);
-						at = end + 1;
-						continue;
+					// Inside a recording, a layer rastered at another scale than
+					// the device's would resample a nested recording made at the
+					// device scale: the root paints inline there, as rastered.
+					let resampled = self.bound.is_some() && self.scale != self.device;
+					if root.is_none() {
+						if !resampled && let Some(end) = self.fragment_end(plan, at - 1) {
+							self.fragment_root(plan, at - 1, end);
+							at = end + 1;
+							continue;
+						}
+						// A fragment root painting inline is no barrier: a
+						// change inside it changes the recording around it.
+						if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
+							state.barrier = None;
+						}
 					}
 					let geo = plan.geos[geo as usize];
 					let transform = space.map(|s| plan.spaces[s as usize].transform);
@@ -459,6 +477,11 @@ impl<'a> Emitter<'a> {
 		let translation = plain
 			.then(|| geometry::as_translation(&layer.transform))
 			.flatten();
+		// Drawn at a plain translation, it is a barrier while drawn there alike.
+		let barrier = translation.and_then(|_| self.placement(plan, push));
+		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
+			state.barrier = if state.windowed { None } else { barrier };
+		}
 		let (origin, space) = if let Some(t) = translation {
 			// Nothing to composite: the fragment lands at the translation,
 			// its box snapping from there as from a layer's local origin.
@@ -484,6 +507,130 @@ impl<'a> Emitter<'a> {
 		if translation.is_none() {
 			self.close(plan);
 		}
+	}
+
+	/// Where fragment root context `plan.items[push..]` is drawn when it
+	/// paints through its recording at a plain translation as far as the
+	/// paint order tells ([`super::Placement`]; its style tells the rest).
+	/// `None` when it paints inline, or composites in a layer of its own for
+	/// a clip of its own, typed effects or more than a translation.
+	fn placement(&self, plan: &Plan, push: usize) -> Option<super::Placement> {
+		self.fragment_end(plan, push)?;
+		let (Item::Push { node, geo, space: Some(space) }, Item::Box { geo: inner, .. }) =
+			(plan.items[push], plan.items[push + 1])
+		else {
+			return None;
+		};
+		let plain = plan.geos[geo as usize].clip == plan.geos[inner as usize].clip
+			&& !self.doc.paint.has_effects(node);
+		let at = plain
+			.then(|| geometry::as_translation(&plan.spaces[space as usize].transform))
+			.flatten()?;
+		let n = self.doc.node(node);
+		Some(super::Placement {
+			at,
+			size: [n.layout.width, n.layout.height],
+			style: Rc::clone(&n.style.computed),
+		})
+	}
+
+	/// Before painting: the barrier roots that repainted themselves
+	/// ([`super::PaintState::barriers`]) and are no longer drawn as the
+	/// recordings around them drew them (moved, resized, restyled, painting
+	/// inline or gone from the order) make those recordings stale, up to the
+	/// first barrier, as a change inside them would.
+	fn check_barriers(&self, plan: &Plan) {
+		let checks = &self.doc.paint.barriers;
+		if checks.is_empty() {
+			return;
+		}
+		let mut found: smallvec::SmallVec<[(NodeId, usize); 4]> = smallvec::SmallVec::new();
+		for (at, item) in plan.items.iter().enumerate() {
+			if let Item::Push { node, .. } = *item
+				&& checks.contains(&node)
+			{
+				found.push((node, at));
+			}
+		}
+		for &node in checks {
+			let now = found
+				.iter()
+				.find(|&&(n, _)| n == node)
+				.and_then(|&(_, at)| self.placement(plan, at));
+			let mut fragments = self.doc.paint.fragments.borrow_mut();
+			let kept = fragments
+				.get(&node)
+				.and_then(|state| state.barrier.as_ref())
+				.zip(now.as_ref())
+				.is_some_and(|(was, now)| was.same(now));
+			if kept {
+				continue;
+			}
+			if let Some(state) = fragments.get_mut(&node) {
+				state.barrier = None;
+			}
+			for at in self.doc.ancestors(node) {
+				if let Some(state) = fragments.get_mut(&at) {
+					state.stale = true;
+					if state.barrier.is_some() {
+						break;
+					}
+				}
+			}
+		}
+	}
+
+	/// After painting: records afresh the barrier roots
+	/// ([`super::Fragmented::barrier`]) still stale, those inside recordings
+	/// the build kept (outermost first: one recorded holds those inside it).
+	/// Each draws through the reference the kept recording holds, its newest
+	/// recording published to the renderer ([`Self::record`]).
+	fn record_barriers(&mut self, plan: &Plan) {
+		let pending = |doc: &Document, node: NodeId| {
+			doc.paint
+				.fragments
+				.borrow()
+				.get(&node)
+				.is_some_and(|state| state.stale && state.barrier.is_some())
+		};
+		if !self
+			.doc
+			.paint
+			.fragments
+			.borrow()
+			.values()
+			.any(|state| state.stale && state.barrier.is_some())
+		{
+			return;
+		}
+		let mut at = 0;
+		while at < plan.items.len() {
+			if let Item::Push { node, .. } = plan.items[at]
+				&& pending(self.doc, node)
+				&& let Some(end) = self.fragment_end(plan, at)
+			{
+				self.top();
+				self.record(plan, at, end, None);
+				at = end + 1;
+				continue;
+			}
+			at += 1;
+		}
+	}
+
+	/// Returns to the top of the window scene, outside every layer and clip,
+	/// to record a fragment on its own.
+	fn top(&mut self) {
+		self.capture_root = None;
+		self.capture_local = false;
+		self.clips.active.clear();
+		self.clips.layers.clear();
+		self.start = 0;
+		self.base = NO_CLIP;
+		self.synced = None;
+		self.view = None;
+		self.scale = self.device;
+		self.offset = [0.0; 2];
 	}
 
 	/// The recording of fragment root context `plan.items[push..=end]` (see
@@ -512,7 +659,6 @@ impl<'a> Emitter<'a> {
 		};
 		let n = self.doc.node(node);
 		let whole = gfx::Rect::new(0.0, 0.0, n.layout.width, n.layout.height);
-		let generation = n.paint.generation;
 		let windowed = self
 			.doc
 			.paint
@@ -533,7 +679,7 @@ impl<'a> Emitter<'a> {
 				.get_mut(&node)
 				.expect("fragment roots keep their state");
 			state.used = self.frame;
-			let current = !state.stale && state.generation == generation && state.scale == self.device;
+			let current = !state.stale && state.scale == self.device;
 			let covers =
 				want.map_or(state.window == whole, |w| w.is_empty() || within(&w, &state.window));
 			match state.last.take() {
@@ -657,11 +803,15 @@ impl<'a> Emitter<'a> {
 			state.last = Some(Arc::clone(&fragment));
 			state.spare = spare;
 			state.version = version;
-			state.generation = generation;
 			state.scale = self.device;
 			state.stale = false;
 			state.images = images;
 			state.window = window;
+			// A recording around it may be kept, drawing this one through
+			// its older reference.
+			if state.barrier.is_some() {
+				self.renderer.publish_fragment(&fragment);
+			}
 		}
 		self.counts.recorded += 1;
 		(fragment, [window.x, window.y])
@@ -702,16 +852,7 @@ impl<'a> Emitter<'a> {
 				SnapshotError::NoPaintBox
 			}
 		})?;
-		self.capture_root = None;
-		self.capture_local = false;
-		self.clips.active.clear();
-		self.clips.layers.clear();
-		self.start = 0;
-		self.base = NO_CLIP;
-		self.synced = None;
-		self.view = None;
-		self.scale = self.device;
-		self.offset = [0.0; 2];
+		self.top();
 		Ok(self.record(plan, push, end, None).0)
 	}
 
@@ -1018,9 +1159,12 @@ impl<'a> Emitter<'a> {
 		let source = self.canvas;
 		let propagated = source != doc.root();
 		let paints_canvas = node == doc.root() && propagated;
+		// Only a box glyph effects touch may anchor one: a probe spares
+		// scanning every effect for each box without text.
+		let affected = crate::glyph_effect::affects_subtree(doc, node);
 		let has_inline = n.layout.inline.is_some()
 			|| !n.layout.anonymous.is_empty()
-			|| crate::glyph_effect::has_effects(doc, node);
+			|| (affected && crate::glyph_effect::has_effects(doc, node));
 		let svg = n.tag() == Some(crate::Tag::Svg) && !n.children.is_empty();
 		let particles = look.particles;
 		let extension = look.extension && doc.paint.extensions.contains(node);
@@ -1032,7 +1176,7 @@ impl<'a> Emitter<'a> {
 		}
 		let cull = self.cull
 			&& !particles
-			&& !crate::glyph_effect::affects_subtree(doc, node)
+			&& !affected
 			&& !doc.paint.has_effects(node)
 			&& cullable(doc, node, n);
 		let clips = view;

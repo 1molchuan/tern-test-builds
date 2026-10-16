@@ -1417,6 +1417,14 @@ impl Renderer {
 		self.fragments.remove(&self.sh, id);
 	}
 
+	/// Draws `fragment` wherever a scene references an older version of its
+	/// id, until a newer one is published or [`Self::remove_fragment`]: a
+	/// recording kept while a fragment it references recorded alone shows
+	/// that fragment's newest recording. Between frames.
+	pub fn publish_fragment(&mut self, fragment: &Arc<crate::Fragment>) {
+		self.fragments.publish(fragment);
+	}
+
 	/// Drops the canvases of fragments no window frame drew for longer than
 	/// they are kept (wall time: idle windows age them too); returns how long
 	/// until the next one would go, to run this again then (`None`: none is

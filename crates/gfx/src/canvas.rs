@@ -24,10 +24,10 @@
 //! cost estimate (its last measured render, finishing its commands
 //! included, else [`CMD_MS`] per command); when a level's read-only
 //! canvases cost enough that handing some over ([`HANDOFF_MS`] each) ends
-//! the level sooner ([`offload`]), those go to the shared interactive pool
-//! (`stencil_thread::pool`, as the frame waits on them), each encoding
-//! into a command buffer of its own, while the
-//! caller renders the rest and then takes back the jobs no pool thread
+//! the level sooner ([`offload`]), those go to the renderer's dedicated
+//! interactive planning threads ([`Planners`], parked on a condvar between
+//! jobs), each encoding into a command buffer of its own, while the
+//! caller renders the rest and then takes back the jobs no planning thread
 //! started ([`Batch`]); otherwise, and always on wasm32, canvases
 //! render in turn on the caller's thread. Canvases rendered on the caller's
 //! thread record into one shared command encoder, which the root (or
@@ -37,7 +37,7 @@
 //! below in submission. Their frame-data copies (the root's too) go to one
 //! more encoder submitted first ([`Rendered::uploads`]), so they run in one
 //! transfer section rather than each splitting the passes; a fragment
-//! canvas whose plan encodes nothing uploads nothing. Pool jobs own what
+//! canvas whose plan encodes nothing uploads nothing. Planning jobs own what
 //! they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
@@ -105,14 +105,16 @@ const RETAIN_AGE: Duration = Duration::from_secs(30);
 /// measured render to go by (never rendered, or redrawing in full).
 #[cfg(not(target_arch = "wasm32"))]
 const CMD_MS: f64 = 0.001;
-/// Cost (ms) of handing a canvas to a pool job and taking it back
+/// Cost (ms) of handing a canvas to a planning job and taking it back
 /// (queueing, moving the canvas, a command encoder and buffer of its own
 /// with its own finish and submission, the caller's encoder cut early): a
-/// canvas cheaper than it never leaves the caller's thread. Waking a pool
-/// thread is not in it: the caller runs the jobs none started in time.
+/// canvas cheaper than it never leaves the caller's thread. Waking a
+/// planning thread is not in it: the caller runs the jobs none started in
+/// time.
 #[cfg(not(target_arch = "wasm32"))]
 const HANDOFF_MS: f64 = 0.25;
-/// Most pool threads [`offload`] plans a level's handed-over canvases on.
+/// Most planning threads ([`Planners`]) [`offload`] plans a level's
+/// handed-over canvases on.
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_LANES: usize = 4;
 
@@ -1803,13 +1805,19 @@ type Encoded = (wgpu::CommandBuffer, u32, bool);
 /// [`RETAIN_AGE`] ([`Self::end_frame`], [`Self::trim`]).
 #[derive(Debug, Default)]
 pub struct Fragments {
-	map:    FxHashMap<FragmentId, FragCanvas>,
+	map:      FxHashMap<FragmentId, FragCanvas>,
 	/// Canvases created so far: seeds each new canvas's generations, so a
 	/// canvas made again for an id never repeats a generation of the one
 	/// dropped before it (parents key their copies by id and generation).
-	born:   u64,
+	born:     u64,
+	/// Recordings published newer than the references scenes may still hold
+	/// ([`Self::publish`]): the newest version of their id is drawn.
+	newest:   FxHashMap<FragmentId, Arc<Fragment>>,
 	/// Scratch of [`Self::end_frame`]: the canvases the frame did not draw.
-	hidden: Vec<Hidden>,
+	hidden:   Vec<Hidden>,
+	/// Threads planning the canvases a parallel level hands over.
+	#[cfg(not(target_arch = "wasm32"))]
+	planners: Planners,
 }
 
 /// A fragment canvas the last window frame did not draw ([`retained`]).
@@ -1841,14 +1849,22 @@ fn retained(now: Instant, budget: u64, max_age: Duration, hidden: &mut [Hidden])
 
 /// Records in `latest` the newest recording of every fragment `scene`
 /// references, nested ones included (up to [`MAX_DEPTH`] levels).
-fn latest_versions(scene: &Scene, depth: usize, latest: &mut FxHashMap<FragmentId, Arc<Fragment>>) {
+/// A version [`Fragments::publish`]ed for a referenced id stands for every
+/// older one.
+fn latest_versions(
+	scene: &Scene,
+	depth: usize,
+	published: &FxHashMap<FragmentId, Arc<Fragment>>,
+	latest: &mut FxHashMap<FragmentId, Arc<Fragment>>,
+) {
 	if depth >= MAX_DEPTH {
 		return;
 	}
-	for cmd in &scene.cmds {
-		let Cmd::Fragment { fragment, .. } = cmd else {
-			continue;
-		};
+	for fragment in scene.fragments() {
+		let fragment = published
+			.get(&fragment.id)
+			.filter(|newer| newer.version > fragment.version)
+			.unwrap_or(fragment);
 		if latest
 			.get(&fragment.id)
 			.is_some_and(|f| f.version >= fragment.version)
@@ -1856,7 +1872,7 @@ fn latest_versions(scene: &Scene, depth: usize, latest: &mut FxHashMap<FragmentI
 			continue;
 		}
 		latest.insert(fragment.id, Arc::clone(fragment));
-		latest_versions(&fragment.scene, depth + 1, latest);
+		latest_versions(&fragment.scene, depth + 1, published, latest);
 	}
 }
 
@@ -1873,10 +1889,7 @@ fn post_order(
 	if stack.len() >= MAX_DEPTH {
 		return;
 	}
-	for cmd in &scene.cmds {
-		let Cmd::Fragment { fragment, .. } = cmd else {
-			continue;
-		};
+	for fragment in scene.fragments() {
 		let id = fragment.id;
 		if stack.contains(&id) {
 			continue;
@@ -2052,7 +2065,7 @@ fn ms_since(start: web_time::Instant) -> f64 {
 }
 
 /// Which of a dependency level's read-only canvases, of estimated render
-/// costs `costs` (ms), go to `workers` pool threads while the caller's
+/// costs `costs` (ms), go to `workers` planning threads while the caller's
 /// thread renders the others. Costliest first, each canvas goes where it
 /// would be done soonest: the caller's thread, or the least loaded thread
 /// at [`HANDOFF_MS`] more (ties stay on the caller, and so does every
@@ -2084,10 +2097,10 @@ fn offload(costs: &[f64], workers: usize) -> Vec<bool> {
 	off
 }
 
-/// Pool threads a level can hand canvases to: one less than the available
-/// parallelism (the caller's thread renders too), at most [`MAX_LANES`]
-/// and at least one. Read once: the query is a syscall (cgroup files on
-/// Linux), and the pool it sizes for does not grow either.
+/// Planning threads a level can hand canvases to ([`Planners`]): one less
+/// than the available parallelism (the caller's thread renders too), at
+/// most [`MAX_LANES`] and at least one. Read once: the query is a syscall
+/// (cgroup files on Linux), and the planners it sizes do not grow either.
 #[cfg(not(target_arch = "wasm32"))]
 fn lanes() -> usize {
 	static LANES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
@@ -2178,7 +2191,7 @@ impl Fragments {
 		scale: f32,
 	) -> Schedule {
 		let mut latest = FxHashMap::default();
-		latest_versions(scene, 0, &mut latest);
+		latest_versions(scene, 0, &self.newest, &mut latest);
 		if latest.is_empty() {
 			return Schedule::default();
 		}
@@ -2483,7 +2496,7 @@ impl Fragments {
 
 	/// Renders a level's read-only canvases `readers` concurrently when
 	/// [`offload`] sends some of them, by their cost estimates, to the
-	/// interactive pool: those there and the rest on the caller's thread
+	/// planning threads: those there and the rest on the caller's thread
 	/// ([`Self::render_parallel`]).
 	/// Returns the canvases left to render in turn on the caller's thread:
 	/// none when the level went parallel, else all of `readers`.
@@ -2516,19 +2529,20 @@ impl Fragments {
 			.collect();
 		let mut at = off.iter();
 		readers.retain(|_| at.next() == Some(&false));
-		tracing::trace!(pooled = remote.len(), caller = readers.len(), "fragment level in parallel");
+		tracing::trace!(remote = remote.len(), caller = readers.len(), "fragment level in parallel");
 		self.render_parallel(sh, device, views, schedule, (&remote, &readers), stamp, out);
 		Vec::new()
 	}
 
 	/// Renders one level's read-only canvases concurrently: `remote` as
-	/// jobs of the interactive pool, each into a command buffer of its own,
-	/// and `local` on the caller's thread meanwhile, into `out`'s open
-	/// encoder, after which the caller runs the jobs no pool thread started
-	/// yet itself ([`Batch`]). That encoder is cut first: the jobs' buffers
-	/// follow every level below in submission (and precede the encoder
-	/// opened next, which holds this
-	/// level's later canvases, the levels above and the frame's own canvas).
+	/// jobs of the planning threads ([`Planners`], started on the first such
+	/// level), each into a command buffer of its own, and `local` on the
+	/// caller's thread meanwhile, into `out`'s open encoder, after which the
+	/// caller runs the jobs no planning thread started yet itself and waits,
+	/// parked, for those running ([`Batch`]). That encoder is cut first: the
+	/// jobs' buffers follow every level below in submission (and precede the
+	/// encoder opened next, which holds this level's later canvases, the
+	/// levels above and the frame's own canvas).
 	/// The first canvas sent takes the start timestamp `stamp` when no pass
 	/// took it yet; the jobs' buffers go out in send order. A
 	/// canvas whose plan panicked in a job is dropped (the next frame
@@ -2547,7 +2561,9 @@ impl Fragments {
 		self.cut(out);
 		let mut results: Vec<Option<(FragmentId, Encoded)>> =
 			std::iter::repeat_with(|| None).take(remote.len()).collect();
-		let mut queued = Vec::with_capacity(remote.len());
+		let batch = self.planners.start();
+		// The planners idle between levels: none contends for the lock here.
+		let mut pending = batch.pending.lock();
 		for (slot, &id) in remote.iter().enumerate() {
 			let Some(recording) = schedule.latest.get(&id) else {
 				continue;
@@ -2555,7 +2571,7 @@ impl Fragments {
 			let Some(frag) = self.map.remove(&id) else {
 				continue;
 			};
-			queued.push(Job {
+			pending.queued.push(Job {
 				slot,
 				id,
 				frag,
@@ -2567,27 +2583,25 @@ impl Fragments {
 			});
 		}
 		// Popped from the back: the lowest slots start first.
-		queued.reverse();
-		let helpers = queued.len().min(lanes());
-		let batch = Arc::new(Batch {
-			pending: Mutex::new(Pending { queued, running: 0, done: Vec::new() }),
-			idle:    Condvar::new(),
-		});
-		let pool = stencil_thread::pool(Qos::Interactive);
-		for _ in 0..helpers {
-			let batch = Arc::clone(&batch);
-			pool.spawn(move || batch.work());
+		pending.queued.reverse();
+		let jobs = pending.queued.len();
+		drop(pending);
+		// One parked planner per job, at most all of them.
+		for _ in 0..jobs {
+			batch.ready.notify_one();
 		}
 		for &id in local {
 			self.render_local(&mut Access::Read(sh), device, views, schedule, id, stamp, out);
 		}
-		// Rather than wait for a pool thread to wake, run what none started.
+		// Rather than wait for a planner to wake, run what none started.
 		while let Some(job) = batch.reclaim() {
 			self.finish(job.run(), &mut results);
 		}
-		for done in batch.wait() {
+		let mut pending = batch.wait();
+		for done in pending.done.drain(..) {
 			self.finish(done, &mut results);
 		}
+		drop(pending);
 		for (id, (buffer, passes, stamped)) in results.into_iter().flatten() {
 			out.buffers.push(buffer);
 			out.passes += passes;
@@ -2673,9 +2687,23 @@ impl Fragments {
 		Some(RETAIN_AGE.saturating_sub(now.saturating_duration_since(oldest.shown)))
 	}
 
+	/// Draws `fragment` for its id wherever a scene references an older
+	/// version, until a newer one is published or the id is removed: a
+	/// parent's recording kept while the fragment recorded alone shows it.
+	pub(crate) fn publish(&mut self, fragment: &Arc<Fragment>) {
+		let newer = self
+			.newest
+			.get(&fragment.id)
+			.is_none_or(|known| known.version < fragment.version);
+		if newer {
+			self.newest.insert(fragment.id, Arc::clone(fragment));
+		}
+	}
+
 	/// Between frames, drops fragment `id`'s canvas, its targets handed to
-	/// the renderer-wide recycler.
+	/// the renderer-wide recycler, and its published recording.
 	pub(crate) fn remove(&mut self, sh: &Shared, id: FragmentId) {
+		self.newest.remove(&id);
 		if let Some(mut f) = self.map.remove(&id) {
 			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
 			f.canvas.recycle_into(&sh.recycler);
@@ -2683,11 +2711,11 @@ impl Fragments {
 	}
 }
 
-/// A fragment canvas to plan, upload and encode in a pool job, with
+/// A fragment canvas to plan, upload and encode in a planning job, with
 /// everything it reads.
 #[cfg(not(target_arch = "wasm32"))]
 struct Job {
-	/// Its place among the level's pooled buffers (submission order).
+	/// Its place among the level's offloaded buffers (submission order).
 	slot:      usize,
 	id:        FragmentId,
 	frag:      FragCanvas,
@@ -2698,42 +2726,116 @@ struct Job {
 	stamp:     Option<Stamp>,
 }
 
-/// A level's pool jobs, shared by the pool threads helping with them and
-/// the caller, which takes back the jobs no pool thread started once its
-/// own canvases are done and then waits (parked, never spinning or
-/// yielding) only for the jobs running.
+/// The renderer's dedicated planning threads, [`lanes`] of them, which
+/// render the canvases a parallel level hands over
+/// ([`Fragments::render_parallel`]): started on the first such level,
+/// parked on [`Batch::ready`] while no job is queued (never spinning or
+/// yielding) and joined on drop.
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct Planners {
+	/// The jobs and results shared with the threads.
+	batch:   Arc<Batch>,
+	/// The threads (`None`: not started yet).
+	threads: Option<Vec<std::thread::JoinHandle<()>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Planners {
+	/// The batch the threads serve, starting them when they are not yet. A
+	/// thread the OS refuses only means fewer helpers: the caller runs every
+	/// job none started.
+	fn start(&mut self) -> Arc<Batch> {
+		let Self { batch, threads } = self;
+		threads.get_or_insert_with(|| {
+			(0..lanes())
+				.filter_map(|i| {
+					let batch = Arc::clone(batch);
+					stencil_thread::Builder::new(format!("frag-planner-{i}"), Qos::Interactive)
+						.spawn(move || batch.work())
+						.inspect_err(|err| tracing::warn!(%err, "cannot start a planner"))
+						.ok()
+				})
+				.collect()
+		});
+		Arc::clone(batch)
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Planners {
+	fn drop(&mut self) {
+		let Some(threads) = self.threads.take() else {
+			return;
+		};
+		self.batch.pending.lock().stop = true;
+		self.batch.ready.notify_all();
+		for thread in threads {
+			if thread.join().is_err() {
+				tracing::error!("a fragment planning thread panicked");
+			}
+		}
+	}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl std::fmt::Debug for Planners {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let threads = self.threads.as_ref().map(Vec::len);
+		f.debug_struct("Planners")
+			.field("threads", &threads)
+			.finish_non_exhaustive()
+	}
+}
+
+/// The planning jobs of the level in progress, shared by the [`Planners`]
+/// and the caller, which takes back the jobs no planner started once its
+/// own canvases are done and then waits (parked, never spinning or
+/// yielding) only for the jobs running. Between levels it is empty.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
 struct Batch {
 	pending: Mutex<Pending>,
+	/// Signalled once per queued job (to all on stop): wakes a parked
+	/// planner.
+	ready:   Condvar,
 	/// Signalled when the last running job reports.
 	idle:    Condvar,
 }
 
 /// What a [`Batch`] has left and what came back; the lock is only held to
-/// move a job or result in or out.
+/// move a job or result in or out (or while the caller queues a level).
 #[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
 struct Pending {
 	/// Jobs no thread started yet, the next one last.
 	queued:  Vec<Job>,
-	/// Jobs a pool thread runs.
+	/// Jobs a planner runs.
 	running: usize,
-	/// Results of the jobs pool threads ran.
+	/// Results of the jobs planners ran.
 	done:    Vec<Done>,
+	/// The planners return ([`Planners`] dropped).
+	stop:    bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Batch {
-	/// On a pool thread: runs jobs no thread started until none is left.
+	/// A planner's loop: runs the jobs no thread started, parked on
+	/// [`Self::ready`] while none is queued, until stopped.
 	fn work(&self) {
 		let mut pending = self.pending.lock();
-		while let Some(job) = pending.queued.pop() {
+		while !pending.stop {
+			let Some(job) = pending.queued.pop() else {
+				self.ready.wait(&mut pending);
+				continue;
+			};
 			pending.running += 1;
 			let done = MutexGuard::unlocked(&mut pending, || job.run());
 			pending.running -= 1;
 			pending.done.push(done);
-		}
-		if pending.running == 0 {
-			self.idle.notify_one();
+			if pending.running == 0 {
+				self.idle.notify_one();
+			}
 		}
 	}
 
@@ -2742,18 +2844,18 @@ impl Batch {
 		self.pending.lock().queued.pop()
 	}
 
-	/// Once nothing is queued, waits until no pool thread runs a job and
-	/// returns their results.
-	fn wait(&self) -> Vec<Done> {
+	/// Once nothing is queued, waits until no planner runs a job; the
+	/// planners' results are then in [`Pending::done`].
+	fn wait(&self) -> MutexGuard<'_, Pending> {
 		let mut pending = self.pending.lock();
 		while pending.running > 0 {
 			self.idle.wait(&mut pending);
 		}
-		std::mem::take(&mut pending.done)
+		pending
 	}
 }
 
-/// A pool job's result: the canvas back with its command buffer, render
+/// A planning job's result: the canvas back with its command buffer, render
 /// passes and whether it wrote the start timestamp; `None` when planning
 /// panicked.
 #[cfg(not(target_arch = "wasm32"))]
@@ -2787,7 +2889,7 @@ impl Job {
 	}
 }
 
-// What crosses to the pool jobs must be `Send` (and what they share
+// What crosses to the planning threads must be `Send` (and what they share
 // `Sync`), without unsafe impls.
 #[cfg(not(target_arch = "wasm32"))]
 const _: fn() = || {
@@ -2904,10 +3006,10 @@ mod tests {
 
 	/// Four dirty fragment canvases never rendered, each with enough
 	/// commands to cost more than the handoff ([`CMD_MS`], [`HANDOFF_MS`]),
-	/// plan on the interactive pool and draw like their content inlined.
+	/// plan on the planning threads and draw like their content inlined.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]
-	fn dirty_fragment_canvases_plan_in_the_pool_like_inline_content() {
+	fn dirty_fragment_canvases_plan_on_the_planners_like_inline_content() {
 		let gpu = Gpu::new().unwrap();
 		let size = [40.0, 30.0];
 		let dots = |scene: &mut Scene, o: [f32; 2]| {
@@ -2942,7 +3044,7 @@ mod tests {
 			Rgba::BLACK,
 			None,
 		);
-		assert!(!rendered.buffers.is_empty(), "the canvases planned in pool jobs");
+		assert!(!rendered.buffers.is_empty(), "the canvases planned in planning jobs");
 		let mut renderer = Renderer::new(&gpu);
 		let a = renderer.render_to_image(&gpu, &referenced, &mut NoGlyphs, 96, 72, 1.0, Rgba::BLACK);
 		assert_eq!(renderer.frame_timings().canvases, 4);

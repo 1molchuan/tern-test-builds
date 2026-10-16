@@ -14,13 +14,18 @@
 //!   dot circling a ring). The starburst of omp's working row (`omp.working`)
 //!   is the Stencil mark's Spindle loop instead
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
-//!   rasterized once each and replayed every loop, also while it moves.
+//!   rasterized once each and replayed every loop, also while it moves. It
+//!   repaints every frame, so it paints into a fragment of its own
+//!   (`Document::set_fragment`, its ink within its box): a frame records it
+//!   alone, not the pane around it.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index. Where its CSS sets
 //!   `--sf-swap` (a time), a new label keeps the old one's spans in a
 //!   `span.sf-was` laid over it for that long and flips
 //!   `.sf-swap-a`/`.sf-swap-b`, so the CSS plays the old text out and the new
-//!   one in (`view::swap_text`).
+//!   one in (`view::swap_text`). In omp's working row, whose CSS clips it
+//!   (`overflow: hidden`), it paints into a fragment of its own, as the Spindle
+//!   mark does: its characters' steps record it alone.
 //! - `span.sf-elapsed[.sf-fast]`, `span.sf-rate`: the formatted number;
 //!   `.sf-fast` while the timer shows tenths (its text changes ten times a
 //!   second), which per-change motion leaves alone.
@@ -105,7 +110,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let p = Props(node.props());
 	match node.kind() {
 		Kind::Spinner => spinner(cx, node, p, m),
-		Kind::Shimmer => shimmer(cx, p, m),
+		Kind::Shimmer => shimmer(cx, node, p, m),
 		Kind::Elapsed => {
 			let sent = p.num("age").unwrap_or(0.0);
 			// The age advanced by the screen clock since it arrived, so a redraw
@@ -191,17 +196,19 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 /// that the starburst of omp's working row is the Spindle `mark`.
 fn indicator_style<'a>(doc: &Document, node: &Node, p: Props<'a>) -> &'a str {
 	let style = p.str("style").unwrap_or("braille");
-	let working = || {
-		node
-			.parent()
-			.and_then(|id| doc.get(id))
-			.is_some_and(|row| Props(row.props()).str("role") == Some("omp.working"))
-	};
-	if style == "starburst" && working() {
+	if style == "starburst" && in_working_row(doc, node) {
 		"mark"
 	} else {
 		style
 	}
+}
+
+/// Whether `node` sits in omp's working row (`omp.working`).
+fn in_working_row(doc: &Document, node: &Node) -> bool {
+	node
+		.parent()
+		.and_then(|id| doc.get(id))
+		.is_some_and(|row| Props(row.props()).str("role") == Some("omp.working"))
 }
 
 /// Appends the indicator for spinner `style` to `el`.
@@ -260,6 +267,8 @@ fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&spindle, cx));
 	ui.set_painter(mark, Some(painter));
 	ui.append(el, mark);
+	// Its every-frame repaint records it alone.
+	ui.set_fragment(mark, true);
 }
 
 /// A Spindle mark's paint state.
@@ -513,16 +522,19 @@ fn draw_spindle(
 }
 
 /// Draws a shimmer label: per-character spans inside each token span, the
-/// palette as `--sh-lo`/`--sh-mid`/`--sh-hi`.
-fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, p: Props<'_>, m: &mut Mounted) {
+/// palette as `--sh-lo`/`--sh-mid`/`--sh-hi`; in omp's working row, into a
+/// fragment of its own (see the module docs).
+fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 	let spans = p.spans_or_text();
 	let mode = if p.str("mode") == Some("kitt") {
 		"kitt"
 	} else {
 		"classic"
 	};
+	let working = in_working_row(cx.doc(), node);
 	let ui = &mut *cx.ui;
 	let el = m.el;
+	ui.set_fragment(el, working);
 	ui.toggle_class(el, "kitt", mode == "kitt");
 	if let Some(palette) = p.obj("palette") {
 		for (key, var) in [("low", "--sh-lo"), ("mid", "--sh-mid"), ("high", "--sh-hi")] {

@@ -841,10 +841,15 @@ pub fn fragment_refs(
 		scale: f32,
 		clips: Vec<Rect>,
 	}
+	// Nothing past the last reference can report one.
+	let cmds = scene.cmds_to_last_fragment();
+	if cmds.is_empty() {
+		return;
+	}
 	let mut levels = vec![Level { scale: base, clips: vec![bounds] }];
 	// Depth of nested layers inside a skipped one.
 	let mut skipped = 0_usize;
-	for cmd in &scene.cmds {
+	for cmd in cmds {
 		if skipped > 0 {
 			match cmd {
 				Cmd::PushLayer(_) => skipped += 1,

@@ -936,6 +936,8 @@ pub struct Scene {
 	pub(crate) points:        Vec<[f32; 2]>,
 	pub(crate) glyph_effects: Vec<GlyphEffect>,
 	pub(crate) leases:        Vec<ImageLease>,
+	/// Indices of the [`Cmd::Fragment`] commands, in recording order.
+	refs:                     Vec<u32>,
 }
 
 impl Scene {
@@ -951,6 +953,7 @@ impl Scene {
 		self.points.clear();
 		self.glyph_effects.clear();
 		self.leases.clear();
+		self.refs.clear();
 	}
 
 	/// True when nothing has been recorded.
@@ -1026,9 +1029,31 @@ impl Scene {
 	/// Draws `fragment`'s local `[0, 0, size]` mapped onto `rect` (current
 	/// space: transforms, clips and layers around it apply as for any draw).
 	pub fn fragment(&mut self, rect: Rect, fragment: &Arc<Fragment>) {
+		self.refs.push(self.cmds.len() as u32);
 		self
 			.cmds
 			.push(Cmd::Fragment { rect, fragment: fragment.clone() });
+	}
+
+	/// The fragments this scene references (not those nested in them), in
+	/// recording order: one per [`Cmd::Fragment`], without walking the rest.
+	pub(crate) fn fragments(&self) -> impl Iterator<Item = &Arc<Fragment>> {
+		self
+			.refs
+			.iter()
+			.filter_map(|&i| match &self.cmds[i as usize] {
+				Cmd::Fragment { fragment, .. } => Some(fragment),
+				_ => None,
+			})
+	}
+
+	/// Commands up to and including the last [`Cmd::Fragment`]: all a walk
+	/// for fragment references needs (empty without any).
+	pub(crate) fn cmds_to_last_fragment(&self) -> &[Cmd] {
+		match self.refs.last() {
+			Some(&i) => &self.cmds[..=i as usize],
+			None => &[],
+		}
 	}
 
 	/// Keeps an image alive for all recorded draws until this scene is cleared.

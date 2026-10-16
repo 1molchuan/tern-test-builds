@@ -4,7 +4,6 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
-use super::convert;
 use crate::{
 	ComputedStyle, Document, NodeId,
 	css::{self, Property, Value},
@@ -359,12 +358,7 @@ impl BoxGeom {
 		let n = doc.node(node);
 		let l = &n.layout;
 		let border = snap_rect(gfx::Rect::new(origin[0], origin[1], l.width, l.height), at);
-		// A square box's cached look spares resolving its radii.
-		let radii = if super::look::Look::cached(n).is_none_or(|look| look.rounded) {
-			convert::radii(&n.style.computed, border.w, border.h)
-		} else {
-			gfx::Radii::ZERO
-		};
+		let radii = super::look::radii(n, border.w, border.h);
 		Self { border, radii, widths: l.border, padding: l.padding }
 	}
 

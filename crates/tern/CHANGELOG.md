@@ -19,13 +19,17 @@ versions (`src/changelog.rs`).
 
 - Tiles and Float tabs fit their titles without trailing empty space; crowded Tiles tabs scroll at full width instead of shrinking first
 
+#### omp & agent chats
+
+- Chats use less CPU while an agent works: its working indicator redraws on its own instead of the whole chat every frame
+
 ### Fixed
 
+- Tern stops redrawing every frame once its sign-in screen closes, so it no longer uses power while nothing changes
 - Board blocks no longer lose cards when another program edits the file, such as an agent moving a ticket to Done: the cards already there stay shown, and sections folded in List stay folded
 - A notebook cell changed to another kind (Code, Markdown, Raw) stays in its place instead of jumping to the end of the notebook
 
 #### omp & agent chats
-- Tern stops redrawing every frame once its sign-in screen closes, so it no longer uses power while nothing changes
 
 - With Fold tool calls on, a folded "Worked for …" row no longer draws over the tool call or message after it
 - omp's settings sheet (`/settings`) shows its pages as clean icons again, without a "…" beside each one

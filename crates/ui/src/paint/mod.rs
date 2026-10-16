@@ -32,7 +32,8 @@
 //!
 //! Fragment roots ([`Document::set_fragment`]) paint their subtree into a
 //! retained [`gfx::Fragment`] recorded again only when something inside
-//! changed (see `emit`); the paint order makes each one a stacking context in
+//! changed, short of what nested roots record alone (see `emit`); the paint
+//! order makes each one a stacking context in
 //! its own border-box space (like typed effects), so its part of the order
 //! is its layer's. Moving a root therefore replays one transform, not its
 //! subtree's geometry, and keeps its recording; boxes inside it that move
@@ -292,6 +293,9 @@ pub struct NodePaint {
 	pub generation:    u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
 	bumped:            u64,
+	/// The paint whose walk up from a repainted node last passed it marking
+	/// fragment recordings stale (`stale_from`).
+	staled:            u64,
 	/// Listed for a paint-order update, independently of display-list paint
 	/// invalidation: hit testing and web placement can consume it first.
 	order_pending:     Cell<bool>,
@@ -300,6 +304,9 @@ pub struct NodePaint {
 	style:             Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:              look::Look,
+	/// `(size, radii)`: the border-box radii of `style` at the border-box
+	/// size painted last ([`look::radii`]).
+	radii:             Cell<Option<([f32; 2], gfx::Radii)>>,
 	/// The look of a computed style newer than `style`, derived by a read
 	/// before a repaint refreshes `look` (a restyle changing nothing that
 	/// paints swaps the style without asking for one), held like `style`;
@@ -380,6 +387,10 @@ pub struct PaintState {
 	/// Renderer canvases of fragment roots removed since the last build,
 	/// which drops them ([`gfx::Renderer::remove_fragment`]).
 	removed_fragments: Vec<gfx::FragmentId>,
+	/// Barrier fragment roots ([`Fragmented::barrier`]) repainted themselves
+	/// since the last build: whether the recordings around them stay depends
+	/// on where they are drawn now (`Emitter::check_barriers`).
+	barriers: Vec<NodeId>,
 	/// Recordings [`crate::Ui::record_fragment_then`] asked the next build
 	/// for, by ticket.
 	pub(crate) fragment_requests: Vec<(u64, NodeId)>,
@@ -435,36 +446,41 @@ pub struct PaintCounts {
 #[derive(Debug)]
 struct Fragmented {
 	/// The renderer canvas its recordings draw into.
-	id:         gfx::FragmentId,
+	id:       gfx::FragmentId,
 	/// The last recording.
-	last:       Option<Arc<gfx::Fragment>>,
+	last:     Option<Arc<gfx::Fragment>>,
 	/// The recording before `last` while the root records build after
 	/// build: the renderer still holds `last` when the next one records, but
 	/// has let this one go, so its buffers record the next.
-	spare:      Option<Arc<gfx::Fragment>>,
+	spare:    Option<Arc<gfx::Fragment>>,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
-	version:    u64,
-	/// The root's content generation `last` was recorded at: every change
-	/// in the subtree bumps it.
-	generation: u64,
+	version:  u64,
 	/// The device scale `last` was recorded at.
-	scale:      f32,
-	/// Something `last` shows changed without a repaint in the subtree (an
-	/// image it samples, a mirror extension's source raster).
-	stale:      bool,
+	scale:    f32,
+	/// Something `last` shows changed since it was recorded: a repaint in
+	/// the subtree short of what barrier roots inside record themselves
+	/// (`stale_from`), or without one (an image it samples, a mirror
+	/// extension's source raster, a box placed anew).
+	stale:    bool,
+	/// Where it was last drawn through its recording at a plain translation,
+	/// unwindowed: then it is a barrier, recording a change inside it alone
+	/// while the recording around it stays (drawing its newest recording,
+	/// [`gfx::Renderer::publish_fragment`]) as long as it is drawn there
+	/// alike. `None` otherwise.
+	barrier:  Option<Placement>,
 	/// The images `last` samples itself (not through the fragments it
 	/// references, which list their own), with their versions then.
-	images:     Vec<(gfx::ImageId, Option<u64>)>,
+	images:   Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
-	used:       u64,
+	used:     u64,
 	/// Records only a window of it around what shows
 	/// ([`Document::set_windowed_fragment`]).
-	windowed:   bool,
+	windowed: bool,
 	/// The part of its border-box space `last` holds: all of its border box
 	/// unless windowed.
-	window:     gfx::Rect,
+	window:   gfx::Rect,
 }
 
 impl Fragmented {
@@ -481,14 +497,35 @@ impl Fragmented {
 			last: None,
 			spare: None,
 			version,
-			generation: 0,
 			scale: 0.0,
 			stale: false,
+			barrier: None,
 			images: Vec::new(),
 			used: 0,
 			windowed: false,
 			window: gfx::Rect::new(0.0, 0.0, 0.0, 0.0),
 		}
+	}
+}
+
+/// Where a barrier fragment root ([`Fragmented::barrier`]) is drawn in the
+/// recording around it: everything that recording reads of the root itself
+/// (its own layer, outer shadows and outline follow from its style and
+/// size, plain while they do).
+#[derive(Debug)]
+struct Placement {
+	/// Its translation in the space around it.
+	at:    [f32; 2],
+	/// Its border-box size.
+	size:  [f32; 2],
+	/// Its computed style.
+	style: Rc<ComputedStyle>,
+}
+
+impl Placement {
+	/// Whether `self` and `other` draw the root alike.
+	fn same(&self, other: &Self) -> bool {
+		self.at == other.at && self.size == other.size && Rc::ptr_eq(&self.style, &other.style)
 	}
 }
 
@@ -629,7 +666,9 @@ impl Document {
 	/// to its border box. Turned off and on again, it keeps its
 	/// [`gfx::FragmentId`] (the renderer's canvas may still be warm) and
 	/// records a newer version. A windowed root turned on this way records
-	/// all of its border box again.
+	/// all of its border box again. Inside another root's recording and
+	/// drawn there at a plain translation, a change inside it records it
+	/// alone: the recording around it is kept and shows its newest recording.
 	pub fn set_fragment(&mut self, node: NodeId, on: bool) {
 		self.fragment_root(node, on.then_some(false));
 	}
@@ -990,7 +1029,8 @@ pub(crate) fn wake_due(doc: &mut Document) {
 /// [`PaintState::dirty_nodes`], brings their cached looks up to date and
 /// bumps generations for build `frame`: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
-/// it), once each.
+/// it), once each. Marks the fragment recordings showing them stale
+/// (`stale_from`).
 fn invalidate(doc: &mut Document, frame: u64) {
 	let timed = std::mem::take(&mut doc.paint.timed);
 	for &id in &timed {
@@ -1017,11 +1057,14 @@ fn invalidate(doc: &mut Document, frame: u64) {
 		}
 		true
 	});
+	doc.paint.barriers.clear();
+	let fragments = !doc.paint.fragments.get_mut().is_empty();
 	for &id in &dirty {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
 		};
-		if n.dirty.contains(Dirty::CONTENT) {
+		let content = n.dirty.contains(Dirty::CONTENT);
+		if content {
 			n.dirty.remove(Dirty::CONTENT);
 			n.paint.generation += 1;
 			n.paint.bumped = frame;
@@ -1037,8 +1080,45 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			pn.paint.bumped = frame;
 			at = pn.parent;
 		}
+		if fragments {
+			stale_from(doc, id, content, frame);
+		}
 	}
 	doc.paint.dirty_nodes = dirty;
+}
+
+/// Marks stale the fragment recordings repainted node `id` shows in, in
+/// build `frame`: its own when it is a fragment root whose `content`
+/// changed, and those of the roots above it up to the first barrier
+/// ([`Fragmented::barrier`]), which records the change alone. A barrier
+/// root repainted itself goes no further but is listed in
+/// [`PaintState::barriers`]: whether the recording around it changes too
+/// depends on where it is drawn, known once the paint order is up to date.
+/// Walks from several nodes meet once: above a node one walked past, the
+/// others' would mark the same.
+fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64) {
+	let PaintState { fragments, barriers, .. } = &mut doc.paint;
+	let fragments = fragments.get_mut();
+	let mut at = Some(id);
+	while let Some(node) = at {
+		if let Some(state) = fragments.get_mut(&node) {
+			if node != id || content {
+				state.stale = true;
+			}
+			if state.barrier.is_some() {
+				if node == id {
+					barriers.push(node);
+				}
+				return;
+			}
+		}
+		let n = &mut doc.nodes[node];
+		if n.paint.staled == frame {
+			return;
+		}
+		n.paint.staled = frame;
+		at = n.parent;
+	}
 }
 
 /// The paragraph whose paint item contains an inline-only capture.
@@ -1493,6 +1573,52 @@ mod tests {
 			"the renderer finds its canvas and replans it"
 		);
 		assert_eq!(references(&doc), 1);
+	}
+
+	/// A fragment root inside another records a change inside it alone: the
+	/// recording around it is kept and shows its newest recording, painting
+	/// like a page painted afresh. Moved, it is recorded around again.
+	#[test]
+	fn nested_fragment_roots_record_changes_inside_alone() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let [pane, row, _] = fragment_page(&mut doc);
+		doc.set_fragment(pane, true);
+		doc.set_fragment(row, true);
+		let paint = |doc: &mut Document, renderer: &mut gfx::Renderer, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, &mut renderer, 0.0), (2, 0));
+		let kept = doc.fragment(pane).expect("the pane records");
+		doc.set_text(row, "changed");
+		assert_eq!(paint(&mut doc, &mut renderer, 16.0), (1, 1), "the row records alone");
+		let pane_now = doc.fragment(pane).expect("still recorded");
+		assert!(std::sync::Arc::ptr_eq(&kept, &pane_now), "the pane's recording is kept");
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let [fresh_pane, fresh_row, _] = fragment_page(&mut fresh);
+		fresh.set_fragment(fresh_pane, true);
+		fresh.set_fragment(fresh_row, true);
+		fresh.set_text(fresh_row, "changed");
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.update(0.0);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		assert!(
+			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
+			"the kept pane shows the row's newest recording"
+		);
+		doc.style(row).set(Property::MarginTop, 10.0);
+		assert_eq!(
+			paint(&mut doc, &mut renderer, 32.0),
+			(2, 0),
+			"moved, the row is recorded around again"
+		);
 	}
 
 	/// A clipped pane holding a host placed at `top` with a hundred rows of
