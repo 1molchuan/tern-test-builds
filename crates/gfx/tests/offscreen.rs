@@ -932,6 +932,79 @@ fn scrolled_layers_reuse_their_rasters_and_match_fresh_renders() {
 	}
 }
 
+/// A tall layer whose content lies `far` px down its own space (a long
+/// thread recorded as one fragment, shown at its end), moved into view by its
+/// transform: an icon with holes, a rounded border, a stroke and patterned
+/// glyphs painted with a gradient in the layer's space, and a clipped
+/// half-transparent nested layer filled with one relative to its rect.
+fn far_scene(far: f32) -> Scene {
+	let gradient = |start: [f32; 2], end: [f32; 2]| {
+		Paint::Linear(stencil_gfx::LinearGradient {
+			start,
+			end,
+			stops: vec![stencil_gfx::Stop { offset: 0.0, color: RED }, stencil_gfx::Stop {
+				offset: 1.0,
+				color:  Rgba::new(0.0, 0.0, 1.0, 1.0),
+			}],
+			repeating: false,
+			tile: None,
+		})
+	};
+	let across = gradient([0.0, far], [64.0, far + 64.0]);
+	let mut scene = Scene::new();
+	let mut layer = Layer::new(Rect::new(0.0, far, 64.0, 64.0));
+	layer.transform = Mat4::from_translation(Vec3::new(0.0, -far, 0.0));
+	layer.raster_scale = Some(3.0);
+	layer.raster_offset = Some([0.0; 2]);
+	scene.push_layer(layer);
+	let mut icon = tiny_skia::PathBuilder::new();
+	icon.push_rect(tiny_skia::Rect::from_xywh(4.0, 4.0, 18.0, 22.0).unwrap());
+	icon.push_rect(tiny_skia::Rect::from_xywh(8.5, 8.5, 9.0, 13.0).unwrap());
+	icon.push_circle(13.0, 15.0, 2.75);
+	let icon = stencil_gfx::Path::new(icon.finish().unwrap());
+	let at = glam::Affine2::from_translation(glam::Vec2::new(0.0, far));
+	scene.fill_path(&icon, tiny_skia::FillRule::EvenOdd, at, &Paint::Solid(Rgba::BLACK));
+	scene.border(
+		Rect::new(28.5, far + 4.5, 30.0, 20.0),
+		Radii::all(7.0),
+		[1.5; 4],
+		[Rgba::BLACK; 4],
+		[stencil_gfx::LineStyle::Solid; 4],
+	);
+	let line = [[4.0, far + 34.0], [30.0, far + 40.5], [58.0, far + 31.0]];
+	scene.stroke(&line, 2.5, &across, None, true);
+	let glyphs: Vec<GlyphInstance> = (0..8)
+		.map(|i| GlyphInstance { key: GlyphKey(i), x: 4.0 + i as f32 * 7.0, y: far + 52.0 })
+		.collect();
+	scene.glyphs(&glyphs, &across);
+	let mut badge = Layer::new(Rect::new(40.0, far + 40.0, 20.0, 20.0));
+	badge.opacity = 0.5;
+	scene.push_layer(badge);
+	scene.push_clip(Rect::new(40.0, far + 40.0, 20.0, 20.0), Radii::all(10.0));
+	let rect = Rect::new(36.0, far + 36.0, 28.0, 28.0);
+	scene.fill(rect, Radii::ZERO, &gradient([0.0, 0.0], [28.0, 28.0]));
+	scene.pop_clip();
+	scene.pop_layer();
+	scene.pop_layer();
+	scene
+}
+
+#[test]
+fn content_far_down_a_layer_draws_like_content_at_its_top() {
+	let gpu = Gpu::new().expect("Metal device");
+	let frame = |far: f32| {
+		let mut renderer = Renderer::new(&gpu);
+		let scene = far_scene(far);
+		renderer.render_to_image(&gpu, &scene, &mut Patterns(0), 192, 192, 3.0, Rgba::WHITE)
+	};
+	let near = frame(0.0);
+	let whole = Rect::new(0.0, 0.0, 192.0, 192.0);
+	for far in [4_097.0, 131_075.0, 460_000.0, 1_048_579.0, 4_000_003.0] {
+		let diff = max_diff_in(&frame(far), &near, whole);
+		assert!(diff <= 1, "{far} px down differs by {diff}");
+	}
+}
+
 /// A renderer drawing with `antialias` and `msaa` samples.
 fn renderer_with(gpu: &Gpu, antialias: bool, msaa: u32) -> Renderer {
 	let mut renderer = Renderer::new(gpu);

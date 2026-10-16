@@ -8,9 +8,9 @@
 //! when it is finished; backdrop work (which reads the parent's content so
 //! far) is a segment of the parent, splitting its pass.
 
-use std::{hash::Hasher, ops::Range, sync::Arc};
+use std::{borrow::Cow, hash::Hasher, ops::Range, sync::Arc};
 
-use glam::{Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
+use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
 use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
@@ -205,8 +205,11 @@ struct Surf {
 	/// Bounds of what the current command drew so far.
 	pending:     Option<Rect>,
 	/// Origin the scene's command hashes are relative to here
-	/// ([`crate::damage::anchor`]; the root's is zero).
+	/// ([`crate::damage::anchor`]; the root's is zero), in this surface's px.
 	anchor:      [f32; 2],
+	/// What moves the scene's local px into this surface's px: minus the
+	/// [`rebase`] of a layer's raster origin, zero elsewhere.
+	offset:      [f32; 2],
 	/// A see-through layer's surface (its backdrop work can run up front).
 	through:     bool,
 	/// Backdrop recomputation waiting to be flushed.
@@ -677,6 +680,23 @@ fn texel_rect(area: &Rect, scale: f32, offset: [f32; 2], max: f32) -> [i64; 4] {
 	[x0 as i64, y0 as i64, ((x1 - x0) as i64).max(1), ((y1 - y0) as i64).max(1)]
 }
 
+/// Coordinate span a layer surface plans in: its raster's origin is moved
+/// back by whole multiples of this ([`rebase`]).
+const REBASE: f32 = 4096.0;
+
+/// The whole multiples of [`REBASE`] toward zero of a layer raster's local
+/// `origin`, which its surface plans relative to. The GPU then sees
+/// coordinates within [`REBASE`] px of the raster however far down its
+/// layer's space it lies: f32 keeps 1/32 px there at 2¹⁹ px, too coarse for
+/// coverage, pixel centers and atlas lookups. Zero for rasters near their
+/// space's origin, which plan as recorded.
+fn rebase(origin: [f32; 2]) -> [f32; 2] {
+	origin.map(|v| {
+		let base = (v / REBASE).trunc() * REBASE;
+		if base.is_finite() { base } else { 0.0 }
+	})
+}
+
 /// Texels a cached raster extends past what is visible (per side).
 const CACHE_MARGIN: i64 = 256;
 /// Cached raster edges snap to multiples of this many texels.
@@ -749,12 +769,13 @@ impl LayerGeom {
 }
 
 /// The raster geometry of `layer` under a surface whose visible rect is
-/// `visible` at `parent` texels per logical px (`device` the frame's device
-/// scale, `max` the texture size limit); `None` when the layer cannot show:
-/// transparent (unless it erases its destination) or entirely outside
-/// `visible`.
+/// `visible` at `parent` texels per logical px, `to_parent` mapping the
+/// layer's px into the surface's (`device` the frame's device scale, `max`
+/// the texture size limit); `None` when the layer cannot show: transparent
+/// (unless it erases its destination) or entirely outside `visible`.
 fn layer_geom(
 	layer: &Layer,
+	to_parent: &Mat4,
 	visible: &Rect,
 	parent: f32,
 	device: f32,
@@ -788,7 +809,7 @@ fn layer_geom(
 		})
 		.reduce(|a, b| a.union(&b));
 	if warp_target.is_none()
-		&& let Some(v) = inverse_bounds(&layer.transform, visible)
+		&& let Some(v) = inverse_bounds(to_parent, visible)
 	{
 		content = content.intersect(&v.outset(margin));
 	}
@@ -864,7 +885,8 @@ pub fn fragment_refs(
 		let visible = level.clips.last().copied().unwrap_or(bounds);
 		match cmd {
 			Cmd::PushLayer(layer) => {
-				let Some(g) = layer_geom(layer, &visible, level.scale, device, max) else {
+				let Some(g) = layer_geom(layer, &layer.transform, &visible, level.scale, device, max)
+				else {
 					skipped = 1;
 					continue;
 				};
@@ -1263,6 +1285,7 @@ impl Canvas {
 			depth,
 			pending: None,
 			anchor: [0.0; 2],
+			offset: [0.0; 2],
 			through: false,
 			batch: None,
 			missing: false,
@@ -1298,6 +1321,11 @@ impl Canvas {
 	) {
 		let scene = cx.scene;
 		let scale = surf.scale;
+		// Commands are in the scene's local px; the surface's are moved by its
+		// offset (see `rebase`).
+		let [ox, oy] = surf.offset;
+		let moved = |r: &Rect| r.translate(ox, oy);
+		let placed = |t: &Affine2| Affine2 { translation: t.translation + Vec2::new(ox, oy), ..*t };
 		while *cursor < scene.cmds.len() {
 			let at = *cursor;
 			let cmd = &scene.cmds[at];
@@ -1310,12 +1338,12 @@ impl Canvas {
 					}
 				},
 				Cmd::PushLayer(layer) => self.plan_layer(cx, sh, cursor, surf, layer),
-				Cmd::PushClip(rect, radii) => self.push_clip(surf, *rect, *radii),
+				Cmd::PushClip(rect, radii) => self.push_clip(surf, moved(rect), *radii),
 				Cmd::PopClip => {
 					surf.clips.pop();
 				},
 				Cmd::FillPath { path, rule, transform, paint } => {
-					self.path_prim(surf, path, *rule, None, *transform, paint);
+					self.path_prim(surf, path, *rule, None, placed(transform), paint);
 				},
 				Cmd::StrokePath { path, stroke, transform, paint, .. } => {
 					self.path_prim(
@@ -1323,12 +1351,12 @@ impl Canvas {
 						path,
 						tiny_skia::FillRule::Winding,
 						Some(stroke),
-						*transform,
+						placed(transform),
 						paint,
 					);
 				},
 				Cmd::PushPathClip { path, rule, transform } => {
-					self.path_clip(surf, path, *rule, *transform, self.hashes.cmd[at]);
+					self.path_clip(surf, path, *rule, placed(transform), self.hashes.cmd[at]);
 				},
 				Cmd::FillShape { shape, paint } => self.shape_prim(scale, surf, shape, paint),
 				Cmd::GlyphsEffects { range, effects, paint } => {
@@ -1343,38 +1371,45 @@ impl Canvas {
 					);
 				},
 				Cmd::Fill { rect, radii, paint } => {
-					self.rrect(scale, surf, *rect, *radii, paint, [0.0; 4]);
+					self.rrect(scale, surf, moved(rect), *radii, paint, [0.0; 4]);
 				},
 				Cmd::Border { rect, radii, widths, colors, styles } => {
-					self.border(scale, surf, *rect, *radii, *widths, *colors, *styles);
+					self.border(scale, surf, moved(rect), *radii, *widths, *colors, *styles);
 				},
 				Cmd::Ring { rect, radii, width, paint } => {
 					if *width > 0.0 {
-						self.rrect(scale, surf, *rect, *radii, paint, [*width; 4]);
+						self.rrect(scale, surf, moved(rect), *radii, paint, [*width; 4]);
 					}
 				},
-				Cmd::Shadow { rect, radii, shadow } => self.shadow(scale, surf, *rect, *radii, shadow),
+				Cmd::Shadow { rect, radii, shadow } => {
+					self.shadow(scale, surf, moved(rect), *radii, shadow);
+				},
 				Cmd::Glyphs { range, paint } => {
 					self.glyph_run(cx, sh, surf, range.clone(), None, paint, self.hashes.cmd[at]);
 				},
 				Cmd::SvgRaster { source, transform } => {
-					self.plan_svg_raster(sh, surf, source, *transform);
+					self.plan_svg_raster(sh, surf, source, placed(transform));
 				},
 				Cmd::Image { rect, radii, image, opacity, sampling } => {
-					self.image(sh, scale, surf, *rect, *radii, image.0, *opacity, *sampling);
+					self.image(sh, scale, surf, moved(rect), *radii, image.0, *opacity, *sampling);
 				},
 				Cmd::Model { rect, radii, model, view, state } => {
-					self.plan_model(sh, surf, *rect, *radii, model, view, state);
+					self.plan_model(sh, surf, moved(rect), *radii, model, view, state);
 				},
 				Cmd::Mask { rect, mask, paint } => {
-					self.mask_prim(sh, scale, surf, *rect, mask.0, paint);
+					self.mask_prim(sh, scale, surf, moved(rect), mask.0, paint);
 				},
 				Cmd::Stroke { points, width, paint, dash, round_caps } => {
 					let pts = &scene.points[points.clone()];
-					self.stroke(scale, surf, pts, *width, paint, dash.as_ref(), *round_caps);
+					let pts: Cow<'_, [[f32; 2]]> = if surf.offset == [0.0; 2] {
+						Cow::Borrowed(pts)
+					} else {
+						pts.iter().map(|p| [p[0] + ox, p[1] + oy]).collect()
+					};
+					self.stroke(scale, surf, &pts, *width, paint, dash.as_ref(), *round_caps);
 				},
 				Cmd::Fragment { rect, fragment } => {
-					self.plan_fragment(cx, sh, surf, *rect, fragment);
+					self.plan_fragment(cx, sh, surf, moved(rect), fragment);
 				},
 			}
 			if !matches!(cmd, Cmd::PushLayer(_) | Cmd::Fragment { .. }) {
@@ -1512,7 +1547,8 @@ impl Canvas {
 		transform: glam::Affine2,
 		paint: &Paint,
 	) {
-		let (paint, color) = self.push_paint(paint, [0.0; 2], surf.scale);
+		// Path paints are evaluated in the path's own space.
+		let (paint, color) = self.push_paint(paint, [0.0; 2], [0.0; 2], surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1557,7 +1593,9 @@ impl Canvas {
 			.push(ClipEntry { rect, radii: Radii::ZERO, data, hash });
 	}
 
-	fn push_shape(&mut self, shape: &ShapeSet) -> u32 {
+	/// Pushes the shapes of `shape` moved by `shift` into the current
+	/// surface's px.
+	fn push_shape(&mut self, shape: &ShapeSet, shift: [f32; 2]) -> u32 {
 		let smoothness = if shape.smoothness.is_finite() {
 			shape.smoothness.max(0.0)
 		} else {
@@ -1572,7 +1610,8 @@ impl Canvas {
 			} else {
 				2.0
 			};
-			self.push_data(&[r4(&s.rect), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
+			let rect = s.rect.translate(shift[0], shift[1]);
+			self.push_data(&[r4(&rect), r0, r1, [exponent, 0.0, 0.0, 0.0]]);
 			count += 1;
 		}
 		self.data[base as usize][0] = count as f32;
@@ -1580,8 +1619,9 @@ impl Canvas {
 	}
 
 	fn push_shape_clip(&mut self, surf: &mut Surf, shape: &ShapeSet) {
-		let shape_index = self.push_shape(shape);
-		let rect = shape.bounds().intersect(&surf.visible());
+		let [ox, oy] = surf.offset;
+		let shape_index = self.push_shape(shape, surf.offset);
+		let rect = shape.bounds().translate(ox, oy).intersect(&surf.visible());
 		let data = self.push_data(&[r4(&rect), [0.0; 4], [0.0; 4], [
 			1.0,
 			surf.clip_f(),
@@ -1596,18 +1636,22 @@ impl Canvas {
 
 	fn shape_prim(&mut self, scale: f32, surf: &mut Surf, shape: &ShapeSet, paint: &Paint) {
 		let rect = shape.bounds();
-		let quad = rect.outset(1.0 / scale);
-		if rect.is_empty() || !quad.intersects(&surf.visible()) {
+		if rect.is_empty() {
 			return;
 		}
-		let (paint, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
+		let rect = rect.translate(surf.offset[0], surf.offset[1]);
+		let quad = rect.outset(1.0 / scale);
+		if !quad.intersects(&surf.visible()) {
+			return;
+		}
+		let (paint, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
 		if paint == NONE && color.0[3] <= 0.0 {
 			return;
 		}
 		let mut p = prim(kind::SHAPE);
 		p.rect = r4(&rect);
 		p.quad = r4(&quad);
-		p.extra = self.push_shape(shape);
+		p.extra = self.push_shape(shape, surf.offset);
 		p.paint = paint;
 		p.color = color;
 		self.push_prim(surf, p, Tex::Dummy);
@@ -1615,8 +1659,15 @@ impl Canvas {
 
 	/// Data index and solid color for a paint drawn at `scale` device px per
 	/// logical px; gradient geometry is offset by `origin` (the primitive's
-	/// rect origin) unless tiled.
-	fn push_paint(&mut self, paint: &Paint, origin: [f32; 2], scale: f32) -> (u32, PremulRgba) {
+	/// rect origin) unless tiled, an SVG gradient's (in the space the
+	/// primitive is evaluated in) by `shift`.
+	fn push_paint(
+		&mut self,
+		paint: &Paint,
+		origin: [f32; 2],
+		shift: [f32; 2],
+		scale: f32,
+	) -> (u32, PremulRgba) {
 		match paint {
 			Paint::Solid(c) => (NONE, c.clamp().premultiply()),
 			Paint::Linear(g) => {
@@ -1630,7 +1681,7 @@ impl Canvas {
 				self.push_gradient(1.0, geo, &g.stops, g.repeating, g.tile, origin)
 			},
 			Paint::SvgGradient(g) => {
-				let inv = g.transform.inverse();
+				let inv = (Affine2::from_translation(Vec2::from(shift)) * g.transform).inverse();
 				if !inv.is_finite() {
 					return (NONE, PremulRgba::default());
 				}
@@ -1765,7 +1816,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1860,7 +1911,8 @@ impl Canvas {
 		hash: u64,
 	) {
 		let scale = surf.scale;
-		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0], scale);
+		// Glyph runs have no rect: their paints lie in the scene's px.
+		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.offset, scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -1905,8 +1957,8 @@ impl Canvas {
 				},
 			};
 			let mut ink = Rect::new(
-				g.x + slot.left as f32 / surf.glyph_scale,
-				g.y - slot.top as f32 / surf.glyph_scale,
+				g.x + surf.offset[0] + slot.left as f32 / surf.glyph_scale,
+				g.y + surf.offset[1] - slot.top as f32 / surf.glyph_scale,
 				slot.w as f32 / surf.glyph_scale,
 				slot.h as f32 / surf.glyph_scale,
 			);
@@ -2184,7 +2236,7 @@ impl Canvas {
 		if rect.is_empty() || !quad.intersects(&surf.visible()) {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.scale);
+		let (paint_idx, color) = self.push_paint(paint, [rect.x, rect.y], surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -2221,7 +2273,8 @@ impl Canvas {
 		if area.is_empty() {
 			return;
 		}
-		let (paint_idx, color) = self.push_paint(paint, [0.0, 0.0], surf.scale);
+		// Strokes have no rect: their paints lie in the scene's px.
+		let (paint_idx, color) = self.push_paint(paint, surf.offset, surf.offset, surf.scale);
 		if paint_idx == NONE && color.0[3] <= 0.0 {
 			return;
 		}
@@ -2318,12 +2371,16 @@ impl Canvas {
 		parent: &mut Surf,
 		layer: &Layer,
 	) {
-		if self.plan_fragment_layer(cx, sh, cursor, parent, layer) {
+		// The layer's px into the parent surface's (moved by its offset).
+		let [ox, oy] = parent.offset;
+		let to_parent = Mat4::from_translation(Vec3::new(ox, oy, 0.0)) * layer.transform;
+		if self.plan_fragment_layer(cx, sh, cursor, parent, layer, &to_parent) {
 			return;
 		}
 		let at = *cursor - 1;
 		let max = sh.max_dim as f32;
-		let Some(geom) = layer_geom(layer, &parent.visible(), parent.scale, cx.scale, max) else {
+		let visible = parent.visible();
+		let Some(geom) = layer_geom(layer, &to_parent, &visible, parent.scale, cx.scale, max) else {
 			*cursor = self.hashes.end[at];
 			return;
 		};
@@ -2340,9 +2397,9 @@ impl Canvas {
 		// A producer-chosen raster translation already puts the texels on the
 		// right grid; otherwise nudge 1:1 axis-aligned layers onto it.
 		let m = if offset.is_some() {
-			layer.transform
+			to_parent
 		} else {
-			snap_transform(&layer.transform, origin_of(need), scale, parent)
+			snap_transform(&to_parent, origin_of(need), scale, parent)
 		};
 		// Minified far below 1 texel per pixel (a raster scale lagging a zoom,
 		// or clamped): box-filter down so bilinear compositing does not alias.
@@ -2415,14 +2472,18 @@ impl Canvas {
 				self.hold += 1;
 				std::mem::take(&mut self.ops)
 			});
+			// The surface plans relative to `base`, near its raster.
+			let base = rebase(origin);
+			let rebased = |p: [f32; 2]| [p[0] - base[0], p[1] - base[1]];
+			let from_base = Mat4::from_translation(Vec3::new(base[0], base[1], 0.0));
 			self.chain.push(ChainSurf {
 				target,
-				origin,
+				origin: rebased(origin),
 				extent: [w, h],
 				scale,
-				to_parent: layer.transform,
+				to_parent: to_parent * from_base,
 				see_through: through,
-				anchor,
+				anchor: rebased(anchor),
 			});
 			let depth = self.chain.len() - 1;
 			if self.items.len() <= depth {
@@ -2436,12 +2497,13 @@ impl Canvas {
 			self.read_mid.truncate(depth);
 			self.read_mid.resize(depth + 1, false);
 			let missing = self.missing;
-			let mut surf = self.new_surf(sh, target, origin, [w, h], scale, [0.0; 4], depth);
+			let mut surf = self.new_surf(sh, target, rebased(origin), [w, h], scale, [0.0; 4], depth);
 			surf.glyph_scale = glyph_scale;
 			surf.through = through;
-			surf.anchor = anchor;
+			surf.anchor = rebased(anchor);
+			surf.offset = [-base[0], -base[1]];
 			if let Some((r, radii)) = &layer.clip {
-				self.push_clip(&mut surf, *r, *radii);
+				self.push_clip(&mut surf, r.translate(-base[0], -base[1]), *radii);
 			}
 			if let Some(shape) = &layer.shape {
 				self.push_shape_clip(&mut surf, shape);
@@ -2497,12 +2559,13 @@ impl Canvas {
 				.get_mut(&key)
 				.filter(|e| e.created == frame && cacheable)
 			{
-				let [dx, dy] = lift;
+				// Planned relative to `base`, cached relative to `lift`.
+				let [dx, dy] = [base[0] - lift[0], base[1] - lift[1]];
 				e.items.clear();
 				e.items.extend(
 					self.items[depth]
 						.iter()
-						.map(|(b, h)| (b.translate(-dx, -dy), *h)),
+						.map(|(b, h)| (b.translate(dx, dy), *h)),
 				);
 				e.nested.clone_from(&self.nested[depth]);
 				// A raster missing glyphs is drawn again next frame, not reused.
@@ -2517,8 +2580,11 @@ impl Canvas {
 		}
 		let origin = origin_of(rect);
 		let src = Rect::new(origin[0], origin[1], rect[2] as f32 / scale, rect[3] as f32 / scale);
-		let src_used =
-			Rect::new(origin[0], origin[1], uw as f32 * factor / scale, uh as f32 * factor / scale);
+		// The composite reads the raster relative to `base` too, so the GPU
+		// never sees the layer's far coordinates.
+		let base = rebase(origin);
+		let near = Rect::new(origin[0] - base[0], origin[1] - base[1], src.w, src.h);
+		let near_used = Rect { w: uw as f32 * factor / scale, h: uh as f32 * factor / scale, ..near };
 		if !layer.backdrop.is_empty()
 			&& let Some((shape, radii)) = layer
 				.shape
@@ -2529,16 +2595,16 @@ impl Canvas {
 			self.plan_backdrop(cx, sh, parent, layer, &m, shape, radii, opacity);
 		}
 		let (mask_kind, mask_geo, mask_base, mask_n) =
-			self.push_mask(layer.mask.as_ref(), [layer.bounds.x, layer.bounds.y]);
+			self.push_mask(layer.mask.as_ref(), [layer.bounds.x - base[0], layer.bounds.y - base[1]]);
 		let dims = self.dims_of(out);
 		let comp = Comp {
-			m:      m.to_cols_array(),
-			quad:   r4(&src.outset(1.5 / scale)),
-			src:    r4(&src_used),
+			m:      (m * Mat4::from_translation(Vec3::new(base[0], base[1], 0.0))).to_cols_array(),
+			quad:   r4(&near.outset(1.5 / scale)),
+			src:    r4(&near_used),
 			// Mask the entire texel footprint, not the geometric bounds:
 			// fractional source edges already carry coverage in the parent.
 			// Applying that edge coverage again leaves an unmasked fringe.
-			shape:  if destination_in { r4(&src) } else { [0.0; 4] },
+			shape:  if destination_in { r4(&near) } else { [0.0; 4] },
 			sr0:    [0.0; 4],
 			sr1:    [0.0; 4],
 			mask:   mask_geo,
@@ -2581,13 +2647,13 @@ impl Canvas {
 			let bounds = project_bounds(&m, &src).unwrap_or(parent.bounds);
 			self.items[parent.depth].push((bounds, mix(key, mix(how, clip))));
 		}
-		// Planned items are in the layer's px; cached ones relative to the
+		// Planned items are relative to `base`; cached ones relative to the
 		// texel its anchor fell in.
 		let (items, child_items, [dx, dy]) = match items_at {
 			// The layer's chain depth is past its parent's.
 			Some(depth) if depth > parent.depth && depth < self.items.len() => {
 				let (head, tail) = self.items.split_at_mut(depth);
-				(&mut head[parent.depth], &tail[0], [0.0; 2])
+				(&mut head[parent.depth], &tail[0], base)
 			},
 			Some(_) => return,
 			None => match self.cache.get(&key) {
@@ -2785,7 +2851,8 @@ impl Canvas {
 	/// in the fragment redraws its canvas tile and nothing more, and the
 	/// parent records the canvas per damage tile as [`Self::plan_fragment`]
 	/// does. False, with nothing planned, for any other layer, or a fragment
-	/// drawn smaller than its canvas or not yet drawn.
+	/// drawn smaller than its canvas or not yet drawn. `to_parent` maps the
+	/// layer's px into the parent's.
 	fn plan_fragment_layer(
 		&mut self,
 		cx: &Cx<'_>,
@@ -2793,6 +2860,7 @@ impl Canvas {
 		cursor: &mut usize,
 		parent: &mut Surf,
 		layer: &Layer,
+		to_parent: &Mat4,
 	) -> bool {
 		let at = *cursor - 1;
 		let (Some(&end), Some(Cmd::Fragment { rect, fragment })) =
@@ -2822,7 +2890,7 @@ impl Canvas {
 		}
 		// Canvas-local px: the layer's local px less the reference's origin.
 		let src = Rect::new(0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs);
-		let placed = layer.transform * Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
+		let placed = *to_parent * Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
 		let m = snap_transform(&placed, [0.0; 2], rs, parent);
 		if minify_factor(rs / (parent.scale * transform_scale(&m, &src))) > 1.0 {
 			return false;
@@ -3257,7 +3325,7 @@ impl Canvas {
 		let (mut sr0, sr1) = radii4(&radii);
 		let mut coverage = r4(&shape);
 		if let Some(set) = &layer.shape {
-			let index = self.push_shape(set);
+			let index = self.push_shape(set, [0.0; 2]);
 			let local_clip = if let Some((r, radii)) = layer.clip {
 				let (a, b) = radii4(&radii.clamped(&r));
 				self.push_data(&[r4(&r), a, b, [0.0, -1.0, 0.0, 0.0]]) as f32
@@ -3508,7 +3576,7 @@ impl Canvas {
 				let src =
 					self.blur(sh, device, cur, ext, lens.pre_blur.max(0.0) * scale, clamp, ops, release);
 				let mut p = spatial(fmode::ANALYTIC_LENS);
-				p.n = self.push_shape(&lens.shape) as i32;
+				p.n = self.push_shape(&lens.shape, [0.0; 2]) as i32;
 				p.v[4] = [lens.strength[0], lens.strength[1], lens.strength[2], lens.band.max(0.0)];
 				let next = self.filter_op(sh, device, ext, p, src, Tex::Dummy, ops);
 				if release && src != cur {
