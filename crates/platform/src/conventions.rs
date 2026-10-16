@@ -20,6 +20,23 @@ pub enum Keymap {
 	Pc,
 }
 
+impl Keymap {
+	/// The conventions of the platform this build targets: Apple's on macOS
+	/// and iOS, the PC's elsewhere. The web host detects the browser's at run
+	/// time instead, which this cannot know, so a web build reads `Pc`.
+	pub const HOST: Self = if cfg!(any(target_os = "macos", target_os = "ios")) {
+		Self::Apple
+	} else {
+		Self::Pc
+	};
+
+	/// Whether ⌃-click is a secondary click that opens the context menu, as
+	/// on Apple systems.
+	pub const fn ctrl_click_is_secondary(self) -> bool {
+		matches!(self, Self::Apple)
+	}
+}
+
 /// Physical modifier keys held during an event.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Held {

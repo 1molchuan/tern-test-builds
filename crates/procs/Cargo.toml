@@ -1,6 +1,6 @@
 [package]
 name = "stencil-procs"
-description = "UI-free process sampling engine: a live process table (CPU, memory, GPU, disk I/O, threads, users), machine totals, a background sampler thread and process signals."
+description = "UI-free process sampling engine: a live process table (CPU, memory, GPU, disk I/O, threads, users), machine totals and a background sampler thread."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,19 +14,20 @@ serde.workspace = true
 # there.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 parking_lot.workspace = true
+# `user::Account`: process owners' names.
+stencil-platform.workspace = true
 sysinfo.workspace = true
 tracing.workspace = true
 
-[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
-libc.workspace = true
-
-# Per-process GPU time and device utilization (IOAccelerator registry entries).
+# Per-process GPU time and device utilization (IOAccelerator registry entries),
+# thread counts (`proc_pidinfo`).
 [target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 objc2-core-foundation.workspace = true
 objc2-io-kit.workspace = true
 
 # GPU engine utilization and process memory (PDH counters), thread counts
-# (Toolhelp snapshots) and process termination.
+# (Toolhelp snapshots).
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

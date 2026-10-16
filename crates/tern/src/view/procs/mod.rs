@@ -50,7 +50,8 @@ use std::{
 
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
-use stencil_procs::{Proc, Signal, Snapshot};
+use stencil_platform::process::Signal;
+use stencil_procs::{Proc, Snapshot};
 use stencil_ui::{
 	Component, Event, EventKind, Items, Key, NodeId, PointerButton, ScrollBlock, Ui,
 	css::{Length, Property as P},
@@ -284,7 +285,8 @@ impl Feed {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
-	use stencil_procs::{Monitor, Signal, Snapshot, Wake};
+	use stencil_platform::process::Signal;
+	use stencil_procs::{Monitor, Snapshot, Wake};
 
 	/// The sampler thread, while a block shows.
 	#[derive(Default)]
@@ -340,9 +342,9 @@ mod live {
 		}
 	}
 
-	/// Sends `signal` to `pid` ([`stencil_procs::signal`]).
+	/// Sends `signal` to `pid` ([`stencil_platform::process::signal`]).
 	pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
-		stencil_procs::signal(pid, signal)
+		stencil_platform::process::signal(pid, signal)
 	}
 }
 
@@ -352,7 +354,8 @@ mod live {
 mod live {
 	use std::{io, sync::Arc, time::Duration};
 
-	use stencil_procs::{Signal, Snapshot, Wake};
+	use stencil_platform::process::Signal;
+	use stencil_procs::{Snapshot, Wake};
 
 	/// No sampler here.
 	#[derive(Default)]

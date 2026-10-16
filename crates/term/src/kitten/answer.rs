@@ -408,8 +408,7 @@ impl Object {
 		// SAFETY: `fd` is a fresh descriptor nothing else owns.
 		let file = unsafe { std::fs::File::from_raw_fd(fd) };
 		let meta = file.metadata().map_err(failed)?;
-		// SAFETY: neither call has preconditions.
-		let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
+		let (uid, gid) = (stencil_platform::user::uid(), stencil_platform::user::gid());
 		if meta.uid() != uid || meta.gid() != gid {
 			return Err(KittenError::Owner);
 		}

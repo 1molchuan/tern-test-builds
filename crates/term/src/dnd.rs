@@ -1612,7 +1612,7 @@ fn file_url_to_path(url: &[u8]) -> Result<PathBuf, Errno> {
 	if path.first() != Some(&b'/') {
 		return Err(Errno::Einval);
 	}
-	Ok(path_from_bytes(&url_decode(&path)))
+	Ok(stencil_platform::path::from_vec(url_decode(&path)))
 }
 
 /// Strips trailing whitespace from a URI list line.
@@ -1656,23 +1656,10 @@ const fn hex(b: u8) -> Option<u8> {
 	}
 }
 
-/// Builds a path from raw bytes, as dropped file names are not necessarily
-/// valid UTF-8.
-fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-	#[cfg(unix)]
-	{
-		use std::os::unix::ffi::OsStringExt as _;
-		PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()))
-	}
-	#[cfg(not(unix))]
-	{
-		PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
-	}
-}
-
-/// Appends a raw file name to a directory path.
+/// Appends a raw file name to a directory path (dropped file names are not
+/// necessarily valid UTF-8).
 fn join_raw(dir: &Path, name: &[u8]) -> PathBuf {
-	dir.join(path_from_bytes(name))
+	dir.join(stencil_platform::path::from_bytes(name))
 }
 
 /// The error of an error payload sent by the program.

@@ -25,14 +25,6 @@ thiserror.workspace = true
 tracing.workspace = true
 xutf.workspace = true
 
-# The pane's hangup (SIGHUP, SIGTERM) runs the chat's quit instead of ending it.
-[target.'cfg(unix)'.dependencies]
-libc.workspace = true
-
-# The console's close event runs the chat's quit before Windows ends it.
-[target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
-
 [dev-dependencies]
 tempfile.workspace = true
 

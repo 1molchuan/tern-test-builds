@@ -38,6 +38,7 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD},
 	hex,
 };
+use stencil_platform::fs::LinkTo;
 use web_time::Instant;
 
 mod rsync;
@@ -674,23 +675,6 @@ fn relative_path(target: &Path, base: &Path) -> PathBuf {
 	}
 }
 
-/// Creates a symbolic link.
-fn make_symlink(target: &Path, link: &Path) -> io::Result<()> {
-	#[cfg(unix)]
-	{
-		std::os::unix::fs::symlink(target, link)
-	}
-	#[cfg(windows)]
-	{
-		std::os::windows::fs::symlink_file(target, link)
-	}
-	#[cfg(not(any(unix, windows)))]
-	{
-		let _ = (target, link);
-		Err(io::Error::from(io::ErrorKind::Unsupported))
-	}
-}
-
 /// Creates a file for writing, refusing to follow a symbolic link.
 fn create_file(path: &Path, mode: Option<u32>) -> io::Result<File> {
 	let mut options = OpenOptions::new();
@@ -1171,7 +1155,7 @@ impl DestFile {
 		self.make_parent_dirs()?;
 		self.unlink_existing(true);
 		if self.ftype == FileType::Symlink {
-			make_symlink(&target, &self.name)?;
+			stencil_platform::fs::symlink(&target, &self.name, LinkTo::File)?;
 		} else {
 			std::fs::hard_link(&target, &self.name)?;
 		}
@@ -2913,7 +2897,7 @@ mod tests {
 		let outside = dir.join("outside");
 		std::fs::write(&outside, b"untouched").unwrap();
 		let dest = dir.join("dest");
-		make_symlink(&outside, &dest).unwrap();
+		stencil_platform::fs::symlink(&outside, &dest, LinkTo::File).unwrap();
 		let mut t = machine(&dir);
 		step(&mut t, &[("ac", "send"), ("id", "s1")]);
 		answer(&mut t, "s1", true);
@@ -3034,9 +3018,9 @@ mod tests {
 		let hard = dir.join("hard");
 		std::fs::hard_link(&base, &hard).unwrap();
 		let link = dir.join("link");
-		make_symlink(&base, &link).unwrap();
+		stencil_platform::fs::symlink(&base, &link, LinkTo::File).unwrap();
 		let dangling = dir.join("dangling");
-		make_symlink(Path::new("/nowhere"), &dangling).unwrap();
+		stencil_platform::fs::symlink("/nowhere", &dangling, LinkTo::File).unwrap();
 
 		let mut t = machine(&dir);
 		let actions = step(&mut t, &[("ac", "receive"), ("id", "r1"), ("sz", "5")]);

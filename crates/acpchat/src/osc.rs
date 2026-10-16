@@ -4,7 +4,7 @@
 //! (OSC 7) and the clipboard. (Kitty's clipboard-read mode for pastes is
 //! `paste::Paste`'s.)
 
-use std::{fmt::Write as _, path::Path};
+use std::path::Path;
 
 use stencil_encoding::base64::{Engine as _, STANDARD};
 
@@ -146,50 +146,11 @@ pub fn session(agent: &str, session: &str) -> Vec<u8> {
 	user_var(SESSION_VAR, &format!("{agent}:{session}"))
 }
 
-/// OSC 7: the working directory as a [`file_url`], so Tern shows the folder
-/// and splits start there.
+/// OSC 7: the working directory as a `file://` URL, so Tern shows the
+/// folder and splits start there; nothing for a relative `dir`.
 pub fn place(dir: &Path) -> Vec<u8> {
-	format!("\x1b]7;{}\x07", file_url(dir)).into_bytes()
-}
-
-/// The `file://` URL of absolute `path`: `file:///work/app` on Unix,
-/// `file:///C:/work/app` for a Windows drive path and `file://server/share/…`
-/// for a UNC one, percent-encoding the bytes a URL path can't hold.
-pub fn file_url(path: &Path) -> String {
-	let path = path.to_string_lossy();
-	#[cfg(windows)]
-	let path = path.replace('\\', "/");
-	url_of(&path)
-}
-
-/// [`file_url`] of `path` with `/` separators.
-fn url_of(path: &str) -> String {
-	let path = path.strip_prefix("//?/UNC/").map_or_else(
-		|| path.strip_prefix("//?/").unwrap_or(path).to_owned(),
-		|share| format!("//{share}"),
-	);
-	let mut url = String::from("file://");
-	if let Some(share) = path.strip_prefix("//") {
-		// UNC: the server is the URL's host.
-		encode(&mut url, share);
-	} else {
-		if !path.starts_with('/') {
-			url.push('/');
-		}
-		encode(&mut url, &path);
-	}
-	url
-}
-
-/// Appends `path` to `url`, percent-encoding all but a URL path's own bytes.
-fn encode(url: &mut String, path: &str) {
-	for byte in path.bytes() {
-		if byte.is_ascii_alphanumeric() || b"/-._~!$&'()*+,=:@".contains(&byte) {
-			url.push(char::from(byte));
-		} else {
-			let _ = write!(url, "%{byte:02X}");
-		}
-	}
+	stencil_platform::path::file_url(dir)
+		.map_or_else(Vec::new, |url| format!("\x1b]7;{url}\x07").into_bytes())
 }
 
 /// OSC 52: `text` onto the system clipboard.
@@ -242,16 +203,6 @@ mod tests {
 		assert_eq!(status_line("one\r\ntwo"), Some("one two".to_owned()));
 		let app = status(State::Idle, None, "my:app;x", None);
 		assert_eq!(app, b"\x1b]7501;state=idle:app=myappx\x1b\\");
-	}
-
-	#[test]
-	fn file_urls_name_unix_drive_and_share_paths() {
-		assert_eq!(url_of("/work/my app"), "file:///work/my%20app");
-		assert_eq!(url_of("C:/work/project"), "file:///C:/work/project");
-		assert_eq!(url_of("C:/a b/#1"), "file:///C:/a%20b/%231");
-		assert_eq!(url_of("//server/share/my dir"), "file://server/share/my%20dir");
-		assert_eq!(url_of("//?/C:/work"), "file:///C:/work");
-		assert_eq!(url_of("//?/UNC/server/share/x"), "file://server/share/x");
 	}
 
 	#[test]

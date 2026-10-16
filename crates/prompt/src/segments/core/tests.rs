@@ -144,8 +144,7 @@ fn long_dirs_get_unique_prefixes() {
 #[test]
 fn read_only_dirs_are_not_writable() {
 	use std::os::unix::fs::PermissionsExt;
-	// SAFETY: reads the effective uid.
-	if unsafe { libc::geteuid() } == 0 {
+	if stencil_platform::user::is_root() {
 		return;
 	}
 	let (_tmp, home) = home();

@@ -15,6 +15,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
+#[cfg(unix)]
+use stencil_platform::process::{Signal, signal_group};
 
 use super::{
 	Driver, Engine, Error, Event, Execute, Info, Request, RequestId, Spec, Status, Wake, package,
@@ -134,8 +136,10 @@ impl Process {
 		if !self.shared.ready.load(Ordering::Acquire) {
 			return;
 		}
+		// The kernel was spawned with `process_group(0)`: its pid is the id
+		// of a group holding just it and the processes it started.
 		#[cfg(unix)]
-		signal_group(self.pid, libc::SIGINT);
+		let _ = signal_group(self.pid, Signal::Interrupt);
 		#[cfg(not(unix))]
 		self.send_bytes(wire::interrupt());
 	}
@@ -184,7 +188,7 @@ impl Drop for Process {
 		self.shared.closing.store(true, Ordering::Release);
 		self.requests = None;
 		#[cfg(unix)]
-		signal_group(self.pid, libc::SIGKILL);
+		let _ = signal_group(self.pid, Signal::Kill);
 		let mut child = self.shared.child.lock();
 		let _ = child.kill();
 		let _ = child.wait();
@@ -403,21 +407,8 @@ fn command(spec: &Spec, root: &Path) -> Command {
 		use std::os::unix::process::CommandExt;
 		command.process_group(0);
 	}
-	crate::python::windowless(&mut command);
+	stencil_platform::console::windowless(&mut command);
 	command
-}
-
-#[cfg(unix)]
-fn signal_group(pid: u32, signal: libc::c_int) {
-	let Ok(group) = libc::pid_t::try_from(pid) else {
-		return;
-	};
-	// SAFETY: `killpg` only sends a signal. The kernel was spawned with
-	// `process_group(0)`, so its pid is the id of a group holding just the
-	// kernel and the processes it started.
-	unsafe {
-		libc::killpg(group, signal);
-	}
 }
 
 /// Keeps the last [`STDERR_TAIL`] bytes of the kernel's own stderr.

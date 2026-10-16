@@ -17,7 +17,7 @@
 use std::{
 	collections::HashMap,
 	os::{
-		fd::{FromRawFd as _, OwnedFd, RawFd},
+		fd::{BorrowedFd, FromRawFd as _, OwnedFd, RawFd},
 		unix::process::CommandExt as _,
 	},
 	path::{Path, PathBuf},
@@ -26,6 +26,7 @@ use std::{
 	time::Instant,
 };
 
+use stencil_platform::fd::OnExec;
 use stencil_term::{Lenses, Screen, Terminal};
 
 use super::{Daemon, Note, Pane};
@@ -108,7 +109,7 @@ impl Daemon {
 			.into_iter()
 			.chain(handoff.panes.iter().map(|p| p.master))
 			.collect();
-		let error = match set_fd_flags(&kept, 0) {
+		let error = match set_on_exec(&kept, OnExec::Inherit) {
 			Ok(()) => {
 				tracing::info!(exe, count = handoff.panes.len(), "daemon handing over");
 				let error = Command::new(exe)
@@ -123,7 +124,7 @@ impl Daemon {
 			Err(error) => format!("cannot keep the daemon's descriptors open: {error}"),
 		};
 		// Still this image: as it was.
-		let _ = set_fd_flags(&kept, libc::FD_CLOEXEC);
+		let _ = set_on_exec(&kept, OnExec::Close);
 		let _ = std::fs::remove_file(&path);
 		self.resume_reading();
 		self.restart_plugins();
@@ -289,14 +290,13 @@ pub(super) fn release(handoff: &Handoff) {
 	}
 }
 
-/// Sets the descriptor flags of `fds`: 0 keeps them open across `exec`,
-/// `FD_CLOEXEC` closes them on it.
-fn set_fd_flags(fds: &[RawFd], flags: libc::c_int) -> std::io::Result<()> {
+/// Sets what `exec` does with each of `fds`, descriptors the daemon holds.
+fn set_on_exec(fds: &[RawFd], on_exec: OnExec) -> std::io::Result<()> {
 	for &fd in fds {
-		// SAFETY: F_SETFD only sets the descriptor's close-on-exec flag.
-		if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } != 0 {
-			return Err(std::io::Error::last_os_error());
-		}
+		// SAFETY: the daemon's lock, listener and pane masters, which it
+		// keeps open while it runs.
+		let fd = unsafe { BorrowedFd::borrow_raw(fd) };
+		stencil_platform::fd::set_on_exec(fd, on_exec)?;
 	}
 	Ok(())
 }

@@ -7,7 +7,9 @@
 //! has no console window to speak of and [`windowless`] leaves the command
 //! as it is. Nothing reads such a program's standard error when Explorer or
 //! the Start menu started it, so a failure that ends a window launch is
-//! [`alert`]ed.
+//! [`alert`]ed. A process that starts console programs may have inherited
+//! an ignored Ctrl+C, which they would inherit in turn (`heed_ctrl_c`,
+//! Windows only, clears it).
 
 use std::process::Command;
 
@@ -176,4 +178,23 @@ pub fn attach_parent() {
 			}
 		}
 	}
+}
+
+/// Lets Ctrl+C reach this process and the console programs it starts again.
+///
+/// Whether a process ignores Ctrl+C is inherited, and a launcher may have
+/// left it on; the session daemon clears it so a Ctrl+C typed in a pane
+/// (through `ConPTY`) stops the programs there.
+///
+/// # Errors
+/// When the system refuses (the process has no console to speak of).
+#[cfg(windows)]
+pub fn heed_ctrl_c() -> std::io::Result<()> {
+	use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+
+	// SAFETY: no handler; FALSE only clears this process's ignore flag.
+	if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
+		return Err(std::io::Error::last_os_error());
+	}
+	Ok(())
 }

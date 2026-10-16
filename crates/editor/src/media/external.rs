@@ -102,7 +102,7 @@ impl ExternalView {
 	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
-		if let Some(url) = local.and_then(file_url) {
+		if let Some(url) = local.and_then(stencil_platform::path::file_url) {
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
 			if !same {
 				self.loaded = false;
@@ -167,70 +167,5 @@ impl ExternalView {
 		if ui.contains(self.root) {
 			ui.remove(self.root);
 		}
-	}
-}
-
-/// The `file:` URL of absolute path `path` (RFC 8089): every byte outside
-/// the path-safe set percent-encoded, Windows drive paths as
-/// `file:///C:/…`, UNC paths as `file://server/share/…`. `None` for a
-/// relative path.
-pub fn file_url(path: &Path) -> Option<String> {
-	#[cfg(unix)]
-	let (text, windows) = {
-		use std::os::unix::ffi::OsStrExt;
-		(std::borrow::Cow::Borrowed(path.as_os_str().as_bytes()), false)
-	};
-	#[cfg(not(unix))]
-	let (text, windows) = {
-		let s = path.to_string_lossy().replace('\\', "/");
-		(std::borrow::Cow::Owned(s.into_bytes()), cfg!(windows))
-	};
-	let bytes: &[u8] = &text;
-	let mut out = String::with_capacity(bytes.len() + 16);
-	let rest = if let Some(unc) = bytes.strip_prefix(b"//").filter(|_| windows) {
-		out.push_str("file://");
-		unc
-	} else if windows && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-		out.push_str("file:///");
-		out.push(char::from(bytes[0]));
-		out.push(':');
-		&bytes[2..]
-	} else if bytes.first() == Some(&b'/') {
-		out.push_str("file://");
-		bytes
-	} else {
-		return None;
-	};
-	for &b in rest {
-		if b.is_ascii_alphanumeric() || b"/-._~!$&'()*+,;=:@".contains(&b) {
-			out.push(char::from(b));
-		} else {
-			out.push('%');
-			out.push(char::from(b"0123456789ABCDEF"[usize::from(b >> 4)]));
-			out.push(char::from(b"0123456789ABCDEF"[usize::from(b & 15)]));
-		}
-	}
-	Some(out)
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn file_urls_encode_what_a_path_may_hold() {
-		assert_eq!(
-			file_url(Path::new("/Users/a/Report.pdf")).as_deref(),
-			Some("file:///Users/a/Report.pdf")
-		);
-		assert_eq!(
-			file_url(Path::new("/tmp/My Movie #2 (100%)?.mp4")).as_deref(),
-			Some("file:///tmp/My%20Movie%20%232%20(100%25)%3F.mp4")
-		);
-		assert_eq!(
-			file_url(Path::new("/tmp/café.pdf")).as_deref(),
-			Some("file:///tmp/caf%C3%A9.pdf")
-		);
-		assert_eq!(file_url(Path::new("docs/a.pdf")), None);
 	}
 }

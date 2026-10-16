@@ -37,7 +37,7 @@ use std::{
 use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
-use stencil_login::env::Account;
+use stencil_platform::user::{self, Account};
 use tokio::{
 	net::{
 		UnixStream,
@@ -430,8 +430,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		eprintln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
-	// SAFETY: geteuid has no preconditions.
-	let root = unsafe { libc::geteuid() } == 0;
+	let root = user::is_root();
 	let (user, flag) = match args {
 		[] => match key_service(root, install::installed) {
 			Ok(service) => service,
@@ -519,8 +518,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			return ExitCode::from(2);
 		},
 	};
-	// SAFETY: geteuid has no preconditions.
-	let root = unsafe { libc::geteuid() } == 0;
+	let root = user::is_root();
 	let (mode, key_dir) = if args.user {
 		if let Err(error) = super::ensure_sharing_on() {
 			return fail(error);
@@ -2303,8 +2301,7 @@ mod tests {
 		let file = ssh.join("authorized_keys");
 		std::fs::write(&file, "keys\n").expect("write");
 		chmod(&file, 0o600);
-		// SAFETY: getuid has no preconditions.
-		let me = unsafe { libc::getuid() };
+		let me = user::uid();
 		assert_eq!(owned_authorized_keys(&home, me).as_deref(), Ok("keys\n"));
 		assert!(owned_authorized_keys(&home, me + 1).is_err(), "someone else's file");
 		chmod(&file, 0o606);
@@ -2339,8 +2336,7 @@ mod tests {
 	fn the_system_state_must_be_roots_alone_and_a_given_directory_wins() {
 		// /etc/tern, made by root below root's /etc, qualifies.
 		root_only(&Path::new(SYSTEM_STATE_DIR).join("not-yet/made")).expect("root's /etc");
-		// SAFETY: geteuid has no preconditions.
-		if unsafe { libc::geteuid() } != 0 {
+		if !user::is_root() {
 			let mine = tempfile::tempdir().expect("tmp");
 			let why = root_only(&mine.path().join("state")).expect_err("a user's directory");
 			assert!(why.contains("owned by uid"), "{why}");
@@ -2359,8 +2355,7 @@ mod tests {
 		// service goes on with the path they lead to.
 		let etc = Path::new("/etc");
 		assert_eq!(root_only(etc), etc.canonicalize().map_err(|e| e.to_string()));
-		// SAFETY: geteuid has no preconditions.
-		if unsafe { libc::geteuid() } == 0 {
+		if user::is_root() {
 			return;
 		}
 		// A link of this user's into root's tree: it could be pointed
@@ -2414,7 +2409,7 @@ mod tests {
 			uid,
 			gid: uid,
 			home: PathBuf::from("/nonexistent"),
-			shell: PathBuf::from("/bin/sh"),
+			shell: Some(PathBuf::from("/bin/sh")),
 		}
 	}
 

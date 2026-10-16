@@ -394,8 +394,7 @@ pub fn how(target: &Path) -> io::Result<How> {
 /// or its owner.
 #[cfg(unix)]
 fn replaceable(target: &Path, meta: &fs::Metadata) -> bool {
-	// SAFETY: `geteuid` has no preconditions.
-	let euid = unsafe { libc::geteuid() };
+	let euid = stencil_platform::user::uid();
 	meta.nlink() == 1
 		&& (euid == 0 || meta.uid() == euid)
 		&& target.parent().is_some_and(dir_writable)
@@ -797,8 +796,7 @@ mod tests {
 		let written = save(&path, pieces("new"));
 		fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
 		// Root may create files anywhere, so it still replaces.
-		// SAFETY: `geteuid` has no preconditions.
-		let root = unsafe { libc::geteuid() } == 0;
+		let root = stencil_platform::user::is_root();
 		assert_eq!(written.unwrap().how, if root { How::Replaced } else { How::InPlace });
 		assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
 	}

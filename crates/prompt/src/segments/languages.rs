@@ -98,22 +98,6 @@ fn real_cwd(cx: &Cx<'_>) -> PathBuf {
 	real(cx.cwd())
 }
 
-/// Whether `path` is an executable file (zsh's `-x`).
-fn executable(path: &Path) -> bool {
-	let Ok(meta) = fs::metadata(path) else {
-		return false;
-	};
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		meta.is_file() && meta.permissions().mode() & 0o111 != 0
-	}
-	#[cfg(not(unix))]
-	{
-		meta.is_file()
-	}
-}
-
 /// Which kind of directory entry an upglob pattern matches (zsh glob
 /// qualifiers).
 #[derive(Clone, Copy)]
@@ -703,7 +687,8 @@ impl Nvm {
 			v = format!("v{v}");
 		}
 		if v.starts_with('v') && v[1..].matches('.').count() >= 2 {
-			let node = |dir: PathBuf| executable(&dir.join(&v).join("bin/node"));
+			let node =
+				|dir: PathBuf| stencil_platform::path::executable(&dir.join(&v).join("bin/node"));
 			if node(nvm_dir.join("versions/node")) || node(nvm_dir.to_path_buf()) {
 				return Some(v);
 			}
@@ -1660,10 +1645,10 @@ impl AsdfMeta {
 			if legacy_on {
 				let bin = meta.root.join("plugins").join(&plugin).join("bin");
 				let list = bin.join("list-legacy-filenames");
-				if executable(&list)
+				if stencil_platform::path::executable(&list)
 					&& let Some(names) = list.to_str().and_then(|list| cx.run_keyed(list, &[], &[]))
 				{
-					let parse = executable(&bin.join("parse-legacy-file"));
+					let parse = stencil_platform::path::executable(&bin.join("parse-legacy-file"));
 					for name in names.split_whitespace() {
 						if name.contains('/') || name == ".tool-versions" {
 							continue;

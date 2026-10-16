@@ -4,14 +4,14 @@
 //! [`Snapshot`] carries per-process CPU, memory, GPU and disk rates measured
 //! against the previous sample. A [`Monitor`] runs a sampler on its own thread
 //! at an interval, keeps the latest snapshot and wakes the front end after each
-//! one. [`signal`] terminates, kills, stops or continues a process.
+//! one.
 //!
 //! GPU figures come from the platform's own accounting: the `IOAccelerator`
 //! registry on macOS, DRM fdinfo on Linux, PDH GPU counters on Windows. Values
 //! a platform cannot tell are `None`, never zero.
 //!
 //! The data types build on every target and serialize (serde), so a sample
-//! taken on another machine can cross a wire; sampling and signals exist only
+//! taken on another machine can cross a wire; sampling exists only
 //! where [`SUPPORTED`] is true (desktop macOS, Linux and Windows).
 //!
 //! ```no_run
@@ -39,8 +39,6 @@ mod monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod sampler;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-mod signal;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod threads;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod users;
@@ -49,11 +47,9 @@ mod users;
 pub use monitor::Monitor;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use sampler::Sampler;
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub use signal::signal;
 
-/// Whether this target can sample processes ([`Sampler`], [`Monitor`] and
-/// [`signal`] exist).
+/// Whether this target can sample processes ([`Sampler`] and [`Monitor`]
+/// exist).
 pub const SUPPORTED: bool =
 	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
 
@@ -172,21 +168,4 @@ pub struct Snapshot {
 	pub totals: Totals,
 	/// How long sampling took.
 	pub took:   Duration,
-}
-
-/// A signal [`signal`] can send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Signal {
-	/// Ask to exit (`SIGTERM`; `TerminateProcess` on Windows).
-	Terminate,
-	/// Exit now (`SIGKILL`; `TerminateProcess` on Windows).
-	Kill,
-	/// Interrupt (`SIGINT`).
-	Interrupt,
-	/// Hang up (`SIGHUP`).
-	Hangup,
-	/// Suspend (`SIGSTOP`).
-	Stop,
-	/// Resume after a stop (`SIGCONT`).
-	Continue,
 }

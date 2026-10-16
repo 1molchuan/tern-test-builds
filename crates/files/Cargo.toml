@@ -13,7 +13,8 @@ memchr.workspace = true
 # `proto/files.proto`).
 prost.workspace = true
 rustc-hash.workspace = true
-# `Trashed` in undo records (plain data on every target).
+# `Trashed` in undo records and `path`'s raw name bytes (plain data on every
+# target).
 stencil-platform.workspace = true
 # Status summaries in events (plain data on every target; repositories on
 # native only).

@@ -5,8 +5,6 @@
 //! off the loop; each chunk is answered through its client's writer as a
 //! listing's batches are.
 
-#[cfg(unix)]
-use std::os::unix::fs::DirBuilderExt as _;
 use std::{
 	fs::{self, OpenOptions},
 	io::{self, Write as _},
@@ -104,11 +102,11 @@ impl PutJob {
 			{
 				fs::create_dir_all(parent)?;
 			}
-			let mut options = OpenOptions::new();
-			options.write(true).create(true).truncate(true);
-			#[cfg(unix)]
-			std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-			options.open(&part)?
+			stencil_platform::fs::private_files()
+				.write(true)
+				.create(true)
+				.truncate(true)
+				.open(&part)?
 		} else {
 			let file = OpenOptions::new().append(true).open(&part)?;
 			let have = file.metadata()?.len();
@@ -138,11 +136,10 @@ fn attachments(target: &Path) {
 	if target.parent().and_then(Path::parent) != Some(dir.as_path()) {
 		return;
 	}
-	let mut builder = fs::DirBuilder::new();
-	builder.recursive(true);
-	#[cfg(unix)]
-	builder.mode(0o700);
-	match builder.create(&dir) {
+	match stencil_platform::fs::private_dirs()
+		.recursive(true)
+		.create(&dir)
+	{
 		Ok(()) => super::paste::prune(&dir),
 		Err(error) => tracing::warn!(%error, "cannot make the attachments folder"),
 	}

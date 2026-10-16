@@ -12,9 +12,7 @@
 //!
 //! A closing pane (SIGHUP; SIGTERM too, and the console's close event on
 //! Windows) wakes the loop the same way and quits it as the user would
-//! ([`hangup`]): `session/close`, then the agent stopped.
-
-mod hangup;
+//! ([`stencil_platform::hangup`]): `session/close`, then the agent stopped.
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
@@ -38,6 +36,7 @@ use stencil_acp::{
 	install::{self, Installed, Progress},
 	launch, traffic,
 };
+use stencil_platform::hangup;
 use tern_sdk::{
 	Input, Key, Options, Session, Surface, SurfaceOptions, View, Waker,
 	wire::{self, feature},
@@ -85,6 +84,11 @@ const STDERR_LINES: usize = 20;
 /// How long leaving waits for `session/close`'s answer before the agent
 /// is stopped.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
+/// How long a closing Windows console waits for the chat to quit: the
+/// close, the agent's grace, and a second to spare.
+const QUIT_WAIT: Duration = CLOSE_WAIT
+	.saturating_add(stencil_acp::rpc::GRACE)
+	.saturating_add(Duration::from_secs(1));
 /// The agent id whose sign-out and session deletion reach beyond the chat.
 const CLAUDE: &str = "claude";
 /// What Goose answers `session/new` with (`-32603`) before a provider is
@@ -115,7 +119,6 @@ const COMMANDS: &[(&str, &str)] = &[
 /// switches agents or asks for the agent's own interface.
 pub fn run(launch: Launch) -> Exit {
 	let exit = chat(launch);
-	#[cfg(windows)]
 	hangup::finished();
 	exit
 }
@@ -138,7 +141,7 @@ fn chat(launch: Launch) -> Exit {
 		.role("omp.session")
 		.title(launch.agent.name.as_str());
 	// Before connecting too, so ours are what tern-sdk puts back on close.
-	hangup::arm();
+	hangup::arm(QUIT_WAIT);
 	let mut ui = match Ui::connect(options.clone(), surface) {
 		Ok(Some(ui)) => ui,
 		Ok(None) => return Exit::NoTsp,
@@ -148,7 +151,8 @@ fn chat(launch: Launch) -> Exit {
 		},
 	};
 	let mut app = App::new(launch, options, &mut ui);
-	hangup::watch(app.wake());
+	let wake = app.wake();
+	hangup::watch(move || wake());
 	app.begin(&mut ui);
 	loop {
 		match ui.tern.next(None) {
@@ -203,7 +207,7 @@ impl Ui {
 			return Ok(None);
 		};
 		// Over the handlers tern-sdk's raw mode just installed.
-		hangup::arm();
+		hangup::arm(QUIT_WAIT);
 		let sf = tern.open(surface)?;
 		Ok(Some(Self { tern, sf, focus: None }))
 	}
@@ -3444,11 +3448,11 @@ impl App {
 			.join(log_name(&self.launch.agent.id, Timestamp::now()));
 		match write_log(&path, &text) {
 			Ok(()) => {
-				self.transcript.notice_link(
-					Tone::Success,
-					format!("Saved the log to {}", path.display()),
-					osc::file_url(&path),
-				);
+				let text = format!("Saved the log to {}", path.display());
+				match stencil_platform::path::file_url(&path) {
+					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
+					None => self.transcript.notice(Tone::Success, text),
+				};
 			},
 			Err(err) => {
 				tracing::warn!(%err, path = %path.display(), "exporting the ACP log failed");

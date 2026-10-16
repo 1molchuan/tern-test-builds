@@ -323,9 +323,7 @@ pub(super) fn name(pid: u32) -> Option<String> {
 /// Elsewhere only whether it exists is known.
 #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 pub(super) fn name(pid: u32) -> Option<String> {
-	let pid = libc::pid_t::try_from(pid).ok()?;
-	// SAFETY: signal 0 only checks that the process exists.
-	(unsafe { libc::kill(pid, 0) } == 0).then(String::new)
+	stencil_platform::process::alive(pid).then(String::new)
 }
 
 /// Elsewhere the arguments are not read.
@@ -416,10 +414,10 @@ mod tests {
 
 	impl Drop for Shell {
 		fn drop(&mut self) {
-			if let Ok(group) = libc::pid_t::try_from(self.pid()) {
-				// SAFETY: signals only the group this test started.
-				unsafe { libc::kill(-group, libc::SIGKILL) };
-			}
+			let _ = stencil_platform::process::signal_group(
+				self.pid(),
+				stencil_platform::process::Signal::Kill,
+			);
 			let _ = self.0.wait();
 		}
 	}

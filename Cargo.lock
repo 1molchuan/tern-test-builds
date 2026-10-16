@@ -7509,7 +7509,6 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "jiff",
- "libc",
  "onig",
  "parking_lot",
  "regex",
@@ -7525,7 +7524,6 @@ dependencies = [
  "tern-sdk",
  "thiserror 2.0.21",
  "tracing",
- "windows-sys 0.61.2",
  "xutf",
 ]
 
@@ -7586,6 +7584,7 @@ dependencies = [
  "parking_lot",
  "serde",
  "serde_json",
+ "stencil-platform",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -7725,6 +7724,7 @@ dependencies = [
  "stencil-markdown",
  "stencil-math",
  "stencil-mesh",
+ "stencil-platform",
  "stencil-text",
  "stencil-textbuf",
  "stencil-ui",
@@ -7812,6 +7812,7 @@ dependencies = [
  "stencil-diff",
  "stencil-encoding",
  "stencil-image",
+ "stencil-platform",
  "stencil-textbuf",
  "stencil-vcs",
  "thiserror 2.0.21",
@@ -7905,6 +7906,7 @@ dependencies = [
  "regex",
  "regex-automata",
  "serde_json",
+ "stencil-platform",
  "stencil-term",
  "tracing",
  "xutf",
@@ -7915,7 +7917,6 @@ name = "stencil-login"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
- "libc",
  "stencil-platform",
  "tracing",
 ]
@@ -7980,13 +7981,13 @@ name = "stencil-notebook"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
- "libc",
  "parking_lot",
  "serde",
  "serde_json",
  "sha2 0.11.0",
  "stencil-encoding",
  "stencil-markdown",
+ "stencil-platform",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -8095,6 +8096,7 @@ dependencies = [
  "objc2-io-kit",
  "parking_lot",
  "serde",
+ "stencil-platform",
  "sysinfo",
  "tracing",
  "windows-sys 0.61.2",
@@ -8165,6 +8167,7 @@ dependencies = [
  "protox",
  "stencil-color",
  "stencil-image",
+ "stencil-platform",
  "tracing",
  "windows",
  "x11rb",
@@ -8481,6 +8484,7 @@ version = "0.1.0"
 dependencies = [
  "gix",
  "parking_lot",
+ "stencil-platform",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",

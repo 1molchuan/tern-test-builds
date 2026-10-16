@@ -40,7 +40,6 @@ pub mod launch;
 pub mod registry;
 pub mod rpc;
 pub mod traffic;
-pub mod which;
 
 pub use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};
 pub use client::{Client, Event};

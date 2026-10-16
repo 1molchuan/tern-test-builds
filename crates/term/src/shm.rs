@@ -15,8 +15,7 @@ pub unsafe fn open(
 	_flags: libc::c_int,
 	_mode: libc::mode_t,
 ) -> libc::c_int {
-	// SAFETY: `__errno` returns the calling thread's errno.
-	unsafe { *libc::__errno() = libc::ENOSYS };
+	stencil_platform::errno::set(libc::ENOSYS);
 	-1
 }
 
@@ -26,7 +25,6 @@ pub unsafe fn open(
 /// None needed; unsafe to match libc's `shm_unlink`.
 #[cfg(target_os = "android")]
 pub unsafe fn unlink(_name: *const libc::c_char) -> libc::c_int {
-	// SAFETY: as in `open`.
-	unsafe { *libc::__errno() = libc::ENOSYS };
+	stencil_platform::errno::set(libc::ENOSYS);
 	-1
 }

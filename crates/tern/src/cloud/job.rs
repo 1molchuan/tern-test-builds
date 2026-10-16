@@ -1057,7 +1057,7 @@ fn end_conversations(
 	emit(Event::End(ended.clone()));
 	let deadline = Instant::now() + END_LIMIT;
 	for pid in pids {
-		while !update::exited_within(pid, TICK) {
+		while !stencil_platform::process::exited_within(pid, TICK) {
 			watch.check()?;
 			if Instant::now() >= deadline {
 				return Err(Halt::Failed(String::from(
@@ -1157,11 +1157,9 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 	if sign_ins {
 		let json = omp(&[OsStr::new("auth"), OsStr::new("export")], "auth export")?;
 		let path = dir.join(SIGN_INS);
-		let mut options = fs::OpenOptions::new();
-		options.write(true).create_new(true);
-		#[cfg(unix)]
-		std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-		options
+		stencil_platform::fs::private_files()
+			.write(true)
+			.create_new(true)
 			.open(&path)
 			.and_then(|mut file| io::Write::write_all(&mut file, &json))
 			.map_err(|error| format!("Cannot write {}: {error}", path.display()))?;

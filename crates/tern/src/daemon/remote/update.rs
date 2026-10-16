@@ -27,7 +27,7 @@ use std::{
 	process::{Command, ExitCode, Stdio},
 };
 
-use stencil_login::env::Account;
+use stencil_platform::user::Account;
 
 use super::{
 	install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path},
@@ -93,8 +93,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	};
 	// This user's own service (root's too), else, as root, the system's.
 	let user = Account::current().is_some_and(|account| user_service_path(&account.home).exists());
-	// SAFETY: geteuid has no preconditions.
-	if !user && unsafe { libc::geteuid() } != 0 {
+	if !user && !stencil_platform::user::is_root() {
 		return fail(
 			"run it as root, as the service runs: sudo tern remote update (or install your own with \
 			 tern remote install --user)",
@@ -183,8 +182,7 @@ fn restart(user: bool) -> Result<(), String> {
 fn manager(user: bool, systemctl: &[&str], launchctl: &[&str]) -> Command {
 	if cfg!(target_os = "macos") {
 		let domain = if user {
-			// SAFETY: getuid has no preconditions.
-			format!("gui/{}", unsafe { libc::getuid() })
+			format!("gui/{}", stencil_platform::user::uid())
 		} else {
 			String::from("system")
 		};

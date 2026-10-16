@@ -230,7 +230,7 @@ fn write_selection(
 
 /// Reads `fd` to its end (at most [`MAX_TEXT`] bytes) before `deadline`.
 fn read_all(fd: OwnedFd, deadline: Instant) -> io::Result<Vec<u8>> {
-	set_nonblocking(&fd)?;
+	stencil_platform::fd::set_nonblocking(&fd)?;
 	let mut file = File::from(fd);
 	let mut bytes = Vec::new();
 	let mut chunk = [0; 16 << 10];
@@ -250,7 +250,7 @@ fn read_all(fd: OwnedFd, deadline: Instant) -> io::Result<Vec<u8>> {
 
 /// Writes all of `bytes` to `fd` before `deadline`, then closes it.
 fn write_all(fd: OwnedFd, mut bytes: &[u8], deadline: Instant) -> io::Result<()> {
-	set_nonblocking(&fd)?;
+	stencil_platform::fd::set_nonblocking(&fd)?;
 	let mut file = File::from(fd);
 	while !bytes.is_empty() {
 		match file.write(bytes) {
@@ -260,19 +260,6 @@ fn write_all(fd: OwnedFd, mut bytes: &[u8], deadline: Instant) -> io::Result<()>
 			Err(e) if e.kind() == io::ErrorKind::Interrupted => {},
 			Err(e) => return Err(e),
 		}
-	}
-	Ok(())
-}
-
-/// Makes reads and writes on `fd` return instead of blocking.
-fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
-	let fd = fd.as_raw_fd();
-	// SAFETY: `fd` is open for the duration of both calls; `F_GETFL` and
-	// `F_SETFL` only read and set its status flags.
-	let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-	// SAFETY: as above.
-	if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-		return Err(io::Error::last_os_error());
 	}
 	Ok(())
 }

@@ -92,7 +92,8 @@ pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	if state.trim() != "active" {
 		// Kept open across `systemd-run`'s exec into the joined run, which
 		// lets it go once the scope exists.
-		clear_cloexec(&lock).map_err(io("can't pass the sandbox's lock on"))?;
+		stencil_platform::fd::set_on_exec(&lock, stencil_platform::fd::OnExec::Inherit)
+			.map_err(io("can't pass the sandbox's lock on"))?;
 		let exe = std::env::current_exe().map_err(io("can't find this tern executable"))?;
 		let mut command = Command::new("systemd-run");
 		with_runtime_dir(&mut command);
@@ -195,25 +196,9 @@ fn systemctl(args: &[&str]) -> Result<String, Error> {
 }
 
 /// Points `command` at the user's runtime directory (where the user
-/// manager's bus is) when this process's environment names none.
+/// manager's bus is), also when this process's environment names none.
 fn with_runtime_dir(command: &mut Command) {
-	if std::env::var_os("XDG_RUNTIME_DIR").is_none_or(|dir| dir.is_empty()) {
-		// SAFETY: getuid takes nothing and can't fail.
-		let uid = unsafe { libc::getuid() };
-		command.env("XDG_RUNTIME_DIR", format!("/run/user/{uid}"));
-	}
-}
-
-/// Lets `file` stay open across `exec`.
-fn clear_cloexec(file: &fs::File) -> io::Result<()> {
-	let fd = file.as_raw_fd();
-	// SAFETY: fcntl on a descriptor `file` keeps open, with no pointers.
-	let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-	// SAFETY: as above.
-	if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } < 0 {
-		return Err(io::Error::last_os_error());
-	}
-	Ok(())
+	command.env("XDG_RUNTIME_DIR", stencil_platform::user::runtime_dir());
 }
 
 /// The cgroup v2 directory of `cgroup` (a path below the hierarchy's root).

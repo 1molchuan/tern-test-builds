@@ -24,10 +24,11 @@ web-time.workspace = true
 crossbeam-channel.workspace = true
 parking_lot.workspace = true
 sha2.workspace = true
-
-# Interrupting the kernel's process group.
-[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
-libc.workspace = true
+# `console::windowless`: the interpreter starts without a console window on
+# Windows; `process::signal_group`: interrupting the kernel's process group;
+# `user::Env`: the home directory interpreters are found under; `path::which`:
+# the default interpreter on `PATH`.
+stencil-platform.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

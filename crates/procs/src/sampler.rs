@@ -208,7 +208,6 @@ mod tests {
 	fn child_is_listed_until_terminated() {
 		use std::process::{Command, Stdio};
 
-		use crate::{Signal, signal};
 		let mut child = Command::new("sleep")
 			.arg("30")
 			.stdin(Stdio::null())
@@ -223,7 +222,7 @@ mod tests {
 		assert_eq!(proc.cpu, 0.0);
 		assert!(proc.started > 0);
 
-		signal(pid, Signal::Terminate).unwrap();
+		child.kill().unwrap();
 		child.wait().unwrap();
 		let second = sampler.sample();
 		assert_eq!(second.seq, first.seq + 1);

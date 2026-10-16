@@ -61,11 +61,8 @@ pub fn link(t: impl Into<String>, href: impl Into<String>, s: &str) -> Span {
 /// (relative paths resolved against `cwd`; unlinked when that is unknown).
 pub fn path(p: impl Into<String>, cwd: Option<&Path>) -> Span {
 	let p = p.into();
-	match absolute(&p, cwd) {
-		Some(abs) => {
-			let href = file_url(&abs, None, None);
-			link(p, href, "path")
-		},
+	match absolute(&p, cwd).and_then(|abs| file_url(&abs, None, None)) {
+		Some(href) => link(p, href, "path"),
 		None => span(p, "path"),
 	}
 }
@@ -90,49 +87,18 @@ fn absolute(p: &str, cwd: Option<&Path>) -> Option<PathBuf> {
 	)
 }
 
-/// `path` as a percent-encoded `file://` URL, with a `#L12C4` fragment when
-/// `line` is given.
-fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> String {
-	#[cfg(windows)]
-	let mut url = url_of(path.to_string_lossy().replace('\\', "/").as_bytes(), true);
-	#[cfg(not(windows))]
-	let mut url = url_of(path.as_os_str().as_encoded_bytes(), false);
+/// Absolute `path` as a percent-encoded `file://` URL
+/// (`stencil_platform::path::file_url`), with a `#L12C4` fragment when `line`
+/// is given; `None` for a relative path.
+fn file_url(path: &Path, line: Option<u32>, col: Option<u32>) -> Option<String> {
+	let mut url = stencil_platform::path::file_url(path)?;
 	if let Some(line) = line {
 		let _ = write!(url, "#L{line}");
 		if let Some(col) = col {
 			let _ = write!(url, "C{col}");
 		}
 	}
-	url
-}
-
-/// The `file://` URL of the `/`-separated absolute path `bytes`.
-///
-/// Every byte outside the path-safe set is percent-encoded. Windows paths
-/// (`windows`) take
-/// RFC 8089's forms: the drive path `C:/x` is `file:///C:/x` and the UNC path
-/// `//server/share` is `file://server/share`; an encoded `C%3A%5Cx` would name
-/// no path the link's opener can find.
-pub fn url_of(bytes: &[u8], windows: bool) -> String {
-	let mut url = String::from("file://");
-	let rest = if windows && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-		url.push('/');
-		url.push(char::from(bytes[0]));
-		url.push(':');
-		&bytes[2..]
-	} else if let Some(unc) = bytes.strip_prefix(b"//").filter(|_| windows) {
-		unc
-	} else {
-		bytes
-	};
-	for &b in rest {
-		if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-			url.push(char::from(b));
-		} else {
-			let _ = write!(url, "%{b:02X}");
-		}
-	}
-	url
+	Some(url)
 }
 
 /// A `text` node of `spans`.
@@ -591,7 +557,7 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 			(Some(l), None) => format!(":{l}"),
 			_ => String::new(),
 		};
-		let url = absolute(p, cwd).map(|abs| file_url(&abs, d.line, d.col));
+		let url = absolute(p, cwd).and_then(|abs| file_url(&abs, d.line, d.col));
 		let spans = match (grouped, url) {
 			(true, _) if place.is_empty() => Vec::new(),
 			(true, Some(url)) => vec![link(place, url, "muted")],
@@ -771,20 +737,6 @@ mod tests {
 		assert!(path("src/a.rs", None).get("href").is_none());
 		assert!(path("~/notes", Some(cwd)).get("href").is_none());
 		assert_eq!(path("x", None)["s"], "path");
-	}
-
-	#[test]
-	fn windows_paths_link_to_rfc_8089_file_urls() {
-		// `C:\Users\…` as the Windows client hands it over, separators turned.
-		let drive = "C:/Users/山田/メモ #1.txt".as_bytes();
-		assert_eq!(
-			url_of(drive, true),
-			"file:///C:/Users/%E5%B1%B1%E7%94%B0/%E3%83%A1%E3%83%A2%20%231.txt"
-		);
-		assert_eq!(url_of(b"//server/share/a.txt", true), "file://server/share/a.txt");
-		// Elsewhere a `C:` is an ordinary name and `//` the root.
-		assert_eq!(url_of(b"/C:/x", false), "file:///C%3A/x");
-		assert_eq!(url_of(b"//x", false), "file:////x");
 	}
 
 	#[test]

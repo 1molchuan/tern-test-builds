@@ -57,18 +57,7 @@ pub(crate) fn launch_start_with(
 		.stdout(output.try_clone()?)
 		.stderr(output);
 	#[cfg(unix)]
-	{
-		use std::os::unix::process::CommandExt as _;
-		// SAFETY: setsid is async-signal-safe and touches no Rust state.
-		unsafe {
-			command.pre_exec(|| {
-				if libc::setsid() < 0 {
-					return Err(std::io::Error::last_os_error());
-				}
-				Ok(())
-			});
-		}
-	}
+	stencil_platform::process::in_new_session(&mut command);
 	spawn(&mut command)
 }
 
@@ -278,11 +267,10 @@ mod runtime {
 		fs::create_dir_all(&dir)?;
 		fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
 		let path = dir.join("authorized_keys");
-		let mut file = fs::OpenOptions::new()
+		let mut file = stencil_platform::fs::private_files()
 			.read(true)
 			.append(true)
 			.create(true)
-			.mode(0o600)
 			.open(path)?;
 		file.set_permissions(fs::Permissions::from_mode(0o600))?;
 		let mut text = String::new();
@@ -397,11 +385,10 @@ mod runtime {
 					let mut response = ureq::get(url)
 						.call()
 						.map_err(|e| BootError::Download(e.to_string()))?;
-					let mut file = fs::OpenOptions::new()
+					let mut file = stencil_platform::fs::private_files()
 						.write(true)
 						.create(true)
 						.truncate(true)
-						.mode(0o600)
 						.open(&bundle)?;
 					io::copy(&mut response.body_mut().as_reader(), &mut file)
 						.map_err(|e| BootError::Download(e.to_string()))?;
@@ -461,12 +448,11 @@ mod runtime {
 					break status;
 				}
 				if setup_started.elapsed() >= Duration::from_secs(u64::from(job.timeout_s)) {
-					let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
-					// SAFETY: the negative child PID addresses its own newly created
-					// process group.
-					unsafe {
-						libc::kill(-pid, libc::SIGKILL);
-					}
+					// The child leads its own newly created process group.
+					let _ = stencil_platform::process::signal_group(
+						child.id(),
+						stencil_platform::process::Signal::Kill,
+					);
 					let status = child.wait()?;
 					setup_ms = setup_started.elapsed().as_millis();
 					exit_code = status.code();

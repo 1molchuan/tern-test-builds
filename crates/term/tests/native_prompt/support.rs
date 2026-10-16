@@ -63,7 +63,6 @@ impl Drop for Home {
 	}
 }
 
-/// The path of `name` on `PATH`; `None` (the test skips) when it isn't there.
 /// The blank columns a preset's prompt takes, as it comes; `None` for
 /// `imported`, whose prompt the shell draws.
 pub fn columns(style: PromptStyle) -> Option<u16> {
@@ -71,10 +70,9 @@ pub fn columns(style: PromptStyle) -> Option<u16> {
 		.then(|| PromptConfig { style, ..PromptConfig::default() }.prompt_columns())
 }
 
+/// The path of `name` on `PATH`; `None` (the test skips) when it isn't there.
 pub fn which(name: &str) -> Option<PathBuf> {
-	std::env::split_paths(&std::env::var_os("PATH")?)
-		.map(|dir| dir.join(name))
-		.find(|path| path.is_file())
+	stencil_platform::path::which(name, &std::env::var_os("PATH")?, None)
 }
 
 /// Pumps `term` until `check` holds or `timeout` passes.

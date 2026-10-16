@@ -1498,7 +1498,7 @@ fn a_task_manager_block_in_a_remote_window_lists_and_signals_the_hosts_processes
 		.spawn()
 		.expect("sleep starts");
 	let target = vec![(sleeper.id(), String::from("sleep"))];
-	view::procs::signal(&mut app, host, target, stencil_procs::Signal::Terminate);
+	view::procs::signal(&mut app, host, target, stencil_platform::process::Signal::Terminate);
 	view_until(&mut app, "the host ending the process", |_| {
 		sleeper.try_wait().expect("waits").map(|_| ())
 	});
@@ -1812,10 +1812,9 @@ fn the_devices_own_key_logs_in_without_an_agent_or_key_files() {
 /// root), where Tern keeps `utmpx` records.
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 mod system {
-	use std::{
-		ffi::{CStr, CString},
-		os::unix::fs::{OpenOptionsExt as _, chown},
-	};
+	use std::os::unix::fs::{OpenOptionsExt as _, chown};
+
+	use stencil_platform::user::Account;
 
 	use super::*;
 
@@ -1838,36 +1837,6 @@ mod system {
 		fn drop(&mut self) {
 			while let Some(undo) = self.steps.pop() {
 				undo();
-			}
-		}
-	}
-
-	/// An account from the password database.
-	struct Account {
-		/// Its uid.
-		uid:   u32,
-		/// Its primary gid.
-		gid:   u32,
-		/// Its home.
-		home:  PathBuf,
-		/// Its login shell.
-		shell: PathBuf,
-	}
-
-	/// `user`'s account.
-	fn account(user: &str) -> Account {
-		let name = CString::new(user).expect("a user name");
-		// SAFETY: a valid C string; the entry is copied out before any other
-		// password database call.
-		unsafe {
-			let pw = libc::getpwnam(name.as_ptr());
-			assert!(!pw.is_null(), "{user} has a password database entry");
-			let text = |p: *const libc::c_char| CStr::from_ptr(p).to_string_lossy().into_owned();
-			Account {
-				uid:   (*pw).pw_uid,
-				gid:   (*pw).pw_gid,
-				home:  PathBuf::from(text((*pw).pw_dir)),
-				shell: PathBuf::from(text((*pw).pw_shell)),
 			}
 		}
 	}
@@ -2007,8 +1976,7 @@ mod system {
 	#[test]
 	#[ignore = "needs root: sudo -E cargo test -p stencil-tern --test remote -- --ignored"]
 	fn the_system_service_logs_the_sudo_user_in_for_real() {
-		// SAFETY: geteuid has no preconditions.
-		if unsafe { libc::geteuid() } != 0 {
+		if !stencil_platform::user::is_root() {
 			eprintln!(
 				"skipped: the system service needs root; run `sudo -E cargo test -p stencil-tern \
 				 --test remote -- --ignored`"
@@ -2024,7 +1992,7 @@ mod system {
 			);
 			return;
 		};
-		let account = account(&user);
+		let account = Account::lookup(&user).expect("the user has a password database entry");
 		let tern = env!("CARGO_BIN_EXE_tern");
 		// Under /tmp (root's, sticky), not the invoking user's TMPDIR: the
 		// system service takes its policy and host key only from where root
@@ -2090,7 +2058,8 @@ mod system {
 		sh.write(b"echo \"[$0]\"\r");
 		let name = account
 			.shell
-			.file_name()
+			.as_deref()
+			.and_then(Path::file_name)
 			.expect("a shell")
 			.to_string_lossy()
 			.into_owned();

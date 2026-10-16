@@ -37,6 +37,7 @@ use stencil_markdown::{
 		commands::{blocks, core, core::Active, list},
 	},
 };
+use stencil_platform::{AccelMods, Accelerator, Keymap};
 use stencil_ui::{
 	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui, css::Property as P, gfx::Rect,
 	paint,
@@ -218,9 +219,9 @@ impl Mark {
 	/// Its tooltip, with the shortcut.
 	fn title(self) -> String {
 		let chord = match self {
-			Self::Bold => mod_key("B"),
-			Self::Italic => mod_key("I"),
-			Self::Strike => mod_key("⇧X"),
+			Self::Bold => mod_key('B', false),
+			Self::Italic => mod_key('I', false),
+			Self::Strike => mod_key('X', true),
 			Self::Code => "`".to_owned(),
 		};
 		format!("{}  {chord}", self.label())
@@ -247,19 +248,11 @@ impl Mark {
 	}
 }
 
-/// `keys` after the platform's command modifier (`⌘B`, `Ctrl+B`).
-fn mod_key(keys: &str) -> String {
-	if cfg!(target_os = "macos") {
-		match keys.strip_prefix('⇧') {
-			Some(rest) => format!("⇧⌘{rest}"),
-			None => format!("⌘{keys}"),
-		}
-	} else {
-		match keys.strip_prefix('⇧') {
-			Some(rest) => format!("Ctrl+Shift+{rest}"),
-			None => format!("Ctrl+{keys}"),
-		}
-	}
+/// `key` after the platform's command modifier, and Shift when `shift`, as
+/// its menus show it (`⌘B`, `⇧⌘X`, `Ctrl+B`, `Ctrl+Shift+X`).
+fn mod_key(key: char, shift: bool) -> String {
+	let mods = AccelMods { shortcut: true, shift, ..AccelMods::default() };
+	Accelerator::new(stencil_platform::Key::Char(key), mods).label(Keymap::HOST)
 }
 
 /// What a bar button does.
@@ -545,7 +538,7 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 	let link = IconButton::default()
 		.icon(Icon::Link)
 		.label("Link")
-		.title(format!("Link  {}", mod_key("⇧K")))
+		.title(format!("Link  {}", mod_key('K', true)))
 		.mount(ui, root);
 	ui.append(col, root);
 	let bar = Bar { root, turn, turn_label, marks, link };

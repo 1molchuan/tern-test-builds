@@ -592,7 +592,7 @@ pub fn open_page(app: &mut Tern, open: &Open) -> Option<u64> {
 	{
 		return None;
 	}
-	let url = stencil_editor::media::file_url(path)?;
+	let url = stencil_platform::path::file_url(path)?;
 	let reuse = matches!(open.how, Where::Default | Where::Preview | Where::Replace(_));
 	let id = if let Some(id) = app.session.browser_showing(&url).filter(|_| reuse) {
 		app.session.focus(id);
@@ -4549,15 +4549,18 @@ mod tests {
 		assert_eq!(unix.map(|(path, ..)| path).as_deref(), Some("/x"));
 	}
 
-	/// The links Lens writes for Windows paths open those paths: a drive
-	/// path, and a UNC share on its server rather than `\share\…` on the
-	/// current drive, escapes and all.
+	/// The links Lens writes for Windows paths (`file_url_of`) open those
+	/// paths: a drive path, and a UNC share on its server rather than
+	/// `\share\…` on the current drive, escapes and all.
 	#[test]
 	fn windows_file_urls_round_trip_from_lens() {
 		// `me` is this machine; any other name is a server.
 		let open = |url: &str| file_url_text(url, true, |server| server != "me");
 		let path = |p: &str| {
-			let url = stencil_lens::build::url_of(p.as_bytes(), true);
+			let url = stencil_platform::path::file_url_of(
+				p.as_bytes(),
+				stencil_platform::path::PathStyle::Windows,
+			)?;
 			open(&url).map(|(path, ..)| path)
 		};
 		let memo = "C:/Users/山田/メモ #1.txt";

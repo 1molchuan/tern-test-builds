@@ -23,7 +23,7 @@ use std::{
 	os::{
 		fd::{AsRawFd, FromRawFd, RawFd},
 		unix::{
-			fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _},
+			fs::{MetadataExt as _, PermissionsExt as _},
 			net::UnixListener,
 		},
 	},
@@ -220,8 +220,7 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 		},
 	};
 	let claim = Claim { socket: socket.to_path_buf(), file, lock };
-	// SAFETY: geteuid has no preconditions.
-	let me = unsafe { libc::geteuid() };
+	let me = stencil_platform::user::uid();
 	Ok(Some((claim, Listener { socket: listener, me })))
 }
 
@@ -276,8 +275,7 @@ pub(in crate::daemon) fn adopt(
 	}
 	let meta = std::fs::symlink_metadata(socket)?;
 	let claim = Claim { socket: socket.to_path_buf(), file: (meta.dev(), meta.ino()), lock };
-	// SAFETY: geteuid has no preconditions.
-	let me = unsafe { libc::geteuid() };
+	let me = stencil_platform::user::uid();
 	Ok((claim, Listener { socket: listener, me }))
 }
 
@@ -316,13 +314,11 @@ fn lock_path(socket: &Path) -> PathBuf {
 /// When it cannot be created or is not safe.
 #[cfg(unix)]
 fn prepare_dir(dir: &Path) -> io::Result<()> {
-	std::fs::DirBuilder::new()
+	stencil_platform::fs::private_dirs()
 		.recursive(true)
-		.mode(0o700)
 		.create(dir)?;
 	let meta = std::fs::metadata(dir)?;
-	// SAFETY: geteuid has no preconditions.
-	let me = unsafe { libc::geteuid() };
+	let me = stencil_platform::user::uid();
 	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.
 	let sticky = meta.mode() & 0o1000 != 0;
 	if (meta.uid() == me && meta.mode() & 0o022 == 0) || (meta.uid() == 0 && sticky) {
@@ -456,9 +452,7 @@ mod tests {
 		assert!(!admits(502, 501));
 		// Our own connection passes the real check.
 		let (a, _b) = UnixStream::pair().expect("pair");
-		// SAFETY: geteuid has no preconditions.
-		let me = unsafe { libc::geteuid() };
-		assert_eq!(peer_uid(&a).expect("peer"), me);
+		assert_eq!(peer_uid(&a).expect("peer"), stencil_platform::user::uid());
 	}
 
 	#[test]

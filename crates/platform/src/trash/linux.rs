@@ -8,17 +8,15 @@
 use std::{
 	ffi::{CString, OsStr, OsString},
 	fmt::Write as _,
-	fs::{self, DirBuilder, OpenOptions},
+	fs,
 	io::{self, Write as _},
 	mem,
-	os::unix::{
-		ffi::OsStrExt,
-		fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-	},
+	os::unix::{ffi::OsStrExt, fs::MetadataExt},
 	path::{Path, PathBuf},
 };
 
 use super::{Trashed, existing, occupied};
+use crate::fs::{private_dirs, private_files};
 
 /// A trash directory and the volume top its records are relative to (none
 /// for the home trash, whose records hold absolute paths).
@@ -62,10 +60,9 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 		numbered(name, n, &mut candidate);
 		let mut info_path = info.join(&candidate);
 		info_path.as_mut_os_string().push(".trashinfo");
-		let mut file = match OpenOptions::new()
+		let mut file = match private_files()
 			.write(true)
 			.create_new(true)
-			.mode(0o600)
 			.open(&info_path)
 		{
 			Ok(file) => file,
@@ -175,8 +172,7 @@ fn locate(path: &Path, device: u64, create: bool) -> io::Result<Option<Place>> {
 		return Ok(Some(Place { dir, top: None }));
 	}
 	let top = volume_top(path, device)?;
-	// SAFETY: `getuid` cannot fail.
-	let uid = unsafe { libc::getuid() };
+	let uid = crate::user::uid();
 	let shared = top.join(".Trash");
 	let admin = fs::symlink_metadata(&shared)
 		.is_ok_and(|meta| meta.is_dir() && meta.mode() & libc::S_ISVTX != 0);
@@ -251,13 +247,6 @@ fn writable_or_creatable(dir: &Path) -> bool {
 				unsafe { libc::access(dir.as_ptr(), libc::W_OK) == 0 }
 			})
 		})
-}
-
-/// A directory builder for mode 0700 directories.
-fn private_dirs() -> DirBuilder {
-	let mut builder = DirBuilder::new();
-	builder.mode(0o700);
-	builder
 }
 
 /// The `n`th candidate name for `name`: itself, then `stem.2.ext`,

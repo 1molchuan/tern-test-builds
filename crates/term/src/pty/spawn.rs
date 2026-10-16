@@ -118,10 +118,7 @@ fn open(cols: u16, rows: u16) -> io::Result<(OwnedFd, OwnedFd)> {
 	// owns.
 	let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
 	for fd in [&master, &slave] {
-		// SAFETY: F_SETFD only sets the open descriptor's close-on-exec flag.
-		if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-			return Err(io::Error::last_os_error());
-		}
+		stencil_platform::fd::set_on_exec(fd, stencil_platform::fd::OnExec::Close)?;
 	}
 	Ok((master, slave))
 }
@@ -156,19 +153,8 @@ fn resolve(program: &str, cwd: &Path, env: &[(OsString, OsString)]) -> Result<Pa
 		return Ok(PathBuf::from(program));
 	}
 	let path = variable(env, "PATH").unwrap_or_else(|| OsStr::new("/usr/bin:/bin"));
-	std::env::split_paths(path)
-		.map(|dir| cwd.join(dir).join(program))
-		.find(|candidate| executable(candidate))
+	stencil_platform::path::which(program, path, Some(cwd))
 		.ok_or_else(|| format!("{program} is not in PATH"))
-}
-
-/// Whether `path` is a file this process may execute.
-fn executable(path: &Path) -> bool {
-	let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
-		return false;
-	};
-	// SAFETY: `name` is a valid C string for the call.
-	path.is_file() && unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0
 }
 
 /// A step of the child's preparation, reported with `errno` when it fails.

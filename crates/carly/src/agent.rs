@@ -1372,21 +1372,13 @@ fn definition(tool: &Tool) -> Value {
 
 /// Writes `text` to `file` readable by its owner alone (it holds memory).
 fn write_private(file: &Path, text: &str) -> std::io::Result<()> {
-	#[cfg(unix)]
-	{
-		use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
-		let mut out = fs::OpenOptions::new()
-			.write(true)
-			.create(true)
-			.truncate(true)
-			.mode(0o600)
-			.open(file)?;
-		out.write_all(text.as_bytes())
-	}
-	#[cfg(not(unix))]
-	{
-		fs::write(file, text)
-	}
+	use std::io::Write as _;
+	stencil_platform::fs::private_files()
+		.write(true)
+		.create(true)
+		.truncate(true)
+		.open(file)?
+		.write_all(text.as_bytes())
 }
 
 #[cfg(all(test, unix))]

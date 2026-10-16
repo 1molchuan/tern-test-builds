@@ -16,7 +16,7 @@
 //! atomically: a private temporary file, then a rename.
 
 #[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 #[cfg(windows)]
 use std::os::windows::fs::OpenOptionsExt as _;
 use std::{
@@ -26,6 +26,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_platform::fs::{open_no_follow, private_dirs, private_files};
+
 /// Why the open `file` cannot be trusted as this user's own, if it cannot:
 /// another user owns it, or (Unix) others may write it.
 ///
@@ -34,8 +36,7 @@ use std::{
 #[cfg(unix)]
 fn untrusted(file: &File) -> io::Result<Option<String>> {
 	let meta = file.metadata()?;
-	// SAFETY: geteuid has no preconditions.
-	if meta.uid() != unsafe { libc::geteuid() } {
+	if meta.uid() != stencil_platform::user::uid() {
 		return Ok(Some(format!("owned by uid {}", meta.uid())));
 	}
 	Ok((meta.mode() & 0o022 != 0)
@@ -51,32 +52,6 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 fn untrusted(file: &File) -> io::Result<Option<String>> {
 	Ok((!crate::daemon::transport::sid::owned_by_me(file)?)
 		.then(|| String::from("owned by another user")))
-}
-
-/// Options opening the link itself rather than what a symlink points at,
-/// and (Unix) not waiting on a FIFO.
-fn no_follow() -> OpenOptions {
-	let mut options = OpenOptions::new();
-	#[cfg(unix)]
-	options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-	#[cfg(windows)]
-	options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-	options
-}
-
-/// [`no_follow`] options creating files only this user may read: on Unix
-/// by their mode, on Windows by the ACL they inherit.
-fn private() -> OpenOptions {
-	#[cfg(unix)]
-	{
-		let mut options = no_follow();
-		options.mode(0o600);
-		options
-	}
-	#[cfg(not(unix))]
-	{
-		no_follow()
-	}
 }
 
 /// Checks that `dir` exists, is a directory of this user's, writable by
@@ -148,7 +123,7 @@ impl KnownHosts {
 			.parent()
 			.filter(|d| !d.as_os_str().is_empty())
 			.unwrap_or_else(|| Path::new("."));
-		let file = match no_follow().read(true).open(&self.path) {
+		let file = match open_no_follow(&self.path, OpenOptions::new().read(true)) {
 			Ok(file) => file,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
 			Err(error) => return Err(error),
@@ -249,23 +224,21 @@ impl KnownHosts {
 			.parent()
 			.filter(|d| !d.as_os_str().is_empty())
 			.unwrap_or_else(|| Path::new("."));
-		let mut dirs = std::fs::DirBuilder::new();
-		dirs.recursive(true);
-		#[cfg(unix)]
-		dirs.mode(0o700);
-		dirs.create(dir)?;
+		private_dirs().recursive(true).create(dir)?;
 		check_dir(dir)?;
 		let name = self
 			.path
 			.file_name()
 			.ok_or_else(|| io::Error::other("known hosts path has no file name"))?
 			.to_string_lossy();
-		let lock = private()
-			.read(true)
-			.write(true)
-			.create(true)
-			.truncate(false)
-			.open(dir.join(format!(".{name}.lock")))?;
+		let lock = open_no_follow(
+			&dir.join(format!(".{name}.lock")),
+			private_files()
+				.read(true)
+				.write(true)
+				.create(true)
+				.truncate(false),
+		)?;
 		lock.lock()?;
 		let old = self.trusted_text();
 		let is_it = |line: &str| line.split_whitespace().next() == Some(authority);
@@ -282,7 +255,7 @@ impl KnownHosts {
 		getrandom::fill(&mut nonce).map_err(io::Error::other)?;
 		let tmp = dir.join(format!(".{name}.{:016x}.tmp", u64::from_ne_bytes(nonce)));
 		let written = (|| {
-			let mut file: File = private().write(true).create_new(true).open(&tmp)?;
+			let mut file = open_no_follow(&tmp, private_files().write(true).create_new(true))?;
 			file.write_all(text.as_bytes())?;
 			file.sync_all()?;
 			std::fs::rename(&tmp, &self.path)

@@ -29,6 +29,8 @@ web-time.workspace = true
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 sha2.workspace = true
 stencil-diff.workspace = true
+# `console::windowless`: git starts without a console window on Windows.
+stencil-platform.workspace = true
 ureq.workspace = true
 
 [lints]

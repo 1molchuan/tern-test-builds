@@ -383,22 +383,6 @@ fn gather(mut source: &File, buf: &mut [u8], gathering: &AtomicBool) -> (usize, 
 	}
 }
 
-/// Makes `fd` non-blocking: a pseudoterminal's master, for the reader's
-/// reads and the input written to it, which waits in the poller instead.
-///
-/// # Errors
-/// When the descriptor's flags cannot be read or set.
-#[cfg(unix)]
-pub(super) fn set_nonblocking(fd: RawFd) -> std::io::Result<()> {
-	// SAFETY: `fd` is open for the call; F_GETFL takes no argument.
-	let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-	// SAFETY: as above; F_SETFL takes the new flags.
-	if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-		return Err(std::io::Error::last_os_error());
-	}
-	Ok(())
-}
-
 /// A poll entry waiting for input on `fd`.
 #[cfg(unix)]
 pub(super) const fn pollfd(fd: RawFd) -> libc::pollfd {

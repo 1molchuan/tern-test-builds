@@ -608,7 +608,7 @@ mod host {
 		process::{Command, ExitCode, Stdio},
 	};
 
-	use stencil_login::env::Account;
+	use stencil_platform::user::{self, Account};
 
 	use super::{Check, IROH_TIMEOUT, Infra, Report, overlay};
 	use crate::daemon::{
@@ -701,8 +701,7 @@ mod host {
 			eprintln!("tern remote doctor: this user has no password database entry");
 			return ExitCode::FAILURE;
 		};
-		// SAFETY: geteuid has no preconditions.
-		let root = unsafe { libc::geteuid() } == 0;
+		let root = user::is_root();
 		// Root's own user service when it has one, else the system's; anyone
 		// else's unless only the system's is installed.
 		let user = args.user.unwrap_or_else(|| {
@@ -1323,7 +1322,7 @@ mod host {
 				uid:   501,
 				gid:   20,
 				home:  home.path().to_path_buf(),
-				shell: PathBuf::from("/bin/sh"),
+				shell: Some(PathBuf::from("/bin/sh")),
 			};
 			let path = home.path().join("access.toml");
 			std::fs::write(

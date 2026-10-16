@@ -412,7 +412,7 @@ fn mint(dir: PathBuf) -> Result<Code, String> {
 	let now = jiff::Timestamp::now().as_second();
 	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| format!("The host key: {e}"))?;
 	let offer = pair::mint(&dir, now).map_err(|e| format!("The pairing code: {e}"))?;
-	let user = stencil_login::env::Account::current()
+	let user = stencil_platform::user::Account::current()
 		.map(|a| a.name)
 		.ok_or("This user has no password database entry.")?;
 	let link = Link {

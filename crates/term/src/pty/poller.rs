@@ -62,8 +62,8 @@ pub(super) fn get() -> std::io::Result<&'static Poller> {
 		return Ok(poller);
 	}
 	let (woken, wake) = std::io::pipe()?;
-	super::reader::set_nonblocking(woken.as_raw_fd())?;
-	super::reader::set_nonblocking(wake.as_raw_fd())?;
+	stencil_platform::fd::set_nonblocking(&woken)?;
+	stencil_platform::fd::set_nonblocking(&wake)?;
 	thread::Builder::new()
 		.name("term-pty-poller".into())
 		.spawn(move || run(POLLER.wait(), &woken))?;

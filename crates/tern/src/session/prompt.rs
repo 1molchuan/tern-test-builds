@@ -139,11 +139,9 @@ impl Prompts {
 				made.insert(std::env::temp_dir().join(name)).clone()
 			},
 		};
-		let mut builder = std::fs::DirBuilder::new();
-		builder.recursive(true);
-		#[cfg(unix)]
-		std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-		builder.create(&dir)?;
+		stencil_platform::fs::private_dirs()
+			.recursive(true)
+			.create(&dir)?;
 		Ok(match &self.dir {
 			#[cfg(not(target_arch = "wasm32"))]
 			Dir::Kept(dir) => dir,

@@ -41,7 +41,7 @@ use stencil_color::{PremulRgba8, Rgba8};
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx};
 use usvg::fontdb;
 
-pub use self::source::{Palette, TOKENS, prepare, repair, root_size, size};
+pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
 use crate::fonts;
 
 /// Least time between two drawings of a figure still being written, in ms.

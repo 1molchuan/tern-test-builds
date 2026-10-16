@@ -3727,7 +3727,7 @@ fn open_link<A: TermHost>(app: &mut A, id: u64, link: &CellUrl, mods: Modifiers)
 /// on Apple systems.
 fn secondary(ev: &Event) -> bool {
 	ev.button == PointerButton::Secondary
-		|| (cfg!(any(target_os = "macos", target_os = "ios"))
+		|| (stencil_platform::Keymap::HOST.ctrl_click_is_secondary()
 			&& ev.button == PointerButton::Primary
 			&& ev.mods.ctrl)
 }

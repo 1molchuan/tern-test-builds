@@ -299,7 +299,7 @@ pub fn read(
 	for entry in std::fs::read_dir(dir)? {
 		let Ok(entry) = entry else { continue };
 		let os_name = entry.file_name();
-		let name = os_bytes(&os_name);
+		let name = stencil_platform::path::to_bytes(&os_name);
 		if never_shown(&name) {
 			continue;
 		}
@@ -335,40 +335,6 @@ pub fn read(
 	}
 	out.sort();
 	Ok(out)
-}
-
-/// A name's raw bytes (lossless on unix; UTF-8 elsewhere).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn os_bytes(name: &std::ffi::OsStr) -> std::borrow::Cow<'_, [u8]> {
-	#[cfg(unix)]
-	{
-		use std::os::unix::ffi::OsStrExt as _;
-		std::borrow::Cow::Borrowed(name.as_bytes())
-	}
-	#[cfg(not(unix))]
-	{
-		match name.to_string_lossy() {
-			std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(s.as_bytes()),
-			std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into_bytes()),
-		}
-	}
-}
-
-/// The path of raw name bytes (the inverse of [`os_bytes`]).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn bytes_os(bytes: &[u8]) -> std::borrow::Cow<'_, std::ffi::OsStr> {
-	#[cfg(unix)]
-	{
-		use std::os::unix::ffi::OsStrExt as _;
-		std::borrow::Cow::Borrowed(std::ffi::OsStr::from_bytes(bytes))
-	}
-	#[cfg(not(unix))]
-	{
-		match String::from_utf8_lossy(bytes) {
-			std::borrow::Cow::Borrowed(s) => std::borrow::Cow::Borrowed(std::ffi::OsStr::new(s)),
-			std::borrow::Cow::Owned(s) => std::borrow::Cow::Owned(s.into()),
-		}
-	}
 }
 
 /// Whether a file's icon depends on its executable bit (its name alone

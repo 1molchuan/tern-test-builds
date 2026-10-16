@@ -7,7 +7,6 @@ use crate::{
 	install::Installed,
 	launch,
 	registry::{self, Registry},
-	which,
 };
 
 /// One agent Tern can open a chat with.
@@ -158,7 +157,7 @@ impl Builtin {
 		let entry = inputs
 			.registry
 			.and_then(|registry| registry.get(self.registry));
-		let cli_path = which::find(self.id, inputs.path);
+		let cli_path = stencil_platform::path::which(self.id, inputs.path, None);
 		let (launch, version, installed, available) = match self.launch {
 			BuiltinLaunch::Native(args) => (
 				Launch::Native { args: args.iter().map(|&arg| arg.to_owned()).collect() },
@@ -219,8 +218,9 @@ pub struct Inputs<'a> {
 
 /// Every agent Tern knows under `inputs`: built-ins, then the user's.
 pub fn detect(inputs: &Inputs<'_>) -> Vec<Agent> {
-	let runner =
-		which::find("node", inputs.path).is_some() || which::find("bun", inputs.path).is_some();
+	let runner = ["node", "bun"]
+		.iter()
+		.any(|runner| stencil_platform::path::which(runner, inputs.path, None).is_some());
 	BUILTINS
 		.iter()
 		.map(|builtin| builtin.agent(inputs, runner))

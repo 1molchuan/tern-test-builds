@@ -1028,7 +1028,11 @@ fn switch(root: &Root, version: &str) -> io::Result<()> {
 	fs::create_dir_all(&bin)?;
 	let staged = bin.join(format!(".{EXE}.link-{}", std::process::id()));
 	let _ = fs::remove_file(&staged);
-	std::os::unix::fs::symlink(Path::new("..").join("versions").join(version), &staged)?;
+	stencil_platform::fs::symlink(
+		Path::new("..").join("versions").join(version),
+		&staged,
+		stencil_platform::fs::LinkTo::File,
+	)?;
 	fs::rename(&staged, root.command()).inspect_err(|_| {
 		let _ = fs::remove_file(&staged);
 	})

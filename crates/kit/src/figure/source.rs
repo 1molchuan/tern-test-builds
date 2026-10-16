@@ -91,15 +91,32 @@ pub fn size(svg: &str) -> Option<[f32; 2]> {
 /// start). `None` before then, for a root that is not `<svg>`, or a size
 /// usvg rejects.
 pub fn root_size(svg: &str) -> Option<[f32; 2]> {
-	let (tag, _) = root_tag(svg)?;
-	let tag = &svg[tag];
-	let doc = if tag.ends_with("/>") {
-		Cow::Borrowed(tag)
-	} else {
-		Cow::Owned(format!("{tag}</svg>"))
-	};
+	let doc = root_only(svg)?;
 	let tree = usvg::Tree::from_str(&normalize(&doc), &bare_options()).ok()?;
 	Some([tree.size().width(), tree.size().height()])
+}
+
+/// What figure `svg` says it shows: its root's `aria-label`, entities
+/// decoded, read from the root start tag alone (as [`root_size`]). `None`
+/// before that tag is complete, or when it has no label.
+pub fn label(svg: &str) -> Option<String> {
+	let root = root_only(svg)?;
+	let root = normalize(&root);
+	let doc = usvg::roxmltree::Document::parse(&root).ok()?;
+	let label = doc.root_element().attribute("aria-label")?.trim();
+	(!label.is_empty()).then(|| label.to_owned())
+}
+
+/// The root start tag of `svg` as a document of its own (closed right after
+/// it), once that tag is complete.
+fn root_only(svg: &str) -> Option<Cow<'_, str>> {
+	let (tag, name) = root_tag(svg)?;
+	let tag = &svg[tag];
+	Some(if tag.ends_with("/>") {
+		Cow::Borrowed(tag)
+	} else {
+		Cow::Owned(format!("{tag}</{name}>"))
+	})
 }
 
 /// Figure `svg` ready to parse for `palette`.
@@ -496,6 +513,16 @@ mod tests {
 				usvg::Tree::from_str(&svg, &bare_options()).unwrap_or_else(|e| panic!("{e}: {svg}"));
 			}
 		}
+	}
+
+	#[test]
+	fn the_root_tag_labels_the_figure() {
+		assert_eq!(
+			label(r#"<svg viewBox="0 0 9 9" aria-label=" Q&amp;A bar chart "><rect"#).as_deref(),
+			Some("Q&A bar chart")
+		);
+		assert_eq!(label(r#"<svg viewBox="0 0 9 9" aria-label="x"#), None, "the tag is open");
+		assert_eq!(label(r#"<svg viewBox="0 0 9 9" aria-label=" "/>"#), None);
 	}
 
 	#[test]

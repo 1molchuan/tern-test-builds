@@ -658,16 +658,11 @@ fn until_exit(run: &Mutex<Run>) {
 	reason = "the signature of Windows' version, which kills through `Child::kill`"
 )]
 fn kill(child: &mut Child) {
-	let Ok(group) = libc::pid_t::try_from(child.id()) else {
-		return;
-	};
-	// SAFETY: `killpg` only sends a signal. The shell was spawned with
-	// `process_group(0)`, so its pid is the id of a group holding it and what
-	// it started, and it is not reaped yet (callers hold it), so the id is
-	// not reused.
-	unsafe {
-		libc::killpg(group, libc::SIGKILL);
-	}
+	// The shell was spawned with `process_group(0)`, so its pid is the id of
+	// a group holding it and what it started, and it is not reaped yet
+	// (callers hold it), so the id is not reused.
+	let _ =
+		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
 }
 
 /// Kills `child`.
@@ -706,7 +701,8 @@ fn signal_name(number: i32) -> String {
 fn shell(command: &str, args: &[String]) -> Command {
 	use std::os::unix::process::CommandExt as _;
 
-	let bash = std::env::var_os("PATH").and_then(|path| crate::which::find("bash", &path));
+	let bash =
+		std::env::var_os("PATH").and_then(|path| stencil_platform::path::which("bash", &path, None));
 	let mut shell = Command::new(bash.as_deref().unwrap_or_else(|| Path::new("/bin/sh")));
 	shell
 		.arg("-c")
@@ -719,7 +715,8 @@ fn shell(command: &str, args: &[String]) -> Command {
 /// PowerShell) with `-Command`, without a console window.
 #[cfg(windows)]
 fn shell(command: &str, args: &[String]) -> Command {
-	let pwsh = std::env::var_os("PATH").and_then(|path| crate::which::find("pwsh", &path));
+	let pwsh =
+		std::env::var_os("PATH").and_then(|path| stencil_platform::path::which("pwsh", &path, None));
 	let (program, quote): (&Path, fn(&str) -> Cow<'_, str>) = match &pwsh {
 		Some(pwsh) => (pwsh, quote_pwsh),
 		None => (Path::new("powershell"), quote_powershell),

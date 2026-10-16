@@ -111,11 +111,9 @@ pub struct Save {
 
 /// Creates `dir` (and its parents) private to this user.
 fn create_dir(dir: &Path) -> io::Result<()> {
-	let mut builder = fs::DirBuilder::new();
-	builder.recursive(true);
-	#[cfg(unix)]
-	std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-	builder.create(dir)
+	stencil_platform::fs::private_dirs()
+		.recursive(true)
+		.create(dir)
 }
 
 /// The asset ids `shapes` show.

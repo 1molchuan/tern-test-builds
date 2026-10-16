@@ -20,7 +20,7 @@ use std::net::SocketAddr;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 use std::{
 	fmt::Write as _,
-	fs::{File, OpenOptions},
+	fs::OpenOptions,
 	io::{self, Read as _, Write as _},
 	path::{Path, PathBuf},
 };
@@ -296,19 +296,16 @@ fn entries(text: &str) -> Vec<Entry> {
 /// when missing, too big or not to be trusted.
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 fn read(dir: &Path) -> Vec<Entry> {
-	use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-	let Ok(file) = OpenOptions::new()
-		.read(true)
-		.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-		.open(dir.join(OFFERS))
+	use std::os::unix::fs::MetadataExt as _;
+	let Ok(file) =
+		stencil_platform::fs::open_no_follow(&dir.join(OFFERS), OpenOptions::new().read(true))
 	else {
 		return Vec::new();
 	};
 	let Ok(meta) = file.metadata() else {
 		return Vec::new();
 	};
-	// SAFETY: geteuid has no preconditions.
-	if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+	if !meta.is_file() || meta.uid() != stencil_platform::user::uid() || meta.mode() & 0o077 != 0 {
 		tracing::warn!(dir = %dir.display(), "ignoring pairing offers others could read or write");
 		return Vec::new();
 	}
@@ -328,23 +325,18 @@ fn read(dir: &Path) -> Vec<Entry> {
 /// throughout; returns what `change` returned.
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
-	use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
-	let mut dirs = std::fs::DirBuilder::new();
-	dirs.recursive(true).mode(0o700);
-	dirs.create(dir)?;
-	let private = || {
-		let mut options = OpenOptions::new();
-		options
-			.mode(0o600)
-			.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-		options
-	};
-	let lock = private()
-		.read(true)
-		.write(true)
-		.create(true)
-		.truncate(false)
-		.open(dir.join(format!(".{OFFERS}.lock")))?;
+	use stencil_platform::fs::{open_no_follow, private_files};
+	stencil_platform::fs::private_dirs()
+		.recursive(true)
+		.create(dir)?;
+	let lock = open_no_follow(
+		&dir.join(format!(".{OFFERS}.lock")),
+		private_files()
+			.read(true)
+			.write(true)
+			.create(true)
+			.truncate(false),
+	)?;
 	lock.lock()?;
 	let mut live: Vec<Entry> = read(dir).into_iter().filter(|e| e.expires > now).collect();
 	let out = change(&mut live);
@@ -356,7 +348,7 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 	getrandom::fill(&mut nonce).map_err(io::Error::other)?;
 	let tmp = dir.join(format!(".{OFFERS}.{:016x}.tmp", u64::from_ne_bytes(nonce)));
 	let written = (|| {
-		let mut file: File = private().write(true).create_new(true).open(&tmp)?;
+		let mut file = open_no_follow(&tmp, private_files().write(true).create_new(true))?;
 		file.write_all(text.as_bytes())?;
 		file.sync_all()?;
 		std::fs::rename(&tmp, dir.join(OFFERS))
@@ -492,7 +484,7 @@ pub(super) fn admit(
 /// cannot be read or written.
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result<bool> {
-	use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+	use stencil_platform::fs::{open_no_follow, private_files};
 	if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
@@ -508,9 +500,9 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 		return Ok(false);
 	}
 	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-		let mut dirs = std::fs::DirBuilder::new();
-		dirs.recursive(true).mode(0o700);
-		dirs.create(dir)?;
+		stencil_platform::fs::private_dirs()
+			.recursive(true)
+			.create(dir)?;
 	}
 	let mut line = String::new();
 	if !existing.is_empty() && !existing.ends_with('\n') {
@@ -520,12 +512,7 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 	entry.set_comment(format!("tern-paired {today}"));
 	line.push_str(&entry.to_openssh());
 	line.push('\n');
-	let mut file = OpenOptions::new()
-		.append(true)
-		.create(true)
-		.mode(0o600)
-		.custom_flags(libc::O_NOFOLLOW)
-		.open(path)?;
+	let mut file = open_no_follow(path, private_files().append(true).create(true))?;
 	file.write_all(line.as_bytes())?;
 	file.sync_all()?;
 	Ok(true)

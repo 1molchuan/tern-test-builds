@@ -315,8 +315,7 @@ impl Files {
 		}
 		// SAFETY: a fresh descriptor owned by nothing else.
 		let kq = Arc::new(unsafe { OwnedFd::from_raw_fd(raw) });
-		// SAFETY: sets close-on-exec on our descriptor.
-		unsafe { libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) };
+		crate::fd::set_on_exec(&*kq, crate::fd::OnExec::Close)?;
 		register(raw, &user_event(libc::EV_ADD | libc::EV_CLEAR, 0))?;
 		let set = Arc::new(Mutex::new(FileSet::new(Kq { kq: raw }, feed)));
 		let stop = Arc::new(AtomicBool::new(false));

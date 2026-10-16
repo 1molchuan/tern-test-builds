@@ -294,11 +294,9 @@ impl Utf8Sink {
 
 /// Creates `dir` (only this user may enter it) when missing.
 fn create_dir(dir: &Path) -> io::Result<()> {
-	let mut builder = fs::DirBuilder::new();
-	builder.recursive(true);
-	#[cfg(unix)]
-	std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-	builder.create(dir)
+	stencil_platform::fs::private_dirs()
+		.recursive(true)
+		.create(dir)
 }
 
 #[cfg(test)]

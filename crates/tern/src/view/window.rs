@@ -394,8 +394,12 @@ fn flavors(data: stencil_window::ClipboardData) -> Vec<(String, Vec<u8>)> {
 	}
 	if !data.files.is_empty() {
 		let mut list = String::new();
-		for path in &data.files {
-			list.push_str(&super::files::drag::file_url(path));
+		for url in data
+			.files
+			.iter()
+			.filter_map(|path| stencil_platform::path::file_url(path))
+		{
+			list.push_str(&url);
 			list.push_str("\r\n");
 		}
 		out.push((String::from("text/uri-list"), list.into_bytes()));

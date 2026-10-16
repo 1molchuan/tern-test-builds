@@ -15,9 +15,9 @@
 //! from an endpoint id ([`endpoint_fingerprint`]) and pinning one pins the
 //! other.
 
-use std::{io, sync::Arc, time::Duration};
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-use std::{os::unix::fs::OpenOptionsExt as _, path::Path};
+use std::path::Path;
+use std::{io, sync::Arc, time::Duration};
 
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 use noq::crypto::rustls::QuicServerConfig;
@@ -195,10 +195,9 @@ pub(super) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	use std::io::Write as _;
-	let mut file = std::fs::OpenOptions::new()
+	let mut file = stencil_platform::fs::private_files()
 		.write(true)
 		.create_new(true)
-		.mode(0o600)
 		.open(path)?;
 	file.write_all(bytes)
 }

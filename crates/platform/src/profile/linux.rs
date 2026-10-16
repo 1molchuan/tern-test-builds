@@ -6,12 +6,12 @@
 //! sampled".
 
 use std::{
-	ffi::OsString,
+	ffi::OsStr,
 	fs,
 	io::{self, BufRead, BufReader, Read as _},
-	os::unix::{fs::PermissionsExt as _, process::ExitStatusExt as _},
+	os::unix::process::ExitStatusExt as _,
 	path::{Path, PathBuf},
-	process::{Child, ChildStderr, Command, ExitStatus, Stdio},
+	process::{ChildStderr, Command, ExitStatus, Stdio},
 	thread::JoinHandle,
 	time::{Duration, Instant},
 };
@@ -106,7 +106,8 @@ fn sample(job: &Job, perf: &Path, data: &Path) -> Result<Duration, Error> {
 		if stopped || Instant::now() >= deadline {
 			let sampled = started.elapsed();
 			job.symbolicating();
-			interrupt(&child);
+			// Asks `perf record` to stop sampling and write what it has.
+			let _ = crate::process::signal(child.id(), crate::process::Signal::Interrupt);
 			break (child.wait(), true, sampled);
 		}
 	};
@@ -432,24 +433,9 @@ fn spawn_error(err: &io::Error, what: &str) -> Error {
 
 /// `perf` on `PATH`, if it is an executable file.
 fn find_perf() -> Option<PathBuf> {
-	let path = std::env::var_os("PATH").unwrap_or_else(|| OsString::from(DEFAULT_PATH));
-	std::env::split_paths(&path)
-		.map(|dir| dir.join(PERF))
-		.find(|path| {
-			fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-		})
-}
-
-/// Asks `perf record` to stop sampling and write what it has.
-fn interrupt(child: &Child) {
-	let Ok(pid) = libc::pid_t::try_from(child.id()) else {
-		return;
-	};
-	// SAFETY: kill only sends a signal to the child we spawned (not yet
-	// waited for, so its pid is still ours).
-	unsafe {
-		libc::kill(pid, libc::SIGINT);
-	}
+	let path = std::env::var_os("PATH");
+	let path = path.as_deref().unwrap_or_else(|| OsStr::new(DEFAULT_PATH));
+	crate::path::which(PERF, path, None)
 }
 
 /// Reads a child's `stderr` on a thread of its own so the child never

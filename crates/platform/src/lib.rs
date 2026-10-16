@@ -211,9 +211,15 @@
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The exceptions need no [`Host`] and run on any
 //! thread: [`trash`] (and [`untrash`]), the file system [`watch`]es, which
-//! deliver on threads of their own, the [`user`]'s name, host and
-//! directories, the Windows [`console`] of a GUI-subsystem program, and the
-//! process's open-file limit on Unix ([`open_files`]).
+//! deliver on threads of their own, the [`user`]'s ids, account, name, host
+//! and directories, the Windows [`console`] of a GUI-subsystem program, and the
+//! process's open-file limit on Unix ([`open_files`]). So do the system
+//! primitives the workspace's crates share rather than each spelling them:
+//! other [`process`]es (signals, exits, sessions), Unix [`signal`]s as
+//! events and the terminal going away ([`hangup`]), [`errno`], owner-only
+//! files, unfollowed opens and symlinks ([`fs`]), descriptor flags ([`fd`]),
+//! program lookup, raw path bytes and `file://` URLs ([`path`]), and
+//! interface addresses ([`net`]).
 // Unix-domain sockets for the single-instance handoff on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
 
@@ -246,7 +252,14 @@ mod dialog;
 mod drag;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod drawables;
+#[cfg(unix)]
+pub mod errno;
+#[cfg(unix)]
+pub mod fd;
+pub mod fs;
 mod global_input;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hangup;
 mod identity;
 mod input;
 mod instance;
@@ -272,12 +285,18 @@ mod locale;
 mod mac;
 pub mod menu;
 #[cfg(unix)]
+pub mod net;
+#[cfg(unix)]
 pub mod open_files;
+pub mod path;
 mod permission;
 mod plist;
+pub mod process;
 pub mod profile;
 pub mod secrets;
 mod share;
+#[cfg(unix)]
+pub mod signal;
 // The Linux host's CPU renderer setup; its discovery is tested everywhere.
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code, reason = "only its tests run off Linux"))]

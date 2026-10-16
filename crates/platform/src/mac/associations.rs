@@ -482,7 +482,7 @@ fn write_launcher(
 	// Point the executable at the binary (again, after it moved).
 	if fs::read_link(&layout.executable).ok().as_deref() != Some(binary.as_path()) {
 		remove_if_present(&layout.executable)?;
-		std::os::unix::fs::symlink(&binary, &layout.executable)?;
+		crate::fs::symlink(&binary, &layout.executable, crate::fs::LinkTo::File)?;
 	}
 	for icon in associations
 		.file_types

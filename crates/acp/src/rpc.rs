@@ -593,14 +593,6 @@ fn reap(mut child: Child) -> Option<ExitStatus> {
 mod tests {
 	use super::*;
 
-	/// Whether process `pid` still exists (an unreaped zombie counts).
-	fn exists(pid: libc::pid_t) -> bool {
-		// SAFETY: signal 0 sends nothing; `kill` only checks that `pid`
-		// exists.
-		let checked = unsafe { libc::kill(pid, 0) };
-		checked == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-	}
-
 	#[test]
 	fn shutdown_waits_for_the_reader_reaping_an_agent_that_closed_its_stdout() {
 		// Says its pid on stderr, closes stdout and stays.
@@ -610,10 +602,7 @@ mod tests {
 		let deadline = Instant::now() + Duration::from_secs(10);
 		let pid = loop {
 			let said = conn.stderr_tail();
-			if let Some(pid) = said
-				.first()
-				.and_then(|line| line.parse::<libc::pid_t>().ok())
-			{
+			if let Some(pid) = said.first().and_then(|line| line.parse::<u32>().ok()) {
 				break pid;
 			}
 			assert!(Instant::now() < deadline, "the agent never said its pid");
@@ -625,7 +614,10 @@ mod tests {
 			thread::sleep(REAP_POLL);
 		}
 		conn.shutdown();
-		assert!(!exists(pid), "shutdown returned while the agent still ran");
+		assert!(
+			!stencil_platform::process::alive(pid),
+			"shutdown returned while the agent still ran"
+		);
 	}
 
 	#[test]

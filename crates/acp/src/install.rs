@@ -15,11 +15,12 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_platform::path::which;
 
 use crate::{
 	Dirs,
 	catalog::{Agent, Launch},
-	registry, which,
+	registry,
 };
 
 /// What `agents/<id>/installed.json` records.
@@ -149,7 +150,7 @@ fn npm(
 	progress: &mut dyn FnMut(Progress),
 ) -> Result<Installed, InstallError> {
 	let spec = format!("{package}@{version}");
-	let npm = which::find(NPM, path).filter(|_| which::find("node", path).is_some());
+	let npm = which(NPM, path, None).filter(|_| which("node", path, None).is_some());
 	let (mut command, runner) = if let Some(npm) = npm {
 		let mut command = Command::new(npm);
 		command.args(["install", "--prefix"]).arg(dir).args([
@@ -160,7 +161,7 @@ fn npm(
 			&spec,
 		]);
 		(command, "node")
-	} else if let Some(bun) = which::find("bun", path) {
+	} else if let Some(bun) = which("bun", path, None) {
 		let mut command = Command::new(bun);
 		command
 			.args(["add", "--cwd"])

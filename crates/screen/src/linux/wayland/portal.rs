@@ -16,10 +16,7 @@ use std::{
 	collections::HashMap,
 	fs,
 	io::Write,
-	os::{
-		fd::OwnedFd,
-		unix::fs::{DirBuilderExt, OpenOptionsExt},
-	},
+	os::fd::OwnedFd,
 	path::PathBuf,
 	sync::{
 		Arc, OnceLock,
@@ -584,7 +581,9 @@ fn session_bus() -> String {
 	std::env::var("DBUS_SESSION_BUS_ADDRESS")
 		.ok()
 		.filter(|address| !address.is_empty())
-		.unwrap_or_else(|| format!("unix:path={}/bus", super::runtime_dir().display()))
+		.unwrap_or_else(|| {
+			format!("unix:path={}/bus", stencil_platform::user::runtime_dir().display())
+		})
 }
 
 /// A fresh `handle_token` / `session_handle_token` (a valid path element,
@@ -749,16 +748,14 @@ fn save_token(token: Option<&str>) {
 	};
 	let saved = (|| {
 		let dir = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
-		fs::DirBuilder::new()
+		stencil_platform::fs::private_dirs()
 			.recursive(true)
-			.mode(0o700)
 			.create(dir)?;
 		let partial = path.with_extension("partial");
-		let mut file = fs::OpenOptions::new()
+		let mut file = stencil_platform::fs::private_files()
 			.write(true)
 			.create(true)
 			.truncate(true)
-			.mode(0o600)
 			.open(&partial)?;
 		file.write_all(token.as_bytes())?;
 		file.sync_all()?;

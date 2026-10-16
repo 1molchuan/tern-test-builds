@@ -27,6 +27,7 @@ use std::{
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
+use stencil_platform::fs::LinkTo;
 
 use super::is_sha256;
 
@@ -116,8 +117,13 @@ pub fn reconstruct(
 			},
 			Entry::Symlink { path, target } => {
 				let dest = root.join(path);
-				let folder = cfg!(windows) && names_folder(&entries, path, target);
-				symlink(target, &dest, folder).map_err(|e| format!("{}: {e}", dest.display()))?;
+				let to = if cfg!(windows) && names_folder(&entries, path, target) {
+					LinkTo::Dir
+				} else {
+					LinkTo::File
+				};
+				stencil_platform::fs::symlink(target, &dest, to)
+					.map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
 			Entry::File { path, mode, size, sha256, from, patch: blob } => {
 				let dest = root.join(path);
@@ -395,24 +401,6 @@ fn names_folder(entries: &[Entry], path: &str, target: &str) -> bool {
 	entries
 		.iter()
 		.any(|entry| matches!(entry, Entry::Dir { path, .. } if *path == resolved))
-}
-
-/// Creates the symlink `dest` to `target`; on Windows a directory link when
-/// it points at a `folder` (a file link to one doesn't open).
-fn symlink(target: &str, dest: &Path, folder: bool) -> io::Result<()> {
-	#[cfg(unix)]
-	{
-		let _ = folder;
-		std::os::unix::fs::symlink(target, dest)
-	}
-	#[cfg(windows)]
-	{
-		if folder {
-			std::os::windows::fs::symlink_dir(target, dest)
-		} else {
-			std::os::windows::fs::symlink_file(target, dest)
-		}
-	}
 }
 
 /// Gives `path` the permission bits of `mode` (Unix; elsewhere nothing).

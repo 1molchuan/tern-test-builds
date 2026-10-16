@@ -15,6 +15,7 @@ use stencil_kit::{
 	scroll::{self, AUTO_MS, Pull, SETTLE_MS},
 	scrollbar,
 };
+use stencil_platform::Keymap;
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, Ui,
@@ -662,13 +663,12 @@ struct Press {
 /// inside the selection moving its text, a middle press a column box).
 const SLOP: f32 = 4.0;
 
-/// Whether a drop copies rather than moves: ⌥ on macOS, Ctrl elsewhere
-/// (`meta`: the shortcut key).
+/// Whether a drop copies rather than moves: ⌥ under Apple's conventions,
+/// Ctrl elsewhere (`meta`: the shortcut key).
 const fn copies(mods: Modifiers) -> bool {
-	if cfg!(target_os = "macos") {
-		mods.alt
-	} else {
-		mods.meta
+	match Keymap::HOST {
+		Keymap::Apple => mods.alt,
+		Keymap::Pc => mods.meta,
 	}
 }
 
@@ -1327,7 +1327,9 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 		ev.prevent();
 		let in_gutter = ev.x < view.text_left(ui, &doc);
 		let secondary = ev.button == PointerButton::Secondary
-			|| (cfg!(target_os = "macos") && ev.mods.ctrl && ev.button == PointerButton::Primary);
+			|| (Keymap::HOST.ctrl_click_is_secondary()
+				&& ev.mods.ctrl
+				&& ev.button == PointerButton::Primary);
 		let then = if secondary {
 			if !view.sels.iter().any(|s| s.range().contains(&at)) {
 				view.set_caret(ui, &doc, at);
@@ -1385,12 +1387,12 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 				return;
 			}
 			// Drag-and-drop: a press inside the primary selection (one click,
-			// no ⇧, no ⌘ on macOS, an editable document) holds it; past the
-			// slop after `HOLD_MS` it drags the text, sooner it selects from
-			// the press; a release clicks.
+			// no ⇧, no ⌘ on Apple systems, an editable document) holds it; past
+			// the slop after `HOLD_MS` it drags the text, sooner it
+			// selects from the press; a release clicks.
 			let sel = view.sels.primary();
 			let cell = view.map.hit(&doc.text, row, col.floor());
-			let opens = cfg!(target_os = "macos") && ev.mods.meta;
+			let opens = Keymap::HOST == Keymap::Apple && ev.mods.meta;
 			let hold = !in_gutter
 				&& ev.clicks <= 1
 				&& !ev.mods.shift

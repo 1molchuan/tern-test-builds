@@ -1041,11 +1041,7 @@ impl Scratch {
 		for attempt in 0..16u32 {
 			let path =
 				base.join(format!("tern-setup-{}-{}", std::process::id(), stamp.wrapping_add(attempt)));
-			#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets the folder's mode"))]
-			let mut builder = fs::DirBuilder::new();
-			#[cfg(unix)]
-			std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-			match builder.create(&path) {
+			match stencil_platform::fs::private_dirs().create(&path) {
 				Ok(()) => return Ok(Self(path)),
 				Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {},
 				Err(error) => return Err(error),

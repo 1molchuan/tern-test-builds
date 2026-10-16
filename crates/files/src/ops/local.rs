@@ -545,7 +545,7 @@ fn copy_entry(
 ) -> io::Result<()> {
 	let kind = meta.file_type();
 	if kind.is_symlink() {
-		copy_link(src, dst, kind)?;
+		stencil_platform::fs::copy_link(src, dst)?;
 		*made = true;
 		Ok(())
 	} else if kind.is_dir() {
@@ -606,25 +606,6 @@ fn copy_bytes(src: &Path, dst: &Path, made: &mut bool) -> io::Result<()> {
 		.open(dst)?;
 	*made = true;
 	fs::copy(src, dst).map(drop)
-}
-
-/// Recreates symlink `src` at `dst` with the same target.
-fn copy_link(src: &Path, dst: &Path, kind: fs::FileType) -> io::Result<()> {
-	let target = fs::read_link(src)?;
-	#[cfg(unix)]
-	{
-		let _ = kind;
-		std::os::unix::fs::symlink(target, dst)
-	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::fs::FileTypeExt;
-		if kind.is_symlink_dir() {
-			std::os::windows::fs::symlink_dir(target, dst)
-		} else {
-			std::os::windows::fs::symlink_file(target, dst)
-		}
-	}
 }
 
 /// Removes `path`: a folder with everything inside, or a file or symlink.

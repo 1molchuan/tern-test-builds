@@ -199,14 +199,12 @@ mod tests {
 			output(sh(&script), None, Instant::now() + Duration::from_secs(20), LIMIT),
 			Err(Bounded::Failed(String::from("too much output")))
 		);
-		let pid: libc::pid_t = std::fs::read_to_string(pid_file.path())
+		let pid: u32 = std::fs::read_to_string(pid_file.path())
 			.expect("pid")
 			.trim()
 			.parse()
 			.expect("a pid");
-		// SAFETY: kill with signal 0 only checks the process exists.
-		let alive = unsafe { libc::kill(pid, 0) } == 0;
-		assert!(!alive, "the child is gone (killed and reaped)");
+		assert!(!stencil_platform::process::alive(pid), "the child is gone (killed and reaped)");
 	}
 
 	#[test]

@@ -26,6 +26,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
+use stencil_platform::process::{self, Signal};
 use stencil_surface::Shell;
 use stencil_window::Wake;
 
@@ -86,10 +87,11 @@ struct Group {
 }
 
 impl Group {
-	/// Sends `signal` to the group while its leader is unreaped.
-	fn signal(&self, signal: libc::c_int) {
+	/// Sends `signal` to the group while its leader is unreaped (so its id
+	/// is not reused yet).
+	fn signal(&self, signal: Signal) {
 		if let (Some(pid), false) = (self.pid, self.done) {
-			kill_group(pid, signal);
+			let _ = process::signal_group(pid, signal);
 		}
 	}
 }
@@ -140,7 +142,7 @@ impl Snippet {
 			group.doomed = true;
 			return;
 		}
-		group.signal(libc::SIGINT);
+		group.signal(Signal::Interrupt);
 		if group.done || group.interrupted {
 			return;
 		}
@@ -151,7 +153,7 @@ impl Snippet {
 			.name(String::from("tern-snippet-kill"))
 			.spawn(move || {
 				thread::sleep(GRACE);
-				shared.lock().signal(libc::SIGKILL);
+				shared.lock().signal(Signal::Kill);
 			});
 		if let Err(error) = timer {
 			tracing::warn!(%error, "cannot start the snippet kill timer");
@@ -176,7 +178,7 @@ impl Drop for Snippet {
 	fn drop(&mut self) {
 		let mut group = self.group.lock();
 		group.doomed = true;
-		group.signal(libc::SIGKILL);
+		group.signal(Signal::Kill);
 	}
 }
 
@@ -259,7 +261,7 @@ fn spawn(
 	let mut shared = group.lock();
 	shared.pid = Some(child.id());
 	if shared.doomed {
-		shared.signal(libc::SIGKILL);
+		shared.signal(Signal::Kill);
 	}
 	drop(shared);
 	tracing::debug!(pid = child.id(), program, cwd = %cwd.display(), "snippet started");
@@ -300,20 +302,6 @@ fn reap(mut child: Child, group: &Mutex<Group>, started: Instant) -> End {
 	}
 }
 
-/// Sends `signal` to process group `pid`.
-fn kill_group(pid: u32, signal: libc::c_int) {
-	let Ok(group) = libc::pid_t::try_from(pid) else {
-		return;
-	};
-	// SAFETY: `killpg` only sends a signal. The shell was spawned with
-	// `process_group(0)`, so its pid is the id of a group holding it and
-	// what it started, and callers signal only before it is reaped, so the
-	// id is not reused yet.
-	unsafe {
-		libc::killpg(group, signal);
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use std::path::Path;
@@ -345,14 +333,8 @@ mod tests {
 		}
 	}
 
-	/// Whether process `pid` exists.
-	fn alive(pid: libc::pid_t) -> bool {
-		// SAFETY: signal 0 only checks that the process exists.
-		unsafe { libc::kill(pid, 0) == 0 }
-	}
-
 	/// Waits up to `limit` for `path` to hold a pid.
-	fn pid_in(path: &Path, limit: Duration) -> libc::pid_t {
+	fn pid_in(path: &Path, limit: Duration) -> u32 {
 		let deadline = Instant::now() + limit;
 		loop {
 			if let Some(pid) = std::fs::read_to_string(path)
@@ -421,10 +403,10 @@ mod tests {
 		// The background sleep is in the shell's group, not the shell itself.
 		let run = sh("sleep 30 & echo $! > pid; wait", dir.path());
 		let pid = pid_in(&pids, Duration::from_secs(10));
-		assert!(alive(pid));
+		assert!(process::alive(pid));
 		drop(run);
 		let deadline = Instant::now() + Duration::from_secs(5);
-		while alive(pid) {
+		while process::alive(pid) {
 			assert!(Instant::now() < deadline, "the group outlived its snippet");
 			thread::sleep(Duration::from_millis(5));
 		}

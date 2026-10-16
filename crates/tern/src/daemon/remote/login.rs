@@ -38,8 +38,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_login::env::{Account, basics};
-use stencil_platform::user::Env;
+use stencil_login::env::basics;
+use stencil_platform::user::{self, Account, Env};
 
 use super::{pam, policy::Pam, utmp};
 use crate::daemon::{
@@ -234,9 +234,7 @@ fn start_daemon_as(
 	// before the fork.
 	unsafe {
 		command.pre_exec(move || {
-			if libc::setsid() < 0 {
-				return Err(io::Error::last_os_error());
-			}
+			stencil_platform::process::new_session()?;
 			#[cfg(target_os = "macos")]
 			if libc::setlogin(name.as_ptr()) != 0 {
 				return Err(io::Error::last_os_error());
@@ -390,8 +388,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(args) => args,
 		Err(error) => return fail(&error),
 	};
-	// SAFETY: geteuid has no preconditions.
-	if unsafe { libc::geteuid() } != 0 {
+	if !user::is_root() {
 		return fail("tern remote login runs as root (the system service starts it)");
 	}
 	let Some(account) = Account::lookup(&args.user) else {
@@ -467,7 +464,7 @@ mod tests {
 			uid:   501,
 			gid:   20,
 			home:  PathBuf::from("/Users/alice"),
-			shell: PathBuf::from("/bin/zsh"),
+			shell: Some(PathBuf::from("/bin/zsh")),
 		}
 	}
 
@@ -530,8 +527,6 @@ mod tests {
 	#[test]
 	fn the_current_user_resolves_with_their_groups() {
 		let me = Account::current().expect("this process has a passwd entry");
-		assert_eq!(Account::lookup(&me.name).as_ref(), Some(&me));
-		assert!(Account::lookup("no-such-user-tern-test").is_none());
 		let mine = groups(&me).expect("groups");
 		assert_eq!(mine[0], me.gid, "the primary group comes first");
 		let mut sorted = mine.clone();
@@ -600,8 +595,7 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let path = dir.path().join("d.sock");
 		let _listener = std::os::unix::net::UnixListener::bind(&path).expect("bind");
-		// SAFETY: getuid has no preconditions.
-		let me = unsafe { libc::getuid() };
+		let me = user::uid();
 		assert!(connect_owned(&path, me).is_ok());
 		let other = connect_owned(&path, me + 1).expect_err("someone else's");
 		assert_eq!(other.kind(), io::ErrorKind::PermissionDenied);

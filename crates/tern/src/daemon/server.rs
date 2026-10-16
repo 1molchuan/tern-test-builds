@@ -926,16 +926,13 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let (wakeup, notes) = channel()?;
 	if process {
 		#[cfg(unix)]
-		stop::catch(&notes.poke)?;
+		stencil_platform::signal::catch(&STOP_SIGNALS)?;
 	}
 	// Pane programs inherit whether Ctrl+C is ignored; one a launcher left
 	// ignored would make ConPTY's Ctrl+C stop none of them.
 	#[cfg(windows)]
-	if process {
-		// SAFETY: no handler; FALSE only clears this process's ignore flag.
-		if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) } == 0 {
-			tracing::warn!(error = %io::Error::last_os_error(), "cannot stop ignoring Ctrl+C");
-		}
+	if process && let Err(error) = stencil_platform::console::heed_ctrl_c() {
+		tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
 	}
 	if let Some(dir) = profile::blob_cache() {
 		thread::Builder::new()
@@ -1481,7 +1478,7 @@ impl Daemon {
 				return End::Failed;
 			}
 			#[cfg(unix)]
-			if let Some(signal) = stop::caught() {
+			if let Some(signal) = stencil_platform::signal::take().first(&STOP_SIGNALS) {
 				return End::Stopped(Some(signal));
 			}
 			if self.stopping {
@@ -1579,15 +1576,20 @@ impl Daemon {
 	/// fails.
 	#[cfg(unix)]
 	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
-		let mut fd =
-			libc::pollfd { fd: wakeup.poke.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-		// SAFETY: `fd` is one valid pollfd that outlives the call.
-		let ready = unsafe { libc::poll(&raw mut fd, 1, timeout) };
+		// The stop signals' socket too ([`STOP_SIGNALS`]; -1, skipped, in a
+		// daemon that does not catch them): the loop takes them after.
+		let signals = stencil_platform::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
+		let mut fds = [
+			libc::pollfd { fd: wakeup.poke.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+			libc::pollfd { fd: signals, events: libc::POLLIN, revents: 0 },
+		];
+		// SAFETY: two valid pollfds that outlive the call.
+		let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout) };
 		if ready < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
 			tracing::error!(error = %io::Error::last_os_error(), "daemon polling failed");
 			return false;
 		}
-		if fd.revents != 0 {
+		if fds[0].revents != 0 {
 			drain(&wakeup.poke);
 			while let Ok(note) = wakeup.rx.try_recv() {
 				self.note(note);
@@ -2968,7 +2970,7 @@ impl Daemon {
 				let results = targets
 					.into_iter()
 					.map(|(pid, name)| {
-						let refusal = stencil_procs::signal(pid, signal)
+						let refusal = stencil_platform::process::signal(pid, signal)
 							.err()
 							.map(|error| Refusal::from(&error));
 						(pid, name, refusal)
@@ -4552,77 +4554,11 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 		.spawn(move || drop(engines));
 }
 
-/// The signals that stop `tern daemon` ([`serve_process`]): a handler
-/// records the signal and pokes the wake socket, which the loop polls, so
-/// it notices at once and the state is written off the handler.
+/// The signals that stop `tern daemon` ([`serve_process`]): the loop polls
+/// their socket ([`stencil_platform::signal`]) beside its wake socket, so it
+/// notices at once and writes the state off the handler.
 #[cfg(unix)]
-mod stop {
-	use std::{
-		io,
-		os::{fd::IntoRawFd as _, unix::net::UnixStream},
-		sync::atomic::{AtomicI32, Ordering},
-	};
-
-	/// The signals that stop the daemon.
-	const SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
-	/// The wake socket's write end the handler pokes (-1: none yet).
-	static POKE: AtomicI32 = AtomicI32::new(-1);
-	/// The signal caught (0: none).
-	static CAUGHT: AtomicI32 = AtomicI32::new(0);
-
-	/// Installs the handler, poking a handle on `poke` that lives as long as
-	/// the process.
-	///
-	/// # Errors
-	/// When the socket cannot be duplicated or a handler installed.
-	pub(super) fn catch(poke: &UnixStream) -> io::Result<()> {
-		POKE.store(poke.try_clone()?.into_raw_fd(), Ordering::SeqCst);
-		for signal in SIGNALS {
-			// SAFETY: a zeroed `sigaction` is a valid value to fill in; the
-			// handler only does async-signal-safe work (atomics, `send`), and
-			// the pointers passed outlive the calls.
-			let installed = unsafe {
-				let mut action: libc::sigaction = std::mem::zeroed();
-				action.sa_sigaction = handle as extern "C" fn(libc::c_int) as libc::sighandler_t;
-				action.sa_flags = libc::SA_RESTART;
-				libc::sigemptyset(&raw mut action.sa_mask);
-				libc::sigaction(signal, &raw const action, std::ptr::null_mut())
-			};
-			if installed != 0 {
-				return Err(io::Error::last_os_error());
-			}
-		}
-		Ok(())
-	}
-
-	/// The signal caught, if one was.
-	pub(super) fn caught() -> Option<i32> {
-		match CAUGHT.load(Ordering::SeqCst) {
-			0 => None,
-			signal => Some(signal),
-		}
-	}
-
-	/// The handler: records `signal` and wakes the loop, never blocking (a
-	/// full socket has woken it already) and leaving `errno` as it was.
-	extern "C" fn handle(signal: libc::c_int) {
-		CAUGHT.store(signal, Ordering::SeqCst);
-		let fd = POKE.load(Ordering::SeqCst);
-		if fd < 0 {
-			return;
-		}
-		let errno = crate::errno::location();
-		// SAFETY: `errno` is this thread's; `send` is async-signal-safe and
-		// reads one byte from the stack.
-		unsafe {
-			let saved = errno.map(|e| *e);
-			libc::send(fd, [1_u8].as_ptr().cast(), 1, libc::MSG_DONTWAIT);
-			if let (Some(errno), Some(saved)) = (errno, saved) {
-				*errno = saved;
-			}
-		}
-	}
-}
+const STOP_SIGNALS: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
 
 /// Empties the wake socket.
 #[cfg(unix)]

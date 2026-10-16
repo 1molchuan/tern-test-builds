@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use stencil_carly::Answer;
+use stencil_platform::process::Signal;
 use web_time::Instant;
 
 use crate::{
@@ -104,12 +105,12 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		.and_then(Value::as_str)
 		.unwrap_or_default();
 	let signal = match name {
-		"terminate" => stencil_procs::Signal::Terminate,
-		"kill" => stencil_procs::Signal::Kill,
-		"interrupt" => stencil_procs::Signal::Interrupt,
-		"hangup" => stencil_procs::Signal::Hangup,
-		"stop" => stencil_procs::Signal::Stop,
-		"continue" => stencil_procs::Signal::Continue,
+		"terminate" => Signal::Terminate,
+		"kill" => Signal::Kill,
+		"interrupt" => Signal::Interrupt,
+		"hangup" => Signal::Hangup,
+		"stop" => Signal::Stop,
+		"continue" => Signal::Continue,
 		_ => {
 			return Err(process_error(
 				"invalid_input",
@@ -132,7 +133,7 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		return Ok(json!({ "pid": pid, "signal": name, "signaled": true }));
 	}
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	let result = stencil_procs::signal(pid, signal);
+	let result = stencil_platform::process::signal(pid, signal);
 	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 	let result: std::io::Result<()> = {
 		let _ = signal;

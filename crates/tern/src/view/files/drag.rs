@@ -42,10 +42,7 @@
 //! drops itself (the Markdown editor links them) answers first and keeps
 //! them.
 
-use std::{
-	fmt::Write as _,
-	path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use stencil_files::{model::NodeIx, ops::Op};
 use stencil_kit::Selection;
@@ -215,7 +212,10 @@ fn pointermove(app: &mut Tern, ev: &mut Event) {
 		.collect::<Vec<_>>()
 		.join(" ");
 	let (data, allowed) = if hosts::on_this_machine(host) {
-		let urls = paths.iter().map(|p| file_url(p)).collect();
+		let urls = paths
+			.iter()
+			.filter_map(|p| stencil_platform::path::file_url(p))
+			.collect();
 		(
 			DragData { files: paths.clone(), text: Some(text), urls, ..DragData::default() },
 			DragOps::ALL,
@@ -556,19 +556,6 @@ fn same_volume(items: &[PathBuf], dir: &Path) -> bool {
 	items.iter().all(|p| volume(p) == volume(dir))
 }
 
-/// `path` as a `file://` URL, percent-encoded.
-pub fn file_url(path: &Path) -> String {
-	let mut url = String::from("file://");
-	for &b in path.as_os_str().as_encoded_bytes() {
-		if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
-			url.push(char::from(b));
-		} else {
-			let _ = write!(url, "%{b:02X}");
-		}
-	}
-	url
-}
-
 // ------------------------------------------------------------ onto a pane
 
 /// Makes pane `pane`'s body (`.tn-body`) take dropped files: typed at a
@@ -829,8 +816,9 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		return;
 	};
 	if p.page().is_some() {
-		let url = file_url(first);
-		app.session.navigate(pane, &url);
+		if let Some(url) = stencil_platform::path::file_url(first) {
+			app.session.navigate(pane, &url);
+		}
 	} else if host != hosts::host_of(pane) {
 		// This machine's files onto another host's terminal (the verdict
 		// lets no other through): their copies there are handed over.

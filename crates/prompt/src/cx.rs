@@ -234,7 +234,8 @@ impl<'a> Cx<'a> {
 	/// separator is taken as a path, relative to the directory).
 	#[must_use]
 	pub fn which(&self, program: &str) -> Option<PathBuf> {
-		which(program, self.env("PATH").unwrap_or_default(), self.cwd)
+		let path = std::ffi::OsStr::new(self.env("PATH").unwrap_or_default());
+		stencil_platform::path::which(program, path, Some(self.cwd))
 	}
 
 	/// Runs a program (resolved with [`Cx::which`], in the directory, with
@@ -336,56 +337,6 @@ fn parents(cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
 		dir = Some(parent);
 	}
 	dirs
-}
-
-/// [`Cx::which`].
-fn which(program: &str, path: &str, cwd: &Path) -> Option<PathBuf> {
-	if program.is_empty() {
-		return None;
-	}
-	if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
-		let bin = cwd.join(program);
-		return executable(&bin).then_some(bin);
-	}
-	let sep = if cfg!(windows) { ';' } else { ':' };
-	path.split(sep).find_map(|dir| {
-		let dir = if dir.is_empty() {
-			cwd.to_path_buf()
-		} else {
-			cwd.join(dir)
-		};
-		candidates(&dir, program)
-			.into_iter()
-			.find(|bin| executable(bin))
-	})
-}
-
-/// The files `program` may be in `dir`.
-fn candidates(dir: &Path, program: &str) -> Vec<PathBuf> {
-	if cfg!(windows) && Path::new(program).extension().is_none() {
-		[".exe", ".cmd", ".bat", ".com"]
-			.iter()
-			.map(|ext| dir.join(format!("{program}{ext}")))
-			.collect()
-	} else {
-		vec![dir.join(program)]
-	}
-}
-
-/// Whether `path` is a file this user may run.
-fn executable(path: &Path) -> bool {
-	let Ok(meta) = std::fs::metadata(path) else {
-		return false;
-	};
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::PermissionsExt;
-		meta.is_file() && meta.permissions().mode() & 0o111 != 0
-	}
-	#[cfg(not(unix))]
-	{
-		meta.is_file()
-	}
 }
 
 #[cfg(test)]

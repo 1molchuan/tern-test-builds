@@ -33,6 +33,12 @@ objc2-core-video.workspace = true
 objc2-foundation.workspace = true
 objc2-screen-capture-kit.workspace = true
 
+# The Accessibility permission input posting needs (macOS); the user's
+# runtime directory, where the Wayland socket and session bus live, the
+# portal's private token file and nonblocking pipes (Linux).
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+stencil-platform.workspace = true
+
 # Windows hosts.
 [target.'cfg(windows)'.dependencies]
 windows.workspace = true

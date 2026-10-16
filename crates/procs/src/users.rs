@@ -25,27 +25,7 @@ impl Users {
 /// The passwd entry's name of `uid`.
 #[cfg(unix)]
 fn lookup(uid: &Uid) -> Option<String> {
-	let mut buf = vec![0u8; 1024];
-	loop {
-		// SAFETY: `passwd` is plain old data; getpwuid_r fills it.
-		let mut pwd: libc::passwd = unsafe { std::mem::zeroed() };
-		let mut out = std::ptr::null_mut();
-		// SAFETY: every pointer is valid for the call, `buf` for `buf.len()`
-		// bytes.
-		let err =
-			unsafe { libc::getpwuid_r(**uid, &mut pwd, buf.as_mut_ptr().cast(), buf.len(), &mut out) };
-		if err == libc::ERANGE && buf.len() < 1 << 20 {
-			buf.resize(buf.len() * 4, 0);
-			continue;
-		}
-		if err != 0 || out.is_null() || pwd.pw_name.is_null() {
-			return None;
-		}
-		// SAFETY: getpwuid_r succeeded, so `pw_name` points to a NUL-terminated
-		// string in `buf`.
-		let name = unsafe { std::ffi::CStr::from_ptr(pwd.pw_name) };
-		return Some(name.to_string_lossy().into_owned());
-	}
+	stencil_platform::user::Account::of(**uid).map(|account| account.name)
 }
 
 /// The account name of the SID `uid` (`SYSTEM`, `LOCAL SERVICE`, a user…).

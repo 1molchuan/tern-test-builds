@@ -49,8 +49,6 @@
 
 mod file;
 
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::{
 	borrow::Cow,
 	io::{self, Write as _},
@@ -777,22 +775,19 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 /// When the directory or the file cannot be written.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-		let mut dirs = std::fs::DirBuilder::new();
-		dirs.recursive(true);
-		#[cfg(unix)]
-		dirs.mode(0o700);
-		dirs.create(dir)?;
+		stencil_platform::fs::private_dirs()
+			.recursive(true)
+			.create(dir)?;
 	}
 	let mut name = path.as_os_str().to_owned();
 	name.push(".tmp");
 	let tmp = PathBuf::from(name);
 	// A dead writer's leftover may have other permissions.
 	let _ = std::fs::remove_file(&tmp);
-	let mut options = std::fs::OpenOptions::new();
-	options.write(true).create_new(true);
-	#[cfg(unix)]
-	options.mode(0o600);
-	let mut file = options.open(&tmp)?;
+	let mut file = stencil_platform::fs::private_files()
+		.write(true)
+		.create_new(true)
+		.open(&tmp)?;
 	file.write_all(bytes)?;
 	file.sync_data()?;
 	std::fs::rename(&tmp, path)

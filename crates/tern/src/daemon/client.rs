@@ -3845,7 +3845,7 @@ impl ProcsSession {
 
 	/// Sends `signal` to each of `targets` (id, name) on the host; how it
 	/// went comes as a [`super::procs::ProcsReply::Signaled`].
-	pub fn signal(&self, signal: stencil_procs::Signal, targets: Vec<(u32, String)>) {
+	pub fn signal(&self, signal: stencil_platform::process::Signal, targets: Vec<(u32, String)>) {
 		send_procs(&self.shared, self.id, &super::procs::ProcsRequest::Signal { signal, targets });
 	}
 
@@ -4519,15 +4519,14 @@ fn gone_within(socket: &Path, wait: Duration) -> bool {
 /// accepts connections after both signals.
 #[cfg(unix)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	let target = libc::pid_t::try_from(pid).map_err(|e| e.to_string())?;
+	use stencil_platform::process::{Signal, signal};
+
 	outlive_pane(socket);
-	for signal in [libc::SIGTERM, libc::SIGKILL] {
-		// SAFETY: kill has no memory preconditions.
-		if unsafe { libc::kill(target, signal) } != 0 {
-			let error = io::Error::last_os_error();
-			if error.raw_os_error() != Some(libc::ESRCH) {
-				return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
-			}
+	for sent in [Signal::Terminate, Signal::Kill] {
+		if let Err(error) = signal(pid, sent)
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
 		}
 		if gone_within(socket, STOP) {
 			return Ok(());
@@ -4540,27 +4539,17 @@ fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 /// started from a shell in a pane of the daemon on `socket` (its
 /// `TERN_PANE_SOCKET` names that socket), which it is about to stop: the
 /// shell passes SIGHUP on to its jobs as the daemon ends it, and the
-/// signal's default action would end this window with them. SIGHUP gets a
-/// handler that does nothing rather than `SIG_IGN`, which every program
-/// this process starts from then on would inherit.
+/// signal's default action would end this window with them. SIGHUP is
+/// caught and left unread ([`stencil_platform::signal`]) rather than set to
+/// `SIG_IGN`, which every program this process starts from then on would
+/// inherit.
 #[cfg(unix)]
 fn outlive_pane(socket: &Path) {
-	const extern "C" fn hung_up(_: libc::c_int) {}
-
 	if std::env::var_os(PANE_SOCKET_ENV).is_none_or(|own| Path::new(&own) != socket) {
 		return;
 	}
-	// SAFETY: a zeroed `sigaction` is a valid value to fill in, and the
-	// handler does nothing.
-	let installed = unsafe {
-		let mut action: libc::sigaction = std::mem::zeroed();
-		action.sa_sigaction = hung_up as extern "C" fn(libc::c_int) as libc::sighandler_t;
-		action.sa_flags = libc::SA_RESTART;
-		libc::sigemptyset(&raw mut action.sa_mask);
-		libc::sigaction(libc::SIGHUP, &raw const action, std::ptr::null_mut())
-	};
-	if installed != 0 {
-		tracing::warn!(error = %io::Error::last_os_error(), "cannot outlive the pane's hang-up");
+	if let Err(error) = stencil_platform::signal::catch(&[libc::SIGHUP]) {
+		tracing::warn!(%error, "cannot outlive the pane's hang-up");
 	}
 }
 
@@ -4573,22 +4562,11 @@ fn outlive_pane(socket: &Path) {
 /// could not be opened or terminated, or did not exit).
 #[cfg(windows)]
 fn stop(pid: u32, socket: &Path) -> Result<(), String> {
-	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+	use stencil_platform::process::{Signal, signal};
 
-	use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-
-	// SAFETY: opens a terminate-only handle; checked below.
-	let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
 	// A failure (the daemon may be exiting already) shows in whether the
 	// pipe goes.
-	let failed = if process.is_null() {
-		Some(io::Error::last_os_error())
-	} else {
-		// SAFETY: a fresh handle nothing else owns.
-		let process = unsafe { OwnedHandle::from_raw_handle(process) };
-		// SAFETY: a live process handle with terminate access.
-		(unsafe { TerminateProcess(process.as_raw_handle(), 1) } == 0).then(io::Error::last_os_error)
-	};
+	let failed = signal(pid, Signal::Kill).err();
 	if gone_within(socket, STOP) {
 		return Ok(());
 	}

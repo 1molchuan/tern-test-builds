@@ -1096,40 +1096,16 @@ fn first_per_iface(addrs: impl IntoIterator<Item = (String, Ipv4Addr)>) -> Vec<(
 /// Every up interface's first IPv4 address.
 #[cfg(unix)]
 fn ipv4_up() -> Vec<(String, Ipv4Addr)> {
-	let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
-	// SAFETY: getifaddrs stores a list we own until freeifaddrs.
-	if unsafe { libc::getifaddrs(&raw mut head) } != 0 {
-		return Vec::new();
-	}
-	let mut addrs = Vec::new();
-	let mut cur = head;
-	while !cur.is_null() {
-		// SAFETY: `cur` is a node of the list getifaddrs returned, alive until
-		// freeifaddrs.
-		let ifa = unsafe { &*cur };
-		cur = ifa.ifa_next;
-		if ifa.ifa_flags & libc::IFF_UP as libc::c_uint == 0
-			|| ifa.ifa_addr.is_null()
-			|| ifa.ifa_name.is_null()
-		{
-			continue;
-		}
-		// SAFETY: a non-null `ifa_addr` points at a sockaddr.
-		if i32::from(unsafe { (*ifa.ifa_addr).sa_family }) != libc::AF_INET {
-			continue;
-		}
-		// SAFETY: an AF_INET address is a sockaddr_in.
-		let sin = unsafe { &*ifa.ifa_addr.cast::<libc::sockaddr_in>() };
-		// SAFETY: `ifa_name` is a NUL-terminated string owned by the list.
-		let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
-			.to_string_lossy()
-			.into_owned();
-		addrs.push((name, Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr))));
-	}
-	// SAFETY: `head` came from getifaddrs and is freed once; no reference into
-	// it survives.
-	unsafe { libc::freeifaddrs(head) };
-	first_per_iface(addrs)
+	let addrs = stencil_platform::net::addresses().unwrap_or_default();
+	first_per_iface(
+		addrs
+			.into_iter()
+			.filter(|address| address.up)
+			.filter_map(|address| match address.ip {
+				std::net::IpAddr::V4(ip) => Some((address.interface, ip)),
+				std::net::IpAddr::V6(_) => None,
+			}),
+	)
 }
 
 /// No interface source on this system.

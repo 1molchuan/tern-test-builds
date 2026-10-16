@@ -553,12 +553,11 @@ mod tests {
 	#[cfg(unix)]
 	impl Shell {
 		/// Kills it.
-		fn kill(&mut self) -> std::io::Result<()> {
-			// SAFETY: signals the test's own unreaped child.
-			if unsafe { libc::kill(self.0, libc::SIGKILL) } != 0 {
-				return Err(std::io::Error::last_os_error());
-			}
-			Ok(())
+		fn kill(&self) -> std::io::Result<()> {
+			stencil_platform::process::signal(
+				self.0.cast_unsigned(),
+				stencil_platform::process::Signal::Kill,
+			)
 		}
 
 		/// Waits for it to exit (`flags` as `waitpid` takes them); its raw
@@ -1753,12 +1752,8 @@ mod tests {
 
 	/// The path to `name` on `PATH`, if it is there.
 	fn which(name: &str) -> Option<String> {
-		std::env::var("PATH")
-			.ok()?
-			.split(':')
-			.map(|dir| Path::new(dir).join(name))
-			.find(|p| p.exists())
-			.map(|p| p.display().to_string())
+		let path = std::env::var_os("PATH")?;
+		stencil_platform::path::which(name, &path, None).map(|p| p.display().to_string())
 	}
 
 	/// A stand-in for ssh, first on `PATH` for [`SshRig`]. `-G` answers for a

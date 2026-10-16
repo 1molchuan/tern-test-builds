@@ -347,11 +347,7 @@ impl Bundle {
 		getrandom::fill(&mut nonce).map_err(|e| EnvError::Http(e.to_string()))?;
 		let dir =
 			std::env::temp_dir().join(format!("tern-env-{}", stencil_encoding::hex::encode(&nonce)));
-		#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets private mode"))]
-		let mut builder = fs::DirBuilder::new();
-		#[cfg(unix)]
-		std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-		builder.create(&dir)?;
+		stencil_platform::fs::private_dirs().create(&dir)?;
 		let mut bundle = Self {
 			path: dir.join("source.bundle"),
 			dir,

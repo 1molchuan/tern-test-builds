@@ -1,8 +1,9 @@
 //! ```` ```svg ```` fences as figures ([`crate::figure`]):
 //! `figure.mfig.sfig` with the mermaid figure's header (an image icon,
 //! `svg` and, once the fence is complete, the Source toggle and Copy
-//! ([`Builder::figure_tools`])) over `div.mfig-body.sfig-body[role=img]`
-//! holding the drawing's `svg`, sized by the figure's intrinsic size (CSS
+//! ([`Builder::figure_tools`])) over `div.mfig-body.sfig-body[role=img]`,
+//! labeled by the root's `aria-label` ([`figure::label`]) or else
+//! "SVG figure", holding the drawing's `svg`, sized by the figure's intrinsic size (CSS
 //! shrinks it to the column and the viewport, keeping its aspect). With
 //! [`Hooks::on_zoom`], a complete figure's drawing (`.mfig-zoom`) reports a
 //! click on it.
@@ -46,7 +47,8 @@ impl<A: HasUi> Builder<'_, A> {
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
 		self.ui.set_attr(body, "role", "img");
-		self.ui.set_attr(body, "aria-label", "SVG figure");
+		let label = figure::label(source).unwrap_or_else(|| "SVG figure".to_owned());
+		self.ui.set_attr(body, "aria-label", label);
 		if !partial && let Some(f) = self.hooks.on_zoom.clone() {
 			self.ui.add_class(body, "mfig-zoom");
 			self

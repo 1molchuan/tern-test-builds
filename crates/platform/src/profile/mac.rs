@@ -68,7 +68,8 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 		let late = spawned.elapsed() >= job.duration + BEGIN + GRACE;
 		if stop || late || (sampling.is_some() && sampled >= job.duration + GRACE) {
 			job.symbolicating();
-			interrupt(child.id());
+			// Asks `sample` to stop sampling and write its report.
+			let _ = crate::process::signal(child.id(), crate::process::Signal::Interrupt);
 			break child.wait()?;
 		}
 		std::thread::sleep(STEP);
@@ -113,17 +114,6 @@ fn watch(err: Option<ChildStderr>) -> (Arc<AtomicBool>, Option<std::thread::Join
 		begun.store(true, Ordering::Release);
 	}
 	(begun, reader.ok())
-}
-
-/// Asks `sample` (process `pid`) to stop sampling and write its report.
-fn interrupt(pid: u32) {
-	let Ok(pid) = libc::pid_t::try_from(pid) else {
-		return;
-	};
-	// SAFETY: kill only sends a signal to the child we spawned.
-	unsafe {
-		libc::kill(pid, libc::SIGINT);
-	}
 }
 
 /// What `sample`'s `stderr` says went wrong.

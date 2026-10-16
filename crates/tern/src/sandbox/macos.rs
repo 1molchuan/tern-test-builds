@@ -26,19 +26,16 @@ use std::{
 	ffi::{OsStr, OsString},
 	fmt::Write as _,
 	fs,
-	io::{self, IsTerminal as _, Read as _},
+	io::{self, IsTerminal as _},
 	num::{NonZeroU16, NonZeroU32},
-	os::{
-		fd::AsRawFd as _,
-		unix::{fs::PermissionsExt as _, net::UnixStream, process::ExitStatusExt as _},
-	},
+	os::unix::process::ExitStatusExt as _,
 	path::{Path, PathBuf},
 	process::{Child, Command, ExitCode, ExitStatus, Stdio},
-	sync::atomic::{AtomicI32, AtomicU32, Ordering},
 	time::{Duration, Instant},
 };
 
 use serde::Deserialize;
+use stencil_platform::signal;
 
 use super::{Args, say};
 
@@ -145,8 +142,10 @@ const fn io(what: &'static str) -> impl FnOnce(io::Error) -> Error {
 
 /// Runs `args` as a session in its tab's VM, made (or remade) first.
 pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
-	let container = which("container").ok_or(Error::NoContainer)?;
-	let signals = Signals::install().map_err(io("can't watch for signals"))?;
+	let path = std::env::var_os("PATH").unwrap_or_default();
+	let container =
+		stencil_platform::path::which("container", &path, None).ok_or(Error::NoContainer)?;
+	signal::catch(&CAUGHT).map_err(io("can't watch for signals"))?;
 	let home = stencil_platform::user::home().ok_or(Error::NoHome)?;
 	let state = super::state_dir(&args.name).ok_or(Error::NoCache)?;
 	let run_dir = state.join("run");
@@ -166,7 +165,7 @@ pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 			.filter(|image| !image.is_empty())
 			.unwrap_or_else(|| String::from(DEFAULT_IMAGE)),
 	};
-	let vm = Vm { container: &container, name: &args.name, signals: &signals };
+	let vm = Vm { container: &container, name: &args.name };
 	vm.ensure_service()?;
 	let mounts = {
 		let _lock = super::lock(&state).map_err(io("can't lock the sandbox's state"))?;
@@ -235,8 +234,6 @@ struct Vm<'a> {
 	container: &'a Path,
 	/// The VM's (the sandbox's) name.
 	name:      &'a str,
-	/// The launcher's signals, checked between steps.
-	signals:   &'a Signals,
 }
 
 impl Vm<'_> {
@@ -245,27 +242,6 @@ impl Vm<'_> {
 		let mut command = Command::new(self.container);
 		command.stdin(Stdio::null());
 		command
-	}
-
-	/// Runs `command` (its output on the pane unless silenced), then fails
-	/// with `why` when it did; a signal that came meanwhile stops the
-	/// launcher either way.
-	fn step(&self, command: &mut Command, why: &'static str) -> Result<(), Error> {
-		let status = command.status().map_err(io(why));
-		self.check()?;
-		if status?.success() {
-			Ok(())
-		} else {
-			Err(Error::Step(why))
-		}
-	}
-
-	/// Fails when a signal stopping the launcher came.
-	fn check(&self) -> Result<(), Error> {
-		match self.signals.take().stopping() {
-			Some(signal) => Err(Error::Stopped(signal)),
-			None => Ok(()),
-		}
 	}
 
 	/// Starts Apple's container service when it isn't running.
@@ -281,7 +257,7 @@ impl Vm<'_> {
 			return Ok(());
 		}
 		say(format_args!("Starting Apple's container service…"));
-		self.step(
+		step(
 			self
 				.command()
 				.args(["system", "start", "--enable-kernel-install"]),
@@ -311,7 +287,7 @@ impl Vm<'_> {
 			if !same {
 				say(format_args!("The tab's limits changed: replacing its sandbox…"));
 			}
-			self.step(
+			step(
 				self
 					.command()
 					.args(["rm", "-f", self.name])
@@ -358,7 +334,7 @@ impl Vm<'_> {
 			.is_ok_and(|status| status.success());
 		if !present {
 			say(format_args!("Pulling {}…", spec.image));
-			self.step(
+			step(
 				self.command().args(["image", "pull", &spec.image]),
 				"the sandbox's image couldn't be pulled",
 			)?;
@@ -393,16 +369,16 @@ impl Vm<'_> {
 			.arg(&spec.image)
 			.args(["/bin/sh", "-c", REAPER])
 			.stdout(Stdio::null());
-		self.step(&mut command, "the sandbox's VM didn't start")?;
+		step(&mut command, "the sandbox's VM didn't start")?;
 		let mut setup = self.command();
 		setup
 			.args(["exec", self.name, "/bin/sh", "-c", SETUP, "sh"])
-			.arg(uid().to_string())
-			.arg(gid().to_string())
+			.arg(stencil_platform::user::uid().to_string())
+			.arg(stencil_platform::user::gid().to_string())
 			.arg(user_name())
 			.arg(home)
 			.stdout(Stdio::null());
-		self.step(&mut setup, "your user couldn't be set up in the sandbox")?;
+		step(&mut setup, "your user couldn't be set up in the sandbox")?;
 		Ok(mounts)
 	}
 
@@ -420,9 +396,9 @@ impl Vm<'_> {
 		}
 		command
 			.arg("--uid")
-			.arg(uid().to_string())
+			.arg(stencil_platform::user::uid().to_string())
 			.arg("--gid")
-			.arg(gid().to_string())
+			.arg(stencil_platform::user::gid().to_string())
 			.arg("--workdir")
 			.arg(workdir);
 		// Named alone, the client passes each on from its environment.
@@ -451,13 +427,11 @@ impl Vm<'_> {
 		};
 		let mut next_beat = Instant::now() + BEAT;
 		let ended = loop {
-			let caught = self
-				.signals
-				.wait(next_beat.saturating_duration_since(Instant::now()));
-			if let Some(signal) = caught.stopping() {
+			let caught = signal::wait(Some(next_beat.saturating_duration_since(Instant::now())));
+			if let Some(signal) = caught.first(&STOPPING) {
 				break Err(signal);
 			}
-			if caught.child() {
+			if caught.has(libc::SIGCHLD) {
 				match client.try_wait() {
 					Ok(Some(status)) => break Ok(exit_code(status)),
 					Ok(None) => {},
@@ -475,7 +449,7 @@ impl Vm<'_> {
 		Ok(match ended {
 			Ok(code) => code,
 			Err(signal) => {
-				self.stop(&mut client);
+				end(&mut client);
 				ExitCode::from(u8::try_from(128 + signal).unwrap_or(1))
 			},
 		})
@@ -492,20 +466,41 @@ impl Vm<'_> {
 		let _ = fs::remove_file(run_dir.join(format!("{token}.sid")));
 		let _ = fs::remove_file(run_dir.join(format!("{token}.beat")));
 	}
+}
 
-	/// Waits for `client`, whose session ended, a moment; kills it when it
-	/// is still there.
-	fn stop(&self, client: &mut Child) {
-		let deadline = Instant::now() + CLIENT_GRACE;
-		while matches!(client.try_wait(), Ok(None)) {
-			let left = deadline.saturating_duration_since(Instant::now());
-			if left.is_zero() {
-				let _ = client.kill();
-				let _ = client.wait();
-				return;
-			}
-			self.signals.wait(left);
+/// Runs `command` (its output on the pane unless silenced), then fails with
+/// `why` when it did; a signal that came meanwhile stops the launcher either
+/// way.
+fn step(command: &mut Command, why: &'static str) -> Result<(), Error> {
+	let status = command.status().map_err(io(why));
+	stopped()?;
+	if status?.success() {
+		Ok(())
+	} else {
+		Err(Error::Step(why))
+	}
+}
+
+/// Fails when a signal stopping the launcher came.
+fn stopped() -> Result<(), Error> {
+	match signal::take().first(&STOPPING) {
+		Some(signal) => Err(Error::Stopped(signal)),
+		None => Ok(()),
+	}
+}
+
+/// Waits for `client`, whose session ended, a moment; kills it when it is
+/// still there.
+fn end(client: &mut Child) {
+	let deadline = Instant::now() + CLIENT_GRACE;
+	while matches!(client.try_wait(), Ok(None)) {
+		let left = deadline.saturating_duration_since(Instant::now());
+		if left.is_zero() {
+			let _ = client.kill();
+			let _ = client.wait();
+			return;
 		}
+		signal::wait(Some(left));
 	}
 }
 
@@ -548,17 +543,6 @@ fn forwarded(key: &OsStr) -> bool {
 	})
 }
 
-/// The first executable `program` on `PATH`.
-fn which(program: &str) -> Option<PathBuf> {
-	let path = std::env::var_os("PATH")?;
-	std::env::split_paths(&path)
-		.map(|dir| dir.join(program))
-		.find(|file| {
-			fs::metadata(file)
-				.is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-		})
-}
-
 /// A fresh session token: 16 random hex digits.
 fn token() -> io::Result<String> {
 	let mut bytes = [0_u8; 8];
@@ -569,18 +553,6 @@ fn token() -> io::Result<String> {
 			let _ = write!(hex, "{byte:02x}");
 			hex
 		}))
-}
-
-/// This process's user id.
-fn uid() -> u32 {
-	// SAFETY: getuid takes nothing and can't fail.
-	unsafe { libc::getuid() }
-}
-
-/// This process's group id.
-fn gid() -> u32 {
-	// SAFETY: getgid takes nothing and can't fail.
-	unsafe { libc::getgid() }
 }
 
 /// The user's name for the VM's password file: the host's, `tern` when it
@@ -597,115 +569,12 @@ fn user_name() -> String {
 		.unwrap_or_else(|| String::from("tern"))
 }
 
-/// The signals that stop the launcher (the pane closing) or tell it the
-/// client changed (`SIGCHLD`), each noted by an async-signal-safe handler
-/// ([`on_signal`]) that also wakes [`Signals::wait`] through a socket.
-struct Signals {
-	/// The waking end.
-	wake: UnixStream,
-}
-
-/// The signals [`Signals`] catches.
+/// The signals the launcher catches ([`stencil_platform::signal`]): those
+/// that stop it ([`STOPPING`]: the pane closing) and `SIGCHLD`, which tells
+/// it the client changed.
 const CAUGHT: [libc::c_int; 4] = [libc::SIGHUP, libc::SIGTERM, libc::SIGINT, libc::SIGCHLD];
-/// The signals caught since [`Signals::take`] last looked, one bit each.
-static CAUGHT_BITS: AtomicU32 = AtomicU32::new(0);
-/// The socket [`on_signal`] writes to, `-1` before [`Signals::install`].
-static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
-
-/// Notes `signal` and wakes [`Signals::wait`]; only async-signal-safe calls,
-/// `errno` left as found.
-extern "C" fn on_signal(signal: libc::c_int) {
-	if let Ok(bit) = u32::try_from(signal)
-		&& bit < 32
-	{
-		CAUGHT_BITS.fetch_or(1 << bit, Ordering::SeqCst);
-	}
-	let errno = crate::errno::location();
-	// SAFETY: this thread's `errno` location, read in the handler that runs
-	// on it.
-	let saved = errno.map(|errno| unsafe { *errno });
-	let byte = 0_u8;
-	// SAFETY: write(2) is async-signal-safe; the socket is nonblocking (a
-	// full one drops the byte, the bits above still tell) and stays open for
-	// the process's life.
-	unsafe { libc::write(WAKE_FD.load(Ordering::SeqCst), (&raw const byte).cast(), 1) };
-	if let (Some(errno), Some(saved)) = (errno, saved) {
-		// SAFETY: as above.
-		unsafe { *errno = saved };
-	}
-}
-
-/// The signals [`Signals::wait`] or [`Signals::take`] found.
-#[derive(Clone, Copy)]
-struct Caught(u32);
-
-impl Caught {
-	/// Whether `signal` is among them.
-	const fn has(self, signal: libc::c_int) -> bool {
-		self.0 & (1 << signal) != 0
-	}
-
-	/// The signal that stops the launcher, when one came.
-	fn stopping(self) -> Option<i32> {
-		[libc::SIGHUP, libc::SIGTERM, libc::SIGINT]
-			.into_iter()
-			.find(|&signal| self.has(signal))
-	}
-
-	/// Whether a child changed state.
-	const fn child(self) -> bool {
-		self.has(libc::SIGCHLD)
-	}
-}
-
-impl Signals {
-	/// Installs the handler for [`CAUGHT`].
-	fn install() -> io::Result<Self> {
-		let (wake, notify) = UnixStream::pair()?;
-		notify.set_nonblocking(true)?;
-		wake.set_nonblocking(true)?;
-		// The handler's end stays open for the process's life.
-		WAKE_FD.store(std::os::fd::IntoRawFd::into_raw_fd(notify), Ordering::SeqCst);
-		for signal in CAUGHT {
-			// SAFETY: a zeroed sigaction is a valid empty one, filled in
-			// before use; the handler only makes async-signal-safe calls.
-			unsafe {
-				let mut action: libc::sigaction = std::mem::zeroed();
-				action.sa_sigaction = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-				action.sa_flags = libc::SA_RESTART;
-				libc::sigemptyset(&raw mut action.sa_mask);
-				if libc::sigaction(signal, &raw const action, std::ptr::null_mut()) != 0 {
-					return Err(io::Error::last_os_error());
-				}
-			}
-		}
-		Ok(Self { wake })
-	}
-
-	/// The signals caught since the last look, without waiting.
-	fn take(&self) -> Caught {
-		let mut drain = [0_u8; 64];
-		while (&self.wake).read(&mut drain).is_ok_and(|read| read > 0) {}
-		Caught(CAUGHT_BITS.swap(0, Ordering::SeqCst))
-	}
-
-	/// Waits up to `timeout` for a signal; the signals caught meanwhile
-	/// (none on a timeout).
-	fn wait(&self, timeout: Duration) -> Caught {
-		let caught = self.take();
-		if caught.0 != 0 {
-			return caught;
-		}
-		let mut poll =
-			libc::pollfd { fd: self.wake.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-		let millis =
-			libc::c_int::try_from(timeout.as_millis().saturating_add(1)).unwrap_or(libc::c_int::MAX);
-		// SAFETY: one valid pollfd, alive for the call. An interrupted poll
-		// is a signal, which `take` finds.
-		unsafe { libc::poll(&raw mut poll, 1, millis) };
-		self.take()
-	}
-}
+/// The signals that stop the launcher, in the order it reports them.
+const STOPPING: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGTERM, libc::SIGINT];
 
 #[cfg(test)]
 mod tests {

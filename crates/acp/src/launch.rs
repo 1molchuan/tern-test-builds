@@ -9,7 +9,7 @@ use std::{
 use crate::{
 	Dirs,
 	catalog::{Agent, Launch},
-	install, which,
+	install,
 };
 
 /// A program to run, with its arguments and extra environment.
@@ -63,7 +63,8 @@ pub fn spec(agent: &Agent, dirs: &Dirs, path: &OsStr) -> Result<Spec, LaunchErro
 			let installed = install::installed(&agent.id, dirs).ok_or(LaunchError::NotInstalled)?;
 			let bin = installed.bin.ok_or(LaunchError::NotInstalled)?;
 			let runner = installed.runner.as_deref().unwrap_or("node");
-			let program = which::find(runner, path).ok_or(LaunchError::NoRunner)?;
+			let program =
+				stencil_platform::path::which(runner, path, None).ok_or(LaunchError::NoRunner)?;
 			let script = dirs.agents.join(&agent.id).join(bin);
 			let env = agent
 				.cli_path
@@ -87,5 +88,5 @@ pub(crate) fn resolve(program: &str, path: &OsStr) -> Option<PathBuf> {
 	if direct.is_absolute() {
 		return direct.exists().then(|| direct.to_path_buf());
 	}
-	which::find(program, path)
+	stencil_platform::path::which(program, path, None)
 }

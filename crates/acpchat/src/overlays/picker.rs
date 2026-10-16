@@ -825,7 +825,7 @@ impl Overlay for Picker {
 		match feed {
 			Feed::Sessions { list, next: cursor } => {
 				let now = jiff::Timestamp::now();
-				let home = std::env::home_dir();
+				let home = stencil_platform::user::home();
 				let mut list = list;
 				// Newest first; ACP doesn't promise an order.
 				list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));

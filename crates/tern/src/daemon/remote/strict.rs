@@ -14,7 +14,7 @@
 use std::{ffi::CStr, fs::Metadata, os::unix::fs::MetadataExt as _};
 
 use parking_lot::Mutex;
-use stencil_login::env::Account;
+use stencil_platform::user::Account;
 
 /// Why the file `meta` describes could have been written by someone other
 /// than `uid` or root, if it could: another owner, write access for
@@ -101,26 +101,26 @@ fn listed_members(gid: libc::gid_t) -> Option<Vec<String>> {
 
 /// The uids of the accounts whose primary group is `gid`, from an
 /// enumeration of the password database; `None` when the enumeration
-/// failed part of the way (a member could be missing) or `errno` cannot be
-/// read to tell.
+/// failed part of the way (a member could be missing).
 fn primary_members(gid: libc::gid_t) -> Option<Vec<libc::uid_t>> {
+	use stencil_platform::errno;
+
 	/// `getpwent`'s position is the process's: one enumeration at a time.
 	static ENUMERATION: Mutex<()> = Mutex::new(());
-	let errno = crate::errno::location()?;
 	let _alone = ENUMERATION.lock();
 	let mut uids = Vec::new();
 	// SAFETY: setpwent, getpwent and endpwent touch only libc's enumeration
 	// state, which ENUMERATION keeps to this call; each entry is read before
-	// the next getpwent replaces it; `errno` is this thread's.
+	// the next getpwent replaces it.
 	let failed = unsafe {
 		libc::setpwent();
 		let failed = loop {
-			*errno = 0;
+			errno::set(0);
 			let entry = libc::getpwent();
 			if entry.is_null() {
 				// The end and an error both return null; only an error sets
 				// errno (ENOENT is what some name services leave at the end).
-				break !matches!(*errno, 0 | libc::ENOENT);
+				break !matches!(errno::get(), 0 | libc::ENOENT);
 			}
 			if (*entry).pw_gid == gid {
 				uids.push((*entry).pw_uid);

@@ -21,7 +21,6 @@ mod portal;
 
 use std::{
 	collections::HashMap,
-	path::PathBuf,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -67,7 +66,9 @@ pub fn detect() -> bool {
 			.as_deref()
 			.is_some_and(|kind| kind == "wayland")
 		|| (session_type.as_deref().is_none_or(|kind| kind != "x11")
-			&& runtime_dir().join("wayland-0").exists())
+			&& stencil_platform::user::runtime_dir()
+				.join("wayland-0")
+				.exists())
 }
 
 /// The one display a portal session offers (the host picks the monitor in
@@ -250,20 +251,6 @@ struct Live {
 	logical:   Option<(u32, u32)>,
 	/// The portal shares the host's clipboard with the session.
 	clipboard: bool,
-}
-
-/// `$XDG_RUNTIME_DIR`, else `/run/user/<uid>`.
-fn runtime_dir() -> PathBuf {
-	std::env::var_os("XDG_RUNTIME_DIR")
-		.filter(|dir| !dir.is_empty())
-		.map_or_else(
-			|| {
-				// SAFETY: `getuid` has no preconditions and cannot fail.
-				let uid = unsafe { libc::getuid() };
-				PathBuf::from(format!("/run/user/{uid}"))
-			},
-			PathBuf::from,
-		)
 }
 
 /// What the capture thread, the portal's signal thread and the session's

@@ -1,6 +1,7 @@
 //! Who the process runs as and where a user's files go.
 //!
-//! The user's name and home, the machine's host name, and an app's
+//! The user's ids, password database entry ([`Account`]), name and home, the
+//! machine's host name, and an app's
 //! configuration, cache, state and runtime directories under each system's
 //! conventions (`~/Library` on Apple systems, `%APPDATA%` and
 //! `%LOCALAPPDATA%` on Windows, the XDG base directories elsewhere).
@@ -176,40 +177,135 @@ pub fn home() -> Option<PathBuf> {
 	Env::current().home()
 }
 
-/// The name of the user this process runs as: the password database's
-/// entry for the effective user, else `$USER`.
-#[cfg(unix)]
-pub fn name() -> Option<String> {
-	// SAFETY: getpwuid returns a pointer into static storage or null; the
-	// name is copied out before any other call can overwrite it.
-	let entry = unsafe {
-		let pw = libc::getpwuid(libc::geteuid());
-		(!pw.is_null() && !(*pw).pw_name.is_null()).then(|| {
-			std::ffi::CStr::from_ptr((*pw).pw_name)
-				.to_string_lossy()
-				.into_owned()
-		})
-	};
-	entry.or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()))
+/// This process's user's runtime directory (the user manager's bus, the
+/// Wayland and `PipeWire` sockets): `$XDG_RUNTIME_DIR`, else
+/// `/run/user/<uid>`, where `systemd-logind` makes it.
+///
+/// Unlike [`Env::runtime_dir`], which places an app's own files and has no
+/// fallback, this names the directory other services listen in.
+#[cfg(target_os = "linux")]
+pub fn runtime_dir() -> PathBuf {
+	Env::current()
+		.xdg("XDG_RUNTIME_DIR")
+		.unwrap_or_else(|| PathBuf::from(format!("/run/user/{}", uid())))
 }
 
-/// The login shell the password database names for the user this process
-/// runs as (`None` when it names none). For a program started without
-/// `$SHELL` (stencil-term's pseudoterminals), as a login would set it.
+/// The effective user id this process runs as: who owns the files it
+/// creates and whose permissions the kernel checks.
 #[cfg(unix)]
-pub fn shell() -> Option<PathBuf> {
-	use std::os::unix::ffi::OsStrExt as _;
+pub fn uid() -> libc::uid_t {
+	// SAFETY: geteuid has no preconditions and cannot fail.
+	unsafe { libc::geteuid() }
+}
 
-	// SAFETY: getpwuid returns a pointer into static storage or null; the
-	// shell is copied out before any other call can overwrite it.
-	unsafe {
-		let pw = libc::getpwuid(libc::geteuid());
-		if pw.is_null() || (*pw).pw_shell.is_null() {
-			return None;
-		}
-		let shell = std::ffi::CStr::from_ptr((*pw).pw_shell).to_bytes();
-		(!shell.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(shell)))
+/// The effective group id this process runs as: the group of the files it
+/// creates.
+#[cfg(unix)]
+pub fn gid() -> libc::gid_t {
+	// SAFETY: getegid has no preconditions and cannot fail.
+	unsafe { libc::getegid() }
+}
+
+/// Whether this process runs as root (effective user id 0).
+#[cfg(unix)]
+pub fn is_root() -> bool {
+	uid() == 0
+}
+
+/// A local user, from the password database.
+#[cfg(unix)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+	/// Login name.
+	pub name:  String,
+	/// User id.
+	pub uid:   libc::uid_t,
+	/// Primary group id.
+	pub gid:   libc::gid_t,
+	/// Home directory.
+	pub home:  PathBuf,
+	/// Login shell; `None` when the entry names none (`login` then runs
+	/// `/bin/sh`).
+	pub shell: Option<PathBuf>,
+}
+
+#[cfg(unix)]
+impl Account {
+	/// The user named `name`.
+	pub fn lookup(name: &str) -> Option<Self> {
+		let name = std::ffi::CString::new(name).ok()?;
+		// SAFETY: getpwnam_r fills `pw` from `buf`, both valid for the
+		// call; `result` says whether it found an entry.
+		Self::read(|pw, buf, len, result| unsafe {
+			libc::getpwnam_r(name.as_ptr(), pw, buf, len, result)
+		})
 	}
+
+	/// The user with id `uid`.
+	pub fn of(uid: libc::uid_t) -> Option<Self> {
+		// SAFETY: as in `lookup`.
+		Self::read(|pw, buf, len, result| unsafe { libc::getpwuid_r(uid, pw, buf, len, result) })
+	}
+
+	/// The user this process runs as ([`uid`]).
+	pub fn current() -> Option<Self> {
+		Self::of(uid())
+	}
+
+	/// Runs a `getpw*_r` call, growing its buffer as it asks.
+	fn read(
+		call: impl Fn(
+			*mut libc::passwd,
+			*mut libc::c_char,
+			libc::size_t,
+			*mut *mut libc::passwd,
+		) -> libc::c_int,
+	) -> Option<Self> {
+		use std::{ffi::CStr, os::unix::ffi::OsStringExt as _};
+
+		let mut len = 1024;
+		loop {
+			let mut buf = vec![libc::c_char::default(); len];
+			// SAFETY: passwd is plain data; zeroes are a valid empty entry.
+			let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+			let mut result = std::ptr::null_mut();
+			let rc = call(&raw mut pw, buf.as_mut_ptr(), len, &raw mut result);
+			if rc == libc::ERANGE && len < 1 << 20 {
+				len *= 4;
+				continue;
+			}
+			if rc != 0 || result.is_null() || pw.pw_name.is_null() {
+				return None;
+			}
+			let copy = |p: *const libc::c_char| {
+				if p.is_null() {
+					return Vec::new();
+				}
+				// SAFETY: on success every non-null string field points to a
+				// NUL-terminated string in `buf`, alive here.
+				unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
+			};
+			let name = String::from_utf8(copy(pw.pw_name))
+				.unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+			let shell = copy(pw.pw_shell);
+			return Some(Self {
+				name,
+				uid: pw.pw_uid,
+				gid: pw.pw_gid,
+				home: PathBuf::from(OsString::from_vec(copy(pw.pw_dir))),
+				shell: (!shell.is_empty()).then(|| PathBuf::from(OsString::from_vec(shell))),
+			});
+		}
+	}
+}
+
+/// The name of the user this process runs as: its [`Account`]'s, else
+/// `$USER`.
+#[cfg(unix)]
+pub fn name() -> Option<String> {
+	Account::current()
+		.map(|account| account.name)
+		.or_else(|| std::env::var("USER").ok().filter(|name| !name.is_empty()))
 }
 
 /// The name of the user this process runs as (`%USERNAME%`; `None` in a
@@ -357,6 +453,15 @@ mod tests {
 		assert_eq!(env.cache_dir("Tern"), Some(PathBuf::from("/home/u/.cache/tern")));
 		assert_eq!(env.state_dir("Tern"), Some(PathBuf::from("/home/u/.local/state/tern")));
 		assert_eq!(env.runtime_dir("Tern"), Some(PathBuf::from("/run/user/501/tern")));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn the_current_account_resolves_by_name_and_id() {
+		let me = Account::current().expect("this process has a passwd entry");
+		assert_eq!(me.uid, uid());
+		assert_eq!(Account::lookup(&me.name).as_ref(), Some(&me));
+		assert!(Account::lookup("no-such-user-tern-test").is_none());
 	}
 
 	#[test]

@@ -12,6 +12,15 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
+
+### Fixed
+
+- Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
+- iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
+
 ## 0.8.4
 
 ### Added

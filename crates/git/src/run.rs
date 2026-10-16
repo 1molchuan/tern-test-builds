@@ -98,7 +98,7 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
 		command.env_remove(inherited);
 	}
-	windowless(&mut command)
+	stencil_platform::console::windowless(&mut command)
 		.env("LC_ALL", "C")
 		.env("GIT_TERMINAL_PROMPT", "0")
 		.env("GIT_OPTIONAL_LOCKS", "0")
@@ -121,26 +121,6 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 		command.args(["-c", &format!("user.signingkey={}", config.gpg_key.trim())]);
 	}
 	Ok(command)
-}
-
-/// Sets `command` to start without a console window: `CREATE_NO_WINDOW` on
-/// Windows, where Tern (a GUI-subsystem program) would otherwise flash one
-/// up for every git call; nothing elsewhere. What
-/// `stencil_platform::console::windowless` does, inline since this crate
-/// doesn't depend on stencil-platform.
-#[cfg_attr(
-	not(windows),
-	expect(clippy::missing_const_for_fn, reason = "the Windows body sets creation flags")
-)]
-pub fn windowless(command: &mut Command) -> &mut Command {
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt as _;
-		/// `CREATE_NO_WINDOW`.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		command.creation_flags(CREATE_NO_WINDOW);
-	}
-	command
 }
 
 /// Runs `command` (whose arguments are `args`, for errors) to completion,

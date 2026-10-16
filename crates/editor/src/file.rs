@@ -564,7 +564,7 @@ impl FileView {
 		});
 		let fresh = self.media.external().is_none();
 		let external = self.media.ensure_external(ui);
-		let url = local.and_then(crate::media::file_url);
+		let url = local.and_then(stencil_platform::path::file_url);
 		let same = !fresh
 			&& url
 				.as_deref()

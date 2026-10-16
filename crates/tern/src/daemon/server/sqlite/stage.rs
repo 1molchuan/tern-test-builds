@@ -104,11 +104,9 @@ impl Staging {
 	/// Makes the directory (owner only).
 	fn make(&mut self) -> io::Result<()> {
 		if !self.made {
-			let mut builder = fs::DirBuilder::new();
-			builder.recursive(true);
-			#[cfg(unix)]
-			std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-			builder.create(&self.dir)?;
+			stencil_platform::fs::private_dirs()
+				.recursive(true)
+				.create(&self.dir)?;
 			self.made = true;
 		}
 		Ok(())
@@ -349,11 +347,11 @@ fn upload_name(upload: u64) -> String {
 
 /// A new staged file at `path` (owner only).
 fn create(path: &Path) -> io::Result<File> {
-	let mut options = fs::OpenOptions::new();
-	options.write(true).create(true).truncate(true);
-	#[cfg(unix)]
-	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-	options.open(path)
+	stencil_platform::fs::private_files()
+		.write(true)
+		.create(true)
+		.truncate(true)
+		.open(path)
 }
 
 /// Why staging failed, for the window.

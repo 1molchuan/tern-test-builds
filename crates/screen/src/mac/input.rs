@@ -10,19 +10,17 @@
 
 use std::{
 	collections::HashSet,
-	ptr,
 	sync::atomic::{AtomicBool, Ordering},
 	time::{Duration, Instant},
 };
 
-use objc2::{rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSEvent;
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
 	CGDirectDisplayID, CGDisplayBounds, CGEvent, CGEventField, CGEventFlags, CGEventSource,
 	CGEventSourceStateID, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSString};
+use stencil_platform::Permission;
 
 use super::Geometry;
 use crate::{Button, Buttons, Failure, FailureKind, keys::Code};
@@ -483,25 +481,11 @@ const fn key_flags(key: u16) -> CGEventFlags {
 /// Set once this process asked for Accessibility consent.
 static INPUT_ASKED: AtomicBool = AtomicBool::new(false);
 
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-	/// Whether this process is a trusted Accessibility client; with
-	/// `kAXTrustedCheckOptionPrompt` true, asks the person when it is not.
-	fn AXIsProcessTrustedWithOptions(options: *const AnyObject) -> u8;
-	/// The options key that makes [`AXIsProcessTrustedWithOptions`] prompt.
-	static kAXTrustedCheckOptionPrompt: &'static NSString;
-}
-
 /// Whether Accessibility lets this process post events; the first call of
 /// a process prompts when it does not.
 fn accessibility_trusted() -> bool {
-	let prompt = !INPUT_ASKED.swap(true, Ordering::Relaxed);
-	// SAFETY: an immutable HIServices constant (a `CFString`, toll-free
-	// bridged with `NSString`).
-	let key = unsafe { kAXTrustedCheckOptionPrompt };
-	let options: Retained<NSDictionary<NSString, NSNumber>> =
-		NSDictionary::from_slices(&[key], &[&*NSNumber::new_bool(prompt)]);
-	// SAFETY: `options` is a valid dictionary (toll-free bridged with
-	// `CFDictionary`) for the call's duration.
-	unsafe { AXIsProcessTrustedWithOptions(ptr::from_ref(&*options).cast()) != 0 }
+	if !INPUT_ASKED.swap(true, Ordering::Relaxed) {
+		stencil_platform::request_permission(Permission::Accessibility);
+	}
+	stencil_platform::permission(Permission::Accessibility) == Some(true)
 }

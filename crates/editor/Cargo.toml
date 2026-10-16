@@ -23,6 +23,9 @@ stencil-kit.workspace = true
 stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-math.workspace = true
 stencil-mesh.workspace = true
+# `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
+# copy); `path::file_url` for the external view's page.
+stencil-platform.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
 stencil-ui.workspace = true

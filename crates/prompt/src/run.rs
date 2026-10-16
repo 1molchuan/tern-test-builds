@@ -135,13 +135,10 @@ pub(crate) fn run(
 
 /// Kills the program (with its process group on Unix) and reaps it.
 fn kill(child: &mut Child) {
+	// The child leads its group (`process_group(0)`).
 	#[cfg(unix)]
-	if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-		// SAFETY: signals the group the child leads (`process_group(0)`).
-		unsafe {
-			libc::kill(-pid, libc::SIGKILL);
-		}
-	}
+	let _ =
+		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
 	let _ = child.kill();
 	let _ = child.wait();
 }

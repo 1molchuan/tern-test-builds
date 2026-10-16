@@ -41,7 +41,7 @@ use std::{
 	process::ExitCode,
 };
 
-use stencil_login::env::Account;
+use stencil_platform::user::{self, Account};
 
 use super::{
 	policy::{self, Policy},
@@ -544,8 +544,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(exe) => exe,
 		Err(error) => return fail(&error.to_string()),
 	};
-	// SAFETY: geteuid has no preconditions.
-	let root = unsafe { libc::geteuid() } == 0;
+	let root = user::is_root();
 	let account = if args.user {
 		match Account::current() {
 			Some(account) => Some(account),

@@ -24,6 +24,7 @@ use std::{
 use bytes::Bytes;
 use json_script::JsonScript;
 use serde_json::json;
+use stencil_platform::process::{Signal, signal};
 use stencil_screen::{
 	Button, Buttons, FailureKind, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
@@ -1679,13 +1680,12 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 		.args(["-o", "ppid=", "-p", &shell.to_string()])
 		.output()
 		.expect("ps");
-	let daemon: libc::pid_t = String::from_utf8_lossy(&ps.stdout)
+	let daemon: u32 = String::from_utf8_lossy(&ps.stdout)
 		.trim()
 		.parse()
 		.expect("a ppid");
-	assert_ne!(u32::try_from(daemon).ok(), Some(stand_in.0.id()));
-	// SAFETY: kill has no memory preconditions.
-	unsafe { libc::kill(daemon, libc::SIGKILL) };
+	assert_ne!(daemon, stand_in.0.id());
+	let _ = signal(daemon, Signal::Kill);
 	let _ = std::fs::remove_file(&socket);
 	let _ = std::fs::remove_file(state_of(&socket));
 }
@@ -1747,9 +1747,7 @@ fn a_tern_in_a_pane_of_the_stale_daemon_outlives_replacing_it() {
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
 	// The stopped daemon's panes hang up: the shell the replacer was started
 	// from passes SIGHUP on to its jobs.
-	let pid = libc::pid_t::try_from(replacer.0.id()).expect("a pid");
-	// SAFETY: kill has no memory preconditions.
-	unsafe { libc::kill(pid, libc::SIGHUP) };
+	let _ = signal(replacer.0.id(), Signal::Hangup);
 	let status = replacer.0.wait().expect("the replacer's status");
 	assert!(status.success(), "the hang-up ended the replacer: {status:?}");
 	// The daemon it started finds its socket gone and exits.

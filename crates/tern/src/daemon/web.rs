@@ -51,9 +51,9 @@ mod api;
 mod ws;
 
 #[cfg(unix)]
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::{
-	fs::{self, File, OpenOptions},
+	fs::{self, File},
 	io::{self, BufRead as _, BufReader, Read as _, Write as _},
 	net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
 	path::{Path, PathBuf},
@@ -401,11 +401,10 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 			let mut bytes = [0; 32];
 			getrandom::fill(&mut bytes).map_err(io::Error::other)?;
 			let token = hex::encode(&bytes);
-			let mut options = OpenOptions::new();
-			options.write(true).create_new(true);
-			#[cfg(unix)]
-			options.mode(0o600);
-			let mut file = options.open(path)?;
+			let mut file = stencil_platform::fs::private_files()
+				.write(true)
+				.create_new(true)
+				.open(path)?;
 			writeln!(file, "{token}")?;
 			Ok(token)
 		},

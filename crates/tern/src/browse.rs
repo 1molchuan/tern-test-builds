@@ -364,7 +364,7 @@ fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake
 			path.extend_from_slice(entry.name);
 			let text = String::from_utf8_lossy(&path).into_owned();
 			if is_dir && depth + 1 < MAX_DEPTH {
-				let name = stencil_files::listing::bytes_os(entry.name);
+				let name = stencil_platform::path::from_bytes(entry.name);
 				queue.push_back((dir.join(name), path, depth + 1));
 			}
 			batch.push(Entry { rel: text, dir: is_dir });

@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use prost::Message as _;
-use stencil_platform::Trashed;
+use stencil_platform::{Trashed, path::from_vec};
 use stencil_vcs::WorktreeSummary;
 
 use crate::{
@@ -290,7 +290,7 @@ fn paths(paths: &[PathBuf]) -> Vec<Vec<u8>> {
 
 /// The paths of wire `paths`.
 fn paths_of(paths: Vec<Vec<u8>>) -> Vec<PathBuf> {
-	paths.into_iter().map(bytes_path).collect()
+	paths.into_iter().map(from_vec).collect()
 }
 
 /// A nested message the schema requires; `Malformed` when it is missing.
@@ -456,10 +456,10 @@ impl TryFrom<pb::Op> for Op {
 	fn try_from(pb: pb::Op) -> Result<Self, DecodeError> {
 		use pb::op::Kind;
 		Ok(match required(pb.kind)? {
-			Kind::Rename(m) => Self::Rename { from: bytes_path(m.from), to: bytes_path(m.to) },
-			Kind::Create(m) => Self::Create { path: bytes_path(m.path), dir: m.dir },
-			Kind::Move(m) => Self::Move { items: paths_of(m.items), into: bytes_path(m.into) },
-			Kind::Copy(m) => Self::Copy { items: paths_of(m.items), into: bytes_path(m.into) },
+			Kind::Rename(m) => Self::Rename { from: from_vec(m.from), to: from_vec(m.to) },
+			Kind::Create(m) => Self::Create { path: from_vec(m.path), dir: m.dir },
+			Kind::Move(m) => Self::Move { items: paths_of(m.items), into: from_vec(m.into) },
+			Kind::Copy(m) => Self::Copy { items: paths_of(m.items), into: from_vec(m.into) },
 			Kind::Trash(m) => Self::Trash { items: paths_of(m.items) },
 			Kind::Delete(m) => Self::Delete { items: paths_of(m.items) },
 		})
@@ -494,13 +494,13 @@ impl TryFrom<pb::UndoRecord> for UndoRecord {
 	fn try_from(pb: pb::UndoRecord) -> Result<Self, DecodeError> {
 		use pb::undo_record::Kind;
 		Ok(match required(pb.kind)? {
-			Kind::Renamed(m) => Self::Renamed { from: bytes_path(m.from), to: bytes_path(m.to) },
+			Kind::Renamed(m) => Self::Renamed { from: from_vec(m.from), to: from_vec(m.to) },
 			Kind::Created(m) => Self::Created { paths: paths_of(m.paths) },
 			Kind::Moved(m) => Self::Moved {
 				pairs: m
 					.pairs
 					.into_iter()
-					.map(|p| (bytes_path(p.from), bytes_path(p.to)))
+					.map(|p| (from_vec(p.from), from_vec(p.to)))
 					.collect(),
 			},
 			Kind::Copied(m) => Self::Copied { created: paths_of(m.created) },
@@ -508,7 +508,7 @@ impl TryFrom<pb::UndoRecord> for UndoRecord {
 				items: m
 					.items
 					.into_iter()
-					.map(|p| Trashed { from: bytes_path(p.from), to: bytes_path(p.to) })
+					.map(|p| Trashed { from: from_vec(p.from), to: from_vec(p.to) })
 					.collect(),
 			},
 			Kind::Restored(m) => Self::Restored { paths: paths_of(m.paths) },
@@ -541,7 +541,7 @@ impl TryFrom<pb::Outcome> for Outcome {
 			errors:  pb
 				.errors
 				.into_iter()
-				.map(|e| (bytes_path(e.path), e.message))
+				.map(|e| (from_vec(e.path), e.message))
 				.collect(),
 			touched: paths_of(pb.touched),
 		})
@@ -675,8 +675,8 @@ impl TryFrom<pb::Request> for Request {
 	fn try_from(pb: pb::Request) -> Result<Self, DecodeError> {
 		use pb::request::{Kind, change};
 		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
-			Kind::Resolve(m) => Self::Resolve { dir: bytes_path(m.dir) },
-			Kind::Open(m) => Self::Open { root: bytes_path(m.root), opts: required(m.opts)?.into() },
+			Kind::Resolve(m) => Self::Resolve { dir: from_vec(m.dir) },
+			Kind::Open(m) => Self::Open { root: from_vec(m.root), opts: required(m.opts)?.into() },
 			Kind::List(m) => {
 				Self::List { dir: m.dir, prio: Prio::from(enum_of::<pb::Prio>(m.prio)?) }
 			},
@@ -757,11 +757,9 @@ impl TryFrom<pb::Event> for Event {
 	fn try_from(pb: pb::Event) -> Result<Self, DecodeError> {
 		use pb::event::Kind;
 		Ok(match pb.kind.ok_or(DecodeError::Unknown)? {
-			Kind::Resolved(m) => Self::Resolved { dir: bytes_path(m.dir), root: bytes_path(m.root) },
-			Kind::Opened(m) => Self::Opened {
-				root:  bytes_path(m.root),
-				repo:  m.repo.map(bytes_path),
-				error: m.error,
+			Kind::Resolved(m) => Self::Resolved { dir: from_vec(m.dir), root: from_vec(m.root) },
+			Kind::Opened(m) => {
+				Self::Opened { root: from_vec(m.root), repo: m.repo.map(from_vec), error: m.error }
 			},
 			Kind::Listed(m) => {
 				Self::Listed { dir: m.dir, listing: required(m.listing)?.try_into()? }
@@ -802,8 +800,7 @@ impl TryFrom<pb::Event> for Event {
 pub fn path_bytes(p: &std::path::Path) -> std::borrow::Cow<'_, [u8]> {
 	#[cfg(unix)]
 	{
-		use std::os::unix::ffi::OsStrExt as _;
-		std::borrow::Cow::Borrowed(p.as_os_str().as_bytes())
+		stencil_platform::path::to_bytes(p.as_os_str())
 	}
 	#[cfg(not(unix))]
 	{
@@ -870,19 +867,6 @@ fn join_text(root: &str, rel: &str, windows: bool) -> String {
 	out
 }
 
-/// The path of raw bytes (the inverse of [`path_bytes`]).
-pub fn bytes_path(bytes: Vec<u8>) -> PathBuf {
-	#[cfg(unix)]
-	{
-		use std::os::unix::ffi::OsStringExt as _;
-		PathBuf::from(std::ffi::OsString::from_vec(bytes))
-	}
-	#[cfg(not(unix))]
-	{
-		PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
-	}
-}
-
 /// `root` joined with `/`-separated relative path `rel`.
 ///
 /// On Windows the separators become `\`: a verbatim root (`\\?\C:\…`, what
@@ -899,7 +883,7 @@ pub fn join(root: &std::path::Path, rel: &[u8]) -> PathBuf {
 			path.push(b'/');
 		}
 		path.extend_from_slice(rel);
-		bytes_path(path)
+		from_vec(path)
 	}
 	#[cfg(not(unix))]
 	{

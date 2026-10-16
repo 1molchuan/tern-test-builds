@@ -14,7 +14,7 @@ use stencil_acp::acp::{
 };
 use stencil_encoding::base64::{Engine as _, STANDARD};
 
-use crate::{composer::Attachment, osc::file_url};
+use crate::composer::Attachment;
 
 /// The largest `@file` embedded as a text resource; bigger ones are linked.
 const EMBED_MAX: u64 = 256 * 1024;
@@ -73,7 +73,9 @@ pub fn build(
 			if name.as_os_str().is_empty() || !links.insert(abs.clone()) {
 				continue;
 			}
-			let uri = file_url(&abs);
+			let Some(uri) = stencil_platform::path::file_url(&abs) else {
+				continue;
+			};
 			let block = if let Some(text) = caps.embedded_context.then(|| embeddable(&abs)).flatten() {
 				let contents = TextResourceContents::new(text, uri).mime_type(text_mime(&abs));
 				ContentBlock::Resource(EmbeddedResource::new(

@@ -10,8 +10,6 @@
 //! so programs on the window's own machine still read the clipboard
 //! themselves.
 
-#[cfg(unix)]
-use std::os::unix::fs::DirBuilderExt as _;
 use std::{
 	fs, io,
 	path::{Path, PathBuf},
@@ -81,11 +79,9 @@ fn save(png: &[u8]) -> io::Result<PathBuf> {
 		.cache_dir("Tern")
 		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))?
 		.join("pastes");
-	let mut builder = fs::DirBuilder::new();
-	builder.recursive(true);
-	#[cfg(unix)]
-	builder.mode(0o700);
-	builder.create(&dir)?;
+	stencil_platform::fs::private_dirs()
+		.recursive(true)
+		.create(&dir)?;
 	prune(&dir);
 	let path = dir.join(format!("{:016x}.png", xxh3_64(png)));
 	if !path.exists() {

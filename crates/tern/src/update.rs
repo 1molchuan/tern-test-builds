@@ -806,15 +806,7 @@ fn remove(path: &Path) -> io::Result<()> {
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
 	let meta = from.symlink_metadata()?;
 	if meta.is_symlink() {
-		let target = fs::read_link(from)?;
-		#[cfg(unix)]
-		return std::os::unix::fs::symlink(target, to);
-		#[cfg(windows)]
-		return if from.is_dir() {
-			std::os::windows::fs::symlink_dir(target, to)
-		} else {
-			std::os::windows::fs::symlink_file(target, to)
-		};
+		return stencil_platform::fs::copy_link(from, to);
 	}
 	if meta.is_dir() {
 		fs::create_dir(to)?;
@@ -1769,51 +1761,11 @@ pub fn await_predecessor() -> bool {
 		return true;
 	};
 	let _span = tracing::debug_span!("update_await_predecessor", pid).entered();
-	let gone = exited_within(pid, PREDECESSOR_EXIT);
+	let gone = stencil_platform::process::exited_within(pid, PREDECESSOR_EXIT);
 	if !gone {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
 	gone
-}
-
-/// Whether process `pid` is gone within `wait` (a process this one may not
-/// signal counts as gone: the pid was reused).
-#[cfg(unix)]
-pub(crate) fn exited_within(pid: u32, wait: Duration) -> bool {
-	let Ok(pid) = libc::pid_t::try_from(pid) else {
-		return true;
-	};
-	let deadline = Instant::now() + wait;
-	// SAFETY: signal 0 only checks that the process exists.
-	while unsafe { libc::kill(pid, 0) } == 0 {
-		if Instant::now() >= deadline {
-			return false;
-		}
-		std::thread::sleep(Duration::from_millis(10));
-	}
-	true
-}
-
-/// Whether process `pid` is gone within `wait` (one that cannot be opened
-/// counts as gone).
-#[cfg(windows)]
-pub(crate) fn exited_within(pid: u32, wait: Duration) -> bool {
-	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-
-	use windows_sys::Win32::{
-		Foundation::WAIT_TIMEOUT,
-		System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
-	};
-	// SAFETY: opens a wait-only handle; checked below.
-	let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-	if process.is_null() {
-		return true;
-	}
-	// SAFETY: a fresh handle nothing else owns.
-	let process = unsafe { OwnedHandle::from_raw_handle(process) };
-	let ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX - 1);
-	// SAFETY: a live process handle with synchronize access.
-	unsafe { WaitForSingleObject(process.as_raw_handle(), ms) != WAIT_TIMEOUT }
 }
 
 /// Claims the restart `key` names in `dir` at `now`: true for the first

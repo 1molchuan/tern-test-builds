@@ -67,33 +67,11 @@ fn read_bounded_checked(
 	if before.len() > max_bytes as u64 {
 		return Err(oversized());
 	}
-	let mut options = fs::OpenOptions::new();
-	options.read(true);
-	#[cfg(unix)]
-	{
-		use std::os::unix::fs::OpenOptionsExt;
-		options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-		// Open the reparse point itself, not a raced-in link's target.
-		if before.file_attributes() & 0x400 != 0 {
-			return Err(rejected());
-		}
-		options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-	}
-	let mut file = options.open(path)?;
+	// A raced-in link is opened as itself and refused, not followed.
+	let mut file = stencil_platform::fs::open_no_follow(path, fs::OpenOptions::new().read(true))?;
 	let meta = file.metadata()?;
 	if !meta.file_type().is_file() {
 		return Err(rejected());
-	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::fs::MetadataExt;
-		if meta.file_attributes() & 0x400 != 0 {
-			return Err(rejected());
-		}
 	}
 	if meta.len() > max_bytes as u64 {
 		return Err(oversized());

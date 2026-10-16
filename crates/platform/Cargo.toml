@@ -1,6 +1,6 @@
 [package]
 name = "stencil-platform"
-description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or X11 windows, or a web canvas; input, IME, cursors, clipboard; process profiling (sample, perf, DbgHelp)."
+description = "Host for Stencil: macOS window (integrated traffic lights, CAMetalLayer view, display link), Win32 window, Wayland toplevels or X11 windows, or a web canvas; input, IME, cursors, clipboard; process profiling (sample, perf, DbgHelp); and the OS primitives the workspace shares (processes, signals, hangups, accounts, private files, paths)."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

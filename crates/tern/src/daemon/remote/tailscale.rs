@@ -12,8 +12,10 @@
 //! writes more than [`MAX_RESPONSE`]). The async server calls it on the
 //! blocking pool.
 
+#[cfg(target_os = "macos")]
+use std::net::Ipv4Addr;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::SocketAddr;
 #[cfg(unix)]
 use std::{io, os::unix::net::UnixStream, path::Path};
 use std::{
@@ -111,46 +113,15 @@ pub(super) fn tailnet_ip() -> Option<IpAddr> {
 	ours(true).or_else(|| ours(false))
 }
 
-/// This host's interface addresses.
+/// This host's interface addresses (name, address); none when they cannot
+/// be listed.
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 fn interfaces() -> Vec<(String, IpAddr)> {
-	let mut list = std::ptr::null_mut();
-	// SAFETY: getifaddrs fills `list`, freed below.
-	if unsafe { libc::getifaddrs(&raw mut list) } != 0 {
-		return Vec::new();
-	}
-	let mut out = Vec::new();
-	let mut cursor = list;
-	while !cursor.is_null() {
-		// SAFETY: a node of the list getifaddrs returned.
-		let ifa = unsafe { &*cursor };
-		cursor = ifa.ifa_next;
-		if ifa.ifa_addr.is_null() || ifa.ifa_name.is_null() {
-			continue;
-		}
-		// SAFETY: a non-null address whose family says its layout.
-		let ip = unsafe {
-			match i32::from((*ifa.ifa_addr).sa_family) {
-				libc::AF_INET => {
-					let sin = &*ifa.ifa_addr.cast::<libc::sockaddr_in>();
-					IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr)))
-				},
-				libc::AF_INET6 => {
-					let sin6 = &*ifa.ifa_addr.cast::<libc::sockaddr_in6>();
-					IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.s6_addr))
-				},
-				_ => continue,
-			}
-		};
-		// SAFETY: a non-null C string.
-		let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
-			.to_string_lossy()
-			.into_owned();
-		out.push((name, ip));
-	}
-	// SAFETY: the list getifaddrs returned, freed once.
-	unsafe { libc::freeifaddrs(list) };
-	out
+	stencil_platform::net::addresses()
+		.unwrap_or_default()
+		.into_iter()
+		.map(|address| (address.interface, address.ip))
+		.collect()
 }
 
 /// Who a tailnet peer is.

@@ -106,9 +106,10 @@ impl Daemon {
 	/// Stops it as `tern daemon` stops on SIGTERM (its state saved) and
 	/// starts another on the same socket, which restores it.
 	fn stop_and_restart(&mut self) {
-		let pid = libc::pid_t::try_from(self.child.id()).expect("a pid");
-		// SAFETY: kill has no memory preconditions.
-		unsafe { libc::kill(pid, libc::SIGTERM) };
+		let _ = stencil_platform::process::signal(
+			self.child.id(),
+			stencil_platform::process::Signal::Terminate,
+		);
 		let _ = self.child.wait();
 		assert!(state_of(&self.socket).exists(), "the stopped daemon saved its state");
 		self.child = spawn_daemon(&self.socket, self.config.path());

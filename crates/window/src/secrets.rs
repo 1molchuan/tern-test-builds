@@ -316,18 +316,17 @@ impl Files {
 		let dir = &self.0;
 		let path = dir.join(name);
 		let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-		let mut builder = fs::DirBuilder::new();
-		builder.recursive(true);
-		let mut options = fs::OpenOptions::new();
-		options.write(true).create(true).truncate(true);
-		#[cfg(unix)]
-		{
-			use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-			builder.mode(0o700);
-			options.mode(0o600);
-		}
-		builder.create(dir).map_err(|e| file_failure(dir, &e))?;
-		io::Write::write_all(&mut options.open(&tmp).map_err(|e| file_failure(&tmp, &e))?, bytes)
+		stencil_platform::fs::private_dirs()
+			.recursive(true)
+			.create(dir)
+			.map_err(|e| file_failure(dir, &e))?;
+		let mut file = stencil_platform::fs::private_files()
+			.write(true)
+			.create(true)
+			.truncate(true)
+			.open(&tmp)
+			.map_err(|e| file_failure(&tmp, &e))?;
+		io::Write::write_all(&mut file, bytes)
 			.and_then(|()| fs::rename(&tmp, &path))
 			.map_err(|e| {
 				let _ = fs::remove_file(&tmp);

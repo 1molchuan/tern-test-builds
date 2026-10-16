@@ -35,9 +35,7 @@
 
 #[cfg(unix)]
 use std::{
-	ffi::{CStr, CString},
 	io::{self, Read as _},
-	os::unix::process::CommandExt as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	sync::{
@@ -47,6 +45,9 @@ use std::{
 	thread,
 	time::{Duration, Instant},
 };
+
+#[cfg(unix)]
+use stencil_platform::user::Account;
 
 /// `PATH` of a fresh login (session modules and the login shell's profile
 /// extend it).
@@ -166,83 +167,6 @@ static LOGIN: LazyLock<Vec<(String, String)>> = LazyLock::new(local);
 #[cfg(unix)]
 static CAPTURED: OnceLock<Vec<(String, String)>> = OnceLock::new();
 
-/// A local user, from the password database.
-#[cfg(unix)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Account {
-	/// Login name.
-	pub name:  String,
-	/// User id.
-	pub uid:   libc::uid_t,
-	/// Primary group id.
-	pub gid:   libc::gid_t,
-	/// Home directory.
-	pub home:  PathBuf,
-	/// Login shell.
-	pub shell: PathBuf,
-}
-
-#[cfg(unix)]
-impl Account {
-	/// The user named `name`.
-	pub fn lookup(name: &str) -> Option<Self> {
-		let name = CString::new(name).ok()?;
-		// SAFETY: getpwnam_r fills `pw` from `buf`, both valid for the
-		// call; `result` says whether it found an entry.
-		Self::read(|pw, buf, len, result| unsafe {
-			libc::getpwnam_r(name.as_ptr(), pw, buf, len, result)
-		})
-	}
-
-	/// The user this process runs as.
-	pub fn current() -> Option<Self> {
-		// SAFETY: as in `lookup`.
-		Self::read(|pw, buf, len, result| unsafe {
-			libc::getpwuid_r(libc::geteuid(), pw, buf, len, result)
-		})
-	}
-
-	/// Runs a `getpw*_r` call, growing its buffer as it asks.
-	fn read(
-		call: impl Fn(
-			*mut libc::passwd,
-			*mut libc::c_char,
-			libc::size_t,
-			*mut *mut libc::passwd,
-		) -> libc::c_int,
-	) -> Option<Self> {
-		let mut len = 1024;
-		loop {
-			let mut buf = vec![libc::c_char::default(); len];
-			// SAFETY: passwd is plain data; zeroes are a valid empty entry.
-			let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
-			let mut result = std::ptr::null_mut();
-			let rc = call(&raw mut pw, buf.as_mut_ptr(), len, &raw mut result);
-			if rc == libc::ERANGE && len < 1 << 20 {
-				len *= 4;
-				continue;
-			}
-			if rc != 0 || result.is_null() {
-				return None;
-			}
-			// SAFETY: on success every string field points into `buf`.
-			let text =
-				|p: *const libc::c_char| unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-			return Some(Self {
-				name:  text(pw.pw_name),
-				uid:   pw.pw_uid,
-				gid:   pw.pw_gid,
-				home:  PathBuf::from(text(pw.pw_dir)),
-				shell: PathBuf::from(if pw.pw_shell.is_null() {
-					String::from("/bin/sh")
-				} else {
-					text(pw.pw_shell)
-				}),
-			});
-		}
-	}
-}
-
 /// The variables every login of `account` sets: `HOME`, `USER`, `LOGNAME`,
 /// `SHELL`, `PATH` ([`DEFAULT_PATH`]) and `MAIL`.
 #[cfg(unix)]
@@ -251,7 +175,15 @@ pub fn basics(account: &Account) -> Vec<(String, String)> {
 		(String::from("HOME"), account.home.to_string_lossy().into_owned()),
 		(String::from("USER"), account.name.clone()),
 		(String::from("LOGNAME"), account.name.clone()),
-		(String::from("SHELL"), account.shell.to_string_lossy().into_owned()),
+		(
+			String::from("SHELL"),
+			account
+				.shell
+				.as_deref()
+				.unwrap_or_else(|| Path::new("/bin/sh"))
+				.to_string_lossy()
+				.into_owned(),
+		),
 		(String::from("PATH"), String::from(DEFAULT_PATH)),
 		(String::from("MAIL"), format!("/var/mail/{}", account.name)),
 	]
@@ -561,7 +493,11 @@ fn local() -> Vec<(String, String)> {
 #[cfg(unix)]
 pub fn shell() -> &'static str {
 	static PROGRAM: LazyLock<String> = LazyLock::new(|| {
-		login_shell(&|key| std::env::var_os(key).map(PathBuf::from), &passwd_shell, &executable)
+		login_shell(
+			&|key| std::env::var_os(key).map(PathBuf::from),
+			&|| Account::current().and_then(|account| account.shell),
+			&stencil_platform::path::executable,
+		)
 	});
 	PROGRAM.as_str()
 }
@@ -590,29 +526,6 @@ fn login_shell(
 		})
 		.and_then(|p| p.into_os_string().into_string().ok())
 		.unwrap_or_else(|| String::from("/bin/sh"))
-}
-
-/// The current user's shell from the passwd database (`getpwuid`).
-#[cfg(unix)]
-fn passwd_shell() -> Option<PathBuf> {
-	use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-	// SAFETY: getpwuid returns null or a pointer to static storage valid until
-	// the next passwd call; pw_shell is copied out before returning.
-	unsafe {
-		let entry = libc::getpwuid(libc::getuid());
-		if entry.is_null() || (*entry).pw_shell.is_null() {
-			return None;
-		}
-		let shell = CStr::from_ptr((*entry).pw_shell).to_bytes();
-		(!shell.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(shell)))
-	}
-}
-
-/// Whether `path` is a file someone may execute.
-#[cfg(unix)]
-fn executable(path: &Path) -> bool {
-	use std::os::unix::fs::PermissionsExt;
-	std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The [`CAPTURED_VARS`] `shell` has as an interactive login shell started
@@ -644,7 +557,7 @@ fn login_vars(
 	// and in nu) as a variable the shell lacks is just not printed. `env` by
 	// path when it is there, so no alias or builtin stands in; `-0` ends each
 	// entry with a NUL so a value keeps its newlines.
-	let env_program = env_program(shell, executable(Path::new(USR_BIN_ENV)));
+	let env_program = env_program(shell, stencil_platform::path::executable(Path::new(USR_BIN_ENV)));
 	let script = format!("printf '{MARK}\\n'; {env_program} -0; printf '{MARK}\\n'");
 	let mut command = Command::new(shell);
 	command
@@ -655,16 +568,7 @@ fn login_vars(
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::null());
-	// SAFETY: setsid is async-signal-safe and touches no memory of this
-	// process, so it may run between fork and exec.
-	unsafe {
-		command.pre_exec(|| {
-			if libc::setsid() < 0 {
-				return Err(io::Error::last_os_error());
-			}
-			Ok(())
-		});
-	}
+	stencil_platform::process::in_new_session(&mut command);
 	let mut child = command
 		.spawn()
 		.inspect_err(|error| {
@@ -709,11 +613,9 @@ fn login_vars(
 		},
 		None => Err("no output"),
 	};
-	if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-		// SAFETY: signals the child's own session's process group, which it
-		// leads until reaped below.
-		unsafe { libc::kill(-pid, libc::SIGKILL) };
-	}
+	// The child leads its own session's process group until reaped below.
+	let _ =
+		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),

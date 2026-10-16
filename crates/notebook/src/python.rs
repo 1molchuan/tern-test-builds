@@ -139,11 +139,10 @@ fn var(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	value.filter(|value| !value.is_empty())
 }
 
+/// The user's home in `env` ([`stencil_platform::user::Env::home`]).
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn home(env: Option<&[(String, String)]>) -> Option<PathBuf> {
-	var(env, "HOME")
-		.or_else(|| var(env, "USERPROFILE"))
-		.map(PathBuf::from)
+	stencil_platform::user::Env::new(&|key: &str| var(env, key)).home()
 }
 
 /// The interpreter inside an environment directory (venv or conda).
@@ -601,15 +600,13 @@ pub fn discover(dir: &Path, env: Option<&[(String, String)]>) -> Vec<Interpreter
 	list.items
 }
 
-/// The first of `names` found in a `PATH` directory.
+/// The first of `names` that is an executable on `env`'s `PATH`.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn which(env: Option<&[(String, String)]>, names: &[&str]) -> Option<PathBuf> {
-	names.iter().find_map(|name| {
-		path_dirs(env)
-			.into_iter()
-			.map(|dir| dir.join(name))
-			.find(|path| path.is_file())
-	})
+	let path = var(env, "PATH")?;
+	names
+		.iter()
+		.find_map(|name| stencil_platform::path::which(name, &path, None))
 }
 
 /// The interpreter a notebook in `dir` uses unless one was chosen: a folder
@@ -633,24 +630,6 @@ pub fn default_for(dir: &Path, env: Option<&[(String, String)]>) -> Option<PathB
 	which(env, names)
 }
 
-/// Sets `command` to start without a console window: `CREATE_NO_WINDOW` on
-/// Windows, where a GUI-subsystem app (`tern.exe`) would otherwise flash one
-/// for the interpreter; nothing elsewhere. What
-/// `stencil_platform::console::windowless` does, here since this crate does
-/// not depend on stencil-platform. Replaces any other creation flags.
-#[cfg_attr(not(windows), expect(clippy::missing_const_for_fn, reason = "no-op off Windows"))]
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub(crate) fn windowless(command: &mut Command) -> &mut Command {
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt;
-		/// `CREATE_NO_WINDOW`.
-		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		command.creation_flags(CREATE_NO_WINDOW);
-	}
-	command
-}
-
 /// Runs the interpreter to learn its version and environment. Blocks for
 /// as long as the interpreter takes to start (call it off the UI thread);
 /// fails for interpreters older than 3.8.
@@ -667,7 +646,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		command.env_clear();
 		command.envs(env.iter().map(|(key, value)| (key, value)));
 	}
-	windowless(&mut command);
+	stencil_platform::console::windowless(&mut command);
 	let mut child = command
 		.spawn()
 		.map_err(|source| Error::Spawn { python: path.to_path_buf(), source })?;

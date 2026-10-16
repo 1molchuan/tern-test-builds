@@ -153,11 +153,7 @@ pub(super) fn temp_dir() -> Result<PathBuf, String> {
 		.duration_since(UNIX_EPOCH)
 		.map_or(0, |d| d.as_nanos());
 	let dir = std::env::temp_dir().join(format!("tern-cloud-{}-{nanos}", std::process::id()));
-	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix sets the directory's mode"))]
-	let mut builder = fs::DirBuilder::new();
-	#[cfg(unix)]
-	std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-	builder
+	stencil_platform::fs::private_dirs()
 		.create(&dir)
 		.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
 	Ok(dir)

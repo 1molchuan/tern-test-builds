@@ -35,7 +35,7 @@ use std::{
 use stencil_acp::{
 	Dirs, acp,
 	catalog::{self, Agent, Custom, Inputs},
-	registry, which,
+	registry,
 };
 use stencil_acpchat::{Exit, ForkHook, ForkRequest, Launch, Start, Target};
 
@@ -266,7 +266,7 @@ fn run_chat(
 	stencil_acpchat::run(Launch {
 		agent,
 		agents: agents.into_iter().filter(|agent| agent.available).collect(),
-		omp: which::find("omp", &path).is_some(),
+		omp: stencil_platform::path::which("omp", &path, None).is_some(),
 		cwd,
 		start,
 		model: chat.model,
@@ -328,7 +328,7 @@ fn switch(target: Target) -> ExitCode {
 /// would have run without Tern's wrapper.
 fn passthrough(cli: &str, args: &[impl AsRef<OsStr>]) -> ExitCode {
 	let path = std::env::var_os("PATH").unwrap_or_default();
-	let Some(program) = which::find(cli, &path) else {
+	let Some(program) = stencil_platform::path::which(cli, &path, None) else {
 		eprintln!("tern: {cli}: command not found");
 		return ExitCode::from(127);
 	};

@@ -50,7 +50,10 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::{fs, io, os::unix::fs::symlink};
+use std::{fs, io};
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use stencil_platform::fs::LinkTo;
 
 /// What [`integrate`] does with Tern's integration with the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -604,13 +607,13 @@ pub(crate) fn link(exe: &Path, at: &Path, replace_dead: bool) -> io::Result<bool
 		Link::Keep | Link::Linked => return Ok(false),
 		Link::Create => {
 			fs::create_dir_all(bin)?;
-			symlink(exe, at)?;
+			stencil_platform::fs::symlink(exe, at, LinkTo::File)?;
 		},
 		Link::Replace => {
 			// A new link renamed over the dead one: never a moment without.
 			let staged = bin.join(format!(".{}.link-{}", name.to_string_lossy(), std::process::id()));
 			let _ = fs::remove_file(&staged);
-			symlink(exe, &staged)?;
+			stencil_platform::fs::symlink(exe, &staged, LinkTo::File)?;
 			fs::rename(&staged, at)?;
 		},
 	}
