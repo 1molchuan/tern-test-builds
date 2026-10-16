@@ -628,6 +628,9 @@ pub struct QueueShared {
     // have not yet been submitted or discarded. Used to proactively fail
     // before hitting Metal's `maxCommandBufferCount`.
     //
+    // (stencil patch: and encodings that have not created theirs yet, see
+    // `CommandEncoder::create_command_buffer`.)
+    //
     // (In a few places we call `.commandBuffer{,WithUnretainedReferences}` directly
     // to create command buffers for internal purposes. In those cases we always
     // commit the buffer immediately, so we don't adjust the counter for them.)
@@ -748,8 +751,14 @@ impl crate::Queue for Queue {
                     fence_sync.1.notify_all();
                 });
 
-                let raw = match command_buffers.last() {
-                    Some(&cmd_buf) => cmd_buf.raw.clone(),
+                // stencil patch: the last command buffer of an encoding that
+                // encoded something; one for just the signal when none did.
+                let last = command_buffers
+                    .iter()
+                    .rev()
+                    .find_map(|cmd_buf| cmd_buf.raw.as_ref());
+                let raw = match last {
+                    Some(raw) => raw.clone(),
                     None => {
                         // We do not bother adjusting `command_buffer_created_not_submitted`
                         // because we immediately commit this buffer.
@@ -782,18 +791,22 @@ impl crate::Queue for Queue {
                 }
 
                 // only return an extra one if it's extra
-                match command_buffers.last() {
+                match last {
                     Some(_) => None,
                     None => Some(raw),
                 }
             };
 
-            for cmd_buffer in command_buffers {
-                fault::watch(&cmd_buffer.raw); // stencil patch
-                cmd_buffer.raw.commit();
-                // One command buffer per `end_encoding` call moves from the
-                // "created but not yet submitted" bucket into the submitted
-                // set, so update the counter.
+            // stencil patch: commits only the command buffers encodings created.
+            for raw in command_buffers
+                .iter()
+                .filter_map(|cmd_buf| cmd_buf.raw.as_ref())
+            {
+                fault::watch(raw);
+                raw.commit();
+                // One command buffer per `end_encoding` call that created one
+                // moves from the "created but not yet submitted" bucket into
+                // the submitted set, so update the counter.
                 let previous = self
                     .shared
                     .command_buffer_created_not_submitted
@@ -1316,6 +1329,19 @@ struct IndexState {
 #[derive(Default)]
 struct Temp {
     binding_sizes: Vec<u32>,
+    // stencil patch: the label `begin_encoding` got, for the command buffer it
+    // defers (`DeferredCommandBuffer::labeled`).
+    label: String,
+}
+
+/// stencil patch: what `begin_encoding` sets up on the command buffer it leaves
+/// to the first command that encodes into one (`create_command_buffer`).
+#[derive(Debug)]
+struct DeferredCommandBuffer {
+    /// Whether the encoding has a label, held in `Temp::label`.
+    labeled: bool,
+    /// The strict event sync relay value to wait for, as of `begin_encoding`.
+    relay_wait: Option<u64>,
 }
 
 // Any state in this struct that may be dirty after an abandoned encoding must
@@ -1365,6 +1391,8 @@ pub struct CommandEncoder {
     shared: Arc<AdapterShared>,
     queue_shared: Arc<QueueShared>,
     raw_cmd_buf: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    // stencil patch: set by `begin_encoding` until a command creates `raw_cmd_buf`.
+    deferred_cmd_buf: Option<DeferredCommandBuffer>,
     state: CommandState,
     temp: Temp,
     counters: Arc<wgt::HalCounters>,
@@ -1374,6 +1402,7 @@ impl fmt::Debug for CommandEncoder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CommandEncoder")
             .field("raw_cmd_buf", &self.raw_cmd_buf)
+            .field("deferred_cmd_buf", &self.deferred_cmd_buf) // stencil patch
             .finish()
     }
 }
@@ -1383,7 +1412,9 @@ unsafe impl Sync for CommandEncoder {}
 
 #[derive(Debug)]
 pub struct CommandBuffer {
-    raw: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    // stencil patch: `None` when its encoding encoded nothing, which `submit`
+    // skips.
+    raw: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     queue_shared: Arc<QueueShared>,
 }
 

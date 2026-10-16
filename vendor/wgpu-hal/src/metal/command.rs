@@ -153,14 +153,51 @@ impl Encoder<'_> {
 }
 
 impl super::CommandEncoder {
-    pub fn raw_command_buffer(&self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+    // stencil patch: takes `&mut self` to create the command buffer `begin_encoding` deferred.
+    pub fn raw_command_buffer(&mut self) -> Option<&ProtocolObject<dyn MTLCommandBuffer>> {
+        self.create_command_buffer();
         self.raw_cmd_buf.as_deref()
+    }
+
+    /// stencil patch: creates the command buffer `begin_encoding` deferred, unless a command
+    /// already did. wgpu-core begins an encoding for every pass and every batch of barriers,
+    /// and barriers encode nothing on Metal, so most encodings would otherwise create, commit
+    /// and complete an empty `MTLCommandBuffer`. Command buffers execute in commit order, so
+    /// creating one later changes nothing it runs.
+    fn create_command_buffer(&mut self) {
+        let Some(deferred) = self.deferred_cmd_buf.take() else {
+            return;
+        };
+        let queue = &self.queue_shared.raw;
+        let raw = autoreleasepool(|_| {
+            let raw = if self.shared.settings.retain_command_buffer_references {
+                queue.commandBuffer()
+            } else {
+                queue.commandBufferWithUnretainedReferences()
+            }
+            .unwrap();
+            if deferred.labeled {
+                raw.setLabel(Some(&NSString::from_str(&self.temp.label)));
+            }
+            // If strict event sync was enabled on this queue when the
+            // encoding began, gate the CB on the relay event at the value
+            // the next submit was to signal then. The CB pauses at the start
+            // until the relay fires.
+            if let (Some(relay), Some(expected)) =
+                (self.queue_shared.relay.get(), deferred.relay_wait)
+            {
+                raw.encodeWaitForEvent_value(relay.event.as_ref(), expected);
+            }
+            raw
+        });
+        self.raw_cmd_buf = Some(raw);
     }
 
     fn enter_blit(&mut self) -> Retained<ProtocolObject<dyn MTLBlitCommandEncoder>> {
         if self.state.blit.is_none() {
             self.leave_acceleration_structure_builder();
             debug_assert!(self.state.render.is_none() && self.state.compute.is_none());
+            self.create_command_buffer(); // stencil patch
             let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
 
             // This code path is currently unused since the written timestamp is always 0.
@@ -271,6 +308,7 @@ impl super::CommandEncoder {
                     && self.state.compute.is_none()
                     && self.state.blit.is_none()
             );
+            self.create_command_buffer(); // stencil patch
             let cmd_buf = self.raw_cmd_buf.as_ref().unwrap();
             autoreleasepool(|_| {
                 self.state.acceleration_structure_builder =
@@ -477,13 +515,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
     type A = super::Api;
 
     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
-        let queue = &self.queue_shared.raw;
-        let retain_references = self.shared.settings.retain_command_buffer_references;
-        let relay = self.queue_shared.relay.get();
-
         // Guard against exhausting Metal's command buffer budget. Use the hard
         // limit (`MAX_COMMAND_BUFFERS`) so we fail before Metal can hang inside
         // `new_command_buffer`.
+        //
+        // stencil patch: this counts the encoding, which creates at most one
+        // command buffer, before any command does (`create_command_buffer`).
         let previous = self
             .queue_shared
             .command_buffer_created_not_submitted
@@ -500,32 +537,28 @@ impl crate::CommandEncoder for super::CommandEncoder {
             return Err(crate::DeviceError::Lost);
         }
 
-        let raw = autoreleasepool(move |_| {
-            let cmd_buf_ref = if retain_references {
-                queue.commandBuffer()
-            } else {
-                queue.commandBufferWithUnretainedReferences()
-            }
-            .unwrap();
-            if let Some(label) = label {
-                cmd_buf_ref.setLabel(Some(&NSString::from_str(label)));
-            }
-            // If strict event sync is enabled on this queue, gate the
-            // CB on the relay event at the value the next submit will
-            // signal. The CB pauses at the start until the relay fires.
-            if let Some(relay) = relay {
-                let expected = relay.next_release_value.load(atomic::Ordering::Acquire);
-                cmd_buf_ref.encodeWaitForEvent_value(relay.event.as_ref(), expected);
-            }
-            cmd_buf_ref.to_owned()
+        // stencil patch: the first command that encodes into the command
+        // buffer creates it (`create_command_buffer`) with this label and, under
+        // strict event sync, a wait for the relay value the next submit signals
+        // as of now.
+        if let Some(label) = label {
+            self.temp.label.clear();
+            self.temp.label.push_str(label);
+        }
+        let relay_wait = self
+            .queue_shared
+            .relay
+            .get()
+            .map(|relay| relay.next_release_value.load(atomic::Ordering::Acquire));
+        self.deferred_cmd_buf = Some(super::DeferredCommandBuffer {
+            labeled: label.is_some(),
+            relay_wait,
         });
 
         // Queries should either be closed out, or cleared in `discard_encoding`.
         // This assertion is here mainly to facilitate comparison with the other
         // backends, which clear in `begin_encoding` rather than `discard_encoding`.
         debug_assert!(self.state.pending_timer_queries.is_empty());
-
-        self.raw_cmd_buf = Some(raw);
 
         Ok(())
     }
@@ -542,7 +575,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
             encoder.endEncoding();
         }
         self.state.pending_timer_queries.clear();
-        let had_command_buffer = self.raw_cmd_buf.is_some();
+        // stencil patch: an encoding whose command buffer is still deferred
+        // counts as one too.
+        let had_command_buffer =
+            self.deferred_cmd_buf.take().is_some() || self.raw_cmd_buf.is_some();
         // Clear the Option first so the underlying `metal::CommandBuffer` is
         // dropped before we update the counter.
         self.raw_cmd_buf = None;
@@ -566,8 +602,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.compute.is_none());
         debug_assert!(self.state.pending_timer_queries.is_empty());
 
+        // stencil patch: an encoding that encoded nothing created no command
+        // buffer, so nothing of it is outstanding: `submit` skips it.
+        let raw = self.raw_cmd_buf.take();
+        if raw.is_none() {
+            assert!(self.deferred_cmd_buf.take().is_some());
+            self.queue_shared
+                .command_buffer_created_not_submitted
+                .fetch_sub(1, atomic::Ordering::AcqRel);
+        }
         Ok(super::CommandBuffer {
-            raw: self.raw_cmd_buf.take().unwrap(),
+            raw,
             queue_shared: Arc::clone(&self.queue_shared),
         })
     }
@@ -901,6 +946,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         assert!(self.state.compute.is_none());
         assert!(self.state.render.is_none());
 
+        self.create_command_buffer(); // stencil patch
         autoreleasepool(|_| {
             let descriptor = MTLRenderPassDescriptor::new();
 
@@ -1260,15 +1306,23 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn begin_debug_marker(&mut self, group_label: &str) {
         if let Some(encoder) = self.active_encoder() {
             encoder.pushDebugGroup(&NSString::from_str(group_label));
-        } else if let Some(ref buf) = self.raw_cmd_buf {
-            buf.pushDebugGroup(&NSString::from_str(group_label));
+        } else {
+            // stencil patch: a debug group outside passes goes on the command
+            // buffer, so it needs one, and so does the group's end.
+            self.create_command_buffer();
+            if let Some(buf) = &self.raw_cmd_buf {
+                buf.pushDebugGroup(&NSString::from_str(group_label));
+            }
         }
     }
     unsafe fn end_debug_marker(&mut self) {
         if let Some(encoder) = self.active_encoder() {
             encoder.popDebugGroup();
-        } else if let Some(ref buf) = self.raw_cmd_buf {
-            buf.popDebugGroup();
+        } else {
+            self.create_command_buffer(); // stencil patch
+            if let Some(buf) = &self.raw_cmd_buf {
+                buf.popDebugGroup();
+            }
         }
     }
 
@@ -1689,6 +1743,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         debug_assert!(self.state.compute.is_none());
         debug_assert!(self.state.render.is_none());
 
+        self.create_command_buffer(); // stencil patch
         let raw = self.raw_cmd_buf.as_ref().unwrap();
 
         autoreleasepool(|_| {
@@ -1897,18 +1952,22 @@ impl crate::CommandEncoder for super::CommandEncoder {
         command_buffers: &[&super::CommandBuffer],
         dependencies: &[&super::AccelerationStructure],
     ) {
-        let Some(first_command_buffer) = command_buffers.first() else {
+        // stencil patch: an encoding that encoded nothing has no command buffer
+        // to make anything resident for.
+        let mut raws = command_buffers
+            .iter()
+            .filter_map(|command_buffer| command_buffer.raw.as_deref());
+        let Some(first_command_buffer) = raws.next() else {
             return;
         };
         let desc = MTLResidencySetDescriptor::new();
-        desc.setLabel(first_command_buffer.raw.label().as_deref());
+        desc.setLabel(first_command_buffer.label().as_deref());
         let residency_set = first_command_buffer
-            .raw
             .device()
             .newResidencySetWithDescriptor_error(&desc)
             .unwrap();
-        for command_buffer in command_buffers {
-            command_buffer.raw.useResidencySet(&residency_set);
+        for raw in core::iter::once(first_command_buffer).chain(raws) {
+            raw.useResidencySet(&residency_set);
         }
         for dependency in dependencies {
             residency_set.addAllocation(ProtocolObject::from_ref(&*dependency.raw));
@@ -1965,7 +2024,13 @@ impl Drop for super::CommandBuffer {
         // `command_buffer_created_not_submitted` is usually decremented when the command
         // buffer is submitted. But if we're dropping a command buffer that was never
         // submitted, we need to decrement the count here.
-        let status = self.raw.status();
+        //
+        // stencil patch: one without a command buffer gave its count back in
+        // `end_encoding`.
+        let Some(raw) = &self.raw else {
+            return;
+        };
+        let status = raw.status();
         if status == MTLCommandBufferStatus::NotEnqueued
             || status == MTLCommandBufferStatus::Enqueued
         {

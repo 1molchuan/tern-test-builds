@@ -979,7 +979,10 @@ strip = "none"
 # creation; upstream (trunk) still picks it by OS version alone. Metal also logs
 # command buffers that fail on the GPU (hangs, resets, work macOS ignores),
 # which upstream never checks, and counts the hangs for
-# `wgpu::hal::metal::command_buffer_hangs()`. DX12 exposes Resource Binding
+# `wgpu::hal::metal::command_buffer_hangs()`, and creates a command buffer only
+# once an encoding encodes into it, so wgpu-core's barrier-only encodings
+# (no-ops on Metal) stop creating, committing and completing empty ones,
+# several per frame. DX12 exposes Resource Binding
 # Tier 1 adapters without shader model 6 (Parallels' virtual GPU, Direct3D 11
 # class GPUs), which upstream drops so they rendered on WARP, through a sampler
 # table per pipeline layout instead of the bindless sampler heap and FXC; drop
