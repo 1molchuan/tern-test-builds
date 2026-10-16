@@ -50,7 +50,21 @@ fn gradient(channel: u32, i: i32) -> vec2<f32> {
 	return vec2<f32>(f32(v & 0xffffu), f32(v >> 16u)) * (2.0 / 65535.0) - 1.0;
 }
 
-fn lerp(a: f32, b: f32, t: f32) -> f32 {
+// Every channel's gradient at lattice index `i` dotted with `d`. One
+// expression, not a loop writing `c[ch]`: FXC (Direct3D 12) can only write a
+// vector component through a variable index by unrolling the loops around it,
+// and the octave loop's data-dependent count fails that (X3511), failing the
+// whole pipeline.
+fn corner(i: i32, d: vec2<f32>) -> vec4<f32> {
+	return vec4<f32>(
+		dot(gradient(0u, i), d),
+		dot(gradient(1u, i), d),
+		dot(gradient(2u, i), d),
+		dot(gradient(3u, i), d),
+	);
+}
+
+fn lerp(a: vec4<f32>, b: vec4<f32>, t: f32) -> vec4<f32> {
 	return a + (b - a) * t;
 }
 
@@ -75,20 +89,9 @@ fn noise(p: vec2<f32>) -> vec4<f32> {
 		let b01 = ix + i32(hi.y);
 		let b11 = iy + i32(hi.y);
 		let s = f * f * (3.0 - 2.0 * f);
-		var c = vec4<f32>(0.0);
-		for (var ch = 0u; ch < 4u; ch++) {
-			let a = lerp(
-				dot(gradient(ch, b00), f),
-				dot(gradient(ch, b10), f - vec2<f32>(1.0, 0.0)),
-				s.x,
-			);
-			let b = lerp(
-				dot(gradient(ch, b01), f - vec2<f32>(0.0, 1.0)),
-				dot(gradient(ch, b11), f - 1.0),
-				s.x,
-			);
-			c[ch] = lerp(a, b, s.y);
-		}
+		let a = lerp(corner(b00, f), corner(b10, f - vec2<f32>(1.0, 0.0)), s.x);
+		let b = lerp(corner(b01, f - vec2<f32>(0.0, 1.0)), corner(b11, f - 1.0), s.x);
+		var c = lerp(a, b, s.y);
 		if (u.flags & FRACTAL) == 0u {
 			c = abs(c);
 		}
