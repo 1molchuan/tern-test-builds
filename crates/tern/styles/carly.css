@@ -258,34 +258,52 @@
 		z-index: 2;
 		flex: none;
 		place-items: center;
-		width: 20px;
-		height: 20px;
-		margin: 0 5px;
+		width: 26px;
+		height: 26px;
+		margin: 0 2px;
 		padding: 0;
 		border: 0;
 		border-radius: 50%;
 		background: none;
-		color: var(--t3);
-		transition: color 0.15s var(--ease);
 
-		.ico {
-			width: 9px;
-			height: 9px;
-			stroke-width: 2.4;
+		/* The stop itself: the Carly block's (carly-block.css `.cb-stop`),
+		   a filled disc with a square, centered inside the ticks. */
+		.cy-stop {
+			display: grid;
+			place-items: center;
+			width: 16px;
+			height: 16px;
+			border-radius: 50%;
+			color: var(--tv-bg);
+			background: var(--t1);
+			transition:
+				background 0.15s var(--ease),
+				transform 0.15s var(--ease);
 		}
 
-		&:hover {
-			color: var(--t1);
+		.cb-square {
+			width: 6px;
+			height: 6px;
+			border-radius: 1.5px;
+			background: currentColor;
+		}
+
+		&:hover .cy-stop {
+			background: var(--t2);
+		}
+
+		&:active .cy-stop {
+			transform: scale(0.92);
 		}
 
 		.cy-tick {
 			position: absolute;
-			top: 1px;
-			left: 9px;
+			top: 0;
+			left: 12px;
 			width: 2px;
-			height: 5px;
+			height: 3px;
 			border-radius: 1px;
-			transform-origin: 1px 9px;
+			transform-origin: 1px 13px;
 			background: #4f8cff;
 			animation: cyTick 0.96s linear infinite;
 			animation-delay: calc(var(--i) * 80ms - 960ms);

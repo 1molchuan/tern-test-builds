@@ -44,6 +44,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: long questions in a split or short pane scroll inside it instead of running off the top, and Review's Submit button stays in view
 - A long `git log` or `git pull` no longer pushes earlier commands out of the scrollback; the middle of very long output waits behind a marker that opens all of it in your editor
 - A program that is killed or crashes no longer leaves Ctrl+C typing `9;5u` at the shell prompt
+- Carly's stop button while she's thinking is a centered stop button inside her spinner
 
 ## 0.8.4
 

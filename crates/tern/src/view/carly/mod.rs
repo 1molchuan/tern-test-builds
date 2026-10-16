@@ -394,9 +394,9 @@ pub fn mount(app: &mut Tern) {
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<i:mic/>
 				</button>
-				<button ref=spin class="cy-spin" title="Stop" aria-label="Stop Carly"
+				<button ref=spin class="cy-spin" title="Stop Carly" aria-label="Stop Carly"
 					on:click={|app: &mut Tern, _| stop(app)}>
-					<i:stop/>
+					<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
 				</button>
 			</div>
 			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"

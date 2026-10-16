@@ -21,6 +21,10 @@ wait 300
 shot carly
 carly ask "open that file"
 shot carly-thinking
+# The stop is the Carly block's (a filled disc with a square), centered in the ticks.
+hover .cy-spin
+wait 200
+shot carly-thinking-stop-hover
 
 # Thinking transfers the disabled field's keys to Carly, not the grid.
 font 14
