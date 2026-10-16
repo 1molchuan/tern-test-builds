@@ -721,6 +721,25 @@
 		monospace;
 	color: var(--t3);
 }
+/* a status line's preview (text a helper such as tool.read returned; expanded cells only): a framed
+   code well under its line, folded to its first lines behind the block's "N more lines" */
+.sf-tool [data-role='omp.run.status'] > .sf-col[data-role='omp.tool.eval.status.event'] {
+	gap: 0;
+	min-width: 0;
+}
+.sf-tool
+	[data-role='omp.tool.eval.status.event']
+	> .sf-code[data-role='omp.tool.eval.status.preview'] {
+	margin: 2px 0 6px;
+	border-radius: 6px;
+	box-shadow: inset 0 0 0 1px var(--l2);
+}
+.sf-tool
+	[data-role='omp.tool.eval.status.event']
+	> .sf-code[data-role='omp.tool.eval.status.preview']
+	> .sf-code-body {
+	padding: 4px 8px;
+}
 .sf-tool .sf-row[data-role='omp.run.foot'] {
 	align-items: center;
 	gap: 8px;
