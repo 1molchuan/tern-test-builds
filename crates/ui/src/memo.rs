@@ -199,7 +199,11 @@ pub fn leaving(doc: &mut Document, id: NodeId) {
 	let mut indices = Indices::default();
 	// A newly created container can appear after this pass's snapshot.
 	// Explicit model replacement must still be able to discard its site.
-	if doc.virtuals.get(&id).and_then(crate::items::Virtual::keyed_extents).is_some()
+	if doc
+		.virtuals
+		.get(&id)
+		.and_then(crate::items::Virtual::keyed_extents)
+		.is_some()
 		&& !doc.memos.sites.contains_key(&id)
 		&& let Some(spot) = locate(doc, id, &mut indices, false)
 	{
@@ -247,12 +251,18 @@ fn snapshot(doc: &mut Document, spot: Spot) {
 			&& n.visibility.auto
 			&& let Some(size) = n.visibility.remembered
 		{
-			snapshots[owner].sizes.push((path, (fingerprint(doc, node), size)));
+			snapshots[owner]
+				.sizes
+				.push((path, (fingerprint(doc, node), size)));
 		}
 		let v = doc.virtuals.get(&node);
 		if v.and_then(crate::items::Virtual::keyed_extents).is_some() {
 			let spot = Spot { path, ..snapshots[owner].spot };
-			sites.push((node, Site { spot, print: identity(doc, node), fresh: snapshots[owner].fresh }));
+			sites.push((node, Site {
+				spot,
+				print: identity(doc, node),
+				fresh: snapshots[owner].fresh,
+			}));
 		}
 		let mut index = 0;
 		for &child in doc.children(node) {
@@ -276,7 +286,13 @@ fn snapshot(doc: &mut Document, spot: Spot) {
 		if i != 0 && sizes.is_empty() {
 			continue;
 		}
-		let memo = doc.memos.items.entry(spot.container).or_default().entry(spot.key).or_default();
+		let memo = doc
+			.memos
+			.items
+			.entry(spot.container)
+			.or_default()
+			.entry(spot.key)
+			.or_default();
 		memo.prepare(spot.stamp, spot.epoch);
 		memo.pass = Some(pass);
 		memo.sizes.extend(sizes);
@@ -303,11 +319,19 @@ pub fn unmounted(doc: &mut Document, container: NodeId, extents: Extents<u64>) {
 	if stamp != spot.stamp {
 		return;
 	}
-	let memo = doc.memos.items.entry(spot.container).or_default().entry(spot.key).or_default();
+	let memo = doc
+		.memos
+		.items
+		.entry(spot.container)
+		.or_default()
+		.entry(spot.key)
+		.or_default();
 	if memo.stamp != stamp {
 		memo.prepare(stamp, spot.epoch);
 	}
-	memo.lists.insert(spot.path, Retained { site, extents, items });
+	memo
+		.lists
+		.insert(spot.path, Retained { site, extents, items });
 }
 
 /// An element became CV-auto or keyed: it may bind after its enclosing
@@ -341,7 +365,11 @@ pub fn restore(doc: &mut Document) {
 			continue;
 		};
 		let print = fingerprint(doc, node);
-		let keyed = doc.virtuals.get(&node).and_then(crate::items::Virtual::keyed_extents).is_some();
+		let keyed = doc
+			.virtuals
+			.get(&node)
+			.and_then(crate::items::Virtual::keyed_extents)
+			.is_some();
 		let Some(memo) = doc
 			.memos
 			.items
@@ -356,7 +384,11 @@ pub fn restore(doc: &mut Document) {
 			.get(&spot.path)
 			.filter(|&&(was, _)| current && was == print)
 			.map(|&(_, size)| size);
-		let list = if keyed { memo.lists.remove(&spot.path) } else { None };
+		let list = if keyed {
+			memo.lists.remove(&spot.path)
+		} else {
+			None
+		};
 		let v = &mut doc.nodes[node].visibility;
 		if v.auto
 			&& v.remembered.is_none()
@@ -397,7 +429,10 @@ pub fn synced(doc: &mut Document, container: NodeId) {
 		doc.memos.items.remove(&container);
 		return;
 	};
-	memos.retain(|&key, memo| v.item_state(key).is_some_and(|(stamp, _)| stamp == memo.stamp));
+	memos.retain(|&key, memo| {
+		v.item_state(key)
+			.is_some_and(|(stamp, _)| stamp == memo.stamp)
+	});
 }
 
 /// A point content edit discards only this item's descendants. Unlike a
@@ -474,11 +509,9 @@ mod tests {
 		let row = element(doc, list);
 		doc.nodes[row].visibility.auto = true;
 		super::arrived(doc, row);
-		doc.sync_items(
-			list,
-			(0..len).map(|key| (key, if key == 0 { stamp } else { 0 })),
-			|_, _| 10.0,
-		);
+		doc.sync_items(list, (0..len).map(|key| (key, if key == 0 { stamp } else { 0 })), |_, _| {
+			10.0
+		});
 		doc.set_mounted_items(list, 0, &[row]);
 		doc.append(outer, item);
 		doc.set_mounted_items(outer, 0, &[item]);
@@ -520,13 +553,16 @@ mod tests {
 		assert_eq!(model(&doc, list).extent(0), 80.0);
 		assert!(!model(&doc, list).exact(0), "changed nested stamp keeps only an inexact size");
 		assert_eq!(doc.nodes[before].visibility.remembered, Some([80.0, 20.0]));
-		assert_eq!(doc.nodes[row].visibility.remembered, None, "outer freshness cannot refresh an inner stamp");
+		assert_eq!(
+			doc.nodes[row].visibility.remembered, None,
+			"outer freshness cannot refresh an inner stamp"
+		);
 		assert!(doc.memos.items[&outer][&7].lists.is_empty(), "restoration consumes ownership");
 	}
 
 	#[test]
 	fn an_owned_model_can_unmount_again_before_another_layout() {
-		let (mut doc, outer, item, _, _, _) = nested(4);
+		let (mut doc, outer, item, ..) = nested(4);
 		doc.remove(item);
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);
@@ -539,7 +575,7 @@ mod tests {
 
 	#[test]
 	fn enclosing_constraint_changes_propagate_without_refreshing_nested_metadata() {
-		let (mut doc, outer, item, _, _, _) = nested(4);
+		let (mut doc, outer, item, ..) = nested(4);
 		doc.remove(item);
 		doc.constrain_items(outer, 100.0, 17.0);
 		doc.constrain_items(outer, 200.0, 17.0);
@@ -552,7 +588,7 @@ mod tests {
 
 	#[test]
 	fn changed_enclosing_content_does_not_lend_a_model_to_a_replacement_list() {
-		let (mut doc, outer, item, _, _, _) = nested(4);
+		let (mut doc, outer, item, ..) = nested(4);
 		doc.remove(item);
 		doc.sync_items(outer, [(7, 11)], |_, _| 100.0);
 		assert!(doc.memos.items[&outer].is_empty());
@@ -583,18 +619,28 @@ mod tests {
 		doc.sync_items(list, (1..4).map(|key| (key, 0)), |_, _| 10.0);
 		assert!(!doc.memos.items[&list].contains_key(&0));
 		doc.remove(row);
-		assert!(!doc.memos.items[&list].contains_key(&0), "tearing down a deleted key cannot resurrect it");
+		assert!(
+			!doc.memos.items[&list].contains_key(&0),
+			"tearing down a deleted key cannot resurrect it"
+		);
 		doc.remove(item);
-		let retained = doc.memos.items[&outer][&7].lists.values().next().expect("retained list");
+		let retained = doc.memos.items[&outer][&7]
+			.lists
+			.values()
+			.next()
+			.expect("retained list");
 		assert!(retained.items.is_empty());
 		assert_eq!(retained.extents.index(&0), None);
 		doc.sync_items(outer, [], |_, _| 100.0);
-		assert!(doc.memos.items[&outer].is_empty(), "deleting the owner frees the whole retained subtree");
+		assert!(
+			doc.memos.items[&outer].is_empty(),
+			"deleting the owner frees the whole retained subtree"
+		);
 	}
 
 	#[test]
 	fn clearing_a_top_level_window_captures_paths_before_extracting_children() {
-		let (mut doc, outer, _, _, _, _) = nested(4);
+		let (mut doc, outer, ..) = nested(4);
 		doc.clear_children(outer);
 		let (_, list, row) = remount(&mut doc, outer, 4, 0);
 		assert_eq!(model(&doc, list).extent(0), 80.0);

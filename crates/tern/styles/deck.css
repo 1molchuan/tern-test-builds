@@ -109,19 +109,19 @@
 }
 
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
-   state, the most pressing one: its program working (breathing) a neutral
-   --t3, as any running command does; waiting on you --accent; out of sight,
-   a failure --bad, a finish --ok, the bell --accent. A text-only tab's
-   monochrome face takes it as its ink (layouts.css); a full-color tile
-   wears it as a pip on its lower right corner. */
+   state, the most pressing one: its program working a neutral --t3, as any
+   running command does, shimmering (below); waiting on you --bad; out of
+   sight, a failure --bad, a finish --ok, the bell --accent. A text-only
+   tab's monochrome face takes it as its ink (layouts.css); a full-color
+   tile wears it as a pip on its lower right corner. */
 :is(.tn-dk-c, .tn-face) {
 	&[data-st='working'] {
 		--st: var(--t3);
 	}
-	&[data-st='waiting'],
 	&[data-st='bell'] {
 		--st: var(--accent);
 	}
+	&[data-st='waiting'],
 	&[data-st='failed'] {
 		--st: var(--bad);
 	}
@@ -129,8 +129,50 @@
 		--st: var(--ok);
 	}
 }
+/* working: a face glints to --t1 and back, a tile's gloss sweeps across it
+   (its pip breathing), on the beat of the title's shimmer (tabs.css
+   tnTabShimmer: same period, starting together on the tab's focused leaf),
+   so the glint leads the sweep into the title. Each steps at ~10 Hz and
+   holds still between sweeps. */
 .tn-face[data-st='working'] {
-	animation: tnStLive 2.4s steps(12) infinite;
+	animation: tnFaceGlint 2.4s steps(3) infinite;
+}
+@keyframes tnFaceGlint {
+	0%,
+	30%,
+	100% {
+		color: var(--st);
+	}
+	10% {
+		color: var(--t1);
+	}
+}
+.tn-dk-c[data-st='working']::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	pointer-events: none;
+	background: linear-gradient(
+		105deg,
+		transparent 0%,
+		transparent 35%,
+		rgb(255 255 255 / 55%) 50%,
+		transparent 65%,
+		transparent 100%
+	);
+	background-size: 200% 100%;
+	background-position: 130% 0;
+	animation: tnTileGloss 2.4s steps(4) infinite;
+}
+@keyframes tnTileGloss {
+	0% {
+		background-position: 130% 0;
+	}
+	20%,
+	100% {
+		background-position: -30% 0;
+	}
 }
 .tn-dk-c[data-st]::after {
 	content: '';

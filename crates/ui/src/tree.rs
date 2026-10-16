@@ -1228,7 +1228,11 @@ impl Document {
 			stack.extend_from_slice(&self.nodes[node].children);
 		}
 		for container in containers.into_iter().rev() {
-			if let Some(model) = self.virtuals.remove(&container).and_then(crate::items::Virtual::into_extents) {
+			if let Some(model) = self
+				.virtuals
+				.remove(&container)
+				.and_then(crate::items::Virtual::into_extents)
+			{
 				crate::memo::unmounted(self, container, model);
 			} else {
 				crate::memo::dropped(&mut self.memos, container);

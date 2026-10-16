@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added a subtle shimmer animation to tab titles and a glint to active deck icons when a pane is performing background work
 - **Start folder**: choose the folder new windows and sessions start in, such as `~/code`, instead of your home folder (Settings › General › Start folder); pick Start folder under New tabs start in to open new tabs there too
 - **Long output folds**: a command that prints more than two screens folds once it ends, its first and last lines around a "▸ N more lines" marker; click it, or run Fold or unfold long output from the palette, to show the rest
 - **More than terminals from +**: hold, right-click or rest the pointer on the tab bar's + (or press ↓ on it) and it opens into a row of icons for a terminal, browser, note, database, notebook, board, canvas, task manager, screen or git tab; drag an icon onto a pane to open it beside that pane instead; a plain click still opens a terminal tab

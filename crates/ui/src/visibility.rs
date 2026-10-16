@@ -72,28 +72,28 @@ pub struct Visibility {
 pub struct VisibilityState {
 	/// Elements with `content-visibility: auto`, and ones that left it or
 	/// the document since the last full check (which drops them).
-	pub auto:     Vec<NodeId>,
+	pub auto:    Vec<NodeId>,
 	/// The next [`check`] looks at every element and container.
-	pub dirty:    bool,
+	pub dirty:   bool,
 	/// Boxes that moved, resized or scrolled since the last [`check`]: the
 	/// next one looks at what lies inside them (and at a virtual container
 	/// whose item one is).
-	pub moved:    Vec<NodeId>,
+	pub moved:   Vec<NodeId>,
 	/// Virtual containers whose items or window changed since the last
 	/// [`check`].
-	pub touched:  Vec<NodeId>,
+	pub touched: Vec<NodeId>,
 	/// Whether relevance follows the clip viewport ([`Document::set_lazy`]).
-	pub lazy:     bool,
+	pub lazy:    bool,
 	/// Auto boxes taking their first real measurement in the host batch.
-	measuring:    Vec<NodeId>,
+	measuring:   Vec<NodeId>,
 	/// The `auto` elements a whole walk from a moved box reached (not
 	/// descending into skipped contents), by box: valid until a child list,
 	/// `auto` or skipped state the walk depends on changes ([`restructured`]).
-	pub found:    FxHashMap<NodeId, Vec<NodeId>>,
+	pub found:   FxHashMap<NodeId, Vec<NodeId>>,
 	/// Scratch state of [`affected`], reused across checks.
-	scratch:      Scratch,
+	scratch:     Scratch,
 	/// Memoized placements, reused across checks.
-	geometry:     Geometry,
+	geometry:    Geometry,
 }
 
 /// What [`affected`] collects, and its walk's state.
@@ -114,15 +114,15 @@ struct Scratch {
 impl Default for VisibilityState {
 	fn default() -> Self {
 		Self {
-			auto:     Vec::new(),
-			dirty:    false,
-			moved:    Vec::new(),
-			touched:  Vec::new(),
-			lazy:     true,
+			auto:      Vec::new(),
+			dirty:     false,
+			moved:     Vec::new(),
+			touched:   Vec::new(),
+			lazy:      true,
 			measuring: Vec::new(),
-			found:    FxHashMap::default(),
-			scratch:  Scratch::default(),
-			geometry: Geometry::default(),
+			found:     FxHashMap::default(),
+			scratch:   Scratch::default(),
+			geometry:  Geometry::default(),
 		}
 	}
 }
@@ -234,7 +234,7 @@ pub struct Place {
 	pub content: [f32; 2],
 	/// Inside a mounted virtual item: auto content needs a real first
 	/// measurement before it may stand in at that remembered size.
-	pub item: bool,
+	pub item:    bool,
 }
 
 /// Boxes placed in the viewport during one pass over many of them, each
@@ -295,7 +295,9 @@ impl Geometry {
 			};
 			let content = [origin[0] - node.scroll[0], origin[1] - node.scroll[1]];
 			let item = above.is_some_and(|parent| parent.item)
-				|| node.parent.and_then(|parent| doc.virtuals.get(&parent))
+				|| node
+					.parent
+					.and_then(|parent| doc.virtuals.get(&parent))
 					.is_some_and(|v| v.owns(n));
 			let place = Place { origin, clip, inner, content, item };
 			self.memo.insert(n, place);

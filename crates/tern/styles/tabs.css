@@ -653,6 +653,48 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 }
 
+/* a tab whose title's pane works (deck.rs Deck::working; tabbar.rs,
+   vtabs.rs .working): a glint sweeps its title left to right, then rests,
+   on the beat its working icon glints to (deck.css tnFaceGlint).
+   The title dims to --t3 (--t2 on the active or hovered tab) under a --t1
+   band: a 200% gradient whose band starts and ends just off either edge,
+   stepping at 10 Hz and holding still between sweeps (surface.css: the
+   engine sleeps through a flat stretch). Reduced motion holds it at rest,
+   dimmed. */
+.tt.working .nm,
+.tn-vt .nav-row.working .lbl {
+	--sh-lo: var(--t3);
+	color: transparent;
+	background: linear-gradient(
+		90deg,
+		var(--sh-lo) 0%,
+		var(--sh-lo) 35%,
+		var(--t1) 50%,
+		var(--sh-lo) 65%,
+		var(--sh-lo) 100%
+	);
+	background-size: 200% 100%;
+	background-position: 130% 0;
+	-webkit-background-clip: text;
+	background-clip: text;
+	animation: tnTabShimmer 2.4s steps(12) infinite;
+	.tt:hover &,
+	.tt.on &,
+	.nav-row:hover &,
+	.nav-row.on & {
+		--sh-lo: var(--t2);
+	}
+}
+@keyframes tnTabShimmer {
+	0% {
+		background-position: 130% 0;
+	}
+	50%,
+	100% {
+		background-position: -30% 0;
+	}
+}
+
 /* the tab menu's swatches: none (a slashed ring), then the colors; the
    current one ringed over a gap */
 .tn-tc-sws {

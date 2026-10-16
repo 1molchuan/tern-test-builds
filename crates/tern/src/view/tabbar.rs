@@ -10,7 +10,9 @@
 //! and its color label ([`meta`], [`color`]); while ⌥ alone is held, its
 //! number instead, the digit ⌥N
 //! picks it by ([`number`], [`show_numbers`]); its tooltip lists the blocks
-//! the title leaves out by their labels ([`tooltip`]). One `#tabbar` serves
+//! the title leaves out by their labels ([`tooltip`]). While the pane its
+//! title names works, a glint sweeps the title (`.working`,
+//! [`Deck::working`]). One `#tabbar` serves
 //! every layout (`vtabs` has the orientation rule; rail with vertical tabs
 //! makes it the tab column's head): its tabs, a new-tab button and the pane
 //! tools, which `layouts.css` (studio: `studio.css`) places and styles per
@@ -1114,6 +1116,7 @@ fn fill(
 	// `.post`: the tab right after the active one drops its leading
 	// hairline (layouts that separate tabs with one).
 	ui.toggle_class(root, "post", post);
+	ui.toggle_class(root, "working", row.deck.working());
 	// Another client changed it: one flash per change (the two classes
 	// alternate so each change restarts the animation).
 	if row.peer > 0 && old.is_none_or(|o| o.peer != row.peer) {

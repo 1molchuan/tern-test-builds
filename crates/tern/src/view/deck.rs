@@ -208,6 +208,16 @@ impl Deck {
 			.position(|c| c.pane == pane)
 	}
 
+	/// Whether its front card's pane works ([`Mark::Working`]): the focused
+	/// leaf, which a tab's title names, so the tab lists shimmer the title
+	/// (`.working`, tabs.css).
+	pub fn working(&self) -> bool {
+		self
+			.cards
+			.first()
+			.is_some_and(|c| c.mark == Some(Mark::Working))
+	}
+
 	/// `text` set beside this deck: [`Card::beside`] its front card.
 	pub fn beside(&self, text: String) -> String {
 		match self.cards.first() {

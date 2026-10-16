@@ -4,7 +4,8 @@
 //! layout's own tab bar: `#tabbar` (`tabbar`). Vertical puts every
 //! session's tabs down the left edge, grouped by session (the current one
 //! first), each row a Deck icon (its tiles wearing their panes' states), the
-//! title, the shortcut where it fits and the color label, with a filter at
+//! title (a glint sweeping it while the pane it names works,
+//! [`Deck::working`]), the shortcut where it fits and the color label, with a filter at
 //! the foot. With remote hosts in the window the list spans
 //! hosts: each remote host heads its sessions with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
@@ -495,6 +496,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		for row in &group.rows {
 			let r = NavRow::<Tern>::default().label("").mount(ui, handle.items);
 			r.set_on(ui, row.on);
+			ui.toggle_class(r.root, "working", row.deck.working());
 			let before_deck = decks(row.tab);
 			let dk = deck::mount(ui, r.root, &row.deck, before_deck.as_ref());
 			ui.insert_before(r.root, dk, Some(r.label));

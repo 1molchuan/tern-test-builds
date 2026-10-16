@@ -13,12 +13,11 @@
 //! ([`fit`]): the views materialize what their blocks show, layout measures
 //! it, the grid places the view on the held reading position (the content
 //! the user scrolled to, clamped while the blocks are too short for it)
-//! and the views fit again, until nothing moves; only then does the grid
-//! commit the position it settled on as the reading position
-//! (`stencil_termview::Grid::commit`). A frame with nothing moving lays
-//! out once; one still settling after its rounds goes on next frame
-//! without committing, so geometry in passing never becomes what the user
-//! reads. Every drawn frame is acknowledged to the program
+//! and the views fit again, until nothing moves. The UI engine holds the
+//! reading line and commits item measurements after layout-dependent fits;
+//! provisional sizes are not persistent measurements. A frame with nothing
+//! moving lays out once; one still settling asks for another frame.
+//! Every drawn frame is acknowledged to the program
 //! (`ack`, flow control in `docs/src/protocol/operations.md`).
 //! What the pane does to the program's view of it is reported as events:
 //! `resize` when the columns or cell change, `visible` when the pane is
@@ -123,10 +122,10 @@ struct Mounted {
 	fitted: Option<(f32, f32)>,
 	/// Drawn since its marks were last read.
 	remark: bool,
-	/// The version of its ruler ([`View::ruler`]) its marks were last read
-	/// at: a layout that measured its blocks anew moves it, and the marks
-	/// are read again from those heights.
-	marked: u64,
+	/// The version of its blocks' extents ([`View::items_revision`]) its
+	/// marks were last read at: a layout that measured its blocks anew
+	/// moves it, and the marks are read again from those heights.
+	marked: Option<stencil_ui::ItemsRevision>,
 }
 
 /// A pane's surface views (see the module docs).
@@ -509,7 +508,7 @@ impl Views {
 					held: Vec::new(),
 					fitted: None,
 					remark: false,
-					marked: 0,
+					marked: None,
 				};
 				// Thumbnails already showing the pane (a level open while
 				// the program opens a surface) copy it too: a screen one
@@ -524,9 +523,6 @@ impl Views {
 			};
 			let env = env(surfaces, cx, pane, cell, ui.now);
 			let drawn = m.view.sync(ui, surface, &env);
-			if !cover {
-				grid.set_ruler(key, &m.view.ruler(ui));
-			}
 			// The live inline surface's composer floors the pane's dock.
 			if tail == Some(key) {
 				floor = m.view.floor(ui, surface);
@@ -552,9 +548,9 @@ impl Views {
 	/// or with `moved` only those whose part of their block shown changed
 	/// since their last fit (a draw of the grid scrolled them), and reads
 	/// the marks of the views drawn, scrolled or measured anew since (their
-	/// ruler moved: a block mounted lays out once before its fit clamps it,
-	/// and marks read off that layout would stay on heights already gone).
-	/// True when the marks changed: the grid draws its track again.
+	/// extents moved: marks read off an earlier layout would stay on heights
+	/// already gone). True when the marks changed: the grid draws its track
+	/// again.
 	fn fit<A: stencil_ui::HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -585,16 +581,12 @@ impl Views {
 				m.fitted = measured;
 				continue;
 			}
-			let ruler = {
-				let ruler = m.view.ruler(ui);
-				grid.set_ruler(m.key, &ruler);
-				ruler.version
-			};
+			let revision = m.view.items_revision(ui);
 			// The scrollbar's minimap: the transcript's prompts, read off
-			// the same layout as the ruler the track is drawn by.
-			if m.remark || m.fitted != measured || m.marked != ruler {
+			// the same layout as the track is drawn by.
+			if m.remark || m.fitted != measured || m.marked != revision {
 				m.remark = false;
-				m.marked = ruler;
+				m.marked = revision;
 				if let Some(marks) = m.view.marks(ui, surface) {
 					grid.set_marks(m.key, marks);
 					marked = true;
@@ -965,9 +957,8 @@ pub fn sync<A: stencil_ui::HasUi>(
 /// its blocks' heights moved, fits the views to the part of their blocks
 /// it then shows (drawing again while their fits move what it lays out:
 /// materialize, lay out and measure, place the view on its held anchor),
-/// and once nothing moves commits where the view settled as the reading
-/// position (`stencil_termview::Grid::commit`); a pass that ran out of
-/// rounds asks for the next frame instead and keeps the held position. It
+/// while the engine holds the keyed reading position. A pass that runs out
+/// of rounds asks for the next frame and keeps that position. It
 /// then puts the IME field at a surface caret and acknowledges what the
 /// pane shows; asks for the window go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
@@ -988,15 +979,13 @@ pub fn fit<A: stencil_ui::HasUi>(
 	let resized = size != (term.screen().cols(), term.screen().rows());
 	// The blocks as the frame laid them out place the views' viewports
 	// before the views fit to them. `laid_out` flushes first, so every draw
-	// here reads the layout the fits left: a draw on pending sizes would
-	// place the viewport by the ruler alone, which can't see content
-	// settling inside a block's children.
+	// here reads the layout the fits left, with the line held in a block
+	// where that layout moved it.
 	if !grid.laid_out(ui) || fitted {
 		grid.draw(ui, term);
 	}
 	let mut draw = views.fit(ui, grid, term, cx, pane, false);
 	let mut rounds = 0;
-	let mut settled = true;
 	while !grid.laid_out(ui) || draw {
 		// Still settling after the rounds (a long transcript's windows
 		// measuring what they mounted): the next frame goes on from here
@@ -1005,15 +994,11 @@ pub fn fit<A: stencil_ui::HasUi>(
 		if rounds == DRAW_ROUNDS {
 			let now = ui.now;
 			ui.wake_at(now);
-			settled = false;
 			break;
 		}
 		rounds += 1;
 		grid.draw(ui, term);
 		draw = views.fit(ui, grid, term, cx, pane, true);
-	}
-	if settled {
-		grid.commit(ui);
 	}
 	views.place_caret(ui, grid, term);
 	views.after_draw(ui, grid, term, pane.id, cx, asks);
@@ -1036,9 +1021,8 @@ pub fn left<A: 'static>(ui: &mut Ui<A>, views: &Views, band: [f32; 2]) -> Option
 /// Refreshes a hidden primary at its real, temporarily laid-out geometry.
 ///
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
-/// consumes view outputs, sends visibility/viewport events or commits the
-/// reading position (`Grid::commit`): the pane is shown again on the
-/// content it was held on.
+/// consumes view outputs or sends visibility/viewport events: the pane is shown
+/// again on the content it was held on.
 pub fn refresh_hidden<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
 	grid: &mut Grid,
