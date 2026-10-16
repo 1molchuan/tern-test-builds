@@ -27,6 +27,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::Qos;
 use zbus::{
 	MatchRule, Message,
 	blocking::{Connection, MessageIterator, connection::Builder},
@@ -193,8 +194,7 @@ impl Portal {
 		let (responses_tx, responses) = crossbeam_channel::unbounded();
 		let session = Arc::new(OnceLock::new());
 		let watched = session.clone();
-		let signals = std::thread::Builder::new()
-			.name("stencil-screen-portal".to_owned())
+		let signals = stencil_thread::Builder::new("stencil-screen-portal", Qos::User)
 			.spawn(move || route(iter, &responses_tx, &watched, &status, &chores))
 			.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
 		let signals = Mutex::new(Some(signals));

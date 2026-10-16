@@ -41,8 +41,7 @@ impl UserData for ScreenCx<'_> {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			{
 				let (tx, rx) = crossbeam_channel::unbounded();
-				std::thread::Builder::new()
-					.name(String::from("screen-displays"))
+				stencil_thread::Builder::new("screen-displays", stencil_thread::Qos::User)
 					.spawn(move || {
 						let result = stencil_screen::source::displays()
 							.map(|displays| {

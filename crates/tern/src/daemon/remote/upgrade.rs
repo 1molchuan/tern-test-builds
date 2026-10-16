@@ -72,9 +72,8 @@ impl HostUpdate {
 		wake: Box<dyn Fn() + Send + Sync>,
 	) -> io::Result<Self> {
 		let (tx, events) = crossbeam_channel::unbounded();
-		thread::Builder::new()
-			.name(String::from("tern-remote-update"))
-			.spawn(move || {
+		stencil_thread::Builder::new("tern-remote-update", stencil_thread::Qos::User).spawn(
+			move || {
 				let _span = tracing::debug_span!("remote_host_update", host = %spec.name()).entered();
 				let mut emit = |event| {
 					let _ = tx.send(event);
@@ -82,7 +81,8 @@ impl HostUpdate {
 				};
 				let ended = run(&spec, &target, &access, &mut emit);
 				emit(ended);
-			})?;
+			},
+		)?;
 		Ok(Self { events })
 	}
 

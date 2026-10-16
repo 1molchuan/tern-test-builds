@@ -25,6 +25,8 @@ use stencil_platform::{
 	KeepAwake, MessageBox, Notification, OpenDialog, Permission, PowerEvent, Progress, Rect,
 	SaveDialog, ShareData, Sound,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Builder, Qos};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::scenario::DialogAnswer;
@@ -271,8 +273,8 @@ enum Request {
 	StopSound(&'static str),
 }
 
-/// A URL-scheme / file-type call; blocking, so windows run it on a worker
-/// thread.
+/// A URL-scheme / file-type call; blocking, so windows run it on a thread
+/// of its own.
 #[derive(Clone, Debug)]
 enum AssocJob {
 	/// [`System::register_associations`].
@@ -1071,7 +1073,7 @@ impl System {
 		self.poll_permissions(host);
 	}
 
-	/// Runs `job` on a worker thread that hands its result to the document
+	/// Runs `job` on a thread of its own that hands its result to the document
 	/// through [`System::take_events`] (waking the host); inline where there
 	/// are no threads (the web) or none could start.
 	fn spawn(&mut self, host: &Host, job: AssocJob) {
@@ -1080,13 +1082,11 @@ impl System {
 			let inbox = Arc::clone(&self.inbox);
 			let proxy = host.proxy();
 			let fallback = job.clone();
-			let spawned = std::thread::Builder::new()
-				.name("stencil-associations".to_owned())
-				.spawn(move || {
-					let event = job.run();
-					inbox.lock().push(event);
-					proxy.wake();
-				});
+			let spawned = Builder::new("stencil-associations", Qos::User).spawn(move || {
+				let event = job.run();
+				inbox.lock().push(event);
+				proxy.wake();
+			});
 			if let Err(error) = &spawned {
 				tracing::warn!(%error, "cannot start the associations thread; running inline");
 			}

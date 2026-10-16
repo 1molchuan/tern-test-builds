@@ -122,8 +122,7 @@ impl Snippet {
 		let group = Arc::new(Mutex::new(Group::default()));
 		let (tx, reports) = crossbeam_channel::bounded(QUEUE);
 		let (shared, failed, woken) = (Arc::clone(&group), tx.clone(), Arc::clone(&wake));
-		let worker = thread::Builder::new()
-			.name(String::from("tern-snippet"))
+		let worker = stencil_thread::Builder::new("tern-snippet", stencil_thread::Qos::User)
 			.spawn(move || run(shell, &code, cwd, &shared, &tx, &wake, resolve));
 		if let Err(error) = worker {
 			tracing::warn!(%error, "cannot start the snippet thread");
@@ -149,8 +148,7 @@ impl Snippet {
 		group.interrupted = true;
 		drop(group);
 		let shared = Arc::clone(&self.group);
-		let timer = thread::Builder::new()
-			.name(String::from("tern-snippet-kill"))
+		let timer = stencil_thread::Builder::new("tern-snippet-kill", stencil_thread::Qos::User)
 			.spawn(move || {
 				thread::sleep(GRACE);
 				shared.lock().signal(Signal::Kill);

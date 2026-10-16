@@ -18,6 +18,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_thread::{Builder, Qos};
+
 use crate::{manifest::Installed, vm::Wake};
 
 /// How often the fallback poll looks.
@@ -156,8 +158,7 @@ impl Poll {
 	fn start(roots: Vec<PathBuf>, dirty: Arc<AtomicBool>, wake: Wake) -> Self {
 		let stop = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&stop);
-		let thread = thread::Builder::new()
-			.name("tern-plugins-poll".into())
+		let thread = Builder::new("tern-plugins-poll", Qos::Background)
 			.spawn(move || {
 				let mut last = fingerprint(&roots);
 				let mut next = Instant::now() + POLL;

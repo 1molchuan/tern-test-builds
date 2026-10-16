@@ -1,7 +1,8 @@
 //! The notebook blocks' image cache: output images (base64 PNG, JPEG, GIF,
 //! WebP, BMP and SVG markup) and the pictures markdown cells name
 //! (`attachment:NAME`, `data:` URIs, local files, `http(s)` addresses),
-//! decoded and fetched on a small pool of worker threads (in a browser tab,
+//! decoded in the shared user-class thread pool and downloaded on a thread
+//! each (in a browser tab,
 //! decoded in the editor's cooperative work queue and fetched by the
 //! browser). Files on another host come through its file hub
 //! ([`Images::wanted`], [`Images::arrived`]). Rasters upload on the UI
@@ -30,6 +31,8 @@ use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_kit::markdown::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
@@ -57,10 +60,6 @@ const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// How long a download may take, headers and body.
 #[cfg(not(target_arch = "wasm32"))]
 const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Worker threads at most.
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_WORKERS: usize = 3;
 
 /// What an image is: its cache key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -178,13 +177,13 @@ pub struct Save {
 	pub noun: &'static str,
 }
 
-/// The worker pool.
+/// The channel decodes report on.
 #[cfg(not(target_arch = "wasm32"))]
-struct Pool {
-	/// Jobs out.
-	jobs:    crossbeam_channel::Sender<Job>,
+struct Results {
+	/// Handed to each job.
+	tx: crossbeam_channel::Sender<Done>,
 	/// Results in.
-	results: crossbeam_channel::Receiver<Done>,
+	rx: crossbeam_channel::Receiver<Done>,
 }
 
 /// The cache's state.
@@ -192,9 +191,9 @@ struct Pool {
 struct State {
 	/// Entries by key.
 	entries: FxHashMap<Key, Entry>,
-	/// The workers, once one job was asked for.
+	/// Where decodes report, once one job was asked for.
 	#[cfg(not(target_arch = "wasm32"))]
-	pool:    Option<Pool>,
+	results: Option<Results>,
 	/// The decodes queued in the cooperative work queue.
 	#[cfg(target_arch = "wasm32")]
 	tasks:   Vec<stencil_editor::work::Handle<Done>>,
@@ -228,8 +227,8 @@ impl Images {
 		let mut state = self.0.borrow_mut();
 		let mut done = Vec::new();
 		#[cfg(not(target_arch = "wasm32"))]
-		if let Some(pool) = &state.pool {
-			while let Ok(d) = pool.results.try_recv() {
+		if let Some(results) = &state.results {
+			while let Ok(d) = results.rx.try_recv() {
 				done.push(d);
 			}
 		}
@@ -454,16 +453,32 @@ impl Images {
 }
 
 impl State {
-	/// Hands `job` to the workers, starting them on the first.
+	/// Decodes `job` off the UI thread: in the shared user pool, or on a
+	/// thread of its own when it downloads (the network blocks).
 	#[cfg(not(target_arch = "wasm32"))]
 	fn send(&mut self, job: Job) {
-		if self.pool.is_none() {
-			self.pool = Some(spawn(self.wake.clone()));
-		}
-		if let Some(pool) = &self.pool
-			&& pool.jobs.send(job).is_err()
-		{
-			tracing::warn!("notebook image workers are gone");
+		let results = self.results.get_or_insert_with(|| {
+			let (tx, rx) = crossbeam_channel::unbounded();
+			Results { tx, rx }
+		});
+		let (outbox, wake) = (results.tx.clone(), self.wake.clone());
+		let fetch = matches!(job.source, Source::Url(_));
+		let work = move || {
+			let _span = tracing::debug_span!("notebook_image").entered();
+			let result = run(&job.source);
+			if outbox.send(Done { key: job.key, result }).is_ok()
+				&& let Some(wake) = &wake
+			{
+				wake();
+			}
+		};
+		if fetch {
+			let spawned = Builder::new("notebook-image-fetch", Qos::User).spawn(work);
+			if let Err(e) = spawned {
+				tracing::error!(error = %e, "cannot start a notebook image download");
+			}
+		} else {
+			stencil_thread::pool(Qos::User).spawn(work);
 		}
 	}
 
@@ -532,37 +547,6 @@ fn upload(ui: &mut Ui<Tern>, entry: &mut Entry) {
 		bytes:  raster.bytes,
 	});
 	entry.slot = Slot::Ready(image, raster.size);
-}
-
-/// Starts the worker threads: they take jobs until the cache is dropped.
-#[cfg(not(target_arch = "wasm32"))]
-fn spawn(wake: Option<Wake>) -> Pool {
-	let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
-	let (outbox, results) = crossbeam_channel::unbounded::<Done>();
-	let workers = std::thread::available_parallelism()
-		.map_or(1, |n| n.get().saturating_sub(1))
-		.clamp(1, MAX_WORKERS);
-	for i in 0..workers {
-		let (inbox, outbox, wake) = (inbox.clone(), outbox.clone(), wake.clone());
-		let spawned = std::thread::Builder::new()
-			.name(format!("notebook-images-{i}"))
-			.spawn(move || {
-				while let Ok(job) = inbox.recv() {
-					let _span = tracing::debug_span!("notebook_image").entered();
-					let result = run(&job.source);
-					if outbox.send(Done { key: job.key, result }).is_err() {
-						break;
-					}
-					if let Some(wake) = &wake {
-						wake();
-					}
-				}
-			});
-		if let Err(e) = spawned {
-			tracing::error!(error = %e, "cannot start a notebook image worker");
-		}
-	}
-	Pool { jobs, results }
 }
 
 /// Reads and decodes one raster or retains one SVG (on a worker).

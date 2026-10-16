@@ -42,6 +42,7 @@ use std::{
 use crossbeam_channel::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_thread::{Builder, Qos};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
 
 use crate::{
@@ -133,8 +134,7 @@ impl Worker {
 		let (tx, inbox) = crossbeam_channel::unbounded();
 		let (out, rx) = crossbeam_channel::unbounded();
 		let loop_tx = tx.clone();
-		let main = std::thread::Builder::new()
-			.name(String::from("files-main"))
+		let main = Builder::new("files-main", Qos::User)
 			.spawn(move || Main::new(config, loop_tx, out, wake).run(&inbox))?;
 		Ok(Self { tx, rx, main: Some(main) })
 	}
@@ -638,8 +638,9 @@ impl Main {
 		if self.listers.is_empty() {
 			for i in 0..self.config.listers.max(1) {
 				let (queue, tx) = (Arc::clone(&self.queue), self.tx.clone());
-				match std::thread::Builder::new()
-					.name(format!("files-list-{i}"))
+				// Listers block on folder reads and keep the queue's priority
+				// order: dedicated threads, not the pool.
+				match Builder::new(format!("files-list-{i}"), Qos::User)
 					.spawn(move || lister(&queue, &tx))
 				{
 					Ok(handle) => self.listers.push(handle),
@@ -1190,23 +1191,21 @@ impl Main {
 		if self.git.is_none() {
 			let (tx, rx) = crossbeam_channel::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
 			let back = self.tx.clone();
-			let spawned = std::thread::Builder::new()
-				.name(String::from("files-git"))
-				.spawn(move || {
-					tracing::debug!("git thread started");
-					while let Ok((session, git, prefix)) = rx.recv() {
-						let start = Instant::now();
-						let result = git
-							.status()
-							.map(|s| (status_map(&s.entries, &prefix), s.summary))
-							.map_err(|e| e.to_string());
-						let msg = Msg::Status { session, result, took: start.elapsed() };
-						if back.send(msg).is_err() {
-							return;
-						}
+			let spawned = Builder::new("files-git", Qos::User).spawn(move || {
+				tracing::debug!("git thread started");
+				while let Ok((session, git, prefix)) = rx.recv() {
+					let start = Instant::now();
+					let result = git
+						.status()
+						.map(|s| (status_map(&s.entries, &prefix), s.summary))
+						.map_err(|e| e.to_string());
+					let msg = Msg::Status { session, result, took: start.elapsed() };
+					if back.send(msg).is_err() {
+						return;
 					}
-					tracing::debug!("git thread done");
-				});
+				}
+				tracing::debug!("git thread done");
+			});
 			if let Err(error) = spawned {
 				tracing::warn!(error = %error, "cannot spawn the files-git thread");
 				return;
@@ -1223,24 +1222,22 @@ impl Main {
 		if self.ops.is_none() {
 			let (tx, rx) = crossbeam_channel::unbounded::<Job>();
 			let (back, trash) = (self.tx.clone(), self.config.trash.clone());
-			let spawned = std::thread::Builder::new()
-				.name(String::from("files-op"))
-				.spawn(move || {
-					tracing::debug!("op thread started");
-					while let Ok(job) = rx.recv() {
-						let JobKind::Op { session, id, change } = job.kind else {
-							continue;
-						};
-						let outcome = match &change {
-							Change::Run(op) => ops::run(op, &trash),
-							Change::Revert(record) => ops::revert(record, &trash),
-						};
-						if back.send(Msg::OpDone { session, id, outcome }).is_err() {
-							return;
-						}
+			let spawned = Builder::new("files-op", Qos::User).spawn(move || {
+				tracing::debug!("op thread started");
+				while let Ok(job) = rx.recv() {
+					let JobKind::Op { session, id, change } = job.kind else {
+						continue;
+					};
+					let outcome = match &change {
+						Change::Run(op) => ops::run(op, &trash),
+						Change::Revert(record) => ops::revert(record, &trash),
+					};
+					if back.send(Msg::OpDone { session, id, outcome }).is_err() {
+						return;
 					}
-					tracing::debug!("op thread done");
-				});
+				}
+				tracing::debug!("op thread done");
+			});
 			if let Err(error) = spawned {
 				tracing::error!(error = %error, "cannot spawn the files-op thread");
 				return;

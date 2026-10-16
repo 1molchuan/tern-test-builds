@@ -213,8 +213,7 @@ fn spawn_sync_reader(
 	limit: usize,
 ) -> Option<std::thread::JoinHandle<(Vec<u8>, bool)>> {
 	let stream = stream?;
-	std::thread::Builder::new()
-		.name(name.into())
+	stencil_thread::Builder::new(name, stencil_thread::Qos::User)
 		.spawn(move || read_capped_sync(stream, limit))
 		.inspect_err(|err| tracing::warn!(error = %err, "cannot spawn the git output reader"))
 		.ok()

@@ -77,8 +77,7 @@ impl Keeper {
 		let (tx, lists) = crossbeam_channel::unbounded();
 		let generation = Arc::new(AtomicU64::new(0));
 		let worker_generation = generation.clone();
-		std::thread::Builder::new()
-			.name("tern-cloud-keeper".into())
+		stencil_thread::Builder::new("tern-cloud-keeper", stencil_thread::Qos::Background)
 			.spawn(move || run(&provider, &rx, &tx, &wake, &worker_generation))?;
 		Ok(Self { jobs, lists, generation })
 	}

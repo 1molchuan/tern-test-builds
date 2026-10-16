@@ -144,15 +144,25 @@ pub fn run(
 	if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
 		let input = input.to_vec();
 		// A writer thread keeps a large patch from deadlocking against output.
-		std::thread::Builder::new()
-			.name(String::from("git-stdin"))
-			.spawn(move || {
+		let writer =
+			stencil_thread::Builder::new("git-stdin", stencil_thread::Qos::User).spawn(move || {
 				// A git that exits before reading everything closes the pipe.
 				if let Err(error) = stdin.write_all(&input) {
 					tracing::debug!(error = %error, "git closed its input early");
 				}
-			})
-			.expect("spawn the git input writer");
+			});
+		if let Err(source) = writer {
+			// git would otherwise run on a truncated input.
+			tracing::warn!(
+				program,
+				cmd = subcommand(args),
+				error = %source,
+				"cannot start the git input writer"
+			);
+			let _ = child.kill();
+			let _ = child.wait();
+			return Err(GitError::Spawn { program: program.to_owned(), source });
+		}
 	}
 	let output = child.wait_with_output().map_err(|source| {
 		tracing::warn!(program, cmd = subcommand(args), error = %source, "cannot wait for git");

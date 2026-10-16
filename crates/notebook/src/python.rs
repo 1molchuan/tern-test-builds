@@ -22,6 +22,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use stencil_thread::{Builder, Qos};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::kernel::Error;
@@ -655,16 +657,24 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		let _ = child.wait();
 		return Err(failed("its output pipes are missing".to_owned()));
 	};
-	let errors = thread::spawn(move || {
+	let errors = Builder::new("notebook-probe-stderr", Qos::User).spawn(move || {
 		let mut text = String::new();
 		let _ = stderr.read_to_string(&mut text);
 		text
 	});
-	let output = thread::spawn(move || {
+	let output = Builder::new("notebook-probe-stdout", Qos::User).spawn(move || {
 		let mut bytes = Vec::new();
 		let _ = stdout.read_to_end(&mut bytes);
 		bytes
 	});
+	let (errors, output) = match (errors, output) {
+		(Ok(errors), Ok(output)) => (errors, output),
+		(Err(error), _) | (_, Err(error)) => {
+			let _ = child.kill();
+			let _ = child.wait();
+			return Err(failed(format!("cannot read its output ({error})")));
+		},
+	};
 	let deadline = Instant::now() + PROBE_TIMEOUT;
 	let status = loop {
 		match child.try_wait() {

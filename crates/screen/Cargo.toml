@@ -16,9 +16,11 @@ stencil-color.workspace = true
 stencil-image.workspace = true
 tracing.workspace = true
 
-# Hosting a screen: the session engine's thread and its queues.
+# Hosting a screen: the session engine's thread, its queues and the pool that
+# encodes big frames.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
 crossbeam-channel.workspace = true
+stencil-thread.workspace = true
 
 # macOS hosts.
 [target.'cfg(target_os = "macos")'.dependencies]

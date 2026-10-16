@@ -356,6 +356,7 @@ mod worker {
 	};
 
 	use parking_lot::{Condvar, Mutex, MutexGuard};
+	use stencil_thread::{Builder, Qos};
 	use stencil_ui::{NodeId, SpellChecker, SpellRequest};
 
 	use crate::Wake;
@@ -414,9 +415,8 @@ mod worker {
 		pub(super) fn start(wake: Wake) -> Self {
 			let shared = Arc::new(Shared::default());
 			let thread = Arc::clone(&shared);
-			let spawned = std::thread::Builder::new()
-				.name("stencil-spelling".to_owned())
-				.spawn(move || run(&thread, &*wake));
+			let spawned =
+				Builder::new("stencil-spelling", Qos::User).spawn(move || run(&thread, &*wake));
 			if let Err(err) = spawned {
 				tracing::error!(error = %err, "cannot start the spelling thread");
 			}

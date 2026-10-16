@@ -505,13 +505,14 @@ fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 fn remove(app: &mut Tern, old: FileRef) {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if kernel::runs_here(old.host) {
-		let spawned = std::thread::Builder::new()
-			.name(String::from("notebook-remove"))
-			.spawn(move || {
-				if let Err(e) = host::remove(&old.path) {
-					tracing::warn!(path = %old.path.display(), error = %e, "renamed notebook not removed");
-				}
-			});
+		let spawned =
+			stencil_thread::Builder::new("notebook-remove", stencil_thread::Qos::Background).spawn(
+				move || {
+					if let Err(e) = host::remove(&old.path) {
+						tracing::warn!(path = %old.path.display(), error = %e, "renamed notebook not removed");
+					}
+				},
+			);
 		if let Err(e) = spawned {
 			tracing::warn!(error = %e, "renamed notebook not removed");
 		}
@@ -964,9 +965,8 @@ fn export_here(app: &mut Tern, nb: Notebook, what: Export, path: &Path) {
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let wake = app.notebooks.wake();
 	let target = path.to_path_buf();
-	let spawned = std::thread::Builder::new()
-		.name(String::from("notebook-export"))
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("notebook-export", stencil_thread::Qos::User).spawn(move || {
 			let _ = tx.send(store::export_to(&nb, what, &target));
 			wake();
 		});

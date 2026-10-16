@@ -16,6 +16,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_thread::{Builder, Qos};
+
 use super::{Error, Job, Meta, folded::Folder};
 
 /// The tool, looked up on `PATH`.
@@ -442,8 +444,7 @@ fn find_perf() -> Option<PathBuf> {
 /// blocks writing it; [`collect`] takes the text.
 fn drain(pipe: Option<ChildStderr>) -> Option<JoinHandle<String>> {
 	let mut pipe = pipe?;
-	std::thread::Builder::new()
-		.name(String::from("perf-stderr"))
+	Builder::new("perf-stderr", Qos::User)
 		.spawn(move || {
 			let mut bytes = Vec::new();
 			let _ = pipe.by_ref().take(STDERR_CAP).read_to_end(&mut bytes);

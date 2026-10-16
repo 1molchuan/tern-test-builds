@@ -663,17 +663,19 @@ mod tests {
 		use std::io::{Read as _, Write as _};
 		let serve = |answer: &'static str| {
 			let (client, mut server) = UnixStream::pair().expect("pair");
-			let request = std::thread::spawn(move || {
-				let mut request = Vec::new();
-				let mut buf = [0; 1024];
-				while !request.ends_with(b"\r\n\r\n") {
-					let n = server.read(&mut buf).expect("read");
-					assert_ne!(n, 0, "the request ends");
-					request.extend_from_slice(&buf[..n]);
-				}
-				server.write_all(answer.as_bytes()).expect("write");
-				String::from_utf8(request).expect("utf-8")
-			});
+			let request = stencil_thread::Builder::new("test-tailscaled", stencil_thread::Qos::User)
+				.spawn(move || {
+					let mut request = Vec::new();
+					let mut buf = [0; 1024];
+					while !request.ends_with(b"\r\n\r\n") {
+						let n = server.read(&mut buf).expect("read");
+						assert_ne!(n, 0, "the request ends");
+						request.extend_from_slice(&buf[..n]);
+					}
+					server.write_all(answer.as_bytes()).expect("write");
+					String::from_utf8(request).expect("utf-8")
+				})
+				.expect("spawn");
 			(client, request)
 		};
 		let deadline = Instant::now() + PATIENCE;

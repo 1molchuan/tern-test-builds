@@ -12,6 +12,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	Spawn, TermError,
@@ -267,24 +268,22 @@ fn hang_up(pid: libc::pid_t) {
 	}
 	// SAFETY: signals this process's own child, unreaped so its pid is its.
 	unsafe { libc::kill(pid, libc::SIGHUP) };
-	let reaper = std::thread::Builder::new()
-		.name(String::from("stencil-term-reap"))
-		.spawn(move || {
-			for _ in 0..4 {
-				if reaped(pid) {
-					return;
-				}
-				std::thread::sleep(std::time::Duration::from_millis(50));
+	let reaper = Builder::new("stencil-term-reap", Qos::Background).spawn(move || {
+		for _ in 0..4 {
+			if reaped(pid) {
+				return;
 			}
-			if !reaped(pid) {
-				let mut status = 0;
-				// SAFETY: as above; the blocking wait reaps it once killed.
-				unsafe {
-					libc::kill(pid, libc::SIGKILL);
-					libc::waitpid(pid, &raw mut status, 0);
-				}
+			std::thread::sleep(std::time::Duration::from_millis(50));
+		}
+		if !reaped(pid) {
+			let mut status = 0;
+			// SAFETY: as above; the blocking wait reaps it once killed.
+			unsafe {
+				libc::kill(pid, libc::SIGKILL);
+				libc::waitpid(pid, &raw mut status, 0);
 			}
-		});
+		}
+	});
 	if let Err(e) = reaper {
 		tracing::warn!(error = %e, pid, "cannot start pty reaper");
 		// SAFETY: as above.

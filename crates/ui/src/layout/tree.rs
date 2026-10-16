@@ -418,8 +418,7 @@ impl Tree<'_> {
 		}
 		let data = &self.doc.nodes[n].layout.data;
 		let kind = data.kind;
-		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
-			&& self.doc.virtuals.contains_key(&n)
+		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid) && self.doc.virtuals.contains_key(&n)
 		{
 			return self.virtual_layout(n, inputs);
 		}
@@ -496,7 +495,9 @@ impl Tree<'_> {
 		let viewport = self.doc.viewport;
 		let calc = |ptr, basis| convert::resolve_calc(ptr, basis, viewport);
 		let style = &self.doc.nodes[n].layout.data.style;
-		let padding = style.padding.resolve_or_zero(inputs.parent_size.width, calc);
+		let padding = style
+			.padding
+			.resolve_or_zero(inputs.parent_size.width, calc);
 		let border = style.border.resolve_or_zero(inputs.parent_size.width, calc);
 		let pb = (padding + border).sum_axes();
 		let mut own_inputs = inputs;
@@ -538,10 +539,7 @@ impl Tree<'_> {
 					let node = &self.doc.nodes[c];
 					let data = &node.layout.data;
 					if data.absolute
-						|| matches!(
-							data.kind,
-							Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents
-						)
+						|| matches!(data.kind, Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents)
 						|| (c != group.item && node.pseudo.is_some())
 					{
 						continue;
@@ -562,10 +560,7 @@ impl Tree<'_> {
 					let c = self.doc.nodes[n].children[index];
 					let data = &mut self.doc.nodes[c].layout.data;
 					if data.absolute
-						|| matches!(
-							data.kind,
-							Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents
-						)
+						|| matches!(data.kind, Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents)
 					{
 						continue;
 					}
@@ -997,9 +992,7 @@ impl Tree<'_> {
 		} else {
 			std::mem::take(&mut self.doc.nodes[n].layout.anonymous)
 		};
-		if kind != Kind::Input && !own_ifc
-			&& self.doc.nodes[n].layout.inline.take().is_some()
-		{
+		if kind != Kind::Input && !own_ifc && self.doc.nodes[n].layout.inline.take().is_some() {
 			self.doc.changed_layout(n);
 		}
 		let button = self.doc.nodes[n].tag() == Some(Tag::Button);
@@ -1401,7 +1394,10 @@ impl Tree<'_> {
 			|| ml.parent != Some(item)
 			|| [ml.x, ml.y, ml.width, ml.height] != rect
 			|| ml.symbol.is_some()
-			|| !ml.inline.as_ref().is_some_and(|old| old.paragraph == paragraph);
+			|| !ml
+				.inline
+				.as_ref()
+				.is_some_and(|old| old.paragraph == paragraph);
 		[ml.x, ml.y, ml.width, ml.height] = rect;
 		ml.border = [0.0; 4];
 		ml.padding = [0.0; 4];

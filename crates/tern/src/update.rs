@@ -1202,8 +1202,7 @@ impl Updater {
 	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = crossbeam_channel::unbounded();
 		let (tx, events) = crossbeam_channel::unbounded();
-		std::thread::Builder::new()
-			.name(String::from("tern-update"))
+		stencil_thread::Builder::new("tern-update", stencil_thread::Qos::Background)
 			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
 		Ok(Self { jobs, events })
 	}
@@ -2012,65 +2011,67 @@ pub(crate) mod tests {
 		let patches = Arc::clone(&index.patches);
 		let queries = Arc::clone(&index.queries);
 		let asked = Arc::clone(&index.asked);
-		std::thread::spawn(move || {
-			for stream in listener.incoming().flatten() {
-				let mut reader = io::BufReader::new(&stream);
-				let (mut line, mut head) = (String::new(), String::new());
-				while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-					head.push_str(&line);
-					line.clear();
-				}
-				let path = head
-					.split_whitespace()
-					.nth(1)
-					.unwrap_or_default()
-					.to_owned();
-				if path.starts_with("/api/") {
-					asked.lock().push(
-						path
-							.split_once('?')
-							.map_or(path.as_str(), |(p, _)| p)
-							.to_owned(),
-					);
-				}
-				// Exactly the version every answer names, 0.1.0, is published.
-				let (status, body) = if path.starts_with("/api/products/tern/versions/0.1.0/") {
-					("200 OK", latest.clone().into_bytes())
-				} else if path.starts_with("/api/products/tern/latest/") {
-					queries
-						.lock()
-						.push(path.split_once('?').map_or_default(|(_, q)| q.to_owned()));
-					if head
-						.to_ascii_lowercase()
-						.contains("authorization: bearer good")
-					{
-						let body = if pending.load(Ordering::SeqCst) {
-							&latest_pending
-						} else {
-							&latest
-						};
-						("200 OK", body.clone().into_bytes())
-					} else {
-						("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
+		stencil_thread::Builder::new("fake-update-index", stencil_thread::Qos::User)
+			.spawn(move || {
+				for stream in listener.incoming().flatten() {
+					let mut reader = io::BufReader::new(&stream);
+					let (mut line, mut head) = (String::new(), String::new());
+					while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+						head.push_str(&line);
+						line.clear();
 					}
-				} else if path.starts_with("/files/") {
-					counter.fetch_add(1, Ordering::SeqCst);
-					("200 OK", bytes.clone())
-				} else if path == "/patches/p" {
-					patches.fetch_add(1, Ordering::SeqCst);
-					("200 OK", patch.clone())
-				} else {
-					("404 Not Found", Vec::new())
-				};
-				let mut out = &stream;
-				let _ = write!(
-					out,
-					"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-					body.len()
-				);
-				let _ = out.write_all(&body);
-			}
-		});
+					let path = head
+						.split_whitespace()
+						.nth(1)
+						.unwrap_or_default()
+						.to_owned();
+					if path.starts_with("/api/") {
+						asked.lock().push(
+							path
+								.split_once('?')
+								.map_or(path.as_str(), |(p, _)| p)
+								.to_owned(),
+						);
+					}
+					// Exactly the version every answer names, 0.1.0, is published.
+					let (status, body) = if path.starts_with("/api/products/tern/versions/0.1.0/") {
+						("200 OK", latest.clone().into_bytes())
+					} else if path.starts_with("/api/products/tern/latest/") {
+						queries
+							.lock()
+							.push(path.split_once('?').map_or_default(|(_, q)| q.to_owned()));
+						if head
+							.to_ascii_lowercase()
+							.contains("authorization: bearer good")
+						{
+							let body = if pending.load(Ordering::SeqCst) {
+								&latest_pending
+							} else {
+								&latest
+							};
+							("200 OK", body.clone().into_bytes())
+						} else {
+							("401 Unauthorized", br#"{"error":"unauthenticated"}"#.to_vec())
+						}
+					} else if path.starts_with("/files/") {
+						counter.fetch_add(1, Ordering::SeqCst);
+						("200 OK", bytes.clone())
+					} else if path == "/patches/p" {
+						patches.fetch_add(1, Ordering::SeqCst);
+						("200 OK", patch.clone())
+					} else {
+						("404 Not Found", Vec::new())
+					};
+					let mut out = &stream;
+					let _ = write!(
+						out,
+						"HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+						body.len()
+					);
+					let _ = out.write_all(&body);
+				}
+			})
+			.expect("spawn");
 		index
 	}
 

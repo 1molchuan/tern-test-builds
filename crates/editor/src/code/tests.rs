@@ -562,8 +562,7 @@ mod pointer {
 	fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 		let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
-		let send =
-			|app: &mut App, event: InputEvent| Ui::handle_input(app, |a| &mut a.ui, event);
+		let send = |app: &mut App, event: InputEvent| Ui::handle_input(app, |a| &mut a.ui, event);
 		let down = |(x, y): (f32, f32)| InputEvent::PointerDown {
 			x,
 			y,

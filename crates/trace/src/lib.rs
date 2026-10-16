@@ -93,8 +93,8 @@
 //!   where it is handled, not on its way up.
 //! - Futures take a span with `.instrument(span)`; an entered guard never lives
 //!   across an `.await`.
-//! - Threads are named (`std::thread::Builder::name`): profiles and log lines
-//!   show the name.
+//! - Threads are named (`stencil_thread::Builder::new` takes the name; pool
+//!   threads are `stencil-<class>-N`): profiles and log lines show the name.
 //! - Never log secrets or people's content: tokens, keys, passwords, cookies,
 //!   clipboard, terminal input and output, file contents, environment values,
 //!   command lines of the user's own commands (their program name is fine),

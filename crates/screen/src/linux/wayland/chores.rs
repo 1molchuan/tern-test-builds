@@ -18,6 +18,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use zbus::{
 	blocking::Connection,
 	zvariant::{self, OwnedObjectPath, Value},
@@ -105,8 +106,7 @@ impl Chores {
 		rx: crossbeam_channel::Receiver<Chore>,
 	) -> io::Result<Self> {
 		let (stop, stopped) = crossbeam_channel::bounded(1);
-		let thread = std::thread::Builder::new()
-			.name("stencil-screen-chores".to_owned())
+		let thread = Builder::new("stencil-screen-chores", Qos::User)
 			.spawn(move || run(&conn, &session, clipboard.as_deref(), &rx, &stopped))?;
 		Ok(Self { tx, stop, thread: Some(thread) })
 	}
@@ -300,12 +300,14 @@ mod tests {
 	#[test]
 	fn reads_what_a_writer_sends_until_it_closes() {
 		let (read, write) = pipe();
-		let writer = std::thread::spawn(move || {
-			let mut write = File::from(write);
-			write.write_all("héllo ".as_bytes()).expect("write");
-			std::thread::sleep(Duration::from_millis(20));
-			write.write_all(b"world").expect("write");
-		});
+		let writer = Builder::new("chores-test-writer", Qos::User)
+			.spawn(move || {
+				let mut write = File::from(write);
+				write.write_all("héllo ".as_bytes()).expect("write");
+				std::thread::sleep(Duration::from_millis(20));
+				write.write_all(b"world").expect("write");
+			})
+			.expect("start the writer");
 		let bytes = read_all(read, Instant::now() + Duration::from_secs(5)).expect("read");
 		writer.join().expect("writer");
 		assert_eq!(String::from_utf8(bytes).expect("utf-8"), "héllo world");

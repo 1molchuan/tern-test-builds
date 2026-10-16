@@ -33,34 +33,36 @@ impl Stub {
 		let routes: Routes = Arc::default();
 		let asked: Arc<Mutex<Vec<String>>> = Arc::default();
 		let (served, log) = (Arc::clone(&routes), Arc::clone(&asked));
-		std::thread::spawn(move || {
-			for mut stream in listener.incoming().flatten() {
-				let mut reader = BufReader::new(&stream);
-				let (mut line, mut head) = (String::new(), String::new());
-				while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-					head.push_str(&line);
-					line.clear();
+		stencil_thread::Builder::new("fake-omp-server", stencil_thread::Qos::User)
+			.spawn(move || {
+				for mut stream in listener.incoming().flatten() {
+					let mut reader = BufReader::new(&stream);
+					let (mut line, mut head) = (String::new(), String::new());
+					while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+						head.push_str(&line);
+						line.clear();
+					}
+					let target = head
+						.split_whitespace()
+						.nth(1)
+						.unwrap_or_default()
+						.to_owned();
+					log.lock().push(target.clone());
+					let path = target.split_once('?').map_or(target.as_str(), |(p, _)| p);
+					let (status, body) = served
+						.lock()
+						.get(path)
+						.cloned()
+						.unwrap_or_else(|| (404, br#"{"error":"not_found"}"#.to_vec()));
+					let head = format!(
+						"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+						body.len()
+					);
+					let _ = stream.write_all(head.as_bytes());
+					let _ = stream.write_all(&body);
 				}
-				let target = head
-					.split_whitespace()
-					.nth(1)
-					.unwrap_or_default()
-					.to_owned();
-				log.lock().push(target.clone());
-				let path = target.split_once('?').map_or(target.as_str(), |(p, _)| p);
-				let (status, body) = served
-					.lock()
-					.get(path)
-					.cloned()
-					.unwrap_or_else(|| (404, br#"{"error":"not_found"}"#.to_vec()));
-				let head = format!(
-					"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-					body.len()
-				);
-				let _ = stream.write_all(head.as_bytes());
-				let _ = stream.write_all(&body);
-			}
-		});
+			})
+			.expect("spawn");
 		Self { base, routes, asked }
 	}
 
@@ -789,10 +791,12 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 		let (jobs, rx) = crossbeam_channel::unbounded::<Job>();
 		let (tx, events) = crossbeam_channel::unbounded();
 		let root = root.clone();
-		let thread = std::thread::spawn(move || {
-			let wake: Wake = Arc::new(|| {});
-			run(Some(root), "http://127.0.0.1:9", NOWHERE, &rx, &tx, &wake);
-		});
+		let thread = stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
+			.spawn(move || {
+				let wake: Wake = Arc::new(|| {});
+				run(Some(root), "http://127.0.0.1:9", NOWHERE, &rx, &tx, &wake);
+			})
+			.expect("spawn");
 		// The thread reports before it waits for work; no work ends it.
 		std::thread::sleep(Duration::from_millis(300));
 		drop(jobs);

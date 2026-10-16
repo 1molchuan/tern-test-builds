@@ -24,6 +24,7 @@ web-time.workspace = true
 crossbeam-channel.workspace = true
 onig.workspace = true
 rusqlite.workspace = true
+stencil-thread.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

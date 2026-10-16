@@ -21,9 +21,10 @@ pub(crate) fn launch_start(
 ) -> std::io::Result<()> {
 	launch_start_with(dir, script, env, log, |command| {
 		let mut child = command.spawn()?;
-		std::thread::spawn(move || {
-			let _ = child.wait();
-		});
+		stencil_thread::Builder::new("tern-remote-boot-reap", stencil_thread::Qos::Background)
+			.spawn(move || {
+				let _ = child.wait();
+			})?;
 		Ok(())
 	})
 }

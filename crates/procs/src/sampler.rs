@@ -235,12 +235,14 @@ mod tests {
 		sampler.sample();
 		// A fixed amount of work rather than a span of time: however loaded
 		// the machine, it adds to the process's CPU time.
-		let spin = std::thread::spawn(|| {
-			let mut n = 0u64;
-			for _ in 0..100_000_000u64 {
-				n = std::hint::black_box(n.wrapping_add(1));
-			}
-		});
+		let spin = stencil_thread::Builder::new("procs-test-spin", stencil_thread::Qos::User)
+			.spawn(|| {
+				let mut n = 0u64;
+				for _ in 0..100_000_000u64 {
+					n = std::hint::black_box(n.wrapping_add(1));
+				}
+			})
+			.expect("start the spinning thread");
 		spin.join().unwrap();
 		let snapshot = sampler.sample();
 		let me = find(&snapshot, std::process::id()).expect("own process listed");

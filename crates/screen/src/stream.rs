@@ -2,6 +2,7 @@
 //! ([`Grid`]), scaled to fit, compared with what the viewer has, encoded.
 
 use stencil_color::{Rgb8, Rgba8};
+use stencil_thread::{Qos, pool};
 
 use crate::{
 	Rect,
@@ -166,13 +167,13 @@ pub struct Stream {
 	tiles:      Grid,
 	/// Rects to rescale, then tiles that differ from `sent`.
 	rects:      Vec<Rect>,
-	/// Per-thread scratch.
+	/// Per-job scratch.
 	workers:    Vec<Worker>,
-	/// Threads a big frame splits across.
+	/// Jobs a big frame splits into, one a core (at most 8).
 	threads:    usize,
 }
 
-/// One encoding thread's scratch.
+/// One encoding job's scratch.
 #[derive(Default)]
 struct Worker {
 	/// A tile's BGRX pixels, packed.
@@ -362,30 +363,20 @@ pub fn fitted(width: u32, height: u32, fit: Option<[u32; 2]>) -> [u32; 2] {
 	}
 }
 
-/// Runs `jobs` (the first on this thread, the rest on threads of their own)
-/// and returns when all are done. A job whose thread has not taken it yet
-/// when this one is free, or never starts, runs here.
+/// Runs `jobs` and returns when all are done: a lone job on this thread,
+/// several on the user pool.
 fn parallel<F: FnOnce() + Send>(jobs: impl Iterator<Item = F>) {
-	let slots: Vec<parking_lot::Mutex<Option<F>>> =
-		jobs.map(|job| parking_lot::Mutex::new(Some(job))).collect();
-	let run = |slot: &parking_lot::Mutex<Option<F>>| {
-		let job = slot.lock().take();
-		if let Some(job) = job {
+	let mut jobs: Vec<F> = jobs.collect();
+	if jobs.len() <= 1 {
+		if let Some(job) = jobs.pop() {
 			job();
 		}
-	};
-	if slots.len() <= 1 {
-		slots.iter().for_each(run);
 		return;
 	}
-	std::thread::scope(|scope| {
-		for slot in &slots[1..] {
-			// A thread that does not start leaves its job to the loop below.
-			let _ = std::thread::Builder::new()
-				.name("stencil-screen-work".into())
-				.spawn_scoped(scope, move || run(slot));
+	pool(Qos::User).scope(|scope| {
+		for job in jobs {
+			scope.spawn(move |_| job());
 		}
-		slots.iter().for_each(run);
 	});
 }
 

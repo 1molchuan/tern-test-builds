@@ -51,8 +51,7 @@ pub fn install(window: bool) {
 			// On a thread of its own: the box's message loop would run this
 			// thread's window procedure, which the panic may have interrupted
 			// with the window's state borrowed.
-			let shown = std::thread::Builder::new()
-				.name(String::from("tern-crash-box"))
+			let shown = stencil_thread::Builder::new("tern-crash-box", stencil_thread::Qos::User)
 				.spawn(move || stencil_platform::console::alert("Tern", &message));
 			if let Ok(shown) = shown {
 				let _ = shown.join();

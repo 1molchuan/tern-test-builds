@@ -10,6 +10,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::{Error, Profile, Wake};
 
@@ -168,12 +169,10 @@ impl Drop for Recording {
 
 /// Runs `job` on a thread: the platform's recorder, then [`super::load`].
 fn spawn(job: &Arc<Job>) {
-	let started = std::thread::Builder::new()
-		.name(String::from("profile-record"))
-		.spawn({
-			let job = Arc::clone(job);
-			move || run(&job)
-		});
+	let started = Builder::new("profile-record", Qos::User).spawn({
+		let job = Arc::clone(job);
+		move || run(&job)
+	});
 	if let Err(err) = started {
 		finish(job, Err(Error::Failed(format!("Cannot start the recording thread: {err}"))));
 	}

@@ -13,6 +13,8 @@ use std::{
 	ffi::{CStr, CString, c_char, c_int, c_uint, c_void},
 };
 
+use stencil_thread::{Qos, pool};
+
 use super::dl::{Library, api};
 
 /// A `GCallback`: any handler, cast to the signal's signature by GObject.
@@ -278,8 +280,9 @@ impl Glib {
 		unsafe { (self.api.g_source_remove)(id) };
 	}
 
-	/// Runs `work` on a thread of its own, then `then` with its result on
-	/// this (the main) thread, from the context's dispatch.
+	/// Runs `work`, short and CPU-bound (encoding a capture), on the user
+	/// pool ([`pool`]), then `then` with its result on this (the main)
+	/// thread, from the context's dispatch.
 	pub fn off_main<T: Send + 'static>(
 		&self,
 		work: impl FnOnce() -> T + Send + 'static,
@@ -309,18 +312,15 @@ impl Glib {
 			);
 		});
 		let idle = self.api.g_idle_add_full;
-		std::thread::Builder::new()
-			.name("stencil-web-work".into())
-			.spawn(move || {
-				tracing::debug!(ticket, "web worker started");
-				let done: Box<Done> = Box::new((ticket, Box::new(work())));
-				// SAFETY: `g_idle_add_full` may be called from any thread; it
-				// wakes the default context, whose dispatch (the main thread)
-				// runs `deliver` once with the box.
-				unsafe { idle(PRIORITY_DEFAULT, deliver, Box::into_raw(done).cast(), None) };
-				tracing::debug!(ticket, "web worker finished");
-			})
-			.expect("cannot spawn the web worker thread");
+		pool(Qos::User).spawn(move || {
+			tracing::debug!(ticket, "web work started");
+			let done: Box<Done> = Box::new((ticket, Box::new(work())));
+			// SAFETY: `g_idle_add_full` may be called from any thread; it
+			// wakes the default context, whose dispatch (the main thread)
+			// runs `deliver` once with the box.
+			unsafe { idle(PRIORITY_DEFAULT, deliver, Box::into_raw(done).cast(), None) };
+			tracing::debug!(ticket, "web work finished");
+		});
 	}
 }
 

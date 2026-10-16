@@ -6,11 +6,11 @@ use std::{
 	io::{self, Write},
 	path::{Path, PathBuf},
 	sync::{Arc, OnceLock},
-	thread,
 	time::Duration,
 };
 
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::{Builder, Qos};
 use tracing::{Level, Metadata};
 use tracing_subscriber::fmt::{MakeWriter, format::Writer, time::FormatTime};
 
@@ -76,9 +76,7 @@ impl LogFile {
 			disk:    Mutex::new(disk),
 		});
 		let writer = Arc::clone(&shared);
-		thread::Builder::new()
-			.name("stencil-log".to_owned())
-			.spawn(move || writer.run())?;
+		Builder::new("stencil-log", Qos::Background).spawn(move || writer.run())?;
 		let _ = LOG.set(Arc::clone(&shared));
 		Ok(Self(shared))
 	}

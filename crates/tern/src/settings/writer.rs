@@ -4,7 +4,7 @@
 //! one still waiting; a failed write is kept for [`take_failure`] and wakes
 //! the window that saved. Every window of the process shares the thread.
 
-use std::{path::PathBuf, sync::LazyLock, thread};
+use std::{path::PathBuf, sync::LazyLock};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use stencil_window::Wake;
@@ -36,8 +36,7 @@ static STATE: LazyLock<(Mutex<State>, Condvar)> = LazyLock::new(Default::default
 /// Whether the thread runs, started by the first save (`false`: it could
 /// not start, saves write on the saver's thread).
 static STARTED: LazyLock<bool> = LazyLock::new(|| {
-	thread::Builder::new()
-		.name(String::from("tern-settings"))
+	stencil_thread::Builder::new("tern-settings", stencil_thread::Qos::Background)
 		.spawn(run)
 		.inspect_err(|error| tracing::warn!(%error, "cannot start the settings writer"))
 		.is_ok()

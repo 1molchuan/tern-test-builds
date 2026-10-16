@@ -11,11 +11,11 @@ use std::{
 	io::{self, BufRead, BufReader, Read},
 	path::Path,
 	process::{Command, ExitStatus, Stdio},
-	thread,
 };
 
 use serde::{Deserialize, Serialize};
 use stencil_platform::path::which;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	Dirs,
@@ -241,8 +241,7 @@ fn forward(
 	reader: impl Read + Send + 'static,
 	tx: crossbeam_channel::Sender<String>,
 ) -> io::Result<()> {
-	thread::Builder::new()
-		.name("acp-install-output".into())
+	Builder::new("acp-install-output", Qos::User)
 		.spawn(move || {
 			let mut reader = BufReader::new(reader);
 			let mut line = Vec::new();

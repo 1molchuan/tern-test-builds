@@ -19,6 +19,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::port::Port;
 
@@ -64,9 +65,7 @@ pub(super) fn get() -> std::io::Result<&'static Poller> {
 	let (woken, wake) = std::io::pipe()?;
 	stencil_platform::fd::set_nonblocking(&woken)?;
 	stencil_platform::fd::set_nonblocking(&wake)?;
-	thread::Builder::new()
-		.name("term-pty-poller".into())
-		.spawn(move || run(POLLER.wait(), &woken))?;
+	Builder::new("term-pty-poller", Qos::User).spawn(move || run(POLLER.wait(), &woken))?;
 	Ok(POLLER.get_or_init(|| Poller { watched: Mutex::new(Vec::new()), wake }))
 }
 
@@ -116,7 +115,6 @@ impl Poller {
 /// The poller thread: waits for what [`Poller::watched`] names and hands
 /// each port that became ready to it.
 fn run(poller: &Poller, woken: &PipeReader) {
-	stencil_platform::thread::user_initiated();
 	tracing::debug!("pty poller started");
 	let mut fds: Vec<libc::pollfd> = Vec::new();
 	let mut ports: Vec<(Arc<Port>, bool, bool)> = Vec::new();

@@ -28,6 +28,7 @@ use std::{
 };
 
 use parking_lot::{Mutex, RwLock};
+use stencil_thread::{Builder, Qos};
 use tracing::{
 	Metadata, Subscriber,
 	field::{Field, Visit},
@@ -101,8 +102,7 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let dependencies = dependency_level(&filter);
 	set_filter(Some(filter));
 	crate::native::set_profile_dependencies(Some(dependencies));
-	let spawned = thread::Builder::new()
-		.name("stencil-profile".to_owned())
+	let spawned = Builder::new("stencil-profile", Qos::Background)
 		.spawn(move || write_until_stopped(generation));
 	if let Err(e) = spawned {
 		stop();
@@ -612,8 +612,7 @@ mod tests {
 				let _inner = tracing::trace_span!("paint").entered();
 			}
 			let worker = dispatch.clone();
-			thread::Builder::new()
-				.name("worker".to_owned())
+			Builder::new("worker", Qos::User)
 				.spawn(move || {
 					tracing::dispatcher::with_default(&worker, || {
 						let _job = tracing::debug_span!("job").entered();

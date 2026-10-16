@@ -124,8 +124,7 @@ impl Exists {
 		}
 		let (tx, asks) = crossbeam_channel::unbounded();
 		let (answers, rx) = crossbeam_channel::unbounded();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-links"))
+		let spawned = stencil_thread::Builder::new("tern-links", stencil_thread::Qos::User)
 			.spawn(move || work(&asks, &answers, &wake));
 		match spawned {
 			Ok(_) => {

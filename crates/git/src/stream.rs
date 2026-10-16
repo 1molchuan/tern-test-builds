@@ -19,6 +19,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	Encoding, GitError, Repo,
@@ -390,9 +391,14 @@ pub fn diff(
 	let cancel = AtomicBool::new(false);
 	let encoding = repo.config.encoding;
 	let (mut sent, mut last) = ([0, 0], None);
-	let (old, new) = std::thread::scope(|scope| {
-		let old = scope.spawn(|| read_source(repo, &stream, Side::Old, &old_source, &cancel));
-		let new = scope.spawn(|| read_source(repo, &stream, Side::New, &new_source, &cancel));
+	let readers = std::thread::scope(|scope| -> std::io::Result<_> {
+		// The sides block on files and `git cat-file` pipes: a thread each.
+		let old = Builder::new("git-diff-old", Qos::User)
+			.spawn_scoped(scope, || read_source(repo, &stream, Side::Old, &old_source, &cancel))?;
+		let new = Builder::new("git-diff-new", Qos::User)
+			.spawn_scoped(scope, || read_source(repo, &stream, Side::New, &new_source, &cancel))
+			// Stops the old side's reader, which the scope then waits for.
+			.inspect_err(|_| cancel.store(true, Ordering::Relaxed))?;
 		let mut next = Instant::now() + TICK;
 		while !(old.is_finished() && new.is_finished()) {
 			std::thread::sleep(POLL);
@@ -405,8 +411,11 @@ pub fn diff(
 				emit_update(&stream, &mut sent, &mut last, encoding, emit);
 			}
 		}
-		(join(old), join(new))
+		Ok((join(old), join(new)))
 	});
+	let (old, new) = readers.inspect_err(|error| {
+		tracing::warn!(error = %error, "cannot start a diff reader thread");
+	})?;
 	if cancel.load(Ordering::Relaxed) {
 		return Ok(None);
 	}

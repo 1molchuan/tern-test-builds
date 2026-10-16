@@ -42,7 +42,6 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread,
 	time::{Duration, Instant, SystemTime},
 };
 #[cfg(unix)]
@@ -935,8 +934,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
 	}
 	if let Some(dir) = profile::blob_cache() {
-		thread::Builder::new()
-			.name("tern-daemon-prune".into())
+		stencil_thread::Builder::new("tern-daemon-prune", stencil_thread::Qos::Background)
 			.spawn(move || {
 				if let Err(error) = stencil_term::prune_blob_cache(&dir, profile::BLOB_CACHE_BYTES) {
 					tracing::warn!(path = %dir.display(), error = %error, "cannot prune the blob cache");
@@ -1027,9 +1025,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 /// Starts the accept thread: each window gets a reader thread (requests to
 /// the loop) and a writer thread (frames from the loop).
 fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
-	thread::Builder::new()
-		.name("tern-daemon-accept".into())
-		.spawn(move || {
+	stencil_thread::Builder::new("tern-daemon-accept", stencil_thread::Qos::User).spawn(
+		move || {
 			for (id, stream) in (1u64..).zip(listener) {
 				let stream = match stream {
 					Ok(stream) => stream,
@@ -1053,87 +1050,89 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 					continue;
 				}
 				let mut writer = stream;
-				let writer_thread = thread::Builder::new()
-					.name("tern-daemon-write".into())
-					.spawn(move || {
-						stencil_platform::thread::user_initiated();
-						while let Ok(frame) = queue.recv() {
-							if let Err(error) = wire::write_frame(&mut writer, &frame) {
-								tracing::debug!(id, error = %error, "daemon client writer ended");
-								break;
+				let writer_thread =
+					stencil_thread::Builder::new("tern-daemon-write", stencil_thread::Qos::User).spawn(
+						move || {
+							while let Ok(frame) = queue.recv() {
+								if let Err(error) = wire::write_frame(&mut writer, &frame) {
+									tracing::debug!(id, error = %error, "daemon client writer ended");
+									break;
+								}
 							}
-						}
-						let _ = writer.shutdown(std::net::Shutdown::Both);
-					});
+							let _ = writer.shutdown(std::net::Shutdown::Both);
+						},
+					);
 				if let Err(error) = writer_thread {
 					tracing::error!(id, error = %error, "cannot start daemon client writer");
 				}
-				let reader_thread = thread::Builder::new()
-					.name("tern-daemon-read".into())
-					.spawn(move || {
-						// Every key typed into a pane crosses this thread.
-						stencil_platform::thread::user_initiated();
-						// Picked by the first frame.
-						let mut is_json = None;
-						loop {
-							let note = match wire::read_frame(&mut reader) {
-								Ok(payload) => {
-									let _span = tracing::trace_span!(
-										"daemon_decode",
-										id,
-										kind = payload.first().copied(),
-										bytes = payload.len()
-									)
-									.entered();
-									let decoded = if *is_json.get_or_insert_with(|| json::opens(&payload)) {
-										json::decode(&payload).map(|message| match message {
-											json::Message::Hello => Note::JsonHello(id),
-											json::Message::Browser { id: op, json } => {
-												Note::Request(id, Request::Browser { id: op, json })
-											},
-											json::Message::Fork { id: op_id, op } => {
-												Note::Fork { client: id, id: op_id, op }
-											},
-										})
-									} else {
-										Request::decode(Bytes::from(payload))
-											.map(|request| Note::Request(id, request))
-									};
-									match decoded {
-										Ok(note) => note,
-										Err(DecodeError::Unknown) => {
-											tracing::debug!(id, "request of a newer protocol ignored");
-											continue;
+				let reader_thread = stencil_thread::Builder::new(
+					"tern-daemon-read",
+					stencil_thread::Qos::User,
+				)
+				.spawn(move || {
+					// Every key typed into a pane crosses this thread.
+					// Picked by the first frame.
+					let mut is_json = None;
+					loop {
+						let note = match wire::read_frame(&mut reader) {
+							Ok(payload) => {
+								let _span = tracing::trace_span!(
+									"daemon_decode",
+									id,
+									kind = payload.first().copied(),
+									bytes = payload.len()
+								)
+								.entered();
+								let decoded = if *is_json.get_or_insert_with(|| json::opens(&payload)) {
+									json::decode(&payload).map(|message| match message {
+										json::Message::Hello => Note::JsonHello(id),
+										json::Message::Browser { id: op, json } => {
+											Note::Request(id, Request::Browser { id: op, json })
 										},
-										Err(error @ DecodeError::Malformed) => {
-											tracing::warn!(id, error = %error, "malformed daemon request");
-											Note::Gone(id)
+										json::Message::Fork { id: op_id, op } => {
+											Note::Fork { client: id, id: op_id, op }
 										},
-									}
-								},
-								Err(error) => {
-									if !matches!(
-										error.kind(),
-										io::ErrorKind::UnexpectedEof
-											| io::ErrorKind::ConnectionReset
-											| io::ErrorKind::BrokenPipe
-									) {
-										tracing::warn!(id, error = %error, "cannot read daemon request");
-									}
-									Note::Gone(id)
-								},
-							};
-							let gone = matches!(note, Note::Gone(_));
-							if !reader_notes.send(note) || gone {
-								return;
-							}
+									})
+								} else {
+									Request::decode(Bytes::from(payload))
+										.map(|request| Note::Request(id, request))
+								};
+								match decoded {
+									Ok(note) => note,
+									Err(DecodeError::Unknown) => {
+										tracing::debug!(id, "request of a newer protocol ignored");
+										continue;
+									},
+									Err(error @ DecodeError::Malformed) => {
+										tracing::warn!(id, error = %error, "malformed daemon request");
+										Note::Gone(id)
+									},
+								}
+							},
+							Err(error) => {
+								if !matches!(
+									error.kind(),
+									io::ErrorKind::UnexpectedEof
+										| io::ErrorKind::ConnectionReset
+										| io::ErrorKind::BrokenPipe
+								) {
+									tracing::warn!(id, error = %error, "cannot read daemon request");
+								}
+								Note::Gone(id)
+							},
+						};
+						let gone = matches!(note, Note::Gone(_));
+						if !reader_notes.send(note) || gone {
+							return;
 						}
-					});
+					}
+				});
 				if let Err(error) = reader_thread {
 					tracing::error!(id, error = %error, "cannot start daemon client reader");
 				}
 			}
-		})?;
+		},
+	)?;
 	Ok(())
 }
 
@@ -1447,7 +1446,7 @@ impl Daemon {
 	/// output, notices exits, saves the state, until it idles out, polling
 	/// fails, a stop signal arrives or `claim` is lost.
 	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
-		stencil_platform::thread::user_initiated();
+		stencil_thread::set(stencil_thread::Qos::User);
 		let mut checked = Instant::now();
 		let mut followed = Instant::now();
 		#[cfg(unix)]
@@ -2047,8 +2046,7 @@ impl Daemon {
 		if !pane.tmux.asking {
 			pane.tmux.asking = true;
 			let notes = Arc::clone(&self.notes);
-			let asked = thread::Builder::new()
-				.name("tern-daemon-tmux".into())
+			let asked = stencil_thread::Builder::new("tern-daemon-tmux", stencil_thread::Qos::User)
 				.spawn(move || {
 					let answer = tmux::ask(&client);
 					notes.send(Note::Tmux { pane: id, client, answer });
@@ -2818,16 +2816,16 @@ impl Daemon {
 					return;
 				}
 				let tx = client.tx.clone();
-				let found = thread::Builder::new()
-					.name("tern-daemon-git-find".into())
-					.spawn(move || {
-						let found =
-							stencil_git::discover(Path::new(&dir), &config).map(|root| path_string(&root));
-						finds.running.fetch_sub(1, Ordering::AcqRel);
-						if !finds.gone.load(Ordering::Relaxed) {
-							send_git(&tx, id, &GitReply::Found(found));
-						}
-					});
+				let found =
+					stencil_thread::Builder::new("tern-daemon-git-find", stencil_thread::Qos::User)
+						.spawn(move || {
+							let found = stencil_git::discover(Path::new(&dir), &config)
+								.map(|root| path_string(&root));
+							finds.running.fetch_sub(1, Ordering::AcqRel);
+							if !finds.gone.load(Ordering::Relaxed) {
+								send_git(&tx, id, &GitReply::Found(found));
+							}
+						});
 				if let Err(error) = found {
 					client.finds.running.fetch_sub(1, Ordering::AcqRel);
 					let reply = GitReply::Found(Err(error.to_string()));
@@ -3142,18 +3140,18 @@ impl Daemon {
 				let tx = client.tx.clone();
 				let thread_posts = Arc::clone(&posts);
 				let thread_posting = Arc::clone(&posting);
-				let posted = thread::Builder::new()
-					.name("tern-daemon-omp-post".into())
-					.spawn(move || {
-						let result = omp
-							.post(&path, &body, Duration::from_millis(timeout_ms))
-							.map_err(OmpFailure::from);
-						thread_posting.fetch_sub(1, Ordering::AcqRel);
-						let cancelled = thread_posts.tickets.lock().remove(&ticket) != Some(false);
-						if !cancelled && !thread_posts.gone.load(Ordering::Relaxed) {
-							send_omp(&tx, id, &OmpReply::Posted { ticket, result });
-						}
-					});
+				let posted =
+					stencil_thread::Builder::new("tern-daemon-omp-post", stencil_thread::Qos::User)
+						.spawn(move || {
+							let result = omp
+								.post(&path, &body, Duration::from_millis(timeout_ms))
+								.map_err(OmpFailure::from);
+							thread_posting.fetch_sub(1, Ordering::AcqRel);
+							let cancelled = thread_posts.tickets.lock().remove(&ticket) != Some(false);
+							if !cancelled && !thread_posts.gone.load(Ordering::Relaxed) {
+								send_omp(&tx, id, &OmpReply::Posted { ticket, result });
+							}
+						});
 				if let Err(error) = posted {
 					posting.fetch_sub(1, Ordering::AcqRel);
 					posts.tickets.lock().remove(&ticket);
@@ -3496,9 +3494,9 @@ impl Daemon {
 		self.listings.insert((from, id), Arc::clone(&stop));
 		let tx = client.tx.clone();
 		let root = expand_home(path);
-		if let Err(error) = thread::Builder::new()
-			.name("tern-daemon-list".into())
-			.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx))
+		if let Err(error) =
+			stencil_thread::Builder::new("tern-daemon-list", stencil_thread::Qos::User)
+				.spawn(move || list(id, &root, depth, dirs_only, &stop, &tx))
 		{
 			tracing::error!(id, error = %error, "cannot start daemon directory listing");
 		}
@@ -4475,8 +4473,7 @@ fn git_create(client: &Client, id: u64, how: super::git::Create, config: stencil
 		Create::Clone { url, dest } => Create::Clone { url, dest: home(&dest) },
 	};
 	let tx = client.tx.clone();
-	let made = thread::Builder::new()
-		.name("tern-daemon-git-create".into())
+	let made = stencil_thread::Builder::new("tern-daemon-git-create", stencil_thread::Qos::User)
 		.spawn(move || {
 			let created = stencil_git::repos::Create::from(how)
 				.run(&config)
@@ -4549,8 +4546,7 @@ fn retire<T: Send + 'static>(engines: Vec<T>) {
 	if engines.is_empty() {
 		return;
 	}
-	let _ = thread::Builder::new()
-		.name("tern-daemon-close".into())
+	let _ = stencil_thread::Builder::new("tern-daemon-close", stencil_thread::Qos::Background)
 		.spawn(move || drop(engines));
 }
 
@@ -4569,6 +4565,8 @@ fn drain(mut poke: &UnixStream) {
 
 #[cfg(test)]
 mod tests {
+	use std::thread;
+
 	use super::*;
 	use crate::daemon::identity::{Hop, Method};
 
@@ -5604,7 +5602,9 @@ done
 		let tmp = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(&tmp.path().join("d"));
 		let path = socket.clone();
-		thread::spawn(move || serve(&path));
+		stencil_thread::Builder::new("test-daemon", stencil_thread::Qos::User)
+			.spawn(move || serve(&path))
+			.expect("spawn");
 		let mut early = connect(&socket);
 		#[cfg(unix)]
 		{

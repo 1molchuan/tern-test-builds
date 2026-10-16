@@ -89,7 +89,12 @@ impl<K> Item<K> {
 	/// What it adds to the sums: its extent, and the gap after it when it
 	/// takes room.
 	fn span(&self, gap: f32) -> f64 {
-		f64::from(self.extent()) + if self.takes_room() { f64::from(gap) } else { 0.0 }
+		f64::from(self.extent())
+			+ if self.takes_room() {
+				f64::from(gap)
+			} else {
+				0.0
+			}
 	}
 }
 
@@ -558,7 +563,11 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		}
 		// The last item taking room is the `rooms`-th one.
 		let last = self.rooms.within(rooms - 0.5);
-		if count > last { sum - f64::from(self.gap) } else { sum }
+		if count > last {
+			sum - f64::from(self.gap)
+		} else {
+			sum
+		}
 	}
 
 	/// How many of the counts `from..to` satisfy `pred` on their top, `pred`

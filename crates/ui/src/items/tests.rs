@@ -272,7 +272,11 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 	assert_eq!(d.scroll_size(s)[1], 16_000.0);
 	for pass in 0..2 {
 		for step in 0..60 {
-			let y = if pass == 0 { step * 200 } else { 12_000 - step * 200 };
+			let y = if pass == 0 {
+				step * 200
+			} else {
+				12_000 - step * 200
+			};
 			let (row, at) = top_row(&d, s, c);
 			let before = d.node(s).scroll[1];
 			d.scroll_to(s, 0.0, y as f32, ScrollBehavior::Instant);
@@ -284,7 +288,11 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 				frames(&mut d, c, &mut rows, "t", 1);
 				d.end_layout_batch();
 				assert_eq!(d.items_total(c), 16_000.0, "nested batch must not commit");
-				assert_eq!(d.scroll_size(s)[1], 16_000.0, "natural rows must not size the scroll range");
+				assert_eq!(
+					d.scroll_size(s)[1],
+					16_000.0,
+					"natural rows must not size the scroll range"
+				);
 				fit(&mut d, &rows);
 				d.end_layout_batch();
 				assert_eq!(d.scroll_size(s)[1], 16_000.0, "pass {pass}, step {step}");

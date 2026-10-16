@@ -499,8 +499,7 @@ fn loopback(app: &mut Tern, address: &str) -> Result<(), String> {
 	std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
 	let socket = crate::daemon::private_socket(&dir);
 	let path = socket.clone();
-	std::thread::Builder::new()
-		.name(String::from("tern-loopback"))
+	stencil_thread::Builder::new("tern-loopback", stencil_thread::Qos::User)
 		.spawn(move || {
 			if let Err(error) = crate::daemon::serve(&path) {
 				tracing::error!(path = %path.display(), error = %error, "loopback daemon failed");

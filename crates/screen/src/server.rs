@@ -20,6 +20,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	Button, Buttons, Display, Failure, FailureKind, Mods, Rect, Wake,
@@ -139,9 +140,7 @@ impl Server {
 			held: Held::default(),
 			stream: Stream::new(),
 		};
-		let thread = std::thread::Builder::new()
-			.name("stencil-screen".into())
-			.spawn(move || session.run())?;
+		let thread = Builder::new("stencil-screen", Qos::User).spawn(move || session.run())?;
 		Ok(Self { inbox, events, thread: Some(thread) })
 	}
 

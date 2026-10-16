@@ -503,17 +503,22 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let wake = app.session.waker();
 	let secrets = stencil_window::secrets();
-	std::thread::spawn(move || {
-		let result = match op {
-			KeyOp::Read => secrets.get(API_KEY_ACCOUNT).map(|k| k.is_some()),
-			KeyOp::Store(key) => secrets.set(API_KEY_ACCOUNT, key.as_bytes()).map(|()| true),
-			KeyOp::Clear => secrets.delete(API_KEY_ACCOUNT).map(|_| false),
-		};
-		let _ = tx.send(result.map_err(|e| e.to_string()));
-		if let Some(wake) = wake {
-			wake();
-		}
-	});
+	let spawned =
+		stencil_thread::Builder::new("tern-api-key", stencil_thread::Qos::User).spawn(move || {
+			let result = match op {
+				KeyOp::Read => secrets.get(API_KEY_ACCOUNT).map(|k| k.is_some()),
+				KeyOp::Store(key) => secrets.set(API_KEY_ACCOUNT, key.as_bytes()).map(|()| true),
+				KeyOp::Clear => secrets.delete(API_KEY_ACCOUNT).map(|_| false),
+			};
+			let _ = tx.send(result.map_err(|e| e.to_string()));
+			if let Some(wake) = wake {
+				wake();
+			}
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(%error, "cannot start the API key worker");
+		return;
+	}
 	app.prefs.api_key.running = Some(rx);
 }
 

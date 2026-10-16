@@ -112,6 +112,8 @@ fn spawn(
 		time::{Duration, Instant},
 	};
 
+	use stencil_thread::{Builder, Qos};
+
 	/// Most bytes kept per stream.
 	const CAP: u64 = 16 << 20;
 
@@ -139,16 +141,14 @@ fn spawn(
 	let out = child.stdout.take();
 	let err = child.stderr.take();
 	let read = |pipe: Option<Box<dyn Read + Send>>| {
-		thread::Builder::new()
-			.name("tern-plugin-io".into())
-			.spawn(move || {
-				let mut kept = Vec::new();
-				if let Some(mut pipe) = pipe {
-					let _ = pipe.by_ref().take(CAP).read_to_end(&mut kept);
-					let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-				}
-				kept
-			})
+		Builder::new("tern-plugin-io", Qos::User).spawn(move || {
+			let mut kept = Vec::new();
+			if let Some(mut pipe) = pipe {
+				let _ = pipe.by_ref().take(CAP).read_to_end(&mut kept);
+				let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+			}
+			kept
+		})
 	};
 	let out =
 		read(out.map(|p| Box::new(p) as Box<dyn Read + Send>)).map_err(mlua::Error::external)?;
@@ -157,9 +157,12 @@ fn spawn(
 	super::off_thread(state, "tern-plugin-process", id, cb, move || {
 		if let Some(mut input) = input {
 			let bytes = stdin.unwrap_or_default();
-			thread::spawn(move || {
+			// Without the thread `input` drops here: the program reads EOF.
+			if let Err(error) = Builder::new("tern-plugin-stdin", Qos::User).spawn(move || {
 				let _ = input.write_all(&bytes);
-			});
+			}) {
+				tracing::warn!(%error, "tern.process.run: cannot start the stdin writer");
+			}
 		}
 		let deadline = timeout.map(|t| Instant::now() + t);
 		let mut timed_out = false;

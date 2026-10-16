@@ -94,7 +94,7 @@ use std::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::{Duration, Instant},
 };
 
@@ -387,8 +387,7 @@ impl Hub {
 		let watch = watcher(&tx);
 		let back = tx.clone();
 		let notes = Notes::new(journals.as_deref());
-		let thread = thread::Builder::new()
-			.name("tern-files-hub".into())
+		let thread = stencil_thread::Builder::new("tern-files-hub", stencil_thread::Qos::User)
 			.spawn(move || {
 				tracing::info!("file hub started");
 				let mut state = State::new(back, pool, watch, journals, notes);
@@ -520,15 +519,15 @@ impl Pool {
 		let threads = (0..n)
 			.map(|_| {
 				let rx = rx.clone();
-				thread::Builder::new()
-					.name("tern-files-disk".into())
-					.spawn(move || {
+				stencil_thread::Builder::new("tern-files-disk", stencil_thread::Qos::User).spawn(
+					move || {
 						tracing::debug!("file disk worker started");
 						while let Ok(job) = rx.recv() {
 							job();
 						}
 						tracing::debug!("file disk worker stopped");
-					})
+					},
+				)
 			})
 			.collect::<io::Result<_>>()?;
 		Ok(Self { tx: Some(tx), threads })

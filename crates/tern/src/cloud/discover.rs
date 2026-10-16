@@ -329,9 +329,8 @@ impl Poller {
 		let stop = Arc::new(AtomicBool::new(false));
 		let (tx, reads) = crossbeam_channel::unbounded();
 		let flag = Arc::clone(&stop);
-		thread::Builder::new()
-			.name(String::from("tern-cloud-draft"))
-			.spawn(move || {
+		stencil_thread::Builder::new("tern-cloud-draft", stencil_thread::Qos::User).spawn(
+			move || {
 				// The SHA-256 of the last read reported (`None` inside: no file).
 				let mut last: Option<Option<[u8; 32]>> = None;
 				while !flag.load(Ordering::Relaxed) {
@@ -354,7 +353,8 @@ impl Poller {
 						thread::sleep(TICK);
 					}
 				}
-			})?;
+			},
+		)?;
 		Ok(Self { stop, reads })
 	}
 

@@ -4,13 +4,14 @@
 
 use std::{
 	borrow::Cow,
+	hash::{Hash, Hasher},
 	ops::Deref,
 	path::{Path, PathBuf},
 	sync::Arc,
 };
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::{
 	MetadataProvider,
 	instance::{LocationRef, NormalizedCoord, Size},
@@ -551,6 +552,24 @@ pub struct Resolved {
 	pub weight:    f32,
 }
 
+/// A family list resolved at one weight and slant ([`FontSystem::chain`]).
+struct Chain {
+	/// The `font-family` list.
+	families:      Vec<Family>,
+	/// The weight's bits.
+	weight:        u32,
+	/// Italic.
+	italic:        bool,
+	/// [`TextStyle::unsynthesized`].
+	unsynthesized: usize,
+	/// What it resolves to ([`FontSystem::resolve_chain`]).
+	resolved:      SmallVec<[Resolved; 4]>,
+}
+
+/// Resolved chains [`FontSystem::chain`] keeps before it starts over (a
+/// `font-weight` animation resolves one per weight it passes).
+const MAX_CHAINS: usize = 1024;
+
 /// What a face name (`JetBrains Mono Light Italic`) reads as: the family its
 /// leading words name and the weight and slant its trailing style words
 /// name.
@@ -616,6 +635,12 @@ pub struct FontSystem {
 	/// Generic/system family → registered family (lowercase) used when the
 	/// platform has no such font.
 	aliases:                  FxHashMap<Family, String>,
+	/// Resolved family chains by hash of their [`Chain`] key, collisions
+	/// told apart by comparing it: valid while the registered families,
+	/// aliases and installed fonts stand (cleared when one changes).
+	chains:                   FxHashMap<u64, SmallVec<[Chain; 1]>>,
+	/// The [`backend::installed_generation`] `chains` were resolved at.
+	chains_generation:        u64,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                FxHashMap<(u32, FaceId, Presentation), Option<FaceId>>,
 	/// The built-in [`SYMBOLS`] face, loaded on first use.
@@ -654,6 +679,8 @@ impl FontSystem {
 			#[cfg(not(coretext))]
 			installed: backend::Installed::new(),
 			aliases: FxHashMap::default(),
+			chains: FxHashMap::default(),
+			chains_generation: 0,
 			fallbacks: FxHashMap::default(),
 			symbols: Symbols::Unloaded,
 			fonts: Vec::new(),
@@ -705,6 +732,7 @@ impl FontSystem {
 			.push(id);
 		// The new family may be what a face name read as another's names.
 		self.face_names.clear();
+		self.chains.clear();
 		Ok(())
 	}
 
@@ -717,6 +745,7 @@ impl FontSystem {
 		self.installed.add_dir(dir);
 		self.system.clear();
 		self.face_names.clear();
+		self.chains.clear();
 		self.fallbacks.clear();
 	}
 
@@ -751,6 +780,7 @@ impl FontSystem {
 			generic => generic,
 		};
 		self.aliases.insert(family, normalize_family(to));
+		self.chains.clear();
 	}
 
 	/// Metrics of the primary font of `style` at `style.size`.
@@ -904,18 +934,13 @@ impl FontSystem {
 	/// Instance of the first family of `style` that resolves to a face (CSS
 	/// primary font).
 	pub(crate) fn primary_font(&mut self, style: &TextStyle) -> u32 {
-		let found = self.chain_primary(style);
+		let found = self.chain(style)[0];
 		self.instance(found.face, found.weight, found.synthetic, style.size)
 	}
 
-	/// First resolvable face of `style`, then the system UI font, then the
-	/// first registered face.
-	fn chain_primary(&mut self, style: &TextStyle) -> Resolved {
-		for at in 0..style.families.len() {
-			if let Some(found) = self.resolve_at(style, at) {
-				return found;
-			}
-		}
+	/// What `style` draws with when none of its families resolves: the
+	/// system UI font, then the first registered face.
+	fn last_resort(&mut self, style: &TextStyle) -> Resolved {
 		if let Some(found) = self.resolve(&Family::SystemUi, style.weight, style.italic) {
 			return found;
 		}
@@ -929,16 +954,62 @@ impl FontSystem {
 	/// skipped); never empty.
 	pub(crate) fn resolve_chain(&mut self, style: &TextStyle, chain: &mut Vec<Resolved>) {
 		chain.clear();
-		for at in 0..style.families.len() {
-			if let Some(found) = self.resolve_at(style, at)
-				&& !chain.contains(&found)
-			{
-				chain.push(found);
+		chain.extend_from_slice(self.chain(style));
+	}
+
+	/// [`Self::resolve_chain`] of `style`, memoized in [`Self::chains`]:
+	/// every family resolved in order, duplicates dropped, else the
+	/// [`Self::last_resort`]. Its first entry is the CSS primary font.
+	fn chain(&mut self, style: &TextStyle) -> &[Resolved] {
+		let generation = backend::installed_generation();
+		if self.chains_generation != generation || self.chains.len() >= MAX_CHAINS {
+			self.chains.clear();
+			self.chains_generation = generation;
+		}
+		let weight = style.weight.to_bits();
+		let hash = {
+			let mut hasher = FxHasher::default();
+			style.families.hash(&mut hasher);
+			weight.hash(&mut hasher);
+			style.italic.hash(&mut hasher);
+			style.unsynthesized.hash(&mut hasher);
+			hasher.finish()
+		};
+		let same = |c: &Chain| {
+			c.weight == weight
+				&& c.italic == style.italic
+				&& c.unsynthesized == style.unsynthesized
+				&& c.families == style.families
+		};
+		let cached = self
+			.chains
+			.get(&hash)
+			.and_then(|entries| entries.iter().position(same));
+		let index = if let Some(index) = cached {
+			index
+		} else {
+			let mut resolved: SmallVec<[Resolved; 4]> = SmallVec::new();
+			for at in 0..style.families.len() {
+				if let Some(found) = self.resolve_at(style, at)
+					&& !resolved.contains(&found)
+				{
+					resolved.push(found);
+				}
 			}
-		}
-		if chain.is_empty() {
-			chain.push(self.chain_primary(style));
-		}
+			if resolved.is_empty() {
+				resolved.push(self.last_resort(style));
+			}
+			let entries = self.chains.entry(hash).or_default();
+			entries.push(Chain {
+				families: style.families.clone(),
+				weight,
+				italic: style.italic,
+				unsynthesized: style.unsynthesized,
+				resolved,
+			});
+			entries.len() - 1
+		};
+		&self.chains[&hash][index].resolved
 	}
 
 	/// Face for the grapheme `cluster`: the first family in `chain` that maps

@@ -37,6 +37,7 @@ use stencil_acp::{
 	launch, traffic,
 };
 use stencil_platform::hangup;
+use stencil_thread::{Builder, Qos};
 use tern_sdk::{
 	Input, Key, Options, Session, Surface, SurfaceOptions, View, Waker,
 	wire::{self, feature},
@@ -1266,18 +1267,16 @@ impl App {
 		let (tx, rx) = crossbeam_channel::unbounded();
 		let (agent, dirs, path, wake) =
 			(agent.clone(), self.launch.dirs.clone(), self.launch.path.clone(), self.wake());
-		let spawned = thread::Builder::new()
-			.name("acp-install".into())
-			.spawn(move || {
-				let send = |tx: &Sender<Installing>, msg: Installing| {
-					let _ = tx.send(msg);
-					wake();
-				};
-				let result =
-					install::ensure(&agent, &dirs, &path, &mut |p| send(&tx, Installing::Progress(p)))
-						.map_err(|err| err.to_string());
-				send(&tx, Installing::Done(result));
-			});
+		let spawned = Builder::new("acp-install", Qos::User).spawn(move || {
+			let send = |tx: &Sender<Installing>, msg: Installing| {
+				let _ = tx.send(msg);
+				wake();
+			};
+			let result =
+				install::ensure(&agent, &dirs, &path, &mut |p| send(&tx, Installing::Progress(p)))
+					.map_err(|err| err.to_string());
+			send(&tx, Installing::Done(result));
+		});
 		if let Err(err) = spawned {
 			self.transcript.error(
 				format!("Couldn't set up {}", self.name()),

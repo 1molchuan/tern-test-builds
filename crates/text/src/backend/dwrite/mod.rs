@@ -20,13 +20,13 @@ mod raster;
 use std::{
 	ops::Deref,
 	sync::{Arc, LazyLock, Once},
-	thread,
 	time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
+use stencil_thread::{Builder, Qos};
 use windows::Win32::Graphics::DirectWrite::{
 	DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_FACE_TYPE_CFF,
 	DWRITE_FONT_FACE_TYPE_OPENTYPE_COLLECTION, DWRITE_FONT_FACE_TYPE_TRUETYPE,
@@ -407,9 +407,9 @@ impl Installed {
 	pub fn new() -> Self {
 		static PREWARM: Once = Once::new();
 		PREWARM.call_once(|| {
-			// Without a thread the first lookup lists them instead.
-			if let Err(error) = thread::Builder::new()
-				.name("font index".to_owned())
+			// Without a thread the first lookup lists them instead. It waits
+			// for this one otherwise: the user class.
+			if let Err(error) = Builder::new("font index", Qos::User)
 				.spawn(|| with_collection(|collection| collection.family("")))
 			{
 				tracing::warn!(error = %error, "cannot start font indexing worker");

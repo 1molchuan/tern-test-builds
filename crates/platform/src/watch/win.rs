@@ -13,11 +13,12 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::Duration,
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use windows_sys::Win32::{
 	Foundation::{
 		CloseHandle, ERROR_NOTIFY_ENUM_DIR, ERROR_OPERATION_ABORTED, GetLastError, HANDLE,
@@ -302,8 +303,7 @@ impl Tree {
 			Arc::new(TreeShared { port, stop: AtomicBool::new(false), live: AtomicBool::new(true) });
 		let thread = {
 			let (shared, root) = (Arc::clone(&shared), root.to_path_buf());
-			thread::Builder::new()
-				.name(String::from("stencil-watch-rdcw"))
+			Builder::new("stencil-watch-rdcw", Qos::User)
 				.spawn(move || run_tree(&shared, &root, &feed, watch))?
 		};
 		Ok(Self { shared, thread: Some(thread) })
@@ -469,8 +469,7 @@ impl Files {
 		let stop = Arc::new(AtomicBool::new(false));
 		let thread = {
 			let (set, port, stop) = (Arc::clone(&set), Arc::clone(&port), Arc::clone(&stop));
-			thread::Builder::new()
-				.name(String::from("stencil-watch-rdcw"))
+			Builder::new("stencil-watch-rdcw", Qos::User)
 				.spawn(move || run_files(port.0, &set, &stop))?
 		};
 		Ok(Self { set, port, stop, thread: Some(thread) })

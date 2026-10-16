@@ -15,6 +15,8 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_thread::{Builder, Qos};
+
 use super::{Error, Job};
 
 /// The tool.
@@ -96,20 +98,18 @@ fn watch(err: Option<ChildStderr>) -> (Arc<AtomicBool>, Option<std::thread::Join
 		return (begun, None);
 	};
 	let flag = Arc::clone(&begun);
-	let reader = std::thread::Builder::new()
-		.name(String::from("sample-stderr"))
-		.spawn(move || {
-			let mut said = String::new();
-			for line in BufReader::new(err).lines().map_while(Result::ok) {
-				if line.starts_with("Sampling process") {
-					flag.store(true, Ordering::Release);
-				} else {
-					said.push_str(&line);
-					said.push('\n');
-				}
+	let reader = Builder::new("sample-stderr", Qos::User).spawn(move || {
+		let mut said = String::new();
+		for line in BufReader::new(err).lines().map_while(Result::ok) {
+			if line.starts_with("Sampling process") {
+				flag.store(true, Ordering::Release);
+			} else {
+				said.push_str(&line);
+				said.push('\n');
 			}
-			said
-		});
+		}
+		said
+	});
 	if reader.is_err() {
 		begun.store(true, Ordering::Release);
 	}

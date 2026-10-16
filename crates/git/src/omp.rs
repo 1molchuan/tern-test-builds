@@ -27,6 +27,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use stencil_thread::{Builder, Qos};
 
 use crate::ai::Gateway;
 
@@ -196,8 +197,7 @@ impl Omp {
 			ready:   false,
 			active:  Instant::now(),
 		}));
-		let said = thread::Builder::new()
-			.name(String::from("omp-stderr"))
+		let said = Builder::new("omp-stderr", Qos::User)
 			.spawn(move || {
 				let mut lines = VecDeque::with_capacity(STDERR_LINES);
 				for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -210,8 +210,7 @@ impl Omp {
 			})
 			.map_err(OmpError::Start)?;
 		let reader_inbox = Arc::clone(&inbox);
-		thread::Builder::new()
-			.name(String::from("omp-reader"))
+		Builder::new("omp-reader", Qos::User)
 			.spawn(move || {
 				for line in BufReader::new(stdout).lines().map_while(Result::ok) {
 					deliver(&reader_inbox, &line);
@@ -227,8 +226,7 @@ impl Omp {
 			})
 			.map_err(OmpError::Start)?;
 		let (shared, watched) = (Arc::downgrade(&self.0), Arc::clone(&inbox));
-		thread::Builder::new()
-			.name(String::from("omp-idle"))
+		Builder::new("omp-idle", Qos::Background)
 			.spawn(move || stop_when_idle(&shared, &watched))
 			.map_err(OmpError::Start)?;
 		Ok(Process { child, stdin, inbox })
@@ -268,19 +266,17 @@ impl Gateway for Local {
 		let (omp, answers, wake) =
 			(self.omp.clone(), Arc::clone(&self.answers), Arc::clone(&self.wake));
 		let (path, body) = (path.to_owned(), body.clone());
-		let started = thread::Builder::new()
-			.name(String::from("git-ai"))
-			.spawn(move || {
-				let answer = omp
-					.post(&path, &body, timeout)
-					.map_err(|error| error.to_string());
-				let mut answers = answers.lock();
-				if !answers.canceled.remove(&ticket) {
-					answers.arrived.push((ticket, answer));
-				}
-				drop(answers);
-				wake();
-			});
+		let started = Builder::new("git-ai", Qos::User).spawn(move || {
+			let answer = omp
+				.post(&path, &body, timeout)
+				.map_err(|error| error.to_string());
+			let mut answers = answers.lock();
+			if !answers.canceled.remove(&ticket) {
+				answers.arrived.push((ticket, answer));
+			}
+			drop(answers);
+			wake();
+		});
 		if let Err(error) = started {
 			tracing::warn!(%error, "cannot start an AI request thread");
 			let answer = Err(format!("cannot ask omp: {error}"));
@@ -476,7 +472,9 @@ done
 		let omp = fake();
 		let later = {
 			let omp = omp.clone();
-			thread::spawn(move || ask(&omp, "later", Duration::from_secs(10)))
+			Builder::new("omp-test-later", Qos::User)
+				.spawn(move || ask(&omp, "later", Duration::from_secs(10)))
+				.unwrap()
 		};
 		// Lets `later` reach omp first, so its answer usually comes second.
 		thread::sleep(Duration::from_millis(50));

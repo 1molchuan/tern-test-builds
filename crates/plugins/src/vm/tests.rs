@@ -5,6 +5,7 @@ use std::{
 };
 
 use mlua::Value;
+use stencil_thread::{Builder, Qos};
 
 use super::*;
 use crate::manifest::{Manifest, Package};
@@ -269,30 +270,32 @@ fn fetch_results_surface_through_ready() {
 	// Answers one request with a 404, returning the request it read.
 	let server = TcpListener::bind("127.0.0.1:0").unwrap();
 	let echo = format!("http://{}/x?y=1", server.local_addr().unwrap());
-	let served = thread::spawn(move || {
-		let (mut stream, _) = server.accept().unwrap();
-		let mut reader = BufReader::new(stream.try_clone().unwrap());
-		let (mut head, mut len) = (String::new(), 0);
-		loop {
-			let mut line = String::new();
-			reader.read_line(&mut line).unwrap();
-			if line == "\r\n" {
-				break;
+	let served = Builder::new("test-fetch-server", Qos::User)
+		.spawn(move || {
+			let (mut stream, _) = server.accept().unwrap();
+			let mut reader = BufReader::new(stream.try_clone().unwrap());
+			let (mut head, mut len) = (String::new(), 0);
+			loop {
+				let mut line = String::new();
+				reader.read_line(&mut line).unwrap();
+				if line == "\r\n" {
+					break;
+				}
+				if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+					len = n.trim().parse().unwrap();
+				}
+				head.push_str(&line);
 			}
-			if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-				len = n.trim().parse().unwrap();
-			}
-			head.push_str(&line);
-		}
-		let mut body = vec![0; len];
-		reader.read_exact(&mut body).unwrap();
-		stream
+			let mut body = vec![0; len];
+			reader.read_exact(&mut body).unwrap();
+			stream
 			.write_all(
 				b"HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nX-Twice: a\r\nX-Twice: b\r\n\r\ngone",
 			)
 			.unwrap();
-		(head, body)
-	});
+			(head, body)
+		})
+		.unwrap();
 	// Accepts connections (the backlog does) and never answers.
 	let silent = TcpListener::bind("127.0.0.1:0").unwrap();
 	let silent_url = format!("http://{}/", silent.local_addr().unwrap());
@@ -684,21 +687,23 @@ fn fetch_without_callback_settles_an_awaitable() {
 	use std::{io::Write, net::TcpListener};
 	let server = TcpListener::bind("127.0.0.1:0").unwrap();
 	let url = format!("http://{}/", server.local_addr().unwrap());
-	let worker = thread::spawn(move || {
-		let (mut stream, _) = server.accept().unwrap();
-		use std::io::{BufRead, BufReader};
-		let mut reader = BufReader::new(stream.try_clone().unwrap());
-		loop {
-			let mut line = String::new();
-			reader.read_line(&mut line).unwrap();
-			if line == "\r\n" {
-				break;
+	let worker = Builder::new("test-fetch-server", Qos::User)
+		.spawn(move || {
+			let (mut stream, _) = server.accept().unwrap();
+			use std::io::{BufRead, BufReader};
+			let mut reader = BufReader::new(stream.try_clone().unwrap());
+			loop {
+				let mut line = String::new();
+				reader.read_line(&mut line).unwrap();
+				if line == "\r\n" {
+					break;
+				}
 			}
-		}
-		stream
-			.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-			.unwrap();
-	});
+			stream
+				.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+				.unwrap();
+		})
+		.unwrap();
 	let f = fixture(&[]);
 	f.vm.lua().globals().set("url", url).unwrap();
 	let a: AnyUserData = eval(&f.vm, "return tern.fetch(url, {})").unwrap();

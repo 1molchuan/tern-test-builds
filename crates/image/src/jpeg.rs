@@ -25,8 +25,12 @@
 //! input.
 
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use stencil_color::Rgba8;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
 
 use crate::{Bitmap, Error, Format, Limits, Orientation, exif, malformed, orient};
 
@@ -48,6 +52,45 @@ const MAX_IDCT: usize = 4;
 /// threads are unavailable, as on wasm32).
 pub fn threads() -> usize {
 	std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
+
+/// Runs `band` on each of `jobs` at once: the first on this thread, the
+/// others in the user pool (whoever decodes waits for the image). The first
+/// error, a band that panicked included.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn in_bands<J: Send>(
+	jobs: Vec<J>,
+	band: &(impl Fn(J) -> Result<(), Error> + Sync),
+) -> Result<(), Error> {
+	let mut jobs = jobs.into_iter();
+	let Some(head) = jobs.next() else {
+		return Ok(());
+	};
+	let rest: Vec<J> = jobs.collect();
+	let mut results: Vec<Result<(), Error>> = vec![Ok(()); rest.len()];
+	let mut first = Ok(());
+	stencil_thread::pool(Qos::User).in_place_scope(|scope| {
+		for (job, slot) in rest.into_iter().zip(&mut results) {
+			scope.spawn(move |_| {
+				*slot = catch_unwind(AssertUnwindSafe(|| band(job)))
+					.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
+			});
+		}
+		first = band(head);
+	});
+	results.into_iter().fold(first, Result::and)
+}
+
+/// Runs `band` on each of `jobs` in turn (wasm32 has no threads). The first
+/// error.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn in_bands<J>(
+	jobs: Vec<J>,
+	band: &impl Fn(J) -> Result<(), Error>,
+) -> Result<(), Error> {
+	jobs
+		.into_iter()
+		.fold(Ok(()), |result, job| result.and(band(job)))
 }
 
 /// An image decoded at `1 / 2^shift` of its size on each axis.
@@ -132,7 +175,7 @@ fn reduced(
 	let Some(planes) = planes else {
 		return Ok(None);
 	};
-	let bitmap = to_rgba(&frame, &planes, shift, rgb);
+	let bitmap = to_rgba(&frame, &planes, shift, rgb)?;
 	Ok(Some(Reduced { bitmap: orient(bitmap, orientation), shift }))
 }
 
@@ -1045,28 +1088,8 @@ fn sequential(
 				.unwrap_or(s.data);
 			decode_band(bytes, from, &layout, &units, restart, band, &mut out)
 		};
-		let mut jobs: Vec<(Range<usize>, Vec<&mut [u8]>)> = bands.into_iter().zip(cuts).collect();
-		let head = jobs.remove(0);
-		let run = &run;
-		std::thread::scope(|scope| {
-			let spawned: Vec<_> = jobs
-				.into_iter()
-				.map(|job| {
-					std::thread::Builder::new()
-						.name("stencil-jpeg-band".into())
-						.spawn_scoped(scope, move || run(job))
-						.expect("failed to spawn thread")
-				})
-				.collect();
-			let mut result = run(head);
-			for handle in spawned {
-				let r = handle
-					.join()
-					.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
-				result = result.and(r);
-			}
-			result
-		})?;
+		let jobs: Vec<(Range<usize>, Vec<&mut [u8]>)> = bands.into_iter().zip(cuts).collect();
+		in_bands(jobs, &run)?;
 		for &(c, ..) in &s.comps {
 			seen |= 1 << c;
 		}
@@ -1336,27 +1359,23 @@ fn dc_scan(walk: &Walk<'_>, frame: &Frame, s: &Scan, dcs: &mut [Vec<i32>]) -> Re
 	Ok(())
 }
 
-/// The planes as RGBA at the reduced size (bands of rows on several
-/// threads when large).
-fn to_rgba(frame: &Frame, planes: &[Plane], shift: u32, rgb: bool) -> Bitmap {
+/// The planes as RGBA at the reduced size (bands of rows in the user pool
+/// when large; in turn on wasm32). Fails only when a band panicked.
+fn to_rgba(frame: &Frame, planes: &[Plane], shift: u32, rgb: bool) -> Result<Bitmap, Error> {
 	let (w, h) = (frame.width.div_ceil(1 << shift), frame.height.div_ceil(1 << shift));
 	let mut pixels = vec![Rgba8::TRANSPARENT; w * h];
 	let threads = if w * h >= 1 << 20 { threads() } else { 1 };
 	let band = h.div_ceil(threads) * w;
-	std::thread::scope(|scope| {
-		for (i, out) in pixels.chunks_mut(band).enumerate() {
-			let y0 = i * (band / w);
-			if i + 1 == threads {
-				convert(planes, rgb, w, y0, out);
-			} else {
-				std::thread::Builder::new()
-					.name("stencil-jpeg-convert".into())
-					.spawn_scoped(scope, move || convert(planes, rgb, w, y0, out))
-					.expect("failed to spawn thread");
-			}
-		}
-	});
-	Bitmap { width: w as u32, height: h as u32, pixels }
+	let jobs: Vec<(usize, &mut [Rgba8])> = pixels
+		.chunks_mut(band)
+		.enumerate()
+		.map(|(i, out)| (i * (band / w), out))
+		.collect();
+	in_bands(jobs, &|(y0, out): (usize, &mut [Rgba8])| {
+		convert(planes, rgb, w, y0, out);
+		Ok(())
+	})?;
+	Ok(Bitmap { width: w as u32, height: h as u32, pixels })
 }
 
 /// Output rows from `y0` into `out` (`w` px each).

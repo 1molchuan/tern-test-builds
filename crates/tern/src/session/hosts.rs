@@ -962,9 +962,8 @@ impl Session {
 			..remote::Options::default()
 		};
 		let secrets = stencil_window::secrets();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-pair"))
-			.spawn(move || {
+		let spawned =
+			stencil_thread::Builder::new("tern-pair", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_pair", host = id).entered();
 				// The key the host authorizes: the first one offered.
 				if let Err(error) = crate::device::key(&secrets) {
@@ -1271,9 +1270,8 @@ impl Session {
 			remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		let secrets = stencil_window::secrets();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-connect"))
-			.spawn(move || {
+		let spawned =
+			stencil_thread::Builder::new("tern-connect", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
 				let mut result = remote::connect_with(&spec, &options);
 				#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -1333,9 +1331,8 @@ impl Session {
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
 		let secrets = stencil_window::secrets();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-resume"))
-			.spawn(move || {
+		let spawned =
+			stencil_thread::Builder::new("tern-resume", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_resume", host = id).entered();
 				let result = wake_cloud(&address, secrets, || {
 					let _ = tx.send(Attempt::Resuming { host: id, started: Some(started) });
@@ -1406,47 +1403,49 @@ impl Session {
 	/// sessions keep running there, as after a quit.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn close_remote(spec: HostSpec, key: String, client: Option<Client>) {
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-close-window"))
-			.spawn(move || {
-				let _span = tracing::debug_span!("remote_close_window", host = %spec.name()).entered();
-				let mut link = client;
-				let mut wait = Duration::from_secs(1);
-				loop {
-					let client = if let Some(client) = link.take() {
-						client
-					} else {
-						let options = remote::Options { window: key.clone(), ..Default::default() };
-						match remote::connect_with(&spec, &options) {
-							Ok((client, _)) => client,
-							Err(error) if error.fatal() => {
-								tracing::warn!(error = %error, "cannot close a window on its host");
-								return;
-							},
-							Err(error) => {
-								tracing::debug!(error = %error, "window close waits for its host");
-								std::thread::sleep(wait);
-								wait = (wait * 2).min(CLOSE_RETRY_MOST);
-								continue;
-							},
-						}
-					};
-					client.close_window();
-					if client.inspect().is_ok() {
-						tracing::info!("window closed on its host");
-						client.detach();
-						return;
+		let spawned = stencil_thread::Builder::new(
+			"tern-close-window",
+			stencil_thread::Qos::Background,
+		)
+		.spawn(move || {
+			let _span = tracing::debug_span!("remote_close_window", host = %spec.name()).entered();
+			let mut link = client;
+			let mut wait = Duration::from_secs(1);
+			loop {
+				let client = if let Some(client) = link.take() {
+					client
+				} else {
+					let options = remote::Options { window: key.clone(), ..Default::default() };
+					match remote::connect_with(&spec, &options) {
+						Ok((client, _)) => client,
+						Err(error) if error.fatal() => {
+							tracing::warn!(error = %error, "cannot close a window on its host");
+							return;
+						},
+						Err(error) => {
+							tracing::debug!(error = %error, "window close waits for its host");
+							std::thread::sleep(wait);
+							wait = (wait * 2).min(CLOSE_RETRY_MOST);
+							continue;
+						},
 					}
-					// A link the host refused for good is dialled afresh;
-					// another waits out its outage.
-					let lost = client.updates().iter().any(|u| matches!(u, Update::Lost));
-					if !lost {
-						link = Some(client);
-					}
-					std::thread::sleep(wait);
-					wait = (wait * 2).min(CLOSE_RETRY_MOST);
+				};
+				client.close_window();
+				if client.inspect().is_ok() {
+					tracing::info!("window closed on its host");
+					client.detach();
+					return;
 				}
-			});
+				// A link the host refused for good is dialled afresh;
+				// another waits out its outage.
+				let lost = client.updates().iter().any(|u| matches!(u, Update::Lost));
+				if !lost {
+					link = Some(client);
+				}
+				std::thread::sleep(wait);
+				wait = (wait * 2).min(CLOSE_RETRY_MOST);
+			}
+		});
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "cannot start closing a window on its host");
 		}

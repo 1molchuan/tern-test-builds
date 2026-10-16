@@ -30,6 +30,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use x11rb::{
 	connection::{Connection, RequestConnection},
 	errors::{ConnectionError, ReplyError, ReplyOrIdError},
@@ -111,8 +112,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 	});
 	let input = input::Input::new(X::connect()?, Arc::clone(&shared))?;
 	let events = capture::Capture::new(x, monitor, known, sink, Arc::clone(&shared))?;
-	std::thread::Builder::new()
-		.name("x11-screen".into())
+	Builder::new("x11-screen", Qos::User)
 		.spawn(move || events.run())
 		.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start capturing: {e}")))?;
 	tracing::debug!("x11 capture started");

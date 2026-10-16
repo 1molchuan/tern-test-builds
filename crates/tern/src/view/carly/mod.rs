@@ -2018,7 +2018,9 @@ done
 			dir.path().join("cache"),
 		);
 		let served = socket.clone();
-		std::thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 
 		let mut first = hosted_window(&socket, dir.path());
 		until(&mut first, "her session to open", |app| hosted(app).held());

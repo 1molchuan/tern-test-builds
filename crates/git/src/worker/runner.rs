@@ -12,6 +12,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::{Builder, Qos};
 
 use super::{Engine, Event, Job};
 use crate::{Repo, ai_stage, asset, cache, diff, model::DiffRequest, ops, read, redact, stream};
@@ -109,8 +110,7 @@ impl Worker {
 			wake: Box::new(wake),
 		};
 		let jobs = Arc::clone(&queue);
-		std::thread::Builder::new()
-			.name(String::from("git-worker"))
+		Builder::new("git-worker", Qos::User)
 			.spawn(move || {
 				let _exit = ExitLog;
 				tracing::debug!(root = %runner.repo.root.display(), "git worker started");

@@ -1,10 +1,11 @@
 //! Background syntax highlighting for progressively rendered views.
 //!
 //! A [`Job`] is fed with up to two streams of lines (a diff's old and new
-//! side, or one file) and highlighted on a small pool of
-//! `stencil-highlight` threads shared by every job, started on demand and
-//! bounded by the available parallelism. A worker runs one batch of
-//! [`BATCH`] lines of a job (alternating between its streams), publishes it
+//! side, or one file) and highlighted by a few jobs of the shared user pool
+//! (`stencil_thread::pool`) draining one run queue every job shares, started
+//! on demand and bounded by the available parallelism. A drainer runs one
+//! batch of [`BATCH`] lines of a job (alternating between its streams),
+//! publishes it
 //! as one shared slice of per-line spans and wakes the window, then puts
 //! the job back at the end of the run queue, so a huge file never starves a
 //! small one. The view pulls what arrived with [`Job::sync`] and re-renders
@@ -21,6 +22,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::Qos;
 
 use super::{Grammar, HighlightStream, Lang, Spans};
 
@@ -112,10 +114,10 @@ impl Stream {
 	}
 }
 
-/// Most pool workers, whatever the parallelism.
-const WORKERS: usize = 4;
+/// Most drainers, whatever the parallelism.
+const DRAINERS: usize = 4;
 
-/// The state shared with the pool.
+/// The state shared with the drainers.
 struct State {
 	/// Both streams.
 	streams:  [Stream; STREAMS],
@@ -123,13 +125,13 @@ struct State {
 	canceled: bool,
 	/// Batches published since the view last synced.
 	fresh:    bool,
-	/// A worker holds a taken batch it has not published yet.
+	/// A drainer holds a taken batch it has not published yet.
 	busy:     bool,
-	/// The job is in the pool's run queue or on a worker; input pushed
-	/// meanwhile needs no scheduling.
+	/// The job is in the run queue or on a drainer; input pushed meanwhile
+	/// needs no scheduling.
 	queued:   bool,
-	/// The job stopped (no grammar, canceled, or no worker): queued input
-	/// stays unhighlighted.
+	/// The job stopped (no grammar, canceled, or its batch panicked): queued
+	/// input stays unhighlighted.
 	exited:   bool,
 }
 
@@ -152,7 +154,7 @@ impl State {
 	}
 }
 
-/// What only the worker running a job touches.
+/// What only the drainer running a job touches.
 struct Engine {
 	/// The grammar, resolved on the first batch.
 	grammar: Grammar,
@@ -167,16 +169,16 @@ struct Engine {
 // Oniguruma `Region` of a backreferencing context's captures: a plain heap
 // block each state owns exclusively, with no thread affinity and no interior
 // mutability (the tracker's checkpoints rely on the same). An engine sits
-// behind its job's mutex, so the one worker running the job moves it.
+// behind its job's mutex, so the one drainer running the job moves it.
 unsafe impl Send for Engine {}
 
-/// A job as the UI thread and the pool share it.
+/// A job as the UI thread and the drainers share it.
 struct Shared {
 	/// Queues and results.
 	state:  Mutex<State>,
 	/// Signaled when the job stops being [`State::pending`].
 	idle:   Condvar,
-	/// Parser state; held by the one worker running the job, never by the
+	/// Parser state; held by the one drainer running the job, never by the
 	/// UI thread.
 	engine: Mutex<Engine>,
 	/// Runs after each published batch.
@@ -273,15 +275,17 @@ impl Shared {
 		}
 		drop(span);
 		drop(engine);
+		// Built before taking the lock the UI thread queues input under.
+		let batch: Option<Arc<[Spans]>> = (!spans.is_empty()).then(|| Arc::from(spans));
 		let mut state = self.state.lock();
 		state.busy = false;
 		if state.canceled {
 			state.exit(&self.idle);
 			return false;
 		}
-		let published = !spans.is_empty();
-		if published {
-			state.streams[stream].out.push((start, Arc::from(spans)));
+		let published = batch.is_some();
+		if let Some(batch) = batch {
+			state.streams[stream].out.push((start, batch));
 			state.fresh = true;
 		}
 		let more = state.has_input();
@@ -297,109 +301,83 @@ impl Shared {
 	}
 }
 
-/// The workers every job shares.
-struct Pool {
-	/// The run queue and the workers' count.
-	queue: Mutex<Queue>,
-	/// Signaled when a job joins the run queue.
-	work:  Condvar,
-}
-
-/// Jobs waiting for a worker.
+/// The run queue every job shares.
 struct Queue {
 	/// Jobs with input to highlight, each at most once, in turn order; a
 	/// dropped job's entry is skipped.
-	jobs:    VecDeque<Weak<Shared>>,
-	/// Workers started and still running.
-	workers: usize,
-	/// Workers waiting for a job.
-	idle:    usize,
+	jobs:     VecDeque<Weak<Shared>>,
+	/// Pool jobs draining the queue ([`drain`]).
+	drainers: usize,
 }
 
-/// The pool, empty until the first job has input.
-static POOL: Pool = Pool {
-	queue: Mutex::new(Queue { jobs: VecDeque::new(), workers: 0, idle: 0 }),
-	work:  Condvar::new(),
-};
+/// The run queue, empty until the first job has input.
+static QUEUE: Mutex<Queue> = Mutex::new(Queue { jobs: VecDeque::new(), drainers: 0 });
 
-/// The pool's size: half the cores, at least one and at most [`WORKERS`],
-/// so highlighting never competes with the UI thread for every core.
+/// Most drainers at once: half the cores, at least one and at most
+/// [`DRAINERS`], so highlighting a huge file leaves the rest of the user
+/// pool to other work.
 static LIMIT: LazyLock<usize> = LazyLock::new(|| {
-	std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, WORKERS))
+	std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, DRAINERS))
 });
 
-impl Pool {
-	/// Puts a job that just got input at the end of the run queue, starting
-	/// a worker when the queue outgrows the idle ones and the pool has room.
-	fn schedule(&'static self, job: Weak<Shared>) {
-		let mut queue = self.queue.lock();
-		queue.jobs.push_back(job);
-		self.work.notify_one();
-		if queue.jobs.len() <= queue.idle || queue.workers >= *LIMIT {
-			return;
-		}
-		queue.workers += 1;
-		drop(queue);
-		let spawned = std::thread::Builder::new()
-			.name(String::from("stencil-highlight"))
-			.spawn(move || self.work());
-		if let Err(e) = spawned {
-			tracing::warn!(error = %e, "cannot start a highlight thread");
-			self.lost_worker();
-		}
+/// Puts a job that just got input at the end of the run queue, starting a
+/// drainer in the user pool (the user is reading the lines) while there are
+/// fewer than [`LIMIT`].
+fn schedule(job: Weak<Shared>) {
+	let mut queue = QUEUE.lock();
+	queue.jobs.push_back(job);
+	if queue.drainers >= *LIMIT {
+		return;
 	}
+	queue.drainers += 1;
+	drop(queue);
+	stencil_thread::pool(Qos::User).spawn(drain);
+}
 
-	/// Accounts for a worker that is gone (or never started); without any
-	/// left, the queued jobs stop and their lines stay plain.
-	fn lost_worker(&self) {
-		let mut queue = self.queue.lock();
-		queue.workers -= 1;
-		if queue.workers > 0 {
-			return;
-		}
-		let orphans: Vec<Weak<Shared>> = queue.jobs.drain(..).collect();
-		drop(queue);
-		for job in orphans.iter().filter_map(Weak::upgrade) {
-			job.state.lock().exit(&job.idle);
-		}
-	}
-
-	/// A worker: runs the queued jobs one batch at a time, round-robin.
-	fn work(&'static self) {
-		let _worker = Worker(self);
-		// The job just run, while it has more input: back to the end of the
-		// run queue, behind the jobs that waited meanwhile.
-		let mut again: Option<Weak<Shared>> = None;
-		loop {
-			let job = {
-				let mut queue = self.queue.lock();
-				queue.jobs.extend(again.take());
-				loop {
-					if let Some(job) = queue.jobs.pop_front() {
-						break job;
-					}
-					queue.idle += 1;
-					self.work.wait(&mut queue);
-					queue.idle -= 1;
-				}
+/// A drainer: runs the queued jobs one batch at a time, round-robin, until
+/// the queue is empty.
+fn drain() {
+	let _drainer = Drainer;
+	// The job just run, while it has more input: back to the end of the
+	// run queue, behind the jobs that waited meanwhile.
+	let mut again: Option<Weak<Shared>> = None;
+	loop {
+		let job = {
+			let mut queue = QUEUE.lock();
+			queue.jobs.extend(again.take());
+			let Some(job) = queue.jobs.pop_front() else {
+				// Under the lock: a job scheduled from now on starts another.
+				queue.drainers -= 1;
+				return;
 			};
-			let Some(job) = job.upgrade() else {
-				continue;
-			};
-			let _running = Running(&job);
-			if job.step() {
-				again = Some(Arc::downgrade(&job));
-			}
+			job
+		};
+		let Some(job) = job.upgrade() else {
+			continue;
+		};
+		let _running = Running(&job);
+		if job.step() {
+			again = Some(Arc::downgrade(&job));
 		}
 	}
 }
 
-/// Unregisters a worker that unwinds (its loop never returns otherwise).
-struct Worker(&'static Pool);
+/// Hands an unwinding drainer's place to a new one while jobs wait, so
+/// the queue keeps draining.
+struct Drainer;
 
-impl Drop for Worker {
+impl Drop for Drainer {
 	fn drop(&mut self) {
-		self.0.lost_worker();
+		if !std::thread::panicking() {
+			return;
+		}
+		let mut queue = QUEUE.lock();
+		if queue.jobs.is_empty() {
+			queue.drainers -= 1;
+			return;
+		}
+		drop(queue);
+		stencil_thread::pool(Qos::User).spawn(drain);
 	}
 }
 
@@ -447,7 +425,7 @@ pub struct Job {
 }
 
 impl Job {
-	/// Starts highlighting with `grammar` (resolved on a worker); without a
+	/// Starts highlighting with `grammar` (resolved on a drainer); without a
 	/// grammar nothing gets spans. `wake` runs after each published batch.
 	pub fn start(grammar: Grammar, wake: impl Fn() + Send + Sync + 'static) -> Self {
 		let shared = Arc::new(Shared {
@@ -494,8 +472,8 @@ impl Job {
 		self.queue(stream, Piece::Reset);
 	}
 
-	/// Queues one piece, handing the job to the pool unless it is already
-	/// there.
+	/// Queues one piece, handing the job to the run queue unless it is
+	/// already there.
 	fn queue(&self, stream: usize, piece: Piece) {
 		let mut state = self.shared.state.lock();
 		state.streams[stream].queue.push_back(piece);
@@ -503,7 +481,7 @@ impl Job {
 		state.queued |= schedule;
 		drop(state);
 		if schedule {
-			POOL.schedule(Arc::downgrade(&self.shared));
+			self::schedule(Arc::downgrade(&self.shared));
 		}
 	}
 
@@ -663,8 +641,8 @@ mod tests {
 			})
 			.collect();
 		wait_all();
-		let workers = POOL.queue.lock().workers;
-		assert!((1..=*LIMIT).contains(&workers), "{workers} workers");
+		let drainers = QUEUE.lock().drainers;
+		assert!(drainers <= *LIMIT, "{drainers} drainers");
 		for (i, h) in jobs.iter_mut().enumerate() {
 			assert!(!h.pending(), "job {i}");
 			h.sync();

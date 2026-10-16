@@ -34,8 +34,6 @@ use std::sync::{
 	Arc,
 	atomic::{AtomicBool, Ordering},
 };
-#[cfg(windows)]
-use std::thread;
 #[cfg(unix)]
 use std::{
 	fs::File,
@@ -45,6 +43,8 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+#[cfg(windows)]
+use stencil_thread::{Builder, Qos};
 
 /// Most bytes gathered into one batch.
 pub(super) const BATCH: usize = 64 * 1024;
@@ -234,11 +234,9 @@ impl Reader {
 	) -> std::io::Result<Self> {
 		let shared = Arc::new(Shared::new(queue, wake));
 		let thread_shared = Arc::clone(&shared);
-		thread::Builder::new()
-			.name("term-pty-reader".into())
+		Builder::new("term-pty-reader", Qos::User)
 			.spawn(move || {
 				let mut source = source;
-				stencil_platform::thread::user_initiated();
 				tracing::debug!("pty reader started");
 				read_pipe(&mut source, &thread_shared);
 			})
@@ -273,7 +271,6 @@ pub(super) fn read_loop(
 	shared: &Shared,
 	mut park: impl FnMut() -> bool,
 ) {
-	stencil_platform::thread::user_initiated();
 	tracing::debug!("pty reader started");
 	let mut buf = vec![0; BATCH];
 	let fd = source.as_raw_fd();

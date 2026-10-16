@@ -316,8 +316,7 @@ fn withdraw(code: &Code) {
 		return;
 	};
 	let offer = code.offer.clone();
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-pair-revoke"))
+	let spawned = stencil_thread::Builder::new("tern-pair-revoke", stencil_thread::Qos::Background)
 		.spawn(move || {
 			let now = jiff::Timestamp::now().as_second();
 			if let Err(error) = pair::revoke(&dir, &offer, now) {
@@ -366,9 +365,8 @@ fn start(app: &mut Tern, job: Job) {
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	app.pair.job = Some(rx);
 	let wake = app.session.waker();
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-pair"))
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("tern-pair", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("pair_prepare").entered();
 			let _ = tx.send(prepare(job));
 			if let Some(wake) = wake {

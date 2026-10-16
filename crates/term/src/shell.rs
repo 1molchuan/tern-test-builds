@@ -537,12 +537,12 @@ fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 mod tests {
 	use std::{
 		io::{Read, Write},
-		thread,
 		time::Duration,
 	};
 
 	#[cfg(windows)]
 	use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+	use stencil_thread::{Builder, Qos};
 
 	use super::*;
 
@@ -655,11 +655,13 @@ mod tests {
 		drop(writer);
 
 		let (send, receive) = crossbeam_channel::unbounded();
-		thread::spawn(move || {
-			let mut out = Vec::new();
-			let _ = reader.read_to_end(&mut out);
-			let _ = send.send(out);
-		});
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut out = Vec::new();
+				let _ = reader.read_to_end(&mut out);
+				let _ = send.send(out);
+			})
+			.expect("start the reader");
 		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
 			let _ = child.kill();
 			panic!("{shell} did not exit");
@@ -735,14 +737,16 @@ mod tests {
 		let (mut child, mut reader, mut writer) =
 			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
 		let (send, receive) = crossbeam_channel::unbounded::<Vec<u8>>();
-		thread::spawn(move || {
-			let mut buf = [0u8; 4096];
-			while let Ok(n) = reader.read(&mut buf)
-				&& n > 0
-			{
-				let _ = send.send(buf[..n].to_vec());
-			}
-		});
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut buf = [0u8; 4096];
+				while let Ok(n) = reader.read(&mut buf)
+					&& n > 0
+				{
+					let _ = send.send(buf[..n].to_vec());
+				}
+			})
+			.expect("start the reader");
 		let mut out = Vec::new();
 		let mut lines = lines.iter();
 		let (mut queries, mut prompts) = (0, 0);

@@ -14,19 +14,18 @@
 //! frame after the request; theme prefetch is skipped. Clipboard raster
 //! export remains explicit and separate.
 
-#[cfg(target_arch = "wasm32")]
-use std::collections::VecDeque;
 use std::{
 	cell::RefCell,
+	collections::VecDeque,
 	hash::{Hash, Hasher},
 	rc::Rc,
 	sync::Arc,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use std::{collections::VecDeque, thread};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_diagram::{Diagram, Fonts, Parsed};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Builder, Qos};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
 
 use crate::{Theme, fonts};
@@ -345,12 +344,12 @@ struct Worker {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
-	/// Starts the worker thread.
+	/// Starts the worker thread, in the user class: diagrams on screen wait
+	/// for it.
 	fn spawn() -> Self {
 		let (jobs, requests) = crossbeam_channel::unbounded::<Job>();
 		let (finished, done) = crossbeam_channel::unbounded();
-		thread::Builder::new()
-			.name("stencil-diagram-svg".to_owned())
+		Builder::new("stencil-diagram-svg", Qos::User)
 			.spawn(move || work(&requests, &finished))
 			.expect("the OS starts the diagram SVG thread");
 		Self { jobs, done }

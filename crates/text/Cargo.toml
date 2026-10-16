@@ -20,6 +20,7 @@ smallvec.workspace = true
 stencil-color.workspace = true
 # OpenType SVG glyphs of the portable and DirectWrite backends.
 stencil-image = { workspace = true, optional = true }
+stencil-thread.workspace = true
 thiserror.workspace = true
 tiny-skia = { workspace = true, optional = true }
 tracing.workspace = true

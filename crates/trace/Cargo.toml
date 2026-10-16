@@ -16,6 +16,7 @@ libc.workspace = true
 log.workspace = true
 parking_lot.workspace = true
 stencil-platform.workspace = true
+stencil-thread.workspace = true
 tracing-log.workspace = true
 
 # `image_base` of a panic's log entry.

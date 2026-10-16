@@ -1879,7 +1879,9 @@ impl View {
 			.any(|&c| ui.contains(c) && ui.items_pending(c))
 			|| !st.refit.is_empty()
 			|| st.fitters.keys().any(|id| {
-				st.nodes.get(id).is_some_and(|m| ui.layout_revision(m.el) != m.layout)
+				st.nodes
+					.get(id)
+					.is_some_and(|m| ui.layout_revision(m.el) != m.layout)
 			})
 	}
 

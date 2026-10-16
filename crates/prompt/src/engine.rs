@@ -26,12 +26,12 @@ use std::{
 	panic::{AssertUnwindSafe, catch_unwind},
 	path::{Path, PathBuf},
 	sync::{Arc, Weak},
-	thread,
 	time::{Duration, Instant, SystemTime},
 };
 
 use parking_lot::Mutex;
 use stencil_term::{ShellState, Values};
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	Cx, Host, Out, Segment, Watch,
@@ -39,8 +39,8 @@ use crate::{
 	segments,
 };
 
-/// Worker threads: segments block on files and programs, so a few slow ones
-/// must not hold up the rest.
+/// Worker threads, dedicated rather than the shared pool's: segments block on
+/// files and programs, so a few slow ones must not hold up the rest.
 const WORKERS: usize = 8;
 
 /// How long a pane's values may keep the previous directory while its
@@ -267,26 +267,23 @@ impl Engine {
 		});
 		for i in 0..WORKERS {
 			let (shared, rx, stopped) = (Arc::clone(&shared), job_rx.clone(), stopped.clone());
-			let spawned = thread::Builder::new()
-				.name(format!("prompt-worker-{i}"))
-				.spawn(move || {
-					loop {
-						crossbeam_channel::select_biased! {
-							recv(stopped) -> _ => break,
-							recv(rx) -> key => match key {
-								Ok(key) => shared.work(key),
-								Err(_) => break,
-							},
-						}
+			let spawned = Builder::new(format!("prompt-worker-{i}"), Qos::User).spawn(move || {
+				loop {
+					crossbeam_channel::select_biased! {
+						recv(stopped) -> _ => break,
+						recv(rx) -> key => match key {
+							Ok(key) => shared.work(key),
+							Err(_) => break,
+						},
 					}
-				});
+				}
+			});
 			if let Err(error) = spawned {
 				tracing::error!(error = %error, "prompt segments: cannot start a worker");
 			}
 		}
 		let timer_shared = Arc::clone(&shared);
-		let spawned = thread::Builder::new()
-			.name("prompt-timers".into())
+		let spawned = Builder::new("prompt-timers", Qos::User)
 			.spawn(move || timer_shared.run_timers(&timer_rx, &stopped));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "prompt segments: cannot start the timers");

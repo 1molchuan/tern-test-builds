@@ -150,7 +150,7 @@ pub fn traffic_light_metrics(
 pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 	let mtm =
 		MainThreadMarker::new().expect("stencil_platform::run must be called on the main thread");
-	crate::thread::user_interactive();
+	stencil_thread::set(stencil_thread::Qos::Interactive);
 	let ns_app = NSApplication::sharedApplication(mtm);
 	ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 	tracing::info!("app launched");

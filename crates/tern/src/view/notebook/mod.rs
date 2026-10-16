@@ -2141,7 +2141,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let path = socket.clone();
-		std::thread::spawn(move || crate::daemon::serve(&path));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&path))
+			.expect("daemon thread");
 		let deadline = web_time::Instant::now() + Duration::from_secs(5);
 		let (client, welcome) = loop {
 			match Client::connect_to(&socket) {

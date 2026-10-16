@@ -200,10 +200,12 @@ mod tests {
 			.into_iter()
 			.enumerate()
 			.map(|(n, store)| {
-				std::thread::spawn(move || {
-					let mut state = store.state.lock();
-					store.put(&mut state, &n.to_string(), record()).unwrap();
-				})
+				stencil_thread::Builder::new(format!("env-store-{n}"), stencil_thread::Qos::User)
+					.spawn(move || {
+						let mut state = store.state.lock();
+						store.put(&mut state, &n.to_string(), record()).unwrap();
+					})
+					.unwrap()
 			})
 			.collect();
 		for worker in workers {

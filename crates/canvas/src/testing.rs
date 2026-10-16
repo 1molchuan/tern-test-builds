@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use stencil_thread::{Builder, Qos};
+
 /// Runs `f` on its own thread with the default 8 MiB stack; see
 /// [`within_stack`].
 pub fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -18,7 +20,7 @@ pub fn within_stack<T: Send + 'static>(
 	f: impl FnOnce() -> T + Send + 'static,
 ) -> T {
 	let deadline = Instant::now() + Duration::from_secs(secs);
-	let handle = std::thread::Builder::new()
+	let handle = Builder::new("canvas-test", Qos::User)
 		.stack_size(stack)
 		.spawn(f)
 		.expect("test thread spawns");

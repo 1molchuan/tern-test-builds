@@ -288,7 +288,9 @@ mod tests {
 	fn remote(dir: &std::path::Path, level: u32) -> Tern {
 		let socket = crate::daemon::private_socket(dir);
 		let path = socket.clone();
-		std::thread::spawn(move || crate::daemon::serve(&path));
+		stencil_thread::Builder::new("tern-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&path))
+			.expect("spawn");
 		let deadline = web_time::Instant::now() + Duration::from_secs(5);
 		let (client, welcome) = loop {
 			match Client::connect_to(&socket) {

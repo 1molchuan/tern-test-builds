@@ -3,8 +3,9 @@
 //! (O(1) clones), never touch the UI, and stream results back.
 //!
 //! A [`Task`] works in resumable slices: [`Task::run`] does work until its
-//! [`Budget`] says stop, pushing results as it goes. On native targets two
-//! worker threads (per process) take queued tasks round-robin; each slice
+//! [`Budget`] says stop, pushing results as it goes. On native targets jobs
+//! of the shared user pool (`stencil_thread::pool`) take queued tasks
+//! round-robin, one slice per job; each slice
 //! lasts at most [`SLICE_MS`], after which its results are published, the
 //! window is woken and the task goes to the back of the queue — so batches
 //! stream in steadily, a new task never waits behind a long one, and a
@@ -27,7 +28,9 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
-use parking_lot::{Condvar, Mutex};
+use parking_lot::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
 use stencil_ui::{HasUi, Ui};
 use web_time::Instant;
 
@@ -35,9 +38,6 @@ use crate::host::Waker;
 
 /// Longest slice of one task before its results are published (ms).
 pub const SLICE_MS: f64 = 4.0;
-/// Worker threads (native).
-#[cfg(not(target_arch = "wasm32"))]
-const THREADS: usize = 2;
 
 /// Resumable background work (see the module docs).
 pub trait Task: Send + 'static {
@@ -173,73 +173,35 @@ pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
 
 // ---------------------------------------------------------------- native
 
-/// The process's task queue and its workers.
+/// The process's queued jobs, front first. Every job in it has one pool job
+/// ([`pump`]) on its way, so the queue's order, not the pool's, decides
+/// which runs next.
 #[cfg(not(target_arch = "wasm32"))]
-struct Shared {
-	/// Queued jobs, front first.
-	jobs:  Mutex<VecDeque<Box<dyn Job>>>,
-	/// Signalled when a job is queued.
-	ready: Condvar,
+static JOBS: Mutex<VecDeque<Box<dyn Job>>> = Mutex::new(VecDeque::new());
+
+/// Queues a job at the back, with a pool job to run a slice.
+#[cfg(not(target_arch = "wasm32"))]
+fn queue(job: Box<dyn Job>) {
+	JOBS.lock().push_back(job);
+	// The user waits on the results (wrap measurement, search counts,
+	// decodes for display).
+	stencil_thread::pool(Qos::User).spawn(pump);
 }
 
-/// The process's queue.
-#[cfg(not(target_arch = "wasm32"))]
-static SHARED: std::sync::LazyLock<Shared> = std::sync::LazyLock::new(|| Shared {
-	jobs:  Mutex::new(VecDeque::new()),
-	ready: Condvar::new(),
-});
-
-/// The shared queue, starting the workers on first use.
-#[cfg(not(target_arch = "wasm32"))]
-fn shared() -> &'static Shared {
-	static WORKERS: std::sync::Once = std::sync::Once::new();
-	WORKERS.call_once(|| {
-		for n in 0..THREADS {
-			let spawned = std::thread::Builder::new()
-				.name(format!("stencil-editor-work-{n}"))
-				.spawn(|| worker(&SHARED));
-			// Without a worker the queue would never drain; threads failing to
-			// start means the process is out of resources anyway.
-			if let Err(err) = spawned {
-				panic!("stencil-editor: cannot start a worker thread: {err}");
-			}
-		}
-	});
-	&SHARED
-}
-
-/// A worker: runs the front job one slice, then requeues it unless it is
+/// A pool job: runs the front job one slice, then requeues it unless it is
 /// over.
 #[cfg(not(target_arch = "wasm32"))]
-fn worker(shared: &'static Shared) {
-	tracing::debug!("work thread started");
-	loop {
-		let mut job = {
-			let mut jobs = shared.jobs.lock();
-			loop {
-				if let Some(job) = jobs.pop_front() {
-					break job;
-				}
-				shared.ready.wait(&mut jobs);
-			}
-		};
-		if !job.slice() {
-			shared.jobs.lock().push_back(job);
-			shared.ready.notify_one();
-		}
+fn pump() {
+	let Some(mut job) = JOBS.lock().pop_front() else {
+		return;
+	};
+	if !job.slice() {
+		queue(job);
 	}
 }
 
-/// Queues a job.
-#[cfg(not(target_arch = "wasm32"))]
-fn queue(job: Box<dyn Job>) {
-	let shared = shared();
-	shared.jobs.lock().push_back(job);
-	shared.ready.notify_one();
-}
-
 /// Keeps cooperative work going on targets without threads; nothing to do
-/// natively (the workers run on their own).
+/// natively (pool jobs run on their own).
 #[cfg(not(target_arch = "wasm32"))]
 pub const fn drive<A: HasUi>(_ui: &mut Ui<A>) {}
 

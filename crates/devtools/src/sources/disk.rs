@@ -8,8 +8,9 @@
 use std::{
 	fs,
 	path::{Path, PathBuf},
-	thread,
 };
+
+use stencil_thread::{Builder, Qos};
 
 use crate::Wake;
 
@@ -41,17 +42,17 @@ impl Finder {
 		let tx = self.tx.clone();
 		let text = text.to_string();
 		let start = std::env::current_dir().unwrap_or_default();
-		let spawned = thread::Builder::new()
-			.name("devtools-sources-find".to_owned())
-			.spawn(move || {
-				let path = find(&start, &name, &text);
-				tracing::debug!(sheet = %name, ?path, "devtools source lookup");
-				if tx.send((name, path)).is_ok()
-					&& let Some(wake) = wake
-				{
-					wake();
-				}
-			});
+		// A dedicated thread: the walk blocks on the disk. The user asked
+		// for the source.
+		let spawned = Builder::new("devtools-sources-find", Qos::User).spawn(move || {
+			let path = find(&start, &name, &text);
+			tracing::debug!(sheet = %name, ?path, "devtools source lookup");
+			if tx.send((name, path)).is_ok()
+				&& let Some(wake) = wake
+			{
+				wake();
+			}
+		});
 		if let Err(err) = spawned {
 			tracing::warn!(%err, "devtools source lookup could not start");
 		}

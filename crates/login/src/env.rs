@@ -42,12 +42,13 @@ use std::{
 		LazyLock, OnceLock,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread,
 	time::{Duration, Instant},
 };
 
 #[cfg(unix)]
 use stencil_platform::user::Account;
+#[cfg(unix)]
+use stencil_thread::{Builder, Qos};
 
 /// `PATH` of a fresh login (session modules and the login shell's profile
 /// extend it).
@@ -290,14 +291,13 @@ pub fn fresh_shell_path() -> Option<String> {
 
 /// Has the login shell asked for its `PATH` ([`direct`]) in the background,
 /// so the first program run need not wait for it. A daemon calls it as it
-/// starts.
+/// starts. In the user class: that program waits for this ask when it comes
+/// before the answer.
 #[cfg(unix)]
 pub fn warm() {
-	let warm = thread::Builder::new()
-		.name("login-path-warm".into())
-		.spawn(|| {
-			direct();
-		});
+	let warm = Builder::new("login-path-warm", Qos::User).spawn(|| {
+		direct();
+	});
 	if let Err(error) = warm {
 		tracing::warn!(error = %error, "cannot start login environment capture");
 	}
@@ -331,12 +331,10 @@ fn direct() -> &'static [(String, String)] {
 		return env;
 	}
 	if !RETRYING.swap(true, Ordering::AcqRel) {
-		let retry = thread::Builder::new()
-			.name("login-path-retry".into())
-			.spawn(|| {
-				capture(RETRY_CAPTURE_TIMEOUT);
-				RETRYING.store(false, Ordering::Release);
-			});
+		let retry = Builder::new("login-path-retry", Qos::Background).spawn(|| {
+			capture(RETRY_CAPTURE_TIMEOUT);
+			RETRYING.store(false, Ordering::Release);
+		});
 		if let Err(error) = retry {
 			tracing::warn!(error = %error, "cannot start login environment retry");
 			RETRYING.store(false, Ordering::Release);
@@ -577,29 +575,27 @@ fn login_vars(
 		.ok()?;
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let reader = child.stdout.take().map(|mut stdout| {
-		thread::Builder::new()
-			.name("login-path".into())
-			.spawn(move || {
-				let mut out = Vec::new();
-				let mut chunk = [0; 4096];
-				let vars = loop {
-					match stdout.read(&mut chunk) {
-						Ok(0) => break None,
-						Ok(read) => {
-							out.extend_from_slice(&chunk[..read]);
-							if let Some(vars) = marked(&out) {
-								break Some(vars);
-							}
-						},
-						Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-						Err(error) => {
-							tracing::warn!(error = %error, "cannot read login environment capture");
-							break None;
-						},
-					}
-				};
-				let _ = tx.send(vars);
-			})
+		Builder::new("login-path", Qos::User).spawn(move || {
+			let mut out = Vec::new();
+			let mut chunk = [0; 4096];
+			let vars = loop {
+				match stdout.read(&mut chunk) {
+					Ok(0) => break None,
+					Ok(read) => {
+						out.extend_from_slice(&chunk[..read]);
+						if let Some(vars) = marked(&out) {
+							break Some(vars);
+						}
+					},
+					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+					Err(error) => {
+						tracing::warn!(error = %error, "cannot read login environment capture");
+						break None;
+					},
+				}
+			};
+			let _ = tx.send(vars);
+		})
 	});
 	let vars = match reader {
 		Some(Ok(_)) => match rx.recv_timeout(timeout) {

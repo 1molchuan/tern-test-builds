@@ -4,6 +4,7 @@
 use std::{cell::RefCell, ops::Range, sync::LazyLock};
 
 use rustc_hash::FxHashMap;
+use stencil_thread::Qos;
 use syntect::{
 	parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
 	util::LinesWithEndings,
@@ -585,38 +586,32 @@ const x = 1;
 ];
 
 /// Builds the grammars and scope matchers and compiles the regexes of the
-/// commonly highlighted languages, on background threads (one per warm
-/// snippet); returns at once.
+/// commonly highlighted languages, in jobs of the user pool (one per warm
+/// snippet); returns at once. The user pool, not the background one: the
+/// first highlight waits on the grammars this builds.
 pub fn warm() {
-	let spawned = std::thread::Builder::new()
-		.name(String::from("stencil-highlight-warm"))
-		.spawn(|| {
-			let _span = tracing::debug_span!("warm_highlighter").entered();
-			let ss = syntax_set();
-			LazyLock::force(&SCOPE_MATCHERS);
-			std::thread::scope(|scope| {
-				for &(lang, code) in WARM_SNIPPETS {
-					scope.spawn(move || {
-						let _span = tracing::debug_span!("warm_grammar", lang).entered();
-						let Some(syntax) = find_syntax(ss, lang) else {
-							tracing::debug!(lang, "no grammar to warm");
-							return;
-						};
-						let mut parse = ParseState::new(syntax);
-						for line in LinesWithEndings::from(code) {
-							if let Err(e) = parse.parse_line(line, ss) {
-								tracing::debug!(lang, error = %e, "warm snippet failed to parse");
-								break;
-							}
-						}
-					});
+	let pool = stencil_thread::pool(Qos::User);
+	pool.spawn(move || {
+		let _span = tracing::debug_span!("warm_highlighter").entered();
+		let ss = syntax_set();
+		LazyLock::force(&SCOPE_MATCHERS);
+		for &(lang, code) in WARM_SNIPPETS {
+			pool.spawn(move || {
+				let _span = tracing::debug_span!("warm_grammar", lang).entered();
+				let Some(syntax) = find_syntax(ss, lang) else {
+					tracing::debug!(lang, "no grammar to warm");
+					return;
+				};
+				let mut parse = ParseState::new(syntax);
+				for line in LinesWithEndings::from(code) {
+					if let Err(e) = parse.parse_line(line, ss) {
+						tracing::debug!(lang, error = %e, "warm snippet failed to parse");
+						break;
+					}
 				}
 			});
-		});
-	// Without the thread the first highlight pays the compile cost instead.
-	if let Err(e) = spawned {
-		tracing::debug!(error = %e, "cannot start the highlighter warm-up thread");
-	}
+		}
+	});
 }
 
 #[cfg(test)]

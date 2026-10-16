@@ -22,6 +22,7 @@ use std::{
 
 use crossbeam_channel::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::{Builder, Qos};
 
 use crate::{matcher::PathMatcher, proto::Match};
 
@@ -43,12 +44,12 @@ const WALK_THREADS: usize = 4;
 /// The most threads a walk lists folders on.
 #[cfg(not(target_os = "macos"))]
 const WALK_THREADS: usize = 8;
-/// Scans with at least this many candidates split across threads.
+/// Scans with at least this many candidates split across the pool.
 const PARALLEL_MIN: usize = 16_384;
 /// How often a walker polls the stop flags inside one folder, in entries.
 const CANCEL_EVERY: usize = 1024;
-/// Scan threads take candidates in chunks this big (and poll the cancel
-/// flag between them).
+/// Scan jobs take candidates in chunks this big (and poll the cancel flag
+/// between them).
 const SCAN_CHUNK: usize = 4096;
 
 /// The most bytes of path text an index holds.
@@ -316,16 +317,16 @@ pub fn build(
 		for _ in 0..threads {
 			let tx = tx.clone();
 			let shared = &shared;
-			let worker = thread::Builder::new()
-				.name("files-index".into())
-				.spawn_scoped(s, move || {
-					let ignore = if options.search_ignored {
-						None
-					} else {
-						ignore.map(|f| f())
-					};
-					Walker::new(shared, root, options, ignore, tx).run();
-				});
+			// Walkers block on directory reads and on each other's folders:
+			// dedicated threads, not the pool.
+			let worker = Builder::new("files-index", Qos::User).spawn_scoped(s, move || {
+				let ignore = if options.search_ignored {
+					None
+				} else {
+					ignore.map(|f| f())
+				};
+				Walker::new(shared, root, options, ignore, tx).run();
+			});
 			if let Err(e) = worker {
 				spawned = Err(e);
 				shared.stop.store(true, Relaxed);
@@ -988,13 +989,11 @@ impl Filter {
 		}
 		let mut pairs = self.matchers.iter_mut().zip(&mut self.parts).take(parts);
 		if let Some((m, part)) = pairs.next() {
-			thread::scope(|s| {
-				// Helpers take chunks alongside this thread; one that can't
-				// start leaves its part pending and its chunks to the others.
+			stencil_thread::pool(Qos::User).scope(|s| {
+				// Helper jobs take chunks alongside this one; chunks a helper
+				// queued behind other work never gets to, the others take.
 				for (m, part) in pairs {
-					let _ = thread::Builder::new()
-						.name("files-filter".into())
-						.spawn_scoped(s, move || work(m, part));
+					s.spawn(move |_| work(m, part));
 				}
 				work(m, part);
 			});
@@ -1173,8 +1172,7 @@ impl Indexer {
 		let (tx, rx) = crossbeam_channel::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
-		let spawned = thread::Builder::new()
-			.name("files-index".into())
+		let spawned = Builder::new("files-index", Qos::User)
 			.spawn(move || Service::new(emit, rx, shared).serve(&root, walk, &*ignore));
 		if let Err(error) = &spawned {
 			tracing::error!(error = %error, "cannot spawn the index thread");
@@ -1746,11 +1744,13 @@ mod tests {
 		}
 		thread::scope(|s| {
 			for chunk in paths.chunks(paths.len() / 8 + 1) {
-				s.spawn(move || {
-					for p in chunk {
-						fs::File::create(root.join(p)).expect("create");
-					}
-				});
+				Builder::new("files-test-create", Qos::User)
+					.spawn_scoped(s, move || {
+						for p in chunk {
+							fs::File::create(root.join(p)).expect("create");
+						}
+					})
+					.expect("spawn a file-creating thread");
 			}
 		});
 		eprintln!("generated {} files in {:.1}s", paths.len(), started.elapsed().as_secs_f64());

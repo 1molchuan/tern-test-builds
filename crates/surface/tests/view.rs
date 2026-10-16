@@ -4239,7 +4239,10 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 	pane.sync();
 	let selected = pane.app.ui.rect(all(&pane, "#pk-a1")[0]);
 	let viewport = pane.app.ui.rect(list);
-	assert!(selected.y >= viewport.y && selected.bottom() <= viewport.bottom(), "the new selection is revealed");
+	assert!(
+		selected.y >= viewport.y && selected.bottom() <= viewport.bottom(),
+		"the new selection is revealed"
+	);
 }
 
 #[test]
@@ -6216,10 +6219,9 @@ fn a_fitter_observes_descendant_layout_becoming_available_while_offscreen() {
 	pane.app.ui.add_sheet(
 		"layout-observer.css",
 		"[data-id=probe]{position:absolute;top:2000px;left:0;width:120px;height:40px;\
-		 content-visibility:auto}\
-		 [data-id=probe].prepared{content-visibility:visible}\
-		 [data-id=probe] .sf-st-row{width:120px}\
-		 [data-id=probe] .sf-seg{width:100px;flex:none}",
+		 content-visibility:auto}[data-id=probe].prepared{content-visibility:\
+		 visible}[data-id=probe] .sf-st-row{width:120px}[data-id=probe] \
+		 .sf-seg{width:100px;flex:none}",
 	);
 	pane.frame(json!([
 		["add", "main", "s1", null, {"id": "main", "k": "col"}],

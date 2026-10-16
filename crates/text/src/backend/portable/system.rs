@@ -9,13 +9,13 @@ use std::{
 	env,
 	path::{Path, PathBuf},
 	sync::{LazyLock, Once, OnceLock},
-	thread,
 };
 
 use fontdb::{Database, FaceInfo, ID, Source, Style};
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::MetadataProvider;
 use smallvec::SmallVec;
+use stencil_thread::{Builder, Qos};
 
 use super::FaceHandle;
 use crate::fonts::{
@@ -224,10 +224,10 @@ impl Installed {
 		static PREWARM: Once = Once::new();
 		if PLATFORM_FONTS {
 			PREWARM.call_once(|| {
-				// Without a thread the first lookup scans instead.
-				if let Err(error) = thread::Builder::new()
-					.name("font index".to_owned())
-					.spawn(|| LazyLock::force(&PLATFORM))
+				// Without a thread the first lookup scans instead. It waits
+				// for this one otherwise: the user class.
+				if let Err(error) =
+					Builder::new("font index", Qos::User).spawn(|| LazyLock::force(&PLATFORM))
 				{
 					tracing::warn!(error = %error, "cannot start font indexing worker");
 				}

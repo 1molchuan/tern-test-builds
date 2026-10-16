@@ -25,6 +25,7 @@
 use std::{cell::RefCell, sync::Arc};
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use windows::{
 	ApplicationModel::DataTransfer::{
 		DataPackage, DataRequest, DataRequestedEventArgs, DataTransferManager,
@@ -319,8 +320,7 @@ fn fill(
 	if !data.files.is_empty() {
 		let deferral = request.GetDeferral()?;
 		let paths = data.files.clone();
-		std::thread::Builder::new()
-			.name("stencil-share-files".into())
+		Builder::new("stencil-share-files", Qos::User)
 			.spawn(move || {
 				let _span = tracing::debug_span!("share_files", requested = paths.len()).entered();
 				let items = paths

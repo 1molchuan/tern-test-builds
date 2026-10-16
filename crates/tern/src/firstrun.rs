@@ -364,9 +364,8 @@ pub fn integrate(how: Integration) {
 
 /// Runs `work` for `how` on a worker thread; failures are logged.
 fn worker(how: Integration, work: impl FnOnce() + Send + 'static) {
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-integrate"))
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("tern-integrate", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("desktop_integration", ?how).entered();
 			work();
 			tracing::info!("desktop integration ended");

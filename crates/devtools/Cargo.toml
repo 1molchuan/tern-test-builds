@@ -19,6 +19,7 @@ stencil-editor.workspace = true
 stencil-icons.workspace = true
 stencil-kit.workspace = true
 stencil-textbuf.workspace = true
+stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true

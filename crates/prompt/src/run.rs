@@ -13,6 +13,7 @@ use std::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::console::windowless;
+use stencil_thread::{Builder, Qos};
 
 /// Bytes kept of each stream: a version or a status line is far shorter.
 const OUTPUT_LIMIT: u64 = 1 << 20;
@@ -87,8 +88,7 @@ pub(crate) fn run(
 			}
 			let _ = tx.send((is_out, buf));
 		};
-		if thread::Builder::new()
-			.name("prompt-run-io".into())
+		if Builder::new("prompt-run-io", Qos::User)
 			.spawn(reader)
 			.is_err()
 		{

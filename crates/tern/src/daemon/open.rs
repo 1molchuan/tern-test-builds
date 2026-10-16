@@ -371,48 +371,45 @@ impl Listener {
 		let (claim, listener) = transport::bind(&socket)?
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
 		let (tx, incoming) = crossbeam_channel::unbounded();
-		thread::Builder::new()
-			.name(String::from("tern-open"))
-			.spawn(move || {
-				for stream in listener.flatten() {
-					let (tx, wake) = (tx.clone(), wake.clone());
-					// A slow client holds only its own thread.
-					let _ = thread::Builder::new()
-						.name(String::from("tern-open-request"))
-						.spawn(move || {
-							let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-							let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-							let Ok(reader) = stream.try_clone() else {
-								return;
-							};
-							let _span = tracing::debug_span!("open_request").entered();
-							let mut line = String::new();
-							if BufReader::new(reader.take(MAX_REQUEST))
-								.read_line(&mut line)
-								.is_err()
-							{
-								return;
-							}
-							let _ = stream.set_read_timeout(None);
-							let mut reply = Replier(Answer::Socket(stream));
-							match serde_json::from_str::<Request>(&line) {
-								Ok(request) => {
-									if tx.send(Incoming { request, reply }).is_ok() {
-										wake();
-									}
-								},
-								Err(error) => {
-									reply.send(&Reply::Failed { error: format!("not a request: {error}") });
-									tracing::warn!(
-										line = error.line(),
-										column = error.column(),
-										"malformed open request"
-									);
-								},
-							}
-						});
-				}
-			})?;
+		stencil_thread::Builder::new("tern-open", stencil_thread::Qos::User).spawn(move || {
+			for stream in listener.flatten() {
+				let (tx, wake) = (tx.clone(), wake.clone());
+				// A slow client holds only its own thread.
+				let _ = stencil_thread::Builder::new("tern-open-request", stencil_thread::Qos::User)
+					.spawn(move || {
+						let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+						let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+						let Ok(reader) = stream.try_clone() else {
+							return;
+						};
+						let _span = tracing::debug_span!("open_request").entered();
+						let mut line = String::new();
+						if BufReader::new(reader.take(MAX_REQUEST))
+							.read_line(&mut line)
+							.is_err()
+						{
+							return;
+						}
+						let _ = stream.set_read_timeout(None);
+						let mut reply = Replier(Answer::Socket(stream));
+						match serde_json::from_str::<Request>(&line) {
+							Ok(request) => {
+								if tx.send(Incoming { request, reply }).is_ok() {
+									wake();
+								}
+							},
+							Err(error) => {
+								reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+								tracing::warn!(
+									line = error.line(),
+									column = error.column(),
+									"malformed open request"
+								);
+							},
+						}
+					});
+			}
+		})?;
 		Ok(Self { socket, dir, incoming, _claim: claim })
 	}
 

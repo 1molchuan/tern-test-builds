@@ -355,23 +355,24 @@ impl Themes {
 		let (dir, mut last) = (source.dir.clone(), self.stamp.clone());
 		let changed = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&changed);
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-omp-themes"))
-			.spawn(move || {
-				let mut moving = false;
-				// Until the catalog goes.
-				while Arc::strong_count(&flag) > 1 {
-					std::thread::sleep(WATCH);
-					let now = stamp(&dir);
-					if now != last {
-						last = now;
-						moving = true;
-					} else if std::mem::take(&mut moving) {
-						flag.store(true, Ordering::Relaxed);
-						wake();
+		let spawned =
+			stencil_thread::Builder::new("tern-omp-themes", stencil_thread::Qos::Background).spawn(
+				move || {
+					let mut moving = false;
+					// Until the catalog goes.
+					while Arc::strong_count(&flag) > 1 {
+						std::thread::sleep(WATCH);
+						let now = stamp(&dir);
+						if now != last {
+							last = now;
+							moving = true;
+						} else if std::mem::take(&mut moving) {
+							flag.store(true, Ordering::Relaxed);
+							wake();
+						}
 					}
-				}
-			});
+				},
+			);
 		match spawned {
 			Ok(_) => self.changed = Some(changed),
 			Err(error) => tracing::error!(error = %error, "cannot start theme watcher"),

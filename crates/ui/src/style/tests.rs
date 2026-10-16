@@ -1422,7 +1422,7 @@ fn an_independent_inherited_change_reaches_children_without_a_cascade() {
 fn deep_trees_restyle_in_constant_stack() {
 	// Recursing per level, the walk overflowed a stack this size a hundred
 	// levels down (Windows gives the UI thread 1 MiB by default).
-	std::thread::Builder::new()
+	stencil_thread::Builder::new("deep-restyle", stencil_thread::Qos::User)
 		.stack_size(256 * 1024)
 		.spawn(|| {
 			let mut doc = doc_with(".x{color:rgb(9,0,0)} body.big{font-size:20px}");

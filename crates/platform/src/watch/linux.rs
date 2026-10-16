@@ -16,11 +16,12 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::Duration,
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	Feed, Kind,
@@ -298,9 +299,7 @@ impl Tree {
 		}
 		let thread = {
 			let shared = Arc::clone(&shared);
-			thread::Builder::new()
-				.name(String::from("stencil-watch-inotify"))
-				.spawn(move || run_tree(&shared))?
+			Builder::new("stencil-watch-inotify", Qos::User).spawn(move || run_tree(&shared))?
 		};
 		Ok(Self { shared, thread: Some(thread) })
 	}
@@ -421,8 +420,7 @@ impl Files {
 		let set = Arc::new(Mutex::new(FileSet::new(os, feed)));
 		let thread = {
 			let (set, channel) = (Arc::clone(&set), Arc::clone(&channel));
-			thread::Builder::new()
-				.name(String::from("stencil-watch-inotify"))
+			Builder::new("stencil-watch-inotify", Qos::User)
 				.spawn(move || run_files(&channel, &set))?
 		};
 		Ok(Self { set, channel, thread: Some(thread) })

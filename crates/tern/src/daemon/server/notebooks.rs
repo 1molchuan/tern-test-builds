@@ -20,7 +20,6 @@ use std::{
 		Arc,
 		atomic::{AtomicUsize, Ordering},
 	},
-	thread,
 	time::{Duration, Instant},
 };
 
@@ -310,8 +309,7 @@ fn stop(kernels: Vec<Hosted>) {
 	if kernels.is_empty() {
 		return;
 	}
-	let _ = thread::Builder::new()
-		.name("tern-daemon-kernel-stop".into())
+	let _ = stencil_thread::Builder::new("tern-daemon-kernel-stop", stencil_thread::Qos::Background)
 		.spawn(move || {
 			for hosted in kernels {
 				hosted.process.shutdown();
@@ -508,19 +506,20 @@ impl Daemon {
 		let thread_slot = Arc::clone(&slot);
 		let thread_starts = Arc::clone(&starts);
 		tracing::info!(client = from, id, kernel, python = ?python, dir = %dir.display(), "notebook kernel starting");
-		let spawned = thread::Builder::new()
-			.name("tern-daemon-kernel-start".into())
-			.spawn(move || {
-				let woken = Arc::clone(&notes);
-				let wake: kernel::Wake = Arc::new(move || {
-					woken.send(Note::Notebook { kernel });
-				});
-				let started = host::start(python, &dir, figure, wake);
-				*thread_slot.lock() = Some(started);
-				drop(thread_slot);
-				thread_starts.fetch_sub(1, Ordering::AcqRel);
-				notes.send(Note::Notebook { kernel });
-			});
+		let spawned =
+			stencil_thread::Builder::new("tern-daemon-kernel-start", stencil_thread::Qos::User).spawn(
+				move || {
+					let woken = Arc::clone(&notes);
+					let wake: kernel::Wake = Arc::new(move || {
+						woken.send(Note::Notebook { kernel });
+					});
+					let started = host::start(python, &dir, figure, wake);
+					*thread_slot.lock() = Some(started);
+					drop(thread_slot);
+					thread_starts.fetch_sub(1, Ordering::AcqRel);
+					notes.send(Note::Notebook { kernel });
+				},
+			);
 		if let Err(error) = spawned {
 			starts.fetch_sub(1, Ordering::AcqRel);
 			refuse(&format!("Cannot start the kernel: {error}"));
@@ -650,13 +649,14 @@ impl Daemon {
 		}
 		let tx = client.tx.clone();
 		let thread_jobs = Arc::clone(&jobs);
-		let spawned = thread::Builder::new()
-			.name("tern-daemon-notebook-job".into())
-			.spawn(move || {
-				let reply = job();
-				thread_jobs.fetch_sub(1, Ordering::AcqRel);
-				send_notebook(&tx, id, &reply);
-			});
+		let spawned =
+			stencil_thread::Builder::new("tern-daemon-notebook-job", stencil_thread::Qos::User).spawn(
+				move || {
+					let reply = job();
+					thread_jobs.fetch_sub(1, Ordering::AcqRel);
+					send_notebook(&tx, id, &reply);
+				},
+			);
 		if let Err(error) = spawned {
 			jobs.fetch_sub(1, Ordering::AcqRel);
 			send_notebook(&client.tx, id, &refused(error.to_string()));

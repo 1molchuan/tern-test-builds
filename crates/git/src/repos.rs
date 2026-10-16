@@ -543,8 +543,7 @@ impl Repos {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Ok(Route::Here) => {
 				let path = dir.root.clone();
-				std::thread::Builder::new()
-					.name(String::from("git-find"))
+				stencil_thread::Builder::new("git-find", stencil_thread::Qos::User)
 					.spawn(move || done(crate::discover(&path, &config)))
 					.map_err(|error| {
 						tracing::error!(error = %error, "cannot start the repository finder");
@@ -738,8 +737,7 @@ impl Repos {
 				None
 			},
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			Ok(Route::Here) => std::thread::Builder::new()
-				.name(String::from("git-create"))
+			Ok(Route::Here) => stencil_thread::Builder::new("git-create", stencil_thread::Qos::User)
 				.spawn(move || {
 					let found = {
 						let _span = tracing::debug_span!("clone_or_init").entered();

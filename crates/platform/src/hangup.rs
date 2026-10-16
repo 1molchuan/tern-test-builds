@@ -55,7 +55,9 @@ fn hung_up(code: i32) {
 
 #[cfg(unix)]
 mod imp {
-	use std::{sync::Once, thread, time::Duration};
+	use std::{sync::Once, time::Duration};
+
+	use stencil_thread::{Builder, Qos};
 
 	use crate::signal;
 
@@ -71,16 +73,14 @@ mod imp {
 	pub fn watch(wake: Box<dyn Fn() + Send + Sync>) {
 		static ONCE: Once = Once::new();
 		ONCE.call_once(|| {
-			let watcher = thread::Builder::new()
-				.name(String::from("hangup"))
-				.spawn(move || {
-					loop {
-						if let Some(sig) = signal::wait(None).first(&SIGNALS) {
-							super::hung_up(128 + sig);
-							wake();
-						}
+			let watcher = Builder::new("hangup", Qos::User).spawn(move || {
+				loop {
+					if let Some(sig) = signal::wait(None).first(&SIGNALS) {
+						super::hung_up(128 + sig);
+						wake();
 					}
-				});
+				}
+			});
 			if let Err(error) = watcher {
 				tracing::warn!(%error, "no hangup watcher: a hangup waits for the next input");
 			}

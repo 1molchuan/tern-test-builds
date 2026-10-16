@@ -13,6 +13,7 @@ use std::{
 	time::Duration,
 };
 
+use stencil_thread::{Builder, Qos};
 use windows_sys::Win32::{
 	Foundation::HWND,
 	Graphics::{
@@ -101,8 +102,7 @@ impl Pacer {
 			thread: OnceLock::new(),
 		});
 		let worker = Arc::clone(&pacer);
-		let handle = thread::Builder::new()
-			.name(String::from("stencil-vsync"))
+		let handle = Builder::new("stencil-vsync", Qos::Interactive)
 			.spawn(move || worker.run())
 			.expect("spawning the frame pacing thread");
 		let _ = pacer.thread.set(handle.thread().clone());

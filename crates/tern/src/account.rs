@@ -1021,13 +1021,15 @@ impl Access {
 	pub(crate) fn fixed(token: &str) -> Self {
 		let (jobs, rx) = crossbeam_channel::unbounded();
 		let token = token.to_owned();
-		std::thread::spawn(move || {
-			while let Ok(job) = rx.recv() {
-				if let Job::Token(reply) = job {
-					let _ = reply.send(Ok(token.clone()));
+		stencil_thread::Builder::new("tern-account-fixed", stencil_thread::Qos::User)
+			.spawn(move || {
+				while let Ok(job) = rx.recv() {
+					if let Job::Token(reply) = job {
+						let _ = reply.send(Ok(token.clone()));
+					}
 				}
-			}
-		});
+			})
+			.expect("spawn");
 		Self(jobs)
 	}
 }
@@ -1051,8 +1053,7 @@ impl Worker {
 	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = crossbeam_channel::unbounded();
 		let (tx, events) = crossbeam_channel::unbounded();
-		std::thread::Builder::new()
-			.name(String::from("tern-account"))
+		stencil_thread::Builder::new("tern-account", stencil_thread::Qos::User)
 			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
 		Ok(Self { jobs, events })
 	}

@@ -70,53 +70,55 @@ impl UserData for BoardCx<'_> {
 				}
 			}
 			let (send, recv) = crossbeam_channel::bounded(1);
-			std::thread::spawn(move || {
-				let mut seen: std::collections::HashSet<PathBuf> = opened
-					.iter()
-					.filter_map(|v| v["path"].as_str().map(PathBuf::from))
-					.collect();
-				for dir in dirs {
-					let root = dir
-						.ancestors()
-						.find(|p| p.join(".git").exists())
-						.unwrap_or(&dir);
-					for dir in [&dir, root] {
-						let Ok(entries) = std::fs::read_dir(dir) else {
-							continue;
-						};
-						for entry in entries.flatten() {
-							let path = entry.path();
-							if !path
-								.extension()
-								.is_some_and(|e| e.eq_ignore_ascii_case("md"))
-							{
+			let _ = stencil_thread::Builder::new("board-scan", stencil_thread::Qos::User)
+				.spawn(move || {
+					let mut seen: std::collections::HashSet<PathBuf> = opened
+						.iter()
+						.filter_map(|v| v["path"].as_str().map(PathBuf::from))
+						.collect();
+					for dir in dirs {
+						let root = dir
+							.ancestors()
+							.find(|p| p.join(".git").exists())
+							.unwrap_or(&dir);
+						for dir in [&dir, root] {
+							let Ok(entries) = std::fs::read_dir(dir) else {
 								continue;
-							}
-							let path = std::fs::canonicalize(&path).unwrap_or(path);
-							if seen.contains(&path) {
-								continue;
-							}
-							let name = path
-								.file_name()
-								.unwrap_or_default()
-								.to_string_lossy()
-								.to_lowercase();
-							let task =
-								matches!(name.as_str(), "todo.md" | "tasks.md") || name.contains("kanban");
-							let is_board = task
-								|| std::fs::read_to_string(&path).is_ok_and(|text| {
-									text.contains("kanban-plugin:")
-										|| stencil_board::Board::parse(&text).counts() != (0, 0)
-								});
-							if is_board && seen.insert(path.clone()) {
-								opened.push(json!({"path":path, "open":false}));
+							};
+							for entry in entries.flatten() {
+								let path = entry.path();
+								if !path
+									.extension()
+									.is_some_and(|e| e.eq_ignore_ascii_case("md"))
+								{
+									continue;
+								}
+								let path = std::fs::canonicalize(&path).unwrap_or(path);
+								if seen.contains(&path) {
+									continue;
+								}
+								let name = path
+									.file_name()
+									.unwrap_or_default()
+									.to_string_lossy()
+									.to_lowercase();
+								let task = matches!(name.as_str(), "todo.md" | "tasks.md")
+									|| name.contains("kanban");
+								let is_board = task
+									|| std::fs::read_to_string(&path).is_ok_and(|text| {
+										text.contains("kanban-plugin:")
+											|| stencil_board::Board::parse(&text).counts() != (0, 0)
+									});
+								if is_board && seen.insert(path.clone()) {
+									opened.push(json!({"path":path, "open":false}));
+								}
 							}
 						}
 					}
-				}
-				opened.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
-				let _ = send.send(Ok(json!(opened)));
-			});
+					opened.sort_by(|a, b| a["path"].as_str().cmp(&b["path"].as_str()));
+					let _ = send.send(Ok(json!(opened)));
+				})
+				.inspect_err(|error| tracing::warn!(%error, "cannot start board-scan"));
 			hold(lua, &mut app, recv)
 		});
 		methods.add_method("read", |lua, cx, (board, opts): (Value, Option<Table>)| {
@@ -280,10 +282,12 @@ fn call(
 	let files = Arc::clone(&app.boards.files);
 	let op = op.to_string();
 	let (send, recv) = crossbeam_channel::bounded(1);
-	std::thread::spawn(move || {
-		let result = api::closed(&mut files.lock(), &path, &op, &args);
-		let _ = send.send(result);
-	});
+	let _ = stencil_thread::Builder::new("board-closed", stencil_thread::Qos::User)
+		.spawn(move || {
+			let result = api::closed(&mut files.lock(), &path, &op, &args);
+			let _ = send.send(result);
+		})
+		.inspect_err(|error| tracing::warn!(%error, "cannot start board-closed"));
 	hold(lua, &mut app, recv)
 }
 

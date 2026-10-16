@@ -9,7 +9,6 @@ use std::{
 	fs::{self, OpenOptions},
 	io::{self, Write as _},
 	path::{Path, PathBuf},
-	thread,
 };
 
 use bytes::Bytes;
@@ -53,13 +52,13 @@ impl Daemon {
 		let job = PutJob { tx, id, target: expand_home(path), offset, bytes, done };
 		if self.puts.is_none() {
 			let (jobs, rx) = crossbeam_channel::unbounded::<PutJob>();
-			match thread::Builder::new()
-				.name("tern-daemon-put".into())
-				.spawn(move || {
+			match stencil_thread::Builder::new("tern-daemon-put", stencil_thread::Qos::User).spawn(
+				move || {
 					while let Ok(job) = rx.recv() {
 						job.run();
 					}
-				}) {
+				},
+			) {
 				Ok(_) => self.puts = Some(jobs),
 				Err(error) => {
 					tracing::error!(id, error = %error, "cannot start daemon put thread");

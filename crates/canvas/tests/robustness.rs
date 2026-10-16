@@ -22,6 +22,7 @@ use stencil_canvas::{
 	text,
 };
 use stencil_text::FontSystem;
+use stencil_thread::{Builder, Qos};
 
 /// Points in the adversarial ink stroke.
 const INK_POINTS: usize = 1_000_000;
@@ -31,7 +32,7 @@ const NESTING: usize = 10_000;
 /// Runs `f` on its own thread, failing when it takes more than `secs`.
 fn within<T: Send + 'static>(secs: u64, f: impl FnOnce() -> T + Send + 'static) -> T {
 	let deadline = Instant::now() + Duration::from_secs(secs);
-	let handle = std::thread::Builder::new()
+	let handle = Builder::new("canvas-robustness", Qos::User)
 		.stack_size(8 << 20)
 		.spawn(f)
 		.expect("test thread spawns");

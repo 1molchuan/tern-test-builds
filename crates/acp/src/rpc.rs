@@ -32,6 +32,7 @@ use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use stencil_thread::{Builder, Qos};
 
 use crate::traffic::{self, Direction, Recorder};
 
@@ -288,17 +289,11 @@ fn start_threads(
 	// that found the agent taken waits for.
 	let (done, reaped) = crossbeam_channel::bounded::<()>(0);
 	let keeper = Arc::clone(shared);
-	thread::Builder::new()
-		.name(String::from("acp-stderr"))
-		.spawn(move || keep_stderr(stderr, &keeper, said))?;
+	Builder::new("acp-stderr", Qos::User).spawn(move || keep_stderr(stderr, &keeper, said))?;
 	let reader = Arc::clone(shared);
-	thread::Builder::new()
-		.name(String::from("acp-reader"))
-		.spawn(move || read(stdout, &reader, &ended, done))?;
+	Builder::new("acp-reader", Qos::User).spawn(move || read(stdout, &reader, &ended, done))?;
 	let writer = Arc::clone(shared);
-	thread::Builder::new()
-		.name(String::from("acp-writer"))
-		.spawn(move || write(stdin, &lines, &writer))?;
+	Builder::new("acp-writer", Qos::User).spawn(move || write(stdin, &lines, &writer))?;
 	Ok(reaped)
 }
 
@@ -391,9 +386,7 @@ impl Drop for Connection {
 		// closes stdin; a writer stuck on a full pipe is unstuck by the kill.
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			let _ = thread::Builder::new()
-				.name(String::from("acp-reap"))
-				.spawn(move || reap(child));
+			let _ = Builder::new("acp-reap", Qos::Background).spawn(move || reap(child));
 		}
 	}
 }

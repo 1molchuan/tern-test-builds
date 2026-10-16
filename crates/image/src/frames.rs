@@ -880,7 +880,11 @@ mod tests {
 		let bytes: std::sync::Arc<[u8]> = gif_fixture().into();
 		let frames = decode_frames(Format::Gif, bytes, Limits::NONE).unwrap();
 		send(&frames);
-		let count = std::thread::spawn(move || frames.count()).join().unwrap();
+		let count = stencil_thread::Builder::new("frames-count", stencil_thread::Qos::User)
+			.spawn(move || frames.count())
+			.unwrap()
+			.join()
+			.unwrap();
 		assert_eq!(count, 4);
 	}
 

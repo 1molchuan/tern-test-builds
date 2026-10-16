@@ -155,9 +155,8 @@ pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) 
 	};
 	let (tx, wake) = (app.uploads.tx.clone(), app.session.waker());
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-upload"))
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("tern-upload", stencil_thread::Qos::User).spawn(move || {
 			let tell = |news: News| {
 				let _ = tx.send(news);
 				if let Some(wake) = &wake {

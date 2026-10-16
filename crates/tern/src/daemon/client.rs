@@ -2517,12 +2517,10 @@ impl Client {
 		}
 		stream.set_read_timeout(None)?;
 		let reader = Arc::clone(&shared);
-		thread::Builder::new()
-			.name("tern-daemon-client".into())
-			.spawn(move || {
+		stencil_thread::Builder::new("tern-daemon-client", stencil_thread::Qos::User).spawn(
+			move || {
 				// Every pane's output crosses this thread on its way to the
 				// window.
-				stencil_platform::thread::user_initiated();
 				loop {
 					match wire::read_frame(&mut stream).map(|p| Reply::decode(Bytes::from(p))) {
 						Ok(Ok(reply)) => reader.apply(reply),
@@ -2543,7 +2541,8 @@ impl Client {
 					}
 					reader.wake();
 				}
-			})?;
+			},
+		)?;
 		let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 		Ok((Self { shared }, welcome))
 	}
@@ -4803,11 +4802,15 @@ mod tests {
 		let socket = super::super::private_socket(dir.path());
 		let launches = [(); 2].map(|()| {
 			let socket = socket.clone();
-			thread::spawn(move || {
-				Client::await_daemon(&socket, "", Duration::from_secs(10), Attach::Fresh)
-			})
+			stencil_thread::Builder::new("test-launch", stencil_thread::Qos::User)
+				.spawn(move || {
+					Client::await_daemon(&socket, "", Duration::from_secs(10), Attach::Fresh)
+				})
+				.expect("spawn")
 		});
-		thread::spawn(move || super::super::serve(&socket));
+		stencil_thread::Builder::new("test-daemon", stencil_thread::Qos::User)
+			.spawn(move || super::super::serve(&socket))
+			.expect("spawn");
 		let attached: Vec<(Client, Welcome)> = launches
 			.into_iter()
 			.map(|launch| launch.join().expect("launch").expect("attached"))

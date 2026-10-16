@@ -67,7 +67,7 @@ use std::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::{Duration, Instant},
 };
 
@@ -310,8 +310,7 @@ impl Hub {
 		let worker = Worker::start()?;
 		let back = tx.clone();
 		let root = Root::new(journals.as_deref());
-		let thread = thread::Builder::new()
-			.name("tern-canvas-hub".into())
+		let thread = stencil_thread::Builder::new("tern-canvas-hub", stencil_thread::Qos::User)
 			.spawn(move || {
 				tracing::info!(path = %root.dir.display(), "canvas hub started");
 				let mut state = State {
@@ -426,8 +425,7 @@ impl Worker {
 	/// Starts the thread.
 	fn start() -> io::Result<Self> {
 		let (tx, rx) = crossbeam_channel::unbounded::<Job>();
-		let thread = thread::Builder::new()
-			.name("tern-canvas-disk".into())
+		let thread = stencil_thread::Builder::new("tern-canvas-disk", stencil_thread::Qos::User)
 			.spawn(move || {
 				while let Ok(job) = rx.recv() {
 					job();

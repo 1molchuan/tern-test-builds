@@ -23,6 +23,7 @@ stencil-image.workspace = true
 stencil-markdown.workspace = true
 stencil-math.workspace = true
 stencil-mesh.workspace = true
+stencil-thread.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

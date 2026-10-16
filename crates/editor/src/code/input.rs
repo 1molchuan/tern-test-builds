@@ -1888,7 +1888,11 @@ fn pan<A: EditorHost>(
 	[dx, dy]: [f64; 2],
 	momentum: ScrollPhase,
 ) -> bool {
-	let dy = if view.layout == Layout::Inline { 0.0 } else { dy };
+	let dy = if view.layout == Layout::Inline {
+		0.0
+	} else {
+		dy
+	};
 	let before = (view.scroll_x, view.offset());
 	let hit_end = view.scroll_px(ui, doc, dx, dy);
 	if scroll::bounces(ui) {

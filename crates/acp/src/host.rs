@@ -19,7 +19,6 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
 	sync::Arc,
-	thread,
 	time::Duration,
 };
 
@@ -27,6 +26,7 @@ use crossbeam_channel::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	acp,
@@ -526,8 +526,7 @@ fn start_threads(
 		collect("acp-term-stderr", stderr, run, wake, reading)?;
 	}
 	let (waiter, wake) = (Arc::clone(run), Arc::clone(wake));
-	thread::Builder::new()
-		.name(String::from("acp-term-wait"))
+	Builder::new("acp-term-wait", Qos::User)
 		.spawn(move || wait_exit(&waiter, &wake, &drained))
 		.map(drop)
 }
@@ -542,8 +541,7 @@ fn collect(
 	reading: Sender<()>,
 ) -> io::Result<()> {
 	let (run, wake) = (Arc::clone(run), Arc::clone(wake));
-	thread::Builder::new()
-		.name(name.to_owned())
+	Builder::new(name, Qos::User)
 		.spawn(move || {
 			let mut buffer = vec![0; CHUNK];
 			// Bytes read but not yet decoded: an incomplete UTF-8 sequence.

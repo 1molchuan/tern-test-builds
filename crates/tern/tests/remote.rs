@@ -160,15 +160,17 @@ fn launch(command: &mut Command) -> Server {
 	let log = Arc::new(parking_lot::Mutex::new(Vec::new()));
 	let stderr = child.stderr.take().expect("stderr");
 	let (counted, kept) = (Arc::clone(&logins), Arc::clone(&log));
-	thread::spawn(move || {
-		for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-			if line.ends_with(" logged in") {
-				counted.fetch_add(1, Ordering::SeqCst);
+	stencil_thread::Builder::new("remote-log", stencil_thread::Qos::User)
+		.spawn(move || {
+			for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+				if line.ends_with(" logged in") {
+					counted.fetch_add(1, Ordering::SeqCst);
+				}
+				eprintln!("{line}");
+				kept.lock().push(line);
 			}
-			eprintln!("{line}");
-			kept.lock().push(line);
-		}
-	});
+		})
+		.expect("spawn");
 	let mut line = String::new();
 	BufReader::new(child.stdout.take().expect("stdout"))
 		.read_line(&mut line)
@@ -466,25 +468,29 @@ fn udp_relay(port: u16) -> UdpRelay {
 	let client = Arc::new(parking_lot::Mutex::new(None::<SocketAddr>));
 	let (up_front, up_back) = (front.try_clone().expect("clone"), back.try_clone().expect("clone"));
 	let (up_dark, up_client) = (Arc::clone(&dark), Arc::clone(&client));
-	thread::spawn(move || {
-		let mut buf = vec![0u8; 65536];
-		while let Ok((n, from)) = up_front.recv_from(&mut buf) {
-			*up_client.lock() = Some(from);
-			if !up_dark.load(Ordering::SeqCst) {
-				let _ = up_back.send(&buf[..n]);
+	stencil_thread::Builder::new("udp-relay-up", stencil_thread::Qos::User)
+		.spawn(move || {
+			let mut buf = vec![0u8; 65536];
+			while let Ok((n, from)) = up_front.recv_from(&mut buf) {
+				*up_client.lock() = Some(from);
+				if !up_dark.load(Ordering::SeqCst) {
+					let _ = up_back.send(&buf[..n]);
+				}
 			}
-		}
-	});
+		})
+		.expect("spawn");
 	let down_dark = Arc::clone(&dark);
-	thread::spawn(move || {
-		let mut buf = vec![0u8; 65536];
-		while let Ok(n) = back.recv(&mut buf) {
-			let to = *client.lock();
-			if let Some(to) = to.filter(|_| !down_dark.load(Ordering::SeqCst)) {
-				let _ = front.send_to(&buf[..n], to);
+	stencil_thread::Builder::new("udp-relay-down", stencil_thread::Qos::User)
+		.spawn(move || {
+			let mut buf = vec![0u8; 65536];
+			while let Ok(n) = back.recv(&mut buf) {
+				let to = *client.lock();
+				if let Some(to) = to.filter(|_| !down_dark.load(Ordering::SeqCst)) {
+					let _ = front.send_to(&buf[..n], to);
+				}
 			}
-		}
-	});
+		})
+		.expect("spawn");
 	UdpRelay { addr, dark }
 }
 
@@ -616,14 +622,18 @@ fn empty_pkarr() -> EmptyPkarr {
 	let url = format!("http://{}/pkarr", listener.local_addr().expect("address"));
 	let publishes = Arc::new(AtomicUsize::new(0));
 	let counted = Arc::clone(&publishes);
-	thread::spawn(move || {
-		for stream in listener.incoming().map_while(Result::ok) {
-			let counted = Arc::clone(&counted);
-			thread::spawn(move || {
-				let _ = answer_pkarr(stream, &counted);
-			});
-		}
-	});
+	stencil_thread::Builder::new("fake-pkarr", stencil_thread::Qos::User)
+		.spawn(move || {
+			for stream in listener.incoming().map_while(Result::ok) {
+				let counted = Arc::clone(&counted);
+				stencil_thread::Builder::new("fake-pkarr-conn", stencil_thread::Qos::User)
+					.spawn(move || {
+						let _ = answer_pkarr(stream, &counted);
+					})
+					.expect("spawn");
+			}
+		})
+		.expect("spawn");
 	EmptyPkarr { url, publishes }
 }
 
@@ -693,14 +703,18 @@ fn proxy() -> Proxy {
 	let url = format!("http://{}", listener.local_addr().expect("address"));
 	let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
 	let kept = Arc::clone(&seen);
-	thread::spawn(move || {
-		for client in listener.incoming().map_while(Result::ok) {
-			let kept = Arc::clone(&kept);
-			thread::spawn(move || {
-				let _ = tunnel(client, &kept);
-			});
-		}
-	});
+	stencil_thread::Builder::new("fake-proxy", stencil_thread::Qos::User)
+		.spawn(move || {
+			for client in listener.incoming().map_while(Result::ok) {
+				let kept = Arc::clone(&kept);
+				stencil_thread::Builder::new("fake-proxy-conn", stencil_thread::Qos::User)
+					.spawn(move || {
+						let _ = tunnel(client, &kept);
+					})
+					.expect("spawn");
+			}
+		})
+		.expect("spawn");
 	Proxy { url, seen }
 }
 
@@ -747,7 +761,9 @@ fn tunnel(
 		upstream
 	};
 	let mut down = upstream.try_clone()?;
-	let answers = thread::spawn(move || std::io::copy(&mut down, &mut back));
+	let answers = stencil_thread::Builder::new("fake-proxy-down", stencil_thread::Qos::User)
+		.spawn(move || std::io::copy(&mut down, &mut back))
+		.expect("spawn");
 	std::io::copy(&mut reader, &mut upstream)?;
 	let _ = upstream.shutdown(std::net::Shutdown::Write);
 	let _ = answers.join();

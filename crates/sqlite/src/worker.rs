@@ -26,6 +26,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	conn::Log,
@@ -96,8 +97,9 @@ impl Db {
 		let canceled = session.canceled();
 		let finished = Arc::clone(&canceled);
 		let worker = Arc::clone(&shared);
-		thread::Builder::new()
-			.name(String::from("sqlite"))
+		// A dedicated thread: it blocks on the job channel and on SQLite.
+		// The user waits on its pages and query results.
+		Builder::new("sqlite", Qos::User)
 			.spawn(move || {
 				tracing::debug!("sqlite worker started");
 				let mut session = session;

@@ -16,6 +16,7 @@ serde.workspace = true
 parking_lot.workspace = true
 # `user::Account`: process owners' names.
 stencil-platform.workspace = true
+stencil-thread.workspace = true
 sysinfo.workspace = true
 tracing.workspace = true
 

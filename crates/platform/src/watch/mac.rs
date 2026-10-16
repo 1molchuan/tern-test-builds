@@ -15,13 +15,14 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::Duration,
 };
 
 use dispatch2::{DispatchQueue, DispatchRetained};
 use objc2_core_foundation::{CFArray, CFString};
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	Feed, Kind,
@@ -321,8 +322,7 @@ impl Files {
 		let stop = Arc::new(AtomicBool::new(false));
 		let thread = {
 			let (set, stop, kq) = (Arc::clone(&set), Arc::clone(&stop), Arc::clone(&kq));
-			thread::Builder::new()
-				.name(String::from("stencil-watch-kqueue"))
+			Builder::new("stencil-watch-kqueue", Qos::User)
 				.spawn(move || run(kq.as_raw_fd(), &set, &stop))?
 		};
 		Ok(Self { set, kq, stop, thread: Some(thread) })

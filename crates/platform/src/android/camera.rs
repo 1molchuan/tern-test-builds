@@ -26,6 +26,7 @@ use ndk::{
 	native_window::NativeWindow,
 };
 use ndk_sys as ffi;
+use stencil_thread::{Builder, Qos};
 
 use crate::camera::{CameraError, MAX_SIDE, Planes, Sink, square};
 
@@ -111,26 +112,24 @@ pub fn request_access(done: Box<dyn FnOnce(bool) + Send>) {
 		done(false);
 		return;
 	}
-	let watch = thread::Builder::new()
-		.name(String::from("camera-permission"))
-		.spawn(move || {
-			let start = Instant::now();
-			let answer = loop {
-				thread::sleep(Duration::from_millis(200));
-				if access() {
-					break true;
-				}
-				let paused = PAUSES.load(Ordering::Acquire) > pauses;
-				let back = RESUMES.load(Ordering::Acquire) > resumes;
-				if back || (!paused && start.elapsed() > NO_DIALOG) || start.elapsed() > GIVE_UP {
-					// Once back, the grant may land a beat after the resume.
-					thread::sleep(Duration::from_millis(300));
-					break access();
-				}
-			};
-			tracing::info!(granted = answer, "camera permission answered");
-			done(answer);
-		});
+	let watch = Builder::new("camera-permission", Qos::User).spawn(move || {
+		let start = Instant::now();
+		let answer = loop {
+			thread::sleep(Duration::from_millis(200));
+			if access() {
+				break true;
+			}
+			let paused = PAUSES.load(Ordering::Acquire) > pauses;
+			let back = RESUMES.load(Ordering::Acquire) > resumes;
+			if back || (!paused && start.elapsed() > NO_DIALOG) || start.elapsed() > GIVE_UP {
+				// Once back, the grant may land a beat after the resume.
+				thread::sleep(Duration::from_millis(300));
+				break access();
+			}
+		};
+		tracing::info!(granted = answer, "camera permission answered");
+		done(answer);
+	});
 	if let Err(error) = watch {
 		tracing::warn!(%error, "cannot watch for the camera permission");
 	}

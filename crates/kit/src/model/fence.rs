@@ -19,15 +19,15 @@
 //! new element, so the camera stays where the user left it.
 //!
 //! - Streaming: a fence still being written parses ([`Input::Partial`]) and
-//!   builds its GPU model on a worker thread, at most one job in flight per
-//!   fence, the newest source replacing a queued one, and no more often than
-//!   every [`STREAM_MS`] once something shows; the last model stays until the
-//!   next lands, and a partial that yields nothing keeps it.
+//!   builds its GPU model in a job of the user pool, at most one job in flight
+//!   per fence, the newest source replacing a queued one, and no more often
+//!   than every [`STREAM_MS`] once something shows; the last model stays until
+//!   the next lands, and a partial that yields nothing keeps it.
 //! - Finished: a fence is decided once per source (cached by hash): one that
 //!   does not parse, or holds no geometry, is code; one that does shows the
 //!   model parsed for that decision, never parsed again — except that a model
 //!   carrying encoded images is decided without them and then parsed once more
-//!   on the worker to decode them, its textured model replacing the decided
+//!   in a pool job to decode them, its textured model replacing the decided
 //!   one.
 //! - Results land in the fence's state; a UI timer polling while a job is in
 //!   flight shows them on the stage and in the header's facts.
@@ -36,7 +36,7 @@
 //!   job runs when the poll collects it, one frame after the request.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::thread;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
 	cell::RefCell,
 	collections::VecDeque,
@@ -46,6 +46,8 @@ use std::{
 
 use rustc_hash::FxHashMap;
 use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
 use stencil_ui::{HasUi, NodeId, Ui};
 
 use super::{Built, ModelFonts, ModelStage, Texture, Textures, Wheel, build};
@@ -265,38 +267,40 @@ fn run(job: Job) -> Done {
 	Done { id: job.id, shape, complete: job.input == Input::Complete }
 }
 
-/// The worker thread's channels.
+/// Runs jobs in the user pool (the fence on screen waits for its model).
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
-	/// Requests to the worker.
-	jobs: crossbeam_channel::Sender<Job>,
-	/// Finished jobs from the worker.
-	done: crossbeam_channel::Receiver<Done>,
+	/// Cloned into each job to report back.
+	finished: crossbeam_channel::Sender<Done>,
+	/// Finished jobs.
+	done:     crossbeam_channel::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
-	/// Starts the worker thread.
-	fn spawn() -> Self {
-		let (jobs, requests) = crossbeam_channel::unbounded::<Job>();
+	/// No job yet.
+	fn new() -> Self {
 		let (finished, done) = crossbeam_channel::unbounded();
-		thread::Builder::new()
-			.name("stencil-models".to_owned())
-			.spawn(move || {
-				while let Ok(job) = requests.recv() {
-					if finished.send(run(job)).is_err() {
-						return;
-					}
-				}
-			})
-			.expect("the OS starts the model thread");
-		Self { jobs, done }
+		Self { finished, done }
 	}
 
-	/// Queues `job`; `false` when the worker is gone.
+	/// Starts `job` in the pool; always `true` (the wasm32 queue's
+	/// signature).
 	#[expect(clippy::needless_pass_by_ref_mut, reason = "same signature as the wasm32 queue")]
 	fn send(&mut self, job: Job) -> bool {
-		self.jobs.send(job).is_ok()
+		let finished = self.finished.clone();
+		stencil_thread::pool(Qos::User).spawn(move || {
+			let (id, complete) = (job.id, job.input == Input::Complete);
+			// A job that panics still reports, as one that yielded nothing,
+			// so nothing waits for it forever.
+			let done = catch_unwind(AssertUnwindSafe(|| run(job))).unwrap_or(Done {
+				id,
+				shape: None,
+				complete,
+			});
+			let _ = finished.send(done);
+		});
+		true
 	}
 
 	/// The next finished job, waiting for one with `block`.
@@ -320,7 +324,7 @@ struct Worker {
 #[cfg(target_arch = "wasm32")]
 impl Worker {
 	/// An empty queue.
-	const fn spawn() -> Self {
+	const fn new() -> Self {
 		Self { queued: VecDeque::new() }
 	}
 
@@ -354,7 +358,7 @@ struct Models {
 
 thread_local! {
 	static MODELS: RefCell<Models> = RefCell::new(Models {
-		worker:  Worker::spawn(),
+		worker:  Worker::new(),
 		pending: 0,
 		next:    0,
 		states:  FxHashMap::default(),

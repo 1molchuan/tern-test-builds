@@ -394,8 +394,7 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt: Arc::clone(&link.rtt), retry })));
 	let (first_tx, first_rx) = crossbeam_channel::bounded(1);
 	let weak = Arc::downgrade(&shared);
-	std::thread::Builder::new()
-		.name(format!("tern-remote-{}", spec.name()))
+	stencil_thread::Builder::new(format!("tern-remote-{}", spec.name()), stencil_thread::Qos::User)
 		.spawn(move || {
 			let runtime = match tokio::runtime::Builder::new_current_thread()
 				.enable_all()

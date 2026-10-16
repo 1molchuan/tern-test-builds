@@ -649,7 +649,8 @@ impl Editor {
 			return;
 		}
 		let doc = self.state.doc.clone();
-		let word = input::word_selection(&doc, at.pos).or_else(|| input::clicked_leaf(&doc, at.inside));
+		let word =
+			input::word_selection(&doc, at.pos).or_else(|| input::clicked_leaf(&doc, at.inside));
 		if let Some(word) = word {
 			self.select(ui, word, Motion::default(), true, views);
 		}

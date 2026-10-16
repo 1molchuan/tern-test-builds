@@ -76,8 +76,7 @@ pub fn output(
 	// would only run late); it ends as standard output does.
 	let errors = child.stderr.take().map(|mut stderr| {
 		let (tx, rx) = crossbeam_channel::bounded(1);
-		std::thread::Builder::new()
-			.name("tern-bounded-errors".into())
+		stencil_thread::Builder::new("tern-bounded-errors", stencil_thread::Qos::User)
 			.spawn(move || {
 				let mut head = Vec::new();
 				let _ = std::io::Read::take(&mut stderr, ERROR_HEAD).read_to_end(&mut head);
@@ -89,8 +88,7 @@ pub fn output(
 	let (tx, rx) = crossbeam_channel::unbounded();
 	// The reader ends at end of output: at exit, or when the child is
 	// killed below.
-	let reader = std::thread::Builder::new()
-		.name("tern-bounded-output".into())
+	let reader = stencil_thread::Builder::new("tern-bounded-output", stencil_thread::Qos::User)
 		.spawn(move || {
 			let mut out = Vec::new();
 			let take = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
@@ -104,8 +102,7 @@ pub fn output(
 	let writer = match (input, child.stdin.take()) {
 		(Some(input), Some(mut stdin)) => {
 			let input = input.to_vec();
-			std::thread::Builder::new()
-				.name("tern-bounded-input".into())
+			stencil_thread::Builder::new("tern-bounded-input", stencil_thread::Qos::User)
 				.spawn(move || {
 					let _ = stdin.write_all(&input);
 					let _ = stdin.flush();

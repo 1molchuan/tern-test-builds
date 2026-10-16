@@ -520,9 +520,8 @@ impl Job {
 		let (tx, events) = crossbeam_channel::unbounded();
 		let (answers, rx) = crossbeam_channel::unbounded();
 		let (finish, finished) = crossbeam_channel::unbounded();
-		std::thread::Builder::new()
-			.name(String::from("tern-cloud-back"))
-			.spawn(move || {
+		stencil_thread::Builder::new("tern-cloud-back", stencil_thread::Qos::User).spawn(
+			move || {
 				let emit = |event| {
 					let _ = tx.send(event);
 					wake();
@@ -532,7 +531,8 @@ impl Job {
 					Err(_) if flag.load(std::sync::atomic::Ordering::Relaxed) => emit(Event::Canceled),
 					Err(why) => emit(Event::Failed(why)),
 				}
-			})?;
+			},
+		)?;
 		Ok(Self { name, cancel, events, answers, finish })
 	}
 

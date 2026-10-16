@@ -116,12 +116,14 @@ fn next_call(window: &Client) -> (u64, Value) {
 /// Asks `op` on `script`'s connection in a thread; its answer, parsed.
 fn ask(script: &Client, op: Value) -> thread::JoinHandle<Value> {
 	let script = script.clone();
-	thread::spawn(move || {
-		let answer = script
-			.browser(&op.to_string(), Some(Duration::from_secs(10)))
-			.expect("an answer");
-		serde_json::from_str(&answer).expect("answers are JSON")
-	})
+	stencil_thread::Builder::new("browser-ask", stencil_thread::Qos::User)
+		.spawn(move || {
+			let answer = script
+				.browser(&op.to_string(), Some(Duration::from_secs(10)))
+				.expect("an answer");
+			serde_json::from_str(&answer).expect("answers are JSON")
+		})
+		.expect("spawn")
 }
 
 #[test]

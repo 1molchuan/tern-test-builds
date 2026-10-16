@@ -197,8 +197,7 @@ fn background(
 	let dir = directory(&app, target)?;
 	let config = app.session.repos.settings().git_config();
 	let (sender, receiver) = crossbeam_channel::unbounded();
-	std::thread::Builder::new()
-		.name(String::from("git-api-read"))
+	stencil_thread::Builder::new("git-api-read", stencil_thread::Qos::User)
 		.spawn(move || {
 			let answer = read_at(dir, config, request).map_err(|e| e.to_string());
 			let _ = sender.send(answer);

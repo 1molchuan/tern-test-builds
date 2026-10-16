@@ -21,6 +21,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use windows::{
 	Win32::{
 		Foundation::{E_ACCESSDENIED, E_INVALIDARG, GENERIC_ALL, HMODULE, POINT, RECT},
@@ -232,8 +233,7 @@ pub fn subscribe(id: &str, sink: Sink) -> Result<Subscription, Failure> {
 		thread:   Mutex::new(None),
 	});
 	let (ready, started) = crossbeam_channel::bounded(1);
-	let thread = thread::Builder::new()
-		.name("stencil-screen-dxgi".into())
+	let thread = Builder::new("stencil-screen-dxgi", Qos::User)
 		.spawn({
 			let capture = capture.clone();
 			move || {

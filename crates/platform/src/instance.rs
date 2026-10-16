@@ -112,6 +112,8 @@ mod imp {
 		path::PathBuf,
 	};
 
+	use stencil_thread::{Builder, Qos};
+
 	use super::{Forwarded, decode, deliver, encode};
 
 	/// The socket of lock `id` in the temporary directory.
@@ -189,25 +191,23 @@ mod imp {
 		tracing::debug!("single instance acquired");
 		// Without the thread later launches still find the socket and exit;
 		// they are just not delivered, like a primary busy forever.
-		let spawned = std::thread::Builder::new()
-			.name(String::from("stencil-instance"))
-			.spawn(move || {
-				tracing::debug!("instance listener started");
-				for mut stream in listener.incoming().flatten() {
-					let mut bytes = Vec::new();
-					match stream.read_to_end(&mut bytes) {
-						Ok(_) => {
-							let launch = decode(&bytes);
-							tracing::debug!(args = launch.args.len(), "second instance launch received");
-							deliver(launch);
-						},
-						Err(error) => {
-							tracing::warn!(error = %error, "cannot read a forwarded launch");
-						},
-					}
+		let spawned = Builder::new("stencil-instance", Qos::User).spawn(move || {
+			tracing::debug!("instance listener started");
+			for mut stream in listener.incoming().flatten() {
+				let mut bytes = Vec::new();
+				match stream.read_to_end(&mut bytes) {
+					Ok(_) => {
+						let launch = decode(&bytes);
+						tracing::debug!(args = launch.args.len(), "second instance launch received");
+						deliver(launch);
+					},
+					Err(error) => {
+						tracing::warn!(error = %error, "cannot read a forwarded launch");
+					},
 				}
-				tracing::debug!("instance listener exiting");
-			});
+			}
+			tracing::debug!("instance listener exiting");
+		});
 		if let Err(error) = spawned {
 			tracing::warn!(error = %error, "cannot start the instance listener thread");
 		}

@@ -263,9 +263,8 @@ fn serve_main(args: &[String]) -> ExitCode {
 			continue;
 		};
 		let server = Arc::clone(&server);
-		let worker = thread::Builder::new()
-			.name("tern-web".into())
-			.spawn(move || {
+		let worker =
+			stencil_thread::Builder::new("tern-web", stencil_thread::Qos::User).spawn(move || {
 				let peer = stream.peer_addr().ok();
 				let _span = tracing::debug_span!("web_connection", peer = ?peer).entered();
 				tracing::debug!("web connection accepted");
@@ -846,18 +845,16 @@ fn proxy(
 	let from_daemon = daemon.try_clone()?;
 	let down = {
 		let writer = Arc::clone(writer);
-		thread::Builder::new()
-			.name("tern-web-wire".into())
-			.spawn(move || {
-				let mut from_daemon = BufReader::new(from_daemon);
-				while let Ok(payload) = wire::read_frame(&mut from_daemon) {
-					if writer.frame(&payload).is_err() {
-						return;
-					}
+		stencil_thread::Builder::new("tern-web-wire", stencil_thread::Qos::User).spawn(move || {
+			let mut from_daemon = BufReader::new(from_daemon);
+			while let Ok(payload) = wire::read_frame(&mut from_daemon) {
+				if writer.frame(&payload).is_err() {
+					return;
 				}
-				writer.close(ws::GOING_AWAY, "the session daemon stopped");
-				writer.shutdown();
-			})?
+			}
+			writer.close(ws::GOING_AWAY, "the session daemon stopped");
+			writer.shutdown();
+		})?
 	};
 	let result = forward(&mut browser, &mut daemon, identity.as_ref());
 	// Why the browser was cut off goes out before the daemon's end says

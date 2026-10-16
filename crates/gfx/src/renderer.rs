@@ -32,7 +32,7 @@ use stencil_color::{PremulRgba8, Rgba8};
 use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry},
-	canvas::{Access, Canvas, Env, FragViews, Fragments, Pool, Recycler, Rendered, View},
+	canvas::{Access, Canvas, Env, FragViews, Fragments, Recycler, Rendered, View},
 	gpu_types::{FParams, Globals, fmode},
 	image::{ImageData, ImageFormat, ImageRegion},
 	limits,
@@ -396,9 +396,6 @@ pub struct Renderer {
 	side_created:         u32,
 	/// Phases and counters of the last render (window frame or side render).
 	timings:              crate::FrameTimings,
-	/// Planning threads (see `canvas.rs`), created on the first frame that
-	/// plans in parallel.
-	pub(crate) pool:      Pool,
 }
 
 /// The shared state, for writing: no planning thread holds it between the
@@ -899,8 +896,8 @@ struct Frame<'a, 'g> {
 /// Starts a frame and plans `frame.scene` into `canvas`: the serial prepass
 /// on this thread ([`Shared::begin_frame`], then the glyphs and hashes of
 /// every canvas that plans), the canvases of the fragments the scene draws
-/// by dependency level (planned, uploaded and encoded, on `pool`'s threads
-/// when worthwhile), then `canvas` itself on this thread with write access
+/// by dependency level (planned, uploaded and encoded, on the interactive
+/// pool when worthwhile), then `canvas` itself on this thread with write access
 /// to the shared state. Fills `canvas`'s counters with the fragments' (and
 /// `fragments_ms` with the wall time they took).
 /// Returns the fragment canvases' work (finished command buffers and the
@@ -909,7 +906,6 @@ struct Frame<'a, 'g> {
 fn plan_into(
 	sh: &mut Arc<Shared>,
 	fragments: &mut Fragments,
-	pool: &mut Pool,
 	canvas: &mut Canvas,
 	gpu: &Gpu,
 	frame: Frame<'_, '_>,
@@ -926,7 +922,7 @@ fn plan_into(
 	canvas.prepare(shared, gpu, scene, glyphs);
 	drop(span);
 	let start = web_time::Instant::now();
-	let rendered = fragments.render(sh, gpu, pool, &schedule, stamp);
+	let rendered = fragments.render(sh, gpu, &schedule, stamp);
 	let fragments_ms = ms_since(start);
 	let views = fragments.views();
 	canvas.plan(&mut Access::Write(shared_mut(sh), gpu), &gpu.device, &views, None, scene, View {
@@ -1236,7 +1232,6 @@ impl Renderer {
 			side_renders: 0,
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
-			pool: Pool::default(),
 		}
 	}
 
@@ -1541,15 +1536,14 @@ impl Renderer {
 		clear: Rgba,
 		stamp: Option<&Stamp>,
 	) -> (Rendered, FragViews) {
-		let out =
-			plan_into(&mut self.sh, &mut self.fragments, &mut self.pool, &mut self.root, gpu, Frame {
-				scene,
-				glyphs,
-				px: [w, h],
-				scale,
-				clear,
-				stamp,
-			});
+		let out = plan_into(&mut self.sh, &mut self.fragments, &mut self.root, gpu, Frame {
+			scene,
+			glyphs,
+			px: [w, h],
+			scale,
+			clear,
+			stamp,
+		});
 		let t = &mut self.root.timings;
 		t.side_renders = std::mem::take(&mut self.side_renders);
 		t.side_created = std::mem::take(&mut self.side_created);
@@ -1725,14 +1719,15 @@ impl Renderer {
 		label: &str,
 	) -> (wgpu::CommandEncoder, usize, Rendered) {
 		let i = self.scratch_for(&gpu.device, px);
-		let (mut rendered, views) = plan_into(
-			&mut self.sh,
-			&mut self.fragments,
-			&mut self.pool,
-			&mut self.scratch[i].canvas,
-			gpu,
-			Frame { scene, glyphs, px, scale, clear, stamp: None },
-		);
+		let (mut rendered, views) =
+			plan_into(&mut self.sh, &mut self.fragments, &mut self.scratch[i].canvas, gpu, Frame {
+				scene,
+				glyphs,
+				px,
+				scale,
+				clear,
+				stamp: None,
+			});
 		let mut encoder = rendered.take_encoder(&gpu.device, label);
 		let canvas = &mut self.scratch[i].canvas;
 		canvas.upload(&self.sh, &gpu.device, &mut encoder);

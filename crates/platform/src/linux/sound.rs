@@ -18,6 +18,8 @@ use std::{
 	},
 };
 
+use stencil_thread::{Builder, Qos};
+
 use super::web::dl::{Library, api};
 use crate::{HostError, Sound, app_identity, wav::Pcm};
 
@@ -156,8 +158,7 @@ pub fn play(window: u64, key: &'static str, sound: Sound) -> Result<(), HostErro
 	let samples = Samples::of(&pcm, sound.clamped_volume());
 	let done = Arc::new(AtomicBool::new(false));
 	let flag = Arc::clone(&done);
-	std::thread::Builder::new()
-		.name(String::from("stencil-sound"))
+	Builder::new("stencil-sound", Qos::User)
 		.spawn(move || {
 			play_stream(pulse, key, &pcm, &samples, sound.looped, &flag);
 			flag.store(true, Ordering::Release);

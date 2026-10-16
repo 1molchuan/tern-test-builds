@@ -230,6 +230,8 @@ mod tests {
 		time::Instant,
 	};
 
+	use stencil_thread::{Builder, Qos};
+
 	use super::*;
 
 	const CREATED: &str = r#"{"sandboxID":"machine","templateID":"tern-default","clientID":"team","envdVersion":"0.4.0","envdAccessToken":"envd-secret","domain":null}"#;
@@ -271,28 +273,36 @@ mod tests {
 			let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 			listener.set_nonblocking(true).unwrap();
 			let url = format!("http://{}", listener.local_addr().unwrap());
-			let thread = thread::spawn(move || {
-				let mut connections = Vec::new();
-				for reply in replies {
-					let deadline = Instant::now() + Duration::from_secs(20);
-					let stream = loop {
-						match listener.accept() {
-							Ok((stream, _)) => break stream,
-							Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-								assert!(Instant::now() < deadline, "HTTP fixture never received request");
-								thread::sleep(Duration::from_millis(1));
-							},
-							Err(error) => panic!("accept failed: {error}"),
-						}
-					};
-					let received = received.clone();
-					connections.push(thread::spawn(move || serve(stream, reply, received)));
-				}
-				connections
-					.into_iter()
-					.map(|connection| connection.join().unwrap())
-					.collect()
-			});
+			let thread = Builder::new("test-http-fixture", Qos::User)
+				.spawn(move || {
+					let mut connections = Vec::new();
+					for reply in replies {
+						let deadline = Instant::now() + Duration::from_secs(20);
+						let stream = loop {
+							match listener.accept() {
+								Ok((stream, _)) => break stream,
+								Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+									assert!(
+										Instant::now() < deadline,
+										"HTTP fixture never received request"
+									);
+									thread::sleep(Duration::from_millis(1));
+								},
+								Err(error) => panic!("accept failed: {error}"),
+							}
+						};
+						let received = received.clone();
+						let connection = Builder::new("test-http-connection", Qos::User)
+							.spawn(move || serve(stream, reply, received))
+							.unwrap();
+						connections.push(connection);
+					}
+					connections
+						.into_iter()
+						.map(|connection| connection.join().unwrap())
+						.collect()
+				})
+				.unwrap();
 			Self { url, thread }
 		}
 
@@ -794,22 +804,24 @@ mod tests {
 	fn severed_connection_is_a_transport_error() {
 		let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 		let endpoint = format!("http://{}", listener.local_addr().unwrap());
-		let server = thread::spawn(move || {
-			let (stream, _) = listener.accept().unwrap();
-			stream
-				.set_read_timeout(Some(Duration::from_secs(5)))
-				.unwrap();
-			let mut reader = BufReader::new(stream);
-			let mut line = String::new();
-			loop {
-				line.clear();
-				reader.read_line(&mut line).unwrap();
-				if line == "\r\n" {
-					break;
+		let server = Builder::new("test-http-server", Qos::User)
+			.spawn(move || {
+				let (stream, _) = listener.accept().unwrap();
+				stream
+					.set_read_timeout(Some(Duration::from_secs(5)))
+					.unwrap();
+				let mut reader = BufReader::new(stream);
+				let mut line = String::new();
+				loop {
+					line.clear();
+					reader.read_line(&mut line).unwrap();
+					if line == "\r\n" {
+						break;
+					}
 				}
-			}
-			reader.get_ref().shutdown(std::net::Shutdown::Both).unwrap();
-		});
+				reader.get_ref().shutdown(std::net::Shutdown::Both).unwrap();
+			})
+			.unwrap();
 		let client = Client::new(Config {
 			api:     endpoint.clone(),
 			sandbox: Sandboxes::Base(endpoint),

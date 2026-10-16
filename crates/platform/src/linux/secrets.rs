@@ -46,6 +46,7 @@ use aes_gcm::{
 };
 use parking_lot::Mutex;
 use stencil_encoding::hex;
+use stencil_thread::{Builder, Qos};
 
 use crate::HostError;
 
@@ -130,19 +131,17 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 	let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
 	let input = input.map(<[u8]>::to_vec);
 	let (tx, rx) = crossbeam_channel::unbounded();
-	let piped = std::thread::Builder::new()
-		.name(String::from("stencil-secret-tool"))
-		.spawn(move || {
-			let fed = match (input, stdin) {
-				(Some(input), Some(mut stdin)) => stdin.write_all(&input),
-				_ => Ok(()),
-			};
-			let (mut out, mut err) = (Vec::new(), Vec::new());
-			let read = fed
-				.and_then(|()| stdout.map_or(Ok(0), |mut s| s.read_to_end(&mut out)))
-				.and_then(|_| stderr.map_or(Ok(0), |mut s| s.read_to_end(&mut err)));
-			let _ = tx.send(read.map(|_| (out, err)));
-		});
+	let piped = Builder::new("stencil-secret-tool", Qos::User).spawn(move || {
+		let fed = match (input, stdin) {
+			(Some(input), Some(mut stdin)) => stdin.write_all(&input),
+			_ => Ok(()),
+		};
+		let (mut out, mut err) = (Vec::new(), Vec::new());
+		let read = fed
+			.and_then(|()| stdout.map_or(Ok(0), |mut s| s.read_to_end(&mut out)))
+			.and_then(|_| stderr.map_or(Ok(0), |mut s| s.read_to_end(&mut err)));
+		let _ = tx.send(read.map(|_| (out, err)));
+	});
 	if let Err(err) = piped {
 		tracing::warn!(error = %err, "cannot start the secret-tool pipe thread");
 		let _ = child.kill();

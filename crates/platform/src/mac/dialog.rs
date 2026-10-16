@@ -12,7 +12,6 @@ use std::{
 	cell::{Cell, RefCell},
 	path::{Path, PathBuf},
 	rc::Rc,
-	thread,
 };
 
 use block2::RcBlock;
@@ -27,6 +26,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
+use stencil_thread::{Builder, Qos};
 
 use super::view::StencilView;
 use crate::{
@@ -264,7 +264,7 @@ pub fn open(view: &StencilView, dialog: &OpenDialog) -> DialogId {
 
 /// Shows a save panel for `dialog` as a sheet on `view`'s window;
 /// [`DialogResult::Save`] follows, or, with `contents`, the chosen file is
-/// written on a background thread and [`DialogResult::Written`] follows.
+/// written on a thread of its own and [`DialogResult::Written`] follows.
 pub fn save(view: &StencilView, dialog: &SaveDialog, contents: Option<Contents>) -> DialogId {
 	let id = DialogId::next();
 	let dialog = dialog.clone();
@@ -413,15 +413,14 @@ fn deliver(view: &Weak<StencilView>, id: DialogId, result: DialogResult) {
 	}
 }
 
-/// Writes `contents` to `path` on a background thread, then delivers
+/// Writes `contents` to `path` on a thread of its own, then delivers
 /// [`DialogResult::Written`] on the main thread.
 fn write_file(view: Weak<StencilView>, id: DialogId, path: PathBuf, contents: Contents) {
 	let Some(mtm) = MainThreadMarker::new() else {
 		return;
 	};
 	let view = MainThreadBound::new(view, mtm);
-	thread::Builder::new()
-		.name("stencil-dialog-write".into())
+	Builder::new("stencil-dialog-write", Qos::User)
 		.spawn(move || {
 			let span = tracing::debug_span!("dialog_write", bytes = contents.len()).entered();
 			let result = std::fs::write(&path, &contents)

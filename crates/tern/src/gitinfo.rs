@@ -214,8 +214,7 @@ impl GitInfo {
 		}
 		let (tx, asks) = crossbeam_channel::unbounded();
 		let (results, rx) = crossbeam_channel::unbounded();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-git"))
+		let spawned = stencil_thread::Builder::new("tern-git", stencil_thread::Qos::User)
 			.spawn(move || work(&asks, &results, &wake));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "cannot start git summary worker");

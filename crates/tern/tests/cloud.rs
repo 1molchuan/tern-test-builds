@@ -365,31 +365,33 @@ fn publish_omp(version: &str, bytes: Vec<u8>) -> String {
 		bytes.len()
 	);
 	let route = format!("/api/products/omp/versions/{version}/{}", stencil_tern::update::target());
-	std::thread::spawn(move || {
-		for mut stream in listener.incoming().flatten() {
-			let mut reader = BufReader::new(&stream);
-			let (mut line, mut head) = (String::new(), String::new());
-			while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
-				head.push_str(&line);
-				line.clear();
+	stencil_thread::Builder::new("fake-omp-server", stencil_thread::Qos::User)
+		.spawn(move || {
+			for mut stream in listener.incoming().flatten() {
+				let mut reader = BufReader::new(&stream);
+				let (mut line, mut head) = (String::new(), String::new());
+				while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+					head.push_str(&line);
+					line.clear();
+				}
+				let target = head.split_whitespace().nth(1).unwrap_or_default();
+				let path = target.split_once('?').map_or(target, |(p, _)| p);
+				let (status, body) = if path == route {
+					(200, answer.as_bytes().to_vec())
+				} else if path == "/files/omp" {
+					(200, bytes.clone())
+				} else {
+					(404, br#"{"error":"no_build"}"#.to_vec())
+				};
+				let head = format!(
+					"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+					body.len()
+				);
+				let _ = stream.write_all(head.as_bytes());
+				let _ = stream.write_all(&body);
 			}
-			let target = head.split_whitespace().nth(1).unwrap_or_default();
-			let path = target.split_once('?').map_or(target, |(p, _)| p);
-			let (status, body) = if path == route {
-				(200, answer.as_bytes().to_vec())
-			} else if path == "/files/omp" {
-				(200, bytes.clone())
-			} else {
-				(404, br#"{"error":"no_build"}"#.to_vec())
-			};
-			let head = format!(
-				"HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-				body.len()
-			);
-			let _ = stream.write_all(head.as_bytes());
-			let _ = stream.write_all(&body);
-		}
-	});
+		})
+		.expect("spawn");
 	base
 }
 

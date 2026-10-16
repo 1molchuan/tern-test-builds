@@ -7,6 +7,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::{Builder, Qos};
 
 use crate::{Sampler, Snapshot, Wake};
 
@@ -42,8 +43,7 @@ impl Monitor {
 			changed: Condvar::new(),
 			latest:  Mutex::new(None),
 		});
-		let thread = std::thread::Builder::new()
-			.name("procs".into())
+		let thread = Builder::new("procs", Qos::User)
 			.spawn({
 				let shared = shared.clone();
 				move || run(&shared, &wake)

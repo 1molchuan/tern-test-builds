@@ -456,7 +456,7 @@ mod unix {
 
 	#[cfg(test)]
 	mod tests {
-		use std::{os::unix::net::UnixListener, thread};
+		use std::os::unix::net::UnixListener;
 
 		use super::*;
 
@@ -479,23 +479,26 @@ mod unix {
 				let dir = tempfile::tempdir().expect("temp dir");
 				let socket = dir.path().join("daemon.sock");
 				let listener = UnixListener::bind(&socket).expect("bind");
-				let daemon = thread::spawn(move || {
-					let (mut stream, _) = listener.accept().expect("accept");
-					let hello = read_frame(&mut stream).expect("hello");
-					assert_eq!(
-						serde_json::from_slice::<Value>(&hello).ok(),
-						Some(json!({ "hello": {} }))
-					);
-					// An answer to someone else's op first: skipped.
-					let other = br#"{"id":7,"browser":{"ok":{}}}"#;
-					write_frame(&mut stream, &frame(other).expect("frame")).expect("other");
-					write_frame(&mut stream, &frame(welcome.as_bytes()).expect("frame"))
-						.expect("welcome");
-					let answer = answer?;
-					let op = read_frame(&mut stream).expect("fork op");
-					write_frame(&mut stream, &frame(answer.as_bytes()).expect("frame")).expect("answer");
-					serde_json::from_slice::<Value>(&op).ok()
-				});
+				let daemon = stencil_thread::Builder::new("fake-daemon", stencil_thread::Qos::User)
+					.spawn(move || {
+						let (mut stream, _) = listener.accept().expect("accept");
+						let hello = read_frame(&mut stream).expect("hello");
+						assert_eq!(
+							serde_json::from_slice::<Value>(&hello).ok(),
+							Some(json!({ "hello": {} }))
+						);
+						// An answer to someone else's op first: skipped.
+						let other = br#"{"id":7,"browser":{"ok":{}}}"#;
+						write_frame(&mut stream, &frame(other).expect("frame")).expect("other");
+						write_frame(&mut stream, &frame(welcome.as_bytes()).expect("frame"))
+							.expect("welcome");
+						let answer = answer?;
+						let op = read_frame(&mut stream).expect("fork op");
+						write_frame(&mut stream, &frame(answer.as_bytes()).expect("frame"))
+							.expect("answer");
+						serde_json::from_slice::<Value>(&op).ok()
+					})
+					.expect("spawn");
 				assert_eq!(fork(&socket, 3, None), want, "{welcome} {answer:?}");
 				let op = daemon.join().expect("daemon");
 				if answer.is_some() {
@@ -509,16 +512,18 @@ mod unix {
 			let dir = tempfile::tempdir().expect("temp dir");
 			let socket = dir.path().join("daemon.sock");
 			let listener = UnixListener::bind(&socket).expect("bind");
-			let daemon = thread::spawn(move || {
-				let (mut stream, _) = listener.accept().expect("accept");
-				read_frame(&mut stream).expect("hello");
-				let welcome = br#"{"welcome":{"ops":["fork"]}}"#;
-				write_frame(&mut stream, &frame(welcome).expect("frame")).expect("welcome");
-				let op = read_frame(&mut stream).expect("fork op");
-				let ok = br#"{"id":1,"fork":{"ok":{"block":13}}}"#;
-				write_frame(&mut stream, &frame(ok).expect("frame")).expect("answer");
-				serde_json::from_slice::<Value>(&op).ok()
-			});
+			let daemon = stencil_thread::Builder::new("fake-daemon", stencil_thread::Qos::User)
+				.spawn(move || {
+					let (mut stream, _) = listener.accept().expect("accept");
+					read_frame(&mut stream).expect("hello");
+					let welcome = br#"{"welcome":{"ops":["fork"]}}"#;
+					write_frame(&mut stream, &frame(welcome).expect("frame")).expect("welcome");
+					let op = read_frame(&mut stream).expect("fork op");
+					let ok = br#"{"id":1,"fork":{"ok":{"block":13}}}"#;
+					write_frame(&mut stream, &frame(ok).expect("frame")).expect("answer");
+					serde_json::from_slice::<Value>(&op).ok()
+				})
+				.expect("spawn");
 			assert_eq!(fork(&socket, 3, Some("12-3-0")), Ok(()));
 			assert_eq!(
 				daemon.join().expect("daemon"),

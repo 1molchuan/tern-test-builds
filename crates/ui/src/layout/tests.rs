@@ -1374,9 +1374,8 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 #[test]
 fn layout_revisions_follow_subtree_geometry_not_layout_passes() {
 	let mut d = doc(
-		".holder{width:200px;height:100px}.child{width:50px;height:20px}.\
-		 child.wide{width:80px}.holder.skipped{content-visibility:hidden}.\
-		 child.same{width:80px}",
+		".holder{width:200px;height:100px}.child{width:50px;height:20px}.child.wide{width:80px}.\
+		 holder.skipped{content-visibility:hidden}.child.same{width:80px}",
 	);
 	let body = d.body();
 	let holder = el(&mut d, body, Tag::Div, "holder");

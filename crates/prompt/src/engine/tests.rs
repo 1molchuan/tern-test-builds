@@ -4,6 +4,7 @@ use std::{
 		LazyLock,
 		atomic::{AtomicUsize, Ordering},
 	},
+	thread,
 };
 
 use parking_lot::{Condvar, Mutex};

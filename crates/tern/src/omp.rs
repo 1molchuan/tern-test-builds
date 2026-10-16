@@ -1304,8 +1304,7 @@ impl Manager {
 	pub fn start(wake: Wake) -> io::Result<Self> {
 		let (jobs, rx) = crossbeam_channel::unbounded();
 		let (tx, events) = crossbeam_channel::unbounded();
-		std::thread::Builder::new()
-			.name(String::from("tern-omp"))
+		stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
 			.spawn(move || run(Root::locate(), &update::build_url(), SYSTEM, &rx, &tx, &wake))?;
 		Ok(Self { jobs, events })
 	}

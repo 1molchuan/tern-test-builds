@@ -658,7 +658,11 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 		Face::Page
 	});
 	let moved = std::mem::replace(&mut p.face, face) != face;
-	let title = if face == Some(Face::Page) { page.title() } else { p.title };
+	let title = if face == Some(Face::Page) {
+		page.title()
+	} else {
+		p.title
+	};
 	let (root, name) = (p.root, p.name);
 	let ui = app.ui();
 	ui.toggle_class(root, "stack", face.is_some());
@@ -733,10 +737,7 @@ fn refocus<A: PrefsApp>(app: &mut A) {
 		.flat_map(|items| ui.children(items).to_vec())
 		.collect();
 	let target = match face {
-		None => rows
-			.into_iter()
-			.find(|&n| ui.has_class(n, "on"))
-			.or(search),
+		None => rows.into_iter().find(|&n| ui.has_class(n, "on")).or(search),
 		Some(Face::List) => rows.into_iter().find(|&n| !ui.has_class(n, "off")),
 		Some(Face::Search) => search,
 		Some(Face::Page) => back,

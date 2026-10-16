@@ -11,6 +11,8 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_thread::{Builder, Qos};
+
 use super::shared::{Message, Waker};
 use crate::{
 	Contents, DialogId, DialogResult, Event, FileFilter, MessageBox, OpenDialog, Pick, SaveDialog,
@@ -33,12 +35,10 @@ pub enum Kind {
 pub fn show(waker: &Arc<Waker>, window: u64, kind: Kind) -> DialogId {
 	let id = DialogId::next();
 	let waker = Arc::clone(waker);
-	let spawned = std::thread::Builder::new()
-		.name(String::from("stencil-dialog"))
-		.spawn(move || {
-			let result = answer(&kind);
-			waker.send(Message::Event(window, Event::Dialog { id, result }));
-		});
+	let spawned = Builder::new("stencil-dialog", Qos::User).spawn(move || {
+		let result = answer(&kind);
+		waker.send(Message::Event(window, Event::Dialog { id, result }));
+	});
 	if let Err(err) = spawned {
 		tracing::warn!(error = %err, "cannot start a dialog thread");
 	}

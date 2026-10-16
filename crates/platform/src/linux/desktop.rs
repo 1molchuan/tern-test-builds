@@ -15,6 +15,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::shared::{Appearance, Message, Shared, Waker};
 use crate::{Event, HostError, Notification, app_identity};
@@ -41,21 +42,19 @@ fn spawn(program: &str, args: &[&str]) -> Result<(), HostError> {
 			tracing::warn!(program, error = %err, "cannot start a program");
 			HostError::Failed(format!("{program}: {err}"))
 		})?;
-	let reaped = std::thread::Builder::new()
-		.name(String::from("stencil-reap"))
-		.spawn(move || {
-			let started = std::time::Instant::now();
-			match child.wait() {
-				Ok(status) => {
-					tracing::debug!(
-						status = %status,
-						elapsed = ?started.elapsed(),
-						"detached program finished"
-					);
-				},
-				Err(err) => tracing::warn!(error = %err, "cannot wait for a detached program"),
-			}
-		});
+	let reaped = Builder::new("stencil-reap", Qos::Background).spawn(move || {
+		let started = std::time::Instant::now();
+		match child.wait() {
+			Ok(status) => {
+				tracing::debug!(
+					status = %status,
+					elapsed = ?started.elapsed(),
+					"detached program finished"
+				);
+			},
+			Err(err) => tracing::warn!(error = %err, "cannot wait for a detached program"),
+		}
+	});
 	match reaped {
 		Ok(_) => tracing::debug!(program, "detached program started"),
 		Err(err) => tracing::warn!(program, error = %err, "cannot start the reaper thread"),
@@ -189,34 +188,32 @@ pub fn notify(
 		return Err(HostError::Failed(String::from("notify-send: no output")));
 	};
 	let (waker, id) = (Arc::clone(waker), notification.id.clone());
-	let spawned = std::thread::Builder::new()
-		.name(String::from("stencil-notification"))
-		.spawn(move || {
-			let started = std::time::Instant::now();
-			let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
-			if let Some(server) = lines
-				.next()
-				.and_then(|line| line.trim().parse::<u32>().ok())
-			{
-				NOTIFICATIONS.lock().insert(id.clone(), server);
-			}
-			let action = lines.next().map(|line| line.trim().to_owned());
-			match child.wait() {
-				Ok(status) => tracing::debug!(
-					program = "notify-send",
-					status = %status,
-					elapsed = ?started.elapsed(),
-					"program finished"
-				),
-				Err(err) => {
-					tracing::warn!(error = %err, "cannot wait for notify-send");
-				},
-			}
-			if let Some(action) = action.filter(|a| !a.is_empty()) {
-				let action = (action != "default").then_some(action);
-				waker.send(Message::Event(window, Event::NotificationClicked { id, action }));
-			}
-		});
+	let spawned = Builder::new("stencil-notification", Qos::User).spawn(move || {
+		let started = std::time::Instant::now();
+		let mut lines = BufReader::new(stdout).lines().map_while(Result::ok);
+		if let Some(server) = lines
+			.next()
+			.and_then(|line| line.trim().parse::<u32>().ok())
+		{
+			NOTIFICATIONS.lock().insert(id.clone(), server);
+		}
+		let action = lines.next().map(|line| line.trim().to_owned());
+		match child.wait() {
+			Ok(status) => tracing::debug!(
+				program = "notify-send",
+				status = %status,
+				elapsed = ?started.elapsed(),
+				"program finished"
+			),
+			Err(err) => {
+				tracing::warn!(error = %err, "cannot wait for notify-send");
+			},
+		}
+		if let Some(action) = action.filter(|a| !a.is_empty()) {
+			let action = (action != "default").then_some(action);
+			waker.send(Message::Event(window, Event::NotificationClicked { id, action }));
+		}
+	});
 	if let Err(err) = spawned {
 		tracing::warn!(error = %err, "cannot start the notification thread");
 	}
@@ -249,70 +246,67 @@ pub fn remove_notification(id: &str) {
 /// [`Message::Appearance`].
 pub fn watch_appearance(shared: &Rc<Shared>) {
 	let waker = Arc::clone(&shared.waker);
-	let spawned = std::thread::Builder::new()
-		.name(String::from("stencil-appearance"))
-		.spawn(move || {
-			let mut appearance = Appearance::default();
-			for (namespace, key) in [
-				("org.freedesktop.appearance", "color-scheme"),
-				("org.freedesktop.appearance", "accent-color"),
-				("org.freedesktop.appearance", "contrast"),
-				("org.gnome.desktop.interface", "enable-animations"),
-			] {
-				let mut args = vec!["call", "--session"];
-				args.extend(PORTAL);
-				args.extend(["--method", "org.freedesktop.portal.Settings.Read", namespace, key]);
-				match run("gdbus", &args) {
-					Ok(value) => apply_setting(&mut appearance, namespace, key, &value),
-					Err(err) => tracing::debug!(key, error = %err, "cannot read a portal setting"),
-				}
+	let spawned = Builder::new("stencil-appearance", Qos::User).spawn(move || {
+		let mut appearance = Appearance::default();
+		for (namespace, key) in [
+			("org.freedesktop.appearance", "color-scheme"),
+			("org.freedesktop.appearance", "accent-color"),
+			("org.freedesktop.appearance", "contrast"),
+			("org.gnome.desktop.interface", "enable-animations"),
+		] {
+			let mut args = vec!["call", "--session"];
+			args.extend(PORTAL);
+			args.extend(["--method", "org.freedesktop.portal.Settings.Read", namespace, key]);
+			match run("gdbus", &args) {
+				Ok(value) => apply_setting(&mut appearance, namespace, key, &value),
+				Err(err) => tracing::debug!(key, error = %err, "cannot read a portal setting"),
 			}
-			if appearance != Appearance::default() {
-				tracing::debug!("appearance read from the settings portal");
+		}
+		if appearance != Appearance::default() {
+			tracing::debug!("appearance read from the settings portal");
+			waker.send(Message::Appearance(appearance));
+		}
+		let mut args = vec!["monitor", "--session"];
+		args.extend(PORTAL);
+		let mut monitor = match Command::new("gdbus")
+			.args(&args)
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null())
+			.spawn()
+		{
+			Ok(monitor) => monitor,
+			Err(err) => {
+				tracing::warn!(error = %err, "cannot watch the settings portal");
+				return;
+			},
+		};
+		let Some(stdout) = monitor.stdout.take() else {
+			return;
+		};
+		for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+			let Some((_, change)) = line.split_once("SettingChanged (") else {
+				continue;
+			};
+			let mut parts = change.splitn(3, ", ");
+			let (Some(namespace), Some(key), Some(value)) = (parts.next(), parts.next(), parts.next())
+			else {
+				continue;
+			};
+			let before = appearance;
+			apply_setting(
+				&mut appearance,
+				namespace.trim_matches('\''),
+				key.trim_matches('\''),
+				value,
+			);
+			if appearance != before {
+				tracing::debug!(key, "appearance changed");
 				waker.send(Message::Appearance(appearance));
 			}
-			let mut args = vec!["monitor", "--session"];
-			args.extend(PORTAL);
-			let mut monitor = match Command::new("gdbus")
-				.args(&args)
-				.stdin(Stdio::null())
-				.stdout(Stdio::piped())
-				.stderr(Stdio::null())
-				.spawn()
-			{
-				Ok(monitor) => monitor,
-				Err(err) => {
-					tracing::warn!(error = %err, "cannot watch the settings portal");
-					return;
-				},
-			};
-			let Some(stdout) = monitor.stdout.take() else {
-				return;
-			};
-			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-				let Some((_, change)) = line.split_once("SettingChanged (") else {
-					continue;
-				};
-				let mut parts = change.splitn(3, ", ");
-				let (Some(namespace), Some(key), Some(value)) =
-					(parts.next(), parts.next(), parts.next())
-				else {
-					continue;
-				};
-				let before = appearance;
-				apply_setting(
-					&mut appearance,
-					namespace.trim_matches('\''),
-					key.trim_matches('\''),
-					value,
-				);
-				if appearance != before {
-					tracing::debug!(key, "appearance changed");
-					waker.send(Message::Appearance(appearance));
-				}
-			}
-			tracing::debug!("the settings portal monitor ended");
-		});
+		}
+		tracing::debug!("the settings portal monitor ended");
+	});
 	if let Err(err) = spawned {
 		tracing::warn!(error = %err, "cannot start the appearance thread");
 	}

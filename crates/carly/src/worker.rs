@@ -14,12 +14,13 @@ use std::{
 	io, mem,
 	path::PathBuf,
 	sync::Arc,
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::{Duration, Instant},
 };
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use crate::{
 	agent::{Agent, Config},
@@ -130,39 +131,37 @@ impl Worker {
 		let outbox = Arc::new(Mutex::new(Outbox::default()));
 		let poke = tx.clone();
 		let thread_outbox = Arc::clone(&outbox);
-		let thread = thread::Builder::new()
-			.name(String::from("carly-worker"))
-			.spawn(move || {
-				let mut agent = Agent::new(Config {
-					launcher:  hosted.launcher,
-					model:     open.model,
-					workspace: hosted.workspace,
-					state:     hosted.state,
-					host:      open.host,
-					tools:     open.tools,
-					idle:      hosted.idle,
-				});
-				agent.set_wake(Arc::new(move || {
-					let _ = poke.send(Msg::Poke);
-				}));
-				let mut schedule = Schedule::load(&hosted.schedule, &hosted.runs);
-				schedule.set_heartbeat(open.heartbeat);
-				let mut runner = Runner {
-					agent,
-					schedule,
-					applied: 0,
-					lease_path: hosted.lease,
-					lease: None,
-					leased: false,
-					recheck: Instant::now(),
-					pending: Vec::new(),
-					flush_at: None,
-					outbox: thread_outbox,
-					wake,
-				};
-				runner.push_schedule();
-				runner.run(&rx);
-			})?;
+		let thread = Builder::new("carly-worker", Qos::User).spawn(move || {
+			let mut agent = Agent::new(Config {
+				launcher:  hosted.launcher,
+				model:     open.model,
+				workspace: hosted.workspace,
+				state:     hosted.state,
+				host:      open.host,
+				tools:     open.tools,
+				idle:      hosted.idle,
+			});
+			agent.set_wake(Arc::new(move || {
+				let _ = poke.send(Msg::Poke);
+			}));
+			let mut schedule = Schedule::load(&hosted.schedule, &hosted.runs);
+			schedule.set_heartbeat(open.heartbeat);
+			let mut runner = Runner {
+				agent,
+				schedule,
+				applied: 0,
+				lease_path: hosted.lease,
+				lease: None,
+				leased: false,
+				recheck: Instant::now(),
+				pending: Vec::new(),
+				flush_at: None,
+				outbox: thread_outbox,
+				wake,
+			};
+			runner.push_schedule();
+			runner.run(&rx);
+		})?;
 		Ok(Self { tx, outbox, thread: Some(thread) })
 	}
 
@@ -350,7 +349,7 @@ impl Runner {
 
 #[cfg(all(test, unix))]
 mod tests {
-	use std::{borrow::Cow, fs, process::Command};
+	use std::{borrow::Cow, fs, process::Command, thread};
 
 	use serde_json::json;
 

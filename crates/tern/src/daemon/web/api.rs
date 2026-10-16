@@ -41,7 +41,6 @@ use std::{
 	io::{self, Read},
 	path::Path,
 	sync::Arc,
-	thread,
 	time::Duration,
 };
 
@@ -627,9 +626,8 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 			// happens after this answer is missed.
 			script.reload()?;
 			let writer = Arc::clone(writer);
-			thread::Builder::new()
-				.name("tern-web-events".into())
-				.spawn(move || {
+			stencil_thread::Builder::new("tern-web-events", stencil_thread::Qos::User).spawn(
+				move || {
 					while let Some(event) = feed.recv() {
 						let Ok(text) = serde_json::to_string(&event) else {
 							continue;
@@ -638,7 +636,8 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 							return;
 						}
 					}
-				})?;
+				},
+			)?;
 			Ok(Value::Null)
 		},
 		other => Err(Fail::Method(other.to_owned())),
@@ -690,9 +689,8 @@ fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	};
 	let socket = socket.to_owned();
 	let (reply_id, reply_to) = (id.clone(), Arc::clone(writer));
-	let spawned = thread::Builder::new()
-		.name("tern-web-wait".into())
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("tern-web-wait", stencil_thread::Qos::User).spawn(move || {
 			let result = Script::connect_to(&socket)
 				.map_err(Fail::Io)
 				.and_then(|script| {

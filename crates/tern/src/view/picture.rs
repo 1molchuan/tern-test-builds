@@ -126,8 +126,7 @@ pub fn sync(app: &mut Tern) {
 		app.picture.loading = wanted.clone().map(|source| {
 			let (tx, rx) = crossbeam_channel::unbounded();
 			let wake = app.picture.wake.clone();
-			std::thread::Builder::new()
-				.name(String::from("stencil-account-picture"))
+			stencil_thread::Builder::new("stencil-account-picture", stencil_thread::Qos::User)
 				.spawn(move || {
 					let _span = tracing::debug_span!("account_picture").entered();
 					let levels = load(&source)

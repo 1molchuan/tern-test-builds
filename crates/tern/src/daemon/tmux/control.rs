@@ -332,16 +332,17 @@ impl Control {
 		};
 		let (tx, rx) = crossbeam_channel::unbounded::<Vec<u8>>();
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));
-		let writing = thread::Builder::new()
-			.name("tern-daemon-tmux-write".into())
-			.spawn(move || {
-				while let Ok(line) = rx.recv() {
-					if let Err(error) = stdin.write_all(&line) {
-						tracing::debug!(error = %error, "tmux control client stopped reading");
-						return;
+		let writing =
+			stencil_thread::Builder::new("tern-daemon-tmux-write", stencil_thread::Qos::User).spawn(
+				move || {
+					while let Ok(line) = rx.recv() {
+						if let Err(error) = stdin.write_all(&line) {
+							tracing::debug!(error = %error, "tmux control client stopped reading");
+							return;
+						}
 					}
-				}
-			});
+				},
+			);
 		let writing = match writing {
 			Ok(handle) => handle,
 			Err(error) => {
@@ -351,38 +352,39 @@ impl Control {
 			},
 		};
 		let answers = writer.clone();
-		let reading = thread::Builder::new()
-			.name("tern-daemon-tmux-read".into())
-			.spawn(move || {
-				let mut parser = Parser::default();
-				let mut buf = vec![0; 64 << 10];
-				loop {
-					let n = match stdout.read(&mut buf) {
-						Ok(0) => break,
-						Ok(n) => n,
-						Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-						Err(error) => {
-							tracing::debug!(error = %error, "cannot read the tmux control client");
-							break;
-						},
-					};
-					let mut messages = Vec::new();
-					parser.feed(&buf[..n], &mut messages);
-					let mut ended = false;
-					let events: Vec<Event> = messages
-						.into_iter()
-						.filter_map(|message| {
-							let event = event(message, &answers);
-							ended |= event == Some(Event::Exit);
-							event
-						})
-						.collect();
-					if (!events.is_empty() && !deliver(events)) || ended {
-						return;
+		let reading =
+			stencil_thread::Builder::new("tern-daemon-tmux-read", stencil_thread::Qos::User).spawn(
+				move || {
+					let mut parser = Parser::default();
+					let mut buf = vec![0; 64 << 10];
+					loop {
+						let n = match stdout.read(&mut buf) {
+							Ok(0) => break,
+							Ok(n) => n,
+							Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+							Err(error) => {
+								tracing::debug!(error = %error, "cannot read the tmux control client");
+								break;
+							},
+						};
+						let mut messages = Vec::new();
+						parser.feed(&buf[..n], &mut messages);
+						let mut ended = false;
+						let events: Vec<Event> = messages
+							.into_iter()
+							.filter_map(|message| {
+								let event = event(message, &answers);
+								ended |= event == Some(Event::Exit);
+								event
+							})
+							.collect();
+						if (!events.is_empty() && !deliver(events)) || ended {
+							return;
+						}
 					}
-				}
-				deliver(vec![Event::Exit]);
-			});
+					deliver(vec![Event::Exit]);
+				},
+			);
 		if let Err(error) = reading {
 			writer.close();
 			let _ = child.kill();
@@ -414,9 +416,9 @@ impl Drop for Control {
 			return;
 		};
 		// Off the loop.
-		let reaped = thread::Builder::new()
-			.name("tern-daemon-tmux-reap".into())
-			.spawn(move || leave(child, writing));
+		let reaped =
+			stencil_thread::Builder::new("tern-daemon-tmux-reap", stencil_thread::Qos::Background)
+				.spawn(move || leave(child, writing));
 		if let Err(error) = reaped {
 			tracing::warn!(error = %error, "cannot reap a tmux control client");
 		}

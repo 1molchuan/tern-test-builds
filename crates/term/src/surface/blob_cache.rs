@@ -15,6 +15,8 @@
 use std::{fs, path::Path, sync::Arc, time::SystemTime};
 
 use stencil_image::Format;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Builder, Qos};
 
 use super::{MAX_BLOB, sha256_hex};
 
@@ -39,14 +41,16 @@ pub(crate) fn save(dir: &Path, id: &str, bytes: Arc<[u8]>) {
 	}
 	let dir = dir.to_owned();
 	#[cfg(not(target_arch = "wasm32"))]
-	std::thread::Builder::new()
-		.name("stencil-term-blob".into())
-		.spawn(move || {
+	{
+		let writer = Builder::new("stencil-term-blob", Qos::Background).spawn(move || {
 			if let Err(e) = write(&dir, &path, &bytes) {
 				tracing::warn!(path = %path.display(), error = %e, "cannot cache surface blob");
 			}
-		})
-		.expect("failed to spawn thread");
+		});
+		if let Err(e) = writer {
+			tracing::warn!(error = %e, "cannot start the surface blob writer");
+		}
+	}
 	#[cfg(target_arch = "wasm32")]
 	if let Err(e) = write(&dir, &path, &bytes) {
 		tracing::warn!(path = %path.display(), error = %e, "cannot cache surface blob");

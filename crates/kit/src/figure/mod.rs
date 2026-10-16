@@ -1,9 +1,9 @@
 //! SVG figures: the SVG documents an assistant writes in ```` ```svg ````
 //! fences, drawn in place of their source (kit markdown's `figure.sfig`).
 //!
-//! A figure's source is turned into retained vector geometry on a worker
-//! thread (parsing lays text out as outlines in the page fonts, too slow for
-//! a frame); the element's painter draws the last geometry that arrived,
+//! A figure's source is turned into retained vector geometry in a job of the
+//! user pool (parsing lays text out as outlines in the page fonts, too slow
+//! for a frame); the element's painter draws the last geometry that arrived,
 //! stretched over its content box, so it stays sharp at every size and zoom
 //! with nothing to redo when the box changes.
 //!
@@ -26,8 +26,6 @@
 
 mod source;
 
-#[cfg(not(target_arch = "wasm32"))]
-use std::thread;
 use std::{
 	cell::RefCell,
 	collections::VecDeque,
@@ -35,9 +33,16 @@ use std::{
 	rc::Rc,
 	sync::Arc,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+	panic::{AssertUnwindSafe, catch_unwind},
+	sync::LazyLock,
+};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
 
@@ -202,39 +207,41 @@ fn run(job: Job, db: &Arc<fontdb::Database>) -> Done {
 	Done { key: job.key, drawing: build(&svg, db) }
 }
 
-/// The worker thread's channels.
+/// The page fonts the pool jobs draw with, loaded by the first one.
+#[cfg(not(target_arch = "wasm32"))]
+static POOL_FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(font_db);
+
+/// Runs jobs in the user pool (the figure on screen waits for its drawing).
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
-	/// Requests to the worker.
-	jobs: crossbeam_channel::Sender<Job>,
-	/// Finished jobs from the worker.
-	done: crossbeam_channel::Receiver<Done>,
+	/// Cloned into each job to report back.
+	finished: crossbeam_channel::Sender<Done>,
+	/// Finished jobs.
+	done:     crossbeam_channel::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
-	/// Starts the worker thread.
-	fn spawn() -> Self {
-		let (jobs, requests) = crossbeam_channel::unbounded::<Job>();
+	/// No job yet.
+	fn new() -> Self {
 		let (finished, done) = crossbeam_channel::unbounded();
-		thread::Builder::new()
-			.name("stencil-figures".to_owned())
-			.spawn(move || {
-				let db = font_db();
-				while let Ok(job) = requests.recv() {
-					if finished.send(run(job, &db)).is_err() {
-						return;
-					}
-				}
-			})
-			.expect("the OS starts the figure thread");
-		Self { jobs, done }
+		Self { finished, done }
 	}
 
-	/// Queues `job`; `false` when the worker is gone.
+	/// Starts `job` in the pool; always `true` (the wasm32 queue's
+	/// signature).
 	#[expect(clippy::needless_pass_by_ref_mut, reason = "same signature as the wasm32 queue")]
 	fn send(&mut self, job: Job) -> bool {
-		self.jobs.send(job).is_ok()
+		let finished = self.finished.clone();
+		stencil_thread::pool(Qos::User).spawn(move || {
+			let key = job.key;
+			// A job that panics still reports, as a source that did not
+			// parse, so nothing waits for it forever.
+			let done = catch_unwind(AssertUnwindSafe(|| run(job, &POOL_FONTS)))
+				.unwrap_or(Done { key, drawing: None });
+			let _ = finished.send(done);
+		});
+		true
 	}
 
 	/// The next finished job, waiting for one with `block`.
@@ -260,7 +267,7 @@ struct Worker {
 #[cfg(target_arch = "wasm32")]
 impl Worker {
 	/// An empty queue.
-	fn spawn() -> Self {
+	fn new() -> Self {
 		Self { db: font_db(), queued: VecDeque::new() }
 	}
 
@@ -295,7 +302,7 @@ struct Figures {
 
 thread_local! {
 	static FIGURES: RefCell<Figures> = RefCell::new(Figures {
-		worker:  Worker::spawn(),
+		worker:  Worker::new(),
 		pending: FxHashSet::default(),
 		done:    FxHashMap::default(),
 		order:   VecDeque::new(),

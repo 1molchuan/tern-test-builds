@@ -16,10 +16,11 @@ use std::{
 	mem,
 	os::fd::{AsRawFd as _, RawFd},
 	sync::Arc,
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	poller::{self, Poller},
@@ -165,17 +166,15 @@ impl Port {
 	fn start_thread(self: &Arc<Self>) -> std::io::Result<(JoinHandle<()>, PipeWriter)> {
 		let (stopped, stop) = std::io::pipe()?;
 		let port = Arc::clone(self);
-		let thread = thread::Builder::new()
-			.name("term-pty-reader".into())
-			.spawn(move || {
-				reader::read_loop(&port.file, &stopped, &port.out, || port.park());
-				if port.out.closed() {
-					let mut reading = port.reading.lock();
-					if matches!(*reading, Reading::Thread { .. }) {
-						*reading = Reading::Closed;
-					}
+		let thread = Builder::new("term-pty-reader", Qos::User).spawn(move || {
+			reader::read_loop(&port.file, &stopped, &port.out, || port.park());
+			if port.out.closed() {
+				let mut reading = port.reading.lock();
+				if matches!(*reading, Reading::Thread { .. }) {
+					*reading = Reading::Closed;
 				}
-			})?;
+			}
+		})?;
 		Ok((thread, stop))
 	}
 

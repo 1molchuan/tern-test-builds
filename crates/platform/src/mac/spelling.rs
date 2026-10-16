@@ -20,6 +20,7 @@ use dispatch2::DispatchQueue;
 use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::NSSpellChecker;
 use objc2_foundation::{NSArray, NSInteger, NSRange, NSString, NSTextCheckingType};
+use stencil_thread::{Builder, Qos};
 
 /// A unit of work for the spelling thread; `None` when `AppKit` failed to
 /// load.
@@ -28,8 +29,7 @@ type Job = Box<dyn FnOnce(Option<&Speller>) + Send>;
 /// The spelling thread's queue (`None` if the thread could not be spawned).
 static SPELLING_THREAD: LazyLock<Option<crossbeam_channel::Sender<Job>>> = LazyLock::new(|| {
 	let (sender, receiver) = crossbeam_channel::unbounded::<Job>();
-	std::thread::Builder::new()
-		.name("stencil-spelling".into())
+	Builder::new("stencil-spelling", Qos::User)
 		.spawn(move || {
 			let speller = Speller::load();
 			for job in receiver {

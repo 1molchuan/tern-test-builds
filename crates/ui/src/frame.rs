@@ -174,8 +174,9 @@ impl Document {
 	}
 
 	/// Starts a host layout transaction: forced layouts remain readable, but
-	/// provisional item sizes are not published until [`Self::end_layout_batch`].
-	/// Batches nest; hosts must finish each one before presenting the frame.
+	/// provisional item sizes are not published until
+	/// [`Self::end_layout_batch`]. Batches nest; hosts must finish each one
+	/// before presenting the frame.
 	pub fn begin_layout_batch(&mut self) {
 		self.layout_batch += 1;
 	}

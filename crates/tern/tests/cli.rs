@@ -171,14 +171,16 @@ impl Feed {
 			.expect("tern events runs");
 		let stdout = child.stdout.take().expect("its output");
 		let (tx, lines) = crossbeam_channel::unbounded();
-		thread::spawn(move || {
-			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-				let event = serde_json::from_str(&line).expect("each line is a JSON event");
-				if tx.send(event).is_err() {
-					return;
+		stencil_thread::Builder::new("cli-events", stencil_thread::Qos::User)
+			.spawn(move || {
+				for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+					let event = serde_json::from_str(&line).expect("each line is a JSON event");
+					if tx.send(event).is_err() {
+						return;
+					}
 				}
-			}
-		});
+			})
+			.expect("spawn");
 		Self { child, lines }
 	}
 
@@ -600,16 +602,18 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			.to_string(),
 		);
 		let (send, replies) = crossbeam_channel::unbounded();
-		let reader = thread::spawn(move || {
-			while let Some(reply) = call.recv() {
-				let reply: Value = serde_json::from_str(&reply).expect("an open reply is JSON");
-				let done = matches!(reply["reply"].as_str(), Some("closed" | "failed"))
-					|| reply["unrouted"] == true;
-				if send.send(reply).is_err() || done {
-					break;
+		let reader = stencil_thread::Builder::new("cli-replies", stencil_thread::Qos::User)
+			.spawn(move || {
+				while let Some(reply) = call.recv() {
+					let reply: Value = serde_json::from_str(&reply).expect("an open reply is JSON");
+					let done = matches!(reply["reply"].as_str(), Some("closed" | "failed"))
+						|| reply["unrouted"] == true;
+					if send.send(reply).is_err() || done {
+						break;
+					}
 				}
-			}
-		});
+			})
+			.expect("spawn");
 		let shown = view_until(&mut app, "both relayed files", |app| {
 			let shown = app.session.tab()?.visible();
 			(shown.len() == 3).then_some(shown)

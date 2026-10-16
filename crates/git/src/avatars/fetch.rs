@@ -14,6 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_color::PremulRgba8;
 use stencil_encoding::hex;
+use stencil_thread::{Builder, Qos};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::{Avatar, SIZE, decode, noreply_urls};
@@ -103,8 +104,8 @@ impl Avatars {
 		});
 		for index in 0..FETCHERS {
 			let shared = Arc::clone(&shared);
-			std::thread::Builder::new()
-				.name(format!("git-avatar-{index}"))
+			// Nobody waits on an avatar: its disc shows initials until it lands.
+			Builder::new(format!("git-avatar-{index}"), Qos::Background)
 				.spawn(move || fetch_loop(&shared))
 				.expect("spawn an avatar thread");
 		}

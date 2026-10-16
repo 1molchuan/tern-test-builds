@@ -399,8 +399,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		project: project.clone(),
 	};
 	let wake = app.session.waker();
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-cloud-env"))
+	let spawned = stencil_thread::Builder::new("tern-cloud-env", stencil_thread::Qos::User)
 		.spawn(move || work(init, &work_rx, &work_tx, wake.as_ref()));
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the cloud environment worker");

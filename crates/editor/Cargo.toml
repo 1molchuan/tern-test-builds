@@ -28,6 +28,7 @@ stencil-mesh.workspace = true
 stencil-platform.workspace = true
 stencil-text.workspace = true
 stencil-textbuf.workspace = true
+stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
 web-time.workspace = true

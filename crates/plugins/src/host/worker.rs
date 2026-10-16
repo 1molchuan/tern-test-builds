@@ -18,7 +18,7 @@ use std::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::Instant,
 };
 
@@ -31,6 +31,7 @@ use parking_lot::RwLock;
 use serde_json::Value as Json;
 use stencil_lens::{Invocation, OutputLine, command::Command};
 use stencil_term::LENS_TICK;
+use stencil_thread::{Builder, Qos};
 use tern_sdk::reconcile::Doc;
 
 use super::{HostEvent, In, LensRun, LensSeed, Msg, Out, PaneInfo, Shared, SpawnSpec, Target};
@@ -81,8 +82,7 @@ pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<S
 	let spawn = Arc::new(AtomicBool::new(false));
 	let poke = tx.clone();
 	let flag = Arc::clone(&spawn);
-	let thread = thread::Builder::new()
-		.name(format!("plugin {}", package.id()))
+	let thread = Builder::new(format!("plugin {}", package.id()), Qos::User)
 		.spawn(move || {
 			let wake: Wake = Arc::new(move || {
 				let _ = poke.send(Msg::Poke);

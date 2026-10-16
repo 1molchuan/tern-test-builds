@@ -30,6 +30,7 @@ web-time.workspace = true
 [dev-dependencies]
 accesskit_consumer.workspace = true
 resvg.workspace = true
+stencil-thread.workspace = true
 
 [lints]
 workspace = true

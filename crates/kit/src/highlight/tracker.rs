@@ -55,6 +55,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
+use stencil_thread::{Builder, Qos};
 use syntect::parsing::{ParseState, ScopeStack};
 
 use super::{
@@ -555,9 +556,10 @@ impl Tracker {
 			trackers.push(Arc::downgrade(&shared));
 		});
 		let worker = Arc::clone(&shared);
-		let spawned = std::thread::Builder::new()
-			.name(String::from("stencil-tracker"))
-			.spawn(move || Worker::default().run(&worker));
+		// A dedicated thread: it parks between edits and while paused. The
+		// user sees and types into what it lexes.
+		let spawned =
+			Builder::new("stencil-tracker", Qos::User).spawn(move || Worker::default().run(&worker));
 		if let Err(e) = spawned {
 			// Without the thread every line stays plain.
 			tracing::warn!(error = %e, "cannot start the tracker thread");
@@ -1462,11 +1464,11 @@ impl Worker {
 	}
 }
 
-/// Hands the far half of the never-lexed lines to a pre-lex helper thread
-/// when that much is left and no helper runs: a long first pass (a fresh
-/// 1M-line file) then runs on two cores, and the exact pass takes the
-/// helper's work over when their states meet. One helper at a time; it
-/// exits when its chunk ends or goes stale.
+/// Hands the far half of the never-lexed lines to a pre-lex helper job of
+/// the user pool when that much is left and no helper runs: a long first
+/// pass (a fresh 1M-line file) then runs on two cores, and the exact pass
+/// takes the helper's work over when their states meet. One helper at a
+/// time; it ends when its chunk ends or goes stale.
 fn pre_start(shared: &Arc<Shared>, g: &mut Inner, lang: Lang) {
 	let len = g.text.len();
 	if g.pre.is_some() || len.saturating_sub(g.known) < PRE_MIN {
@@ -1484,13 +1486,7 @@ fn pre_start(shared: &Arc<Shared>, g: &mut Inner, lang: Lang) {
 	let text = Arc::clone(&g.text);
 	let shared = Arc::clone(shared);
 	let epoch = shared.pre_epoch.load(Ordering::Acquire);
-	let spawned = std::thread::Builder::new()
-		.name(String::from("stencil-tracker-pre"))
-		.spawn(move || pre_lex(&shared, id, epoch, &*text, target, lang));
-	// Without the helper the pass does it all.
-	if let Err(e) = spawned {
-		tracing::debug!(error = %e, "cannot start the pre-lex helper");
-	}
+	stencil_thread::pool(Qos::User).spawn(move || pre_lex(&shared, id, epoch, &*text, target, lang));
 }
 
 /// The helper: lexes from a fresh state at a safe line near `target` to the

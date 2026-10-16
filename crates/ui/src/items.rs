@@ -26,16 +26,17 @@
 //! item model; [`Document::end_layout_batch`] commits the final geometry.
 //! Auto-skipped content in a mounted item gets a real first measurement
 //! before standing in at its remembered size. A remount retains the previous
-//! measurement, never replacing it with an estimate. Nested measurement state lives beyond its elements
-//! ([`crate::memo`]). Every in-flow child counts towards the item it
-//! precedes, so decorations between items belong to the following item.
+//! measurement, never replacing it with an estimate. Nested measurement state
+//! lives beyond its elements ([`crate::memo`]). Every in-flow child counts
+//! towards the item it precedes, so decorations between items belong to the
+//! following item.
 //!
 //! Measured sizes replacing estimates above the scrollport are absorbed by
 //! scroll anchoring ([`crate::anchor`]), which holds an item by key and the
-//! line's offset within it, independent of DOM lifetime. The axis is the block axis, or the
-//! inline axis of a flex row. Past [`MAX_EXTENT`] the items' extent maps
-//! onto a scroll range that long, the window moving with each scroll
-//! (anchoring is off inside such a container).
+//! line's offset within it, independent of DOM lifetime. The axis is the block
+//! axis, or the inline axis of a flex row. Past [`MAX_EXTENT`] the items'
+//! extent maps onto a scroll range that long, the window moving with each
+//! scroll (anchoring is off inside such a container).
 //!
 //! # Example
 //!
@@ -168,7 +169,7 @@ static INSTANCES: AtomicU64 = AtomicU64::new(0);
 /// One mounted item's direct children, including preceding decorations.
 pub(crate) struct VirtualGroup {
 	/// The first item element; its natural margins define the item boundary.
-	pub item: NodeId,
+	pub item:  NodeId,
 	/// Canonical start from the container's content origin.
 	pub start: f32,
 	/// The group's range in the container's DOM child list.
@@ -287,11 +288,7 @@ impl Virtual {
 					.and_then(|place| self.elements.get(place / self.span * self.span))
 					.copied()
 					.unwrap_or(child);
-				groups.push(VirtualGroup {
-					item,
-					start: self.slot_top(index),
-					nodes: first..end + 1,
-				});
+				groups.push(VirtualGroup { item, start: self.slot_top(index), nodes: first..end + 1 });
 				first = end + 1;
 			}
 		}
@@ -604,8 +601,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		let exact = place.inner.exact;
 		let (lo, hi) = along(exact);
 		let keyed = matches!(v.model, Model::Keyed(_));
-		let measured =
-			(keyed && laid_out && doc.layout_batch == 0).then(|| measure(doc, c, v));
+		let measured = (keyed && laid_out && doc.layout_batch == 0).then(|| measure(doc, c, v));
 		if keyed {
 			if doc.layout_batch != 0 {
 				doc.item_measurements.insert(c);
@@ -700,10 +696,7 @@ pub struct ItemExtent {
 impl Document {
 	/// The virtual state of `container`, made keyed when it is not.
 	fn keyed(&mut self, container: NodeId) -> &mut Virtual {
-		let fresh = !matches!(
-			self.virtuals.get(&container).map(|v| &v.model),
-			Some(Model::Keyed(_))
-		);
+		let fresh = !matches!(self.virtuals.get(&container).map(|v| &v.model), Some(Model::Keyed(_)));
 		if fresh {
 			if self.virtuals.contains_key(&container) {
 				crate::memo::leaving(self, container);
@@ -712,7 +705,8 @@ impl Document {
 			}
 			crate::memo::arrived(self, container);
 		}
-		self.virtuals
+		self
+			.virtuals
 			.entry(container)
 			.or_insert_with(|| Virtual::new(Model::Keyed(Extents::default())))
 	}
@@ -759,7 +753,11 @@ impl Document {
 	/// Takes `len` items `stride` px each (end to end) as the items of
 	/// virtual container `container`, making it one on the first call.
 	pub fn set_uniform_items(&mut self, container: NodeId, len: usize, stride: f32) {
-		if self.virtuals.get(&container).is_some_and(|v| matches!(v.model, Model::Keyed(_))) {
+		if self
+			.virtuals
+			.get(&container)
+			.is_some_and(|v| matches!(v.model, Model::Keyed(_)))
+		{
 			crate::memo::leaving(self, container);
 			crate::memo::dropped(&mut self.memos, container);
 		}
@@ -920,7 +918,12 @@ impl Document {
 		v.elements
 			.extend_from_slice(&elements[..(end - first) * v.span]);
 		v.places.clear();
-		v.places.extend(v.elements.iter().enumerate().map(|(place, &el)| (el, place)));
+		v.places.extend(
+			v.elements
+				.iter()
+				.enumerate()
+				.map(|(place, &el)| (el, place)),
+		);
 		v.keys.clear();
 		if let Model::Keyed(e) = &v.model {
 			v.keys.extend((first..end).map(|i| *e.key(i)));

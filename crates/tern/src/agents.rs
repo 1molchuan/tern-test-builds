@@ -146,9 +146,8 @@ impl Agents {
 		let custom: Vec<Custom> = settings.custom.iter().map(Custom::from).collect();
 		let path = self.path.clone();
 		let tx = self.tx.clone();
-		let spawned = thread::Builder::new()
-			.name("acp-agents".into())
-			.spawn(move || {
+		let spawned =
+			stencil_thread::Builder::new("acp-agents", stencil_thread::Qos::User).spawn(move || {
 				let path = path.unwrap_or_else(login_path);
 				let (agents, omp) = detect(&path, &custom);
 				if tx
@@ -276,9 +275,8 @@ impl Agents {
 		self.rev += 1;
 		let tx = self.tx.clone();
 		let id = id.to_owned();
-		let spawned = thread::Builder::new()
-			.name("acp-install".into())
-			.spawn(move || {
+		let spawned =
+			stencil_thread::Builder::new("acp-install", stencil_thread::Qos::User).spawn(move || {
 				let error = match Dirs::current() {
 					Some(dirs) => {
 						let mut progress = |p: Progress| {

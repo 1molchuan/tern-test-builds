@@ -9,8 +9,9 @@
 //! user dictionaries of the preferred language and every language checked
 //! so far; ignored words apply to every checker for the process lifetime.
 
-use std::{collections::HashMap, iter, ops::Range, sync::LazyLock, thread};
+use std::{collections::HashMap, iter, ops::Range, sync::LazyLock};
 
+use stencil_thread::{Builder, Qos};
 use windows::{
 	Win32::{
 		Foundation::S_OK,
@@ -145,8 +146,7 @@ pub fn ignore(word: &str) {
 fn start() -> Option<crossbeam_channel::Sender<Job>> {
 	let (jobs, queue) = crossbeam_channel::unbounded::<Job>();
 	let (ready, started) = crossbeam_channel::bounded(1);
-	thread::Builder::new()
-		.name(String::from("stencil-spelling"))
+	Builder::new("stencil-spelling", Qos::User)
 		.spawn(move || {
 			// SAFETY: initializes COM for this thread, which never leaves the
 			// apartment while the service lives.

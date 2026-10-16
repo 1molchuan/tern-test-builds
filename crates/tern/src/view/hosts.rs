@@ -1157,9 +1157,8 @@ pub const fn dialog_open(app: &Tern) -> bool {
 fn discover(app: &mut Tern) {
 	let (tx, rx) = crossbeam_channel::unbounded();
 	let wake = app.session.waker();
-	let spawned = std::thread::Builder::new()
-		.name(String::from("tern-discover"))
-		.spawn(move || {
+	let spawned =
+		stencil_thread::Builder::new("tern-discover", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("host_discovery").entered();
 			tracing::debug!("host discovery started");
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]

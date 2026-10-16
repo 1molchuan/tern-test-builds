@@ -26,6 +26,7 @@ use objc2_core_graphics::{
 };
 use parking_lot::Mutex;
 use stencil_color::PremulRgba8;
+use stencil_thread::{Builder, Qos};
 
 use super::{Geometry, active_displays, px};
 use crate::{Failure, FailureKind, proto::Cursor, source::Sink};
@@ -86,8 +87,7 @@ impl Watch {
 		let (stop, stopped) = crossbeam_channel::bounded(1);
 		// Unregisters again if the thread cannot start.
 		let mut watch = Self { stop: Some(stop), thread: None, token };
-		let thread = std::thread::Builder::new()
-			.name("mac-screen-watch".into())
+		let thread = Builder::new("mac-screen-watch", Qos::User)
 			.spawn(move || run(display, geometry, shapes, &sink, &stopped, &poke))
 			.map_err(|error| {
 				Failure::new(FailureKind::Other, format!("Cannot follow the pointer: {error}"))

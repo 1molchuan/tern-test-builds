@@ -56,8 +56,8 @@ fn content_growing_inside_a_box_that_clips_but_fits_leaves_what_shows_in_place()
 	let mut d = Document::new();
 	let errors = d.add_sheet(
 		"t.css",
-		"html,body{margin:0}.s{overflow:auto;height:300px}.clip{overflow:hidden}.r{height:40px}\
-		 .big{height:200px}",
+		"html,body{margin:0}.s{overflow:auto;height:300px}.clip{overflow:hidden}.r{height:40px}.\
+		 big{height:200px}",
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = d.body();
@@ -147,8 +147,8 @@ fn a_held_line_on_a_tail_preview_stays_when_the_preview_shows_its_head() {
 	let mut d = Document::new();
 	let errors = d.add_sheet(
 		"t.css",
-		"html,body{margin:0}.r{height:40px}.clip{overflow:hidden;height:100px}\
-		 .lines{height:1000px;margin-top:-900px}.lines.head{margin-top:0}",
+		"html,body{margin:0}.r{height:40px}.clip{overflow:hidden;height:100px}.lines{height:1000px;\
+		 margin-top:-900px}.lines.head{margin-top:0}",
 	);
 	assert!(errors.is_empty(), "{errors:?}");
 	let body = d.body();
@@ -239,10 +239,7 @@ fn a_held_line_on_a_list_outlives_its_item_but_not_the_list() {
 #[test]
 fn item_decorations_do_not_move_a_held_line_when_the_window_unmounts() {
 	let mut d = Document::new();
-	let errors = d.add_sheet(
-		"t.css",
-		"html,body{margin:0}.head{height:30px}.row{height:40px}",
-	);
+	let errors = d.add_sheet("t.css", "html,body{margin:0}.head{height:30px}.row{height:40px}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let root = d.create(Tag::Div);
 	d.append(d.body(), root);

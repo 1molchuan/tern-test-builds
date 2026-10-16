@@ -13,11 +13,11 @@
 use std::{
 	rc::Rc,
 	sync::{Arc, LazyLock},
-	thread,
 	time::{Duration, Instant},
 };
 
 use mlua::{Function, Lua, Table, Value};
+use stencil_thread::{Builder, Qos};
 
 use crate::vm::{Cap, Profile, Ready, State};
 
@@ -167,8 +167,7 @@ fn off_thread(
 ) -> mlua::Result<()> {
 	let finished = Arc::clone(&state.finished);
 	let wake = Arc::clone(&state.wake);
-	thread::Builder::new()
-		.name(name.to_owned())
+	Builder::new(name, Qos::User)
 		.spawn(move || {
 			let outcome = work();
 			finished

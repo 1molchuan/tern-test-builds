@@ -2270,15 +2270,17 @@ mod tests {
 		let stopped = Arc::new(AtomicBool::new(false));
 		// An interrupt before the statement starts is lost: repeat until it
 		// stops.
-		let stopper = std::thread::spawn({
-			let stopped = Arc::clone(&stopped);
-			move || {
-				while !stopped.load(Ordering::Acquire) {
-					handle.interrupt();
-					std::thread::sleep(std::time::Duration::from_millis(10));
+		let stopper = stencil_thread::Builder::new("interrupt", stencil_thread::Qos::User)
+			.spawn({
+				let stopped = Arc::clone(&stopped);
+				move || {
+					while !stopped.load(Ordering::Acquire) {
+						handle.interrupt();
+						std::thread::sleep(std::time::Duration::from_millis(10));
+					}
 				}
-			}
-		});
+			})
+			.unwrap();
 		let result = conn
 			.count("WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM c) SELECT i FROM c");
 		stopped.store(true, Ordering::Release);

@@ -233,19 +233,20 @@ impl Ready {
 		if !matches!(provider.id, super::machines::ProviderId::SelfHosted { .. }) {
 			return;
 		}
-		let refresh = thread::Builder::new()
-			.name(String::from("tern-cloud-refresh"))
-			.spawn(move || {
-				let result = Environments::new(&provider).and_then(|environments| {
-					if environments.stale(&environment, jiff::Timestamp::now()) {
-						environments.rebuild(&environment.project, &root)?;
+		let refresh =
+			stencil_thread::Builder::new("tern-cloud-refresh", stencil_thread::Qos::Background).spawn(
+				move || {
+					let result = Environments::new(&provider).and_then(|environments| {
+						if environments.stale(&environment, jiff::Timestamp::now()) {
+							environments.rebuild(&environment.project, &root)?;
+						}
+						Ok(())
+					});
+					if let Err(error) = result {
+						tracing::warn!(%error, "cannot refresh the cloud environment");
 					}
-					Ok(())
-				});
-				if let Err(error) = result {
-					tracing::warn!(%error, "cannot refresh the cloud environment");
-				}
-			});
+				},
+			);
 		if let Err(error) = refresh {
 			tracing::warn!(%error, "cannot start the cloud environment refresh");
 		}
@@ -408,8 +409,7 @@ impl Job {
 		let (tx, events) = crossbeam_channel::unbounded();
 		let (answers, answered) = crossbeam_channel::unbounded();
 		let (flag, project) = (Arc::clone(&cancel), name.clone());
-		thread::Builder::new()
-			.name(String::from("tern-cloud-send"))
+		stencil_thread::Builder::new("tern-cloud-send", stencil_thread::Qos::User)
 			.spawn(move || run(order, &project, access.as_ref(), &flag, &tx, &answered, &wake))?;
 		Ok(Self { name, cancel, events, answers })
 	}
@@ -1813,57 +1813,59 @@ mod tests {
 			"fingerprint": remote::endpoint_fingerprint(&endpoint_bytes),
 		}))
 		.unwrap();
-		let server = thread::spawn(move || {
-			for index in 0..4 {
-				let (mut stream, _) = listener.accept().unwrap();
-				let (headers, body) = request(&mut stream);
-				let lower = headers.to_ascii_lowercase();
-				match index {
-					0 => {
-						assert!(headers.starts_with("POST /v2/sandboxes HTTP/1.1\r\n"));
-						assert!(lower.contains("x-api-key: lifecycle-secret\r\n"));
-						assert!(lower.contains("idempotency-key: abcdefghijklmnopqrstuvwxyz012345\r\n",));
-						assert!(!lower.contains("x-access-token:"));
-						assert_eq!(
-							serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-							serde_json::json!({
-								"templateID": "tern-default", "timeout": 1020,
-								"autoPause": true,
-								"metadata": {"tern": "1", "project": "repo", "device": "laptop"},
-							})
-						);
-						response(&mut stream, 201, br#"{"sandboxID":"sandbox123","templateID":"tern-default","clientID":"fixture","envdVersion":"1","envdAccessToken":"envd-secret"}"#);
-					},
-					1..=3 => {
-						assert!(lower.contains("x-access-token: envd-secret\r\n"));
-						assert!(lower.contains("e2b-sandbox-id: sandbox123\r\n"));
-						assert!(lower.contains("e2b-sandbox-port: 49983\r\n"));
-						assert!(!lower.contains("x-api-key:"));
-						assert!(!lower.contains("authorization:"));
-						if index == 1 {
-							assert!(headers.starts_with(
-								"POST /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fboot.json&\
-								 username=user HTTP/1.1\r\n",
-							));
-							assert_eq!(body, expected_boot);
-							response(&mut stream, 200, b"");
-						} else {
-							assert!(headers.starts_with(
-								"GET /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fhost-key.json&\
-								 username=user HTTP/1.1\r\n",
-							));
-							assert!(body.is_empty());
-							if index == 2 {
-								response(&mut stream, 404, b"");
+		let server = stencil_thread::Builder::new("job-fixture", stencil_thread::Qos::User)
+			.spawn(move || {
+				for index in 0..4 {
+					let (mut stream, _) = listener.accept().unwrap();
+					let (headers, body) = request(&mut stream);
+					let lower = headers.to_ascii_lowercase();
+					match index {
+						0 => {
+							assert!(headers.starts_with("POST /v2/sandboxes HTTP/1.1\r\n"));
+							assert!(lower.contains("x-api-key: lifecycle-secret\r\n"));
+							assert!(lower.contains("idempotency-key: abcdefghijklmnopqrstuvwxyz012345\r\n",));
+							assert!(!lower.contains("x-access-token:"));
+							assert_eq!(
+								serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+								serde_json::json!({
+									"templateID": "tern-default", "timeout": 1020,
+									"autoPause": true,
+									"metadata": {"tern": "1", "project": "repo", "device": "laptop"},
+								})
+							);
+							response(&mut stream, 201, br#"{"sandboxID":"sandbox123","templateID":"tern-default","clientID":"fixture","envdVersion":"1","envdAccessToken":"envd-secret"}"#);
+						},
+						1..=3 => {
+							assert!(lower.contains("x-access-token: envd-secret\r\n"));
+							assert!(lower.contains("e2b-sandbox-id: sandbox123\r\n"));
+							assert!(lower.contains("e2b-sandbox-port: 49983\r\n"));
+							assert!(!lower.contains("x-api-key:"));
+							assert!(!lower.contains("authorization:"));
+							if index == 1 {
+								assert!(headers.starts_with(
+									"POST /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fboot.json&\
+									 username=user HTTP/1.1\r\n",
+								));
+								assert_eq!(body, expected_boot);
+								response(&mut stream, 200, b"");
 							} else {
-								response(&mut stream, 200, &host_key);
+								assert!(headers.starts_with(
+									"GET /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fhost-key.json&\
+									 username=user HTTP/1.1\r\n",
+								));
+								assert!(body.is_empty());
+								if index == 2 {
+									response(&mut stream, 404, b"");
+								} else {
+									response(&mut stream, 200, &host_key);
+								}
 							}
-						}
-					},
-					_ => unreachable!(),
+						},
+						_ => unreachable!(),
+					}
 				}
-			}
-		});
+			})
+			.expect("fixture thread");
 		let cancel = AtomicBool::new(false);
 		let mut watch =
 			Watch { provider: &provider, cancel: &cancel, machine: None, beat: Instant::now() };
@@ -1918,52 +1920,55 @@ mod tests {
 		};
 		let cancel = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&cancel);
-		let server = thread::spawn(move || {
-			let (mut stream, _) = listener.accept().unwrap();
-			let (headers, _) = request(&mut stream);
-			assert!(headers.starts_with("POST /v2/sandboxes HTTP/1.1\r\n"));
-			let mut created = serde_json::json!({
-				"sandboxID": "sandbox123", "templateID": "tern-default",
-				"clientID": "fixture", "envdVersion": "1",
-			});
-			if !matches!(failure, Failure::MissingToken) {
-				created["envdAccessToken"] = "envd-secret".into();
-			}
-			if matches!(failure, Failure::CanceledAfterCreate) {
-				// Set before delivering creation so cancellation is deterministic.
-				flag.store(true, Ordering::Relaxed);
-			}
-			response(&mut stream, 201, &serde_json::to_vec(&created).unwrap());
-			drop(stream);
-			if matches!(failure, Failure::MalformedHostKey) {
+		let server = stencil_thread::Builder::new("job-fixture", stencil_thread::Qos::User)
+			.spawn(move || {
 				let (mut stream, _) = listener.accept().unwrap();
 				let (headers, _) = request(&mut stream);
-				assert!(headers.starts_with(
-					"POST /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fboot.json&username=user \
-					 HTTP/1.1\r\n",
-				));
-				response(&mut stream, 200, b"");
+				assert!(headers.starts_with("POST /v2/sandboxes HTTP/1.1\r\n"));
+				let mut created = serde_json::json!({
+					"sandboxID": "sandbox123", "templateID": "tern-default",
+					"clientID": "fixture", "envdVersion": "1",
+				});
+				if !matches!(failure, Failure::MissingToken) {
+					created["envdAccessToken"] = "envd-secret".into();
+				}
+				if matches!(failure, Failure::CanceledAfterCreate) {
+					// Set before delivering creation so cancellation is
+					// deterministic.
+					flag.store(true, Ordering::Relaxed);
+				}
+				response(&mut stream, 201, &serde_json::to_vec(&created).unwrap());
 				drop(stream);
+				if matches!(failure, Failure::MalformedHostKey) {
+					let (mut stream, _) = listener.accept().unwrap();
+					let (headers, _) = request(&mut stream);
+					assert!(headers.starts_with(
+						"POST /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fboot.json&username=user \
+						 HTTP/1.1\r\n",
+					));
+					response(&mut stream, 200, b"");
+					drop(stream);
+					let (mut stream, _) = listener.accept().unwrap();
+					let (headers, _) = request(&mut stream);
+					assert!(headers.starts_with(
+						"GET /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fhost-key.json&username=user \
+						 HTTP/1.1\r\n",
+					));
+					response(&mut stream, 200, b"{not valid json");
+				}
 				let (mut stream, _) = listener.accept().unwrap();
-				let (headers, _) = request(&mut stream);
-				assert!(headers.starts_with(
-					"GET /files?path=%2Fhome%2Fuser%2F.config%2Ftern%2Fhost-key.json&username=user \
-					 HTTP/1.1\r\n",
-				));
-				response(&mut stream, 200, b"{not valid json");
-			}
-			let (mut stream, _) = listener.accept().unwrap();
-			let (headers, body) = request(&mut stream);
-			assert!(headers.starts_with("DELETE /sandboxes/sandbox123 HTTP/1.1\r\n"));
-			assert!(
-				headers
-					.to_ascii_lowercase()
-					.contains("x-api-key: lifecycle-secret\r\n")
-			);
-			assert!(!headers.to_ascii_lowercase().contains("x-access-token:"));
-			assert!(body.is_empty());
-			response(&mut stream, discard_status, b"");
-		});
+				let (headers, body) = request(&mut stream);
+				assert!(headers.starts_with("DELETE /sandboxes/sandbox123 HTTP/1.1\r\n"));
+				assert!(
+					headers
+						.to_ascii_lowercase()
+						.contains("x-api-key: lifecycle-secret\r\n")
+				);
+				assert!(!headers.to_ascii_lowercase().contains("x-access-token:"));
+				assert!(body.is_empty());
+				response(&mut stream, discard_status, b"");
+			})
+			.expect("fixture thread");
 		let mut watch =
 			Watch { provider: &provider, cancel: &cancel, machine: None, beat: Instant::now() };
 		let halt = provision(

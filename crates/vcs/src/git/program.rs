@@ -240,8 +240,7 @@ impl Drain {
 		let kept = Arc::new(Mutex::new(Vec::new()));
 		let reader = stream.and_then(|mut stream| {
 			let kept = Arc::clone(&kept);
-			std::thread::Builder::new()
-				.name(String::from("git-probe-output"))
+			stencil_thread::Builder::new("git-probe-output", stencil_thread::Qos::User)
 				.spawn(move || {
 					let mut buf = [0u8; 1024];
 					loop {

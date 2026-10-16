@@ -36,10 +36,10 @@ use std::{
 	net::{TcpListener, TcpStream},
 	path::{Path, PathBuf},
 	str::FromStr,
-	thread,
 };
 
 use serde_json::{Map, Value, json};
+use stencil_thread::{Builder, Qos};
 use stencil_ui::a11y::accesskit::{Action, Affine, AriaCurrent, Live, Node, NodeId, Role, Toggled};
 
 use crate::scenario;
@@ -199,7 +199,7 @@ impl Listener {
 		}
 	}
 
-	/// Accepts clients on a background thread, forwarding each line as a
+	/// Accepts clients on a thread of its own, forwarding each line as a
 	/// [`Request`] and calling `wake` after each; a client's next line is
 	/// read only after its reply went out.
 	pub fn spawn(
@@ -209,8 +209,7 @@ impl Listener {
 		let (tx, rx) = crossbeam_channel::unbounded();
 		let wake = std::sync::Arc::new(wake);
 		tracing::info!(endpoint = %self.endpoint, "control endpoint listening");
-		thread::Builder::new()
-			.name("stencil-control".into())
+		Builder::new("stencil-control", Qos::User)
 			.spawn(move || {
 				let next = || -> Option<io::Result<Conn>> {
 					Some(match &self.inner {
@@ -222,10 +221,11 @@ impl Listener {
 					match conn {
 						Ok(conn) => {
 							let (tx, wake) = (tx.clone(), std::sync::Arc::clone(&wake));
-							thread::Builder::new()
-								.name("stencil-control-client".into())
-								.spawn(move || client(conn, &tx, &*wake))
-								.expect("failed to spawn thread");
+							let spawned = Builder::new("stencil-control-client", Qos::User)
+								.spawn(move || client(conn, &tx, &*wake));
+							if let Err(err) = spawned {
+								tracing::warn!(error = %err, "cannot serve a control client");
+							}
 						},
 						Err(err) => tracing::warn!(error = %err, "control accept failed"),
 					}

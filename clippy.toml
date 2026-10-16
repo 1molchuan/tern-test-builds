@@ -1,11 +1,17 @@
 # Platform and text-stack names that doc comments use as prose; `..` keeps
 # clippy's built-in list (macOS, WebGPU, OpenType, TrueType, sRGB, …).
-doc-valid-idents = ["..", "AppKit", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QuartzCore", "WebKit", "WebKitGTK", "ZBrush"]
+doc-valid-idents = ["..", "AppKit", "ClassicVRML", "CommonMark", "CoreAnimation", "CoreGraphics", "CoreText", "FreeType", "GLib", "GObject", "GTK", "HarfBuzz", "MeshLab", "QoS", "QuartzCore", "WebKit", "WebKitGTK", "ZBrush"]
 
 disallowed-methods = [
 	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },
 	{ path = "std::sync::mpsc::channel", reason = "use `crossbeam_channel::unbounded` instead" },
 	{ path = "std::sync::mpsc::sync_channel", reason = "use `crossbeam_channel::bounded` instead" },
+	{ path = "std::thread::spawn", reason = "use `stencil_thread::Builder` (long-lived, blocking) or `stencil_thread::pool` (short jobs): both set a QoS class" },
+	{ path = "std::thread::Builder::spawn", reason = "use `stencil_thread::Builder`: it sets a QoS class" },
+	{ path = "std::thread::Builder::spawn_scoped", reason = "use `stencil_thread::Builder::spawn_scoped`: it sets a QoS class" },
+	{ path = "std::thread::Builder::spawn_unchecked", reason = "use `stencil_thread::Builder`: it sets a QoS class" },
+	{ path = "std::thread::Scope::spawn", reason = "use `stencil_thread::Builder::spawn_scoped` or `stencil_thread::pool(..).scope`: both set a QoS class" },
+	{ path = "rayon::ThreadPoolBuilder::new", reason = "use `stencil_thread::pool`: its threads set a QoS class" },
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "chrono::Utc::now", reason = "use `jiff::Timestamp::now` instead", allow-invalid = true },
 ]

@@ -51,8 +51,7 @@ impl Session {
 		}
 		let (reply, answer) = crossbeam_channel::bounded::<String>(1);
 		let answering = client.clone();
-		let spawned = std::thread::Builder::new()
-			.name(String::from("tern-control-answer"))
+		let spawned = stencil_thread::Builder::new("tern-control-answer", stencil_thread::Qos::User)
 			.spawn(move || {
 				if let Ok(reply) = answer.recv()
 					&& answering.conn_id() == conn

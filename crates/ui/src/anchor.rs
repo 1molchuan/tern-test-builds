@@ -117,9 +117,7 @@ impl Slot {
 			return None;
 		}
 		let v = doc.virtuals.get(&self.container)?;
-		let index = v
-			.index_of(self.key)
-			.or_else(|| v.index_of(self.next?.0))?;
+		let index = v.index_of(self.key).or_else(|| v.index_of(self.next?.0))?;
 		Self::new(doc, c, self.container, index)
 	}
 }
@@ -203,7 +201,11 @@ pub fn select(doc: &mut Document) {
 		} else {
 			doc.nodes[c].scroll[1]
 		};
-		let border = if held { 0.0 } else { doc.nodes[c].layout.border[0] };
+		let border = if held {
+			0.0
+		} else {
+			doc.nodes[c].layout.border[0]
+		};
 		// The bottom of what shows: a box above it is in sight.
 		let shows = if held {
 			doc.visible_part(c).map_or(line, |[_, bottom]| bottom)
@@ -231,7 +233,11 @@ fn chain(doc: &Document, c: NodeId, node: NodeId) -> SmallVec<[(NodeId, f32); 4]
 		&& let Some(parent) = doc.nodes[at].parent
 		&& parent != c
 	{
-		if doc.virtuals.get(&parent).is_some_and(|v| v.key_of(at).is_some()) {
+		if doc
+			.virtuals
+			.get(&parent)
+			.is_some_and(|v| v.key_of(at).is_some())
+		{
 			break;
 		}
 		chain.push((parent, doc.offset_in(parent, c)[1]));
@@ -242,7 +248,10 @@ fn chain(doc: &Document, c: NodeId, node: NodeId) -> SmallVec<[(NodeId, f32); 4]
 
 /// Whether box `node` is still where an anchor in root `c` can hold to.
 fn standing(doc: &Document, c: NodeId, node: NodeId) -> bool {
-	doc.contains(node) && doc.nodes[node].layout.has_box && inside(doc, c, node) && !mapped(doc, c, node)
+	doc.contains(node)
+		&& doc.nodes[node].layout.has_box
+		&& inside(doc, c, node)
+		&& !mapped(doc, c, node)
 }
 
 /// What [`pick`] found.
@@ -538,9 +547,6 @@ impl Document {
 	/// it held left (another document shown in its place): the hold is let
 	/// go.
 	pub fn held_line(&self, root: NodeId) -> Option<f32> {
-		self.anchors
-			.get(&root)
-			.filter(|a| a.held)
-			.map(|a| a.line)
+		self.anchors.get(&root).filter(|a| a.held).map(|a| a.line)
 	}
 }

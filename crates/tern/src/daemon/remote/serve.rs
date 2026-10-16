@@ -2678,18 +2678,20 @@ mod tests {
 		let (bound, addr) = crossbeam_channel::bounded(1);
 		let served = Arc::clone(&server);
 		let config = tls::server_config(&host, IDLE).expect("config");
-		std::thread::spawn(move || {
-			let runtime = tokio::runtime::Builder::new_current_thread()
-				.enable_all()
-				.build()
-				.expect("runtime");
-			runtime.block_on(async move {
-				let endpoint =
-					Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
-				let _ = bound.send(endpoint.local_addr().expect("addr"));
-				accept_loop(served, endpoint).await;
-			});
-		});
+		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
+			.spawn(move || {
+				let runtime = tokio::runtime::Builder::new_current_thread()
+					.enable_all()
+					.build()
+					.expect("runtime");
+				runtime.block_on(async move {
+					let endpoint =
+						Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
+					let _ = bound.send(endpoint.local_addr().expect("addr"));
+					accept_loop(served, endpoint).await;
+				});
+			})
+			.expect("spawn");
 		let addr = addr.recv().expect("the service listens");
 		let spec: HostSpec = format!("{}@127.0.0.1:{}", me.name, addr.port())
 			.parse()
@@ -2774,18 +2776,20 @@ mod tests {
 		let (bound, addr) = crossbeam_channel::bounded(1);
 		let served = Arc::clone(&server);
 		let config = tls::server_config(&host, IDLE).expect("config");
-		std::thread::spawn(move || {
-			let runtime = tokio::runtime::Builder::new_current_thread()
-				.enable_all()
-				.build()
-				.expect("runtime");
-			runtime.block_on(async move {
-				let endpoint =
-					Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
-				let _ = bound.send(endpoint.local_addr().expect("addr"));
-				accept_loop(served, endpoint).await;
-			});
-		});
+		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
+			.spawn(move || {
+				let runtime = tokio::runtime::Builder::new_current_thread()
+					.enable_all()
+					.build()
+					.expect("runtime");
+				runtime.block_on(async move {
+					let endpoint =
+						Endpoint::server(config, SocketAddr::from(([127, 0, 0, 1], 0))).expect("bind");
+					let _ = bound.send(endpoint.local_addr().expect("addr"));
+					accept_loop(served, endpoint).await;
+				});
+			})
+			.expect("spawn");
 		let addr = addr.recv().expect("the service listens");
 		let spec: HostSpec = format!("{}@127.0.0.1:{}", me.name, addr.port())
 			.parse()

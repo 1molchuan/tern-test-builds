@@ -25,6 +25,7 @@ use std::{cell::RefCell, mem, ptr, thread::JoinHandle};
 
 use crossbeam_channel::Sender;
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, WPARAM},
 	System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
@@ -108,8 +109,7 @@ impl Hooks {
 	/// system refuses them.
 	fn start() -> Option<Self> {
 		let (ready, hooked) = crossbeam_channel::bounded(1);
-		let join = std::thread::Builder::new()
-			.name("stencil-global-input".into())
+		let join = Builder::new("stencil-global-input", Qos::User)
 			.spawn(move || pump(&ready))
 			.map_err(|error| tracing::warn!(%error, "cannot start the global input thread"))
 			.ok()?;

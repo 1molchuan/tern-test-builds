@@ -214,9 +214,8 @@ impl Store {
 			};
 			if now {
 				write();
-			} else if let Err(error) = std::thread::Builder::new()
-				.name(String::from("files-save"))
-				.spawn(write)
+			} else if let Err(error) =
+				stencil_thread::Builder::new("files-save", stencil_thread::Qos::Background).spawn(write)
 			{
 				tracing::warn!(error = %error, "cannot start filetree state writer");
 			}

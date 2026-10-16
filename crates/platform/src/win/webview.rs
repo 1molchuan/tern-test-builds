@@ -31,7 +31,8 @@
 //! clip, holes; aliased edges), and a disabled container passes clicks and
 //! the wheel to the app's window. An HWND can be neither transformed nor
 //! translucent: such a page hides (the app shows a still instead).
-//! `CapturePreview` takes stills as PNG, decoded on a worker thread.
+//! `CapturePreview` takes stills as PNG, decoded on the user pool
+//! (`stencil_thread::pool`).
 
 use std::{
 	cell::RefCell,
@@ -39,6 +40,7 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_thread::{Qos, pool};
 use webview2_com::{
 	AcceleratorKeyPressedEventHandler, CapturePreviewCompletedHandler, ContentLoadingEventHandler,
 	CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -92,7 +94,7 @@ use crate::{Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSn
 /// The container windows' class.
 const FRAME_CLASS: PCWSTR = windows::core::w!("StencilWebFrame");
 
-/// Stills decoded on worker threads, waiting for the window's thread
+/// Stills decoded on the user pool, waiting for the window's thread
 /// ([`WM_WEBVIEW`]).
 type Stills = Arc<parking_lot::Mutex<Vec<(WebViewId, WebViewSnapshot)>>>;
 
@@ -293,7 +295,7 @@ impl WebViews {
 	}
 
 	/// Takes a still of web view `id`'s page (`CapturePreview` as PNG, decoded
-	/// on a worker thread, delivered through [`WM_WEBVIEW`]). Nothing while
+	/// on the user pool, delivered through [`WM_WEBVIEW`]). Nothing while
 	/// its controller is still being created.
 	pub fn snapshot(&self, shared: &Shared, id: WebViewId) {
 		let views = self.views.borrow();
@@ -327,20 +329,16 @@ impl WebViews {
 				return Ok(());
 			};
 			let stills = Arc::clone(&stills);
-			std::thread::Builder::new()
-				.name("stencil-webview-still".into())
-				.spawn(move || {
-					let _span =
-						tracing::debug_span!("webview_still_decode", id = id.0, bytes = png.len())
-							.entered();
-					let Some(still) = decode(&png) else {
-						return;
-					};
-					stills.lock().push((id, still));
-					// SAFETY: posting to the app's window, which drains the queue.
-					unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
-				})
-				.expect("cannot spawn the web view still thread");
+			pool(Qos::User).spawn(move || {
+				let _span =
+					tracing::debug_span!("webview_still_decode", id = id.0, bytes = png.len()).entered();
+				let Some(still) = decode(&png) else {
+					return;
+				};
+				stills.lock().push((id, still));
+				// SAFETY: posting to the app's window, which drains the queue.
+				unsafe { PostMessageW(hwnd as _, WM_WEBVIEW, 0, 0) };
+			});
 			Ok(())
 		}));
 		// SAFETY: a live web view on its own thread; the handler runs later

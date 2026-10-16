@@ -20,6 +20,7 @@ stencil-encoding.workspace = true
 stencil-icons.workspace = true
 stencil-image.workspace = true
 stencil-platform.workspace = true
+stencil-thread.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

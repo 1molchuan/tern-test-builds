@@ -17,6 +17,7 @@ use std::{
 use parking_lot::Mutex;
 #[cfg(unix)]
 use stencil_platform::process::{Signal, signal_group};
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	Driver, Engine, Error, Event, Execute, Info, Request, RequestId, Spec, Status, Wake, package,
@@ -341,11 +342,10 @@ impl Engine for Kernel {
 	}
 }
 
+/// Starts one of the kernel's pipe threads: the user waits on what the
+/// cells they run print.
 fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
-	thread::Builder::new()
-		.name(name.to_owned())
-		.spawn(body)
-		.map(|_| ())
+	Builder::new(name, Qos::User).spawn(body).map(drop)
 }
 
 /// A variable from the kernel's environment (`spec.env` or inherited).

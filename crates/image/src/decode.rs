@@ -124,12 +124,13 @@ fn png(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 }
 
 /// Images at least this large (px) with restart markers decode in bands on
-/// several threads: below it, starting threads costs more than it saves.
+/// several threads: below it, handing bands to the pool costs more than it
+/// saves.
 const BAND_PIXELS: usize = 1 << 21;
 
 /// JPEG: the decoder emits the file's own color space and this converts it.
 /// A large file with restart markers decodes in bands on several threads
-/// ([`jpeg::strips`]).
+/// ([`jpeg::strips`], [`jpeg::in_bands`]).
 fn jpeg(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 	jpeg_in(bytes, limits, BAND_PIXELS, jpeg::threads())
 }
@@ -190,26 +191,7 @@ fn jpeg_in(
 				}
 				jpeg_into(decoder, options, space, out)
 			};
-			let head = jobs.remove(0);
-			std::thread::scope(|scope| {
-				let spawned: Vec<_> = jobs
-					.into_iter()
-					.map(|job| {
-						std::thread::Builder::new()
-							.name("stencil-jpeg-band".into())
-							.spawn_scoped(scope, || band(job))
-							.expect("failed to spawn thread")
-					})
-					.collect();
-				let mut result = band(head);
-				for handle in spawned {
-					let joined = handle
-						.join()
-						.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
-					result = result.and(joined);
-				}
-				result
-			})?;
+			jpeg::in_bands(jobs, &band)?;
 		},
 		None => jpeg_into(decoder, options, space, &mut pixels)?,
 	}

@@ -29,6 +29,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use zbus::zvariant::{OwnedObjectPath, Value};
 
 use crate::{
@@ -127,8 +128,7 @@ pub fn open(display: &Display, sink: Sink) -> Result<Box<dyn Source>, Failure> {
 		clipboard: clipboard.clone(),
 		chores: (chores_tx, chores_rx),
 	};
-	let handshake = std::thread::Builder::new()
-		.name("stencil-screen-portal-start".to_owned())
+	let handshake = Builder::new("stencil-screen-portal-start", Qos::User)
 		.spawn(move || handshake.run())
 		.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
 	Ok(Box::new(Wayland {

@@ -17,11 +17,12 @@ use std::{
 	io::{self, BufWriter, Write},
 	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 };
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
+use stencil_thread::{Builder, Qos};
 use stencil_ui::gfx;
 
 /// Frames captured ahead of the encoder before capturing waits for it.
@@ -218,8 +219,7 @@ impl Encoder {
 			})?;
 		let input = ffmpeg.stdin.take().ok_or("ffmpeg has no input")?;
 		let (frames, queue) = bounded(QUEUE);
-		let writer = thread::Builder::new()
-			.name("record".to_owned())
+		let writer = Builder::new("record", Qos::User)
 			.spawn(move || write_changes(input, size, fps, queue))
 			.map_err(|e| format!("cannot start the frame writer: {e}"))?;
 		Ok(Self { ffmpeg, frames, writer })

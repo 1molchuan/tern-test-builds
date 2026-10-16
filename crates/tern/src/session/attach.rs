@@ -1630,9 +1630,8 @@ impl Session {
 	fn inspect_later(&self, host: HostId, client: Client) -> Option<Receiver<Inspect>> {
 		let (tx, rx) = crossbeam_channel::unbounded();
 		let wake = self.wake.clone();
-		let spawned = thread::Builder::new()
-			.name(String::from("tern-presence"))
-			.spawn(move || {
+		let spawned = stencil_thread::Builder::new("tern-presence", stencil_thread::Qos::User).spawn(
+			move || {
 				if let Ok(inspect) = client.inspect().inspect_err(|error| {
 					tracing::warn!(host, error = %error, "cannot inspect daemon");
 				}) && tx.send(inspect).is_ok()
@@ -1640,7 +1639,8 @@ impl Session {
 				{
 					wake();
 				}
-			});
+			},
+		);
 		if let Err(error) = &spawned {
 			tracing::warn!(host, error = %error, "cannot start daemon presence worker");
 		}
@@ -2009,8 +2009,7 @@ fn redial_with(
 	let (tx, rx) = crossbeam_channel::unbounded();
 	let closed = Arc::new(Mutex::new(false));
 	let closing = Arc::clone(&closed);
-	let spawned = thread::Builder::new()
-		.name(String::from("tern-daemon-redial"))
+	let spawned = stencil_thread::Builder::new("tern-daemon-redial", stencil_thread::Qos::User)
 		.spawn(move || {
 			let mut delay = REDIAL_FIRST;
 			let mut launch = Some(launch);
@@ -2486,7 +2485,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 		let deadline = Instant::now() + Duration::from_secs(5);
 		let (client, welcome) = loop {
 			match Client::connect_as(&socket, ClientKind::Window, "2") {
@@ -2548,7 +2549,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 		let deadline = Instant::now() + Duration::from_secs(5);
 		let connect = |kind, key: &str| loop {
 			match Client::connect_as(&socket, kind, key) {
@@ -2593,7 +2596,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 		let connect = |kind, key: &str| {
 			let deadline = Instant::now() + Duration::from_secs(5);
 			loop {
@@ -2675,7 +2680,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 		let deadline = Instant::now() + Duration::from_secs(5);
 		let (quitting, welcome) = loop {
 			match Client::connect_window(&socket, "2", Attach::Fresh) {

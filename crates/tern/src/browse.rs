@@ -298,8 +298,7 @@ fn spawn(
 	wake: Option<Wake>,
 ) -> bool {
 	let worker = (root.to_path_buf(), Arc::clone(stop), tx.clone());
-	std::thread::Builder::new()
-		.name(String::from("tern-walk"))
+	stencil_thread::Builder::new("tern-walk", stencil_thread::Qos::User)
 		.spawn(move || {
 			let (root, stop, tx) = worker;
 			run(&root, dirs_only, &stop, &tx, wake.as_ref());

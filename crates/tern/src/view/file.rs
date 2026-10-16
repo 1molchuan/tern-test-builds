@@ -4610,7 +4610,9 @@ mod tests {
 		let id = "0123456789abcdef0123456789abcdef";
 		std::fs::write(notes.join(format!("{id}.md")), "kept by the daemon\n").expect("note");
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
@@ -4654,7 +4656,9 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let socket = crate::daemon::private_socket(dir.path());
 		let served = socket.clone();
-		thread::spawn(move || crate::daemon::serve(&served));
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
 		let path = dir.path().join("CHANGELOG.md");
 		std::fs::write(&path, "# Changelog\n").expect("file");
 		let connect = || {

@@ -307,8 +307,7 @@ impl Runner {
 		if let Some(kernel) = self.kernel.take() {
 			tracing::info!(pid = ?kernel.pid(), "notebook kernel shutting down");
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-			std::thread::Builder::new()
-				.name(String::from("notebook-kernel-stop"))
+			stencil_thread::Builder::new("notebook-kernel-stop", stencil_thread::Qos::Background)
 				.spawn(move || kernel.shutdown())
 				.ok();
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
@@ -465,9 +464,8 @@ fn start_here(
 		let _ = tx.send(started);
 		wake();
 	};
-	if let Err(e) = std::thread::Builder::new()
-		.name(String::from("notebook-kernel-start"))
-		.spawn(worker)
+	if let Err(e) =
+		stencil_thread::Builder::new("notebook-kernel-start", stencil_thread::Qos::User).spawn(worker)
 	{
 		view.kernel.starting = None;
 		view.kernel.dead = Some(e.to_string());
@@ -1139,8 +1137,7 @@ fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32)) {
 fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 	let wake = app.notebooks.wake();
 	let (tx, rx) = crossbeam_channel::bounded(1);
-	let spawned = std::thread::Builder::new()
-		.name(String::from("notebook-interpreters"))
+	let spawned = stencil_thread::Builder::new("notebook-interpreters", stencil_thread::Qos::User)
 		.spawn(move || {
 			let _ = tx.send(host::interpreters(&dir));
 			wake();

@@ -480,15 +480,15 @@ impl Setup {
 		let shared = Arc::new(Shared::default());
 		let (tx, events) = crossbeam_channel::unbounded();
 		let (destination, worker) = (destination.trim().to_owned(), Arc::clone(&shared));
-		thread::Builder::new()
-			.name(String::from("tern-remote-setup"))
-			.spawn(move || {
+		stencil_thread::Builder::new("tern-remote-setup", stencil_thread::Qos::User).spawn(
+			move || {
 				let mut emit = |event| {
 					let _ = tx.send(event);
 					wake();
 				};
 				work(&destination, &options, &worker, &mut emit);
-			})?;
+			},
+		)?;
 		Ok(Self { shared, events })
 	}
 
@@ -1233,17 +1233,25 @@ impl<'a> Ssh<'a> {
 		let mut pairs = Vec::new();
 		let stderr = thread::scope(|scope| {
 			if let (Some(mut sink), Some(source)) = (stdin, input) {
-				scope.spawn(move || {
-					let _ = io::copy(source, &mut sink);
-				});
-			}
-			let errors = scope.spawn(move || {
-				let mut bytes = Vec::new();
-				if let Some(mut stderr) = stderr {
-					let _ = stderr.read_to_end(&mut bytes);
+				let fed = stencil_thread::Builder::new("tern-setup-stdin", stencil_thread::Qos::User)
+					.spawn_scoped(scope, move || {
+						let _ = io::copy(source, &mut sink);
+					});
+				if let Err(error) = fed {
+					tracing::warn!(%error, "cannot start the setup stdin feeder");
 				}
-				String::from_utf8_lossy(&bytes).into_owned()
-			});
+			}
+			let errors = stencil_thread::Builder::new("tern-setup-stderr", stencil_thread::Qos::User)
+				.spawn_scoped(scope, move || {
+					let mut bytes = Vec::new();
+					if let Some(mut stderr) = stderr {
+						let _ = stderr.read_to_end(&mut bytes);
+					}
+					String::from_utf8_lossy(&bytes).into_owned()
+				});
+			if let Err(error) = &errors {
+				tracing::warn!(%error, "cannot start the setup stderr reader");
+			}
 			if let Some(stdout) = stdout {
 				for line in BufReader::new(stdout).split(b'\n') {
 					let Ok(line) = line else {
@@ -1260,7 +1268,10 @@ impl<'a> Ssh<'a> {
 					}
 				}
 			}
-			errors.join().unwrap_or_default()
+			errors
+				.ok()
+				.and_then(|errors| errors.join().ok())
+				.unwrap_or_default()
 		});
 		let child = self.shared.command.lock().take();
 		let status = child
@@ -1591,8 +1602,7 @@ impl<'a> Ssh<'a> {
 		for (at, spec) in candidates.iter().enumerate() {
 			let (spec, options, flag, tx) =
 				(spec.clone(), options.clone(), Arc::clone(&stop), tx.clone());
-			let spawned = thread::Builder::new()
-				.name(String::from("tern-setup-probe"))
+			let spawned = stencil_thread::Builder::new("tern-setup-probe", stencil_thread::Qos::User)
 				.spawn(move || {
 					let _ = tx.send((at, probe(&spec, &options, &flag)));
 				});

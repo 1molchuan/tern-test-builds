@@ -232,13 +232,24 @@ fn install(app: &mut Tern) {
 	}
 	let (tx, rx) = crossbeam_channel::bounded(1);
 	let wake = app.session.waker();
-	std::thread::spawn(move || {
-		let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
-		let _ = tx.send(result);
-		if let Some(wake) = wake {
-			wake();
-		}
-	});
+	let spawned = stencil_thread::Builder::new("tern-plugin-install", stencil_thread::Qos::User)
+		.spawn(move || {
+			let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
+			let _ = tx.send(result);
+			if let Some(wake) = wake {
+				wake();
+			}
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(%error, "cannot start the plugin install");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Couldn't install the plugin",
+			&error.to_string(),
+		);
+		return;
+	}
 	app.prefs.install.running = Some(rx);
 	stencil_kit::prefs::refresh(app);
 	app.render();

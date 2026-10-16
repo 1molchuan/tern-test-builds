@@ -18,6 +18,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_thread::{Builder, Qos};
 use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
 	protocol::{
@@ -464,13 +465,11 @@ impl Data {
 			return;
 		};
 		tracing::debug!(mime, bytes = bytes.len(), "serving an offer");
-		let spawned = std::thread::Builder::new()
-			.name(String::from("stencil-clipboard"))
-			.spawn(move || {
-				if let Err(err) = File::from(fd).write_all(&bytes) {
-					tracing::debug!(error = %err, bytes = bytes.len(), "cannot write an offer");
-				}
-			});
+		let spawned = Builder::new("stencil-clipboard", Qos::User).spawn(move || {
+			if let Err(err) = File::from(fd).write_all(&bytes) {
+				tracing::debug!(error = %err, bytes = bytes.len(), "cannot write an offer");
+			}
+		});
 		if let Err(err) = spawned {
 			tracing::warn!(error = %err, "cannot start the clipboard thread");
 		}

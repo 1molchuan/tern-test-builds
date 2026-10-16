@@ -5,8 +5,8 @@
 //! session's tabs down the left edge, grouped by session (the current one
 //! first), each row a Deck icon (its tiles wearing their panes' states), the
 //! title (a glint sweeping it while the pane it names works,
-//! [`Deck::working`]), the shortcut where it fits and the color label, with a filter at
-//! the foot. With remote hosts in the window the list spans
+//! [`Deck::working`]), the shortcut where it fits and the color label, with a
+//! filter at the foot. With remote hosts in the window the list spans
 //! hosts: each remote host heads its sessions with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
 //! red dot and Retry once it gave up — and a press on the head opens the

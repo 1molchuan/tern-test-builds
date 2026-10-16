@@ -62,30 +62,31 @@ pub(super) fn start(sample: impl Fn() -> Option<Decision> + Send + 'static) {
 		credentials.token,
 		Duration::from_secs(30),
 	);
-	if let Err(error) = std::thread::Builder::new()
-		.name("tern-machine-keeper".into())
-		.spawn(move || {
-			let mut last = None;
-			loop {
-				if decide(Instant::now(), [], last.as_ref()) == Decision::Stop {
-					tracing::info!(
-						"machine keepalive stopped: sandbox absent or self-keepalive unsupported"
-					);
-					break;
-				}
-				std::thread::sleep(INTERVAL);
-				let Some(decision) = sample() else { break };
-				if decision == Decision::Extend {
-					let result = client.extend(900);
-					if let Err(error) = &result
-						&& !matches!(error, Error::Unauthorized | Error::NotFound)
-					{
-						tracing::debug!(%error, "machine keepalive failed");
+	if let Err(error) =
+		stencil_thread::Builder::new("tern-machine-keeper", stencil_thread::Qos::Background).spawn(
+			move || {
+				let mut last = None;
+				loop {
+					if decide(Instant::now(), [], last.as_ref()) == Decision::Stop {
+						tracing::info!(
+							"machine keepalive stopped: sandbox absent or self-keepalive unsupported"
+						);
+						break;
 					}
-					last = Some(result);
+					std::thread::sleep(INTERVAL);
+					let Some(decision) = sample() else { break };
+					if decision == Decision::Extend {
+						let result = client.extend(900);
+						if let Err(error) = &result
+							&& !matches!(error, Error::Unauthorized | Error::NotFound)
+						{
+							tracing::debug!(%error, "machine keepalive failed");
+						}
+						last = Some(result);
+					}
 				}
-			}
-		}) {
+			},
+		) {
 		tracing::debug!(%error, "cannot start machine keeper");
 	}
 }

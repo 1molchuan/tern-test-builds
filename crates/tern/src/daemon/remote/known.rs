@@ -359,18 +359,22 @@ mod tests {
 		std::thread::scope(|scope| {
 			for i in 0..8 {
 				let (known, barrier) = (&known, &barrier);
-				scope.spawn(move || {
-					barrier.wait();
-					known
-						.trust(&format!("h{i}:1"), &format!("SHA256:{i}"))
-						.expect("pin");
-				});
+				stencil_thread::Builder::new(format!("known-trust-{i}"), stencil_thread::Qos::User)
+					.spawn_scoped(scope, move || {
+						barrier.wait();
+						known
+							.trust(&format!("h{i}:1"), &format!("SHA256:{i}"))
+							.expect("pin");
+					})
+					.expect("spawn");
 			}
 			let (known, barrier) = (&known, &barrier);
-			scope.spawn(move || {
-				barrier.wait();
-				assert!(known.forget("gone:1").expect("forget"));
-			});
+			stencil_thread::Builder::new("known-forget", stencil_thread::Qos::User)
+				.spawn_scoped(scope, move || {
+					barrier.wait();
+					assert!(known.forget("gone:1").expect("forget"));
+				})
+				.expect("spawn");
 		});
 		let entries = known.entries();
 		assert_eq!(entries.len(), 9, "{entries:?}");

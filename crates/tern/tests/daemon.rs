@@ -1763,11 +1763,13 @@ fn a_daemon_hanging_up_on_the_hello_is_told_apart_from_none() {
 	let socket = std::env::temp_dir().join(format!("tern-hangup-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
 	let listener = std::os::unix::net::UnixListener::bind(&socket).expect("the socket");
-	thread::spawn(move || {
-		for mut stream in listener.incoming().flatten() {
-			let _ = wire::read_frame(&mut stream);
-		}
-	});
+	stencil_thread::Builder::new("hung-daemon", stencil_thread::Qos::User)
+		.spawn(move || {
+			for mut stream in listener.incoming().flatten() {
+				let _ = wire::read_frame(&mut stream);
+			}
+		})
+		.expect("spawn");
 	let error = Client::connect_as(&socket, ClientKind::Window, "2").expect_err("hung up");
 	let ConnectError::Stale(stale) = ConnectError::from(error) else {
 		panic!("a hang-up is an older daemon's");

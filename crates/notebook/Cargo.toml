@@ -29,6 +29,7 @@ sha2.workspace = true
 # `user::Env`: the home directory interpreters are found under; `path::which`:
 # the default interpreter on `PATH`.
 stencil-platform.workspace = true
+stencil-thread.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -41,6 +41,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
+use stencil_thread::{Builder, Qos};
 
 /// One change a watch reports.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -262,8 +263,7 @@ impl Pump {
 		let queue = Arc::new(Queue::default());
 		let drained = Arc::clone(&queue);
 		tracing::debug!(latency = ?latency, "watch delivery thread starting");
-		let thread = thread::Builder::new()
-			.name(String::from("stencil-watch"))
+		let thread = Builder::new("stencil-watch", Qos::User)
 			.spawn(move || deliver(&drained, latency, sink))?;
 		let feed = Feed(Arc::clone(&queue));
 		Ok((Self { queue, thread: Some(thread) }, feed))

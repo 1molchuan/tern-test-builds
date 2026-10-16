@@ -53,7 +53,7 @@ use std::{
 	borrow::Cow,
 	io::{self, Write as _},
 	path::{Path, PathBuf},
-	thread::{self, JoinHandle},
+	thread::JoinHandle,
 	time::Duration,
 };
 
@@ -707,9 +707,11 @@ impl Store {
 		if self.tx.is_none() {
 			let (tx, rx) = crossbeam_channel::unbounded();
 			let path = path.clone();
-			let thread = match thread::Builder::new()
-				.name("tern-daemon-state".into())
-				.spawn(move || write_all(&path, &rx))
+			let thread = match stencil_thread::Builder::new(
+				"tern-daemon-state",
+				stencil_thread::Qos::Background,
+			)
+			.spawn(move || write_all(&path, &rx))
 			{
 				Ok(thread) => thread,
 				Err(error) => {

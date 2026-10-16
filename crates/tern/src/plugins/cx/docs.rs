@@ -202,22 +202,26 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 							let path = target.path.clone();
 							let (tx, rx) = crossbeam_channel::bounded(1);
 							receiver = Some(rx);
-							std::thread::spawn(move || {
-								let _serial = DISK.lock();
-								let result = match std::fs::read(&path) {
-									Ok(bytes) => Ok(Some(bytes)),
-									Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-									Err(e) => Err(e.to_string()),
-								}
-								.and_then(|current| {
-									if current != expected {
-										return Err(String::from("document changed on disk; retry the edit"));
+							let _ = stencil_thread::Builder::new("docs-read", stencil_thread::Qos::User)
+								.spawn(move || {
+									let _serial = DISK.lock();
+									let result = match std::fs::read(&path) {
+										Ok(bytes) => Ok(Some(bytes)),
+										Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+										Err(e) => Err(e.to_string()),
 									}
-									atomic_write(&path, &text, &meta).map_err(|e| e.to_string())
+									.and_then(|current| {
+										if current != expected {
+											return Err(String::from(
+												"document changed on disk; retry the edit",
+											));
+										}
+										atomic_write(&path, &text, &meta).map_err(|e| e.to_string())
+									})
+									.map(|()| prepared);
+									let _ = tx.send(result);
 								})
-								.map(|()| prepared);
-								let _ = tx.send(result);
-							});
+								.inspect_err(|error| tracing::warn!(%error, "cannot start docs-read"));
 							return None;
 						}
 						if let Some(changes) = prepared.changes {
@@ -256,7 +260,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 				let operation = op.clone();
 				let (tx, rx) = crossbeam_channel::bounded(1);
 				receiver = Some(rx);
-				std::thread::spawn(move || {
+				stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
 					let _ = tx.send(prepare(&snapshot.0, &operation));
 				});
 			} else {
@@ -264,9 +268,11 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 				let operation = op.clone();
 				let (tx, rx) = crossbeam_channel::bounded(1);
 				receiver = Some(rx);
-				std::thread::spawn(move || {
-					let _ = tx.send(on_disk(&path, &operation));
-				});
+				let _ = stencil_thread::Builder::new("docs-write", stencil_thread::Qos::User)
+					.spawn(move || {
+						let _ = tx.send(on_disk(&path, &operation));
+					})
+					.inspect_err(|error| tracing::warn!(%error, "cannot start docs-write"));
 			}
 			None
 		}),

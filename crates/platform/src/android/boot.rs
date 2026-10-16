@@ -12,6 +12,7 @@ use std::{
 
 use android_activity::AndroidApp;
 use jni::{JavaVM, objects::JObject};
+use stencil_thread::{Builder, Qos};
 
 /// `ANDROID_LOG_INFO`.
 const LOG_INFO: libc::c_int = 4;
@@ -71,15 +72,13 @@ pub(super) fn log_to_logcat(tag: &'static CStr) {
 	}
 	// SAFETY: the read end is a fresh descriptor only this reader owns.
 	let reader = BufReader::new(unsafe { std::fs::File::from_raw_fd(ends[0]) });
-	let spawned = std::thread::Builder::new()
-		.name("logcat".into())
-		.spawn(move || {
-			for line in reader.lines().map_while(Result::ok) {
-				if let Ok(text) = CString::new(line) {
-					// SAFETY: both strings are NUL-terminated and outlive the call.
-					unsafe { __android_log_write(LOG_INFO, tag.as_ptr(), text.as_ptr()) };
-				}
+	let spawned = Builder::new("logcat", Qos::Background).spawn(move || {
+		for line in reader.lines().map_while(Result::ok) {
+			if let Ok(text) = CString::new(line) {
+				// SAFETY: both strings are NUL-terminated and outlive the call.
+				unsafe { __android_log_write(LOG_INFO, tag.as_ptr(), text.as_ptr()) };
 			}
-		});
+		}
+	});
 	drop(spawned);
 }

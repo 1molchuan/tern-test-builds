@@ -87,8 +87,7 @@ fn launch(
 	}
 	let worker_store = store.clone();
 	let worker_key = key.clone();
-	let spawned = thread::Builder::new()
-		.name("tern-environment-build".into())
+	let spawned = stencil_thread::Builder::new("tern-environment-build", stencil_thread::Qos::User)
 		.spawn(move || {
 			let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
 				worker(&worker_store, &provider, &project, &worker_key, root, poll, distributions)
@@ -653,7 +652,8 @@ mod tests {
 			let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 			listener.set_nonblocking(true).unwrap();
 			let url = format!("http://{}", listener.local_addr().unwrap());
-			let thread = thread::spawn(move || {
+			let thread = stencil_thread::Builder::new("build-fixture", stencil_thread::Qos::User);
+			let thread = thread.spawn(move || {
 				let mut requests = Vec::new();
 				for (index, (status, body)) in replies.into_iter().enumerate() {
 					let deadline = Instant::now() + Duration::from_secs(10);
@@ -746,6 +746,7 @@ mod tests {
 				}
 				requests
 			});
+			let thread = thread.expect("fixture thread");
 			Self { url, thread }
 		}
 

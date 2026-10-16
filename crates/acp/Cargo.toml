@@ -19,6 +19,7 @@ sha2.workspace = true
 # `user::Env` (the agents and cache directories); `path::which` (agents and
 # runners on `PATH`).
 stencil-platform.workspace = true
+stencil-thread.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 ureq.workspace = true

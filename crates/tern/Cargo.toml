@@ -69,6 +69,7 @@ stencil-surface.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-textbuf.workspace = true
+stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true

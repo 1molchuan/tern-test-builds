@@ -21,6 +21,7 @@ stencil-markdown.workspace = true
 stencil-term.workspace = true
 stencil-termview.workspace = true
 stencil-textbuf.workspace = true
+stencil-thread.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true

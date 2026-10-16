@@ -24,6 +24,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::Value;
+use stencil_thread::{Builder, Qos};
 
 /// Pokes the window's thread to call [`Process::take`] (the runtime's wake).
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -90,13 +91,11 @@ impl Process {
 			dropped: AtomicBool::new(false),
 		});
 		let starter = Arc::clone(&shared);
-		let started = thread::Builder::new()
-			.name(String::from("carly-omp"))
-			.spawn(move || {
-				if let Err(why) = run(&starter, &launcher, &args, &cwd, &lines) {
-					starter.end(why);
-				}
-			});
+		let started = Builder::new("carly-omp", Qos::User).spawn(move || {
+			if let Err(why) = run(&starter, &launcher, &args, &cwd, &lines) {
+				starter.end(why);
+			}
+		});
 		if let Err(e) = started {
 			shared.end(format!("cannot start omp: {e}"));
 		}
@@ -127,9 +126,7 @@ impl Drop for Process {
 		self.shared.dropped.store(true, Ordering::Release);
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			let _ = thread::Builder::new()
-				.name(String::from("carly-omp-reap"))
-				.spawn(move || reap(child));
+			let _ = Builder::new("carly-omp-reap", Qos::Background).spawn(move || reap(child));
 		}
 	}
 }
@@ -183,8 +180,7 @@ fn run(
 	};
 	tracing::debug!(pid = child.id(), "carly's omp started");
 	*shared.child.lock() = Some(child);
-	let said = thread::Builder::new()
-		.name(String::from("carly-omp-stderr"))
+	let said = Builder::new("carly-omp-stderr", Qos::User)
 		.spawn(move || {
 			let mut kept = VecDeque::with_capacity(STDERR_LINES);
 			for line in BufReader::new(stderr).lines().map_while(Result::ok) {
@@ -197,8 +193,7 @@ fn run(
 		})
 		.map_err(|e| format!("cannot start omp: {e}"))?;
 	let reader = Arc::clone(shared);
-	thread::Builder::new()
-		.name(String::from("carly-omp-reader"))
+	Builder::new("carly-omp-reader", Qos::User)
 		.spawn(move || {
 			let mut ready = false;
 			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
