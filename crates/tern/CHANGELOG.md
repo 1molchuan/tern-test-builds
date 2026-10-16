@@ -21,6 +21,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Board blocks no longer lose cards when another program edits the file, such as an agent moving a ticket to Done: the cards already there stay shown, and sections folded in List stay folded
+
 #### omp & agent chats
 
 - With Fold tool calls on, a folded "Worked for …" row no longer draws over the tool call or message after it

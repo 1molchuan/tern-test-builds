@@ -569,9 +569,6 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		order.push(nodes.root);
 		view.lanes.push(nodes);
 	}
-	for gone in old {
-		ui.remove(gone.root);
-	}
 	if let Some((Edit::NewLane(at), host)) = draft {
 		order.insert(at.min(order.len()), host);
 	}
@@ -640,6 +637,12 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 			view.owner.remove(&nodes.root);
 			ui.remove(nodes.root);
 		}
+	}
+	// Lanes that went go last: removing one frees the cards still in it, and
+	// a re-read file numbers its lanes anew, so a lane's cards often live on
+	// in another lane's section (moved into it above).
+	for lane in old {
+		ui.remove(lane.root);
 	}
 }
 
