@@ -78,6 +78,113 @@ html.lay-studio {
 		height: 15px;
 	}
 }
+/* The New tab button's block strip (view/addstrip.rs): held, right-clicked
+   or rested on, + turns into × and an icon pill stretches out of it, the
+   icons arriving one after another; the two halves read as one pill */
+#tabbar {
+	.tb-add {
+		.ico {
+			transition: transform 0.32s var(--out);
+		}
+		&.open {
+			color: var(--accent-ink);
+			background: rgb(from var(--accent) r g b/12%);
+			border-radius: 14px 0 0 14px;
+			box-shadow:
+				inset 1px 0 0 rgb(from var(--accent) r g b/30%),
+				inset 0 1px 0 rgb(from var(--accent) r g b/30%),
+				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+			.ico {
+				transform: rotate(45deg);
+			}
+		}
+	}
+	.tb-blocks {
+		flex: none;
+		display: flex;
+		align-items: center;
+		gap: 1px;
+		height: 28px;
+		max-width: 0;
+		margin-left: -2px;
+		padding: 0;
+		overflow: hidden;
+		opacity: 0;
+		border-radius: 0 14px 14px 0;
+		transition:
+			max-width 0.36s var(--out),
+			padding 0.36s var(--out),
+			opacity 0.2s var(--ease);
+		&.open {
+			max-width: 320px;
+			padding: 0 5px 0 3px;
+			opacity: 1;
+			background: rgb(from var(--accent) r g b/12%);
+			box-shadow:
+				inset -1px 0 0 rgb(from var(--accent) r g b/30%),
+				inset 0 1px 0 rgb(from var(--accent) r g b/30%),
+				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+		}
+		.tb-blk {
+			flex: none;
+			width: 26px;
+			height: 22px;
+			border-radius: 7px;
+			color: var(--t2);
+			opacity: 0;
+			transform: translateX(-8px) scale(0.85);
+			transition:
+				transform 0.34s var(--out),
+				opacity 0.22s var(--ease),
+				color 0.12s var(--ease),
+				background 0.12s var(--ease);
+			transition-delay: calc(var(--i) * 18ms);
+			&.off {
+				display: none;
+			}
+			&:hover,
+			&:focus-visible {
+				color: var(--accent-ink);
+				background: rgb(from var(--accent) r g b/18%);
+			}
+		}
+		&.open .tb-blk {
+			opacity: 1;
+			transform: none;
+		}
+	}
+}
+/* rail's column: the New tab row opens downward, the strip a second row of
+   the same pill under it, its icons wrapping to the column's width */
+html.lay-rail.tabs-h #tabbar {
+	.tb-add.open {
+		border-radius: 10px 10px 0 0;
+		box-shadow:
+			inset 1px 0 0 rgb(from var(--accent) r g b/30%),
+			inset -1px 0 0 rgb(from var(--accent) r g b/30%),
+			inset 0 1px 0 rgb(from var(--accent) r g b/30%);
+	}
+	.tb-blocks {
+		flex-wrap: wrap;
+		height: auto;
+		max-width: none;
+		max-height: 0;
+		margin: 0 10px 0 0;
+		border-radius: 0 0 10px 10px;
+		transition:
+			max-height 0.36s var(--out),
+			padding 0.36s var(--out),
+			opacity 0.2s var(--ease);
+		&.open {
+			max-height: 72px;
+			padding: 2px 8px 6px;
+			box-shadow:
+				inset 1px 0 0 rgb(from var(--accent) r g b/30%),
+				inset -1px 0 0 rgb(from var(--accent) r g b/30%),
+				inset 0 -1px 0 rgb(from var(--accent) r g b/30%);
+		}
+	}
+}
 /* .tb-row: a tab bar button rail draws as a labeled row of its column (New
    tab, Files, the inbox bell); elsewhere it is its icon alone */
 .tb-row .lbl,

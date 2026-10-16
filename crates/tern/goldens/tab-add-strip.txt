@@ -1,0 +1,29 @@
+# The New tab button's block strip: a right-click on + turns it into × and
+# stretches the blocks a new tab can hold out of it as icons (no agents);
+# resting on Database shows its tooltip; choosing Browser opens a browser
+# block in a tab of its own, the strip folded back into +. In every
+# layout that shows +.
+layout tiles
+ready
+click ".tb-add" right
+wait 500
+hover ".tb-blk[aria-label=Database]"
+wait 700
+shot tab-add-strip
+click ".tb-blk[aria-label=Browser]"
+wait 500
+shot tab-add-strip-browser
+layout float
+click ".tb-add" right
+wait 500
+shot tab-add-strip-float
+key Escape
+layout studio
+click ".tb-add" right
+wait 500
+shot tab-add-strip-studio
+key Escape
+layout rail
+click ".tb-add" right
+wait 500
+shot tab-add-strip-rail

@@ -206,44 +206,46 @@ struct Spot {
 #[derive(Default)]
 pub struct Tabbar {
 	/// `#tabbar`.
-	bar:    NodeId,
+	bar:            NodeId,
 	/// `.tb-in`, the strip (the float layout's pill).
-	inner:  NodeId,
+	inner:          NodeId,
 	/// `.tb-tabs`.
-	tabs:   NodeId,
+	tabs:           NodeId,
 	/// The tab buttons, in tab order.
-	items:  Vec<Item>,
+	items:          Vec<Item>,
 	/// `#statusline` directory.
-	cwd:    NodeId,
+	cwd:            NodeId,
 	/// `#statusline` git part.
-	git:    super::place::GitPart,
+	git:            super::place::GitPart,
 	/// `#statusline` run state.
-	run:    NodeId,
+	run:            NodeId,
 	/// `.sl-run`'s live dot (collapsed, `.sl-run.idle`, unless the command
 	/// is busy).
-	dot:    NodeId,
+	dot:            NodeId,
 	/// `.sl-run`'s words: the command line, else how the last one ended.
-	say:    NodeId,
+	say:            NodeId,
 	/// `#statusline` scrollback lines.
-	lines:  NodeId,
+	lines:          NodeId,
 	/// `#statusline` grid size.
-	size:   NodeId,
+	size:           NodeId,
 	/// `#statusline` plugin segments.
-	plugin: NodeId,
+	plugin:         NodeId,
 	/// Tabs last shown.
-	shown:  Option<Vec<TabRow>>,
+	shown:          Option<Vec<TabRow>>,
 	/// Status last shown.
-	status: Option<Status>,
+	status:         Option<Status>,
 	/// The focused image or model block's facts last shown instead.
-	facts:  Option<MediaFacts>,
+	facts:          Option<MediaFacts>,
 	/// `.tb-in.tn-typing` is set (float: the pill is hidden).
-	typing: bool,
+	typing:         bool,
 	/// The strip's motion under way.
-	motion: Option<Motion>,
+	motion:         Option<Motion>,
 	/// The tabs overflow the strip (`.tb-tabs.over`).
-	over:   bool,
+	over:           bool,
 	/// The tabs show their numbers ([`show_numbers`]).
-	nums:   bool,
+	nums:           bool,
+	/// The New tab button's block strip.
+	pub(super) add: super::addstrip::AddStrip,
 }
 
 /// Space `space`'s tabs' rows, in tab order (the tab bar shows the current
@@ -563,10 +565,11 @@ pub fn mount(app: &mut Tern) {
 		<nav id="tabbar" aria-label="Tabs">
 			<div ref=inner class="tb-in">
 				<div ref=tabs class="tb-tabs" role="tablist" aria-label="Tabs"/>
-				<button class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label="New tab"
-					on:click={|app: &mut Tern, _| Command::NewTab.run(app)}>
+				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label="New tab"
+					on:click={super::addstrip::click}>
 					<i:plus/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
 				</button>
+				<div ref=blocks class="tb-blocks" role="toolbar" aria-label="New tab with"/>
 				<button class="icon-btn tb-row tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
 					aria-pressed={if files { "true" } else { "false" }}
 					on:click={|app: &mut Tern, _| Command::Files.run(app)}>
@@ -609,6 +612,7 @@ pub fn mount(app: &mut Tern) {
 	ui.insert_before(s.run, dot, Some(s.say));
 	ui.add_class(s.run, "idle");
 	ui.set_attr(dot, "aria-hidden", "true");
+	let add = super::addstrip::mount(ui, r.add, r.blocks);
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
@@ -627,6 +631,7 @@ pub fn mount(app: &mut Tern) {
 		lines: s.lines,
 		size: s.size,
 		plugin: s.plugin,
+		add,
 		..Tabbar::default()
 	};
 	super::inbox::badge(app, r.inner, None);

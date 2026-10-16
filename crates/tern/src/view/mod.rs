@@ -42,6 +42,7 @@
 //! without terminal text, typed keys, clipboard data or account details.
 //! Browser navigation diagnostics include only the scheme and host.
 
+pub mod addstrip;
 pub mod ask;
 pub mod automation;
 pub mod banners;

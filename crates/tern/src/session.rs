@@ -990,6 +990,11 @@ pub struct Session {
 	/// This machine's daemon broadcast its plugin catalog: the window's
 	/// plugins reload too ([`Self::take_window_reload`]).
 	window_reload:         bool,
+	/// While set, a new block that would split the focused pane opens in a
+	/// tab of its own instead (the New tab button's block strip runs a
+	/// block's command with it set, `view::addstrip::open_block`). Blocks
+	/// that open later (after a dialog or a host's answer) still open beside.
+	pub in_tab:            bool,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
@@ -1113,6 +1118,7 @@ impl Session {
 			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
+			in_tab: false,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
 		};
@@ -2091,7 +2097,9 @@ impl Session {
 	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
 		let id = self.id();
 		// Beside a PiP means beside the leaf it floats over.
-		let focus = focus.map(|f| self.pip(f).map_or(f, |p| p.owner));
+		let focus = focus
+			.filter(|_| !self.in_tab)
+			.map(|f| self.pip(f).map_or(f, |p| p.owner));
 		if let Some(focus) = focus {
 			if let Some(tab) = self.tab_mut() {
 				tab.root.split(focus, pane, id, axis);
