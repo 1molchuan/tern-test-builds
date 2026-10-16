@@ -820,8 +820,8 @@ pub fn inspector() -> WebInspector {
 		Ok(addr) if !addr.is_empty() => WebInspector::Page(format!("http://{addr}/")),
 		_ => WebInspector::Unavailable(String::from(
 			"WPE WebKit inspects pages remotely: start the app with \
-			 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set, or with STENCIL_WEBKIT=gtk \
-			 for WebKitGTK's Web Inspector",
+			 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set, or with STENCIL_WEBKIT=gtk for \
+			 WebKitGTK's Web Inspector",
 		)),
 	}
 }

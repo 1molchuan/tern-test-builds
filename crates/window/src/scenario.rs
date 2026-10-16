@@ -140,14 +140,14 @@
 //!     Headless only: a live window's share UI is native.
 //! - `webview SELECTOR title "T" | url "U" | loading P | failed "MESSAGE" |
 //!   history BACK FORWARD | focus on|off | new-window "U" | inspector-page "U"
-//!   | inspector-unavailable "MESSAGE"`: what the web view of the first
-//!   element matching `SELECTOR` (one token: quote selectors with spaces)
-//!   reports, as a page would ([`Ui::web_event`](stencil_ui::Ui::web_event)):
-//!   its title, the address it shows, load progress `0..=1` (`1`: done), a
-//!   failure, whether history goes back and forward (`true`/`false`),
-//!   keyboard focus, a new window it asks for, where its Web Inspector is
-//!   when it did not open in a window of its own (a page to show, or a
-//!   message for the user). Fails when no match has a web view
+//!   | inspector-unavailable "MESSAGE"`: what the web view of the first element
+//!   matching `SELECTOR` (one token: quote selectors with spaces) reports, as a
+//!   page would ([`Ui::web_event`](stencil_ui::Ui::web_event)): its title, the
+//!   address it shows, load progress `0..=1` (`1`: done), a failure, whether
+//!   history goes back and forward (`true`/`false`), keyboard focus, a new
+//!   window it asks for, where its Web Inspector is when it did not open in a
+//!   window of its own (a page to show, or a message for the user). Fails when
+//!   no match has a web view
 //!   ([`Document::embed_web`](stencil_ui::Document::embed_web)). Headless there
 //!   are no pages, so this is how scripts show one.
 //! - `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`,

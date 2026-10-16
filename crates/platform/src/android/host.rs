@@ -621,9 +621,7 @@ impl Host {
 
 	/// Says the page has no Web Inspector: see [`Self::create_webview`].
 	pub fn inspect_webview(&mut self, _id: WebViewId) -> Option<crate::WebInspector> {
-		Some(crate::WebInspector::Unavailable(String::from(
-			"Web pages do not show on Android yet",
-		)))
+		Some(crate::WebInspector::Unavailable(String::from("Web pages do not show on Android yet")))
 	}
 
 	/// No-op: there is no compositor transaction to open.

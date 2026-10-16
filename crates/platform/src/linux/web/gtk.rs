@@ -657,7 +657,9 @@ impl Engine {
 				std::mem::transmute(on_inspector_attach as unsafe extern "C" fn(_, _) -> _);
 			let inspector = (gtk.webkit_web_view_get_inspector)(raw);
 			let engine = (&raw const *self).cast_mut().cast();
-			self.glib.connect(inspector, c"attach", attach, engine, None);
+			self
+				.glib
+				.connect(inspector, c"attach", attach, engine, None);
 			window
 		};
 		let state = Box::new(State {

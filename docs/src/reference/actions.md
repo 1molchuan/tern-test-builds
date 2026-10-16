@@ -81,6 +81,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_canvas` | Open canvas file… |  |
 | `open_url_in_split` | Open URL in split |  |
 | `focus_address` | Focus address field |  |
+| `inspect_page` | Inspect page |  |
 | `split_right` | Split right |  |
 | `split_down` | Split down |  |
 | `close_pane` | Close block | Destructive (palette tints it) |

@@ -190,32 +190,32 @@ pub struct Evidence {
 #[derive(Default)]
 pub struct WebViews {
 	/// The views, in slot order.
-	live:     Vec<Live>,
+	live:       Vec<Live>,
 	/// Elements whose view was made since [`Self::take_opened`].
-	opened:   Vec<NodeId>,
+	opened:     Vec<NodeId>,
 	/// Calls handed to a view whose answer is still to come: the view, its
 	/// element, the call's id.
-	awaited:  Vec<(WebViewId, NodeId, u64)>,
+	awaited:    Vec<(WebViewId, NodeId, u64)>,
 	/// Calls whose view went before they were answered, since
 	/// [`Self::take_orphans`]: the element and the call's id.
-	orphans:  Vec<(NodeId, u64)>,
+	orphans:    Vec<(NodeId, u64)>,
 	/// Web Inspectors that opened elsewhere than a window of their own,
 	/// since [`Self::take_inspectors`]: the element and where it is.
 	inspectors: Vec<(NodeId, WebInspector)>,
 	/// This frame's layers ([`Document::web_layers`]).
-	layers:   Vec<WebLayer>,
+	layers:     Vec<WebLayer>,
 	/// Their holes.
-	holes:    Vec<WebHole>,
+	holes:      Vec<WebHole>,
 	/// The stacking order as pushed, back to front.
-	order:    Vec<WebViewId>,
+	order:      Vec<WebViewId>,
 	/// The stacking order for the next push.
-	next:     Vec<WebViewId>,
+	next:       Vec<WebViewId>,
 	/// The look handed to the host (buffers reused).
-	host:     WebViewLook,
+	host:       WebViewLook,
 	/// Transactional geometry evidence.
-	evidence: Evidence,
+	evidence:   Evidence,
 	/// Frames staged (the frame ids of the evidence).
-	frame:    u64,
+	frame:      u64,
 }
 
 impl WebViews {

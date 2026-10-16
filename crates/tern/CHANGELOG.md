@@ -13,10 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Changed
-
-- Updated inspector unavailable toast to display only the reason
-
 ## 0.9.1
 
 ### Added
@@ -35,7 +31,6 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Chats use less CPU while an agent works
-- SVG figures draw Chinese, Japanese, Korean and other text the built-in fonts lack instead of boxes
 
 ### Fixed
 
@@ -48,6 +43,7 @@ versions (`src/changelog.rs`).
 
 - Folded "Worked for …" rows no longer overlap what follows them
 - `/settings` page icons no longer show a stray "…"
+- SVG figures draw Chinese, Japanese, Korean and other text the built-in fonts lack instead of boxes
 
 ## 0.9.0
 
