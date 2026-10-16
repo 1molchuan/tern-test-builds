@@ -238,6 +238,8 @@ fn flatten(path: &tiny_skia::Path, tolerance: f32) -> Vec<[f32; 4]> {
 /// a moved path can reuse them (see [`TileCache`]).
 #[derive(Debug, Default)]
 pub struct Tiles {
+	/// Target bounds of the bins.
+	#[cfg(test)]
 	pub bounds:     Rect,
 	pub size:       f32,
 	pub width:      usize,
@@ -247,10 +249,6 @@ pub struct Tiles {
 	pub count:      usize,
 	/// Edges under the transform's linear part: relative to its translation.
 	pub edges:      Vec<[f64; 4]>,
-	/// Bounds of `edges` padded by a device px, `[left, top, right, bottom]`.
-	extent:         [f64; 4],
-	/// Corner of the grid relative to the translation.
-	origin:         [f64; 2],
 	pub tile_edges: Vec<[f32; 4]>,
 	/// Indices into `tile_edges` by bin; lists past `count` are scratch kept
 	/// for their allocations.
@@ -380,33 +378,26 @@ impl Tiles {
 	#[cfg(test)]
 	pub fn new(edges: &[[f32; 4]], transform: Affine2, visible: Rect, scale: f32) -> Option<Self> {
 		let mut tiles = Self::default();
-		tiles
-			.prepare(edges, transform, visible, scale)
-			.then_some(tiles)
-	}
-
-	/// Reuses renderer-owned scratch, including each bin's edge allocation,
-	/// across differently sized paths and successive frames. Everything but
-	/// `bounds` is a function of `edges`, the linear part of `transform`,
-	/// `scale` and what `grid` returns, never of the translation itself.
-	pub fn prepare(
-		&mut self,
-		edges: &[[f32; 4]],
-		transform: Affine2,
-		visible: Rect,
-		scale: f32,
-	) -> bool {
-		let Some(extent) = self.local(edges, transform.matrix2, scale) else {
-			return false;
-		};
+		let extent = tiles.local(edges, transform.matrix2, scale)?;
 		let t = transform.translation.as_dvec2();
 		let bounds = place(extent, t, visible);
 		if bounds.is_empty() {
-			return false;
+			return None;
 		}
 		let (origin, width, height) = grid(bounds, t, scale);
-		self.extent = extent;
-		self.origin = origin;
+		tiles.bin(origin, width, height, scale);
+		tiles.bounds = bounds;
+		Some(tiles)
+	}
+
+	/// Bins the edges [`Self::local`] filled last into the `width` by
+	/// `height` grid with corner `origin` relative to the translation (what
+	/// `grid` returns for the target bounds). Reuses renderer-owned scratch,
+	/// including each bin's edge allocation, across differently sized paths
+	/// and successive frames. The bins are a function of the edges,
+	/// `origin`, `width`, `height` and `scale`, never of the translation
+	/// itself.
+	fn bin(&mut self, origin: [f64; 2], width: usize, height: usize, scale: f32) {
 		self.tile_edges.clear();
 		self.sources.clear();
 		self.references.clear();
@@ -506,7 +497,6 @@ impl Tiles {
 				references.push([local_x, local_y, winding as f32]);
 			}
 		}
-		self.bounds = bounds;
 		self.size = size;
 		self.width = width;
 		self.height = height;
@@ -535,7 +525,6 @@ impl Tiles {
 		while let Some(crowded) = self.crowded.pop() {
 			self.split(crowded, pad);
 		}
-		true
 	}
 
 	/// Fills `edges` with `source` under `linear` and returns their bounds
@@ -571,8 +560,6 @@ impl Tiles {
 
 	/// Copies the bins in use into `grid`, keeping its allocations.
 	fn store(&self, grid: &mut Grid) {
-		grid.extent = self.extent;
-		grid.origin = self.origin;
 		grid.size = self.size;
 		grid.width = self.width;
 		grid.height = self.height;
@@ -727,9 +714,9 @@ impl Tiles {
 	}
 }
 
-/// Paths a canvas keeps bins for at most.
-const CACHED_PATHS: usize = 1024;
-/// Bytes of cached bins past which no new path is cached.
+/// Path placements a canvas keeps bins for at most.
+const CACHED_GRIDS: usize = 1024;
+/// Bytes of cached bins past which no new placement is cached.
 const CACHED_BYTES: usize = 8 << 20;
 /// Evicted grids kept for their allocations.
 const SPARE_GRIDS: usize = 32;
@@ -741,11 +728,6 @@ const SPARE_BYTES: usize = 64 << 10;
 #[derive(Debug, Default)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct Grid {
-	/// Bounds of the edges padded by a device px, relative to the
-	/// translation, `[left, top, right, bottom]`.
-	extent:         [f64; 4],
-	/// Corner relative to the translation.
-	origin:         [f64; 2],
 	pub size:       f32,
 	pub width:      usize,
 	pub height:     usize,
@@ -787,20 +769,27 @@ impl Grid {
 }
 
 /// Bins of the paths a canvas drew in its last two plans, by flattened edges
-/// (their allocation, kept alive with the bins), the linear part of the
-/// transform and the scale. A path drawn again, moved by scrolling say,
-/// reuses its bins exactly when a fresh [`Tiles::prepare`] would build the
-/// same ones: when its grid corner relative to the translation and its
-/// columns and rows match (see `grid`). That holds whenever the translation
-/// is a multiple of the `f32` spacing at the grid corner (any half-px aligned
-/// translation, or any within the corner's power-of-two range), barring
-/// rounding ties, and the support rect clips no side differently; other
-/// draws prepare again.
+/// (their allocation, kept alive with the entry), the linear part of the
+/// transform, the scale and where the grid lands relative to the
+/// translation: its corner and its columns and rows (see `grid`), all a
+/// fresh [`Tiles::bin`] depends on, so reused bins are exactly the ones it
+/// would build. A path drawn again, moved by scrolling say, lands the same
+/// whenever the translation is a multiple of the `f32` spacing at the grid
+/// corner (any half-px aligned translation, or any within the corner's
+/// power-of-two range), barring rounding ties, and the support rect clips no
+/// side differently; other draws prepare again. Each placement keeps bins of
+/// its own, so a path drawn at several places in one plan (an icon down a
+/// list) reuses every one of them in the next plan. Entries not drawn in the
+/// last two plans go; placements past [`CACHED_GRIDS`] or [`CACHED_BYTES`]
+/// are binned into scratch, uncached.
 #[derive(Debug, Default)]
 pub struct TileCache {
 	/// Scratch preparing the paths that miss.
 	tiles:   Tiles,
-	cached:  FxHashMap<Key, Cached>,
+	/// Local bounds of the paths drawn, by what they depend on.
+	extents: FxHashMap<Key, Extent>,
+	/// Bins of the placements drawn.
+	cached:  FxHashMap<Placed, Cached>,
 	/// Bins of a path prepared while the cache is full.
 	scratch: Grid,
 	/// Evicted grids kept for their allocations.
@@ -822,18 +811,41 @@ struct Key {
 	scale:  u32,
 }
 
-/// A cached path's bins.
+/// A drawn path's local bounds.
 #[derive(Debug)]
-struct Cached {
-	/// Keeps the edges whose address is the key's, so it is not reused.
+struct Extent {
+	/// Keeps the edges whose address is the key's, so it is not reused
+	/// while any entry names it (its placements are never drawn later).
 	_edges: Arc<[[f32; 4]]>,
+	/// Bounds of the edges under the linear part padded by a device px,
+	/// relative to the translation, `[left, top, right, bottom]`; `None`
+	/// when there are none or some are not finite.
+	padded: Option<[f64; 4]>,
 	/// Plan that last drew it.
 	used:   u64,
-	grid:   Grid,
+}
+
+/// Where a path's grid lands relative to the translation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Placed {
+	path:   Key,
+	/// Bits of the grid corner relative to the translation.
+	origin: [u64; 2],
+	width:  usize,
+	height: usize,
+}
+
+/// A cached placement's bins.
+#[derive(Debug)]
+struct Cached {
+	/// Plan that last drew it.
+	used: u64,
+	grid: Grid,
 }
 
 impl TileCache {
-	/// Starts a plan: forgets the bins of paths not drawn in the last two.
+	/// Starts a plan: forgets the paths and placements not drawn in the
+	/// last two.
 	pub fn begin(&mut self) {
 		self.frame += 1;
 		let frame = self.frame;
@@ -843,11 +855,12 @@ impl TileCache {
 				self.spare.push(cached.grid);
 			}
 		}
+		self.extents.retain(|_, e| frame - e.used <= 2);
 	}
 
 	/// The target bounds and bins of `edges` under `transform`, as
-	/// [`Tiles::prepare`] builds them; `None` when nothing shows. Reuses the
-	/// bins of an earlier draw that a fresh prepare would build the same.
+	/// [`Tiles::bin`] builds them; `None` when nothing shows. Reuses the
+	/// bins of an earlier draw landing the same.
 	pub fn prepare(
 		&mut self,
 		edges: &Arc<[[f32; 4]]>,
@@ -855,53 +868,63 @@ impl TileCache {
 		visible: Rect,
 		scale: f32,
 	) -> Option<(Rect, &Grid)> {
-		let key = Key {
+		// Empty edges (a fresh allocation per call) bin to nothing.
+		if edges.is_empty() {
+			return None;
+		}
+		let path = Key {
 			edges:  Arc::as_ptr(edges).cast::<()>().addr(),
 			linear: transform.matrix2.to_cols_array().map(f32::to_bits),
 			scale:  scale.to_bits(),
 		};
+		let frame = self.frame;
+		// Whether `tiles.edges` holds this path's edges under `linear`.
+		let mut local = false;
+		let extent = match self.extents.entry(path) {
+			hash_map::Entry::Occupied(slot) => {
+				let known = slot.into_mut();
+				known.used = frame;
+				known.padded
+			},
+			hash_map::Entry::Vacant(slot) => {
+				local = true;
+				let padded = self.tiles.local(edges, transform.matrix2, scale);
+				slot
+					.insert(Extent { _edges: edges.clone(), padded, used: frame })
+					.padded
+			},
+		}?;
 		let t = transform.translation.as_dvec2();
-		let full = self.cached.len() >= CACHED_PATHS || self.bytes >= CACHED_BYTES;
-		match self.cached.entry(key) {
+		let bounds = place(extent, t, visible);
+		if bounds.is_empty() {
+			return None;
+		}
+		let (origin, width, height) = grid(bounds, t, scale);
+		let placed = Placed { path, origin: origin.map(f64::to_bits), width, height };
+		let full = self.cached.len() >= CACHED_GRIDS || self.bytes >= CACHED_BYTES;
+		match self.cached.entry(placed) {
 			hash_map::Entry::Occupied(slot) => {
 				let cached = slot.into_mut();
-				cached.used = self.frame;
-				let bounds = place(cached.grid.extent, t, visible);
-				if bounds.is_empty() {
-					return None;
-				}
-				let (origin, width, height) = grid(bounds, t, scale);
-				let old = &cached.grid;
-				if origin.map(f64::to_bits) != old.origin.map(f64::to_bits)
-					|| width != old.width
-					|| height != old.height
-				{
-					if !self.tiles.prepare(edges, transform, visible, scale) {
-						return None;
-					}
-					self.bytes -= cached.grid.bytes();
-					self.tiles.store(&mut cached.grid);
-					self.bytes += cached.grid.bytes();
-				}
+				cached.used = frame;
 				Some((bounds, &cached.grid))
 			},
 			hash_map::Entry::Vacant(slot) => {
-				if !self.tiles.prepare(edges, transform, visible, scale) {
-					return None;
+				if !local {
+					// Some: the same edges gave `extent` before.
+					self.tiles.local(edges, transform.matrix2, scale);
 				}
+				self.tiles.bin(origin, width, height, scale);
 				let out = if full {
 					&mut self.scratch
 				} else {
 					let grid = self.spare.pop().unwrap_or_default();
-					&mut slot
-						.insert(Cached { _edges: edges.clone(), used: self.frame, grid })
-						.grid
+					&mut slot.insert(Cached { used: frame, grid }).grid
 				};
 				self.tiles.store(out);
 				if !full {
 					self.bytes += out.bytes();
 				}
-				Some((self.tiles.bounds, &*out))
+				Some((bounds, &*out))
 			},
 		}
 	}
@@ -1094,6 +1117,38 @@ mod tests {
 		assert_eq!(bounds, fresh.bounds);
 		assert_eq!(*grid, expected);
 		assert!(cache.tiles.edges.is_empty(), "the moved path is not prepared again");
+	}
+
+	#[test]
+	fn a_path_drawn_at_several_places_reuses_the_bins_of_each() {
+		let mut b = tiny_skia::PathBuilder::new();
+		b.move_to(0.3, 0.3);
+		b.line_to(12.7, 0.3);
+		b.line_to(6.1, 13.9);
+		b.close();
+		let p = Path::new(b.finish().unwrap());
+		let at = |x: f32, y: f32| Affine2::from_translation(Vec2::new(x, y));
+		let edges = p.edges(1.0, None);
+		let visible = Rect::new(0.0, 0.0, 1000.0, 1000.0);
+		// Grid corners whose f32 rounding differs: two placements.
+		let places = [at(100.3, 40.7), at(613.1, 811.9)];
+		let mut cache = TileCache::default();
+		cache.begin();
+		for &place in &places {
+			assert!(cache.prepare(&edges, place, visible, 1.0).is_some());
+		}
+		assert_eq!(cache.cached.len(), 2);
+		cache.begin();
+		cache.tiles.edges.clear();
+		for &place in &places {
+			let (bounds, grid) = cache.prepare(&edges, place, visible, 1.0).unwrap();
+			let fresh = Tiles::new(&edges, place, visible, 1.0).unwrap();
+			let mut expected = Grid::default();
+			fresh.store(&mut expected);
+			assert_eq!(bounds, fresh.bounds);
+			assert_eq!(*grid, expected);
+		}
+		assert!(cache.tiles.edges.is_empty(), "neither placement is prepared again");
 	}
 
 	#[test]

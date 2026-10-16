@@ -86,8 +86,8 @@ pub(super) fn rasterize_region(
 				continue;
 			}
 			let mut c = Rgba8::TRANSPARENT;
-			for (ch, out) in c.0.iter_mut().enumerate() {
-				let n = lattice.turbulence(ch, ux, uy, freq, noise.octaves, noise.fractal, stitch);
+			let sums = lattice.turbulence(ux, uy, freq, noise.octaves, noise.fractal, stitch);
+			for (out, n) in c.0.iter_mut().zip(sums) {
 				let v = if noise.fractal {
 					f64::midpoint(n * 255.0, 255.0)
 				} else {
@@ -324,23 +324,24 @@ impl Lattice {
 		Self { selector, gradient }
 	}
 
-	/// Summed noise of `octaves` for channel `ch` at user point `(x, y)`.
+	/// Summed noise of `octaves` for every channel at user point `(x, y)`.
 	fn turbulence(
 		&self,
-		ch: usize,
 		x: f64,
 		y: f64,
 		freq: [f64; 2],
 		octaves: u32,
 		fractal: bool,
 		mut stitch: Option<Stitch>,
-	) -> f64 {
+	) -> [f64; 4] {
 		let (mut x, mut y) = (x * freq[0], y * freq[1]);
-		let mut sum = 0.0;
+		let mut sums = [0.0; 4];
 		let mut ratio = 1.0;
 		for _ in 0..octaves {
-			let n = self.noise2(ch, x, y, stitch);
-			sum += if fractal { n } else { n.abs() } / ratio;
+			let octave = self.noise2(x, y, stitch);
+			for (sum, n) in sums.iter_mut().zip(octave) {
+				*sum += if fractal { n } else { n.abs() } / ratio;
+			}
 			x *= 2.0;
 			y *= 2.0;
 			ratio *= 2.0;
@@ -351,11 +352,12 @@ impl Lattice {
 				s.wrap_y = 2 * s.wrap_y - PERLIN_N;
 			}
 		}
-		sum
+		sums
 	}
 
-	/// One octave of gradient noise.
-	fn noise2(&self, ch: usize, x: f64, y: f64, stitch: Option<Stitch>) -> f64 {
+	/// One octave of gradient noise for every channel: the channels share
+	/// the lattice cell and its smoothing, only their gradients differ.
+	fn noise2(&self, x: f64, y: f64, stitch: Option<Stitch>) -> [f64; 4] {
 		let t = x + f64::from(PERLIN_N);
 		let mut bx0 = t as i32;
 		let mut bx1 = bx0 + 1;
@@ -390,10 +392,12 @@ impl Lattice {
 		let b11 = self.selector[j + by1];
 		let sx = s_curve(rx0);
 		let sy = s_curve(ry0);
-		let g = &self.gradient[ch];
-		let a = lerp(sx, rx0 * g[b00][0] + ry0 * g[b00][1], rx1 * g[b10][0] + ry0 * g[b10][1]);
-		let b = lerp(sx, rx0 * g[b01][0] + ry1 * g[b01][1], rx1 * g[b11][0] + ry1 * g[b11][1]);
-		lerp(sy, a, b)
+		std::array::from_fn(|ch| {
+			let g = &self.gradient[ch];
+			let a = lerp(sx, rx0 * g[b00][0] + ry0 * g[b00][1], rx1 * g[b10][0] + ry0 * g[b10][1]);
+			let b = lerp(sx, rx0 * g[b01][0] + ry1 * g[b01][1], rx1 * g[b11][0] + ry1 * g[b11][1]);
+			lerp(sy, a, b)
+		})
 	}
 }
 
@@ -420,6 +424,18 @@ mod tests {
 		assert!(noise.fractal && noise.stitch && noise.linear && noise.octaves == 2);
 		let s = stitch_setup(&noise);
 		assert!((s.freq[0] - 184.0 / 216.0).abs() < 1e-6 && s.width == 184);
+	}
+
+	#[test]
+	#[ignore]
+	fn zz_dump_cpu() {
+		for name in ["opaque", "grain", "turb"] {
+			let src = std::fs::read_to_string(format!("/tmp/noise-ref/{name}.svg")).unwrap();
+			for dpr in [1.0f32, 2.0] {
+				let img = rasterize(&tree(&src), dpr).unwrap();
+				std::fs::write(format!("/tmp/noise-ref/cpu_{name}_{dpr}.rgba"), &img.bytes).unwrap();
+			}
+		}
 	}
 
 	#[test]
