@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Board blocks no longer lose cards when another program edits the file, such as an agent moving a ticket to Done: the cards already there stay shown, and sections folded in List stay folded
+- A notebook cell changed to another kind (Code, Markdown, Raw) stays in its place instead of jumping to the end of the notebook
 
 #### omp & agent chats
 

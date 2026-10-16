@@ -225,8 +225,6 @@ pub struct NotebookView {
 	pub kernel:     kernel::Runner,
 	/// The cells' views, by key.
 	views:          HashMap<u32, CellView>,
-	/// The keys in DOM order.
-	order:          Vec<u32>,
 	/// The text size ⌘+ ⌘− set in this block (px; `None`: the font size,
 	/// followed as it changes).
 	font:           Option<u16>,
@@ -530,7 +528,6 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		asking_disk: false,
 		kernel: kernel::Runner::default(),
 		views: HashMap::new(),
-		order: Vec::new(),
 		font: None,
 		shown: None,
 		twice: None,
@@ -750,15 +747,16 @@ fn sync_view(app: &mut Tern, id: u64) {
 			view.views.insert(cell.key, cv);
 		}
 	}
-	// DOM order follows the model.
-	let order: Vec<u32> = model.cells.iter().map(|c| c.key).collect();
-	if order != view.order {
-		for key in &order {
-			if let Some(cv) = view.views.get(key) {
-				ui.append(view.list, cv.root);
-			}
+	// DOM order follows the model; a rebuilt cell's view mounted last.
+	let roots: Vec<NodeId> = model
+		.cells
+		.iter()
+		.filter_map(|c| view.views.get(&c.key).map(|cv| cv.root))
+		.collect();
+	if ui.children(view.list) != roots.as_slice() {
+		for root in roots {
+			ui.append(view.list, root);
 		}
-		view.order = order;
 	}
 	let selected = model.selected();
 	let folds = ops::folds(model);
