@@ -65,7 +65,7 @@
 //! | ⌘C / ⌘V | copy / paste (the grid's and text fields' own keys) |
 //! | ⌘⇞ ⌘⇟, ⇧⇞ ⇧⇟; ⇞ ⇟ at a shell prompt and in a chat's composer | scroll a page |
 //! | ⌘↖ ⌘↘ | scroll to the top / bottom |
-//! | ⌘↑ ⌘↓ | previous / next prompt |
+//! | ⌘↑ ⌘↓ | previous / next prompt (in a chat's composer holding text: first the message's start / end) |
 //! | ⌘F, ⌘G / ⇧⌘G | find in scrollback, older / newer match |
 //! | ⇧⌘K | clear screen and scrollback |
 //! | ⌘← ⌘→ / ⌘⌫ | in a block: the line's start / end, delete to its start (`^A` `^E` / `^U`, even to a program speaking the kitty keyboard protocol; `unbind` hands it the ⌘ chord) |
