@@ -97,13 +97,15 @@
 	box-shadow: 0 0 0 1px rgb(from var(--sf-chip) r g b/24%);
 }
 
-/* toolbar: fades in over the output's top-right corner, or the top of what
-   shows of a block taller than the pane (the terminal's --tv-block-above:
-   px scrolled above it), kept inside the block */
+/* toolbar: fades in over the output's top-right corner, or sticks 6px under
+   the top of what shows of a block taller than the pane, kept inside the
+   block. In flow for `sticky` but taking no room: it starts on the padding
+   edge, may end on the bottom one, and the body moves up under it */
 .sf-block-bar {
-	position: absolute;
-	top: clamp(0px, var(--tv-block-above, 0px), calc(100% - 24px));
-	right: 0;
+	position: sticky;
+	top: 6px;
+	align-self: flex-end;
+	margin: -1px 0;
 	z-index: 2;
 	display: flex;
 	align-items: center;
@@ -129,6 +131,9 @@
 	transition:
 		opacity 0.15s var(--ease),
 		transform 0.15s var(--ease);
+}
+.sf-block-bar + .sf-block-body {
+	margin-top: -22px;
 }
 .sf-block:hover > .sf-block-bar,
 .sf-block-bar:focus-within {

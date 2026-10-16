@@ -2,16 +2,23 @@
 //!
 //! A click on + opens a terminal tab. Holding it, its secondary press,
 //! resting the pointer on it, or ↓ / → while it has focus turns the + into ×
-//! and stretches an icon-only strip out of it: the other blocks a new tab can
-//! hold (browser, note, database, …; no agents), each opening its block in a
-//! tab of its own through that block's own command ([`open_block`]). ×, Esc,
+//! and stretches an icon-only strip out of it: the blocks a new tab can hold
+//! (terminal, browser, note, database, …; no agents), each opening its block
+//! in a tab of its own through that block's own command ([`open_block`]).
+//! An icon dragged onto a pane instead opens its block on the side of that
+//! pane the drop overlay shows ([`land`]; the drag is `panedrag`'s). ×, Esc,
 //! a press elsewhere, or (when hovering opened it) the pointer leaving folds
-//! it back. The morph itself is CSS (`styles/tabs.css`, `.tb-add.open`,
+//! it back. The morph itself is CSS (`styles/layouts.css`, `.tb-add.open`,
 //! `.tb-blocks.open`).
 
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
 
-use super::{Tern, commands::Command};
+use super::{
+	Tern,
+	commands::Command,
+	panedrag::{self, Dragged},
+};
+use crate::{layout::Dir, session::Landing};
 
 /// How long a press on + is held before the strip opens (ms).
 const HOLD_MS: f64 = 400.0;
@@ -23,9 +30,10 @@ const HOVER_MS: f64 = 600.0;
 /// strip, so it can cross between them (ms).
 const LEAVE_MS: f64 = 250.0;
 
-/// The blocks the strip offers, in its order: one icon per block type (the
-/// plain click opens the terminal; no agents).
-pub const BLOCKS: [(&str, Command); 9] = [
+/// The blocks the strip offers, in its order: one icon per block type (no
+/// agents).
+pub const BLOCKS: [(&str, Command); 10] = [
+	("Terminal", Command::NewShellBlock),
 	("Browser", Command::NewBrowserBlock),
 	("Note", Command::NewNote),
 	("Database", Command::NewMemoryDatabase),
@@ -63,6 +71,9 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
 	for (i, (name, command)) in BLOCKS.into_iter().enumerate() {
 		let r = ui!(ui, strip =>
 			<button class="icon-btn tb-blk" aria-label={name} title={title(name, command)}
+				on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
+					panedrag::arm(app, Dragged::Block(command), ev);
+				}}
 				on:click={move |app: &mut Tern, _| choose(app, command)}/>
 		);
 		ui.set_attr(r.root, "style", format!("--i:{i}"));
@@ -280,13 +291,22 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 /// A block's icon chosen: the strip folds and the block opens in a new tab.
 fn choose(app: &mut Tern, command: Command) {
 	close(app);
-	open_block(app, command);
+	open_block(app, command, Landing::Tab);
 }
 
-/// Runs block `command` with the block it opens placed in a new tab rather
+/// A block's icon dropped on pane `pane`: the strip folds and the block
+/// opens on that pane's `dir` side, as though it had focus (a git block
+/// shows its checkout, a terminal starts in its directory).
+pub fn land(app: &mut Tern, command: Command, pane: u64, dir: Dir) {
+	close(app);
+	app.session.focus(pane);
+	open_block(app, command, Landing::Edge(dir));
+}
+
+/// Runs block `command` with the block it opens landing at `landing` rather
 /// than beside the focused pane.
-pub fn open_block(app: &mut Tern, command: Command) {
-	app.session.in_tab = true;
+fn open_block(app: &mut Tern, command: Command, landing: Landing) {
+	app.session.landing = landing;
 	command.run(app);
-	app.session.in_tab = false;
+	app.session.landing = Landing::Beside;
 }

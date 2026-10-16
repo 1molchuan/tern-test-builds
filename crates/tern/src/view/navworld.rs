@@ -144,7 +144,7 @@ fn drag_pane(
 	};
 	let pane = pick(n)?;
 	app.render();
-	panedrag::begin(app, pane);
+	panedrag::begin(app, panedrag::Dragged::Pane(pane));
 	if let Some((m, place)) = over {
 		let target = pick(m)?;
 		panedrag::set_hover(app, Some(panedrag::Hover { pane: target, place }));

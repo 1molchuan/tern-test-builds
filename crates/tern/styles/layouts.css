@@ -64,10 +64,17 @@ html.lay-studio {
 	align-items: center;
 	gap: 2px;
 }
+/* the tab bar's icon buttons: --tb-btn their side (and the height of the
+   New tab button's strip, which continues +), --tb-btn-r their corners;
+   float's pill sets smaller ones */
+#tabbar {
+	--tb-btn: 28px;
+	--tb-btn-r: 8px;
+}
 #tabbar .icon-btn {
-	width: 28px;
-	height: 28px;
-	border-radius: 8px;
+	width: var(--tb-btn);
+	height: var(--tb-btn);
+	border-radius: var(--tb-btn-r);
 	color: var(--t3);
 	&:hover {
 		color: var(--t1);
@@ -89,7 +96,7 @@ html.lay-studio {
 		&.open {
 			color: var(--accent-ink);
 			background: rgb(from var(--accent) r g b/12%);
-			border-radius: 14px 0 0 14px;
+			border-radius: calc(var(--tb-btn) / 2) 0 0 calc(var(--tb-btn) / 2);
 			box-shadow:
 				inset 1px 0 0 rgb(from var(--accent) r g b/30%),
 				inset 0 1px 0 rgb(from var(--accent) r g b/30%),
@@ -104,13 +111,13 @@ html.lay-studio {
 		display: flex;
 		align-items: center;
 		gap: 1px;
-		height: 28px;
+		height: var(--tb-btn);
 		max-width: 0;
 		margin-left: -2px;
 		padding: 0;
 		overflow: hidden;
 		opacity: 0;
-		border-radius: 0 14px 14px 0;
+		border-radius: 0 calc(var(--tb-btn) / 2) calc(var(--tb-btn) / 2) 0;
 		transition:
 			max-width 0.36s var(--out),
 			padding 0.36s var(--out),
@@ -127,9 +134,9 @@ html.lay-studio {
 		}
 		.tb-blk {
 			flex: none;
-			width: 26px;
-			height: 22px;
-			border-radius: 7px;
+			width: calc(var(--tb-btn) - 2px);
+			height: calc(var(--tb-btn) - 6px);
+			border-radius: calc(var(--tb-btn-r) - 1px);
 			color: var(--t2);
 			opacity: 0;
 			transform: translateX(-8px) scale(0.85);
@@ -702,14 +709,13 @@ html.lay-float {
 		padding-left: 4px;
 		box-shadow: inset 1px 0 0 var(--l2);
 	}
-	#tabbar .icon-btn {
-		width: 24px;
-		height: 24px;
-		border-radius: 7px;
-		.ico {
-			width: 14px;
-			height: 14px;
-		}
+	#tabbar {
+		--tb-btn: 24px;
+		--tb-btn-r: 7px;
+	}
+	#tabbar .icon-btn .ico {
+		width: 14px;
+		height: 14px;
 	}
 	.tn-stage {
 		top: var(--tn-bar);

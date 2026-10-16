@@ -86,6 +86,19 @@ pub enum Scroll {
 	Bottom,
 }
 
+/// Where a new block that would open beside the focused pane lands
+/// ([`Session::landing`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Landing {
+	/// Beside the focused pane, as its command says.
+	#[default]
+	Beside,
+	/// In a tab of its own.
+	Tab,
+	/// On this side of the focused pane, half and half.
+	Edge(Dir),
+}
+
 /// A command the shell reported started (OSC 133;C).
 #[derive(Clone, Debug)]
 pub struct Running {
@@ -990,11 +1003,12 @@ pub struct Session {
 	/// This machine's daemon broadcast its plugin catalog: the window's
 	/// plugins reload too ([`Self::take_window_reload`]).
 	window_reload:         bool,
-	/// While set, a new block that would split the focused pane opens in a
-	/// tab of its own instead (the New tab button's block strip runs a
-	/// block's command with it set, `view::addstrip::open_block`). Blocks
-	/// that open later (after a dialog or a host's answer) still open beside.
-	pub in_tab:            bool,
+	/// Where a new block that would split the focused pane lands instead:
+	/// the New tab button's block strip runs a block's command with it set
+	/// (`view::addstrip::open_block`), for a tab of its own or a pane's side
+	/// the block was dropped on. Blocks that open later (after a dialog or a
+	/// host's answer) still open beside.
+	pub landing:           Landing,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
@@ -1118,7 +1132,7 @@ impl Session {
 			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
-			in_tab: false,
+			landing: Landing::Beside,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
 		};
@@ -1751,6 +1765,7 @@ impl Session {
 		match self.settings.new_tabs {
 			// omp's session worktrees go when their session ends: start at
 			// the main checkout, where the next omp makes its own.
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			TabDir::Focused if self.current_host() == hosts::LOCAL => {
 				crate::omp::worktree::new_tab_dir(self.start_dir())
 			},
@@ -2039,7 +2054,7 @@ impl Session {
 		let focus = self.focus_id();
 		// The block joins the active tab unless it opens a tab of its own.
 		let into = focus
-			.filter(|_| !matches!(placement, AgentPlacement::NewTab))
+			.filter(|_| !matches!(placement, AgentPlacement::NewTab) && self.landing != Landing::Tab)
 			.map(|_| self.active);
 		let pane = self.add_block(cwd, command, into);
 		match placement {
@@ -2092,17 +2107,21 @@ impl Session {
 	}
 
 	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on
-	/// its right; `Column`: below it; `focus` `None`: in a tab of its own)
-	/// and focuses it.
+	/// its right; `Column`: below it; `focus` `None`: in a tab of its own),
+	/// or where [`Self::landing`] says, and focuses it.
 	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Axis) {
 		let id = self.id();
+		let landing = self.landing;
 		// Beside a PiP means beside the leaf it floats over.
 		let focus = focus
-			.filter(|_| !self.in_tab)
+			.filter(|_| landing != Landing::Tab)
 			.map(|f| self.pip(f).map_or(f, |p| p.owner));
 		if let Some(focus) = focus {
 			if let Some(tab) = self.tab_mut() {
-				tab.root.split(focus, pane, id, axis);
+				match landing {
+					Landing::Edge(dir) => tab.root.insert(focus, pane, id, dir),
+					Landing::Beside | Landing::Tab => tab.root.split(focus, pane, id, axis),
+				};
 				tab.focus = pane;
 				tab.zoomed = false;
 			}

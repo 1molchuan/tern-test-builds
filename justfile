@@ -427,16 +427,26 @@ check-tern-web:
 tern-ios *args:
     tools/ios/build.sh device {{ args }}
 
-# TERN_IOS_IDENTITY and TERN_IOS_PROFILE default to Can's development certificate and provisioning
-# profile; args go to build.sh. Prints cargo's `Finished` line and the app path, or on failure the
-# compiler errors (else the log's last 20 lines: actool, codesign, …).
+# TERN_IOS_IDENTITY defaults to Can's development certificate, TERN_IOS_PROFILE to the newest of
+# Xcode's `iOS Team Provisioning Profile: *` (Xcode regenerates it, under a new file name, whenever
+# it registers a device); args go to build.sh. Prints cargo's `Finished` line and the app path, or
+# on failure the compiler errors (else the log's last 20 lines: actool, codesign, …).
 # Build a signed Tern.app for an iOS device and verify its signature (`signed-ok`), e.g. `just tern-ios-signed --release`.
 [group('ios')]
 tern-ios-signed *args:
     #!/usr/bin/env bash
     set -euo pipefail
     export TERN_IOS_IDENTITY="${TERN_IOS_IDENTITY:-86C0142AEA0EEC36A960B468125EBA61C1C3CCDF}"
-    export TERN_IOS_PROFILE="${TERN_IOS_PROFILE:-$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/0cd734cb-3ba8-41af-9f16-0e893b78b6f4.mobileprovision}"
+    if [[ -z ${TERN_IOS_PROFILE:-} ]]; then
+        while IFS= read -r profile; do
+            name=$(security cms -D -i "$profile" 2>/dev/null | plutil -extract Name raw -o - -)
+            if [[ $name == 'iOS Team Provisioning Profile: *' ]]; then
+                TERN_IOS_PROFILE=$profile
+                break
+            fi
+        done < <(ls -t "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision)
+    fi
+    export TERN_IOS_PROFILE="${TERN_IOS_PROFILE:?no 'iOS Team Provisioning Profile: *' in Xcode}"
     log=$(mktemp)
     trap 'rm -f "$log"' EXIT
     if ! tools/ios/build.sh device {{ args }} >"$log" 2>&1; then
@@ -446,23 +456,25 @@ tern-ios-signed *args:
     grep -E 'Finished `|Tern.app$' "$log"
     codesign --verify --strict target/ios/device/Tern.app && echo signed-ok
 
-# DEVICE is a name or id from `xcrun devicectl list devices`; without it, the one paired iPhone/iPad.
+# DEVICE is a name or id from `xcrun devicectl list devices`, or `iphone`/`ipad`: the one paired
+# device of that kind.
 # Build a signed release Tern.app (`tern-ios-signed`), install it on DEVICE and launch it.
 [group('ios')]
-tern-ios-run device="": (tern-ios-signed "--release")
+tern-ios-run device="iphone": (tern-ios-signed "--release")
     #!/usr/bin/env bash
     set -euo pipefail
     export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
     device='{{ device }}'
-    if [[ -z $device ]]; then
+    if [[ $device == iphone || $device == ipad ]]; then
         json=$(mktemp)
         trap 'rm -f "$json"' EXIT
         xcrun devicectl list devices --quiet --json-output "$json"
-        ids=$(jq -r '.result.devices[] | select(.hardwareProperties.reality == "physical"
-            and .hardwareProperties.platform == "iOS" and .connectionProperties.pairingState == "paired")
+        ids=$(jq -r --arg kind "$device" '.result.devices[] | select(.hardwareProperties.reality == "physical"
+            and (.hardwareProperties.deviceType | ascii_downcase) == $kind
+            and .connectionProperties.pairingState == "paired")
             | .hardwareProperties.udid' "$json")
         if [[ $(grep -c . <<<"$ids") != 1 ]]; then
-            echo "tern-ios-run: pass DEVICE; paired iOS devices: ${ids:-none}" >&2
+            echo "tern-ios-run: pass DEVICE; paired $device devices: ${ids:-none}" >&2
             exit 1
         fi
         device=$ids
@@ -472,6 +484,10 @@ tern-ios-run device="": (tern-ios-signed "--release")
     bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
     xcrun devicectl device process launch --quiet --device "$device" --terminate-existing "$bundle"
     echo "launched $bundle on $device"
+
+# Build a signed release Tern.app and run it on the one paired iPad (`tern-ios-run ipad`).
+[group('ios')]
+tern-ipad-run: (tern-ios-run "ipad")
 
 # Build Tern.app for the simulator, install, launch it (args after `--` go to Tern) and screenshot.
 [group('ios')]

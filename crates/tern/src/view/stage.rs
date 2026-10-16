@@ -1334,7 +1334,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	let secondary = ev.button == stencil_ui::PointerButton::Secondary
 		|| (cfg!(target_os = "macos") && ev.mods.ctrl);
-	super::panedrag::arm(app, id, ev);
+	super::panedrag::arm(app, super::panedrag::Dragged::Pane(id), ev);
 	app.session.focus(id);
 	app.render();
 	if secondary {

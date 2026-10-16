@@ -620,7 +620,7 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 			}
 			if dy.abs() >= dx.abs() || stage <= 0.0 {
 				app.park.pile.press = None;
-				panedrag::start(app, press.pane);
+				panedrag::start(app, panedrag::Dragged::Pane(press.pane));
 				return;
 			}
 			let z = app.park.pile.worn();

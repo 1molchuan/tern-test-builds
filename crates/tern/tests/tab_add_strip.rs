@@ -1,7 +1,8 @@
 //! The New tab button's block strip: a plain click on + opens a terminal
 //! tab; a secondary press stretches the strip out of it (+ turning into ×);
 //! × folds it without opening a tab; a block's icon opens that block in a
-//! tab of its own and folds the strip.
+//! tab of its own and folds the strip; dragged onto a pane's edge instead,
+//! it opens its block on that side of the pane, in the same tab.
 //!
 //! Headless ([`hermetic::session`]).
 
@@ -20,6 +21,13 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 fn count(session: &mut Session<Tern>, selector: &str) -> usize {
 	let dump = run(session, &format!("dump {selector}")).expect("dump");
 	dump["elements"].as_array().map_or(0, Vec::len)
+}
+
+/// The first element `selector` matches: its left, top, width and height.
+fn rect(session: &mut Session<Tern>, selector: &str) -> [f64; 4] {
+	let dump = run(session, &format!("dump {selector}")).expect("dump");
+	let r = &dump["elements"][0]["rect"];
+	[0, 1, 2, 3].map(|i| r[i].as_f64().unwrap_or_else(|| panic!("{selector}: no rect in {dump}")))
 }
 
 /// The tabs in the bar.
@@ -68,5 +76,30 @@ fn the_new_tab_button_opens_terminals_and_its_strip_opens_blocks() {
 		count(&mut session, "input[aria-label=Address]"),
 		1,
 		"the new tab holds the browser, alone"
+	);
+
+	let [x, y, w, h] = rect(&mut session, ".tn-pane.on");
+	run(&mut session, "click .tb-add right");
+	run(&mut session, "wait 400");
+	run(&mut session, "hover .tb-blk[aria-label=Terminal]");
+	run(&mut session, "down");
+	run(&mut session, &format!("move {} {}", x + w / 2.0, y + h / 2.0));
+	let (left, mid) = (x + w * 0.1, y + h / 2.0);
+	let dropped = run(
+		&mut session,
+		&format!("drop {left} {mid} text \"tern-block:new_shell_block\" copy"),
+	)
+	.expect("the browser takes the terminal");
+	assert_eq!(dropped["op"], "copy");
+	run(&mut session, "drag-end copy");
+	run(&mut session, "wait 500");
+	assert_eq!(tabs(&mut session), start + 2, "a block dropped on a pane opens no tab");
+	assert_eq!(count(&mut session, ".tb-blocks.open"), 0, "and folds the strip");
+	let [term_x, _, term_w, _] = rect(&mut session, ".tn-pane.on");
+	let [address_x, ..] = rect(&mut session, "input[aria-label=Address]");
+	assert!(
+		term_x + term_w <= x + w / 2.0 + 1.0 && address_x >= x + w / 2.0,
+		"the terminal takes the browser's left half and focus: terminal {term_x}+{term_w}, \
+		 address at {address_x}, pane was {x}+{w}"
 	);
 }

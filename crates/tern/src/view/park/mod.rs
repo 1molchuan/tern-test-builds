@@ -1198,10 +1198,10 @@ mod tests {
 	fn a_pane_dropped_on_the_pile_is_parked() {
 		use stencil_ui::{DragData, DragOps, DropOp, InputEvent, Modifiers, input::DragKinds};
 
-		use crate::view::panedrag::{self, PAYLOAD};
+		use crate::view::panedrag::{self, Dragged, PAYLOAD};
 
 		let (mut app, left, right) = split_app();
-		panedrag::begin(&mut app, left);
+		panedrag::begin(&mut app, Dragged::Pane(left));
 		let pile = app.ui.query_all(".pk-pile").expect("parses")[0];
 		let r = app.ui.rect(pile);
 		assert!(r.w > 0.0, "the pile shows while a pane is dragged");
@@ -1227,7 +1227,7 @@ mod tests {
 			DragData, DragOps, DropOp, InputEvent, Modifiers, Pointer, input::DragKinds,
 		};
 
-		use crate::view::panedrag::PAYLOAD;
+		use crate::view::panedrag::{Dragged, PAYLOAD};
 
 		let (mut app, left, right) = split_app();
 		park(&mut app, right);
@@ -1240,7 +1240,11 @@ mod tests {
 		let button = PointerButton::Primary;
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
-		assert_eq!(app.pane_drag.dragging(), Some(right), "the card left as a pane drag");
+		assert_eq!(
+			app.pane_drag.dragging(),
+			Some(Dragged::Pane(right)),
+			"the card left as a pane drag"
+		);
 		assert!(app.ui.has_class(card, "lifted"));
 		assert_eq!(leaves(&app), [left], "the press dealt nothing");
 

@@ -211,9 +211,9 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
 		let shell = s.focus_id().expect("the first tab has a pane");
 		let tabs = s.tabs.len();
-		s.in_tab = true;
+		s.landing = crate::session::Landing::Tab;
 		let web = s.new_browser("", Where::Beside);
-		s.in_tab = false;
+		s.landing = crate::session::Landing::Beside;
 		assert_eq!(s.tabs.len(), tabs + 1);
 		assert_eq!(s.tab().expect("a tab is active").root.leaves(), [web]);
 		assert!(s.tabs.iter().any(|t| t.root.leaves() == [shell]), "the shell stays unsplit");

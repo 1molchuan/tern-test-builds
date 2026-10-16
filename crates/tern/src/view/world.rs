@@ -1392,8 +1392,12 @@ impl Tern {
 			"glass_hud": super::glass::is_open(self),
 			"density": s.settings.density.label(),
 			"picker": super::picker::state(self),
-			"pane_drag": self.pane_drag.dragging().map(|pane| json!({
-				"pane": pane,
+			"pane_drag": self.pane_drag.dragging().map(|dragged| json!({
+				"pane": dragged.pane(),
+				"block": match dragged {
+					super::panedrag::Dragged::Block(command) => Some(command.id()),
+					super::panedrag::Dragged::Pane(_) => None,
+				},
 				"over": self.pane_drag.hover().map(|h| format!("{} {:?}", h.pane, h.place)),
 			})),
 			"decks": s.space_tabs(s.space).iter().map(|&i| super::deck::Deck::of(s, &s.tabs[i]).describe()).collect::<Vec<_>>(),

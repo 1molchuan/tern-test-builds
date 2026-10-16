@@ -3420,12 +3420,11 @@ const fn px(v: f64) -> f32 {
 	v as f32
 }
 
-/// Puts block host `el` at viewport y `top`, with `--tv-block-above` the px
-/// of it scrolled above the viewport, so its chrome can keep in sight.
+/// Puts block host `el` at viewport y `top`. Never a custom property that
+/// changes with the scroll: every element of the block would inherit it and
+/// restyle each frame (a block's chrome keeps in sight with `sticky`).
 fn place_block<A: 'static>(ui: &mut Ui<A>, el: NodeId, top: f32) {
-	ui.style(el)
-		.set(P::Top, top)
-		.var("--tv-block-above", Length::Px((-top).max(0.0)));
+	ui.style(el).set(P::Top, top);
 }
 
 /// A non-negative row count rounded up.

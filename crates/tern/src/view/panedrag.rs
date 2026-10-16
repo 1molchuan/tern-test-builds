@@ -27,6 +27,12 @@
 //! Files dragged over a pane show where they land on the same overlay
 //! ([`show_on_pane`], from `files::drag`).
 //!
+//! **New blocks.** The icons of the New tab button's strip
+//! ([`addstrip`](super::addstrip)) are handles too: one dragged out carries
+//! `tern-block:<command>` and, dropped on a pane, opens its block in the
+//! half nearest the pointer (never a swap or a float;
+//! [`addstrip::land`](super::addstrip::land)). Only panes take it.
+//!
 //! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbor that way
 //! (or to that edge of the tab), and the palette's Move pane to tab… and
 //! Move pane to session… are the drops onto a tab and a session (see
@@ -38,7 +44,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::Tern;
+use super::{Tern, commands::Command};
 use crate::{
 	layout::{Dir, Place, Rect},
 	session::hosts::host_of,
@@ -49,11 +55,51 @@ use crate::{
 pub const THRESHOLD: f32 = 4.0;
 /// What a dragged pane's text payload starts with.
 pub const PAYLOAD: &str = "tern-pane:";
+/// What a dragged new block's text payload starts with (its command's id
+/// follows).
+const BLOCK_PAYLOAD: &str = "tern-block:";
 /// Share of a pane's width and height around its center that swaps.
 const SWAP_ZONE: f32 = 0.34;
 /// Share of a pane's width and height at each corner that floats the
 /// dragged pane there as a picture in picture.
 const CORNER_ZONE: f32 = 0.2;
+
+/// What a drag over the stage carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dragged {
+	/// A pane, moving to a new place.
+	Pane(u64),
+	/// A new block out of the New tab button's strip, `Command` opening it
+	/// where it lands ([`super::addstrip`]).
+	Block(Command),
+}
+
+impl Dragged {
+	/// The pane, when one moves.
+	pub const fn pane(self) -> Option<u64> {
+		match self {
+			Self::Pane(pane) => Some(pane),
+			Self::Block(_) => None,
+		}
+	}
+
+	/// What a drop does with it: a pane moves, a block is new.
+	const fn op(self) -> DropOp {
+		match self {
+			Self::Pane(_) => DropOp::Move,
+			Self::Block(_) => DropOp::Copy,
+		}
+	}
+
+	/// Where it lands dropped at (`fx`, `fy`), in fractions of a pane: a
+	/// pane where [`place_at`] says, a new block on the nearest edge.
+	fn place(self, fx: f32, fy: f32) -> Place {
+		match self {
+			Self::Pane(_) => place_at(fx, fy),
+			Self::Block(_) => Place::Edge(nearest_edge(fx, fy)),
+		}
+	}
+}
 
 /// Where a drag over the stage would land.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,10 +113,10 @@ pub struct Hover {
 /// The drag state.
 #[derive(Debug, Default)]
 pub struct PaneDrag {
-	/// A pressed handle: the pane and where the press started.
-	press:    Option<(u64, f32, f32)>,
-	/// The pane being dragged.
-	dragging: Option<u64>,
+	/// A pressed handle: what it picks up and where the press started.
+	press:    Option<(Dragged, f32, f32)>,
+	/// What is being dragged.
+	dragging: Option<Dragged>,
 	/// Where it would land.
 	hover:    Option<Hover>,
 	/// `.tn-drop`, the overlay.
@@ -82,8 +128,8 @@ pub struct PaneDrag {
 }
 
 impl PaneDrag {
-	/// The pane being dragged.
-	pub const fn dragging(&self) -> Option<u64> {
+	/// What is being dragged.
+	pub const fn dragging(&self) -> Option<Dragged> {
 		self.dragging
 	}
 
@@ -121,7 +167,7 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 			aria-label="Pane menu" aria-haspopup="menu"
 			on:pointerdown={move |app: &mut Tern, ev| {
 				if !middle_close(app, pane, ev) {
-					arm(app, pane, ev);
+					arm(app, Dragged::Pane(pane), ev);
 				}
 			}}
 			on:click={move |app: &mut Tern, ev: &mut Event| {
@@ -227,38 +273,46 @@ pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
 	true
 }
 
-/// A primary press on a handle of pane `pane`: arms a drag.
-pub fn arm(app: &mut Tern, pane: u64, ev: &Event) {
+/// A primary press on a handle (a pane's, or a strip block's icon): arms a
+/// drag of `dragged`.
+pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 	if ev.button == PointerButton::Primary && !ev.mods.ctrl {
-		app.pane_drag.press = Some((pane, ev.x, ev.y));
+		app.pane_drag.press = Some((dragged, ev.x, ev.y));
 	}
 }
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove(app: &mut Tern, ev: &mut Event) {
 	let _span = tracing::trace_span!("pane_drag").entered();
-	let Some((pane, x, y)) = app.pane_drag.press else {
+	let Some((dragged, x, y)) = app.pane_drag.press else {
 		return;
 	};
 	if (ev.x - x).hypot(ev.y - y) < THRESHOLD {
 		return;
 	}
 	app.pane_drag.press = None;
-	start(app, pane);
+	start(app, dragged);
 }
 
-/// Starts the system drag of pane `pane`, from a handle's press past the
+/// Starts the system drag of `dragged`, from a handle's press past the
 /// threshold (or a parked pane's card pulled out of the pile, `park`).
-pub fn start(app: &mut Tern, pane: u64) {
-	begin(app, pane);
-	let data = DragData { text: Some(format!("{PAYLOAD}{pane}")), ..DragData::default() };
-	app.ui.start_drag(data, None, DragOps::MOVE);
+pub fn start(app: &mut Tern, dragged: Dragged) {
+	begin(app, dragged);
+	let text = match dragged {
+		Dragged::Pane(pane) => format!("{PAYLOAD}{pane}"),
+		Dragged::Block(command) => format!("{BLOCK_PAYLOAD}{}", command.id()),
+	};
+	let data = DragData { text: Some(text), ..DragData::default() };
+	app.ui.start_drag(data, None, DragOps::from(dragged.op()));
 }
 
-/// Marks pane `pane` as dragged (the drag started, or a scenario says so):
-/// its view, or a parked pane's card, is lifted.
-pub fn begin(app: &mut Tern, pane: u64) {
-	app.pane_drag.dragging = Some(pane);
+/// Marks `dragged` as dragged (the drag started, or a scenario says so): a
+/// pane's view, or a parked pane's card, is lifted.
+pub fn begin(app: &mut Tern, dragged: Dragged) {
+	app.pane_drag.dragging = Some(dragged);
+	let Dragged::Pane(pane) = dragged else {
+		return;
+	};
 	let html = app.ui.root();
 	app.ui.add_class(html, "tn-dragging");
 	if app.session.parked(pane) {
@@ -269,18 +323,31 @@ pub fn begin(app: &mut Tern, pane: u64) {
 }
 
 /// The dragged pane, when the drag over the window is ours (the parked
-/// panes' pile takes it too, `park::pile`).
+/// panes' pile takes it too, `park::pile`; a new block is no pane).
 pub fn accepts(app: &Tern, ev: &Event) -> Option<u64> {
-	app.pane_drag.dragging.filter(|_| ev.kinds.text)
+	app.pane_drag
+		.dragging
+		.and_then(Dragged::pane)
+		.filter(|_| ev.kinds.text)
 }
 
 /// The pane a drop carries (`tern-pane:<id>`).
 pub fn payload(ev: &Event) -> Option<u64> {
-	ev.data
-		.as_ref()
-		.and_then(|d| d.text.as_deref())
-		.and_then(|t| t.strip_prefix(PAYLOAD))
-		.and_then(|id| id.trim().parse().ok())
+	dropped(ev).and_then(Dragged::pane)
+}
+
+/// What a drop carries: a pane (`tern-pane:<id>`) or a strip's block
+/// (`tern-block:<command>`).
+fn dropped(ev: &Event) -> Option<Dragged> {
+	let text = ev.data.as_ref()?.text.as_deref()?;
+	if let Some(id) = text.strip_prefix(PAYLOAD) {
+		return id.trim().parse().ok().map(Dragged::Pane);
+	}
+	let id = text.strip_prefix(BLOCK_PAYLOAD)?.trim();
+	super::addstrip::BLOCKS
+		.iter()
+		.find(|(_, command)| command.id() == id)
+		.map(|&(_, command)| Dragged::Block(command))
 }
 
 /// Where a pointer at (`fx`, `fy`), in fractions of a pane, lands: a
@@ -295,23 +362,26 @@ pub fn place_at(fx: f32, fy: f32) -> Place {
 	if (fx - 0.5).abs() < half && (fy - 0.5).abs() < half {
 		return Place::Swap;
 	}
-	let edges = [(fx, Dir::Left), (1.0 - fx, Dir::Right), (fy, Dir::Up), (1.0 - fy, Dir::Down)];
-	let nearest = edges
+	Place::Edge(nearest_edge(fx, fy))
+}
+
+/// The edge of a pane nearest (`fx`, `fy`), in fractions of it.
+fn nearest_edge(fx: f32, fy: f32) -> Dir {
+	[(fx, Dir::Left), (1.0 - fx, Dir::Right), (fy, Dir::Up), (1.0 - fy, Dir::Down)]
 		.into_iter()
 		.min_by(|a, b| a.0.total_cmp(&b.0))
-		.map_or(Dir::Right, |(_, dir)| dir);
-	Place::Edge(nearest)
+		.map_or(Dir::Right, |(_, dir)| dir)
 }
 
 /// A drag over pane `pane` (view `root`): answers it and shows where it
 /// would land.
 fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &mut Event) {
-	let Some(dragged) = accepts(app, ev) else {
+	let Some(dragged) = app.pane_drag.dragging.filter(|_| ev.kinds.text) else {
 		return;
 	};
 	ev.stop();
 	// A picture in picture is no split target.
-	if dragged == pane || app.session.is_pip(pane) {
+	if dragged == Dragged::Pane(pane) || app.session.is_pip(pane) {
 		ev.set_drop_operation(None);
 		set_hover(app, None);
 		return;
@@ -320,8 +390,8 @@ fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &mut Event) {
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
-	ev.set_drop_operation(Some(DropOp::Move));
-	let place = place_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h);
+	ev.set_drop_operation(Some(dragged.op()));
+	let place = dragged.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h);
 	set_hover(app, Some(Hover { pane, place }));
 }
 
@@ -333,9 +403,10 @@ fn leave(app: &mut Tern, pane: u64) {
 	}
 }
 
-/// A drop on pane `pane`: moves the dragged pane where the overlay showed.
+/// A drop on pane `pane`: moves the dragged pane, or opens the dragged
+/// block, where the overlay showed.
 fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
-	let Some(moved) = payload(ev) else {
+	let Some(dropped) = dropped(ev) else {
 		return;
 	};
 	ev.stop();
@@ -343,11 +414,19 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n));
 	let place = hover.map(|h| h.place).or_else(|| {
 		r.filter(|r| r.w > 0.0 && r.h > 0.0)
-			.map(|r| place_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
+			.map(|r| dropped.place((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 	});
 	clear(app);
 	let Some(place) = place else {
 		return;
+	};
+	let moved = match (dropped, place) {
+		(Dragged::Pane(moved), _) => moved,
+		(Dragged::Block(command), Place::Edge(dir)) => {
+			super::addstrip::land(app, command, pane, dir);
+			return;
+		},
+		(Dragged::Block(_), _) => return,
 	};
 	let landed = if app.session.parked(moved) {
 		super::park::deal_onto(app, moved, pane, place)
@@ -375,6 +454,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	let size = app
 		.pane_drag
 		.dragging
+		.and_then(Dragged::pane)
 		.and_then(|p| app.session.pane(p))
 		.map_or(crate::session::pip::TERMINAL_SIZE, crate::session::pip::default_size);
 	let area = hover.and_then(|h| {
@@ -503,7 +583,7 @@ fn zone(r: Rect, place: Place, stage: [f32; 2], size: (f32, f32)) -> Rect {
 /// Clears the drag: overlay, lifted pane or card, highlighted tabs.
 pub fn clear(app: &mut Tern) {
 	set_hover(app, None);
-	if let Some(pane) = app.pane_drag.dragging.take() {
+	if let Some(pane) = app.pane_drag.dragging.take().and_then(Dragged::pane) {
 		if let Some(view) = app.stage.pane_root(pane) {
 			app.ui.remove_class(view, "lifted");
 		}
@@ -583,7 +663,7 @@ mod tests {
 			.find(|&&p| p != block)
 			.expect("the pane beside");
 
-		begin(&mut app, other);
+		begin(&mut app, Dragged::Pane(other));
 		let r = app
 			.ui
 			.rect(app.stage.pane_root(block).expect("the block's view"));
