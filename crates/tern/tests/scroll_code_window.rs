@@ -29,11 +29,16 @@ fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"))
 }
 
-/// Block `id`'s top in the viewport (px), while it is mounted.
-fn top_of(session: &mut Session<Tern>, id: &str) -> Option<f64> {
+/// Block `id`'s top and height in the viewport (px), while it is mounted.
+fn span_of(session: &mut Session<Tern>, id: &str) -> Option<(f64, f64)> {
 	let dump = run(session, &format!("dump .sf-main > [data-id=\"{id}\"]")).expect("dump");
 	let rect = dump["elements"].get(0)?["rect"].as_array()?.clone();
-	rect[1].as_f64()
+	Some((rect[1].as_f64()?, rect[3].as_f64()?))
+}
+
+/// Block `id`'s top in the viewport (px), while it is mounted.
+fn top_of(session: &mut Session<Tern>, id: &str) -> Option<f64> {
+	span_of(session, id).map(|(top, _)| top)
 }
 
 #[test]
@@ -81,14 +86,22 @@ fn scrolling_up_into_code_blocks_follows_the_wheel() {
 		run(&mut session, line);
 	}
 	for step in 0..STEPS {
+		// A block showing now that stays in view a step later. A code block
+		// is taller than the 500 px band, so at times no block starts in it.
 		let (id, before) = ids
 			.iter()
 			.find_map(|id| {
-				top_of(&mut session, id)
-					.filter(|y| (0.0..500.0).contains(y))
-					.map(|y| (id.clone(), y))
+				span_of(&mut session, id)
+					.filter(|&(top, height)| top < 500.0 && top + height > 0.0)
+					.map(|(top, _)| (id.clone(), top))
 			})
-			.unwrap_or_else(|| panic!("step {step}: no block starts in view"));
+			.unwrap_or_else(|| {
+				let tops: Vec<_> = ids
+					.iter()
+					.map(|id| (id, span_of(&mut session, id)))
+					.collect();
+				panic!("step {step}: no block in view; spans {tops:?}")
+			});
 		run(&mut session, &format!("wheel 0 -{STEP}"));
 		run(&mut session, "wait 100");
 		let moved = top_of(&mut session, &id).map(|after| after - before);

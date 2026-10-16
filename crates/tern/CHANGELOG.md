@@ -14,10 +14,12 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- Added media snapshotting to persist images and assets when files are deleted or modified while their surface is mounted
 - omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox
 
 ### Changed
 
+- Documented media snapshot behavior for inline and screen surface elements
 - omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
 
 ### Fixed
@@ -34,6 +36,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: starting a list with `-` under a line no longer shows that line as a heading while you type
 - Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
 - omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
+- omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
 - Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
 
 ## 0.8.4

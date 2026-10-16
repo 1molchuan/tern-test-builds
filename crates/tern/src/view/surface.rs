@@ -28,8 +28,8 @@
 //! A `media` node's slot gets its viewer from [`super::surface_media`]: its
 //! view's [`Output::Media`] and [`Output::Unmedia`] go there as
 //! [`Ask::Media`] and [`Ask::Unmedia`], those of a view unmounted when its
-//! surface goes or changes mode included. Thumbnail copies show the slots
-//! empty.
+//! surface goes or changes mode included, and a surface that goes is
+//! [`Ask::Gone`]. Thumbnail copies show the slots empty.
 //!
 //! Command blocks (`SurfaceMode::Block`) are closed, program-less surfaces:
 //! they mount in their anchor row's place like a closed inline surface, are
@@ -352,6 +352,14 @@ pub enum Ask {
 		/// The `media` node.
 		node: String,
 	},
+	/// Surface `key` of pane `pane` is gone: what its `media` slots kept
+	/// goes with it ([`surface_media::forget`]).
+	Gone {
+		/// The pane.
+		pane: u64,
+		/// The surface.
+		key:  SurfaceId,
+	},
 }
 
 /// The ask of a media output of surface `key` of pane `pane`
@@ -457,6 +465,9 @@ impl Views {
 			for (_, copy) in gone.copies {
 				// A copy's media slots stay empty: it tells the host nothing.
 				drop(copy.unmount(ui));
+			}
+			if cover.is_none() {
+				self.parted.push(Ask::Gone { pane: pane.id, key });
 			}
 			if !gone.cover {
 				grid.drop_block(ui, key);
@@ -1162,6 +1173,7 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				surface_media::mount(app, pane, key, node, el, path, rev, link);
 			},
 			Ask::Unmedia { pane, key, node } => surface_media::unmount(app, pane, key, node),
+			Ask::Gone { pane, key } => surface_media::forget(app, pane, key),
 			Ask::Menu { pane, key, node, x, y, items } => {
 				let items = items
 					.into_iter()

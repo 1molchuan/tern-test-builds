@@ -34,6 +34,14 @@
 //! (materials, textures) through `EditorHost::asset`, answered by [`asset`]
 //! from the model's directory on the same host, or from the same revision.
 //!
+//! A slot that goes while its surface stays (virtualized away, its node
+//! removed) keeps the bytes it showed ([`Kept`]): when its node mounts again
+//! asking for the same file, they show without reading the file, so a
+//! picture deleted or rewritten since shows as it was. A screen surface's
+//! slots (an app's live view) keep nothing and read their file again. What
+//! slots kept goes with their surface ([`forget`]) or pane ([`keep_panes`]),
+//! the oldest first past [`KEPT_BYTES`].
+//!
 //! Slots with the same `link` in one surface share one [`Link`]: their
 //! pictures pan and zoom together (a before/after compare). Every viewer
 //! ticks each frame ([`tick`], from the stage's tick) with
@@ -62,8 +70,8 @@ use stencil_git::{
 };
 use stencil_icons::Icon;
 use stencil_kit::MenuItem;
-use stencil_term::SurfaceId;
-use stencil_ui::{NodeId, ui};
+use stencil_term::{SurfaceId, SurfaceMode};
+use stencil_ui::{NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
@@ -85,6 +93,10 @@ use crate::{
 /// The top four bits of every surface media viewer's id ([`owns`]).
 const IDS: u64 = 0b0111 << 60;
 
+/// The most bytes unmounted slots keep ([`Kept`]): past it the oldest go,
+/// and their slots read their file again when they remount.
+const KEPT_BYTES: usize = 256 << 20;
+
 /// Settle time after `media wait` holds (ms): the shown frame.
 #[cfg(not(target_arch = "wasm32"))]
 const SETTLED_MS: f64 = 200.0;
@@ -100,8 +112,64 @@ pub const fn owns(id: u64) -> bool {
 pub struct SurfaceMedia {
 	/// Every mounted viewer.
 	hosted: Vec<Hosted>,
+	/// What unmounted slots showed, oldest first.
+	kept:   Vec<Kept>,
 	/// The next viewer's counter (its id's low bits).
 	next:   u64,
+}
+
+impl SurfaceMedia {
+	/// Keeps what `gone`'s slot showed for its node's next slot, dropping
+	/// the oldest kept past [`KEPT_BYTES`]; nothing when it showed nothing
+	/// read whole (a card, a file shown from disk).
+	fn keep(&mut self, gone: &Hosted) {
+		let (Some(file), Some(bytes)) = (&gone.file, &gone.shot) else {
+			return;
+		};
+		self
+			.kept
+			.retain(|k| !(k.pane == gone.pane && k.key == gone.key && k.node == gone.node));
+		self.kept.push(Kept {
+			pane:  gone.pane,
+			key:   gone.key,
+			node:  gone.node.clone(),
+			asked: gone.asked.clone(),
+			file:  file.clone(),
+			bytes: Arc::clone(bytes),
+		});
+		let mut total: usize = self.kept.iter().map(|k| k.bytes.len()).sum();
+		while total > KEPT_BYTES {
+			total -= self.kept.remove(0).bytes.len();
+		}
+	}
+
+	/// Takes what node `node` of surface `key` of pane `pane` kept, when it
+	/// showed the file `asked` names (a slot asking for another drops it).
+	fn take(&mut self, pane: u64, key: SurfaceId, node: &str, asked: &Asked) -> Option<Kept> {
+		let at = self
+			.kept
+			.iter()
+			.position(|k| k.pane == pane && k.key == key && k.node == node)?;
+		let kept = self.kept.remove(at);
+		kept.asked.same_file(asked).then_some(kept)
+	}
+}
+
+/// What a `media` node's slot showed when it went ([`SurfaceMedia::keep`]),
+/// shown again in its next slot instead of reading the file.
+struct Kept {
+	/// The pane.
+	pane:  u64,
+	/// The surface.
+	key:   SurfaceId,
+	/// The node.
+	node:  String,
+	/// What the node asked for.
+	asked: Asked,
+	/// The file, as it resolved then.
+	file:  FileRef,
+	/// The bytes shown.
+	bytes: Arc<[u8]>,
 }
 
 /// What a `media` node asked for.
@@ -113,6 +181,13 @@ struct Asked {
 	rev:  Option<String>,
 	/// The pan/zoom group.
 	link: Option<String>,
+}
+
+impl Asked {
+	/// Whether `other` names the same file (and revision) as this.
+	fn same_file(&self, other: &Self) -> bool {
+		self.path == other.path && self.rev == other.rev
+	}
 }
 
 /// Where a viewer's load stands.
@@ -174,6 +249,9 @@ struct Hosted {
 	root:   Option<Place>,
 	/// Sibling files asked of that repository: ticket and asked path.
 	assets: Vec<(u64, String)>,
+	/// The bytes it shows (read whole, or a revision's), which its node's
+	/// next slot shows when this one goes ([`SurfaceMedia::keep`]).
+	shot:   Option<Arc<[u8]>>,
 }
 
 impl Hosted {
@@ -188,8 +266,11 @@ impl Hosted {
 
 /// Shows file `path` (git object `rev` of it, when given) in a viewer
 /// mounted into slot `el` of `media` node `node` of surface `key` of pane
-/// `pane`, joining pan/zoom group `link`; a slot already showing a viewer
-/// shows the new file in it, a new slot element gets a new viewer.
+/// `pane`, joining pan/zoom group `link`.
+///
+/// A slot already showing a viewer shows the new file in it; a new slot
+/// element gets a new viewer, which shows what the node's last slot kept
+/// when that was the same file.
 #[expect(clippy::too_many_arguments, reason = "one Output::Media's fields")]
 pub fn mount(
 	app: &mut Tern,
@@ -207,13 +288,13 @@ pub fn mount(
 		.hosted
 		.iter()
 		.position(|h| h.pane == pane && h.key == key && h.node == node);
-	let at = match at {
+	let (at, kept) = match at {
 		Some(at) if app.surface_media.hosted[at].el == el => {
 			let h = &app.surface_media.hosted[at];
 			if h.asked == asked {
 				return;
 			}
-			let same_file = h.asked.path == asked.path && h.asked.rev == asked.rev;
+			let same_file = h.asked.same_file(&asked);
 			let hosted = &mut app.surface_media.hosted;
 			if hosted[at].asked.link != asked.link {
 				let link = shared(hosted, pane, key, asked.link.as_deref());
@@ -224,22 +305,42 @@ pub fn mount(
 			if same_file {
 				return;
 			}
-			at
+			(at, None)
 		},
-		Some(at) => {
-			let gone = app.surface_media.hosted.swap_remove(at);
-			release(app, gone);
-			add(app, pane, key, node, el, asked)
+		at => {
+			if let Some(at) = at {
+				let gone = app.surface_media.hosted.swap_remove(at);
+				if keeps(app, pane, key) {
+					app.surface_media.keep(&gone);
+				}
+				release(app, gone);
+			}
+			let kept = app.surface_media.take(pane, key, &node, &asked);
+			(add(app, pane, key, node, el, asked), kept)
 		},
-		None => add(app, pane, key, node, el, asked),
 	};
 	tracing::debug!(
 		id = app.surface_media.hosted[at].id,
 		pane,
 		path = %app.surface_media.hosted[at].asked.path,
+		kept = kept.is_some(),
 		"surface media mounted"
 	);
-	load(app, at);
+	match kept {
+		Some(kept) => restore(app, at, kept),
+		None => load(app, at),
+	}
+}
+
+/// Whether surface `key` of pane `pane` keeps what its slots showed
+/// ([`Kept`]): it is still there, and not a screen surface (an app's live
+/// view, whose slots read their file again when they remount).
+fn keeps(app: &Tern, pane: u64, key: SurfaceId) -> bool {
+	app.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.and_then(|term| term.screen().surfaces().get(key))
+		.is_some_and(|s| s.mode() != SurfaceMode::Screen)
 }
 
 /// The link of group `name` among pane `pane`'s surface `key`'s viewers
@@ -292,12 +393,13 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 		copy: None,
 		root: None,
 		assets: Vec::new(),
+		shot: None,
 	});
 	surface_media.hosted.len() - 1
 }
 
 /// Drops the viewer of `media` node `node` of surface `key` of pane
-/// `pane`, whose slot went.
+/// `pane`, whose slot went, keeping what it showed ([`Kept`]).
 pub fn unmount(app: &mut Tern, pane: u64, key: SurfaceId, node: String) {
 	let Some(at) = app
 		.surface_media
@@ -309,12 +411,24 @@ pub fn unmount(app: &mut Tern, pane: u64, key: SurfaceId, node: String) {
 	};
 	let gone = app.surface_media.hosted.swap_remove(at);
 	tracing::debug!(id = gone.id, pane, "surface media unmounted");
+	if keeps(app, pane, key) {
+		app.surface_media.keep(&gone);
+	}
 	release(app, gone);
 }
 
-/// Drops the viewers of every pane not in `alive` (closed panes drop their
-/// surface views without telling each slot).
+/// Forgets what the slots of surface `key` of pane `pane` kept: the
+/// surface is gone.
+pub fn forget(app: &mut Tern, pane: u64, key: SurfaceId) {
+	app.surface_media
+		.kept
+		.retain(|k| k.pane != pane || k.key != key);
+}
+
+/// Drops the viewers, and what slots kept, of every pane not in `alive`
+/// (closed panes drop their surface views without telling each slot).
 pub fn keep_panes(app: &mut Tern, alive: &[u64]) {
+	app.surface_media.kept.retain(|k| alive.contains(&k.pane));
 	while let Some(at) = app
 		.surface_media
 		.hosted
@@ -393,6 +507,7 @@ fn load(app: &mut Tern, at: usize) {
 	h.copy = None;
 	h.root = None;
 	h.assets.clear();
+	h.shot = None;
 	h.load = Load::Done;
 	let file = match resolved {
 		Ok(_) if h.asked.path.is_empty() => Err(String::from("The node names no file")),
@@ -401,19 +516,7 @@ fn load(app: &mut Tern, at: usize) {
 		},
 		Err(why) => Err(why),
 	};
-	let shown = file
-		.as_ref()
-		.map_or_else(|_| h.asked.path.clone(), |f| f.name().to_owned());
-	ui.set_text(h.name, &shown);
-	ui.set_attr(
-		h.bar,
-		"title",
-		file
-			.as_ref()
-			.map_or_else(|_| h.asked.path.clone(), |f| f.path.display().to_string()),
-	);
-	ui.set_text(h.rev, h.asked.rev.as_deref().unwrap_or_default());
-	ui.toggle_class(h.rev, "on", h.asked.rev.is_some());
+	caption(ui, h, file.as_ref().ok());
 	let file = match file {
 		Ok(file) => file,
 		Err(why) => {
@@ -431,6 +534,30 @@ fn load(app: &mut Tern, at: usize) {
 	h.load = Load::Stat;
 	let epoch = h.epoch;
 	file::stat(app, &file, move |app, stat| stated(app, id, epoch, stat));
+}
+
+/// Shows `kept` in new viewer `at`: what its node's last slot showed, as
+/// that slot resolved and read it.
+fn restore(app: &mut Tern, at: usize, kept: Kept) {
+	let Tern { ui, surface_media, .. } = app;
+	let h = &mut surface_media.hosted[at];
+	caption(ui, h, Some(&kept.file));
+	h.file = Some(kept.file);
+	let id = h.id;
+	show_bytes(app, id, &kept.bytes);
+}
+
+/// Names `h`'s file in its bar: `file`'s name, its path as the tooltip
+/// (the node's path for both when it did not resolve), and the `rev`.
+fn caption(ui: &mut Ui<Tern>, h: &Hosted, file: Option<&FileRef>) {
+	let (shown, title) = file.map_or_else(
+		|| (h.asked.path.clone(), h.asked.path.clone()),
+		|f| (f.name().to_owned(), f.path.display().to_string()),
+	);
+	ui.set_text(h.name, &shown);
+	ui.set_attr(h.bar, "title", title);
+	ui.set_text(h.rev, h.asked.rev.as_deref().unwrap_or_default());
+	ui.toggle_class(h.rev, "on", h.asked.rev.is_some());
 }
 
 /// Viewer `id`'s index.
@@ -573,6 +700,7 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 	};
 	let kind = Kind::sniff(&file.path, &bytes[..bytes.len().min(SNIFF_LEN)]);
 	if kind != Kind::External {
+		h.shot = Some(Arc::clone(bytes));
 		show(app, id, Media::of(kind, bytes, None));
 		return;
 	}
@@ -589,6 +717,7 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 		Ok(copy) => {
 			let path = copy.path().to_path_buf();
 			h.copy = Some(copy);
+			h.shot = Some(Arc::clone(bytes));
 			show(app, id, Media::External(&path));
 		},
 		Err(error) => unread(app, id, &wire::Error::Io(error.to_string())),
