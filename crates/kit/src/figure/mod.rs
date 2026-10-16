@@ -38,7 +38,7 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
-use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx};
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
 
 pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
@@ -74,16 +74,52 @@ fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect) {
 	drawing.draw(cx.scene, rect, None);
 }
 
-/// Parses prepared `svg` with the fonts of `db`: text as outlines, unstyled
-/// text in the sans face, `<image href>` only from `data:` URLs.
+/// Parses prepared `svg` with the fonts of `db`: text as outlines in the
+/// faces [`select_font`] picks, `<image href>` only from `data:` URLs.
 fn parse(svg: &str, db: &Arc<fontdb::Database>) -> Result<usvg::Tree, usvg::Error> {
 	let options = usvg::Options {
 		font_family: "Geist".to_owned(),
 		fontdb: Arc::clone(db),
+		font_resolver: usvg::FontResolver {
+			select_font: Box::new(select_font),
+			..usvg::FontResolver::default()
+		},
 		image_href_resolver: source::image_hrefs(),
 		..usvg::Options::default()
 	};
 	usvg::Tree::from_str(svg, &options)
+}
+
+/// The face of figure text in `font`, its families matched as the UI's text
+/// matches them: the CSS generics usvg takes for names (`system-ui`,
+/// `ui-sans-serif`, `ui-monospace`, `-apple-system` …) are the page faces
+/// [`font_db`] maps their generics to, and a list naming no page face ends in
+/// the sans face, so no text goes undrawn for want of a font.
+fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
+	let families: Vec<fontdb::Family<'_>> = font
+		.families()
+		.iter()
+		.map(|family| match family {
+			usvg::FontFamily::Serif => fontdb::Family::Serif,
+			usvg::FontFamily::SansSerif => fontdb::Family::SansSerif,
+			usvg::FontFamily::Cursive => fontdb::Family::Cursive,
+			usvg::FontFamily::Fantasy => fontdb::Family::Fantasy,
+			usvg::FontFamily::Monospace => fontdb::Family::Monospace,
+			usvg::FontFamily::Named(name) => match Family::from_name(name) {
+				Family::SystemUi => fontdb::Family::SansSerif,
+				Family::Monospace => fontdb::Family::Monospace,
+				Family::Cursive => fontdb::Family::Cursive,
+				Family::Named(_) => fontdb::Family::Name(name),
+			},
+		})
+		.chain([fontdb::Family::SansSerif])
+		.collect();
+	db.query(&fontdb::Query {
+		families: &families,
+		weight:   fontdb::Weight(font.weight()),
+		stretch:  font.stretch().into(),
+		style:    font.style().into(),
+	})
 }
 
 /// The page fonts as a usvg font database, the generic families mapped
@@ -554,4 +590,45 @@ pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) ->
 	let transform = tiny_skia::Transform::from_scale(width as f32 / w, height as f32 / h);
 	resvg::render(&tree, transform, &mut pixmap.as_mut());
 	Some(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A line of black text in `font-family` `families`, drawn as a figure.
+	fn pixels(families: &str) -> Vec<PremulRgba8> {
+		let svg = format!(
+			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">Figure 01</text></svg>"##
+		);
+		raster(&svg, &Palette::default(), 1.0, Rgba8([255, 255, 255, 255]))
+			.expect("the figure parses")
+			.pixels
+	}
+
+	#[test]
+	fn css_generics_draw_in_the_page_faces_the_ui_maps_them_to() {
+		let sans = pixels("sans-serif");
+		let mono = pixels("monospace");
+		assert!(sans.iter().any(|&px| px != sans[0]), "the sans face inks");
+		assert!(sans != mono, "the sans and mono faces draw apart");
+		for families in
+			["system-ui", "-apple-system", "BlinkMacSystemFont", "ui-sans-serif, system-ui"]
+		{
+			assert!(pixels(families) == sans, "{families} draws in the sans face");
+		}
+		assert!(pixels("ui-monospace") == mono, "ui-monospace draws in the mono face");
+	}
+
+	#[test]
+	fn families_without_a_page_face_fall_back_to_the_sans_face() {
+		let sans = pixels("sans-serif");
+		for families in ["Nowhere Sans", "serif", "fantasy", "ui-serif, 'Nowhere Sans'"] {
+			assert!(pixels(families) == sans, "{families} draws in the sans face");
+		}
+		assert!(
+			pixels("Nowhere Sans, monospace") == pixels("monospace"),
+			"a later family still wins"
+		);
+	}
 }

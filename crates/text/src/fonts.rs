@@ -82,6 +82,17 @@ pub enum Family {
 	Cursive,
 }
 
+impl Family {
+	/// The entry CSS `font-family` name `name` stands for: the generic it
+	/// names (`system-ui`, `-apple-system`, `ui-sans-serif`, `ui-monospace`,
+	/// `cursive` …), else the named family, normalized. Renderers matching
+	/// families themselves (SVG figures) resolve names as the text stack does.
+	pub fn from_name(name: &str) -> Self {
+		let key = normalize_family(name);
+		generic_family(&key).unwrap_or(Self::Named(key))
+	}
+}
+
 /// CSS `line-height`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum LineHeight {
@@ -736,10 +747,7 @@ impl FontSystem {
 	/// font for it, e.g. on the web where no system fonts exist.
 	pub fn alias(&mut self, family: Family, to: &str) {
 		let family = match family {
-			Family::Named(name) => {
-				let key = normalize_family(&name);
-				generic_family(&key).unwrap_or(Family::Named(key))
-			},
+			Family::Named(name) => Family::from_name(&name),
 			generic => generic,
 		};
 		self.aliases.insert(family, normalize_family(to));

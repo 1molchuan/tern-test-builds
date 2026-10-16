@@ -61,6 +61,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Carly's stop button while she's thinking is a centered stop button inside her spinner
 - omp: files read from inside an eval cell show as a framed preview in the cell, instead of raw text spilling below it
 - Notebooks on a remote host: running cells right after opening the notebook no longer kills the kernel with "The kernel … was lost (its Tern restarted)"
+- omp: titles and labels in SVG figures no longer go missing when the figure asks for the system font or a font Tern doesn't have
 
 ## 0.8.4
 
