@@ -15,22 +15,45 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Added `-stencil-descendant-animation-delay` for efficient animation retiming in subtrees
 - **Long output folds**: output longer than two screens folds to its first and last lines once the command ends; click "▸ N more lines" or run Fold or unfold long output to expand it
 - **Start folder** (Settings › General): new windows and sessions open there instead of your home folder; set New tabs start in to Start folder for tabs too
+- Plugins: `-stencil-descendant-animation-delay` retimes the CSS animations of everything inside an element at once
+
+#### omp & agent chats
+
 - An expand button on images opens them in the lightbox
+
+#### Tabs
+
 - **More than terminals from +**: hold, right-click or hover + for a browser, notebook, database, board, git tab and more; drag one onto a pane to open it beside that pane
+
+#### iOS & Android
+
 - **Every release on mobile**: iPhone and iPad through TestFlight, Android as an APK on build.stencil.so
+
+#### iPad
+
 - Scribble in text fields: write with Apple Pencil, scratch out to delete, circle to select; the pencil no longer brings up the keyboard
 
 ### Changed
 
+#### omp & agent chats
+
 - **Faster long chats**: omp re-syncs only subtrees whose change stamp moved and places messages with a Fenwick tree (O(log n) per height change), so long chats, tool results and diffs scroll smoothly
 - Screen readers read SVG figures by their description, such as what a chart plots
+
+#### Tabs
+
 - A working tab's icon pulses in your accent color and its title shimmers; a tab waiting on you is red instead of blue
 - Tabs that don't fit scroll with a mouse wheel too, and fade at the edge hiding more
-- Switching tabs is faster with long chats open: the panes leaving and arriving no longer recompute every element's style
+- Switching tabs is faster with long chats open
+
+#### macOS
+
 - Tern's threads run in QoS classes instead of the default class compilers share, so Tern stays responsive while a build keeps every core busy
+
+#### iOS & Android
+
 - The keyboard comes up on a tap, not after a scroll or touch and hold
 - Two-finger tab swipes no longer change the text size; pinch zoom waits for a clear pinch
 
@@ -43,6 +66,9 @@ versions (`src/changelog.rs`).
 - On touchscreens, a finger scrolls Markdown and code files instead of selecting; tap places the caret, touch and hold selects a word
 - Running cells right after opening a notebook on a remote host no longer loses the kernel
 - `tern web serve`: Chinese, Japanese, Korean and other scripts show in the browser tab instead of boxes, in the fonts installed on the machine serving it
+
+#### omp & agent chats
+
 - Long chats hold still while you scroll, instead of jumping back down or drifting their scrollbar's turn markers
 - An image a tool showed stays after its file is deleted or overwritten, instead of "Not found"
 - ⌘↑ and ⌘↓ in the composer jump to the start or end of the message instead of scrolling the chat
@@ -51,14 +77,29 @@ versions (`src/changelog.rs`).
 - Files read in an eval cell show as a framed preview instead of raw text
 - SVG figure text no longer goes missing when it asks for the system font or one Tern lacks
 - Agent chats' queue reads "2 queued", not a bare "2"
+
+#### Tabs
+
 - Session icons (the 🧪 in 🧪 FLAKY) on tabs and parked cards match other icons' size and stay centered
 - With many tabs, Float layout's tab pill stays inside the window and scrolls to the tab you open; Tiles layout keeps tabs readable and scrolls them instead of shrinking them to icons over +
 - Clicks at the top of the window work again in Float layout with islands, Settings' close button included
 - No empty strip stays at the top in Float layout with compact while the tab pill is hidden
+
+#### Carly
+
 - She no longer gets stuck on "Thinking…" when you ask something while she finishes other work
 - Her stop button sits centered in her spinner
+
+#### macOS
+
 - A palm or stray finger no longer opens the tab peek during two-finger scrolls
+
+#### Windows
+
 - Files dragged out of Tern open in other apps and in web pages in panes
+
+#### iPad
+
 - Apple Pencil draws, clicks and selects again outside text fields, canvases included
 - No empty strip stays at the bottom while the on-screen keyboard is hidden
 - With a keyboard, editor shortcuts use ⌘ as on the Mac, and ⌃-click opens the context menu
