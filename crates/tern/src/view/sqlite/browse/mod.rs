@@ -1041,6 +1041,11 @@ fn browse_width_set(project: &Project, table: &ObjectId, col: usize) -> bool {
 fn reconcile(ui: &mut Ui<Tern>, browse: &mut BrowseView, wanted: &[BrowseTab], id: u64) {
 	while browse.tabs.len() > wanted.len() {
 		if let Some(tab) = browse.tabs.pop() {
+			// An editor open in it goes with it; so do its extras, whose
+			// field and list box the grid frees.
+			if tab.grid.editing().is_some() {
+				browse.editing = None;
+			}
 			ui.remove(tab.grid.root());
 		}
 	}
