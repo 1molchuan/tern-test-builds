@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 - Text and icons far down a long chat no longer look jagged or lose their anti-aliasing, most visibly on iPhone after zooming in
 - An image a tool showed while you were in another tab or scrolled up still shows after its file is deleted, instead of "Not found"
 - omp's git screen and its other full-screen apps fill the pane again, instead of squeezing the diff into a few lines and leaving out the list of changes
+- The chat's scroll bar and its prompt marks no longer show as a striped strip down the edge of omp's full-screen pages
 
 ## 0.9.1
 

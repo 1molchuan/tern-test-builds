@@ -202,6 +202,7 @@
 	&.covered .tv-cursor,
 	&.covered .tv-dock,
 	&.covered .tv-layer,
+	&.covered .tv-bar,
 	&.covered .tv-back {
 		visibility: hidden;
 	}
