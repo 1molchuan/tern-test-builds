@@ -21,7 +21,8 @@ use super::{State, now};
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display,
 	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
+	WebNav, WebViewId,
 	menu::{self, Target},
 };
 
@@ -160,17 +161,28 @@ impl Host {
 	/// No-op: there is no titlebar.
 	pub const fn titlebar_double_click(&mut self) {}
 
-	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, the characters of key presses arrive as
-	/// [`Event::Text`](crate::Event::Text), and the software keyboard shows
-	/// once a finger touches the view; blurring hides it.
-	pub fn set_text_input(&mut self, caret: Option<Rect>) {
+	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
+	/// characters of key presses arrive as [`Event::Text`](crate::Event::Text),
+	/// and the software keyboard shows once a finger touches the view;
+	/// blurring hides it.
+	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		let caret = input.map(|input| input.caret);
 		let was = self.state.caret.replace(caret);
 		if caret.is_none() || was.is_none() {
 			self.state.touched.set(false);
 		}
 		self.state.sync_keyboard();
 	}
+
+	/// Always `false`: the keyboard reads no field ([`TextInput::field`]
+	/// stays `None`).
+	pub const fn reads_text_fields(&self) -> bool {
+		false
+	}
+
+	/// No-op: nothing asks for handwriting targets
+	/// ([`Event::FindTextFields`](crate::Event::FindTextFields)).
+	pub const fn set_text_fields(&mut self, _fields: &[TextFieldFrame]) {}
 
 	/// No-op: input methods compose into key presses' characters.
 	pub const fn set_ime(&mut self, _on: bool) {}

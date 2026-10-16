@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
 	Backdrop, Cursor, DragData, DragOps, DropOp, HostError, Image, Menu, Point, Rect, ShareData,
-	Size, Tray, WebNav, WebViewId, WebViewLook,
+	Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId, WebViewLook,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the canvas and host
@@ -115,16 +115,25 @@ impl Host {
 	/// No-op: the page has no titlebar.
 	pub const fn titlebar_double_click(&mut self) {}
 
-	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, a hidden `<textarea>` over the caret holds
-	/// keyboard focus; unconsumed key-downs arrive as
-	/// [`Event::Text`](crate::Event::Text),
+	/// Focuses (`Some`) or blurs (`None`) text input. While focused, a hidden
+	/// `<textarea>` over the caret holds keyboard focus; unconsumed key-downs
+	/// arrive as [`Event::Text`](crate::Event::Text),
 	/// [`Event::Preedit`](crate::Event::Preedit) and
-	/// [`Event::Command`](crate::Event::Command), and the caret rect places
-	/// the IME candidate window.
-	pub fn set_text_input(&mut self, caret: Option<Rect>) {
-		self.shared.set_text_input(caret);
+	/// [`Event::Command`](crate::Event::Command), and the caret places the
+	/// IME candidate window.
+	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		self.shared.set_text_input(input.map(|input| input.caret));
 	}
+
+	/// Always `false`: the hidden `<textarea>` mirrors no field
+	/// ([`TextInput::field`] stays `None`).
+	pub const fn reads_text_fields(&self) -> bool {
+		false
+	}
+
+	/// No-op: nothing asks for handwriting targets
+	/// ([`Event::FindTextFields`](crate::Event::FindTextFields)).
+	pub const fn set_text_fields(&mut self, _fields: &[TextFieldFrame]) {}
 
 	/// Ignored: browsers give pages no way to turn the system's input
 	/// method off.

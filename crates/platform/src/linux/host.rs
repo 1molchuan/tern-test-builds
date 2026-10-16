@@ -13,8 +13,8 @@ use super::{
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
-	WindowOptions, menu,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
+	WebNav, WebViewId, WindowOptions, menu,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -234,8 +234,8 @@ impl Host {
 		self.win.show_window_menu(at);
 	}
 
-	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, the input method (`zwp_text_input_v3` on
+	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
+	/// input method (`zwp_text_input_v3` on
 	/// Wayland; on X11 the XIM server `XMODIFIERS` names, which sees the
 	/// window's keys first and places its candidates under the caret) is
 	/// enabled with the caret rect (unless [`Host::set_ime`] turned it
@@ -244,9 +244,19 @@ impl Host {
 	/// [`Event::Text`](crate::Event::Text), unconsumed key-downs as typed
 	/// text (through the locale's compose sequences) and
 	/// [`Event::Command`](crate::Event::Command)s.
-	pub fn set_text_input(&mut self, caret: Option<Rect>) {
-		self.win.set_text_input(caret);
+	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		self.win.set_text_input(input.map(|input| input.caret));
 	}
+
+	/// Always `false`: the input method reads no field
+	/// ([`TextInput::field`] stays `None`).
+	pub const fn reads_text_fields(&self) -> bool {
+		false
+	}
+
+	/// No-op: nothing asks for handwriting targets
+	/// ([`Event::FindTextFields`](crate::Event::FindTextFields)).
+	pub const fn set_text_fields(&mut self, _fields: &[TextFieldFrame]) {}
 
 	/// Turns the input method on (the default) or off for focused text
 	/// input: off, it is never enabled and keys type through the keymap and

@@ -11,7 +11,14 @@ use slotmap::Key;
 use stencil_textbuf::segment;
 
 use super::build::ak_rect;
-use crate::{Document, NodeId, Tag, gfx, input::AccessibleText, paint, text::Paragraph};
+use crate::{
+	Document, NodeId, Tag, gfx,
+	input::{
+		AccessibleText,
+		glyphs::{self, LineGeom},
+	},
+	paint,
+};
 
 /// The most characters in one run (word starts are `u8` character indices).
 const MAX_RUN: usize = 255;
@@ -55,15 +62,6 @@ fn char_to_byte(s: &str, index: usize) -> usize {
 	at
 }
 
-/// The laid-out value of text field `field` (`None` before layout, while
-/// empty (the placeholder shows) and while composing).
-fn paragraph(doc: &Document, field: NodeId) -> Option<&Paragraph> {
-	let n = doc.node(field);
-	let para = &n.layout.inline.as_ref()?.paragraph;
-	(!n.input.value.is_empty() && n.input.preedit.is_none() && !para.lines.is_empty())
-		.then_some(para)
-}
-
 /// Splits bytes `start..end` of `s` into runs of at most [`MAX_RUN`]
 /// characters (at least one, possibly empty).
 fn split(s: &str, start: usize, end: usize, line: Option<usize>, out: &mut Vec<Run>) {
@@ -88,25 +86,12 @@ fn split(s: &str, start: usize, end: usize, line: Option<usize>, out: &mut Vec<R
 pub fn runs(doc: &Document, field: NodeId, out: &mut Vec<Run>) {
 	out.clear();
 	let value = doc.node(field).input.value.as_str();
-	let Some(para) = paragraph(doc, field) else {
+	let Some(para) = glyphs::paragraph(doc, field) else {
 		split(value, 0, value.len(), None, out);
 		return;
 	};
-	let mut start = 0;
-	for line in 0..para.lines.len() {
-		let end = para.lines.get(line + 1).map_or(value.len(), |next| {
-			// A bidi line's logical start is not at its left end.
-			let at = if para.is_bidi() {
-				para
-					.line_bounds(line + 1)
-					.map_or(value.len(), |(first, _)| first.1)
-			} else {
-				para.hit(f32::NEG_INFINITY, next.y + next.height * 0.5).1
-			};
-			segment::snap(value, at).clamp(start, value.len())
-		});
-		split(value, start, end, Some(line), out);
-		start = end;
+	for (line, range) in glyphs::lines(para, value).enumerate() {
+		split(value, range.start, range.end, Some(line), out);
 	}
 }
 
@@ -230,57 +215,6 @@ pub(super) fn char_selection(
 	Some(selection(value, field, &list, 0, range))
 }
 
-/// Glyph geometry of one paragraph line.
-#[derive(Default)]
-struct LineGeom {
-	/// Line index these are for.
-	line:     Option<usize>,
-	/// `(cluster byte, pen x)` in logical order.
-	clusters: Vec<(usize, f32)>,
-	/// Left edge of the line's content.
-	start:    f32,
-	/// Right edge of the line's content.
-	end:      f32,
-	/// Byte where the line ends.
-	last:     usize,
-}
-
-impl LineGeom {
-	/// Loads line `line` of `para`, which ends at byte `last`.
-	fn load(&mut self, para: &Paragraph, line: usize, last: usize) {
-		self.line = Some(line);
-		self.last = last;
-		self.clusters.clear();
-		let (mut start, mut end) = (f32::INFINITY, f32::NEG_INFINITY);
-		for run in para.lines[line].runs.iter().filter(|r| r.span == 0) {
-			start = start.min(run.x);
-			end = end.max(run.x + run.width);
-			self
-				.clusters
-				.extend(run.glyphs.iter().map(|g| (g.cluster as usize, g.x)));
-		}
-		if start > end {
-			(start, end) = (0.0, 0.0);
-		}
-		self
-			.clusters
-			.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-		self.clusters.dedup_by_key(|c| c.0);
-		(self.start, self.end) = (start, end);
-	}
-
-	/// Pen x of the character at byte `at`.
-	fn x(&self, value: &str, at: usize) -> f32 {
-		if at >= self.last || value[at..].starts_with('\n') {
-			return self.end;
-		}
-		match self.clusters.partition_point(|c| c.0 <= at) {
-			0 => self.start,
-			i => self.clusters[i - 1].1,
-		}
-	}
-}
-
 /// Pushes the text run nodes of edit context `node` showing window `text`
 /// (runs `runs` from [`edit_runs`], border box to viewport `m`) to `out` and
 /// their ids to `kids`. A run's bounds are its line's reported box (the
@@ -347,7 +281,7 @@ pub(super) fn push_runs(
 ) {
 	let n = doc.node(field);
 	let value = n.input.value.as_str();
-	let para = paragraph(doc, field);
+	let para = glyphs::paragraph(doc, field);
 	let origin = n.layout.inline.as_ref().map_or([0.0; 2], |i| i.origin);
 	let scroll = if n.tag() == Some(Tag::Textarea) {
 		n.scroll

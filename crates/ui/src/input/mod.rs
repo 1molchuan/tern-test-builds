@@ -20,7 +20,12 @@
 //! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
 //! [`Document::start_drag`] drags the app's data out. Text fields are
 //! spell-checked through a driver-provided [`spelling::SpellChecker`]
-//! following the HTML `spellcheck` attribute ([`spelling`]).
+//! following the HTML `spellcheck` attribute ([`spelling`]). A host whose
+//! text system edits fields itself (Apple Pencil writing on iPadOS) finds
+//! the fields under the pencil ([`Document::handwriting_fields`]), focuses
+//! the one written in ([`InputEvent::FocusField`]), measures its characters
+//! ([`Document::field_lines`]) and selects the range it then types over
+//! ([`InputEvent::Select`]).
 //!
 //! Pointer events carry the [`Pointer`] behind them (mouse, pen or touch;
 //! [`Event::pointer`]); a host that takes a pen or touch contact away sends
@@ -77,6 +82,8 @@ pub mod edit;
 mod field;
 mod focus;
 mod gesture;
+pub(crate) mod glyphs;
+mod host_text;
 mod keys;
 mod kinetic;
 mod momentum;
@@ -102,6 +109,7 @@ pub use caret::CaretAnimation;
 pub(crate) use caret::{caret_due, caret_fading, caret_opacity};
 pub use drag::{Blob, DragData, DragImage, DragKinds, DragOps, DragOut, DropOp};
 pub use edit::{AccessibleText, BeforeInput, EditContext, MAX_ACCESSIBLE_TEXT};
+pub use host_text::FieldLine;
 pub use momentum::{FLING_DECAY, FLING_MIN, FLING_STOP, RUBBER_BAND, SPRING_RATE};
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
@@ -681,6 +689,14 @@ pub enum InputEvent {
 	Preedit { text: String, cursor: Option<(usize, usize)> },
 	/// Editing command for the focused field.
 	Command(EditCommand),
+	/// The host's text system moved the focused text field's selection
+	/// (Apple Pencil selecting words, or picking the range the next `Text`
+	/// replaces): byte offsets into its value.
+	Select { anchor: usize, focus: usize },
+	/// The host's text system is about to write into text field `node`
+	/// (Apple Pencil writing in it): it takes focus, its caret nearest
+	/// viewport `(x, y)` unless it had focus already.
+	FocusField { node: NodeId, x: f32, y: f32 },
 	/// Clipboard text to insert (the host answers `EditCommand::Paste` with
 	/// this).
 	Paste(String),
@@ -1728,6 +1744,8 @@ fn handle<A: 'static>(
 		InputEvent::Paste(text) => keys::text(app, ui_of, text, true),
 		InputEvent::Preedit { text, cursor } => keys::preedit(app, ui_of, Preedit { text, cursor }),
 		InputEvent::Command(command) => keys::command(app, ui_of, command),
+		InputEvent::Select { anchor, focus } => host_text::select(ui_of(app), anchor, focus),
+		InputEvent::FocusField { node, x, y } => host_text::focus_field(ui_of(app), node, [x, y]),
 		InputEvent::WindowFocus(focused) => {
 			let doc: &mut Document = ui_of(app);
 			doc.input.window_blurred = !focused;

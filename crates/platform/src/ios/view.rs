@@ -1,19 +1,29 @@
 //! `StencilView`: the app's view. A `UIView` whose layer is the
 //! `CAMetalLayer` the app renders into; it owns the display link, the
 //! redraw timer, touch, Apple Pencil and hardware-key translation, the
-//! text-input document the software keyboard and IMEs type into
-//! (`UITextInput`), the row of keys above the keyboard, and it dispatches
-//! everything to the [`App`].
+//! text-input document the software keyboard, IMEs and Apple Pencil's
+//! handwriting (Scribble) edit (`UITextInput` over a [`Document`]), the row
+//! of keys above the keyboard, and it dispatches everything to the [`App`].
 //!
 //! The view stays first responder so hardware keys always arrive; the
 //! software keyboard shows only while a field is focused and the user
-//! touched the view since (an empty `inputView` hides it otherwise).
+//! touched the view since with a finger, or with Apple Pencil while the
+//! system expects no handwriting (an empty `inputView` hides it otherwise).
+//!
+//! Being a `UITextInput`, the whole view would be one field to Scribble,
+//! which would then take every Apple Pencil stroke for writing. Its
+//! `UIScribbleInteraction` lets writing start only inside the focused field,
+//! and its `UIIndirectScribbleInteraction` asks the app for the other text
+//! fields under the pencil ([`Event::FindTextFields`]) and focuses the one
+//! the user writes in ([`Event::FocusTextField`]); anywhere else the pencil
+//! is a pointer.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
 	sync::{Arc, atomic::AtomicBool},
 };
 
+use block2::DynBlock;
 use dispatch2::DispatchQueue;
 use objc2::{
 	ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
@@ -23,29 +33,31 @@ use objc2::{
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect};
 use objc2_foundation::{
-	NSArray, NSNotification, NSNotificationCenter, NSRange, NSRunLoop, NSRunLoopCommonModes, NSSet,
-	NSString, NSTimer,
+	NSArray, NSNotification, NSNotificationCenter, NSNumber, NSRange, NSRunLoop,
+	NSRunLoopCommonModes, NSSet, NSString, NSTimer,
 };
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer};
 
 use super::{
+	document::{Changes, Document},
 	gesture::{self, Fingers, Touch},
 	host::Host,
 	keyrow::{KeyRowView, RowKey},
 	keys::{self, Stroke},
 	menu as popup,
-	text::{self, TextPosition, TextRange},
+	text::{self, SelectionRect, TextPosition, TextRange},
 	uikit::{
 		self, UIAccessibilityIsReduceMotionEnabled,
-		UIAccessibilityReduceMotionStatusDidChangeNotification, UIKey, UIKeyInput,
-		UIPencilInteractionDelegate, UIPress, UIResponder, UITextInput, UITextInputTraits,
-		UITextPosition, UITextRange, UITouch, UIView,
+		UIAccessibilityReduceMotionStatusDidChangeNotification,
+		UIIndirectScribbleInteractionDelegate, UIKey, UIKeyInput, UIPencilInteractionDelegate,
+		UIPress, UIResponder, UIScribbleInteractionDelegate, UITextInput, UITextInputTraits,
+		UITextPosition, UITextRange, UITextSelectionRect, UITouch, UIView,
 	},
 };
 use crate::{
 	App, EditCommand, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture, Point,
-	PointerKind, PointerSample, Rect, ScrollPhase, Size,
-	conventions::{self, Binding, Held, Keymap, TextInput},
+	PointerKind, PointerSample, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
+	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
 	input::vk,
 	menu::{self, Entry},
@@ -123,19 +135,22 @@ pub struct ViewIvars {
 	reported: Cell<Option<(Size, f64)>>,
 	/// The frame of a size change is running ([`StencilView::notify_resize`]).
 	resizing: Cell<bool>,
-	/// Caret rect of the focused text field; `Some` enables text input.
-	caret: Cell<Option<Rect>>,
+	/// What the input system reads and edits: the focused field and the
+	/// IME's marked text. Text input is on while it has the app's input.
+	document: RefCell<Document>,
+	/// The input system is editing the document (one of its calls is being
+	/// dispatched): the app's reports meanwhile tell it nothing new.
+	editing: Cell<bool>,
+	/// The app's last answer to [`Event::FindTextFields`]: the fields Apple
+	/// Pencil may write into.
+	text_fields: RefCell<Vec<TextFieldFrame>>,
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
 	/// The software keyboard is wanted (a field is focused and the user
 	/// touched the view since).
 	keyboard: Cell<bool>,
-	/// A touch is being dispatched.
-	touching: Cell<bool>,
-	/// Current IME marked text.
-	marked: RefCell<String>,
-	/// IME selection inside `marked` (UTF-16 start, end).
-	marked_selection: Cell<(usize, usize)>,
+	/// The kind of the touch being dispatched.
+	touching: Cell<Option<PointerKind>>,
 	/// The marked-text style UIKit set.
 	marked_style: RefCell<Option<Retained<AnyObject>>>,
 	/// The input system's delegate (`inputDelegate`, weak).
@@ -144,6 +159,9 @@ pub struct ViewIvars {
 	tokenizer: OnceCell<Retained<AnyObject>>,
 	/// An empty `inputView`: no software keyboard.
 	no_keyboard: OnceCell<Retained<UIView>>,
+	/// The system's leading and trailing groups of the shortcuts bar
+	/// (`inputAssistantItem`), put back while the keyboard shows.
+	shortcuts: OnceCell<[Retained<AnyObject>; 2]>,
 	/// Last reported dark appearance.
 	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
@@ -419,18 +437,18 @@ define_class!(
 	unsafe impl UIKeyInput for StencilView {
 		#[unsafe(method(hasText))]
 		fn has_text(&self) -> bool {
-			self.ivars().caret.get().is_some()
+			self.ivars().document.borrow().is_on()
 		}
 
 		#[unsafe(method(insertText:))]
 		fn insert_text(&self, text: &NSString) {
-			self.commit_text(text.to_string());
+			self.edit(|| self.commit_text(text.to_string()));
 		}
 
 		#[unsafe(method(deleteBackward))]
 		fn delete_backward(&self) {
-			if self.ivars().marked.borrow().is_empty() {
-				self.tap_key(Key::Backspace, Held::default());
+			if !self.ivars().document.borrow().is_composing() {
+				self.edit(|| self.tap_key(Key::Backspace, Held::default()));
 			}
 		}
 	}
@@ -440,33 +458,34 @@ define_class!(
 	unsafe impl UITextInput for StencilView {
 		#[unsafe(method_id(textInRange:))]
 		fn text_in_range(&self, range: &UITextRange) -> Option<Retained<NSString>> {
-			self.document_text(range)
+			self.text_in(range)
 		}
 
 		#[unsafe(method(replaceRange:withText:))]
-		fn replace_range(&self, _range: &UITextRange, text: &NSString) {
-			self.commit_text(text.to_string());
+		fn replace_range(&self, range: &UITextRange, text: &NSString) {
+			self.replace_text(range, text.to_string());
 		}
 
 		#[unsafe(method_id(selectedTextRange))]
 		fn selected_text_range(&self) -> Option<Retained<UITextRange>> {
-			let (start, end) = self.selection();
+			let (start, end) = self.ivars().document.borrow().selection();
 			Some(Retained::into_super(TextRange::new(start, end)))
 		}
 
 		#[unsafe(method(setSelectedTextRange:))]
 		fn set_selected_text_range(&self, range: Option<&UITextRange>) {
-			let len = text::utf16_len(&self.ivars().marked.borrow());
 			if let Some(span) = text::span_of(range) {
-				self.ivars().marked_selection.set((span.start.min(len), span.end.min(len)));
+				self.select_text(span.start, span.end);
 			}
 		}
 
 		#[unsafe(method_id(markedTextRange))]
 		fn marked_text_range(&self) -> Option<Retained<UITextRange>> {
-			let marked = self.ivars().marked.borrow();
-			(!marked.is_empty())
-				.then(|| Retained::into_super(TextRange::new(0, text::utf16_len(&marked))))
+			self.ivars()
+				.document
+				.borrow()
+				.marked_range()
+				.map(|(start, end)| Retained::into_super(TextRange::new(start, end)))
 		}
 
 		#[unsafe(method_id(markedTextStyle))]
@@ -481,33 +500,17 @@ define_class!(
 
 		#[unsafe(method(setMarkedText:selectedRange:))]
 		fn set_marked_text(&self, marked: Option<&NSString>, selected: NSRange) {
-			let text = marked.map(NSString::to_string).unwrap_or_default();
-			let iv = self.ivars();
-			if text.is_empty() {
-				iv.marked.borrow_mut().clear();
-				iv.marked_selection.set((0, 0));
-				self.dispatch(Event::Preedit { text, cursor: None });
-				return;
-			}
-			let len = text::utf16_len(&text);
-			let start = selected.location.min(len);
-			let end = selected.location.saturating_add(selected.length).min(len);
-			iv.marked_selection.set((start, end));
-			let cursor = Some((
-				crate::input::utf16_to_byte(&text, start),
-				crate::input::utf16_to_byte(&text, end),
-			));
-			iv.marked.replace(text.clone());
-			self.dispatch(Event::Preedit { text, cursor });
+			self.compose(marked.map_or_else(String::new, NSString::to_string), selected);
 		}
 
 		#[unsafe(method(unmarkText))]
 		fn unmark_text(&self) {
-			let text = self.ivars().marked.take();
-			self.ivars().marked_selection.set((0, 0));
+			let text = self.ivars().document.borrow_mut().take_marked();
 			if !text.is_empty() {
-				self.dispatch(Event::Preedit { text: String::new(), cursor: None });
-				self.dispatch(Event::Text(text));
+				self.edit(|| {
+					self.dispatch(Event::Preedit { text: String::new(), cursor: None });
+					self.dispatch(Event::Text(text));
+				});
 			}
 		}
 
@@ -518,7 +521,7 @@ define_class!(
 
 		#[unsafe(method_id(endOfDocument))]
 		fn end_of_document(&self) -> Retained<UITextPosition> {
-			Retained::into_super(TextPosition::new(self.document_len()))
+			Retained::into_super(TextPosition::new(self.ivars().document.borrow().end()))
 		}
 
 		#[unsafe(method_id(textRangeFromPosition:toPosition:))]
@@ -624,42 +627,134 @@ define_class!(
 		fn set_base_writing_direction(&self, _direction: isize, _range: &UITextRange) {}
 
 		#[unsafe(method(firstRectForRange:))]
-		fn first_rect_for_range(&self, _range: &UITextRange) -> CGRect {
-			self.caret_rect()
+		fn first_rect_for_range(&self, range: &UITextRange) -> CGRect {
+			let document = self.ivars().document.borrow();
+			cg(text::span_of(Some(range))
+				.map_or_else(|| document.caret(), |span| document.first_rect(span.start, span.end)))
 		}
 
 		#[unsafe(method(caretRectForPosition:))]
-		fn caret_rect_for_position(&self, _position: &UITextPosition) -> CGRect {
-			self.caret_rect()
+		fn caret_rect_for_position(&self, position: &UITextPosition) -> CGRect {
+			let document = self.ivars().document.borrow();
+			cg(text::offset_of(Some(position))
+				.map_or_else(|| document.caret(), |at| document.caret_rect(at)))
 		}
 
 		#[unsafe(method_id(selectionRectsForRange:))]
-		fn selection_rects_for_range(&self, _range: &UITextRange) -> Retained<NSArray<AnyObject>> {
-			NSArray::new()
+		fn selection_rects_for_range(
+			&self,
+			range: &UITextRange,
+		) -> Retained<NSArray<UITextSelectionRect>> {
+			self.selection_rects(range)
 		}
 
 		#[unsafe(method_id(closestPositionToPoint:))]
-		fn closest_position_to_point(&self, _point: CGPoint) -> Option<Retained<UITextPosition>> {
-			let (_, end) = self.selection();
-			Some(Retained::into_super(TextPosition::new(end)))
+		fn closest_position_to_point(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
+			let at = self.ivars().document.borrow().closest(to_point(point));
+			Some(Retained::into_super(TextPosition::new(at)))
 		}
 
 		#[unsafe(method_id(closestPositionToPoint:withinRange:))]
 		fn closest_position_within_range(
 			&self,
-			_point: CGPoint,
+			point: CGPoint,
 			range: &UITextRange,
 		) -> Option<Retained<UITextPosition>> {
-			range_end(range, false)
+			self.closest_within(point, range)
 		}
 
 		#[unsafe(method_id(characterRangeAtPoint:))]
-		fn character_range_at_point(&self, _point: CGPoint) -> Option<Retained<UITextRange>> {
-			let (start, end) = self.selection();
+		fn character_range_at_point(&self, point: CGPoint) -> Option<Retained<UITextRange>> {
+			let (start, end) = self.ivars().document.borrow().character_at(to_point(point));
 			Some(Retained::into_super(TextRange::new(start, end)))
 		}
 	}
+
+	// SAFETY: every `UIScribbleInteractionDelegate` method is optional; the
+	// signature matches the protocol's.
+	unsafe impl UIScribbleInteractionDelegate for StencilView {
+		#[unsafe(method(scribbleInteraction:shouldBeginAtLocation:))]
+		fn scribble_should_begin(&self, _interaction: &AnyObject, location: CGPoint) -> bool {
+			self.ivars().document.borrow().writes_at(to_point(location))
+		}
+	}
+
+	// SAFETY: the signatures match `UIIndirectScribbleInteractionDelegate`'s
+	// required methods; the element identifiers are the `NSNumber`s
+	// `requestElementsInRect` hands out, and the completion blocks take the
+	// types the protocol declares (an array of them, a `UITextInput`
+	// responder or nil).
+	unsafe impl UIIndirectScribbleInteractionDelegate for StencilView {
+		#[unsafe(method(indirectScribbleInteraction:requestElementsInRect:completion:))]
+		fn scribble_request_elements(
+			&self,
+			_interaction: &AnyObject,
+			rect: CGRect,
+			completion: &DynBlock<dyn Fn(*mut NSArray<NSNumber>)>,
+		) {
+			let elements: Vec<Retained<NSNumber>> = self
+				.find_text_fields(rect)
+				.into_iter()
+				.map(|field| NSNumber::new_u64(field.id))
+				.collect();
+			let elements = NSArray::from_retained_slice(&elements);
+			completion.call((Retained::as_ptr(&elements).cast_mut(),));
+		}
+
+		#[unsafe(method(indirectScribbleInteraction:isElementFocused:))]
+		fn scribble_is_element_focused(&self, _interaction: &AnyObject, element: &AnyObject) -> bool {
+			let focused = self.ivars().document.borrow().field().map(|field| field.id);
+			focused.is_some() && focused == element_id(element)
+		}
+
+		#[unsafe(method(indirectScribbleInteraction:frameForElement:))]
+		fn scribble_frame_for_element(&self, _interaction: &AnyObject, element: &AnyObject) -> CGRect {
+			let id = element_id(element);
+			let fields = self.ivars().text_fields.borrow();
+			cg(fields
+				.iter()
+				.find(|field| Some(field.id) == id)
+				.map_or_else(Rect::default, |field| field.frame))
+		}
+
+		#[unsafe(method(indirectScribbleInteraction:focusElementIfNeeded:referencePoint:completion:))]
+		fn scribble_focus_element(
+			&self,
+			_interaction: &AnyObject,
+			element: &AnyObject,
+			point: CGPoint,
+			completion: &DynBlock<dyn Fn(*mut AnyObject)>,
+		) {
+			if let Some(id) = element_id(element) {
+				self.dispatch(Event::FocusTextField { id, at: to_point(point) });
+			}
+			let focused = self.ivars().document.borrow().field().is_some();
+			let this: &AnyObject = self;
+			let responder = if focused {
+				std::ptr::from_ref(this).cast_mut()
+			} else {
+				std::ptr::null_mut()
+			};
+			completion.call((responder,));
+		}
+	}
 );
+
+/// `rect` as a `CGRect`.
+const fn cg(rect: Rect) -> CGRect {
+	uikit::rect(rect.x, rect.y, rect.width, rect.height)
+}
+
+/// `point` in view points.
+const fn to_point(point: CGPoint) -> Point {
+	Point { x: point.x, y: point.y }
+}
+
+/// The text field id of a Scribble element identifier (the `NSNumber`s
+/// `indirectScribbleInteraction:requestElementsInRect:completion:` hands out).
+fn element_id(element: &AnyObject) -> Option<u64> {
+	element.downcast_ref::<NSNumber>().map(NSNumber::as_u64)
+}
 
 /// The range between two of the document's positions.
 fn range_between(from: &UITextPosition, to: &UITextPosition) -> Option<Retained<UITextRange>> {
@@ -675,13 +770,39 @@ fn range_end(range: &UITextRange, start: bool) -> Option<Retained<UITextPosition
 }
 
 /// The input system's view of the document (`UITextInput` bodies that can
-/// fail, outside `define_class!` where `?` works).
+/// fail, outside `define_class!` where `?` works) and its edits.
 impl StencilView {
 	/// The document's text in `range`.
-	fn document_text(&self, range: &UITextRange) -> Option<Retained<NSString>> {
+	fn text_in(&self, range: &UITextRange) -> Option<Retained<NSString>> {
 		let span = text::span_of(Some(range))?;
-		let marked = self.ivars().marked.borrow();
-		Some(text::ns(text::utf16_slice(&marked, span.start, span.end)))
+		Some(text::ns(&self.ivars().document.borrow().text_in(span.start, span.end)))
+	}
+
+	/// The highlight of `range`: one rect per line it covers.
+	fn selection_rects(&self, range: &UITextRange) -> Retained<NSArray<UITextSelectionRect>> {
+		let Some(span) = text::span_of(Some(range)) else {
+			return NSArray::new();
+		};
+		let rects: Vec<Retained<UITextSelectionRect>> = self
+			.ivars()
+			.document
+			.borrow()
+			.highlights(span.start, span.end)
+			.into_iter()
+			.map(|highlight| Retained::into_super(SelectionRect::new(highlight)))
+			.collect();
+		NSArray::from_retained_slice(&rects)
+	}
+
+	/// The position nearest `point` inside `range`.
+	fn closest_within(
+		&self,
+		point: CGPoint,
+		range: &UITextRange,
+	) -> Option<Retained<UITextPosition>> {
+		let span = text::span_of(Some(range))?;
+		let at = self.ivars().document.borrow().closest(to_point(point));
+		Some(Retained::into_super(TextPosition::new(at.clamp(span.start, span.end))))
 	}
 
 	/// `position` moved by `offset`, while inside the document.
@@ -691,7 +812,8 @@ impl StencilView {
 		offset: isize,
 	) -> Option<Retained<UITextPosition>> {
 		let at = text::offset_of(Some(position))?.checked_add_signed(offset)?;
-		(at <= self.document_len()).then(|| Retained::into_super(TextPosition::new(at)))
+		let end = self.ivars().document.borrow().end();
+		(at <= end).then(|| Retained::into_super(TextPosition::new(at)))
 	}
 
 	/// The range from `position` one character in `direction` (to the end
@@ -702,27 +824,102 @@ impl StencilView {
 		direction: isize,
 	) -> Option<Retained<UITextRange>> {
 		let at = text::offset_of(Some(position))?;
+		let end = self.ivars().document.borrow().end();
 		let other = match direction {
 			uikit::LAYOUT_DIRECTION_LEFT | uikit::LAYOUT_DIRECTION_UP => at.saturating_sub(1),
-			uikit::LAYOUT_DIRECTION_RIGHT => (at + 1).min(self.document_len()),
-			_ => self.document_len(),
+			uikit::LAYOUT_DIRECTION_RIGHT => (at + 1).min(end),
+			_ => end,
 		};
 		Some(Retained::into_super(TextRange::new(at, other)))
+	}
+
+	/// Runs `edit`, an edit the input system makes (it types, composes,
+	/// deletes or moves the selection): the app's reports while it runs
+	/// are its outcome, which the input system is not told about.
+	fn edit(&self, edit: impl FnOnce()) {
+		let was = self.ivars().editing.replace(true);
+		edit();
+		self.ivars().editing.set(was);
 	}
 
 	/// Text the input system commits: typed text, or the composition's end
 	/// and its result.
 	fn commit_text(&self, text: String) {
-		if self.ivars().marked.borrow().is_empty() {
+		if !self.ivars().document.borrow().is_composing() {
 			self.type_text(&text);
 			return;
 		}
-		self.ivars().marked.borrow_mut().clear();
-		self.ivars().marked_selection.set((0, 0));
+		self.ivars().document.borrow_mut().take_marked();
 		self.dispatch(Event::Preedit { text: String::new(), cursor: None });
 		if !text.is_empty() {
 			self.dispatch(Event::Text(text));
 		}
+	}
+
+	/// The IME's marked text became `text` (empty: the composition ended
+	/// without text), `selected` selecting inside it.
+	fn compose(&self, text: String, selected: NSRange) {
+		let event = if text.is_empty() {
+			self.ivars().document.borrow_mut().take_marked();
+			Event::Preedit { text, cursor: None }
+		} else {
+			let cursor = self.ivars().document.borrow_mut().set_marked(
+				text.clone(),
+				selected.location,
+				selected.length,
+			);
+			Event::Preedit { text, cursor: Some(cursor) }
+		};
+		self.edit(|| {
+			self.dispatch(event);
+		});
+	}
+
+	/// The input system moved the selection to UTF-16 `start..end`: the
+	/// field's goes along (inside the marked text while composing).
+	fn select_text(&self, start: usize, end: usize) {
+		let moved = self.ivars().document.borrow_mut().select(start, end);
+		if let Some((anchor, focus)) = moved {
+			self.edit(|| {
+				self.dispatch(Event::SelectText { anchor, focus });
+			});
+		}
+	}
+
+	/// The input system replaced `range` with `text` (Apple Pencil wrote,
+	/// scratched words out or joined them; dictation): the field selects
+	/// the range and types the text over it. While composing, or without a
+	/// field, the text commits at the selection.
+	fn replace_text(&self, range: &UITextRange, text: String) {
+		let replaced = text::span_of(Some(range)).and_then(|span| {
+			self
+				.ivars()
+				.document
+				.borrow_mut()
+				.replace(span.start, span.end, &text)
+		});
+		self.edit(|| {
+			if let Some((anchor, focus)) = replaced {
+				self.dispatch(Event::SelectText { anchor, focus });
+				self.dispatch(Event::Text(text));
+			} else {
+				self.commit_text(text);
+			}
+		});
+	}
+
+	/// The text fields in `rect` Apple Pencil may write into, as the app
+	/// answers [`Event::FindTextFields`] (none while it is busy).
+	fn find_text_fields(&self, rect: CGRect) -> Vec<TextFieldFrame> {
+		self.ivars().text_fields.replace(Vec::new());
+		let rect = Rect {
+			x:      rect.origin.x,
+			y:      rect.origin.y,
+			width:  rect.size.width,
+			height: rect.size.height,
+		};
+		self.dispatch(Event::FindTextFields { rect });
+		self.ivars().text_fields.borrow().clone()
 	}
 
 	/// `inputView`: none (the system keyboard) while the keyboard is
@@ -768,16 +965,17 @@ impl StencilView {
 			timer_deadline: Cell::new(0.0),
 			reported: Cell::new(None),
 			resizing: Cell::new(false),
-			caret: Cell::new(None),
+			document: RefCell::new(Document::default()),
+			editing: Cell::new(false),
+			text_fields: RefCell::new(Vec::new()),
 			ime: Cell::new(true),
 			keyboard: Cell::new(false),
-			touching: Cell::new(false),
-			marked: RefCell::new(String::new()),
-			marked_selection: Cell::new((0, 0)),
+			touching: Cell::new(None),
 			marked_style: RefCell::new(None),
 			input_delegate: RefCell::new(None),
 			tokenizer: OnceCell::new(),
 			no_keyboard: OnceCell::new(),
+			shortcuts: OnceCell::new(),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(false),
@@ -808,7 +1006,55 @@ impl StencilView {
 			let _: () = msg_send![&*view, setBackgroundColor: &*uikit::color(background)];
 		}
 		view.add_pencil_interaction();
+		view.add_scribble_interactions();
+		view.show_shortcuts(false);
 		view
+	}
+
+	/// Shows iPadOS's shortcuts bar (`on`: the system's undo, redo and paste
+	/// groups, over the software keyboard) or hides it. The view is first
+	/// responder all along for hardware keys, and with the keyboard down
+	/// the bar would float over the window's foot all along, its height
+	/// taken from the app as keyboard.
+	fn show_shortcuts(&self, on: bool) {
+		// SAFETY: `inputAssistantItem` returns the responder's
+		// `UITextInputAssistantItem`, whose group properties are arrays of
+		// `UIBarButtonItemGroup`s (copied by the setters).
+		unsafe {
+			let item: Retained<AnyObject> = msg_send![self, inputAssistantItem];
+			let [leading, trailing] = self.ivars().shortcuts.get_or_init(|| {
+				[msg_send![&*item, leadingBarButtonGroups], msg_send![&*item, trailingBarButtonGroups]]
+			});
+			let none: &AnyObject = &NSArray::<AnyObject>::new();
+			let leading: &AnyObject = if on { leading } else { none };
+			let trailing: &AnyObject = if on { trailing } else { none };
+			let _: () = msg_send![&*item, setLeadingBarButtonGroups: leading];
+			let _: () = msg_send![&*item, setTrailingBarButtonGroups: trailing];
+		}
+	}
+
+	/// Has Apple Pencil write only into the app's text fields (Scribble): a
+	/// `UIScribbleInteraction` keeps writing that starts outside the focused
+	/// field from taking the view, and a `UIIndirectScribbleInteraction`
+	/// finds the other fields under the pencil and focuses the one written
+	/// in (see the module docs).
+	fn add_scribble_interactions(&self) {
+		let delegate: &AnyObject = self;
+		for name in [c"UIScribbleInteraction", c"UIIndirectScribbleInteraction"] {
+			let Some(class) = AnyClass::get(name) else {
+				continue;
+			};
+			// SAFETY: `initWithDelegate:` is both interactions' initializer,
+			// taking an object answering their delegate protocol (held weakly:
+			// the view owns the interaction); `addInteraction:` takes a
+			// `UIInteraction`, which both are.
+			unsafe {
+				let interaction: Allocated<AnyObject> = msg_send![class, alloc];
+				let interaction: Retained<AnyObject> =
+					msg_send![interaction, initWithDelegate: delegate];
+				let _: () = msg_send![self, addInteraction: &*interaction];
+			}
+		}
 	}
 
 	/// Has a `UIPencilInteraction` report Apple Pencil double taps and
@@ -982,29 +1228,64 @@ impl StencilView {
 		iv.timer.replace(Some(timer));
 	}
 
-	/// Enables (`Some`, with the caret rect in view points) or disables
-	/// text input. The software keyboard follows when the change comes from
-	/// a touch or the keyboard is already up.
-	pub(crate) fn set_text_input(&self, caret: Option<Rect>) {
+	/// Enables (`Some`) or disables text input. The input system hears of
+	/// the app's own changes to the field (not of the outcome of its
+	/// edits); turning text input off ends a composition. The software
+	/// keyboard follows when the change comes from a touch that brings it
+	/// ([`keyboard_touch`]) or the keyboard is already up.
+	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
-		let previous = iv.caret.replace(caret);
-		if previous.is_some() && caret.is_none() && !iv.marked.borrow().is_empty() {
-			let delegate = iv.input_delegate.borrow().as_ref().and_then(Weak::load);
-			let this: &AnyObject = self;
-			// SAFETY: `textWillChange:` / `textDidChange:` take the text-input
-			// responder.
-			if let Some(delegate) = &delegate {
-				let _: () = unsafe { msg_send![&**delegate, textWillChange: this] };
-			}
-			iv.marked.borrow_mut().clear();
-			iv.marked_selection.set((0, 0));
-			if let Some(delegate) = &delegate {
-				// SAFETY: as above.
-				let _: () = unsafe { msg_send![&**delegate, textDidChange: this] };
+		let changes = iv.document.borrow().changes(input);
+		let tell = !iv.editing.get();
+		if tell {
+			self.notify(changes, false);
+		}
+		iv.document.borrow_mut().set_input(input.cloned());
+		if tell {
+			self.notify(changes, true);
+		}
+		let touch = iv.touching.get().is_some_and(keyboard_touch);
+		let keyboard = input.is_some() && (iv.keyboard.get() || touch);
+		self.show_keyboard(keyboard);
+	}
+
+	/// Tells the input delegate the document's text or selection will
+	/// change (`did`: changed).
+	fn notify(&self, changes: Changes, did: bool) {
+		let delegate = self
+			.ivars()
+			.input_delegate
+			.borrow()
+			.as_ref()
+			.and_then(Weak::load);
+		let Some(delegate) = delegate else {
+			return;
+		};
+		let this: &AnyObject = self;
+		// SAFETY: `UITextInputDelegate`'s four methods take the text-input
+		// responder.
+		unsafe {
+			match (changes, did) {
+				(Changes { text: true, .. }, false) => {
+					let _: () = msg_send![&*delegate, textWillChange: this];
+				},
+				(Changes { text: true, .. }, true) => {
+					let _: () = msg_send![&*delegate, textDidChange: this];
+				},
+				(Changes { selection: true, .. }, false) => {
+					let _: () = msg_send![&*delegate, selectionWillChange: this];
+				},
+				(Changes { selection: true, .. }, true) => {
+					let _: () = msg_send![&*delegate, selectionDidChange: this];
+				},
+				_ => {},
 			}
 		}
-		let keyboard = caret.is_some() && (iv.keyboard.get() || iv.touching.get());
-		self.show_keyboard(keyboard);
+	}
+
+	/// The app's answer to [`Event::FindTextFields`].
+	pub(crate) fn set_text_fields(&self, fields: &[TextFieldFrame]) {
+		self.ivars().text_fields.replace(fields.to_vec());
 	}
 
 	/// Turns input methods on (the default) or off in focused text fields:
@@ -1158,10 +1439,10 @@ impl StencilView {
 			}
 			return true;
 		}
-		let text_input = if self.ivars().caret.get().is_some() {
-			TextInput::On
+		let text_input = if self.ivars().document.borrow().is_on() {
+			conventions::TextInput::On
 		} else {
-			TextInput::Off
+			conventions::TextInput::Off
 		};
 		match conventions::binding(key, held, Keymap::Apple, text_input) {
 			Some(Binding::Menu(command)) => self.dispatch(Event::Command(command)),
@@ -1212,7 +1493,7 @@ impl StencilView {
 		if keys::is_right_alt(usage) {
 			self.ivars().right_alt.set(down);
 		}
-		if !self.ivars().marked.borrow().is_empty() {
+		if self.ivars().document.borrow().is_composing() {
 			return false;
 		}
 		let held = keys::held(flags);
@@ -1250,9 +1531,11 @@ impl StencilView {
 		held
 	}
 
-	/// Shows or hides the software keyboard (and the key row with it).
+	/// Shows or hides the software keyboard (and the key row and the
+	/// shortcuts bar with it).
 	fn show_keyboard(&self, on: bool) {
 		if self.ivars().keyboard.replace(on) != on {
+			self.show_shortcuts(on);
 			self.reload_input_views();
 		}
 	}
@@ -1263,36 +1546,17 @@ impl StencilView {
 		let _: () = unsafe { msg_send![self, reloadInputViews] };
 	}
 
-	/// The document's length: the marked text's, in UTF-16 units.
-	fn document_len(&self) -> usize {
-		text::utf16_len(&self.ivars().marked.borrow())
-	}
-
-	/// The selection in the document.
-	fn selection(&self) -> (usize, usize) {
-		if self.ivars().marked.borrow().is_empty() {
-			(0, 0)
-		} else {
-			self.ivars().marked_selection.get()
-		}
-	}
-
-	/// The focused field's caret, where the IME places its candidates.
-	fn caret_rect(&self) -> CGRect {
-		let caret = self.ivars().caret.get().unwrap_or_default();
-		uikit::rect(caret.x, caret.y, caret.width.max(1.0), caret.height)
-	}
-
 	/// Touches began, ended or were canceled: one by one through the finger
 	/// tracker to the app, each touch's events delivered at its time before
 	/// the next touch is taken (the app asks for raw touches while a
-	/// finger's `PointerDown` is delivered). Lifting a finger with a field
-	/// focused brings the keyboard up.
+	/// finger's `PointerDown` is delivered). Lifting a touch that brings the
+	/// keyboard ([`keyboard_touch`]) with a field focused brings it up.
 	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
 		let iv = self.ivars();
-		iv.touching.set(true);
+		let mut keyboard = false;
 		for touch in touches.iter() {
 			let touch = self.touch(&touch);
+			keyboard |= phase == Phase::Ended && keyboard_touch(touch.kind);
 			let events = {
 				let mut fingers = iv.fingers.borrow_mut();
 				match phase {
@@ -1301,12 +1565,13 @@ impl StencilView {
 					Phase::Canceled => fingers.cancel(touch.key),
 				}
 			};
+			iv.touching.set(Some(touch.kind));
 			for event in events {
 				self.deliver(event, touch.time, Vec::new());
 			}
 		}
-		iv.touching.set(false);
-		if phase == Phase::Ended && iv.caret.get().is_some() {
+		iv.touching.set(None);
+		if phase == Phase::Ended && keyboard && iv.document.borrow().is_on() {
 			self.show_keyboard(true);
 		}
 	}
@@ -1348,16 +1613,20 @@ impl StencilView {
 				.collect(),
 			_ => Vec::new(),
 		};
-		self.ivars().touching.set(true);
 		for (index, (moved, time)) in events.into_iter().enumerate() {
 			let predicted = if last_pen == Some(index) {
 				std::mem::take(&mut predicted)
 			} else {
 				Vec::new()
 			};
+			let kind = match &moved {
+				Event::PointerMove { pointer, .. } => pointer.kind,
+				_ => PointerKind::Touch,
+			};
+			self.ivars().touching.set(Some(kind));
 			self.deliver(moved, time, predicted);
 		}
-		self.ivars().touching.set(false);
+		self.ivars().touching.set(None);
 	}
 
 	/// `touch`'s coalesced samples in UIKit event `event` (with `predicted`,
@@ -1702,6 +1971,23 @@ impl StencilView {
 			}
 		}
 	}
+}
+
+/// Whether a touch of `kind` brings the software keyboard up over a focused
+/// field: a finger's does, Apple Pencil's only while the system expects no
+/// handwriting (with Scribble on, a pencil tap on a field waits for
+/// writing, as in `UIKit`'s own fields).
+fn keyboard_touch(kind: PointerKind) -> bool {
+	kind != PointerKind::Pen || !pencil_input_expected()
+}
+
+/// `UIScribbleInteraction.isPencilInputExpected`: Scribble is on and the
+/// user is likely to write with Apple Pencil rather than type.
+fn pencil_input_expected() -> bool {
+	AnyClass::get(c"UIScribbleInteraction").is_some_and(|class| {
+		// SAFETY: a class property returning a `BOOL`.
+		unsafe { msg_send![class, isPencilInputExpected] }
+	})
 }
 
 /// The finger tracker's key of `touch`: its address, stable while the

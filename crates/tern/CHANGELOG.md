@@ -19,6 +19,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - **More than terminals from +**: hold, right-click or rest the pointer on the tab bar's + (or press ↓ on it) and it opens into a row of icons for a terminal, browser, note, database, notebook, board, canvas, task manager, screen or git tab; drag an icon onto a pane to open it beside that pane instead; a plain click still opens a terminal tab
 - Added media snapshotting to persist images and assets when files are deleted or modified while their surface is mounted
 - omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox
+- iPad: Scribble works in Tern's text fields: write into any field with Apple Pencil, scratch out a word to delete it, circle or strike through words to select them, and tapping a field with the pencil no longer brings up the keyboard
 
 ### Changed
 
@@ -30,6 +31,8 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
 - iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
+- iPad: Apple Pencil draws, clicks and selects again everywhere outside text fields, including on canvases, instead of every stroke being taken for handwriting
+- iPad: an empty bar no longer sits at the bottom of the window, taking that space from Tern, while the on-screen keyboard is hidden
 - Float layout: with many tabs open, the tab pill stays inside the window, its tabs scroll, and the tab you open scrolls into view
 - Tiles layout: with many tabs open, tabs keep a readable width and scroll instead of shrinking to icons and covering +
 - Float layout with islands: the top of the window takes clicks again, so Settings' close button works

@@ -1118,6 +1118,15 @@ impl<D: Doc> DocWindow<D> {
 				handled
 			},
 			Event::DragEnded(op) => self.drag_ended(op),
+			Event::FindTextFields { rect } => {
+				let fields = convert::text_fields(self.doc.ui(), rect);
+				host.set_text_fields(&fields);
+				!fields.is_empty()
+			},
+			Event::FocusTextField { id, at } => convert::text_field_node(self.doc.ui(), id)
+				.is_some_and(|node| {
+					self.dispatch(InputEvent::FocusField { node, x: at.x as f32, y: at.y as f32 })
+				}),
 			other => self.input(host, other, time),
 		}
 	}

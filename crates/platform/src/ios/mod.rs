@@ -28,6 +28,7 @@ pub mod associations;
 pub(crate) mod camera;
 mod clipboard;
 mod dialog;
+mod document;
 mod gesture;
 mod host;
 mod keyrow;

@@ -91,9 +91,10 @@ pub use extents::{Extents, Slice};
 pub use frame::{FlushTimes, WorkTrace};
 pub use input::{
 	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,
-	EditContext, Event, EventKind, InputEvent, Key, KeyPress, Modifiers, Pencil, PencilAction,
-	PencilGesture, Physical, Pointer, PointerButton, PointerSample, PointerType, ScrollBehavior,
-	ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, SwipeKind, TextPos,
+	EditContext, Event, EventKind, FieldLine, InputEvent, Key, KeyPress, Modifiers, Pencil,
+	PencilAction, PencilGesture, Physical, Pointer, PointerButton, PointerSample, PointerType,
+	ScrollBehavior, ScrollBlock, ScrollPhase, Shortcut, ShortcutError, SwipeDirection, SwipeKind,
+	TextPos,
 	spelling::{Misspelling, SpellChecker, SpellRequest},
 };
 pub use items::{ItemExtent, Items, ItemsRevision, MAX_EXTENT, Mount, Unmount, settle_items};

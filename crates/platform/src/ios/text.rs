@@ -1,15 +1,20 @@
-//! The text-input document the view shows the input system: only the IME's
-//! marked text (the app's fields keep their own text), addressed by UTF-16
-//! offsets wrapped in `UITextPosition` / `UITextRange` subclasses.
+//! The `UITextPosition`, `UITextRange` and `UITextSelectionRect` subclasses
+//! the view hands the input system: UTF-16 offsets into its
+//! [`Document`](super::document::Document) and the rects of its ranges'
+//! highlights.
 
 use objc2::{
 	AnyThread, DefinedClass, define_class, msg_send,
 	rc::Retained,
 	runtime::{Bool, NSObjectProtocol},
 };
+use objc2_core_foundation::CGRect;
 use objc2_foundation::NSString;
 
-use super::uikit::{UITextPosition, UITextRange};
+use super::{
+	document::Highlight,
+	uikit::{self, UITextPosition, UITextRange, UITextSelectionRect},
+};
 
 define_class!(
 	// SAFETY:
@@ -104,16 +109,56 @@ pub fn span_of(range: Option<&UITextRange>) -> Option<Span> {
 	range?.downcast_ref::<TextRange>().map(TextRange::span)
 }
 
-/// `text`'s length in UTF-16 code units.
-pub fn utf16_len(text: &str) -> usize {
-	text.chars().map(char::len_utf16).sum()
-}
+define_class!(
+	// SAFETY:
+	// - UITextSelectionRect is an abstract NSObject subclass whose `rect`,
+	//   `writingDirection`, `containsStart`, `containsEnd` and `isVertical`
+	//   subclasses provide.
+	// - `SelectionRect` does not implement `Drop`.
+	#[unsafe(super(UITextSelectionRect))]
+	#[ivars = Highlight]
+	pub struct SelectionRect;
 
-/// The part of `text` between UTF-16 offsets `start` and `end`.
-pub fn utf16_slice(text: &str, start: usize, end: usize) -> &str {
-	let from = crate::input::utf16_to_byte(text, start);
-	let to = crate::input::utf16_to_byte(text, end.max(start));
-	&text[from..to]
+	// SAFETY: `NSObjectProtocol` has no safety requirements.
+	unsafe impl NSObjectProtocol for SelectionRect {}
+
+	// SAFETY: the signatures match `UITextSelectionRect`'s properties.
+	impl SelectionRect {
+		#[unsafe(method(rect))]
+		fn rect(&self) -> CGRect {
+			let r = self.ivars().rect;
+			uikit::rect(r.x, r.y, r.width, r.height)
+		}
+
+		#[unsafe(method(writingDirection))]
+		fn writing_direction(&self) -> isize {
+			uikit::WRITING_DIRECTION_LTR
+		}
+
+		#[unsafe(method(containsStart))]
+		fn contains_start(&self) -> bool {
+			self.ivars().start
+		}
+
+		#[unsafe(method(containsEnd))]
+		fn contains_end(&self) -> bool {
+			self.ivars().end
+		}
+
+		#[unsafe(method(isVertical))]
+		fn is_vertical(&self) -> bool {
+			false
+		}
+	}
+);
+
+impl SelectionRect {
+	/// The selection rect of `highlight`.
+	pub fn new(highlight: Highlight) -> Retained<Self> {
+		let this = Self::alloc().set_ivars(highlight);
+		// SAFETY: `NSObject`'s designated initializer.
+		unsafe { msg_send![super(this), init] }
+	}
 }
 
 /// An `NSString` of `text`.

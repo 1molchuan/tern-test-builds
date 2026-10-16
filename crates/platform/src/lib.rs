@@ -269,6 +269,11 @@ mod ios;
 mod keycodes;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod layers;
+// The iOS host's text-input document, tested everywhere.
+#[cfg(all(test, not(target_os = "ios")))]
+#[allow(dead_code, reason = "only its tests run off iOS")]
+#[path = "ios/document.rs"]
+mod ios_document;
 // The iOS host's platform-independent input translation, tested everywhere.
 #[cfg(all(test, not(target_os = "ios")))]
 #[allow(dead_code, reason = "only its tests run off iOS")]
@@ -304,6 +309,7 @@ pub mod software_gl;
 mod sound;
 pub mod spelling;
 mod system;
+mod text_input;
 pub mod thread;
 mod trash;
 pub mod user;
@@ -385,6 +391,7 @@ pub use system::{
 	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
 	Notification, PowerEvent, Progress,
 };
+pub use text_input::{TextField, TextFieldFrame, TextInput, TextLine};
 pub use trash::Trashed;
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 pub use trash::rename_new;

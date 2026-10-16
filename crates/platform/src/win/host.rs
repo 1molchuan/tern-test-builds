@@ -18,8 +18,8 @@ use super::{
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
-	WindowOptions,
+	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
+	WebNav, WebViewId, WindowOptions,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -220,15 +220,25 @@ impl Host {
 		self.shared.defer(Deferred::ToggleMaximized);
 	}
 
-	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, the IME is enabled and unconsumed key-downs
-	/// arrive as [`Event::Text`](crate::Event::Text),
+	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the IME
+	/// is enabled and unconsumed key-downs arrive as
+	/// [`Event::Text`](crate::Event::Text),
 	/// [`Event::Preedit`](crate::Event::Preedit) and
-	/// [`Event::Command`](crate::Event::Command); the caret rect places the
-	/// IME candidate window.
-	pub fn set_text_input(&mut self, caret: Option<Rect>) {
-		self.shared.set_text_input(caret);
+	/// [`Event::Command`](crate::Event::Command); the caret places the IME
+	/// candidate window.
+	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		self.shared.set_text_input(input.map(|input| input.caret));
 	}
+
+	/// Always `false`: the IME reads no field ([`TextInput::field`] stays
+	/// `None`).
+	pub const fn reads_text_fields(&self) -> bool {
+		false
+	}
+
+	/// No-op: nothing asks for handwriting targets
+	/// ([`Event::FindTextFields`](crate::Event::FindTextFields)).
+	pub const fn set_text_fields(&mut self, _fields: &[TextFieldFrame]) {}
 
 	/// Turns the IME on (the default) or off for focused text input: off,
 	/// keys type what the keyboard layout has on them and no IME composes.

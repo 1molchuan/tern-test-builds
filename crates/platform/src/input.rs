@@ -7,7 +7,7 @@ use stencil_color::Rgba;
 
 use crate::{
 	Accelerator, DialogId, DialogResult, DragData, DragKinds, DragOps, DropOp, Point, PowerEvent,
-	WebViewEvent, WebViewId,
+	Rect, WebViewEvent, WebViewId,
 };
 
 /// Mouse cursor shapes the app can request through
@@ -640,6 +640,33 @@ pub enum Event {
 	},
 	/// Editing command from key bindings or the Edit menu.
 	Command(EditCommand),
+	/// The text system moved the focused text field's selection (Apple
+	/// Pencil selecting words, or picking the range its next
+	/// [`Event::Text`] replaces): byte offsets into the
+	/// [`TextField::text`](crate::TextField::text) it last got.
+	SelectText {
+		/// Where the selection starts.
+		anchor: usize,
+		/// Where it ends (the caret).
+		focus:  usize,
+	},
+	/// The system asks which text fields in `rect` (view points) take
+	/// handwriting (Apple Pencil about to write there): answer with
+	/// [`Host::set_text_fields`](crate::Host::set_text_fields) while
+	/// handling it; no answer means none, and the pencil stays a pointer.
+	FindTextFields {
+		/// Where the pencil is.
+		rect: Rect,
+	},
+	/// The user started writing in text field `id` (from the last answer to
+	/// [`Event::FindTextFields`]): focus it, its caret nearest `at` unless it
+	/// already had focus. The text follows as [`Event::Text`].
+	FocusTextField {
+		/// The field's [`TextFieldFrame::id`](crate::TextFieldFrame::id).
+		id: u64,
+		/// Where the writing started, view points.
+		at: Point,
+	},
 	/// The window became (`true`) or stopped being (`false`) key; on the web,
 	/// the canvas gained or lost keyboard focus.
 	WindowFocus(bool),

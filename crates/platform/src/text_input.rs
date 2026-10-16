@@ -1,0 +1,72 @@
+//! The focused text input as the host's text system sees it
+//! ([`Host::set_text_input`](crate::Host::set_text_input)), and the text
+//! fields handwriting may go to
+//! ([`Event::FindTextFields`](crate::Event::FindTextFields)).
+//!
+//! Every host anchors input methods at the [`TextInput::caret`]. A host
+//! whose text system reads and edits fields itself
+//! ([`Host::reads_text_fields`](crate::Host::reads_text_fields): iPadOS,
+//! where Apple Pencil writes into fields, scratches words out and circles
+//! them) also gets the focused field's value, selection and glyph geometry
+//! ([`TextInput::field`]), and edits it back through
+//! [`Event::SelectText`](crate::Event::SelectText) followed by
+//! [`Event::Text`](crate::Event::Text).
+
+use crate::Rect;
+
+/// Text input is on: where the caret is and, on hosts that read fields, the
+/// focused text field.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextInput {
+	/// The caret, view points: where input methods anchor their candidates.
+	pub caret: Rect,
+	/// The focused text field when it takes handwriting (an editable,
+	/// visible field that is not a password) and the host reads fields;
+	/// `None` for elements whose app owns the text, whose text system sees
+	/// only compositions.
+	pub field: Option<TextField>,
+}
+
+/// A text field's value, selection and glyph geometry: what the text system
+/// writes into and measures handwriting gestures against.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextField {
+	/// The app's id for the field, as [`TextFieldFrame::id`] and
+	/// [`Event::FocusTextField`](crate::Event::FocusTextField) name it.
+	pub id:        u64,
+	/// The field's box, view points: writing that starts inside it goes to
+	/// it.
+	pub frame:     Rect,
+	/// The value.
+	pub text:      String,
+	/// The selection as `(anchor, focus)` byte offsets into `text` (equal
+	/// for a caret).
+	pub selection: (usize, usize),
+	/// The value's visual lines in order; empty before layout and while an
+	/// input method composes (the caret then stands for every position).
+	pub lines:     Vec<TextLine>,
+}
+
+/// One visual line of a [`TextField`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextLine {
+	/// The line's box, view points: its text's left and right edges, the
+	/// line's top and height.
+	pub rect:  Rect,
+	/// The line's character boundaries in order: the byte offset into
+	/// [`TextField::text`] where each character (grapheme cluster) starts,
+	/// with its left edge's x in view points, then the line's end offset with
+	/// its right edge. A line that ends in a line break ends before it; an
+	/// empty line has its one stop.
+	pub stops: Vec<(usize, f64)>,
+}
+
+/// A text field that takes handwriting, as the app answers
+/// [`Event::FindTextFields`](crate::Event::FindTextFields).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextFieldFrame {
+	/// The app's id for the field.
+	pub id:    u64,
+	/// Its box, view points.
+	pub frame: Rect,
+}

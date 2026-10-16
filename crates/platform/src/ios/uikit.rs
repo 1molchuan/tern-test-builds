@@ -269,6 +269,13 @@ extern_class!(
 );
 
 extern_class!(
+	/// `UITextSelectionRect`: one rect of a range's highlight.
+	#[unsafe(super(NSObject))]
+	#[derive(Debug, PartialEq, Eq, Hash)]
+	pub struct UITextSelectionRect;
+);
+
+extern_class!(
 	/// `UIPasteboard`.
 	#[unsafe(super(NSObject))]
 	#[derive(Debug, PartialEq, Eq, Hash)]
@@ -330,6 +337,18 @@ extern_protocol!(
 	/// `UIPencilInteractionDelegate`: Apple Pencil double taps and squeezes
 	/// (every method optional; iOS 12.1+).
 	pub unsafe trait UIPencilInteractionDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UIScribbleInteractionDelegate`: where Apple Pencil may write into a
+	/// text-input view (every method optional; iOS 14+).
+	pub unsafe trait UIScribbleInteractionDelegate: NSObjectProtocol {}
+);
+
+extern_protocol!(
+	/// `UIIndirectScribbleInteractionDelegate`: the text fields drawn inside
+	/// a view that Apple Pencil may write into (iOS 14+).
+	pub unsafe trait UIIndirectScribbleInteractionDelegate: NSObjectProtocol {}
 );
 
 /// `[UIApplication sharedApplication]`.

@@ -551,17 +551,18 @@ pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
 #[derive(Debug, Default)]
 pub struct HostSync {
 	/// Cursor shape.
-	cursor: Option<platform::Cursor>,
+	cursor:     Option<platform::Cursor>,
 	/// The input method is on for the focused text input.
-	ime:    Option<bool>,
-	/// Focused field caret (CSS px).
-	caret:  Option<[f32; 4]>,
+	ime:        Option<bool>,
+	/// The focused text input as last pushed.
+	text_input: Option<platform::TextInput>,
 }
 
 impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
 	/// injected pointer events), whether the focused text input takes the
-	/// input method ([`Document::set_ime`]), its caret, copied text, the
+	/// input method ([`Document::set_ime`]), its caret (with the focused
+	/// field's text and glyphs for a host that reads fields), copied text, the
 	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
 	/// while typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
@@ -569,6 +570,7 @@ impl HostSync {
 	/// ([`stencil_kit::TooltipLayer`]).
 	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
 		let ime = doc.focused().is_none_or(|n| doc.ime(n));
+		let text_input = convert::text_input(doc, host.reads_text_fields());
 		let input = &mut doc.input;
 		let shape = convert::cursor(input.cursor);
 		if cursor && self.cursor != Some(shape) {
@@ -581,15 +583,9 @@ impl HostSync {
 			self.ime = Some(ime);
 			host.set_ime(ime);
 		}
-		if self.caret != input.caret {
-			self.caret = input.caret;
-			let rect = input.caret.map(|[x, y, w, h]| platform::Rect {
-				x:      f64::from(x),
-				y:      f64::from(y),
-				width:  f64::from(w),
-				height: f64::from(h),
-			});
-			host.set_text_input(rect);
+		if self.text_input != text_input {
+			host.set_text_input(text_input.as_ref());
+			self.text_input = text_input;
 		}
 		let html = input.copied_html.take();
 		if let Some(text) = input.copied.take() {

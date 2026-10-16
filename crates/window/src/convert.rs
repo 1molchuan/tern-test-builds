@@ -1,15 +1,18 @@
 //! Platform → document conversions: input events, keys, modifiers, editing
 //! commands, drag and drop, system events, web view reports; and document →
-//! platform cursors, drags and web view commands.
+//! platform cursors, text input, drags and web view commands.
 
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
-	InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, PointerType, SwipeDirection,
-	WebEvent, WebNav,
+	Document, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, PointerType,
+	SwipeDirection, WebEvent, WebNav,
+	a11y::{self, accesskit},
+	gfx,
 	input::{
 		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, Pencil,
 		PencilAction, PencilGesture, ScrollPhase,
 	},
+	paint,
 };
 
 use crate::{SystemEvent, WebReport};
@@ -37,6 +40,71 @@ pub const fn host_drop_op(op: DropOp) -> platform::DropOp {
 		DropOp::Move => platform::DropOp::Move,
 		DropOp::Link => platform::DropOp::Link,
 	}
+}
+
+/// Document → platform rect (CSS px are view points).
+fn host_rect(rect: gfx::Rect) -> platform::Rect {
+	platform::Rect {
+		x:      f64::from(rect.x),
+		y:      f64::from(rect.y),
+		width:  f64::from(rect.w),
+		height: f64::from(rect.h),
+	}
+}
+
+/// The document's text input as the host takes it (`None`: off): the
+/// focused input's caret and, for a host that reads fields (`fields`), the
+/// focused text field when it takes handwriting
+/// ([`Document::takes_handwriting`]).
+pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
+	let [x, y, w, h] = doc.input.caret?;
+	let field = doc
+		.focused()
+		.filter(|&node| fields && doc.takes_handwriting(node))
+		.map(|node| text_field(doc, node));
+	Some(platform::TextInput { caret: host_rect(gfx::Rect::new(x, y, w, h)), field })
+}
+
+/// Text field `node` as the host's text system reads it, named by its
+/// accessibility id ([`text_field_node`] reads it back).
+fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
+	let input = &doc.node(node).input;
+	let lines = doc
+		.field_lines(node)
+		.into_iter()
+		.map(|line| platform::TextLine {
+			rect:  host_rect(line.rect),
+			stops: line
+				.stops
+				.into_iter()
+				.map(|(at, x)| (at, f64::from(x)))
+				.collect(),
+		})
+		.collect();
+	platform::TextField {
+		id: a11y::node_id(node).0,
+		frame: host_rect(paint::client_rect(doc, node)),
+		text: input.value.clone(),
+		selection: (input.anchor, input.caret),
+		lines,
+	}
+}
+
+/// The text fields taking handwriting in `rect` as the host names them.
+pub fn text_fields(doc: &Document, rect: platform::Rect) -> Vec<platform::TextFieldFrame> {
+	let rect = gfx::Rect::new(rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
+	doc.handwriting_fields(rect)
+		.into_iter()
+		.map(|(node, frame)| platform::TextFieldFrame {
+			id:    a11y::node_id(node).0,
+			frame: host_rect(frame),
+		})
+		.collect()
+}
+
+/// The live text field the host names `id`.
+pub fn text_field_node(doc: &Document, id: u64) -> Option<NodeId> {
+	a11y::element(doc, accesskit::NodeId(id))
 }
 
 /// A platform web view report as a driver delivers it.
@@ -432,6 +500,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::Text(text) => InputEvent::Text(text),
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
 		Event::Command(command) => InputEvent::Command(edit_command(command)),
+		Event::SelectText { anchor, focus } => InputEvent::Select { anchor, focus },
 		Event::WindowFocus(focused) => InputEvent::WindowFocus(focused),
 		Event::DragEnter { pos, kinds, allowed, mods } => InputEvent::DragEnter {
 			x:       pos.x as f32,
@@ -478,6 +547,8 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged
 		| Event::ShareFinished(_)
+		| Event::FindTextFields { .. }
+		| Event::FocusTextField { .. }
 		| Event::WebView { .. } => return None,
 	})
 }

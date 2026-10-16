@@ -22,7 +22,7 @@ use super::{
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps,
 	DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
-	Progress, Rect, SaveDialog, ShareData, Size, Tray, WebNav, WebViewId,
+	Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the view, its
@@ -143,15 +143,31 @@ impl Host {
 	/// No-op: there is no titlebar.
 	pub const fn titlebar_double_click(&mut self) {}
 
-	/// Focuses (`Some`, caret rect in view points) or blurs (`None`) text
-	/// input. While focused, typing, the software keyboard (shown once the
-	/// user touches the view) and IMEs arrive as
+	/// Focuses (`Some`) or blurs (`None`) text input. While focused, typing,
+	/// the software keyboard (shown once the user touches the view), IMEs
+	/// and Apple Pencil's handwriting arrive as
 	/// [`Event::Text`](crate::Event::Text),
-	/// [`Event::Preedit`](crate::Event::Preedit), keys and
-	/// [`Event::Command`](crate::Event::Command)s; the caret rect places the
-	/// IME candidates. Hardware keys arrive either way.
-	pub fn set_text_input(&mut self, caret: Option<Rect>) {
-		self.view.set_text_input(caret);
+	/// [`Event::Preedit`](crate::Event::Preedit),
+	/// [`Event::SelectText`](crate::Event::SelectText), keys and
+	/// [`Event::Command`](crate::Event::Command)s; the caret places the IME
+	/// candidates. Apple Pencil writes only inside [`TextInput::field`] (and
+	/// the fields [`Self::set_text_fields`] names): call again whenever its
+	/// value, selection or layout changes. Hardware keys arrive either way.
+	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
+		self.view.set_text_input(input);
+	}
+
+	/// Always `true`: `UIKit`'s text system reads the focused field, which
+	/// Apple Pencil writes into, scratches words out of and selects by its
+	/// glyphs (Scribble).
+	pub const fn reads_text_fields(&self) -> bool {
+		true
+	}
+
+	/// Answers [`Event::FindTextFields`](crate::Event::FindTextFields): the
+	/// text fields in its rect Apple Pencil may write into.
+	pub fn set_text_fields(&mut self, fields: &[TextFieldFrame]) {
+		self.view.set_text_fields(fields);
 	}
 
 	/// Turns input methods on (the default) or off for focused text input:
