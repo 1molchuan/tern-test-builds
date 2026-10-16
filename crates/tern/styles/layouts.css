@@ -95,6 +95,7 @@ html.lay-studio {
 	--tb-btn-r: 8px;
 }
 #tabbar .icon-btn {
+	flex: none;
 	width: var(--tb-btn);
 	height: var(--tb-btn);
 	border-radius: var(--tb-btn-r);
@@ -768,8 +769,9 @@ html.lay-float {
    tabs as text in a 40px bar with the pane tools, 6px clear of the
    window's top and the cards like the cards' own gaps; the tabs clear
    the traffic lights (--tl-inset, window px). Crowded tabs shrink to
-   120px (one narrower to start with keeps its width: the width is the
-   floor, its content the basis), then scroll */
+   120px, then scroll; a tab is never narrower, as in Chrome (a `width`
+   floor would let shorter tabs keep their own width, but sizes the strip
+   to the floors, leaving the bar's free space unused) */
 html.lay-tiles {
 	#tabbar {
 		top: 0;
@@ -782,9 +784,7 @@ html.lay-tiles {
 		align-self: stretch;
 	}
 	.tt {
-		flex: 0 1 content;
-		width: 120px;
-		min-width: auto;
+		min-width: 120px;
 	}
 	.tb-add {
 		margin-left: 2px;
