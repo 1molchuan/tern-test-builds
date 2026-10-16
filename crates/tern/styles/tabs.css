@@ -344,13 +344,13 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 		color: var(--t1);
 	}
 	/* a headed pane is dragged by its header (stage.rs head_press), so no grip */
-	.tn-pane.multi & {
+	.tn-pane & {
 		display: grid;
 	}
-	.tn-pane.multi.headed & {
+	.tn-pane.headed & {
 		display: none;
 	}
-	.tn-stage .tn-pane.multi:hover &,
+	.tn-stage .tn-pane:hover &,
 	html.tn-dragging .tn-pane.lifted & {
 		opacity: 1;
 	}
@@ -863,6 +863,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 .tt.drop,
 .nav-row.drop,
 .tn-session-tab.drop,
+#tabbar .tb-add.drop,
 .tn-vt .nav-head.drop {
 	background: rgb(from var(--accent) r g b/12%);
 	box-shadow: inset 0 0 0 1.5px rgb(from var(--accent) r g b/70%);

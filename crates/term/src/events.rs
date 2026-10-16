@@ -10,7 +10,7 @@ use crate::{
 	notify::{Notification, ProgressState},
 	pointer::PointerShape,
 	status::Record,
-	surface::SurfaceId,
+	surface::{NamedMedia, SurfaceId},
 	transfer::TransferRequest,
 };
 
@@ -119,6 +119,11 @@ pub enum Event {
 	/// A TSP surface opened, applied a frame, changed state, was adopted, or
 	/// was dropped ([`crate::Surfaces::get`] then answers `None`).
 	SurfaceChanged(SurfaceId),
+	/// A frame added a `media` node naming a file (with its subtree) or
+	/// pointed one at another file. An embedder that shows such files as
+	/// they were when named (not when they scroll into view) reads it now.
+	/// A restored snapshot names none: its files may have changed since.
+	MediaNamed(NamedMedia),
 	/// APC `cmp;q`: the shell asks for a native completion popover. Only the
 	/// window showing the pane answers, with [`crate::completion::ack`] and
 	/// then [`crate::completion::pick`] or [`crate::completion::dismiss`].

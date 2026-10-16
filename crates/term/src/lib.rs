@@ -94,9 +94,10 @@ pub use self::{
 		join_history, split_history,
 	},
 	surface::{
-		Blob, Document, Kind, Node, ProgramFeatures, ProgramPalette, ProgramSheet, RelayedBlob,
-		Reveal, RevealAt, ScrollBy, ScrollRequest, Surface, SurfaceEnv, SurfaceId, SurfaceMode,
-		SurfaceState, Surfaces, TermProgram, blob_cache::prune as prune_blob_cache, wire::tsp_chunks,
+		Blob, Document, Kind, NamedMedia, Node, ProgramFeatures, ProgramPalette, ProgramSheet,
+		RelayedBlob, Reveal, RevealAt, ScrollBy, ScrollRequest, Surface, SurfaceEnv, SurfaceId,
+		SurfaceMode, SurfaceState, Surfaces, TermProgram, blob_cache::prune as prune_blob_cache,
+		wire::tsp_chunks,
 	},
 	terminfo::QueryInfo,
 	transfer::{TransferAction, TransferDirection, TransferPath, TransferRequest},

@@ -37,8 +37,9 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, ProgramFeatures, ProgramPalette, ProgramSheet,
-		RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache,
+		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramPalette,
+		ProgramSheet, RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState,
+		Surfaces, blob_cache,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -699,12 +700,34 @@ impl Screen {
 			return;
 		};
 		let clock = self.surfaces.clock;
+		let restoring = self.surfaces_restoring;
 		let surface = self.surfaces.get_mut(key).expect("open surface");
 		let errors = surface.doc.apply_frame(ops, clock);
 		surface.seq = seq;
-		let mut named = Vec::new();
-		named_blobs(ops, &surface.doc, &mut named);
-		self.seek_blobs(named);
+		let named = named(ops, &surface.doc);
+		let media: Vec<NamedMedia> = if restoring {
+			Vec::new()
+		} else {
+			named
+				.media
+				.iter()
+				.filter_map(|&id| {
+					let node = surface
+						.doc
+						.get(id)
+						.filter(|n| matches!(n.kind(), Kind::Media))?;
+					let text = |prop| node.prop(prop).and_then(Value::as_str);
+					Some(NamedMedia {
+						surface: key,
+						node:    id.to_owned(),
+						path:    text("path").filter(|p| !p.is_empty())?.to_owned(),
+						rev:     text("rev").map(str::to_owned),
+					})
+				})
+				.collect()
+		};
+		self.seek_blobs(named.blobs);
+		self.events.extend(media.into_iter().map(Event::MediaNamed));
 		for (op, msg) in errors {
 			self.surface_reply("e", &json!({"ev": "error", "sf": sf, "s": seq, "op": op, "msg": msg}));
 		}
@@ -1478,19 +1501,35 @@ pub(super) struct Anchored {
 	pub(super) size:          (usize, usize),
 }
 
-/// Appends the blob ids that the `image` nodes a frame's `ops` add (with
-/// their subtrees) or point elsewhere (`set`) name; `doc` is the document
-/// after the frame.
-fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
-	/// The ids the image nodes of wire subtree `node` name.
-	fn subtree<'a>(node: &'a Value, out: &mut Vec<&'a str>) {
-		if node.get("k").and_then(Value::as_str) == Some(Kind::Image.as_str())
+/// What the nodes a frame's ops add (with their subtrees) or point
+/// elsewhere (`set`) name ([`named`]).
+#[derive(Default)]
+struct Named<'a> {
+	/// The blob ids of `image` nodes.
+	blobs: Vec<&'a str>,
+	/// The ids of `media` nodes (each names a file).
+	media: Vec<&'a str>,
+}
+
+/// What the `image` and `media` nodes a frame's `ops` add (with their
+/// subtrees) or point elsewhere (`set` of an image's `blob`, a media node's
+/// `path` or `rev`) name; `doc` is the document after the frame.
+fn named<'a>(ops: &'a [Value], doc: &Document) -> Named<'a> {
+	/// What the nodes of wire subtree `node` name.
+	fn subtree<'a>(node: &'a Value, out: &mut Named<'a>) {
+		let kind = node.get("k").and_then(Value::as_str);
+		if kind == Some(Kind::Image.as_str())
 			&& let Some(blob) = node
 				.get("p")
 				.and_then(|p| p.get("blob"))
 				.and_then(Value::as_str)
 		{
-			out.push(blob);
+			out.blobs.push(blob);
+		}
+		if kind == Some(Kind::Media.as_str())
+			&& let Some(id) = node.get("id").and_then(Value::as_str)
+		{
+			out.media.push(id);
 		}
 		for child in node
 			.get("c")
@@ -1501,6 +1540,7 @@ fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
 			subtree(child, out);
 		}
 	}
+	let mut out = Named::default();
 	for op in ops {
 		let Some(args) = op.as_array() else {
 			continue;
@@ -1508,27 +1548,25 @@ fn named_blobs<'a>(ops: &'a [Value], doc: &Document, out: &mut Vec<&'a str>) {
 		match args.first().and_then(Value::as_str) {
 			Some("add") => {
 				if let Some(node) = args.get(4) {
-					subtree(node, out);
+					subtree(node, &mut out);
 				}
 			},
 			Some("set") => {
-				let image = args
-					.get(1)
-					.and_then(Value::as_str)
-					.and_then(|id| doc.get(id))
-					.is_some_and(|node| matches!(node.kind(), Kind::Image));
-				if image
-					&& let Some(blob) = args
-						.get(2)
-						.and_then(|p| p.get("blob"))
-						.and_then(Value::as_str)
-				{
-					out.push(blob);
+				let (Some(id), Some(props)) = (args.get(1).and_then(Value::as_str), args.get(2)) else {
+					continue;
+				};
+				match doc.get(id).map(|node| node.kind()) {
+					Some(Kind::Image) => out.blobs.extend(props.get("blob").and_then(Value::as_str)),
+					Some(Kind::Media) if props.get("path").is_some() || props.get("rev").is_some() => {
+						out.media.push(id);
+					},
+					_ => {},
 				}
 			},
 			_ => {},
 		}
 	}
+	out
 }
 
 /// Starts the next op of the snapshot frame `frame` (`…"ops":[…` so far).

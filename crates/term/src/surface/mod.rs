@@ -358,6 +358,21 @@ pub struct RelayedBlob {
 	pub bytes: Arc<[u8]>,
 }
 
+/// A file a `media` node names, as a frame named it
+/// ([`crate::Event::MediaNamed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedMedia {
+	/// The node's surface.
+	pub surface: SurfaceId,
+	/// The node's id.
+	pub node:    String,
+	/// The file, as the program wrote it: absolute, or relative to the
+	/// pane's directory.
+	pub path:    String,
+	/// The git object shown instead of the file on disk.
+	pub rev:     Option<String>,
+}
+
 /// The lowercase hex sha256 of `bytes`: a blob's id.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 	use sha2::Digest as _;

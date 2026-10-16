@@ -78,7 +78,7 @@ html.tn-phone {
 		padding-bottom: 0;
 	}
 	.tn-stage .tn-pane.multi:is(.on, .was) > :is(.tn-head, .tn-body)::before,
-	.tn-pane.multi .tn-grip {
+	.tn-grip {
 		display: none;
 	}
 	/* a chat's composer at a phone's type size. At rest it is an island a

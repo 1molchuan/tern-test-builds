@@ -1003,6 +1003,9 @@ pub struct Session {
 	/// This machine's daemon broadcast its plugin catalog: the window's
 	/// plugins reload too ([`Self::take_window_reload`]).
 	window_reload:         bool,
+	/// Files `media` nodes named since the last [`Self::take_named_media`],
+	/// with their pane, oldest first.
+	named_media:           Vec<(u64, stencil_term::NamedMedia)>,
 	/// Where a new block that would split the focused pane lands instead:
 	/// the New tab button's block strip runs a block's command with it set
 	/// (`view::addstrip::open_block`), for a tab of its own or a pane's side
@@ -1132,6 +1135,7 @@ impl Session {
 			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
 			window_reload: false,
+			named_media: Vec::new(),
 			landing: Landing::Beside,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
@@ -3486,6 +3490,13 @@ impl Session {
 			|| self.mirrors_backlogged()
 	}
 
+	/// The files `media` nodes named since the last call, with their pane,
+	/// oldest first: [`crate::view::surface_media`] reads them right away
+	/// (in panes out of sight too), so they show as they were when named.
+	pub fn take_named_media(&mut self) -> Vec<(u64, stencil_term::NamedMedia)> {
+		std::mem::take(&mut self.named_media)
+	}
+
 	/// Parses queued output of every pane, handles what the programs asked
 	/// for and notices exits; says what changed.
 	pub fn poll(&mut self) -> Polled {
@@ -3768,6 +3779,7 @@ impl Session {
 					Event::TransferRequest(request) => {
 						term.respond(|s| s.permit_transfer(&request.id, false));
 					},
+					Event::MediaNamed(named) => self.named_media.push((pane.id, named)),
 					_ => {},
 				}
 			}

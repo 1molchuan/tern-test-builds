@@ -18,7 +18,8 @@
 //! tools, which `layouts.css` (studio: `studio.css`) places and styles per
 //! layout (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
-//! (`panedrag::attach_tab`) and are dragged to new places
+//! (`panedrag::attach_tab`), the new-tab button takes one into a tab of its
+//! own (`panedrag::attach_space`), and tabs are dragged to new places
 //! ([`tabdrag`]). `#statusline` holds the focused pane's
 //! directory, last run, scrollback and size while the status bar shows
 //! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
@@ -616,6 +617,7 @@ pub fn mount(app: &mut Tern) {
 	ui.add_class(s.run, "idle");
 	ui.set_attr(dot, "aria-hidden", "true");
 	let add = super::addstrip::mount(ui, r.add, r.blocks);
+	panedrag::attach_space(ui, r.add, None);
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
@@ -1165,8 +1167,10 @@ fn fill(
 		_ => {
 			ui.clear_children(item.fc);
 			if let Some((lead, others)) = row.faces.split_last() {
-				for card in others {
-					deck::face(ui, item.fc, card);
+				// Faces further from the title pulse earlier (deck.css).
+				for (i, card) in others.iter().enumerate() {
+					let face = deck::face(ui, item.fc, card);
+					ui.style(face).var("--ahead", others.len() - i);
 				}
 				let face = deck::face(ui, item.fc, lead);
 				ui.add_class(face, "lead");

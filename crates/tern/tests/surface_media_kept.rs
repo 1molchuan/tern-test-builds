@@ -1,9 +1,11 @@
-//! A picture a transcript's `media` node showed outlives its file, end to
+//! A picture a transcript's `media` node named outlives its file, end to
 //! end on a headless Tern: an inline surface's slot shows a PNG, the PNG is
 //! deleted, and the node is removed and added again (a remount, as
 //! scrolling it away and back does): the picture shows again. Before, the
-//! new slot read the file again and showed "Not found". A screen surface's
-//! slot (an app's live view) still reads its file again.
+//! new slot read the file again and showed "Not found". A node named while
+//! its pane is out of sight shows its picture too, though the file went
+//! before the pane showed: its slot never mounted to read it. A screen
+//! surface's slot (an app's live view) still reads its file again.
 //!
 //! Headless ([`hermetic::session`]).
 
@@ -73,6 +75,33 @@ fn remount(session: &mut Session<Tern>, out: &Path, role: &str, mode: &str) -> (
 	slots(session, role)
 }
 
+/// Plays surface `role`'s recording into the focused pane at its pace,
+/// its `media` node of a PNG arriving once another tab hides the pane;
+/// deletes the PNG, shows the pane again: its slots after ([`slots`]).
+fn named_out_of_sight(session: &mut Session<Tern>, out: &Path, role: &str) -> (usize, usize) {
+	let png = out.join(format!("{role}.png"));
+	std::fs::write(&png, PNG).expect("png");
+	let shot = json!({"id": "shot", "k": "media", "p": {"path": png}});
+	let recording = [
+		json!({"t": 0, "dir": "out", "verb": "o", "body": {"id": role, "mode": "inline", "role": role}}),
+		json!({"t": 1000, "dir": "out", "verb": "f", "body": {"sf": role, "s": 1, "ops": [
+			["add", "main", role, null, {"id": "main", "k": "col", "c": [shot]}],
+		]}}),
+	]
+	.map(|record| format!("{record}\n"))
+	.concat();
+	let file = out.join(format!("{role}.jsonl"));
+	std::fs::write(&file, recording).expect("recording");
+	run(session, &format!("surface-play {:?} paced", file.display().to_string()));
+	run(session, "tab new");
+	run(session, "wait 2000");
+	run(session, "media wait");
+	std::fs::remove_file(&png).expect("png deleted");
+	run(session, "tab 1");
+	run(session, "media wait");
+	slots(session, role)
+}
+
 #[test]
 fn a_transcript_picture_outlives_its_file() {
 	let mut session = hermetic::session("surface-media-kept");
@@ -93,5 +122,10 @@ fn a_transcript_picture_outlives_its_file() {
 		remount(&mut session, &out, "kept.screen", "screen"),
 		(0, 1),
 		"the app reads its file again: Not found"
+	);
+	assert_eq!(
+		named_out_of_sight(&mut session, &out, "kept.hidden"),
+		(1, 0),
+		"the picture named in a tab not shown"
 	);
 }

@@ -876,6 +876,51 @@ fn images_naming_unheld_blobs_read_the_blob_cache_or_report_them_once() {
 }
 
 #[test]
+fn frames_report_the_files_media_nodes_name_and_restores_none() {
+	let config = Config { surfaces: true, ..Config::default() };
+	let mut s = Screen::with_config(20, 4, config.clone());
+	s.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	let media = |id: &str, p: Value| json!({"id": id, "k": "media", "p": p});
+	let named = |s: &mut Screen| {
+		s.take_events()
+			.into_iter()
+			.filter_map(|e| match e {
+				crate::Event::MediaNamed(m) => Some((m.node, m.path, m.rev)),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+	};
+	let n = |node: &str, path: &str, rev: Option<&str>| {
+		(node.to_owned(), path.to_owned(), rev.map(str::to_owned))
+	};
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				media("a", json!({"path": "a.png"})),
+			]}],
+			["add", "b", "main", null, media("b", json!({"path": "b.png", "rev": "HEAD"}))],
+			["add", "c", "main", null, media("c", json!({"path": ""}))],
+		]}),
+	));
+	assert_eq!(named(&mut s), [n("a", "a.png", None), n("b", "b.png", Some("HEAD"))]);
+	// Pointing a node at another file names it again; other props, and
+	// `path` on another kind, don't.
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [
+			["set", "a", {"path": "shot.png"}],
+			["set", "b", {"link": "pair"}],
+			["set", "main", {"path": "not media"}],
+		]}),
+	));
+	assert_eq!(named(&mut s), [n("a", "shot.png", None)]);
+	let mut copy = Screen::restore(&s.save(), config).expect("restores");
+	assert!(named(&mut copy).is_empty(), "a restore names nothing");
+}
+
+#[test]
 fn mirrors_ask_their_host_for_blobs_they_lack_and_store_what_comes() {
 	use std::sync::Arc;
 

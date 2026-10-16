@@ -2,8 +2,9 @@
 //!
 //! **Handles.** The grid itself owns the mouse (selection, and mouse
 //! reporting for full-screen programs), so an ⌥-drag would fight both;
-//! instead each pane of a split tab shows a small grip (`.tn-grip`, top
-//! center) on hover, which is the handle. A press on
+//! instead each pane shows a small grip (`.tn-grip`, top center) on hover,
+//! which is the handle; a tab's only pane has one too, so it can merge into
+//! another tab (its own tab closes). A press on
 //! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
 //! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
 //! `tern-pane:<id>` text. A click on the grip (no drag) opens the pane menu
@@ -17,8 +18,9 @@
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
-//! The session button and the vertical list's session heads take it into a
-//! new tab of that session ([`attach_space`]); the parked panes' pile on the
+//! The New tab button (+), the session button and the vertical list's
+//! session heads take it into a new tab of that session ([`attach_space`]);
+//! the parked panes' pile on the
 //! stage's bottom edge parks it (`park`). A card dragged out of the pile is
 //! a parked pane on the same drag: it lands as a pane does, a swap parking
 //! the pane it lands on. A pane dropped on itself or
@@ -220,7 +222,7 @@ pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 }
 
 /// Makes element `node` take dropped panes into a new tab of space `space`
-/// (`None`: the current one, for the tab bar's session button).
+/// (`None`: the current one, for the tab bar's New tab and session buttons).
 pub fn attach_space(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, space: Option<u64>) {
 	let over = move |app: &mut Tern, ev: &mut Event| {
 		let Some(pane) = accepts(app, ev) else {

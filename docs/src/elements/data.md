@@ -764,10 +764,12 @@ there is copied to this machine first, for the platform's reader or player.
 the index (stage 0). The repository is the one holding the file's directory, read on the machine it is on, so Git
 LFS pointers resolve from that machine's LFS store. Without `rev`, the working-tree file shows.
 
-**Snapshots.** Once a picture, SVG or model shows, Tern keeps the bytes it read. When the node scrolls back into
-view, or is removed and added again with the same `id` and `path`, Tern shows those bytes without reading the file
-again, so a screenshot your program has since deleted or overwritten still shows as it was. This lasts until the
-surface goes. Nodes of a `screen` surface keep nothing: they read the file again every time.
+**Snapshots.** Tern reads a picture, SVG or model when the frame naming it arrives, even in a pane out of sight or
+far up a transcript, and keeps the bytes. When the node comes into view, scrolls back into it, or is removed and
+added again with the same `id` and `path`, Tern shows those bytes without reading the file again, so a screenshot
+your program deletes or overwrites right after naming it still shows as it was. This lasts until the surface goes.
+Files shown from disk (PDF, video, audio), `rev` nodes, and a transcript Tern restores after it restarts are read
+when they show. Nodes of a `screen` surface keep nothing: they read the file again every time.
 
 **Compare.** `media` nodes of one surface with the same `link` pan and zoom together: zooming into the left of a
 before/after pair zooms the right to the same place.
