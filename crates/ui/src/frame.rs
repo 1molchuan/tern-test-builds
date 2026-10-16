@@ -4,9 +4,9 @@ use web_time::Instant;
 
 use crate::{Document, HasUi, NodeId, anim, gfx, input, layout, paint, style, text};
 
-/// Finishes a host's open layout batch, refitting after measurement commits
-/// until stable before painting. An oscillating fit yields after four rounds
-/// and requests another frame instead of blocking the UI.
+/// Finishes a host's open layout batch and refits committed measurements.
+///
+/// An oscillating fit yields after four rounds and requests another frame.
 ///
 /// # Panics
 /// Panics when the host has not called [`Document::begin_layout_batch`].
@@ -177,7 +177,7 @@ impl Document {
 	/// provisional item sizes are not published until
 	/// [`Self::end_layout_batch`]. Batches nest; hosts must finish each one
 	/// before presenting the frame.
-	pub fn begin_layout_batch(&mut self) {
+	pub const fn begin_layout_batch(&mut self) {
 		self.layout_batch += 1;
 	}
 

@@ -300,6 +300,11 @@ pub struct NodePaint {
 	style:             Option<Rc<ComputedStyle>>,
 	/// What painting reads of `style` ([`look::Look::of_node`]).
 	look:              look::Look,
+	/// The look of a computed style newer than `style`, derived by a read
+	/// before a repaint refreshes `look` (a restyle changing nothing that
+	/// paints swaps the style without asking for one), held like `style`;
+	/// dropped when `look` is refreshed.
+	memo:              RefCell<Option<(Rc<ComputedStyle>, look::Look)>>,
 	/// Paragraph bounds and inline ancestors with each paragraph's resolved
 	/// spans and baked glyph runs, retained across unchanged content and
 	/// scroll-only repaints.
@@ -433,6 +438,10 @@ struct Fragmented {
 	id:         gfx::FragmentId,
 	/// The last recording.
 	last:       Option<Arc<gfx::Fragment>>,
+	/// The recording before `last` while the root records build after
+	/// build: the renderer still holds `last` when the next one records, but
+	/// has let this one go, so its buffers record the next.
+	spare:      Option<Arc<gfx::Fragment>>,
 	/// Version of the last recording made for `id` (0 before any): the next
 	/// one takes the version after it, also across a fragment turned off
 	/// and on again, so the renderer replans its canvas.
@@ -445,7 +454,8 @@ struct Fragmented {
 	/// Something `last` shows changed without a repaint in the subtree (an
 	/// image it samples, a mirror extension's source raster).
 	stale:      bool,
-	/// The images `last` samples, with their versions then.
+	/// The images `last` samples itself (not through the fragments it
+	/// references, which list their own), with their versions then.
 	images:     Vec<(gfx::ImageId, Option<u64>)>,
 	/// The build that last referenced or recorded it.
 	used:       u64,
@@ -469,6 +479,7 @@ impl Fragmented {
 		Self {
 			id,
 			last: None,
+			spare: None,
 			version,
 			generation: 0,
 			scale: 0.0,
@@ -830,7 +841,7 @@ fn update(doc: &Document, plan: &mut order::Plan, built: Option<Key>) -> Option<
 			}
 		},
 		(Some(_), Some(_)) => {
-			plan.patch(doc, changed.iter().copied());
+			plan.patch(doc, &changed);
 			#[cfg(test)]
 			{
 				let mut fresh = order::Plan::default();
@@ -861,11 +872,17 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 		plan.take_shifted(|_| {});
 		return;
 	}
+	// Boxes moved together (a scrolled list's rows and their contents) share
+	// ancestors: each is walked once, as are those above it.
+	let mut walked = rustc_hash::FxHashSet::default();
 	let kept = plan.take_shifted(|node| {
 		if !doc.contains(node) {
 			return;
 		}
 		for at in doc.ancestors(node) {
+			if !walked.insert(at) {
+				break;
+			}
 			if let Some(state) = fragments.get_mut(&at) {
 				state.stale = true;
 			}
@@ -1851,6 +1868,7 @@ mod tests {
 	fn forget(doc: &mut Document) {
 		for (_, n) in doc.nodes.iter_mut() {
 			n.paint.style = None;
+			*n.paint.memo.get_mut() = None;
 		}
 		doc.paint.order.built.set(None);
 	}

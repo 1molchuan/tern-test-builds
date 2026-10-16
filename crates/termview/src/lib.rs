@@ -1708,7 +1708,8 @@ impl Grid {
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
 		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
 		let font = self.font;
-		ui.resolve_styles(self.probe);
+		// The flush resolves the probe wherever the grid shows; where it does
+		// not (a hidden tab's deferred styles), it has no box and nothing fits.
 		ui.flush();
 		let probe = &ui.node(self.probe).style.computed;
 		let refaced = !self.face.as_ref().is_some_and(|face| face.is(probe));

@@ -113,7 +113,7 @@ impl Fenwick {
 		tree.push(0.0);
 		tree.extend(values);
 		for i in 1..=n {
-			let j = i + (i & i.wrapping_neg());
+			let j = i + i.isolate_lowest_one();
 			if j <= n {
 				let v = tree[i];
 				tree[j] += v;
@@ -127,7 +127,7 @@ impl Fenwick {
 		let mut i = index + 1;
 		while i < self.tree.len() {
 			self.tree[i] += delta;
-			i += i & i.wrapping_neg();
+			i += i.isolate_lowest_one();
 		}
 	}
 
@@ -363,10 +363,9 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				.zip(&previous.items)
 				.all(|(item, old)| item.key == old.key);
 		if !same_order {
-			previous.sync(
-				self.items.iter().map(|item| (item.key.clone(), item.stamp)),
-				|i, _| self.items[i].estimate,
-			);
+			previous.sync(self.items.iter().map(|item| (item.key.clone(), item.stamp)), |i, _| {
+				self.items[i].estimate
+			});
 		}
 		for (i, item) in self.items.iter().enumerate() {
 			if same_order {
@@ -783,9 +782,9 @@ mod tests {
 		let last = rooms.iter().rposition(|&r| r).unwrap_or(0);
 		let mut tops = vec![0.0];
 		let mut top = 0.0;
-		for i in 0..list.len() {
+		for (i, &room) in rooms.iter().enumerate() {
 			top += list.extent(i);
-			if i < last && rooms[i] {
+			if i < last && room {
 				top += list.gap();
 			}
 			tops.push(top);

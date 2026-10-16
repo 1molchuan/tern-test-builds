@@ -4224,10 +4224,11 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 		.ui
 		.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
 	pane.sync();
-	let row_at = |pane: &Pane| pane.app.ui.rect(all(pane, "#pk-a17")[0]).y;
+	let row_at = |pane: &Pane| {
+		pane.app.ui.offset_in(all(pane, "#pk-a17")[0], list)[1] - pane.app.ui.node(list).scroll[1]
+	};
 	let before = row_at(&pane);
-	let viewport = pane.app.ui.rect(list);
-	assert!(before >= viewport.y && before < viewport.bottom(), "the row is visible");
+	assert!(before >= 0.0 && before < pane.app.ui.client_size(list)[1], "the row is visible");
 	pane.frame(json!([["set", "pk", {"items": items(0.2)}]]));
 	pane.sync();
 	assert_eq!(row_at(&pane), before, "a cost tick keeps the visible row in place");
@@ -4237,7 +4238,8 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 	assert_eq!(row_at(&pane), before, "prepending keeps the visible row in place");
 	pane.frame(json!([["set", "pk", {"selected": "a1"}]]));
 	pane.sync();
-	let selected = pane.app.ui.rect(all(&pane, "#pk-a1")[0]);
+	let selected = all(&pane, "#pk-a1")[0];
+	let selected = pane.app.ui.rect(selected);
 	let viewport = pane.app.ui.rect(list);
 	assert!(
 		selected.y >= viewport.y && selected.bottom() <= viewport.bottom(),
@@ -6340,9 +6342,10 @@ fn a_clamped_tool_lays_out_only_the_stacked_children_near_its_preview() {
 fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 	let mut pane = Pane::new();
 	// Wide characters wrap at twice the rows their count estimates.
-	let text: String = (0..40)
-		.map(|i| format!("let line_{i} = \"{}\";\n", "漢字".repeat(30 * (i % 3 + 1))))
-		.collect();
+	let text = (0..40).fold(String::new(), |mut text, i| {
+		writeln!(text, "let line_{i} = \"{}\";", "漢字".repeat(30 * (i % 3 + 1))).expect("source");
+		text
+	});
 	let mut blocks: Vec<Value> = (0..40)
 		.map(|i| json!({"id": format!("f{i}"), "k": "text", "p": {"text": format!("filler {i}")}}))
 		.collect();
@@ -6358,7 +6361,10 @@ fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 	// Down through the block, every line laid out and highlighted on the
 	// way (highlights landing repaint lines, not their height).
 	let mut y = 0.0;
-	while y < pane.app.ui.items_total(main) {
+	loop {
+		if y >= pane.app.ui.items_total(main) {
+			break;
+		}
 		pane.scroll_to(y);
 		pane.sync();
 		stencil_kit::highlight::settle();

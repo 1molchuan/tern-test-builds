@@ -438,8 +438,11 @@ pub(super) fn measure(tree: &mut Tree<'_>, k: AnonKey, inputs: LayoutInput) -> L
 		a.atomics[i].margin = margin;
 	}
 	if changed {
-		// The boxes' sizes are part of the shaped content.
-		a.shaped = None;
+		// The boxes' sizes are part of the shaped content (updated in place,
+		// the text stays shaped) and of every paragraph laid out from it.
+		if let Some(shaped) = &mut a.shaped {
+			shaped.resize_boxes(&a.items);
+		}
 		a.results.clear();
 	}
 	let mut index = a.paragraph_at(&mut tree.doc.fonts, limit);

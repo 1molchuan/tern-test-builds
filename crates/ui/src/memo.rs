@@ -41,6 +41,9 @@ pub struct Memos {
 	pending: Vec<NodeId>,
 }
 
+/// A structural fingerprint and the content-box size it measured.
+type RememberedSize = (u64, [f32; 2]);
+
 /// What one item's elements left behind, by path within that item.
 #[derive(Default)]
 struct Memo {
@@ -48,7 +51,7 @@ struct Memo {
 	epoch: u32,
 	/// Snapshot only once per layout, while the item is still as laid out.
 	pass:  Option<u64>,
-	sizes: FxHashMap<u64, (u64, [f32; 2])>,
+	sizes: FxHashMap<u64, RememberedSize>,
 	lists: FxHashMap<u64, Retained>,
 }
 
@@ -187,7 +190,7 @@ fn fresh(doc: &Document, spot: Spot) -> bool {
 struct Snapshot {
 	spot:  Spot,
 	fresh: bool,
-	sizes: SmallVec<[(u64, (u64, [f32; 2])); 8]>,
+	sizes: SmallVec<[(u64, RememberedSize); 8]>,
 }
 
 /// Captures mounted metadata, never logical extents. Call before unlinking

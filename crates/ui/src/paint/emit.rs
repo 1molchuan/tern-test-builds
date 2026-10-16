@@ -352,6 +352,7 @@ impl<'a> Emitter<'a> {
 					if let Some(v) = view
 						&& root.is_none()
 						&& !self.selecting
+						&& !reaches(self.doc.node(node), geo.origin[1], &v)
 						&& !crate::glyph_effect::affects_subtree(self.doc, node)
 						&& flow_extent(self.doc, node).is_some_and(|[top, bottom]| {
 							geo.origin[1] + bottom < v.y || v.bottom() < geo.origin[1] + top
@@ -538,12 +539,18 @@ impl<'a> Emitter<'a> {
 			match state.last.take() {
 				Some(last) if current && covers => {
 					state.last = Some(Arc::clone(&last));
+					// Kept only while recording build after build.
+					state.spare = None;
 					Ok((last, [state.window.x, state.window.y]))
 				},
-				last => Err((state.id, state.version + 1, last, current)),
+				last => {
+					let images = std::mem::take(&mut state.images);
+					let spare = state.spare.take();
+					Err((state.id, state.version + 1, last, current, images, spare))
+				},
 			}
 		};
-		let (id, version, last, current) = match held {
+		let (id, version, last, current, mut images, spare) = match held {
 			Ok(last) => {
 				self.counts.reused += 1;
 				return last;
@@ -563,10 +570,21 @@ impl<'a> Emitter<'a> {
 			}
 		});
 		let size = [window.w, window.h];
-		// The last recording's buffers, unless something still holds it.
-		let mut recording = last
-			.and_then(Arc::into_inner)
-			.map_or_else(gfx::Scene::default, |last| last.scene);
+		// The last recording's buffers, unless something still holds it (the
+		// renderer, until it draws the next); then the spare's, the one before
+		// it, which the renderer let go, and the last becomes the spare.
+		let (mut recording, spare) = match last.map(Arc::try_unwrap) {
+			Some(Ok(last)) => {
+				drop(spare);
+				(last.scene, None)
+			},
+			held => {
+				let scene = spare
+					.and_then(Arc::into_inner)
+					.map_or_else(gfx::Scene::default, |spare| spare.scene);
+				(scene, held.and_then(Result::err))
+			},
+		};
 		recording.clear();
 		std::mem::swap(self.scene, &mut recording);
 		let outer = plan.geos[geo as usize];
@@ -625,8 +643,11 @@ impl<'a> Emitter<'a> {
 		(self.synced, self.view, self.snap, self.bound, self.local) = saved;
 		self.capture_omit_clips.truncate(omitted);
 		std::mem::swap(self.scene, &mut recording);
-		let mut images: Vec<(gfx::ImageId, Option<u64>)> = Vec::new();
-		for image in recording.image_dependencies() {
+		// Only the recording's own images: a fragment it references tracks
+		// its own, and one changing marks every recording containing it stale
+		// (`refresh_fragments`).
+		images.clear();
+		for image in recording.own_image_dependencies() {
 			if !images.iter().any(|&(known, _)| known == image) {
 				images.push((image, self.renderer.image_version(image)));
 			}
@@ -634,6 +655,7 @@ impl<'a> Emitter<'a> {
 		let fragment = Arc::new(gfx::Fragment { id, version, size, scene: recording });
 		if let Some(state) = self.doc.paint.fragments.borrow_mut().get_mut(&node) {
 			state.last = Some(Arc::clone(&fragment));
+			state.spare = spare;
 			state.version = version;
 			state.generation = generation;
 			state.scale = self.device;
@@ -1224,6 +1246,15 @@ pub(super) fn flow_extent(doc: &Document, node: NodeId) -> Option<[f32; 2]> {
 	let extent = measure_flow(doc, node, n);
 	n.paint.flow.set(Some((generation, extent)));
 	extent
+}
+
+/// Whether box `n`'s own border box grown by its spill, its top at `y`,
+/// reaches vertically into `view`: then so does its [`flow_extent`], which
+/// holds that span (or is unbounded), and its run is not culled whatever
+/// the rest of the extent is.
+fn reaches(n: &Node, y: f32, view: &gfx::Rect) -> bool {
+	let spill = Look::of_node(n).spill as f32;
+	!(y + (n.layout.height + spill) < view.y || view.bottom() < y + -spill)
 }
 
 /// Computes [`flow_extent`].

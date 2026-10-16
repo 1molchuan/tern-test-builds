@@ -514,7 +514,8 @@ impl Document {
 			return out;
 		}
 		let path: Vec<NodeId> = self.ancestors(element).collect();
-		let matched = sheet::match_rules(self, element, &bloom(self, &path));
+		let mut matched = Vec::new();
+		sheet::match_rules(self, element, &bloom(self, &path), &mut matched);
 		let mut blocked = Blocked::new();
 		let mut trace = Trace::new(self, element, &matched, pseudo);
 		blocked.add(&trace);
@@ -554,7 +555,7 @@ impl Document {
 			if self.nodes[ancestor].tag().is_none() {
 				continue;
 			}
-			let matched = sheet::match_rules(self, ancestor, &bloom(self, &path[i + 1..]));
+			sheet::match_rules(self, ancestor, &bloom(self, &path[i + 1..]), &mut matched);
 			let mut trace = Trace::new(self, ancestor, &matched, None);
 			self.push_inherited(&mut out, ancestor, &mut trace, &mut blocked);
 		}

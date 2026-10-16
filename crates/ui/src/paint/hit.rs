@@ -3,6 +3,7 @@
 
 use glam::Vec2;
 use rustc_hash::FxHashSet;
+use smallvec::SmallVec;
 
 use super::{
 	convert,
@@ -23,17 +24,31 @@ fn in_space(plan: &Plan, space: u32, x: f32, y: f32) -> Option<Vec2> {
 }
 
 /// Whether the viewport point passes every clip of the chain starting at
-/// `clip`.
-fn clipped_in(plan: &Plan, mut clip: u32, x: f32, y: f32) -> bool {
-	while clip != NO_CLIP {
-		let c = &plan.clips[clip as usize];
+/// `clip`. `known` holds the verdicts of the chains met so far for this
+/// point (indexed like [`Plan::clips`]): a chain ends at the first one
+/// known, and every chain walked is recorded.
+fn clipped_in(plan: &Plan, clip: u32, x: f32, y: f32, known: &mut [Option<bool>]) -> bool {
+	let mut path: SmallVec<[u32; 16]> = SmallVec::new();
+	let mut at = clip;
+	let verdict = loop {
+		if at == NO_CLIP {
+			break true;
+		}
+		if let Some(verdict) = known[at as usize] {
+			break verdict;
+		}
+		path.push(at);
+		let c = &plan.clips[at as usize];
 		match in_space(plan, c.space, x, y) {
 			Some(p) if geometry::contains_rounded(&c.rect, &c.radii, p.x, p.y) => {},
-			_ => return false,
+			_ => break false,
 		}
-		clip = c.parent;
+		at = c.parent;
+	};
+	for at in path {
+		known[at as usize] = Some(verdict);
 	}
-	true
+	verdict
 }
 
 /// The element a hit on span node `span` of an IFC resolves to (text →
@@ -74,19 +89,35 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 /// [`hit_test`] over paint order `plan`.
 pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
 	let name = Atom::new("inert");
+	// Boxes share few spaces and clip chains, mostly in runs: the point in
+	// the last space met and the verdict of every chain met are kept, and a
+	// box outside its clips is passed over without reading its node.
+	let mut clips: Vec<Option<bool>> = vec![None; plan.clips.len()];
+	let mut space: Option<(u32, Option<Vec2>)> = None;
 	for item in plan.items.iter().rev() {
 		let Item::Box { node, geo, .. } = *item else {
 			continue;
 		};
 		let geo = plan.geos[geo as usize];
-		let Some(p) = in_space(plan, geo.space, x, y) else {
+		let p = match space {
+			Some((at, p)) if at == geo.space => p,
+			_ => {
+				let p = in_space(plan, geo.space, x, y);
+				space = Some((geo.space, p));
+				p
+			},
+		};
+		let Some(p) = p else {
 			continue;
 		};
+		if !clipped_in(plan, geo.clip, x, y, &mut clips) {
+			continue;
+		}
 		let n = doc.node(node);
 		let svg = n.tag() == Some(crate::Tag::Svg) && !convert::hidden(&n.style.computed);
 		// Only `svg` shapes and inline content hit outside the border box:
-		// any other box missing the point is passed over before its clips
-		// and radii are resolved.
+		// any other box missing the point is passed over before its radii
+		// are resolved.
 		if !svg && n.layout.inline.is_none() {
 			let l = &n.layout;
 			let border = geometry::snap_rect(
@@ -96,9 +127,6 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<Node
 			if p.x < border.x || p.y < border.y || p.x >= border.right() || p.y >= border.bottom() {
 				continue;
 			}
-		}
-		if !clipped_in(plan, geo.clip, x, y) {
-			continue;
 		}
 		let g = BoxGeom::of(doc, node, geo.origin, geo.snap);
 		if svg {

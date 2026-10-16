@@ -118,10 +118,11 @@ pub(crate) mod text;
 
 pub use accesskit;
 use accesskit::{ActionRequest, TextSelection, TreeUpdate};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::{Key, KeyData};
+use smallvec::SmallVec;
 
-use crate::{Atom, ComputedStyle, Document, EventKind, NodeId, Ui, css::Property};
+use crate::{Atom, ComputedStyle, Document, EventKind, NodeId, Nodes, Ui, css::Property};
 
 /// The id of the tree's root `Window` node.
 pub const WINDOW: accesskit::NodeId = accesskit::NodeId(0);
@@ -295,6 +296,10 @@ pub struct A11yState {
 	scanned:   usize,
 	/// One of the checked changed nodes is at or inside the focus.
 	urgent:    bool,
+	/// Nodes the checks found outside the focus of the last update, each
+	/// with its parent (so a check stops at the first one it meets).
+	/// Cleared by each update and when one of them moves.
+	outside:   FxHashSet<NodeId>,
 	/// The incremental walk's state.
 	cache:     build::Cache,
 }
@@ -336,6 +341,11 @@ impl A11yState {
 	/// Records that subtree `root` was attached or detached (the `id`
 	/// references inside it resolve or stop resolving).
 	pub(crate) fn reparented(&mut self, root: NodeId) {
+		// Every ancestor of a node outside the focus is too: none of `root`'s
+		// subtree is known unless `root` is.
+		if self.outside.contains(&root) {
+			self.outside.clear();
+		}
 		let Changes::Some(record) = &mut self.changes else {
 			return;
 		};
@@ -538,6 +548,7 @@ impl Document {
 		state.focus = focus;
 		state.scanned = 0;
 		state.urgent = false;
+		state.outside.clear();
 		if retitled {
 			state.title = title.map(str::to_owned);
 		}
@@ -550,7 +561,7 @@ impl Document {
 	/// changes recorded since its last call.
 	pub fn accessibility_pending(&mut self, title: Option<&str>) -> Pending {
 		let focus = self.focused();
-		let state = &self.a11y;
+		let state = &mut self.a11y;
 		let record = match &state.changes {
 			_ if !state.cache.built() => return Pending::Urgent,
 			Changes::Off => return Pending::Urgent,
@@ -561,7 +572,7 @@ impl Document {
 		let (mut scanned, mut urgent) = (state.scanned, state.urgent);
 		if let Some(focus) = focus {
 			while !urgent && scanned < record.changed.len() {
-				urgent = self.within(record.changed[scanned], focus);
+				urgent = within(&self.nodes, &mut state.outside, record.changed[scanned], focus);
 				scanned += 1;
 			}
 		}
@@ -590,24 +601,32 @@ impl Document {
 		pending
 	}
 
-	/// Whether node `id` (live or not) is `ancestor` or inside it.
-	fn within(&self, id: NodeId, ancestor: NodeId) -> bool {
-		let mut at = Some(id);
-		while let Some(node) = at {
-			if node == ancestor {
-				return true;
-			}
-			at = self.nodes.get(node).and_then(|n| n.parent);
-		}
-		false
-	}
-
 	/// The complete accessibility tree for a window titled `title`, for
 	/// inspection: leaves [`Document::accessibility_update`]'s change tracking
 	/// alone.
 	pub fn accessibility_tree(&self, title: Option<&str>) -> TreeUpdate {
 		build::tree(self, title)
 	}
+}
+
+/// Whether node `id` (live or not) is `focus` or inside it. The walk up
+/// stops at the first node of `outside` (see [`A11yState::outside`]), where
+/// the nodes it passed join it when it does not reach `focus`.
+fn within(nodes: &Nodes, outside: &mut FxHashSet<NodeId>, id: NodeId, focus: NodeId) -> bool {
+	let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
+	let mut at = Some(id);
+	while let Some(node) = at {
+		if node == focus {
+			return true;
+		}
+		if outside.contains(&node) {
+			break;
+		}
+		path.push(node);
+		at = nodes.get(node).and_then(|n| n.parent);
+	}
+	outside.extend(path);
+	false
 }
 
 impl<A: 'static> Ui<A> {

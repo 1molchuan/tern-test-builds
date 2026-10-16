@@ -28,7 +28,7 @@
 //! alone (the one transform moving content, `-stencil-follow`, is a
 //! paint-only spring).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::{
@@ -66,6 +66,9 @@ pub struct Visibility {
 	listed:         bool,
 	/// Keys an entry of [`VisibilityState::found`].
 	cached:         bool,
+	/// The [`VisibilityState::walk`] of the last [`affected`] walk that
+	/// reached it.
+	walked:         u64,
 }
 
 /// Document-wide `content-visibility` state.
@@ -94,6 +97,9 @@ pub struct VisibilityState {
 	scratch:     Scratch,
 	/// Memoized placements, reused across checks.
 	geometry:    Geometry,
+	/// Counts [`affected`] walks: a node whose [`Visibility::walked`] equals
+	/// it was reached by the current one.
+	walk:        u64,
 }
 
 /// What [`affected`] collects, and its walk's state.
@@ -103,8 +109,6 @@ struct Scratch {
 	auto:       Vec<NodeId>,
 	/// Virtual containers to look at.
 	containers: Vec<NodeId>,
-	/// Nodes the walk reached.
-	seen:       FxHashSet<NodeId>,
 	/// The walk's stack.
 	stack:      Vec<NodeId>,
 	/// Moved boxes whose cached walk this check used.
@@ -123,6 +127,7 @@ impl Default for VisibilityState {
 			found:     FxHashMap::default(),
 			scratch:   Scratch::default(),
 			geometry:  Geometry::default(),
+			walk:      0,
 		}
 	}
 }
@@ -361,11 +366,13 @@ pub fn check(doc: &mut Document) -> bool {
 /// element costs. A box with a cached walk ([`VisibilityState::found`])
 /// is not walked; a big one walked whole is cached.
 fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool {
-	let Scratch { auto, containers, seen, stack, roots } = scratch;
+	let Scratch { auto, containers, stack, roots } = scratch;
 	auto.clear();
 	containers.clear();
-	seen.clear();
 	roots.clear();
+	// Nodes this walk reached carry its count: a stamp, not a hash set.
+	doc.visibility.walk += 1;
+	let walk = doc.visibility.walk;
 	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
 	// Walks (cached or not) collected from: past one, they may overlap.
 	let mut walks = 0_usize;
@@ -380,7 +387,7 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 		{
 			containers.push(p);
 		}
-		if !seen.insert(m) {
+		if std::mem::replace(&mut doc.nodes[m].visibility.walked, walk) == walk {
 			continue;
 		}
 		walks += 1;
@@ -412,11 +419,12 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 			if node.visibility.skipped {
 				continue;
 			}
-			for &c in &node.children {
-				if seen.insert(c) {
-					stack.push(c);
-				} else {
+			for i in 0..node.children.len() {
+				let c = doc.nodes[n].children[i];
+				if std::mem::replace(&mut doc.nodes[c].visibility.walked, walk) == walk {
 					whole = false;
+				} else {
+					stack.push(c);
 				}
 			}
 		}

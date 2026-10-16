@@ -51,6 +51,28 @@ fn content_growing_above_the_scrollport_leaves_what_shows_in_place() {
 }
 
 #[test]
+fn content_growing_inside_a_committed_virtual_item_keeps_its_paragraph() {
+	let (mut d, s, rows) = list();
+	let item = d.create(Tag::Div);
+	d.insert_before(s, item, Some(rows[0]));
+	for &row in &rows {
+		d.append(item, row);
+	}
+	d.sync_items(s, [(1, 0)], |_, _| 2000.0);
+	d.set_mounted_items(s, 0, &[item]);
+	d.flush();
+	d.scroll_to(s, 0.0, 1000.0, ScrollBehavior::Instant);
+	d.flush();
+	assert_eq!(shown_at(&d, s, rows[25]), 0.0);
+
+	grow_above(&mut d, item, &rows);
+	d.flush();
+
+	assert_eq!(d.node(s).scroll[1], 1200.0);
+	assert_eq!(shown_at(&d, s, rows[25]), 0.0, "the paragraph, not only its item, stays put");
+}
+
+#[test]
 fn content_growing_inside_a_box_that_clips_but_fits_leaves_what_shows_in_place() {
 	// A disclosure body clipping for its animation, holding all it shows.
 	let mut d = Document::new();

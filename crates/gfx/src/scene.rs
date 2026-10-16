@@ -969,6 +969,18 @@ impl Scene {
 			cmds:    self.cmds.iter(),
 			outer:   Vec::new(),
 			filters: std::slice::Iter::default().chain(std::slice::Iter::default()),
+			descend: true,
+		}
+	}
+
+	/// [`Self::image_dependencies`] without entering referenced fragments:
+	/// for recorders that track each fragment's own images separately.
+	pub fn own_image_dependencies(&self) -> impl Iterator<Item = ImageId> + '_ {
+		ImageDependencies {
+			cmds:    self.cmds.iter(),
+			outer:   Vec::new(),
+			filters: std::slice::Iter::default().chain(std::slice::Iter::default()),
+			descend: false,
 		}
 	}
 
@@ -1053,9 +1065,23 @@ impl Scene {
 			return;
 		}
 		let (stroke, stroke_key) = path.stroke_style(stroke);
+		self.stroke_path_styled(path, &stroke, stroke_key, transform, paint);
+	}
+
+	/// [`Self::stroke_path`] with a style of positive finite width that
+	/// `path` interned already (`Path::stroke_style`), for retained drawings
+	/// that stroke it every build.
+	pub(crate) fn stroke_path_styled(
+		&mut self,
+		path: &crate::Path,
+		stroke: &Arc<tiny_skia::Stroke>,
+		stroke_key: u64,
+		transform: glam::Affine2,
+		paint: &Paint,
+	) {
 		self.cmds.push(Cmd::StrokePath {
 			path: path.clone(),
-			stroke,
+			stroke: Arc::clone(stroke),
 			stroke_key,
 			transform,
 			paint: paint.clone(),
@@ -1253,6 +1279,8 @@ struct ImageDependencies<'a> {
 	outer:   Vec<std::slice::Iter<'a, Cmd>>,
 	/// Filters and backdrop filters of the last visited layer.
 	filters: std::iter::Chain<std::slice::Iter<'a, Filter>, std::slice::Iter<'a, Filter>>,
+	/// Whether referenced fragments' commands are visited.
+	descend: bool,
 }
 
 impl Iterator for ImageDependencies<'_> {
@@ -1275,7 +1303,7 @@ impl Iterator for ImageDependencies<'_> {
 				Cmd::Image { image, .. } => return Some(*image),
 				Cmd::Mask { mask, .. } => return Some(*mask),
 				Cmd::PushLayer(layer) => self.filters = layer.filters.iter().chain(&layer.backdrop),
-				Cmd::Fragment { fragment, .. } => {
+				Cmd::Fragment { fragment, .. } if self.descend => {
 					let inner = fragment.scene.cmds.iter();
 					self.outer.push(std::mem::replace(&mut self.cmds, inner));
 				},

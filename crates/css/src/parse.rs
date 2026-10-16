@@ -870,10 +870,16 @@ fn function_at(bytes: &[u8], i: usize, name: &[u8]) -> bool {
 ///
 /// Nested references inside fallbacks and inside looked-up values are
 /// substituted too. Returns `None` when a variable is missing and has no
-/// fallback, or on reference cycles.
+/// fallback, or on reference cycles. `lookup` may lend its values
+/// (`Option<&str>`): they are copied into the one result string.
 #[must_use]
-pub fn substitute_vars(raw: &str, lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-	substitute_depth(raw, lookup, 0)
+pub fn substitute_vars<S: AsRef<str>>(
+	raw: &str,
+	lookup: &dyn Fn(&str) -> Option<S>,
+) -> Option<String> {
+	let mut out = String::with_capacity(raw.len());
+	substitute_depth(raw, lookup, 0, &mut out)?;
+	Some(out)
 }
 
 /// Calls `f` with the name (`--x`) of every `var()` reference in `raw`,
@@ -987,17 +993,18 @@ fn split_fallback(args: &str) -> (&str, Option<&str>) {
 	(args, None)
 }
 
-/// Recursive worker for [`substitute_vars`].
-fn substitute_depth(
+/// Recursive worker for [`substitute_vars`]: appends `raw` substituted to
+/// `out`.
+fn substitute_depth<S: AsRef<str>>(
 	raw: &str,
-	lookup: &dyn Fn(&str) -> Option<String>,
+	lookup: &dyn Fn(&str) -> Option<S>,
 	depth: u32,
-) -> Option<String> {
+	out: &mut String,
+) -> Option<()> {
 	if depth > MAX_VAR_DEPTH {
 		return None;
 	}
 	let bytes = raw.as_bytes();
-	let mut out = String::with_capacity(raw.len());
 	let mut copied = 0;
 	let mut i = 0;
 	while i < bytes.len() {
@@ -1008,11 +1015,10 @@ fn substitute_depth(
 				out.push_str(&raw[copied..i]);
 				let close = closing_paren(bytes, i + 4)?;
 				let (name, fallback) = split_fallback(&raw[i + 4..close]);
-				let replacement = match lookup(name.trim()) {
-					Some(value) => substitute_depth(&value, lookup, depth + 1)?,
-					None => substitute_depth(fallback?.trim(), lookup, depth + 1)?,
-				};
-				out.push_str(&replacement);
+				match lookup(name.trim()) {
+					Some(value) => substitute_depth(value.as_ref(), lookup, depth + 1, out)?,
+					None => substitute_depth(fallback?.trim(), lookup, depth + 1, out)?,
+				}
 				i = close + 1;
 				copied = i;
 			},
@@ -1020,5 +1026,5 @@ fn substitute_depth(
 		}
 	}
 	out.push_str(&raw[copied..]);
-	Some(out)
+	Some(())
 }

@@ -103,7 +103,9 @@ struct DrawPath {
 	path:         Path,
 	bounds:       Rect,
 	fill:         Option<(Brush, tiny_skia::FillRule)>,
-	stroke:       Option<(Brush, tiny_skia::Stroke)>,
+	/// The stroke with its style interned in `path` (`Path::stroke_style`)
+	/// once (usvg widths are positive and finite).
+	stroke:       Option<(Brush, Arc<tiny_skia::Stroke>, u64)>,
 	stroke_first: bool,
 }
 
@@ -247,18 +249,21 @@ impl DrawPath {
 				usvg::FillRule::EvenOdd => tiny_skia::FillRule::EvenOdd,
 			})
 		});
+		let data = Path::new(path.data().clone())
+			.with_antialias(path.rendering_mode().use_shape_antialiasing());
+		let stroke = if clip_only {
+			None
+		} else {
+			path.stroke().map(|s| {
+				let (style, key) = data.stroke_style(&s.to_tiny_skia());
+				(Brush::new(s.paint(), s.opacity().get()), style, key)
+			})
+		};
 		Self {
-			path: Path::new(path.data().clone())
-				.with_antialias(path.rendering_mode().use_shape_antialiasing()),
+			path: data,
 			bounds: rect(path.stroke_bounding_box()),
 			fill,
-			stroke: if clip_only {
-				None
-			} else {
-				path
-					.stroke()
-					.map(|s| (Brush::new(s.paint(), s.opacity().get()), s.to_tiny_skia()))
-			},
+			stroke,
 			stroke_first: path.paint_order() == usvg::PaintOrder::StrokeAndFill,
 		}
 	}
@@ -273,13 +278,13 @@ impl DrawPath {
 			}
 		};
 		let stroke = |scene: &mut Scene| {
-			if let Some((brush, stroke)) = &self.stroke {
+			if let Some((brush, style, key)) = &self.stroke {
 				brush.draw(
 					scene,
 					&self.path,
 					self.bounds,
 					tiny_skia::FillRule::Winding,
-					Some(stroke),
+					Some((style, *key)),
 					transform,
 					tint,
 					viewport,
@@ -336,14 +341,14 @@ impl Brush {
 		path: &Path,
 		bounds: Rect,
 		rule: tiny_skia::FillRule,
-		stroke: Option<&tiny_skia::Stroke>,
+		stroke: Option<(&Arc<tiny_skia::Stroke>, u64)>,
 		transform: Affine2,
 		tint: Option<&Paint>,
 		viewport: Rect,
 	) {
 		let draw = |scene: &mut Scene, paint: &Paint| {
-			if let Some(stroke) = stroke {
-				scene.stroke_path(path, stroke, transform, paint);
+			if let Some((style, key)) = stroke {
+				scene.stroke_path_styled(path, style, key, transform, paint);
 			} else {
 				scene.fill_path(path, rule, transform, paint);
 			}

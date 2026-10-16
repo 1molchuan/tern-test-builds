@@ -177,8 +177,9 @@ pub struct AnimState {
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes while
 	/// the same boundaries hide ([`crate::style::hiding_changed`]); a
-	/// detached subtree ([`disconnected`], [`lifted`]) clears it (its answers
-	/// move with it), a freed node drops its own.
+	/// disconnected subtree drops its nodes' answers ([`disconnected`]), a
+	/// lifted one clears it ([`lifted`]; its answers move with it), a freed
+	/// node drops its own.
 	below_hidden: FxHashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
 	path:         Vec<NodeId>,
@@ -373,11 +374,16 @@ fn restyled<'k>(
 /// every node in it starts without a before-change style, and CSS animations
 /// start afresh once the subtree is back in the document.
 pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
-	doc.anim.below_hidden.clear();
 	let now = doc.now;
 	let mut stack = std::mem::take(&mut doc.anim.stack);
 	stack.push(root);
+	// Only the subtree's ancestors changed: the answers kept for the nodes in
+	// it go, the rest still hold.
+	let memo = !doc.anim.below_hidden.is_empty();
 	while let Some(id) = stack.pop() {
+		if memo {
+			doc.anim.below_hidden.remove(&id);
+		}
 		let Some(n) = doc.nodes.get_mut(id) else {
 			continue;
 		};

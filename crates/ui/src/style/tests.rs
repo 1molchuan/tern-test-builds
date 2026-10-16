@@ -2472,6 +2472,27 @@ fn identical_siblings_share_one_style() {
 	assert_eq!(rgba(base(&doc, b).color(Property::Color))[0], 1, "the other keeps its style");
 }
 
+/// An element added in a later walk takes the style an identical earlier
+/// one computed, but not one computed for another viewport.
+#[test]
+fn later_identical_elements_share_kept_styles() {
+	let mut doc = doc_with(".tk{color:rgb(1,0,0)} .wide{width:10vw}");
+	doc.set_viewport(1000.0, 800.0, 1.0);
+	let body = doc.body();
+	let line = el(&mut doc, body, Tag::Div, "");
+	let a = el(&mut doc, line, Tag::Span, "tk");
+	let wide = el(&mut doc, line, Tag::Span, "wide");
+	assert_eq!(px(&style(&mut doc, wide), Property::Width), 100.0);
+	let b = el(&mut doc, line, Tag::Span, "tk");
+	restyle(&mut doc);
+	assert!(Rc::ptr_eq(&base(&doc, a), &base(&doc, b)), "a later identical sibling shares");
+	doc.remove(wide);
+	doc.set_viewport(500.0, 800.0, 1.0);
+	restyle(&mut doc);
+	let later = el(&mut doc, line, Tag::Span, "wide");
+	assert_eq!(px(&style(&mut doc, later), Property::Width), 50.0, "not the old viewport's");
+}
+
 /// A sibling with inline style, or with a running animation, runs its own
 /// cascade even where its values equal its siblings'.
 #[test]

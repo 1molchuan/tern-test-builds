@@ -459,7 +459,6 @@ impl Tree<'_> {
 		let virtuals = &self.doc.virtuals[&n];
 		let axis = virtuals.axis();
 		let extent = virtuals.extent();
-		let groups = virtuals.groups(&self.doc.nodes[n].children);
 		let vertical = axis == 1;
 		let kind = self.doc.nodes[n].layout.data.kind;
 
@@ -527,6 +526,17 @@ impl Tree<'_> {
 		output.margins_can_collapse_through = false;
 
 		if inputs.run_mode == RunMode::PerformLayout {
+			// Model coordinates and reveal/anchor APIs share the padding that
+			// was actually laid out. Style conversion cannot resolve percentage
+			// padding yet, because it has no containing-block width.
+			let css = [padding.top, padding.right, padding.bottom, padding.left];
+			self
+				.doc
+				.virtuals
+				.get_mut(&n)
+				.expect("virtual container")
+				.configure_axis(!vertical, css);
+			let groups = self.doc.virtuals[&n].groups(&self.doc.nodes[n].children);
 			let origin = if vertical {
 				border.top + padding.top
 			} else {
@@ -884,27 +894,18 @@ impl Tree<'_> {
 		let width = quantize(l.size.width);
 		let height = quantize(l.size.height);
 		let border = [l.border.top, l.border.right, l.border.bottom, l.border.left];
-		let padding = [l.padding.top, l.padding.right, l.padding.bottom, l.padding.left];
+		let padding = self.doc.virtuals.get(&n).map_or(
+			[l.padding.top, l.padding.right, l.padding.bottom, l.padding.left],
+			crate::items::Virtual::css_padding,
+		);
 		let client = [width - border[1] - border[3], height - border[0] - border[2]];
 		let overflow = l.scrollable_overflow_rect;
 		let (scroll_width, mut scroll_height) =
 			(overflow.right.max(client[0]), overflow.bottom.max(client[1]));
+		let clips = &data.style.overflow;
 		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
-			&& !self.doc.virtuals.get(&n).is_some_and(|v| v.axis() == 1)
-			&& (self.doc.nodes[n]
-				.layout
-				.data
-				.style
-				.overflow
-				.x
-				.is_scroll_container()
-				|| self.doc.nodes[n]
-					.layout
-					.data
-					.style
-					.overflow
-					.y
-					.is_scroll_container())
+			&& (clips.x.is_scroll_container() || clips.y.is_scroll_container())
+			&& self.doc.virtuals.get(&n).is_none_or(|v| v.axis() != 1)
 		{
 			scroll_height = scroll_height.max(self.flow_end(n) - border[0] + padding[2]);
 		}
@@ -960,12 +961,14 @@ impl Tree<'_> {
 		}
 		// An anchored container's offset is the anchor's to move, then
 		// clamp ([`crate::anchor::adjust`]): clamping first would move it
-		// twice for one change, and stop its glide.
-		if !self
-			.doc
-			.anchors
-			.get(&n)
-			.is_some_and(crate::anchor::Anchor::holds)
+		// twice for one change, and stop its glide. An unscrolled box has
+		// nothing to clamp.
+		if self.doc.nodes[n].scroll != [0.0, 0.0]
+			&& !self
+				.doc
+				.anchors
+				.get(&n)
+				.is_some_and(crate::anchor::Anchor::holds)
 		{
 			self.doc.clamp_scroll_offset(n);
 		}
@@ -1048,7 +1051,13 @@ impl Tree<'_> {
 				self.escapes = true;
 			}
 		}
-		self.hide_unboxed(n, n);
+		// The children without boxes change only with `n`'s rebuild (a child
+		// list change, or a child or one past `display: contents`
+		// re-converted, stamps it): else they stand as `n`'s last emission
+		// marked them.
+		if !had_box || self.doc.nodes[n].layout.data.stamp == self.doc.layout.pass {
+			self.hide_unboxed(n, n);
+		}
 		let escapes = std::mem::replace(&mut self.escapes, outer);
 		self.doc.nodes[n].layout.data.escapes = escapes;
 		self.escapes |= escapes;
@@ -1756,9 +1765,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 				style.flex_direction,
 				taffy::FlexDirection::Row | taffy::FlexDirection::RowReverse
 			);
-		let p = edges(&cs, PADDING, 0.0);
-		let css = if inline { [p[3], p[1]] } else { [p[0], p[2]] };
-		v.configure_axis(inline, css);
+		v.configure_axis(inline, v.css_padding());
 	}
 	// Taffy sizes such a box from its style and the containing block alone,
 	// never measuring its content.
@@ -1901,10 +1908,12 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 			if !run.is_empty() {
 				entries.push(Entry::Run(run));
 			}
-			if !establishes_containing_block(doc, n) {
-				// The containing block is a positioned ancestor further up (or
-				// the initial containing block): laid out after the flow against
-				// it, like `position: fixed` ([`Tree::containing_block`]).
+			if !establishes_containing_block(doc, n) || doc.virtuals.contains_key(&n) {
+				// A positioned ancestor further up (or the initial containing
+				// block) is resolved after flow. Virtual containers also defer:
+				// their natural content pass does not have the final canonical
+				// main size, so percentages and end insets must use the emitted
+				// containing block ([`Tree::containing_block`]).
 				out_of_flow.append(&mut absolute);
 			}
 			let has_boxes = flex_like || entries.iter().any(|e| matches!(e, Entry::Box(_)));
@@ -2169,7 +2178,8 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 	while let Some(n) = stack.pop() {
 		let node = &mut doc.nodes[n];
 		node.dirty.remove(Dirty::LAYOUT_DESCENDANT);
-		if node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0 {
+		let own = node.dirty.contains(Dirty::LAYOUT) || node.layout.data.styled == 0;
+		if own {
 			dirty.push(n);
 		}
 		// `svg` content is painted, not laid out: it gets no CSS boxes; nor
@@ -2178,13 +2188,17 @@ fn prepare(doc: &mut Document) -> Vec<(NodeId, Option<Point<f32>>)> {
 		let skipped = crate::visibility::skips(node) && classify(doc, n).0 == Kind::Skipped;
 		let node = &doc.nodes[n];
 		if node.tag() != Some(Tag::Svg) && !skipped {
+			// A child without layout state is new (its parent's child list
+			// changed, flagging the parent) or shed with its parent's
+			// contents (re-converted together on reveal): only a dirty node
+			// has such children, so clean ones skip reading their state.
 			let nodes = &doc.nodes;
 			for &c in &nodes[n].children {
 				let child = &nodes[c];
 				if child
 					.dirty
 					.intersects(Dirty::LAYOUT | Dirty::LAYOUT_DESCENDANT)
-					|| child.layout.data.styled == 0
+					|| (own && child.layout.data.styled == 0)
 				{
 					stack.push(c);
 				}

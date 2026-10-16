@@ -740,14 +740,15 @@ impl Document {
 	}
 }
 
-/// Collects the rules matching element `node` (and its pseudo-elements),
-/// deduplicated per rule and sorted in ascending cascade priority.
-pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Matched> {
+/// Collects into `out` (cleared first) the rules matching element `node`
+/// (and its pseudo-elements), deduplicated per rule and sorted in ascending
+/// cascade priority.
+pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut Vec<Matched>) {
+	out.clear();
 	let n = &doc.nodes[node];
 	if n.tag().is_none() {
-		return Vec::new();
+		return;
 	}
-	let mut out: Vec<Matched> = Vec::new();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
 			if !entry.filter.admits(bloom) {
@@ -786,5 +787,4 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom) -> Vec<Ma
 	}
 	consider(&index.universal);
 	out.sort_by_key(Matched::key);
-	out
 }

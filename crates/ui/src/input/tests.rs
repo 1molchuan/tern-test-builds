@@ -398,6 +398,16 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	app.ui.input.moved(b);
 	assert!(!update_hover(&mut app, ui_of, &at_b), "not outside the window");
 	assert!(app.log.is_empty());
+
+	// A drag released beyond the window's edge leaves the pointer there:
+	// what moves meanwhile waits for it to come back.
+	send(&mut app, move_to(), Some(a));
+	app.ui.input.pointer = Some([app.ui.viewport[0] + 10.0, 1.0]);
+	app.ui.input.moved(b);
+	assert!(!update_hover(&mut app, ui_of, &at_b), "not beyond the window's edge");
+	app.ui.input.pointer = Some([1.0, 1.0]);
+	assert!(update_hover(&mut app, ui_of, &at_b), "back inside");
+	assert!(state(&app, b, ElementState::HOVER));
 }
 
 /// A wheel scroll holds hover still: content sliding under the pointer

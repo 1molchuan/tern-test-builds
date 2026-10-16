@@ -827,10 +827,14 @@ struct Walk {
 	/// walk's own stack ([`visit`]), kept for its allocation.
 	frames:   Vec<Frame>,
 	/// The latest cascade results, for elements whose cascade inputs equal
-	/// theirs ([`Walk::shared_style`]); empty between walks.
+	/// theirs ([`Walk::shared_style`]); kept across walks, so an element
+	/// added later (a streamed row and its tokens) takes the style an
+	/// identical earlier one computed.
 	shared:   Vec<Shared>,
 	/// The entry of `shared` the next result replaces once it is full.
 	oldest:   usize,
+	/// Reused buffer of [`sheet::match_rules`].
+	matched:  Vec<Matched>,
 }
 
 /// How many cascade results a walk keeps for sharing: enough for the
@@ -840,8 +844,8 @@ const SHARED: usize = 8;
 /// A cascade result kept for elements with the same inputs ([`Walk::shared`]).
 #[derive(Debug)]
 struct Shared {
-	/// The element that computed it, whose matched rules the inputs compare.
-	source:   NodeId,
+	/// The matched rules of the element that computed it.
+	matched:  Vec<Matched>,
 	/// Its parent's computed style, held so a pointer match is that style.
 	parent:   Rc<ComputedStyle>,
 	/// The base style it stored.
@@ -850,22 +854,25 @@ struct Shared {
 	blockify: bool,
 	/// It was its first style: the cascade had no previous custom properties.
 	first:    bool,
+	/// The viewport it was computed in (`vw` / `vh`).
+	viewport: [f32; 2],
 }
 
 impl Walk {
-	/// A base style this walk's cascade gave an earlier element that equals
-	/// what the cascade would compute for element `node` (no inline style,
+	/// A base style a cascade gave an earlier element that equals what the
+	/// cascade would compute for element `node` (no inline style,
 	/// presentational hints or animation, as the element giving it had none)
 	/// under `parent` with `blockify`.
 	///
-	/// The cascade reads nothing but its input ([`CascadeInput`]): the
-	/// matched rules (compared by rule identity), the parent's computed style
-	/// (the same `Rc`, held by the entry), `blockify`, and the initial style
-	/// and viewport, fixed for the walk. The previous custom properties only
-	/// decide which equal `vars` map is returned: a styled element takes the
-	/// style only when it holds that very map (the cascade would keep it), a
-	/// first style when the giver's was a first style too or the map is the
-	/// parent's (the one both cascades return then).
+	/// The cascade is a pure function of its input ([`CascadeInput`]): the
+	/// matched rules (compared by rule identity, the entry holding them), the
+	/// parent's computed style (the same `Rc`, held by the entry),
+	/// `blockify`, the viewport, and the initial style, which never changes.
+	/// The previous custom properties only decide which equal `vars` map is
+	/// returned: a styled element takes the style only when it holds that
+	/// very map (the cascade would keep it), a first style when the giver's
+	/// was a first style too or the map is the parent's (the one both
+	/// cascades return then).
 	fn shared_style(
 		&self,
 		doc: &Document,
@@ -879,35 +886,51 @@ impl Walk {
 			.shared
 			.iter()
 			.find(|s| {
-				let vars = if styled {
-					Rc::ptr_eq(&n.style.base.vars, &s.style.vars)
-				} else {
-					s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
+				let vars = || {
+					if styled {
+						Rc::ptr_eq(&n.style.base.vars, &s.style.vars)
+					} else {
+						s.first || Rc::ptr_eq(&s.style.vars, &parent.vars)
+					}
 				};
 				Rc::ptr_eq(&s.parent, parent)
 					&& s.blockify == blockify
-					&& vars
-					&& doc.nodes.get(s.source).is_some_and(|source| {
-						Rc::ptr_eq(&source.style.base, &s.style)
-							&& source.style.cache.matched == n.style.cache.matched
-					})
+					&& s.viewport == doc.viewport
+					&& vars()
+					&& s.matched == n.style.cache.matched
 			})
 			.map(|s| Rc::clone(&s.style))
 	}
 
-	/// Keeps `entry` for later elements, replacing the oldest when full.
-	fn keep_shared(&mut self, entry: Shared) {
+	/// Keeps the cascade result `style` of an element with `matched` rules
+	/// under `parent` for later elements, replacing the oldest when full
+	/// (reusing its rule list's allocation).
+	fn keep_shared(
+		&mut self,
+		matched: &[Matched],
+		parent: Rc<ComputedStyle>,
+		style: Rc<ComputedStyle>,
+		blockify: bool,
+		first: bool,
+		viewport: [f32; 2],
+	) {
 		if self.shared.len() < SHARED {
-			self.shared.push(entry);
-		} else {
-			self.shared[self.oldest] = entry;
-			self.oldest = (self.oldest + 1) % SHARED;
+			let matched = matched.to_vec();
+			self.shared.push(Shared { matched, parent, style, blockify, first, viewport });
+			return;
 		}
+		let entry = &mut self.shared[self.oldest];
+		entry.matched.clear();
+		entry.matched.extend_from_slice(matched);
+		entry.parent = parent;
+		entry.style = style;
+		entry.blockify = blockify;
+		entry.first = first;
+		entry.viewport = viewport;
+		self.oldest = (self.oldest + 1) % SHARED;
 	}
 
-	/// Drops the kept cascade results: the next walk may see other rules,
-	/// viewport or initial style, and the styles should not outlive their
-	/// elements.
+	/// Drops the kept cascade results (their rules were replaced).
 	fn forget_shared(&mut self) {
 		self.shared.clear();
 		self.oldest = 0;
@@ -960,6 +983,10 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	doc.styles.dirty = false;
 	let full = std::mem::take(&mut doc.styles.full);
 	let mut walk = std::mem::take(&mut doc.styles.walk);
+	if full {
+		// New sheets: the kept results' rules are gone; let them go.
+		walk.forget_shared();
+	}
 	walk.bloom.ensure();
 	walk.subjects.clear();
 	walk.resolve = resolve;
@@ -1048,12 +1075,42 @@ impl Document {
 		if self.styles.dirty {
 			restyle(self);
 		}
-		if !self.styles.hidden_roots.is_empty() {
-			let root = deferred_ancestor(self, node).unwrap_or(node);
-			request_resolution(self, root);
-			restyle_for(self, Some(root));
+		if self.styles.hidden_roots.is_empty() {
+			return;
 		}
+		let root = match deferred_ancestor(self, node) {
+			Some(root) => root,
+			// Nothing above omitted `node`'s inputs, and the restyle above left
+			// its subtree current: a forced pass would find nothing to replay.
+			None if !self.styles.dirty
+				&& self.styles.hiding_dirty.is_empty()
+				&& !replays_below(self, node) =>
+			{
+				return;
+			},
+			None => node,
+		};
+		request_resolution(self, root);
+		restyle_for(self, Some(root));
 	}
+}
+
+/// Whether a forced resolution of `node`'s subtree would replay anything
+/// there: a node in it omitted its descendants, hides them now, moved out
+/// of a deferred subtree or parked its animations for a reveal.
+fn replays_below(doc: &Document, node: NodeId) -> bool {
+	let mut stack: SmallVec<[NodeId; 32]> = SmallVec::new();
+	stack.push(node);
+	while let Some(id) = stack.pop() {
+		let n = &doc.nodes[id];
+		let cache = &n.style.cache;
+		let pending = cache.deferred || cache.deferred_move || cache.resume_animation;
+		if pending || hides(&doc.nodes, id) {
+			return true;
+		}
+		stack.extend_from_slice(&n.children);
+	}
+	false
 }
 
 /// The outermost deferred ancestor of `node`, including itself.
@@ -1359,13 +1416,11 @@ fn defer_children(
 
 /// Clears the flags the style stage consumes.
 fn clear_style_flags(doc: &mut Document, node: NodeId) {
-	let dirty = &mut doc.nodes[node].dirty;
-	dirty.remove(Dirty::STYLE);
-	dirty.remove(Dirty::DESCENDANT);
-	dirty.remove(Dirty::ANIMATED);
-	dirty.remove(Dirty::CASCADE);
-	doc.nodes[node].style.cache.deferred_move = false;
-	doc.nodes[node].style.cache.resume_animation = false;
+	let n = &mut doc.nodes[node];
+	n.dirty
+		.remove(Dirty::STYLE | Dirty::DESCENDANT | Dirty::ANIMATED | Dirty::CASCADE);
+	n.style.cache.deferred_move = false;
+	n.style.cache.resume_animation = false;
 }
 
 /// SVG presentation attributes and the longhands they set, as hints. Values
@@ -1459,6 +1514,9 @@ fn presentational_hints(n: &Node) -> SmallVec<[css::Declaration; 4]> {
 /// attributes re-run the cascade with the cached matches, geometry
 /// attributes (`d`, `cx`, `x1`, `offset`, …) only repaint.
 pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
+	if name.is(crate::paint::web::HOLE) {
+		doc.paint.web_hole_changed(node);
+	}
 	let Some(tag) = doc.nodes[node].tag() else {
 		return;
 	};
@@ -1538,13 +1596,40 @@ fn visit(doc: &mut Document, root: NodeId, pass: Pass, walk: &mut Walk) {
 	frames.extend(enter(doc, root, pass, walk));
 	while let Some(frame) = frames.last_mut() {
 		if let Some((child, pass)) = frame.next_child(doc) {
-			frames.extend(enter(doc, child, pass, walk));
+			if !untouched(doc, child, &pass, walk) {
+				frames.extend(enter(doc, child, pass, walk));
+			}
 		} else if let Some(frame) = frames.pop() {
 			frame.leave(doc, walk);
 		}
 	}
 	walk.frames = frames;
-	walk.forget_shared();
+}
+
+/// Whether entering `node` with `pass` would do nothing: the pass carries no
+/// change to it, no walk state reaches it, and it has no flag or pending
+/// hidden-boundary work. The clean children of an element on a dirty path
+/// are skipped without running [`enter`].
+fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
+	if pass.force
+		|| pass.full
+		|| pass.rematch
+		|| pass.resibling
+		|| pass.recascade
+		|| !walk.subjects.is_empty()
+		|| walk.resolve == Some(node)
+	{
+		return false;
+	}
+	let n = &doc.nodes[node];
+	let cache = &n.style.cache;
+	// Text re-shares a replaced parent style; elements read only `recascade`.
+	!(pass.parent_changed && n.is_text())
+		&& cache.styled
+		&& !(cache.deferred || cache.deferred_move || cache.resume_animation)
+		&& !n
+			.dirty
+			.intersects(Dirty::STYLE | Dirty::DESCENDANT | Dirty::ANIMATED | Dirty::CASCADE)
 }
 
 /// Restyles `node`; returns the frame entering its children when the walk
@@ -1674,7 +1759,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let mut need_cascade = recascade || !styled || cascade_dirty;
 	let subjects = walk.subjects.len();
 	if rematch || style_dirty {
-		let matched = sheet::match_rules(doc, node, &walk.bloom);
+		let mut matched = std::mem::take(&mut walk.matched);
+		sheet::match_rules(doc, node, &walk.bloom, &mut matched);
 		let n = &doc.nodes[node];
 		let sig = MatchSig::capture(n);
 		let cache = &n.style.cache;
@@ -1701,13 +1787,18 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
 		// SVG elements may have presentational hints from changed attributes.
 		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
-		if cache.matched != matched || has_inline || cache.had_inline || hinted {
+		let rules_changed = cache.matched != matched;
+		if rules_changed || has_inline || cache.had_inline || hinted {
 			need_cascade = true;
 		}
 		let cache = &mut doc.nodes[node].style.cache;
-		cache.matched = matched;
+		if rules_changed {
+			cache.matched.clone_from(&matched);
+		}
 		cache.sig = sig;
 		cache.had_inline = has_inline;
+		matched.clear();
+		walk.matched = matched;
 	}
 
 	if rematch || style_dirty || need_cascade {
@@ -1813,13 +1904,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			&& !reused
 			&& let Some(parent) = parent_style
 		{
-			walk.keep_shared(Shared {
-				source: node,
-				parent,
-				style: Rc::clone(&doc.nodes[node].style.base),
-				blockify,
-				first: !styled,
-			});
+			let n = &doc.nodes[node];
+			let (style, viewport) = (Rc::clone(&n.style.base), doc.viewport);
+			walk.keep_shared(&n.style.cache.matched, parent, style, blockify, !styled, viewport);
 		}
 	} else if resume_animation {
 		let base = Rc::clone(&doc.nodes[node].style.base);
@@ -2925,12 +3012,24 @@ pub fn text_snap(style: &ComputedStyle) -> text::TextSnap {
 /// them as ordinary families, so a glyph missing from `ui-monospace` (SF Mono,
 /// e.g. U+21B5) comes from Menlo rather than the system cascade.
 fn named_family(name: &str) -> text::Family {
-	match name.to_ascii_lowercase().as_str() {
-		"-apple-system" | "blinkmacsystemfont" | "system-ui" | "sf pro text" | "sf pro display"
-		| "sf pro" | "sans-serif" => text::Family::SystemUi,
-		"ui-monospace" => text::Family::Monospace,
-		"cursive" => text::Family::Cursive,
-		_ => text::Family::Named(name.to_owned()),
+	const SYSTEM: [&str; 7] = [
+		"-apple-system",
+		"blinkmacsystemfont",
+		"system-ui",
+		"sf pro text",
+		"sf pro display",
+		"sf pro",
+		"sans-serif",
+	];
+	let is = |alias: &str| name.eq_ignore_ascii_case(alias);
+	if SYSTEM.into_iter().any(is) {
+		text::Family::SystemUi
+	} else if is("ui-monospace") {
+		text::Family::Monospace
+	} else if is("cursive") {
+		text::Family::Cursive
+	} else {
+		text::Family::Named(name.to_owned())
 	}
 }
 

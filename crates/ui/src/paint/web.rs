@@ -28,6 +28,10 @@ pub struct Scratch {
 	marked: Option<(u64, u64)>,
 	/// The slots' elements `marks` were collected for, in slot order.
 	slots:  Vec<NodeId>,
+	/// Every element whose [`HOLE`] attribute was set or removed since the
+	/// last collection, and those holding it then: the only ones that may
+	/// hold it (attributes change only through `set_attr` / `remove_attr`).
+	holed:  Vec<NodeId>,
 	/// Visible hole boxes with the item index they paint at.
 	holes:  Vec<(usize, WebHole)>,
 }
@@ -50,6 +54,9 @@ impl Scratch {
 		self.slots.clear();
 		self.slots.extend(doc.web.iter().map(|s| s.node));
 		let hole = Atom::new(HOLE);
+		self
+			.holed
+			.retain(|&node| doc.contains(node) && doc.node(node).attr(hole).is_some());
 		self.marks.clear();
 		for (at, item) in plan.items.iter().enumerate() {
 			let Item::Box { node, .. } = *item else {
@@ -57,16 +64,26 @@ impl Scratch {
 			};
 			if self.slots.contains(&node) {
 				self.marks.push((at, node, false));
-			} else if doc.node(node).attr(hole).is_some() {
+			} else if self.holed.contains(&node) {
 				self.marks.push((at, node, true));
 			}
 		}
 	}
 }
 
+impl super::PaintState {
+	/// Notes that element `node`'s [`HOLE`] attribute was set or removed, for
+	/// [`layers`] to look for it among the boxes.
+	pub(crate) fn web_hole_changed(&mut self, node: NodeId) {
+		if !self.web.holed.contains(&node) {
+			self.web.holed.push(node);
+		}
+	}
+}
+
 /// The attribute marking an element as a hole in the web views it paints
 /// above.
-const HOLE: &str = "data-web-hole";
+pub(crate) const HOLE: &str = "data-web-hole";
 /// The attribute keeping the wheel with a page that takes no pointer input.
 const WHEEL: &str = "data-web-wheel";
 

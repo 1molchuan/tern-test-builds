@@ -1687,6 +1687,38 @@ mod tests {
 	}
 
 	#[test]
+	fn resolved_chains_follow_registrations_and_aliases() {
+		let mut fonts = FontSystem::new();
+		let mono = font_dir().join("BerkeleyMonoNerdFont-Regular.ttf");
+		fonts.add_face("Test Mono", &mono, (400.0, 400.0), false).unwrap();
+		let style = TextStyle {
+			families: vec![
+				Family::Named("Qqq Late Family".to_owned()),
+				Family::Named("Test Mono".to_owned()),
+			],
+			..TextStyle::default()
+		};
+		let mut chain = Vec::new();
+		fonts.resolve_chain(&style, &mut chain);
+		assert_eq!(chain.iter().map(|r| r.face).collect::<Vec<_>>(), [0]);
+		// A family registered after the chain was resolved joins it.
+		let geist = font_dir().join("GeistVariable.ttf");
+		fonts.add_face("Qqq Late Family", &geist, (100.0, 900.0), false).unwrap();
+		fonts.resolve_chain(&style, &mut chain);
+		assert_eq!(chain.iter().map(|r| r.face).collect::<Vec<_>>(), [1, 0]);
+		// So does an alias added after.
+		let aliased = TextStyle {
+			families: vec![Family::Named("Qqq Alias Family".to_owned())],
+			..TextStyle::default()
+		};
+		fonts.resolve_chain(&aliased, &mut chain);
+		assert_ne!(chain[0].face, 1, "unresolved: the last resort");
+		fonts.alias(Family::Named("Qqq Alias Family".to_owned()), "Qqq Late Family");
+		fonts.resolve_chain(&aliased, &mut chain);
+		assert_eq!(chain.iter().map(|r| r.face).collect::<Vec<_>>(), [1]);
+	}
+
+	#[test]
 	fn family_key_ignores_case_spacing_and_separators() {
 		let key = family_key("JetBrainsMono Nerd Font");
 		assert_eq!(family_key("JetBrains Mono Nerd Font"), key);

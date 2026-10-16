@@ -26,6 +26,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Changed
 
+- Improved UI responsiveness and layout stability by implementing subtree-stamp-based caching and programmatic scroll anchoring
 - Optimized performance and system responsiveness by migrating background tasks to a new managed thread pool system
 - Implemented lazy loading for long diffs to improve performance for large file changes
 - Optimized scrolling and interaction smoothness for long chats and tool output

@@ -46,10 +46,15 @@ pub(super) struct InlineCache {
 	/// can change the content generation without changing paragraph geometry.
 	structure:  Option<u64>,
 	paragraphs: Vec<ParagraphInfo>,
-	/// Retained paint of each paragraph, reset whenever `paragraphs` is
-	/// rebuilt: valid exactly as long, since every change to the spans'
-	/// styles (and their ancestors') or to the layout rebuilds it.
+	/// Retained paint of each paragraph. Every change to the spans' styles
+	/// (and their ancestors') or to the layout bumps both the content
+	/// generation and the structure, so it holds while either is still the
+	/// one of `painted`.
 	paint:      RefCell<Vec<ParagraphPaint>>,
+	/// The content generation and structure `paint` was last known to hold
+	/// at, by a paint ([`prepared`] with `painting`, where generations are
+	/// current).
+	painted:    (Option<u64>, Option<u64>),
 }
 
 /// Conservative vertical ink bounds and decoration order of one paragraph.
@@ -239,37 +244,50 @@ impl ParagraphInfo {
 
 /// Shares the same preparation between the box preflight and paragraph paint,
 /// and across builds whose content or non-scroll structure is unchanged.
-/// Rebuilding retains the vectors' capacity, like the emitter's other scratch,
-/// and resets the retained paint. Content generations are current only while
-/// painting (a build bumps them first), so other callers (`painting` false)
-/// reuse by structure alone.
+/// Rebuilding retains the vectors' capacity, like the emitter's other scratch.
+/// Content generations are current only while painting (a build bumps them
+/// first), so other callers (`painting` false) reuse by structure alone, and
+/// only painting resets the retained paint ([`InlineCache::painted`]): a hit
+/// test rebuilding the paragraphs while the rest of the document changes
+/// leaves it to hold.
 fn prepared(doc: &Document, root: NodeId, painting: bool) -> Ref<'_, InlineCache> {
 	let n = doc.node(root);
+	let generation = Some(n.paint.generation);
 	let structure = (!doc.styles.dirty && !doc.layout.dirty).then(|| doc.structure_generation());
+	let holds = |(g, s): (Option<u64>, Option<u64>)| {
+		(painting && g == generation) || (structure.is_some() && s == structure)
+	};
 	let cached = n.paint.inline.borrow();
-	if (painting && cached.generation == Some(n.paint.generation))
-		|| (structure.is_some() && cached.structure == structure)
-	{
+	let current = holds((cached.generation, cached.structure));
+	let baked = !painting || holds(cached.painted);
+	if current && baked {
 		return cached;
 	}
 	drop(cached);
 	let mut cached = n.paint.inline.borrow_mut();
 	let count = usize::from(n.layout.inline.is_some()) + n.layout.anonymous.len();
-	let InlineCache { generation, structure: at, paragraphs, paint } = &mut *cached;
-	paragraphs.resize_with(count, ParagraphInfo::default);
-	for (info, inline) in paragraphs
-		.iter_mut()
-		.zip(n.layout.inline.iter().chain(&n.layout.anonymous))
-	{
-		info.update(doc, root, inline);
+	let InlineCache { generation: built, structure: at, paragraphs, paint, painted } = &mut *cached;
+	if !current {
+		paragraphs.resize_with(count, ParagraphInfo::default);
+		for (info, inline) in paragraphs
+			.iter_mut()
+			.zip(n.layout.inline.iter().chain(&n.layout.anonymous))
+		{
+			info.update(doc, root, inline);
+		}
+		*built = generation;
+		*at = structure;
 	}
 	let paint = paint.get_mut();
-	paint.resize_with(count, ParagraphPaint::default);
-	for p in paint {
-		p.ready = false;
+	if !baked || paint.len() != count {
+		paint.resize_with(count, ParagraphPaint::default);
+		for p in paint {
+			p.ready = false;
+		}
 	}
-	*generation = Some(n.paint.generation);
-	*at = structure;
+	if painting {
+		*painted = (generation, structure);
+	}
 	drop(cached);
 	n.paint.inline.borrow()
 }
@@ -1366,5 +1384,37 @@ mod tests {
 		assert!(!shows(&mut doc), "a removed nearer owner hands its text back to the outer one");
 		doc.clear_glyph_effects(owner);
 		assert!(shows(&mut doc), "a removed owner releases its text");
+	}
+
+	/// A hit test rebuilding a paragraph's bounds before the next paint
+	/// leaves its retained paint for that paint to judge: a span restyled in
+	/// between paints in its new color.
+	#[test]
+	fn retained_text_paint_resolves_again_after_a_hit_test_rebuilds_its_paragraph() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		doc.set_viewport(200.0, 40.0, 1.0);
+		let errors = doc.add_sheet("t.css", "body{margin:0;font:14px/20px sans-serif;color:black}");
+		assert!(errors.is_empty(), "{errors:?}");
+		let para = doc.create(Tag::Div);
+		doc.append(doc.body(), para);
+		let span = doc.create(Tag::Span);
+		doc.append(para, span);
+		doc.append_text(span, "hover");
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		doc.style(span).text(Property::Color, "#f00");
+		doc.flush();
+		let _ = hit_span(&doc, para, 0.0, 0.0, [4.0, 10.0]);
+		doc.update(16.0);
+		doc.scene(&gpu, &mut renderer);
+		let red = gfx::Paint::Solid(doc.node(span).style.computed.color(Property::Color));
+		assert!(
+			format!("{:?}", doc.paint.scene).contains(&format!("{red:?}")),
+			"the restyled span paints in its new color"
+		);
 	}
 }

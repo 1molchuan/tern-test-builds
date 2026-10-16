@@ -22,8 +22,10 @@
 //! on the paths to them. Every node keeps its arena entries across walks
 //! ([`Slots`]), and the last order remembers where each box's items, steps
 //! and deferred list entries were ([`Rec`]), so the walk copies those of
-//! every unchanged stacking context and box it meets, redoing the copied
-//! steps for the current layout.
+//! every unchanged stacking context and box it meets. Copied steps are not
+//! run as they are copied: once the walk is done, the steps reading a changed
+//! node or an entry the walk rewrote to another value run again with their
+//! users, as in [`Plan::replay`].
 
 use std::{
 	cmp::Reverse,
@@ -613,6 +615,11 @@ pub struct Plan {
 	/// Nodes whose geometry-dependent decision the last [`Plan::replay`] or
 	/// walk found no longer fitting (a walk that found any is void).
 	misfits:             Vec<NodeId>,
+	/// Geometry and space entries the current walk rewrote, with what they
+	/// held before: copied steps reading one that now holds another value
+	/// run again after the walk ([`Plan::settle`]).
+	prior_geos:          Vec<(u32, Geo)>,
+	prior_spaces:        Vec<(u32, Space)>,
 	/// [`Plan::patch`] marks by node: `(epoch, fresh)`, walked afresh when
 	/// `fresh`, otherwise on the path to a change.
 	marks:               NodeMap<(u32, bool)>,
@@ -645,8 +652,14 @@ pub struct Plan {
 /// context: by its own style ([`Look::stacking`]), or as a flex or grid
 /// item with an integer `z-index`.
 pub fn is_stacking_context(doc: &Document, node: NodeId, look: &Look) -> bool {
+	stacks(doc, node, look, local_effects(doc, node, look))
+}
+
+/// [`is_stacking_context`] given whether `node` needs its own space for
+/// effects ([`local_effects`]).
+fn stacks(doc: &Document, node: NodeId, look: &Look, effects: bool) -> bool {
 	look.stacking
-		|| local_effects(doc, node, look)
+		|| effects
 		|| (look.z_set
 			&& doc
 				.parent(node)
@@ -905,6 +918,47 @@ impl Plan {
 				self.dependencies.schedule(head);
 			}
 		}
+		self.propagate(doc);
+		self.misfits.is_empty()
+	}
+
+	/// Brings the steps a [`Plan::patch`] walk copied without running them up
+	/// to date: those reading a node among `changed` (every node whose own
+	/// state may have changed since the last update) or a geometry or space
+	/// entry the walk rewrote to another value, then their users. Steps the
+	/// walk ran itself read only entries it ran before (their boxes'
+	/// ancestors are walked too), so running them again is harmless.
+	/// A decision no longer fitting lists its decider in [`Plan::misfits`].
+	fn settle(&mut self, doc: &Document, changed: &[NodeId]) {
+		self.dependencies.begin();
+		for &node in changed {
+			if let Some(&head) = self.dependencies.nodes.get(node) {
+				self.dependencies.schedule(head);
+			}
+		}
+		for &(geo, prior) in &self.prior_geos {
+			if self.geos[geo as usize] != prior {
+				self
+					.dependencies
+					.schedule(self.dependencies.geos[geo as usize]);
+			}
+		}
+		for &(space, prior) in &self.prior_spaces {
+			if self.spaces[space as usize] != prior {
+				self
+					.dependencies
+					.schedule(self.dependencies.spaces[space as usize]);
+			}
+		}
+		self.prior_geos.clear();
+		self.prior_spaces.clear();
+		self.propagate(doc);
+	}
+
+	/// Runs the scheduled steps in dependency order, scheduling the users of
+	/// every geometry or space whose value changed; a step no longer fitting
+	/// lists its decider in [`Plan::misfits`].
+	fn propagate(&mut self, doc: &Document) {
 		while let Some(Reverse(at)) = self.dependencies.ready.pop() {
 			let step = self.steps[at as usize];
 			#[cfg(test)]
@@ -941,7 +995,6 @@ impl Plan {
 					.schedule(self.dependencies.spaces[space as usize]);
 			}
 		}
-		self.misfits.is_empty()
 	}
 
 	/// Indexes the current walk's document and arena inputs. This full pass
@@ -1084,18 +1137,12 @@ impl Plan {
 		debug_assert!(fits, "{step:?} fits the order it is recorded for");
 	}
 
-	/// Appends the `len` steps of the last order from `from`, running them:
-	/// a reused part's geometry for the current layout. A step that no
-	/// longer fits lists its decider in [`Plan::misfits`], voiding the walk.
-	fn copy_steps(&mut self, doc: &Document, from: u32, len: u32) {
-		for at in from..from + len {
-			let step = self.old_steps[at as usize];
-			self.steps.push(step);
-			if !self.run(doc, step) {
-				let node = self.decider(step);
-				self.misfits.push(node);
-			}
-		}
+	/// Appends the `len` steps of the last order from `from` (a reused
+	/// part's), left for [`Plan::settle`] to run where their inputs changed.
+	fn copy_steps(&mut self, from: u32, len: u32) {
+		self
+			.steps
+			.extend_from_slice(&self.old_steps[from as usize..(from + len) as usize]);
 	}
 
 	/// Fills arena entry `slot` of `arena` with `value` (adding the entry
@@ -1111,8 +1158,12 @@ impl Plan {
 		*slot
 	}
 
-	/// Fills geometry slot `slot` with `geo`.
+	/// Fills geometry slot `slot` with `geo`, noting what an existing entry
+	/// held for [`Plan::settle`].
 	fn geo_in(&mut self, slot: &mut u32, geo: Geo) -> u32 {
+		if *slot != NONE {
+			self.prior_geos.push((*slot, self.geos[*slot as usize]));
+		}
 		Self::fill(&mut self.geos, &mut self.live, slot, geo)
 	}
 
@@ -1238,7 +1289,7 @@ impl Plan {
 	/// layout; a reused decision that no longer fits walks its node again.
 	/// Rebuilds instead when there were too many changes or the arenas hold
 	/// too much garbage.
-	pub fn patch(&mut self, doc: &Document, changed: impl IntoIterator<Item = NodeId>) {
+	pub fn patch(&mut self, doc: &Document, changed: &[NodeId]) {
 		let _span = tracing::trace_span!("order_patch").entered();
 		let arenas = self.geos.len() + self.clips.len() + self.spaces.len() + self.transforms.len();
 		if self.overflowed || arenas > 2 * self.live as usize + GARBAGE_SLACK {
@@ -1255,7 +1306,7 @@ impl Plan {
 		}
 		self.moves = moves;
 		self.mark_misfits(doc);
-		for node in changed {
+		for &node in changed {
 			if doc.contains(node)
 				&& self
 					.recs
@@ -1266,6 +1317,7 @@ impl Plan {
 			}
 		}
 		self.walk(doc, true);
+		self.settle(doc, changed);
 		// A copied decision no longer fitting voids the walk: walk it again
 		// from what it made, its decider marked too. Each round marks more,
 		// so this ends; a few rounds suffice in practice.
@@ -1279,6 +1331,7 @@ impl Plan {
 			}
 			self.mark_misfits(doc);
 			self.walk(doc, true);
+			self.settle(doc, changed);
 		}
 		if !self.misfits.is_empty() {
 			self.build(doc);
@@ -1347,6 +1400,8 @@ impl Plan {
 		self.moves.clear();
 		self.overflowed = false;
 		self.misfits.clear();
+		self.prior_geos.clear();
+		self.prior_spaces.clear();
 		#[cfg(test)]
 		{
 			self.visits = [0; 2];
@@ -1402,7 +1457,7 @@ impl Plan {
 			self
 				.escapes
 				.extend_from_slice(&self.old_escapes[oe as usize..(oe + rec.escaped) as usize]);
-			self.copy_steps(doc, os, rec.walked);
+			self.copy_steps(os, rec.walked);
 			self.live += rec.live;
 			[rec.items, rec.steps, rec.esc] = at;
 			self.recs.insert(node, rec);
@@ -1449,6 +1504,9 @@ impl Plan {
 				Outcome::Folded(geo)
 			} else {
 				let slot = &mut rec.slots.space;
+				if *slot != NONE {
+					self.prior_spaces.push((*slot, self.spaces[*slot as usize]));
+				}
 				let s = Self::fill(&mut self.spaces, &mut self.live, slot, Space::VIEWPORT);
 				space = Some(s);
 				Outcome::Space(s)
@@ -1604,7 +1662,7 @@ impl Plan {
 			}
 			return;
 		}
-		if is_stacking_context(doc, node, &look) {
+		if stacks(doc, node, &look, sig.effects) {
 			let geo = self.place(doc, node, &look, parent, clip, &mut rec.slots);
 			self.recs.insert(node, rec);
 			let z = look.z;
@@ -1634,7 +1692,7 @@ impl Plan {
 			rec.esc = index(self.escapes.len()) - base.esc;
 			self.recs.insert(node, rec);
 			self.relist(lists, oe, rec.escaped);
-			self.copy_steps(doc, os, rec.walked);
+			self.copy_steps(os, rec.walked);
 			self.live += rec.live;
 			#[cfg(test)]
 			{

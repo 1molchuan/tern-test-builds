@@ -11,15 +11,16 @@
 //! user is reading. A host scrolling content by moving it (a terminal's
 //! surface blocks) holds a line the same way ([`Document::hold_line`]).
 //!
-//! Inside a virtual container ([`crate::items`]), the anchor is the
-//! logical item at the line, identified by key and held by its canonical
-//! slot's top, whether mounted or not. Provisional mounted sizes and
-//! descendants moving within an item do not move the anchor; only a
-//! committed change to its model prefix does. The same keyed slot holds
-//! through window changes and remounts. If its item goes, the next item's
-//! slot holds the line instead. An ordinary anchor box that goes (rebuilt
-//! by its app) falls back on its nearest ancestors still there, then on
-//! the innermost surviving virtual slot.
+//! Inside a virtual container ([`crate::items`]), the logical item at the
+//! line is identified by key and held by its canonical slot until that
+//! mount commits a real measurement. A measured item's box spanning the
+//! line can then be descended normally, preserving content when it grows
+//! inside the item. Clipped previews retain their clip box as anchor.
+//! The keyed slot remains the fallback through window changes, remounts
+//! and recycled DOM identities; if its item goes, the next item's slot
+//! holds the line instead. An ordinary anchor box that goes (rebuilt by
+//! its app) falls back on its nearest ancestors still there, then on the
+//! innermost surviving virtual slot.
 //! A held line whose list items all went lets go ([`Document::held_line`]):
 //! what it showed is gone.
 //!
@@ -42,7 +43,7 @@ mod tests;
 use smallvec::SmallVec;
 
 use crate::{
-	Document, NodeId,
+	Document, NodeId, ScrollBlock,
 	css::{Keyword as K, Property as P},
 	layout,
 };
@@ -52,16 +53,18 @@ use crate::{
 pub struct Anchor {
 	/// The anchor box, until it goes or is chosen afresh.
 	node:  Option<NodeId>,
-	/// Its border-box top in the root's border box, pre-scroll, when last
-	/// placed.
+	/// Its held border-box edge in the root's border box, pre-scroll, when
+	/// last placed.
 	top:   f32,
+	/// The held border-box edge: top 0, center 0.5, bottom 1.
+	edge:  f32,
 	/// Its nearest ancestors below the root and inside the item it lies in,
 	/// nearest first, with their tops likewise: the nearest still there
 	/// holds the line should `node` go.
 	chain: SmallVec<[(NodeId, f32); 4]>,
 	/// The virtual items the line lies in, outermost first, by their
-	/// canonical slots. Virtual content is held by its keyed slot rather
-	/// than any mounted box (`node` none).
+	/// canonical slots: the fallback if a measured box goes, and the sole
+	/// anchor while its current mount is provisional.
 	slots: SmallVec<[Slot; 2]>,
 	/// The line moved since the anchor was chosen: choose again before the
 	/// next layout.
@@ -128,6 +131,7 @@ impl Anchor {
 		Self {
 			node: None,
 			top: 0.0,
+			edge: 0.0,
 			chain: SmallVec::new_const(),
 			slots: SmallVec::new_const(),
 			stale: true,
@@ -160,6 +164,55 @@ pub fn scrolled(doc: &mut Document, node: NodeId) {
 	} else {
 		doc.anchors.remove(&node);
 	}
+}
+
+/// Keeps an explicitly revealed box, rather than the item at the viewport
+/// top, aligned while measurements settle. Subsequent scrolling chooses a
+/// fresh reading anchor in the usual way.
+pub fn target(doc: &mut Document, c: NodeId, node: NodeId, block: ScrollBlock) {
+	if !anchoring(doc, c)
+		|| !standing(doc, c, node)
+		|| doc.anchors.get(&c).is_some_and(|anchor| anchor.held)
+	{
+		return;
+	}
+	let edge = match block {
+		ScrollBlock::End => 1.0,
+		ScrollBlock::Center => 0.5,
+		ScrollBlock::Start | ScrollBlock::Nearest => 0.0,
+	};
+	let mut slots = SmallVec::new();
+	let mut at = node;
+	while let Some(parent) = layout::layout_parent(doc, at) {
+		if let Some(v) = doc.virtuals.get(&parent)
+			&& v.axis() == 1
+			&& !v.mapped()
+			&& let Some(index) = v
+				.key_of(at)
+				.and_then(|key| v.index_of(key))
+				.or_else(|| doc.item_index(parent, at))
+			&& let Some(slot) = Slot::new(doc, c, parent, index)
+		{
+			slots.push(slot);
+		}
+		if parent == c {
+			break;
+		}
+		at = parent;
+	}
+	slots.reverse();
+	let top = doc.offset_in(node, c)[1] + edge * doc.nodes[node].layout.height;
+	let chain = chain(doc, c, node);
+	doc.anchors.insert(c, Anchor {
+		node: Some(node),
+		top,
+		edge,
+		chain,
+		slots,
+		stale: false,
+		line: doc.nodes[c].scroll[1],
+		held: false,
+	});
 }
 
 /// Whether `c` anchors its content: a live vertical scroll container
@@ -219,8 +272,16 @@ pub fn select(doc: &mut Document) {
 		};
 		let top = node.map_or(0.0, |n| doc.offset_in(n, c)[1]);
 		let chain = node.map_or_else(SmallVec::new, |n| chain(doc, c, n));
-		doc.anchors
-			.insert(c, Anchor { node, top, chain, slots, stale: false, line, held });
+		doc.anchors.insert(c, Anchor {
+			node,
+			top,
+			edge: 0.0,
+			chain,
+			slots,
+			stale: false,
+			line,
+			held,
+		});
 	}
 }
 
@@ -286,10 +347,33 @@ fn pick(
 		if let Some(index) = v.anchor_at(line - origin)
 			&& let Some(slot) = Slot::new(doc, c, at, index)
 		{
-			// Virtual content is held by logical identity, never by a
-			// provisional box or a descendant moved within a clipped preview.
 			slots.push(slot);
-			return Pick::Slot;
+			// Only a real measurement of this mount's current key permits
+			// anchoring inside it. Cached sizes from an older mount (or a
+			// recycled element's previous key) cannot establish box identity.
+			let Some(child) = v.anchor_element(index) else {
+				return Pick::Slot;
+			};
+			let n = &doc.nodes[child];
+			let y = doc.offset_in(child, c)[1];
+			if !n.layout.has_box
+				|| n.layout.out_of_flow()
+				|| crate::visibility::skips(n)
+				|| doc.unplaced.contains(&child)
+				|| n.style.computed.is(P::OverflowAnchor, K::None)
+				|| y > line
+				|| y + n.layout.height <= line
+			{
+				return Pick::Slot;
+			}
+			let clips = !n.style.computed.is(P::OverflowY, K::Visible) && overflows(doc, child);
+			if !clips {
+				match pick(doc, c, child, y, [line, shows], slots) {
+					Pick::Nothing => {},
+					found => return found,
+				}
+			}
+			return Pick::Box(child);
 		}
 	}
 	for &child in doc.children(at) {
@@ -362,9 +446,10 @@ fn overflows(doc: &Document, el: NodeId) -> bool {
 /// last one: where the items end), in `c`'s border box, pre-scroll, from
 /// the persistent model regardless of mounted geometry.
 fn edge(doc: &Document, c: NodeId, container: NodeId, index: usize) -> f32 {
-	let at = doc.virtuals.get(&container).map_or(0.0, |v| {
-		v.items_origin() + v.slot_top(index)
-	});
+	let at = doc
+		.virtuals
+		.get(&container)
+		.map_or(0.0, |v| v.items_origin() + v.slot_top(index));
 	doc.offset_in(container, c)[1] + doc.nodes[container].layout.border[0] + at
 }
 
@@ -414,16 +499,42 @@ fn inside(doc: &Document, c: NodeId, node: NodeId) -> bool {
 	false
 }
 
+/// A surviving DOM box must still belong to the same virtual identities.
+/// Reusing its element for a different key falls back to the logical slot.
+fn follows_slots(doc: &Document, node: NodeId, slots: &[Slot]) -> bool {
+	slots.iter().all(|slot| {
+		let Some(v) = doc.virtuals.get(&slot.container) else {
+			return false;
+		};
+		let Some(element) = doc
+			.inclusive_ancestors(node)
+			.find(|&at| doc.nodes[at].parent == Some(slot.container))
+		else {
+			return false;
+		};
+		let key = v.key_of(element).or_else(|| {
+			doc.item_index(slot.container, element)
+				.and_then(|index| v.key_at(index))
+		});
+		key == Some(slot.key)
+	})
+}
+
 /// How far anchor `a` of root `c` moved in the layout just done: by its box
 /// while that stays, else by its nearest ancestor still there, else by the
 /// innermost slot still there; `None` when nothing it held is left.
 fn moved(doc: &Document, c: NodeId, a: &Anchor) -> Option<f32> {
 	if let Some(node) = a.node
 		&& standing(doc, c, node)
+		&& follows_slots(doc, node, &a.slots)
 	{
-		return Some(doc.offset_in(node, c)[1] - a.top);
+		return Some(doc.offset_in(node, c)[1] + a.edge * doc.nodes[node].layout.height - a.top);
 	}
-	if let Some(&(el, top)) = a.chain.iter().find(|&&(el, _)| standing(doc, c, el)) {
+	if let Some(&(el, top)) = a
+		.chain
+		.iter()
+		.find(|&&(el, _)| standing(doc, c, el) && follows_slots(doc, el, &a.slots))
+	{
 		return Some(doc.offset_in(el, c)[1] - top);
 	}
 	a.slots.iter().rev().find_map(|s| s.moved(doc, c))
@@ -500,14 +611,14 @@ pub fn adjust(doc: &mut Document) {
 			continue;
 		};
 		if let Some(node) = a.node {
-			if standing(doc, c, node) {
-				a.top = doc.offset_in(node, c)[1];
+			if standing(doc, c, node) && follows_slots(doc, node, &a.slots) {
+				a.top = doc.offset_in(node, c)[1] + a.edge * doc.nodes[node].layout.height;
 			} else {
 				a.node = None;
 			}
 		}
 		a.chain.retain(|(el, top)| {
-			standing(doc, c, *el) && {
+			standing(doc, c, *el) && follows_slots(doc, *el, &a.slots) && {
 				*top = doc.offset_in(*el, c)[1];
 				true
 			}

@@ -594,6 +594,27 @@ fn changes_away_from_the_focus_may_wait() {
 	assert_eq!(app.ui.accessibility_pending(Some("T")), Pending::Deferrable, "paused");
 }
 
+/// A rebuilt element keeps its text children unless what they show of its
+/// style changed: their values follow its `white-space`, their bounds a
+/// sibling joining.
+#[test]
+fn text_follows_its_parents_whitespace_and_siblings() {
+	let mut app = app();
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P, &[]);
+	app.ui.append_text(p, "two  spaced\nwords");
+	let mut platform = Platform::new(&mut app);
+	app.ui.set_style(p, "white-space:pre");
+	assert!(platform.sync(&mut app, "whitespace preserved") > 0);
+	let more = el(&mut app, p, Tag::Span, &[]);
+	app.ui.append_text(more, "more");
+	let first = app.ui.children(p).first().copied();
+	app.ui.insert_before(p, more, first);
+	platform.sync(&mut app, "a sibling joined before it");
+	app.ui.set_style(p, "");
+	assert!(platform.sync(&mut app, "whitespace collapsed") > 0);
+}
+
 #[test]
 fn full_updates_resend_the_tree() {
 	let mut app = app();

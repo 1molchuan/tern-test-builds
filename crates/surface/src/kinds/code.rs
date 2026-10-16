@@ -36,9 +36,9 @@
 //!
 //! Every code block is virtual: `div.sf-code-lines` is an engine virtual
 //! container keyed by line index and stamped with the line's drawn text,
-//! what its height depends on (a block mounted again takes back what its
-//! lines measured, [`stencil_ui::Extents::adopt`]). The engine picks the
-//! lines its clip viewport wants and stands in for the rest with padding;
+//! what its height depends on. A remounted block resumes its retained line
+//! measurements ([`stencil_ui::Extents::resume`]). The engine picks the
+//! lines its clip viewport wants and places them at their canonical offsets;
 //! [`fit`] mounts exactly those rows. Unwrapped rows are
 //! one line tall (`var(--sf-lh)`); wrapped lines are estimated from their
 //! characters until the engine measures them.

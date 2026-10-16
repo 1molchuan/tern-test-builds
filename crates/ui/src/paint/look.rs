@@ -5,7 +5,8 @@
 //! [`Look::of_node`] reads the look cached in the node's [`NodePaint`]
 //! while its computed style is still the one the look was derived from
 //! (the cache holds that style, so its address cannot be reused), and
-//! derives it afresh otherwise; [`refresh`] brings the cache up to date.
+//! derives it afresh otherwise, memoized beside the cache for that newer
+//! style until [`refresh`] brings the cache up to date.
 
 use std::rc::Rc;
 
@@ -168,16 +169,28 @@ impl Look {
 
 	/// The look of `n`'s computed style (see the [module](self) docs).
 	pub fn of_node(n: &Node) -> Self {
-		Self::cached(n).unwrap_or_else(|| Self::of(&n.style.computed))
+		Self::cached(n).unwrap_or_else(|| {
+			let look = Self::of(&n.style.computed);
+			*n.paint.memo.borrow_mut() = Some((Rc::clone(&n.style.computed), look));
+			look
+		})
 	}
 
 	/// The look cached for `n`'s computed style, if it is up to date.
 	pub fn cached(n: &Node) -> Option<Self> {
-		n.paint
+		if n.paint
 			.style
 			.as_ref()
 			.is_some_and(|style| Rc::ptr_eq(style, &n.style.computed))
-			.then_some(n.paint.look)
+		{
+			return Some(n.paint.look);
+		}
+		n.paint
+			.memo
+			.borrow()
+			.as_ref()
+			.filter(|(style, _)| Rc::ptr_eq(style, &n.style.computed))
+			.map(|&(_, look)| look)
 	}
 }
 
@@ -188,7 +201,7 @@ pub fn refresh(n: &mut Node) {
 	if n.is_text() {
 		return;
 	}
-	let NodePaint { style, look, native, .. } = &mut n.paint;
+	let NodePaint { style, look, native, memo, .. } = &mut n.paint;
 	if !style
 		.as_ref()
 		.is_some_and(|s| Rc::ptr_eq(s, &n.style.computed))
@@ -197,6 +210,7 @@ pub fn refresh(n: &mut Node) {
 		*look = Look::of(&n.style.computed);
 		*style = Some(Rc::clone(&n.style.computed));
 	}
+	*memo.get_mut() = None;
 }
 
 /// Whether any `mask-image` layer is set.

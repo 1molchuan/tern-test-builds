@@ -276,6 +276,7 @@ impl Document {
 			chosen.push((scroller, next));
 			let smooth = ScrollBehavior::Auto.smooth(self, scroller);
 			scroll_programmatically(self, scroller, next, smooth);
+			crate::anchor::target(self, scroller, node, block);
 		}
 	}
 

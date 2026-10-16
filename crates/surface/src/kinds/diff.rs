@@ -775,10 +775,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let s = m.state::<DiffState>();
 	let fresh = s.dom.is_none();
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
-	let source: Source =
-		(p.str("text").map(str::to_owned), p.get("hunks").filter(|h| h.is_array()).cloned());
-	let changed = source != s.source;
+	let (text, hunks) = (p.str("text"), p.get("hunks").filter(|h| h.is_array()));
+	let changed = text != s.source.0.as_deref() || hunks != s.source.1.as_ref();
 	if changed {
+		let source: Source = (text.map(str::to_owned), hunks.cloned());
 		let (parsed, hunks) = match &source {
 			(_, Some(Value::Array(hunks))) => (None, from_hunks(hunks)),
 			(text, _) => {

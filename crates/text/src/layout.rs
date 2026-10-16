@@ -522,6 +522,31 @@ impl std::fmt::Debug for Shaped {
 	}
 }
 
+impl Shaped {
+	/// Takes the sizes of the atomic boxes in `items`, the items this was
+	/// shaped from but for those sizes: what shaping `items` again gives,
+	/// without shaping their text (a box's size feeds only its own cluster
+	/// and line-box extents).
+	pub fn resize_boxes(&mut self, items: &[InlineItem]) {
+		let prepared = &mut self.0;
+		for cluster in &mut prepared.clusters {
+			if cluster.kind == Kind::Box
+				&& let InlineItem::Box { width, .. } = &items[cluster.item as usize]
+			{
+				cluster.width = *width;
+			}
+		}
+		for (info, item) in prepared.items.iter_mut().zip(items) {
+			if let &InlineItem::Box { height, baseline, .. } = item {
+				info.above = baseline;
+				info.below = height - baseline;
+				info.ascent = baseline;
+				info.descent = height - baseline;
+			}
+		}
+	}
+}
+
 /// Shapes `items` for [`layout_shaped`], which must get the same `items`
 /// and `para`.
 pub fn shape(fonts: &mut FontSystem, items: &[InlineItem], para: &ParagraphStyle) -> Shaped {
@@ -801,15 +826,21 @@ impl Prepared {
 			let range = item_clusters[index].clone();
 			fonts.resolve_chain(style, &mut chain);
 			cluster_fonts.clear();
+			// Runs of clusters share a face: intern its instance once per run.
+			let mut last: Option<(Resolved, u32)> = None;
 			for cluster in &self.clusters[range.clone()] {
 				let grapheme = &text[cluster.start as usize..cluster.end as usize];
 				let found = fonts.face_for_cluster(&chain, grapheme, style.italic);
-				cluster_fonts.push(fonts.instance(
-					found.face,
-					found.weight,
-					found.synthetic,
-					style.size,
-				));
+				let font = match last {
+					Some((face, font)) if face == found => font,
+					_ => {
+						let font =
+							fonts.instance(found.face, found.weight, found.synthetic, style.size);
+						last = Some((found, font));
+						font
+					},
+				};
+				cluster_fonts.push(font);
 			}
 			let flags = shape_flags(style);
 			let mut k = range.start;

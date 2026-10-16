@@ -729,13 +729,24 @@ impl Index<NodeId> for Nodes {
 }
 
 impl IndexMut<NodeId> for Nodes {
+	#[inline]
 	fn index_mut(&mut self, id: NodeId) -> &mut Node {
-		if let Some(node) = self.map.get_mut(id) {
-			node
-		} else {
-			self.scratch = Node::vacant();
-			&mut self.scratch
+		// Split so the live-node lookup inlines into hot loops; building a
+		// vacant node is large and rare.
+		match self.map.get_mut(id) {
+			Some(node) => node,
+			None => Self::reset_scratch(&mut self.scratch),
 		}
+	}
+}
+
+impl Nodes {
+	/// Resets and returns the scratch node writes through a removed id land in.
+	#[cold]
+	#[inline(never)]
+	fn reset_scratch(scratch: &mut Node) -> &mut Node {
+		*scratch = Node::vacant();
+		scratch
 	}
 }
 

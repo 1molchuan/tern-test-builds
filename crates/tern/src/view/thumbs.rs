@@ -41,7 +41,7 @@ use std::{
 
 use stencil_term::SurfaceId;
 use stencil_ui::{
-	InlineStyle, NodeId, PaintCx, Painter,
+	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painter,
 	css::{Length, Property as P},
 	gfx,
 	snapshot::SnapshotError,
@@ -365,10 +365,29 @@ fn native_stamp(app: &Tern, node: NodeId, hash: &mut DefaultHasher) {
 		}
 	}
 	let n = app.ui.node(node);
-	let _ = write!(Sink(hash), "{:?}{:?}{:?}{:?}", n.kind, n.classes, n.attrs, n.inline);
+	match &n.kind {
+		NodeKind::Element(tag) => tag.hash(hash),
+		NodeKind::Text(text) => text.hash(hash),
+	}
+	n.classes.hash(hash);
+	n.attrs.len().hash(hash);
+	for (name, value) in &n.attrs {
+		name.hash(hash);
+		std::mem::discriminant(value).hash(hash);
+		match value {
+			AttrValue::Str(s) => s.hash(hash),
+			AttrValue::Bool(b) => b.hash(hash),
+			AttrValue::Num(v) => v.to_bits().hash(hash),
+		}
+	}
+	// `InlineStyle` has no `Hash`: its debug text stands in.
+	if let Some(inline) = &n.inline {
+		let _ = write!(Sink(hash), "{inline:?}");
+	}
 	for v in n.scroll {
 		v.to_bits().hash(hash);
 	}
+	n.children.len().hash(hash);
 	for &child in &n.children {
 		native_stamp(app, child, hash);
 	}

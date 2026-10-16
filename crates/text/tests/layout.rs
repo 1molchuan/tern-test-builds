@@ -4,9 +4,9 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_text::{
-	Direction, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem, GlyphMask, InlineItem,
-	LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle, TextTransform, WhiteSpace, Wrap,
-	layout,
+	BoxAlign, Direction, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem, GlyphMask,
+	InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle, TextTransform,
+	WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 
 const FONTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts");
@@ -544,6 +544,30 @@ fn min_content_includes_glued_edges() {
 	let anywhere = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
 	let broken = layout(&mut fonts, &items, None, &anywhere);
 	assert!(broken.min_content > 6.0 && broken.min_content < bare.min_content);
+}
+
+#[test]
+fn resized_boxes_lay_out_as_shaped_afresh() {
+	let mut fonts = fonts();
+	let chip = |width: f32, height: f32, baseline: f32| InlineItem::Box {
+		width,
+		height,
+		baseline,
+		align: BoxAlign::Baseline,
+		span: 1,
+	};
+	let para = ParagraphStyle::default();
+	let mut items = vec![run("Open ", 0), chip(40.0, 12.0, 10.0), run(" to read the file", 2)];
+	let mut shaped = shape(&mut fonts, &items, &para);
+	items[1] = chip(90.0, 30.0, 24.0);
+	shaped.resize_boxes(&items);
+	for width in [None, Some(120.0), Some(0.0)] {
+		assert_eq!(
+			layout_shaped(&mut fonts, &shaped, &items, width, &para),
+			layout(&mut fonts, &items, width, &para),
+			"at {width:?}"
+		);
+	}
 }
 
 #[test]

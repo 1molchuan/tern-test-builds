@@ -277,6 +277,13 @@ impl Document {
 		self.nodes[node].layout.revision
 	}
 
+	/// Whether layout-dependent callbacks can read real content geometry,
+	/// rather than a skipped placeholder or an element outside the render tree.
+	pub fn layout_ready(&self, node: NodeId) -> bool {
+		let node = &self.nodes[node];
+		node.layout.has_box && !crate::visibility::skips(node)
+	}
+
 	/// Records a published geometry change along the DOM ancestor chain.
 	/// Each ancestor is visited at most once per layout pass.
 	fn changed_layout(&mut self, node: NodeId) {

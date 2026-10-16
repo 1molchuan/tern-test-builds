@@ -44,7 +44,7 @@ pub(super) fn resolve(
 	vars: &Vars,
 	scheme: Scheme,
 ) -> Option<Expanded> {
-	let lookup = |name: &str| vars.get(name).map(|v| v.to_string());
+	let lookup = |name: &str| vars.get(name).map(|v| &**v);
 	let substituted = css::substitute_vars(raw, &lookup)?;
 	let text = css::pick_light_dark(&substituted, scheme);
 	MEMO.with_borrow_mut(|memo| {

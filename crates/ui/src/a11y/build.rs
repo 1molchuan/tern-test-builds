@@ -204,6 +204,32 @@ fn perspective(n: &DomNode) -> bool {
 		.is_some()
 }
 
+/// What a text node shows of its parent element's style ([`Walk::text`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shown {
+	/// `visibility: hidden` or `collapse`: the text is not exposed.
+	hidden:   bool,
+	/// Whitespace is preserved rather than collapsed.
+	preserve: bool,
+}
+
+impl Shown {
+	/// What the text children of an element with computed style `style`
+	/// show of it.
+	fn of(style: &ComputedStyle) -> Self {
+		Self {
+			hidden:   matches!(
+				style.keyword(Property::Visibility),
+				Some(Keyword::Hidden | Keyword::Collapse)
+			),
+			preserve: matches!(
+				style.keyword(Property::WhiteSpace),
+				Some(Keyword::Pre | Keyword::PreWrap | Keyword::PreLine | Keyword::BreakSpaces)
+			),
+		}
+	}
+}
+
 /// Whether exposed node `node` says nothing of its own to an assistive
 /// technology: no name, description, live region or busy state.
 fn silent(node: &Node) -> bool {
@@ -336,6 +362,8 @@ struct Entry {
 	frame:  Option<Frame>,
 	/// It may be a space root ([`spaced`], exposed or an empty generic).
 	spaced: bool,
+	/// A text node's: what it showed of its parent's style when built.
+	shown:  Option<Shown>,
 	/// Its content space → its space matrix while it is a space root
 	/// ([`Walk::root`]).
 	space:  Option<Mat4>,
@@ -464,22 +492,35 @@ impl Cache {
 		self.scratch.bare.clear();
 		let changes = &record.nodes;
 		let mut refs_dirty = false;
+		let mut ids: FxHashSet<&str> = FxHashSet::default();
+		let mut labels: Vec<NodeId> = Vec::new();
 		for (&id, &bits) in changes {
-			let Some(n) = doc.nodes.get(id).filter(|_| bits & CHANGED != 0) else {
+			let Some(n) = doc.nodes.get(id) else {
 				continue;
 			};
-			match held(n, &names) {
-				Some(held) if self.holders.get(&id) != Some(&held) => {
-					self.holders.insert(id, held);
-					refs_dirty = true;
-				},
-				Some(_) => {},
-				None => refs_dirty |= self.holders.remove(&id).is_some(),
+			if bits & CHANGED != 0 {
+				match held(n, &names) {
+					Some(held) if self.holders.get(&id) != Some(&held) => {
+						self.holders.insert(id, held);
+						refs_dirty = true;
+					},
+					Some(_) => {},
+					None => refs_dirty |= self.holders.remove(&id).is_some(),
+				}
+				if names::refers(n, &names) {
+					self.referrers.insert(id);
+				} else {
+					self.referrers.remove(&id);
+				}
 			}
-			if names::refers(n, &names) {
-				self.referrers.insert(id);
-			} else {
-				self.referrers.remove(&id);
+			if n.pseudo.is_some() {
+				continue;
+			}
+			if bits & CHANGED != 0 {
+				self.touch_node(doc, &names, id, &mut ids, &mut labels);
+			}
+			if bits & MOVED != 0 {
+				self.touch_geometry(doc, id);
 			}
 		}
 		refs_dirty = refs_dirty || self.holds_within(doc, &record.subtrees);
@@ -497,20 +538,7 @@ impl Cache {
 			changed_keys(&self.refs.labels, &refs.labels, |k| label_keys.push(k.into()));
 			self.refs = refs;
 		}
-		let mut ids: FxHashSet<&str> = FxHashSet::default();
-		let mut labels: Vec<NodeId> = Vec::new();
-		for (&id, &bits) in changes {
-			if doc.nodes.get(id).is_none_or(|n| n.pseudo.is_some()) {
-				continue;
-			}
-			if bits & CHANGED != 0 {
-				self.touch_node(doc, &names, id, &mut ids, &mut labels);
-			}
-			if bits & MOVED != 0 {
-				self.touch_geometry(doc, id);
-			}
-		}
-		if !self.dependents.is_empty() {
+		if !self.dependents.is_empty() && !changes.is_empty() {
 			// Their place derives from their ancestors' boxes, scroll offsets
 			// and styles (the sticky scroller, the containing block, the
 			// space roots): what changed elsewhere leaves them be.
@@ -755,6 +783,24 @@ impl Sink {
 		if old == new {
 			return;
 		}
+		self.old_kids.insert(id, old.to_vec());
+		// A child list holds each id once, so the ids of a common head and
+		// tail are in both lists: only the middles differ (content streaming
+		// in appends, leaving the old middle empty).
+		let head = old.iter().zip(new).take_while(|(o, n)| o == n).count();
+		let (old, new) = (&old[head..], &new[head..]);
+		let tail = old
+			.iter()
+			.rev()
+			.zip(new.iter().rev())
+			.take_while(|(o, n)| o == n)
+			.count();
+		let (old, new) = (&old[..old.len() - tail], &new[..new.len() - tail]);
+		if old.is_empty() || new.is_empty() {
+			self.added.extend_from_slice(new);
+			self.dropped.extend_from_slice(old);
+			return;
+		}
 		let old_set: FxHashSet<AkId> = old.iter().copied().collect();
 		let new_set: FxHashSet<AkId> = new.iter().copied().collect();
 		self
@@ -763,7 +809,6 @@ impl Sink {
 		self
 			.dropped
 			.extend(old.iter().copied().filter(|k| !new_set.contains(k)));
-		self.old_kids.insert(id, old.to_vec());
 	}
 }
 
@@ -916,13 +961,22 @@ impl Walk<'_> {
 	}
 
 	/// Visits the children of an element being built (its text children
-	/// are rebuilt: they show its style), refreshing the bounds of those
-	/// `moved` says.
+	/// are rebuilt when what they show of its style changed), refreshing
+	/// the bounds of those `moved` says.
 	fn children(&mut self, id: NodeId, ctx: Ctx, moved: Moved, force: bool) {
 		let doc = self.doc;
-		for &child in &doc.node(id).children {
+		let n = doc.node(id);
+		let shown = Shown::of(&n.style.computed);
+		for &child in &n.children {
 			let c = doc.node(child);
-			if c.is_text() && c.pseudo.is_none() {
+			if c.is_text()
+				&& c.pseudo.is_none()
+				&& self
+					.cache
+					.entries
+					.get(&child)
+					.is_none_or(|e| e.shown != Some(shown))
+			{
 				self.build(child, ctx, moved.inline, force);
 			} else {
 				self.visit(child, ctx, moved.child(c), force);
@@ -946,7 +1000,11 @@ impl Walk<'_> {
 		let space = self.cache.scratch.roots.get(&id).copied();
 		let ak = node_id(id);
 		out.contribute(id, &mut self.cache.scratch.kids);
-		let parent = self.doc.node(id).parent;
+		let n = self.doc.node(id);
+		let parent = n.parent;
+		let shown = parent
+			.filter(|_| n.is_text())
+			.map(|p| Shown::of(&self.doc.node(p).style.computed));
 		let e = self.cache.entries.entry(id).or_default();
 		if e.live {
 			match (&e.out, &out) {
@@ -977,6 +1035,7 @@ impl Walk<'_> {
 		e.frame = frame;
 		e.spaced = spaced;
 		e.space = space;
+		e.shown = shown;
 		e.out = out;
 		e.runs = runs;
 	}
@@ -1184,15 +1243,11 @@ impl Walk<'_> {
 	fn text(&mut self, id: NodeId, text: &str) -> Option<Node> {
 		let doc = self.doc;
 		let parent = doc.node(id).parent?;
-		let style = &doc.node(parent).style.computed;
-		if matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse)) {
+		let shown = Shown::of(&doc.node(parent).style.computed);
+		if shown.hidden {
 			return None;
 		}
-		let preserve = matches!(
-			style.keyword(Property::WhiteSpace),
-			Some(Keyword::Pre | Keyword::PreWrap | Keyword::PreLine | Keyword::BreakSpaces)
-		);
-		let value = if preserve {
+		let value = if shown.preserve {
 			text.trim_matches('\n').to_owned()
 		} else {
 			names::collapse(text)

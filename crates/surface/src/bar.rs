@@ -83,9 +83,7 @@ struct Merged {
 /// DOM changed.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let doc = cx.doc();
-	let bar = view::composer_node(doc)
-		.and_then(|col| view::find_role(doc, col, |r| r == "omp.composer.bar"))
-		.and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
+	let bar = view::composer_bar(cx.st, doc).and_then(|n| Some((n, cx.st.nodes.get(n.id())?.el)));
 	let Some((bar, el)) = bar else {
 		let Some(m) = std::mem::take(&mut cx.st.bar).merged else {
 			return false;

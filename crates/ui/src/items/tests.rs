@@ -499,3 +499,62 @@ fn reveal_item_scrolls_to_an_unmounted_item() {
 	let el = app.ui.item_element(c, 700).expect("mounted");
 	assert_eq!(shown_at(&app.ui, s, el), 0.0);
 }
+
+#[test]
+fn absolute_children_use_the_virtual_containers_final_size() {
+	for display in ["block", "flex", "grid"] {
+		for (height, expected) in [("auto", 4000.0), ("300px", 300.0)] {
+			let (mut d, _, c) = scroller(&format!(
+				".v{{position:relative;display:{display};flex-direction:column;height:{height}}}.\
+				 overlay{{position:absolute;left:0;bottom:10%;width:20px;height:25%}}"
+			));
+			d.add_class(c, "v");
+			d.sync_items(c, (0..100).map(|key| (key, 0)), |_, _| 40.0);
+			let row = d.create(Tag::Div);
+			d.add_class(row, "r");
+			d.append(c, row);
+			let overlay = d.create(Tag::Div);
+			d.add_class(overlay, "overlay");
+			d.append(c, overlay);
+			d.set_mounted_items(c, 0, &[row]);
+			d.flush();
+
+			assert_eq!(d.box_size(c)[1], expected, "{display}, height:{height}");
+			assert!(
+				(d.box_size(overlay)[1] - expected * 0.25).abs() < 1.0 / 64.0,
+				"{display}, height:{height}: percentage height uses the canonical container"
+			);
+			assert!(
+				(d.offset_in(overlay, c)[1] - expected * 0.65).abs() < 1.0 / 64.0,
+				"{display}, height:{height}: bottom inset uses the canonical container"
+			);
+		}
+	}
+}
+
+#[test]
+fn percentage_padding_matches_virtual_slots_and_reveal_positions() {
+	let (mut d, s, c) = scroller(".s{width:200px;scroll-padding-top:7px}.v{padding-top:10%}");
+	d.add_class(c, "v");
+	d.set_uniform_items(c, 100, 40.0);
+	let row = d.create(Tag::Div);
+	d.add_class(row, "r");
+	d.append(c, row);
+	d.set_mounted_items(c, 5, &[row]);
+	d.flush();
+
+	assert_eq!(
+		d.node(c).layout.padding[0],
+		20.0,
+		"scroller {:?}, container {:?}, canonical origin {}",
+		d.box_size(s),
+		d.box_size(c),
+		d.item_top(c, 0)
+	);
+	assert_eq!(d.item_top(c, 0), 20.0);
+	assert_eq!(d.item_top(c, 5), 220.0);
+	assert_eq!(d.offset_in(row, c)[1], d.item_top(c, 5));
+	d.reveal_item(c, 5, ScrollBlock::Start);
+	assert_eq!(d.node(s).scroll[1], 213.0, "canonical target minus scroll padding");
+	assert_eq!(shown_at(&d, s, row), 7.0, "item reveal honors resolved CSS and scroll padding");
+}

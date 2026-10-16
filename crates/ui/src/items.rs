@@ -167,7 +167,7 @@ fn stride_index(y: f32, stride: f32) -> usize {
 static INSTANCES: AtomicU64 = AtomicU64::new(0);
 
 /// One mounted item's direct children, including preceding decorations.
-pub(crate) struct VirtualGroup {
+pub struct VirtualGroup {
 	/// The first item element; its natural margins define the item boundary.
 	pub item:  NodeId,
 	/// Canonical start from the container's content origin.
@@ -193,10 +193,12 @@ pub struct Virtual {
 	places:      FxHashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
 	keys:        Vec<u64>,
+	/// Mounted elements that committed a real measurement, by current key.
+	recorded:    FxHashMap<NodeId, u64>,
 	/// The items the clip viewport reaches.
 	wanted:      Range<usize>,
-	/// The container's own CSS padding `[start, end]` on `axis`.
-	css:         [f32; 2],
+	/// The container's resolved CSS padding, shared with emitted geometry.
+	css:         [f32; 4],
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
 	axis:        usize,
@@ -222,8 +224,9 @@ impl Virtual {
 			elements: Vec::new(),
 			places: FxHashMap::default(),
 			keys: Vec::new(),
+			recorded: FxHashMap::default(),
 			wanted: 0..0,
-			css: [0.0; 2],
+			css: [0.0; 4],
 			axis: 1,
 			scale: 1.0,
 			view: (0.0, 0.0),
@@ -239,9 +242,14 @@ impl Virtual {
 	}
 
 	/// Configures the layout axis and its CSS padding before natural layout.
-	pub(crate) fn configure_axis(&mut self, inline: bool, css: [f32; 2]) {
+	pub(crate) fn configure_axis(&mut self, inline: bool, css: [f32; 4]) {
 		self.axis = usize::from(!inline);
 		self.css = css;
+	}
+
+	/// The padding used by the performed canonical layout, for box emission.
+	pub(crate) const fn css_padding(&self) -> [f32; 4] {
+		self.css
 	}
 
 	/// The model-owned content extent, capped to the representable range.
@@ -313,6 +321,19 @@ impl Virtual {
 		self.keys.get(p).copied()
 	}
 
+	/// The mounted element whose current identity has committed a real
+	/// measurement. Fixed uniform items need only have their box laid out.
+	pub(crate) fn anchor_element(&self, index: usize) -> Option<NodeId> {
+		let element = self.element(index)?;
+		match &self.model {
+			Model::Uniform { .. } => Some(element),
+			Model::Keyed(_) => {
+				let key = self.key_at(index)?;
+				(self.recorded.get(&element) == Some(&key)).then_some(element)
+			},
+		}
+	}
+
 	/// Keyed item `key`'s content stamp and the constraint epoch it lays
 	/// out under.
 	pub(crate) fn item_state(&self, key: u64) -> Option<(u64, u32)> {
@@ -349,7 +370,11 @@ impl Virtual {
 	/// Where the items start in the container's padding box along its
 	/// axis (its own CSS padding).
 	pub(crate) const fn items_origin(&self) -> f32 {
-		self.css[0]
+		if self.axis == 1 {
+			self.css[0]
+		} else {
+			self.css[3]
+		}
 	}
 
 	/// The extents of a keyed container.
@@ -403,16 +428,23 @@ impl Virtual {
 	}
 
 	/// The scroll position (px from the items' origin) showing the slot
-	/// `[start, end)` (item px) aligned by `block` in a viewport `view` px
-	/// long, the viewport starting `current` px from the origin now.
-	fn align(&self, start: f32, end: f32, view: f32, current: f32, block: ScrollBlock) -> f32 {
+	/// `[start, end)` (item px) aligned by `block` inside the viewport span
+	/// `view`, inset by scroll padding; `current` is the offset from the origin.
+	fn align(&self, start: f32, end: f32, view: [f32; 2], current: f32, block: ScrollBlock) -> f32 {
 		if !self.mapped() {
-			return input::align_axis(start - current, end - current, 0.0, view, current, block);
+			return input::align_axis(
+				start - current,
+				end - current,
+				view[0],
+				view[1],
+				current,
+				block,
+			);
 		}
 		// In item px (the viewport starts `view.1` in), then back to the
 		// scroll range through the mapping the next check applies.
 		let at = self.view.1;
-		let to = input::align_axis(start - at, end - at, 0.0, view, at, block);
+		let to = input::align_axis(start - at, end - at, view[0], view[1], at, block);
 		if to <= 0.0 { to } else { to / self.scale }
 	}
 
@@ -434,13 +466,9 @@ impl Virtual {
 		let len = self.model.len();
 		self.wanted = self.wanted.start.min(len)..self.wanted.end.min(len);
 		if let Model::Keyed(e) = &self.model {
-			let hull = |keys: &[u64]| {
-				let indices = keys.iter().filter_map(|k| e.index(k));
-				let (first, end) =
-					indices.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i + 1)));
-				if first < end { first..end } else { 0..0 }
-			};
-			self.window = hull(&self.keys);
+			let indices = self.keys.iter().filter_map(|key| e.index(key));
+			let (first, end) = indices.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i + 1)));
+			self.window = if first < end { first..end } else { 0..0 };
 		}
 		if self.pinned.is_some_and(|p| p >= self.model.len()) {
 			self.pinned = None;
@@ -567,8 +595,16 @@ fn record(v: &mut Virtual, item: Taken) {
 		if item.px.is_nan() {
 			// `display: none`: no room, nor a gap.
 			e.record_none(&key);
+			if let Some(element) = v.elements.get(item.place * v.span) {
+				v.recorded.remove(element);
+			}
 		} else {
 			e.record(&key, item.px, item.after);
+			if e.index(&key).is_some()
+				&& let Some(&element) = v.elements.get(item.place * v.span)
+			{
+				v.recorded.insert(element, key);
+			}
 		}
 	}
 }
@@ -597,7 +633,13 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 			continue;
 		};
 		let a = v.axis;
-		let along = |r: gfx::Rect| if a == 1 { (r.y, r.bottom()) } else { (r.x, r.right()) };
+		let along = |r: gfx::Rect| {
+			if a == 1 {
+				(r.y, r.bottom())
+			} else {
+				(r.x, r.right())
+			}
+		};
 		let exact = place.inner.exact;
 		let (lo, hi) = along(exact);
 		let keyed = matches!(v.model, Model::Keyed(_));
@@ -629,7 +671,7 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		let Some(v) = doc.virtuals.get_mut(&c) else {
 			continue;
 		};
-		let origin = place.content[a] + start + v.css[0];
+		let origin = place.content[a] + start + v.items_origin();
 		let view = (hi - lo).max(0.0);
 		let total = v.model.total();
 		v.scale = if total > MAX_EXTENT && MAX_EXTENT > view {
@@ -647,7 +689,13 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		v.view = (real, at);
 		let mapped = v.mapped();
 		let items = |(from, to): (f32, f32)| {
-			let item = |y: f32| if mapped { at + (y - origin - real) } else { y - origin };
+			let item = |y: f32| {
+				if mapped {
+					at + (y - origin - real)
+				} else {
+					y - origin
+				}
+			};
 			(item(from), item(to))
 		};
 		let need = items(along(place.inner.near));
@@ -771,6 +819,7 @@ impl Document {
 			_ => {
 				v.model = model;
 				v.instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
+				v.recorded.clear();
 			},
 		}
 		self.items_changed(container);
@@ -787,12 +836,12 @@ impl Document {
 			v.elements.clear();
 			v.places.clear();
 			v.keys.clear();
+			v.recorded.clear();
 			self.items_changed(container);
 		}
 	}
 
-	/// Makes `container` an ordinary element again: its padding stand-in
-	/// goes, its children stay.
+	/// Restores ordinary layout in `container`; its mounted children stay.
 	pub fn clear_items(&mut self, container: NodeId) {
 		crate::memo::leaving(self, container);
 		if self.virtuals.remove(&container).is_some() {
@@ -890,17 +939,17 @@ impl Document {
 		// Items leaving the window that the app has not removed yet leave
 		// what they measured behind ([`crate::memo`]) while they are still
 		// known as items.
-		let leaving: SmallVec<[NodeId; 8]> = self
-			.virtuals
-			.get(&container)
-			.map(|v| {
-				v.elements
-					.iter()
-					.copied()
-					.filter(|el| !elements.contains(el))
-					.collect()
-			})
-			.unwrap_or_default();
+		let leaving: SmallVec<[NodeId; 8]> =
+			self
+				.virtuals
+				.get(&container)
+				.map_or_else(SmallVec::new, |v| {
+					v.elements
+						.iter()
+						.copied()
+						.filter(|el| !elements.contains(el))
+						.collect()
+				});
 		for el in leaving {
 			if self.contains(el) {
 				crate::memo::leaving(self, el);
@@ -928,6 +977,12 @@ impl Document {
 		if let Model::Keyed(e) = &v.model {
 			v.keys.extend((first..end).map(|i| *e.key(i)));
 		}
+		v.recorded.retain(|element, key| {
+			v.places
+				.get(element)
+				.and_then(|place| v.keys.get(*place / v.span))
+				== Some(&*key)
+		});
 		let old = std::mem::replace(&mut v.pin_element, pin);
 		debug_assert!(
 			elements
@@ -987,7 +1042,7 @@ impl Document {
 		let current = n.scroll;
 		// The items' origin in the scroller's scrolled content, padding-box
 		// relative.
-		let base = v.css[0]
+		let base = v.items_origin()
 			+ if scroller == container {
 				0.0
 			} else {
@@ -996,7 +1051,13 @@ impl Document {
 					+ if axis == 1 { border[0] } else { border[3] }
 			};
 		let client = self.client_size(scroller)[axis];
-		let to = base + v.align(top, end, client, current[axis] - base, block);
+		let cs = &n.style.computed;
+		let view = if axis == 1 {
+			[cs.px(P::ScrollPaddingTop, client), client - cs.px(P::ScrollPaddingBottom, client)]
+		} else {
+			[cs.px(P::ScrollPaddingLeft, client), client - cs.px(P::ScrollPaddingRight, client)]
+		};
+		let to = base + v.align(top, end, view, current[axis] - base, block);
 		let [x, y] = if axis == 1 {
 			[current[0], to]
 		} else {
@@ -1012,14 +1073,14 @@ impl Document {
 		let Some(v) = self.virtuals.get(&container) else {
 			return 0.0;
 		};
-		v.css[0] + v.slot_top(index)
+		v.items_origin() + v.slot_top(index)
 	}
 
 	/// The item at `px` from `container`'s padding-box start on its axis
 	/// (clamped to the items; `None` when there are none).
 	pub fn item_at(&self, container: NodeId, px: f32) -> Option<usize> {
 		let v = self.virtuals.get(&container)?;
-		v.slot_at(px - v.css[0])
+		v.slot_at(px - v.items_origin())
 	}
 
 	/// The extent of all of `container`'s items (px, unmapped), gaps

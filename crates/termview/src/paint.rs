@@ -217,8 +217,6 @@ impl Faces {
 struct Scratch {
 	/// The looks of the row being drawn, one per run.
 	looks:  Vec<Look>,
-	/// The glyphs of the run being drawn.
-	glyphs: Vec<gfx::GlyphInstance>,
 	/// Where each cell of the run being shaped starts in its text.
 	starts: Vec<usize>,
 }
@@ -236,6 +234,13 @@ struct Shaped {
 	strokes: Vec<Stroke>,
 	/// The text is only powerline separators and blanks ([`joins`]).
 	joins:   bool,
+	/// The glyph instances last drawn, pinned to their cells.
+	glyphs:  Vec<gfx::GlyphInstance>,
+	/// Bits of the run's left edge and raster scale, the coverage mask and
+	/// the pen snapping the keys and x of `glyphs` were placed for.
+	keyed:   Option<([u32; 2], GlyphMask, text::TextSnap)>,
+	/// Bits of the baseline and raster scale their y were placed for.
+	lifted:  Option<[u32; 2]>,
 }
 
 impl Shaped {
@@ -251,7 +256,15 @@ impl Shaped {
 			found = strokes(run, line, starts, pitch);
 			pin(line, starts, pitch, w == 2 && run.multicell.is_none(), &mut shifts);
 		}
-		Self { para, shifts, strokes: found, joins: joins(&run.text) }
+		Self {
+			para,
+			shifts,
+			strokes: found,
+			joins: joins(&run.text),
+			glyphs: Vec::new(),
+			keyed: None,
+			lifted: None,
+		}
 	}
 }
 
@@ -530,7 +543,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		corrector,
 		inks,
 		faces,
-		scratch: Scratch { looks, glyphs, starts },
+		scratch: Scratch { looks, starts },
 		hit,
 		pictures,
 		composed,
@@ -630,7 +643,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				})
 				.collect()
 		});
-		for ((run, look), shaped) in runs.iter().zip(&*looks).zip(shapes.iter()) {
+		for ((run, look), shaped) in runs.iter().zip(&*looks).zip(shapes.iter_mut()) {
 			let Some(line) = shaped.para.lines.first() else {
 				continue;
 			};
@@ -662,14 +675,40 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				// Each cell's glyphs are pinned to its columns so fallback
 				// and wide glyphs never drift off the grid (screen runs never
 				// mix widths; a run that does keeps its shaped places).
-				glyphs.clear();
-				let mut shift = shaped.shifts.iter().copied();
-				for grun in &line.runs {
-					let run_glyphs = shaped
-						.para
-						.run_glyphs(cx.fonts, grun, mask, snapping, scale);
-					for g in &grun.glyphs {
-						let x = left + g.x + shift.next().unwrap_or(0.0);
+				// Keyed again only where the run moved across or its mask
+				// changed, lifted again where it moved up or down.
+				let x_at = ([left.to_bits(), scale.to_bits()], mask, snapping);
+				let y_at = [baseline.to_bits(), scale.to_bits()];
+				if shaped.keyed != Some(x_at) {
+					shaped.glyphs.clear();
+					let mut shift = shaped.shifts.iter().copied();
+					for grun in &line.runs {
+						let run_glyphs = shaped
+							.para
+							.run_glyphs(cx.fonts, grun, mask, snapping, scale);
+						for g in &grun.glyphs {
+							let x = left + g.x + shift.next().unwrap_or(0.0);
+							let cluster = g.cluster as usize;
+							if shaped
+								.strokes
+								.binary_search_by_key(&cluster, |s| s.byte)
+								.is_ok()
+							{
+								continue;
+							}
+							let (key, pen) = run_glyphs.key(g, x * scale);
+							shaped.glyphs.push(gfx::GlyphInstance {
+								key: gfx::GlyphKey(key.0),
+								x:   pen / scale,
+								y:   snap(baseline + g.y),
+							});
+						}
+					}
+					shaped.keyed = Some(x_at);
+					shaped.lifted = Some(y_at);
+				} else if shaped.lifted != Some(y_at) {
+					let mut out = shaped.glyphs.iter_mut();
+					for g in line.runs.iter().flat_map(|grun| &grun.glyphs) {
 						let cluster = g.cluster as usize;
 						if shaped
 							.strokes
@@ -678,15 +717,13 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 						{
 							continue;
 						}
-						let (key, pen) = run_glyphs.key(g, x * scale);
-						glyphs.push(gfx::GlyphInstance {
-							key: gfx::GlyphKey(key.0),
-							x:   pen / scale,
-							y:   snap(baseline + g.y),
-						});
+						if let Some(placed) = out.next() {
+							placed.y = snap(baseline + g.y);
+						}
 					}
+					shaped.lifted = Some(y_at);
 				}
-				cx.scene.glyphs(glyphs, &gfx::Paint::Solid(fg));
+				cx.scene.glyphs(&shaped.glyphs, &gfx::Paint::Solid(fg));
 			}
 			let strike = look.attrs.contains(Attrs::STRIKE);
 			if look.underline == Underline::None && !strike {

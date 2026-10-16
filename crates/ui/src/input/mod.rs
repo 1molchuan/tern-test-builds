@@ -1600,6 +1600,12 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	{
 		return false;
 	}
+	// A drag released beyond the window's edge leaves the pointer there
+	// (no exit follows): what moved waits for it to come back.
+	let [w, h] = doc.viewport;
+	if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > w || pos[1] > h {
+		return false;
+	}
 	if let Some(until) = input.hover_held(doc.now) {
 		// What moved waits for the scroll to pause.
 		doc.wake_at(until);
@@ -1817,12 +1823,13 @@ impl<A: 'static> Ui<A> {
 	/// stationary pointer (Blink's hover update after the frame lifecycle):
 	/// flips `:hover` and fires `PointerLeave` / `PointerEnter` for the change,
 	/// without a `PointerMove`. Call once per frame after [`Document::update`]
-	/// (layout current). Skipped while the pointer is outside the window, a
-	/// button is down (capture) or the window is not key, and when nothing
-	/// moved, scrolled, restyled or changed children where the pointer is
-	/// since the last hit test (outside the overflow clip of the nearest
-	/// clipping ancestor of every such change) while the hovered element stays
-	/// in the document, and held while a wheel scroll goes on (a wake-up asks
+	/// (layout current). Skipped while the pointer is outside the window (or
+	/// beyond its edge, where a drag released), a button is down (capture)
+	/// or the window is not key, and when nothing moved, scrolled, restyled
+	/// or changed children where the pointer is since the last hit test
+	/// (outside the overflow clip of the nearest clipping ancestor of every
+	/// such change) while the hovered element stays in the document, and
+	/// held while a wheel scroll goes on (a wake-up asks
 	/// for the frame it pauses in). Returns whether the hovered element
 	/// changed (style is flushed again then; the caller should request another
 	/// frame).

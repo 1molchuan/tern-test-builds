@@ -41,15 +41,15 @@
 //! whose items are its blocks, keyed by id ([`Blocks`]): the engine keeps
 //! each block's extent (laid out once mounted, else estimated from its
 //! content rows, [`Wraps`]), picks the blocks `main`'s clip viewport
-//! reaches after each layout and stands in for the rest with padding. The
+//! reaches after each layout and positions them by the persistent model. The
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! frame streaming into one block restamps only the blocks stamped since
 //! the last sync. The host holds its viewport's top on what shows there
 //! ([`stencil_ui::Document::hold_line`]: a box, or a block by its slot), so
 //! blocks measured shorter or taller than estimated move the viewport with
 //! what it shows rather than shift what it shows. Nested columns lay their
-//! children out only near the viewport (`content-visibility: auto`,
-//! [`crate::flow`]).
+//! children out near the viewport after their first measurement
+//! (`content-visibility: auto`, [`crate::flow`]).
 //!
 //! A sync whose document version and host inputs are as the last one left
 //! them, with nothing local waiting, does nothing.
@@ -760,6 +760,9 @@ pub struct State {
 	/// While [`drop_node`] lets go of a ghost's subtree: the ghost's
 	/// element, which its descendants' elements leave with.
 	ghosting:           Option<NodeId>,
+	/// While [`drop_node`] lets go of a removed element's subtree: that
+	/// element, whose removal takes its descendants' elements with it.
+	removing:           Option<NodeId>,
 	/// New dock children to reveal once laid out ([`glide_in`]).
 	arrivals:           Vec<NodeId>,
 	/// A glide of `main` waiting for the host to move it ([`Flip`]).
@@ -903,6 +906,21 @@ pub struct State {
 	/// (else `None`): while both hold and nothing local waits, a fit is
 	/// idle ([`State::fit_idle`]).
 	settled:            Option<(u64, u64)>,
+	/// The dock's composer and its bar as last found ([`composer_node`]).
+	composer:           RefCell<ComposerIds>,
+}
+
+/// The ids of the dock's composer column and its bar, found at a dock
+/// `subtree` stamp: nothing at or below the dock (a role, a child list)
+/// changes without moving it, so they stand until it moves.
+#[derive(Default)]
+struct ComposerIds {
+	/// The dock's subtree stamp they were found at; `None`: never found.
+	at:  Option<u64>,
+	/// The composer column ([`composer_node`]).
+	col: Option<Box<str>>,
+	/// Its bar ([`composer_bar`]).
+	bar: Option<Box<str>>,
 }
 
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs
@@ -1427,6 +1445,7 @@ impl View {
 			orphans: FxHashMap::default(),
 			ghosts: Vec::new(),
 			ghosting: None,
+			removing: None,
 			arrivals: Vec::new(),
 			flip: None,
 			flip_anim: None,
@@ -1485,6 +1504,7 @@ impl View {
 			aside: false,
 			tracked: FxHashSet::default(),
 			settled: None,
+			composer: RefCell::default(),
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
@@ -1748,7 +1768,7 @@ impl View {
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		let mut changed = false;
-		for _ in 0..4 {
+		for round in 0..4 {
 			// Forced layouts may select windows during fitting, but item extents
 			// are published only after layout-dependent callbacks have settled.
 			ui.begin_layout_batch();
@@ -1762,6 +1782,10 @@ impl View {
 			// overlays, find matches and scroll requests before returning. A
 			// host's outer batch owns this convergence when this batch is nested.
 			self.st.borrow_mut().settled = None;
+			if round == 3 {
+				let now = ui.now;
+				ui.wake_at(now);
+			}
 		}
 		changed
 	}
@@ -1897,7 +1921,7 @@ impl View {
 	pub fn floor<A: 'static>(&self, ui: &Ui<A>, surface: &Surface) -> Option<NodeId> {
 		let st = self.st.borrow();
 		let dock = st.regions[1];
-		let el = st.nodes.get(composer_node(surface.doc())?.id())?.el;
+		let el = st.nodes.get(composer_node(&st, surface.doc())?.id())?.el;
 		ui.inclusive_ancestors(el)
 			.find(|&a| ui.parent(a) == Some(dock))
 	}
@@ -2175,9 +2199,9 @@ impl View {
 		let doc = surface.doc();
 		let main = st.regions[0];
 		// `main`'s padding box in its block.
-		let base = ui.parent(main).map_or(0.0, |block| {
-			ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]
-		});
+		let base = ui
+			.parent(main)
+			.map_or(0.0, |block| ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]);
 		let mut origin = None;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or(&[][..], Node::children);
@@ -2579,13 +2603,39 @@ fn find<'d>(doc: &'d Document, root: &'d Node, want: impl Fn(&Node) -> bool) -> 
 
 /// The dock's composer column (omp's `omp.editor*`) node in `doc`, if omp
 /// shows one.
-pub(crate) fn composer_node(doc: &Document) -> Option<&Node> {
-	find_role(doc, doc.get("dock")?, |r| r.starts_with("omp.editor"))
+pub(crate) fn composer_node<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
+	let [col, _] = composer_parts(st, doc);
+	col
+}
+
+/// The bar (`omp.composer.bar`) of the dock's composer ([`composer_node`]).
+pub(crate) fn composer_bar<'d>(st: &State, doc: &'d Document) -> Option<&'d Node> {
+	let [_, bar] = composer_parts(st, doc);
+	bar
+}
+
+/// The dock's composer column and its bar, searched for again only once the
+/// dock's subtree stamp moved ([`ComposerIds`]).
+fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
+	let Some(dock) = doc.get("dock") else {
+		return [None, None];
+	};
+	let mut ids = st.composer.borrow_mut();
+	if ids.at != Some(dock.subtree()) {
+		let col = find_role(doc, dock, |r| r.starts_with("omp.editor"));
+		let bar = col.and_then(|col| find_role(doc, col, |r| r == "omp.composer.bar"));
+		*ids = ComposerIds {
+			at:  Some(dock.subtree()),
+			col: col.map(|n| n.id().into()),
+			bar: bar.map(|n| n.id().into()),
+		};
+	}
+	[ids.col.as_deref(), ids.bar.as_deref()].map(|id| id.and_then(|id| doc.get(id)))
 }
 
 /// The dock's composer ([`composer_node`]) as drawn.
 fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
-	Some(cx.st.nodes.get(composer_node(cx.doc())?.id())?.el)
+	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
 }
 
 /// Whether native editing may take `op` from the program, whichever editor
@@ -2801,11 +2851,11 @@ fn draft(doc: &Document, col: &Node) -> String {
 /// DOM changed.
 fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let name = cx.env.caption;
-	let col = composer_node(cx.doc());
+	let col = composer_node(cx.st, cx.doc());
 	let draft = col.map_or_default(|col| draft(cx.doc(), col));
 	let host = col
 		.filter(|_| !name.is_empty() || !draft.is_empty())
-		.and_then(|col| bar_el(cx, col));
+		.and_then(|_| bar_el(cx));
 	let old = cx.st.caption.take().filter(|c| cx.ui.contains(c.el));
 	let Some(host) = host else {
 		let Some(old) = old else {
@@ -2843,9 +2893,7 @@ fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// an app without an icon gets no mark. True when the DOM changed.
 fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let app = cx.env.surfaces.app().unwrap_or("omp");
-	let host = composer_node(cx.doc())
-		.and_then(|col| bar_el(cx, col))
-		.zip(crate::icons::named(app));
+	let host = bar_el(cx).zip(crate::icons::named(app));
 	let mut old = cx.st.brand.take().filter(|(el, _)| cx.ui.contains(*el));
 	if let Some((el, drawn)) = &old
 		&& (host.is_none() || drawn != app)
@@ -2888,8 +2936,8 @@ fn sync_brand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// without a bar or a place. True when the DOM changed.
 fn sync_place<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let place = cx.env.place;
-	let col = composer_node(cx.doc()).filter(|_| !place.label.is_empty());
-	let host = col.and_then(|col| bar_el(cx, col));
+	let col = composer_node(cx.st, cx.doc()).filter(|_| !place.label.is_empty());
+	let host = col.and_then(|_| bar_el(cx));
 	let extras = col
 		.and_then(|col| find_role(cx.doc(), col, |r| r == "omp.composer.extras"))
 		.and_then(|n| cx.st.nodes.get(n.id()))
@@ -2953,9 +3001,9 @@ fn draw_place<A: 'static>(ui: &mut Ui<A>, el: NodeId, place: Place<'_>) {
 	ui.set_attr(el, "title", place.path.to_owned());
 }
 
-/// The drawn element of composer column `col`'s bar (`omp.composer.bar`).
-fn bar_el<A: HasUi>(cx: &Cx<'_, A>, col: &Node) -> Option<NodeId> {
-	find_role(cx.doc(), col, |r| r == "omp.composer.bar")
+/// The drawn element of the composer's bar ([`composer_bar`]).
+fn bar_el<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+	composer_bar(cx.st, cx.doc())
 		.and_then(|n| cx.st.nodes.get(n.id()))
 		.map(|m| m.el)
 }
@@ -3066,15 +3114,21 @@ fn is_prompt(block: &Node) -> bool {
 
 /// What the work fold ([`fold`]) and the thought chains ([`thoughts`]) read
 /// of `main`'s block `block`, hashed: its kind and role; a tool's or card's
-/// props; a message's children's kinds and whether they think, and the
-/// thinking ones' props. Text streaming into a message leaves it be.
+/// `title`, `name` and `took`; a message's children's kinds and whether they
+/// think, and the thinking ones' props. Text streaming into a message, or
+/// arguments into a tool, leaves it be.
 fn decor_sig(doc: &Document, block: &Node) -> u64 {
 	let role = Props(block.props()).str("role").unwrap_or_default();
 	let mut h = FxHasher::default();
 	block.kind().as_str().hash(&mut h);
 	role.hash(&mut h);
 	match block.kind() {
-		Kind::Tool | Kind::Card => block.version().hash(&mut h),
+		Kind::Tool | Kind::Card => {
+			let p = Props(block.props());
+			p.str("title").hash(&mut h);
+			p.str("name").hash(&mut h);
+			p.num("took").map(f64::to_bits).hash(&mut h);
+		},
 		Kind::Col if role.starts_with("omp.assistant") => {
 			for kid in doc.children(block) {
 				let thinking = Props(kid.props())
@@ -3630,7 +3684,8 @@ fn sweep_orphans<A: HasUi>(cx: &mut Cx<'_, A>) {
 /// Removes node `id`'s element and every drawn descendant's record; a
 /// descendant moved elsewhere is let go of instead ([`release`]). A dock
 /// element that declares an exit (`--sf-exit`, see [`Ghost`]) stays as a
-/// ghost until it is over, its descendants' elements with it.
+/// ghost until it is over, its descendants' elements with it. Descendants'
+/// elements inside a removed element go with its one removal.
 fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &str) {
 	let Some(mut m) = st.nodes.remove(id) else {
 		return;
@@ -3645,10 +3700,17 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	if exit.is_some() {
 		st.ghosting = Some(m.el);
 	}
+	let removing = st.removing;
+	let removed = !inside && exit.is_none() && !st.regions.contains(&m.el) && ui.contains(m.el);
+	let taken = removed && removing.is_some_and(|r| ui.ancestors(m.el).any(|a| a == r));
+	if removed && !taken {
+		st.removing = Some(m.el);
+	}
 	for kid in &m.kids {
 		release(ui, st, doc, kid, id);
 	}
 	st.ghosting = outer;
+	st.removing = removing;
 	kinds::unmount(ui, st, doc.get(id).map(|_| id), &mut m);
 	st.timers.remove(id);
 	if m.kind == Kind::Agent {
@@ -3657,7 +3719,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.rates.remove(id);
 	st.fitters.remove(id);
 	st.actions.remove(id);
-	if inside || st.regions.contains(&m.el) || !ui.contains(m.el) {
+	if inside || taken || st.regions.contains(&m.el) || !ui.contains(m.el) {
 		return;
 	}
 	match exit {
@@ -4351,39 +4413,30 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.st.widths = widths;
 	let mut due = std::mem::take(&mut cx.st.refit);
 	due.append(&mut cx.st.fits);
+	let ui = &*cx.ui;
 	for (id, when) in &cx.st.fitters {
-		let laid_out = cx
-			.st
-			.nodes
-			.get(id)
-			.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout);
+		let mut m = cx.st.nodes.get_mut(id);
+		let laid_out = m
+			.as_ref()
+			.is_some_and(|m| ui.layout_revision(m.el) != m.layout);
 		// Taken on every pass, so a size is compared with the last one seen
 		// even when another trigger runs the fit.
 		let boxed = when.box_size
-			&& cx.st.nodes.get_mut(id).is_some_and(|m| {
-				let size = cx.ui.box_size(m.el);
+			&& m.as_mut().is_some_and(|m| {
+				let size = ui.box_size(m.el);
 				std::mem::replace(&mut m.size, size) != size
 			});
 		let scrolled = when.scroll
-			&& cx
-				.st
-				.nodes
-				.get(id)
-				.map(|m| cx.ui.visible_part(m.el))
-				.is_some_and(|sight| {
-					cx.st
-						.nodes
-						.get_mut(id)
-						.is_some_and(|m| std::mem::replace(&mut m.sight, sight) != sight)
-				});
+			&& m.as_mut().is_some_and(|m| {
+				let sight = ui.visible_part(m.el);
+				std::mem::replace(&mut m.sight, sight) != sight
+			});
 		let windowed = when.items.is_some_and(|c| {
-			let revision = cx.ui.items_revision(c);
-			let moved = cx
-				.st
-				.nodes
-				.get_mut(id)
+			let revision = ui.items_revision(c);
+			let moved = m
+				.as_mut()
 				.is_some_and(|m| std::mem::replace(&mut m.items, revision) != revision);
-			moved || cx.ui.items_pending(c)
+			moved || ui.items_pending(c)
 		});
 		if laid_out || boxed || scrolled || windowed || (resized && when.resize) || when.always {
 			due.push(id.clone());
@@ -4411,6 +4464,10 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 		due = std::mem::take(&mut cx.st.refit);
 	}
+	if !cx.st.refit.is_empty() {
+		let now = cx.ui.now;
+		cx.ui.wake_at(now);
+	}
 	cx.ui.generation() != before
 }
 
@@ -4421,6 +4478,18 @@ const FIT_ROUNDS: usize = 3;
 fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 	let mut seen = FxHashSet::default();
 	due.retain(|id| seen.insert(id.clone()));
+	due.retain(|id| {
+		let Some(m) = cx.st.nodes.get_mut(id) else {
+			return false;
+		};
+		if cx.ui.layout_ready(m.el) {
+			return true;
+		}
+		// Placeholder geometry cannot fit content. Becoming laid out changes
+		// this revision and schedules the callback with real dimensions.
+		m.layout = cx.ui.layout_revision(m.el);
+		false
+	});
 	// Deepest first (stable, so siblings keep their queue order): a card
 	// measures its body only after the output inside it rewrapped, whatever
 	// order the fitters map yields on a resize.

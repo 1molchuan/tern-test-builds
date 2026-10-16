@@ -1,7 +1,7 @@
 //! The cascade proper: declared values from matched rules and inline style,
 //! custom properties, `var()` resolution, inheritance and computed values.
 
-use std::rc::Rc;
+use std::{borrow::Cow, cell::Cell, rc::Rc};
 
 use smallvec::SmallVec;
 
@@ -206,31 +206,33 @@ fn custom_properties(
 	}
 	let empty = Vars::default();
 	let parent_map: &Vars = parent.map_or(&empty, |p| &**p);
-	let mut own: Vec<(&str, &str)> = Vec::with_capacity(customs.len());
+	let mut own: SmallVec<[(&str, &str); 4]> = SmallVec::new();
 	for &(name, raw) in customs {
 		match own.iter_mut().find(|(n, _)| *n == name) {
 			Some(entry) => entry.1 = raw,
 			None => own.push((name, raw)),
 		}
 	}
-	let lookup = |name: &str| -> Option<String> {
-		match own.iter().find(|(n, _)| *n == name) {
-			Some((_, raw)) => match raw.trim() {
-				"initial" => None,
-				"inherit" | "unset" => parent_map.get(name).map(|v| v.to_string()),
-				raw => Some(raw.to_owned()),
-			},
-			None => parent_map.get(name).map(|v| v.to_string()),
-		}
+	let get = |name: &str| parent_map.get(name).map(|v| &**v);
+	let lookup = |name: &str| match own.iter().find(|(n, _)| *n == name) {
+		Some(&(_, raw)) => match raw.trim() {
+			"initial" => None,
+			"inherit" | "unset" => get(name),
+			raw => Some(raw),
+		},
+		None => get(name),
 	};
-	let values: SmallVec<[_; 4]> = own
+	// The values stay borrowed until they go into a new map.
+	let values: SmallVec<[(&str, Option<Cow<'_, str>>); 4]> = own
 		.iter()
 		.map(|&(name, raw)| {
 			let value = match raw.trim() {
 				"initial" => None,
-				"inherit" | "unset" => parent_map.get(name).cloned(),
-				raw if css::contains_var(raw) => css::substitute_vars(raw, &lookup).map(Rc::from),
-				raw => Some(Rc::from(raw)),
+				"inherit" | "unset" => get(name).map(Cow::Borrowed),
+				raw if css::contains_var(raw) => {
+					css::substitute_vars(raw, &lookup).map(Cow::Owned)
+				},
+				raw => Some(Cow::Borrowed(raw)),
 			};
 			(name, value)
 		})
@@ -240,18 +242,23 @@ fn custom_properties(
 	{
 		return Rc::clone(old);
 	}
-	if let Some(parent) = parent
+	if parent.is_some()
 		&& values
 			.iter()
-			.all(|(name, value)| parent.get(*name) == value.as_ref())
+			.all(|(name, value)| get(*name) == value.as_deref())
 	{
-		return Rc::clone(parent);
+		return inherited();
 	}
 	let mut map = parent_map.clone();
 	for (name, value) in values {
 		match value {
-			Some(v) => {
-				map.insert(Rc::from(name), v);
+			// A value equal to the parent's keeps sharing its `Rc`.
+			Some(v) => match map.get_mut(name) {
+				Some(slot) if **slot == *v => {},
+				Some(slot) => *slot = Rc::from(v),
+				None => {
+					map.insert(Rc::from(name), Rc::from(v));
+				},
 			},
 			None => {
 				map.remove(name);
@@ -263,7 +270,7 @@ fn custom_properties(
 
 /// Whether `map` is `parent` with `own` set (`None` removes the name),
 /// checked without building that map.
-fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Rc<str>>)]) -> bool {
+fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Cow<'_, str>>)]) -> bool {
 	let added = own
 		.iter()
 		.filter(|(name, value)| value.is_some() && !parent.contains_key(*name))
@@ -275,7 +282,7 @@ fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Rc<str>>)]) -> bool {
 	map.len() + removed == parent.len() + added
 		&& own
 			.iter()
-			.all(|(name, value)| map.get(*name) == value.as_ref())
+			.all(|(name, value)| map.get(*name).map(|v| &**v) == value.as_deref())
 		&& parent.iter().all(|(name, value)| {
 			own.iter().any(|(n, _)| **n == **name) || map.get(name) == Some(value)
 		})
@@ -312,6 +319,11 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	// values for inherited ones, the undeclared style's for reset ones.
 	let undeclared = undeclared_style();
 	let mut values = Values::sharing(&parent.values, &undeclared.values);
+	// Declared values but `zoom` and `font-size`, made absolute once those
+	// are known and stored only where they differ: one equal to the parent's
+	// or the undeclared style's leaves its group shared.
+	let mut declared_values = DECLARED_VALUES.take();
+	let mut declared_zoom = None;
 	let mut fresh: Longhands = [0; WORDS];
 	// Longhands whose value is the parent's.
 	let mut inherited: Longhands = std::array::from_fn(|w| INHERITED[w] & !declared.mask[w]);
@@ -351,7 +363,11 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 			match cascaded {
 				Ok(value) => {
 					fresh[word] |= bit;
-					*values.get_mut(p) = value;
+					match p {
+						Property::Zoom => declared_zoom = Some(value),
+						Property::FontSize => *values.get_mut(p) = value,
+						_ => declared_values.push((p, value)),
+					}
 				},
 				Err(w)
 					if matches!(w, CssWide::Inherit)
@@ -370,13 +386,10 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	// rescaled to this element's; px this element declares are multiplied by
 	// its zoom, `em` follows the zoomed font size.
 	let parent_zoom = parent.zoom();
-	let zoom = if input.svg_content {
-		1.0
-	} else {
-		match values.get(Property::Zoom) {
-			Value::Number(n) if is_fresh(Property::Zoom) => parent_zoom * n,
-			_ => parent_zoom,
-		}
+	let zoom = match declared_zoom {
+		_ if input.svg_content => 1.0,
+		Some(Value::Number(n)) => parent_zoom * n,
+		_ => parent_zoom,
 	};
 	values.set(Property::Zoom, Value::Number(zoom));
 	let rezoom = zoom / parent_zoom;
@@ -403,11 +416,11 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 		Value::Length(Length::Px(px)) => *px,
 		_ => 16.0,
 	};
-	for_each_longhand(&fresh, |p| {
-		if p != Property::FontSize {
-			absolutize(values.get_mut(p), &mut units);
-		}
-	});
+	for (p, mut value) in declared_values.drain(..) {
+		absolutize(&mut value, &mut units);
+		values.set(p, value);
+	}
+	DECLARED_VALUES.set(declared_values);
 	if is_fresh(Property::Color)
 		&& *values.get(Property::Color) == Value::Keyword(Keyword::CurrentColor)
 	{
@@ -476,6 +489,8 @@ thread_local! {
 		}
 		Rc::new(style)
 	};
+	/// [`compute`]'s list of declared values, kept for its allocation.
+	static DECLARED_VALUES: Cell<Vec<(Property, Value)>> = const { Cell::new(Vec::new()) };
 }
 
 /// The shared undeclared style ([`UNDECLARED`]).
