@@ -1,4 +1,5 @@
-//! Retained SVG compositing compared with resvg across device-scale changes.
+//! Retained SVG compositing compared with resvg across device-scale changes,
+//! and the noise idiom compared with Chrome.
 use std::sync::Arc;
 
 use stencil_color::Rgba;
@@ -36,6 +37,63 @@ const CASES: &[(&str, &str)] = &[
 		r##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="96"><defs><filter id="b" x="-.4" y="-.4" width="1.8" height="1.8"><feGaussianBlur stdDeviation="3"/></filter></defs><path fill="#275d81" d="M4 10 H46 V87 H4 Z"/><g transform="translate(69 13) rotate(8)" opacity=".7"><circle cx="28" cy="28" r="23" fill="#d85947" filter="url(#b)"/><path d="M1 58 L55 58 L30 2Z" fill="none" stroke="#275d81" stroke-width="2"/></g></svg>"##,
 	),
 ];
+
+/// The noise idiom (`feTurbulence`, then optionally `feColorMatrix`) on a
+/// 48×48 canvas: each case's source and the device scales of its Chrome
+/// capture (`fixtures/turbulence/NAME@Sx.png`). Captured with `Google Chrome
+/// --headless --disable-gpu --force-device-scale-factor=S
+/// --default-background-color=00000000 --window-size=48,48 --screenshot`
+/// (Chrome 155): its software raster, as Chrome's GPU raster runs the same
+/// Skia shader at half precision on some GPUs.
+const NOISE: &[(&str, &str, &[Capture])] = &[
+	(
+		"fractal noise, stitched over the default region",
+		"<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><filter \
+		 id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' \
+		 stitchTiles='stitch'/><feColorMatrix values='1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 \
+		 1'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>",
+		&[
+			(1, include_bytes!("fixtures/turbulence/fractal@1x.png")),
+			(2, include_bytes!("fixtures/turbulence/fractal@2x.png")),
+		],
+	),
+	(
+		"the canvas grain",
+		"<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><filter \
+		 id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' \
+		 stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .1  0 0 0 0 .1  0 0 0 0 .14  .16 0 0 \
+		 0 0'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>",
+		&[(2, include_bytes!("fixtures/turbulence/grain@2x.png"))],
+	),
+	(
+		"turbulence stitched and cropped to an inner region",
+		"<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><filter id='n' \
+		 filterUnits='userSpaceOnUse' x='8' y='8' width='32' height='32'><feTurbulence \
+		 baseFrequency='.07' numOctaves='3' seed='3' stitchTiles='stitch'/></filter><rect \
+		 width='48' height='48' filter='url(#n)'/></svg>",
+		&[(1, include_bytes!("fixtures/turbulence/stitched@1x.png"))],
+	),
+	(
+		"sRGB noise into a linearRGB matrix",
+		"<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><filter \
+		 id='n'><feTurbulence type='fractalNoise' baseFrequency='.3 .15' numOctaves='3' seed='11' \
+		 color-interpolation-filters='sRGB'/><feColorMatrix values='1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  \
+		 0 0 0 .5 .5'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>",
+		&[(1, include_bytes!("fixtures/turbulence/srgb-noise@1x.png"))],
+	),
+	(
+		"linearRGB noise into an sRGB saturate",
+		"<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><filter \
+		 id='n'><feTurbulence type='fractalNoise' baseFrequency='.12' numOctaves='4' \
+		 seed='5'/><feColorMatrix type='saturate' values='.3' \
+		 color-interpolation-filters='sRGB'/></filter><rect width='100%' height='100%' \
+		 filter='url(#n)'/></svg>",
+		&[(1, include_bytes!("fixtures/turbulence/srgb-matrix@1x.png"))],
+	),
+];
+
+/// A Chrome capture of a [`NOISE`] case: its device scale and PNG.
+type Capture = (u32, &'static [u8]);
 
 fn render_svg(source: &str) -> stencil_gfx::Image {
 	let tree = Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap());
@@ -87,6 +145,43 @@ fn equal_radial_circles_keep_padded_endpoint_colors() {
 	);
 	assert_eq!(image.pixel(50, 50), stencil_color::Rgba8::new(255, 0, 0, 255));
 	assert_eq!(image.pixel(95, 50), stencil_color::Rgba8::new(0, 0, 255, 255));
+}
+
+#[test]
+fn noise_matches_chrome() {
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	for &(name, source, captures) in NOISE {
+		let svg =
+			Svg::new(Arc::new(usvg::Tree::from_str(source, &usvg::Options::default()).unwrap()));
+		let mut scene = Scene::new();
+		svg.draw(&mut scene, Rect::new(0.0, 0.0, 48.0, 48.0), None);
+		for &(scale, png) in captures {
+			let chrome = tiny_skia::Pixmap::decode_png(png).unwrap();
+			let px = 48 * scale;
+			let ours = renderer.render_to_image(
+				&gpu,
+				&scene,
+				&mut NoText,
+				px,
+				px,
+				scale as f32,
+				Rgba::TRANSPARENT,
+			);
+			assert_eq!((chrome.width(), chrome.height()), (px, px), "{name}");
+			let (mut sum, mut max) = (0u64, 0u8);
+			for (ours, chrome) in ours.pixels.iter().zip(chrome.pixels()) {
+				let chrome = [chrome.red(), chrome.green(), chrome.blue(), chrome.alpha()];
+				for (a, b) in ours.premultiply().0.iter().zip(chrome) {
+					let d = a.abs_diff(b);
+					sum += u64::from(d);
+					max = max.max(d);
+				}
+			}
+			let mean = sum as f64 / f64::from(px * px * 4);
+			assert!(max <= 2 && mean < 0.1, "{name} at {scale}x: mean |Δ| {mean}, max {max}");
+		}
+	}
 }
 
 #[test]

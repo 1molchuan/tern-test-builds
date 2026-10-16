@@ -1,6 +1,7 @@
 //! Parsed SVG display lists. Ordinary paths, clips, masks and pattern tiles
 //! stay vector until the renderer chooses its final device scale. Only embedded
-//! raster images and isolated filter/blend effects produce uploaded pixels.
+//! raster images and isolated filter/blend effects produce uploaded pixels;
+//! the noise idiom ([`Turbulence`]) is drawn on the GPU at that scale.
 //!
 //! Filter islands retain their parsed nodes, not an intrinsic-size bitmap.
 //! `resvg` has no output-region/dependency API: an island's full filter input
@@ -17,6 +18,8 @@ use stencil_color::Rgba;
 use crate::{BlendMode, Filter, Layer, Paint, Path, Rect, Scene, Stop};
 
 mod turbulence;
+
+pub use turbulence::Turbulence;
 
 /// An SVG gradient in path-local coordinates, including its focal circle and
 /// spread method. Constructed while converting a parsed [`Svg`].
@@ -44,13 +47,13 @@ impl Svg {
 	/// Converts an already parsed tree, including flattened text and uses.
 	pub fn new(tree: Arc<usvg::Tree>) -> Self {
 		let size = [tree.size().width(), tree.size().height()];
-		let root = if turbulence::supports(&tree) {
+		let root = if let Some(noise) = Turbulence::detect(&tree) {
 			Group {
 				transform: Affine2::IDENTITY,
 				bounds:    Rect::new(0.0, 0.0, size[0], size[1]),
 				opacity:   1.0,
 				isolate:   false,
-				children:  vec![Op::Raster(Arc::new(DeferredSvg::noise(tree)))],
+				children:  vec![Op::Raster(Arc::new(DeferredSvg::noise(&tree, noise)))],
 				clip:      None,
 				mask:      None,
 			}
@@ -545,14 +548,27 @@ fn rect_path(r: Rect) -> Path {
 
 static NEXT_RASTER: AtomicU64 = AtomicU64::new(1);
 
-/// Renderer-owned deferred pixels for one effect island or embedded image.
+/// The device-pixel grid a raster of a [`DeferredSvg`] covers
+/// ([`DeferredSvg::grid`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Grid {
+	/// Device px from the SVG origin to its top-left texel corner.
+	pub(crate) origin:    [f32; 2],
+	/// Texels.
+	pub(crate) size:      [u32; 2],
+	/// The same area in user units.
+	pub(crate) placement: Rect,
+}
+
+/// Renderer-owned deferred pixels for one effect island, embedded image or
+/// noise filter.
 #[doc(hidden)]
 #[derive(Debug)]
 pub struct DeferredSvg {
 	id:           u64,
 	bounds:       Rect,
 	node:         usvg::Node,
-	noise:        Option<Arc<usvg::Tree>>,
+	turbulence:   Option<Turbulence>,
 	image:        Option<OnceLock<Option<tiny_skia::Pixmap>>>,
 	effect_cache: parking_lot::Mutex<Option<(u32, Rect, Arc<tiny_skia::Pixmap>)>>,
 }
@@ -565,7 +581,7 @@ impl DeferredSvg {
 			id: NEXT_RASTER.fetch_add(1, Ordering::Relaxed),
 			bounds,
 			node: usvg::Node::Group(Box::new(group)),
-			noise: None,
+			turbulence: None,
 			image: None,
 			effect_cache: parking_lot::Mutex::new(None),
 		}
@@ -577,18 +593,18 @@ impl DeferredSvg {
 			id: NEXT_RASTER.fetch_add(1, Ordering::Relaxed),
 			bounds,
 			node: usvg::Node::Image(image),
-			noise: None,
+			turbulence: None,
 			image: Some(OnceLock::new()),
 			effect_cache: parking_lot::Mutex::new(None),
 		}
 	}
 
-	fn noise(tree: Arc<usvg::Tree>) -> Self {
+	fn noise(tree: &usvg::Tree, turbulence: Turbulence) -> Self {
 		Self {
 			id:           NEXT_RASTER.fetch_add(1, Ordering::Relaxed),
 			bounds:       Rect::new(0.0, 0.0, tree.size().width(), tree.size().height()),
 			node:         usvg::Node::Group(Box::new(tree.root().clone())),
-			noise:        Some(tree),
+			turbulence:   Some(turbulence),
 			image:        None,
 			effect_cache: parking_lot::Mutex::new(None),
 		}
@@ -600,6 +616,41 @@ impl DeferredSvg {
 
 	pub(crate) const fn bounds(&self) -> Rect {
 		self.bounds
+	}
+
+	/// The noise filter the GPU draws this source as, when it is one.
+	pub(crate) const fn turbulence(&self) -> Option<&Turbulence> {
+		self.turbulence.as_ref()
+	}
+
+	/// The device-pixel grid at `scale` covering the source within `clip`
+	/// (user units), rounded out; `None` when that is empty or not finite.
+	pub(crate) fn grid(&self, scale: f32, clip: Rect) -> Option<Grid> {
+		if !scale.is_finite() || scale <= 0.0 {
+			return None;
+		}
+		let visible = self.bounds.intersect(&clip);
+		if visible.is_empty() {
+			return None;
+		}
+		let x = (visible.x * scale).floor();
+		let y = (visible.y * scale).floor();
+		let w = (visible.right() * scale).ceil() - x;
+		let h = (visible.bottom() * scale).ceil() - y;
+		if !w.is_finite()
+			|| !h.is_finite()
+			|| w < 1.0
+			|| h < 1.0
+			|| w > u32::MAX as f32
+			|| h > u32::MAX as f32
+		{
+			return None;
+		}
+		Some(Grid {
+			origin:    [x, y],
+			size:      [w as u32, h as u32],
+			placement: Rect::new(x / scale, y / scale, w / scale, h / scale),
+		})
 	}
 
 	fn render(&self, scale: f32, bounds: Rect) -> Option<tiny_skia::Pixmap> {
@@ -624,39 +675,12 @@ impl DeferredSvg {
 		Some(pixmap)
 	}
 
+	/// Renders the pixels of an effect island or embedded image on the CPU
+	/// over [`Self::grid`]; returns them with their placement in user units.
+	/// Noise ([`Self::turbulence`]) is drawn on the GPU instead.
 	pub(crate) fn rasterize(&self, scale: f32, clip: Rect) -> Option<(tiny_skia::Pixmap, Rect)> {
-		if !scale.is_finite() || scale <= 0.0 {
-			return None;
-		}
-		let visible = self.bounds.intersect(&clip);
-		if visible.is_empty() {
-			return None;
-		}
-		let x = (visible.x * scale).floor();
-		let y = (visible.y * scale).floor();
-		let w = (visible.right() * scale).ceil() - x;
-		let h = (visible.bottom() * scale).ceil() - y;
-		if !w.is_finite()
-			|| !h.is_finite()
-			|| w < 1.0
-			|| h < 1.0
-			|| w > u32::MAX as f32
-			|| h > u32::MAX as f32
-		{
-			return None;
-		}
-		let placement = Rect::new(x / scale, y / scale, w / scale, h / scale);
-		if let Some(tree) = &self.noise {
-			let image = turbulence::rasterize_region(tree, scale, [placement.x, placement.y], [
-				w as u32, h as u32,
-			])?;
-			let pixels = tiny_skia::Pixmap::from_vec(
-				image.bytes,
-				tiny_skia::IntSize::from_wh(image.width, image.height)?,
-			)?;
-			return Some((pixels, placement));
-		}
-		let mut output = tiny_skia::Pixmap::new(w as u32, h as u32)?;
+		let Grid { size: [w, h], placement, .. } = self.grid(scale, clip)?;
+		let mut output = tiny_skia::Pixmap::new(w, h)?;
 		if let Some(cache) = &self.image {
 			let image = cache
 				.get_or_init(|| self.render(1.0, self.bounds))

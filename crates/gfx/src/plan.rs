@@ -1088,6 +1088,7 @@ impl Canvas {
 		self.timings.backdrops = 0;
 		self.missing = 0;
 		self.model_passes.clear();
+		self.turbulence_passes.clear();
 		self.path_tiles.begin();
 		// The last plan's instances and glyph runs stay readable for reuse.
 		std::mem::swap(&mut self.prims, &mut self.prev_prims);
@@ -2041,13 +2042,22 @@ impl Canvas {
 						requested[2] as f32 / scale,
 						requested[3] as f32 / scale,
 					);
-					source.rasterize(scale, clip).map(|(pixmap, placement)| {
-						let image = sh.upload_image(gpu, &crate::ImageData {
-							width:  pixmap.width(),
-							height: pixmap.height(),
-							format: crate::ImageFormat::Rgba8Premul,
-							bytes:  pixmap.take(),
-						});
+					let raster = match source.turbulence() {
+						Some(noise) => source.grid(scale, clip).map(|grid| {
+							let image = self.render_turbulence(sh, gpu, noise, scale, grid);
+							(crate::ImageId(image), grid.placement)
+						}),
+						None => source.rasterize(scale, clip).map(|(pixmap, placement)| {
+							let image = sh.upload_image(gpu, &crate::ImageData {
+								width:  pixmap.width(),
+								height: pixmap.height(),
+								format: crate::ImageFormat::Rgba8Premul,
+								bytes:  pixmap.take(),
+							});
+							(image, placement)
+						}),
+					};
+					raster.map(|(image, placement)| {
 						sh.svg_rasters
 							.entry(source.id())
 							.or_insert_with(|| SvgRasterCache {

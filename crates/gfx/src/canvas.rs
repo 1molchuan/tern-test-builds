@@ -453,6 +453,8 @@ pub struct Canvas {
 	pub(crate) clear_params: u32,
 	/// Model renders planned this plan, encoded before `ops`.
 	pub(crate) model_passes: Vec<crate::model_render::ModelPass>,
+	/// SVG noise renders planned this plan, encoded before `ops`.
+	pub(crate) turbulence_passes: Vec<crate::turbulence_render::TurbulencePass>,
 	/// Counters of the last plan (and, for the root, the frame's phases).
 	pub(crate) timings: crate::FrameTimings,
 	/// Glyph lookups of this plan that found no atlas room.
@@ -725,6 +727,7 @@ impl Canvas {
 			copy_params: 0,
 			clear_params: 0,
 			model_passes: Vec::new(),
+			turbulence_passes: Vec::new(),
 			timings: crate::FrameTimings::default(),
 			missing: 0,
 			glyph_cmds: FxHashMap::default(),
@@ -1154,11 +1157,13 @@ impl Canvas {
 		self.belt.finish_and_recall_on_submit(encoder);
 	}
 
-	/// Whether [`Self::encode`] records nothing for this plan: no model
-	/// render and only passes that change no pixel ([`Self::idle_pass`]).
-	/// Such a plan reads none of its frame data, so it needs no upload.
+	/// Whether [`Self::encode`] records nothing for this plan: no model or
+	/// noise render and only passes that change no pixel
+	/// ([`Self::idle_pass`]). Such a plan reads none of its frame data, so
+	/// it needs no upload.
 	pub(crate) fn encodes_nothing(&self) -> bool {
 		self.model_passes.is_empty()
+			&& self.turbulence_passes.is_empty()
 			&& self.ops.iter().all(|op| {
 				matches!(op, Op::Pass { target, clear, draws, .. }
 					if self.idle_pass(*target, clear.is_some(), draws))
@@ -1275,7 +1280,8 @@ impl Canvas {
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
 	) -> u32 {
-		let mut passes = self.encode_models(env.sh, encoder, stamp);
+		let mut passes = self.encode_models(env.sh, encoder, stamp)
+			+ self.encode_turbulence(env.sh, encoder, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
 		for (i, op) in self.ops.iter().enumerate() {

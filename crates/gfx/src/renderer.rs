@@ -331,38 +331,40 @@ pub struct Pipelines {
 /// images, SVG rasters, models, the frame counter and options-derived edges.
 #[derive(Debug)]
 pub struct Shared {
-	pub(crate) pipes:          Pipelines,
-	pub(crate) atlas:          Atlas,
+	pub(crate) pipes:           Pipelines,
+	pub(crate) atlas:           Atlas,
 	/// 1x1 transparent placeholder target.
-	pub(crate) dummy:          Target,
-	pub(crate) images:         FxHashMap<u64, ImageEntry>,
-	free_images:               FreeImages,
-	retired_images:            Arc<Mutex<Vec<ImageId>>>,
-	image_leases:              FxHashMap<u64, Weak<ImageRetirement>>,
-	next_image:                u64,
-	pub(crate) svg_rasters:    FxHashMap<u64, SvgRasterCache>,
+	pub(crate) dummy:           Target,
+	pub(crate) images:          FxHashMap<u64, ImageEntry>,
+	free_images:                FreeImages,
+	retired_images:             Arc<Mutex<Vec<ImageId>>>,
+	image_leases:               FxHashMap<u64, Weak<ImageRetirement>>,
+	next_image:                 u64,
+	pub(crate) svg_rasters:     FxHashMap<u64, SvgRasterCache>,
 	/// Uploaded models and their renders, by [`crate::Model::id`].
-	pub(crate) models:         FxHashMap<u64, crate::model_render::ModelGpu>,
+	pub(crate) models:          FxHashMap<u64, crate::model_render::ModelGpu>,
 	/// Model textures shared by every model built from the same image, by
 	/// the image's address and whether its mips average colors.
-	pub(crate) model_textures: FxHashMap<(usize, bool), crate::model_render::SharedTexture>,
+	pub(crate) model_textures:  FxHashMap<(usize, bool), crate::model_render::SharedTexture>,
 	/// Model pipelines, built when the first model is drawn.
-	pub(crate) model_pipes:    Option<crate::model_render::ModelPipes>,
+	pub(crate) model_pipes:     Option<crate::model_render::ModelPipes>,
 	/// Multisampled attachments of model renders, per size.
-	pub(crate) model_targets:  Vec<crate::model_render::ModelTarget>,
+	pub(crate) model_targets:   Vec<crate::model_render::ModelTarget>,
+	/// The SVG noise pipeline, built when the first noise draws.
+	pub(crate) turbulence_pipe: Option<crate::turbulence_render::TurbulencePipe>,
 	/// Counter of planned frames (window frames and side renders).
-	pub(crate) frame:          u64,
-	pub(crate) max_dim:        u32,
+	pub(crate) frame:           u64,
+	pub(crate) max_dim:         u32,
 	/// Edge coverage slope of [`Op::Pass`] draws ([`Globals::edge`]): MSAA
 	/// narrows it to the sample spacing, anti-aliasing off makes it a step.
-	pub(crate) edge:           f32,
+	pub(crate) edge:            f32,
 	/// Edge coverage slope of single-sample [`Op::Compose`] draws.
-	pub(crate) pixel_edge:     f32,
+	pub(crate) pixel_edge:      f32,
 	/// Canvases keep their per-frame arrays in a buffer per binding
 	/// ([`splits_frame_data`]).
-	pub(crate) split:          bool,
+	pub(crate) split:           bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
-	pub(crate) recycler:       Recycler,
+	pub(crate) recycler:        Recycler,
 }
 
 /// A side render's canvas, reused by later side renders of its size.
@@ -1099,11 +1101,11 @@ impl Shared {
 		id
 	}
 
-	/// Inserts a `size` image that model renders draw into (render target
-	/// and sampled like an upload); returns its id.
+	/// Inserts a `size` image that a GPU render draws into (a model's or SVG
+	/// noise: render target and sampled like an upload); returns its id.
 	pub(crate) fn insert_render_image(&mut self, device: &wgpu::Device, [w, h]: [u32; 2]) -> u64 {
 		let texture = device.create_texture(&wgpu::TextureDescriptor {
-			label:           Some("stencil model render"),
+			label:           Some("stencil render image"),
 			size:            wgpu::Extent3d {
 				width:                 w,
 				height:                h,
@@ -1217,6 +1219,7 @@ impl Renderer {
 			model_textures: FxHashMap::default(),
 			model_pipes: None,
 			model_targets: Vec::new(),
+			turbulence_pipe: None,
 			frame: 0,
 			max_dim: device.limits().max_texture_dimension_2d,
 			edge: 1.0,

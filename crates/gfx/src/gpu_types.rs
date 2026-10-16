@@ -164,7 +164,53 @@ impl FParams {
 	}
 }
 
+/// Flags of [`TurbulenceParams::flags`].
+pub mod turbulence {
+	/// `fractalNoise` (else `turbulence`).
+	pub const FRACTAL: u32 = 1;
+	/// `stitchTiles="stitch"` over a nonempty tile.
+	pub const STITCH: u32 = 2;
+	/// The noise is linearRGB (the `feTurbulence`'s
+	/// `color-interpolation-filters`).
+	pub const LINEAR: u32 = 4;
+	/// An `feColorMatrix` follows.
+	pub const MATRIX: u32 = 8;
+	/// The color matrix runs in linearRGB.
+	pub const MATRIX_LINEAR: u32 = 16;
+}
+
+/// Uniforms of `shaders/turbulence.wgsl`: one render of an SVG noise
+/// filter ([`crate::svg::Turbulence::params`]).
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub struct TurbulenceParams {
+	/// Device px from the SVG origin to the target's top-left texel corner.
+	pub offset:    [f32; 2],
+	/// Device px per user unit.
+	pub scale:     f32,
+	/// Octaves to sum.
+	pub octaves:   u32,
+	/// Base frequency (stitch-adjusted when stitching).
+	pub freq:      [f32; 2],
+	/// Skia's stitch data: the stitch tile's lattice width and height.
+	pub stitch:    [f32; 2],
+	/// [`turbulence`] flags.
+	pub flags:     u32,
+	/// Padding.
+	pub pad:       [u32; 3],
+	/// Color matrix columns, multiplying straight RGBA.
+	pub matrix:    [[f32; 4]; 4],
+	/// Color matrix offsets.
+	pub bias:      [f32; 4],
+	/// Skia's lattice permutation, four bytes per word (little-endian).
+	pub selector:  [[u32; 4]; 16],
+	/// Skia's gradients, channel-major: x and y as 16-bit fixed point,
+	/// x in the low half of each word.
+	pub gradients: [[u32; 4]; 256],
+}
+
 const _: () = assert!(size_of::<Prim>() == 128);
 const _: () = assert!(size_of::<Comp>() == 192);
 const _: () = assert!(size_of::<Globals>() == 32);
 const _: () = assert!(size_of::<FParams>() == 256);
+const _: () = assert!(size_of::<TurbulenceParams>() == 4480);

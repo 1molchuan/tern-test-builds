@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Chats use less CPU while an agent works: its working indicator redraws on its own instead of the whole chat every frame
 
+#### Parked panes
+
+- Cards no longer hold up a frame the first time they show on a high-resolution display
+
 ### Fixed
 
 - Tern stops redrawing every frame once its sign-in screen closes, so it no longer uses power while nothing changes

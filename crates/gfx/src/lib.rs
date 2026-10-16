@@ -9,7 +9,9 @@
 //! [`Path`] fills, strokes and clips retain Bézier outlines and evaluate
 //! coverage at the final device scale. [`Svg`] converts parsed documents into
 //! these operations, including vector masks and patterns; embedded images
-//! and isolated filter/blend effects use deferred pixel surfaces.
+//! and isolated filter/blend effects use deferred pixel surfaces, and the
+//! SVG noise idiom renders like Chrome's on the GPU (converting from linear
+//! light internally).
 //!
 //! [`Model`]s ([`Scene::model`]) render offscreen per draw, depth-tested and
 //! multisampled, lit in linear light internally, and composite like images.
@@ -35,6 +37,7 @@ mod scene;
 mod surface;
 mod svg;
 mod timing;
+mod turbulence_render;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
