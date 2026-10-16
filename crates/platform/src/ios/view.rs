@@ -1532,12 +1532,33 @@ impl StencilView {
 	}
 
 	/// Shows or hides the software keyboard (and the key row and the
-	/// shortcuts bar with it).
+	/// shortcuts bar with it). The view controller lays the view out again:
+	/// hidden, the keyboard's room goes at once
+	/// ([`Self::withholds_keyboard`]).
 	fn show_keyboard(&self, on: bool) {
 		if self.ivars().keyboard.replace(on) != on {
+			tracing::debug!(on, "software keyboard");
 			self.show_shortcuts(on);
 			self.reload_input_views();
+			// SAFETY: `superview` takes nothing and returns the parent view
+			// (the controller's root) or nil; `setNeedsLayout` takes nothing.
+			unsafe {
+				let root: Option<Retained<UIView>> = msg_send![self, superview];
+				if let Some(root) = root {
+					let _: () = msg_send![&*root, setNeedsLayout];
+				}
+			}
 		}
+	}
+
+	/// Whether the view, first responder, holds the software keyboard back
+	/// (its empty `inputView`): no keyboard of the app's is up then, whatever
+	/// frame UIKit last reported for one. A web view's keyboard (it is first
+	/// responder instead) and the system's own hiding stay UIKit's to report.
+	pub(crate) fn withholds_keyboard(&self) -> bool {
+		// SAFETY: `isFirstResponder` takes nothing and returns a BOOL.
+		let first: bool = unsafe { msg_send![self, isFirstResponder] };
+		first && !self.ivars().keyboard.get()
 	}
 
 	/// Has UIKit fetch `inputView` and `inputAccessoryView` again.

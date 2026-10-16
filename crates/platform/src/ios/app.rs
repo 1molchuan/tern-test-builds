@@ -261,7 +261,9 @@ fn open_window(
 pub struct ControllerIvars {
 	/// The app's view.
 	stencil:    Retained<StencilView>,
-	/// How far the software keyboard reaches up into the root view.
+	/// How far the software keyboard reaches up into the root view, by the
+	/// frame UIKit last announced for it (0 while the app's view withholds
+	/// it, [`StencilView::withholds_keyboard`]).
 	keyboard:   Cell<CGFloat>,
 	/// The app's view runs under the home indicator (the app keeps what a
 	/// finger needs above it, [`StencilViewController::home_indicator`]).
@@ -341,6 +343,7 @@ define_class!(
 		#[unsafe(method(stencilKeyboardWillChange:))]
 		fn keyboard_will_change(&self, notification: &NSNotification) {
 			let overlap = self.keyboard_overlap(notification);
+			tracing::debug!(overlap, "keyboard frame");
 			if self.ivars().keyboard.replace(overlap) != overlap {
 				self.lay_out();
 			}
@@ -444,6 +447,13 @@ impl StencilViewController {
 		let bounds = uikit::bounds(&root);
 		// SAFETY: `safeAreaInsets` takes nothing and returns `UIEdgeInsets`.
 		let insets: uikit::UIEdgeInsets = unsafe { msg_send![&*root, safeAreaInsets] };
+		// UIKit announces a keyboard frame before the keyboard moves, and
+		// one for a keyboard the view put away (or for its empty input
+		// view) can arrive late or never be followed by its hiding: while
+		// the view withholds the keyboard, there is none to make room for.
+		if self.ivars().stencil.withholds_keyboard() {
+			self.ivars().keyboard.set(0.0);
+		}
 		let keyboard = self.ivars().keyboard.get();
 		let (bottom, home) = if self.ivars().under_home.get() {
 			(keyboard, (insets.bottom - keyboard).max(0.0))
