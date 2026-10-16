@@ -1095,6 +1095,9 @@ pub struct InputState {
 	latch:              Option<NodeId>,
 	/// The element the Wheel events of the trackpad scroll gesture go to.
 	wheel_target:       Option<NodeId>,
+	/// Document time (ms) of the last Wheel event: hover holds still while
+	/// the scroll goes on ([`HOVER_HOLD_MS`]).
+	wheel_at:           Option<f64>,
 	/// Running smooth scrolls.
 	smooth:             SmallVec<[smooth::Animation; 2]>,
 	/// Critically damped discrete mouse-wheel glides.
@@ -1499,6 +1502,11 @@ type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Option<NodeId>;
 /// hit-tests wherever the pointer is.
 const MAX_MOVED: usize = 1024;
 
+/// How long (ms) after a Wheel event hover holds still: content scrolling
+/// under a still pointer flips `:hover` (and fires enter and leave) once
+/// the scroll pauses, not on every frame of it, as browsers do.
+const HOVER_HOLD_MS: f64 = 100.0;
+
 impl InputState {
 	/// `node`'s box or subtree moved or changed (layout moved it or it
 	/// restyled): the next [`Ui::update_hover`] hit-tests again if the
@@ -1532,13 +1540,23 @@ impl InputState {
 		self.moved.clear();
 		self.moved_all = false;
 	}
+
+	/// While a scroll holds hover still at document time `now`
+	/// ([`HOVER_HOLD_MS`]), when it lets go.
+	fn hover_held(&self, now: f64) -> Option<f64> {
+		self
+			.wheel_at
+			.map(|at| at + HOVER_HOLD_MS)
+			.filter(|&until| now < until)
+	}
 }
 
 /// [`Ui::update_hover`] with an injectable hit test. Only what moved,
 /// scrolled, restyled or changed children where the pointer is invalidates
 /// its target (and the hovered element leaving the document); a repaint
 /// alone (such as a caret blink) skips the hit test, and so does a blurred
-/// window until it is key again.
+/// window until it is key again, and a wheel scroll until it pauses
+/// ([`HOVER_HOLD_MS`]).
 fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	let Some(pos) = doc.input.pointer else {
@@ -1549,6 +1567,11 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	let input = &doc.input;
 	if input.press.is_some() || input.window_blurred || (input.moved.is_empty() && !input.moved_all)
 	{
+		return false;
+	}
+	if let Some(until) = input.hover_held(doc.now) {
+		// What moved waits for the scroll to pause.
+		doc.wake_at(until);
 		return false;
 	}
 	let mut seen = std::mem::take(&mut doc.input.moved_seen);
@@ -1763,8 +1786,10 @@ impl<A: 'static> Ui<A> {
 	/// moved, scrolled, restyled or changed children where the pointer is
 	/// since the last hit test (outside the overflow clip of the nearest
 	/// clipping ancestor of every such change) while the hovered element stays
-	/// in the document. Returns whether the hovered element changed (style is
-	/// flushed again then; the caller should request another frame).
+	/// in the document, and held while a wheel scroll goes on (a wake-up asks
+	/// for the frame it pauses in). Returns whether the hovered element
+	/// changed (style is flushed again then; the caller should request another
+	/// frame).
 	pub fn update_hover(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
 		update_hover(app, ui_of, &crate::paint::hit_test)
 	}

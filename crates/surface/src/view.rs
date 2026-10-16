@@ -770,6 +770,8 @@ pub struct State {
 	pass:               u64,
 	/// Shared raster uploads, retained briefly while blocks are virtualized.
 	pub(crate) images:  kinds::media::ImageCache,
+	/// Code and diff highlights of blocks virtualized away.
+	pub(crate) memo:    kinds::code::Memo,
 	/// [`Surfaces::blob_version`] the images were drawn with: a blob that
 	/// came since may be one a drawn image waits for
 	/// ([`kinds::media::arrived`]).
@@ -1464,6 +1466,7 @@ impl View {
 			flip_anim: None,
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
+			memo: kinds::code::Memo::default(),
 			blob_version: 0,
 			runs: kinds::run::Runs::default(),
 			toasts: FxHashMap::default(),

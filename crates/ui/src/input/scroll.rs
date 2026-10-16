@@ -586,20 +586,30 @@ fn wheel_target(doc: &mut Document, hit: NodeId, wheel: &Wheel) -> NodeId {
 	}
 }
 
-/// Wheel over `hit`: updates hover, dispatches Wheel (bubbling) at the
-/// gesture's element ([`wheel_target`]), then scrolls unless a handler
+/// Wheel over `hit`: updates hover (unless the scroll goes on under a
+/// still pointer, see [`HOVER_HOLD_MS`]), dispatches Wheel (bubbling) at
+/// the gesture's element ([`wheel_target`]), then scrolls unless a handler
 /// prevented it.
+///
+/// [`HOVER_HOLD_MS`]: super::HOVER_HOLD_MS
 pub(super) fn wheel<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
 	hit: Option<NodeId>,
 	wheel: Wheel,
 ) -> bool {
-	ui_of(app).input.pointer = Some(wheel.pos);
-	let p = PointerInput::at(wheel.pos, wheel.mods);
-	let mut ran = pointer::hover(app, ui_of, hit, &p);
 	let doc: &mut Document = ui_of(app);
-	pointer::update_cursor(doc, wheel.pos);
+	let still = doc.input.pointer == Some(wheel.pos);
+	let held = still && doc.input.hover_held(doc.now).is_some();
+	doc.input.pointer = Some(wheel.pos);
+	doc.input.wheel_at = Some(doc.now);
+	let mut ran = false;
+	if !held {
+		let p = PointerInput::at(wheel.pos, wheel.mods);
+		ran = pointer::hover(app, ui_of, hit, &p);
+		pointer::update_cursor(ui_of(app), wheel.pos);
+	}
+	let doc: &mut Document = ui_of(app);
 	let hit = hit.unwrap_or_else(|| doc.root());
 	let target = wheel_target(doc, hit, &wheel);
 	if wheel.precise {

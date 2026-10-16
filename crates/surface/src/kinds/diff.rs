@@ -39,7 +39,7 @@ use stencil_ui::{HasUi, NodeId, Tag, Ui, css::Length};
 use crate::{
 	kinds::code::{self, Hl, Lit},
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Cells past which `auto` shows old and new side by side: a 120-column
@@ -390,6 +390,18 @@ impl Model {
 		m
 	}
 
+	/// The [`code::Memo`] key of its highlight with `grammar`: each side's
+	/// runs of drawn lines.
+	fn key(&self, grammar: &Grammar) -> u64 {
+		let [old, new] = self.sides.each_ref().map(|side| {
+			side
+				.iter()
+				.map(|l| code::drawn(&l.text))
+				.collect::<Vec<_>>()
+		});
+		code::memo_key(grammar, (&self.runs, old, new))
+	}
+
 	/// The widest line number.
 	fn max_num(&self) -> usize {
 		self
@@ -670,6 +682,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let root = m.el;
 	let ui = &mut *cx.ui;
 	let s = m.state::<DiffState>();
+	let fresh = s.dom.is_none();
 	let dom = *s.dom.get_or_insert_with(|| build(ui, root));
 	let source: Source =
 		(p.str("text").map(str::to_owned), p.get("hunks").filter(|h| h.is_array()).cloned());
@@ -713,7 +726,17 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 			s.stale = true;
 		}
-		if let Some(g) = &grammar {
+		// Scrolled back in: the spans it left as it unmounted.
+		let kept = grammar
+			.as_ref()
+			.filter(|_| fresh)
+			.and_then(|g| cx.st.memo.take(s.model.key(g)))
+			.filter(|kept| kept.len() == s.model.sides.iter().map(Vec::len).sum::<usize>());
+		if let Some(kept) = kept {
+			for (l, spans) in s.model.sides.iter_mut().flatten().zip(kept) {
+				l.spans = Some(spans);
+			}
+		} else if let Some(g) = &grammar {
 			let streams = [0, 1].map(|side| {
 				s.model.runs[side]
 					.iter()
@@ -763,6 +786,33 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		return;
 	};
 	show(cx.ui, root, s, dom, width / cell > SPLIT_CELLS);
+}
+
+/// Leaves a finished highlight's spans in the view's [`code::Memo`] as the
+/// block unmounts.
+pub fn unmount(st: &mut State, m: &mut Mounted) {
+	let Some(s) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<DiffState>())
+		.filter(|s| s.hl.is_none())
+	else {
+		return;
+	};
+	let Some(g) = &s.grammar else {
+		return;
+	};
+	let key = s.model.key(g);
+	let spans = s
+		.model
+		.sides
+		.iter_mut()
+		.flatten()
+		.map(|l| l.spans.take())
+		.collect();
+	if let Some(spans) = spans {
+		st.memo.put(key, spans);
+	}
 }
 
 #[cfg(test)]

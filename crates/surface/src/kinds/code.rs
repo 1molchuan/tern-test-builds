@@ -43,10 +43,14 @@
 //!
 //! The line painter and the highlight poller ([`paint_line`], [`Hl`],
 //! [`Lit`], [`poll`]) are shared with the `diff` kind; the highlight poller
-//! also colors `editor` code.
+//! also colors `editor` code. A block `main` virtualizes away keeps its
+//! finished spans in the view's [`Memo`] (as a `diff` does) and paints them
+//! when it mounts again, instead of highlighting anew.
 
 use std::{
 	cell::RefCell,
+	collections::VecDeque,
+	hash::{DefaultHasher, Hash, Hasher},
 	ops::Range,
 	rc::{Rc, Weak},
 	sync::{
@@ -78,6 +82,59 @@ pub const LINE_BYTES: usize = 4_096;
 /// The part of `line` a row draws (see [`LINE_BYTES`]).
 pub fn drawn(line: &str) -> &str {
 	&line[..line.floor_char_boundary(LINE_BYTES)]
+}
+
+/// Lines of spans a [`Memo`] keeps.
+const MEMO_LINES: usize = 64 * 1024;
+
+/// Highlights of blocks virtualized away, by [`memo_key`]: a `code` or
+/// `diff` block leaves its finished spans here as it unmounts and takes them
+/// back as it mounts again. Past [`MEMO_LINES`] lines the oldest go.
+#[derive(Default)]
+pub struct Memo {
+	/// One spans per line, by key.
+	kept:  FxHashMap<u64, Vec<Spans>>,
+	/// The keys, oldest first.
+	order: VecDeque<u64>,
+	/// Lines kept.
+	lines: usize,
+}
+
+impl Memo {
+	/// Keeps `spans` (one per line) under `key`.
+	pub fn put(&mut self, key: u64, spans: Vec<Spans>) {
+		if spans.is_empty() || spans.len() > MEMO_LINES {
+			return;
+		}
+		self.take(key);
+		self.lines += spans.len();
+		self.kept.insert(key, spans);
+		self.order.push_back(key);
+		while self.lines > MEMO_LINES {
+			let Some(old) = self.order.pop_front() else {
+				break;
+			};
+			if let Some(gone) = self.kept.remove(&old) {
+				self.lines -= gone.len();
+			}
+		}
+	}
+
+	/// Takes back the spans kept under `key`.
+	pub fn take(&mut self, key: u64) -> Option<Vec<Spans>> {
+		let spans = self.kept.remove(&key)?;
+		self.lines -= spans.len();
+		self.order.retain(|&k| k != key);
+		Some(spans)
+	}
+}
+
+/// The key a [`Memo`] keeps a highlight of `content` with `grammar` under.
+pub fn memo_key(grammar: &Grammar, content: impl Hash) -> u64 {
+	let mut h = DefaultHasher::new();
+	grammar.hash(&mut h);
+	content.hash(&mut h);
+	h.finish()
 }
 
 /// Job generations: a poll only drives the job it was started for.
@@ -756,9 +813,20 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if changed || grammar != s.grammar {
 		s.hl = None;
 		if let Some(g) = &grammar {
-			let hl = Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges());
-			started = Some(hl.generation());
-			s.hl = Some(hl);
+			// Scrolled back in: the spans it left as it unmounted.
+			let kept = fresh
+				.then(|| cx.st.memo.take(memo_key(g, &*s.text)))
+				.flatten()
+				.filter(|kept| kept.len() == s.lines.len());
+			if let Some(kept) = kept {
+				for (l, spans) in s.lines.iter_mut().zip(kept) {
+					l.spans = Some(spans);
+				}
+			} else {
+				let hl = Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges());
+				started = Some(hl.generation());
+				s.hl = Some(hl);
+			}
 		} else if grammar != s.grammar {
 			// The grammar went away: back to plain lines.
 			for l in &mut s.lines {
@@ -796,6 +864,26 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	if let Some(epoch) = started {
 		poll::<A, CodeState>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
+	}
+}
+
+/// Leaves a finished highlight's spans in the view's [`Memo`] as the block
+/// unmounts.
+pub fn unmount(st: &mut State, m: &mut Mounted) {
+	let Some(s) = m
+		.state
+		.as_mut()
+		.and_then(|state| state.downcast_mut::<CodeState>())
+		.filter(|s| s.hl.is_none())
+	else {
+		return;
+	};
+	let Some(g) = &s.grammar else {
+		return;
+	};
+	let key = memo_key(g, &*s.text);
+	if let Some(spans) = s.lines.iter_mut().map(|l| l.spans.take()).collect() {
+		st.memo.put(key, spans);
 	}
 }
 

@@ -198,6 +198,8 @@ pub fn unmount<A: 'static>(
 	m: &mut Mounted,
 ) {
 	match m.kind {
+		Kind::Code => code::unmount(st, m),
+		Kind::Diff => diff::unmount(st, m),
 		Kind::Md => md::unmount(ui, st, id, m),
 		Kind::Image => media::unmount(ui, st, m),
 		Kind::Media => viewer::unmount(&mut st.out, m),

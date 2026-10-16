@@ -49,6 +49,22 @@ pub struct Chain {
 	sum:   Option<NodeId>,
 }
 
+impl Chain {
+	/// Whether the lead or any section or message of the chain is drawn.
+	fn drawn(&self, lead: &str, st: &State) -> bool {
+		std::iter::once(lead)
+			.chain(
+				self
+					.more
+					.iter()
+					.chain(&self.tails)
+					.chain(&self.gone)
+					.map(String::as_str),
+			)
+			.any(|id| st.nodes.contains_key(id))
+	}
+}
+
 /// Finds, marks and labels the chains among `main`'s blocks.
 ///
 /// Runs after the blocks are drawn, and opens or folds every follower with
@@ -61,17 +77,18 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, rescan: bool) {
 	} else {
 		cx.st.thoughts.drain().collect()
 	};
-	for (lead, chain) in &mut found {
-		draw_sum(cx.ui, cx.st, lead, chain);
-	}
+	// A chain virtualized away has no label or marks to draw and no
+	// follower to open or fold: the sync mounting one of its blocks does.
 	let doc = cx.doc();
-	let open: Vec<(String, bool)> = found
-		.iter()
-		.map(|(lead, _)| {
-			let open = doc.get(lead).is_some_and(|n| !cx.collapsed(n));
-			(lead.clone(), open)
-		})
-		.collect();
+	let mut open = Vec::new();
+	for (lead, chain) in &mut found {
+		if !chain.drawn(lead, cx.st) {
+			chain.sum = None;
+			continue;
+		}
+		draw_sum(cx.ui, cx.st, lead, chain);
+		open.push((lead.clone(), doc.get(lead).is_some_and(|n| !cx.collapsed(n))));
+	}
 	cx.st.thoughts.extend(found);
 	for (lead, open) in open {
 		follow(cx.ui, cx.st, &lead, !open);

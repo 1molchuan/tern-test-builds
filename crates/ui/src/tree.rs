@@ -1221,8 +1221,35 @@ impl Document {
 	/// Replaces the content of `id` with `text` (DOM `textContent = …`). On a
 	/// text node, sets its text.
 	pub fn set_text(&mut self, id: NodeId, text: &str) {
+		// Writing the text it holds (a label set every sync) changes nothing,
+		// and skips the glyph effects' style resolution.
+		if self.holds_text(id, text) {
+			return;
+		}
 		if !crate::glyph_effect::css_set_text(self, id, text) {
 			self.commit_text(id, text);
+		}
+	}
+
+	/// Whether `id` is a text node of `text`, or an element whose content is
+	/// exactly that (one such text node, or nothing for empty text).
+	fn holds_text(&self, id: NodeId, text: &str) -> bool {
+		let n = &self.nodes[id];
+		match &n.kind {
+			NodeKind::Text(current) => current == text,
+			NodeKind::Element(_) => {
+				let mut content = n
+					.children
+					.iter()
+					.filter(|&&c| self.nodes[c].pseudo.is_none());
+				match (content.next(), content.next()) {
+					(None, _) => text.is_empty(),
+					(Some(&only), None) => {
+						matches!(&self.nodes[only].kind, NodeKind::Text(t) if t == text)
+					},
+					_ => false,
+				}
+			},
 		}
 	}
 

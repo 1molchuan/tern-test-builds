@@ -944,6 +944,29 @@ fn raster_images_recover_from_late_blobs_and_update_after_virtualization() {
 }
 
 #[test]
+fn a_code_block_scrolled_back_in_shows_its_colors_at_once() {
+	let mut pane = Pane::new();
+	let mut blocks =
+		vec![json!({"id": "c", "k": "code", "p": {"text": rust_lines(3), "lang": "rust"}})];
+	blocks.extend((0..128).map(
+		|i| json!({"id": format!("padding{i}"), "k": "text", "p": {"text": format!("padding {i}")}}),
+	));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync();
+	stencil_kit::highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "highlighted");
+
+	let height = pane.view.height(&mut pane.app.ui);
+	pane.sync_range(height - 100.0, height);
+	assert!(pane.el("c").is_none(), "the block leaves the mounted window");
+	pane.sync_range(0.0, 300.0);
+	assert!(pane.el("c").is_some(), "the block mounts again");
+	assert!(!with_class(&pane, "tk-keyword").is_empty(), "colored without highlighting again");
+}
+
+#[test]
 fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	let mut pane = Pane::new();
 	let (blob, wire) = image_png(2, 1);

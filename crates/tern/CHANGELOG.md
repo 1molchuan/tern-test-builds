@@ -40,6 +40,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
 - omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
 - omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
+- omp: scrolling a long chat stays smooth instead of lagging, and code and diffs you scroll back to show their colors at once; hover highlights wait until the scroll pauses
 - Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
 - omp: long questions in a split or short pane scroll inside it instead of running off the top, and Review's Submit button stays in view
 - A long `git log` or `git pull` no longer pushes earlier commands out of the scrollback; the middle of very long output waits behind a marker that opens all of it in your editor

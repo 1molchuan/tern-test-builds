@@ -400,6 +400,30 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	assert!(app.log.is_empty());
 }
 
+/// A wheel scroll holds hover still: content sliding under the pointer
+/// flips it once the scroll pauses, in the frame the hold wakes for.
+#[test]
+fn wheel_scrolling_holds_hover_until_it_pauses() {
+	let mut app = app();
+	let body = app.ui.body();
+	let a = el(&mut app, body, Tag::Div);
+	let b = el(&mut app, body, Tag::Div);
+	send(&mut app, move_to(), Some(a));
+	let tick = wheel(10.0, ScrollPhase::None, ScrollPhase::None);
+	send(&mut app, tick.clone(), Some(a));
+	send(&mut app, tick, Some(b));
+	assert!(state(&app, a, ElementState::HOVER), "a tick while scrolling keeps hover");
+	let at_b = |_: &Document, _: f32, _: f32| Some(b);
+	app.ui.input.moved(b);
+	app.ui.update(16.0);
+	assert!(!update_hover(&mut app, ui_of, &at_b), "held while scrolling");
+	assert!(state(&app, a, ElementState::HOVER));
+	let due = app.ui.wake.expect("woken once the scroll pauses");
+	app.ui.update(due);
+	assert!(update_hover(&mut app, ui_of, &at_b));
+	assert!(state(&app, b, ElementState::HOVER) && !state(&app, a, ElementState::HOVER));
+}
+
 /// Hover hit-tests again only where something moved: rows streaming into a
 /// clipping pane away from the pointer leave it be, rows in the pane under
 /// it do not, and scrolling counts inside the scroller only. A blurred
