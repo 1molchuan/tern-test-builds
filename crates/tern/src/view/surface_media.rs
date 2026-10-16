@@ -10,7 +10,8 @@
 //! (again when the node's `path`, `rev` or `link` change; a new slot element
 //! gets a new viewer), [`unmount`] drops the viewer, and a closed pane's
 //! viewers go with it ([`keep_panes`]). Each slot holds a bar naming the
-//! file (and its `rev`) with the viewer's controls (zoom menu, `ⓘ`), and the
+//! file (and its `rev`) with the viewer's controls (zoom menu, `ⓘ`) and,
+//! while a picture shows, Expand (opening it in the [`lightbox`]), and the
 //! viewer under it.
 //!
 //! Which file: `path` resolves as an `open` action's does from that pane:
@@ -70,6 +71,7 @@ use stencil_window::{CommandError, Settle};
 use super::{
 	Tern,
 	file::{self, LocalCopy},
+	lightbox::{self, Shot},
 	menus,
 };
 use crate::{
@@ -151,6 +153,8 @@ struct Hosted {
 	name:   NodeId,
 	/// `.tn-smedia-rev`.
 	rev:    NodeId,
+	/// `.tn-smedia-full`: Expand, hidden (`off`) unless a picture shows.
+	full:   NodeId,
 	/// The viewer.
 	view:   MediaView,
 	/// What the node asked for.
@@ -261,6 +265,9 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 			<span ref=name class="tn-smedia-name"/>
 			<span ref=rev class="tn-smedia-rev"/>
 			<span ref=tools class="tn-smedia-tools"/>
+			<button ref=full class="icon-btn tn-smedia-full off" title="Expand" aria-label="Expand image"
+				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
+				on:click={move |app: &mut Tern, _| expand(app, id)}><i:expand/></button>
 		</div>
 	);
 	let link = shared(&surface_media.hosted, pane, key, asked.link.as_deref());
@@ -275,6 +282,7 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 		bar: r.root,
 		name: r.name,
 		rev: r.rev,
+		full: r.full,
 		view,
 		asked,
 		file: None,
@@ -440,6 +448,26 @@ fn show(app: &mut Tern, id: u64, media: Media<'_>) {
 	h.load = Load::Done;
 	let name = h.label();
 	h.view.show(ui, media, &name, &waker);
+	ui.toggle_class(h.full, "off", h.view.picture().is_none());
+}
+
+/// Opens viewer `id`'s picture in the lightbox (its Expand button).
+fn expand(app: &mut Tern, id: u64) {
+	let Some(h) = app.surface_media.hosted.iter().find(|h| h.id == id) else {
+		return;
+	};
+	let Some(bytes) = h.view.picture() else {
+		return;
+	};
+	let shot = Shot {
+		bytes: Arc::clone(bytes),
+		name:  h
+			.file
+			.as_ref()
+			.map_or_else(String::new, |f| f.name().to_owned()),
+		href:  None,
+	};
+	lightbox::open(app, vec![shot], 0);
 }
 
 /// Shows a card in viewer `id`.

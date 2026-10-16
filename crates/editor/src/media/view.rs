@@ -359,6 +359,16 @@ impl MediaView {
 		self.image.as_mut()
 	}
 
+	/// The bytes of the picture showing (Tern's surface media open them in
+	/// its lightbox); `None` while a model, external file, card or nothing
+	/// shows.
+	pub fn picture(&self) -> Option<&Arc<[u8]>> {
+		self
+			.picture
+			.as_ref()
+			.filter(|_| self.shown == Shown::Picture)
+	}
+
 	/// Mounts the image view (on the viewer's link) unless it is there.
 	pub fn ensure_image<A: EditorHost>(&mut self, ui: &mut Ui<A>) -> &mut ImageView {
 		let (parent, tools, id) = (self.parent, self.tools, self.id);

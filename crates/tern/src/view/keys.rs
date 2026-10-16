@@ -1243,12 +1243,13 @@ mod tests {
 			.find_map(|&child| find_class(ui, child, class))
 	}
 
-	/// The Markdown block's mode control tooltip on `settings`' keyboard,
-	/// whose keymap the toggle key comes from: Ctrl+E where ⌘ is Ctrl (a Mac
-	/// with `swap_ctrl_cmd`, Windows, Linux), ⌘E on Apple keyboards.
+	/// The Markdown block's mode control segment tooltips on `settings`'
+	/// keyboard, whose keymap the toggle key comes from: Ctrl+E where ⌘ is
+	/// Ctrl (a Mac with `swap_ctrl_cmd`, Windows, Linux), ⌘E on Apple
+	/// keyboards.
 	#[test]
 	fn the_mode_control_tooltip_shows_the_keymap_key() {
-		let title = |settings: crate::settings::Settings| {
+		let titles = |settings: crate::settings::Settings| {
 			let dir = tempfile::tempdir().expect("tmp");
 			let mut app =
 				Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
@@ -1267,10 +1268,17 @@ mod tests {
 			);
 			let seg = find_class(&app.ui, view.root(), "mode-seg").expect("the mode control");
 			app.ui
-				.attr(seg, "title")
-				.and_then(|v| v.text())
-				.map(std::borrow::Cow::into_owned)
-				.expect("a tooltip")
+				.children(seg)
+				.iter()
+				.filter(|&&button| app.ui.has_class(button, "ico-seg"))
+				.map(|&button| {
+					app.ui
+						.attr(button, "title")
+						.and_then(|v| v.text())
+						.map(std::borrow::Cow::into_owned)
+						.expect("a tooltip")
+				})
+				.collect::<Vec<_>>()
 		};
 
 		let pc = crate::settings::Settings {
@@ -1279,13 +1287,13 @@ mod tests {
 			..crate::settings::Settings::default()
 		};
 		assert!(pc.keyboard().is_pc());
-		assert_eq!(title(pc), "Rendered or source  Ctrl+E");
+		assert_eq!(titles(pc), ["Rendered  Ctrl+E", "Source  Ctrl+E"]);
 		let apple = crate::settings::Settings {
 			shell: String::from("/bin/sh"),
 			..crate::settings::Settings::default()
 		};
 		assert!(!apple.keyboard().is_pc());
-		assert_eq!(title(apple), "Rendered or source  ⌘E");
+		assert_eq!(titles(apple), ["Rendered  ⌘E", "Source  ⌘E"]);
 	}
 
 	/// With Settings open and focus outside it, Close block's key closes

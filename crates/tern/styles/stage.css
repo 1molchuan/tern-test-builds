@@ -868,8 +868,9 @@ html.tn-status .tn-head .tn-git {
 }
 
 /* ---------- a surface's `media` node (view/surface_media.rs): inside its slot (`.sf-media`, a
-   flex column) a bar naming the file, its git revision and the viewer's controls (zoom menu,
-   `ⓘ`), the viewer (`.ed-img`, `.ed-mdl`, `.ed-ext`, `.ed-mcard`) filling the rest. */
+   flex column) a bar naming the file, its git revision, the viewer's controls (zoom menu,
+   `ⓘ`) and Expand (a picture into the lightbox), the viewer (`.ed-img`, `.ed-mdl`, `.ed-ext`,
+   `.ed-mcard`) filling the rest. */
 .tn-smedia-bar {
 	display: flex;
 	align-items: center;
@@ -881,6 +882,11 @@ html.tn-status .tn-head .tn-git {
 	font-weight: 550;
 	color: var(--t2);
 	box-shadow: inset 0 -1px 0 var(--l1);
+	.icon-btn {
+		width: 22px;
+		height: 22px;
+		border-radius: 6px;
+	}
 }
 .tn-smedia-name {
 	flex: 1;
@@ -909,9 +915,10 @@ html.tn-status .tn-head .tn-git {
 		min-width: 54px;
 		font-size: 11px;
 	}
-	.icon-btn {
-		width: 22px;
-		height: 22px;
-		border-radius: 6px;
+}
+.tn-smedia-full {
+	flex: none;
+	&.off {
+		display: none;
 	}
 }

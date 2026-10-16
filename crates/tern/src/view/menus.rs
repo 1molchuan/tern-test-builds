@@ -545,7 +545,7 @@ fn limit_rows(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	});
 	let mut rows = vec![
 		limit_row("vCPU", Icon::Cpu, cpu, why.as_deref()),
-		limit_row("RAM", Icon::Memory, ram, why.as_deref()),
+		limit_row("RAM", Icon::Ram, ram, why.as_deref()),
 	];
 	if cfg!(target_os = "macos") && local && why.is_none() {
 		rows.push(MenuItem::section("A limited tab runs in a Linux VM"));

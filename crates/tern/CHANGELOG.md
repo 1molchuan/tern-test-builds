@@ -12,6 +12,10 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox
+
 ### Changed
 
 - omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
