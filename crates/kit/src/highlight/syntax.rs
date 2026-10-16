@@ -93,6 +93,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["wgsl"], "WGSL"),
 	(&["hlsl", "hlsli"], "HLSL"),
 	(&["metal", "msl"], "Metal"),
+	(&["cu", "cuh", "cuda"], "CUDA"),
 	(&["php"], "PHP"),
 	(&["sh", "bash", "zsh", "shell"], "Bash"),
 	(&["ps1", "powershell"], "PowerShell"),
@@ -769,6 +770,8 @@ mod tests {
 		assert_eq!(name("Common.hlsli"), Some("HLSL"));
 		assert_eq!(name("post.fx"), Some("HLSL"));
 		assert_eq!(name("Shaders.metal"), Some("Metal"));
+		assert_eq!(name("kernels/scan.cu"), Some("CUDA"));
+		assert_eq!(name("include/reduce.CUH"), Some("CUDA"));
 		assert_eq!(name("plugins/init.luau"), Some("Lua"));
 		assert_eq!(name("src/app.gleam"), Some("Gleam"));
 		assert_eq!(name("opt/a.ll"), Some("LLVM IR"));
@@ -902,6 +905,50 @@ mod tests {
 		assert_eq!(token_at("metal", code, 5, "sample"), Some(Token::Function));
 		assert_eq!(token_at("metal", code, 5, ">"), Some(Token::Operator));
 		assert_eq!(token_at("metal", code, 5, "0.5h"), Some(Token::Number));
+	}
+
+	#[test]
+	fn cuda_folds_into_tokens() {
+		let code = "#include <cuda_runtime.h>\ntemplate <typename T>\n__global__ void \
+		            __launch_bounds__(256) scale(T *__restrict__ out, const float4 *in, int n) \
+		            {\n\t__shared__ __half tile[256];\n\tint i = blockIdx.x * blockDim.x + \
+		            threadIdx.x;\n\tif (i < n) out[i] = in[i].x * 2.0f;\n}\nvoid run() {\n\tdim3 \
+		            grid((n + 255) / 256);\n\tscale<float><<<grid, 256, 0, stream>>>(out, in, n >> \
+		            1);\n\tcudaError_t err = cudaMemcpy(h, d, bytes, cudaMemcpyDeviceToHost);\n#if \
+		            __CUDA_ARCH__ >= 800\n\tconst char *src = R\"x(__global__ void k() {})x\";\n}\n";
+		assert_eq!(token_at("cuda", code, 0, "#include"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 0, "cuda_runtime"), Some(Token::String));
+		assert_eq!(token_at("cuda", code, 1, "typename"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 2, "__global__"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 2, "__launch_bounds__"), Some(Token::Macro));
+		assert_eq!(token_at("cuda", code, 2, "256"), Some(Token::Number));
+		assert_eq!(token_at("cuda", code, 2, "scale"), Some(Token::Function));
+		assert_eq!(token_at("cuda", code, 2, "__restrict__"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 2, "float4"), Some(Token::Type));
+		assert_eq!(token_at("cuda", code, 3, "__shared__"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 3, "__half"), Some(Token::Type));
+		assert_eq!(token_at("cuda", code, 4, "blockIdx"), Some(Token::Variable));
+		assert_eq!(token_at("cuda", code, 4, "threadIdx"), Some(Token::Variable));
+		// A comparison opens no template list.
+		assert_eq!(token_at("cuda", code, 5, "<"), Some(Token::Operator));
+		assert_eq!(token_at("cuda", code, 5, "2.0f"), Some(Token::Number));
+		assert_eq!(token_at("cuda", code, 8, "dim3"), Some(Token::Type));
+		// A launch: the kernel is a call, `<<<`/`>>>` bracket its
+		// configuration, and shifts stay operators.
+		assert_eq!(token_at("cuda", code, 9, "scale"), Some(Token::Function));
+		assert_eq!(token_at("cuda", code, 9, "<<<"), Some(Token::Punctuation));
+		assert_eq!(token_at("cuda", code, 9, "stream"), None);
+		assert_eq!(token_at("cuda", code, 9, ">>>"), Some(Token::Punctuation));
+		assert_eq!(token_at("cuda", code, 9, ">> 1"), Some(Token::Operator));
+		assert_eq!(token_at("cuda", code, 10, "cudaError_t"), Some(Token::Type));
+		assert_eq!(token_at("cuda", code, 10, "cudaMemcpy("), Some(Token::Function));
+		assert_eq!(token_at("cuda", code, 10, "cudaMemcpyDeviceToHost"), Some(Token::Constant));
+		assert_eq!(token_at("cuda", code, 11, "#if"), Some(Token::Keyword));
+		assert_eq!(token_at("cuda", code, 11, "__CUDA_ARCH__"), Some(Token::Macro));
+		// A raw string ends only at its own delimiter.
+		assert_eq!(token_at("cuda", code, 12, "__global__"), Some(Token::String));
+		assert_eq!(token_at("cuda", code, 12, "})x"), Some(Token::String));
+		assert_eq!(token_at("cuda", code, 12, ";"), Some(Token::Punctuation));
 	}
 
 	#[test]

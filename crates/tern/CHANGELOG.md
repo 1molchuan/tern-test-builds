@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- CUDA syntax highlighting for `.cu` and `.cuh` files, and for `cuda` code blocks in Markdown
+
 ## 0.9.1
 
 ### Added
