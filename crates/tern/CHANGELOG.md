@@ -31,7 +31,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - Optimized scrolling and interaction smoothness for long chats and tool output
 - Documented media snapshot behavior for inline and screen surface elements
 - omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
-- Tabs show what's working at a glance: a working program's title and icon shimmer, and an icon waiting for you is red instead of blue
+- Tabs show what's working at a glance: a working program's icon pulses in your theme's accent color and its title shimmers, and an icon waiting for you is red instead of blue
 - Tabs that don't fit the tab bar scroll with a mouse wheel too, and fade out at whichever edge more tabs hide past
 - iPhone, iPad and Android: the on-screen keyboard comes up when you tap a terminal or text field, not after you scroll or touch and hold there
 - iPhone, iPad and Android: swiping two fingers to switch tabs or peek no longer changes the text size; a pinch zooms only once your fingers clearly spread or close

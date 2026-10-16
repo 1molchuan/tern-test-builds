@@ -109,15 +109,13 @@
 }
 
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
-   state, the most pressing one: its program working a neutral --t3, as any
-   running command does, shimmering (below); waiting on you --bad; out of
+   state, the most pressing one: its program working --accent, as any
+   running command does, pulsing (below); waiting on you --bad; out of
    sight, a failure --bad, a finish --ok, the bell --accent. A text-only
    tab's monochrome face takes it as its ink (layouts.css); a full-color
    tile wears it as a pip on its lower right corner. */
 :is(.tn-dk-c, .tn-face) {
-	&[data-st='working'] {
-		--st: var(--t3);
-	}
+	&[data-st='working'],
 	&[data-st='bell'] {
 		--st: var(--accent);
 	}
@@ -129,22 +127,21 @@
 		--st: var(--ok);
 	}
 }
-/* working: a face glints to --t1 and back, a tile's gloss sweeps across it
-   (its pip breathing), on the beat of the title's shimmer (tabs.css
-   tnTabShimmer: same period, starting together on the tab's focused leaf),
-   so the glint leads the sweep into the title. Each steps at ~10 Hz and
-   holds still between sweeps. */
+/* working: a face pulses, a tile's gloss sweeps across it (its pip
+   breathing), on the beat of the title's shimmer (tabs.css tnTabShimmer:
+   same period, starting together on the tab's focused leaf): the face is
+   brightest as the sweep sets off into the title and faintest as it ends.
+   Each steps at ~10 Hz; the gloss holds still between sweeps. */
 .tn-face[data-st='working'] {
-	animation: tnFaceGlint 2.4s steps(3) infinite;
+	animation: tnFaceLive 2.4s steps(12) infinite;
 }
-@keyframes tnFaceGlint {
+@keyframes tnFaceLive {
 	0%,
-	30%,
 	100% {
-		color: var(--st);
+		opacity: 1;
 	}
-	10% {
-		color: var(--t1);
+	50% {
+		opacity: 0.2;
 	}
 }
 .tn-dk-c[data-st='working']::before {
