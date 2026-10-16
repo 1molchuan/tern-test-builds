@@ -54,7 +54,7 @@ pub fn register(fonts: &mut FontSystem) -> Result<(), Error> {
 	#[cfg(target_arch = "wasm32")]
 	for (name, data) in FALLBACKS {
 		fonts
-			.add_fallback_data(name, data)
+			.add_fallback_data(name, data, 0)
 			.inspect_err(|e| tracing::warn!(name, error = %e, "cannot parse a font"))?;
 	}
 	fonts.alias(Family::SystemUi, "Geist");

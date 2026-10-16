@@ -18,7 +18,9 @@ those in the system's fonts.
 
 The cascade tries registered faces in order, so each subset drops what the
 faces before it map. CJK, Hangul and Indic scripts stay out: no subset can
-cover them. Output is byte-reproducible; run with `just web-fonts`.
+cover them. Tern's web client asks `tern web serve` for the host's installed
+faces of whatever these lack (`crates/tern/src/web/fonts.rs`). Output is
+byte-reproducible; run with `just web-fonts`.
 """
 
 import hashlib

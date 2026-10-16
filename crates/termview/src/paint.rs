@@ -86,6 +86,8 @@ pub struct Frame {
 	inks:            Inks,
 	/// The bold, italic and bold-italic families as last painted.
 	faces:           Faces,
+	/// The [`text::FontSystem::cascade_generation`] as last painted.
+	cascade:         u64,
 	/// Buffers a paint fills, kept so steady paints allocate nothing.
 	scratch:         Scratch,
 	/// The emphasized search hit on screen: (row, column, columns).
@@ -445,11 +447,14 @@ impl Row {
 }
 
 impl Frame {
-	/// Brings the faces up to date with `style`, the painted element's,
-	/// dropping every row's shaping when one changed: a mini terminal never
-	/// fits, so its rows learn of a new family or weight only here.
-	fn sync_faces(&mut self, style: &ComputedStyle) {
-		if self.faces.sync(style) {
+	/// Brings the faces up to date with `style`, the painted element's, and
+	/// with the fonts' `cascade` generation, dropping every row's shaping
+	/// when either changed: a mini terminal never fits, so its rows learn of
+	/// a new family or weight only here, and every grid learns here of a
+	/// face registered for characters it drew as boxes.
+	fn sync_faces(&mut self, style: &ComputedStyle, cascade: u64) {
+		let recascaded = std::mem::replace(&mut self.cascade, cascade) != cascade;
+		if self.faces.sync(style) || recascaded {
 			for row in &mut self.rows {
 				row.shaped = None;
 			}
@@ -505,7 +510,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 		return;
 	};
 	frame.inks.sync(cx.style);
-	frame.sync_faces(cx.style);
+	frame.sync_faces(cx.style, cx.fonts.cascade_generation());
 	let style = cx.style;
 	// The cell font's text style, built only when a row is shaped or a run
 	// underlined.
@@ -1152,23 +1157,27 @@ mod tests {
 		};
 		let shaped = |frame: &Frame| frame.rows.iter().filter(|row| row.shaped.is_some()).count();
 		ui.flush();
-		frame.sync_faces(&ui.node(rows).style.computed);
+		frame.sync_faces(&ui.node(rows).style.computed, 0);
 		shape(&mut frame);
 		// Painted again unchanged: the rows keep their shaping.
-		frame.sync_faces(&ui.node(rows).style.computed);
+		frame.sync_faces(&ui.node(rows).style.computed, 0);
 		assert_eq!(shaped(&frame), 3);
 		// The host's Font weight on an ancestor (Tern's stage) after rows
 		// were painted: they shape again in it.
 		ui.style(body).var("--tv-weight", 600u32);
 		ui.flush();
 		assert_eq!(ui.node(rows).style.computed.number(P::FontWeight), Some(600.0));
-		frame.sync_faces(&ui.node(rows).style.computed);
+		frame.sync_faces(&ui.node(rows).style.computed, 0);
 		assert_eq!(shaped(&frame), 0);
 		// So does a new family.
 		shape(&mut frame);
 		ui.style(body).var("--tv-font", "monospace");
 		ui.flush();
-		frame.sync_faces(&ui.node(rows).style.computed);
+		frame.sync_faces(&ui.node(rows).style.computed, 0);
+		assert_eq!(shaped(&frame), 0);
+		// And a face registered for characters the rows drew as boxes.
+		shape(&mut frame);
+		frame.sync_faces(&ui.node(rows).style.computed, 1);
 		assert_eq!(shaped(&frame), 0);
 	}
 

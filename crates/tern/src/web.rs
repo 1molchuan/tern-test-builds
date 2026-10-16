@@ -7,7 +7,10 @@
 //!
 //! The tab runs no programs and reads no files of its own: its panes, their
 //! directories and the listings pickers browse are the daemon's machine's,
-//! and its settings live in the page's local storage.
+//! and its settings live in the page's local storage. Its fonts beyond the
+//! ones built in are the daemon's machine's too ([`fonts`]).
+
+pub mod fonts;
 
 use crate::{daemon::websocket, session::Session, settings::Settings, view::Tern};
 
@@ -23,5 +26,7 @@ pub async fn boot(url: &str) -> Result<Tern, String> {
 	let (client, welcome) = websocket::connect(url).await?;
 	let mut session = Session::new(Settings::load(), crate::session::home_dir(), false);
 	session.attach(client, welcome);
-	Ok(Tern::new(session))
+	let mut app = Tern::new(session);
+	fonts::attach(&mut app, url);
+	Ok(app)
 }

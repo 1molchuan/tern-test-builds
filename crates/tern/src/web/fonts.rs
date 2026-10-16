@@ -1,0 +1,298 @@
+//! The host's installed fonts for the characters the tab's own lack.
+//!
+//! A browser gives wasm none of the fonts installed where it runs, so the
+//! tab has only the faces built into it, and Chinese, Japanese, Korean and
+//! every other script those lack would draw as boxes. The text stack tells
+//! [`Fonts`] of each such character ([`FontSystem::on_missing`]); the
+//! characters one frame needs go to `tern web serve` together as one lookup
+//! (`GET /fonts?chars=…`), which names the installed faces a native window
+//! draws them with. Each face comes from the browser's Cache API when an
+//! earlier visit kept it, else from the server (`GET /fonts/ID`), and is
+//! then kept there under its address without the token: its id is a digest
+//! of its bytes, so a kept face never goes stale. Faces arrive in the
+//! background and wake the window; [`land`] registers them, and the
+//! document and the terminal grids shape their text again
+//! ([`FontSystem::cascade_generation`]).
+//!
+//! [`FontSystem::on_missing`]: stencil_ui::text::FontSystem::on_missing
+//! [`FontSystem::cascade_generation`]: stencil_ui::text::FontSystem::cascade_generation
+#![expect(
+	clippy::future_not_send,
+	reason = "fetches and the Cache API are JS objects of the page's thread"
+)]
+
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use rustc_hash::FxHashSet;
+use serde::Deserialize;
+use stencil_window::Wake;
+use wasm_bindgen::{JsCast as _, JsValue};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{Cache, Response};
+
+use crate::view::Tern;
+
+/// The Cache API cache keeping the faces between visits.
+const CACHE: &str = "tern-fonts";
+/// Characters per lookup (`tern web serve` takes up to 512).
+const BATCH: usize = 256;
+
+/// The tab's font loader, shared with the text stack's missing-character
+/// hook; inert until [`attach`].
+#[derive(Clone, Default)]
+pub struct Fonts(Arc<Mutex<State>>);
+
+/// What the loader holds.
+#[derive(Default)]
+struct State {
+	/// The server asked (`None` before [`attach`]).
+	server:    Option<Server>,
+	/// Characters told since the last lookup went out.
+	wanted:    Vec<char>,
+	/// A lookup of `wanted` is on its way out.
+	scheduled: bool,
+	/// The faces asked for, by id: each loads once.
+	asked:     FxHashSet<String>,
+	/// Faces loaded, waiting for [`land`].
+	landed:    Vec<Landed>,
+	/// Wakes the window when a face lands.
+	wake:      Option<Wake>,
+}
+
+/// A face loaded from the server or the cache.
+struct Landed {
+	/// Its file's id.
+	id:    String,
+	/// The face in the file.
+	index: u32,
+	/// The file.
+	bytes: Vec<u8>,
+}
+
+/// `tern web serve` as the tab reaches it.
+#[derive(Clone)]
+struct Server {
+	/// `http[s]://host[:port]`.
+	base:  String,
+	/// The page's `?token=`, when it has one (else a tailnet login admits
+	/// it).
+	token: Option<String>,
+}
+
+/// A lookup's answer: the faces of the characters asked for.
+#[derive(Deserialize)]
+struct Lookup {
+	/// One entry per face.
+	fonts: Vec<FaceRef>,
+}
+
+/// A face a lookup names.
+#[derive(Deserialize)]
+struct FaceRef {
+	/// Its file's id.
+	id:    String,
+	/// The face in the file.
+	index: u32,
+}
+
+/// Has `app`'s fonts ask the server behind `wire` (the tab's
+/// `ws[s]://…/wire?token=…`) for the characters they lack.
+pub fn attach(app: &mut Tern, wire: &str) {
+	let Some(server) = Server::behind(wire) else {
+		tracing::warn!("no server to ask for fonts behind the wire's address");
+		return;
+	};
+	app.web_fonts.0.lock().server = Some(server);
+	let fonts = app.web_fonts.clone();
+	app.ui.fonts.on_missing(Box::new(move |ch| fonts.want(ch)));
+}
+
+/// Hands the window's wake to the loader: a face landing wakes it.
+pub fn set_wake(app: &Tern, wake: Wake) {
+	app.web_fonts.0.lock().wake = Some(wake);
+}
+
+/// Registers the faces loaded since the last call; the document and the
+/// grids shape their text again with them at the next frame.
+pub fn land(app: &mut Tern) {
+	let landed = std::mem::take(&mut app.web_fonts.0.lock().landed);
+	for face in landed {
+		let _span = tracing::debug_span!("web_font_land", id = face.id).entered();
+		if let Err(error) = app
+			.ui
+			.fonts
+			.add_fallback_data(&face.id, face.bytes, face.index)
+		{
+			tracing::warn!(id = face.id, %error, "a font of the host does not parse");
+		}
+	}
+}
+
+impl Fonts {
+	/// Notes `ch` for the next lookup, which goes out once the frame
+	/// asking ends (a task after it), with every character it needs.
+	fn want(&self, ch: char) {
+		let first = {
+			let mut state = self.0.lock();
+			state.wanted.push(ch);
+			!std::mem::replace(&mut state.scheduled, true)
+		};
+		if first {
+			spawn_local(self.clone().look_up());
+		}
+	}
+
+	/// Asks the server for the faces of the characters wanted, then loads
+	/// those never asked for before.
+	async fn look_up(self) {
+		let (chars, server) = {
+			let mut state = self.0.lock();
+			state.scheduled = false;
+			(std::mem::take(&mut state.wanted), state.server.clone())
+		};
+		let Some(server) = server else {
+			return;
+		};
+		for batch in chars.chunks(BATCH) {
+			let list: Vec<String> = batch
+				.iter()
+				.map(|&ch| format!("{:x}", u32::from(ch)))
+				.collect();
+			let faces = match server.lookup(&list.join(",")).await {
+				Ok(faces) => faces,
+				Err(error) => {
+					tracing::warn!(%error, "the server named no fonts");
+					continue;
+				},
+			};
+			for face in faces {
+				if self.0.lock().asked.insert(face.id.clone()) {
+					spawn_local(self.clone().load(server.clone(), face));
+				}
+			}
+		}
+	}
+
+	/// Loads `face` and wakes the window to [`land`] it.
+	async fn load(self, server: Server, face: FaceRef) {
+		let bytes = match server.font(&face.id).await {
+			Ok(bytes) => bytes,
+			Err(error) => {
+				tracing::warn!(id = face.id, %error, "a font of the host did not load");
+				return;
+			},
+		};
+		let wake = {
+			let mut state = self.0.lock();
+			state
+				.landed
+				.push(Landed { id: face.id, index: face.index, bytes });
+			state.wake.clone()
+		};
+		if let Some(wake) = wake {
+			wake();
+		}
+	}
+}
+
+impl Server {
+	/// The server behind the wire's address `wire`: same host, `http` for
+	/// `ws` and `https` for `wss`, and its token.
+	fn behind(wire: &str) -> Option<Self> {
+		let url = web_sys::Url::new(wire).ok()?;
+		let scheme = match url.protocol().as_str() {
+			"wss:" => "https",
+			"ws:" => "http",
+			_ => return None,
+		};
+		Some(Self {
+			base:  format!("{scheme}://{}", url.host()),
+			token: url.search_params().get("token"),
+		})
+	}
+
+	/// The address of `path` (with its query) on the server, carrying the
+	/// token.
+	fn address(&self, path: &str) -> String {
+		match &self.token {
+			Some(token) if path.contains('?') => format!("{}{path}&token={token}", self.base),
+			Some(token) => format!("{}{path}?token={token}", self.base),
+			None => format!("{}{path}", self.base),
+		}
+	}
+
+	/// The faces drawing `chars` (hex codepoints separated by commas).
+	async fn lookup(&self, chars: &str) -> Result<Vec<FaceRef>, String> {
+		let response = fetch(&self.address(&format!("/fonts?chars={chars}"))).await?;
+		let text = JsFuture::from(response.text().map_err(why)?)
+			.await
+			.map_err(why)?
+			.as_string()
+			.unwrap_or_default();
+		serde_json::from_str::<Lookup>(&text)
+			.map(|lookup| lookup.fonts)
+			.map_err(|error| error.to_string())
+	}
+
+	/// The font file `id`: the cache's copy, else the server's, which the
+	/// cache then keeps.
+	async fn font(&self, id: &str) -> Result<Vec<u8>, String> {
+		let key = format!("{}/fonts/{id}", self.base);
+		let cache = open_cache().await;
+		if let Some(cache) = &cache
+			&& let Ok(kept) = JsFuture::from(cache.match_with_str(&key)).await
+			&& let Ok(kept) = kept.dyn_into::<Response>()
+		{
+			tracing::debug!(id, "a font of the host from the cache");
+			return bytes(&kept).await;
+		}
+		let response = fetch(&self.address(&format!("/fonts/{id}"))).await?;
+		if let Some(cache) = &cache
+			&& let Ok(copy) = response.clone()
+			&& let Err(error) = JsFuture::from(cache.put_with_str(&key, &copy)).await
+		{
+			tracing::debug!(id, error = why(error), "the cache did not keep a font");
+		}
+		bytes(&response).await
+	}
+}
+
+/// The tab's font cache; `None` where the browser keeps none (the Cache
+/// API is for secure pages, as WebGPU is, and a private window may refuse
+/// it).
+async fn open_cache() -> Option<Cache> {
+	let storage = web_sys::window()?.caches().ok()?;
+	JsFuture::from(storage.open(CACHE))
+		.await
+		.ok()?
+		.dyn_into()
+		.ok()
+}
+
+/// The response the browser's `fetch` gets for `url`, when it is a success.
+async fn fetch(url: &str) -> Result<Response, String> {
+	let window = web_sys::window().ok_or_else(|| String::from("no window"))?;
+	let response: Response = JsFuture::from(window.fetch_with_str(url))
+		.await
+		.map_err(why)?
+		.dyn_into()
+		.map_err(why)?;
+	if !response.ok() {
+		return Err(format!("status {}", response.status()));
+	}
+	Ok(response)
+}
+
+/// The body of `response`.
+async fn bytes(response: &Response) -> Result<Vec<u8>, String> {
+	let buffer = JsFuture::from(response.array_buffer().map_err(why)?)
+		.await
+		.map_err(why)?;
+	Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+/// A JS error as text.
+fn why(error: JsValue) -> String {
+	error.as_string().unwrap_or_else(|| format!("{error:?}"))
+}

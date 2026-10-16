@@ -514,6 +514,8 @@ impl Doc for Tern {
 		super::carly::set_wake(self, wake.clone());
 		super::windows::attach(self, wake.clone());
 		crate::plugins::set_wake(self, wake.clone());
+		#[cfg(target_arch = "wasm32")]
+		crate::web::fonts::set_wake(self, wake.clone());
 		self.launch = Launch { wake: Some(wake), frames: 0 };
 	}
 
@@ -528,6 +530,8 @@ impl Doc for Tern {
 	}
 
 	fn refresh(&mut self) {
+		#[cfg(target_arch = "wasm32")]
+		crate::web::fonts::land(self);
 		self.poll_deferred();
 	}
 

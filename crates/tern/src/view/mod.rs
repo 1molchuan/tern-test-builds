@@ -469,6 +469,10 @@ pub struct Tern {
 	pub plugin_wake:    Option<Instant>,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
 	pub plugin_sheets:  plugins::Sheets,
+	/// The fonts of `tern web serve`'s host a browser tab loads for the
+	/// characters its own lack ([`crate::web::fonts`]).
+	#[cfg(target_arch = "wasm32")]
+	pub web_fonts:      crate::web::fonts::Fonts,
 }
 
 impl Tern {
@@ -592,6 +596,8 @@ impl Tern {
 			plugins: crate::plugins::Window,
 			plugin_wake: None,
 			plugin_sheets: plugins::Sheets::default(),
+			#[cfg(target_arch = "wasm32")]
+			web_fonts: crate::web::fonts::Fonts::default(),
 		};
 		#[cfg(not(target_arch = "wasm32"))]
 		app.session.enable_open_routes();

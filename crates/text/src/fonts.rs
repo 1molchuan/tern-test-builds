@@ -11,6 +11,8 @@ use std::{
 };
 
 use harfrust::{ShaperData, ShaperInstance, Tag, Variation};
+#[cfg(portable)]
+use rustc_hash::FxHashSet;
 use rustc_hash::{FxHashMap, FxHasher};
 use skrifa::{
 	MetadataProvider,
@@ -600,6 +602,11 @@ pub fn family_key(name: &str) -> String {
 		.collect()
 }
 
+/// Told of each character no registered or installed face draws as text
+/// ([`FontSystem::on_missing`]), once per character.
+#[cfg(portable)]
+pub type MissingHook = Box<dyn FnMut(char) + Send>;
+
 /// Load state of the built-in [`SYMBOLS`] face.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Symbols {
@@ -643,8 +650,17 @@ pub struct FontSystem {
 	chains_generation:        u64,
 	/// Cascade fallback: (codepoint, primary face, presentation) → face.
 	fallbacks:                FxHashMap<(u32, FaceId, Presentation), Option<FaceId>>,
+	/// Registrations that changed what the cascade answers
+	/// ([`FontSystem::cascade_generation`]).
+	cascade:                  u64,
 	/// The built-in [`SYMBOLS`] face, loaded on first use.
 	symbols:                  Symbols,
+	/// Told of characters no face draws ([`FontSystem::on_missing`]).
+	#[cfg(portable)]
+	missing:                  Option<MissingHook>,
+	/// The characters `missing` was told of.
+	#[cfg(portable)]
+	told:                     FxHashSet<char>,
 	/// Interned font instances.
 	pub(crate) fonts:         Vec<FontInstance>,
 	/// (face, wght bits, opsz bits, synthetic italic) → instance id.
@@ -682,7 +698,12 @@ impl FontSystem {
 			chains: FxHashMap::default(),
 			chains_generation: 0,
 			fallbacks: FxHashMap::default(),
+			cascade: 0,
 			symbols: Symbols::Unloaded,
+			#[cfg(portable)]
+			missing: None,
+			#[cfg(portable)]
+			told: FxHashSet::default(),
 			fonts: Vec::new(),
 			font_ids: FxHashMap::default(),
 			sized: Vec::new(),
@@ -747,21 +768,56 @@ impl FontSystem {
 		self.face_names.clear();
 		self.chains.clear();
 		self.fallbacks.clear();
+		self.cascade += 1;
 	}
 
-	/// Registers a face no family names, for the cascade alone: a character
-	/// no family of a run maps tries the registered faces in order, this one
-	/// after those before it, then the installed fonts. For hosts without
-	/// installed fonts (the web). `name` labels a parse error.
+	/// Registers face `index` of a font file (0 unless it is a collection) no
+	/// family names, for the cascade alone: a character no family of a run
+	/// maps tries the registered faces in order, this one after those before
+	/// it, then the installed fonts. For hosts without installed fonts (the
+	/// web). `name` labels a parse error.
+	///
+	/// Text laid out before keeps the faces it took until its owner lays it
+	/// out again ([`Self::cascade_generation`]).
 	#[cfg(portable)]
-	pub fn add_fallback_data(&mut self, name: &str, data: impl Into<FaceData>) -> Result<(), Error> {
+	pub fn add_fallback_data(
+		&mut self,
+		name: &str,
+		data: impl Into<FaceData>,
+		index: u32,
+	) -> Result<(), Error> {
 		let data = data.into();
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
-		let face = Face::new(data, 0, None, false, false, None, FaceHandle::default())
+		let face = Face::new(data, index, None, false, false, None, FaceHandle::default())
 			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
 		self.push_face(face);
 		self.fallbacks.clear();
+		self.cascade += 1;
 		Ok(())
+	}
+
+	/// Counts the registrations that change which face the cascade gives a
+	/// character or who hears of its misses (`add_fallback_data`,
+	/// `add_font_dir` and `on_missing`, portable backend): text shaped at
+	/// another count may draw `.notdef` where a face now exists, so layout
+	/// caches shape it again when it changes.
+	pub const fn cascade_generation(&self) -> u64 {
+		self.cascade
+	}
+
+	/// Has `hook` told of each character the cascade finds no face to draw
+	/// as text, the first time it looks: hosts without installed fonts (a
+	/// browser tab) fetch faces for them and register them with
+	/// [`Self::add_fallback_data`]. Control, format and private-use
+	/// characters, and emoji, which the registered color face draws, are
+	/// never told. Text shaped before shapes again
+	/// ([`Self::cascade_generation`]), so the characters it missed are told
+	/// too.
+	#[cfg(portable)]
+	pub fn on_missing(&mut self, hook: MissingHook) {
+		self.missing = Some(hook);
+		self.fallbacks.clear();
+		self.cascade += 1;
 	}
 
 	/// Appends `face` to the registry.
@@ -1100,8 +1156,29 @@ impl FontSystem {
 		let found = self
 			.symbols_for(ch)
 			.or_else(|| backend::fallback(self, primary, ch, presentation));
+		#[cfg(portable)]
+		if found.is_none() {
+			self.tell_missing(ch, presentation);
+		}
 		self.fallbacks.insert(key, found);
 		found
+	}
+
+	/// Tells the [`Self::on_missing`] hook of `ch`, which no face draws in
+	/// `presentation`, unless it was told already or need not be.
+	#[cfg(portable)]
+	fn tell_missing(&mut self, ch: char, presentation: Presentation) {
+		let Some(hook) = &mut self.missing else {
+			return;
+		};
+		if presentation == Presentation::Text
+			&& !ch.is_control()
+			&& !ignorable(ch)
+			&& !private_use(ch)
+			&& self.told.insert(ch)
+		{
+			hook(ch);
+		}
 	}
 
 	/// The built-in [`SYMBOLS`] face when `ch` is a private-use character it
@@ -1690,7 +1767,9 @@ mod tests {
 	fn resolved_chains_follow_registrations_and_aliases() {
 		let mut fonts = FontSystem::new();
 		let mono = font_dir().join("BerkeleyMonoNerdFont-Regular.ttf");
-		fonts.add_face("Test Mono", &mono, (400.0, 400.0), false).unwrap();
+		fonts
+			.add_face("Test Mono", &mono, (400.0, 400.0), false)
+			.unwrap();
 		let style = TextStyle {
 			families: vec![
 				Family::Named("Qqq Late Family".to_owned()),
@@ -1703,7 +1782,9 @@ mod tests {
 		assert_eq!(chain.iter().map(|r| r.face).collect::<Vec<_>>(), [0]);
 		// A family registered after the chain was resolved joins it.
 		let geist = font_dir().join("GeistVariable.ttf");
-		fonts.add_face("Qqq Late Family", &geist, (100.0, 900.0), false).unwrap();
+		fonts
+			.add_face("Qqq Late Family", &geist, (100.0, 900.0), false)
+			.unwrap();
 		fonts.resolve_chain(&style, &mut chain);
 		assert_eq!(chain.iter().map(|r| r.face).collect::<Vec<_>>(), [1, 0]);
 		// So does an alias added after.

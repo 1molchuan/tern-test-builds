@@ -220,6 +220,8 @@ pub struct LayoutState {
 	pass:        u64,
 	/// Scratch list of dirty nodes, reused across passes.
 	dirty_nodes: Vec<NodeId>,
+	/// The [`text::FontSystem::cascade_generation`] the text was shaped at.
+	cascade:     u64,
 }
 
 impl LayoutState {
@@ -235,6 +237,42 @@ impl LayoutState {
 			self.anon.remove(k);
 		}
 	}
+}
+
+/// Shapes all text again once fonts registered since changed which faces
+/// its characters take ([`text::FontSystem::cascade_generation`]), so the
+/// boxes drawn for characters no face had become glyphs. Custom painters
+/// repaint too: they may shape text of their own.
+pub(crate) fn sync_fonts(doc: &mut Document) {
+	let cascade = doc.fonts.cascade_generation();
+	if doc.layout.cascade == cascade {
+		return;
+	}
+	doc.layout.cascade = cascade;
+	let holders: Vec<NodeId> = doc
+		.layout
+		.anon
+		.values_mut()
+		.map(|anon| {
+			anon.invalidate();
+			anon.holder
+		})
+		.collect();
+	for holder in holders {
+		if doc.contains(holder) {
+			doc.relayout(holder);
+		}
+	}
+	let painted: Vec<NodeId> = doc
+		.nodes
+		.iter()
+		.filter(|(_, n)| n.painter.is_some())
+		.map(|(id, _)| id)
+		.collect();
+	for id in painted {
+		doc.mark_repaint(id);
+	}
+	doc.bump();
 }
 
 /// Recomputes geometry when anything is dirty; marks paint dirty for

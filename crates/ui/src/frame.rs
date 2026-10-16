@@ -213,6 +213,7 @@ impl Document {
 	/// changed what lays out runs style and layout again, up to
 	/// [`FLUSH_ROUNDS`] times (an unsettled flush asks for the next frame).
 	pub fn flush(&mut self) {
+		layout::sync_fonts(self);
 		if self.needs_flush() {
 			self.flush_times.flushes += 1;
 		}

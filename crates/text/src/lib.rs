@@ -58,6 +58,8 @@ mod raster;
 mod shape;
 
 pub use bidi::Direction;
+#[cfg(portable)]
+pub use fonts::MissingHook;
 pub use fonts::{
 	Error, Face, FaceData, FaceId, Family, FontMetrics, FontSystem, LineHeight, TextStyle,
 	TextTransform,

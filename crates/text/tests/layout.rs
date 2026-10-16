@@ -411,7 +411,7 @@ fn fallback_faces_draw_what_the_families_lack() {
 	let dir = Path::new(FONTS).join("web");
 	for name in ["Inter-Fallback.ttf", "DejaVuSans-Fallback.ttf", "Twemoji.ttf"] {
 		fonts
-			.add_fallback_data(name, std::fs::read(dir.join(name)).unwrap())
+			.add_fallback_data(name, std::fs::read(dir.join(name)).unwrap(), 0)
 			.unwrap();
 	}
 	// After Geist, Berkeley Mono (two faces) and Excalifont.
@@ -422,6 +422,39 @@ fn fallback_faces_draw_what_the_families_lack() {
 	assert_eq!(face('⌘'), Some(inter));
 	assert_eq!(face('✻'), Some(dejavu), "Inter lacks it");
 	assert_eq!(face('✨'), Some(twemoji), "emoji presentation takes the color face");
+}
+
+/// The missing-character hook hears of a character no face draws once,
+/// though other styles and a registration since look it up again; emoji,
+/// controls and unmapped private-use characters never.
+#[cfg(portable)]
+#[test]
+fn a_character_no_face_draws_is_told_once() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicU32, Ordering},
+	};
+	let mut fonts = fonts();
+	let (count, last) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)));
+	let (counted, seen) = (Arc::clone(&count), Arc::clone(&last));
+	fonts.on_missing(Box::new(move |ch| {
+		counted.fetch_add(1, Ordering::Relaxed);
+		seen.store(ch.into(), Ordering::Relaxed);
+	}));
+	let unassigned = '\u{378}';
+	for style in [sans(13.0), mono(13.0), sans(20.0)] {
+		assert!(fonts.face_for_char(&style, unassigned).is_none());
+	}
+	let dejavu = std::fs::read(Path::new(FONTS).join("web/DejaVuSans-Fallback.ttf")).unwrap();
+	let before = fonts.cascade_generation();
+	fonts.add_fallback_data("DejaVu Sans", dejavu, 0).unwrap();
+	assert_ne!(fonts.cascade_generation(), before, "laid-out text shapes again");
+	assert!(fonts.face_for_char(&sans(13.0), unassigned).is_none());
+	for ch in ['\u{1}', '\u{10FFFD}', '\u{1FAEF}'] {
+		fonts.face_for_char(&sans(13.0), ch);
+	}
+	assert_eq!(count.load(Ordering::Relaxed), 1);
+	assert_eq!(last.load(Ordering::Relaxed), u32::from(unassigned));
 }
 
 /// Vietnamese `đ` and `Đ` draw their crossbar in the bundled code font, in

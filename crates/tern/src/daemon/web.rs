@@ -21,23 +21,26 @@
 //! - `GET /api`: a WebSocket of JSON requests: what `tern ls`, `tern split`,
 //!   `tern capture` … do, and `events` pushed as they happen (`api.rs` lists
 //!   the methods).
+//! - `GET /fonts?chars=…` and `GET /fonts/ID`: the installed faces of this host
+//!   that draw characters the web client's own fonts lack, and their files
+//!   ([`fonts`]).
 //!
 //! # Access
 //!
-//! Every upgrade carries `?token=T` (a browser cannot set headers on a
-//! WebSocket), compared in constant time with the token in `--token FILE`,
-//! by default `web-token` in Tern's config directory: created on first run
-//! (256 random bits, hex, only its owner may read it) and printed in the
-//! URL `serve` prints. Holding it is acting as this user, as the daemon's
-//! socket is. Without a token, a peer that reached this host over Tailscale
-//! is admitted when the access policy of `--access FILE` (the file `tern
-//! remote serve` reads) turns Tailscale on and lets its login act as this
+//! Every upgrade and font request carries `?token=T` (a browser cannot set
+//! headers on a WebSocket), compared in constant time with the token in
+//! `--token FILE`, by default `web-token` in Tern's config directory: created
+//! on first run (256 random bits, hex, only its owner may read it) and printed
+//! in the URL `serve` prints. Holding it is acting as this user, as the
+//! daemon's socket is. Without a token, a peer that reached this host over
+//! Tailscale is admitted when the access policy of `--access FILE` (the file
+//! `tern remote serve` reads) turns Tailscale on and lets its login act as this
 //! user; its panes carry that identity (`tern whoami`; Unix hosts only, as
 //! for `tern remote serve`). Browsers name the
 //! page they run on (`Origin`): only this server's own origin and those
-//! `--allow-origin` lists may upgrade. Tailscale admission also needs the
-//! `Host` to be an address or a `*.ts.net` name, so a page of another site
-//! rebinding its name to this host rides no one's tailnet login. Hops
+//! `--allow-origin` lists may upgrade or read fonts. Tailscale admission also
+//! needs the `Host` to be an address or a `*.ts.net` name, so a page of another
+//! site rebinding its name to this host rides no one's tailnet login. Hops
 //! claimed in a browser's hello are replaced, as the network service does.
 //!
 //! Each connection runs on a thread of its own; at most 64 are before
@@ -48,6 +51,7 @@
 //! keeps serving until it stops.
 
 mod api;
+mod fonts;
 mod ws;
 
 #[cfg(unix)]
@@ -195,6 +199,8 @@ struct Server {
 	access:       Option<PathBuf>,
 	/// Connections before authentication.
 	pending:      AtomicUsize,
+	/// The installed fonts tabs ask for.
+	fonts:        fonts::Fonts,
 }
 
 /// `tern web serve …`.
@@ -250,6 +256,7 @@ fn serve_main(args: &[String]) -> ExitCode {
 		allow_origin: args.allow_origin,
 		access: args.access,
 		pending: AtomicUsize::new(0),
+		fonts: fonts::Fonts::new(),
 	});
 	for stream in listener.incoming() {
 		let stream = match stream {
@@ -544,6 +551,10 @@ fn handle(server: &Server, stream: TcpStream, pending: Pending) -> io::Result<()
 	};
 	match (head.method.as_str(), head.path.as_str()) {
 		("GET", "/wire" | "/api") => upgrade(server, &head, reader, out, peer, local, pending),
+		("GET" | "HEAD", path) if path == "/fonts" || path.starts_with("/fonts/") => {
+			drop(pending);
+			fonts::serve(server, &head, &mut out, peer, local)
+		},
 		("GET" | "HEAD", _) => {
 			drop(pending);
 			match &server.client {
@@ -586,7 +597,7 @@ fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
 		return respond(out, "404 Not Found", "", body);
 	};
 	let len = file.metadata()?.len();
-	send(&path, len, file, head, out)
+	send(content_type(&path), "Cache-Control: no-cache\r\n", len, file, head, out)
 }
 
 /// Serves the built-in shell's file `head` names: `index` at `/` and
@@ -600,13 +611,16 @@ fn serve_shell(index: &str, head: &Head, out: &mut TcpStream) -> io::Result<()> 
 			None => return respond(out, "404 Not Found", "", "Not found\n"),
 		},
 	};
-	send(Path::new(name), body.len() as u64, body, head, out)
+	let kind = content_type(Path::new(name));
+	send(kind, "Cache-Control: no-cache\r\n", body.len() as u64, body, head, out)
 }
 
-/// Answers `head` with the web client's file at `path`: `len` bytes of
-/// `body` (none for `HEAD`).
+/// Answers `head` with `len` bytes of `body` (none for `HEAD`) of media
+/// type `kind`, with `headers` (each ending in CRLF; `Cache-Control` among
+/// them).
 fn send(
-	path: &Path,
+	kind: &str,
+	headers: &str,
 	len: u64,
 	mut body: impl io::Read,
 	head: &Head,
@@ -614,10 +628,9 @@ fn send(
 ) -> io::Result<()> {
 	write!(
 		out,
-		"HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {len}\r\nCache-Control: \
-		 no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: \
-		 close\r\n\r\n",
-		content_type(path)
+		"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: \
+		 {len}\r\n{headers}X-Content-Type-Options: nosniff\r\nReferrer-Policy: \
+		 no-referrer\r\nConnection: close\r\n\r\n"
 	)?;
 	if head.method != "HEAD" {
 		io::copy(&mut body, out)?;
