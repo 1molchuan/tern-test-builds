@@ -960,7 +960,8 @@ strip = "none"
 # merman-render 0.8.0 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section). Drop once upstream ships them.
 # taffy 0.14.0 with `// stencil patch:` fixes to the flex container's intrinsic
-# main size: its margins kept next to its flex basis (upstream #1164, unreleased)
+# main size: its margins kept next to its flex basis (upstream #1164, unreleased),
+# also past its padding-border floor (a negative margin no longer dropped),
 # and an item's cross size clamped by its min/max (branch
 # can1357/taffy:fix/intrinsic-column-cross-clamp), and flex lines that break
 # only past a sub-pixel overshoot. Drop once upstream ships them.

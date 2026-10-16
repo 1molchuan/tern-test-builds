@@ -70,10 +70,16 @@
 	user-select: text;
 	-webkit-user-select: text;
 }
+/* in a host that bounds it (termview's .tv-dock), the dock and the program's column in it shrink,
+   so a part that scrolls (omp's ask) gives up the height; parts that don't keep theirs */
 .sf-dock {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
+	min-height: 0;
+	> .sf-col:not([data-role]) {
+		min-height: 0;
+	}
 }
 .sf-layer {
 	position: absolute;

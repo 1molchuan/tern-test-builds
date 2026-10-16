@@ -38,6 +38,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
 - omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
 - Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
+- omp: long questions in a split or short pane scroll inside it instead of running off the top, and Review's Submit button stays in view
 
 ## 0.8.4
 

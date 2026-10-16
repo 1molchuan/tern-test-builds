@@ -1280,9 +1280,11 @@ fn determine_container_main_size(
                 let main_axis_gap = constants.gap.main(constants.dir);
                 let item_main_length = |child: &FlexItem| {
                     let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
-                    (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
-                        + child.margin.main_axis_sum(constants.dir))
-                    .max(padding_border_sum)
+                    // stencil patch: margins apply after the padding-border floor (as upstream
+                    // #1164 does for intrinsic contributions): a negative margin pulls the item's
+                    // outer length below its padding instead of being dropped.
+                    child.flex_basis.maybe_max(child.min_size.main(constants.dir)).max(padding_border_sum)
+                        + child.margin.main_axis_sum(constants.dir)
                 };
                 let longest_line_length: f32 = lines
                     .iter()
@@ -1346,9 +1348,9 @@ fn determine_container_main_size(
                             .iter()
                             .map(|child| {
                                 let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
-                                (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
-                                    + child.margin.main_axis_sum(constants.dir))
-                                .max(padding_border_sum)
+                                // stencil patch: margins after the padding-border floor, as above.
+                                child.flex_basis.maybe_max(child.min_size.main(constants.dir)).max(padding_border_sum)
+                                    + child.margin.main_axis_sum(constants.dir)
                             })
                             .sum::<f32>();
                         total_target_size + line_main_axis_gap

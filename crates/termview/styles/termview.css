@@ -162,12 +162,17 @@
 	right: 0;
 	bottom: 0;
 }
+/* the dock sizes to its content but never past the pane's top: a column its surface's dock region
+   shrinks in, so what scrolls inside (a tall ask's options) scrolls instead of running off */
 .tv-dock {
 	position: absolute;
 	left: var(--tv-px);
 	right: calc(var(--tv-px) + var(--tv-aside, 0px));
 	bottom: var(--tv-py);
 	z-index: 3;
+	display: flex;
+	flex-direction: column;
+	max-height: calc(100% - 2 * var(--tv-py, 0px));
 	cursor: auto;
 }
 .tv-layer {

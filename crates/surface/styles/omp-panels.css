@@ -1042,15 +1042,18 @@
 	--ask-x: 8px;
 	gap: 10px;
 	padding: var(--ask-t) var(--ask-x) 0;
-	/* a tall ask stays on screen: the question and options scroll, the actions stay. The dock
-	   sizes to its content, so the cap is the window's, not a percentage of the pane. */
+	/* a tall ask stays in its pane: the dock shrinks it to the pane (surface.css .sf-dock) and a
+	   tall pane caps it at the window's 60vh; the question, preview, options and Review's answers
+	   scroll, the tabs and actions stay */
 	max-height: 60vh;
 	overflow: hidden;
 	> * {
 		flex-shrink: 0;
 	}
 	> .sf-md[data-role='omp.ask.question'],
-	> .sf-list[data-role='omp.ask.options'] {
+	> .sf-md[data-role='omp.ask.preview'],
+	> .sf-list[data-role='omp.ask.options'],
+	> .sf-kv[data-role='omp.ask.answers'] {
 		flex: 0 1 auto;
 		min-height: 3em;
 		overflow-y: auto;
