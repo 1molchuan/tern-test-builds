@@ -99,7 +99,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_textbuf::{
 	Builder, ChangeSet, Rope,
 	encoding::{self, Decoder, Encoding, Meta as TextMeta},
@@ -382,7 +382,7 @@ impl Hub {
 	/// # Errors
 	/// When its threads cannot start.
 	pub fn start(journals: Option<PathBuf>) -> io::Result<Self> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let pool = Pool::start(WORKERS)?;
 		let watch = watcher(&tx);
 		let back = tx.clone();
@@ -402,7 +402,7 @@ impl Hub {
 	/// journaled) and returns once written, or after a few seconds: a
 	/// process quitting calls it so the last second of typing survives.
 	pub fn flush(&self) {
-		let (done, wait) = crossbeam_channel::unbounded();
+		let (done, wait) = flume::unbounded();
 		if self.tx.send(Msg::Flush(done)).is_ok()
 			&& let Err(error) = wait.recv_timeout(FLUSH_WAIT)
 		{
@@ -515,7 +515,7 @@ struct Pool {
 impl Pool {
 	/// Starts `n` workers.
 	fn start(n: usize) -> io::Result<Self> {
-		let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+		let (tx, rx) = flume::unbounded::<Job>();
 		let threads = (0..n)
 			.map(|_| {
 				let rx = rx.clone();

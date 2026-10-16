@@ -38,7 +38,7 @@
 //! under reduced motion), a `--bad` dot with Retry once it gave up.
 
 #[cfg(not(target_arch = "wasm32"))]
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use stencil_icons::Icon;
 use stencil_kit::{Kbd, Kbds};
 use stencil_ui::{Component, Event, ImageKey, InlineStyle, Key, NodeId, css::Property as P, ui};
@@ -1155,7 +1155,7 @@ pub const fn dialog_open(app: &Tern) -> bool {
 /// thread (`poll` takes them).
 #[cfg(not(target_arch = "wasm32"))]
 fn discover(app: &mut Tern) {
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	let wake = app.session.waker();
 	let spawned =
 		stencil_thread::Builder::new("tern-discover", stencil_thread::Qos::User).spawn(move || {

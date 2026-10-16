@@ -26,7 +26,7 @@ struct Session {
 	kernel:  Kernel,
 	log:     Vec<Event>,
 	seen:    usize,
-	woken:   crossbeam_channel::Receiver<()>,
+	woken:   flume::Receiver<()>,
 	wake:    stencil_notebook::kernel::Wake,
 	python:  PathBuf,
 	runtime: TempDir,
@@ -107,7 +107,7 @@ impl Session {
 		};
 		let runtime = tempfile::tempdir().unwrap();
 		let cwd = tempfile::tempdir().unwrap();
-		let (sender, woken) = crossbeam_channel::bounded(1);
+		let (sender, woken) = flume::bounded(1);
 		let wake: stencil_notebook::kernel::Wake = Arc::new(move || {
 			let _ = sender.try_send(());
 		});

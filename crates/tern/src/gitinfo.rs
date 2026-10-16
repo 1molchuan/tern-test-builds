@@ -27,7 +27,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 pub use stencil_vcs::WorktreeSummary as Summary;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
@@ -212,8 +212,8 @@ impl GitInfo {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = crossbeam_channel::unbounded();
-		let (results, rx) = crossbeam_channel::unbounded();
+		let (tx, asks) = flume::unbounded();
+		let (results, rx) = flume::unbounded();
 		let spawned = stencil_thread::Builder::new("tern-git", stencil_thread::Qos::User)
 			.spawn(move || work(&asks, &results, &wake));
 		if let Err(error) = spawned {

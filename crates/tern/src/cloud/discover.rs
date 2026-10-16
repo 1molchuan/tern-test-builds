@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use sha2::{Digest as _, Sha256};
 use stencil_git::{GitConfig, Repo};
 use stencil_window::Wake;
@@ -327,7 +327,7 @@ impl Poller {
 		wake: Wake,
 	) -> io::Result<Self> {
 		let stop = Arc::new(AtomicBool::new(false));
-		let (tx, reads) = crossbeam_channel::unbounded();
+		let (tx, reads) = flume::unbounded();
 		let flag = Arc::clone(&stop);
 		stencil_thread::Builder::new("tern-cloud-draft", stencil_thread::Qos::User).spawn(
 			move || {

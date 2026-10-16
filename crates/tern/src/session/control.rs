@@ -49,7 +49,7 @@ impl Session {
 			tracing::warn!(host, call, "dropped a control line from a remote host");
 			return;
 		}
-		let (reply, answer) = crossbeam_channel::bounded::<String>(1);
+		let (reply, answer) = flume::bounded::<String>(1);
 		let answering = client.clone();
 		let spawned = stencil_thread::Builder::new("tern-control-answer", stencil_thread::Qos::User)
 			.spawn(move || {

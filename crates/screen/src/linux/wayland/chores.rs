@@ -88,9 +88,9 @@ impl Clipboard {
 /// The chores thread.
 pub struct Chores {
 	/// Its queue.
-	tx:     crossbeam_channel::Sender<Chore>,
+	tx:     flume::Sender<Chore>,
 	/// Stops the thread, queued chores left undone.
-	stop:   crossbeam_channel::Sender<()>,
+	stop:   flume::Sender<()>,
 	/// The thread.
 	thread: Option<JoinHandle<()>>,
 }
@@ -102,10 +102,10 @@ impl Chores {
 		conn: Connection,
 		session: OwnedObjectPath,
 		clipboard: Option<Arc<Clipboard>>,
-		tx: crossbeam_channel::Sender<Chore>,
-		rx: crossbeam_channel::Receiver<Chore>,
+		tx: flume::Sender<Chore>,
+		rx: flume::Receiver<Chore>,
 	) -> io::Result<Self> {
-		let (stop, stopped) = crossbeam_channel::bounded(1);
+		let (stop, stopped) = flume::bounded(1);
 		let thread = Builder::new("stencil-screen-chores", Qos::User)
 			.spawn(move || run(&conn, &session, clipboard.as_deref(), &rx, &stopped))?;
 		Ok(Self { tx, stop, thread: Some(thread) })
@@ -131,20 +131,23 @@ fn run(
 	conn: &Connection,
 	session: &OwnedObjectPath,
 	clipboard: Option<&Clipboard>,
-	rx: &crossbeam_channel::Receiver<Chore>,
-	stopped: &crossbeam_channel::Receiver<()>,
+	rx: &flume::Receiver<Chore>,
+	stopped: &flume::Receiver<()>,
 ) {
 	let started = Instant::now();
 	let mut scroll_end: Option<Instant> = None;
 	loop {
-		let scroll_due = scroll_end.map_or_else(crossbeam_channel::never, crossbeam_channel::at);
-		let chore = crossbeam_channel::select_biased! {
-			recv(stopped) -> _ => break,
-			recv(rx) -> chore => match chore {
-				Ok(chore) => chore,
-				Err(_) => break,
-			},
-			recv(scroll_due) -> _ => {
+		let select = flume::Selector::new()
+			.recv(stopped, |_| None)
+			.recv(rx, Result::ok);
+		let woke = match scroll_end {
+			Some(due) => select.wait_deadline(due),
+			None => Ok(select.wait()),
+		};
+		let chore = match woke {
+			Ok(Some(chore)) => chore,
+			Ok(None) => break,
+			Err(flume::select::SelectError::Timeout) => {
 				scroll_end = None;
 				end_scroll(conn, session);
 				continue;

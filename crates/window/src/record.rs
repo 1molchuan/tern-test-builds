@@ -20,7 +20,7 @@ use std::{
 	thread::JoinHandle,
 };
 
-use crossbeam_channel::{Receiver, Sender, bounded};
+use flume::{Receiver, Sender, bounded};
 use serde_json::{Value, json};
 use stencil_thread::{Builder, Qos};
 use stencil_ui::gfx;

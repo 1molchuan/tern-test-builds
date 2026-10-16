@@ -478,7 +478,7 @@ pub struct ApiKey {
 	/// Whether a key is saved; `None` until the first read lands.
 	saved:   Option<bool>,
 	/// The running read, store or clear: whether a key is saved after it.
-	running: Option<crossbeam_channel::Receiver<Result<bool, String>>>,
+	running: Option<flume::Receiver<Result<bool, String>>>,
 }
 
 /// What to do with the API key in the secret store.
@@ -500,7 +500,7 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 	if app.prefs.api_key.running.is_some() {
 		return;
 	}
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	let wake = app.session.waker();
 	let secrets = stencil_window::secrets();
 	let spawned =
@@ -531,7 +531,7 @@ pub fn poll(app: &mut Tern) {
 	};
 	let result = match rx.try_recv() {
 		Ok(result) => result,
-		Err(crossbeam_channel::TryRecvError::Empty) => return,
+		Err(flume::TryRecvError::Empty) => return,
 		Err(_) => Err(String::from("the keychain call stopped")),
 	};
 	app.prefs.api_key.running = None;

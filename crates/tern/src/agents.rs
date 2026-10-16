@@ -11,7 +11,7 @@
 use std::time::{Duration, Instant};
 use std::{ffi::OsString, thread, time::SystemTime};
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use stencil_acp::{
 	Dirs,
 	catalog::{self, Agent, Custom, Inputs},
@@ -110,7 +110,7 @@ pub struct Agents {
 
 impl Default for Agents {
 	fn default() -> Self {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		Self {
 			tx,
 			rx,

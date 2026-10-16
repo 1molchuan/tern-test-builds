@@ -72,7 +72,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_canvas::model::{AssetId, Change, Records};
 
@@ -306,7 +306,7 @@ impl Hub {
 	/// # Errors
 	/// When its threads cannot start.
 	pub fn start_with(journals: Option<PathBuf>, tuning: Tuning) -> io::Result<Self> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let worker = Worker::start()?;
 		let back = tx.clone();
 		let root = Root::new(journals.as_deref());
@@ -343,7 +343,7 @@ impl Hub {
 	/// When a change made before the call may not be on disk: a save failed,
 	/// the saves took too long, or the hub is not running.
 	pub fn flush(&self) -> Result<(), FlushError> {
-		let (done, wait) = crossbeam_channel::bounded(1);
+		let (done, wait) = flume::bounded(1);
 		self
 			.tx
 			.send(Msg::Flush(done))
@@ -363,8 +363,8 @@ impl Hub {
 	/// the returned sender drops; the receiver hears when it holds.
 	#[cfg(test)]
 	pub(super) fn hold_disk(&self) -> (Sender<()>, Receiver<()>) {
-		let (release, held) = crossbeam_channel::bounded(0);
-		let (holding, started) = crossbeam_channel::unbounded();
+		let (release, held) = flume::bounded(0);
+		let (holding, started) = flume::unbounded();
 		let _ = self.tx.send(Msg::Hold(held, holding));
 		(release, started)
 	}
@@ -424,7 +424,7 @@ struct Worker {
 impl Worker {
 	/// Starts the thread.
 	fn start() -> io::Result<Self> {
-		let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+		let (tx, rx) = flume::unbounded::<Job>();
 		let thread = stencil_thread::Builder::new("tern-canvas-disk", stencil_thread::Qos::User)
 			.spawn(move || {
 				while let Ok(job) = rx.recv() {

@@ -69,7 +69,7 @@ impl UserData for BoardCx<'_> {
 					dirs.insert(pane.cwd.clone());
 				}
 			}
-			let (send, recv) = crossbeam_channel::bounded(1);
+			let (send, recv) = flume::bounded(1);
 			let _ = stencil_thread::Builder::new("board-scan", stencil_thread::Qos::User)
 				.spawn(move || {
 					let mut seen: std::collections::HashSet<PathBuf> = opened
@@ -281,7 +281,7 @@ fn call(
 	};
 	let files = Arc::clone(&app.boards.files);
 	let op = op.to_string();
-	let (send, recv) = crossbeam_channel::bounded(1);
+	let (send, recv) = flume::bounded(1);
 	let _ = stencil_thread::Builder::new("board-closed", stencil_thread::Qos::User)
 		.spawn(move || {
 			let result = api::closed(&mut files.lock(), &path, &op, &args);
@@ -295,7 +295,7 @@ fn call(
 fn hold(
 	lua: &Lua,
 	app: &mut Tern,
-	recv: crossbeam_channel::Receiver<Result<serde_json::Value, String>>,
+	recv: flume::Receiver<Result<serde_json::Value, String>>,
 ) -> mlua::Result<AnyUserData> {
 	crate::plugins::pending::hold(
 		lua,
@@ -304,7 +304,7 @@ fn hold(
 		Some(Instant::now() + Duration::from_secs(30)),
 		Box::new(move |_, _| match recv.try_recv() {
 			Ok(value) => Some(value),
-			Err(crossbeam_channel::TryRecvError::Empty) => None,
+			Err(flume::TryRecvError::Empty) => None,
 			Err(e) => Some(Err(e.to_string())),
 		}),
 	)

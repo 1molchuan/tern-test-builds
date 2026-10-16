@@ -483,7 +483,7 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	loop {
 		let request = match requests.recv_timeout(SERVE_IDLE) {
 			Ok(request) => request,
-			Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+			Err(flume::RecvTimeoutError::Timeout) => {
 				session.idle();
 				continue;
 			},

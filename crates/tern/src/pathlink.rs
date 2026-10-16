@@ -18,7 +18,7 @@ use std::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::Wake;
 
@@ -122,8 +122,8 @@ impl Exists {
 		if self.tx.is_some() {
 			return;
 		}
-		let (tx, asks) = crossbeam_channel::unbounded();
-		let (answers, rx) = crossbeam_channel::unbounded();
+		let (tx, asks) = flume::unbounded();
+		let (answers, rx) = flume::unbounded();
 		let spawned = stencil_thread::Builder::new("tern-links", stencil_thread::Qos::User)
 			.spawn(move || work(&asks, &answers, &wake));
 		match spawned {

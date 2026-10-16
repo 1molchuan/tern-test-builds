@@ -40,7 +40,7 @@ impl UserData for ScreenCx<'_> {
 		methods.add_method("displays", |lua, cx, (): ()| {
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			{
-				let (tx, rx) = crossbeam_channel::unbounded();
+				let (tx, rx) = flume::unbounded();
 				stencil_thread::Builder::new("screen-displays", stencil_thread::Qos::User)
 					.spawn(move || {
 						let result = stencil_screen::source::displays()
@@ -69,7 +69,7 @@ impl UserData for ScreenCx<'_> {
 					Some(std::time::Instant::now() + std::time::Duration::from_secs(30)),
 					Box::new(move |_, _| match rx.try_recv() {
 						Ok(result) => Some(result),
-						Err(crossbeam_channel::TryRecvError::Empty) => None,
+						Err(flume::TryRecvError::Empty) => None,
 						Err(error) => Some(Err(error.to_string())),
 					}),
 				)

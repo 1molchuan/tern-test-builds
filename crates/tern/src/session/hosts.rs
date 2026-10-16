@@ -34,7 +34,7 @@
 use std::{sync::Arc, time::Duration};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
@@ -532,7 +532,7 @@ pub(super) struct Attempts {
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for Attempts {
 	fn default() -> Self {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		Self { tx, rx }
 	}
 }

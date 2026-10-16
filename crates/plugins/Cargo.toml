@@ -38,7 +38,7 @@ winnow.workspace = true
 ureq.workspace = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 # Plugin blocks' TSP blobs are named by their SHA-256.
 sha2.workspace = true
 

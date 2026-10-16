@@ -962,7 +962,7 @@ fn export(app: &mut Tern, id: u64, what: Export, path: &Path) {
 /// Writes `nb`'s export to `path` on this machine, on a worker.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn export_here(app: &mut Tern, nb: Notebook, what: Export, path: &Path) {
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	let wake = app.notebooks.wake();
 	let target = path.to_path_buf();
 	let spawned =
@@ -986,8 +986,8 @@ pub fn poll_exports(app: &mut Tern) -> bool {
 				done.push((path.clone(), result));
 				false
 			},
-			Err(crossbeam_channel::TryRecvError::Empty) => true,
-			Err(crossbeam_channel::TryRecvError::Disconnected) => false,
+			Err(flume::TryRecvError::Empty) => true,
+			Err(flume::TryRecvError::Disconnected) => false,
 		});
 	let landed = !done.is_empty();
 	for (path, result) in done {

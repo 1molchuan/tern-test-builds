@@ -16,7 +16,7 @@
 
 use std::{io, process::ExitCode, sync::Arc};
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 
 use super::{
 	HostSpec, SavedHost,
@@ -71,7 +71,7 @@ impl HostUpdate {
 		access: Access,
 		wake: Box<dyn Fn() + Send + Sync>,
 	) -> io::Result<Self> {
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-remote-update", stencil_thread::Qos::User).spawn(
 			move || {
 				let _span = tracing::debug_span!("remote_host_update", host = %spec.name()).entered();

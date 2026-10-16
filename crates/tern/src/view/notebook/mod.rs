@@ -132,7 +132,7 @@ pub struct Notebooks {
 	/// The folder dialogs used last, on its host.
 	last_dir:    Option<FileRef>,
 	/// Exports writing on workers: the file and its result.
-	exports:     Vec<(PathBuf, crossbeam_channel::Receiver<std::io::Result<()>>)>,
+	exports:     Vec<(PathBuf, flume::Receiver<std::io::Result<()>>)>,
 	/// Each other host's session for one-off asks (interpreters, exports,
 	/// removals, names), opened on the first.
 	hosts:       HashMap<HostId, crate::daemon::client::NotebookSession>,

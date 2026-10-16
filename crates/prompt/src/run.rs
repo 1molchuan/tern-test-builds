@@ -62,7 +62,7 @@ pub(crate) fn run(
 			return Ran::Exited(None);
 		},
 	};
-	let (tx, rx) = crossbeam_channel::bounded::<(bool, Vec<u8>)>(2);
+	let (tx, rx) = flume::bounded::<(bool, Vec<u8>)>(2);
 	let streams: [(bool, Option<Box<dyn Read + Send>>); 2] = [
 		(
 			true,

@@ -647,7 +647,7 @@ mod tests {
 
 		fn gated(
 			replies: Vec<(u16, String)>,
-			gate: Option<(usize, crossbeam_channel::Receiver<()>, crossbeam_channel::Sender<()>)>,
+			gate: Option<(usize, flume::Receiver<()>, flume::Sender<()>)>,
 		) -> Self {
 			let listener = TcpListener::bind("127.0.0.1:0").unwrap();
 			listener.set_nonblocking(true).unwrap();
@@ -1012,8 +1012,8 @@ mod tests {
 				replies.push(reply(204, ""));
 			}
 		}
-		let (release, gate) = crossbeam_channel::bounded(1);
-		let (reached, waiting) = crossbeam_channel::bounded(1);
+		let (release, gate) = flume::bounded(1);
+		let (reached, waiting) = flume::bounded(1);
 		let fixture = Fixture::gated(replies, Some((0, gate, reached)));
 		let provider = provider(&fixture.url);
 		let temp = tempfile::tempdir().unwrap();

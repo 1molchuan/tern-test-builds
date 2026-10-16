@@ -788,8 +788,8 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 	let tmp = tempfile::tempdir().expect("tmp");
 	let root = Root::at(tmp.path().join("omp"));
 	let start = |root: &Root| {
-		let (jobs, rx) = crossbeam_channel::unbounded::<Job>();
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded::<Job>();
+		let (tx, events) = flume::unbounded();
 		let root = root.clone();
 		let thread = stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
 			.spawn(move || {
@@ -801,7 +801,7 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 		std::thread::sleep(Duration::from_millis(300));
 		drop(jobs);
 		thread.join().expect("manager");
-		let manager = Manager { jobs: crossbeam_channel::unbounded().0, events };
+		let manager = Manager { jobs: flume::unbounded().0, events };
 		manager.poll().expect("report")
 	};
 	let first = start(&root);

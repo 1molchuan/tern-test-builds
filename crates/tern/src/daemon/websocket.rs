@@ -20,7 +20,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
 use stencil_window::Wake;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
@@ -331,7 +331,7 @@ fn listen(conn: &Rc<Conn>) {
 /// start one: the server fronting it does). The client and welcome arrive on
 /// the receiver, with `wake`.
 pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
 		return rx;
 	};
@@ -347,7 +347,7 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 								wake();
 							}
 						},
-						Err(crossbeam_channel::SendError((client, _))) => client.detach(),
+						Err(flume::SendError((client, _))) => client.detach(),
 					}
 					return;
 				}

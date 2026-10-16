@@ -22,7 +22,7 @@ use std::{
 	time::Duration,
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
@@ -518,7 +518,7 @@ fn start_threads(
 	wake: &Wake,
 ) -> io::Result<()> {
 	// Each reader drops its `reading` at EOF, which the waiter waits for.
-	let (reading, drained) = crossbeam_channel::bounded::<()>(0);
+	let (reading, drained) = flume::bounded::<()>(0);
 	if let Some(stdout) = stdout {
 		collect("acp-term-stdout", stdout, run, wake, reading.clone())?;
 	}

@@ -50,7 +50,7 @@ struct Shared {
 /// events (never [`Event::Status`]).
 pub struct Process {
 	shared:   Arc<Shared>,
-	requests: Option<crossbeam_channel::Sender<Vec<u8>>>,
+	requests: Option<flume::Sender<Vec<u8>>>,
 	pid:      u32,
 }
 
@@ -92,8 +92,8 @@ impl Process {
 			closing: AtomicBool::new(false),
 			wake,
 		});
-		let (requests, outbox) = crossbeam_channel::unbounded::<Vec<u8>>();
-		let (stderr_done, stderr_closed) = crossbeam_channel::bounded::<()>(1);
+		let (requests, outbox) = flume::unbounded::<Vec<u8>>();
+		let (stderr_done, stderr_closed) = flume::bounded::<()>(1);
 		let spawned = spawn("notebook-kernel-writer", move || {
 			let mut stdin = stdin;
 			while let Ok(bytes) = outbox.recv() {
@@ -433,11 +433,7 @@ fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
 
 /// Turns the kernel's stdout into events until it closes, then reports the
 /// exit unless it was asked for.
-fn read_events(
-	stdout: ChildStdout,
-	shared: &Shared,
-	stderr_closed: &crossbeam_channel::Receiver<()>,
-) {
+fn read_events(stdout: ChildStdout, shared: &Shared, stderr_closed: &flume::Receiver<()>) {
 	let mut reader = BufReader::new(stdout);
 	let mut line = Vec::new();
 	loop {

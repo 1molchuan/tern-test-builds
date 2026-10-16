@@ -27,8 +27,8 @@ use stencil_thread::{Builder, Qos};
 type Job = Box<dyn FnOnce(Option<&Speller>) + Send>;
 
 /// The spelling thread's queue (`None` if the thread could not be spawned).
-static SPELLING_THREAD: LazyLock<Option<crossbeam_channel::Sender<Job>>> = LazyLock::new(|| {
-	let (sender, receiver) = crossbeam_channel::unbounded::<Job>();
+static SPELLING_THREAD: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
+	let (sender, receiver) = flume::unbounded::<Job>();
 	Builder::new("stencil-spelling", Qos::User)
 		.spawn(move || {
 			let speller = Speller::load();
@@ -206,7 +206,7 @@ fn run<T: Send + 'static>(work: impl FnOnce(&Speller) -> T + Send + 'static) -> 
 		prepare(main)?;
 	}
 	let sender = SPELLING_THREAD.as_ref()?;
-	let (reply, answer) = crossbeam_channel::bounded(1);
+	let (reply, answer) = flume::bounded(1);
 	sender
 		.send(Box::new(move |speller| {
 			let _ = reply.send(speller.map(work));

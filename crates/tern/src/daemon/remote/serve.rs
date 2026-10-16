@@ -2675,7 +2675,7 @@ mod tests {
 			install: Some(install.clone()),
 			restart: Restart::default(),
 		});
-		let (bound, addr) = crossbeam_channel::bounded(1);
+		let (bound, addr) = flume::bounded(1);
 		let served = Arc::clone(&server);
 		let config = tls::server_config(&host, IDLE).expect("config");
 		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)
@@ -2773,7 +2773,7 @@ mod tests {
 			install: None,
 			restart: Restart::default(),
 		});
-		let (bound, addr) = crossbeam_channel::bounded(1);
+		let (bound, addr) = flume::bounded(1);
 		let served = Arc::clone(&server);
 		let config = tls::server_config(&host, IDLE).expect("config");
 		stencil_thread::Builder::new("test-serve", stencil_thread::Qos::User)

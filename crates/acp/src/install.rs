@@ -215,7 +215,7 @@ fn run(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
 		.spawn()?;
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	if let Some(stdout) = child.stdout.take() {
 		forward(stdout, tx.clone())?;
 	}
@@ -237,10 +237,7 @@ fn run(
 }
 
 /// Sends `reader`'s lines over `tx` from a thread until it ends.
-fn forward(
-	reader: impl Read + Send + 'static,
-	tx: crossbeam_channel::Sender<String>,
-) -> io::Result<()> {
+fn forward(reader: impl Read + Send + 'static, tx: flume::Sender<String>) -> io::Result<()> {
 	Builder::new("acp-install-output", Qos::User)
 		.spawn(move || {
 			let mut reader = BufReader::new(reader);

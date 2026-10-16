@@ -1873,6 +1873,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98de4bbd547a563b716d8dfa9aad1cb19bfab00f4fa09a6a4ed21dbcf44ce9c4"
 
 [[package]]
+name = "flume"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "spin 0.9.9",
+]
+
+[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7432,6 +7443,9 @@ name = "spin"
 version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
+dependencies = [
+ "lock_api",
+]
 
 [[package]]
 name = "spin"
@@ -7508,7 +7522,7 @@ name = "stencil-acp"
 version = "0.1.0"
 dependencies = [
  "agent-client-protocol-schema",
- "crossbeam-channel",
+ "flume",
  "jiff",
  "libc",
  "parking_lot",
@@ -7528,7 +7542,7 @@ dependencies = [
 name = "stencil-acpchat"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "jiff",
  "onig",
  "parking_lot",
@@ -7602,7 +7616,7 @@ dependencies = [
 name = "stencil-carly"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "jiff",
  "parking_lot",
  "serde",
@@ -7618,9 +7632,9 @@ dependencies = [
 name = "stencil-clawdi"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
  "either",
  "errno",
+ "flume",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
  "glam",
@@ -7669,7 +7683,7 @@ dependencies = [
 name = "stencil-devtools"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "glam",
  "jiff",
  "mlua",
@@ -7734,7 +7748,7 @@ name = "stencil-editor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "crossbeam-channel",
+ "flume",
  "gif",
  "memchr",
  "parking_lot",
@@ -7783,7 +7797,7 @@ dependencies = [
 name = "stencil-files"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "libc",
  "memchr",
  "parking_lot",
@@ -7803,7 +7817,7 @@ name = "stencil-gfx"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "crossbeam-channel",
+ "flume",
  "glam",
  "naga",
  "objc2-metal 0.3.2",
@@ -7830,7 +7844,7 @@ name = "stencil-git"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "crossbeam-channel",
+ "flume",
  "jiff",
  "parking_lot",
  "regex",
@@ -7903,7 +7917,7 @@ dependencies = [
  "bevy_mikktspace",
  "bytemuck",
  "crc32fast",
- "crossbeam-channel",
+ "flume",
  "glam",
  "jiff",
  "parking_lot",
@@ -7949,7 +7963,7 @@ dependencies = [
 name = "stencil-login"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "stencil-platform",
  "stencil-thread",
  "tracing",
@@ -8014,7 +8028,7 @@ dependencies = [
 name = "stencil-notebook"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "parking_lot",
  "serde",
  "serde_json",
@@ -8040,9 +8054,9 @@ dependencies = [
  "android-activity",
  "block2 0.6.2",
  "bytemuck",
- "crossbeam-channel",
  "dispatch2",
  "encoding_rs",
+ "flume",
  "getrandom 0.4.3",
  "jni 0.22.4",
  "js-sys",
@@ -8099,8 +8113,8 @@ dependencies = [
 name = "stencil-plugins"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
  "either",
+ "flume",
  "jiff",
  "libc",
  "mlua",
@@ -8144,7 +8158,7 @@ dependencies = [
 name = "stencil-prompt"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "jiff",
  "libc",
  "parking_lot",
@@ -8163,7 +8177,7 @@ dependencies = [
 name = "stencil-reel"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
+ "flume",
  "parking_lot",
  "regex",
  "serde",
@@ -8188,8 +8202,8 @@ name = "stencil-screen"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
- "crossbeam-channel",
  "dispatch2",
+ "flume",
  "libc",
  "libloading",
  "lz4_flex",
@@ -8219,8 +8233,8 @@ dependencies = [
 name = "stencil-sqlite"
 version = "0.1.0"
 dependencies = [
- "crossbeam-channel",
  "encoding_rs",
+ "flume",
  "onig",
  "parking_lot",
  "quick-xml 0.42.0",
@@ -8270,9 +8284,9 @@ name = "stencil-term"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "crossbeam-channel",
  "either",
  "errno",
+ "flume",
  "foldhash 0.2.0",
  "getrandom 0.4.3",
  "hashbrown 0.17.1",
@@ -8328,12 +8342,12 @@ name = "stencil-tern"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "crossbeam-channel",
  "data-encoding",
  "dunce",
  "ed25519-dalek",
  "embed-resource",
  "encoding_rs",
+ "flume",
  "getrandom 0.4.3",
  "glam",
  "iroh",
@@ -8568,7 +8582,7 @@ name = "stencil-window"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "crossbeam-channel",
+ "flume",
  "parking_lot",
  "serde",
  "serde_json",

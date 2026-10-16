@@ -30,7 +30,7 @@ use std::{
 use std::{thread, time::Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_files::proto as fs;
 #[cfg(target_os = "macos")]
@@ -2949,7 +2949,7 @@ impl Client {
 	/// the returned [`RelayedOpen`].
 	pub fn relay_open(&self, request: String) -> RelayedOpen {
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&Request::Open { id, request });
 		RelayedOpen { id, rx, shared: Arc::clone(&self.shared) }
@@ -2963,7 +2963,7 @@ impl Client {
 	/// Subscribes to `events` (replacing an earlier subscription); they
 	/// arrive on the feed, which ends the subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		*self.shared.feed.lock() = Some((events, tx));
 		self.shared.send(&Request::Subscribe { events });
 		EventFeed(rx)
@@ -2982,7 +2982,7 @@ impl Client {
 	) -> io::Result<Reply> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		self.shared.answers.lock().insert(id, tx);
 		self.shared.send(&request(id));
 		let answer = match timeout {

@@ -615,7 +615,7 @@ pub(super) fn client() -> Result<Client, String> {
 		.lock()
 		.as_ref()
 		.map_or_else(|| (Infra::stencil(), None), |o| (o.infra.clone(), Some(o.lookup.clone())));
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	stencil_thread::Builder::new("tern-iroh", stencil_thread::Qos::User)
 		.spawn(move || {
 			let Ok(runtime) = tokio::runtime::Builder::new_current_thread()

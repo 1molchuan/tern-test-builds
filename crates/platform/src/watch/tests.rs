@@ -7,7 +7,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, TryRecvError};
+use flume::{Receiver, TryRecvError};
 
 use super::{Event, Kind, Pump, files, tree};
 
@@ -42,7 +42,7 @@ impl Drop for Scratch {
 
 /// A sink feeding a channel, with its receiving end.
 fn channel() -> (super::Sink, Receiver<(Instant, Vec<Event>)>) {
-	let (send, receive) = crossbeam_channel::unbounded();
+	let (send, receive) = flume::unbounded();
 	(Box::new(move |events| drop(send.send((Instant::now(), events)))), receive)
 }
 

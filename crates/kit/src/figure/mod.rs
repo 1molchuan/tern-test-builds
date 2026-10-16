@@ -213,16 +213,16 @@ fn run(job: Job) -> Done {
 #[cfg(not(target_arch = "wasm32"))]
 struct Worker {
 	/// Cloned into each job to report back.
-	finished: crossbeam_channel::Sender<Done>,
+	finished: flume::Sender<Done>,
 	/// Finished jobs.
-	done:     crossbeam_channel::Receiver<Done>,
+	done:     flume::Receiver<Done>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Worker {
 	/// No job yet.
 	fn new() -> Self {
-		let (finished, done) = crossbeam_channel::unbounded();
+		let (finished, done) = flume::unbounded();
 		Self { finished, done }
 	}
 

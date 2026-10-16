@@ -3,7 +3,7 @@
 //! the thinking dots and provider badges, edit pops, and the completion and
 //! waiting reactions.
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 
 use crate::{
 	agents::{AgentNews, AgentProviderCounts, reaction::AgentReaction},
@@ -22,7 +22,7 @@ pub struct Agents {
 
 impl Default for Agents {
 	fn default() -> Self {
-		let (feed, news) = crossbeam_channel::unbounded();
+		let (feed, news) = flume::unbounded();
 		Self { feed, news, working: Vec::new() }
 	}
 }

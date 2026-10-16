@@ -158,7 +158,7 @@ pub struct Portal {
 	/// The connection's unique name as request paths spell it.
 	sender:    String,
 	/// Answers to requests, from the signal thread.
-	responses: crossbeam_channel::Receiver<Response>,
+	responses: flume::Receiver<Response>,
 	/// The session, once created (the signal thread watches for its end).
 	session:   Arc<OnceLock<OwnedObjectPath>>,
 	/// The signal thread, until [`Portal::shutdown`].
@@ -168,10 +168,7 @@ pub struct Portal {
 impl Portal {
 	/// Connects to the session bus and starts routing the portal's signals:
 	/// the session's end to `status`, clipboard signals to `chores`.
-	pub fn connect(
-		status: Arc<Status>,
-		chores: crossbeam_channel::Sender<Chore>,
-	) -> Result<Self, Failure> {
+	pub fn connect(status: Arc<Status>, chores: flume::Sender<Chore>) -> Result<Self, Failure> {
 		let address = session_bus();
 		let conn = Builder::address(address.as_str())
 			.and_then(|builder| builder.method_timeout(METHOD_TIMEOUT).build())
@@ -191,7 +188,7 @@ impl Portal {
 			.map(|rule| rule.build())
 			.and_then(|rule| MessageIterator::for_match_rule(rule, &conn, Some(1024)))
 			.map_err(|e| portal_error("cannot watch the desktop portal", &e))?;
-		let (responses_tx, responses) = crossbeam_channel::unbounded();
+		let (responses_tx, responses) = flume::unbounded();
 		let session = Arc::new(OnceLock::new());
 		let watched = session.clone();
 		let signals = stencil_thread::Builder::new("stencil-screen-portal", Qos::User)
@@ -435,7 +432,7 @@ impl Portal {
 					return answer(method, response.code, response.results);
 				},
 				Ok(_) => {},
-				Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+				Err(flume::RecvTimeoutError::Timeout) => {
 					let _ = send(&self.conn, handle.as_str(), REQUEST, "Close", &());
 					return Err(Failure::new(
 						FailureKind::CapturePermission,
@@ -513,10 +510,10 @@ where
 /// closes.
 fn route(
 	mut iter: MessageIterator,
-	responses: &crossbeam_channel::Sender<Response>,
+	responses: &flume::Sender<Response>,
 	session: &OnceLock<OwnedObjectPath>,
 	status: &Status,
-	chores: &crossbeam_channel::Sender<Chore>,
+	chores: &flume::Sender<Chore>,
 ) {
 	let ours = |path: &str| {
 		session

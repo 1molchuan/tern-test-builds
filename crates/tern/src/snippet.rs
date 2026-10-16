@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_platform::process::{self, Signal};
 use stencil_surface::Shell;
@@ -120,7 +120,7 @@ impl Snippet {
 	/// [`start`](Self::start) with its environment from `resolve`.
 	fn start_with(shell: Shell, code: String, cwd: PathBuf, wake: Wake, resolve: Resolve) -> Self {
 		let group = Arc::new(Mutex::new(Group::default()));
-		let (tx, reports) = crossbeam_channel::bounded(QUEUE);
+		let (tx, reports) = flume::bounded(QUEUE);
 		let (shared, failed, woken) = (Arc::clone(&group), tx.clone(), Arc::clone(&wake));
 		let worker = stencil_thread::Builder::new("tern-snippet", stencil_thread::Qos::User)
 			.spawn(move || run(shell, &code, cwd, &shared, &tx, &wake, resolve));

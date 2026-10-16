@@ -22,7 +22,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::Sender;
+use flume::Sender;
 use parking_lot::Mutex;
 
 use super::Server;
@@ -330,7 +330,7 @@ impl Control {
 			let _ = child.wait();
 			return Err(io::Error::other("tmux control client without pipes"));
 		};
-		let (tx, rx) = crossbeam_channel::unbounded::<Vec<u8>>();
+		let (tx, rx) = flume::unbounded::<Vec<u8>>();
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));
 		let writing =
 			stencil_thread::Builder::new("tern-daemon-tmux-write", stencil_thread::Qos::User).spawn(
@@ -552,7 +552,7 @@ mod tests {
 
 	#[test]
 	fn answers_are_matched_to_commands_in_order_and_ignored_ones_dropped() {
-		let (tx, _rx) = crossbeam_channel::unbounded();
+		let (tx, _rx) = flume::unbounded();
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));
 		assert!(writer.command(Kind::Clients, "list-clients"));
 		writer.send_keys(3, &[0x1b; 1500]);

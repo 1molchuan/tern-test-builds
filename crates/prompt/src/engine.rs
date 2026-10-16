@@ -29,6 +29,7 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
+use flume::select::SelectError;
 use parking_lot::Mutex;
 use stencil_term::{ShellState, Values};
 use stencil_thread::{Builder, Qos};
@@ -60,7 +61,7 @@ pub struct Engine {
 	/// Never sent on: dropping it with the engine disconnects the threads'
 	/// stop receivers, so the workers and the timer thread end (leaving queued
 	/// jobs and timers) and the rest goes with them.
-	_stop:  crossbeam_channel::Sender<()>,
+	_stop:  flume::Sender<()>,
 }
 
 /// What the engine's threads share.
@@ -75,9 +76,9 @@ struct Shared {
 	caches:   Caches,
 	state:    Mutex<State>,
 	/// Jobs to run, by key (the job itself is in [`State::jobs`]).
-	jobs:     crossbeam_channel::Sender<Key>,
+	jobs:     flume::Sender<Key>,
 	/// Timers to arm.
-	timers:   crossbeam_channel::Sender<(Instant, Timer)>,
+	timers:   flume::Sender<(Instant, Timer)>,
 	wake:     Box<dyn Fn() + Send + Sync>,
 	settle:   Duration,
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -234,9 +235,9 @@ impl Engine {
 			.enumerate()
 			.map(|(i, s)| (s.name(), i))
 			.collect();
-		let (jobs, job_rx) = crossbeam_channel::unbounded();
-		let (timers, timer_rx) = crossbeam_channel::unbounded();
-		let (stop, stopped) = crossbeam_channel::bounded::<()>(0);
+		let (jobs, job_rx) = flume::unbounded();
+		let (timers, timer_rx) = flume::unbounded();
+		let (stop, stopped) = flume::bounded::<()>(0);
 		#[cfg_attr(
 			not(any(target_os = "macos", target_os = "linux", windows)),
 			expect(unused_variables, reason = "no file watch here")
@@ -268,14 +269,13 @@ impl Engine {
 		for i in 0..WORKERS {
 			let (shared, rx, stopped) = (Arc::clone(&shared), job_rx.clone(), stopped.clone());
 			let spawned = Builder::new(format!("prompt-worker-{i}"), Qos::User).spawn(move || {
-				loop {
-					crossbeam_channel::select_biased! {
-						recv(stopped) -> _ => break,
-						recv(rx) -> key => match key {
-							Ok(key) => shared.work(key),
-							Err(_) => break,
-						},
-					}
+				// `stopped` first: a stop wins over queued work.
+				while let Some(key) = flume::Selector::new()
+					.recv(&stopped, |_| None)
+					.recv(&rx, Result::ok)
+					.wait()
+				{
+					shared.work(key);
 				}
 			});
 			if let Err(error) = spawned {
@@ -717,11 +717,7 @@ impl Shared {
 
 	/// The timer thread: fires timers at their deadlines until `stopped`
 	/// disconnects.
-	fn run_timers(
-		&self,
-		rx: &crossbeam_channel::Receiver<(Instant, Timer)>,
-		stopped: &crossbeam_channel::Receiver<()>,
-	) {
+	fn run_timers(&self, rx: &flume::Receiver<(Instant, Timer)>, stopped: &flume::Receiver<()>) {
 		let mut heap: BinaryHeap<std::cmp::Reverse<(Instant, Timer)>> = BinaryHeap::new();
 		loop {
 			let now = Instant::now();
@@ -730,16 +726,17 @@ impl Shared {
 					self.fire(timer);
 				}
 			}
-			let due = heap
-				.peek()
-				.map_or_else(crossbeam_channel::never, |t| crossbeam_channel::at(t.0.0));
-			crossbeam_channel::select_biased! {
-				recv(stopped) -> _ => return,
-				recv(rx) -> timer => match timer {
-					Ok(timer) => heap.push(std::cmp::Reverse(timer)),
-					Err(_) => return,
-				},
-				recv(due) -> _ => {},
+			let select = flume::Selector::new()
+				.recv(stopped, |_| None)
+				.recv(rx, Result::ok);
+			let woke = match heap.peek() {
+				Some(next) => select.wait_deadline(next.0.0),
+				None => Ok(select.wait()),
+			};
+			match woke {
+				Ok(Some(timer)) => heap.push(std::cmp::Reverse(timer)),
+				Ok(None) => return,
+				Err(SelectError::Timeout) => {},
 			}
 		}
 	}

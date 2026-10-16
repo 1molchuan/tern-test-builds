@@ -22,7 +22,7 @@ use std::{
 	time::Instant,
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use mlua::{
 	AnyUserData, FromLuaMulti, Function, IntoLuaMulti, Lua, LuaSerdeExt, LuaString, MultiValue,
 	Table, UserData, UserDataFields, UserDataMethods, Value,
@@ -77,8 +77,8 @@ pub(super) struct Spawned {
 /// # Errors
 /// When the thread cannot start.
 pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<Spawned, String> {
-	let (tx, rx) = crossbeam_channel::unbounded();
-	let (report, loaded) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::unbounded();
+	let (report, loaded) = flume::bounded(1);
 	let spawn = Arc::new(AtomicBool::new(false));
 	let poke = tx.clone();
 	let flag = Arc::clone(&spawn);

@@ -19,7 +19,7 @@ use std::{
 	time::Duration,
 };
 
-use crossbeam_channel::{RecvTimeoutError, Sender};
+use flume::{RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use stencil_lens::{Invocation, OutputLine, command::Command};
@@ -668,11 +668,11 @@ impl Runtime {
 	pub fn reload(&mut self, switches: Switches) -> bool {
 		let before = std::mem::take(&mut self.json);
 		self.switches = switches;
-		let retiring: Vec<(Worker, crossbeam_channel::Receiver<()>)> = self
+		let retiring: Vec<(Worker, flume::Receiver<()>)> = self
 			.workers
 			.drain(..)
 			.map(|w| {
-				let (ack, done) = crossbeam_channel::bounded(1);
+				let (ack, done) = flume::bounded(1);
 				let _ = w.tx.send(Msg::Retire(ack));
 				(w, done)
 			})
@@ -835,7 +835,7 @@ impl Runtime {
 			.iter()
 			.filter(|w| w.spawn.load(Ordering::Acquire))
 		{
-			let (reply, answer) = crossbeam_channel::bounded(1);
+			let (reply, answer) = flume::bounded(1);
 			let request = Msg::In(In::Spawn { spec: spec.clone(), reply });
 			if worker.tx.send(request).is_err() {
 				continue;

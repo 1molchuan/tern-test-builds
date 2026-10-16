@@ -20,7 +20,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::RecvTimeoutError;
+use flume::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
 use stencil_thread::{Builder, Qos};
 
@@ -312,7 +312,7 @@ pub fn build(
 	let mut end = BuildEnd::Complete;
 	let mut shown = 0;
 	let spawned = thread::scope(|s| {
-		let (tx, rx) = crossbeam_channel::unbounded::<Batch>();
+		let (tx, rx) = flume::unbounded::<Batch>();
 		let mut spawned = Ok(());
 		for _ in 0..threads {
 			let tx = tx.clone();
@@ -427,7 +427,7 @@ struct Walker<'a, 's> {
 	/// This thread's ignore predicate.
 	ignore:  Option<Ignore>,
 	/// Where batches go.
-	tx:      crossbeam_channel::Sender<Batch>,
+	tx:      flume::Sender<Batch>,
 	/// Paths not yet handed over.
 	batch:   Batch,
 	/// When the last batch was handed over.
@@ -451,7 +451,7 @@ impl<'a, 's> Walker<'a, 's> {
 		root: &'a Path,
 		options: WalkOpts,
 		ignore: Option<Ignore>,
-		tx: crossbeam_channel::Sender<Batch>,
+		tx: flume::Sender<Batch>,
 	) -> Self {
 		Self {
 			shared,
@@ -1153,7 +1153,7 @@ struct Stats {
 /// cancels the walk and joins the thread.
 pub struct Indexer {
 	/// Commands to the thread (taken on drop to hang up).
-	tx:     Option<crossbeam_channel::Sender<Command>>,
+	tx:     Option<flume::Sender<Command>>,
 	/// Shared counters and flags.
 	stats:  Arc<Stats>,
 	/// The thread.
@@ -1169,7 +1169,7 @@ impl Indexer {
 		ignore: Arc<dyn Fn() -> Ignore + Send + Sync>,
 		emit: Box<dyn Fn(Found) + Send>,
 	) -> Self {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let stats = Arc::new(Stats::default());
 		let shared = Arc::clone(&stats);
 		let spawned = Builder::new("files-index", Qos::User)
@@ -1261,7 +1261,7 @@ struct Service {
 	/// Where results go.
 	emit:       Box<dyn Fn(Found) + Send>,
 	/// Commands from the owner.
-	rx:         crossbeam_channel::Receiver<Command>,
+	rx:         flume::Receiver<Command>,
 	/// Shared counters and flags.
 	stats:      Arc<Stats>,
 	/// The active query's matches.
@@ -1284,7 +1284,7 @@ impl Service {
 	/// A service reading `rx`.
 	fn new(
 		emit: Box<dyn Fn(Found) + Send>,
-		rx: crossbeam_channel::Receiver<Command>,
+		rx: flume::Receiver<Command>,
 		stats: Arc<Stats>,
 	) -> Self {
 		Self {
@@ -1669,7 +1669,7 @@ mod tests {
 	#[test]
 	fn indexer_streams_supersedes_and_patches() {
 		let dir = fixture();
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let indexer = Indexer::start(
 			dir.path().to_path_buf(),
 			WalkOpts::default(),

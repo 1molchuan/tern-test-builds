@@ -37,7 +37,7 @@ fn prompt_turn() {
 	command
 		.args(["--exact", "fake_agent_main", "--nocapture"])
 		.env("ACP_FAKE", "1");
-	let (woke, wakes) = crossbeam_channel::unbounded();
+	let (woke, wakes) = flume::unbounded();
 	let wake: Wake = Arc::new(move || {
 		let _ = woke.send(());
 	});
@@ -130,7 +130,7 @@ struct Driver {
 	/// The client under test.
 	client:   Client,
 	/// One message per wake.
-	wakes:    crossbeam_channel::Receiver<()>,
+	wakes:    flume::Receiver<()>,
 	/// When the test gives up.
 	deadline: Instant,
 	/// Polled events not handed out yet.

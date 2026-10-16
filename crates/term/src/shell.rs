@@ -654,7 +654,7 @@ mod tests {
 		writer.write_all(input.as_bytes()).expect("write input");
 		drop(writer);
 
-		let (send, receive) = crossbeam_channel::unbounded();
+		let (send, receive) = flume::unbounded();
 		Builder::new("shell-test-read", Qos::User)
 			.spawn(move || {
 				let mut out = Vec::new();
@@ -736,7 +736,7 @@ mod tests {
 	) -> String {
 		let (mut child, mut reader, mut writer) =
 			spawn_integrated(shell, initial, home, cwd, integration, "enabled");
-		let (send, receive) = crossbeam_channel::unbounded::<Vec<u8>>();
+		let (send, receive) = flume::unbounded::<Vec<u8>>();
 		Builder::new("shell-test-read", Qos::User)
 			.spawn(move || {
 				let mut buf = [0u8; 4096];

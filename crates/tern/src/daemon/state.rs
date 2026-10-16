@@ -58,7 +58,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use stencil_platform::user::Env;
 use stencil_term::{Config, Prompt, Screen};
 
@@ -705,7 +705,7 @@ impl Store {
 			return;
 		};
 		if self.tx.is_none() {
-			let (tx, rx) = crossbeam_channel::unbounded();
+			let (tx, rx) = flume::unbounded();
 			let path = path.clone();
 			let thread = match stencil_thread::Builder::new(
 				"tern-daemon-state",

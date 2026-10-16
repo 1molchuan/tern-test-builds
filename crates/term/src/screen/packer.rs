@@ -31,7 +31,7 @@ use std::{
 	},
 };
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Condvar;
 use parking_lot::Mutex;
@@ -161,8 +161,8 @@ impl Packed {
 			.expect("scrollback packer disconnected");
 		let (bytes, spares) = match pending.answer.try_recv() {
 			Ok(packed) => packed,
-			Err(crossbeam_channel::TryRecvError::Empty) => return None,
-			Err(crossbeam_channel::TryRecvError::Disconnected) => {
+			Err(flume::TryRecvError::Empty) => return None,
+			Err(flume::TryRecvError::Disconnected) => {
 				panic!("scrollback packer disconnected")
 			},
 		};
@@ -261,7 +261,7 @@ fn send(lines: Vec<Line>) -> Result<Pending, Vec<Line>> {
 		packer.waiting.fetch_sub(1, Ordering::Relaxed);
 		return Err(lines);
 	}
-	let (answer, receiver) = crossbeam_channel::bounded(1);
+	let (answer, receiver) = flume::bounded(1);
 	let completion = packer.progress.begin();
 	let lines = Arc::new(Mutex::new(Some(lines)));
 	let job = Arc::clone(&lines);
@@ -317,7 +317,7 @@ mod tests {
 
 	#[test]
 	fn live_results_distinguish_pending_cached_and_disconnected() {
-		let (answer, receiver) = crossbeam_channel::bounded(1);
+		let (answer, receiver) = flume::bounded(1);
 		let mut packed = taken(receiver);
 		assert!(packed.poll().is_none());
 		let lines = vec![Line::blank(2, Color::Indexed(4))];
@@ -334,7 +334,7 @@ mod tests {
 		assert_eq!(pack::unpack_lines(&packed.deflated()).expect("valid"), lines);
 
 		for read_bytes in [true, false] {
-			let (answer, receiver) = crossbeam_channel::bounded(1);
+			let (answer, receiver) = flume::bounded(1);
 			let mut packed = taken(receiver);
 			drop(answer);
 			let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -357,7 +357,7 @@ mod tests {
 	#[test]
 	fn a_page_needed_before_its_job_starts_packs_in_place() {
 		let lines = vec![Line::blank(2, Color::Indexed(4))];
-		let (answer, receiver) = crossbeam_channel::bounded(1);
+		let (answer, receiver) = flume::bounded(1);
 		let unstarted = Arc::new(Mutex::new(Some(lines.clone())));
 		let mut packed = Packed {
 			bytes:   OnceCell::new(),
@@ -385,8 +385,8 @@ mod tests {
 	fn completion_waits_for_unfinished_jobs() {
 		let progress = Arc::new(Progress::default());
 		let completion = progress.begin();
-		let (started, running) = crossbeam_channel::unbounded();
-		let (release, released) = crossbeam_channel::unbounded::<()>();
+		let (started, running) = flume::unbounded();
+		let (release, released) = flume::unbounded::<()>();
 		let worker = Builder::new("packer-test-job", Qos::User)
 			.spawn(move || {
 				let completion = completion;
@@ -396,7 +396,7 @@ mod tests {
 			})
 			.expect("start the job");
 		running.recv().expect("job started");
-		let (settled, result) = crossbeam_channel::unbounded();
+		let (settled, result) = flume::unbounded();
 		let waiting = Arc::clone(&progress);
 		let waiter = Builder::new("packer-test-settle", Qos::User)
 			.spawn(move || {

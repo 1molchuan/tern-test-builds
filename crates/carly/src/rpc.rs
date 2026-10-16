@@ -43,7 +43,7 @@ const STDERR_LINES: usize = 20;
 /// A running (or starting) `omp --mode rpc`.
 pub struct Process {
 	/// Lines for its stdin, written by the starter thread.
-	out:    crossbeam_channel::Sender<String>,
+	out:    flume::Sender<String>,
 	/// What the reader and starter threads hand over.
 	shared: Arc<Shared>,
 }
@@ -83,7 +83,7 @@ impl Process {
 	/// Starts `omp` (from `launcher`) with `args` in `cwd`; `wake` is called
 	/// whenever frames arrive or the child ends.
 	pub fn start(launcher: Launcher, args: Vec<String>, cwd: PathBuf, wake: Wake) -> Self {
-		let (out, lines) = crossbeam_channel::unbounded::<String>();
+		let (out, lines) = flume::unbounded::<String>();
 		let shared = Arc::new(Shared {
 			inbox: Mutex::new(Inbox::default()),
 			child: Mutex::new(None),
@@ -159,7 +159,7 @@ fn run(
 	launcher: &Launcher,
 	args: &[String],
 	cwd: &PathBuf,
-	lines: &crossbeam_channel::Receiver<String>,
+	lines: &flume::Receiver<String>,
 ) -> Result<(), String> {
 	let mut command = launcher()?;
 	command

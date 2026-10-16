@@ -44,7 +44,7 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use serde::{Deserialize, Serialize};
 use stencil_window::Wake;
 
@@ -370,7 +370,7 @@ impl Listener {
 		};
 		let (claim, listener) = transport::bind(&socket)?
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
-		let (tx, incoming) = crossbeam_channel::unbounded();
+		let (tx, incoming) = flume::unbounded();
 		stencil_thread::Builder::new("tern-open", stencil_thread::Qos::User).spawn(move || {
 			for stream in listener.flatten() {
 				let (tx, wake) = (tx.clone(), wake.clone());

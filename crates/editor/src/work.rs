@@ -26,7 +26,7 @@ use std::{
 	},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
@@ -156,7 +156,7 @@ impl<T: Task> Job for Queued<T> {
 /// Queues `task`; `wake` is called whenever results land.
 pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
 	tracing::trace!(task = std::any::type_name::<T>(), "task queued");
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	let cancel = Arc::new(AtomicBool::new(false));
 	let done = Arc::new(AtomicBool::new(false));
 	let job = Queued {

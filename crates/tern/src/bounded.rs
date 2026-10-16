@@ -75,7 +75,7 @@ pub fn output(
 	// Its head kept, the rest drained (a child blocked on a full pipe
 	// would only run late); it ends as standard output does.
 	let errors = child.stderr.take().map(|mut stderr| {
-		let (tx, rx) = crossbeam_channel::bounded(1);
+		let (tx, rx) = flume::bounded(1);
 		stencil_thread::Builder::new("tern-bounded-errors", stencil_thread::Qos::User)
 			.spawn(move || {
 				let mut head = Vec::new();
@@ -85,7 +85,7 @@ pub fn output(
 			})
 			.map(|_| rx)
 	});
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	// The reader ends at end of output: at exit, or when the child is
 	// killed below.
 	let reader = stencil_thread::Builder::new("tern-bounded-output", stencil_thread::Qos::User)

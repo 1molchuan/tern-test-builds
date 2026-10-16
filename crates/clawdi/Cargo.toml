@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 getrandom.workspace = true
 glam.workspace = true
 jiff.workspace = true

@@ -17,7 +17,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use stencil_kit::ToastLevel;
 use stencil_ui::NodeId;
 use xxhash_rust::xxh3::Xxh3;
@@ -61,7 +61,7 @@ pub struct Uploads {
 
 impl Default for Uploads {
 	fn default() -> Self {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		Self { tx, rx }
 	}
 }

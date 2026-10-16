@@ -30,7 +30,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::Sender;
+use flume::Sender;
 use stencil_sqlite::{
 	Db, Wake,
 	conn::{Entry, Target},
@@ -798,7 +798,7 @@ mod tests {
 	};
 
 	use bytes::Bytes;
-	use crossbeam_channel::Receiver;
+	use flume::Receiver;
 	use stencil_sqlite::{
 		Db, Value,
 		conn::{OpenOptions, Source, Target},
@@ -826,7 +826,7 @@ mod tests {
 	/// Window `id` joined as `identity` with window key `w`; its frames
 	/// arrive on the receiver.
 	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Receiver<Bytes> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,

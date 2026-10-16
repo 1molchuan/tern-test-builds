@@ -16,7 +16,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use serde_json::{Value, json};
 use stencil_term::Config;
 use stencil_tern::{
@@ -170,7 +170,7 @@ impl Feed {
 			.spawn()
 			.expect("tern events runs");
 		let stdout = child.stdout.take().expect("its output");
-		let (tx, lines) = crossbeam_channel::unbounded();
+		let (tx, lines) = flume::unbounded();
 		stencil_thread::Builder::new("cli-events", stencil_thread::Qos::User)
 			.spawn(move || {
 				for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -601,7 +601,7 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			})
 			.to_string(),
 		);
-		let (send, replies) = crossbeam_channel::unbounded();
+		let (send, replies) = flume::unbounded();
 		let reader = stencil_thread::Builder::new("cli-replies", stencil_thread::Qos::User)
 			.spawn(move || {
 				while let Some(reply) = call.recv() {
@@ -653,14 +653,14 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			thread::sleep(Duration::from_millis(20));
 		}
 		assert!(
-			matches!(replies.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)),
+			matches!(replies.try_recv(), Err(flume::TryRecvError::Empty)),
 			"one file is open while the relay listens"
 		);
 		app.session.close_pane(first);
 		let closed = view_until(&mut app, "the closed reply", |_| match replies.try_recv() {
 			Ok(reply) => Some(reply),
 			Err(error) => {
-				assert!(error.is_empty(), "the relay answers: {error}");
+				assert!(matches!(error, flume::TryRecvError::Empty), "the relay answers: {error}");
 				None
 			},
 		});

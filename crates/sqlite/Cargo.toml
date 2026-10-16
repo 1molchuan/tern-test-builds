@@ -21,7 +21,7 @@ web-time.workspace = true
 # The engine proper (SQLite, the `REGEXP` dialect, the worker thread): a
 # browser tab only names the engine's data types.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 onig.workspace = true
 rusqlite.workspace = true
 stencil-thread.workspace = true

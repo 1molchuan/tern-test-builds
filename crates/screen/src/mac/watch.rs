@@ -14,7 +14,7 @@ use std::{
 	time::Duration,
 };
 
-use crossbeam_channel::RecvTimeoutError;
+use flume::RecvTimeoutError;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSCursor;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
@@ -41,7 +41,7 @@ const LAYOUT_TICKS: u32 = 30;
 /// unregisters its callback and stops its thread before it returns.
 pub struct Watch {
 	/// Stops the thread (by sending or by being dropped).
-	stop:   Option<crossbeam_channel::Sender<()>>,
+	stop:   Option<flume::Sender<()>>,
 	/// The thread.
 	thread: Option<JoinHandle<()>>,
 	/// Its registration with the reconfiguration callback.
@@ -84,7 +84,7 @@ impl Watch {
 		if error != CGError::Success {
 			tracing::debug!(error = error.0, "no display reconfiguration callback");
 		}
-		let (stop, stopped) = crossbeam_channel::bounded(1);
+		let (stop, stopped) = flume::bounded(1);
 		// Unregisters again if the thread cannot start.
 		let mut watch = Self { stop: Some(stop), thread: None, token };
 		let thread = Builder::new("mac-screen-watch", Qos::User)
@@ -144,7 +144,7 @@ fn run(
 	geometry: Geometry,
 	shapes: bool,
 	sink: &Sink,
-	stop: &crossbeam_channel::Receiver<()>,
+	stop: &flume::Receiver<()>,
 	poke: &AtomicBool,
 ) {
 	let mut at = None;

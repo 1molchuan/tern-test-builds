@@ -629,7 +629,7 @@ fn a_snapshot_too_large_for_a_frame_comes_in_pieces() {
 		w.edit(Change { ops: vec![Op::PutAsset(pic.clone()), Op::Put(image(&mut ids, pic.id))] });
 	w.until(|w| w.acked(n));
 	// A daemon connection opens it.
-	let (tx, frames) = crossbeam_channel::unbounded();
+	let (tx, frames) = flume::unbounded();
 	hub.join(1, Access::Edit, Sink::Frames(tx));
 	hub.request(1, Request::Open { id: 7, canvas: name.clone(), client: 2 });
 	let mut assembler = Assembler::default();

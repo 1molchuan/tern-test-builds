@@ -76,7 +76,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
@@ -1200,8 +1200,8 @@ impl Updater {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(access: Access, auto: bool, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = crossbeam_channel::unbounded();
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded();
+		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-update", stencil_thread::Qos::Background)
 			.spawn(move || run(&access, auto, &rx, &tx, &wake))?;
 		Ok(Self { jobs, events })

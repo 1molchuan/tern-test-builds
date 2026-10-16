@@ -21,7 +21,7 @@ web-time.workspace = true
 
 # The kernel process, its pipes and its installed package: process targets only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 parking_lot.workspace = true
 sha2.workspace = true
 # `console::windowless`: the interpreter starts without a console window on

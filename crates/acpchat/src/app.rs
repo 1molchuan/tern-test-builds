@@ -24,7 +24,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -1264,7 +1264,7 @@ impl App {
 		if have.as_deref() == Some(target.as_str()) {
 			return self.spawn();
 		}
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let (agent, dirs, path, wake) =
 			(agent.clone(), self.launch.dirs.clone(), self.launch.path.clone(), self.wake());
 		let spawned = Builder::new("acp-install", Qos::User).spawn(move || {

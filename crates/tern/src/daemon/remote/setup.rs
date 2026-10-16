@@ -59,7 +59,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError};
+use flume::{Receiver, RecvTimeoutError};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
@@ -478,7 +478,7 @@ impl Setup {
 		wake: Box<dyn Fn() + Send + Sync>,
 	) -> io::Result<Self> {
 		let shared = Arc::new(Shared::default());
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (tx, events) = flume::unbounded();
 		let (destination, worker) = (destination.trim().to_owned(), Arc::clone(&shared));
 		stencil_thread::Builder::new("tern-remote-setup", stencil_thread::Qos::User).spawn(
 			move || {
@@ -1598,7 +1598,7 @@ impl<'a> Ssh<'a> {
 			..Options::default()
 		};
 		let stop = Arc::new(AtomicBool::new(false));
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		for (at, spec) in candidates.iter().enumerate() {
 			let (spec, options, flag, tx) =
 				(spec.clone(), options.clone(), Arc::clone(&stop), tx.clone());
@@ -1817,7 +1817,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		interactive,
 		known_hosts,
 	};
-	let (tx, woken) = crossbeam_channel::unbounded();
+	let (tx, woken) = flume::unbounded();
 	let setup = match Setup::start(
 		destination,
 		options,

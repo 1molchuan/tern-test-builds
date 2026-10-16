@@ -54,7 +54,7 @@ use std::{
 	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -1007,7 +1007,7 @@ impl Access {
 	/// or no answer within `timeout` (a sign-in holds the worker while the
 	/// browser is out).
 	pub fn token(&self, timeout: Duration) -> Result<String, String> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		self
 			.0
 			.send(Job::Token(tx))
@@ -1019,7 +1019,7 @@ impl Access {
 	/// An `Access` whose worker answers every request with `token`.
 	#[cfg(all(test, unix))]
 	pub(crate) fn fixed(token: &str) -> Self {
-		let (jobs, rx) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded();
 		let token = token.to_owned();
 		stencil_thread::Builder::new("tern-account-fixed", stencil_thread::Qos::User)
 			.spawn(move || {
@@ -1051,8 +1051,8 @@ impl Worker {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = crossbeam_channel::unbounded();
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded();
+		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-account", stencil_thread::Qos::User)
 			.spawn(move || work(&rx, &tx, &secrets, &wake))?;
 		Ok(Self { jobs, events })

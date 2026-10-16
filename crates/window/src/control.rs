@@ -202,11 +202,8 @@ impl Listener {
 	/// Accepts clients on a thread of its own, forwarding each line as a
 	/// [`Request`] and calling `wake` after each; a client's next line is
 	/// read only after its reply went out.
-	pub fn spawn(
-		self,
-		wake: impl Fn() + Send + Sync + 'static,
-	) -> crossbeam_channel::Receiver<Request> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+	pub fn spawn(self, wake: impl Fn() + Send + Sync + 'static) -> flume::Receiver<Request> {
+		let (tx, rx) = flume::unbounded();
 		let wake = std::sync::Arc::new(wake);
 		tracing::info!(endpoint = %self.endpoint, "control endpoint listening");
 		Builder::new("stencil-control", Qos::User)
@@ -271,11 +268,11 @@ pub struct Request {
 	/// The command line (trimmed, non-empty).
 	pub line:  String,
 	/// The client's reply channel (one [`reply`] line).
-	pub reply: crossbeam_channel::Sender<String>,
+	pub reply: flume::Sender<String>,
 }
 
 /// Forwards one client's lines, writing each reply before reading on.
-fn client(conn: Conn, tx: &crossbeam_channel::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
+fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
 	let read = match conn.try_clone() {
 		Ok(read) => read,
 		Err(err) => {
@@ -293,7 +290,7 @@ fn client(conn: Conn, tx: &crossbeam_channel::Sender<Request>, wake: &(dyn Fn() 
 		if line.is_empty() {
 			continue;
 		}
-		let (reply, answer) = crossbeam_channel::unbounded();
+		let (reply, answer) = flume::unbounded();
 		if tx.send(Request { line: line.to_owned(), reply }).is_err() {
 			break;
 		}

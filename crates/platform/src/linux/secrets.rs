@@ -130,7 +130,7 @@ fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, St
 	// reading or writing never holds this one past the timeout.
 	let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
 	let input = input.map(<[u8]>::to_vec);
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	let piped = Builder::new("stencil-secret-tool", Qos::User).spawn(move || {
 		let fed = match (input, stdin) {
 			(Some(input), Some(mut stdin)) => stdin.write_all(&input),

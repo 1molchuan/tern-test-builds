@@ -55,8 +55,8 @@ use std::{
 
 use bytes::Bytes;
 #[cfg(windows)]
-use crossbeam_channel::RecvTimeoutError;
-use crossbeam_channel::{Receiver, Sender};
+use flume::RecvTimeoutError;
+use flume::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
@@ -406,7 +406,7 @@ struct Wakeup {
 /// The loop's side of the note channel and the other threads'.
 #[cfg_attr(windows, allow(clippy::unnecessary_wraps, reason = "the Unix wake socket may not open"))]
 fn channel() -> io::Result<(Wakeup, Notes)> {
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	#[cfg(unix)]
 	{
 		let (poke, wake) = UnixStream::pair()?;
@@ -985,7 +985,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	{
 		let keeper_notes = daemon.notes.try_clone()?;
 		super::keepalive::start(move || {
-			let (tx, rx) = crossbeam_channel::bounded(1);
+			let (tx, rx) = flume::bounded(1);
 			if !keeper_notes.send(Note::Keepalive(tx)) {
 				return None;
 			}
@@ -1042,7 +1042,7 @@ fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
 						continue;
 					},
 				};
-				let (frames, queue) = crossbeam_channel::unbounded::<Bytes>();
+				let (frames, queue) = flume::unbounded::<Bytes>();
 				// The loop is done: the daemon is saving and letting go. The
 				// socket keeps answering (each connection hung up at once)
 				// until it does, so nothing takes this daemon for gone early.
@@ -4604,7 +4604,7 @@ mod tests {
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
 	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		rx
 	}
@@ -5357,7 +5357,7 @@ done
 	}
 
 	/// A daemon with window 1 joined, its notes' receiver and its frames.
-	fn git_daemon() -> (Daemon, Wakeup, crossbeam_channel::Receiver<Bytes>) {
+	fn git_daemon() -> (Daemon, Wakeup, flume::Receiver<Bytes>) {
 		let (wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
 		let rx = join(&mut daemon, 1);
@@ -5383,7 +5383,7 @@ done
 	fn git_reply<T>(
 		daemon: &mut Daemon,
 		wakeup: &Wakeup,
-		rx: &crossbeam_channel::Receiver<Bytes>,
+		rx: &flume::Receiver<Bytes>,
 		mut pick: impl FnMut(u64, super::super::git::GitReply) -> Option<T>,
 	) -> T {
 		let deadline = Instant::now() + Duration::from_secs(20);

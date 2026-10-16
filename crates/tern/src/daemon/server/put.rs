@@ -12,7 +12,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::Sender;
+use flume::Sender;
 
 use super::{Daemon, Reply, expand_home};
 use crate::daemon::wire;
@@ -51,7 +51,7 @@ impl Daemon {
 		let tx = client.tx.clone();
 		let job = PutJob { tx, id, target: expand_home(path), offset, bytes, done };
 		if self.puts.is_none() {
-			let (jobs, rx) = crossbeam_channel::unbounded::<PutJob>();
+			let (jobs, rx) = flume::unbounded::<PutJob>();
 			match stencil_thread::Builder::new("tern-daemon-put", stencil_thread::Qos::User).spawn(
 				move || {
 					while let Ok(job) = rx.recv() {

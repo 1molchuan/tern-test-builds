@@ -4,8 +4,8 @@ doc-valid-idents = ["..", "AppKit", "ClassicVRML", "CommonMark", "CoreAnimation"
 
 disallowed-methods = [
 	{ path = "std::sync::Mutex::new", reason = "use `parking_lot::Mutex::new` instead" },
-	{ path = "std::sync::mpsc::channel", reason = "use `crossbeam_channel::unbounded` instead" },
-	{ path = "std::sync::mpsc::sync_channel", reason = "use `crossbeam_channel::bounded` instead" },
+	{ path = "std::sync::mpsc::channel", reason = "use `flume::unbounded` instead" },
+	{ path = "std::sync::mpsc::sync_channel", reason = "use `flume::bounded` instead" },
 	{ path = "std::thread::spawn", reason = "use `stencil_thread::Builder` (long-lived, blocking) or `stencil_thread::pool` (short jobs): both set a QoS class" },
 	{ path = "std::thread::Builder::spawn", reason = "use `stencil_thread::Builder`: it sets a QoS class" },
 	{ path = "std::thread::Builder::spawn_scoped", reason = "use `stencil_thread::Builder::spawn_scoped`: it sets a QoS class" },
@@ -14,6 +14,8 @@ disallowed-methods = [
 	{ path = "rayon::ThreadPoolBuilder::new", reason = "use `stencil_thread::pool`: its threads set a QoS class" },
 	# Not workspace deps — paths only resolve if the crate sneaks in.
 	{ path = "chrono::Utc::now", reason = "use `jiff::Timestamp::now` instead", allow-invalid = true },
+	{ path = "crossbeam_channel::unbounded", reason = "use `flume::unbounded` instead", allow-invalid = true },
+	{ path = "crossbeam_channel::bounded", reason = "use `flume::bounded` instead", allow-invalid = true },
 ]
 # Not workspace deps — paths only resolve if the crate sneaks in.
 disallowed-macros = [
@@ -25,11 +27,13 @@ disallowed-macros = [
 disallowed-types = [
 	{ path = "std::sync::Mutex", reason = "use `parking_lot::Mutex` instead" },
 	{ path = "std::sync::MutexGuard", reason = "use `parking_lot::MutexGuard` instead" },
-	{ path = "std::sync::mpsc::Sender", reason = "use `crossbeam_channel::Sender` instead" },
-	{ path = "std::sync::mpsc::SyncSender", reason = "use `crossbeam_channel::Sender` instead" },
-	{ path = "std::sync::mpsc::Receiver", reason = "use `crossbeam_channel::Receiver` instead" },
+	{ path = "std::sync::mpsc::Sender", reason = "use `flume::Sender` instead" },
+	{ path = "std::sync::mpsc::SyncSender", reason = "use `flume::Sender` instead" },
+	{ path = "std::sync::mpsc::Receiver", reason = "use `flume::Receiver` instead" },
 
 	# Not workspace deps — paths only resolve if the crate sneaks in.
+	{ path = "crossbeam_channel::Sender", reason = "use `flume::Sender` instead", allow-invalid = true },
+	{ path = "crossbeam_channel::Receiver", reason = "use `flume::Receiver` instead", allow-invalid = true },
 	{ path = "anyhow::Error", reason = "use `thiserror` error enums", allow-invalid = true },
 	{ path = "chrono::DateTime", reason = "use `jiff` instead", allow-invalid = true },
 	{ path = "chrono::NaiveDateTime", reason = "use `jiff` instead", allow-invalid = true },

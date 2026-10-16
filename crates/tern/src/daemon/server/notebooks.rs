@@ -24,7 +24,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam_channel::Sender;
+use flume::Sender;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use parking_lot::Mutex;
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -822,7 +822,7 @@ mod tests {
 	};
 
 	use bytes::Bytes;
-	use crossbeam_channel::Receiver;
+	use flume::Receiver;
 	use stencil_notebook::{
 		Output, Stream,
 		kernel::{Event, Execute, FigureFormat, Request as KernelRequest},
@@ -861,7 +861,7 @@ mod tests {
 	/// Window `id` joined as `identity` with window key `window`; its frames
 	/// arrive on the receiver.
 	fn window(daemon: &mut Daemon, id: u64, identity: Option<Identity>) -> Receiver<Bytes> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		daemon.note(Note::Request(id, Request::Hello {
 			version:  wire::VERSION,

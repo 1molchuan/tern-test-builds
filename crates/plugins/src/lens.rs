@@ -127,7 +127,7 @@ pub struct HostLens {
 	/// The pane's link.
 	link:     HostLink,
 	/// The worker and block the capture opened on.
-	open:     Option<(crossbeam_channel::Sender<Msg>, u32)>,
+	open:     Option<(flume::Sender<Msg>, u32)>,
 	/// Whether the command finished.
 	finished: bool,
 }

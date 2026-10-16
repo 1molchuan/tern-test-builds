@@ -381,7 +381,7 @@ pub fn start_tab(
 /// Streams a remote artifact through sequential 1 MiB file-hub requests.
 pub fn download(
 	client: &crate::daemon::client::Client,
-	replies: &crossbeam_channel::Receiver<crate::files::client::Inbound>,
+	replies: &flume::Receiver<crate::files::client::Inbound>,
 	remote: &str,
 	local: &Path,
 	cancel: &std::sync::atomic::AtomicBool,
@@ -421,8 +421,8 @@ pub fn download(
 			}
 			let inbound = match replies.recv_timeout(remaining.min(Duration::from_millis(100))) {
 				Ok(inbound) => inbound,
-				Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-				Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+				Err(flume::RecvTimeoutError::Timeout) => continue,
+				Err(flume::RecvTimeoutError::Disconnected) => {
 					return Err(format!("connection lost downloading {remote}"));
 				},
 			};
@@ -503,9 +503,9 @@ pub enum Event {
 pub struct Job {
 	name:    String,
 	cancel:  std::sync::Arc<std::sync::atomic::AtomicBool>,
-	events:  crossbeam_channel::Receiver<Event>,
-	answers: crossbeam_channel::Sender<super::job::Answer>,
-	finish:  crossbeam_channel::Sender<bool>,
+	events:  flume::Receiver<Event>,
+	answers: flume::Sender<super::job::Answer>,
+	finish:  flume::Sender<bool>,
 }
 
 impl Job {
@@ -517,9 +517,9 @@ impl Job {
 		let name = order.machine.name.clone();
 		let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 		let flag = cancel.clone();
-		let (tx, events) = crossbeam_channel::unbounded();
-		let (answers, rx) = crossbeam_channel::unbounded();
-		let (finish, finished) = crossbeam_channel::unbounded();
+		let (tx, events) = flume::unbounded();
+		let (answers, rx) = flume::unbounded();
+		let (finish, finished) = flume::unbounded();
 		stencil_thread::Builder::new("tern-cloud-back", stencil_thread::Qos::User).spawn(
 			move || {
 				let emit = |event| {
@@ -572,8 +572,8 @@ impl Drop for Job {
 fn return_run(
 	mut order: Order,
 	cancel: &std::sync::atomic::AtomicBool,
-	answers: &crossbeam_channel::Receiver<super::job::Answer>,
-	finished: &crossbeam_channel::Receiver<bool>,
+	answers: &flume::Receiver<super::job::Answer>,
+	finished: &flume::Receiver<bool>,
 	emit: &impl Fn(Event),
 ) -> Result<(), String> {
 	use std::time::{Duration, Instant};
@@ -657,7 +657,7 @@ fn return_run(
 			check()?;
 			match answers.recv_timeout(Duration::from_secs(1)) {
 				Ok(answer) => break answer,
-				Err(crossbeam_channel::RecvTimeoutError::Timeout) => {},
+				Err(flume::RecvTimeoutError::Timeout) => {},
 				Err(_) => return Err(String::from("Bring back question closed")),
 			}
 		};
@@ -781,7 +781,7 @@ fn return_run(
 		}
 	}
 	client.kill(pane);
-	let (tx, replies) = crossbeam_channel::unbounded();
+	let (tx, replies) = flume::unbounded();
 	client.set_files(Some(std::sync::Arc::new(move |reply| {
 		let _ = tx.send(reply);
 	})));
@@ -857,7 +857,7 @@ fn return_run(
 		check()?;
 		match finished.recv_timeout(Duration::from_secs(1)) {
 			Ok(discard) => break discard,
-			Err(crossbeam_channel::RecvTimeoutError::Timeout) => {},
+			Err(flume::RecvTimeoutError::Timeout) => {},
 			Err(_) => return Err(String::from("Local tab was not opened")),
 		}
 	};

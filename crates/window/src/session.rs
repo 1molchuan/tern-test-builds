@@ -180,9 +180,9 @@ pub struct Session<A: App> {
 	/// Index of the document input commands go to.
 	target:     usize,
 	/// Wakes from worker threads.
-	wakes:      crossbeam_channel::Receiver<()>,
+	wakes:      flume::Receiver<()>,
 	/// The sender behind [`Session::wakes`].
-	wake:       crossbeam_channel::Sender<()>,
+	wake:       flume::Sender<()>,
 	/// The system's appearance and accessibility settings (`appearance`,
 	/// `reduce-motion`, …, `window-focus` of the main document).
 	media:      SystemMedia,
@@ -324,7 +324,7 @@ impl<A: App> Session<A> {
 		let args = launch.args;
 		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
-		let (wake, wakes) = crossbeam_channel::unbounded();
+		let (wake, wakes) = flume::unbounded();
 		let window = A::window();
 		let viewport = Viewport::of(&window, 2.0);
 		let slot = Slot {

@@ -74,7 +74,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 pub use global::{Origin, Other};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1302,8 +1302,8 @@ impl Manager {
 	/// # Errors
 	/// The thread could not start.
 	pub fn start(wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = crossbeam_channel::unbounded();
-		let (tx, events) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded();
+		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
 			.spawn(move || run(Root::locate(), &update::build_url(), SYSTEM, &rx, &tx, &wake))?;
 		Ok(Self { jobs, events })

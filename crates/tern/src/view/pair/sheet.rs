@@ -19,7 +19,7 @@
 
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_kit::Kbd;
 use stencil_ui::{Event, Key, NodeId, PaintCx, TimerId, color::Rgba, gfx, ui};
@@ -362,7 +362,7 @@ fn renew(app: &mut Tern) {
 
 /// Starts a worker on `job`; [`poll`] takes its answer.
 fn start(app: &mut Tern, job: Job) {
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	app.pair.job = Some(rx);
 	let wake = app.session.waker();
 	let spawned =

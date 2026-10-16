@@ -573,7 +573,7 @@ fn login_vars(
 			tracing::warn!(error = %error, "cannot start login environment capture");
 		})
 		.ok()?;
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	let reader = child.stdout.take().map(|mut stdout| {
 		Builder::new("login-path", Qos::User).spawn(move || {
 			let mut out = Vec::new();

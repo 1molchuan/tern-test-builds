@@ -32,7 +32,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_term::CaptureFormat;
 use stencil_window::Wake;
 
@@ -406,8 +406,8 @@ impl Job {
 	pub fn start(order: Order, access: Option<Access>, wake: Wake) -> io::Result<Self> {
 		let name = order.plan.name();
 		let cancel = Arc::new(AtomicBool::new(false));
-		let (tx, events) = crossbeam_channel::unbounded();
-		let (answers, answered) = crossbeam_channel::unbounded();
+		let (tx, events) = flume::unbounded();
+		let (answers, answered) = flume::unbounded();
 		let (flag, project) = (Arc::clone(&cancel), name.clone());
 		stencil_thread::Builder::new("tern-cloud-send", stencil_thread::Qos::User)
 			.spawn(move || run(order, &project, access.as_ref(), &flag, &tx, &answered, &wake))?;

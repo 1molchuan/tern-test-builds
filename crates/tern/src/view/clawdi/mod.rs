@@ -27,7 +27,7 @@ use std::{
 	rc::Rc,
 };
 
-use crossbeam_channel::Sender;
+use flume::Sender;
 use stencil_clawdi::{agents::AgentNews, pet::Pet};
 use stencil_kit::ToastLevel;
 use stencil_platform::{Host, Window};

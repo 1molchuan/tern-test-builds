@@ -1864,7 +1864,7 @@ impl Renderer {
 		}
 		self.submit_side_render(gpu, encoder, i, rendered);
 		let slice = readback.slice(..);
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		slice.map_async(wgpu::MapMode::Read, move |r| {
 			let _ = tx.send(r.is_ok());
 		});

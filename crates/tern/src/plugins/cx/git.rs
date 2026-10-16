@@ -196,7 +196,7 @@ fn background(
 	let mut app = borrow(&cx.app)?;
 	let dir = directory(&app, target)?;
 	let config = app.session.repos.settings().git_config();
-	let (sender, receiver) = crossbeam_channel::unbounded();
+	let (sender, receiver) = flume::unbounded();
 	stencil_thread::Builder::new("git-api-read", stencil_thread::Qos::User)
 		.spawn(move || {
 			let answer = read_at(dir, config, request).map_err(|e| e.to_string());
@@ -210,7 +210,7 @@ fn background(
 		Some(deadline()),
 		Box::new(move |_, _| match receiver.try_recv() {
 			Ok(answer) => Some(answer),
-			Err(crossbeam_channel::TryRecvError::Empty) => None,
+			Err(flume::TryRecvError::Empty) => None,
 			Err(error) => Some(Err(error.to_string())),
 		}),
 	)
@@ -310,7 +310,7 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 			}
 			match receiver.as_ref()?.try_recv() {
 				Ok(answer) => Some(answer.map(Json::String)),
-				Err(crossbeam_channel::TryRecvError::Empty) => None,
+				Err(flume::TryRecvError::Empty) => None,
 				Err(error) => Some(Err(error.to_string())),
 			}
 		}),
@@ -445,7 +445,7 @@ mod tests {
 				session.poll(notes, Quiet::default());
 				match result.try_recv() {
 					Ok(result) => return result,
-					Err(error) => assert!(error.is_empty(), "{error}"),
+					Err(error) => assert!(matches!(error, flume::TryRecvError::Empty), "{error}"),
 				}
 				assert!(start.elapsed() < Duration::from_secs(15));
 				std::thread::sleep(Duration::from_millis(5));

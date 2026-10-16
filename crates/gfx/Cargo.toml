@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 parking_lot.workspace = true

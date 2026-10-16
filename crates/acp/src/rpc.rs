@@ -28,7 +28,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -217,7 +217,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 		traffic: Recorder::from_env(Arc::clone(&wake)),
 		wake,
 	});
-	let (out, lines) = crossbeam_channel::unbounded();
+	let (out, lines) = flume::unbounded();
 	let reaped = match start_threads(&shared, stdin, stdout, stderr, lines) {
 		Ok(reaped) => reaped,
 		Err(source) => {
@@ -284,10 +284,10 @@ fn start_threads(
 ) -> io::Result<Receiver<()>> {
 	// The stderr thread drops `said` when stderr ends, which the reader
 	// waits for (a while) before it reports the end.
-	let (said, ended) = crossbeam_channel::bounded::<()>(0);
+	let (said, ended) = flume::bounded::<()>(0);
 	// The reader drops `done` once it reaped the agent, which a shutdown
 	// that found the agent taken waits for.
-	let (done, reaped) = crossbeam_channel::bounded::<()>(0);
+	let (done, reaped) = flume::bounded::<()>(0);
 	let keeper = Arc::clone(shared);
 	Builder::new("acp-stderr", Qos::User).spawn(move || keep_stderr(stderr, &keeper, said))?;
 	let reader = Arc::clone(shared);
@@ -364,7 +364,7 @@ impl Connection {
 	pub fn shutdown(mut self) {
 		// Swapping in a sender whose channel is already gone ends the writer,
 		// which flushes what is queued and closes stdin.
-		let (closed, _) = crossbeam_channel::bounded(0);
+		let (closed, _) = flume::bounded(0);
 		drop(std::mem::replace(&mut self.out, closed));
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {

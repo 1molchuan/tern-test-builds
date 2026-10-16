@@ -10,7 +10,7 @@ use std::{
 	time::Duration,
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_e2b::{Sandbox, State};
 use stencil_window::Wake;
 
@@ -73,8 +73,8 @@ impl Keeper {
 	/// # Errors
 	/// The operating system could not start the thread.
 	pub fn start(provider: Provider, wake: Wake) -> io::Result<Self> {
-		let (jobs, rx) = crossbeam_channel::unbounded();
-		let (tx, lists) = crossbeam_channel::unbounded();
+		let (jobs, rx) = flume::unbounded();
+		let (tx, lists) = flume::unbounded();
 		let generation = Arc::new(AtomicU64::new(0));
 		let worker_generation = generation.clone();
 		stencil_thread::Builder::new("tern-cloud-keeper", stencil_thread::Qos::Background)
@@ -217,8 +217,8 @@ mod tests {
 
 	#[test]
 	fn refresh_and_discard_invalidate_queued_and_in_flight_lists() {
-		let (jobs, requests) = crossbeam_channel::unbounded();
-		let (published, lists) = crossbeam_channel::unbounded();
+		let (jobs, requests) = flume::unbounded();
+		let (published, lists) = flume::unbounded();
 		let keeper = Keeper { jobs, lists, generation: Arc::new(AtomicU64::new(0)) };
 		published.send((0, Vec::new())).unwrap();
 		keeper.refresh();

@@ -153,7 +153,7 @@ type Started = Result<(Kernel, PathBuf), String>;
 enum Starting {
 	/// On a worker here.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	Here(crossbeam_channel::Receiver<Started>),
+	Here(flume::Receiver<Started>),
 	/// By the block's host's daemon (its `Started` answers).
 	Host,
 	/// By the block's host's daemon once its session's `Attach` is answered
@@ -181,7 +181,7 @@ pub struct Runner {
 	picking:         Option<(f32, f32)>,
 	/// This machine's interpreter listing on a worker.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	listing:         Option<crossbeam_channel::Receiver<Vec<Interpreter>>>,
+	listing:         Option<flume::Receiver<Vec<Interpreter>>>,
 	/// The interpreter the kernel runs (or is starting).
 	pub python:      Option<PathBuf>,
 	/// What the kernel reported about itself.
@@ -453,7 +453,7 @@ fn start_here(
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	view.kernel.starting = Some(Starting::Here(rx));
 	view.kernel.dead = None;
 	view.kernel.python.clone_from(&chosen);
@@ -689,12 +689,7 @@ fn listed(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	let Some(Ok(list)) = view
-		.kernel
-		.listing
-		.as_ref()
-		.map(crossbeam_channel::Receiver::try_recv)
-	else {
+	let Some(Ok(list)) = view.kernel.listing.as_ref().map(flume::Receiver::try_recv) else {
 		return;
 	};
 	view.kernel.listing = None;
@@ -1136,7 +1131,7 @@ fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32)) {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 	let wake = app.notebooks.wake();
-	let (tx, rx) = crossbeam_channel::bounded(1);
+	let (tx, rx) = flume::bounded(1);
 	let spawned = stencil_thread::Builder::new("notebook-interpreters", stencil_thread::Qos::User)
 		.spawn(move || {
 			let _ = tx.send(host::interpreters(&dir));

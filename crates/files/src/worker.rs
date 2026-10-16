@@ -39,7 +39,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::RecvTimeoutError;
+use flume::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
 use stencil_thread::{Builder, Qos};
@@ -111,9 +111,9 @@ impl Default for Config {
 /// The engine for one front end; dropping it stops every thread.
 pub struct Worker {
 	/// Into `files-main`.
-	tx:   crossbeam_channel::Sender<Msg>,
+	tx:   flume::Sender<Msg>,
 	/// Out of `files-main`.
-	rx:   crossbeam_channel::Receiver<Event>,
+	rx:   flume::Receiver<Event>,
 	/// `files-main`, joined on drop.
 	main: Option<JoinHandle<()>>,
 }
@@ -131,8 +131,8 @@ impl Worker {
 	/// # Errors
 	/// A thread couldn't be spawned.
 	pub fn start(config: Config, wake: Wake) -> std::io::Result<Self> {
-		let (tx, inbox) = crossbeam_channel::unbounded();
-		let (out, rx) = crossbeam_channel::unbounded();
+		let (tx, inbox) = flume::unbounded();
+		let (out, rx) = flume::unbounded();
 		let loop_tx = tx.clone();
 		let main = Builder::new("files-main", Qos::User)
 			.spawn(move || Main::new(config, loop_tx, out, wake).run(&inbox))?;
@@ -338,7 +338,7 @@ impl Queue {
 }
 
 /// A lister thread: reads folders with its own exclude matcher.
-fn lister(queue: &Queue, tx: &crossbeam_channel::Sender<Msg>) {
+fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 	tracing::debug!("lister thread started");
 	let mut excludes: Option<(PathBuf, u64, stencil_vcs::git::Excludes)> = None;
 	let mut path_buf = Vec::new();
@@ -505,9 +505,9 @@ struct Main {
 	/// Configuration.
 	config:     Config,
 	/// Messages to itself (from listers, the watcher, git, ops).
-	tx:         crossbeam_channel::Sender<Msg>,
+	tx:         flume::Sender<Msg>,
 	/// Events out.
-	out:        crossbeam_channel::Sender<Event>,
+	out:        flume::Sender<Event>,
 	/// Wakes the front end.
 	wake:       Wake,
 	/// Wake pending.
@@ -535,9 +535,9 @@ struct Main {
 	/// Resolved projects.
 	projects:   FxHashMap<PathBuf, PathBuf>,
 	/// Into `files-git`.
-	git:        Option<crossbeam_channel::Sender<GitJob>>,
+	git:        Option<flume::Sender<GitJob>>,
 	/// Into `files-op`.
-	ops:        Option<crossbeam_channel::Sender<Job>>,
+	ops:        Option<flume::Sender<Job>>,
 	/// Shared exclude generation.
 	generation: Arc<AtomicU64>,
 	/// Polling instead of watching ([`Request::Watch`]).
@@ -545,12 +545,7 @@ struct Main {
 }
 
 impl Main {
-	fn new(
-		config: Config,
-		tx: crossbeam_channel::Sender<Msg>,
-		out: crossbeam_channel::Sender<Event>,
-		wake: Wake,
-	) -> Self {
+	fn new(config: Config, tx: flume::Sender<Msg>, out: flume::Sender<Event>, wake: Wake) -> Self {
 		Self {
 			config,
 			tx,
@@ -580,7 +575,7 @@ impl Main {
 	}
 
 	/// The loop: messages, then due timers, then one wake.
-	fn run(mut self, inbox: &crossbeam_channel::Receiver<Msg>) {
+	fn run(mut self, inbox: &flume::Receiver<Msg>) {
 		loop {
 			let timeout = self
 				.next_deadline()
@@ -1189,7 +1184,7 @@ impl Main {
 		root.status_first = None;
 		root.status_run = true;
 		if self.git.is_none() {
-			let (tx, rx) = crossbeam_channel::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
+			let (tx, rx) = flume::unbounded::<(u64, Arc<GitRepo>, Vec<u8>)>();
 			let back = self.tx.clone();
 			let spawned = Builder::new("files-git", Qos::User).spawn(move || {
 				tracing::debug!("git thread started");
@@ -1220,7 +1215,7 @@ impl Main {
 	/// Runs an operation on `files-op`.
 	fn op(&mut self, job: Job) {
 		if self.ops.is_none() {
-			let (tx, rx) = crossbeam_channel::unbounded::<Job>();
+			let (tx, rx) = flume::unbounded::<Job>();
 			let (back, trash) = (self.tx.clone(), self.config.trash.clone());
 			let spawned = Builder::new("files-op", Qos::User).spawn(move || {
 				tracing::debug!("op thread started");
@@ -1552,9 +1547,9 @@ mod tests {
 
 	use super::*;
 
-	fn state() -> (Main, crossbeam_channel::Receiver<Event>) {
-		let (tx, _) = crossbeam_channel::unbounded();
-		let (out, rx) = crossbeam_channel::unbounded();
+	fn state() -> (Main, flume::Receiver<Event>) {
+		let (tx, _) = flume::unbounded();
+		let (out, rx) = flume::unbounded();
 		(Main::new(Config::default(), tx, out, Arc::new(|| {})), rx)
 	}
 
@@ -1636,7 +1631,7 @@ mod tests {
 		assert!(main.queue.jobs.lock().is_empty(), "inactive roots must not list");
 		assert!(main.git.is_none(), "inactive roots must not run git status");
 		assert!(
-			matches!(events.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)),
+			matches!(events.try_recv(), Err(flume::TryRecvError::Empty)),
 			"inactive roots must not publish data"
 		);
 		main.open(a_path, Opts::default());
@@ -1721,7 +1716,7 @@ mod tests {
 	/// Waits up to 5 s for an event `want` accepts.
 	fn wait_for(
 		w: &Worker,
-		woke: &crossbeam_channel::Receiver<()>,
+		woke: &flume::Receiver<()>,
 		mut want: impl FnMut(&Event) -> bool,
 	) -> Event {
 		let end = Instant::now() + Duration::from_secs(5);
@@ -1756,7 +1751,7 @@ mod tests {
 		std::fs::write(root.join("src/a.rs"), "a").unwrap();
 		std::fs::write(root.join(".gitignore"), "target/\n").unwrap();
 		std::fs::create_dir(root.join("target")).unwrap();
-		let (tx, woke) = crossbeam_channel::unbounded();
+		let (tx, woke) = flume::unbounded();
 		let config = Config { trash: Trash::Sandbox(root.clone()), ..Config::default() };
 		let w = Worker::start(
 			config,
@@ -1829,7 +1824,7 @@ mod tests {
 		for i in 0..50_000 {
 			std::fs::write(root.join(format!("f{i}")), "").unwrap();
 		}
-		let (tx, woke) = crossbeam_channel::unbounded();
+		let (tx, woke) = flume::unbounded();
 		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
 		let w = Worker::start(
 			config,
@@ -1893,8 +1888,8 @@ mod tests {
 			],
 			..Config::default()
 		};
-		let (tx, _) = crossbeam_channel::unbounded();
-		let (out, _events) = crossbeam_channel::unbounded();
+		let (tx, _) = flume::unbounded();
+		let (out, _events) = flume::unbounded();
 		let mut main = Main::new(config, tx, out, Arc::new(|| {}));
 		main.open(root.clone(), Opts::default());
 		let session = main.root.as_ref().unwrap().session;

@@ -23,14 +23,14 @@ pub type Found = (String, Option<PathBuf>);
 /// Looks sheets up on worker threads.
 pub struct Finder {
 	/// Where workers answer.
-	tx: crossbeam_channel::Sender<Found>,
+	tx: flume::Sender<Found>,
 	/// Answers not yet taken.
-	rx: crossbeam_channel::Receiver<Found>,
+	rx: flume::Receiver<Found>,
 }
 
 impl Default for Finder {
 	fn default() -> Self {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		Self { tx, rx }
 	}
 }

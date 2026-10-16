@@ -50,9 +50,9 @@ pub type Opener = Box<dyn FnMut(&Display, Sink) -> Result<Box<dyn Source>, Failu
 /// session: capture stops and every key and button it pressed is released.
 pub struct Server {
 	/// The session thread's inbox.
-	inbox:  crossbeam_channel::Sender<Msg>,
+	inbox:  flume::Sender<Msg>,
 	/// What the session says.
-	events: crossbeam_channel::Receiver<Event>,
+	events: flume::Receiver<Event>,
 	/// The session thread, joined on drop.
 	thread: Option<JoinHandle<()>>,
 }
@@ -66,7 +66,7 @@ pub struct Shared {
 	/// A [`Msg::Nudge`] is on its way.
 	nudged:  AtomicBool,
 	/// The session thread's inbox.
-	inbox:   crossbeam_channel::Sender<Msg>,
+	inbox:   flume::Sender<Msg>,
 }
 
 /// The capture buffer.
@@ -124,8 +124,8 @@ impl Server {
 
 	/// [`Server::start`] with `open` opening the displays.
 	pub(crate) fn start_with(wake: Wake, open: Opener) -> std::io::Result<Self> {
-		let (inbox, messages) = crossbeam_channel::unbounded();
-		let (events_tx, events) = crossbeam_channel::unbounded();
+		let (inbox, messages) = flume::unbounded();
+		let (events_tx, events) = flume::unbounded();
 		let session = Session {
 			messages,
 			inbox: inbox.clone(),
@@ -168,7 +168,7 @@ impl Drop for Server {
 
 impl Shared {
 	/// Shares for a source about to open.
-	fn new(inbox: crossbeam_channel::Sender<Msg>) -> Self {
+	fn new(inbox: flume::Sender<Msg>) -> Self {
 		Self {
 			capture: Mutex::new(Capture::default()),
 			notes: Mutex::new(Notes::default()),
@@ -302,9 +302,9 @@ fn copy(pixels: &mut [u8], frame: &Frame<'_>, r: Rect) {
 /// The session thread's state.
 struct Session {
 	/// Its inbox.
-	messages:   crossbeam_channel::Receiver<Msg>,
+	messages:   flume::Receiver<Msg>,
 	/// Its inbox again, for the sinks of sources it opens.
-	inbox:      crossbeam_channel::Sender<Msg>,
+	inbox:      flume::Sender<Msg>,
 	/// Where events go.
 	out:        Out,
 	/// Opens displays.
@@ -352,7 +352,7 @@ struct Live {
 /// Where a session's events go.
 struct Out {
 	/// The [`Server`]'s queue.
-	events:  crossbeam_channel::Sender<Event>,
+	events:  flume::Sender<Event>,
 	/// Says events wait.
 	wake:    Wake,
 	/// Events went out since the last wake.
@@ -404,7 +404,7 @@ impl Session {
 						.recv_timeout(at.saturating_duration_since(Instant::now()))
 					{
 						Ok(msg) => Some(msg),
-						Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+						Err(flume::RecvTimeoutError::Timeout) => None,
 						Err(_) => break,
 					}
 				},
@@ -897,7 +897,7 @@ mod tests {
 	/// A session over the logged synthetic source.
 	struct Harness {
 		server: Option<Server>,
-		woke:   crossbeam_channel::Receiver<()>,
+		woke:   flume::Receiver<()>,
 		log:    Log,
 		sink:   Arc<Mutex<Option<Sink>>>,
 		mirror: Mirror,
@@ -907,7 +907,7 @@ mod tests {
 	impl Harness {
 		fn new() -> Self {
 			source::force_synthetic();
-			let (wake, woke) = crossbeam_channel::unbounded();
+			let (wake, woke) = flume::unbounded();
 			let log = Log::default();
 			let sink = Arc::new(Mutex::new(None));
 			let (log2, sink2) = (log.clone(), sink.clone());

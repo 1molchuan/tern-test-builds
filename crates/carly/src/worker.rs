@@ -18,7 +18,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use flume::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos};
 
@@ -127,7 +127,7 @@ impl Worker {
 	/// Starts Carly over `hosted`, configured as `open` says; `wake` is
 	/// called whenever replies were queued.
 	pub fn spawn(hosted: Hosted, open: Open, wake: Wake) -> io::Result<Self> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let outbox = Arc::new(Mutex::new(Outbox::default()));
 		let poke = tx.clone();
 		let thread_outbox = Arc::clone(&outbox);

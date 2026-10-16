@@ -41,7 +41,7 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 enum Job {
 	/// Holds the worker until the sender goes (tests queue behind it).
 	#[cfg(test)]
-	Hold(crossbeam_channel::Receiver<()>),
+	Hold(flume::Receiver<()>),
 	/// An op and its ticket.
 	Op(Ticket, Box<Op>),
 }
@@ -60,7 +60,7 @@ struct Shared {
 /// interrupts what runs and lets the thread finish on its own.
 pub struct Db {
 	/// Where jobs go.
-	jobs:        crossbeam_channel::Sender<Job>,
+	jobs:        flume::Sender<Job>,
 	/// The interrupt handle and the queue depth.
 	shared:      Arc<Shared>,
 	/// The connection's statement log.
@@ -84,7 +84,7 @@ impl Db {
 	/// Starts a worker with no database open whose pages carry at most what
 	/// `caps` allows (an engine serving another host's window).
 	pub fn spawn_with(wake: Wake, caps: PageCaps) -> Self {
-		let (jobs, inbox) = crossbeam_channel::unbounded::<Job>();
+		let (jobs, inbox) = flume::unbounded::<Job>();
 		let shared = Arc::new(Shared {
 			interrupt: Mutex::new(None),
 			queued:    AtomicUsize::new(0),
@@ -241,7 +241,7 @@ mod tests {
 	fn ops_answer_under_their_tickets() {
 		let db = Db::spawn(Arc::new(|| {}));
 		// Holds the worker until the ops below are queued (and one canceled).
-		let (go, wait) = crossbeam_channel::bounded::<()>(0);
+		let (go, wait) = flume::bounded::<()>(0);
 		db.send(Job::Hold(wait));
 		let open = db.submit(Op::Open {
 			target:  Target::Memory,

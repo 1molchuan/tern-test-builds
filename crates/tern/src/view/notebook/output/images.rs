@@ -181,9 +181,9 @@ pub struct Save {
 #[cfg(not(target_arch = "wasm32"))]
 struct Results {
 	/// Handed to each job.
-	tx: crossbeam_channel::Sender<Done>,
+	tx: flume::Sender<Done>,
 	/// Results in.
-	rx: crossbeam_channel::Receiver<Done>,
+	rx: flume::Receiver<Done>,
 }
 
 /// The cache's state.
@@ -458,7 +458,7 @@ impl State {
 	#[cfg(not(target_arch = "wasm32"))]
 	fn send(&mut self, job: Job) {
 		let results = self.results.get_or_insert_with(|| {
-			let (tx, rx) = crossbeam_channel::unbounded();
+			let (tx, rx) = flume::unbounded();
 			Results { tx, rx }
 		});
 		let (outbox, wake) = (results.tx.clone(), self.wake.clone());

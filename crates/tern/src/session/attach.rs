@@ -32,7 +32,7 @@
 use std::{cmp::Ordering, sync::Arc, time::Duration};
 use std::{collections::HashMap, thread};
 
-use crossbeam_channel::Receiver;
+use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -1628,7 +1628,7 @@ impl Session {
 	/// Asks host `host`'s daemon (`client`) what it holds, on a worker:
 	/// the answer arrives on the receiver, which closes when there is none.
 	fn inspect_later(&self, host: HostId, client: Client) -> Option<Receiver<Inspect>> {
-		let (tx, rx) = crossbeam_channel::unbounded();
+		let (tx, rx) = flume::unbounded();
 		let wake = self.wake.clone();
 		let spawned = stencil_thread::Builder::new("tern-presence", stencil_thread::Qos::User).spawn(
 			move || {
@@ -1952,12 +1952,12 @@ fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 	let answered = rx.as_ref()?.try_recv();
 	match answered {
-		Err(crossbeam_channel::TryRecvError::Empty) => None,
+		Err(flume::TryRecvError::Empty) => None,
 		Ok(inspect) => {
 			*rx = None;
 			Some(inspect)
 		},
-		Err(crossbeam_channel::TryRecvError::Disconnected) => {
+		Err(flume::TryRecvError::Disconnected) => {
 			*rx = None;
 			None
 		},
@@ -2006,7 +2006,7 @@ fn redial_with(
 	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
 	launch: impl FnOnce() + Send + 'static,
 ) -> Redial {
-	let (tx, rx) = crossbeam_channel::unbounded();
+	let (tx, rx) = flume::unbounded();
 	let closed = Arc::new(Mutex::new(false));
 	let closing = Arc::clone(&closed);
 	let spawned = stencil_thread::Builder::new("tern-daemon-redial", stencil_thread::Qos::User)
@@ -2036,7 +2036,7 @@ fn redial_with(
 							},
 							// The window is gone (it quit, keeping its
 							// sessions).
-							Err(crossbeam_channel::SendError((client, _))) => client.detach(),
+							Err(flume::SendError((client, _))) => client.detach(),
 						}
 						return;
 					},
@@ -2181,7 +2181,7 @@ mod tests {
 		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
 		let id = s.focus_id().expect("the first tab has a pane");
 		let (host, pane) = (hosts::host_of(id), hosts::native(id));
-		let (first, listed) = crossbeam_channel::unbounded();
+		let (first, listed) = flume::unbounded();
 		s.attached
 			.presence
 			.insert(host, Presence { listed: Some(listed), ..Presence::default() });
@@ -2211,7 +2211,7 @@ mod tests {
 		let cwd = |s: &Session| s.pane(id).expect("the pane").cwd.clone();
 
 		// Moved to /a before the outage, unread; to /b during it.
-		let (second, relisted) = crossbeam_channel::unbounded();
+		let (second, relisted) = flume::unbounded();
 		s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
 		assert_eq!(cwd(&s), PathBuf::from("/a"));
 		second.send(inspect("/b")).expect("send");
@@ -2219,7 +2219,7 @@ mod tests {
 		assert_eq!(cwd(&s), PathBuf::from("/b"), "the inspection after the outage stands");
 
 		// Asked again, then moved to /c: the feed's move beats the answer.
-		let (third, relisted) = crossbeam_channel::unbounded();
+		let (third, relisted) = flume::unbounded();
 		s.ask_again(host, Vec::new(), |_| Some(relisted));
 		assert!(s.hear_events(host, vec![moved("/c")]));
 		third.send(inspect("/b")).expect("send");

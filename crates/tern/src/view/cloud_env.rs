@@ -23,7 +23,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use crossbeam_channel::{Receiver, Sender, TryRecvError};
+use flume::{Receiver, Sender, TryRecvError};
 use jiff::Timestamp;
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -82,7 +82,8 @@ struct Open {
 	/// The save, rebuild or log read under way.
 	busy:     Option<Busy>,
 	requests: Sender<Req>,
-	replies:  Receiver<Reply>,
+	/// The worker's replies; `None` once it ended.
+	replies:  Option<Receiver<Reply>>,
 	/// The next status read while a build runs.
 	timer:    Option<TimerId>,
 	nodes:    Nodes,
@@ -390,8 +391,8 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		}
 		close(app);
 	}
-	let (requests, work_rx) = crossbeam_channel::unbounded();
-	let (work_tx, replies) = crossbeam_channel::unbounded();
+	let (requests, work_rx) = flume::unbounded();
+	let (work_tx, replies) = flume::unbounded();
 	let init = Init {
 		cloud:   app.session.settings.cloud.clone(),
 		access:  gate::access(app).filter(|_| gate::signed_in(app)),
@@ -437,7 +438,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		tried: false,
 		busy: None,
 		requests,
-		replies,
+		replies: Some(replies),
 		timer: None,
 		nodes,
 		editor: None,
@@ -580,12 +581,15 @@ pub fn poll(app: &mut Tern) {
 		let Some(open) = &mut app.cloud_env.open else {
 			return;
 		};
-		let reply = match open.replies.try_recv() {
+		let Some(replies) = &open.replies else {
+			return;
+		};
+		let reply = match replies.try_recv() {
 			Ok(reply) => reply,
 			Err(TryRecvError::Empty) => return,
 			Err(TryRecvError::Disconnected) => {
 				// It answered the open with an error and ended, or died.
-				open.replies = crossbeam_channel::never();
+				open.replies = None;
 				if open.found.is_some() || open.busy.is_some() {
 					open.busy = None;
 					let handle = open.handle;

@@ -776,7 +776,7 @@ fn a_burst_is_asked_about_a_password_once_its_output_stops() {
 	let string = r"printf '\033_X'; head -c 204800 /dev/zero | tr '\0' A; printf '\033\\'";
 	let burst = format!("i=0; while [ $i -lt {STRINGS} ]; do {string}; i=$((i+1)); done");
 	let script = format!("{burst}; stty -echo; printf PW; read l");
-	let (woke, wakes) = crossbeam_channel::unbounded();
+	let (woke, wakes) = flume::unbounded();
 	let wake = move || {
 		let _ = woke.send(());
 	};

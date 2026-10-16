@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 memchr.workspace = true
 # The engine protocol's messages (`src/pb.rs`, generated from
 # `proto/files.proto`).

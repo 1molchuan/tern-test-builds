@@ -14,7 +14,7 @@ use accesskit::{
 	ActionHandler, ActionRequest, ActivationHandler, Affine, Node, NodeId, TreeId, TreeUpdate,
 };
 use accesskit_windows::Adapter;
-use crossbeam_channel::{Receiver, Sender};
+use flume::{Receiver, Sender};
 use windows_sys::Win32::{
 	Foundation::{HWND, LPARAM, LRESULT, WPARAM},
 	UI::WindowsAndMessaging::PostMessageW,
@@ -64,7 +64,7 @@ impl Accessibility {
 	/// Must run outside `WM_GETOBJECT`: the adapter initializes UI
 	/// Automation first.
 	pub fn attach(&self, hwnd: HWND, focused: bool) {
-		let (sender, receiver) = crossbeam_channel::unbounded();
+		let (sender, receiver) = flume::unbounded();
 		let _ = self.actions.set(receiver);
 		let forward = Forward { hwnd: hwnd as isize, sender };
 		let adapter = Adapter::new(accesskit_windows::HWND(hwnd), focused, forward);

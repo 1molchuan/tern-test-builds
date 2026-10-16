@@ -102,7 +102,7 @@ struct Hub {
 	/// App name (layout dump `page`).
 	page:    &'static str,
 	/// Requests from client threads.
-	rx:      crossbeam_channel::Receiver<Request>,
+	rx:      flume::Receiver<Request>,
 	/// Requests not yet run, in arrival order.
 	queue:   VecDeque<Request>,
 	/// Registered windows in attach order: name, [`Registration`] number,
@@ -130,13 +130,17 @@ thread_local! {
 pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
 	let main: Arc<OnceLock<Proxy>> = Arc::new(OnceLock::new());
 	let wake = Arc::clone(&main);
-	let rx = listener.map_or_else(crossbeam_channel::never, |listener| {
-		listener.spawn(move || {
-			if let Some(proxy) = wake.get() {
-				proxy.wake();
-			}
-		})
-	});
+	// No listener: a channel whose sender is gone, so never a request.
+	let rx = listener.map_or_else(
+		|| flume::bounded(0).1,
+		|listener| {
+			listener.spawn(move || {
+				if let Some(proxy) = wake.get() {
+					proxy.wake();
+				}
+			})
+		},
+	);
 	let hub = Hub {
 		page,
 		rx,
@@ -306,7 +310,7 @@ enum Wait<D> {
 /// A request whose reply waits.
 struct Busy<D> {
 	/// The client's reply channel.
-	reply:    crossbeam_channel::Sender<String>,
+	reply:    flume::Sender<String>,
 	/// The reply.
 	result:   Result<Option<Value>, String>,
 	/// What it waits for.
@@ -439,7 +443,7 @@ impl<D: crate::Doc> DocWindow<D> {
 			&& self.live.busy.is_none()
 		{
 			// Nobody reads this reply.
-			let (reply, _) = crossbeam_channel::unbounded();
+			let (reply, _) = flume::unbounded();
 			self.reply(host, reply, result.clone(), Some(wait));
 		}
 		result.map(Option::unwrap_or_default)
@@ -493,7 +497,7 @@ impl<D: crate::Doc> DocWindow<D> {
 	fn reply(
 		&mut self,
 		host: &Host,
-		reply: crossbeam_channel::Sender<String>,
+		reply: flume::Sender<String>,
 		result: Result<Option<Value>, String>,
 		wait: Option<Wait<D>>,
 	) {

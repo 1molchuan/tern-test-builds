@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-crossbeam-channel.workspace = true
+flume.workspace = true
 # `console::windowless`: omp starts without a console window on Windows;
 # `path::executable`: the login shell.
 stencil-platform.workspace = true
