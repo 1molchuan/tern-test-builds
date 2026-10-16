@@ -7,7 +7,10 @@
 //! determines the container's extent and every item's position. Mounted
 //! children are measured naturally at the container's cross-axis width,
 //! then placed at their model offsets; provisional content cannot resize
-//! the scroll range. After each layout it picks the items within one
+//! the scroll range. A flex container whose items are all mounted and fit
+//! its definite size lays them out as CSS does instead, so items with
+//! `flex-grow` take the free room (a full-screen app filling its page).
+//! After each layout it picks the items within one
 //! reach of what shows ([`crate::visibility::Clips::near`]: a clip extent
 //! of scrolling at the viewport or any clipping ancestor, so a container
 //! nested in an item mounted off screen mounts too), holding the mounted
@@ -260,6 +263,12 @@ impl Virtual {
 	/// The axis items stack along: 1 the block axis, 0 a flex row's inline axis.
 	pub const fn axis(&self) -> usize {
 		self.axis
+	}
+
+	/// Whether every item is mounted: the DOM holds the whole sequence.
+	pub(crate) fn whole(&self) -> bool {
+		let len = self.model.len();
+		self.window == (0..len) && self.elements.len() == len * self.span
 	}
 
 	/// Whether an element is part of the mounted item window or its pin.

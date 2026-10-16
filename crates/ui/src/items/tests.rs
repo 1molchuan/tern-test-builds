@@ -194,6 +194,43 @@ fn a_decoration_before_hidden_items_keeps_its_room() {
 }
 
 #[test]
+fn a_growing_item_takes_the_room_the_others_leave_until_they_overflow() {
+	// A full-screen app's page: a head, then a body that fills the rest.
+	let (mut d, _, c) = scroller(
+		".v{display:flex;flex-direction:column;gap:10px;height:300px;overflow-y:auto}\
+		 .g{flex:1 1 0;min-height:20px}.tall{height:400px}",
+	);
+	d.add_class(c, "v");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..2).map(|k| (k, 0)), |_, _| 40.0);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	let (head, body) = (rows[&0], rows[&1]);
+	d.remove_class(body, "r");
+	d.add_class(body, "g");
+	let settle = |d: &mut Document| {
+		for _ in 0..3 {
+			d.flush();
+		}
+	};
+	settle(&mut d);
+	assert_eq!(d.box_size(body)[1], 250.0, "the body fills what the head leaves");
+	assert_eq!(d.items_total(c), 300.0);
+	assert_eq!(d.scroll_size(c)[1], 300.0, "nothing to scroll");
+
+	d.add_class(head, "tall");
+	settle(&mut d);
+	assert_eq!(d.box_size(head)[1], 400.0, "overflowing, nothing shrinks");
+	assert_eq!(d.box_size(body)[1], 20.0, "nor grows");
+	assert_eq!(d.scroll_size(c)[1], 430.0);
+
+	d.remove_class(head, "tall");
+	settle(&mut d);
+	assert_eq!(d.box_size(body)[1], 250.0, "fitting again, the body fills again");
+	assert_eq!(d.scroll_size(c)[1], 300.0);
+}
+
+#[test]
 fn mounted_items_keep_their_identity_during_a_reorder() {
 	let (mut d, _, c) = scroller("");
 	let mut rows = FxHashMap::default();

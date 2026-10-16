@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 - SVG figures and table charts far down a long chat no longer show as blank boxes
 - Text and icons far down a long chat no longer look jagged or lose their anti-aliasing, most visibly on iPhone after zooming in
 - An image a tool showed while you were in another tab or scrolled up still shows after its file is deleted, instead of "Not found"
+- omp's git screen and its other full-screen apps fill the pane again, instead of squeezing the diff into a few lines and leaving out the list of changes
 
 ## 0.9.1
 

@@ -454,6 +454,8 @@ impl Tree<'_> {
 	/// only the persistent item model for the container's main-axis geometry.
 	/// Natural item sizes remain intact for the model's later measurement
 	/// commit; a provisional size cannot displace another canonical slot.
+	/// The exception is a flex container whose items all fit ([`Self::fills`]):
+	/// it lays them out as CSS does, so growing items take the free room.
 	#[inline(never)]
 	fn virtual_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
 		let virtuals = &self.doc.virtuals[&n];
@@ -536,6 +538,12 @@ impl Tree<'_> {
 				.get_mut(&n)
 				.expect("virtual container")
 				.configure_axis(!vertical, css);
+			if self.fills(n, kind, vertical, &inputs, natural.size, output.size) {
+				// Every item is mounted and placed by the flex algorithm, so
+				// the model's offsets have nothing to correct.
+				self.container_layout(n, kind, inputs, None);
+				return output;
+			}
 			let groups = self.doc.virtuals[&n].groups(&self.doc.nodes[n].children);
 			let origin = if vertical {
 				border.top + padding.top
@@ -586,6 +594,38 @@ impl Tree<'_> {
 			}
 		}
 		output
+	}
+
+	/// Whether virtual flex container `n` lays its items out as the plain flex
+	/// container it is rather than at their natural extents: every item is
+	/// mounted, one grows, and the container's definite border-box `size`
+	/// along its axis has room past the items' `natural` layout. The growing
+	/// items then take that room, as a full-screen app fills a screen
+	/// surface's `main`; nothing shrinks, as everything fits.
+	fn fills(
+		&self,
+		n: NodeId,
+		kind: Kind,
+		vertical: bool,
+		inputs: &LayoutInput,
+		natural: Size<f32>,
+		size: Size<f32>,
+	) -> bool {
+		if kind != Kind::Flex || !self.doc.virtuals[&n].whole() {
+			return false;
+		}
+		let style = &self.doc.nodes[n].layout.data.style;
+		let (known, styled, room) = if vertical {
+			(inputs.known_dimensions.height, style.size.height, size.height - natural.height)
+		} else {
+			(inputs.known_dimensions.width, style.size.width, size.width - natural.width)
+		};
+		(known.is_some() || !styled.is_auto())
+			&& room > 0.0
+			&& self.doc.nodes[n]
+				.children
+				.iter()
+				.any(|&c| self.doc.nodes[c].layout.data.style.flex_grow > 0.0)
 	}
 
 	/// Leaf layout: replaced content, text fields and empty containers.
