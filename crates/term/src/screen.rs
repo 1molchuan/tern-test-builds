@@ -507,6 +507,9 @@ pub struct Screen {
 	last_exit_status:    i32,
 	/// Whether an `OSC 133;C` started a command that has not ended yet.
 	command_running:     bool,
+	/// `OSC 133;D` pops frames the command pushed and left behind (a program
+	/// killed before it could restore the keyboard).
+	command_key_depth:   Option<usize>,
 	/// Desktop notifications (OSC 9/99/777).
 	notifications:       Notifications,
 	/// The notification capabilities advertised to programs.
@@ -662,6 +665,7 @@ impl Screen {
 			prompt_input: None,
 			last_exit_status: 0,
 			command_running: false,
+			command_key_depth: None,
 			notifications: Notifications::new(),
 			notify_support: NotifySupport::default(),
 			status: Records::default(),
@@ -1909,6 +1913,7 @@ impl Screen {
 		self.extra_cursors.clear();
 		self.extra_cursor_color = [ExtraCursorColor::None; 2];
 		self.key_flags = [KeyFlagStack::new(), KeyFlagStack::new()];
+		self.command_key_depth = None;
 		self.last_char = None;
 		self.title_stack.clear();
 		self.pointers[0].reset();

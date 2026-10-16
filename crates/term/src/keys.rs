@@ -1010,6 +1010,22 @@ impl KeyFlagStack {
 		}
 	}
 
+	/// How many flag sets are on the stack.
+	#[must_use]
+	pub(crate) fn depth(&self) -> usize {
+		self
+			.entries
+			.iter()
+			.filter(|entry| *entry & Self::LIVE != 0)
+			.count()
+	}
+
+	/// Pops flag sets until at most `depth` are left; never pushes.
+	pub(crate) fn truncate(&mut self, depth: usize) {
+		let extra = self.depth().saturating_sub(depth);
+		self.pop(u32::try_from(extra).unwrap_or(u32::MAX));
+	}
+
 	/// The reply to `CSI ? u`: `CSI ? flags u` with the flags in force.
 	#[must_use]
 	pub(crate) fn report(&self) -> Vec<u8> {

@@ -511,6 +511,7 @@ impl Screen {
 					);
 				tracing::debug!("shell command started");
 				self.command_running = true;
+				self.command_key_depth = Some(self.key_flags[0].depth());
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
 			},
@@ -535,6 +536,11 @@ impl Screen {
 		}
 		self.command_running = false;
 		self.last_exit_status = exit_status;
+		// Keyboard modes a killed program pushed on the main screen and never
+		// popped go; the shell's own (at or below the depth) stay.
+		if let Some(depth) = self.command_key_depth.take() {
+			self.key_flags[0].truncate(depth);
+		}
 		// A program that died mid-work leaves its report up.
 		self.notifications.set_progress(ProgressState::Unset, 0);
 		self.change_status(|records| records.progress(ProgressState::Unset, 0));
@@ -1530,5 +1536,66 @@ mod tests {
 		// systemd's OSC 3008 is ignored, as in kitty.
 		osc(&mut screen, "\x1b]3008;user=1\x07");
 		assert!(screen.take_events().is_empty());
+	}
+
+	/// What Ctrl+C sends with the screen's keyboard flags.
+	fn ctrl_c(screen: &Screen) -> Vec<u8> {
+		use crate::{
+			keys::{Key, KeyAction, KeyEvent, encode_key},
+			mods::Mods,
+		};
+		let event = KeyEvent {
+			key:             Key::Char('c'),
+			mods:            Mods::CTRL,
+			action:          KeyAction::Press,
+			shifted_key:     None,
+			base_layout_key: None,
+			text:            "",
+		};
+		encode_key(&event, screen.key_flags(), false)
+	}
+
+	#[test]
+	fn command_end_pops_keyboard_flags_the_command_left() {
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07");
+		// The program pushes and is killed before popping.
+		feed(&mut screen, b"\x1b[>1u\x1b[>3u");
+		assert_eq!(ctrl_c(&screen), b"\x1b[99;5u");
+		osc(&mut screen, "\x1b]133;D;137\x07");
+		assert_eq!(screen.key_flags(), 0);
+		assert_eq!(ctrl_c(&screen), b"\x03");
+	}
+
+	#[test]
+	fn command_end_leaves_the_shells_keyboard_flags() {
+		// The shell pushes at its prompt and pops before the command.
+		let mut screen = Screen::new(10, 2);
+		feed(&mut screen, b"\x1b]133;A\x07\x1b[>1u\x1b]133;B\x07\x1b[<u\x1b]133;C\x07");
+		osc(&mut screen, "\x1b]133;D;0\x07");
+		assert_eq!(screen.key_flags(), 0);
+		// Its next prompt pushes again; the end of the next command keeps that.
+		feed(&mut screen, b"\x1b]133;A\x07\x1b[>1u\x1b]133;B\x07");
+		assert_eq!(screen.key_flags(), 1);
+		// It pops only after 133;C: nothing is pushed back at the end.
+		feed(&mut screen, b"\x1b]133;C\x07\x1b[<u");
+		osc(&mut screen, "\x1b]133;D;0\x07");
+		assert_eq!(screen.key_flags(), 0);
+		// A frame pushed at the prompt and kept over the command stays.
+		feed(&mut screen, b"\x1b]133;A\x07\x1b[>1u\x1b]133;B\x07\x1b]133;C\x07\x1b[>3u");
+		osc(&mut screen, "\x1b]133;D;0\x07");
+		assert_eq!(screen.key_flags(), 1);
+	}
+
+	#[test]
+	fn keyboard_flags_stay_without_a_command_end() {
+		let mut screen = Screen::new(10, 2);
+		// No shell integration at all.
+		feed(&mut screen, b"\x1b[>1u");
+		assert_eq!(screen.key_flags(), 1);
+		// A started command that never reports its end.
+		feed(&mut screen, b"\x1b]133;C\x07\x1b[>3u\x1b[0m");
+		assert_eq!(screen.key_flags(), 3);
+		assert_eq!(ctrl_c(&screen), b"\x1b[99;5u");
 	}
 }
