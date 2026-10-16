@@ -834,8 +834,7 @@ impl Prepared {
 				let font = match last {
 					Some((face, font)) if face == found => font,
 					_ => {
-						let font =
-							fonts.instance(found.face, found.weight, found.synthetic, style.size);
+						let font = fonts.instance(found.face, found.weight, found.synthetic, style.size);
 						last = Some((found, font));
 						font
 					},

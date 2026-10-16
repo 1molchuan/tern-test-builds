@@ -42,23 +42,24 @@
 	}
 	/* A pane of a tab that just left the stage, painted once more for its
 	   thumbnail's still (view/thumbs.rs). Its own transform moves it out of
-	   the window; its fragment records inside that transform, so the still
-	   shows it in place. */
+	   the window, where no pointer reaches it (hit tests map through the
+	   transform), so it needs no `pointer-events: none`, which every element
+	   in it would inherit; its fragment records inside that transform, so the
+	   still shows it in place. What arrived shows as arrived, as a block scrolled
+	   back does (`.sf-back`): a parked pane laid out out of sight for its
+	   card's face (view/park/face.rs) holds its animations (`.sf-paused`), so
+	   messages it mounts then would otherwise stay at their first, invisible
+	   frame. Its descendants' animations run 60s in, as
+	   `animation-delay: -60s !important` on `.tn-pane.off.still *` would,
+	   without restyling every element of the pane as `.still` toggles. */
 	&.off.still {
 		display: flex;
 		transform: translateX(-30000px);
-		pointer-events: none;
+		-stencil-descendant-animation-delay: -60s;
 	}
 	&.leaving {
 		pointer-events: none;
 	}
-}
-/* A still shows what arrived as arrived, as a block scrolled back does
-   (`.sf-back`): a parked pane laid out out of sight for its card's face
-   (view/park/face.rs) holds its animations (`.sf-paused`), so messages it
-   mounts then would otherwise stay at their first, invisible frame. */
-.tn-pane.off.still * {
-	animation-delay: -60s !important;
 }
 .tn-head {
 	position: relative;

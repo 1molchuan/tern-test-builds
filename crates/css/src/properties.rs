@@ -286,6 +286,9 @@ properties! {
 		AnimationDirection => "animation-direction", "normal", false, false, None;
 		AnimationFillMode => "animation-fill-mode", "none", false, false, None;
 		AnimationPlayState => "animation-play-state", "running", false, false, None;
+		// Overrides the descendants' `animation-delay` (`stencil_ui::anim`).
+		StencilDescendantAnimationDelay =>
+			"-stencil-descendant-animation-delay", "none", false, false, None;
 		WillChange => "will-change", "auto", false, false, Composite;
 		CaretColor => "caret-color", "auto", true, true, Paint;
 		ScrollbarWidth => "scrollbar-width", "auto", false, false, Layout;
@@ -1104,7 +1107,8 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		| P::StencilParticles
 		| P::StencilFollow
 		| P::StencilFollowTarget
-		| P::StencilSquash => crate::native::property(property, input),
+		| P::StencilSquash
+		| P::StencilDescendantAnimationDelay => crate::native::property(property, input),
 		P::MixBlendMode => kw(input, BLEND),
 		P::ClipPath => clip_path(input),
 		P::Zoom => zoom(input),

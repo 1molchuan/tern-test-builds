@@ -8,10 +8,12 @@
 //! caller's thread between those phases, when it holds the only handle. A
 //! frame records the fragment canvases rendered on the caller's thread,
 //! then the root canvas and the final blit (a side render: its scratch
-//! canvas) into one command encoder, finished and submitted once; only
-//! fragment canvases rendered on planning threads add command buffers of
-//! their own, submitted before it (after a buffer holding the levels below
-//! them). The GPU frame timer's start timestamp goes to the first fragment
+//! canvas) into one command encoder, finished and submitted once, after one
+//! holding the frame-data copies of those canvases (when a fragment canvas
+//! drew), so the copies never split the passes; only fragment canvases
+//! rendered on planning threads add command buffers of their own,
+//! submitted before it (after a buffer holding the levels below them). The
+//! GPU frame timer's start timestamp goes to the first fragment
 //! canvas in submission order; when it begins no pass (or none plans) the
 //! root canvas's first pass or the blit takes it, and the passes of the
 //! other fragment canvases then precede the timed span.
@@ -1585,9 +1587,10 @@ impl Renderer {
 		}
 		let blit_params = self.root.push_fparams(blit);
 		// After the fragment canvases rendered on this thread, in their
-		// encoder: the frame finishes one command buffer.
+		// encoder: the frame finishes one command buffer of passes (after
+		// one of their uploads).
 		let mut encoder = rendered.take_encoder(&gpu.device, "stencil frame");
-		self.root.upload(&self.sh, &gpu.device, &mut encoder);
+		rendered.upload(&mut self.root, &self.sh, &gpu.device, &mut encoder);
 		drop(span);
 		// The fragment canvases' share is `fragments_ms` (`plan_into`).
 		let t = &mut self.root.timings;
@@ -1643,7 +1646,6 @@ impl Renderer {
 		if let Some(timer) = &self.gpu_timer {
 			timer.resolve(&mut encoder);
 		}
-		self.root.finish_upload(&encoder);
 		self.fragments.submit(&gpu.queue, rendered, encoder, own);
 		self.root.timings.passes = passes;
 		if let Some(timer) = &mut self.gpu_timer {
@@ -1730,7 +1732,7 @@ impl Renderer {
 			});
 		let mut encoder = rendered.take_encoder(&gpu.device, label);
 		let canvas = &mut self.scratch[i].canvas;
-		canvas.upload(&self.sh, &gpu.device, &mut encoder);
+		rendered.upload(canvas, &self.sh, &gpu.device, &mut encoder);
 		let env = Env { sh: &self.sh, frags: &views };
 		canvas.timings.passes = rendered.passes + canvas.encode(env, &mut encoder, &mut None);
 		(encoder, i, rendered)
@@ -1749,7 +1751,6 @@ impl Renderer {
 		let frame = self.sh.frame;
 		let scratch = &mut self.scratch[i];
 		scratch.used = frame;
-		scratch.canvas.finish_upload(&encoder);
 		// `side_render` counted the scratch canvas's passes after theirs.
 		let own = scratch.canvas.timings.passes - rendered.passes;
 		self.fragments.submit(&gpu.queue, rendered, encoder, own);

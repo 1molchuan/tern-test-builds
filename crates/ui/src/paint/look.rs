@@ -178,7 +178,8 @@ impl Look {
 
 	/// The look cached for `n`'s computed style, if it is up to date.
 	pub fn cached(n: &Node) -> Option<Self> {
-		if n.paint
+		if n
+			.paint
 			.style
 			.as_ref()
 			.is_some_and(|style| Rc::ptr_eq(style, &n.style.computed))

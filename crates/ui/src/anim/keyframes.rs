@@ -32,6 +32,19 @@ macro_rules! list {
 	};
 }
 
+/// Whether every CSS animation of `anim` runs with the delay `style`'s
+/// `animation-delay` gives it, or `delay` (ms) when that replaces them all
+/// ([`update`]).
+pub fn timed_with(anim: &NodeAnim, style: &ComputedStyle, delay: Option<f64>) -> bool {
+	let delays = list!(style, AnimationDelay, Times);
+	anim.effects.iter().all(|e| match e.kind {
+		Kind::Css { position, .. } => {
+			e.timing.delay == delay.unwrap_or_else(|| secs_to_ms(cycle(delays, position, 0.0)))
+		},
+		_ => true,
+	})
+}
+
 /// Whether the style names no animation.
 pub fn no_animations(style: &ComputedStyle) -> bool {
 	list!(style, AnimationName, AnimationNames)
@@ -42,12 +55,15 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// Synchronizes the element's CSS animations with `new`'s `animation-*`
 /// lists: animations are matched by name (and occurrence among equal names);
 /// matched ones keep running with updated timing and play state, new names
-/// start at `now`, and dropped names are canceled.
+/// start at `now`, and dropped names are canceled. `delay` (ms), an
+/// ancestor's `-stencil-descendant-animation-delay`, replaces every entry
+/// of `animation-delay`.
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,
 	now: f64,
 	new: &ComputedStyle,
+	delay: Option<f64>,
 	keyframes: impl Fn(&str) -> Option<&'k Keyframes>,
 ) {
 	let names = list!(new, AnimationName, AnimationNames);
@@ -86,7 +102,7 @@ pub fn update<'k>(
 			.count();
 		let timing = Timing {
 			duration:   secs_to_ms(cycle(durations, position, 0.0)),
-			delay:      secs_to_ms(cycle(delays, position, 0.0)),
+			delay:      delay.unwrap_or_else(|| secs_to_ms(cycle(delays, position, 0.0))),
 			easing:     TimingFunction::Linear,
 			fill:       match cycle(fills, position, Keyword::None) {
 				Keyword::Forwards => Fill::Forwards,

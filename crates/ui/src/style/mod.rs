@@ -142,8 +142,15 @@ struct NodeCache {
 	defer_hidden:      bool,
 	/// A hidden pass omitted the descendants.
 	deferred:          bool,
-	/// The omitted pass lost nonlocal cascade or selector invalidation.
+	/// An omitted pass recomputed everything (sheets or environment).
 	deferred_full:     bool,
+	/// An omitted pass re-matched every descendant (a feature a universal
+	/// subject's ancestor compound tests changed, a move).
+	deferred_rematch:  bool,
+	/// What the omitted passes changed in the element's computed style, which
+	/// the children last resolved under the style before: the reveal
+	/// recascades only what that reaches, as one change.
+	deferred_change:   Change,
 	/// Descendant invalidation subjects active when a hidden pass omitted
 	/// the descendants (a hover or focus change on the boundary or above):
 	/// on resolution they re-match only the descendants they reach, not the
@@ -159,6 +166,9 @@ struct NodeCache {
 	/// Moved out of a deferred subtree: its old parent may have unpublished
 	/// inheritance and selector changes.
 	deferred_move:     bool,
+	/// An ancestor's `-stencil-descendant-animation-delay` changed: the
+	/// element's CSS animations are retimed ([`retime_below`]).
+	retime:            bool,
 	/// Matched rules (element and pseudo-elements), ascending priority.
 	matched:           Vec<Matched>,
 	/// Inputs of the last match.
@@ -810,6 +820,38 @@ struct Change {
 	prune:   Option<Longhands>,
 }
 
+impl Change {
+	/// This change followed by `later`, as children that saw neither take
+	/// them: everything either changed.
+	fn then(self, later: Self) -> Self {
+		if !self.changed {
+			return later;
+		}
+		if !later.changed {
+			return self;
+		}
+		Self {
+			changed: true,
+			vars:    VarMask(self.vars.0 | later.vars.0),
+			inherit: self.inherit || later.inherit,
+			prune:   self
+				.prune
+				.zip(later.prune)
+				.map(|(a, b)| std::array::from_fn(|i| a[i] | b[i])),
+		}
+	}
+}
+
+/// Whether a change of the longhands in `set` reaches the children: one is
+/// inherited, explicitly inherited somewhere, or `display` ([`diff`]).
+fn reaches_children(doc: &Document, set: &Longhands) -> bool {
+	let mut reaches = false;
+	for_each_longhand(set, |p| {
+		reaches |= p.inherited() || doc.styles.explicit_inherit[p as usize] || p == Property::Display;
+	});
+	reaches
+}
+
 /// Restyle walk state.
 #[derive(Debug, Default)]
 struct Walk {
@@ -916,7 +958,9 @@ impl Walk {
 	) {
 		if self.shared.len() < SHARED {
 			let matched = matched.to_vec();
-			self.shared.push(Shared { matched, parent, style, blockify, first, viewport });
+			self
+				.shared
+				.push(Shared { matched, parent, style, blockify, first, viewport });
 			return;
 		}
 		let entry = &mut self.shared[self.oldest];
@@ -1082,9 +1126,10 @@ impl Document {
 			Some(root) => root,
 			// Nothing above omitted `node`'s inputs, and the restyle above left
 			// its subtree current: a forced pass would find nothing to replay.
-			None if !self.styles.dirty
-				&& self.styles.hiding_dirty.is_empty()
-				&& !replays_below(self, node) =>
+			None
+				if !self.styles.dirty
+					&& self.styles.hiding_dirty.is_empty()
+					&& !replays_below(self, node) =>
 			{
 				return;
 			},
@@ -1337,26 +1382,16 @@ pub(crate) fn moving(doc: &mut Document, node: NodeId) {
 /// Invalidation that would be lost by omitting a boundary's children.
 #[derive(Clone, Copy)]
 struct DeferredPlan {
+	/// Everything below recomputes ([`Pass::full`]).
 	full:    bool,
+	/// Every descendant re-matches.
+	rematch: bool,
+	/// What the boundary's restyle changed.
+	change:  Change,
+	/// A descendant is dirty.
 	dirty:   bool,
+	/// The boundary's display before this pass.
 	display: Option<Keyword>,
-}
-
-/// Whether the only changed input relevant to descendants is display.
-fn only_display(doc: &Document, change: Change) -> bool {
-	if !change.vars.is_empty() {
-		return false;
-	}
-	let Some(changed) = change.prune else {
-		return false;
-	};
-	let mut only = true;
-	for_each_longhand(&changed, |p| {
-		if p != Property::Display && (p.inherited() || doc.styles.explicit_inherit[p as usize]) {
-			only = false;
-		}
-	});
-	only
 }
 
 /// Records sparse animation work beneath an omitted boundary, without
@@ -1377,10 +1412,44 @@ pub(crate) fn deferred_animation(doc: &mut Document, node: NodeId) {
 	}
 }
 
+/// Marks the elements below `node` that have CSS animations to be retimed
+/// ([`anim::retime`]) after `node`'s `-stencil-descendant-animation-delay`
+/// changed: what an `animation-delay` rule on `node *` would restyle every
+/// descendant for, only these update, when the walk reaches them (this pass,
+/// or on the reveal of a hidden boundary on the way, as any dirty path).
+fn retime_below(doc: &mut Document, node: NodeId) {
+	let mut stack = doc.nodes[node].children.clone();
+	let mut marked = false;
+	while let Some(id) = stack.pop() {
+		let n = &mut doc.nodes[id];
+		// The rule it stands for matches elements, not pseudo-elements.
+		if n.pseudo.is_some() || n.is_text() {
+			continue;
+		}
+		stack.extend_from_slice(&n.children);
+		if !anim::has_css_animations(&n.anim) {
+			continue;
+		}
+		n.style.cache.retime = true;
+		n.dirty.insert(Dirty::ANIMATED);
+		marked = true;
+		let mut at = n.parent;
+		while let Some(p) = at.filter(|&p| p != node) {
+			let n = &mut doc.nodes[p];
+			n.dirty.insert(Dirty::DESCENDANT);
+			at = n.parent;
+		}
+	}
+	if marked {
+		doc.nodes[node].dirty.insert(Dirty::DESCENDANT);
+	}
+}
+
 /// Omits hidden children without discarding sparse dirty paths or promoting
-/// a display-only hide/show into a full subtree cascade. Active descendant
-/// invalidation subjects (a hidden pane losing `:hover`) are kept for the
-/// reveal, which re-matches only what they reach.
+/// the boundary's own changes (a hide/show, inherited values) into a full
+/// subtree cascade: the reveal recascades what their union reaches. Active
+/// descendant invalidation subjects (a hidden pane losing `:hover`) are kept
+/// for the reveal, which re-matches only what they reach.
 fn defer_children(
 	doc: &mut Document,
 	node: NodeId,
@@ -1400,9 +1469,11 @@ fn defer_children(
 	}
 	cache.deferred = has_children;
 	cache.deferred_full |= plan.full;
+	cache.deferred_rematch |= plan.rematch;
+	cache.deferred_change = cache.deferred_change.then(plan.change);
 	cache.deferred_dirty |= plan.dirty;
-	if cache.deferred_full {
-		// The full replay re-matches everything the subjects reach.
+	if cache.deferred_full || cache.deferred_rematch {
+		// The replay re-matches everything the subjects reach.
 		cache.deferred_subjects.clear();
 	} else if has_children {
 		for (subject, root) in &walk.subjects {
@@ -1684,6 +1755,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	} else {
 		(false, false)
 	};
+	// Its CSS animations are retimed for an ancestor's changed
+	// `-stencil-descendant-animation-delay` ([`retime_below`]).
+	let retime = std::mem::take(&mut doc.nodes[node].style.cache.retime);
 	let n = &doc.nodes[node];
 	// Below an element whose features an ancestor compound tests, what
 	// matches one of those selectors' subjects re-matches.
@@ -1739,6 +1813,8 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			let subjects = walk.subjects.len();
 			let deferred = DeferredPlan {
 				full:    false,
+				rematch: false,
+				change:  Change::default(),
 				dirty:   flags.contains(Dirty::DESCENDANT),
 				display: n.style.computed.keyword(Property::Display),
 			};
@@ -1758,13 +1834,15 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let rematch = pass.rematch || resibling || subject;
 	let mut need_cascade = recascade || !styled || cascade_dirty;
 	let subjects = walk.subjects.len();
+	let mut moved = false;
+	let mut rules_changed = false;
 	if rematch || style_dirty {
 		let mut matched = std::mem::take(&mut walk.matched);
 		sheet::match_rules(doc, node, &walk.bloom, &mut matched);
 		let n = &doc.nodes[node];
 		let sig = MatchSig::capture(n);
 		let cache = &n.style.cache;
-		let moved = cache.sig.parent != sig.parent;
+		moved = cache.sig.parent != sig.parent;
 		// A changed feature that an ancestor compound tests re-matches the
 		// descendants matching those selectors' subjects; a new or moved
 		// element (or a universal subject not tied to a keyed compound by
@@ -1787,7 +1865,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
 		// SVG elements may have presentational hints from changed attributes.
 		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
-		let rules_changed = cache.matched != matched;
+		rules_changed = cache.matched != matched;
 		if rules_changed || has_inline || cache.had_inline || hinted {
 			need_cascade = true;
 		}
@@ -1912,6 +1990,16 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let base = Rc::clone(&doc.nodes[node].style.base);
 		anim::style_changed(doc, node, None, &base);
 	}
+	// Unless the CSS animations were just updated against the base style, an
+	// ancestor's changed `-stencil-descendant-animation-delay`, or a move under
+	// another, retimes them.
+	let synced = base_changed || (need_cascade && pass.fresh) || (!need_cascade && resume_animation);
+	let retimed =
+		!synced && styled && (retime || (moved && anim::retimes_after_move(&doc.nodes, node)));
+	if retimed {
+		anim::retime(doc, node);
+	}
+	let animated = animated || retimed;
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
 	walk.revealed |= display_before == Some(Keyword::None)
@@ -1920,24 +2008,38 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 			.computed
 			.is(Property::Display, Keyword::None);
 
-	// Pseudo-element styles read the element's matched rules (unchanged
-	// without a re-match), its attributes (`attr()`; a change marks it) and,
+	// Pseudo-element styles read the element's matched rules (a re-match
+	// that finds the same ones leaves them), the sheets' initial style, and,
 	// as their parent, its computed style the way its children's cascades
 	// do: a change of no inherited, explicitly inherited or custom property
 	// and not of `display` (`change.inherit` false) leaves them as they are,
 	// unless one reads the viewport (a resize re-cascades the element).
-	if style_dirty
-		|| rematch
+	// Generated text also reads the element's attributes (`attr()`; a change
+	// marks it).
+	// Generated children exist only for the pseudo-elements styled at the
+	// last synchronization: a host with none before or after has nothing to
+	// synchronize (no child list to search).
+	let generated =
+		|s: &NodeStyle| s.before.is_some() || s.after.is_some() || s.marker.is_some();
+	let pseudo = !styled
+		|| pass.full
+		|| rules_changed
 		|| change.inherit
-		|| (need_cascade && pseudo_reads_viewport(&doc.nodes[node].style))
-	{
+		|| (need_cascade && pseudo_reads_viewport(&doc.nodes[node].style));
+	let had = generated(&doc.nodes[node].style);
+	if pseudo {
 		update_pseudo_styles(doc, node);
+	}
+	if (pseudo || style_dirty) && (had || generated(&doc.nodes[node].style)) {
 		sync_generated(doc, node);
 	}
 
 	let deferred = DeferredPlan {
-		full:    pass.full || rematch_children || (change.inherit && !only_display(doc, change)),
-		dirty:   flags.contains(Dirty::DESCENDANT),
+		full: pass.full,
+		rematch: rematch_children,
+		change,
+		// Retimed animations below ([`retime_below`]) mark it too.
+		dirty: doc.nodes[node].dirty.contains(Dirty::DESCENDANT),
 		display: display_before,
 	};
 	if defer_children(doc, node, pass.force, subjects, deferred, walk) {
@@ -1947,18 +2049,30 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let cache = &mut doc.nodes[node].style.cache;
 	let replay = std::mem::take(&mut cache.deferred);
 	let replay_full = std::mem::take(&mut cache.deferred_full);
+	let replay_rematch = std::mem::take(&mut cache.deferred_rematch);
+	let replay_change = std::mem::take(&mut cache.deferred_change);
 	let replay_dirty = std::mem::take(&mut cache.deferred_dirty);
 	let replay_subjects = std::mem::take(&mut cache.deferred_subjects);
 	let previous_display = cache.deferred_display.take();
-	if replay && !replay_full && previous_display == display && only_display(doc, change) {
-		// None was never published below this boundary. Restoring the same
-		// display needs no blockification/inheritance walk through clean nodes.
-		change.inherit = false;
-		change.prune = None;
-	} else if replay && !replay_full && previous_display != display {
-		// A demand read while hidden must publish blockification under none,
-		// even when the boundary's own computed style did not change this pass.
-		change.inherit = true;
+	if replay && !replay_full {
+		// The children last resolved under the style before the first omitted
+		// change: they take everything changed since as one change.
+		change = replay_change.then(change);
+		if let Some(prune) = &mut change.prune {
+			// `none` was never published below this boundary: only a display
+			// other than the one they resolved under reaches them (a demand
+			// read while hidden publishes blockification under `none`).
+			let i = Property::Display as usize;
+			if previous_display == display {
+				prune[i / 64] &= !(1 << (i % 64));
+			} else {
+				prune[i / 64] |= 1 << (i % 64);
+			}
+			change.inherit = !change.vars.is_empty() || reaches_children(doc, prune);
+		} else if previous_display != display {
+			change.changed = true;
+			change.inherit = true;
+		}
 	}
 	if replay_dirty {
 		doc.nodes[node].dirty.insert(Dirty::DESCENDANT);
@@ -1986,7 +2100,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	};
 	let plan = ChildPlan {
 		full: pass.full || replay_full,
-		rematch: rematch_children,
+		rematch: rematch_children || replay_rematch,
 		siblings_changed,
 		edge_changed,
 		change,
@@ -2331,6 +2445,10 @@ fn finalize(
 		crate::visibility::styled(doc, node, was, is);
 	}
 	restyled_boundary(doc, node, &old, &computed);
+	let delay = Property::StencilDescendantAnimationDelay;
+	if !first && old.get(delay) != computed.get(delay) {
+		retime_below(doc, node);
+	}
 	let style = &mut doc.nodes[node].style;
 	style.last_change = invalidation;
 	style.computed = computed;

@@ -600,7 +600,8 @@ Longhands you leave out reset to their initial value.
 ### Stencil extensions
 
 Properties prefixed `-stencil-` drive native effects that CSS has no word for. They are Tern's engine features, not
-web standards; Tern's own sheets use only `-stencil-time` and `-stencil-particles` today.
+web standards; Tern's own sheets use only `-stencil-time`, `-stencil-particles` and
+`-stencil-descendant-animation-delay` today.
 
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |
@@ -622,6 +623,7 @@ web standards; Tern's own sheets use only `-stencil-time` and `-stencil-particle
 | `-stencil-follow` | `none` \| `follow(<frequency> <damping> <response>)` | `none` | no | yes | Spring-follows `-stencil-follow-target` instead of jumping to it. |
 | `-stencil-follow-target` | `<length> <length>` | `0 0` | no | yes | Translation the follower moves toward (x y). |
 | `-stencil-squash` | `<number>` 0–0.15 | `0` | no | yes | Squash and stretch from the follower's acceleration. |
+| `-stencil-descendant-animation-delay` | `none` \| `<time>` | `none` | no | no | Runs the CSS animations of every descendant element (not pseudo-elements) as if each entry of their `animation-delay` were this time, as `animation-delay: <time> !important` on `X *` would, without restyling the descendants: changing it updates only those with CSS animations. The nearest ancestor setting it wins; their computed `animation-delay` stays their own. |
 
 ```css
 .my-answer {

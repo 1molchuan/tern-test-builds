@@ -229,9 +229,7 @@ fn custom_properties(
 			let value = match raw.trim() {
 				"initial" => None,
 				"inherit" | "unset" => get(name).map(Cow::Borrowed),
-				raw if css::contains_var(raw) => {
-					css::substitute_vars(raw, &lookup).map(Cow::Owned)
-				},
+				raw if css::contains_var(raw) => css::substitute_vars(raw, &lookup).map(Cow::Owned),
 				raw => Some(Cow::Borrowed(raw)),
 			};
 			(name, value)
@@ -324,6 +322,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	// or the undeclared style's leaves its group shared.
 	let mut declared_values = DECLARED_VALUES.take();
 	let mut declared_zoom = None;
+	let mut declared_size = None;
 	let mut fresh: Longhands = [0; WORDS];
 	// Longhands whose value is the parent's.
 	let mut inherited: Longhands = std::array::from_fn(|w| INHERITED[w] & !declared.mask[w]);
@@ -365,7 +364,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 					fresh[word] |= bit;
 					match p {
 						Property::Zoom => declared_zoom = Some(value),
-						Property::FontSize => *values.get_mut(p) = value,
+						Property::FontSize => declared_size = Some(value),
 						_ => declared_values.push((p, value)),
 					}
 				},
@@ -403,14 +402,17 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	}
 	let parent_size = parent.font_size() * rezoom;
 	let mut units = Units::new(parent_size, input.viewport, zoom);
-	if is_fresh(Property::FontSize)
-		&& let Value::Length(l) = values.get_mut(Property::FontSize)
-	{
-		// Percentages of the parent's size are left for `resolve`.
-		units.cx.percent_base = parent_size;
-		length(l, &mut units);
-		*l = Length::Px(l.resolve(&units.cx));
-		units.cx.percent_base = 0.0;
+	// Stored once absolute: a size equal to the parent's keeps the font group
+	// shared.
+	if let Some(mut size) = declared_size {
+		if let Value::Length(l) = &mut size {
+			// Percentages of the parent's size are left for `resolve`.
+			units.cx.percent_base = parent_size;
+			length(l, &mut units);
+			*l = Length::Px(l.resolve(&units.cx));
+			units.cx.percent_base = 0.0;
+		}
+		values.set(Property::FontSize, size);
 	}
 	units.cx.em = match values.get(Property::FontSize) {
 		Value::Length(Length::Px(px)) => *px,

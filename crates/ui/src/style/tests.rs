@@ -1739,6 +1739,84 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 }
 
 #[test]
+fn an_inherited_change_while_hidden_reaches_the_subtree_on_show_without_restyling_it() {
+	let mut doc = doc_with(
+		".pane{display:block}.pane.off{display:none}.pane.still{pointer-events:none}",
+	);
+	let body = doc.body();
+	let pane = el(&mut doc, body, Tag::Div, "pane still");
+	let leaf = el(&mut doc, pane, Tag::Div, "");
+	let deep = el(&mut doc, leaf, Tag::Span, "");
+	fillers(&mut doc, pane, 20);
+	doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+	restyle(&mut doc);
+	let events = |doc: &Document, n| doc.node(n).style.computed.keyword(Property::PointerEvents);
+	assert_eq!(events(&doc, deep), Some(Keyword::None));
+	// Hidden as the inherited value changes, then shown: one change to replay.
+	doc.add_class(pane, "off");
+	doc.remove_class(pane, "still");
+	restyle(&mut doc);
+	assert!(!doc.node(pane).style.cache.deferred_full);
+	doc.work_trace = Some(crate::WorkTrace::default());
+	doc.remove_class(pane, "off");
+	restyle(&mut doc);
+	let trace = doc.work_trace.take().expect("trace");
+	assert_eq!(trace.restyled, [pane], "the subtree takes the value over");
+	assert_eq!(events(&doc, leaf), Some(Keyword::Auto));
+	assert_eq!(events(&doc, deep), Some(Keyword::Auto));
+}
+
+#[test]
+fn a_descendant_animation_delay_times_like_an_important_rule_restyling_only_its_holder() {
+	const CSS: &str = ".pane{display:block}.pane.off{display:none}
+		.fade{animation:fade 1s linear both}.spin{animation:fade 300ms linear 50ms infinite}
+		@keyframes fade{from{opacity:0}to{opacity:1}}";
+	let fixture = |still: &str| {
+		let mut doc = doc_with(&format!("{CSS}{still}"));
+		let body = doc.body();
+		let pane = el(&mut doc, body, Tag::Div, "pane");
+		let fade = el(&mut doc, pane, Tag::Div, "fade");
+		let spin = el(&mut doc, fade, Tag::Div, "spin");
+		fillers(&mut doc, pane, 20);
+		doc.set_hidden_styles(pane, HiddenStyles::Deferred);
+		restyle(&mut doc);
+		(doc, [pane, fade, spin])
+	};
+	let (mut rule, r) = fixture(".pane.still *{animation-delay:-60s !important}");
+	let (mut engine, e) = fixture(".pane.still{-stencil-descendant-animation-delay:-60s}");
+	let opacity = |doc: &Document, n: NodeId| doc.node(n).style.computed.number(Property::Opacity);
+	// Runs `step` on both documents, compares the animated values and
+	// returns what the engine's restyle restyled and its fade's opacity.
+	let mut run = |step: &dyn Fn(&mut Document, NodeId)| {
+		engine.work_trace = Some(crate::WorkTrace::default());
+		for (doc, pane) in [(&mut rule, r[0]), (&mut engine, e[0])] {
+			step(doc, pane);
+			crate::anim::tick(doc);
+			restyle(doc);
+		}
+		for (&a, &b) in r[1..].iter().zip(&e[1..]) {
+			assert_eq!(opacity(&rule, a), opacity(&engine, b));
+		}
+		(engine.work_trace.take().expect("trace").restyled, opacity(&engine, e[1]))
+	};
+	run(&|doc, _| doc.now = 100.0);
+	let (restyled, fade) = run(&|doc, pane| doc.add_class(pane, "still"));
+	assert_eq!(restyled, [e[0]], "only the holder restyles");
+	assert_eq!(fade, Some(1.0), "arrived");
+	// Hidden as the still ends, shown again while the fade would still run.
+	run(&|doc, pane| {
+		doc.remove_class(pane, "still");
+		doc.add_class(pane, "off");
+	});
+	let (restyled, fade) = run(&|doc, pane| {
+		doc.now = 400.0;
+		doc.remove_class(pane, "off");
+	});
+	assert_eq!(restyled, [e[0]], "the reveal retimes without restyling");
+	assert!(fade.is_some_and(|o| o > 0.0 && o < 1.0), "running again: {fade:?}");
+}
+
+#[test]
 fn deferred_display_demand_and_changed_display_publish_blockification() {
 	let mut doc = doc_with(".pane{display:flex}.pane.off{display:none}.pane.block{display:block}");
 	let body = doc.body();

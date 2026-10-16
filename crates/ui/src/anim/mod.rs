@@ -497,7 +497,8 @@ fn update<'k>(
 		return false;
 	}
 	let shown = !new.is(Property::Display, Keyword::None);
-	let rendered = shown && !hidden_by_ancestor(nodes, node);
+	let (hidden, delay) = if shown { ancestors(nodes, node) } else { (true, None) };
+	let rendered = !hidden;
 	// Out of sight only behind a hidden opted-in boundary: the retained
 	// subtree keeps its effects for the reveal ([`hide_deferred`]).
 	let retained = shown && !rendered && crate::style::hidden_boundary(nodes, node);
@@ -517,7 +518,7 @@ fn update<'k>(
 		if let Some(old) = old {
 			transition::update(anim, &mut state.next_id, now, old, new, &settings);
 		}
-		keyframes::update(anim, &mut state.next_id, now, new, lookup);
+		keyframes::update(anim, &mut state.next_id, now, new, delay, lookup);
 		anim.effects.sort_by_key(Effect::order);
 	} else if !retained {
 		// Unrendered elements lose their CSS transitions and animations; WAAPI
@@ -625,19 +626,64 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 	}
 }
 
-/// Whether an ancestor's computed style is `display: none`.
-fn hidden_by_ancestor(nodes: &Nodes, node: NodeId) -> bool {
-	let mut at = nodes.get(node).and_then(|n| n.parent);
+/// Whether an ancestor's computed style is `display: none`, and, for an
+/// element (not a generated pseudo-element), the delay (ms) the nearest
+/// ancestor's `-stencil-descendant-animation-delay` gives its CSS
+/// animations (meaningful only when no ancestor hides it).
+fn ancestors(nodes: &Nodes, node: NodeId) -> (bool, Option<f64>) {
+	let Some(n) = nodes.get(node) else {
+		return (false, None);
+	};
+	let mut delay = None;
+	let mut seek = n.pseudo.is_none();
+	let mut at = n.parent;
 	while let Some(id) = at {
 		let Some(n) = nodes.get(id) else {
-			return false;
+			return (false, delay);
 		};
-		if n.style.computed.is(Property::Display, Keyword::None) {
-			return true;
+		let style = &n.style.computed;
+		if style.is(Property::Display, Keyword::None) {
+			return (true, delay);
+		}
+		if seek && let Value::Time(secs) = style.get(Property::StencilDescendantAnimationDelay) {
+			delay = Some(timing::secs_to_ms(*secs));
+			seek = false;
 		}
 		at = n.parent;
 	}
-	false
+	(false, delay)
+}
+
+/// Re-runs element `node`'s CSS animation update against its unchanged base
+/// style after an ancestor's `-stencil-descendant-animation-delay` changed
+/// (or it moved under another one), as the style change an
+/// `animation-delay` rule on it would make; the caller applies the overlay.
+pub(crate) fn retime(doc: &mut Document, node: NodeId) {
+	let base = Rc::clone(&doc.nodes[node].style.base);
+	let styles = &doc.styles;
+	update(&mut doc.nodes, &mut doc.anim, doc.now, node, None, &base, |name| styles.keyframes(name));
+}
+
+/// Whether element `node` has CSS animations, which a change of an
+/// ancestor's `-stencil-descendant-animation-delay` retimes ([`retime`]).
+pub(crate) fn has_css_animations(anim: &NodeAnim) -> bool {
+	anim
+		.effects
+		.iter()
+		.any(|e| matches!(e.kind, Kind::Css { .. }))
+}
+
+/// Whether element `node`, moved with its base style unchanged, renders
+/// under a `-stencil-descendant-animation-delay` its CSS animations were not
+/// timed with: it then needs [`retime`], as moving it into or out of the
+/// reach of an `animation-delay` rule would restyle it.
+pub(crate) fn retimes_after_move(nodes: &Nodes, node: NodeId) -> bool {
+	let n = &nodes[node];
+	if !has_css_animations(&n.anim) {
+		return false;
+	}
+	let (hidden, delay) = ancestors(nodes, node);
+	!hidden && !keyframes::timed_with(&n.anim, &n.style.base, delay)
 }
 
 /// Outcome of [`refresh`].

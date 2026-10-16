@@ -513,7 +513,8 @@ pub fn close_track(track: &mut Track, easing: TimingFunction) {
 }
 
 /// Whether keyframes may animate `property` (animation and transition
-/// settings, `display` and `all` are ignored, as in CSS Animations 1).
+/// settings, `-stencil-descendant-animation-delay` among them, `display`
+/// and `all` are ignored, as in CSS Animations 1).
 pub const fn keyframe_property(property: Property) -> bool {
 	use Property as P;
 	!matches!(
@@ -533,6 +534,7 @@ pub const fn keyframe_property(property: Property) -> bool {
 			| P::AnimationDirection
 			| P::AnimationFillMode
 			| P::AnimationPlayState
+			| P::StencilDescendantAnimationDelay
 	)
 }
 

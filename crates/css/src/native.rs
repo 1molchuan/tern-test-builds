@@ -20,6 +20,7 @@ use stencil_color::Rgba;
 
 use crate::{
 	ColorStop, FilterFn, Image, Length, Property, Value,
+	keywords::Keyword,
 	values::{self, PResult, invalid},
 };
 
@@ -437,6 +438,17 @@ pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 				return invalid("squash must be in [0, 0.15]");
 			}
 			Value::Number(n)
+		},
+		P::StencilDescendantAnimationDelay => {
+			if none(input) {
+				Value::Keyword(Keyword::None)
+			} else {
+				let t = values::time(input)?;
+				if !t.is_finite() {
+					return invalid("time must be finite");
+				}
+				Value::Time(t)
+			}
 		},
 		_ => return invalid("not a native effect property"),
 	})

@@ -130,6 +130,7 @@ const GROUPS: [&[Property]; 32] = {
 			P::AnimationDirection,
 			P::AnimationFillMode,
 			P::AnimationPlayState,
+			P::StencilDescendantAnimationDelay,
 		],
 		&[
 			P::ScrollbarWidth,

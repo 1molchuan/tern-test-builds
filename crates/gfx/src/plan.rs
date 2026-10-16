@@ -328,11 +328,15 @@ impl DispSpace {
 }
 
 /// Appends the passes of a surface drawing `segs` into `target`: one pass
-/// per draw segment, the work of op segments between them. The target's
-/// clear rides on its first drawing pass, and gets a pass of its own only
-/// before an op that touches the target or, with nothing drawn, at the end
-/// (a recycled target holds stale pixels). A pass that neither clears nor
-/// draws is not emitted.
+/// per draw segment, the work of op segments between them. An op segment
+/// that neither touches the target nor overwrites a texture the pass
+/// before it draws runs before that pass instead, and the draws after it
+/// join the pass (the same commands in the same order per damage rect,
+/// which are disjoint, without ending the pass). The target's clear rides
+/// on its first drawing pass, and gets a pass of its own only before an op
+/// that touches the target or, with nothing drawn, at the end (a recycled
+/// target holds stale pixels). A pass that neither clears nor draws is not
+/// emitted.
 fn emit_segs(
 	out: &mut Vec<Op>,
 	target: Tex,
@@ -342,12 +346,20 @@ fn emit_segs(
 	segs: Vec<Seg>,
 ) {
 	let mut cleared = false;
+	// Index in `out` of the last pass while it is still the last op: the
+	// draws of later segments can join it.
+	let mut open: Option<usize> = None;
 	for seg in segs {
 		match seg {
 			Seg::Draws(draws) => {
 				if draws.is_empty() {
 					continue;
 				}
+				if let Some(Op::Pass { draws: drawn, .. }) = open.and_then(|i| out.get_mut(i)) {
+					drawn.extend(draws);
+					continue;
+				}
+				open = Some(out.len());
 				out.push(Op::Pass {
 					target,
 					extent,
@@ -358,6 +370,20 @@ fn emit_segs(
 				cleared = true;
 			},
 			Seg::Ops(ops) => {
+				if let Some(i) = open
+					&& let Some(Op::Pass { draws: drawn, .. }) = out.get(i)
+					&& !ops
+						.iter()
+						.any(|op| op_touches(op, target) || overwrites(op, drawn))
+				{
+					// Moved before the open pass, which stays last.
+					let n = ops.len();
+					out.extend(ops);
+					out[i..].rotate_right(n);
+					open = Some(i + n);
+					continue;
+				}
+				open = None;
 				if !cleared && ops.iter().any(|op| op_touches(op, target)) {
 					out.push(Op::Pass {
 						target,
@@ -375,6 +401,18 @@ fn emit_segs(
 	if !cleared {
 		out.push(Op::Pass { target, extent, globals, clear: Some(clear), draws: Vec::new() });
 	}
+}
+
+/// Whether `op` writes a texture one of `draws` reads.
+fn overwrites(op: &Op, draws: &[Draw]) -> bool {
+	let written = match op {
+		Op::Pass { target, .. }
+		| Op::Filter { target, .. }
+		| Op::Compose { target, .. }
+		| Op::Extract { target, .. } => *target,
+		Op::Copy { dst, .. } => *dst,
+	};
+	draws.iter().any(|d| d.tex == written)
 }
 
 /// Whether `op` reads or writes `t`.
@@ -4011,7 +4049,7 @@ mod tests {
 		let target = Tex::Pool(0);
 		let mut ops = Vec::new();
 		let segs = vec![
-			Seg::Draws(draws(Tex::Dummy)),
+			Seg::Draws(draws(Tex::Pool(2))),
 			Seg::Draws(Vec::new()),
 			Seg::Ops(vec![Op::Copy { src: Tex::Pool(1), dst: Tex::Pool(2), extent: [4, 4] }]),
 			Seg::Draws(Vec::new()),
@@ -4020,6 +4058,30 @@ mod tests {
 		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
 		assert_eq!(passes(&ops, target), [(true, 1), (false, 1)]);
 		assert_eq!(ops.len(), 3, "the copy between them stays");
+	}
+
+	/// Work between a surface's draws that neither touches its target nor
+	/// overwrites what its open pass drew runs before that pass, which the
+	/// draws after it join.
+	#[test]
+	fn work_between_draws_runs_before_the_open_pass() {
+		let target = Tex::Pool(0);
+		let copy = |dst| Op::Copy { src: Tex::Pool(1), dst, extent: [4, 4] };
+		let mut ops = Vec::new();
+		let segs = vec![
+			Seg::Draws(draws(Tex::Pool(2))),
+			Seg::Ops(vec![copy(Tex::Pool(3))]),
+			Seg::Draws(draws(Tex::Pool(3))),
+			Seg::Ops(vec![copy(Tex::Pool(2))]),
+			Seg::Draws(draws(Tex::Dummy)),
+		];
+		emit_segs(&mut ops, target, [4, 4], 0, [0.0; 4], segs);
+		assert!(matches!(&ops[0], Op::Copy { dst: Tex::Pool(3), .. }));
+		assert_eq!(passes(&ops, target), [(true, 2), (false, 1)]);
+		assert!(
+			matches!(&ops[2], Op::Copy { dst: Tex::Pool(2), .. }),
+			"the copy overwriting what the pass drew stays after it"
+		);
 	}
 
 	#[test]

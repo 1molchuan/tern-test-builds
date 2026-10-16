@@ -151,10 +151,13 @@ type Ordered<'a, T> = Vec<(&'a str, T)>;
 
 /// The value of `key` in `entries`, appended as `T::default()` when missing.
 fn entry<'m, 'a, T: Default>(entries: &'m mut Ordered<'a, T>, key: &'a str) -> &'m mut T {
-	let at = entries.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
-		entries.push((key, T::default()));
-		entries.len() - 1
-	});
+	let at = entries
+		.iter()
+		.position(|(k, _)| *k == key)
+		.unwrap_or_else(|| {
+			entries.push((key, T::default()));
+			entries.len() - 1
+		});
 	&mut entries[at].1
 }
 
