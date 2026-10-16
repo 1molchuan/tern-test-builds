@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.1
+
 ### Changed
 
 - Parked pane cards no longer stutter when first shown on high-resolution displays
