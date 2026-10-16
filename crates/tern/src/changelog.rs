@@ -49,57 +49,67 @@ pub fn launched(current: &str) -> Option<String> {
 ///
 /// One Markdown note: a `# Tern v<seen> – v<current>`
 /// title, then each `### <kind>` group's bullets (newest release first)
-/// under a `## <kind>` heading, and bullets outside any group first.
+/// under a `## <kind>` heading, and bullets outside any group first. A
+/// kind's `#### <area>` subsections merge the same way, each under a
+/// `### <area>` heading after the kind's bullets of no area.
 /// `None` when no release falls in the range (a downgrade, an unparsable
 /// version, a build newer than its notes).
 pub fn since(changelog: &str, seen: &str, current: &str) -> Option<String> {
 	let _span = tracing::debug_span!("changelog_range", bytes = changelog.len()).entered();
 	let (from, to) = (Version::parse(seen)?, Version::parse(current)?);
-	// Kinds in first-seen order; `""` holds the ungrouped bullets.
-	let mut groups: Vec<(&str, Vec<&str>)> = vec![("", Vec::new())];
+	// Kinds in first-seen order, each with its areas in first-seen order;
+	// `""` is no kind or no area.
+	let mut kinds: Ordered<Ordered<Vec<&str>>> = Vec::new();
 	let mut any = false;
 	let mut take = false;
-	let mut kind = "";
+	let (mut kind, mut area) = ("", "");
 	for line in changelog.lines() {
 		if let Some(heading) = line.strip_prefix("## ") {
 			take = Version::parse(heading.trim()).is_some_and(|v| v > from && v <= to);
 			any |= take;
-			kind = "";
+			(kind, area) = ("", "");
 			continue;
 		}
 		if !take {
 			continue;
 		}
 		if let Some(heading) = line.strip_prefix("### ") {
-			kind = heading.trim();
+			(kind, area) = (heading.trim(), "");
+			continue;
+		}
+		if let Some(heading) = line.strip_prefix("#### ") {
+			area = heading.trim();
 			continue;
 		}
 		if line.trim().is_empty() {
 			continue;
 		}
-		let at = groups
-			.iter()
-			.position(|(k, _)| *k == kind)
-			.unwrap_or_else(|| {
-				groups.push((kind, Vec::new()));
-				groups.len() - 1
-			});
-		groups[at].1.push(line);
+		entry(entry(&mut kinds, kind), area).push(line);
 	}
 	if !any {
 		return None;
 	}
+	// Stable sorts: what has no heading leads, the rest keeps its order.
+	kinds.sort_by_key(|(kind, _)| !kind.is_empty());
 	let mut note = format!("# Tern v{seen} – v{current}\n");
-	for (kind, lines) in groups.iter().filter(|(_, lines)| !lines.is_empty()) {
-		note.push('\n');
+	for (kind, areas) in &mut kinds {
 		if !kind.is_empty() {
-			note.push_str("## ");
+			note.push_str("\n## ");
 			note.push_str(kind);
-			note.push_str("\n\n");
-		}
-		for line in lines {
-			note.push_str(line);
 			note.push('\n');
+		}
+		areas.sort_by_key(|(area, _)| !area.is_empty());
+		for (area, lines) in areas.iter() {
+			note.push('\n');
+			if !area.is_empty() {
+				note.push_str("### ");
+				note.push_str(area);
+				note.push_str("\n\n");
+			}
+			for line in lines {
+				note.push_str(line);
+				note.push('\n');
+			}
 		}
 	}
 	Some(note)
@@ -133,6 +143,19 @@ pub fn releases(changelog: &str, current: &str) -> Option<String> {
 		}
 	}
 	any.then(|| format!("{}\n", note.trim_end()))
+}
+
+/// [`since`]'s insertion-ordered map, for the few kinds and areas a range of
+/// releases holds.
+type Ordered<'a, T> = Vec<(&'a str, T)>;
+
+/// The value of `key` in `entries`, appended as `T::default()` when missing.
+fn entry<'m, 'a, T: Default>(entries: &'m mut Ordered<'a, T>, key: &'a str) -> &'m mut T {
+	let at = entries.iter().position(|(k, _)| *k == key).unwrap_or_else(|| {
+		entries.push((key, T::default()));
+		entries.len() - 1
+	});
+	&mut entries[at].1
 }
 
 /// A release version, `MAJOR.MINOR.PATCH[-PRE][+BUILD]`, ordered as
@@ -221,6 +244,19 @@ mod tests {
 			Some(
 				"# Tern v0.2.0 – v0.3.0\n\n- RC note.\n- B note\n  continued.\n\n## Features\n\n- C \
 				 feature.\n\n## Fixes\n\n- C fix.\n"
+			)
+		);
+	}
+
+	#[test]
+	fn areas_merge_across_releases_after_their_kinds_bullets() {
+		let log = "## 0.3.0\n\n### Added\n\n#### omp\n\n- New omp.\n\n## 0.2.0\n\n### Added\n\n- \
+		           Old.\n\n#### omp\n\n- Old omp.\n\n#### Windows\n\n- Old win.\n";
+		assert_eq!(
+			since(log, "0.1.0", "0.3.0").as_deref(),
+			Some(
+				"# Tern v0.1.0 – v0.3.0\n\n## Added\n\n- Old.\n\n### omp\n\n- New omp.\n- Old \
+				 omp.\n\n### Windows\n\n- Old win.\n"
 			)
 		);
 	}

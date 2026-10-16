@@ -8,65 +8,99 @@ an already released section back under Unreleased. To write notes,
 `bun tools/build/release-context.ts tern <version>` dumps the version's commits
 and the omp prompts behind them. The file is baked into Tern: after an update,
 the first launch opens the sections since the last version launched as one
-note, each `### <kind>` merged across versions (`src/changelog.rs`).
+note, each `### <kind>` and its `#### <area>` subsections merged across
+versions (`src/changelog.rs`).
 
 ## Unreleased
 
 ### Added
 
-- Added a subtle shimmer animation to tab titles and a glint to active deck icons when a pane is performing background work
-- **Start folder**: choose the folder new windows and sessions start in, such as `~/code`, instead of your home folder (Settings › General › Start folder); pick Start folder under New tabs start in to open new tabs there too
-- **Long output folds**: a command that prints more than two screens folds once it ends, its first and last lines around a "▸ N more lines" marker; click it, or run Fold or unfold long output from the palette, to show the rest
-- **More than terminals from +**: hold, right-click or rest the pointer on the tab bar's + (or press ↓ on it) and it opens into a row of icons for a terminal, browser, note, database, notebook, board, canvas, task manager, screen or git tab; drag an icon onto a pane to open it beside that pane instead; a plain click still opens a terminal tab
-- **Android downloads**: every release has an APK on build.stencil.so to install on your Android phone; later releases install over it
-- **TestFlight**: every release comes to iPhone and iPad through TestFlight
-- Added media snapshotting to persist images and assets when files are deleted or modified while their surface is mounted
-- omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox
-- iPad: Scribble works in Tern's text fields: write into any field with Apple Pencil, scratch out a word to delete it, circle or strike through words to select them, and tapping a field with the pencil no longer brings up the keyboard
+- **Long output folds**: output longer than two screens folds to its first and last lines once the command ends; click "▸ N more lines" or run Fold or unfold long output to expand it
+- **Start folder** (Settings › General): new windows and sessions open there instead of your home folder; set New tabs start in to Start folder for tabs too
+
+#### omp & agent chats
+
+- An expand button on images opens them in the lightbox
+
+#### Tabs
+
+- **More than terminals from +**: hold, right-click or hover + for a browser, notebook, database, board, git tab and more; drag one onto a pane to open it beside that pane
+
+#### iOS & Android
+
+- **Every release on mobile**: iPhone and iPad through TestFlight, Android as an APK on build.stencil.so
+
+#### iPad
+
+- Scribble in text fields: write with Apple Pencil, scratch out to delete, circle to select; the pencil no longer brings up the keyboard
 
 ### Changed
 
-- Improved UI responsiveness and layout stability by implementing subtree-stamp-based caching and programmatic scroll anchoring
-- Optimized performance and system responsiveness by migrating background tasks to a new managed thread pool system
-- Implemented lazy loading for long diffs to improve performance for large file changes
-- Optimized scrolling and interaction smoothness for long chats and tool output
-- Documented media snapshot behavior for inline and screen surface elements
-- omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
-- Tabs show what's working at a glance: a working program's icon pulses in your theme's accent color and its title shimmers, and an icon waiting for you is red instead of blue
-- Tabs that don't fit the tab bar scroll with a mouse wheel too, and fade out at whichever edge more tabs hide past
-- iPhone, iPad and Android: the on-screen keyboard comes up when you tap a terminal or text field, not after you scroll or touch and hold there
-- iPhone, iPad and Android: swiping two fingers to switch tabs or peek no longer changes the text size; a pinch zooms only once your fingers clearly spread or close
+#### omp & agent chats
+
+- **Faster long chats**: omp re-syncs only subtrees whose change stamp moved and places messages with a Fenwick tree (O(log n) per height change), so long chats, tool results and diffs scroll smoothly
+- Screen readers read SVG figures by their description, such as what a chart plots
+
+#### Tabs
+
+- A working tab's icon pulses in your accent color and its title shimmers; a tab waiting on you is red instead of blue
+- Tabs that don't fit scroll with a mouse wheel too, and fade at the edge hiding more
+
+#### macOS
+
+- Tern's threads run in QoS classes instead of the default class compilers share, so Tern stays responsive while a build keeps every core busy
+
+#### iOS & Android
+
+- The keyboard comes up on a tap, not after a scroll or touch and hold
+- Two-finger tab swipes no longer change the text size; pinch zoom waits for a clear pinch
 
 ### Fixed
 
-- A session's icon (the 🧪 in 🧪 FLAKY) on tabs and parked cards matches the other icons' size and stays centered at any text size, instead of growing and sitting low
-- Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
-- iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
-- iPad: Apple Pencil draws, clicks and selects again everywhere outside text fields, including on canvases, instead of every stroke being taken for handwriting
-- iPad: the bottom of the window no longer stays empty, as if the on-screen keyboard were up, while the keyboard is hidden (after switching tabs, for one)
-- Touchscreens: a finger scrolls Markdown documents and code files instead of selecting text; tap to place the caret, touch and hold to select a word
-- Float layout: with many tabs open, the tab pill stays inside the window, its tabs scroll, and the tab you open scrolls into view
-- Tiles layout: with many tabs open, tabs keep a readable width and scroll instead of shrinking to icons and covering +
-- Float layout with islands: the top of the window takes clicks again, so Settings' close button works
-- Float layout with compact: no empty strip stays at the top while the tab pill is hidden
-- ⌘T from a pane in a worktree omp created opens the new tab at the repository root, not inside that temporary worktree
-- macOS: a palm or stray finger no longer opens or jolts the tab peek while you scroll with two fingers
-- Text in `git branch`, `git status` and other command lists can be selected and copied
-- omp: ⌘↑ and ⌘↓ in the composer move to the start or end of the message instead of scrolling the chat
-- omp: starting a list with `-` under a line no longer shows that line as a heading while you type
-- Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
-- omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
-- omp: scrolling up through long chats no longer jumps back down, and the scrollbar stays steady when revisiting messages
-- omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
-- omp: scrolling a long chat stays smooth instead of lagging or stalling at large tool results, and code and diffs you scroll back to show their colors at once; hover highlights wait until the scroll pauses
-- Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
-- omp: long questions in a split or short pane scroll inside it instead of running off the top, and Review's Submit button stays in view
-- A long `git log` or `git pull` no longer pushes earlier commands out of the scrollback; the middle of very long output waits behind a marker that opens all of it in your editor
-- A program that is killed or crashes no longer leaves Ctrl+C typing `9;5u` at the shell prompt
-- Carly's stop button while she's thinking is a centered stop button inside her spinner
-- omp: files read from inside an eval cell show as a framed preview in the cell, instead of raw text spilling below it
-- Notebooks on a remote host: running cells right after opening the notebook no longer kills the kernel with "The kernel … was lost (its Tern restarted)"
-- omp: titles and labels in SVG figures no longer go missing when the figure asks for the system font or a font Tern doesn't have
+- A long `git log` or `git pull` no longer evicts earlier commands from the scrollback; its marker opens the full output in your editor
+- Ctrl+C no longer types `9;5u` at the prompt after a program crashes or is killed
+- `git branch`, `git status` and other command lists can be selected and copied
+- ⌘T in a worktree omp created opens at the repository root
+- On touchscreens, a finger scrolls Markdown and code files instead of selecting; tap places the caret, touch and hold selects a word
+- Running cells right after opening a notebook on a remote host no longer loses the kernel
+- `tern web serve`: Chinese, Japanese, Korean and other scripts show in the browser tab instead of boxes, in the fonts installed on the machine serving it
+
+#### omp & agent chats
+
+- Long chats hold still while you scroll, instead of jumping back down or drifting their scrollbar's turn markers
+- An image a tool showed stays after its file is deleted or overwritten, instead of "Not found"
+- ⌘↑ and ⌘↓ in the composer jump to the start or end of the message instead of scrolling the chat
+- Starting a list with `-` no longer turns the line above into a heading while you type
+- Long questions scroll inside split or short panes, keeping Review's Submit in view
+- Files read in an eval cell show as a framed preview instead of raw text
+- SVG figure text no longer goes missing when it asks for the system font or one Tern lacks
+- Agent chats' queue reads "2 queued", not a bare "2"
+
+#### Tabs
+
+- Session icons (the 🧪 in 🧪 FLAKY) on tabs and parked cards match other icons' size and stay centered
+- With many tabs, Float layout's tab pill stays inside the window and scrolls to the tab you open; Tiles layout keeps tabs readable and scrolls them instead of shrinking them to icons over +
+- Clicks at the top of the window work again in Float layout with islands, Settings' close button included
+- No empty strip stays at the top in Float layout with compact while the tab pill is hidden
+
+#### Carly
+
+- She no longer gets stuck on "Thinking…" when you ask something while she finishes other work
+- Her stop button sits centered in her spinner
+
+#### macOS
+
+- A palm or stray finger no longer opens the tab peek during two-finger scrolls
+
+#### Windows
+
+- Files dragged out of Tern open in other apps and in web pages in panes
+
+#### iPad
+
+- Apple Pencil draws, clicks and selects again outside text fields, canvases included
+- No empty strip stays at the bottom while the on-screen keyboard is hidden
+- With a keyboard, editor shortcuts use ⌘ as on the Mac, and ⌃-click opens the context menu
 
 ## 0.8.4
 

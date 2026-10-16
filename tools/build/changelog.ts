@@ -7,18 +7,20 @@
  *
  * A changelog is a preamble, `## Unreleased`, then one `## <version>` section
  * per release, newest first, its bullets optionally grouped under
- * `### <kind>` headings (crates/tern/src/changelog.rs reads them; CI publishes
- * a version's section with its build). Its product is its directory's name:
+ * `### <kind>` headings and, within a kind, under `#### <area>` subsections
+ * after its bullets of no area (crates/tern/src/changelog.rs reads them; CI
+ * publishes a version's section with its build). Its product is its directory's name:
  * crates/tern/CHANGELOG.md is released by `tern-v*` tags.
  *
  * `fix` (`bun run fix:changelog`; every crates/<product>/CHANGELOG.md by
  * default) diffs each changelog against its product's newest tag (`--since`
  * overrides) and
  * - moves bullets added to a released section since then into Unreleased,
- *   under the same kind, since no release shipped them; bullets that were
+ *   under the same kind and area, since no release shipped them; bullets that were
  *   only moved or reworded, or came with a new `## ` section, stay;
  * - drops Unreleased bullets a released section already holds verbatim;
- * - merges duplicate kinds, removes empty ones, orders Unreleased's kinds by
+ * - merges duplicate kinds and areas, removes empty ones, puts a kind's
+ *   bullets of no area before its areas, orders Unreleased's kinds by
  *   {@link KINDS} and the releases newest first, and removes blank lines
  *   between bullets.
  * It opens an empty Unreleased when there is none. `--check` exits 1 when a
@@ -50,10 +52,16 @@ interface Line {
 /** A bullet: its `- ` line, then every line up to the next bullet. */
 type Bullet = [Line, ...Line[]];
 
-/** A `### <kind>` heading and its lines; kind `''` holds a section's lines before its first heading. */
+/** A `#### <area>` subsection and its lines; area `''` holds a kind's lines before its first one. */
+interface Area {
+   name: string;
+   lines: Line[];
+}
+
+/** A `### <kind>` heading and its areas; kind `''` holds a section's lines before its first heading. */
 interface Group {
    kind: string;
-   lines: Line[];
+   areas: Area[];
 }
 
 /** A `## <title>` section. */
@@ -111,15 +119,21 @@ function parse(content: string): Changelog {
    const log: Changelog = { preamble: [], sections: [] };
    let lines = log.preamble;
    let current: Section | undefined;
+   let group: Group | undefined;
    const texts = content.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
    for (const [index, text] of texts.entries()) {
       if (/^## \S/.test(text)) {
          lines = [];
-         current = { title: text.slice(3).trim(), groups: [{ kind: '', lines }] };
+         group = { kind: '', areas: [{ name: '', lines }] };
+         current = { title: text.slice(3).trim(), groups: [group] };
          log.sections.push(current);
       } else if (current && /^###\s+\S/.test(text)) {
          lines = [];
-         current.groups.push({ kind: text.replace(/^###\s+/, '').trim(), lines });
+         group = { kind: text.replace(/^###\s+/, '').trim(), areas: [{ name: '', lines }] };
+         current.groups.push(group);
+      } else if (group && /^####\s+\S/.test(text)) {
+         lines = [];
+         group.areas.push({ name: text.replace(/^####\s+/, '').trim(), lines });
       } else {
          lines.push({ text, at: index + 1 });
       }
@@ -127,14 +141,26 @@ function parse(content: string): Changelog {
    return log;
 }
 
+/** `group` as lines: its heading, then each area that holds a line under its own; none when empty. */
+function renderGroup({ kind, areas }: Group): string[] {
+   const out: string[] = [];
+   for (const { name, lines } of areas) {
+      const body = trim(lines).map(line => line.text);
+      if (body.length === 0) continue;
+      if (out.length > 0) out.push('');
+      out.push(...(name ? [`#### ${name}`, ''] : []), ...body);
+   }
+   return kind && out.length > 0 ? [`### ${kind}`, '', ...out] : out;
+}
+
 function render(log: Changelog): string {
    const out = trim(log.preamble).map(line => line.text);
    if (out.length > 0) out.push('');
    for (const { title, groups } of log.sections) {
       out.push(`## ${title}`);
-      for (const { kind, lines } of groups) {
-         const body = trim(lines).map(line => line.text);
-         if (body.length > 0) out.push('', ...(kind ? [`### ${kind}`, ''] : []), ...body);
+      for (const group of groups) {
+         const body = renderGroup(group);
+         if (body.length > 0) out.push('', ...body);
       }
       out.push('');
    }
@@ -144,7 +170,22 @@ function render(log: Changelog): string {
 
 /** Whether `section` holds any line. */
 const hasNotes = (section: Section | undefined) =>
-   section?.groups.some(group => trim(group.lines).length > 0) ?? false;
+   section?.groups.some(({ areas }) => areas.some(({ lines }) => trim(lines).length > 0)) ?? false;
+
+/** `section`'s last `kind` group's `name` area, added when missing. */
+function areaIn(section: Section, kind: string, name: string): Area {
+   let group = section.groups.findLast(other => other.kind === kind);
+   if (!group) {
+      group = { kind, areas: [] };
+      section.groups.push(group);
+   }
+   let area = group.areas.find(other => other.name === name);
+   if (!area) {
+      area = { name, lines: [] };
+      group.areas.push(area);
+   }
+   return area;
+}
 
 /** Drops the blank lines between bullets when `lines` holds nothing else before them. */
 function compact(lines: readonly Line[]): Line[] {
@@ -182,44 +223,62 @@ function fix(log: Changelog, added: ReadonlySet<number>): Fixes {
       .filter(({ title }) => title !== UNRELEASED)
       .flatMap(({ groups }) => groups);
 
-   const shipped = new Set(released.flatMap(({ lines }) => bullets(lines)).map(key));
-   for (const group of unreleased.groups) {
-      const dupes = bullets(group.lines).filter(bullet => shipped.has(key(bullet)));
-      group.lines = without(group.lines, dupes);
+   const shipped = new Set(
+      released.flatMap(({ areas }) => areas.flatMap(({ lines }) => bullets(lines))).map(key)
+   );
+   for (const area of unreleased.groups.flatMap(({ areas }) => areas)) {
+      const dupes = bullets(area.lines).filter(bullet => shipped.has(key(bullet)));
+      area.lines = without(area.lines, dupes);
       fixes.dropped += dupes.length;
    }
 
-   for (const group of released) {
-      const moved = bullets(group.lines).filter(([first]) => added.has(first.at));
-      if (moved.length === 0) continue;
-      group.lines = without(group.lines, moved);
-      let target = unreleased.groups.findLast(({ kind }) => kind === group.kind);
-      if (!target) {
-         target = { kind: group.kind, lines: [] };
-         unreleased.groups.push(target);
+   for (const { kind, areas } of released) {
+      for (const area of areas) {
+         const moved = bullets(area.lines).filter(([first]) => added.has(first.at));
+         if (moved.length === 0) continue;
+         area.lines = without(area.lines, moved);
+         const target = areaIn(unreleased, kind, area.name);
+         for (const bullet of moved) {
+            const there = bullets(target.lines).some(other => key(other) === key(bullet));
+            if (!there) target.lines.push({ text: '', at: 0 }, ...bullet);
+         }
+         fixes.promoted += moved.length;
       }
-      for (const bullet of moved) {
-         const there = bullets(target.lines).some(other => key(other) === key(bullet));
-         if (!there) target.lines.push({ text: '', at: 0 }, ...bullet);
-      }
-      fixes.promoted += moved.length;
    }
 
    for (const section of log.sections) {
-      const groups = new Map<string, Line[]>();
-      for (const { kind, lines } of section.groups) {
-         const kept = trim(lines);
-         const same = groups.get(kind);
+      const kinds = new Map<string, Map<string, Line[]>>();
+      for (const { kind, areas } of section.groups) {
+         const trimmed = areas.map(({ name, lines }) => ({ name, lines: trim(lines) }));
+         const kept = trimmed.filter(({ lines }) => lines.length > 0);
+         fixes.emptied += trimmed.filter(({ name, lines }) => name && lines.length === 0).length;
          if (kept.length === 0) {
             if (kind) fixes.emptied++;
-         } else if (same) {
-            same.push({ text: '', at: 0 }, ...kept);
+            continue;
+         }
+         let merged = kinds.get(kind);
+         if (merged) {
             fixes.merged++;
          } else {
-            groups.set(kind, kept);
+            merged = new Map();
+            kinds.set(kind, merged);
+         }
+         for (const { name, lines } of kept) {
+            const same = merged.get(name);
+            if (same) {
+               same.push({ text: '', at: 0 }, ...lines);
+               if (name) fixes.merged++;
+            } else {
+               merged.set(name, lines);
+            }
          }
       }
-      section.groups = [...groups].map(([kind, lines]) => ({ kind, lines: compact(lines) }));
+      section.groups = [...kinds].map(([kind, areas]) => ({
+         kind,
+         areas: [...areas]
+            .map(([name, lines]) => ({ name, lines: compact(lines) }))
+            .sort((a, b) => Number(a.name !== '') - Number(b.name !== '')),
+      }));
       if (section.title === UNRELEASED) {
          section.groups.sort((a, b) => kindRank(a.kind) - kindRank(b.kind));
       }
@@ -320,8 +379,8 @@ function describe(fixes: Fixes): string {
    const counts: [number, string][] = [
       [fixes.promoted, 'released bullet(s) moved to Unreleased'],
       [fixes.dropped, 'Unreleased duplicate(s) of released bullets dropped'],
-      [fixes.merged, 'duplicate kind(s) merged'],
-      [fixes.emptied, 'empty kind(s) removed'],
+      [fixes.merged, 'duplicate heading(s) merged'],
+      [fixes.emptied, 'empty heading(s) removed'],
    ];
    return counts
       .filter(([count]) => count > 0)
