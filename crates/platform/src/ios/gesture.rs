@@ -6,11 +6,13 @@
 //! the fingers never count it. The first finger is a touch pointer (taps,
 //! pans and long presses are the document's, as on the web). A second
 //! finger cancels that pointer and the two fingers are watched until they
-//! commit: spreading or pinching them by [`DECIDE`] points is a pinch
-//! ([`Event::Magnify`], phased, about their centroid), moving them together
-//! as far is a two-finger swipe ([`Event::FingerSwipe`], the gesture a
-//! trackpad makes with three fingers). Lifting either finger ends the
-//! gesture; a third finger cancels it; either way the fingers left are
+//! commit, leaning to a swipe: moving them together [`DECIDE`] points is a
+//! two-finger swipe ([`Event::FingerSwipe`], the gesture a trackpad makes
+//! with three fingers); spreading or pinching them as far, by
+//! [`PINCH_SCALE`] and [`PINCH_LEAN`] times their travel, is a pinch
+//! ([`Event::Magnify`], phased, about their centroid) that zooms from there
+//! on, so the spread that decided it zooms nothing. Lifting either finger
+//! ends the gesture; a third finger cancels it; either way the fingers left are
 //! ignored until every one lifted. With raw touches on
 //! ([`Fingers::set_raw`]) every further finger is a touch pointer of its own
 //! instead (not primary) until every finger lifted.
@@ -19,9 +21,18 @@ use crate::{
 	Event, Modifiers, MouseButton, PencilAction, Point, Pointer, PointerKind, ScrollPhase,
 };
 
-/// How far (points) two fingers move, apart or together, before the
-/// gesture commits to a pinch or a swipe.
-pub const DECIDE: f64 = 10.0;
+/// How far (points) two fingers move before they commit: their centroid
+/// this far is a swipe; their distance changed this far a pinch, given
+/// [`PINCH_SCALE`] and [`PINCH_LEAN`].
+pub const DECIDE: f64 = 24.0;
+
+/// How much the fingers' distance scales (up or down) before they commit to
+/// a pinch: below it nothing zooms, as when a swipe's fingers drift apart.
+pub const PINCH_SCALE: f64 = 1.15;
+
+/// How many times their centroid's travel the change in the fingers'
+/// distance must be for a pinch; less leans to a swipe.
+pub const PINCH_LEAN: f64 = 2.0;
 
 /// A touch, or one coalesced sample of it, as `UIKit` reports it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,17 +280,16 @@ impl Fingers {
 				};
 				let spread = (now_span - span).abs();
 				let travel = distance(now_centroid, centroid);
-				if spread.max(travel) < DECIDE {
-					return Vec::new();
-				}
-				if spread > travel {
+				let leans = spread >= PINCH_LEAN * travel;
+				let scaled = span > 0.0
+					&& now_span > 0.0
+					&& (now_span / span).max(span / now_span) >= PINCH_SCALE;
+				if leans && scaled && spread >= DECIDE {
+					// Zooming starts here, from the distance that decided it.
 					self.mode = Mode::Pinch { span: now_span };
-					let delta = if span > 0.0 {
-						now_span / span - 1.0
-					} else {
-						0.0
-					};
-					vec![self.magnify(delta, ScrollPhase::Began)]
+					vec![self.magnify(0.0, ScrollPhase::Began)]
+				} else if leans || travel < DECIDE {
+					Vec::new()
 				} else {
 					self.mode = Mode::Swipe { centroid: now_centroid };
 					vec![
@@ -542,21 +552,22 @@ mod tests {
 		f.down(touch(1, 100.0, 100.0));
 		assert_eq!(phases(&f.down(touch(2, 200.0, 100.0))), ["cancel"]);
 		// Below the decision distance nothing happens yet.
-		assert!(moved(&mut f, &[touch(2, 205.0, 100.0)]).is_empty());
-		let began = moved(&mut f, &[touch(1, 90.0, 100.0), touch(2, 210.0, 100.0)]);
+		assert!(moved(&mut f, &[touch(1, 90.0, 100.0), touch(2, 210.0, 100.0)]).is_empty());
+		// The pinch begins from the distance that decided it: no zoom yet.
+		let began = moved(&mut f, &[touch(1, 85.0, 100.0), touch(2, 215.0, 100.0)]);
 		assert_eq!(phases(&began), ["magnify Began"]);
 		let Event::Magnify { delta, pos, .. } = began[0] else {
 			unreachable!()
 		};
-		assert!((delta - 0.2).abs() < 1e-9);
+		assert!(delta.abs() < 1e-9);
 		assert_eq!(pos, Point { x: 150.0, y: 100.0 });
-		let step = moved(&mut f, &[touch(2, 270.0, 100.0)]);
+		let step = moved(&mut f, &[touch(2, 280.0, 100.0)]);
 		let Event::Magnify { delta, phase, .. } = step[0] else {
 			unreachable!()
 		};
 		assert_eq!(phase, ScrollPhase::Changed);
 		assert!((delta - 0.5).abs() < 1e-9);
-		assert_eq!(phases(&f.up(&touch(1, 90.0, 100.0))), ["magnify Ended"]);
+		assert_eq!(phases(&f.up(&touch(1, 85.0, 100.0))), ["magnify Ended"]);
 		// The finger left is ignored until it lifts.
 		assert!(moved(&mut f, &[touch(2, 300.0, 300.0)]).is_empty());
 		assert!(f.up(&touch(2, 300.0, 300.0)).is_empty());
@@ -574,6 +585,31 @@ mod tests {
 		let step = moved(&mut f, &[touch(1, 100.0, 140.0), touch(2, 140.0, 140.0)]);
 		assert!(matches!(step[0], Event::FingerSwipe { dy, .. } if dy == 10.0));
 		assert_eq!(phases(&f.up(&touch(2, 140.0, 140.0))), ["swipe Ended"]);
+	}
+
+	#[test]
+	fn two_fingers_lean_to_a_swipe_and_zoom_only_past_the_dead_zone() {
+		let start = |f: &mut Fingers, a: f64, b: f64| {
+			f.down(touch(1, a, 100.0));
+			f.down(touch(2, b, 100.0));
+		};
+		// Fingers drifting apart as they swipe: a swipe, not a zoom.
+		let mut f = Fingers::default();
+		start(&mut f, 100.0, 140.0);
+		let splayed = moved(&mut f, &[touch(1, 95.0, 130.0), touch(2, 150.0, 130.0)]);
+		assert_eq!(phases(&splayed), ["swipe Began", "swipe Changed"]);
+		// Spreading by less than twice the travel is no pinch (nor a swipe
+		// yet).
+		let mut f = Fingers::default();
+		start(&mut f, 100.0, 200.0);
+		assert!(moved(&mut f, &[touch(1, 88.0, 116.0), touch(2, 212.0, 116.0)]).is_empty());
+		// Far apart, spreading past the decision distance but within the
+		// dead zone zooms nothing.
+		let mut f = Fingers::default();
+		start(&mut f, 100.0, 400.0);
+		assert!(moved(&mut f, &[touch(1, 85.0, 100.0), touch(2, 415.0, 100.0)]).is_empty());
+		let began = moved(&mut f, &[touch(1, 70.0, 100.0), touch(2, 430.0, 100.0)]);
+		assert_eq!(phases(&began), ["magnify Began"]);
 	}
 
 	#[test]
@@ -607,17 +643,16 @@ mod tests {
 		assert!(matches!(second[..], [Event::PointerCancel { id }] if id == finger.id));
 		// The pinch does not count the pen, which keeps moving.
 		let both =
-			moved(&mut f, &[touch(1, 90.0, 100.0), touch(2, 210.0, 100.0), pen(9, 60.0, 55.0)]);
+			moved(&mut f, &[touch(1, 85.0, 100.0), touch(2, 215.0, 100.0), pen(9, 60.0, 55.0)]);
 		assert_eq!(phases(&both), ["move", "magnify Began"]);
 		assert_eq!(pointers(&both)[0].id, stylus.id);
-		assert!(matches!(both[1], Event::Magnify { delta, .. } if (delta - 0.2).abs() < 1e-9));
-		assert_eq!(phases(&f.up(&touch(1, 90.0, 100.0))), ["magnify Ended"]);
+		assert_eq!(phases(&f.up(&touch(1, 85.0, 100.0))), ["magnify Ended"]);
 		assert_eq!(phases(&moved(&mut f, &[pen(9, 70.0, 60.0)])), ["move"]);
 		let up = f.up(&pen(9, 70.0, 60.0));
 		assert!(matches!(up[..], [Event::PointerUp { pointer, .. }] if pointer.id == stylus.id));
 		assert_eq!(f.pen(), None);
 		// The finger left is still ignored; a new pen contact is a new pointer.
-		assert!(f.up(&touch(2, 210.0, 100.0)).is_empty());
+		assert!(f.up(&touch(2, 215.0, 100.0)).is_empty());
 		let again = pointers(&f.down(pen(10, 0.0, 0.0)))[0];
 		assert!(again.primary && again.id != stylus.id);
 		assert!(f.down(pen(11, 5.0, 5.0)).is_empty());
@@ -683,8 +718,8 @@ mod tests {
 		]);
 		assert!(matches!(
 			events[..],
-			[(Event::Magnify { delta, phase: ScrollPhase::Began, .. }, time)]
-				if (delta - 0.5).abs() < 1e-9 && time == 6.0
+			[(Event::Magnify { pos, phase: ScrollPhase::Began, .. }, time)]
+				if (pos == Point { x: 78.0, y: 0.0 }) && time == 6.0
 		));
 	}
 
