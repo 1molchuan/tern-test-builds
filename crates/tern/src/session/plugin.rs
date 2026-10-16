@@ -149,7 +149,7 @@ impl Session {
 		let plugin = self.plugin_pane(host, kind, args)?;
 		let cwd = cwd.unwrap_or_else(|| match host {
 			_ if host == self.current_host() => self.start_dir(),
-			hosts::LOCAL => self.home.clone(),
+			hosts::LOCAL => self.local_home(),
 			_ => hosts::remote_home(),
 		});
 		// A tab's entire layout belongs to one host. Resolve the requested

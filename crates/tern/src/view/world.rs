@@ -918,14 +918,6 @@ const HELP: stencil_window::Help = stencil_window::Help {
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let headless = mode == Mode::Headless;
 	let launch = Launch::parse(args, Path::new(""))?;
-	let (dir, asked) = launch.named_dir().unwrap_or_else(|| launch_dir(headless));
-	let Launch { file, command, .. } = launch;
-	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-	// Where this Tern is installed, before an update could rename it.
-	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	if !headless {
-		crate::update::locate();
-	}
 	let settings = if headless {
 		// Shots follow the `appearance` command; goldens are written against
 		// the default layout (tiles) and pick others with `layout`.
@@ -933,6 +925,16 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	} else {
 		Settings::load()
 	};
+	let (dir, asked) = launch
+		.named_dir()
+		.unwrap_or_else(|| launch_dir(headless, &settings));
+	let Launch { file, command, .. } = launch;
+	let dir = dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+	// Where this Tern is installed, before an update could rename it.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	if !headless {
+		crate::update::locate();
+	}
 	// A bundle on a disk image, translocated or in Downloads offers to move
 	// to Applications first ([`super::relocate`]).
 	#[cfg(target_os = "macos")]
@@ -1207,14 +1209,18 @@ fn exec_argv(args: Vec<String>) -> Vec<String> {
 /// file manager's "Open Terminal Here" (Dolphin, Nemo, Thunar,
 /// `xdg-terminal-exec`) starts Tern in the folder without a terminal: any
 /// directory but `/` and home ([`file_manager_dir`]) asks for a tab there.
-/// Else home: the Dock, Finder, the Start menu and desktop launchers start
-/// apps in `/`, home, `System32` or the app's own folder.
-fn launch_dir(headless: bool) -> (PathBuf, bool) {
+/// Else the start folder (Settings › General › Start folder, home unless
+/// set): the Dock, Finder, the Start menu and desktop launchers start apps
+/// in `/`, home, `System32` or the app's own folder.
+fn launch_dir(headless: bool, settings: &Settings) -> (PathBuf, bool) {
 	let cwd = std::env::current_dir().ok();
 	if headless {
 		return (cwd.unwrap_or_else(crate::session::home_dir), false);
 	}
-	here_or_home(cwd, typed())
+	match here_or_home(cwd, typed()) {
+		(_, false) => (settings.start_folder_dir(), false),
+		asked => asked,
+	}
 }
 
 /// [`launch_dir`] of a window launch in `cwd`, `typed` or not.

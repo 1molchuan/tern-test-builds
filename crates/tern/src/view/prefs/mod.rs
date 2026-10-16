@@ -12,8 +12,9 @@
 //! ([`super::phone`]) the sheet covers the window as the kit's stack: the
 //! pages as a list, each pushed with a back arrow.
 //!
-//! Pages: General (shell, what new tabs and splits open and
-//! where new tabs start, copy on select, the Files pane, auto-save,
+//! Pages: General (shell, what new tabs and splits open,
+//! where new tabs start and the start folder, copy on select, the Files
+//! pane, auto-save,
 //! updates), Agents (the default agent and where it opens; desktop: native
 //! chats and custom ACP agents; [`agents`]), Appearance (the theme
 //! gallery with live preview, appearance, fonts, font size, line height,
@@ -326,6 +327,7 @@ fn discrete(settings: &Settings) -> Settings {
 	Settings {
 		shell: String::new(),
 		agent_command: String::new(),
+		start_folder: String::new(),
 		prefs_width: 0,
 		park_pile: 0.0,
 		park_pile_size: 0.0,

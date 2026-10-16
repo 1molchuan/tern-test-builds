@@ -373,7 +373,8 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			REGISTRY.with_borrow_mut(|r| {
 				r.keys.insert(key.clone());
 			});
-			if let Err(error) = open(host, key, crate::session::home_dir(), Attach::Restore) {
+			let dir = app.session.settings.start_folder_dir();
+			if let Err(error) = open(host, key, dir, Attach::Restore) {
 				failed(app, "Couldn't reopen a window", &error);
 			}
 		}
@@ -381,14 +382,14 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 			// Taken once the window opens: a refused one leaves it free.
 			let key = REGISTRY.with_borrow(|r| lowest_free(&r.keys));
 			// Where the focused block is (on this machine), as a new tab
-			// would start.
+			// would start; else the start folder.
 			let dir = app
 				.session
 				.focused()
 				.filter(|p| p.cwd_host.is_none())
 				.map(|p| p.cwd.clone())
 				.filter(|dir| dir.is_dir())
-				.unwrap_or_else(crate::session::home_dir);
+				.unwrap_or_else(|| app.session.settings.start_folder_dir());
 			match open(host, key, dir, Attach::Fresh) {
 				Ok(key) => REGISTRY.with_borrow_mut(|r| {
 					r.keys.insert(key);

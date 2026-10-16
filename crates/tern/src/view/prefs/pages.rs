@@ -79,10 +79,12 @@ pub fn general(app: &mut Tern) {
 		sec,
 		"New tabs start in",
 		"Splits always start in the directory of the block they split.",
-		&[(TabDir::Focused, "Current directory"), (TabDir::Home, "Home")],
+		&[(TabDir::Focused, "Current directory"), (TabDir::Home, "Start folder")],
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	start_folder(app, sec);
 
 	let sec = section(app, "Selection");
 	switch(
@@ -220,6 +222,42 @@ pub fn general(app: &mut Tern) {
 	crate::view::update::section(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	crate::view::omp::section(app);
+}
+
+/// General › Tabs and splits › Start folder: this machine's folder for
+/// windows, sessions and tabs with nothing to inherit
+/// ([`settings::Settings::start_folder`]), a field with the path picker's
+/// drop-down of folders.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+fn start_folder(app: &mut Tern, sec: NodeId) {
+	use crate::view::git::pathpick;
+
+	let value = app.session.settings.start_folder.clone();
+	let ctl = row(
+		app,
+		sec,
+		"Start folder",
+		&format!(
+			"Where new windows and sessions on {} start, and new tabs with no directory to inherit. \
+			 Empty, or a folder that is gone, starts at home.",
+			hosts::THIS_MACHINE
+		),
+	);
+	stack(app, ctl);
+	app.ui.add_class(ctl, "wide");
+	let opts = pathpick::Opts {
+		value:       &value,
+		placeholder: "~",
+		kind:        pathpick::Kind::Dir,
+		inline:      false,
+		source:      crate::browse::Source::Local,
+		on_change:   std::rc::Rc::new(|app: &mut Tern, text: &str| {
+			text.clone_into(&mut app.session.settings.start_folder);
+			stencil_kit::prefs::save_soon(app);
+		}),
+	};
+	let picker = pathpick::mount(app, ctl, &opts);
+	app.prefs.git.pickers.push(picker);
 }
 
 /// General › System: Tern's integration with the system

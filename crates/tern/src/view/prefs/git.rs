@@ -52,7 +52,8 @@ pub(super) type Key =
 /// The page's own state.
 #[derive(Default)]
 pub struct GitPrefs {
-	/// Path pickers on the page ([`pathpick`] finds them by input).
+	/// Path pickers on the page and General's Start folder ([`pathpick`]
+	/// finds them by input).
 	pub pickers: Vec<pathpick::Picker>,
 }
 

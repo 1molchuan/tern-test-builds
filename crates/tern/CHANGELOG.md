@@ -14,6 +14,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 ### Added
 
+- **Start folder**: choose the folder new windows and sessions start in, such as `~/code`, instead of your home folder (Settings › General › Start folder); pick Start folder under New tabs start in to open new tabs there too
 - **Long output folds**: a command that prints more than two screens folds once it ends, its first and last lines around a "▸ N more lines" marker; click it, or run Fold or unfold long output from the palette, to show the rest
 - Added media snapshotting to persist images and assets when files are deleted or modified while their surface is mounted
 - omp and agent chats: an image file a tool shows has an expand button beside its zoom that opens it in the lightbox

@@ -890,7 +890,8 @@ pub struct Session {
 	restore:               Option<hosts::Restore>,
 	/// Wakes the window when a terminal has output.
 	wake:                  Option<Wake>,
-	/// Where tabs start when no pane has a directory to inherit.
+	/// Where this window started: where tabs start when no pane has a
+	/// directory to inherit and no start folder is set ([`Self::local_home`]).
 	home:                  PathBuf,
 	/// The pane of the tab [`Self::new`] opened, until this machine's daemon
 	/// replaces it ([`Self::launch_in`]).
@@ -1409,13 +1410,24 @@ impl Session {
 		}
 	}
 
-	/// Where a new pane starts: the focused pane's directory, else home
-	/// (the remote user's on a remote host).
+	/// Where a new pane starts: the focused pane's directory, else
+	/// [`Self::local_home`] (the remote user's home on a remote host).
 	pub(crate) fn start_dir(&self) -> PathBuf {
 		match self.focused() {
 			Some(pane) => pane.cwd.clone(),
-			None if self.current_host() == hosts::LOCAL => self.home.clone(),
+			None if self.current_host() == hosts::LOCAL => self.local_home(),
 			None => hosts::remote_home(),
+		}
+	}
+
+	/// Where a pane on this machine starts with no directory to inherit:
+	/// the start folder ([`Settings::start_folder`]) once one is set, else
+	/// where this window started (home, unless a launch named a folder).
+	fn local_home(&self) -> PathBuf {
+		if self.settings.start_folder.trim().is_empty() {
+			self.home.clone()
+		} else {
+			self.settings.start_folder_dir()
 		}
 	}
 
@@ -1728,7 +1740,7 @@ impl Session {
 	}
 
 	/// Where a new tab starts by [`Settings::new_tabs`]: the focused pane's
-	/// directory, or home.
+	/// directory, or the start folder.
 	fn tab_dir(&self) -> PathBuf {
 		match self.settings.new_tabs {
 			// omp's session worktrees go when their session ends: start at
@@ -1737,7 +1749,7 @@ impl Session {
 				crate::omp::worktree::new_tab_dir(self.start_dir())
 			},
 			TabDir::Focused => self.start_dir(),
-			TabDir::Home if self.current_host() == hosts::LOCAL => self.home.clone(),
+			TabDir::Home if self.current_host() == hosts::LOCAL => self.local_home(),
 			TabDir::Home => hosts::remote_home(),
 		}
 	}
@@ -4125,6 +4137,41 @@ mod tests {
 		s.settings.agent_command = String::from("  ");
 		s.new_tab();
 		assert_eq!(command(&s), None);
+	}
+
+	#[test]
+	fn panes_with_nothing_to_inherit_start_in_the_start_folder() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let code = tmp.path().join("code");
+		let project = tmp.path().join("project");
+		std::fs::create_dir(&code).expect("code");
+		std::fs::create_dir(&project).expect("project");
+		let settings =
+			Settings { start_folder: code.to_string_lossy().into_owned(), ..Settings::default() };
+		let mut s = Session::new(settings, PathBuf::from("/tmp"), true);
+		let cwd = |s: &Session| s.focused().map(|p| p.cwd.clone());
+		// A new session's first tab has no pane to inherit from.
+		s.new_space(None);
+		assert_eq!(cwd(&s), Some(code.clone()));
+		// ⌘T and splits keep the focused pane's folder.
+		let focus = s.focus_id().expect("a pane");
+		s.pane_mut(focus).expect("pane").cwd.clone_from(&project);
+		s.new_tab();
+		assert_eq!(cwd(&s), Some(project.clone()));
+		s.split(Axis::Row);
+		assert_eq!(cwd(&s), Some(project));
+		// New tabs set to the start folder go there whatever is focused.
+		s.settings.new_tabs = TabDir::Home;
+		s.new_tab();
+		assert_eq!(cwd(&s), Some(code));
+		// A start folder that is gone starts at home.
+		s.settings.start_folder = tmp.path().join("gone").to_string_lossy().into_owned();
+		s.new_space(None);
+		assert_eq!(cwd(&s), Some(home_dir()));
+		// None set: where the window started, as before.
+		s.settings.start_folder.clear();
+		s.new_space(None);
+		assert_eq!(cwd(&s), Some(PathBuf::from("/tmp")));
 	}
 
 	#[test]

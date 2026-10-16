@@ -922,7 +922,8 @@ pub enum TabDir {
 	/// In the focused pane's directory.
 	#[default]
 	Focused,
-	/// In the home directory (the remote user's on a remote host).
+	/// In the start folder ([`Settings::start_folder`], home unless set;
+	/// the remote user's home on a remote host).
 	Home,
 }
 
@@ -1320,6 +1321,10 @@ pub struct Settings {
 	pub prompt_parts:            Parts,
 	/// Where new tabs start.
 	pub new_tabs:                TabDir,
+	/// The folder on this machine where windows, sessions and tabs start
+	/// when they have no directory to inherit (`~` for home; empty: home).
+	/// One that is missing or no folder starts at home.
+	pub start_folder:            String,
 	/// What new tabs and splits run (⌘T, ⌘D, ⇧⌘D…): a shell or the
 	/// agent command.
 	pub new_blocks:              BlockKind,
@@ -1640,6 +1645,7 @@ impl Default for Settings {
 			prompt_style: PromptStyle::default(),
 			prompt_parts: Parts::default(),
 			new_tabs: TabDir::default(),
+			start_folder: String::new(),
 			new_blocks: BlockKind::default(),
 			agent_placement: AgentPlacement::default(),
 			cross_session_click: CrossSessionClick::default(),
@@ -1756,6 +1762,13 @@ impl Settings {
 				.into_owned(),
 			None => shell.to_owned(),
 		}
+	}
+
+	/// Where windows, sessions and tabs on this machine start with no
+	/// directory to inherit: [`Settings::start_folder`] under this user's
+	/// home ([`start_folder_in`]).
+	pub fn start_folder_dir(&self) -> PathBuf {
+		start_folder_in(&self.start_folder, &crate::session::home_dir())
 	}
 
 	/// The native prompt style new shells start with; `None` when
@@ -2033,6 +2046,31 @@ mod writer;
 #[cfg(target_arch = "wasm32")]
 fn local_storage() -> Option<web_sys::Storage> {
 	web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// The folder a [`Settings::start_folder`] of `text` names for `home`'s user.
+///
+/// `~` and `~/…` resolve under `home`, a relative path from it, an absolute
+/// one as it is. Empty, missing or not a folder: `home` (the last two with a
+/// warning), so a start folder never fails a spawn.
+pub fn start_folder_in(text: &str, home: &Path) -> PathBuf {
+	let text = text.trim();
+	if text.is_empty() {
+		return home.to_path_buf();
+	}
+	let dir = match text.strip_prefix('~') {
+		Some("") => home.to_path_buf(),
+		Some(rest) if rest.starts_with(std::path::is_separator) => {
+			home.join(rest.trim_start_matches(std::path::is_separator))
+		},
+		// An absolute path replaces `home`.
+		_ => home.join(text),
+	};
+	if dir.is_dir() {
+		return dir;
+	}
+	tracing::warn!(start_folder = text, "the start folder is not a folder: starting at home");
+	home.to_path_buf()
 }
 
 /// Where settings live: `$TERN_CONFIG_DIR`, else the platform's
@@ -2342,6 +2380,36 @@ mod tests {
 			assert_eq!(loaded.adjust_cell_height, CellAdjust::default(), "{bad}");
 			assert_eq!(loaded.font_size, 15, "{bad}");
 		}
+	}
+
+	#[test]
+	fn the_start_folder_resolves_under_home_and_falls_back_to_it() {
+		let home = tempfile::tempdir().expect("home");
+		let home = home.path();
+		let code = home.join("code");
+		std::fs::create_dir(&code).expect("code");
+		std::fs::write(home.join("notes.txt"), "").expect("file");
+		let absolute = code.to_string_lossy().into_owned();
+		for (text, want) in [
+			("", home.to_path_buf()),
+			("  ", home.to_path_buf()),
+			("~", home.to_path_buf()),
+			("~/code", code.clone()),
+			(" ~/code/ ", code.clone()),
+			("code", code.clone()),
+			(absolute.as_str(), code),
+			("~/missing", home.to_path_buf()),
+			("/nowhere/at/all", home.to_path_buf()),
+			("~/notes.txt", home.to_path_buf()),
+			("~code", home.to_path_buf()),
+		] {
+			assert_eq!(start_folder_in(text, home), want, "{text:?}");
+		}
+		let settings = Settings { start_folder: String::from("~/code"), ..Settings::default() };
+		let changes = settings.changes().expect("json");
+		assert_eq!(changes, serde_json::json!({"start_folder": "~/code"}));
+		assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+		assert_eq!(Settings::parse(b"{}").start_folder, "", "unset: home");
 	}
 
 	#[test]

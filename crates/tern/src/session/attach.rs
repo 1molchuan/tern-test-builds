@@ -769,7 +769,7 @@ impl Session {
 		let id = self.id_on(host);
 		let start = self.host_mut(host).and_then(|h| h.start.take());
 		let (name, home, sent) = match (host == LOCAL, start) {
-			(true, _) => (String::from(DEFAULT_SPACE), self.home.clone(), None),
+			(true, _) => (String::from(DEFAULT_SPACE), self.local_home(), None),
 			(false, Some(start)) => (start.name, start.cwd, start.tab),
 			(false, None) => (String::from(DEFAULT_SPACE), hosts::remote_home(), None),
 		};

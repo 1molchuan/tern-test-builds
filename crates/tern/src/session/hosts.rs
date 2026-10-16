@@ -765,7 +765,7 @@ impl Session {
 				park:   Park::default(),
 			});
 			self.space = space;
-			self.open_tab(space, self.home.clone());
+			self.open_tab(space, self.local_home());
 		}
 		if current {
 			let local = self
@@ -1230,12 +1230,12 @@ impl Session {
 	}
 
 	/// Opens a tab on this machine running shell command line `command`
-	/// in the home directory, switching to this machine's sessions first
-	/// when another host's show.
+	/// in the start folder (home unless set), switching to this machine's
+	/// sessions first when another host's show.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	pub fn open_here(&mut self, command: String) {
 		self.switch_host(LOCAL);
-		let home = self.home.clone();
+		let home = self.local_home();
 		self.open_tab_running(self.space, home, Some(command));
 	}
 
