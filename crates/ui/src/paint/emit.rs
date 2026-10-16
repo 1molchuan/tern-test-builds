@@ -2418,4 +2418,51 @@ mod tests {
 		assert_eq!(at(260, 160), Rgba8([204, 0, 0, 255]), "the fixed child paints");
 		assert_eq!(at(150, 100), Rgba8([0, 204, 0, 255]), "the overflowing child paints");
 	}
+
+	/// A box clipping one axis (`overflow-x: auto`) more than a million px
+	/// down a block pulled up into view, as a figure deep in a long chat
+	/// transcript.
+	const FAR_CSS: &str = "body{margin:0;background:#fff}
+		.view{position:absolute;left:0;top:0;width:300px;height:200px;overflow:hidden;
+			mask-image:linear-gradient(#000,#000)}
+		.block{position:absolute;left:0;right:0;top:-1200000px}
+		.spacer{height:1200000px}
+		.strip{overflow-x:auto;scrollbar-width:none}
+		.ink{width:100px;height:40px;background:#00c}";
+
+	/// A box that clips only one axis paints its content however far from
+	/// the origin of its coordinate space it sits: the unclipped axis spans
+	/// around the box, not around that origin.
+	#[test]
+	fn one_axis_clips_far_from_the_origin_paint_their_content() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet("t.css", FAR_CSS);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(320.0, 240.0, 2.0);
+		let body = doc.body();
+		let el = |doc: &mut Document, parent: NodeId, class: &str| {
+			let n = doc.create(Tag::Div);
+			doc.add_class(n, class);
+			doc.append(parent, n);
+			n
+		};
+		let view = el(&mut doc, body, "view");
+		doc.set_fragment(view, true);
+		let block = el(&mut doc, view, "block");
+		el(&mut doc, block, "spacer");
+		let strip = el(&mut doc, block, "strip");
+		el(&mut doc, strip, "ink");
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		let image = render(&mut doc, &gpu, &mut renderer);
+		let r = doc.rect(strip);
+		assert!(r.y < 200.0, "the strip is in view: {r:?}");
+		let at = image.pixel(((r.x + 50.0) * 2.0) as u32, ((r.y + 20.0) * 2.0) as u32);
+		assert_eq!(at, Rgba8([0, 0, 204, 255]), "the strip's content paints");
+	}
 }

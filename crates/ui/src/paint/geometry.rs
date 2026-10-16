@@ -399,18 +399,25 @@ impl BoxGeom {
 	}
 
 	/// The overflow clip rect: the padding box, unbounded along axes that do
-	/// not clip.
+	/// not clip (reaching `FAR` past the box on both sides, wherever the box
+	/// sits: content a million px down a long scrollback still shows).
+	#[track_caller]
 	pub fn overflow_clip(&self, axes: [bool; 2]) -> (gfx::Rect, gfx::Radii) {
 		const FAR: f32 = 1.0e6;
 		let pb = self.padding_box();
+		if (!axes[1] && (pb.y < -FAR || pb.bottom() > FAR))
+			|| (!axes[0] && (pb.x < -FAR || pb.x + pb.w > FAR))
+		{
+			tracing::warn!(at = %std::panic::Location::caller(), ?pb, ?axes, "FIGDEBUG far clip");
+		}
 		let mut r = pb;
 		if !axes[0] {
-			r.x = -FAR;
-			r.w = 2.0 * FAR;
+			r.x = pb.x - FAR;
+			r.w = pb.w + 2.0 * FAR;
 		}
 		if !axes[1] {
-			r.y = -FAR;
-			r.h = 2.0 * FAR;
+			r.y = pb.y - FAR;
+			r.h = pb.h + 2.0 * FAR;
 		}
 		let radii = if axes[0] && axes[1] {
 			self.padding_radii()
