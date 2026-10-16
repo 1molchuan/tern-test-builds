@@ -72,6 +72,7 @@ pub mod glyph_effect;
 pub mod input;
 mod items;
 pub mod layout;
+mod memo;
 pub mod paint;
 mod painter_animation;
 pub mod particles;
@@ -88,7 +89,7 @@ pub use callbacks::{HasUi, TimerId, run_callbacks};
 pub use component::{Child, Component, Fragment, Handle, IntoChild};
 pub use effect::Effect;
 pub use extents::{Extents, Slice};
-pub use frame::{FlushTimes, WorkTrace};
+pub use frame::{FlushTimes, WorkTrace, finish_layout};
 pub use input::{
 	AccessibleText, BeforeInput, CaretAnimation, Cursor, DragData, DragOps, DropOp, EditCommand,
 	EditContext, Event, EventKind, FieldLine, InputEvent, Key, KeyPress, Modifiers, Pencil,

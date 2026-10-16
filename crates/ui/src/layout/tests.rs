@@ -1372,6 +1372,43 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 }
 
 #[test]
+fn layout_revisions_follow_subtree_geometry_not_layout_passes() {
+	let mut d = doc(
+		".holder{width:200px;height:100px}.child{width:50px;height:20px}.\
+		 child.wide{width:80px}.holder.skipped{content-visibility:hidden}.\
+		 child.same{width:80px}",
+	);
+	let body = d.body();
+	let holder = el(&mut d, body, Tag::Div, "holder");
+	let child = el(&mut d, holder, Tag::Div, "child");
+	let other = el(&mut d, body, Tag::Div, "holder");
+	d.flush();
+	let initial = d.layout_revision(holder);
+	let unrelated = d.layout_revision(other);
+	d.add_class(child, "wide");
+	d.flush();
+	let changed = d.layout_revision(holder);
+	assert!(changed > initial, "descendant width changes reach a fixed-size ancestor");
+	assert_eq!(d.box_size(holder), [200.0, 100.0]);
+	assert_eq!(d.layout_revision(other), unrelated, "an unrelated subtree stays unchanged");
+	assert_eq!(d.layout_revision(child), changed);
+
+	d.add_class(child, "same");
+	d.flush();
+	assert_eq!(d.layout_revision(holder), changed, "stable layout writes do not refit");
+	d.add_class(holder, "skipped");
+	d.flush();
+	assert!(!d.node(child).layout.has_box);
+	let skipped = d.layout_revision(holder);
+	assert!(skipped > changed);
+	assert_eq!(d.layout_revision(child), skipped);
+	d.remove_class(holder, "skipped");
+	d.flush();
+	assert!(d.node(child).layout.has_box);
+	assert!(d.layout_revision(holder) > skipped, "laid-out availability changes the revision");
+}
+
+#[test]
 fn skipped_contents_keep_their_styles_until_revealed() {
 	let (mut d, s, _, children) = skippable_list(100, ".dark .c{width:10px}");
 	let root = d.root();

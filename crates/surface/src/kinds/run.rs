@@ -179,15 +179,6 @@ pub(crate) struct Runs {
 }
 
 impl Runs {
-	/// Whether `md` node `node` draws the output of a run: its settle paints
-	/// it ([`settle`]).
-	pub(crate) fn shows<A: 'static>(&self, ui: &Ui<A>, node: &str) -> bool {
-		self
-			.list
-			.iter()
-			.any(|run| run.spot.node == node && run.live(ui).is_some())
-	}
-
 	/// Lets go of the DOM of node `node`'s runs (of its chunk at `chunk`
 	/// only, when given), which went with their elements.
 	pub(crate) fn hide(&mut self, node: &str, chunk: Option<usize>) {

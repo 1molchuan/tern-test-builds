@@ -217,10 +217,14 @@ impl Pane {
 			run_code:          self.run,
 			native_output:     self.native,
 		};
+		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);
 		self.app.ui.update(self.now);
-		let fitted = self.view.fit(&mut self.app.ui, surface, &env);
-		self.app.ui.flush();
+		let view = &mut self.view;
+		let mut fitted = false;
+		stencil_ui::finish_layout(&mut self.app, |app| {
+			fitted |= view.fit(&mut app.ui, surface, &env);
+		});
 		synced || fitted
 	}
 
@@ -1483,7 +1487,7 @@ fn a_thousand_block_transcript_mounts_a_screenful_and_scrolls_back_in_place() {
 }
 
 #[test]
-fn published_ruler_keeps_the_same_message_after_structural_edits() {
+fn the_message_read_stays_put_through_structural_edits() {
 	let mut pane = Pane::new();
 	pane.still = true;
 	pane
@@ -1501,53 +1505,31 @@ fn published_ruler_keeps_the_same_message_after_structural_edits() {
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
 	pane.sync();
 	pane.sync_range(0.0, 160.0);
-	// The actual ruler published to Grid, not a synthetic index model.
-	let before = pane.view.ruler(&pane.app.ui).clone();
-	let top = f64::from(before.top)
-		+ before.children[..4]
-			.iter()
-			.map(|c| f64::from(c.px))
-			.sum::<f64>();
-	let spot = before.spot(top + 10.0).expect("inside a4");
-	let id = before.children[4].id;
+	// Read 10 px into a4.
+	let shown = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("mounted");
+		pane.app.ui.offset_in(el, pane.host)[1] - pane.scroll_top()
+	};
+	let top = shown(&pane, "a4") + pane.scroll_top();
+	pane.scroll_to(top + 10.0);
+	pane.sync();
+	assert!((shown(&pane, "a4") + 10.0).abs() < 0.5);
 	for ops in [
 		json!([["add", "new", "main", "a0", {"id": "new", "k": "text", "p": {"text": "new", "role": "anchor"}}]]),
 		json!([["del", "a0"]]),
 		json!([["move", "a4", "main", "a2"]]),
 	] {
-		#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
-		let at = pane.view.ruler(&pane.app.ui).y(spot).unwrap() as f32;
-		pane.frame(ops);
-		pane.sync_range(at, at + 160.0);
-		let now = pane.view.ruler(&pane.app.ui);
-		let index = now
-			.children
-			.iter()
-			.position(|child| child.id == id)
-			.expect("a4 retains its identity");
-		let expected = f64::from(now.top)
-			+ now.children[..index]
-				.iter()
-				.map(|child| f64::from(child.px))
-				.sum::<f64>()
-			+ 10.0;
-		assert!((now.y(spot).unwrap() - expected).abs() < 0.1);
-		drop(now);
-		assert!(pane.el("a4").is_some(), "the anchored message stays mounted");
+		pane.frame(ops.clone());
+		pane.sync();
+		pane.sync();
+		assert!((shown(&pane, "a4") + 10.0).abs() < 0.5, "{ops}: a4 at {}", shown(&pane, "a4"));
 	}
-	// Deleting the anchor itself uses its original slot, not an unrelated
-	// message's intra-child offset.
-	let at = pane.view.ruler(&pane.app.ui).y(spot).unwrap();
+	// The message read deleted: what followed it stays where it showed.
+	let next = shown(&pane, "a5");
 	pane.frame(json!([["del", "a4"]]));
-	#[expect(clippy::cast_possible_truncation, reason = "viewport px")]
-	pane.sync_range(at as f32, at as f32 + 160.0);
-	let now = pane.view.ruler(&pane.app.ui);
-	let expected = f64::from(now.top)
-		+ now.children[..spot.index]
-			.iter()
-			.map(|child| f64::from(child.px))
-			.sum::<f64>();
-	assert_eq!(now.y(spot), Some(expected));
+	pane.sync();
+	pane.sync();
+	assert!((shown(&pane, "a5") - next).abs() < 0.5, "a5 at {} for {next}", shown(&pane, "a5"));
 }
 
 #[test]
@@ -4242,18 +4224,22 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 		.ui
 		.scroll_to(list, 0.0, 600.0, ScrollBehavior::Instant);
 	pane.sync();
-	let top = pane.app.ui.node(list).scroll[1];
-	assert!(top > 0.0, "the list scrolls");
+	let row_at = |pane: &Pane| pane.app.ui.rect(all(pane, "#pk-a17")[0]).y;
+	let before = row_at(&pane);
+	let viewport = pane.app.ui.rect(list);
+	assert!(before >= viewport.y && before < viewport.bottom(), "the row is visible");
 	pane.frame(json!([["set", "pk", {"items": items(0.2)}]]));
 	pane.sync();
-	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a cost tick keeps the scroll");
+	assert_eq!(row_at(&pane), before, "a cost tick keeps the visible row in place");
 	pane.frame(json!([["set", "pk", {"itemsAdd": [{"id": "new", "label": "Fresh event"}],
 		"order": std::iter::once("new".to_owned()).chain((0..60).map(|i| format!("a{i}"))).collect::<Vec<_>>()}]]));
 	pane.sync();
-	assert_eq!(pane.app.ui.node(list).scroll[1], top, "a new row keeps the scroll");
+	assert_eq!(row_at(&pane), before, "prepending keeps the visible row in place");
 	pane.frame(json!([["set", "pk", {"selected": "a1"}]]));
 	pane.sync();
-	assert!(pane.app.ui.node(list).scroll[1] < top, "a new selection is revealed");
+	let selected = pane.app.ui.rect(all(&pane, "#pk-a1")[0]);
+	let viewport = pane.app.ui.rect(list);
+	assert!(selected.y >= viewport.y && selected.bottom() <= viewport.bottom(), "the new selection is revealed");
 }
 
 #[test]
@@ -6220,6 +6206,56 @@ fn a_run_follows_its_code_block_and_ends_when_the_code_does() {
 }
 
 #[test]
+fn a_fitter_observes_descendant_layout_becoming_available_while_offscreen() {
+	// The status fitter reads its row and segment widths. Neither its own
+	// box nor its exact visible interval changes when skipped contents gain
+	// layout, and its only explicit FitWhen trigger is region width.
+	let mut pane = Pane::new();
+	pane.still = true;
+	pane.app.ui.set_lazy(true);
+	pane.app.ui.add_sheet(
+		"layout-observer.css",
+		"[data-id=probe]{position:absolute;top:2000px;left:0;width:120px;height:40px;\
+		 content-visibility:auto}\
+		 [data-id=probe].prepared{content-visibility:visible}\
+		 [data-id=probe] .sf-st-row{width:120px}\
+		 [data-id=probe] .sf-seg{width:100px;flex:none}",
+	);
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "probe", "k": "status", "c": [
+				{"id": "first", "k": "seg", "p": {"text": "First", "priority": 2}},
+				{"id": "second", "k": "seg", "p": {"text": "Second", "priority": 1}},
+			]},
+		]}],
+	]));
+	pane.sync();
+	let probe = pane.el("probe").expect("status mounted");
+	let row = pane.child(probe, "sf-st-row");
+	let second = pane.el("second").expect("segment mounted");
+	let size = pane.app.ui.box_size(probe);
+	let sight = pane.app.ui.visible_part(probe);
+	let revision = pane.app.ui.layout_revision(probe);
+	assert!(!pane.app.ui.node(row).layout.has_box, "offscreen contents start skipped");
+	assert!(!pane.app.ui.has_class(second, "sf-drop"), "zero-width segments initially fit");
+
+	// Preparation can make offscreen content available before presentation.
+	pane.app.ui.add_class(probe, "prepared");
+	pane.app.ui.flush();
+	assert!(pane.app.ui.node(row).layout.has_box);
+	assert!(pane.app.ui.layout_revision(probe) > revision);
+	assert_eq!(pane.app.ui.box_size(probe), size);
+	assert_eq!(pane.app.ui.visible_part(probe), sight);
+	pane.sync();
+	assert!(pane.app.ui.has_class(second, "sf-drop"), "the fitter consumed real descendant widths");
+	assert_eq!(pane.app.ui.visible_part(probe), sight, "no painting or visibility transition");
+	let generation = pane.app.ui.generation();
+	pane.sync();
+	assert_eq!(pane.app.ui.generation(), generation, "stable fitter writes do not loop");
+}
+
+#[test]
 fn a_fit_with_nothing_changed_does_no_work() {
 	// Fits of every trigger: a clamped code block (its box, width and rows
 	// window), an output preview (its visible part) and the composer's bar.
@@ -6296,4 +6332,48 @@ fn a_clamped_tool_lays_out_only_the_stacked_children_near_its_preview() {
 		!skipped(&pane, "c29") && laid_out(&pane, "chunk29line0"),
 		"scrolled near, the last child shows"
 	);
+}
+
+#[test]
+fn a_wrapped_code_block_mounted_again_keeps_its_height() {
+	let mut pane = Pane::new();
+	// Wide characters wrap at twice the rows their count estimates.
+	let text: String = (0..40)
+		.map(|i| format!("let line_{i} = \"{}\";\n", "漢字".repeat(30 * (i % 3 + 1))))
+		.collect();
+	let mut blocks: Vec<Value> = (0..40)
+		.map(|i| json!({"id": format!("f{i}"), "k": "text", "p": {"text": format!("filler {i}")}}))
+		.collect();
+	blocks.insert(
+		20,
+		json!({"id": "code", "k": "code", "p": {"text": text, "wrap": true, "lang": "rust"}}),
+	);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": blocks}]]));
+	pane.sync();
+	pane.sync_range(0.0, 300.0);
+	let main = pane.region();
+	let extent = |pane: &Pane| pane.app.ui.item_extent(main, 20).px;
+	// Down through the block, every line laid out and highlighted on the
+	// way (highlights landing repaint lines, not their height).
+	let mut y = 0.0;
+	while y < pane.app.ui.items_total(main) {
+		pane.scroll_to(y);
+		pane.sync();
+		stencil_kit::highlight::settle();
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+		pane.sync();
+		y += 100.0;
+	}
+	let laid_out = extent(&pane);
+	// Away, then back onto its last lines: its first ones far from view.
+	pane.scroll_to(0.0);
+	pane.sync();
+	assert!(pane.el("code").is_none(), "unmounted far from view");
+	let top = pane.app.ui.item_top(main, 20);
+	pane.scroll_to(top + laid_out - 150.0);
+	pane.sync();
+	pane.sync();
+	assert!(pane.el("code").is_some());
+	assert_eq!(extent(&pane), laid_out);
 }

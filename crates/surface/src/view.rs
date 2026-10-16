@@ -44,12 +44,12 @@
 //! reaches after each layout and stands in for the rest with padding. The
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! frame streaming into one block restamps only the blocks stamped since
-//! the last sync. The extents are the host's ruler too ([`View::ruler`]):
-//! it holds its viewport's top as a block and how far into it
-//! ([`stencil_termview::Spot`]), so blocks measured shorter or taller than
-//! estimated move the viewport with what it shows rather than shift what
-//! it shows. Nested columns lay their children out only near the viewport
-//! (`content-visibility: auto`, [`crate::flow`]).
+//! the last sync. The host holds its viewport's top on what shows there
+//! ([`stencil_ui::Document::hold_line`]: a box, or a block by its slot), so
+//! blocks measured shorter or taller than estimated move the viewport with
+//! what it shows rather than shift what it shows. Nested columns lay their
+//! children out only near the viewport (`content-visibility: auto`,
+//! [`crate::flow`]).
 //!
 //! A sync whose document version and host inputs are as the last one left
 //! them, with nothing local waiting, does nothing.
@@ -74,7 +74,7 @@
 use std::{
 	any::Any,
 	borrow::Cow,
-	cell::{Ref, RefCell},
+	cell::RefCell,
 	fmt::Write as _,
 	hash::{Hash, Hasher},
 	ops::Range,
@@ -92,7 +92,7 @@ use stencil_kit::motion::{Frame, frames, timing};
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces,
 };
-use stencil_termview::{Child, Docking, Mark, Ruler};
+use stencil_termview::{Docking, Mark};
 use stencil_ui::{
 	EditCommand, Event, EventKind, HasUi, InlineStyle, ItemsRevision, Modifiers, NodeId, NodeKind,
 	PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
@@ -138,10 +138,6 @@ const LABEL_CHARS: usize = 140;
 
 /// Numbers the views' scope tokens ([`State::scope`]), process-wide.
 static SCOPES: AtomicU64 = AtomicU64::new(0);
-
-/// Numbers the rulers the views publish ([`Ruler::version`]),
-/// process-wide: a view replacing another never repeats its version.
-static RULERS: AtomicU64 = AtomicU64::new(1);
 
 /// The host elements the regions mount into (see the crate docs).
 #[derive(Clone, Copy, Debug)]
@@ -520,7 +516,8 @@ pub struct View {
 	st: Rc<RefCell<State>>,
 }
 
-/// When a kind's fit runs besides after its own render.
+/// Additional triggers for a kind's fit, besides its own render and changes
+/// to layout geometry or laid-out availability anywhere in its DOM subtree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FitWhen {
 	/// When the region's width changed.
@@ -650,6 +647,8 @@ pub struct Mounted {
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
 	items:        Option<ItemsRevision>,
+	/// Subtree layout revision consumed by the last completed fit.
+	layout:       u64,
 	/// Whether the pointer handlers of `actions` are attached.
 	handlers:     bool,
 	/// The [`State::pass`] that last drew it.
@@ -982,12 +981,6 @@ struct Blocks {
 	next_key: u64,
 	/// The blocks' content as their estimates count it.
 	wraps:    Wraps,
-	/// The items as the host's ruler ([`View::ruler`]), from `main`'s
-	/// content top.
-	ruler:    Ruler,
-	/// What `ruler` was built from: `main`'s items, spacing and mounted
-	/// items ([`State::publish`]).
-	built:    Option<(ItemsRevision, (f32, f32), Range<usize>)>,
 	/// Each block's [`decor_sig`], in `main`'s order.
 	sigs:     Vec<u64>,
 	/// Whether each block is a prompt ([`is_prompt`]), in `main`'s order:
@@ -1008,8 +1001,6 @@ impl Blocks {
 			keys:     FxHashMap::default(),
 			next_key: 0,
 			wraps:    Wraps::default(),
-			ruler:    Ruler::default(),
-			built:    None,
 			sigs:     Vec::new(),
 			prompts:  Vec::new(),
 			order:    Vec::new(),
@@ -1070,74 +1061,6 @@ impl State {
 		let e = ui.item_extent(main, index);
 		let top = ui.node(main).layout.border[0] + ui.item_top(main, index);
 		Some((top, (e.px - e.after).max(0.0)))
-	}
-
-	/// Brings the host's ruler ([`View::ruler`]) up to `main`'s items as
-	/// the engine holds them: each item's extent with the row gap after
-	/// it (an item without a box takes neither), and the head of a work
-	/// run placed before its first block counted toward that block.
-	///
-	/// While `main`'s items and spacing stand, only the blocks mounted then
-	/// or now are taken again (their elements and fold heads); the ruler's
-	/// version moves only when it changed.
-	fn publish<A: 'static>(&mut self, ui: &Ui<A>) {
-		let main = self.regions[0];
-		let (gap, top) = self.spacing;
-		let mounted = ui.mounted_items(main);
-		let len = ui.items_len(main);
-		let revision = ui.items_revision(main);
-		let mut ruler = std::mem::take(&mut self.blocks.ruler);
-		// The mounted blocks' ids, while they match the engine's window.
-		let kids = self
-			.nodes
-			.get("main")
-			.map_or(&[][..], |m| m.kids.as_slice());
-		let kids = if kids.len() == mounted.len() {
-			kids
-		} else {
-			&[]
-		};
-		let child = |i: usize| {
-			let e = ui.item_extent(main, i);
-			let head = i
-				.checked_sub(mounted.start)
-				.and_then(|k| kids.get(k))
-				.map_or(0.0, |id| fold::head_height(ui, self, id, gap));
-			let room = e.px > 0.0;
-			Child {
-				id:       e.serial,
-				px:       if room { e.px + gap } else { 0.0 } + head,
-				after:    if room { e.after + gap } else { 0.0 },
-				measured: e.epoch,
-				element:  e.element,
-			}
-		};
-		let standing = match (&self.blocks.built, revision) {
-			(Some((r, s, _)), Some(now)) => *r == now && *s == self.spacing,
-			_ => false,
-		};
-		let changed = if standing && ruler.children.len() == len && ruler.top == top {
-			let was = self.blocks.built.as_ref().map_or(0..0, |b| b.2.clone());
-			let mut changed = false;
-			for i in was.chain(mounted.clone()).filter(|&i| i < len) {
-				let now = child(i);
-				if ruler.children[i] != now {
-					ruler.children[i] = now;
-					changed = true;
-				}
-			}
-			changed
-		} else {
-			ruler.top = top;
-			ruler.children.clear();
-			ruler.children.extend((0..len).map(child));
-			true
-		};
-		if changed {
-			ruler.version = RULERS.fetch_add(1, Ordering::Relaxed);
-		}
-		self.blocks.ruler = ruler;
-		self.blocks.built = revision.map(|r| (r, self.spacing, mounted));
 	}
 
 	/// Whether a sync with `surface`, `env` and their `look` and `palette`
@@ -1824,6 +1747,28 @@ impl View {
 	/// rendered again.
 	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
+		let mut changed = false;
+		for _ in 0..4 {
+			// Forced layouts may select windows during fitting, but item extents
+			// are published only after layout-dependent callbacks have settled.
+			ui.begin_layout_batch();
+			changed |= self.fit_once(ui, surface, env);
+			let committed = ui.end_layout_batch();
+			changed |= committed;
+			if !committed {
+				break;
+			}
+			// A standalone fit owns the commit: its final geometry must reach
+			// overlays, find matches and scroll requests before returning. A
+			// host's outer batch owns this convergence when this batch is nested.
+			self.st.borrow_mut().settled = None;
+		}
+		changed
+	}
+
+	/// Fits against one layout snapshot; [`Self::fit`] commits its measurements
+	/// and repeats when that commit moves the geometry these callbacks read.
+	fn fit_once<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
 		let dirty = self.st.borrow().dirty;
 		let synced = dirty && self.sync(ui, surface, env);
 		let rc = Rc::clone(&self.st);
@@ -1880,7 +1825,7 @@ impl View {
 		let mut st = self.st.borrow_mut();
 		let mut next: Option<f64> = reap(ui, &mut st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
-		if ui.items_pending(st.regions[0]) {
+		if ui.items_pending(st.regions[0]) || !st.refit.is_empty() {
 			due(now);
 		}
 		for (el, timer) in st.timers.values() {
@@ -1915,18 +1860,16 @@ impl View {
 		kinds::run::ran(&mut self.st.borrow_mut(), ui, id, ran);
 	}
 
-	/// Where `main`'s blocks sit, as the engine holds their extents after
-	/// the last layout (measured, or estimated while unmeasured; the
-	/// mounted ones lending their elements as anchors): the host holds its
-	/// viewport's top by it ([`stencil_termview::Grid::set_ruler`]).
-	pub fn ruler<A: 'static>(&self, ui: &Ui<A>) -> Ref<'_, Ruler> {
-		self.st.borrow_mut().publish(ui);
-		Ref::map(self.st.borrow(), |st| &st.blocks.ruler)
+	/// The version of `main`'s blocks' extents ([`Ui::items_revision`]):
+	/// where they sit (and so the marks, [`View::marks`]) moves only when it
+	/// does.
+	pub fn items_revision<A: 'static>(&self, ui: &Ui<A>) -> Option<ItemsRevision> {
+		ui.items_revision(self.st.borrow().regions[0])
 	}
 
 	/// Whether virtual windows still need another fit before capture:
 	/// `main` or a kind's engine virtual container ([`State::track_items`])
-	/// wants items it has not mounted, or a kind waits for a painted frame.
+	/// wants items it has not mounted, or layout-dependent fits remain queued.
 	/// Excludes animation timers and continuously positioned overlays.
 	/// Raster readiness is reported separately by [`Self::pending_images`].
 	pub fn window_pending<A: 'static>(&self, ui: &Ui<A>) -> bool {
@@ -1934,10 +1877,10 @@ impl View {
 		std::iter::once(&st.regions[0])
 			.chain(&st.tracked)
 			.any(|&c| ui.contains(c) && ui.items_pending(c))
-			|| st
-				.fitters
-				.values()
-				.any(|when| when.scroll && when.items.is_some())
+			|| !st.refit.is_empty()
+			|| st.fitters.keys().any(|id| {
+				st.nodes.get(id).is_some_and(|m| ui.layout_revision(m.el) != m.layout)
+			})
 	}
 
 	/// Whether raster callbacks still need to land before a headless capture.
@@ -2214,43 +2157,52 @@ impl View {
 
 	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
 	/// marks of the surface's block ([`stencil_termview::Grid::set_marks`]):
-	/// each one's top in `main` and its text. `None` while they are as last
-	/// reported.
+	/// each one's top in the block, where the reply after it starts and its
+	/// text. `None` while they are as last reported.
 	///
-	/// In step with `main`, every top comes off the ruler ([`View::ruler`]):
-	/// the extents the last layout measured, the drawn blocks' included,
-	/// which the host lays the block out and holds its viewport by. A
+	/// In step with `main`, every top is where the engine places its block
+	/// ([`Ui::item_top`]: as laid out while mounted, else by the extents
+	/// the last layout measured, which the host lays the block out by): a
 	/// prompt keeps its mark as its block is mounted and released, and the
-	/// marks move only when that ruler does (a box's own position would
-	/// differ by its top margin and any transform, and be read off a layout
-	/// newer than the ruler). Out of step, a drawn prompt is read off its
-	/// box and the others are estimated.
+	/// marks move only when the extents do ([`View::items_revision`]). Out
+	/// of step, a drawn prompt is read off its box and the others are
+	/// estimated.
 	pub fn marks<A: 'static>(&self, ui: &mut Ui<A>, surface: &Surface) -> Option<Vec<Mark>> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
-		st.publish(ui);
 		let doc = surface.doc();
 		let main = st.regions[0];
+		// `main`'s padding box in its block.
+		let base = ui.parent(main).map_or(0.0, |block| {
+			ui.offset_in(main, block)[1] + ui.node(main).layout.border[0]
+		});
 		let mut origin = None;
-		let top = st.spacing.1;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or(&[][..], Node::children);
-		// In step with `main`, the ruler has every block's extent and
+		// In step with `main`, the engine has every block as its item and
 		// `blocks` whether it is a prompt: no block's id or props need
 		// looking up.
 		let blocks = &st.blocks;
+		let len = ui.items_len(main);
 		let in_step = main_node.is_some_and(|m| m.version() == blocks.version)
-			&& blocks.ruler.children.len() == ids.len()
+			&& len == ids.len()
 			&& blocks.prompts.len() == ids.len();
 		let unknown = st.line.mul_add(ESTIMATE_LINES, st.spacing.0);
-		let (mut n, mut y, mut changed) = (0, top, false);
+		// Where item `i` starts in the block, and the reply after it: the
+		// next block taking room.
+		let top_of = |ui: &Ui<A>, i: usize| base + ui.item_top(main, i);
+		let reply_of = |ui: &Ui<A>, i: usize| {
+			(i + 1..len)
+				.find(|&j| ui.item_extent(main, j).px > 0.0)
+				.map(|j| top_of(ui, j))
+		};
+		let (mut n, mut y, mut changed) = (0, st.spacing.1, false);
 		for (i, id) in ids.iter().enumerate() {
 			let below = y;
+			y += unknown;
 			let prompt = if in_step {
-				y += blocks.ruler.children[i].px;
 				blocks.prompts[i]
 			} else {
-				y += unknown;
 				doc.get(id).is_some_and(is_prompt)
 			};
 			if !prompt {
@@ -2263,12 +2215,13 @@ impl View {
 				.nodes
 				.get(&**id)
 				.filter(|m| !in_step && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
-			let top = match drawn {
-				Some(m) => {
-					let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
-					ui.rect(m.el).y - origin
-				},
-				None => below,
+			let (top, reply) = if in_step {
+				(top_of(ui, i), reply_of(ui, i))
+			} else if let Some(m) = drawn {
+				let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
+				(ui.rect(m.el).y - origin, None)
+			} else {
+				(below, None)
 			};
 			match st.prompts.get_mut(n) {
 				Some(p) if p.id == *id => {
@@ -2280,13 +2233,21 @@ impl View {
 							changed = true;
 						}
 					}
-					if (p.mark.top - top).abs() >= 0.5 {
+					if (p.mark.top - top).abs() >= 0.5
+						|| p.mark.reply.is_some() != reply.is_some()
+						|| p
+							.mark
+							.reply
+							.zip(reply)
+							.is_some_and(|(was, now)| (was - now).abs() >= 0.5)
+					{
 						p.mark.top = top;
+						p.mark.reply = reply;
 						changed = true;
 					}
 				},
 				_ => {
-					let mark = Mark { top, label: prompt_label(doc, node).into() };
+					let mark = Mark { top, reply, label: prompt_label(doc, node).into() };
 					st.prompts
 						.insert(n, Prompt { id: Arc::clone(id), subtree: node.subtree(), mark });
 					changed = true;
@@ -3507,6 +3468,7 @@ impl Mounted {
 			size: [0.0; 2],
 			sight: None,
 			items: None,
+			layout: 0,
 			handlers: false,
 			drawn: 0,
 			state: None,
@@ -4388,6 +4350,11 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let mut due = std::mem::take(&mut cx.st.refit);
 	due.append(&mut cx.st.fits);
 	for (id, when) in &cx.st.fitters {
+		let laid_out = cx
+			.st
+			.nodes
+			.get(id)
+			.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout);
 		// Taken on every pass, so a size is compared with the last one seen
 		// even when another trigger runs the fit.
 		let boxed = when.box_size
@@ -4416,17 +4383,27 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 				.is_some_and(|m| std::mem::replace(&mut m.items, revision) != revision);
 			moved || cx.ui.items_pending(c)
 		});
-		if boxed || scrolled || windowed || (resized && when.resize) || when.always {
+		if laid_out || boxed || scrolled || windowed || (resized && when.resize) || when.always {
 			due.push(id.clone());
 		}
 	}
 	let before = cx.ui.generation();
-	// Fits may queue more (a tail clamp moving the output in its body):
-	// those run in this pass, so nothing paints for a layout already gone.
-	// Rounds are capped against fits that keep queueing; the rest waits for
-	// the next sync.
+	// A fit can expose skipped descendants without changing the region or
+	// exact visible interval. Drain their layout revisions in this batch,
+	// deepest first. Cap oscillating fits; queued work wakes the next frame.
 	for round in 0..FIT_ROUNDS {
 		run_fits(cx, due);
+		cx.ui.flush();
+		for id in cx.st.fitters.keys() {
+			if cx
+				.st
+				.nodes
+				.get(id)
+				.is_some_and(|m| cx.ui.layout_revision(m.el) != m.layout)
+			{
+				cx.st.refit.push(id.clone());
+			}
+		}
 		if round + 1 == FIT_ROUNDS || cx.st.refit.is_empty() {
 			break;
 		}
@@ -4466,21 +4443,19 @@ fn run_fits<A: HasUi>(cx: &mut Cx<'_, A>, mut due: Vec<String>) {
 			with_mounted(cx, id, kinds::unfit);
 		}
 		cx.ui.flush();
-		let mut settle = false;
 		for (_, id) in level {
-			settle |= cx.doc().get(id).is_some_and(|n| {
-				matches!(
-					n.kind(),
-					Kind::Ansi | Kind::Rows | Kind::Editor | Kind::Input | Kind::Code | Kind::List
-				)
-			}) || cx.st.runs.shows(cx.ui, id);
 			with_mounted(cx, id, kinds::fit);
 		}
-		// Output windows and carets read the geometry their fits just wrote.
-		if settle {
-			cx.ui.flush();
-			for (_, id) in level {
-				with_mounted(cx, id, kinds::settle);
+		// Every fitter observes its final output, not a transient natural size
+		// restored by `unfit`. Stable writes must not schedule itself again.
+		cx.ui.flush();
+		for (_, id) in level {
+			with_mounted(cx, id, kinds::settle);
+		}
+		cx.ui.flush();
+		for (_, id) in level {
+			if let Some(m) = cx.st.nodes.get_mut(id) {
+				m.layout = cx.ui.layout_revision(m.el);
 			}
 		}
 	}
@@ -4503,20 +4478,4 @@ pub(crate) fn with_mounted<A: HasUi>(
 		cx.st.fitter(id, when);
 	}
 	cx.st.nodes.insert(id.to_owned(), m);
-}
-
-/// The space a laid-out fold head occupies, including its margins and
-/// following gap; a hidden one takes neither.
-pub(crate) fn block_height<A: 'static>(ui: &Ui<A>, el: NodeId, gap: f32) -> f32 {
-	let node = ui.node(el);
-	if !node.layout.has_box {
-		return 0.0;
-	}
-	let width = ui.parent(el).map_or(0.0, |parent| {
-		let layout = &ui.node(parent).layout;
-		layout.width - layout.border[1] - layout.border[3] - layout.padding[1] - layout.padding[3]
-	});
-	let after = node.style.computed.px(Property::MarginBottom, width) + gap;
-	let top = node.style.computed.px(Property::MarginTop, width);
-	node.layout.height + top + after
 }

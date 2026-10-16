@@ -16,9 +16,8 @@
 //! (`omp-transcript.css` hides the second, each chat sheet may group the
 //! first). A folded block has no box, so `main`'s virtual container takes
 //! it as no room ([`stencil_ui::Extents::record_none`]); a head is no item
-//! of it (the engine passes it by), and the ruler the host holds its
-//! viewport by counts a placed head toward the run's first block
-//! ([`crate::View::ruler`]).
+//! of it, and the engine counts it toward the item it precedes, the run's
+//! first block, as it does every child between two items.
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
 
@@ -142,14 +141,6 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 		apply(cx.ui, cx.st, &key);
 		place(cx.ui, cx.st, &key, region);
 	}
-}
-
-/// The height (px) the head of the run starting at `id` adds above it.
-pub fn head_height<A: 'static>(ui: &Ui<A>, st: &State, id: &str, gap: f32) -> f32 {
-	st.folds
-		.get(id)
-		.filter(|h| ui.contains(h.el) && ui.parent(h.el).is_some())
-		.map_or(0.0, |h| crate::view::block_height(ui, h.el, gap))
 }
 
 /// Mounts a head for the run starting at `key`, with its toggle handlers.

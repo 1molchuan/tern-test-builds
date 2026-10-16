@@ -2,9 +2,8 @@
 //! windows its blocks, sizing the ones not mounted by estimates, and a
 //! collapsed tool card holding long output is estimated by all of it: as
 //! the window reaches it the card measures thousands of px shorter. The
-//! view holds its place as a block and how far into it
-//! ([`stencil_termview::Spot`]), so that never moves what it shows; held as
-//! px into the transcript, it snapped back down to the end.
+//! UI engine holds its place by item key and local offset, so measurement
+//! changes and remounting do not move what the reader sees.
 //!
 //! Headless ([`hermetic::session`]), on the session's virtual 120 Hz clock:
 //! a recorded inline surface holding 80 turns of a prompt, a reply and a

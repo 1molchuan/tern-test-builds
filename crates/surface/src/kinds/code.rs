@@ -35,9 +35,11 @@
 //! highlighted only as far as it is drawn.
 //!
 //! Every code block is virtual: `div.sf-code-lines` is an engine virtual
-//! container keyed by line index (stamped with the line's revision). The
-//! engine picks the lines its clip viewport wants and stands in for the
-//! rest with padding; [`fit`] mounts exactly those rows. Unwrapped rows are
+//! container keyed by line index and stamped with the line's drawn text,
+//! what its height depends on (a block mounted again takes back what its
+//! lines measured, [`stencil_ui::Extents::adopt`]). The engine picks the
+//! lines its clip viewport wants and stands in for the rest with padding;
+//! [`fit`] mounts exactly those rows. Unwrapped rows are
 //! one line tall (`var(--sf-lh)`); wrapped lines are estimated from their
 //! characters until the engine measures them.
 //!
@@ -619,6 +621,11 @@ impl CodeState {
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "columns")]
 		let cols = (width / cell.max(1.0)).floor().max(1.0) as usize;
 		let (text, ranges, wrap) = (&self.text, &self.ranges, self.wrap);
+		let stamp = |index: usize| {
+			let mut h = rustc_hash::FxHasher::default();
+			drawn(&text[ranges[index].clone()]).hash(&mut h);
+			h.finish()
+		};
 		let estimate = |index: usize| {
 			if !wrap {
 				return line;
@@ -634,11 +641,7 @@ impl CodeState {
 		};
 		ui.sync_items(
 			lines,
-			self
-				.lines
-				.iter()
-				.enumerate()
-				.map(|(index, l)| (index as u64, l.rev)),
+			(0..self.lines.len()).map(|index| (index as u64, stamp(index))),
 			|index, _| estimate(index),
 		);
 		if rewrapped {

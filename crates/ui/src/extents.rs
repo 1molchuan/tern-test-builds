@@ -10,15 +10,19 @@
 //!   as its extent until it is laid out again;
 //! - a new layout constraint (a width or font change, [`Extents::invalidate`])
 //!   leaves every measurement standing, as an inexact one;
-//! - items reordered, inserted or removed around it keep theirs by key.
+//! - items reordered, inserted or removed around it keep theirs by key;
+//! - an element remounted inside a virtualized item takes ownership of its
+//!   nested list's existing model again (`crate::memo`).
 //!
 //! So an extent only ever moves from one laid-out height to another, never
 //! back to an estimate, and windows picked by it do not depend on how
 //! often their items were mounted. [`Extents::exact`] tells whether an
 //! item's extent was laid out under the current content and constraint.
 //!
-//! Positions are prefix sums kept lazily: a window's spacers, the top of an
-//! item and the items a pixel interval reaches cost a binary search.
+//! Positions are Fenwick sums: changing one item's extent, the top of an
+//! item, the total and the items a pixel interval reaches cost O(log n)
+//! (searches O(log² n)), however long the sequence; only a change of the
+//! order, the length or the gap costs a rebuild.
 //!
 //! # Example
 //!
@@ -35,12 +39,7 @@
 //! assert!(!list.exact(1));
 //! ```
 
-use std::{
-	borrow::Borrow,
-	cell::{Cell, Ref, RefCell},
-	hash::Hash,
-	ops::Range,
-};
+use std::{borrow::Borrow, hash::Hash, ops::Range};
 
 use rustc_hash::FxHashMap;
 
@@ -51,7 +50,8 @@ struct Measure {
 	px:    f32,
 	/// The part of `px` after its box (its bottom margin and gap).
 	after: f32,
-	/// The [`Extents::epoch`] it was taken in.
+	/// The [`Extents::epoch`] it was taken in; 0: under an unrelated
+	/// constraint.
 	epoch: u32,
 	/// The item's content stamp it was taken at.
 	stamp: u64,
@@ -85,6 +85,74 @@ impl<K> Item<K> {
 	fn takes_room(&self) -> bool {
 		self.measure.is_none_or(|m| m.boxed)
 	}
+
+	/// What it adds to the sums: its extent, and the gap after it when it
+	/// takes room.
+	fn span(&self, gap: f32) -> f64 {
+		f64::from(self.extent()) + if self.takes_room() { f64::from(gap) } else { 0.0 }
+	}
+}
+
+/// A Fenwick tree over non-negative values: point updates, prefix sums and
+/// the longest prefix within a bound in O(log n).
+#[derive(Clone, Debug, Default)]
+struct Fenwick {
+	/// 1-based; `tree[0]` unused.
+	tree: Vec<f64>,
+}
+
+impl Fenwick {
+	fn build(values: impl ExactSizeIterator<Item = f64>) -> Self {
+		let n = values.len();
+		let mut tree = Vec::with_capacity(n + 1);
+		tree.push(0.0);
+		tree.extend(values);
+		for i in 1..=n {
+			let j = i + (i & i.wrapping_neg());
+			if j <= n {
+				let v = tree[i];
+				tree[j] += v;
+			}
+		}
+		Self { tree }
+	}
+
+	/// Adds `delta` to value `index`.
+	fn add(&mut self, index: usize, delta: f64) {
+		let mut i = index + 1;
+		while i < self.tree.len() {
+			self.tree[i] += delta;
+			i += i & i.wrapping_neg();
+		}
+	}
+
+	/// The sum of the first `count` values.
+	fn prefix(&self, count: usize) -> f64 {
+		let mut i = count.min(self.tree.len().saturating_sub(1));
+		let mut sum = 0.0;
+		while i > 0 {
+			sum += self.tree[i];
+			i &= i - 1;
+		}
+		sum
+	}
+
+	/// The most leading values whose sum stays within `bound`.
+	fn within(&self, bound: f64) -> usize {
+		let n = self.tree.len().saturating_sub(1);
+		let mut at = 0;
+		let mut left = bound;
+		let mut step = if n == 0 { 0 } else { 1 << n.ilog2() };
+		while step > 0 {
+			let next = at + step;
+			if next <= n && self.tree[next] <= left {
+				at = next;
+				left -= self.tree[next];
+			}
+			step >>= 1;
+		}
+		at
+	}
 }
 
 /// Measured and estimated extents of a keyed sequence (see the module docs).
@@ -93,11 +161,10 @@ pub struct Extents<K> {
 	items:     Vec<Item<K>>,
 	/// Index of each key in `items`.
 	positions: FxHashMap<K, usize>,
-	/// Prefix sums of the items' extents and the gaps between them, brought
-	/// up to date on the first read after a change.
-	prefix:    RefCell<Vec<f64>>,
-	/// `prefix` no longer matches `items`.
-	dirty:     Cell<bool>,
+	/// Each item's [`Item::span`].
+	sums:      Fenwick,
+	/// 1 for each item that takes room.
+	rooms:     Fenwick,
 	/// Space between consecutive items (px).
 	gap:       f32,
 	/// Counts layout constraints ([`Extents::invalidate`]), from 1.
@@ -115,8 +182,8 @@ impl<K> Default for Extents<K> {
 		Self {
 			items:     Vec::new(),
 			positions: FxHashMap::default(),
-			prefix:    RefCell::new(Vec::new()),
-			dirty:     Cell::new(true),
+			sums:      Fenwick::default(),
+			rooms:     Fenwick::default(),
 			gap:       0.0,
 			epoch:     1,
 			bound:     None,
@@ -127,7 +194,7 @@ impl<K> Default for Extents<K> {
 }
 
 /// The items a window mounts and the space standing in for the rest
-/// ([`Extents::slice`]).
+/// ([`Extents::span`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Slice {
 	/// The items mounted, by index.
@@ -146,14 +213,42 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			return false;
 		}
 		self.gap = gap;
-		self.touch();
+		self.rebuild();
 		true
 	}
 
-	/// Marks the prefix sums and every projection of the extents out of date.
-	fn touch(&mut self) {
-		self.dirty.set(true);
+	/// Rebuilds the sums from the items, a change to every position.
+	fn rebuild(&mut self) {
+		let gap = self.gap;
+		self.sums = Fenwick::build(self.items.iter().map(|item| item.span(gap)));
+		self.rooms = Fenwick::build(
+			self
+				.items
+				.iter()
+				.map(|item| if item.takes_room() { 1.0 } else { 0.0 }),
+		);
 		self.revision += 1;
+	}
+
+	/// Changes item `index` by `change`, keeping the sums; true when its
+	/// state changed.
+	fn update(&mut self, index: usize, change: impl FnOnce(&mut Item<K>)) -> bool {
+		let gap = self.gap;
+		let item = &mut self.items[index];
+		let (span, room, before) = (item.span(gap), item.takes_room(), (item.estimate, item.measure));
+		change(item);
+		if (item.estimate, item.measure) == before {
+			return false;
+		}
+		let (now, takes) = (item.span(gap), item.takes_room());
+		if now != span {
+			self.sums.add(index, now - span);
+		}
+		if takes != room {
+			self.rooms.add(index, if takes { 1.0 } else { -1.0 });
+		}
+		self.revision += 1;
+		true
 	}
 
 	/// Counts changes to any extent, the gap, the order or the constraint:
@@ -168,23 +263,6 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	pub const fn invalidate(&mut self) {
 		self.epoch += 1;
 		self.revision += 1;
-	}
-
-	/// Moves every laid-out extent that takes room by `by` px, its part
-	/// after the box with it: a change to the space every item with a box
-	/// takes after it (a row gap), known without laying anything out.
-	pub fn shift_measures(&mut self, by: f32) {
-		for measure in self
-			.items
-			.iter_mut()
-			.filter_map(|item| item.measure.as_mut())
-		{
-			if measure.px > 0.0 {
-				measure.px = (measure.px + by).max(0.0);
-				measure.after = (measure.after + by).max(0.0);
-			}
-		}
-		self.touch();
 	}
 
 	/// Takes `width` and `line` (px) as the layout constraint, invalidating
@@ -217,7 +295,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		items: impl IntoIterator<Item = (K, u64)>,
 		mut estimate: impl FnMut(usize, &K) -> f32,
 	) -> bool {
-		let mut old = std::mem::take(&mut self.items);
+		let old = std::mem::take(&mut self.items);
 		let mut changed = false;
 		let mut taken = vec![false; old.len()];
 		let mut next = Vec::with_capacity(old.len());
@@ -248,7 +326,6 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			next.push(item);
 		}
 		changed |= next.len() != old.len();
-		old.clear();
 		self.items = next;
 		if changed {
 			self.positions.clear();
@@ -259,9 +336,48 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 					.enumerate()
 					.map(|(i, item)| (item.key.clone(), i)),
 			);
-			self.touch();
+			self.rebuild();
 		}
 		changed
+	}
+
+	/// Resumes a removed container's owned model. Its replacement may have
+	/// registered its items before its enclosing keyed item was known, so
+	/// reconcile that sequence once, when the container binds to its memo.
+	/// An unchanged order keeps the previous allocations and item serials;
+	/// changed content keeps its old measurement as an inexact stand-in.
+	pub(crate) fn resume(&mut self, mut previous: Self) {
+		if let Some([width, line]) = self.bound {
+			previous.constrain(f32::from_bits(width), f32::from_bits(line));
+			previous.set_gap(self.gap);
+		}
+		let same_order = self.items.len() == previous.items.len()
+			&& self
+				.items
+				.iter()
+				.zip(&previous.items)
+				.all(|(item, old)| item.key == old.key);
+		if !same_order {
+			previous.sync(
+				self.items.iter().map(|item| (item.key.clone(), item.stamp)),
+				|i, _| self.items[i].estimate,
+			);
+		}
+		for (i, item) in self.items.iter().enumerate() {
+			if same_order {
+				previous.restamp(&item.key, item.stamp, || item.estimate);
+			}
+			previous.set_estimate_at(i, item.estimate);
+			if let Some(measure) = item.measure {
+				let epoch = if self.bound == previous.bound && measure.epoch == self.epoch {
+					previous.epoch
+				} else {
+					0
+				};
+				previous.update(i, |old| old.measure = Some(Measure { epoch, ..measure }));
+			}
+		}
+		*self = previous;
 	}
 
 	/// Changes item `key`'s content stamp, re-estimating it when it has no
@@ -271,17 +387,19 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		K: Borrow<Q>,
 		Q: Hash + Eq + ?Sized,
 	{
-		let Some(item) = self.positions.get(key).map(|&i| &mut self.items[i]) else {
+		let Some(&i) = self.positions.get(key) else {
 			return false;
 		};
-		if item.stamp == stamp {
+		if self.items[i].stamp == stamp {
 			return false;
 		}
-		item.stamp = stamp;
-		if item.measure.is_none() {
-			item.estimate = estimate().max(0.0);
-		}
-		self.touch();
+		self.items[i].stamp = stamp;
+		self.update(i, |item| {
+			if item.measure.is_none() {
+				item.estimate = estimate().max(0.0);
+			}
+		});
+		self.revision += 1;
 		true
 	}
 
@@ -300,17 +418,18 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// [`Self::set_estimate`] by index.
 	pub fn set_estimate_at(&mut self, index: usize, px: f32) -> bool {
-		let Some(item) = self.items.get_mut(index) else {
+		let Some(item) = self.items.get(index) else {
 			return false;
 		};
 		let px = px.max(0.0);
 		if (item.estimate - px).abs() <= f32::EPSILON {
 			return false;
 		}
-		item.estimate = px;
 		let shown = item.measure.is_none();
 		if shown {
-			self.touch();
+			self.update(index, |item| item.estimate = px);
+		} else {
+			self.items[index].estimate = px;
 		}
 		shown
 	}
@@ -332,16 +451,13 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	/// [`Self::record`] by index.
 	pub fn record_at(&mut self, index: usize, px: f32, after: f32) -> bool {
 		let epoch = self.epoch;
-		let Some(item) = self.items.get_mut(index) else {
+		let Some(item) = self.items.get(index) else {
 			return false;
 		};
 		let px = px.max(0.0);
 		let moved = (item.extent() - px).abs() >= 0.5;
 		let measure = Measure { px, after, epoch, stamp: item.stamp, boxed: true };
-		if item.measure != Some(measure) {
-			item.measure = Some(measure);
-			self.touch();
-		}
+		self.update(index, |item| item.measure = Some(measure));
 		moved
 	}
 
@@ -357,13 +473,10 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			return false;
 		};
 		let epoch = self.epoch;
-		let item = &mut self.items[i];
+		let item = &self.items[i];
 		let moved = item.extent() >= 0.5 || (item.takes_room() && self.gap > 0.0);
 		let measure = Measure { px: 0.0, after: 0.0, epoch, stamp: item.stamp, boxed: false };
-		if item.measure != Some(measure) {
-			item.measure = Some(measure);
-			self.touch();
-		}
+		self.update(i, |item| item.measure = Some(measure));
 		moved
 	}
 
@@ -396,6 +509,11 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		self.items[index].serial
 	}
 
+	/// Item `index`'s content stamp.
+	pub fn stamp(&self, index: usize) -> u64 {
+		self.items[index].stamp
+	}
+
 	/// Item `index`'s extent (px): laid out, else estimated.
 	pub fn extent(&self, index: usize) -> f32 {
 		self.items[index].extent()
@@ -412,11 +530,6 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		self.gap
 	}
 
-	/// Whether item `index` was ever laid out.
-	pub fn measured(&self, index: usize) -> bool {
-		self.items[index].measure.is_some()
-	}
-
 	/// Whether item `index`'s extent was laid out under its current content
 	/// and the current constraint.
 	pub fn exact(&self, index: usize) -> bool {
@@ -428,92 +541,91 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 
 	/// The constraint epoch item `index` was last laid out in, whether or
 	/// not its content changed since: what its extent's width wraps to; 0
-	/// when never laid out.
+	/// when never laid out under one of this list's constraints.
 	pub fn laid_out_in(&self, index: usize) -> u32 {
 		self.items[index].measure.map_or(0, |m| m.epoch)
 	}
 
-	/// Whether every item's extent is exact.
-	pub fn all_exact(&self) -> bool {
-		(0..self.items.len()).all(|i| self.exact(i))
+	/// The top (px from the first item's) of the item at `count` items in,
+	/// `count` clamped to the length. Gaps separate the items that take
+	/// room: the last such item has none after it.
+	fn top_at(&self, count: usize) -> f64 {
+		let count = count.min(self.items.len());
+		let sum = self.sums.prefix(count);
+		let rooms = self.rooms.prefix(self.items.len());
+		if rooms < 0.5 {
+			return sum;
+		}
+		// The last item taking room is the `rooms`-th one.
+		let last = self.rooms.within(rooms - 0.5);
+		if count > last { sum - f64::from(self.gap) } else { sum }
 	}
 
-	/// The prefix sums, brought up to date.
-	fn prefix(&self) -> Ref<'_, Vec<f64>> {
-		if self.dirty.get() || self.prefix.borrow().len() != self.items.len() + 1 {
-			let mut prefix = self.prefix.borrow_mut();
-			prefix.clear();
-			prefix.push(0.0);
-			let mut top = 0.0;
-			// Gaps separate the items that take room.
-			let last = self.items.iter().rposition(Item::takes_room).unwrap_or(0);
-			for (i, item) in self.items.iter().enumerate() {
-				top += f64::from(item.extent());
-				if i < last && item.takes_room() {
-					top += f64::from(self.gap);
-				}
-				prefix.push(top);
+	/// How many of the counts `from..to` satisfy `pred` on their top, `pred`
+	/// holding for a leading run of them.
+	fn leading(&self, from: usize, to: usize, pred: impl Fn(f64) -> bool) -> usize {
+		let (mut lo, mut hi) = (from, to);
+		while lo < hi {
+			let mid = lo + (hi - lo) / 2;
+			if pred(self.top_at(mid)) {
+				lo = mid + 1;
+			} else {
+				hi = mid;
 			}
-			self.dirty.set(false);
 		}
-		self.prefix.borrow()
+		lo - from
 	}
 
 	/// Item `index`'s top (px from the first item's).
 	pub fn top(&self, index: usize) -> f32 {
 		#[expect(clippy::cast_possible_truncation, reason = "px")]
-		let top = self.prefix()[index.min(self.items.len())] as f32;
+		let top = self.top_at(index) as f32;
 		top
 	}
 
 	/// The whole sequence's extent, gaps included.
 	pub fn total(&self) -> f32 {
-		#[expect(clippy::cast_possible_truncation, reason = "px")]
-		let total = self.prefix().last().copied().unwrap_or(0.0) as f32;
-		total
+		self.top(self.items.len())
 	}
 
 	/// The index of the item at `y` (px from the first item's top),
 	/// clamped to the items; `None` when there are none.
 	pub fn at(&self, y: f32) -> Option<usize> {
-		if self.items.is_empty() {
+		let len = self.items.len();
+		if len == 0 {
 			return None;
 		}
 		let y = f64::from(y);
-		Some(
-			self.prefix()[1..]
-				.partition_point(|&end| end <= y)
-				.min(self.items.len() - 1),
-		)
+		Some(self.leading(1, len + 1, |end| end <= y).min(len - 1))
 	}
 
 	/// The items `lo..hi` (px) reaches.
 	pub fn range(&self, lo: f32, hi: f32) -> Range<usize> {
-		let prefix = self.prefix();
 		let len = self.items.len();
 		let (lo, hi) = (f64::from(lo), f64::from(hi));
 		let gap = f64::from(self.gap);
-		let total = prefix.last().copied().unwrap_or(0.0);
-		let first = prefix[1..].partition_point(|&end| {
+		let total = self.top_at(len);
+		// Items whose box ends above `lo` (the gap after one is not its own).
+		let first = self.leading(1, len + 1, |end| {
 			let edge = if end < total { end - gap } else { end };
 			edge < lo
 		});
-		let end = prefix[..len].partition_point(|&top| top <= hi);
+		let end = self.leading(0, len, |top| top <= hi);
 		first.min(end)..end
 	}
 
 	/// `range` mounted, with the space of the items around it.
 	pub fn span(&self, range: Range<usize>) -> Slice {
-		let prefix = self.prefix();
-		let total = prefix.last().copied().unwrap_or(0.0);
+		let total = self.top_at(self.items.len());
 		let gap = f64::from(self.gap);
+		let start = self.top_at(range.start);
 		let above = if range.is_empty() || range.start == 0 {
-			prefix[range.start]
+			start
 		} else {
-			prefix[range.start] - gap
+			start - gap
 		}
 		.max(0.0);
-		let below = (total - prefix[range.end]).max(0.0);
+		let below = (total - self.top_at(range.end)).max(0.0);
 		#[expect(clippy::cast_possible_truncation, reason = "px")]
 		let slice = Slice { range, above: above as f32, below: below as f32 };
 		slice
@@ -602,5 +714,114 @@ mod tests {
 		assert_eq!(list.total(), 42.0);
 		list.record(&1, 20.0, 0.0);
 		assert_eq!(list.top(2), 34.0, "shown again, it takes its room and gap");
+	}
+
+	#[test]
+	fn a_remounted_list_resumes_the_owned_model_and_its_stale_sizes() {
+		let mut old = list(100_000);
+		old.constrain(300.0, 17.0);
+		old.record(&0, 50.0, 0.0);
+		old.record(&1, 60.0, 0.0);
+		let storage = (old.items.as_ptr(), old.sums.tree.as_ptr(), old.rooms.tree.as_ptr());
+		let serial = old.serial(1);
+		let mut new = Extents::default();
+		new.sync((0..100_000).map(|key| (key, u64::from(key == 1))), |_, _| 10.0);
+		new.constrain(300.0, 17.0);
+		new.record(&2, 33.0, 0.0);
+		new.resume(old);
+		assert_eq!(
+			(new.items.as_ptr(), new.sums.tree.as_ptr(), new.rooms.tree.as_ptr()),
+			storage,
+			"the logical model and logarithmic indexes move, not clone"
+		);
+		assert_eq!(new.serial(1), serial);
+		assert_eq!(new.extent(0), 50.0);
+		assert!(new.exact(0));
+		assert_eq!(new.extent(1), 60.0, "changed content keeps the previous size");
+		assert!(!new.exact(1), "the old stamp must not become fresh");
+		assert_eq!(new.extent(2), 33.0, "its own measurement stays");
+		let mut wider = list(100_000);
+		wider.constrain(500.0, 17.0);
+		wider.resume(new);
+		assert_eq!(wider.extent(0), 50.0, "stands in at another width");
+		assert!(!wider.exact(0));
+	}
+
+	#[test]
+	fn resuming_reconciles_logical_deletions_and_does_not_refresh_invalidated_sizes() {
+		let mut old = list(3);
+		old.constrain(300.0, 17.0);
+		old.record(&1, 60.0, 0.0);
+		let serial = old.serial(1);
+		old.invalidate();
+		let mut new = Extents::default();
+		new.sync([(2, 0), (1, 0), (9, 0)], |_, _| 7.0);
+		new.constrain(300.0, 17.0);
+		new.resume(old);
+		assert_eq!(new.index(&0), None);
+		assert_eq!(new.serial(1), serial);
+		assert_eq!(new.extent(1), 60.0);
+		assert!(!new.exact(1), "equal bounds do not erase constraint provenance");
+		assert_eq!(new.extent(2), 7.0);
+		assert!(new.serial(2) > serial);
+	}
+
+	/// Positions as a plain prefix walk computes them.
+	fn naive(list: &Extents<u32>) -> Vec<f32> {
+		let rooms: Vec<bool> = (0..list.len())
+			.map(|i| list.items[i].takes_room())
+			.collect();
+		let last = rooms.iter().rposition(|&r| r).unwrap_or(0);
+		let mut tops = vec![0.0];
+		let mut top = 0.0;
+		for i in 0..list.len() {
+			top += list.extent(i);
+			if i < last && rooms[i] {
+				top += list.gap();
+			}
+			tops.push(top);
+		}
+		tops
+	}
+
+	#[test]
+	fn positions_match_a_prefix_walk_through_any_edits() {
+		let mut list = list(200);
+		list.set_gap(3.0);
+		let mut seed = 0x9e37_79b9_u32;
+		let mut next = |n: u32| {
+			seed ^= seed << 13;
+			seed ^= seed >> 17;
+			seed ^= seed << 5;
+			seed % n
+		};
+		for step in 0..2000_u32 {
+			let k = next(200);
+			match next(5) {
+				0 => {
+					list.record_none(&k);
+				},
+				1 => {
+					list.set_estimate(&k, next(90) as f32);
+				},
+				2 => {
+					list.restamp(&k, u64::from(step), || 7.0);
+				},
+				_ => {
+					list.record(&k, next(400) as f32 / 4.0, 0.0);
+				},
+			}
+			if step % 400 == 0 {
+				list.sync((0..200).rev().map(|k| (k, 0)), |_, _| 12.0);
+			}
+			let tops = naive(&list);
+			for (i, &top) in tops.iter().enumerate() {
+				assert!((list.top(i) - top).abs() < 1e-3, "step {step}: top({i})");
+			}
+			for y in [0.0, 1.0, 333.0, 1234.5, tops[200] - 1.0, tops[200] + 5.0] {
+				let at = tops[1..].partition_point(|&end| end <= y).min(199);
+				assert_eq!(list.at(y), Some(at), "step {step}: at({y})");
+			}
+		}
 	}
 }

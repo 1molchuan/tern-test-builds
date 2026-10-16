@@ -106,6 +106,9 @@ pub struct NodeLayout {
 	pub symbol:        Option<MarkerSymbol>,
 	/// The node `x`/`y` are relative to.
 	parent:            Option<NodeId>,
+	/// Last layout pass that changed this node's or a descendant's geometry
+	/// or laid-out availability. Kept even when skipped contents shed state.
+	revision:          u64,
 	/// Internal per-node layout state.
 	data:              tree::Slot,
 }
@@ -115,6 +118,12 @@ impl NodeLayout {
 	/// (it is a placeholder box; nothing below it has a box).
 	pub(crate) fn skipped(&self) -> bool {
 		self.data.kind == tree::Kind::Skipped
+	}
+
+	/// Whether the box was laid out out of flow (`position: absolute` or
+	/// `fixed`). Virtual items retain their natural in-flow measurements.
+	pub(crate) fn out_of_flow(&self) -> bool {
+		self.data.absolute || self.data.fixed
 	}
 
 	/// Resolved margins `[top, right, bottom, left]` as last laid out.
@@ -214,6 +223,12 @@ pub struct LayoutState {
 }
 
 impl LayoutState {
+	/// Counts layout passes: two reads with the same count saw no layout in
+	/// between.
+	pub(crate) const fn pass(&self) -> u64 {
+		self.pass
+	}
+
 	/// Frees the anonymous boxes of a node being freed, laid out as `layout`.
 	pub(crate) fn freed(&mut self, layout: &NodeLayout) {
 		for &k in &layout.data.anons {
@@ -252,6 +267,31 @@ fn computed(doc: &Document, node: NodeId) -> Rc<ComputedStyle> {
 }
 
 impl Document {
+	/// Revision of the last published layout change in `node`'s DOM subtree.
+	///
+	/// Changes when geometry or laid-out availability changes, including
+	/// descendants becoming available under `content-visibility`. Unrelated
+	/// layout passes and painting leave it unchanged. Read after flushing
+	/// layout; a revision of zero means no layout has been published yet.
+	pub fn layout_revision(&self, node: NodeId) -> u64 {
+		self.nodes[node].layout.revision
+	}
+
+	/// Records a published geometry change along the DOM ancestor chain.
+	/// Each ancestor is visited at most once per layout pass.
+	fn changed_layout(&mut self, node: NodeId) {
+		let revision = self.layout.pass;
+		let mut at = Some(node);
+		while let Some(n) = at {
+			let node = &mut self.nodes[n];
+			if node.layout.revision == revision {
+				break;
+			}
+			node.layout.revision = revision;
+			at = node.parent;
+		}
+	}
+
 	/// Border-box size `[width, height]` (`offsetWidth`/`offsetHeight`).
 	pub fn box_size(&self, node: NodeId) -> [f32; 2] {
 		let l = &self.nodes[node].layout;

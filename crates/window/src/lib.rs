@@ -527,11 +527,11 @@ impl Clipboard for ClipboardData {
 /// style and layout, [`Doc::fit`] (and style and layout again when it
 /// wrote), hover. Returns whether another frame is needed.
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
+	doc.ui().begin_layout_batch();
 	let animating = doc.ui().update(now_ms);
 	stencil_ui::run_callbacks(doc);
 	doc.ui().flush();
-	doc.fit();
-	doc.ui().flush();
+	stencil_ui::finish_layout(doc, |doc| doc.fit());
 	let hovered = Ui::update_hover(doc, D::ui);
 	animating || hovered || doc.ui().animating()
 }

@@ -2,7 +2,30 @@
 
 use web_time::Instant;
 
-use crate::{Document, NodeId, anim, gfx, input, layout, paint, style, text};
+use crate::{Document, HasUi, NodeId, anim, gfx, input, layout, paint, style, text};
+
+/// Finishes a host's open layout batch, refitting after measurement commits
+/// until stable before painting. An oscillating fit yields after four rounds
+/// and requests another frame instead of blocking the UI.
+///
+/// # Panics
+/// Panics when the host has not called [`Document::begin_layout_batch`].
+pub fn finish_layout<A: HasUi>(app: &mut A, mut fit: impl FnMut(&mut A)) {
+	for round in 0..4 {
+		fit(app);
+		if !app.ui().end_layout_batch() {
+			return;
+		}
+		if round == 3 {
+			let ui = app.ui();
+			let now = ui.now;
+			ui.wake_at(now);
+			return;
+		}
+		app.ui().begin_layout_batch();
+		crate::settle_items(app);
+	}
+}
 
 /// Wall time [`Document::flush`] spent on style and layout and how many
 /// elements and boxes it touched, accumulated until a driver takes it with
@@ -150,6 +173,36 @@ impl Document {
 			|| self.capture_pending()
 	}
 
+	/// Starts a host layout transaction: forced layouts remain readable, but
+	/// provisional item sizes are not published until [`Self::end_layout_batch`].
+	/// Batches nest; hosts must finish each one before presenting the frame.
+	pub fn begin_layout_batch(&mut self) {
+		self.layout_batch += 1;
+	}
+
+	/// Commits the outermost host layout transaction and measures its final
+	/// item geometry before the frame is presented. Returns whether that
+	/// commit changed layout, so the host can refit before painting.
+	///
+	/// # Panics
+	/// Panics when no layout batch is open.
+	pub fn end_layout_batch(&mut self) -> bool {
+		assert!(self.layout_batch > 0, "no layout batch is open");
+		self.layout_batch -= 1;
+		if self.layout_batch != 0 {
+			return false;
+		}
+		for container in self.item_measurements.drain() {
+			self.visibility.touch(container);
+		}
+		let before = self.generation();
+		self.flush();
+		crate::visibility::commit_measurements(self);
+		self.flush();
+		crate::anchor::adjust(self);
+		self.generation() != before
+	}
+
 	/// Brings style and layout up to date without advancing time (forced
 	/// layout, like reading `offsetHeight` in the DOM).
 	///
@@ -171,13 +224,19 @@ impl Document {
 				span.record("restyled", self.flush_times.restyled - before);
 				self.flush_times.style_ms += ms_since(start);
 			}
+			// Remounted items take back what they measured before laying out.
+			crate::memo::restore(self);
+			// Anchors for lines that moved are chosen on the layout as it
+			// stands, whether or not one follows: what lies on them may be
+			// gone before the next.
+			crate::anchor::select(self);
 			let laid_out = self.layout.dirty;
 			if laid_out {
-				crate::anchor::select(self);
 				let start = Instant::now();
 				let span = tracing::trace_span!("layout", laid_out = tracing::field::Empty).entered();
 				let before = self.flush_times.laid_out;
 				layout::layout(self);
+				self.unplaced.clear();
 				crate::glyph_effect::layout_changed(&mut self.glyph_effects);
 				span.record("laid_out", self.flush_times.laid_out - before);
 				self.flush_times.layout_ms += ms_since(start);
@@ -189,7 +248,11 @@ impl Document {
 			if !self.visibility.pending() {
 				break;
 			}
-			if !crate::visibility::check(self) {
+			let changed = crate::visibility::check(self);
+			// Recording a measured extent can move a keyed anchor without
+			// changing padding or requiring another layout.
+			crate::anchor::adjust(self);
+			if !changed && !self.visibility.pending() {
 				break;
 			}
 			if round + 1 == FLUSH_ROUNDS {
@@ -237,7 +300,6 @@ impl Document {
 	pub fn scene(&mut self, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> &gfx::Scene {
 		self.prepare_images(renderer, gpu);
 		paint::build(self, gpu, renderer);
-		crate::visibility::painted(self);
 		crate::effect::end_scene(self, gpu, renderer);
 		crate::screenshot::end_scene(self, gpu, renderer);
 		&self.paint.scene

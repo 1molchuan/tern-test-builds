@@ -3,14 +3,16 @@
 //! A virtual container is an element whose children are the mounted items
 //! of a longer sequence. The engine keeps every item's extent along the
 //! container's axis, by key (measured off the item's box once laid out,
-//! estimated before: [`Extents`]) or by a uniform stride, and stands in for
-//! the items not mounted with layout-only padding on the container (no
-//! spacer elements: client size, scroll range and backgrounds include it as
-//! they include padding). After each layout it picks the items the
-//! container's clip viewport reaches ([`crate::visibility`]), with one
-//! clip extent of overscan each way once the window has painted, holding
-//! the mounted window while it covers that; the app only builds and
-//! releases items:
+//! estimated before: [`Extents`]) or by a uniform stride. That model alone
+//! determines the container's extent and every item's position. Mounted
+//! children are measured naturally at the container's cross-axis width,
+//! then placed at their model offsets; provisional content cannot resize
+//! the scroll range. After each layout it picks the items within one
+//! reach of what shows ([`crate::visibility::Clips::near`]: a clip extent
+//! of scrolling at the viewport or any clipping ancestor, so a container
+//! nested in an item mounted off screen mounts too), holding the mounted
+//! window while it stays within two reaches. Window selection never depends
+//! on painting; the app only builds and releases items:
 //!
 //! - pulled: [`Document::wanted_items`] says which, the app mounts them as the
 //!   container's children in order and reports them with
@@ -18,8 +20,19 @@
 //! - closure-driven: [`Ui::set_items`] registers how to build and release item
 //!   `i`, and [`settle_items`] (run by [`crate::run_callbacks`]) does the rest.
 //!
+//! Measurements are committed after layout-dependent work finishes.
+//! [`Document::begin_layout_batch`] lets a host read intermediate layouts
+//! while fitting content without publishing those sizes to the persistent
+//! item model; [`Document::end_layout_batch`] commits the final geometry.
+//! Auto-skipped content in a mounted item gets a real first measurement
+//! before standing in at its remembered size. A remount retains the previous
+//! measurement, never replacing it with an estimate. Nested measurement state lives beyond its elements
+//! ([`crate::memo`]). Every in-flow child counts towards the item it
+//! precedes, so decorations between items belong to the following item.
+//!
 //! Measured sizes replacing estimates above the scrollport are absorbed by
-//! scroll anchoring ([`crate::anchor`]). The axis is the block axis, or the
+//! scroll anchoring ([`crate::anchor`]), which holds an item by key and the
+//! line's offset within it, independent of DOM lifetime. The axis is the block axis, or the
 //! inline axis of a flex row. Past [`MAX_EXTENT`] the items' extent maps
 //! onto a scroll range that long, the window moving with each scroll
 //! (anchoring is off inside such a container).
@@ -43,21 +56,19 @@ use std::{
 	sync::atomic::{AtomicU64, Ordering},
 };
 
+use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 
 use crate::{
-	Document, Extents, HasUi, NodeId, ScrollBehavior, ScrollBlock, Slice, Ui,
+	Document, Extents, HasUi, NodeId, ScrollBehavior, ScrollBlock, Ui,
 	css::{Keyword as K, Property as P},
-	input, layout,
+	gfx, input, layout,
 	visibility::Geometry,
 };
 
 /// Longest extent (CSS px) a container lays its items over: 2²⁴, below
 /// which `f32` holds every whole px. Longer sequences map onto it.
 pub const MAX_EXTENT: f32 = 16_777_216.0;
-
-/// Least overscan (px) each way once a window has painted.
-const OVERSCAN_MIN: f32 = 320.0;
 
 /// Mount rounds one [`settle_items`] runs at most.
 const SETTLE_ROUNDS: usize = 3;
@@ -75,13 +86,6 @@ impl Model {
 		match self {
 			Self::Keyed(e) => e.len(),
 			Self::Uniform { len, .. } => *len,
-		}
-	}
-
-	const fn gap(&self) -> f32 {
-		match self {
-			Self::Keyed(e) => e.gap(),
-			Self::Uniform { .. } => 0.0,
 		}
 	}
 
@@ -128,30 +132,18 @@ impl Model {
 		}
 	}
 
-	fn span(&self, range: Range<usize>) -> Slice {
-		match self {
-			Self::Keyed(e) => e.span(range),
-			Self::Uniform { len, .. } => Slice {
-				above: self.top(range.start),
-				below: self.total() - self.top(range.end.min(*len)),
-				range,
-			},
-		}
-	}
-
-	/// The items `bounds` widened by `over` each way reaches, with what of
-	/// `held` (the mounted window) lies within `hold` of `bounds` each way:
-	/// a viewport moving a little mounts nothing, and one moving on keeps
-	/// what it just showed.
-	fn wanted(&self, bounds: (f32, f32), over: f32, hold: f32, held: Range<usize>) -> Range<usize> {
-		if bounds.1 <= bounds.0 {
+	/// The items interval `need` (item px) reaches, with what of `held` (the
+	/// mounted window) lies within interval `hold`: a viewport moving a
+	/// little mounts nothing, and one moving on keeps what it just showed.
+	fn wanted(&self, need: (f32, f32), hold: (f32, f32), held: Range<usize>) -> Range<usize> {
+		if need.1 <= need.0 {
 			return 0..0;
 		}
-		let need = self.range(bounds.0 - over, bounds.1 + over);
+		let need = self.range(need.0, need.1);
 		if held.is_empty() || need.is_empty() || held.end > self.len() {
 			return need;
 		}
-		let hold = self.range(bounds.0 - hold, bounds.1 + hold);
+		let hold = self.range(hold.0, hold.1);
 		let keep = held.start.max(hold.start)..held.end.min(hold.end);
 		if keep.is_empty() || keep.start > need.end || need.start > keep.end {
 			return need;
@@ -173,6 +165,16 @@ fn stride_index(y: f32, stride: f32) -> usize {
 /// Hands out [`Virtual::instance`]s.
 static INSTANCES: AtomicU64 = AtomicU64::new(0);
 
+/// One mounted item's direct children, including preceding decorations.
+pub(crate) struct VirtualGroup {
+	/// The first item element; its natural margins define the item boundary.
+	pub item: NodeId,
+	/// Canonical start from the container's content origin.
+	pub start: f32,
+	/// The group's range in the container's DOM child list.
+	pub nodes: Range<usize>,
+}
+
 /// The state of one virtual container.
 pub struct Virtual {
 	/// The items' extents.
@@ -186,21 +188,17 @@ pub struct Virtual {
 	window:      Range<usize>,
 	/// Their elements, `span` per item, in order.
 	elements:    Vec<NodeId>,
+	/// Element-to-place bindings, bounded by the mounted window.
+	places:      FxHashMap<NodeId, usize>,
 	/// Their keys (keyed items), to follow them through edits.
 	keys:        Vec<u64>,
 	/// The items the clip viewport reaches.
 	wanted:      Range<usize>,
-	/// Layout-only padding `[start, end]` on `axis` standing in for the
-	/// items before and after the window.
-	pads:        [f32; 2],
 	/// The container's own CSS padding `[start, end]` on `axis`.
 	css:         [f32; 2],
 	/// The axis items stack along: 1 the block axis (y), 0 a flex row's
 	/// inline axis (x).
 	axis:        usize,
-	/// The paint frame of the first non-empty window: overscan applies
-	/// once it painted.
-	painted:     Option<u64>,
 	/// Item px per scrolled px (1 below [`MAX_EXTENT`]).
 	scale:       f32,
 	/// The viewport's start below the items' origin as last checked: real
@@ -211,10 +209,6 @@ pub struct Virtual {
 	pinned:      Option<usize>,
 	/// The pinned item and its element while outside the window.
 	pin_element: Option<(usize, NodeId)>,
-	/// The container scrolls its items itself: the stand-in rides on the
-	/// first and last mounted elements' margins ([`Self::carried`]), as
-	/// padding would size the container's own box.
-	scrolls:     bool,
 }
 
 impl Virtual {
@@ -225,17 +219,15 @@ impl Virtual {
 			span: 1,
 			window: 0..0,
 			elements: Vec::new(),
+			places: FxHashMap::default(),
 			keys: Vec::new(),
 			wanted: 0..0,
-			pads: [0.0; 2],
 			css: [0.0; 2],
 			axis: 1,
-			painted: None,
 			scale: 1.0,
 			view: (0.0, 0.0),
 			pinned: None,
 			pin_element: None,
-			scrolls: false,
 		}
 	}
 
@@ -245,100 +237,156 @@ impl Virtual {
 		self.scale > 1.0
 	}
 
-	/// Takes the container's axis (`inline`: a flex row), CSS padding on it
-	/// and whether it scrolls along it for this layout; returns the padding
-	/// to lay out with: the window's stand-in added, unless the container
-	/// scrolls (padding would grow its box past its own size; its edge items
-	/// carry the stand-in instead, [`Self::carried`]).
-	pub fn padding(&mut self, inline: bool, css: [f32; 2], scrolls: bool) -> [f32; 2] {
+	/// Configures the layout axis and its CSS padding before natural layout.
+	pub(crate) fn configure_axis(&mut self, inline: bool, css: [f32; 2]) {
 		self.axis = usize::from(!inline);
 		self.css = css;
-		self.scrolls = scrolls && self.span == 1;
-		if self.scrolls {
-			css
-		} else {
-			[css[0] + self.pads[0], css[1] + self.pads[1]]
-		}
 	}
 
-	/// `padding` (`[top, right, bottom, left]`, as laid out) without the
-	/// stand-in for the items outside the window.
-	pub fn css_padding(&self, mut padding: [f32; 4]) -> [f32; 4] {
-		if self.scrolls {
-			return padding;
-		}
-		let [start, end] = if self.axis == 1 { [0, 2] } else { [3, 1] };
-		padding[start] = (padding[start] - self.pads[0]).max(0.0);
-		padding[end] = (padding[end] - self.pads[1]).max(0.0);
-		padding
+	/// The model-owned content extent, capped to the representable range.
+	pub(crate) fn extent(&self) -> f32 {
+		self.model.total().min(MAX_EXTENT)
 	}
 
-	/// The stand-in mounted element `el` carries on its margins `[start,
-	/// end]` along the axis: the first one the space before the window, the
-	/// last one the space after it, in a container that scrolls itself.
-	pub fn carried(&self, el: NodeId) -> [f32; 2] {
-		if !self.scrolls {
-			return [0.0; 2];
-		}
-		[
-			if self.elements.first() == Some(&el) {
-				self.pads[0]
-			} else {
-				0.0
-			},
-			if self.elements.last() == Some(&el) {
-				self.pads[1]
-			} else {
-				0.0
-			},
-		]
-	}
-
-	/// The axis items stack along: 1 the block axis, 0 a flex row's inline
-	/// axis.
+	/// The axis items stack along: 1 the block axis, 0 a flex row's inline axis.
 	pub const fn axis(&self) -> usize {
 		self.axis
 	}
 
-	/// The elements carrying the stand-in ([`Self::carried`]).
-	fn carriers(&self) -> [Option<NodeId>; 2] {
-		if self.scrolls {
-			[self.elements.first().copied(), self.elements.last().copied()]
-		} else {
-			[None; 2]
+	/// Whether an element is part of the mounted item window or its pin.
+	pub(crate) fn owns(&self, element: NodeId) -> bool {
+		self.places.contains_key(&element) || self.pin_element.is_some_and(|(_, el)| el == element)
+	}
+
+	/// Groups direct children by mounted item, positioned only by cached sizes.
+	pub(crate) fn groups(&self, children: &[NodeId]) -> SmallVec<[VirtualGroup; 32]> {
+		let mut groups = SmallVec::new();
+		let mut first = 0;
+		for (end, &child) in children.iter().enumerate() {
+			let index = if let Some((index, el)) = self.pin_element
+				&& el == child
+			{
+				Some(index)
+			} else if let Some(&place) = self.places.get(&child)
+				&& (place + 1).is_multiple_of(self.span)
+			{
+				let item = place / self.span;
+				match &self.model {
+					Model::Keyed(e) => self.keys.get(item).and_then(|key| e.index(key)),
+					Model::Uniform { len, .. } => {
+						Some(self.window.start + item).filter(|index| index < len)
+					},
+				}
+			} else {
+				None
+			};
+			if let Some(index) = index {
+				let item = self
+					.places
+					.get(&child)
+					.and_then(|place| self.elements.get(place / self.span * self.span))
+					.copied()
+					.unwrap_or(child);
+				groups.push(VirtualGroup {
+					item,
+					start: self.slot_top(index),
+					nodes: first..end + 1,
+				});
+				first = end + 1;
+			}
+		}
+		groups
+	}
+
+	/// The key of the keyed item whose element `element` is (one element
+	/// per item; the pinned item's included).
+	pub(crate) fn key_of(&self, element: NodeId) -> Option<u64> {
+		let Model::Keyed(e) = &self.model else {
+			return None;
+		};
+		if self.span != 1 {
+			return None;
+		}
+		if let Some((i, el)) = self.pin_element
+			&& el == element
+		{
+			return (i < e.len()).then(|| *e.key(i));
+		}
+		let p = *self.places.get(&element)?;
+		self.keys.get(p).copied()
+	}
+
+	/// Keyed item `key`'s content stamp and the constraint epoch it lays
+	/// out under.
+	pub(crate) fn item_state(&self, key: u64) -> Option<(u64, u32)> {
+		let Model::Keyed(e) = &self.model else {
+			return None;
+		};
+		Some((e.stamp(e.index(&key)?), e.epoch()))
+	}
+
+	/// Canonical item at a held line, independent of mounted geometry.
+	pub(crate) fn anchor_at(&self, y: f32) -> Option<usize> {
+		if y < 0.0 || y >= self.model.total() || self.mapped() {
+			return None;
+		}
+		self.model.at(y)
+	}
+
+	/// Item `index`'s key: a keyed item's own, a uniform item's index.
+	pub(crate) fn key_at(&self, index: usize) -> Option<u64> {
+		match &self.model {
+			Model::Keyed(e) => (index < e.len()).then(|| *e.key(index)),
+			Model::Uniform { len, .. } => (index < *len).then_some(index as u64),
 		}
 	}
 
-	/// Where the pinned item's element sits while outside the window: its
-	/// start inset in the container's padding box, on the container's axis
-	/// (`None` for any other element).
-	pub fn pin_inset(&self, element: NodeId) -> Option<(usize, f32)> {
-		let (i, _) = self.pin_element.filter(|&(_, el)| el == element)?;
-		let at = self
-			.slot_top(i)
-			.clamp(0.0, MAX_EXTENT - self.model.extent(i));
-		Some((self.axis, self.css[0] + at))
+	/// The index of the item keyed `key` ([`Self::key_at`]).
+	pub(crate) fn index_of(&self, key: u64) -> Option<usize> {
+		match &self.model {
+			Model::Keyed(e) => e.index(&key),
+			Model::Uniform { len, .. } => usize::try_from(key).ok().filter(|&i| i < *len),
+		}
 	}
 
-	/// Whether the pinned item's element lies outside the window (it is
-	/// positioned against the container).
-	pub const fn pins(&self) -> bool {
-		self.pin_element.is_some()
+	/// Where the items start in the container's padding box along its
+	/// axis (its own CSS padding).
+	pub(crate) const fn items_origin(&self) -> f32 {
+		self.css[0]
 	}
 
-	/// Mounted item `index`'s first element, while the elements match the
-	/// window (between an edit of the items and the app mounting again, they
-	/// may not).
+	/// The extents of a keyed container.
+	pub(crate) const fn keyed_extents(&self) -> Option<&Extents<u64>> {
+		match &self.model {
+			Model::Keyed(e) => Some(e),
+			Model::Uniform { .. } => None,
+		}
+	}
+
+	/// Mounted item `index`'s first element, resolved by key through edits.
 	fn element(&self, index: usize) -> Option<NodeId> {
-		let aligned = self.elements.len() == self.window.len() * self.span;
-		(aligned && self.window.contains(&index))
-			.then(|| self.elements[(index - self.window.start) * self.span])
+		let place = match &self.model {
+			Model::Keyed(e) if index < e.len() => {
+				self.keys.iter().position(|key| key == e.key(index))?
+			},
+			Model::Uniform { .. } if self.window.contains(&index) => index - self.window.start,
+			_ => return None,
+		};
+		self.elements.get(place * self.span).copied()
+	}
+
+	/// Moves the keyed measurement model out when its container unmounts.
+	pub(crate) fn into_extents(self) -> Option<Extents<u64>> {
+		match self.model {
+			Model::Keyed(e) => Some(e),
+			Model::Uniform { .. } => None,
+		}
 	}
 
 	/// Item `i`'s slot start (px from the items' origin) as laid out with the
 	/// window where it is: mapped items keep their offset from the viewport
 	/// start in item px.
-	fn slot_top(&self, i: usize) -> f32 {
+	pub(crate) fn slot_top(&self, i: usize) -> f32 {
 		let top = self.model.top(i);
 		if self.mapped() {
 			self.view.0 + (top - self.view.1)
@@ -371,29 +419,6 @@ impl Virtual {
 		if to <= 0.0 { to } else { to / self.scale }
 	}
 
-	/// The padding standing in for the items outside the window, the
-	/// viewport starting `real` px below the items' origin (`at` in item
-	/// px).
-	fn pads_at(&self, real: f32, at: f32) -> [f32; 2] {
-		let len = self.model.len();
-		let w = self.window.start.min(len)..self.window.end.min(len);
-		let total = self.model.total();
-		if w.is_empty() {
-			return [0.0, total.min(MAX_EXTENT)];
-		}
-		let gap = self.model.gap();
-		let s = self.model.span(w.clone());
-		let above = s.above + if w.start > 0 { gap } else { 0.0 };
-		let below = s.below + if w.end < len { gap } else { 0.0 };
-		if !self.mapped() {
-			return [above, below];
-		}
-		// The window sits where it would relative to the viewport.
-		let mounted = (total - above - below).max(0.0);
-		let first = (real + above - at).clamp(0.0, (MAX_EXTENT - mounted).max(0.0));
-		[first, (MAX_EXTENT - first - mounted).max(0.0)]
-	}
-
 	/// Whether the mounted items (and the pinned one) differ from what the
 	/// viewport wants.
 	fn pending(&self) -> bool {
@@ -412,25 +437,37 @@ impl Virtual {
 		let len = self.model.len();
 		self.wanted = self.wanted.start.min(len)..self.wanted.end.min(len);
 		if let Model::Keyed(e) = &self.model {
-			let indices = self.keys.iter().filter_map(|k| e.index(k));
-			let (first, end) = indices.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i + 1)));
-			self.window = if first < end { first..end } else { 0..0 };
+			let hull = |keys: &[u64]| {
+				let indices = keys.iter().filter_map(|k| e.index(k));
+				let (first, end) =
+					indices.fold((usize::MAX, 0), |(lo, hi), i| (lo.min(i), hi.max(i + 1)));
+				if first < end { first..end } else { 0..0 }
+			};
+			self.window = hull(&self.keys);
 		}
 		if self.pinned.is_some_and(|p| p >= self.model.len()) {
 			self.pinned = None;
 		}
-		self.pads = self.pads_at(self.view.0, self.view.1);
 	}
 }
 
-/// Measures the mounted items of keyed container `c` off their boxes.
-fn measure(doc: &mut Document, c: NodeId) {
-	let Some(v) = doc.virtuals.get(&c) else {
-		return;
-	};
-	if !matches!(v.model, Model::Keyed(_)) {
-		return;
-	}
+/// One mounted item as laid out ([`measure`]).
+#[derive(Clone, Copy, Debug)]
+struct Taken {
+	/// Its place among the mounted items.
+	place: usize,
+	/// Its extent (px, margins in), NaN when laid out without a box.
+	px:    f32,
+	/// The part of `px` after its box.
+	after: f32,
+}
+
+/// The mounted items of keyed container `c` as laid out, with the gap its
+/// layout puts between items. An item in flow extends from where the
+/// in-flow item before it ends: a decoration between two items (any
+/// child that is no item) counts towards the one it precedes, so the
+/// extents hold everything the container lays out.
+fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]>) {
 	let (axis, span) = (v.axis, v.span);
 	let cs = &doc.nodes[c].style.computed;
 	let flowing =
@@ -442,86 +479,161 @@ fn measure(doc: &mut Document, c: NodeId) {
 	} else {
 		cs.px(P::ColumnGap, 0.0)
 	};
-	// (key, px, after); px NaN: laid out without a box.
-	let mut records: SmallVec<[(u64, f32, f32); 32]> = SmallVec::new();
-	for (&key, cells) in v.keys.iter().zip(v.elements.chunks(span)) {
+	// Extent of in-flow box `el` along the axis: (start, end, part after
+	// its box), margins as the CSS gives them (no stand-in carried).
+	let extent = |el: NodeId| {
+		let l = &doc.nodes[el].layout;
+		let m = l.margins();
+		let (at, size, ms, me) = if axis == 1 {
+			(l.y, l.height, m[0], m[2])
+		} else {
+			(l.x, l.width, m[3], m[1])
+		};
+		(at - ms, at + size + me, me)
+	};
+	let mut taken: SmallVec<[Taken; 32]> = SmallVec::new();
+	if span == 1 {
+		let pin = v.pin_element.map(|(_, el)| el);
+		// Where the decorations since the last in-flow item start.
+		let mut decor = f32::MAX;
+		let mut place = 0;
+		for &el in doc.children(c) {
+			let n = &doc.nodes[el];
+			if v.elements.get(place) == Some(&el) {
+				let item = if n.layout.has_box {
+					let (lo, hi, after) = extent(el);
+					let lo = lo.min(decor);
+					Taken { place, px: hi - lo, after }
+				} else {
+					Taken { place, px: f32::NAN, after: 0.0 }
+				};
+				if !crate::visibility::skips(n) {
+					taken.push(item);
+				}
+				if n.layout.has_box {
+					decor = f32::MAX;
+				}
+				place += 1;
+			} else if Some(el) != pin
+				&& !n.is_text()
+				&& n.pseudo.is_none()
+				&& n.layout.has_box
+				&& !n.layout.out_of_flow()
+			{
+				decor = decor.min(extent(el).0);
+			}
+		}
+		return (gap, taken);
+	}
+	for (place, cells) in v.elements.chunks(span).enumerate() {
 		let mut lo = f32::MAX;
 		let mut hi = f32::MIN;
 		let mut after = 0.0;
 		let mut attached = false;
+		let mut provisional = false;
 		for &el in cells {
 			let n = &doc.nodes[el];
 			if n.parent != Some(c) {
 				continue;
 			}
 			attached = true;
+			provisional |= crate::visibility::skips(n);
 			if !n.layout.has_box {
 				continue;
 			}
-			let l = &n.layout;
-			let m = l.margins();
-			// Margins as the CSS gives them, without a stand-in carried.
-			let [before, after_window] = v.carried(el);
-			let (at, size, ms, me) = if axis == 1 {
-				(l.y, l.height, m[0] - before, m[2] - after_window)
-			} else {
-				(l.x, l.width, m[3] - before, m[1] - after_window)
-			};
-			lo = lo.min(at - ms);
-			if at + size + me > hi {
-				hi = at + size + me;
+			let (start, end, me) = extent(el);
+			lo = lo.min(start);
+			if end > hi {
+				hi = end;
 				after = me;
 			}
 		}
+		if provisional {
+			continue;
+		}
 		if hi >= lo {
-			records.push((key, hi - lo, after));
+			taken.push(Taken { place, px: hi - lo, after });
 		} else if attached {
-			// `display: none`: no room, nor a gap.
-			records.push((key, f32::NAN, 0.0));
+			taken.push(Taken { place, px: f32::NAN, after: 0.0 });
 		}
 	}
-	let Some(v) = doc.virtuals.get_mut(&c) else {
+	(gap, taken)
+}
+
+/// Records `taken` (an item's place among the mounted ones and what it
+/// measured) as its extent.
+fn record(v: &mut Virtual, item: Taken) {
+	let Some(&key) = v.keys.get(item.place) else {
 		return;
 	};
 	if let Model::Keyed(e) = &mut v.model {
-		e.set_gap(gap);
-		for (key, px, after) in records {
-			if px.is_nan() {
-				e.record_none(&key);
-			} else {
-				e.record(&key, px, after);
-			}
+		if item.px.is_nan() {
+			// `display: none`: no room, nor a gap.
+			e.record_none(&key);
+		} else {
+			e.record(&key, item.px, item.after);
 		}
 	}
 }
 
-/// The window pass of [`crate::visibility::check`] over `containers`:
-/// measures their mounted items, picks the wanted ones and sizes the
-/// stand-in padding; true when a padding changed (another layout follows).
+/// Measures the committed layout, selects the bounded window and updates
+/// the padding standing in for unmounted items. Intermediate layouts in a
+/// host batch only select windows; their measurements stay unpublished.
 pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId]) -> bool {
-	let (lazy, frame) = (doc.visibility.lazy, doc.paint.frame);
+	let lazy = doc.visibility.lazy;
+	let laid_out = !doc.needs_flush();
 	let mut changed = false;
 	for &c in containers {
 		if !doc.contains(c) {
 			doc.virtuals.remove(&c);
 			continue;
 		}
-		// A hidden container keeps its window.
+		// Skipped content is a placeholder, not a new measurement.
+		if crate::visibility::skips(&doc.nodes[c]) {
+			continue;
+		}
 		let Some(place) = geometry.place(doc, c) else {
 			continue;
 		};
-		measure(doc, c);
 		let border = doc.nodes[c].layout.border;
-		let Some(v) = doc.virtuals.get_mut(&c) else {
+		let Some(v) = doc.virtuals.get(&c) else {
 			continue;
 		};
 		let a = v.axis;
-		let origin = place.content[a] + if a == 1 { border[0] } else { border[3] } + v.css[0];
-		let (lo, hi) = if a == 1 {
-			(place.inner.y, place.inner.bottom())
-		} else {
-			(place.inner.x, place.inner.right())
+		let along = |r: gfx::Rect| if a == 1 { (r.y, r.bottom()) } else { (r.x, r.right()) };
+		let exact = place.inner.exact;
+		let (lo, hi) = along(exact);
+		let keyed = matches!(v.model, Model::Keyed(_));
+		let measured =
+			(keyed && laid_out && doc.layout_batch == 0).then(|| measure(doc, c, v));
+		if keyed {
+			if doc.layout_batch != 0 {
+				doc.item_measurements.insert(c);
+			} else if !laid_out {
+				doc.visibility.touch(c);
+			}
+		}
+		let Some(v) = doc.virtuals.get_mut(&c) else {
+			continue;
 		};
+		let start = if a == 1 { border[0] } else { border[3] };
+		if let Some((gap, taken)) = measured {
+			let before = v.keyed_extents().map(Extents::revision);
+			if let Model::Keyed(e) = &mut v.model {
+				e.set_gap(gap);
+			}
+			for item in taken {
+				record(v, item);
+			}
+			if before != v.keyed_extents().map(Extents::revision) {
+				doc.mark_layout(c);
+				changed = true;
+			}
+		}
+		let Some(v) = doc.virtuals.get_mut(&c) else {
+			continue;
+		};
+		let origin = place.content[a] + start + v.css[0];
 		let view = (hi - lo).max(0.0);
 		let total = v.model.total();
 		v.scale = if total > MAX_EXTENT && MAX_EXTENT > view {
@@ -535,36 +647,23 @@ pub fn check(doc: &mut Document, geometry: &mut Geometry, containers: &[NodeId])
 		} else {
 			real
 		};
+		let mapped_move = v.mapped() && v.view != (real, at);
 		v.view = (real, at);
-		let painted = v.painted.is_some_and(|p| frame > p);
-		let reach = view.max(OVERSCAN_MIN);
-		let over = if painted { reach } else { 0.0 };
+		let mapped = v.mapped();
+		let items = |(from, to): (f32, f32)| {
+			let item = |y: f32| if mapped { at + (y - origin - real) } else { y - origin };
+			(item(from), item(to))
+		};
+		let need = items(along(place.inner.near));
 		v.wanted = if lazy {
-			// What is mounted stays while within three overscans, painted or
-			// not: keeping it costs nothing new.
 			v.model
-				.wanted((at, at + view), over, reach * 3.0, v.window.clone())
+				.wanted(need, items(along(place.inner.far)), v.window.clone())
 		} else {
 			0..v.model.len()
 		};
-		if !v.wanted.is_empty() && v.painted.is_none() {
-			v.painted = Some(frame);
-		}
-		let waits = !painted && v.painted.is_some();
-		let pads = v.pads_at(real, at);
-		if pads != v.pads {
-			v.pads = pads;
-			let carriers = v.carriers();
+		if mapped_move {
 			doc.mark_layout(c);
-			for el in carriers.into_iter().flatten() {
-				doc.mark_layout(el);
-			}
 			changed = true;
-		}
-		// Overscan waits for the window's first paint: check again after it.
-		if waits && !doc.visibility.awaiting.contains(&c) {
-			doc.visibility.awaiting.push(c);
-			doc.wake_at(doc.now);
 		}
 	}
 	changed
@@ -601,14 +700,29 @@ pub struct ItemExtent {
 impl Document {
 	/// The virtual state of `container`, made keyed when it is not.
 	fn keyed(&mut self, container: NodeId) -> &mut Virtual {
-		let v = self
-			.virtuals
-			.entry(container)
-			.or_insert_with(|| Virtual::new(Model::Keyed(Extents::default())));
-		if !matches!(v.model, Model::Keyed(_)) {
-			*v = Virtual::new(Model::Keyed(Extents::default()));
+		let fresh = !matches!(
+			self.virtuals.get(&container).map(|v| &v.model),
+			Some(Model::Keyed(_))
+		);
+		if fresh {
+			if self.virtuals.contains_key(&container) {
+				crate::memo::leaving(self, container);
+				self.virtuals.remove(&container);
+				crate::memo::dropped(&mut self.memos, container);
+			}
+			crate::memo::arrived(self, container);
 		}
-		v
+		self.virtuals
+			.entry(container)
+			.or_insert_with(|| Virtual::new(Model::Keyed(Extents::default())))
+	}
+
+	/// Rebinds a remounted container to its retained measurement model.
+	pub(crate) fn restore_items(&mut self, container: NodeId, old: Extents<u64>) {
+		if let Some(Virtual { model: Model::Keyed(e), .. }) = self.virtuals.get_mut(&container) {
+			e.resume(old);
+			self.items_changed(container);
+		}
 	}
 
 	/// A change to `container`'s items: the next flush checks its window.
@@ -637,6 +751,7 @@ impl Document {
 		let changed = e.sync(items, estimate);
 		if changed {
 			self.items_changed(container);
+			crate::memo::synced(self, container);
 		}
 		changed
 	}
@@ -644,6 +759,10 @@ impl Document {
 	/// Takes `len` items `stride` px each (end to end) as the items of
 	/// virtual container `container`, making it one on the first call.
 	pub fn set_uniform_items(&mut self, container: NodeId, len: usize, stride: f32) {
+		if self.virtuals.get(&container).is_some_and(|v| matches!(v.model, Model::Keyed(_))) {
+			crate::memo::leaving(self, container);
+			crate::memo::dropped(&mut self.memos, container);
+		}
 		let v = self
 			.virtuals
 			.entry(container)
@@ -668,6 +787,7 @@ impl Document {
 			v.span = span.max(1);
 			v.window = 0..0;
 			v.elements.clear();
+			v.places.clear();
 			v.keys.clear();
 			self.items_changed(container);
 		}
@@ -676,7 +796,9 @@ impl Document {
 	/// Makes `container` an ordinary element again: its padding stand-in
 	/// goes, its children stay.
 	pub fn clear_items(&mut self, container: NodeId) {
+		crate::memo::leaving(self, container);
 		if self.virtuals.remove(&container).is_some() {
+			crate::memo::dropped(&mut self.memos, container);
 			self.mark_layout(container);
 		}
 	}
@@ -709,6 +831,7 @@ impl Document {
 		};
 		let changed = e.restamp(&key, stamp, estimate);
 		if changed {
+			crate::memo::restamped(&mut self.memos, container, key);
 			self.items_changed(container);
 		}
 		changed
@@ -766,6 +889,25 @@ impl Document {
 		elements: &[NodeId],
 		pin: Option<(usize, NodeId)>,
 	) {
+		// Items leaving the window that the app has not removed yet leave
+		// what they measured behind ([`crate::memo`]) while they are still
+		// known as items.
+		let leaving: SmallVec<[NodeId; 8]> = self
+			.virtuals
+			.get(&container)
+			.map(|v| {
+				v.elements
+					.iter()
+					.copied()
+					.filter(|el| !elements.contains(el))
+					.collect()
+			})
+			.unwrap_or_default();
+		for el in leaving {
+			if self.contains(el) {
+				crate::memo::leaving(self, el);
+			}
+		}
 		let Some(v) = self.virtuals.get_mut(&container) else {
 			return;
 		};
@@ -773,17 +915,16 @@ impl Document {
 		let len = v.model.len();
 		let first = first.min(len);
 		let end = (first + elements.len() / v.span).min(len);
-		let old_carriers = v.carriers();
 		v.window = first..end;
 		v.elements.clear();
 		v.elements
 			.extend_from_slice(&elements[..(end - first) * v.span]);
+		v.places.clear();
+		v.places.extend(v.elements.iter().enumerate().map(|(place, &el)| (el, place)));
 		v.keys.clear();
 		if let Model::Keyed(e) = &v.model {
 			v.keys.extend((first..end).map(|i| *e.key(i)));
 		}
-		v.pads = v.pads_at(v.view.0, v.view.1);
-		let carriers = [old_carriers, v.carriers()];
 		let old = std::mem::replace(&mut v.pin_element, pin);
 		debug_assert!(
 			elements
@@ -795,9 +936,6 @@ impl Document {
 			for (_, el) in [old, pin].into_iter().flatten() {
 				self.mark_layout(el);
 			}
-		}
-		for el in carriers.into_iter().flatten().flatten() {
-			self.mark_layout(el);
 		}
 		self.visibility.touch(container);
 		self.mark_layout(container);
@@ -864,27 +1002,13 @@ impl Document {
 		self.scroll_to(scroller, x, y, ScrollBehavior::Auto);
 	}
 
-	/// Where item `index` starts, in px from `container`'s padding-box
-	/// start on its axis: as laid out while mounted, else where its extent
-	/// places it with the window where it is (past [`MAX_EXTENT`], near the
+	/// Where item `index` starts in its model, in px from `container`'s
+	/// padding-box start on its axis (past [`MAX_EXTENT`], near the
 	/// viewport only: [`Document::reveal_item`] scrolls to far items).
 	pub fn item_top(&self, container: NodeId, index: usize) -> f32 {
 		let Some(v) = self.virtuals.get(&container) else {
 			return 0.0;
 		};
-		if let Some(el) = v.element(index)
-			&& self.nodes[el].layout.has_box
-		{
-			let l = &self.nodes[el].layout;
-			let border = self.nodes[container].layout.border;
-			let m = l.margins();
-			let carried = v.carried(el)[0];
-			return if v.axis == 1 {
-				l.y - border[0] - (m[0] - carried)
-			} else {
-				l.x - border[3] - (m[3] - carried)
-			};
-		}
 		v.css[0] + v.slot_top(index)
 	}
 

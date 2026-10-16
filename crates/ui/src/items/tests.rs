@@ -62,26 +62,24 @@ fn a_virtual_container_mounts_what_its_clip_viewport_reaches() {
 	let mut rows = FxHashMap::default();
 	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
-	assert_eq!(d.wanted_items(c), 0..8, "the viewport, no overscan before the first paint");
+	let wanted = d.wanted_items(c);
+	assert!(wanted.contains(&8) && wanted.len() < 30, "overscan is available before painting");
 	assert_eq!(d.scroll_size(s)[1], 40_000.0, "the padding stands in for every item");
 	mount(&mut d, c, &mut rows, "r");
-	assert_eq!(d.children(c).len(), 8);
-
-	d.paint.frame += 1;
-	crate::visibility::painted(&mut d);
-	d.flush();
-	assert_eq!(d.wanted_items(c), 0..16, "painted, it overscans a viewport");
 
 	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
 	d.flush();
 	let wanted = d.wanted_items(c);
 	assert!(wanted.contains(&500) && wanted.len() < 30, "{wanted:?}");
-	// Mounted rows lay out taller than estimated: measured, and what shows
-	// stays put.
+	// Final row sizes replace estimates without moving what shows.
 	mount(&mut d, c, &mut rows, "t");
 	let at = shown_at(&d, s, rows[&500]);
-	mount(&mut d, c, &mut rows, "t");
-	let measured = d.mounted_items(c).len() as f32;
+	let mut tall: rustc_hash::FxHashSet<usize> = d.mounted_items(c).collect();
+	for _ in 0..3 {
+		mount(&mut d, c, &mut rows, "t");
+		tall.extend(d.mounted_items(c));
+	}
+	let measured = tall.len() as f32;
 	assert_eq!(d.items_total(c), 40.0 * (1000.0 - measured) + 60.0 * measured);
 	assert_eq!(shown_at(&d, s, rows[&500]), at);
 }
@@ -155,6 +153,245 @@ fn keyed_items_keep_their_measurements_through_edits() {
 }
 
 #[test]
+fn skipped_content_does_not_replace_measured_item_sizes() {
+	let (mut d, _, c) = scroller(".hidden{content-visibility:hidden}");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 80.0);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	assert_eq!(d.items_total(c), 200.0);
+	d.add_class(c, "hidden");
+	d.flush();
+	assert_eq!(d.items_total(c), 200.0, "skipped children have no new measurements");
+	d.remove_class(c, "hidden");
+	d.flush();
+	assert_eq!(d.items_total(c), 200.0);
+}
+
+#[test]
+fn mounted_items_keep_their_identity_during_a_reorder() {
+	let (mut d, _, c) = scroller("");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 40.0);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	d.sync_items(c, (0..5).rev().map(|k| (k, 0)), |_, _| 40.0);
+	assert_eq!(d.item_element(c, 0), Some(rows[&4]));
+	assert_eq!(d.item_element(c, 4), Some(rows[&0]));
+}
+
+/// Mounts the requested window until nested layout changes have settled.
+fn frames(d: &mut Document, c: NodeId, rows: &mut FxHashMap<usize, NodeId>, class: &str, n: usize) {
+	for _ in 0..n {
+		mount(d, c, rows, class);
+	}
+}
+
+/// The mounted row showing at `s`'s top, with where it shows.
+fn top_row(d: &Document, s: NodeId, c: NodeId) -> (NodeId, f32) {
+	d.mounted_items(c)
+		.filter_map(|i| d.item_element(c, i))
+		.map(|el| (el, shown_at(d, s, el)))
+		.find(|&(el, at)| at <= 0.0 && at + d.box_size(el)[1] > 0.0)
+		.expect("a row shows at the top")
+}
+
+#[test]
+fn scrolling_up_into_a_stand_in_never_loses_ground() {
+	// Rows stand in at 40px and lay out at 120px; each step scrolls past
+	// what the window mounted ahead, onto items standing in.
+	let (mut d, s, c) = scroller(".t{height:120px}");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..2000).map(|k| (k, 0)), |_, _| 40.0);
+	d.scroll_to(s, 0.0, 60_000.0, ScrollBehavior::Instant);
+	d.flush();
+	frames(&mut d, c, &mut rows, "t", 4);
+	for step in 0..30 {
+		let (row, at) = top_row(&d, s, c);
+		let y = d.node(s).scroll[1];
+		d.scroll_to(s, 0.0, y - 500.0, ScrollBehavior::Instant);
+		d.flush();
+		frames(&mut d, c, &mut rows, "t", 4);
+		assert!(
+			shown_at(&d, s, row) >= at + 500.0 - 0.5,
+			"{step}: what showed at the top moved down by {} for a 500px scroll up",
+			shown_at(&d, s, row) - at
+		);
+	}
+}
+
+#[test]
+fn a_mounted_item_measures_its_whole_content_not_lazy_placeholders() {
+	let (mut d, _, c) = scroller(
+		".lazy{content-visibility:auto;contain-intrinsic-height:auto 10px}.inside{height:100px}",
+	);
+	d.sync_items(c, [(0, 0), (1, 0)], |_, _| 1000.0);
+	let build = |d: &mut Document| {
+		let item = d.create(Tag::Div);
+		for _ in 0..10 {
+			let lazy = d.create(Tag::Div);
+			d.add_class(lazy, "lazy");
+			let inside = d.create(Tag::Div);
+			d.add_class(inside, "inside");
+			d.append(lazy, inside);
+			d.append(item, lazy);
+		}
+		d.append(c, item);
+		d.set_mounted_items(c, 0, &[item]);
+		d.flush();
+		item
+	};
+	let item = build(&mut d);
+	assert_eq!(d.item_extent(c, 0).px, 1000.0, "a mounted row is a complete measurement");
+	d.remove(item);
+	d.set_mounted_items(c, 0, &[]);
+	build(&mut d);
+	assert_eq!(d.items_total(c), 2000.0, "remounting cannot remeasure the row from placeholders");
+}
+
+#[test]
+fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
+	// A host measures the natural 100px rows before fitting them to 40px.
+	let (mut d, s, c) = scroller(".t{height:100px}");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..400).map(|k| (k, 0)), |_, _| 40.0);
+	d.flush();
+	let fit = |d: &mut Document, rows: &FxHashMap<usize, NodeId>| {
+		for &el in rows.values() {
+			d.remove_class(el, "t");
+			d.add_class(el, "r");
+		}
+	};
+	for _ in 0..4 {
+		d.begin_layout_batch();
+		frames(&mut d, c, &mut rows, "t", 1);
+		fit(&mut d, &rows);
+		d.end_layout_batch();
+	}
+	d.flush();
+	assert_eq!(d.scroll_size(s)[1], 16_000.0);
+	for pass in 0..2 {
+		for step in 0..60 {
+			let y = if pass == 0 { step * 200 } else { 12_000 - step * 200 };
+			let (row, at) = top_row(&d, s, c);
+			let before = d.node(s).scroll[1];
+			d.scroll_to(s, 0.0, y as f32, ScrollBehavior::Instant);
+			d.flush();
+			let moved = d.node(s).scroll[1] - before;
+			for _ in 0..3 {
+				d.begin_layout_batch();
+				d.begin_layout_batch();
+				frames(&mut d, c, &mut rows, "t", 1);
+				d.end_layout_batch();
+				assert_eq!(d.items_total(c), 16_000.0, "nested batch must not commit");
+				assert_eq!(d.scroll_size(s)[1], 16_000.0, "natural rows must not size the scroll range");
+				fit(&mut d, &rows);
+				d.end_layout_batch();
+				assert_eq!(d.scroll_size(s)[1], 16_000.0, "pass {pass}, step {step}");
+			}
+			d.flush();
+			if moved.abs() < 300.0 {
+				assert_eq!(shown_at(&d, s, row), at - moved, "pass {pass}, step {step}");
+			}
+		}
+	}
+}
+
+/// Mounts `c`'s wanted items as `items` built by `build`, keeping mounted
+/// ones, then mounts the wanted lines of each mounted item's nested
+/// container (`lines`: by item, its line elements by index) as `.l` rows.
+/// Items leaving are taken down children first, as apps releasing their
+/// records do.
+fn mount_nested(
+	d: &mut Document,
+	c: NodeId,
+	items: &mut FxHashMap<usize, (NodeId, NodeId)>,
+	lines: &mut FxHashMap<usize, FxHashMap<usize, NodeId>>,
+	build: &dyn Fn(&mut Document) -> (NodeId, NodeId),
+) {
+	let wanted = d.wanted_items(c);
+	items.retain(|&i, &mut (el, _)| {
+		let keep = wanted.contains(&i);
+		if !keep {
+			for child in d.children(el).to_vec() {
+				d.remove(child);
+			}
+			d.remove(el);
+		}
+		keep
+	});
+	lines.retain(|i, _| wanted.contains(i));
+	let mut elements = Vec::new();
+	let mut next = None;
+	for i in wanted.clone().rev() {
+		let (el, _) = *items.entry(i).or_insert_with(|| {
+			let (el, nested) = build(d);
+			d.insert_before(c, el, next);
+			(el, nested)
+		});
+		elements.push(el);
+		next = Some(el);
+	}
+	elements.reverse();
+	d.set_mounted_items(c, wanted.start, &elements);
+	d.flush();
+	for (&i, &(_, nested)) in items.iter() {
+		let rows = lines.entry(i).or_default();
+		mount(d, nested, rows, "l");
+	}
+}
+
+#[test]
+fn an_item_mounted_again_lays_out_as_it_did() {
+	// Each item: a `content-visibility: auto` box standing in at 10px that
+	// lays out at 100px, and a nested list of 50 lines standing in at 10px
+	// that lay out at 30px. Laid out once, an item mounted again keeps its
+	// height even where its lazy parts are far from view.
+	let (mut d, s, c) = scroller(
+		".s{height:200px}.cv{content-visibility:auto;contain-intrinsic-height:auto \
+		 10px}.cv>div{height:100px}.l{height:30px}",
+	);
+	d.sync_items(c, (0..60).map(|k| (k, 0)), |_, _| 50.0);
+	d.flush();
+	let build = |d: &mut Document| {
+		let item = d.create(Tag::Div);
+		for _ in 0..6 {
+			let cv = d.create(Tag::Div);
+			d.add_class(cv, "cv");
+			let inner = d.create(Tag::Div);
+			d.append(cv, inner);
+			d.append(item, cv);
+		}
+		let nested = d.create(Tag::Div);
+		d.append(item, nested);
+		d.sync_items(nested, (0..50).map(|k| (k, 0)), |_, _| 10.0);
+		(item, nested)
+	};
+	let mut items = FxHashMap::default();
+	let mut lines = FxHashMap::default();
+	let mut pass = |d: &mut Document, ys: &mut dyn Iterator<Item = f32>| {
+		let mut totals = Vec::new();
+		for y in ys {
+			d.scroll_to(s, 0.0, y, ScrollBehavior::Instant);
+			d.flush();
+			for _ in 0..4 {
+				mount_nested(d, c, &mut items, &mut lines, &build);
+				totals.push(d.items_total(c));
+			}
+		}
+		totals
+	};
+	// Down through every item, each of its parts laid out on the way.
+	let end = 60.0 * 2100.0;
+	pass(&mut d, &mut (0..=(end as usize)).step_by(300).map(|y| y as f32));
+	let laid_out = d.items_total(c);
+	assert_eq!(laid_out, 60.0 * (600.0 + 50.0 * 30.0), "every part measured");
+	// Back up and down again: items mount again, parts far from view.
+	let totals = pass(&mut d, &mut (0..=(end as usize)).rev().step_by(3000).map(|y| y as f32));
+	assert!(totals.iter().all(|&t| t == laid_out), "{totals:?}");
+}
+
+#[test]
 fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 	let (mut d, s, c) = scroller(".u{height:24px}");
 	let mut rows = FxHashMap::default();
@@ -217,8 +454,6 @@ fn closure_app(len: usize) -> (App, NodeId, NodeId) {
 #[test]
 fn closure_items_settle_in_run_callbacks() {
 	let (mut app, s, c) = closure_app(1000);
-	assert_eq!(app.ui.mounted_items(c), 0..16);
-	assert_eq!(app.ui.children(c).len(), 16);
 	app.ui.scroll_to(s, 0.0, 10_000.0, ScrollBehavior::Instant);
 	app.ui.update(16.0);
 	run_callbacks(&mut app);

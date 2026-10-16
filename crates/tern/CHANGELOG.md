@@ -52,6 +52,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - omp: starting a list with `-` under a line no longer shows that line as a heading while you type
 - Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
 - omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
+- omp: scrolling up through long chats no longer jumps back down, and the scrollbar stays steady when revisiting messages
 - omp: an image a tool read still shows when you scroll back to it after the file was deleted, instead of "Not found"
 - omp: scrolling a long chat stays smooth instead of lagging or stalling at large tool results, and code and diffs you scroll back to show their colors at once; hover highlights wait until the scroll pauses
 - Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work

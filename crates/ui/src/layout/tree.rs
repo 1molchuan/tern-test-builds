@@ -417,9 +417,28 @@ impl Tree<'_> {
 			trace.laid_out.push(n);
 		}
 		let data = &self.doc.nodes[n].layout.data;
+		let kind = data.kind;
+		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
+			&& self.doc.virtuals.contains_key(&n)
+		{
+			return self.virtual_layout(n, inputs);
+		}
+		self.container_layout(n, kind, inputs, ctx)
+	}
+
+	/// Dispatches a normal formatting context, including the natural content
+	/// pass of a virtual container.
+	fn container_layout(
+		&mut self,
+		n: NodeId,
+		kind: Kind,
+		inputs: LayoutInput,
+		ctx: Option<&mut BlockContext<'_>>,
+	) -> LayoutOutput {
+		let id = tid(n);
+		let data = &self.doc.nodes[n].layout.data;
 		let has_children = !data.children.is_empty();
 		let flow_root = data.style.display == Display::FlowRoot;
-		let kind = data.kind;
 		match kind {
 			Kind::Hidden => compute_hidden_layout(self, id),
 			Kind::Block | Kind::Group | Kind::Row if has_children => {
@@ -430,6 +449,138 @@ impl Tree<'_> {
 			Kind::Table => table::compute(self, n, inputs),
 			kind => self.leaf(n, kind, inputs),
 		}
+	}
+
+	/// Measures mounted content in its ordinary formatting context, but uses
+	/// only the persistent item model for the container's main-axis geometry.
+	/// Natural item sizes remain intact for the model's later measurement
+	/// commit; a provisional size cannot displace another canonical slot.
+	#[inline(never)]
+	fn virtual_layout(&mut self, n: NodeId, inputs: LayoutInput) -> LayoutOutput {
+		let virtuals = &self.doc.virtuals[&n];
+		let axis = virtuals.axis();
+		let extent = virtuals.extent();
+		let groups = virtuals.groups(&self.doc.nodes[n].children);
+		let vertical = axis == 1;
+		let kind = self.doc.nodes[n].layout.data.kind;
+
+		// An imposed viewport size must not shrink mounted flex items, stretch
+		// grid rows or distribute main-axis free space. The cross axis is left
+		// untouched, so wrapping uses the real in-flow content width.
+		let style = &mut self.doc.nodes[n].layout.data.style;
+		let saved = (style.size, style.min_size, style.max_size, style.aspect_ratio);
+		if vertical {
+			style.size.height = taffy::Dimension::auto();
+			style.min_size.height = taffy::LengthPercentageAuto::auto();
+			style.max_size.height = taffy::LengthPercentageAuto::auto();
+		} else {
+			style.size.width = taffy::Dimension::auto();
+			style.min_size.width = taffy::LengthPercentageAuto::auto();
+			style.max_size.width = taffy::LengthPercentageAuto::auto();
+		}
+		style.aspect_ratio = None;
+		let mut natural_inputs = inputs;
+		if vertical {
+			natural_inputs.known_dimensions.height = None;
+			natural_inputs.available_space.height = AvailableSpace::MaxContent;
+		} else {
+			natural_inputs.known_dimensions.width = None;
+			natural_inputs.available_space.width = AvailableSpace::MaxContent;
+		}
+		// Virtual slots form their own boundary: mounted margins cannot escape
+		// into a parent's block formatting context.
+		let natural = self.container_layout(n, kind, natural_inputs, None);
+		let style = &mut self.doc.nodes[n].layout.data.style;
+		(style.size, style.min_size, style.max_size, style.aspect_ratio) = saved;
+
+		let viewport = self.doc.viewport;
+		let calc = |ptr, basis| convert::resolve_calc(ptr, basis, viewport);
+		let style = &self.doc.nodes[n].layout.data.style;
+		let padding = style.padding.resolve_or_zero(inputs.parent_size.width, calc);
+		let border = style.border.resolve_or_zero(inputs.parent_size.width, calc);
+		let pb = (padding + border).sum_axes();
+		let mut own_inputs = inputs;
+		let intrinsic = if vertical {
+			own_inputs.known_dimensions.width = Some(natural.size.width);
+			Size { width: (natural.size.width - pb.width).max(0.0), height: extent }
+		} else {
+			own_inputs.known_dimensions.height = Some(natural.size.height);
+			Size { width: extent, height: (natural.size.height - pb.height).max(0.0) }
+		};
+		let mut output = compute_leaf_layout(own_inputs, style, calc, |_, _| intrinsic);
+		// Keep cross-axis overflow, but never let provisional mounted content
+		// enlarge the model-owned axis, even when it visibly exceeds its slot.
+		if vertical {
+			output.scrollable_overflow_rect.left = natural.scrollable_overflow_rect.left;
+			output.scrollable_overflow_rect.right = natural.scrollable_overflow_rect.right;
+			output.scrollable_overflow_rect.top = 0.0;
+			output.scrollable_overflow_rect.bottom = padding.top + extent + padding.bottom;
+		} else {
+			output.scrollable_overflow_rect.top = natural.scrollable_overflow_rect.top;
+			output.scrollable_overflow_rect.bottom = natural.scrollable_overflow_rect.bottom;
+			output.scrollable_overflow_rect.left = 0.0;
+			output.scrollable_overflow_rect.right = padding.left + extent + padding.right;
+		}
+		output.top_margin = CollapsibleMarginSet::ZERO;
+		output.bottom_margin = CollapsibleMarginSet::ZERO;
+		output.margins_can_collapse_through = false;
+
+		if inputs.run_mode == RunMode::PerformLayout {
+			let origin = if vertical {
+				border.top + padding.top
+			} else {
+				border.left + padding.left
+			};
+			for group in groups {
+				let mut before = f32::INFINITY;
+				for index in group.nodes.clone() {
+					let c = self.doc.nodes[n].children[index];
+					let node = &self.doc.nodes[c];
+					let data = &node.layout.data;
+					if data.absolute
+						|| matches!(
+							data.kind,
+							Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents
+						)
+						|| (c != group.item && node.pseudo.is_some())
+					{
+						continue;
+					}
+					let layout = data.unrounded;
+					let edge = if vertical {
+						layout.location.y - layout.margin.top
+					} else {
+						layout.location.x - layout.margin.left
+					};
+					before = before.min(edge);
+				}
+				if !before.is_finite() {
+					continue;
+				}
+				let delta = origin + group.start - before;
+				for index in group.nodes {
+					let c = self.doc.nodes[n].children[index];
+					let data = &mut self.doc.nodes[c].layout.data;
+					if data.absolute
+						|| matches!(
+							data.kind,
+							Kind::Hidden | Kind::Text | Kind::Inline | Kind::Contents
+						)
+					{
+						continue;
+					}
+					if vertical {
+						data.unrounded.location.y += delta;
+					} else {
+						data.unrounded.location.x += delta;
+					}
+					if delta != 0.0 {
+						self.wrote(tid(c));
+					}
+				}
+			}
+		}
+		output
 	}
 
 	/// Leaf layout: replaced content, text fields and empty containers.
@@ -744,6 +895,7 @@ impl Tree<'_> {
 		let (scroll_width, mut scroll_height) =
 			(overflow.right.max(client[0]), overflow.bottom.max(client[1]));
 		if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
+			&& !self.doc.virtuals.get(&n).is_some_and(|v| v.axis() == 1)
 			&& (self.doc.nodes[n]
 				.layout
 				.data
@@ -763,13 +915,6 @@ impl Tree<'_> {
 		}
 		let scroll_width = quantize(scroll_width);
 		let scroll_height = quantize(scroll_height);
-		// A virtual container's stand-in for its unmounted items is layout's
-		// own: readers of its padding see the CSS's.
-		let padding = self
-			.doc
-			.virtuals
-			.get(&n)
-			.map_or(padding, |v| v.css_padding(padding));
 		let nl = &mut self.doc.nodes[n].layout;
 		let had_box = nl.has_box;
 		let old_scroll_extent = [nl.scroll_width, nl.scroll_height];
@@ -809,12 +954,26 @@ impl Tree<'_> {
 		// port's position and size stay identical. Replay its geometry, but
 		// invalidate hover inside its clip, not as if the port itself moved.
 		let nl = &self.doc.nodes[n].layout;
-		if !changed && old_scroll_extent != [nl.scroll_width, nl.scroll_height] {
+		let overflow_changed = old_scroll_extent != [nl.scroll_width, nl.scroll_height];
+		if changed || overflow_changed {
+			self.doc.changed_layout(n);
+		}
+		if !changed && overflow_changed {
 			self.doc.moved(n);
 			self.doc.input.moved_inside(n);
 			self.doc.mark_repaint(n);
 		}
-		self.doc.clamp_scroll_offset(n);
+		// An anchored container's offset is the anchor's to move, then
+		// clamp ([`crate::anchor::adjust`]): clamping first would move it
+		// twice for one change, and stop its glide.
+		if !self
+			.doc
+			.anchors
+			.get(&n)
+			.is_some_and(crate::anchor::Anchor::holds)
+		{
+			self.doc.clamp_scroll_offset(n);
+		}
 		self.doc.flush_times.emitted += 1;
 		if let Some(trace) = &mut self.doc.work_trace {
 			trace.emitted.push(n);
@@ -838,8 +997,10 @@ impl Tree<'_> {
 		} else {
 			std::mem::take(&mut self.doc.nodes[n].layout.anonymous)
 		};
-		if kind != Kind::Input && !own_ifc {
-			self.doc.nodes[n].layout.inline = None;
+		if kind != Kind::Input && !own_ifc
+			&& self.doc.nodes[n].layout.inline.take().is_some()
+		{
+			self.doc.changed_layout(n);
 		}
 		let button = self.doc.nodes[n].tag() == Some(Tag::Button);
 		let shift = if kind == Kind::Block && button {
@@ -868,6 +1029,9 @@ impl Tree<'_> {
 					ifc_index += 1;
 				},
 			}
+		}
+		if ifcs.len() > ifc_index {
+			self.doc.changed_layout(n);
 		}
 		ifcs.truncate(ifc_index);
 		if own_ifc {
@@ -948,6 +1112,11 @@ impl Tree<'_> {
 	/// scrollable overflow; Taffy drops zero-size boxes and end margins).
 	fn flow_end(&self, n: NodeId) -> f32 {
 		let data = &self.doc.nodes[n].layout.data;
+		if let Some(virtuals) = self.doc.virtuals.get(&n)
+			&& virtuals.axis() == 1
+		{
+			return data.unrounded.border.top + data.unrounded.padding.top + virtuals.extent();
+		}
 		let mut end = 0.0f32;
 		for &c in &data.children {
 			let l = match decode(c) {
@@ -1012,6 +1181,10 @@ impl Tree<'_> {
 			&& ifcs
 				.get(index)
 				.is_some_and(|old| old.origin == origin && old.spans == a.spans);
+		let changed = !reusable
+			&& !ifcs.get(index).is_some_and(|old| {
+				old.origin == origin && old.spans == a.spans && old.paragraph == a.paragraph
+			});
 		if !reusable {
 			let ifc =
 				InlineLayout::new(a.paragraph.clone(), a.spans.clone(), origin, a.elements.clone());
@@ -1022,24 +1195,28 @@ impl Tree<'_> {
 			}
 			self.doc.mark_moved(owner);
 		}
+		if changed {
+			self.doc.changed_layout(owner);
+		}
 		let count = self.doc.layout.anon[k].children.len();
 		for i in 0..count {
 			let c = self.doc.layout.anon[k].children[i];
-			self.emit_inline(c, owner, origin);
+			self.emit_inline(c, owner, origin, changed);
 		}
 	}
 
 	/// Output for inline-level content of an IFC owned by `owner`.
-	fn emit_inline(&mut self, c: NodeId, owner: NodeId, origin: [f32; 2]) {
+	fn emit_inline(&mut self, c: NodeId, owner: NodeId, origin: [f32; 2], changed: bool) {
 		let data = &self.doc.nodes[c].layout.data;
 		let (kind, absolute, placed) = (data.kind, data.absolute, data.placed);
 		match kind {
 			Kind::Text | Kind::Inline | Kind::Contents => {
 				let nl = &mut self.doc.nodes[c].layout;
-				if nl.has_box || nl.parent != Some(owner) {
+				if changed || !nl.data.visible || nl.has_box || nl.parent != Some(owner) {
 					nl.has_box = false;
 					nl.parent = Some(owner);
 					self.doc.mark_moved(c);
+					self.doc.changed_layout(c);
 				}
 				let nl = &mut self.doc.nodes[c].layout;
 				nl.x = 0.0;
@@ -1050,7 +1227,7 @@ impl Tree<'_> {
 				let count = self.doc.nodes[c].children.len();
 				for i in 0..count {
 					let child = self.doc.nodes[c].children[i];
-					self.emit_inline(child, owner, origin);
+					self.emit_inline(child, owner, origin, changed);
 				}
 			},
 			Kind::Hidden | Kind::Marker => self.hide(c),
@@ -1090,6 +1267,7 @@ impl Tree<'_> {
 			let ifc = InlineLayout::new(paragraph.clone(), vec![n], origin, Vec::new());
 			self.doc.nodes[n].layout.inline = Some(ifc);
 			self.doc.mark_moved(n);
+			self.doc.changed_layout(n);
 		}
 		if textarea {
 			self.emit_textarea(n);
@@ -1121,9 +1299,13 @@ impl Tree<'_> {
 				Kind::Hidden => self.hide(c),
 				Kind::Contents => {
 					let nl = &mut self.doc.nodes[c].layout;
+					let changed = nl.has_box || nl.parent != Some(owner) || !nl.data.visible;
 					nl.has_box = false;
 					nl.parent = Some(owner);
 					nl.data.visible = true;
+					if changed {
+						self.doc.changed_layout(c);
+					}
 					self.hide_unboxed(c, owner);
 				},
 				_ => {},
@@ -1142,6 +1324,7 @@ impl Tree<'_> {
 		nl.inline = None;
 		nl.anonymous.clear();
 		self.doc.mark_moved(n);
+		self.doc.changed_layout(n);
 		let count = self.doc.nodes[n].children.len();
 		for i in 0..count {
 			let c = self.doc.nodes[n].children[i];
@@ -1207,11 +1390,19 @@ impl Tree<'_> {
 			.first_baseline(item, 0)
 			.unwrap_or(content_top + own_baseline);
 		let (width, height) = (paragraph.width, paragraph.height);
+		let rect = [
+			quantize(content_left - width),
+			quantize(baseline - own_baseline),
+			quantize(width),
+			quantize(height),
+		];
 		let ml = &mut self.doc.nodes[marker].layout;
-		ml.x = quantize(content_left - width);
-		ml.y = quantize(baseline - own_baseline);
-		ml.width = quantize(width);
-		ml.height = quantize(height);
+		let changed = !ml.has_box
+			|| ml.parent != Some(item)
+			|| [ml.x, ml.y, ml.width, ml.height] != rect
+			|| ml.symbol.is_some()
+			|| !ml.inline.as_ref().is_some_and(|old| old.paragraph == paragraph);
+		[ml.x, ml.y, ml.width, ml.height] = rect;
 		ml.border = [0.0; 4];
 		ml.padding = [0.0; 4];
 		ml.has_box = true;
@@ -1219,6 +1410,9 @@ impl Tree<'_> {
 		ml.data.visible = true;
 		ml.inline = Some(InlineLayout::new(paragraph, vec![span], [0.0, 0.0], Vec::new()));
 		ml.symbol = None;
+		if changed {
+			self.doc.changed_layout(marker);
+		}
 		self.doc.mark_paint(marker);
 		self.mark_marker_text(marker);
 	}
@@ -1247,21 +1441,32 @@ impl Tree<'_> {
 		let baseline = self
 			.first_baseline(item, 0)
 			.unwrap_or(content_top + metrics.ascent);
+		let rect = [
+			quantize(padding_left - (offset + MARKER_PADDING + 1) as f32),
+			quantize(baseline - ascent as f32),
+			width,
+			metrics.ascent + metrics.descent,
+		];
+		let symbol = MarkerSymbol {
+			shape,
+			rect: [1.0, (3 * (ascent - offset) / 2) as f32, bullet as f32, bullet as f32],
+		};
 		let ml = &mut self.doc.nodes[marker].layout;
-		ml.x = quantize(padding_left - (offset + MARKER_PADDING + 1) as f32);
-		ml.y = quantize(baseline - ascent as f32);
-		ml.width = width;
-		ml.height = metrics.ascent + metrics.descent;
+		let changed = !ml.has_box
+			|| ml.parent != Some(item)
+			|| [ml.x, ml.y, ml.width, ml.height] != rect
+			|| ml.symbol != Some(symbol);
+		[ml.x, ml.y, ml.width, ml.height] = rect;
 		ml.border = [0.0; 4];
 		ml.padding = [0.0; 4];
 		ml.has_box = true;
 		ml.parent = Some(item);
 		ml.data.visible = true;
 		ml.inline = None;
-		ml.symbol = Some(MarkerSymbol {
-			shape,
-			rect: [1.0, (3 * (ascent - offset) / 2) as f32, bullet as f32, bullet as f32],
-		});
+		ml.symbol = Some(symbol);
+		if changed {
+			self.doc.changed_layout(marker);
+		}
 		self.doc.mark_paint(marker);
 		self.mark_marker_text(marker);
 	}
@@ -1272,9 +1477,13 @@ impl Tree<'_> {
 		for i in 0..count {
 			let c = self.doc.nodes[marker].children[i];
 			let cl = &mut self.doc.nodes[c].layout;
+			let changed = cl.has_box || cl.parent != Some(marker) || !cl.data.visible;
 			cl.has_box = false;
 			cl.parent = Some(marker);
 			cl.data.visible = true;
+			if changed {
+				self.doc.changed_layout(c);
+			}
 		}
 	}
 }
@@ -1522,13 +1731,6 @@ fn classify(doc: &Document, n: NodeId) -> (Kind, bool, bool, bool) {
 fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let (kind, atomic, absolute, fixed) = classify(doc, n);
 	let cs = computed(doc, n);
-	// A virtual container's pinned item outside its window sits where its
-	// slot is, out of flow.
-	let pin = doc.nodes[n]
-		.parent
-		.and_then(|p| doc.virtuals.get(&p))
-		.and_then(|v| v.pin_inset(n));
-	let absolute = absolute || pin.is_some();
 	let display = match kind {
 		Kind::Hidden => Display::None,
 		Kind::Flex => Display::Flex,
@@ -1543,50 +1745,16 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 		replaced: matches!(tag, Some(Tag::Img | Tag::Svg | Tag::Input | Tag::Textarea)),
 		table: kind == Kind::Table,
 	};
-	let mut style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
+	let style = if matches!(kind, Kind::Text | Kind::Inline | Kind::Contents | Kind::Marker) {
 		convert::anonymous_style()
 	} else {
 		convert::taffy_style(&cs, flags, doc.viewport)
 	};
-	// An edge item of a virtual container scrolling itself carries the
-	// stand-in for the items outside the window on its margin.
-	if let Some(v) = doc.nodes[n].parent.and_then(|p| doc.virtuals.get(&p)) {
-		let carried = v.carried(n);
-		if carried != [0.0; 2] {
-			let m = edges(&cs, MARGIN, 0.0);
-			let px = |css: f32, extra: f32| taffy::LengthPercentageAuto::length(css + extra);
-			if v.axis() == 1 {
-				style.margin.top = px(m[0], carried[0]);
-				style.margin.bottom = px(m[2], carried[1]);
-			} else {
-				style.margin.left = px(m[3], carried[0]);
-				style.margin.right = px(m[1], carried[1]);
-			}
-		}
-	}
-	if let Some((axis, start)) = pin {
-		let at = taffy::LengthPercentageAuto::length(start);
-		let zero = taffy::LengthPercentageAuto::length(0.0);
-		style.inset = if axis == 1 {
-			Rect {
-				top:    at,
-				left:   zero,
-				right:  zero,
-				bottom: taffy::LengthPercentageAuto::auto(),
-			}
-		} else {
-			Rect {
-				left:   at,
-				top:    zero,
-				bottom: zero,
-				right:  taffy::LengthPercentageAuto::auto(),
-			}
-		};
-	}
 	if matches!(kind, Kind::Block | Kind::Flex | Kind::Grid)
 		&& let Some(v) = doc.virtuals.get_mut(&n)
 	{
-		// The window's stand-in padding on the container's axis.
+		// The model follows the formatting context's axis; CSS padding remains
+		// CSS padding and never stands in for unmounted content.
 		let inline = kind == Kind::Flex
 			&& matches!(
 				style.flex_direction,
@@ -1594,21 +1762,7 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 			);
 		let p = edges(&cs, PADDING, 0.0);
 		let css = if inline { [p[3], p[1]] } else { [p[0], p[2]] };
-		let scrolls = if inline {
-			style.overflow.x.is_scroll_container()
-		} else {
-			style.overflow.y.is_scroll_container()
-		};
-		let [start, end] = v
-			.padding(inline, css, scrolls)
-			.map(taffy::LengthPercentage::length);
-		if inline {
-			style.padding.left = start;
-			style.padding.right = end;
-		} else {
-			style.padding.top = start;
-			style.padding.bottom = end;
-		}
+		v.configure_axis(inline, css);
 	}
 	// Taffy sizes such a box from its style and the containing block alone,
 	// never measuring its content.
@@ -1620,6 +1774,10 @@ fn convert_node(doc: &mut Document, n: NodeId, pass: u64) {
 	let definite = absolute
 		&& fixed_axis(style.size.width, style.inset.left, style.inset.right)
 		&& fixed_axis(style.size.height, style.inset.top, style.inset.bottom);
+	let was_skipped = doc.nodes[n].layout.skipped();
+	if was_skipped != (kind == Kind::Skipped) {
+		doc.changed_layout(n);
+	}
 	let data = &mut doc.nodes[n].layout.data;
 	data.style = style;
 	data.computed = Some(cs);
@@ -1664,16 +1822,11 @@ fn positioned_in_inline(
 }
 
 /// Whether `n` is the containing block of its absolutely positioned
-/// descendants: positioned, transformed, or a virtual container placing
-/// its pinned item ([`crate::items`]).
+/// descendants: positioned or transformed.
 fn establishes_containing_block(doc: &Document, n: NodeId) -> bool {
 	let cs = &doc.nodes[n].style.computed;
 	!cs.is(P::Position, K::Static)
 		|| matches!(cs.get(P::Transform), Value::Transforms(list) if !list.is_empty())
-		|| doc
-			.virtuals
-			.get(&n)
-			.is_some_and(crate::items::Virtual::pins)
 }
 
 /// Whether a run consists only of collapsible white space.
@@ -1700,6 +1853,7 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 	let old_anons = std::mem::take(&mut doc.nodes[n].layout.data.anons);
 	let mut children = std::mem::take(&mut doc.nodes[n].layout.data.children);
 	let mut out_of_flow = std::mem::take(&mut doc.nodes[n].layout.data.out_of_flow);
+	let old_count = children.len() + out_of_flow.len();
 	children.clear();
 	out_of_flow.clear();
 	let mut anons = Vec::new();
@@ -1815,6 +1969,9 @@ fn build_children(doc: &mut Document, n: NodeId, pass: u64) {
 			doc.layout.anon.remove(k);
 		}
 	}
+	if old_count != children.len() + out_of_flow.len() {
+		doc.changed_layout(n);
+	}
 	let data = &mut doc.nodes[n].layout.data;
 	data.children = children;
 	data.anons = anons;
@@ -1840,6 +1997,7 @@ fn shed(doc: &mut Document, n: NodeId) {
 	nl.symbol = None;
 	node.paint.shed();
 	doc.mark_moved(n);
+	doc.changed_layout(n);
 	let count = doc.nodes[n].children.len();
 	for i in 0..count {
 		let c = doc.nodes[n].children[i];

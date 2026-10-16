@@ -60,6 +60,8 @@ pub struct Visibility {
 	pub remembered: Option<[f32; 2]>,
 	/// Has `content-visibility: auto`.
 	pub auto:       bool,
+	/// First real measurement belongs to the current host layout batch.
+	measuring:      bool,
 	/// Listed in [`VisibilityState::auto`].
 	listed:         bool,
 	/// Keys an entry of [`VisibilityState::found`].
@@ -82,10 +84,8 @@ pub struct VisibilityState {
 	pub touched:  Vec<NodeId>,
 	/// Whether relevance follows the clip viewport ([`Document::set_lazy`]).
 	pub lazy:     bool,
-	/// Virtual containers whose windows wait for their first paint to
-	/// overscan: the paint has the next flush check them again
-	/// ([`painted`]).
-	pub awaiting: Vec<NodeId>,
+	/// Auto boxes taking their first real measurement in the host batch.
+	measuring:    Vec<NodeId>,
 	/// The `auto` elements a whole walk from a moved box reached (not
 	/// descending into skipped contents), by box: valid until a child list,
 	/// `auto` or skipped state the walk depends on changes ([`restructured`]).
@@ -119,7 +119,7 @@ impl Default for VisibilityState {
 			moved:    Vec::new(),
 			touched:  Vec::new(),
 			lazy:     true,
-			awaiting: Vec::new(),
+			measuring: Vec::new(),
 			found:    FxHashMap::default(),
 			scratch:  Scratch::default(),
 			geometry: Geometry::default(),
@@ -162,19 +162,79 @@ pub fn skips(node: &Node) -> bool {
 	node.visibility.skipped || node.style.computed.is(P::ContentVisibility, K::Hidden)
 }
 
+/// Least reach (px) a clip extends each way however small it is.
+pub const REACH_MIN: f32 = 320.0;
+
+/// What a box shows through, in viewport CSS px, at three reaches.
+///
+/// `exact` is what shows. `near` is what scrolling about one clip extent
+/// (at least [`REACH_MIN`]) at the viewport or any clipping ancestor would
+/// show: lazy content there is laid out and virtual containers mount their
+/// items there, so whatever settles does so before it shows, wherever it
+/// nests (an item in a clamped card above the viewport included). `far`,
+/// twice that, holds what was laid out or mounted until it leaves.
+#[derive(Clone, Copy, Debug)]
+pub struct Clips {
+	/// The part that shows.
+	pub exact: gfx::Rect,
+	/// The part within one reach.
+	pub near:  gfx::Rect,
+	/// The part within two reaches.
+	pub far:   gfx::Rect,
+}
+
+impl Clips {
+	/// The viewport's.
+	fn viewport(rect: gfx::Rect) -> Self {
+		Self { exact: rect, near: reach(rect, 1.0), far: reach(rect, 2.0) }
+	}
+
+	/// These clips cut by padding box `padding` along the axes `axes`
+	/// (`[x, y]`) clip, each reach by the padding box grown as far.
+	fn cut(self, padding: gfx::Rect, axes: [bool; 2]) -> Self {
+		let cut = |clip: gfx::Rect, by: gfx::Rect| {
+			let mut out = clip;
+			if axes[0] {
+				let c = clip.intersect(&gfx::Rect::new(by.x, clip.y, by.w, clip.h));
+				(out.x, out.w) = (c.x, c.w);
+			}
+			if axes[1] {
+				let c = clip.intersect(&gfx::Rect::new(clip.x, by.y, clip.w, by.h));
+				(out.y, out.h) = (c.y, c.h);
+			}
+			out
+		};
+		Self {
+			exact: cut(self.exact, padding),
+			near:  cut(self.near, reach(padding, 1.0)),
+			far:   cut(self.far, reach(padding, 2.0)),
+		}
+	}
+}
+
+/// `rect` grown `k` times its extent (at least [`REACH_MIN`]) each way on
+/// each axis.
+fn reach(rect: gfx::Rect, k: f32) -> gfx::Rect {
+	let (dx, dy) = (k * rect.w.max(REACH_MIN), k * rect.h.max(REACH_MIN));
+	gfx::Rect::new(rect.x - dx, rect.y - dy, rect.w + 2.0 * dx, rect.h + 2.0 * dy)
+}
+
 /// Where a box sits in the viewport: its border-box origin and the clips
 /// around it, in viewport CSS px.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
 	/// Border-box origin.
 	pub origin:  [f32; 2],
-	/// The part of the viewport the box shows through (its clip viewport).
-	pub clip:    gfx::Rect,
-	/// The part its children show through: `clip`, cut to its padding box
-	/// along the axes its `overflow` clips.
-	pub inner:   gfx::Rect,
+	/// What the box shows through (its clip viewport and reaches).
+	pub clip:    Clips,
+	/// What its children show through: `clip`, cut to its padding box along
+	/// the axes its `overflow` clips.
+	pub inner:   Clips,
 	/// Its children's coordinate origin: `origin` less its scroll offset.
 	pub content: [f32; 2],
+	/// Inside a mounted virtual item: auto content needs a real first
+	/// measurement before it may stand in at that remembered size.
+	pub item: bool,
 }
 
 /// Boxes placed in the viewport during one pass over many of them, each
@@ -215,7 +275,10 @@ impl Geometry {
 			let l = &node.layout;
 			let (origin, clip) = match above {
 				Some(parent) => ([parent.content[0] + l.x, parent.content[1] + l.y], parent.inner),
-				None => ([l.x, l.y], gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1])),
+				None => (
+					[l.x, l.y],
+					Clips::viewport(gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1])),
+				),
 			};
 			let cs = &node.style.computed;
 			let padding = gfx::Rect::new(
@@ -224,19 +287,17 @@ impl Geometry {
 				(l.width - l.border[1] - l.border[3]).max(0.0),
 				(l.height - l.border[0] - l.border[2]).max(0.0),
 			);
-			let mut inner = clip;
-			if !cs.is(P::OverflowX, K::Visible) {
-				let cut = clip.intersect(&gfx::Rect::new(padding.x, clip.y, padding.w, clip.h));
-				inner.x = cut.x;
-				inner.w = cut.w;
-			}
-			if !cs.is(P::OverflowY, K::Visible) {
-				let cut = clip.intersect(&gfx::Rect::new(clip.x, padding.y, clip.w, padding.h));
-				inner.y = cut.y;
-				inner.h = cut.h;
-			}
+			let axes = [!cs.is(P::OverflowX, K::Visible), !cs.is(P::OverflowY, K::Visible)];
+			let inner = if axes == [false; 2] {
+				clip
+			} else {
+				clip.cut(padding, axes)
+			};
 			let content = [origin[0] - node.scroll[0], origin[1] - node.scroll[1]];
-			let place = Place { origin, clip, inner, content };
+			let item = above.is_some_and(|parent| parent.item)
+				|| node.parent.and_then(|parent| doc.virtuals.get(&parent))
+					.is_some_and(|v| v.owns(n));
+			let place = Place { origin, clip, inner, content, item };
 			self.memo.insert(n, place);
 			above = Some(place);
 		}
@@ -244,17 +305,14 @@ impl Geometry {
 	}
 }
 
-/// Whether border box `rect` (`[x, y, w, h]`) lies within `k` times `clip`'s
-/// extent of `clip` on each side; never for an empty clip.
-fn reaches(rect: [f32; 4], clip: gfx::Rect, k: f32) -> bool {
-	if clip.w <= 0.0 || clip.h <= 0.0 {
-		return false;
-	}
-	let (mx, my) = (clip.w * k, clip.h * k);
-	rect[0] <= clip.right() + mx
-		&& rect[0] + rect[2] >= clip.x - mx
-		&& rect[1] <= clip.bottom() + my
-		&& rect[1] + rect[3] >= clip.y - my
+/// Whether border box `rect` (`[x, y, w, h]`) touches `clip`; never for an
+/// empty clip.
+fn touches(rect: [f32; 4], clip: gfx::Rect) -> bool {
+	!clip.is_empty()
+		&& rect[0] <= clip.right()
+		&& rect[0] + rect[2] >= clip.x
+		&& rect[1] <= clip.bottom()
+		&& rect[1] + rect[3] >= clip.y
 }
 
 /// Brings `content-visibility: auto` relevance and the windows of virtual
@@ -483,20 +541,37 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 	let [w, h] = doc.box_size(id);
 	let rect = [place.origin[0], place.origin[1], w, h];
 	let v = doc.nodes[id].visibility;
-	let near = reaches(rect, place.clip, 1.0);
+	let near = touches(rect, place.clip.near);
 	if v.activated && near {
 		doc.nodes[id].visibility.activated = false;
 	}
+	if place.item && v.remembered.is_none() && !v.measuring && doc.layout_batch != 0 {
+		doc.nodes[id].visibility.measuring = true;
+		doc.visibility.measuring.push(id);
+	}
 	let relevant = !doc.visibility.lazy
+		|| v.measuring
+		|| (place.item && v.remembered.is_none())
 		|| v.activated
 		|| near
-		|| (!v.skipped && reaches(rect, place.clip, 2.0))
+		|| (!v.skipped && touches(rect, place.clip.far))
 		|| focus.contains(&id);
 	if relevant == v.skipped {
 		set_skipped(doc, id, !relevant);
 		return true;
 	}
 	false
+}
+
+/// Releases first-measurement boxes only after the host committed their
+/// fitted geometry; offscreen boxes can now use those remembered sizes.
+pub fn commit_measurements(doc: &mut Document) {
+	for id in std::mem::take(&mut doc.visibility.measuring) {
+		if doc.contains(id) {
+			doc.nodes[id].visibility.measuring = false;
+			doc.visibility.moved(id);
+		}
+	}
 }
 
 /// Skips or lays out `id`'s contents.
@@ -527,19 +602,13 @@ pub fn styled(doc: &mut Document, node: NodeId, was: Option<K>, is: Option<K>) {
 			v.listed = true;
 			doc.visibility.auto.push(node);
 		}
+		if auto {
+			crate::memo::arrived(doc, node);
+		}
 		restructured(doc, node);
 	}
 	style::content_visibility_changed(doc, node, matches!(is, Some(K::Auto | K::Hidden)));
 	doc.visibility.moved(node);
-}
-
-/// A display list was built: windows waiting for their first paint check
-/// again on the next flush.
-pub fn painted(doc: &mut Document) {
-	let vs = &mut doc.visibility;
-	for c in std::mem::take(&mut vs.awaiting) {
-		vs.touch(c);
-	}
 }
 
 /// Holds every `content-visibility: auto` ancestor of `node` relevant
@@ -570,7 +639,7 @@ impl Document {
 	pub fn visible_part(&self, node: NodeId) -> Option<[f32; 2]> {
 		let place = Geometry::default().place(self, node)?;
 		let [w, h] = self.box_size(node);
-		let clip = place.clip;
+		let clip = place.clip.exact;
 		let top = (clip.y - place.origin[1]).clamp(0.0, h);
 		let across = clip.w > 0.0 && place.origin[0] <= clip.right() && place.origin[0] + w >= clip.x;
 		if !across {

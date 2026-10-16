@@ -8,7 +8,7 @@ use std::{
 	rc::Rc,
 };
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use slotmap::SlotMap;
 use smallvec::SmallVec;
 
@@ -830,8 +830,18 @@ pub struct Document {
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
 	pub(crate) virtuals: FxHashMap<NodeId, crate::items::Virtual>,
+	/// Nested host layout batches defer persistent item measurements.
+	pub(crate) layout_batch: u32,
+	/// Containers laid out while a batch was open, measured at its commit.
+	pub(crate) item_measurements: FxHashSet<NodeId>,
 	/// Scroll anchors by scroll container ([`crate::anchor`]).
 	pub(crate) anchors: FxHashMap<NodeId, crate::anchor::Anchor>,
+	/// What virtualized items' elements left behind ([`crate::memo`]).
+	pub(crate) memos: crate::memo::Memos,
+	/// Elements inserted since the last layout: where they were laid out
+	/// last (elsewhere, or never) is not where they are, so no scroll anchor
+	/// is chosen on them ([`crate::anchor`]).
+	pub(crate) unplaced: FxHashSet<NodeId>,
 	/// Change counter (see [`Document::generation`]).
 	generation: u64,
 	/// See [`Document::structure_generation`].
@@ -893,7 +903,11 @@ impl Document {
 			web: Vec::new(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: FxHashMap::default(),
+			layout_batch: 0,
+			item_measurements: FxHashSet::default(),
 			anchors: FxHashMap::default(),
+			memos: crate::memo::Memos::default(),
+			unplaced: FxHashSet::default(),
 			generation: 0,
 			structure: 0,
 		}
@@ -1097,6 +1111,9 @@ impl Document {
 			&& style::is_empty(self, parent);
 		self.nodes[parent].children.insert(index, child);
 		self.nodes[child].parent = Some(parent);
+		if !self.nodes[child].is_text() {
+			self.unplaced.insert(child);
+		}
 		self.glyph_effects.relinked();
 		self.glyph_effects.attached(child, parent);
 		self.element_moved(parent, child, true);
@@ -1169,6 +1186,8 @@ impl Document {
 	/// Unlike [`Self::detach`], it leaves the subtree's animations alone: they
 	/// are freed with it.
 	pub fn remove(&mut self, id: NodeId) {
+		crate::memo::leaving(self, id);
+		self.retain_item_models(id);
 		self.unlink(id);
 		let mut stack = vec![id];
 		while let Some(node) = stack.pop() {
@@ -1186,15 +1205,40 @@ impl Document {
 			self.css_particles.borrow_mut().remove(node);
 			self.follow.remove(node);
 			self.input.cancel_wheel(node);
-			self.virtuals.remove(&node);
+			self.unplaced.remove(&node);
+			self.item_measurements.remove(&node);
 			self.anchors.remove(&node);
 			self.nodes.remove(node);
 		}
 		self.prune_web();
 	}
 
+	/// Moves nested measurement models out before unlinking their owners.
+	fn retain_item_models(&mut self, id: NodeId) {
+		if self.virtuals.is_empty() || !self.contains(id) {
+			return;
+		}
+		let mut stack = SmallVec::<[NodeId; 24]>::new();
+		stack.push(id);
+		let mut containers = SmallVec::<[NodeId; 8]>::new();
+		while let Some(node) = stack.pop() {
+			if self.virtuals.contains_key(&node) {
+				containers.push(node);
+			}
+			stack.extend_from_slice(&self.nodes[node].children);
+		}
+		for container in containers.into_iter().rev() {
+			if let Some(model) = self.virtuals.remove(&container).and_then(crate::items::Virtual::into_extents) {
+				crate::memo::unmounted(self, container, model);
+			} else {
+				crate::memo::dropped(&mut self.memos, container);
+			}
+		}
+	}
+
 	/// Removes every child of `id`.
 	pub fn clear_children(&mut self, id: NodeId) {
+		crate::memo::leaving(self, id);
 		let children = std::mem::take(&mut self.nodes[id].children);
 		let mut removed = false;
 		let mut emptied = false;
@@ -1203,6 +1247,7 @@ impl Document {
 				self.nodes[id].children.push(child);
 			} else {
 				emptied |= style::has_content(self, child);
+				self.retain_item_models(child);
 				self.nodes[child].parent = None;
 				self.element_moved(id, child, false);
 				self.a11y.reparented(child);
