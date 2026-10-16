@@ -510,6 +510,7 @@ fn applies(app: &Tern, action: &Action) -> bool {
 			| Command::PromptUp
 			| Command::PromptDown
 			| Command::OpenScrollback
+			| Command::FoldOutput
 			| Command::Clear
 			| Command::Restart,
 		) => {

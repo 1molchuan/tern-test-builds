@@ -177,7 +177,8 @@ impl Screen {
 				.surface_anchors
 				.push_back((self.pushed.wrapping_sub(1), key));
 		}
-		if self.history.len() > self.history_cap {
+		// Folded lines count as if they were shown.
+		if self.history.len() + self.elided.folded() > self.history_cap {
 			// Only the pager history needs the evicted line itself.
 			let anchor = if self.config.scrollback_pager_history_size == 0 {
 				self.history.drop_front()
@@ -191,11 +192,13 @@ impl Screen {
 				self.surface_evicted(key);
 			}
 			self.bar_index_trim();
+			self.elide_trim();
 		}
 		if self.offset > 0 {
 			self.offset = (self.offset + 1).min(self.history.len());
 		}
 		self.forget_evicted_selection();
+		self.elide_pushed();
 	}
 
 	/// Keeps at most `lines` lines of scrollback from now on (at least the
@@ -204,7 +207,7 @@ impl Screen {
 	pub fn set_scrollback_lines(&mut self, lines: usize) {
 		self.config.scrollback_lines = lines;
 		self.history_cap = lines.max(self.rows);
-		if self.history.len() <= self.history_cap {
+		if self.history.len() + self.elided.folded() <= self.history_cap {
 			return;
 		}
 		let _span =
@@ -223,11 +226,15 @@ impl Screen {
 	/// leave over the cap. Unlike a line scrolling off, they skip the pager
 	/// history.
 	pub(super) fn trim_history(&mut self) {
-		if self.history.len() > self.history_cap {
-			while self.history.len() > self.history_cap {
+		// Folded lines count as if they were shown.
+		if self.history.len() + self.elided.folded() > self.history_cap {
+			while self.history.len() > 0
+				&& self.history.len() + self.elided.folded() > self.history_cap
+			{
 				if let Some(key) = self.history.drop_front() {
 					self.surface_evicted(key);
 				}
+				self.elide_trim();
 			}
 			self.history.shrink_to_fit();
 		}
@@ -241,6 +248,7 @@ impl Screen {
 		self.history.clear();
 		self.surface_history_cleared();
 		self.bar_history_cleared();
+		self.elided.clear();
 		self.pager = Vec::new();
 		self.offset = 0;
 		self.last_visited_prompt = None;

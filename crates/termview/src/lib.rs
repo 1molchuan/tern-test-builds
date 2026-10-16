@@ -171,8 +171,8 @@ use stencil_kit::{
 	scrollbar,
 };
 use stencil_term::{
-	CellSize, CellUrl, CursorShape, Key as TermKey, Mods, MouseAction, MouseButton, MouseEvent,
-	SelectionMode, SurfaceId, Terminal,
+	CellSize, CellUrl, CursorShape, Key as TermKey, MarkerClick, Mods, MouseAction, MouseButton,
+	MouseEvent, SelectionMode, SurfaceId, Terminal,
 	prompt_bar::{BarLook, BarState},
 };
 use stencil_ui::{
@@ -332,6 +332,12 @@ pub trait TermHost: HasUi + Sized + 'static {
 	fn plain_links(&self) -> bool {
 		false
 	}
+
+	/// A click on the marker of output past its command's budget in grid
+	/// `id` asked for that command's whole output, `text`, which the
+	/// scrollback holds only in part: hosts show it (Tern: in the editor).
+	/// Does nothing by default.
+	fn grid_output(&mut self, _id: u64, _text: String) {}
 }
 
 /// A context-menu request on a grid ([`TermHost::grid_menu`]).
@@ -569,7 +575,12 @@ pub struct Grid {
 	/// The URL a plain press landed on ([`TermHost::plain_links`]): its
 	/// release opens it unless the press dragged a selection.
 	link:          Option<CellUrl>,
-	/// The pointer rests on a URL a click would open (`.tv.url`: the hand).
+	/// The marker row of folded or over-budget output a plain press landed
+	/// on ([`stencil_term::Screen::click_marker`]): its release clicks it
+	/// unless the press dragged a selection.
+	marker:        Option<u16>,
+	/// The pointer rests on a URL a click would open, or on a marker
+	/// (`.tv.url`: the hand).
 	on_url:        bool,
 	/// The finger on the grid, while one is down.
 	touch:         Option<Touch>,
@@ -2607,6 +2618,17 @@ impl Grid {
 		true
 	}
 
+	/// Folds or unfolds the long command output nearest the view
+	/// ([`stencil_term::Screen::toggle_fold_in_view`]); false when there is
+	/// none.
+	pub fn toggle_fold<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+		if !term.screen_mut().toggle_fold_in_view() {
+			return false;
+		}
+		self.draw(ui, term);
+		true
+	}
+
 	/// Tail-locks the view from the next layout on.
 	const fn follow(&mut self) {
 		self.motion.clear();
@@ -3741,6 +3763,7 @@ fn grid_press<A: 'static>(
 	plain: bool,
 ) -> Pressed {
 	grid.link = None;
+	grid.marker = None;
 	let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y) else {
 		return Pressed::Done;
 	};
@@ -3756,6 +3779,10 @@ fn grid_press<A: 'static>(
 	// A plain click opens on release: a drag from the URL still selects.
 	if plain && primary && !ev.mods.shift && !reporting && ev.clicks == 1 {
 		grid.link = term.screen().url_at(at.0, at.1);
+	}
+	// A marker of long output clicks on release, without ⌘, the same way.
+	if primary && !ev.mods.shift && !reporting && ev.clicks == 1 && term.screen().marker_at(at.0) {
+		grid.marker = Some(at.0);
 	}
 	if reporting && !ev.mods.shift {
 		let button = mouse_button(ev.button);
@@ -3932,13 +3959,15 @@ fn url_hover<A: 'static>(
 ) {
 	let screen = term.screen();
 	let opens = ev.mods.meta || (plain && !ev.mods.shift && !screen.mouse_reporting());
-	let on = opens
+	// A marker of long output clicks without ⌘.
+	let marks = !ev.mods.shift && !screen.mouse_reporting();
+	let on = (opens || marks)
 		&& grid.press.is_none()
 		&& grid.touch.is_none()
 		&& !Grid::on_surface(ui, ev.target)
-		&& grid
-			.cell_at(ui, term, ev.x, ev.y)
-			.is_some_and(|(at, _)| screen.url_at(at.0, at.1).is_some());
+		&& grid.cell_at(ui, term, ev.x, ev.y).is_some_and(|(at, _)| {
+			(opens && screen.url_at(at.0, at.1).is_some()) || (marks && screen.marker_at(at.0))
+		});
 	if on != grid.on_url {
 		grid.on_url = on;
 		ui.toggle_class(grid.root, "url", on);
@@ -3946,15 +3975,18 @@ fn url_hover<A: 'static>(
 }
 
 /// Release: ends a selection drag (telling the host when it selected
-/// text) or opens the URL a plain click pressed
-/// ([`TermHost::plain_links`]), or reports the release of a button the
+/// text), opens the URL a plain click pressed
+/// ([`TermHost::plain_links`]) or clicks the marker it pressed (long
+/// output folds or unfolds, or the host gets the whole output,
+/// [`TermHost::grid_output`]), or reports the release of a button the
 /// program saw pressed.
 fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
-	let (selected, link) = {
+	let (selected, link, output) = {
 		let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 			return;
 		};
 		let link = grid.link.take();
+		let marker = grid.marker.take();
 		let dragged = grid.press.take().is_some();
 		let surface = std::mem::take(&mut grid.surface_press);
 		let touch = grid.touch.take();
@@ -3999,6 +4031,25 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		let selected =
 			drag_selected || (surface && !stencil_ui::input::selection_text(ui).is_empty());
 		let link = link.filter(|_| !drag_selected && ev.button == PointerButton::Primary);
+		// Released on the row it pressed, as a click.
+		let marker = marker.filter(|&row| {
+			!drag_selected
+				&& ev.button == PointerButton::Primary
+				&& term
+					.as_deref()
+					.and_then(|t| grid.cell_at(ui, t, ev.x, ev.y))
+					.is_some_and(|(at, _)| at.0 == row)
+		});
+		let mut output = None;
+		if let Some(row) = marker
+			&& let Some(term) = term.as_deref_mut()
+		{
+			match term.screen_mut().click_marker(row) {
+				Some(MarkerClick::Output(text)) => output = Some(text),
+				Some(_) => grid.draw(ui, term),
+				None => {},
+			}
+		}
 		if let (Some(button), Some(term)) = (grid.held.take(), term)
 			&& let Some((at, px)) = grid.cell_at(ui, term, ev.x, ev.y)
 		{
@@ -4012,13 +4063,16 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				y:      px.1,
 			});
 		}
-		(selected, link)
+		(selected, link, output)
 	};
 	if selected {
 		app.grid_selected(id);
 	}
 	if let Some(link) = link {
 		open_link(app, id, &link, ev.mods);
+	}
+	if let Some(text) = output {
+		app.grid_output(id, text);
 	}
 }
 

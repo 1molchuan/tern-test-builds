@@ -1045,6 +1045,12 @@ impl TermHost for Tern {
 			keys::copy(self, id);
 		}
 	}
+
+	/// A command's whole output, past what the scrollback keeps, opens in
+	/// the default editor ([`commands::open_output`]).
+	fn grid_output(&mut self, id: u64, text: String) {
+		commands::open_output(self, id, text);
+	}
 }
 
 /// Runs what the plugins' `tern.route.link` handlers decide for link `url`

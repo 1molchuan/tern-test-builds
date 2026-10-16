@@ -410,7 +410,10 @@ pub fn daemon_config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lens
 /// run in Tern (`TERM_PROGRAM`, the surface `hello`), surfaces are
 /// modeled (the "Native program surfaces" setting turns the answer off at
 /// runtime through [`stencil_term::SurfaceEnv`]) and their images kept in
-/// [`blob_cache`].
+/// [`blob_cache`]. A shell command's long output keeps to a share of the
+/// scrollback and folds once it finishes
+/// ([`stencil_term::Config::fold_long_output`]), so a long `git log` no
+/// longer pushes everything before it out.
 pub fn config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lenses>) -> Config {
 	Config {
 		scrollback_lines,
@@ -418,6 +421,7 @@ pub fn config(theme: Theme, scrollback_lines: usize, lenses: Arc<dyn Lenses>) ->
 		surfaces: true,
 		blob_cache: blob_cache(),
 		lenses: Some(lenses),
+		fold_long_output: true,
 		term_program: Some(TermProgram {
 			name:    String::from("tern"),
 			version: String::from(crate::VERSION),

@@ -131,6 +131,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `next_prompt` | Jump to next prompt |  |
 | `reply_start` | Jump to start of reply | In a chat (omp's): the start of the reply above the view; ⌘↑ / Ctrl+Shift+Z there |
 | `open_scrollback` | Open scrollback in editor |  |
+| `toggle_output_fold` | Fold or unfold long output | The long command output nearest the view; clicking its `▸ N more lines` marker does the same |
 | `clear` | Clear screen and scrollback |  |
 | `restart` | Restart shell |  |
 | `goto_directory` | Go to directory… |  |

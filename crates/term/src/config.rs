@@ -92,6 +92,11 @@ pub struct Config {
 	/// native blocks while [`crate::SurfaceEnv::lenses`] is on; `None` never
 	/// diverts output.
 	pub lenses: Option<Arc<dyn Lenses>>,
+	/// Whether long shell command output (between `OSC 133;C` and its end)
+	/// keeps to a budget in the scrollback and folds once finished, behind
+	/// marker lines a click opens ([`crate::Screen::click_marker`]); off,
+	/// the scrollback keeps every line as it comes, as in kitty.
+	pub fold_long_output: bool,
 }
 
 impl fmt::Debug for Config {
@@ -118,6 +123,7 @@ impl fmt::Debug for Config {
 			.field("blob_cache", &self.blob_cache)
 			.field("relay_blobs", &self.relay_blobs)
 			.field("lenses", &self.lenses.is_some())
+			.field("fold_long_output", &self.fold_long_output)
 			.finish()
 	}
 }
@@ -172,6 +178,7 @@ impl Default for Config {
 			blob_cache: None,
 			relay_blobs: false,
 			lenses: None,
+			fold_long_output: false,
 		}
 	}
 }

@@ -13,6 +13,7 @@ mod colors;
 mod csi;
 mod dcs;
 mod dispatch;
+mod elide;
 mod embedder;
 mod export;
 mod graphics;
@@ -44,6 +45,7 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
+	elide::MarkerClick,
 	export::{Capture, CaptureFormat},
 	history::CommandOutput,
 	marks::{MAX_MARK_GROUP, Marker},
@@ -510,6 +512,8 @@ pub struct Screen {
 	/// `OSC 133;D` pops frames the command pushed and left behind (a program
 	/// killed before it could restore the keyboard).
 	command_key_depth:   Option<usize>,
+	/// Folded and over-budget command output (see `screen/elide.rs`).
+	elided:              elide::Elided,
 	/// Desktop notifications (OSC 9/99/777).
 	notifications:       Notifications,
 	/// The notification capabilities advertised to programs.
@@ -666,6 +670,7 @@ impl Screen {
 			last_exit_status: 0,
 			command_running: false,
 			command_key_depth: None,
+			elided: elide::Elided::default(),
 			notifications: Notifications::new(),
 			notify_support: NotifySupport::default(),
 			status: Records::default(),
@@ -999,7 +1004,7 @@ impl Screen {
 			.unwrap_or_else(|| std::mem::take(&mut self.grid));
 		let grid_content = reflow::content_rows(main_grid.iter());
 		let content_before = history_len + grid_content;
-		let mut track = [
+		let mut track = vec![
 			// The main savepoint, then the cursor (which is only tracked on
 			// the main screen), then where the source grid begins: kitty keeps
 			// writing into the destination scrollback until the source reaches
@@ -1011,6 +1016,8 @@ impl Screen {
 			(history_len + cursor.0, cursor.1),
 			(history_len, 0),
 		];
+		// Then the markers of long output, which follow their lines.
+		track.extend(self.elide_track(history_len));
 		let content = if grid_content > 0 {
 			content_before
 		} else {
@@ -1062,6 +1069,7 @@ impl Screen {
 		self.history = history;
 		self.surface_history_rebuilt(surfaces);
 		self.bar_history_rebuilt(bars);
+		self.elide_rebuilt(&track[3..]);
 		// Rewrapped narrower, the scrollback can hold more rows than its cap.
 		self.trim_history();
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
@@ -1661,6 +1669,7 @@ impl Screen {
 			self.offset = self.offset.saturating_sub(1).min(self.history.len());
 			self.surface_line_popped(line);
 			self.bar_index_trim();
+			self.elide_trim();
 		}
 		line
 	}

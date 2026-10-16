@@ -174,6 +174,9 @@ pub enum Command {
 	ReplyStart,
 	/// Write the focused pane's scrollback to a file and open it.
 	OpenScrollback,
+	/// Fold or unfold the long command output nearest the focused pane's
+	/// view.
+	FoldOutput,
 	/// Clear the focused pane's screen and scrollback.
 	Clear,
 	/// Restart the focused pane's shell.
@@ -436,7 +439,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 209] = [
+	pub const ALL: [Self; 210] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -511,6 +514,7 @@ impl Command {
 		Self::ScrollTop,
 		Self::ScrollBottom,
 		Self::OpenScrollback,
+		Self::FoldOutput,
 		Self::Clear,
 		Self::Restart,
 		Self::Rename,
@@ -712,6 +716,7 @@ impl Command {
 			Self::PromptDown => "Jump to next prompt",
 			Self::ReplyStart => "Jump to start of reply",
 			Self::OpenScrollback => "Open scrollback in editor",
+			Self::FoldOutput => "Fold or unfold long output",
 			Self::Clear => "Clear screen and scrollback",
 			Self::Restart => "Restart shell",
 			Self::FontUp => "Increase font size",
@@ -943,6 +948,7 @@ impl Command {
 			Self::PromptDown => "next_prompt",
 			Self::ReplyStart => "reply_start",
 			Self::OpenScrollback => "open_scrollback",
+			Self::FoldOutput => "toggle_output_fold",
 			Self::Clear => "clear",
 			Self::Restart => "restart",
 			Self::FontUp => "increase_font_size",
@@ -1217,6 +1223,7 @@ impl Command {
 			Self::Paste | Self::PasteSelection => Icon::Doc,
 			Self::Find => Icon::Search,
 			Self::OpenScrollback => Icon::File,
+			Self::FoldOutput => Icon::Expand,
 			Self::Clear => Icon::Trash,
 			Self::Restart => Icon::Rewind,
 			Self::FontUp => Icon::ZoomIn,
@@ -1755,6 +1762,10 @@ impl Command {
 				return;
 			},
 			Self::OpenScrollback => open_scrollback(app),
+			Self::FoldOutput => {
+				fold_output(app);
+				return;
+			},
 			Self::Clear => {
 				if let Some(id) = s.focus_id() {
 					s.clear(id);
@@ -2191,6 +2202,53 @@ fn jump_reply(app: &mut Tern) {
 	{
 		grid.scroll_to_reply(ui, term);
 	}
+}
+
+/// Folds or unfolds the long command output nearest the focused pane's
+/// view ([`stencil_termview::Grid::toggle_fold`]).
+fn fold_output(app: &mut Tern) {
+	let Some(id) = app.session.focus_id() else {
+		return;
+	};
+	let Tern { ui, session, stage, .. } = app;
+	if let (Some(term), Some(grid)) =
+		(session.pane_mut(id).and_then(|p| p.term.as_mut()), stage.grid_mut(id))
+	{
+		grid.toggle_fold(ui, term);
+	}
+}
+
+/// Writes command output a pane's scrollback keeps only in part (the
+/// whole of it, [`stencil_termview::TermHost::grid_output`]) to a
+/// temporary file and opens it in the default editor, as
+/// [`open_scrollback`] does the scrollback.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
+	let path = std::env::temp_dir().join(format!(
+		"tern-output-{}-{pane}-{}.txt",
+		std::process::id(),
+		jiff::Timestamp::now().as_millisecond()
+	));
+	match std::fs::write(&path, text) {
+		Ok(()) => app.system.open_path(path),
+		Err(error) => stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Could not write the command's output",
+			&error.to_string(),
+		),
+	}
+}
+
+/// A browser tab has no files or editors: says so.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Info,
+		"The whole output needs the Tern app",
+		"A browser tab has no editor to open it in",
+	);
 }
 
 /// Writes the focused pane's scrollback to a temporary file and opens it in

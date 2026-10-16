@@ -184,6 +184,7 @@ impl Screen {
 		for (abs, _) in &mut self.surface_anchors {
 			*abs += added;
 		}
+		self.elide_prepended(added);
 		let base = self.pushed - self.history.len() as u64;
 		for &(i, key) in found.iter().rev() {
 			self.surface_anchors.push_front((base + i as u64, key));

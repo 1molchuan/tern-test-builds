@@ -462,6 +462,44 @@ impl Scrollback {
 		self.hot.pop_back()
 	}
 
+	/// Where line `index` sits in its page: the lines after it start a
+	/// page when this is `PAGE - 1`.
+	pub(crate) const fn slot(&self, index: usize) -> usize {
+		(index + self.skip) % PAGE
+	}
+
+	/// Takes out up to `count` whole cold pages from line `index` on, as
+	/// they are packed, and moves the lines after them up; nothing when
+	/// `index` does not start a page. Their landmarks go unreported: the
+	/// caller takes out only pages without any (`screen/elide.rs`).
+	pub(crate) fn remove_pages(&mut self, index: usize, count: usize) -> Vec<Packed> {
+		let at = index + self.skip;
+		let first = at / PAGE;
+		let count = count.min(self.pages.len().saturating_sub(first));
+		if !at.is_multiple_of(PAGE) || count == 0 {
+			return Vec::new();
+		}
+		// Page names past the gap move down with their pages; names inside
+		// it go with theirs.
+		let (from, to) = (self.base + first as u64, self.base + (first + count) as u64);
+		let renamed = |name: u64| match name {
+			n if n < from => Some(n),
+			n if n < to => None,
+			n => Some(n - count as u64),
+		};
+		self.pending = self.pending.iter().filter_map(|&n| renamed(n)).collect();
+		let open = self.open.get_mut();
+		*open = open.iter().filter_map(|&n| renamed(n)).collect();
+		self
+			.pages
+			.drain(first..first + count)
+			.map(|mut page| match page.packed.take() {
+				Some(packed) => packed,
+				None => Packed::here(page.into_lines()),
+			})
+			.collect()
+	}
+
 	/// Forgets every line, releasing the storage they took (pages, the hot
 	/// tail's and the queues' capacity, the spare cell buffers).
 	pub(crate) fn clear(&mut self) {

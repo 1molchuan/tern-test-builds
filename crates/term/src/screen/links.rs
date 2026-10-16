@@ -226,18 +226,24 @@ impl Screen {
 			self
 				.history
 				.for_each_mut(|line| remap_line(line, links, &mut map, &mut entries, &mut keys));
+			// Folded and over-budget lines come back into the scrollback.
+			self
+				.elided
+				.for_each_mut(&mut |line| remap_line(line, links, &mut map, &mut entries, &mut keys));
 		} else {
 			// Not preserving them would otherwise leave the scrollback's ids
 			// pointing at unrelated hyperlinks of the new pool; kitty leaves
 			// them dangling, we clear them.
-			self.history.for_each_mut(|line| {
+			let mut clear = |line: &mut Line| {
 				let mut had = false;
 				for cell in line.cells_mut() {
 					had |= cell.link() != 0;
 					cell.set_link(0);
 				}
 				had
-			});
+			};
+			self.history.for_each_mut(&mut clear);
+			self.elided.for_each_mut(&mut clear);
 		}
 		if let Some(main) = &mut self.main_stash {
 			for line in main.iter_mut() {

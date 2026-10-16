@@ -512,6 +512,7 @@ impl Screen {
 				tracing::debug!("shell command started");
 				self.command_running = true;
 				self.command_key_depth = Some(self.key_flags[0].depth());
+				self.elide_started();
 				self.lens_open(&cmdline, expanded.as_deref());
 				self.events.push(Event::CommandStarted { cmdline });
 			},
@@ -536,6 +537,8 @@ impl Screen {
 		}
 		self.command_running = false;
 		self.last_exit_status = exit_status;
+		// Long output folds.
+		self.elide_finished();
 		// Keyboard modes a killed program pushed on the main screen and never
 		// popped go; the shell's own (at or below the depth) stay.
 		if let Some(depth) = self.command_key_depth.take() {

@@ -813,6 +813,7 @@ const fn topic(command: Command) -> usize {
 		| Command::PromptDown
 		| Command::ReplyStart
 		| Command::OpenScrollback
+		| Command::FoldOutput
 		| Command::Clear
 		| Command::GotoDirectory
 		| Command::InsertPath => 2,

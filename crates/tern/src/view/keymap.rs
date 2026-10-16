@@ -2170,6 +2170,7 @@ mod tests {
 				| Command::PromptDown
 				| Command::ReplyStart
 				| Command::OpenScrollback
+				| Command::FoldOutput
 				| Command::Clear
 				| Command::Restart,
 			) => &[Place::Terminal],
