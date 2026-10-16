@@ -240,8 +240,9 @@ pub struct Tabbar {
 	typing:         bool,
 	/// The strip's motion under way.
 	motion:         Option<Motion>,
-	/// The tabs overflow the strip (`.tb-tabs.over`).
-	over:           bool,
+	/// Tabs hide before the strip's start and past its end
+	/// (`.tb-tabs.more-start`, `.more-end`; [`follow`]).
+	more:           [bool; 2],
 	/// The tabs show their numbers ([`show_numbers`]).
 	nums:           bool,
 	/// The New tab button's block strip.
@@ -618,6 +619,7 @@ pub fn mount(app: &mut Tern) {
 	// select it (`strip_key`).
 	stencil_kit::focus::roving_manual(ui, r.tabs, stencil_kit::focus::Axis::Row);
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
+	ui.on(r.tabs, EventKind::Wheel, sideways);
 	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _| set_typing(app, false));
 	app.tabbar = Tabbar {
 		bar: r.root,
@@ -674,6 +676,16 @@ pub fn escape_chrome(app: &mut Tern) -> bool {
 	on_chrome
 }
 
+/// A wheel over a strip whose tabs overflow it sideways scrolls it sideways
+/// with its vertical travel too (a mouse wheel, a Magic Mouse, a trackpad
+/// swiping up or down), as browsers' tab strips do.
+fn sideways(app: &mut Tern, ev: &mut Event) {
+	let [dx, dy] = ev.delta;
+	if dy != 0.0 && app.ui.user_scrollable(ev.current)[0] {
+		ev.delta = [dx + dy, 0.0];
+	}
+}
+
 /// The strip's own keys beside its arrows (`focus::roving`): ↵ / Space go
 /// to the selected tab's terminal, Esc too.
 fn strip_key(app: &mut Tern, ev: &mut Event) {
@@ -713,8 +725,9 @@ pub fn sync(app: &mut Tern) {
 		}
 		let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map(|r| r.id);
 		let selected = before.as_deref().and_then(active) != active(&rows);
+		let kept = before.as_deref().is_some_and(|b| active_shows(app, b));
 		sync_tabs(app, &rows, before.as_deref());
-		if counted || selected {
+		if counted || selected || kept {
 			reveal_active(app, &rows);
 		}
 		app.tabbar.shown = Some(rows);
@@ -723,21 +736,36 @@ pub fn sync(app: &mut Tern) {
 	sync_line(app);
 }
 
-/// Scrolls the strip to the active tab where its tabs overflow it (float,
-/// studio and rail scroll them): a tab opened or picked past its edge
-/// comes into view. Only when the active tab or the tab count changes, so
-/// a strip the user scrolled stays put while titles update.
+/// Scrolls the strip to the active tab where its tabs overflow it (every
+/// layout scrolls them): a tab opened or picked past its edge comes into
+/// view, and one that shows stays whole as its title or blocks widen it.
+/// Only then, so a strip the user scrolled away from it stays put while
+/// titles update.
 fn reveal_active(app: &mut Tern, rows: &[TabRow]) {
-	let Some(item) = rows
-		.iter()
-		.position(|r| r.on)
-		.and_then(|i| app.tabbar.items.get(i))
-	else {
-		return;
+	if let Some(root) = active_root(app, rows) {
+		app.ui
+			.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	}
+}
+
+/// Whether some of the active tab among `rows` (the tabs the strip shows,
+/// as last laid out) shows in the strip, not scrolled out of it.
+fn active_shows(app: &Tern, rows: &[TabRow]) -> bool {
+	let Some(root) = active_root(app, rows) else {
+		return false;
 	};
-	let root = item.root;
-	app.ui
-		.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+	let host = app.tabbar.tabs;
+	let at = app.ui.node(host).scroll;
+	let view = app.ui.client_size(host);
+	let place = app.ui.offset_in(root, host);
+	let size = app.ui.box_size(root);
+	(0..2).all(|axis| place[axis] + size[axis] > at[axis] && place[axis] < at[axis] + view[axis])
+}
+
+/// The button of the active tab among `rows` (the tabs the strip shows).
+fn active_root(app: &Tern, rows: &[TabRow]) -> Option<NodeId> {
+	let at = rows.iter().position(|r| r.on)?;
+	app.tabbar.items.get(at).map(|item| item.root)
 }
 
 /// What the status line shows in place of the terminal's for a focused
@@ -846,18 +874,20 @@ fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 	ui.set_text(size, &format!("{:.0}%", facts.zoom));
 }
 
-/// Marks the strip `.over` while its tabs overflow it (the studio and float
-/// layouts fade its far edge); every frame, as the window resizes.
+/// Marks the strip's edges that tabs hide past, every frame.
+///
+/// `.more-start` while the strip is scrolled past tabs, `.more-end` while
+/// tabs overflow past its end: the horizontal layouts fade that edge.
 pub fn follow(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_follow").entered();
 	let host = app.tabbar.tabs;
-	let over = {
-		let ([sw, sh], [cw, ch]) = (app.ui.scroll_size(host), app.ui.client_size(host));
-		sw > cw + 1.0 || sh > ch + 1.0
-	};
-	if over != app.tabbar.over {
-		app.tabbar.over = over;
-		app.ui.toggle_class(host, "over", over);
+	let at = app.ui.node(host).scroll;
+	let max = app.ui.max_scroll(host);
+	let more = [at[0] > 0.5 || at[1] > 0.5, max[0] - at[0] > 0.5 || max[1] - at[1] > 0.5];
+	if more != app.tabbar.more {
+		app.tabbar.more = more;
+		app.ui.toggle_class(host, "more-start", more[0]);
+		app.ui.toggle_class(host, "more-end", more[1]);
 	}
 }
 

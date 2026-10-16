@@ -175,7 +175,10 @@ pub(super) fn tick(doc: &mut Document) -> bool {
 				target
 			};
 			anim.position[axis] = next.clamp(0.0, end);
-			if anim.position[axis] == 0.0 || anim.position[axis] == end {
+			// At the edge it heads for, travel past it (content that shrank)
+			// is dropped; the edge it leaves keeps the glide, which may not
+			// have moved yet.
+			if anim.position[axis] == target && (target == 0.0 || target == end) {
 				anim.axes[axis].clear();
 			}
 		}

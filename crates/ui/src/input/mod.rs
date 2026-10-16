@@ -742,7 +742,9 @@ pub struct Event {
 	pub progress:     f32,
 	/// Click count (1, 2, …) for pointer down / click / dblclick.
 	pub clicks:       u32,
-	/// Wheel deltas in CSS px (web convention).
+	/// Wheel deltas in CSS px (web convention). Unlike the DOM's, a `Wheel`
+	/// handler may rewrite them: the default scroll moves by what they hold
+	/// after dispatch (a tab strip turning a vertical wheel sideways).
 	pub delta:        [f32; 2],
 	/// Whether wheel deltas are pixel-precise (trackpad).
 	pub precise:      bool,

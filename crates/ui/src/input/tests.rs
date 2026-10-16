@@ -1731,6 +1731,21 @@ fn wheel_glides_use_the_input_timestamp_after_an_idle_frame_clock() {
 	assert_eq!(scroll_top(&app, s), 120.0);
 }
 
+/// A glide leaving the edge its box rests at survives a first frame at the
+/// wheel's own time, which moves it nothing yet.
+#[test]
+fn a_wheel_glide_leaving_an_edge_survives_a_frame_without_travel() {
+	for (from, delta) in [(0.0, 120.0), (900.0, -120.0)] {
+		let (mut app, s, items) = scroller_app("");
+		app.ui.smooth_scroll = true;
+		app.ui.scroll_to(s, 0.0, from, ScrollBehavior::Instant);
+		send(&mut app, wheel(delta, ScrollPhase::None, ScrollPhase::None), Some(items[0]));
+		app.ui.update(0.0);
+		run_frames(&mut app, 0.0);
+		assert_eq!(scroll_top(&app, s), from + delta, "from {from}");
+	}
+}
+
 /// A 50px inner y-range inside the ordinary 900px outer range.
 fn nested_wheel_app(css: &str) -> (App, NodeId, NodeId, NodeId) {
 	let (mut app, outer, items) =
@@ -2164,6 +2179,43 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	assert_eq!(scrolls(&app), ([0.0, 0.0], 60.0), "a trackpad");
 	send(&mut app, pad(50.0, 0.0, ScrollPhase::Began, ScrollPhase::None), Some(wide));
 	assert_eq!(scrolls(&app), ([50.0, 0.0], 60.0), "sideways travel scrolls the box");
+}
+
+/// A `Wheel` handler that rewrites the delta redirects the default scroll:
+/// a strip that scrolls only sideways turns vertical travel sideways, the
+/// page around it staying put, and travel its end leaves untaken never
+/// turns into a navigation swipe.
+#[test]
+fn a_wheel_handler_redirects_vertical_travel_sideways() {
+	use ScrollPhase::{Began, Changed};
+	let (mut app, s, items) = scroller_app(".x{overflow-x:auto}.wide{width:860px;height:100px}");
+	let strip = items[0];
+	app.ui.add_class(strip, "x");
+	let wide = el(&mut app, strip, Tag::Div);
+	app.ui.add_class(wide, "wide");
+	app.ui
+		.on(strip, EventKind::Wheel, |_: &mut App, e: &mut Event| {
+			e.delta = [e.delta[0] + e.delta[1], 0.0];
+		});
+	let body = app.ui.body();
+	app.ui
+		.on(body, EventKind::Swipe, |app: &mut App, e: &mut Event| {
+			e.prevent();
+			app.log.push(format!("swipe {:?}", e.phase));
+		});
+	app.ui.update(16.0);
+	let scrolls = |app: &App| (app.ui.node(strip).scroll, scroll_top(app, s));
+
+	let mouse = wheel(40.0, ScrollPhase::None, ScrollPhase::None);
+	send(&mut app, mouse.clone(), Some(wide));
+	assert_eq!(scrolls(&app), ([40.0, 0.0], 0.0), "a mouse wheel");
+	send(&mut app, mouse, Some(wide));
+	assert_eq!(scrolls(&app), ([60.0, 0.0], 0.0), "up to the strip's end");
+	for phase in [Began, Changed, Changed] {
+		send(&mut app, pad(0.0, 30.0, phase, ScrollPhase::None), Some(wide));
+	}
+	assert_eq!(scrolls(&app), ([60.0, 0.0], 0.0), "a trackpad at the end");
+	assert!(app.log.is_empty(), "{:?}", app.log);
 }
 
 /// A press targeting an inline element (not the block laying out its text)

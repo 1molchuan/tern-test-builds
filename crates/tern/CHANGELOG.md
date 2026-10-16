@@ -24,12 +24,14 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Documented media snapshot behavior for inline and screen surface elements
 - omp: screen readers announce an SVG figure by the description it carries, such as what a table chart plots
+- Tabs that don't fit the tab bar scroll with a mouse wheel too, and fade out at whichever edge more tabs hide past
 
 ### Fixed
 
 - Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
 - iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
 - Float layout: with many tabs open, the tab pill stays inside the window, its tabs scroll, and the tab you open scrolls into view
+- Tiles layout: with many tabs open, tabs keep a readable width and scroll instead of shrinking to icons and covering +
 - Float layout with islands: the top of the window takes clicks again, so Settings' close button works
 - Float layout with compact: no empty strip stays at the top while the tab pill is hidden
 - ⌘T from a pane in a worktree omp created opens the new tab at the repository root, not inside that temporary worktree

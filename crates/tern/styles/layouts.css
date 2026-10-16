@@ -49,11 +49,34 @@ html.lay-studio {
 	align-items: center;
 	gap: 2px;
 }
+/* tabs that overflow the strip scroll in place (a wheel or a trackpad
+   either way, a touch pan; tabbar.rs sideways), the edges tabs hide past
+   fading out (.more-start / .more-end, tabbar.rs follow); rail's column
+   scrolls them down instead */
 .tb-tabs {
 	display: flex;
 	align-items: center;
 	gap: 2px;
 	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+	html:not(.lay-rail) & {
+		&.more-start {
+			mask-image: linear-gradient(90deg, transparent, #000 36px);
+		}
+		&.more-end {
+			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+		}
+		&.more-start.more-end {
+			mask-image: linear-gradient(
+				90deg,
+				transparent,
+				#000 36px,
+				#000 calc(100% - 36px),
+				transparent
+			);
+		}
+	}
 }
 .tb-sp {
 	flex: 1;
@@ -209,7 +232,6 @@ html.lay-rail.tabs-h #tabbar {
 		}
 		.tb-tabs {
 			flex: 1 1 0;
-			overflow: hidden;
 		}
 		.tn-host-tab .nm,
 		.tn-session-tab .nm {
@@ -637,8 +659,7 @@ html.lay-rail {
 /* ---------- float: the terminal fills the window; a glass pill holds the
    tabs and fades while you type. The pill never outgrows the window: it
    stays centered clear of the traffic lights (--tl-inset, window px, kept
-   on both sides), and once it would, its tabs scroll in place like
-   studio's, the far edge fading while they overflow (.tb-tabs.over) */
+   on both sides), and once it would, its tabs scroll in place */
 html.lay-float {
 	#tabbar {
 		top: 0;
@@ -683,11 +704,6 @@ html.lay-float {
 	#tabbar .tb-in > .tb-tabs {
 		flex: 0 1 auto;
 		align-self: stretch;
-		overflow-x: auto;
-		scrollbar-width: none;
-		&.over {
-			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
-		}
 	}
 	.tt {
 		flex: none;
@@ -751,7 +767,9 @@ html.lay-float {
 /* ---------- tiles: every pane its own card on the glass, 6px apart;
    tabs as text in a 40px bar with the pane tools, 6px clear of the
    window's top and the cards like the cards' own gaps; the tabs clear
-   the traffic lights (--tl-inset, window px) */
+   the traffic lights (--tl-inset, window px). Crowded tabs shrink to
+   120px (one narrower to start with keeps its width: the width is the
+   floor, its content the basis), then scroll */
 html.lay-tiles {
 	#tabbar {
 		top: 0;
@@ -759,6 +777,14 @@ html.lay-tiles {
 		right: 0;
 		height: calc(var(--tn-bar) / var(--tn-zoom, 1));
 		padding: 0 12px 0 max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)));
+	}
+	.tb-tabs {
+		align-self: stretch;
+	}
+	.tt {
+		flex: 0 1 content;
+		width: 120px;
+		min-width: auto;
 	}
 	.tb-add {
 		margin-left: 2px;

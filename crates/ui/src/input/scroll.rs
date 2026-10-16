@@ -381,7 +381,7 @@ pub(super) fn scroller(doc: &Document, node: NodeId) -> Option<Scroller> {
 /// contained). Axes stay apart: vertical travel passes a box that scrolls
 /// only sideways (a wide table) on to the page around it; sideways wheel
 /// travel comes from the platform (a trackpad, a tilt wheel, ⇧ with a
-/// wheel).
+/// wheel) or a `Wheel` handler that redirects it ([`Event::delta`]).
 pub(super) fn apply(
 	doc: &mut Document,
 	path: &[NodeId],
@@ -589,7 +589,9 @@ fn wheel_target(doc: &mut Document, hit: NodeId, wheel: &Wheel) -> NodeId {
 /// Wheel over `hit`: updates hover (unless the scroll goes on under a
 /// still pointer, see [`HOVER_HOLD_MS`]), dispatches Wheel (bubbling) at
 /// the gesture's element ([`wheel_target`]), then scrolls unless a handler
-/// prevented it.
+/// prevented it: by the event's delta as the handlers left it. A redirected
+/// step keeps its gesture from becoming a navigation swipe, as a prevented
+/// one does.
 ///
 /// [`HOVER_HOLD_MS`]: super::HOVER_HOLD_MS
 pub(super) fn wheel<A: 'static>(
@@ -635,6 +637,11 @@ pub(super) fn wheel<A: 'static>(
 	let doc: &mut Document = ui_of(app);
 	if !doc.contains(target) {
 		return ran;
+	}
+	if event.delta != wheel.delta {
+		swipe::refuse(doc);
+		let redirected = Wheel { delta: event.delta, ..wheel };
+		return scroll_default(doc, target, &redirected).0 || ran;
 	}
 	let (scrolled, rest) = scroll_default(doc, target, &wheel);
 	ran |= swipe::offer(app, ui_of, target, &wheel, rest);

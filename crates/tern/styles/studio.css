@@ -12,9 +12,9 @@
    session groups under the traffic lights with a gear (Preferences) and
    a filter at its foot. The pieces other layouts leave out of the pane
    header and filter row are hidden here by default. The active pill is
-   tinted with the theme; overflowing tabs fade out at the strip's far
-   edge; the inbox bell stays out of the strip (alerts ride on the tabs,
-   the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
+   tinted with the theme; overflowing tabs fade out at the strip's edges
+   (layouts.css); the inbox bell stays out of the strip (alerts ride on
+   the tabs, the inbox opens from its shortcut or the palette). Motion (tabbar.rs,
    stage.rs): the fill flows to a new tab as a liquid .tb-pill, panes slide in
    and give way. Overlays (the ⌘K palette and pickers, omp's picker
    sheets, popovers and panels) speak the same language: the theme's
@@ -65,8 +65,6 @@ html.lay-studio {
 		align-self: stretch;
 		gap: 0;
 		padding: 0 6px;
-		overflow-x: auto;
-		scrollbar-width: none;
 	}
 	.tb-sp,
 	.tb-tools {
@@ -178,11 +176,6 @@ html.lay-studio {
 		}
 		&.leaving::before {
 			display: none;
-		}
-	}
-	.tb-tabs {
-		&.over {
-			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
 		}
 	}
 	#tabbar .tn-ib-badge {
