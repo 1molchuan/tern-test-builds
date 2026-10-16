@@ -1581,7 +1581,10 @@ fn in_block_comment(text: &dyn Lines, line: usize, buf: &mut String) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use std::{sync::atomic::AtomicUsize, thread::sleep};
+	use std::{
+		sync::atomic::{AtomicBool, AtomicUsize},
+		thread::sleep,
+	};
 
 	use super::{super::HighlightStream, *};
 
@@ -1611,6 +1614,40 @@ mod tests {
 			self.1.fetch_add(1, Ordering::Relaxed);
 			out.clear();
 			out.push_str(&self.0[i]);
+		}
+	}
+
+	/// A text whose reads of a gate's line wait until the test opens it: the
+	/// worker lexing there stops, whatever else the machine is doing.
+	struct Gated {
+		lines: Vec<String>,
+		gates: Vec<(usize, AtomicBool)>,
+	}
+
+	impl Gated {
+		fn new(lines: Vec<String>, at: &[usize]) -> Self {
+			Self { lines, gates: at.iter().map(|&l| (l, AtomicBool::new(false))).collect() }
+		}
+
+		/// Lets reads of gate `n`'s line through.
+		fn open(&self, n: usize) {
+			self.gates[n].1.store(true, Ordering::Release);
+		}
+	}
+
+	impl Lines for Gated {
+		fn len(&self) -> usize {
+			self.lines.len()
+		}
+
+		fn line(&self, i: usize, out: &mut String) {
+			for (at, open) in &self.gates {
+				while *at == i && !open.load(Ordering::Acquire) {
+					sleep(Duration::from_millis(1));
+				}
+			}
+			out.clear();
+			out.push_str(&self.lines[i]);
 		}
 	}
 
@@ -1844,8 +1881,20 @@ mod tests {
 		let mut lines = rust(60_000);
 		lines.insert(0, String::from("const S: &str = r##\""));
 		let rows = 55_000..55_040;
-		let mut t = tracker(lines.clone());
+		// The pass holds at its first line until the viewport's speculation
+		// is asked for (the grammar resolves first), and at line 10_000
+		// (above where speculation and the pre-lex helper read) until the
+		// speculative spans are seen: a starved test thread cannot let the
+		// exact pass reach the rows first.
+		let text = Arc::new(Gated::new(lines.clone(), &[0, 10_000]));
+		let mut t = Tracker::start(Grammar::Name(String::from("rust")), text.clone(), || {});
 		let deadline = Instant::now() + Duration::from_secs(30);
+		while t.asked_spec.is_none() {
+			t.want(rows.clone(), None);
+			assert!(Instant::now() < deadline, "speculation never asked for");
+			sleep(Duration::from_millis(1));
+		}
+		text.open(0);
 		let mut seen = false;
 		while !seen {
 			t.want(rows.clone(), None);
@@ -1865,6 +1914,7 @@ mod tests {
 				.is_some_and(|(s, _)| s.iter().any(|(t, _)| *t != Token::String))),
 			"speculation should not know about the string"
 		);
+		text.open(1);
 		settle(&mut t, rows.clone());
 		assert_rows(&t, &lines, rows.clone());
 		assert!(rows.into_iter().all(|l| {
