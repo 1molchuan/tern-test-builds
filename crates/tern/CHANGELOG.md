@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.0
+
 ### Added
 
 - **Long output folds**: output longer than two screens folds to its first and last lines once the command ends; click "▸ N more lines" or run Fold or unfold long output to expand it
