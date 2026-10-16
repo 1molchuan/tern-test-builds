@@ -320,7 +320,7 @@ pub const GRID: Options = Options {
 	option_as_alt:  None,
 	keyboard:       Keyboard::HOST,
 	ime:            true,
-	smooth_scroll:  false,
+	smooth_scroll:  true,
 	cursor:         CursorStyle::PLAIN,
 	composer:       CursorStyle::PLAIN,
 	pointer:        Pointer::Text,

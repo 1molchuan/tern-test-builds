@@ -788,7 +788,7 @@ pub struct Document {
 	/// default scrolling see the scaled delta. 1 by default.
 	pub wheel_scale: f32,
 	/// Whether discrete mouse-wheel travel glides with [`crate::WheelScroll`].
-	/// Off by default; precise trackpad/touch deltas stay direct. Reduced
+	/// On by default; precise trackpad/touch deltas stay direct. Reduced
 	/// motion overrides this preference. Disabling it resolves pending wheel
 	/// travel on the next [`Document::update`] instead of discarding distance.
 	pub smooth_scroll: bool,
@@ -890,7 +890,7 @@ impl Document {
 			kinetic_wheel: false,
 			finger_swipes: true,
 			wheel_scale: 1.0,
-			smooth_scroll: false,
+			smooth_scroll: true,
 			now: 0.0,
 			wake: None,
 			fonts: text::FontSystem::new(),

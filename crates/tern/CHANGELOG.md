@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Parked pane cards no longer stutter when first shown on high-resolution displays
+- Mouse-wheel steps glide to a stop sooner with Settings › Terminal › Scrolling › Smooth scrolling on
 
 #### Tabs
 
@@ -32,6 +33,7 @@ versions (`src/changelog.rs`).
 - Tern no longer uses power while idle after the sign-in screen closes
 - Boards keep their cards and folded sections when another program edits the file
 - Changing a notebook cell's kind no longer moves it to the end of the notebook
+- Trackpad scrolling and its momentum move evenly every frame instead of looking like they drop frames on high-refresh displays (macOS and Linux)
 
 #### omp & agent chats
 

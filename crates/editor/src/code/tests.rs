@@ -127,7 +127,6 @@ fn wheel_glides_both_axes_reverses_and_finishes_at_the_target() {
 	let (mut app, _) = app(&text, Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
-	app.ui.smooth_scroll = true;
 	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
 	wheel(&mut app, 80.0, 80.0, false);
 	assert_eq!(app.view.as_ref().expect("mounted").offset(), 0.0);
@@ -160,6 +159,7 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+	app.ui.smooth_scroll = false;
 	wheel(&mut app, 20.0, 40.0, false);
 	assert!((app.view.as_ref().expect("mounted").offset() - travel).abs() < 1e-4);
 	app.ui.smooth_scroll = true;

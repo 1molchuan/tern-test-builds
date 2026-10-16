@@ -9,7 +9,7 @@
 //! [`LAUNCH`] of the speed that would close the gap exponentially.
 
 /// The spring's time constant (ms): its natural frequency is `1 / TAU_MS`.
-const TAU_MS: f64 = 35.0;
+const TAU_MS: f64 = 25.0;
 /// Share of the exponential closing speed (`gap / TAU_MS`) a glide from rest
 /// starts at: 1 jumps to full speed, 0 eases in from a standstill; from 0.5
 /// up the speed only falls.
@@ -155,7 +155,7 @@ mod tests {
 		let (lo, hi) = steady
 			.iter()
 			.fold((f64::MAX, f64::MIN), |(lo, hi), &s| (lo.min(s), hi.max(s)));
-		assert!(lo > 3.5 && hi < 6.5, "steps between {lo:.1} and {hi:.1} px");
+		assert!(lo > 2.4 && hi < 7.0, "steps between {lo:.1} and {hi:.1} px");
 		let total: f64 = steps.iter().sum();
 		assert!((total - 40.0 * 15.0).abs() < 1e-9, "moved {total}");
 	}

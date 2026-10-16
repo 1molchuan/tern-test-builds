@@ -1708,7 +1708,6 @@ mod tests {
 	#[test]
 	fn wheel_glides_both_axes_reverses_and_clamps_without_edge_debt() {
 		let mut app = app();
-		app.ui.smooth_scroll = true;
 		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
 		wheel(&mut app, 80.0, 80.0, false);
 		assert_eq!(app.view.as_ref().expect("mounted").offset, 0.0);
@@ -1738,6 +1737,7 @@ mod tests {
 	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
 		let mut app = app();
 		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
+		app.ui.smooth_scroll = false;
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
 		app.ui.smooth_scroll = true;

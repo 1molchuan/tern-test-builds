@@ -390,7 +390,8 @@ pub struct Options {
 	/// the keyboard layout has on them ([`stencil_ui::Document::set_ime`]).
 	pub ime:            bool,
 	/// Scrolls by pixels and eases discrete wheel steps, unless motion is
-	/// reduced. Precise trackpad and touch input follows the pointer.
+	/// reduced (on by default). Precise trackpad and touch input follows
+	/// the pointer.
 	pub smooth_scroll:  bool,
 	/// The cursor's shape ([`CursorStyle::shape_for`] over the program's
 	/// request and a block), blink, glide and effects.
@@ -423,7 +424,7 @@ impl Default for Options {
 			option_as_alt:  None,
 			keyboard:       Keyboard::HOST,
 			ime:            true,
-			smooth_scroll:  false,
+			smooth_scroll:  true,
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
 			pointer:        Pointer::Text,

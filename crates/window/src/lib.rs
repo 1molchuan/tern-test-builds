@@ -216,6 +216,7 @@ mod pane;
 pub mod perf;
 #[cfg(not(target_arch = "wasm32"))]
 mod record;
+mod resample;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
 mod secrets;

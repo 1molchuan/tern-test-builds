@@ -30,7 +30,9 @@ use crate::{
 	Doc, HostSync, SystemEvent, WebReport, clear_color,
 	convert::{self, host_drop_op},
 	menus::swallowed_release,
-	modifiers, perf, translate,
+	modifiers, perf,
+	resample::{Report, Resampler},
+	translate,
 	webviews::{self, WebViews},
 };
 
@@ -40,6 +42,11 @@ use crate::{
 /// the document's tooltip overlay ([`TooltipLayer`]), frame timing
 /// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
 /// endpoint, the live control channel ([`crate::control`]).
+///
+/// Host hover moves wait for the next frame, and host precise scrolls
+/// (trackpads) go out with the frames that show them, resampled to each
+/// frame's presentation time ([`crate::resample`]) so a steady swipe moves
+/// evenly; any other event sends them first.
 ///
 /// On Linux, where neither Wayland nor X11 has native menus, it draws the
 /// document's context menus in the document (`crate::drawn_menu`) and keeps
@@ -162,6 +169,9 @@ pub struct DocWindow<D: Doc> {
 	/// time: moves arrive faster than frames and each one hit-tests, so only
 	/// the last one before a frame or any other event reaches the document.
 	pending_move:           Option<(Event, Option<f64>)>,
+	/// Host precise scrolls waiting for the frames that show them
+	/// ([`crate::resample`]).
+	scrolls:                Resampler,
 	/// The control channel's per-window state.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) live:        Live<D>,
@@ -463,6 +473,7 @@ impl<D: Doc> DocWindow<D> {
 			injecting: false,
 			synthetic_pointer: false,
 			pending_move: None,
+			scrolls: Resampler::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			live: Live::default(),
 			opens: Vec::new(),
@@ -984,6 +995,14 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
+	/// Dispatches the precise scrolls the current frame shows, or all of
+	/// them after [`Resampler::flush`].
+	fn send_scrolls(&mut self, host: &mut Host) {
+		while let Some(report) = self.scrolls.next() {
+			self.timed(host, report.event(), Some(report.time));
+		}
+	}
+
 	/// [`Self::handle`], adding its wall and CPU time to the input time the
 	/// next frame's sample reports.
 	fn timed(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
@@ -1271,6 +1290,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		}
 		let _frame = tracing::trace_span!("frame").entered();
 		self.flush_move(host);
+		self.scrolls.frame(time.now, time.target);
+		self.send_scrolls(host);
 		self.perf.turn();
 		let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
 		let cpu = perf::thread_cpu_ms() - std::mem::take(&mut self.input_cpu);
@@ -1431,7 +1452,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if drawn && self.perf.frames() == 1 {
 			host.proxy().wake();
 		}
-		if more {
+		if more || self.scrolls.pending() {
 			host.request_frame();
 		} else if let Some(due) = self.doc.ui().next_timer_due()
 			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
@@ -1456,6 +1477,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			return true;
 		}
 		self.flush_move(host);
+		// Host precise scrolls go out with the frames that show them; browsers
+		// already pace wheel events and scroll the page by what the app leaves.
+		if !cfg!(target_arch = "wasm32")
+			&& !self.injecting
+			&& let Some(report) = host.event_time().and_then(|time| Report::of(&event, time))
+		{
+			self.scrolls.push(report, host.now());
+			host.request_frame();
+			return true;
+		}
+		// Nothing overtakes them.
+		self.scrolls.flush();
+		self.send_scrolls(host);
 		let handled = self.timed(host, event, host.event_time());
 		self.sync(host);
 		self.deliver_queued(host);

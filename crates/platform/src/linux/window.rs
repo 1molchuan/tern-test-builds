@@ -22,8 +22,7 @@ use super::{
 };
 use crate::{
 	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
-	Modifiers, MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size,
-	WindowOptions,
+	MouseButton, Point, Pointer, PointerKind, Rect, Role, ScrollPhase, Size, WindowOptions,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	input::vk,
 	menu::{Command, Entry, Target, find_accelerator, resolve},
@@ -68,22 +67,6 @@ enum Queued {
 	Close,
 	/// End a context menu the app drew ([`Win::end_menu`]).
 	Menu(Option<Command>),
-}
-
-/// Mid-gesture trackpad scroll steps ([`ScrollPhase::Changed`]) summed for
-/// the window's next frame ([`Win::hold_scroll`]).
-#[derive(Clone, Copy, Debug)]
-struct PendingScroll {
-	/// Pointer position.
-	pos:  Point,
-	/// Horizontal travel summed.
-	dx:   f64,
-	/// Vertical travel summed.
-	dy:   f64,
-	/// Modifier state.
-	mods: Modifiers,
-	/// Host time of the last step ([`Host::event_time`]).
-	time: Option<f64>,
 }
 
 /// The window's state as the server reports it.
@@ -215,8 +198,6 @@ pub struct Win {
 	deadline:      Cell<Option<f64>>,
 	/// The app's frame is running (its commit follows).
 	framing:       Cell<bool>,
-	/// Trackpad scroll steps waiting for the next frame or event.
-	held_scroll:   Cell<Option<PendingScroll>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:     Cell<Option<Rect>>,
 	/// The input method takes text input while it is on
@@ -274,7 +255,6 @@ pub fn open(
 		frame_wanted: Cell::new(false),
 		deadline: Cell::new(None),
 		framing: Cell::new(false),
-		held_scroll: Cell::new(None),
 		caret: Cell::new(None),
 		ime: Cell::new(true),
 		composing: Cell::new(false),
@@ -331,7 +311,6 @@ impl Win {
 		if !self.attached.get() {
 			return false;
 		}
-		self.release_scroll();
 		let taken = self.client.borrow_mut().take();
 		let Some(mut client) = taken else {
 			self.queued.borrow_mut().push(Queued::Event(event));
@@ -605,7 +584,6 @@ impl Win {
 		if !self.configured.get() || !self.attached.get() || self.states.get().suspended {
 			return;
 		}
-		self.release_scroll();
 		self.frame_wanted.set(false);
 		let start = now();
 		let period = native!(&self.native, part => part.begin_frame(self, start));
@@ -1271,10 +1249,6 @@ impl Win {
 		} else {
 			ScrollPhase::Began
 		};
-		if phase == ScrollPhase::Changed && self.configured.get() && !self.states.get().suspended {
-			self.hold_scroll(pos, axes.dx, axes.dy, mods);
-			return;
-		}
 		self.dispatch(Event::Scroll {
 			pos,
 			dx: axes.dx,
@@ -1284,47 +1258,6 @@ impl Win {
 			momentum: ScrollPhase::None,
 			mods,
 		});
-	}
-
-	/// Holds a mid-gesture trackpad step for the next frame, added to the
-	/// steps already held at the same spot. Compositors send one pointer
-	/// frame per touchpad report, often twice per refresh and more while the
-	/// app runs behind; each dispatched scroll lays the document out, hit
-	/// tests and runs its handlers again for a state no frame shows.
-	fn hold_scroll(&self, pos: Point, dx: f64, dy: f64, mods: Modifiers) {
-		let time = self.shared.seat.event_time.get();
-		let pending = match self.held_scroll.take() {
-			Some(p) if p.pos == pos && p.mods == mods => {
-				PendingScroll { dx: p.dx + dx, dy: p.dy + dy, time, ..p }
-			},
-			other => {
-				self.held_scroll.set(other);
-				self.release_scroll();
-				PendingScroll { pos, dx, dy, mods, time }
-			},
-		};
-		self.held_scroll.set(Some(pending));
-		self.request_frame();
-	}
-
-	/// Dispatches the held trackpad steps, if any, stamped with the last
-	/// one's time: before the frame and before any other event.
-	fn release_scroll(&self) {
-		let Some(p) = self.held_scroll.take() else {
-			return;
-		};
-		let seat = &self.shared.seat;
-		let time = seat.event_time.replace(p.time);
-		self.dispatch(Event::Scroll {
-			pos:      p.pos,
-			dx:       p.dx,
-			dy:       p.dy,
-			precise:  true,
-			phase:    ScrollPhase::Changed,
-			momentum: ScrollPhase::None,
-			mods:     p.mods,
-		});
-		seat.event_time.set(time);
 	}
 
 	/// A touchpad pinch began, moved or ended (`scale` and `rotation`

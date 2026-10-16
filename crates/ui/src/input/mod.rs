@@ -4,9 +4,10 @@
 //! target → ancestors (bubbling) until one calls [`Event::stop`]. Default
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
-//! scroll-snap position). [`Document::smooth_scroll`] opts discrete wheel
-//! travel into [`crate::WheelScroll`] glides; precise gestures stay direct,
-//! and reduced motion or disabling the preference resolves pending travel.
+//! scroll-snap position). Discrete wheel travel glides
+//! ([`crate::WheelScroll`]) unless [`Document::smooth_scroll`] is off;
+//! precise gestures stay direct, and reduced motion or turning the
+//! preference off resolves pending travel.
 //! Clicks focus focusable elements, keys edit a
 //! focused `<input>` or `<textarea>`, or reach the focused element with an
 //! [`EditContext`] as [`EventKind::BeforeInput`] ([`edit`]: app-owned text
