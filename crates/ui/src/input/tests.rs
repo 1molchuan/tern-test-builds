@@ -486,6 +486,8 @@ fn hover_hit_tests_only_where_content_moved() {
 	row(&mut app, near);
 	assert_eq!(frame(&mut app, 48.0), 1, "a row joining the pane under the pointer");
 	assert_eq!(frame(&mut app, 64.0), 1, "nothing moved since");
+	app.ui.set_style(a, "color:red");
+	assert_eq!(frame(&mut app, 72.0), 1, "a color change under the pointer moves nothing");
 
 	send(&mut app, InputEvent::WindowFocus(false), None);
 	row(&mut app, near);

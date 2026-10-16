@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 - A notebook cell changed to another kind (Code, Markdown, Raw) stays in its place instead of jumping to the end of the notebook
 
 #### omp & agent chats
+- Tern stops redrawing every frame once its sign-in screen closes, so it no longer uses power while nothing changes
 
 - With Fold tool calls on, a folded "Worked for …" row no longer draws over the tool call or message after it
 - omp's settings sheet (`/settings`) shows its pages as clean icons again, without a "…" beside each one

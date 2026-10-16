@@ -165,8 +165,8 @@ fn locate(doc: &Document, node: NodeId, indices: &mut Indices, outermost: bool) 
 			if !outermost {
 				break;
 			}
-			steps.clear();
-		} else {
+		} else if !outermost {
+			// The outermost item's spot has no path: its steps go unread.
 			steps.push(indices.index(doc, parent, at));
 		}
 		at = parent;

@@ -175,11 +175,11 @@ pub struct AnimState {
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
 	pending:      FxHashSet<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
-	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes while
-	/// the same boundaries hide ([`crate::style::hiding_changed`]); a
-	/// disconnected subtree drops its nodes' answers ([`disconnected`]), a
-	/// lifted one clears it ([`lifted`]; its answers move with it), a freed
-	/// node drops its own.
+	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes; a
+	/// boundary that starts or stops hiding ([`crate::style::hiding_changed`])
+	/// and a lifted subtree's root ([`lifted`]) drop the answers they may
+	/// turn ([`forget_below`]), a disconnected subtree drops its nodes'
+	/// answers ([`disconnected`]), a freed node drops its own.
 	below_hidden: FxHashMap<NodeId, bool>,
 	/// Reused ancestor path of that walk.
 	path:         Vec<NodeId>,
@@ -407,7 +407,10 @@ pub(crate) fn disconnected(doc: &mut Document, root: NodeId) {
 /// Called when [`Document::lift`] detached `root`: the next tick decides
 /// whether it moved ([`landed`]).
 pub(crate) fn lifted(doc: &mut Document, root: NodeId) {
-	doc.anim.below_hidden.clear();
+	let state = &mut doc.anim;
+	if !state.below_hidden.is_empty() {
+		forget_below(&doc.nodes, &mut state.below_hidden, root, &mut state.stack);
+	}
 	if !doc.anim.lifted.contains(&root) {
 		doc.anim.lifted.push(root);
 	}
@@ -557,6 +560,55 @@ pub(crate) fn start_revealed(doc: &mut Document) -> bool {
 	changed
 }
 
+/// Cancels the CSS transitions and animations of the elements and generated
+/// pseudo-elements below `roots`, elements that just stopped rendering
+/// (`display: none`): the style walk prunes a newly hidden element's clean
+/// subtree, so their unchanged styles never report it. As for an element
+/// styled while hidden ([`update`]), their CSS animations start afresh on
+/// the reveal ([`start_revealed`]); behind a hidden opted-in boundary they
+/// are kept instead ([`hide_deferred`]), and WAAPI animations survive. Marks
+/// the nodes whose overlay changed; returns whether any did.
+pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
+	let now = doc.now;
+	let mut stack = std::mem::take(&mut doc.anim.stack);
+	stack.clear();
+	for &root in roots {
+		if doc.nodes.contains_key(root)
+			&& !crate::style::hides(&doc.nodes, root)
+			&& !crate::style::hidden_boundary(&doc.nodes, root)
+		{
+			stack.extend_from_slice(&doc.nodes[root].children);
+		}
+	}
+	let mut changed = false;
+	while let Some(node) = stack.pop() {
+		let Some(n) = doc.nodes.get(node) else {
+			continue;
+		};
+		if crate::style::hides(&doc.nodes, node) {
+			continue;
+		}
+		stack.extend_from_slice(&n.children);
+		if n.anim.effects.iter().all(|e| matches!(e.kind, Kind::Waapi)) {
+			continue;
+		}
+		let animations = !keyframes::no_animations(&n.style.base);
+		let anim = &mut doc.nodes[node].anim;
+		anim.effects.retain(|e| matches!(e.kind, Kind::Waapi));
+		if animations {
+			anim.hidden = true;
+			anim.pending_css = true;
+			doc.anim.pending.insert(node);
+		}
+		if refresh(&mut doc.nodes, &mut doc.anim, now, node, None).changed {
+			doc.mark_animated(node);
+			changed = true;
+		}
+	}
+	doc.anim.stack = stack;
+	changed
+}
+
 /// Drops the sparse effect entries when a node is freed.
 pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 	state.below_hidden.remove(&node);
@@ -582,13 +634,18 @@ pub(crate) fn freed(state: &mut AnimState, node: NodeId, anim: &NodeAnim) {
 /// once while the same boundaries hide and nothing moves, not once per pass.
 pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut stack = std::mem::take(&mut doc.anim.stack);
-	stack.extend(doc.anim.running.iter().copied());
-	stack.extend(doc.anim.pending.iter().copied());
 	let mut below = std::mem::take(&mut doc.anim.below_hidden);
 	let mut path = std::mem::take(&mut doc.anim.path);
-	if crate::style::hiding_changed(doc) {
-		below.clear();
+	path.clear();
+	crate::style::hiding_changed(doc, &mut path);
+	if !below.is_empty() {
+		for &boundary in &path {
+			forget_below(&doc.nodes, &mut below, boundary, &mut stack);
+		}
 	}
+	stack.clear();
+	stack.extend(doc.anim.running.iter().copied());
+	stack.extend(doc.anim.pending.iter().copied());
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		let Some(n) = doc.nodes.get(node) else {
@@ -627,6 +684,34 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 		doc.anim
 			.running
 			.retain(|node| doc.nodes.get(*node).is_some_and(|n| n.anim.queued));
+	}
+}
+
+/// Drops the [`AnimState::below_hidden`] answers a change of `node`'s
+/// ancestors or of whether it hides may turn: its own and those of the
+/// answered descendants down to the hidden boundaries below it, whose
+/// answers stand. The memo's walks record every node from where they start
+/// up to where they stop ([`crate::style::hidden_boundary_memo`]), so a node
+/// without an answer has answered descendants only behind such boundaries.
+/// `stack` is scratch.
+fn forget_below(
+	nodes: &Nodes,
+	memo: &mut FxHashMap<NodeId, bool>,
+	node: NodeId,
+	stack: &mut Vec<NodeId>,
+) {
+	let Some(n) = nodes.get(node) else {
+		return;
+	};
+	if memo.remove(&node).is_none() {
+		return;
+	}
+	stack.clear();
+	stack.extend_from_slice(&n.children);
+	while let Some(id) = stack.pop() {
+		if !crate::style::hides(nodes, id) && memo.remove(&id).is_some() {
+			stack.extend_from_slice(&nodes[id].children);
+		}
 	}
 }
 

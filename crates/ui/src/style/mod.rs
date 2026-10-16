@@ -547,8 +547,9 @@ pub struct Styles {
 	/// `hidden_roots` whose [`hides`] may have changed since the last
 	/// restyle (repeats allowed): the only ones it re-checks.
 	hiding_dirty: Vec<NodeId>,
-	/// `hiding` changed since [`hiding_changed`] last answered.
-	hiding_moved: bool,
+	/// The boundaries that joined or left `hiding` since
+	/// [`hiding_changed`] last took them (repeats allowed).
+	hiding_moved: Vec<NodeId>,
 	/// Boundaries [`update_hiding`] re-checked, for tests.
 	#[cfg(test)]
 	hiding_examined: usize,
@@ -581,7 +582,7 @@ impl Default for Styles {
 			hidden_roots: FxHashSet::default(),
 			hiding: FxHashSet::default(),
 			hiding_dirty: Vec::new(),
-			hiding_moved: false,
+			hiding_moved: Vec::new(),
 			#[cfg(test)]
 			hiding_examined: 0,
 			demand_resolution: false,
@@ -865,6 +866,8 @@ struct Walk {
 	resolve:  Option<NodeId>,
 	/// An element stopped being `display: none`.
 	revealed: bool,
+	/// Styled elements that became `display: none`.
+	hid:      Vec<NodeId>,
 	/// The elements whose children the walk is in, outermost first: the
 	/// walk's own stack ([`visit`]), kept for its allocation.
 	frames:   Vec<Frame>,
@@ -1048,11 +1051,16 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 		force: false,
 	};
 	visit(doc, root, pass, &mut walk);
-	// The walk prunes a revealed element's clean subtree, so CSS animations
-	// configured there while hidden start now, sampled by a pass over them.
-	if std::mem::take(&mut walk.revealed) && anim::start_revealed(doc) {
+	// The walk prunes the clean subtree of an element that stopped or started
+	// rendering, so the CSS effects there stop, or the CSS animations
+	// configured while hidden start, now: a pass samples the changed ones.
+	let hid = !walk.hid.is_empty() && anim::stop_hidden(doc, &walk.hid);
+	walk.hid.clear();
+	let revealed = std::mem::take(&mut walk.revealed) && anim::start_revealed(doc);
+	if hid || revealed {
 		visit(doc, root, Pass::default(), &mut walk);
 		walk.revealed = false;
+		walk.hid.clear();
 	}
 	doc.styles.walk = walk;
 	update_hiding(doc);
@@ -1236,7 +1244,7 @@ fn add_root(styles: &mut Styles, node: NodeId) {
 /// Unregisters `node` as a hidden boundary, which then hides nothing.
 fn drop_root(styles: &mut Styles, node: NodeId) {
 	if styles.hidden_roots.remove(&node) && styles.hiding.remove(&node) {
-		styles.hiding_moved = true;
+		styles.hiding_moved.push(node);
 	}
 }
 
@@ -1282,11 +1290,14 @@ fn update_hiding(doc: &mut Document) {
 			styles.hiding_examined += 1;
 		}
 		let now = styles.hidden_roots.contains(&id) && nodes.contains_key(id) && hides(nodes, id);
-		styles.hiding_moved |= if now {
+		let moved = if now {
 			styles.hiding.insert(id)
 		} else {
 			styles.hiding.remove(&id)
 		};
+		if moved {
+			styles.hiding_moved.push(id);
+		}
 	}
 }
 
@@ -1296,11 +1307,11 @@ pub(crate) fn reveal_skipped(doc: &mut Document, node: NodeId) {
 	request_resolution(doc, node);
 }
 
-/// Whether the boundaries hiding ([`hides`]) changed since the last call:
-/// the answers of [`hidden_boundary_memo`] hold across passes until they do
-/// (or a subtree moves).
-pub(crate) fn hiding_changed(doc: &mut Document) -> bool {
-	std::mem::take(&mut doc.styles.hiding_moved)
+/// Moves into `out` the boundaries that started or stopped hiding
+/// ([`hides`]) since the last call: the answers of [`hidden_boundary_memo`]
+/// hold across passes but for those boundaries' subtrees (and moved ones).
+pub(crate) fn hiding_changed(doc: &mut Document, out: &mut Vec<NodeId>) {
+	out.append(&mut doc.styles.hiding_moved);
 }
 
 /// Whether the pending restyle may change the computed style of `node` or an
@@ -2002,11 +2013,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	let animated = animated || retimed;
 	let mut change = finalize(doc, node, base_changed, animated || pass.fresh, !styled, vars);
 	doc.nodes[node].style.cache.styled = true;
-	walk.revealed |= display_before == Some(Keyword::None)
-		&& !doc.nodes[node]
-			.style
-			.computed
-			.is(Property::Display, Keyword::None);
+	let none = doc.nodes[node]
+		.style
+		.computed
+		.is(Property::Display, Keyword::None);
+	walk.revealed |= display_before == Some(Keyword::None) && !none;
+	if styled && none && display_before != Some(Keyword::None) {
+		walk.hid.push(node);
+	}
 
 	// Pseudo-element styles read the element's matched rules (a re-match
 	// that finds the same ones leaves them), the sheets' initial style, and,
@@ -2415,9 +2429,11 @@ fn finalize(
 	}
 	// A `cursor` change invalidates nothing else, but a still pointer over
 	// the node must pick it up (a view toggling its cursor on a modifier).
-	if invalidation != Invalidation::None
-		|| old.keyword(Property::Cursor) != computed.keyword(Property::Cursor)
-	{
+	// A change of only values no hit test reads (a color shimmer) leaves
+	// the target under a still pointer as it was.
+	let hit_moved = invalidation != Invalidation::None
+		&& !(vars.is_empty() && prune.as_ref().is_some_and(hit_neutral_only));
+	if hit_moved || old.keyword(Property::Cursor) != computed.keyword(Property::Cursor) {
 		doc.input.moved(node);
 	}
 	if invalidation != Invalidation::None {
@@ -2465,6 +2481,29 @@ const fn glyph_property(property: Property) -> bool {
 			| Property::StencilTextBlur
 			| Property::StencilTextDuration
 	)
+}
+
+/// Whether every longhand in `changed` is one no hit test
+/// ([`crate::paint::hit_test`]) reads, directly or through the paint order
+/// and box geometry it walks: colors and animated glyph attributes.
+fn hit_neutral_only(changed: &Longhands) -> bool {
+	let mut only = true;
+	for_each_longhand(changed, |property| {
+		only &= glyph_property(property)
+			|| matches!(
+				property,
+				Property::Color
+					| Property::BackgroundColor
+					| Property::BorderTopColor
+					| Property::BorderRightColor
+					| Property::BorderBottomColor
+					| Property::BorderLeftColor
+					| Property::OutlineColor
+					| Property::TextDecorationColor
+					| Property::CaretColor
+			);
+	});
+	only
 }
 
 fn glyph_paint_only(changed: &Longhands) -> bool {

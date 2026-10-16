@@ -2246,6 +2246,47 @@ fn revealing_an_ancestor_starts_the_css_animations_below() {
 }
 
 #[test]
+fn hiding_an_ancestor_stops_the_css_animations_below_until_the_reveal_restarts_them() {
+	let mut doc = doc_with(
+		".off{display:none}
+		 .spin{animation:fade 1000ms linear infinite}
+		 .spin::after{content:'x';animation:fade 1000ms linear infinite}
+		 @keyframes fade{from{opacity:0}to{opacity:1}}",
+	);
+	let body = doc.body();
+	let overlay = el(&mut doc, body, Tag::Div, "");
+	let wrap = el(&mut doc, overlay, Tag::Div, "");
+	let spin = el(&mut doc, wrap, Tag::Div, "spin");
+	restyle(&mut doc);
+	let opacity =
+		|doc: &Document, node: NodeId| doc.node(node).style.computed.number(Property::Opacity);
+	let after = |doc: &Document| generated(doc, spin, PseudoElement::After).expect("::after node");
+	doc.now = 250.0;
+	crate::anim::tick(&mut doc);
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc, spin), Some(0.25));
+	assert_eq!(opacity(&doc, after(&doc)), Some(0.25));
+
+	doc.add_class(overlay, "off");
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc, spin), Some(1.0), "the hidden element's animation is canceled");
+	assert_eq!(opacity(&doc, after(&doc)), Some(1.0), "and its pseudo-element's");
+	doc.now = 400.0;
+	assert!(!crate::anim::tick(&mut doc), "nothing runs while hidden");
+	assert!(doc.anim.running().is_empty());
+
+	doc.remove_class(overlay, "off");
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc, spin), Some(0.0), "it restarts at the reveal");
+	assert_eq!(opacity(&doc, after(&doc)), Some(0.0));
+	doc.now = 650.0;
+	assert!(crate::anim::tick(&mut doc), "and keeps running");
+	restyle(&mut doc);
+	assert_eq!(opacity(&doc, spin), Some(0.25));
+	assert_eq!(opacity(&doc, after(&doc)), Some(0.25));
+}
+
+#[test]
 fn deferred_waapi_keeps_time_and_new_keyframes_read_current_hidden_vars() {
 	use crate::anim::{AnimPlayState, Fill, KeyframeSpec, Timing};
 	let mut doc = doc_with(".off{display:none}");
