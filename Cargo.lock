@@ -7694,6 +7694,7 @@ name = "stencil-diagram"
 version = "0.1.0"
 dependencies = [
  "merman",
+ "parking_lot",
  "phf_shared 0.13.1",
  "resvg",
  "rustc-hash 2.1.3",

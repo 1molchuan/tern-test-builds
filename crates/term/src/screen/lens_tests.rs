@@ -163,6 +163,23 @@ fn native(s: &Screen) -> Vec<String> {
 	out
 }
 
+/// Each text node of the block's native view: its id and the stamps it last
+/// changed at.
+fn stamps(s: &Screen) -> Vec<(String, u64, u64)> {
+	let mut out = Vec::new();
+	if let Some(doc) = block(s).map(Surface::doc)
+		&& let Some(native) = doc.get("native")
+	{
+		doc.check();
+		doc.walk(native, &mut |node| {
+			if node.kind() == Kind::Text {
+				out.push((node.id().to_owned(), node.version(), node.subtree()));
+			}
+		});
+	}
+	out
+}
+
 /// Panics unless the two screens show the same grid, cursor and text.
 fn assert_same(lensed: &Screen, plain: &Screen) {
 	assert!(block(lensed).is_none(), "the block is gone");
@@ -244,6 +261,23 @@ fn views_are_throttled_while_running() {
 	s.feed(b"\x1b]133;D;0\x07");
 	assert_eq!(lenses.views.load(Ordering::Relaxed), 3, "always at the finish");
 	assert_eq!(native(&s).len(), 14);
+}
+
+#[test]
+fn a_view_that_grew_changes_only_what_it_gained() {
+	let (mut s, _) = lensed(20, 4, 100);
+	s.set_surface_clock(1000);
+	s.feed(run("ls").as_bytes());
+	s.feed("x\r\n".repeat(12).as_bytes());
+	let before = stamps(&s);
+	assert_eq!(before.len(), 12);
+	s.set_surface_clock(1300);
+	s.feed(b"y\r\nz\r\n");
+	let after = stamps(&s);
+	assert_eq!(native(&s)[12..], ["y", "z"]);
+	assert_eq!(after[..12], before, "the lines it had keep their nodes, untouched");
+	s.feed(b"\x1b]133;D;0\x07");
+	assert_eq!(stamps(&s)[..14], after);
 }
 
 #[test]
@@ -387,6 +421,48 @@ fn opened_gets_the_block_and_set_lens_view_drives_native() {
 		.map(Surface::key)
 		.expect("inline surface");
 	assert!(!s.set_lens_view(inline, Some(json!({"k": "text"}))));
+}
+
+#[test]
+fn a_view_replaces_the_nodes_it_cannot_patch() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("keep f").as_bytes());
+	let key = block(&s).map(Surface::key).expect("block");
+	let col = |texts: &[Value]| json!({"k": "col", "c": texts});
+	let text = |t: &str| json!({"k": "text", "p": {"text": t}});
+	let prop_of = |s: &Screen, id: &str, key: &str| {
+		block(s)
+			.and_then(|b| b.doc().get(id))
+			.and_then(|n| n.prop(key))
+			.cloned()
+	};
+
+	let muted = json!({"k": "text", "p": {"text": "b", "s": "muted"}});
+	s.set_lens_view(key, Some(col(&[text("a"), muted])));
+	let first = stamps(&s);
+	s.set_lens_view(key, Some(col(&[text("a"), text("b"), text("c")])));
+	assert_eq!(native(&s), ["a", "b", "c"]);
+	assert_eq!(stamps(&s)[0], first[0], "the same node stays");
+	assert_ne!(stamps(&s)[1], first[1]);
+	assert_eq!(prop_of(&s, &first[1].0, "s"), None, "a dropped prop goes");
+
+	s.set_lens_view(key, Some(col(&[text("a")])));
+	assert_eq!(native(&s), ["a"]);
+	assert_eq!(stamps(&s), first[..1], "what it lost goes");
+
+	// The root changing kind, a node's kind changing in its place, and ids
+	// of the lens's own.
+	s.set_lens_view(key, Some(text("t")));
+	assert_eq!(native(&s), ["t"]);
+	s.set_lens_view(key, Some(col(&[json!({"k": "md", "p": {"text": "m"}}), text("u")])));
+	s.set_lens_view(key, Some(col(&[text("v"), text("u")])));
+	assert_eq!(native(&s), ["v", "u"]);
+	s.set_lens_view(key, Some(col(&[json!({"id": "mine", "k": "text", "p": {"text": "w"}})])));
+	assert_eq!(native(&s), ["w"]);
+	s.set_lens_view(key, Some(col(&[text("a")])));
+	assert_eq!(native(&s), ["a"]);
+	assert_eq!(stamps(&s).len(), 1, "the lens's own node went");
+	assert_eq!(prop_of(&s, "mine", "text"), None);
 }
 
 #[test]

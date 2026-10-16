@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 merman.workspace = true
+# Guards the fallback faces loaded on demand ([`Fonts`]).
+parking_lot.workspace = true
 # Unused: the features merman's build-time phf_macros enables, so phf_shared
 # builds once ("One build", workspace manifest).
 phf_shared_0_13.workspace = true

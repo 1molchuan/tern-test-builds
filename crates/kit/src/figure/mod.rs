@@ -2,10 +2,11 @@
 //! fences, drawn in place of their source (kit markdown's `figure.sfig`).
 //!
 //! A figure's source is turned into retained vector geometry in a job of the
-//! user pool (parsing lays text out as outlines in the page fonts, too slow
-//! for a frame); the element's painter draws the last geometry that arrived,
-//! stretched over its content box, so it stays sharp at every size and zoom
-//! with nothing to redo when the box changes.
+//! user pool (parsing lays text out as outlines, too slow for a frame: in the
+//! page fonts, characters they lack such as Chinese in the faces the text
+//! stack falls back to); the element's painter draws the last geometry that
+//! arrived, stretched over its content box, so it stays sharp at every size
+//! and zoom with nothing to redo when the box changes.
 //!
 //! - Colors: the figure's `var(--token)` and `currentColor` take the theme
 //!   palette the element's style holds in `--fig-<token>` ([`TOKENS`]); the
@@ -30,21 +31,19 @@
 
 mod source;
 
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::{
 	cell::RefCell,
 	collections::VecDeque,
 	hash::{Hash, Hasher},
 	rc::Rc,
-	sync::Arc,
-};
-#[cfg(not(target_arch = "wasm32"))]
-use std::{
-	panic::{AssertUnwindSafe, catch_unwind},
-	sync::LazyLock,
+	sync::{Arc, LazyLock},
 };
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
+use stencil_diagram::Fonts;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
@@ -67,16 +66,16 @@ const KEEP: usize = 48;
 /// Largest raster [`raster`] draws, in pixels.
 const MAX_PIXELS: f32 = 16e6;
 
-/// Family the page's Berkeley Mono files name themselves.
-const BERKELEY_FAMILY: &str = "BerkeleyMono Nerd Font";
+/// The page fonts every figure parse draws text with, loaded by the first.
+static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::from_data(fonts::files()));
 
 /// The draw backend's form of a prepared figure: retained vector geometry.
 pub type Drawing = gfx::Svg;
 
 /// The draw backend seam, worker side: prepared (repaired, themed,
 /// namespaced) `svg` as a [`Drawing`]; `None` when it does not parse.
-fn build(svg: &str, db: &Arc<fontdb::Database>) -> Option<Drawing> {
-	let tree = parse(svg, db)
+fn build(svg: &str) -> Option<Drawing> {
+	let tree = parse(svg)
 		.inspect_err(|e| tracing::debug!(error = %e, bytes = svg.len(), "a figure does not parse"))
 		.ok()?;
 	Some(gfx::Svg::new(Arc::new(tree)))
@@ -87,16 +86,15 @@ fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect) {
 	drawing.draw(cx.scene, rect, None);
 }
 
-/// Parses prepared `svg` with the fonts of `db`: text as outlines in the
-/// faces [`select_font`] picks, `<image href>` only from `data:` URLs.
-fn parse(svg: &str, db: &Arc<fontdb::Database>) -> Result<usvg::Tree, usvg::Error> {
+/// Parses prepared `svg` with the page [`FONTS`]: text as outlines in the
+/// faces [`select_font`] picks, characters those lack in the faces the text
+/// stack falls back to, `<image href>` only from `data:` URLs.
+fn parse(svg: &str) -> Result<usvg::Tree, usvg::Error> {
+	let (fontdb, select_fallback) = FONTS.fallback(svg);
 	let options = usvg::Options {
 		font_family: "Geist".to_owned(),
-		fontdb: Arc::clone(db),
-		font_resolver: usvg::FontResolver {
-			select_font: Box::new(select_font),
-			..usvg::FontResolver::default()
-		},
+		fontdb,
+		font_resolver: usvg::FontResolver { select_font: Box::new(select_font), select_fallback },
 		image_href_resolver: source::image_hrefs(),
 		..usvg::Options::default()
 	};
@@ -106,7 +104,7 @@ fn parse(svg: &str, db: &Arc<fontdb::Database>) -> Result<usvg::Tree, usvg::Erro
 /// The face of figure text in `font`, its families matched as the UI's text
 /// matches them: the CSS generics usvg takes for names (`system-ui`,
 /// `ui-sans-serif`, `ui-monospace`, `-apple-system` …) are the page faces
-/// [`font_db`] maps their generics to, and a list naming no page face ends in
+/// [`FONTS`] maps their generics to, and a list naming no page face ends in
 /// the sans face, so no text goes undrawn for want of a font.
 fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
 	let families: Vec<fontdb::Family<'_>> = font
@@ -133,19 +131,6 @@ fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<font
 		stretch:  font.stretch().into(),
 		style:    font.style().into(),
 	})
-}
-
-/// The page fonts as a usvg font database, the generic families mapped
-/// onto them as the UI maps them.
-fn font_db() -> Arc<fontdb::Database> {
-	let mut db = fontdb::Database::new();
-	for data in fonts::files() {
-		db.load_font_source(fontdb::Source::Binary(Arc::new(data)));
-	}
-	db.set_sans_serif_family("Geist");
-	db.set_monospace_family(BERKELEY_FAMILY);
-	db.set_cursive_family("Excalifont");
-	Arc::new(db)
 }
 
 /// One figure's state, shared by its painter and kept across rebuilds.
@@ -218,15 +203,11 @@ struct Done {
 }
 
 /// Runs a job.
-fn run(job: Job, db: &Arc<fontdb::Database>) -> Done {
+fn run(job: Job) -> Done {
 	let _span = tracing::trace_span!("figure_prepare", bytes = job.source.len()).entered();
 	let svg = prepare(&job.source, &job.palette);
-	Done { key: job.key, drawing: build(&svg, db) }
+	Done { key: job.key, drawing: build(&svg) }
 }
-
-/// The page fonts the pool jobs draw with, loaded by the first one.
-#[cfg(not(target_arch = "wasm32"))]
-static POOL_FONTS: LazyLock<Arc<fontdb::Database>> = LazyLock::new(font_db);
 
 /// Runs jobs in the user pool (the figure on screen waits for its drawing).
 #[cfg(not(target_arch = "wasm32"))]
@@ -254,7 +235,7 @@ impl Worker {
 			let key = job.key;
 			// A job that panics still reports, as a source that did not
 			// parse, so nothing waits for it forever.
-			let done = catch_unwind(AssertUnwindSafe(|| run(job, &POOL_FONTS)))
+			let done = catch_unwind(AssertUnwindSafe(|| run(job)))
 				.unwrap_or(Done { key, drawing: None });
 			let _ = finished.send(done);
 		});
@@ -275,8 +256,6 @@ impl Worker {
 /// Jobs run on the UI thread when collected (wasm32 has no threads).
 #[cfg(target_arch = "wasm32")]
 struct Worker {
-	/// The page fonts.
-	db:     Arc<fontdb::Database>,
 	/// Jobs not run yet.
 	queued: VecDeque<Job>,
 }
@@ -285,7 +264,7 @@ struct Worker {
 impl Worker {
 	/// An empty queue.
 	fn new() -> Self {
-		Self { db: font_db(), queued: VecDeque::new() }
+		Self { queued: VecDeque::new() }
 	}
 
 	/// Queues `job`.
@@ -297,7 +276,7 @@ impl Worker {
 	/// Runs the next queued job.
 	fn recv(&mut self, _block: bool) -> Option<Done> {
 		let job = self.queued.pop_front()?;
-		Some(run(job, &self.db))
+		Some(run(job))
 	}
 }
 
@@ -604,16 +583,11 @@ pub struct Raster {
 	pub pixels: Vec<PremulRgba8>,
 }
 
-thread_local! {
-	/// The page fonts, for figures drawn standalone on this thread.
-	static STANDALONE_FONTS: Arc<fontdb::Database> = font_db();
-}
-
 /// Figure `source` (repaired when unfinished) parsed for `palette` on this
 /// thread; `None` when it does not parse.
 fn standalone(source: &str, palette: &Palette) -> Option<usvg::Tree> {
 	let svg = prepare(&repair(source).unwrap_or_else(|| source.to_owned()), palette);
-	STANDALONE_FONTS.with(|db| parse(&svg, db)).ok()
+	parse(&svg).ok()
 }
 
 /// Figure `source` drawn for `palette` as a standalone SVG over opaque
@@ -651,10 +625,15 @@ pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) ->
 mod tests {
 	use super::*;
 
-	/// A line of black text in `font-family` `families`, drawn as a figure.
+	/// `Figure 01` in black, in `font-family` `families`, drawn as a figure.
 	fn pixels(families: &str) -> Vec<PremulRgba8> {
+		line(families, "Figure 01")
+	}
+
+	/// A line of black `text` in `font-family` `families`, drawn as a figure.
+	fn line(families: &str, text: &str) -> Vec<PremulRgba8> {
 		let svg = format!(
-			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">Figure 01</text></svg>"##
+			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">{text}</text></svg>"##
 		);
 		raster(&svg, &Palette::default(), 1.0, Rgba8([255, 255, 255, 255]))
 			.expect("the figure parses")
@@ -673,6 +652,26 @@ mod tests {
 			assert!(pixels(families) == sans, "{families} draws in the sans face");
 		}
 		assert!(pixels("ui-monospace") == mono, "ui-monospace draws in the mono face");
+	}
+
+	/// Chinese text draws in the face the text stack falls back to for it (a
+	/// system CJK font) instead of the page face's `.notdef` boxes. Without an
+	/// installed CJK font resvg can draw there is nothing to fall back to, and
+	/// nothing to check.
+	#[test]
+	fn cjk_text_draws_in_the_fallback_face() {
+		let style = stencil_ui::text::TextStyle::default();
+		if stencil_ui::text::FontSystem::new()
+			.drawable_face_for_char(&style, '中')
+			.is_none()
+		{
+			return;
+		}
+		// Different ideographs: only drawn glyphs differ (tofu boxes all look
+		// alike).
+		for families in ["sans-serif", "monospace", "'Noto Sans SC', sans-serif"] {
+			assert!(line(families, "中文") != line(families, "测试"), "{families} draws tofu");
+		}
 	}
 
 	/// A finished figure state drawing `svg`, and the key of its drawing in

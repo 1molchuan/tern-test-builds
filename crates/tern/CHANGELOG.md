@@ -13,11 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.1
+
 ### Added
 
 - **Inspect page**: ⌥⌘I or F12 in a browser block opens the page's Web Inspector (Edge's DevTools on Windows); on iOS, Safari on a Mac inspects it
-
-## 0.9.1
 
 ### Changed
 
@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Chats use less CPU while an agent works
+- SVG figures draw Chinese, Japanese, Korean and other text the built-in fonts lack instead of boxes
 
 ### Fixed
 

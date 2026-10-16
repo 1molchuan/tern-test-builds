@@ -21,12 +21,13 @@ mod labels;
 mod lenient;
 mod measure;
 
-use std::{cell::RefCell, ops::Range, path::Path, sync::Arc};
+use std::{ops::Range, path::Path, sync::Arc};
 
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
 	svg::{SvgEnvironment, SvgPipeline, SvgRenderOptions},
 };
+use parking_lot::Mutex;
 // Listed only for its features ("One build" in the workspace manifest).
 use phf_shared_0_13 as _;
 use rustc_hash::FxHashMap;
@@ -53,6 +54,9 @@ const MONO_FAMILY: &str = "Berkeley Mono";
 
 /// Family name of the bundled Geist variable font (`--sans`).
 const SANS_FAMILY: &str = "Geist";
+
+/// Family name of the bundled Excalifont (`cursive`, as the UI maps it).
+const CURSIVE_FAMILY: &str = "Excalifont";
 
 /// Page color scheme a diagram is themed for (`THEMES.light` / `THEMES.dark`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -218,18 +222,19 @@ fn translation(node: Node) -> (f64, f64) {
 	(x, it.next().unwrap_or(0.0))
 }
 
-/// Fonts for laying out and rasterizing diagrams.
+/// Fonts for laying out and rasterizing diagrams and other SVG text drawn as
+/// the page draws it ([`Self::fallback`]).
 ///
-/// They are the page's Berkeley Mono and Geist faces, plus, as diagrams need
-/// them, the faces the text stack falls back to for characters those lack (a
-/// system CJK font such as `PingFang` SC for Chinese labels), picked by the
-/// same font matching as the UI's own text.
+/// They are the page's Berkeley Mono, Geist and Excalifont faces, plus, as
+/// text needs them, the faces the text stack falls back to for characters
+/// those lack (a system CJK font such as `PingFang` SC for Chinese labels),
+/// picked by the same font matching as the UI's own text.
 ///
 /// Where only CoreText draws that face's glyphs (`PingFang`'s `hvgl`
 /// outlines), the next cascade face resvg can draw stands in
-/// ([`FontSystem::drawable_face_for_char`]). Fallback faces load on demand, so
-/// a `Fonts` serves one thread.
-pub struct Fonts(RefCell<FontsInner>);
+/// ([`FontSystem::drawable_face_for_char`]). Fallback faces load on demand
+/// under a lock, so one `Fonts` serves every thread.
+pub struct Fonts(Mutex<FontsInner>);
 
 /// The state behind [`Fonts`].
 struct FontsInner {
@@ -319,7 +324,8 @@ fn font_name(db: &fontdb::Database, id: fontdb::ID) -> &str {
 impl Fonts {
 	/// Loads every font in `dir` (recursively) and maps the page's families onto
 	/// them: the Berkeley Mono faces also answer to `"Berkeley Mono"` and
-	/// `monospace`, Geist to `sans-serif`. Unreadable files are skipped.
+	/// `monospace`, Geist to `sans-serif`, Excalifont to `cursive`. Unreadable
+	/// files are skipped.
 	pub fn load(dir: &Path) -> Self {
 		let mut db = fontdb::Database::new();
 		db.load_fonts_dir(dir);
@@ -336,8 +342,9 @@ impl Fonts {
 	}
 
 	/// Maps the page's families onto `db`: the Berkeley Mono faces also answer
-	/// to `"Berkeley Mono"` and `monospace`, Geist to `sans-serif`. The text
-	/// stack gets the same faces under the same families.
+	/// to `"Berkeley Mono"` and `monospace`, Geist to `sans-serif`, Excalifont
+	/// to `cursive`. The text stack gets the same faces under the same
+	/// families.
 	fn from_db(mut db: fontdb::Database) -> Self {
 		let berkeley: Vec<FaceInfo> = db
 			.faces()
@@ -358,6 +365,7 @@ impl Fonts {
 		}
 		db.set_monospace_family(MONO_FAMILY);
 		db.set_sans_serif_family(SANS_FAMILY);
+		db.set_cursive_family(CURSIVE_FAMILY);
 		let mut text = FontSystem::new();
 		let mut page = 0;
 		for face in db.faces().filter(|face| face.index == 0) {
@@ -378,7 +386,7 @@ impl Fonts {
 				page += 1;
 			}
 		}
-		Self(RefCell::new(FontsInner {
+		Self(Mutex::new(FontsInner {
 			db: Arc::new(db),
 			text,
 			page,
@@ -389,22 +397,36 @@ impl Fonts {
 
 	/// Advances of the characters of `text` the page fonts lack.
 	fn advances(&self, text: &str) -> measure::Fallbacks {
-		let mut inner = self.0.borrow_mut();
+		let mut inner = self.0.lock();
 		text
 			.chars()
 			.filter_map(|ch| Some((ch, inner.fallback(ch)?.advance)))
 			.collect()
 	}
 
-	/// The database with the fallback faces of `text`'s characters loaded,
-	/// and the face of each such character.
-	fn faces(&self, text: &str) -> (Arc<fontdb::Database>, FxHashMap<char, fontdb::ID>) {
-		let mut inner = self.0.borrow_mut();
-		let faces = text
+	/// The font database for parsing SVG `text` with usvg, the fallback faces
+	/// of its characters loaded, and the `select_fallback` of a
+	/// [`usvg::FontResolver`] that picks them: a character no face of the
+	/// text's families maps draws in the face the text stack falls back to
+	/// for it, else in any face of the database that maps it.
+	pub fn fallback(
+		&self,
+		text: &str,
+	) -> (Arc<fontdb::Database>, usvg::FallbackSelectionFn<'static>) {
+		let mut inner = self.0.lock();
+		let faces: FxHashMap<char, fontdb::ID> = text
 			.chars()
 			.filter_map(|ch| Some((ch, inner.fallback(ch)?.face)))
 			.collect();
-		(Arc::clone(&inner.db), faces)
+		let others = usvg::FontResolver::default_fallback_selector();
+		let select: usvg::FallbackSelectionFn<'static> = Box::new(move |ch, used, db| {
+			faces
+				.get(&ch)
+				.copied()
+				.filter(|face| !used.contains(face))
+				.or_else(|| others(ch, used, db))
+		});
+		(Arc::clone(&inner.db), select)
 	}
 }
 
@@ -479,20 +501,13 @@ impl Parsed {
 	/// Parses `diagram`'s SVG with the page's `fonts`, characters they lack
 	/// in their fallback faces.
 	pub fn new(diagram: &Diagram, fonts: &Fonts) -> Result<Self, Error> {
-		let (fontdb, faces) = fonts.faces(&diagram.svg);
-		let others = usvg::FontResolver::default_fallback_selector();
+		let (fontdb, select_fallback) = fonts.fallback(&diagram.svg);
 		let options = usvg::Options {
 			font_family: MONO_FAMILY.to_owned(),
 			fontdb,
 			font_resolver: usvg::FontResolver {
-				select_font:     usvg::FontResolver::default_font_selector(),
-				select_fallback: Box::new(move |ch, used, db| {
-					faces
-						.get(&ch)
-						.copied()
-						.filter(|face| !used.contains(face))
-						.or_else(|| others(ch, used, db))
-				}),
+				select_font: usvg::FontResolver::default_font_selector(),
+				select_fallback,
 			},
 			..Default::default()
 		};

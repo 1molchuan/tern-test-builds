@@ -11,6 +11,10 @@
 //! screen, input modes, cursor reports, DCS/APC, the byte cap) or the lens
 //! can't read its output, the block goes and every captured byte replays
 //! into the grid exactly as a plain terminal would have shown it.
+//!
+//! Each view patches the one before it ([`native_ops`]): its nodes are named
+//! by their place, so the nodes a growing output left as they were stay
+//! drawn and only what changed is redrawn.
 
 use std::{fmt::Write as _, path::PathBuf};
 
@@ -22,7 +26,7 @@ use crate::{
 	cell::{Line, Style},
 	lens::{Invocation, LENS_CAP, LENS_TICK, Lens, OutputLine},
 	parser::{Csi, Handler, Osc, Parser},
-	surface::{Buffer, Document, Surface, SurfaceId, SurfaceMode},
+	surface::{Buffer, Document, Kind, Node, Surface, SurfaceId, SurfaceMode},
 };
 
 /// Rows of a capture's scratch screen.
@@ -49,8 +53,6 @@ pub(super) struct Capture {
 	dirty:   bool,
 	/// The surface clock at the last view.
 	viewed:  Option<u64>,
-	/// Ids handed to view nodes that had none.
-	ids:     u64,
 	/// What the anchor row replaced; `None` for a capture resumed from a
 	/// snapshot, whose grid state before anchoring is unknown.
 	undo:    Option<Anchored>,
@@ -78,7 +80,6 @@ impl Capture {
 			len: 0,
 			dirty: false,
 			viewed: None,
-			ids: 0,
 			undo,
 		}
 	}
@@ -114,12 +115,6 @@ impl Capture {
 			let bytes = Value::String(std::mem::take(&mut self.pending));
 			ops.push(Value::Array(vec!["text".into(), "raw".into(), "append".into(), bytes]));
 		}
-	}
-
-	/// The ops putting `view` in as the block's `native` child (before
-	/// `raw`), replacing the one there with `replace`.
-	fn native(&mut self, view: Value, replace: bool, ops: &mut Vec<Value>) {
-		native_ops(Some(view), replace, &mut self.ids, ops);
 	}
 }
 
@@ -223,27 +218,95 @@ fn end_line(line: &mut OutputLine, emit: &mut dyn FnMut(&OutputLine)) {
 	line.links.clear();
 }
 
-/// The ops putting `view` in as a block's `native` child (before `raw`),
-/// deleting the one there first with `replace`; `None` only deletes.
-fn native_ops(view: Option<Value>, replace: bool, ids: &mut u64, ops: &mut Vec<Value>) {
-	if replace {
-		ops.push(json!(["del", "native"]));
-	}
+/// The ops putting `view` in as the native view of block document `doc` (its
+/// `native` child, before `raw`), `None` removing it. A view whose nodes carry
+/// no ids of their own patches the one there ([`patch`]), so a view that grew
+/// with its command's output costs what it gained, and what stayed keeps its
+/// drawing and the state the reader gave it (a folded card); any other view
+/// replaces it.
+fn native_ops(doc: &Document, view: Option<Value>, ops: &mut Vec<Value>) {
+	let old = doc.get("native");
 	let Some(mut view) = view else {
+		if old.is_some() {
+			ops.push(json!(["del", "native"]));
+		}
 		return;
 	};
-	assign_ids(&mut view, ids);
+	let named = assign_ids(&mut view, "native.0".into());
 	let mut native = Map::new();
 	native.insert("id".into(), "native".into());
 	native.insert("k".into(), "col".into());
 	native.insert("c".into(), Value::Array(vec![view]));
-	ops.push(Value::Array(vec![
-		"add".into(),
-		"native".into(),
-		"b".into(),
-		"raw".into(),
-		Value::Object(native),
-	]));
+	let native = Value::Object(native);
+	match old {
+		Some(old) if !named => patch(doc, old, native, ops),
+		old => {
+			if old.is_some() {
+				ops.push(json!(["del", "native"]));
+			}
+			ops.push(Value::Array(vec![
+				"add".into(),
+				"native".into(),
+				"b".into(),
+				"raw".into(),
+				native,
+			]));
+		},
+	}
+}
+
+/// The ops turning document node `old` into wire node `new` of the same id and
+/// kind: its changed props set (a numeric `age` always: it re-anchors on
+/// arrival), then each child patched where `old`'s child at its place has its
+/// id and kind, else put in that one's place, and `old`'s children past
+/// `new`'s deleted.
+fn patch(doc: &Document, old: &Node, new: Value, ops: &mut Vec<Value>) {
+	let Value::Object(mut new) = new else {
+		return;
+	};
+	let props = match new.remove("p") {
+		Some(Value::Object(props)) => props,
+		_ => Map::new(),
+	};
+	let mut set: Map<String, Value> = old
+		.props()
+		.keys()
+		.filter(|key| props.get(*key).is_none_or(Value::is_null))
+		.map(|key| (key.clone(), Value::Null))
+		.collect();
+	for (key, value) in props {
+		if !value.is_null() && (key == "age" || old.prop(&key) != Some(&value)) {
+			set.insert(key, value);
+		}
+	}
+	if !set.is_empty() {
+		ops.push(Value::Array(vec!["set".into(), old.id().into(), Value::Object(set)]));
+	}
+	let kids = match new.remove("c") {
+		Some(Value::Array(kids)) => kids,
+		_ => Vec::new(),
+	};
+	let was = old.children();
+	let count = kids.len();
+	for (i, kid) in kids.into_iter().enumerate() {
+		let id = kid.get("id").cloned().unwrap_or_default();
+		let kind = kid.get("k").and_then(Value::as_str).and_then(Kind::parse);
+		let before = match was.get(i).and_then(|id| doc.get(id)) {
+			Some(o) if id.as_str() == Some(o.id()) && kind == Some(o.kind()) => {
+				patch(doc, o, kid, ops);
+				continue;
+			},
+			Some(o) => {
+				ops.push(json!(["del", o.id()]));
+				was.get(i + 1).map_or(Value::Null, |b| Value::from(&**b))
+			},
+			None => Value::Null,
+		};
+		ops.push(Value::Array(vec!["add".into(), id, old.id().into(), before, kid]));
+	}
+	for gone in was.iter().skip(count) {
+		ops.push(json!(["del", &**gone]));
+	}
 }
 
 impl Screen {
@@ -280,9 +343,8 @@ impl Screen {
 		if surface.mode != SurfaceMode::Block {
 			return false;
 		}
-		let replace = surface.doc.get("native").is_some();
 		let mut ops = Vec::new();
-		native_ops(view, replace, &mut 0, &mut ops);
+		native_ops(&surface.doc, view, &mut ops);
 		self.lens_apply(block, &ops);
 		true
 	}
@@ -451,12 +513,10 @@ impl Screen {
 			cap.viewed = Some(now);
 			let tail = cap.tail();
 			cap.lens.tail(tail);
-			if let Some(view) = cap.lens.view() {
-				let replace = self
-					.surfaces
-					.get(cap.key)
-					.is_some_and(|s| s.doc.get("native").is_some());
-				cap.native(view, replace, &mut ops);
+			if let Some(view) = cap.lens.view()
+				&& let Some(surface) = self.surfaces.get(cap.key)
+			{
+				native_ops(&surface.doc, Some(view), &mut ops);
 			}
 		}
 		let key = cap.key;
@@ -490,18 +550,17 @@ impl Screen {
 			return;
 		}
 		let clock = self.surfaces.clock;
-		let (took, replace) = self.surfaces.get(cap.key).map_or((0, false), |s| {
-			let took = s
-				.doc
-				.get("b")
-				.and_then(|b| b.age_at(clock))
-				.map_or(0, |a| a.max(0));
-			(took, s.doc.get("native").is_some())
-		});
+		let surface = self.surfaces.get(cap.key);
+		let took = surface
+			.and_then(|s| s.doc.get("b"))
+			.and_then(|b| b.age_at(clock))
+			.map_or(0, |a| a.max(0));
 		let mut ops = Vec::new();
 		cap.flush(&mut ops);
-		if let Some(view) = view {
-			cap.native(view, replace, &mut ops);
+		if let Some(view) = view
+			&& let Some(surface) = surface
+		{
+			native_ops(&surface.doc, Some(view), &mut ops);
 		}
 		ops.push(json!(["set", "b", {"state": "done", "exit": status, "took": took, "age": null}]));
 		self.lens_apply(cap.key, &ops);
@@ -684,25 +743,29 @@ fn encode_csi(csi: &Csi<'_>, out: &mut String) {
 	out.push(char::from(csi.final_byte));
 }
 
-/// Gives every node of the wire tree `node` that has no id one
-/// (`b.n<counter>`).
-fn assign_ids(node: &mut Value, next: &mut u64) {
+/// Gives every node of the wire tree `node` that has no id one by its place:
+/// `id` to `node`, and to each child its parent's id, a dot and its index
+/// (`native.0.3`). Returns whether any node had an id of its own.
+fn assign_ids(node: &mut Value, mut id: String) -> bool {
 	let Some(object) = node.as_object_mut() else {
-		return;
+		return false;
 	};
-	if object
-		.get("id")
-		.and_then(Value::as_str)
-		.is_none_or(str::is_empty)
-	{
-		*next += 1;
-		object.insert("id".into(), format!("b.n{next}").into());
+	let mut named = false;
+	match object.get("id").and_then(Value::as_str) {
+		Some(own) if !own.is_empty() => {
+			own.clone_into(&mut id);
+			named = true;
+		},
+		_ => {
+			object.insert("id".into(), id.as_str().into());
+		},
 	}
 	if let Some(Value::Array(children)) = object.get_mut("c") {
-		for child in children {
-			assign_ids(child, next);
+		for (i, child) in children.iter_mut().enumerate() {
+			named |= assign_ids(child, format!("{id}.{i}"));
 		}
 	}
+	named
 }
 
 #[cfg(test)]
