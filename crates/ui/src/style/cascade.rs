@@ -223,7 +223,7 @@ fn custom_properties(
 		None => get(name),
 	};
 	// The values stay borrowed until they go into a new map.
-	let values: SmallVec<[(&str, Option<Cow<'_, str>>); 4]> = own
+	let values: SmallVec<[Own<'_>; 4]> = own
 		.iter()
 		.map(|&(name, raw)| {
 			let value = match raw.trim() {
@@ -243,7 +243,7 @@ fn custom_properties(
 	if parent.is_some()
 		&& values
 			.iter()
-			.all(|(name, value)| get(*name) == value.as_deref())
+			.all(|(name, value)| get(name) == value.as_deref())
 	{
 		return inherited();
 	}
@@ -268,7 +268,7 @@ fn custom_properties(
 
 /// Whether `map` is `parent` with `own` set (`None` removes the name),
 /// checked without building that map.
-fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Cow<'_, str>>)]) -> bool {
+fn applies(map: &Vars, parent: &Vars, own: &[Own<'_>]) -> bool {
 	let added = own
 		.iter()
 		.filter(|(name, value)| value.is_some() && !parent.contains_key(*name))
@@ -286,7 +286,15 @@ fn applies(map: &Vars, parent: &Vars, own: &[(&str, Option<Cow<'_, str>>)]) -> b
 		})
 }
 
+/// A custom property an element declares and its substituted value (`None`:
+/// guaranteed-invalid), borrowed until it goes into a new map.
+type Own<'a> = (&'a str, Option<Cow<'a, str>>);
+
 /// Turns declared values into computed values.
+#[expect(
+	clippy::iter_with_drain,
+	reason = "the declared values' Vec goes back to `DECLARED_VALUES` with its capacity"
+)]
 fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) -> ComputedStyle {
 	let initial = input.initial;
 	let parent = input.parent.unwrap_or(initial);

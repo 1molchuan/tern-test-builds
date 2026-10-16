@@ -481,7 +481,8 @@ impl Virtual {
 struct Taken {
 	/// Its place among the mounted items.
 	place: usize,
-	/// Its extent (px, margins in), NaN when laid out without a box.
+	/// Its extent (px, margins in), NaN when laid out without a box nor
+	/// decorations before it.
 	px:    f32,
 	/// The part of `px` after its box.
 	after: f32,
@@ -491,7 +492,9 @@ struct Taken {
 /// layout puts between items. An item in flow extends from where the
 /// in-flow item before it ends: a decoration between two items (any
 /// child that is no item) counts towards the one it precedes, so the
-/// extents hold everything the container lays out.
+/// extents hold everything the container lays out. An item without a box
+/// (`display: none`) takes the room of the decorations before it, as
+/// [`Virtual::groups`] places them in its slot; with none, it takes no room.
 fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]>) {
 	let (axis, span) = (v.axis, v.span);
 	let cs = &doc.nodes[c].style.computed;
@@ -519,24 +522,24 @@ fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]
 	let mut taken: SmallVec<[Taken; 32]> = SmallVec::new();
 	if span == 1 {
 		let pin = v.pin_element.map(|(_, el)| el);
-		// Where the decorations since the last in-flow item start.
-		let mut decor = f32::MAX;
+		// The decorations since the last item: where they start, where the
+		// last one ends and the part of that after its box.
+		let mut decor: Option<(f32, f32, f32)> = None;
 		let mut place = 0;
 		for &el in doc.children(c) {
 			let n = &doc.nodes[el];
 			if v.elements.get(place) == Some(&el) {
-				let item = if n.layout.has_box {
-					let (lo, hi, after) = extent(el);
-					let lo = lo.min(decor);
-					Taken { place, px: hi - lo, after }
-				} else {
-					Taken { place, px: f32::NAN, after: 0.0 }
+				let item = match (n.layout.has_box, decor.take()) {
+					(true, decor) => {
+						let (lo, hi, after) = extent(el);
+						let lo = decor.map_or(lo, |(start, ..)| lo.min(start));
+						Taken { place, px: hi - lo, after }
+					},
+					(false, Some((lo, hi, after))) => Taken { place, px: hi - lo, after },
+					(false, None) => Taken { place, px: f32::NAN, after: 0.0 },
 				};
 				if !crate::visibility::skips(n) {
 					taken.push(item);
-				}
-				if n.layout.has_box {
-					decor = f32::MAX;
 				}
 				place += 1;
 			} else if Some(el) != pin
@@ -545,7 +548,8 @@ fn measure(doc: &Document, c: NodeId, v: &Virtual) -> (f32, SmallVec<[Taken; 32]
 				&& n.layout.has_box
 				&& !n.layout.out_of_flow()
 			{
-				decor = decor.min(extent(el).0);
+				let (lo, hi, after) = extent(el);
+				decor = Some((decor.map_or(lo, |(start, ..)| start), hi, after));
 			}
 		}
 		return (gap, taken);

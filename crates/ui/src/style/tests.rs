@@ -1740,9 +1740,8 @@ fn deferred_hide_under_a_hover_change_re_matches_only_its_subjects_on_show() {
 
 #[test]
 fn an_inherited_change_while_hidden_reaches_the_subtree_on_show_without_restyling_it() {
-	let mut doc = doc_with(
-		".pane{display:block}.pane.off{display:none}.pane.still{pointer-events:none}",
-	);
+	let mut doc =
+		doc_with(".pane{display:block}.pane.off{display:none}.pane.still{pointer-events:none}");
 	let body = doc.body();
 	let pane = el(&mut doc, body, Tag::Div, "pane still");
 	let leaf = el(&mut doc, pane, Tag::Div, "");

@@ -497,7 +497,11 @@ fn update<'k>(
 		return false;
 	}
 	let shown = !new.is(Property::Display, Keyword::None);
-	let (hidden, delay) = if shown { ancestors(nodes, node) } else { (true, None) };
+	let (hidden, delay) = if shown {
+		ancestors(nodes, node)
+	} else {
+		(true, None)
+	};
 	let rendered = !hidden;
 	// Out of sight only behind a hidden opted-in boundary: the retained
 	// subtree keeps its effects for the reveal ([`hide_deferred`]).

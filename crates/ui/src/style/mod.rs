@@ -2019,8 +2019,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 	// Generated children exist only for the pseudo-elements styled at the
 	// last synchronization: a host with none before or after has nothing to
 	// synchronize (no child list to search).
-	let generated =
-		|s: &NodeStyle| s.before.is_some() || s.after.is_some() || s.marker.is_some();
+	let generated = |s: &NodeStyle| s.before.is_some() || s.after.is_some() || s.marker.is_some();
 	let pseudo = !styled
 		|| pass.full
 		|| rules_changed

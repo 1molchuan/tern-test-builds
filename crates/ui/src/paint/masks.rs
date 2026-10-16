@@ -29,9 +29,11 @@ struct Entry {
 	bytes: usize,
 }
 
-/// Uploaded masks keyed by `(painter key, pixel size, color)`: A8 masks and
-/// premultiplied RGBA rasters share one cache and one eviction policy. Masks
-/// are pure functions of their key, so eviction only bounds memory.
+/// Uploaded masks keyed by `(painter key, pixel size, color)`.
+///
+/// A8 masks and premultiplied RGBA rasters share one cache and one eviction
+/// policy. Masks are pure functions of their key, so eviction only bounds
+/// memory.
 #[derive(Default)]
 pub struct MaskCache {
 	entries: FxHashMap<(u64, [u32; 2], bool), Entry>,
@@ -151,7 +153,7 @@ impl MaskCache {
 					.filter(|entry| entry.used + MAX_AGE < frame)
 					.map(|entry| (entry.used, entry.bytes)),
 			);
-			self.ages.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+			self.ages.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
 			let mut kept = 0;
 			// The most recent use whose mask no longer fits: it and older go.
 			let cutoff = self.ages.iter().find_map(|&(used, bytes)| {

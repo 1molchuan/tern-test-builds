@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- With Fold tool calls on, a folded "Worked for …" row no longer draws over the tool call or message after it
+- omp's settings sheet (`/settings`) shows its pages as clean icons again, without a "…" beside each one
+
 ## 0.9.0
 
 ### Added

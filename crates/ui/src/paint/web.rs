@@ -83,7 +83,7 @@ impl super::PaintState {
 
 /// The attribute marking an element as a hole in the web views it paints
 /// above.
-pub(crate) const HOLE: &str = "data-web-hole";
+pub const HOLE: &str = "data-web-hole";
 /// The attribute keeping the wheel with a page that takes no pointer input.
 const WHEEL: &str = "data-web-wheel";
 

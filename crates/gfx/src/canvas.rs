@@ -1790,9 +1790,7 @@ impl Rendered {
 
 /// A new encoder for [`Rendered::uploads`].
 fn uploads_encoder(device: &wgpu::Device) -> wgpu::CommandEncoder {
-	device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-		label: Some("stencil uploads"),
-	})
+	device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil uploads") })
 }
 
 /// A canvas a planning worker rendered: its command buffer, the render

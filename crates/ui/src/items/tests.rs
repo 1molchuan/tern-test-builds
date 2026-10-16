@@ -169,6 +169,31 @@ fn skipped_content_does_not_replace_measured_item_sizes() {
 }
 
 #[test]
+fn a_decoration_before_hidden_items_keeps_its_room() {
+	// A transcript's work fold: a head before a run of folded items.
+	let (mut d, s, c) =
+		scroller(".v{display:flex;flex-direction:column;gap:10px}.d{height:24px}.h{display:none}");
+	d.add_class(c, "v");
+	let mut rows = FxHashMap::default();
+	d.sync_items(c, (0..5).map(|k| (k, 0)), |_, _| 40.0);
+	d.flush();
+	mount(&mut d, c, &mut rows, "r");
+	let head = d.create(Tag::Div);
+	d.add_class(head, "d");
+	d.insert_before(c, head, Some(rows[&1]));
+	d.add_class(rows[&1], "h");
+	d.add_class(rows[&2], "h");
+	for _ in 0..3 {
+		d.flush();
+	}
+	let top = |el| d.offset_in(el, s)[1];
+	assert_eq!(top(head), 50.0);
+	assert_eq!(top(rows[&3]), 84.0, "the item after the hidden ones starts below the head");
+	assert_eq!(top(rows[&4]), 134.0);
+	assert_eq!(d.items_total(c), 174.0);
+}
+
+#[test]
 fn mounted_items_keep_their_identity_during_a_reorder() {
 	let (mut d, _, c) = scroller("");
 	let mut rows = FxHashMap::default();
