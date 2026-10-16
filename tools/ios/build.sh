@@ -11,6 +11,10 @@
 # device: aarch64-apple-ios, signed when TERN_IOS_IDENTITY (a codesigning
 # identity) and TERN_IOS_PROFILE (a .mobileprovision for so.stencil.tern or the
 # team's wildcard) are set; otherwise left unsigned.
+# --release: the app's executable ships without its symbol table or dyld
+# export trie, as macOS packages do (tools/build/package-tern.sh); the
+# unstripped one stays at target/<target>/release/tern, which `atos -o`
+# symbolicates crash reports against.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -46,12 +50,21 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 if [[ $kind == sim ]]; then
 	export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="-C link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$PWD/tools/ios/Tern.entitlements"
 fi
+# Without exports (crates/tern/build.rs), strip can drop the weak C++
+# definitions (Luau's) dyld would otherwise need to coalesce.
+if [[ $profile == release ]]; then
+	export TERN_NO_EXPORTS=1
+fi
 cargo build -p stencil-tern --bin tern --target "$target" "${flags[@]}"
 
 app="target/ios/$kind/Tern.app"
 rm -rf "$app"
 mkdir -p "$app"
-cp "target/$target/$profile/tern" "$app/Tern"
+if [[ $profile == release ]]; then
+	xcrun strip -o "$app/Tern" "target/$target/$profile/tern"
+else
+	cp "target/$target/$profile/tern" "$app/Tern"
+fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 sed -e "s/@VERSION@/$version/g" -e "s/@PLATFORM@/$platform/g" tools/ios/Info.plist >"$app/Info.plist"
 

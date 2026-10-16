@@ -12,12 +12,13 @@
 //! resource compiler the executable builds without the icon and Cargo
 //! prints a warning.
 //!
-//! On Apple targets with `TERN_NO_EXPORTS` set (release packaging,
-//! `tools/build/package-tern.sh`) Tern's executables link with
-//! `-no_exported_symbols`: no dyld export trie, which stripping the symbol
-//! table leaves in place. It goes to this package's binaries alone; as a
-//! global link argument it reached dependencies' cdylibs too, where ld64.lld
-//! refuses it beside rustc's export list.
+//! On Apple targets with `TERN_NO_EXPORTS` set (macOS release packaging,
+//! `tools/build/package-tern.sh`; iOS release builds, `tools/ios/build.sh`)
+//! Tern's executables link with `-no_exported_symbols`: no dyld export trie,
+//! which stripping the symbol table leaves in place. It goes to this
+//! package's binaries alone; as a global link argument it reached
+//! dependencies' cdylibs too, where ld64.lld refuses it beside rustc's export
+//! list.
 //!
 //! With `TERN_WEB_PKG` set (release packaging: the directory wasm-pack built
 //! `crates/tern-web` into) `tern web serve` serves a shell built into the

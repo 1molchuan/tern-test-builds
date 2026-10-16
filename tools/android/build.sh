@@ -8,7 +8,9 @@
 # entry point) with the NDK's clang (tools/android/env.sh), aapt2 links the
 # manifest and launcher icons against the platform's android.jar, the
 # stripped library goes in as lib/arm64-v8a/libtern.so beside
-# the NDK's libc++_shared.so. A pinned D8 packages rustls-platform-verifier's
+# the NDK's libc++_shared.so (--release strips its symbol table too, keeping
+# the dynamic symbols the loader needs; the unstripped library stays in
+# target/ for llvm-symbolizer). A pinned D8 packages rustls-platform-verifier's
 # Android trust manager and its Kotlin runtime into classes.dex, and
 # the APK is aligned and signed with the debug keystore (made on first use,
 # as Android Studio does).
@@ -18,9 +20,10 @@ source tools/android/env.sh
 
 profile=debug
 flags=()
+strip=--strip-debug
 for arg in "$@"; do
 	case $arg in
-	--release) profile=release flags+=(--release) ;;
+	--release) profile=release flags+=(--release) strip=--strip-all ;;
 	*) echo "build.sh: unknown argument $arg" >&2; exit 2 ;;
 	esac
 done
@@ -107,7 +110,7 @@ sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" tools/android/Andr
 mkdir -p "$work/apk/lib/arm64-v8a"
 java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" --lib "$platform/android.jar" \
 	--output "$work/apk" "$work/verifier/classes.jar" "$deps/$kotlin"
-"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip --strip-debug \
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-strip "$strip" \
 	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
 cp "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/sysroot/usr/lib/$target/libc++_shared.so" \
