@@ -44,8 +44,8 @@ Who receives the tree differs:
 | --- | --- | --- |
 | Returns | `{main?, dock?, layer?}`, one tree per region | One node, or `nil` for the raw output |
 | Region root | Drawn as its children only; use a container | The node is drawn as is |
-| Updates | Diffed against the last view by node id | Replaces the previous view whole |
-| Node ids | `main.<key or index>…`, stable with `p.key` | Assigned by Tern; not stable |
+| Updates | Diffed against the last view by node id | Diffed against the last view by place |
+| Node ids | `main.<key or index>…`, stable with `p.key` | Assigned by Tern from each node's place |
 
 See [Blocks](blocks.md#regions-node-ids-and-keys) for ids and keys, and
 [Command Lenses](lenses.md#views-while-the-command-runs) for lens views.

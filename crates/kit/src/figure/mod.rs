@@ -235,8 +235,8 @@ impl Worker {
 			let key = job.key;
 			// A job that panics still reports, as a source that did not
 			// parse, so nothing waits for it forever.
-			let done = catch_unwind(AssertUnwindSafe(|| run(job)))
-				.unwrap_or(Done { key, drawing: None });
+			let done =
+				catch_unwind(AssertUnwindSafe(|| run(job))).unwrap_or(Done { key, drawing: None });
 			let _ = finished.send(done);
 		});
 		true

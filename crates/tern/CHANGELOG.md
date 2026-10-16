@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Updated inspector unavailable toast to display only the reason
+
 ## 0.9.1
 
 ### Added

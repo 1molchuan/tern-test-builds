@@ -113,13 +113,10 @@ impl BrowserHost for Tern {
 				tracing::debug!(id, "browser inspector opening beside");
 				open_beside(self, id, url);
 			},
+			// The whole message: it says what to do (the sub-line keeps one
+			// short line).
 			WebInspector::Unavailable(why) => {
-				stencil_kit::toast_level(
-					&mut self.ui,
-					stencil_kit::ToastLevel::Info,
-					"Tern can't open the Web Inspector here",
-					why,
-				);
+				stencil_kit::toast_level(&mut self.ui, stencil_kit::ToastLevel::Info, why, "");
 			},
 		}
 	}

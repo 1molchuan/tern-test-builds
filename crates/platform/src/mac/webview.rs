@@ -669,6 +669,12 @@ struct Entry {
 	web:     Retained<WebView>,
 	/// Its delegates and observer.
 	watcher: Retained<Watcher>,
+	/// Where its Web Inspector would dock (`_setInspectorAttachmentView:`,
+	/// held weakly by `WebKit`): zero-sized, so `WebKit` never docks it
+	/// into the page's box, whose geometry and focus are the app's, and it
+	/// opens in a window of its own.
+	#[expect(dead_code, reason = "only held: WebKit keeps it weakly")]
+	dock:    Retained<NSView>,
 	/// Where the page shows (view points; the bounding box of a
 	/// transformed page).
 	rect:    Cell<Rect>,
@@ -943,6 +949,12 @@ impl WebViews {
 		frame.addSubview(&tilt);
 		let (web, watcher) = WebView::open(view, id, url, rect, profile);
 		tilt.addSubview(&web);
+		let dock = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
+		if web.respondsToSelector(sel!(_setInspectorAttachmentView:)) {
+			// SAFETY: selector presence checked on the line above; it takes a
+			// view, which the entry keeps alive.
+			let () = unsafe { msg_send![&*web, _setInspectorAttachmentView: &*dock] };
+		}
 		let rank = self
 			.0
 			.iter()
@@ -955,6 +967,7 @@ impl WebViews {
 			tilt,
 			web,
 			watcher,
+			dock,
 			rect: Cell::new(rect),
 			look: RefCell::new(WebViewLook::default()),
 			corners: RefCell::new(None),
@@ -1112,8 +1125,8 @@ impl WebViews {
 
 	/// Opens web view `id`'s Web Inspector in a window of its own
 	/// (`_WKInspector`'s `show`, `WebKit`'s private API, as Safari's Develop
-	/// menu does); where it lacks that, Safari's Develop menu inspects the
-	/// page (the view is inspectable).
+	/// menu does; it never docks: [`Entry::dock`]); where it lacks that,
+	/// Safari's Develop menu inspects the page (the view is inspectable).
 	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
 		let web = self.get(id)?;
 		if !web.respondsToSelector(sel!(_inspector)) {

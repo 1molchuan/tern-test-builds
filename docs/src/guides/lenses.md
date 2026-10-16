@@ -179,11 +179,14 @@ shows them only when it ends.
 
 While the command runs, Tern calls `view` at most once per 250 ms per block,
 and only when lines arrived since the last call; then once at finish, and
-once after every `event`. Each result replaces the previous view whole: a
-lens view is not diffed the way a block's is. Keep `line` cheap and do
-formatting in `view`, but remember `view` may run many times over a long
-capture. Cap what you show: the built-in lenses stop at 5,000 rows and end
-with `tern.ui.overflow(hidden)`.
+once after every `event`. Each result is diffed against the previous one by
+place, not by key as a block's is: a node at the same place with the same
+kind gets only its changed props, so a view that grows with the output
+redraws only what it gained, while a node inserted near the front rewrites
+every node after it. Keep `line` cheap and do formatting in `view`, but
+remember `view` may run many times over a long capture. Cap what you show:
+the built-in lenses stop at 5,000 rows and end with
+`tern.ui.overflow(hidden)`.
 
 ## Actions and events
 
@@ -208,8 +211,9 @@ end,
 The click arrives as `{ev = "action", id = …, act = "sort", value =
 "name"}`: an action name holding `=` is split into `act` and `value`, and
 `mods` lists the modifiers held (`"shift"`, `"ctrl"`, `"alt"`, `"meta"`)
-when there are any. `id` is an id Tern gave the node; it is not stable
-across views, so put what was clicked in the action name instead.
+when there are any. `id` is the id Tern gave the node by its place, which
+changes when nodes before it come or go, so put what was clicked in the
+action name instead.
 [Building Views](views.md#actions-and-events) lists every event and the
 built-in action names.
 
