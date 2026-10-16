@@ -341,6 +341,9 @@ pub(super) fn up<A: 'static>(
 		&& let Some(click_target) = common_ancestor(doc, press.target, hit)
 	{
 		let clicked = PointerInput { clicks: press.clicks, ..p };
+		if p.pointer.kind != PointerType::Mouse {
+			doc.input.tapped = Some(p.pointer.kind);
+		}
 		ran |= dispatch(app, ui_of, &mut event(EventKind::Click, click_target, &clicked));
 		if press.clicks == 2 {
 			ran |= dispatch(app, ui_of, &mut event(EventKind::DblClick, click_target, &clicked));

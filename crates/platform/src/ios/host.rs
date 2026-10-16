@@ -144,7 +144,7 @@ impl Host {
 	pub const fn titlebar_double_click(&mut self) {}
 
 	/// Focuses (`Some`) or blurs (`None`) text input. While focused, typing,
-	/// the software keyboard (shown once the user touches the view), IMEs
+	/// the software keyboard (shown once the user taps, [`Self::tapped`]), IMEs
 	/// and Apple Pencil's handwriting arrive as
 	/// [`Event::Text`](crate::Event::Text),
 	/// [`Event::Preedit`](crate::Event::Preedit),
@@ -155,6 +155,14 @@ impl Host {
 	/// value, selection or layout changes. Hardware keys arrive either way.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self.view.set_text_input(input);
+	}
+
+	/// A finger or Apple Pencil tapped (a press that clicked, reported after
+	/// the text input it focused): brings the software keyboard up over a
+	/// focused field. A pan or long press reports none, so it brings none;
+	/// a pencil tap does nothing while the system expects handwriting.
+	pub fn tapped(&mut self, kind: crate::PointerKind) {
+		self.view.tapped(kind);
 	}
 
 	/// Always `true`: `UIKit`'s text system reads the focused field, which

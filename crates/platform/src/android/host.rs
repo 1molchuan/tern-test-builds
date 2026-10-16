@@ -163,7 +163,7 @@ impl Host {
 
 	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
 	/// characters of key presses arrive as [`Event::Text`](crate::Event::Text),
-	/// and the software keyboard shows once a finger touches the view;
+	/// and the software keyboard shows once a finger taps ([`Self::tapped`]);
 	/// blurring hides it.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		let caret = input.map(|input| input.caret);
@@ -172,6 +172,16 @@ impl Host {
 			self.state.touched.set(false);
 		}
 		self.state.sync_keyboard();
+	}
+
+	/// A finger or pen tapped (a press that clicked, reported after the text
+	/// input it focused): a finger's brings the software keyboard up over a
+	/// focused field; a pan or long press reports none, so it brings none.
+	pub fn tapped(&mut self, kind: crate::PointerKind) {
+		if kind == crate::PointerKind::Touch {
+			self.state.touched.set(true);
+			self.state.sync_keyboard();
+		}
 	}
 
 	/// Always `false`: the keyboard reads no field ([`TextInput::field`]

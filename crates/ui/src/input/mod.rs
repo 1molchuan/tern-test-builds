@@ -1042,6 +1042,10 @@ pub struct InputState {
 	/// A view took typing: the host hides the system pointer until the mouse
 	/// moves (where the platform does so while typing), then takes this.
 	pub hide_pointer:   bool,
+	/// A finger or pen tapped (its press clicked): hosts with a software
+	/// keyboard bring it up for the focused field then, not when a touch
+	/// pans or long-presses; the host takes this.
+	pub tapped:         Option<PointerType>,
 	/// The drag out of the window requested with [`Document::start_drag`],
 	/// until its `DragEnd`.
 	drag_out:           Option<DragOut>,

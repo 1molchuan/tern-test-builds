@@ -562,9 +562,10 @@ impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
 	/// injected pointer events), whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
-	/// field's text and glyphs for a host that reads fields), copied text, the
-	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
-	/// while typing and requested drag out of the window
+	/// field's text and glyphs for a host that reads fields), a finger's or
+	/// pen's tap (iOS and Android bring the software keyboard up on it),
+	/// copied text, the primary selection (Linux; dropped elsewhere), a hide
+	/// of the pointer while typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
 	/// Tooltips are not native: drivers draw them into the document
 	/// ([`stencil_kit::TooltipLayer`]).
@@ -586,6 +587,17 @@ impl HostSync {
 		if self.text_input != text_input {
 			host.set_text_input(text_input.as_ref());
 			self.text_input = text_input;
+		}
+		// After the text input: a tap that focused a field brings its
+		// keyboard up.
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		if let Some(kind) = input.tapped.take() {
+			host.tapped(convert::host_pointer_kind(kind));
+		}
+		// Elsewhere no software keyboard waits for one.
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		{
+			input.tapped = None;
 		}
 		let html = input.copied_html.take();
 		if let Some(text) = input.copied.take() {

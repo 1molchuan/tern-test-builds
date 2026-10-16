@@ -7,8 +7,9 @@
 //!
 //! The view stays first responder so hardware keys always arrive; the
 //! software keyboard shows only while a field is focused and the user
-//! touched the view since with a finger, or with Apple Pencil while the
-//! system expects no handwriting (an empty `inputView` hides it otherwise).
+//! tapped since with a finger, or with Apple Pencil while the system expects
+//! no handwriting (an empty `inputView` hides it otherwise): a pan or a long
+//! press brings none.
 //!
 //! Being a `UITextInput`, the whole view would be one field to Scribble,
 //! which would then take every Apple Pencil stroke for writing. Its
@@ -147,10 +148,8 @@ pub struct ViewIvars {
 	/// Input methods compose in the focused text field (`set_ime`).
 	ime: Cell<bool>,
 	/// The software keyboard is wanted (a field is focused and the user
-	/// touched the view since).
+	/// tapped since).
 	keyboard: Cell<bool>,
-	/// The kind of the touch being dispatched.
-	touching: Cell<Option<PointerKind>>,
 	/// The marked-text style UIKit set.
 	marked_style: RefCell<Option<Retained<AnyObject>>>,
 	/// The input system's delegate (`inputDelegate`, weak).
@@ -970,7 +969,6 @@ impl StencilView {
 			text_fields: RefCell::new(Vec::new()),
 			ime: Cell::new(true),
 			keyboard: Cell::new(false),
-			touching: Cell::new(None),
 			marked_style: RefCell::new(None),
 			input_delegate: RefCell::new(None),
 			tokenizer: OnceCell::new(),
@@ -1231,8 +1229,8 @@ impl StencilView {
 	/// Enables (`Some`) or disables text input. The input system hears of
 	/// the app's own changes to the field (not of the outcome of its
 	/// edits); turning text input off ends a composition. The software
-	/// keyboard follows when the change comes from a touch that brings it
-	/// ([`keyboard_touch`]) or the keyboard is already up.
+	/// keyboard stays up while text input stays on and goes with it; a tap
+	/// brings it up ([`Self::tapped`]).
 	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
 		let changes = iv.document.borrow().changes(input);
@@ -1244,9 +1242,16 @@ impl StencilView {
 		if tell {
 			self.notify(changes, true);
 		}
-		let touch = iv.touching.get().is_some_and(keyboard_touch);
-		let keyboard = input.is_some() && (iv.keyboard.get() || touch);
-		self.show_keyboard(keyboard);
+		self.show_keyboard(input.is_some() && iv.keyboard.get());
+	}
+
+	/// A tap of `kind` (stencil-ui's `InputState::tapped`, reported after
+	/// the text input it focused): brings the software keyboard up over a
+	/// focused field when such a tap does ([`keyboard_touch`]).
+	pub(crate) fn tapped(&self, kind: PointerKind) {
+		if keyboard_touch(kind) && self.ivars().document.borrow().is_on() {
+			self.show_keyboard(true);
+		}
 	}
 
 	/// Tells the input delegate the document's text or selection will
@@ -1570,14 +1575,11 @@ impl StencilView {
 	/// Touches began, ended or were canceled: one by one through the finger
 	/// tracker to the app, each touch's events delivered at its time before
 	/// the next touch is taken (the app asks for raw touches while a
-	/// finger's `PointerDown` is delivered). Lifting a touch that brings the
-	/// keyboard ([`keyboard_touch`]) with a field focused brings it up.
+	/// finger's `PointerDown` is delivered).
 	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
 		let iv = self.ivars();
-		let mut keyboard = false;
 		for touch in touches.iter() {
 			let touch = self.touch(&touch);
-			keyboard |= phase == Phase::Ended && keyboard_touch(touch.kind);
 			let events = {
 				let mut fingers = iv.fingers.borrow_mut();
 				match phase {
@@ -1586,14 +1588,9 @@ impl StencilView {
 					Phase::Canceled => fingers.cancel(touch.key),
 				}
 			};
-			iv.touching.set(Some(touch.kind));
 			for event in events {
 				self.deliver(event, touch.time, Vec::new());
 			}
-		}
-		iv.touching.set(None);
-		if phase == Phase::Ended && keyboard && iv.document.borrow().is_on() {
-			self.show_keyboard(true);
 		}
 	}
 
@@ -1640,14 +1637,8 @@ impl StencilView {
 			} else {
 				Vec::new()
 			};
-			let kind = match &moved {
-				Event::PointerMove { pointer, .. } => pointer.kind,
-				_ => PointerKind::Touch,
-			};
-			self.ivars().touching.set(Some(kind));
 			self.deliver(moved, time, predicted);
 		}
-		self.ivars().touching.set(None);
 	}
 
 	/// `touch`'s coalesced samples in UIKit event `event` (with `predicted`,
@@ -1994,7 +1985,7 @@ impl StencilView {
 	}
 }
 
-/// Whether a touch of `kind` brings the software keyboard up over a focused
+/// Whether a tap of `kind` brings the software keyboard up over a focused
 /// field: a finger's does, Apple Pencil's only while the system expects no
 /// handwriting (with Scribble on, a pencil tap on a field waits for
 /// writing, as in `UIKit`'s own fields).

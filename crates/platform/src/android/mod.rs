@@ -131,7 +131,7 @@ pub(crate) struct State {
 	caret:         Cell<Option<Rect>>,
 	/// The software keyboard is shown.
 	keyboard:      Cell<bool>,
-	/// A finger touched the view since text input last changed.
+	/// A finger tapped since text input last changed.
 	touched:       Cell<bool>,
 	/// The window menu's resolved entries (accelerators).
 	menu:          RefCell<Vec<Entry>>,
@@ -182,8 +182,8 @@ impl State {
 		self.posted.borrow_mut().push(event);
 	}
 
-	/// Shows or hides the software keyboard as text input and touches ask:
-	/// shown once a finger touched the view while text input is on.
+	/// Shows or hides the software keyboard as text input and taps ask:
+	/// shown once a finger tapped while text input is on.
 	fn sync_keyboard(&self) {
 		let show = self.caret.get().is_some() && (self.keyboard.get() || self.touched.get());
 		if show == self.keyboard.get() {
@@ -488,15 +488,7 @@ impl Looper {
 			InputEvent::MotionEvent(motion) => {
 				for (event, time) in input::motion(&self.state, motion) {
 					self.state.event_time.set(Some(time));
-					let touch_down = matches!(event, Event::PointerDown {
-						pointer: crate::Pointer { kind: crate::PointerKind::Touch, .. },
-						..
-					});
 					self.dispatch(event);
-					if touch_down {
-						self.state.touched.set(true);
-						self.state.sync_keyboard();
-					}
 				}
 				self.state.event_time.set(None);
 				true

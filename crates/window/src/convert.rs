@@ -227,6 +227,17 @@ const fn pointer_button(b: platform::MouseButton) -> PointerButton {
 	}
 }
 
+/// Document → platform pointer kind (a tap the host hears of,
+/// [`stencil_ui::input::InputState::tapped`]).
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub const fn host_pointer_kind(kind: PointerType) -> platform::PointerKind {
+	match kind {
+		PointerType::Mouse => platform::PointerKind::Mouse,
+		PointerType::Pen => platform::PointerKind::Pen,
+		PointerType::Touch => platform::PointerKind::Touch,
+	}
+}
+
 /// Platform → document pointer identity and contact details.
 pub const fn pointer(p: platform::Pointer) -> Pointer {
 	let kind = match p.kind {

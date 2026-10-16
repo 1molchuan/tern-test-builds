@@ -3375,6 +3375,21 @@ fn a_pan_whose_scroller_the_cancel_rerendered_pans_nothing() {
 	assert_eq!(app.log, ["down", "up", "click"]);
 }
 
+/// Hosts bring the software keyboard up on a tap: a finger's tap reports
+/// itself, its pan does not.
+#[test]
+fn a_tap_reports_itself_to_the_host_and_a_pan_does_not() {
+	let (mut app, s, items) = scroller_app("");
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	send(&mut app, touch_up(1, 50.0, 80.0), Some(items[0]));
+	assert_eq!(app.ui.input.tapped.take(), Some(PointerType::Touch));
+	send(&mut app, touch_down(1, 50.0, 80.0), Some(items[0]));
+	send(&mut app, touch_move(1, 50.0, 40.0), Some(items[0]));
+	send(&mut app, touch_up(1, 50.0, 40.0), Some(items[0]));
+	assert!(scroll_top(&app, s) > 0.0, "the finger panned");
+	assert_eq!(app.ui.input.tapped, None, "a pan is no tap");
+}
+
 #[test]
 fn a_touch_drag_pans_the_scroller_after_canceling_the_press() {
 	let (mut app, s, items) = scroller_app("");
