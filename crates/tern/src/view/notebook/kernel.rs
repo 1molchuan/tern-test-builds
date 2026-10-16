@@ -156,6 +156,11 @@ enum Starting {
 	Here(crossbeam_channel::Receiver<Started>),
 	/// By the block's host's daemon (its `Started` answers).
 	Host,
+	/// By the block's host's daemon once its session's `Attach` is answered
+	/// (the request then goes, unless a kernel parked there came back with
+	/// the answer): sent sooner, it would read that answer as its kernel
+	/// lost.
+	Attach(NotebookRequest),
 }
 
 /// One block's kernel and what waits on it.
@@ -418,17 +423,22 @@ fn start_on_host(
 			.get_or_insert_with(|| Arc::new(client.notebook_session(id))),
 	);
 	kernel.reattach(client);
-	view.kernel.starting = Some(Starting::Host);
 	view.kernel.dead = None;
 	view.kernel.python.clone_from(&chosen);
 	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting a notebook kernel on its host");
-	kernel.send(&NotebookRequest::Start {
+	let request = NotebookRequest::Start {
 		block: id,
 		nonce: client.nonce(),
 		python: chosen.map(|p| p.to_string_lossy().into_owned()),
 		dir: cwd.to_string_lossy().into_owned(),
 		figure_format,
-	});
+	};
+	if kernel.attaching() {
+		view.kernel.starting = Some(Starting::Attach(request));
+	} else {
+		kernel.send(&request);
+		view.kernel.starting = Some(Starting::Host);
+	}
 }
 
 /// Starts block `id`'s kernel on this machine, on a worker.
@@ -599,16 +609,20 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				},
 				NotebookReply::Attached { running: Some(running) } => {
 					// A parked kernel picked up (a reloaded tab): unless one
-					// runs or starts already.
-					if !view.kernel.started() {
+					// runs or starts already. A start waiting on this answer
+					// takes it instead, and its cells run there.
+					let waited = matches!(view.kernel.starting, Some(Starting::Attach(_)));
+					if waited || !view.kernel.started() {
 						tracing::info!(id, python = %running.python, "notebook kernel adopted");
+						view.kernel.starting = None;
 						adopt(&mut view.kernel, &running, host);
 						landed = true;
+						started_now |= waited;
 					}
 				},
 				NotebookReply::Failed(why) => {
 					tracing::warn!(id, error = %why, "notebook session refused");
-					if matches!(view.kernel.starting, Some(Starting::Host)) {
+					if matches!(view.kernel.starting, Some(Starting::Host | Starting::Attach(_))) {
 						view.kernel.starting = None;
 						died = Some((why, false));
 					}
@@ -618,6 +632,16 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				| NotebookReply::Interpreters { .. }
 				| NotebookReply::Done { .. } => {},
 			}
+		}
+		// The session's `Attach` answered without a kernel (or its link
+		// dropped): the start that waited on it goes now.
+		if matches!(view.kernel.starting, Some(Starting::Attach(_)))
+			&& let Some(session) = &view.kernel.session
+			&& !session.attaching()
+			&& let Some(Starting::Attach(request)) = view.kernel.starting.take()
+		{
+			session.send(&request);
+			view.kernel.starting = Some(Starting::Host);
 		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(Starting::Here(rx)) = &view.kernel.starting

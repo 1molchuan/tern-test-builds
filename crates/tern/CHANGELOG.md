@@ -46,6 +46,7 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 - A program that is killed or crashes no longer leaves Ctrl+C typing `9;5u` at the shell prompt
 - Carly's stop button while she's thinking is a centered stop button inside her spinner
 - omp: files read from inside an eval cell show as a framed preview in the cell, instead of raw text spilling below it
+- Notebooks on a remote host: running cells right after opening the notebook no longer kills the kernel with "The kernel … was lost (its Tern restarted)"
 
 ## 0.8.4
 

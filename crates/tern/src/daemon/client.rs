@@ -22,7 +22,7 @@ use std::{
 	path::Path,
 	sync::{
 		Arc, Weak,
-		atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
+		atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering},
 	},
 	time::Duration,
 };
@@ -593,21 +593,24 @@ impl OmpInbox {
 #[derive(Debug, Default)]
 struct NotebookTrack {
 	/// The block whose kernel the session runs.
-	block:   u64,
+	block:     u64,
 	/// The newest kernel event number applied (`None`: none of this
 	/// kernel's yet).
-	seq:     Mutex<Option<u64>>,
+	seq:       Mutex<Option<u64>>,
 	/// Kernel requests the daemon may not have forwarded yet (sent on a
 	/// link that dropped, or while it was down), in order.
-	pending: Mutex<Vec<stencil_notebook::kernel::Request>>,
+	pending:   Mutex<Vec<stencil_notebook::kernel::Request>>,
 	/// A kernel runs (or starts) for the session.
-	live:    AtomicBool,
+	live:      AtomicBool,
 	/// A kernel that ran was lost: its host's Tern restarted.
-	lost:    AtomicBool,
+	lost:      AtomicBool,
+	/// `Attach` requests sent and not answered yet (`Attached`, or a
+	/// `Failed` refusing one).
+	attaching: AtomicUsize,
 	/// Raw kernel events not taken yet.
-	events:  Mutex<VecDeque<stencil_notebook::kernel::Event>>,
+	events:    Mutex<VecDeque<stencil_notebook::kernel::Event>>,
 	/// The other replies not taken yet.
-	replies: Mutex<VecDeque<super::notebook::NotebookReply>>,
+	replies:   Mutex<VecDeque<super::notebook::NotebookReply>>,
 }
 
 impl NotebookTrack {
@@ -651,6 +654,7 @@ impl NotebookTrack {
 				self.events.lock().push_back(event);
 			},
 			NotebookReply::Attached { running: Some(running) } => {
+				self.answered_attach();
 				self.live.store(true, Ordering::Relaxed);
 				let mut pending = self.pending.lock();
 				pending.retain(|r| id_of(r).is_none_or(|id| id > running.seen));
@@ -664,6 +668,7 @@ impl NotebookTrack {
 					.push_back(NotebookReply::Attached { running: Some(running) });
 			},
 			NotebookReply::Attached { running: None } => {
+				self.answered_attach();
 				self.pending.lock().clear();
 				*self.seq.lock() = None;
 				if self.live.swap(false, Ordering::Relaxed) {
@@ -691,18 +696,32 @@ impl NotebookTrack {
 					.lock()
 					.push_back(NotebookReply::Started(result));
 			},
+			NotebookReply::Failed(why) => {
+				// While an `Attach` waits, a refusal answers it.
+				self.answered_attach();
+				self.replies.lock().push_back(NotebookReply::Failed(why));
+			},
 			reply => self.replies.lock().push_back(reply),
 		}
 	}
 
-	/// The `Attach` that picks this session's kernel up on a new connection
-	/// after the last event applied.
-	fn attach(&self) -> super::notebook::NotebookRequest {
-		super::notebook::NotebookRequest::Attach {
+	/// Counts an `Attach` answered.
+	fn answered_attach(&self) {
+		let _ = self
+			.attaching
+			.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+	}
+
+	/// Sends session `id` on `shared` the `Attach` that picks this
+	/// session's kernel up on a new connection after the last event applied.
+	fn send_attach(&self, shared: &Shared, id: u64) {
+		self.attaching.fetch_add(1, Ordering::Relaxed);
+		let attach = super::notebook::NotebookRequest::Attach {
 			block: self.block,
 			nonce: client_nonce(),
 			seq:   *self.seq.lock(),
-		}
+		};
+		send_notebook(shared, id, &attach);
 	}
 }
 
@@ -2078,11 +2097,14 @@ impl Shared {
 			.notebooks
 			.lock()
 			.iter()
-			.filter(|(_, track)| track.live.load(Ordering::Relaxed))
 			.map(|(&id, track)| (id, Arc::clone(track)))
 			.collect();
 		for (id, track) in tracks {
-			send_notebook(self, id, &track.attach());
+			// What the dropped link carried is never answered.
+			track.attaching.store(0, Ordering::Relaxed);
+			if track.live.load(Ordering::Relaxed) {
+				track.send_attach(self, id);
+			}
 		}
 	}
 
@@ -4018,6 +4040,9 @@ impl NotebookSession {
 				self.track.pending.lock().push(kernel.clone());
 			},
 			NotebookRequest::Start { .. } => self.track.live.store(true, Ordering::Relaxed),
+			NotebookRequest::Attach { .. } => {
+				self.track.attaching.fetch_add(1, Ordering::Relaxed);
+			},
 			NotebookRequest::Shutdown | NotebookRequest::Close => {
 				self.track.live.store(false, Ordering::Relaxed);
 				self.track.pending.lock().clear();
@@ -4045,6 +4070,13 @@ impl NotebookSession {
 		self.track.lost.swap(false, Ordering::Relaxed)
 	}
 
+	/// Whether an `Attach` it sent waits for its answer: a `Start` sent now
+	/// would be read as lost by that answer, and a kernel parked on the host
+	/// may come back with it instead.
+	pub fn attaching(&self) -> bool {
+		self.track.attaching.load(Ordering::Relaxed) > 0
+	}
+
 	/// Wakes the window (an answer the driver made up waits).
 	fn wake(&self) {
 		self.link.lock().1.wake();
@@ -4062,8 +4094,10 @@ impl NotebookSession {
 		let id = client.shared.next_notebook.fetch_add(1, Ordering::Relaxed);
 		*link = (id, Arc::clone(&client.shared));
 		link.1.notebooks.lock().insert(id, Arc::clone(&self.track));
+		// The old connection's answers never come.
+		self.track.attaching.store(0, Ordering::Relaxed);
 		if self.track.live.load(Ordering::Relaxed) {
-			send_notebook(&link.1, id, &self.track.attach());
+			self.track.send_attach(&link.1, id);
 		}
 	}
 }

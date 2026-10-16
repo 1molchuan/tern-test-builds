@@ -82,6 +82,14 @@ use stencil_tern::{
 };
 use stencil_window::{ClipboardData, Doc, Image};
 
+/// How long a wait for something a test expects gives it before failing.
+///
+/// These tests run real hosts (a service, its daemon, shells, Python
+/// kernels, iroh endpoints), and a full workspace run loads the machine
+/// enough to slow them several times over: a short wait failed them on load
+/// alone. A missing event still fails, after this.
+const WAIT: Duration = Duration::from_secs(60);
+
 /// The login shell the served account has (`SHELL` of the service, which
 /// its daemon inherits in user mode): not the baked-in zsh, so a pane that
 /// runs it ran the account's shell.
@@ -121,7 +129,7 @@ impl Server {
 
 	/// The first line of its log that `wanted` accepts, once there is one.
 	fn logged(&self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
-		let deadline = Instant::now() + Duration::from_secs(5);
+		let deadline = Instant::now() + WAIT;
 		loop {
 			if let Some(line) = self.log.lock().iter().find(|l| wanted(l)) {
 				return line.clone();
@@ -277,7 +285,7 @@ fn options(dir: &Path, key: &Path) -> Options {
 
 /// Pumps `term` until its text satisfies `done`.
 fn wait_for(term: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) -> String {
-	let deadline = Instant::now() + Duration::from_secs(15);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		term.pump();
 		let text = term.screen().scrollback_text();
@@ -291,7 +299,7 @@ fn wait_for(term: &mut Terminal, what: &str, done: impl Fn(&str) -> bool) -> Str
 
 /// Polls `session` until pane `pane`'s text satisfies `done`.
 fn wait_pane(session: &mut Session, pane: u64, what: &str, done: impl Fn(&str) -> bool) -> String {
-	let deadline = Instant::now() + Duration::from_secs(15);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		let _ = session.poll();
 		let shown = session.pane(pane).expect("the pane");
@@ -314,7 +322,7 @@ fn wait_pane(session: &mut Session, pane: u64, what: &str, done: impl Fn(&str) -
 /// Pumps `term` until its screen holds the finished lens block of a `cat` of
 /// a file ending `file`, and returns the block's role.
 fn wait_block(term: &mut Terminal, file: &str) -> String {
-	let deadline = Instant::now() + Duration::from_secs(15);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		term.pump();
 		let block = term.screen().surfaces().iter().find(|b| {
@@ -351,7 +359,7 @@ fn type_into(session: &mut Session, pane: u64, text: &str) {
 
 /// Collects updates until one satisfies `want`.
 fn wait_update(client: &Client, what: &str, want: impl Fn(&Update) -> bool) -> Vec<Update> {
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + WAIT;
 	let mut seen = Vec::new();
 	loop {
 		seen.extend(client.updates());
@@ -366,7 +374,7 @@ fn wait_update(client: &Client, what: &str, want: impl Fn(&Update) -> bool) -> V
 /// Waits for `client` to receive the screen of pane `pane`, which another
 /// window started, and takes it with `config`.
 fn take(client: &Client, pane: u64, config: &Config) -> Terminal {
-	let deadline = Instant::now() + Duration::from_secs(10);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		if let Some(term) = client.take_terminal(pane, config.clone()) {
 			return term;
@@ -378,7 +386,7 @@ fn take(client: &Client, pane: u64, config: &Config) -> Terminal {
 
 /// Takes `tree`'s events until one satisfies `want`, and returns it.
 fn wait_fs(tree: &FsSession, what: &str, want: impl Fn(&FsEvent) -> bool) -> FsEvent {
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + WAIT;
 	let mut seen = Vec::new();
 	loop {
 		while let Some(event) = tree.try_recv() {
@@ -398,7 +406,7 @@ fn wait_screen(
 	what: &str,
 	want: impl Fn(&ScreenEvent) -> bool,
 ) -> ScreenEvent {
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + WAIT;
 	let mut seen = Vec::new();
 	loop {
 		while let Some(event) = session.try_recv() {
@@ -414,7 +422,7 @@ fn wait_screen(
 
 /// Waits for frames to change `session`'s mirror, and returns the newest.
 fn wait_frame(session: &ScreenSession, what: &str) -> u64 {
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		if let Some(seq) = session.mirror().drain(|_, _| {}) {
 			return seq;
@@ -667,7 +675,7 @@ struct Proxy {
 impl Proxy {
 	/// Waits until a request line starting with `what` came through.
 	fn saw(&self, what: &str) {
-		let deadline = Instant::now() + Duration::from_secs(20);
+		let deadline = Instant::now() + WAIT;
 		while !self.seen.lock().iter().any(|l| l.starts_with(what)) {
 			assert!(
 				Instant::now() < deadline,
@@ -766,7 +774,7 @@ fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_p
 	// The pkarr server takes no record: said once, however often the
 	// service tries again.
 	server.logged("the publish failing", |l| l.contains("cannot publish this host to pkarr"));
-	let deadline = Instant::now() + Duration::from_secs(15);
+	let deadline = Instant::now() + WAIT;
 	while pkarr.publishes.load(Ordering::SeqCst) < 3 {
 		assert!(Instant::now() < deadline, "the service gave up publishing");
 		thread::sleep(Duration::from_millis(50));
@@ -861,7 +869,7 @@ fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
 	std::fs::write(dir.join("tree/sub/deep.txt"), "").expect("write");
 	std::fs::write(dir.join("tree/top.txt"), "").expect("write");
 	let drain = |listing: stencil_tern::daemon::client::Listing| {
-		let deadline = Instant::now() + Duration::from_secs(10);
+		let deadline = Instant::now() + WAIT;
 		let mut entries = Vec::new();
 		loop {
 			let (more, done) = listing.drain();
@@ -1087,7 +1095,7 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 	let source = session.source_of(panes[1]);
 	assert!(matches!(source, Source::Remote(_)), "a remote pane browses its host");
 	let finish = |mut listing: Listing| {
-		let deadline = Instant::now() + Duration::from_secs(10);
+		let deadline = Instant::now() + WAIT;
 		let mut entries = Vec::new();
 		loop {
 			let (more, done) = listing.drain();
@@ -1112,7 +1120,7 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 		type_into(&mut session, pane, "exit\r");
 	}
 	for &pane in &panes {
-		let deadline = Instant::now() + Duration::from_secs(10);
+		let deadline = Instant::now() + WAIT;
 		while session.pane(pane).is_some_and(|p| p.exited.is_none()) {
 			assert!(Instant::now() < deadline, "the shell never exited");
 			let _ = session.poll();
@@ -1155,7 +1163,7 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 	wait_pane(&mut session, pane, "the shell's variables", |t| t.contains("vars[1 1]"));
 
 	type_into(&mut session, pane, "exit\r");
-	let deadline = Instant::now() + Duration::from_secs(10);
+	let deadline = Instant::now() + WAIT;
 	while session.pane(pane).is_some_and(|p| p.exited.is_none()) {
 		assert!(Instant::now() < deadline, "the shell never exited");
 		let _ = session.poll();
@@ -1331,14 +1339,23 @@ fn run_and_report_dir(app: &mut Tern, pane: u64, line: &str) {
 
 /// Polls and renders `app` until `probe` finds something.
 fn view_until<T>(app: &mut Tern, what: &str, mut probe: impl FnMut(&mut Tern) -> Option<T>) -> T {
-	let deadline = Instant::now() + Duration::from_secs(20);
+	let deadline = Instant::now() + WAIT;
 	loop {
 		app.poll();
 		app.render();
 		if let Some(found) = probe(app) {
 			return found;
 		}
-		assert!(Instant::now() < deadline, "waited for {what}");
+		if Instant::now() >= deadline {
+			let toasts: Vec<String> = app
+				.ui
+				.query_all(".toast")
+				.unwrap_or_default()
+				.into_iter()
+				.map(|n| app.ui.text_content(n))
+				.collect();
+			panic!("waited for {what}; notebooks: {}; toasts: {toasts:?}", view::notebook::state(app));
+		}
 		thread::sleep(Duration::from_millis(20));
 	}
 }
@@ -1947,7 +1964,7 @@ mod system {
 
 	/// Waits until `records` (read afresh each time) satisfy `done`.
 	fn wait_records(what: &str, done: impl Fn(&[Record]) -> bool) -> Vec<Record> {
-		let deadline = Instant::now() + Duration::from_secs(10);
+		let deadline = Instant::now() + WAIT;
 		loop {
 			let records = tern_records();
 			if done(&records) {
