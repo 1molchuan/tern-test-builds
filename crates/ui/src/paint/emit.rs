@@ -2420,19 +2420,19 @@ mod tests {
 	}
 
 	/// A box clipping one axis (`overflow-x: auto`) more than a million px
-	/// down a block pulled up into view, as a figure deep in a long chat
-	/// transcript.
+	/// down a terminal block pulled up into view, as a figure deep in a long
+	/// chat transcript.
 	const FAR_CSS: &str = "body{margin:0;background:#fff}
-		.view{position:absolute;left:0;top:0;width:300px;height:200px;overflow:hidden;
-			mask-image:linear-gradient(#000,#000)}
+		.view{position:absolute;left:0;top:0;width:300px;height:200px;overflow:hidden}
 		.block{position:absolute;left:0;right:0;top:-1200000px}
 		.spacer{height:1200000px}
 		.strip{overflow-x:auto;scrollbar-width:none}
-		.ink{width:100px;height:40px;background:#00c}";
+		.ink{position:relative;width:100px;height:40px;background:#00c}";
 
 	/// A box that clips only one axis paints its content however far from
-	/// the origin of its coordinate space it sits: the unclipped axis spans
-	/// around the box, not around that origin.
+	/// the origin of its coordinate space it sits (here a windowed fragment
+	/// root's own space): the unclipped axis spans around the box, not
+	/// around that origin.
 	#[test]
 	fn one_axis_clips_far_from_the_origin_paint_their_content() {
 		let Ok(gpu) = gfx::Gpu::new() else {
@@ -2452,8 +2452,8 @@ mod tests {
 			n
 		};
 		let view = el(&mut doc, body, "view");
-		doc.set_fragment(view, true);
 		let block = el(&mut doc, view, "block");
+		doc.set_windowed_fragment(block, true);
 		el(&mut doc, block, "spacer");
 		let strip = el(&mut doc, block, "strip");
 		el(&mut doc, strip, "ink");
