@@ -317,12 +317,8 @@ html.lay-rail.tabs-h #tabbar {
 	.sub {
 		display: none;
 	}
-	.mk {
-		display: inline-flex;
-		align-items: center;
-		flex: none;
-		margin-left: -7px;
-	}
+	/* the shortcut (tabbar.rs meta) shows in rail's column alone */
+	.mk,
 	.hint {
 		display: none;
 	}
@@ -566,9 +562,12 @@ html.lay-rail {
 			gap: 1px;
 		}
 		.mk.keys {
+			display: inline-flex;
+			align-items: center;
 			flex: 0 10000000 auto;
 			min-width: 0;
 			height: 16px;
+			margin-left: -7px;
 			flex-wrap: wrap;
 			align-content: flex-start;
 			overflow: hidden;
@@ -768,10 +767,11 @@ html.lay-float {
 /* ---------- tiles: every pane its own card on the glass, 6px apart;
    tabs as text in a 40px bar with the pane tools, 6px clear of the
    window's top and the cards like the cards' own gaps; the tabs clear
-   the traffic lights (--tl-inset, window px). Crowded tabs shrink to
-   120px, then scroll; a tab is never narrower, as in Chrome (a `width`
-   floor would let shorter tabs keep their own width, but sizes the strip
-   to the floors, leaving the bar's free space unused) */
+   the traffic lights (--tl-inset, window px). A tab is as wide as its
+   title, as in float; crowded tabs scroll rather than shrink. Shrinking
+   needs a floor or tabs squeeze down to their icons, and none is "its own
+   width, at most N": a `min-width` pads short titles out to N, a `width`
+   (with `flex-basis: content`) sizes the strip to the floors */
 html.lay-tiles {
 	#tabbar {
 		top: 0;
@@ -784,7 +784,7 @@ html.lay-tiles {
 		align-self: stretch;
 	}
 	.tt {
-		min-width: 120px;
+		flex: none;
 	}
 	.tb-add {
 		margin-left: 2px;

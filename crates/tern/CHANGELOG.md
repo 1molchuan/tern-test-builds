@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Tabs
+
+- Tiles and Float tabs fit their titles without trailing empty space; crowded Tiles tabs scroll at full width instead of shrinking first
+
 ### Fixed
 
 #### omp & agent chats
