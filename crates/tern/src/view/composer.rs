@@ -19,6 +19,7 @@
 //! | ⇧ ↑/↓ (visual line), ⇧⌘ ↑/↓ (text) | extend the selection |
 //! | ↑/↓ | the drawn line above or below (the program wraps at its own width); on the first or last line, and while a list is open at the caret, the program's |
 //! | ⌘←/⌘→, Home/End | the drawn line's start or end |
+//! | ⌘↑/⌘↓ | the text's start or end; already there, the previous or next prompt |
 //! | ⌘A | select all |
 //! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
 //! | ⌘Z or ⌃Z | undo |
@@ -40,8 +41,9 @@
 //!
 //! Alt and the Windows/Super key chords stay the program's and the app's.
 //!
-//! Without a selection only the selecting keys and the drawn-line moves are
-//! Tern's; the rest stay the program's (its word and text moves, ⌃X, and on
+//! Without a selection only the selecting keys, the drawn-line moves and
+//! the moves to the text's start or end are Tern's; the rest stay the
+//! program's (its word moves, ⌃X, and on
 //! PCs Ctrl+C, Ctrl+V and Ctrl+Backspace), and so does every key while it edits
 //! in Vim mode or when the composer is empty. On Apple keyboards ⌃A stays the
 //! program's line start; `"ctrl+a": "edit.select_all"` in `keybinds` makes it

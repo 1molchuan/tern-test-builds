@@ -20,6 +20,17 @@ note, each `### <kind>` merged across versions (`src/changelog.rs`).
 
 - Windows: files dragged out of Tern into other apps, or onto a web page in a pane, now open there
 - iPad with a keyboard: the editor's shortcuts show and use ⌘ as on the Mac, and ⌃-click opens the context menu
+- Float layout: with many tabs open, the tab pill stays inside the window, its tabs scroll, and the tab you open scrolls into view
+- Float layout with islands: the top of the window takes clicks again, so Settings' close button works
+- Float layout with compact: no empty strip stays at the top while the tab pill is hidden
+- ⌘T from a pane in a worktree omp created opens the new tab at the repository root, not inside that temporary worktree
+- macOS: a palm or stray finger no longer opens or jolts the tab peek while you scroll with two fingers
+- Text in `git branch`, `git status` and other command lists can be selected and copied
+- omp: ⌘↑ and ⌘↓ in the composer move to the start or end of the message instead of scrolling the chat
+- omp: starting a list with `-` under a line no longer shows that line as a heading while you type
+- Agent chats: the queued-messages list reads "2 queued" instead of a "2" that looked like the first message's number
+- omp: turn markers on a chat's scrollbar stay put while you scroll instead of jumping and drifting
+- Carly no longer gets stuck on "Thinking…" when you ask her something while she is finishing other work
 
 ## 0.8.4
 

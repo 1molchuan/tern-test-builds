@@ -2158,16 +2158,24 @@ impl View {
 
 	/// omp's prompts (the `omp.user` blocks of `main`) as the scrollbar
 	/// marks of the surface's block ([`stencil_termview::Grid::set_marks`]):
-	/// each one's top in `main` (exact when drawn, else estimated as
-	/// [`View::offset`] does) and its text. `None` while they are as last
+	/// each one's top in `main` and its text. `None` while they are as last
 	/// reported.
+	///
+	/// In step with `main`, every top comes off the ruler ([`View::ruler`]):
+	/// the extents the last layout measured, the drawn blocks' included,
+	/// which the host lays the block out and holds its viewport by. A
+	/// prompt keeps its mark as its block is mounted and released, and the
+	/// marks move only when that ruler does (a box's own position would
+	/// differ by its top margin and any transform, and be read off a layout
+	/// newer than the ruler). Out of step, a drawn prompt is read off its
+	/// box and the others are estimated.
 	pub fn marks<A: 'static>(&self, ui: &mut Ui<A>, surface: &Surface) -> Option<Vec<Mark>> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
 		st.publish(ui);
 		let doc = surface.doc();
 		let main = st.regions[0];
-		let origin = ui.rect(main).y;
+		let mut origin = None;
 		let top = st.spacing.1;
 		let main_node = doc.get("main");
 		let ids = main_node.map_or(&[][..], Node::children);
@@ -2195,11 +2203,17 @@ impl View {
 			let Some(node) = doc.get(id) else {
 				continue;
 			};
-			let top = st
+			let drawn = st
 				.nodes
 				.get(&**id)
-				.filter(|m| ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main))
-				.map_or(below, |m| ui.rect(m.el).y - origin);
+				.filter(|m| !in_step && ui.contains(m.el) && ui.ancestors(m.el).any(|a| a == main));
+			let top = match drawn {
+				Some(m) => {
+					let origin = *origin.get_or_insert_with(|| ui.rect(main).y);
+					ui.rect(m.el).y - origin
+				},
+				None => below,
+			};
 			match st.prompts.get_mut(n) {
 				Some(p) if p.id == *id => {
 					if p.subtree != node.subtree() {

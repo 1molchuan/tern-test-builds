@@ -69,7 +69,8 @@
 		inset 0 1px 0 var(--l1),
 		inset 0 -1px 0 var(--l1);
 }
-.sf-chat-console .sf-card[data-role='omp.user']:not(:first-child) {
+.sf-chat-console .sf-card[data-role='omp.user']:not(:first-child),
+.sf-chat-console.sf-main > .sf-card[data-role='omp.user'] {
 	margin-top: 4px;
 }
 .sf-chat-console .sf-card[data-role='omp.user'] > .sf-card-body {

@@ -44,6 +44,13 @@
 .sf-block-body .sf-card-body {
 	padding-left: 12px;
 }
+/* a block's lists (git branch, git status, ls…) show output, not choices: no
+   program listens to a finished command (kinds/block.rs), so their rows select
+   and copy as text like the raw output instead of opting out as a picker's do */
+.sf-block-body .sf-list {
+	user-select: text;
+	-webkit-user-select: text;
+}
 /* a command's output rows (`role:"output"`, build.make): lines of output, not
    choices, so they select as text, ignore the pointer and wrap instead of
    losing their ends (a virtual list keeps one line per row) */

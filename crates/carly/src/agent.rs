@@ -2,7 +2,9 @@
 //! what the window hears back.
 //!
 //! The [`Agent`] lives on the window's thread. Work goes through a queue run
-//! one job at a time (a prompt settles on its `prompt_result`); the child
+//! one job at a time, each after the run under way ends (a prompt settles on
+//! its `prompt_result`, a run omp starts without one once the agent yields),
+//! so each run starts and ends as one turn; the child
 //! starts with the first job and stops after [`Config::idle`] with nothing to
 //! do. What omp says comes back from [`Agent::poll`] as [`Event`]s: the visible
 //! turn's reply and tool steps, the host's tool calls to run and answer
@@ -590,14 +592,13 @@ impl Agent {
 		}
 		self.ensure_child();
 		let id = self.id();
-		let waits_for_turn = matches!(
-			self.queue.front(),
-			Some(Job::NewSession | Job::Messages | Job::Prompt(_, Origin::Flush))
-		);
+		// Every job waits for the run under way (the voice's, or one omp woke
+		// for on its own) to end: a prompt joining it would settle that run as
+		// its own, and the window would never hear the run end.
 		let Some(child) = self
 			.child
 			.as_mut()
-			.filter(|c| c.job.is_none() && (!waits_for_turn || c.turn.is_none()))
+			.filter(|c| c.job.is_none() && c.turn.is_none())
 		else {
 			return;
 		};
@@ -606,7 +607,15 @@ impl Agent {
 		};
 		let frame = match &mut job {
 			Job::Prompt(message, origin) => {
-				let mut frame = json!({ "id": id, "type": "prompt", "message": message.text });
+				// A run omp started whose `agent_start` is still on its way takes
+				// the prompt as a follow-up instead of refusing it, and becomes
+				// its turn.
+				let mut frame = json!({
+					"id": id,
+					"type": "prompt",
+					"message": message.text,
+					"streamingBehavior": "followUp",
+				});
 				// The settling job keeps its text, not the images' bytes.
 				let images: Vec<Value> = std::mem::take(&mut message.images)
 					.into_iter()
@@ -614,10 +623,6 @@ impl Agent {
 					.collect();
 				if !images.is_empty() {
 					frame["images"] = Value::Array(images);
-				}
-				// A voice turn may be streaming: this one follows it.
-				if child.turn.is_some() {
-					frame["streamingBehavior"] = json!("followUp");
 				}
 				tracing::debug!(origin = ?origin, "carly prompt sent");
 				frame
@@ -880,6 +885,7 @@ impl Agent {
 			let Some((_, job)) = child.job.take() else {
 				return;
 			};
+			let local = frame.pointer("/data/agentInvoked").and_then(Value::as_bool) == Some(false);
 			match job {
 				Job::NewSession => {
 					if ok && frame.pointer("/data/cancelled").and_then(Value::as_bool) != Some(true) {
@@ -902,10 +908,12 @@ impl Agent {
 					};
 					self.events.push(Event::History(history));
 				},
-				Job::Prompt(_, origin) if !ok => {
+				// Refused, or handled by omp without the agent (no
+				// `prompt_result` follows `agentInvoked: false`).
+				Job::Prompt(_, origin) if !ok || local => {
 					child.deadline = None;
 					let turn = child.turn.take();
-					self.settle(origin, turn, Some(error()));
+					self.settle(origin, turn, (!ok).then(error));
 				},
 				// Accepted: it settles on its `prompt_result`.
 				job @ Job::Prompt(..) => child.job = Some((id.to_owned(), job)),
@@ -1062,16 +1070,20 @@ impl Agent {
 		self.events.push(Event::Tool(id, label, state));
 	}
 
-	/// A run ended: a voice turn settles on its terminal end (a prompt's
-	/// waits for its `prompt_result`).
+	/// A run ended: a voice turn (or one omp started on its own) settles once
+	/// the agent yields (a later wake for queued input or a background result
+	/// starts a run of its own), even while a fetch or reset waits for its
+	/// response; a prompt's waits for its `prompt_result`.
 	fn agent_end(&mut self, frame: &Value) {
-		if frame.get("isTerminal").and_then(Value::as_bool) == Some(false) {
+		let flag = |key: &str| frame.get(key).and_then(Value::as_bool);
+		// omps before `yielded` marked only their terminal ends.
+		if !flag("yielded").unwrap_or_else(|| flag("isTerminal") != Some(false)) {
 			return;
 		}
 		let Some(child) = &mut self.child else {
 			return;
 		};
-		if child.job.is_some() {
+		if matches!(child.job, Some((_, Job::Prompt(..)))) {
 			return;
 		}
 		if let Some(turn) = child.turn.take() {
@@ -1391,9 +1403,10 @@ pub(crate) mod tests {
 	/// reads to `$CARLY_FAKE_LOG`, accepts commands with an id, and answers
 	/// prompts by what they say: `use-tool` streams tool events and calls
 	/// `read_block`, `remember` calls `memory_write`, `crash` dies saying why,
-	/// `alert-me` reports a failure, `heartbeat` is all clear, and anything
-	/// else gets `Hello there` in two parts. `get_messages` answers with the
-	/// conversation of those plain prompts so far.
+	/// `alert-me` reports a failure, `heartbeat` is all clear, `local-only` is
+	/// handled without the agent (no `prompt_result`, as omp's slash commands
+	/// are), and anything else gets `Hello there` in two parts. `get_messages`
+	/// answers with the conversation of those plain prompts so far.
 	pub const FAKE_OMP: &str = r#"
 log="$CARLY_FAKE_LOG"
 echo "args: $*" >> "$log"
@@ -1430,6 +1443,11 @@ while IFS= read -r line; do
 	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
 	case $line in
 	*'"type":"prompt"'*)
+		case $line in
+		*local-only*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true,\"data\":{\"agentInvoked\":false}}"
+			continue ;;
+		esac
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"prompt\",\"success\":true}"
 		case $line in
 		*crash*) echo "Error: boom" >&2; exit 1 ;;
@@ -1945,6 +1963,95 @@ done
 		)]);
 		assert!(!fake.carly.busy());
 		assert!(!fake.carly.running());
+	}
+
+	#[test]
+	fn a_run_omp_starts_on_its_own_ends_before_the_next_question_starts() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", Vec::new(), "");
+		fake.settled();
+		// omp wakes after the prompt's result (`sessionSettled: false`): a run
+		// with no prompt of Carly's in flight, shown as the voice's.
+		fake.carly.frame(json!({"type": "agent_start"}));
+		fake
+			.carly
+			.frame(json!({"type": "message_update", "messageId": "w",
+			"assistantMessageEvent": {"type": "text_delta", "delta": "Noted"}}));
+		fake.carly.ask("btw, what changed?", Vec::new(), "");
+		// The question waits for that run instead of joining it: joined, the
+		// run settled as the question's and the window's turn for it never
+		// ended, thinking forever.
+		let child = fake.carly.child.as_ref().expect("omp runs");
+		assert!(child.job.is_none(), "the question was sent into the run");
+		assert!(fake.carly.busy());
+		fake
+			.carly
+			.frame(json!({"type": "agent_end", "isTerminal": true}));
+		let asked = |e: &Event| matches!(e, Event::Done(Origin::User, ..));
+		let events = fake.until(|_, events| events.iter().any(asked));
+		let turns: Vec<&Event> = events
+			.iter()
+			.filter(|e| matches!(e, Event::Started(_) | Event::Done(..)))
+			.collect();
+		assert_eq!(turns, [
+			&Event::Started(Origin::Voice),
+			&Event::Done(Origin::Voice, String::from("Noted"), None),
+			&Event::Started(Origin::User),
+			&Event::Done(Origin::User, String::from("Hello there"), None),
+		]);
+		assert!(!fake.carly.busy());
+	}
+
+	#[test]
+	fn a_run_omp_starts_during_a_fetch_settles_on_its_end() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", Vec::new(), "");
+		fake.settled();
+		fake.carly.history();
+		let job = fake.carly.child.as_ref().and_then(|c| c.job.as_ref());
+		assert!(matches!(job, Some((_, Job::Messages))), "the fetch is in flight");
+		fake.carly.frame(json!({"type": "agent_start"}));
+		fake
+			.carly
+			.frame(json!({"type": "agent_end", "isTerminal": true}));
+		let events = fake.until(|agent, events| {
+			!agent.busy() && events.iter().any(|e| matches!(e, Event::History(_)))
+		});
+		assert!(events.contains(&Event::Done(Origin::Voice, String::new(), None)), "{events:?}");
+	}
+
+	#[test]
+	fn a_run_without_a_prompt_ends_when_the_agent_yields() {
+		let mut fake = Fake::new();
+		fake.carly.ask("hi", Vec::new(), "");
+		fake.settled();
+		fake.carly.frame(json!({"type": "agent_start"}));
+		// A retry goes on with the same run.
+		fake
+			.carly
+			.frame(json!({"type": "agent_end", "isTerminal": false, "yielded": false}));
+		assert!(fake.carly.busy());
+		fake.carly.frame(json!({"type": "agent_start"}));
+		// Waiting only for a background result ends it: the result wakes a run
+		// of its own.
+		fake
+			.carly
+			.frame(json!({"type": "agent_end", "isTerminal": false, "yielded": true,
+			"awaitingAsyncWork": true}));
+		assert!(!fake.carly.busy());
+		assert_eq!(fake.carly.poll(Instant::now()), vec![
+			Event::Started(Origin::Voice),
+			Event::Done(Origin::Voice, String::new(), None),
+		]);
+	}
+
+	#[test]
+	fn a_prompt_omp_handles_without_the_agent_settles_on_its_response() {
+		let mut fake = Fake::new();
+		fake.carly.ask("local-only", Vec::new(), "");
+		let events = fake.settled();
+		assert_eq!(events.last(), Some(&Event::Done(Origin::User, String::new(), None)));
+		assert!(!fake.carly.busy());
 	}
 
 	#[test]

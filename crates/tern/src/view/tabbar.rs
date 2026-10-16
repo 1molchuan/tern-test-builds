@@ -702,14 +702,37 @@ pub fn sync(app: &mut Tern) {
 	let rows = tab_rows(app, app.session.space);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
-		if before.as_ref().is_none_or(|old| old.len() != rows.len()) {
+		let counted = before.as_ref().is_none_or(|old| old.len() != rows.len());
+		if counted {
 			tracing::debug!(count = rows.len(), "tab views changed");
 		}
+		let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map(|r| r.id);
+		let selected = before.as_deref().and_then(active) != active(&rows);
 		sync_tabs(app, &rows, before.as_deref());
+		if counted || selected {
+			reveal_active(app, &rows);
+		}
 		app.tabbar.shown = Some(rows);
 	}
 	fit_faces(app);
 	sync_line(app);
+}
+
+/// Scrolls the strip to the active tab where its tabs overflow it (float,
+/// studio and rail scroll them): a tab opened or picked past its edge
+/// comes into view. Only when the active tab or the tab count changes, so
+/// a strip the user scrolled stays put while titles update.
+fn reveal_active(app: &mut Tern, rows: &[TabRow]) {
+	let Some(item) = rows
+		.iter()
+		.position(|r| r.on)
+		.and_then(|i| app.tabbar.items.get(i))
+	else {
+		return;
+	};
+	let root = item.root;
+	app.ui
+		.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
 }
 
 /// What the status line shows in place of the terminal's for a focused
@@ -818,8 +841,8 @@ fn sync_image(app: &mut Tern, facts: &stencil_editor::ImageFacts) {
 	ui.set_text(size, &format!("{:.0}%", facts.zoom));
 }
 
-/// Marks the strip `.over` while its tabs overflow it (the studio layout
-/// fades its far edge); every frame, as the window resizes.
+/// Marks the strip `.over` while its tabs overflow it (the studio and float
+/// layouts fade its far edge); every frame, as the window resizes.
 pub fn follow(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_follow").entered();
 	let host = app.tabbar.tabs;
@@ -842,11 +865,15 @@ pub fn typed(app: &mut Tern) {
 
 /// Sets `.tb-in.tn-typing` when it changes: on the pill itself, as a class
 /// on `html` would re-match every element's selectors at each burst of
-/// typing.
+/// typing; and on the stage, which (compact) reclaims the bar's strip while
+/// the pill is hidden (`styles/layouts.css`).
 fn set_typing(app: &mut Tern, on: bool) {
 	if app.tabbar.typing != on {
 		app.tabbar.typing = on;
 		app.ui.toggle_class(app.tabbar.inner, "tn-typing", on);
+		let stage = app.stage.root();
+		app.ui.toggle_class(stage, "tn-typing", on);
+		app.ui.toggle_class(app.tabbar.bar, "tn-typing", on);
 	}
 }
 

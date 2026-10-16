@@ -153,8 +153,9 @@ pub enum Plan {
 ///
 /// With no selection, only the operations that start one apply (extending
 /// moves, select all), and the drawn-line moves (↑/↓ while there is a line
-/// to reach, a line's start and end); everything else is the program's own
-/// editing, and so is ↑ on the first line and ↓ on the last (omp's
+/// to reach, a line's start and end), and the moves to the text's start
+/// and end while the caret is elsewhere; everything else is the program's
+/// own editing, and so is ↑ on the first line and ↓ on the last (omp's
 /// history). With one, moves collapse it, and
 /// deletes, typing, cut and copy act on it. An empty text has nothing to
 /// select: every key stays the program's (omp's ⇧↑ recalls a queued message
@@ -207,6 +208,13 @@ pub fn plan(
 			},
 			(false, None) if m.is_drawn() => {
 				drawn(cursor.min(len), m).map(|to| Plan::Caret(to.min(len)))
+			},
+			// ⌘↑/⌘↓ (Ctrl+Home/End): the text's start or end, as a text
+			// field's; already there, the key goes on (the app's prompt
+			// jumps).
+			(false, None) if matches!(m, Motion::DocStart | Motion::DocEnd) => {
+				let to = step(text, cursor.min(len), m);
+				(to != cursor.min(len)).then_some(Plan::Caret(to))
 			},
 			(false, None) => None,
 		};
@@ -345,6 +353,18 @@ mod tests {
 		);
 		assert_eq!(run(t2, 2, None, cmd(EditCommand::MoveUp { extend: false })), None);
 		assert_eq!(run(t2, 10, None, cmd(EditCommand::MoveDown { extend: false })), None);
+		// ⌘↑/⌘↓ reach the text's start and end; already there, they pass on.
+		assert_eq!(
+			run(t2, 10, None, cmd(EditCommand::MoveDocStart { extend: false })),
+			Some(Plan::Caret(0))
+		);
+		assert_eq!(
+			run(t2, 2, None, cmd(EditCommand::MoveDocEnd { extend: false })),
+			Some(Plan::Caret(13))
+		);
+		assert_eq!(run(t2, 0, None, cmd(EditCommand::MoveDocStart { extend: false })), None);
+		assert_eq!(run(t2, 13, None, cmd(EditCommand::MoveDocEnd { extend: false })), None);
+		assert_eq!(run("", 0, None, cmd(EditCommand::MoveDocStart { extend: false })), None);
 		// The program keeps its own editing.
 		for c in [
 			EditCommand::MoveLeft { extend: false },

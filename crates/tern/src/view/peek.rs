@@ -1773,6 +1773,74 @@ mod tests {
 	}
 
 	#[test]
+	fn three_fingers_open_the_peek_unless_turned_off_or_two_fingers_scroll() {
+		use ScrollPhase::{Began, Changed, Ended};
+		use stencil_ui::{InputEvent, Modifiers, Ui};
+
+		let app_with = |three_finger_swipes| {
+			let settings = crate::settings::Settings {
+				shell: String::from("/bin/sh"),
+				three_finger_swipes,
+				..Default::default()
+			};
+			let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+			app.session.set_wake(std::sync::Arc::new(|| {}));
+			app.ui.set_viewport(1280.0, 800.0, 1.0);
+			app.render();
+			app.ui.update(1000.0);
+			app
+		};
+		let (x, y) = (640.0, 20.0);
+		let fingers = |dy, phase| InputEvent::FingerSwipe { x, y, dx: 0.0, dy, phase };
+		let pad = |dy, phase| InputEvent::Wheel {
+			x,
+			y,
+			dx: 0.0,
+			dy,
+			precise: true,
+			phase,
+			momentum: ScrollPhase::None,
+			mods: Modifiers::default(),
+		};
+		let play = |app: &mut Tern, events: &[InputEvent]| {
+			for ev in events {
+				Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev.clone());
+			}
+		};
+		let swipe =
+			[fingers(0.0, Began), fingers(80.0, Changed), fingers(80.0, Changed), fingers(0.0, Ended)];
+
+		let mut app = app_with(true);
+		play(&mut app, &swipe);
+		assert_eq!(app.peek.level, Level::Peek, "three fingers down open the peek");
+
+		// A palm beside two fingers scrolling: the touches' centroid travels
+		// far, yet nothing opens or moves.
+		let mut app = app_with(true);
+		play(&mut app, &[
+			pad(6.0, Began),
+			fingers(0.0, Began),
+			pad(30.0, Changed),
+			fingers(30.0, Changed),
+			pad(60.0, Changed),
+			fingers(60.0, Changed),
+			pad(0.0, Ended),
+			fingers(60.0, Changed),
+			fingers(0.0, Ended),
+		]);
+		assert_eq!(app.peek.level, Level::Closed);
+		assert_eq!(app.peek.pos, 0.0, "the stage never followed");
+
+		// Settings › Terminal › Scrolling › Three-finger swipes off: neither
+		// following fingers nor a discrete swipe opens it.
+		let mut app = app_with(false);
+		play(&mut app, &swipe);
+		play(&mut app, &[InputEvent::Swipe { x, y, direction: SwipeDirection::Down }]);
+		assert_eq!(app.peek.level, Level::Closed);
+		assert_eq!(app.peek.pos, 0.0);
+	}
+
+	#[test]
 	fn arrows_go_to_the_nearest_block_that_way_and_flow_across_rows() {
 		// Row one: a tab split left (0) | stacked right (1 over 2), then a
 		// lone block (3). Row two: a lone block (4) under the split tab.

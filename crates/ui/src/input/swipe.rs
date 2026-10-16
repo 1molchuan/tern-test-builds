@@ -22,13 +22,17 @@
 //! swipe) and whatever scrolls under them (three fingers never scroll): the
 //! element under the pointer is offered a `Began`, and a claimed swipe
 //! reports its travel along its direction as progress and commits or
-//! springs back by the same rules. Travel made while two fingers scroll (a
-//! phased precise scroll gesture that moved and has not ended) does not
-//! count: a palm beside them makes the third touch. Discrete swipes
-//! (three-finger `swipeWithEvent:`) are a lone `Ended` with progress 1,
-//! except the one AppKit may send after a claimed three-finger swipe, which
-//! is swallowed. With [`Document::finger_swipes`] off neither kind is
-//! offered. Scroll-made swipes are [`SwipeKind::Scroll`], the others
+//! springs back by the same rules. Three touches two fingers scroll during
+//! (a phased precise scroll gesture that moved and has not ended) are no
+//! swipe for as long as they stay down ([`two_fingers`]): a palm or a
+//! resting finger beside the scrolling ones makes the third touch, so
+//! touches landing mid-scroll are never judged, a scroll starting under
+//! touches being judged drops them, and one starting under a claimed swipe
+//! ends it `Canceled`. Discrete swipes (three-finger `swipeWithEvent:`) are
+//! a lone `Ended` with progress 1, except the one AppKit may send after a
+//! claimed three-finger swipe, which is swallowed, and any while two fingers
+//! scroll. With [`Document::finger_swipes`] off neither kind is offered.
+//! Scroll-made swipes are [`SwipeKind::Scroll`], the others
 //! [`SwipeKind::Fingers`].
 //!
 //! A claimed swipe of either kind always ends at its claimant, `Ended` or
@@ -111,12 +115,15 @@ pub(super) enum Fingers {
 	/// No three-finger gesture, or one nobody claimed.
 	#[default]
 	Idle,
-	/// Moving, not yet judged: travel since they landed or two fingers last
-	/// scrolled (finger convention: positive right / down).
+	/// Moving, not yet judged: travel since they landed (finger convention:
+	/// positive right / down).
 	Watching {
 		/// Summed travel.
 		travel: [f32; 2],
 	},
+	/// Touches two fingers scrolled during (a palm or a resting finger
+	/// beside them): no swipe until they lift.
+	Scrolled,
 	/// A claimed swipe.
 	Claimed {
 		/// The element it was offered at.
@@ -255,16 +262,35 @@ const fn scrolling(was: bool, wheel: &Wheel) -> bool {
 		}
 }
 
-/// Before `Wheel` dispatch: follows the gesture's phases (noting whether two
-/// fingers scroll, see [`fingers`]), and routes the events of a claimed
-/// swipe (reporting its progress and end) and the momentum after one. A
-/// claimed swipe always ends: momentum without the fingers' end ends it as
-/// their lift would have, and a new gesture or a mouse wheel before its end
-/// cancels it. Returns true when the event belongs to the swipe and is not
-/// a scroll.
-pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
+/// Before `Wheel` dispatch: notes whether two fingers scroll on the trackpad
+/// after `wheel`. While they do, the three touches on it are the scrolling
+/// fingers and a palm or resting finger beside them, never a swipe: touches
+/// still being judged are dropped ([`Fingers::Scrolled`]) and a swipe they
+/// claimed ends `Canceled`. Returns whether a handler ran.
+pub(super) fn two_fingers<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
 	let doc: &mut Document = ui_of(app);
 	doc.input.two_fingers = scrolling(doc.input.two_fingers, wheel);
+	if !doc.input.two_fingers {
+		return false;
+	}
+	let state = doc.input.fingers;
+	match state {
+		Fingers::Watching { .. } | Fingers::Claimed { .. } => {
+			doc.input.fingers = Fingers::Scrolled;
+			cancel_fingers(app, ui_of, state, wheel.pos)
+		},
+		Fingers::Idle | Fingers::Scrolled | Fingers::Ended => false,
+	}
+}
+
+/// Before `Wheel` dispatch, after [`two_fingers`]: follows the gesture's
+/// phases, and routes the events of a claimed swipe (reporting its progress
+/// and end) and the momentum after one. A claimed swipe always ends:
+/// momentum without the fingers' end ends it as their lift would have, and
+/// a new gesture or a mouse wheel before its end cancels it. Returns true
+/// when the event belongs to the swipe and is not a scroll.
+pub(super) fn track<A: 'static>(app: &mut A, ui_of: UiOf<A>, wheel: &Wheel) -> bool {
+	let doc: &mut Document = ui_of(app);
 	let mouse = wheel.phase == ScrollPhase::None && wheel.momentum == ScrollPhase::None;
 	if mouse || !wheel.precise {
 		let state = std::mem::replace(&mut doc.input.swipe, Track::Idle);
@@ -417,8 +443,8 @@ pub(super) fn offer<A: 'static>(
 
 /// A discrete swipe of the fingers in `direction` at `pos` over `hit`: a
 /// lone `Ended` with progress 1 (swallowed right after a claimed
-/// three-finger swipe, which it repeats; ignored with
-/// [`Document::finger_swipes`] off).
+/// three-finger swipe, which it repeats; ignored while two fingers scroll
+/// or with [`Document::finger_swipes`] off).
 pub(super) fn discrete<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -431,7 +457,8 @@ pub(super) fn discrete<A: 'static>(
 		doc.input.fingers = Fingers::Idle;
 		return true;
 	}
-	if !doc.finger_swipes {
+	if !doc.finger_swipes || doc.input.two_fingers || matches!(doc.input.fingers, Fingers::Scrolled)
+	{
 		return false;
 	}
 	let target = hit.unwrap_or_else(|| doc.root());
@@ -473,7 +500,12 @@ pub(super) fn fingers<A: 'static>(
 	};
 	match (phase, state) {
 		(ScrollPhase::Began, _) => {
-			doc.input.fingers = Fingers::Watching { travel: [0.0; 2] };
+			// Touches landing beside two scrolling fingers: a palm.
+			doc.input.fingers = if doc.input.two_fingers {
+				Fingers::Scrolled
+			} else {
+				Fingers::Watching { travel: [0.0; 2] }
+			};
 			// Fingers landing again cancel a swipe that never saw its end.
 			cancel_fingers(app, ui_of, state, pos)
 		},
@@ -482,13 +514,7 @@ pub(super) fn fingers<A: 'static>(
 				doc.input.fingers = Fingers::Idle;
 				return false;
 			}
-			// A palm beside two scrolling fingers is the third touch: only
-			// travel made while nothing scrolls counts.
-			let travel = if doc.input.two_fingers {
-				[0.0; 2]
-			} else {
-				[travel[0] + delta[0], travel[1] + delta[1]]
-			};
+			let travel = [travel[0] + delta[0], travel[1] + delta[1]];
 			if travel[0].hypot(travel[1]) < FINGERS_DECIDE {
 				doc.input.fingers = Fingers::Watching { travel };
 				return false;

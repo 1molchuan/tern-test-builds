@@ -238,9 +238,10 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 				);
 			if i == 0 && total > 1 {
 				row = row.child(
-					ui::badge(total.to_string())
+					ui::badge(format!("{total} queued"))
 						.key("n")
-						.role("omp.queue.count"),
+						.role("omp.queue.count")
+						.title(format!("{total} messages queued")),
 				);
 			}
 			if Some(i) == last {
@@ -550,6 +551,44 @@ mod tests {
 			limit_fact(&limit(LimitStatus::Rejected, Some(1.0))),
 			Some(("5h limit reached".to_owned(), "error"))
 		);
+	}
+
+	/// Each queue pill's `omp.queue.count` badge text, `None` where it has none.
+	fn queue_counts(steering: Option<&str>, queued: &[&str]) -> Vec<Option<String>> {
+		let queued: Vec<Queued> = queued
+			.iter()
+			.map(|text| Queued { text: (*text).to_owned(), attachments: Vec::new() })
+			.collect();
+		queue(steering, &queued)
+			.child_nodes()
+			.iter()
+			.map(|pill| {
+				pill
+					.child_nodes()
+					.iter()
+					.find(|c| {
+						c.props().get("role").and_then(serde_json::Value::as_str)
+							== Some("omp.queue.count")
+					})
+					.and_then(|c| {
+						c.props()
+							.get("text")
+							.and_then(serde_json::Value::as_str)
+							.map(str::to_owned)
+					})
+			})
+			.collect()
+	}
+
+	#[test]
+	fn queue_count_reads_as_a_total_not_a_position() {
+		assert_eq!(queue_counts(None, &["one"]), [None]);
+		assert_eq!(queue_counts(None, &["one", "two"]), [Some("2 queued".to_owned()), None]);
+		assert_eq!(queue_counts(Some("steer"), &["one", "two"]), [
+			Some("3 queued".to_owned()),
+			None,
+			None
+		]);
 	}
 
 	#[test]

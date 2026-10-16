@@ -1087,6 +1087,8 @@
 	text-overflow: ellipsis;
 }
 [data-role='omp.queue.count'] {
+	flex: none;
+	white-space: nowrap;
 	height: 16px;
 	padding: 0 6px;
 	font: 550 10.5px/1 var(--mono);

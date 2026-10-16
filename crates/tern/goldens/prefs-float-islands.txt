@@ -1,0 +1,12 @@
+# Float, islands with Settings (⌘,) open: the stage runs up under the tab pill, so the sheet's
+# close button sits in the bar's strip; only the pill takes the pointer there, and a click on the
+# ✕ closes the sheet (prefs-float-islands-closed: the panes back to the full width).
+layout float
+style islands
+ready
+run "ls -G"
+prefs general
+shot prefs-float-islands
+click ".pf.sheet.on .pf-close"
+wait 400
+shot prefs-float-islands-closed

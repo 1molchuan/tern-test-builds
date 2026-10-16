@@ -153,9 +153,14 @@ struct Syntax {
 pub struct Preview {
 	/// Looks that hold wherever the caret is (byte ranges, may overlap:
 	/// they combine).
-	looks:  Vec<(Range<usize>, Look)>,
+	looks:     Vec<(Range<usize>, Look)>,
 	/// Syntax drawn one way away from the caret, shown near it.
-	syntax: Vec<Syntax>,
+	syntax:    Vec<Syntax>,
+	/// Looks that hold only while the caret is off a range: a heading whose
+	/// setext underline is a lone `-` reads as a heading only once the caret
+	/// leaves the underline's line, since a `-` being typed there is a list
+	/// starting, not an underline (`(scope, bytes, look)`).
+	tentative: Vec<(Range<usize>, Range<usize>, Look)>,
 }
 
 impl Preview {
@@ -222,7 +227,8 @@ impl Preview {
 
 	/// A heading spanning `at`: its text sized by `level`; an ATX heading's
 	/// `#`s and the blanks after them hidden until the caret is on it, a
-	/// setext underline dim.
+	/// setext underline dim. A lone `-` underline sizes the text only while
+	/// the caret is off its line: there it is a list being typed.
 	fn heading(&mut self, text: &str, at: Range<usize>, level: u8, marker: Range<usize>) {
 		let look = Look::heading(level);
 		if marker.start == at.start {
@@ -232,6 +238,13 @@ impl Preview {
 					.len();
 			self.looks.push((at.clone(), look));
 			self.hide(marker.start..marker.end + blanks, at);
+		} else if &text[marker.clone()] == "-" {
+			let line = text[..marker.start].rfind('\n').map_or(0, |i| i + 1)
+				..text[marker.end..]
+					.find('\n')
+					.map_or(text.len(), |i| marker.end + i);
+			self.tentative.push((line, at.start..marker.start, look));
+			self.looks.push((marker, Look::SYNTAX));
 		} else {
 			self.looks.push((at.start..marker.start, look));
 			self.looks.push((marker, Look::SYNTAX));
@@ -274,6 +287,14 @@ impl Preview {
 		};
 		for (r, look) in &self.looks {
 			paint(r, *look);
+		}
+		for (scope, r, look) in &self.tentative {
+			let near = caret
+				.as_ref()
+				.is_some_and(|c| c.start <= scope.end && c.end >= scope.start);
+			if !near {
+				paint(r, *look);
+			}
 		}
 		for s in &self.syntax {
 			let near = caret
@@ -388,6 +409,31 @@ mod tests {
 		]);
 		// Deeper levels read as the fourth.
 		assert_eq!(drawn("###### Deep", None)[1], run("Deep", "md-h4"));
+	}
+
+	#[test]
+	fn a_dash_being_typed_under_a_line_starts_a_list_not_a_heading() {
+		// Typing `Thoughts:` Enter `-` Space `item`: no step reads as a heading.
+		for text in ["Thoughts:\n-", "Thoughts:\n- ", "Thoughts:\n- item"] {
+			assert!(
+				drawn(text, Some(text.len()))
+					.iter()
+					.all(|(_, c)| !c.split(' ').any(|c| c == "md-h1" || c == "md-h2")),
+				"{text:?} drew a heading while typed"
+			);
+		}
+		// The caret off the underline: CommonMark's setext heading, as sent.
+		assert_eq!(drawn("Thoughts:\n-", Some(3)), vec![
+			run("Thoughts:\n", "md-h2"),
+			run("-", "md-syn"),
+		]);
+		assert_eq!(drawn("Thoughts:\n-", None)[0], run("Thoughts:\n", "md-h2"));
+		// A deliberate underline reads as a heading with the caret on it.
+		assert_eq!(
+			drawn("Title\n---", Some(9)),
+			vec![run("Title\n", "md-h2"), run("---", "md-syn"),]
+		);
+		assert_eq!(drawn("Title\n===", Some(9))[0], run("Title\n", "md-h1"));
 	}
 
 	#[test]

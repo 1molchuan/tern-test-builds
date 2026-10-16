@@ -2921,6 +2921,62 @@ fn three_touches_while_two_fingers_scroll_are_no_swipe() {
 }
 
 #[test]
+fn touches_two_fingers_scrolled_during_are_no_swipe_until_they_lift() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let fingers = |dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
+	// A palm beside two fingers that outran the scroll's start: the swipe
+	// claimed by then springs back once they scroll, and the scroll scrolls.
+	let (mut app, s, item) = swipe_app(true);
+	for event in [
+		fingers(0.0, Began),
+		fingers(40.0, Changed),
+		pad(0.0, 20.0, Began, ScrollPhase::None),
+		fingers(40.0, Changed),
+		pad(0.0, 30.0, Changed, ScrollPhase::None),
+		fingers(0.0, Ended),
+		pad(0.0, 0.0, Ended, ScrollPhase::None),
+	] {
+		send(&mut app, event, Some(item));
+	}
+	assert_eq!(app.log, [
+		"Fingers Down Began 0.00",
+		"Fingers Down Changed 0.16",
+		"Fingers Down Canceled 0.16",
+		"wheel",
+		"wheel",
+		"wheel",
+	]);
+	assert_eq!(scroll_top(&app, s), 50.0);
+
+	// The scroll ended, the touches still down: still no swipe.
+	let (mut app, _, item) = swipe_app(true);
+	for event in [
+		fingers(0.0, Began),
+		pad(0.0, 10.0, Began, ScrollPhase::None),
+		pad(0.0, 0.0, Ended, ScrollPhase::None),
+		fingers(60.0, Changed),
+		fingers(60.0, Changed),
+	] {
+		send(&mut app, event, Some(item));
+	}
+	assert_eq!(app.log, ["wheel", "wheel"], "no swipe until the touches lift");
+	// Lifted and landed again: three fingers swipe.
+	app.log.clear();
+	for (dy, phase) in [(0.0, Ended), (0.0, Began), (30.0, Changed)] {
+		send(&mut app, fingers(dy, phase), Some(item));
+	}
+	assert_eq!(app.log, ["Fingers Down Began 0.00", "Fingers Down Changed 0.12"]);
+
+	// A discrete three-finger swipe while two fingers scroll is ignored.
+	let (mut app, _, item) = swipe_app(true);
+	send(&mut app, pad(0.0, 10.0, Began, ScrollPhase::None), Some(item));
+	let discrete =
+		InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
+	assert!(!send(&mut app, discrete, Some(item)));
+	assert_eq!(app.log, ["wheel"]);
+}
+
+#[test]
 fn three_fingers_are_judged_after_clear_travel_and_need_progress_to_flick() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let fingers = |dx, dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx, dy, phase };

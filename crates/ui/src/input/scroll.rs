@@ -605,6 +605,7 @@ pub(super) fn wheel<A: 'static>(
 	if wheel.precise {
 		wheel_smooth::cancel_path(doc, target);
 	}
+	ran |= swipe::two_fingers(app, ui_of, &wheel);
 	if swipe::track(app, ui_of, &wheel) {
 		return true;
 	}

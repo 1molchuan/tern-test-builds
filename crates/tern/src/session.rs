@@ -1731,6 +1731,11 @@ impl Session {
 	/// directory, or home.
 	fn tab_dir(&self) -> PathBuf {
 		match self.settings.new_tabs {
+			// omp's session worktrees go when their session ends: start at
+			// the main checkout, where the next omp makes its own.
+			TabDir::Focused if self.current_host() == hosts::LOCAL => {
+				crate::omp::worktree::new_tab_dir(self.start_dir())
+			},
 			TabDir::Focused => self.start_dir(),
 			TabDir::Home if self.current_host() == hosts::LOCAL => self.home.clone(),
 			TabDir::Home => hosts::remote_home(),

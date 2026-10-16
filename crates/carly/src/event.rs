@@ -29,7 +29,8 @@ pub struct Tool {
 pub enum Origin {
 	/// Typed into the popup.
 	User,
-	/// Delegated by the realtime voice.
+	/// Delegated by the realtime voice, or a run omp started on its own with
+	/// no prompt of Carly's in flight.
 	Voice,
 	/// A user clicked an action in a Carly-owned canvas.
 	Action,

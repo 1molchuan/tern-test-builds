@@ -11,7 +11,11 @@
 	gap: var(--sf-inner-gap);
 	padding: 0 2px;
 }
-.sf-card[data-role='omp.user']:not(:first-child) {
+/* `main`'s blocks always take it: its first child is only the first block
+   its virtual window mounted, and an extent measured there must hold
+   wherever the window moves */
+.sf-card[data-role='omp.user']:not(:first-child),
+.sf-main > .sf-card[data-role='omp.user'] {
 	margin-top: 8px;
 }
 @keyframes omp-arrive {

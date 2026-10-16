@@ -521,17 +521,21 @@ html.lay-rail {
 }
 
 /* ---------- float: the terminal fills the window; a glass pill holds the
-   tabs and fades while you type */
+   tabs and fades while you type. The pill never outgrows the window: it
+   stays centered clear of the traffic lights (--tl-inset, window px, kept
+   on both sides), and once it would, its tabs scroll in place like
+   studio's, the far edge fading while they overflow (.tb-tabs.over) */
 html.lay-float {
 	#tabbar {
 		top: 0;
 		left: 0;
 		right: 0;
 		height: calc(var(--tn-bar) / var(--tn-zoom, 1));
+		padding: 0 max(12px, calc(var(--tl-inset, 0px) / var(--tn-zoom, 1)));
 		justify-content: center;
 	}
 	.tb-in {
-		flex: none;
+		flex: 0 1 auto;
 		align-self: center;
 		height: 32px;
 		padding: 0 4px;
@@ -557,7 +561,22 @@ html.lay-float {
 			}
 		}
 	}
+	.tb-in > * {
+		flex: none;
+	}
+	/* over the narrow windows' strip too (its flex-basis 0 would leave the
+	   tabs no room in a pill sized by its contents) */
+	#tabbar .tb-in > .tb-tabs {
+		flex: 0 1 auto;
+		align-self: stretch;
+		overflow-x: auto;
+		scrollbar-width: none;
+		&.over {
+			mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
+		}
+	}
 	.tt {
+		flex: none;
 		height: 24px;
 		padding: 0 10px;
 		&.on {
@@ -587,6 +606,32 @@ html.lay-float {
 	}
 	.tn-stage {
 		top: var(--tn-bar);
+	}
+	/* compact: the stage takes the bar's strip back while the pill is
+	   hidden (view/tabbar.rs set_typing), and gives it back as it returns */
+	&.dense-compact .tn-stage.tn-typing {
+		top: 0;
+	}
+	/* …and the bar over it lets the pointer through to the terminal, but
+	   for a pill kept up by focus */
+	&.dense-compact #tabbar.tn-typing {
+		pointer-events: none;
+		-webkit-app-region: no-drag;
+		.tb-in:focus-within {
+			pointer-events: auto;
+		}
+	}
+	/* islands: the stage runs up under the bar (style.css), so the strip
+	   beside the pill lets the pointer through to the panes and the
+	   settings sheet; the pill alone takes it, and drags the window */
+	&.dense-islands {
+		#tabbar {
+			pointer-events: none;
+		}
+		.tb-in:not(.tn-typing),
+		.tb-in:focus-within {
+			pointer-events: auto;
+		}
 	}
 }
 

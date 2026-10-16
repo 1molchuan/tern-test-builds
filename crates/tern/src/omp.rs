@@ -64,6 +64,7 @@
 //! was.
 
 mod global;
+pub(crate) mod worktree;
 
 use std::{
 	cmp::Ordering,

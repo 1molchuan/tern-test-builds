@@ -123,6 +123,10 @@ struct Mounted {
 	fitted: Option<(f32, f32)>,
 	/// Drawn since its marks were last read.
 	remark: bool,
+	/// The version of its ruler ([`View::ruler`]) its marks were last read
+	/// at: a layout that measured its blocks anew moves it, and the marks
+	/// are read again from those heights.
+	marked: u64,
 }
 
 /// A pane's surface views (see the module docs).
@@ -494,6 +498,7 @@ impl Views {
 					held: Vec::new(),
 					fitted: None,
 					remark: false,
+					marked: 0,
 				};
 				// Thumbnails already showing the pane (a level open while
 				// the program opens a surface) copy it too: a screen one
@@ -535,8 +540,10 @@ impl Views {
 	/// Fits the views to the laid-out frame ([`View::fit`]): every view,
 	/// or with `moved` only those whose part of their block shown changed
 	/// since their last fit (a draw of the grid scrolled them), and reads
-	/// the marks of the views drawn or scrolled since. True when the marks
-	/// changed: the grid draws its track again.
+	/// the marks of the views drawn, scrolled or measured anew since (their
+	/// ruler moved: a block mounted lays out once before its fit clamps it,
+	/// and marks read off that layout would stay on heights already gone).
+	/// True when the marks changed: the grid draws its track again.
 	fn fit<A: stencil_ui::HasUi>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -559,17 +566,24 @@ impl Views {
 			} else {
 				grid.block_view(m.key)
 			};
-			if moved && measured == m.fitted {
+			if !moved || measured != m.fitted {
+				let env = env(surfaces, cx, pane, cell, ui.now);
+				m.remark |= m.view.fit(ui, surface, &env);
+			}
+			if m.cover {
+				m.fitted = measured;
 				continue;
 			}
-			let env = env(surfaces, cx, pane, cell, ui.now);
-			m.remark |= m.view.fit(ui, surface, &env);
-			if !m.cover {
-				grid.set_ruler(m.key, &m.view.ruler(ui));
-			}
-			// The scrollbar's minimap: the transcript's prompts.
-			if !m.cover && (m.remark || m.fitted != measured) {
+			let ruler = {
+				let ruler = m.view.ruler(ui);
+				grid.set_ruler(m.key, &ruler);
+				ruler.version
+			};
+			// The scrollbar's minimap: the transcript's prompts, read off
+			// the same layout as the ruler the track is drawn by.
+			if m.remark || m.fitted != measured || m.marked != ruler {
 				m.remark = false;
+				m.marked = ruler;
 				if let Some(marks) = m.view.marks(ui, surface) {
 					grid.set_marks(m.key, marks);
 					marked = true;
