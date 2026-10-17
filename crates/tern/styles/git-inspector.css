@@ -212,7 +212,7 @@
 	border-radius: 50%;
 	border: 1.4px solid rgb(from var(--accent) r g b/20%);
 	border-top-color: var(--accent);
-	animation: kiSpin 0.8s linear infinite;
+	animation: kiSpin 0.8s steps(16) infinite;
 	flex: none;
 }
 @keyframes kiSpin {
@@ -649,7 +649,7 @@
 		margin-top: 8px;
 		background: linear-gradient(90deg, var(--l1) 20%, var(--l2) 50%, var(--l1) 80%);
 		background-size: 300% 100%;
-		animation: kiShim 1.4s linear infinite;
+		animation: kiShim 1.4s steps(28) infinite;
 	}
 	.bar {
 		&.w1 {

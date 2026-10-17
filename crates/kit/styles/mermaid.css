@@ -120,5 +120,5 @@
 	background-size:
 		250% 100%,
 		auto;
-	animation: sweep 1.2s steps(12) infinite;
+	animation: sweep 1.2s steps(24) infinite;
 }

@@ -203,7 +203,7 @@
 	border-radius: 6px;
 	background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
 	background-size: 300% 100%;
-	animation: nboWait 1.6s var(--ease) infinite;
+	animation: nboWait 1.6s steps(32) infinite;
 }
 .nbo-img.missing,
 .nbo-pic.missing {

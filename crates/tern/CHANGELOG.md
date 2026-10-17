@@ -13,6 +13,16 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Uses less power while agents work: working indicators wake Tern less often, and on macOS a window covered by others stops animating until it shows again
+
+### Fixed
+
+#### Tabs
+
+- A working tab's title shimmer no longer stutters
+
 ## 0.9.3
 
 ### Added

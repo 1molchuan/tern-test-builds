@@ -1249,7 +1249,7 @@
 	border-radius: 5px;
 	background: linear-gradient(90deg, var(--l1) 0%, var(--l2) 50%, var(--l1) 100%);
 	background-size: 200% 100%;
-	animation: pk-shimmer 1.6s steps(16) infinite;
+	animation: pk-shimmer 1.6s steps(32) infinite;
 }
 .pk-sk .lead {
 	width: 16px;

@@ -15,9 +15,9 @@
 //!   is the Stencil mark's Spindle loop instead
 //!   (`company/brand/thinking.html`): `span.sf-spindle`, painted from frames
 //!   rasterized once each and replayed every loop, also while it moves. It
-//!   repaints every frame, so it paints into a fragment of its own
-//!   (`Document::set_fragment`, its ink within its box): a frame records it
-//!   alone, not the pane around it.
+//!   repaints at 40 Hz on the document's beat, so it paints into a fragment of
+//!   its own (`Document::set_fragment`, its ink within its box): a frame
+//!   records it alone, not the pane around it.
 //! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
 //!   token-styled spans), each delayed by its index. Where its CSS sets
 //!   `--sf-swap` (a time), a new label keeps the old one's spans in a
@@ -41,6 +41,7 @@ use rustc_hash::FxHasher;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
 	HasUi, NodeId, PaintCx, Painter, Tag, Ui,
+	anim::{BEAT_MS, beat_floor},
 	css::{Length, Property},
 	gfx,
 };
@@ -71,9 +72,13 @@ const SPINDLE_MS: f64 = 1200.0;
 /// .12 s after the one above, so the last turn ends as the first starts
 /// again and the stack never rests.
 const LAYER_LAG_MS: [f64; 3] = [0.0, 120.0, 240.0];
-/// Frames per loop, each rasterized once and then replayed: one per 120 Hz
-/// display frame.
-const SPINDLE_FRAMES: u32 = 144;
+/// How long each loop frame shows, ms: half the document's beat, so the mark
+/// wakes the window 40 times a second and every other frame lands on the
+/// frames CSS animations step on.
+const SPINDLE_FRAME_MS: f64 = BEAT_MS / 2.0;
+/// Frames per loop, each rasterized once and then replayed.
+#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "48")]
+const SPINDLE_FRAMES: u32 = (SPINDLE_MS / SPINDLE_FRAME_MS) as u32;
 /// How long a running mark holds still, ms, before its frames are drawn at
 /// its own sub-pixel phase: moves in between (a rubber band, a transition,
 /// wheel steps between paints) keep the phase drawn so far.
@@ -257,23 +262,23 @@ fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 }
 
 /// Appends the Spindle mark to `el`: a `span.sf-spindle` drawn by
-/// [`paint_spindle`], its loop starting now (as a CSS animation starts when
-/// its element is first styled).
+/// [`paint_spindle`], its loop starting on the beat before now (as an endless
+/// CSS animation starts when its element is first styled).
 fn mark<A: 'static>(ui: &mut Ui<A>, el: NodeId) {
 	let mark = ui.create(Tag::Span);
 	ui.add_class(mark, "sf-spindle");
 	ui.set_attr(mark, "aria-hidden", "true");
-	let spindle = Spindle { start: Cell::new(Some(ui.now)), placed: Cell::new(None) };
+	let spindle = Spindle { start: Cell::new(Some(beat_floor(ui.now))), placed: Cell::new(None) };
 	let painter: Painter = Rc::new(move |cx: &mut PaintCx<'_>| paint_spindle(&spindle, cx));
 	ui.set_painter(mark, Some(painter));
 	ui.append(el, mark);
-	// Its every-frame repaint records it alone.
+	// Its repaint every loop frame records it alone.
 	ui.set_fragment(mark, true);
 }
 
 /// A Spindle mark's paint state.
 struct Spindle {
-	/// When the running loop started, ms; `None` while still.
+	/// When the running loop started, ms (on the beat); `None` while still.
 	start:  Cell<Option<f64>>,
 	/// Where the running mark last painted.
 	placed: Cell<Option<Placed>>,
@@ -323,7 +328,8 @@ fn quarter(v: f32) -> f32 {
 	if q >= 1.0 { 0.0 } else { q }
 }
 
-/// The loop frame shown `elapsed` ms into a running loop.
+/// The loop frame shown `elapsed` ms into a running loop: each shows for
+/// [`SPINDLE_FRAME_MS`] from its start.
 fn loop_frame(elapsed: f64) -> u32 {
 	let t = elapsed.rem_euclid(SPINDLE_MS);
 	#[expect(
@@ -331,7 +337,7 @@ fn loop_frame(elapsed: f64) -> u32 {
 		clippy::cast_sign_loss,
 		reason = "0..=SPINDLE_FRAMES"
 	)]
-	let f = (t * f64::from(SPINDLE_FRAMES) / SPINDLE_MS).round() as u32;
+	let f = (t / SPINDLE_FRAME_MS).floor() as u32;
 	f % SPINDLE_FRAMES
 }
 
@@ -345,9 +351,9 @@ fn frame_key(frame: u32, color: [f32; 4], k: f32, phase: [f32; 2]) -> u64 {
 }
 
 /// Paints the Spindle mark into `cx.content` (its view box fit and centered)
-/// in `currentColor`: the loop's frame since its start, or its resting frame
-/// under `--sf-spindle: still`, after which the loop restarts at the next
-/// running paint.
+/// in `currentColor`: the loop's frame since its start, asking for a repaint
+/// when the next one is due, or its resting frame under `--sf-spindle: still`,
+/// after which the loop restarts on the beat before the next running paint.
 ///
 /// Each of the loop's [`SPINDLE_FRAMES`] frames is rasterized once per
 /// color, size and quarter-pixel phase into the paint raster cache; a running
@@ -364,10 +370,12 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 		.var("--sf-spindle")
 		.is_none_or(|v| v.trim() != "still");
 	let frame = if running {
-		let t0 = spindle.start.get().unwrap_or(cx.now);
+		let t0 = spindle.start.get().unwrap_or_else(|| beat_floor(cx.now));
 		spindle.start.set(Some(t0));
-		cx.request_frame();
-		loop_frame(cx.now - t0)
+		let elapsed = cx.now - t0;
+		let shown = (elapsed / SPINDLE_FRAME_MS).floor();
+		cx.request_frame_at((shown + 1.0).mul_add(SPINDLE_FRAME_MS, t0));
+		loop_frame(elapsed)
 	} else {
 		spindle.start.set(None);
 		0
@@ -388,7 +396,7 @@ fn paint_spindle(spindle: &Spindle, cx: &mut PaintCx<'_>) {
 	)]
 	let size = [vw.mul_add(k, fx).ceil() as u32 + 2, vh.mul_add(k, fy).ceil() as u32 + 2];
 	let color = cx.style.color(Property::Color).0;
-	let t = f64::from(frame) * SPINDLE_MS / f64::from(SPINDLE_FRAMES);
+	let t = f64::from(frame) * SPINDLE_FRAME_MS;
 	let origin = [fx + 1.0, fy + 1.0];
 	let draw = |pix: &mut tiny_skia::PixmapMut<'_>| draw_spindle(pix, t, color, k, origin);
 	let Some(image) = cx.raster_image(frame_key(frame, color, k, [fx, fy]), size, &draw) else {

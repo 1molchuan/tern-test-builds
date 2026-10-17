@@ -597,9 +597,9 @@
 		border-radius: 1.5px;
 		background: var(--t3);
 	}
-	/* loading: the chevron pulses (after 120 ms, so fast listings never flash) */
+	/* loading: the chevron pulses (after 100 ms, so fast listings never flash) */
 	&.loading .tw {
-		animation: ft-pulse 1.2s 0.12s steps(6) infinite;
+		animation: ft-pulse 1.2s 0.1s steps(6) infinite;
 	}
 }
 @keyframes ft-pulse {
@@ -756,7 +756,7 @@
 		width: calc(40% + var(--i) * 7%);
 		background: linear-gradient(90deg, var(--l1), var(--l2), var(--l1));
 		background-size: 200% 100%;
-		animation: ft-shimmer 1.6s steps(16) infinite;
+		animation: ft-shimmer 1.6s steps(32) infinite;
 	}
 }
 @keyframes ft-appear {
