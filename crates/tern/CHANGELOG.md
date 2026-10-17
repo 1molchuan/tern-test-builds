@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.3
+
 ### Added
 
 - PTX syntax highlighting
