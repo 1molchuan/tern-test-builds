@@ -32,7 +32,9 @@
 //!   scrim, Esc or choosing a row closes it. A finger pulls it in from the left
 //!   edge (`#tn-ph-edge`) and pushes it back out (a sideways drag on it or the
 //!   scrim), following 1:1; let go, it settles by how far it is out and how
-//!   fast it moved ([`FLING`]).
+//!   fast it moved ([`FLING`]); cancellation keeps its prior open state.
+//!   On Android, the system owns its reserved Back edges: completing Back
+//!   toggles the drawer after the keyboard and other transients dismiss.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -335,14 +337,14 @@ pub fn mount(app: &mut Tern) {
 	let scrim = ui!(ui, win =>
 		<div id="tn-ph-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
-			on:pointercancel={release}/>
+			on:pointercancel={cancel}/>
 	)
 	.root;
 	let d = ui!(ui, body =>
 		<aside id="tn-drawer" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1"
 			aria-hidden="true" hidden on:keydown={drawer_key}
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
-			on:pointercancel={release}>
+			on:pointercancel={cancel}>
 			<header class="dw-me">
 				<span ref=av class="dw-av" aria-hidden="true"/>
 				<span ref=host class="dw-host"/>
@@ -388,7 +390,7 @@ pub fn mount(app: &mut Tern) {
 	// The strip a finger pulls the drawer in from.
 	let edge = ui!(ui, body =>
 		<div id="tn-ph-edge" aria-hidden="true" on:pointerdown={edge_down}
-			on:pointermove={press_move} on:pointerup={release} on:pointercancel={release}/>
+			on:pointermove={press_move} on:pointerup={release} on:pointercancel={cancel}/>
 	);
 	let panel = app.regions.panel;
 	let step = if stencil_platform::camera::SUPPORTED {
@@ -941,6 +943,17 @@ fn toggle(app: &mut Tern) {
 	}
 }
 
+/// Android Back toggles the phone drawer after transient dismissal.
+pub fn back(app: &mut Tern) -> bool {
+	if !app.phone.on {
+		return false;
+	}
+	app.phone.press = None;
+	end_drag(app);
+	toggle(app);
+	true
+}
+
 /// Slides the drawer in, the keyboard in it; transient menus, the palette
 /// and the inbox close.
 pub fn open(app: &mut Tern) {
@@ -1144,6 +1157,13 @@ fn release(app: &mut Tern, _: &mut Event) {
 		(false, true) => close(app),
 		_ => {},
 	}
+}
+
+/// The system took the pointer: keep the state from before the drag, never
+/// treat cancellation as a fling. Android may finish a Back gesture next.
+fn cancel(app: &mut Tern, _: &mut Event) {
+	app.phone.press = None;
+	end_drag(app);
 }
 
 impl Drag {

@@ -543,6 +543,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		},
 		Event::DragEnded(op) => InputEvent::DragEnd(op.map(drop_op)),
 		Event::Fullscreen(_)
+		| Event::Back
 		| Event::Appearance { .. }
 		| Event::ReduceMotion(_)
 		| Event::ReduceTransparency(_)

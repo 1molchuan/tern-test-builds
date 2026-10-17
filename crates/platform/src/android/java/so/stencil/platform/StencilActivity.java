@@ -2,7 +2,9 @@ package so.stencil.platform;
 
 import android.app.NativeActivity;
 import android.content.Context;
+import android.graphics.Insets;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -11,6 +13,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
@@ -31,6 +34,10 @@ public final class StencilActivity extends NativeActivity {
     private long generation;
     private boolean inputEnabled;
     private boolean keyboardRequested;
+    // Written on the UI thread; read by the native input thread through JNI.
+    private volatile boolean keyboardVisible;
+    private volatile int backGestureLeft;
+    private volatile int backGestureRight;
     private EditorView editor;
     private View nativeContent;
 
@@ -45,6 +52,20 @@ public final class StencilActivity extends NativeActivity {
         editor = new EditorView();
         // Do not replace NativeActivity's content view or take its surface/input queue.
         addContentView(editor, new ViewGroup.LayoutParams(1, 1));
+        editor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            WindowInsets insets = editor.getRootWindowInsets();
+            keyboardVisible = insets != null && (Build.VERSION.SDK_INT >= 30
+                    ? insets.isVisible(WindowInsets.Type.ime())
+                    : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom());
+            if (insets != null && Build.VERSION.SDK_INT >= 29) {
+                Insets gestures = insets.getSystemGestureInsets();
+                backGestureLeft = gestures.left;
+                backGestureRight = gestures.right;
+            } else {
+                backGestureLeft = 0;
+                backGestureRight = 0;
+            }
+        });
         applyTextInput(true);
     }
 

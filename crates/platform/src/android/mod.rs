@@ -15,7 +15,8 @@
 //! host's gesture recognizer (a second finger pinches or swipes unless the
 //! document asked for raw touches), a mouse is the mouse, its wheel
 //! scrolls. Hardware keys arrive with their evdev scan codes mapped to
-//! `kVK_*` codes as on Linux, under the PC keymap; Back is Escape. The
+//! `kVK_*` codes as on Linux, under the PC keymap; Back is navigation, with
+//! Escape as the fallback when the app does not take it. The
 //! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
 //! for IME commits, composition and editing actions. Its composing buffer
 //! mirrors only uncommitted text, not the native document. The system
@@ -144,6 +145,10 @@ pub(crate) struct State {
 	due:           Cell<Option<f64>>,
 	/// The activity's window has input focus.
 	focused:       Cell<bool>,
+	/// The app owns this Back press; repeats and its release stay consumed.
+	back_taken:    Cell<bool>,
+	/// This touch stream began in an edge Android reserves for Back.
+	back_touch:    Cell<bool>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
 	/// The caret while text input is on.
@@ -186,6 +191,8 @@ impl State {
 			starting: Cell::new(true),
 			due: Cell::new(None),
 			focused: Cell::new(false),
+			back_taken: Cell::new(false),
+			back_touch: Cell::new(false),
 			caret: Cell::new(None),
 			keyboard: Cell::new(false),
 			touched: Cell::new(false),

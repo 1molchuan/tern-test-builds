@@ -606,6 +606,10 @@ pub enum Event {
 		/// Pencil hover), when the system knows.
 		pos:       Option<Point>,
 	},
+	/// A completed system Back gesture or navigation-button press (Android).
+	/// Unlike Escape, this is app navigation, not a key for a focused program.
+	/// Returning false lets the host offer its usual dismissal fallback.
+	Back,
 	/// Raw key transition, delivered before text input and menus.
 	Key {
 		/// Logical key.

@@ -554,6 +554,9 @@ impl Doc for Tern {
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		if matches!(event, Event::Back) {
+			return super::keys::back(self);
+		}
 		// Edit › Paste into Carly's field: files, an image or a long text
 		// become her attachments.
 		if matches!(event, Event::Command(EditCommand::Paste))

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - The app icon matches the launcher's size and shape and supports themed icons
 - Cold launches no longer flash back to the home screen before Tern appears
 - Copying and pasting text works, including pasting from the on-screen keyboard
+- Back gestures open and close the sidebar without flickering, after dismissing the keyboard or any open dialog
 
 ## 0.9.2
 

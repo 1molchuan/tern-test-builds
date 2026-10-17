@@ -9,6 +9,7 @@ use android_activity::{
 		MotionEvent, Pointer as Contact, ToolType,
 	},
 };
+use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 
 use super::{State, gesture::Touch};
 use crate::{
@@ -30,6 +31,17 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 	let actor = motion.pointer_at_index(index);
 	if actor.tool_type() == ToolType::Mouse {
 		return mouse(state, motion, &actor, time);
+	}
+	if motion.action() == MotionAction::Down {
+		state
+			.back_touch
+			.set(actor.tool_type() == ToolType::Finger && system_back_edge(state, actor.x()));
+	}
+	if state.back_touch.get() {
+		if matches!(motion.action(), MotionAction::Up | MotionAction::Cancel) {
+			state.back_touch.set(false);
+		}
+		return Vec::new();
 	}
 	let mut fingers = state.fingers.borrow_mut();
 	match motion.action() {
@@ -56,6 +68,41 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 			at(events, time)
 		},
 		_ => Vec::new(),
+	}
+}
+
+/// Android owns touches starting inside its Back insets from their first
+/// Down, not just after it sends Cancel. Otherwise that Down can dismiss a
+/// popover or pull the drawer before the system recognizes the gesture.
+/// With button navigation these insets are zero and app edge drags remain.
+fn system_back_edge(state: &State, x: f32) -> bool {
+	// SAFETY: the activity owns the VM for the process's lifetime.
+	let vm = unsafe { JavaVM::from_raw(state.activity.vm_as_ptr().cast()) };
+	let result = vm.attach_current_thread(|env| -> jni::errors::Result<(i32, i32)> {
+		// SAFETY: borrow the glue's global reference without deleting it.
+		let object = unsafe { JObject::from_raw(env, state.activity.activity_as_ptr().cast()) };
+		let result = (|| {
+			let left = env
+				.get_field(&object, jni_str!("backGestureLeft"), jni_sig!("I"))?
+				.i()?;
+			let right = env
+				.get_field(&object, jni_str!("backGestureRight"), jni_sig!("I"))?
+				.i()?;
+			Ok((left, right))
+		})();
+		if result.is_err() && env.exception_check() {
+			env.exception_clear();
+		}
+		result
+	});
+	match result {
+		Ok((left, right)) => {
+			x < left as f32 || x >= state.surface_size.get()[0] as f32 - right as f32
+		},
+		Err(error) => {
+			tracing::warn!(%error, "cannot read Android Back gesture insets");
+			false
+		},
 	}
 }
 
@@ -246,6 +293,26 @@ pub fn key(
 /// Delivers the raw key first; only an untaken key becomes text or a menu.
 fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool) -> bool {
 	let Stroke { key: VirtualKey { code, meta, typed, down, repeat }, scan, unshifted } = stroke;
+	if code == Keycode::Back {
+		if down {
+			if !repeat {
+				let taken = if state.ime.keyboard_visible(&state.activity) {
+					state.keyboard.set(false);
+					state.touched.set(false);
+					state.sync_keyboard(false);
+					true
+				} else {
+					dispatch(Event::Back)
+				};
+				state.back_taken.set(taken);
+			}
+			if state.back_taken.get() {
+				return true;
+			}
+		} else if state.back_taken.replace(false) {
+			return true;
+		}
+	}
 	let held = held(meta);
 	let mods = held.modifiers(Keymap::Pc);
 	// Ctrl+letter can type a control code, which is not the key's shortcut

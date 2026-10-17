@@ -666,6 +666,53 @@ fn pointerdown(app: &mut Tern, ev: &mut Event) {
 	super::crumbs::press_outside(app, ev.target);
 }
 
+/// Android navigation, not a key for the focused program. Transients keep
+/// their own Escape handlers; only the unobscured phone shell toggles its
+/// drawer. The Android host gives a visible software keyboard Back first.
+pub fn back(app: &mut Tern) -> bool {
+	if !super::phone::on(app)
+		|| super::gate::is_shown(app)
+		|| local_keys(app)
+		|| super::glass::is_open(app)
+		|| super::peek::is_open(app)
+		|| super::lightbox::is_open(app)
+		|| app.ui.focused().is_some_and(|focused| {
+			app.ui
+				.closest(focused, "dialog,[role=dialog],[role=alertdialog],[role=menu]")
+				.is_some_and(|root| {
+					app.ui
+						.attr(root, "id")
+						.and_then(|value| value.text())
+						.as_deref()
+						!= Some("tn-drawer")
+				})
+		}) {
+		return false;
+	}
+	dismiss_chrome(app) || super::phone::back(app)
+}
+
+/// These overlays own their keys, including Escape, before the keymap.
+fn local_keys(app: &Tern) -> bool {
+	palette::is_open(app)
+		|| super::theme_picker::is_open(app)
+		|| super::picker::is_open(app)
+		|| super::complete::is_open(app)
+		|| super::crumbs::is_open(app)
+		|| super::git::dialog::is_open(app)
+}
+
+/// One Escape dismisses one layer of application chrome.
+fn dismiss_chrome(app: &mut Tern) -> bool {
+	super::tabdrag::cancel(app)
+		|| super::panedrag::cancel(app)
+		|| menus::close(app)
+		|| git_escape(app)
+		|| prefs::escape(app)
+		|| close_find(app)
+		|| super::tabbar::escape_chrome(app)
+}
+
 /// The document keydown listener.
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	let _span = tracing::trace_span!("keymap_dispatch").entered();
@@ -681,16 +728,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(key, Key::Other(OPTION)) {
 		super::pip::option(app, true);
 	}
-	if palette::is_open(app)
-		|| super::theme_picker::is_open(app)
-		|| super::picker::is_open(app)
-		|| super::complete::is_open(app)
-		|| super::crumbs::is_open(app)
-	{
-		return;
-	}
-	// A git form dialog keeps every key (its fields, Esc, ↵).
-	if super::git::dialog::is_open(app) {
+	if local_keys(app) {
 		return;
 	}
 	// The HUD's slider takes its own keys; Esc still dismisses it when a
@@ -724,15 +762,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 						},
 						_ if m.meta || m.ctrl => false,
 						_ => match key {
-							Key::Escape => {
-								super::tabdrag::cancel(app)
-									|| super::panedrag::cancel(app)
-									|| menus::close(app)
-									|| git_escape(app)
-									|| prefs::escape(app)
-									|| close_find(app)
-									|| super::tabbar::escape_chrome(app)
-							},
+							Key::Escape => dismiss_chrome(app),
 							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
 							_ => false,
 						},

@@ -94,6 +94,32 @@ impl Ime {
 		})
 	}
 
+	/// Actual IME visibility, not a stale show request after Android hid it.
+	/// Java caches this on its UI thread; the native thread reads only the
+	/// volatile flag, never the view hierarchy.
+	pub fn keyboard_visible(&self, activity: &AndroidApp) -> bool {
+		// SAFETY: the activity owns the VM for the process's lifetime.
+		let vm = unsafe { JavaVM::from_raw(activity.vm_as_ptr().cast()) };
+		let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+			// SAFETY: borrow the glue's global reference without deleting it.
+			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
+			let result = env
+				.get_field(&object, jni_str!("keyboardVisible"), jni_sig!("Z"))
+				.and_then(|value| value.z());
+			if result.is_err() && env.exception_check() {
+				env.exception_clear();
+			}
+			result
+		});
+		match result {
+			Ok(visible) => visible,
+			Err(error) => {
+				tracing::warn!(%error, "cannot read Android keyboard visibility");
+				false
+			},
+		}
+	}
+
 	/// Keeps focus and keyboard visibility in step without restarting a
 	/// composition each frame. A tap forces another show request after the
 	/// user dismissed the keyboard with Back. Returns a canceled composition.
