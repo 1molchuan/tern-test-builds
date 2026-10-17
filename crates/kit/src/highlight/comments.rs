@@ -91,6 +91,7 @@ const TABLE: &[(&[&str], Comments)] = &[
 			"cu",
 			"cuh",
 			"cuda",
+			"ptx",
 			"arm64",
 			"aarch64",
 		],

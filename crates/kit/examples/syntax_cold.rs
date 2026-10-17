@@ -44,6 +44,7 @@ fn main() {
 		("metal", "fragment half4 f(float4 p [[position]]) { return half4(p); }\n"),
 		("cuda", "__global__ void f(float *p) { p[threadIdx.x] = 0.0f; }\nf<<<1, 32>>>(p);\n"),
 		("llvm", "define i32 @f(i32 %a) #0 {\n  %r = add nsw i32 %a, 1 ; c\n  ret i32 %r\n}\n"),
+		("ptx", ".visible .entry f(.param .u64 p)\n{\n\tmov.u32 \t%r1, %tid.x; // c\n\tret;\n}\n"),
 		("x86asm", "f:\n\tmovq\t%rdi, -8(%rbp)  # c\n\tcall\tg@PLT\n"),
 		("arm64", "_f:\n\tstp\tx29, x30, [sp, #-16]!  ; c\n\tbl\t_g\n"),
 	] {

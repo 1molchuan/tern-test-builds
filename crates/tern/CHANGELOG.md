@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- PTX syntax highlighting for `.ptx` files and `ptx` code blocks in Markdown
+
 ### Fixed
 
 #### Android

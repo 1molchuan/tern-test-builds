@@ -94,6 +94,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["hlsl", "hlsli"], "HLSL"),
 	(&["metal", "msl"], "Metal"),
 	(&["cu", "cuh", "cuda"], "CUDA"),
+	(&["ptx"], "PTX"),
 	(&["php"], "PHP"),
 	(&["sh", "bash", "zsh", "shell"], "Bash"),
 	(&["ps1", "powershell"], "PowerShell"),
@@ -772,6 +773,7 @@ mod tests {
 		assert_eq!(name("Shaders.metal"), Some("Metal"));
 		assert_eq!(name("kernels/scan.cu"), Some("CUDA"));
 		assert_eq!(name("include/reduce.CUH"), Some("CUDA"));
+		assert_eq!(name("build/scale.ptx"), Some("PTX"));
 		assert_eq!(name("plugins/init.luau"), Some("Lua"));
 		assert_eq!(name("src/app.gleam"), Some("Gleam"));
 		assert_eq!(name("opt/a.ll"), Some("LLVM IR"));
@@ -1029,6 +1031,101 @@ mod tests {
 		assert_eq!(token_at("llvm", code, 9, "3"), Some(Token::Number));
 		assert_eq!(token_at("llvm", code, 9, "!4"), Some(Token::Macro));
 		assert_eq!(token_at("llvm", code, 9, "DIFlagPrototyped"), Some(Token::Constant));
+	}
+
+	/// nvcc's output: a statement continued by its trailing comma and a
+	/// `call.uni` spread over lines keep their operands' colors, and a
+	/// missing `;` ends the instruction with its line.
+	#[test]
+	fn ptx_folds_into_tokens() {
+		let code = concat!(
+			".version 8.4\n",
+			".target sm_90a, texmode_independent\n",
+			".extern .func (.param .b32 func_retval0) vprintf\n",
+			".global .align 4 .f32 scale = 0f3F800000;\n",
+			".visible .entry _Z5scalePfi(\n",
+			"\t.param .u64 _Z5scalePfi_param_0,\n",
+			"\t.param .u32 _Z5scalePfi_param_1\n",
+			")\n",
+			"{\n",
+			"\t.reg .pred \t%p<2>;\n",
+			"\tld.param.u64 \t%rd1, [_Z5scalePfi_param_0];\n",
+			"\tmov.u32 \t%r1, %tid.x; // lane\n",
+			"\tsetp.ge.s32 \t%p1, %r1, 0x20;\n",
+			"\t@!%p1 bra.uni \t$L__BB0_2;\n",
+			"\tcp.async.bulk.shared::cluster.global [%r2], [%rd1+16], 128;\n",
+			"\tcall.uni (retval0), \n",
+			"\tvprintf, \n",
+			"\t(\n",
+			"\tparam0\n",
+			"\t);\n",
+			"$L__BB0_2:\n",
+			"\tmov.u32 %r3, 1 /* no semicolon */\n",
+			"\tret;\n",
+			"\t@p add.s32 j, j, 1;\n",
+			"\t@!p bra L1;\n",
+			"}\n",
+		);
+		let ptx = |line, needle| token_at("ptx", code, line, needle);
+		assert_eq!(ptx(0, ".version"), Some(Token::Macro));
+		assert_eq!(ptx(0, "8.4"), Some(Token::Number));
+		assert_eq!(ptx(1, "sm_90a"), Some(Token::Constant));
+		assert_eq!(ptx(1, "texmode"), Some(Token::Constant));
+		assert_eq!(ptx(2, ".func"), Some(Token::Macro));
+		assert_eq!(ptx(2, ".b32"), Some(Token::Type));
+		assert_eq!(ptx(2, "func_retval0"), Some(Token::Variable));
+		assert_eq!(ptx(2, "vprintf"), Some(Token::Function));
+		assert_eq!(ptx(3, "4"), Some(Token::Number));
+		assert_eq!(ptx(3, ".f32"), Some(Token::Type));
+		assert_eq!(ptx(3, "scale"), Some(Token::Variable));
+		assert_eq!(ptx(3, "="), Some(Token::Operator));
+		assert_eq!(ptx(3, "0f3F800000"), Some(Token::Number));
+		assert_eq!(ptx(4, ".entry"), Some(Token::Macro));
+		assert_eq!(ptx(4, "_Z5scalePfi"), Some(Token::Function));
+		assert_eq!(ptx(5, ".param"), Some(Token::Macro));
+		assert_eq!(ptx(5, ".u64"), Some(Token::Type));
+		assert_eq!(ptx(5, "_Z5scalePfi_param_0"), Some(Token::Variable));
+		// Carried over by the comma: still a declaration, not an instruction.
+		assert_eq!(ptx(6, ".param"), Some(Token::Macro));
+		assert_eq!(ptx(6, "_Z5scalePfi_param_1"), Some(Token::Variable));
+		assert_eq!(ptx(9, ".pred"), Some(Token::Type));
+		assert_eq!(ptx(9, "%p"), Some(Token::Variable));
+		assert_eq!(ptx(9, "<"), Some(Token::Punctuation));
+		assert_eq!(ptx(9, "2"), Some(Token::Number));
+		assert_eq!(ptx(10, "ld.param.u64"), Some(Token::Keyword));
+		assert_eq!(ptx(10, "%rd1"), Some(Token::Variable));
+		assert_eq!(ptx(10, "["), Some(Token::Punctuation));
+		assert_eq!(ptx(10, "_Z5scalePfi_param_0"), Some(Token::Variable));
+		assert_eq!(ptx(11, "mov.u32"), Some(Token::Keyword));
+		assert_eq!(ptx(11, "%tid"), Some(Token::Constant));
+		assert_eq!(ptx(11, ".x"), Some(Token::Constant));
+		assert_eq!(ptx(11, "lane"), Some(Token::Comment));
+		assert_eq!(ptx(12, "0x20"), Some(Token::Number));
+		assert_eq!(ptx(13, "@!"), Some(Token::Operator));
+		assert_eq!(ptx(13, "%p1"), Some(Token::Variable));
+		assert_eq!(ptx(13, "bra.uni"), Some(Token::Keyword));
+		assert_eq!(ptx(13, "$L__BB0_2"), Some(Token::Function));
+		assert_eq!(ptx(14, "cluster"), Some(Token::Keyword));
+		assert_eq!(ptx(14, "+"), Some(Token::Operator));
+		assert_eq!(ptx(14, "16"), Some(Token::Number));
+		assert_eq!(ptx(15, "call.uni"), Some(Token::Keyword));
+		assert_eq!(ptx(15, "retval0"), Some(Token::Variable));
+		// The callee and arguments on the call's later lines.
+		assert_eq!(ptx(16, "vprintf"), Some(Token::Function));
+		assert_eq!(ptx(18, "param0"), Some(Token::Variable));
+		assert_eq!(ptx(19, ";"), Some(Token::Punctuation));
+		assert_eq!(ptx(20, "$L__BB0_2"), Some(Token::Function));
+		assert_eq!(ptx(21, "no semicolon"), Some(Token::Comment));
+		assert_eq!(ptx(22, "ret"), Some(Token::Keyword));
+		// A predicate named without `%` guards the instruction after it.
+		assert_eq!(ptx(23, "@"), Some(Token::Operator));
+		assert_eq!(ptx(23, "p"), Some(Token::Variable));
+		assert_eq!(ptx(23, "add.s32"), Some(Token::Keyword));
+		assert_eq!(ptx(23, "j"), Some(Token::Variable));
+		assert_eq!(ptx(24, "@!"), Some(Token::Operator));
+		assert_eq!(ptx(24, "p"), Some(Token::Variable));
+		assert_eq!(ptx(24, "bra"), Some(Token::Keyword));
+		assert_eq!(ptx(24, "L1"), Some(Token::Function));
 	}
 
 	/// AT&T (compiler output), Intel and NASM syntax in one grammar.

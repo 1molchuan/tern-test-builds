@@ -2,10 +2,10 @@
 //!
 //! Syntect grammars (bat's curated set of 220 through `two-face`, plus the
 //! `syntaxes/` kit patches or writes itself, such as Rust, TypeScript, Astro,
-//! Gleam, LLVM IR and x86 and ARM64 assembly; one there overrides bat's of the
-//! same name) run on the Oniguruma regex engine, with every scope folded into
-//! one of nineteen [`Token`] categories styled by the `.tk-*` classes of kit's
-//! `highlight.css` (loaded by [`crate::install`]).
+//! Gleam, LLVM IR, PTX and x86 and ARM64 assembly; one there overrides bat's
+//! of the same name) run on the Oniguruma regex engine, with every scope
+//! folded into one of nineteen [`Token`] categories styled by the `.tk-*`
+//! classes of kit's `highlight.css` (loaded by [`crate::install`]).
 //! Oniguruma does not build for wasm32: there the engine is absent, [`fill`]
 //! leaves code plain and a [`Job`] publishes no spans (the same types, so
 //! every view compiles unchanged).
