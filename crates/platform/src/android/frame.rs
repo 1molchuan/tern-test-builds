@@ -12,7 +12,10 @@ use std::{
 };
 
 use android_activity::{AndroidApp, ndk::native_window::NativeWindow};
-use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
+use jni::{
+	Env, JavaVM, jni_sig, jni_str,
+	objects::{JObject, JObjectArray},
+};
 use ndk_sys::{AChoreographer, AChoreographerFrameCallbackData};
 
 use crate::FrameTime;
@@ -117,16 +120,23 @@ impl Frames {
 		}
 	}
 
-	/// Requests a seamless high-refresh mode once for each new surface. The
-	/// OS still chooses the rate (including battery and thermal limits).
+	/// Votes for the display's highest refresh rate at its current resolution
+	/// once for each new surface; without a readable rate there is no vote.
+	/// The OS still chooses the rate (including battery and thermal limits).
 	pub fn configure(&self, app: &AndroidApp, window: &NativeWindow) {
 		if let Some(set_rate) = self.set_rate {
-			// SAFETY: the window is live; 0 is FRAME_RATE_COMPATIBILITY_DEFAULT
-			// (interactive UI, not fixed-rate video). This API only switches
-			// seamlessly.
-			let result = unsafe { set_rate(window.ptr().as_ptr(), 120.0, 0) };
-			if result != 0 {
-				tracing::warn!(result, "cannot request the high-refresh display mode");
+			match highest_rate(app) {
+				Ok(hz) if hz.is_finite() && hz > 0.0 => {
+					// SAFETY: the window is live; 0 is
+					// FRAME_RATE_COMPATIBILITY_DEFAULT (interactive UI, not
+					// fixed-rate video). This API only switches seamlessly.
+					let result = unsafe { set_rate(window.ptr().as_ptr(), hz, 0) };
+					if result != 0 {
+						tracing::warn!(result, hz, "cannot request the high-refresh display mode");
+					}
+				},
+				Ok(_) => {},
+				Err(error) => tracing::warn!(%error, "cannot read the display's refresh rates"),
 			}
 		}
 		self.read_refresh(app);
@@ -141,25 +151,7 @@ impl Frames {
 		// SAFETY: the activity owns this VM for the process lifetime.
 		let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
 		let rate = vm.attach_current_thread(|env| -> jni::errors::Result<f32> {
-			// SAFETY: borrow the glue's global activity reference without deleting
-			// it.
-			let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-			let manager = env
-				.call_method(
-					&activity,
-					jni_str!("getWindowManager"),
-					jni_sig!("()Landroid/view/WindowManager;"),
-					&[],
-				)?
-				.l()?;
-			let display = env
-				.call_method(
-					&manager,
-					jni_str!("getDefaultDisplay"),
-					jni_sig!("()Landroid/view/Display;"),
-					&[],
-				)?
-				.l()?;
+			let display = display(env, app)?;
 			env.call_method(&display, jni_str!("getRefreshRate"), jni_sig!("()F"), &[])?
 				.f()
 		});
@@ -201,6 +193,78 @@ impl Frames {
 	pub fn take(&self) -> Option<FrameTime> {
 		self.clock.ready.take()
 	}
+}
+
+/// The activity's display.
+fn display<'local>(
+	env: &mut Env<'local>,
+	app: &AndroidApp,
+) -> jni::errors::Result<JObject<'local>> {
+	// SAFETY: borrow the glue's global activity reference without deleting it.
+	let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+	let manager = env
+		.call_method(
+			&activity,
+			jni_str!("getWindowManager"),
+			jni_sig!("()Landroid/view/WindowManager;"),
+			&[],
+		)?
+		.l()?;
+	env.call_method(
+		&manager,
+		jni_str!("getDefaultDisplay"),
+		jni_sig!("()Landroid/view/Display;"),
+		&[],
+	)?
+	.l()
+}
+
+/// The highest refresh rate among the display's supported modes with the
+/// current mode's resolution: modes at another resolution never switch
+/// seamlessly.
+fn highest_rate(app: &AndroidApp) -> jni::errors::Result<f32> {
+	// SAFETY: the activity owns this VM for the process lifetime.
+	let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+	vm.attach_current_thread(|env| -> jni::errors::Result<f32> {
+		let display = display(env, app)?;
+		let size = |env: &mut Env<'_>, mode: &JObject<'_>| -> jni::errors::Result<[i32; 2]> {
+			let width = env
+				.call_method(mode, jni_str!("getPhysicalWidth"), jni_sig!("()I"), &[])?
+				.i()?;
+			let height = env
+				.call_method(mode, jni_str!("getPhysicalHeight"), jni_sig!("()I"), &[])?
+				.i()?;
+			Ok([width, height])
+		};
+		let current = env
+			.call_method(&display, jni_str!("getMode"), jni_sig!("()Landroid/view/Display$Mode;"), &[
+			])?
+			.l()?;
+		let current = size(env, &current)?;
+		let modes = env
+			.call_method(
+				&display,
+				jni_str!("getSupportedModes"),
+				jni_sig!("()[Landroid/view/Display$Mode;"),
+				&[],
+			)?
+			.l()?;
+		let modes = env.cast_local::<JObjectArray>(modes)?;
+		let mut highest = 0.0f32;
+		for index in 0..modes.len(env)? {
+			// A frame per mode, so local references do not accumulate.
+			let rate = env.with_local_frame(4, |env| -> jni::errors::Result<f32> {
+				let mode = modes.get_element(env, index)?;
+				if size(env, &mode)? != current {
+					return Ok(0.0);
+				}
+				env.call_method(&mode, jni_str!("getRefreshRate"), jni_sig!("()F"), &[])?
+					.f()
+			})?;
+			highest = highest.max(rate);
+		}
+		Ok(highest)
+	})
 }
 
 impl Drop for Frames {
