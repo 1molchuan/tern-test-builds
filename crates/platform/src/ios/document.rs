@@ -431,8 +431,9 @@ mod tests {
 			})
 			.collect();
 		TextInput {
-			caret: Rect { x: 1.0, y: 2.0, width: 0.5, height: 18.0 },
-			field: Some(TextField {
+			caret:   Rect { x: 1.0, y: 2.0, width: 0.5, height: 18.0 },
+			element: 7,
+			field:   Some(TextField {
 				id: 7,
 				frame: Rect { x: 90.0, y: 40.0, width: 300.0, height: 60.0 },
 				text: text.to_owned(),
@@ -474,7 +475,7 @@ mod tests {
 	#[test]
 	fn without_a_field_the_document_is_the_composition_at_the_caret() {
 		let mut doc = Document::default();
-		doc.set_input(Some(TextInput { caret: Rect::default(), field: None }));
+		doc.set_input(Some(TextInput::default()));
 		assert_eq!((doc.end(), doc.select(0, 0)), (0, None));
 		doc.set_marked("ni".into(), 2, 0);
 		assert_eq!((doc.text_in(0, 2).as_str(), doc.marked_range()), ("ni", Some((0, 2))));

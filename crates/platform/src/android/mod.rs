@@ -59,7 +59,7 @@ use android_activity::{
 };
 pub use host::{Host, Proxy};
 
-use crate::{App, Event, Point, Rect, Size, WindowOptions, conventions::Press, menu::Entry};
+use crate::{App, Event, Point, Size, WindowOptions, conventions::Press, menu::Entry};
 
 /// The activity `android_main` received.
 static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
@@ -151,8 +151,8 @@ pub(crate) struct State {
 	back_touch:    Cell<bool>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
-	/// The caret while text input is on.
-	caret:         Cell<Option<Rect>>,
+	/// The focused input's element id while text input is on.
+	text_input:    Cell<Option<u64>>,
 	/// The software keyboard is shown.
 	keyboard:      Cell<bool>,
 	/// A finger tapped since text input last changed.
@@ -193,7 +193,7 @@ impl State {
 			focused: Cell::new(false),
 			back_taken: Cell::new(false),
 			back_touch: Cell::new(false),
-			caret: Cell::new(None),
+			text_input: Cell::new(None),
 			keyboard: Cell::new(false),
 			touched: Cell::new(false),
 			menu: RefCell::new(Vec::new()),
@@ -214,10 +214,10 @@ impl State {
 	/// Shows or hides the software keyboard as text input and taps ask:
 	/// shown once a finger tapped while text input is on.
 	fn sync_keyboard(&self, tapped: bool) {
-		let enabled = self.focused.get() && self.caret.get().is_some();
-		let show = enabled && (self.keyboard.get() || self.touched.get());
+		let input = self.text_input.get().filter(|_| self.focused.get());
+		let show = input.is_some() && (self.keyboard.get() || self.touched.get());
 		self.keyboard.set(show);
-		if self.ime.sync(&self.activity, enabled, show, tapped) {
+		if self.ime.sync(&self.activity, input, show, tapped) {
 			self.post(Event::Preedit { text: String::new(), cursor: None });
 		}
 	}

@@ -179,11 +179,12 @@ impl Host {
 	/// Focuses (`Some`) or blurs (`None`) the Android input connection.
 	/// Keyboard commits arrive as [`Event::Text`](crate::Event::Text), and
 	/// compositions as [`Event::Preedit`](crate::Event::Preedit). A finger
-	/// tap shows the software keyboard; blurring hides it.
+	/// tap shows the software keyboard; blurring hides it. Focus moving to
+	/// another input ([`TextInput::element`]) restarts the connection.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		let caret = input.map(|input| input.caret);
-		let was = self.state.caret.replace(caret);
-		if caret.is_none() || was.is_none() {
+		let element = input.map(|input| input.element);
+		let was = self.state.text_input.replace(element);
+		if element.is_none() || was.is_none() {
 			self.state.touched.set(false);
 		}
 		self.state.sync_keyboard(false);

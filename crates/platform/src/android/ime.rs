@@ -51,7 +51,8 @@ static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 pub(super) struct Ime {
 	receiver:      flume::Receiver<Pending>,
 	generation:    Cell<i64>,
-	enabled:       Cell<bool>,
+	/// The focused input's element id while text input is on.
+	input:         Cell<Option<u64>>,
 	shown:         Cell<bool>,
 	/// Whether the native document currently displays a composition.
 	pub composing: Cell<bool>,
@@ -88,7 +89,7 @@ impl Ime {
 		Ok(Self {
 			receiver,
 			generation: Cell::new(0),
-			enabled: Cell::new(false),
+			input: Cell::new(None),
 			shown: Cell::new(false),
 			composing: Cell::new(false),
 		})
@@ -121,18 +122,30 @@ impl Ime {
 	}
 
 	/// Keeps focus and keyboard visibility in step without restarting a
-	/// composition each frame. A tap forces another show request after the
-	/// user dismissed the keyboard with Back. Returns a canceled composition.
-	pub fn sync(&self, activity: &AndroidApp, enabled: bool, shown: bool, tapped: bool) -> bool {
-		let changed = self.enabled.replace(enabled) != enabled;
+	/// composition each frame. `input` is the focused input's element id
+	/// while text input is on: turning input on or off, or moving focus to
+	/// another input, starts a new connection, so a composition never
+	/// commits into a field other than its own. A tap forces another show
+	/// request after the user dismissed the keyboard with Back. Returns a
+	/// canceled composition.
+	pub fn sync(
+		&self,
+		activity: &AndroidApp,
+		input: Option<u64>,
+		shown: bool,
+		tapped: bool,
+	) -> bool {
+		let restart = self.input.replace(input) != input;
 		let visibility = self.shown.replace(shown) != shown;
-		if !changed && !visibility && !tapped {
+		if !restart && !visibility && !tapped {
 			return false;
 		}
-		if changed {
+		if restart {
 			self.generation.set(self.generation.get().wrapping_add(1));
 		}
-		let canceled = !enabled && self.composing.replace(false);
+		// The old connection's own cancel arrives under its stale generation.
+		let canceled = restart && self.composing.replace(false);
+		let enabled = input.is_some();
 		let generation = self.generation.get();
 		let app = activity.clone();
 		activity.run_on_java_main_thread(Box::new(move || {
@@ -142,15 +155,12 @@ impl Ime {
 				// SAFETY: the activity glue owns the global reference; only
 				// a borrow is used for this call.
 				let object = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-				let result = env.call_method(&object, jni_str!("setTextInput"), jni_sig!("(JZZ)V"), &[
+				env.call_method(&object, jni_str!("setTextInput"), jni_sig!("(JZZ)V"), &[
 					JValue::Long(generation),
-					JValue::Bool(enabled.into()),
-					JValue::Bool(shown.into()),
-				]);
-				if result.is_err() && env.exception_check() {
-					env.exception_clear();
-				}
-				result.map(|_| ())
+					JValue::Bool(enabled),
+					JValue::Bool(shown),
+				])?;
+				Ok(())
 			});
 			if let Err(error) = result {
 				tracing::error!(%error, "cannot update Android text input");
@@ -162,7 +172,7 @@ impl Ime {
 	/// Discards callbacks from connections invalidated by blur or suspend.
 	pub fn next(&self) -> Option<Edit> {
 		while let Ok(pending) = self.receiver.try_recv() {
-			if self.enabled.get() && pending.generation == self.generation.get() {
+			if self.input.get().is_some() && pending.generation == self.generation.get() {
 				return Some(pending.edit);
 			}
 		}

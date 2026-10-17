@@ -357,7 +357,7 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 	if let Some(command) = conventions::clipboard_command(chord, held) {
 		return dispatch(Event::Command(command));
 	}
-	let text_input = if state.caret.get().is_some() {
+	let text_input = if state.text_input.get().is_some() {
 		TextInput::On
 	} else {
 		TextInput::Off

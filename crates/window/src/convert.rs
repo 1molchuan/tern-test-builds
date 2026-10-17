@@ -53,16 +53,20 @@ fn host_rect(rect: gfx::Rect) -> platform::Rect {
 }
 
 /// The document's text input as the host takes it (`None`: off): the
-/// focused input's caret and, for a host that reads fields (`fields`), the
-/// focused text field when it takes handwriting
+/// focused input's caret and accessibility id and, for a host that reads
+/// fields (`fields`), the focused text field when it takes handwriting
 /// ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 	let [x, y, w, h] = doc.input.caret?;
-	let field = doc
-		.focused()
+	let focused = doc.focused();
+	let field = focused
 		.filter(|&node| fields && doc.takes_handwriting(node))
 		.map(|node| text_field(doc, node));
-	Some(platform::TextInput { caret: host_rect(gfx::Rect::new(x, y, w, h)), field })
+	Some(platform::TextInput {
+		caret: host_rect(gfx::Rect::new(x, y, w, h)),
+		element: focused.map_or(0, |node| a11y::node_id(node).0),
+		field,
+	})
 }
 
 /// Text field `node` as the host's text system reads it, named by its

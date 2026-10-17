@@ -19,12 +19,16 @@ use crate::Rect;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextInput {
 	/// The caret, view points: where input methods anchor their candidates.
-	pub caret: Rect,
+	pub caret:   Rect,
+	/// The focused input's id (0 without one): it changes whenever focus
+	/// moves to another input, so a host restarts its input method session
+	/// there and a composition never commits into a different input.
+	pub element: u64,
 	/// The focused text field when it takes handwriting (an editable,
 	/// visible field that is not a password) and the host reads fields;
 	/// `None` for elements whose app owns the text, whose text system sees
 	/// only compositions.
-	pub field: Option<TextField>,
+	pub field:   Option<TextField>,
 }
 
 /// A text field's value, selection and glyph geometry: what the text system
