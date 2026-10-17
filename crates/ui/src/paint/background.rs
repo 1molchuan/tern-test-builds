@@ -396,20 +396,27 @@ fn tile_layout(
 
 /// Paints `background-color` and every image layer not clipped to text.
 pub fn paint_background(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom) {
+	paint_color(e, style, g, 1.0);
 	let list = images(style, Property::BackgroundImage);
-	let bottom = list.len().max(1) - 1;
-	let color = style.color(Property::BackgroundColor);
-	let color_clip = keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox);
-	if color.a() > 0.0 && color_clip != Keyword::Text {
-		let (r, radii) = g.area(color_clip);
-		e.scene.fill(r, radii, &gfx::Paint::Solid(color));
-	}
 	for (i, image) in list.iter().enumerate().rev() {
 		let clip = keyword_at(style, Property::BackgroundClip, i, Keyword::BorderBox);
 		if clip == Keyword::Text || *image == Image::None {
 			continue;
 		}
 		paint_layer(e, style, g, i, image, clip);
+	}
+}
+
+/// Paints the background color of `style` over `g`, clipped like the
+/// bottom image layer, its alpha multiplied by `opacity` (an opacity folded
+/// into it, see [`super::order::folds`]).
+pub fn paint_color(e: &mut Emitter<'_>, style: &ComputedStyle, g: &BoxGeom, opacity: f32) {
+	let bottom = images(style, Property::BackgroundImage).len().max(1) - 1;
+	let color = style.color(Property::BackgroundColor).fade(opacity);
+	let color_clip = keyword_at(style, Property::BackgroundClip, bottom, Keyword::BorderBox);
+	if color.a() > 0.0 && color_clip != Keyword::Text {
+		let (r, radii) = g.area(color_clip);
+		e.scene.fill(r, radii, &gfx::Paint::Solid(color));
 	}
 }
 

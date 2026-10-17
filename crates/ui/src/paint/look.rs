@@ -34,8 +34,12 @@ pub struct Look {
 	/// establish stacking contexts.
 	pub items_stack:  bool,
 	/// Needs an offscreen layer for effects (transforms are decided
-	/// separately).
+	/// separately), unless its opacity folds into its paint ([`Self::fadable`]).
 	pub layer:        bool,
+	/// Opacity < 1 is its only layer effect and it paints at most a
+	/// background color: while nothing inside it paints either, faded color
+	/// equals the layer ([`super::order::folds`]).
+	pub fadable:      bool,
 	/// CSS spatial effects require border-box coordinates.
 	pub local_space:  bool,
 	/// A CSS particle emitter paints content.
@@ -111,13 +115,30 @@ impl Look {
 			|| convert::will_change(style, &["filter"])
 			|| clip_path
 			|| perspective;
+		let filters = convert::has_filters(style, Property::Filter);
+		let backdrop = convert::has_filters(style, Property::BackdropFilter);
+		let blend = convert::blend(style) != gfx::BlendMode::Normal;
 		let layer = shape
 			|| translucent
-			|| convert::has_filters(style, Property::Filter)
-			|| convert::has_filters(style, Property::BackdropFilter)
+			|| filters
+			|| backdrop
 			|| (mask && !background::is_ring_mask(style))
-			|| convert::blend(style) != gfx::BlendMode::Normal
+			|| blend
 			|| composites;
+		let local_space = super::native::local_space(style);
+		let particles = matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)));
+		let extension = matches!(
+			style.get(Property::StencilBackgroundExtension),
+			Value::BackgroundExtension(BackgroundExtension::Mirror)
+		);
+		let outline = super::emit::outline(style).is_some();
+		let fadable = translucent
+			&& !(shape || filters || backdrop || mask || blend || composites || clip_path)
+			&& !(local_space || particles || extension || outline)
+			&& convert::shadows(style).is_empty()
+			&& !super::has_background_image(style)
+			&& !background::clips_to_text(style)
+			&& !bordered(style);
 		Self {
 			none: convert::display_none(style),
 			stacking,
@@ -128,12 +149,10 @@ impl Look {
 				Some(Keyword::Flex | Keyword::InlineFlex | Keyword::Grid | Keyword::InlineGrid)
 			),
 			layer,
-			local_space: super::native::local_space(style),
-			particles: matches!(style.get(Property::StencilParticles), Value::Particles(Some(_))),
-			extension: matches!(
-				style.get(Property::StencilBackgroundExtension),
-				Value::BackgroundExtension(BackgroundExtension::Mirror)
-			),
+			fadable,
+			local_space,
+			particles,
+			extension,
 			transform,
 			positioned,
 			fixed,
@@ -145,7 +164,7 @@ impl Look {
 			perspective,
 			hidden: convert::hidden(style),
 			decorated: decorated(style),
-			outline: super::emit::outline(style).is_some(),
+			outline,
 			rounded: rounded(style),
 			spill: spill(style),
 		}
@@ -254,20 +273,25 @@ pub fn has_mask(style: &ComputedStyle) -> bool {
 /// ([`super::emit::paint_decorations`]): a box shadow, a background color
 /// or image, the gradient rim, or a visible border side with a color.
 fn decorated(style: &ComputedStyle) -> bool {
+	!convert::shadows(style).is_empty()
+		|| super::has_background(style)
+		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
+		|| background::is_ring_mask(style)
+		|| bordered(style)
+}
+
+/// Whether some border side of `style` is visible with a color.
+fn bordered(style: &ComputedStyle) -> bool {
 	const SIDES: [(Property, Property); 4] = [
 		(Property::BorderTopStyle, Property::BorderTopColor),
 		(Property::BorderRightStyle, Property::BorderRightColor),
 		(Property::BorderBottomStyle, Property::BorderBottomColor),
 		(Property::BorderLeftStyle, Property::BorderLeftColor),
 	];
-	!convert::shadows(style).is_empty()
-		|| super::has_background(style)
-		|| matches!(style.get(Property::StencilParticles), Value::Particles(Some(_)))
-		|| background::is_ring_mask(style)
-		|| SIDES.iter().any(|&(sp, cp)| {
-			!matches!(style.keyword(sp), Some(Keyword::None | Keyword::Hidden) | None)
-				&& style.color(cp).a() > 0.0
-		})
+	SIDES.iter().any(|&(sp, cp)| {
+		!matches!(style.keyword(sp), Some(Keyword::None | Keyword::Hidden) | None)
+			&& style.color(cp).a() > 0.0
+	})
 }
 
 /// How far outside the border box the outer box shadows

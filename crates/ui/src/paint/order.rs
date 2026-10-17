@@ -128,6 +128,9 @@ pub enum Item {
 		/// skipping them with it skips the box's subtree there. `0` for a
 		/// stacking context's root.
 		run:  u32,
+		/// A stacking context's root whose opacity folds into its background
+		/// color instead of a layer of its own ([`folds`]).
+		fold: bool,
 	},
 	/// Overlay scrollbar of a scroll container (above its content).
 	Scrollbar {
@@ -242,6 +245,8 @@ struct Sig {
 	scroll_container: bool,
 	/// Typed node filters or a shape mask require a local compositing surface.
 	effects:          bool,
+	/// Its opacity folds into its background color ([`folds`]).
+	fold:             bool,
 }
 
 impl Sig {
@@ -258,6 +263,7 @@ impl Sig {
 			// descendant dependencies, not merely replay their old inputs.
 			scroll_container: geometry::is_scroll_container(&n.style.computed),
 			effects:          local_effects(doc, node, &look),
+			fold:             folds(doc, node, n, &look),
 		}
 	}
 
@@ -672,6 +678,26 @@ fn local_effects(doc: &Document, node: NodeId, look: &Look) -> bool {
 	look.local_space || doc.paint.has_effects(node) || doc.paint.is_fragment(node)
 }
 
+/// Whether `node` (`n`, looking like `look`) folds its opacity into its
+/// background color instead of compositing a layer: opacity is its only
+/// layer effect, its style paints nothing but that color
+/// ([`Look::fadable`]) and nothing else paints in it (no children, custom
+/// painter, inline content, list marker, scrollbar or local effects), so
+/// the faded color is exactly what the layer would composite. The root and
+/// the body, whose backgrounds may paint the canvas, keep their layers.
+pub fn folds(doc: &Document, node: NodeId, n: &Node, look: &Look) -> bool {
+	look.fadable
+		&& node != doc.root()
+		&& node != doc.body()
+		&& doc.children(node).is_empty()
+		&& n.painter.is_none()
+		&& n.layout.inline.is_none()
+		&& n.layout.anonymous.is_empty()
+		&& n.layout.symbol.is_none()
+		&& !scrollable(n, look)
+		&& !local_effects(doc, node, look)
+}
+
 /// Children that may generate paint items: none for `svg`, whose content its
 /// box paints ([`super::svg`]), nor for a box whose contents
 /// `content-visibility` skips.
@@ -872,9 +898,9 @@ impl Plan {
 					},
 					(Item::Pop, Item::Pop) => true,
 					(
-						Item::Box { node: na, geo: ga, run: ra },
-						Item::Box { node: nb, geo: gb, run: rb },
-					) => na == nb && ra == rb && geo(&mut iso, self, other, ga, gb),
+						Item::Box { node: na, geo: ga, run: ra, fold: fa },
+						Item::Box { node: nb, geo: gb, run: rb, fold: fb },
+					) => na == nb && ra == rb && fa == fb && geo(&mut iso, self, other, ga, gb),
 					(Item::Scrollbar { node: na, geo: ga }, Item::Scrollbar { node: nb, geo: gb }) => {
 						na == nb && geo(&mut iso, self, other, ga, gb)
 					},
@@ -1514,7 +1540,8 @@ impl Plan {
 			self.steps.push(Step::Transform { transform, outcome });
 			self.apply(outcome, outer, m, force_space);
 		}
-		let layered = space.is_some() || look.layer;
+		let fold = space.is_none() && folds(doc, node, n, &look);
+		let layered = space.is_some() || (look.layer && !fold);
 		if layered {
 			self.items.push(Item::Push { node, geo, space });
 		}
@@ -1541,7 +1568,7 @@ impl Plan {
 		rec.by_node = geo;
 		self.recs.insert(node, rec);
 		let outside = std::mem::replace(&mut self.ctx, Ctx { items, steps, esc, old });
-		self.items.push(Item::Box { node, geo, run: 0 });
+		self.items.push(Item::Box { node, geo, run: 0, fold });
 
 		let mut lists = self.lists.pop().unwrap_or_default();
 		let clip = self.child_clip(doc, node, &look, geo, &mut rec.slots);
@@ -1720,7 +1747,7 @@ impl Plan {
 			target
 		};
 		let at = index(Self::target(lists, target).len());
-		Self::target(lists, target).push(Item::Box { node, geo, run: 0 });
+		Self::target(lists, target).push(Item::Box { node, geo, run: 0, fold: false });
 		let clip = self.child_clip(doc, node, &look, geo, &mut rec.slots);
 		let children = Base { at, step, esc, old };
 		for &c in box_children(doc, node) {

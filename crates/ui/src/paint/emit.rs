@@ -360,7 +360,7 @@ impl<'a> Emitter<'a> {
 					self.open(node, layer, to_screen, geo.clip);
 				},
 				Item::Pop => self.close(plan),
-				Item::Box { node, geo, run } => {
+				Item::Box { node, geo, run, fold } => {
 					let geo = plan.geos[geo as usize];
 					self.sync(plan, geo.clip);
 					self.snap = geo.snap;
@@ -379,7 +379,11 @@ impl<'a> Emitter<'a> {
 						at += run as usize;
 						continue;
 					}
-					self.paint_box(node, geo.origin, view, Part::Whole);
+					if fold {
+						self.paint_folded(node, geo.origin);
+					} else {
+						self.paint_box(node, geo.origin, view, Part::Whole);
+					}
 				},
 				Item::Scrollbar { node, geo } => {
 					let geo = plan.geos[geo as usize];
@@ -1133,11 +1137,7 @@ impl<'a> Emitter<'a> {
 		if look.hidden {
 			return;
 		}
-		if self.capture_root.is_some_and(|root| {
-			!doc
-				.inclusive_ancestors(node)
-				.any(|ancestor| ancestor == root)
-		}) {
+		if self.outside_capture(node) {
 			// An inline-only capture uses its ancestor's paragraph item,
 			// never that ancestor's background, painter or other runs.
 			let g = BoxGeom::of(doc, node, origin, self.snap);
@@ -1287,6 +1287,33 @@ impl<'a> Emitter<'a> {
 		if outline {
 			paint_outline(self, style, &g);
 		}
+	}
+
+	/// Paints box `node` whose opacity folds into its paint
+	/// ([`super::order::folds`]): its background color faded by that opacity,
+	/// the one primitive its layer would composite.
+	fn paint_folded(&mut self, node: NodeId, origin: [f32; 2]) {
+		let doc = self.doc;
+		let n = doc.node(node);
+		// Outside a subtree capture only inline content paints, which a
+		// folded box has none of.
+		if Look::of_node(n).hidden || self.outside_capture(node) {
+			return;
+		}
+		let style = &*n.style.computed;
+		let g = BoxGeom::of(doc, node, origin, self.snap);
+		background::paint_color(self, style, &g, convert::opacity(style));
+	}
+
+	/// Whether a subtree capture ([`Self::subtree`]) is running and `node` is
+	/// outside its root.
+	fn outside_capture(&self, node: NodeId) -> bool {
+		self.capture_root.is_some_and(|root| {
+			!self
+				.doc
+				.inclusive_ancestors(node)
+				.any(|ancestor| ancestor == root)
+		})
 	}
 
 	/// Paints a `disc`/`circle`/`square` list marker symbol in the marker's
@@ -2465,5 +2492,99 @@ mod tests {
 		assert!(r.y < 200.0, "the strip is in view: {r:?}");
 		let at = image.pixel(((r.x + 50.0) * 2.0) as u32, ((r.y + 20.0) * 2.0) as u32);
 		assert_eq!(at, Rgba8([0, 0, 204, 255]), "the strip's content paints");
+	}
+
+	/// A translucent box painting only its background color fades that color
+	/// instead of compositing a layer, painting as that layer would; inline
+	/// and transitioning opacity changes repaint it on the next frame; a
+	/// child or a border gives it its layer back.
+	#[test]
+	fn translucent_backgrounds_fold_opacity_into_their_color() {
+		/// Updates `doc` to `now` and paints it: its layer count and render.
+		fn frame(
+			doc: &mut Document,
+			now: f64,
+			gpu: &gfx::Gpu,
+			renderer: &mut gfx::Renderer,
+		) -> (usize, gfx::Image) {
+			doc.update(now);
+			let layers = doc.scene(gpu, renderer).layers().count();
+			(layers, render(doc, gpu, renderer))
+		}
+		/// Whether the leaf's center in `image` shows #00f at `alpha` over
+		/// white.
+		fn faded(image: &gfx::Image, alpha: f32) -> bool {
+			let Rgba8([r, g, b, _]) = image.pixel(30, 30);
+			let white = 255.0 * (1.0 - alpha);
+			(f32::from(r) - white).abs() <= 1.5 && r == g && b == 255
+		}
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0}
+			.leaf{position:absolute;left:10px;top:10px;width:40px;height:40px;
+				border-radius:12px;background:#00f;opacity:.5}
+			.leaf.layer{will-change:opacity}
+			.leaf.ease{transition:opacity 100ms linear}
+			.leaf.dim{opacity:.1}
+			.leaf.edge{border:2px solid #00f}
+			.dot{width:4px;height:4px}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(60.0, 60.0, 1.0);
+		let leaf = doc.create(Tag::Div);
+		doc.add_class(leaf, "leaf");
+		let body = doc.body();
+		doc.append(body, leaf);
+
+		let (layers, folded) = frame(&mut doc, 0.0, &gpu, &mut renderer);
+		assert_eq!(layers, 0, "a translucent fill paints without a layer");
+		assert!(faded(&folded, 0.5), "{:?}", folded.pixel(30, 30));
+		doc.add_class(leaf, "layer");
+		let (layers, layered) = frame(&mut doc, 1.0, &gpu, &mut renderer);
+		assert_eq!(layers, 1, "will-change keeps its layer");
+		let worst = folded
+			.pixels
+			.iter()
+			.zip(&layered.pixels)
+			.flat_map(|(a, b)| a.0.iter().zip(b.0).map(|(&p, q)| p.abs_diff(q)))
+			.max();
+		// Within the rounding of the layer's 8-bit raster.
+		assert!(worst <= Some(2), "folded and layered paint alike, off by {worst:?}");
+		doc.remove_class(leaf, "layer");
+
+		doc.style(leaf).set(P::Opacity, 0.25);
+		let (layers, image) = frame(&mut doc, 2.0, &gpu, &mut renderer);
+		assert_eq!(layers, 0);
+		assert!(faded(&image, 0.25), "inline opacity repaints: {:?}", image.pixel(30, 30));
+		doc.style(leaf).clear(P::Opacity);
+		let (_, image) = frame(&mut doc, 3.0, &gpu, &mut renderer);
+		assert!(faded(&image, 0.5), "{:?}", image.pixel(30, 30));
+
+		doc.add_class(leaf, "ease");
+		frame(&mut doc, 4.0, &gpu, &mut renderer);
+		doc.add_class(leaf, "dim");
+		frame(&mut doc, 10.0, &gpu, &mut renderer);
+		let (layers, image) = frame(&mut doc, 60.0, &gpu, &mut renderer);
+		assert_eq!(layers, 0, "a transition keeps it folded");
+		assert!(faded(&image, 0.3), "halfway to .1: {:?}", image.pixel(30, 30));
+		let (_, image) = frame(&mut doc, 200.0, &gpu, &mut renderer);
+		assert!(faded(&image, 0.1), "settled at .1: {:?}", image.pixel(30, 30));
+
+		let dot = doc.create(Tag::Div);
+		doc.add_class(dot, "dot");
+		doc.append(leaf, dot);
+		let (layers, image) = frame(&mut doc, 300.0, &gpu, &mut renderer);
+		assert_eq!(layers, 1, "a child gives it its layer back");
+		assert!(faded(&image, 0.1), "{:?}", image.pixel(30, 30));
+		doc.remove(dot);
+		assert_eq!(frame(&mut doc, 301.0, &gpu, &mut renderer).0, 0, "a leaf again folds");
+		doc.add_class(leaf, "edge");
+		assert_eq!(frame(&mut doc, 302.0, &gpu, &mut renderer).0, 1, "a border keeps the layer");
 	}
 }

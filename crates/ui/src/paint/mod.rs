@@ -28,7 +28,12 @@
 //! filter, backdrop filter, gradient mask (not the rim idiom, which paints
 //! as a ring), a blend mode, or `will-change: transform/opacity`. Transformed
 //! layers are rasterized at their screen scale and translation once those
-//! settle (see `Emitter::raster`).
+//! settle (see `Emitter::raster`). Opacity alone over a single primitive
+//! needs no layer: a box whose only effect is opacity < 1 and that paints
+//! nothing but its background color, with nothing painting inside it, fades
+//! that color instead, which composites identically (see `order::folds`).
+//! Its opacity changes then repaint its parent's content rather than
+//! recompositing a layer; adding content or an effect gives it a layer again.
 //!
 //! Fragment roots ([`Document::set_fragment`]) paint their subtree into a
 //! retained [`gfx::Fragment`] recorded again only when something inside
@@ -979,8 +984,12 @@ pub(crate) fn lens_filter(doc: &Document, id: &str) -> Option<gfx::Filter> {
 
 /// Whether `style` paints any background (color or image layer).
 fn has_background(style: &ComputedStyle) -> bool {
-	style.color(Property::BackgroundColor).a() > 0.0
-		|| matches!(style.get(Property::BackgroundImage), crate::css::Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
+	style.color(Property::BackgroundColor).a() > 0.0 || has_background_image(style)
+}
+
+/// Whether any `background-image` layer of `style` is set.
+fn has_background_image(style: &ComputedStyle) -> bool {
+	matches!(style.get(Property::BackgroundImage), crate::css::Value::Images(l) if l.iter().any(|i| *i != crate::css::Image::None))
 }
 
 /// The element whose background paints the canvas: the root, or the body
