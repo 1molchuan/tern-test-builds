@@ -25,6 +25,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### omp & agent chats
+
+- Searching in omp's lists (⌃R prompt history, models, sessions) no longer draws two entries on top of each other
+
 #### Android
 
 - Smoother scrolling in agent chats and sidebar opening and closing on high-refresh displays

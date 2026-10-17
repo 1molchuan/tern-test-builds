@@ -4248,6 +4248,42 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 }
 
 #[test]
+fn a_picker_filtered_in_place_draws_each_row_at_its_own_slot() {
+	// Typing in omp's /history: the rows mounted stay `0..n` while the
+	// items under them change, and a row whose item left must not stack
+	// on the row after it.
+	let mut pane = Pane::new();
+	let items = |ids: &[&str]| -> Vec<Value> {
+		ids.iter()
+			.map(|id| json!({"id": id, "label": format!("Prompt {id}")}))
+			.collect()
+	};
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+		"title": "History", "size": "md", "layout": "rows",
+		"items": items(&["a", "b", "c", "d"]), "selected": "a",
+	}}]]));
+	pane.sync();
+	pane.frame(json!([["set", "pk", {
+		"query": "x", "items": items(&["c", "x", "a", "y"]), "selected": "c",
+	}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let rows = all(&pane, ".pk-rows")
+		.into_iter()
+		.find(|&id| ui.is_attached(id))
+		.expect("the rows are drawn");
+	let tops: Vec<f32> = ["c", "x", "a", "y"]
+		.iter()
+		.map(|id| ui.offset_in(all(&pane, &format!("#pk-{id}"))[0], rows)[1])
+		.collect();
+	assert!(
+		tops.windows(2).all(|w| w[1] - w[0] >= 20.0),
+		"each row sits below the one before: {tops:?}"
+	);
+}
+
+#[test]
 fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
 	// omp's /model opened in a pane split in two, then the split closes:
 	// only the pane's height changes, and the list under the rows drawn

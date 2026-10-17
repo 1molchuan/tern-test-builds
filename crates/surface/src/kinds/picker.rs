@@ -550,6 +550,10 @@ struct PickerState {
 	rows:       Vec<DrawnRow>,
 	/// The first mounted entry.
 	first:      usize,
+	/// The generation the rows were last reported mounted at. The engine
+	/// follows mounted rows by key while rows are kept by index, so rows
+	/// kept through new entries are reported again.
+	mounted:    u64,
 	/// Rows have shown since the list was last empty (later rows do not
 	/// replay their meters growing in).
 	shown:      bool,
@@ -687,7 +691,8 @@ impl PickerState {
 	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, timers: &mut Timers, now: f64) -> bool {
 		let Some(dom) = self.dom else { return false };
 		let wanted = ui.wanted_items(dom.rows);
-		let mut changed = wanted != (self.first..self.first + self.rows.len());
+		let mut changed =
+			wanted != (self.first..self.first + self.rows.len()) || self.mounted != self.generation;
 		if changed {
 			let start = self.first;
 			let mut old: Vec<Option<DrawnRow>> = self.rows.drain(..).map(Some).collect();
@@ -712,6 +717,7 @@ impl PickerState {
 				}
 			}
 			self.first = wanted.start;
+			self.mounted = self.generation;
 			let els: Vec<NodeId> = self.rows.iter().map(|r| r.el).collect();
 			ui.set_mounted_items(dom.rows, wanted.start, &els);
 		}
