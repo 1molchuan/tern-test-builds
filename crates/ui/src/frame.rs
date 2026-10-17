@@ -111,6 +111,15 @@ impl Document {
 		self.wake = Some(self.wake.map_or(at_ms, |at| at.min(at_ms)));
 	}
 
+	/// Marks the document out of sight (its window covered or minimized):
+	/// animation steps, timed painters ([`paint::PaintCx::request_frame_at`])
+	/// and the caret blink stop asking for frames. Their clocks run on, so the
+	/// first frame back in view shows them where they are. The app's timers
+	/// ([`crate::Ui::after`]) and [`Self::wake_at`] requests are unaffected.
+	pub const fn set_occluded(&mut self, on: bool) {
+		self.occluded = on;
+	}
+
 	/// Sets `prefers-reduced-motion`.
 	pub fn set_reduced_motion(&mut self, on: bool) {
 		if self.reduced_motion != on {
@@ -161,7 +170,10 @@ impl Document {
 		// After the flush: a class change since the last frame starts its
 		// transitions and animations during this restyle.
 		let animating = self.animating();
-		if !animating && let Some(at) = self.anim.next_change() {
+		if !animating
+			&& !self.occluded
+			&& let Some(at) = self.anim.next_change()
+		{
 			self.wake_at(at);
 		}
 		animating

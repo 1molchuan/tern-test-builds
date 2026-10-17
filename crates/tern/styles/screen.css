@@ -211,7 +211,7 @@
 		height: 20px;
 	}
 	&.wait {
-		animation: scPulse 1.6s var(--ease) infinite;
+		animation: scPulse 1.6s steps(8) infinite;
 	}
 	&.bad {
 		color: var(--bad);

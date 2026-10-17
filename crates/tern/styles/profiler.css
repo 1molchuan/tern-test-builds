@@ -697,7 +697,7 @@
 	border-radius: 50%;
 	background: var(--live);
 	box-shadow: 0 0 0 3px rgb(from var(--live) r g b/18%);
-	animation: flPulse 1.6s var(--ease) infinite;
+	animation: flPulse 1.6s steps(8) infinite;
 }
 .fl-skel {
 	display: flex;
@@ -710,7 +710,7 @@
 		height: 8px;
 		border-radius: 4px;
 		background: var(--l2);
-		animation: flPulse 1.4s var(--ease) infinite;
+		animation: flPulse 1.4s steps(7) infinite;
 		&:nth-child(2) {
 			width: 80%;
 			animation-delay: 0.15s;

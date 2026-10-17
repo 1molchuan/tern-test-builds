@@ -153,9 +153,12 @@ pub fn caret_opacity(doc: &Document, node: NodeId) -> f32 {
 	sample(doc, node).opacity
 }
 
-/// The next plateau/ramp boundary; static, hidden and unfocused carets schedule
-/// no wakeup.
+/// The next plateau/ramp boundary; static, hidden and unfocused carets, and
+/// those of a document out of sight, schedule no wakeup.
 pub fn caret_due(doc: &Document) -> Option<f64> {
+	if doc.occluded {
+		return None;
+	}
 	let node = super::focus::focused_field(doc)?;
 	sample(doc, node)
 		.next

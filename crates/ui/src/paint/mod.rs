@@ -422,8 +422,8 @@ pub struct PaintState {
 	/// Builds so far.
 	pub(crate) frame: u64,
 	timed: Vec<NodeId>,
-	/// Painters' repaint times ([`PaintCx::request_frame_at`]) from the last
-	/// build, until [`wake_due`] flags them.
+	/// Painters' repaint times ([`PaintCx::request_frame_at`]), each from the
+	/// last build that ran its painter, until [`wake_due`] flags them.
 	wakes: Vec<(NodeId, f64)>,
 	/// Nodes flagged [`Dirty::PAINT`] since the last build, each listed once
 	/// (removed ones may linger).
@@ -1028,7 +1028,9 @@ pub(crate) fn wake_due(doc: &mut Document) {
 		}
 		false
 	});
-	if let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min) {
+	if !doc.occluded
+		&& let Some(at) = wakes.iter().map(|&(_, at)| at).reduce(f64::min)
+	{
 		doc.wake_at(at);
 	}
 	doc.paint.wakes = wakes;
@@ -1419,8 +1421,8 @@ pub(crate) fn build(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Rend
 		scene.push_clip(rect, radii);
 	}
 	let key = update(doc, &mut plan, built);
-	let mut wakes = std::mem::take(&mut doc.paint.wakes);
-	wakes.clear();
+	// Painters this build leaves alone keep their repaint times.
+	let wakes = std::mem::take(&mut doc.paint.wakes);
 	let mut requests = std::mem::take(&mut doc.paint.fragment_requests);
 	let mut results = std::mem::take(&mut doc.paint.fragment_results);
 	let (animating, wakes, counts) = {

@@ -228,8 +228,9 @@ impl Effect {
 		// Simple progress left until something changes: the iteration's end
 		// at most (the next one starts over).
 		let mut remain = 1.0 - simple;
+		let past = PAST_JUMP_MS / timing.duration;
 		for track in &self.tracks {
-			let bound = hold_until(&track.frames, p, forwards);
+			let bound = hold_until(&track.frames, p, forwards, past);
 			let held = if forwards { bound - p } else { p - bound };
 			if held <= 0.0 {
 				return now;
@@ -386,14 +387,19 @@ fn segment(frames: &[Frame], p: f64) -> Result<(usize, usize), usize> {
 	}
 }
 
+/// How far past a `steps()` jump, ms, the frame showing it samples: `steps()`
+/// evaluates in `f32`, which can still show the old step at the exact `f64`
+/// jump, and that frame would then need another. Twice
+/// [`super::DUE_SLACK_MS`], so a node refreshed that much early still shows
+/// the new step.
+pub(super) const PAST_JUMP_MS: f64 = 0.01;
+
 /// The iteration progress up to which a track sampled at `p` keeps its value
 /// while progress moves `forwards` (or back): the far end of a segment whose
-/// keyframes are equal, or the next jump of a `steps()` segment; `p` itself
-/// when the value changes at once.
-fn hold_until(frames: &[Frame], p: f64, forwards: bool) -> f64 {
-	/// How close (in steps) to a jump counts as at it: `steps()` evaluates in
-	/// `f32`, so the jump may land on either side of the exact `f64` point.
-	const AT_JUMP: f64 = 1e-4;
+/// keyframes are equal, or `past` (progress) beyond the next jump of a
+/// `steps()` segment from the step the sample shows; `p` itself when the
+/// value changes at once.
+fn hold_until(frames: &[Frame], p: f64, forwards: bool, past: f64) -> f64 {
 	if frames.len() < 2 {
 		return if forwards { 1.0 } else { 0.0 };
 	}
@@ -405,15 +411,26 @@ fn hold_until(frames: &[Frame], p: f64, forwards: bool) -> f64 {
 		return if forwards { fb.offset } else { fa.offset };
 	}
 	let span = fb.offset - fa.offset;
-	if let TimingFunction::Steps(steps, _) = fa.easing
+	if let TimingFunction::Steps(count, _) = fa.easing
 		&& span > 0.0
 	{
-		let steps = f64::from(steps.max(1));
-		let s = (p - fa.offset) / span * steps;
-		let jump = if forwards { s.ceil() } else { s.floor() };
-		if (s - s.round()).abs() > AT_JUMP {
-			return (jump / steps).mul_add(span, fa.offset);
-		}
+		let steps = f64::from(count.max(1));
+		// The step the sample shows, computed as `evaluate_steps` does.
+		#[expect(
+			clippy::cast_possible_truncation,
+			clippy::cast_precision_loss,
+			reason = "the sampler's own f32 progress; step counts far below 2^24"
+		)]
+		let shown = f64::from((((p - fa.offset) / span) as f32 * count.max(1) as f32).floor());
+		return if forwards {
+			((shown + 1.0) / steps)
+				.mul_add(span, fa.offset + past)
+				.min(fb.offset)
+		} else {
+			(shown / steps)
+				.mul_add(span, fa.offset - past)
+				.max(fa.offset)
+		};
 	}
 	p
 }

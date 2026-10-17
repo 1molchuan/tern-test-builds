@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use super::{
-	NodeAnim,
+	NodeAnim, beat_floor,
 	effect::{Effect, Frame, Kind, Track, close_track, keyframe_property, push_frame, resolve},
 	next_id,
 	timing::{Direction, Fill, Timing, secs_to_ms},
@@ -55,9 +55,10 @@ pub fn no_animations(style: &ComputedStyle) -> bool {
 /// Synchronizes the element's CSS animations with `new`'s `animation-*`
 /// lists: animations are matched by name (and occurrence among equal names);
 /// matched ones keep running with updated timing and play state, new names
-/// start at `now`, and dropped names are canceled. `delay` (ms), an
-/// ancestor's `-stencil-descendant-animation-delay`, replaces every entry
-/// of `animation-delay`.
+/// start at `now` (endless ones on the beat before it, as resumed ones
+/// continue: [`super::BEAT_MS`]), and dropped names are canceled. `delay`
+/// (ms), an ancestor's `-stencil-descendant-animation-delay`, replaces every
+/// entry of `animation-delay`.
 pub fn update<'k>(
 	anim: &mut NodeAnim,
 	counter: &mut u64,
@@ -155,8 +156,9 @@ pub fn update<'k>(
 			if !effect.controlled {
 				if paused {
 					effect.pause(now);
-				} else {
+				} else if effect.paused {
 					effect.resume(now);
+					effect.start = on_beat(effect.start, &effect.timing);
 				}
 			}
 			anim.effects.push(effect);
@@ -169,12 +171,23 @@ pub fn update<'k>(
 				easing,
 				vars: uses_vars.then(|| Rc::clone(&new.vars)),
 			};
-			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, now);
+			let start = on_beat(now, &timing);
+			let mut effect = Effect::new(next_id(counter), kind, timing, tracks, start);
 			if paused {
 				effect.pause(now);
 			}
 			anim.effects.push(effect);
 		}
+	}
+}
+
+/// `start` moved back onto the beat ([`beat_floor`]) when `timing` repeats
+/// forever; finite animations keep their exact start.
+fn on_beat(start: f64, timing: &Timing) -> f64 {
+	if timing.iterations.is_infinite() {
+		beat_floor(start)
+	} else {
+		start
 	}
 }
 

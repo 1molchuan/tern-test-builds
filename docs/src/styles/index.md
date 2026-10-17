@@ -362,11 +362,19 @@ Tern runs all motion and honors Reduce Motion two ways:
 
 `.sf-paused` (a hidden pane) and `.sf-covered` (a sheet over the pane) pause
 animations without resetting them. If you add your own animation, stop it
-under `.sf-still` and pause it under `.sf-paused`:
+under `.sf-still` and pause it under `.sf-paused`.
+
+An endless animation without `steps()` redraws the window on every display
+refresh for as long as it shows. Step it instead: `steps()` applies to each
+keyframe segment, and Tern sleeps between steps. Endless animations start on
+Tern's 50 ms beat, so when every step lasts a multiple of 50 ms (100 ms for a
+pulse, 50 ms for something that moves), yours steps on the same frames as
+Tern's own indicators instead of adding frames of its own:
 
 ```css
 .sf-main[data-surface='plugin.build.status'] [data-role='build.live'] {
-	animation: build-pulse 1.2s ease-in-out infinite;
+	/* 600 ms per segment, 6 steps: one every 100 ms */
+	animation: build-pulse 1.2s steps(6) infinite;
 }
 .sf-still [data-role='build.live'] {
 	animation: none;

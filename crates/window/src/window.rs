@@ -388,6 +388,21 @@ impl SystemMedia {
 	}
 }
 
+/// Whether the window shows on screen: macOS may run frames for a window
+/// out of sight (covered by others, minimized, its app hidden), whose layer
+/// then refuses them.
+#[cfg(target_os = "macos")]
+fn on_screen(host: &Host) -> bool {
+	host.visible()
+}
+
+/// Whether the window shows on screen: these hosts stop frames themselves
+/// while it is minimized or suspended.
+#[cfg(not(target_os = "macos"))]
+const fn on_screen(_: &Host) -> bool {
+	true
+}
+
 /// A [`Wake`](Wake) over the page's proxy: workers, sockets and
 /// timers wake a document on the web the way they do in a native window.
 #[cfg(target_arch = "wasm32")]
@@ -1316,6 +1331,11 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// from there).
 		let now = self.doc_now();
 		self.doc.ui().set_time(now);
+		// Out of sight, animations ask for no frames (the app's timers still
+		// do) and nothing paints: the surface would refuse the frame; the
+		// first one back in view paints afresh.
+		let visible = on_screen(host);
+		self.doc.ui().set_occluded(!visible);
 		let span = tracing::trace_span!("tick").entered();
 		let ticking = self.doc.tick(self.now);
 		drop(span);
@@ -1340,7 +1360,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.
 		let mut drawn = false;
-		if let Some(surface) = &mut self.surface {
+		if !visible {
+			self.stale = true;
+		} else if let Some(surface) = &mut self.surface {
 			surface.set_options(&self.gpu, &options);
 			self.renderer.set_options(&self.gpu, &options);
 			let look = Some((options, clear));
@@ -1467,7 +1489,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if drawn && self.perf.frames() == 1 {
 			host.proxy().wake();
 		}
-		if more || self.scrolls.pending() {
+		// Out of sight, only the app's own tick keeps frames coming at once.
+		if (more && visible) || ticking || self.scrolls.pending() {
 			host.request_frame();
 		} else if let Some(due) = self.doc.ui().next_timer_due()
 			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())

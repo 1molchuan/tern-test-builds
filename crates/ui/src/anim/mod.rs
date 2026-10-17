@@ -41,6 +41,26 @@ use crate::{
 	css::{self, Keyframes, Keyword, Property, Value},
 };
 
+/// The document's beat, ms of document time, that endless animations step on.
+///
+/// Endless CSS animations start on a multiple of it (their start moves back
+/// to the beat at most this far), so the steps of every animation whose step
+/// lengths, keyframe offsets and delays are multiples of it land on the same
+/// frames instead of each waking the document on its own. Painters that step
+/// on their own clock ([`crate::PaintCx::request_frame_at`]) step on it too.
+pub const BEAT_MS: f64 = 50.0;
+
+/// How soon, ms, a node's next change counts as due at a frame: changes on
+/// the same beat that floating point puts a hair apart land on one frame
+/// instead of two. Half of how far past a jump its frame samples
+/// (`effect::PAST_JUMP_MS`), so an early refresh still shows the new step.
+const DUE_SLACK_MS: f64 = effect::PAST_JUMP_MS / 2.0;
+
+/// The latest multiple of [`BEAT_MS`] at or before `ms` (document time).
+pub fn beat_floor(ms: f64) -> f64 {
+	(ms / BEAT_MS).floor() * BEAT_MS
+}
+
 /// Handle to an effect: an animation started with [`Document::animate`], or
 /// a CSS transition or animation ([`Document::animations`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -310,7 +330,7 @@ pub(crate) fn tick(doc: &mut Document) -> bool {
 			// Nothing changes before its next change: its overlay, finishes and
 			// pending starts stand (a pending start changes on every tick).
 			let [from, until] = n.anim.still;
-			if from <= now && now < until {
+			if from <= now && now + DUE_SLACK_MS < until {
 				doc.anim.changes_at(until);
 				return true;
 			}

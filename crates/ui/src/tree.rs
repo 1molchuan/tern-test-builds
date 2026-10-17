@@ -797,6 +797,9 @@ pub struct Document {
 	pub now: f64,
 	/// The earliest frame asked for by [`Document::wake_at`].
 	pub(crate) wake: Option<f64>,
+	/// Out of sight ([`Document::set_occluded`]): animation steps, timed
+	/// painters and the caret blink ask for no frames.
+	pub(crate) occluded: bool,
 	/// Fonts for shaping and glyph rasterization.
 	pub fonts: text::FontSystem,
 	/// Registered images.
@@ -893,6 +896,7 @@ impl Document {
 			smooth_scroll: true,
 			now: 0.0,
 			wake: None,
+			occluded: false,
 			fonts: text::FontSystem::new(),
 			images: FxHashMap::default(),
 			painter_timelines: FxHashMap::default(),

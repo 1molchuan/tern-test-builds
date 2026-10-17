@@ -507,9 +507,9 @@ fn moving_a_node_restarts_its_css_animations() {
 	// `parent.append(child)` of an attached child: removed and re-inserted.
 	h.reappend();
 	assert_eq!(h.opacity(), None, "disconnection cancels CSS animations at once");
-	assert!(h.at(60.0));
+	assert!(h.at(100.0));
 	assert_close(h.opacity(), 0.0);
-	h.at(85.0);
+	h.at(125.0);
 	assert_close(h.opacity(), 0.25);
 }
 
@@ -531,7 +531,7 @@ fn a_lifted_node_keeps_its_css_animations_when_reinserted_by_the_next_tick() {
 	h.at(70.0);
 	assert_eq!(h.opacity(), None);
 	h.doc.append(parent, h.node);
-	h.at(80.0);
+	h.at(100.0);
 	assert_close(h.opacity(), 0.0);
 }
 
@@ -654,12 +654,71 @@ fn flat_keyframe_stretches_wake_at_their_next_change_instead_of_ticking() {
 	doc.update(1100.0);
 	assert!(!doc.update(1200.0), "a steps() plateau holds");
 	let next = doc.anim.next_change().expect("running");
-	assert!((next - 1600.0).abs() < 1e-6, "the next step is the next change");
+	assert!((1600.0..1600.1).contains(&next), "the next step is the next change: {next}");
 
 	doc.remove_class(node, "steps");
 	doc.add_class(node, "fade");
 	assert!(doc.update(1700.0), "a continuous animation ticks every frame");
 	assert!(doc.update(1708.0));
+}
+
+#[test]
+fn endless_animations_started_apart_step_on_the_shared_beat() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes tick{from{opacity:1}to{opacity:0}}
+		 .on{animation:tick 1s steps(10) infinite}
+		 .once{animation:tick 1s steps(10)}",
+		&["a", "b", "c"],
+	);
+	let [a, b, c] = nodes[..] else { unreachable!() };
+	doc.update(0.0);
+	doc.add_class(a, "on");
+	doc.update(10.0);
+	doc.add_class(b, "on");
+	doc.update(130.0);
+	// Each started off the beat: `a` steps from 0, `b` from 100, so both change
+	// at 200, 300… instead of at 110, 210… and 230, 330….
+	assert_close(computed_opacity(&doc, a), 0.9);
+	assert_eq!(computed_opacity(&doc, b), Some(1.0), "started on the beat before 130");
+	let mut frames = Vec::new();
+	while let Some(at) = doc.wake.filter(|&at| at < 1000.0) {
+		assert!(!doc.update(at), "steps hold between wake-ups");
+		frames.push(at);
+	}
+	assert_eq!(frames.len(), 8, "one frame per shared step, 200 through 900: {frames:?}");
+	assert_close(computed_opacity(&doc, a), 0.1);
+	assert_close(computed_opacity(&doc, b), 0.2);
+
+	// A finite animation keeps its exact start: its steps are its own.
+	doc.add_class(c, "once");
+	doc.update(1030.0);
+	doc.update(1120.0);
+	assert_eq!(computed_opacity(&doc, c), Some(1.0), "its first step still shows 90 ms in");
+}
+
+#[test]
+fn an_occluded_document_asks_no_frames_for_animation_steps() {
+	let (mut doc, nodes) = doc_with(
+		"@keyframes tick{from{opacity:1}to{opacity:0}}.on{animation:tick 1s steps(10) infinite}",
+		&["on"],
+	);
+	doc.update(0.0);
+	assert!(doc.wake.is_some_and(|at| at < 101.0), "in view, it wakes for the next step");
+	doc.set_occluded(true);
+	doc.update(150.0);
+	assert_eq!(doc.wake, None, "out of sight, steps ask for nothing");
+	doc.wake_at(400.0);
+	doc.update(300.0);
+	assert_eq!(doc.wake, Some(400.0), "the app's own wake-ups stand");
+
+	doc.set_occluded(false);
+	doc.update(450.0);
+	assert_close(computed_opacity(&doc, nodes[0]), 0.6);
+	assert!(
+		doc.wake.is_some_and(|at| (500.0..501.0).contains(&at)),
+		"back in view, the clock ran on: {:?}",
+		doc.wake
+	);
 }
 
 /// A document with `sheet` and one `div.<class>` per class, appended to the

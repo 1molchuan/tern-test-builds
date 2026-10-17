@@ -105,7 +105,8 @@ pub struct Emitter<'a> {
 	pub timed:          &'a mut Vec<NodeId>,
 	/// Whether something asked for another frame.
 	pub animating:      bool,
-	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]).
+	/// Painters' later repaint times ([`super::PaintCx::request_frame_at`]):
+	/// the last build's, each replaced by its painter's request when it runs.
 	pub wakes:          Vec<(NodeId, f64)>,
 	/// Snapping origin of the item being painted ([`super::order::Geo::snap`]).
 	pub snap:           [f32; 2],
@@ -1268,6 +1269,7 @@ impl<'a> Emitter<'a> {
 			};
 			painter(&mut cx);
 			let wake = wake.get();
+			self.wakes.retain(|&(n, _)| n != node);
 			if animate.get() || wake.is_some_and(|at| at <= self.now) {
 				self.timed.push(node);
 				self.animating = true;
@@ -2077,6 +2079,52 @@ mod tests {
 		doc.update(200.0);
 		assert_eq!(doc.wake, None, "out of view, no wake-up is left");
 		assert!(!doc.paint.dirty);
+	}
+
+	/// A timed painter recorded in a fragment of its own keeps its wake-up
+	/// through frames that repaint around it and reuse its recording.
+	#[test]
+	fn timed_fragment_painters_keep_their_wake_through_other_repaints() {
+		use std::{cell::Cell, rc::Rc};
+		let Ok(gpu) = gfx::Gpu::new() else {
+			eprintln!("no GPU; skipping");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			".sprite{width:20px;height:20px}.other{height:20px}.lit{background:red}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(200.0, 200.0, 1.0);
+		let [sprite, other] = [doc.create(Tag::Div), doc.create(Tag::Div)];
+		doc.add_class(sprite, "sprite");
+		doc.add_class(other, "other");
+		let body = doc.body();
+		doc.append(body, sprite);
+		doc.append(body, other);
+		doc.set_fragment(sprite, true);
+		let paints = Rc::new(Cell::new(0));
+		let count = Rc::clone(&paints);
+		doc.set_painter(
+			sprite,
+			Some(Rc::new(move |cx: &mut super::super::PaintCx<'_>| {
+				count.set(count.get() + 1);
+				cx.request_frame_at((cx.now / 100.0).floor() * 100.0 + 100.0);
+			})),
+		);
+		doc.update(0.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)));
+		doc.add_class(other, "lit");
+		doc.update(50.0);
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!((paints.get(), doc.wake), (1, Some(100.0)), "its recording was reused");
+		doc.update(100.0);
+		assert!(doc.paint.dirty, "the painter is still due");
+		doc.scene(&gpu, &mut renderer);
+		assert_eq!((paints.get(), doc.wake), (2, Some(200.0)));
 	}
 
 	/// Pixel snapping never bends a replaced image's ratio: as a wide image

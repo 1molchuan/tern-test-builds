@@ -90,8 +90,8 @@ The styles:
 | --- | --- | --- |
 | `braille` | `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`, one glyph at a time in a one-line window | `sf-strip`, 1 s, 10 steps |
 | `starburst` | `·✢✳✶✻✽✻✶✳✢`, omp's thinking glyph | `sf-strip`, 1.2 s, 10 steps |
-| `dots` | Three dots pulsing one after another | `sf-dot`, 1.2 s, delays 0 / 0.16 / 0.32 s |
-| `orbit` | A dot circling a faint ring | `sf-turn`, 0.9 s, 12 steps |
+| `dots` | Three dots pulsing one after another | `sf-dot`, 1.25 s, delays 0 / 0.15 / 0.3 s |
+| `orbit` | A dot circling a faint ring | `sf-turn`, 0.9 s, 18 steps |
 
 A `starburst` spinner whose parent has `role = "omp.working"` (omp's working row) draws the Stencil Spindle mark
 instead (`span.sf-spindle`). Tern paints that one natively, not with CSS keyframes. This is meant for omp. A plugin
@@ -155,7 +155,7 @@ return ui.col({
 ## `shimmer`
 
 A label with a highlight that sweeps across it, character by character. Use it for a "working" message. Tern
-splits the text into one `span.sf-sh` per character. Each character's animation starts `--i × 45ms` after the
+splits the text into one `span.sf-sh` per character. Each character's animation starts `--i × 50ms` after the
 first, so the highlight travels left to right. The text keeps its whitespace (`white-space: pre`). The node's
 `aria-label` is the plain text, so screen readers read the words and not the letters.
 
@@ -194,7 +194,7 @@ Each span's style tokens become `sf-t-<token>` classes on a wrapper around that 
 | Bouncing mode | `.sf-shimmer.kitt` |
 | One character | `.sf-shimmer .sf-sh` (inner, may change) |
 
-The keyframe is `sf-sh`: 2.25 s, `steps(7)`, infinite. It runs from `--sh-lo` to `--sh-hi` at 14%, `--sh-mid` at
+The keyframe is `sf-sh`: 2.5 s, `steps(7)`, infinite. It runs from `--sh-lo` to `--sh-hi` at 14%, `--sh-mid` at
 28%, and back to `--sh-lo` from 42% on. The defaults are `--t3`, `--t1` and `--t2` (see
 [Variables](../styles/variables.md)). You can set `--sh-lo`, `--sh-mid` and `--sh-hi` from your sheet instead of
 using `palette`:
@@ -361,7 +361,7 @@ hidden while it's empty.
 | Fill | `.sf-progress .fill` (inner, may change) |
 | Label | `.sf-progress .lbl` (inner, may change) |
 
-The keyframe is `sf-indet` (1.3 s, `steps(16)`, `translateX(-100%)` → `translateX(340%)`). The track is 4 px tall
+The keyframe is `sf-indet` (1.3 s, `steps(26)`, `translateX(-100%)` → `translateX(340%)`). The track is 4 px tall
 on `--l2`. The fill uses `--tc`, or `--accent` without a tone. Under reduced motion an indeterminate bar becomes a
 full-width fill at 35% opacity.
 
