@@ -7,7 +7,10 @@
 //! creates a new one when it returns: the app hears
 //! [`App::surface_destroyed`](crate::App::surface_destroyed) and
 //! [`App::surface_created`](crate::App::surface_created) around it, and no
-//! frame is drawn meanwhile. NativeActivity's surface includes the system
+//! frame is drawn meanwhile. Frames run while the activity is visible
+//! (started), focused or not: a paused activity beside another in split
+//! screen, under a permission dialog or in picture-in-picture still
+//! animates. NativeActivity's surface includes the system
 //! bars; its content rectangle defines the visible view inside that surface
 //! and above the software keyboard (`adjustResize`).
 //!
@@ -294,8 +297,8 @@ struct Looper {
 	app:      Box<dyn App>,
 	/// Display-synchronized, on-demand frame callbacks.
 	frames:   frame::Frames,
-	/// The activity is in the foreground.
-	resumed:  bool,
+	/// The activity is started: visible, whether or not it is resumed.
+	visible:  bool,
 	/// The app's handle.
 	host:     Host,
 	/// [`App::attached`] ran.
@@ -321,7 +324,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		state,
 		app,
 		frames: frame::Frames::new(),
-		resumed: false,
+		visible: false,
 		attached: false,
 		reported: None,
 		running: true,
@@ -386,9 +389,9 @@ impl Looper {
 			.map(|due| Duration::from_secs_f64((due - now()).max(0.0)))
 	}
 
-	/// Only a resumed activity with visible content runs animation frames.
+	/// Only a visible activity with visible content runs animation frames.
 	fn drawable(&self) -> bool {
-		self.resumed
+		self.visible
 			&& self.attached
 			&& self.state.window.borrow().is_some()
 			&& !self.state.content.get()[2..].contains(&0)
@@ -435,17 +438,23 @@ impl Looper {
 				self.dispatch(Event::WindowFocus(false));
 			},
 			MainEvent::LowMemory => tracing::warn!("low memory"),
+			MainEvent::Start => {
+				tracing::debug!("activity started");
+				self.visible = true;
+				self.frames.read_refresh(&self.state.activity);
+				self.host.request_frame();
+			},
+			MainEvent::Stop => {
+				tracing::debug!("activity stopped");
+				self.visible = false;
+				self.frames.take();
+			},
 			MainEvent::Pause => {
 				tracing::debug!("activity paused");
-				self.resumed = false;
-				self.frames.take();
 				camera::lifecycle(true);
 			},
 			MainEvent::Resume { .. } => {
 				tracing::debug!("activity resumed");
-				self.resumed = true;
-				self.frames.read_refresh(&self.state.activity);
-				self.host.request_frame();
 				camera::lifecycle(false);
 			},
 			MainEvent::Destroy => self.running = false,
