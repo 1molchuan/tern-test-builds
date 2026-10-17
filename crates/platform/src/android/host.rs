@@ -105,18 +105,37 @@ impl Host {
 		self.request_frame();
 	}
 
-	/// Releases Android's launch screen only after a successful native present.
-	/// A skipped first frame retries at the next refresh, not a fixed delay.
+	/// Releases the launch screen only after a successful native present: the
+	/// window driver reports each frame until one presented. A skipped first
+	/// frame retries at the next refresh, not after a fixed delay.
 	pub fn startup_frame(&mut self, presented: bool) {
 		if !self.state.starting.get() {
 			return;
 		}
-		if presented {
-			self.state.starting.set(false);
-			super::boot::startup(&self.state.activity, true);
-		} else {
+		if !presented {
 			self.request_frame();
+			return;
 		}
+		self.state.starting.set(false);
+		let app = self.state.activity.clone();
+		// StencilActivity's pre-draw gate lives on the Java UI thread.
+		self
+			.state
+			.activity
+			.run_on_java_main_thread(Box::new(move || {
+				// SAFETY: the activity's VM stays valid for the process.
+				let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+				let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+					// SAFETY: the glue owns the global activity reference;
+					// this borrow does not delete it.
+					let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+					env.call_method(&activity, jni_str!("firstFramePresented"), jni_sig!("()V"), &[])?;
+					Ok(())
+				});
+				if let Err(error) = result {
+					tracing::error!(%error, "cannot release the launch screen");
+				}
+			}));
 	}
 
 	/// Requests a frame after `seconds` (an earlier pending request wins).

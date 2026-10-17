@@ -13,6 +13,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -20,7 +21,10 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.TextAttribute;
 
-/** NativeActivity's surface and input queue, with an editor only for IME input. */
+/**
+ * NativeActivity's surface and input queue, with an editor only for IME input and a
+ * pre-draw gate that keeps the launch screen until the first native frame presented.
+ */
 public final class StencilActivity extends NativeActivity {
     private static final int COMMIT = 0;
     private static final int PREEDIT = 1;
@@ -39,6 +43,8 @@ public final class StencilActivity extends NativeActivity {
     private boolean keyboardVisible;
     private int backGestureLeft;
     private int backGestureRight;
+    // The first native frame presented: the launch screen may go (UI thread only).
+    private boolean presented;
     private EditorView editor;
     private View nativeContent;
 
@@ -51,6 +57,19 @@ public final class StencilActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                // Layout and native-surface creation still run; only the framework's
+                // draw-complete report (and with it the launch screen's dismissal) waits.
+                if (!presented) {
+                    return false;
+                }
+                decor.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
         ViewGroup content = findViewById(android.R.id.content);
         nativeContent = content.getChildAt(0);
         editor = new EditorView();
@@ -81,6 +100,12 @@ public final class StencilActivity extends NativeActivity {
             nativeInsets(keyboard, left, right);
         });
         applyTextInput(true);
+    }
+
+    /** Called by native code on the UI thread once the first native frame presented. */
+    public void firstFramePresented() {
+        presented = true;
+        getWindow().getDecorView().invalidate();
     }
 
     /** Called on the UI thread; an unchanged session never restarts composition. */

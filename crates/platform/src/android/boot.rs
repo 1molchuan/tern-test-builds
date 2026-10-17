@@ -11,10 +11,7 @@ use std::{
 };
 
 use android_activity::AndroidApp;
-use jni::{
-	JavaVM, jni_sig, jni_str,
-	objects::{JClass, JObject, JValue},
-};
+use jni::{JavaVM, objects::JObject};
 use stencil_thread::{Builder, Qos};
 
 /// `ANDROID_LOG_INFO`.
@@ -57,50 +54,6 @@ pub(super) fn init_certificate_verifier(app: &AndroidApp) -> Result<(), jni::err
 		let context = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
 		rustls_platform_verifier::android::init_with_env(env, context)
 	})
-}
-
-/// Keeps Android's starting window until the first native buffer is queued.
-/// Both calls run on the Java UI thread; neither blocks lifecycle callbacks.
-pub(super) fn startup(app: &AndroidApp, presented: bool) {
-	let activity = app.clone();
-	app.run_on_java_main_thread(Box::new(move || {
-		// SAFETY: the activity's VM stays valid for the process.
-		let vm = unsafe { JavaVM::from_raw(activity.vm_as_ptr().cast()) };
-		let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
-			// SAFETY: borrow the glue's global reference without deleting it.
-			let activity = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
-			let loader = env
-				.call_method(
-					&activity,
-					jni_str!("getClassLoader"),
-					jni_sig!("()Ljava/lang/ClassLoader;"),
-					&[],
-				)?
-				.l()?;
-			let name = env.new_string("so.stencil.platform.Startup")?;
-			let class = env
-				.call_method(
-					&loader,
-					jni_str!("loadClass"),
-					jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
-					&[JValue::Object(&name)],
-				)?
-				.l()?;
-			let class = env.cast_local::<JClass>(class)?;
-			let method = if presented {
-				jni_str!("presented")
-			} else {
-				jni_str!("install")
-			};
-			env.call_static_method(&class, method, jni_sig!("(Landroid/app/Activity;)V"), &[
-				JValue::Object(&activity),
-			])?;
-			Ok(())
-		});
-		if let Err(error) = result {
-			tracing::error!(%error, presented, "cannot update Android startup gate");
-		}
-	}));
 }
 
 /// Sends standard output and error to logcat under `tag`, a line at a time,

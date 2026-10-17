@@ -13,9 +13,10 @@
 # the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
 # keeping the dynamic symbols the loader needs; the unstripped library stays
 # at target/aarch64-linux-android/PROFILE/libstencil_tern.so for
-# llvm-symbolizer). javac builds the NativeActivity's IME editor and startup
-# gate. A pinned D8 packages them with rustls-platform-verifier's Android trust
-# manager and its Kotlin runtime into classes.dex. The APK is aligned and signed.
+# llvm-symbolizer). javac builds the NativeActivity subclass (its IME editor
+# and launch-screen gate). A pinned D8 packages it with rustls-platform-verifier's
+# Android trust manager and its Kotlin runtime into classes.dex. The APK is
+# aligned and signed.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
@@ -136,10 +137,10 @@ sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" tools/android/Andr
 	--manifest "$work/AndroidManifest.xml" "$work/res.zip"
 
 # Keep NativeActivity's native surface/input queue; this Java subclass supplies
-# the real InputConnection for composing text and keyboard clipboard commits.
+# the real InputConnection for composing text and keyboard clipboard commits,
+# and holds the launch screen until the first native frame presented.
 mkdir -p "$work/java"
 javac -source 8 -target 8 -bootclasspath "$platform/android.jar:$tools/core-lambda-stubs.jar" -d "$work/java" \
-	crates/platform/src/android/Startup.java \
 	crates/platform/src/android/java/so/stencil/platform/StencilActivity.java
 jar cf "$work/stencil-platform.jar" -C "$work/java" .
 

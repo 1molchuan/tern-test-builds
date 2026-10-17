@@ -80,8 +80,9 @@ static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 /// output and error, which Android discards, go to logcat under `log_tag`.
 /// HTTPS clients get Android's trust manager (`rustls-platform-verifier`).
 ///
-/// The APK must include `Startup.java` (packaged by `tools/android/build.sh`).
-/// Its pre-draw gate holds the launch screen until the first native present,
+/// The APK's activity must be `StencilActivity` (packaged by
+/// `tools/android/build.sh`): besides the input method's editor, its
+/// pre-draw gate holds the launch screen until the first native present,
 /// without blocking Java layout or lifecycle callbacks.
 ///
 /// # Panics
@@ -103,9 +104,6 @@ pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
 	}
 	boot::log_to_logcat(log_tag);
 	boot::init_certificate_verifier(&activity).expect("initialize Android's certificate verifier");
-	// Install before polling Start/Resume: their acknowledgement lets the
-	// Java thread reach its first traversal.
-	boot::startup(&activity, false);
 	if ACTIVITY.set(activity).is_err() {
 		tracing::warn!("activity already set");
 	}
