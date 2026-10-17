@@ -1386,6 +1386,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				drop(span);
 				// Not on screen: the next frame renders again, changed or not.
 				self.stale = presented != Presented::Shown;
+				#[cfg(target_os = "android")]
+				host.startup_frame(presented == Presented::Shown);
 				if presented == Presented::Late {
 					self.perf.deferred();
 					host.request_frame();

@@ -67,6 +67,10 @@ static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
 /// output and error, which Android discards, go to logcat under `log_tag`.
 /// HTTPS clients get Android's trust manager (`rustls-platform-verifier`).
 ///
+/// The APK must include `Startup.java` (packaged by `tools/android/build.sh`).
+/// Its pre-draw gate holds the launch screen until the first native present,
+/// without blocking Java layout or lifecycle callbacks.
+///
 /// # Panics
 /// When the certificate verifier cannot reach the activity through JNI.
 ///
@@ -86,6 +90,9 @@ pub fn init(activity: AndroidApp, log_tag: &'static CStr) {
 	}
 	boot::log_to_logcat(log_tag);
 	boot::init_certificate_verifier(&activity).expect("initialize Android's certificate verifier");
+	// Install before polling Start/Resume: their acknowledgement lets the
+	// Java thread reach its first traversal.
+	boot::startup(&activity, false);
 	if ACTIVITY.set(activity).is_err() {
 		tracing::warn!("activity already set");
 	}
@@ -126,6 +133,8 @@ pub(crate) struct State {
 	light_bars:    Cell<Option<bool>>,
 	/// A frame was requested.
 	frame:         Cell<bool>,
+	/// The first successful native present has not released the launch screen.
+	starting:      Cell<bool>,
 	/// When a timed frame is due ([`now`]'s clock).
 	due:           Cell<Option<f64>>,
 	/// The caret while text input is on.
@@ -164,6 +173,7 @@ impl State {
 			dark: Cell::new(false),
 			light_bars: Cell::new(None),
 			frame: Cell::new(false),
+			starting: Cell::new(true),
 			due: Cell::new(None),
 			caret: Cell::new(None),
 			keyboard: Cell::new(false),

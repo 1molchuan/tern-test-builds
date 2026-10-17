@@ -105,6 +105,20 @@ impl Host {
 		self.request_frame();
 	}
 
+	/// Releases Android's launch screen only after a successful native present.
+	/// A skipped first frame retries at the next refresh, not a fixed delay.
+	pub fn startup_frame(&mut self, presented: bool) {
+		if !self.state.starting.get() {
+			return;
+		}
+		if presented {
+			self.state.starting.set(false);
+			super::boot::startup(&self.state.activity, true);
+		} else {
+			self.request_frame();
+		}
+	}
+
 	/// Requests a frame after `seconds` (an earlier pending request wins).
 	pub fn request_frame_after(&mut self, seconds: f64) {
 		if seconds <= 0.0 {

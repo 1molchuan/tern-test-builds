@@ -13,9 +13,9 @@
 # the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
 # keeping the dynamic symbols the loader needs; the unstripped library stays
 # at target/aarch64-linux-android/PROFILE/libstencil_tern.so for
-# llvm-symbolizer). A pinned D8 packages rustls-platform-verifier's
-# Android trust manager and its Kotlin runtime into classes.dex, and
-# the APK is aligned and signed.
+# llvm-symbolizer). A pinned D8 packages the native startup gate,
+# rustls-platform-verifier's Android trust manager and its Kotlin runtime
+# into classes.dex, and the APK is aligned and signed.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
@@ -136,8 +136,11 @@ sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" tools/android/Andr
 	--manifest "$work/AndroidManifest.xml" "$work/res.zip"
 
 mkdir -p "$work/apk/lib/arm64-v8a"
+javac --release 8 -cp "$platform/android.jar" -d "$work/java" \
+	crates/platform/src/android/Startup.java
+jar cf "$work/startup.jar" -C "$work/java" .
 java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" --lib "$platform/android.jar" \
-	--output "$work/apk" "$work/verifier/classes.jar" "$deps/$kotlin"
+	--output "$work/apk" "$work/startup.jar" "$work/verifier/classes.jar" "$deps/$kotlin"
 "$ANDROID_NDK_TOOLCHAIN/bin/llvm-strip" "$strip" \
 	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.
