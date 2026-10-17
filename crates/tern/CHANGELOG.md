@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.2
+
 ### Added
 
 - Drag a pane onto + to give it its own tab, or a tab's only pane onto another tab to merge the two
