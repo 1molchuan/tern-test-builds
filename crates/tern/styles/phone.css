@@ -308,12 +308,11 @@ html.tn-phone {
 		position: fixed;
 		z-index: 35;
 		inset: 0;
-		/* Fade the fill itself: group opacity would rasterize another
-		   full-window surface just to dim the card. */
-		background: transparent;
+		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
+		opacity: 0;
 		pointer-events: none;
 		touch-action: none;
-		transition: background-color 0.3s var(--ease);
+		transition: opacity 0.3s var(--ease);
 	}
 	#tn-ph-edge {
 		display: block;
@@ -354,7 +353,7 @@ html.tn-phone {
 		display: none;
 	}
 	#tn-ph-scrim.tn-dw {
-		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
+		opacity: 1;
 		pointer-events: auto;
 	}
 	#tn-ph-win.tn-dw {

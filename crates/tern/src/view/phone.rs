@@ -32,9 +32,9 @@
 //!   scrim, Esc or choosing a row closes it. A finger pulls it in from the left
 //!   edge (`#tn-ph-edge`) and pushes it back out (a sideways drag on it or the
 //!   scrim), following 1:1; let go, it settles by how far it is out and how
-//!   fast it moved ([`FLING`]); cancellation keeps its prior open state.
-//!   On Android, the system owns its reserved Back edges: completing Back
-//!   toggles the drawer after the keyboard and other transients dismiss.
+//!   fast it moved ([`FLING`]); cancellation keeps its prior open state. On
+//!   Android, the system owns its reserved Back edges: completing Back toggles
+//!   the drawer after the keyboard and other transients dismiss.
 //! - **One pane at a time**: a split tab shows its focused pane over the whole
 //!   stage, as a zoom would (`stage`); the drawer reaches the others. The
 //!   parked panes' pile, which would cover a chat's composer, hides.
@@ -1126,14 +1126,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 	// the drawer comes from a little behind.
 	ui.style(root)
 		.set(P::Transform, TransformFn::translate_x((at - 1.0) * width * DEPTH));
-	// The same light/dark shade as phone.css, without an opacity layer.
-	let dim = if ui.node(scrim).style.computed.scheme() == stencil_ui::css::Scheme::Dark {
-		0.4
-	} else {
-		0.1
-	};
-	ui.style(scrim)
-		.set(P::BackgroundColor, stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, dim * at));
+	ui.style(scrim).set(P::Opacity, at);
 	let scale = 1.0 - SHRINK * at;
 	ui.style(win)
 		.set(P::Transform, vec![
@@ -1189,11 +1182,9 @@ fn end_drag(app: &mut Tern) {
 		app.ui
 			.style(node)
 			.clear(P::Transform)
+			.clear(P::Opacity)
 			.clear(P::BorderRadius);
 	}
-	app.ui
-		.style(app.phone.drawer.scrim)
-		.clear(P::BackgroundColor);
 	if !app.phone.open {
 		// Slid back in without opening: out of sight again once it lands.
 		set_open(app, false);
