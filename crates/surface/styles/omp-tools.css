@@ -436,7 +436,9 @@
 	box-shadow: none;
 	border-radius: 0;
 }
-.sf-tool-body .sf-code-head {
+/* the tool's head (or a read card's) already names the file a code block's `path` gives */
+.sf-tool-body .sf-code-head,
+[data-role='omp.tool.read'] .sf-code-head {
 	display: none;
 }
 .sf-tool-body .sf-code-body {
