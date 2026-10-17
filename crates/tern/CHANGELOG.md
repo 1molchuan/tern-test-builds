@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - PTX syntax highlighting for `.ptx` files and `ptx` code blocks in Markdown
 
+### Changed
+
+#### omp & agent chats
+
+- Advisor notes read as a callout tinted by their most serious note, with an icon for each severity (blocker, concern, nit) and the chat's own font
+
 ### Fixed
 
 #### Android

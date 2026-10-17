@@ -156,11 +156,11 @@ const ROLES: &[(&str, Icon)] = &[
 	("summary", Icon::History),
 	("context", Icon::Layers),
 	("jobs", Icon::Run),
-	// Transcript: the error frame, custom/hook/advisor messages.
+	// Transcript: the error frame, custom/hook messages. Advisor notes bring
+	// their severity's icon in their head row.
 	("error", Icon::XCircle),
 	("custom", Icon::Box),
 	("hook", Icon::Link),
-	("advisor", Icon::Sparkle),
 ];
 
 /// Command lens families (the segment after `lens.` in a block's role) and

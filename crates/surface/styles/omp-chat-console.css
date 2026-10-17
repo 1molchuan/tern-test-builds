@@ -946,10 +946,25 @@
 	border-radius: 3px;
 }
 .sf-chat-console
-	.sf-card:is([data-role='omp.custom'], [data-role='omp.hook'], [data-role='omp.advisor'])
+	.sf-card:is([data-role='omp.custom'], [data-role='omp.hook'])
 	> .sf-card-head
 	.sf-head {
 	font: 600 var(--sf-fs)/var(--sf-lh) var(--tv-font, var(--mono));
+}
+.sf-chat-console
+	:is(
+		.sf-row[data-role='omp.advisor.head'],
+		[data-role='omp.advisor.source'],
+		[data-role='omp.advisor.note']
+	) {
+	font: var(--sf-fs)/var(--sf-lh) var(--tv-font, var(--mono));
+	letter-spacing: 0;
+}
+.sf-chat-console .sf-row[data-role='omp.advisor.head'] {
+	font-weight: 600;
+}
+.sf-chat-console .sf-row[data-role='omp.advisor.note'] > .sf-icon {
+	margin-top: calc((var(--sf-lh) - 16px) / 2);
 }
 .sf-chat-console
 	.sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
