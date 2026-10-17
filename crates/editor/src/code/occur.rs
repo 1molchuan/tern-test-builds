@@ -11,17 +11,18 @@
 //! scrollbar's ticks, and the visible ones come from that count from then
 //! on. A new selection, an edit or find taking over drops both.
 
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 use stencil_textbuf::{
 	Rope, Selections,
 	search::{Matcher, Query},
 	segment::is_word_char,
 };
+use stencil_thread::Wake;
 use stencil_ui::Ui;
 
 use super::{CodeView, Layout};
-use crate::{Document, find, host::Waker, limits, work::Handle};
+use crate::{Document, find, limits, work::Handle};
 
 /// Quiet time after the selection last changed before every occurrence is
 /// counted (ms).
@@ -144,7 +145,7 @@ impl Occur {
 
 	/// Starts the count over `text` once due by `now`; the time to wake
 	/// for it while it waits.
-	fn start(&mut self, text: &Rope, now: f64, wake: Waker) -> Option<f64> {
+	fn start(&mut self, text: &Rope, now: f64, wake: Wake) -> Option<f64> {
 		if self.due <= 0.0 {
 			return None;
 		}
@@ -234,7 +235,7 @@ impl CodeView {
 		if self.refresh_occur(ui, doc) {
 			self.layout(ui, doc);
 		}
-		if let Some(due) = self.occur.start(&doc.text, now, Arc::clone(doc.waker())) {
+		if let Some(due) = self.occur.start(&doc.text, now, doc.waker().clone()) {
 			ui.wake_at(due);
 		}
 		if self.occur.pull() {

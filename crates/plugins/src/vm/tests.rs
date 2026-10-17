@@ -51,7 +51,7 @@ fn fixture_profile(files: &[(&str, &str)], profile: Profile) -> Fixture {
 		owner: Owner::from(&package),
 		profile,
 		data: tmp.path().join("data/test"),
-		wake: Arc::new(move || {
+		wake: Wake::new(move || {
 			counter.fetch_add(1, Ordering::SeqCst);
 		}),
 	})

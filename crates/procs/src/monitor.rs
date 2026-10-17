@@ -7,9 +7,9 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
-use crate::{Sampler, Snapshot, Wake};
+use crate::{Sampler, Snapshot};
 
 /// Background sampler thread: samples at once, then every `interval`, keeps the
 /// latest snapshot and calls `wake` after each one. Dropping it stops the
@@ -111,7 +111,7 @@ fn run(shared: &Shared, wake: &Wake) {
 		let at = Instant::now();
 		let snapshot = Arc::new(sampler.sample());
 		*shared.latest.lock() = Some(snapshot);
-		wake();
+		wake.wake();
 
 		let mut c = shared.control.lock();
 		loop {
@@ -161,7 +161,7 @@ mod tests {
 		let wakes = Arc::new(AtomicUsize::new(0));
 		let monitor = Monitor::start(Duration::from_millis(20), {
 			let wakes = wakes.clone();
-			Arc::new(move || {
+			Wake::new(move || {
 				wakes.fetch_add(1, Ordering::SeqCst);
 			})
 		});
@@ -173,7 +173,7 @@ mod tests {
 
 	#[test]
 	fn paused_holds_until_refresh() {
-		let monitor = Monitor::start(Duration::from_millis(10), Arc::new(|| {}));
+		let monitor = Monitor::start(Duration::from_millis(10), Wake::Noop);
 		until(&monitor, 1);
 		monitor.set_paused(true);
 		let held = monitor.latest().unwrap().seq;

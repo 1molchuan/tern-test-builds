@@ -415,7 +415,7 @@ mod tests {
 	fn session_events_reach_canvas_handlers_as_clicks() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = crate::view::Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		carly_lua(
 			&mut app,
 			r"

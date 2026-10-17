@@ -20,6 +20,7 @@ use stencil_color::PremulRgba8;
 use stencil_image::{
 	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
 };
+use stencil_thread::Wake;
 use stencil_ui::{
 	Ui,
 	gfx::{ImageData, ImageFormat},
@@ -27,7 +28,6 @@ use stencil_ui::{
 
 use super::{paint::Draw, pyramid::LIMITS};
 use crate::{
-	Waker,
 	limits::IMAGE_RING,
 	work::{self, Budget, Handle, Task},
 };
@@ -370,7 +370,7 @@ impl Player {
 		ui: &mut Ui<A>,
 		now: f64,
 		level: usize,
-		wake: &Waker,
+		wake: &Wake,
 		draws: &mut Vec<Draw>,
 	) -> bool {
 		self.drain();
@@ -472,7 +472,7 @@ impl Player {
 		&mut self,
 		ui: &mut Ui<A>,
 		level: usize,
-		wake: &Waker,
+		wake: &Wake,
 		draws: &mut Vec<Draw>,
 	) -> bool {
 		let cur = self.cur;
@@ -490,7 +490,7 @@ impl Player {
 			_ => {
 				if self.prep.as_ref().is_none_or(|(seq, _)| *seq != cur) {
 					let task = PrepTask { seq: cur, bitmap: Some(Arc::clone(&slot.frame)), level };
-					self.prep = Some((cur, work::spawn(task, Arc::clone(wake))));
+					self.prep = Some((cur, work::spawn(task, wake.clone())));
 				}
 				return false;
 			},
@@ -525,7 +525,7 @@ impl Player {
 	}
 
 	/// Starts decoding ahead when the ring has room and no task runs.
-	fn fill(&mut self, level: usize, wake: &Waker) {
+	fn fill(&mut self, level: usize, wake: &Wake) {
 		if self.task.is_some() || self.error.is_some() {
 			return;
 		}
@@ -552,7 +552,7 @@ impl Player {
 				level,
 				buf: Frame::default(),
 			},
-			Arc::clone(wake),
+			wake.clone(),
 		));
 	}
 

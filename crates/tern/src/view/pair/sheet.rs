@@ -364,14 +364,12 @@ fn renew(app: &mut Tern) {
 fn start(app: &mut Tern, job: Job) {
 	let (tx, rx) = flume::bounded(1);
 	app.pair.job = Some(rx);
-	let wake = app.session.waker();
+	let wake = app.source_wake(crate::view::woken::Source::Pair);
 	let spawned =
 		stencil_thread::Builder::new("tern-pair", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("pair_prepare").entered();
 			let _ = tx.send(prepare(job));
-			if let Some(wake) = wake {
-				wake();
-			}
+			wake.wake();
 		});
 	if let Err(error) = spawned {
 		app.pair.job = None;

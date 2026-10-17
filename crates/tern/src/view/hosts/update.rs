@@ -111,12 +111,7 @@ pub fn start(app: &mut Tern, id: HostId) {
 		);
 		return;
 	};
-	let wake = app.session.waker();
-	let wake: Box<dyn Fn() + Send + Sync> = Box::new(move || {
-		if let Some(wake) = &wake {
-			wake();
-		}
-	});
+	let wake = app.source_wake(crate::view::woken::Source::Hosts);
 	let status = Status::Running(String::from("Finding the newest build…"));
 	let run = match HostUpdate::start(spec, service.target, access, wake) {
 		Ok(engine) => Run { engine: Some(engine), status },

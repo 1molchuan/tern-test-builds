@@ -20,10 +20,10 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
-	Button, Buttons, Display, Failure, FailureKind, Mods, Rect, Wake,
+	Button, Buttons, Display, Failure, FailureKind, Mods, Rect,
 	keys::Code,
 	proto::{self, Cursor, Event, Open, Request},
 	source::{self, Frame, Sink, Source},
@@ -368,7 +368,7 @@ impl Out {
 	/// Wakes the viewer's side once for every event since the last time.
 	fn wake(&mut self) {
 		if std::mem::take(&mut self.pending) {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 }
@@ -912,9 +912,7 @@ mod tests {
 			let sink = Arc::new(Mutex::new(None));
 			let (log2, sink2) = (log.clone(), sink.clone());
 			let server = Server::start_with(
-				Arc::new(move || {
-					let _ = wake.send(());
-				}),
+				Wake::Channel(wake),
 				Box::new(move |display: &Display, sink: Sink| {
 					*sink2.lock() = Some(sink.clone());
 					let inner = source::open(display, sink)?;

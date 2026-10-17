@@ -43,6 +43,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
+use stencil_thread::Wake;
 #[cfg(windows)]
 use stencil_thread::{Builder, Qos};
 
@@ -83,9 +84,6 @@ pub(super) const IDLE: Duration = Duration::from_secs(2);
 /// costs each terminal at most this plus one batch. A consumer here may be
 /// a UI or daemon loop busy elsewhere for a few milliseconds.
 pub(super) const QUEUE_CAP: usize = 1 << 20;
-
-/// What the terminal wakes its consumer with.
-pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A terminal's output queue as the thread filling it and the consumer
 /// taking it share it.
@@ -144,7 +142,7 @@ impl Shared {
 			}
 		}
 		if !self.woken.swap(true, Ordering::AcqRel) {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 
@@ -152,7 +150,7 @@ impl Shared {
 	/// learns it from [`Shared::closed`].
 	pub(super) fn close(&self) {
 		self.closed.store(true, Ordering::Release);
-		(self.wake)();
+		self.wake.wake();
 	}
 
 	/// Tells the thread to stop: at once while it waits for room, after the

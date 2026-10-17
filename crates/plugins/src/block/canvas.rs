@@ -566,7 +566,7 @@ impl Drop for CanvasLink {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
+	use stencil_thread::Wake;
 
 	use super::*;
 	use crate::{
@@ -589,7 +589,7 @@ mod tests {
 		Runtime::load(
 			Paths { plugins: tmp.path().join("empty-plugins"), data: tmp.path().join("data") },
 			Switches::default(),
-			Arc::new(|| {}),
+			Wake::Noop,
 		)
 	}
 
@@ -745,7 +745,7 @@ mod tests {
 
 	#[test]
 	fn native_canvas_needs_no_plugin_directory() {
-		let mut rt = Runtime::native(Arc::new(|| {}));
+		let mut rt = Runtime::native(Wake::Noop);
 		assert!(rt.catalog().canvas);
 		assert!(rt.catalog().plugins.is_empty());
 		let mut link = rt

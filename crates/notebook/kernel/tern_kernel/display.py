@@ -4,10 +4,16 @@
 itself, ``_repr_mimebundle_`` comes first and the ``_repr_*_`` methods fill
 in the types it left out, matplotlib figures render per the inline backend's
 figure formats, and ``text/plain`` is always present (``_repr_pretty_``,
-pretty-printed containers, else ``repr``).
+pretty-printed containers, else ``repr``). pandas Series, which have no
+HTML of their own, get their one-column frame's table.
+
+``rich_print`` replaces ``print``: rich arguments display like a cell's last
+line would, the rest print as text.
 """
 
 import base64
+import builtins
+import functools
 import json
 import pprint
 import struct
@@ -186,6 +192,10 @@ def format(obj, include=None, exclude=None):
                 metadata[mime] = md
         if value is not None:
             data[mime] = value
+    if "text/html" not in data:
+        html = _series_html(obj)
+        if html is not None:
+            data["text/html"] = html
     if "text/plain" not in data:
         data["text/plain"] = pretty(obj)
     if include:
@@ -278,6 +288,19 @@ def pretty(obj):
         return repr(obj)
     except Exception as error:
         return "<repr of %s failed: %s>" % (type(obj).__name__, error)
+
+
+def _series_html(obj):
+    """A pandas Series as its one-column frame's table (headed by its name),
+    truncated like the Series' own repr."""
+    pandas = sys.modules.get("pandas")
+    if pandas is None or not isinstance(obj, pandas.Series):
+        return None
+    try:
+        return obj.to_frame(name="" if obj.name is None else obj.name)._repr_html_()
+    except Exception:
+        _formatter_failed("text/html")
+        return None
 
 
 def _figure_bundle(obj):
@@ -406,6 +429,83 @@ def display(*objs, include=None, exclude=None, metadata=None, transient=None, di
     if display_id:
         return DisplayHandle(display_id)
     return None
+
+
+_print = builtins.print
+
+# Types ``print`` writes as text without looking for a rich form.
+_PLAIN = frozenset(
+    (str, int, float, bool, complex, type(None), bytes, bytearray, list, tuple, dict, set, frozenset, range)
+)
+
+# Methods that may give an object a rich form.
+_RICH_METHODS = ("_ipython_display_", "_repr_mimebundle_") + tuple(name for _, name in _METHODS)
+
+
+def _rich_candidate(obj):
+    """Whether ``print`` should format ``obj``: it has a ``_repr_*_`` method,
+    displays itself, or is a matplotlib figure or pandas Series."""
+    cls = type(obj)
+    if cls in _PLAIN or isinstance(obj, type):
+        return False
+    for name in _RICH_METHODS:
+        if hasattr(cls, name):
+            return True
+    for module, name in (("pandas", "Series"), ("matplotlib.figure", "Figure")):
+        module = sys.modules.get(module)
+        if module is not None and isinstance(obj, getattr(module, name)):
+            return True
+    return False
+
+
+def _printed_figure(obj):
+    """Keeps the inline backend from showing a printed figure again at the
+    end of the cell."""
+    backend = sys.modules.get("tern_kernel.mpl_backend")
+    figure_module = sys.modules.get("matplotlib.figure")
+    if backend is not None and figure_module is not None and isinstance(obj, figure_module.Figure):
+        backend.printed(obj)
+
+
+@functools.wraps(_print)
+def rich_print(*args, sep=" ", end="\n", file=None, flush=False):
+    if (
+        (file is None or file is sys.stdout)
+        and sys.stdout is protocol.stdout
+        and isinstance(sep, (str, type(None)))
+        and isinstance(end, (str, type(None)))
+        and any(_rich_candidate(arg) for arg in args)
+    ):
+        _print_rich(args, " " if sep is None else sep, "\n" if end is None else end, flush)
+    else:
+        _print(*args, sep=sep, end=end, file=file, flush=flush)
+
+
+def _print_rich(args, sep, end, flush):
+    """Runs of plain arguments as text joined by ``sep``, each rich argument
+    as a display in between; a rich last argument takes the place of a
+    ``\\n`` end."""
+    stream = sys.stdout
+    joined = False
+    rich_last = False
+    for arg in args:
+        if _rich_candidate(arg):
+            data, metadata = format(arg)
+            if not data or len(data) > 1 or "text/plain" not in data:
+                if data:
+                    publish(data, metadata)
+                    _printed_figure(arg)
+                joined = False
+                rich_last = True
+                continue
+        text = str(arg)
+        stream.write(sep + text if joined else text)
+        joined = True
+        rich_last = False
+    if end and not (rich_last and end == "\n"):
+        stream.write(end)
+    if flush:
+        stream.flush()
 
 
 def _merge(base, extra):

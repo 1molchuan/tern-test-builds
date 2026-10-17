@@ -1,5 +1,6 @@
 //! The JSON-RPC traffic with an agent, both ways, for a traffic viewer and
-//! log exports.
+//! log exports. File appends run on a dedicated background writer, never the
+//! I/O runtime.
 //!
 //! The connection keeps the last [`CAPACITY`] messages, each
 //! [`redact`]ed and cut at [`MAX_JSON`] bytes, and with [`LOG_ENV`] set
@@ -29,8 +30,7 @@ use std::{
 use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::Value;
-
-use crate::rpc::Wake;
+use stencil_thread::{Builder, Qos, Wake};
 
 /// How many messages the connection keeps.
 pub const CAPACITY: usize = 2000;
@@ -250,8 +250,18 @@ struct State {
 	ring:   VecDeque<Message>,
 	/// The number of the last message recorded; 0 before the first.
 	newest: u64,
-	/// The log file, until a write to it fails.
-	log:    Option<Log>,
+	/// Ordered records for the writer that owns the log file.
+	log:    Option<flume::Sender<LogRecord>>,
+}
+
+/// Work delivered in the same order as the recorder's ring.
+#[derive(Debug)]
+enum LogRecord {
+	/// A redacted message to append.
+	Message { at: Timestamp, direction: Direction, json: String },
+	/// A test's fence after all previously queued writes.
+	#[cfg(test)]
+	Barrier(flume::Sender<()>),
 }
 
 /// The [`LOG_ENV`] file.
@@ -278,14 +288,7 @@ impl Recorder {
 	/// warned about and left out); `wake` is called on every message while a
 	/// [`Watch`] lives.
 	pub(crate) fn new(log: Option<PathBuf>, wake: Wake) -> Self {
-		let log =
-			log.and_then(|path| match OpenOptions::new().create(true).append(true).open(&path) {
-				Ok(file) => Some(Log { path, file }),
-				Err(error) => {
-					tracing::warn!(%error, path = %path.display(), "couldn't open the ACP traffic log");
-					None
-				},
-			});
+		let log = log.and_then(Log::start);
 		Self {
 			state: Mutex::new(State { ring: VecDeque::new(), newest: 0, log }),
 			watchers: Arc::new(AtomicUsize::new(0)),
@@ -320,15 +323,18 @@ impl Recorder {
 			Message { at, direction, method, id, error, bytes: line.len(), json: clip(&redacted) };
 		let mut guard = self.state.lock();
 		let state = &mut *guard;
-		if let Some(log) = state.log.as_mut() {
-			// A line that is not JSON goes in as a string.
+		if let Some(log) = &state.log {
+			// Enqueue under the ring's lock, so the file keeps the same order.
+			// The writer never takes this lock or shares its file with the tasks.
 			let json = if value.is_some() {
-				Cow::Borrowed(&*redacted)
+				redacted.into_owned()
 			} else {
-				Cow::Owned(Value::String(redacted.to_string()).to_string())
+				Value::String(redacted.into_owned()).to_string()
 			};
-			if let Err(error) = log.append(at, direction, &json) {
-				tracing::warn!(%error, path = %log.path.display(), "couldn't write the ACP traffic log; stopped logging");
+			if log
+				.send(LogRecord::Message { at, direction, json })
+				.is_err()
+			{
 				state.log = None;
 			}
 		}
@@ -339,7 +345,7 @@ impl Recorder {
 		state.newest += 1;
 		drop(guard);
 		if self.watchers.load(Ordering::Relaxed) > 0 {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 
@@ -361,6 +367,43 @@ impl Recorder {
 }
 
 impl Log {
+	/// Starts the sole file owner; dropping the queue drains its pending
+	/// records.
+	fn start(path: PathBuf) -> Option<flume::Sender<LogRecord>> {
+		let (tx, rx) = flume::unbounded();
+		let warned_path = path.clone();
+		match Builder::new("acp-traffic", Qos::Background).spawn(move || {
+			let file = match OpenOptions::new().create(true).append(true).open(&path) {
+				Ok(file) => file,
+				Err(error) => {
+					tracing::warn!(%error, path = %path.display(), "couldn't open the ACP traffic log");
+					return;
+				},
+			};
+			let mut log = Self { path, file };
+			for record in rx {
+				match record {
+					LogRecord::Message { at, direction, json } => {
+						if let Err(error) = log.append(at, direction, &json) {
+							tracing::warn!(%error, path = %log.path.display(), "couldn't write the ACP traffic log; stopped logging");
+							return;
+						}
+					},
+					#[cfg(test)]
+					LogRecord::Barrier(done) => {
+						let _ = done.send(());
+					},
+				}
+			}
+		}) {
+			Ok(_) => Some(tx),
+			Err(error) => {
+				tracing::warn!(%error, path = %warned_path.display(), "couldn't start the ACP traffic log writer");
+				None
+			},
+		}
+	}
+
 	/// Appends `{at, dir, json}` for a message, `json` being JSON text.
 	fn append(&mut self, at: Timestamp, direction: Direction, json: &str) -> std::io::Result<()> {
 		let mut line = String::with_capacity(json.len() + 64);
@@ -448,7 +491,7 @@ mod tests {
 
 	/// A recorder without a log whose wake does nothing.
 	fn recorder() -> Recorder {
-		Recorder::new(None, Arc::new(|| {}))
+		Recorder::new(None, Wake::Noop)
 	}
 
 	/// Every kept message.
@@ -503,7 +546,7 @@ mod tests {
 		let counter = Arc::clone(&woken);
 		let recorder = Recorder::new(
 			None,
-			Arc::new(move || {
+			Wake::new(move || {
 				counter.fetch_add(1, Ordering::Relaxed);
 			}),
 		);
@@ -589,11 +632,21 @@ mod tests {
 	fn streams_redacted_messages_to_the_log() {
 		let dir = tempfile::tempdir().unwrap();
 		let path = dir.path().join("acp.jsonl");
-		let recorder = Recorder::new(Some(path.clone()), Arc::new(|| {}));
+		let recorder = Recorder::new(Some(path.clone()), Wake::Noop);
 		let auth = json!({ "jsonrpc": "2.0", "id": 1, "method": "authenticate",
 			"params": { "methodId": "api-key", "_meta": { "api-key": { "apiKey": "sk-test" } } } });
 		record(&recorder, Direction::Out, &auth);
 		recorder.record(Direction::In, b"not json", None);
+		let (done, written) = flume::bounded(1);
+		recorder
+			.state
+			.lock()
+			.log
+			.as_ref()
+			.unwrap()
+			.send(LogRecord::Barrier(done))
+			.unwrap();
+		written.recv().unwrap();
 		let written = std::fs::read_to_string(&path).unwrap();
 		assert!(!written.contains("sk-test"));
 		let lines: Vec<Value> = written

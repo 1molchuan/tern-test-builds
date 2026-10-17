@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_color::PremulRgba8;
 use stencil_encoding::hex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use super::{Avatar, SIZE, decode, noreply_urls};
@@ -74,7 +74,7 @@ struct Shared {
 	/// `<cache>/avatars-v1`, when caching.
 	dir:     Option<PathBuf>,
 	/// Runs after each resolved avatar.
-	wake:    Box<dyn Fn() + Send + Sync>,
+	wake:    Wake,
 }
 
 /// The background avatar fetcher.
@@ -92,15 +92,15 @@ impl Avatars {
 	///
 	/// # Panics
 	/// When the operating system cannot start a thread.
-	pub fn new(cache_dir: Option<PathBuf>, wake: impl Fn() + Send + Sync + 'static) -> Self {
+	pub fn new(cache_dir: Option<PathBuf>, wake: Wake) -> Self {
 		let shared = Arc::new(Shared {
-			queue:   Mutex::default(),
-			ready:   Condvar::new(),
-			closed:  Mutex::new(false),
-			done:    Mutex::default(),
+			queue: Mutex::default(),
+			ready: Condvar::new(),
+			closed: Mutex::new(false),
+			done: Mutex::default(),
 			session: Mutex::default(),
-			dir:     cache_dir.map(|dir| dir.join(CACHE_SUBDIR)),
-			wake:    Box::new(wake),
+			dir: cache_dir.map(|dir| dir.join(CACHE_SUBDIR)),
+			wake,
 		});
 		for index in 0..FETCHERS {
 			let shared = Arc::clone(&shared);
@@ -163,7 +163,7 @@ fn fetch_loop(shared: &Shared) {
 		};
 		if let Some(avatar) = resolve(shared, &agent, &request) {
 			shared.done.lock().push((request.email, avatar));
-			(shared.wake)();
+			shared.wake.wake();
 		}
 	}
 }
@@ -599,9 +599,7 @@ mod tests {
 		std::fs::write(dir.join(format!("{}.none", sha256_hex("missing@example.com"))), b"").unwrap();
 
 		let (sender, woken) = flume::unbounded();
-		let mut avatars = Avatars::new(Some(temp.0.clone()), move || {
-			let _ = sender.send(());
-		});
+		let mut avatars = Avatars::new(Some(temp.0.clone()), Wake::Channel(sender));
 		avatars.request("missing@example.com", None);
 		avatars.request(" Cached@Example.com", None);
 		avatars.request(" Cached@Example.com", None);

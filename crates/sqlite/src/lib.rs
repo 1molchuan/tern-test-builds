@@ -58,4 +58,4 @@ pub use error::{Error, Result};
 pub use ident::ObjectId;
 pub use value::{Class, Value};
 #[cfg(not(target_arch = "wasm32"))]
-pub use worker::{Db, Wake};
+pub use worker::Db;

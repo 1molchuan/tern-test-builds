@@ -20,12 +20,10 @@ use std::{
 	hash::Hash,
 	path::PathBuf,
 	rc::Rc,
-	sync::Arc,
 	time::{Duration, Instant},
 };
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
-use parking_lot::Mutex;
 use stencil_kit::ToastLevel;
 use stencil_plugins::{
 	catalog::{Entry, Problem, Status},
@@ -109,7 +107,7 @@ pub struct Window {
 	watcher:      Option<Watcher>,
 	/// The window's wake, once it exists: timers, processes and the
 	/// watcher call it from other threads.
-	wake:         Arc<Mutex<Option<stencil_window::Wake>>>,
+	wake:         stencil_thread::Later,
 	/// `tern.chrome.tab_title` results by input.
 	tab_titles:   RefCell<HashMap<TabInput, Option<String>>>,
 	/// `tern.chrome.window_title` results by input.
@@ -357,16 +355,21 @@ impl Def {
 
 impl WindowPlugin {
 	/// Runs `package`'s window entry `entry` in a fresh VM.
-	fn start(package: &Package, entry: &str, paths: &Paths, wake: vm::Wake) -> Result<Self, String> {
+	fn start(
+		package: &Package,
+		entry: &str,
+		paths: &Paths,
+		wake: stencil_thread::Wake,
+	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
 			owner:   vm::Owner::from(package),
 			profile: vm::Profile::Plugin,
 			data:    package.data_dir(paths),
-			wake:    Arc::clone(&wake),
+			wake:    wake.clone(),
 		})?;
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
-		install(&vm, &handlers, Arc::clone(&wake)).map_err(|e| e.to_string())?;
+		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
 		Ok(Self { vm, dir: package.dir.clone(), handlers })
 	}
@@ -374,7 +377,11 @@ impl WindowPlugin {
 
 /// Adds the window context's members to `vm`'s `tern` table, registering
 /// into `handlers`; `wake` wakes the window (`tern.chrome.refresh`).
-fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>, wake: vm::Wake) -> mlua::Result<()> {
+fn install(
+	vm: &Vm,
+	handlers: &Rc<RefCell<Handlers>>,
+	wake: stencil_thread::Wake,
+) -> mlua::Result<()> {
 	carly::install(vm, handlers)?;
 	secrets::install(vm)?;
 	let lua = vm.lua();
@@ -503,7 +510,7 @@ fn install(vm: &Vm, handlers: &Rc<RefCell<Handlers>>, wake: vm::Wake) -> mlua::R
 			}
 			h.refresh = true;
 			drop(h);
-			wake();
+			wake.wake();
 			Ok(())
 		})?,
 	)?;
@@ -822,7 +829,7 @@ fn invoke<R>(
 /// sheets, before the keymap is first applied): their styles, window
 /// entries and the watch on their directory. Failures become toasts.
 pub fn load(app: &mut Tern) {
-	let wake = Arc::clone(&app.plugins.wake);
+	let wake = app.plugins.wake.clone();
 	let version = app.plugins.version;
 	// Headless runs stay deterministic: their windows start without
 	// plugins, and load them only when asked (world command `plugins
@@ -847,7 +854,7 @@ pub fn reload(app: &mut Tern) {
 	for name in &old.sheets {
 		app.ui.remove_sheet(name);
 	}
-	let wake = Arc::clone(&old.wake);
+	let wake = old.wake.clone();
 	let (settled, started, version) = (old.settled, std::mem::take(&mut old.started), old.version);
 	let failed = std::mem::take(&mut old.failed);
 	drop(old);
@@ -868,7 +875,7 @@ pub fn reload(app: &mut Tern) {
 fn start(
 	app: &mut Tern,
 	wanted: bool,
-	wake: Arc<Mutex<Option<stencil_window::Wake>>>,
+	wake: stencil_thread::Later,
 	version: u64,
 	prior: &[(String, String)],
 ) -> Window {
@@ -883,13 +890,7 @@ fn start(
 	for problem in &installed.problems {
 		tracing::warn!(dir = problem.dir, error = problem.error, "not a usable plugin");
 	}
-	let slot = Arc::clone(&window.wake);
-	let vm_wake: vm::Wake = Arc::new(move || {
-		let wake = slot.lock().clone();
-		if let Some(wake) = wake {
-			wake();
-		}
-	});
+	let vm_wake = stencil_thread::Wake::Later(window.wake.clone());
 	let mut toasts = Vec::new();
 	for package in &installed.packages {
 		let id = package.id();
@@ -907,7 +908,7 @@ fn start(
 		}
 		let status = match package.manifest.window.as_deref() {
 			None => Status::Ready,
-			Some(entry) => match WindowPlugin::start(package, entry, &paths, Arc::clone(&vm_wake)) {
+			Some(entry) => match WindowPlugin::start(package, entry, &paths, vm_wake.clone()) {
 				Ok(plugin) => {
 					window.plugins.push(plugin);
 					Status::Ready
@@ -942,8 +943,8 @@ fn start(
 
 /// Gives the plugins the window's wake (timers, processes and the
 /// directory watch wake it from other threads).
-pub fn set_wake(app: &mut Tern, wake: stencil_window::Wake) {
-	*app.plugins.wake.lock() = Some(wake);
+pub fn set_wake(app: &mut Tern, wake: stencil_thread::Wake) {
+	app.plugins.wake.set(wake);
 }
 
 /// Queues a user question until the runtime and its context providers are back

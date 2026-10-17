@@ -19,11 +19,11 @@ use std::{
 	cell::RefMut,
 	ops::{Deref, DerefMut},
 	path::PathBuf,
-	sync::Arc,
 };
 
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::Transaction;
+use stencil_thread::Wake;
 use stencil_ui::{HasUi, KeyPress, Modifiers, Ui};
 
 use crate::{
@@ -33,10 +33,6 @@ use crate::{
 	hex::HexView,
 	media::{ImageView, MediaView},
 };
-
-/// Wakes the app's window from a worker thread (a highlight batch or a
-/// background measurement landed); the app then calls the views' `tick`.
-pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// The app document hosting file views (see the module docs).
 pub trait EditorHost: HasUi + Sized + 'static {
@@ -76,7 +72,7 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	fn action(&mut self, id: u64, action: FileAction);
 
 	/// The window's waker, handed to worker threads.
-	fn waker(&self) -> Waker;
+	fn waker(&self) -> Wake;
 
 	/// Opens a link or path clicked in `id` (⌘-click, Markdown links, the
 	/// location field). Hosts that open nothing ignore it.

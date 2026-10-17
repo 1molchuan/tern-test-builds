@@ -1,14 +1,8 @@
 //! [`Target`]: what the agent can reach in the inspected window, implemented
 //! by each driver (`stencil-window`'s window and headless session).
 
-use std::sync::Arc;
-
 use serde_json::Value as Json;
 use stencil_ui::{Document, EventKind, InputEvent, NodeId};
-
-/// Wakes a driver from any thread or another window (the same type as
-/// `stencil_window::Wake`).
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// The inspected document and the app around it, as the driver lends them
 /// to [`Inspector::serve`](crate::Inspector::serve) and

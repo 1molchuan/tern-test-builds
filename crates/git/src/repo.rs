@@ -32,7 +32,7 @@ use crate::{
 	worker::{Engine, Event, Job},
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use crate::{Repo, Waker, worker::Worker};
+use crate::{Repo, worker::Worker};
 
 /// Back / forward entries kept per repository ([`RepoSession::travel`]).
 const NAV_DEPTH: usize = 50;
@@ -532,10 +532,11 @@ impl RepoSession {
 		root: PathBuf,
 		config: GitConfig,
 		cache_dir: Option<PathBuf>,
-		waker: &Waker,
+		waker: &stencil_thread::Later,
 	) -> Self {
 		let repo = Repo { root: root.clone(), config };
-		let worker = Worker::spawn(repo, cache_dir, FIRST_PAGE, waker.callback());
+		let worker =
+			Worker::spawn(repo, cache_dir, FIRST_PAGE, stencil_thread::Wake::Later(waker.clone()));
 		Self::with_engine(RepoPlace::local(root), Box::new(worker))
 	}
 
@@ -2253,7 +2254,7 @@ mod tests {
 		graph_hits, hunk_move,
 	};
 	use crate::{
-		GitConfig, Waker,
+		GitConfig,
 		model::{Commit, DiffDoc, DiffRequest, DiffRow, Line, RowKind, Scope},
 		notes::{Level, Notes},
 		ops::Op,
@@ -2316,7 +2317,7 @@ mod tests {
 			repo.path().to_path_buf(),
 			GitConfig::default(),
 			None,
-			&Waker::default(),
+			&stencil_thread::Later::default(),
 		);
 		let mut notes = Notes::default();
 		settle(&mut session, &mut notes, |s| s.ready);
@@ -2379,7 +2380,7 @@ mod tests {
 			// Headless boot: the worker reads an uncached repository before the
 			// driver wires its wake, and the driver polls only when woken.
 			let cache = repo.path().join(".git/git-cache");
-			let waker = Waker::default();
+			let waker = stencil_thread::Later::default();
 			let mut session = RepoSession::open(
 				repo.path().to_path_buf(),
 				GitConfig::default(),
@@ -2400,9 +2401,7 @@ mod tests {
 				std::thread::sleep(Duration::from_millis(5));
 			}
 			let (wake, wakes) = flume::unbounded();
-			waker.set(move || {
-				let _ = wake.send(());
-			});
+			waker.set(stencil_thread::Wake::Channel(wake));
 			assert!(
 				wakes.recv_timeout(Duration::from_secs(5)).is_ok(),
 				"the boot-time snapshot never woke the window"

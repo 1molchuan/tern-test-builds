@@ -96,8 +96,15 @@ const fn press(col: u16, row: u16) -> MouseEvent {
 /// from which input reaches it verbatim.
 fn echo_back(setup: &str, cols: u16) -> Terminal {
 	let script = format!("stty raw -echo; {setup} printf 'GO\\n'; exec cat -v");
-	Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), cols, 8, || {})
-		.expect("spawn /bin/sh")
+	Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		cols,
+		8,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh")
 }
 
 /// Waits until an [`echo_back`] program is ready to echo.
@@ -108,9 +115,15 @@ fn ready(term: &mut Terminal) {
 #[test]
 fn line_editing_erases_whole_utf8_characters() {
 	let script = "stty -echo; printf 'GO\\n'; read l; printf 'LINE[%s]\\n' \"$l\"";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 80, 8, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		80,
+		8,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	ready(&mut term);
 	term.paste("é\x7f\n", Vec::new());
 	assert!(wait_for_text(&mut term, "LINE[", Duration::from_secs(10)), "{}", screen_text(&term));
@@ -121,8 +134,15 @@ fn line_editing_erases_whole_utf8_characters() {
 #[test]
 fn program_output_reaches_the_screen_and_exit_is_reported() {
 	let dir = std::env::temp_dir();
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", "printf 'hello\\n'"], &dir, 40, 5, || {}).unwrap();
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", "printf 'hello\\n'"],
+		&dir,
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.unwrap();
 	assert!(wait_for_text(&mut term, "hello", Duration::from_secs(10)));
 	let deadline = Instant::now() + Duration::from_secs(10);
 	while term.exit_status().is_none() && Instant::now() < deadline {
@@ -148,7 +168,7 @@ fn an_adopted_program_runs_on_with_its_input_output_size_and_exit() {
 			base_env:          None,
 			env:               &[],
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.expect("spawn /bin/sh");
 	assert!(wait_for_text(&mut first, "GO", Duration::from_secs(10)), "{}", screen_text(&first));
@@ -186,16 +206,22 @@ fn hand_over(mut first: Terminal, screen: Screen) -> Terminal {
 	// SAFETY: duplicates an open descriptor into a fresh one this test owns.
 	let master = unsafe { OwnedFd::from_raw_fd(libc::dup(fd)) };
 	std::mem::forget(first);
-	Terminal::adopt(master, pid, None, screen, || {}).expect("adopts")
+	Terminal::adopt(master, pid, None, screen, stencil_thread::Wake::Noop).expect("adopts")
 }
 
 #[test]
 fn stopping_the_reader_loses_none_of_the_output() {
 	// (macOS `seq` prints 1000000 as `1e+06`.)
 	let script = "stty raw -echo; seq 1 999999; printf END; exec cat";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	let mut tee = raw_tee();
 	// Stopped mid-stream: what it read is queued, the rest still in the
 	// pseudoterminal for when it reads on.
@@ -241,9 +267,15 @@ fn stopping_the_reader_loses_none_of_the_output() {
 fn a_flood_nobody_parses_stays_bounded_and_finishes_once_parsed() {
 	const TOTAL: usize = 8 << 20;
 	let script = format!("stty raw -echo; head -c {TOTAL} /dev/zero | tr '\\0' x");
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		80,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	let deadline = Instant::now() + Duration::from_secs(10);
 	while term.inbox.bytes.lock().len() < reader::QUEUE_CAP {
 		assert!(Instant::now() < deadline, "{} bytes queued", term.inbox.bytes.lock().len());
@@ -281,9 +313,15 @@ fn a_terminal_quiet_past_its_idle_wait_still_echoes_input() {
 #[test]
 fn input_larger_than_the_programs_queue_arrives_whole_and_in_order() {
 	let script = "stty raw -echo; printf 'GO\\n'; exec cat";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 80, 8, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		80,
+		8,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	ready(&mut term);
 	let input: Vec<u8> = (0..1 << 19).map(|i: u32| b'a' + (i % 26) as u8).collect();
 	term.write(&input);
@@ -308,9 +346,15 @@ fn a_program_starts_with_the_open_file_limit_this_process_inherited() {
 	assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) }, 0);
 	stencil_platform::open_files::raise();
 	let script = "printf 'LIMIT[%s]\\n' \"$(ulimit -n)\"";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	let expected = format!("LIMIT[{inherited}]");
 	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
 }
@@ -325,9 +369,15 @@ fn a_program_inherits_no_descriptor_but_its_terminal() {
 	// SAFETY: duplicates an open descriptor onto a number this test owns.
 	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), LEFT_OPEN) }, LEFT_OPEN);
 	let script = format!("[ -e /dev/fd/{LEFT_OPEN} ] && echo LEAKED || echo CLOSED");
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 40, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	let answered = wait_until(&mut term, Duration::from_secs(10), |term| {
 		let text = screen_text(term);
 		text.contains("CLOSED") || text.contains("LEAKED")
@@ -341,7 +391,14 @@ fn a_program_inherits_no_descriptor_but_its_terminal() {
 fn a_program_that_cannot_start_is_an_error() {
 	// Failing in the child, at `exec`, and before it, in the search of `PATH`.
 	for program in ["/nonexistent/program", "no-such-program-anywhere"] {
-		let started = Terminal::spawn_command(program, &[], &std::env::temp_dir(), 40, 5, || {});
+		let started = Terminal::spawn_command(
+			program,
+			&[],
+			&std::env::temp_dir(),
+			40,
+			5,
+			stencil_thread::Wake::Noop,
+		);
 		assert!(matches!(started, Err(TermError::Spawn { .. })), "{program}: {started:?}");
 	}
 }
@@ -353,7 +410,8 @@ fn a_program_whose_directory_is_gone_starts_at_home() {
 	let script = "printf 'PWD[%s]\\n' \"$(pwd -P)\"";
 	let gone = Path::new("/nonexistent-directory");
 	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], gone, 200, 5, || {}).expect("spawn");
+		Terminal::spawn_command("/bin/sh", &["-c", script], gone, 200, 5, stencil_thread::Wake::Noop)
+			.expect("spawn");
 	let expected = format!("PWD[{}]", home.display());
 	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
 }
@@ -385,9 +443,15 @@ fn a_program_starts_with_the_smallest_descriptor_table_however_large_this_proces
 	assert_eq!(unsafe { libc::dup2(null.as_raw_fd(), HIGH) }, HIGH);
 	// The shell's own table: `$$` is the program this process started.
 	let script = "set -- $(grep FDSize /proc/$$/status); printf 'TABLE[%s]\\n' \"$2\"";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	let answered = wait_for_text(&mut term, "TABLE[", Duration::from_secs(10));
 	// SAFETY: closes the descriptor this test opened.
 	unsafe { libc::close(HIGH) };
@@ -397,9 +461,15 @@ fn a_program_starts_with_the_smallest_descriptor_table_however_large_this_proces
 #[test]
 fn a_clear_reaches_mirrors_after_the_output_before_it() {
 	let dir = std::env::temp_dir();
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", "seq 1 30; exec cat"], &dir, 20, 5, || {})
-			.unwrap();
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", "seq 1 30; exec cat"],
+		&dir,
+		20,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.unwrap();
 	let mut mirror = Screen::new(20, 5);
 	let mut tee = Tee { imageless: Some(Vec::new()), ..Tee::default() };
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -425,7 +495,8 @@ fn a_clear_reaches_mirrors_after_the_output_before_it() {
 #[test]
 fn written_input_runs_in_the_shell() {
 	let dir = std::env::temp_dir();
-	let mut term = Terminal::spawn_command("/bin/sh", &[], &dir, 60, 10, || {}).unwrap();
+	let mut term =
+		Terminal::spawn_command("/bin/sh", &[], &dir, 60, 10, stencil_thread::Wake::Noop).unwrap();
 	term.write(b"echo example-$((40 + 2))\n");
 	assert!(wait_for_text(&mut term, "example-42", Duration::from_secs(10)));
 	term.resize(30, 4);
@@ -443,8 +514,15 @@ fn child_gets_kitty_environment() {
 	)]
 	let script = "printf 'TERM=%s\\nCOLORTERM=%s\\nTERMINFO=%s\\nTERMINFO_X=%s\\nWINDOW=%s\\n' \
 	              \"$TERM\" \"$COLORTERM\" \"$TERMINFO\" \"${TERMINFO:+set}\" \"$KITTY_WINDOW_ID\"";
-	let mut term = Terminal::spawn_command("/bin/sh", &["-c", script], &dir, 200, 10, || {})
-		.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&dir,
+		200,
+		10,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	assert!(wait_for_text(&mut term, "WINDOW=", Duration::from_secs(10)));
 	let text = screen_text(&term);
 	assert!(text.contains("TERM=xterm-kitty"), "{text}");
@@ -480,7 +558,7 @@ fn a_named_host_sets_term_program() {
 		base_env: None,
 		env: &[],
 	};
-	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_with(options, stencil_thread::Wake::Noop).expect("spawn /bin/sh");
 	assert!(
 		wait_for_text(&mut term, "PROGRAM=tern/0.1.0.", Duration::from_secs(10)),
 		"{}",
@@ -516,7 +594,7 @@ fn the_hello_reply_reaches_the_program_without_further_input() {
 		base_env: None,
 		env: &[],
 	};
-	let mut term = Terminal::spawn_with(options, || {}).expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_with(options, stencil_thread::Wake::Noop).expect("spawn /bin/sh");
 	// Only pumps, as the UI loop does: nothing is ever written to the program.
 	assert!(
 		wait_until(&mut term, Duration::from_secs(10), |t| screen_text(t).contains("HELLO")),
@@ -709,7 +787,7 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 		&std::env::temp_dir(),
 		40,
 		5,
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.unwrap();
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().synchronized()));
@@ -733,9 +811,15 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 fn termios_signal_mode_signals_the_foreground_group() {
 	let script = "printf '\\033[?19997h'; trap 'printf \"GOT-INT\\n\"' INT; printf 'READY\\n'; \
 	              while true; do sleep 1; done";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 5, || {})
-			.unwrap();
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		40,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.unwrap();
 	assert!(wait_for_text(&mut term, "READY", Duration::from_secs(10)));
 	assert!(wait_until(&mut term, Duration::from_secs(10), |term| term.screen().termios_signals()));
 	assert!(term.key(&ctrl('c')));
@@ -751,9 +835,15 @@ fn only_a_line_read_without_echo_is_a_password_prompt() {
 	// (raw: a byte) before the next.
 	let script = "printf 'ECHOING\\n'; read l; stty -echo; printf 'HIDDEN\\n'; read l; stty raw; \
 	              printf 'RAW\\n'; head -c 1 >/dev/null; stty sane; printf 'SANE\\n'; read l";
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", script], &std::env::temp_dir(), 40, 8, || {})
-			.unwrap();
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		40,
+		8,
+		stencil_thread::Wake::Noop,
+	)
+	.unwrap();
 	let step = |term: &mut Terminal, name: &str| {
 		assert!(wait_for_text(term, name, Duration::from_secs(10)), "{}", screen_text(term));
 		term.password_input()
@@ -777,9 +867,7 @@ fn a_burst_is_asked_about_a_password_once_its_output_stops() {
 	let burst = format!("i=0; while [ $i -lt {STRINGS} ]; do {string}; i=$((i+1)); done");
 	let script = format!("{burst}; stty -echo; printf PW; read l");
 	let (woke, wakes) = flume::unbounded();
-	let wake = move || {
-		let _ = woke.send(());
-	};
+	let wake = stencil_thread::Wake::Channel(woke);
 	let mut term =
 		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, wake)
 			.expect("spawn /bin/sh");
@@ -845,7 +933,7 @@ fn zsh_shell_integration_is_sourced_when_spawned() {
 			base_env:          None,
 			env:               &[],
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.expect("spawn zsh");
 	// The integration marks the prompt with `OSC 133;A` as it draws it, so a
@@ -993,7 +1081,7 @@ fn spawn_native_prompt_zsh(fixture: &Path, style: crate::PromptStyle, cols: u16)
 			base_env: None,
 			env: &env,
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.expect("spawn zsh")
 }
@@ -1778,7 +1866,7 @@ fn the_first_prompt_is_native_and_marked_when_a_zshrc_hook_sets_ps1_after_ours()
 			base_env:          None,
 			env:               &env,
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.expect("spawn zsh");
 	let marked = wait_until(&mut term, Duration::from_secs(10), |term| {
@@ -1884,7 +1972,7 @@ fn shell_integration_can_be_declined() {
 			base_env:          None,
 			env:               &[],
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.unwrap();
 	assert!(
@@ -1913,7 +2001,7 @@ fn a_launcher_runs_the_program_with_its_shell_integration() {
 			base_env:          None,
 			env:               &[],
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.unwrap();
 	assert!(
@@ -1978,9 +2066,15 @@ fn kitten_ssh_data_reaches_the_program_that_asked() {
 		"stty -echo; printf '\\033P@kitty-ssh|{request}\\033\\\\'; while IFS= read -r l; do [ \
 		 \"$l\" = KITTY_DATA_END ] && break; printf '[%s]' \"$l\"; done; printf '\\nDONE\\n'"
 	);
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		80,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	assert!(wait_for_text(&mut term, "DONE", Duration::from_secs(10)), "{}", screen_text(&term));
 	assert!(screen_text(&term).contains("[][KITTY_DATA_START][OK][VGFy]"), "{}", screen_text(&term));
 }
@@ -1992,9 +2086,15 @@ fn a_kitten_question_takes_the_typed_answer_and_the_program_the_rest() {
 	let question = br#"{"message":"Password:","type":"get_line","is_password":true}"#;
 	crate::kitten::fixtures::create(&file, 1, question, 32, 0o600);
 	let script = askpass_script(&file);
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		80,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	assert!(
 		wait_for_text(&mut term, "Password:", Duration::from_secs(10)),
 		"{}",
@@ -2021,9 +2121,15 @@ fn a_kitten_question_nobody_waits_on_lets_input_through() {
 	let question = br#"{"message":"Password:","type":"get_line","is_password":true}"#;
 	crate::kitten::fixtures::create(&file, 1, question, 32, 0o600);
 	let script = askpass_script(&file);
-	let mut term =
-		Terminal::spawn_command("/bin/sh", &["-c", &script], &std::env::temp_dir(), 80, 5, || {})
-			.expect("spawn /bin/sh");
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", &script],
+		&std::env::temp_dir(),
+		80,
+		5,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
 	assert!(
 		wait_for_text(&mut term, "Password:", Duration::from_secs(10)),
 		"{}",

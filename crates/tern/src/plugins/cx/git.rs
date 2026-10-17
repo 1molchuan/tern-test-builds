@@ -322,10 +322,10 @@ mod tests {
 	use std::time::{SystemTime, UNIX_EPOCH};
 
 	use stencil_git::{
-		Waker,
 		notes::Notes,
 		repo::{Quiet, RepoSession},
 	};
+	use stencil_thread::Later;
 
 	use super::*;
 
@@ -430,7 +430,7 @@ mod tests {
 	fn git_shared_worker_commits_amends_switches_and_stashes_with_fresh_reads() {
 		let f = Fixture::new();
 		let mut session =
-			RepoSession::open(f.0.root.clone(), f.0.config.clone(), None, &Waker::default());
+			RepoSession::open(f.0.root.clone(), f.0.config.clone(), None, &Later::default());
 		let mut notes = Notes::default();
 		let start = Instant::now();
 		while !session.ready {

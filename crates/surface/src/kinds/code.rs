@@ -66,6 +66,7 @@ use rustc_hash::FxHashMap;
 use stencil_icons::Icon;
 use stencil_kit::highlight::{Grammar, Job, Spans};
 use stencil_term::Node;
+use stencil_thread::Wake;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 
 use crate::{
@@ -203,7 +204,7 @@ impl Hl {
 	/// Starts highlighting `streams` with `grammar`: each stream is a list
 	/// of runs, parsed from scratch at every run boundary (diff hunks).
 	pub fn start(grammar: Grammar, streams: [Vec<Vec<String>>; 2]) -> Self {
-		let job = Job::start(grammar, || {});
+		let job = Job::start(grammar, Wake::Noop);
 		let mut total = [0; 2];
 		for (stream, runs) in streams.into_iter().enumerate() {
 			for (k, run) in runs.into_iter().enumerate() {
@@ -220,7 +221,7 @@ impl Hl {
 	/// Highlights shared source ranges without per-line UI-thread source copies.
 	pub fn source(grammar: Grammar, source: Arc<str>, rows: Arc<[Range<usize>]>) -> Self {
 		let total = [rows.len(), 0];
-		let job = Job::start(grammar, || {});
+		let job = Job::start(grammar, Wake::Noop);
 		job.push_source(0, source, rows);
 		Self { job, epoch: GENERATION.fetch_add(1, Ordering::Relaxed), next: [0; 2], total }
 	}

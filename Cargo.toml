@@ -501,9 +501,10 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 	"std",
 	"tracing-log",
 ] }
-# Tern remoting: the QUIC service and client tasks (`signal`: the service
-# closes its connections on SIGTERM).
-tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal"] }
+# Async I/O: `stencil_thread::io`'s runtimes (sockets, child processes'
+# pipes and exits: `process`) and Tern remoting's QUIC service and client
+# tasks (`signal`: the service closes its connections on SIGTERM).
+tokio = { version = "1.53.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
 # Tern remoting: the access policy file. Defaults (`display` on top of what
 # Tern reads with), one build: embed-resource (stencil-tern build script)
 # takes them.

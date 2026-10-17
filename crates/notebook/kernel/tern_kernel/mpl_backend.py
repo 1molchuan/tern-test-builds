@@ -2,7 +2,8 @@
 
 Mirrors matplotlib-inline: figures render with Agg; ``plt.show()`` displays
 every open figure and closes them; after each cell the kernel calls
-``flush_figures`` so figures created or drawn by the cell appear at its end.
+``flush_figures`` so figures created or drawn by the cell appear at its end,
+except those ``print`` already showed.
 """
 
 import matplotlib
@@ -19,6 +20,8 @@ FigureManager = FigureManagerBase
 
 _to_draw = []
 _draw_called = False
+# Figures ``print`` showed during the cell; ones changed since are shown again.
+_printed = set()
 
 
 def _show_figure(figure):
@@ -45,14 +48,26 @@ def new_figure_manager_given_figure(num, figure):
     return manager
 
 
+def printed(figure):
+    """``print(figure)`` showed it: the end of the cell doesn't show it again
+    unless it changes (goes stale) after."""
+    figure.stale = False
+    _printed.add(figure)
+
+
 def show(close=None, block=None):
     """Displays every open figure, then closes them (unless ``close`` is False)."""
+    _show_open(close)
+
+
+def _show_open(close, skip=()):
     global _to_draw, _draw_called
     if close is None:
         close = _display.InlineBackend.close_figures
     try:
         for manager in Gcf.get_all_fig_managers():
-            _show_figure(manager.canvas.figure)
+            if manager.canvas.figure not in skip:
+                _show_figure(manager.canvas.figure)
     finally:
         _to_draw = []
         _draw_called = False
@@ -82,15 +97,17 @@ def draw_if_interactive():
 def flush_figures():
     """Shows what the cell drew: every open figure when figures close after
     each cell, else the figures it drew."""
-    global _to_draw, _draw_called
+    global _to_draw, _draw_called, _printed
+    skip = {figure for figure in _printed if not figure.stale}
+    _printed = set()
     if not _draw_called:
         return
     try:
         if _display.InlineBackend.close_figures:
-            show(True)
+            _show_open(True, skip)
             return
         active = {manager.canvas.figure for manager in Gcf.get_all_fig_managers()}
-        for figure in [f for f in _to_draw if f in active]:
+        for figure in [f for f in _to_draw if f in active and f not in skip]:
             _show_figure(figure)
     finally:
         _to_draw = []

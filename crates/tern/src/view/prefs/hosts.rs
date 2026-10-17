@@ -501,7 +501,7 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 		return;
 	}
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.session.waker();
+	let wake = app.source_wake(crate::view::woken::Source::Prefs);
 	let secrets = stencil_window::secrets();
 	let spawned =
 		stencil_thread::Builder::new("tern-api-key", stencil_thread::Qos::User).spawn(move || {
@@ -511,9 +511,7 @@ fn key_op(app: &mut Tern, op: KeyOp) {
 				KeyOp::Clear => secrets.delete(API_KEY_ACCOUNT).map(|_| false),
 			};
 			let _ = tx.send(result.map_err(|e| e.to_string()));
-			if let Some(wake) = wake {
-				wake();
-			}
+			wake.wake();
 		});
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the API key worker");

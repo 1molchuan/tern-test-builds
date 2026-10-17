@@ -20,6 +20,7 @@
 use std::{cell::Ref, path::PathBuf};
 
 use stencil_kit::{Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Theme};
+use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Sheet, Tag, Ui, sheet, ui,
 };
@@ -228,8 +229,8 @@ impl Devtools {
 	}
 
 	/// Sets how the agent wakes this window.
-	pub fn set_waker(&mut self, wake: crate::Wake) {
-		self.link.borrow_mut().wake_front = Some(wake);
+	pub fn set_waker(&mut self, wake: Wake) {
+		self.link.borrow_mut().wake_front = wake;
 	}
 
 	/// The system appearance is (now) dark or light.

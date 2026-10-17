@@ -37,6 +37,7 @@ use std::{path::Path, sync::Arc};
 
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
 use stencil_textbuf::Rope;
+use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, Key, NodeId, Ui,
 	css::{Length, Property as P},
@@ -49,9 +50,7 @@ use crate::{
 	compare::CompareView,
 	document::Document,
 	hex::HexView,
-	host::{
-		Crumb, EditorHost, MenuContext, MenuEntry, Waker, encoding_entries, line_ending_entries,
-	},
+	host::{Crumb, EditorHost, MenuContext, MenuEntry, encoding_entries, line_ending_entries},
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
 };
 
@@ -309,7 +308,7 @@ pub struct FileView {
 	/// Compare with the disk version, while open.
 	compare:        Option<CompareView>,
 	/// The window's waker, for the views' background work.
-	waker:          Waker,
+	waker:          Wake,
 	/// The host's text settings (applied to text views as they mount).
 	prefs:          Option<Prefs>,
 	/// The document version the model view shows (a text model).
@@ -343,7 +342,7 @@ impl FileView {
 		kind: Kind,
 		mode: Mode,
 		rendered: bool,
-		waker: Waker,
+		waker: Wake,
 	) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="ed"

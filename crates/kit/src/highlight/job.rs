@@ -22,7 +22,7 @@ use std::{
 };
 
 use parking_lot::{Condvar, Mutex};
-use stencil_thread::Qos;
+use stencil_thread::{Qos, Wake};
 
 use super::{Grammar, HighlightStream, Lang, Spans};
 
@@ -181,8 +181,8 @@ struct Shared {
 	/// Parser state; held by the one drainer running the job, never by the
 	/// UI thread.
 	engine: Mutex<Engine>,
-	/// Runs after each published batch.
-	wake:   Box<dyn Fn() + Send + Sync>,
+	/// Woken after each published batch.
+	wake:   Wake,
 }
 
 impl Shared {
@@ -295,7 +295,7 @@ impl Shared {
 		}
 		drop(state);
 		if published {
-			(self.wake)();
+			self.wake.wake();
 		}
 		more
 	}
@@ -426,10 +426,10 @@ pub struct Job {
 
 impl Job {
 	/// Starts highlighting with `grammar` (resolved on a drainer); without a
-	/// grammar nothing gets spans. `wake` runs after each published batch.
-	pub fn start(grammar: Grammar, wake: impl Fn() + Send + Sync + 'static) -> Self {
+	/// grammar nothing gets spans. `wake` is woken after each published batch.
+	pub fn start(grammar: Grammar, wake: Wake) -> Self {
 		let shared = Arc::new(Shared {
-			state:  Mutex::new(State {
+			state: Mutex::new(State {
 				streams:  Default::default(),
 				canceled: false,
 				fresh:    false,
@@ -437,9 +437,9 @@ impl Job {
 				queued:   false,
 				exited:   false,
 			}),
-			idle:   Condvar::new(),
+			idle: Condvar::new(),
 			engine: Mutex::new(Engine { grammar, parsers: None, turn: 0 }),
-			wake:   Box::new(wake),
+			wake,
 		});
 		JOBS.with_borrow_mut(|jobs| jobs.push(Arc::downgrade(&shared)));
 		Self { shared, seen: Default::default() }
@@ -549,7 +549,7 @@ mod tests {
 	fn progressive_batches_match_one_pass() {
 		let lines = source(3 * BATCH + 17);
 		let want = one_pass(&lines);
-		let mut h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		// Arriving in uneven chunks, as a streamed file does.
 		for part in [&lines[..5], &lines[5..=BATCH], &lines[BATCH + 1..]] {
 			h.push(1, Arc::from(part.to_vec()));
@@ -578,7 +578,7 @@ mod tests {
 				row
 			})
 			.collect();
-		let mut h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+		let mut h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		h.push_source(1, Arc::clone(&text), Arc::from(&rows[..5]));
 		h.push(1, Arc::from(lines[5..=BATCH].to_vec()));
 		h.push_source(1, text, Arc::from(&rows[BATCH + 1..]));
@@ -591,7 +591,7 @@ mod tests {
 
 	#[test]
 	fn resets_start_the_parser_over() {
-		let mut h = Job::start(Grammar::Name(String::from("rust")), || {});
+		let mut h = Job::start(Grammar::Name(String::from("rust")), Wake::Noop);
 		h.push(0, Arc::from(vec![String::from("/* open")]));
 		h.reset(0);
 		h.push(0, Arc::from(vec![String::from("let x = 1;")]));
@@ -602,7 +602,7 @@ mod tests {
 
 	#[test]
 	fn wait_all_returns_once_every_line_is_published() {
-		let mut h = Job::start(Grammar::Name(String::from("ts")), || {});
+		let mut h = Job::start(Grammar::Name(String::from("ts")), Wake::Noop);
 		let lines = source(2 * BATCH + 5);
 		h.push(0, Arc::from(lines.clone()));
 		wait_all();
@@ -613,7 +613,7 @@ mod tests {
 
 	#[test]
 	fn a_missing_grammar_is_never_pending() {
-		let h = Job::start(Grammar::Name(String::from("no-such-language")), || {});
+		let h = Job::start(Grammar::Name(String::from("no-such-language")), Wake::Noop);
 		h.push(0, Arc::from(vec![String::from("x")]));
 		wait_all();
 		assert!(!h.pending());
@@ -635,7 +635,7 @@ mod tests {
 		let want = one_pass(&lines);
 		let mut jobs: Vec<Job> = (0..64)
 			.map(|i| {
-				let h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+				let h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 				h.push(i % STREAMS, Arc::clone(&lines));
 				h
 			})
@@ -657,12 +657,12 @@ mod tests {
 		let huge: Arc<[String]> = Arc::from(source(100 * BATCH));
 		let jobs: Vec<Job> = (0..=*LIMIT)
 			.map(|_| {
-				let h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+				let h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 				h.push(0, Arc::clone(&huge));
 				h
 			})
 			.collect();
-		let mut small = Job::start(Grammar::Path(String::from("a.ts")), || {});
+		let mut small = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		small.push(0, Arc::from(source(BATCH + 10)));
 		until(&mut small, |h| !h.pending());
 		for (i, h) in jobs.iter().enumerate() {
@@ -678,9 +678,12 @@ mod tests {
 		let mut jobs: Vec<Job> = (0..=*LIMIT)
 			.map(|_| {
 				let counter = Arc::clone(&batches);
-				let h = Job::start(Grammar::Path(String::from("a.ts")), move || {
-					counter.fetch_add(1, Ordering::SeqCst);
-				});
+				let h = Job::start(
+					Grammar::Path(String::from("a.ts")),
+					Wake::new(move || {
+						counter.fetch_add(1, Ordering::SeqCst);
+					}),
+				);
 				h.push(0, Arc::clone(&lines));
 				h
 			})
@@ -698,7 +701,7 @@ mod tests {
 		std::thread::sleep(Duration::from_millis(50));
 		assert_eq!(batches.load(Ordering::SeqCst), done);
 		// The pool is free for the next job.
-		let h = Job::start(Grammar::Path(String::from("a.ts")), || {});
+		let h = Job::start(Grammar::Path(String::from("a.ts")), Wake::Noop);
 		h.push(0, Arc::from(source(BATCH + 10)));
 		wait_all();
 		assert!(!h.pending());

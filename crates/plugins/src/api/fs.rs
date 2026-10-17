@@ -189,8 +189,6 @@ mod tests {
 
 	#[test]
 	fn fs_read_optional_bound_is_enforced_by_the_lua_api() {
-		use std::sync::Arc;
-
 		use crate::vm::{Context, Owner, Profile, Setup, Vm};
 		let tmp = tempfile::tempdir().unwrap();
 		fs::write(tmp.path().join("env"), b"safe").unwrap();
@@ -203,7 +201,7 @@ mod tests {
 			},
 			profile: Profile::Plugin,
 			data:    tmp.path().join("data"),
-			wake:    Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 		})
 		.unwrap();
 		let api: Table = vm.api().get("fs").unwrap();

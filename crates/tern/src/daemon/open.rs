@@ -29,6 +29,8 @@
 //!
 //! The window socket speaks JSON lines: one [`Request`], then the window's
 //! [`Reply`]s (the blocks, their dirty state as it changes, the close).
+//! Accepting, reading requests and writing queued replies run as tasks on
+//! the shared IO runtime; a slow client never holds up the window thread.
 //!
 //! Databases and DB4S projects (by extension, the Databases preference's
 //! file types or SQLite's header) open in SQLite blocks either way.
@@ -38,21 +40,22 @@
 //! there once the database opened.
 
 use std::{
-	io::{self, BufRead as _, BufReader, Read as _, Write as _},
+	io::{self, BufRead as _, BufReader, Write as _},
 	path::{Path, PathBuf},
+	sync::Arc,
 	thread,
 	time::{Duration, Instant, SystemTime},
 };
 
 use flume::Receiver;
 use serde::{Deserialize, Serialize};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use super::{
 	client::Client,
 	identity::{PANE_ENV, PANE_SOCKET_ENV},
 	script::{self, Script},
-	transport::{self, Claim, Stream},
+	transport::{self, Claim},
 };
 use crate::session::sqlite::Startup;
 
@@ -69,6 +72,8 @@ const DAEMON_STARTUP: Duration = Duration::from_secs(5);
 pub const WINDOW_STARTUP: Duration = Duration::from_secs(30);
 /// Longest request line a window reads.
 const MAX_REQUEST: u64 = 1 << 20;
+/// Most replies queued for one client before its slow connection is dropped.
+const MAX_REPLIES: usize = 64;
 
 /// A file to open and where to put the caret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,13 +299,18 @@ pub struct Incoming {
 	pub reply:   Replier,
 }
 
-/// Answers one `tern open`; every call says whether it is still listening.
+/// Answers one `tern open`; every call says whether its reply could be queued.
 pub struct Replier(Answer);
 
 /// Where a [`Replier`]'s answers go.
 enum Answer {
-	/// The window socket's connection.
-	Socket(Stream),
+	/// Encoded replies for the window socket's writer task.
+	Socket {
+		/// The bounded reply queue, removed once the connection is too slow.
+		queue:  Option<flume::Sender<Vec<u8>>>,
+		/// Cancels a pending write when the queue fills.
+		closed: Arc<tokio::sync::Notify>,
+	},
 	/// The session daemon's open relay, as answers to call `call`.
 	Relay {
 		/// The window's connection to the daemon.
@@ -317,19 +327,32 @@ impl Replier {
 		Self(Answer::Relay { client, call })
 	}
 
-	/// Sends `reply`; false once `tern open` is gone. Block ids go out as
-	/// the daemon knows them.
+	/// Encodes and queues `reply` without waiting; false once its writer ends
+	/// or its full queue forces the connection closed. Block ids go out as the
+	/// daemon knows them.
 	pub fn send(&mut self, reply: &Reply) -> bool {
 		match &mut self.0 {
-			Answer::Socket(stream) => {
+			Answer::Socket { queue, closed } => {
+				let Some(sender) = queue.as_ref() else {
+					return false;
+				};
 				let Ok(mut line) = serde_json::to_vec(reply) else {
 					return false;
 				};
 				line.push(b'\n');
-				stream
-					.write_all(&line)
-					.and_then(|()| stream.flush())
-					.is_ok()
+				match sender.try_send(line) {
+					Ok(()) => true,
+					Err(flume::TrySendError::Full(_)) => {
+						*queue = None;
+						closed.notify_one();
+						tracing::debug!("open reply queue full; dropping slow client");
+						false
+					},
+					Err(flume::TrySendError::Disconnected(_)) => {
+						*queue = None;
+						false
+					},
+				}
 			},
 			Answer::Relay { client, call } => {
 				let native = match reply {
@@ -356,7 +379,7 @@ impl Listener {
 	/// under the temporary directory; `wake` wakes the window per request.
 	///
 	/// # Errors
-	/// When the directory or the socket cannot be made.
+	/// When the directory or socket cannot be made, or IO registration fails.
 	pub fn start(wake: Wake) -> io::Result<Self> {
 		let nonce = SystemTime::now()
 			.duration_since(SystemTime::UNIX_EPOCH)
@@ -370,46 +393,81 @@ impl Listener {
 		};
 		let (claim, listener) = transport::bind(&socket)?
 			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
+		let mut listener = listener.into_async()?;
 		let (tx, incoming) = flume::unbounded();
-		stencil_thread::Builder::new("tern-open", stencil_thread::Qos::User).spawn(move || {
-			for stream in listener.flatten() {
+		stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+			loop {
+				let stream = match listener.accept().await {
+					Ok(Some(stream)) => stream,
+					Ok(None) => break,
+					Err(_) => continue,
+				};
 				let (tx, wake) = (tx.clone(), wake.clone());
-				// A slow client holds only its own thread.
-				let _ = stencil_thread::Builder::new("tern-open-request", stencil_thread::Qos::User)
-					.spawn(move || {
-						let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-						let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-						let Ok(reader) = stream.try_clone() else {
-							return;
-						};
-						let _span = tracing::debug_span!("open_request").entered();
+				tokio::spawn(async move {
+					use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+
+					let mut stream = stream;
+					let read = async {
 						let mut line = String::new();
-						if BufReader::new(reader.take(MAX_REQUEST))
+						tokio::io::BufReader::new((&mut stream).take(MAX_REQUEST))
 							.read_line(&mut line)
-							.is_err()
-						{
-							return;
-						}
-						let _ = stream.set_read_timeout(None);
-						let mut reply = Replier(Answer::Socket(stream));
-						match serde_json::from_str::<Request>(&line) {
-							Ok(request) => {
-								if tx.send(Incoming { request, reply }).is_ok() {
-									wake();
+							.await?;
+						Ok::<_, io::Error>(line)
+					};
+					let Ok(Ok(line)) = tokio::time::timeout(Duration::from_secs(10), read).await else {
+						return;
+					};
+					let (answers, queue) = flume::bounded(MAX_REPLIES);
+					let closed = Arc::new(tokio::sync::Notify::new());
+					let mut reply =
+						Replier(Answer::Socket { queue: Some(answers), closed: Arc::clone(&closed) });
+					let request = {
+						let _span = tracing::debug_span!("open_request").entered();
+						serde_json::from_str::<Request>(&line)
+					};
+					match request {
+						Ok(request) => {
+							if tx.send(Incoming { request, reply }).is_ok() {
+								wake.wake();
+							}
+						},
+						Err(error) => {
+							reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+							drop(reply);
+							tracing::warn!(
+								line = error.line(),
+								column = error.column(),
+								"malformed open request"
+							);
+						},
+					}
+					loop {
+						let line = tokio::select! {
+							biased;
+							() = closed.notified() => break,
+							line = queue.recv_async() => match line {
+								Ok(line) => line,
+								Err(_) => break,
+							},
+						};
+						let write = async {
+							stream.write_all(&line).await?;
+							stream.flush().await
+						};
+						tokio::select! {
+							biased;
+							() = closed.notified() => break,
+							result = tokio::time::timeout(Duration::from_secs(10), write) => {
+								if !matches!(result, Ok(Ok(()))) {
+									break;
 								}
 							},
-							Err(error) => {
-								reply.send(&Reply::Failed { error: format!("not a request: {error}") });
-								tracing::warn!(
-									line = error.line(),
-									column = error.column(),
-									"malformed open request"
-								);
-							},
 						}
-					});
+					}
+					let _ = stream.shutdown().await;
+				});
 			}
-		})?;
+		});
 		Ok(Self { socket, dir, incoming, _claim: claim })
 	}
 
@@ -659,6 +717,36 @@ fn launch_window(dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[tokio::test]
+	async fn a_full_reply_queue_closes_the_connection_without_waiting() {
+		let (answers, queue) = flume::bounded(1);
+		let closed = Arc::new(tokio::sync::Notify::new());
+		let mut reply =
+			Replier(Answer::Socket { queue: Some(answers), closed: Arc::clone(&closed) });
+		assert!(reply.send(&Reply::Dirty { dirty: true }));
+		assert!(!reply.send(&Reply::Dirty { dirty: false }));
+		tokio::time::timeout(Duration::from_secs(1), closed.notified())
+			.await
+			.expect("writer cancelled");
+		let line = queue.try_recv().expect("first reply queued");
+		assert_eq!(serde_json::from_slice::<Reply>(&line).expect("encoded reply"), Reply::Dirty {
+			dirty: true,
+		},);
+		assert!(!reply.send(&Reply::Closed { discarded: false }), "the connection stays closed");
+	}
+
+	#[test]
+	fn a_disconnected_reply_writer_is_reported_without_waiting() {
+		let (answers, queue) = flume::bounded(1);
+		drop(queue);
+		let mut reply = Replier(Answer::Socket {
+			queue:  Some(answers),
+			closed: Arc::new(tokio::sync::Notify::new()),
+		});
+		assert!(!reply.send(&Reply::Dirty { dirty: true }));
+		assert!(!reply.send(&Reply::Closed { discarded: false }));
+	}
 
 	#[test]
 	fn a_target_takes_its_line_and_column_unless_the_file_is_called_so() {

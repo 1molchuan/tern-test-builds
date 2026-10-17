@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
-use stencil_window::{Secrets, Wake};
+use stencil_window::Secrets;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Environment variable naming another issuer origin (a local auth server
@@ -1050,7 +1050,7 @@ impl Worker {
 	///
 	/// # Errors
 	/// The thread could not start.
-	pub fn start(secrets: Secrets, wake: Wake) -> io::Result<Self> {
+	pub fn start(secrets: Secrets, wake: stencil_thread::Wake) -> io::Result<Self> {
 		let (jobs, rx) = flume::unbounded();
 		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-account", stencil_thread::Qos::User)
@@ -1096,7 +1096,12 @@ impl Worker {
 }
 
 /// The worker loop; ends when the [`Worker`] goes.
-fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &Wake) {
+fn work(
+	jobs: &Receiver<Job>,
+	events: &Sender<Event>,
+	secrets: &Secrets,
+	wake: &stencil_thread::Wake,
+) {
 	tracing::debug!("account worker started");
 	while let Ok(job) = jobs.recv() {
 		let event = match job {
@@ -1129,7 +1134,7 @@ fn work(jobs: &Receiver<Job>, events: &Sender<Event>, secrets: &Secrets, wake: &
 		if events.send(event).is_err() {
 			return;
 		}
-		wake();
+		wake.wake();
 	}
 }
 

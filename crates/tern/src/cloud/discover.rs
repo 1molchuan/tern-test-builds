@@ -27,7 +27,7 @@ use std::{
 use flume::Receiver;
 use sha2::{Digest as _, Sha256};
 use stencil_git::{GitConfig, Repo};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use super::{
 	build,
@@ -342,7 +342,7 @@ impl Poller {
 								if tx.send(read).is_err() {
 									return;
 								}
-								wake();
+								wake.wake();
 							}
 						},
 						// A paused or busy machine answers again later.

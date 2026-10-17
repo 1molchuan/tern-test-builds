@@ -28,7 +28,7 @@ use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use stencil_platform::process::{self, Signal};
 use stencil_surface::Shell;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 /// How long an interrupted run gets to end before its group is killed.
 pub const GRACE: Duration = Duration::from_secs(2);
@@ -121,14 +121,14 @@ impl Snippet {
 	fn start_with(shell: Shell, code: String, cwd: PathBuf, wake: Wake, resolve: Resolve) -> Self {
 		let group = Arc::new(Mutex::new(Group::default()));
 		let (tx, reports) = flume::bounded(QUEUE);
-		let (shared, failed, woken) = (Arc::clone(&group), tx.clone(), Arc::clone(&wake));
+		let (shared, failed, woken) = (Arc::clone(&group), tx.clone(), wake.clone());
 		let worker = stencil_thread::Builder::new("tern-snippet", stencil_thread::Qos::User)
 			.spawn(move || run(shell, &code, cwd, &shared, &tx, &wake, resolve));
 		if let Err(error) = worker {
 			tracing::warn!(%error, "cannot start the snippet thread");
 			group.lock().done = true;
 			let _ = failed.try_send(Report::End(End::Failed(format!("couldn't start: {error}"))));
-			woken();
+			woken.wake();
 		}
 		Self { group, reports }
 	}
@@ -205,7 +205,7 @@ fn run(
 		},
 	};
 	let _ = tx.send(Report::End(end));
-	wake();
+	wake.wake();
 }
 
 /// Starts `<shell> -c <code>` in `cwd` with one pipe for stdout and stderr;
@@ -277,7 +277,7 @@ fn forward(mut reader: io::PipeReader, tx: &Sender<Report>, wake: &Wake) {
 				if tx.send(Report::Output(buffer[..read].to_vec())).is_err() {
 					return;
 				}
-				wake();
+				wake.wake();
 			},
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
 			Err(error) => {
@@ -313,7 +313,7 @@ mod tests {
 
 	/// Starts `code` with `sh` in `cwd`.
 	fn sh(code: &str, cwd: &Path) -> Snippet {
-		Snippet::start_with(Shell::Sh, code.to_owned(), cwd.to_path_buf(), Arc::new(|| {}), inherit)
+		Snippet::start_with(Shell::Sh, code.to_owned(), cwd.to_path_buf(), Wake::Noop, inherit)
 	}
 
 	/// Drains `snippet` until it ends (at most `limit`): its output and end.

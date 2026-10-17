@@ -26,7 +26,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use rustc_hash::FxHashSet;
 use serde::Deserialize;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Cache, Response};
@@ -57,7 +57,7 @@ struct State {
 	/// Faces loaded, waiting for [`land`].
 	landed:    Vec<Landed>,
 	/// Wakes the window when a face lands.
-	wake:      Option<Wake>,
+	wake:      Wake,
 }
 
 /// A face loaded from the server or the cache.
@@ -190,9 +190,7 @@ impl Fonts {
 				.push(Landed { id: face.id, index: face.index, bytes });
 			state.wake.clone()
 		};
-		if let Some(wake) = wake {
-			wake();
-		}
+		wake.wake();
 	}
 }
 

@@ -6,12 +6,11 @@ use std::{
 	io::{self, BufRead as _, Write as _},
 	path::Path,
 	process::Command,
-	sync::Arc,
 	time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
-use stencil_acp::{Client, Event, Wake, acp};
+use stencil_acp::{Client, Event, acp};
 
 /// How long the whole exchange may take.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -38,9 +37,7 @@ fn prompt_turn() {
 		.args(["--exact", "fake_agent_main", "--nocapture"])
 		.env("ACP_FAKE", "1");
 	let (woke, wakes) = flume::unbounded();
-	let wake: Wake = Arc::new(move || {
-		let _ = woke.send(());
-	});
+	let wake = stencil_thread::Wake::Channel(woke);
 	let client = Client::spawn(command, dir.path().to_path_buf(), wake).expect("spawn");
 	let mut driver =
 		Driver { client, wakes, deadline: Instant::now() + DEADLINE, events: VecDeque::new() };

@@ -75,7 +75,7 @@ impl Session {
 				base_env: Some(&home.env()),
 				env: &pane,
 			},
-			|| {},
+			stencil_thread::Wake::Noop,
 		)
 		.expect("spawn fish");
 		Some(Self { term, raw: Vec::new(), columns: columns(style).unwrap_or(0), file })

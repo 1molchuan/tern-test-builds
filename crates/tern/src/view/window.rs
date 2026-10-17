@@ -16,12 +16,17 @@ use stencil_platform::{
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
 use stencil_termview::Keyboard;
+use stencil_thread::Wake;
 use stencil_ui::{InputEvent, Modifiers, Ui};
-use stencil_window::{
-	Call, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
-};
+use stencil_window::{Call, Doc, Menus, RenderOptions, System, SystemEvent, WebCalls, WebReport};
 
-use super::{Tern, commands::Command, fps, palette, peek, stage, tabbar, windows::Quit};
+use super::{
+	Tern,
+	commands::Command,
+	fps, palette, peek, stage, tabbar,
+	windows::Quit,
+	woken::{Source, Sources, Woken},
+};
 use crate::{
 	session::{attach::MIN_WINDOW, hosts},
 	settings,
@@ -49,12 +54,17 @@ const CARLY_ITEM: &str = "view.carly";
 const HELP_ITEM: &str = "help.docs";
 
 /// The window's wake, held until the first frame is up.
-#[derive(Default)]
 pub struct Launch {
 	/// The wake the session gets after the first frame.
-	wake:   Option<Wake>,
-	/// Frames begun since the wake arrived.
+	wake:   Wake,
+	/// Frames begun since the wake arrived, or two once it was handed over.
 	frames: u8,
+}
+
+impl Default for Launch {
+	fn default() -> Self {
+		Self { wake: Wake::Noop, frames: 2 }
+	}
 }
 
 /// The window: a tab bar holding the traffic lights, over HUD
@@ -492,31 +502,34 @@ impl Doc for Tern {
 	}
 
 	fn waker(&mut self, wake: Wake) {
-		self.files.set_wake(wake.clone());
-		self.procs.set_wake(wake.clone());
+		let woken = Woken::new(wake, self.woken.take());
+		self.session.set_woken(woken.clone());
+		self.files.set_wake(woken.tagged(Source::Files));
+		self.procs.set_wake(woken.tagged(Source::Procs));
 		#[cfg(not(target_arch = "wasm32"))]
-		self.sqlite.set_wake(wake.clone());
-		self.notebooks.set_wake(wake.clone());
-		self.runs.set_wake(wake.clone());
-		self.canvases.set_wake(wake.clone());
-		self.profiles.set_wake(wake.clone());
+		self.sqlite.set_wake(woken.tagged(Source::Sqlite));
+		self.notebooks.set_wake(woken.tagged(Source::Notebooks));
+		self.runs.set_wake(woken.tagged(Source::Runs));
+		self.canvases.set_wake(woken.tagged(Source::Canvases));
+		self.profiles.set_wake(woken.tagged(Source::Profiles));
 		#[cfg(not(target_arch = "wasm32"))]
-		self.picture.set_wake(wake.clone());
+		self.picture.set_wake(woken.tagged(Source::Picture));
 		#[cfg(not(target_arch = "wasm32"))]
-		self.scan.set_wake(wake.clone());
+		self.scan.set_wake(woken.tagged(Source::Scan));
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
-			super::gate::attach(self, wake.clone());
-			super::update::start(self, wake.clone());
-			super::omp::start(self, wake.clone());
-			super::cloud::attach(self, wake.clone());
+			super::gate::attach(self, woken.tagged(Source::Gate));
+			super::update::start(self, woken.tagged(Source::Update));
+			super::omp::start(self, woken.tagged(Source::Omp));
+			super::cloud::attach(self, woken.tagged(Source::Cloud));
 		}
-		super::carly::set_wake(self, wake.clone());
-		super::windows::attach(self, wake.clone());
-		crate::plugins::set_wake(self, wake.clone());
+		super::carly::set_wake(self, woken.tagged(Source::Carly));
+		super::windows::attach(self, woken.tagged(Source::Windows));
+		crate::plugins::set_wake(self, woken.tagged(Source::Plugins));
 		#[cfg(target_arch = "wasm32")]
-		crate::web::fonts::set_wake(self, wake.clone());
-		self.launch = Launch { wake: Some(wake), frames: 0 };
+		crate::web::fonts::set_wake(self, woken.tagged(Source::WebFonts));
+		self.launch = Launch { wake: woken.tagged(Source::Session), frames: 0 };
+		self.woken = Some(woken);
 	}
 
 	fn appearance(&mut self, dark: bool) {
@@ -529,9 +542,9 @@ impl Doc for Tern {
 		self.render();
 	}
 
+	/// Drains tagged wake producers and shared consumers without redrawing grids
+	/// per wake.
 	fn refresh(&mut self) {
-		#[cfg(target_arch = "wasm32")]
-		crate::web::fonts::land(self);
 		self.poll_deferred();
 	}
 
@@ -606,14 +619,12 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
-		let launching = self.launch.wake.is_some();
+		let launching = self.launch.frames < 2;
 		if launching {
 			// The first frame is this one's predecessor: start the shells.
 			self.launch.frames += 1;
-			if self.launch.frames > 1
-				&& let Some(wake) = self.launch.wake.take()
-			{
-				self.session.set_wake(wake);
+			if self.launch.frames == 2 {
+				self.session.set_wake(std::mem::take(&mut self.launch.wake));
 				self.render();
 			}
 		}
@@ -632,7 +643,7 @@ impl Doc for Tern {
 		// draw it this frame, and ask for another.
 		let backlogged = self.session.backlogged();
 		if backlogged {
-			self.poll_deferred();
+			self.poll_then(Sources::all(), |app| app.screens_stale = true);
 		}
 		self.render_stale_screens();
 		palette::tick(self);
@@ -1010,7 +1021,7 @@ mod tests {
 
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		super::super::keys::apply(&mut app);
 		until(&mut app, "the shell started", |_| true);
@@ -1060,7 +1071,7 @@ mod tests {
 	fn a_clipboard_without_text_still_pastes_into_the_pane() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(Wake::Noop);
 		until(&mut app, "the shell started", |_| true);
 		let script = "stty raw -echo; printf '\\033[?2004h'; exec cat -v\r";
 		let pane = app.session.focus_id().expect("the first tab's pane");

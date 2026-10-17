@@ -31,7 +31,7 @@ use std::{
 
 use flume::{Receiver, Sender};
 use stencil_files::listing::Flags;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 /// Most entries a walk collects.
 pub const MAX_ENTRIES: usize = 20_000;
@@ -166,7 +166,7 @@ impl Walk {
 	/// Starts walking `root` (directories only with `dirs_only`); `wake`
 	/// wakes the window after each batch. Without a worker thread (a browser
 	/// tab has no filesystem to walk) the walk is done at once, empty.
-	pub fn start(root: PathBuf, dirs_only: bool, wake: Option<Wake>) -> Self {
+	pub fn start(root: PathBuf, dirs_only: bool, wake: Wake) -> Self {
 		let (tx, rx) = flume::unbounded();
 		let stop = Arc::new(AtomicBool::new(false));
 		if !spawn(&root, dirs_only, &stop, &tx, wake) {
@@ -227,7 +227,7 @@ impl Source {
 	}
 
 	/// Walks the tree under `root` in the background, as [`Walk`] does.
-	pub fn walk(&self, root: &Path, dirs_only: bool, wake: Option<Wake>) -> Listing {
+	pub fn walk(&self, root: &Path, dirs_only: bool, wake: Wake) -> Listing {
 		match self {
 			Self::Local => Listing::Walk(Walk::start(root.to_path_buf(), dirs_only, wake)),
 			Self::Remote(client) => {
@@ -295,13 +295,13 @@ fn spawn(
 	dirs_only: bool,
 	stop: &Arc<AtomicBool>,
 	tx: &Sender<Batch>,
-	wake: Option<Wake>,
+	wake: Wake,
 ) -> bool {
 	let worker = (root.to_path_buf(), Arc::clone(stop), tx.clone());
 	stencil_thread::Builder::new("tern-walk", stencil_thread::Qos::User)
 		.spawn(move || {
 			let (root, stop, tx) = worker;
-			run(&root, dirs_only, &stop, &tx, wake.as_ref());
+			run(&root, dirs_only, &stop, &tx, &wake);
 		})
 		.inspect_err(|error| {
 			tracing::error!(error = %error, "cannot start directory walk worker");
@@ -316,7 +316,7 @@ fn spawn(
 	_dirs_only: bool,
 	_stop: &Arc<AtomicBool>,
 	_tx: &Sender<Batch>,
-	_wake: Option<Wake>,
+	_wake: Wake,
 ) -> bool {
 	false
 }
@@ -325,13 +325,11 @@ fn spawn(
 /// of the repository holding `root` keep ignored entries out and ignored
 /// folders unwalked.
 #[cfg(not(target_arch = "wasm32"))]
-fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake: Option<&Wake>) {
+fn run(root: &Path, dirs_only: bool, stop: &AtomicBool, tx: &Sender<Batch>, wake: &Wake) {
 	let _span = tracing::debug_span!("directory_walk", path = %root.display()).entered();
 	let send = |batch: Batch| {
 		let sent = tx.send(batch).is_ok();
-		if let Some(wake) = wake {
-			wake();
-		}
+		wake.wake();
 		sent
 	};
 	let mut ignores = Ignores::of(root);
@@ -532,7 +530,7 @@ mod tests {
 			.status();
 		assert!(git.unwrap().success());
 		let walk = |path: &Path| {
-			let walk = Walk::start(path.to_path_buf(), false, None);
+			let walk = Walk::start(path.to_path_buf(), false, Wake::Noop);
 			let mut out = Vec::new();
 			while let Some(Batch::Entries(entries)) = walk.recv() {
 				out.extend(entries.into_iter().map(|e| e.rel));

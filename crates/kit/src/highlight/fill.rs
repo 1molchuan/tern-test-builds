@@ -74,7 +74,7 @@ impl Fill {
 			s.grammar = Some(grammar.clone());
 		}
 		if s.job.is_none() && !s.finished && !s.lines.is_empty() {
-			let job = Job::start(grammar, || {});
+			let job = Job::start(grammar, stencil_thread::Wake::Noop);
 			job.push(0, Arc::clone(&s.lines));
 			s.job = Some(job);
 			s.next = 0;

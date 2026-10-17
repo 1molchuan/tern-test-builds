@@ -13,40 +13,34 @@ use std::{
 	io,
 	os::windows::{
 		ffi::OsStrExt as _,
-		io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+		io::{AsRawHandle as _, FromRawHandle as _, IntoRawHandle as _, OwnedHandle},
 	},
-	path::Path,
+	path::{Path, PathBuf},
 	ptr,
 	sync::Arc,
 	time::{Duration, Instant},
 };
 
 use parking_lot::{Mutex, RwLock};
+use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer, ServerOptions};
 use windows_sys::{
 	Win32::{
 		Foundation::{
-			ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY,
-			ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
-			LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
+			ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_BUSY, GENERIC_READ,
+			GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
 		},
 		Security::{
 			Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
 			PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
 		},
 		Storage::FileSystem::{
-			CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
-			PIPE_ACCESS_DUPLEX, ReadFile, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT, WriteFile,
+			CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, ReadFile, SECURITY_IDENTIFICATION,
+			SECURITY_SQOS_PRESENT, WriteFile,
 		},
 		System::{
 			IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
-			Pipes::{
-				ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE,
-				PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-				WaitNamedPipeW,
-			},
-			Threading::{
-				CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
-			},
+			Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW},
+			Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
 		},
 	},
 	core::BOOL,
@@ -84,12 +78,6 @@ impl Event {
 	fn set(&self) {
 		// SAFETY: a live event handle.
 		unsafe { SetEvent(self.raw()) };
-	}
-
-	/// Whether it is signaled.
-	fn is_set(&self) -> bool {
-		// SAFETY: a live event handle, polled without waiting.
-		unsafe { WaitForSingleObject(self.raw(), 0) == WAIT_OBJECT_0 }
 	}
 }
 
@@ -203,6 +191,18 @@ impl Pipe {
 		}
 	}
 
+	/// Hands an unshared client connection to the current IO runtime.
+	///
+	/// # Errors
+	/// When clones still own the pipe, it is closed, or registration fails.
+	pub(super) fn into_async(self) -> io::Result<NamedPipeClient> {
+		let shared = Arc::try_unwrap(self.shared)
+			.map_err(|_| io::Error::other("cannot register a shared pipe"))?;
+		let handle = shared.handle.into_inner().ok_or_else(closed)?;
+		// SAFETY: the unshared handle is owned here and transferred exactly once.
+		unsafe { NamedPipeClient::from_raw_handle(handle.into_raw_handle()) }
+	}
+
 	/// Another handle on the same connection.
 	///
 	/// # Errors
@@ -295,28 +295,15 @@ impl io::Write for Pipe {
 	}
 }
 
-/// Stops a [`Server`] when dropped: its pending and later accepts end.
-pub(super) struct Stop(Arc<Event>);
-
-impl Drop for Stop {
-	fn drop(&mut self) {
-		self.0.set();
-	}
-}
-
 /// The daemon's end of the pipe: one instance waiting for the next client
 /// at a time, the next made as soon as one connects.
 pub(super) struct Server {
-	/// The pipe's name, NUL-terminated.
-	name:     Vec<u16>,
+	/// The pipe's name.
+	name:     PathBuf,
 	/// Who may connect.
 	security: Security,
 	/// The instance waiting for the next client.
-	next:     Option<OwnedHandle>,
-	/// Completes a waiting connect.
-	event:    Event,
-	/// Set when the daemon gives the pipe up.
-	stop:     Arc<Event>,
+	next:     Option<NamedPipeServer>,
 }
 
 impl Server {
@@ -325,9 +312,10 @@ impl Server {
 	///
 	/// # Errors
 	/// When the user's SID, the descriptor or the instance cannot be made.
-	pub(super) fn bind(path: &Path) -> io::Result<Option<(Stop, Self)>> {
+	pub(super) fn bind(path: &Path) -> io::Result<Option<Self>> {
 		let security = Security::for_user(&User::current()?)?;
-		let name = wide(path.as_os_str());
+		let name = path.to_owned();
+		let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
 		let first = match instance(&name, &security, true) {
 			Ok(first) => first,
 			// The name exists (FILE_FLAG_FIRST_PIPE_INSTANCE): another
@@ -335,46 +323,20 @@ impl Server {
 			Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(None),
 			Err(error) => return Err(error),
 		};
-		let stop = Arc::new(Event::new()?);
-		let server =
-			Self { name, security, next: Some(first), event: Event::new()?, stop: Arc::clone(&stop) };
-		Ok(Some((Stop(stop), server)))
+		Ok(Some(Self { name, security, next: Some(first) }))
 	}
 
-	/// The next client once it connects; `None` once stopped.
-	pub(super) fn accept(&mut self) -> Option<io::Result<Pipe>> {
-		if self.stop.is_set() {
-			return None;
-		}
+	/// The next client, with a fresh instance waiting before it is served.
+	pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
 		let waiting = match self.next.take() {
 			Some(waiting) => waiting,
-			None => match instance(&self.name, &self.security, false) {
-				Ok(waiting) => waiting,
-				Err(error) => return Some(Err(error)),
-			},
+			None => instance(&self.name, &self.security, false)?,
 		};
-		let handle = waiting.as_raw_handle();
-		let mut overlapped = OVERLAPPED { hEvent: self.event.raw(), ..Default::default() };
-		// SAFETY: a live instance; `overlapped` outlives the operation,
-		// which `finish` waits for.
-		if unsafe { ConnectNamedPipe(handle, &raw mut overlapped) } == 0 {
-			let error = io::Error::last_os_error();
-			match error.raw_os_error() {
-				// A client came between creating the instance and now.
-				Some(code) if code == ERROR_PIPE_CONNECTED as i32 => {},
-				Some(code) if code == ERROR_IO_PENDING as i32 => {
-					let pending = &raw const overlapped;
-					if let Err(error) = finish(handle, pending, &self.event, &self.stop, None) {
-						return (!self.stop.is_set()).then_some(Err(error));
-					}
-				},
-				_ => return Some(Err(error)),
-			}
-		}
-		// The next client finds an instance waiting while this one is
-		// served (a failure is retried at the next accept).
+		waiting.connect().await?;
+		// Keep the connected instance alive while creating its successor:
+		// the pipe name remains claimed throughout.
 		self.next = instance(&self.name, &self.security, false).ok();
-		Some(Pipe::from_handle(waiting))
+		Ok(waiting)
 	}
 }
 
@@ -417,37 +379,21 @@ impl Drop for Security {
 /// A new instance of the pipe `name` that only `security`'s user may open
 /// and no other machine may reach; with `first`, failing when the pipe
 /// exists already.
-fn instance(name: &[u16], security: &Security, first: bool) -> io::Result<OwnedHandle> {
-	let attributes = SECURITY_ATTRIBUTES {
+fn instance(name: &Path, security: &Security, first: bool) -> io::Result<NamedPipeServer> {
+	let mut attributes = SECURITY_ATTRIBUTES {
 		nLength:              size_of::<SECURITY_ATTRIBUTES>() as u32,
 		lpSecurityDescriptor: security.0,
 		bInheritHandle:       0,
 	};
-	let open = PIPE_ACCESS_DUPLEX
-		| FILE_FLAG_OVERLAPPED
-		| if first {
-			FILE_FLAG_FIRST_PIPE_INSTANCE
-		} else {
-			0
-		};
-	// SAFETY: a NUL-terminated name and attributes that outlive the call.
-	let handle = unsafe {
-		CreateNamedPipeW(
-			name.as_ptr(),
-			open,
-			PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-			PIPE_UNLIMITED_INSTANCES,
-			BUFFER,
-			BUFFER,
-			0,
-			&raw const attributes,
-		)
-	};
-	if handle == INVALID_HANDLE_VALUE {
-		return Err(io::Error::last_os_error());
-	}
-	// SAFETY: a fresh handle nothing else owns.
-	Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+	let mut options = ServerOptions::new();
+	options
+		.first_pipe_instance(first)
+		.reject_remote_clients(true)
+		.in_buffer_size(BUFFER)
+		.out_buffer_size(BUFFER);
+	// SAFETY: the attributes and their descriptor remain valid throughout
+	// creation.
+	unsafe { options.create_with_security_attributes_raw(name, (&raw mut attributes).cast()) }
 }
 
 /// Whether an overlapped call that returned `ok` started: done at once or

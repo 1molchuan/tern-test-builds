@@ -108,6 +108,7 @@ use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,
 	encoding::{Eol, Indent},
 };
+use stencil_thread::Wake;
 use stencil_ui::{
 	EditContext, Modifiers, NodeId, PointerButton, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, Value},
@@ -130,7 +131,7 @@ pub use self::{
 use crate::{
 	document::{Change, Document, Since, Splice},
 	find::{self, FindBar},
-	host::{EditorHost, Waker},
+	host::EditorHost,
 	limits,
 	work::{self, Budget, Handle, Task},
 };
@@ -547,8 +548,9 @@ pub struct CodeView {
 	quotes:          quote::Quotes,
 	/// The rows need rebuilding from the document.
 	stale:           bool,
-	/// Waker for background work.
-	waker:           Option<Waker>,
+	/// Wake for background work.
+	waker:           Wake,
+	waker_set:       bool,
 	/// The IME caret rectangle last reported.
 	caret_rect:      Option<gfx::Rect>,
 	/// Pinch scale gathered toward the next font size step.
@@ -684,7 +686,8 @@ impl CodeView {
 			pair: RefCell::new(None),
 			quotes: quote::Quotes::default(),
 			stale: true,
-			waker: None,
+			waker: Wake::Noop,
+			waker_set: false,
 			caret_rect: None,
 			pinch: 1.0,
 			zoom_anchor: None,
@@ -1467,15 +1470,15 @@ impl CodeView {
 
 	/// Starts an inline view's own highlighter over its range.
 	fn restart_tracker(&mut self, doc: &Document) {
-		let (Some(grammar), Some(waker)) = (&self.grammar, &self.waker) else {
+		let Some(grammar) = &self.grammar else {
 			return;
 		};
 		if self.layout != Layout::Inline {
 			return;
 		}
-		let wake = Arc::clone(waker);
+		let wake = self.waker.clone();
 		let lines = Arc::new(RangeLines { text: doc.text.snapshot(), lines: self.map.lines() });
-		self.tracker = Some(Tracker::start(grammar.clone(), lines, move || wake()));
+		self.tracker = Some(Tracker::start(grammar.clone(), lines, move || wake.wake()));
 	}
 
 	/// Where the shown lines' highlighting comes from and the line its
@@ -1728,8 +1731,9 @@ impl CodeView {
 		window: bool,
 	) -> bool {
 		let _span = tracing::trace_span!("code_tick").entered();
-		if self.waker.is_none() {
-			self.waker = Some(Arc::clone(doc.waker()));
+		if !self.waker_set {
+			self.waker = doc.waker().clone();
+			self.waker_set = true;
 			self.restart_tracker(doc);
 		}
 		self.window = window;
@@ -1914,9 +1918,7 @@ impl CodeView {
 			self.measuring = None;
 			return;
 		};
-		let Some(waker) = self.waker.clone() else {
-			return;
-		};
+		let waker = self.waker.clone();
 		let end = if next >= from { lines.end } else { from };
 		let task = Measure {
 			text: doc.text.snapshot(),
@@ -2279,9 +2281,7 @@ impl CodeView {
 		{
 			return;
 		}
-		let Some(waker) = self.waker.clone() else {
-			return;
-		};
+		let waker = self.waker.clone();
 		let task = LongRows {
 			text: doc.text.snapshot(),
 			line,

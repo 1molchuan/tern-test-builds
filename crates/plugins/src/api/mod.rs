@@ -5,10 +5,10 @@
 //! own members (`tern.block`, `tern.command`, …) to the table `install`
 //! returns.
 //!
-//! Processes, requests and owners' blocking work
-//! ([`awaitable::Awaitable::off_thread`]) run on threads of their own
-//! ([`off_thread`]); what they end with waits in `State::finished` until
-//! [`finished`] hands it to the callback or awaitable on the VM's thread.
+//! Processes run on the shared I/O runtime; requests and owners' blocking
+//! work ([`awaitable::Awaitable::off_thread`]) run on threads of their own
+//! ([`off_thread`]). Results wait in `State::finished` until [`finished`]
+//! hands them to the callback or awaitable on the VM's thread.
 
 use std::{
 	rc::Rc,
@@ -38,7 +38,7 @@ mod ui;
 /// included, are this, which no clock overflows adding.
 const MAX_TIMEOUT: Duration = Duration::from_hours(100 * 365 * 24);
 
-/// A process or request that ended on its thread, waiting for [`finished`].
+/// A completed process or request waiting for [`finished`].
 pub(crate) struct Finished {
 	/// Its callback's id.
 	id:      u64,
@@ -166,14 +166,14 @@ fn off_thread(
 	work: impl FnOnce() -> Outcome + Send + 'static,
 ) -> mlua::Result<()> {
 	let finished = Arc::clone(&state.finished);
-	let wake = Arc::clone(&state.wake);
+	let wake = state.wake.clone();
 	Builder::new(name, Qos::User)
 		.spawn(move || {
 			let outcome = work();
 			finished
 				.lock()
 				.push(Finished { id, at: Instant::now(), outcome });
-			wake();
+			wake.wake();
 		})
 		.map_err(mlua::Error::external)?;
 	// Only the VM's thread drains `finished`, so registering after the
@@ -185,6 +185,32 @@ fn off_thread(
 			.insert(id, (cb, state.callback_scope.get()));
 	}
 	Ok(())
+}
+
+/// Runs asynchronous work on the shared I/O runtime and queues its result for
+/// the VM.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn off_async(
+	state: &State,
+	id: u64,
+	cb: Option<Function>,
+	work: impl Future<Output = Outcome> + Send + 'static,
+) {
+	let finished = Arc::clone(&state.finished);
+	let wake = state.wake.clone();
+	stencil_thread::io(Qos::User).spawn(async move {
+		let outcome = work.await;
+		finished
+			.lock()
+			.push(Finished { id, at: Instant::now(), outcome });
+		wake.wake();
+	});
+	if let Some(cb) = cb {
+		state
+			.callbacks
+			.borrow_mut()
+			.insert(id, (cb, state.callback_scope.get()));
+	}
 }
 
 /// Optional options and callback of a process or fetch call; rejects other

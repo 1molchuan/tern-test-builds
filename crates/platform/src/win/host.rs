@@ -1,7 +1,15 @@
 //! [`Host`]: the app's handle to its window and host services, and
 //! [`Window`], a handle to any open window.
 
-use std::{num::NonZeroIsize, path::Path, rc::Rc};
+use std::{
+	num::NonZeroIsize,
+	path::Path,
+	rc::Rc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
 
 use windows_sys::Win32::UI::WindowsAndMessaging::{
 	GWL_EXSTYLE, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, IsIconic, IsWindow,
@@ -72,7 +80,7 @@ impl Host {
 	/// A handle other threads use to wake the app on the window's thread
 	/// ([`App::wake`](crate::App::wake)).
 	pub fn proxy(&self) -> Proxy {
-		Proxy { hwnd: self.shared.hwnd() as isize }
+		Proxy { hwnd: self.shared.hwnd() as isize, queued: Arc::clone(&self.shared.wake_queued) }
 	}
 
 	/// Resizes the window so its client area is `size` points (restoring it
@@ -1030,7 +1038,7 @@ impl Window {
 
 	/// A handle other threads use to wake this window's app.
 	pub fn proxy(&self) -> Proxy {
-		Proxy { hwnd: self.shared.hwnd() as isize }
+		Proxy { hwnd: self.shared.hwnd() as isize, queued: Arc::clone(&self.shared.wake_queued) }
 	}
 }
 
@@ -1042,21 +1050,28 @@ impl std::fmt::Debug for Window {
 	}
 }
 
-/// Wakes the app on the window's thread from any thread: each
-/// [`wake`](Self::wake) posts a message, and handling one delivers one
-/// [`App::wake`](crate::App::wake) for every wake posted until then.
+/// Wakes the app on the window's thread from any thread. Calls coalesce
+/// until [`App::wake`](crate::App::wake) starts; a wake during that callback
+/// schedules another delivery.
 #[derive(Clone)]
 pub struct Proxy {
 	/// The window handle (window handles are process-global).
-	hwnd: isize,
+	hwnd:   isize,
+	/// A wake waits for delivery; shared by every proxy of the window.
+	queued: Arc<AtomicBool>,
 }
 
 impl Proxy {
 	/// Schedules [`App::wake`](crate::App::wake) on the window's thread.
 	pub fn wake(&self) {
+		if self.queued.swap(true, Ordering::AcqRel) {
+			return;
+		}
 		// SAFETY: posting to a window handle is thread-safe; after the window
 		// is gone the call fails harmlessly.
-		unsafe { PostMessageW(self.hwnd as _, WM_WAKE, 0, 0) };
+		if unsafe { PostMessageW(self.hwnd as _, WM_WAKE, 0, 0) } == 0 {
+			self.queued.store(false, Ordering::Release);
+		}
 	}
 }
 

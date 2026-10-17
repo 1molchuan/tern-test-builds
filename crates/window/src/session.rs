@@ -56,7 +56,6 @@
 use std::{
 	fs,
 	path::{Path, PathBuf},
-	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -64,6 +63,7 @@ use serde_json::{Value, json};
 use stencil_devtools::{Clock, Inspector, Media, Target};
 use stencil_kit::TooltipLayer;
 use stencil_platform as platform;
+use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
 	a11y::accesskit::ActionRequest,
@@ -324,7 +324,7 @@ impl<A: App> Session<A> {
 		let args = launch.args;
 		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
-		let (wake, wakes) = flume::unbounded();
+		let (wake, wakes) = flume::bounded(1);
 		let window = A::window();
 		let viewport = Viewport::of(&window, 2.0);
 		let slot = Slot {
@@ -378,12 +378,9 @@ impl<A: App> Session<A> {
 	/// Wires the documents to the wake channel and adopts the app's
 	/// companions (keeping renderers of documents that already had one).
 	fn attach(&mut self) {
-		let wake = self.wake.clone();
-		let wake: crate::Wake = Arc::new(move || {
-			let _ = wake.send(());
-		});
+		let wake = Wake::Channel(self.wake.clone());
 		Pane::gpu(&mut self.app, &self.gpu.info);
-		Pane::waker(&mut self.app, Arc::clone(&wake));
+		Pane::waker(&mut self.app, wake.clone());
 		self.companions.clear();
 		self.slots.truncate(1);
 		// The devtools inspected the old document.
@@ -393,7 +390,7 @@ impl<A: App> Session<A> {
 		for c in self.app.companions() {
 			let mut doc = c.doc;
 			doc.gpu(&self.gpu.info);
-			doc.waker(Arc::clone(&wake));
+			doc.waker(wake.clone());
 			let viewport = Viewport::of(&c.options, self.slots[0].viewport.scale);
 			self.slots.push(Slot {
 				name: c.name,
@@ -1058,11 +1055,8 @@ impl<A: App> Session<A> {
 			return;
 		}
 		let (mut inspector, front) = Inspector::open(&self.slots[0].title);
-		let wake = self.wake.clone();
-		let wake: crate::Wake = Arc::new(move || {
-			let _ = wake.send(());
-		});
-		inspector.set_waker(Arc::clone(&wake));
+		let wake = Wake::Channel(self.wake.clone());
+		inspector.set_waker(wake.clone());
 		let options = devtools::options(front.title());
 		let viewport = Viewport::of(&options, self.slots[0].viewport.scale);
 		let mut doc: Box<dyn Pane> = Box::new(front);

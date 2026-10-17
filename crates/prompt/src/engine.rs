@@ -32,7 +32,7 @@ use std::{
 use flume::select::SelectError;
 use parking_lot::Mutex;
 use stencil_term::{ShellState, Values};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
 	Cx, Host, Out, Segment, Watch,
@@ -79,7 +79,7 @@ struct Shared {
 	jobs:     flume::Sender<Key>,
 	/// Timers to arm.
 	timers:   flume::Sender<(Instant, Timer)>,
-	wake:     Box<dyn Fn() + Send + Sync>,
+	wake:     Wake,
 	settle:   Duration,
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	throttle: Duration,
@@ -214,14 +214,14 @@ enum Timer {
 impl Engine {
 	/// An engine computing the catalog's segments; `wake` is called (from a
 	/// worker) whenever [`Engine::drain`] has something.
-	pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
+	pub fn new(wake: Wake) -> Self {
 		Self::with_catalog(segments::catalog().to_vec(), wake, SETTLE, THROTTLE)
 	}
 
 	/// An engine computing `catalog`.
 	pub(crate) fn with_catalog(
 		catalog: Vec<&'static dyn Segment>,
-		wake: impl Fn() + Send + Sync + 'static,
+		wake: Wake,
 		settle: Duration,
 		#[cfg_attr(
 			not(any(target_os = "macos", target_os = "linux", windows)),
@@ -251,7 +251,7 @@ impl Engine {
 			state: Mutex::default(),
 			jobs,
 			timers,
-			wake: Box::new(wake),
+			wake,
 			settle,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			throttle,
@@ -389,7 +389,7 @@ impl Engine {
 		drop(guard);
 		shared.unwatch(&unwatch);
 		if wake {
-			(shared.wake)();
+			shared.wake.wake();
 		}
 	}
 
@@ -471,7 +471,7 @@ impl Engine {
 			st.panes.get(&pane).is_some_and(|p| p.dirty) && !std::mem::replace(&mut st.woken, true);
 		drop(guard);
 		if wake {
-			(shared.wake)();
+			shared.wake.wake();
 		}
 	}
 
@@ -652,7 +652,7 @@ impl Shared {
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		drop(watch);
 		if wake {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 
@@ -781,7 +781,7 @@ impl Shared {
 		}
 		drop(guard);
 		if wake {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 }

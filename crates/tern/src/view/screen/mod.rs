@@ -474,7 +474,6 @@ pub fn sync(app: &mut Tern) {
 fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Reach) {
 	let host = hosts::host_of(id);
 	let here = hosts_here(app, host);
-	let wake = app.session.waker();
 	let Tern { ui, session, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
@@ -497,9 +496,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		},
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		(None, None) if here => {
-			let Some(wake) = wake else {
-				return;
-			};
+			let wake = session.waker_for(super::woken::Source::Screen);
 			tracing::debug!(id, "screen session opening in this process");
 			match stencil_screen::Server::start(wake) {
 				Ok(server) => {
@@ -515,7 +512,7 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		_ => {},
 	}
 	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-	let _ = (here, wake);
+	let _ = here;
 	let Some(applied) = view
 		.applied
 		.clone()

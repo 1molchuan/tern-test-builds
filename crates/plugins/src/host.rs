@@ -23,6 +23,7 @@ use flume::{RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
 use stencil_lens::{Invocation, OutputLine, command::Command};
+use stencil_thread::Wake;
 
 use crate::{
 	block::input::{ExitCell, Input, LuaLink},
@@ -30,7 +31,6 @@ use crate::{
 	effect::Effect,
 	lens::{HostLink, Lenses, Rules},
 	manifest::{self, Paths, Switches},
-	vm::Wake,
 	watch::Watcher,
 };
 
@@ -512,7 +512,7 @@ impl Shared {
 			return;
 		}
 		self.outbox.lock().extend(outs);
-		(self.wake)();
+		self.wake.wake();
 	}
 }
 
@@ -659,7 +659,7 @@ impl Runtime {
 		self.catalog =
 			Catalog { plugins: entries, problems: installed.problems.clone(), jit, canvas: true };
 		self.json = self.catalog.to_json();
-		self.watcher = Some(Watcher::new(&paths.plugins, &installed, Arc::clone(&self.shared.wake)));
+		self.watcher = Some(Watcher::new(&paths.plugins, &installed, self.shared.wake.clone()));
 	}
 
 	/// Reloads every plugin with `switches`: workers restart, running blocks

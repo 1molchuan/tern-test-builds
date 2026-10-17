@@ -856,7 +856,7 @@ fn a_window_mirrors_the_daemons_display_drives_it_and_opens_at_most_four() {
 	let (client, _) = connect(&d.socket);
 	let wakes = Arc::new(AtomicUsize::new(0));
 	let counter = Arc::clone(&wakes);
-	client.set_wake(Arc::new(move || {
+	client.set_wake(stencil_thread::Wake::new(move || {
 		counter.fetch_add(1, Ordering::SeqCst);
 	}));
 	let woken = wakes.load(Ordering::SeqCst);

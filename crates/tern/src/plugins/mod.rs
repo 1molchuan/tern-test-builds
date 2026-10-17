@@ -856,7 +856,7 @@ pub const fn window_start(_: &mut Tern) {}
 
 /// No plugin wakes the window here.
 #[cfg(target_arch = "wasm32")]
-pub fn set_wake(_: &mut Tern, _: stencil_window::Wake) {}
+pub fn set_wake(_: &mut Tern, _: stencil_thread::Wake) {}
 
 /// Drops the session's events (no handler hears them here); no timer runs.
 #[cfg(target_arch = "wasm32")]

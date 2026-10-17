@@ -77,12 +77,13 @@ use stencil_mesh::{
 	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
 	vrml::{Action, World},
 };
+use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, gfx, ui,
 };
 
 use crate::{
-	EditorHost, MediaMut, OpenTarget, Waker, human_size,
+	EditorHost, MediaMut, OpenTarget, human_size,
 	work::{self, Budget, Handle, Task},
 };
 
@@ -568,7 +569,7 @@ pub struct ModelView {
 	/// The error line says the model shows nothing (its inlines failed).
 	hollow:       bool,
 	/// The window's waker (from the last load).
-	wake:         Option<Waker>,
+	wake:         Wake,
 	/// When the load started (ms), until something shows.
 	opened:       Option<f64>,
 	/// The viewpoint to bind, by name, once the scene parsed (an `Anchor`
@@ -666,7 +667,7 @@ impl ModelView {
 			requests: Requests::default(),
 			failure: None,
 			hollow: false,
-			wake: None,
+			wake: Wake::Noop,
 			opened: None,
 			viewpoint: None,
 			view: [0.0, 0.0],
@@ -705,9 +706,9 @@ impl ModelView {
 	/// results land. The camera stays where it is unless the bounds change;
 	/// files a parse of the same file read beside it are kept, those that
 	/// could not be read are asked again.
-	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
+	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
 		let _span = tracing::debug_span!("model_load", name, bytes = bytes.len()).entered();
-		self.wake = Some(Arc::clone(waker));
+		self.wake = waker.clone();
 		let mut kept = Files::default();
 		kept.set_fonts(ModelFonts::shared());
 		if self.name == name {
@@ -738,7 +739,7 @@ impl ModelView {
 		self.opened = Some(ui.now);
 		self.source = Some(Arc::clone(&bytes));
 		let task = Parse { name: name.to_owned(), bytes, files: Arc::clone(&self.files) };
-		self.parse = Some(work::spawn(task, Arc::clone(waker)));
+		self.parse = Some(work::spawn(task, waker.clone()));
 		ui.set_text(self.err, "");
 		ui.remove_class(self.err, "on");
 		ui.add_class(self.root, "loading");
@@ -806,13 +807,12 @@ impl ModelView {
 			if !matches!(tex.state, TextureState::Waiting) || tex.candidate() != Some(path) {
 				continue;
 			}
-			match (&bytes, &self.wake) {
-				(Ok(bytes), Some(wake)) => {
+			match &bytes {
+				Ok(bytes) => {
 					let task = Decode { bytes: Arc::clone(bytes), name: path.to_owned() };
-					tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
+					tex.state = TextureState::Decoding(work::spawn(task, self.wake.clone()));
 				},
-				(Ok(_), None) => texture_failures.push((at, String::from("no worker"))),
-				(Err(why), _) => texture_failures.push((at, why.clone())),
+				Err(why) => texture_failures.push((at, why.clone())),
 			}
 		}
 		let mut inline_failures = Vec::new();
@@ -822,14 +822,13 @@ impl ModelView {
 			{
 				continue;
 			}
-			match (&bytes, &self.wake) {
-				(Ok(bytes), Some(wake)) => {
+			match &bytes {
+				Ok(bytes) => {
 					let files = inline_files(&self.files, &self.required, &folder(path));
 					let task = ParseInline { bytes: Arc::clone(bytes), files };
-					load.state = InlineState::Parsing(work::spawn(task, Arc::clone(wake)));
+					load.state = InlineState::Parsing(work::spawn(task, self.wake.clone()));
 				},
-				(Ok(_), None) => inline_failures.push((at, String::from("no worker"))),
-				(Err(why), _) => inline_failures.push((at, why.clone())),
+				Err(why) => inline_failures.push((at, why.clone())),
 			}
 		}
 		if libraries {
@@ -845,9 +844,7 @@ impl ModelView {
 			self.reparse();
 		}
 		self.flush(ui);
-		if let Some(wake) = &self.wake {
-			wake();
-		}
+		self.wake.wake();
 	}
 
 	/// Asks for the files a parse needs (`requires`, relative to the model's
@@ -891,7 +888,7 @@ impl ModelView {
 		{
 			return;
 		}
-		let (Some(bytes), Some(wake)) = (&self.source, &self.wake) else {
+		let Some(bytes) = &self.source else {
 			return;
 		};
 		self.grown = false;
@@ -902,7 +899,7 @@ impl ModelView {
 			bytes: Arc::clone(bytes),
 			files: Arc::clone(&self.files),
 		};
-		self.parse = Some(work::spawn(task, Arc::clone(wake)));
+		self.parse = Some(work::spawn(task, self.wake.clone()));
 	}
 
 	/// Asks for the libraries the mesh names that are not asked yet (the
@@ -1049,13 +1046,9 @@ impl ModelView {
 					tex.state = TextureState::Missing;
 				}
 			},
-			(Source::Encoded { name, bytes }, Some(wake)) => {
+			(Source::Encoded { name, bytes }, _) => {
 				let task = Decode { bytes: Arc::clone(bytes), name: name.clone() };
-				tex.state = TextureState::Decoding(work::spawn(task, Arc::clone(wake)));
-			},
-			(Source::Encoded { name, .. }, None) => {
-				tex.failed.push((name.clone(), String::from("no worker")));
-				tex.state = TextureState::Missing;
+				tex.state = TextureState::Decoding(work::spawn(task, self.wake.clone()));
 			},
 		}
 		self.textures.push(tex);
@@ -1299,12 +1292,12 @@ impl ModelView {
 			self.stage.set_textures(ui, self.decoded());
 		} else if self.stale
 			&& self.build.is_none()
-			&& let (Some(mesh), Some(wake)) = (&self.mesh, &self.wake)
+			&& let Some(mesh) = &self.mesh
 		{
 			self.stale = false;
 			let textures = self.decoded();
 			let task = Rebuild { mesh: Arc::clone(mesh), textures };
-			self.build = Some(work::spawn(task, Arc::clone(wake)));
+			self.build = Some(work::spawn(task, self.wake.clone()));
 		}
 		self.open_anchors(ui);
 		self.sync_nav(ui);
@@ -2261,8 +2254,8 @@ mod tests {
 
 		fn action(&mut self, _id: u64, _action: FileAction) {}
 
-		fn waker(&self) -> Waker {
-			Arc::new(|| {})
+		fn waker(&self) -> Wake {
+			Wake::Noop
 		}
 
 		fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -2285,7 +2278,7 @@ mod tests {
 			ui.append(body, tools);
 			let model = ModelView::mount(&mut ui, body, tools, 1);
 			let mut app = Self { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
-			let waker: Waker = Arc::new(|| {});
+			let waker: Wake = Wake::Noop;
 			let Self { ui, model, .. } = &mut app;
 			model.load(ui, Arc::from(bytes), name, &waker);
 			app.until("the parse", |app| app.model.parse.is_none());
@@ -2601,7 +2594,7 @@ mod tests {
 		assert_eq!(app.shown().parts().len(), app.mesh().parts.len());
 
 		// Loading the same file again keeps the files read for it.
-		let waker: Waker = Arc::new(|| {});
+		let waker: Wake = Wake::Noop;
 		let App { ui, model, .. } = &mut app;
 		model.load(ui, Arc::from(GLTF), "models/duck.gltf", &waker);
 		app.until("the parse", |app| app.model.parse.is_none());
@@ -2899,7 +2892,7 @@ mod tests {
 		let mut model = ModelView::mount(&mut ui, body, tools, 1);
 		model.show_viewpoint(&mut ui, "Tower");
 		let mut app = App { ui, model, asked: Vec::new(), opened: Vec::new(), now: 0.0 };
-		let waker: Waker = Arc::new(|| {});
+		let waker: Wake = Wake::Noop;
 		let App { ui, model, .. } = &mut app;
 		model.load(ui, Arc::from(&wrl[..]), "harbour.wrl", &waker);
 		app.settle();

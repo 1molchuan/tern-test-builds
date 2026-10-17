@@ -52,6 +52,8 @@ use std::{collections::BTreeMap, ops::Range, sync::Arc};
 
 use stencil_platform::{Action, Menu, Role};
 #[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Wake;
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::SpellChecker;
 use stencil_ui::{Document, Misspelling, NodeId, Tag, Ui};
 
@@ -275,15 +277,15 @@ pub struct WindowSpelling {
 	worker: Option<worker::Worker>,
 	/// How the worker wakes the window.
 	#[cfg(not(target_arch = "wasm32"))]
-	wake:   Option<crate::Wake>,
+	wake:   Wake,
 }
 
 impl WindowSpelling {
 	/// The window attached: installs the platform checker on `doc`, and
 	/// remembers how to wake the window with results.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn attach(&mut self, doc: &mut Document, wake: crate::Wake) {
-		self.wake = Some(wake);
+	pub fn attach(&mut self, doc: &mut Document, wake: Wake) {
+		self.wake = wake;
 		doc.set_spell_checker(Some(Arc::new(Platform)));
 	}
 
@@ -294,11 +296,10 @@ impl WindowSpelling {
 		let requests = doc.take_spell_requests();
 		if let Some(checker) = doc.spell_checker()
 			&& !requests.is_empty()
-			&& let Some(wake) = &self.wake
 		{
 			let worker = self
 				.worker
-				.get_or_insert_with(|| worker::Worker::start(Arc::clone(wake)));
+				.get_or_insert_with(|| worker::Worker::start(self.wake.clone()));
 			for request in requests {
 				worker.submit(request, Arc::clone(checker));
 			}
@@ -356,10 +357,8 @@ mod worker {
 	};
 
 	use parking_lot::{Condvar, Mutex, MutexGuard};
-	use stencil_thread::{Builder, Qos};
+	use stencil_thread::{Builder, Qos, Wake};
 	use stencil_ui::{NodeId, SpellChecker, SpellRequest};
-
-	use crate::Wake;
 
 	/// How long a field's text must stay unchanged before it is checked.
 	const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -416,7 +415,7 @@ mod worker {
 			let shared = Arc::new(Shared::default());
 			let thread = Arc::clone(&shared);
 			let spawned =
-				Builder::new("stencil-spelling", Qos::User).spawn(move || run(&thread, &*wake));
+				Builder::new("stencil-spelling", Qos::User).spawn(move || run(&thread, &wake));
 			if let Err(err) = spawned {
 				tracing::error!(error = %err, "cannot start the spelling thread");
 			}
@@ -455,7 +454,7 @@ mod worker {
 	}
 
 	/// The thread: runs due jobs, earliest first, until stopped.
-	fn run(shared: &Shared, wake: &(dyn Fn() + Send + Sync)) {
+	fn run(shared: &Shared, wake: &Wake) {
 		let mut queue = shared.queue.lock();
 		loop {
 			if queue.stop {
@@ -484,7 +483,7 @@ mod worker {
 						generation: job.request.generation,
 						ranges,
 					});
-					MutexGuard::unlocked(&mut queue, wake);
+					MutexGuard::unlocked(&mut queue, || wake.wake());
 				},
 			}
 		}

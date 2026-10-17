@@ -37,7 +37,7 @@ use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
 };
-use stencil_window::{DialogId, Wake};
+use stencil_window::DialogId;
 
 use crate::{
 	session::hosts::{self, HostId},
@@ -198,7 +198,7 @@ struct State {
 	#[cfg(target_arch = "wasm32")]
 	tasks:   Vec<stencil_editor::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
-	wake:    Option<Wake>,
+	wake:    stencil_thread::Wake,
 	/// Use counter.
 	tick:    u64,
 	/// Save dialogs waiting.
@@ -216,8 +216,8 @@ pub struct Images(Rc<RefCell<State>>);
 
 impl Images {
 	/// Sets what wakes the window when an image lands.
-	pub fn set_wake(&self, wake: Wake) {
-		self.0.borrow_mut().wake = Some(wake);
+	pub fn set_wake(&self, wake: stencil_thread::Wake) {
+		self.0.borrow_mut().wake = wake;
 	}
 
 	/// Takes the images that landed since the last call; true when any did
@@ -466,10 +466,8 @@ impl State {
 		let work = move || {
 			let _span = tracing::debug_span!("notebook_image").entered();
 			let result = run(&job.source);
-			if outbox.send(Done { key: job.key, result }).is_ok()
-				&& let Some(wake) = &wake
-			{
-				wake();
+			if outbox.send(Done { key: job.key, result }).is_ok() {
+				wake.wake();
 			}
 		};
 		if fetch {
@@ -485,7 +483,7 @@ impl State {
 	/// Queues `job` in the cooperative work queue (one decode per slice).
 	#[cfg(target_arch = "wasm32")]
 	fn send(&mut self, job: Job) {
-		let wake = self.wake.clone().unwrap_or_else(|| Arc::new(|| {}));
+		let wake = self.wake.clone();
 		self
 			.tasks
 			.push(stencil_editor::work::spawn(Decode(Some(job)), wake));
@@ -629,9 +627,7 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 		state.landed(key, bytes.map(Arc::from));
 		let wake = state.wake.clone();
 		drop(state);
-		if let Some(wake) = wake {
-			wake();
-		}
+		wake.wake();
 	});
 }
 

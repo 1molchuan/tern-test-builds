@@ -432,8 +432,8 @@ mod tests {
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		// A window's wake settles this machine without a daemon: its
 		// canvases go to a hub in this process.
-		app.session.set_wake(std::sync::Arc::new(|| {}));
-		app.canvases.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.canvases.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		app
 	}

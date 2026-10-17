@@ -195,7 +195,7 @@ impl Prompts {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn open(
 		&mut self,
-		wake: impl Fn() + Send + Sync + 'static,
+		wake: stencil_thread::Wake,
 		pane: u64,
 		config: &PromptConfig,
 		cwd: &Path,
@@ -388,7 +388,7 @@ mod tests {
 		assert_eq!(read(), control_line(&lean));
 		assert_eq!(read(), format!("lean\t{}\n", lean.prompt_columns()));
 
-		prompts.open(|| {}, 7, &lean, Path::new("/"));
+		prompts.open(stencil_thread::Wake::Noop, 7, &lean, Path::new("/"));
 		// A wider prompt character takes more columns at the next prompt.
 		let mut wide = lean.clone();
 		wide.parts.char = Some(PromptChar::custom("λλ").expect("two columns"));

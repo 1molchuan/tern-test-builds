@@ -33,6 +33,7 @@ stencil-diff.workspace = true
 # `console::windowless`: git starts without a console window on Windows.
 stencil-platform.workspace = true
 ureq.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

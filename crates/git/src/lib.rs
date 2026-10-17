@@ -50,7 +50,6 @@ pub mod settings;
 pub mod stream;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod undo;
-mod waker;
 mod wire;
 pub mod worker;
 
@@ -61,7 +60,6 @@ pub use run::{base_command, discover, run};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(crate) use run::{log_exit, redact};
 use serde::{Deserialize, Serialize};
-pub use waker::Waker;
 
 /// Whether this build runs git in process.
 ///

@@ -29,6 +29,7 @@ use std::{
 use jiff::{Zoned, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use stencil_thread::{Later, Wake};
 
 use crate::{
 	event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState, Voice},
@@ -36,7 +37,7 @@ use crate::{
 	history::{self, reply, str_of, visible_text},
 	memory::{self, Workspace},
 	prompt,
-	rpc::{Launcher, Process, Wake},
+	rpc::{Launcher, Process},
 	schedule::TaskId,
 };
 
@@ -179,8 +180,8 @@ pub struct Agent {
 	config:       Config,
 	/// The memory.
 	workspace:    Workspace,
-	/// Pokes the window when frames arrive.
-	wake:         Option<Wake>,
+	/// Pokes the window when frames arrive (held until [`Self::set_wake`]).
+	wake:         Later,
 	/// The child, while it runs.
 	child:        Option<Child>,
 	/// Jobs waiting for the child.
@@ -213,7 +214,7 @@ impl Agent {
 		Self {
 			config,
 			workspace,
-			wake: None,
+			wake: Later::default(),
 			child: None,
 			queue: VecDeque::new(),
 			events: Vec::new(),
@@ -229,9 +230,9 @@ impl Agent {
 		}
 	}
 
-	/// Sets how the window is woken (before the first job).
+	/// Sets how the window is woken; frames that arrived before wake it now.
 	pub fn set_wake(&mut self, wake: Wake) {
-		self.wake = Some(wake);
+		self.wake.set(wake);
 	}
 
 	/// Changes whenever omp successfully starts a new conversation.
@@ -643,11 +644,7 @@ impl Agent {
 		if self.child.is_some() {
 			return;
 		}
-		let Some(wake) = self.wake.clone() else {
-			self.start_failed(String::from("Carly is not ready yet"));
-			return;
-		};
-		match self.spawn(wake) {
+		match self.spawn(Wake::Later(self.wake.clone())) {
 			Ok(child) => self.child = Some(child),
 			Err(why) => self.start_failed(why),
 		}
@@ -1538,8 +1535,17 @@ done
 				}],
 				idle: IDLE,
 			});
-			carly.set_wake(Arc::new(|| {}));
+			carly.set_wake(Wake::Noop);
 			carly
+		}
+
+		/// Makes omp unstartable (its state directory cannot be made under a
+		/// file) and returns the reason a start then gives.
+		fn unstartable(&mut self) -> String {
+			let state = self.dir.path().join("omp.sh").join("state");
+			let error = fs::create_dir_all(state.join("sessions")).unwrap_err();
+			self.carly.config.state = state;
+			format!("cannot prepare Carly's state: {error}")
 		}
 
 		/// A fresh Carly over the same home (a relaunch).
@@ -1709,11 +1715,11 @@ done
 	#[test]
 	fn tasks_settle_when_the_child_cannot_start() {
 		let mut fake = Fake::new();
-		fake.carly.wake = None;
+		let why = fake.unstartable();
 		assert!(fake.carly.run_task(TaskId(3), "Reminder", "hi", ""));
 		assert_eq!(fake.carly.poll(Instant::now()), vec![Event::Dropped(
 			Origin::Task(TaskId(3)),
-			String::from("Carly is not ready yet"),
+			why,
 		)]);
 		assert!(!fake.carly.busy());
 		assert_eq!(fake.carly.load_day().turns, 0);
@@ -1868,11 +1874,10 @@ done
 	#[test]
 	fn a_failed_start_ends_every_waiting_turn_and_the_voice() {
 		let mut fake = Fake::new();
-		fake.carly.wake = None;
+		let why = fake.unstartable();
 		fake.carly.ask("hi", Vec::new(), "");
 		fake.carly.act("click", "");
 		fake.carly.voice_start("");
-		let why = String::from("Carly is not ready yet");
 		assert_eq!(fake.carly.poll(Instant::now()), vec![
 			Event::Dropped(Origin::Action, why.clone()),
 			Event::Dropped(Origin::User, why.clone()),
@@ -2370,10 +2375,8 @@ done
 		fake
 			.carly
 			.save_day(Day { day: Some(Zoned::now().date()), turns: 1 });
-		fake.carly.wake = None;
+		let why = fake.unstartable();
 		fake.carly.history();
-		assert_eq!(fake.carly.poll(Instant::now()), [Event::History(Err(String::from(
-			"Carly is not ready yet"
-		)))]);
+		assert_eq!(fake.carly.poll(Instant::now()), [Event::History(Err(why))]);
 	}
 }

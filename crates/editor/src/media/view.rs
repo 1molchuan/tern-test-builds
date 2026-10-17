@@ -24,10 +24,11 @@ use std::{
 };
 
 use stencil_icons::Icon;
+use stencil_thread::Wake;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{ExternalView, ImageFacts, ImageView, Link, ModelFacts, ModelView, link};
-use crate::{EditorHost, Kind, Waker};
+use crate::{EditorHost, Kind};
 
 /// Why an external file named by a path that is no local file cannot open.
 const NOT_LOCAL: &str = "No local copy of this file to open";
@@ -242,7 +243,7 @@ impl MediaView {
 		ui: &mut Ui<A>,
 		media: Media<'_>,
 		name: &str,
-		waker: &Waker,
+		waker: &Wake,
 	) {
 		match media {
 			Media::Picture(bytes) => {

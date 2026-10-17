@@ -45,9 +45,9 @@ impl Daemon {
 		let notes = Arc::clone(&self.notes);
 		let cwd = pane.term.screen().cwd().unwrap_or(&pane.cwd);
 		self.prompts.open(
-			move || {
+			stencil_thread::Wake::new(move || {
 				notes.send(Note::Prompt);
-			},
+			}),
 			id,
 			&shown,
 			cwd,

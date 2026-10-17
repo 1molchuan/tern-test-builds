@@ -153,15 +153,14 @@ pub fn start(app: &mut Tern, host: HostId, files: Vec<PathBuf>, target: Target) 
 		[one] => format!("{} to {host}", name_of(one)),
 		many => format!("{} files to {host}", many.len()),
 	};
-	let (tx, wake) = (app.uploads.tx.clone(), app.session.waker());
+	let tx = app.uploads.tx.clone();
+	let wake = app.source_wake(super::woken::Source::Upload);
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
 	let spawned =
 		stencil_thread::Builder::new("tern-upload", stencil_thread::Qos::User).spawn(move || {
 			let tell = |news: News| {
 				let _ = tx.send(news);
-				if let Some(wake) = &wake {
-					wake();
-				}
+				wake.wake();
 			};
 			let mut last = Instant::now();
 			let sent = send(&client, &files, &mut |sent, total| {

@@ -12,6 +12,14 @@
 //!   (decoding, highlighting, planning, filtering). A job that blocks holds a
 //!   pool thread hostage and stalls every job queued behind it; give it a
 //!   [`Builder`] thread instead.
+//! - [`io`]: a shared tokio runtime per class, for I/O that would otherwise
+//!   park a dedicated thread per socket, pipe or child process (a child's stdio
+//!   and exit, a server's connections, timers).
+//! - [`mod@process`]: shared async child reaping, queued stdin and byte-line
+//!   readers.
+//!
+//! Whatever runs there hands results to the thread that owns the state (a
+//! window's UI thread) through a channel and a [`Wake`].
 //!
 //! `clippy.toml` bans `std::thread::spawn` and its kin, so new threads come
 //! through here. Elsewhere than macOS the class is a no-op.
@@ -24,13 +32,125 @@
 //!
 //! let reader = Builder::new("pty-reader", Qos::User).spawn(move || drain(pty))?;
 //! pool(Qos::Background).spawn(move || index(root));
+//! io(Qos::User).spawn(async move { relay(child.stdout, &tx, &wake).await });
 //! let thumbs: Vec<_> = pool(Qos::User).install(|| paths.par_iter().map(decode).collect());
 //! ```
 
 use std::{
 	io,
+	sync::Arc,
 	thread::{self, JoinHandle, Scope, ScopedJoinHandle},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod process;
+
+/// Wakes the thread that owns a worker's results, from any thread.
+///
+/// The worker queues what it has (a channel, shared state), then calls
+/// [`Wake::wake`], and the owner drains on its own thread soon after (for a
+/// window, its `Doc::refresh` on the UI thread).
+///
+/// Several wakes may end in one drain, so the owner takes everything queued
+/// rather than one item per wake. A worker producing in bursts wakes once
+/// per batch, not per item.
+///
+/// A field that may have nobody to wake yet is a `Wake` defaulting to
+/// [`Wake::Noop`], not an `Option<Wake>`; one shared with workers before its
+/// owner exists is a [`Later`].
+///
+/// # Example
+///
+/// ```ignore
+/// let (tx, woken) = flume::bounded(1);
+/// worker.set_wake(Wake::Channel(tx));
+/// while woken.recv().is_ok() {
+/// 	worker.drain();
+/// }
+/// ```
+#[derive(Clone, Default)]
+pub enum Wake {
+	/// Wakes nobody: the owner polls on its own schedule (tests, one-shot
+	/// tools, a worker started before its owner exists).
+	#[default]
+	Noop,
+	/// Sends `()` on a channel the owner waits on (headless sessions, worker
+	/// loops). A full bounded channel already holds a pending wake, so
+	/// `flume::bounded(1)` coalesces wakes; a closed one is ignored.
+	Channel(flume::Sender<()>),
+	/// Calls a function: a window's event-loop proxy, or a wake composed from
+	/// others (marking which source has news before waking the owner).
+	Fn(Arc<dyn Fn() + Send + Sync>),
+	/// Wakes whatever its [`Later`] is set to, once it is.
+	Later(Later),
+}
+
+impl Wake {
+	/// A wake that calls `f`.
+	pub fn new(f: impl Fn() + Send + Sync + 'static) -> Self {
+		Self::Fn(Arc::new(f))
+	}
+
+	/// Wakes the owner.
+	pub fn wake(&self) {
+		match self {
+			Self::Noop => {},
+			Self::Channel(tx) => {
+				let _ = tx.try_send(());
+			},
+			Self::Fn(f) => f(),
+			Self::Later(later) => later.wake(),
+		}
+	}
+}
+
+/// A [`Wake`] target set after workers were handed the wake.
+///
+/// A worker started before its window exists wakes [`Wake::Later`], and the
+/// window sets the target once it has one. A wake before that is held, and
+/// [`Later::set`] delivers it. Clones share the target.
+#[derive(Clone, Default)]
+pub struct Later(Arc<parking_lot::Mutex<Slot>>);
+
+/// Where a [`Later`] stands.
+enum Slot {
+	/// Not set yet; `true` once something woke it meanwhile.
+	Unset(bool),
+	/// Set to this wake.
+	Set(Wake),
+}
+
+impl Default for Slot {
+	fn default() -> Self {
+		Self::Unset(false)
+	}
+}
+
+impl Later {
+	/// Routes wakes to `target` from now on, waking it at once when a wake
+	/// arrived before.
+	pub fn set(&self, target: Wake) {
+		let missed = matches!(
+			std::mem::replace(&mut *self.0.lock(), Slot::Set(target.clone())),
+			Slot::Unset(true)
+		);
+		if missed {
+			target.wake();
+		}
+	}
+
+	/// Wakes the target, or remembers the wake until [`Self::set`].
+	fn wake(&self) {
+		let target = match &mut *self.0.lock() {
+			Slot::Unset(missed) => {
+				*missed = true;
+				return;
+			},
+			Slot::Set(target) => target.clone(),
+		};
+		target.wake();
+	}
+}
 
 /// The scheduling class a thread runs in.
 ///
@@ -179,6 +299,56 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 		Qos::User => &USER,
 		Qos::Background => &BACKGROUND,
 	}
+}
+
+/// The shared async I/O runtime of `qos`, started on first use.
+///
+/// One thread named `stencil-io-<class>` drives a tokio current-thread
+/// runtime, and `spawn_blocking` work runs on tokio's blocking threads in
+/// the same class.
+///
+/// For I/O that would otherwise park a dedicated [`Builder`] thread per
+/// socket, pipe or child: `io(q).spawn(async { .. })` runs a task, and
+/// `tokio::process::Command::spawn`, `tokio::net` and `tokio::time` need the
+/// runtime's context (inside a task, or under `io(q).enter()`). Every task
+/// shares the driving thread, so a task never blocks it: blocking calls
+/// (files, sync libraries, locks held across I/O) go to
+/// `tokio::task::spawn_blocking` or a [`Builder`] thread, CPU work to
+/// [`pool`]. Results reach their owner through a channel and a [`Wake`].
+///
+/// # Panics
+///
+/// The OS refused to start the runtime or its driving thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
+	use std::sync::LazyLock;
+
+	static INTERACTIVE: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Interactive));
+	static USER: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::User));
+	static BACKGROUND: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Background));
+	match qos {
+		Qos::Interactive => &INTERACTIVE,
+		Qos::User => &USER,
+		Qos::Background => &BACKGROUND,
+	}
+}
+
+/// Builds the runtime [`io`] returns for `qos` and starts the thread that
+/// drives it for the life of the process.
+#[cfg(not(target_arch = "wasm32"))]
+fn drive(qos: Qos) -> tokio::runtime::Handle {
+	let name = format!("stencil-io-{}", qos.name());
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.thread_name(format!("{name}-blocking"))
+		.on_thread_start(move || set(qos))
+		.build()
+		.unwrap_or_else(|e| panic!("cannot start the {} I/O runtime: {e}", qos.name()));
+	let handle = runtime.handle().clone();
+	Builder::new(name, qos)
+		.spawn(move || runtime.block_on(std::future::pending::<()>()))
+		.unwrap_or_else(|e| panic!("cannot start the {} I/O thread: {e}", qos.name()));
+	handle
 }
 
 /// Builds the pool [`pool`] returns for `qos`.

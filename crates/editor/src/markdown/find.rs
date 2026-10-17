@@ -11,7 +11,7 @@
 //! overlay marks the matches on screen ([`marks`]). Rendered Markdown has no
 //! replace and no go-to.
 
-use std::{ops::Range, sync::Arc};
+use std::ops::Range;
 
 use stencil_markdown::edit::{Node, Selection as TreeSelection};
 use stencil_textbuf::{Rope, Selection};
@@ -93,10 +93,7 @@ impl MarkdownEditor {
 	pub(crate) fn find_changed<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let from = self.drawn_selection().start;
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
-		match self
-			.find
-			.search(ui, &hay.text, from, Arc::clone(doc.waker()))
-		{
+		match self.find.search(ui, &hay.text, from, doc.waker().clone()) {
 			Some(r) => self.select_match(ui, r),
 			None => overlay::update(self, ui),
 		}

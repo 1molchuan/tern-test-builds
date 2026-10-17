@@ -20,13 +20,13 @@ use std::{
 
 use flume::{Receiver, RecvTimeoutError, Sender};
 use parking_lot::Mutex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
 	agent::{Agent, Config},
 	event::{Call, Event, Origin},
 	remote::{Open, Reply, Request, State},
-	rpc::{Launcher, Wake},
+	rpc::Launcher,
 	schedule::{Lease, Schedule},
 };
 
@@ -141,7 +141,7 @@ impl Worker {
 				tools:     open.tools,
 				idle:      hosted.idle,
 			});
-			agent.set_wake(Arc::new(move || {
+			agent.set_wake(Wake::new(move || {
 				let _ = poke.send(Msg::Poke);
 			}));
 			let mut schedule = Schedule::load(&hosted.schedule, &hosted.runs);
@@ -331,7 +331,7 @@ impl Runner {
 			self.flush_at = None;
 			let events = mem::take(&mut self.pending);
 			self.outbox.lock().queue(events, state);
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 
@@ -343,7 +343,7 @@ impl Runner {
 			.lock()
 			.replies
 			.push_back(Reply::Schedule { snapshot, applied: self.applied });
-		(self.wake)();
+		self.wake.wake();
 	}
 }
 
@@ -394,7 +394,7 @@ mod tests {
 			}],
 			heartbeat: None,
 		};
-		(Worker::spawn(hosted, open, Arc::new(|| {})).unwrap(), log)
+		(Worker::spawn(hosted, open, Wake::Noop).unwrap(), log)
 	}
 
 	/// Waits until `done` holds.

@@ -71,7 +71,7 @@ impl Daemon {
 				return;
 			};
 			let notes = Arc::clone(&self.notes);
-			let wake: stencil_plugins::vm::Wake = Arc::new(move || {
+			let wake = stencil_thread::Wake::new(move || {
 				let _ = notes.send(Note::Plugins);
 			});
 			self.plugins = Some(Runtime::load(paths, plugins::switches(settings), wake));

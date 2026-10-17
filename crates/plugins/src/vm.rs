@@ -28,6 +28,7 @@ use mlua::{
 	thread::ThreadStatus,
 };
 use parking_lot::Mutex;
+use stencil_thread::Wake;
 
 use crate::{
 	api::{self, Finished, timer::Timer},
@@ -35,10 +36,6 @@ use crate::{
 };
 
 mod os_time;
-
-/// Wakes a VM's owner when a timer, process or fetch callback may be ready
-/// (called from any thread).
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 pub use crate::api::awaitable::Awaitable;
 

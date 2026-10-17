@@ -6,7 +6,6 @@ use std::{
 	fmt,
 	path::PathBuf,
 	process::{Command, ExitStatus},
-	sync::Arc,
 };
 
 use serde::{
@@ -14,11 +13,12 @@ use serde::{
 	de::{self, value::MapDeserializer},
 };
 use serde_json::{Value, json};
+use stencil_thread::Wake;
 
 use crate::{
 	acp, ext,
 	host::{Host, HostTools, TerminalView},
-	rpc::{self, Connection, Incoming, RpcError, SpawnError, Wake, parse},
+	rpc::{self, Connection, Incoming, RpcError, SpawnError, parse},
 	traffic,
 };
 
@@ -139,7 +139,7 @@ impl Client {
 	/// terminals run in `cwd` unless it names another directory; `wake` is
 	/// called from other threads whenever [`poll`](Self::poll) has something.
 	pub fn spawn(command: Command, cwd: PathBuf, wake: Wake) -> Result<Self, SpawnError> {
-		let conn = rpc::spawn(command, Arc::clone(&wake))?;
+		let conn = rpc::spawn(command, wake.clone())?;
 		Ok(Self { conn, host: Host::new(cwd, wake), host_tools: HostTools::Served })
 	}
 
@@ -490,7 +490,7 @@ mod tests {
 		);
 		let mut command = Command::new("sh");
 		command.args(["-c", script.as_str()]);
-		let mut client = Client::spawn(command, std::env::temp_dir(), Arc::new(|| {})).unwrap();
+		let mut client = Client::spawn(command, std::env::temp_dir(), Wake::Noop).unwrap();
 
 		let events = poll_until(&mut client, |events| events.len() >= 2);
 		assert!(matches!(&events[0], Event::Request { id, method, params }
@@ -536,7 +536,7 @@ mod tests {
 		let script = format!("printf '%s\\n' '{read}'; exec cat >/dev/null");
 		let mut command = Command::new("sh");
 		command.args(["-c", script.as_str()]);
-		let mut client = Client::spawn(command, dir.path().to_owned(), Arc::new(|| {})).unwrap();
+		let mut client = Client::spawn(command, dir.path().to_owned(), Wake::Noop).unwrap();
 		client.set_host_tools(HostTools::Refused);
 
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);

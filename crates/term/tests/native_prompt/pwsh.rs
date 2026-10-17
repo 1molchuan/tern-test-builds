@@ -83,7 +83,7 @@ impl Session {
 				base_env: Some(&home.env()),
 				env: &pane,
 			},
-			|| {},
+			stencil_thread::Wake::Noop,
 		)
 		.expect("spawn pwsh");
 		Some(Self { term, raw: Vec::new(), style })

@@ -128,6 +128,7 @@ class Shell:
         self.magics = magics.Magics(self)
 
         for name, value in (
+            ("print", display.rich_print),
             ("display", display.display),
             ("update_display", display.update_display),
             ("clear_output", display.clear_output),

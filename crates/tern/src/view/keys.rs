@@ -1134,7 +1134,7 @@ mod tests {
 		assert!(keyboard.is_pc());
 		let session = crate::session::Session::new(settings, dir.to_path_buf(), true);
 		let mut app = Tern::new(session);
-		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		apply(&mut app);
 		let file = FileRef::local(dunce::canonicalize(path).expect("the file"));
@@ -1255,7 +1255,7 @@ mod tests {
 			let dir = tempfile::tempdir().expect("tmp");
 			let mut app =
 				Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
-			app.session.set_wake(std::sync::Arc::new(|| {}));
+			app.session.set_wake(stencil_thread::Wake::Noop);
 			app.ui.set_viewport(1280.0, 800.0, 1.0);
 			apply(&mut app);
 			let parent = app.ui.body();
@@ -1266,7 +1266,7 @@ mod tests {
 				stencil_editor::Kind::Markdown,
 				Mode::Rendered,
 				true,
-				std::sync::Arc::new(|| {}),
+				stencil_thread::Wake::Noop,
 			);
 			let seg = find_class(&app.ui, view.root(), "mode-seg").expect("the mode control");
 			app.ui

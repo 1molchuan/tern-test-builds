@@ -14,12 +14,12 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use parking_lot::Mutex;
 use stencil_platform::camera::{self, Camera, CameraError, Frame};
+use stencil_thread::Wake;
 use stencil_ui::{
 	Event, ImageKey, Key, NodeId, PaintCx, Painter,
 	gfx::{self, Radii, Rect, Sampling},
 	ui,
 };
-use stencil_window::Wake;
 
 use super::{Tern, stage};
 use crate::daemon::remote::pair::is_pair_link;
@@ -51,14 +51,14 @@ pub struct Sheet {
 	prev:   Option<NodeId>,
 	/// Wakes the window for the camera's frames and the permission's
 	/// answer ([`Sheet::set_wake`]).
-	wake:   Option<Wake>,
+	wake:   Wake,
 }
 
 impl Sheet {
 	/// Takes the window's wake, which the camera's thread and the
 	/// permission prompt call when they hand something over.
 	pub fn set_wake(&mut self, wake: Wake) {
-		self.wake = Some(wake);
+		self.wake = wake;
 	}
 }
 
@@ -145,9 +145,7 @@ fn start(app: &mut Tern) {
 		let wake = app.scan.wake.clone();
 		camera::request_access(Box::new(move |granted| {
 			inbox.lock().access = Some(granted);
-			if let Some(wake) = wake {
-				wake();
-			}
+			wake.wake();
 		}));
 	}
 	sync(app);
@@ -169,9 +167,7 @@ fn run(app: &mut Tern) {
 			None => {},
 		}
 		drop(held);
-		if let Some(wake) = &wake {
-			wake();
-		}
+		wake.wake();
 	});
 	app.scan.phase = match camera::open(sink) {
 		Ok(camera) => {

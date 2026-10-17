@@ -92,14 +92,7 @@ const HOLD: Duration = Duration::from_secs(10);
 /// An engine over `catalog` whose wakes arrive on the returned receiver.
 fn engine(catalog: Vec<&'static dyn Segment>) -> (Engine, flume::Receiver<()>) {
 	let (tx, rx) = flume::unbounded();
-	let engine = Engine::with_catalog(
-		catalog,
-		move || {
-			let _ = tx.send(());
-		},
-		HOLD,
-		Duration::from_millis(100),
-	);
+	let engine = Engine::with_catalog(catalog, Wake::Channel(tx), HOLD, Duration::from_millis(100));
 	(engine, rx)
 }
 

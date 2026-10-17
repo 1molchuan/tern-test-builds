@@ -1156,7 +1156,7 @@ pub const fn dialog_open(app: &Tern) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn discover(app: &mut Tern) {
 	let (tx, rx) = flume::unbounded();
-	let wake = app.session.waker();
+	let wake = app.source_wake(super::woken::Source::Hosts);
 	let spawned =
 		stencil_thread::Builder::new("tern-discover", stencil_thread::Qos::User).spawn(move || {
 			let _span = tracing::debug_span!("host_discovery").entered();
@@ -1166,9 +1166,7 @@ fn discover(app: &mut Tern) {
 			#[cfg(any(target_os = "ios", target_os = "android"))]
 			let ssh = Vec::new();
 			let _ = tx.send(Found::Ssh(ssh));
-			if let Some(wake) = &wake {
-				wake();
-			}
+			wake.wake();
 			let peers = crate::daemon::remote::discover()
 				.into_iter()
 				.map(|p| {
@@ -1183,9 +1181,7 @@ fn discover(app: &mut Tern) {
 				})
 				.collect();
 			let _ = tx.send(Found::Peers(peers));
-			if let Some(wake) = wake {
-				wake();
-			}
+			wake.wake();
 		});
 	match spawned {
 		Ok(_) => app.hosts.dialog.discover = Some(rx),

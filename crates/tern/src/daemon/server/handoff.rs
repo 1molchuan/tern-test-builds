@@ -183,9 +183,9 @@ impl Daemon {
 			let master = unsafe { OwnedFd::from_raw_fd(pane.master) };
 			let screen = self.screen_of(&saved, self.lenses_for(saved.pane));
 			let (notes, id) = (self.notes.clone(), saved.pane);
-			let wake = move || {
+			let wake = stencil_thread::Wake::new(move || {
 				let _ = notes.send(Note::Pane(id));
-			};
+			});
 			let term = match Terminal::adopt(master, pane.pid, saved.exited, screen, wake) {
 				Ok(term) => term,
 				Err(error) => {

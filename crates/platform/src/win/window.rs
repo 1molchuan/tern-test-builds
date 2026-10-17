@@ -12,7 +12,10 @@ use std::{
 	ffi::c_void,
 	mem, ptr,
 	rc::Rc,
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
 };
 
 use windows_sys::{
@@ -257,6 +260,8 @@ struct Restore {
 pub struct Shared {
 	/// The window (null until `WM_NCCREATE`).
 	hwnd:                    Cell<HWND>,
+	/// A proxy wake waits for delivery on the window's thread.
+	pub(super) wake_queued:  Arc<AtomicBool>,
 	/// Minimum client size in points.
 	min_size:                Size,
 	/// Background painted until the first frame (`None` for a translucent
@@ -663,6 +668,7 @@ impl Shared {
 		let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 		Self {
 			hwnd: Cell::new(ptr::null_mut()),
+			wake_queued: Arc::new(AtomicBool::new(false)),
 			min_size: options.min_size,
 			background,
 			chrome: Cell::new(options.chrome),
@@ -1624,14 +1630,19 @@ impl Shared {
 	/// Delivers a [`Proxy::wake`](crate::Proxy::wake) to the app (queued when
 	/// a callback is running).
 	fn wake(&self) {
-		// The app drains all of its pending work per wake, so the wakes
-		// posted meanwhile (a busy worker posts one per item) are covered by
-		// this one instead of each running the app again ahead of input.
-		while take(self.hwnd(), WM_WAKE, WM_WAKE, 0).is_some() {}
 		if !self.attached.get() {
+			self.wake_queued.store(false, Ordering::Release);
 			return;
 		}
-		if self.with_client(|app, host| app.wake(host)).is_none() {
+		if self
+			.with_client(|app, host| {
+				// Keep re-entrant wakes coalesced until the callback can run.
+				// Clear first so work queued during it posts the next wake.
+				self.wake_queued.store(false, Ordering::Release);
+				app.wake(host);
+			})
+			.is_none()
+		{
 			self.queued.borrow_mut().push(Queued::Wake);
 		}
 	}

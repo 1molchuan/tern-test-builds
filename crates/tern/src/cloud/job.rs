@@ -34,7 +34,7 @@ use std::{
 
 use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_term::CaptureFormat;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use super::{
 	JOB_DIR, MACHINE_TERN, MANIFEST, NEEDS_HISTORY, SENT, SIGN_INS, TOKEN, WORK_WINDOW,
@@ -566,7 +566,7 @@ fn run(
 			last = Some(step.clone());
 		}
 		if events.send(event).is_ok() {
-			wake();
+			wake.wake();
 		}
 	};
 	let provider = order.provider.clone();

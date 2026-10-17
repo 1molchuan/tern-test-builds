@@ -1049,7 +1049,7 @@ impl Changes {
 					text:       doc.text.snapshot(),
 					kept:       (text, self.base_hashes.0.clone(), self.base_hashes.1.clone()),
 				};
-				self.task = Some(work::spawn(task, Arc::clone(doc.waker())));
+				self.task = Some(work::spawn(task, doc.waker().clone()));
 			} else {
 				out.wake_at = Some(self.due);
 			}
@@ -1428,11 +1428,11 @@ mod tests {
 	fn re_diffs_switch_between_index_and_head_as_the_text_leaves_and_meets_the_index() {
 		use stencil_textbuf::{EditKind, Selections, Transaction, encoding};
 
-		use crate::{FileMeta, Waker};
+		use crate::FileMeta;
 
 		// "b" is staged; the text equals the index.
 		let bases = Bases { index: Some(rope("a\nb\n")), head: Some(rope("a\n")), stage: true };
-		let waker: Waker = Arc::new(|| {});
+		let waker: stencil_thread::Wake = stencil_thread::Wake::Noop;
 		let meta = FileMeta::new("t.rs", crate::Kind::Code, 4, encoding::Meta::default(), false);
 		let mut doc = Document::new(rope("a\nb\n"), meta, &waker);
 		let mut changes = Changes::default();
@@ -1477,7 +1477,7 @@ mod tests {
 	fn re_diffs_match_a_whole_diff_after_every_edit() {
 		use stencil_textbuf::{EditKind, Selections, Transaction, encoding};
 
-		use crate::{FileMeta, Waker};
+		use crate::FileMeta;
 
 		let (mut edits, mut on_thread, mut ties) = (0, 0, 0);
 		// Dense changes (a few dozen lines apart), sparse ones (a few hundred
@@ -1514,7 +1514,7 @@ mod tests {
 				.collect();
 			let base = rope(&base);
 			let bases = Bases { index: Some(base.clone()), head: Some(base.clone()), stage: false };
-			let waker: Waker = Arc::new(|| {});
+			let waker: stencil_thread::Wake = stencil_thread::Wake::Noop;
 			let meta = FileMeta::new(
 				"t.rs",
 				crate::Kind::Code,

@@ -15,12 +15,13 @@
 use std::ops::Range;
 
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
+use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, ui};
 
 use crate::{
 	FileAction,
 	document::Document,
-	host::{EditorHost, Waker},
+	host::EditorHost,
 	work::{self, Budget, Handle, Task},
 };
 
@@ -165,7 +166,7 @@ impl CompareView {
 	}
 
 	/// Follows the buffer: re-diffs when it changed since the hunks shown.
-	pub fn show(&mut self, doc: &Document, waker: &Waker) {
+	pub fn show(&mut self, doc: &Document, waker: &Wake) {
 		if self.version == Some(doc.version) {
 			return;
 		}

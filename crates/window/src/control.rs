@@ -39,7 +39,7 @@ use std::{
 };
 
 use serde_json::{Map, Value, json};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use stencil_ui::a11y::accesskit::{Action, Affine, AriaCurrent, Live, Node, NodeId, Role, Toggled};
 
 use crate::scenario;
@@ -202,9 +202,8 @@ impl Listener {
 	/// Accepts clients on a thread of its own, forwarding each line as a
 	/// [`Request`] and calling `wake` after each; a client's next line is
 	/// read only after its reply went out.
-	pub fn spawn(self, wake: impl Fn() + Send + Sync + 'static) -> flume::Receiver<Request> {
+	pub fn spawn(self, wake: Wake) -> flume::Receiver<Request> {
 		let (tx, rx) = flume::unbounded();
-		let wake = std::sync::Arc::new(wake);
 		tracing::info!(endpoint = %self.endpoint, "control endpoint listening");
 		Builder::new("stencil-control", Qos::User)
 			.spawn(move || {
@@ -217,9 +216,9 @@ impl Listener {
 				while let Some(conn) = next() {
 					match conn {
 						Ok(conn) => {
-							let (tx, wake) = (tx.clone(), std::sync::Arc::clone(&wake));
+							let (tx, wake) = (tx.clone(), wake.clone());
 							let spawned = Builder::new("stencil-control-client", Qos::User)
-								.spawn(move || client(conn, &tx, &*wake));
+								.spawn(move || client(conn, &tx, &wake));
 							if let Err(err) = spawned {
 								tracing::warn!(error = %err, "cannot serve a control client");
 							}
@@ -272,7 +271,7 @@ pub struct Request {
 }
 
 /// Forwards one client's lines, writing each reply before reading on.
-fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &(dyn Fn() + Send + Sync)) {
+fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &Wake) {
 	let read = match conn.try_clone() {
 		Ok(read) => read,
 		Err(err) => {
@@ -294,7 +293,7 @@ fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &(dyn Fn() + Send + Syn
 		if tx.send(Request { line: line.to_owned(), reply }).is_err() {
 			break;
 		}
-		wake();
+		wake.wake();
 		let Ok(text) = answer.recv() else {
 			break;
 		};

@@ -8,14 +8,15 @@ use std::{
 	collections::VecDeque,
 	ffi::OsStr,
 	fs::{self, File},
-	io::{self, BufRead, BufReader, Read},
+	io,
 	path::Path,
 	process::{Command, ExitStatus, Stdio},
 };
 
 use serde::{Deserialize, Serialize};
 use stencil_platform::path::which;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::Qos;
+use tokio::io::AsyncRead;
 
 use crate::{
 	Dirs,
@@ -173,7 +174,7 @@ fn npm(
 	};
 	progress(Progress::Step(format!("Installing {spec}")));
 	command.env("PATH", path).current_dir(dir);
-	let (status, output) = run(&mut command, progress)?;
+	let (status, output) = run(command, progress)?;
 	if !status.success() {
 		return Err(InstallError::Npm { status, output });
 	}
@@ -207,20 +208,23 @@ fn bin_of(package_dir: &Path, package: &str) -> Option<String> {
 /// Runs `command`, sending each line of its stdout and stderr to `progress`:
 /// its exit status and last [`TAIL`] lines.
 fn run(
-	command: &mut Command,
+	mut command: Command,
 	progress: &mut dyn FnMut(Progress),
 ) -> io::Result<(ExitStatus, String)> {
-	let mut child = stencil_platform::console::windowless(command)
+	stencil_platform::console::windowless(&mut command)
 		.stdin(Stdio::null())
 		.stdout(Stdio::piped())
-		.stderr(Stdio::piped())
-		.spawn()?;
+		.stderr(Stdio::piped());
+	let mut child = {
+		let _guard = stencil_thread::io(Qos::User).enter();
+		tokio::process::Command::from(command).spawn()?
+	};
 	let (tx, rx) = flume::unbounded();
 	if let Some(stdout) = child.stdout.take() {
-		forward(stdout, tx.clone())?;
+		forward(stdout, tx.clone());
 	}
 	if let Some(stderr) = child.stderr.take() {
-		forward(stderr, tx)?;
+		forward(stderr, tx);
 	} else {
 		drop(tx);
 	}
@@ -232,26 +236,27 @@ fn run(
 		tail.push_back(line.clone());
 		progress(Progress::Output(line));
 	}
-	let status = child.wait()?;
+	let (done, waited) = flume::bounded(1);
+	stencil_thread::io(Qos::User).spawn(async move {
+		let _ = done.send_async(child.wait().await).await;
+	});
+	let status = waited.recv().map_err(io::Error::other)??;
 	Ok((status, Vec::from(tail).join("\n")))
 }
 
-/// Sends `reader`'s lines over `tx` from a thread until it ends.
-fn forward(reader: impl Read + Send + 'static, tx: flume::Sender<String>) -> io::Result<()> {
-	Builder::new("acp-install-output", Qos::User)
-		.spawn(move || {
-			let mut reader = BufReader::new(reader);
-			let mut line = Vec::new();
-			while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
-				let text = String::from_utf8_lossy(&line);
-				let text = text.trim_end_matches(['\r', '\n']);
-				if !text.is_empty() && tx.send(text.to_owned()).is_err() {
-					break;
-				}
-				line.clear();
+/// Sends `reader`'s lines over `tx` from an I/O task until it ends.
+fn forward(reader: impl AsyncRead + Unpin + Send + 'static, tx: flume::Sender<String>) {
+	stencil_thread::io(Qos::User).spawn(async move {
+		let _ = stencil_thread::process::read_lines(reader, |line| {
+			let text = String::from_utf8_lossy(line);
+			let text = text.trim_end_matches(['\r', '\n']);
+			if !text.is_empty() {
+				tx.send(text.to_owned()).map_err(io::Error::other)?;
 			}
+			Ok(())
 		})
-		.map(drop)
+		.await;
+	});
 }
 
 #[cfg(test)]

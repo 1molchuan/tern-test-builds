@@ -1119,7 +1119,7 @@ mod tests {
 			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
 		let mut app = Tern::new(session);
-		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		Command::SplitRight.run(&mut app);

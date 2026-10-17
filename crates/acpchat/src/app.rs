@@ -19,27 +19,25 @@ use std::{
 	fs, io,
 	path::{Path, PathBuf},
 	process::Command,
-	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
 
 use flume::{Receiver, Sender};
 use jiff::Timestamp;
-use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Value, json};
 use stencil_acp::{
-	Client, Event, HostTools, ProtocolVersion, RpcError, Wake, acp,
+	Client, Event, HostTools, ProtocolVersion, RpcError, acp,
 	catalog::{Launch as Via, Source},
 	ext::{self, SteerOutcome, cursor, legacy},
 	install::{self, Installed, Progress},
 	launch, traffic,
 };
 use stencil_platform::hangup;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Later, Qos, Wake};
 use tern_sdk::{
-	Input, Key, Options, Session, Surface, SurfaceOptions, View, Waker,
+	Input, Key, Options, Session, Surface, SurfaceOptions, View,
 	wire::{self, feature},
 };
 
@@ -153,7 +151,7 @@ fn chat(launch: Launch) -> Exit {
 	};
 	let mut app = App::new(launch, options, &mut ui);
 	let wake = app.wake();
-	hangup::watch(move || wake());
+	hangup::watch(move || wake.wake());
 	app.begin(&mut ui);
 	loop {
 		match ui.tern.next(None) {
@@ -211,6 +209,14 @@ impl Ui {
 		hangup::arm(QUIT_WAIT);
 		let sf = tern.open(surface)?;
 		Ok(Some(Self { tern, sf, focus: None }))
+	}
+
+	/// Wakes the loop over TSP (nobody when the session has no waker).
+	fn tsp_wake(&self) -> Wake {
+		self
+			.tern
+			.waker()
+			.map_or(Wake::Noop, |waker| Wake::new(move || waker.wake()))
 	}
 
 	/// Writes escape sequences outside TSP.
@@ -487,7 +493,7 @@ struct App {
 	/// The TSP options, for reconnecting after a terminal sign-in.
 	options:    Options,
 	/// Wakes the loop from other threads; replaced when TSP reconnects.
-	waker:      Arc<Mutex<Option<Waker>>>,
+	waker:      Later,
 	/// The transcript.
 	transcript: Transcript,
 	/// The `main` region's node cache.
@@ -1115,7 +1121,11 @@ impl App {
 		transcript.push(Entry::Welcome);
 		let branch = dock::branch(&launch.cwd);
 		Self {
-			waker: Arc::new(Mutex::new(ui.tern.waker())),
+			waker: {
+				let waker = Later::default();
+				waker.set(ui.tsp_wake());
+				waker
+			},
 			transcript,
 			main: Main::new(),
 			composer: Composer::new(history),
@@ -1175,12 +1185,7 @@ impl App {
 
 	/// What wakes the loop from another thread.
 	fn wake(&self) -> Wake {
-		let slot = Arc::clone(&self.waker);
-		Arc::new(move || {
-			if let Some(waker) = slot.lock().as_ref() {
-				waker.wake();
-			}
-		})
+		Wake::Later(self.waker.clone())
 	}
 
 	/// The agent's capabilities, once initialized.
@@ -1270,7 +1275,7 @@ impl App {
 		let spawned = Builder::new("acp-install", Qos::User).spawn(move || {
 			let send = |tx: &Sender<Installing>, msg: Installing| {
 				let _ = tx.send(msg);
-				wake();
+				wake.wake();
 			};
 			let result =
 				install::ensure(&agent, &dirs, &path, &mut |p| send(&tx, Installing::Progress(p)))
@@ -2631,7 +2636,7 @@ impl App {
 				return None;
 			},
 		};
-		*self.waker.lock() = ui.tern.waker();
+		self.waker.set(ui.tsp_wake());
 		let on = self.paste.start();
 		ui.raw(&on);
 		if let Some((bytes, id)) = &mut self.logo

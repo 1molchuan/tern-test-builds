@@ -90,7 +90,7 @@ impl UserData for Awaitable {
 			if let Some(result) = pending.result.clone() {
 				drop(awaits);
 				queue(lua, &state, callback, state.callback_scope.get(), &result);
-				(state.wake)();
+				state.wake.wake();
 			} else {
 				pending
 					.callbacks
@@ -169,7 +169,7 @@ pub fn settle(lua: &Lua, state: &State, id: u64, result: Result<Value, String>) 
 	for (callback, scope) in callbacks {
 		queue(lua, state, callback, scope, &result);
 	}
-	(state.wake)();
+	state.wake.wake();
 }
 
 /// Takes a settled operation's result, removing its record.

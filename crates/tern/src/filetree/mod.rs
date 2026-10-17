@@ -521,9 +521,10 @@ fn ensure_backend(session: &mut Session, host: HostId) -> bool {
 	let backend = if host == LOCAL && crate::session::hosts::on_this_machine(host) {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
-			let Some(wake) = session.waker() else {
+			if !session.wake_ready() {
 				return false;
-			};
+			}
+			let wake = session.waker_for(crate::view::woken::Source::FileTree);
 			let trash = if session.files.headless {
 				let sandbox = session.files.store.sandbox();
 				stencil_files::ops::Trash::Sandbox(sandbox)

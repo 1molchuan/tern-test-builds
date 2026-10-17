@@ -3219,11 +3219,82 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Vec<u8>> {
 	Ok(payload)
 }
 
+/// Writes and flushes one prebuilt frame without blocking the IO driver.
+///
+/// # Errors
+/// When the stream fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn write_frame_async(
+	w: &mut (impl tokio::io::AsyncWrite + Unpin),
+	frame: &[u8],
+) -> io::Result<()> {
+	use tokio::io::AsyncWriteExt as _;
+
+	w.write_all(frame).await?;
+	w.flush().await
+}
+
+/// Reads one frame's payload without blocking the IO driver.
+///
+/// # Errors
+/// When the stream fails or ends, or the frame is larger than [`MAX_FRAME`].
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn read_frame_async(r: &mut (impl tokio::io::AsyncRead + Unpin)) -> io::Result<Vec<u8>> {
+	use tokio::io::AsyncReadExt as _;
+
+	let mut len = [0; 4];
+	r.read_exact(&mut len).await?;
+	let len = usize::try_from(u32::from_le_bytes(len)).unwrap_or(usize::MAX);
+	if len > MAX_FRAME {
+		return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+	}
+	let mut payload = Vec::with_capacity(len);
+	r.take(len as u64).read_to_end(&mut payload).await?;
+	if payload.len() < len {
+		return Err(io::ErrorKind::UnexpectedEof.into());
+	}
+	Ok(payload)
+}
+
 #[cfg(test)]
 mod tests {
 	use stencil_term::Layout;
 
 	use super::*;
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[tokio::test]
+	async fn asynchronous_frames_match_the_synchronous_format() {
+		let payload = b"\0binary payload\n";
+		let encoded = frame(payload).expect("frame");
+		let (mut writer, mut reader) = tokio::io::duplex(1);
+		let (written, read) =
+			tokio::join!(write_frame_async(&mut writer, &encoded), read_frame_async(&mut reader),);
+		written.expect("write");
+		assert_eq!(read.expect("read"), payload);
+		assert_eq!(read_frame(&mut encoded.as_ref()).expect("sync read"), payload);
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	#[tokio::test]
+	async fn asynchronous_frames_reject_oversized_and_truncated_payloads() {
+		let oversized = u32::try_from(MAX_FRAME + 1).expect("length").to_le_bytes();
+		assert_eq!(
+			read_frame_async(&mut oversized.as_slice())
+				.await
+				.expect_err("too large")
+				.kind(),
+			io::ErrorKind::InvalidData,
+		);
+		let truncated = b"\x03\0\0\0ab";
+		assert_eq!(
+			read_frame_async(&mut truncated.as_slice())
+				.await
+				.expect_err("truncated")
+				.kind(),
+			io::ErrorKind::UnexpectedEof,
+		);
+	}
 
 	/// A chain of two hops, as the network service builds one.
 	fn chain() -> Identity {

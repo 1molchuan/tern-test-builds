@@ -5,9 +5,10 @@
 //! and back finds the same text, input rules and their undo reach the
 //! document, and the caret shows where and as tall as the text it is in.
 
-use std::{fmt::Write as _, sync::Arc};
+use std::fmt::Write as _;
 
 use stencil_textbuf::{Rope, Transaction, encoding};
+use stencil_thread::Wake;
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, Ui,
 	gfx::Rect, paint,
@@ -19,7 +20,7 @@ mod parity;
 use super::MarkdownEditor;
 use crate::{
 	Document, EditorHost, EditorMut, FileAction, FileMeta, FileView, Kind, Mode, OpenTarget,
-	SaveRequest, Waker,
+	SaveRequest,
 };
 
 /// A host with one file view over one document (the chrome's tests use it
@@ -89,8 +90,8 @@ impl EditorHost for App {
 
 	fn action(&mut self, _id: u64, _action: FileAction) {}
 
-	fn waker(&self) -> Waker {
-		Arc::new(|| {})
+	fn waker(&self) -> Wake {
+		Wake::Noop
 	}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -198,7 +199,7 @@ fn corpus(bytes: usize) -> String {
 
 /// A file view showing `text` rendered in a 1280×800 viewport, focused.
 pub(super) fn app(text: &str) -> App {
-	let waker: Waker = Arc::new(|| {});
+	let waker: Wake = Wake::Noop;
 	let meta =
 		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);

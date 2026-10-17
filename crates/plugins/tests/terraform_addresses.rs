@@ -4,7 +4,6 @@
 use std::{
 	fs,
 	path::Path,
-	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
@@ -53,7 +52,7 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 	let rt = Runtime::load(
 		Paths { plugins, data: tmp.path().join("data") },
 		Switches::default(),
-		Arc::new(|| {}),
+		stencil_thread::Wake::Noop,
 	);
 	let addresses = [
 		r#"terraform_data.item["a=b"]"#,

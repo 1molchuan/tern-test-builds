@@ -112,7 +112,7 @@ pub struct Sqlite {
 	/// The window's wake (`Doc::waker`), for in-process engines (a
 	/// daemon session wakes through its connection).
 	#[cfg(not(target_arch = "wasm32"))]
-	wake:        Option<stencil_window::Wake>,
+	wake:        stencil_thread::Wake,
 	/// The folder dialogs used last while Tern runs (the Session location
 	/// policy).
 	session_dir: Option<String>,
@@ -139,14 +139,14 @@ pub struct Sqlite {
 #[cfg(not(target_arch = "wasm32"))]
 impl Sqlite {
 	/// Hands new connections the window's wake (`Doc::waker`).
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.wake = Some(wake);
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+		self.wake = wake;
 	}
 
 	/// The wake a new connection reports through (none yet: a no-op, the
 	/// next frame polls).
-	pub(crate) fn wake(&self) -> stencil_sqlite::Wake {
-		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
+	pub(crate) fn wake(&self) -> stencil_thread::Wake {
+		self.wake.clone()
 	}
 }
 
@@ -1139,7 +1139,7 @@ fn sync_watches(app: &mut Tern) {
 
 /// Keeps `view`'s watch on its file on this machine while `want`.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stencil_sqlite::Wake) {
+fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stencil_thread::Wake) {
 	let path = session
 		.pane(view.id)
 		.and_then(Pane::sqlite)
@@ -1147,10 +1147,10 @@ fn watch_here(view: &mut SqliteView, session: &Session, want: bool, wake: &stenc
 	match (want, path, view.watch.is_some()) {
 		(true, Some(path), false) => {
 			let changed = Arc::clone(&view.file_changed);
-			let wake = Arc::clone(wake);
+			let wake = wake.clone();
 			let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
 				changed.store(true, std::sync::atomic::Ordering::Relaxed);
-				wake();
+				wake.wake();
 			});
 			match stencil_platform::watch::files(WATCH_LATENCY, sink) {
 				Ok(watch) => {
@@ -3689,7 +3689,7 @@ pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Ter
 #[cfg(test)]
 pub fn memory_db(sql: &str) -> Db {
 	use stencil_sqlite::conn::{OpenOptions, Source as LogSource, Target};
-	let db = Db::spawn(Arc::new(|| {}));
+	let db = Db::spawn(stencil_thread::Wake::Noop);
 	db.submit(Op::Open {
 		target:  Target::Memory,
 		options: OpenOptions::default(),
@@ -3772,7 +3772,7 @@ mod host_tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let root = dir.path().canonicalize().expect("canonical");
 		let db = root.join("data.db");
-		let made = stencil_sqlite::Db::spawn(Arc::new(|| {}));
+		let made = stencil_sqlite::Db::spawn(stencil_thread::Wake::Noop);
 		made.submit(Op::Open {
 			target:  Target::Create(db.clone()),
 			options: OpenOptions::default(),
@@ -3788,7 +3788,7 @@ mod host_tests {
 		let (client, welcome) = host_daemon(dir.path());
 		let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		let host = app
 			.session
 			.attach_client("box", client, welcome)

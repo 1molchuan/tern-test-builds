@@ -13,7 +13,7 @@
 use std::{collections::BTreeMap, ops::Range, time::Duration};
 
 use serde_json::{Map, Value};
-use stencil_editor::{Document, FileMeta, Kind, Waker};
+use stencil_editor::{Document, FileMeta, Kind};
 use stencil_notebook::{Cell as NbCell, CellKind, MimeBundle, Notebook, outputs::Outputs};
 use stencil_textbuf::{Rope, encoding};
 
@@ -138,12 +138,12 @@ pub struct Model {
 	/// Cells were added, removed, rewritten or ran since the last save.
 	pub changed:   bool,
 	/// Wakes the window when a document's highlighting lands.
-	waker:         Waker,
+	waker:         stencil_thread::Wake,
 }
 
 /// A cell document of `kind` holding `text`: Python, Markdown or plain,
 /// four-space indents.
-pub fn document(kind: CellKind, text: &str, waker: &Waker) -> Document {
+pub fn document(kind: CellKind, text: &str, waker: &stencil_thread::Wake) -> Document {
 	let path = match kind {
 		CellKind::Code => "cell.py",
 		CellKind::Markdown => "cell.md",
@@ -154,7 +154,7 @@ pub fn document(kind: CellKind, text: &str, waker: &Waker) -> Document {
 
 /// A document holding `text`, highlighted as file name `path` says
 /// (`cell.py`, `metadata.json`), four-space indents.
-pub fn named_document(path: &str, text: &str, waker: &Waker) -> Document {
+pub fn named_document(path: &str, text: &str, waker: &stencil_thread::Wake) -> Document {
 	let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
 	let mut meta = FileMeta::new(path, Kind::Code, size, encoding::Meta::default(), false);
 	meta.indent = encoding::Indent::Spaces(4);
@@ -361,7 +361,7 @@ fn set_jupyter_flag(metadata: &mut Map<String, Value>, key: &str, on: bool) {
 
 impl Model {
 	/// The model of `nb`.
-	pub fn new(nb: Notebook, waker: &Waker) -> Self {
+	pub fn new(nb: Notebook, waker: &stencil_thread::Wake) -> Self {
 		let mut model = Self {
 			nbformat:  nb.nbformat,
 			minor:     nb.nbformat_minor,
@@ -813,7 +813,7 @@ mod tests {
 				c
 			})
 			.collect();
-		Model::new(nb, &(Arc::new(|| {}) as stencil_editor::Waker))
+		Model::new(nb, &stencil_thread::Wake::Noop)
 	}
 
 	fn sources(m: &Model) -> Vec<String> {

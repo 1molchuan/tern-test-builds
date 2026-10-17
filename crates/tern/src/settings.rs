@@ -25,7 +25,7 @@ use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
 use stencil_window::{
-	RenderOptions, Wake,
+	RenderOptions,
 	grammar::{Arg, Grammar},
 };
 
@@ -1953,7 +1953,7 @@ impl Settings {
 	/// No configuration directory, or the settings do not serialize. A failed
 	/// write comes later from [`save_failure`], waking `wake`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn save(&self, wake: Option<Wake>) -> io::Result<()> {
+	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
 		let json = self
@@ -1970,7 +1970,7 @@ impl Settings {
 	/// # Errors
 	/// No local storage, or the browser refused the write.
 	#[cfg(target_arch = "wasm32")]
-	pub fn save(&self, wake: Option<Wake>) -> io::Result<()> {
+	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let _ = wake;
 		let storage = local_storage()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;

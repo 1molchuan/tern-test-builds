@@ -95,7 +95,7 @@ const KEEP: Duration = Duration::from_secs(30);
 /// processes its blocks show, shared by that machine's blocks.
 pub struct Procs {
 	/// The window's wake (`Doc::waker`), for this machine's sampler.
-	wake:     Option<stencil_window::Wake>,
+	wake:     stencil_thread::Wake,
 	/// Each machine's sampler, by host.
 	feeds:    HashMap<HostId, Feed>,
 	/// The update interval ([`INTERVALS`] index).
@@ -110,7 +110,7 @@ pub struct Procs {
 impl Default for Procs {
 	fn default() -> Self {
 		Self {
-			wake:     None,
+			wake:     stencil_thread::Wake::Noop,
 			feeds:    HashMap::new(),
 			interval: 2,
 			paused:   false,
@@ -121,13 +121,13 @@ impl Default for Procs {
 
 impl Procs {
 	/// Hands the samplers the window's wake (`Doc::waker`).
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		for feed in self.feeds.values_mut() {
 			if let Source::Here(live) = &mut feed.source {
 				live.set_wake(wake.clone());
 			}
 		}
-		self.wake = Some(wake);
+		self.wake = wake;
 	}
 
 	/// Starts or refreshes this machine's sampler without blocking the
@@ -166,9 +166,7 @@ impl Procs {
 				expect(clippy::default_constructed_unit_structs, reason = "the stand-in sampler")
 			)]
 			let mut live = live::Live::default();
-			if let Some(wake) = wake {
-				live.set_wake(wake);
-			}
+			live.set_wake(wake);
 			feed.switch(Source::Here(live));
 		}
 		feed
@@ -286,13 +284,13 @@ mod live {
 	use std::{io, sync::Arc, time::Duration};
 
 	use stencil_platform::process::Signal;
-	use stencil_procs::{Monitor, Snapshot, Wake};
+	use stencil_procs::{Monitor, Snapshot};
 
 	/// The sampler thread, while a block shows.
 	#[derive(Default)]
 	pub struct Live {
 		/// The window's wake.
-		wake:    Option<Wake>,
+		wake:    stencil_thread::Wake,
 		/// The sampler.
 		monitor: Option<Monitor>,
 		/// What it was last told: sampling, every so often.
@@ -301,8 +299,8 @@ mod live {
 
 	impl Live {
 		/// Keeps the window's wake for the sampler.
-		pub fn set_wake(&mut self, wake: Wake) {
-			self.wake = Some(wake);
+		pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+			self.wake = wake;
 		}
 
 		/// Samples every `interval` while `on`; starts the sampler the first
@@ -312,10 +310,7 @@ mod live {
 				if !on {
 					return;
 				}
-				let Some(wake) = self.wake.clone() else {
-					return;
-				};
-				self.monitor = Some(Monitor::start(interval, wake));
+				self.monitor = Some(Monitor::start(interval, self.wake.clone()));
 				self.told = Some((true, interval));
 				return;
 			}
@@ -355,7 +350,7 @@ mod live {
 	use std::{io, sync::Arc, time::Duration};
 
 	use stencil_platform::process::Signal;
-	use stencil_procs::{Snapshot, Wake};
+	use stencil_procs::Snapshot;
 
 	/// No sampler here.
 	#[derive(Default)]
@@ -368,7 +363,7 @@ mod live {
 	)]
 	impl Live {
 		/// Nothing samples here.
-		pub fn set_wake(&mut self, _wake: Wake) {}
+		pub fn set_wake(&mut self, _wake: stencil_thread::Wake) {}
 
 		/// Nothing samples here.
 		pub const fn run(&mut self, _on: bool, _interval: Duration) {}

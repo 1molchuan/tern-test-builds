@@ -54,6 +54,8 @@ use std::{
 };
 
 use parking_lot::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Wake;
 use web_time::Instant;
 
 #[cfg(unix)]
@@ -433,12 +435,7 @@ impl Terminal {
 	/// # Errors
 	/// When the pseudoterminal, the shell or the reader thread cannot start.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn spawn(
-		cwd: &Path,
-		cols: u16,
-		rows: u16,
-		wake: impl Fn() + Send + Sync + 'static,
-	) -> Result<Self, TermError> {
+	pub fn spawn(cwd: &Path, cols: u16, rows: u16, wake: Wake) -> Result<Self, TermError> {
 		let (program, args) = shell();
 		Self::spawn_with(
 			SpawnOptions {
@@ -468,7 +465,7 @@ impl Terminal {
 		cwd: &Path,
 		cols: u16,
 		rows: u16,
-		wake: impl Fn() + Send + Sync + 'static,
+		wake: Wake,
 	) -> Result<Self, TermError> {
 		Self::spawn_with(
 			SpawnOptions {
@@ -500,11 +497,8 @@ impl Terminal {
 	/// # Errors
 	/// When the pseudoterminal, the program or the reader thread cannot start.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn spawn_with(
-		options: SpawnOptions<'_>,
-		wake: impl Fn() + Send + Sync + 'static,
-	) -> Result<Self, TermError> {
-		Self::open(options, Arc::new(wake))
+	pub fn spawn_with(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
+		Self::open(options, wake)
 	}
 
 	/// The pseudoterminal's controlling side's file descriptor, which a
@@ -564,7 +558,7 @@ impl Terminal {
 	/// in the background, runs `wake` when it arrives or the pseudoterminal
 	/// closes (on Windows also when the program exits).
 	#[cfg(not(target_arch = "wasm32"))]
-	fn open(options: SpawnOptions<'_>, wake: reader::Wake) -> Result<Self, TermError> {
+	fn open(options: SpawnOptions<'_>, wake: Wake) -> Result<Self, TermError> {
 		let SpawnOptions {
 			program,
 			args,
@@ -638,10 +632,10 @@ impl Terminal {
 		pid: u32,
 		status: Option<i32>,
 		screen: Screen,
-		wake: impl Fn() + Send + Sync + 'static,
+		wake: Wake,
 	) -> Result<Self, TermError> {
 		let inbox = Inbox::new();
-		let local = Local::adopt(master, pid, status, Arc::clone(&inbox.bytes), Arc::new(wake))?;
+		let local = Local::adopt(master, pid, status, Arc::clone(&inbox.bytes), wake)?;
 		Ok(Self {
 			backend: Backend::Pty(local),
 			inbox,

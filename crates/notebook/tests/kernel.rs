@@ -3,7 +3,6 @@
 
 use std::{
 	path::PathBuf,
-	sync::Arc,
 	time::{Duration, Instant},
 };
 
@@ -27,7 +26,7 @@ struct Session {
 	log:     Vec<Event>,
 	seen:    usize,
 	woken:   flume::Receiver<()>,
-	wake:    stencil_notebook::kernel::Wake,
+	wake:    stencil_thread::Wake,
 	python:  PathBuf,
 	runtime: TempDir,
 	cwd:     TempDir,
@@ -108,10 +107,8 @@ impl Session {
 		let runtime = tempfile::tempdir().unwrap();
 		let cwd = tempfile::tempdir().unwrap();
 		let (sender, woken) = flume::bounded(1);
-		let wake: stencil_notebook::kernel::Wake = Arc::new(move || {
-			let _ = sender.try_send(());
-		});
-		let kernel = Kernel::start(spec(&python, &runtime, &cwd), Arc::clone(&wake)).unwrap();
+		let wake = stencil_thread::Wake::Channel(sender);
+		let kernel = Kernel::start(spec(&python, &runtime, &cwd), wake.clone()).unwrap();
 		let mut session =
 			Self { kernel, log: Vec::new(), seen: 0, woken, wake, python, runtime, cwd };
 		session.wait_for(|event| matches!(event, Event::Ready(_)));
@@ -120,8 +117,7 @@ impl Session {
 
 	fn restart(&mut self) {
 		let fresh =
-			Kernel::start(spec(&self.python, &self.runtime, &self.cwd), Arc::clone(&self.wake))
-				.unwrap();
+			Kernel::start(spec(&self.python, &self.runtime, &self.cwd), self.wake.clone()).unwrap();
 		std::mem::replace(&mut self.kernel, fresh).shutdown();
 		self.wait_for(|event| matches!(event, Event::Ready(_)));
 	}
@@ -390,6 +386,120 @@ fn rich_display_updates_and_clears() {
 }
 
 #[test]
+fn print_shows_rich_arguments_as_displays_in_place() {
+	let Some(mut session) = Session::start() else {
+		return;
+	};
+	let classes = [
+		"import sys",
+		"class Table:",
+		"    def _repr_html_(self): return '<table></table>'",
+		"class Note:",
+		"    def _repr_markdown_(self): return '# note'",
+		"class Picture:",
+		"    def _repr_png_(self): return b'\\x89PNG'",
+	]
+	.join("\n");
+	let cell = [
+		classes.as_str(),
+		"print('n =', Table())",
+		"print('a', Note(), 'b', Picture())",
+		"print('err', Table(), file=sys.stderr)",
+		"print('plain', {'a': 1})",
+	]
+	.join("\n");
+	let run = session.run(&cell);
+	assert_eq!(run.status, Done::Ok, "{:?}", run.outputs);
+	// Stdout chunks merged; stderr checked on its own (streams interleave
+	// freely).
+	let mut seen: Vec<String> = Vec::new();
+	for output in &run.outputs {
+		match output {
+			Output::Stream { name: Stream::Stdout, text } => match seen.last_mut() {
+				Some(last) if last.starts_with("out:") => last.push_str(text),
+				_ => seen.push(format!("out:{text}")),
+			},
+			Output::DisplayData { data, .. } => seen.push(if data.0.contains_key("text/html") {
+				format!("html:{}", text(data, "text/html"))
+			} else if data.0.contains_key("text/markdown") {
+				format!("markdown:{}", text(data, "text/markdown"))
+			} else if data.0.contains_key("image/png") {
+				String::from("png")
+			} else {
+				format!("other:{data:?}")
+			}),
+			_ => {},
+		}
+	}
+	assert_eq!(seen, [
+		"out:n =",
+		"html:<table></table>",
+		"out:a",
+		"markdown:# note",
+		"out:b",
+		"png",
+		"out:plain {'a': 1}\n",
+	]);
+	assert!(
+		run.stream(Stream::Stderr)
+			.starts_with("err <__main__.Table object at "),
+		"another file gets plain text: {:?}",
+		run.outputs
+	);
+
+	// `%%capture` keeps a printed display with the captured text.
+	session.run(&format!("%%capture captured\n{classes}\nprint('x', Table())"));
+	let run = session.run("len(captured.outputs), captured.stdout");
+	assert_eq!(text(run.result().unwrap().1, "text/plain"), "(1, 'x')");
+}
+
+#[test]
+fn pandas_series_show_as_tables() {
+	let Some(mut session) = Session::start() else {
+		return;
+	};
+	if !session.has_module("pandas") {
+		eprintln!("skipping: pandas isn't installed for {}", session.python.display());
+		return;
+	}
+	let run = session
+		.run("import pandas as pd\ns = pd.Series([1, 2], name='v')\nprint('s', s)\ndisplay(s)\ns");
+	assert_eq!(run.status, Done::Ok, "{:?}", run.outputs);
+	assert_eq!(run.stdout(), "s");
+	let displays = run.displays();
+	assert_eq!(displays.len(), 2, "{:?}", run.outputs);
+	for (data, ..) in displays {
+		assert!(text(data, "text/html").contains("<table"), "{data:?}");
+	}
+	assert!(text(run.result().unwrap().1, "text/html").contains("<table"));
+}
+
+#[test]
+fn a_printed_figure_is_not_shown_again_at_the_end_of_the_cell() {
+	let Some(mut session) = Session::start() else {
+		return;
+	};
+	if !session.has_module("matplotlib") {
+		eprintln!("skipping: matplotlib isn't installed for {}", session.python.display());
+		return;
+	}
+	let run = session.run(
+		"import matplotlib.pyplot as plt\nfig, ax = plt.subplots()\nax.plot([1, 2])\nprint('fig:', \
+		 fig)",
+	);
+	assert_eq!(run.status, Done::Ok, "{:?}", run.outputs);
+	assert_eq!(run.stdout(), "fig:");
+	let displays = run.displays();
+	assert_eq!(displays.len(), 1, "{:?}", run.outputs);
+	assert!(displays[0].0.0.contains_key("image/png"));
+
+	// Changed after printing: shown again with the change.
+	let run =
+		session.run("fig, ax = plt.subplots()\nax.plot([1, 2])\nprint(fig)\nax.set_title('t');");
+	assert_eq!(run.displays().len(), 2, "{:?}", run.outputs);
+}
+
+#[test]
 fn matplotlib_figures_show_at_the_end_of_the_cell() {
 	let Some(mut session) = Session::start() else {
 		return;
@@ -510,7 +620,7 @@ fn a_missing_interpreter_fails_to_start() {
 		runtime:       runtime.path().to_path_buf(),
 		figure_format: FigureFormat::Png,
 	};
-	let error = Kernel::start(spec, Arc::new(|| {}))
+	let error = Kernel::start(spec, stencil_thread::Wake::Noop)
 		.err()
 		.expect("an error");
 	assert!(matches!(error, stencil_notebook::kernel::Error::Spawn { .. }), "{error}");

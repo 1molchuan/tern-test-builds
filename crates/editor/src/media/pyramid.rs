@@ -35,6 +35,7 @@ use stencil_image::{
 	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
 	info, thumbnail, tile,
 };
+use stencil_thread::Wake;
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{ImageData, ImageFormat},
@@ -633,7 +634,7 @@ impl Pyramid {
 		ui: &mut Ui<A>,
 		camera: &Camera,
 		dpr: f32,
-		wake: &crate::Waker,
+		wake: &Wake,
 		draws: &mut Vec<Draw>,
 	) -> bool {
 		self.clock += 1;
@@ -713,8 +714,7 @@ impl Pyramid {
 			let dist =
 				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
 			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
-			self.crop =
-				Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, Arc::clone(wake)));
+			self.crop = Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, wake.clone()));
 		}
 		// The placeholder until the cover is up, then gone.
 		let covered = self.resident.contains_key(&(cover, 0, 0));

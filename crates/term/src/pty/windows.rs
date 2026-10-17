@@ -14,7 +14,7 @@ use std::{
 
 use parking_lot::Mutex;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use windows_sys::Win32::{
 	Foundation::{
 		DUPLICATE_SAME_ACCESS, DuplicateHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED,
@@ -33,7 +33,7 @@ use windows_sys::Win32::{
 
 use super::{
 	Spawn, TermError, conpty_input, conpty_output,
-	reader::{self, Shared, Wake},
+	reader::{self, Shared},
 };
 
 /// A program on a local pseudoconsole.
@@ -105,8 +105,8 @@ impl Local {
 		// travel to the program as OSC 877 instead.
 		let input = start_writer(Box::new(conpty_input::TspOverOsc::new(writer)))?;
 		{
-			let wake = Arc::clone(&wake);
-			watch_exit(child.as_ref(), move || wake())?;
+			let wake = wake.clone();
+			watch_exit(child.as_ref(), move || wake.wake())?;
 		}
 		let reader = reader::Reader::start(source, queue, wake)?;
 		Ok(Self { master: pair.master, child, input, reader, status: None })
@@ -237,7 +237,7 @@ pub(super) fn watch_exit(child: &dyn Child, wake: impl Fn() + Send + 'static) ->
 		} else {
 			tracing::debug!("pty exit watcher observed program exit");
 		}
-		wake();
+		wake.wake();
 	})?;
 	Ok(())
 }

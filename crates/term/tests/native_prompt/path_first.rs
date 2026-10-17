@@ -118,7 +118,7 @@ fn the_prepended_directories_are_first_once_the_startup_files_have_run() {
 				base_env:          Some(&base),
 				env:               &env,
 			},
-			|| {},
+			stencil_thread::Wake::Noop,
 		)
 		.expect("spawn shell");
 		// PowerShell marks its prompt before PSReadLine reads: a line typed

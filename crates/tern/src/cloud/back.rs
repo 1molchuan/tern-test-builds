@@ -513,7 +513,7 @@ impl Job {
 	///
 	/// # Errors
 	/// The worker thread could not start.
-	pub fn start(order: Order, wake: stencil_window::Wake) -> std::io::Result<Self> {
+	pub fn start(order: Order, wake: stencil_thread::Wake) -> std::io::Result<Self> {
 		let name = order.machine.name.clone();
 		let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
 		let flag = cancel.clone();
@@ -524,7 +524,7 @@ impl Job {
 			move || {
 				let emit = |event| {
 					let _ = tx.send(event);
-					wake();
+					wake.wake();
 				};
 				match return_run(order, &flag, &rx, &finished, &emit) {
 					Ok(()) => emit(Event::Complete),

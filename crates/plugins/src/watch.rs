@@ -18,9 +18,9 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
-use crate::{manifest::Installed, vm::Wake};
+use crate::manifest::Installed;
 
 /// How often the fallback poll looks.
 const POLL: Duration = Duration::from_secs(2);
@@ -85,10 +85,10 @@ fn trees(
 	let mut trees = Vec::new();
 	let mut live = true;
 	for root in roots {
-		let (dirty, wake) = (Arc::clone(dirty), Arc::clone(wake));
+		let (dirty, wake) = (Arc::clone(dirty), wake.clone());
 		let sink: watch::Sink = Box::new(move |_| {
 			dirty.store(true, Ordering::Release);
-			wake();
+			wake.wake();
 		});
 		match watch::tree(root, Duration::from_millis(300), sink) {
 			Ok(tree) => {
@@ -172,7 +172,7 @@ impl Poll {
 					if now != last {
 						last = now;
 						dirty.store(true, Ordering::Release);
-						wake();
+						wake.wake();
 					}
 				}
 			})

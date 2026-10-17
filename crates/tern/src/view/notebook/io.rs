@@ -968,7 +968,7 @@ fn export_here(app: &mut Tern, nb: Notebook, what: Export, path: &Path) {
 	let spawned =
 		stencil_thread::Builder::new("notebook-export", stencil_thread::Qos::User).spawn(move || {
 			let _ = tx.send(store::export_to(&nb, what, &target));
-			wake();
+			wake.wake();
 		});
 	match spawned {
 		Ok(_) => app.notebooks.exports.push((path.to_path_buf(), rx)),

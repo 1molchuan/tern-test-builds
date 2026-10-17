@@ -10,9 +10,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
-use super::{Error, Profile, Wake};
+use super::{Error, Profile};
 
 /// Where a [`Recording`] is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl Job {
 			.phase
 			.swap(Phase::Symbolicating as u8, Ordering::AcqRel);
 		if was != Phase::Symbolicating as u8 {
-			(self.wake)();
+			self.wake.wake();
 		}
 	}
 
@@ -221,5 +221,5 @@ fn finish(job: &Job, result: Result<Profile, Error>) {
 	}
 	*job.result.lock() = Some(result);
 	job.phase.store(Phase::Done as u8, Ordering::Release);
-	(job.wake)();
+	job.wake.wake();
 }

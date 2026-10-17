@@ -62,7 +62,6 @@ mod variables;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
-	sync::Arc,
 };
 
 use stencil_icons::Icon;
@@ -117,7 +116,7 @@ const FONT_RANGE: (u16, u16) = (9, 28);
 #[derive(Default)]
 pub struct Notebooks {
 	/// The window's wake (`Doc::waker`).
-	wake:        Option<stencil_window::Wake>,
+	wake:        stencil_thread::Wake,
 	/// Decoded output and markdown images, shared by every block.
 	pub images:  output::Images,
 	/// Open dialogs and message boxes, with what they ask.
@@ -146,15 +145,15 @@ pub struct Notebooks {
 
 impl Notebooks {
 	/// Hands the window's wake to the kernels and the image cache.
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.images.set_wake(Arc::clone(&wake));
-		self.wake = Some(wake);
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+		self.images.set_wake(wake.clone());
+		self.wake = wake;
 	}
 
 	/// The wake for worker threads (a no-op before the window gave one).
 	#[cfg(not(target_arch = "wasm32"))]
-	fn wake(&self) -> stencil_window::Wake {
-		self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
+	fn wake(&self) -> stencil_thread::Wake {
+		self.wake.clone()
 	}
 }
 

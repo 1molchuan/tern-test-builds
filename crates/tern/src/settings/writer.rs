@@ -7,7 +7,7 @@
 use std::{path::PathBuf, sync::LazyLock};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 /// One save: the JSON for `dir`, and the window to wake should it fail.
 pub(super) struct Save {
@@ -16,7 +16,7 @@ pub(super) struct Save {
 	/// The file's contents.
 	pub json: Vec<u8>,
 	/// Woken when the write fails.
-	pub wake: Option<Wake>,
+	pub wake: Wake,
 }
 
 /// What the savers and the thread share.
@@ -90,7 +90,5 @@ fn write(save: Save) {
 	};
 	tracing::error!(%error, "cannot save settings");
 	STATE.0.lock().failure = Some(error.to_string());
-	if let Some(wake) = save.wake {
-		wake();
-	}
+	save.wake.wake();
 }

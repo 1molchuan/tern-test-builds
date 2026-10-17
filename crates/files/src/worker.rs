@@ -42,7 +42,7 @@ use std::{
 use flume::RecvTimeoutError;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use stencil_vcs::{FileStatus, Repo, git::GitRepo};
 
 use crate::{
@@ -53,9 +53,6 @@ use crate::{
 	status::{Status, StatusMap, parent},
 	watch,
 };
-
-/// Wakes the front end after events were queued.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A git status request: generation, repo and the paths to look up.
 type GitJob = (u64, Arc<GitRepo>, Vec<u8>);
@@ -602,7 +599,7 @@ impl Main {
 			}
 			self.timers();
 			if std::mem::take(&mut self.dirty) {
-				(self.wake)();
+				self.wake.wake();
 			}
 		}
 		self.stop();
@@ -1550,7 +1547,7 @@ mod tests {
 	fn state() -> (Main, flume::Receiver<Event>) {
 		let (tx, _) = flume::unbounded();
 		let (out, rx) = flume::unbounded();
-		(Main::new(Config::default(), tx, out, Arc::new(|| {})), rx)
+		(Main::new(Config::default(), tx, out, Wake::Noop), rx)
 	}
 
 	#[test]
@@ -1753,13 +1750,7 @@ mod tests {
 		std::fs::create_dir(root.join("target")).unwrap();
 		let (tx, woke) = flume::unbounded();
 		let config = Config { trash: Trash::Sandbox(root.clone()), ..Config::default() };
-		let w = Worker::start(
-			config,
-			Arc::new(move || {
-				let _ = tx.send(());
-			}),
-		)
-		.unwrap();
+		let w = Worker::start(config, Wake::Channel(tx)).unwrap();
 		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
 		let opened = wait_for(&w, &woke, |e| matches!(e, Event::Opened { .. }));
 		assert!(matches!(opened, Event::Opened { error: None, repo: Some(_), .. }));
@@ -1826,13 +1817,7 @@ mod tests {
 		}
 		let (tx, woke) = flume::unbounded();
 		let config = Config { latency: Duration::from_millis(5), ..Config::default() };
-		let w = Worker::start(
-			config,
-			Arc::new(move || {
-				let _ = tx.send(());
-			}),
-		)
-		.unwrap();
+		let w = Worker::start(config, Wake::Channel(tx)).unwrap();
 		w.send(Request::Shown(true));
 		w.send(Request::Open { root: root.clone(), opts: Opts::default() });
 		w.send(Request::List { dir: Vec::new(), prio: Prio::Visible });
@@ -1890,7 +1875,7 @@ mod tests {
 		};
 		let (tx, _) = flume::unbounded();
 		let (out, _events) = flume::unbounded();
-		let mut main = Main::new(config, tx, out, Arc::new(|| {}));
+		let mut main = Main::new(config, tx, out, Wake::Noop);
 		main.open(root.clone(), Opts::default());
 		let session = main.root.as_ref().unwrap().session;
 		main.listed(session, b"logs".to_vec(), Ok(Listing::default()));

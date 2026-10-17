@@ -1,36 +1,35 @@
 //! The omp child Carly runs: `omp --mode rpc`, one JSON object per line each
 //! way.
 //!
-//! [`Process::start`] returns at once: a starter thread resolves the command
-//! (the [`Launcher`] may block on a login shell), spawns it and then writes
-//! every line [`Process::send`] queued, in order, to its stdin. A reader
-//! thread parses stdout into frames and wakes the window; [`Process::take`]
-//! drains them on the window's thread. Dropping the handle closes stdin
-//! (omp ends its live session and exits) and kills the child if it is still
-//! there after [`GRACE`].
+//! [`Process::start`] returns at once: a blocking task resolves the command
+//! (the [`Launcher`] may block on a login shell), then async tasks spawn it
+//! and write every line [`Process::send`] queued, in order, to its stdin.
+//! A reader task parses stdout into frames and wakes the window;
+//! [`Process::take`] drains them on the window's thread. Dropping the handle
+//! closes stdin (omp ends its live session and exits) and kills the child if it
+//! is still there after [`GRACE`].
 
 use std::{
 	collections::VecDeque,
-	io::{BufRead as _, BufReader, Write as _},
 	path::PathBuf,
-	process::{Child, Command, Stdio},
+	process::{Command, Stdio},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
 use serde_json::Value;
-use stencil_thread::{Builder, Qos};
-
-/// Pokes the window's thread to call [`Process::take`] (the runtime's wake).
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
+use stencil_thread::{
+	Qos, Wake, io,
+	process::{read_lines, reap, write_queued},
+};
+use tokio::process::Child;
 
 /// Builds the omp command: the program and its environment (Carly adds the
-/// arguments, the directory and the pipes). Runs on the starter thread: it
+/// arguments, the directory and the pipes). Runs in a blocking task: it
 /// may block, as finding omp on a login shell's `PATH` does.
 pub type Launcher = Arc<dyn Fn() -> Result<Command, String> + Send + Sync>;
 
@@ -42,13 +41,13 @@ const STDERR_LINES: usize = 20;
 
 /// A running (or starting) `omp --mode rpc`.
 pub struct Process {
-	/// Lines for its stdin, written by the starter thread.
+	/// Lines for its stdin, written by the writer task.
 	out:    flume::Sender<String>,
-	/// What the reader and starter threads hand over.
+	/// What the reader and starter tasks hand over.
 	shared: Arc<Shared>,
 }
 
-/// Shared with the threads.
+/// Shared with the tasks.
 struct Shared {
 	/// Frames and the end.
 	inbox:   Mutex<Inbox>,
@@ -91,14 +90,11 @@ impl Process {
 			dropped: AtomicBool::new(false),
 		});
 		let starter = Arc::clone(&shared);
-		let started = Builder::new("carly-omp", Qos::User).spawn(move || {
-			if let Err(why) = run(&starter, &launcher, &args, &cwd, &lines) {
+		io(Qos::User).spawn(async move {
+			if let Err(why) = run(&starter, launcher, args, cwd, lines).await {
 				starter.end(why);
 			}
 		});
-		if let Err(e) = started {
-			shared.end(format!("cannot start omp: {e}"));
-		}
 		Self { out, shared }
 	}
 
@@ -106,7 +102,7 @@ impl Process {
 	pub fn send(&self, frame: &Value) {
 		let mut line = frame.to_string();
 		line.push('\n');
-		// The starter thread is gone only once the child ended, which the
+		// The writer task is gone only once the child ended, which the
 		// inbox reports.
 		let _ = self.out.send(line);
 	}
@@ -126,42 +122,32 @@ impl Drop for Process {
 		self.shared.dropped.store(true, Ordering::Release);
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			let _ = Builder::new("carly-omp-reap", Qos::Background).spawn(move || reap(child));
+			io(Qos::Background).spawn(reap(child, GRACE));
 		}
 	}
-}
-
-/// Waits up to [`GRACE`] for `child` to exit, then kills it.
-fn reap(mut child: Child) {
-	let deadline = Instant::now() + GRACE;
-	while Instant::now() < deadline {
-		if !matches!(child.try_wait(), Ok(None)) {
-			return;
-		}
-		thread::sleep(Duration::from_millis(50));
-	}
-	let _ = child.kill();
-	let _ = child.wait();
 }
 
 impl Shared {
 	/// Records the end (the first reason wins) and wakes the window.
 	fn end(&self, why: String) {
 		self.inbox.lock().ended.get_or_insert(why);
-		(self.wake)();
+		self.wake.wake();
 	}
 }
 
-/// The starter thread: spawns omp, starts its readers, then writes `lines`
-/// to its stdin until the handle drops or the pipe breaks.
-fn run(
+/// Spawns omp, starts its readers, then writes `lines` to its stdin until
+/// the handle drops or the pipe breaks.
+async fn run(
 	shared: &Arc<Shared>,
-	launcher: &Launcher,
-	args: &[String],
-	cwd: &PathBuf,
-	lines: &flume::Receiver<String>,
+	launcher: Launcher,
+	args: Vec<String>,
+	cwd: PathBuf,
+	lines: flume::Receiver<String>,
 ) -> Result<(), String> {
-	let mut command = launcher()?;
+	let command = tokio::task::spawn_blocking(move || launcher())
+		.await
+		.map_err(|e| format!("cannot start omp: {e}"))??;
+	let mut command = tokio::process::Command::from(command);
 	command
 		.args(args)
 		.current_dir(cwd)
@@ -171,63 +157,57 @@ fn run(
 	let mut child = command
 		.spawn()
 		.map_err(|e| format!("cannot run omp: {e}"))?;
-	let (Some(mut stdin), Some(stdout), Some(stderr)) =
+	let (Some(stdin), Some(stdout), Some(stderr)) =
 		(child.stdin.take(), child.stdout.take(), child.stderr.take())
 	else {
-		let _ = child.kill();
-		let _ = child.wait();
+		let _ = child.start_kill();
+		let _ = child.wait().await;
 		return Err(String::from("omp's pipes are missing"));
 	};
 	tracing::debug!(pid = child.id(), "carly's omp started");
 	*shared.child.lock() = Some(child);
-	let said = Builder::new("carly-omp-stderr", Qos::User)
-		.spawn(move || {
-			let mut kept = VecDeque::with_capacity(STDERR_LINES);
-			for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-				if kept.len() == STDERR_LINES {
-					kept.pop_front();
-				}
-				kept.push_back(line);
+	let (said_tx, said) = flume::bounded(1);
+	io(Qos::User).spawn(async move {
+		let mut kept = VecDeque::with_capacity(STDERR_LINES);
+		let _ = read_lines(stderr, |line| {
+			let line = std::str::from_utf8(line).map_err(std::io::Error::other)?;
+			if kept.len() == STDERR_LINES {
+				kept.pop_front();
 			}
-			kept
+			kept.push_back(line.to_owned());
+			Ok(())
 		})
-		.map_err(|e| format!("cannot start omp: {e}"))?;
+		.await;
+		let _ = said_tx.send_async(kept).await;
+	});
 	let reader = Arc::clone(shared);
-	Builder::new("carly-omp-reader", Qos::User)
-		.spawn(move || {
-			let mut ready = false;
-			for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-				let Ok(frame) = serde_json::from_str::<Value>(&line) else {
-					tracing::warn!(bytes = line.len(), "carly's omp printed a line that is not JSON");
-					continue;
-				};
-				ready |= frame.get("type").and_then(Value::as_str) == Some("ready");
-				reader.inbox.lock().frames.push_back(frame);
-				(reader.wake)();
-			}
-			let said = said.join().unwrap_or_default();
-			reader.end(exit_reason(ready, &said));
+	io(Qos::User).spawn(async move {
+		let mut ready = false;
+		let _ = read_lines(stdout, |line| {
+			let line = std::str::from_utf8(line).map_err(std::io::Error::other)?;
+			let Ok(frame) = serde_json::from_str::<Value>(line) else {
+				tracing::warn!(bytes = line.len(), "carly's omp printed a line that is not JSON");
+				return Ok(());
+			};
+			ready |= frame.get("type").and_then(Value::as_str) == Some("ready");
+			reader.inbox.lock().frames.push_back(frame);
+			reader.wake.wake();
+			Ok(())
 		})
-		.map_err(|e| format!("cannot start omp: {e}"))?;
-	while let Ok(line) = lines.recv() {
-		if shared.dropped.load(Ordering::Acquire) {
-			break;
-		}
-		if stdin
-			.write_all(line.as_bytes())
-			.and_then(|()| stdin.flush())
-			.is_err()
-		{
-			// The reader reports the end with omp's own words.
-			break;
-		}
-	}
+		.await;
+		let said = said.recv_async().await.unwrap_or_default();
+		reader.end(exit_reason(ready, &said));
+	});
+	// The reader reports write failures with omp's own words.
+	let _ = write_queued(stdin, lines, |line| {
+		(!shared.dropped.load(Ordering::Acquire)).then_some(line.as_bytes())
+	})
+	.await;
 	// The child ended, or the handle dropped before it could take the child:
-	// stdin closes here and the child is reaped either way.
-	drop(stdin);
+	// stdin is closed and the child is reaped either way.
 	let child = shared.child.lock().take();
 	if let Some(child) = child {
-		reap(child);
+		io(Qos::Background).spawn(reap(child, GRACE));
 	}
 	Ok(())
 }

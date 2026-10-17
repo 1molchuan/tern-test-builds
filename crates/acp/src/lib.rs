@@ -44,7 +44,7 @@ pub mod traffic;
 pub use agent_client_protocol_schema::{ProtocolVersion, v1 as acp};
 pub use client::{Client, Event};
 pub use host::HostTools;
-pub use rpc::{RpcError, SpawnError, Wake};
+pub use rpc::{RpcError, SpawnError};
 
 /// Where Tern keeps agents and what it caches about them.
 #[derive(Clone, Debug, PartialEq, Eq)]

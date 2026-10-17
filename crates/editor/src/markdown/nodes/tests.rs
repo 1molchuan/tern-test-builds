@@ -10,6 +10,7 @@ use stencil_kit::{
 	markdown::{Hooks, Picture},
 };
 use stencil_markdown::edit::{Node, NodeType, source::parse, view::DocView};
+use stencil_thread::Wake;
 use stencil_ui::{Component, HasUi, NodeId, NodeKind, Tag, Ui, gfx};
 
 use super::KitViews;
@@ -110,7 +111,7 @@ fn editor(app: &mut App, src: &str) -> (DocView, KitViews, Node) {
 		.set_style(scroll, "width:700px;height:4000px;overflow-y:auto");
 	app.ui.append(body, scroll);
 	let mut view = DocView::mount(&mut app.ui, scroll);
-	let mut views = KitViews::new(Arc::new(|| {}));
+	let mut views = KitViews::new(Wake::Noop);
 	let doc = parse(src).doc;
 	view.update(&mut app.ui, &doc, &mut views.views(&hooks()));
 	app.ui.update(0.0);

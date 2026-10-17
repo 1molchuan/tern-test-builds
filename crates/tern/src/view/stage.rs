@@ -2934,7 +2934,7 @@ mod tests {
 			..Settings::default()
 		};
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let call = stencil_carly::Call {
 			id:     String::from("canvas-click"),
@@ -3036,7 +3036,7 @@ mod tests {
 	fn a_sync_leaves_the_keys_in_an_open_popover() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		let pane = app.session.focus_id().expect("the first tab's pane");
@@ -3067,7 +3067,7 @@ mod tests {
 		}
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		app.ui.update(0.0);

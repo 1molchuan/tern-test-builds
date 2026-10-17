@@ -384,9 +384,8 @@ fn update(app: &mut Tern) {
 			Some(Kind::Missing) => None,
 			None => {
 				#[cfg(not(target_arch = "wasm32"))]
-				if !links.exists.started()
-					&& let Some(wake) = session.waker()
-				{
+				if !links.exists.started() {
+					let wake = session.waker_for(super::woken::Source::Termlinks);
 					links.exists.start(wake);
 				}
 				let _ = session;

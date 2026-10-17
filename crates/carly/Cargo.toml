@@ -18,6 +18,7 @@ tracing.workspace = true
 flume.workspace = true
 parking_lot.workspace = true
 stencil-thread.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -62,7 +62,6 @@ use std::{
 	collections::VecDeque,
 	path::PathBuf,
 	rc::Rc,
-	sync::{Arc, OnceLock},
 };
 
 use serde_json::{Value, json};
@@ -70,7 +69,7 @@ use stencil_platform::{
 	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size, WebAnswer,
 	WindowOptions,
 };
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Later, Qos, Wake};
 use stencil_ui::{
 	NodeId, Ui,
 	gfx::{Gpu, GpuChoice},
@@ -110,8 +109,8 @@ struct Hub {
 	windows: Vec<(&'static str, u64, Proxy)>,
 	/// The last [`Registration`] number given.
 	issued:  u64,
-	/// Where client threads' wakes go (the main window).
-	main:    Arc<OnceLock<Proxy>>,
+	/// Where client threads' wakes go (the main window, once it registers).
+	main:    Later,
 	/// The window scenario input goes to.
 	target:  String,
 	/// The window whose request is waiting on time; later ones queue.
@@ -128,18 +127,11 @@ thread_local! {
 /// Starts the hub of this process's windows (call before the platform
 /// runs), serving `listener` when there is one; shots go to `out`.
 pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
-	let main: Arc<OnceLock<Proxy>> = Arc::new(OnceLock::new());
-	let wake = Arc::clone(&main);
+	let main = Later::default();
 	// No listener: a channel whose sender is gone, so never a request.
 	let rx = listener.map_or_else(
 		|| flume::bounded(0).1,
-		|listener| {
-			listener.spawn(move || {
-				if let Some(proxy) = wake.get() {
-					proxy.wake();
-				}
-			})
-		},
+		|listener| listener.spawn(Wake::Later(main.clone())),
 	);
 	let hub = Hub {
 		page,
@@ -175,7 +167,7 @@ impl Drop for Registration {
 				if hub.target == name && !hub.windows.iter().any(|(n, ..)| *n == name) {
 					MAIN.clone_into(&mut hub.target);
 				}
-				hub.main.get().filter(|_| !hub.queue.is_empty()).cloned()
+				(!hub.queue.is_empty()).then(|| Wake::Later(hub.main.clone()))
 			})
 			.ok()
 			.flatten();
@@ -192,7 +184,8 @@ pub fn register(name: &'static str, proxy: Proxy) -> Option<Registration> {
 	HUB.with_borrow_mut(|hub| {
 		let hub = hub.as_mut()?;
 		if name == MAIN {
-			let _ = hub.main.set(proxy.clone());
+			let proxy = proxy.clone();
+			hub.main.set(Wake::new(move || proxy.wake()));
 		}
 		hub.issued += 1;
 		hub.windows.push((name, hub.issued, proxy));

@@ -12,7 +12,7 @@ use std::{
 
 use flume::{Receiver, RecvTimeoutError, Sender};
 use stencil_e2b::{Sandbox, State};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use super::{
 	machines::{Machine, ProviderId},
@@ -145,7 +145,7 @@ fn run(
 					}
 				}
 				if lists.send((list_generation, machines)).is_ok() {
-					wake();
+					wake.wake();
 				}
 			},
 			Err(error) => tracing::debug!(%error, "cloud list failed"),

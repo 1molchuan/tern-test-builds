@@ -12,11 +12,10 @@
 //! ([`stop`]). Windows, iOS and the browser run nothing: Run reports why.
 
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-use std::sync::Arc;
 
 use stencil_surface::{Ran, RunId, Shell};
 use stencil_term::SurfaceId;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use super::Tern;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
@@ -34,7 +33,7 @@ const ELSEWHERE: &str = "code runs only for programs on this machine";
 pub struct Runs {
 	/// Wakes the window when a run has something to show.
 	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-	wake: Option<Wake>,
+	wake: Wake,
 	/// The runs under way.
 	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 	jobs: Vec<Job>,
@@ -67,7 +66,7 @@ impl Runs {
 	pub fn set_wake(&mut self, wake: Wake) {
 		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		{
-			self.wake = Some(wake);
+			self.wake = wake;
 		}
 		#[cfg(not(all(unix, not(any(target_os = "ios", target_os = "android")))))]
 		let _ = wake;
@@ -98,7 +97,7 @@ pub fn start(app: &mut Tern, pane: u64, surface: SurfaceId, id: RunId, shell: Sh
 		&& let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone())
 	{
 		tracing::debug!(pane, ?id, ?shell, cwd = %cwd.display(), "running a code block");
-		let wake = app.runs.wake.clone().unwrap_or_else(|| Arc::new(|| {}));
+		let wake = app.runs.wake.clone();
 		let snippet = Snippet::start(shell, code, cwd, wake);
 		app.runs.jobs.push(Job { pane, surface, id, snippet });
 		return;

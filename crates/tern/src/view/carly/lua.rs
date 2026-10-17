@@ -242,8 +242,7 @@ fn create(app: &Tern) -> Result<State, String> {
 		wake: app
 			.carly
 			.wake
-			.clone()
-			.unwrap_or_else(|| std::sync::Arc::new(|| {})),
+			.clone(),
 		profile: Profile::Carly,
 	})?);
 	install_cx(vm.lua()).map_err(|error| error.to_string())?;
@@ -1180,7 +1179,7 @@ mod tests {
 			},
 			profile: Profile::Carly,
 			data:    dir.path().join("data"),
-			wake:    std::sync::Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 		})
 		.unwrap();
 		let lua = vm.lua();

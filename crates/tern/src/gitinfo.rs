@@ -28,9 +28,9 @@ use std::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use flume::{Receiver, RecvTimeoutError, Sender};
-pub use stencil_vcs::WorktreeSummary as Summary;
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::Wake;
+use stencil_thread::Wake;
+pub use stencil_vcs::WorktreeSummary as Summary;
 use web_time::Instant;
 
 /// What a directory in a git checkout shows.
@@ -378,7 +378,7 @@ fn work(asks: &Receiver<Ask>, results: &Sender<Found>, wake: &Wake) {
 		}
 		reads.prune(Instant::now());
 		if sent {
-			wake();
+			wake.wake();
 		}
 	}
 }
@@ -482,7 +482,7 @@ mod tests {
 		assert!(init.success());
 		std::fs::write(repo.path().join("new.txt"), "x").expect("a file");
 		let mut info = GitInfo::default();
-		info.start(Arc::new(|| {}));
+		info.start(Wake::Noop);
 		info.watch(vec![repo.path().to_path_buf(), plain.path().to_path_buf()]);
 		let deadline = Instant::now() + Duration::from_secs(10);
 		while !(info.has_read(repo.path()) && info.has_read(plain.path())) {

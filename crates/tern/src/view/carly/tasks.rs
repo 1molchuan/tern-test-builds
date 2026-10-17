@@ -494,8 +494,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 		wake:    app
 			.carly
 			.wake
-			.clone()
-			.unwrap_or_else(|| std::sync::Arc::new(|| {})),
+			.clone(),
 		profile: Profile::Carly,
 	})
 	.map_err(|why| format!("check: {why}"))?;

@@ -31,6 +31,8 @@ use super::{
 	Body, Pane, Session,
 	hosts::{self, HostId},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::view::woken::Source;
 use crate::{
 	files::wire::{NOTE_PREFIX, note_id},
 	layout::{Axis, Dir},
@@ -1038,10 +1040,8 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn open_env(&mut self, pane: u64) -> Vec<(String, String)> {
 		use crate::daemon::open::{Listener, WINDOW_PANE_ENV, WINDOW_SOCKET_ENV};
-		if self.opens.is_none()
-			&& let Some(wake) = self.wake.clone()
-		{
-			self.opens = Listener::start(wake)
+		if self.opens.is_none() {
+			self.opens = Listener::start(self.waker_for(Source::Open))
 				.inspect_err(|error| {
 					tracing::warn!(error = %error, "cannot start window file-open listener");
 				})
@@ -1104,9 +1104,7 @@ impl Session {
 		};
 		request.pane = request.pane.map(|p| hosts::tagged(host, p));
 		self.relayed_opens.push((host, Incoming { request, reply }));
-		if let Some(wake) = &self.wake {
-			wake();
-		}
+		self.waker_for(Source::Open).wake();
 	}
 
 	/// The `tern open` requests the daemons relayed since the last call,

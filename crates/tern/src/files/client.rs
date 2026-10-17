@@ -29,7 +29,7 @@ use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 use parking_lot::Mutex;
 use stencil_files::proto::path_string;
 use stencil_textbuf::{ChangeSet, ot};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hub::{Access, Hub, Sink};
@@ -354,7 +354,7 @@ pub struct Files {
 	/// What the links heard: the host, the link's id, the news.
 	inbox:     Arc<Mutex<Vec<(HostId, u64, Inbound)>>>,
 	/// Wakes the window when an in-process hub answers.
-	wake:      Arc<Mutex<Option<Wake>>>,
+	wake:      stencil_thread::Later,
 	/// Documents by id.
 	docs:      HashMap<u64, Doc>,
 	/// Documents by host and hub handle.
@@ -389,7 +389,7 @@ impl Files {
 		Self {
 			links:     HashMap::new(),
 			inbox:     Arc::new(Mutex::new(Vec::new())),
-			wake:      Arc::new(Mutex::new(None)),
+			wake:      stencil_thread::Later::default(),
 			docs:      HashMap::new(),
 			by_handle: HashMap::new(),
 			tickets:   HashMap::new(),
@@ -402,7 +402,7 @@ impl Files {
 	/// How an in-process hub wakes the window (daemon links wake it
 	/// themselves).
 	pub fn set_wake(&self, wake: Wake) {
-		*self.wake.lock() = Some(wake);
+		self.wake.set(wake);
 	}
 
 	/// Host `host`'s files go through its daemon `client`, in place of any
@@ -424,14 +424,12 @@ impl Files {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
-		let (id, inbox, wake) = (self.ticket(), Arc::clone(&self.inbox), Arc::clone(&self.wake));
+		let (id, inbox, wake) = (self.ticket(), Arc::clone(&self.inbox), self.wake.clone());
 		let conn = hub.attach(
 			Access::Edit,
 			Sink::Values(Arc::new(move |reply| {
 				inbox.lock().push((host, id, Inbound::Reply(reply)));
-				if let Some(wake) = wake.lock().as_ref() {
-					wake();
-				}
+				Wake::Later(wake.clone()).wake();
 			})),
 		);
 		self

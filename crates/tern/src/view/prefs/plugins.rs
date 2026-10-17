@@ -231,14 +231,12 @@ fn install(app: &mut Tern) {
 		return;
 	}
 	let (tx, rx) = flume::bounded(1);
-	let wake = app.session.waker();
+	let wake = app.source_wake(crate::view::woken::Source::Prefs);
 	let spawned = stencil_thread::Builder::new("tern-plugin-install", stencil_thread::Qos::User)
 		.spawn(move || {
 			let result = crate::plugins::cli::install(&source, false).map_err(|e| e.to_string());
 			let _ = tx.send(result);
-			if let Some(wake) = wake {
-				wake();
-			}
+			wake.wake();
 		});
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the plugin install");

@@ -7,17 +7,15 @@ use std::{
 	alloc::{GlobalAlloc, Layout as AllocLayout, System},
 	cell::Cell,
 	rc::Rc,
-	sync::{
-		Arc,
-		atomic::{AtomicU64, Ordering},
-	},
+	sync::atomic::{AtomicU64, Ordering},
 };
 
 use stencil_editor::{
 	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Layout,
-	Mode, SaveRequest, Waker,
+	Mode, SaveRequest,
 };
 use stencil_textbuf::{Builder, Transaction, encoding};
+use stencil_thread::Wake;
 use stencil_ui::{
 	HasUi, InputEvent, Painter, Ui,
 	css::{Keyword as K, Property as P},
@@ -110,8 +108,8 @@ impl EditorHost for App {
 
 	fn action(&mut self, _id: u64, _action: FileAction) {}
 
-	fn waker(&self) -> Waker {
-		Arc::new(|| {})
+	fn waker(&self) -> Wake {
+		Wake::Noop
 	}
 
 	fn set_font_size(&mut self, _id: u64, px: u16) {
@@ -160,7 +158,7 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	const LINES: usize = 1_000_000;
 	let text = corpus(LINES);
 	let size = text.len() as u64;
-	let waker: Waker = Arc::new(|| {});
+	let waker: Wake = Wake::Noop;
 
 	// Open: document, mount, first frame painted.
 	let meta = FileMeta::new("bench.rs", Kind::Code, size, encoding::Meta::default(), false);

@@ -11,7 +11,7 @@ use std::{
 };
 
 use stencil_notebook::{
-	kernel::{FigureFormat, Process, Spec, Wake},
+	kernel::{FigureFormat, Process, Spec},
 	python::{self, Interpreter},
 };
 
@@ -34,7 +34,7 @@ pub fn start(
 	python: Option<PathBuf>,
 	dir: &Path,
 	figure: FigureFormat,
-	wake: Wake,
+	wake: stencil_thread::Wake,
 ) -> Result<(Process, PathBuf), String> {
 	let env = login_env();
 	let cwd = if dir.is_dir() {

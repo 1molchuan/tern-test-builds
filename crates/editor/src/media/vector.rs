@@ -11,12 +11,10 @@ use stencil_image::{
 	Limits, PixelRect,
 	svg::{Svg, system_fonts, usvg},
 };
+use stencil_thread::Wake;
 use stencil_ui::gfx;
 
-use crate::{
-	Waker,
-	work::{self, Budget, Handle, Task},
-};
+use crate::work::{self, Budget, Handle, Task};
 
 /// Parses SVG source and retains its drawing on a worker, with the
 /// installed fonts so its text draws.
@@ -97,7 +95,7 @@ impl Vector {
 
 	/// Returns the color under SVG point `at` at the shown scale, or asks
 	/// a worker for it (`None` until [`Self::probed`] lands the answer).
-	pub fn probe(&mut self, at: [f32; 2], scale: f32, wake: &Waker) -> Option<Rgba8> {
+	pub fn probe(&mut self, at: [f32; 2], scale: f32, wake: &Wake) -> Option<Rgba8> {
 		let [w, h] = self.svg.pixel_size(scale)?;
 		let size = self.size();
 		let px = ((at[0] / size[0] * w as f32) as u32).min(w - 1);
@@ -109,7 +107,7 @@ impl Vector {
 		if self.probe.as_ref().is_none_or(|(p, _)| *p != pixel) {
 			self.probe = Some((
 				pixel,
-				work::spawn(PixelTask { svg: Arc::clone(&self.svg), pixel }, Arc::clone(wake)),
+				work::spawn(PixelTask { svg: Arc::clone(&self.svg), pixel }, wake.clone()),
 			));
 		}
 		None

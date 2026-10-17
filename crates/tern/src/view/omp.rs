@@ -26,7 +26,7 @@ use stencil_kit::{
 	prefs::{actions, section as prefs_section},
 };
 use stencil_ui::{Component, NodeId, ui};
-use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, Wake};
+use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, git::pathpick::tilde};
 use crate::omp::{Busy, Manager, OfferKind, Origin, Other, Report, Source, Theirs, Via};
@@ -76,7 +76,7 @@ pub const fn launch(app: &mut Tern) {
 }
 
 /// Starts the manager in a desktop window; elsewhere nothing.
-pub fn start(app: &mut Tern, wake: Wake) {
+pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	if !app.omp.applies || app.omp.manager.is_some() {
 		return;
 	}

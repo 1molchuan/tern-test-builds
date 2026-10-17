@@ -1,7 +1,7 @@
 //! The agent's process and the NDJSON JSON-RPC between us: one JSON object
 //! per line each way, over its stdin and stdout.
 //!
-//! [`spawn`] starts the agent and three threads: a writer that sends what
+//! [`spawn`] starts the agent and three I/O tasks: a writer that sends what
 //! [`Connection::request`], [`Connection::notify`] and
 //! [`Connection::respond`] queue, in order; a reader that sorts stdout's
 //! lines into [`Incoming`] messages; and one that keeps the last lines of
@@ -18,27 +18,29 @@
 
 use std::{
 	collections::VecDeque,
-	io::{self, BufRead as _, BufReader, Write as _},
-	process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, ExitStatus, Stdio},
+	io,
+	process::{Command, ExitStatus, Stdio},
 	sync::{
 		Arc,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{
+	Qos, Wake,
+	process::{read_lines, reap},
+};
+use tokio::{
+	io::AsyncWriteExt as _,
+	process::{Child, ChildStderr, ChildStdin, ChildStdout},
+};
 
 use crate::traffic::{self, Direction, Recorder};
-
-/// Pokes the caller's thread to call [`Connection::take`] (through
-/// [`Client::poll`](crate::Client::poll)); called from other threads.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// How long a dropped agent gets to exit after its stdin closes, and an agent
 /// that closed its stdout gets before it is killed.
@@ -50,9 +52,6 @@ const STDERR_LINES: usize = 40;
 /// How long the end waits for stderr's last lines once stdout closed: a
 /// process the agent started may hold stderr open for longer.
 const STDERR_SETTLE: Duration = Duration::from_secs(1);
-
-/// How often [`reap`] looks whether the agent exited.
-const REAP_POLL: Duration = Duration::from_millis(20);
 
 /// The JSON-RPC version every message carries.
 const JSONRPC: &str = "2.0";
@@ -108,15 +107,6 @@ pub enum SpawnError {
 		#[source]
 		source:  io::Error,
 	},
-	/// A thread that talks to it did not start.
-	#[error("couldn't start a thread for {program}: {source}")]
-	Thread {
-		/// The program, as the command named it.
-		program: String,
-		/// What the system said.
-		#[source]
-		source:  io::Error,
-	},
 }
 
 /// A message from the agent.
@@ -160,7 +150,7 @@ pub struct Connection {
 	out:    Sender<Vec<u8>>,
 	/// The id of the next request.
 	next:   AtomicU64,
-	/// What the threads hand over.
+	/// What the I/O tasks hand over.
 	shared: Arc<Shared>,
 	/// Never sent on: disconnects once the reader is done reaping the agent
 	/// after its stdout closed, which [`Connection::shutdown`] waits for when
@@ -168,7 +158,7 @@ pub struct Connection {
 	reaped: Receiver<()>,
 }
 
-/// Shared with the threads.
+/// Shared with the I/O tasks.
 struct Shared {
 	/// Messages since the last [`Connection::take`].
 	inbox:   Mutex<Vec<Incoming>>,
@@ -198,14 +188,18 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 	stencil_platform::console::windowless(&mut command);
 	#[cfg(unix)]
 	detach(&mut command);
-	let mut child = command
+	let runtime = stencil_thread::io(Qos::User);
+	let _guard = runtime.enter();
+	let mut child = tokio::process::Command::from(command)
 		.spawn()
 		.map_err(|source| SpawnError::Program { program: program.clone(), source })?;
 	let (Some(stdin), Some(stdout), Some(stderr)) =
 		(child.stdin.take(), child.stdout.take(), child.stderr.take())
 	else {
-		let _ = child.kill();
-		let _ = child.wait();
+		let _ = child.start_kill();
+		stencil_thread::io(Qos::Background).spawn(async move {
+			let _ = child.wait().await;
+		});
 		let source = io::Error::other("its pipes are missing");
 		return Err(SpawnError::Program { program, source });
 	};
@@ -214,21 +208,11 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 		inbox: Mutex::default(),
 		child: Mutex::new(Some(child)),
 		stderr: Mutex::default(),
-		traffic: Recorder::from_env(Arc::clone(&wake)),
+		traffic: Recorder::from_env(wake.clone()),
 		wake,
 	});
 	let (out, lines) = flume::unbounded();
-	let reaped = match start_threads(&shared, stdin, stdout, stderr, lines) {
-		Ok(reaped) => reaped,
-		Err(source) => {
-			let child = shared.child.lock().take();
-			if let Some(mut child) = child {
-				let _ = child.kill();
-				let _ = child.wait();
-			}
-			return Err(SpawnError::Thread { program, source });
-		},
-	};
+	let reaped = start_tasks(&shared, stdin, stdout, stderr, lines);
 	Ok(Connection { out, next: AtomicU64::new(0), shared, reaped })
 }
 
@@ -273,28 +257,28 @@ fn detach(command: &mut Command) {
 	}
 }
 
-/// Starts the stderr, reader and writer threads; the returned receiver
+/// Starts the stderr, reader and writer tasks; the returned receiver
 /// disconnects once the reader is done reaping the agent.
-fn start_threads(
+fn start_tasks(
 	shared: &Arc<Shared>,
 	stdin: ChildStdin,
 	stdout: ChildStdout,
 	stderr: ChildStderr,
 	lines: Receiver<Vec<u8>>,
-) -> io::Result<Receiver<()>> {
-	// The stderr thread drops `said` when stderr ends, which the reader
+) -> Receiver<()> {
+	// The stderr task drops `said` when stderr ends, which the reader
 	// waits for (a while) before it reports the end.
 	let (said, ended) = flume::bounded::<()>(0);
 	// The reader drops `done` once it reaped the agent, which a shutdown
 	// that found the agent taken waits for.
 	let (done, reaped) = flume::bounded::<()>(0);
 	let keeper = Arc::clone(shared);
-	Builder::new("acp-stderr", Qos::User).spawn(move || keep_stderr(stderr, &keeper, said))?;
+	stencil_thread::io(Qos::User).spawn(async move { keep_stderr(stderr, &keeper, said).await });
 	let reader = Arc::clone(shared);
-	Builder::new("acp-reader", Qos::User).spawn(move || read(stdout, &reader, &ended, done))?;
+	stencil_thread::io(Qos::User).spawn(async move { read(stdout, &reader, &ended, done).await });
 	let writer = Arc::clone(shared);
-	Builder::new("acp-writer", Qos::User).spawn(move || write(stdin, &lines, &writer))?;
-	Ok(reaped)
+	stencil_thread::io(Qos::User).spawn(async move { write(stdin, &lines, &writer).await });
+	reaped
 }
 
 impl Connection {
@@ -358,7 +342,7 @@ impl Connection {
 
 impl Connection {
 	/// Closes the agent's stdin and waits up to [`GRACE`] for it to exit,
-	/// then kills it: unlike drop, which reaps on a detached thread, the
+	/// then kills it: unlike drop, which reaps on a background I/O task, the
 	/// agent is gone when this returns, also when the reader was already
 	/// reaping it because it closed its stdout.
 	pub fn shutdown(mut self) {
@@ -368,7 +352,11 @@ impl Connection {
 		drop(std::mem::replace(&mut self.out, closed));
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			let status = reap(child);
+			let (done, waited) = flume::bounded(1);
+			stencil_thread::io(Qos::Background).spawn(async move {
+				let _ = done.send_async(reap(child, GRACE).await.ok()).await;
+			});
+			let status = waited.recv().ok().flatten();
 			tracing::debug!(?status, "agent shut down");
 		} else {
 			// Only the reader takes it while the connection lives: it closed
@@ -386,7 +374,7 @@ impl Drop for Connection {
 		// closes stdin; a writer stuck on a full pipe is unstuck by the kill.
 		let child = self.shared.child.lock().take();
 		if let Some(child) = child {
-			let _ = Builder::new("acp-reap", Qos::Background).spawn(move || reap(child));
+			stencil_thread::io(Qos::Background).spawn(reap(child, GRACE));
 		}
 	}
 }
@@ -431,14 +419,14 @@ impl Shared {
 	/// Queues `incoming` and wakes the caller.
 	fn push(&self, incoming: Incoming) {
 		self.inbox.lock().push(incoming);
-		(self.wake)();
+		self.wake.wake();
 	}
 }
 
-/// The writer thread: records each queued line, then writes it and `\n`,
+/// The writer task: records each queued line, then writes it and `\n`,
 /// until the connection drops or stdin breaks; stdin closes when it returns.
-fn write(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>, shared: &Shared) {
-	for mut line in lines {
+async fn write(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>, shared: &Shared) {
+	while let Ok(mut line) = lines.recv_async().await {
 		// Parsed here, off the caller's thread, and dropped before the write.
 		let message = serde_json::from_slice::<Value>(&line).ok();
 		shared
@@ -446,31 +434,25 @@ fn write(mut stdin: ChildStdin, lines: &Receiver<Vec<u8>>, shared: &Shared) {
 			.record(Direction::Out, &line, message.as_ref());
 		drop(message);
 		line.push(b'\n');
-		if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+		if stdin.write_all(&line).await.is_err() || stdin.flush().await.is_err() {
 			// The reader reports the end.
 			return;
 		}
 	}
 }
 
-/// The reader thread: stdout's lines as messages, then the end; `reaped`
+/// The reader task: stdout's lines as messages, then the end; `reaped`
 /// drops once the agent is reaped.
-fn read(stdout: ChildStdout, shared: &Shared, stderr_ended: &Receiver<()>, reaped: Sender<()>) {
-	let mut reader = BufReader::new(stdout);
-	let mut line = Vec::new();
-	loop {
-		line.clear();
-		match reader.read_until(b'\n', &mut line) {
-			Ok(0) => break,
-			Ok(_) => {},
-			Err(error) => {
-				tracing::warn!(%error, "couldn't read the agent's output");
-				break;
-			},
-		}
+async fn read(
+	stdout: ChildStdout,
+	shared: &Shared,
+	stderr_ended: &Receiver<()>,
+	reaped: Sender<()>,
+) {
+	let result = read_lines(stdout, |line| {
 		let text = line.trim_ascii();
 		if text.is_empty() {
-			continue;
+			return Ok(());
 		}
 		match serde_json::from_slice::<Value>(text) {
 			Ok(message) => {
@@ -484,33 +466,46 @@ fn read(stdout: ChildStdout, shared: &Shared, stderr_ended: &Receiver<()>, reape
 				tracing::warn!(%error, bytes = text.len(), "the agent printed a line that is not JSON");
 			},
 		}
+		Ok(())
+	})
+	.await;
+	if let Err(error) = result {
+		tracing::warn!(%error, "couldn't read the agent's output");
 	}
 	// `None` when the connection shut down or dropped first and reaps it
 	// itself.
 	let child = shared.child.lock().take();
-	let status = child.and_then(reap);
+	let status = match child {
+		Some(child) => {
+			let (done, waited) = flume::bounded(1);
+			stencil_thread::io(Qos::Background).spawn(async move {
+				let _ = done.send_async(reap(child, GRACE).await.ok()).await;
+			});
+			waited.recv_async().await.ok().flatten()
+		},
+		None => None,
+	};
 	// The agent is gone: a shutdown waiting on this reap may return.
 	drop(reaped);
-	let _ = stderr_ended.recv_timeout(STDERR_SETTLE);
+	let _ = tokio::time::timeout(STDERR_SETTLE, stderr_ended.recv_async()).await;
 	let stderr = shared.stderr.lock().iter().cloned().collect();
 	tracing::debug!(?status, "agent ended");
 	shared.push(Incoming::Closed { status, stderr });
 }
 
-/// The stderr thread: keeps the last [`STDERR_LINES`] lines; `said` drops
+/// The stderr task: keeps the last [`STDERR_LINES`] lines; `said` drops
 /// when stderr ends.
-fn keep_stderr(stderr: ChildStderr, shared: &Shared, said: Sender<()>) {
-	let mut reader = BufReader::new(stderr);
-	let mut line = Vec::new();
-	while matches!(reader.read_until(b'\n', &mut line), Ok(1..)) {
-		let text = String::from_utf8_lossy(&line).trim_end().to_owned();
-		line.clear();
+async fn keep_stderr(stderr: ChildStderr, shared: &Shared, said: Sender<()>) {
+	let _ = read_lines(stderr, |line| {
+		let text = String::from_utf8_lossy(line).trim_end().to_owned();
 		let mut kept = shared.stderr.lock();
 		if kept.len() == STDERR_LINES {
 			kept.pop_front();
 		}
 		kept.push_back(text);
-	}
+		Ok(())
+	})
+	.await;
 	drop(said);
 }
 
@@ -565,33 +560,20 @@ fn response(id: &Value, fields: &mut Map<String, Value>) -> Option<Incoming> {
 	Some(Incoming::Response { id, result })
 }
 
-/// Waits up to [`GRACE`] for `child` to exit, then kills it; how it exited.
-fn reap(mut child: Child) -> Option<ExitStatus> {
-	let deadline = Instant::now() + GRACE;
-	while Instant::now() < deadline {
-		match child.try_wait() {
-			Ok(Some(status)) => return Some(status),
-			Ok(None) => thread::sleep(REAP_POLL),
-			Err(error) => {
-				tracing::warn!(%error, "couldn't wait for the agent");
-				break;
-			},
-		}
-	}
-	let _ = child.kill();
-	child.wait().ok()
-}
-
 #[cfg(all(test, unix))]
 mod tests {
+	use std::{thread, time::Instant};
+
 	use super::*;
+
+	const REAP_POLL: Duration = Duration::from_millis(20);
 
 	#[test]
 	fn shutdown_waits_for_the_reader_reaping_an_agent_that_closed_its_stdout() {
 		// Says its pid on stderr, closes stdout and stays.
 		let mut command = Command::new("sh");
 		command.args(["-c", "echo $$ >&2; exec >&-; exec sleep 30"]);
-		let conn = spawn(command, Arc::new(|| {})).unwrap();
+		let conn = spawn(command, Wake::Noop).unwrap();
 		let deadline = Instant::now() + Duration::from_secs(10);
 		let pid = loop {
 			let said = conn.stderr_tail();
@@ -617,13 +599,13 @@ mod tests {
 	fn the_agent_leads_a_process_group_of_its_own() {
 		let mut command = Command::new("sh");
 		command.args(["-c", "exec sleep 30"]);
-		let conn = spawn(command, Arc::new(|| {})).unwrap();
+		let conn = spawn(command, Wake::Noop).unwrap();
 		let pid = conn
 			.shared
 			.child
 			.lock()
 			.as_ref()
-			.map(|child| libc::pid_t::try_from(child.id()).unwrap())
+			.map(|child| libc::pid_t::try_from(child.id().unwrap()).unwrap())
 			.expect("the agent runs");
 		// SAFETY: `getpgid` only reads the group of our own unreaped child.
 		let group = unsafe { libc::getpgid(pid) };

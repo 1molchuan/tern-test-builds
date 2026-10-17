@@ -152,6 +152,7 @@ pub mod vrows;
 pub mod vtabs;
 pub mod window;
 pub mod windows;
+pub(crate) mod woken;
 // The app's command line, scenarios and world commands: native binaries only.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod world;
@@ -167,6 +168,7 @@ use stencil_ui::{
 };
 use web_time::Instant;
 
+use self::woken::{Source, Sources, Woken};
 use crate::{
 	session::{Polled, Session},
 	settings::{LinkClick, LinkTarget, ThemePref},
@@ -341,6 +343,8 @@ pub struct Tern {
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
 	pub launch:         window::Launch,
+	/// Pending wake producers, shared with callbacks installed on workers.
+	woken:              Option<Woken>,
 	/// When the timer re-polling for a held synchronized update fires, so one
 	/// timer covers every pane's hold ([`Self::wake_for_sync`]).
 	pub sync_wake:      Option<Instant>,
@@ -527,6 +531,7 @@ impl Tern {
 			phone: phone::Phone::default(),
 			softkeys: softkeys::SoftKeys::default(),
 			launch: window::Launch::default(),
+			woken: None,
 			sync_wake: None,
 			screens_stale: false,
 			sessions: sessions::Sessions::default(),
@@ -743,20 +748,26 @@ impl Tern {
 		}
 	}
 
-	/// Applies terminal output and re-renders what changed: output alone
-	/// re-syncs only the views that show screens ([`Self::render_screens`]).
+	/// Polls every module for input and timers; output alone re-syncs only
+	/// the views that show screens ([`Self::render_screens`]).
 	pub fn poll(&mut self) {
-		self.poll_then(Self::render_screens);
+		self.poll_then(Sources::all(), Self::render_screens);
 	}
 
-	/// [`Self::poll`] for a window wake: output alone marks the screens'
-	/// views stale for the frame the wake asks for, whose tick re-renders
-	/// them once ([`Self::render_stale_screens`]). A program streaming output
-	/// wakes the window far more often than it draws, and re-rendering the
-	/// grids per wake would spend the window's time on rows the next wake
-	/// replaces before any frame shows them.
+	/// Gives a view-owned job its own source, retaining headless session wakes.
+	fn source_wake(&self, source: Source) -> stencil_thread::Wake {
+		self
+			.woken
+			.as_ref()
+			.map_or_else(|| self.session.waker_for(source), |woken| woken.tagged(source))
+	}
+
+	/// Drains woken producers and shared consumers, deferring screen-only
+	/// renders until the next frame ([`Self::render_stale_screens`]).
+	/// Untagged refreshes retain a full poll.
 	pub fn poll_deferred(&mut self) {
-		self.poll_then(|app| app.screens_stale = true);
+		let sources = self.woken.as_ref().map_or(Sources::all(), Woken::take);
+		self.poll_then(sources, |app| app.screens_stale = true);
 	}
 
 	/// Re-renders the screens' views when output left them stale.
@@ -766,64 +777,133 @@ impl Tern {
 		}
 	}
 
-	/// Applies terminal output and the other modules' news; output that
-	/// changed nothing but screens goes to `screens`.
-	fn poll_then(&mut self, screens: fn(&mut Self)) {
+	/// Drains selected producers and cross-fed consumers in dependency order.
+	fn poll_then(&mut self, sources: Sources, screens: fn(&mut Self)) {
 		let _span = tracing::trace_span!("view_poll").entered();
-		picker::poll(self);
-		crumbs::poll(self);
-		files::poll(self);
-		palette::poll(self);
-		file::poll(self);
-		procs::poll(self);
-		screen::poll(self);
+		#[cfg(target_arch = "wasm32")]
+		if sources.has(Source::WebFonts) {
+			crate::web::fonts::land(self);
+		}
+		if sources.has(Source::Git) && self.session.poll_git() {
+			self.render();
+		}
+		if sources.has(Source::Picker) || sources.has(Source::Browse) {
+			picker::poll(self);
+		}
+		if sources.has(Source::Browse) {
+			crumbs::poll(self);
+		}
+		if sources.has(Source::FileTree) {
+			files::poll(self);
+		}
+		if sources.has(Source::Palette) || sources.has(Source::Browse) {
+			palette::poll(self);
+		}
+		if sources.has(Source::Files) {
+			file::poll(self);
+		}
+		if sources.has(Source::Procs) {
+			procs::poll(self);
+		}
+		if sources.has(Source::Screen) {
+			screen::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
-		scan::poll(self);
-		git::poll(self);
-		sqlite::poll(self);
-		notebook::poll(self);
-		board::poll(self);
-		canvas::poll(self);
-		profiler::poll(self);
-		termlinks::poll(self);
+		if sources.has(Source::Scan) {
+			scan::poll(self);
+		}
+		if sources.has(Source::Git) || sources.has(Source::Files) {
+			git::poll(self);
+		}
+		if sources.has(Source::Sqlite) || sources.has(Source::Files) {
+			sqlite::poll(self);
+		}
+		// These views consume file-service handles after file::poll applied
+		// the hub replies, as well as their own worker results.
+		if sources.has(Source::Notebooks) || sources.has(Source::Files) {
+			notebook::poll(self);
+		}
+		if sources.has(Source::Files) {
+			board::poll(self);
+		}
+		if sources.has(Source::Canvases) {
+			canvas::poll(self);
+		}
+		if sources.has(Source::Profiles) || sources.has(Source::Files) {
+			profiler::poll(self);
+		}
+		if sources.has(Source::Termlinks) || sources.has(Source::Files) {
+			termlinks::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
-		hosts::poll(self);
+		if sources.has(Source::Hosts) {
+			hosts::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
-		open::poll(self);
+		if sources.has(Source::Open) {
+			open::poll(self);
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		gate::poll(self);
+		if sources.has(Source::Gate) {
+			gate::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
-		picture::poll(self);
+		if sources.has(Source::Picture) {
+			picture::poll(self);
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		update::poll(self);
+		if sources.has(Source::Update) {
+			update::poll(self);
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		omp::poll(self);
+		if sources.has(Source::Omp) {
+			omp::poll(self);
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		cloud::poll(self);
+		if sources.has(Source::Cloud) || sources.has(Source::Gate) {
+			// Signing in can start the Stencil keeper without a cloud reply.
+			cloud::poll(self);
+		}
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		cloud_env::poll(self);
+		if sources.has(Source::CloudEnv) {
+			cloud_env::poll(self);
+		}
 		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-		pair::poll(self);
+		if sources.has(Source::Pair) {
+			pair::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
-		upload::poll(self);
+		if sources.has(Source::Upload) {
+			upload::poll(self);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);
-		carly::poll(self);
-		if runs::poll(self) {
+		if sources.has(Source::Carly) {
+			carly::poll_news(self);
+		}
+		if sources.has(Source::Runs) && runs::poll(self) {
 			screens(self);
 		}
-		match self.session.poll() {
-			Polled::State => self.render(),
-			Polled::Screens => screens(self),
-			Polled::Nothing => {},
+		if sources.has(Source::Session) {
+			match self.session.poll() {
+				Polled::State => self.render(),
+				Polled::Screens => screens(self),
+				Polled::Nothing => {},
+			}
 		}
-		// Read git objects land in the repositories' poll just above.
+		// Shared checks consume state changed by any producer. Carly's agent
+		// traffic is source-gated above; her tool waits can depend on PTYs,
+		// browser scripts or files and must see every drain.
+		carly::poll_shared(self);
+		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		prefs::poll(self);
+		if sources.has(Source::Prefs) {
+			prefs::poll(self);
+		}
 		if self.session.take_window_reload() {
 			crate::plugins::reload(self);
 		}

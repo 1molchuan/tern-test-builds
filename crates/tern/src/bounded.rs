@@ -3,12 +3,15 @@
 //! too much is killed; either way it is reaped before [`output`] returns.
 //! One that fails says so with the start of what it wrote to standard
 //! error ([`head`]).
+//! Child pipes and exit notifications share the user-QoS I/O runtime;
+//! callers wait synchronously for its result, never on that runtime's thread.
 
 use std::{
-	io::{Read as _, Write as _},
 	process::{Command, Stdio},
 	time::{Duration, Instant},
 };
+
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// Why [`output`] has no output.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,8 +49,25 @@ pub fn head(out: &[u8]) -> String {
 /// closed; with `None` the input is null. Either way the child is reaped
 /// before this returns.
 pub fn output(
-	mut command: Command,
+	command: Command,
 	input: Option<&[u8]>,
+	deadline: Instant,
+	limit: usize,
+) -> Result<Vec<u8>, Bounded> {
+	let input = input.map(<[u8]>::to_vec);
+	let (tx, rx) = flume::bounded(1);
+	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		let result = run(command, input, deadline, limit).await;
+		let _ = tx.send(result);
+	});
+	rx.recv()
+		.unwrap_or_else(|_| Err(Bounded::Failed("timed out".to_owned())))
+}
+
+/// Drive the child and its pipes without blocking the shared I/O thread.
+async fn run(
+	command: Command,
+	input: Option<Vec<u8>>,
 	deadline: Instant,
 	limit: usize,
 ) -> Result<Vec<u8>, Bounded> {
@@ -57,6 +77,7 @@ pub fn output(
 	} else {
 		Stdio::null()
 	};
+	let mut command = tokio::process::Command::from(command);
 	let mut child = match command
 		.stdin(stdin)
 		.stdout(Stdio::piped())
@@ -67,92 +88,79 @@ pub fn output(
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Bounded::NotFound),
 		Err(error) => return Err(Bounded::Failed(error.to_string())),
 	};
-	let Some(mut stdout) = child.stdout.take() else {
-		let _ = child.kill();
-		let _ = child.wait();
+	let Some(stdout) = child.stdout.take() else {
+		let _ = child.kill().await;
+		let _ = child.wait().await;
 		return Err(failed("no output pipe"));
 	};
-	// Its head kept, the rest drained (a child blocked on a full pipe
-	// would only run late); it ends as standard output does.
-	let errors = child.stderr.take().map(|mut stderr| {
-		let (tx, rx) = flume::bounded(1);
-		stencil_thread::Builder::new("tern-bounded-errors", stencil_thread::Qos::User)
-			.spawn(move || {
-				let mut head = Vec::new();
-				let _ = std::io::Read::take(&mut stderr, ERROR_HEAD).read_to_end(&mut head);
-				let _ = std::io::copy(&mut stderr, &mut std::io::sink());
-				let _ = tx.send(head);
-			})
-			.map(|_| rx)
-	});
-	let (tx, rx) = flume::unbounded();
-	// The reader ends at end of output: at exit, or when the child is
-	// killed below.
-	let reader = stencil_thread::Builder::new("tern-bounded-output", stencil_thread::Qos::User)
-		.spawn(move || {
+	let stderr = child.stderr.take();
+	let stdin = child.stdin.take();
+	// Keep the head, but drain the rest so a full error pipe cannot stall the
+	// child.
+	let errors = async move {
+		let mut head = Vec::new();
+		if let Some(mut stderr) = stderr {
+			let _ = (&mut stderr).take(ERROR_HEAD).read_to_end(&mut head).await;
+			let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+		}
+		head
+	};
+	// Input must progress alongside output: a child may answer before reading it
+	// all.
+	let writer = async move {
+		if let (Some(input), Some(mut stdin)) = (input, stdin) {
+			let _ = stdin.write_all(&input).await;
+			let _ = stdin.flush().await;
+		}
+	};
+	tokio::pin!(errors, writer);
+	let mut said = None;
+	let mut written = false;
+	let result = {
+		let operation = async {
 			let mut out = Vec::new();
 			let take = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-			let result = std::io::Read::take(&mut stdout, take)
+			stdout
+				.take(take)
 				.read_to_end(&mut out)
-				.map(|_| out);
-			let _ = tx.send(result);
-		});
-	// Written on its own thread: a child that answers before reading all
-	// of its input would otherwise deadlock against a full pipe.
-	let writer = match (input, child.stdin.take()) {
-		(Some(input), Some(mut stdin)) => {
-			let input = input.to_vec();
-			stencil_thread::Builder::new("tern-bounded-input", stencil_thread::Qos::User)
-				.spawn(move || {
-					let _ = stdin.write_all(&input);
-					let _ = stdin.flush();
-				})
-				.map(Some)
-		},
-		_ => Ok(None),
-	};
-	let output = match (reader, writer) {
-		(Err(error), _) | (_, Err(error)) => Err(Bounded::Failed(error.to_string())),
-		(Ok(_), Ok(_)) => match remaining(deadline).map(|left| rx.recv_timeout(left)) {
-			Some(Ok(Ok(out))) if out.len() <= limit => Ok(out),
-			Some(Ok(Ok(_))) => Err(failed("too much output")),
-			Some(Ok(Err(error))) => Err(Bounded::Failed(error.to_string())),
-			Some(Err(_)) | None => Err(failed("timed out")),
-		},
-	};
-	if output.is_err() {
-		let _ = child.kill();
-		let _ = child.wait();
-		return output;
-	}
-	loop {
-		match child.try_wait() {
-			Ok(Some(status)) if status.success() => return output,
-			Ok(Some(status)) => {
-				let said = errors
-					.and_then(Result::ok)
-					.and_then(|rx| rx.recv_timeout(ERROR_GRACE).ok())
-					.filter(|said| !said.trim_ascii().is_empty());
-				return Err(Bounded::Failed(match said {
-					Some(said) => format!("{status}: {}", head(&said)),
-					None => status.to_string(),
-				}));
-			},
-			Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
-			Ok(None) | Err(_) => {
-				let _ = child.kill();
-				let _ = child.wait();
-				return Err(failed("timed out"));
-			},
+				.await
+				.map_err(|error| Bounded::Failed(error.to_string()))?;
+			if out.len() > limit {
+				return Err(failed("too much output"));
+			}
+			let status = child.wait().await.map_err(|_| failed("timed out"))?;
+			Ok((out, status))
+		};
+		let operation = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), operation);
+		tokio::pin!(operation);
+		loop {
+			tokio::select! {
+				result = &mut operation => break result.unwrap_or_else(|_| Err(failed("timed out"))),
+				head = &mut errors, if said.is_none() => said = Some(head),
+				() = &mut writer, if !written => written = true,
+			}
 		}
+	};
+	let (out, status) = match result {
+		Ok(result) => result,
+		Err(error) => {
+			let _ = child.kill().await;
+			let _ = child.wait().await;
+			return Err(error);
+		},
+	};
+	if status.success() {
+		return Ok(out);
 	}
-}
-
-/// The time left until `deadline`; none once it passed.
-fn remaining(deadline: Instant) -> Option<Duration> {
-	deadline
-		.checked_duration_since(Instant::now())
-		.filter(|d| !d.is_zero())
+	let said = match said {
+		Some(head) => Some(head),
+		None => tokio::time::timeout(ERROR_GRACE, &mut errors).await.ok(),
+	}
+	.filter(|said| !said.trim_ascii().is_empty());
+	Err(Bounded::Failed(match said {
+		Some(said) => format!("{status}: {}", head(&said)),
+		None => status.to_string(),
+	}))
 }
 
 #[cfg(test)]

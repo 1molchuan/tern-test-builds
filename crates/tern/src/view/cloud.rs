@@ -30,7 +30,7 @@ use std::{
 
 use stencil_kit::ToastLevel;
 use stencil_ui::{NodeId, TimerId, ui};
-use stencil_window::{CommandError, Settle, Wake, grammar::Grammar};
+use stencil_window::{CommandError, Settle, grammar::Grammar};
 
 use super::{Tern, ask, gate, inbox};
 use crate::{
@@ -55,7 +55,7 @@ use crate::{
 /// The window's cloud jobs, saved machines and progress pills.
 #[derive(Default)]
 pub struct View {
-	wake:      Option<Wake>,
+	wake:      stencil_thread::Wake,
 	job:       Option<Job>,
 	back:      Option<crate::cloud::back::Job>,
 	returning: Option<(u64, bool, Machine)>,
@@ -121,8 +121,8 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// Loads saved machines and starts their keepers once the window can be woken.
-pub fn attach(app: &mut Tern, wake: Wake) {
-	app.cloud.wake = Some(wake);
+pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
+	app.cloud.wake = wake;
 	match Store::load() {
 		Ok(store) => {
 			app.cloud.machines = store.records().to_vec();
@@ -155,9 +155,7 @@ fn provider_for(
 }
 
 fn start_keepers(app: &mut Tern) {
-	let Some(wake) = app.cloud.wake.clone() else {
-		return;
-	};
+	let wake = app.cloud.wake.clone();
 	let mut ids: Vec<ProviderId> = app
 		.cloud
 		.machines
@@ -278,9 +276,7 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 			return;
 		},
 	};
-	let Some(wake) = app.cloud.wake.clone() else {
-		return;
-	};
+	let wake = app.cloud.wake.clone();
 	let order = crate::cloud::back::Order {
 		machine: machine.clone(),
 		provider,
@@ -416,9 +412,7 @@ pub fn send(app: &mut Tern, id: u64) {
 		);
 		return;
 	};
-	let Some(wake) = app.cloud.wake.clone() else {
-		return;
-	};
+	let wake = app.cloud.wake.clone();
 	let order = Order {
 		plan,
 		provider,
@@ -531,9 +525,7 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 		);
 		return;
 	};
-	let Some(wake) = app.cloud.wake.clone() else {
-		return;
-	};
+	let wake = app.cloud.wake.clone();
 	let home = crate::session::home_dir();
 	let order = Order {
 		plan: crate::cloud::discover::plan(&root, Some(home.as_path())),
@@ -578,12 +570,10 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 /// # Errors
 /// The draft can't be read: no provider or no reading thread.
 fn follow(app: &mut Tern, machine: &Machine, discovered: Discovered) -> Result<(), String> {
-	let poller = match (provider_for(app, &machine.provider), app.cloud.wake.clone()) {
-		(Ok(provider), Some(wake)) => {
-			Poller::start(provider.client, discovered.envd, wake).map_err(|e| e.to_string())
-		},
-		(Err(error), _) => Err(error.to_string()),
-		(_, None) => Err(String::from("The window can't be woken")),
+	let poller = match provider_for(app, &machine.provider) {
+		Ok(provider) => Poller::start(provider.client, discovered.envd, app.cloud.wake.clone())
+			.map_err(|e| e.to_string()),
+		Err(error) => Err(error.to_string()),
 	};
 	if let Err(error) = &poller {
 		tracing::warn!(%error, "cannot read the cloud environment draft");

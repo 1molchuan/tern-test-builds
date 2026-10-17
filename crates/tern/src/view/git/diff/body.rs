@@ -264,7 +264,10 @@ impl Hl {
 	/// Starts a job for `path`.
 	fn start(app: &Tern, path: &str, source: HlSource) -> Self {
 		Self {
-			job: Job::start(Grammar::Path(path.to_owned()), app.session.repos.waker().callback()),
+			job: {
+				let wake = stencil_thread::Wake::Later(app.session.repos.waker().clone());
+				Job::start(Grammar::Path(path.to_owned()), wake)
+			},
 			source,
 			sides: [Lines::default(), Lines::default()],
 			rows: Vec::new(),

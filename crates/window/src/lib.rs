@@ -230,8 +230,6 @@ pub mod webcall;
 mod webviews;
 mod window;
 
-use std::sync::Arc;
-
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::{App, CommandError, Companion, Mode, Settle, fixture_root};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
@@ -258,6 +256,7 @@ pub use stencil_platform::{
 	Role, RoleItem, SaveDialog, ShareData, ShareMenu, Sound, Submenu, SubmenuKind, Tray, UrlScheme,
 	WindowOptions,
 };
+use stencil_thread::Wake;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
 pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
@@ -268,10 +267,6 @@ pub use window::{open, open_app};
 
 /// The first document's name for the control protocol's `target` command.
 pub const MAIN: &str = "main";
-
-/// Wakes a driver from any thread: its document's [`Doc::refresh`] runs on
-/// the UI thread soon after.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A document and its app-side behavior, run by [`DocWindow`] and
 /// [`Session`].
@@ -292,7 +287,8 @@ pub trait Doc: HasUi + 'static {
 	fn gpu_hung(&mut self, _info: &stencil_ui::gfx::GpuInfo, _hangs: u64) {}
 
 	/// How to wake the driver from worker threads or other windows. Called
-	/// once, before the first frame.
+	/// once, before the first frame. Calling the wake from any thread schedules
+	/// this document's [`Doc::refresh`] on the UI thread soon after.
 	fn waker(&mut self, _wake: Wake) {}
 
 	/// The window exists (host services are available, other windows can be

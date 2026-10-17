@@ -79,5 +79,5 @@ pub mod view;
 
 pub use agent::{Core, Cx, Inspector, Level, Log};
 pub use link::{DrawerTab, Link, Model, Request, SideTab, Tab, View};
-pub use target::{Clock, FrameStats, Media, Target, Wake};
+pub use target::{Clock, FrameStats, Media, Target};
 pub use view::{Devtools, Effect};

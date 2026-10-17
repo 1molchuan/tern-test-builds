@@ -43,8 +43,9 @@
 //! site rebinding its name to this host rides no one's tailnet login. Hops
 //! claimed in a browser's hello are replaced, as the network service does.
 //!
-//! Each connection runs on a thread of its own; at most 64 are before
-//! authentication at once, each given 10 s to send its request.
+//! Connections share the user I/O runtime; at most 64 are before
+//! authentication at once, each given 10 s to send its request. File access,
+//! font loading and synchronous daemon calls run on its blocking pool.
 //!
 //! `serve` refuses to start while the user turned sharing off
 //! ([`crate::settings::Settings::share_sessions`]); one already serving
@@ -58,8 +59,8 @@ mod ws;
 use std::os::unix::fs::PermissionsExt as _;
 use std::{
 	fs::{self, File},
-	io::{self, BufRead as _, BufReader, Read as _, Write as _},
-	net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
+	io::{self, Read as _, Write as _},
+	net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
 	path::{Path, PathBuf},
 	process::ExitCode,
 	sync::{
@@ -72,6 +73,13 @@ use std::{
 
 use bytes::Bytes;
 use stencil_encoding::hex;
+use tokio::{
+	io::{AsyncBufRead, AsyncBufReadExt as _, AsyncWriteExt as _, BufReader},
+	net::{
+		TcpStream,
+		tcp::{OwnedReadHalf, OwnedWriteHalf},
+	},
+};
 
 use super::{
 	client::start_daemon,
@@ -95,6 +103,7 @@ const MAX_API_MESSAGE: usize = 16 << 20;
 const STARTUP: Duration = Duration::from_secs(5);
 /// How long a write to a browser may stall before it counts as gone.
 const WRITE_STALL: Duration = Duration::from_secs(60);
+
 /// The token file in Tern's config directory.
 const TOKEN_FILE: &str = "web-token";
 /// The command line.
@@ -242,6 +251,9 @@ fn serve_main(args: &[String]) -> ExitCode {
 		Ok(listener) => listener,
 		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),
 	};
+	if let Err(error) = listener.set_nonblocking(true) {
+		return fail(&format!("listen on {}: {error}", args.listen));
+	}
 	let local = listener.local_addr().map_or_default(|a| a.to_string());
 	let url = format!("http://{local}/?token={token}");
 	println!("{}", serde_json::json!({ "listening": local, "url": url }));
@@ -258,11 +270,25 @@ fn serve_main(args: &[String]) -> ExitCode {
 		pending: AtomicUsize::new(0),
 		fonts: fonts::Fonts::new(),
 	});
-	for stream in listener.incoming() {
-		let stream = match stream {
-			Ok(stream) => stream,
+	let (done, stopped) = flume::bounded(1);
+	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		if let Err(error) = accept(server, listener).await {
+			tracing::error!(%error, "web listener stopped");
+		}
+		let _ = done.send(());
+	});
+	let _ = stopped.recv();
+	ExitCode::SUCCESS
+}
+
+/// Accepts browsers and serves each connection on the shared user runtime.
+async fn accept(server: Arc<Server>, listener: TcpListener) -> io::Result<()> {
+	let listener = tokio::net::TcpListener::from_std(listener)?;
+	loop {
+		let stream = match listener.accept().await {
+			Ok((stream, _)) => stream,
 			Err(error) => {
-				tracing::warn!(error = %error, "cannot accept web connection");
+				tracing::warn!(%error, "cannot accept web connection");
 				continue;
 			},
 		};
@@ -270,21 +296,18 @@ fn serve_main(args: &[String]) -> ExitCode {
 			continue;
 		};
 		let server = Arc::clone(&server);
-		let worker =
-			stencil_thread::Builder::new("tern-web", stencil_thread::Qos::User).spawn(move || {
-				let peer = stream.peer_addr().ok();
-				let _span = tracing::debug_span!("web_connection", peer = ?peer).entered();
+		let peer = stream.peer_addr().ok();
+		stencil_thread::io(stencil_thread::Qos::User).spawn(tracing::Instrument::instrument(
+			async move {
 				tracing::debug!("web connection accepted");
-				if let Err(error) = handle(&server, stream, pending) {
+				if let Err(error) = handle(server, stream, pending).await {
 					log(peer, &error.to_string());
 				}
 				tracing::debug!("web connection closed");
-			});
-		if let Err(error) = worker {
-			tracing::error!(error = %error, "cannot start web connection worker");
-		}
+			},
+			tracing::debug_span!("web_connection", ?peer),
+		));
 	}
-	ExitCode::SUCCESS
 }
 
 /// Where the web client's files come from.
@@ -296,7 +319,7 @@ enum Client {
 	#[cfg(tern_web_cdn)]
 	Shell {
 		/// The page, its wasm link pinned to `wasm`.
-		index: String,
+		index: Bytes,
 		/// This release's wasm on the build service.
 		wasm:  String,
 	},
@@ -308,7 +331,7 @@ impl Client {
 	#[cfg(tern_web_cdn)]
 	fn builtin() -> Self {
 		let wasm = wasm_url(&crate::update::build_url(), crate::VERSION);
-		let index = pin_wasm(INDEX, &wasm, env!("TERN_WEB_INTEGRITY"));
+		let index = pin_wasm(INDEX, &wasm, env!("TERN_WEB_INTEGRITY")).into();
 		Self::Shell { index, wasm }
 	}
 
@@ -470,18 +493,45 @@ impl Head {
 	}
 }
 
+/// Runs potentially large message decoding on the shared CPU pool.
+async fn compute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> io::Result<T> {
+	let (done, result) = flume::bounded(1);
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		let _ = done.send(work());
+	});
+	result.recv_async().await.map_err(io::Error::other)
+}
+
 /// Reads a request head (up to [`MAX_HEAD`] bytes) and parses it.
 ///
 /// # Errors
 /// When the stream fails or ends, or it is not an HTTP/1.x request head.
-fn read_head(reader: &mut impl io::BufRead) -> io::Result<Head> {
+async fn read_head(reader: &mut (impl AsyncBufRead + Unpin)) -> io::Result<Head> {
 	let bad = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
 	let mut lines = Vec::new();
 	let mut used = 0;
 	loop {
 		let mut line = Vec::new();
-		let limit = (MAX_HEAD - used) as u64;
-		let n = reader.by_ref().take(limit).read_until(b'\n', &mut line)?;
+		let limit = MAX_HEAD - used;
+		while line.len() < limit {
+			let available = tokio::time::timeout(HANDSHAKE, reader.fill_buf())
+				.await
+				.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+			if available.is_empty() {
+				break;
+			}
+			let n = available
+				.iter()
+				.position(|&b| b == b'\n')
+				.map_or(available.len(), |n| n + 1)
+				.min(limit - line.len());
+			line.extend_from_slice(&available[..n]);
+			reader.consume(n);
+			if line.last() == Some(&b'\n') {
+				break;
+			}
+		}
+		let n = line.len();
 		if n == 0 {
 			return Err(io::ErrorKind::UnexpectedEof.into());
 		}
@@ -525,58 +575,113 @@ fn read_head(reader: &mut impl io::BufRead) -> io::Result<Head> {
 
 /// Writes a short plain-text response with `status` and `extra` headers
 /// (each ending in CRLF).
-fn respond(out: &mut TcpStream, status: &str, extra: &str, body: &str) -> io::Result<()> {
-	write!(
-		out,
-		"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
-		 {}\r\nConnection: close\r\n{extra}\r\n{body}",
-		body.len()
-	)
+fn respond(status: &str, extra: &str, body: impl Into<Bytes>) -> Response {
+	let body = body.into();
+	Response {
+		head: format!(
+			"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
+			 {}\r\nConnection: close\r\n{extra}\r\n",
+			body.len()
+		),
+		body: Some(Body::Bytes(body)),
+	}
+}
+
+/// An HTTP response prepared without holding a socket or a font lock.
+struct Response {
+	/// The complete response head.
+	head: String,
+	/// Absent for a successful HEAD request.
+	body: Option<Body>,
+}
+
+/// Response bytes, retained without copying the host's files or fonts.
+enum Body {
+	/// A file read on the blocking pool.
+	File(File),
+	/// A built-in asset or a generated response.
+	Bytes(Bytes),
+	/// A shared installed font.
+	Font(stencil_ui::text::FaceData),
+}
+
+impl Response {
+	/// Writes a prepared response without blocking the runtime.
+	async fn write(self, out: &mut OwnedWriteHalf) -> io::Result<()> {
+		out.write_all(self.head.as_bytes()).await?;
+		match self.body {
+			None => {},
+			Some(Body::Bytes(bytes)) => out.write_all(&bytes).await?,
+			Some(Body::Font(data)) => out.write_all(&data).await?,
+			Some(Body::File(mut file)) => {
+				let mut chunk = vec![0; 64 << 10];
+				loop {
+					let (next, bytes, n) = tokio::task::spawn_blocking(move || {
+						let n = file.read(&mut chunk)?;
+						Ok::<_, io::Error>((file, chunk, n))
+					})
+					.await
+					.map_err(io::Error::other)??;
+					file = next;
+					chunk = bytes;
+					if n == 0 {
+						break;
+					}
+					out.write_all(&chunk[..n]).await?;
+				}
+			},
+		}
+		Ok(())
+	}
 }
 
 /// Serves one connection: a file, or an upgrade to `/wire` or `/api`.
-fn handle(server: &Server, stream: TcpStream, pending: Pending) -> io::Result<()> {
-	stream.set_read_timeout(Some(HANDSHAKE))?;
+async fn handle(server: Arc<Server>, stream: TcpStream, pending: Pending) -> io::Result<()> {
 	let _ = stream.set_nodelay(true);
 	let peer = stream.peer_addr()?;
 	let local = stream.local_addr()?.ip();
-	let mut reader = BufReader::new(stream.try_clone()?);
-	let mut out = stream;
-	let head = match read_head(&mut reader) {
+	let (input, mut out) = stream.into_split();
+	let mut reader = BufReader::new(input);
+	let head = match read_head(&mut reader).await {
 		Ok(head) => head,
 		Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-			return respond(&mut out, "400 Bad Request", "", &format!("{error}\n"));
+			return respond("400 Bad Request", "", format!("{error}\n"))
+				.write(&mut out)
+				.await;
 		},
 		Err(error) => return Err(error),
 	};
-	match (head.method.as_str(), head.path.as_str()) {
-		("GET", "/wire" | "/api") => upgrade(server, &head, reader, out, peer, local, pending),
-		("GET" | "HEAD", path) if path == "/fonts" || path.starts_with("/fonts/") => {
-			drop(pending);
-			fonts::serve(server, &head, &mut out, peer, local)
-		},
-		("GET" | "HEAD", _) => {
-			drop(pending);
-			match &server.client {
-				Client::Dir(root) => serve_file(root, &head, &mut out),
-				#[cfg(tern_web_cdn)]
-				Client::Shell { index, .. } => serve_shell(index, &head, &mut out),
-			}
-		},
-		_ => respond(&mut out, "405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n"),
+	if head.method == "GET" && matches!(head.path.as_str(), "/wire" | "/api") {
+		return upgrade(server, head, reader, out, peer, local, pending).await;
 	}
+	drop(pending);
+	let response =
+		tokio::task::spawn_blocking(move || match (head.method.as_str(), head.path.as_str()) {
+			("GET" | "HEAD", path) if path == "/fonts" || path.starts_with("/fonts/") => {
+				Ok(fonts::serve(&server, &head, peer, local))
+			},
+			("GET" | "HEAD", _) => match &server.client {
+				Client::Dir(root) => serve_file(root, &head),
+				#[cfg(tern_web_cdn)]
+				Client::Shell { index, .. } => Ok(serve_shell(index, &head)),
+			},
+			_ => Ok(respond("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n")),
+		})
+		.await
+		.map_err(io::Error::other)??;
+	response.write(&mut out).await
 }
 
 /// Serves the web client's file `head` names (a directory: its
 /// `index.html`), never one outside `root`.
-fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
+fn serve_file(root: &Path, head: &Head) -> io::Result<Response> {
 	let Ok(root) = root.canonicalize() else {
-		return respond(out, "404 Not Found", "", NO_CLIENT);
+		return Ok(respond("404 Not Found", "", NO_CLIENT));
 	};
 	let mut path = root.clone();
 	for part in head.path.split('/').filter(|p| !p.is_empty()) {
 		if part == "." || part == ".." || part.contains(['\\', '%', '\0']) {
-			return respond(out, "404 Not Found", "", "Not found\n");
+			return Ok(respond("404 Not Found", "", "Not found\n"));
 		}
 		path.push(part);
 	}
@@ -594,48 +699,39 @@ fn serve_file(root: &Path, head: &Head, out: &mut TcpStream) -> io::Result<()> {
 		} else {
 			"Not found\n"
 		};
-		return respond(out, "404 Not Found", "", body);
+		return Ok(respond("404 Not Found", "", body));
 	};
 	let len = file.metadata()?.len();
-	send(content_type(&path), "Cache-Control: no-cache\r\n", len, file, head, out)
+	Ok(send(content_type(&path), "Cache-Control: no-cache\r\n", len, Body::File(file), head))
 }
 
 /// Serves the built-in shell's file `head` names: `index` at `/` and
 /// `/index.html`, else one [`SHELL`] lists.
 #[cfg(tern_web_cdn)]
-fn serve_shell(index: &str, head: &Head, out: &mut TcpStream) -> io::Result<()> {
+fn serve_shell(index: &Bytes, head: &Head) -> Response {
 	let (name, body) = match head.path.as_str() {
-		"/" | "/index.html" => ("/index.html", index.as_bytes()),
+		"/" | "/index.html" => ("/index.html", index.clone()),
 		path => match SHELL.iter().find(|(name, _)| *name == path) {
-			Some(&file) => file,
-			None => return respond(out, "404 Not Found", "", "Not found\n"),
+			Some(&(name, body)) => (name, Bytes::from_static(body)),
+			None => return respond("404 Not Found", "", "Not found\n"),
 		},
 	};
 	let kind = content_type(Path::new(name));
-	send(kind, "Cache-Control: no-cache\r\n", body.len() as u64, body, head, out)
+	send(kind, "Cache-Control: no-cache\r\n", body.len() as u64, Body::Bytes(body), head)
 }
 
 /// Answers `head` with `len` bytes of `body` (none for `HEAD`) of media
 /// type `kind`, with `headers` (each ending in CRLF; `Cache-Control` among
 /// them).
-fn send(
-	kind: &str,
-	headers: &str,
-	len: u64,
-	mut body: impl io::Read,
-	head: &Head,
-	out: &mut TcpStream,
-) -> io::Result<()> {
-	write!(
-		out,
-		"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: \
-		 {len}\r\n{headers}X-Content-Type-Options: nosniff\r\nReferrer-Policy: \
-		 no-referrer\r\nConnection: close\r\n\r\n"
-	)?;
-	if head.method != "HEAD" {
-		io::copy(&mut body, out)?;
+fn send(kind: &str, headers: &str, len: u64, body: Body, head: &Head) -> Response {
+	Response {
+		head: format!(
+			"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: \
+			 {len}\r\n{headers}X-Content-Type-Options: nosniff\r\nReferrer-Policy: \
+			 no-referrer\r\nConnection: close\r\n\r\n"
+		),
+		body: (head.method != "HEAD").then_some(body),
 	}
-	Ok(())
 }
 
 /// The media type of the file at `path`, by its extension.
@@ -740,11 +836,11 @@ fn tailnet_identity(_access: &Path, _peer: SocketAddr, _local: IpAddr) -> Result
 
 /// Upgrades the request `head` to the WebSocket it names, once its origin
 /// and its token (or tailnet identity) check out.
-fn upgrade(
-	server: &Server,
-	head: &Head,
-	reader: BufReader<TcpStream>,
-	mut out: TcpStream,
+async fn upgrade(
+	server: Arc<Server>,
+	head: Head,
+	reader: BufReader<OwnedReadHalf>,
+	mut out: OwnedWriteHalf,
 	peer: SocketAddr,
 	local: IpAddr,
 	pending: Pending,
@@ -757,23 +853,35 @@ fn upgrade(
 				.any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
 		})
 		&& head.header("sec-websocket-version") == Some("13");
-	let Some(key) = head.header("sec-websocket-key").filter(|_| websocket) else {
+	let Some(_) = head.header("sec-websocket-key").filter(|_| websocket) else {
 		return respond(
-			&mut out,
 			"426 Upgrade Required",
 			"Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n",
 			"a WebSocket\n",
-		);
+		)
+		.write(&mut out)
+		.await;
 	};
 	if !origin_allowed(head.header("origin"), head.header("host"), &server.allow_origin) {
 		log(Some(peer), "denied: another site's page");
-		return respond(&mut out, "403 Forbidden", "", "this origin may not connect\n");
+		return respond("403 Forbidden", "", "this origin may not connect\n")
+			.write(&mut out)
+			.await;
 	}
-	let identity = match server.authorize(head, peer, local) {
+	let served = Arc::clone(&server);
+	let (head, authorized) = tokio::task::spawn_blocking(move || {
+		let authorized = served.authorize(&head, peer, local);
+		(head, authorized)
+	})
+	.await
+	.map_err(io::Error::other)?;
+	let identity = match authorized {
 		Ok(identity) => identity,
 		Err(why) => {
 			log(Some(peer), &format!("denied: {why}"));
-			return respond(&mut out, "401 Unauthorized", "", "a token is needed (?token=…)\n");
+			return respond("401 Unauthorized", "", "a token is needed (?token=…)\n")
+				.write(&mut out)
+				.await;
 		},
 	};
 	tracing::info!(
@@ -781,42 +889,47 @@ fn upgrade(
 		kind = if identity.is_some() { "tailscale" } else { "token" },
 		"web authentication accepted"
 	);
-	let socket = &server.socket;
+	let socket = server.socket.clone();
+	let is_wire = head.path == "/wire";
 	// The daemon is there before the browser hears the upgrade succeed.
-	let upstream = if head.path == "/wire" {
-		daemon_stream(socket).map(Upstream::Wire)
-	} else {
-		Script::connect_to(socket).map(|script| Upstream::Api(Box::new(script)))
-	};
+	let upstream = tokio::task::spawn_blocking(move || {
+		if is_wire {
+			daemon_stream(&socket).map(Upstream::Wire)
+		} else {
+			Script::connect_to(&socket).map(|script| Upstream::Api(Box::new(script)))
+		}
+	})
+	.await
+	.map_err(io::Error::other)?;
 	let upstream = match upstream {
 		Ok(upstream) => upstream,
 		Err(error) => {
 			log(Some(peer), &format!("no session daemon: {error}"));
-			return respond(&mut out, "503 Service Unavailable", "", &format!("{error}\n"));
+			return respond("503 Service Unavailable", "", format!("{error}\n"))
+				.write(&mut out)
+				.await;
 		},
 	};
-	write!(
-		out,
+	let switching = format!(
 		"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: \
 		 Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
-		ws::accept(key)
-	)?;
-	out.set_read_timeout(None)?;
-	out.set_write_timeout(Some(WRITE_STALL))?;
+		ws::accept(head.header("sec-websocket-key").unwrap_or_default())
+	);
+	out.write_all(switching.as_bytes()).await?;
 	drop(pending);
-	let writer = Arc::new(ws::Writer::new(out)?);
+	let writer = Arc::new(ws::Writer::new(out));
 	let result = match upstream {
 		Upstream::Wire(daemon) => {
 			let reader = ws::Reader::new(reader, Arc::clone(&writer), wire::MAX_FRAME + 4);
-			proxy(reader, &writer, daemon, identity)
+			proxy(reader, &writer, daemon, identity).await
 		},
 		Upstream::Api(script) => {
 			let reader = ws::Reader::new(reader, Arc::clone(&writer), MAX_API_MESSAGE);
-			api::serve(reader, &writer, *script, socket)
+			api::serve(reader, &writer, *script, &server.socket).await
 		},
 	};
 	if let Err(error) = &result {
-		writer.close(ws::POLICY, &error.to_string());
+		writer.close(ws::POLICY, &error.to_string()).await;
 	}
 	writer.shutdown();
 	result
@@ -849,51 +962,45 @@ fn daemon_stream(socket: &Path) -> io::Result<Stream> {
 /// Relays between a browser speaking the wire protocol and its daemon
 /// until either leaves: frames down as they come, frames up once the
 /// browser said hello as a window (every hello stamped with `identity`).
-fn proxy(
-	mut browser: ws::Reader<BufReader<TcpStream>>,
+async fn proxy(
+	mut browser: ws::Reader<BufReader<OwnedReadHalf>>,
 	writer: &Arc<ws::Writer>,
-	mut daemon: Stream,
+	daemon: Stream,
 	identity: Option<Identity>,
 ) -> io::Result<()> {
-	let from_daemon = daemon.try_clone()?;
-	let down = {
-		let writer = Arc::clone(writer);
-		stencil_thread::Builder::new("tern-web-wire", stencil_thread::Qos::User).spawn(move || {
-			let mut from_daemon = BufReader::new(from_daemon);
-			while let Ok(payload) = wire::read_frame(&mut from_daemon) {
-				if writer.frame(&payload).is_err() {
-					return;
-				}
-			}
-			writer.close(ws::GOING_AWAY, "the session daemon stopped");
-			writer.shutdown();
-		})?
+	let daemon = transport::into_async(daemon)?;
+	let (mut input, mut output) = tokio::io::split(daemon);
+	let down = async {
+		while let Ok(payload) = wire::read_frame_async(&mut input).await {
+			writer.frame(payload).await?;
+		}
+		writer
+			.close(ws::GOING_AWAY, "the session daemon stopped")
+			.await;
+		Ok(())
 	};
-	let result = forward(&mut browser, &mut daemon, identity.as_ref());
-	// Why the browser was cut off goes out before the daemon's end says
-	// the daemon went away.
+	let result = tokio::select! {
+		result = down => result,
+		result = forward(&mut browser, &mut output, identity.as_ref()) => result,
+	};
+	// The policy close precedes dropping the daemon's connection.
 	if let Err(error) = &result {
-		writer.close(ws::POLICY, &error.to_string());
+		writer.close(ws::POLICY, &error.to_string()).await;
 	}
-	let _ = daemon.shutdown(Shutdown::Both);
 	writer.shutdown();
-	if down.join().is_err() {
-		tracing::error!("web daemon relay panicked");
-	}
 	result
 }
 
 /// The browser's frames to the daemon; the first must be a hello, and
 /// every hello is a window's carrying `identity` (a browser claims none).
-fn forward(
-	browser: &mut ws::Reader<BufReader<TcpStream>>,
-	daemon: &mut Stream,
+async fn forward(
+	browser: &mut ws::Reader<BufReader<OwnedReadHalf>>,
+	daemon: &mut (impl tokio::io::AsyncWrite + Unpin),
 	identity: Option<&Identity>,
 ) -> io::Result<()> {
 	let broken = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_owned());
 	let mut greeted = false;
-	while let Some(message) = browser.receive()? {
-		let _span = tracing::trace_span!("web_forward").entered();
+	while let Some(message) = browser.receive().await? {
 		let ws::Message::Binary(frame) = message else {
 			return Err(broken("the wire carries binary messages"));
 		};
@@ -903,7 +1010,7 @@ fn forward(
 			.filter(|(len, payload)| u32::from_le_bytes(**len) as usize == payload.len())
 			.map(|_| frame.slice(4..))
 			.ok_or_else(|| broken("a message is one length-prefixed frame"))?;
-		match Request::decode(payload) {
+		match compute(move || Request::decode(payload)).await? {
 			Ok(Request::Hello { version, kind: ClientKind::Window, window, fresh, .. }) => {
 				greeted = true;
 				let hello = Request::Hello {
@@ -913,7 +1020,7 @@ fn forward(
 					window,
 					fresh,
 				};
-				wire::write_frame(daemon, &hello.frame()?)?;
+				wire::write_frame_async(daemon, &hello.frame()?).await?;
 			},
 			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),
 			_ if !greeted => return Err(broken("a request before the hello")),
@@ -923,7 +1030,7 @@ fn forward(
 			Ok(Request::Browsers | Request::Controls | Request::Stop) => {},
 			// Anything else, a newer protocol's message included, is the
 			// daemon's to read.
-			_ => daemon.write_all(&frame)?,
+			_ => daemon.write_all(&frame).await?,
 		}
 	}
 	Ok(())
@@ -933,18 +1040,26 @@ fn forward(
 mod tests {
 	use super::*;
 
-	#[test]
-	fn a_request_head_parses_and_oversized_or_malformed_ones_do_not() {
+	#[tokio::test(flavor = "current_thread")]
+	async fn a_request_head_parses_and_oversized_or_malformed_ones_do_not() {
 		let text = "GET /wire?token=abc&x=1 HTTP/1.1\r\nHost: 127.0.0.1:8377\r\nUpgrade: \
 		            websocket\r\n\r\nleftover";
-		let head = read_head(&mut text.as_bytes()).expect("a head");
+		let head = read_head(&mut text.as_bytes()).await.expect("a head");
 		assert_eq!((head.method.as_str(), head.path.as_str()), ("GET", "/wire"));
 		assert_eq!(head.param("token"), Some("abc"));
 		assert_eq!(head.header("upgrade"), Some("websocket"));
 		let huge = format!("GET / HTTP/1.1\r\nX: {}\r\n\r\n", "a".repeat(MAX_HEAD));
-		assert!(read_head(&mut huge.as_bytes()).is_err());
-		assert!(read_head(&mut b"GET / SPDY/3\r\n\r\n".as_slice()).is_err());
-		assert!(read_head(&mut b"GET / HTTP/1.1\r\nno colon\r\n\r\n".as_slice()).is_err());
+		assert!(read_head(&mut huge.as_bytes()).await.is_err());
+		assert!(
+			read_head(&mut b"GET / SPDY/3\r\n\r\n".as_slice())
+				.await
+				.is_err()
+		);
+		assert!(
+			read_head(&mut b"GET / HTTP/1.1\r\nno colon\r\n\r\n".as_slice())
+				.await
+				.is_err()
+		);
 	}
 
 	#[test]

@@ -30,6 +30,7 @@ sha2.workspace = true
 # the default interpreter on `PATH`.
 stencil-platform.workspace = true
 stencil-thread.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

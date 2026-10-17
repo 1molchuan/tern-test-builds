@@ -14,6 +14,7 @@ use std::{
 };
 
 use stencil_textbuf::{Rope, Selection, Selections, Transaction, encoding};
+use stencil_thread::Wake;
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Pointer, PointerButton, ScrollPhase, Ui,
 	css::{Keyword as K, Property as P},
@@ -22,7 +23,7 @@ use stencil_ui::{
 use super::{CodeView, Layout, WrapMode};
 use crate::{
 	CodeMut, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Mode, SaveRequest,
-	Waker, limits,
+	limits,
 };
 
 /// A host with one code view over one document.
@@ -62,8 +63,8 @@ impl EditorHost for App {
 
 	fn action(&mut self, _id: u64, _action: FileAction) {}
 
-	fn waker(&self) -> Waker {
-		Arc::new(|| {})
+	fn waker(&self) -> Wake {
+		Wake::Noop
 	}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -74,7 +75,7 @@ impl EditorHost for App {
 fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 	let wakes = Arc::new(AtomicU64::new(0));
 	let counter = Arc::clone(&wakes);
-	let waker: Waker = Arc::new(move || {
+	let waker: Wake = Wake::new(move || {
 		counter.fetch_add(1, Ordering::Relaxed);
 	});
 	// No grammar: the highlighter's background pass would wake it too.

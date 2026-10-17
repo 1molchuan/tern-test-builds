@@ -521,8 +521,8 @@ mod tests {
 	fn app() -> Tern {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(std::sync::Arc::new(|| {}));
-		app.canvases.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.canvases.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		canvas::open(&mut app);
 		let start = Instant::now();

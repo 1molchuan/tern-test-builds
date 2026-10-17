@@ -1,27 +1,28 @@
-//! The kernel process on process targets: spawn, pipes, threads, SIGINT
+//! The kernel process on process targets: spawn, pipes, tasks, SIGINT
 //! and a graceful stop, plus [`Kernel`], the process with its [`Driver`].
 
 use std::{
 	ffi::OsString,
-	io::{BufRead, BufReader, Read, Write},
 	path::Path,
-	process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
+	process::{Command, ExitStatus, Stdio},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
-	thread,
-	time::{Duration, Instant},
+	time::Duration,
 };
 
 use parking_lot::Mutex;
 #[cfg(unix)]
 use stencil_platform::process::{Signal, signal_group};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Qos, Wake};
+use tokio::{
+	io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+	process::{ChildStderr, ChildStdout},
+};
 
 use super::{
-	Driver, Engine, Error, Event, Execute, Info, Request, RequestId, Spec, Status, Wake, package,
-	wire,
+	Driver, Engine, Error, Event, Execute, Info, Request, RequestId, Spec, Status, package, wire,
 };
 
 /// Bytes of the kernel's stderr kept for [`Event::Died`].
@@ -34,11 +35,10 @@ const MPL_BACKEND: &str = "module://tern_kernel.mpl_backend";
 /// from its CDN), no notebook-wide activation output.
 const PLOTLY_RENDERER: &str = "colab";
 
-/// State the threads share with the [`Process`].
+/// State the pipe tasks share with the [`Process`].
 struct Shared {
 	events:  Mutex<Vec<Event>>,
 	stderr:  Mutex<Vec<u8>>,
-	child:   Mutex<Child>,
 	/// The kernel installed its SIGINT handler (it sends `ready` after).
 	ready:   AtomicBool,
 	/// Shutting down on purpose: no [`Event::Died`].
@@ -52,6 +52,8 @@ pub struct Process {
 	shared:   Arc<Shared>,
 	requests: Option<flume::Sender<Vec<u8>>>,
 	pid:      u32,
+	kill:     flume::Sender<()>,
+	exited:   flume::Receiver<()>,
 }
 
 impl Process {
@@ -70,59 +72,70 @@ impl Process {
 				),
 			});
 		}
-		let mut child = command(&spec, &root)
-			.spawn()
-			.map_err(|source| Error::Spawn { python: spec.python.clone(), source })?;
+		let runtime = stencil_thread::io(Qos::User);
+		let mut child = {
+			let _guard = runtime.enter();
+			tokio::process::Command::from(command(&spec, &root))
+				.spawn()
+				.map_err(|source| Error::Spawn { python: spec.python.clone(), source })?
+		};
 		let (Some(stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
-			let _ = child.kill();
-			let _ = child.wait();
+			let _ = child.start_kill();
+			runtime.spawn(async move {
+				let _ = child.wait().await;
+			});
 			return Err(Error::Spawn {
 				python: spec.python,
 				source: std::io::Error::other("the kernel's pipes are missing"),
 			});
 		};
-		let pid = child.id();
+		let pid = child
+			.id()
+			.expect("the newly spawned kernel has a process id");
 		let shared = Arc::new(Shared {
 			events: Mutex::new(Vec::new()),
 			stderr: Mutex::new(Vec::new()),
-			child: Mutex::new(child),
 			ready: AtomicBool::new(false),
 			closing: AtomicBool::new(false),
 			wake,
 		});
 		let (requests, outbox) = flume::unbounded::<Vec<u8>>();
 		let (stderr_done, stderr_closed) = flume::bounded::<()>(1);
-		let spawned = spawn("notebook-kernel-writer", move || {
-			let mut stdin = stdin;
-			while let Ok(bytes) = outbox.recv() {
-				if stdin
-					.write_all(&bytes)
-					.and_then(|()| stdin.flush())
-					.is_err()
-				{
-					break;
-				}
-			}
-		})
-		.and_then(|()| {
-			let shared = Arc::clone(&shared);
-			spawn("notebook-kernel-stderr", move || {
-				keep_tail(stderr, &shared);
-				let _ = stderr_done.send(());
-			})
-		})
-		.and_then(|()| {
-			let shared = Arc::clone(&shared);
-			spawn("notebook-kernel-reader", move || read_events(stdout, &shared, &stderr_closed))
+		let (kill, killed) = flume::bounded::<()>(1);
+		let (exit, status) = flume::bounded(1);
+		let (done, exited) = flume::bounded(1);
+		runtime.spawn(async move {
+			let status = tokio::select! {
+				status = child.wait() => status,
+				_ = killed.recv_async() => {
+					let _ = child.start_kill();
+					child.wait().await
+				},
+			};
+			let _ = exit.send(status.ok());
+			let _ = done.send(());
 		});
-		let process = Self { shared, requests: Some(requests), pid };
-		match spawned {
-			Ok(()) => Ok(process),
-			// Dropping the process kills it.
-			Err(source) => Err(Error::Spawn { python: spec.python, source }),
+		runtime.spawn(async move {
+			let _ =
+				stencil_thread::process::write_queued(stdin, outbox, |bytes| Some(bytes.as_slice()))
+					.await;
+		});
+		{
+			let shared = Arc::clone(&shared);
+			runtime.spawn(async move {
+				keep_tail(stderr, &shared).await;
+				let _ = stderr_done.send(());
+			});
 		}
+		{
+			let shared = Arc::clone(&shared);
+			runtime.spawn(async move {
+				read_events(stdout, &shared, &stderr_closed, &status).await;
+			});
+		}
+		Ok(Self { shared, requests: Some(requests), pid, kill, exited })
 	}
 
 	/// Sends a request.
@@ -157,7 +170,7 @@ impl Process {
 
 	/// Calls the [`Wake`] callback.
 	fn wake(&self) {
-		(self.shared.wake)();
+		self.shared.wake.wake();
 	}
 
 	/// Asks the kernel to exit, waits up to a second, then kills its process
@@ -167,13 +180,7 @@ impl Process {
 		if let Some(requests) = self.requests.take() {
 			let _ = requests.send(wire::shutdown());
 		}
-		let deadline = Instant::now() + GRACE;
-		while Instant::now() < deadline {
-			if !matches!(self.shared.child.lock().try_wait(), Ok(None)) {
-				break;
-			}
-			thread::sleep(Duration::from_millis(10));
-		}
+		let _ = self.exited.recv_timeout(GRACE);
 		// Drop kills whatever is left of the process group.
 	}
 
@@ -190,9 +197,7 @@ impl Drop for Process {
 		self.requests = None;
 		#[cfg(unix)]
 		let _ = signal_group(self.pid, Signal::Kill);
-		let mut child = self.shared.child.lock();
-		let _ = child.kill();
-		let _ = child.wait();
+		let _ = self.kill.try_send(());
 	}
 }
 
@@ -342,12 +347,6 @@ impl Engine for Kernel {
 	}
 }
 
-/// Starts one of the kernel's pipe threads: the user waits on what the
-/// cells they run print.
-fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
-	Builder::new(name, Qos::User).spawn(body).map(drop)
-}
-
 /// A variable from the kernel's environment (`spec.env` or inherited).
 fn lookup(env: Option<&[(String, String)]>, key: &str) -> Option<OsString> {
 	match env {
@@ -412,10 +411,10 @@ fn command(spec: &Spec, root: &Path) -> Command {
 }
 
 /// Keeps the last [`STDERR_TAIL`] bytes of the kernel's own stderr.
-fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
+async fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
 	let mut buffer = [0_u8; 8192];
 	loop {
-		match stderr.read(&mut buffer) {
+		match stderr.read(&mut buffer).await {
 			Ok(0) => return,
 			Ok(read) => {
 				let mut tail = shared.stderr.lock();
@@ -433,12 +432,17 @@ fn keep_tail(mut stderr: ChildStderr, shared: &Shared) {
 
 /// Turns the kernel's stdout into events until it closes, then reports the
 /// exit unless it was asked for.
-fn read_events(stdout: ChildStdout, shared: &Shared, stderr_closed: &flume::Receiver<()>) {
+async fn read_events(
+	stdout: ChildStdout,
+	shared: &Shared,
+	stderr_closed: &flume::Receiver<()>,
+	exited: &flume::Receiver<Option<ExitStatus>>,
+) {
 	let mut reader = BufReader::new(stdout);
 	let mut line = Vec::new();
 	loop {
 		line.clear();
-		match reader.read_until(b'\n', &mut line) {
+		match reader.read_until(b'\n', &mut line).await {
 			Ok(0) | Err(_) => break,
 			Ok(_) => {},
 		}
@@ -451,23 +455,15 @@ fn read_events(stdout: ChildStdout, shared: &Shared, stderr_closed: &flume::Rece
 				shared.ready.store(true, Ordering::Release);
 			}
 			shared.events.lock().push(event);
-			(shared.wake)();
+			shared.wake.wake();
 		}
 	}
-	let _ = stderr_closed.recv_timeout(Duration::from_secs(1));
-	let deadline = Instant::now() + Duration::from_secs(2);
-	let status = loop {
-		let exited = shared.child.lock().try_wait();
-		match exited {
-			Ok(Some(status)) => break Some(status),
-			Ok(None) => {},
-			Err(_) => break None,
-		}
-		if Instant::now() >= deadline {
-			break None;
-		}
-		thread::sleep(Duration::from_millis(10));
-	};
+	let _ = tokio::time::timeout(Duration::from_secs(1), stderr_closed.recv_async()).await;
+	let status = tokio::time::timeout(Duration::from_secs(2), exited.recv_async())
+		.await
+		.ok()
+		.and_then(Result::ok)
+		.flatten();
 	if shared.closing.load(Ordering::Acquire) {
 		return;
 	}
@@ -476,7 +472,7 @@ fn read_events(stdout: ChildStdout, shared: &Shared, stderr_closed: &flume::Rece
 		.events
 		.lock()
 		.push(Event::Died { code: status.and_then(|status| status.code()), message });
-	(shared.wake)();
+	shared.wake.wake();
 }
 
 fn died_message(tail: &[u8], status: Option<ExitStatus>) -> String {

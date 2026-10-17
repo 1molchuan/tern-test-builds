@@ -19,7 +19,7 @@
 //! # {
 //! use std::{sync::Arc, time::Duration};
 //!
-//! let monitor = stencil_procs::Monitor::start(Duration::from_secs(1), Arc::new(|| {}));
+//! let monitor = stencil_procs::Monitor::start(Duration::from_secs(1), Wake::Noop);
 //! std::thread::sleep(Duration::from_millis(100));
 //! if let Some(snapshot) = monitor.latest() {
 //! 	let busiest = snapshot.procs.iter().max_by(|a, b| a.cpu.total_cmp(&b.cpu));
@@ -28,7 +28,7 @@
 //! # }
 //! ```
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
@@ -74,9 +74,6 @@ pub fn capacity() -> Capacity {
 	);
 	Capacity { cpus, memory: sys.total_memory() }
 }
-
-/// Wakes the front end after a new snapshot landed.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Scheduling state of a process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

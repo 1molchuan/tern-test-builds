@@ -30,8 +30,8 @@ use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, FieldHandle, Segmented, SegmentedHandle, TextField,
 	ToastLevel, form,
 };
+use stencil_thread::Wake;
 use stencil_ui::{Component, Event, NodeId, TimerId, Ui, ui};
-use stencil_window::Wake;
 
 use super::{Tern, gate, git::fmt};
 use crate::{
@@ -399,9 +399,9 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		root:    root.clone(),
 		project: project.clone(),
 	};
-	let wake = app.session.waker();
+	let wake = app.source_wake(super::woken::Source::CloudEnv);
 	let spawned = stencil_thread::Builder::new("tern-cloud-env", stencil_thread::Qos::User)
-		.spawn(move || work(init, &work_rx, &work_tx, wake.as_ref()));
+		.spawn(move || work(init, &work_rx, &work_tx, &wake));
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the cloud environment worker");
 		stencil_kit::toast_level(
@@ -517,12 +517,10 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 /// Runs the backend for one sheet: identifies the project, reads its
 /// environment, then answers requests until the sheet closes (its sender
 /// drops).
-fn work(init: Init, requests: &Receiver<Req>, replies: &Sender<Reply>, wake: Option<&Wake>) {
+fn work(init: Init, requests: &Receiver<Req>, replies: &Sender<Reply>, wake: &Wake) {
 	let send = |reply: Reply| {
 		let _ = replies.send(reply);
-		if let Some(wake) = wake {
-			wake();
-		}
+		wake.wake();
 	};
 	let find = |envs: &Environments, project: &ProjectKey| -> Result<Found, String> {
 		let env = envs.lookup(project).map_err(|e| e.to_string())?;

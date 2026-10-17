@@ -67,12 +67,12 @@ use stencil_carly::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
+	use stencil_thread::Wake;
 use stencil_ui::{
 	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},
 	ui,
 };
-use stencil_window::Wake;
 use web_time::Instant;
 
 use self::brain::{Brain, HostBrain};
@@ -134,7 +134,7 @@ pub struct Carly {
 	pub(crate) pending_timer: Option<Instant>,
 	/// Wakes this window when Carly's VM workers complete.
 	#[cfg(not(target_arch = "wasm32"))]
-	wake: Option<Wake>,
+	wake: Wake,
 	/// When the poll timer fires.
 	timer: Option<Instant>,
 	/// The realtime voice.
@@ -460,7 +460,7 @@ pub fn mount(app: &mut Tern) {
 pub fn set_wake(app: &mut Tern, wake: Wake) {
 	#[cfg(not(target_arch = "wasm32"))]
 	{
-		app.carly.wake = Some(wake.clone());
+		app.carly.wake = wake.clone();
 	}
 	if app.session.ephemeral() || app.carly.brain.is_some() {
 		return;
@@ -859,6 +859,12 @@ pub fn new_conversation(app: &mut Tern) {
 /// Applies what the agent said, answers its tool calls and finished waits,
 /// and schedules the next look.
 pub fn poll(app: &mut Tern) {
+	poll_news(app);
+	poll_shared(app);
+}
+
+/// Applies agent traffic and due tasks without checking cross-domain waits.
+pub(super) fn poll_news(app: &mut Tern) {
 	let now = Instant::now();
 	let Tern { carly, session, .. } = app;
 	let hosted = carly.brain.as_mut().and_then(Brain::host_mut);
@@ -873,10 +879,18 @@ pub fn poll(app: &mut Tern) {
 	for event in events {
 		apply(app, event);
 	}
-	tasks::adopt(app);
 	#[cfg(not(target_arch = "wasm32"))]
 	lua::poll(app);
 	tasks::poll(app);
+	if changed {
+		sync(app);
+	}
+}
+
+/// Settles tools and tasks that depend on other producers' window state.
+pub(super) fn poll_shared(app: &mut Tern) {
+	let now = Instant::now();
+	tasks::adopt(app);
 	let waits = std::mem::take(&mut app.carly.waits);
 	let before = waits.len();
 	let mut left = Vec::with_capacity(before);
@@ -892,7 +906,7 @@ pub fn poll(app: &mut Tern) {
 	}
 	let answered = left.len() != before;
 	app.carly.waits = left;
-	if changed || answered {
+	if answered {
 		sync(app);
 	}
 	schedule(app);
@@ -2113,7 +2127,7 @@ done
 			tools:     Vec::new(),
 			idle:      stencil_carly::IDLE,
 		});
-		agent.set_wake(Arc::new(|| {}));
+		agent.set_wake(Wake::Noop);
 		app.carly.brain = Some(Brain::Local(Box::new(agent)));
 
 		app.ui

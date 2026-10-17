@@ -12,18 +12,11 @@
 //! blocks are notifications: `%output %N data` (octal-escaped) and the
 //! changes the daemon refreshes its view on.
 
-use std::{
-	collections::VecDeque,
-	fmt::Write as _,
-	io::{self, Read as _, Write as _},
-	process::{Child, Stdio},
-	sync::Arc,
-	thread::{self, JoinHandle},
-	time::{Duration, Instant},
-};
+use std::{collections::VecDeque, fmt::Write as _, io, process::Stdio, sync::Arc, time::Duration};
 
 use flume::Sender;
 use parking_lot::Mutex;
+use tokio::{io::AsyncReadExt as _, process::Child, task::JoinHandle};
 
 use super::Server;
 
@@ -235,16 +228,16 @@ fn unescape(data: &[u8]) -> Vec<u8> {
 	out
 }
 
-/// The commands sent and not answered yet, and the writer thread's queue.
+/// The commands sent and not answered yet, and the writer task's queue.
 struct Queue {
-	/// The writer thread's queue (`None` once closed).
+	/// The writer task's queue (`None` once closed).
 	tx:    Option<Sender<Vec<u8>>>,
 	/// What each command waiting for its answer was for, oldest first.
 	kinds: VecDeque<Kind>,
 }
 
-/// Sends commands to a control client: cloneable, never blocks (a thread
-/// of its own writes them).
+/// Sends commands to a control client: cloneable, never blocks (an I/O
+/// task writes them).
 #[derive(Clone)]
 pub(in crate::daemon) struct Writer(Arc<Mutex<Queue>>);
 
@@ -287,7 +280,7 @@ impl Writer {
 		self.0.lock().kinds.pop_front()
 	}
 
-	/// Sends nothing more: the writer thread writes what is queued and
+	/// Sends nothing more: the writer task writes what is queued and
 	/// closes the client's input.
 	fn close(&self) {
 		self.0.lock().tx = None;
@@ -301,7 +294,7 @@ pub(in crate::daemon) struct Control {
 	writer:  Writer,
 	/// The client process.
 	child:   Option<Child>,
-	/// The thread writing its input.
+	/// The task writing its input.
 	writing: Option<JoinHandle<()>>,
 }
 
@@ -311,7 +304,7 @@ impl Control {
 	/// [`Event::Exit`].
 	///
 	/// # Errors
-	/// When the client or its threads cannot start.
+	/// When the client cannot start.
 	pub(in crate::daemon) fn attach(
 		server: &Server,
 		session: u32,
@@ -324,73 +317,59 @@ impl Control {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::null());
-		let mut child = command.spawn()?;
-		let (Some(mut stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
-			let _ = child.kill();
-			let _ = child.wait();
+		let runtime = stencil_thread::io(stencil_thread::Qos::User);
+		let mut command = tokio::process::Command::from(command);
+		let mut child = {
+			let _guard = runtime.enter();
+			command.spawn()?
+		};
+		let (Some(stdin), Some(mut stdout)) = (child.stdin.take(), child.stdout.take()) else {
+			let _ = child.start_kill();
+			runtime.spawn(async move {
+				let _ = child.wait().await;
+			});
 			return Err(io::Error::other("tmux control client without pipes"));
 		};
 		let (tx, rx) = flume::unbounded::<Vec<u8>>();
 		let writer = Writer(Arc::new(Mutex::new(Queue { tx: Some(tx), kinds: VecDeque::new() })));
-		let writing =
-			stencil_thread::Builder::new("tern-daemon-tmux-write", stencil_thread::Qos::User).spawn(
-				move || {
-					while let Ok(line) = rx.recv() {
-						if let Err(error) = stdin.write_all(&line) {
-							tracing::debug!(error = %error, "tmux control client stopped reading");
-							return;
-						}
-					}
-				},
-			);
-		let writing = match writing {
-			Ok(handle) => handle,
-			Err(error) => {
-				let _ = child.kill();
-				let _ = child.wait();
-				return Err(error);
-			},
-		};
+		let writing = runtime.spawn(async move {
+			if let Err((_, error)) =
+				stencil_thread::process::write_queued(stdin, rx, |line| Some(line.as_slice())).await
+			{
+				tracing::debug!(error = %error, "tmux control client stopped reading");
+			}
+		});
 		let answers = writer.clone();
-		let reading =
-			stencil_thread::Builder::new("tern-daemon-tmux-read", stencil_thread::Qos::User).spawn(
-				move || {
-					let mut parser = Parser::default();
-					let mut buf = vec![0; 64 << 10];
-					loop {
-						let n = match stdout.read(&mut buf) {
-							Ok(0) => break,
-							Ok(n) => n,
-							Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-							Err(error) => {
-								tracing::debug!(error = %error, "cannot read the tmux control client");
-								break;
-							},
-						};
-						let mut messages = Vec::new();
-						parser.feed(&buf[..n], &mut messages);
-						let mut ended = false;
-						let events: Vec<Event> = messages
-							.into_iter()
-							.filter_map(|message| {
-								let event = event(message, &answers);
-								ended |= event == Some(Event::Exit);
-								event
-							})
-							.collect();
-						if (!events.is_empty() && !deliver(events)) || ended {
-							return;
-						}
-					}
-					deliver(vec![Event::Exit]);
-				},
-			);
-		if let Err(error) = reading {
-			writer.close();
-			let _ = child.kill();
-			let _ = child.wait();
-			return Err(error);
-		}
+		runtime.spawn(async move {
+			let mut parser = Parser::default();
+			let mut buf = vec![0; 64 << 10];
+			loop {
+				let n = match stdout.read(&mut buf).await {
+					Ok(0) => break,
+					Ok(n) => n,
+					Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+					Err(error) => {
+						tracing::debug!(error = %error, "cannot read the tmux control client");
+						break;
+					},
+				};
+				let mut messages = Vec::new();
+				parser.feed(&buf[..n], &mut messages);
+				let mut ended = false;
+				let events: Vec<Event> = messages
+					.into_iter()
+					.filter_map(|message| {
+						let event = event(message, &answers);
+						ended |= event == Some(Event::Exit);
+						event
+					})
+					.collect();
+				if (!events.is_empty() && !deliver(events)) || ended {
+					return;
+				}
+			}
+			deliver(vec![Event::Exit]);
+		});
 		Ok(Self { writer, child: Some(child), writing: Some(writing) })
 	}
 
@@ -404,7 +383,13 @@ impl Control {
 	pub(in crate::daemon) fn leave(&mut self) {
 		self.writer.close();
 		if let Some(child) = self.child.take() {
-			leave(child, self.writing.take());
+			let writing = self.writing.take();
+			let (tx, rx) = flume::bounded(1);
+			stencil_thread::io(stencil_thread::Qos::Background).spawn(async move {
+				leave(child, writing).await;
+				let _ = tx.send(());
+			});
+			let _ = rx.recv();
 		}
 	}
 }
@@ -415,33 +400,19 @@ impl Drop for Control {
 		let (Some(child), writing) = (self.child.take(), self.writing.take()) else {
 			return;
 		};
-		// Off the loop.
-		let reaped =
-			stencil_thread::Builder::new("tern-daemon-tmux-reap", stencil_thread::Qos::Background)
-				.spawn(move || leave(child, writing));
-		if let Err(error) = reaped {
-			tracing::warn!(error = %error, "cannot reap a tmux control client");
-		}
+		stencil_thread::io(stencil_thread::Qos::Background).spawn(leave(child, writing));
 	}
 }
 
 /// Waits for a closed client's writer to write what was queued, then for
 /// the client to end on its closed input; one that lingers is killed.
-fn leave(mut child: Child, writing: Option<JoinHandle<()>>) {
+async fn leave(child: Child, writing: Option<JoinHandle<()>>) {
 	if let Some(writing) = writing {
-		let _ = writing.join();
+		let _ = writing.await;
 	}
-	let deadline = Instant::now() + LEAVE_TIMEOUT;
-	loop {
-		match child.try_wait() {
-			Ok(Some(_)) => return,
-			Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
-			Ok(None) | Err(_) => break,
-		}
+	if let Err(error) = stencil_thread::process::reap(child, LEAVE_TIMEOUT).await {
+		tracing::debug!(%error, "cannot reap the tmux control client");
 	}
-	tracing::debug!("tmux control client lingered; killing it");
-	let _ = child.kill();
-	let _ = child.wait();
 }
 
 /// What `message` tells the daemon: a block answering one of the client's

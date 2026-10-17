@@ -6,7 +6,7 @@
 //! `terminal/wait_for_exit`, which it parks until the command exits. A
 //! terminal runs its command through a shell (bash or `/bin/sh` on Unix, in
 //! a process group of its own; pwsh or Windows PowerShell on Windows), as Zed
-//! does. Two reader threads collect stdout and stderr into one buffer and a
+//! does. Two I/O tasks collect stdout and stderr into one buffer and a
 //! waiter records the exit, each waking the caller; the next poll takes what
 //! they collected. [`Host::terminal`] shows a terminal as of that poll, so
 //! the chat can draw its output.
@@ -14,10 +14,9 @@
 use std::{
 	borrow::Cow,
 	collections::HashMap,
-	fs,
-	io::{self, Read},
+	fs, io,
 	path::{Path, PathBuf},
-	process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
+	process::{Command, ExitStatus, Stdio},
 	sync::Arc,
 	time::Duration,
 };
@@ -26,11 +25,15 @@ use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::Value;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Qos, Wake};
+use tokio::{
+	io::{AsyncRead, AsyncReadExt as _},
+	process::{Child, ChildStderr, ChildStdout},
+};
 
 use crate::{
 	acp,
-	rpc::{RpcError, Wake, parse},
+	rpc::{RpcError, parse},
 };
 
 /// `fs/read_text_file`.
@@ -96,7 +99,7 @@ pub struct Host {
 
 /// One `terminal/create`d command, as of the last [`Terminal::sync`].
 struct Terminal {
-	/// Shared with its threads.
+	/// Shared with its I/O tasks.
 	run:       Arc<Mutex<Run>>,
 	/// Its output: the part from `start` on is what it shows.
 	text:      String,
@@ -114,7 +117,7 @@ struct Terminal {
 	changed:   bool,
 }
 
-/// What a terminal's threads hand over.
+/// What a terminal's I/O tasks hand over.
 struct Run {
 	/// Output since the last [`Terminal::sync`].
 	fresh:   String,
@@ -122,9 +125,8 @@ struct Run {
 	dropped: bool,
 	/// The terminal's limit, which `fresh` keeps to (loosely).
 	limit:   Option<usize>,
-	/// The shell, until the waiter reaps it: while it is here its id (and
-	/// group id) is not reused, so it can be signaled.
-	child:   Option<Child>,
+	/// Requests that the waiter kill its shell and process group.
+	kill:    Sender<()>,
 	/// How it ended, once the waiter reaped it.
 	exit:    Option<Exit>,
 }
@@ -180,7 +182,7 @@ impl Host {
 		})
 	}
 
-	/// Takes what the terminals' threads collected. Returns the parked
+	/// Takes what the terminals' I/O tasks collected. Returns the parked
 	/// requests it can now answer and the ids of terminals whose output or
 	/// exit changed since the last call.
 	pub(crate) fn poll(&mut self) -> (Vec<Answer>, Vec<String>) {
@@ -320,7 +322,7 @@ impl Terminal {
 		&self.text[self.start..]
 	}
 
-	/// Takes what its threads collected since the last sync.
+	/// Takes what its I/O tasks collected since the last sync.
 	fn sync(&mut self) {
 		let mut run = self.run.lock();
 		let fresh = std::mem::take(&mut run.fresh);
@@ -368,9 +370,7 @@ impl Terminal {
 
 	/// Kills its command while it runs.
 	fn kill(&self) {
-		if let Some(child) = &mut self.run.lock().child {
-			kill(child);
-		}
+		let _ = self.run.lock().kill.send(());
 	}
 }
 
@@ -487,85 +487,76 @@ fn write_atomically(path: &Path, content: &[u8]) -> io::Result<()> {
 	moved
 }
 
-/// Spawns `command` and the threads that collect its output and exit.
-fn start(mut command: Command, limit: Option<usize>, wake: &Wake) -> io::Result<Arc<Mutex<Run>>> {
-	let mut child = command.spawn()?;
+/// Spawns `command` and the I/O tasks that collect its output and exit.
+fn start(command: Command, limit: Option<usize>, wake: &Wake) -> io::Result<Arc<Mutex<Run>>> {
+	let mut child = {
+		let _guard = stencil_thread::io(Qos::User).enter();
+		tokio::process::Command::from(command).spawn()?
+	};
+	let (kill, killed) = flume::unbounded();
 	let stdout = child.stdout.take();
 	let stderr = child.stderr.take();
-	let run = Arc::new(Mutex::new(Run {
-		fresh: String::new(),
-		dropped: false,
-		limit,
-		child: Some(child),
-		exit: None,
-	}));
-	if let Err(error) = start_threads(&run, stdout, stderr, wake) {
-		let child = run.lock().child.take();
-		if let Some(mut child) = child {
-			kill(&mut child);
-			let _ = child.wait();
-		}
-		return Err(error);
-	}
+	let run =
+		Arc::new(Mutex::new(Run { fresh: String::new(), dropped: false, limit, kill, exit: None }));
+	start_tasks(&run, child, killed, stdout, stderr, wake);
 	Ok(run)
 }
 
-/// Starts the threads that collect `run`'s output and exit.
-fn start_threads(
+/// Starts the I/O tasks that collect `run`'s output and exit.
+fn start_tasks(
 	run: &Arc<Mutex<Run>>,
+	child: Child,
+	killed: Receiver<()>,
 	stdout: Option<ChildStdout>,
 	stderr: Option<ChildStderr>,
 	wake: &Wake,
-) -> io::Result<()> {
+) {
 	// Each reader drops its `reading` at EOF, which the waiter waits for.
 	let (reading, drained) = flume::bounded::<()>(0);
 	if let Some(stdout) = stdout {
-		collect("acp-term-stdout", stdout, run, wake, reading.clone())?;
+		collect(stdout, run, wake, reading.clone());
 	}
 	if let Some(stderr) = stderr {
-		collect("acp-term-stderr", stderr, run, wake, reading)?;
+		collect(stderr, run, wake, reading.clone());
 	}
-	let (waiter, wake) = (Arc::clone(run), Arc::clone(wake));
-	Builder::new("acp-term-wait", Qos::User)
-		.spawn(move || wait_exit(&waiter, &wake, &drained))
-		.map(drop)
+	drop(reading);
+	let (waiter, wake) = (Arc::clone(run), wake.clone());
+	stencil_thread::io(Qos::User)
+		.spawn(async move { wait_exit(child, killed, &waiter, &wake, &drained).await });
 }
 
-/// Starts a thread that appends what `pipe` carries to `run`'s output and
+/// Starts an I/O task that appends what `pipe` carries to `run`'s output and
 /// drops `reading` at its end.
 fn collect(
-	name: &str,
-	mut pipe: impl Read + Send + 'static,
+	mut pipe: impl AsyncRead + Unpin + Send + 'static,
 	run: &Arc<Mutex<Run>>,
 	wake: &Wake,
 	reading: Sender<()>,
-) -> io::Result<()> {
-	let (run, wake) = (Arc::clone(run), Arc::clone(wake));
-	Builder::new(name, Qos::User)
-		.spawn(move || {
-			let mut buffer = vec![0; CHUNK];
-			// Bytes read but not yet decoded: an incomplete UTF-8 sequence.
-			let mut pending = Vec::new();
-			loop {
-				match pipe.read(&mut buffer) {
-					Ok(0) => break,
-					Ok(read) => {
-						pending.extend_from_slice(&buffer[..read]);
-						let text = decode(&mut pending);
-						run.lock().append(&text);
-						wake();
-					},
-					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-					Err(_) => break,
-				}
+) {
+	let (run, wake) = (Arc::clone(run), wake.clone());
+	stencil_thread::io(Qos::User).spawn(async move {
+		let mut buffer = vec![0; CHUNK];
+		// Bytes read but not yet decoded: an incomplete UTF-8 sequence.
+		let mut pending = Vec::new();
+		loop {
+			match pipe.read(&mut buffer).await {
+				Ok(0) => break,
+				Ok(read) => {
+					pending.extend_from_slice(&buffer[..read]);
+					let text = decode(&mut pending);
+					run.lock().append(&text);
+					wake.wake();
+				},
+				Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
+				Err(_) => break,
 			}
-			if !pending.is_empty() {
-				run.lock().append(&String::from_utf8_lossy(&pending));
-				wake();
-			}
-			drop(reading);
-		})
-		.map(drop)
+		}
+		if !pending.is_empty() {
+			run.lock().append(&String::from_utf8_lossy(&pending));
+			wake.wake();
+		}
+		drop(reading);
+	});
 }
 
 /// The text in `pending`, invalid sequences as U+FFFD; an incomplete
@@ -591,82 +582,54 @@ fn decode(pending: &mut Vec<u8>) -> String {
 	text
 }
 
-/// The waiter thread: once the shell exits, reaps it, lets the readers take
+/// The waiter task: once the shell exits, reaps it, lets the readers take
 /// its last output (a while: what it left running may hold the pipes open),
 /// records how it ended and wakes the caller.
-fn wait_exit(run: &Mutex<Run>, wake: &Wake, drained: &Receiver<()>) {
-	until_exit(run);
-	let child = run.lock().child.take();
-	let status = child.map(|mut child| child.wait());
-	let _ = drained.recv_timeout(OUTPUT_SETTLE);
+async fn wait_exit(
+	mut child: Child,
+	killed: Receiver<()>,
+	run: &Mutex<Run>,
+	wake: &Wake,
+	drained: &Receiver<()>,
+) {
+	let status = tokio::select! {
+		status = child.wait() => status,
+		_ = killed.recv_async() => {
+			kill(&mut child);
+			child.wait().await
+		},
+	};
+	let _ = tokio::time::timeout(OUTPUT_SETTLE, drained.recv_async()).await;
 	let exit = match status {
-		Some(Ok(status)) => Exit::of(status),
-		Some(Err(error)) => {
+		Ok(status) => Exit::of(status),
+		Err(error) => {
 			tracing::warn!(%error, "couldn't reap a terminal's command");
 			Exit::default()
 		},
-		None => Exit::default(),
 	};
 	run.lock().exit = Some(exit);
-	wake();
-}
-
-/// Blocks until `run`'s shell exits, leaving it unreaped: [`Run::child`]
-/// stays signalable until the waiter takes it.
-#[cfg(unix)]
-fn until_exit(run: &Mutex<Run>) {
-	let Some(pid) = run.lock().child.as_ref().map(Child::id) else {
-		return;
-	};
-	loop {
-		let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
-		// SAFETY: `info` points to a writable `siginfo_t`. `WNOWAIT` leaves
-		// the child waitable, so `Child::wait` still reaps it afterwards.
-		let waited = unsafe {
-			libc::waitid(libc::P_PID, pid, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT)
-		};
-		if waited == 0 || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
-			return;
-		}
-	}
-}
-
-/// Blocks until `run`'s shell exits, leaving its handle open: [`Run::child`]
-/// stays killable until the waiter takes it.
-#[cfg(windows)]
-fn until_exit(run: &Mutex<Run>) {
-	use std::os::windows::io::AsRawHandle;
-
-	use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
-
-	let Some(handle) = run.lock().child.as_ref().map(AsRawHandle::as_raw_handle) else {
-		return;
-	};
-	// SAFETY: the handle is the child's, which only this thread takes out of
-	// `Run::child` (and closes), after this returns.
-	unsafe {
-		WaitForSingleObject(handle, INFINITE);
-	}
+	wake.wake();
 }
 
 /// Kills `child` and, on Unix, the process group it leads.
 #[cfg(unix)]
 #[expect(
 	clippy::needless_pass_by_ref_mut,
-	reason = "the signature of Windows' version, which kills through `Child::kill`"
+	reason = "the signature of Windows' version, which kills through `Child::start_kill`"
 )]
 fn kill(child: &mut Child) {
 	// The shell was spawned with `process_group(0)`, so its pid is the id of
 	// a group holding it and what it started, and it is not reaped yet
 	// (callers hold it), so the id is not reused.
-	let _ =
-		stencil_platform::process::signal_group(child.id(), stencil_platform::process::Signal::Kill);
+	if let Some(pid) = child.id() {
+		let _ = stencil_platform::process::signal_group(pid, stencil_platform::process::Signal::Kill);
+	}
 }
 
 /// Kills `child`.
 #[cfg(not(unix))]
 fn kill(child: &mut Child) {
-	let _ = child.kill();
+	let _ = child.start_kill();
 }
 
 /// The name of signal `number` (`SIGKILL`), or the number.

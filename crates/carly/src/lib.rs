@@ -54,5 +54,5 @@ pub use event::{Answer, Attachment, Call, Event, Image, Origin, Tool, ToolState,
 pub use history::{Exchange, Step};
 pub use prompt::{Asked, Mention, MentionKind, Request};
 #[cfg(not(target_arch = "wasm32"))]
-pub use rpc::{Launcher, Wake};
+pub use rpc::Launcher;
 pub use schedule::{By, Days, Outcome, Run, Schedule, ScheduleError, Task, TaskId, When};

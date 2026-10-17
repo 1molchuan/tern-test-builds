@@ -11,7 +11,6 @@ use std::{
 	io::{BufRead as _, BufReader},
 	path::{Path, PathBuf},
 	process::{Child, Command, Output, Stdio},
-	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
@@ -368,7 +367,7 @@ fn a_real_window_shows_a_scripted_split_and_keeps_it_when_it_publishes() {
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut session = Session::new(settings, std::env::temp_dir(), true);
 	session.attach(client, welcome);
-	session.set_wake(Arc::new(|| {}));
+	session.set_wake(stencil_thread::Wake::Noop);
 	let shell = session.focus_id().expect("the window's first block");
 	frames_until(&mut session, &[shell]);
 	eventually("the window's structure in the daemon", || {
@@ -444,7 +443,7 @@ fn window(socket: &Path) -> (Session, u64) {
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut session = Session::new(settings, std::env::temp_dir(), true);
 	session.attach(client, welcome);
-	session.set_wake(Arc::new(|| {}));
+	session.set_wake(stencil_thread::Wake::Noop);
 	let shell = session.focus_id().expect("the window's first block");
 	frames_until(&mut session, &[shell]);
 	eventually("the window's structure in the daemon", || (listed(socket) == [shell]).then_some(()));
@@ -574,7 +573,7 @@ fn a_view_answers_waiting_opens_with_a_daemon_attached_before_or_after_it() {
 			app.session.attach(client, welcome);
 			app
 		};
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let shell = app.session.focus_id().expect("the first block");
 		view_until(&mut app, "the shell", |app| {

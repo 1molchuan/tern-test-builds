@@ -9,10 +9,11 @@ use std::{
 use stencil_color::Rgba8;
 use stencil_image::encode_png;
 use stencil_textbuf::Transaction;
+use stencil_thread::Wake;
 use stencil_ui::{HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui};
 
 use super::*;
-use crate::{EditorHost, EditorMut, FileAction, FileView, Kind, Mode, SaveRequest, Waker};
+use crate::{EditorHost, EditorMut, FileAction, FileView, Kind, Mode, SaveRequest};
 
 /// A host holding one file view.
 struct App {
@@ -47,8 +48,8 @@ impl EditorHost for App {
 
 	fn action(&mut self, _id: u64, _action: FileAction) {}
 
-	fn waker(&self) -> Waker {
-		Arc::new(|| {})
+	fn waker(&self) -> Wake {
+		Wake::Noop
 	}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -78,7 +79,7 @@ fn app(kind: Kind, reduced: bool) -> App {
 	let host = ui.create(stencil_ui::Tag::Div);
 	ui.set_style(host, "position:absolute;left:0;top:0;width:800px;height:600px;display:flex");
 	ui.append(body, host);
-	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Arc::new(|| {}));
+	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Wake::Noop);
 	view.ensure_image(&mut ui);
 	App { ui, view: Some(view), copied: None, picks: 0, active: 0 }
 }

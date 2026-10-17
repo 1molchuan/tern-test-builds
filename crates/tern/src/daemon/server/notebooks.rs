@@ -510,7 +510,7 @@ impl Daemon {
 			stencil_thread::Builder::new("tern-daemon-kernel-start", stencil_thread::Qos::User).spawn(
 				move || {
 					let woken = Arc::clone(&notes);
-					let wake: kernel::Wake = Arc::new(move || {
+					let wake = stencil_thread::Wake::new(move || {
 						woken.send(Note::Notebook { kernel });
 					});
 					let started = host::start(python, &dir, figure, wake);

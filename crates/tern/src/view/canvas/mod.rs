@@ -126,7 +126,7 @@ fn salt() -> u64 {
 
 impl Canvases {
 	/// Hands the window's wake to this process's hub's answers.
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		self.client.set_wake(wake);
 	}
 }

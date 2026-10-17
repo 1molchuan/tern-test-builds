@@ -31,7 +31,7 @@ use parking_lot::RwLock;
 use serde_json::Value as Json;
 use stencil_lens::{Invocation, OutputLine, command::Command};
 use stencil_term::LENS_TICK;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 use tern_sdk::reconcile::Doc;
 
 use super::{HostEvent, In, LensRun, LensSeed, Msg, Out, PaneInfo, Shared, SpawnSpec, Target};
@@ -44,7 +44,7 @@ use crate::{
 	catalog::{Catalog, Status},
 	effect::Effect,
 	manifest::Package,
-	vm::{Context, Failure, Owner, Profile, Setup, Vm, Wake},
+	vm::{Context, Failure, Owner, Profile, Setup, Vm},
 };
 
 /// Most lens captures a worker keeps state for.
@@ -84,7 +84,7 @@ pub(super) fn spawn(package: Package, data: PathBuf, shared: Shared) -> Result<S
 	let flag = Arc::clone(&spawn);
 	let thread = Builder::new(format!("plugin {}", package.id()), Qos::User)
 		.spawn(move || {
-			let wake: Wake = Arc::new(move || {
+			let wake = Wake::new(move || {
 				let _ = poke.send(Msg::Poke);
 			});
 			match Worker::load(&package, data, shared, wake, flag) {

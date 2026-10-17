@@ -96,7 +96,7 @@ impl Worker {
 		repo: Repo,
 		cache_dir: Option<PathBuf>,
 		limit: usize,
-		wake: impl Fn() + Send + Sync + 'static,
+		wake: stencil_thread::Wake,
 	) -> Self {
 		let queue = Arc::new(Queue::default());
 		let inbox = Inbox::default();
@@ -107,7 +107,7 @@ impl Worker {
 			limit: limit.max(1),
 			refs_sig: None,
 			inbox: Arc::clone(&inbox),
-			wake: Box::new(wake),
+			wake,
 		};
 		let jobs = Arc::clone(&queue);
 		Builder::new("git-worker", Qos::User)
@@ -224,7 +224,7 @@ struct Runner {
 	/// Events for the UI.
 	inbox:     Inbox,
 	/// Tells the UI to drain.
-	wake:      Box<dyn Fn() + Send + Sync>,
+	wake:      stencil_thread::Wake,
 }
 
 impl Runner {
@@ -377,7 +377,7 @@ impl Runner {
 			_ => {},
 		}
 		self.inbox.lock().push_back((ticket, event));
-		(self.wake)();
+		self.wake.wake();
 	}
 }
 
@@ -413,9 +413,14 @@ mod tests {
 		t.write("b.txt", "b\n");
 		let wakes = Arc::new(AtomicUsize::new(0));
 		let counter = Arc::clone(&wakes);
-		let worker = Worker::spawn(t.repo.clone(), None, DEFAULT_LIMIT, move || {
-			counter.fetch_add(1, Ordering::SeqCst);
-		});
+		let worker = Worker::spawn(
+			t.repo.clone(),
+			None,
+			DEFAULT_LIMIT,
+			stencil_thread::Wake::new(move || {
+				counter.fetch_add(1, Ordering::SeqCst);
+			}),
+		);
 		let open = worker.submit(Job::Open);
 		let stage = worker.submit(Job::Op(Op::Stage(vec![String::from("b.txt")])));
 		assert!(stage > open);
@@ -450,7 +455,7 @@ mod tests {
 	#[test]
 	fn failed_op_and_read_are_reported() {
 		let t = TempRepo::with_commit();
-		let worker = Worker::spawn(t.repo.clone(), None, DEFAULT_LIMIT, || {});
+		let worker = Worker::spawn(t.repo.clone(), None, DEFAULT_LIMIT, stencil_thread::Wake::Noop);
 		let op = worker.submit(Job::Op(Op::DeleteBranches(vec![String::from("main")])));
 		let detail = worker.submit(Job::Detail { id: String::from("0000000"), tree: false });
 		let events = drain_until(&worker, |events| events.iter().any(|(t, _)| *t == detail));
@@ -470,7 +475,12 @@ mod tests {
 	fn open_paints_the_cache_first() {
 		let t = TempRepo::with_commit();
 		let cache_dir = t.dir.join("cache");
-		let first = Worker::spawn(t.repo.clone(), Some(cache_dir.clone()), DEFAULT_LIMIT, || {});
+		let first = Worker::spawn(
+			t.repo.clone(),
+			Some(cache_dir.clone()),
+			DEFAULT_LIMIT,
+			stencil_thread::Wake::Noop,
+		);
 		let open = first.submit(Job::Open);
 		// The cache is written after the snapshot event; a later job's event
 		// proves the store finished.
@@ -481,7 +491,8 @@ mod tests {
 		);
 		drop(first);
 
-		let second = Worker::spawn(t.repo.clone(), Some(cache_dir), DEFAULT_LIMIT, || {});
+		let second =
+			Worker::spawn(t.repo.clone(), Some(cache_dir), DEFAULT_LIMIT, stencil_thread::Wake::Noop);
 		second.submit(Job::Open);
 		let events = drain_until(&second, |events| {
 			events

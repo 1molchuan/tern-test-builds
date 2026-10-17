@@ -21,6 +21,7 @@ sha2.workspace = true
 stencil-platform.workspace = true
 stencil-thread.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 ureq.workspace = true
 

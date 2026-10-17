@@ -18,8 +18,7 @@
 //! out the user's fonts and make the server load them.
 
 use std::{
-	io,
-	net::{IpAddr, SocketAddr, TcpStream},
+	net::{IpAddr, SocketAddr},
 	sync::Arc,
 };
 
@@ -29,7 +28,7 @@ use sha2::{Digest as _, Sha256};
 use stencil_encoding::hex;
 use stencil_ui::text::{FaceData, FaceId, FontSystem, TextStyle};
 
-use super::{Head, Server, log, origin_allowed, respond, send};
+use super::{Body, Head, Response, Server, log, origin_allowed, respond, send};
 
 /// Characters one lookup may ask for.
 pub const MAX_CHARS: usize = 512;
@@ -184,21 +183,15 @@ fn parse_chars(list: &str) -> Option<Vec<char>> {
 
 /// Answers `GET /fonts?chars=…` and `GET /fonts/ID` from `peer` (to
 /// `local`) once its origin and its token (or tailnet login) check out.
-pub fn serve(
-	server: &Server,
-	head: &Head,
-	out: &mut TcpStream,
-	peer: SocketAddr,
-	local: IpAddr,
-) -> io::Result<()> {
+pub(super) fn serve(server: &Server, head: &Head, peer: SocketAddr, local: IpAddr) -> Response {
 	let origin = head.header("origin");
 	if !origin_allowed(origin, head.header("host"), &server.allow_origin) {
 		log(Some(peer), "fonts denied: another site's page");
-		return respond(out, "403 Forbidden", "", "this origin may not read fonts\n");
+		return respond("403 Forbidden", "", "this origin may not read fonts\n");
 	}
 	if let Err(why) = server.authorize(head, peer, local) {
 		log(Some(peer), &format!("fonts denied: {why}"));
-		return respond(out, "401 Unauthorized", "", "a token is needed (?token=…)\n");
+		return respond("401 Unauthorized", "", "a token is needed (?token=…)\n");
 	}
 	// A page of another origin `--allow-origin` lists reads them too.
 	let cors = origin.map_or_else(String::new, |origin| {
@@ -206,14 +199,14 @@ pub fn serve(
 	});
 	if let Some(id) = head.path.strip_prefix("/fonts/") {
 		let Some(data) = server.fonts.file(id) else {
-			return respond(out, "404 Not Found", &cors, "no such font\n");
+			return respond("404 Not Found", &cors, "no such font\n");
 		};
 		let headers = format!("Cache-Control: private, max-age=31536000, immutable\r\n{cors}");
-		return send("font/sfnt", &headers, data.len() as u64, &data[..], head, out);
+		return send("font/sfnt", &headers, data.len() as u64, Body::Font(data), head);
 	}
 	let Some(chars) = head.param("chars").and_then(parse_chars) else {
 		let usage = format!("chars=HEX,HEX… (1 to {MAX_CHARS} codepoints)\n");
-		return respond(out, "400 Bad Request", &cors, &usage);
+		return respond("400 Bad Request", &cors, usage);
 	};
 	let fonts: Vec<_> = server
 		.fonts
@@ -223,7 +216,7 @@ pub fn serve(
 		.collect();
 	let body = serde_json::json!({ "fonts": fonts }).to_string();
 	let headers = format!("Cache-Control: no-store\r\n{cors}");
-	send("application/json", &headers, body.len() as u64, body.as_bytes(), head, out)
+	send("application/json", &headers, body.len() as u64, Body::Bytes(body.into()), head)
 }
 
 #[cfg(test)]

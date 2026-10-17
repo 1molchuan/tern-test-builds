@@ -257,7 +257,7 @@ mod tests {
 
 	#[test]
 	fn snapshots_keep_stable_keys_order_states_and_complete_streams() {
-		let waker = Arc::new(|| {}) as stencil_editor::Waker;
+		let waker = stencil_thread::Wake::Noop;
 		let mut model = Model::new(Notebook::new(), &waker);
 		let key = model.cells[0].key;
 		model.cells[0]

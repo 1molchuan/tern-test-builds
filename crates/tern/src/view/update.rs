@@ -31,7 +31,7 @@ use stencil_kit::{
 };
 use stencil_ui::{Component, NodeId, TimerId, Ui, ui};
 use stencil_window::{
-	CommandError, Settle, Wake,
+	CommandError, Settle,
 	grammar::{Arg, Grammar},
 };
 
@@ -111,7 +111,7 @@ pub fn mount(app: &mut Tern) {
 
 /// Starts the updater in a gated desktop window (the account worker runs:
 /// [`super::gate::attach`]); elsewhere nothing.
-pub fn start(app: &mut Tern, wake: Wake) {
+pub fn start(app: &mut Tern, wake: stencil_thread::Wake) {
 	if app.update.updater.is_some() {
 		return;
 	}

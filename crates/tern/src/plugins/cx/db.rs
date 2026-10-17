@@ -344,7 +344,7 @@ mod tests {
 				dir:  dir.to_path_buf(),
 			},
 			data:    dir.join("data"),
-			wake:    std::sync::Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 			profile: Profile::Plugin,
 		})
 		.expect("VM")

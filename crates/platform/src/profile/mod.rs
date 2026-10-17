@@ -79,9 +79,6 @@ pub const EXTENSION: &str = if cfg!(target_os = "macos") {
 	"folded"
 };
 
-/// Wakes the front end after a recording's state changed.
-pub type Wake = std::sync::Arc<dyn Fn() + Send + Sync>;
-
 /// Why a profile could not be recorded or read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {

@@ -90,7 +90,7 @@ pub struct Media {
 	asks:  Vec<(u64, bool, String)>,
 	/// Wakes the window as the viewers' background work lands (the
 	/// repositories' waker).
-	waker: Option<stencil_editor::Waker>,
+	waker: stencil_thread::Wake,
 }
 
 /// One side's viewer, where its file is stored and the nodes around it.
@@ -200,7 +200,7 @@ pub fn mount(app: &mut Tern, id: u64, parent: NodeId, assets: &Assets, labels: (
 		</div>
 	);
 	let link = Link::new();
-	let waker: stencil_editor::Waker = Arc::new(app.session.repos.waker().callback());
+	let waker = stencil_thread::Wake::Later(app.session.repos.waker().clone());
 	let (old_id, new_id) = ids(id);
 	let old = At { view: old_id, path: old_name, rev: side_rev(&scope, false) };
 	let new = At { view: new_id, path: new_name, rev: side_rev(&scope, true) };
@@ -209,7 +209,7 @@ pub fn mount(app: &mut Tern, id: u64, parent: NodeId, assets: &Assets, labels: (
 	if let Some(diff) = surface_mut(app, id) {
 		diff.media.old = old;
 		diff.media.new = new;
-		diff.media.waker = Some(waker);
+		diff.media.waker = waker;
 	}
 }
 
@@ -245,7 +245,7 @@ fn side(
 	at: At,
 	label: &str,
 	link: &Link,
-	waker: &stencil_editor::Waker,
+	waker: &stencil_thread::Wake,
 ) -> Option<Viewer> {
 	let new = owner(at.view).is_some_and(|(_, new)| new);
 	let origin = Origin::block(app, id);
@@ -464,9 +464,7 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 			viewer.picture = false;
 			ui.remove_class(viewer.frame, "img");
 			let card = Content::Card { icon: Icon::Warn, title, detail: &detail };
-			if let Some(waker) = &media.waker {
-				viewer.view.show(ui, card, &viewer.path, waker);
-			}
+			viewer.view.show(ui, card, &viewer.path, &media.waker);
 		}
 		if viewer.view.take_facts_changed() {
 			facts_line(ui, viewer);

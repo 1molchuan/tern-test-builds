@@ -588,7 +588,7 @@ pub fn launch(app: &mut Tern) {
 /// Starts the account worker once the window can be woken, reading the
 /// stored session first.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub fn attach(app: &mut Tern, wake: stencil_window::Wake) {
+pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 	let gate = &mut app.gate;
 	if !gate.applies || gate.worker.is_some() {
 		return;

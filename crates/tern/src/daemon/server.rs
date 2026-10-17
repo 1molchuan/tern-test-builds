@@ -1,5 +1,5 @@
 //! The daemon's side (see the [module docs](super)): one loop over the
-//! notes other threads send, a reader and a writer thread per attached
+//! notes other threads and tasks send, a reader and a writer task per attached
 //! window, and each pane's terminal reading its pseudoterminal (on Unix a
 //! thread only while output flows, `stencil_term`'s poller otherwise),
 //! which queues the output and sends a note ([`Note::Pane`]) for the loop
@@ -145,6 +145,8 @@ const ID_BLOCK: u64 = 1 << 32;
 /// The snapshot size past which an older network window gets the screen
 /// bare first ([`wire::LATE_SNAPSHOTS`]); a grid alone stays well below.
 const BARE_OVER: usize = 64 << 10;
+/// Largest request decoded inline without monopolizing the shared IO driver.
+const INLINE_DECODE: usize = 64 << 10;
 /// Most Files tree sessions one client may keep open.
 const MAX_TREES: usize = 8;
 /// Most screen sharing sessions one client may keep open.
@@ -239,7 +241,7 @@ enum Screen {}
 #[cfg(any(target_os = "ios", target_os = "android"))]
 impl Screen {
 	/// Never starts.
-	fn start(_: stencil_screen::Wake) -> io::Result<Self> {
+	fn start(_: stencil_thread::Wake) -> io::Result<Self> {
 		Err(io::ErrorKind::Unsupported.into())
 	}
 
@@ -411,6 +413,8 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 	{
 		let (poke, wake) = UnixStream::pair()?;
 		poke.set_nonblocking(true)?;
+		// A full wake socket already has a pending wake for the queued notes.
+		wake.set_nonblocking(true)?;
 		Ok((Wakeup { rx, poke }, Notes { tx, poke: wake }))
 	}
 	#[cfg(windows)]
@@ -595,7 +599,7 @@ impl Pane {
 
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
-	/// Its writer thread's queue.
+	/// Its writer task's queue.
 	tx:        Sender<Bytes>,
 	/// It said hello with the right version.
 	ready:     bool,
@@ -1022,118 +1026,142 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	Ok(signal)
 }
 
-/// Starts the accept thread: each window gets a reader thread (requests to
-/// the loop) and a writer thread (frames from the loop).
+/// Starts the accept task: each window gets a reader task (requests to the
+/// loop) and a writer task (frames from the loop).
 fn accept(listener: Listener, notes: Notes) -> io::Result<()> {
-	stencil_thread::Builder::new("tern-daemon-accept", stencil_thread::Qos::User).spawn(
-		move || {
-			for (id, stream) in (1u64..).zip(listener) {
-				let stream = match stream {
-					Ok(stream) => stream,
-					Err(error) => {
-						tracing::warn!(error = %error, "cannot accept daemon client");
-						continue;
-					},
-				};
-				let (mut reader, reader_notes) = match (stream.try_clone(), notes.try_clone()) {
-					(Ok(reader), Ok(notes)) => (reader, notes),
-					(Err(error), _) | (_, Err(error)) => {
-						tracing::warn!(id, error = %error, "cannot prepare daemon client");
-						continue;
-					},
-				};
-				let (frames, queue) = flume::unbounded::<Bytes>();
-				// The loop is done: the daemon is saving and letting go. The
-				// socket keeps answering (each connection hung up at once)
-				// until it does, so nothing takes this daemon for gone early.
-				if !notes.send(Note::Joined(id, frames)) {
+	use tokio::io::AsyncWriteExt as _;
+
+	let mut listener = listener.into_async()?;
+	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		for id in 1u64.. {
+			let stream = match listener.accept().await {
+				Ok(Some(stream)) => stream,
+				Ok(None) => break,
+				Err(error) => {
+					tracing::warn!(error = %error, "cannot accept daemon client");
 					continue;
+				},
+			};
+			let reader_notes = match notes.try_clone() {
+				Ok(notes) => notes,
+				Err(error) => {
+					tracing::warn!(id, error = %error, "cannot prepare daemon client");
+					continue;
+				},
+			};
+			let (frames, queue) = flume::unbounded::<Bytes>();
+			// While saving, keep answering and immediately hanging up until
+			// the claim goes, so clients do not take this daemon for gone early.
+			if !notes.send(Note::Joined(id, frames)) {
+				continue;
+			}
+			let (mut reader, mut writer) = tokio::io::split(stream);
+			let closed = Arc::new(tokio::sync::Notify::new());
+			let writer_closed = Arc::clone(&closed);
+			tokio::spawn(async move {
+				while let Ok(frame) = queue.recv_async().await {
+					if let Err(error) = wire::write_frame_async(&mut writer, &frame).await {
+						tracing::debug!(id, error = %error, "daemon client writer ended");
+						break;
+					}
 				}
-				let mut writer = stream;
-				let writer_thread =
-					stencil_thread::Builder::new("tern-daemon-write", stencil_thread::Qos::User).spawn(
-						move || {
-							while let Ok(frame) = queue.recv() {
-								if let Err(error) = wire::write_frame(&mut writer, &frame) {
-									tracing::debug!(id, error = %error, "daemon client writer ended");
-									break;
-								}
-							}
-							let _ = writer.shutdown(std::net::Shutdown::Both);
+				let _ = writer.shutdown().await;
+				writer_closed.notify_one();
+			});
+			tokio::spawn(async move {
+				// Every key typed into a pane crosses this task.
+				// Picked by the first frame.
+				let mut is_json = None;
+				loop {
+					let payload = tokio::select! {
+						() = closed.notified() => {
+							reader_notes.send(Note::Gone(id));
+							return;
 						},
-					);
-				if let Err(error) = writer_thread {
-					tracing::error!(id, error = %error, "cannot start daemon client writer");
-				}
-				let reader_thread = stencil_thread::Builder::new(
-					"tern-daemon-read",
-					stencil_thread::Qos::User,
-				)
-				.spawn(move || {
-					// Every key typed into a pane crosses this thread.
-					// Picked by the first frame.
-					let mut is_json = None;
-					loop {
-						let note = match wire::read_frame(&mut reader) {
-							Ok(payload) => {
-								let _span = tracing::trace_span!(
-									"daemon_decode",
-									id,
-									kind = payload.first().copied(),
-									bytes = payload.len()
-								)
-								.entered();
-								let decoded = if *is_json.get_or_insert_with(|| json::opens(&payload)) {
-									json::decode(&payload).map(|message| match message {
-										json::Message::Hello => Note::JsonHello(id),
-										json::Message::Browser { id: op, json } => {
-											Note::Request(id, Request::Browser { id: op, json })
-										},
-										json::Message::Fork { id: op_id, op } => {
-											Note::Fork { client: id, id: op_id, op }
-										},
-									})
-								} else {
-									Request::decode(Bytes::from(payload))
-										.map(|request| Note::Request(id, request))
+						payload = wire::read_frame_async(&mut reader) => payload,
+					};
+					let note = match payload {
+						Ok(payload) => {
+							let is_json = *is_json.get_or_insert_with(|| json::opens(&payload));
+							let decoded = if payload.len() <= INLINE_DECODE {
+								decode_request(id, payload, is_json)
+							} else {
+								let (done, result) = flume::bounded(1);
+								stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+									let _ = done.send(decode_request(id, payload, is_json));
+								});
+								let decoded = tokio::select! {
+									() = closed.notified() => {
+										reader_notes.send(Note::Gone(id));
+										return;
+									},
+									decoded = result.recv_async() => decoded,
 								};
 								match decoded {
-									Ok(note) => note,
-									Err(DecodeError::Unknown) => {
-										tracing::debug!(id, "request of a newer protocol ignored");
-										continue;
-									},
-									Err(error @ DecodeError::Malformed) => {
-										tracing::warn!(id, error = %error, "malformed daemon request");
-										Note::Gone(id)
+									Ok(decoded) => decoded,
+									Err(error) => {
+										tracing::error!(id, %error, "daemon request decoder ended");
+										reader_notes.send(Note::Gone(id));
+										return;
 									},
 								}
-							},
-							Err(error) => {
-								if !matches!(
-									error.kind(),
-									io::ErrorKind::UnexpectedEof
-										| io::ErrorKind::ConnectionReset
-										| io::ErrorKind::BrokenPipe
-								) {
-									tracing::warn!(id, error = %error, "cannot read daemon request");
-								}
-								Note::Gone(id)
-							},
-						};
-						let gone = matches!(note, Note::Gone(_));
-						if !reader_notes.send(note) || gone {
-							return;
-						}
+							};
+							match decoded {
+								Ok(note) => note,
+								Err(DecodeError::Unknown) => {
+									tracing::debug!(id, "request of a newer protocol ignored");
+									continue;
+								},
+								Err(error @ DecodeError::Malformed) => {
+									tracing::warn!(id, error = %error, "malformed daemon request");
+									Note::Gone(id)
+								},
+							}
+						},
+						Err(error) => {
+							if !matches!(
+								error.kind(),
+								io::ErrorKind::UnexpectedEof
+									| io::ErrorKind::ConnectionReset
+									| io::ErrorKind::BrokenPipe
+							) {
+								tracing::warn!(id, error = %error, "cannot read daemon request");
+							}
+							Note::Gone(id)
+						},
+					};
+					let gone = matches!(note, Note::Gone(_));
+					if !reader_notes.send(note) || gone {
+						return;
 					}
-				});
-				if let Err(error) = reader_thread {
-					tracing::error!(id, error = %error, "cannot start daemon client reader");
 				}
-			}
-		},
-	)?;
+			});
+		}
+	});
 	Ok(())
+}
+
+/// Decodes one request on the IO driver for small frames, or the CPU pool for
+/// large ones.
+fn decode_request(id: u64, payload: Vec<u8>, is_json: bool) -> Result<Note, DecodeError> {
+	let _span = tracing::trace_span!(
+		"daemon_decode",
+		id,
+		kind = payload.first().copied(),
+		bytes = payload.len()
+	)
+	.entered();
+	if is_json {
+		json::decode(&payload).map(|message| match message {
+			json::Message::Hello => Note::JsonHello(id),
+			json::Message::Browser { id: op, json } => {
+				Note::Request(id, Request::Browser { id: op, json })
+			},
+			json::Message::Fork { id: op_id, op } => Note::Fork { client: id, id: op_id, op },
+		})
+	} else {
+		Request::decode(Bytes::from(payload)).map(|request| Note::Request(id, request))
+	}
 }
 
 impl Daemon {
@@ -2736,7 +2764,7 @@ impl Daemon {
 				// The engine's threads only nudge the loop, which forwards
 				// what they queued ([`Daemon::fs_events`]).
 				let notes = Arc::clone(&self.notes);
-				let wake = Arc::new(move || {
+				let wake = stencil_thread::Wake::new(move || {
 					let _ = notes.send(Note::Fs { client: from, id });
 				});
 				let config = stencil_files::worker::Config {
@@ -2844,9 +2872,9 @@ impl Daemon {
 				// The engine's thread only nudges the loop, which forwards
 				// what it queued ([`Daemon::git_events`]).
 				let notes = Arc::clone(&self.notes);
-				let wake = move || {
-					let _ = notes.send(Note::Git { client: from, id });
-				};
+				let wake = stencil_thread::Wake::new(move || {
+					notes.send(Note::Git { client: from, id });
+				});
 				let cache = stencil_platform::user::Env::current()
 					.cache_dir("Tern")
 					.map(|dir| dir.join("git"));
@@ -2952,8 +2980,8 @@ impl Daemon {
 				// The sampler only nudges the loop, which sends its newest
 				// sample ([`Daemon::procs_events`]).
 				let notes = Arc::clone(&self.notes);
-				let wake: stencil_procs::Wake = Arc::new(move || {
-					let _ = notes.send(Note::Procs { client: from, id });
+				let wake = stencil_thread::Wake::new(move || {
+					notes.send(Note::Procs { client: from, id });
 				});
 				tracing::debug!(client = from, id, every_ms, "daemon process session opened");
 				let monitor = stencil_procs::Monitor::start(every, wake);
@@ -3051,7 +3079,7 @@ impl Daemon {
 				let sends = match request {
 					ProfileRequest::Record { key, pid, process, secs, forget } => {
 						let notes = Arc::clone(&self.notes);
-						let wake: stencil_platform::profile::Wake = Arc::new(move || {
+						let wake = stencil_thread::Wake::new(move || {
 							let _ = notes.send(Note::Profile(key));
 						});
 						self
@@ -3335,7 +3363,7 @@ impl Daemon {
 		};
 		let notes = Arc::clone(&self.notes);
 		let woken = key.clone();
-		let wake: stencil_carly::Wake = Arc::new(move || {
+		let wake = stencil_thread::Wake::new(move || {
 			notes.send(Note::Carly(woken.clone()));
 		});
 		stencil_carly::worker::Worker::spawn(hosted, open, wake)
@@ -3445,7 +3473,7 @@ impl Daemon {
 				// The session's threads only nudge the loop, which forwards
 				// what they queued ([`Daemon::screen_events`]).
 				let notes = Arc::clone(&self.notes);
-				let wake = Arc::new(move || {
+				let wake = stencil_thread::Wake::new(move || {
 					let _ = notes.send(Note::Screen { client: from, id });
 				});
 				Screen::start(wake).map_err(|e| Failure::new(FailureKind::Other, e.to_string()))
@@ -3800,9 +3828,12 @@ impl Daemon {
 			env: &env,
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
-		let spawned = Terminal::spawn_with(options, move || {
-			let _ = notes.send(Note::Pane(pane));
-		});
+		let spawned = Terminal::spawn_with(
+			options,
+			stencil_thread::Wake::new(move || {
+				let _ = notes.send(Note::Pane(pane));
+			}),
+		);
 		let mut term = match spawned {
 			Ok(term) => term,
 			Err(error) => {
@@ -4234,7 +4265,7 @@ fn list(
 			send(entries, true, None);
 		},
 		Depth::Tree => {
-			let walk = Walk::start(root.to_path_buf(), dirs_only, None);
+			let walk = Walk::start(root.to_path_buf(), dirs_only, stencil_thread::Wake::Noop);
 			while let Some(batch) = walk.recv() {
 				if stop.load(Ordering::Relaxed) {
 					return;
@@ -4509,9 +4540,9 @@ impl GitAvatars {
 		let cache = stencil_platform::user::Env::current()
 			.cache_dir("Tern")
 			.map(|dir| dir.join("git"));
-		let wake = move || {
-			let _ = notes.send(Note::GitAvatars { client });
-		};
+		let wake = stencil_thread::Wake::new(move || {
+			notes.send(Note::GitAvatars { client });
+		});
 		Self { fetcher: stencil_git::avatars::Avatars::new(cache, wake), asked: HashMap::new() }
 	}
 

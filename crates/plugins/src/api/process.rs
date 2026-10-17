@@ -105,14 +105,10 @@ fn spawn(
 	id: u64,
 	cb: Option<Function>,
 ) -> mlua::Result<()> {
-	use std::{
-		io::{Read, Write},
-		process::{Command, Stdio},
-		thread,
-		time::{Duration, Instant},
-	};
+	use std::process::{Command, Stdio};
 
-	use stencil_thread::{Builder, Qos};
+	use stencil_thread::Qos;
+	use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 	/// Most bytes kept per stream.
 	const CAP: u64 = 16 << 20;
@@ -133,55 +129,55 @@ fn spawn(
 		Some(opts) => options(state, &mut cmd, opts)?,
 	};
 	cmd.env("TERN_PLUGIN_DATA", &state.data);
-	let mut child = cmd
-		.spawn()
-		.map_err(|e| mlua::Error::runtime(format!("tern.process.run {program}: {e}")))?;
-
+	let mut cmd = tokio::process::Command::from(cmd);
+	let mut child = {
+		let _runtime = stencil_thread::io(Qos::User).enter();
+		cmd.spawn()
+			.map_err(|e| mlua::Error::runtime(format!("tern.process.run {program}: {e}")))?
+	};
 	let input = child.stdin.take();
 	let out = child.stdout.take();
 	let err = child.stderr.take();
-	let read = |pipe: Option<Box<dyn Read + Send>>| {
-		Builder::new("tern-plugin-io", Qos::User).spawn(move || {
-			let mut kept = Vec::new();
-			if let Some(mut pipe) = pipe {
-				let _ = pipe.by_ref().take(CAP).read_to_end(&mut kept);
-				let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-			}
-			kept
-		})
-	};
-	let out =
-		read(out.map(|p| Box::new(p) as Box<dyn Read + Send>)).map_err(mlua::Error::external)?;
-	let err =
-		read(err.map(|p| Box::new(p) as Box<dyn Read + Send>)).map_err(mlua::Error::external)?;
-	super::off_thread(state, "tern-plugin-process", id, cb, move || {
-		if let Some(mut input) = input {
-			let bytes = stdin.unwrap_or_default();
-			// Without the thread `input` drops here: the program reads EOF.
-			if let Err(error) = Builder::new("tern-plugin-stdin", Qos::User).spawn(move || {
-				let _ = input.write_all(&bytes);
-			}) {
-				tracing::warn!(%error, "tern.process.run: cannot start the stdin writer");
-			}
+
+	async fn read(pipe: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
+		let mut kept = Vec::new();
+		if let Some(mut pipe) = pipe {
+			let _ = (&mut pipe).take(CAP).read_to_end(&mut kept).await;
+			let _ = tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await;
 		}
-		let deadline = timeout.map(|t| Instant::now() + t);
-		let mut timed_out = false;
-		let status = loop {
-			match child.try_wait() {
-				Ok(Some(status)) => break status.code().unwrap_or(-1),
-				Ok(None) => {},
-				Err(_) => break -1,
+		kept
+	}
+
+	super::off_async(state, id, cb, async move {
+		let write = async move {
+			if let Some(mut input) = input {
+				let _ = input.write_all(&stdin.unwrap_or_default()).await;
 			}
-			if deadline.is_some_and(|d| Instant::now() >= d) {
-				timed_out = true;
-				let _ = child.kill();
-				let _ = child.wait();
-				break -1;
-			}
-			thread::sleep(Duration::from_millis(5));
 		};
-		let stdout = out.join().unwrap_or_default();
-		let stderr = err.join().unwrap_or_default();
+		let wait = async {
+			let result = match timeout {
+				Some(timeout) => {
+					if let Ok(result) = tokio::time::timeout(timeout, child.wait()).await {
+						result
+					} else {
+						let _ = child.kill().await;
+						let _ = child.wait().await;
+						return (-1, true);
+					}
+				},
+				None => child.wait().await,
+			};
+			(result.ok().and_then(|status| status.code()).unwrap_or(-1), false)
+		};
+		let complete = async { tokio::join!(read(out), read(err), wait) };
+		tokio::pin!(complete);
+		// Cancel pending stdin writes once the child exits and both outputs are
+		// drained.
+		let (stdout, stderr, (status, timed_out)) = tokio::select! {
+			() = write => complete.await,
+			result = &mut complete => result,
+		};
 		super::Outcome::Process(Exit { status, stdout, stderr, timed_out })
-	})
+	});
+	Ok(())
 }

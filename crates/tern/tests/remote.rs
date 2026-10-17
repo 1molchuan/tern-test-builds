@@ -1091,7 +1091,7 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 	let host = session
 		.attach_client(&spec.to_string(), client, welcome)
 		.expect("the host attaches");
-	session.set_wake(Arc::new(|| {}));
+	session.set_wake(stencil_thread::Wake::Noop);
 	session.split(Axis::Row);
 	let panes = session.tab().map_or_default(Tab::visible);
 	assert_eq!(panes.len(), 2, "two splits");
@@ -1123,7 +1123,8 @@ fn a_windows_splits_run_the_accounts_login_shell_over_its_one_connection() {
 			thread::sleep(Duration::from_millis(10));
 		}
 	};
-	let (walked, _, error) = finish(source.walk(&dir.join("tree"), false, None));
+	let (walked, _, error) =
+		finish(source.walk(&dir.join("tree"), false, stencil_thread::Wake::Noop));
 	assert_eq!(error, None);
 	assert!(walked.contains(&String::from("sub/deep.txt")), "{walked:?}");
 	let (_, home, error) = finish(source.children(&source.home(), true, false));
@@ -1168,7 +1169,7 @@ fn a_remote_shell_starting_as_its_window_attaches_gets_the_windows_lens_and_comp
 	session
 		.attach_client(&spec.to_string(), client, welcome)
 		.expect("the host attaches");
-	session.set_wake(Arc::new(|| {}));
+	session.set_wake(stencil_thread::Wake::Noop);
 	let pane = session.tab().map_or_default(Tab::visible)[0];
 	#[allow(
 		clippy::literal_string_with_formatting_args,
@@ -1335,7 +1336,7 @@ fn attach(app: &mut Tern, dir: &Path, server: &Server) -> HostId {
 		.session
 		.attach_client(&spec.to_string(), client, welcome)
 		.expect("the host attaches");
-	app.session.set_wake(Arc::new(|| {}));
+	app.session.set_wake(stencil_thread::Wake::Noop);
 	app.render();
 	assert_eq!(app.session.current_host(), host, "the window shows the host");
 	host

@@ -53,7 +53,7 @@ use std::{
 
 use stencil_editor::{
 	CodeMut, CodeView, Diagnostic, DocMut, Document, EditorHost, FileMeta, ImageMut, ImageView,
-	Layout, MenuContext, Waker, Zoom,
+	Layout, MenuContext, Zoom,
 };
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
@@ -416,7 +416,7 @@ pub struct CellView {
 	/// Insert; insertion at first).
 	overwrite:  bool,
 	/// The window's waker (the code view's highlighting, the image).
-	waker:      Option<Waker>,
+	waker:      stencil_thread::Wake,
 	/// The settings last applied (wrap, font size, word wrap).
 	applied:    Option<(bool, u8)>,
 	/// The shown info line (skip unchanged).
@@ -566,7 +566,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		ro_due: false,
 		writing: false,
 		overwrite: false,
-		waker: None,
+		waker: stencil_thread::Wake::Noop,
 		applied: None,
 		shown_info: String::new(),
 	}
@@ -638,9 +638,9 @@ fn parts(app: &mut Tern, id: u64) -> Option<(&mut Ui<Tern>, &mut CellView, &Sqli
 fn keep_waker(app: &mut Tern, id: u64) {
 	let waker = EditorHost::waker(app);
 	if let Some(view) = app.stage.sqlite_mut(id)
-		&& view.cell.waker.is_none()
+		&& matches!(view.cell.waker, stencil_thread::Wake::Noop)
 	{
-		view.cell.waker = Some(waker);
+		view.cell.waker = waker;
 	}
 }
 
@@ -936,9 +936,7 @@ const fn keys(settings: &SqliteSettings) -> json::Keys {
 
 /// Shows `bytes` in the image view.
 fn load_image(ui: &mut Ui<Tern>, cv: &mut CellView, bytes: &[u8], ext: &str) {
-	let Some(waker) = cv.waker.clone() else {
-		return;
-	};
+	let waker = cv.waker.clone();
 	cv.image
 		.load(ui, Arc::from(bytes), &format!("cell.{ext}"), &waker);
 	cv.image.zoom(ui, Zoom::Fit, None);
@@ -955,9 +953,7 @@ fn set_doc(ui: &mut Ui<Tern>, cv: &mut CellView, text: &str) {
 			doc.meta.read_only = read_only;
 		},
 		_ => {
-			let Some(waker) = cv.waker.clone() else {
-				return;
-			};
+			let waker = cv.waker.clone();
 			let mut meta = FileMeta::new(
 				path,
 				stencil_editor::Kind::Code,
@@ -1253,9 +1249,8 @@ pub fn edited(app: &mut Tern, id: u64, _tx: &Transaction) {
 		ui.set_text(cv.error, "");
 		ui.toggle_class(cv.error, "on", false);
 	}
-	if cv.mode == Mode::Svg
-		&& let Some(waker) = cv.waker.clone()
-	{
+	if cv.mode == Mode::Svg {
+		let waker = cv.waker.clone();
 		let text = cv.text();
 		cv.image.set_svg_source(ui, &text, &waker);
 	}
@@ -2663,9 +2658,8 @@ impl Script {
 					m if m.coded() => {
 						cv.unshown = false;
 						set_doc(ui, cv, text);
-						if m == Mode::Svg
-							&& let Some(waker) = cv.waker.clone()
-						{
+						if m == Mode::Svg {
+							let waker = cv.waker.clone();
 							cv.image.set_svg_source(ui, text, &waker);
 						}
 					},

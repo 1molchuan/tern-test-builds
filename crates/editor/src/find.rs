@@ -25,12 +25,12 @@ use stencil_textbuf::{
 	Rope, Selection, Selections, Transaction,
 	search::{Matcher, Query},
 };
+use stencil_thread::Wake;
 use stencil_ui::{Event, Key, NodeId, Ui, ui};
 
 use crate::{
 	CodeMut, EditorHost, HexMut,
 	code::{CodeView, edit},
-	host::Waker,
 	limits,
 	markdown::find as markdown,
 	work::{self, Budget, Handle, Task},
@@ -166,7 +166,7 @@ pub(crate) fn count(
 	text: &Rope,
 	matcher: Matcher,
 	range: Range<usize>,
-	wake: Waker,
+	wake: Wake,
 ) -> Handle<(Vec<usize>, bool)> {
 	let task = Count { text: text.snapshot(), matcher, at: range.start, end: range.end, found: 0 };
 	work::spawn(task, wake)
@@ -514,7 +514,7 @@ impl FindBar {
 		ui: &mut Ui<A>,
 		text: &Rope,
 		from: usize,
-		wake: Waker,
+		wake: Wake,
 	) -> Option<Range<usize>> {
 		self.hits.clear();
 		self.counting = None;
@@ -990,8 +990,8 @@ impl CodeView {
 }
 
 /// The document's waker.
-fn waker(doc: &crate::Document) -> Waker {
-	std::sync::Arc::clone(doc.waker())
+fn waker(doc: &crate::Document) -> Wake {
+	doc.waker().clone()
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::{error::Error, fs, path::PathBuf, sync::Arc};
+use std::{error::Error, fs, path::PathBuf};
 
 use mlua::{Function, Table};
 
@@ -26,7 +26,7 @@ impl Store {
 			},
 			profile: Profile::Plugin,
 			data:    data.clone(),
-			wake:    Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 		})
 		.unwrap();
 		let kv: Table = vm.api().get("kv").unwrap();

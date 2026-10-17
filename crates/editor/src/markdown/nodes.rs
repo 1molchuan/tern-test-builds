@@ -61,9 +61,10 @@ use stencil_markdown::{
 	},
 	is_model_fence,
 };
+use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
 
-use crate::{Waker, work};
+use crate::work;
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -253,7 +254,7 @@ struct Line {
 /// Code highlighting by text: kit's highlighter on background jobs.
 struct Highlighter {
 	/// Wakes the window as batches land.
-	waker:   Waker,
+	waker:   Wake,
 	/// Texts by [`key`]: those the view draws (and those it drew since the
 	/// last [`KitViews::tick`]).
 	blocks:  FxHashMap<u64, Block>,
@@ -288,8 +289,7 @@ impl Highlighter {
 			_ => {
 				let rows = rows(&text);
 				let shared: Arc<str> = Arc::from(&*text);
-				let waker = Arc::clone(&self.waker);
-				let job = Job::start(Grammar::Name(lang.clone().into_owned()), move || waker());
+				let job = Job::start(Grammar::Name(lang.clone().into_owned()), self.waker.clone());
 				job.push_source(0, Arc::clone(&shared), Arc::clone(&rows));
 				self.blocks.insert(key, Block {
 					lang: Box::from(&*lang),
@@ -386,7 +386,7 @@ pub struct KitViews {
 	/// The images, shared with kit's image hook.
 	assets: Rc<RefCell<Assets>>,
 	/// Wakes the window when an image decode or a highlight lands.
-	waker:  Waker,
+	waker:  Wake,
 	/// What the views drew, by element (code blocks: those the view drew
 	/// itself, decorated).
 	drawn:  FxHashMap<NodeId, Drawn>,
@@ -399,11 +399,11 @@ pub struct KitViews {
 impl KitViews {
 	/// The views' state; `waker` wakes the window when an image decode or a
 	/// code highlight lands (then call [`Self::tick`]).
-	pub fn new(waker: Waker) -> Self {
+	pub fn new(waker: Wake) -> Self {
 		Self {
 			assets: Rc::new(RefCell::new(Assets::default())),
 			code: Highlighter {
-				waker:   Arc::clone(&waker),
+				waker:   waker.clone(),
 				blocks:  FxHashMap::default(),
 				lines:   FxHashMap::default(),
 				classes: FxHashMap::default(),
@@ -429,7 +429,7 @@ impl KitViews {
 		let state = match bytes {
 			Ok(bytes) => Asset::Decoding(work::spawn(
 				DecodeTask { bytes, name: path.to_owned(), done: false },
-				Arc::clone(&self.waker),
+				self.waker.clone(),
 			)),
 			Err(error) => {
 				tracing::debug!(path, %error, "a Markdown image is unavailable");
@@ -442,7 +442,7 @@ impl KitViews {
 		if missing {
 			assets.landed.insert(path.to_owned());
 			drop(assets);
-			(self.waker)();
+			self.waker.wake();
 		}
 	}
 

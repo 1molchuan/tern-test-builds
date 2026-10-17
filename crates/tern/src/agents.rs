@@ -18,7 +18,7 @@ use stencil_acp::{
 	install::{self, Progress},
 	registry::{self, STALE},
 };
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use crate::settings::agents::AgentSettings;
 
@@ -90,8 +90,8 @@ pub struct Agents {
 	tx:         Sender<Msg>,
 	/// What they sent.
 	rx:         Receiver<Msg>,
-	/// Wakes the window after a send; `None` until [`Self::start`].
-	wake:       Option<Wake>,
+	/// Wakes the window after a send; [`Wake::Noop`] until [`Self::start`].
+	wake:       Wake,
 	/// The settings the last detection ran with.
 	settings:   AgentSettings,
 	/// The latest detection started; older answers are dropped.
@@ -114,7 +114,7 @@ impl Default for Agents {
 		Self {
 			tx,
 			rx,
-			wake: None,
+			wake: Wake::Noop,
 			settings: AgentSettings::default(),
 			generation: 0,
 			list: Vec::new(),
@@ -130,17 +130,15 @@ impl Agents {
 	/// Starts detecting under `settings`, waking the window with `wake`
 	/// when the answer arrives.
 	pub fn start(&mut self, wake: Wake, settings: &AgentSettings) {
-		self.wake = Some(wake);
+		self.wake = wake;
 		self.refresh(settings);
 	}
 
 	/// Detects again under `settings` (fetching the registry only when its
-	/// cache is stale). Nothing before [`Self::start`].
+	/// cache is stale).
 	pub fn refresh(&mut self, settings: &AgentSettings) {
 		self.settings = settings.clone();
-		let Some(wake) = self.wake.clone() else {
-			return;
-		};
+		let wake = self.wake.clone();
 		self.generation += 1;
 		let generation = self.generation;
 		let custom: Vec<Custom> = settings.custom.iter().map(Custom::from).collect();
@@ -154,7 +152,7 @@ impl Agents {
 					.send(Msg::Detected { generation, agents, omp, path })
 					.is_ok()
 				{
-					wake();
+					wake.wake();
 				}
 			});
 		if let Err(error) = spawned {
@@ -267,9 +265,7 @@ impl Agents {
 		if self.job(id).is_some_and(Job::running) {
 			return;
 		}
-		let Some(wake) = self.wake.clone() else {
-			return;
-		};
+		let wake = self.wake.clone();
 		self.jobs.retain(|j| j.id != id);
 		self.jobs.push(Job { id: id.to_owned(), step, error: None });
 		self.rev += 1;
@@ -283,7 +279,7 @@ impl Agents {
 							if let Progress::Step(step) = p
 								&& tx.send(Msg::Step { id: id.clone(), step }).is_ok()
 							{
-								wake();
+								wake.wake();
 							}
 						};
 						work(&dirs, &mut progress).err()
@@ -291,7 +287,7 @@ impl Agents {
 					None => Some(String::from("No state directory for agents")),
 				};
 				if tx.send(Msg::Done { id, error }).is_ok() {
-					wake();
+					wake.wake();
 				}
 			});
 		if let Err(error) = spawned {

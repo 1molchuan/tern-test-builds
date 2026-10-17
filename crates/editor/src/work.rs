@@ -31,10 +31,9 @@ use flume::{Receiver, Sender};
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
+use stencil_thread::Wake;
 use stencil_ui::{HasUi, Ui};
 use web_time::Instant;
-
-use crate::host::Waker;
 
 /// Longest slice of one task before its results are published (ms).
 pub const SLICE_MS: f64 = 4.0;
@@ -125,7 +124,7 @@ struct Queued<T: Task> {
 	/// Set when the task finishes.
 	done:   Arc<AtomicBool>,
 	/// Wakes the window after results land.
-	wake:   Waker,
+	wake:   Wake,
 }
 
 impl<T: Task> Job for Queued<T> {
@@ -147,14 +146,14 @@ impl<T: Task> Job for Queued<T> {
 			self.done.store(true, Ordering::Release);
 		}
 		if published || finished {
-			(self.wake)();
+			self.wake.wake();
 		}
 		finished || budget.canceled()
 	}
 }
 
 /// Queues `task`; `wake` is called whenever results land.
-pub fn spawn<T: Task>(task: T, wake: Waker) -> Handle<T::Out> {
+pub fn spawn<T: Task>(task: T, wake: Wake) -> Handle<T::Out> {
 	tracing::trace!(task = std::any::type_name::<T>(), "task queued");
 	let (tx, rx) = flume::unbounded();
 	let cancel = Arc::new(AtomicBool::new(false));
@@ -281,8 +280,8 @@ mod tests {
 		}
 	}
 
-	fn nowake() -> Waker {
-		Arc::new(|| {})
+	fn nowake() -> Wake {
+		Wake::Noop
 	}
 
 	#[test]

@@ -109,7 +109,7 @@ impl Profiles {
 		target_arch = "wasm32",
 		allow(clippy::needless_pass_by_ref_mut, reason = "the desktop build keeps the wake")
 	)]
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.live.set_wake(wake);
 		#[cfg(target_arch = "wasm32")]
@@ -179,10 +179,10 @@ fn now_ms() -> u64 {
 /// has no machine of its own: its host's daemon records).
 #[cfg(not(target_arch = "wasm32"))]
 mod live {
-	use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+	use std::{collections::HashMap, path::PathBuf, time::Duration};
 
 	use stencil_platform::profile::{Error, Phase, Profile, Recording};
-	use stencil_window::Wake;
+	use stencil_thread::Wake;
 
 	/// What a recording this window runs is doing.
 	#[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,7 +211,7 @@ mod live {
 	#[derive(Default)]
 	pub struct Live {
 		/// The window's wake.
-		wake: Option<Wake>,
+		wake: Wake,
 		/// The recordings.
 		recs: HashMap<u64, Rec>,
 	}
@@ -219,12 +219,12 @@ mod live {
 	impl Live {
 		/// Keeps the window's wake.
 		pub fn set_wake(&mut self, wake: Wake) {
-			self.wake = Some(wake);
+			self.wake = wake;
 		}
 
 		/// The wake (a no-op before the window gives one).
 		fn wake(&self) -> Wake {
-			self.wake.clone().unwrap_or_else(|| Arc::new(|| {}))
+			self.wake.clone()
 		}
 
 		/// Starts recording `pid` for block `id` into `path` for up to

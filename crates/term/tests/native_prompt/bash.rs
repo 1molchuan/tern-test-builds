@@ -76,7 +76,7 @@ fn start_with(
 			base_env: Some(&base),
 			env: &env,
 		},
-		|| {},
+		stencil_thread::Wake::Noop,
 	)
 	.expect("spawn bash")
 }

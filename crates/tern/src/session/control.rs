@@ -9,7 +9,7 @@ use super::{
 	Session,
 	hosts::{HostId, LOCAL},
 };
-use crate::daemon::client::Client;
+use crate::{daemon::client::Client, view::woken::Source};
 
 impl Session {
 	/// Takes relayed control lines from this machine's daemon, now and on
@@ -68,9 +68,7 @@ impl Session {
 		self
 			.control_calls
 			.push(stencil_window::control::Request { line, reply });
-		if let Some(wake) = &self.wake {
-			wake();
-		}
+		self.waker_for(Source::All).wake();
 	}
 
 	/// The control lines relayed since the last call, oldest first.

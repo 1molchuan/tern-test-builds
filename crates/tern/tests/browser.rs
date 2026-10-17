@@ -387,7 +387,7 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 		},
 		data:    scratch.path().join("lua"),
 		profile: Profile::Plugin,
-		wake:    std::sync::Arc::new(|| {}),
+		wake:    stencil_thread::Wake::Noop,
 	})
 	.expect("window VM");
 	let events = Awaitable::hold(vm.lua(), "browser").expect("events awaitable");

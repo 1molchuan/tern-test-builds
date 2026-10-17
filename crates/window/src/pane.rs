@@ -2,13 +2,13 @@
 //! an app's documents of different types side by side, plus the offscreen
 //! capture every driver's `shot` uses.
 
+use stencil_thread::Wake;
 use stencil_ui::{
 	Document, InputEvent, NodeId, Ui, WebEvent, a11y::accesskit::ActionRequest, color::Rgba, gfx,
 };
 
 use crate::{
-	Clipboard, Doc, Menus, RenderOptions, System, SystemEvent, Wake, WebCalls, WebReport,
-	clear_color,
+	Clipboard, Doc, Menus, RenderOptions, System, SystemEvent, WebCalls, WebReport, clear_color,
 };
 
 /// A document as drivers see it (implemented for every [`Doc`]).

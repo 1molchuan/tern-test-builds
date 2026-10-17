@@ -32,7 +32,7 @@ use std::{
 use bytes::Bytes;
 use flume::Sender;
 use stencil_sqlite::{
-	Db, Wake,
+	Db,
 	conn::{Entry, Target},
 	ops::{Engine as _, Event, Op, PageCaps, Reply as OpReply, Status, Ticket},
 };
@@ -137,7 +137,7 @@ pub(super) struct Feed {
 		not(any(target_os = "macos", target_os = "linux", windows)),
 		expect(dead_code, reason = "only file watches wake through it")
 	)]
-	wake:      Wake,
+	wake:      stencil_thread::Wake,
 	/// The database file the last open named (`None`: in memory).
 	path:      Option<PathBuf>,
 	/// Its window asked to watch the file ([`SqliteRequest::Watch`]).
@@ -156,7 +156,14 @@ pub(super) struct Feed {
 impl Feed {
 	/// Feed `id` of client `owner`'s session on engine `db`, parking under
 	/// `key`.
-	fn new(id: u64, owner: (u64, u64), key: ParkKey, db: Db, wake: Wake, staging: Staging) -> Self {
+	fn new(
+		id: u64,
+		owner: (u64, u64),
+		key: ParkKey,
+		db: Db,
+		wake: stencil_thread::Wake,
+		staging: Staging,
+	) -> Self {
 		Self {
 			staging,
 			held: Vec::new(),
@@ -189,10 +196,10 @@ impl Feed {
 			return;
 		};
 		let changed = Arc::clone(&self.changed);
-		let wake = Arc::clone(&self.wake);
+		let wake = self.wake.clone();
 		let sink: stencil_platform::watch::Sink = Box::new(move |_events| {
 			changed.store(true, Ordering::Relaxed);
-			wake();
+			wake.wake();
 		});
 		match stencil_platform::watch::files(WATCH_LATENCY, sink) {
 			Ok(watch) => {
@@ -624,10 +631,10 @@ impl Daemon {
 		});
 		let tx = client.tx.clone();
 		let notes = Arc::clone(&self.notes);
-		let wake: Wake = Arc::new(move || {
+		let wake = stencil_thread::Wake::new(move || {
 			notes.send(Note::Sqlite { feed: feed_id });
 		});
-		let db = Db::spawn_with(Arc::clone(&wake), caps);
+		let db = Db::spawn_with(wake.clone(), caps);
 		tracing::info!(client = from, id, feed = feed_id, "SQLite engine started");
 		let feed = match self.sqlites.live.entry(feed_id) {
 			hash_map::Entry::Occupied(entry) => {
@@ -970,7 +977,7 @@ mod tests {
 	/// Opens the database at `path` on a connection of its own and runs
 	/// `ops` there: each one's reply, the open's first.
 	fn on_disk(path: &Path, read_only: bool, ops: Vec<Op>) -> Vec<OpReply> {
-		let db = Db::spawn(Arc::new(|| {}));
+		let db = Db::spawn(stencil_thread::Wake::Noop);
 		db.submit(open_op(Target::File { path: path.to_owned(), read_only }));
 		for op in ops {
 			db.submit(op);

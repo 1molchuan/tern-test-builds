@@ -35,6 +35,7 @@ use std::{fmt::Write as _, path::Path, sync::Arc};
 use stencil_color::Rgba8;
 use stencil_image::{Bitmap, Format, Info};
 use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
+use stencil_thread::Wake;
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, Key, NodeId, PointerButton, PointerType, ScrollPhase, Ui,
 	css::Property as P, paint::to_local, ui,
@@ -50,7 +51,7 @@ use super::{
 	vector::{self, Vector},
 };
 use crate::{
-	EditorHost, ImageMut, MenuContext, Waker,
+	EditorHost, ImageMut, MenuContext,
 	file::{Failure, FailureKind},
 	work::{self, Handle},
 };
@@ -229,7 +230,7 @@ pub struct ImageView {
 	/// render.
 	pending:     Option<(Arc<[u8]>, f64)>,
 	/// The window's waker (from the last load).
-	wake:        Option<Waker>,
+	wake:        Wake,
 	/// When the load started (ms), until something shows.
 	opened:      Option<f64>,
 	/// When the load started (ms).
@@ -373,7 +374,7 @@ impl ImageView {
 			density: 1.0,
 			failure: None,
 			pending: None,
-			wake: None,
+			wake: Wake::Noop,
 			opened: None,
 			loaded: None,
 			stale: false,
@@ -441,9 +442,9 @@ impl ImageView {
 	/// Shows `bytes`, the file `name` (fetched by the host): a raster
 	/// decodes on the worker, anything else parses as SVG. `waker` wakes
 	/// the window as results land.
-	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Waker) {
+	pub fn load<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, name: &str, waker: &Wake) {
 		let _span = tracing::debug_span!("image_load", name, bytes = bytes.len()).entered();
-		self.wake = Some(Arc::clone(waker));
+		self.wake = waker.clone();
 		name.clone_into(&mut self.name);
 		self.failure = None;
 		self.pending = None;
@@ -462,10 +463,10 @@ impl ImageView {
 				_ => ui.viewport,
 			};
 			let target = [w * ui.scale, h * ui.scale];
-			self.decode = Some(work::spawn(Decode::new(bytes, target), Arc::clone(waker)));
+			self.decode = Some(work::spawn(Decode::new(bytes, target), waker.clone()));
 		} else {
 			self.decode = None;
-			self.parse = Some(work::spawn(vector::Parse { bytes }, Arc::clone(waker)));
+			self.parse = Some(work::spawn(vector::Parse { bytes }, waker.clone()));
 		}
 		ui.add_class(self.root, "loading");
 		self.facts_dirty = true;
@@ -474,8 +475,8 @@ impl ImageView {
 	/// The SVG's source changed in the Source buffer: the preview renders it
 	/// once typing pauses for 150 ms, keeping the last good drawing on a
 	/// parse error (the error shows in a chip).
-	pub fn set_svg_source<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, waker: &Waker) {
-		self.wake = Some(Arc::clone(waker));
+	pub fn set_svg_source<A: 'static>(&mut self, ui: &mut Ui<A>, text: &str, waker: &Wake) {
+		self.wake = waker.clone();
 		let due = ui.now + LIVE_MS;
 		self.pending = Some((Arc::from(text.as_bytes()), due));
 		ui.wake_at(due);
@@ -644,8 +645,8 @@ impl ImageView {
 		let (x, y) = cam.pixel_at(at)?;
 		if let Content::Vector(v) = &mut self.content {
 			let p = cam.to_image(at);
-			let wake = self.wake.as_ref()?;
-			v.probe(p, cam.pose().k * dpr, wake).map(|c| (x, y, c))
+			v.probe(p, cam.pose().k * dpr, &self.wake)
+				.map(|c| (x, y, c))
 		} else {
 			let b = self.bitmap()?;
 			(x < b.width && y < b.height).then(|| (x, y, b.pixel(x, y)))
@@ -661,10 +662,8 @@ impl ImageView {
 		self.land(ui, now);
 		if let Some((_, due)) = self.pending {
 			if now >= due {
-				if let Some((bytes, _)) = self.pending.take()
-					&& let Some(wake) = &self.wake
-				{
-					self.parse = Some(work::spawn(vector::Parse { bytes }, Arc::clone(wake)));
+				if let Some((bytes, _)) = self.pending.take() {
+					self.parse = Some(work::spawn(vector::Parse { bytes }, self.wake.clone()));
 				}
 			} else {
 				ui.wake_at(due);
@@ -717,15 +716,13 @@ impl ImageView {
 			}
 			probed = v.probed();
 			scene.alpha = true;
-		} else if let Some(wake) = &self.wake
-			&& !moving
-		{
+		} else if !moving {
 			// Built into the spare list, swapped in when it differs: no
 			// allocation per frame.
 			let next = &mut self.scratch;
 			match &mut self.content {
 				Content::Raster(p) => {
-					more |= p.update(ui, cam, dpr, wake, next);
+					more |= p.update(ui, cam, dpr, &self.wake, next);
 					scene.alpha = !p.opaque;
 					changed = *next != scene.draws;
 				},
@@ -735,7 +732,7 @@ impl ImageView {
 					} else {
 						super::camera::level(cam.pose().k * dpr, 8)
 					};
-					changed = p.update(ui, now, level, wake, next);
+					changed = p.update(ui, now, level, &self.wake, next);
 					if let Some(due) = p.due() {
 						ui.wake_at(due);
 					}

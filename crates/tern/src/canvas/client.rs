@@ -51,7 +51,7 @@ use std::{
 use bytes::Bytes;
 use parking_lot::Mutex;
 use stencil_canvas::model::{Change, Snapshot};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hub::{Access, Hub, Sink};
@@ -361,7 +361,7 @@ pub struct Canvases {
 	/// What the links heard: the host, the link's id, the news.
 	inbox:     Arc<Mutex<Vec<(HostId, u64, Heard)>>>,
 	/// Wakes the window when an in-process hub answers.
-	wake:      Arc<Mutex<Option<Wake>>>,
+	wake:      stencil_thread::Later,
 	/// Documents by id.
 	docs:      HashMap<u64, Doc>,
 	/// The next document or link id.
@@ -419,7 +419,7 @@ impl Canvases {
 			me:        client_id(),
 			links:     HashMap::new(),
 			inbox:     Arc::new(Mutex::new(Vec::new())),
-			wake:      Arc::new(Mutex::new(None)),
+			wake:      stencil_thread::Later::default(),
 			docs:      HashMap::new(),
 			next:      1,
 			number:    0,
@@ -431,7 +431,7 @@ impl Canvases {
 	/// How an in-process hub wakes the window (daemon links wake it
 	/// themselves).
 	pub fn set_wake(&self, wake: Wake) {
-		*self.wake.lock() = Some(wake);
+		self.wake.set(wake);
 	}
 
 	/// A new document or link id.
@@ -478,7 +478,7 @@ impl Canvases {
 	pub fn in_process(&mut self, host: HostId, hub: &Arc<Hub>) {
 		self.disconnect(host);
 		let (id, inbox, wake, me) =
-			(self.ticket(), Arc::clone(&self.inbox), Arc::clone(&self.wake), self.me);
+			(self.ticket(), Arc::clone(&self.inbox), self.wake.clone(), self.me);
 		let conn = hub.attach(
 			Access::Edit,
 			Sink::Values(Arc::new(move |reply| {
@@ -487,9 +487,7 @@ impl Canvases {
 					return;
 				};
 				inbox.lock().push((host, id, heard));
-				if let Some(wake) = wake.lock().as_ref() {
-					wake();
-				}
+				Wake::Later(wake.clone()).wake();
 			})),
 		);
 		self

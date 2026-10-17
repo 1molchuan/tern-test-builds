@@ -19,12 +19,12 @@
 //! (`view/file.rs`) hands the ids [`hosts`] claims to the functions here
 //! ([`editor`], [`menu`], [`action`], [`stage`], [`refused`], [`keeps`]).
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use serde_json::{Value, json};
 use stencil_editor::{
 	ContextCommand, DocMut, Document, EditorMut, FileAction, FileMeta, FileView, Kind, MenuContext,
-	Mode, Position, Prefs, Status, Waker,
+	Mode, Position, Prefs, Status,
 	code::git::{self as code_git, Bases},
 	context_command,
 };
@@ -309,8 +309,8 @@ fn prefs(app: &Tern) -> Prefs {
 }
 
 /// The window's waker for the views' background work.
-fn waker(app: &Tern) -> Waker {
-	Arc::new(app.session.repos.waker().callback())
+fn waker(app: &Tern) -> stencil_thread::Wake {
+	stencil_thread::Wake::Later(app.session.repos.waker().clone())
 }
 
 /// Pushes the shown file's status (read-only, size) to block `id`'s view.

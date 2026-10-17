@@ -14,7 +14,7 @@
 //! new build. Its windows reconnect at once, and its session daemon becomes
 //! the new build in place, every program running on.
 
-use std::{io, process::ExitCode, sync::Arc};
+use std::{io, process::ExitCode};
 
 use flume::Receiver;
 
@@ -69,7 +69,7 @@ impl HostUpdate {
 		spec: HostSpec,
 		target: String,
 		access: Access,
-		wake: Box<dyn Fn() + Send + Sync>,
+		wake: stencil_thread::Wake,
 	) -> io::Result<Self> {
 		let (tx, events) = flume::unbounded();
 		stencil_thread::Builder::new("tern-remote-update", stencil_thread::Qos::User).spawn(
@@ -77,7 +77,7 @@ impl HostUpdate {
 				let _span = tracing::debug_span!("remote_host_update", host = %spec.name()).entered();
 				let mut emit = |event| {
 					let _ = tx.send(event);
-					wake();
+					wake.wake();
 				};
 				let ended = run(&spec, &target, &access, &mut emit);
 				emit(ended);
@@ -179,7 +179,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			service.describe()
 		));
 	}
-	let worker = match account::Worker::start(stencil_window::secrets(), Arc::new(|| {})) {
+	let worker = match account::Worker::start(stencil_window::secrets(), stencil_thread::Wake::Noop) {
 		Ok(worker) => worker,
 		Err(error) => return fail(&format!("cannot reach your Stencil sign-in: {error}")),
 	};

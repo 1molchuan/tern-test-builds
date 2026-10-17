@@ -169,12 +169,7 @@ pub(super) fn start_typed(app: &mut Tern) {
 fn start(app: &mut Tern, destination: &str) {
 	cancel(app);
 	let access = super::gate::access(app).filter(|_| super::gate::signed_in(app));
-	let wake = app.session.waker();
-	let wake: Box<dyn Fn() + Send + Sync> = Box::new(move || {
-		if let Some(wake) = &wake {
-			wake();
-		}
-	});
+	let wake = app.source_wake(crate::view::woken::Source::Hosts);
 	let started = KnownHosts::default_path()
 		.ok_or_else(|| String::from("Tern has no config directory to pin the host's key in"))
 		.and_then(|known_hosts| {

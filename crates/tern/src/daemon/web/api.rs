@@ -35,61 +35,74 @@
 //!
 //! A launch is `command`? (a shell command line), `cwd`? and `keep_open`?.
 //! `wait` answers on a connection of its own, so requests after it are not
-//! held up; `events` replaces the connection's earlier subscription.
+//! held up; `events` replaces the connection's earlier subscription. Socket
+//! reads, writes and event delivery share the user I/O runtime; synchronous
+//! script calls run on its blocking pool. Waiters own asynchronous daemon
+//! connections, cancelled when their browser leaves or their timeout expires.
 
-use std::{
-	io::{self, Read},
-	path::Path,
-	sync::Arc,
-	time::Duration,
-};
+use std::{io, path::Path, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use stencil_term::{CaptureFormat, MouseAction, MouseButton};
+use tokio::io::AsyncRead;
 
 use super::ws::{self, Message, Reader, Writer};
 use crate::{
 	daemon::{
 		script::{Launch, Move, Script},
-		wire::{self, Events, Until},
+		transport,
+		wire::{self, ClientKind, Events, Reply, Request, Until},
 	},
 	layout::{Axis, Dir},
 };
+
+/// The daemon handshake budget, as for a native script connection.
+const DAEMON_HANDSHAKE: Duration = Duration::from_secs(2);
 
 /// Answers the requests `reader` brings on `writer` with `script` (its
 /// daemon on `socket`) until the peer leaves.
 ///
 /// # Errors
 /// When the connection fails or the peer breaks the protocol.
-pub(super) fn serve(
-	mut reader: Reader<impl Read>,
+pub(super) async fn serve(
+	mut reader: Reader<impl AsyncRead + Unpin + Send>,
 	writer: &Arc<Writer>,
 	mut script: Script,
 	socket: &Path,
 ) -> io::Result<()> {
-	while let Some(message) = reader.receive()? {
+	while let Some(message) = reader.receive().await? {
 		let Message::Text(text) = message else {
-			writer.close(ws::UNSUPPORTED, "requests are JSON text");
+			writer
+				.close(ws::UNSUPPORTED, "requests are JSON text")
+				.await;
 			return Ok(());
 		};
-		let call = match serde_json::from_str::<Call>(&text) {
+		let parsed = super::compute(move || serde_json::from_str::<Call>(&text)).await?;
+		let call = match parsed {
 			Ok(call) => call,
 			Err(error) => {
 				let fail = Fail::Request(format!("not a request: {error}"));
-				writer.text(&answer(&Value::Null, Err(fail)))?;
+				writer.text(answer(&Value::Null, Err(fail))).await?;
 				continue;
 			},
 		};
 		if call.method == "wait" {
-			wait(call, writer, socket);
+			wait(call, writer, socket).await;
 			continue;
 		}
-		let result = script
-			.reload()
-			.map_err(Fail::Io)
-			.and_then(|()| run(&mut script, &call.method, call.params, writer));
-		writer.text(&answer(&call.id, result))?;
+		let output = Arc::clone(writer);
+		let (next, response) = tokio::task::spawn_blocking(move || {
+			let result = script
+				.reload()
+				.map_err(Fail::Io)
+				.and_then(|()| run(&mut script, &call.method, call.params, &output));
+			(script, answer(&call.id, result))
+		})
+		.await
+		.map_err(io::Error::other)?;
+		script = next;
+		writer.text(response).await?;
 	}
 	Ok(())
 }
@@ -626,18 +639,24 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 			// happens after this answer is missed.
 			script.reload()?;
 			let writer = Arc::clone(writer);
-			stencil_thread::Builder::new("tern-web-events", stencil_thread::Qos::User).spawn(
-				move || {
-					while let Some(event) = feed.recv() {
-						let Ok(text) = serde_json::to_string(&event) else {
-							continue;
-						};
-						if writer.text(&text).is_err() {
-							return;
-						}
+			stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+				loop {
+					let event = tokio::select! {
+						event = feed.recv_async() => match event {
+							Some(event) => event,
+							None => return,
+						},
+						() = writer.stopped() => return,
+					};
+					let Ok(Ok(text)) = super::compute(move || serde_json::to_string(&event)).await
+					else {
+						continue;
+					};
+					if writer.text(text).await.is_err() {
+						return;
 					}
-				},
-			)?;
+				}
+			});
 			Ok(Value::Null)
 		},
 		other => Err(Fail::Method(other.to_owned())),
@@ -662,7 +681,7 @@ fn pointer(action: &str, button: Option<&str>) -> Result<(MouseAction, Option<Mo
 
 /// Answers `wait` request `call` on a connection of its own (so it holds
 /// up no other request), once the block meets the condition.
-fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
+async fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	let id = call.id;
 	let parsed = params::<WaitParams>(call.params).and_then(|p| {
 		let until = match p.until.as_deref() {
@@ -683,24 +702,83 @@ fn wait(call: Call, writer: &Arc<Writer>, socket: &Path) {
 	let (block, until, timeout) = match parsed {
 		Ok(parsed) => parsed,
 		Err(fail) => {
-			let _ = writer.text(&answer(&id, Err(fail)));
+			let _ = writer.text(answer(&id, Err(fail))).await;
 			return;
 		},
 	};
 	let socket = socket.to_owned();
-	let (reply_id, reply_to) = (id.clone(), Arc::clone(writer));
-	let spawned =
-		stencil_thread::Builder::new("tern-web-wait", stencil_thread::Qos::User).spawn(move || {
-			let result = Script::connect_to(&socket)
-				.map_err(Fail::Io)
-				.and_then(|script| {
-					let block = script.resolve(&block)?;
-					let status = script.wait(block, until, timeout)?;
-					Ok(json!({ "block": block, "status": status }))
-				});
-			let _ = reply_to.text(&answer(&reply_id, result));
+	let reply_to = Arc::clone(writer);
+	stencil_thread::io(stencil_thread::Qos::User).spawn(async move {
+		let preparing = tokio::task::spawn_blocking(move || {
+			let script = Script::connect_to(&socket)?;
+			let block = script.resolve(&block)?;
+			let stream = transport::connect(&socket)?;
+			Ok::<_, io::Error>((block, stream))
 		});
-	if let Err(error) = spawned {
-		let _ = writer.text(&answer(&id, Err(Fail::Io(error))));
+		let result = async {
+			let (block, stream) = preparing.await.map_err(io::Error::other)??;
+			wait_daemon(stream, block, until, timeout).await
+		};
+		let result = tokio::select! {
+			result = result => result.map_err(Fail::Io),
+			() = reply_to.stopped() => return,
+		};
+		let _ = reply_to.text(answer(&id, result)).await;
+	});
+}
+
+/// Waits on an asynchronously owned daemon connection, dropped on cancellation.
+async fn wait_daemon(
+	stream: transport::Stream,
+	block: u64,
+	until: Until,
+	timeout: Option<Duration>,
+) -> io::Result<Value> {
+	let mut stream = transport::into_async(stream)?;
+	let hello = Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Cli,
+		window:   String::new(),
+		fresh:    false,
+	};
+	let handshake = async {
+		wire::write_frame_async(&mut stream, &hello.frame()?).await?;
+		let first = wire::read_frame_async(&mut stream).await?;
+		let reply = super::compute(move || Reply::decode(first.into()))
+			.await?
+			.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+		let Reply::Welcome { panes, .. } = reply else {
+			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
+		};
+		for _ in 0..panes {
+			wire::read_frame_async(&mut stream).await?;
+		}
+		Ok::<_, io::Error>(())
+	};
+	tokio::time::timeout(DAEMON_HANDSHAKE, handshake)
+		.await
+		.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+	let waiting = async {
+		wire::write_frame_async(&mut stream, &Request::Wait { id: 1, pane: block, until }.frame()?)
+			.await?;
+		loop {
+			let payload = wire::read_frame_async(&mut stream).await.map_err(|_| {
+				io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away")
+			})?;
+			match super::compute(move || Reply::decode(payload.into())).await? {
+				Ok(Reply::Waited { id: 1, status }) => {
+					return Ok(json!({ "block": block, "status": status }));
+				},
+				Ok(Reply::Error { id: 1, error }) => return Err(io::Error::other(error)),
+				_ => {},
+			}
+		}
+	};
+	match timeout {
+		Some(timeout) => tokio::time::timeout(timeout, waiting).await.map_err(|_| {
+			io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer")
+		})?,
+		None => waiting.await,
 	}
 }

@@ -145,8 +145,8 @@ mod tests {
 	fn lua_opens_a_whiteboard_lays_it_out_and_reads_the_boxes_back() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(Arc::new(|| {}));
-		app.canvases.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.canvases.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		let answer = run(
 			&mut app,

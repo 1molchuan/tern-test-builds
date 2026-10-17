@@ -33,7 +33,7 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::{
-	GitConfig, Waker,
+	GitConfig,
 	ai::{Ai, AiEvent, AiReply, AiTask, Gateway},
 	avatars::Avatar,
 	model::{PullMode, Scope, Whitespace},
@@ -282,7 +282,7 @@ pub struct Repos {
 	/// Hosts' links by host slot.
 	links:        BTreeMap<u8, Linked>,
 	/// Wakes the window.
-	waker:        Waker,
+	waker:        stencil_thread::Later,
 	/// The settings last configured.
 	settings:     GitSettings,
 }
@@ -291,7 +291,7 @@ impl Repos {
 	/// Starts with no repository open and no engine: hosts' links
 	/// ([`Self::set_link`]) and [`Self::run_here`] say where repositories
 	/// run.
-	pub fn new(settings: &GitSettings, waker: Waker) -> Self {
+	pub fn new(settings: &GitSettings, waker: stencil_thread::Later) -> Self {
 		Self {
 			notes: Notes::default(),
 			creating: None,
@@ -321,7 +321,8 @@ impl Repos {
 	/// builds.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub fn run_here(&mut self, cache: Option<PathBuf>, launch: omp::Launcher) {
-		let local = omp::Local::new(Omp::new(launch), self.waker.callback());
+		let local =
+			omp::Local::new(Omp::new(launch), stencil_thread::Wake::Later(self.waker.clone()));
 		self.gateways.insert(LOCAL, Ok(Box::new(local)));
 		self.here = Some(Here { cache, avatars: Mutex::new(None) });
 		self.found.retain(|place, _| place.host != LOCAL);
@@ -329,8 +330,13 @@ impl Repos {
 	}
 
 	/// Wakes the window from background threads.
-	pub const fn waker(&self) -> &Waker {
+	pub const fn waker(&self) -> &stencil_thread::Later {
 		&self.waker
+	}
+
+	/// Sets the target wake for background work.
+	pub fn set_wake(&self, wake: stencil_thread::Wake) {
+		self.waker.set(wake);
 	}
 
 	/// The settings last configured.
@@ -494,7 +500,7 @@ impl Repos {
 					return Located::Outside(error);
 				}
 				if !self.finding.contains(dir) && self.asked.lock().insert(dir.clone()) {
-					self.waker.wake();
+					stencil_thread::Wake::Later(self.waker.clone()).wake();
 				}
 				Located::Finding
 			},
@@ -527,13 +533,14 @@ impl Repos {
 			return;
 		}
 		tracing::debug!(host = dir.host, dir = %dir.root.display(), "finding the repository");
-		let (finds, wake) = (Arc::clone(&self.finds), self.waker.callback());
+		let (finds, wake) =
+			(Arc::clone(&self.finds), stencil_thread::Wake::Later(self.waker.clone()));
 		let generation = self.generation(dir.host);
 		let config = self.settings.git_config();
 		let owned = dir.clone();
 		let done = move |found: Found| {
 			finds.lock().push((owned, generation, found));
-			wake();
+			wake.wake();
 		};
 		let failed = match self.route(dir.host) {
 			Ok(Route::Link(link)) => {
@@ -725,11 +732,12 @@ impl Repos {
 	/// Creates a repository on host `host`: on a thread of its own here,
 	/// through its host's link there; [`Self::poll`] takes the answer.
 	fn create(&mut self, host: u8, how: Create) {
-		let (created, wake) = (Arc::clone(&self.created), self.waker.callback());
+		let (created, wake) =
+			(Arc::clone(&self.created), stencil_thread::Wake::Later(self.waker.clone()));
 		let config = self.settings.git_config();
 		let done = move |found: Found| {
 			created.lock().push((host, found));
-			wake();
+			wake.wake();
 		};
 		let failed = match self.route(host) {
 			Ok(Route::Link(link)) => {
@@ -779,7 +787,7 @@ impl Repos {
 		if self.runs_here(host)
 			&& let Some(here) = &self.here
 		{
-			let (cache, wake) = (here.cache.clone(), self.waker.callback());
+			let (cache, wake) = (here.cache.clone(), stencil_thread::Wake::Later(self.waker.clone()));
 			here
 				.avatars
 				.lock()
@@ -1125,7 +1133,7 @@ mod tests {
 
 	/// Repositories this machine runs in process, caching nothing.
 	fn repos() -> Repos {
-		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		let mut repos = Repos::new(&GitSettings::default(), stencil_thread::Later::default());
 		repos.run_here(None, || None);
 		repos
 	}
@@ -1219,7 +1227,7 @@ mod tests {
 		fn open(&self, root: &Path, config: GitConfig) -> Box<dyn Engine> {
 			let repo = crate::Repo { root: root.to_path_buf(), config };
 			let limit = crate::worker::DEFAULT_LIMIT;
-			Box::new(crate::worker::Worker::spawn(repo, None, limit, || {}))
+			Box::new(crate::worker::Worker::spawn(repo, None, limit, stencil_thread::Wake::Noop))
 		}
 
 		fn create(&self, how: Create, config: &GitConfig, done: Box<dyn FnOnce(Found) + Send>) {
@@ -1236,7 +1244,7 @@ mod tests {
 	#[test]
 	fn a_repository_created_through_a_link_opens_on_its_host() {
 		let checkouts = Checkouts::new();
-		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		let mut repos = Repos::new(&GitSettings::default(), stencil_thread::Later::default());
 		repos.set_link(3, Ok(Box::new(Loopback)));
 		repos.init(Place::new(3, checkouts.0.join("made")));
 		assert!(repos.creating.is_some());
@@ -1320,7 +1328,7 @@ mod tests {
 	fn a_link_on_local_runs_its_repositories_without_run_here() {
 		let checkouts = Checkouts::new();
 		let here = checkouts.add("r");
-		let mut repos = Repos::new(&GitSettings::default(), Waker::default());
+		let mut repos = Repos::new(&GitSettings::default(), stencil_thread::Later::default());
 		assert_eq!(repos.open(&here), Opening::Failed(String::from(NO_GIT_HERE)));
 		repos.set_link(LOCAL, Ok(Box::new(Loopback)));
 		assert!(repos.linked(LOCAL));

@@ -179,9 +179,7 @@ impl Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn write_canvas(&mut self, pane: u64, bytes: Vec<u8>) {
 		self.pending_canvas.push((pane, bytes));
-		if let Some(wake) = &self.wake {
-			wake();
-		}
+		self.wake.wake();
 	}
 
 	/// Queues action `event` for canvas `pane`, delivered as its click would
@@ -192,9 +190,7 @@ impl Session {
 	pub(crate) fn queue_canvas_action(&mut self, pane: u64, event: serde_json::Value) {
 		let canvas = crate::plugins::cx::canvas::get(self, pane);
 		self.canvas_actions.push((pane, event, canvas));
-		if let Some(wake) = &self.wake {
-			wake();
-		}
+		self.wake.wake();
 	}
 
 	/// Takes the queued canvas actions whose canvas this window can read
@@ -505,9 +501,10 @@ impl Session {
 		if self.ephemeral && !crate::plugins::overridden() {
 			return;
 		}
-		let (Some(wake), Some(paths)) = (self.wake.clone(), crate::plugins::paths()) else {
+		let Some(paths) = crate::plugins::paths() else {
 			return;
 		};
+		let wake = self.wake.clone();
 		let runtime = Runtime::load(paths.clone(), crate::plugins::switches_for(self), wake);
 		let catalog = runtime.catalog().clone();
 		self.plugins = Some(Local {
@@ -579,9 +576,9 @@ impl Session {
 		let panes = self.pane_infos_here(Some(id));
 		if plugin.kind == stencil_plugins::catalog::CANVAS
 			&& self.local_plugins().is_none()
-			&& let Some(wake) = self.wake.clone()
+			&& self.wake_ready
 		{
-			let runtime = Runtime::native(wake);
+			let runtime = Runtime::native(self.wake.clone());
 			let catalog = runtime.catalog().clone();
 			self.plugins =
 				Some(Local { runtime, paths: None, inboxes: HashMap::new(), states: HashMap::new() });

@@ -644,7 +644,7 @@ mod tests {
 		settings.files.markdown_rendered = true;
 		let session = crate::session::Session::new(settings, dir.path().to_path_buf(), true);
 		let mut app = Tern::new(session);
-		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let file = FileRef::local(dunce::canonicalize(&path).expect("the file"));
 		let block = file::open(&mut app, Open::new(file, Where::Beside)).expect("a file block");
@@ -698,7 +698,7 @@ mod tests {
 		};
 		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
 		let mut app = Tern::new(session);
-		app.session.set_wake(std::sync::Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
 		Command::SplitRight.run(&mut app);

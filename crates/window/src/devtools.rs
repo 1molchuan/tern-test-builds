@@ -24,9 +24,10 @@
 use serde_json::Value as Json;
 use stencil_devtools::{Clock, Devtools, Effect, FrameStats, Inspector, Media, Target};
 use stencil_platform::{Event, Host, Key, Size, WindowOptions};
+use stencil_thread::Wake;
 use stencil_ui::{Document, EventKind, InputEvent, NodeId, Ui};
 
-use crate::{Doc, DocWindow, Wake, menus::no_menus_json, perf, system::no_system_json};
+use crate::{Doc, DocWindow, menus::no_menus_json, perf, system::no_system_json};
 
 /// The `target` name of a devtools document.
 pub const NAME: &str = "devtools";
@@ -234,7 +235,7 @@ impl<D: Doc> DocWindow<D> {
 			State::Closed => {
 				let (mut inspector, front) = Inspector::open(&self.title);
 				let proxy = host.proxy();
-				inspector.set_waker(std::sync::Arc::new(move || proxy.wake()));
+				inspector.set_waker(Wake::new(move || proxy.wake()));
 				let options = options(front.title());
 				let window = crate::window::open(host, front, &options, NAME);
 				self.devtools = State::Open(Box::new(Attached { inspector, window }));

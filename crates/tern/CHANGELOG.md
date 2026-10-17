@@ -20,6 +20,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- In notebooks, `print` of a pandas table, figure, image or other rich object shows it as the cell's last line would, and pandas Series show as tables
+
 #### Tabs
 
 - A working tab's icons pulse one after another in a wave that runs into its title, instead of all at once
@@ -35,6 +37,10 @@ versions (`src/changelog.rs`).
 - An image a tool showed while you were in another tab or scrolled up still shows after its file is deleted, instead of "Not found"
 - omp's git screen and its other full-screen apps fill the pane again, instead of squeezing the diff into a few lines and leaving out the list of changes
 - The chat's scroll bar and its prompt marks no longer show as a striped strip down the edge of omp's full-screen pages
+
+#### Windows
+
+- Parking a pane no longer crashes Tern
 
 ## 0.9.1
 

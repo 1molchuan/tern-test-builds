@@ -53,7 +53,11 @@ use super::{
 	omp::OmpFailure,
 	wire::{self, Event, Events, Inspect, ProcessInfo, Reply, Request, Spawn, Until},
 };
-use crate::{browse::Entry, limits::Room};
+use crate::{
+	browse::Entry,
+	limits::Room,
+	view::woken::{Source, Woken},
+};
 
 /// How long the handshake may take before the window gives up on the
 /// daemon.
@@ -1490,6 +1494,14 @@ impl GitLine {
 	}
 }
 
+/// A headless client's callback or the window's source-tagged wake routes.
+enum WakeRoute {
+	/// Signals a consumer that drains every queue.
+	Plain(stencil_thread::Wake),
+	/// Marks each queue's consumer before signaling the window.
+	Routed(Woken),
+}
+
 /// State shared by the client, its reader and every link.
 pub(super) struct Shared {
 	/// Where requests go.
@@ -1504,8 +1516,8 @@ pub(super) struct Shared {
 	updates:       Mutex<Vec<Update>>,
 	/// Last size each pane asked for: cols, rows, pixel width and height.
 	sizes:         Mutex<HashMap<u64, (u16, u16, u16, u16)>>,
-	/// Wakes the window.
-	wake:          Mutex<Option<stencil_window::Wake>>,
+	/// The headless callback or the window's source-tagged wake routes.
+	wakes:         Mutex<Option<WakeRoute>>,
 	/// The window has focus (its sizes apply).
 	focused:       AtomicBool,
 	/// Listings in flight by id.
@@ -1609,7 +1621,7 @@ impl Shared {
 			exits: Mutex::new(HashMap::new()),
 			updates: Mutex::new(Vec::new()),
 			sizes: Mutex::new(HashMap::new()),
-			wake: Mutex::new(None),
+			wakes: Mutex::new(None),
 			focused: AtomicBool::new(true),
 			listings: Mutex::new(HashMap::new()),
 			next_listing: AtomicU64::new(1),
@@ -1655,6 +1667,7 @@ impl Shared {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn serviced(&self, service: crate::daemon::remote::Service) {
 		*self.service.lock() = Some(service);
+		self.mark(Source::All);
 	}
 
 	/// Notes the connection id, the daemon's protocol level and its
@@ -1664,6 +1677,7 @@ impl Shared {
 		self.conn.store(conn, Ordering::Relaxed);
 		self.level.store(version, Ordering::Relaxed);
 		*self.room.lock() = room;
+		self.mark(Source::All);
 	}
 
 	/// Sends a request.
@@ -1671,16 +1685,40 @@ impl Shared {
 		self.transport.send(request);
 	}
 
-	/// Wakes the window, if it said how.
+	/// Marks queued news without signaling the window.
+	fn mark(&self, source: Source) {
+		if let Some(WakeRoute::Routed(woken)) = self.wakes.lock().as_ref() {
+			woken.mark(source);
+		}
+	}
+
+	/// Signals queued news whose consumers were already marked.
 	pub(super) fn wake(&self) {
-		if let Some(wake) = self.wake.lock().as_ref() {
-			wake();
+		match self.wakes.lock().as_ref() {
+			Some(WakeRoute::Plain(wake)) => wake.wake(),
+			Some(WakeRoute::Routed(woken)) => woken.wake(),
+			None => {},
 		}
 	}
 
 	/// Queues an update for the session (the file link hears when the
 	/// connection is back or gone for good).
 	pub(super) fn push(&self, update: Update) {
+		let (source, extra) = match &update {
+			Update::History { .. }
+			| Update::Layout(_)
+			| Update::Failed { .. }
+			| Update::Resync { .. }
+			| Update::BrowserCall { .. }
+			| Update::ControlCall { .. }
+			| Update::Plugins(_)
+			| Update::LensView { .. }
+			| Update::Effects(_)
+			| Update::Prompt { .. }
+			| Update::Tmux { .. } => (Source::Session, None),
+			Update::OpenCall { .. } => (Source::Session, Some(Source::Open)),
+			_ => (Source::All, None),
+		};
 		match update {
 			Update::Link(LinkState::Stalled) => self.stalled.store(true, Ordering::Relaxed),
 			Update::Link(LinkState::Reconnecting { .. }) => {
@@ -1697,6 +1735,10 @@ impl Shared {
 			_ => {},
 		}
 		self.updates.lock().push(update);
+		self.mark(source);
+		if let Some(source) = extra {
+			self.mark(source);
+		}
 	}
 
 	/// Hands `inbound` to the file link, if one listens.
@@ -1751,6 +1793,40 @@ impl Shared {
 			kind = ?std::mem::discriminant(&reply)
 		)
 		.entered();
+		let source = match &reply {
+			Reply::Output { .. }
+			| Reply::Blob { .. }
+			| Reply::Image { .. }
+			| Reply::Snapshot { .. }
+			| Reply::History { .. }
+			| Reply::Exited { .. }
+			| Reply::Layout(_)
+			| Reply::Failed { .. }
+			| Reply::KeepOpen { .. }
+			| Reply::PasswordInput { .. }
+			| Reply::Tmux { .. }
+			| Reply::PromptValues { .. }
+			| Reply::PromptConfig { .. }
+			| Reply::Plugins { id: 0, .. }
+			| Reply::BrowserCall { .. }
+			| Reply::ControlCall { .. }
+			| Reply::LensView { .. }
+			| Reply::Effects { .. }
+			| Reply::OpenCall { .. } => Source::Session,
+			Reply::Dir { .. } => Source::Browse,
+			Reply::Fs { .. } => Source::FileTree,
+			Reply::Git { .. } => Source::Git,
+			Reply::Procs { .. } => Source::Procs,
+			Reply::Profile { .. } => Source::Profiles,
+			Reply::Omp { .. } => Source::Carly,
+			Reply::Notebook { .. } => Source::Notebooks,
+			Reply::Sqlite { .. } => Source::Sqlite,
+			Reply::Screen { .. } => Source::Screen,
+			Reply::File(_) => Source::Files,
+			Reply::Canvas(_) => Source::Canvases,
+			Reply::Open { .. } => Source::Open,
+			_ => Source::All,
+		};
 		match reply {
 			Reply::Output { pane, bytes } => {
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
@@ -1787,6 +1863,7 @@ impl Shared {
 			Reply::Failed { pane, error } => self.push(Update::Failed { pane, error }),
 			Reply::Dir { id, root, entries, done, error } => {
 				let Some(listing) = self.listings.lock().get(&id).cloned() else {
+					self.mark(source);
 					return;
 				};
 				let mut listed = listing.lock();
@@ -1832,6 +1909,8 @@ impl Shared {
 				if answers.get(&id).is_some_and(|a| a.send(reply).is_err()) {
 					answers.remove(&id);
 				}
+				// Generic open answers may also have non-window consumers.
+				self.mark(Source::All);
 			},
 			Reply::Event(event) => {
 				let mut feed = self.feed.lock();
@@ -1911,6 +1990,7 @@ impl Shared {
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
 			Reply::Welcome { .. } | Reply::Identity(_) => {},
 		}
+		self.mark(source);
 	}
 
 	/// Ends every listing and question in flight with `error` (the
@@ -1930,6 +2010,7 @@ impl Shared {
 		self.file(crate::files::client::Inbound::Down);
 		self.canvas(crate::canvas::client::Inbound::Down);
 		self.end_gits();
+		self.mark(Source::All);
 	}
 
 	/// The window's git sessions on this connection.
@@ -1976,6 +2057,7 @@ impl Shared {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn reopen_gits(&self) {
 		self.git_line().reopen(self);
+		self.mark(Source::All);
 	}
 
 	/// Ends the event feed (the connection is gone): git finds fail, but a
@@ -1989,6 +2071,7 @@ impl Shared {
 		} else {
 			line.lose();
 		}
+		self.mark(Source::All);
 	}
 
 	/// Subscribes again to the events subscribed to before (a reconnected
@@ -1999,6 +2082,7 @@ impl Shared {
 		if let Some(events) = events {
 			self.send(&Request::Subscribe { events });
 		}
+		self.mark(Source::All);
 	}
 
 	/// Opens every Files tree session again (a reconnected link reaches a
@@ -2015,6 +2099,7 @@ impl Shared {
 		for (id, request) in replays {
 			self.send(&Request::Fs { id, request });
 		}
+		self.mark(Source::All);
 	}
 
 	/// Opens every screen sharing session again (a reconnected link reaches
@@ -2032,6 +2117,7 @@ impl Shared {
 		for (id, open) in opens {
 			self.send(&Request::Screen { id, request: screen::Request::Open(open) });
 		}
+		self.mark(Source::All);
 	}
 
 	/// Starts every process session's sampler again (a reconnected link
@@ -2048,6 +2134,7 @@ impl Shared {
 		for (id, run) in runs {
 			send_procs(self, id, &run);
 		}
+		self.mark(Source::All);
 	}
 
 	/// Follows every profile session's recording again (a reconnected link
@@ -2064,6 +2151,7 @@ impl Shared {
 		for (id, last) in lasts {
 			send_profile(self, id, &last);
 		}
+		self.mark(Source::All);
 	}
 
 	/// Fails every omp session's posts in flight as [`OmpFailure::Lost`] (a
@@ -2085,6 +2173,7 @@ impl Shared {
 				send_omp(self, id, &open);
 			}
 		}
+		self.mark(Source::All);
 	}
 
 	/// Picks every notebook session's kernel up again (a reconnected link
@@ -2106,6 +2195,7 @@ impl Shared {
 				track.send_attach(self, id);
 			}
 		}
+		self.mark(Source::All);
 	}
 
 	/// Resumes every open SQLite session's engine (a reconnected link
@@ -2125,6 +2215,7 @@ impl Shared {
 		for (id, track) in tracks {
 			send_sqlite(self, id, &track.resume());
 		}
+		self.mark(Source::All);
 	}
 
 	/// Tells the daemon this window is focused and resends its sizes, which
@@ -2526,9 +2617,11 @@ impl Client {
 						Ok(Ok(reply)) => reader.apply(reply),
 						Ok(Err(DecodeError::Unknown)) => {
 							tracing::debug!("reply of a newer protocol ignored");
+							reader.mark(Source::All);
 						},
 						Ok(Err(error @ DecodeError::Malformed)) => {
 							tracing::warn!(error = %error, "malformed daemon reply");
+							reader.mark(Source::All);
 						},
 						Err(error) => {
 							tracing::debug!(error = %error, "daemon connection closed");
@@ -2554,9 +2647,16 @@ impl Client {
 		self.shared.conn.load(Ordering::Relaxed)
 	}
 
-	/// Routes output wakes to the window.
-	pub fn set_wake(&self, wake: stencil_window::Wake) {
-		*self.shared.wake.lock() = Some(wake);
+	/// Routes wakes to a consumer that drains every queue.
+	pub fn set_wake(&self, wake: stencil_thread::Wake) {
+		*self.shared.wakes.lock() = Some(WakeRoute::Plain(wake));
+		self.shared.wake();
+	}
+
+	/// Routes daemon news to the window's source-tagged consumers.
+	pub(crate) fn set_woken(&self, woken: Woken) {
+		*self.shared.wakes.lock() = Some(WakeRoute::Routed(woken));
+		self.shared.mark(Source::All);
 		self.shared.wake();
 	}
 
@@ -3344,6 +3444,11 @@ impl EventFeed {
 		self.0.recv().ok()
 	}
 
+	/// The next event without blocking the caller's runtime thread.
+	pub async fn recv_async(&self) -> Option<Event> {
+		self.0.recv_async().await.ok()
+	}
+
 	/// The events that arrived, without waiting.
 	pub fn drain(&self) -> Vec<Event> {
 		let mut events = Vec::new();
@@ -4078,7 +4183,9 @@ impl NotebookSession {
 
 	/// Wakes the window (an answer the driver made up waits).
 	fn wake(&self) {
-		self.link.lock().1.wake();
+		let link = self.link.lock();
+		link.1.mark(Source::Notebooks);
+		link.1.wake();
 	}
 
 	/// Moves the session to `client`, a new connection to the same daemon
@@ -4231,6 +4338,7 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 				.events
 				.lock()
 				.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+			shared.mark(Source::Sqlite);
 			shared.wake();
 			return ticket;
 		}
@@ -4793,6 +4901,154 @@ mod tests {
 	};
 
 	use super::*;
+
+	/// Classified replies accumulate consumer bits; the batch signal adds none.
+	#[test]
+	fn daemon_batches_wake_only_their_consumers() {
+		let (client, _) = recording(wire::SQLITE_LEVEL, None);
+		let signals = Arc::new(AtomicUsize::new(0));
+		let counted = Arc::clone(&signals);
+		let woken = Woken::new(
+			stencil_thread::Wake::new(move || {
+				counted.fetch_add(1, Ordering::Relaxed);
+			}),
+			None,
+		);
+		client.set_woken(woken.clone());
+		assert!(woken.take().has(Source::All));
+		let replies = [
+			(Reply::Output { pane: 1, bytes: Bytes::new() }, Source::Session),
+			(Reply::Sqlite { id: 0, json: String::new() }, Source::Sqlite),
+			(Reply::Notebook { id: 0, json: String::new() }, Source::Notebooks),
+			(Reply::Omp { id: 0, json: String::new() }, Source::Carly),
+			(Reply::Procs { id: 0, json: String::new() }, Source::Procs),
+			(Reply::Profile { id: 0, json: String::new() }, Source::Profiles),
+			(
+				Reply::Dir {
+					id:      0,
+					root:    String::new(),
+					entries: Vec::new(),
+					done:    true,
+					error:   None,
+				},
+				Source::Browse,
+			),
+		];
+		for (index, (reply, expected)) in replies.into_iter().enumerate() {
+			client.shared.apply(reply);
+			assert_eq!(signals.load(Ordering::Relaxed), index + 1);
+			client.shared.wake();
+			assert_eq!(signals.load(Ordering::Relaxed), index + 2);
+			let sources = woken.take();
+			for source in [
+				Source::All,
+				Source::Session,
+				Source::Sqlite,
+				Source::Notebooks,
+				Source::Carly,
+				Source::Procs,
+				Source::Profiles,
+				Source::Browse,
+				Source::FileTree,
+				Source::Git,
+				Source::Screen,
+				Source::Files,
+				Source::Canvases,
+				Source::Open,
+			] {
+				assert_eq!(sources.has(source), source as u8 == expected as u8);
+			}
+		}
+		client
+			.shared
+			.apply(Reply::Output { pane: 1, bytes: Bytes::new() });
+		client
+			.shared
+			.apply(Reply::Sqlite { id: 0, json: String::new() });
+		client.shared.wake();
+		let sources = woken.take();
+		assert!(sources.has(Source::Session));
+		assert!(sources.has(Source::Sqlite));
+		assert!(!sources.has(Source::All));
+		assert!(!sources.has(Source::Browse));
+	}
+
+	/// Wiring drains queued news, while lifecycle and unknown replies reconcile
+	/// all queues.
+	#[test]
+	fn lifecycle_and_unclassified_replies_wake_all_consumers() {
+		let (client, _) = recording(wire::SQLITE_LEVEL, None);
+		let signals = Arc::new(AtomicUsize::new(0));
+		let counted = Arc::clone(&signals);
+		client.set_wake(stencil_thread::Wake::new(move || {
+			counted.fetch_add(1, Ordering::Relaxed);
+		}));
+		client.shared.push(Update::Layout(String::new()));
+		client.shared.wake();
+		assert_eq!(signals.load(Ordering::Relaxed), 2);
+
+		let woken = Woken::new(stencil_thread::Wake::Noop, None);
+		woken.take();
+		woken.mark(Source::Sqlite);
+		client.set_woken(woken.clone());
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client
+			.shared
+			.apply(Reply::Error { id: 0, error: String::new() });
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client.shared.push(Update::Link(LinkState::Connected));
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client.shared.push(Update::Lost);
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client.shared.end_pending("lost");
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client.shared.end_feed();
+		assert!(woken.take().has(Source::All));
+		woken.mark(Source::Sqlite);
+		client.shared.reopen_sqlites();
+		assert!(woken.take().has(Source::All));
+	}
+
+	/// Open dispatch reaches both consumers, and synthetic engine answers stay
+	/// narrow.
+	#[test]
+	fn open_and_synthetic_engine_wakes_reach_their_consumers() {
+		use stencil_sqlite::ops::Engine as _;
+
+		let (client, _) = sqlite_client();
+		let woken = Woken::new(stencil_thread::Wake::Noop, None);
+		client.set_woken(woken.clone());
+		woken.take();
+		client
+			.shared
+			.apply(Reply::OpenCall { call: 1, request: String::new() });
+		let sources = woken.take();
+		assert!(sources.has(Source::Session));
+		assert!(sources.has(Source::Open));
+		assert!(!sources.has(Source::All));
+		assert!(!sources.has(Source::Sqlite));
+		client
+			.shared
+			.apply(Reply::Open { id: 0, reply: String::new() });
+		assert!(woken.take().has(Source::All));
+
+		client.notebook_session(1).wake();
+		let sources = woken.take();
+		assert!(sources.has(Source::Notebooks));
+		assert!(!sources.has(Source::All));
+		assert!(!sources.has(Source::Session));
+		client.shared.sqlite_down.store(true, Ordering::Relaxed);
+		client.sqlite_session(2).submit(sqlite_open());
+		let sources = woken.take();
+		assert!(sources.has(Source::Sqlite));
+		assert!(!sources.has(Source::All));
+		assert!(!sources.has(Source::Session));
+	}
 
 	/// Two launches that each found no daemon and started one open windows
 	/// of their own once it listens, not one window twice.

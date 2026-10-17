@@ -459,10 +459,10 @@ fn start_here(
 	view.kernel.python.clone_from(&chosen);
 	tracing::info!(id, python = ?chosen, cwd = %cwd.display(), "starting notebook kernel");
 	let worker = move || {
-		let started = host::start(chosen, &cwd, figure_format, Arc::clone(&wake))
+		let started = host::start(chosen, &cwd, figure_format, wake.clone())
 			.map(|(process, python)| (Kernel::from(process), python));
 		let _ = tx.send(started);
-		wake();
+		wake.wake();
 	};
 	if let Err(e) =
 		stencil_thread::Builder::new("notebook-kernel-start", stencil_thread::Qos::User).spawn(worker)
@@ -1135,7 +1135,7 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 	let spawned = stencil_thread::Builder::new("notebook-interpreters", stencil_thread::Qos::User)
 		.spawn(move || {
 			let _ = tx.send(host::interpreters(&dir));
-			wake();
+			wake.wake();
 		});
 	match spawned {
 		Ok(_) => {

@@ -39,7 +39,7 @@ use std::{
 
 use stencil_kit::ToastLevel;
 use stencil_platform::Host;
-use stencil_window::{Accelerator, Wake};
+use stencil_window::Accelerator;
 
 use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -57,7 +57,7 @@ struct Registry {
 	/// new window never takes one.
 	keys:      BTreeSet<String>,
 	/// The open windows' slots and wakes.
-	open:      Vec<(u64, Wake)>,
+	open:      Vec<(u64, stencil_thread::Wake)>,
 	/// The persistent session key of each live slot.
 	open_keys: BTreeMap<u64, String>,
 	/// The last slot given.
@@ -118,7 +118,7 @@ impl Drop for Slot {
 					r.focused = None;
 				}
 				// The window after it takes the global hotkey over.
-				let takeover: Vec<Wake> = match (first, r.hotkey, r.open.first()) {
+				let takeover: Vec<stencil_thread::Wake> = match (first, r.hotkey, r.open.first()) {
 					(true, Some(_), Some((_, wake))) => vec![wake.clone()],
 					_ => Vec::new(),
 				};
@@ -137,7 +137,7 @@ impl Drop for Slot {
 			})
 			.unwrap_or_default();
 		for wake in wakes {
-			wake();
+			wake.wake();
 		}
 	}
 }
@@ -157,7 +157,7 @@ pub enum Quit {
 
 /// Registers the window `app`, woken by `wake`, among the open windows
 /// (once it can be woken): its key is taken from now on.
-pub fn attach(app: &mut Tern, wake: Wake) {
+pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 	let key = app.session.window_key().to_owned();
 	let id = REGISTRY.with_borrow_mut(|r| {
 		r.keys.insert(key.clone());
@@ -218,10 +218,10 @@ fn sync_hotkey(app: &mut Tern) {
 /// Wakes every open window, so each syncs with process-wide state that
 /// changed (the global hotkey, the desktop pet).
 pub fn wake_all() {
-	let wakes: Vec<Wake> =
+	let wakes: Vec<stencil_thread::Wake> =
 		REGISTRY.with_borrow(|r| r.open.iter().map(|(_, wake)| wake.clone()).collect());
 	for wake in wakes {
-		wake();
+		wake.wake();
 	}
 }
 
@@ -467,7 +467,7 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 		return if asked { Quit::Last } else { Quit::No };
 	};
 	let (quit, wakes) = REGISTRY.with_borrow_mut(|r| {
-		let mut wakes: Vec<Wake> = Vec::new();
+		let mut wakes: Vec<stencil_thread::Wake> = Vec::new();
 		if asked && r.quitting.is_none() {
 			let others = r.open.iter().filter(|(slot, _)| *slot != id);
 			wakes.extend(others.clone().map(|(_, wake)| wake.clone()));
@@ -507,7 +507,7 @@ pub fn quitting(app: &Tern, asked: bool) -> Quit {
 		(Quit::No, wakes)
 	});
 	for wake in wakes {
-		wake();
+		wake.wake();
 	}
 	quit
 }

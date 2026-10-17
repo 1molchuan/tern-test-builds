@@ -12,14 +12,9 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
-use super::{
-	Spawn, TermError,
-	port::Port,
-	reader::{Shared, Wake},
-	spawn,
-};
+use super::{Spawn, TermError, port::Port, reader::Shared, spawn};
 
 /// A program on a local pseudoterminal.
 pub(super) struct Local {

@@ -4,11 +4,12 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_thread::Wake;
 use stencil_ui::NodeId;
 
 use crate::{
 	a11y, animations, application, audits, console, device, elements, layers, memory, perf,
-	recorder, rendering, sources, styles, target::Wake,
+	recorder, rendering, sources, styles,
 };
 
 /// A [`Link`] as both sides hold it.
@@ -25,9 +26,9 @@ pub struct Link {
 	/// What the front-end shows: the agent computes only what it needs.
 	pub view:        View,
 	/// Wakes the inspected window's driver.
-	pub wake_target: Option<Wake>,
+	pub wake_target: Wake,
 	/// Wakes the devtools window.
-	pub wake_front:  Option<Wake>,
+	pub wake_front:  Wake,
 	/// The devtools window closed: the inspected driver detaches the agent
 	/// and drops it.
 	pub closed:      bool,
@@ -42,16 +43,12 @@ impl Link {
 
 	/// Wakes the inspected driver (the front-end changed [`Link::view`]).
 	pub fn wake_target(&self) {
-		if let Some(wake) = &self.wake_target {
-			wake();
-		}
+		self.wake_target.wake();
 	}
 
 	/// Wakes the devtools window (the agent published).
 	pub fn wake_front(&self) {
-		if let Some(wake) = &self.wake_front {
-			wake();
-		}
+		self.wake_front.wake();
 	}
 }
 

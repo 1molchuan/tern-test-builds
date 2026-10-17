@@ -80,7 +80,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
 use stencil_platform::user::Env;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use crate::{account, update};
 
@@ -1352,7 +1352,7 @@ fn run(
 		if last.as_ref() != Some(&report) {
 			last = Some(report.clone());
 			if events.send(report).is_ok() {
-				wake();
+				wake.wake();
 			}
 		}
 	};

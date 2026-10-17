@@ -6,10 +6,10 @@
 //! dead) and builds on every target. On process targets (not wasm32 or iOS)
 //! [`Process`] spawns `python -u -m tern_kernel` in its own process group
 //! with the package (embedded in this crate) installed under the runtime
-//! directory; writer, reader and stderr threads move [`Request`]s out as
-//! JSON lines and raw [`Event`]s in, calling the [`Wake`] callback.
-//! [`Kernel`] is the two together. Front ends drive any of them through
-//! [`Engine`].
+//! directory; writer, reader and stderr tasks move [`Request`]s out as
+//! JSON lines and raw [`Event`]s in, calling the [`stencil_thread::Wake`]
+//! callback. [`Kernel`] is the two together. Front ends drive any of them
+//! through [`Engine`].
 //!
 //! The kernel itself (see `kernel/tern_kernel/protocol.py`) keeps private
 //! copies of its original stdin and stdout for the protocol and points
@@ -23,7 +23,7 @@ mod process;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod wire;
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf};
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use process::{Kernel, Process};
@@ -31,10 +31,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::nbformat::{MimeBundle, Output};
-
-/// Wakes the front end after events were queued (same shape as
-/// `stencil_window::Wake`).
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Identifies one request; events carry the id of the request they answer
 /// (outputs: the execute request that produced them).

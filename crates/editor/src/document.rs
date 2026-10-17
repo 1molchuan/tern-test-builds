@@ -27,8 +27,9 @@ use stencil_textbuf::{
 	encoding::{self, Indent},
 	lines,
 };
+use stencil_thread::Wake;
 
-use crate::{Kind, host::Waker, limits};
+use crate::{Kind, limits};
 
 /// Changes kept for views catching up ([`Document::since`]).
 const LOG: usize = 64;
@@ -177,13 +178,13 @@ pub struct Document {
 	/// file is past the highlighting tier).
 	highlight:   Option<Tracker>,
 	/// Wakes the window when background work for this document lands.
-	waker:       Waker,
+	waker:       Wake,
 }
 
 impl Document {
 	/// A document over `text` described by `meta`; `waker` wakes the window
 	/// when highlighting lands.
-	pub fn new(text: Rope, meta: FileMeta, waker: &Waker) -> Self {
+	pub fn new(text: Rope, meta: FileMeta, waker: &Wake) -> Self {
 		let _span = tracing::debug_span!(
 			"open_document",
 			path = %meta.path,
@@ -204,8 +205,8 @@ impl Document {
 			);
 		}
 		let highlight = meta.tier().highlight().then(|| {
-			let wake = Arc::clone(waker);
-			Tracker::start(meta.grammar(), snapshot(&text), move || wake())
+			let wake = waker.clone();
+			Tracker::start(meta.grammar(), snapshot(&text), move || wake.wake())
 		});
 		Self {
 			text,
@@ -214,12 +215,12 @@ impl Document {
 			version: 0,
 			log: VecDeque::with_capacity(LOG),
 			highlight,
-			waker: Arc::clone(waker),
+			waker: waker.clone(),
 		}
 	}
 
 	/// The window's waker (views hand it to their background work).
-	pub const fn waker(&self) -> &Waker {
+	pub const fn waker(&self) -> &Wake {
 		&self.waker
 	}
 

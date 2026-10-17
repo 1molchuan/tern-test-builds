@@ -39,6 +39,7 @@ use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
 };
+use stencil_thread::Wake;
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -977,9 +978,7 @@ impl Session {
 					result = remote::connect_with(&fallback, &options);
 				}
 				let _ = tx.send(Attempt::Paired { host: id, result, name: link.name });
-				if let Some(wake) = wake {
-					wake();
-				}
+				wake.wake();
 			});
 		if let Err(error) = spawned {
 			host_failed(self, id, error.to_string());
@@ -1281,18 +1280,14 @@ impl Session {
 						secrets,
 						|| {
 							let _ = tx.send(Attempt::Resuming { host: id, started: None });
-							if let Some(wake) = &wake {
-								wake();
-							}
+							wake.wake();
 						},
 						|| result = remote::connect_with(&spec, &options),
 					) {
 						Ok(Some(ResumeAction::Retry | ResumeAction::Resume)) => {},
 						Ok(Some(ResumeAction::Gone)) => {
 							let _ = tx.send(Attempt::Gone { host: id, started: None });
-							if let Some(wake) = &wake {
-								wake();
-							}
+							wake.wake();
 							return;
 						},
 						Ok(None) => {},
@@ -1300,9 +1295,7 @@ impl Session {
 					}
 				}
 				let _ = tx.send(Attempt::Finished { host: id, result });
-				if let Some(wake) = wake {
-					wake();
-				}
+				wake.wake();
 			});
 		if let Err(error) = spawned {
 			host_failed(self, id, error.to_string());
@@ -1336,9 +1329,7 @@ impl Session {
 				let _span = tracing::debug_span!("remote_resume", host = id).entered();
 				let result = wake_cloud(&address, secrets, || {
 					let _ = tx.send(Attempt::Resuming { host: id, started: Some(started) });
-					if let Some(wake) = &wake {
-						wake();
-					}
+					wake.wake();
 				});
 				let attempt = if matches!(&result, Ok(Some(ResumeAction::Gone))) {
 					Attempt::Gone { host: id, started: Some(started) }
@@ -1346,9 +1337,7 @@ impl Session {
 					Attempt::ResumeFinished { host: id, started, result }
 				};
 				let _ = tx.send(attempt);
-				if let Some(wake) = wake {
-					wake();
-				}
+				wake.wake();
 			});
 		if let Err(error) = spawned {
 			self.finish_cloud_resume(id, started, Err(error.to_string()));
@@ -1713,7 +1702,7 @@ fn cloud_recovery(
 		return Err(String::from("This machine's cloud provider no longer matches your settings"));
 	}
 	let worker =
-		crate::account::Worker::start(secrets, Arc::new(|| {})).map_err(|error| error.to_string())?;
+		crate::account::Worker::start(secrets, Wake::Noop).map_err(|error| error.to_string())?;
 	let provider =
 		Provider::new(&settings, Some(worker.access())).map_err(|error| error.to_string())?;
 	if provider.id != machine.provider {

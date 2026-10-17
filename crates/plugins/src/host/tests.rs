@@ -19,7 +19,7 @@ fn runtime(plugins: &Path, data: &Path) -> Runtime {
 	Runtime::load(
 		Paths { plugins: plugins.to_path_buf(), data: data.to_path_buf() },
 		Switches::default(),
-		Arc::new(|| {}),
+		Wake::Noop,
 	)
 }
 
@@ -331,7 +331,7 @@ fn undefined_declarations_fail_the_plugin() {
 	let rt = Runtime::load(
 		Paths { plugins, data: tmp.path().join("data") },
 		Switches { enabled: true, disabled: vec!["off".into()] },
-		Arc::new(|| {}),
+		Wake::Noop,
 	);
 	let status = |id: &str| {
 		rt.catalog()

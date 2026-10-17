@@ -305,7 +305,7 @@ mod tests {
 	fn changes_app(root: &Path) -> Tern {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, root.to_path_buf(), true));
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1440.0, 900.0, 1.0);
 		crate::view::files::show_tab(&mut app, FilesTab::Changes);
 		settle(&mut app, |app| app.git.changes.composer.is_some());

@@ -50,7 +50,7 @@ use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
 use stencil_term::ProgramPalette;
 use stencil_termview::contrast::correct;
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 /// omp's default dark theme (its `theme.dark` setting's default).
 pub const DEFAULT_DARK: &str = "titanium";
@@ -368,7 +368,7 @@ impl Themes {
 							moving = true;
 						} else if std::mem::take(&mut moving) {
 							flag.store(true, Ordering::Relaxed);
-							wake();
+							wake.wake();
 						}
 					}
 				},
@@ -1238,7 +1238,7 @@ mod tests {
 		std::fs::write(&config, "theme:\n  dark: dark-nord\n").expect("write");
 		let mut themes = Themes::load_from(source(dir.path()));
 		assert_eq!(chosen(&themes, true), "dark-nord");
-		themes.watch(Arc::new(|| {}));
+		themes.watch(Wake::Noop);
 		std::fs::write(&config, "theme:\n  dark: amethyst\n").expect("write");
 		let deadline = std::time::Instant::now() + Duration::from_secs(10);
 		while !themes.poll() {

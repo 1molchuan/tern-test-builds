@@ -22,7 +22,7 @@ use std::{
 use bytes::Bytes;
 use flume::Receiver;
 use js_sys::{ArrayBuffer, Function, Promise, Uint8Array};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 use wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{BinaryType, MessageEvent, WebSocket};
@@ -330,7 +330,7 @@ fn listen(conn: &Rc<Conn>) {
 /// doubling to [`REDIAL_MOST`], until the daemon answers (a browser cannot
 /// start one: the server fronting it does). The client and welcome arrive on
 /// the receiver, with `wake`.
-pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
+pub(crate) fn redial(wake: Wake) -> Receiver<(Client, Welcome)> {
 	let (tx, rx) = flume::unbounded();
 	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
 		return rx;
@@ -343,9 +343,7 @@ pub(crate) fn redial(wake: Option<Wake>) -> Receiver<(Client, Welcome)> {
 				if let Ok(attached) = connect(&url).await {
 					match tx.send(attached) {
 						Ok(()) => {
-							if let Some(wake) = &wake {
-								wake();
-							}
+							wake.wake();
 						},
 						Err(flume::SendError((client, _))) => client.detach(),
 					}

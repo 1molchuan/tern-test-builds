@@ -44,6 +44,7 @@ use std::{
 };
 
 use stencil_encoding::hex;
+use stencil_thread::Wake;
 use stencil_ui::{
 	BeforeInput, EditCommand, EditContext, Event, EventKind, NodeId, PointerButton, Ui, WheelScroll,
 	css::{Length, Property, Value},
@@ -434,7 +435,7 @@ impl Pager {
 
 	/// Wants pages `pages` (the viewport's): reads those not held or on
 	/// their way; earlier wants not read yet are dropped.
-	fn want(&mut self, pages: RangeInclusive<u64>, waker: &crate::Waker) {
+	fn want(&mut self, pages: RangeInclusive<u64>, waker: &Wake) {
 		self.queued.retain(|p| pages.contains(p));
 		for page in pages {
 			if !self.pages.contains_key(&page)
@@ -448,7 +449,7 @@ impl Pager {
 	}
 
 	/// Starts reading the queued pages unless a read runs.
-	fn start(&mut self, waker: &crate::Waker) {
+	fn start(&mut self, waker: &Wake) {
 		if self.reading.is_some() || self.queued.is_empty() {
 			return;
 		}
@@ -459,11 +460,11 @@ impl Pager {
 			pages:  self.inflight.clone(),
 			next:   0,
 		};
-		self.reading = Some(work::spawn(task, Arc::clone(waker)));
+		self.reading = Some(work::spawn(task, waker.clone()));
 	}
 
 	/// Takes in the pages read; whether any arrived.
-	fn pull(&mut self, waker: &crate::Waker) -> bool {
+	fn pull(&mut self, waker: &Wake) -> bool {
 		let Some(handle) = &self.reading else {
 			return false;
 		};
@@ -696,7 +697,7 @@ pub struct HexView {
 	/// The count running.
 	counting:  Option<Handle<(Vec<usize>, bool)>>,
 	/// Wakes the window for the count.
-	waker:     Option<crate::Waker>,
+	waker:     Wake,
 	/// Focused in a focused window.
 	focused:   bool,
 	/// Spare rows for reuse.
@@ -767,7 +768,7 @@ impl HexView {
 			find,
 			pattern: None,
 			counting: None,
-			waker: None,
+			waker: Wake::Noop,
 			focused: false,
 			pool: Vec::new(),
 		}
@@ -796,7 +797,7 @@ impl HexView {
 
 	/// Shows `bytes` (a binary, or a text file's encoded bytes); `waker`
 	/// wakes the window for background counts.
-	pub fn set_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, waker: crate::Waker) {
+	pub fn set_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Arc<[u8]>, waker: Wake) {
 		self.replace(ui, Bytes::Whole(bytes), waker);
 	}
 
@@ -806,7 +807,7 @@ impl HexView {
 		&mut self,
 		ui: &mut Ui<A>,
 		source: Arc<dyn ByteSource>,
-		waker: crate::Waker,
+		waker: Wake,
 	) {
 		self.replace(ui, Bytes::Paged(Pager::new(source)), waker);
 	}
@@ -829,7 +830,7 @@ impl HexView {
 	}
 
 	/// Shows `bytes` instead of what showed.
-	fn replace<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Bytes, waker: crate::Waker) {
+	fn replace<A: 'static>(&mut self, ui: &mut Ui<A>, bytes: Bytes, waker: Wake) {
 		let _span = tracing::debug_span!(
 			"hex_open",
 			bytes = bytes.len(),
@@ -839,7 +840,7 @@ impl HexView {
 		self.clear_wheel();
 		self.cols = Columns::for_len(bytes.len() as u64);
 		self.bytes = bytes;
-		self.waker = Some(waker);
+		self.waker = waker;
 		let len = self.len();
 		self.sel = (self.sel.0.min(len), self.sel.1.min(len));
 		self.invalidate_rows();
@@ -989,8 +990,8 @@ impl HexView {
 		if counted || faded {
 			relayout = true;
 		}
-		if let (Bytes::Paged(pager), Some(waker)) = (&mut self.bytes, &self.waker)
-			&& pager.pull(waker)
+		if let Bytes::Paged(pager) = &mut self.bytes
+			&& pager.pull(&self.waker)
 		{
 			self.invalidate_rows();
 			relayout = true;
@@ -1101,11 +1102,11 @@ impl HexView {
 			}
 		}
 		// A paged view reads the pages in view, and one either side.
-		if let (Bytes::Paged(pager), Some(waker)) = (&mut self.bytes, &self.waker) {
+		if let Bytes::Paged(pager) = &mut self.bytes {
 			let first = Pager::page_of(range.start).saturating_sub(1);
 			let end = Pager::page_of(range.end.saturating_sub(1)) + 1;
 			let end = end.min(Pager::page_of(len.saturating_sub(1)));
-			pager.want(first..=end.max(first), waker);
+			pager.want(first..=end.max(first), &self.waker);
 		}
 		let sel = self.selection();
 		let current = self.find.hits.current.clone();
@@ -1294,12 +1295,12 @@ impl HexView {
 		let q = self.find.query(ui).to_owned();
 		let _span = tracing::trace_span!("hex_find_changed", query_len = q.len()).entered();
 		self.pattern = Pattern::parse(&q, self.find.opts.case);
-		if let (Some(p), Some(waker)) = (&self.pattern, &self.waker) {
+		if let Some(p) = &self.pattern {
 			match &self.bytes {
 				Bytes::Whole(bytes) => {
 					let task =
 						Count { bytes: Arc::clone(bytes), pattern: p.clone(), at: 0, found: 0 };
-					self.counting = Some(work::spawn(task, Arc::clone(waker)));
+					self.counting = Some(work::spawn(task, self.waker.clone()));
 					if let Some(s) = p.find(bytes, self.selection().start) {
 						self.find.hits.current = Some(s..s + p.bytes.len());
 						self.sel = (s, s + p.bytes.len());
@@ -1316,7 +1317,7 @@ impl HexView {
 						found:   0,
 						buf:     Vec::new(),
 					};
-					self.counting = Some(work::spawn(task, Arc::clone(waker)));
+					self.counting = Some(work::spawn(task, self.waker.clone()));
 					// The first match from the selection on becomes current
 					// once counted.
 					self.seek = Some(self.selection().start);
@@ -1627,7 +1628,7 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::{EditorMut, FileAction, Mode as FileMode, SaveRequest, Waker};
+	use crate::{EditorMut, FileAction, Mode as FileMode, SaveRequest};
 
 	struct App {
 		ui:   Ui<Self>,
@@ -1657,8 +1658,8 @@ mod tests {
 
 		fn action(&mut self, _id: u64, _action: FileAction) {}
 
-		fn waker(&self) -> Waker {
-			Arc::new(|| {})
+		fn waker(&self) -> Wake {
+			Wake::Noop
 		}
 
 		fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -1674,7 +1675,7 @@ mod tests {
 			.set(P::Display, K::Flex)
 			.set(P::Height, 200.0);
 		let mut view = HexView::mount(&mut ui, body, 1);
-		view.set_bytes(&mut ui, Arc::from(vec![0u8; ROW * 100]), Arc::new(|| {}));
+		view.set_bytes(&mut ui, Arc::from(vec![0u8; ROW * 100]), Wake::Noop);
 		let mut app = App { ui, view: Some(view) };
 		frame(&mut app, 0.0);
 		frame(&mut app, 16.0);
@@ -1792,7 +1793,7 @@ mod tests {
 		app.view.as_mut().expect("mounted").set_bytes(
 			&mut app.ui,
 			Arc::from(vec![0u8; ROW * 50]),
-			Arc::new(|| {}),
+			Wake::Noop,
 		);
 		let view = app.view.as_ref().expect("mounted");
 		assert!(!view.wheel_x.active() && !view.wheel_y.active());

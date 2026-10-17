@@ -4,7 +4,6 @@
 use std::{
 	fs,
 	path::Path,
-	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
@@ -62,7 +61,8 @@ fn shared_history_and_threshold_refresh_every_idle_block() {
 		.to_string(),
 	)
 	.unwrap();
-	let runtime = Runtime::load(Paths { plugins, data }, Switches::default(), Arc::new(|| {}));
+	let runtime =
+		Runtime::load(Paths { plugins, data }, Switches::default(), stencil_thread::Wake::Noop);
 	runtime.set_panes(vec![PaneInfo { pane: 1, ..PaneInfo::default() }, PaneInfo {
 		pane: 2,
 		..PaneInfo::default()

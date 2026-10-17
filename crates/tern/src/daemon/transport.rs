@@ -1,7 +1,7 @@
 //! The daemon's local transport (see the [module docs](super)): a Unix
-//! domain socket on Unix, a named pipe on Windows. Everything above it —
-//! the daemon's accept thread, windows, scripts, `tern whoami`, the
-//! `ssh-agent` client — speaks through [`Stream`], which has `UnixStream`'s
+//! domain socket on Unix, a named pipe on Windows. Synchronous clients —
+//! windows, scripts, `tern whoami`, the `ssh-agent` client — use
+//! [`Stream`], which has `UnixStream`'s
 //! calls on both (`connect`, `try_clone`, `set_read_timeout`,
 //! `set_write_timeout`, `shutdown`, `Read`, `Write`), and the daemon
 //! listens through [`bind`].
@@ -29,7 +29,9 @@ use std::{
 	},
 	path::PathBuf,
 };
-use std::{io, path::Path};
+use std::{io, path::Path, sync::Arc};
+
+use tokio::sync::Notify;
 
 #[cfg(windows)]
 mod pipe;
@@ -64,6 +66,31 @@ pub(in crate::daemon) fn connect(socket: &Path) -> io::Result<Stream> {
 	}
 }
 
+/// A client connection registered with the shared IO runtime.
+#[cfg(unix)]
+pub(in crate::daemon) type AsyncClientStream = tokio::net::UnixStream;
+
+/// A client connection registered with the shared IO runtime.
+#[cfg(windows)]
+pub(in crate::daemon) type AsyncClientStream = tokio::net::windows::named_pipe::NamedPipeClient;
+
+/// Registers an unshared synchronous client connection on the IO runtime.
+///
+/// # Errors
+/// When the connection cannot become nonblocking or be registered.
+pub(in crate::daemon) fn into_async(stream: Stream) -> io::Result<AsyncClientStream> {
+	let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
+	#[cfg(unix)]
+	{
+		stream.set_nonblocking(true)?;
+		tokio::net::UnixStream::from_std(stream)
+	}
+	#[cfg(windows)]
+	{
+		stream.into_async()
+	}
+}
+
 /// The daemon's hold on its socket: dropping it gives the socket up (on
 /// Unix the socket file goes, unless it is no longer this daemon's, then
 /// the lock; on Windows the listener stops and closes its waiting
@@ -78,9 +105,8 @@ pub(in crate::daemon) struct Claim {
 	/// The lock file, locked.
 	#[cfg(unix)]
 	lock:   File,
-	/// Stops the listener.
-	#[cfg(windows)]
-	_stop:  pipe::Stop,
+	/// Stops the accept task when the claim is given up.
+	stop:   Arc<Notify>,
 }
 
 impl Claim {
@@ -108,18 +134,17 @@ impl Claim {
 	}
 }
 
-#[cfg(unix)]
 impl Drop for Claim {
 	fn drop(&mut self) {
+		self.stop.notify_one();
+		#[cfg(unix)]
 		if self.held() {
 			let _ = std::fs::remove_file(&self.socket);
 		}
 	}
 }
 
-/// The connections the daemon's user makes, as they arrive (others are
-/// closed unheard); an item is an error when accepting one failed, and the
-/// iteration ends once the [`Claim`] is dropped (Windows).
+/// A bound local listener, ready to register with the shared IO runtime.
 pub(in crate::daemon) struct Listener {
 	/// The socket.
 	#[cfg(unix)]
@@ -130,29 +155,94 @@ pub(in crate::daemon) struct Listener {
 	/// The pipe's server side.
 	#[cfg(windows)]
 	pipe:   pipe::Server,
+	/// Signaled when the claim is given up.
+	stop:   Arc<Notify>,
 }
 
-impl Iterator for Listener {
-	type Item = io::Result<Stream>;
-
-	fn next(&mut self) -> Option<io::Result<Stream>> {
+impl Listener {
+	/// Registers this listener with the shared user-priority IO runtime.
+	///
+	/// # Errors
+	/// When the socket cannot become nonblocking or be registered.
+	#[cfg_attr(
+		windows,
+		expect(
+			clippy::unnecessary_wraps,
+			reason = "same signature as the Unix variant, which can fail"
+		)
+	)]
+	pub(in crate::daemon) fn into_async(self) -> io::Result<AsyncListener> {
 		#[cfg(unix)]
 		{
-			loop {
-				let stream = match self.socket.accept() {
-					Ok((stream, _)) => stream,
-					Err(error) => return Some(Err(error)),
-				};
-				// Another user's connection is closed unheard.
-				if peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
-					widen(&stream);
-					return Some(Ok(stream));
-				}
-			}
+			self.socket.set_nonblocking(true)?;
+			let _guard = stencil_thread::io(stencil_thread::Qos::User).enter();
+			Ok(AsyncListener {
+				socket: tokio::net::UnixListener::from_std(self.socket)?,
+				me:     self.me,
+				stop:   self.stop,
+			})
 		}
 		#[cfg(windows)]
 		{
-			self.pipe.accept()
+			Ok(AsyncListener { pipe: self.pipe, stop: self.stop })
+		}
+	}
+}
+
+/// An accepted connection driven by the shared IO runtime.
+#[cfg(unix)]
+pub(in crate::daemon) type AsyncStream = tokio::net::UnixStream;
+
+/// An accepted connection driven by the shared IO runtime.
+#[cfg(windows)]
+pub(in crate::daemon) type AsyncStream = tokio::net::windows::named_pipe::NamedPipeServer;
+
+/// The daemon's user's connections, accepted without blocking the IO driver.
+pub(in crate::daemon) struct AsyncListener {
+	/// The listening socket.
+	#[cfg(unix)]
+	socket: tokio::net::UnixListener,
+	/// The daemon's user.
+	#[cfg(unix)]
+	me:     libc::uid_t,
+	/// The pipe's server side.
+	#[cfg(windows)]
+	pipe:   pipe::Server,
+	/// Signaled when the claim is given up.
+	stop:   Arc<Notify>,
+}
+
+impl AsyncListener {
+	/// Accepts an admitted connection; `None` once the claim is given up.
+	///
+	/// # Errors
+	/// When accepting or creating the next pipe instance fails.
+	#[cfg_attr(
+		unix,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			reason = "same signature as the Windows variant, which takes the next pipe instance"
+		)
+	)]
+	pub(in crate::daemon) async fn accept(&mut self) -> io::Result<Option<AsyncStream>> {
+		tokio::select! {
+			biased;
+			() = self.stop.notified() => Ok(None),
+			stream = async {
+				#[cfg(unix)]
+				loop {
+					let (stream, _) = self.socket.accept().await?;
+					// Another user's connection is closed unheard.
+					if peer_uid(&stream).is_ok_and(|peer| admits(peer, self.me)) {
+						widen(&stream);
+						break Ok(stream);
+					}
+				}
+				#[cfg(windows)]
+				{
+					self.pipe.accept().await
+				}
+			} => stream.map(Some),
 		}
 	}
 }
@@ -169,7 +259,7 @@ const SOCKET_BUFFER: libc::c_int = 4 << 20;
 /// Gives `stream` [`SOCKET_BUFFER`] both ways; a socket that keeps a
 /// smaller buffer still works, in smaller steps.
 #[cfg(unix)]
-fn widen(stream: &Stream) {
+fn widen(stream: &impl AsRawFd) {
 	let size = SOCKET_BUFFER;
 	let len = libc::socklen_t::try_from(std::mem::size_of::<libc::c_int>()).unwrap_or(4);
 	for option in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
@@ -219,9 +309,10 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 			return Err(error);
 		},
 	};
-	let claim = Claim { socket: socket.to_path_buf(), file, lock };
+	let stop = Arc::new(Notify::new());
+	let claim = Claim { socket: socket.to_path_buf(), file, lock, stop: Arc::clone(&stop) };
 	let me = stencil_platform::user::uid();
-	Ok(Some((claim, Listener { socket: listener, me })))
+	Ok(Some((claim, Listener { socket: listener, me, stop })))
 }
 
 /// Claims the pipe `socket` names and listens on it; `None` when another
@@ -233,7 +324,10 @@ pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listen
 #[cfg(windows)]
 pub(in crate::daemon) fn bind(socket: &Path) -> io::Result<Option<(Claim, Listener)>> {
 	let _span = tracing::debug_span!("daemon_bind", path = %socket.display()).entered();
-	Ok(pipe::Server::bind(socket)?.map(|(stop, pipe)| (Claim { _stop: stop }, Listener { pipe })))
+	Ok(pipe::Server::bind(socket)?.map(|pipe| {
+		let stop = Arc::new(Notify::new());
+		(Claim { stop: Arc::clone(&stop) }, Listener { pipe, stop })
+	}))
 }
 
 /// The descriptors behind `claim` and `listener` (the lock file, the
@@ -274,9 +368,15 @@ pub(in crate::daemon) fn adopt(
 		));
 	}
 	let meta = std::fs::symlink_metadata(socket)?;
-	let claim = Claim { socket: socket.to_path_buf(), file: (meta.dev(), meta.ino()), lock };
+	let stop = Arc::new(Notify::new());
+	let claim = Claim {
+		socket: socket.to_path_buf(),
+		file: (meta.dev(), meta.ino()),
+		lock,
+		stop: Arc::clone(&stop),
+	};
 	let me = stencil_platform::user::uid();
-	Ok((claim, Listener { socket: listener, me }))
+	Ok((claim, Listener { socket: listener, me, stop }))
 }
 
 /// Whether no daemon holds `socket` any more: a daemon keeps its lock until

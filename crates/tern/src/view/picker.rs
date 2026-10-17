@@ -832,7 +832,7 @@ fn resolve_dir(app: &mut Tern, root: PathBuf) {
 /// keeps the typed name (the proposed one again after `..` or `~`) and
 /// walks nothing.
 fn enter_dir(app: &mut Tern, to: Option<PathBuf>) {
-	let wake = app.session.waker();
+	let wake = app.source_wake(super::woken::Source::Picker);
 	let Some(Mode::Browse { kind, dir, .. }) = &mut app.picker.mode else {
 		return;
 	};

@@ -109,7 +109,7 @@ struct Editor {
 	/// Its editor key.
 	key:     u32,
 	/// Wakes the window when highlighting lands.
-	waker:   stencil_editor::Waker,
+	waker:   stencil_thread::Wake,
 }
 
 impl Editor {
@@ -204,7 +204,7 @@ fn mount_editor(
 	parent: NodeId,
 	id: u64,
 	key: u32,
-	waker: &stencil_editor::Waker,
+	waker: &stencil_thread::Wake,
 ) -> Editor {
 	let r = ui!(ui, parent =>
 		<div class="nb-pp-jsonbox">
@@ -233,7 +233,7 @@ fn mount_editor(
 }
 
 /// Mounts the pane into `parent`.
-pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_editor::Waker) -> Pane {
+pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_thread::Wake) -> Pane {
 	let r = ui!(ui, parent =>
 		<div class="nb-pane nb-props" role="region" aria-label="Properties">
 			<div class="nb-pp-sec">

@@ -4,13 +4,14 @@
 //! driven headless on the real view, painted too when there is a GPU: the
 //! folds land, the keystrokes land and the folds outlive them.
 
-use std::{fmt::Write as _, sync::Arc};
+use std::fmt::Write as _;
 
 use stencil_editor::{
 	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, FileMeta, Kind, Layout,
-	Mode, SaveRequest, Waker, code::run_chord, keys::Chord,
+	Mode, SaveRequest, code::run_chord, keys::Chord,
 };
 use stencil_textbuf::{Builder, Rope, Selection, Selections, Transaction, encoding};
+use stencil_thread::Wake;
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pointer, Ui,
 	css::{Keyword as K, Property as P},
@@ -56,8 +57,8 @@ impl EditorHost for App {
 
 	fn action(&mut self, _id: u64, _action: FileAction) {}
 
-	fn waker(&self) -> Waker {
-		Arc::new(|| {})
+	fn waker(&self) -> Wake {
+		Wake::Noop
 	}
 
 	fn set_font_size(&mut self, _id: u64, _px: u16) {}
@@ -153,7 +154,7 @@ fn frames(app: &mut App, paint: &mut Option<Paint>, now: &mut f64, n: usize) {
 /// `text` as a document named `name` in a focused 1440×900 view, its first
 /// highlighting pass done.
 fn open(name: &str, text: Rope, paint: &mut Option<Paint>, now: &mut f64) -> App {
-	let waker: Waker = Arc::new(|| {});
+	let waker: Wake = Wake::Noop;
 	let meta = FileMeta::new(name, Kind::Code, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(text, meta, &waker);
 	let mut app = App { ui: Ui::new(), view: None, doc };

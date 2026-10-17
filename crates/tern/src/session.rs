@@ -48,7 +48,7 @@ use stencil_term::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_term::{ShellIntegration, SpawnOptions};
-use stencil_window::Wake;
+use stencil_thread::Wake;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
@@ -60,6 +60,7 @@ use crate::{
 		AgentPlacement, BlockKind, CrossSessionClick, Headings, Layout, PaneHeaders, Permission,
 		Settings, TabDir, TabOrientation, ThemePref,
 	},
+	view::woken::{Source, Woken},
 };
 
 /// The room for tab resource limits a headless session offers on any
@@ -902,7 +903,11 @@ pub struct Session {
 	#[cfg(not(target_arch = "wasm32"))]
 	restore:               Option<hosts::Restore>,
 	/// Wakes the window when a terminal has output.
-	wake:                  Option<Wake>,
+	wake:                  Wake,
+	/// The window has installed its wake and may start programs.
+	wake_ready:            bool,
+	/// Routes background results to their owning consumers.
+	pub(crate) woken:      Option<Woken>,
 	/// Where this window started: where tabs start when no pane has a
 	/// directory to inherit and no start folder is set ([`Self::local_home`]).
 	home:                  PathBuf,
@@ -1086,7 +1091,9 @@ impl Session {
 			attempts: hosts::Attempts::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			restore: None,
-			wake: None,
+			wake: Wake::Noop,
+			wake_ready: false,
+			woken: None,
 			home: dir,
 			fresh: None,
 			launch: Vec::new(),
@@ -1175,20 +1182,43 @@ impl Session {
 		self.launch.push((cwd, command));
 	}
 
+	/// Whether the window has installed its wake.
+	pub(crate) const fn wake_ready(&self) -> bool {
+		self.wake_ready
+	}
+
+	/// Installs source routes on this session and its attached clients.
+	pub(crate) fn set_woken(&mut self, woken: Woken) {
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.set_woken(woken.clone());
+		}
+		self.repos.set_wake(woken.tagged(Source::Git));
+		self.woken = Some(woken);
+	}
+
 	/// Routes terminal output wakes to `wake` and starts every pane waiting
 	/// for it.
 	pub fn set_wake(&mut self, wake: Wake) {
+		let wake = self
+			.woken
+			.as_ref()
+			.map_or(wake, |woken| woken.tagged(Source::Session));
 		#[cfg(not(target_arch = "wasm32"))]
 		self.finish_attach();
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
-			client.set_wake(wake.clone());
+			if let Some(woken) = &self.woken {
+				client.set_woken(woken.clone());
+			} else {
+				client.set_wake(wake.clone());
+			}
 		}
+		let git_wake = self
+			.woken
+			.as_ref()
+			.map_or_else(|| wake.clone(), |woken| woken.tagged(Source::Git));
 		#[cfg(not(target_arch = "wasm32"))]
-		self.git.start(wake.clone());
-		{
-			let wake = wake.clone();
-			self.repos.waker().set(move || wake());
-		}
+		self.git.start(git_wake.clone());
+		self.repos.set_wake(git_wake);
 		self.themes.watch(wake.clone());
 		// Headless sessions list no agents, so their output does not depend
 		// on this machine.
@@ -1196,7 +1226,8 @@ impl Session {
 		if !self.ephemeral {
 			self.agents.start(wake.clone(), &self.settings.agents);
 		}
-		self.wake = Some(wake);
+		self.wake = wake;
+		self.wake_ready = true;
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(restore) = self.restore.take()
 			&& self.settings.reconnect_hosts
@@ -1507,7 +1538,7 @@ impl Session {
 		self
 			.plugin_events
 			.push(crate::plugins::Event::PaneCreated { pane: id });
-		if self.wake.is_some() {
+		if self.wake_ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits);
 		}
@@ -1535,7 +1566,7 @@ impl Session {
 	/// (one before [`crate::daemon::wire::LIMITS_LEVEL`]) starts nothing:
 	/// the pane says why.
 	fn start_in(&mut self, id: u64, limits: Option<TabLimits>) {
-		if self.wake.is_none() {
+		if !self.wake_ready {
 			return;
 		}
 		let colors = self.colors;
@@ -1655,9 +1686,7 @@ impl Session {
 		limits: Option<TabLimits>,
 	) {
 		let _span = tracing::debug_span!("pane_spawn", id, program, path = %cwd.display()).entered();
-		let Some(wake) = self.wake.clone() else {
-			return;
-		};
+		let wake = self.wake.clone();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if let Some(plugin) = self.pane(id).and_then(|p| p.plugin.clone()) {
 			self.start_block_here(id, &plugin, cwd);
@@ -1720,7 +1749,7 @@ impl Session {
 			env: &env,
 		};
 		let engine_wake = wake.clone();
-		let spawned = Terminal::spawn_with(options, move || wake());
+		let spawned = Terminal::spawn_with(options, wake);
 		let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) else {
 			return;
 		};
@@ -1729,7 +1758,7 @@ impl Session {
 				term.screen_mut().set_surface_env(surfaces);
 				if let Some(config) = &shown {
 					term.screen_mut().set_prompt_config(config.clone());
-					self.prompts.open(move || engine_wake(), id, config, cwd);
+					self.prompts.open(engine_wake, id, config, cwd);
 				}
 				// A shell block's first prompt shows at once and takes what is
 				// typed before the shell is up.
@@ -2805,10 +2834,16 @@ impl Session {
 		Some((name, before))
 	}
 
-	/// The window's wake, for background work outside the terminals (the
-	/// file browser's walk); `None` before the window provides it.
-	pub fn waker(&self) -> Option<Wake> {
-		self.wake.clone()
+	/// The window's conservative wake for work with an unspecified consumer.
+	pub fn waker(&self) -> Wake {
+		self.waker_for(Source::All)
+	}
+
+	/// The wake for `source`, falling back to the headless session's wake.
+	pub(crate) fn waker_for(&self, source: Source) -> Wake {
+		self.woken
+			.as_ref()
+			.map_or_else(|| self.wake.clone(), |woken| woken.tagged(source))
 	}
 
 	/// The tab shown before the current one (Show previous tab), while it
@@ -3866,19 +3901,19 @@ impl Session {
 			changed = true;
 		}
 		self.toasts.extend(toasts);
-		self.watch_git();
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			changed |= self.git.poll();
-		}
-		changed |= self.poll_repos();
+		// Routed windows drain git independently; headless sessions still
+		// get every result through this full poll.
+		let git_changed = self.woken.is_none() && self.poll_git();
+		changed |= git_changed;
 		changed |= self.themes.poll();
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			changed |= self.agents.poll();
 		}
 		if changed {
-			self.touch();
+			if !git_changed {
+				self.touch();
+			}
 			Polled::State
 		} else if screens {
 			Polled::Screens
@@ -4977,7 +5012,7 @@ mod tests {
 			let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 			let mut s = Session::new(settings, std::env::temp_dir(), true);
 			s.attach(client, welcome);
-			s.set_wake(std::sync::Arc::new(|| {}));
+			s.set_wake(Wake::Noop);
 			(s, sent)
 		};
 		let spawns = |sent: &parking_lot::Mutex<Vec<Request>>| -> Vec<(u64, Option<TabLimits>)> {

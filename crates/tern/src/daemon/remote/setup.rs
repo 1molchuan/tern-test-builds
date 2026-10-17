@@ -475,7 +475,7 @@ impl Setup {
 	pub fn start(
 		destination: &str,
 		options: SetupOptions,
-		wake: Box<dyn Fn() + Send + Sync>,
+		wake: stencil_thread::Wake,
 	) -> io::Result<Self> {
 		let shared = Arc::new(Shared::default());
 		let (tx, events) = flume::unbounded();
@@ -484,7 +484,7 @@ impl Setup {
 			move || {
 				let mut emit = |event| {
 					let _ = tx.send(event);
-					wake();
+					wake.wake();
 				};
 				work(&destination, &options, &worker, &mut emit);
 			},
@@ -1809,7 +1809,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		return ExitCode::FAILURE;
 	};
 	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
-	let worker = account::Worker::start(stencil_window::secrets(), Arc::new(|| {}))
+	let worker = account::Worker::start(stencil_window::secrets(), stencil_thread::Wake::Noop)
 		.inspect_err(|error| tracing::warn!(%error, "account worker did not start"))
 		.ok();
 	let options = SetupOptions {
@@ -1817,13 +1817,11 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		interactive,
 		known_hosts,
 	};
-	let (tx, woken) = flume::unbounded();
+	let (tx, woken) = flume::bounded(1);
 	let setup = match Setup::start(
 		destination,
 		options,
-		Box::new(move || {
-			let _ = tx.send(());
-		}),
+		stencil_thread::Wake::Channel(tx),
 	) {
 		Ok(setup) => setup,
 		Err(error) => {

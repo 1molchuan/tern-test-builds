@@ -26,16 +26,13 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{Builder, Qos, Wake};
 
 use crate::{
 	conn::Log,
 	engine::{self, Canceled, Generations},
 	ops::{Engine, Event, Op, PageCaps, Ticket},
 };
-
-/// Wakes the UI thread after a job finished.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A job for the worker.
 enum Job {
@@ -114,7 +111,7 @@ impl Db {
 							Job::Op(ticket, op) => {
 								let reply = session.apply(ticket, *op, &mut |event| {
 									worker.events.lock().push((ticket, event));
-									wake();
+									wake.wake();
 								});
 								finished.lock().remove(&ticket);
 								worker
@@ -126,7 +123,7 @@ impl Db {
 					}
 					*worker.interrupt.lock() = session.conn().interrupt_handle();
 					worker.queued.fetch_sub(1, Ordering::AcqRel);
-					wake();
+					wake.wake();
 				}
 				if let Err(error) = session.conn_mut().close() {
 					tracing::warn!(error = %error, "cannot close the database as the worker ends");
@@ -209,10 +206,9 @@ impl Drop for Db {
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		sync::Arc,
-		time::{Duration, Instant},
-	};
+	use std::time::{Duration, Instant};
+
+	use stencil_thread::Wake;
 
 	use super::{Db, Job};
 	use crate::{
@@ -239,7 +235,7 @@ mod tests {
 
 	#[test]
 	fn ops_answer_under_their_tickets() {
-		let db = Db::spawn(Arc::new(|| {}));
+		let db = Db::spawn(Wake::Noop);
 		// Holds the worker until the ops below are queued (and one canceled).
 		let (go, wait) = flume::bounded::<()>(0);
 		db.send(Job::Hold(wait));
@@ -283,7 +279,7 @@ mod tests {
 
 	#[test]
 	fn interrupt_stops_the_running_job() {
-		let db = Db::spawn(Arc::new(|| {}));
+		let db = Db::spawn(Wake::Noop);
 		open(&db);
 		db.submit(Op::Count {
 			model:      0,

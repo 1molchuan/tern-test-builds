@@ -793,7 +793,7 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 		let root = root.clone();
 		let thread = stencil_thread::Builder::new("tern-omp", stencil_thread::Qos::User)
 			.spawn(move || {
-				let wake: Wake = Arc::new(|| {});
+				let wake = Wake::Noop;
 				run(Some(root), "http://127.0.0.1:9", NOWHERE, &rx, &tx, &wake);
 			})
 			.expect("spawn");

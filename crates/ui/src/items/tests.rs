@@ -197,8 +197,8 @@ fn a_decoration_before_hidden_items_keeps_its_room() {
 fn a_growing_item_takes_the_room_the_others_leave_until_they_overflow() {
 	// A full-screen app's page: a head, then a body that fills the rest.
 	let (mut d, _, c) = scroller(
-		".v{display:flex;flex-direction:column;gap:10px;height:300px;overflow-y:auto}\
-		 .g{flex:1 1 0;min-height:20px}.tall{height:400px}",
+		".v{display:flex;flex-direction:column;gap:10px;height:300px;overflow-y:auto}.g{flex:1 1 \
+		 0;min-height:20px}.tall{height:400px}",
 	);
 	d.add_class(c, "v");
 	let mut rows = FxHashMap::default();

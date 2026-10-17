@@ -479,7 +479,7 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	listener.announce(A::NAME);
 	let endpoint = listener.endpoint.clone();
 	eprintln!("{}: serving (`{} ctl quit` stops)", A::NAME, A::NAME);
-	let requests = listener.spawn(|| {});
+	let requests = listener.spawn(stencil_thread::Wake::Noop);
 	loop {
 		let request = match requests.recv_timeout(SERVE_IDLE) {
 			Ok(request) => request,

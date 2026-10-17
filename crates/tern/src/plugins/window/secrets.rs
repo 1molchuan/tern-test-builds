@@ -112,10 +112,7 @@ fn failed(lua: &Lua, error: String) -> mlua::Result<AnyUserData> {
 
 #[cfg(test)]
 mod tests {
-	use std::{
-		sync::Arc,
-		time::{Duration, Instant},
-	};
+	use std::time::{Duration, Instant};
 
 	use mlua::{AnyUserData, Value};
 	use stencil_plugins::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
@@ -131,7 +128,7 @@ mod tests {
 			owner:   Owner { id: id.to_owned(), name: id.to_owned(), dir: dir.path().to_owned() },
 			profile: Profile::Plugin,
 			data:    dir.path().join(id),
-			wake:    Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 		})
 		.unwrap();
 		super::install(&vm).unwrap();

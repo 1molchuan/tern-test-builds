@@ -37,7 +37,7 @@ use std::{
 
 use stencil_editor::{
 	Bar, Crumb, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta,
-	Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status, Waker,
+	Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status,
 };
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
@@ -81,7 +81,7 @@ pub struct Files {
 	/// Blocks told once that they are read-only.
 	told:        Vec<u64>,
 	/// The window's waker, for the documents' highlighters.
-	waker:       Option<Waker>,
+	waker:       stencil_thread::Wake,
 	/// Byte fetches for other things than a document's own bytes.
 	fetches:     Vec<Fetch>,
 	/// Files opened lately, newest first (the Files scope lists them on
@@ -1164,7 +1164,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if first || d.text.is_none() {
 				let mut file_meta = FileMeta::new(meta.path.clone(), kind, size, meta.text, meta.lossy);
 				file_meta.read_only.clone_from(&d.read_only);
-				let waker = waker.unwrap_or_else(|| Arc::new(|| {}));
+				let waker = waker.clone();
 				d.text = Some(Rc::new(RefCell::new(Document::new(Rope::new(), file_meta, &waker))));
 				d.load = Load::Loading { done: 0, total: size };
 			} else if let Some(text) = &d.text {
@@ -2181,8 +2181,8 @@ impl Files {
 
 	/// Gives the service the window's waker (and the documents' highlighters
 	/// theirs).
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.waker = Some(Arc::clone(&wake));
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+		self.waker = wake.clone();
 		self.client.set_wake(wake);
 	}
 
@@ -4147,8 +4147,8 @@ impl EditorHost for Tern {
 		action(self, id, what);
 	}
 
-	fn waker(&self) -> Waker {
-		self.files.waker.clone().unwrap_or_else(|| Arc::new(|| {}))
+	fn waker(&self) -> stencil_thread::Wake {
+		self.files.waker.clone()
 	}
 
 	fn open(&mut self, id: u64, target: &OpenTarget, mods: Modifiers) {
@@ -4627,7 +4627,7 @@ mod tests {
 			thread::sleep(Duration::from_millis(5));
 		};
 		app.session.attach(client, welcome);
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		let block = open(&mut app, Open::new(FileRef::note(LOCAL, id), Where::Default))
 			.expect("the note's block");
 
@@ -4677,7 +4677,7 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		let (old, welcome) = connect();
 		app.session.attach(old.clone(), welcome);
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		// The new connection takes over and the old one closes; its loss is
 		// queued for the file link (it hears before the session does).
@@ -4717,7 +4717,7 @@ mod tests {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		let shown = |app: &Tern, id: u64| {
 			app.session
@@ -4757,7 +4757,7 @@ mod tests {
 		app.files.client.in_process(LOCAL, hub);
 		app.files.linked.push((LOCAL, None));
 		app.files.local = true;
-		app.session.set_wake(Arc::new(|| {}));
+		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.render();
 		let file = file_in(dir, "block.md", "");
 		let block = open(&mut app, Open::new(file, Where::Default)).expect("a block");

@@ -37,7 +37,7 @@
 //! use stencil_screen::{Mirror, Server, proto};
 //!
 //! // Host: one engine per viewer; `wake` says events wait.
-//! let server = Server::start(Arc::new(|| {})).expect("thread");
+//! let server = Server::start(Wake::Noop).expect("thread");
 //! server.send(proto::Request::Open(proto::Open::default()));
 //! // Viewer: frames go through the mirror, the rest to the front end.
 //! let mirror = Mirror::new();
@@ -49,7 +49,7 @@
 //! # }
 //! ```
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
 pub mod keys;
 mod mirror;
@@ -81,9 +81,6 @@ pub use server::Server;
 /// Every target can view one ([`Mirror`]).
 pub const SUPPORTED: bool =
 	cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")));
-
-/// Wakes the side that drains a [`Server`]'s events.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// A rectangle of pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

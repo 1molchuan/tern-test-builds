@@ -11,30 +11,34 @@
 //! command a [`Launcher`] builds (Tern's finds the user's omp), in an empty
 //! directory so no project's omp settings apply. [`Local`] is it as the
 //! window's AI [`Gateway`].
+//! Child IO and request replies run on the shared user runtime; idle cleanup
+//! runs on the shared background runtime. Blocking launch discovery stays on
+//! the runtime's blocking pool.
 
 use std::{
 	collections::{HashMap, HashSet, VecDeque},
 	fmt,
-	io::{BufRead as _, BufReader, Write as _},
-	process::{Child, ChildStdin, Command, Stdio},
+	process::{Command, Stdio},
 	sync::{
 		Arc, Weak,
 		atomic::{AtomicU64, Ordering},
 	},
-	thread,
 	time::{Duration, Instant},
 };
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use stencil_thread::{Builder, Qos};
+use stencil_thread::{
+	Qos, Wake, io,
+	process::{read_lines, write_queued},
+};
 
 use crate::ai::Gateway;
 
 /// How long the child may sit with nothing in flight before it is stopped.
 pub const IDLE: Duration = Duration::from_mins(5);
 
-/// How often an idle child is looked at.
+/// How often an active child is checked for completion.
 const IDLE_CHECK: Duration = Duration::from_secs(15);
 
 /// The stderr lines kept to say why a child ended.
@@ -76,6 +80,9 @@ pub enum OmpError {
 /// What a request gets: the response body, or why not.
 type Answer = Result<Value, OmpError>;
 
+/// A queued request's id, shared response state and eventual answer.
+type QueuedRequest = (u64, Arc<Mutex<Inbox>>, flume::Receiver<Answer>);
+
 /// A handle on the window's omp inference server; clones share the child.
 #[derive(Clone)]
 pub struct Omp(Arc<Shared>);
@@ -92,10 +99,10 @@ struct Shared {
 
 /// One running `omp auth-gateway stdio`.
 struct Process {
-	/// The child (killed and reaped on drop).
-	child: Child,
-	/// Its request pipe.
-	stdin: ChildStdin,
+	/// Stops the child when the process handle drops.
+	stop:  flume::Sender<()>,
+	/// Requests queued for its input task.
+	stdin: flume::Sender<(u64, String)>,
 	/// Shared with its output reader and idle check.
 	inbox: Arc<Mutex<Inbox>>,
 }
@@ -128,6 +135,34 @@ impl Omp {
 	/// [`OmpError::Timeout`] past `timeout`, [`OmpError::Status`] when it
 	/// answers with an error.
 	pub fn post(&self, path: &str, body: &Value, timeout: Duration) -> Answer {
+		let (sender, answer) = flume::bounded(1);
+		let omp = self.clone();
+		let (path, body) = (path.to_owned(), body.clone());
+		io(Qos::User).spawn(async move {
+			let _ = sender.send(omp.post_async(path, body, timeout).await);
+		});
+		answer
+			.recv()
+			.unwrap_or_else(|_| Err(OmpError::Exited(String::from("omp request stopped"))))
+	}
+
+	/// Queues a request without blocking the runtime on launch or pipe IO.
+	async fn post_async(&self, path: String, body: Value, timeout: Duration) -> Answer {
+		let omp = self.clone();
+		let (id, inbox, answer) = tokio::task::spawn_blocking(move || omp.enqueue(&path, &body))
+			.await
+			.map_err(|error| OmpError::Start(std::io::Error::other(error)))??;
+		let result = tokio::time::timeout(timeout, answer.recv_async()).await;
+		if let Ok(Ok(answer)) = result {
+			answer
+		} else {
+			inbox.lock().waiting.remove(&id);
+			Err(OmpError::Timeout(timeout))
+		}
+	}
+
+	/// Starts the child if needed and queues one request on its input task.
+	fn enqueue(&self, path: &str, body: &Value) -> Result<QueuedRequest, OmpError> {
 		let id = self.0.next.fetch_add(1, Ordering::Relaxed);
 		let mut line = json!({ "id": id, "path": path, "body": body }).to_string();
 		line.push('\n');
@@ -150,19 +185,15 @@ impl Omp {
 				inbox.waiting.insert(id, sender);
 				inbox.active = Instant::now();
 			}
-			if let Err(error) = process.stdin.write_all(line.as_bytes()) {
+			if process.stdin.send((id, line)).is_err() {
 				// Its output reader answers anything else in flight once it ends.
 				process.inbox.lock().waiting.remove(&id);
 				*slot = None;
-				return Err(OmpError::Start(error));
+				return Err(OmpError::Start(std::io::Error::other("omp input stopped")));
 			}
 			Arc::clone(&process.inbox)
 		};
-		let result = answer.recv_timeout(timeout);
-		if result.is_err() {
-			inbox.lock().waiting.remove(&id);
-		}
-		result.unwrap_or(Err(OmpError::Timeout(timeout)))
+		Ok((id, inbox, answer))
 	}
 
 	/// Starts omp, its output and stderr readers and its idle check.
@@ -178,58 +209,85 @@ impl Omp {
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped());
-		let mut child = command.spawn().map_err(OmpError::Start)?;
+		let runtime = io(Qos::User);
+		let _guard = runtime.enter();
+		let mut child = tokio::process::Command::from(command)
+			.kill_on_drop(true)
+			.spawn()
+			.map_err(OmpError::Start)?;
 		let (Some(stdin), Some(stdout), Some(stderr)) =
 			(child.stdin.take(), child.stdout.take(), child.stderr.take())
 		else {
-			let _ = child.kill();
-			let _ = child.wait();
+			let _ = child.start_kill();
+			runtime.spawn(async move {
+				let _ = child.wait().await;
+			});
 			return Err(OmpError::Start(std::io::Error::other("omp's pipes are missing")));
 		};
-		tracing::debug!(
-			pid = child.id(),
-			program = %command.get_program().display(),
-			"omp inference server started"
-		);
+		tracing::debug!(pid = child.id(), "omp inference server started");
 		let inbox = Arc::new(Mutex::new(Inbox {
 			waiting: HashMap::new(),
 			ended:   None,
 			ready:   false,
 			active:  Instant::now(),
 		}));
-		let said = Builder::new("omp-stderr", Qos::User)
-			.spawn(move || {
-				let mut lines = VecDeque::with_capacity(STDERR_LINES);
-				for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-					if lines.len() == STDERR_LINES {
-						lines.pop_front();
-					}
-					lines.push_back(line);
+		let said = runtime.spawn(async move {
+			let mut kept = VecDeque::with_capacity(STDERR_LINES);
+			let _ = read_lines(stderr, |line| {
+				let line = std::str::from_utf8(line).map_err(std::io::Error::other)?;
+				if kept.len() == STDERR_LINES {
+					kept.pop_front();
 				}
-				lines
+				kept.push_back(line.to_owned());
+				Ok(())
 			})
-			.map_err(OmpError::Start)?;
+			.await;
+			kept
+		});
 		let reader_inbox = Arc::clone(&inbox);
-		Builder::new("omp-reader", Qos::User)
-			.spawn(move || {
-				for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-					deliver(&reader_inbox, &line);
-				}
-				let said = said.join().unwrap_or_default();
-				let mut inbox = reader_inbox.lock();
-				let why = exit_reason(inbox.ready, &said);
-				tracing::debug!(reason = %why, "omp inference server ended");
-				for (_, waiting) in inbox.waiting.drain() {
-					let _ = waiting.send(Err(OmpError::Exited(why.clone())));
-				}
-				inbox.ended = Some(why);
+		runtime.spawn(async move {
+			let _ = read_lines(stdout, |line| {
+				let line = std::str::from_utf8(line).map_err(std::io::Error::other)?;
+				deliver(&reader_inbox, line);
+				Ok(())
 			})
-			.map_err(OmpError::Start)?;
+			.await;
+			let said = said.await.unwrap_or_default();
+			let mut inbox = reader_inbox.lock();
+			let why = exit_reason(inbox.ready, &said);
+			tracing::debug!(reason = %why, "omp inference server ended");
+			for (_, waiting) in inbox.waiting.drain() {
+				let _ = waiting.send(Err(OmpError::Exited(why.clone())));
+			}
+			inbox.ended = Some(why);
+		});
+		let (stop, stopped) = flume::bounded(1);
+		runtime.spawn(async move {
+			tokio::select! {
+				_ = child.wait() => {}
+				_ = stopped.recv_async() => {
+					let _ = child.start_kill();
+					let _ = child.wait().await;
+				}
+			}
+		});
+		let (send, requests) = flume::unbounded::<(u64, String)>();
+		let writer_inbox = Arc::clone(&inbox);
+		let writer_stop = stop.clone();
+		runtime.spawn(async move {
+			if let Err(((id, _), error)) =
+				write_queued(stdin, requests, |(_, line)| Some(line.as_bytes())).await
+			{
+				let waiting = writer_inbox.lock().waiting.remove(&id);
+				if let Some(waiting) = waiting {
+					let _ = waiting.send(Err(OmpError::Start(error)));
+				}
+				let _ = writer_stop.try_send(());
+			}
+		});
 		let (shared, watched) = (Arc::downgrade(&self.0), Arc::clone(&inbox));
-		Builder::new("omp-idle", Qos::Background)
-			.spawn(move || stop_when_idle(&shared, &watched))
-			.map_err(OmpError::Start)?;
-		Ok(Process { child, stdin, inbox })
+		io(Qos::Background).spawn(async move { stop_when_idle(&shared, &watched).await });
+		Ok(Process { stop, stdin: send, inbox })
 	}
 }
 
@@ -243,46 +301,40 @@ struct Answers {
 	canceled: HashSet<u64>,
 }
 
-/// This machine's omp as an AI [`Gateway`]: each post blocks on a thread of
-/// its own, and its answer wakes the window.
+/// This machine's omp as an AI [`Gateway`]: each post awaits its answer in a
+/// shared runtime task, then wakes the window.
 pub struct Local {
 	/// The inference server.
 	omp:     Omp,
 	/// Answers not drained yet.
 	answers: Arc<Mutex<Answers>>,
 	/// Wakes the window after each answer.
-	wake:    Arc<dyn Fn() + Send + Sync>,
+	wake:    Wake,
 }
 
 impl Local {
 	/// `omp` as a gateway whose answers call `wake`.
-	pub fn new(omp: Omp, wake: impl Fn() + Send + Sync + 'static) -> Self {
-		Self { omp, answers: Arc::default(), wake: Arc::new(wake) }
+	pub fn new(omp: Omp, wake: Wake) -> Self {
+		Self { omp, answers: Arc::default(), wake }
 	}
 }
 
 impl Gateway for Local {
 	fn post(&self, ticket: u64, path: &str, body: &Value, timeout: Duration) {
-		let (omp, answers, wake) =
-			(self.omp.clone(), Arc::clone(&self.answers), Arc::clone(&self.wake));
+		let (omp, answers, wake) = (self.omp.clone(), Arc::clone(&self.answers), self.wake.clone());
 		let (path, body) = (path.to_owned(), body.clone());
-		let started = Builder::new("git-ai", Qos::User).spawn(move || {
+		io(Qos::User).spawn(async move {
 			let answer = omp
-				.post(&path, &body, timeout)
+				.post_async(path, body, timeout)
+				.await
 				.map_err(|error| error.to_string());
 			let mut answers = answers.lock();
 			if !answers.canceled.remove(&ticket) {
 				answers.arrived.push((ticket, answer));
 			}
 			drop(answers);
-			wake();
+			wake.wake();
 		});
-		if let Err(error) = started {
-			tracing::warn!(%error, "cannot start an AI request thread");
-			let answer = Err(format!("cannot ask omp: {error}"));
-			self.answers.lock().arrived.push((ticket, answer));
-			(self.wake)();
-		}
 	}
 
 	fn cancel(&self, ticket: u64) {
@@ -309,8 +361,7 @@ impl fmt::Debug for Omp {
 
 impl Drop for Process {
 	fn drop(&mut self) {
-		let _ = self.child.kill();
-		let _ = self.child.wait();
+		let _ = self.stop.try_send(());
 	}
 }
 
@@ -379,13 +430,28 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 
 /// Stops the child watched through `inbox` once it has had nothing in flight
 /// for [`IDLE`]; returns when it ended, was replaced, or every handle dropped.
-fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
+async fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
+	let mut launch_busy = false;
 	loop {
-		thread::sleep(IDLE_CHECK);
+		let delay = {
+			let inbox = inbox.lock();
+			if !launch_busy && inbox.waiting.is_empty() && inbox.ended.is_none() {
+				IDLE.saturating_sub(inbox.active.elapsed()).min(IDLE_CHECK)
+			} else {
+				IDLE_CHECK
+			}
+		};
+		tokio::time::sleep(delay).await;
 		let Some(shared) = shared.upgrade() else {
 			return;
 		};
-		let mut slot = shared.process.lock();
+		let Some(mut slot) = shared.process.try_lock() else {
+			// Launch discovery may hold this lock; retry at the next idle
+			// interval.
+			launch_busy = true;
+			continue;
+		};
+		launch_busy = false;
 		let Some(process) = slot.as_ref().filter(|p| Arc::ptr_eq(&p.inbox, inbox)) else {
 			return;
 		};
@@ -410,7 +476,10 @@ fn stop_when_idle(shared: &Weak<Shared>, inbox: &Arc<Mutex<Inbox>>) {
 #[cfg(test)]
 pub(crate) mod tests {
 	#[cfg(unix)]
-	use std::{path::PathBuf, sync::LazyLock};
+	use std::{path::PathBuf, sync::LazyLock, thread};
+
+	#[cfg(unix)]
+	use stencil_thread::Builder;
 
 	#[cfg(unix)]
 	use super::*;
@@ -488,9 +557,7 @@ done
 	#[cfg(unix)]
 	fn the_local_gateway_answers_off_thread_and_wakes() {
 		let (sender, woken) = flume::unbounded();
-		let local = Local::new(fake(), move || {
-			let _ = sender.send(());
-		});
+		let local = Local::new(fake(), Wake::Channel(sender));
 		let ai = crate::ai::Ai::new("@smol");
 		let task = crate::ai::AiTask::Compose { patch: String::from("+x") };
 		ai.post(&local, 7, &ai.request(&task));

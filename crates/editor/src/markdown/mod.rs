@@ -77,11 +77,12 @@ use stencil_markdown::edit::{
 	commands::blocks, view::input as view_input,
 };
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
+use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, paint, ui};
 
 use self::{input::Did, nodes::KitViews, overlay::Overlay};
 use crate::{
-	Document, EditorHost, Waker,
+	Document, EditorHost,
 	document::{Change, Since},
 	find::{FindBar, Target},
 };
@@ -180,7 +181,7 @@ impl MarkdownEditor {
 	/// Mounts the editor of block `id` into `parent`; `waker` wakes the
 	/// window when an image decode or a highlight lands. It shows nothing
 	/// until [`Self::show`] and is read-only until [`Self::set_editable`].
-	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Waker) -> Self {
+	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Wake) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="mde" aria-label="Document" spellcheck="false">
 				<div ref=col class="mde-col"/>

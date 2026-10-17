@@ -1435,7 +1435,7 @@ fn start_walk(app: &mut Tern) {
 		return;
 	}
 	let source = app.session.source_of(pane.id);
-	let listing = source.walk(&root, false, app.session.waker());
+	let listing = source.walk(&root, false, app.source_wake(super::woken::Source::Palette));
 	app.palette.entries.clear();
 	app.palette.walk = Some((root, listing));
 }

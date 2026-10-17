@@ -8,13 +8,12 @@
 //! `cargo test --release -p stencil-editor --test git_perf -- --ignored
 //! --nocapture`.
 
-use std::sync::Arc;
-
 use stencil_editor::{
-	Document, FileMeta, Kind, Waker,
+	Document, FileMeta, Kind,
 	code::git::{self, Bases, Changes},
 };
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
+use stencil_thread::Wake;
 use web_time::Instant;
 
 /// Lines in the file.
@@ -90,7 +89,7 @@ fn diff_latency_on_ten_thousand_lines() {
 		.collect();
 
 	// Warm: a keystroke in the middle, re-diffed incrementally.
-	let waker: Waker = Arc::new(|| {});
+	let waker: Wake = Wake::Noop;
 	let meta =
 		FileMeta::new("bench.rs", Kind::Code, rope.len() as u64, encoding::Meta::default(), false);
 	let mut doc = Document::new(rope, meta, &waker);

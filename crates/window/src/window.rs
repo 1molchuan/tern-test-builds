@@ -2,7 +2,7 @@
 //! `CAMetalLayer`, the Windows window, or a web page's `<canvas>`), rendered
 //! on the host's frame clock.
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use stencil_kit::TooltipLayer;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -11,6 +11,7 @@ use stencil_platform::{
 	App as PlatformApp, EditCommand, Event, FrameTime, Host, MouseButton, Size, WebViewEvent,
 	WebViewId, WindowOptions,
 };
+use stencil_thread::Wake;
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Ui, a11y,
 	css::Length,
@@ -387,10 +388,10 @@ impl SystemMedia {
 	}
 }
 
-/// A [`Wake`](crate::Wake) over the page's proxy: workers, sockets and
+/// A [`Wake`](Wake) over the page's proxy: workers, sockets and
 /// timers wake a document on the web the way they do in a native window.
 #[cfg(target_arch = "wasm32")]
-fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
+fn page_wake(proxy: stencil_platform::Proxy) -> Wake {
 	/// The proxy, shareable the way a wake must be.
 	struct PageProxy(stencil_platform::Proxy);
 	// SAFETY: wasm32-unknown-unknown (no `atomics`) runs the page on one
@@ -406,7 +407,7 @@ fn page_wake(proxy: stencil_platform::Proxy) -> crate::Wake {
 		}
 	}
 	let proxy = PageProxy(proxy);
-	Arc::new(move || proxy.wake())
+	Wake::new(move || proxy.wake())
 }
 
 impl<D: Doc> DocWindow<D> {
@@ -1221,8 +1222,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let proxy = host.proxy();
-			let wake: crate::Wake = Arc::new(move || proxy.wake());
-			self.spelling.attach(self.doc.ui(), Arc::clone(&wake));
+			let wake = Wake::new(move || proxy.wake());
+			self.spelling.attach(self.doc.ui(), wake.clone());
 			self.doc.waker(wake);
 			self.live.registration = crate::live::register(self.name, host.proxy());
 		}

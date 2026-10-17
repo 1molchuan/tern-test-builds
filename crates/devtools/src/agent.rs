@@ -9,6 +9,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_thread::Wake;
 use stencil_ui::{Document, InputEvent, Key, NodeId, paint};
 
 use crate::{
@@ -19,7 +20,7 @@ use crate::{
 	memory,
 	overlay::Overlay,
 	perf, recorder, rendering, sources, styles,
-	target::{FrameStats, Target, Wake},
+	target::{FrameStats, Target},
 	view::Devtools,
 };
 
@@ -55,7 +56,7 @@ impl Inspector {
 
 	/// Sets how the front-end wakes the inspected driver.
 	pub fn set_waker(&mut self, wake: Wake) {
-		self.link.borrow_mut().wake_target = Some(wake);
+		self.link.borrow_mut().wake_target = wake;
 	}
 
 	/// Whether the devtools window closed.

@@ -20,7 +20,7 @@ use std::{
 #[cfg(not(target_arch = "wasm32"))]
 use flume::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 use crate::session::hosts::{self, HostId};
 
@@ -247,7 +247,7 @@ fn work(asks: &Receiver<PathBuf>, answers: &Sender<(PathBuf, Kind)>, wake: &Wake
 				return;
 			}
 		}
-		wake();
+		wake.wake();
 	}
 }
 

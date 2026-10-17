@@ -568,14 +568,14 @@ mod tests {
 				owner:   Owner { id: id.to_owned(), name: id.to_owned(), dir: dir.0.clone() },
 				profile: Profile::Plugin,
 				data:    dir.0.join(id),
-				wake:    std::sync::Arc::new(|| {}),
+				wake:    stencil_thread::Wake::Noop,
 			})
 			.unwrap()
 		};
 		let vm = make("carly");
 		let plugin = make("hello");
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
-		super::super::install(&plugin, &handlers, std::sync::Arc::new(|| {})).unwrap();
+		super::super::install(&plugin, &handlers, stencil_thread::Wake::Noop).unwrap();
 		plugin
 			.call("entry", BUDGET, |lua| lua.load(source).exec())
 			.unwrap();

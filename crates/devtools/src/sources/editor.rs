@@ -2,12 +2,13 @@
 //! snippet) with its [`CodeView`] over a [`Document`], and the
 //! [`EditorHost`] the views reach them through.
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use stencil_editor::{
-	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, Mode, SaveRequest, Waker,
+	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, Mode, SaveRequest,
 };
 use stencil_textbuf::Transaction;
+use stencil_thread::Wake;
 use stencil_ui::{Key as UiKey, KeyPress, NodeId};
 
 use super::{SheetError, view};
@@ -138,8 +139,8 @@ impl EditorHost for Devtools {
 		}
 	}
 
-	fn waker(&self) -> Waker {
-		Arc::clone(&self.panels.sources.waker)
+	fn waker(&self) -> Wake {
+		self.panels.sources.waker.clone()
 	}
 
 	/// The panel's text keeps its size.

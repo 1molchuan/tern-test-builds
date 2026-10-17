@@ -553,7 +553,7 @@ mod tests {
 				dir:  dir.0.clone(),
 			},
 			data:    dir.0.join("data"),
-			wake:    std::sync::Arc::new(|| {}),
+			wake:    stencil_thread::Wake::Noop,
 			profile: Profile::Plugin,
 		})
 		.expect("VM");

@@ -10,9 +10,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_thread::{Builder, Qos};
-
-use crate::Wake;
+use stencil_thread::{Builder, Qos, Wake};
 
 /// Directories never searched: build output, dependencies, VCS data.
 const SKIP: &[&str] = &["target", "node_modules", "dist", "build", "vendor"];
@@ -38,7 +36,7 @@ impl Default for Finder {
 impl Finder {
 	/// Starts looking up sheet `name` with original text `text`, from the
 	/// process's current directory; `wake` runs once it answered.
-	pub fn find(&self, name: String, text: std::rc::Rc<str>, wake: Option<Wake>) {
+	pub fn find(&self, name: String, text: std::rc::Rc<str>, wake: Wake) {
 		let tx = self.tx.clone();
 		let text = text.to_string();
 		let start = std::env::current_dir().unwrap_or_default();
@@ -47,10 +45,8 @@ impl Finder {
 		let spawned = Builder::new("devtools-sources-find", Qos::User).spawn(move || {
 			let path = find(&start, &name, &text);
 			tracing::debug!(sheet = %name, ?path, "devtools source lookup");
-			if tx.send((name, path)).is_ok()
-				&& let Some(wake) = wake
-			{
-				wake();
+			if tx.send((name, path)).is_ok() {
+				wake.wake();
 			}
 		});
 		if let Err(err) = spawned {

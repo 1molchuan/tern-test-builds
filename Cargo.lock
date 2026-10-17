@@ -7551,6 +7551,7 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
@@ -7644,6 +7645,7 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -7880,6 +7882,7 @@ dependencies = [
  "stencil-thread",
  "stencil-vcs",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "ureq",
  "web-time",
@@ -8058,6 +8061,7 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "web-time",
 ]
@@ -8149,6 +8153,7 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "tern-sdk",
+ "tokio",
  "toml",
  "toml_datetime",
  "toml_parser",
@@ -8517,8 +8522,11 @@ dependencies = [
 name = "stencil-thread"
 version = "0.1.0"
 dependencies = [
+ "flume",
  "libc",
+ "parking_lot",
  "rayon",
+ "tokio",
  "tracing",
 ]
 

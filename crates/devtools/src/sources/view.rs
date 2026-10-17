@@ -18,13 +18,13 @@
 //!
 //! Keys: ⌘S apply and save, ⌘W close the tab, ⌘⏎ run the snippet.
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
-use parking_lot::Mutex;
-use stencil_editor::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout, Waker};
+use stencil_editor::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
 use stencil_icons::Icon;
 use stencil_kit::{Split, Tree, TreeItem, TreePane, TreePaneHandle};
 use stencil_textbuf::{Rope, encoding};
+use stencil_thread::{Later, Wake};
 use stencil_ui::{
 	Component, EditContext, Event, EventKind, Key as UiKey, NodeId, Tag, TimerId, Ui, ui,
 };
@@ -35,7 +35,7 @@ use super::{
 	editor::{File, Key, command},
 };
 use crate::{
-	Wake, console,
+	console,
 	link::{DrawerTab, Request as LinkRequest, Tab},
 	view::{Devtools, Effect, Hosts},
 };
@@ -106,9 +106,9 @@ pub struct Panel {
 	/// The source-file worker.
 	finder:              Finder,
 	/// The code views' waker (forwards to the window's once it is known).
-	pub(super) waker:    Waker,
+	pub(super) waker:    Wake,
 	/// The window's wake, once set.
-	wake:                Arc<Mutex<Option<Wake>>>,
+	wake:                Later,
 	/// The pending live apply.
 	timer:               Option<TimerId>,
 	/// A reveal waiting for its sheet to be published.
@@ -188,13 +188,8 @@ impl Panel {
 		ui.on(r.rename, EventKind::Blur, |dt: &mut Devtools, _| finish_rename(dt, true));
 		ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| key(dt, ev));
 		let changes = changes::Drawer::mount(ui, hosts.drawer(DrawerTab::Changes));
-		let wake: Arc<Mutex<Option<Wake>>> = Arc::new(Mutex::new(None));
-		let slot = Arc::clone(&wake);
-		let waker: Waker = Arc::new(move || {
-			if let Some(wake) = slot.lock().as_ref() {
-				wake();
-			}
-		});
+		let wake = Later::default();
+		let waker = Wake::Later(wake.clone());
 		Self {
 			root,
 			tree,
@@ -226,10 +221,10 @@ impl Panel {
 	/// Renders what the agent published: open editors follow their sheets,
 	/// the navigator (while shown), source-file answers, the Changes drawer.
 	pub fn render(dt: &mut Devtools) {
-		if dt.panels.sources.wake.lock().is_none() {
-			let wake = dt.link.borrow().wake_front.clone();
-			*dt.panels.sources.wake.lock() = wake;
-		}
+		dt.panels
+			.sources
+			.wake
+			.set(dt.link.borrow().wake_front.clone());
 		let found = dt.panels.sources.finder.drain();
 		let any_found = !found.is_empty();
 		for (name, path) in found {
@@ -418,7 +413,7 @@ fn activate(dt: &mut Devtools, i: usize) {
 		let p = &mut dt.panels.sources;
 		if let Some(text) = text {
 			p.paths.insert(name.clone(), Lookup::Searching);
-			let wake = p.wake.lock().clone();
+			let wake = Wake::Later(p.wake.clone());
 			p.finder.find(name, text, wake);
 		} else {
 			p.paths.insert(name, Lookup::Missing);

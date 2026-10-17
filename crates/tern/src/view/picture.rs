@@ -61,14 +61,14 @@ pub struct Picture {
 	loading: Option<Receiver<Option<Vec<PremulBitmap>>>>,
 	/// Wakes the window when they do.
 	#[cfg(not(target_arch = "wasm32"))]
-	wake:    Option<stencil_window::Wake>,
+	wake:    stencil_thread::Wake,
 }
 
 impl Picture {
 	/// Takes the window's wake for the loads to come.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub fn set_wake(&mut self, wake: stencil_window::Wake) {
-		self.wake = Some(wake);
+	pub fn set_wake(&mut self, wake: stencil_thread::Wake) {
+		self.wake = wake;
 	}
 
 	/// What the avatars show: the uploaded picture's first image, if any
@@ -140,9 +140,8 @@ pub fn sync(app: &mut Tern) {
 						})
 						.ok();
 					if tx.send(levels).is_ok()
-						&& let Some(wake) = wake
 					{
-						wake();
+						wake.wake();
 					}
 				})
 				.expect("failed to spawn thread");

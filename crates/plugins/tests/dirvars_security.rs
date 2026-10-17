@@ -4,7 +4,6 @@
 use std::{
 	fs,
 	path::Path,
-	sync::Arc,
 	thread,
 	time::{Duration, Instant},
 };
@@ -33,7 +32,7 @@ impl Project {
 		let rt = Runtime::load(
 			Paths { plugins, data: tmp.path().join("data") },
 			Switches::default(),
-			Arc::new(|| {}),
+			stencil_thread::Wake::Noop,
 		);
 		Self { tmp, rt }
 	}

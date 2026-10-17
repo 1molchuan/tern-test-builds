@@ -38,7 +38,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::Wake;
+use stencil_thread::Wake;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;
@@ -379,7 +379,7 @@ impl Session {
 	/// daemon question pending, so the structure blocks open into stays.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub const fn local_settled(&self) -> bool {
-		self.wake.is_some() && !self.daemon_deferred && self.stale_daemon.is_none()
+		self.wake_ready && !self.daemon_deferred && self.stale_daemon.is_none()
 	}
 
 	/// Whether this machine's files belong to the window's in-process hub:
@@ -417,7 +417,7 @@ impl Session {
 			return;
 		}
 		self.attach_daemon();
-		if self.wake.is_none() {
+		if !self.wake_ready {
 			return;
 		}
 		self.finish_attach();
@@ -626,8 +626,10 @@ impl Session {
 	/// after it went away (keep what the window shows, as for another
 	/// window's change).
 	fn join_host(&mut self, host: HostId, client: Client, welcome: Welcome, rejoin: bool) {
-		if let Some(wake) = &self.wake {
-			client.set_wake(wake.clone());
+		if let Some(woken) = &self.woken {
+			client.set_woken(woken.clone());
+		} else {
+			client.set_wake(self.wake.clone());
 		}
 		// Panes its scripts start from now on get this window's settings,
 		// and every pane its scrollback cap.
@@ -1635,9 +1637,8 @@ impl Session {
 				if let Ok(inspect) = client.inspect().inspect_err(|error| {
 					tracing::warn!(host, error = %error, "cannot inspect daemon");
 				}) && tx.send(inspect).is_ok()
-					&& let Some(wake) = wake
 				{
-					wake();
+					wake.wake();
 				}
 			},
 		);
@@ -1985,7 +1986,7 @@ fn seed(pane: &mut Pane) {
 /// (window key `window`, taken as it is) and welcome arrive on the
 /// receiver, with `wake`.
 #[cfg(not(target_arch = "wasm32"))]
-fn redial(wake: Option<Wake>, window: String) -> Redial {
+fn redial(wake: Wake, window: String) -> Redial {
 	redial_with(
 		wake,
 		move || Client::connect_running(&window, Attach::Restore),
@@ -2002,7 +2003,7 @@ fn redial(wake: Option<Wake>, window: String) -> Redial {
 /// says so at the daemon reached and leaves it, and the worker ends.
 #[cfg(not(target_arch = "wasm32"))]
 fn redial_with(
-	wake: Option<Wake>,
+	wake: Wake,
 	mut dial: impl FnMut() -> Result<(Client, Welcome), ConnectError> + Send + 'static,
 	launch: impl FnOnce() + Send + 'static,
 ) -> Redial {
@@ -2030,9 +2031,7 @@ fn redial_with(
 						match tx.send((client, welcome)) {
 							Ok(()) => {
 								drop(window_closed);
-								if let Some(wake) = wake {
-									wake();
-								}
+								wake.wake();
 							},
 							// The window is gone (it quit, keeping its
 							// sessions).
@@ -2648,7 +2647,7 @@ mod tests {
 		eventually("the lost connection gone", &|| !attached(lost_conn));
 		let dial = socket.clone();
 		s.attached.redial = Some(redial_with(
-			None,
+			Wake::Noop,
 			move || Client::connect_window(&dial, "2", Attach::Restore).map_err(ConnectError::from),
 			|| {},
 		));
