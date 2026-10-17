@@ -74,6 +74,14 @@ html.tn-phone {
 		background: var(--panel);
 		box-shadow: none;
 	}
+	/* The phone card owns the opaque panel fill. Desktop glass still needs
+	   its translucent fills to compose as before when previewing this shell. */
+	&:not(.glass) {
+		#panel,
+		.tn-body {
+			background: transparent;
+		}
+	}
 	#panel.ph-chat .tn-body {
 		padding-bottom: 0;
 	}
@@ -300,11 +308,12 @@ html.tn-phone {
 		position: fixed;
 		z-index: 35;
 		inset: 0;
-		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
-		opacity: 0;
+		/* Fade the fill itself: group opacity would rasterize another
+		   full-window surface just to dim the card. */
+		background: transparent;
 		pointer-events: none;
 		touch-action: none;
-		transition: opacity 0.3s var(--ease);
+		transition: background-color 0.3s var(--ease);
 	}
 	#tn-ph-edge {
 		display: block;
@@ -338,24 +347,22 @@ html.tn-phone {
 			visibility: hidden;
 		}
 	}
-	&.tn-dw {
-		#tn-drawer {
-			transform: none;
-		}
-		#tn-ph-edge {
-			display: none;
-		}
-		#tn-ph-scrim {
-			opacity: 1;
-			pointer-events: auto;
-		}
-		#tn-ph-win {
-			transform: translateX(var(--ph-dw)) scale(0.9);
-			border-radius: 36px;
-			box-shadow:
-				0 0 0 1px var(--l2),
-				-18px 0 48px -10px rgba(0, 0, 0, 0.55);
-		}
+	#tn-drawer.tn-dw {
+		transform: none;
+	}
+	#tn-ph-edge.tn-dw {
+		display: none;
+	}
+	#tn-ph-scrim.tn-dw {
+		background: light-dark(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.4));
+		pointer-events: auto;
+	}
+	#tn-ph-win.tn-dw {
+		transform: translateX(var(--ph-dw)) scale(0.9);
+		border-radius: 36px;
+		box-shadow:
+			0 0 0 1px var(--l2),
+			-18px 0 48px -10px rgba(0, 0, 0, 0.55);
 	}
 	/* a finger moves them (inline, phone.rs): no easing behind it */
 	:is(#tn-drawer, #tn-ph-scrim, #tn-ph-win).ph-drag {

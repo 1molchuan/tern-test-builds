@@ -24,6 +24,7 @@
 pub mod associations;
 mod boot;
 pub(crate) mod camera;
+mod frame;
 #[path = "../ios/gesture.rs"]
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
 mod gesture;
@@ -267,6 +268,10 @@ struct Looper {
 	state:    Rc<State>,
 	/// The app.
 	app:      Box<dyn App>,
+	/// Display-synchronized, on-demand frame callbacks.
+	frames:   frame::Frames,
+	/// The activity is in the foreground.
+	resumed:  bool,
 	/// The app's handle.
 	host:     Host,
 	/// [`App::attached`] ran.
@@ -291,6 +296,8 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		host: Host::new(Rc::clone(&state)),
 		state,
 		app,
+		frames: frame::Frames::new(),
+		resumed: false,
 		attached: false,
 		reported: None,
 		running: true,
@@ -303,8 +310,8 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 }
 
 impl Looper {
-	/// One turn: waits for the activity, input, a wake or the next frame,
-	/// handles what came, then draws a frame when one is due.
+	/// One turn: drains lifecycle, input and worker events before rendering
+	/// a requested display callback. Further work waits for the next vsync.
 	fn turn(&mut self) {
 		let activity = self.state.activity.clone();
 		activity.poll_events(self.timeout(), |event| self.poll_event(event));
@@ -316,32 +323,50 @@ impl Looper {
 		}
 		self.input(&activity);
 		self.deliver_posted();
-		let due = self.state.due.get().is_some_and(|due| due <= now());
-		if due {
-			self.state.due.set(None);
+		if !self.drawable() {
+			self.frames.take();
+			return;
 		}
-		if (self.state.frame.get() || due) && self.state.window.borrow().is_some() {
-			self.frame();
+		if self.state.due.get().is_some_and(|due| due <= now()) {
+			self.state.due.set(None);
+			self.state.frame.set(true);
+		}
+		if let Some(time) = self.frames.take()
+			&& self.state.frame.get()
+		{
+			// Arm the following vsync before rendering: a slow frame must not
+			// miss both its deadline and the chance to receive the next tick.
+			// If drawing goes idle, that one extra callback is simply consumed.
+			self.frames.request();
+			self.draw(time);
+		}
+		if self.state.frame.get() {
+			self.frames.request();
 		}
 	}
 
-	/// How long the loop may sleep: not at all with a frame requested, until
-	/// a timed frame, else until something happens.
+	/// No zero-timeout loop while a display callback is pending: the looper
+	/// wakes for that callback or input. Timers only arm another display frame.
 	fn timeout(&self) -> Option<Duration> {
-		if !self.attached
-			|| self.state.window.borrow().is_none()
-			|| self.state.content.get()[2..].contains(&0)
-		{
-			return None;
-		}
-		if self.state.frame.get() || !self.state.posted.borrow().is_empty() {
+		if !self.state.posted.borrow().is_empty() {
 			return Some(Duration::ZERO);
+		}
+		if !self.drawable() || self.state.frame.get() {
+			return None;
 		}
 		self
 			.state
 			.due
 			.get()
 			.map(|due| Duration::from_secs_f64((due - now()).max(0.0)))
+	}
+
+	/// Only a resumed activity with visible content runs animation frames.
+	fn drawable(&self) -> bool {
+		self.resumed
+			&& self.attached
+			&& self.state.window.borrow().is_some()
+			&& !self.state.content.get()[2..].contains(&0)
 	}
 
 	/// Handles one event of the activity's looper.
@@ -362,6 +387,7 @@ impl Looper {
 			MainEvent::ConfigChanged { .. } => {
 				let dark = self.state.dark.get();
 				self.state.read_config();
+				self.frames.read_refresh(&self.state.activity);
 				if self.attached && self.state.dark.get() != dark {
 					let dark = self.state.dark.get();
 					self.dispatch(Event::Appearance { dark });
@@ -382,10 +408,15 @@ impl Looper {
 			MainEvent::LowMemory => tracing::warn!("low memory"),
 			MainEvent::Pause => {
 				tracing::debug!("activity paused");
+				self.resumed = false;
+				self.frames.take();
 				camera::lifecycle(true);
 			},
 			MainEvent::Resume { .. } => {
 				tracing::debug!("activity resumed");
+				self.resumed = true;
+				self.frames.read_refresh(&self.state.activity);
+				self.host.request_frame();
 				camera::lifecycle(false);
 			},
 			MainEvent::Destroy => self.running = false,
@@ -400,6 +431,7 @@ impl Looper {
 			return;
 		};
 		tracing::debug!(width = window.width(), height = window.height(), "window created");
+		self.frames.configure(&self.state.activity, &window);
 		self.state.window.replace(Some(window));
 		let _ = self.state.measure(false);
 		self.reported = None;
@@ -420,6 +452,7 @@ impl Looper {
 			self.app.surface_destroyed(&mut self.host);
 		}
 		self.state.window.replace(None);
+		self.frames.take();
 	}
 
 	/// Reports changed content, backing surface or density, then draws the
@@ -437,16 +470,24 @@ impl Looper {
 		self.frame();
 	}
 
-	/// Draws a frame.
+	/// Lifecycle redraws are synchronous; animation frames use Choreographer.
 	fn frame(&mut self) {
-		if !self.attached || self.state.content.get()[2..].contains(&0) {
+		self.frames.take();
+		let now = now();
+		self.draw(crate::FrameTime { now, target: now });
+	}
+
+	/// Draws once, consuming requests made before this frame but keeping any
+	/// requests the app makes during it.
+	fn draw(&mut self, time: crate::FrameTime) {
+		if !self.attached
+			|| self.state.window.borrow().is_none()
+			|| self.state.content.get()[2..].contains(&0)
+		{
 			return;
 		}
 		self.state.frame.set(false);
-		let now = now();
-		self
-			.app
-			.frame(&mut self.host, crate::FrameTime { now, target: now + 1.0 / 60.0 });
+		self.app.frame(&mut self.host, time);
 		self.deliver_posted();
 	}
 

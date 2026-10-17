@@ -62,7 +62,8 @@ impl Host {
 			.cast()
 	}
 
-	/// Always `true`: the swapchain paces presentation itself.
+	/// Always `true`: Choreographer paces frames; the swapchain owns its
+	/// buffers.
 	pub const fn can_present(&self) -> bool {
 		true
 	}
@@ -94,7 +95,7 @@ impl Host {
 		now()
 	}
 
-	/// Requests a [`frame`](crate::App::frame) on the next loop turn.
+	/// Requests a [`frame`](crate::App::frame) at the next display refresh.
 	pub fn request_frame(&mut self) {
 		self.state.frame.set(true);
 	}

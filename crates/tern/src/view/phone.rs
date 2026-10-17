@@ -120,7 +120,7 @@ pub struct Phone {
 	hello:    NodeId,
 	/// Whether it shows.
 	greets:   bool,
-	/// The drawer is open (`html.tn-dw`).
+	/// The drawer is open.
 	open:     bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
 	/// state alone.
@@ -176,6 +176,8 @@ struct Drawer {
 	root:   NodeId,
 	/// `#tn-ph-scrim`, over the rest of the window.
 	scrim:  NodeId,
+	/// `#tn-ph-edge`, the strip a finger pulls the drawer in from.
+	edge:   NodeId,
 	/// The large avatar.
 	av:     NodeId,
 	/// The host's name.
@@ -322,6 +324,9 @@ pub fn mount(app: &mut Tern) {
 			</span>
 		</header>
 	);
+	// Scrolling a pane must not rasterize the phone's unchanged vector
+	// chrome again. Its own updates still damage this small retained canvas.
+	ui.set_fragment(t.root, true);
 	let dot = StatusDot::new(DotState::Live)
 		.title("Running")
 		.mount(ui, t.run)
@@ -376,9 +381,12 @@ pub fn mount(app: &mut Tern) {
 			</footer>
 		</aside>
 	);
+	// The drawer translates as one surface; its text and vector icons only
+	// need rasterizing when the account, sessions or selection change.
+	ui.set_fragment(d.root, true);
 	stencil_kit::focus::contain(ui, d.root);
 	// The strip a finger pulls the drawer in from.
-	ui!(ui, body =>
+	let edge = ui!(ui, body =>
 		<div id="tn-ph-edge" aria-hidden="true" on:pointerdown={edge_down}
 			on:pointermove={press_move} on:pointerup={release} on:pointercancel={release}/>
 	);
@@ -430,6 +438,7 @@ pub fn mount(app: &mut Tern) {
 	app.phone.drawer = Drawer {
 		root: d.root,
 		scrim,
+		edge: edge.root,
 		av: d.av,
 		host: d.host,
 		handle: d.handle,
@@ -963,14 +972,18 @@ pub fn close(app: &mut Tern) {
 	stage::return_focus(app, prev);
 }
 
-/// Shows the drawer open or closed (`html.tn-dw`); a closed one hides from
-/// assistive tech and the keyboard once it slid out of sight.
+/// Shows the drawer open or closed; a closed one hides from assistive tech
+/// and the keyboard once it slid out of sight.
 fn set_open(app: &mut Tern, open: bool) {
 	app.phone.open = open;
 	app.phone.seq = app.phone.seq.wrapping_add(1);
-	let (html, d, menu) = (app.ui.root(), app.phone.drawer, app.phone.bar.menu);
+	let (win, d, menu) = (app.phone.win, app.phone.drawer, app.phone.bar.menu);
 	let ui = &mut app.ui;
-	ui.toggle_class(html, "tn-dw", open);
+	// Only these four surfaces change. An ancestor state on <html> makes
+	// the transcript participate in every drawer transition's restyle.
+	for node in [win, d.root, d.scrim, d.edge] {
+		ui.toggle_class(node, "tn-dw", open);
+	}
 	ui.set_attr(menu, "aria-expanded", if open { "true" } else { "false" });
 	ui.set_attr(d.root, "aria-hidden", if open { "false" } else { "true" });
 	if open {
@@ -1100,7 +1113,14 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 	// the drawer comes from a little behind.
 	ui.style(root)
 		.set(P::Transform, TransformFn::translate_x((at - 1.0) * width * DEPTH));
-	ui.style(scrim).set(P::Opacity, at);
+	// The same light/dark shade as phone.css, without an opacity layer.
+	let dim = if ui.node(scrim).style.computed.scheme() == stencil_ui::css::Scheme::Dark {
+		0.4
+	} else {
+		0.1
+	};
+	ui.style(scrim)
+		.set(P::BackgroundColor, stencil_ui::color::Rgba::new(0.0, 0.0, 0.0, dim * at));
 	let scale = 1.0 - SHRINK * at;
 	ui.style(win)
 		.set(P::Transform, vec![
@@ -1149,9 +1169,11 @@ fn end_drag(app: &mut Tern) {
 		app.ui
 			.style(node)
 			.clear(P::Transform)
-			.clear(P::Opacity)
 			.clear(P::BorderRadius);
 	}
+	app.ui
+		.style(app.phone.drawer.scrim)
+		.clear(P::BackgroundColor);
 	if !app.phone.open {
 		// Slid back in without opening: out of sight again once it lands.
 		set_open(app, false);

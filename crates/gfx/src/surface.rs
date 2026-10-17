@@ -462,17 +462,17 @@ impl wgpu::rwh::HasDisplayHandle for LinuxDisplay {
 
 /// The present mode for `vsync` among the surface's `modes`.
 ///
-/// With vsync: FIFO, or Mailbox on Linux and Windows where offered. Their
-/// hosts already pace frames on the display (Wayland's frame callbacks, the
-/// X11 host's refresh-rate timer, `DwmFlush`), and FIFO blocks the
-/// presenting (UI) thread: Mesa's while the window is hidden, DXGI's for up
-/// to a refresh per frame once frames queue, which holds back the input
-/// waiting behind it. Mailbox still never tears:
-/// the compositor shows the newest whole frame at each refresh.
+/// With vsync: FIFO, or Mailbox on display-paced hosts where offered.
+/// Their hosts already pace frames on the display (Wayland's frame callbacks,
+/// the X11 host's refresh-rate timer, `DwmFlush`, Android's Choreographer).
+/// FIFO can block the presenting UI thread for a refresh once frames queue
+/// (or indefinitely while a Mesa window is hidden), holding back input and
+/// the next display callback. Mailbox still never tears: the compositor
+/// shows the newest whole frame at each refresh.
 /// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).
 fn present_mode(modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
 	use wgpu::PresentMode::{Fifo, Immediate, Mailbox};
-	let paced = cfg!(any(target_os = "linux", target_os = "windows"));
+	let paced = cfg!(any(target_os = "linux", target_os = "windows", target_os = "android"));
 	let wanted: &[wgpu::PresentMode] = match (vsync, paced) {
 		(true, true) => &[Mailbox],
 		(true, false) => &[],

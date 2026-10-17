@@ -25,6 +25,43 @@ impl GlyphSource for Blocks {
 	}
 }
 
+#[test]
+fn mixed_atlas_text_preserves_color_glyphs_and_paint_opacity() {
+	struct Mixed;
+	impl GlyphSource for Mixed {
+		fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
+			let color = key.0 != 0;
+			Some(GlyphImage {
+				width: 1,
+				height: 1,
+				left: 0,
+				top: 1,
+				data: if color {
+					vec![0, 128, 0, 128]
+				} else {
+					vec![255]
+				},
+				color,
+			})
+		}
+	}
+	let gpu = Gpu::new().expect("GPU device");
+	let mut scene = Scene::new();
+	scene.glyphs(
+		&[GlyphInstance { key: GlyphKey(0), x: 1.0, y: 2.0 }, GlyphInstance {
+			key: GlyphKey(1),
+			x:   3.0,
+			y:   2.0,
+		}],
+		&Paint::Solid(RED.with_alpha(0.5)),
+	);
+	let image =
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut Mixed, 5, 3, 1.0, Rgba::TRANSPARENT);
+	assert_eq!(image.pixel(1, 1), Rgba8([255, 0, 0, 128]));
+	assert_eq!(image.pixel(3, 1), Rgba8([0, 255, 0, 64]));
+	assert_eq!(image.pixel(2, 1), Rgba8([0; 4]));
+}
+
 fn render(scene: &Scene, w: u32, h: u32, clear: Rgba) -> Image {
 	let gpu = Gpu::new().expect("Metal device");
 	let mut renderer = Renderer::new(&gpu);
@@ -77,6 +114,111 @@ fn retained_path_preserves_fractional_clip_coverage() {
 		expected.pixel(10, 16),
 		"clip fringe must shade outside geometric bounds"
 	);
+}
+
+#[test]
+fn ordinary_draws_and_composites_keep_ancestor_path_clips() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut builder = tiny_skia::PathBuilder::new();
+	builder.push_circle(16.0, 16.0, 12.0);
+	let circle = stencil_gfx::Path::new(builder.finish().unwrap());
+	let bounds = Rect::new(0.0, 0.0, 32.0, 32.0);
+	let mut scene = Scene::new();
+	scene.push_path_clip(&circle, tiny_skia::FillRule::Winding, glam::Affine2::IDENTITY);
+	scene.push_clip(Rect::new(0.0, 0.0, 24.0, 32.0), Radii::ZERO);
+	scene.fill(bounds, Radii::ZERO, &Paint::Solid(RED));
+	scene.glyphs(
+		&[GlyphInstance { key: GlyphKey(0), x: 5.0, y: 8.0 }],
+		&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0)),
+	);
+	let mut layer = Layer::new(bounds);
+	layer.opacity = 0.5;
+	scene.push_layer(layer);
+	scene.fill(
+		Rect::new(12.0, 0.0, 20.0, 32.0),
+		Radii::ZERO,
+		&Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)),
+	);
+	scene.pop_layer();
+	scene.pop_clip();
+	scene.pop_clip();
+	scene.fill(
+		Rect::new(0.0, 28.0, 4.0, 4.0),
+		Radii::ZERO,
+		&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0)),
+	);
+	let image = renderer.render_to_image(&gpu, &scene, &mut Blocks, 32, 32, 1.0, Rgba::WHITE);
+	assert_eq!(image.pixel(8, 16), Rgba8([255, 0, 0, 255]));
+	let center = image.pixel(16, 16).0;
+	assert!((127..=128).contains(&center[0]) && (127..=128).contains(&center[2]));
+	assert_eq!([center[1], center[3]], [0, 255]);
+	for (x, y) in [(5, 5), (23, 5), (28, 16)] {
+		assert_eq!(image.pixel(x, y), Rgba8([255; 4]), "clip at ({x}, {y})");
+	}
+	assert_eq!(image.pixel(1, 30), Rgba8([0, 255, 0, 255]));
+}
+
+#[test]
+fn cached_glyphs_and_fills_follow_changing_rounded_clips() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	for radius in [0.0, 16.0, 0.0] {
+		let mut scene = Scene::new();
+		scene.push_clip(Rect::new(4.0, 4.0, 32.0, 32.0), Radii::all(radius));
+		scene.glyphs(
+			&[GlyphInstance { key: GlyphKey(0), x: 6.0, y: 9.0 }, GlyphInstance {
+				key: GlyphKey(0),
+				x:   20.0,
+				y:   23.0,
+			}],
+			&Paint::Solid(RED),
+		);
+		scene.fill(
+			Rect::new(28.0, 8.0, 4.0, 4.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 1.0)),
+		);
+		scene.pop_clip();
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut Blocks, 40, 40, 1.0, Rgba::TRANSPARENT);
+		assert_eq!(image.pixel(20, 20), Rgba8([255, 0, 0, 255]));
+		assert_eq!(image.pixel(29, 10), Rgba8([0, 255, 0, 255]));
+		if radius == 0.0 {
+			assert_eq!(image.pixel(6, 6), Rgba8([255, 0, 0, 255]));
+			assert_eq!(image.pixel(31, 8), Rgba8([0, 255, 0, 255]));
+		} else {
+			assert_eq!(image.pixel(6, 6), Rgba8([0; 4]));
+			let edge = image.pixel(31, 8).0[3];
+			assert!(edge > 0 && edge < 255, "rounded clip fringe: {edge}");
+		}
+	}
+}
+
+#[test]
+fn pixel_aligned_layers_preserve_opacity_without_clamped_edge_fringes() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+	let mut scene = Scene::new();
+	scene.push_clip(Rect::new(0.0, 0.0, 16.0, 12.0), Radii::ZERO);
+	let rect = Rect::new(2.0, 2.0, 4.0, 4.0);
+	let mut layer = Layer::new(rect);
+	layer.transform = Mat4::from_translation(Vec3::new(3.0, 1.0, 0.0));
+	layer.opacity = 0.5;
+	scene.push_layer(layer);
+	scene.fill(rect, Radii::ZERO, &Paint::Solid(RED.with_alpha(0.5)));
+	scene.pop_layer();
+	scene.pop_clip();
+	for _ in 0..2 {
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut Blocks, 16, 12, 1.0, Rgba::TRANSPARENT);
+		for (x, y) in [(5, 3), (8, 3), (5, 6), (8, 6)] {
+			assert_eq!(image.pixel(x, y), Rgba8([255, 0, 0, 64]), "inside ({x}, {y})");
+		}
+		for (x, y) in [(4, 4), (9, 4), (6, 2), (6, 7)] {
+			assert_eq!(image.pixel(x, y), Rgba8([0; 4]), "outside ({x}, {y})");
+		}
+	}
 }
 
 #[test]

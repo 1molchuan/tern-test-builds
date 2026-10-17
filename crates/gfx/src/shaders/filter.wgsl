@@ -23,6 +23,18 @@ fn vs_full(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f {
 	return vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
 }
 
+fn copy_pixel(q: vec2i) -> vec4f {
+	let origin = select(vec2i(0), vec2i(fp.v[0].xy), fp.mode == 18u);
+	return textureLoad(src, q - origin, 0);
+}
+
+// Presentation only copies pixels. Keep the large filter shader's register
+// requirements out of the full-screen mobile pass.
+@fragment
+fn fs_copy(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+	return copy_pixel(vec2i(pos.xy));
+}
+
 fn weight(i: i32) -> f32 {
 	let k = u32(abs(i));
 	var w = fp.v[1u + k / 4u];
@@ -323,11 +335,11 @@ fn fs_filter(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	switch fp.mode {
 		// COPY
 		case 0u: {
-			return textureLoad(src, q, 0);
+			return copy_pixel(q);
 		}
 		// COPY_OFFSET: v0.xy is the destination's content origin.
 		case 18u: {
-			return textureLoad(src, q - vec2i(fp.v[0].xy), 0);
+			return copy_pixel(q);
 		}
 		// RESAMPLE: v0 = (ratio.xy, offset.xy) in source px, v1.xy = source
 		// used extent; flags bit 0 keeps taps inside it (clamp-to-edge).

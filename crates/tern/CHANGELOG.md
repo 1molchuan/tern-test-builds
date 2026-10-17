@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Android
+
+- Smoother scrolling in agent chats and sidebar opening and closing on high-refresh displays
+- The app icon matches the launcher's size and shape and supports themed icons
+
 ## 0.9.2
 
 ### Added

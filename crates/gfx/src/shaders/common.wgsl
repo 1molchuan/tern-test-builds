@@ -5,6 +5,11 @@
 // single-sample targets, `sample` under MSAA, where the edge-coverage
 // varyings are evaluated (and shaded) per sample.
 
+// Ordinary mobile UI clips are rounded rectangles. Keep the general path
+// coverage arrays and ShapeSet machinery out of those fragment programs.
+override RETAINED_PATHS: bool = true;
+override SHAPE_CLIPS: bool = true;
+
 struct Globals {
 	origin: vec2f, // logical px at the target's top-left texel
 	size: vec2f,   // target extent, device px
@@ -230,12 +235,12 @@ fn clip_cov_at_scale(idx: u32, p: vec2f, scale: f32) -> f32 {
 	for (var depth = 0u; depth < MAX_CLIP_DEPTH; depth++) {
 		let record = data[cursor + 3u];
 		var current: f32;
-		if record.x > 1.5 {
+		if RETAINED_PATHS && record.x > 1.5 {
 			current = 0.0;
 			if record.z >= 0.0 {
 				current = path_cov(u32(record.z), p, scale);
 			}
-		} else if record.x > 0.5 {
+		} else if SHAPE_CLIPS && record.x > 0.5 {
 			current = edge_cov(shape_sample(u32(record.z), p).z * scale);
 		} else {
 			current = edge_cov(rrect_sd(p, data[cursor], data[cursor + 1u], data[cursor + 2u]) * scale);

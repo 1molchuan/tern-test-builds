@@ -13,9 +13,7 @@ struct COut {
 	@location(3) @interpolate(perspective, SAMPLING) dev: vec3f,
 };
 
-@vertex
-fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> COut {
-	let c = comps[i];
+fn comp_vertex(c: Comp, v: u32, i: u32) -> COut {
 	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
 	let lp = c.quad.xy + corner * c.quad.zw;
 	let h = c.m * vec4f(lp, 0.0, 1.0);
@@ -29,6 +27,35 @@ fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> CO
 	o.edge = lp;
 	o.dev = vec3f(d, h.w);
 	return o;
+}
+
+@vertex
+fn vs_comp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> COut {
+	return comp_vertex(comps[i], v, i);
+}
+
+// Read instance metadata once per vertex on mobile, rather than fetching a
+// storage-buffer struct in every fragment of a viewport-sized composite.
+struct MobileCompOut {
+	@builtin(position) pos: vec4f,
+	@location(0) local: vec2f,
+	@location(1) @interpolate(perspective, SAMPLING) edge: vec2f,
+	@location(2) @interpolate(perspective, SAMPLING) dev: vec3f,
+	@location(3) @interpolate(flat) src: vec4f,
+	@location(4) @interpolate(flat) shape: vec4f,
+	@location(5) @interpolate(flat) sr0: vec4f,
+	@location(6) @interpolate(flat) sr1: vec4f,
+	@location(7) @interpolate(flat) mask: vec4f,
+	@location(8) @interpolate(flat) params: vec4f,
+	@location(9) @interpolate(flat) extra: vec4f,
+};
+
+@vertex
+fn vs_comp_mobile(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> MobileCompOut {
+	let c = comps[i];
+	let base = comp_vertex(c, v, i);
+	return MobileCompOut(base.pos, base.local, base.edge, base.dev,
+		c.src, c.shape, c.sr0, c.sr1, c.mask, c.params, c.extra);
 }
 
 fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
@@ -69,9 +96,7 @@ fn mask_alpha(c: Comp, lp: vec2f) -> f32 {
 	return mix(s0.y, s1.y, clamp(f, 0.0, 1.0));
 }
 
-@fragment
-fn fs_comp(in: COut) -> @location(0) vec4f {
-	let c = comps[in.idx];
+fn shade_comp(in: COut, c: Comp) -> vec4f {
 	let lp = in.local;
 	let ep = in.edge;
 	// Local px per device px, for anti-aliasing edges under any transform.
@@ -96,7 +121,7 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 	if c.params.y > 1.5 {
 		cov = 1.0;
 	}
-	if c.shape.z < 0.0 {
+	if SHAPE_CLIPS && c.shape.z < 0.0 {
 		cov *= edge_cov(shape_sample(u32(c.sr0.x), ep).z / px);
 		if c.sr0.y >= 0.0 {
 			cov *= clip_cov_at_scale(u32(c.sr0.y), ep, 1.0 / px);
@@ -112,4 +137,28 @@ fn fs_comp(in: COut) -> @location(0) vec4f {
 		return vec4f(0.0, 0.0, 0.0, mix(1.0, alpha, cov));
 	}
 	return color * (c.params.x * cov * mask_alpha(c, lp));
+}
+
+@fragment
+fn fs_comp(in: COut) -> @location(0) vec4f {
+	return shade_comp(in, comps[in.idx]);
+}
+
+@fragment
+fn fs_comp_mobile(in: MobileCompOut) -> @location(0) vec4f {
+	var c: Comp;
+	c.src = in.src;
+	c.shape = in.shape;
+	c.sr0 = in.sr0;
+	c.sr1 = in.sr1;
+	c.mask = in.mask;
+	c.params = in.params;
+	c.extra = in.extra;
+	return shade_comp(COut(in.pos, in.local, 0u, in.edge, in.dev), c);
+}
+
+@fragment
+fn fs_comp_blit(in: MobileCompOut) -> @location(0) vec4f {
+	let uv = (in.local - in.src.xy) / in.src.zw * in.extra.xy;
+	return textureSampleLevel(tex, lin, uv, 0.0) * in.params.x;
 }

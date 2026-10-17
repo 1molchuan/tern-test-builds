@@ -560,10 +560,16 @@ fn place_glyphs(
 	(uploads, whole)
 }
 
-/// Pooled texture extent for a requested extent (64 px buckets), at most
-/// `max_dim`.
+/// Pooled texture extent, at most `max_dim`. Large Android targets use
+/// wider size classes so a small transform reuses targets rather than
+/// allocating a different texture at each 64 px boundary.
 fn bucket(max_dim: u32, v: u32) -> u32 {
-	(v.max(1).div_ceil(64) * 64)
+	let step = if cfg!(target_os = "android") && v >= 512 {
+		256
+	} else {
+		64
+	};
+	(v.max(1).div_ceil(step) * step)
 		.min(max_dim)
 		.max(v.min(max_dim))
 }
@@ -919,8 +925,8 @@ impl Canvas {
 		})
 	}
 
-	/// Pool index of a free target at least `w x h` (64 px buckets), from
-	/// the recycler or new when the pool has none that fits.
+	/// Pool index of a free target at least `w x h`, in its [`bucket`] size
+	/// class, from the recycler or new when the pool has none that fits.
 	pub(crate) fn acquire(&mut self, sh: &Shared, device: &wgpu::Device, w: u32, h: u32) -> usize {
 		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
 		let frame = sh.frame;
@@ -1297,8 +1303,12 @@ impl Canvas {
 						continue;
 					}
 					let partial = self.partial(*target);
-					let load = match (partial, clear) {
-						(None, Some(c)) => {
+					// Full-viewport scrolling is damage too, but none of the old
+					// pixels survive. A load plus a fullscreen clear draw forces
+					// tiled mobile GPUs to read and shade an entire dead frame.
+					let whole = partial.is_none_or(|rects| rects == [[0, 0, extent[0], extent[1]]]);
+					let load = match (whole, clear) {
+						(true, Some(c)) => {
 							wgpu::LoadOp::Clear(wgpu::Color { r: c[0], g: c[1], b: c[2], a: c[3] })
 						},
 						_ => wgpu::LoadOp::Load,
@@ -1334,7 +1344,7 @@ impl Canvas {
 					passes += 1;
 					pass.set_viewport(0.0, 0.0, extent[0] as f32, extent[1] as f32, 0.0, 1.0);
 					let rects = partial.unwrap_or(&[]);
-					if clear.is_some() && !rects.is_empty() {
+					if clear.is_some() && !whole && !rects.is_empty() {
 						pass.set_pipeline(&raster.filter);
 						pass.set_bind_group(0, &self.filter_bind, &[self.clear_params]);
 						pass.set_bind_group(1, &dummy.bind, &[]);
@@ -1494,7 +1504,13 @@ impl Canvas {
 	/// the original quad: trimming its vertices changes interpolation rounding
 	/// at gradient-mask hard stops. Rounded edges still use shader coverage.
 	fn composite_scissor(&self, draw: &Draw, g: &Globals, scissor: [u32; 4]) -> [u32; 4] {
-		if !matches!(draw.pipe, Pipe::Comp(_)) || g.edge <= 0.0 {
+		match draw.pipe {
+			Pipe::Comp(_) => {},
+			#[cfg(target_os = "android")]
+			Pipe::CompPathless | Pipe::CompBlit => {},
+			_ => return scissor,
+		}
+		if g.edge <= 0.0 {
 			return scissor;
 		}
 		let end = [scissor[0] + scissor[2], scissor[1] + scissor[3]];
@@ -2123,6 +2139,8 @@ fn lanes() -> usize {
 /// scale. While the wanted scale moves the canvas keeps its raster within
 /// the hysteresis band (else 1/8-octave steps), like layers the UI holds in
 /// motion ([`crate::raster_scale`]); once it rests it gets the exact scale.
+/// Android keeps near-full-size canvases at device density: a small card
+/// transform should reuse its sharp raster, not resize and repaint every pane.
 /// `None` when the fragment has no area or no reference shows it.
 fn raster_of(
 	prev: Option<&FragCanvas>,
@@ -2137,6 +2155,8 @@ fn raster_of(
 		return None;
 	}
 	let ideal = wanted.min(device);
+	#[cfg(target_os = "android")]
+	let ideal = if ideal >= device * 0.8 { device } else { ideal };
 	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
 	let scale = match prev.filter(|p| p.scale > 0.0) {
 		Some(p) if !near(p.ideal, ideal) => crate::raster_scale(ideal, device, Some(p.scale), false),

@@ -996,7 +996,11 @@ strip = "none"
 # changes, not on every fresh checkout's mtimes (which rebuilt wgpu and
 # everything on it). The changes are also kept as vendor/wgpu-hal.patch, to
 # reapply on an upgrade.
+# android-activity 0.6.1 recognizes ALOOPER_POLL_CALLBACK as completed native
+# work, not an error: Choreographer delivers one per display frame. Drop once
+# upstream fixes both activity loopers' callback-result handling.
 [patch.crates-io]
+android-activity = { path = "vendor/android-activity" }
 merman-render = { path = "vendor/merman-render" }
 noq-proto = { path = "vendor/noq-proto" }
 taffy = { path = "vendor/taffy" }

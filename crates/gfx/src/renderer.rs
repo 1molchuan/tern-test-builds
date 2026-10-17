@@ -82,8 +82,29 @@ pub enum Tex {
 pub enum Pipe {
 	/// The primitive uber-shader.
 	Prim,
+	/// Android's primitive shader without retained-path fill/clip machinery.
+	#[cfg(target_os = "android")]
+	PrimPathless,
+	/// Android's solid, untransformed atlas text without unrelated primitives.
+	#[cfg(target_os = "android")]
+	Text,
+	/// Android's solid rounded boxes and borders.
+	#[cfg(target_os = "android")]
+	Rect,
+	/// Android's solid rounded fill, without border-pattern machinery.
+	#[cfg(target_os = "android")]
+	Fill,
+	/// Android's analytic box shadows without unrelated primitive machinery.
+	#[cfg(target_os = "android")]
+	Shadow,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
+	/// Android's normal composite without retained-path clip machinery.
+	#[cfg(target_os = "android")]
+	CompPathless,
+	/// Pixel-aligned mobile composites wholly inside their clips.
+	#[cfg(target_os = "android")]
+	CompBlit,
 }
 
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
@@ -301,6 +322,20 @@ impl FreeImages {
 pub struct Raster {
 	pub(crate) samples: u32,
 	prim:               wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	prim_pathless:      wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	comp_pathless:      wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	comp_blit:          wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	text:               wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	rect:               wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	fill:               wgpu::RenderPipeline,
+	#[cfg(target_os = "android")]
+	shadow:             wgpu::RenderPipeline,
 	comp_normal:        wgpu::RenderPipeline,
 	comp_multiply:      wgpu::RenderPipeline,
 	comp_screen:        wgpu::RenderPipeline,
@@ -535,10 +570,17 @@ struct PipelineDesc<'a> {
 	blend:    Option<wgpu::BlendState>,
 	topology: wgpu::PrimitiveTopology,
 	samples:  u32,
+	/// Specialize complex clip coverage out of ordinary mobile UI draws.
+	pathless: bool,
 }
 
 fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline {
 	let _span = tracing::debug_span!("pipeline", label = d.label, samples = d.samples).entered();
+	let constants = if d.pathless {
+		&[("RETAINED_PATHS", 0.0), ("SHAPE_CLIPS", 0.0)][..]
+	} else {
+		&[]
+	};
 	device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 		label:          Some(d.label),
 		layout:         Some(d.layout),
@@ -554,7 +596,7 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 		fragment:       Some(wgpu::FragmentState {
 			module:              d.module,
 			entry_point:         Some(d.fs),
-			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() },
 			targets:             &[Some(wgpu::ColorTargetState {
 				format:     d.format,
 				blend:      d.blend,
@@ -667,11 +709,16 @@ impl Pipelines {
 				layout: filter_layout,
 				module: filter_module,
 				vs: "vs_full",
-				fs: "fs_filter",
+				fs: if cfg!(target_os = "android") {
+					"fs_copy"
+				} else {
+					"fs_filter"
+				},
 				format,
 				blend: None,
 				topology: wgpu::PrimitiveTopology::TriangleList,
 				samples: 1,
+				pathless: false,
 			})
 		})
 	}
@@ -717,32 +764,64 @@ impl Raster {
 		);
 		let strip = wgpu::PrimitiveTopology::TriangleStrip;
 		let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-		let comp = |label: &str, color: wgpu::BlendComponent| {
+		let comp = |label: &str, color: wgpu::BlendComponent, pathless: bool| {
 			pipeline(device, &PipelineDesc {
 				label,
 				layout: main_layout,
 				module: &comp_module,
-				vs: "vs_comp",
-				fs: "fs_comp",
+				vs: if pathless {
+					"vs_comp_mobile"
+				} else {
+					"vs_comp"
+				},
+				fs: if pathless {
+					"fs_comp_mobile"
+				} else {
+					"fs_comp"
+				},
 				format: TARGET_FORMAT,
 				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
 				topology: strip,
 				samples,
+				pathless,
 			})
 		};
-		let comp_normal = comp("stencil comp normal", over.color);
+		let comp_normal = comp("stencil comp normal", over.color, false);
+		#[cfg(target_os = "android")]
+		let comp_pathless = comp("stencil comp pathless", over.color, true);
+		#[cfg(target_os = "android")]
+		let comp_blit = pipeline(device, &PipelineDesc {
+			label: "stencil comp blit",
+			layout: main_layout,
+			module: &comp_module,
+			vs: "vs_comp_mobile",
+			fs: "fs_comp_blit",
+			format: TARGET_FORMAT,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			pathless: true,
+		});
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
-		let comp_multiply = comp("stencil comp multiply", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::Dst,
-			dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-			operation:  wgpu::BlendOperation::Add,
-		});
+		let comp_multiply = comp(
+			"stencil comp multiply",
+			wgpu::BlendComponent {
+				src_factor: wgpu::BlendFactor::Dst,
+				dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+				operation:  wgpu::BlendOperation::Add,
+			},
+			false,
+		);
 		// Screen: Cs + Cd - Cs*Cd, exact on premultiplied values.
-		let comp_screen = comp("stencil comp screen", wgpu::BlendComponent {
-			src_factor: wgpu::BlendFactor::OneMinusDst,
-			dst_factor: wgpu::BlendFactor::One,
-			operation:  wgpu::BlendOperation::Add,
-		});
+		let comp_screen = comp(
+			"stencil comp screen",
+			wgpu::BlendComponent {
+				src_factor: wgpu::BlendFactor::OneMinusDst,
+				dst_factor: wgpu::BlendFactor::One,
+				operation:  wgpu::BlendOperation::Add,
+			},
+			false,
+		);
 		// Destination-out and plus act on alpha like on color.
 		let comp_both = |label: &str, both: wgpu::BlendComponent| {
 			pipeline(device, &PipelineDesc {
@@ -755,6 +834,7 @@ impl Raster {
 				blend: Some(wgpu::BlendState { color: both, alpha: both }),
 				topology: strip,
 				samples,
+				pathless: false,
 			})
 		};
 		// Destination-out: Cd*(1-as).
@@ -775,17 +855,50 @@ impl Raster {
 			dst_factor: wgpu::BlendFactor::One,
 			operation:  wgpu::BlendOperation::Add,
 		});
-		let prim = pipeline(device, &PipelineDesc {
-			label: "stencil prim",
-			layout: main_layout,
-			module: &prim_module,
-			vs: "vs_prim",
-			fs: "fs_prim",
-			format: TARGET_FORMAT,
-			blend: Some(over),
-			topology: strip,
-			samples,
-		});
+		let prim = |pathless| {
+			pipeline(device, &PipelineDesc {
+				label: if pathless {
+					"stencil prim pathless"
+				} else {
+					"stencil prim"
+				},
+				layout: main_layout,
+				module: &prim_module,
+				vs: "vs_prim",
+				fs: "fs_prim",
+				format: TARGET_FORMAT,
+				blend: Some(over),
+				topology: strip,
+				samples,
+				pathless,
+			})
+		};
+		#[cfg(target_os = "android")]
+		let prim_pathless = prim(true);
+		let prim = prim(false);
+		#[cfg(target_os = "android")]
+		let simple = |label, vs, fs| {
+			pipeline(device, &PipelineDesc {
+				label,
+				layout: main_layout,
+				module: &prim_module,
+				vs,
+				fs,
+				format: TARGET_FORMAT,
+				blend: Some(over),
+				topology: strip,
+				samples,
+				pathless: true,
+			})
+		};
+		#[cfg(target_os = "android")]
+		let text = simple("stencil text", "vs_prim", "fs_text");
+		#[cfg(target_os = "android")]
+		let rect = simple("stencil rect", "vs_prim", "fs_rect");
+		#[cfg(target_os = "android")]
+		let fill = simple("stencil fill", "vs_fill", "fs_fill");
+		#[cfg(target_os = "android")]
+		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
 		let filter = pipeline(device, &PipelineDesc {
 			label: "stencil filter",
 			layout: filter_layout,
@@ -796,10 +909,25 @@ impl Raster {
 			blend: None,
 			topology: wgpu::PrimitiveTopology::TriangleList,
 			samples,
+			pathless: false,
 		});
 		Self {
 			samples,
 			prim,
+			#[cfg(target_os = "android")]
+			prim_pathless,
+			#[cfg(target_os = "android")]
+			comp_pathless,
+			#[cfg(target_os = "android")]
+			comp_blit,
+			#[cfg(target_os = "android")]
+			text,
+			#[cfg(target_os = "android")]
+			rect,
+			#[cfg(target_os = "android")]
+			fill,
+			#[cfg(target_os = "android")]
+			shadow,
 			comp_normal,
 			comp_multiply,
 			comp_screen,
@@ -813,6 +941,20 @@ impl Raster {
 	pub(crate) const fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
 		match p {
 			Pipe::Prim => &self.prim,
+			#[cfg(target_os = "android")]
+			Pipe::PrimPathless => &self.prim_pathless,
+			#[cfg(target_os = "android")]
+			Pipe::CompPathless => &self.comp_pathless,
+			#[cfg(target_os = "android")]
+			Pipe::CompBlit => &self.comp_blit,
+			#[cfg(target_os = "android")]
+			Pipe::Text => &self.text,
+			#[cfg(target_os = "android")]
+			Pipe::Rect => &self.rect,
+			#[cfg(target_os = "android")]
+			Pipe::Fill => &self.fill,
+			#[cfg(target_os = "android")]
+			Pipe::Shadow => &self.shadow,
 			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
 			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,

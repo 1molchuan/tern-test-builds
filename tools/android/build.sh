@@ -123,13 +123,8 @@ unzip -q "$deps/$verifier" classes.jar 'res/*' -d "$work/verifier"
 # its network_security_config; the app manifest references this resource.
 cp -R "$work/verifier/res" "$work/res"
 
-# The launcher icon at three densities; the system scales the rest.
-icons=crates/tern/assets/icon/png
-for pair in mdpi:48 xhdpi:128 xxxhdpi:256; do
-	density=${pair%%:*} px=${pair##*:}
-	mkdir -p "$work/res/mipmap-$density"
-	cp "$icons/tern-$px.png" "$work/res/mipmap-$density/ic_launcher.png"
-done
+# Android 9+ uses adaptive vector layers; the launcher owns their mask and size.
+cp -R crates/tern/assets/icon/android/. "$work/res/"
 
 version=${TERN_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
 IFS=. read -r major minor patch <<<"${version%%[-+]*}"
