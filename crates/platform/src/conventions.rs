@@ -81,6 +81,23 @@ impl Held {
 	}
 }
 
+/// PC clipboard shortcuts when the host has no native Edit-menu handling.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+pub const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
+	use crate::input::vk;
+	if held.alt || held.meta {
+		return None;
+	}
+	match (key, held.ctrl, held.shift) {
+		(Key::Char('c' | 'C') | Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
+		(Key::Char('x' | 'X'), true, false) | (Key::Delete, false, true) => Some(EditCommand::Cut),
+		(Key::Char('v' | 'V'), true, false) | (Key::Other(vk::HELP), false, true) => {
+			Some(EditCommand::Paste)
+		},
+		_ => None,
+	}
+}
+
 /// What an unconsumed key-down means beyond [`Event::Key`](crate::Event::Key).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Binding {
@@ -348,6 +365,19 @@ mod tests {
 	const PLAIN: Held = Held { shift: false, ctrl: false, alt: false, meta: false };
 	const CTRL: Held = Held { ctrl: true, ..PLAIN };
 
+	#[test]
+	fn pc_clipboard_shortcuts_and_alternatives() {
+		use crate::input::vk;
+		let shift = Held { shift: true, ..PLAIN };
+		assert_eq!(clipboard_command(Key::Char('c'), CTRL), Some(EditCommand::Copy));
+		assert_eq!(clipboard_command(Key::Char('x'), CTRL), Some(EditCommand::Cut));
+		assert_eq!(clipboard_command(Key::Char('v'), CTRL), Some(EditCommand::Paste));
+		assert_eq!(clipboard_command(Key::Other(vk::HELP), CTRL), Some(EditCommand::Copy));
+		assert_eq!(clipboard_command(Key::Other(vk::HELP), shift), Some(EditCommand::Paste));
+		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
+		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
+		assert_eq!(clipboard_command(Key::Char('v'), Held { alt: true, ..CTRL }), None);
+	}
 	#[test]
 	fn pc_shortcut_key_is_ctrl_and_super_is_ctrl_modifier() {
 		let held = Held { ctrl: true, meta: true, ..PLAIN };

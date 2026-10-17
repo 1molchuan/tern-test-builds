@@ -44,7 +44,7 @@ export ANDROID_SERIAL=$serial
 
 adb install -r -t target/android/Tern.apk >/dev/null
 adb logcat -c
-adb shell am start -S -W -n so.stencil.tern/android.app.NativeActivity >/dev/null
+adb shell am start -S -W -n so.stencil.tern/so.stencil.platform.StencilActivity >/dev/null
 sleep "$wait"
 mkdir -p "$(dirname "$shot")"
 adb exec-out screencap -p >"$shot"

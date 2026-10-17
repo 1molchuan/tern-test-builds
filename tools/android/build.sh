@@ -13,9 +13,9 @@
 # the NDK's libc++_shared.so (profiles but dev strip its symbol table too,
 # keeping the dynamic symbols the loader needs; the unstripped library stays
 # at target/aarch64-linux-android/PROFILE/libstencil_tern.so for
-# llvm-symbolizer). A pinned D8 packages the native startup gate,
-# rustls-platform-verifier's Android trust manager and its Kotlin runtime
-# into classes.dex, and the APK is aligned and signed.
+# llvm-symbolizer). javac builds the NativeActivity's IME editor and startup
+# gate. A pinned D8 packages them with rustls-platform-verifier's Android trust
+# manager and its Kotlin runtime into classes.dex. The APK is aligned and signed.
 #
 # The manifest's version is $TERN_VERSION (the release, as package-tern.sh
 # sets it), else the workspace's; its version code MAJOR*10000+MINOR*100+PATCH.
@@ -135,12 +135,17 @@ sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" tools/android/Andr
 "$tools/aapt2" link -o "$work/unsigned.apk" -I "$platform/android.jar" \
 	--manifest "$work/AndroidManifest.xml" "$work/res.zip"
 
+# Keep NativeActivity's native surface/input queue; this Java subclass supplies
+# the real InputConnection for composing text and keyboard clipboard commits.
+mkdir -p "$work/java"
+javac -source 8 -target 8 -bootclasspath "$platform/android.jar:$tools/core-lambda-stubs.jar" -d "$work/java" \
+	crates/platform/src/android/Startup.java \
+	crates/platform/src/android/java/so/stencil/platform/StencilActivity.java
+jar cf "$work/stencil-platform.jar" -C "$work/java" .
+
 mkdir -p "$work/apk/lib/arm64-v8a"
-javac --release 8 -cp "$platform/android.jar" -d "$work/java" \
-	crates/platform/src/android/Startup.java
-jar cf "$work/startup.jar" -C "$work/java" .
 java -cp "$deps/$r8" com.android.tools.r8.D8 --release --min-api "$ANDROID_API" --lib "$platform/android.jar" \
-	--output "$work/apk" "$work/startup.jar" "$work/verifier/classes.jar" "$deps/$kotlin"
+	--output "$work/apk" "$work/stencil-platform.jar" "$work/verifier/classes.jar" "$deps/$kotlin"
 "$ANDROID_NDK_TOOLCHAIN/bin/llvm-strip" "$strip" \
 	-o "$work/apk/lib/arm64-v8a/libtern.so" "target/$target/$profile/libstencil_tern.so"
 # The C++ runtime the C++ dependencies (Luau, SQLite's tooling) link to.

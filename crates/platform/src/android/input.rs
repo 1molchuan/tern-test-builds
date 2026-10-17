@@ -180,6 +180,35 @@ fn modifiers(meta: MetaState) -> Modifiers {
 	held(meta).modifiers(Keymap::Pc)
 }
 
+/// A key explicitly sent by an IME, kept in order with its text commits.
+pub(super) struct VirtualKey {
+	pub code:   Keycode,
+	pub meta:   MetaState,
+	pub typed:  Option<char>,
+	pub down:   bool,
+	pub repeat: bool,
+}
+
+/// The platform-independent parts of either Android key source.
+struct Stroke {
+	key:       VirtualKey,
+	scan:      u32,
+	unshifted: Option<char>,
+}
+
+/// Dispatches an IME key through the same shortcuts and editing rules as
+/// a physical key, without putting it behind a second input queue.
+pub(super) fn virtual_key(
+	state: &State,
+	key: VirtualKey,
+	dispatch: impl FnMut(Event) -> bool,
+) -> bool {
+	let unshifted = (!key.meta.shift_on() && !key.meta.caps_lock_on())
+		.then_some(key.typed)
+		.flatten();
+	stroke(state, Stroke { key, scan: 0, unshifted }, dispatch)
+}
+
 /// Handles key event `event`, dispatching through `dispatch`: the
 /// [`Event::Key`] first, then (unconsumed) the window menu's accelerators,
 /// the editing conventions and, with text input on, the character it types.
@@ -188,7 +217,7 @@ pub fn key(
 	state: &State,
 	activity: &AndroidApp,
 	event: &KeyEvent<'_>,
-	mut dispatch: impl FnMut(Event) -> bool,
+	dispatch: impl FnMut(Event) -> bool,
 ) -> bool {
 	let down = match event.action() {
 		KeyAction::Down => true,
@@ -197,13 +226,38 @@ pub fn key(
 	};
 	let code = event.key_code();
 	let meta = event.meta_state();
+	let typed = character(activity, event, meta);
+	let unshifted = if meta.shift_on() || meta.caps_lock_on() {
+		None
+	} else {
+		character(activity, event, MetaState(0))
+	};
+	stroke(
+		state,
+		Stroke {
+			key: VirtualKey { code, meta, typed, down, repeat: event.repeat_count() > 0 },
+			scan: u32::try_from(event.scan_code()).unwrap_or_default(),
+			unshifted,
+		},
+		dispatch,
+	)
+}
+
+/// Delivers the raw key first; only an untaken key becomes text or a menu.
+fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool) -> bool {
+	let Stroke { key: VirtualKey { code, meta, typed, down, repeat }, scan, unshifted } = stroke;
 	let held = held(meta);
 	let mods = held.modifiers(Keymap::Pc);
-	let typed = character(activity, event, meta);
-	let Some(key) = named(code).or_else(|| typed.map(Key::Char)) else {
+	// Ctrl+letter can type a control code, which is not the key's shortcut
+	// identity.
+	let Some(key) = named(code).or_else(|| {
+		typed
+			.filter(|ch| !ch.is_control())
+			.or(unshifted)
+			.map(Key::Char)
+	}) else {
 		return false;
 	};
-	let scan = u32::try_from(event.scan_code()).unwrap_or_default();
 	let (code_vk, us_unshifted) = vk::us_physical(key);
 	let physical = keycodes::from_evdev(scan)
 		.map(keycodes::pc_roles)
@@ -211,13 +265,12 @@ pub fn key(
 	let unshifted = if meta.shift_on() || meta.caps_lock_on() {
 		None
 	} else {
-		character(activity, event, MetaState(0)).or(us_unshifted)
+		unshifted.or(us_unshifted)
 	};
 	let chars = typed
 		.filter(|ch| !ch.is_control())
 		.or_else(|| conventions::named_characters(key))
 		.map_or_else(String::new, String::from);
-	let repeat = event.repeat_count() > 0;
 	let consumed =
 		dispatch(Event::Key { key, code: physical, unshifted, chars, mods, repeat, down });
 	if !down || consumed {
@@ -233,6 +286,9 @@ pub fn key(
 			},
 		};
 		return true;
+	}
+	if let Some(command) = conventions::clipboard_command(chord, held) {
+		return dispatch(Event::Command(command));
 	}
 	let text_input = if state.caret.get().is_some() {
 		TextInput::On

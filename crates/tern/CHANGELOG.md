@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 - Smoother scrolling in agent chats and sidebar opening and closing on high-refresh displays
 - The app icon matches the launcher's size and shape and supports themed icons
 - Cold launches no longer flash back to the home screen before Tern appears
+- Copying and pasting text works, including pasting from the on-screen keyboard
 
 ## 0.9.2
 

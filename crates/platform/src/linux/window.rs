@@ -923,7 +923,7 @@ impl Win {
 			},
 			None => {},
 		}
-		if let Some(command) = clipboard_command(chord, held) {
+		if let Some(command) = conventions::clipboard_command(chord, held) {
 			self.dispatch(Event::Command(command));
 			return;
 		}
@@ -1393,36 +1393,9 @@ const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 	}
 }
 
-/// The clipboard key equivalents of X11 and GTK: Ctrl+C/X/V, Ctrl+Insert
-/// (copy), Shift+Insert (paste) and Shift+Delete (cut).
-const fn clipboard_command(key: Key, held: Held) -> Option<EditCommand> {
-	if held.alt || held.meta {
-		return None;
-	}
-	match (key, held.ctrl, held.shift) {
-		(Key::Char('c' | 'C') | Key::Other(vk::HELP), true, false) => Some(EditCommand::Copy),
-		(Key::Char('x' | 'X'), true, false) | (Key::Delete, false, true) => Some(EditCommand::Cut),
-		(Key::Char('v' | 'V'), true, false) | (Key::Other(vk::HELP), false, true) => {
-			Some(EditCommand::Paste)
-		},
-		_ => None,
-	}
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn insert_and_delete_keys_reach_the_clipboard() {
-		let ctrl = Held { ctrl: true, ..Held::default() };
-		let shift = Held { shift: true, ..Held::default() };
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), ctrl), Some(EditCommand::Copy));
-		assert_eq!(clipboard_command(Key::Other(vk::HELP), shift), Some(EditCommand::Paste));
-		assert_eq!(clipboard_command(Key::Delete, shift), Some(EditCommand::Cut));
-		assert_eq!(clipboard_command(Key::Char('c'), shift), None, "Shift+C types a C");
-		assert_eq!(clipboard_command(Key::Char('v'), Held { alt: true, ..ctrl }), None);
-	}
 
 	#[test]
 	fn high_resolution_wheel_steps_scroll_their_fraction_of_a_notch() {

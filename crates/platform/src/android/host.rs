@@ -176,17 +176,17 @@ impl Host {
 	/// No-op: there is no titlebar.
 	pub const fn titlebar_double_click(&mut self) {}
 
-	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
-	/// characters of key presses arrive as [`Event::Text`](crate::Event::Text),
-	/// and the software keyboard shows once a finger taps ([`Self::tapped`]);
-	/// blurring hides it.
+	/// Focuses (`Some`) or blurs (`None`) the Android input connection.
+	/// Keyboard commits arrive as [`Event::Text`](crate::Event::Text), and
+	/// compositions as [`Event::Preedit`](crate::Event::Preedit). A finger
+	/// tap shows the software keyboard; blurring hides it.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		let caret = input.map(|input| input.caret);
 		let was = self.state.caret.replace(caret);
 		if caret.is_none() || was.is_none() {
 			self.state.touched.set(false);
 		}
-		self.state.sync_keyboard();
+		self.state.sync_keyboard(false);
 	}
 
 	/// A finger or pen tapped (a press that clicked, reported after the text
@@ -195,7 +195,7 @@ impl Host {
 	pub fn tapped(&mut self, kind: crate::PointerKind) {
 		if kind == crate::PointerKind::Touch {
 			self.state.touched.set(true);
-			self.state.sync_keyboard();
+			self.state.sync_keyboard(true);
 		}
 	}
 
@@ -277,31 +277,41 @@ impl Host {
 		0.0
 	}
 
-	/// Always `None`: the clipboard is not reached yet.
-	pub const fn clipboard_text(&self) -> Option<String> {
-		None
+	/// The first Android clipboard item's coerced text. An empty string is
+	/// distinct from an absent clip; unavailable or denied reads return `None`.
+	pub fn clipboard_text(&self) -> Option<String> {
+		super::clipboard::text(&self.state.activity)
 	}
 
-	/// No-op: see [`Self::clipboard_text`].
-	pub const fn set_clipboard_text(&mut self, _text: &str) {}
+	/// Replaces the Android primary clip with plain text, including empty text.
+	pub fn set_clipboard_text(&mut self, text: &str) {
+		super::clipboard::set_text(&self.state.activity, text);
+	}
 
-	/// Empty: see [`Self::clipboard_text`].
+	/// The first Android clipboard item's text and HTML. Images, files and
+	/// arbitrary provider-backed formats are not transferred.
 	pub fn clipboard(&self) -> ClipboardData {
-		ClipboardData::default()
+		super::clipboard::read(&self.state.activity)
 	}
 
-	/// Empty: see [`Self::clipboard_text`].
-	pub const fn clipboard_types(&self) -> Vec<String> {
-		Vec::new()
+	/// The actual primary clip's MIME types, including unsupported formats.
+	pub fn clipboard_types(&self) -> Vec<String> {
+		super::clipboard::types(&self.state.activity)
 	}
 
-	/// Empty: see [`Self::clipboard_text`].
-	pub const fn clipboard_flavors(&self, _types: &[&str]) -> Vec<(String, Vec<u8>)> {
-		Vec::new()
+	/// Requested, advertised `text/plain` and `text/html` values as UTF-8,
+	/// in clipboard MIME order. Unsupported or unreadable values are omitted.
+	pub fn clipboard_flavors(&self, types: &[&str]) -> Vec<(String, Vec<u8>)> {
+		super::clipboard::flavors(&self.state.activity, types)
 	}
 
-	/// No-op: see [`Self::clipboard_text`].
-	pub const fn set_clipboard(&mut self, _data: &ClipboardData) {}
+	/// Writes text and HTML together; equivalent UTF-8 custom flavors are
+	/// accepted when the standard fields are absent. Empty data clears the
+	/// primary clip. Images, files and other custom flavors are ignored and
+	/// logged; unsupported-only data leaves the existing clip unchanged.
+	pub fn set_clipboard(&mut self, data: &ClipboardData) {
+		super::clipboard::write(&self.state.activity, data);
+	}
 
 	/// Always `false`: the system's animation scale is not read yet.
 	pub const fn reduce_motion(&self) -> bool {

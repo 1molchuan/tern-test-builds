@@ -14,21 +14,26 @@
 //! Input: fingers and styluses are touch and pen pointers through the iOS
 //! host's gesture recognizer (a second finger pinches or swipes unless the
 //! document asked for raw touches), a mouse is the mouse, its wheel
-//! scrolls. Keys arrive with their evdev scan codes mapped to `kVK_*` codes
-//! as on Linux, under the PC keymap; Back is Escape. Text comes from the
-//! characters of key presses (the software keyboard's included). There is
-//! no clipboard, menu sheet, dialog, notification, web view or
+//! scrolls. Hardware keys arrive with their evdev scan codes mapped to
+//! `kVK_*` codes as on Linux, under the PC keymap; Back is Escape. The
+//! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
+//! for IME commits, composition and editing actions. Its composing buffer
+//! mirrors only uncommitted text, not the native document. The system
+//! clipboard carries text and HTML through `ClipboardManager`.
+//! There is no native menu sheet, dialog, notification, web view or
 //! accessibility adapter yet. The back camera streams through camera2
 //! ([`crate::camera`]).
 
 pub mod associations;
 mod boot;
 pub(crate) mod camera;
+mod clipboard;
 mod frame;
 #[path = "../ios/gesture.rs"]
 #[allow(dead_code, reason = "Apple Pencil's helpers have no use on Android")]
 mod gesture;
 mod host;
+mod ime;
 mod input;
 pub mod secrets;
 pub mod spelling;
@@ -137,6 +142,10 @@ pub(crate) struct State {
 	starting:      Cell<bool>,
 	/// When a timed frame is due ([`now`]'s clock).
 	due:           Cell<Option<f64>>,
+	/// The activity's window has input focus.
+	focused:       Cell<bool>,
+	/// The Java input connection and its ordered edits.
+	ime:           ime::Ime,
 	/// The caret while text input is on.
 	caret:         Cell<Option<Rect>>,
 	/// The software keyboard is shown.
@@ -163,6 +172,7 @@ impl State {
 	/// The state of `activity` before its window exists.
 	fn new(activity: AndroidApp) -> Self {
 		Self {
+			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
 			activity,
 			window: RefCell::new(None),
 			size: Cell::new(Size::default()),
@@ -175,6 +185,7 @@ impl State {
 			frame: Cell::new(false),
 			starting: Cell::new(true),
 			due: Cell::new(None),
+			focused: Cell::new(false),
 			caret: Cell::new(None),
 			keyboard: Cell::new(false),
 			touched: Cell::new(false),
@@ -195,16 +206,12 @@ impl State {
 
 	/// Shows or hides the software keyboard as text input and taps ask:
 	/// shown once a finger tapped while text input is on.
-	fn sync_keyboard(&self) {
-		let show = self.caret.get().is_some() && (self.keyboard.get() || self.touched.get());
-		if show == self.keyboard.get() {
-			return;
-		}
+	fn sync_keyboard(&self, tapped: bool) {
+		let enabled = self.focused.get() && self.caret.get().is_some();
+		let show = enabled && (self.keyboard.get() || self.touched.get());
 		self.keyboard.set(show);
-		if show {
-			self.activity.show_soft_input(true);
-		} else {
-			self.activity.hide_soft_input(false);
+		if self.ime.sync(&self.activity, enabled, show, tapped) {
+			self.post(Event::Preedit { text: String::new(), cursor: None });
 		}
 	}
 
@@ -332,6 +339,7 @@ impl Looper {
 			self.app.wake(&mut self.host);
 		}
 		self.input(&activity);
+		self.text_input();
 		self.deliver_posted();
 		if !self.drawable() {
 			self.frames.take();
@@ -410,9 +418,13 @@ impl Looper {
 				}
 			},
 			MainEvent::GainedFocus => {
+				self.state.focused.set(true);
+				self.state.sync_keyboard(false);
 				self.dispatch(Event::WindowFocus(true));
 			},
 			MainEvent::LostFocus => {
+				self.state.focused.set(false);
+				self.state.sync_keyboard(false);
 				self.dispatch(Event::WindowFocus(false));
 			},
 			MainEvent::LowMemory => tracing::warn!("low memory"),
@@ -524,6 +536,52 @@ impl Looper {
 		}
 	}
 
+	/// The IME's commits, compositions and explicit keys, in one FIFO.
+	fn text_input(&mut self) {
+		while let Some(edit) = self.state.ime.next() {
+			match edit {
+				ime::Edit::Text(text) => {
+					if self.state.ime.composing.replace(false) {
+						self.dispatch(Event::Preedit { text: String::new(), cursor: None });
+					}
+					if !text.is_empty() {
+						self.dispatch(Event::Text(text));
+					}
+				},
+				ime::Edit::Preedit { text, cursor } => {
+					let composing = !text.is_empty();
+					self.state.ime.composing.set(composing);
+					self.dispatch(Event::Preedit { text, cursor: composing.then_some(cursor) });
+				},
+				ime::Edit::Delete { before, after } => {
+					use android_activity::input::{Keycode, MetaState};
+					for (code, count) in [(Keycode::Del, before), (Keycode::ForwardDel, after)] {
+						for _ in 0..count {
+							for down in [true, false] {
+								let key = input::VirtualKey {
+									code,
+									meta: MetaState(0),
+									typed: None,
+									down,
+									repeat: false,
+								};
+								let state = Rc::clone(&self.state);
+								input::virtual_key(&state, key, |event| self.dispatch(event));
+							}
+						}
+					}
+				},
+				ime::Edit::Command(command) => {
+					self.dispatch(Event::Command(command));
+				},
+				ime::Edit::Key(key) => {
+					let state = Rc::clone(&self.state);
+					input::virtual_key(&state, key, |event| self.dispatch(event));
+				},
+			}
+		}
+	}
+
 	/// Handles the input events waiting in the activity's queue.
 	fn input(&mut self, activity: &AndroidApp) {
 		let Ok(mut events) = activity.input_events_iter() else {
@@ -535,6 +593,7 @@ impl Looper {
 	/// Handles one input event; whether the app took it (an untaken key
 	/// goes on to the system: Back leaves the app).
 	fn input_event(&mut self, activity: &AndroidApp, event: &InputEvent<'_>) -> InputStatus {
+		self.text_input();
 		let taken = match event {
 			InputEvent::MotionEvent(motion) => {
 				for (event, time) in input::motion(&self.state, motion) {
