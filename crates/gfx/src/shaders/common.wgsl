@@ -5,8 +5,9 @@
 // single-sample targets, `sample` under MSAA, where the edge-coverage
 // varyings are evaluated (and shaded) per sample.
 
-// Ordinary mobile UI clips are rounded rectangles. Keep the general path
-// coverage arrays and ShapeSet machinery out of those fragment programs.
+// Most UI draws clip to rounded rectangles only. The pathless pipelines set
+// both false so retained-path coverage and ShapeSet clips compile out; the
+// planner picks them only when no such record can reach the shader.
 override RETAINED_PATHS: bool = true;
 override SHAPE_CLIPS: bool = true;
 

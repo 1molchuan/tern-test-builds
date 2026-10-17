@@ -863,16 +863,9 @@ impl Gpu {
 					& (wgpu::Features::TIMESTAMP_QUERY
 						| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
 				required_limits: adapter.limits(),
-				// Desktop-sized heap growth stalls Android's unified-memory
-				// allocator. Bound each increment; larger resources still get
-				// dedicated allocations, and render targets remain pooled.
-				memory_hints: if cfg!(target_os = "android") {
-					wgpu::MemoryHints::Manual {
-						suballocated_device_memory_block_size: 4 * 1024 * 1024..8 * 1024 * 1024,
-					}
-				} else {
-					wgpu::MemoryHints::default()
-				},
+				// A UI renderer's working set is small; `Performance` sizes
+				// 128-256 MB blocks for games (Vulkan/DX12 read it, Metal not).
+				memory_hints: wgpu::MemoryHints::MemoryUsage,
 				..Default::default()
 			})
 			.await?;

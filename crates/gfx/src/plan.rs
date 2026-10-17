@@ -1246,11 +1246,8 @@ impl Canvas {
 			};
 			let idx = self.comps.len() as u32;
 			self.comps.push(comp);
-			#[cfg(target_os = "android")]
-			let pipe = Pipe::CompPathless;
-			#[cfg(not(target_os = "android"))]
-			let pipe = Pipe::Comp(BlendMode::Normal);
-			append_draw(&mut draws, pipe, s.target, idx..idx + 1);
+			// No shape, no clip: never a ShapeSet or retained path.
+			append_draw(&mut draws, Pipe::CompPathless, s.target, idx..idx + 1);
 		}
 		for seg in &parent.segs {
 			if let Seg::Draws(parent_draws) = seg {
@@ -1445,8 +1442,8 @@ impl Canvas {
 
 	/// Drops only clip links whose fully covered interior contains the whole
 	/// draw quad. Keep the antialiased edge and rounded corners out of that
-	/// interior; paths and ShapeSets remain on the ordinary clip walk.
-	#[cfg(target_os = "android")]
+	/// interior; paths and `ShapeSet`s remain on the ordinary clip walk. `pad`
+	/// is the antialiasing reach in logical px.
 	fn clip_for_quad(data: &[[f32; 4]], mut clip: u32, quad: &[f32; 4], pad: f32) -> u32 {
 		while clip != NONE {
 			let at = clip as usize;
@@ -1476,9 +1473,8 @@ impl Canvas {
 		clip
 	}
 
-	/// Rounded-rect clips need neither retained-path coverage nor ShapeSets.
+	/// Rounded-rect clips need neither retained-path coverage nor `ShapeSet`s.
 	/// Links only point backward, as in the shader's clip walk.
-	#[cfg(target_os = "android")]
 	fn pathless_clip(&self, mut clip: u32) -> bool {
 		while clip != NONE {
 			let record = self.data[clip as usize + 3];
@@ -1493,124 +1489,51 @@ impl Canvas {
 		true
 	}
 
-	#[cfg(target_os = "android")]
-	fn prim_pipe(&self, kind: u32, clip: u32, paint: u32) -> Pipe {
+	/// [`Pipe::Prim`] for a retained path or under a path or `ShapeSet` clip,
+	/// else [`Pipe::PrimPathless`].
+	fn prim_pipe(&self, kind: u32, clip: u32) -> Pipe {
 		if kind != kind::PATH && self.pathless_clip(clip) {
-			match kind {
-				kind::RRECT if paint == NONE => Pipe::Rect,
-				kind::SHADOW => Pipe::Shadow,
-				_ => Pipe::PrimPathless,
-			}
+			Pipe::PrimPathless
 		} else {
 			Pipe::Prim
 		}
 	}
 
-	#[cfg(target_os = "android")]
-	fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
+	/// [`Pipe::CompPathless`] for a normal-blend composite whose shape and
+	/// clips are rounded rects, else `pipe`.
+	fn comp_pipe(&self, pipe: Pipe, comp: &Comp) -> Pipe {
 		if pipe == Pipe::Comp(BlendMode::Normal)
 			&& (comp.params[2] < 0.0 || self.pathless_clip(comp.params[2] as u32))
 			&& comp.shape[2] >= 0.0
 		{
-			if self.blit_comp(surf, comp) {
-				Pipe::CompBlit
-			} else {
-				Pipe::CompPathless
-			}
+			Pipe::CompPathless
 		} else {
 			pipe
 		}
 	}
 
-	/// A whole, pixel-aligned raster needs no geometric edge coverage. Keep
-	/// fractional transforms, masks, rounded clips and MSAA on the general path.
-	#[cfg(target_os = "android")]
-	fn blit_comp(&self, surf: &Surf, c: &Comp) -> bool {
-		if c.params[1] != 0.0
-			|| c.params[3] != 0.0
-			|| self.globals[surf.globals as usize / SLOT as usize].edge != 1.0
-		{
-			return false;
-		}
-		let translation = Mat4::from_translation(glam::Vec3::new(c.m[12], c.m[13], 0.0));
-		if c.m != translation.to_cols_array() {
-			return false;
-		}
-		let contains = |outer: [f32; 4], inner: [f32; 4]| {
-			(0..2).all(|a| outer[a] <= inner[a] && outer[a] + outer[a + 2] >= inner[a] + inner[a + 2])
-		};
-		if !contains(c.quad, c.src) {
-			return false;
-		}
-		if c.shape[2] > 0.0 && (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !contains(c.shape, c.src)) {
-			return false;
-		}
-		let bounds = [c.src[0] + c.m[12], c.src[1] + c.m[13], c.src[2], c.src[3]];
-		for axis in 0..2 {
-			let lo = (bounds[axis] - surf.origin[axis]) * surf.scale;
-			let hi = (bounds[axis] + bounds[axis + 2] - surf.origin[axis]) * surf.scale;
-			if lo.fract() != 0.0 || hi.fract() != 0.0 {
-				return false;
-			}
-		}
-		let mut clip = if c.params[2] < 0.0 {
-			NONE
-		} else {
-			c.params[2] as u32
-		};
-		while clip != NONE {
-			let at = clip as usize;
-			let record = self.data[at + 3];
-			if record[0] > 0.5
-				|| self.data[at + 1] != [0.0; 4]
-				|| self.data[at + 2] != [0.0; 4]
-				|| !contains(self.data[at], bounds)
-			{
-				return false;
-			}
-			if record[1] < 0.0 || record[1] as u32 >= clip {
-				break;
-			}
-			clip = record[1] as u32;
-		}
-		true
+	/// Antialiasing reach of a clip edge on `surf`, in logical px: a pixel
+	/// plus the edge ramp ([`Self::clip_for_quad`]'s `pad`).
+	fn clip_pad(&self, surf: &Surf) -> f32 {
+		(1.0
+			+ self.globals[surf.globals as usize / SLOT as usize]
+				.edge
+				.recip())
+			/ surf.scale
 	}
 
 	fn push_prim(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex) {
-		p.clip = surf.clip_idx();
-		#[cfg(target_os = "android")]
-		{
-			let edge = self.globals[surf.globals as usize / SLOT as usize].edge;
-			p.clip =
-				Self::clip_for_quad(&self.data, p.clip, &p.quad, (1.0 + edge.recip()) / surf.scale);
-		}
+		let pad = self.clip_pad(surf);
+		p.clip = Self::clip_for_quad(&self.data, surf.clip_idx(), &p.quad, pad);
 		surf.touch(Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]));
 		let idx = self.prims.len() as u32;
-		#[cfg(target_os = "android")]
-		let pipe = self.prim_pipe(p.kind, p.clip, p.paint);
-		#[cfg(target_os = "android")]
-		let pipe = if pipe == Pipe::Rect && p.p0 == [0.0; 4] {
-			Pipe::Fill
-		} else {
-			pipe
-		};
-		#[cfg(not(target_os = "android"))]
-		let pipe = Pipe::Prim;
+		let pipe = self.prim_pipe(p.kind, p.clip);
 		self.prims.push(p);
 		surf.add_draw(pipe, tex, idx..idx + 1);
 	}
 
 	fn push_comp(&mut self, surf: &mut Surf, comp: Comp, pipe: Pipe, tex: Tex) {
-		#[cfg(target_os = "android")]
-		let pipe = self.comp_pipe(surf, pipe, &comp);
-		#[cfg(target_os = "android")]
-		let mut comp = comp;
-		#[cfg(target_os = "android")]
-		if pipe == Pipe::CompBlit {
-			// Integer source edges give the padded AA fringe zero coverage.
-			// Omit it rather than sampling clamped edge texels outside the source.
-			comp.quad = comp.src;
-		}
+		let pipe = self.comp_pipe(pipe, &comp);
 		let m = Mat4::from_cols_array(&comp.m);
 		let quad = Rect::new(comp.quad[0], comp.quad[1], comp.quad[2], comp.quad[3]);
 		surf.touch(project_bounds(&m, &quad).unwrap_or(surf.bounds));
@@ -2081,24 +2004,9 @@ impl Canvas {
 		}
 		let vis = surf.visible();
 		let clip = surf.clip_idx();
-		#[cfg(target_os = "android")]
-		let clip_pad = (1.0
-			+ self.globals[surf.globals as usize / SLOT as usize]
-				.edge
-				.recip())
-			/ scale;
-		#[cfg(target_os = "android")]
-		let pipe = if paint_idx == NONE
-			&& effects.is_none()
-			&& scale == surf.glyph_scale
-			&& self.pathless_clip(clip)
-		{
-			Pipe::Text
-		} else {
-			self.prim_pipe(kind::GLYPH, clip, paint_idx)
-		};
-		#[cfg(not(target_os = "android"))]
-		let pipe = Pipe::Prim;
+		let pad = self.clip_pad(surf);
+		// Glyphs drop clip links individually, so the whole chain decides.
+		let pipe = self.prim_pipe(kind::GLYPH, clip);
 		let start = self.prims.len() as u32;
 		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), surf.anchor)));
 		let epoch = sh.atlas.epoch();
@@ -2108,11 +2016,7 @@ impl Canvas {
 				.prims
 				.extend_from_slice(&self.prev_prims[run.prims.start as usize..run.prims.end as usize]);
 			for p in &mut self.prims[start as usize..] {
-				p.clip = clip;
-				#[cfg(target_os = "android")]
-				{
-					p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, clip_pad);
-				}
+				p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, pad);
 				p.paint = paint_idx;
 			}
 			// Its pages were marked used by the prepass (`Canvas::prepare`).
@@ -2193,11 +2097,7 @@ impl Canvas {
 			p.p1 = [slot.x as f32, slot.y as f32, slot.w as f32, slot.h as f32];
 			p.color = color;
 			p.paint = paint_idx;
-			p.clip = clip;
-			#[cfg(target_os = "android")]
-			{
-				p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, clip_pad);
-			}
+			p.clip = Self::clip_for_quad(&self.data, clip, &p.quad, pad);
 			bounds = Some(bounds.map_or(quad, |r| r.union(&quad)));
 			self.prims.push(p);
 		}

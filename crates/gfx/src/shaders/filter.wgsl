@@ -28,8 +28,8 @@ fn copy_pixel(q: vec2i) -> vec4f {
 	return textureLoad(src, q - origin, 0);
 }
 
-// Presentation only copies pixels. Keep the large filter shader's register
-// requirements out of the full-screen mobile pass.
+// COPY and COPY_OFFSET alone, for the full-screen presentation blit: keeps
+// the large filter shader's register requirements out of that pass.
 @fragment
 fn fs_copy(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 	return copy_pixel(vec2i(pos.xy));

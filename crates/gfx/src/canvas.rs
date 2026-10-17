@@ -1504,13 +1504,7 @@ impl Canvas {
 	/// the original quad: trimming its vertices changes interpolation rounding
 	/// at gradient-mask hard stops. Rounded edges still use shader coverage.
 	fn composite_scissor(&self, draw: &Draw, g: &Globals, scissor: [u32; 4]) -> [u32; 4] {
-		match draw.pipe {
-			Pipe::Comp(_) => {},
-			#[cfg(target_os = "android")]
-			Pipe::CompPathless | Pipe::CompBlit => {},
-			_ => return scissor,
-		}
-		if g.edge <= 0.0 {
+		if !matches!(draw.pipe, Pipe::Comp(_) | Pipe::CompPathless) || g.edge <= 0.0 {
 			return scissor;
 		}
 		let end = [scissor[0] + scissor[2], scissor[1] + scissor[3]];

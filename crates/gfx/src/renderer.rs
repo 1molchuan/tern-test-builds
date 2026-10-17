@@ -82,29 +82,15 @@ pub enum Tex {
 pub enum Pipe {
 	/// The primitive uber-shader.
 	Prim,
-	/// Android's primitive shader without retained-path fill/clip machinery.
-	#[cfg(target_os = "android")]
+	/// The primitive uber-shader specialized for draws without retained paths
+	/// or `ShapeSet` clips, so most UI fragments skip that coverage machinery.
 	PrimPathless,
-	/// Android's solid, untransformed atlas text without unrelated primitives.
-	#[cfg(target_os = "android")]
-	Text,
-	/// Android's solid rounded boxes and borders.
-	#[cfg(target_os = "android")]
-	Rect,
-	/// Android's solid rounded fill, without border-pattern machinery.
-	#[cfg(target_os = "android")]
-	Fill,
-	/// Android's analytic box shadows without unrelated primitive machinery.
-	#[cfg(target_os = "android")]
-	Shadow,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
-	/// Android's normal composite without retained-path clip machinery.
-	#[cfg(target_os = "android")]
+	/// Normal-blend composite whose shape and clips are rounded rects (no
+	/// `ShapeSet` or retained path): the common layer composite, specialized
+	/// like [`Pipe::PrimPathless`].
 	CompPathless,
-	/// Pixel-aligned mobile composites wholly inside their clips.
-	#[cfg(target_os = "android")]
-	CompBlit,
 }
 
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
@@ -322,21 +308,9 @@ impl FreeImages {
 pub struct Raster {
 	pub(crate) samples: u32,
 	prim:               wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
 	prim_pathless:      wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	comp_pathless:      wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	comp_blit:          wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	text:               wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	rect:               wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	fill:               wgpu::RenderPipeline,
-	#[cfg(target_os = "android")]
-	shadow:             wgpu::RenderPipeline,
 	comp_normal:        wgpu::RenderPipeline,
+	comp_pathless:      wgpu::RenderPipeline,
 	comp_multiply:      wgpu::RenderPipeline,
 	comp_screen:        wgpu::RenderPipeline,
 	comp_knockout:      wgpu::RenderPipeline,
@@ -570,7 +544,8 @@ struct PipelineDesc<'a> {
 	blend:    Option<wgpu::BlendState>,
 	topology: wgpu::PrimitiveTopology,
 	samples:  u32,
-	/// Specialize complex clip coverage out of ordinary mobile UI draws.
+	/// Specializes retained-path and `ShapeSet` coverage out of the fragment
+	/// shader (`RETAINED_PATHS`/`SHAPE_CLIPS` false) for rounded-rect draws.
 	pathless: bool,
 }
 
@@ -709,11 +684,7 @@ impl Pipelines {
 				layout: filter_layout,
 				module: filter_module,
 				vs: "vs_full",
-				fs: if cfg!(target_os = "android") {
-					"fs_copy"
-				} else {
-					"fs_filter"
-				},
+				fs: "fs_copy",
 				format,
 				blend: None,
 				topology: wgpu::PrimitiveTopology::TriangleList,
@@ -769,16 +740,8 @@ impl Raster {
 				label,
 				layout: main_layout,
 				module: &comp_module,
-				vs: if pathless {
-					"vs_comp_mobile"
-				} else {
-					"vs_comp"
-				},
-				fs: if pathless {
-					"fs_comp_mobile"
-				} else {
-					"fs_comp"
-				},
+				vs: "vs_comp",
+				fs: "fs_comp",
 				format: TARGET_FORMAT,
 				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
 				topology: strip,
@@ -787,21 +750,7 @@ impl Raster {
 			})
 		};
 		let comp_normal = comp("stencil comp normal", over.color, false);
-		#[cfg(target_os = "android")]
 		let comp_pathless = comp("stencil comp pathless", over.color, true);
-		#[cfg(target_os = "android")]
-		let comp_blit = pipeline(device, &PipelineDesc {
-			label: "stencil comp blit",
-			layout: main_layout,
-			module: &comp_module,
-			vs: "vs_comp_mobile",
-			fs: "fs_comp_blit",
-			format: TARGET_FORMAT,
-			blend: Some(over),
-			topology: strip,
-			samples,
-			pathless: true,
-		});
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
 		let comp_multiply = comp(
 			"stencil comp multiply",
@@ -873,32 +822,8 @@ impl Raster {
 				pathless,
 			})
 		};
-		#[cfg(target_os = "android")]
 		let prim_pathless = prim(true);
 		let prim = prim(false);
-		#[cfg(target_os = "android")]
-		let simple = |label, vs, fs| {
-			pipeline(device, &PipelineDesc {
-				label,
-				layout: main_layout,
-				module: &prim_module,
-				vs,
-				fs,
-				format: TARGET_FORMAT,
-				blend: Some(over),
-				topology: strip,
-				samples,
-				pathless: true,
-			})
-		};
-		#[cfg(target_os = "android")]
-		let text = simple("stencil text", "vs_prim", "fs_text");
-		#[cfg(target_os = "android")]
-		let rect = simple("stencil rect", "vs_prim", "fs_rect");
-		#[cfg(target_os = "android")]
-		let fill = simple("stencil fill", "vs_fill", "fs_fill");
-		#[cfg(target_os = "android")]
-		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
 		let filter = pipeline(device, &PipelineDesc {
 			label: "stencil filter",
 			layout: filter_layout,
@@ -914,21 +839,9 @@ impl Raster {
 		Self {
 			samples,
 			prim,
-			#[cfg(target_os = "android")]
 			prim_pathless,
-			#[cfg(target_os = "android")]
-			comp_pathless,
-			#[cfg(target_os = "android")]
-			comp_blit,
-			#[cfg(target_os = "android")]
-			text,
-			#[cfg(target_os = "android")]
-			rect,
-			#[cfg(target_os = "android")]
-			fill,
-			#[cfg(target_os = "android")]
-			shadow,
 			comp_normal,
+			comp_pathless,
 			comp_multiply,
 			comp_screen,
 			comp_knockout,
@@ -941,21 +854,9 @@ impl Raster {
 	pub(crate) const fn pipeline(&self, p: Pipe) -> &wgpu::RenderPipeline {
 		match p {
 			Pipe::Prim => &self.prim,
-			#[cfg(target_os = "android")]
 			Pipe::PrimPathless => &self.prim_pathless,
-			#[cfg(target_os = "android")]
-			Pipe::CompPathless => &self.comp_pathless,
-			#[cfg(target_os = "android")]
-			Pipe::CompBlit => &self.comp_blit,
-			#[cfg(target_os = "android")]
-			Pipe::Text => &self.text,
-			#[cfg(target_os = "android")]
-			Pipe::Rect => &self.rect,
-			#[cfg(target_os = "android")]
-			Pipe::Fill => &self.fill,
-			#[cfg(target_os = "android")]
-			Pipe::Shadow => &self.shadow,
 			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
+			Pipe::CompPathless => &self.comp_pathless,
 			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
 			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,
