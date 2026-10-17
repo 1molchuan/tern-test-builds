@@ -15,27 +15,27 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- PTX syntax highlighting for `.ptx` files and `ptx` code blocks in Markdown
+- PTX syntax highlighting
 
 ### Changed
 
 #### omp & agent chats
 
-- Advisor notes read as a callout tinted by their most serious note, with an icon for each severity (blocker, concern, nit) and the chat's own font
+- Advisor notes show as a callout colored by severity
 
 ### Fixed
 
 #### omp & agent chats
 
-- Searching in omp's lists (⌃R prompt history, models, sessions) no longer draws two entries on top of each other
+- Filtering omp's lists (⌃R history, models, sessions) no longer overlaps entries
 
 #### Android
 
-- Smoother scrolling in agent chats and sidebar opening and closing on high-refresh displays
-- The app icon matches the launcher's size and shape and supports themed icons
-- Cold launches no longer flash back to the home screen before Tern appears
-- Copying and pasting text works, including pasting from the on-screen keyboard
-- Back gestures open and close the sidebar without flickering, after dismissing the keyboard or any open dialog
+- Smoother scrolling and sidebar animation on high-refresh displays
+- App icon fits the launcher and supports themed icons
+- Launching no longer flashes back to the home screen
+- Copy and paste work, including from the on-screen keyboard
+- The back gesture opens and closes the sidebar without flickering
 
 ## 0.9.2
 
