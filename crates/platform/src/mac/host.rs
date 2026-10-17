@@ -15,7 +15,7 @@ use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
 	NSApplication, NSColor, NSCursor, NSEventType, NSScreen, NSVisualEffectView, NSWindow,
-	NSWindowOrderingMode,
+	NSWindowOcclusionState, NSWindowOrderingMode,
 };
 use objc2_core_graphics::CGPath;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
@@ -100,6 +100,17 @@ impl Host {
 	/// thread (see [`crate::drawables`]).
 	pub fn can_present(&self) -> bool {
 		crate::drawables::can_present(&self.layer)
+	}
+
+	/// Whether any of the window shows on screen: false while other windows
+	/// cover it, it is minimized, on another Space, or the app is hidden.
+	/// Frames may still run then, but the layer hands out no drawable for
+	/// them (wgpu reads the same state), so nothing they paint shows.
+	pub fn visible(&self) -> bool {
+		self
+			.window
+			.occlusionState()
+			.contains(NSWindowOcclusionState::Visible)
 	}
 
 	/// Current view size in points.

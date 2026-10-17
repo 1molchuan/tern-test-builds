@@ -269,8 +269,8 @@ define_class!(
 
 		#[unsafe(method(windowDidChangeOcclusionState:))]
 		fn window_did_change_occlusion_state(&self, _notification: &NSNotification) {
-			// Frames are skipped while occluded (hidden windows included), so
-			// a window coming into view needs a fresh one.
+			// Frames paint nothing while the window is out of sight
+			// (`Host::visible`), so one coming into view needs a fresh frame.
 			let view = self.ivars();
 			if view
 				.window()
