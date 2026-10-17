@@ -1498,7 +1498,8 @@ impl Canvas {
 	/// the original quad: trimming its vertices changes interpolation rounding
 	/// at gradient-mask hard stops. Rounded edges still use shader coverage.
 	fn composite_scissor(&self, draw: &Draw, g: &Globals, scissor: [u32; 4]) -> [u32; 4] {
-		if !matches!(draw.pipe, Pipe::Comp(_) | Pipe::CompPathless) || g.edge <= 0.0 {
+		if !matches!(draw.pipe, Pipe::Comp(_) | Pipe::CompPathless | Pipe::CompBlit) || g.edge <= 0.0
+		{
 			return scissor;
 		}
 		let end = [scissor[0] + scissor[2], scissor[1] + scissor[3]];
@@ -2122,13 +2123,19 @@ fn lanes() -> usize {
 	*LANES
 }
 
+/// The fraction of the device scale from which a fragment canvas stays at
+/// device scale: a small transform (a phone's card shrunk beside its drawer)
+/// samples the full-size raster, slightly minified, instead of rasterizing
+/// every pane and its glyphs again at a new scale on the way in and out.
+const NEAR_DEVICE: f32 = 0.8;
+
 /// Raster scale and target size of a fragment canvas whose references want
 /// `wanted` texels per local px this frame, at most the frame's `device`
-/// scale. While the wanted scale moves the canvas keeps its raster through
-/// a mild shrink or a smaller growth (else 1/8-octave steps), like layers
-/// the UI holds in motion ([`crate::raster_scale`]); once it rests it gets
-/// the exact scale. `None` when the fragment has no area or no reference shows
-/// it.
+/// scale, and device scale from [`NEAR_DEVICE`] up. While the wanted scale
+/// moves the canvas keeps its raster through a mild shrink or a smaller
+/// growth (else 1/8-octave steps), like layers the UI holds in motion
+/// ([`crate::raster_scale`]); once it rests it gets the exact scale. `None`
+/// when the fragment has no area or no reference shows it.
 fn raster_of(
 	prev: Option<&FragCanvas>,
 	wanted: f32,
@@ -2142,6 +2149,11 @@ fn raster_of(
 		return None;
 	}
 	let ideal = wanted.min(device);
+	let ideal = if ideal >= device * NEAR_DEVICE {
+		device
+	} else {
+		ideal
+	};
 	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
 	let scale = match prev.filter(|p| p.scale > 0.0) {
 		Some(p) if !near(p.ideal, ideal) => crate::raster_scale(ideal, device, Some(p.scale), false),

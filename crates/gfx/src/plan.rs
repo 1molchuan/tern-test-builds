@@ -1489,27 +1489,90 @@ impl Canvas {
 		true
 	}
 
-	/// [`Pipe::Prim`] for a retained path or under a path or `ShapeSet` clip,
-	/// else [`Pipe::PrimPathless`].
-	fn prim_pipe(&self, kind: u32, clip: u32) -> Pipe {
+	/// The narrowest pipeline that shades primitive `kind` under `clip` with
+	/// `paint`: [`Pipe::Prim`] for a retained path or under a path or
+	/// `ShapeSet` clip.
+	fn prim_pipe(&self, kind: u32, clip: u32, paint: u32) -> Pipe {
 		if kind != kind::PATH && self.pathless_clip(clip) {
-			Pipe::PrimPathless
+			match kind {
+				kind::RRECT if paint == NONE => Pipe::Rect,
+				kind::SHADOW => Pipe::Shadow,
+				_ => Pipe::PrimPathless,
+			}
 		} else {
 			Pipe::Prim
 		}
 	}
 
-	/// [`Pipe::CompPathless`] for a normal-blend composite whose shape and
-	/// clips are rounded rects, else `pipe`.
-	fn comp_pipe(&self, pipe: Pipe, comp: &Comp) -> Pipe {
+	/// The narrowest pipeline that composites `comp` on `surf` with `pipe`'s
+	/// blend: a pathless or blit composite for a normal blend whose shape and
+	/// clips are rounded rects.
+	fn comp_pipe(&self, surf: &Surf, pipe: Pipe, comp: &Comp) -> Pipe {
 		if pipe == Pipe::Comp(BlendMode::Normal)
 			&& (comp.params[2] < 0.0 || self.pathless_clip(comp.params[2] as u32))
 			&& comp.shape[2] >= 0.0
 		{
-			Pipe::CompPathless
+			if self.blit_comp(surf, comp) {
+				Pipe::CompBlit
+			} else {
+				Pipe::CompPathless
+			}
 		} else {
 			pipe
 		}
+	}
+
+	/// A whole, pixel-aligned raster needs no geometric edge coverage. Keep
+	/// fractional transforms, masks, rounded clips and MSAA on the general path.
+	fn blit_comp(&self, surf: &Surf, c: &Comp) -> bool {
+		if c.params[1] != 0.0
+			|| c.params[3] != 0.0
+			|| self.globals[surf.globals as usize / SLOT as usize].edge != 1.0
+		{
+			return false;
+		}
+		let translation = Mat4::from_translation(glam::Vec3::new(c.m[12], c.m[13], 0.0));
+		if c.m != translation.to_cols_array() {
+			return false;
+		}
+		let contains = |outer: [f32; 4], inner: [f32; 4]| {
+			(0..2).all(|a| outer[a] <= inner[a] && outer[a] + outer[a + 2] >= inner[a] + inner[a + 2])
+		};
+		if !contains(c.quad, c.src) {
+			return false;
+		}
+		if c.shape[2] > 0.0 && (c.sr0 != [0.0; 4] || c.sr1 != [0.0; 4] || !contains(c.shape, c.src)) {
+			return false;
+		}
+		let bounds = [c.src[0] + c.m[12], c.src[1] + c.m[13], c.src[2], c.src[3]];
+		for axis in 0..2 {
+			let lo = (bounds[axis] - surf.origin[axis]) * surf.scale;
+			let hi = (bounds[axis] + bounds[axis + 2] - surf.origin[axis]) * surf.scale;
+			if lo.fract() != 0.0 || hi.fract() != 0.0 {
+				return false;
+			}
+		}
+		let mut clip = if c.params[2] < 0.0 {
+			NONE
+		} else {
+			c.params[2] as u32
+		};
+		while clip != NONE {
+			let at = clip as usize;
+			let record = self.data[at + 3];
+			if record[0] > 0.5
+				|| self.data[at + 1] != [0.0; 4]
+				|| self.data[at + 2] != [0.0; 4]
+				|| !contains(self.data[at], bounds)
+			{
+				return false;
+			}
+			if record[1] < 0.0 || record[1] as u32 >= clip {
+				break;
+			}
+			clip = record[1] as u32;
+		}
+		true
 	}
 
 	/// Antialiasing reach of a clip edge on `surf`, in logical px: a pixel
@@ -1523,17 +1586,24 @@ impl Canvas {
 	}
 
 	fn push_prim(&mut self, surf: &mut Surf, mut p: Prim, tex: Tex) {
-		let pad = self.clip_pad(surf);
-		p.clip = Self::clip_for_quad(&self.data, surf.clip_idx(), &p.quad, pad);
+		p.clip = Self::clip_for_quad(&self.data, surf.clip_idx(), &p.quad, self.clip_pad(surf));
 		surf.touch(Rect::new(p.quad[0], p.quad[1], p.quad[2], p.quad[3]));
 		let idx = self.prims.len() as u32;
-		let pipe = self.prim_pipe(p.kind, p.clip);
+		let pipe = match self.prim_pipe(p.kind, p.clip, p.paint) {
+			Pipe::Rect if p.p0 == [0.0; 4] => Pipe::Fill,
+			pipe => pipe,
+		};
 		self.prims.push(p);
 		surf.add_draw(pipe, tex, idx..idx + 1);
 	}
 
-	fn push_comp(&mut self, surf: &mut Surf, comp: Comp, pipe: Pipe, tex: Tex) {
-		let pipe = self.comp_pipe(pipe, &comp);
+	fn push_comp(&mut self, surf: &mut Surf, mut comp: Comp, pipe: Pipe, tex: Tex) {
+		let pipe = self.comp_pipe(surf, pipe, &comp);
+		if pipe == Pipe::CompBlit {
+			// Integer source edges give the padded AA fringe zero coverage.
+			// Omit it rather than sampling clamped edge texels outside the source.
+			comp.quad = comp.src;
+		}
 		let m = Mat4::from_cols_array(&comp.m);
 		let quad = Rect::new(comp.quad[0], comp.quad[1], comp.quad[2], comp.quad[3]);
 		surf.touch(project_bounds(&m, &quad).unwrap_or(surf.bounds));
@@ -2005,8 +2075,16 @@ impl Canvas {
 		let vis = surf.visible();
 		let clip = surf.clip_idx();
 		let pad = self.clip_pad(surf);
-		// Glyphs drop clip links individually, so the whole chain decides.
-		let pipe = self.prim_pipe(kind::GLYPH, clip);
+		// Glyphs only drop links from `clip`, so its chain decides the pipeline.
+		let pipe = if paint_idx == NONE
+			&& effects.is_none()
+			&& scale == surf.glyph_scale
+			&& self.pathless_clip(clip)
+		{
+			Pipe::Text
+		} else {
+			self.prim_pipe(kind::GLYPH, clip, paint_idx)
+		};
 		let start = self.prims.len() as u32;
 		let key = mix(hash, hash_of(&((vis, (scale, surf.glyph_scale)), surf.anchor)));
 		let epoch = sh.atlas.epoch();

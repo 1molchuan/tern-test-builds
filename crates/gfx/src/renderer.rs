@@ -85,12 +85,23 @@ pub enum Pipe {
 	/// The primitive uber-shader specialized for draws without retained paths
 	/// or `ShapeSet` clips, so most UI fragments skip that coverage machinery.
 	PrimPathless,
+	/// Solid, untransformed atlas text without the other primitives' shading
+	/// occupying shader registers.
+	Text,
+	/// Solid rounded boxes and borders.
+	Rect,
+	/// Solid rounded fills, without border-pattern machinery.
+	Fill,
+	/// Analytic box shadows without the other primitives' shading.
+	Shadow,
 	/// Layer/backdrop composite with a blend mode.
 	Comp(BlendMode),
 	/// Normal-blend composite whose shape and clips are rounded rects (no
-	/// `ShapeSet` or retained path): the common layer composite, specialized
-	/// like [`Pipe::PrimPathless`].
+	/// `ShapeSet` or retained path), reading its instance once per vertex.
 	CompPathless,
+	/// Pixel-aligned composites wholly inside their clips: a plain texture
+	/// copy with opacity.
+	CompBlit,
 }
 
 /// An instanced draw: `range` indexes `prims` or `comps` depending on `pipe`.
@@ -309,8 +320,13 @@ pub struct Raster {
 	pub(crate) samples: u32,
 	prim:               wgpu::RenderPipeline,
 	prim_pathless:      wgpu::RenderPipeline,
-	comp_normal:        wgpu::RenderPipeline,
 	comp_pathless:      wgpu::RenderPipeline,
+	comp_blit:          wgpu::RenderPipeline,
+	text:               wgpu::RenderPipeline,
+	rect:               wgpu::RenderPipeline,
+	fill:               wgpu::RenderPipeline,
+	shadow:             wgpu::RenderPipeline,
+	comp_normal:        wgpu::RenderPipeline,
 	comp_multiply:      wgpu::RenderPipeline,
 	comp_screen:        wgpu::RenderPipeline,
 	comp_knockout:      wgpu::RenderPipeline,
@@ -740,8 +756,8 @@ impl Raster {
 				label,
 				layout: main_layout,
 				module: &comp_module,
-				vs: "vs_comp",
-				fs: "fs_comp",
+				vs: if pathless { "vs_comp_flat" } else { "vs_comp" },
+				fs: if pathless { "fs_comp_flat" } else { "fs_comp" },
 				format: TARGET_FORMAT,
 				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
 				topology: strip,
@@ -751,6 +767,18 @@ impl Raster {
 		};
 		let comp_normal = comp("stencil comp normal", over.color, false);
 		let comp_pathless = comp("stencil comp pathless", over.color, true);
+		let comp_blit = pipeline(device, &PipelineDesc {
+			label: "stencil comp blit",
+			layout: main_layout,
+			module: &comp_module,
+			vs: "vs_comp_flat",
+			fs: "fs_comp_blit",
+			format: TARGET_FORMAT,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			pathless: true,
+		});
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
 		let comp_multiply = comp(
 			"stencil comp multiply",
@@ -824,6 +852,24 @@ impl Raster {
 		};
 		let prim_pathless = prim(true);
 		let prim = prim(false);
+		let simple = |label, vs, fs| {
+			pipeline(device, &PipelineDesc {
+				label,
+				layout: main_layout,
+				module: &prim_module,
+				vs,
+				fs,
+				format: TARGET_FORMAT,
+				blend: Some(over),
+				topology: strip,
+				samples,
+				pathless: true,
+			})
+		};
+		let text = simple("stencil text", "vs_prim", "fs_text");
+		let rect = simple("stencil rect", "vs_prim", "fs_rect");
+		let fill = simple("stencil fill", "vs_fill", "fs_fill");
+		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
 		let filter = pipeline(device, &PipelineDesc {
 			label: "stencil filter",
 			layout: filter_layout,
@@ -840,8 +886,13 @@ impl Raster {
 			samples,
 			prim,
 			prim_pathless,
-			comp_normal,
 			comp_pathless,
+			comp_blit,
+			text,
+			rect,
+			fill,
+			shadow,
+			comp_normal,
 			comp_multiply,
 			comp_screen,
 			comp_knockout,
@@ -855,8 +906,13 @@ impl Raster {
 		match p {
 			Pipe::Prim => &self.prim,
 			Pipe::PrimPathless => &self.prim_pathless,
-			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
 			Pipe::CompPathless => &self.comp_pathless,
+			Pipe::CompBlit => &self.comp_blit,
+			Pipe::Text => &self.text,
+			Pipe::Rect => &self.rect,
+			Pipe::Fill => &self.fill,
+			Pipe::Shadow => &self.shadow,
+			Pipe::Comp(BlendMode::Normal) => &self.comp_normal,
 			Pipe::Comp(BlendMode::Multiply) => &self.comp_multiply,
 			Pipe::Comp(BlendMode::Screen) => &self.comp_screen,
 			Pipe::Comp(BlendMode::DestinationOut) => &self.comp_knockout,

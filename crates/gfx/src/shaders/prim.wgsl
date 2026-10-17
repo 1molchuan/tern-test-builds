@@ -18,6 +18,34 @@ fn vs_prim(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> VO
 	return o;
 }
 
+// Solid fills cover large surfaces. Fetch their instance data per vertex,
+// not once for every covered pixel.
+struct FillOut {
+	@builtin(position) pos: vec4f,
+	@location(0) @interpolate(perspective, SAMPLING) p: vec2f,
+	@location(1) @interpolate(flat) rect: vec4f,
+	@location(2) @interpolate(flat) r0: vec4f,
+	@location(3) @interpolate(flat) r1: vec4f,
+	@location(4) @interpolate(flat) color: vec4f,
+	@location(5) @interpolate(flat) clip: u32,
+};
+
+@vertex
+fn vs_fill(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> FillOut {
+	let pr = prims[i];
+	let corner = vec2f(f32(v & 1u), f32(v >> 1u));
+	let p = pr.quad.xy + corner * pr.quad.zw;
+	var o: FillOut;
+	o.pos = vec4f(to_ndc(p), 0.0, 1.0);
+	o.p = p;
+	o.rect = pr.rect;
+	o.r0 = pr.r0;
+	o.r1 = pr.r1;
+	o.color = pr.color;
+	o.clip = pr.clip;
+	return o;
+}
+
 fn paint(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
 	if pr.paint == NONE {
 		return pr.color;
@@ -349,6 +377,16 @@ fn pixel_center(p: vec2f) -> vec2f {
 	return g.origin + (floor((p - g.origin) * g.scale) + 0.5) / g.scale;
 }
 
+// Exact texel sampling shared by ordinary text and the general pipeline.
+fn glyph_texel(pr: Prim, pc: vec2f) -> vec4f {
+	let uv = pr.p1;
+	let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
+	if pr.kind == 3u {
+		return textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
+	}
+	return vec4f(textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r);
+}
+
 // Bilinear filtering of one atlas slot with transparent extension. Clamp
 // the sampler to this glyph's texel centers, then restore the fractional
 // edge coverage that zero texels outside the slot would contribute.
@@ -430,16 +468,10 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 			s = shaded_color(shade_shadow(pr, p));
 		}
 		case 2u: {
-			let uv = pr.p1;
-			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
-			let a = textureLoad(mono_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0).r;
-			s = shaded_fill(a);
+			s = shaded_fill(glyph_texel(pr, pc).r);
 		}
 		case 3u: {
-			let uv = pr.p1;
-			let local = clamp(floor((pc - pr.quad.xy) * g.scale), vec2f(0.0), uv.zw - vec2f(1.0));
-			let c = textureLoad(color_atlas, vec2i(uv.xy + local), i32(pr.p0.x), 0);
-			s = Shaded(c, 1.0, INK_ALPHA);
+			s = Shaded(glyph_texel(pr, pc), 1.0, INK_ALPHA);
 		}
 		case 4u: {
 			let uv = pr.p1.xy + (pc - pr.rect.xy) / pr.rect.zw * pr.p1.zw;
@@ -494,4 +526,59 @@ fn fs_prim(in: VOut) -> @location(0) vec4f {
 		}
 	}
 	return out * clip;
+}
+
+// Solid atlas text: the same texels and coverage, without shadow, path,
+// gradient and animated-glyph machinery occupying shader registers.
+@fragment
+fn fs_text(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	var clip = 1.0;
+	if pr.clip != NONE {
+		clip = clip_cov(pr.clip, in.p);
+		if clip <= 0.0 {
+			discard;
+		}
+	}
+	let texel = glyph_texel(pr, pixel_center(in.p));
+	return select(pr.color * texel.r, texel * pr.color.a, pr.kind == 3u) * clip;
+}
+
+@fragment
+fn fs_rect(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	var clip = 1.0;
+	if pr.clip != NONE {
+		clip = clip_cov(pr.clip, in.p);
+		if clip <= 0.0 {
+			discard;
+		}
+	}
+	let s = shade_rrect(pr, in.p);
+	return select(s.color, pr.color * s.scale, s.ink == INK_FILL) * clip;
+}
+
+@fragment
+fn fs_shadow(in: VOut) -> @location(0) vec4f {
+	let pr = prims[in.idx];
+	var clip = 1.0;
+	if pr.clip != NONE {
+		clip = clip_cov(pr.clip, in.p);
+		if clip <= 0.0 {
+			discard;
+		}
+	}
+	return shade_shadow(pr, in.p) * clip;
+}
+
+@fragment
+fn fs_fill(in: FillOut) -> @location(0) vec4f {
+	var clip = 1.0;
+	if in.clip != NONE {
+		clip = clip_cov(in.clip, in.p);
+		if clip <= 0.0 {
+			discard;
+		}
+	}
+	return in.color * rrect_cov(in.p, in.rect, in.r0, in.r1) * clip;
 }
