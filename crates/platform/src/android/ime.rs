@@ -1,8 +1,16 @@
-//! The Java input connection's edits, delivered on the native event loop.
+//! The Java input connection's edits, delivered on the native event loop,
+//! and the window insets the activity pushes for input handling.
 //! Keyboard commits and its explicit keys share one queue: Enter must not
 //! overtake the text the keyboard just committed.
 
-use std::{cell::Cell, ffi::c_void, sync::OnceLock};
+use std::{
+	cell::Cell,
+	ffi::c_void,
+	sync::{
+		OnceLock,
+		atomic::{AtomicBool, AtomicI32, Ordering},
+	},
+};
 
 use android_activity::{
 	AndroidApp, AndroidAppWaker,
@@ -13,7 +21,7 @@ use jni::{
 	errors::ThrowRuntimeExAndDefault,
 	jni_sig, jni_str,
 	objects::{JClass, JObject, JString, JValue},
-	sys::{jint, jlong},
+	sys::{jboolean, jint, jlong},
 };
 
 use super::input::VirtualKey;
@@ -47,6 +55,26 @@ struct Bridge {
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 
+/// The software keyboard is visible, as the activity last pushed it.
+static KEYBOARD_VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// The system Back gesture's left and right insets in device pixels, as the
+/// activity last pushed them (zero with button navigation).
+static BACK_INSETS: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
+
+/// Actual software keyboard visibility, not a stale show request after the
+/// system hid it.
+pub(super) fn keyboard_visible() -> bool {
+	KEYBOARD_VISIBLE.load(Ordering::Relaxed)
+}
+
+/// The system Back gesture's `[left, right]` insets in device pixels.
+pub(super) fn back_insets() -> [i32; 2] {
+	BACK_INSETS
+		.each_ref()
+		.map(|inset| inset.load(Ordering::Relaxed))
+}
+
 /// The native side of the activity's text input connection.
 pub(super) struct Ime {
 	receiver:      flume::Receiver<Pending>,
@@ -59,7 +87,8 @@ pub(super) struct Ime {
 }
 
 impl Ime {
-	/// Registers the callback on the activity subclass loaded by the APK.
+	/// Registers the native callbacks on the activity subclass loaded by the
+	/// APK.
 	pub fn new(activity: &AndroidApp) -> jni::errors::Result<Self> {
 		let (sender, receiver) = flume::unbounded();
 		// SAFETY: the activity owns the VM for the process's lifetime.
@@ -69,14 +98,22 @@ impl Ime {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeEdit is static and its Java signature exactly
-			// matches native_edit's JNI arguments and void return.
+			// SAFETY: nativeEdit and nativeInsets are static and their Java
+			// signatures exactly match native_edit's and native_insets' JNI
+			// arguments and void returns.
 			unsafe {
-				env.register_native_methods(class, &[NativeMethod::from_raw_parts(
-					jni_str!("nativeEdit"),
-					jni_str!("(JILjava/lang/String;II)V"),
-					native_edit as *mut c_void,
-				)])?;
+				env.register_native_methods(class, &[
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeEdit"),
+						jni_str!("(JILjava/lang/String;II)V"),
+						native_edit as *mut c_void,
+					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeInsets"),
+						jni_str!("(ZII)V"),
+						native_insets as *mut c_void,
+					),
+				])?;
 			}
 			Ok(())
 		})?;
@@ -93,32 +130,6 @@ impl Ime {
 			shown: Cell::new(false),
 			composing: Cell::new(false),
 		})
-	}
-
-	/// Actual IME visibility, not a stale show request after Android hid it.
-	/// Java caches this on its UI thread; the native thread reads only the
-	/// volatile flag, never the view hierarchy.
-	pub fn keyboard_visible(&self, activity: &AndroidApp) -> bool {
-		// SAFETY: the activity owns the VM for the process's lifetime.
-		let vm = unsafe { JavaVM::from_raw(activity.vm_as_ptr().cast()) };
-		let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
-			// SAFETY: borrow the glue's global reference without deleting it.
-			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
-			let result = env
-				.get_field(&object, jni_str!("keyboardVisible"), jni_sig!("Z"))
-				.and_then(|value| value.z());
-			if result.is_err() && env.exception_check() {
-				env.exception_clear();
-			}
-			result
-		});
-		match result {
-			Ok(visible) => visible,
-			Err(error) => {
-				tracing::warn!(%error, "cannot read Android keyboard visibility");
-				false
-			},
-		}
 	}
 
 	/// Keeps focus and keyboard visibility in step without restarting a
@@ -226,4 +237,18 @@ extern "system" fn native_edit<'local>(
 		Ok(())
 	})
 	.resolve::<ThrowRuntimeExAndDefault>();
+}
+
+/// Called only by StencilActivity.nativeInsets on its UI thread, whenever
+/// keyboard visibility or the Back gesture insets change.
+extern "system" fn native_insets<'local>(
+	_env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	keyboard: jboolean,
+	left: jint,
+	right: jint,
+) {
+	KEYBOARD_VISIBLE.store(keyboard, Ordering::Relaxed);
+	BACK_INSETS[0].store(left, Ordering::Relaxed);
+	BACK_INSETS[1].store(right, Ordering::Relaxed);
 }

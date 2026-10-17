@@ -34,15 +34,19 @@ public final class StencilActivity extends NativeActivity {
     private long generation;
     private boolean inputEnabled;
     private boolean keyboardRequested;
-    // Written on the UI thread; read by the native input thread through JNI.
-    private volatile boolean keyboardVisible;
-    private volatile int backGestureLeft;
-    private volatile int backGestureRight;
+    // The insets last pushed to native code (UI thread only).
+    private boolean insetsPushed;
+    private boolean keyboardVisible;
+    private int backGestureLeft;
+    private int backGestureRight;
     private EditorView editor;
     private View nativeContent;
 
     private static native void nativeEdit(
             long generation, int kind, String text, int start, int end);
+
+    private static native void nativeInsets(
+            boolean keyboardVisible, int backGestureLeft, int backGestureRight);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -54,17 +58,27 @@ public final class StencilActivity extends NativeActivity {
         addContentView(editor, new ViewGroup.LayoutParams(1, 1));
         editor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             WindowInsets insets = editor.getRootWindowInsets();
-            keyboardVisible = insets != null && (Build.VERSION.SDK_INT >= 30
+            boolean keyboard = insets != null && (Build.VERSION.SDK_INT >= 30
                     ? insets.isVisible(WindowInsets.Type.ime())
                     : insets.getSystemWindowInsetBottom() > insets.getStableInsetBottom());
+            int left = 0;
+            int right = 0;
             if (insets != null && Build.VERSION.SDK_INT >= 29) {
                 Insets gestures = insets.getSystemGestureInsets();
-                backGestureLeft = gestures.left;
-                backGestureRight = gestures.right;
-            } else {
-                backGestureLeft = 0;
-                backGestureRight = 0;
+                left = gestures.left;
+                right = gestures.right;
             }
+            // Native input reads its own copy on every touch down and Back press:
+            // push only changes rather than have it call into Java per event.
+            if (insetsPushed && keyboard == keyboardVisible
+                    && left == backGestureLeft && right == backGestureRight) {
+                return;
+            }
+            insetsPushed = true;
+            keyboardVisible = keyboard;
+            backGestureLeft = left;
+            backGestureRight = right;
+            nativeInsets(keyboard, left, right);
         });
         applyTextInput(true);
     }

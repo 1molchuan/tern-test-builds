@@ -22,7 +22,11 @@
 //! Escape as the fallback when the app does not take it. The
 //! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
 //! for IME commits, composition and editing actions. Its composing buffer
-//! mirrors only uncommitted text, not the native document. The system
+//! mirrors only uncommitted text, not the native document. Touches that
+//! begin in the system Back gesture's edge insets are held until the system
+//! declines them (a lift, vertical movement, a second finger, a brief rest
+//! that makes it a press, long presses included), then replayed
+//! with their original times; the system taking Back drops them. The system
 //! clipboard carries text and HTML through `ClipboardManager`.
 //! There is no native menu sheet, dialog, notification, web view or
 //! accessibility adapter yet. The back camera streams through camera2
@@ -150,8 +154,9 @@ pub(crate) struct State {
 	focused:       Cell<bool>,
 	/// The app owns this Back press; repeats and its release stay consumed.
 	back_taken:    Cell<bool>,
-	/// This touch stream began in an edge Android reserves for Back.
-	back_touch:    Cell<bool>,
+	/// The touch stream in progress began in a system Back gesture inset and
+	/// is held until the system declines it.
+	edge_touch:    RefCell<Option<input::EdgeTouch>>,
 	/// The Java input connection and its ordered edits.
 	ime:           ime::Ime,
 	/// The focused input's element id while text input is on.
@@ -195,7 +200,7 @@ impl State {
 			due: Cell::new(None),
 			focused: Cell::new(false),
 			back_taken: Cell::new(false),
-			back_touch: Cell::new(false),
+			edge_touch: RefCell::new(None),
 			text_input: Cell::new(None),
 			keyboard: Cell::new(false),
 			touched: Cell::new(false),
@@ -349,6 +354,7 @@ impl Looper {
 			self.app.wake(&mut self.host);
 		}
 		self.input(&activity);
+		self.release_edge();
 		self.text_input();
 		self.deliver_posted();
 		if !self.drawable() {
@@ -374,19 +380,32 @@ impl Looper {
 	}
 
 	/// No zero-timeout loop while a display callback is pending: the looper
-	/// wakes for that callback or input. Timers only arm another display frame.
+	/// wakes for that callback or input. Timers only arm another display frame;
+	/// a resting edge touch is released on time, frame pending or not.
 	fn timeout(&self) -> Option<Duration> {
 		if !self.state.posted.borrow().is_empty() {
 			return Some(Duration::ZERO);
 		}
-		if !self.drawable() || self.state.frame.get() {
-			return None;
-		}
-		self
+		let due = self
 			.state
 			.due
 			.get()
-			.map(|due| Duration::from_secs_f64((due - now()).max(0.0)))
+			.filter(|_| self.drawable() && !self.state.frame.get());
+		let wake = match (due, input::edge_due(&self.state)) {
+			(Some(due), Some(edge)) => Some(due.min(edge)),
+			(due, edge) => due.or(edge),
+		};
+		wake.map(|at| Duration::from_secs_f64((at - now()).max(0.0)))
+	}
+
+	/// Delivers a held edge touch that rested long enough to be a press
+	/// ([`input::release_resting`]).
+	fn release_edge(&mut self) {
+		for (event, time) in input::release_resting(&self.state, now()) {
+			self.state.event_time.set(Some(time));
+			self.dispatch(event);
+		}
+		self.state.event_time.set(None);
 	}
 
 	/// Only a visible activity with visible content runs animation frames.

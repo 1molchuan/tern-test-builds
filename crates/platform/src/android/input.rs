@@ -9,9 +9,12 @@ use android_activity::{
 		MotionEvent, Pointer as Contact, ToolType,
 	},
 };
-use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 
-use super::{State, gesture::Touch};
+use super::{
+	State,
+	gesture::{Fingers, Touch},
+	ime,
+};
 use crate::{
 	Event, Key, Modifiers, MouseButton, Pointer, PointerKind, ScrollPhase,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
@@ -23,6 +26,72 @@ use crate::{
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.3, slop: 4.0 };
 /// Points a wheel line scrolls (Chrome's).
 const LINE: f64 = 40.0;
+/// How far (points) a finger moves before it drags rather than taps: the
+/// platform's default touch slop (8 dp).
+const TOUCH_SLOP: f64 = 8.0;
+/// How long (seconds) a finger rests in a Back inset, within the touch
+/// slop, before it counts as a press the system leaves alone: a Back swipe
+/// is moving by then. A long press there opens its menu this much later.
+const EDGE_HOLD: f64 = 0.15;
+
+/// A touch stream that began in a system Back gesture inset, held back from
+/// the gesture recognizer: the system may still take it as Back (and cancel
+/// it), and its Down alone must not dismiss a popover or pull a drawer.
+pub(super) struct EdgeTouch {
+	/// The first finger's landing.
+	down:    Touch,
+	/// Each Move's samples since, in order.
+	moves:   Vec<Vec<Touch>>,
+	/// The first finger moved past the slop sideways: a Back swipe may be
+	/// under way, held until the system takes or declines it.
+	swiping: bool,
+}
+
+impl EdgeTouch {
+	/// How `samples` moved the first finger: `None` within the touch slop,
+	/// else whether mostly vertically (a scroll the system's horizontal Back
+	/// gesture declines) rather than sideways.
+	fn vertical(&self, samples: &[Touch]) -> Option<bool> {
+		let sample = samples.iter().find(|sample| sample.key == self.down.key)?;
+		let dx = sample.pos.x - self.down.pos.x;
+		let dy = sample.pos.y - self.down.pos.y;
+		(dx.hypot(dy) > TOUCH_SLOP).then_some(dy.abs() > dx.abs())
+	}
+
+	/// Feeds the touches `edge` holds, if any, to `fingers`, each at its
+	/// original time: the system declined the stream.
+	fn release(edge: &mut Option<Self>, fingers: &mut Fingers) -> Vec<(Event, f64)> {
+		let Some(held) = edge.take() else {
+			return Vec::new();
+		};
+		let mut events = at(fingers.down(held.down), held.down.time);
+		for samples in held.moves {
+			events.extend(fingers.moved(&samples));
+		}
+		events
+	}
+}
+
+/// When the held edge touch is due to reach the app as a press
+/// ([`EDGE_HOLD`] after it landed, on [`super::now`]'s clock), unless none is
+/// held or it started a sideways swipe.
+pub(super) fn edge_due(state: &State) -> Option<f64> {
+	state
+		.edge_touch
+		.borrow()
+		.as_ref()
+		.filter(|held| !held.swiping)
+		.map(|held| held.down.time + EDGE_HOLD)
+}
+
+/// The held edge touch's events once it has rested until `now` past its
+/// [`edge_due`]: a press (a long one included) the system left alone.
+pub(super) fn release_resting(state: &State, now: f64) -> Vec<(Event, f64)> {
+	if edge_due(state).is_none_or(|due| due > now) {
+		return Vec::new();
+	}
+	EdgeTouch::release(&mut state.edge_touch.borrow_mut(), &mut state.fingers.borrow_mut())
+}
 
 /// The events of `motion`, each with when it happened.
 pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
@@ -32,35 +101,52 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 	if actor.tool_type() == ToolType::Mouse {
 		return mouse(state, motion, &actor, time);
 	}
-	if motion.action() == MotionAction::Down {
-		state
-			.back_touch
-			.set(actor.tool_type() == ToolType::Finger && system_back_edge(state, actor.x()));
-	}
-	if state.back_touch.get() {
-		if matches!(motion.action(), MotionAction::Up | MotionAction::Cancel) {
-			state.back_touch.set(false);
-		}
-		return Vec::new();
-	}
 	let mut fingers = state.fingers.borrow_mut();
+	let mut edge = state.edge_touch.borrow_mut();
+	// Held touches go first once the system declined them; Cancel drops them.
 	match motion.action() {
-		MotionAction::Down | MotionAction::PointerDown => {
+		MotionAction::Down => {
 			let touch = touch(state, &actor, time, true);
+			if actor.tool_type() == ToolType::Finger && system_back_edge(state, actor.x()) {
+				*edge = Some(EdgeTouch { down: touch, moves: Vec::new(), swiping: false });
+				return Vec::new();
+			}
+			*edge = None;
 			at(fingers.down(touch), time)
+		},
+		MotionAction::PointerDown => {
+			let touch = touch(state, &actor, time, true);
+			let mut events = EdgeTouch::release(&mut edge, &mut fingers);
+			events.extend(at(fingers.down(touch), time));
+			events
 		},
 		MotionAction::Move => {
 			let samples: Vec<Touch> = motion
 				.pointers()
 				.map(|contact| touch(state, &contact, time, false))
 				.collect();
-			fingers.moved(&samples)
+			if let Some(held) = edge.as_mut() {
+				let vertical = held.vertical(&samples);
+				if vertical != Some(true) {
+					held.swiping |= vertical == Some(false);
+					held.moves.push(samples);
+					return Vec::new();
+				}
+			}
+			let mut events = EdgeTouch::release(&mut edge, &mut fingers);
+			events.extend(fingers.moved(&samples));
+			events
 		},
 		MotionAction::Up | MotionAction::PointerUp => {
 			let touch = touch(state, &actor, time, false);
-			at(fingers.up(&touch), time)
+			let mut events = EdgeTouch::release(&mut edge, &mut fingers);
+			events.extend(at(fingers.up(&touch), time));
+			events
 		},
 		MotionAction::Cancel => {
+			if edge.take().is_some() {
+				return Vec::new();
+			}
 			let mut events = Vec::new();
 			for contact in motion.pointers() {
 				events.extend(fingers.cancel(key_of(&contact)));
@@ -71,39 +157,12 @@ pub fn motion(state: &State, motion: &MotionEvent<'_>) -> Vec<(Event, f64)> {
 	}
 }
 
-/// Android owns touches starting inside its Back insets from their first
-/// Down, not just after it sends Cancel. Otherwise that Down can dismiss a
-/// popover or pull the drawer before the system recognizes the gesture.
-/// With button navigation these insets are zero and app edge drags remain.
+/// Whether a finger landing at window x `x` is inside the system Back
+/// gesture's insets, which the activity pushes whenever they change. With
+/// button navigation they are zero and app edge drags start at once.
 fn system_back_edge(state: &State, x: f32) -> bool {
-	// SAFETY: the activity owns the VM for the process's lifetime.
-	let vm = unsafe { JavaVM::from_raw(state.activity.vm_as_ptr().cast()) };
-	let result = vm.attach_current_thread(|env| -> jni::errors::Result<(i32, i32)> {
-		// SAFETY: borrow the glue's global reference without deleting it.
-		let object = unsafe { JObject::from_raw(env, state.activity.activity_as_ptr().cast()) };
-		let result = (|| {
-			let left = env
-				.get_field(&object, jni_str!("backGestureLeft"), jni_sig!("I"))?
-				.i()?;
-			let right = env
-				.get_field(&object, jni_str!("backGestureRight"), jni_sig!("I"))?
-				.i()?;
-			Ok((left, right))
-		})();
-		if result.is_err() && env.exception_check() {
-			env.exception_clear();
-		}
-		result
-	});
-	match result {
-		Ok((left, right)) => {
-			x < left as f32 || x >= state.surface_size.get()[0] as f32 - right as f32
-		},
-		Err(error) => {
-			tracing::warn!(%error, "cannot read Android Back gesture insets");
-			false
-		},
-	}
+	let [left, right] = ime::back_insets();
+	x < left as f32 || x >= state.surface_size.get()[0] as f32 - right as f32
 }
 
 /// `events`, all at `time`.
@@ -296,7 +355,7 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 	if code == Keycode::Back {
 		if down {
 			if !repeat {
-				let taken = if state.ime.keyboard_visible(&state.activity) {
+				let taken = if ime::keyboard_visible() {
 					state.keyboard.set(false);
 					state.touched.set(false);
 					state.sync_keyboard(false);
