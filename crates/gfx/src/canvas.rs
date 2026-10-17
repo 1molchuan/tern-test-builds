@@ -560,16 +560,10 @@ fn place_glyphs(
 	(uploads, whole)
 }
 
-/// Pooled texture extent, at most `max_dim`. Large Android targets use
-/// wider size classes so a small transform reuses targets rather than
-/// allocating a different texture at each 64 px boundary.
+/// Pooled texture extent for a requested extent (64 px buckets), at most
+/// `max_dim`.
 fn bucket(max_dim: u32, v: u32) -> u32 {
-	let step = if cfg!(target_os = "android") && v >= 512 {
-		256
-	} else {
-		64
-	};
-	(v.max(1).div_ceil(step) * step)
+	(v.max(1).div_ceil(64) * 64)
 		.min(max_dim)
 		.max(v.min(max_dim))
 }
@@ -925,8 +919,8 @@ impl Canvas {
 		})
 	}
 
-	/// Pool index of a free target at least `w x h`, in its [`bucket`] size
-	/// class, from the recycler or new when the pool has none that fits.
+	/// Pool index of a free target at least `w x h` (64 px buckets), from
+	/// the recycler or new when the pool has none that fits.
 	pub(crate) fn acquire(&mut self, sh: &Shared, device: &wgpu::Device, w: u32, h: u32) -> usize {
 		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
 		let frame = sh.frame;
@@ -2130,12 +2124,11 @@ fn lanes() -> usize {
 
 /// Raster scale and target size of a fragment canvas whose references want
 /// `wanted` texels per local px this frame, at most the frame's `device`
-/// scale. While the wanted scale moves the canvas keeps its raster within
-/// the hysteresis band (else 1/8-octave steps), like layers the UI holds in
-/// motion ([`crate::raster_scale`]); once it rests it gets the exact scale.
-/// Android keeps near-full-size canvases at device density: a small card
-/// transform should reuse its sharp raster, not resize and repaint every pane.
-/// `None` when the fragment has no area or no reference shows it.
+/// scale. While the wanted scale moves the canvas keeps its raster through
+/// a mild shrink or a smaller growth (else 1/8-octave steps), like layers
+/// the UI holds in motion ([`crate::raster_scale`]); once it rests it gets
+/// the exact scale. `None` when the fragment has no area or no reference shows
+/// it.
 fn raster_of(
 	prev: Option<&FragCanvas>,
 	wanted: f32,
@@ -2149,8 +2142,6 @@ fn raster_of(
 		return None;
 	}
 	let ideal = wanted.min(device);
-	#[cfg(target_os = "android")]
-	let ideal = if ideal >= device * 0.8 { device } else { ideal };
 	let near = |a: f32, b: f32| (a - b).abs() <= b * 1e-4;
 	let scale = match prev.filter(|p| p.scale > 0.0) {
 		Some(p) if !near(p.ideal, ideal) => crate::raster_scale(ideal, device, Some(p.scale), false),

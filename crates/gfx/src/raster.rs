@@ -12,6 +12,11 @@ const STEPS_PER_OCTAVE: f32 = 8.0;
 /// A moving scale keeps its previous raster while within this many octaves
 /// of it (a bit over half a step, so neighboring steps do not flicker).
 const HYSTERESIS: f32 = 0.09;
+/// A moving scale that shrinks keeps its previous raster down to this many
+/// octaves below it (about 0.8x): mild bilinear minification during motion
+/// beats re-rasterizing mid-animation. Growing uses [`HYSTERESIS`], since
+/// magnifying a smaller raster would blur.
+const SHRINK_HOLD: f32 = 0.32;
 /// Lowest raster scale relative to the device scale.
 const MIN_FACTOR: f32 = 1.0 / 16.0;
 /// Highest raster scale relative to the device scale.
@@ -61,8 +66,9 @@ pub fn transform_scale(m: &Mat4, rect: &Rect) -> f32 {
 ///
 /// `previous` is the scale it was rasterized at last time. A `settled` layer
 /// (ideal unchanged since the previous build) gets its exact ideal scale; a
-/// moving one keeps `previous` within the hysteresis band or snaps to
-/// 1/8-octave steps. Always clamped to `[device/16, 2·device]`.
+/// moving one keeps `previous` while it shrinks by at most [`SHRINK_HOLD`]
+/// or grows by at most [`HYSTERESIS`] octaves, else snaps to 1/8-octave
+/// steps. Always clamped to `[device/16, 2·device]`.
 pub fn raster_scale(ideal: f32, device: f32, previous: Option<f32>, settled: bool) -> f32 {
 	let device = if device.is_finite() && device > 0.0 {
 		device
@@ -80,7 +86,7 @@ pub fn raster_scale(ideal: f32, device: f32, previous: Option<f32>, settled: boo
 	}
 	if let Some(p) = previous
 		&& p > 0.0
-		&& (clamped / p).log2().abs() <= HYSTERESIS
+		&& (-SHRINK_HOLD..=HYSTERESIS).contains(&(clamped / p).log2())
 	{
 		return p;
 	}
@@ -124,13 +130,27 @@ mod tests {
 	}
 
 	#[test]
-	fn moving_scales_quantize_with_hysteresis_and_settle_exactly() {
+	fn moving_scales_hold_asymmetrically_and_settle_exactly() {
+		// On a 1/8-octave step of the 2.0 device scale.
+		let on_step = |s: f32| {
+			let steps = (s / 2.0).log2() * 8.0;
+			(steps - steps.round()).abs() < 1e-4
+		};
 		assert_eq!(raster_scale(1.2, 2.0, None, true), 1.2);
 		let q = raster_scale(1.2, 2.0, None, false);
-		let steps = (q / 2.0).log2() * 8.0;
-		assert!((steps - steps.round()).abs() < 1e-4, "on a 1/8-octave step: {q}");
+		assert!(on_step(q), "{q}");
 		assert_eq!(raster_scale(1.21, 2.0, Some(q), false), q, "within hysteresis keeps the raster");
-		assert!(raster_scale(0.9, 2.0, Some(q), false) < q);
+		// Shrinking keeps the raster down to SHRINK_HOLD octaves, then re-steps.
+		let below = |octaves: f32| 2.0 * (-octaves).exp2();
+		assert_eq!(raster_scale(below(0.3), 2.0, Some(2.0), false), 2.0);
+		let shrunk = raster_scale(below(0.34), 2.0, Some(2.0), false);
+		assert!(shrunk < 2.0 && on_step(shrunk), "{shrunk}");
+		// Growing re-steps past HYSTERESIS octaves.
+		assert_eq!(raster_scale(0.08f32.exp2(), 2.0, Some(1.0), false), 1.0);
+		let grown = raster_scale(0.1f32.exp2(), 2.0, Some(1.0), false);
+		assert!(grown > 1.0 && on_step(grown), "{grown}");
+		// A settled layer always gets its exact scale.
+		assert_eq!(raster_scale(below(0.3), 2.0, Some(2.0), true), below(0.3));
 		assert_eq!(raster_scale(100.0, 2.0, None, true), 4.0);
 		assert_eq!(raster_scale(0.001, 2.0, None, true), 0.125);
 	}

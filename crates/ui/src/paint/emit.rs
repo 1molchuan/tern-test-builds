@@ -1070,7 +1070,8 @@ impl<'a> Emitter<'a> {
 			self.scale
 		} else {
 			match prev {
-				// Moving: keep the raster within the hysteresis band.
+				// Moving: keep the raster while it shrinks a little or grows
+				// within the hysteresis band ([`gfx::raster_scale`]).
 				Some(r) if moving => gfx::raster_scale(ideal, self.device, Some(r.scale), false),
 				// At rest: the exact scale, keeping the previous value's bits
 				// when it already is (it keys glyph sizes and raster caches).
