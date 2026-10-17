@@ -1,0 +1,29 @@
+Stencil's patch on android-activity 0.6.1 (crates.io), vendored as
+vendor/android-activity.
+
+NativeActivity's looper treats ALOOPER_POLL_CALLBACK as a spurious result and
+logs an error, but pollOnce returns it whenever it ran a native callback:
+Choreographer's frame callback, on every display frame Stencil requests.
+Report it as PollEvent::Wake instead; Stencil's looper ignores that event, so
+the change only silences the per-frame error. Drop it once upstream stops
+treating callback results as errors.
+
+Reapply on a fresh copy of a newer android-activity:
+`patch -p1 -d vendor/android-activity < vendor/android-activity.patch`.
+
+--- a/src/native_activity/mod.rs
++++ b/src/native_activity/mod.rs
+@@ -220,9 +220,10 @@
+                     callback(PollEvent::Wake);
+                 }
+                 ndk_sys::ALOOPER_POLL_CALLBACK => {
+-                    // ALooper_pollOnce is documented to handle all callback sources internally so it should
+-                    // never return a _CALLBACK source id...
+-                    error!("Spurious ALOOPER_POLL_CALLBACK from ALooper_pollOnce() (ignored)");
++                    // stencil patch: CALLBACK means pollOnce ran native callbacks
++                    // (e.g. Choreographer's frame callback), not an error: report a
++                    // wake instead of logging an error every frame.
++                    callback(PollEvent::Wake);
+                 }
+                 ndk_sys::ALOOPER_POLL_TIMEOUT => {
+                     trace!("ALooper_pollOnce returned POLL_TIMEOUT");

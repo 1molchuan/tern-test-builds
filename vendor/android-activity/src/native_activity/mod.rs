@@ -220,9 +220,9 @@ impl AndroidAppInner {
                     callback(PollEvent::Wake);
                 }
                 ndk_sys::ALOOPER_POLL_CALLBACK => {
-                    // stencil patch: CALLBACK means pollOnce successfully ran native
-                    // callbacks (e.g. Choreographer), not an error. Let the app consume
-                    // their work just as it does after an explicit looper wake.
+                    // stencil patch: CALLBACK means pollOnce ran native callbacks
+                    // (e.g. Choreographer's frame callback), not an error: report a
+                    // wake instead of logging an error every frame.
                     callback(PollEvent::Wake);
                 }
                 ndk_sys::ALOOPER_POLL_TIMEOUT => {

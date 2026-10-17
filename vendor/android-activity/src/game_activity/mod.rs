@@ -502,10 +502,9 @@ impl AndroidAppInner {
                     callback(PollEvent::Wake);
                 }
                 ffi::ALOOPER_POLL_CALLBACK => {
-                    // stencil patch: CALLBACK means pollOnce successfully ran native
-                    // callbacks (e.g. Choreographer), not an error. Let the app consume
-                    // their work just as it does after an explicit looper wake.
-                    callback(PollEvent::Wake);
+                    // ALooper_pollOnce is documented to handle all callback sources internally so it should
+                    // never return a _CALLBACK source id...
+                    error!("Spurious ALOOPER_POLL_CALLBACK from ALooper_pollOnce() (ignored)");
                 }
                 ffi::ALOOPER_POLL_TIMEOUT => {
                     trace!("ALooper_pollOnce returned POLL_TIMEOUT");
