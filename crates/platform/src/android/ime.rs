@@ -27,13 +27,21 @@ use jni::{
 use super::input::VirtualKey;
 use crate::{EditCommand, input::utf16_to_byte};
 
+/// The most Backspace or Delete presses one [`Edit::Delete`] side replays.
+const MAX_DELETE: usize = 64;
+
 /// One editing operation, in the keyboard's order.
 pub(super) enum Edit {
 	/// Committed text, not synthetic key presses.
 	Text(String),
 	/// Composition and its UTF-8 selection.
 	Preedit { text: String, cursor: (usize, usize) },
-	/// Delete-key requests outside the input connection's composing buffer.
+	/// Deletion requests reaching past the input connection's composing
+	/// buffer, in UTF-16 units or code points. The connection mirrors no
+	/// committed text, so the input method cannot count units in it: each is
+	/// one Backspace (`before`) or Delete (`after`) press, which terminals
+	/// need as keys anyway. Each side is clamped to [`MAX_DELETE`], since an
+	/// input method may ask for any count up to `Integer.MAX_VALUE`.
 	Delete { before: usize, after: usize },
 	/// An input connection's context-menu action.
 	Command(EditCommand),
@@ -214,7 +222,10 @@ extern "system" fn native_edit<'local>(
 				let cursor = (utf16_to_byte(&text, count(start)), utf16_to_byte(&text, count(end)));
 				Edit::Preedit { text, cursor }
 			},
-			2 => Edit::Delete { before: count(start), after: count(end) },
+			2 => Edit::Delete {
+				before: count(start).min(MAX_DELETE),
+				after:  count(end).min(MAX_DELETE),
+			},
 			3 => Edit::Command(match start {
 				16908319 => EditCommand::SelectAll,
 				16908320 => EditCommand::Cut,

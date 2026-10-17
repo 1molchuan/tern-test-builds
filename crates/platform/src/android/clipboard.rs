@@ -17,9 +17,10 @@ use jni::{
 
 use crate::ClipboardData;
 
-/// Runs a clipboard operation within an attached JNI frame. Java exceptions
-/// are cleared before leaving the frame so a denied access cannot poison the
-/// next host operation; attachment failures are logged too.
+/// Runs a clipboard operation within an attached JNI frame. The attachment
+/// catches a Java exception the operation left pending (a denied access) as
+/// its error, so it cannot poison the next host operation; failures are
+/// logged.
 fn access<T>(
 	app: &AndroidApp,
 	operation: &'static str,
@@ -28,25 +29,19 @@ fn access<T>(
 	// SAFETY: AndroidApp's VM pointer is valid for the process lifetime.
 	let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
 	let result = vm.attach_current_thread(|env| -> Result<T> {
-		let result = (|| {
-			// SAFETY: the glue owns this global reference for the activity's
-			// lifetime. JObject borrows it without deleting it.
-			let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
-			let service = env.new_string("clipboard")?;
-			let manager = env
-				.call_method(
-					&activity,
-					jni_str!("getSystemService"),
-					jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
-					&[JValue::Object(&service)],
-				)?
-				.l()?;
-			f(env, &activity, &manager)
-		})();
-		if result.is_err() {
-			env.exception_clear();
-		}
-		result
+		// SAFETY: the glue owns this global reference for the activity's
+		// lifetime. JObject borrows it without deleting it.
+		let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+		let service = env.new_string("clipboard")?;
+		let manager = env
+			.call_method(
+				&activity,
+				jni_str!("getSystemService"),
+				jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+				&[JValue::Object(&service)],
+			)?
+			.l()?;
+		f(env, &activity, &manager)
 	});
 	match result {
 		Ok(value) => Some(value),
