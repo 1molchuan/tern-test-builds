@@ -11,8 +11,6 @@
 //! surface's view or its code block ([`forget`]); Stop interrupts it
 //! ([`stop`]). Windows, iOS and the browser run nothing: Run reports why.
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-
 use stencil_surface::{Ran, RunId, Shell};
 use stencil_term::SurfaceId;
 use stencil_thread::Wake;

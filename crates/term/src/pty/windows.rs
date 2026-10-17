@@ -104,10 +104,7 @@ impl Local {
 		// ConPTY's input parser drops APC strings: TSP replies and events
 		// travel to the program as OSC 877 instead.
 		let input = start_writer(Box::new(conpty_input::TspOverOsc::new(writer)))?;
-		{
-			let wake = wake.clone();
-			watch_exit(child.as_ref(), move || wake.wake())?;
-		}
+		watch_exit(child.as_ref(), wake.clone())?;
 		let reader = reader::Reader::start(source, queue, wake)?;
 		Ok(Self { master: pair.master, child, input, reader, status: None })
 	}
@@ -206,7 +203,7 @@ fn write_loop(mut writer: Box<dyn Write + Send>, queued: &flume::Receiver<Vec<u8
 ///
 /// # Errors
 /// When its process handle cannot be duplicated or the thread cannot start.
-pub(super) fn watch_exit(child: &dyn Child, wake: impl Fn() + Send + 'static) -> io::Result<()> {
+pub(super) fn watch_exit(child: &dyn Child, wake: Wake) -> io::Result<()> {
 	let source = child
 		.as_raw_handle()
 		.ok_or_else(|| io::Error::other("the program has no process handle"))?;

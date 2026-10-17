@@ -110,7 +110,7 @@ pub fn attach(app: &mut Tern, wire: &str) {
 
 /// Hands the window's wake to the loader: a face landing wakes it.
 pub fn set_wake(app: &Tern, wake: Wake) {
-	app.web_fonts.0.lock().wake = Some(wake);
+	app.web_fonts.0.lock().wake = wake;
 }
 
 /// Registers the faces loaded since the last call; the document and the

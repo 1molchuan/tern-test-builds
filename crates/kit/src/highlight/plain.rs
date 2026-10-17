@@ -3,6 +3,8 @@
 
 use std::{ops::Range, sync::Arc};
 
+use stencil_thread::Wake;
+
 use super::{Exact, Grammar, Lines, Run, Spans};
 
 /// A highlight job that leaves every line plain.
@@ -16,7 +18,7 @@ pub struct Job;
 )]
 impl Job {
 	/// Starts a job; no line of it ever gets spans.
-	pub fn start(_grammar: Grammar, _wake: impl Fn() + Send + Sync + 'static) -> Self {
+	pub fn start(_grammar: Grammar, _wake: Wake) -> Self {
 		Self
 	}
 
