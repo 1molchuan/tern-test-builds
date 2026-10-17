@@ -15,28 +15,26 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Drag a pane onto + in the tab bar to give it a tab of its own, or grab a tab's only pane by its grip and drop it on another tab to merge the two
-- CUDA syntax highlighting for `.cu` and `.cuh` files, and for `cuda` code blocks in Markdown
+- Drag a pane onto + to give it its own tab, or a tab's only pane onto another tab to merge the two
+- CUDA syntax highlighting
 
 ### Changed
 
-- In notebooks, `print` of a pandas table, figure, image or other rich object shows it as the cell's last line would, and pandas Series show as tables
+- Notebooks: `print` shows pandas tables, figures and images as rich output
 
 #### Tabs
 
-- A working tab's icons pulse one after another in a wave that runs into its title, instead of all at once
+- Working tabs pulse their icons in a wave instead of all at once
 
 ### Fixed
 
-- Android: returning to Tern after switching away no longer shows a black screen that only force-stopping the app cleared
+- Returning to Tern on Android no longer shows a black screen
 
 #### omp & agent chats
 
-- SVG figures and table charts far down a long chat no longer show as blank boxes
-- Text and icons far down a long chat no longer look jagged or lose their anti-aliasing, most visibly on iPhone after zooming in
-- An image a tool showed while you were in another tab or scrolled up still shows after its file is deleted, instead of "Not found"
-- omp's git screen and its other full-screen apps fill the pane again, instead of squeezing the diff into a few lines and leaving out the list of changes
-- The chat's scroll bar and its prompt marks no longer show as a striped strip down the edge of omp's full-screen pages
+- Figures, charts and text far down a long chat no longer show blank or jagged
+- Images a tool showed no longer turn into "Not found" once their file is deleted
+- omp's full-screen pages (such as git) fill the pane again, with no striped strip down the edge
 
 #### Windows
 
