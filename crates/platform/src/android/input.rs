@@ -30,9 +30,11 @@ const LINE: f64 = 40.0;
 /// platform's default touch slop (8 dp).
 const TOUCH_SLOP: f64 = 8.0;
 /// How long (seconds) a finger rests in a Back inset, within the touch
-/// slop, before it counts as a press the system leaves alone: a Back swipe
-/// is moving by then. A long press there opens its menu this much later.
-const EDGE_HOLD: f64 = 0.15;
+/// slop, before it counts as a press the system leaves alone: SystemUI's
+/// Back gesture gives up on a touch that has not swiped by then
+/// (`gestures.back_timeout`, 250 ms by default). A long press there opens
+/// its menu this much later.
+const EDGE_HOLD: f64 = 0.25;
 
 /// A touch stream that began in a system Back gesture inset, held back from
 /// the gesture recognizer: the system may still take it as Back (and cancel

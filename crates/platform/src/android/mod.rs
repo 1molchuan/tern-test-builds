@@ -22,7 +22,8 @@
 //! Escape as the fallback when the app does not take it. The
 //! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
 //! for IME commits, composition and editing actions. Its composing buffer
-//! mirrors only uncommitted text, not the native document. Touches that
+//! mirrors only uncommitted text, not the native document, plus the tail of
+//! what it committed to measure the input method's deletions in. Touches that
 //! begin in the system Back gesture's edge insets are held until the system
 //! declines them (a lift, vertical movement, a second finger, a brief rest
 //! that makes it a press, long presses included), then replayed

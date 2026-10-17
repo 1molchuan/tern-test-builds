@@ -20,6 +20,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.TextAttribute;
+import java.text.BreakIterator;
 
 /**
  * NativeActivity's surface and input queue, with an editor only for IME input and a
@@ -33,6 +34,8 @@ public final class StencilActivity extends NativeActivity {
     private static final int KEY_DOWN = 4;
     private static final int KEY_UP = 5;
     private static final int KEY_REPEAT = 6;
+    // Committed text an input connection keeps to measure deletions in (UTF-16 units).
+    private static final int COMMITTED_TAIL = 256;
 
     // NativeActivity can initialize Rust inside super.onCreate, before editor exists.
     private long generation;
@@ -254,6 +257,12 @@ public final class StencilActivity extends NativeActivity {
         private final EditorView view;
         private final long session;
         private final Editable composing = Editable.Factory.getInstance().newEditable("");
+        // The latest text this connection committed (at most COMMITTED_TAIL UTF-16
+        // units). Input methods count deletions in text they committed even though
+        // the editable never shows it (a commit that leaves the selection where it
+        // was reports no change to resync them); their units convert to characters
+        // over it, so deleting one emoji is one native Backspace.
+        private final StringBuilder committed = new StringBuilder();
         private boolean valid = true;
         private boolean preeditReported;
         private int batchDepth;
@@ -351,8 +360,46 @@ public final class StencilActivity extends NativeActivity {
             nativeEdit(session, PREEDIT, "", 0, 0);
             if (!text.isEmpty()) {
                 nativeEdit(session, COMMIT, text, 0, 0);
+                committed.append(text);
+                int excess = committed.length() - COMMITTED_TAIL;
+                if (excess > 0) {
+                    // Never keep the low half of a surrogate pair at the start.
+                    if (Character.isLowSurrogate(committed.charAt(excess))) {
+                        excess++;
+                    }
+                    committed.delete(0, excess);
+                }
             }
             updateSelection();
+        }
+
+        /**
+         * Removes the characters (grapheme clusters) that the last {@code count} units
+         * (UTF-16 units, or code points) of the committed tail touch and returns how
+         * many native Backspaces delete them: one per character, plus one per unit
+         * reaching past the tail, which no mirror can measure.
+         */
+        private int takeCommitted(int count, boolean codePoints) {
+            int end = committed.length();
+            int start = end;
+            int left = count;
+            while (left > 0 && start > 0) {
+                int codePoint = Character.codePointBefore(committed, start);
+                start -= Character.charCount(codePoint);
+                left -= codePoints ? 1 : Character.charCount(codePoint);
+            }
+            int characters = Math.max(0, left);
+            if (start == end) {
+                return characters;
+            }
+            BreakIterator clusters = BreakIterator.getCharacterInstance();
+            clusters.setText(committed.toString());
+            int first = clusters.isBoundary(start) ? start : clusters.preceding(start);
+            for (int at = first; at < end; at = clusters.following(at)) {
+                characters++;
+            }
+            committed.delete(first, end);
+            return characters;
         }
 
         @Override
@@ -501,11 +548,11 @@ public final class StencilActivity extends NativeActivity {
             if (composing.length() != length) {
                 reportPreedit();
             }
-            int outsideBefore = Math.max(0, before - availableBefore);
+            int outsideBefore = takeCommitted(Math.max(0, before - availableBefore), codePoints);
             int outsideAfter = Math.max(0, after - availableAfter);
             if (outsideBefore != 0 || outsideAfter != 0) {
-                // No committed surrounding document is mirrored: these are native
-                // delete requests, not offsets into the native text field.
+                // The native document is not mirrored: these are counts of native
+                // Backspace and Delete presses, not offsets into the field.
                 nativeEdit(session, DELETE, "", outsideBefore, outsideAfter);
             }
             endBatchEdit();
@@ -531,6 +578,15 @@ public final class StencilActivity extends NativeActivity {
             }
             String text = Character.isValidCodePoint(codePoint) && !Character.isISOControl(codePoint)
                     ? new String(Character.toChars(codePoint)) : "";
+            if (kind == KEY_DOWN || kind == KEY_REPEAT) {
+                if (event.getKeyCode() == KeyEvent.KEYCODE_DEL) {
+                    // The input method drops the character it deleted from its own copy.
+                    takeCommitted(1, true);
+                } else {
+                    // Other keys change the field in ways no mirror follows.
+                    committed.setLength(0);
+                }
+            }
             // Keep IME keys in the same FIFO as commits: dispatching to the NDK
             // input queue would let Enter overtake a preceding clipboard commit.
             // Hardware events still go through NativeActivity's untouched queue.
@@ -559,6 +615,7 @@ public final class StencilActivity extends NativeActivity {
                 case android.R.id.paste:
                 case android.R.id.selectAll:
                     finishComposingText();
+                    committed.setLength(0);
                     nativeEdit(session, COMMAND, "", id, 0);
                     return true;
                 default:

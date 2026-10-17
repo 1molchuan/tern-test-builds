@@ -36,12 +36,13 @@ pub(super) enum Edit {
 	Text(String),
 	/// Composition and its UTF-8 selection.
 	Preedit { text: String, cursor: (usize, usize) },
-	/// Deletion requests reaching past the input connection's composing
-	/// buffer, in UTF-16 units or code points. The connection mirrors no
-	/// committed text, so the input method cannot count units in it: each is
-	/// one Backspace (`before`) or Delete (`after`) press, which terminals
-	/// need as keys anyway. Each side is clamped to [`MAX_DELETE`], since an
-	/// input method may ask for any count up to `Integer.MAX_VALUE`.
+	/// Backspace (`before`) and Delete (`after`) presses for a deletion
+	/// reaching past the input connection's composing buffer, as keys since
+	/// terminals need them. The connection converts the input method's
+	/// UTF-16 units or code points into characters over the text it
+	/// committed itself, and counts one press per unit beyond that. Each side
+	/// is clamped to [`MAX_DELETE`], since an input method may ask for any
+	/// count up to `Integer.MAX_VALUE`.
 	Delete { before: usize, after: usize },
 	/// An input connection's context-menu action.
 	Command(EditCommand),
