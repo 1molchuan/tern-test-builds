@@ -1,8 +1,8 @@
-//! Per-input ink presets and the pen's pressure curve (the TS engine's
-//! `inkOptionsForPointerType` and `curvedPenForce`, the feel users liked).
+//! Per-input ink presets and the pen's pressure curve.
 
 use std::sync::Arc;
 
+use super::freehand::Opts;
 use crate::model::{Color, Easing, Ink, InkPoint, Pen, Pressure};
 
 /// The highlighter is this many times wider than the chosen size.
@@ -52,12 +52,33 @@ impl Params {
 			easing: self.easing,
 		}
 	}
+
+	/// The radius of a mark at an ordinary pressure (an average pen touch,
+	/// or half pressure when simulated), page units: what a hovering tip
+	/// previews.
+	#[must_use]
+	pub fn nib(&self) -> f64 {
+		let pressure = match self.pressure {
+			Pressure::Real => curve(AVERAGE_TOUCH),
+			Pressure::Simulated => 0.5,
+		};
+		Opts::new(
+			self.size,
+			self.thinning,
+			self.smoothing,
+			self.streamline,
+			self.pressure,
+			self.easing,
+		)
+		.radius_at(f64::from(pressure))
+	}
 }
 
 /// The options for a stroke drawn with `input` and `pen` at the chosen
 /// `size`.
 ///
-/// Pens get real pressure and the pen easing; mice and fingers simulate
+/// Pens get real pressure through [`curve`] with full thinning (so the
+/// curved pressure alone sets the width); mice and fingers simulate
 /// pressure from speed; the highlighter is three times wider and never
 /// thins.
 #[must_use]
@@ -73,7 +94,7 @@ pub fn params(input: Input, pen: Pen, size: f32) -> Params {
 		},
 		(Pen::Ink, Input::Pen) => Params {
 			size,
-			thinning: 0.62,
+			thinning: 1.0,
 			smoothing: 0.62,
 			streamline: 0.28,
 			easing: Easing::Pen,
@@ -108,11 +129,23 @@ const fn normalized(raw: f32) -> f32 {
 	}
 }
 
-/// The pen's pressure curve: a light touch already draws a useful width
-/// and full pressure saturates early.
+/// The raw pressure of an average pen touch (iPad reports force over the
+/// maximum force, so ordinary writing reads ~0.1–0.35).
+pub const AVERAGE_TOUCH: f32 = 0.24;
+/// The curve's floor: a feather touch still draws a hairline.
+const CURVE_FLOOR: f32 = 0.1;
+/// The curve's ease-out power: how quickly it rises out of light touches.
+const CURVE_POWER: f32 = 2.25;
+
+/// The pen's pressure curve, `floor + (1 − floor)·(1 − (1 − raw)^2.25)`.
+///
+/// Steep through ordinary writing (0.1 → 0.35 doubles the width), flat
+/// near full force, with a floor so a feather touch still draws. An
+/// average touch ([`AVERAGE_TOUCH`]) draws 1.18× the nominal size.
 #[must_use]
 pub fn curve(raw: f32) -> f32 {
-	(normalized(raw) / 1.6 + 0.375).clamp(0.0, 1.0)
+	let eased = 1.0 - (1.0 - normalized(raw)).powf(CURVE_POWER);
+	(CURVE_FLOOR + (1.0 - CURVE_FLOOR) * eased).clamp(0.0, 1.0)
 }
 
 /// Smooths a pen's curved pressure across samples (an exponential moving
@@ -123,17 +156,21 @@ pub struct PenPressure {
 }
 
 impl PenPressure {
-	/// Weight of a new committed sample.
-	const ALPHA: f32 = 0.4;
+	/// Weight of a new committed sample (the steep curve amplifies sensor
+	/// noise, so samples lean on the average: ~3 samples to settle).
+	const ALPHA: f32 = 0.35;
 	/// Weight of a predicted sample (it does not advance the average).
 	const PREDICTED_ALPHA: f32 = 0.5;
 
-	/// The stored pressure of a real sample reporting `raw`.
+	/// The stored pressure of a real sample reporting `raw`. The first one
+	/// counts at most as an average touch: a Pencil's first force is an
+	/// estimate, and taken as is a hard one blots the stroke's start.
 	pub fn commit(&mut self, raw: f32) -> f32 {
 		let curved = curve(raw);
-		let next = self
-			.ema
-			.map_or(curved, |ema| ema + (curved - ema) * Self::ALPHA);
+		let next = self.ema.map_or_else(
+			|| curved.min(curve(AVERAGE_TOUCH)),
+			|ema| ema + (curved - ema) * Self::ALPHA,
+		);
 		self.ema = Some(next);
 		next
 	}
@@ -155,7 +192,7 @@ mod tests {
 	#[test]
 	fn presets_follow_the_input() {
 		let pen = params(Input::Pen, Pen::Ink, 4.0);
-		assert_eq!((pen.thinning, pen.smoothing, pen.streamline), (0.62, 0.62, 0.28));
+		assert_eq!((pen.thinning, pen.smoothing, pen.streamline), (1.0, 0.62, 0.28));
 		assert_eq!((pen.easing, pen.pressure), (Easing::Pen, Pressure::Real));
 
 		for input in [Input::Mouse, Input::Touch] {
@@ -183,23 +220,32 @@ mod tests {
 	}
 
 	#[test]
-	fn pen_pressure_curve_lifts_light_touches_and_saturates() {
-		assert_eq!(curve(0.0), 0.375);
-		assert!((curve(0.5) - 0.6875).abs() < 1e-6);
+	fn pen_pressure_curve_rises_from_a_floor_and_saturates() {
+		assert_eq!(curve(0.0), CURVE_FLOOR, "a feather touch still draws");
+		let samples: Vec<f32> = (0..=100).map(|i| curve(i as f32 / 100.0)).collect();
+		assert!(samples.windows(2).all(|w| w[1] > w[0]), "strictly rising");
 		assert_eq!(curve(1.0), 1.0);
 		assert_eq!(curve(f32::NAN), curve(0.5), "nonsense reads as half pressure");
 		assert_eq!(curve(3.0), 1.0);
+		assert_eq!(curve(-1.0), CURVE_FLOOR);
 	}
 
 	#[test]
 	fn pen_pressure_is_smoothed_and_predictions_do_not_advance_it() {
 		let mut p = PenPressure::default();
-		assert_eq!(p.commit(0.0), 0.375, "the first sample is taken as is");
+		let (low, high) = (curve(0.0), curve(1.0));
+		assert_eq!(p.commit(0.0), low, "the first sample is taken as is");
 		let predicted = p.predict(1.0);
-		assert!((predicted - (0.375 + 0.625 * 0.5)).abs() < 1e-6);
+		assert!((predicted - (low + (high - low) * 0.5)).abs() < 1e-6);
 		let next = p.commit(1.0);
-		assert!((next - (0.375 + 0.625 * 0.4)).abs() < 1e-6, "prediction left the average alone");
+		assert!(
+			(next - (low + (high - low) * PenPressure::ALPHA)).abs() < 1e-6,
+			"prediction left the average alone"
+		);
 		let after = p.commit(1.0);
 		assert!(after > next && after < 1.0);
+		let mut hard = PenPressure::default();
+		assert_eq!(hard.commit(1.0), curve(AVERAGE_TOUCH), "a hard first sample is capped");
+		assert!(hard.commit(1.0) > curve(AVERAGE_TOUCH), "then the pressure rises");
 	}
 }

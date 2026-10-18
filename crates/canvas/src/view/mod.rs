@@ -4,7 +4,8 @@
 //! through [`Renderer`] on one painter node, feeds it the node's pointer,
 //! wheel, pinch, Pencil, key, focus and drop events, edits text in place
 //! with a real `<textarea>`, and (optionally) shows the house chrome: a
-//! tool bar, a style panel, a zoom pill and menus.
+//! tool bar, a style panel, a zoom pill and menus. A Pencil squeeze opens the
+//! Apple Pencil palette around the Pencil's tip (`palette`), chrome or not.
 //!
 //! # Hosting a canvas
 //!
@@ -64,6 +65,7 @@ mod chrome;
 mod input;
 mod measure;
 mod menu;
+mod palette;
 mod textedit;
 
 use std::{
@@ -218,6 +220,8 @@ struct State {
 	menu_at:  Option<DVec2>,
 	/// The chrome's own state.
 	chrome:   chrome::Local,
+	/// The Pencil palette's state.
+	palette:  palette::Local,
 }
 
 impl State {
@@ -284,6 +288,8 @@ fn painter(inner: Rc<Inner>) -> Painter {
 		st.renderer.paint(cx, &frame);
 		if more {
 			cx.request_frame();
+		} else if let Some(at) = st.editor.wake() {
+			cx.request_frame_at(at);
 		}
 	})
 }
@@ -344,6 +350,7 @@ impl CanvasView {
 				empty: None,
 				menu_at: None,
 				chrome: chrome::Local::default(),
+				palette: palette::Local::default(),
 			}),
 		});
 		ui.set_painter(r.surface, Some(painter(Rc::clone(&inner))));
@@ -366,6 +373,7 @@ impl CanvasView {
 			ui.on(s, kind, move |app: &mut A, ev| drag_event(app, key, ev));
 		}
 		let root = r.root;
+		ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| palette::press(app, key, ev));
 		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| key_event(app, key, ev, true));
 		ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| key_event(app, key, ev, false));
 		ui.on(root, EventKind::Pencil, move |app: &mut A, ev| pencil_event(app, key, ev));
@@ -417,7 +425,7 @@ impl CanvasView {
 
 	/// Unmounts the view.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>) {
-		chrome::close_palette(ui, &self.inner);
+		palette::remove(ui, &self.inner);
 		ui.set_painter(self.inner.surface, None);
 		ui.remove(self.inner.root);
 	}
@@ -640,7 +648,7 @@ fn settle<A: CanvasHost>(app: &mut A, inner: &Rc<Inner>, full: bool) {
 				};
 				events.push(CanvasEvent::Menu { x: r.x + at.x as f32, y: r.y + at.y as f32, facts });
 			},
-			Request::Palette { at } => chrome::open_palette::<A>(ui, inner, at),
+			Request::Palette { at } => palette::open::<A>(ui, inner, at),
 			Request::PickImage { at } => events.push(CanvasEvent::PickImage { at }),
 		}
 	}
@@ -675,6 +683,7 @@ fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 	if full {
 		chrome::fit(ui, inner);
 		chrome::sync(ui, inner);
+		palette::sync(ui, inner);
 	}
 }
 
@@ -711,7 +720,12 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			// takes the keys itself.
 			ev.prevent();
 			ev.stop();
-			chrome::close_palette(ui, &inner);
+			// The palette's band takes its own presses; touching the canvas
+			// anywhere else puts the palette away.
+			if palette::on_band(&inner, at) {
+				return;
+			}
+			palette::close(ui, &inner);
 			chrome::close_style(ui, &inner);
 			textedit::commit(ui, &inner);
 			ui.focus(inner.surface);
@@ -800,10 +814,7 @@ fn key_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event, down: bool) {
 		return;
 	};
 	let mods = ev.mods;
-	if down
-		&& k == Key::Escape
-		&& (chrome::close_palette(ui, &inner) || chrome::close_style(ui, &inner))
-	{
+	if down && k == Key::Escape && (palette::escape(ui, &inner) || chrome::close_style(ui, &inner)) {
 		ev.prevent();
 		ev.stop();
 		return;
@@ -860,7 +871,18 @@ fn pencil_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	inner.state.borrow_mut().editor.pencil(gesture);
+	// The palette opens where the Pencil hovers, when the host knows.
+	let origin = inner.sync_size(app.ui());
+	let hover = ev
+		.pencil
+		.and_then(|p| p.hover)
+		.filter(|_| gesture == crate::editor::Pencil::Squeeze)
+		.map(|[x, y]| DVec2::new(f64::from(x - origin[0]), f64::from(y - origin[1])));
+	{
+		let mut st = inner.state.borrow_mut();
+		st.palette.hover = hover;
+		st.editor.pencil(gesture);
+	}
 	settle(app, &inner, true);
 }
 
@@ -885,6 +907,7 @@ fn focus_event<A: CanvasHost>(app: &mut A, key: u64) {
 		return;
 	}
 	if !inside {
+		palette::close(ui, &inner);
 		inner.cancel_presses();
 		inner
 			.state

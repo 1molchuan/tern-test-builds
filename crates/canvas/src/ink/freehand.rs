@@ -76,6 +76,16 @@ impl Opts {
 		self.size * ease(self.easing, 0.5 - self.thinning * (0.5 - pressure))
 	}
 
+	/// The radius a point of `pressure` gets (simulated strokes: the
+	/// pressure their speed simulates).
+	pub(super) fn radius_at(&self, pressure: f64) -> f64 {
+		if self.thinning == 0.0 {
+			self.size / 2.0
+		} else {
+			self.radius(pressure).max(MIN_RADIUS)
+		}
+	}
+
 	/// The largest radius any point of the stroke can get.
 	pub(super) fn max_radius(&self) -> f64 {
 		if self.thinning == 0.0 {
@@ -207,11 +217,20 @@ pub(super) fn stroke_points(points: &[InkPoint], opts: &Opts) -> Vec<StrokePoint
 	let (mut line, p) = Streamline::start(pos(first), first.pressure, opts);
 	out.push(p);
 	if let [a, b] = points {
-		// Two points become five to avoid dashes; the in-between points (the
-		// end too) carry no pressure, as in the library.
+		// Two points become five to avoid dashes. With real pressure the
+		// in-between points take the ends' pressure blended (a short piece
+		// the partial eraser leaves keeps its weight); simulated strokes'
+		// carry none, as in the library.
+		let (pa, pb) = (a.pressure, b.pressure);
 		let (a, b) = (pos(a), pos(b));
 		for i in 1..5 {
-			if let Some(p) = line.step(a.lerp(b, f64::from(i) / 4.0), -1.0, i == 4) {
+			let t = f64::from(i) / 4.0;
+			let pressure = if opts.simulate {
+				-1.0
+			} else {
+				pa + (pb - pa) * t as f32
+			};
+			if let Some(p) = line.step(a.lerp(b, t), pressure, i == 4) {
 				push_point(&mut out, p);
 			}
 		}

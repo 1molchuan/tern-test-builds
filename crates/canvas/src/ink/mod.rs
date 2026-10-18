@@ -5,8 +5,10 @@
 //! as a smooth path. [`params`] gives a new stroke's options per input,
 //! [`PenPressure`] smooths a pen's pressure, and [`Drawing`] builds the
 //! stroke being drawn: its wet outline in cached chunks while it grows, and
-//! the finished [`Ink`].
+//! the finished [`Ink`]. [`cut`] is what the partial eraser leaves of a
+//! stroke.
 
+mod cut;
 mod freehand;
 mod presets;
 mod stroke;
@@ -15,12 +17,13 @@ use glam::DVec2;
 
 use self::freehand::Opts;
 pub use self::{
+	cut::cut,
 	presets::{HIGHLIGHTER_SCALE, Input, Params, PenPressure, curve, params, streamline_for},
 	stroke::{Drawing, Sample},
 };
 use crate::{
 	geom::{Path, Rect},
-	model::Ink,
+	model::{Ink, Pressure},
 };
 
 /// The stroke's filled outline (nonzero), local: perfect-freehand over its
@@ -40,6 +43,23 @@ pub fn centerline(ink: &Ink) -> Vec<DVec2> {
 	let opts = Opts::of(ink);
 	let points = freehand::stroke_points(&ink.points, &opts);
 	chaikin(points.iter().map(|p| p.point), points.len())
+}
+
+/// The stroke's typical radius, local: at its mean pressure (half pressure
+/// when simulated).
+#[must_use]
+pub fn radius(ink: &Ink) -> f64 {
+	let pressure = match ink.pressure {
+		Pressure::Real if !ink.points.is_empty() => {
+			ink.points
+				.iter()
+				.map(|p| f64::from(p.pressure))
+				.sum::<f64>()
+				/ ink.points.len() as f64
+		},
+		_ => 0.5,
+	};
+	Opts::of(ink).radius_at(pressure.clamp(0.0, 1.0))
 }
 
 /// Local bounds of everything the stroke paints.

@@ -117,6 +117,9 @@ struct Item {
 	alpha: f32,
 	/// The visible tiles it meets.
 	span:  Span,
+	/// An overlay shape standing in for a document shape (its entry is in
+	/// `Renderer::inplace`).
+	stand: bool,
 }
 
 /// Draws one canvas, keeping what it can between frames.
@@ -126,6 +129,8 @@ pub struct Renderer {
 	entries:   FxHashMap<Id, Entry>,
 	/// Per-preview caches, keyed by the preview shape's id.
 	previews:  FxHashMap<Id, Entry>,
+	/// Caches of the overlay's in-place shapes, keyed by their own id.
+	inplace:   FxHashMap<Id, Entry>,
 	/// The wet stroke's baked chunks, keyed by their `Arc`'s address.
 	wet:       FxHashMap<usize, (Arc<geom::Path>, Option<gfx::Path>)>,
 	/// Decoded image assets.
@@ -198,12 +203,13 @@ impl Renderer {
 			.fill(content, gfx::Radii::ZERO, &gfx::Paint::Solid(theme.chrome.page));
 		self.images.begin();
 		let mut pending = self.world(cx, frame, rz, offset);
-		pending |= self.draw_previews(cx, frame, offset);
+		// The ghost of a held stroke's figure shows over the fading ink.
 		self.draw_wet(cx, frame, view, &theme);
+		pending |= self.draw_previews(cx, frame, offset);
 		let mut chromes = Chromes {
 			scene: cx.scene,
 			fonts: cx.fonts,
-			colors: &theme.chrome,
+			theme: &theme,
 			view,
 			offset,
 			scale: cx.scale,
@@ -294,9 +300,10 @@ impl Renderer {
 			let depth = doc.depth(id).unwrap_or(usize::MAX);
 			self
 				.items
-				.push(Item { id, depth, page, alpha, span: tiles });
+				.push(Item { id, depth, page, alpha, span: tiles, stand: false });
 		}
-		self.items.sort_unstable_by_key(|i| i.depth);
+		self.stand_in(cx, frame, grid, span, rz * scale);
+		self.items.sort_by_key(|i| i.depth);
 		if self.buckets.len() < span.len() {
 			self.buckets.resize_with(span.len(), Vec::new);
 		}
@@ -314,7 +321,7 @@ impl Renderer {
 		let page = gfx::Paint::Solid(theme.chrome.page);
 		let paper = doc.meta().paper;
 		let mut pending = false;
-		let Self { entries, images, scratch, items, buckets, stats, .. } = self;
+		let Self { entries, inplace, images, scratch, items, buckets, stats, .. } = self;
 		for (x, y) in span.tiles() {
 			let bucket = &buckets[span.index(x, y)];
 			stats.tiles += 1;
@@ -335,7 +342,12 @@ impl Renderer {
 			paper::draw(cx.scene, bounds, rz, corner, paper, theme.chrome.grid);
 			for &i in bucket {
 				let item = &items[i as usize];
-				let Some(entry) = entries.get_mut(&item.id) else {
+				let cache = if item.stand {
+					&mut *inplace
+				} else {
+					&mut *entries
+				};
+				let Some(entry) = cache.get_mut(&item.id) else {
 					continue;
 				};
 				let target = Target {
@@ -350,6 +362,59 @@ impl Renderer {
 			cx.scene.pop_layer();
 		}
 		pending
+	}
+
+	/// Adds the overlay's in-place shapes to this frame's items at the depth
+	/// of the shapes they stand in for; `px` is device px per page unit.
+	fn stand_in(
+		&mut self,
+		cx: &mut PaintCx<'_>,
+		frame: &Frame<'_>,
+		grid: Grid,
+		span: Span,
+		px: f64,
+	) {
+		let doc = frame.doc;
+		let pieces = &frame.overlay.inplace;
+		self
+			.inplace
+			.retain(|id, _| pieces.iter().any(|p| p.shape.id == *id));
+		let look = doc.meta().look;
+		let theme = self.theme();
+		for piece in pieces {
+			let shape = &piece.shape;
+			let Some(depth) = doc.depth(piece.of) else {
+				continue;
+			};
+			let fresh = self.inplace.get(&shape.id).is_some_and(|e| {
+				e.rev == self.rev && e.version == look_key(look) && e.kind.as_ref() == Some(&shape.kind)
+			});
+			if !fresh {
+				let mut e = Entry::build(shape, look, &theme, self.smoothing, cx.fonts);
+				e.rev = self.rev;
+				e.version = look_key(look);
+				e.kind = Some(shape.kind.clone());
+				self.inplace.insert(shape.id, e);
+				self.stats.built += 1;
+			}
+			let parent = shape
+				.parent
+				.filter(|p| doc.shape(*p).is_some())
+				.map_or(DAffine2::IDENTITY, |p| doc.transform(p));
+			let page = parent * placement(shape);
+			let bounds = self.inplace[&shape.id].bounds.transform(&page);
+			if bounds.w.max(bounds.h) * px < 1.0 {
+				continue;
+			}
+			let Some(tiles) = grid.span(bounds).intersect(&span) else {
+				continue;
+			};
+			let alpha = opacity(doc, shape);
+			let id = shape.id;
+			self
+				.items
+				.push(Item { id, depth, page, alpha, span: tiles, stand: true });
+		}
 	}
 
 	/// Shapes drawn from the overlay over the world; true while an image
@@ -400,7 +465,8 @@ impl Renderer {
 	}
 
 	/// The stroke being drawn: cached chunks plus the changing tail, the
-	/// highlighter composited as one translucent group.
+	/// highlighter composited as one translucent group, faded by
+	/// [`Overlay::wet_fade`](crate::overlay::Overlay::wet_fade).
 	fn draw_wet(&mut self, cx: &mut PaintCx<'_>, frame: &Frame<'_>, view: DAffine2, theme: &Theme) {
 		let Some(wet) = &frame.overlay.wet else {
 			self.wet.clear();
@@ -412,9 +478,15 @@ impl Renderer {
 		let m = affine(&(view * wet.transform));
 		let paint = gfx::Paint::Solid(theme.ink(wet.color));
 		let highlighter = wet.pen == Pen::Highlighter;
+		let shown = 1.0 - frame.overlay.wet_fade.clamp(0.0, 1.0);
+		let faded = shown < 1.0 && !highlighter;
+		if faded {
+			cx.scene
+				.push_layer(gfx::Layer { opacity: shown, ..gfx::Layer::new(cx.content) });
+		}
 		if highlighter {
 			cx.scene.push_layer(gfx::Layer {
-				opacity: geom::HIGHLIGHTER_ALPHA,
+				opacity: geom::HIGHLIGHTER_ALPHA * shown,
 				blend: if theme.dark {
 					gfx::BlendMode::Screen
 				} else {
@@ -438,7 +510,7 @@ impl Renderer {
 			cx.scene
 				.fill_path(&tail, tiny_skia::FillRule::Winding, m, &paint);
 		}
-		if highlighter {
+		if highlighter || faded {
 			cx.scene.pop_layer();
 		}
 	}

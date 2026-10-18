@@ -1,6 +1,7 @@
 //! The editor's chrome over the shapes, drawn in view space every frame
 //! (never cached): selection and handles, outlines, guides, marquee and
-//! lasso, the eraser, the hold arc and the readout pill. Widths and sizes
+//! lasso, the pointer's tool tip, the hold arc and the readout pill, then
+//! the laser pointer over everything ([`super::laser`]). Widths and sizes
 //! are CSS px whatever the zoom.
 
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -15,9 +16,9 @@ use crate::{
 	doc::Doc,
 	geom::{self, Rect},
 	model::{Id, Look, TextStyle},
-	overlay::{Guide, Overlay, Pill, Selection},
+	overlay::{Guide, Overlay, Pill, Selection, Tip, TipKind},
 	text::{self, TextLayout},
-	theme::Chrome,
+	theme::Theme,
 };
 
 /// Resize handles' edge (CSS px).
@@ -34,8 +35,28 @@ pub const BEND_RADIUS: f64 = 5.0;
 const BOX_WIDTH: f32 = 1.5;
 /// Marquee and lasso dash (CSS px on, off).
 const DASH: f32 = 4.0;
+/// A lasso's line (CSS px) and the tint of the area it closes.
+const LASSO_WIDTH: f32 = 1.5;
+const LASSO_TINT: f32 = 0.07;
 /// Gap guide ticks' full length (CSS px).
 const TICK: f64 = 8.0;
+/// The smallest tip preview drawn (CSS px radius), so a hairline nib still
+/// shows where it lands.
+const TIP_MIN_RADIUS: f64 = 1.5;
+/// Opacity of a nib preview's fill and rim.
+const TIP_FILL: f32 = 0.28;
+const TIP_RIM: f32 = 0.5;
+/// Nib previews smaller than this (CSS px radius) have no rim: the
+/// landing dot is all they need.
+const TIP_RIM_MIN: f64 = 4.0;
+/// The landing dot's radius and its halo's width (CSS px): exactly where
+/// the hovering pointer would land.
+const DOT: f64 = 1.75;
+const DOT_HALO: f64 = 1.25;
+/// The landing dot of tools without ink (eraser, lasso) on the light and
+/// the dark paper.
+const DOT_LIGHT: Rgba = Rgba::new(0.17, 0.19, 0.22, 1.0);
+const DOT_DARK: Rgba = Rgba::new(0.86, 0.87, 0.89, 1.0);
 /// Hold-to-snap arc radius and width (CSS px).
 const ARC_RADIUS: f64 = 14.0;
 const ARC_WIDTH: f32 = 2.0;
@@ -81,7 +102,7 @@ pub(super) struct PillCache {
 pub(super) struct Chromes<'a> {
 	pub scene:     &'a mut gfx::Scene,
 	pub fonts:     &'a mut FontSystem,
-	pub colors:    &'a Chrome,
+	pub theme:     &'a Theme,
 	/// Page → scene coordinates.
 	pub view:      DAffine2,
 	/// View → scene coordinates (the canvas surface's corner).
@@ -92,7 +113,8 @@ pub(super) struct Chromes<'a> {
 }
 
 impl Chromes<'_> {
-	fn at(&self, p: DVec2) -> DVec2 {
+	/// Page point `p` in scene coordinates.
+	pub(super) fn at(&self, p: DVec2) -> DVec2 {
 		self.view.transform_point2(p)
 	}
 
@@ -185,7 +207,10 @@ pub(super) fn draw(
 	zoom: f64,
 	pills: &mut PillCache,
 ) {
-	let c = *cx.colors;
+	let c = cx.theme.chrome;
+	if let Some(shadow) = &overlay.shadow {
+		super::shadow::draw(cx, shadow);
+	}
 	if let Some(hover) = overlay.hover
 		&& !overlay.selected.contains(&hover)
 		&& let Some((points, closed)) = cx.outline(doc, hover)
@@ -197,9 +222,12 @@ pub(super) fn draw(
 			cx.line(&points, 1.0, c.accent.fade(0.7), false, closed);
 		}
 	}
-	if let Some(target) = overlay.target
-		&& let Some(frame) = cx.frame(doc, target)
-	{
+	let frames: Vec<_> = overlay
+		.targets
+		.iter()
+		.filter_map(|&id| cx.frame(doc, id))
+		.collect();
+	for frame in frames {
 		if let Some(path) = to_gfx(&geom::Path::polyline(&frame, true)) {
 			cx.scene.fill_path(
 				&path,
@@ -210,7 +238,13 @@ pub(super) fn draw(
 		}
 		cx.polygon(&frame, 2.0, c.accent);
 	}
-	if let Some(selection) = &overlay.selection {
+	// While a lasso is drawn the captured shapes' own outlines say what it
+	// holds; a box around them would cut through shapes it does not.
+	if let Some(selection) = overlay
+		.selection
+		.as_ref()
+		.filter(|_| overlay.lasso.is_empty())
+	{
 		selection_draw(cx, selection);
 	}
 	for guide in &overlay.guides {
@@ -232,14 +266,17 @@ pub(super) fn draw(
 		cx.line(&corners, 1.0, c.accent, true, true);
 	}
 	if overlay.lasso.len() > 1 {
-		let points: Vec<DVec2> = overlay.lasso.iter().map(|&p| cx.at(p)).collect();
-		let closed = points.len() > 2;
-		cx.line(&points, 1.0, c.accent, true, closed);
+		lasso_draw(cx, &overlay.lasso);
 	}
-	if let Some((center, radius)) = overlay.eraser {
-		let at = cx.at(center);
-		cx.disc(at, radius * zoom, c.accent.fade(0.08));
-		cx.ring(at, radius * zoom, 1.5, c.accent);
+	if let Some(tip) = &overlay.tip {
+		tip_draw(cx, tip, zoom);
+	} else if let Some(shadow) = &overlay.shadow
+		&& overlay.laser.dot.is_none()
+	{
+		// A hovering pen with no preview of its own (the lasso) still
+		// shows where it would land.
+		let (at, color) = (cx.at(shadow.at), neutral(cx.theme));
+		landing(cx, at, color);
 	}
 	if let Some((center, progress)) = overlay.progress {
 		let at = cx.at(center);
@@ -263,7 +300,7 @@ pub(super) fn draw(
 
 /// The selection box, its handles, ends and bend handle.
 fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
-	let c = *cx.colors;
+	let c = cx.theme.chrome;
 	let corners = selection.corners.map(|p| cx.at(p));
 	let degenerate = (corners[2] - corners[0]).length() < 1e-6;
 	if !degenerate {
@@ -408,7 +445,7 @@ fn pill_draw(cx: &mut Chromes<'_>, pill: &Pill, cache: &mut PillCache) {
 	let Some((_, laid)) = &cache.laid else {
 		return;
 	};
-	let c = *cx.colors;
+	let c = cx.theme.chrome;
 	let w = laid.width + PILL_PAD * 2.0;
 	let at = pill.at + cx.offset;
 	let rect = Rect::new(at.x - w * 0.5, at.y - PILL_H * 0.5, w, PILL_H);

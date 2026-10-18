@@ -7,7 +7,7 @@ use stencil_ui::{
 };
 
 use super::*;
-use crate::model::{Geo, Ids, Kind, Label, Shape, ZIndex};
+use crate::model::{Color, Geo, Ids, Kind, Label, Shape, Swatch, ZIndex};
 
 /// A host with one canvas, logging its events.
 struct App {
@@ -53,13 +53,13 @@ fn boxed() -> Snapshot {
 }
 
 impl App {
-	/// A 1000×600 window (the wide layout) holding canvas 1 over `snapshot`.
+	/// A 1200×600 window (the wide layout) holding canvas 1 over `snapshot`.
 	fn new(snapshot: Snapshot, options: Options) -> Self {
 		let mut ui = Ui::new();
 		ui.add_compiled(&SHEET);
-		ui.set_viewport(1000.0, 600.0, 1.0);
+		ui.set_viewport(1200.0, 600.0, 1.0);
 		let body = ui.body();
-		ui.set_style(body, "margin:0;width:1000px;height:600px;position:relative");
+		ui.set_style(body, "margin:0;width:1200px;height:600px;position:relative");
 		let editor = Editor::new(snapshot, 3);
 		let view = CanvasView::mount(&mut ui, body, 1, editor, options);
 		let mut app = Self { ui, view: Some(view), log: Vec::new() };
@@ -375,7 +375,7 @@ fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() 
 		(chrome.styler, chrome.style.root, chrome.tools[0].1, chrome.undo);
 	let bar = app.ui.parent(pen).expect("the tool bar");
 	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
-	assert!(!app.ui.has_class(root, "cv-narrow"), "1000 px is wide");
+	assert!(!app.ui.has_class(root, "cv-narrow"), "1200 px is wide");
 	assert!(app.ui.attr(style, "hidden").is_none(), "the side panel shows for the pen");
 
 	app.resize(600.0);
@@ -396,7 +396,223 @@ fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() 
 
 	app.resize(400.0);
 	assert!(app.ui.has_class(root, "cv-narrow") && app.ui.has_class(root, "cv-tiny"));
-	app.resize(1000.0);
+	app.resize(1200.0);
 	assert!(!app.ui.has_class(root, "cv-narrow") && !app.ui.has_class(root, "cv-tiny"));
 	assert!(app.ui.attr(style, "hidden").is_none(), "wide again: the side panel is back");
+}
+
+#[test]
+fn the_more_button_shows_a_tool_that_left_the_bar_is_active() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	let more = app.view().inner.chrome.as_ref().expect("chrome").more;
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Laser));
+	app.frame();
+	assert!(!app.ui.has_class(more, "on"), "wide: the laser has its own button");
+	app.resize(600.0);
+	assert!(app.ui.has_class(more, "on"), "narrow: the laser is in the menu");
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Highlight));
+	app.frame();
+	assert!(!app.ui.has_class(more, "on"));
+	app.resize(400.0);
+	assert!(app.ui.has_class(more, "on"), "tiny: so is the highlighter");
+}
+
+/// The Apple Pencil hovering, not touching.
+const PEN: UiPointer = UiPointer { kind: PointerType::Pen, id: 7, pressure: 0.0, ..MOUSE };
+
+impl App {
+	/// Hovers the Pencil over (`x`, `y`), squeezes it and lets the palette
+	/// settle.
+	fn squeeze(&mut self, x: f32, y: f32) {
+		let surface = self.view().surface();
+		self.ui.focus(surface);
+		self.moved(x, y, PEN);
+		let pencil = stencil_ui::Pencil {
+			gesture:   stencil_ui::PencilGesture::Squeeze,
+			preferred: stencil_ui::PencilAction::ShowContextualPalette,
+			hover:     Some([x, y]),
+		};
+		self.input(InputEvent::Pencil { pencil, phase: stencil_ui::ScrollPhase::Ended });
+		self.settle();
+	}
+
+	/// Runs frames until motion lands.
+	fn settle(&mut self) {
+		for _ in 0..50 {
+			self.frame();
+		}
+	}
+
+	/// The only node matching `selector`.
+	fn one(&self, selector: &str) -> NodeId {
+		let found = self.ui.query_all(selector).expect("selector parses");
+		assert_eq!(found.len(), 1, "one {selector}");
+		found[0]
+	}
+
+	fn palette_open(&self) -> bool {
+		palette::is_open(&self.view().inner)
+	}
+
+	/// `node`'s attribute `name` as text.
+	fn attr(&self, node: NodeId, name: &str) -> Option<String> {
+		self
+			.ui
+			.attr(node, name)
+			.and_then(|v| v.text().map(std::borrow::Cow::into_owned))
+	}
+
+	/// A node's center, viewport px.
+	fn center(&mut self, node: NodeId) -> DVec2 {
+		let r = self.ui.rect(node);
+		DVec2::new(f64::from(r.x + r.w / 2.0), f64::from(r.y + r.h / 2.0))
+	}
+}
+
+#[test]
+fn a_pencil_squeeze_opens_the_palette_around_the_pen() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.squeeze(500.0, 420.0);
+	assert!(app.palette_open());
+	let pen = DVec2::new(500.0, 420.0);
+	let undo = app.one(".cv-pal-btn[aria-label=\"Undo\"]");
+	let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
+	for node in [undo, more] {
+		let r = app.center(node).distance(pen);
+		assert!((r - 176.0).abs() < 2.0, "buttons ride the band around the pen ({r})");
+	}
+	let (u, m) = (app.center(undo), app.center(more));
+	assert!(u.x < pen.x && m.x > pen.x && u.y < pen.y, "an arc over the pen, Undo at its left");
+	let draw = app.one(".cv-pal-tool[aria-label=\"Pen\"]");
+	assert!(app.ui.has_class(draw, "on"), "the active instrument is raised");
+	assert_eq!(app.attr(draw, "aria-pressed").as_deref(), Some("true"));
+
+	// Near the top edge it turns to hang below the pen, still inside.
+	app.key(Key::Escape, Modifiers::default());
+	app.settle();
+	app.squeeze(500.0, 30.0);
+	let undo = app.one(".cv-pal-btn[aria-label=\"Undo\"]");
+	let at = app.center(undo);
+	assert!(at.y > 30.0 && at.y < 600.0, "below the pen, in view ({at})");
+}
+
+#[test]
+fn choosing_an_instrument_switches_the_tool_and_the_pen_on_the_canvas_puts_it_away() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.squeeze(500.0, 420.0);
+	let marker = app.one(".cv-pal-tool[aria-label=\"Highlighter\"]");
+	app.click(marker);
+	assert_eq!(app.view().editor().tool(), Tool::Highlight);
+	assert!(app.ui.has_class(marker, "on"));
+	assert!(app.palette_open(), "it stays open after choosing, as on iPadOS");
+
+	// A press on the band between two instruments belongs to the palette.
+	let a = (-2.0_f64).to_radians();
+	let band = DVec2::new(500.0, 420.0) + DVec2::new(a.sin(), -a.cos()) * 176.0;
+	let (bx, by) = (band.x as f32, band.y as f32);
+	app.down(bx, by, PointerButton::Primary, MOUSE);
+	app.up(bx, by, MOUSE);
+	assert!(app.palette_open() && app.shapes() == 0, "the band takes its presses");
+
+	let pen = UiPointer { pressure: 0.5, ..PEN };
+	app.down(150.0, 480.0, PointerButton::Primary, pen);
+	for i in 1..=10 {
+		app.moved(150.0 + 10.0 * i as f32, 480.0 + 3.0 * i as f32, pen);
+	}
+	app.up(250.0, 510.0, pen);
+	assert!(!app.palette_open(), "the pen touching the canvas closes it");
+	assert_eq!(app.shapes(), 1, "and draws with the chosen highlighter");
+}
+
+#[test]
+fn picking_a_color_sets_the_active_instruments_style() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.squeeze(500.0, 420.0);
+	let ring = app.one(".cv-pal-color");
+	app.click(ring);
+	assert_eq!(app.attr(ring, "aria-expanded").as_deref(), Some("true"));
+	let red = app.one(".cv-pal-fly .cv-sw[aria-label=\"Red\"]");
+	app.click(red);
+	assert_eq!(app.view().editor().style().color, Color::Swatch(Swatch::RED));
+	assert_eq!(app.attr(red, "aria-checked").as_deref(), Some("true"));
+
+	// The highlighter's color is its own marker.
+	let marker = app.one(".cv-pal-tool[aria-label=\"Highlighter\"]");
+	app.click(marker);
+	let sky = app.one(".cv-pal-fly .cv-sw[aria-label=\"Sky\"]");
+	app.click(sky);
+	let style = *app.view().editor().style();
+	assert_eq!(style.marker, Color::Swatch(Swatch::SKY));
+	assert_eq!(style.color, Color::Swatch(Swatch::RED), "the pen keeps its ink");
+
+	// A spectrum pick is a custom color, remembered among the recent ones.
+	let field = app.one(".cv-pal-field");
+	let fly = app.one(".cv-pal-colors");
+	let before = app.ui.rect(fly);
+	app.click(field);
+	let picked = app.view().editor().style().marker;
+	assert!(matches!(picked, Color::Rgba(_)), "a fixed color ({picked:?})");
+	let recent = app.one(".cv-pal-recent");
+	assert!(!app.ui.has_class(recent, "empty"), "the recent row shows");
+	let after = app.ui.rect(fly);
+	assert!((after.h - before.h).abs() < 0.5, "the flyout keeps its size");
+	let chips = app
+		.ui
+		.query_all(".cv-pal-chips .cv-sw")
+		.expect("selector parses");
+	assert_eq!(chips.len(), 1);
+	assert_eq!(app.attr(chips[0], "aria-checked").as_deref(), Some("true"));
+}
+
+#[test]
+fn tapping_the_active_instrument_toggles_its_options() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Eraser));
+	app.squeeze(500.0, 420.0);
+	let eraser = app.one(".cv-pal-tool[aria-label=\"Eraser\"]");
+	app.click(eraser);
+	app.one(".cv-pal-opts");
+	assert_eq!(
+		app.ui
+			.query_all(".cv-pal-opts .cv-tab")
+			.expect("parses")
+			.len(),
+		2,
+		"erase modes"
+	);
+	assert_eq!(app.attr(eraser, "aria-expanded").as_deref(), Some("true"));
+	assert_eq!(app.view().editor().tool(), Tool::Eraser);
+	// "…" is the same flyout: it closes it.
+	let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
+	app.click(more);
+	assert!(app.ui.query_all(".cv-pal-opts").expect("parses").is_empty());
+	// Tapping again opens it again; another instrument just switches.
+	app.click(eraser);
+	assert_eq!(app.ui.query_all(".cv-pal-opts").expect("parses").len(), 1);
+	let pen = app.one(".cv-pal-tool[aria-label=\"Pen\"]");
+	app.click(pen);
+	assert_eq!(app.view().editor().tool(), Tool::Draw);
+	assert!(app.ui.query_all(".cv-pal-opts").expect("parses").is_empty(), "the eraser's options go");
+}
+
+#[test]
+fn escape_closes_the_flyout_then_the_palette() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Eraser));
+	app.squeeze(500.0, 420.0);
+	let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
+	app.click(more);
+	let partial = app.one(".cv-pal-fly .cv-tab[aria-label=\"Partial eraser\"]");
+	app.click(partial);
+	assert_eq!(app.view().editor().style().erase, crate::editor::EraseMode::Partial);
+	let none = Modifiers::default();
+	app.key(Key::Escape, none);
+	assert!(app.ui.query_all(".cv-pal-fly").expect("parses").is_empty(), "one layer: the flyout");
+	assert!(app.palette_open());
+	app.key(Key::Escape, none);
+	assert!(!app.palette_open(), "then the palette");
+	assert_eq!(app.view().editor().tool(), Tool::Eraser, "the tool stays");
 }

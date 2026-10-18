@@ -157,6 +157,46 @@ fn real_pressure_thins_where_pressure_is_low() {
 	assert!(light < firm * 0.85, "light {light} vs firm {firm}");
 }
 
+/// The half width of a straight pen stroke drawn at a steady raw
+/// `pressure` with the pen preset, size 4, measured mid-stroke.
+fn pen_half_width(pressure: f32) -> f64 {
+	let mut drawing = Drawing::new(Input::Pen, Pen::Ink, 4.0, Color::Swatch(Swatch::INK));
+	for i in 0..=60 {
+		let pos = DVec2::new(f64::from(i) * 4.0, 0.0);
+		drawing.push(Sample { pos, pressure, time_ms: f64::from(i) * 8.0 }, 1.0);
+	}
+	let (_, stroke) = drawing.finish().expect("a stroke");
+	half_width(&outline_points(&stroke), 100.0, 140.0)
+}
+
+#[test]
+fn pen_pressure_visibly_shapes_the_width() {
+	let widths: Vec<f64> = [0.0, 0.05, 0.1, 0.24, 0.35, 0.6, 1.0]
+		.into_iter()
+		.map(pen_half_width)
+		.collect();
+	assert!(widths.windows(2).all(|w| w[1] > w[0]), "heavier is wider: {widths:?}");
+	let [feather, light, writing, average, heavy, _, full] = widths[..] else {
+		unreachable!()
+	};
+	assert!(feather > 0.4, "a feather touch still draws: {feather}");
+	// An average touch keeps the width pens always drew there: 1.18× the
+	// nominal size, a 2.35 half width at size 4.
+	assert!((average - 2.35).abs() < 0.05, "average touch {average}");
+	assert!(heavy / writing >= 2.0, "light to heavy writing doubles: {heavy} / {writing}");
+	assert!(full / light >= 3.5, "feather to full force: {full} / {light}");
+}
+
+#[test]
+fn a_two_point_stroke_keeps_its_pressure() {
+	let width = |pressure: f32| {
+		let stroke = ink(&[(0.0, 0.0, pressure), (40.0, 0.0, pressure)], Pressure::Real, Easing::Pen);
+		half_width(&outline_points(&stroke), 10.0, 30.0)
+	};
+	let (light, firm) = (width(0.1), width(0.9));
+	assert!(light < firm * 0.6, "light {light} vs firm {firm}");
+}
+
 #[test]
 fn simulated_pressure_thins_where_the_stroke_is_fast() {
 	let mut points: Vec<_> = (0..=80).map(|i| (f64::from(i), 0.0, 0.5)).collect();

@@ -1,24 +1,26 @@
 //! The canvas chrome in the house style (floating glass bars): the tool
 //! bar (bottom center), the zoom and history pill with the "…" menu
 //! (bottom left), the style panel (top right, for the selection or the
-//! tool), and the pen palette popover. Built once; [`sync`] only flips
-//! classes, attributes and the zoom readout when what they show changed.
+//! tool). Built once; [`sync`] only flips classes, attributes and the zoom
+//! readout when what they show changed. The Pencil palette is
+//! [`super::palette`]'s.
 //!
 //! The view's width picks the layout ([`fit`]): below [`NARROW`] px the
-//! pill moves to the top left, Line and Insert image leave the tool bar
-//! (for the shapes flyout and the "…" menu) and the style panel becomes a
-//! popover over the tool bar that its Style button opens (`.cv-narrow`);
-//! below [`TINY`] px the Hand tool, the tool lock and the zoom steps leave
-//! too, for the "…" menu (`.cv-tiny`).
+//! pill moves to the top left, Line, the laser pointer and Insert image
+//! leave the tool bar (for the shapes flyout and the "…" menu) and the
+//! style panel becomes a popover over the tool bar that its Style button
+//! opens (`.cv-narrow`); below [`TINY`] px the Hand tool, the highlighter,
+//! the tool lock and the zoom steps leave too, for the "…" menu
+//! (`.cv-tiny`). The "…" button is marked while the active tool is one
+//! that went into it ([`in_more`]).
 
-use glam::DVec2;
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, textedit::light_dark};
 use crate::{
-	editor::{Command, Editor, Has, Inspect, StyleEdit, Tool},
+	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
 	model::{Align, Color, Dash, Form, Head, Look, Paper, Route, Swatch, TextStyle},
 };
 
@@ -42,22 +44,39 @@ const HEADS: [(Head, &str); 6] = [
 	(Head::Diamond, "Diamond"),
 ];
 /// The tool bar's plain tools before the shapes button.
-const DRAWING: [(Tool, Icon, &str); 5] = [
+const DRAWING: [(Tool, Icon, &str); 7] = [
 	(Tool::Select, Icon::Cursor, "Select"),
+	(Tool::Lasso, Icon::Lasso, "Lasso"),
 	(Tool::Hand, Icon::Hand, "Hand"),
 	(Tool::Draw, Icon::Pen, "Draw"),
 	(Tool::Highlight, Icon::Highlighter, "Highlighter"),
 	(Tool::Eraser, Icon::Eraser, "Eraser"),
+	(Tool::Laser, Icon::Laser, "Laser pointer"),
 ];
-/// The shapes flyout.
-const SHAPES: [(Tool, Icon, &str); 6] = [
-	(Tool::Geo(Form::Rect), Icon::Rect, "Rectangle"),
-	(Tool::Geo(Form::Ellipse), Icon::Ellipse, "Ellipse"),
-	(Tool::Geo(Form::Diamond), Icon::Diamond, "Diamond"),
-	(Tool::Geo(Form::Triangle), Icon::Triangle, "Triangle"),
-	(Tool::Polygon, Icon::Polygon, "Polygon"),
-	(Tool::Curve, Icon::Curve, "Curve"),
+/// The shapes flyout, in groups split by separators: the basic forms, the
+/// diagram forms, the open ones, then the tools that place points.
+const SHAPES: [&[(Tool, Icon, &str)]; 4] = [
+	&[
+		(Tool::Geo(Form::Rect), Icon::Rect, "Rectangle"),
+		(Tool::Geo(Form::Ellipse), Icon::Ellipse, "Ellipse"),
+		(Tool::Geo(Form::Diamond), Icon::Diamond, "Diamond"),
+		(Tool::Geo(Form::Triangle), Icon::Triangle, "Triangle"),
+	],
+	&[
+		(Tool::Geo(Form::Hexagon), Icon::Hexagon, "Hexagon"),
+		(Tool::Geo(Form::Parallelogram), Icon::Parallelogram, "Parallelogram"),
+		(Tool::Geo(Form::Star), Icon::Star, "Star"),
+		(Tool::Geo(Form::Cylinder), Icon::Cylinder, "Cylinder"),
+		(Tool::Geo(Form::Pill), Icon::Pill, "Pill"),
+	],
+	&[
+		(Tool::Geo(Form::Bracket), Icon::Bracket, "Bracket"),
+		(Tool::Geo(Form::Brace), Icon::Brace, "Brace"),
+	],
+	&[(Tool::Polygon, Icon::Polygon, "Polygon"), (Tool::Curve, Icon::Curve, "Curve")],
 ];
+/// Room between the shapes flyout and the tool bar, CSS px.
+const FLYOUT_GAP: f32 = 8.0;
 /// The tool bar's tools after the shapes button.
 const CONNECT: [(Tool, Icon, &str); 3] = [
 	(Tool::Arrow, Icon::ArrowDiag, "Arrow"),
@@ -66,7 +85,7 @@ const CONNECT: [(Tool, Icon, &str); 3] = [
 ];
 /// Views narrower than this (CSS px) take the narrow layout: the
 /// centered tool bar would run into the pill beside it.
-pub(super) const NARROW: f32 = 900.0;
+pub(super) const NARROW: f32 = 1080.0;
 /// Views narrower than this (CSS px) take the tiny layout.
 pub(super) const TINY: f32 = 480.0;
 
@@ -119,8 +138,6 @@ pub(super) struct Local {
 	target:     Target,
 	/// The shape tool the shapes button shows (the last one used).
 	shape:      Option<Tool>,
-	/// The open pen palette.
-	palette:    Option<Palette>,
 	/// The layout.
 	pub layout: Layout,
 	/// The view's width the layout was picked for (layout px).
@@ -177,7 +194,7 @@ pub(super) struct Chrome {
 	/// The zoom readout (resets to 100%).
 	zoom:              NodeId,
 	/// The "…" button.
-	more:              NodeId,
+	pub(super) more:   NodeId,
 	/// The Style button (narrow layouts).
 	pub(super) styler: NodeId,
 	/// The style panel.
@@ -218,23 +235,12 @@ pub(super) struct StylePanel {
 	ink:             (NodeId, Vec<NodeId>),
 	/// Eraser size row and buttons.
 	eraser:          (NodeId, Vec<NodeId>),
-}
-
-/// The open pen palette.
-#[derive(Debug)]
-struct Palette {
-	/// `.cv-palette`.
-	root:     NodeId,
-	/// Instrument buttons.
-	tools:    Vec<(Tool, NodeId)>,
-	/// Swatches.
-	swatches: Vec<NodeId>,
-	/// Ink sizes.
-	sizes:    Vec<NodeId>,
+	/// Eraser mode row: object, partial.
+	erase:           (NodeId, Vec<NodeId>),
 }
 
 /// `label` with `command`'s shortcut, as a tooltip (`"Draw  D"`).
-fn title(label: &str, command: Command) -> String {
+pub(super) fn title(label: &str, command: Command) -> String {
 	match command.hint() {
 		Some(keys) => format!("{label}  {keys}"),
 		None => label.to_owned(),
@@ -335,10 +341,15 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		let b = icon_button(ui, r.tools, icon, label, &title(label, Command::Tool(tool)), {
 			run(key, Command::Tool(tool))
 		});
+		if in_more(tool, Layout::Narrow) {
+			ui.add_class(b, "cv-drop-narrow");
+		} else if in_more(tool, Layout::Tiny) {
+			ui.add_class(b, "cv-drop-tiny");
+		}
 		tool_buttons.push((tool, b));
 	}
 	let (shapes, shapes_icon) =
-		icon_button_with(ui, r.tools, SHAPES[0].1, "Shapes", "Shapes", move |app: &mut A| {
+		icon_button_with(ui, r.tools, SHAPES[0][0].1, "Shapes", "Shapes", move |app: &mut A| {
 			shapes_menu(app, key);
 		});
 	ui.set_attr(shapes, "aria-haspopup", "menu");
@@ -377,9 +388,6 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		run(key, Command::ToggleToolLock),
 	);
 	ui.add_class(lock, "cv-drop-tiny");
-	if let Some(&(_, hand)) = tool_buttons.iter().find(|&&(t, _)| t == Tool::Hand) {
-		ui.add_class(hand, "cv-drop-tiny");
-	}
 
 	let undo = icon_button(ui, r.nav, Icon::Undo, "Undo", &title("Undo", Command::Undo), {
 		run(key, Command::Undo)
@@ -596,7 +604,7 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 }
 
 /// A row of size presets drawn as dots of their size.
-fn dots<A: CanvasHost>(
+pub(super) fn dots<A: CanvasHost>(
 	ui: &mut Ui<A>,
 	root: NodeId,
 	key: u64,
@@ -619,7 +627,7 @@ fn dots<A: CanvasHost>(
 }
 
 /// A color swatch button.
-fn swatch_button<A: CanvasHost>(
+pub(super) fn swatch_button<A: CanvasHost>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	name: &str,
@@ -720,7 +728,7 @@ fn toggle_text<A: CanvasHost>(app: &mut A, key: u64, which: u8) {
 	CanvasView::set_style(app, key, edit);
 }
 
-/// Opens the shapes flyout over its button.
+/// Opens the shapes flyout over its button, clear of the tool bar.
 fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let Some(inner) = inner_of(app, key) else {
 		return;
@@ -732,9 +740,14 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		let st = inner.state.borrow();
 		(st.editor.tool(), st.chrome.layout)
 	};
-	// Narrow tool bars leave Line to the flyout.
-	let line = layout.narrow().then_some(&(Tool::Line, Icon::Line, "Line"));
-	let items = SHAPES.iter().chain(line).map(|&(tool, icon, label)| {
+	let button = chrome.shapes.0;
+	// Narrow tool bars leave Line to the flyout, with the point tools.
+	let line: &[(Tool, Icon, &str)] = if layout.narrow() {
+		&[(Tool::Line, Icon::Line, "Line")]
+	} else {
+		&[]
+	};
+	let item = |&(tool, icon, label): &(Tool, Icon, &str)| {
 		let mut item = MenuItem::new(label)
 			.lead(icon)
 			.radio(current == tool)
@@ -745,12 +758,34 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 			item = item.sub(keys);
 		}
 		item
-	});
-	Menu::default()
+	};
+	let mut items = Vec::new();
+	for (i, group) in SHAPES.iter().enumerate() {
+		if i > 0 {
+			items.push(MenuItem::separator());
+		}
+		items.extend(group.iter().map(&item));
+	}
+	items.extend(line.iter().map(&item));
+	let ui = app.ui();
+	let at = ui.rect(button);
+	let bar_top = ui.parent(button).map_or(at.y, |bar| ui.rect(bar).y);
+	let handle = Menu::default()
 		.label("Shapes")
 		.class("cv-menu")
 		.items(items)
-		.open_below(app.ui(), chrome.shapes.0);
+		.open(ui, at.x, bar_top);
+	// Above the whole bar (not just the button), or below the button when
+	// the view has no room above.
+	ui.rect(handle.root);
+	let [_, h] = ui.box_size(handle.root);
+	let above = bar_top - FLYOUT_GAP - h;
+	let top = if above >= FLYOUT_GAP {
+		above
+	} else {
+		at.y + at.h + FLYOUT_GAP
+	};
+	stencil_kit::place_at(ui, handle.root, at.x, top);
 }
 
 /// Opens the "…" menu: look, paper, tool lock, export.
@@ -771,15 +806,11 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		}
 		item
 	};
-	if layout == Layout::Tiny {
-		items.push(
-			item("Hand", Command::Tool(Tool::Hand))
-				.lead(Icon::Hand)
-				.radio(tool == Tool::Hand),
-		);
+	for (t, icon, label) in DRAWING.into_iter().filter(|&(t, ..)| in_more(t, layout)) {
+		items.push(item(label, Command::Tool(t)).lead(icon).radio(tool == t));
 	}
 	if layout.narrow() {
-		items.push(item("Insert image", Command::InsertImage).lead(Icon::Image));
+		items.push(item("Insert image…", Command::InsertImage).lead(Icon::Image));
 	}
 	if layout == Layout::Tiny {
 		items.push(MenuItem::separator());
@@ -892,9 +923,18 @@ const fn glyph(head: Head, end: bool) -> &'static str {
 	}
 }
 
+/// Whether `tool` leaves the tool bar for the "…" menu in `layout`.
+const fn in_more(tool: Tool, layout: Layout) -> bool {
+	match tool {
+		Tool::Laser => layout.narrow(),
+		Tool::Hand | Tool::Highlight => matches!(layout, Layout::Tiny),
+		_ => false,
+	}
+}
+
 /// Whether `tool` is in the shapes flyout.
 fn is_shape(tool: Tool) -> bool {
-	SHAPES.iter().any(|&(t, ..)| t == tool)
+	SHAPES.iter().copied().flatten().any(|&(t, ..)| t == tool)
 }
 
 /// What the chrome should show for `editor`.
@@ -927,19 +967,18 @@ fn shown(editor: &Editor, local: &Local) -> Shown {
 }
 
 /// Whether `a` and `b` are the same preset.
-fn same(a: Option<f32>, b: f32) -> bool {
+pub(super) fn same(a: Option<f32>, b: f32) -> bool {
 	a.is_some_and(|a| (a - b).abs() < 1e-3)
 }
 
 /// Marks `node` chosen (`.on`, `aria-pressed`).
-fn mark<A: 'static>(ui: &mut Ui<A>, node: NodeId, on: bool) {
+pub(super) fn mark<A: 'static>(ui: &mut Ui<A>, node: NodeId, on: bool) {
 	ui.toggle_class(node, "on", on);
 	ui.set_attr(node, "aria-pressed", if on { "true" } else { "false" });
 }
 
-/// Brings the chrome (and an open palette) up to date with the editor.
+/// Brings the chrome up to date with the editor.
 pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	sync_palette(ui, inner);
 	let Some(chrome) = &inner.chrome else {
 		return;
 	};
@@ -963,11 +1002,14 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	}
 	let flyout = is_shape(shown.tool) || (shown.layout.narrow() && shown.tool == Tool::Line);
 	mark(ui, chrome.shapes.0, flyout);
+	// The active tool lives in the "…" menu: the menu's button says so.
+	mark(ui, chrome.more, in_more(shown.tool, shown.layout));
 	mark(ui, chrome.styler, shown.styling);
 	ui.set_attr(chrome.styler, "aria-expanded", if shown.styling { "true" } else { "false" });
 	ui.toggle_class(chrome.styler, "dis", !shown.panel);
 	ui.set_attr(chrome.styler, "aria-disabled", if shown.panel { "false" } else { "true" });
-	if let Some(icon) = shape.and_then(|s| SHAPES.iter().find(|&&(t, ..)| t == s)) {
+	if let Some(icon) = shape.and_then(|s| SHAPES.iter().copied().flatten().find(|&&(t, ..)| t == s))
+	{
 		chrome.shapes.1.show(ui, icon.1);
 		ui.set_attr(chrome.shapes.0, "title", format!("Shapes · {}", icon.2));
 	}
@@ -1069,98 +1111,8 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	for (&s, &node) in ERASERS.iter().zip(&p.eraser.1) {
 		mark(ui, node, same(Some(shown.eraser), s));
 	}
-}
-
-/// Opens the pen palette at view point `at` (a Pencil squeeze, a long
-/// press with the pen): instruments, colors, sizes and undo.
-pub(super) fn open_palette<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
-	close_palette(ui, inner);
-	let key = inner.key;
-	let r = ui!(ui, inner.root =>
-		<div class="cv-palette" role="dialog" aria-label="Pen palette">
-			<div ref=tools class="cv-prow"/>
-			<div ref=colors class="cv-colors"/>
-			<div ref=sizes class="cv-prow"/>
-		</div>
-	);
-	let tools = [
-		(Tool::Draw, Icon::Pen, "Draw"),
-		(Tool::Highlight, Icon::Highlighter, "Highlighter"),
-		(Tool::Eraser, Icon::Eraser, "Eraser"),
-	]
-	.into_iter()
-	.map(|(tool, icon, label)| {
-		let b = icon_button(ui, r.tools, icon, label, &title(label, Command::Tool(tool)), {
-			run(key, Command::Tool(tool))
-		});
-		(tool, b)
-	})
-	.collect();
-	ui!(ui, r.tools => <span class="cv-sep" aria-hidden="true"/>);
-	icon_button(ui, r.tools, Icon::Undo, "Undo", &title("Undo", Command::Undo), {
-		run(key, Command::Undo)
-	});
-	icon_button(ui, r.tools, Icon::Redo, "Redo", &title("Redo", Command::Redo), {
-		run(key, Command::Redo)
-	});
-	let swatches = Swatch::ALL
-		.iter()
-		.map(|&s| {
-			swatch_button(ui, r.colors, s.name(), Color::Swatch(s), move |app: &mut A| {
-				CanvasView::set_style(app, key, StyleEdit::Color(Color::Swatch(s)));
-			})
-		})
-		.collect();
-	let max = INKS.iter().copied().fold(0.0_f32, f32::max);
-	let sizes = INKS
-		.iter()
-		.map(|&s| {
-			let b = style_button(ui, r.sizes, key, &format!("Size {s}"), StyleEdit::InkSize(s));
-			let d = 3.0 + 11.0 * s / max;
-			ui!(ui, b => <span class="cv-dot" style={format!("width:{d:.1}px;height:{d:.1}px")}/>);
-			b
-		})
-		.collect();
-	// Above the point, centered, kept inside the canvas.
-	let z = f64::from(ui.current_zoom(inner.root)).max(1e-6);
-	let size = inner.state.borrow().size;
-	let x = at.x.clamp(140.0, (size.x - 140.0).max(140.0)) / z;
-	let y = at.y.max(150.0) / z;
-	ui.set_style(r.root, format!("left:{x}px;top:{y}px"));
-	inner.state.borrow_mut().chrome.palette = Some(Palette { root: r.root, tools, swatches, sizes });
-	sync_palette(ui, inner);
-}
-
-/// Closes the pen palette; whether it was open.
-pub(super) fn close_palette<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> bool {
-	let palette = inner.state.borrow_mut().chrome.palette.take();
-	palette.is_some_and(|p| {
-		ui.remove(p.root);
-		true
-	})
-}
-
-/// Marks the palette's current instrument, color and size.
-fn sync_palette<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
-	let st = inner.state.borrow();
-	let Some(p) = &st.chrome.palette else {
-		return;
-	};
-	let tool = st.editor.tool();
-	let style = st.editor.style();
-	let (size, color) = if tool == Tool::Highlight {
-		(style.highlighter, style.marker)
-	} else {
-		(style.ink, style.color)
-	};
-	for &(t, node) in &p.tools {
-		mark(ui, node, t == tool);
-	}
-	for (&s, &node) in Swatch::ALL.iter().zip(&p.swatches) {
-		mark(ui, node, color == Color::Swatch(s));
-	}
-	for (&s, &node) in INKS.iter().zip(&p.sizes) {
-		mark(ui, node, same(Some(size), s));
+	for (&(mode, ..), &node) in ERASE_MODES.iter().zip(&p.erase.1) {
+		mark(ui, node, shown.erase == mode);
 	}
 }
 

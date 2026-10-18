@@ -554,8 +554,11 @@ mod tests {
 		d.push(sample(10.0, 10.0, 0.2), 1.0);
 		d.push(sample(10.4, 10.0, 1.0), 1.0);
 		assert_eq!(d.len(), 1, "0.4 screen px merges");
-		// 0.5 for the first sample, 0.7 after the second: the stronger stays.
-		assert!((d.points[0].pressure - 0.7).abs() < 1e-6);
+		// The second sample's smoothed pressure is the stronger: it stays.
+		let mut smooth = PenPressure::default();
+		let (first, second) = (smooth.commit(0.2), smooth.commit(1.0));
+		assert!(second > first);
+		assert!((d.points[0].pressure - second).abs() < 1e-6);
 		assert_eq!(d.tip(), Some(DVec2::new(10.0, 10.0)), "the merged sample stays put");
 		// The same distance is 1.6 screen px at zoom 4.
 		d.push(sample(10.4, 10.0, 1.0), 4.0);
