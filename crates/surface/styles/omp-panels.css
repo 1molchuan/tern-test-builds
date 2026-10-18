@@ -579,6 +579,54 @@
 		color: var(--t4);
 	}
 }
+/* a task's own completion estimate: a ring whose hue walks from blue to the success green as it
+   fills (the oklch hue of --ok turned by the part still to go). Hovering its tile redraws the arc
+   from empty and slides the percentage out beside it in the ring's hue */
+.sf-meter[data-role='omp.job.tile.ring'] {
+	flex: none;
+	gap: 0;
+	--mt: oklch(from var(--ok) l c calc(h + (1 - var(--sf-meter, 0)) * 110));
+	.sf-mt-ring {
+		width: 13px;
+		height: 13px;
+	}
+	.sf-mt-ring .track {
+		stroke: var(--l2);
+		stroke-width: 3;
+	}
+	.sf-mt-ring .arc {
+		stroke-width: 3;
+		stroke-linecap: round;
+	}
+	.sf-mt-lbl {
+		max-width: 0;
+		overflow: hidden;
+		opacity: 0;
+		font: 600 11px/16px var(--mono);
+		font-variant-numeric: tabular-nums;
+		color: var(--mt);
+		white-space: nowrap;
+		transition:
+			max-width 0.3s var(--out),
+			margin 0.3s var(--out),
+			opacity 0.2s var(--ease);
+	}
+}
+.sf-col[data-role='omp.job.tile']:hover .sf-meter[data-role='omp.job.tile.ring'] {
+	.sf-mt-ring .arc {
+		animation: omp-ring-sweep 0.7s var(--out);
+	}
+	.sf-mt-lbl {
+		max-width: 36px;
+		margin-left: 6px;
+		opacity: 1;
+	}
+}
+@keyframes omp-ring-sweep {
+	from {
+		stroke-dasharray: 0 1;
+	}
+}
 [data-role='omp.job.tile.figure'] {
 	min-width: 0;
 	font: 550 22px/30px var(--sans);
