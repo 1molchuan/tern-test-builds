@@ -19,10 +19,9 @@ use jni::{
 
 use super::{State, now};
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display,
-	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
-	WebNav, WebViewId,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
+	Event, HostError, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect,
+	SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId,
 	menu::{self, Target},
 };
 
@@ -419,15 +418,6 @@ impl Host {
 
 	/// No-op: the window takes no system drops.
 	pub const fn set_drop_operation(&mut self, _op: Option<DropOp>) {}
-
-	/// Ignored: the host starts no drags out of the window.
-	pub const fn start_drag(
-		&mut self,
-		_data: &DragData,
-		_image: Option<(&Image, Point)>,
-		_allowed: DragOps,
-	) {
-	}
 
 	/// Answers [`DialogResult::Open`] with nothing at once: the system file
 	/// picker is not reached yet.

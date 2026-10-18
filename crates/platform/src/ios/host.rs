@@ -20,9 +20,9 @@ use super::{
 	system, uikit, view::StencilView, webview::WebViews,
 };
 use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DragData, DragOps,
-	DropOp, HostError, Image, KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point,
-	Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId,
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, Display, DropOp, HostError,
+	KeepAwake, Menu, MessageBox, Notification, OpenDialog, Point, Progress, Rect, SaveDialog,
+	ShareData, Size, TextFieldFrame, TextInput, Tray, WebNav, WebViewId,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the view, its
@@ -334,16 +334,6 @@ impl Host {
 	/// No-op: the view takes no system drops, so no drag is ever asked
 	/// about.
 	pub const fn set_drop_operation(&mut self, _op: Option<DropOp>) {}
-
-	/// Ignored: the host starts no drags out of the view (touch drags stay
-	/// in the app).
-	pub const fn start_drag(
-		&mut self,
-		_data: &DragData,
-		_image: Option<(&Image, Point)>,
-		_allowed: DragOps,
-	) {
-	}
 
 	/// Shows a document picker (`UIDocumentPickerViewController`, copying
 	/// the chosen items into the app's temporary directory; folders are
