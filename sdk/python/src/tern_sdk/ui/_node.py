@@ -71,6 +71,10 @@ class BaseProps(Handlers, total=False):
     tone: Tone | None
     hidden: bool | None
     mark: Mark | None
+    hovercard: Node | Mapping[str, Json] | None
+    """A floating card shown while the pointer rests on the node, in place of
+    `title`: an id-less node tree (ids, keys and handlers inside are ignored).
+    An older Tern ignores it."""
     aria: str | None
     href: str | None
     grow: float | None
@@ -121,8 +125,8 @@ _EVENT_HANDLERS = (
 )
 _EVENT_ROUTES = frozenset(r for _, r in _EVENT_HANDLERS)
 _COMMON = (
-    "key", "role", "tone", "hidden", "mark", "title", "aria", "href", "grow", "shrink",
-    "basis", "min", "max", "actions",
+    "key", "role", "tone", "hidden", "mark", "title", "hovercard", "aria", "href", "grow",
+    "shrink", "basis", "min", "max", "actions",
 )  # fmt: skip
 
 
@@ -136,9 +140,12 @@ def text_props(text: Text | None) -> dict[str, Json]:
 
 
 def jsonify(value: Any) -> Json:
-    """A prop value as plain JSON data: mappings to dicts, sequences to lists."""
+    """A prop value as plain JSON data: mappings to dicts, sequences to lists,
+    a node to its id-less wire form."""
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
+    if isinstance(value, Node):
+        return value.to_json()
     if isinstance(value, Mapping):
         return {str(k): jsonify(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

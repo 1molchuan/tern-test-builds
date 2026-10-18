@@ -443,6 +443,15 @@ macro_rules! base_methods {
 			self
 		}
 
+		/// A floating card of `card`'s tree shown while the pointer rests on
+		/// the node, in place of `title`. Sent id-less (ids, keys and handlers
+		/// inside are ignored); an older Tern ignores it.
+		pub fn hovercard<N>(mut self, card: impl Into<$crate::ui::Node<N>>) -> Self {
+			let card = card.into().to_json();
+			$crate::ui::node::AsNode::as_node(&mut self).set("hovercard", &card);
+			self
+		}
+
 		/// A link: ⌘-click opens it; `copy` and `open` use it.
 		pub fn href(mut self, href: impl Into<String>) -> Self {
 			$crate::ui::node::AsNode::as_node(&mut self).set("href", &href.into());

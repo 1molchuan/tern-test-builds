@@ -381,6 +381,13 @@ export interface CommonProps {
    readonly actions?: Actions;
    /** A tooltip. */
    readonly title?: string;
+   /**
+    * A floating card shown when the pointer rests on the node, in place of
+    * `title` while open: an id-less node tree (a `Node` is sent as its JSON;
+    * its handlers, ids and keys are ignored). `null` removes it. An older
+    * Tern ignores it.
+    */
+   readonly hovercard?: Node | NodeJson | null;
    /** The accessible name of a node that shows no text. */
    readonly aria?: string;
    /** A link for the node. */
