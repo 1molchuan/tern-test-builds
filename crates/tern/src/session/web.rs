@@ -5,9 +5,10 @@
 //! web view last reported (title, loading, history, a failure) and the zoom
 //! a pinch gave it. The page itself lives in each window
 //! ([`crate::view::browser`]): the daemons own terminals only, so a browser
-//! block reaches them as nothing but its address and zoom in the published
-//! structure (`attach`), which restores it after a restart and shows it in
-//! every attached window.
+//! block reaches them as nothing but its address, zoom and how many times
+//! it was sent somewhere in the published structure (`attach`), which
+//! restores it after a restart; another attached window loads it only when
+//! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
 use stencil_ui::WebEvent;

@@ -254,6 +254,11 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) zoom:     Option<f32>,
+	/// How many times a browser block was sent somewhere
+	/// ([`Page::sent`]): a window follows another's block only once this
+	/// grows (0 for older structures, whose windows are never followed).
+	#[serde(default, skip_serializing_if = "is_zero")]
+	pub(crate) sent:     u64,
 	/// A file block's file and view (`None`: not a file block; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1024,6 +1029,7 @@ impl Session {
 					browser:  p.page().map(|w| w.url.clone()),
 					profile:  p.page().and_then(|w| w.profile.clone()),
 					zoom:     p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
+					sent:     p.page().map_or(0, |w| w.sent),
 					file:     p.file().map(super::file::FileBlock::saved),
 					procs:    p.procs().copied(),
 					git:      p.git().cloned(),
@@ -1131,11 +1137,16 @@ impl Session {
 					canvas,
 				) => {
 					let mut pane = old.swap_remove(at);
-					// Another window's browser block went elsewhere: this one
-					// follows.
+					// Another window sent its browser block elsewhere: this one
+					// follows. Where that window's page went on its own
+					// (redirects, form posts, links clicked in it) stays that
+					// window's: each window's web view keeps its own cookies, and
+					// loading the other's address here would fight it (a consent
+					// page one window keeps landing on, a POST endpoint fetched
+					// again).
 					if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
-						if web.url != url {
-							*web = Page { profile: saved.profile, ..Page::new(url) };
+						if saved.sent > web.sent {
+							*web = Page { profile: saved.profile, sent: saved.sent, ..Page::new(url) };
 						}
 						// Or pinched its page.
 						web.zoom = saved.zoom.unwrap_or(1.0);
@@ -1187,7 +1198,7 @@ impl Session {
 				},
 				(None, Some(url), ..) => {
 					let zoom = saved.zoom.unwrap_or(1.0);
-					let page = Page { profile: saved.profile, zoom, ..Page::new(url) };
+					let page = Page { profile: saved.profile, zoom, sent: saved.sent, ..Page::new(url) };
 					Pane::browser(id, saved.cwd, page)
 				},
 				(None, None, Some(file), ..) => {
@@ -2055,6 +2066,12 @@ fn redial_with(
 	Redial { rx, closed }
 }
 
+/// Whether a count is zero (serde skips writing it).
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+const fn is_zero(n: &u64) -> bool {
+	*n == 0
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2085,6 +2102,76 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	/// A session attached as window `2` to a daemon of its own on a socket
+	/// in `dir`, its panes starting `/bin/sh`.
+	fn attached(dir: &std::path::Path) -> Session {
+		use std::time::{Duration, Instant};
+
+		use crate::daemon::wire::ClientKind;
+
+		let socket = crate::daemon::private_socket(dir);
+		let served = socket.clone();
+		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
+			.spawn(move || crate::daemon::serve(&served))
+			.expect("daemon thread");
+		let deadline = Instant::now() + Duration::from_secs(5);
+		let (client, welcome) = loop {
+			match Client::connect_as(&socket, ClientKind::Window, "2") {
+				Ok(attached) => break attached,
+				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
+			}
+			thread::sleep(Duration::from_millis(5));
+		};
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			..crate::settings::Settings::default()
+		};
+		let mut s = Session::new(settings, dir.to_path_buf(), true);
+		s.set_window_key(String::from("2"));
+		s.attach(client, welcome);
+		s
+	}
+
+	/// Two windows showing one browser block each run its page with their
+	/// own cookies: one follows where the other sent the block, never where
+	/// the other's page went on its own (Google's consent page bounced both
+	/// back and forth for good).
+	#[test]
+	fn a_mirrored_browser_block_follows_sends_not_where_the_other_page_went() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut s = attached(dir.path());
+		let search = "https://www.google.com/search?q=tern";
+		let web = s.new_browser(search, crate::session::file::Where::Beside);
+		let page = |s: &Session| {
+			s.pane(web)
+				.and_then(Pane::page)
+				.cloned()
+				.expect("the block")
+		};
+		let relay = |s: &Session, url: &str, sent: u64| {
+			let mut relayed = s.structure(LOCAL);
+			for pane in relayed.panes.iter_mut().filter(|p| p.id == native(web)) {
+				pane.browser = Some(url.to_owned());
+				pane.sent = sent;
+			}
+			relayed
+		};
+		// The other window, without the consent cookie, landed on the
+		// consent page and then on the endpoint its Accept posted to.
+		let sent = page(&s).sent;
+		for url in ["https://consent.google.com/ml?continue=x", "https://consent.google.com/save"] {
+			s.adopt(LOCAL, relay(&s, url, sent), Adopt::Update);
+			assert_eq!(page(&s).url, search, "{url} stays the other window's");
+		}
+		// It was sent to another address: this one follows.
+		s.adopt(LOCAL, relay(&s, "https://example.com/", sent + 1), Adopt::Update);
+		let followed = page(&s);
+		assert_eq!((followed.url.as_str(), followed.sent), ("https://example.com/", sent + 1));
+		// A window that had not seen that send yet publishes its older page.
+		s.adopt(LOCAL, relay(&s, search, sent), Adopt::Update);
+		assert_eq!(page(&s), followed, "an older send never wins");
 	}
 
 	#[test]
@@ -2477,31 +2564,10 @@ mod tests {
 	/// an empty deck, and an empty deck writes nothing.
 	#[test]
 	fn parked_panes_round_trip_in_both_stacks() {
-		use std::time::{Duration, Instant};
-
-		use crate::{daemon::wire::ClientKind, layout::Axis, session::Alert};
+		use crate::{layout::Axis, session::Alert};
 
 		let dir = tempfile::tempdir().expect("tmp");
-		let socket = crate::daemon::private_socket(dir.path());
-		let served = socket.clone();
-		stencil_thread::Builder::new("tern-test-daemon", stencil_thread::Qos::User)
-			.spawn(move || crate::daemon::serve(&served))
-			.expect("daemon thread");
-		let deadline = Instant::now() + Duration::from_secs(5);
-		let (client, welcome) = loop {
-			match Client::connect_as(&socket, ClientKind::Window, "2") {
-				Ok(attached) => break attached,
-				Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
-			}
-			thread::sleep(Duration::from_millis(5));
-		};
-		let settings = crate::settings::Settings {
-			shell: String::from("/bin/sh"),
-			..crate::settings::Settings::default()
-		};
-		let mut s = Session::new(settings, dir.path().to_path_buf(), true);
-		s.set_window_key(String::from("2"));
-		s.attach(client, welcome);
+		let mut s = attached(dir.path());
 		let mut panes = vec![s.focus_id().expect("a pane")];
 		for _ in 0..3 {
 			s.split(Axis::Row);

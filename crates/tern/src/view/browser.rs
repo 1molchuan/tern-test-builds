@@ -1,9 +1,11 @@
 //! Browser blocks: panes showing a web page among the terminals, each a
 //! [`BrowserView`] over its block's page ([`Page`], kept in the session).
 //!
-//! Tern keeps the policy: the page is the session's (every window of it
-//! shows the same page, and it persists as the block's address), so what a
-//! web view reports lands there and every window shows it again. The page
+//! Tern keeps the policy: the page is the session's (it persists as the
+//! block's address), so what a web view reports lands there. Every window
+//! of the session runs its own web view with its own cookies: each follows
+//! where another sent the block ([`Page::sent`]: an address loaded), never
+//! where another's page went on its own. The page
 //! hides while one of Tern's overlays covers the stage (a web view draws
 //! above everything Tern draws; tab thumbnails freeze a block's view and
 //! draw a still of its page, `peek`); the focused block's page has keyboard

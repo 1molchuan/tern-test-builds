@@ -140,6 +140,12 @@ pub struct Page {
 	/// applies; the app sets the product
 	/// ([`Document::set_web_page_zoom`](stencil_ui::Document::set_web_page_zoom)).
 	pub zoom:    f32,
+	/// How many times the page was sent somewhere ([`Page::navigate`]), not
+	/// counting where it went on its own (redirects, form posts, links
+	/// clicked in it): hosts showing one page in several web views follow
+	/// each other's sends, never each other's addresses, which each view's
+	/// own cookies decide.
+	pub sent:    u64,
 }
 
 impl Default for Page {
@@ -153,6 +159,7 @@ impl Default for Page {
 			error:   None,
 			profile: None,
 			zoom:    1.0,
+			sent:    0,
 		}
 	}
 }
@@ -163,13 +170,14 @@ impl Page {
 		Self { loading: (!url.is_empty()).then_some(0.0), url, ..Self::default() }
 	}
 
-	/// Points the page at `url`: loading it, history, profile and zoom kept.
+	/// Sends the page to `url`: loading it, history, profile and zoom kept.
 	pub fn navigate(&mut self, url: &str) {
 		*self = Self {
 			back: self.back,
 			forward: self.forward,
 			profile: self.profile.take(),
 			zoom: self.zoom,
+			sent: self.sent + 1,
 			..Self::new(url.to_owned())
 		};
 	}
@@ -1016,6 +1024,15 @@ mod tests {
 		// before would make the web view load that again.
 		assert!(page.apply(&WebEvent::Url(String::from("about:blank"))));
 		assert_eq!(page.url, "about:blank");
+	}
+
+	#[test]
+	fn only_sends_count_not_where_the_page_went_on_its_own() {
+		let mut page = Page::new(String::from("https://www.google.com/search?q=tern"));
+		page.apply(&WebEvent::Url(String::from("https://consent.google.com/ml")));
+		assert_eq!(page.sent, 0, "a redirect is no send");
+		page.navigate("https://example.com/");
+		assert_eq!(page.sent, 1);
 	}
 
 	/// An app hosting one browser view.

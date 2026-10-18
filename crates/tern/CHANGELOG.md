@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
+- A browser block shown on two devices no longer sends both back to Google's cookie consent page (or a sign-in page) after you accept it on one; each device follows the addresses you open, not where the other's page went
 - A page that goes to `about:blank` no longer jumps back to the page before it
 
 ## 0.9.4
