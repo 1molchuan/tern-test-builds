@@ -1,8 +1,11 @@
-//! Website data stores and their cookies: each profile name keeps its
-//! cookies and storage in a persistent `WKWebsiteDataStore` of its own
-//! (`dataStoreForIdentifier:`, macOS 14 and later, with a stable id derived
-//! from the name), or in a non-persistent store shared by its views for the
-//! process's life on older systems.
+//! Website data stores and their cookies ([`WebStore`]): pages of the
+//! default store keep their data in `WebKit`'s default `WKWebsiteDataStore`;
+//! each profile name keeps its cookies and storage in a persistent store of
+//! its own (`dataStoreForIdentifier:`, macOS 14 and later, with a stable id
+//! derived from the name), or in a non-persistent store shared by its views
+//! for the process's life on older systems; a private page gets a fresh
+//! non-persistent store of its own. [`erase`] empties a store
+//! (`removeDataOfTypes:modifiedSince:completionHandler:`).
 
 use std::{cell::RefCell, collections::HashMap};
 
@@ -20,15 +23,52 @@ use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore};
 use stencil_encoding::hex;
 
 use super::webview::Target;
-use crate::{WebAnswer, WebCookie, WebViewEvent};
+use crate::{WebAnswer, WebCookie, WebStore, WebViewEvent};
 
 thread_local! {
 	/// The stores handed out, by profile name.
 	static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());
 }
 
+/// The website data store a new view keeping its data in `store` uses: the
+/// one its pages share ([`shared`]), or for a private page a fresh
+/// non-persistent one of its own.
+pub fn for_view(store: WebStore<'_>, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
+	shared(store, mtm).unwrap_or_else(|| {
+		// SAFETY: a plain class constructor on the main thread.
+		unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
+	})
+}
+
+/// The website data store every page of `store` shares: the default one or
+/// profile `name`'s ([`store`]); `None` for a private one (each private
+/// page has its own).
+pub fn shared(store: WebStore<'_>, mtm: MainThreadMarker) -> Option<Retained<WKWebsiteDataStore>> {
+	match store {
+		// SAFETY: a plain class getter on the main thread.
+		WebStore::Default => Some(unsafe { WKWebsiteDataStore::defaultDataStore(mtm) }),
+		WebStore::Named(name) => Some(self::store(name, mtm)),
+		WebStore::Private => None,
+	}
+}
+
+/// Erases every cookie, storage and cache entry of `data`, then runs
+/// `then` on the main thread.
+pub fn erase(data: &WKWebsiteDataStore, mtm: MainThreadMarker, then: impl Fn() + 'static) {
+	let done = RcBlock::new(move || {
+		tracing::debug!("website data erased");
+		then();
+	});
+	// SAFETY: plain class and property reads on the main thread; WebKit
+	// copies the block and calls it on the main thread.
+	unsafe {
+		let all = WKWebsiteDataStore::allWebsiteDataTypes(mtm);
+		data.removeDataOfTypes_modifiedSince_completionHandler(&all, &NSDate::distantPast(), &done);
+	}
+}
+
 /// The website data store of profile `name`.
-pub fn store(name: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
+fn store(name: &str, mtm: MainThreadMarker) -> Retained<WKWebsiteDataStore> {
 	STORES.with_borrow_mut(|stores| {
 		stores
 			.entry(name.to_owned())

@@ -207,7 +207,11 @@
 //! document's web view slots (`stencil_ui::Document::embed_web`). Their
 //! pages can be driven ([`WebCall`]: scripts, images, trusted input,
 //! cookies, dialogs, downloads, …) on macOS and Linux; other hosts answer
-//! that they cannot. `Host::inspect_webview` opens a page's Web Inspector
+//! that they cannot. On macOS and Linux each page keeps its website data in
+//! the store it was made in ([`WebStore`]: the default one, a named
+//! persistent one, or a private one of its own), which
+//! `Host::clear_web_data` erases; other hosts keep every page in their
+//! default store. `Host::inspect_webview` opens a page's Web Inspector
 //! ([`WebInspector`]): Safari's on macOS, Edge's `DevTools` on Windows,
 //! WebKitGTK's in a window of its own, WPE WebKit's as a page served by its
 //! inspector server; iOS and the web point the user elsewhere.
@@ -407,7 +411,8 @@ pub use webcall::{
 	WebInput, WebPageEvent, WebScript, WebWorld,
 };
 pub use webview::{
-	WebInspector, WebNav, WebViewEvent, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot,
+	WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId, WebViewLook,
+	WebViewSnapshot,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

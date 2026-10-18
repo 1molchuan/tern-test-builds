@@ -333,10 +333,20 @@ impl Host {
 	///
 	/// Web: an `<iframe>`; a cross-origin page reports only loading, focus
 	/// and the address asked for, and sites refusing to be framed show the
-	/// browser's refusal.
-	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+	/// browser's refusal. Every frame keeps its data in the browser's store
+	/// for its site (`store` is not honored).
+	pub fn create_webview(
+		&mut self,
+		url: &str,
+		rect: Rect,
+		_store: crate::WebStore<'_>,
+	) -> WebViewId {
 		webview::create(&self.shared, url, rect)
 	}
+
+	/// No-op: a page cannot erase other sites' data in the browser's store
+	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
+	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that a frame cannot be driven
 	/// ([`WebCall`](crate::WebCall)): cross-origin frames keep their pages

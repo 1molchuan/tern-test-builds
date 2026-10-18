@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use stencil_kit::{ToastLevel, browser::Page};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
+use stencil_ui::WebProfile;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::hosts::Restore;
@@ -193,6 +194,10 @@ pub struct SavedSpace {
 	pub(crate) id:     u64,
 	/// Name.
 	pub(crate) name:   String,
+	/// Its website data key ([`Space::key`]; older structures have none,
+	/// and get one as a window adopts them).
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub(crate) key:    String,
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) locked: bool,
@@ -246,10 +251,16 @@ pub struct SavedPane {
 	/// have no browser blocks).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) browser:  Option<String>,
-	/// A browser block's website data store (`None`: the default one;
-	/// older structures name none).
+	/// A browser block's website data store by name (`None`: the shared
+	/// one, or a private one with [`SavedPane::private`]; older structures
+	/// name none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) profile:  Option<String>,
+	/// A browser block keeps its website data in memory only
+	/// ([`WebProfile::Private`]; a field of its own so older versions still
+	/// read the structure).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) private:  bool,
 	/// A browser block's page zoom over the font size's (`None`: 1; older
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -309,6 +320,23 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) plugin:   Option<super::PluginPane>,
+}
+
+/// Whether a count is zero (serde skips writing it).
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+const fn is_zero(n: &u64) -> bool {
+	*n == 0
+}
+
+impl SavedPane {
+	/// The website data store a browser block keeps its page in.
+	pub(crate) fn web_profile(&self) -> WebProfile {
+		match &self.profile {
+			_ if self.private => WebProfile::Private,
+			Some(name) => WebProfile::Named(name.clone()),
+			None => WebProfile::Default,
+		}
+	}
 }
 
 /// How [`Session::adopt`] treats what the window shows.
@@ -780,9 +808,14 @@ impl Session {
 			(false, Some(start)) => (start.name, start.cwd, start.tab),
 			(false, None) => (String::from(DEFAULT_SPACE), hosts::remote_home(), None),
 		};
-		self
-			.spaces
-			.push(Space { id, name, locked: false, note: None, park: Park::default() });
+		self.spaces.push(Space {
+			id,
+			name,
+			key: super::webdata::space_key(),
+			locked: false,
+			note: None,
+			park: Park::default(),
+		});
 		let shown = self.tab().map(|t| t.id);
 		let current = self.space;
 		match sent {
@@ -981,6 +1014,7 @@ impl Session {
 				.map(|s| SavedSpace {
 					id:     native(s.id),
 					name:   s.name.clone(),
+					key:    s.key.clone(),
 					locked: s.locked,
 					note:   s.note.clone(),
 					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
@@ -1027,7 +1061,11 @@ impl Session {
 					cwd:      p.cwd.clone(),
 					command:  p.command.clone(),
 					browser:  p.page().map(|w| w.url.clone()),
-					profile:  p.page().and_then(|w| w.profile.clone()),
+					profile:  p.page().and_then(|w| match &w.profile {
+						WebProfile::Named(name) => Some(name.clone()),
+						WebProfile::Default | WebProfile::Private => None,
+					}),
+					private:  p.page().is_some_and(|w| w.profile == WebProfile::Private),
 					zoom:     p.page().map(|w| w.zoom).filter(|&zoom| zoom != 1.0),
 					sent:     p.page().map_or(0, |w| w.sent),
 					file:     p.file().map(super::file::FileBlock::saved),
@@ -1110,6 +1148,7 @@ impl Session {
 		for saved in s.panes {
 			let id = tag(saved.id);
 			let found = old.iter().position(|p| p.id == id);
+			let profile = saved.web_profile();
 			let mut pane = match (
 				found,
 				saved.browser,
@@ -1137,16 +1176,16 @@ impl Session {
 					canvas,
 				) => {
 					let mut pane = old.swap_remove(at);
-					// Another window sent its browser block elsewhere: this one
-					// follows. Where that window's page went on its own
-					// (redirects, form posts, links clicked in it) stays that
-					// window's: each window's web view keeps its own cookies, and
-					// loading the other's address here would fight it (a consent
-					// page one window keeps landing on, a POST endpoint fetched
-					// again).
+					// Another window sent its browser block elsewhere (an
+					// address, another website data store): this one follows.
+					// Where that window's page went on its own (redirects, form
+					// posts, links clicked in it) stays that window's: each
+					// window's web view keeps its own cookies, and loading the
+					// other's address here would fight it (a consent page one
+					// window keeps landing on, a POST endpoint fetched again).
 					if let (Some(web), Some(url)) = (pane.page_mut(), browser) {
 						if saved.sent > web.sent {
-							*web = Page { profile: saved.profile, sent: saved.sent, ..Page::new(url) };
+							*web = Page { profile, sent: saved.sent, ..Page::new(url) };
 						}
 						// Or pinched its page.
 						web.zoom = saved.zoom.unwrap_or(1.0);
@@ -1198,7 +1237,7 @@ impl Session {
 				},
 				(None, Some(url), ..) => {
 					let zoom = saved.zoom.unwrap_or(1.0);
-					let page = Page { profile: saved.profile, zoom, sent: saved.sent, ..Page::new(url) };
+					let page = Page { profile, zoom, sent: saved.sent, ..Page::new(url) };
 					Pane::browser(id, saved.cwd, page)
 				},
 				(None, None, Some(file), ..) => {
@@ -1258,15 +1297,35 @@ impl Session {
 			.iter()
 			.position(|x| host_of(x.id) == host)
 			.unwrap_or(self.spaces.len());
+		// An older structure's sessions have no website data key: each keeps
+		// the one this window gave it, else gets one, published with the
+		// rest.
+		let mut keys: HashMap<u64, String> = self
+			.spaces
+			.iter()
+			.filter(|x| host_of(x.id) == host && !x.key.is_empty())
+			.map(|x| (x.id, x.key.clone()))
+			.collect();
 		self.spaces.retain(|x| host_of(x.id) != host);
 		let at = at.min(self.spaces.len());
-		let spaces = s.spaces.into_iter().map(|x| Space {
-			id:     tag(x.id),
-			name:   x.name,
-			locked: x.locked,
-			note:   x.note,
-			park:   x.park.filter_map(|id| Some(tag(id))),
-		});
+		let spaces: Vec<Space> = s
+			.spaces
+			.into_iter()
+			.map(|x| Space {
+				id:     tag(x.id),
+				name:   x.name,
+				key:    if x.key.is_empty() {
+					keys
+						.remove(&tag(x.id))
+						.unwrap_or_else(super::webdata::space_key)
+				} else {
+					x.key
+				},
+				locked: x.locked,
+				note:   x.note,
+				park:   x.park.filter_map(|id| Some(tag(id))),
+			})
+			.collect();
 		self.spaces.splice(at..at, spaces);
 		self.tabs.retain(|t| host_of(t.id) != host);
 		self.files.pins.retain(|&id, _| host_of(id) != host);
@@ -2066,12 +2125,6 @@ fn redial_with(
 	Redial { rx, closed }
 }
 
-/// Whether a count is zero (serde skips writing it).
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
-const fn is_zero(n: &u64) -> bool {
-	*n == 0
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2102,6 +2155,41 @@ mod tests {
 			!json
 				.contains(&format!(r#""id":{},"cwd":"/tmp","command":null,"browser""#, native(shell)))
 		);
+	}
+
+	#[test]
+	fn browser_stores_and_session_keys_round_trip_and_older_structures_read_shared() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let private = s.new_browser("https://a.example/", crate::session::file::Where::Beside);
+		let named = s.new_browser("https://b.example/", crate::session::file::Where::Beside);
+		let shared = s.new_browser("https://c.example/", crate::session::file::Where::Beside);
+		assert!(s.set_page_profile(private, WebProfile::Private));
+		assert!(s.set_page_profile(named, WebProfile::Named(String::from("Work"))));
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let profile = |id: u64| {
+			back
+				.panes
+				.iter()
+				.find(|p| p.id == native(id))
+				.map(SavedPane::web_profile)
+		};
+		assert_eq!(profile(private), Some(WebProfile::Private));
+		assert_eq!(profile(named), Some(WebProfile::Named(String::from("Work"))));
+		assert_eq!(profile(shared), Some(WebProfile::Default));
+		// Only a private block writes `private`; a shared one writes neither.
+		assert_eq!(json.matches(r#""private":true"#).count(), 1);
+		assert!(!json.contains(r#""private":false"#));
+		let key = &s.current_space().key;
+		assert_eq!(back.spaces[0].key, *key, "the session's key travels");
+		// Older structures name no store and have no session keys.
+		let old: SavedPane =
+			serde_json::from_str(r#"{"id":1,"cwd":"/tmp","command":null,"browser":"https://x/"}"#)
+				.expect("an older pane parses");
+		assert_eq!(old.web_profile(), WebProfile::Default);
+		let old: SavedSpace =
+			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
+		assert!(old.key.is_empty());
 	}
 
 	/// A session attached as window `2` to a daemon of its own on a socket
@@ -2150,11 +2238,12 @@ mod tests {
 				.cloned()
 				.expect("the block")
 		};
-		let relay = |s: &Session, url: &str, sent: u64| {
+		let relay = |s: &Session, url: &str, sent: u64, private: bool| {
 			let mut relayed = s.structure(LOCAL);
 			for pane in relayed.panes.iter_mut().filter(|p| p.id == native(web)) {
 				pane.browser = Some(url.to_owned());
 				pane.sent = sent;
+				pane.private = private;
 			}
 			relayed
 		};
@@ -2162,16 +2251,43 @@ mod tests {
 		// consent page and then on the endpoint its Accept posted to.
 		let sent = page(&s).sent;
 		for url in ["https://consent.google.com/ml?continue=x", "https://consent.google.com/save"] {
-			s.adopt(LOCAL, relay(&s, url, sent), Adopt::Update);
+			s.adopt(LOCAL, relay(&s, url, sent, false), Adopt::Update);
 			assert_eq!(page(&s).url, search, "{url} stays the other window's");
 		}
-		// It was sent to another address: this one follows.
-		s.adopt(LOCAL, relay(&s, "https://example.com/", sent + 1), Adopt::Update);
+		// It was sent to another address in another store: this one follows.
+		s.adopt(LOCAL, relay(&s, "https://example.com/", sent + 1, true), Adopt::Update);
 		let followed = page(&s);
-		assert_eq!((followed.url.as_str(), followed.sent), ("https://example.com/", sent + 1));
+		assert_eq!(
+			(followed.url.as_str(), &followed.profile, followed.sent),
+			("https://example.com/", &WebProfile::Private, sent + 1)
+		);
 		// A window that had not seen that send yet publishes its older page.
-		s.adopt(LOCAL, relay(&s, search, sent), Adopt::Update);
+		s.adopt(LOCAL, relay(&s, search, sent, false), Adopt::Update);
 		assert_eq!(page(&s), followed, "an older send never wins");
+	}
+
+	#[test]
+	fn adopting_keeps_session_keys_and_keys_older_sessions() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let mut s = attached(dir.path());
+		let key = s.current_space().key.clone();
+		assert_eq!(key.len(), 32);
+		// Another window runs a Tern that keeps no session keys.
+		let mut relayed = s.structure(LOCAL);
+		for space in &mut relayed.spaces {
+			space.key.clear();
+		}
+		s.adopt(LOCAL, relayed.clone(), Adopt::Update);
+		assert_eq!(s.current_space().key, key, "a session keeps the key it had");
+		// A session first seen without a key gets one, published with it.
+		for space in &mut s.spaces {
+			space.key.clear();
+		}
+		s.adopt(LOCAL, relayed, Adopt::Update);
+		let fresh = s.current_space().key.clone();
+		assert!(fresh.len() == 32 && fresh != key);
+		let published = s.structure(LOCAL);
+		assert!(published.spaces.iter().all(|x| !x.key.is_empty()));
 	}
 
 	#[test]

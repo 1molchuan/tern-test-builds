@@ -1,4 +1,4 @@
-/* browser views (BrowserView), kit-only: a slim toolbar (back, forward, reload, the address field, open in the default browser) over the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless shot has), and a loading bar runs under the toolbar */
+/* browser views (BrowserView), kit-only: a slim toolbar (back, forward, reload, the address field, the profile chip, open in the default browser) over the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless shot has), and a loading bar runs under the toolbar */
 .kit-web {
 	position: relative;
 	flex: 1;
@@ -30,6 +30,63 @@
 		opacity: 0.35;
 		pointer-events: none;
 	}
+}
+/* the profile chip: the website data store the page keeps its cookies in, a quiet pill beside the address field whose
+   press opens the host's menu; long names truncate */
+.kit-web-chip {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	max-width: 148px;
+	height: 24px;
+	padding: 0 5px 0 7px;
+	border-radius: 7px;
+	font-size: 12px;
+	color: var(--t2);
+	background: var(--l1);
+	transition:
+		background 0.15s,
+		color 0.15s,
+		transform 0.1s;
+	&[hidden] {
+		display: none;
+	}
+	&:hover {
+		color: var(--t1);
+		background: var(--l2);
+	}
+	&:active {
+		transform: scale(0.97);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow: 0 0 0 2px rgb(from var(--accent) r g b/35%);
+	}
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+	.kit-web-chip-ic,
+	.kit-web-chip-chev {
+		flex: none;
+		display: grid;
+		place-items: center;
+		color: var(--t3);
+	}
+	.kit-web-chip-chev .ico {
+		width: 10px;
+		height: 10px;
+	}
+	&.private .kit-web-chip-ic {
+		color: var(--t1);
+	}
+}
+.kit-web-chip-t {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 /* the address field and the searches predicted for what is typed there, listed under it over the page (which they cut
    through: data-web-hole) */

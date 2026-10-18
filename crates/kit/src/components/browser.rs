@@ -1,9 +1,16 @@
 //! Browser views (`.kit-web`, `styles/browser.css`).
 //!
 //! A web page with a slim toolbar — back, forward, reload (stop while
-//! loading), the address field,
-//! open in the default browser — over the page area, a loading bar under
-//! the toolbar and a failure note.
+//! loading), the address field, the profile chip, open in the default
+//! browser — over the page area, a loading bar under the toolbar and a
+//! failure note.
+//!
+//! The page keeps its cookies, storage and caches in the website data
+//! store its [`Page::profile`] names. Hosts with stores to offer label the
+//! profile chip with the page's ([`BrowserView::show_profile`]; hidden
+//! until then) and answer its press with a menu
+//! ([`BrowserHost::profile_menu`]); moving the page to another store makes
+//! its web view again there.
 //!
 //! The page area is the element the window's web view fills
 //! ([`Document::embed_web`](stencil_ui::Document::embed_web)); under it, and
@@ -96,7 +103,7 @@ use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, Ui, WebEvent,
-	WebInspector, WebNav,
+	WebInspector, WebNav, WebProfile,
 	css::{Length, Property as P},
 	gfx, ui,
 };
@@ -131,20 +138,20 @@ pub struct Page {
 	pub forward: bool,
 	/// Why the page could not load.
 	pub error:   Option<String>,
-	/// The website data store the page keeps its cookies and storage in
-	/// (`None`: the app's default one; see
-	/// [`Document::set_web_profile`](stencil_ui::Document::set_web_profile)).
-	/// A web view already made keeps the store it was made with.
-	pub profile: Option<String>,
+	/// The website data store the page keeps its cookies, storage and
+	/// caches in ([`Document::set_web_profile`](stencil_ui::Document::set_web_profile)):
+	/// another one makes the web view again there, loading the address
+	/// afresh.
+	pub profile: WebProfile,
 	/// The zoom the user gave the page (1: none), on top of any the app
 	/// applies; the app sets the product
 	/// ([`Document::set_web_page_zoom`](stencil_ui::Document::set_web_page_zoom)).
 	pub zoom:    f32,
-	/// How many times the page was sent somewhere ([`Page::navigate`]), not
-	/// counting where it went on its own (redirects, form posts, links
-	/// clicked in it): hosts showing one page in several web views follow
-	/// each other's sends, never each other's addresses, which each view's
-	/// own cookies decide.
+	/// How many times the page was sent somewhere ([`Page::navigate`],
+	/// [`Page::move_to`]), not counting where it went on its own (redirects,
+	/// form posts, links clicked in it): hosts showing one page in several
+	/// web views follow each other's sends, never each other's addresses,
+	/// which each view's own cookies decide.
 	pub sent:    u64,
 }
 
@@ -157,7 +164,7 @@ impl Default for Page {
 			back:    false,
 			forward: false,
 			error:   None,
-			profile: None,
+			profile: WebProfile::Default,
 			zoom:    1.0,
 			sent:    0,
 		}
@@ -175,11 +182,22 @@ impl Page {
 		*self = Self {
 			back: self.back,
 			forward: self.forward,
-			profile: self.profile.take(),
+			profile: std::mem::take(&mut self.profile),
 			zoom: self.zoom,
 			sent: self.sent + 1,
 			..Self::new(url.to_owned())
 		};
+	}
+
+	/// Sends the page to `profile`'s store (the web view is made again
+	/// there, loading the address afresh); whether it was elsewhere.
+	pub fn move_to(&mut self, profile: WebProfile) -> bool {
+		if self.profile == profile {
+			return false;
+		}
+		self.profile = profile;
+		self.sent += 1;
+		true
 	}
 
 	/// The page's site: its host without `www.`, or "New page" while blank.
@@ -382,6 +400,12 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	/// tell the user where to inspect instead when it has none.
 	fn inspector(&mut self, id: u64, inspector: &WebInspector);
 
+	/// View `id`'s profile chip ([`BrowserView::show_profile`]) was pressed:
+	/// hosts offer the page's website data stores in a menu at `chip` and
+	/// move the page to the one picked (its [`Page::profile`]). Nothing by
+	/// default.
+	fn profile_menu(&mut self, _id: u64, _chip: NodeId) {}
+
 	/// A still of view `id`'s page arrived ([`stencil_ui::WebSlot::still`],
 	/// asked for by [`BrowserView::prepare`] or [`BrowserView::freeze`]); a
 	/// frozen view's page area draws it from its next paint. Nothing by
@@ -430,6 +454,14 @@ pub struct BrowserView {
 	reload:    NodeId,
 	/// The address field.
 	field:     NodeId,
+	/// `.kit-web-chip`: the profile chip.
+	chip:      NodeId,
+	/// The profile chip's icon.
+	chip_icon: NodeId,
+	/// The profile chip's label.
+	chip_text: NodeId,
+	/// What the profile chip says (`None`: hidden).
+	store:     Option<String>,
 	/// `.kit-web-page`: the web view's element.
 	page_el:   NodeId,
 	/// The card's title.
@@ -466,8 +498,11 @@ impl BrowserView {
 	/// back, forward, reload (`button.icon-btn.kit-web-btn`), the address
 	/// field (`input.kit-web-url`) with its predicted searches' list
 	/// (`.pop.kit-web-sugg`, `.mi` rows, `.sel` highlighted) in
-	/// `.kit-web-addr`, open in the default browser `</div><div
-	/// class="kit-web-page">` (the web view's element) holding the card
+	/// `.kit-web-addr`, the profile chip (`button.kit-web-chip`: icon,
+	/// `.kit-web-chip-t` label, chevron; `hidden` until
+	/// [`Self::show_profile`] labels it, `.private` for a private page),
+	/// open in the default browser `</div><div class="kit-web-page">` (the
+	/// web view's element) holding the card
 	/// (`.kit-web-card`: icon, `.kit-web-t` title, `.kit-web-u` address,
 	/// `.kit-web-note`) `</div><div class="kit-web-prog"/></div>`; `.failed`
 	/// on the root after a failure, `.on` on the loading bar while loading.
@@ -494,6 +529,13 @@ impl BrowserView {
 						<div ref=list class="pop kit-web-sugg" role="listbox"
 							aria-label="Predicted searches" data-web-hole hidden/>
 					</div>
+					<button ref=chip class="kit-web-chip" aria-haspopup="menu" hidden
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| profile_menu(app, id)}>
+						<span ref=chip_icon class="kit-web-chip-ic" aria-hidden="true"/>
+						<span ref=chip_text class="kit-web-chip-t"/>
+						<span class="kit-web-chip-chev" aria-hidden="true"><i:chev/></span>
+					</button>
 					<button class="icon-btn kit-web-btn" title="Open in the default browser"
 						aria-label="Open in the default browser"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
@@ -519,6 +561,10 @@ impl BrowserView {
 			forward: r.forward,
 			reload: r.reload,
 			field: r.field,
+			chip: r.chip,
+			chip_icon: r.chip_icon,
+			chip_text: r.chip_text,
+			store: None,
 			page_el: r.page_el,
 			title: r.title,
 			address: r.address,
@@ -571,6 +617,26 @@ impl BrowserView {
 		if self.page != *page {
 			self.render(ui, page);
 		}
+	}
+
+	/// Shows the profile chip labeled `label`, the page's website data store
+	/// as the host names it ("Shared", a profile's name), titled "Website
+	/// data: `label`"; `None` hides it (the default, for hosts without
+	/// stores). A press asks the host for its menu
+	/// ([`BrowserHost::profile_menu`]). Does nothing when it says that
+	/// already.
+	pub fn show_profile<A: 'static>(&mut self, ui: &mut Ui<A>, label: Option<&str>) {
+		if self.store.as_deref() == label {
+			return;
+		}
+		ui.set_attr(self.chip, "hidden", label.is_none());
+		if let Some(label) = label {
+			set_text(ui, self.chip_text, label);
+			let title = format!("Website data: {label}");
+			ui.set_attr(self.chip, "title", title.clone());
+			ui.set_attr(self.chip, "aria-label", title);
+		}
+		self.store = label.map(str::to_owned);
 	}
 
 	/// Asks for a still of the page ahead of a [`Self::freeze`] (on press,
@@ -704,8 +770,12 @@ impl BrowserView {
 	/// `page`.
 	fn render<A: 'static>(&mut self, ui: &mut Ui<A>, page: &Page) {
 		// The store is chosen as the web view is made: set before the address.
-		ui.set_web_profile(self.page_el, page.profile.as_deref());
+		ui.set_web_profile(self.page_el, &page.profile);
 		ui.embed_web(self.page_el, &page.url);
+		let private = page.profile == WebProfile::Private;
+		ui.clear_children(self.chip_icon);
+		Component::<A>::mount(if private { Icon::EyeOff } else { Icon::Users }, ui, self.chip_icon);
+		ui.toggle_class(self.chip, "private", private);
 		// The field keeps what is being typed into it.
 		if ui.focused() != Some(self.field) {
 			ui.set_input_value(self.field, &page.url);
@@ -813,6 +883,14 @@ fn side_button<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 	ev.prevent();
 	ev.stop();
 	go(app, id, Some(nav));
+}
+
+/// The profile chip: the host's menu at it.
+fn profile_menu<A: BrowserHost>(app: &mut A, id: u64) {
+	let Some(chip) = app.browser(id).map(|b| b.view.chip) else {
+		return;
+	};
+	app.profile_menu(id, chip);
 }
 
 /// The open button: the page in the default browser.
@@ -1032,7 +1110,9 @@ mod tests {
 		page.apply(&WebEvent::Url(String::from("https://consent.google.com/ml")));
 		assert_eq!(page.sent, 0, "a redirect is no send");
 		page.navigate("https://example.com/");
-		assert_eq!(page.sent, 1);
+		assert!(page.move_to(WebProfile::Private));
+		assert!(!page.move_to(WebProfile::Private), "already there");
+		assert_eq!((page.sent, &page.profile), (2, &WebProfile::Private));
 	}
 
 	/// An app hosting one browser view.
@@ -1043,11 +1123,13 @@ mod tests {
 		view:  Option<BrowserView>,
 		/// The texts the view asked predictions for.
 		asked: Vec<String>,
+		/// The profile chips pressed (view id, chip).
+		chips: Vec<(u64, NodeId)>,
 	}
 
 	/// An app showing a browser view on `url`.
 	fn app(url: &str) -> App {
-		let mut app = App { ui: Ui::new(), view: None, asked: Vec::new() };
+		let mut app = App { ui: Ui::new(), view: None, asked: Vec::new(), chips: Vec::new() };
 		crate::install(&mut app.ui);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
 		let body = app.ui.body();
@@ -1074,6 +1156,10 @@ mod tests {
 
 		fn predict(&mut self, _id: u64, text: &str) {
 			self.asked.push(text.to_owned());
+		}
+
+		fn profile_menu(&mut self, id: u64, chip: NodeId) {
+			self.chips.push((id, chip));
 		}
 	}
 
@@ -1207,6 +1293,37 @@ mod tests {
 			pointer,
 			mods,
 		});
+	}
+
+	#[test]
+	fn the_profile_chip_shows_once_labeled_and_asks_the_host_for_its_menu() {
+		let mut app = app("https://a.dev");
+		let chip = app.view.as_ref().expect("the view").chip;
+		let attr = |app: &App, name: &str| {
+			app.ui
+				.attr(chip, name)
+				.and_then(stencil_ui::AttrValue::text)
+				.map(|v| v.into_owned())
+		};
+		assert!(attr(&app, "hidden").is_some(), "hidden until the host labels it");
+		let App { ui, view, .. } = &mut app;
+		view
+			.as_mut()
+			.expect("the view")
+			.show_profile(ui, Some("Work"));
+		app.ui.update(0.0);
+		assert_eq!(attr(&app, "hidden"), None);
+		assert_eq!(attr(&app, "title").as_deref(), Some("Website data: Work"));
+		press(&mut app, chip, PointerButton::Primary);
+		assert_eq!(app.chips, [(7, chip)]);
+		// A private page wears its own mark.
+		let App { ui, view, .. } = &mut app;
+		let view = view.as_mut().expect("the view");
+		let page = Page { profile: WebProfile::Private, ..view.page.clone() };
+		view.show(ui, &page);
+		let node = view.page();
+		assert!(app.ui.has_class(chip, "private"));
+		assert_eq!(app.ui.web_slot(node).map(|s| &s.profile), Some(&WebProfile::Private));
 	}
 
 	#[test]

@@ -542,10 +542,19 @@ impl Host {
 	/// Embeds a web view (`WKWebView`) loading `url` (nothing while empty)
 	/// at `rect` (view points) over the app's view; its changes arrive as
 	/// [`Event::WebView`](crate::Event::WebView). iOS keeps every page in the
-	/// app's default website data store (`profile` is not honored).
-	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+	/// app's default website data store (`store` is not honored).
+	pub fn create_webview(
+		&mut self,
+		url: &str,
+		rect: Rect,
+		_store: crate::WebStore<'_>,
+	) -> WebViewId {
 		self.webviews.create(&self.view, url, rect)
 	}
+
+	/// No-op: iOS keeps every page in the app's default website data store
+	/// ([`Self::create_webview`]), and apps offer no erasing of it there.
+	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that iOS cannot drive pages
 	/// ([`WebCall`](crate::WebCall)).

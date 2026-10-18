@@ -25,6 +25,10 @@
 //! ([`play`]) and the page's dialogs, downloads and policies, reported as
 //! [`WebPageEvent`](crate::WebPageEvent)s.
 //!
+//! Each page keeps its data in the store it was made in
+//! ([`engine::store_dir`]); erasing a store's data reloads this window's
+//! pages keeping theirs there ([`WebViews::clear`]).
+//!
 //! Everything a page reports is queued and delivered by the window's next
 //! turn of the loop, never from inside the engine or an app callback.
 
@@ -56,8 +60,8 @@ use super::{
 	window::Win,
 };
 use crate::{
-	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebViewEvent,
-	WebViewId, WebViewLook, WebViewSnapshot,
+	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebStore,
+	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -83,6 +87,9 @@ type Grabbed = Box<dyn FnOnce(WebViewSnapshot)>;
 pub struct Web {
 	/// The id the app knows it by.
 	id:       WebViewId,
+	/// The directory of the persistent store its page keeps its data in
+	/// ([`engine::store_dir`]); `None`: a private one of its own.
+	store:    Option<String>,
 	/// The page.
 	page:     RefCell<Option<Page>>,
 	/// Its surfaces.
@@ -192,9 +199,9 @@ impl WebViews {
 	}
 
 	/// Adds a web view loading `url` at `rect` (points) to `win`, its data
-	/// in `profile`'s store; a page that cannot exist reports why
+	/// in `store`; a page that cannot exist reports why
 	/// ([`WebViewEvent::Failed`]).
-	pub fn create(&self, win: &Win, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
+	pub fn create(&self, win: &Win, url: &str, rect: Rect, store: WebStore<'_>) -> WebViewId {
 		let id = WebViewId::next();
 		let shared = &win.shared;
 		let made = match (win.wayland(), win.x11()) {
@@ -231,6 +238,7 @@ impl WebViews {
 		};
 		let web = Rc::new(Web {
 			id,
+			store: engine::store_dir(store),
 			page: RefCell::new(None),
 			present: RefCell::new(presenter),
 			visible: Cell::new(true),
@@ -251,7 +259,7 @@ impl WebViews {
 		shared.glib.set(Some(engine.glib()));
 		let events = Rc::clone(&self.events);
 		let report = Box::new(move |event| events.borrow_mut().push((id, event)));
-		let page = match engine.page(profile, report, sink(&web)) {
+		let page = match engine.page(store, report, sink(&web)) {
 			Ok(page) => page,
 			Err(why) => {
 				tracing::warn!(error = %why, "cannot create a web page");
@@ -259,7 +267,12 @@ impl WebViews {
 				return id;
 			},
 		};
-		tracing::debug!(id = id.0, wpe = matches!(page, Page::Wpe(_)), "web view created");
+		tracing::debug!(
+			id = id.0,
+			wpe = matches!(page, Page::Wpe(_)),
+			store = store.kind(),
+			"web view created"
+		);
 		web.page.replace(Some(page));
 		self.place(win, id, rect, None);
 		if !url.is_empty() {
@@ -336,6 +349,43 @@ impl WebViews {
 		if let Some(web) = self.find(id) {
 			web.with_page(|page| page.go(nav));
 		}
+	}
+
+	/// Erases every cookie, storage and cache entry of `store` (nothing for
+	/// a private one: its data goes with its page), then reloads this
+	/// window's pages keeping their data there. Before any page loaded the
+	/// engine, nothing holds the store: its directories are removed.
+	pub fn clear(&self, store: WebStore<'_>) {
+		let Some(dir) = engine::store_dir(store) else {
+			return;
+		};
+		let Some(engine) = Engine::loaded() else {
+			let (data, cache) = engine::store_dirs(&dir);
+			tracing::debug!("removing an unused web store's directories");
+			stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
+				for dir in [data, cache].into_iter().flatten() {
+					if let Err(e) = std::fs::remove_dir_all(&dir)
+						&& e.kind() != std::io::ErrorKind::NotFound
+					{
+						tracing::warn!(error = %e, "cannot remove website data");
+					}
+				}
+			});
+			return;
+		};
+		let pages: Vec<Weak<Web>> = self
+			.views
+			.borrow()
+			.iter()
+			.filter(|web| web.store.as_ref() == Some(&dir))
+			.map(Rc::downgrade)
+			.collect();
+		tracing::debug!(pages = pages.len(), "erasing website data");
+		engine.clear(&dir, move || {
+			for web in pages.iter().filter_map(Weak::upgrade) {
+				web.with_page(|page| page.go(WebNav::Reload));
+			}
+		});
 	}
 
 	/// Runs `op` on web view `id`'s page (driven from its first call on);

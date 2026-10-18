@@ -619,9 +619,17 @@ impl Host {
 
 	/// An id for a web view that never shows: web views are not embedded
 	/// yet.
-	pub fn create_webview(&mut self, _url: &str, _rect: Rect, _profile: Option<&str>) -> WebViewId {
+	pub fn create_webview(
+		&mut self,
+		_url: &str,
+		_rect: Rect,
+		_store: crate::WebStore<'_>,
+	) -> WebViewId {
 		WebViewId::next()
 	}
+
+	/// No-op: no page keeps website data here ([`Self::create_webview`]).
+	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that Android cannot drive pages
 	/// ([`WebCall`](crate::WebCall)).

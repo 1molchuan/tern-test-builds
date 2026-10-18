@@ -3,13 +3,14 @@
 //!
 //! Two paths keep them in step. [`WebViews::sync`], after every event,
 //! wake and frame, carries the document's requests: it creates and destroys
-//! views, loads addresses, passes on history, focus, snapshot and Web
-//! Inspector requests, and (on hosts whose views do not move with the
-//! frame) hides views the app hid right away. Geometry is the frame's:
-//! [`WebViews::stage`] works out every view's [`WebLook`] from the paint
-//! order and computed style ([`Document::web_layers`]) and
-//! [`WebViews::push`] hands the host what
-//! changed (rectangles, looks, visibility, stacking order), inside the
+//! views (making a view again in its slot's store when that changes),
+//! loads addresses, passes on history, focus, snapshot and Web Inspector
+//! requests and website data erasures, and (on hosts whose views do not
+//! move with the frame) hides views the app hid right away. Geometry is
+//! the frame's: [`WebViews::stage`] works out every view's [`WebLook`] from
+//! the paint order and computed style ([`Document::web_layers`]) and
+//! [`WebViews::push`] hands the host what changed (rectangles, looks,
+//! visibility, stacking order), inside the
 //! transaction the window presents that frame in, so a page never moves a
 //! frame ahead of the chrome drawn around it.
 //!
@@ -27,7 +28,7 @@
 
 use stencil_platform::{Host, Rect, Size, WebInspector, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
-	Document, NodeId, WebHole, WebLayer,
+	Document, NodeId, WebHole, WebLayer, WebProfile,
 	css::{Keyword, Property},
 };
 
@@ -152,6 +153,8 @@ struct Live {
 	node:     NodeId,
 	/// The host's web view.
 	id:       WebViewId,
+	/// The store it keeps its data in (its slot's when it was made).
+	profile:  WebProfile,
 	/// Whether it shows (as pushed).
 	shown:    bool,
 	/// Its look as pushed (meaningful once it showed).
@@ -223,17 +226,31 @@ impl WebViews {
 	/// aside ([`Self::stage`]): creates views once a slot has an address
 	/// (hidden until the next frame places them), loads re-pointed
 	/// addresses, passes on history, focus, snapshot and Web Inspector
-	/// requests ([`Self::take_inspectors`]), and destroys the views of slots
-	/// that went. On hosts whose views do not move with the frame, views the
-	/// app hid hide now. Returns whether a frame is needed to place new
-	/// views.
+	/// requests ([`Self::take_inspectors`]), destroys the views of slots
+	/// that went and makes a view again, at its slot's address, when its
+	/// slot's store changed (calls awaited from the old one go unanswered:
+	/// [`Self::take_orphans`]), then asks the host to erase the stores the
+	/// document asked to ([`Document::take_web_clears`]). On hosts whose
+	/// views do not move with the frame, views the app hid hide now.
+	/// Returns whether a frame is needed to place new views.
 	pub fn sync(&mut self, host: &mut Host, doc: &mut Document) -> bool {
 		let slots = doc.web_slots();
 		let (awaited, orphans) = (&mut self.awaited, &mut self.orphans);
+		// Elements whose page showed as a still when its view went to be
+		// made again: the new view starts showing itself.
+		let mut stood_in = Vec::new();
 		self.live.retain(|live| {
-			let kept = slots.iter().any(|s| s.node == live.node);
+			let slot = slots.iter().find(|s| s.node == live.node);
+			let kept = slot.is_some_and(|s| s.profile == live.profile);
 			if !kept {
-				tracing::debug!(id = live.id.0, "destroying a web view");
+				if slot.is_some() {
+					tracing::debug!(id = live.id.0, "remaking a web view in another store");
+					if live.stand_in.is_some() {
+						stood_in.push(live.node);
+					}
+				} else {
+					tracing::debug!(id = live.id.0, "destroying a web view");
+				}
 				host.destroy_webview(live.id);
 				awaited.retain(|&(id, node, call)| {
 					let gone = id == live.id;
@@ -245,6 +262,9 @@ impl WebViews {
 			}
 			kept
 		});
+		for node in stood_in {
+			doc.set_web_stand_in(node, false);
+		}
 		let mut placing = false;
 		for at in 0..doc.web_slots().len() {
 			let node = doc.web_slots()[at].node;
@@ -285,8 +305,9 @@ impl WebViews {
 						.or_else(|| offstage(doc, node))
 						.unwrap_or_default();
 					let slot = &doc.web_slots()[at];
-					let id = host.create_webview(&slot.url, host_rect(rect), slot.profile.as_deref());
-					tracing::debug!(id = id.0, profile = slot.profile.is_some(), "created a web view");
+					let store = convert::host_web_store(&slot.profile);
+					let id = host.create_webview(&slot.url, host_rect(rect), store);
+					tracing::debug!(id = id.0, store = store.kind(), "created a web view");
 					host.set_webview_visible(id, false);
 					self.opened.push(node);
 					// It loads fresh (history commands were for no page), with
@@ -320,6 +341,7 @@ impl WebViews {
 					self.live.push(Live {
 						node,
 						id,
+						profile: slot.profile.clone(),
 						shown: false,
 						next: look.clone(),
 						look,
@@ -331,6 +353,11 @@ impl WebViews {
 					placing = true;
 				},
 			}
+		}
+		for profile in doc.take_web_clears() {
+			let store = convert::host_web_store(&profile);
+			tracing::debug!(store = store.kind(), "erasing website data");
+			host.clear_web_data(store);
 		}
 		placing
 	}

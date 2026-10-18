@@ -111,6 +111,9 @@ enum Renaming {
 	Tab(u64),
 	/// Session (space) `id`.
 	Session(u64),
+	/// A new website data profile for browser block `id`
+	/// ([`super::webdata::new_profile`]).
+	Profile(u64),
 	/// A remote host in the window.
 	#[cfg(not(target_arch = "wasm32"))]
 	Host(crate::session::hosts::HostId),
@@ -857,6 +860,14 @@ pub fn rename_saved_host(
 	app.menus.target = Renaming::Saved(spec);
 }
 
+/// Opens the name field under `anchor` (the block's profile chip) for a new
+/// website data profile, which browser block `id` moves to.
+pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
+	close(app);
+	open_rename(app, "New profile", "", "empty cancels", anchor);
+	app.menus.target = Renaming::Profile(id);
+}
+
 /// The rename field titled `title` holding `current`, under `anchor`.
 fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: NodeId) {
 	app.menus.opener = opener(app);
@@ -892,6 +903,7 @@ fn rename_key(app: &mut Tern, ev: &mut Event) {
 				Renaming::None => {},
 				Renaming::Tab(id) => app.session.name_tab(id, Some(&name)),
 				Renaming::Session(id) => app.session.rename_space(id, name),
+				Renaming::Profile(id) => super::webdata::new_profile(app, id, &name),
 				#[cfg(not(target_arch = "wasm32"))]
 				Renaming::Host(id) => app.session.rename_host(id, &name),
 				#[cfg(not(target_arch = "wasm32"))]

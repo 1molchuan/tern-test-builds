@@ -37,11 +37,11 @@ use std::{
 
 use super::{
 	dl::{Library, api},
-	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, profile_dirs},
+	engine::{Buttons, Display, Format, Frame, Input, Shm, Sink, TouchPhase, store_dir, store_dirs},
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{MouseButton, WebViewSnapshot, conventions::Held, linux::now};
+use crate::{MouseButton, WebStore, WebViewSnapshot, conventions::Held, linux::now};
 
 api! {
 	/// GTK 3, GDK 3, cairo and the WebKitGTK-only functions (reached
@@ -89,6 +89,8 @@ api! {
 		fn cairo_paint(*mut c_void);
 		fn webkit_website_data_manager_get_type() -> usize;
 		fn webkit_web_context_new_with_website_data_manager(*mut c_void) -> *mut c_void;
+		fn webkit_web_context_new_ephemeral() -> *mut c_void;
+		fn webkit_web_context_get_website_data_manager(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_new_with_context(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_set_zoom_level(*mut c_void, f64);
 		fn webkit_settings_set_hardware_acceleration_policy(*mut c_void, c_uint);
@@ -131,6 +133,8 @@ const REGION_VISIBLE: c_uint = 0;
 const REGION_FULL_DOCUMENT: c_uint = 1;
 /// `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`.
 const ACCELERATION_NEVER: c_uint = 2;
+/// `WEBKIT_WEBSITE_DATA_ALL` of WebKitGTK 4.1's API.
+const DATA_ALL: c_uint = (1 << 15) - 1;
 /// `G_PRIORITY_DEFAULT_IDLE`.
 const PRIORITY_DEFAULT_IDLE: c_int = 200;
 /// `GDK_SELECTION_CLIPBOARD` (a predefined atom).
@@ -367,7 +371,8 @@ pub struct Engine {
 	get:      ObjectGet,
 	/// `g_object_set`.
 	set:      ObjectSet,
-	/// Web contexts by profile (kept for the process's life).
+	/// Web contexts of the persistent stores, by directory ([`store_dir`];
+	/// kept for the process's life).
 	contexts: RefCell<HashMap<String, usize>>,
 	/// GTK's dark preference before pages were given an appearance.
 	dark:     Cell<Option<c_int>>,
@@ -555,14 +560,14 @@ impl Engine {
 		}
 	}
 
-	/// `profile`'s web context (made once), with its own website data
-	/// manager keeping data and cache under [`profile_dirs`].
-	fn context(&self, profile: Option<&str>) -> Result<*mut c_void, String> {
-		let name = profile.unwrap_or_default().to_owned();
-		if let Some(&context) = self.contexts.borrow().get(&name) {
+	/// The web context of the persistent store kept in `dir` ([`store_dir`];
+	/// made once), with its own website data manager keeping data and cache
+	/// under [`store_dirs`].
+	fn context(&self, dir: &str) -> Result<*mut c_void, String> {
+		if let Some(&context) = self.contexts.borrow().get(dir) {
 			return Ok(context as *mut c_void);
 		}
-		let (data, cache) = profile_dirs(profile);
+		let (data, cache) = store_dirs(dir);
 		let path =
 			|dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
 		let (data, cache) = (path(data), path(cache));
@@ -593,24 +598,55 @@ impl Engine {
 		if context.is_null() {
 			return Err(String::from("WebKitGTK cannot make a web context"));
 		}
-		self.contexts.borrow_mut().insert(name, context as usize);
+		self
+			.contexts
+			.borrow_mut()
+			.insert(dir.to_owned(), context as usize);
 		Ok(context)
 	}
 
-	/// A page in `profile`'s context, in its own offscreen window, shown
-	/// (at 1 × 1 px until resized).
+	/// Erases every cookie, storage and cache entry of the persistent store
+	/// kept in `dir` ([`store_dir`]), then runs `then`.
+	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
+		let context = match self.context(dir) {
+			Ok(context) => context,
+			Err(why) => {
+				tracing::warn!(error = %why, "cannot erase website data");
+				then();
+				return;
+			},
+		};
+		// SAFETY: a live context, which owns its manager.
+		let manager = unsafe { (self.gtk.webkit_web_context_get_website_data_manager)(context) };
+		webkit::clear_data(&self.webkit, &self.glib, manager, DATA_ALL, then);
+	}
+
+	/// A page keeping its data in `store` (its persistent context, or an
+	/// ephemeral one of its own), in its own offscreen window, shown (at
+	/// 1 × 1 px until resized).
 	pub fn page(
 		&'static self,
-		profile: Option<&str>,
+		store: WebStore<'_>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
-		let context = self.context(profile)?;
+		let dir = store_dir(store);
+		let ephemeral = dir.is_none();
+		let context = match &dir {
+			Some(dir) => self.context(dir)?,
+			// SAFETY: a plain constructor; the reference is ours.
+			None => unsafe { (self.gtk.webkit_web_context_new_ephemeral)() },
+		};
 		let gtk = &self.gtk;
-		// SAFETY: a live context; the new view's floating reference is sunk
-		// into one this function owns; its settings object lives with it.
+		// SAFETY: a live context (an ephemeral one's reference handed to the
+		// view, which keeps its own); the new view's floating reference is
+		// sunk into one this function owns; its settings object lives with
+		// it.
 		let raw = unsafe {
 			let raw = (gtk.webkit_web_view_new_with_context)(context);
+			if ephemeral {
+				self.glib.unref(context);
+			}
 			if raw.is_null() {
 				return Err(String::from("WebKitGTK cannot make a web view"));
 			}

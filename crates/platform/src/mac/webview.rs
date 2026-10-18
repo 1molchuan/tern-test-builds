@@ -35,7 +35,9 @@
 //! ([`super::webcall`]). Pages nobody drives keep the [`Watcher`], whose
 //! delegate methods are the few `WebKit` has no default for, so they behave
 //! exactly as the engine shows them. Each view keeps its cookies and storage
-//! in the website data store of its profile ([`super::webstore`]).
+//! in the website data store it was made in ([`super::webstore`]); erasing a
+//! store's data reloads this window's views keeping theirs there
+//! ([`WebViews::clear`]).
 //!
 //! Every view is inspectable from Safari's Develop menu and has developer
 //! extras on (the context menu's Inspect Element), and
@@ -73,7 +75,7 @@ use objc2_web_kit::{
 
 use super::{view::StencilView, webcall::Driver, webinput, webstore};
 use crate::{
-	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook,
+	Event, Rect, WebInspector, WebNav, WebStore, WebViewEvent, WebViewId, WebViewLook,
 	layers::{
 		even_corners, holes_mask, in_hole, intersect, layer_transform, pixels, raster_scale, rounded,
 		set_mask, set_raster,
@@ -404,14 +406,13 @@ fn safari_version() -> String {
 
 impl WebView {
 	/// A web view in `view` at `rect` reporting as `id`, with its watcher,
-	/// keeping its data in `profile`'s store; loads `url` (nothing while
-	/// empty).
+	/// keeping its data in `store`; loads `url` (nothing while empty).
 	fn open(
 		view: &StencilView,
 		id: WebViewId,
 		url: &str,
 		rect: Rect,
-		profile: Option<&str>,
+		store: WebStore<'_>,
 	) -> (Retained<Self>, Retained<Watcher>) {
 		let mtm = view.mtm();
 		// SAFETY: a fresh configuration on the main thread.
@@ -420,10 +421,8 @@ impl WebView {
 		unsafe {
 			configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&SAFARI_NAME)));
 		};
-		if let Some(profile) = profile {
-			// SAFETY: setting the store of a configuration no view uses yet.
-			unsafe { configuration.setWebsiteDataStore(&webstore::store(profile, mtm)) };
-		}
+		// SAFETY: setting the store of a configuration no view uses yet.
+		unsafe { configuration.setWebsiteDataStore(&webstore::for_view(store, mtm)) };
 		// The Web Inspector ([`WebViews::inspect`]) and the context menu's
 		// Inspect Element.
 		// SAFETY: a plain property read on the main thread.
@@ -934,20 +933,20 @@ impl WebViews {
 	}
 
 	/// Embeds a web view loading `url` at `rect` in `view`, in front of the
-	/// others, its data kept in the website data store named `profile`.
+	/// others, its data kept in `store`.
 	pub fn create(
 		&mut self,
 		view: &StencilView,
 		url: &str,
 		rect: Rect,
-		profile: Option<&str>,
+		store: WebStore<'_>,
 	) -> WebViewId {
 		let id = WebViewId::next();
 		let frame = WebFrame::open(view);
 		let tilt = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		tilt.setWantsLayer(true);
 		frame.addSubview(&tilt);
-		let (web, watcher) = WebView::open(view, id, url, rect, profile);
+		let (web, watcher) = WebView::open(view, id, url, rect, store);
 		tilt.addSubview(&web);
 		let dock = NSView::initWithFrame(view.mtm().alloc(), NSRect::ZERO);
 		if web.respondsToSelector(sel!(_setInspectorAttachmentView:)) {
@@ -981,7 +980,7 @@ impl WebViews {
 		tracing::debug!(
 			id = id.0,
 			count = self.0.len(),
-			profile = profile.is_some(),
+			store = store.kind(),
 			loading = !url.is_empty(),
 			"web view created"
 		);
@@ -1163,6 +1162,30 @@ impl WebViews {
 			Some(entry) => entry.call(call, op),
 			None => Some(Err(String::from("the web view is gone"))),
 		}
+	}
+
+	/// Erases every cookie, storage and cache entry of `store` (nothing for
+	/// a private one: its data goes with its view), then reloads the views
+	/// of this window keeping their data there.
+	pub fn clear(&self, store: WebStore<'_>, mtm: MainThreadMarker) {
+		let Some(data) = webstore::shared(store, mtm) else {
+			return;
+		};
+		let pages: Vec<Weak<WebView>> = self
+			.0
+			.iter()
+			// SAFETY: plain property reads on the main thread.
+			.filter(|e| unsafe { std::ptr::eq(&*e.web.configuration().websiteDataStore(), &*data) })
+			.map(|e| Weak::from(&*e.web))
+			.collect();
+		tracing::debug!(pages = pages.len(), "erasing website data");
+		webstore::erase(&data, mtm, move || {
+			for web in pages.iter().filter_map(Weak::load) {
+				// SAFETY: a loading call on the main thread (the completion
+				// runs there); the navigation token is unused.
+				drop(unsafe { web.reload() });
+			}
+		});
 	}
 
 	/// Removes web view `id`.

@@ -58,7 +58,7 @@ use stencil_kit::browser::{BrowserView, Page};
 use stencil_platform::Host;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_plugins::vm::Awaitable;
-use stencil_ui::{NodeId, WebEvent, WebNav};
+use stencil_ui::{NodeId, WebEvent, WebNav, WebProfile};
 use stencil_window::{
 	WebCalls, WebReport,
 	webcall::{self, DialogKind, WebCall, WebPageEvent, WebWorld},
@@ -830,9 +830,9 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let width = size_field(op, "width")?.unwrap_or(DEFAULT_SIZE.0);
 	let height = size_field(op, "height")?.unwrap_or(DEFAULT_SIZE.1);
 	let profile = match op.get("profile") {
-		None => Some(String::from(PROFILE)),
-		Some(Json::Null) => None,
-		Some(Json::String(name)) if !name.is_empty() => Some(name.clone()),
+		None => WebProfile::Named(String::from(PROFILE)),
+		Some(Json::Null) => WebProfile::Default,
+		Some(Json::String(name)) if !name.is_empty() => WebProfile::Named(name.clone()),
 		Some(_) => return Err(Fail::invalid("open: `profile` must be a name or null")),
 	};
 	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));

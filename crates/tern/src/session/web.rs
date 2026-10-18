@@ -2,16 +2,18 @@
 //!
 //! The session keeps each browser block's page
 //! ([`Page`](stencil_kit::browser::Page)): its address, what the window's
-//! web view last reported (title, loading, history, a failure) and the zoom
-//! a pinch gave it. The page itself lives in each window
+//! web view last reported (title, loading, history, a failure), the zoom
+//! a pinch gave it and the website data store it keeps its cookies and
+//! storage in ([`super::webdata`]: picked as the block opens, a page's new
+//! window staying in its opener's). The page itself lives in each window
 //! ([`crate::view::browser`]): the daemons own terminals only, so a browser
-//! block reaches them as nothing but its address, zoom and how many times
-//! it was sent somewhere in the published structure (`attach`), which
+//! block reaches them as nothing but its address, zoom, store and how many
+//! times it was sent somewhere in the published structure (`attach`), which
 //! restores it after a restart; another attached window loads it only when
 //! it was sent somewhere since.
 
 use stencil_kit::browser::Page;
-use stencil_ui::WebEvent;
+use stencil_ui::{WebEvent, WebProfile};
 
 use super::{Pane, Session, file::Where, hosts::HostId};
 use crate::{daemon::client::Client, layout::Corner};
@@ -91,16 +93,33 @@ impl Session {
 	}
 
 	/// Opens a browser block on `url` (blank while empty) where `how` places
-	/// a new block, in the focused pane's directory; it takes focus. Returns
-	/// its id.
+	/// a new block, in the focused pane's directory and the website data
+	/// store new blocks start in there ([`Session::new_page_profile`]); it
+	/// takes focus. Returns its id.
 	pub fn new_browser(&mut self, url: &str, how: Where) -> u64 {
+		let cwd = self.start_dir();
+		let profile = self.new_page_profile(&cwd, self.current_host());
+		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, how)
+	}
+
+	/// Opens a browser block on `url` beside block `beside` (beside its
+	/// owner when it floats), keeping its page in `profile`'s store: a
+	/// page's new window, which stays in its opener's store. It takes
+	/// focus. Returns its id.
+	pub fn new_browser_beside(&mut self, beside: u64, url: &str, profile: WebProfile) -> u64 {
+		let beside = self.pip(beside).map_or(beside, |p| p.owner);
+		self.focus(beside);
+		self.open_browser(Page { profile, ..Page::new(url.to_owned()) }, Where::Beside)
+	}
+
+	/// Opens a browser block showing `page` where `how` places a new block,
+	/// in the focused pane's directory; it takes focus. Returns its id.
+	fn open_browser(&mut self, page: Page, how: Where) -> u64 {
 		tracing::debug!(kind = "browser", "browser block requested");
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self
-			.panes
-			.push(Pane::browser(id, cwd, Page::new(url.to_owned())));
+		self.panes.push(Pane::browser(id, cwd, page));
 		self.put(focus, id, how);
 		id
 	}
@@ -117,14 +136,17 @@ impl Session {
 
 	/// Opens a browser block on `url` (blank while empty) floating over the
 	/// focused pane (a focused `PiP`'s owner) in the bottom-right corner, in
-	/// its directory; it takes focus. Its id, or `None` without a tab.
+	/// its directory and the website data store new blocks start in there;
+	/// it takes focus. Its id, or `None` without a tab.
 	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
 		let owner = self.tab()?.focused_leaf();
 		let cwd = self
 			.pane(owner)
 			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
-		let id = self.id_on(super::hosts::host_of(owner));
-		let id = self.new_pip(Pane::browser(id, cwd, Page::new(url.to_owned())), owner, None)?;
+		let host = super::hosts::host_of(owner);
+		let page = Page { profile: self.new_page_profile(&cwd, host), ..Page::new(url.to_owned()) };
+		let id = self.id_on(host);
+		let id = self.new_pip(Pane::browser(id, cwd, page), owner, None)?;
 		self.focus(id);
 		Some(id)
 	}

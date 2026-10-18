@@ -721,8 +721,11 @@ impl Host {
 
 	/// Embeds a web view loading `url` (nothing while empty) at `rect`
 	/// (points), above the app's content and the views made before, its
-	/// cookies and storage kept under the app's state directory in the
-	/// store named `profile` (`WebKit/<profile>`, `default` without one).
+	/// cookies, storage and caches kept in `store`: a persistent store's
+	/// under the app's state and cache directories (`WebKit/default` for
+	/// the default store, `WebKit/<name>` for a named one, a hash added to
+	/// names with other characters than letters, digits, `-` and `_`), a
+	/// private page's in memory only (an ephemeral session of its own).
 	/// The page is WPE WebKit's, else WebKitGTK 4.1's (see the `web`
 	/// module), loaded on the first web view, its frames shown on
 	/// subsurfaces (Wayland) or put as pixels into a child window (X11:
@@ -734,8 +737,21 @@ impl Host {
 	/// when that dies (a crash, its memory limit) the view reports
 	/// [`WebViewEvent::Failed`](crate::WebViewEvent::Failed) and shows
 	/// nothing more until reloaded or navigated.
-	pub fn create_webview(&mut self, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
-		self.win.webviews.create(&self.win, url, rect, profile)
+	pub fn create_webview(
+		&mut self,
+		url: &str,
+		rect: Rect,
+		store: crate::WebStore<'_>,
+	) -> WebViewId {
+		self.win.webviews.create(&self.win, url, rect, store)
+	}
+
+	/// Erases every cookie, storage and cache entry of `store` (a private
+	/// one: nothing, its data goes with its page); once erased, this
+	/// window's web views keeping their data there reload. Before any page
+	/// loaded the engine, the store's directories are removed.
+	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
+		self.win.webviews.clear(store);
 	}
 
 	/// Runs `op` on web view `id`'s page, which reports

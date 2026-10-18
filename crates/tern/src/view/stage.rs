@@ -1603,6 +1603,9 @@ pub fn sync(app: &mut Tern) {
 			(view.body.web_mut(), session.pane(me).and_then(Pane::page))
 		{
 			web_view.show(ui, web);
+			// Its store's name follows switches and session renames.
+			let store = super::webdata::chip_label(session, me);
+			web_view.show_profile(ui, store.as_deref());
 		}
 		let Some(r) = rect else {
 			if let Some(pane) = session.pane_mut(view.id) {

@@ -23,7 +23,9 @@ use super::{
 	webkit::{self, Report, View},
 	wpe,
 };
-use crate::{MouseButton, WebInspector, WebNav, WebViewSnapshot, conventions::Held};
+use crate::{
+	MouseButton, WebInspector, WebNav, WebStore, WebViewSnapshot, conventions::Held, webdrive::fnv,
+};
 
 /// A page's frame, handed to the presenter while the engine's callback
 /// runs.
@@ -334,7 +336,8 @@ impl Engine {
 	}
 
 	/// What emits `download-started` for web view `view` (its network
-	/// session or web context, shared by the views of its profile).
+	/// session or web context, shared by the views of its store; a private
+	/// page's is its own).
 	pub fn downloads_source(&self, view: *mut c_void) -> *mut c_void {
 		match self {
 			Self::Wpe(engine) => engine.network_session(view),
@@ -376,38 +379,60 @@ impl Engine {
 		}
 	}
 
-	/// A page keeping its data in `profile`'s store (`None`: the default
-	/// one), reporting through `report` and handing frames to `sink`.
+	/// A page keeping its data in `store`, reporting through `report` and
+	/// handing frames to `sink`.
 	pub fn page(
 		&'static self,
-		profile: Option<&str>,
+		store: WebStore<'_>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
 		match self {
-			Self::Wpe(engine) => engine.page(profile, report, sink).map(Page::Wpe),
-			Self::Gtk(engine) => engine.page(profile, report, sink).map(Page::Gtk),
+			Self::Wpe(engine) => engine.page(store, report, sink).map(Page::Wpe),
+			Self::Gtk(engine) => engine.page(store, report, sink).map(Page::Gtk),
+		}
+	}
+
+	/// Erases every cookie, storage and cache entry of the persistent store
+	/// kept in `dir` ([`store_dir`]), then runs `then`.
+	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
+		match self {
+			Self::Wpe(engine) => engine.clear(dir, then),
+			Self::Gtk(engine) => engine.clear(dir, then),
 		}
 	}
 }
 
-/// The data and cache directories of `profile`'s store: under the app's
-/// state and cache directories, `WebKit/<profile>` (`default` for `None`).
-pub fn profile_dirs(profile: Option<&str>) -> (Option<PathBuf>, Option<PathBuf>) {
+/// The directory (under `WebKit` in the app's state and cache directories)
+/// `store` keeps its data in; `None` for a private store, kept in memory.
+/// The default store's is `default`; a named store's is its name when that
+/// has only letters, digits, `-` and `_` (and is not `default`), else the
+/// name with every other character as `_`, a `.` and a hash of the name, so
+/// distinct stores never share one.
+pub fn store_dir(store: WebStore<'_>) -> Option<String> {
+	let name = match store {
+		WebStore::Default => return Some(String::from("default")),
+		WebStore::Named(name) => name,
+		WebStore::Private => return None,
+	};
+	let plain = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
+	if !name.is_empty() && name != "default" && name.chars().all(plain) {
+		return Some(name.to_owned());
+	}
+	let kept: String = name
+		.chars()
+		.map(|c| if plain(c) { c } else { '_' })
+		.collect();
+	Some(format!("{kept}.{:016x}", fnv(name)))
+}
+
+/// The data and cache directories of the store kept in `dir`
+/// ([`store_dir`]): `WebKit/<dir>` under the app's state and cache
+/// directories.
+pub fn store_dirs(dir: &str) -> (Option<PathBuf>, Option<PathBuf>) {
 	let env = crate::user::Env::current();
 	let app = &crate::app_identity().id;
-	let name: String = profile
-		.unwrap_or("default")
-		.chars()
-		.map(|c| {
-			if c.is_alphanumeric() || c == '-' || c == '_' {
-				c
-			} else {
-				'_'
-			}
-		})
-		.collect();
-	let at = |dir: Option<PathBuf>| dir.map(|d| d.join("WebKit").join(&name));
+	let at = |base: Option<PathBuf>| base.map(|base| base.join("WebKit").join(dir));
 	(at(env.state_dir(app)), at(env.cache_dir(app)))
 }
 
@@ -520,5 +545,28 @@ impl Page {
 	/// The presenter is done with GPU buffer `key`.
 	pub fn release(&self, key: usize) {
 		each!(self, page => page.release(key));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn distinct_store_names_never_share_a_directory_and_plain_ones_keep_theirs() {
+		let dir = |name| store_dir(WebStore::Named(name)).unwrap();
+		assert_eq!(store_dir(WebStore::Default).as_deref(), Some("default"));
+		assert_eq!(dir("agent"), "agent", "plain names keep the directory they had");
+		assert_eq!(dir("a_b"), "a_b");
+		assert_eq!(store_dir(WebStore::Private), None, "private stores stay off disk");
+		let names =
+			["folder:/a/b", "folder:/a_b", "folder_/a/b", "a:b", "a_b", "", "work", "default"];
+		let dirs = names.map(dir);
+		assert!(!dirs.contains(&String::from("default")), "a profile named default is its own");
+		for (at, one) in dirs.iter().enumerate() {
+			assert!(!one.is_empty() && !one.contains('/'), "{one:?} is no single directory");
+			assert!(!dirs[at + 1..].contains(one), "{:?} shares {one:?}", names[at]);
+		}
+		assert_eq!(dir("folder:/a/b"), dir("folder:/a/b"), "the same name finds the same data");
 	}
 }

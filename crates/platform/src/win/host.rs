@@ -770,10 +770,21 @@ impl Host {
 	/// Windows: a `WebView2` controller in a child window, created
 	/// asynchronously (calls meanwhile apply once it exists); without the
 	/// `WebView2` runtime, [`WebViewEvent::Failed`](crate::WebViewEvent::Failed)
-	/// follows.
-	pub fn create_webview(&mut self, url: &str, rect: Rect, _profile: Option<&str>) -> WebViewId {
+	/// follows. Every page keeps its data in the app's one `WebView2` user
+	/// data folder (`store` is not honored).
+	pub fn create_webview(
+		&mut self,
+		url: &str,
+		rect: Rect,
+		_store: crate::WebStore<'_>,
+	) -> WebViewId {
 		self.shared.webviews.create(&self.shared, url, rect)
 	}
+
+	/// No-op: Windows keeps every page in the app's one `WebView2` user data
+	/// folder ([`Self::create_webview`]), and apps offer no erasing of it
+	/// there.
+	pub const fn clear_web_data(&mut self, _store: crate::WebStore<'_>) {}
 
 	/// Answers at once that Windows does not drive pages yet
 	/// ([`WebCall`](crate::WebCall)).

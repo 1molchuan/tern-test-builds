@@ -185,6 +185,22 @@ pub struct WebHole {
 	pub radius: [f32; 4],
 }
 
+/// Where a page keeps its cookies, storage and caches
+/// ([`Document::set_web_profile`]). Hosts without stores of their own keep
+/// every page in the default one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WebProfile {
+	/// The app's default store, shared by every page that names no other.
+	#[default]
+	Default,
+	/// A persistent store of its own: the same name finds the same data in
+	/// every run, and every page naming it shares it.
+	Named(String),
+	/// A store of the web view's own that is never written to disk: its
+	/// data goes with the view.
+	Private,
+}
+
 /// One element's web view: what the document wants it to show and what it
 /// reported last.
 #[derive(Clone, Debug, PartialEq)]
@@ -213,9 +229,9 @@ pub struct WebSlot {
 	/// The page has keyboard focus: as last asked
 	/// ([`Document::web_focus`]) or reported ([`WebEvent::Focus`]).
 	pub focused:   bool,
-	/// The website data store the page keeps its cookies and storage in
-	/// ([`Document::set_web_profile`]; `None`: the app's default one).
-	pub profile:   Option<String>,
+	/// Where the page keeps its cookies and storage
+	/// ([`Document::set_web_profile`]).
+	pub profile:   WebProfile,
 	/// The page zoom asked for ([`Document::set_web_page_zoom`]; 1: none).
 	pub page_zoom: f32,
 	/// The page is isolated ([`Document::set_web_isolated`]).
@@ -264,14 +280,28 @@ impl Document {
 		}
 	}
 
-	/// Keeps element `node`'s page in the website data store named
-	/// `profile` (`None`: the app's default one), giving the element a slot
-	/// with no address yet when it has none. The store is chosen when the
-	/// driver creates the web view: a view already made keeps its own.
-	pub fn set_web_profile(&mut self, node: NodeId, profile: Option<&str>) {
+	/// Keeps element `node`'s page in `profile`'s store, giving the element
+	/// a slot with no address yet when it has none. A web view made already
+	/// in another store is made again in this one: it loads the slot's
+	/// address afresh there, its history gone.
+	pub fn set_web_profile(&mut self, node: NodeId, profile: &WebProfile) {
 		let slot = self.web_slot_or_new(node);
-		if slot.profile.as_deref() != profile {
-			slot.profile = profile.map(str::to_owned);
+		if slot.profile != *profile {
+			slot.profile = profile.clone();
+		}
+	}
+
+	/// Erases every cookie, storage and cache entry of the store `profile`
+	/// names: the driver asks the host at its next sync ([`Private`] is
+	/// ignored: that data goes with its view). Once erased, every web view
+	/// of this window keeping its data there reloads. Hosts without stores
+	/// of their own erase nothing.
+	///
+	/// [`Private`]: WebProfile::Private
+	pub fn clear_web_data(&mut self, profile: &WebProfile) {
+		if *profile != WebProfile::Private && !self.web_clears.contains(profile) {
+			self.web_clears.push(profile.clone());
+			tracing::debug!("website data erasure requested");
 		}
 	}
 
@@ -332,7 +362,7 @@ impl Document {
 				stand_in: false,
 				still: None,
 				focused: false,
-				profile: None,
+				profile: WebProfile::Default,
 				page_zoom: 1.0,
 				isolated: false,
 				offstage: None,
@@ -471,6 +501,12 @@ impl Document {
 			})
 	}
 
+	/// Takes the stores whose website data the driver is to erase
+	/// ([`Document::clear_web_data`]), each once, oldest first.
+	pub fn take_web_clears(&mut self) -> Vec<WebProfile> {
+		std::mem::take(&mut self.web_clears)
+	}
+
 	/// Element `node`'s web view slot, mutably.
 	fn web_slot_mut(&mut self, node: NodeId) -> Option<&mut WebSlot> {
 		self.web.iter_mut().find(|s| s.node == node)
@@ -573,6 +609,18 @@ mod tests {
 		assert_eq!(doc.take_web_requests(page), WebRequests::default());
 		doc.remove(page);
 		assert!(doc.web_slots().is_empty());
+	}
+
+	#[test]
+	fn data_erasures_reach_the_driver_once_per_store_and_never_for_private_pages() {
+		let mut doc = Document::new();
+		let named = WebProfile::Named(String::from("work"));
+		doc.clear_web_data(&named);
+		doc.clear_web_data(&WebProfile::Private);
+		doc.clear_web_data(&WebProfile::Default);
+		doc.clear_web_data(&named);
+		assert_eq!(doc.take_web_clears(), [named, WebProfile::Default]);
+		assert!(doc.take_web_clears().is_empty());
 	}
 
 	/// A 400×300 document whose body holds `.stage` (overflow hidden) and a

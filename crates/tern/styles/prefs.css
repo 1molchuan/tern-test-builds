@@ -982,3 +982,17 @@ html.lay-tiles .tn-stage > .pf {
 .pf-area.pf-db-sql {
 	height: 96px;
 }
+
+/* ---------- General › Browser (prefs/pages.rs): the website data profiles the user made, each with its delete button */
+.pf-web-prof {
+	> .ico {
+		color: var(--t3);
+	}
+	.pf-web-prof-t {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}

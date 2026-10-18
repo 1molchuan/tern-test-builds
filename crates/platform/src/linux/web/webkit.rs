@@ -111,6 +111,46 @@ api! {
 		fn soup_cookie_set_http_only(*mut c_void, c_int);
 		fn soup_cookie_set_secure(*mut c_void, c_int);
 		fn soup_cookie_set_same_site_policy(*mut c_void, c_uint);
+		fn webkit_website_data_manager_clear(*mut c_void, c_uint, i64, *mut c_void, AsyncReady, *mut c_void);
+		fn webkit_website_data_manager_clear_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
+	}
+}
+
+/// Erases every entry of `types` (the engine's `WEBKIT_WEBSITE_DATA_ALL`)
+/// that website data `manager` keeps, whenever it was made, then runs
+/// `then` (also when it failed, which is logged).
+pub fn clear_data(
+	api: &'static Api,
+	glib: &'static Glib,
+	manager: *mut c_void,
+	types: c_uint,
+	then: impl FnOnce() + 'static,
+) {
+	let (callback, data) = glib::ready(move |manager, result| {
+		let mut error: *mut GError = std::ptr::null_mut();
+		// SAFETY: the call's manager and result.
+		let cleared =
+			unsafe { (api.webkit_website_data_manager_clear_finish)(manager, result, &raw mut error) };
+		if cleared == 0 {
+			// SAFETY: an error of ours (or null).
+			let why = unsafe { glib::take_error(glib, error, "refused") };
+			tracing::warn!(error = %why, "cannot erase website data");
+		} else {
+			tracing::debug!("website data erased");
+		}
+		then();
+	});
+	// SAFETY: a live manager; a timespan of 0 takes every entry, whenever
+	// made; no cancellable; GIO calls `callback` once with `data`.
+	unsafe {
+		(api.webkit_website_data_manager_clear)(
+			manager,
+			types,
+			0,
+			std::ptr::null_mut(),
+			callback,
+			data,
+		);
 	}
 }
 

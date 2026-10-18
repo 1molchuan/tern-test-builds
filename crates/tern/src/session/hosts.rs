@@ -718,9 +718,14 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id_on(host);
-		self
-			.spaces
-			.push(Space { id, name, locked: false, note: None, park: Park::default() });
+		self.spaces.push(Space {
+			id,
+			name,
+			key: super::webdata::space_key(),
+			locked: false,
+			note: None,
+			park: Park::default(),
+		});
 		self.switch_space(id);
 		let cwd = if host == LOCAL {
 			self.start_dir()
@@ -761,6 +766,7 @@ impl Session {
 			self.spaces.push(Space {
 				id:     space,
 				name:   String::from(DEFAULT_SPACE),
+				key:    super::webdata::space_key(),
 				locked: false,
 				note:   None,
 				park:   Park::default(),

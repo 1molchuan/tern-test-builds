@@ -319,7 +319,8 @@ pub struct Inner {
 	pub view:    *mut c_void,
 	/// Its user content manager.
 	manager:     *mut c_void,
-	/// What emits its downloads (its profile's session or context).
+	/// What emits its downloads (its store's session or context, which the
+	/// view keeps alive).
 	source:      *mut c_void,
 	/// The web view.
 	pub web:     Weak<Web>,
@@ -1487,7 +1488,8 @@ impl Inner {
 		let world = CString::new(SCRIPT_WORLD).unwrap_or_default();
 		// SAFETY: the objects this driver connected to are alive (the view
 		// closes after it; the manager is the view's, the source its
-		// profile's); what it added is removed and its references released.
+		// store's, which the view holds); what it added is removed and its
+		// references released.
 		unsafe {
 			self.glib.disconnect_data(self.view, data);
 			self.glib.disconnect_data(self.manager, data);
@@ -1906,7 +1908,7 @@ unsafe extern "C" fn on_load_failed(
 	0
 }
 
-/// `download-started` (of the profile's session or context): this page's
+/// `download-started` (of the store's session or context): this page's
 /// downloads are saved while downloads are, else canceled.
 unsafe extern "C" fn on_download(_source: *mut c_void, download: *mut c_void, data: *mut c_void) {
 	// SAFETY: GObject passes the driver connected and the live download.

@@ -41,6 +41,34 @@ impl WebViewId {
 	}
 }
 
+/// Where a web view keeps its cookies, storage and caches
+/// ([`Host::create_webview`](crate::Host::create_webview),
+/// [`Host::clear_web_data`](crate::Host::clear_web_data)). macOS and Linux
+/// honor it; the other hosts keep every page in their default store.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WebStore<'a> {
+	/// The app's default store, shared by every page that names no other.
+	Default,
+	/// A persistent store of its own: the same name finds the same data in
+	/// every run, and every page naming it shares it.
+	Named(&'a str),
+	/// A store of the view's own that is never written to disk: its data
+	/// goes with the view.
+	Private,
+}
+
+impl WebStore<'_> {
+	/// What kind of store it is (`default`, `named` or `private`), for logs:
+	/// a name may hold a path, so logs leave it out.
+	pub const fn kind(self) -> &'static str {
+		match self {
+			Self::Default => "default",
+			Self::Named(_) => "named",
+			Self::Private => "private",
+		}
+	}
+}
+
 /// A history or loading command for a web view
 /// ([`Host::webview_go`](crate::Host::webview_go)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

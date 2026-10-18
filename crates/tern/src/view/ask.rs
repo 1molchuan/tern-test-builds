@@ -6,14 +6,16 @@
 //! ([`super::procs`]), closing or quitting what [`super::guard`] asks about,
 //! restarting a tab's programs under new resource limits ([`limit`]),
 //! releasing a cloud machine or stopping a send to cloud ([`super::cloud`]),
-//! and a discovery's sign-ins and machine ([`discover_sign_ins`],
-//! [`discard_discovery`]).
+//! a discovery's sign-ins and machine ([`discover_sign_ins`],
+//! [`discard_discovery`]), and erasing browser blocks' website data
+//! ([`clear_web_data`], [`delete_profile`]).
 //! Answers come back through [`dialog`].
 //!
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
 use stencil_term::ClipboardTarget;
+use stencil_ui::WebProfile;
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
@@ -88,6 +90,11 @@ enum Ask {
 	},
 	/// Quitting Tern: button 0 quits.
 	QuitTern,
+	/// Erasing the website data `profile` names: button 0 erases it.
+	ClearWebData(WebProfile),
+	/// Deleting the website data profile the user made named this, with
+	/// its data: button 0 deletes it.
+	DeleteProfile(String),
 	/// Disconnecting from cloud host `host` discards machine `machine`:
 	/// button 0 discards it.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -510,6 +517,46 @@ pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
 	app.asks.open.push((id, Ask::DiscardDiscovery { sandbox }));
 }
 
+/// Asks whether to erase the cookies, storage and caches of the website
+/// data store `profile` names (`label`, as the profile chip calls it):
+/// Clear or Cancel.
+pub fn clear_web_data(app: &mut Tern, profile: WebProfile, label: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Clear website data?")),
+		message:  format!("Clear the cookies, storage and caches of “{label}”?"),
+		detail:   Some(String::from(
+			"Sites using it sign you out and forget their settings. Pages using it reload.",
+		)),
+		buttons:  vec![String::from("Clear"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks.open.push((id, Ask::ClearWebData(profile)));
+}
+
+/// Asks whether to delete the website data profile the user made named
+/// `name`, with its data ([`super::webdata::delete_profile`]): Delete or
+/// Cancel.
+pub fn delete_profile(app: &mut Tern, name: &str) {
+	let id = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Delete profile?")),
+		message:  format!("Delete the profile “{name}” and its cookies, storage and caches?"),
+		detail:   Some(String::from(
+			"Browser blocks using it keep it until you pick another; it starts empty.",
+		)),
+		buttons:  vec![String::from("Delete"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	});
+	app.asks
+		.open
+		.push((id, Ask::DeleteProfile(name.to_owned())));
+}
+
 /// A message box answered; whether it was one of these.
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let Some(at) = app.asks.open.iter().position(|(d, _)| *d == id) else {
@@ -542,6 +589,8 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		Ask::Close(target) if button == 0 => guard::perform(app, target),
 		Ask::Limit { tab, limits } if button == 0 => app.session.limit_tab(tab, limits),
 		Ask::QuitTern if button == 0 => app.quit = true,
+		Ask::ClearWebData(profile) if button == 0 => app.ui.clear_web_data(&profile),
+		Ask::DeleteProfile(name) if button == 0 => super::webdata::delete_profile(app, &name),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Ask::Discard { host, machine } if button == 0 => {
 			super::cloud::discarded(app, host, &machine);

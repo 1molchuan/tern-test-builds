@@ -932,15 +932,29 @@ impl Host {
 	}
 
 	/// Embeds a web view loading `url` (nothing while empty) at `rect` (view
-	/// points) over the app's surface, keeping its cookies and storage in
-	/// the website data store named `profile` (`None`: the app's default
-	/// one); what it does arrives as [`Event::WebView`](crate::Event::WebView)
-	/// under the returned id.
+	/// points) over the app's surface, keeping its cookies, storage and
+	/// caches in `store`; what it does arrives as
+	/// [`Event::WebView`](crate::Event::WebView) under the returned id.
 	///
 	/// macOS: a `WKWebView` subview above the `CAMetalLayer`; the window
-	/// closing removes it.
-	pub fn create_webview(&mut self, url: &str, rect: Rect, profile: Option<&str>) -> WebViewId {
-		self.webviews.create(&self.view, url, rect, profile)
+	/// closing removes it. The default store is `WebKit`'s default website
+	/// data store, a named one a persistent store of its own (macOS 14 and
+	/// later; before, one kept for the process's life), a private page a
+	/// non-persistent store of its own.
+	pub fn create_webview(
+		&mut self,
+		url: &str,
+		rect: Rect,
+		store: crate::WebStore<'_>,
+	) -> WebViewId {
+		self.webviews.create(&self.view, url, rect, store)
+	}
+
+	/// Erases every cookie, storage and cache entry of `store` (a private
+	/// one: nothing, its data goes with its view); once erased, this
+	/// window's web views keeping their data there reload.
+	pub fn clear_web_data(&mut self, store: crate::WebStore<'_>) {
+		self.webviews.clear(store, self.view.mtm());
 	}
 
 	/// Runs `op` on web view `id`'s page ([`WebCall`](crate::WebCall)); the

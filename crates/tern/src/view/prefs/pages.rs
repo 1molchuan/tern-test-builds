@@ -13,8 +13,8 @@ use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, AutoSave, BlockKind, ConfirmClose, CrossSessionClick, LinkClick, LinkTarget, Msaa,
-		Permission, TabDir,
+		self, AutoSave, BlockKind, BrowserData, ConfirmClose, CrossSessionClick, LinkClick,
+		LinkTarget, Msaa, Permission, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -42,9 +42,55 @@ fn shell_hint() -> String {
 	format!("What new blocks on {} run, as a login shell. {fallback}", hosts::THIS_MACHINE)
 }
 
-/// General: the shell, new tabs and splits, selection,
-/// links, the Files pane, saving and (desktop) the system integration and
-/// updates.
+/// The Browser section: the website data store new browser blocks start
+/// in, and the profiles the user made, each deleted (with its data) after
+/// asking ([`crate::view::ask::delete_profile`]). macOS and Linux.
+fn browser(app: &mut Tern) {
+	let sec = section(app, "Browser");
+	segmented(
+		app,
+		sec,
+		"Website data for new browser blocks",
+		"Where a new block keeps its cookies, storage and caches: one store for all, its \
+		 repository's or its session's. A block's profile chip switches it.",
+		&[
+			(BrowserData::Shared, "Shared"),
+			(BrowserData::Repository, "Per repository"),
+			(BrowserData::Session, "Per session"),
+		],
+		|s| s.browser_data,
+		|s, v| s.browser_data = v,
+	);
+	let ctl = row(
+		app,
+		sec,
+		"Profiles",
+		"Stores of your own, made with New profile… in a block's profile chip.",
+	);
+	stack(app, ctl);
+	let profiles = app.session.settings.browser_profiles.clone();
+	let ui = &mut app.ui;
+	let list = ui!(ui, ctl => <div class="pf-list" aria-label="Profiles"/>).root;
+	if profiles.is_empty() {
+		ui!(ui, list => <div class="pf-empty">"No profiles yet."</div>);
+	}
+	for name in profiles {
+		let (del, tip) = (name.clone(), name.clone());
+		let (title, label) = (format!("Delete “{name}”"), format!("Delete “{name}”"));
+		ui!(ui, list =>
+			<div class="pf-item pf-web-prof">
+				<i:user/>
+				<span class="pf-web-prof-t" title={tip}>{name}</span>
+				<button class="icon-btn" title={title} aria-label={label}
+					on:click={move |app: &mut Tern, _| crate::view::ask::delete_profile(app, &del)}><i:trash/></button>
+			</div>
+		);
+	}
+}
+
+/// General: the shell, new tabs and splits, selection, links, the browser
+/// (macOS and Linux), the Files pane, saving and (desktop) the system
+/// integration and updates.
 pub fn general(app: &mut Tern) {
 	let sec = section(app, "Shell");
 	text(
@@ -123,6 +169,9 @@ pub fn general(app: &mut Tern) {
 		|s| s.link_target,
 		|s, v| s.link_target = v,
 	);
+	if crate::view::webdata::STORES {
+		browser(app);
+	}
 
 	let sec = section(app, "Files");
 	switch(

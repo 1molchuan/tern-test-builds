@@ -480,8 +480,8 @@ fn a_headless_window_opens_a_browser_over_the_owner_and_answers_its_ops() {
 		app.session
 			.pane(block)
 			.and_then(|p| p.page())
-			.and_then(|p| p.profile.as_deref()),
-		Some("agent")
+			.map(|p| &p.profile),
+		Some(&stencil_ui::WebProfile::Named(String::from("agent")))
 	);
 	let deadline = Instant::now() + Duration::from_secs(10);
 	loop {

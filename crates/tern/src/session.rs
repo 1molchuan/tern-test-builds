@@ -658,6 +658,11 @@ pub struct Space {
 	pub id:     u64,
 	/// What the user calls it ("drifting cedar").
 	pub name:   String,
+	/// Its own random key (128 bits, hex), made when it is created and kept
+	/// in the published structure: what names its browser blocks' website
+	/// data store ([`webdata`]), so the store outlives restarts and renames
+	/// and no later session shares it.
+	pub key:    String,
 	/// Locked by the user: closing it, its tabs or its blocks is refused
 	/// (`view::guard`), so a stray ⌘W cannot end its programs.
 	pub locked: bool,
@@ -1047,6 +1052,7 @@ impl Session {
 			spaces: vec![Space {
 				id:     1,
 				name:   String::from(DEFAULT_SPACE),
+				key:    webdata::space_key(),
 				locked: false,
 				note:   None,
 				park:   Park::default(),
@@ -2675,9 +2681,14 @@ impl Session {
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
 		let id = self.id();
-		self
-			.spaces
-			.push(Space { id, name, locked: false, note: None, park: Park::default() });
+		self.spaces.push(Space {
+			id,
+			name,
+			key: webdata::space_key(),
+			locked: false,
+			note: None,
+			park: Park::default(),
+		});
 		self.switch_space(id);
 		let cwd = cwd.unwrap_or_else(|| self.tab_dir());
 		self.new_tab_in(cwd);
@@ -4002,6 +4013,7 @@ pub mod screen;
 pub mod sqlite;
 pub mod tmux;
 mod web;
+pub mod webdata;
 
 pub use board::BoardBlock;
 pub use canvas::CanvasBlock;
@@ -4578,6 +4590,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:     remote,
 			name:   String::from("far"),
+			key:    webdata::space_key(),
 			locked: false,
 			note:   None,
 			park:   Park::default(),
@@ -4723,6 +4736,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:     remote,
 			name:   String::from("remote"),
+			key:    webdata::space_key(),
 			locked: false,
 			note:   None,
 			park:   Park::default(),

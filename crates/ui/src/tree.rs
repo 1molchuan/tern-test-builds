@@ -840,6 +840,9 @@ pub struct Document {
 	pub(crate) screenshot: crate::screenshot::ScreenshotState,
 	/// Web view slots ([`Document::embed_web`]).
 	pub(crate) web: Vec<crate::WebSlot>,
+	/// Stores whose website data is to be erased, for the driver
+	/// ([`Document::clear_web_data`]).
+	pub(crate) web_clears: Vec<crate::WebProfile>,
 	/// `content-visibility` relevance ([`crate::visibility`]).
 	pub(crate) visibility: crate::visibility::VisibilityState,
 	/// Engine virtual containers by container element ([`crate::items`]).
@@ -916,6 +919,7 @@ impl Document {
 			glyph_effects: crate::glyph_effect::GlyphEffects::default(),
 			screenshot: crate::screenshot::ScreenshotState::default(),
 			web: Vec::new(),
+			web_clears: Vec::new(),
 			visibility: crate::visibility::VisibilityState::default(),
 			virtuals: FxHashMap::default(),
 			layout_batch: 0,

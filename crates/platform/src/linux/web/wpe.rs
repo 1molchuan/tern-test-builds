@@ -4,8 +4,10 @@
 //! `linux-dmabuf` and the presenter takes them — the compositor's
 //! `zwp_linux_dmabuf_v1` on Wayland, reading them back on X11 — else shared
 //! memory, which the web process then fills with software GL); input goes in
-//! through libwpe's events. Each profile is a `WebKitNetworkSession` with
-//! its data and cache under the app's directories.
+//! through libwpe's events. Each persistent store is a
+//! `WebKitNetworkSession` with its data and cache under the app's
+//! directories ([`store_dir`]); a private page has an ephemeral session of
+//! its own.
 //!
 //! WPE WebKit always composites and reads none of WebKitGTK's switches, so
 //! `WEBKIT_DISABLE_COMPOSITING_MODE` and `WEBKIT_DISABLE_DMABUF_RENDERER`
@@ -36,12 +38,13 @@ use super::{
 	dl::{Library, api},
 	egl,
 	engine::{
-		Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, profile_dirs,
+		Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, store_dir,
+		store_dirs,
 	},
 	glib::{self, Destroy, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{MouseButton, WebInspector, conventions::Held, linux::now};
+use crate::{MouseButton, WebInspector, WebStore, conventions::Held, linux::now};
 
 api! {
 	/// libwpe (reached through WebKit, which links it).
@@ -117,6 +120,8 @@ api! {
 		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
 		fn webkit_web_view_get_type() -> usize;
 		fn webkit_network_session_new(*const c_char, *const c_char) -> *mut c_void;
+		fn webkit_network_session_new_ephemeral() -> *mut c_void;
+		fn webkit_network_session_get_website_data_manager(*mut c_void) -> *mut c_void;
 		fn webkit_user_content_manager_register_script_message_handler(*mut c_void, *const c_char, *const c_char) -> c_int;
 		fn webkit_user_content_manager_unregister_script_message_handler(*mut c_void, *const c_char, *const c_char);
 		fn webkit_web_view_get_network_session(*mut c_void) -> *mut c_void;
@@ -127,6 +132,9 @@ api! {
 
 /// `g_object_new`.
 type ObjectNew = unsafe extern "C" fn(usize, *const c_char, ...) -> *mut c_void;
+
+/// `WEBKIT_WEBSITE_DATA_ALL` of WPE WebKit 2.0's API.
+const DATA_ALL: std::ffi::c_uint = (1 << 13) - 1;
 
 /// `wpe_view_backend_exportable_fdo_client`.
 #[repr(C)]
@@ -314,7 +322,8 @@ pub struct Engine {
 	wpe:      Wpe,
 	/// WPEBackend-fdo.
 	fdo:      Fdo,
-	/// Network sessions by profile.
+	/// Network sessions of the persistent stores, by directory
+	/// ([`store_dir`]; kept for the process's life).
 	sessions: RefCell<HashMap<String, usize>>,
 }
 
@@ -446,13 +455,13 @@ impl Engine {
 		}
 	}
 
-	/// `profile`'s network session (made once).
-	fn session(&self, profile: Option<&str>) -> *mut c_void {
-		let name = profile.unwrap_or_default().to_owned();
-		if let Some(&session) = self.sessions.borrow().get(&name) {
+	/// The network session of the persistent store kept in `dir`
+	/// ([`store_dir`]; made once).
+	fn session(&self, dir: &str) -> *mut c_void {
+		if let Some(&session) = self.sessions.borrow().get(dir) {
 			return session as *mut c_void;
 		}
-		let (data, cache) = profile_dirs(profile);
+		let (data, cache) = store_dirs(dir);
 		let path =
 			|dir: Option<std::path::PathBuf>| dir.map(|d| glib::c_string(&d.to_string_lossy()));
 		let (data, cache) = (path(data), path(cache));
@@ -460,14 +469,28 @@ impl Engine {
 		// SAFETY: NUL-terminated directories (or null: WebKit's defaults).
 		let session = unsafe { (self.wpe_kit.webkit_network_session_new)(ptr(&data), ptr(&cache)) };
 		tracing::debug!("web network session created");
-		self.sessions.borrow_mut().insert(name, session as usize);
+		self
+			.sessions
+			.borrow_mut()
+			.insert(dir.to_owned(), session as usize);
 		session
 	}
 
-	/// A page in `profile`'s session.
+	/// Erases every cookie, storage and cache entry of the persistent store
+	/// kept in `dir` ([`store_dir`]), then runs `then`.
+	pub fn clear(&'static self, dir: &str, then: impl FnOnce() + 'static) {
+		let session = self.session(dir);
+		// SAFETY: a live session, which owns its manager.
+		let manager =
+			unsafe { (self.wpe_kit.webkit_network_session_get_website_data_manager)(session) };
+		webkit::clear_data(&self.webkit, &self.glib, manager, DATA_ALL, then);
+	}
+
+	/// A page keeping its data in `store`: its persistent session, or an
+	/// ephemeral one of its own.
 	pub fn page(
 		&'static self,
-		profile: Option<&str>,
+		store: WebStore<'_>,
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
@@ -496,7 +519,12 @@ impl Engine {
 		let view_backend = unsafe {
 			(self.wpe_kit.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data)
 		};
-		let session = self.session(profile);
+		let dir = store_dir(store);
+		let session = match &dir {
+			Some(dir) => self.session(dir),
+			// SAFETY: a plain constructor; the reference is ours.
+			None => unsafe { (self.wpe_kit.webkit_network_session_new_ephemeral)() },
+		};
 		// SAFETY: the web view type with its construct properties, the list
 		// NUL-terminated; the backend is handed over.
 		let raw = unsafe {
@@ -509,6 +537,11 @@ impl Engine {
 				std::ptr::null::<c_char>(),
 			)
 		};
+		if dir.is_none() {
+			// SAFETY: the ephemeral session's reference made above; the view
+			// keeps its own.
+			unsafe { self.glib.unref(session) };
+		}
 		if raw.is_null() {
 			return Err(String::from("WPE WebKit cannot make a web view"));
 		}

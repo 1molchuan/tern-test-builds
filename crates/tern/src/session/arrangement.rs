@@ -847,6 +847,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:     other,
 			name:   String::from("other"),
+			key:    crate::session::webdata::space_key(),
 			locked: false,
 			note:   None,
 			park:   Park::default(),
@@ -1060,6 +1061,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:     remote,
 			name:   String::from("far"),
+			key:    crate::session::webdata::space_key(),
 			locked: false,
 			note:   None,
 			park:   Park::default(),

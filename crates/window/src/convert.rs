@@ -5,7 +5,7 @@
 use stencil_platform::{self as platform, Event};
 use stencil_ui::{
 	Document, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, PointerType,
-	SwipeDirection, WebEvent, WebInspector, WebNav,
+	SwipeDirection, WebEvent, WebInspector, WebNav, WebProfile,
 	a11y::{self, accesskit},
 	gfx,
 	input::{
@@ -153,6 +153,15 @@ pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
 		WebNav::Forward => platform::WebNav::Forward,
 		WebNav::Reload => platform::WebNav::Reload,
 		WebNav::Stop => platform::WebNav::Stop,
+	}
+}
+
+/// Document → platform website data store.
+pub const fn host_web_store(profile: &WebProfile) -> platform::WebStore<'_> {
+	match profile {
+		WebProfile::Default => platform::WebStore::Default,
+		WebProfile::Named(name) => platform::WebStore::Named(name.as_str()),
+		WebProfile::Private => platform::WebStore::Private,
 	}
 }
 

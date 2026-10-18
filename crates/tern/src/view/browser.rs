@@ -4,18 +4,20 @@
 //! Tern keeps the policy: the page is the session's (it persists as the
 //! block's address), so what a web view reports lands there. Every window
 //! of the session runs its own web view with its own cookies: each follows
-//! where another sent the block ([`Page::sent`]: an address loaded), never
-//! where another's page went on its own. The page
+//! where another sent the block ([`Page::sent`]: an address loaded, a store
+//! picked), never where another's page went on its own. The page
 //! hides while one of Tern's overlays covers the stage (a web view draws
 //! above everything Tern draws; tab thumbnails freeze a block's view and
 //! draw a still of its page, `peek`); the focused block's page has keyboard
 //! focus unless its address field holds it; clicking the page focuses the
 //! block; ⌘L focuses the address field; a page asking for a new window gets
-//! a browser block beside. ⌥⌘I and F12 open the focused block's Web
-//! Inspector ([`inspect`]): in a window of its own, or (WPE WebKit) as a
-//! page in a browser block beside, or a toast says where to inspect it
-//! instead (iOS, the web). The page zooms with the font size (⌘+ ⌘−) as
-//! everything in panes does ([`super::zoom`]), a browser's page zoom, times
+//! a browser block beside, keeping its data in the opener's website data
+//! store. The profile chip in the address bar names the block's store and
+//! switches it ([`super::webdata`]; macOS and Linux). ⌥⌘I and F12 open the
+//! focused block's Web Inspector ([`inspect`]): in a window of its own, or (WPE
+//! WebKit) as a page in a browser block beside, or a toast says where to
+//! inspect it instead (iOS, the web). The page zooms with the font size (⌘+ ⌘−)
+//! as everything in panes does ([`super::zoom`]), a browser's page zoom, times
 //! its own: a pinch over the page zooms it alone, kept with the block's page
 //! ([`super::zoom::magnify_page`]).
 //!
@@ -38,7 +40,7 @@ use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
 use stencil_kit::browser::{predict_url, predictions, target};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Qos, Wake};
-use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebInspector, WebNav};
+use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebInspector, WebNav, WebProfile};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
@@ -136,6 +138,8 @@ impl BrowserHost for Tern {
 		if super::automation::new_window(self, id, url) {
 			return;
 		}
+		// The new window keeps its data in its opener's store.
+		let profile = opener_profile(self, id);
 		// The peek's page opens a browser block beside the block it peeks
 		// from.
 		let id = if id == super::quicklook::BLOCK {
@@ -147,7 +151,12 @@ impl BrowserHost for Tern {
 		} else {
 			id
 		};
-		open_beside(self, id, url);
+		open_beside(self, id, url, profile);
+	}
+
+	/// The block's website data profiles ([`super::webdata::menu`]).
+	fn profile_menu(&mut self, id: u64, chip: NodeId) {
+		super::webdata::menu(self, id, chip);
 	}
 
 	/// Its page opens in a browser block beside block `id`; a toast says
@@ -156,7 +165,8 @@ impl BrowserHost for Tern {
 		match inspector {
 			WebInspector::Page(url) => {
 				tracing::debug!(id, "browser inspector opening beside");
-				open_beside(self, id, url);
+				let profile = opener_profile(self, id);
+				open_beside(self, id, url, profile);
 			},
 			// The whole message: it says what to do (the sub-line keeps one
 			// short line).
@@ -268,12 +278,24 @@ pub fn poll(app: &mut Tern) {
 }
 
 /// Opens a browser block on `url` beside block `id` (beside its owner when
-/// it floats).
-fn open_beside(app: &mut Tern, id: u64, url: &str) {
-	let beside = app.session.pip(id).map_or(id, |p| p.owner);
-	app.session.focus(beside);
-	app.session.new_browser(url, Where::Beside);
+/// it floats), keeping its page in `profile`'s store.
+fn open_beside(app: &mut Tern, id: u64, url: &str, profile: WebProfile) {
+	app.session.new_browser_beside(id, url, profile);
 	app.render();
+}
+
+/// The website data store browser view `id`'s page keeps its data in: its
+/// block's, or the peek's own page's.
+fn opener_profile(app: &mut Tern, id: u64) -> WebProfile {
+	if id == super::quicklook::BLOCK {
+		return super::quicklook::browser(app)
+			.and_then(|b| b.ui.web_slot(b.view.page()).map(|s| s.profile.clone()))
+			.unwrap_or_default();
+	}
+	app.session
+		.pane(id)
+		.and_then(Pane::page)
+		.map_or_default(|page| page.profile.clone())
 }
 
 /// Records only a web address's scheme and host, never credentials or its path.

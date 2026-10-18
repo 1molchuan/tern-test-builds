@@ -951,6 +951,22 @@ pub enum LinkTarget {
 	Browser,
 }
 
+/// Which website data store (cookies, storage, caches) a new browser block
+/// starts in ([`Settings::browser_data`]); its profile chip switches it
+/// after (`session::webdata`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowserData {
+	/// The store every block shares unless it picked another.
+	#[default]
+	Shared,
+	/// Its repository's: the nearest folder above the block's directory
+	/// holding `.git`, else that directory.
+	Repository,
+	/// Its session's, kept after the session closes.
+	Session,
+}
+
 /// The mouse pointer over terminals ([`Settings::pointer_shape`]), kitty's
 /// `default_pointer_shape`; links a click opens show the hand either way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1130,6 +1146,13 @@ pub struct Settings {
 	pub link_click:              LinkClick,
 	/// Where web links open.
 	pub link_target:             LinkTarget,
+	/// Which website data store new browser blocks start in (macOS and
+	/// Linux; other builds keep every page in the shared one).
+	pub browser_data:            BrowserData,
+	/// The website data profiles the user made, by name (Settings › General
+	/// › Browser, a browser block's profile menu): trimmed, never blank,
+	/// without `:`.
+	pub browser_profiles:        Vec<String>,
 	/// Programs writing the clipboard and the primary selection (OSC 52,
 	/// OSC 5522), kitty's `clipboard_control` `write-clipboard
 	/// write-primary`. Programs never read them.
@@ -1595,6 +1618,8 @@ impl Default for Settings {
 			reduce_motion: ReduceMotion::System,
 			link_click: LinkClick::default(),
 			link_target: LinkTarget::default(),
+			browser_data: BrowserData::default(),
+			browser_profiles: Vec::new(),
 			clipboard_write: Permission::default(),
 			hyperlinks: Permission::default(),
 			notifications: true,

@@ -224,7 +224,16 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 	});
 	match &target {
 		Target::Url(url) => {
-			let view = BrowserView::mount(&mut app.ui, r.body, BLOCK, Page::new(url.clone()));
+			// The store a browser block opened there would start in.
+			let cwd = app
+				.session
+				.pane(owner)
+				.map_or_else(|| app.session.start_dir(), |p| p.cwd.clone());
+			let profile = app
+				.session
+				.new_page_profile(&cwd, crate::session::hosts::host_of(owner));
+			let page = Page { profile, ..Page::new(url.clone()) };
+			let view = BrowserView::mount(&mut app.ui, r.body, BLOCK, page);
 			if let Some(pop) = app.quicklook.pop.as_mut() {
 				pop.web = Some(view);
 			}
