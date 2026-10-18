@@ -203,17 +203,19 @@ fn default_down(doc: &mut Document, down: &Event, p: &PointerInput) -> bool {
 		// Mouse focus shows a ring only on text fields until a key goes down.
 		focus::set_focus(doc, focus_target, focus::FocusType::Mouse);
 	}
+	// A finger (or a pen that touches as one) places the caret; dragging it
+	// pans instead of selecting.
+	let finger = p.touch() || doc.input.touch.holds(p.pointer.id);
 	let drag = if field::is_field(doc, target) && doc.focused() == Some(target) {
 		select::set_selection(doc, None);
 		field::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
-	} else if !p.touch() && select::can_start(doc, target) {
+	} else if !finger && select::can_start(doc, target) {
 		select::pointer_down(doc, target, p.pos, p.clicks, p.mods.shift)
 	} else {
 		select::set_selection(doc, None);
 		None
 	};
-	// A finger places the caret; dragging it pans instead of selecting.
-	doc.input.drag = drag.filter(|_| !p.touch());
+	doc.input.drag = drag.filter(|_| !finger);
 	focus_target.is_some() || drag.is_some()
 }
 

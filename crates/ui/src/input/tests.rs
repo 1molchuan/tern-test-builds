@@ -739,6 +739,117 @@ fn start_drag_ends_at_the_source_element() {
 	assert!(app.log.is_empty(), "no drag, no end");
 }
 
+/// A row that drags "row" out (copy or move) once pressed, logging its
+/// pointer events, clicks and `DragEnd`; a zone that takes moves, logging
+/// what is dropped; a plain element that answers nothing; a button. The
+/// body logs drag events by target.
+fn carried_app() -> (App, NodeId, NodeId, NodeId, NodeId) {
+	let mut app = app();
+	let body = app.ui.body();
+	let row = el(&mut app, body, Tag::Div);
+	let zone = el(&mut app, body, Tag::Div);
+	let plain = el(&mut app, body, Tag::Div);
+	let button = el(&mut app, body, Tag::Button);
+	app.ui
+		.on(row, EventKind::PointerDown, |app: &mut App, _: &mut Event| {
+			let data = DragData { text: Some("row".into()), ..DragData::default() };
+			app.ui
+				.start_drag(data, None, DragOps::COPY.with(DropOp::Move));
+		});
+	log_presses(&mut app, row);
+	app.ui
+		.on(row, EventKind::DragEnd, |app: &mut App, event: &mut Event| {
+			app.log.push(format!("end {:?}", event.drop_operation()));
+		});
+	app.ui
+		.on(zone, EventKind::DragOver, |_: &mut App, event: &mut Event| {
+			event.set_drop_operation(Some(DropOp::Move));
+		});
+	app.ui
+		.on(zone, EventKind::Drop, |app: &mut App, event: &mut Event| {
+			let text = event.data.as_ref().and_then(|d| d.text.clone());
+			app.log
+				.push(format!("{text:?} {:?}", event.drop_operation()));
+		});
+	log_drags(&mut app, body, &[(zone, "zone"), (plain, "plain")]);
+	log(&mut app, button, EventKind::Click, "click button");
+	(app, row, zone, plain, button)
+}
+
+#[test]
+fn a_carried_drag_follows_its_finger_and_drops_where_accepted() {
+	let (mut app, row, zone, plain, button) = carried_app();
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
+	assert!(!Ui::drag_inside(&mut app, ui_of), "nothing runs until the finger moves");
+	assert!(app.ui.input.start_drag_request().is_none(), "the document carries it, not the host");
+	assert_eq!(app.ui.next_timer_due(), None, "a dragging finger opens no context menu");
+
+	send(&mut app, touch_move(1, 5.0, 40.0), Some(plain));
+	send(&mut app, touch_move(1, 5.0, 80.0), Some(zone));
+	assert_eq!(app.ui.input.drop_operation(), Some(DropOp::Move));
+	send(&mut app, touch_up(1, 5.0, 80.0), Some(zone));
+	assert_eq!(app.log, [
+		"down",
+		"enter plain",
+		"enter zone",
+		"leave plain",
+		"Some(\"row\") Some(Move)",
+		"drop zone",
+		"leave zone",
+		"up",
+		"end Some(Move)",
+	]);
+	assert!(app.ui.input.drag_out().is_none());
+
+	app.log.clear();
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(button));
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(button));
+	assert_eq!(app.log, ["click button"], "taps click again once the drag ended");
+}
+
+#[test]
+fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
+	for (end, logged) in [
+		(touch_up(1, 5.0, 40.0), &["leave plain", "up", "end None"][..]),
+		(InputEvent::PointerCancel { id: 1 }, &["leave plain", "cancel", "end None"]),
+		(key(Key::Escape, false), &["leave plain", "end None"]),
+	] {
+		let (mut app, row, _, plain, _) = carried_app();
+		send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
+		Ui::drag_inside(&mut app, ui_of);
+		send(&mut app, touch_move(1, 5.0, 40.0), Some(plain));
+		app.log.clear();
+		send(&mut app, end.clone(), Some(plain));
+		assert_eq!(app.log, logged, "{end:?}");
+		assert!(app.ui.input.drag_out().is_none(), "{end:?}");
+	}
+
+	// After Esc the finger moves on as a plain press that clicks nothing.
+	let (mut app, row, _, plain, _) = carried_app();
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
+	Ui::drag_inside(&mut app, ui_of);
+	send(&mut app, key(Key::Escape, false), None);
+	app.log.clear();
+	send(&mut app, touch_move(1, 5.0, 60.0), Some(plain));
+	send(&mut app, touch_up(1, 5.0, 5.0), Some(row));
+	assert_eq!(app.log, ["move", "up"]);
+}
+
+#[test]
+fn a_carried_drag_with_no_press_to_follow_ends_at_once() {
+	let (mut app, ..) = carried_app();
+	let root = app.ui.root();
+	log(&mut app, root, EventKind::DragEnd, "end");
+	app.ui.start_drag(
+		DragData { text: Some("x".into()), ..DragData::default() },
+		None,
+		DragOps::COPY,
+	);
+	assert!(Ui::drag_inside(&mut app, ui_of));
+	assert_eq!(app.log, ["end"]);
+	assert!(app.ui.input.drag_out().is_none());
+}
+
 /// The visible tooltip's anchor and text after a frame at `now`.
 fn tip_at(app: &mut App, now: f64) -> Option<(NodeId, String)> {
 	app.ui.update(now);
@@ -3809,34 +3920,89 @@ fn touch_action_without_the_axis_keeps_the_press_and_still_pinches() {
 	assert_eq!(app.log, ["down 1", "move 1", "cancel 1", "magnify", "magnify"]);
 }
 
-#[test]
-fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
-	let mut app = app();
-	let body = app.ui.body();
-	let canvas = el(&mut app, body, Tag::Div);
-	log_contacts(&mut app, canvas);
-	let pen = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.4, ..Pointer::MOUSE };
-	let mods = Modifiers::default();
-	let pen_down = InputEvent::PointerDown {
-		x: 5.0,
-		y: 5.0,
+/// Pen 7's primary press, move and lift at `(x, y)`.
+fn pen_down(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerDown {
+		x,
+		y,
 		button: PointerButton::Primary,
 		clicks: 1,
-		pointer: pen,
-		mods,
-	};
-	send(&mut app, pen_down, Some(canvas));
-	send(&mut app, touch_down(1, 40.0, 40.0), Some(canvas));
-	assert!(app.ui.input.raw_touches());
-	send(&mut app, touch_move(1, 80.0, 80.0), Some(canvas));
-	send(&mut app, touch_up(1, 80.0, 80.0), Some(canvas));
-	assert_eq!(app.ui.input.pressed_pointer().map(|(p, _)| p.id), Some(7), "the pen still presses");
-	let pen_move = InputEvent::PointerMove { x: 9.0, y: 9.0, pointer: pen, mods };
-	send(&mut app, pen_move, None);
-	let pen_up =
-		InputEvent::PointerUp { x: 9.0, y: 9.0, button: PointerButton::Primary, pointer: pen, mods };
-	send(&mut app, pen_up, Some(canvas));
-	assert_eq!(app.log, ["down 7", "down 1", "move 1", "up 1", "move 7", "up 7", "click 7"]);
+		pointer: PEN,
+		mods: Modifiers::default(),
+	}
+}
+
+fn pen_move(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerMove { x, y, pointer: PEN, mods: Modifiers::default() }
+}
+
+fn pen_up(x: f32, y: f32) -> InputEvent {
+	InputEvent::PointerUp {
+		x,
+		y,
+		button: PointerButton::Primary,
+		pointer: PEN,
+		mods: Modifiers::default(),
+	}
+}
+
+const PEN: Pointer = Pointer { kind: PointerType::Pen, id: 7, pressure: 0.4, ..Pointer::MOUSE };
+
+#[test]
+fn a_finger_landing_during_a_pen_press_is_raw_and_leaves_the_press_alone() {
+	for direct in [false, true] {
+		let mut app = app();
+		app.ui.direct_pens = direct;
+		let body = app.ui.body();
+		let canvas = el(&mut app, body, Tag::Div);
+		log_contacts(&mut app, canvas);
+		send(&mut app, pen_down(5.0, 5.0), Some(canvas));
+		send(&mut app, touch_down(1, 40.0, 40.0), Some(canvas));
+		assert!(app.ui.input.raw_touches(), "direct {direct}");
+		send(&mut app, touch_move(1, 80.0, 80.0), Some(canvas));
+		send(&mut app, touch_up(1, 80.0, 80.0), Some(canvas));
+		assert_eq!(
+			app.ui.input.pressed_pointer().map(|(p, _)| p.id),
+			Some(7),
+			"the pen still presses (direct {direct})"
+		);
+		send(&mut app, pen_move(9.0, 9.0), None);
+		send(&mut app, pen_up(9.0, 9.0), Some(canvas));
+		assert_eq!(
+			app.log,
+			["down 7", "down 1", "move 1", "up 1", "move 7", "up 7", "click 7"],
+			"direct {direct}"
+		);
+	}
+}
+
+#[test]
+fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
+	for direct in [false, true] {
+		let (mut app, s, items) = scroller_app("");
+		app.ui.direct_pens = direct;
+		log_presses(&mut app, items[0]);
+		send(&mut app, pen_down(50.0, 80.0), Some(items[0]));
+		send(&mut app, pen_move(50.0, 50.0), Some(items[0]));
+		send(&mut app, pen_up(50.0, 50.0), Some(items[0]));
+		if direct {
+			assert_eq!(scroll_top(&app, s), 30.0, "the content follows the pen");
+			assert_eq!(app.log, ["enter", "down", "cancel"]);
+		} else {
+			assert_eq!(scroll_top(&app, s), 0.0, "a tablet's pen drags like a mouse");
+			assert_eq!(app.log, ["enter", "down", "move", "up", "click"]);
+		}
+	}
+
+	let (mut app, _, items) = scroller_app("");
+	app.ui.direct_pens = true;
+	log_presses(&mut app, items[1]);
+	send(&mut app, pen_move(50.0, 50.0), Some(items[1]));
+	assert!(state(&app, items[1], ElementState::HOVER), "a hovering pen hovers");
+	send(&mut app, pen_down(50.0, 50.0), Some(items[1]));
+	send(&mut app, pen_up(52.0, 54.0), Some(items[1]));
+	assert_eq!(app.log, ["enter", "move", "down", "up", "click"], "within the slop: a tap");
+	assert_eq!(app.ui.input.tapped, Some(PointerType::Pen));
 }
 
 #[test]

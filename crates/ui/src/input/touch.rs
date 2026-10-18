@@ -36,6 +36,12 @@
 //!   focus, click or long press. A finger landing while another pointer (a pen)
 //!   holds a press is raw too, so drawing surfaces see every contact
 //!   ([`crate::input::InputState::raw_touches`]).
+//! - Where pens touch the screen ([`crate::Document::direct_pens`]), a pen
+//!   pressed while no finger is down is such a contact as well: it taps, pans
+//!   and long-presses as the first finger does and starts no selection drag,
+//!   though it still hovers and moves the cursor; it never pinches (a finger
+//!   landing during its press is raw), and while hovering it moves as a
+//!   pointer.
 
 use smallvec::SmallVec;
 
@@ -70,6 +76,8 @@ struct Contact {
 	target: NodeId,
 	/// Its events go straight to `target`, outside the press machinery.
 	raw:    bool,
+	/// A pen ([`Document::direct_pens`]): fingers landing beside it are raw.
+	pen:    bool,
 }
 
 /// What `touch-action` lets fingers do.
@@ -207,7 +215,25 @@ impl TouchState {
 	/// Whether further fingers of the touch sequence in progress are raw
 	/// (see [`crate::input::InputState::raw_touches`]).
 	pub(super) fn raw(&self) -> bool {
-		!self.contacts.is_empty() && (!self.allowed.pinch || matches!(self.mode, Mode::Raw))
+		!self.contacts.is_empty()
+			&& (!self.allowed.pinch
+				|| matches!(self.mode, Mode::Raw)
+				|| self.contacts.iter().any(|c| c.pen))
+	}
+
+	/// Whether pointer `id` is one of the contacts.
+	pub(super) fn holds(&self, id: u32) -> bool {
+		self.contacts.iter().any(|c| c.id == id)
+	}
+
+	/// Finger `id`'s press started a drag ([`crate::Document::start_drag`]):
+	/// it opens no context menu and pans nothing, its moves going on as
+	/// pointer moves.
+	pub(super) fn dragging(&mut self, id: u32) {
+		if matches!(self.mode, Mode::Press { id: pressing, .. } if pressing == id) {
+			self.mode = Mode::Held { id };
+			self.long_due = None;
+		}
 	}
 }
 
@@ -285,6 +311,38 @@ fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 	edge
 }
 
+/// Whether pointer input `p` goes through the touch rules: a finger's, or a
+/// pen's where pens touch the screen ([`Document::direct_pens`]) — its tip
+/// pressing (`down`) while no finger is down, else while it is a contact (a
+/// hovering pen, or one that landed among fingers, is a pointer of its own).
+pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
+	match p.pointer.kind {
+		PointerType::Touch => true,
+		PointerType::Pen if down => {
+			doc.direct(p.pointer)
+				&& p.button == PointerButton::Primary
+				&& doc.input.touch.contacts.is_empty()
+		},
+		PointerType::Pen => doc.input.touch.holds(p.pointer.id),
+		PointerType::Mouse => false,
+	}
+}
+
+impl Document {
+	/// Whether `pointer` touches the screen it points at: a finger, or a pen
+	/// where pens do ([`Document::direct_pens`]). Its presses follow the
+	/// touch rules (a drag pans, a tap clicks, a hold opens the context
+	/// menu, no selection drag), so views that pan, tap or select by
+	/// themselves ask this rather than the pointer's kind.
+	pub const fn direct(&self, pointer: Pointer) -> bool {
+		match pointer.kind {
+			PointerType::Touch => true,
+			PointerType::Pen => self.direct_pens,
+			PointerType::Mouse => false,
+		}
+	}
+}
+
 /// A finger touched down over `hit` (`hit_at` hit-tests other points).
 pub(super) fn down<A: 'static>(
 	app: &mut A,
@@ -306,17 +364,19 @@ pub(super) fn down<A: 'static>(
 		.input
 		.press
 		.is_some_and(|press| press.pointer.id != id && doc.contains(press.target));
-	let raw = match doc.input.touch.mode {
-		Mode::Raw => true,
-		Mode::Idle => pressed_by_other,
-		Mode::Done => false,
-		_ => !doc.input.touch.allowed.pinch,
-	};
+	let pen = p.pointer.kind == PointerType::Pen;
+	let raw = doc.input.touch.contacts.iter().any(|c| c.pen)
+		|| match doc.input.touch.mode {
+			Mode::Raw => true,
+			Mode::Idle => pressed_by_other,
+			Mode::Done => false,
+			_ => !doc.input.touch.allowed.pinch,
+		};
 	if raw {
 		let touch = &mut doc.input.touch;
 		touch
 			.contacts
-			.push(Contact { id, pos: p.pos, target, raw: true });
+			.push(Contact { id, pos: p.pos, target, raw: true, pen });
 		touch.long_due = None;
 		if matches!(touch.mode, Mode::Idle) {
 			touch.mode = Mode::Raw;
@@ -329,7 +389,7 @@ pub(super) fn down<A: 'static>(
 	}
 	touch
 		.contacts
-		.push(Contact { id, pos: p.pos, target, raw: false });
+		.push(Contact { id, pos: p.pos, target, raw: false, pen });
 	match std::mem::take(&mut touch.mode) {
 		Mode::Idle => {
 			let from = hit.unwrap_or_else(|| doc.root());

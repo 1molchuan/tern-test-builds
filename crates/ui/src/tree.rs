@@ -779,6 +779,12 @@ pub struct Document {
 	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
 	/// supply the momentum themselves.
 	pub kinetic_wheel: bool,
+	/// Whether pens touch the screen they point at (iOS, Android): a pen
+	/// pressed while no finger is down then pans, taps and long-presses as a
+	/// finger does and starts no text selection, though it still hovers
+	/// ([`crate::input`]'s touch rules). Off by default: a desktop tablet's
+	/// pen is a precise pointer, like a mouse.
+	pub direct_pens: bool,
 	/// Whether fingers moving together that never scroll (three on a trackpad,
 	/// two on a touch screen, and discrete three-finger swipes) are offered as
 	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
@@ -894,6 +900,7 @@ impl Document {
 			differentiate_without_color: false,
 			rubber_band: true,
 			kinetic_wheel: false,
+			direct_pens: false,
 			finger_swipes: true,
 			wheel_scale: 1.0,
 			smooth_scroll: true,

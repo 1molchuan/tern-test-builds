@@ -14,17 +14,22 @@
 //! The document drags its own data out with [`Document::start_drag`]: the
 //! request waits in [`InputState`] for the host, and `DragEnd` reaches the
 //! source element when the host reports the outcome
-//! ([`InputEvent::DragEnd`]).
+//! ([`InputEvent::DragEnd`]). A host that drags nothing out of the window
+//! (iOS, Android) has the document carry the drag itself instead
+//! ([`Ui::drag_inside`]): the pressing pointer's moves, release and cancel
+//! turn into the events a system drag over the window would bring
+//! ([`carry`]).
 //!
 //! [`InputEvent::DragEnter`]: super::InputEvent::DragEnter
 //! [`InputEvent::DragEnd`]: super::InputEvent::DragEnd
 
 use std::{path::PathBuf, sync::Arc};
 
+use smallvec::{SmallVec, smallvec};
 use stencil_color::Rgba8;
 
-use super::{Event, EventKind, InputState, Modifiers, UiOf, dispatch::dispatch};
-use crate::{Document, NodeId};
+use super::{Event, EventKind, InputEvent, InputState, Key, Modifiers, UiOf, dispatch::dispatch};
+use crate::{Document, NodeId, Ui};
 
 /// What a drag carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -160,8 +165,12 @@ pub struct DragOut {
 	pub allowed: DragOps,
 	/// The element that gets `DragEnd`.
 	pub source:  NodeId,
-	/// The host took the request ([`InputState::start_drag_request`]).
+	/// The host took the request ([`InputState::start_drag_request`]), or
+	/// the document carries it ([`Ui::drag_inside`]).
 	started:     bool,
+	/// The pointer whose moves carry the drag inside the window, until it
+	/// lifts or is canceled ([`Ui::drag_inside`]).
+	follows:     Option<u32>,
 }
 
 /// The system drag over the document, from `DragEnter` to `DragLeave` or
@@ -196,7 +205,8 @@ impl InputState {
 	}
 
 	/// The drag out the host has yet to start, marked started: hosts call it
-	/// after every event and start the drag it returns.
+	/// after every event and start the drag it returns (hosts that drag
+	/// nothing out of the window call [`Ui::drag_inside`] instead).
 	pub fn start_drag_request(&mut self) -> Option<&DragOut> {
 		let out = self.drag_out.as_mut().filter(|out| !out.started)?;
 		out.started = true;
@@ -217,19 +227,94 @@ impl Document {
 	/// On the web a drag can only start from the primary `PointerDown`: the
 	/// browser arms it at the press and starts it once the pointer moves
 	/// past its threshold (a release without moving ends it with `None`);
-	/// requested later, it ends with `None`.
+	/// requested later, it ends with `None`. On iOS and Android the drag
+	/// stays inside the window, following the press ([`Ui::drag_inside`]).
 	///
-	/// The press no longer clicks, and a text selection drag it started
-	/// stops. A new request replaces one still in progress (whose source
-	/// then gets no `DragEnd`).
+	/// The press no longer clicks, a finger's press opens no context menu
+	/// and pans nothing, and a text selection drag it started stops. A new
+	/// request replaces one still in progress (whose source then gets no
+	/// `DragEnd`).
 	pub fn start_drag(&mut self, data: DragData, image: Option<DragImage>, allowed: DragOps) {
-		let source = self
-			.input
-			.press
-			.map_or_else(|| self.root(), |press| press.target);
+		let source = match &mut self.input.press {
+			Some(press) => {
+				press.no_click = true;
+				let (id, target) = (press.pointer.id, press.target);
+				self.input.touch.dragging(id);
+				target
+			},
+			None => self.root(),
+		};
 		self.input.drag = None;
-		self.input.drag_out = Some(DragOut { data, image, allowed, source, started: false });
+		self.input.drag_out =
+			Some(DragOut { data, image, allowed, source, started: false, follows: None });
 	}
+}
+
+impl<A: 'static> Ui<A> {
+	/// Carries the drag the document asked for ([`Document::start_drag`])
+	/// inside the window, for hosts that drag nothing out of it (iOS,
+	/// Android): they call it after every event in place of handing the
+	/// request on ([`InputState::start_drag_request`]). The pressing
+	/// pointer's moves then drag over the document as a system drag's
+	/// would (`DragEnter`, `DragOver` at the element under it), its release
+	/// drops there when that element accepted the drag, Esc or a cancel
+	/// abandons it, and `DragEnd` reaches the source with the operation the
+	/// target chose (`None`: abandoned or rejected). No image follows the
+	/// pointer. A drag asked for with no press to follow ends at once.
+	/// Returns whether a handler ran.
+	pub fn drag_inside(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
+		let doc: &mut Document = ui_of(app);
+		let pointer = doc.input.press.map(|press| press.pointer.id);
+		let Some(out) = doc.input.drag_out.as_mut().filter(|out| !out.started) else {
+			return false;
+		};
+		out.started = true;
+		out.follows = pointer;
+		pointer.is_none() && end(app, ui_of, None)
+	}
+}
+
+/// The events a system drag would bring for `event` while the document
+/// carries its drag inside the window ([`Ui::drag_inside`]); `None` when
+/// `event` is not the drag's. The followed pointer's moves drag over the
+/// window (`DragEnter`, then `DragOver`); its release drops on the target
+/// that accepted the drag (else leaves it), is delivered, then ends the
+/// drag with the target's operation; its cancel abandons the drag around
+/// its own delivery, and Esc abandons it swallowed, as a system drag
+/// swallows it.
+pub(super) fn carry(doc: &mut Document, event: &InputEvent) -> Option<SmallVec<[InputEvent; 3]>> {
+	let answer = doc.input.drop_operation();
+	let entered = doc.input.dropping.is_some();
+	let out = doc.input.drag_out.as_mut()?;
+	let id = out.follows?;
+	let events = match *event {
+		InputEvent::PointerMove { x, y, pointer, mods } if pointer.id == id => {
+			let allowed = out.allowed;
+			return Some(smallvec![if entered {
+				InputEvent::DragOver { x, y, allowed, mods }
+			} else {
+				InputEvent::DragEnter { x, y, kinds: out.data.kinds(), allowed, mods }
+			}]);
+		},
+		InputEvent::PointerUp { x, y, pointer, .. } if pointer.id == id => {
+			let ends = answer.map_or(InputEvent::DragLeave, |op| InputEvent::Drop {
+				x,
+				y,
+				data: out.data.clone(),
+				op,
+			});
+			smallvec![ends, event.clone(), InputEvent::DragEnd(answer)]
+		},
+		InputEvent::PointerCancel { id: canceled } if canceled == id => {
+			smallvec![InputEvent::DragLeave, event.clone(), InputEvent::DragEnd(None)]
+		},
+		InputEvent::KeyDown { key: Key::Escape, .. } => {
+			smallvec![InputEvent::DragLeave, InputEvent::DragEnd(None)]
+		},
+		_ => return None,
+	};
+	out.follows = None;
+	Some(events)
 }
 
 /// A drag event of `kind` at `target` carrying `d`'s details.

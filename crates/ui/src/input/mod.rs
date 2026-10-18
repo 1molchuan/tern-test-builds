@@ -19,7 +19,8 @@
 //! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
 //! the element under the pointer that accepts them in `DragOver`
 //! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
-//! [`Document::start_drag`] drags the app's data out. Text fields are
+//! [`Document::start_drag`] drags the app's data out (or within the window,
+//! where the host drags nothing out: [`Ui::drag_inside`]). Text fields are
 //! spell-checked through a driver-provided [`spelling::SpellChecker`]
 //! following the HTML `spellcheck` attribute ([`spelling`]). A host whose
 //! text system edits fields itself (Apple Pencil writing on iPadOS) finds
@@ -1664,6 +1665,15 @@ fn handle<A: 'static>(
 	event: InputEvent,
 	hit_test: HitTest<'_>,
 ) -> bool {
+	// A drag the document carries turns its pointer's input into the events
+	// a system drag would bring.
+	if let Some(events) = drag::carry(ui_of(app), &event) {
+		let mut ran = false;
+		for event in events {
+			ran |= handle(app, ui_of, event, hit_test);
+		}
+		return ran;
+	}
 	// Hit testing reads laid-out inline spans: DOM changed since the last frame
 	// (app code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
@@ -1715,7 +1725,7 @@ fn handle<A: 'static>(
 				pointer,
 				mods,
 			};
-			if p.touch() {
+			if touch::takes(ui_of(app), &p, false) {
 				touch::moved(app, ui_of, target, p)
 			} else {
 				let ran = pointer::moved(app, ui_of, target, p);
@@ -1730,7 +1740,7 @@ fn handle<A: 'static>(
 				wheel_smooth::cancel_path(ui_of(app), target);
 			}
 			let p = pointer::PointerInput { pos: [x, y], button, clicks, pointer, mods };
-			if p.touch() {
+			if touch::takes(ui_of(app), &p, true) {
 				touch::down(app, ui_of, target, p, &hit)
 			} else {
 				pointer::down(app, ui_of, target, p)
@@ -1739,7 +1749,7 @@ fn handle<A: 'static>(
 		InputEvent::PointerUp { x, y, button, pointer, mods } => {
 			let target = hit(app, x, y);
 			let p = pointer::PointerInput { pos: [x, y], button, clicks: 0, pointer, mods };
-			if p.touch() {
+			if touch::takes(ui_of(app), &p, false) {
 				touch::up(app, ui_of, target, p)
 			} else {
 				pointer::up(app, ui_of, target, p)
