@@ -293,6 +293,43 @@ fn a_malformed_change_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn a_change_the_hub_cannot_read_notifies_once_until_it_takes_one() {
+	let dir = tempfile::tempdir().expect("temp dir");
+	let hub = hub_in(dir.path(), SLOW);
+	let mut w = Window::open(&hub, &canvas(20));
+	let mut ids = Ids::new(1);
+	// A record the hub cannot read, as a newer build's shape is to an older
+	// daemon's (it wrote a bracket, which that one knows no form for): a
+	// coordinate JSON writes as null.
+	let mut unreadable = shape(&mut ids, 0.0);
+	unreadable.x = f64::NAN;
+	let notices = |w: &Window| -> Vec<bool> {
+		w.heard
+			.iter()
+			.filter_map(|e| match e {
+				CanvasEvent::Refused { error: Error::Malformed(_), notify, .. } => Some(*notify),
+				_ => None,
+			})
+			.collect()
+	};
+	w.edit(put(&unreadable));
+	w.until(|w| notices(w).len() == 1 && w.canvases.synced(w.doc));
+	assert_eq!(notices(&w), [true], "the first refusal tells the user");
+	assert_eq!(w.records.shapes().len(), 0, "the resync drops the refused shape");
+	// Placing it again on the same canvas: refused, but not told twice.
+	w.edit(put(&unreadable));
+	w.until(|w| notices(w).len() == 2 && w.canvases.synced(w.doc));
+	assert_eq!(notices(&w), [true, false]);
+	// Once the hub takes one of the canvas's changes, a refusal tells anew.
+	let n = w.edit(put(&shape(&mut ids, 1.0)));
+	w.until(|w| w.acked(n));
+	w.edit(put(&unreadable));
+	w.until(|w| notices(w).len() == 3 && w.canvases.synced(w.doc));
+	assert_eq!(notices(&w), [true, false, true]);
+	assert_eq!(w.records.shapes().len(), 1, "only the shape the hub took stays");
+}
+
+#[test]
 fn a_change_sent_twice_applies_once() {
 	let dir = tempfile::tempdir().expect("temp dir");
 	let hub = hub_in(dir.path(), SLOW);

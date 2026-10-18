@@ -38,13 +38,19 @@
 //! then apply `replay` on top, in order; the client sends them again by
 //! itself. The same resync follows a [`CanvasEvent::Refused`] change (the
 //! replica holds a change the hub refused) and a relayed change this build
-//! cannot read.
+//! cannot read. A hub refuses a change it cannot read (a daemon of an older
+//! build than the window's, which does not know what the change holds), so
+//! the edit is lost: the first such refusal of a canvas's changes for each
+//! reason says so (`notify`, for the window to tell the user), the ones
+//! that follow do not until the hub takes one of the canvas's changes
+//! again.
 //!
 //! A daemon older than [`CANVAS_LEVEL`] keeps no canvases: opens on it
 //! fail at once.
 
 use std::{
-	collections::{HashMap, VecDeque},
+	collections::{HashMap, HashSet, VecDeque},
+	mem::Discriminant,
 	sync::Arc,
 };
 
@@ -123,8 +129,9 @@ pub enum CanvasEvent {
 		seq:    u64,
 	},
 	/// The hub refused `doc`'s change `number` and changed nothing (the
-	/// window may only view, or the change did not decode there). The
-	/// document resyncs: a [`CanvasEvent::Snapshot`] follows.
+	/// window may only view, or the change did not decode there: the
+	/// host's daemon runs an older build). The document resyncs: a
+	/// [`CanvasEvent::Snapshot`] follows, without the change.
 	Refused {
 		/// The document.
 		doc:    u64,
@@ -132,6 +139,9 @@ pub enum CanvasEvent {
 		number: u64,
 		/// Why.
 		error:  Error,
+		/// The canvas's first refusal for this reason since the hub last
+		/// took one of its changes: tell the user (the others only log).
+		notify: bool,
 	},
 	/// `doc` cannot be shown: the open failed, the stored canvas cannot be
 	/// read, or it was deleted. The document is gone.
@@ -372,6 +382,9 @@ pub struct Canvases {
 	events:    Vec<CanvasEvent>,
 	/// Deletions waiting for their host's link.
 	deletions: Vec<(HostId, String)>,
+	/// The canvases a hub refused a change of, with the reason, since it
+	/// last took one of theirs (their next refusal for it does not notify).
+	refused:   HashSet<(HostId, String, Discriminant<Error>)>,
 }
 
 impl std::fmt::Debug for Canvases {
@@ -425,6 +438,7 @@ impl Canvases {
 			number:    0,
 			events:    Vec::new(),
 			deletions: Vec::new(),
+			refused:   HashSet::new(),
 		}
 	}
 
@@ -761,9 +775,12 @@ impl Canvases {
 				let d = self.docs.get_mut(&doc).expect("found above");
 				d.pending.retain(|p| p.number != number);
 				if !d.closing {
+					let notify = self
+						.refused
+						.insert((host, canvas, std::mem::discriminant(&error)));
 					self
 						.events
-						.push(CanvasEvent::Refused { doc, number, error });
+						.push(CanvasEvent::Refused { doc, number, error, notify });
 				}
 				if d.closing && d.pending.is_empty() {
 					self.finish_close(doc);
@@ -854,6 +871,9 @@ impl Canvases {
 		for doc in self.docs_on(host, canvas) {
 			let d = self.docs.get_mut(&doc).expect("listed above");
 			if client == d.client && d.pending.iter().any(|p| p.number == number) {
+				// The hub takes the canvas's changes again: a refusal notifies
+				// anew.
+				self.refused.retain(|(h, c, _)| *h != host || c != canvas);
 				// The acknowledgement: this change and every one before it.
 				while d.pending.front().is_some_and(|p| p.number <= number) {
 					d.pending.pop_front();

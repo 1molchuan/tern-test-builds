@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A change the hub refuses (due to version mismatch) now only notifies the user once, instead of continuously, until the hub successfully takes another change from that canvas
 - Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
 - Menus too tall for a small window scroll instead of running off its edge
 - A browser block shown on two devices no longer sends both back to Google's cookie consent page (or a sign-in page) after you accept it on one; each device follows the addresses you open, not where the other's page went
