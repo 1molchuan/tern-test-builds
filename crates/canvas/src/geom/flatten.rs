@@ -213,6 +213,9 @@ pub fn polygon_contains(poly: &[DVec2], p: DVec2) -> bool {
 	inside
 }
 
+/// A turn sharper than this (radians) is a corner [`smooth`] keeps.
+pub const CORNER: f64 = 55.0 * std::f64::consts::PI / 180.0;
+
 /// How much of segment `a`–`b` lies inside the closed polygon `poly`
 /// (even-odd), split where it crosses the outline.
 #[must_use]
@@ -246,7 +249,11 @@ pub fn inside_length(a: DVec2, b: DVec2, poly: &[DVec2]) -> f64 {
 }
 
 /// A smooth open curve through `points`: centripetal Catmull-Rom, which
-/// never loops or cusps at sharp corners.
+/// never loops or cusps.
+///
+/// A point the path turns at by more than
+/// [`CORNER`] stays a corner: the spans on both sides leave it along their
+/// chords, so the curve never bulges out past it.
 ///
 /// Sampled about `step` apart
 /// (each span in even parameter steps): calls `emit` with each sample, the
@@ -268,11 +275,25 @@ pub fn smooth(points: &[DVec2], step: f64, mut emit: impl FnMut(DVec2, usize, f6
 		return;
 	};
 	let at = |i: usize| points[kept[i]];
+	let corner = |i: usize| {
+		let a = (at(i) - at(i - 1)).normalize_or_zero();
+		let b = (at(i + 1) - at(i)).normalize_or_zero();
+		a.dot(b) < CORNER.cos()
+	};
 	for (i, &start) in kept.iter().enumerate().take(n - 1) {
 		let (p1, p2) = (at(i), at(i + 1));
-		// Missing neighbors at the ends: mirrored, so the end runs straight.
-		let p0 = if i > 0 { at(i - 1) } else { 2.0 * p1 - p2 };
-		let p3 = if i + 2 < n { at(i + 2) } else { 2.0 * p2 - p1 };
+		// Missing neighbors at the ends, and those across a corner:
+		// mirrored, so the span runs straight into it.
+		let p0 = if i > 0 && !corner(i) {
+			at(i - 1)
+		} else {
+			2.0 * p1 - p2
+		};
+		let p3 = if i + 2 < n && !corner(i + 1) {
+			at(i + 2)
+		} else {
+			2.0 * p2 - p1
+		};
 		let knot = |a: DVec2, b: DVec2| a.distance(b).sqrt().max(1e-6);
 		let t1 = knot(p0, p1);
 		let t2 = t1 + knot(p1, p2);
@@ -416,7 +437,7 @@ mod tests {
 	}
 
 	#[test]
-	fn smooth_passes_through_its_points_without_looping_at_corners() {
+	fn smooth_keeps_corners_and_rounds_gentle_turns() {
 		let corner = [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(100.0, 100.0)];
 		let mut out = Vec::new();
 		smooth(&corner, 2.0, |p, _, _| out.push(p));
@@ -427,11 +448,20 @@ mod tests {
 				.any(|p| p.distance(DVec2::new(100.0, 0.0)) < 1e-9)
 		);
 		assert!(out.windows(2).all(|w| w[0].distance(w[1]) <= 3.0), "dense samples");
-		assert!(out.iter().all(|p| p.x <= 108.0 && p.y >= -8.0), "rounds, never loops: {out:?}");
+		let past = |p: &DVec2| p.x > 100.0 + 1e-9 || p.y < -1e-9;
+		assert!(!out.iter().any(past), "a right angle stays a corner: {out:?}");
 		// A hairpin with a tiny last span stays near its points.
 		let hairpin = [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(101.0, 1.0)];
 		out.clear();
 		smooth(&hairpin, 1.0, |p, _, _| out.push(p));
 		assert!(out.iter().all(|p| p.x <= 101.5 && p.y >= -1.5), "{out:?}");
+		// Points 10° apart on a circle: the curve between them stays on it.
+		let circle: Vec<DVec2> = (0..=18)
+			.map(|i| DVec2::from_angle(f64::from(i) * 10f64.to_radians()) * 100.0)
+			.collect();
+		out.clear();
+		smooth(&circle, 2.0, |p, _, _| out.push(p));
+		// (The end spans run in along their chords, which sag 0.38.)
+		assert!(out.iter().all(|p| (p.length() - 100.0).abs() < 0.5), "smooth between points");
 	}
 }

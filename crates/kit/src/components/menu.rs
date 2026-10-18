@@ -34,6 +34,9 @@ pub const SUBMENU_DELAY_MS: f64 = 150.0;
 
 /// Gap kept between a menu and the viewport edge (px).
 const EDGE: f32 = 8.0;
+/// The least room (px) a menu opened below an anchor scrolls in rather
+/// than covering the anchor.
+const MIN_SCROLL: f32 = 160.0;
 
 /// One row of a [`Menu`]: an item, a submenu, a control row, a section title
 /// or a separator.
@@ -431,24 +434,48 @@ impl<A: HasUi> Menu<A> {
 	/// Opens the menu under `anchor` (left-aligned with it, 4px below; above
 	/// it, or shifted left, when the viewport has no room), as a select or
 	/// a toolbar button does. The menu is at least as wide as the anchor.
+	/// A menu without submenus that fits neither below nor above scrolls
+	/// on the roomier side (`.pop.scroll`), clear of the anchor.
 	pub fn open_below(self, ui: &mut Ui<A>, anchor: NodeId) -> MenuHandle {
 		let r = ui.rect(anchor);
+		// Submenus sit beside their level, inside its box: a scrolling level
+		// would clip them.
+		let flat = !self
+			.items
+			.iter()
+			.any(|i| matches!(i.kind, Kind::Submenu(_)));
 		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
-		let z = ui.current_zoom(handle.root);
-		ui.style(handle.root).set(P::MinWidth, r.w.max(0.0) / z);
-		ui.rect(handle.root);
+		let root = handle.root;
+		let z = ui.current_zoom(root);
+		ui.style(root).set(P::MinWidth, r.w.max(0.0) / z);
+		// Measured at the viewport's left edge: at the anchor's x a fixed box
+		// only gets the room right of it and wraps its rows.
+		put(ui, root, 0.0, 0.0);
+		ui.rect(root);
 		// Its box, not its rect: the rect is still scaled by the opening
 		// animation.
-		let [w, h] = ui.box_size(handle.root);
+		let [w, h] = ui.box_size(root);
 		let [vw, vh] = ui.viewport;
 		let left = r.x.min(vw - w - EDGE).max(EDGE);
 		let below = r.y + r.h + 4.0;
-		let top = if below + h > vh - EDGE && r.y - 4.0 - h >= EDGE {
+		let (room_below, room_above) = (vh - EDGE - below, r.y - 4.0 - EDGE);
+		let top = if h <= room_below {
+			below
+		} else if h <= room_above {
 			r.y - 4.0 - h
+		} else if flat && room_below.max(room_above) >= MIN_SCROLL {
+			let room = room_below.max(room_above);
+			ui.add_class(root, "scroll");
+			ui.style(root).set(P::MaxHeight, room / z);
+			if room_below >= room_above {
+				below
+			} else {
+				r.y - 4.0 - room
+			}
 		} else {
 			below.min(vh - h - EDGE).max(EDGE)
 		};
-		put(ui, handle.root, left, top);
+		put(ui, root, left, top);
 		handle
 	}
 
@@ -985,6 +1012,57 @@ mod tests {
 		app.ui
 			.focused()
 			.map_or_else(String::new, |f| app.ui.text_content(f))
+	}
+
+	/// An app with a `viewport` and a button at (`x`, `y`) opening `menu`
+	/// below it.
+	fn open_under(menu: Menu<App>, viewport: [f32; 2], x: f32, y: f32) -> (App, NodeId, NodeId) {
+		let mut app = App { ui: Ui::new(), log: Rc::default() };
+		crate::install(&mut app.ui);
+		app.ui.set_viewport(viewport[0], viewport[1], 1.0);
+		let body = app.ui.body();
+		let anchor = app.ui.create(Tag::Button);
+		app.ui.append(body, anchor);
+		app.ui
+			.set_style(anchor, format!("position:fixed;left:{x}px;top:{y}px;width:40px;height:30px"));
+		app.ui.update(0.0);
+		let handle = menu.open_below(&mut app.ui, anchor);
+		app.ui.update(0.0);
+		// Past the entrance animation: bounding rects include its transform.
+		app.ui.update(1000.0);
+		(app, anchor, handle.root)
+	}
+
+	fn rows(n: usize, label: &'static str) -> Menu<App> {
+		(0..n).fold(Menu::default(), |m, _| m.item(item(label)))
+	}
+
+	#[test]
+	fn a_menu_that_fits_opens_below_unchanged() {
+		let (mut app, anchor, root) = open_under(rows(3, "Copy"), [800.0, 600.0], 20.0, 20.0);
+		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
+		assert!((m.y - (a.y + a.h + 4.0)).abs() < 0.5, "4px below: {m:?}");
+		assert!(!app.ui.has_class(root, "scroll"));
+	}
+
+	#[test]
+	fn a_menu_taller_than_both_sides_scrolls_below_its_anchor() {
+		let (mut app, anchor, root) = open_under(rows(20, "Copy"), [800.0, 400.0], 20.0, 20.0);
+		let (a, m) = (app.ui.rect(anchor), app.ui.rect(root));
+		assert!(app.ui.has_class(root, "scroll"));
+		assert!(m.y >= a.y + a.h, "clear of the anchor: {m:?}");
+		assert!(m.y + m.h <= 400.0 - 8.0 + 0.5, "inside the viewport: {m:?}");
+	}
+
+	#[test]
+	fn a_menu_near_the_right_edge_keeps_its_width() {
+		let label = "Keep the tool after drawing a shape";
+		let (left, _, root) = open_under(rows(2, label), [800.0, 600.0], 20.0, 20.0);
+		let wide = left.ui.box_size(root)[0];
+		let (mut right, _, root) = open_under(rows(2, label), [800.0, 600.0], 740.0, 20.0);
+		let m = right.ui.rect(root);
+		assert!((right.ui.box_size(root)[0] - wide).abs() < 0.5, "not squeezed");
+		assert!(m.x + m.w <= 792.5, "shifted left onto the screen: {m:?}");
 	}
 
 	#[test]

@@ -16,8 +16,11 @@
 //!   value or mark).
 //! - `div.sum`: the summary line.
 //!
-//! The whole chart is rebuilt when its props change; charts are small
-//! (a year heatmap is 371 cells) and change rarely.
+//! A heatmap is rebuilt when its props change: it is small (a year is 371
+//! cells) and changes rarely. Bars and sparks update in place, because live
+//! series (a job's req/s) change every second: each bar keeps its element,
+//! so only bars added since the last frame play the entrance, and the rest
+//! ease to their new height.
 
 use serde_json::Value;
 use stencil_term::Node;
@@ -38,7 +41,6 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	let p = Props(node.props());
 	let ui = &mut *cx.ui;
 	let el = m.el;
-	ui.clear_children(el);
 	let kind: &'static str = match p.str("kind") {
 		Some("bars") => "bars",
 		Some("spark") => "spark",
@@ -52,10 +54,25 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 		Some(token) => tokens::fill_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
 	};
 	ui.style(el).var("--chart-c", &color);
+	// Bars keep their box ([`bars`]); everything else is drawn afresh.
+	let kept = (kind != "heatmap")
+		.then(|| ui.children(el).first().copied())
+		.flatten()
+		.filter(|&first| ui.has_class(first, "bars"));
+	match kept {
+		None => ui.clear_children(el),
+		Some(_) => {
+			for child in ui.children(el).to_vec() {
+				if ui.has_class(child, "sum") {
+					ui.remove(child);
+				}
+			}
+		},
+	}
 	if kind == "heatmap" {
 		heatmap(ui, el, p);
 	} else {
-		bars(ui, el, p);
+		bars(ui, el, kept, p);
 	}
 	let summary = p.text("summary");
 	if summary.is_empty() {
@@ -180,40 +197,65 @@ fn value_of(item: &Value) -> Option<f64> {
 	item.get("value").and_then(Value::as_f64)
 }
 
-/// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone.
+/// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone,
+/// else clears it (a kept bar may have had one).
 fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
-	if let Some(tone) = item
+	match item
 		.get("tone")
 		.and_then(Value::as_str)
 		.filter(|t| tokens::TONES.contains(t))
 	{
-		ui.set_attr(el, "data-tone", tone.to_owned());
+		Some(tone) => ui.set_attr(el, "data-tone", tone.to_owned()),
+		None => ui.remove_attr(el, "data-tone"),
 	}
 }
 
 /// Draws a bar series (`bars`) or a sparkline of thin bars (`spark`), and
-/// the marks across it.
-fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
+/// the marks across it, into `kept` (the box drawn last time) when given.
+/// Bars are matched by position: the first draw staggers every bar's
+/// entrance by its index, a later one lets only the added bars enter, at
+/// once.
+fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, kept: Option<NodeId>, p: Props<'_>) {
 	let series = p.arr("series");
 	let marks = p.arr("marks");
 	let domain = domain(p.num("min"), p.num("max"), series.iter().chain(marks).filter_map(value_of));
-	let box_ = ui.create(Tag::Div);
-	ui.add_class(box_, "bars");
-	ui.append(el, box_);
+	let box_ = kept.unwrap_or_else(|| {
+		let box_ = ui.create(Tag::Div);
+		ui.add_class(box_, "bars");
+		ui.append(el, box_);
+		box_
+	});
+	let mut drawn = Vec::new();
+	for child in ui.children(box_).to_vec() {
+		if ui.has_class(child, "b") {
+			drawn.push(child);
+		} else {
+			ui.remove(child);
+		}
+	}
+	let first_draw = drawn.is_empty();
 	for (i, s) in series.iter().enumerate() {
 		let v = value_of(s).unwrap_or(0.0);
-		let b = ui.create(Tag::Span);
-		ui.add_class(b, "b");
-		ui.style(b).var("--v", place(v, domain)).var("--x", i);
+		let b = drawn.get(i).copied().unwrap_or_else(|| {
+			let b = ui.create(Tag::Span);
+			ui.add_class(b, "b");
+			ui.style(b).var("--x", if first_draw { i } else { 0 });
+			ui.append(box_, b);
+			b
+		});
+		ui.style(b).var("--v", place(v, domain));
 		tone(ui, b, s);
 		let title = s
 			.get("title")
 			.and_then(Value::as_str)
 			.or_else(|| s.get("label").and_then(Value::as_str));
-		if let Some(title) = title {
-			ui.set_attr(b, "title", title.to_owned());
+		match title {
+			Some(title) => ui.set_attr(b, "title", title.to_owned()),
+			None => ui.remove_attr(b, "title"),
 		}
-		ui.append(box_, b);
+	}
+	for &extra in drawn.iter().skip(series.len()) {
+		ui.remove(extra);
 	}
 	for m in marks {
 		let Some(v) = value_of(m) else { continue };

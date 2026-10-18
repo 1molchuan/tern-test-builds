@@ -15,7 +15,9 @@
 //! attribute `data-tip-side="above"|"below"` on the anchor or an ancestor
 //! makes it prefer that side (it still flips when the side overflows and the
 //! other does not): controls over a native web view keep their tooltips off
-//! the page, which draws above everything the document draws.
+//! the page, which draws above everything the document draws. A
+//! `data-tip-clear` ancestor (a floating tool bar) is kept clear as a
+//! whole: its buttons' tooltips sit beyond the bar's rim, not on it.
 
 use stencil_ui::{Document, NodeId, Tag, css::Property as P, gfx, input::Tooltip};
 
@@ -131,6 +133,14 @@ impl Side {
 	}
 }
 
+/// `anchor` stretched over `bar`'s height, so a tooltip placed beside it
+/// clears the bar.
+fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
+	let top = anchor.y.min(bar.y);
+	let bottom = (anchor.y + anchor.h).max(bar.y + bar.h);
+	gfx::Rect { y: top, h: bottom - top, ..anchor }
+}
+
 /// Where a `size` tooltip for `tip` goes in a `viewport`: on its preferred
 /// `side` of the anchor (below also clears the cursor), or on the other
 /// when that side overflows and the other fits; centered on a small anchor or
@@ -221,7 +231,14 @@ impl TooltipLayer {
 		let layout = &doc.node(node).layout;
 		let size = [layout.width, layout.height];
 		let side = Side::of(doc, tip.anchor);
-		let ([x, y], above) = place(&tip, side, size, doc.viewport);
+		let bar = doc
+			.inclusive_ancestors(tip.anchor)
+			.find(|&n| doc.attr(n, "data-tip-clear").is_some());
+		let mut at = tip.clone();
+		if let Some(bar) = bar {
+			at.rect = band(tip.rect, doc.rect(bar));
+		}
+		let ([x, y], above) = place(&at, side, size, doc.viewport);
 		// Placed in window px; an app's sheet may zoom the overlay, which
 		// multiplies the px written into its style.
 		let zoom = doc.current_zoom(node);
@@ -356,6 +373,18 @@ mod tests {
 		let ([_, y], above) = place(&tip(top, [414.0, 24.0]), Side::Above, [80.0, 24.0], viewport);
 		assert!(!above, "no room above: flips below");
 		assert!(y >= 24.0 + CURSOR);
+	}
+
+	#[test]
+	fn a_tooltip_over_a_bar_clears_the_whole_bar() {
+		let viewport = [800.0, 600.0];
+		let button = gfx::Rect { x: 400.0, y: 543.0, w: 34.0, h: 34.0 };
+		let bar = gfx::Rect { x: 300.0, y: 536.0, w: 300.0, h: 48.0 };
+		let ([x, y], above) =
+			place(&tip(band(button, bar), [417.0, 560.0]), Side::Below, [80.0, 24.0], viewport);
+		assert!(above, "no room under the bar");
+		assert_eq!(y, 536.0 - GAP - 24.0, "beyond the bar's rim");
+		assert_eq!(x, 417.0 - 40.0, "still centered on the button");
 	}
 
 	#[test]

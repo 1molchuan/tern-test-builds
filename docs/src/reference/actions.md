@@ -768,10 +768,12 @@ Run in the focused canvas block while its canvas holds the keys, outside its tex
 | Action | Label |
 | --- | --- |
 | canvas.tool_select | Select tool |
+| canvas.tool_lasso | Lasso tool |
 | canvas.tool_hand | Hand tool |
 | canvas.tool_draw | Draw tool |
 | canvas.tool_highlight | Highlighter |
 | canvas.tool_eraser | Eraser |
+| canvas.tool_laser | Laser pointer |
 | canvas.tool_arrow | Arrow |
 | canvas.tool_line | Line |
 | canvas.tool_rect | Rectangle |

@@ -7,12 +7,12 @@ seed empty
 run tool_draw
 # A feather touch to full force, and back.
 pen down 160 140 pressure 0.02
-pen move 620 140 pressure 1 steps 48
+pen move 560 140 pressure 1 steps 48
 pen up
-pen down 660 140 pressure 1
-pen move 1120 140 pressure 0.02 steps 48
+pen down 600 140 pressure 1
+pen move 1000 140 pressure 0.02 steps 48
 pen up
-# Ordinary writing, light to heavy: about twice as wide at the end.
+# Ordinary writing, light to heavy: about 1.5 times as wide at the end.
 pen down 160 240 pressure 0.1
 pen move 1120 240 pressure 0.35 steps 60
 pen up
@@ -37,7 +37,7 @@ pen up
 pen hover 620 520
 wait 50
 shot pressure
-# The highlighter's chisel, then the nib at 200%.
+# The highlighter's chisel, then the nib zoomed in a step (150%).
 run tool_highlight
 pen hover 620 520
 wait 50

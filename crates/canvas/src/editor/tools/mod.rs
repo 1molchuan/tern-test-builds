@@ -23,7 +23,14 @@ use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use self::route::{Route, Router};
 use super::{Button, Core, Pencil, Pointer, Request, Tool};
-use crate::overlay::{self, Instrument, Shadow};
+use crate::{
+	geom::{self, Rect},
+	overlay::{self, Instrument, Shadow},
+};
+
+/// The hovering pointer's landing dot's radius, view px: ink this close
+/// to the landing point lies under the dot.
+const LANDING: f64 = 3.0;
 
 /// One pointer event as gestures see it.
 #[derive(Clone, Copy, Debug)]
@@ -78,6 +85,23 @@ pub trait Gesture {
 	}
 	/// The cursor over the view.
 	fn cursor(&self, core: &Core) -> Cursor;
+}
+
+/// Whether a shape is painted within the landing dot around page point
+/// `page` (shapes the overlay hides do not count).
+fn inked(core: &Core, page: DVec2) -> bool {
+	let reach = LANDING / core.camera.zoom;
+	let mut near = Vec::new();
+	core
+		.doc
+		.query(Rect::new(page.x - reach, page.y - reach, reach * 2.0, reach * 2.0), &mut near);
+	near.iter().any(|&id| {
+		!core.overlay.hidden.contains(&id)
+			&& core.doc.shape(id).is_some_and(|shape| {
+				let local = core.doc.transform(id).inverse().transform_point2(page);
+				geom::hit(shape, local, reach).is_some()
+			})
+	})
 }
 
 /// The gesture for `tool`.
@@ -249,6 +273,7 @@ impl Tools {
 		self.active.leave(core);
 		core.overlay.tip = None;
 		core.overlay.shadow = None;
+		core.overlay.inked = false;
 	}
 
 	/// Abandons the gesture in progress, undoing what it committed.
@@ -281,6 +306,7 @@ impl Tools {
 			t.gesture.leave(core);
 			core.overlay.tip = None;
 			core.overlay.shadow = None;
+			core.overlay.inked = false;
 			self.transient = None;
 		}
 	}
@@ -328,7 +354,8 @@ impl Tools {
 	}
 
 	/// Casts the hovering pen's shadow at page point `page` for the tools
-	/// that mark where it lands; none for other tools and devices.
+	/// that mark where it lands (none for other tools and devices), and
+	/// notes whether ink lies under its landing dot.
 	fn shade(&self, core: &mut Core, p: &Pointer, page: DVec2) {
 		let tool = match &self.transient {
 			Some(t) => (t.why == Why::Eraser).then_some(Instrument::Eraser),
@@ -343,6 +370,8 @@ impl Tools {
 		core.overlay.shadow = tool
 			.filter(|_| p.device == PointerType::Pen)
 			.map(|tool| Shadow { at: page, lean: overlay::lean(p.tilt), tool });
+		core.overlay.inked =
+			(core.overlay.tip.is_some() || core.overlay.shadow.is_some()) && inked(core, page);
 	}
 
 	/// A press.

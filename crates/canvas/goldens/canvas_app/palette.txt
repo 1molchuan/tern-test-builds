@@ -69,6 +69,22 @@ click ".cv-pal-color"
 wait 400
 shot palette-narrow-colors
 key Escape
+# "…" in a narrow view: its flyout keeps off the Pencil's tip.
+click ".cv-pal-btn[aria-label=Options]"
+wait 400
+shot palette-narrow-options
+key Escape
+key Escape
+wait 300
+# Hanging below a pen near the top: the options keep off the tip and the
+# view pill.
+pen hover 200 150
+pencil squeeze
+wait 400
+click ".cv-pal-tool[aria-label=Pen]"
+wait 400
+shot palette-narrow-top-options
+key Escape
 key Escape
 wait 300
 # Mid-opening: growing from the pen point, buttons popping in order.

@@ -222,13 +222,36 @@ fn is_cusp(before: &Piece, after: &Piece) -> bool {
 	}
 }
 
+/// The most a curve's control handle turns about its joint in a sketch
+/// pass, radians.
+const CURVE_TURN: f64 = 0.06;
+
+/// How far (radians) a piece's handles may turn about its joints: a
+/// line's as far as its bow, a curve's [`CURVE_TURN`].
+fn max_turn(piece: &Piece, roughness: f64) -> f64 {
+	if piece.curved {
+		return CURVE_TURN * roughness;
+	}
+	let span = piece.a.distance(piece.b);
+	if span <= 0.0 {
+		return 0.0;
+	}
+	let bow = (BASE_BOWING * roughness + span * 0.025)
+		.min(6.0)
+		.min(span * 0.1)
+		* 0.5;
+	bow / (span / 3.0)
+}
+
 /// Passes along a path of lines and curves: each pass one continuous
-/// stroke per contour, its lines bowed and its curves' controls nudged.
+/// stroke per contour, its joints jittered and its handles turned about
+/// them (a line's turned handles bow it).
 ///
-/// Smooth joints are jittered per pass; sharp ones (a brace's point and
-/// curls' ends, a cylinder's rim) once for every pass, so the passes meet
-/// there instead of forking. Curves are sampled by their control polygon's
-/// length, so tight curls stay round.
+/// Smooth joints are moved per pass and turn both handles alike, so the
+/// stroke stays smooth through them; sharp ones (a brace's point and curls'
+/// ends, a cylinder's rim) are moved once for every pass, so the passes
+/// meet there instead of forking. Curves are sampled by their control
+/// polygon's length, so tight curls stay round.
 pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 	let amp = BASE_ROUGHNESS * roughness;
 	let nudge = |rng: &mut Rng, p: DVec2, reach: f64| {
@@ -256,6 +279,9 @@ pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 		let fixed: Vec<Option<DVec2>> = (0..n)
 			.map(|j| sharp[j].then(|| nudge(rng, pieces[j].a, reach(j))))
 			.collect();
+		// The joints a pass turns handles about: every one, the last being
+		// the first again when closed.
+		let ends = if closed { n } else { n + 1 };
 		for _ in 0..PASSES {
 			let mut joints: Vec<DVec2> = (0..n)
 				.map(|j| fixed[j].unwrap_or_else(|| nudge(rng, pieces[j].a, reach(j))))
@@ -265,26 +291,38 @@ pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
 			} else {
 				nudge(rng, pieces[n - 1].b, reach(n))
 			});
+			// Each joint's turns of the handle before it and the one after.
+			let mut turns: Vec<(f64, f64)> = (0..ends)
+				.map(|j| {
+					let before = (j > 0 || closed).then(|| &pieces[(j + n - 1) % n]);
+					let after = (j < n).then(|| &pieces[j]);
+					match (before, after) {
+						(Some(b), Some(a)) if !sharp[j] => {
+							let limit = max_turn(b, roughness).min(max_turn(a, roughness));
+							let t = rng.range(-limit, limit);
+							(t, t)
+						},
+						_ => {
+							let mut turn = |piece: Option<&Piece>| {
+								piece.map_or(0.0, |p| {
+									let limit = max_turn(p, roughness);
+									rng.range(-limit, limit)
+								})
+							};
+							(turn(before), turn(after))
+						},
+					}
+				})
+				.collect();
+			if closed {
+				turns.push(turns[0]);
+			}
 			let mut stroke: Stroke = vec![joints[0]];
 			for (j, piece) in pieces.iter().enumerate() {
 				let (a, b) = (joints[j], joints[j + 1]);
-				let span = piece.a.distance(piece.b);
-				let (c1, c2) = if piece.curved {
-					// The controls move with the joints, then a little more.
-					let (c1, c2) = (piece.c1 + (a - piece.a), piece.c2 + (b - piece.b));
-					(nudge(rng, c1, span * 0.5), nudge(rng, c2, span * 0.5))
-				} else {
-					let across = (piece.b - piece.a)
-						.perp()
-						.try_normalize()
-						.unwrap_or(DVec2::Y);
-					let bow = (BASE_BOWING * roughness + span * 0.025)
-						.min(6.0)
-						.min(span * 0.1)
-						* 0.5;
-					let (b1, b2) = (rng.range(-bow, bow), rng.range(-bow, bow));
-					(a.lerp(b, 1.0 / 3.0) + across * b1, a.lerp(b, 2.0 / 3.0) + across * b2)
-				};
+				// The handles move with their joints and turn about them.
+				let c1 = a + DVec2::from_angle(turns[j].1).rotate(piece.c1 - piece.a);
+				let c2 = b + DVec2::from_angle(turns[j + 1].0).rotate(piece.c2 - piece.b);
 				if piece.curved {
 					let reach = a.distance(c1) + c1.distance(c2) + c2.distance(b);
 					let segments = ((reach / 4.0).ceil() as usize).clamp(8, 32);
@@ -432,6 +470,26 @@ mod tests {
 			.quad_to(DVec2::new(20.0, 0.0), DVec2::new(20.0, 20.0));
 		for pass in path(&mut Rng::new(5), &curl, 1.0) {
 			assert!(pass.len() >= 9, "a curl is sampled finely: {}", pass.len());
+		}
+	}
+
+	#[test]
+	fn path_passes_stay_smooth_through_smooth_joints() {
+		// A half circle of two quarter cubics, a line on from its end.
+		let k = 0.552_284_749_830_793_4 * 100.0;
+		let mut arc = crate::geom::Path::default();
+		arc.move_to(DVec2::new(0.0, -100.0))
+			.cubic_to(DVec2::new(k, -100.0), DVec2::new(100.0, -k), DVec2::new(100.0, 0.0))
+			.cubic_to(DVec2::new(100.0, k), DVec2::new(k, 100.0), DVec2::new(0.0, 100.0))
+			.line_to(DVec2::new(-150.0, 100.0));
+		for seed in 1..20 {
+			for pass in path(&mut Rng::new(seed), &arc, 1.0) {
+				for w in pass.windows(3) {
+					let (u, v) = ((w[1] - w[0]).normalize(), (w[2] - w[1]).normalize());
+					let turn = u.perp_dot(v).atan2(u.dot(v)).abs();
+					assert!(turn < 15.0_f64.to_radians(), "seed {seed}: a kink of {turn} rad");
+				}
+			}
 		}
 	}
 

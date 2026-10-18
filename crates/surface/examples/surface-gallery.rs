@@ -662,7 +662,7 @@ fn transcript(blob: &str) -> Value {
 }
 
 /// Charts with reference lines and toned columns, and a jobs pill whose
-/// hover card stacks job widgets (`hovercard`).
+/// hover card shows the running jobs as tiles (`hovercard`).
 fn charts() -> Value {
 	let reqs = [612, 655, 701, 688, 742, 790, 774, 821, 866, 843, 902, 931, 958, 944, 989, 1012];
 	let series: Vec<Value> = reqs
@@ -681,23 +681,39 @@ fn charts() -> Value {
 			}
 		})
 		.collect();
-	let widget = |title: &str, glance: &str, block: Value| {
-		json!({"k": "col", "p": {"role": "omp.job.widget", "gap": "xs"}, "c": [
-			{"k": "row", "p": {"role": "omp.job.widget.head", "gap": "sm", "align": "baseline"}, "c": [
-				{"k": "text", "p": {"role": "omp.job.widget.title", "spans": [s(title, "strong")],
+	let tile = |title: &str, id: &str, figure: Vec<Value>, visual: Value, stage: &str| {
+		json!({"k": "col", "p": {"role": "omp.job.tile", "tone": "accent", "gap": "xs"}, "c": [
+			{"k": "row", "p": {"role": "omp.job.tile.head", "gap": "xs", "align": "baseline"}, "c": [
+				{"k": "text", "p": {"role": "omp.job.tile.dot", "spans": [s("●", "accent")], "wrap": "none"}},
+				{"k": "text", "p": {"role": "omp.job.tile.title", "spans": [s(title, "")],
 					"wrap": "none", "truncate": "end", "grow": 1}},
-				{"k": "text", "p": {"role": "omp.job.widget.headline", "spans": [s(glance, "num strong")],
-					"wrap": "none"}},
+				{"k": "text", "p": {"role": "omp.job.tile.id", "spans": [s(id, "dim")], "wrap": "none"}},
 			]},
-			block,
+			{"k": "text", "p": {"role": "omp.job.tile.figure", "spans": figure, "wrap": "none"}},
+			visual,
+			{"k": "text", "p": {"role": "omp.job.tile.stage", "spans": [s(stage, "dim")],
+				"wrap": "none", "truncate": "end"}},
 		]})
 	};
-	let card = json!({"k": "col", "p": {"role": "omp.jobs.hovercard", "gap": "md"}, "c": [
-		widget("verb-bench · 4 pools", "1.01k req/s", json!({"k": "chart", "p": {
-			"kind": "bars", "size": "sm", "series": series,
-			"marks": [{"value": 1200, "tone": "success", "title": "target 1.2k req/s"}]}})),
-		widget("evals · 4 models", "137/200", json!({"k": "meter", "p": {
-			"value": 0.68, "label": "137/200", "size": "sm"}})),
+	let card = json!({"k": "col", "p": {"role": "omp.jobs.hovercard"}, "c": [
+		{"k": "row", "p": {"role": "omp.job.tiles", "gap": "none", "wrap": true}, "c": [
+			tile(
+				"verb-bench · 4 pools",
+				"bg_2",
+				vec![s("1.01k", ""), s(" req/s", "dim"), s(" ▲ 65%", "success")],
+				json!({"k": "chart", "p": {"role": "omp.job.tile.chart", "kind": "bars", "size": "sm",
+					"series": series,
+					"marks": [{"value": 1200, "tone": "success", "title": "target 1.2k req/s"}]}}),
+				"warming 3 of 4 pools",
+			),
+			tile(
+				"evals · 4 models",
+				"bg_3",
+				vec![s("passed ", "dim"), s("137", ""), s(" / 200", "dim")],
+				json!({"k": "meter", "p": {"role": "omp.job.tile.meter", "value": 0.68, "size": "sm"}}),
+				"case 38/50: tool-call repair",
+			),
+		]},
 	]});
 	n("charts", "col", &json!({"gap": "md"}), &[
 		n(

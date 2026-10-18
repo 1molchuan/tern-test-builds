@@ -30,8 +30,8 @@ run tool_eraser
 pen hover 400 300 tilt 35 35
 wait 50
 shot hover-eraser
-# Over ink: the dot's halo keeps it readable on the stroke, the shadow
-# stays under the dot.
+# Over ink: the dot turns the paper's color in a rim of the ink, so it
+# reads on a stroke of its own color; the shadow stays under the dot.
 run tool_draw
 pen down 200 420 pressure 0.4
 pen move 1000 440 pressure 0.6 steps 40
@@ -39,7 +39,21 @@ pen up
 pen hover 600 432 tilt 30 40
 wait 50
 shot hover-over-ink
-# At 200% the nib preview doubles, the shadow and dot do not.
+# The highlighter's chisel turns with the pen over the ink, and the
+# eraser's ring keeps a halo that reads on it.
+run tool_highlight
+pen hover 500 430 tilt -40 30
+wait 50
+shot hover-highlighter-over-ink
+run tool_eraser
+pen hover 800 438 tilt 30 -30
+wait 50
+shot hover-eraser-over-ink
+run tool_draw
+# At 200% (two steps: 150%, 200%) the nib preview doubles, the shadow
+# and dot do not.
+run zoom_in
+wait 400
 run zoom_in
 wait 400
 pen hover 640 420 tilt 40 30

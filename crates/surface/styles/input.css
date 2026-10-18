@@ -554,7 +554,7 @@
 	flex-direction: column;
 	gap: 8px;
 	box-sizing: border-box;
-	width: 340px;
+	width: 420px;
 	max-width: calc(100% - 16px);
 	padding: 10px 12px;
 	overflow: hidden;

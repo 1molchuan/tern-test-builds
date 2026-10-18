@@ -388,6 +388,8 @@
 		transform-origin: bottom;
 		animation: omp-bar 0.6s var(--out) both;
 		animation-delay: calc(min(var(--x), 24) * 20ms);
+		/* a live series' kept bars ease to their new height */
+		transition: height 0.3s var(--out);
 	}
 	&[data-kind='spark'] .bars {
 		gap: 1px;
@@ -436,17 +438,20 @@
 		font-variant-numeric: tabular-nums;
 	}
 }
-/* the HUD jobs segment's mini chart: 40px of hairline columns, no summary line */
+/* the HUD jobs segment's mini chart: 2px columns 1px apart (16 of them: 47px), as wide as its
+   columns so none spill past the pill's round end, no summary line */
 .sf-chart[data-role='omp.hud.spark'] {
 	flex: none;
-	width: 40px;
+	width: auto;
 	gap: 0;
 	.bars {
 		height: 12px;
 		gap: 1px;
 	}
 	.b {
-		max-width: 3px;
+		flex: 0 0 2px;
+		min-width: 2px;
+		max-width: 2px;
 		border-radius: 1px 1px 0 0;
 	}
 	.sum {
@@ -488,9 +493,14 @@
 	> .sf-chart .sum {
 		display: none;
 	}
+	/* a tuning run has a handful of points: let them read as columns, not slivers */
+	> .sf-chart .b {
+		max-width: 40px;
+	}
 	.sf-col[data-role='omp.job.widget.side'] {
 		flex: none;
 		min-width: calc(9 * var(--sf-cw, 7.2px));
+		white-space: nowrap;
 		font: 11px/1.35 var(--mono);
 		font-variant-numeric: tabular-nums;
 		color: var(--t3);
@@ -517,8 +527,7 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t3);
 }
-/* wait card: each job's widget sits under its row; the jobs sheet: above the output tail */
-.sf-col[data-role='omp.wait.job'] > .sf-col[data-role='omp.job.widget'],
+/* the jobs sheet: the job's whole widget above the output tail */
 .sf-col[data-role='omp.jobs.widget'] {
 	margin: 2px 0 6px 2px;
 	padding: 8px 10px;
@@ -526,16 +535,165 @@
 	background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
-/* the HUD hover card: one widget per job, hairlines between */
-.sf-col[data-role='omp.jobs.hovercard'] {
-	gap: 10px;
+
+/* ---------- job tiles (omp's wait card, the HUD hover card): one quiet well of equal tiles, each
+   a status and title line, a big figure, its chart, meter, bars or status dots, then quiet lines
+   of stats and stage. Tiles wrap onto more rows and draw their hairlines just outside their left
+   and top edges, so the well's clip hides the first column's and the first row's */
+.sf-row[data-role='omp.job.tiles'] {
+	flex-wrap: wrap;
+	align-items: stretch;
+	gap: 0;
+	margin: 2px 0;
+	overflow: hidden;
+	border-radius: 12px;
+	background: light-dark(rgba(0, 0, 0, 0.022), rgba(255, 255, 255, 0.03));
+	box-shadow: inset 0 0 0 1px var(--l1);
+}
+.sf-col[data-role='omp.job.tile'] {
+	flex: 1 1 240px;
 	min-width: 0;
-	> .sf-col[data-role='omp.job.widget'] + .sf-col[data-role='omp.job.widget'] {
-		padding-top: 10px;
-		box-shadow: inset 0 1px 0 var(--l1);
+	gap: 3px;
+	padding: 11px 16px 13px;
+	box-shadow:
+		-1px 0 0 var(--l1),
+		0 -1px 0 var(--l1);
+}
+.sf-row[data-role='omp.job.tile.head'] {
+	min-width: 0;
+	gap: 6px;
+	font: 500 12px/16px var(--sans);
+	color: var(--t3);
+	[data-role='omp.job.tile.dot'] {
+		flex: none;
+		font-size: 9px;
+	}
+	[data-role='omp.job.tile.title'] {
+		min-width: 0;
+		color: var(--t2);
+	}
+	> :is([data-role='omp.job.tile.id'], .sf-elapsed) {
+		flex: none;
+		max-width: 40%;
+		font: 11px/16px var(--mono);
+		color: var(--t4);
+	}
+}
+[data-role='omp.job.tile.figure'] {
+	min-width: 0;
+	font: 550 22px/30px var(--sans);
+	letter-spacing: -0.02em;
+	color: var(--t1);
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	.sf-t-dim {
+		font-size: 13px;
+		font-weight: 400;
+		letter-spacing: 0;
+		color: var(--t3);
+	}
+	:is(.sf-t-success, .sf-t-error, .sf-t-muted) {
+		font-size: 12px;
+		font-weight: 500;
+		letter-spacing: 0;
+	}
+	> .sf-elapsed {
+		font: inherit;
+		color: inherit;
+	}
+}
+.sf-chart[data-role='omp.job.tile.chart'] {
+	gap: 0;
+	margin-top: 3px;
+	.bars {
+		height: 30px;
+		gap: 2px;
+	}
+	.b {
+		max-width: 28px;
+		min-height: 2px;
+		border-radius: 2px 2px 1px 1px;
+	}
+	.sum {
+		display: none;
+	}
+}
+.sf-meter[data-role='omp.job.tile.meter'] {
+	margin: 6px 0 2px;
+}
+.sf-col[data-role='omp.job.tile.bars'] {
+	gap: 3px;
+	min-width: 0;
+	margin-top: 3px;
+}
+.sf-row[data-role='omp.job.tile.bar'] {
+	min-width: 0;
+	font: 12px/16px var(--sans);
+	font-variant-numeric: tabular-nums;
+	[data-role='omp.job.tile.key'] {
+		flex: none;
+		width: 76px;
+		color: var(--t3);
+	}
+	> .sf-meter {
+		flex: 1 1 auto;
+		margin: 0;
+	}
+	[data-role='omp.job.tile.num'] {
+		flex: none;
+		color: var(--t2);
+	}
+}
+[data-role='omp.job.tile.more'] {
+	font: 11px/14px var(--sans);
+	color: var(--t4);
+}
+[data-role='omp.job.tile.grid'] {
+	margin-top: 3px;
+	font: 12px/19px var(--sans);
+	color: var(--t3);
+}
+:is([data-role='omp.job.tile.stats'], [data-role='omp.job.tile.note']) {
+	margin-top: 2px;
+	font: 12px/16px var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t2);
+}
+[data-role='omp.job.tile.stage'] {
+	font: 12px/16px var(--sans);
+	color: var(--t3);
+}
+[data-role='omp.wait.more'] {
+	font: 11px/1.3 var(--sans);
+	color: var(--t4);
+}
+/* the HUD hover card: its tiles fill the card edge to edge, two to a row, the count of the rest
+   on a footer line */
+.sf-col[data-role='omp.jobs.hovercard'] {
+	gap: 0;
+	min-width: 0;
+	margin: -10px -12px;
+	> .sf-row[data-role='omp.job.tiles'] {
+		margin: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+	}
+	.sf-col[data-role='omp.job.tile'] {
+		flex-basis: 170px;
+		padding: 10px 12px 11px;
+	}
+	[data-role='omp.job.tile.figure'] {
+		font-size: 19px;
+		line-height: 26px;
+	}
+	[data-role='omp.job.tile.id'] {
+		display: none;
 	}
 }
 [data-role='omp.jobs.hovercard.more'] {
+	padding: 7px 12px 8px;
+	box-shadow: inset 0 1px 0 var(--l1);
 	font: 11px/1.3 var(--sans);
 	color: var(--t4);
 }

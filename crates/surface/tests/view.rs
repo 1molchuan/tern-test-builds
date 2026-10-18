@@ -6485,6 +6485,58 @@ fn chart_marks_draw_across_the_bars_in_one_domain_with_their_tone_and_tooltip() 
 	assert_eq!(v(ui.children(fixed)), [0.0, 0.5, 1.0, 0.75]);
 }
 
+/// A live series (a job's req/s every second) updates its bars in place:
+/// rebuilding them replayed every bar's staggered entrance on each update,
+/// so the newest bars never finished growing.
+#[test]
+fn a_chart_update_keeps_its_bars_and_lets_only_new_ones_enter() {
+	let mut pane = Pane::new();
+	let chart =
+		|series: Value| json!({"id": "ch", "k": "chart", "p": {"kind": "bars", "series": series}});
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		chart(json!([{"value": 2, "tone": "error", "title": "t1"}, {"value": 4}])),
+	]}]]));
+	pane.sync();
+	let bars = |pane: &Pane| -> Vec<NodeId> {
+		let ui = &pane.app.ui;
+		let box_ = pane.child(pane.el("ch").expect("chart drawn"), "bars");
+		ui.children(box_)
+			.iter()
+			.copied()
+			.filter(|&c| ui.has_class(c, "b"))
+			.collect()
+	};
+	let before = bars(&pane);
+	assert_eq!(
+		before
+			.iter()
+			.map(|&b| var_num(&pane, b, "--x"))
+			.collect::<Vec<_>>(),
+		[0.0, 1.0]
+	);
+
+	pane.frame(json!([["set", "ch", {"series": [{"value": 4}, {"value": 8}, {"value": 6}]}]]));
+	pane.sync();
+	let after = bars(&pane);
+	assert_eq!(after[..2], before[..], "the drawn bars are kept");
+	assert_eq!(
+		after
+			.iter()
+			.map(|&b| var_num(&pane, b, "--v"))
+			.collect::<Vec<_>>(),
+		[0.5, 1.0, 0.75]
+	);
+	// The added bar enters at once rather than after its index's stagger.
+	assert_eq!(var_num(&pane, after[2], "--x"), 0.0);
+	// A kept bar loses the tone and tooltip its old point had.
+	assert_eq!(attr(&pane, after[0], "data-tone"), None);
+	assert_eq!(attr(&pane, after[0], "title"), None);
+
+	pane.frame(json!([["set", "ch", {"series": [{"value": 1}]}]]));
+	pane.sync();
+	assert_eq!(bars(&pane), after[..1], "bars past the series are dropped");
+}
+
 /// A dock pill with a hover card and a line of text over it in `main`.
 fn hovercard_pane(card: Value) -> Pane {
 	let mut pane = Pane::new();

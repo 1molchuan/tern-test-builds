@@ -663,9 +663,12 @@ fn refresh_view<A: 'static>(ui: &mut Ui<A>, inner: &Inner, full: bool) {
 	ui.mark_paint(inner.surface);
 	let (cursor, empty) = {
 		let st = inner.state.borrow();
+		// The hint invites drawing: tools that only point at or pick what is
+		// there (the laser, the lasso) have nothing to say on an empty page.
 		let empty = st.editor.doc().paint_order().is_empty()
 			&& st.editor.editing().is_none()
-			&& st.pressed.is_empty();
+			&& st.pressed.is_empty()
+			&& !matches!(st.editor.tool(), Tool::Lasso | Tool::Laser);
 		(st.editor.cursor(), empty)
 	};
 	{

@@ -196,6 +196,11 @@
 		pointer-events: none;
 	}
 }
+/* a menu taller than the room beside its anchor (Menu::open_below caps its height) */
+.pop.scroll {
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
 .pop.sel-menu {
 	min-width: 160px;
 	max-height: 360px;
