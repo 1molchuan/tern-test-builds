@@ -63,6 +63,10 @@ versions (`src/changelog.rs`).
 - The eraser's circle no longer stays on the canvas after switching tools
 - A shape the session daemon is too old to keep no longer vanishes silently: Tern says so and offers Restart session daemon
 
+#### macOS
+
+- “Fill code” suggestions from Mail and Messages no longer interrupt terminals or chat composers
+
 #### iOS & Android
 
 - Dragging a pane with a finger or Apple Pencil moves it instead of doing nothing; on touch screens split panes always show the grip to drag them by

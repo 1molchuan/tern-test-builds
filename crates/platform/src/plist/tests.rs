@@ -95,6 +95,7 @@ fn base_info() -> Value {
 		"LSMinimumSystemVersion": "13.0",
 		"NSHighResolutionCapable": true,
 		"NSSupportsAutomaticGraphicsSwitching": true,
+		"NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac": true,
 		"NSAppTransportSecurity": {"NSAllowsArbitraryLoadsInWebContent": true}
 	})
 }

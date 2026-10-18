@@ -94,6 +94,9 @@ impl Serialize for Info<'_> {
 		}
 		map.serialize_entry("NSHighResolutionCapable", &true)?;
 		map.serialize_entry("NSSupportsAutomaticGraphicsSwitching", &true)?;
+		// Only explicitly marked code-entry fields should receive security
+		// codes from Mail or Messages, never terminals or prose composers.
+		map.serialize_entry("NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", &true)?;
 		// Web views are a browser: they load plain `http://` from anywhere (dev
 		// servers on the network, tailnet names, sites without TLS), which App
 		// Transport Security refuses by default; the app's own `URLSession`

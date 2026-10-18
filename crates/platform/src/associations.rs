@@ -186,7 +186,8 @@ pub fn is_registered(app: &AppIdentity) -> bool {
 /// `public.folder` and an `NSServices` entry, `NSHighResolutionCapable`,
 /// `NSSupportsAutomaticGraphicsSwitching`, `LSMinimumSystemVersion` 13.0,
 /// and an `NSAppTransportSecurity` that lets web views load plain `http://`
-/// from anywhere, as a browser does.
+/// from anywhere, as a browser does. One-time-code AutoFill requires
+/// explicitly marked code-entry fields.
 pub fn info_plist(
 	app: &AppIdentity,
 	associations: &Associations,
