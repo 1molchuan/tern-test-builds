@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.4
+
 - Smoother animations that use less power
 
 ## 0.9.3
