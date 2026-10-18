@@ -12,6 +12,16 @@
 //! [`Node::version`] when the node's own props, text or child list changed,
 //! [`Node::subtree`] on the node and every ancestor for any change at or
 //! below it, so a renderer diffs by comparing stamps it stored.
+//!
+//! A node's `hovercard` prop (a node tree without ids, the floating card a
+//! renderer shows while the pointer rests on the node) stays a prop as sent,
+//! so snapshots carry it unchanged, and is also materialized as the node's
+//! **card** ([`Node::card`]): nodes with ids derived from their place in the
+//! tree, kept apart from the program's (ops never address them, they are in
+//! no child list) but found by [`Document::get`] and
+//! [`Document::children`] like any other, their parent the host. Each `set`
+//! of the prop derives the card again; a card node equal to the one before
+//! keeps its stamps, so a renderer redraws only what changed.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -26,6 +36,10 @@ pub(crate) const MAX_DEPTH: usize = 64;
 /// Retention weight of a node besides its id and props: the map entry, the
 /// struct and the view state a renderer keeps for it.
 const NODE_OVERHEAD: usize = 160;
+/// The prop holding a node's card tree (see the module docs).
+const CARD: &str = "hovercard";
+/// Most nodes one card materializes; the rest of its tree is left out.
+const MAX_CARD_NODES: usize = 4096;
 
 /// Declares [`Kind`] with its wire names.
 macro_rules! kinds {
@@ -166,6 +180,10 @@ pub struct Node {
 	nested:   Vec<(String, u64)>,
 	/// Retention weight of the node's own state (id, props, overhead).
 	weight:   usize,
+	/// The root of the card its `hovercard` prop describes, if any.
+	card:     Option<Arc<str>>,
+	/// A node of a card, not of the program's tree.
+	shadow:   bool,
 }
 
 impl Node {
@@ -213,6 +231,20 @@ impl Node {
 	#[must_use]
 	pub fn parent(&self) -> Option<&str> {
 		self.parent.as_deref()
+	}
+
+	/// The id of the root of the node's card (its `hovercard` tree, see
+	/// the module docs), while it has one.
+	#[must_use]
+	pub fn card(&self) -> Option<&str> {
+		self.card.as_deref()
+	}
+
+	/// Whether the node belongs to a card (see the module docs), not to the
+	/// program's tree.
+	#[must_use]
+	pub const fn is_card(&self) -> bool {
+		self.shadow
 	}
 
 	/// Stamp of the last change to the node's own props, text or child list.
@@ -368,6 +400,8 @@ pub struct Document {
 	root:      Arc<str>,
 	/// Every node by id.
 	nodes:     HashMap<Arc<str>, Node>,
+	/// Every card node by id (see the module docs).
+	cards:     HashMap<Arc<str>, Node>,
 	/// The focused node.
 	focus:     Option<Arc<str>>,
 	/// Whether a `suspend` op is in force.
@@ -402,6 +436,8 @@ impl Document {
 			received: 0,
 			nested:   Vec::new(),
 			weight:   0,
+			card:     None,
+			shadow:   false,
 		};
 		node.weight = weight_of(&node);
 		let weight = node.weight;
@@ -410,6 +446,7 @@ impl Document {
 		Self {
 			root,
 			nodes,
+			cards: HashMap::new(),
 			focus: None,
 			suspended: false,
 			stamp: 1,
@@ -427,15 +464,20 @@ impl Document {
 		&self.nodes[&self.root]
 	}
 
-	/// A node by id.
+	/// A node by id: one of the program's, else a card's ([`Node::card`]).
 	#[must_use]
 	pub fn get(&self, id: &str) -> Option<&Node> {
-		self.nodes.get(id)
+		self.nodes.get(id).or_else(|| self.cards.get(id))
 	}
 
 	/// The children of `node`, in order.
 	pub fn children<'a>(&'a self, node: &'a Node) -> impl Iterator<Item = &'a Node> + 'a {
-		node.children.iter().filter_map(|id| self.nodes.get(id))
+		let index = if node.shadow {
+			&self.cards
+		} else {
+			&self.nodes
+		};
+		node.children.iter().filter_map(|id| index.get(id))
 	}
 
 	/// The node that owns the caret and IME, if any.
@@ -480,10 +522,10 @@ impl Document {
 		self.scroll.as_ref()
 	}
 
-	/// The primary text of node `id`.
+	/// The primary text of node `id`, a card node included.
 	#[must_use]
 	pub fn node_text(&self, id: &str) -> Option<&str> {
-		self.nodes.get(id)?.props.get("text")?.as_str()
+		self.get(id)?.props.get("text")?.as_str()
 	}
 
 	/// The text of the `main` region in document order, one line per leaf
@@ -638,15 +680,15 @@ impl Document {
 		}
 	}
 
-	/// Every node, in no particular order.
+	/// Every node, cards' included, in no particular order.
 	pub(crate) fn nodes(&self) -> impl Iterator<Item = &Node> {
-		self.nodes.values()
+		self.nodes.values().chain(self.cards.values())
 	}
 
 	/// Moves every arrival time `delta` ms later (the host clock's epoch was
 	/// set after they arrived).
 	pub(crate) fn rebase_clock(&mut self, delta: u64) {
-		for node in self.nodes.values_mut() {
+		for node in self.nodes.values_mut().chain(self.cards.values_mut()) {
 			node.received = node.received.saturating_add(delta);
 			for (_, at) in &mut node.nested {
 				*at = at.saturating_add(delta);
@@ -672,7 +714,32 @@ impl Document {
 			assert!(node.subtree >= node.version, "{} stamps", node.id);
 		});
 		assert_eq!(reached, self.nodes.len(), "every node is reachable from the root");
-		assert_eq!(self.weight, self.nodes.values().map(|n| n.weight).sum::<usize>());
+		let mut carded = 0;
+		for host in self.nodes.values() {
+			assert!(host.card.is_none() || host.props.contains_key(CARD), "{} card", host.id);
+			let Some(root) = &host.card else { continue };
+			let root = &self.cards[root];
+			assert_eq!(root.parent.as_deref(), Some(host.id()), "parent of card {}", root.id);
+			self.walk(root, &mut |node| {
+				carded += 1;
+				assert!(node.shadow && node.card.is_none(), "{} is a plain card node", node.id);
+				for child in &node.children {
+					assert_eq!(self.cards[child].parent.as_deref(), Some(node.id()));
+				}
+				assert!(node.subtree >= node.version, "{} stamps", node.id);
+				assert!(host.subtree >= node.subtree, "{} stamped after its host", node.id);
+			});
+		}
+		assert_eq!(carded, self.cards.len(), "every card node is reachable from its host");
+		assert_eq!(
+			self.weight,
+			self
+				.nodes
+				.values()
+				.chain(self.cards.values())
+				.map(|n| n.weight)
+				.sum::<usize>()
+		);
 		assert_eq!(self.settled, self.nodes.values().filter(|n| n.settled).count());
 		if let Some(focus) = &self.focus {
 			assert!(self.nodes.contains_key(focus), "focus {focus} exists");
@@ -755,6 +822,9 @@ impl Document {
 				self.reweigh(&id);
 				self.unsettle(&id);
 				self.touch(&id);
+				if props.contains_key(CARD) {
+					self.sync_card(&id, self.stamp, now);
+				}
 				Ok(())
 			},
 			Some("text") => {
@@ -938,6 +1008,11 @@ impl Document {
 		let wire = wire.unwrap_or(&Value::Null);
 		self.build(wire, &parent, depth, &mut seen, &mut built, now)?;
 		let top = Arc::clone(&built[0].id);
+		let hosts: Vec<Arc<str>> = built
+			.iter()
+			.filter(|node| node.props.contains_key(CARD))
+			.map(|node| Arc::clone(&node.id))
+			.collect();
 		self
 			.nodes
 			.get_mut(&parent)
@@ -951,6 +1026,9 @@ impl Document {
 			node.subtree = stamp;
 			self.weight += node.weight;
 			self.nodes.insert(Arc::clone(&node.id), node);
+		}
+		for host in &hosts {
+			self.sync_card(host, stamp, now);
 		}
 		self.unsettle(&parent);
 		self.touch(&parent);
@@ -1066,6 +1144,8 @@ impl Document {
 			received: now,
 			nested,
 			weight: 0,
+			card: None,
+			shadow: false,
 		});
 		out[slot].weight = weight_of(&out[slot]);
 		match field("c") {
@@ -1083,6 +1163,58 @@ impl Document {
 			Some(_) => return Err("node without id".into()),
 		}
 		Ok(())
+	}
+
+	/// Derives node `host`'s card from its `hovercard` prop as it is now
+	/// (see the module docs), replacing the one before. A card node equal
+	/// to the one before under its id (kind, props and children) is kept
+	/// with its stamps and clocks; the others get `stamp`, as does every
+	/// node above a change.
+	fn sync_card(&mut self, host: &Arc<str>, stamp: u64, now: u64) {
+		let mut old = HashMap::new();
+		if let Some(root) = self.nodes.get_mut(host).and_then(|n| n.card.take()) {
+			self.take_card(&root, &mut old);
+		}
+		let depth = self.depth(host) + 1;
+		let mut built = Vec::new();
+		if let Some(wire) = self.nodes[host].props.get(CARD) {
+			card_nodes(wire, host, card_id(host), depth, now, &mut built);
+		}
+		// Children follow their parent in `built`: backwards, every child is
+		// stamped before its parent looks at it.
+		let mut stamped: HashMap<Arc<str>, u64> = HashMap::with_capacity(built.len());
+		for node in built.iter_mut().rev() {
+			let kept = old.get(&node.id).is_some_and(|o: &Node| {
+				o.kind == node.kind && o.props == node.props && o.children == node.children
+			});
+			if kept {
+				*node = old.remove(&node.id).expect("looked up");
+			} else {
+				node.version = stamp;
+			}
+			if !kept || node.children.iter().any(|c| stamped.get(c) == Some(&stamp)) {
+				node.subtree = stamp;
+			}
+			stamped.insert(Arc::clone(&node.id), node.subtree);
+		}
+		let root = built.first().map(|node| Arc::clone(&node.id));
+		for node in built {
+			self.weight += node.weight;
+			self.cards.insert(Arc::clone(&node.id), node);
+		}
+		self.nodes.get_mut(host).expect("looked up").card = root;
+	}
+
+	/// Takes card node `id` and its subtree out of the index into `out`.
+	fn take_card(&mut self, id: &str, out: &mut HashMap<Arc<str>, Node>) {
+		let Some((key, node)) = self.cards.remove_entry(id) else {
+			return;
+		};
+		self.weight -= node.weight;
+		for child in &node.children {
+			self.take_card(child, out);
+		}
+		out.insert(key, node);
 	}
 
 	/// The id of the node an op names, or the reference applier's
@@ -1171,6 +1303,9 @@ impl Document {
 		}
 		if self.focus.as_deref() == Some(id) {
 			self.focus = None;
+		}
+		if let Some(root) = &node.card {
+			self.take_card(root, &mut HashMap::new());
 		}
 		for child in &node.children {
 			self.unregister(child);
@@ -1329,6 +1464,81 @@ fn write_head(node: &Node, w: &mut Written) {
 		}
 	}
 	w.text.push(b'}');
+}
+
+/// The id of the root of node `host`'s card; its descendants' ids add
+/// `/<index>` for each step down (`pill::hovercard/0/2`).
+fn card_id(host: &str) -> Arc<str> {
+	Arc::from(format!("{host}::{CARD}"))
+}
+
+/// Appends card tree `wire` (`{k, p?, c?}`; `id` and `key` are ignored)
+/// as node `id` under `parent`, its descendants after it, to `out`. What
+/// is no node (no known kind, not an object), too deep or past
+/// [`MAX_CARD_NODES`] is left out with its subtree; a left-out child keeps
+/// its index in its siblings' ids.
+fn card_nodes(
+	wire: &Value,
+	parent: &Arc<str>,
+	id: Arc<str>,
+	depth: usize,
+	now: u64,
+	out: &mut Vec<Node>,
+) {
+	if depth > MAX_DEPTH || out.len() >= MAX_CARD_NODES {
+		return;
+	}
+	let Some(object) = wire.as_object() else {
+		return;
+	};
+	let Some(kind) = object
+		.get("k")
+		.and_then(Value::as_str)
+		.and_then(Kind::parse)
+	else {
+		return;
+	};
+	let props: Map<String, Value> = match object.get("p") {
+		Some(Value::Object(p)) => p
+			.iter()
+			.filter(|(_, v)| !v.is_null())
+			.map(|(k, v)| (k.clone(), v.clone()))
+			.collect(),
+		_ => Map::new(),
+	};
+	let nested = props
+		.iter()
+		.filter(|(_, v)| v.get("age").is_some_and(Value::is_number))
+		.map(|(k, _)| (k.clone(), now))
+		.collect();
+	let slot = out.len();
+	out.push(Node {
+		id: Arc::clone(&id),
+		kind,
+		props,
+		children: Vec::new(),
+		parent: Some(Arc::clone(parent)),
+		version: 0,
+		subtree: 0,
+		settled: false,
+		received: now,
+		nested,
+		weight: 0,
+		card: None,
+		shadow: true,
+	});
+	out[slot].weight = weight_of(&out[slot]);
+	let Some(Value::Array(children)) = object.get("c") else {
+		return;
+	};
+	for (i, child) in children.iter().enumerate() {
+		let child_id: Arc<str> = Arc::from(format!("{id}/{i}"));
+		let at = out.len();
+		card_nodes(child, &id, Arc::clone(&child_id), depth + 1, now, out);
+		if out.len() > at {
+			out[slot].children.push(child_id);
+		}
+	}
 }
 
 /// Appends `value` as JSON.

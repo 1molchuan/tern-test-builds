@@ -2023,3 +2023,94 @@ fn a_program_cannot_pick_surface_keys() {
 	assert!(errors.is_empty(), "{errors:?}");
 	assert!(s.surfaces().iter().any(|x| x.id() == "s2"));
 }
+
+#[test]
+fn a_hovercard_prop_becomes_a_card_kept_out_of_the_tree_and_diffed_on_replace() {
+	let mut s = screen(20, 8, 100, crate::SURFACE_BUDGET);
+	s.feed(&msg("o", &json!({"id": "s1"})));
+	s.feed(&msg("f", &regions()));
+	let card = |pct: u32| {
+		json!({"k": "col", "p": {"role": "omp.jobs.hovercard"}, "c": [
+			{"k": "text", "id": "ignored", "p": {"text": "bench"}},
+			{"k": "nope"},
+			{"k": "meter", "p": {"value": pct, "max": 100}},
+		]})
+	};
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 1, "ops": [
+			["add", "pill", "dock", null, {"id": "pill", "k": "text",
+				"p": {"text": "2 jobs", "hovercard": card(40)}}],
+		]}),
+	));
+	assert!(s.take_replies().is_empty());
+	let doc = doc_of(&s);
+	doc.check();
+	let pill = doc.get("pill").expect("pill");
+	assert!(pill.children().is_empty(), "the card is no child");
+	let root = doc.get(pill.card().expect("a card")).expect("its root");
+	assert_eq!(root.id(), "pill::hovercard");
+	assert_eq!(root.parent(), Some("pill"));
+	// Ids follow the tree; what is no node is left out, keeping its index.
+	let kids: Vec<&str> = doc.children(root).map(|n| n.id()).collect();
+	assert_eq!(kids, ["pill::hovercard/0", "pill::hovercard/2"]);
+	assert_eq!(doc.node_text("pill::hovercard/0"), Some("bench"));
+	let version = |id: &str| doc.get(id).expect("card node").version();
+	let (text_v, meter_v) = (version("pill::hovercard/0"), version("pill::hovercard/2"));
+	// The prop stays as sent: a snapshot carries it unchanged.
+	assert_eq!(doc.subtree_wire("pill").expect("pill")["p"]["hovercard"], card(40));
+
+	// Ops never reach card nodes.
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 2, "ops": [["set", "pill::hovercard/0", {"text": "x"}]]}),
+	));
+	let errors: Vec<Value> = messages(&s.take_replies())
+		.into_iter()
+		.filter(|(_, body)| body["ev"] == "error")
+		.map(|(_, body)| body["msg"].clone())
+		.collect();
+	assert_eq!(errors, [json!("unknown id pill::hovercard/0")]);
+	assert_eq!(doc_of(&s).node_text("pill::hovercard/0"), Some("bench"));
+
+	// Replacing it keeps the unchanged nodes' stamps and stamps the rest.
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 3, "ops": [["set", "pill", {"hovercard": card(55)}]]}),
+	));
+	let doc = doc_of(&s);
+	doc.check();
+	assert_eq!(doc.get("pill::hovercard/0").expect("text").version(), text_v, "unchanged");
+	let meter = doc.get("pill::hovercard/2").expect("meter");
+	assert!(meter.version() > meter_v, "changed");
+	assert_eq!(meter.prop("value"), Some(&json!(55)));
+	assert!(doc.get("pill").expect("pill").subtree() >= meter.subtree());
+
+	// A snapshot rebuilds it.
+	let saved = s.save();
+	let copy = Screen::restore(&saved, Config::default()).expect("restores");
+	let restored = copy.surfaces().iter().last().expect("s1").doc();
+	restored.check();
+	assert_eq!(
+		restored
+			.get("pill::hovercard/2")
+			.expect("meter")
+			.prop("value"),
+		Some(&json!(55))
+	);
+
+	// `null` takes it away, and so does deleting its host.
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 4, "ops": [["set", "pill", {"hovercard": null}]]})));
+	let doc = doc_of(&s);
+	doc.check();
+	assert_eq!(doc.get("pill").expect("pill").card(), None);
+	assert!(doc.get("pill::hovercard").is_none());
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "s1", "s": 5, "ops": [["set", "pill", {"hovercard": card(1)}]]}),
+	));
+	s.feed(&msg("f", &json!({"sf": "s1", "s": 6, "ops": [["del", "pill"]]})));
+	let doc = doc_of(&s);
+	doc.check();
+	assert!(doc.get("pill::hovercard/2").is_none());
+}
