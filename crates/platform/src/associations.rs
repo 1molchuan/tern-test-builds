@@ -186,8 +186,7 @@ pub fn is_registered(app: &AppIdentity) -> bool {
 /// `public.folder` and an `NSServices` entry, `NSHighResolutionCapable`,
 /// `NSSupportsAutomaticGraphicsSwitching`, `LSMinimumSystemVersion` 13.0,
 /// and an `NSAppTransportSecurity` that lets web views load plain `http://`
-/// from this machine (`localhost`, its subdomains, IP addresses) and the
-/// local network (unqualified names, `.local`).
+/// from anywhere, as a browser does.
 pub fn info_plist(
 	app: &AppIdentity,
 	associations: &Associations,

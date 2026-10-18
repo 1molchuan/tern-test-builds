@@ -26,6 +26,10 @@ versions (`src/changelog.rs`).
 
 - Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo
 
+### Fixed
+
+- Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
+
 ## 0.9.4
 
 - Smoother animations that use less power

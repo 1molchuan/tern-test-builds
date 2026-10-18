@@ -95,13 +95,7 @@ fn base_info() -> Value {
 		"LSMinimumSystemVersion": "13.0",
 		"NSHighResolutionCapable": true,
 		"NSSupportsAutomaticGraphicsSwitching": true,
-		"NSAppTransportSecurity": {
-			"NSAllowsLocalNetworking": true,
-			"NSExceptionDomains": {"localhost": {
-				"NSIncludesSubdomains": true,
-				"NSExceptionAllowsInsecureHTTPLoads": true
-			}}
-		}
+		"NSAppTransportSecurity": {"NSAllowsArbitraryLoadsInWebContent": true}
 	})
 }
 

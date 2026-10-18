@@ -94,16 +94,12 @@ impl Serialize for Info<'_> {
 		}
 		map.serialize_entry("NSHighResolutionCapable", &true)?;
 		map.serialize_entry("NSSupportsAutomaticGraphicsSwitching", &true)?;
-		// Web views load plain `http://` dev servers on this machine and the local
-		// network. App Transport Security refuses `app.localhost` (loopback per
-		// RFC 6761) without the `localhost` exception; `NSAllowsLocalNetworking`
-		// keeps IP addresses, `.local` and unqualified names allowed on the macOS
-		// versions Apple documents as blocking them by default.
+		// Web views are a browser: they load plain `http://` from anywhere (dev
+		// servers on the network, tailnet names, sites without TLS), which App
+		// Transport Security refuses by default; the app's own `URLSession`
+		// connections keep its restrictions.
 		map.serialize_entry("NSAppTransportSecurity", &TransportSecurity {
-			local_networking: true,
-			exceptions:       LocalDomains {
-				localhost: Localhost { subdomains: true, insecure_http: true },
-			},
+			arbitrary_web_content: true,
 		})?;
 		for (key, reason) in self.app.usage {
 			map.serialize_entry(key, reason)?;
@@ -166,23 +162,8 @@ where
 
 #[derive(Serialize)]
 struct TransportSecurity {
-	#[serde(rename = "NSAllowsLocalNetworking")]
-	local_networking: bool,
-	#[serde(rename = "NSExceptionDomains")]
-	exceptions:       LocalDomains,
-}
-
-#[derive(Serialize)]
-struct LocalDomains {
-	localhost: Localhost,
-}
-
-#[derive(Serialize)]
-struct Localhost {
-	#[serde(rename = "NSIncludesSubdomains")]
-	subdomains:    bool,
-	#[serde(rename = "NSExceptionAllowsInsecureHTTPLoads")]
-	insecure_http: bool,
+	#[serde(rename = "NSAllowsArbitraryLoadsInWebContent")]
+	arbitrary_web_content: bool,
 }
 
 #[derive(Serialize)]
