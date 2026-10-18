@@ -8,6 +8,15 @@
 //! center (a line or arrow about its start), like Procreate's `QuickShape`.
 //! A figure may join the stroke drawn just before (two L strokes make a
 //! rectangle), replacing that stroke too.
+//!
+//! A pen stroke that scratches out ink ([`recognize::is_scratch_out`]: a
+//! tight back-and-forth scribble covering strokes) erases the ink it covers
+//! instead of drawing, as one undo step; the doomed ink fades while the
+//! scribble is drawn. A scribble over nothing stays ink.
+//!
+//! While no button is down, a hovering pen or mouse shows the nib's
+//! footprint where it would draw: a faint dot of the ink, or the
+//! highlighter's chisel.
 
 use glam::DVec2;
 use stencil_ui::{Cursor, Key, Modifiers, PointerType};
@@ -17,14 +26,24 @@ use super::{
 	geo::{Draft, stroke},
 };
 use crate::{
-	editor::{Core, Pointer},
+	editor::{Core, Pointer, WIDTHS},
+	geom::Rect,
 	ink::{self, Drawing, Sample},
-	model::{Arrow, Change, Geo, Head, Heads, Id, Kind, Label, Line, Op, Pen, Route, Terminal},
+	model::{
+		Arrow, Change, Color, Form, Geo, Head, Heads, Id, Kind, Label, Line, Op, Pen, Route, Terminal,
+	},
+	overlay::{Tip, TipKind},
 	recognize::{self, HoldState, MOVE_EPSILON_PX, MULTI_STROKE_MS},
 };
 
-/// Opacity of the figure a held stroke would become.
-const GHOST_ALPHA: f32 = 0.35;
+/// Opacity of the figure a held stroke would become, drawn over the ink.
+const GHOST_ALPHA: f32 = 0.9;
+/// How far the held ink fades under the ghost as the hold runs out: from
+/// opaque to 0.3.
+const WET_FADE: f32 = 0.7;
+/// A stroke in progress is checked for a scratch-out every this many
+/// samples.
+const SCRATCH_EVERY: usize = 4;
 
 /// Pressure ink and the highlighter, with hold-to-snap recognition.
 #[derive(Debug)]
@@ -38,12 +57,16 @@ pub struct Draw {
 /// The stroke being drawn.
 #[derive(Debug)]
 struct Stroke {
-	drawing: Drawing,
+	drawing:   Drawing,
 	/// What the current hold recognized (`Some(None)`: nothing).
 	#[expect(clippy::option_option, reason = "not yet recognized vs recognized nothing")]
-	ghost:   Option<Option<Figure>>,
+	ghost:     Option<Option<Figure>>,
 	/// The figure the stroke became, following the pen until it lifts.
-	snapped: Option<Snap>,
+	snapped:   Option<Snap>,
+	/// The ink the stroke would scratch out, faded while it is drawn.
+	scratched: Vec<Id>,
+	/// When the pen went down, ms.
+	start:     f64,
 }
 
 /// A recognized figure, ready to create.
@@ -116,6 +139,7 @@ impl Draw {
 					core.overlay.previews.clear();
 				}
 				core.overlay.progress = None;
+				core.overlay.wet_fade = 0.0;
 			},
 			HoldState::Arc(progress) => {
 				core.overlay.progress = stroke.drawing.tip().map(|tip| (tip, progress));
@@ -124,6 +148,7 @@ impl Draw {
 					.get_or_insert_with(|| figure(core, &stroke.drawing, previous.as_ref(), time));
 				if let Some(figure) = ghost {
 					core.overlay.previews = vec![figure.draft.preview(GHOST_ALPHA)];
+					core.overlay.wet_fade = WET_FADE * progress;
 				}
 			},
 			HoldState::Fire => {
@@ -133,8 +158,9 @@ impl Draw {
 				if let Some(figure) = ghost.take() {
 					let grab = stroke.drawing.tip().unwrap_or(figure.anchor);
 					core.overlay.wet = None;
+					core.overlay.wet_fade = 0.0;
 					core.overlay.progress = None;
-					core.overlay.previews = vec![figure.draft.preview(1.0)];
+					super::arrow::show_bound(core, &figure.draft);
 					core.overlay.hidden.extend(figure.replaces);
 					stroke.snapped = Some(Snap {
 						kind: figure.draft.kind().clone(),
@@ -151,14 +177,33 @@ impl Draw {
 		self.pen == Pen::Ink
 	}
 
-	/// Commits the stroke (or the figure it became) as one undo step.
+	/// Commits the stroke (or the figure it became, or the ink it scratches
+	/// out) as one undo step.
 	fn commit(&mut self, core: &mut Core, time: f64) {
 		let Some(stroke) = self.stroke.take() else {
 			return;
 		};
 		Self::clear(core, stroke.snapped.as_ref());
-		if let Some(snap) = stroke.snapped {
+		core
+			.overlay
+			.faded
+			.retain(|id| !stroke.scratched.contains(id));
+		if let Some(mut snap) = stroke.snapped {
+			// A snapped arrow (or a line between two shapes) connects them.
+			super::arrow::bind_figure(core, &mut snap.figure.draft);
 			snap.figure.draft.create(core, snap.figure.replaces, false);
+			self.previous = None;
+			return;
+		}
+		let victims = if self.pen == Pen::Ink {
+			scratched(core, &stroke.drawing, time - stroke.start)
+		} else {
+			Vec::new()
+		};
+		if !victims.is_empty() {
+			core.mark();
+			core.delete(&victims);
+			core.mark();
 			self.previous = None;
 			return;
 		}
@@ -177,12 +222,59 @@ impl Draw {
 	/// Clears what the stroke drew over the document.
 	fn clear(core: &mut Core, snapped: Option<&Snap>) {
 		core.overlay.wet = None;
+		core.overlay.wet_fade = 0.0;
 		core.overlay.progress = None;
 		core.overlay.previews.clear();
+		core.overlay.targets.clear();
 		if let Some(replaced) = snapped.and_then(|s| s.figure.replaces) {
 			core.overlay.hidden.retain(|&id| id != replaced);
 		}
 	}
+}
+
+/// The ink strokes the stroke being drawn (for `ms` so far) scratches out
+/// (none unless it is a scratch-out): unlocked ones whose center line lies
+/// mostly under it.
+fn scratched(core: &Core, drawing: &Drawing, ms: f64) -> Vec<Id> {
+	let points: Vec<DVec2> = drawing.points().collect();
+	if !recognize::is_scratch_out(&points, ms, core.camera.zoom) {
+		return Vec::new();
+	}
+	let Some(area) = Rect::from_points(points.iter().copied()) else {
+		return Vec::new();
+	};
+	let margin = f64::from(drawing.params().size) * 0.5;
+	let mut near = Vec::new();
+	core.doc.query(area.inflate(margin), &mut near);
+	near.retain(|&id| {
+		let Some(Kind::Ink(stroke)) = core.doc.shape(id).map(|s| &s.kind) else {
+			return false;
+		};
+		if core.locked(id) {
+			return false;
+		}
+		let to_page = core.doc.transform(id);
+		let line: Vec<DVec2> = ink::centerline(stroke)
+			.into_iter()
+			.map(|p| to_page.transform_point2(p))
+			.collect();
+		recognize::covers(&points, &line, margin)
+	});
+	near
+}
+
+/// The outline width step ([`WIDTHS`]) nearest (by ratio) the ink's width
+/// at an ordinary touch: the figure keeps the weight of the ink that drew
+/// it.
+fn width_of(drawing: &Drawing) -> f32 {
+	let ink = (2.0 * drawing.params().nib()).max(f64::MIN_POSITIVE);
+	WIDTHS
+		.into_iter()
+		.min_by(|a, b| {
+			let off = |w: f32| (f64::from(w) / ink).ln().abs();
+			off(*a).total_cmp(&off(*b))
+		})
+		.unwrap_or(WIDTHS[1])
 }
 
 /// The ink drawing input of a device.
@@ -210,7 +302,7 @@ fn figure(
 		None => recognize::recognize(&[&points]),
 	}?;
 	let replaces = previous.filter(|_| found.strokes == 2).map(|p| p.id);
-	let line = stroke(core);
+	let line = crate::model::Stroke { width: width_of(drawing), ..stroke(core) };
 	let (kind, center) = match found.kind {
 		recognize::Kind::Geo { form, w, h } => {
 			let label = Label { text: String::new(), style: core.style.text };
@@ -221,33 +313,67 @@ fn figure(
 			Kind::Line(Line { start: DVec2::ZERO, end, stroke: line, heads: Heads::default() }),
 			DVec2::ZERO,
 		),
-		recognize::Kind::Arrow { end } => {
+		recognize::Kind::Arrow { end, double } => {
 			let heads = core.style.heads;
-			let heads = Heads {
-				end: if heads.end == Head::None {
+			let tip = if heads.end == Head::None {
+				Head::Open
+			} else {
+				heads.end
+			};
+			let tail = if double && heads.start == Head::None {
+				tip
+			} else {
+				heads.start
+			};
+			let heads = Heads { start: tail, end: tip, ..heads };
+			(Kind::Arrow(connector(end, Route::Straight, None, line, heads)), DVec2::ZERO)
+		},
+		recognize::Kind::Elbow { end, bend, head } => {
+			let heads = core.style.heads;
+			// Headless unless the stroke hooked its end.
+			let heads = if head {
+				let tip = if heads.end == Head::None {
 					Head::Open
 				} else {
 					heads.end
-				},
-				..heads
+				};
+				Heads { start: Head::None, end: tip, ..heads }
+			} else {
+				Heads { start: Head::None, end: Head::None, ..heads }
 			};
-			let arrow = Arrow {
-				start: Terminal { point: DVec2::ZERO, bind: None },
-				end: Terminal { point: end, bind: None },
-				route: Route::Straight,
-				bend: None,
-				waypoints: Vec::new(),
-				stroke: line,
-				heads,
-				label: String::new(),
-			};
-			(Kind::Arrow(arrow), DVec2::ZERO)
+			let bend = Some(DVec2::new(bend, 0.0));
+			(Kind::Arrow(connector(end, Route::Elbow, bend, line, heads)), DVec2::ZERO)
+		},
+		recognize::Kind::Curve { points } => {
+			let points = points.to_vec();
+			let curve = crate::model::Curve { points, closed: false, stroke: line, fill: None };
+			(Kind::Curve(curve), DVec2::ZERO)
 		},
 	};
 	let mut draft = Draft::new(core, kind, found.origin);
 	draft.rotation = found.rotation;
 	let anchor = found.origin + DVec2::from_angle(found.rotation).rotate(center);
 	Some(Figure { draft, replaces, anchor })
+}
+
+/// An unbound arrow from the local origin to `end`.
+const fn connector(
+	end: DVec2,
+	route: Route,
+	bend: Option<DVec2>,
+	stroke: crate::model::Stroke,
+	heads: Heads,
+) -> Arrow {
+	Arrow {
+		start: Terminal { point: DVec2::ZERO, bind: None },
+		end: Terminal { point: end, bind: None },
+		route,
+		bend,
+		waypoints: Vec::new(),
+		stroke,
+		heads,
+		label: String::new(),
+	}
 }
 
 /// `kind` scaled by `s` about its local origin.
@@ -265,16 +391,94 @@ fn scaled(kind: &Kind, s: f64) -> Kind {
 		Kind::Arrow(arrow) => {
 			arrow.start.point *= s;
 			arrow.end.point *= s;
+			if let Some(bend) = &mut arrow.bend {
+				*bend *= s;
+			}
+		},
+		Kind::Curve(curve) => {
+			for p in &mut curve.points {
+				*p *= s;
+			}
 		},
 		_ => {},
 	}
 	kind
 }
 
+/// Shift turns a figure following the pen in steps of this…
+const TURN_STEP: f64 = std::f64::consts::PI / 12.0;
+/// …and without it, the figure clings to every eighth turn within this.
+const TURN_MAGNET: f64 = 4.0 * std::f64::consts::PI / 180.0;
+
+/// `angle` (radians) snapped: to the nearest [`TURN_STEP`] with `steps`,
+/// else to the nearest eighth turn when within [`TURN_MAGNET`] of it.
+fn snap_angle(angle: f64, steps: bool) -> f64 {
+	let step = if steps {
+		TURN_STEP
+	} else {
+		std::f64::consts::FRAC_PI_4
+	};
+	let nearest = (angle / step).round() * step;
+	if steps || (angle - nearest).abs() <= TURN_MAGNET {
+		nearest
+	} else {
+		angle
+	}
+}
+
+/// Which way a figure faces in its own frame: a line's, arrow's or arc's
+/// direction from its first end to its last; zero for box shapes.
+fn heading(kind: &Kind) -> f64 {
+	let chord = match kind {
+		Kind::Line(line) => line.end - line.start,
+		Kind::Arrow(arrow) => arrow.end.point - arrow.start.point,
+		Kind::Curve(curve) => match (curve.points.first(), curve.points.last()) {
+			(Some(&a), Some(&b)) => b - a,
+			_ => DVec2::X,
+		},
+		_ => DVec2::X,
+	};
+	if chord == DVec2::ZERO {
+		0.0
+	} else {
+		chord.to_angle()
+	}
+}
+
+/// `kind`'s perfect form (Shift): a square, circle, 1:1 diamond, or a
+/// regular triangle, hexagon or star, grown from its box's longer side.
+/// Other kinds stay as they are.
+fn perfect(mut kind: Kind) -> Kind {
+	let Kind::Geo(geo) = &mut kind else {
+		return kind;
+	};
+	// Width over height of the perfect form.
+	let aspect = match geo.form {
+		Form::Rect | Form::Ellipse | Form::Diamond => 1.0,
+		Form::Triangle | Form::Hexagon => 2.0 / 3.0_f64.sqrt(),
+		Form::Star => {
+			use std::f64::consts::PI;
+			2.0 * (0.1 * PI).cos() / (1.0 + (0.2 * PI).cos())
+		},
+		Form::Parallelogram | Form::Cylinder | Form::Pill | Form::Bracket | Form::Brace => {
+			return kind;
+		},
+	};
+	let (w, h) = (geo.w.abs(), geo.h.abs());
+	if w > h * aspect {
+		geo.h = (w / aspect).copysign(geo.h);
+	} else {
+		geo.w = (h * aspect).copysign(geo.w);
+	}
+	kind
+}
+
 impl Snap {
 	/// Scales and turns the figure about its anchor so the point the pen
-	/// held follows it to `page`.
-	fn follow(&mut self, core: &Core, page: DVec2) {
+	/// held follows it to `page`: its heading clings to every eighth turn,
+	/// and with Shift (`mods`) turns in 15° steps and takes its perfect
+	/// form ([`perfect`]).
+	fn follow(&mut self, core: &Core, page: DVec2, mods: Modifiers) {
 		let anchor = self.figure.anchor;
 		let (from, to) = (self.grab - anchor, page - anchor);
 		self.free |= core
@@ -286,43 +490,57 @@ impl Snap {
 			return;
 		}
 		let scale = to.length() / from.length();
-		let turn = DVec2::from_angle(to.to_angle() - from.to_angle());
+		let facing = self.rotation + to.to_angle() - from.to_angle() + heading(&self.kind);
+		let rotation = snap_angle(facing, mods.shift) - heading(&self.kind);
+		let turn = DVec2::from_angle(rotation - self.rotation);
+		let kind = scaled(&self.kind, scale);
+		let kind = if mods.shift { perfect(kind) } else { kind };
 		let draft = &mut self.figure.draft;
-		draft.origin = anchor + turn.rotate(self.origin - anchor) * scale;
-		draft.rotation = self.rotation + turn.to_angle();
-		*draft.kind_mut() = scaled(&self.kind, scale);
+		draft.rotation = rotation;
+		draft.origin = match &kind {
+			// Box shapes stay centered on the anchor as they change shape.
+			Kind::Geo(geo) => {
+				anchor - DVec2::from_angle(rotation).rotate(DVec2::new(geo.w, geo.h) * 0.5)
+			},
+			_ => anchor + turn.rotate(self.origin - anchor) * scale,
+		};
+		*draft.kind_mut() = kind;
 	}
 }
 
 impl Gesture for Draw {
 	fn down(&mut self, core: &mut Core, input: Input<'_>) {
 		self.cancel_stroke(core);
-		let size = match self.pen {
-			Pen::Ink => core.style.ink,
-			Pen::Highlighter => core.style.highlighter,
-		};
+		core.overlay.tip = None;
 		let p = input.pointer;
-		let color = match self.pen {
-			Pen::Ink => core.style.color,
-			Pen::Highlighter => core.style.marker,
-		};
+		let (size, color) = self.nib(core);
 		let mut drawing = Drawing::new(self::input(p.device), self.pen, size, color);
 		Self::feed(core, &mut drawing, p, input.page);
-		self.stroke = Some(Stroke { drawing, ghost: None, snapped: None });
+		self.stroke =
+			Some(Stroke { drawing, ghost: None, snapped: None, scratched: Vec::new(), start: p.time });
 		self.hold(core, p.time);
 	}
 
 	fn moved(&mut self, core: &mut Core, input: Input<'_>) {
+		if self.stroke.is_none() {
+			self.hover(core, input);
+			return;
+		}
 		let Some(stroke) = &mut self.stroke else {
 			return;
 		};
 		if let Some(snap) = &mut stroke.snapped {
-			snap.follow(core, input.page);
-			core.overlay.previews = vec![snap.figure.draft.preview(1.0)];
+			snap.follow(core, input.page, input.pointer.mods);
+			super::arrow::show_bound(core, &snap.figure.draft);
 			return;
 		}
 		Self::feed(core, &mut stroke.drawing, input.pointer, input.page);
 		self.hold(core, input.pointer.time);
+		if self.pen == Pen::Ink
+			&& let Some(stroke) = &mut self.stroke
+		{
+			Self::scratch(core, stroke, input.pointer.time);
+		}
 	}
 
 	fn up(&mut self, core: &mut Core, input: Input<'_>) {
@@ -333,7 +551,7 @@ impl Gesture for Draw {
 			return;
 		};
 		if let Some(snap) = &mut stroke.snapped {
-			snap.follow(core, input.page);
+			snap.follow(core, input.page, p.mods);
 		} else {
 			let zoom = core.camera.zoom;
 			let sample = Sample { pos: input.page, pressure: p.pressure, time_ms: p.time };
@@ -344,6 +562,10 @@ impl Gesture for Draw {
 			}
 		}
 		self.commit(core, p.time);
+		if p.device == PointerType::Mouse {
+			// The mouse stays where it let go: its tip shows again.
+			self.hover(core, input);
+		}
 	}
 
 	fn cancel(&mut self, core: &mut Core) {
@@ -381,6 +603,55 @@ impl Draw {
 	fn cancel_stroke(&mut self, core: &mut Core) {
 		if let Some(stroke) = self.stroke.take() {
 			Self::clear(core, stroke.snapped.as_ref());
+			core
+				.overlay
+				.faded
+				.retain(|id| !stroke.scratched.contains(id));
+		}
+	}
+
+	/// The chosen size and color of the tool's ink.
+	const fn nib(&self, core: &Core) -> (f32, Color) {
+		match self.pen {
+			Pen::Ink => (core.style.ink, core.style.color),
+			Pen::Highlighter => (core.style.highlighter, core.style.marker),
+		}
+	}
+
+	/// Shows where and how big a press of the hovering pointer would mark
+	/// (fingers never hover).
+	fn hover(&self, core: &mut Core, input: Input<'_>) {
+		let device = input.pointer.device;
+		if device == PointerType::Touch {
+			return;
+		}
+		let (size, color) = self.nib(core);
+		let kind = match self.pen {
+			Pen::Ink => TipKind::Nib(color),
+			Pen::Highlighter => TipKind::Marker(color),
+		};
+		let radius = ink::params(self::input(device), self.pen, size).nib();
+		core.overlay.tip = Some(Tip { at: input.page, radius, kind });
+	}
+
+	/// Fades the ink the stroke would scratch out by `now` (checked every
+	/// few samples) and brings back what it no longer would.
+	fn scratch(core: &mut Core, stroke: &mut Stroke, now: f64) {
+		if stroke.snapped.is_none() && !stroke.drawing.len().is_multiple_of(SCRATCH_EVERY) {
+			return;
+		}
+		let victims = if stroke.snapped.is_none() {
+			scratched(core, &stroke.drawing, now - stroke.start)
+		} else {
+			Vec::new()
+		};
+		if victims != stroke.scratched {
+			core
+				.overlay
+				.faded
+				.retain(|id| !stroke.scratched.contains(id));
+			core.overlay.faded.extend(&victims);
+			stroke.scratched = victims;
 		}
 	}
 }
@@ -552,8 +823,12 @@ mod tests {
 		assert_eq!(ghost.alpha, GHOST_ALPHA);
 		assert!(matches!(ghost.shape.kind, Kind::Geo(Geo { form: Form::Rect, .. })));
 		assert!(core.overlay.wet.is_some(), "the ink stays until the snap");
+		let fade = core.overlay.wet_fade;
+		assert!(fade > 0.0 && fade < WET_FADE, "the ink fades under the ghost: {fade}");
+		tick(&mut tool, &mut core, end + 400.0);
+		assert!(core.overlay.wet_fade > fade, "fading on as the ring fills");
 		assert!(!tick(&mut tool, &mut core, end + 520.0), "snapped: no more ticks");
-		assert!(core.overlay.wet.is_none());
+		assert!(core.overlay.wet.is_none() && core.overlay.wet_fade == 0.0);
 		assert_eq!(core.overlay.previews[0].alpha, 1.0);
 		assert!(shapes(&core).is_empty(), "the figure commits on release");
 		feed(&mut tool, &mut core, 'u', &pen(100.0, 102.0, end + 530.0));
@@ -564,7 +839,9 @@ mod tests {
 		assert_eq!(geo.form, Form::Rect);
 		assert!((geo.w - 200.0).abs() < 12.0 && (geo.h - 120.0).abs() < 12.0, "{geo:?}");
 		assert_eq!(geo.fill, None);
-		assert_eq!(geo.stroke, super::stroke(&core));
+		// Size-4 pen ink is 4.7 wide at an ordinary touch: the 4 step.
+		let expected = crate::model::Stroke { width: 4.0, ..super::stroke(&core) };
+		assert_eq!(geo.stroke, expected, "the ink's weight, the style's color and dash");
 		assert_eq!(core.outbox.len(), 1, "one step");
 		assert!(core.overlay.previews.is_empty());
 	}
@@ -689,5 +966,308 @@ mod tests {
 		assert!(core.overlay.wet.is_none() && core.overlay.previews.is_empty());
 		feed(&mut tool, &mut core, 'u', &pen(100.0, 102.0, 1000.0));
 		assert!(shapes(&core).is_empty() && core.outbox.is_empty());
+	}
+
+	/// A handwritten-looking pen stroke from x 110 to 238 waving about
+	/// `y`, committed; its id.
+	fn word(core: &mut Core, y: f64) -> Id {
+		let points: Arc<[crate::model::InkPoint]> = (0..=32)
+			.map(|i| crate::model::InkPoint {
+				x:        i as f32 * 4.0,
+				y:        (i as f32 * 0.5).sin() * 6.0,
+				pressure: 0.5,
+			})
+			.collect();
+		let stroke =
+			ink::params(ink::Input::Pen, Pen::Ink, 4.0).ink(Pen::Ink, core.style.color, points);
+		let shape = core.new_shape(Kind::Ink(stroke), DVec2::new(110.0, y));
+		let id = shape.id;
+		core.commit(Change::from(Op::Put(shape)));
+		core.mark();
+		core.outbox.clear();
+		id
+	}
+
+	/// A tight zigzag scratching out the box x 100–254, y 100–160.
+	fn scratch() -> Vec<DVec2> {
+		let corners: Vec<DVec2> = (0..12)
+			.map(|i| {
+				let y = if i % 2 == 0 { 100.0 } else { 160.0 };
+				DVec2::new(100.0 + 14.0 * f64::from(i), y)
+			})
+			.collect();
+		path(&corners)
+	}
+
+	/// Draws `points` and lifts.
+	fn draw(tool: &mut Draw, core: &mut Core, points: &[DVec2]) {
+		let end = stroke(tool, core, points, 0.0);
+		let last = points[points.len() - 1];
+		feed(tool, core, 'u', &pen(last.x, last.y, end + 8.0));
+	}
+
+	#[test]
+	fn a_scratch_out_erases_the_ink_under_it_and_itself_in_one_step() {
+		let mut core = core();
+		let word = word(&mut core, 130.0);
+		let spared = self::word(&mut core, 400.0);
+		let mut tool = Draw::new(Pen::Ink);
+		let points = scratch();
+		let end = stroke(&mut tool, &mut core, &points, 0.0);
+		assert_eq!(core.overlay.faded, vec![word], "the doomed ink fades while scratching");
+		let last = points[points.len() - 1];
+		feed(&mut tool, &mut core, 'u', &pen(last.x, last.y, end + 8.0));
+		let left: Vec<Id> = shapes(&core).iter().map(|s| s.id).collect();
+		assert_eq!(left, vec![spared], "the word and the scratch are gone");
+		assert!(core.overlay.faded.is_empty() && core.overlay.wet.is_none());
+		assert!(core.undo());
+		assert_eq!(shapes(&core).len(), 2, "one undo step brings the word back");
+	}
+
+	#[test]
+	fn a_scratch_out_over_nothing_stays_ink() {
+		let mut core = core();
+		let spared = word(&mut core, 400.0);
+		let mut tool = Draw::new(Pen::Ink);
+		draw(&mut tool, &mut core, &scratch());
+		let kinds: Vec<(Id, bool)> = shapes(&core)
+			.iter()
+			.map(|s| (s.id, matches!(s.kind, Kind::Ink(_))))
+			.collect();
+		assert_eq!(kinds.len(), 2, "the scribble is ink: {kinds:?}");
+		assert!(kinds.contains(&(spared, true)));
+	}
+
+	#[test]
+	fn handwriting_over_ink_never_erases_it() {
+		// A cursive "mmm": humps that all run the same way.
+		let humps: Vec<DVec2> = (0..=45)
+			.map(|i| {
+				let x = f64::from(i) * 2.0;
+				DVec2::new(110.0 + x, 136.0 - (std::f64::consts::PI * x / 30.0).sin().abs() * 30.0)
+			})
+			.collect();
+		// A "w": four passes.
+		let w = path(&[
+			DVec2::new(110.0, 100.0),
+			DVec2::new(125.0, 160.0),
+			DVec2::new(140.0, 110.0),
+			DVec2::new(155.0, 160.0),
+			DVec2::new(170.0, 100.0),
+		]);
+		for letters in [humps, w] {
+			let mut core = core();
+			let word = word(&mut core, 130.0);
+			let mut tool = Draw::new(Pen::Ink);
+			draw(&mut tool, &mut core, &letters);
+			assert!(core.overlay.faded.is_empty());
+			let left = shapes(&core);
+			assert_eq!(left.len(), 2, "the letters are ink");
+			assert!(left.iter().any(|s| s.id == word), "the word survives");
+		}
+	}
+
+	#[test]
+	fn slow_hatching_over_ink_never_erases_it() {
+		let mut core = core();
+		let word = word(&mut core, 130.0);
+		let mut tool = Draw::new(Pen::Ink);
+		// The scratch-out's path at a shading pace: 40 ms a sample.
+		let points = scratch();
+		let mut time = 0.0;
+		for (i, p) in points.iter().enumerate() {
+			time = 40.0 * i as f64;
+			feed(&mut tool, &mut core, if i == 0 { 'd' } else { 'm' }, &pen(p.x, p.y, time));
+		}
+		assert!(core.overlay.faded.is_empty(), "nothing fades");
+		let last = points[points.len() - 1];
+		feed(&mut tool, &mut core, 'u', &pen(last.x, last.y, time + 40.0));
+		let left = shapes(&core);
+		assert_eq!(left.len(), 2, "the hatching is ink");
+		assert!(left.iter().any(|s| s.id == word), "the word survives");
+	}
+
+	#[test]
+	fn a_star_drawn_over_ink_never_erases_it() {
+		use std::f64::consts::{FRAC_PI_2, TAU};
+		// A pentagram's passes turn back sharply, but it closes on itself.
+		let center = DVec2::new(174.0, 130.0);
+		let corners: Vec<DVec2> = (0..=5)
+			.map(|k| center + DVec2::from_angle(-FRAC_PI_2 + f64::from(k) * 0.8 * TAU) * 70.0)
+			.collect();
+		let star = path(&corners);
+		assert!(!recognize::is_scratch_out(&star, 0.0, 1.0));
+		let mut core = core();
+		let word = word(&mut core, 130.0);
+		let mut tool = Draw::new(Pen::Ink);
+		draw(&mut tool, &mut core, &star);
+		let left = shapes(&core);
+		assert_eq!(left.len(), 2, "the star is drawn: {left:?}");
+		assert!(left.iter().any(|s| s.id == word), "the word survives");
+	}
+
+	#[test]
+	fn a_hovering_pen_shows_its_nib_until_it_draws() {
+		let mut core = core();
+		core.style.ink = 4.0;
+		let mut tool = Draw::new(Pen::Ink);
+		let hover = Pointer { pressure: 0.0, ..pen(50.0, 60.0, 0.0) };
+		feed(&mut tool, &mut core, 'm', &hover);
+		let tip = core.overlay.tip.expect("the nib shows");
+		assert_eq!((tip.at, tip.kind), (DVec2::new(50.0, 60.0), TipKind::Nib(core.style.color)));
+		assert!((tip.radius - 2.35).abs() < 0.01, "an average touch's width: {}", tip.radius);
+		feed(&mut tool, &mut core, 'd', &pen(50.0, 60.0, 8.0));
+		assert!(core.overlay.tip.is_none(), "hidden while drawing");
+		feed(&mut tool, &mut core, 'm', &pen(90.0, 60.0, 16.0));
+		assert!(core.overlay.tip.is_none());
+		feed(&mut tool, &mut core, 'u', &pen(90.0, 60.0, 24.0));
+		assert!(core.overlay.tip.is_none(), "a lifted pen shows it again when it hovers");
+
+		let mut marker = Draw::new(Pen::Highlighter);
+		feed(&mut marker, &mut core, 'm', &mouse(70.0, 80.0, 30.0));
+		let tip = core.overlay.tip.expect("the chisel shows");
+		assert_eq!(tip.kind, TipKind::Marker(core.style.marker));
+		let width = f64::from(core.style.highlighter * ink::HIGHLIGHTER_SCALE);
+		assert!((tip.radius * 2.0 - width).abs() < 1e-6, "as wide as the stroke");
+	}
+
+	/// Draws `corners` with the pen, holds it until the snap and lifts it:
+	/// the one shape left.
+	fn held(corners: &[DVec2]) -> (Core, Shape) {
+		let mut core = core();
+		let mut tool = Draw::new(Pen::Ink);
+		let points = path(corners);
+		let end = stroke(&mut tool, &mut core, &points, 0.0);
+		tick(&mut tool, &mut core, end + 520.0);
+		let last = points[points.len() - 1];
+		feed(&mut tool, &mut core, 'u', &pen(last.x, last.y, end + 530.0));
+		let shape = only(&core);
+		(core, shape)
+	}
+
+	#[test]
+	fn a_held_double_headed_arrow_gets_a_head_at_each_end() {
+		let (core, shape) = held(&[
+			DVec2::new(120.0, 82.0),
+			DVec2::new(100.0, 100.0),
+			DVec2::new(120.0, 118.0),
+			DVec2::new(100.0, 100.0),
+			DVec2::new(320.0, 100.0),
+			DVec2::new(300.0, 82.0),
+			DVec2::new(320.0, 100.0),
+			DVec2::new(300.0, 118.0),
+		]);
+		let Kind::Arrow(arrow) = &shape.kind else {
+			panic!("an arrow, got {:?}", shape.kind)
+		};
+		assert!(arrow.heads.start != Head::None && arrow.heads.start == arrow.heads.end);
+		assert_eq!(core.outbox.len(), 1, "one step");
+	}
+
+	#[test]
+	fn a_held_bracket_snaps_to_an_open_bracket() {
+		let (_, shape) = held(&[
+			DVec2::new(140.0, 100.0),
+			DVec2::new(100.0, 100.0),
+			DVec2::new(100.0, 300.0),
+			DVec2::new(140.0, 300.0),
+		]);
+		let Kind::Geo(geo) = &shape.kind else {
+			panic!("a bracket, got {:?}", shape.kind)
+		};
+		assert_eq!((geo.form, geo.fill, shape.rotation), (Form::Bracket, None, 0.0));
+		assert!((geo.w - 40.0).abs() < 4.0 && (geo.h - 200.0).abs() < 4.0, "{geo:?}");
+	}
+
+	#[test]
+	fn turning_clings_to_eighth_turns_and_shift_steps_by_15_degrees() {
+		let deg = f64::to_radians;
+		let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+		assert!(close(snap_angle(deg(3.0), false), 0.0), "within 4° of upright");
+		assert!(close(snap_angle(deg(-43.0), false), deg(-45.0)));
+		assert!(close(snap_angle(deg(93.5), false), deg(90.0)));
+		assert!(close(snap_angle(deg(10.0), false), deg(10.0)), "free elsewhere");
+		assert!(close(snap_angle(deg(10.0), true), deg(15.0)));
+		assert!(close(snap_angle(deg(-37.0), true), deg(-30.0)));
+	}
+
+	#[test]
+	fn shift_makes_the_perfect_form() {
+		let geo = |form, w, h| {
+			Kind::Geo(Geo {
+				form,
+				w,
+				h,
+				stroke: crate::model::Stroke::default(),
+				fill: None,
+				label: Label::default(),
+			})
+		};
+		let size = |kind: Kind| match kind {
+			Kind::Geo(g) => (g.w, g.h),
+			other => panic!("{other:?}"),
+		};
+		assert_eq!(size(perfect(geo(Form::Rect, 200.0, 120.0))), (200.0, 200.0), "a square");
+		assert_eq!(size(perfect(geo(Form::Ellipse, -80.0, 150.0))), (-150.0, 150.0), "a circle");
+		let (w, h) = size(perfect(geo(Form::Triangle, 100.0, 40.0)));
+		assert!((h - 100.0 * 3.0_f64.sqrt() / 2.0).abs() < 1e-9 && w == 100.0, "equilateral");
+		let (w, h) = size(perfect(geo(Form::Hexagon, 100.0, 100.0)));
+		assert!((w / h - 2.0 / 3.0_f64.sqrt()).abs() < 1e-9, "regular: {w}×{h}");
+		assert_eq!(size(perfect(geo(Form::Pill, 200.0, 60.0))), (200.0, 60.0), "no perfect pill");
+	}
+
+	#[test]
+	fn shift_while_following_squares_a_snapped_rect_about_its_center() {
+		let mut core = core();
+		let mut tool = Draw::new(Pen::Ink);
+		let end = stroke(&mut tool, &mut core, &rect_path(), 0.0);
+		tick(&mut tool, &mut core, end + 520.0);
+		let snapped = core.overlay.previews[0].shape.clone();
+		let Kind::Geo(before) = &snapped.kind else {
+			panic!("a rect")
+		};
+		let center = DVec2::new(snapped.x, snapped.y) + DVec2::new(before.w, before.h) * 0.5;
+		// Pulled out a little and turned by 10°: Shift squares it and turns
+		// it by 15°.
+		let held = DVec2::new(100.0, 102.0) - center;
+		let to = center + DVec2::from_angle(10.0_f64.to_radians()).rotate(held * 1.2);
+		let mut p = pen(to.x, to.y, end + 560.0);
+		p.mods.shift = true;
+		feed(&mut tool, &mut core, 'm', &p);
+		feed(&mut tool, &mut core, 'u', &p);
+		let shape = only(&core);
+		let Kind::Geo(after) = &shape.kind else {
+			panic!("a rect")
+		};
+		assert!((after.w - after.h).abs() < 1e-9, "a square: {after:?}");
+		assert!((shape.rotation - 15.0_f64.to_radians()).abs() < 1e-9, "{}", shape.rotation);
+		let middle = DVec2::new(shape.x, shape.y)
+			+ DVec2::from_angle(shape.rotation).rotate(DVec2::new(after.w, after.h) * 0.5);
+		assert!(middle.distance(center) < 1e-6, "still centered");
+	}
+
+	#[test]
+	fn a_held_step_becomes_an_elbow_connector() {
+		let (_, shape) = held(&[
+			DVec2::new(100.0, 100.0),
+			DVec2::new(220.0, 100.0),
+			DVec2::new(220.0, 220.0),
+			DVec2::new(340.0, 220.0),
+		]);
+		let Kind::Arrow(arrow) = &shape.kind else {
+			panic!("an elbow arrow, got {:?}", shape.kind)
+		};
+		assert_eq!(arrow.route, Route::Elbow);
+		assert_eq!((arrow.heads.start, arrow.heads.end), (Head::None, Head::None), "no hook");
+		let route = crate::geom::route(arrow);
+		let corners: Vec<DVec2> = crate::geom::flatten::flatten(&route, 0.1)[0]
+			.points
+			.iter()
+			.map(|&p| DVec2::new(shape.x, shape.y) + DVec2::from_angle(shape.rotation).rotate(p))
+			.collect();
+		let want = [(100.0, 100.0), (220.0, 100.0), (220.0, 220.0), (340.0, 220.0)];
+		for (got, want) in corners.iter().zip(want) {
+			assert!(got.distance(DVec2::new(want.0, want.1)) < 6.0, "{corners:?}");
+		}
 	}
 }

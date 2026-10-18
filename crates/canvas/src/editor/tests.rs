@@ -14,7 +14,7 @@ use crate::{
 		Arrow, Asset, AssetId, Bind, FORMAT, Geo, Image, InkPoint, Label, Shape, Stroke, Swatch,
 		Terminal, Text, ZIndex,
 	},
-	overlay::Guide,
+	overlay::{Guide, Instrument, TipKind},
 	render,
 };
 
@@ -481,7 +481,11 @@ fn bound_arrows_follow_their_target_and_detach_when_it_goes() {
 	let Kind::Arrow(a) = &m.shape(2).kind else {
 		unreachable!()
 	};
-	let expect = DVec2::new(300.0, 350.0 - 200.0 * 50.0 / 350.0);
+	// Off the outline where the aim leaves it, by the gap that keeps the
+	// head clear of the border.
+	let exit = DVec2::new(300.0, 350.0 - 200.0 * 50.0 / 350.0);
+	let gap = geom::bind_gap(m.shape(1), a.stroke.width);
+	let expect = exit + (DVec2::new(0.0, 150.0) - exit).normalize() * gap;
 	assert!(a.end.point.distance(expect) < 1e-3, "aims at the start: {:?}", a.end.point);
 	// A precise anchor follows rotation.
 	let mut target = m.shape(1).clone();
@@ -563,7 +567,7 @@ fn an_end_dropped_on_the_other_ends_shape_pins_instead_of_collapsing() {
 	assert_eq!(end.target, Id(1));
 	assert!(end.precise, "B2: the second end on the same shape is pinned");
 	assert!(a.start.point.distance(a.end.point) > 1.0, "the arrow keeps its length");
-	assert!(m.ed.overlay().target.is_none());
+	assert!(m.ed.overlay().targets.is_empty());
 }
 
 #[test]
@@ -1363,8 +1367,9 @@ fn a_batch_is_one_undo_step_and_its_arrows_attach_to_what_it_added() {
 		(m.transform_point2(a.start.point), m.transform_point2(a.end.point))
 	};
 	let (tail, tip) = ends(&ed);
-	assert!(tail.distance(DVec2::new(100.0, 50.0)) < 0.5, "on the rectangle's edge: {tail}");
-	assert!(tip.distance(DVec2::new(300.0, 50.0)) < 0.5, "on the ellipse's edge: {tip}");
+	// Aimed center to center, stopping a few px short of each outline.
+	assert!((tail.y - 50.0).abs() < 0.5 && (100.5..=108.0).contains(&tail.x), "off A: {tail}");
+	assert!((tip.y - 50.0).abs() < 0.5 && (292.0..=299.5).contains(&tip.x), "off B: {tip}");
 	assert_eq!(ed.style().color, Color::Swatch(Swatch::INK), "new shapes keep their style");
 	assert!(ed.run(Command::Undo));
 	assert_eq!(ed.doc().records().shapes().len(), 0, "one undo takes the batch back");
@@ -1444,4 +1449,128 @@ fn moving_an_arrow_by_id_lets_go_of_shapes_that_stay() {
 	assert!(a.start.bind.is_none(), "the tail let go of the rectangle");
 	let tail = ed.doc().transform(Id(2)).transform_point2(a.start.point);
 	assert!(tail.y > 150.0, "and moved with the arrow: {tail}");
+}
+
+#[test]
+fn choosing_the_eraser_lets_go_of_the_selection() {
+	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true)]);
+	m.click(150.0, 150.0, NONE);
+	assert_eq!(m.selected(), vec![1]);
+	m.ed.run(Command::Tool(Tool::Eraser));
+	assert!(m.selected().is_empty(), "no selection box under the eraser");
+	assert!(m.ed.overlay().selection.is_none());
+}
+
+/// What the pointer's tip previews, if anything.
+fn tip(ed: &Editor) -> Option<TipKind> {
+	ed.overlay().tip.map(|t| t.kind)
+}
+
+#[test]
+fn the_eraser_ring_goes_with_every_tool_switch() {
+	let mut m = Mouse::new(vec![]);
+	let ink = Some(TipKind::Nib(m.ed.style().color));
+	// The toolbar or a key.
+	m.ed.run(Command::Tool(Tool::Eraser));
+	m.to(300.0, 300.0, NONE);
+	assert_eq!(tip(&m.ed), Some(TipKind::Eraser), "the ring follows the hover");
+	m.ed.run(Command::Tool(Tool::Draw));
+	assert_eq!(tip(&m.ed), None, "no ring after switching tools");
+	m.to(310.0, 300.0, NONE);
+	assert_eq!(tip(&m.ed), ink, "the pen's nib shows instead");
+	// A Pencil double tap, both ways.
+	m.ed.pencil(Pencil::DoubleTap);
+	assert_eq!(m.ed.tool(), Tool::Eraser);
+	assert_eq!(tip(&m.ed), None, "the nib goes with the switch");
+	m.to(320.0, 300.0, NONE);
+	assert_eq!(tip(&m.ed), Some(TipKind::Eraser));
+	m.ed.pencil(Pencil::DoubleTap);
+	assert_eq!(tip(&m.ed), None);
+	// Leaving the view.
+	m.to(330.0, 300.0, NONE);
+	assert_eq!(tip(&m.ed), ink);
+	m.ed.pointer_leave();
+	assert_eq!(tip(&m.ed), None, "nothing hovers outside the view");
+	// A cancelled pointer.
+	m.to(340.0, 300.0, NONE);
+	m.ed.pointer_cancel(1);
+	assert_eq!(tip(&m.ed), None);
+}
+
+#[test]
+fn the_pen_eraser_end_shows_its_ring_only_while_it_erases() {
+	let mut m = Mouse::new(vec![]);
+	m.ed.run(Command::Tool(Tool::Draw));
+	let ink = Some(TipKind::Nib(m.ed.style().color));
+	let pen = |m: &mut Mouse, x: f64, button: Button, pressure: f32| Pointer {
+		device: PointerType::Pen,
+		pressure,
+		..m.event(x, 300.0, NONE, 1, button)
+	};
+	let hover = pen(&mut m, 300.0, Button::Primary, 0.0);
+	m.ed.pointer_move(&hover);
+	assert_eq!(tip(&m.ed), ink);
+	// Flipped over, hovering: the eraser's ring replaces the nib.
+	let flipped = pen(&mut m, 305.0, Button::Eraser, 0.0);
+	m.ed.pointer_move(&flipped);
+	assert_eq!(tip(&m.ed), Some(TipKind::Eraser));
+	// Erasing, then lifting: the transient eraser ends and its ring with it.
+	let press = pen(&mut m, 310.0, Button::Eraser, 0.5);
+	m.ed.pointer_down(&press);
+	let drag = pen(&mut m, 330.0, Button::Eraser, 0.5);
+	m.ed.pointer_move(&drag);
+	assert_eq!(tip(&m.ed), Some(TipKind::Eraser));
+	let lift = pen(&mut m, 330.0, Button::Eraser, 0.0);
+	m.ed.pointer_up(&lift);
+	assert_eq!(tip(&m.ed), None, "no ring once the eraser end lifts");
+	assert_eq!(m.ed.tool(), Tool::Draw);
+	// Flipped back to the tip: the nib again.
+	let back = pen(&mut m, 340.0, Button::Primary, 0.0);
+	m.ed.pointer_move(&back);
+	assert_eq!(tip(&m.ed), ink);
+}
+
+#[test]
+fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
+	let mut m = Mouse::new(vec![]);
+	m.ed.run(Command::Tool(Tool::Draw));
+	let pen = |m: &mut Mouse, button: Button, pressure: f32, tilt: [f32; 2]| Pointer {
+		device: PointerType::Pen,
+		pressure,
+		tilt,
+		..m.event(300.0, 300.0, NONE, 1, button)
+	};
+	let cast = |m: &Mouse| m.ed.overlay().shadow.map(|s| s.tool);
+	m.to(300.0, 300.0, NONE);
+	assert_eq!(cast(&m), None, "a mouse casts none");
+	let hover = pen(&mut m, Button::Primary, 0.0, [40.0, 30.0]);
+	m.ed.pointer_move(&hover);
+	let shadow = m.ed.overlay().shadow.expect("a hovering pen casts one");
+	assert_eq!(shadow.tool, Instrument::Pen);
+	assert!(shadow.lean.x > 0.0 && shadow.lean.y > 0.0, "it leans right and down");
+	let press = pen(&mut m, Button::Primary, 0.5, [40.0, 30.0]);
+	m.ed.pointer_down(&press);
+	assert_eq!(cast(&m), None, "none while it touches the paper");
+	let lift = pen(&mut m, Button::Primary, 0.0, [40.0, 30.0]);
+	m.ed.pointer_up(&lift);
+	let flipped = pen(&mut m, Button::Eraser, 0.0, [0.0; 2]);
+	m.ed.pointer_move(&flipped);
+	assert_eq!(cast(&m), Some(Instrument::Eraser), "the eraser end's own");
+	for (tool, instrument) in [
+		(Tool::Highlight, Some(Instrument::Marker)),
+		(Tool::Lasso, Some(Instrument::Pencil)),
+		(Tool::Hand, None),
+	] {
+		m.ed.run(Command::Tool(tool));
+		assert_eq!(cast(&m), None, "it goes with the tool switch");
+		let hover = pen(&mut m, Button::Primary, 0.0, [0.0; 2]);
+		m.ed.pointer_move(&hover);
+		assert_eq!(cast(&m), instrument, "{tool:?}");
+	}
+	m.ed.run(Command::Tool(Tool::Draw));
+	let hover = pen(&mut m, Button::Primary, 0.0, [0.0; 2]);
+	m.ed.pointer_move(&hover);
+	assert_eq!(m.ed.overlay().shadow.map(|s| s.lean), Some(DVec2::ZERO), "upright: no lean");
+	m.ed.pointer_leave();
+	assert_eq!(cast(&m), None, "nothing hovers outside the view");
 }

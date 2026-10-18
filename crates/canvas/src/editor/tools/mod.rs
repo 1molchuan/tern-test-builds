@@ -23,6 +23,7 @@ use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use self::route::{Route, Router};
 use super::{Button, Core, Pencil, Pointer, Request, Tool};
+use crate::overlay::{self, Instrument, Shadow};
 
 /// One pointer event as gestures see it.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +61,13 @@ pub trait Gesture {
 	fn key(&mut self, core: &mut Core, key: &Key, mods: Modifiers, down: bool) -> bool {
 		let _ = (core, key, mods, down);
 		false
+	}
+	/// The pointer stopped hovering for this gesture (it left the view, or
+	/// another gesture takes the input now): drop what it shows only for a
+	/// hovering pointer. The pointer's [`Tip`](crate::overlay::Tip) is
+	/// cleared by [`Tools`] itself.
+	fn leave(&mut self, core: &mut Core) {
+		let _ = core;
 	}
 	/// Whether a gesture is in progress.
 	fn busy(&self) -> bool;
@@ -199,12 +207,18 @@ impl Tools {
 	/// Switches the tool, finishing whatever is in progress.
 	pub fn set_tool(&mut self, core: &mut Core, tool: Tool) {
 		self.finish(core);
+		self.unhover(core);
 		self.transient = None;
 		if tool != self.tool {
 			self.tool = tool;
 			self.active = gesture(tool);
 		}
-		core.overlay.target = None;
+		if tool == Tool::Eraser && !core.selection.is_empty() {
+			// The eraser works on everything it passes; a selection box
+			// lingering under it would read as a scope it does not have.
+			core.set_selection(Vec::new());
+		}
+		core.overlay.targets.clear();
 		core.overlay.hover = None;
 	}
 
@@ -220,8 +234,21 @@ impl Tools {
 		}
 		self.owner = None;
 		core.mark();
-		self.settle_transient();
+		self.settle_transient(core);
 		self.hop(core);
+	}
+
+	/// The hovering pointer's previews go: the gestures that had the input
+	/// drop theirs and the pointer's tip vanishes. Runs whenever the gesture
+	/// receiving input changes and when the pointer leaves, so no preview is
+	/// ever left behind.
+	fn unhover(&mut self, core: &mut Core) {
+		if let Some(t) = &mut self.transient {
+			t.gesture.leave(core);
+		}
+		self.active.leave(core);
+		core.overlay.tip = None;
+		core.overlay.shadow = None;
 	}
 
 	/// Abandons the gesture in progress, undoing what it committed.
@@ -235,7 +262,7 @@ impl Tools {
 			self.active.cancel(core);
 		}
 		self.owner = None;
-		self.settle_transient();
+		self.settle_transient(core);
 	}
 
 	/// Abandons the gesture without undoing (its shapes went elsewhere):
@@ -246,11 +273,14 @@ impl Tools {
 	}
 
 	/// Drops a transient tool whose reason is gone and whose gesture ended.
-	fn settle_transient(&mut self) {
-		if let Some(t) = &self.transient
+	fn settle_transient(&mut self, core: &mut Core) {
+		if let Some(t) = &mut self.transient
 			&& !t.gesture.busy()
 			&& (t.why != Why::Space || !self.space)
 		{
+			t.gesture.leave(core);
+			core.overlay.tip = None;
+			core.overlay.shadow = None;
 			self.transient = None;
 		}
 	}
@@ -258,22 +288,61 @@ impl Tools {
 	/// After a creation: back to select unless locked.
 	fn hop(&mut self, core: &mut Core) {
 		if self.active.created() && !self.lock && one_shot(self.tool) && !self.active.busy() {
+			self.unhover(core);
 			self.tool = Tool::Select;
 			self.active = gesture(Tool::Select);
-			core.overlay.target = None;
+			core.overlay.targets.clear();
 		}
 	}
 
-	/// A transient tool for this press, unless one is already up.
-	fn arm(&mut self, why: Why) {
+	/// A transient tool for this press (or a hovering eraser end), unless
+	/// one is already up; what the replaced gesture showed for the hovering
+	/// pointer goes.
+	fn arm(&mut self, core: &mut Core, why: Why) {
 		let tool = match why {
 			Why::Space | Why::Middle => Tool::Hand,
 			Why::Eraser => Tool::Eraser,
 		};
 		match &self.transient {
 			Some(t) if t.why == why => {},
-			_ => self.transient = Some(Transient { why, gesture: gesture(tool) }),
+			_ => {
+				self.unhover(core);
+				self.transient = Some(Transient { why, gesture: gesture(tool) });
+			},
 		}
+	}
+
+	/// A hover move: a pen flipped to its eraser end hovers with the eraser
+	/// (its circle shows where it would erase) and flipping back hands the
+	/// hover back to the tool.
+	fn hover(&mut self, core: &mut Core, p: &Pointer) {
+		let erasing = self
+			.transient
+			.as_ref()
+			.is_some_and(|t| t.why == Why::Eraser);
+		if p.button == Button::Eraser && !erasing {
+			self.arm(core, Why::Eraser);
+		} else if p.button != Button::Eraser && erasing {
+			self.settle_transient(core);
+		}
+	}
+
+	/// Casts the hovering pen's shadow at page point `page` for the tools
+	/// that mark where it lands; none for other tools and devices.
+	fn shade(&self, core: &mut Core, p: &Pointer, page: DVec2) {
+		let tool = match &self.transient {
+			Some(t) => (t.why == Why::Eraser).then_some(Instrument::Eraser),
+			None => match self.tool {
+				Tool::Draw => Some(Instrument::Pen),
+				Tool::Highlight => Some(Instrument::Marker),
+				Tool::Eraser => Some(Instrument::Eraser),
+				Tool::Laser | Tool::Lasso => Some(Instrument::Pencil),
+				_ => None,
+			},
+		};
+		core.overlay.shadow = tool
+			.filter(|_| p.device == PointerType::Pen)
+			.map(|tool| Shadow { at: page, lean: overlay::lean(p.tilt), tool });
 	}
 
 	/// A press.
@@ -281,6 +350,8 @@ impl Tools {
 		core.now = p.time;
 		if p.device == PointerType::Pen {
 			self.pen_at = Some(p.pos);
+			// It touches the paper: nothing hovers.
+			core.overlay.shadow = None;
 		}
 		let route = self.router.down(p);
 		match route {
@@ -310,11 +381,18 @@ impl Tools {
 				}
 				core.mark();
 				if route == Route::Erase || p.button == Button::Eraser {
-					self.arm(Why::Eraser);
+					self.arm(core, Why::Eraser);
 				} else if p.button == Button::Middle {
-					self.arm(Why::Middle);
+					self.arm(core, Why::Middle);
 				} else if self.space {
-					self.arm(Why::Space);
+					self.arm(core, Why::Space);
+				} else if self
+					.transient
+					.as_ref()
+					.is_some_and(|t| t.why == Why::Eraser)
+				{
+					// The pen hovered with its eraser end and now presses its tip.
+					self.settle_transient(core);
 				}
 				self.last = Some(p.clone());
 				self.owner = Some(p.id);
@@ -383,9 +461,16 @@ impl Tools {
 				if self.busy() && self.owner.is_some_and(|o| o != p.id) {
 					return;
 				}
+				let hovering = !self.busy();
+				if hovering {
+					self.hover(core, p);
+				}
 				self.last = Some(p.clone());
 				let page = core.page(p.pos);
 				self.current().moved(core, Input { pointer: p, page });
+				if hovering {
+					self.shade(core, p, page);
+				}
 			},
 		}
 	}
@@ -417,7 +502,11 @@ impl Tools {
 					self.owner = None;
 					core.mark();
 				}
-				self.settle_transient();
+				if p.device == PointerType::Touch {
+					// A lifted finger is gone: nothing hovers where it was.
+					self.unhover(core);
+				}
+				self.settle_transient(core);
 				self.hop(core);
 			},
 		}
@@ -438,6 +527,7 @@ impl Tools {
 		}
 		self.space = false;
 		if !self.busy() {
+			self.unhover(core);
 			self.transient = None;
 		}
 		core.overlay.hover = None;
@@ -447,6 +537,14 @@ impl Tools {
 	pub fn leave(&mut self, core: &mut Core) {
 		if !self.busy() {
 			core.overlay.hover = None;
+			self.unhover(core);
+			if self
+				.transient
+				.as_ref()
+				.is_some_and(|t| t.why == Why::Eraser)
+			{
+				self.settle_transient(core);
+			}
 		}
 	}
 
@@ -468,10 +566,10 @@ impl Tools {
 			self.space = down;
 			if down {
 				if !self.busy() {
-					self.arm(Why::Space);
+					self.arm(core, Why::Space);
 				}
 			} else {
-				self.settle_transient();
+				self.settle_transient(core);
 			}
 			return true;
 		}

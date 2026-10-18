@@ -24,16 +24,19 @@ use crate::{
 	model::{Align, Color, Dash, Form, Head, Look, Paper, Route, Swatch, TextStyle},
 };
 
-/// Outline width presets.
-const WIDTHS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
 /// Opacity presets.
 const OPACITIES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 /// Font size presets.
 const SIZES: [f32; 5] = [14.0, 18.0, 24.0, 32.0, 48.0];
 /// Pen and highlighter diameters (the old pen palette's).
-const INKS: [f32; 6] = [2.0, 4.0, 8.0, 12.0, 18.0, 24.0];
+pub(super) const INKS: [f32; 6] = [2.0, 4.0, 8.0, 12.0, 18.0, 24.0];
 /// Eraser diameters, view px.
-const ERASERS: [f32; 4] = [8.0, 16.0, 32.0, 64.0];
+pub(super) const ERASERS: [f32; 4] = [12.0, 24.0, 40.0, 64.0];
+/// Eraser modes with their button text and accessible name.
+const ERASE_MODES: [(EraseMode, &str, &str); 2] = [
+	(EraseMode::Object, "Object", "Object eraser · erases whole shapes"),
+	(EraseMode::Partial, "Partial", "Partial eraser · erases only the ink under it"),
+];
 /// Arrowheads in menu order with their names.
 const HEADS: [(Head, &str); 6] = [
 	(Head::None, "None"),
@@ -171,6 +174,8 @@ pub(super) struct Shown {
 	text:     TextStyle,
 	/// The eraser diameter.
 	eraser:   f32,
+	/// What the eraser removes.
+	erase:    EraseMode,
 	/// What the swatches set.
 	target:   Target,
 	/// The eraser panel shows.
@@ -583,6 +588,19 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 	};
 	let ink = dots(ui, root, key, "Size", &INKS, StyleEdit::InkSize);
 	let eraser = dots(ui, root, key, "Eraser", &ERASERS, StyleEdit::Eraser);
+	let erase = {
+		let (row, opts) = row(ui, root, "Erases");
+		let buttons = ERASE_MODES
+			.iter()
+			.map(|&(mode, text, label)| {
+				let b = style_button(ui, opts, key, label, StyleEdit::EraseMode(mode));
+				ui.set_text(b, text);
+				ui.add_class(b, "cv-word");
+				b
+			})
+			.collect();
+		(row, buttons)
+	};
 	StylePanel {
 		root,
 		targets: r.root,
@@ -600,6 +618,7 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		route,
 		ink,
 		eraser,
+		erase,
 	}
 }
 
@@ -618,8 +637,9 @@ pub(super) fn dots<A: CanvasHost>(
 		.iter()
 		.map(|&s| {
 			let b = style_button(ui, opts, key, &format!("{label} {s}"), edit(s));
-			let d = 3.0 + 11.0 * s / max;
-			ui!(ui, b => <span class="cv-dot" style={format!("width:{d:.1}px;height:{d:.1}px")}/>);
+			// Whole CSS px, so the dot stays round at any device scale.
+			let d = (3.0 + 11.0 * s / max).round();
+			ui!(ui, b => <span class="cv-dot" style={format!("width:{d}px;height:{d}px")}/>);
 			b
 		})
 		.collect();
@@ -942,8 +962,8 @@ fn shown(editor: &Editor, local: &Local) -> Shown {
 	let tool = editor.tool();
 	let selected = !editor.selection().is_empty();
 	let inspect = editor.inspect();
-	let erasing = tool == Tool::Eraser && !selected;
-	let panel = selected || !matches!(tool, Tool::Select | Tool::Hand);
+	let erasing = tool == Tool::Eraser;
+	let panel = selected || !matches!(tool, Tool::Select | Tool::Lasso | Tool::Hand | Tool::Laser);
 	Shown {
 		tool,
 		locked: editor.tool_locked(),
@@ -956,6 +976,7 @@ fn shown(editor: &Editor, local: &Local) -> Shown {
 		inspect,
 		text: editor.style().text,
 		eraser: editor.style().eraser,
+		erase: editor.style().erase,
 		target: if inspect.has.fill {
 			local.target
 		} else {
@@ -1038,11 +1059,13 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 		return;
 	}
 	let i = &shown.inspect;
-	let Has { stroke, fill, text, ink, heads, route } = i.has;
+	// The eraser's panel is its own: size and mode, whatever is selected.
+	let has = if shown.erasing { Has::default() } else { i.has };
+	let Has { stroke, fill, text, ink, heads, route } = has;
 	let colored = stroke || fill || text || ink || heads;
 	let show = |ui: &mut Ui<A>, node: NodeId, on: bool| ui.set_attr(node, "hidden", !on);
-	show(ui, p.targets, fill && !shown.erasing);
-	show(ui, p.colors, colored && !shown.erasing);
+	show(ui, p.targets, fill);
+	show(ui, p.colors, colored);
 	show(ui, p.width.0, stroke);
 	show(ui, p.dash.0, stroke);
 	show(ui, p.opacity.0, !shown.erasing);
@@ -1052,6 +1075,7 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	show(ui, p.route.0, route);
 	show(ui, p.ink.0, ink);
 	show(ui, p.eraser.0, shown.erasing);
+	show(ui, p.erase.0, shown.erasing);
 	let fill_target = shown.target == Target::Fill;
 	mark(ui, p.stroke, !fill_target);
 	ui.set_attr(p.stroke, "aria-selected", if fill_target { "false" } else { "true" });
@@ -1135,6 +1159,7 @@ mod tests {
 		editor.run(Command::Tool(Tool::Eraser));
 		let erase = shown(&editor, &local);
 		assert!(erase.panel && erase.erasing);
+		assert_eq!(erase.inspect.has, Has::default(), "only the eraser's own rows");
 	}
 
 	#[test]

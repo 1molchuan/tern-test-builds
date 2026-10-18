@@ -1,7 +1,7 @@
 //! The current style: defaults, what the inspector shows for a selection,
 //! and style edits applied to shapes.
 
-use super::{Core, Has, Inspect, Measure, Style, StyleEdit, Tool, edit};
+use super::{Core, EraseMode, Has, Inspect, Measure, Style, StyleEdit, Tool, edit};
 use crate::model::{
 	Change, Color, Dash, Head, Heads, Kind, Op, Pen, Route, Shape, Swatch, TextStyle,
 };
@@ -21,6 +21,7 @@ impl Default for Style {
 			heads:       Heads { start: Head::None, end: Head::Open, size: None },
 			route:       Route::Straight,
 			eraser:      24.0,
+			erase:       EraseMode::Object,
 		}
 	}
 }
@@ -163,7 +164,8 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 		},
 		Tool::Curve => Has { stroke: true, fill: true, ..Has::default() },
 		Tool::Text => Has { text: true, ..Has::default() },
-		Tool::Select | Tool::Hand | Tool::Eraser => {
+		Tool::Laser | Tool::Eraser => Has::default(),
+		Tool::Select | Tool::Lasso | Tool::Hand => {
 			Has { stroke: true, fill: true, text: true, ink: true, heads: true, route: true }
 		},
 	};
@@ -220,6 +222,7 @@ pub const fn remember(style: &mut Style, edit: StyleEdit, pen: Pen) {
 		StyleEdit::EndHead(h) => style.heads.end = h,
 		StyleEdit::Route(r) => style.route = r,
 		StyleEdit::Eraser(d) => style.eraser = d.clamp(4.0, 96.0),
+		StyleEdit::EraseMode(m) => style.erase = m,
 	}
 }
 

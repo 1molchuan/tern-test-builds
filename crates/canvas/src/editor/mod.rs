@@ -54,6 +54,10 @@ use crate::{
 	overlay::{self, Overlay},
 };
 
+/// The outline widths the style panel offers, thinnest first; a figure
+/// snapped from ink takes the one nearest the ink's width.
+pub const WIDTHS: [f32; 4] = [1.0, 2.0, 4.0, 8.0];
+
 /// The pasteboard type of the canvas's own copied shapes (JSON of a
 /// [`crate::model::Snapshot`]-like clip: shapes, assets, their bounds).
 pub const CLIP_TYPE: &str = "so.stencil.canvas.clip";
@@ -64,14 +68,21 @@ pub enum Tool {
 	/// Select, move, resize, rotate; double-click edits text or enters groups.
 	#[default]
 	Select,
+	/// Select by drawing a freeform loop around shapes (drags on empty
+	/// canvas lasso instead of marquee); otherwise [`Tool::Select`].
+	Lasso,
 	/// Pan the camera.
 	Hand,
 	/// Pressure ink.
 	Draw,
 	/// The highlighter.
 	Highlight,
-	/// Erase whole shapes the eraser passes over.
+	/// Erase what the eraser passes over: whole shapes, or only the ink
+	/// under it ([`Style::erase`]).
 	Eraser,
+	/// A laser pointer: a glowing trail that fades, never part of the
+	/// document (presenting, pointing things out).
+	Laser,
 	/// Arrows that attach to shapes.
 	Arrow,
 	/// Straight lines.
@@ -238,6 +249,19 @@ pub struct Style {
 	pub route:       Route,
 	/// Eraser diameter, view px.
 	pub eraser:      f32,
+	/// What the eraser removes.
+	pub erase:       EraseMode,
+}
+
+/// What the eraser removes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum EraseMode {
+	/// Every shape it touches, whole.
+	#[default]
+	Object,
+	/// Only the ink under it: strokes it crosses split around the gap;
+	/// other shapes stay.
+	Partial,
 }
 
 /// One edit to the current [`Style`]: applied to the selection (one undo
@@ -276,6 +300,8 @@ pub enum StyleEdit {
 	Route(Route),
 	/// Eraser diameter.
 	Eraser(f32),
+	/// What the eraser removes.
+	EraseMode(EraseMode),
 }
 
 /// What the inspector shows for the selection (or the tool when nothing is
@@ -644,7 +670,9 @@ impl Editor {
 		let core = &mut self.core;
 		core.overlay.selection = core.selection_chrome();
 		core.overlay.selected.clear();
-		if core.selection.len() > 1 {
+		// Several selected, or a lasso still drawn (it shows no box): each
+		// one outlined.
+		if core.selection.len() > 1 || !core.overlay.lasso.is_empty() {
 			core.overlay.selected.extend_from_slice(&core.selection);
 		}
 		// The shape being edited: a text box is hidden (the host's editor
@@ -787,9 +815,9 @@ impl Editor {
 		commands::Cx { core: &mut self.core, tools: &mut self.tools, copied: &mut self.copied }
 	}
 
-	/// Escape: cancels the gesture, else the edit, else leaves the entered
-	/// group, else clears the selection, else returns to select — one layer
-	/// per press.
+	/// Escape: cancels the gesture, else clears the laser's trail, else the
+	/// edit, else leaves the entered group, else clears the selection, else
+	/// returns to select — one layer per press.
 	fn escape(&mut self) -> bool {
 		let core = &mut self.core;
 		if self.tools.busy() {

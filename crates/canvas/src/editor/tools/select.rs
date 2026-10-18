@@ -7,6 +7,11 @@
 //! (marquee, or a lasso with ⌥). A click that never drags selects:
 //! Shift toggles, a click on empty canvas clears the selection and leaves
 //! the entered group.
+//!
+//! The lasso tool is the same gesture made for a pen: a drag anywhere off
+//! the selection (over unselected shapes too) draws a lasso, which captures
+//! the shapes it mostly encloses as it goes; a drag on the selection moves
+//! it; double clicks make nothing.
 
 use std::f64::consts::PI;
 
@@ -40,6 +45,8 @@ const EDGE_EASE: f64 = 200.0;
 const EDGE_SPEED: f64 = 960.0;
 /// Extra reach around drawn handles, view px.
 const SLOP: f64 = 4.0;
+/// A lasso's smoothed loop is sampled about this far apart, view px.
+const LASSO_STEP: f64 = 2.0;
 /// The resize handles' positions in the box (corners clockwise from the
 /// top-left, then the top, right, bottom and left edges' middles).
 const HANDLE_UV: [DVec2; 8] = [
@@ -160,9 +167,20 @@ pub struct Select {
 	/// Edge scrolling: time in the band, and the last tick.
 	edge:   f64,
 	ticked: Option<f64>,
+	/// The lasso tool: a drag that starts off the selection lassos, even
+	/// over an unselected shape.
+	lasso:  bool,
+	/// The lasso tool's hovering pointer is over the selection (a drag
+	/// there moves it).
+	over:   bool,
 }
 
 impl Select {
+	/// The lasso tool's gesture.
+	pub fn lasso() -> Self {
+		Self { lasso: true, ..Self::default() }
+	}
+
 	/// The handle of the selection under view point `v`.
 	fn handle_at(core: &Core, v: DVec2) -> Option<Handle> {
 		let sel = core.selection_chrome()?;
@@ -266,6 +284,7 @@ impl Select {
 					Vec::new()
 				};
 				if lasso {
+					core.handles_hidden = true;
 					State::Lasso { points: vec![start], base }
 				} else {
 					State::Marquee { start, base }
@@ -485,7 +504,7 @@ impl Select {
 			State::Marquee { start, base } => {
 				let rect = Rect::from_points([*start, page]).unwrap_or_default();
 				core.overlay.marquee = Some(rect);
-				let hits = brushed(core, &rect.corners(), rect);
+				let hits = brushed(core, &rect.corners(), rect, geom::touches);
 				let selection = union(base, hits);
 				core.set_selection(selection);
 			},
@@ -493,13 +512,17 @@ impl Select {
 				if points.last().is_none_or(|l| l.distance(page) * zoom >= 2.0) {
 					points.push(page);
 				}
-				core.overlay.lasso.clone_from(points);
-				if let Some(area) = Rect::from_points(points.iter().copied())
-					&& points.len() >= 3
+				// What is drawn is what is tested: the smoothed loop.
+				let mut smooth = std::mem::take(&mut core.overlay.lasso);
+				smooth.clear();
+				geom::flatten::smooth(points, LASSO_STEP / zoom, |p, _, _| smooth.push(p));
+				if let Some(area) = Rect::from_points(smooth.iter().copied())
+					&& smooth.len() >= 3
 				{
-					let hits = brushed(core, points, area);
+					let hits = brushed(core, &smooth, area, geom::enclosed);
 					core.set_selection(union(base, hits));
 				}
+				core.overlay.lasso = smooth;
 			},
 			State::End(e) => {
 				let change = e.apply(core, page, mods);
@@ -515,7 +538,7 @@ impl Select {
 		core.overlay.pill = None;
 		core.overlay.marquee = None;
 		core.overlay.lasso.clear();
-		core.overlay.target = None;
+		core.overlay.targets.clear();
 	}
 
 	/// A double click: enters a group, edits text, or starts a text box.
@@ -661,7 +684,7 @@ impl EndDrag {
 		let s = &self.original;
 		let local = core.doc.transform(s.id).inverse().transform_point2(page);
 		let mut out = s.clone();
-		core.overlay.target = None;
+		core.overlay.targets.clear();
 		match (&mut out.kind, self.handle) {
 			(Kind::Line(l), Handle::End(i)) => {
 				if i == 0 {
@@ -692,7 +715,7 @@ impl EndDrag {
 					}
 					Some(Bind { target: t, anchor, precise })
 				});
-				core.overlay.target = target;
+				core.overlay.targets = target.into_iter().collect();
 				let end = if i == 0 { &mut a.start } else { &mut a.end };
 				end.point = local;
 				end.bind = bind;
@@ -721,8 +744,15 @@ fn union(base: &[Id], hits: Vec<Id>) -> Vec<Id> {
 }
 
 /// The shapes (selectable at the current level, unlocked, inside the
-/// entered group) whose geometry touches the page polygon `area`.
-fn brushed(core: &Core, area: &[DVec2], bounds: Rect) -> Vec<Id> {
+/// entered group) the page polygon `area` captures: whose local geometry
+/// `caught` accepts ([`geom::touches`] for a marquee, [`geom::enclosed`]
+/// for a lasso).
+fn brushed(
+	core: &Core,
+	area: &[DVec2],
+	bounds: Rect,
+	caught: fn(&Shape, &[DVec2]) -> bool,
+) -> Vec<Id> {
 	let mut found = Vec::new();
 	core.doc.query(bounds, &mut found);
 	found.sort_unstable_by_key(|&id| core.doc.depth(id));
@@ -740,7 +770,7 @@ fn brushed(core: &Core, area: &[DVec2], bounds: Rect) -> Vec<Id> {
 		};
 		let inv = core.doc.transform(id).inverse();
 		let local: Vec<DVec2> = area.iter().map(|&p| inv.transform_point2(p)).collect();
-		if geom::touches(shape, &local) {
+		if caught(shape, &local) {
 			let item = core.selectable(id);
 			if !out.contains(&item) {
 				out.push(item);
@@ -788,15 +818,19 @@ impl Gesture for Select {
 		self.mods = p.mods;
 		self.edge = 0.0;
 		self.ticked = None;
+		self.over = false;
 		core.overlay.hover = None;
-		if p.clicks >= 2 {
+		if p.clicks >= 2 && !self.lasso {
 			Self::double(core, page);
 			self.state = State::Idle;
 			return;
 		}
 		let press = if let Some(h) = Self::handle_at(core, p.pos) {
 			Press::Handle(h)
-		} else if let Some(id) = core.shape_at(page) {
+		} else if let Some(id) = core
+			.shape_at(page)
+			.filter(|id| !self.lasso || core.selection.contains(id))
+		{
 			let selected = core.selection.contains(&id);
 			if p.mods.shift {
 				if !selected {
@@ -816,7 +850,7 @@ impl Gesture for Select {
 		} else if !p.mods.alt && Self::in_box(core, page) {
 			Press::Area
 		} else {
-			Press::Empty { lasso: p.mods.alt }
+			Press::Empty { lasso: self.lasso || p.mods.alt }
 		};
 		self.state = State::Pointing { at: p.pos, page, press };
 	}
@@ -828,6 +862,17 @@ impl Gesture for Select {
 		match self.state {
 			State::Idle => {
 				self.hover = Self::handle_at(core, p.pos);
+				if self.lasso {
+					// Only the selection reacts to a press; unselected shapes
+					// are lassoed, so they never light up.
+					self.over = self.hover.is_none()
+						&& (core
+							.shape_at(page)
+							.is_some_and(|id| core.selection.contains(&id))
+							|| Self::in_box(core, page));
+					core.overlay.hover = None;
+					return;
+				}
 				core.overlay.hover = if self.hover.is_some() {
 					None
 				} else {
@@ -855,6 +900,18 @@ impl Gesture for Select {
 		self.at = input.pointer.pos;
 		self.mods = input.pointer.mods;
 		match std::mem::take(&mut self.state) {
+			// A tap with the lasso selects what is under it (tap or circle).
+			State::Pointing { page, press: Press::Empty { .. }, .. }
+				if self.lasso && core.shape_at(page).is_some() =>
+			{
+				let hit: Vec<Id> = core.shape_at(page).into_iter().collect();
+				if self.mods.shift {
+					core.set_selection(union(&core.selection, hit));
+				} else {
+					core.focus = hit.first().and_then(|&id| core.parent(id));
+					core.set_selection(hit);
+				}
+			},
 			State::Pointing { press, .. } => match press {
 				Press::Shape { id, toggle: true, .. } => {
 					let sel = core
@@ -931,7 +988,127 @@ impl Gesture for Select {
 			},
 			Some(Handle::Rotate) => Cursor::Grab,
 			Some(Handle::End(_) | Handle::Bend) => Cursor::Pointer,
+			None if self.lasso => match self.state {
+				State::Idle if self.over => Cursor::Move,
+				State::Pointing { press: Press::Shape { .. } | Press::Area, .. } => Cursor::Move,
+				_ => Cursor::Crosshair,
+			},
 			None => Cursor::Default,
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::PointerType;
+
+	use super::*;
+	use crate::{
+		editor::{
+			Pointer,
+			tools::{
+				geo::tests::{core, drag, feed},
+				route::pointer,
+			},
+		},
+		model::{Form, Geo, Label, Stroke},
+	};
+
+	/// A pen event at view point (`x`, `y`) at `time`.
+	fn pen(x: f64, y: f64, time: f64) -> Pointer {
+		pointer(PointerType::Pen, 1, x, y, time)
+	}
+
+	/// A `w`×`h` rectangle at page (`x`, `y`), committed.
+	fn rect(core: &mut Core, x: f64, y: f64, w: f64, h: f64) -> Id {
+		let geo = Geo {
+			form: Form::Rect,
+			w,
+			h,
+			stroke: Stroke::default(),
+			fill: None,
+			label: Label::default(),
+		};
+		let shape = core.new_shape(Kind::Geo(geo), DVec2::new(x, y));
+		let id = shape.id;
+		core.commit(Change::from(Op::Put(shape)));
+		core.mark();
+		id
+	}
+
+	fn at(core: &Core, id: Id) -> DVec2 {
+		let s = core.doc.shape(id).expect("present");
+		DVec2::new(s.x, s.y)
+	}
+
+	#[test]
+	fn a_lasso_started_on_an_unselected_shape_captures_what_it_encloses() {
+		let mut core = core();
+		let crossed = rect(&mut core, 100.0, 100.0, 100.0, 100.0);
+		let inside = rect(&mut core, 400.0, 100.0, 50.0, 50.0);
+		let mut lasso = Select::lasso();
+		// From the middle of `crossed` out around `inside` and back: the loop
+		// crosses `crossed` but holds only `inside`.
+		let path = [
+			pen(150.0, 150.0, 0.0),
+			pen(380.0, 80.0, 10.0),
+			pen(480.0, 80.0, 20.0),
+			pen(480.0, 180.0, 30.0),
+			pen(380.0, 180.0, 40.0),
+			pen(150.0, 150.0, 50.0),
+		];
+		feed(&mut lasso, &mut core, 'd', &path[0]);
+		for p in &path[1..4] {
+			feed(&mut lasso, &mut core, 'm', p);
+		}
+		assert_eq!(core.selection, vec![inside], "captured while drawing");
+		assert!(core.handles_hidden, "no handles while the loop is drawn");
+		assert!(!core.overlay.lasso.is_empty());
+		for p in &path[4..] {
+			feed(&mut lasso, &mut core, 'm', p);
+		}
+		feed(&mut lasso, &mut core, 'u', &path[5]);
+		assert_eq!(core.selection, vec![inside]);
+		assert_eq!(at(&core, crossed), DVec2::new(100.0, 100.0), "the shape under the press stays");
+		assert!(core.overlay.lasso.is_empty() && !core.handles_hidden);
+		assert!(!lasso.created(), "the tool stays the lasso");
+
+		// A drag on the selection moves it.
+		drag(&mut lasso, &mut core, &[
+			pen(420.0, 120.0, 100.0),
+			pen(440.0, 140.0, 110.0),
+			pen(470.0, 170.0, 120.0),
+		]);
+		assert_eq!(at(&core, inside), DVec2::new(450.0, 150.0));
+		assert_eq!(core.selection, vec![inside]);
+	}
+
+	#[test]
+	fn a_lasso_tap_selects_the_shape_under_the_tip() {
+		let mut core = core();
+		let a = rect(&mut core, 100.0, 100.0, 100.0, 100.0);
+		let b = rect(&mut core, 400.0, 100.0, 100.0, 100.0);
+		let mut lasso = Select::lasso();
+		drag(&mut lasso, &mut core, &[pen(100.0, 150.0, 0.0), pen(101.0, 150.0, 10.0)]);
+		assert_eq!(core.selection, vec![a]);
+		let shift = Pointer {
+			mods: Modifiers { shift: true, ..Modifiers::default() },
+			..pen(400.0, 150.0, 100.0)
+		};
+		drag(&mut lasso, &mut core, &[shift.clone(), shift]);
+		assert_eq!(core.selection, vec![a, b], "Shift adds");
+		drag(&mut lasso, &mut core, &[pen(300.0, 400.0, 200.0), pen(300.0, 400.0, 210.0)]);
+		assert!(core.selection.is_empty(), "a tap on nothing clears");
+		assert_eq!(at(&core, a), DVec2::new(100.0, 100.0));
+	}
+
+	#[test]
+	fn the_lasso_never_makes_text_on_a_double_tap() {
+		let mut core = core();
+		let mut lasso = Select::lasso();
+		let tap = Pointer { clicks: 2, ..pen(300.0, 300.0, 0.0) };
+		feed(&mut lasso, &mut core, 'd', &tap);
+		feed(&mut lasso, &mut core, 'u', &tap);
+		assert!(core.doc.snapshot().shapes.is_empty() && core.editing.is_none());
 	}
 }

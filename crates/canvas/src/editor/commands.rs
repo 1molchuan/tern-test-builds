@@ -7,7 +7,7 @@
 //!
 //! | Keys | Command |
 //! |---|---|
-//! | `v` `d` `h` `x` `a` `l` `p` `t` `r` `o` | select, draw, highlight, eraser, arrow, line, polygon, text, rectangle, ellipse |
+//! | `v` `s` `d` `h` `x` `k` `a` `l` `p` `t` `r` `o` | select, lasso, draw, highlight, eraser, laser, arrow, line, polygon, text, rectangle, ellipse |
 //! | `q` | tool lock |
 //! | `cmd+z`; `apple:shift+cmd+z`, `pc:ctrl+y` | undo; redo |
 //! | `cmd+d`, `cmd+a` | duplicate, select all |
@@ -46,6 +46,7 @@ impl Command {
 	/// included), in menu order.
 	pub const ALL: &'static [Self] = &[
 		Self::Tool(Tool::Select),
+		Self::Tool(Tool::Lasso),
 		Self::Tool(Tool::Hand),
 		Self::Tool(Tool::Draw),
 		Self::Tool(Tool::Highlight),
@@ -114,6 +115,7 @@ impl Command {
 	pub const fn id(self) -> &'static str {
 		match self {
 			Self::Tool(Tool::Select) => "tool_select",
+			Self::Tool(Tool::Lasso) => "tool_lasso",
 			Self::Tool(Tool::Hand) => "tool_hand",
 			Self::Tool(Tool::Draw) => "tool_draw",
 			Self::Tool(Tool::Highlight) => "tool_highlight",
@@ -189,6 +191,7 @@ impl Command {
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::Tool(Tool::Select) => "Select",
+			Self::Tool(Tool::Lasso) => "Lasso",
 			Self::Tool(Tool::Hand) => "Hand",
 			Self::Tool(Tool::Draw) => "Draw",
 			Self::Tool(Tool::Highlight) => "Highlight",
@@ -259,6 +262,7 @@ impl Command {
 	pub const fn keys(self) -> &'static [&'static str] {
 		match self {
 			Self::Tool(Tool::Select) => &["v"],
+			Self::Tool(Tool::Lasso) => &["s"],
 			Self::Tool(Tool::Draw) => &["d"],
 			Self::Tool(Tool::Highlight) => &["h"],
 			Self::Tool(Tool::Eraser) => &["x"],
@@ -444,9 +448,7 @@ fn editable(core: &Core) -> Option<crate::model::Id> {
 		return None;
 	};
 	let shape = core.doc.shape(*id)?;
-	(!core.locked(*id)
-		&& matches!(shape.kind, Kind::Text(_) | Kind::Geo(_) | Kind::Polygon(_) | Kind::Arrow(_)))
-	.then_some(*id)
+	(!core.locked(*id) && shape.kind.text().is_some()).then_some(*id)
 }
 
 /// What the object menu offers.

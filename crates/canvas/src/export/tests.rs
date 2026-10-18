@@ -234,6 +234,43 @@ fn svg_draws_every_kind() {
 }
 
 #[test]
+fn svg_and_png_draw_every_form() {
+	for form in Form::ALL {
+		for look in [Look::Clean, Look::Sketch] {
+			let mut b = Builder::new();
+			let fill = Some(Color::Swatch(Swatch::BLUE));
+			b.add(0.0, 0.0, Kind::Geo(Geo { form, fill, ..geo_of(form) }));
+			let mirrored = b.add(300.0, 0.0, Kind::Geo(Geo { w: -160.0, ..geo_of(form) }));
+			b.shape(mirrored).rotation = 0.5;
+			let doc = b.doc(look);
+			let svg = svg(&doc, None, false, &Options::default(), &mut fonts()).unwrap();
+			usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+			// Only paths painted without `fill="none"` fill something (the
+			// sketch look hatches with strokes).
+			let fills = svg
+				.split("<path ")
+				.skip(1)
+				.filter(|p| {
+					!p.split("/>")
+						.next()
+						.unwrap_or_default()
+						.contains("fill=\"none\"")
+				})
+				.count();
+			let expected = usize::from(look == Look::Clean && !form.is_open());
+			assert_eq!(fills, expected, "{form:?} in {look:?}: {svg}");
+			let bytes = png(&doc, None, false, &Options::default(), &mut fonts(), 1.0).unwrap();
+			assert!(bytes.starts_with(b"\x89PNG"), "{form:?}");
+		}
+	}
+}
+
+/// A labelless, unfilled `form` 160×100.
+fn geo_of(form: Form) -> Geo {
+	Geo { form, w: 160.0, h: 100.0, stroke: Stroke::default(), fill: None, label: Label::default() }
+}
+
+#[test]
 fn view_box_is_bounds_plus_padding() {
 	let mut b = Builder::new();
 	let a = b.add(-50.0, 20.0, rect(100.0, 60.0, ""));
