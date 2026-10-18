@@ -78,7 +78,8 @@ fn is_one(value: &f32) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "props", rename_all = "camelCase")]
 pub enum Kind {
-	/// A rectangle, ellipse, diamond or triangle with an optional label.
+	/// A box shape ([`Form`]): closed outlines with an optional label, or
+	/// an open bracket or brace.
 	Geo(Geo),
 	/// A straight line with optional heads; never binds.
 	Line(Line),
@@ -101,11 +102,12 @@ pub enum Kind {
 impl Kind {
 	/// The text the shape shows: a text box's, a box or polygon's label, an
 	/// arrow's label (empty when it has none); `None` for kinds without
-	/// text.
+	/// text and for the open forms ([`Form::is_open`]).
 	#[must_use]
 	pub fn text(&self) -> Option<&str> {
 		match self {
 			Self::Text(t) => Some(&t.text),
+			Self::Geo(g) if g.form.is_open() => None,
 			Self::Geo(g) => Some(&g.label.text),
 			Self::Polygon(p) => Some(&p.label.text),
 			Self::Arrow(a) => Some(&a.label),
@@ -115,6 +117,10 @@ impl Kind {
 }
 
 /// The outline a [`Geo`] shape takes inside its box.
+///
+/// Every form fills its box; a negative width or height mirrors it (the
+/// only way to lean a [`Form::Parallelogram`] left). The open forms
+/// ([`Form::is_open`]) open toward `+x`: a turn gives `]`, `⊓` or `⊔`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Form {
@@ -127,6 +133,47 @@ pub enum Form {
 	Diamond,
 	/// Apex at the top edge's middle, base along the bottom edge.
 	Triangle,
+	/// Flat top and bottom, pointed at the left and right edges' middles.
+	Hexagon,
+	/// Flat top and bottom, leaning right (flowchart input/output).
+	Parallelogram,
+	/// A five-pointed star, one point up.
+	Star,
+	/// A database cylinder: an elliptic cap over straight sides and a
+	/// rounded bottom.
+	Cylinder,
+	/// A square bracket `[`: a bar along the left edge, open to the right.
+	Bracket,
+	/// A curly brace `{`: its point at the left edge's middle, open to the
+	/// right.
+	Brace,
+	/// A box whose shorter sides are half circles (a stadium: the
+	/// flowchart's start and end).
+	Pill,
+}
+
+impl Form {
+	/// Every form, in tool menu order.
+	pub const ALL: [Self; 11] = [
+		Self::Rect,
+		Self::Ellipse,
+		Self::Diamond,
+		Self::Triangle,
+		Self::Hexagon,
+		Self::Parallelogram,
+		Self::Star,
+		Self::Cylinder,
+		Self::Pill,
+		Self::Bracket,
+		Self::Brace,
+	];
+
+	/// Whether the outline is an open stroke: no inside, fill, label or
+	/// arrow binding.
+	#[must_use]
+	pub const fn is_open(self) -> bool {
+		matches!(self, Self::Bracket | Self::Brace)
+	}
 }
 
 /// Text inside a shape, laid out in the shape's label box.

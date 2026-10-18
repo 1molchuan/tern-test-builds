@@ -185,7 +185,8 @@ impl Batch<'_> {
 		let (kind, origin) = match make {
 			Make::Geo { form, rect, label: text } => {
 				let (w, h) = (rect.w.max(MIN_EXTENT), rect.h.max(MIN_EXTENT));
-				let geo = Geo { form, w, h, stroke, fill: s.fill, label: label(text) };
+				let fill = s.fill.filter(|_| !form.is_open());
+				let geo = Geo { form, w, h, stroke, fill, label: label(text) };
 				(Kind::Geo(geo), rect.min())
 			},
 			Make::Text { at, text, width } => {

@@ -3,29 +3,41 @@
 //!
 //! [`Hold`] times the stillness; [`recognize`] turns the held stroke (with
 //! the stroke just before it, when that came within [`MULTI_STROKE_MS`]) into
-//! a rectangle, ellipse, triangle, diamond, line or arrow. Closed figures
-//! come back as oriented boxes, so a tilted rectangle stays tilted.
-//! Scribbles ([`is_scribble`]) never snap.
+//! a rectangle, ellipse, triangle, diamond, hexagon, parallelogram, star,
+//! database cylinder (an ellipse and the U hanging from it), pill, square
+//! bracket, curly brace, arc, line, arrow, double-headed arrow or elbow
+//! connector (three legs at right angles). Figures come back
+//! as oriented boxes, so a tilted rectangle stays tilted and a bracket
+//! turned on its side stays turned. Scribbles ([`is_scribble`]) never snap.
 //!
-//! The classifier is the old engines' (a `$1` point-cloud matcher plus
-//! corner, loop and line heuristics) with its sloppy-rectangle fix: corners
-//! are found at several simplification tolerances and near-collinear ones
-//! are merged, so a jittery rectangle is not taken for an ellipse.
+//! The closed-figure classifier is the old engines' (a `$1` point-cloud
+//! matcher plus corner, loop and line heuristics) with its sloppy-rectangle
+//! fix (corners are found at several simplification tolerances and
+//! near-collinear ones are merged, so a jittery rectangle is not taken for
+//! an ellipse), corrected by how closely each figure's outline follows the
+//! stroke. Open figures (brackets, braces) are read from the stroke's
+//! profile across its spine.
 
 mod cloud;
+mod cylinder;
+mod elbow;
 mod hold;
+mod open;
 mod scribble;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use glam::DVec2;
 
-use self::cloud::Template;
+use self::{cloud::Template, open::ARC_POINTS};
 pub use self::{
 	hold::{ARC_DELAY_MS, HOLD_MS, Hold, HoldState, MIN_POINTS, MOVE_EPSILON_PX},
-	scribble::is_scribble,
+	scribble::{covers, is_scratch_out, is_scribble},
 };
-use crate::{geom::Rect, model::Form};
+use crate::{
+	geom::{self, Rect, flatten::Polyline},
+	model::Form,
+};
 
 /// A recognition below this confidence leaves the ink alone.
 pub const CONFIDENCE: f64 = 0.82;
@@ -60,6 +72,22 @@ const FIT_MIN_GAIN: f64 = 0.004;
 /// When the heuristics find nothing, the best-fitting figure is taken if
 /// the stroke strays at most this share of the box's diagonal from it.
 const FIT_FALLBACK: f64 = 0.02;
+/// The leans (shares of the shorter side) a drawn parallelogram is measured
+/// against: a hand leans it anywhere from a quarter to a half, and snaps it
+/// to the form's own lean.
+const PARALLELOGRAM_LEANS: [f64; 4] = [0.25, 0.35, 0.45, 0.55];
+/// How far in (shares of the height, at most [`HEXAGON_MAX_POINT`] of the
+/// width) the points of a drawn hexagon are measured: a hand points them
+/// anywhere, and snaps them to the form's own.
+const HEXAGON_POINTS: [f64; 4] = [0.2, 0.27, 0.34, 0.41];
+const HEXAGON_MAX_POINT: f64 = 0.45;
+/// The corner radii (shares of the shorter side) a drawn pill is measured
+/// against: a box rounded by less is a rectangle.
+const PILL_RADII: [f64; 3] = [0.3, 0.4, 0.5];
+/// A hexagon, parallelogram, star or pill must fit at least this well (mean
+/// distance, share of the box's diagonal, both ways): their outlines bend
+/// to fit odd loops that the older figures leave alone.
+const NEW_FORM_MAX_ERROR: f64 = 0.03;
 
 /// What a stroke was recognized as. Points are local to
 /// [`Recognized::origin`].
@@ -69,7 +97,8 @@ pub enum Kind {
 	Geo {
 		/// Outline.
 		form: Form,
-		/// Width.
+		/// Width; negative for a mirrored form (a parallelogram leaning
+		/// left), whose box then spans `(w, 0)`–`(0, h)`.
 		w:    f64,
 		/// Height.
 		h:    f64,
@@ -82,7 +111,25 @@ pub enum Kind {
 	/// An arrow from the origin (its tail) to `end` (its tip).
 	Arrow {
 		/// Tip, local.
-		end: DVec2,
+		end:    DVec2,
+		/// A head at the tail too.
+		double: bool,
+	},
+	/// An elbow connector from the origin to `end`: along local x to
+	/// `bend`, along y to `end.y`, along x to `end`.
+	Elbow {
+		/// The far end, local.
+		end:  DVec2,
+		/// Where the middle leg crosses, local x.
+		bend: f64,
+		/// A head at `end` (the stroke hooked there).
+		head: bool,
+	},
+	/// An open circular arc (a parenthesis) through `points`, the first at
+	/// the origin.
+	Curve {
+		/// Evenly spaced along the arc, local.
+		points: [DVec2; ARC_POINTS],
 	},
 }
 
@@ -110,6 +157,13 @@ pub struct Recognized {
 #[must_use]
 pub fn recognize(strokes: &[&[DVec2]]) -> Option<Recognized> {
 	let (&last, earlier) = strokes.split_last()?;
+	// A cap and its body explain both strokes: the cap alone is a
+	// confident ellipse, but not the figure.
+	if let Some(prev) = earlier.last()
+		&& let Some(cylinder) = cylinder::two_strokes(prev, last)
+	{
+		return Some(Recognized { strokes: 2, ..cylinder });
+	}
 	let single = figure(last).filter(|r| r.score >= CONFIDENCE);
 	let joined = earlier
 		.last()
@@ -147,19 +201,31 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 	}
 	let bounds = Rect::from_points(points.iter().copied())?;
 	let diag = bounds.w.hypot(bounds.h);
-	if diag < 8.0 || cloud::length(points) < 8.0 || is_scribble(points) {
+	if diag < 8.0 || cloud::length(points) < 8.0 {
+		return None;
+	}
+	let upright =
+		|kind, origin, score| Recognized { kind, origin, rotation: 0.0, score, strokes: 1 };
+	// Drawn in one go, a cylinder's loops and a double arrow's barbs can
+	// pass for a scribble.
+	if let Some(cylinder) = cylinder::one_stroke(points) {
+		return Some(cylinder);
+	}
+	if let Some((score, tail, tip)) = double_arrow(points, diag) {
+		return Some(upright(Kind::Arrow { end: tip - tail, double: true }, tail, score));
+	}
+	if is_scribble(points) {
 		return None;
 	}
 	let cloud = cloud::prepare(points);
 	let (first, last) = (points[0], points[points.len() - 1]);
 	let closed = closed_loop(points, diag);
-	let open = |kind, origin, score| Recognized { kind, origin, rotation: 0.0, score, strokes: 1 };
 
 	if closed.is_none()
 		&& let Some((score, tail, tip)) = arrow(points, diag, &cloud)
 		&& score >= ARROW_MIN_CONFIDENCE
 	{
-		return Some(open(Kind::Arrow { end: tip - tail }, tail, score));
+		return Some(upright(Kind::Arrow { end: tip - tail, double: false }, tail, score));
 	}
 	let line = line_confidence(points);
 	let line = if line == 0.0 {
@@ -168,9 +234,12 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 		line.max(cloud::confidence(&cloud, Template::Line))
 	};
 	if line >= LINE_MIN_CONFIDENCE {
-		return Some(open(Kind::Line { end: last - first }, first, line));
+		return Some(upright(Kind::Line { end: last - first }, first, line));
 	}
-	closed_figure(closed?)
+	match closed {
+		Some(closed) => closed_figure(closed),
+		None => elbow::figure(points, diag).or_else(|| open::figure(points)),
+	}
 }
 
 /// The loop a stroke draws, cut where it comes back closest to its start
@@ -227,14 +296,28 @@ fn closed_figure(points: &[DVec2]) -> Option<Recognized> {
 		},
 		(u, t) => u.or(t)?,
 	};
+	let w = frame.w.max(1.0);
 	Some(Recognized {
-		kind: Kind::Geo { form, w: frame.w.max(1.0), h: frame.h.max(1.0) },
+		kind: Kind::Geo { form, w: if frame.mirrored { -w } else { w }, h: frame.h.max(1.0) },
 		origin: frame.origin,
 		rotation: frame.rotation,
 		score,
 		strokes: 1,
 	})
 }
+
+/// The closed forms a looped stroke is fitted with (the cylinder takes two
+/// loops, see [`cylinder`]).
+const CLOSED_FORMS: [Form; 8] = [
+	Form::Rect,
+	Form::Ellipse,
+	Form::Triangle,
+	Form::Diamond,
+	Form::Hexagon,
+	Form::Parallelogram,
+	Form::Star,
+	Form::Pill,
+];
 
 /// The closed figure the points draw in the frame turned by `rotation`
 /// about `center`: the old engines' heuristics propose one, and how closely
@@ -249,12 +332,14 @@ fn classify(
 	let turn = DVec2::from_angle(-rotation);
 	let local: Vec<DVec2> = points.iter().map(|&p| turn.rotate(p - center)).collect();
 	let proposal = propose(&local);
-	let fits = [Form::Rect, Form::Ellipse, Form::Triangle, Form::Diamond]
-		.map(|form| (fit(points, samples, center, form, rotation), form));
+	let fits = CLOSED_FORMS.map(|form| (fit(points, samples, center, form, rotation), form));
 	let (best, best_form) = *fits
 		.iter()
+		.filter(|(frame, form)| {
+			!measures_coverage(*form) || frame.error <= NEW_FORM_MAX_ERROR * frame.w.hypot(frame.h)
+		})
 		.min_by(|a, b| a.0.error.total_cmp(&b.0.error))
-		.expect("four figures");
+		.expect("the older figures always fit");
 	let Some((form, score)) = proposal else {
 		let diag = best.w.hypot(best.h);
 		return (best.error <= FIT_FALLBACK * diag).then_some((best, best_form, CONFIDENCE));
@@ -297,61 +382,164 @@ fn propose(points: &[DVec2]) -> Option<(Form, f64)> {
 #[derive(Clone, Copy, Debug)]
 struct Frame {
 	rotation: f64,
+	/// The page point of the form's local origin: the box's top-left
+	/// corner, or its top-right one when mirrored.
 	origin:   DVec2,
 	w:        f64,
 	h:        f64,
+	/// The form is mirrored left to right (its width goes negative).
+	mirrored: bool,
 	error:    f64,
 }
 
+/// Whether `form`'s fit also measures how much of its outline the stroke
+/// leaves out ([`fit`]).
+const fn measures_coverage(form: Form) -> bool {
+	matches!(form, Form::Hexagon | Form::Parallelogram | Form::Star | Form::Pill)
+}
+
+/// The outlines a drawn `form` is measured against in a `w`×`h` box: its
+/// own, or a range of them for the forms a hand proportions freely.
+fn outlines(form: Form, w: f64, h: f64) -> Vec<Vec<Polyline>> {
+	let polygon = |points| vec![Polyline { points, closed: true }];
+	match form {
+		Form::Parallelogram => PARALLELOGRAM_LEANS
+			.iter()
+			.map(|&lean| {
+				let s = lean * w.abs().min(h.abs()) * w.signum();
+				polygon(vec![
+					DVec2::new(s, 0.0),
+					DVec2::new(w, 0.0),
+					DVec2::new(w - s, h),
+					DVec2::new(0.0, h),
+				])
+			})
+			.collect(),
+		Form::Hexagon => HEXAGON_POINTS
+			.iter()
+			.map(|&point| {
+				let q = (point * h.abs()).min(HEXAGON_MAX_POINT * w.abs()) * w.signum();
+				polygon(vec![
+					DVec2::new(q, 0.0),
+					DVec2::new(w - q, 0.0),
+					DVec2::new(w, h * 0.5),
+					DVec2::new(w - q, h),
+					DVec2::new(q, h),
+					DVec2::new(0.0, h * 0.5),
+				])
+			})
+			.collect(),
+		Form::Pill => PILL_RADII
+			.iter()
+			.map(|&radius| geom::rounded_contours(w, h, radius * w.abs().min(h.abs())))
+			.collect(),
+		_ => vec![geom::form_contours(form, w, h)],
+	}
+}
+
+/// Points evenly spaced along `contours`, about `n` in all (at least two on
+/// each).
+fn spaced(contours: &[Polyline], n: usize) -> Vec<DVec2> {
+	let total: f64 = contours.iter().map(Polyline::length).sum();
+	if total <= 0.0 {
+		return Vec::new();
+	}
+	contours
+		.iter()
+		.flat_map(|line| {
+			let length = line.length();
+			let count = ((length / total * n as f64).ceil() as usize).max(2);
+			(0..count).map(move |i| line.at_length(length * i as f64 / (count - 1) as f64))
+		})
+		.collect()
+}
+
 /// The box around `points` turned by `rotation` (about `center`), with the
-/// mean distance of `samples` from `form`'s outline in it. A triangle tries
-/// the four quarter turns of the box and keeps the one its apex and base
-/// fit best.
+/// mean distance of `samples` from `form`'s outline in it (for the forms
+/// that [`measures_coverage`], the larger of that and the mean distance of the
+/// outline from the stroke, so a loop along part of it does not fit).
+///
+/// Forms that a half turn does not map onto themselves try more boxes and
+/// keep the best: a triangle the four quarter turns (its apex on any side),
+/// a hexagon and a parallelogram the two (points or flat sides up), a
+/// parallelogram both leans too. A star finds its own turn from its points.
 fn fit(points: &[DVec2], samples: &[DVec2], center: DVec2, form: Form, rotation: f64) -> Frame {
-	let turns: &[f64] = if form == Form::Triangle {
-		&[0.0, FRAC_PI_2, PI, -FRAC_PI_2]
-	} else {
-		&[0.0]
+	let (rotation, turns, mirrors): (f64, &[f64], &[bool]) = match form {
+		Form::Triangle => (rotation, &[0.0, FRAC_PI_2, PI, -FRAC_PI_2], &[false]),
+		Form::Hexagon => (rotation, &[0.0, FRAC_PI_2], &[false]),
+		Form::Parallelogram => (rotation, &[0.0, FRAC_PI_2], &[false, true]),
+		Form::Star => (star_turn(samples, center), &[0.0], &[false]),
+		_ => (rotation, &[0.0], &[false]),
 	};
 	turns
 		.iter()
-		.map(|turn| {
+		.flat_map(|&turn| mirrors.iter().map(move |&mirrored| (turn, mirrored)))
+		.map(|(turn, mirrored)| {
 			let rotation = normalize_angle(rotation + turn);
 			let back = DVec2::from_angle(-rotation);
 			let b =
 				Rect::from_points(points.iter().map(|&p| back.rotate(p - center))).unwrap_or_default();
-			let outline = outline(form, b);
-			let error = samples
+			// The form's local origin, in the turned frame.
+			let corner = if mirrored {
+				DVec2::new(b.x + b.w, b.y)
+			} else {
+				b.min()
+			};
+			let w = if mirrored { -b.w } else { b.w };
+			let local: Vec<DVec2> = samples
 				.iter()
-				.map(|&p| distance_to_loop(back.rotate(p - center), &outline))
-				.sum::<f64>()
-				/ samples.len() as f64;
-			let origin = center + DVec2::from_angle(rotation).rotate(b.min());
-			Frame { rotation, origin, w: b.w, h: b.h, error }
+				.map(|&p| back.rotate(p - center) - corner)
+				.collect();
+			let stroke = Polyline { points: local, closed: true };
+			let error = outlines(form, w, b.h)
+				.iter()
+				.map(|outline| {
+					let strays = stroke
+						.points
+						.iter()
+						.map(|&p| distance_to(p, outline))
+						.sum::<f64>()
+						/ stroke.points.len() as f64;
+					if !measures_coverage(form) {
+						return strays;
+					}
+					let missed = spaced(outline, FIT_SAMPLES);
+					let missed = missed.iter().map(|&p| stroke.distance(p)).sum::<f64>()
+						/ missed.len().max(1) as f64;
+					strays.max(missed)
+				})
+				.fold(f64::INFINITY, f64::min);
+			let origin = center + DVec2::from_angle(rotation).rotate(corner);
+			Frame { rotation, origin, w: b.w, h: b.h, mirrored, error }
 		})
 		.min_by(|a, b| a.error.total_cmp(&b.error))
-		.expect("at least one turn")
+		.expect("at least one box")
 }
 
-/// `form`'s outline in box `b`, as a closed polygon.
-fn outline(form: Form, b: Rect) -> Vec<DVec2> {
-	let at = |x: f64, y: f64| DVec2::new(b.x + b.w * x, b.y + b.h * y);
-	match form {
-		Form::Rect => b.corners().to_vec(),
-		Form::Diamond => vec![at(0.5, 0.0), at(1.0, 0.5), at(0.5, 1.0), at(0.0, 0.5)],
-		Form::Triangle => vec![at(0.5, 0.0), at(1.0, 1.0), at(0.0, 1.0)],
-		Form::Ellipse => (0..48)
-			.map(|i| {
-				let d = DVec2::from_angle(f64::from(i) / 48.0 * TAU);
-				at(0.5 + 0.5 * d.x, 0.5 + 0.5 * d.y)
-			})
-			.collect(),
+/// The turn that puts one of a star's five points straight up: the
+/// five-fold mean direction of the stroke about `center`, its far points
+/// weighing most. Upright within [`MIN_TILT`].
+fn star_turn(samples: &[DVec2], center: DVec2) -> f64 {
+	let sum = samples
+		.iter()
+		.map(|&p| {
+			let d = p - center;
+			DVec2::from_angle(5.0 * d.y.atan2(d.x)) * d.length_squared().powi(2)
+		})
+		.sum::<DVec2>();
+	if sum == DVec2::ZERO {
+		return 0.0;
 	}
+	// A point straight up sits at -90°, five times which is -90° again.
+	let turn = normalize_angle(sum.to_angle() + FRAC_PI_2) / 5.0;
+	if turn.abs() < MIN_TILT { 0.0 } else { turn }
 }
 
-fn distance_to_loop(p: DVec2, outline: &[DVec2]) -> f64 {
-	(0..outline.len())
-		.map(|i| segment_distance(p, outline[i], outline[(i + 1) % outline.len()]))
+/// The distance from `p` to the nearest of `contours`.
+fn distance_to(p: DVec2, contours: &[Polyline]) -> f64 {
+	contours
+		.iter()
+		.map(|c| c.distance(p))
 		.fold(f64::INFINITY, f64::min)
 }
 
@@ -599,6 +787,54 @@ fn arrow(points: &[DVec2], diag: f64, cloud: &[DVec2]) -> Option<(f64, DVec2, DV
 		(f, b) => f.or(b)?,
 	};
 	Some((hooks.max(cloud::confidence(cloud, Template::Arrow)), tail, tip))
+}
+
+/// A straight stem with hooks turning back at both of its ends (`↔`, drawn
+/// from one head's barb through the stem to the other head): confidence
+/// and the stem's ends, in drawing order.
+///
+/// The stem is the longest edge of the simplified stroke and spans most of
+/// it; everything before it must be hooks at its first end (or that end
+/// revisited between them), everything after hooks at its second.
+fn double_arrow(points: &[DVec2], diag: f64) -> Option<(f64, DVec2, DVec2)> {
+	let epsilon = (0.04 * diag).max(1.0);
+	let simplified = rdp(points, epsilon);
+	if simplified.len() < 4 {
+		return None;
+	}
+	let at = (0..simplified.len() - 1).max_by(|&a, &b| {
+		let length = |i: usize| simplified[i].distance(simplified[i + 1]);
+		length(a).total_cmp(&length(b))
+	})?;
+	let (tail, tip) = (simplified[at], simplified[at + 1]);
+	let stem = tail.distance(tip);
+	if stem < 8.0 || stem < 0.75 * diag {
+		return None;
+	}
+	let u = (tip - tail) / stem;
+	// The barbs at `end`, whose stem leaves it along `out` (pointing away):
+	// None when anything else is there.
+	let hooks = |end: DVec2, out: DVec2, others: &[DVec2]| {
+		let mut count = 0_usize;
+		for &p in others {
+			let v = p - end;
+			let length = v.length();
+			if length < 0.08 * stem {
+				continue;
+			}
+			let back = -v.dot(out) / length;
+			let across = v.perp_dot(out).abs() / length;
+			if length > 0.45 * stem || back < 0.45 || across < 0.25 {
+				return None;
+			}
+			count += 1;
+		}
+		(count > 0).then_some(count)
+	};
+	let before = hooks(tail, -u, &simplified[..at])?;
+	let after = hooks(tip, u, &simplified[at + 2..])?;
+	let confidence = 0.8 + 0.04 * before.min(2) as f64 + 0.04 * after.min(2) as f64;
+	Some((confidence, tail, tip))
 }
 
 /// A straight stem from the first point to the farthest one, then at least

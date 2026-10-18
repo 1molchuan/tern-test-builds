@@ -97,8 +97,11 @@ fn line_stroke(rng: &mut Rng, a: DVec2, b: DVec2, roughness: f64) -> Stroke {
 	let span = length;
 	// Endpoint scatter, damped on short edges so tiny shapes stay legible.
 	let amp = (BASE_ROUGHNESS * roughness).min(span * 0.1);
-	// Bow grows with length, capped.
-	let bow = (BASE_BOWING * roughness + span * 0.025).min(6.0);
+	// Bow grows with length, capped, and never beyond a tenth of a short
+	// edge (a curve sampled into short edges would bead).
+	let bow = (BASE_BOWING * roughness + span * 0.025)
+		.min(6.0)
+		.min(span * 0.1);
 
 	// RNG order as in sketch.ts: start, end, bows, control jitter.
 	let start = DVec2::new(a.x + rng.range(-amp, amp), a.y + rng.range(-amp, amp));
@@ -137,6 +140,164 @@ pub fn polygon(rng: &mut Rng, vertices: &[DVec2], roughness: f64) -> Vec<Stroke>
 	let mut out = polyline(rng, vertices, roughness);
 	if vertices.len() > 2 {
 		out.extend(line(rng, vertices[vertices.len() - 1], vertices[0], roughness));
+	}
+	out
+}
+
+/// One piece of a path as a cubic: start, controls, end, and whether it is
+/// a curve (a line's controls lie on it).
+#[derive(Clone, Copy)]
+struct Piece {
+	a:      DVec2,
+	c1:     DVec2,
+	c2:     DVec2,
+	b:      DVec2,
+	curved: bool,
+}
+
+/// A path's contours as cubic pieces, with whether each closes.
+fn pieces(path: &super::Path) -> Vec<(Vec<Piece>, bool)> {
+	use super::El;
+	let mut contours: Vec<(Vec<Piece>, bool)> = Vec::new();
+	let (mut start, mut pen) = (DVec2::ZERO, DVec2::ZERO);
+	let line = |a: DVec2, b: DVec2| Piece {
+		a,
+		c1: a.lerp(b, 1.0 / 3.0),
+		c2: a.lerp(b, 2.0 / 3.0),
+		b,
+		curved: false,
+	};
+	for el in &path.els {
+		let piece = match *el {
+			El::Move(p) => {
+				contours.push((Vec::new(), false));
+				(start, pen) = (p, p);
+				continue;
+			},
+			El::Line(p) => line(pen, p),
+			El::Quad(c, p) => Piece {
+				a:      pen,
+				c1:     pen.lerp(c, 2.0 / 3.0),
+				c2:     p.lerp(c, 2.0 / 3.0),
+				b:      p,
+				curved: true,
+			},
+			El::Cubic(c1, c2, p) => Piece { a: pen, c1, c2, b: p, curved: true },
+			El::Close => {
+				if let Some((pieces, closed)) = contours.last_mut() {
+					*closed = true;
+					if pen.distance(start) > 1e-9 {
+						pieces.push(line(pen, start));
+					}
+				}
+				pen = start;
+				continue;
+			},
+		};
+		pen = piece.b;
+		if let Some((pieces, _)) = contours.last_mut() {
+			pieces.push(piece);
+		}
+	}
+	contours.retain(|(pieces, _)| !pieces.is_empty());
+	contours
+}
+
+/// Whether the path turns sharply (more than 30°) where `before` meets
+/// `after`.
+fn is_cusp(before: &Piece, after: &Piece) -> bool {
+	let out = |p: &Piece| {
+		[p.b - p.c2, p.b - p.c1, p.b - p.a]
+			.into_iter()
+			.find_map(DVec2::try_normalize)
+	};
+	let into = |p: &Piece| {
+		[p.c1 - p.a, p.c2 - p.a, p.b - p.a]
+			.into_iter()
+			.find_map(DVec2::try_normalize)
+	};
+	match (out(before), into(after)) {
+		(Some(u), Some(v)) => u.dot(v) < (30.0_f64).to_radians().cos(),
+		_ => false,
+	}
+}
+
+/// Passes along a path of lines and curves: each pass one continuous
+/// stroke per contour, its lines bowed and its curves' controls nudged.
+///
+/// Smooth joints are jittered per pass; sharp ones (a brace's point and
+/// curls' ends, a cylinder's rim) once for every pass, so the passes meet
+/// there instead of forking. Curves are sampled by their control polygon's
+/// length, so tight curls stay round.
+pub fn path(rng: &mut Rng, path: &super::Path, roughness: f64) -> Vec<Stroke> {
+	let amp = BASE_ROUGHNESS * roughness;
+	let nudge = |rng: &mut Rng, p: DVec2, reach: f64| {
+		let a = amp.min(reach * 0.1);
+		p + DVec2::new(rng.range(-a, a), rng.range(-a, a))
+	};
+	let mut out = Vec::new();
+	for (pieces, closed) in pieces(path) {
+		let n = pieces.len();
+		// Joint `j` starts piece `j`; joint `n` ends the last one (the first
+		// again when closed). How far each may move: a tenth of its shorter
+		// neighbor.
+		let reach = |j: usize| {
+			let before = (j > 0 || closed).then(|| pieces[(j + n - 1) % n]);
+			let after = (j < n).then(|| pieces[j % n]);
+			[before, after]
+				.into_iter()
+				.flatten()
+				.map(|p| p.a.distance(p.b))
+				.fold(f64::INFINITY, f64::min)
+		};
+		let sharp: Vec<bool> = (0..n)
+			.map(|j| (j > 0 || closed) && is_cusp(&pieces[(j + n - 1) % n], &pieces[j]))
+			.collect();
+		let fixed: Vec<Option<DVec2>> = (0..n)
+			.map(|j| sharp[j].then(|| nudge(rng, pieces[j].a, reach(j))))
+			.collect();
+		for _ in 0..PASSES {
+			let mut joints: Vec<DVec2> = (0..n)
+				.map(|j| fixed[j].unwrap_or_else(|| nudge(rng, pieces[j].a, reach(j))))
+				.collect();
+			joints.push(if closed {
+				joints[0]
+			} else {
+				nudge(rng, pieces[n - 1].b, reach(n))
+			});
+			let mut stroke: Stroke = vec![joints[0]];
+			for (j, piece) in pieces.iter().enumerate() {
+				let (a, b) = (joints[j], joints[j + 1]);
+				let span = piece.a.distance(piece.b);
+				let (c1, c2) = if piece.curved {
+					// The controls move with the joints, then a little more.
+					let (c1, c2) = (piece.c1 + (a - piece.a), piece.c2 + (b - piece.b));
+					(nudge(rng, c1, span * 0.5), nudge(rng, c2, span * 0.5))
+				} else {
+					let across = (piece.b - piece.a)
+						.perp()
+						.try_normalize()
+						.unwrap_or(DVec2::Y);
+					let bow = (BASE_BOWING * roughness + span * 0.025)
+						.min(6.0)
+						.min(span * 0.1)
+						* 0.5;
+					let (b1, b2) = (rng.range(-bow, bow), rng.range(-bow, bow));
+					(a.lerp(b, 1.0 / 3.0) + across * b1, a.lerp(b, 2.0 / 3.0) + across * b2)
+				};
+				if piece.curved {
+					let reach = a.distance(c1) + c1.distance(c2) + c2.distance(b);
+					let segments = ((reach / 4.0).ceil() as usize).clamp(8, 32);
+					stroke.extend(
+						(1..=segments)
+							.map(|i| super::flatten::cubic_at(a, c1, c2, b, i as f64 / segments as f64)),
+					);
+				} else {
+					flatten_cubic(&mut stroke, a, c1, c2, b);
+				}
+			}
+			out.push(stroke);
+		}
 	}
 	out
 }
@@ -244,6 +405,33 @@ mod tests {
 		for pass in &passes {
 			assert!(pass.len() >= 5);
 			assert!(pass.iter().all(|p| p.y.abs() < MARGIN));
+		}
+	}
+
+	#[test]
+	fn path_passes_meet_at_sharp_joints_and_curves_stay_round() {
+		let mut v = crate::geom::Path::default();
+		v.move_to(DVec2::ZERO)
+			.line_to(DVec2::new(50.0, 100.0))
+			.line_to(DVec2::new(100.0, 0.0));
+		let passes = path(&mut Rng::new(5), &v, 1.0);
+		assert_eq!(passes.len(), 2);
+		let tip = |pass: &Stroke| {
+			pass
+				.iter()
+				.copied()
+				.max_by(|a, b| a.y.total_cmp(&b.y))
+				.unwrap()
+		};
+		assert!(tip(&passes[0]).distance(tip(&passes[1])) < 0.5, "no forked point");
+		assert_ne!(passes[0][0], passes[1][0], "the free ends wobble apart");
+
+		let mut curl = crate::geom::Path::default();
+		curl
+			.move_to(DVec2::ZERO)
+			.quad_to(DVec2::new(20.0, 0.0), DVec2::new(20.0, 20.0));
+		for pass in path(&mut Rng::new(5), &curl, 1.0) {
+			assert!(pass.len() >= 9, "a curl is sampled finely: {}", pass.len());
 		}
 	}
 

@@ -40,12 +40,15 @@ impl Inspect {
 		match &shape.kind {
 			Kind::Geo(g) => {
 				out.color = Some(g.stroke.color);
-				out.fill = Some(g.fill);
 				out.width = Some(g.stroke.width);
 				out.dash = Some(g.stroke.dash);
 				out.has.stroke = true;
-				out.has.fill = true;
-				text(&mut out, &g.label.style);
+				// A bracket or brace is a stroke: nothing to fill or label.
+				if !g.form.is_open() {
+					out.fill = Some(g.fill);
+					out.has.fill = true;
+					text(&mut out, &g.label.style);
+				}
 			},
 			Kind::Polygon(p) => {
 				out.color = Some(p.stroke.color);
@@ -154,6 +157,7 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 		Tool::Draw | Tool::Highlight => Has { ink: true, ..Has::default() },
 		Tool::Arrow => Has { stroke: true, heads: true, route: true, ..Has::default() },
 		Tool::Line => Has { stroke: true, heads: true, ..Has::default() },
+		Tool::Geo(form) if form.is_open() => Has { stroke: true, ..Has::default() },
 		Tool::Geo(_) | Tool::Polygon => {
 			Has { stroke: true, fill: true, text: true, ..Has::default() }
 		},
@@ -252,7 +256,9 @@ pub fn apply(shape: &Shape, edit: StyleEdit) -> Option<Shape> {
 		Kind::Geo(g) => {
 			stroke(&mut g.stroke);
 			text(&mut g.label.style);
-			if let StyleEdit::Fill(f) = edit {
+			if let StyleEdit::Fill(f) = edit
+				&& !g.form.is_open()
+			{
 				g.fill = f;
 			}
 		},

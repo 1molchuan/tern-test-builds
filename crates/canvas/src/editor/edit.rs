@@ -38,7 +38,7 @@ pub fn commit(core: &mut Core, text: &str, measure: &mut dyn Measure) {
 
 /// `shape` showing `text`: a text box takes it and refits ([`fit`]), a
 /// labelled shape keeps its box, an arrow's label is trimmed; `None` for
-/// kinds without text.
+/// kinds without text (and the open forms).
 pub fn retexted(shape: &Shape, text: &str, look: Look, measure: &mut dyn Measure) -> Option<Shape> {
 	let mut next = shape.clone();
 	match &mut next.kind {
@@ -46,6 +46,7 @@ pub fn retexted(shape: &Shape, text: &str, look: Look, measure: &mut dyn Measure
 			text.clone_into(&mut t.text);
 			fit(&mut next, look, measure);
 		},
+		Kind::Geo(g) if g.form.is_open() => return None,
 		Kind::Geo(g) => text.clone_into(&mut g.label.text),
 		Kind::Polygon(p) => text.clone_into(&mut p.label.text),
 		Kind::Arrow(a) => text.trim().clone_into(&mut a.label),

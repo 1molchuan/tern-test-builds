@@ -6,7 +6,8 @@ use super::{
 	Blend, Cap, HIGHLIGHTER_ALPHA, Hit, Outline, Paint, Part, Path, Rect,
 	arrow::{self, HeadShape, route_line},
 	flatten::{
-		Polyline, flatten, polygon_contains, ray_exit, segment_segment_distance, segments_cross,
+		Polyline, flatten, inside_length, polygon_contains, ray_exit, segment_segment_distance,
+		segments_cross,
 	},
 	sketch::{self, Rng},
 };
@@ -17,10 +18,93 @@ use crate::{
 
 /// Flattening tolerance of outlines used for hit tests and bindings.
 const TOLERANCE: f64 = 0.1;
+/// The air between a bound arrow end and its shape's outline, beyond half
+/// of both strokes (page units).
+const BIND_GAP: f64 = 4.0;
+/// The share of a shape's geometry (by length) a lasso must hold to
+/// capture it.
+const ENCLOSED: f64 = 0.6;
 /// Bézier circle constant.
 const KAPPA: f64 = 0.552_284_749_830_793_4;
 /// Segments of the ellipse polygon hachure fills clip to.
 const ELLIPSE_HACHURE_SEGMENTS: usize = 48;
+/// A hexagon's points reach in this share of its width, at most…
+const HEXAGON_POINT: f64 = 0.25;
+/// …or this share of its height (`tan 30°`: regular, and as pointed when
+/// wider).
+const HEXAGON_POINT_MAX: f64 = 0.29;
+/// A parallelogram's lean, as a share of its shorter side.
+const PARALLELOGRAM_LEAN: f64 = 0.35;
+/// A cylinder's cap: half its height is this share of the width, at most…
+const CYLINDER_CAP: f64 = 0.15;
+/// …or this share of the whole height.
+const CYLINDER_CAP_MAX: f64 = 0.2;
+/// A brace's curls and the run into its point, as a share of its height,
+/// at most…
+const BRACE_CURL: f64 = 0.12;
+/// …or this share of its depth.
+const BRACE_CURL_MAX: f64 = 0.75;
+/// A five-pointed star's inner radius over its outer one (regular).
+const STAR_INNER: f64 = 0.381_966_011_250_105_2;
+/// Samples per half ellipse of a cylinder's polygon.
+const CYLINDER_ARC_SEGMENTS: usize = 24;
+
+/// `magnitude` with the sign of `like` (mirrored forms keep their shape).
+fn signed(magnitude: f64, like: f64) -> f64 {
+	if like < 0.0 { -magnitude } else { magnitude }
+}
+
+/// How far a hexagon's points reach in from the sides of a `w`×`h` box.
+fn hexagon_point(w: f64, h: f64) -> f64 {
+	signed((HEXAGON_POINT * w.abs()).min(HEXAGON_POINT_MAX * h.abs()), w)
+}
+
+/// How far a parallelogram's top is shifted right of its bottom.
+fn parallelogram_lean(w: f64, h: f64) -> f64 {
+	signed(PARALLELOGRAM_LEAN * w.abs().min(h.abs()), w)
+}
+
+/// Half the height of a cylinder's cap ellipse.
+fn cylinder_cap(w: f64, h: f64) -> f64 {
+	signed((CYLINDER_CAP * w.abs()).min(CYLINDER_CAP_MAX * h.abs()), h)
+}
+
+/// The star's ten vertices (outer, inner, …, from the top point clockwise)
+/// stretched over the `w`×`h` box.
+fn star_vertices(w: f64, h: f64) -> Vec<DVec2> {
+	let (half_w, top) = ((0.1 * std::f64::consts::PI).cos(), 1.0);
+	let height = top + (0.2 * std::f64::consts::PI).cos();
+	(0..10)
+		.map(|i| {
+			let r = if i % 2 == 0 { 1.0 } else { STAR_INNER };
+			let angle = -std::f64::consts::FRAC_PI_2 + f64::from(i) * std::f64::consts::PI / 5.0;
+			let p = DVec2::from_angle(angle) * r;
+			DVec2::new((p.x + half_w) / (2.0 * half_w) * w, (p.y + top) / height * h)
+		})
+		.collect()
+}
+
+/// Appends the half of the ellipse about `c` with radii `r` from its left
+/// end to its right one (right to left when `reverse`), over the top
+/// (`upper`) or under the bottom; a negative radius mirrors it.
+fn half_ellipse(path: &mut Path, c: DVec2, r: DVec2, upper: bool, reverse: bool) {
+	let k = r * KAPPA;
+	let ry = if upper { -r.y } else { r.y };
+	let ky = if upper { -k.y } else { k.y };
+	let (from, to) = if reverse { (r.x, -r.x) } else { (-r.x, r.x) };
+	let (kf, kt) = if reverse { (k.x, -k.x) } else { (-k.x, k.x) };
+	path
+		.cubic_to(
+			DVec2::new(c.x + from, c.y + ky),
+			DVec2::new(c.x + kf, c.y + ry),
+			DVec2::new(c.x, c.y + ry),
+		)
+		.cubic_to(
+			DVec2::new(c.x + kt, c.y + ry),
+			DVec2::new(c.x + to, c.y + ky),
+			DVec2::new(c.x + to, c.y),
+		);
+}
 
 /// The ellipse inscribed in the box from `a` to `b`, as four cubics.
 pub(super) fn ellipse_path(a: DVec2, b: DVec2) -> Path {
@@ -71,15 +155,127 @@ fn form_vertices(form: Form, w: f64, h: f64) -> Vec<DVec2> {
 				DVec2::new(w * 0.5 * (1.0 + t.cos()), h * 0.5 * (1.0 + t.sin()))
 			})
 			.collect(),
+		Form::Hexagon => {
+			let q = hexagon_point(w, h);
+			vec![
+				DVec2::new(q, 0.0),
+				DVec2::new(w - q, 0.0),
+				DVec2::new(w, h * 0.5),
+				DVec2::new(w - q, h),
+				DVec2::new(q, h),
+				DVec2::new(0.0, h * 0.5),
+			]
+		},
+		Form::Parallelogram => {
+			let s = parallelogram_lean(w, h);
+			vec![DVec2::new(s, 0.0), DVec2::new(w, 0.0), DVec2::new(w - s, h), DVec2::new(0.0, h)]
+		},
+		Form::Star => star_vertices(w, h),
+		Form::Cylinder => {
+			let e = cylinder_cap(w, h);
+			let n = CYLINDER_ARC_SEGMENTS;
+			let arc = |cy: f64, from: f64, i: usize| {
+				let t = from + i as f64 / n as f64 * std::f64::consts::PI;
+				DVec2::new(w * 0.5 * (1.0 + t.cos()), cy + e * t.sin())
+			};
+			// The cap's back half left to right, the bottom's front half
+			// right to left.
+			(0..=n)
+				.map(|i| arc(e, std::f64::consts::PI, i))
+				.chain((0..=n).map(|i| arc(h - e, 0.0, i)))
+				.collect()
+		},
+		Form::Bracket => vec![DVec2::new(w, 0.0), DVec2::ZERO, DVec2::new(0.0, h), DVec2::new(w, h)],
+		Form::Brace | Form::Pill => {
+			flatten(&form_path(form, w, h), 0.25)
+				.into_iter()
+				.next()
+				.unwrap_or_default()
+				.points
+		},
 	}
 }
 
-/// A form's clean outline path.
+/// The `w`×`h` box with its corners rounded by `radius` (at most half the
+/// shorter side; a mirrored box mirrors them), clockwise from the top
+/// edge's start.
+#[must_use]
+pub(super) fn rounded_path(w: f64, h: f64, radius: f64) -> Path {
+	let r = radius.clamp(0.0, 0.5 * w.abs().min(h.abs()));
+	let (rx, ry) = (signed(r, w), signed(r, h));
+	let (kx, ky) = (rx * (1.0 - KAPPA), ry * (1.0 - KAPPA));
+	let at = DVec2::new;
+	let mut path = Path::default();
+	path
+		.move_to(at(rx, 0.0))
+		.line_to(at(w - rx, 0.0))
+		.cubic_to(at(w - kx, 0.0), at(w, ky), at(w, ry))
+		.line_to(at(w, h - ry))
+		.cubic_to(at(w, h - ky), at(w - kx, h), at(w - rx, h))
+		.line_to(at(rx, h))
+		.cubic_to(at(kx, h), at(0.0, h - ky), at(0.0, h - ry))
+		.line_to(at(0.0, ry))
+		.cubic_to(at(0.0, ky), at(kx, 0.0), at(rx, 0.0))
+		.close();
+	path
+}
+
+/// A form's clean outline path: closed, except for the open forms.
 fn form_path(form: Form, w: f64, h: f64) -> Path {
 	match form {
 		Form::Ellipse => ellipse_path(DVec2::ZERO, DVec2::new(w, h)),
-		_ => Path::polyline(&form_vertices(form, w, h), true),
+		Form::Pill => rounded_path(w, h, 0.5 * w.abs().min(h.abs())),
+		Form::Cylinder => {
+			let e = cylinder_cap(w, h);
+			let r = DVec2::new(w * 0.5, e);
+			let mut path = Path::default();
+			path.move_to(DVec2::new(0.0, e));
+			half_ellipse(&mut path, DVec2::new(w * 0.5, e), r, true, false);
+			path.line_to(DVec2::new(w, h - e));
+			half_ellipse(&mut path, DVec2::new(w * 0.5, h - e), r, false, true);
+			path.close();
+			path
+		},
+		Form::Brace => {
+			let c = signed((BRACE_CURL * h.abs()).min(BRACE_CURL_MAX * w.abs()), h);
+			let (mid, spine) = (h * 0.5, w * 0.5);
+			let at = DVec2::new;
+			let mut path = Path::default();
+			path
+				.move_to(at(w, 0.0))
+				.quad_to(at(spine, 0.0), at(spine, c))
+				.line_to(at(spine, mid - c))
+				.quad_to(at(spine, mid), at(0.0, mid))
+				.quad_to(at(spine, mid), at(spine, mid + c))
+				.line_to(at(spine, h - c))
+				.quad_to(at(spine, h), at(w, h));
+			path
+		},
+		_ => Path::polyline(&form_vertices(form, w, h), !form.is_open()),
 	}
+}
+
+/// The stroke a form draws besides its outline: a cylinder cap's front
+/// half.
+fn form_rim(form: Form, w: f64, h: f64) -> Option<Path> {
+	(form == Form::Cylinder).then(|| {
+		let e = cylinder_cap(w, h);
+		let mut path = Path::default();
+		path.move_to(DVec2::new(0.0, e));
+		half_ellipse(&mut path, DVec2::new(w * 0.5, e), DVec2::new(w * 0.5, e), false, false);
+		path
+	})
+}
+
+/// A form's painted geometry as flattened contours, local to its `w`×`h`
+/// box: the outline (open for the open forms), then a cylinder's rim.
+#[must_use]
+pub(super) fn form_contours(form: Form, w: f64, h: f64) -> Vec<Polyline> {
+	let mut contours = flatten(&form_path(form, w, h), TOLERANCE);
+	if let Some(rim) = form_rim(form, w, h) {
+		contours.extend(flatten(&rim, TOLERANCE));
+	}
+	contours
 }
 
 /// A curve's path: a segment through two anchors, a quadratic through
@@ -251,15 +447,28 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 	let (mut alpha, mut blend) = (1.0, Blend::Normal);
 	match &shape.kind {
 		Kind::Geo(g) => {
+			let clean = form_path(g.form, g.w, g.h);
+			let rim = form_rim(g.form, g.w, g.h);
 			let passes = sketchy.then(|| {
 				let mut rng = Rng::new(sketch::seed(shape.id, [g.form as u8 as f64, g.w, g.h]));
-				let passes = match g.form {
+				let vertices = form_vertices(g.form, g.w, g.h);
+				let mut passes = match g.form {
 					Form::Ellipse => sketch::ellipse(&mut rng, g.w, g.h, 1.0),
-					form => sketch::polygon(&mut rng, &form_vertices(form, g.w, g.h), 1.0),
+					Form::Cylinder | Form::Brace | Form::Pill => sketch::path(&mut rng, &clean, 1.0),
+					Form::Bracket => sketch::polyline(&mut rng, &vertices, 1.0),
+					_ => sketch::polygon(&mut rng, &vertices, 1.0),
 				};
-				(rng, passes, form_vertices(g.form, g.w, g.h))
+				if let Some(rim) = &rim {
+					passes.extend(sketch::path(&mut rng, rim, 1.0));
+				}
+				(rng, passes, vertices)
 			});
-			closed_parts(&mut parts, form_path(g.form, g.w, g.h), passes, &g.stroke, g.fill);
+			let fill = g.fill.filter(|_| !g.form.is_open());
+			let sketched = passes.is_some();
+			closed_parts(&mut parts, clean, passes, &g.stroke, fill);
+			if let Some(rim) = rim.filter(|_| !sketched) {
+				parts.push(Part { path: rim, paint: stroke_paint(&g.stroke) });
+			}
 		},
 		Kind::Polygon(p) => {
 			let passes = sketchy.then(|| {
@@ -277,7 +486,7 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 				let points = sample(&path);
 				let mut rng =
 					Rng::new(sketch::seed(shape.id, c.points.iter().flat_map(|q| [q.x, q.y])));
-				let passes = sketch::polyline(&mut rng, &points, 1.0);
+				let passes = sketch::path(&mut rng, &path, 1.0);
 				(rng, passes, points)
 			});
 			if fill.is_some() || passes.is_some() {
@@ -300,8 +509,7 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 		Kind::Arrow(a) => {
 			let path = arrow::route(a);
 			let points = route_line(a).points;
-			let sampled = if sketchy { sample(&path) } else { Vec::new() };
-			parts.push(open_part(shape, &sampled, &path, &a.stroke, sketchy));
+			parts.push(open_part(shape, &points, &path, &a.stroke, sketchy));
 			let size = arrow::head_size(&a.heads, a.stroke.width);
 			parts.extend(
 				arrow::heads(&points, &a.heads, size)
@@ -321,7 +529,8 @@ pub(super) fn outline(shape: &Shape, look: Look) -> Outline {
 	Outline { parts, alpha, blend }
 }
 
-/// An open stroke: the clean path, or sketch passes along `points`.
+/// An open stroke: the clean path, or sketch passes along it (seeded by
+/// the shape and its defining `points`).
 fn open_part(
 	shape: &Shape,
 	points: &[DVec2],
@@ -331,7 +540,7 @@ fn open_part(
 ) -> Part {
 	let path = if sketchy {
 		let mut rng = Rng::new(sketch::seed(shape.id, points.iter().flat_map(|q| [q.x, q.y])));
-		passes_path(&sketch::polyline(&mut rng, points, 1.0))
+		passes_path(&sketch::path(&mut rng, clean, 1.0))
 	} else {
 		clean.clone()
 	};
@@ -373,10 +582,13 @@ fn skeleton(shape: &Shape) -> Skeleton {
 	let rect = |w, h| Polyline { points: form_vertices(Form::Rect, w, h), closed: true };
 	match &shape.kind {
 		Kind::Geo(g) => {
-			let inside = solid(g.fill.is_some() || !g.label.text.is_empty());
-			let contours = flatten(&form_path(g.form, g.w, g.h), TOLERANCE)
+			let inside = solid(!g.form.is_open() && (g.fill.is_some() || !g.label.text.is_empty()));
+			let contours = form_contours(g.form, g.w, g.h)
 				.into_iter()
-				.map(|l| edge(l, inside))
+				.map(|l| {
+					let inside = inside.filter(|_| l.closed);
+					edge(l, inside)
+				})
 				.collect();
 			Skeleton { contours, pad: half(&g.stroke) }
 		},
@@ -458,6 +670,27 @@ pub(super) fn touches(shape: &Shape, area: &[DVec2]) -> bool {
 	})
 }
 
+pub(super) fn enclosed(shape: &Shape, area: &[DVec2]) -> bool {
+	if area.len() < 3 {
+		return false;
+	}
+	let (mut inside, mut total) = (0.0, 0.0);
+	for c in &skeleton(shape).contours {
+		for (a, b) in c.line.edges() {
+			let length = a.distance(b);
+			if length < 1e-9 {
+				// A dot (one point) weighs a unit.
+				inside += f64::from(u8::from(polygon_contains(area, a)));
+				total += 1.0;
+			} else {
+				inside += inside_length(a, b, area);
+				total += length;
+			}
+		}
+	}
+	total > 0.0 && inside >= ENCLOSED * total
+}
+
 pub(super) fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
 	let sk = skeleton(shape);
 	sk.contours.iter().any(|c| {
@@ -476,7 +709,43 @@ fn label_padding(rect: &Rect) -> f64 {
 
 pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 	match &shape.kind {
-		Kind::Geo(_) | Kind::Polygon(_) => {
+		Kind::Geo(g) if g.form.is_open() => None,
+		Kind::Geo(g) => {
+			let (w, h) = (g.w, g.h);
+			// The part of the box the outline leaves roomy, as signed local
+			// corners (a mirrored form mirrors it).
+			let (a, b) = match g.form {
+				Form::Hexagon => {
+					let q = hexagon_point(w, h) * 0.5;
+					(DVec2::new(q, 0.0), DVec2::new(w - q, h))
+				},
+				Form::Parallelogram => {
+					let s = parallelogram_lean(w, h) * 0.5;
+					(DVec2::new(s, 0.0), DVec2::new(w - s, h))
+				},
+				// Over the inner pentagon: the points are too thin for text.
+				Form::Star => {
+					return Rect::from_points([
+						DVec2::new(w * 0.25, h * 0.34),
+						DVec2::new(w * 0.75, h * 0.72),
+					]);
+				},
+				Form::Cylinder => {
+					let e = cylinder_cap(w, h);
+					(DVec2::new(0.0, e * 2.0), DVec2::new(w, h - e))
+				},
+				// Inside the round ends' 45° points.
+				Form::Pill => {
+					let inset = 0.5 * w.abs().min(h.abs()) * (1.0 - std::f64::consts::FRAC_1_SQRT_2);
+					let d = DVec2::new(signed(inset, w), signed(inset, h));
+					(d, DVec2::new(w, h) - d)
+				},
+				_ => (DVec2::ZERO, DVec2::new(w, h)),
+			};
+			let f = Rect::from_points([a, b]).unwrap_or_default();
+			Some(f.inflate(-label_padding(&f)))
+		},
+		Kind::Polygon(_) => {
 			let f = frame(shape);
 			Some(f.inflate(-label_padding(&f)))
 		},
@@ -486,7 +755,11 @@ pub(super) fn text_box(shape: &Shape) -> Option<Rect> {
 }
 
 pub(super) const fn can_bind(shape: &Shape) -> bool {
-	matches!(shape.kind, Kind::Geo(_) | Kind::Polygon(_) | Kind::Image(_))
+	match &shape.kind {
+		Kind::Geo(g) => !g.form.is_open(),
+		Kind::Polygon(_) | Kind::Image(_) => true,
+		_ => false,
+	}
 }
 
 /// The closed outline a binding aims at.
@@ -520,14 +793,28 @@ pub(super) fn bind_at(target: &Shape, p: DVec2, zoom: f64) -> (DVec2, bool) {
 	(DVec2::new(axis(p.x, f.x, f.w), axis(p.y, f.y, f.h)), true)
 }
 
-pub(super) fn bind_point(target: &Shape, bind: &Bind, toward: DVec2) -> DVec2 {
+pub(super) fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -> DVec2 {
 	let f = frame(target);
 	let from = f.min() + bind.anchor * DVec2::new(f.w, f.h);
 	if bind.precise {
 		return from;
 	}
 	let dir = (toward - from).try_normalize().unwrap_or(DVec2::X);
-	ray_exit(from, dir, &bind_outline(target))
-		.or_else(|| ray_exit(from, dir, &f.corners()))
-		.unwrap_or(from)
+	let Some(exit) =
+		ray_exit(from, dir, &bind_outline(target)).or_else(|| ray_exit(from, dir, &f.corners()))
+	else {
+		return from;
+	};
+	// Off the outline toward the other end, never past half the way there.
+	let room = (toward - exit).dot(dir).max(0.0) * 0.5;
+	exit + dir * gap.min(room)
+}
+
+pub(super) fn bind_gap(target: &Shape, width: f32) -> f64 {
+	let border = match &target.kind {
+		Kind::Geo(g) => g.stroke.width,
+		Kind::Polygon(p) => p.stroke.width,
+		_ => 0.0,
+	};
+	BIND_GAP + f64::from(border + width) * 0.5
 }

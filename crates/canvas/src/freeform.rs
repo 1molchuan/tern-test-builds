@@ -470,6 +470,14 @@ impl Cx<'_> {
 						Form::Triangle
 					} else if preset.contains("diamond") {
 						Form::Diamond
+					} else if preset.contains("hexagon") {
+						Form::Hexagon
+					} else if preset.contains("parallelogram") {
+						Form::Parallelogram
+					} else if preset.contains("star") {
+						Form::Star
+					} else if preset.contains("cylinder") || preset.contains("database") {
+						Form::Cylinder
 					} else {
 						Form::Rect
 					};

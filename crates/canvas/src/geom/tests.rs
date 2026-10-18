@@ -127,14 +127,98 @@ fn bounds_cover_strokes_heads_and_labels() {
 
 #[test]
 fn sketch_never_escapes_bounds() {
-	for form in [Form::Rect, Form::Ellipse, Form::Diamond, Form::Triangle] {
-		let s = shape(Kind::Geo(Geo { fill: Some(Color::default()), ..geo(form, 3.0, 200.0) }));
-		let b = bounds(&s);
-		for part in outline(&s, Look::Sketch).parts {
-			let pb = part.path.bounds().unwrap();
-			assert!(b.contains_rect(&pb), "{form:?}: {pb:?} outside {b:?}");
+	for form in Form::ALL {
+		for (w, h) in [(3.0, 200.0), (160.0, 100.0), (-120.0, 90.0)] {
+			let s = shape(Kind::Geo(Geo { fill: Some(Color::default()), ..geo(form, w, h) }));
+			let b = bounds(&s);
+			for part in outline(&s, Look::Sketch).parts {
+				let pb = part.path.bounds().unwrap();
+				assert!(b.contains_rect(&pb), "{form:?} {w}×{h}: {pb:?} outside {b:?}");
+			}
 		}
 	}
+}
+
+#[test]
+fn open_forms_are_strokes_only() {
+	for form in [Form::Bracket, Form::Brace] {
+		let s = shape(Kind::Geo(Geo {
+			fill: Some(Color::default()),
+			label: Label { text: "x".into(), ..Label::default() },
+			..geo(form, 40.0, 200.0)
+		}));
+		for look in [Look::Clean, Look::Sketch] {
+			let o = outline(&s, look);
+			assert!(
+				o.parts
+					.iter()
+					.all(|p| matches!(p.paint, Paint::Stroke { .. })),
+				"{form:?} paints no fill"
+			);
+			assert!(!o.parts[0].path.els.contains(&El::Close), "{form:?} stays open");
+		}
+		assert_eq!(hit(&s, DVec2::new(30.0, 100.0), 2.0), None, "{form:?}: no inside");
+		assert_eq!(hit(&s, DVec2::new(40.0, 0.0), 2.0), Some(Hit::Edge), "{form:?}: its tip");
+		assert!(!touches(&s, &Rect::new(25.0, 90.0, 10.0, 20.0).corners()));
+		assert!(crossed(&s, DVec2::new(-10.0, 100.0), DVec2::new(50.0, 100.0), 1.0));
+		assert_eq!((text_box(&s), can_bind(&s), s.kind.text()), (None, false, None));
+	}
+	// The bracket's bar runs down its left edge; the brace's point is at
+	// the middle of it.
+	let bracket = shape(Kind::Geo(geo(Form::Bracket, 40.0, 200.0)));
+	assert_eq!(hit(&bracket, DVec2::new(0.0, 40.0), 1.0), Some(Hit::Edge));
+	let brace = shape(Kind::Geo(geo(Form::Brace, 40.0, 200.0)));
+	assert_eq!(hit(&brace, DVec2::new(0.0, 100.0), 1.0), Some(Hit::Edge));
+	assert_eq!(hit(&brace, DVec2::new(20.0, 60.0), 1.0), Some(Hit::Edge), "the spine");
+	assert_eq!(hit(&brace, DVec2::new(0.0, 40.0), 1.0), None);
+}
+
+#[test]
+fn diagram_forms_fill_label_and_bind() {
+	let filled =
+		|form, w, h| shape(Kind::Geo(Geo { fill: Some(Color::default()), ..geo(form, w, h) }));
+	// A cylinder: its silhouette filled, the cap's front rim stroked too.
+	let cylinder = filled(Form::Cylinder, 120.0, 160.0);
+	let o = outline(&cylinder, Look::Clean);
+	assert_eq!(o.parts.len(), 3, "fill, outline, rim");
+	assert_eq!(hit(&cylinder, DVec2::new(60.0, 100.0), 1.0), Some(Hit::Inside));
+	assert_eq!(hit(&cylinder, DVec2::new(1.0, 1.0), 0.5), None, "outside the cap");
+	// The rim: the cap's front, 2 × 18 below the top in the middle.
+	let hollow = shape(Kind::Geo(geo(Form::Cylinder, 120.0, 160.0)));
+	assert_eq!(hit(&hollow, DVec2::new(60.0, 36.0), 1.0), Some(Hit::Edge));
+	let near =
+		|a: Rect, b: Rect| a.min().distance(b.min()) < 1e-9 && a.max().distance(b.max()) < 1e-9;
+	// Below the cap and above the bottom's front, padded 8.48 (106 × 0.08).
+	let label = text_box(&cylinder).unwrap();
+	assert!(near(label, Rect::new(8.48, 44.48, 103.04, 89.04)), "{label:?}");
+
+	let star = filled(Form::Star, 200.0, 190.0);
+	assert_eq!(hit(&star, DVec2::new(100.0, 105.0), 1.0), Some(Hit::Inside));
+	assert_eq!(hit(&star, DVec2::new(5.0, 180.0), 1.0), None, "between two points");
+
+	let imprecise = Bind { target: Id(1), anchor: DVec2::splat(0.5), precise: false };
+	let at = |form, w| {
+		let target = shape(Kind::Geo(geo(form, w, 100.0)));
+		bind_point(&target, &imprecise, DVec2::new(1000.0, 50.0), 0.0)
+	};
+	let close = |a: DVec2, b: DVec2| (a - b).length() < 0.2;
+	// The hexagon's points reach the box's sides; its label keeps clear of
+	// them (half their 29 reach, then the 8 padding).
+	assert!(close(at(Form::Hexagon, 200.0), DVec2::new(200.0, 50.0)));
+	let label = text_box(&shape(Kind::Geo(geo(Form::Hexagon, 200.0, 100.0)))).unwrap();
+	assert!(near(label, Rect::new(22.5, 8.0, 155.0, 84.0)), "{label:?}");
+	// A parallelogram leaning right, then mirrored to lean left.
+	assert!(close(at(Form::Parallelogram, 200.0), DVec2::new(182.5, 50.0)));
+	assert!(close(at(Form::Parallelogram, -200.0), DVec2::new(-17.5, 50.0)));
+	assert!(can_bind(&shape(Kind::Geo(geo(Form::Cylinder, 1.0, 1.0)))));
+
+	// A pill's ends are half circles: its box's corners are outside it.
+	let pill = filled(Form::Pill, 200.0, 80.0);
+	assert_eq!(hit(&pill, DVec2::new(100.0, 40.0), 1.0), Some(Hit::Inside));
+	assert_eq!(hit(&pill, DVec2::new(4.0, 4.0), 1.0), None);
+	assert!(close(at(Form::Pill, 200.0), DVec2::new(200.0, 50.0)), "the round end's tip");
+	let label = text_box(&pill).unwrap();
+	assert!(label.x > 11.0 && label.max().x < 189.0, "clear of the round ends: {label:?}");
 }
 
 #[test]
@@ -362,8 +446,9 @@ fn binding_rules() {
 #[test]
 fn bind_points_per_form() {
 	let imprecise = Bind { target: Id(1), anchor: DVec2::splat(0.5), precise: false };
-	let at =
-		|form, toward| bind_point(&shape(Kind::Geo(geo(form, 200.0, 100.0))), &imprecise, toward);
+	let at = |form, toward| {
+		bind_point(&shape(Kind::Geo(geo(form, 200.0, 100.0))), &imprecise, toward, 0.0)
+	};
 	let close = |a: DVec2, b: DVec2| (a - b).length() < 0.2;
 	assert!(close(at(Form::Rect, DVec2::new(1000.0, 50.0)), DVec2::new(200.0, 50.0)));
 	assert!(close(at(Form::Rect, DVec2::new(300.0, 250.0)), DVec2::new(150.0, 100.0)));
@@ -388,16 +473,32 @@ fn bind_points_per_form() {
 		fill:   None,
 		label:  Label::default(),
 	}));
-	assert!(close(bind_point(&poly, &imprecise, DVec2::new(900.0, 900.0)), DVec2::splat(75.0)));
+	let corner = bind_point(&poly, &imprecise, DVec2::new(900.0, 900.0), 0.0);
+	assert!(close(corner, DVec2::splat(75.0)));
 	// precise ends sit on their anchor
 	let precise = Bind { target: Id(1), anchor: DVec2::new(0.25, 1.0), precise: true };
 	assert_eq!(
-		bind_point(&shape(Kind::Geo(geo(Form::Rect, 200.0, 100.0))), &precise, DVec2::ZERO),
-		DVec2::new(50.0, 100.0)
+		bind_point(&shape(Kind::Geo(geo(Form::Rect, 200.0, 100.0))), &precise, DVec2::ZERO, 6.0),
+		DVec2::new(50.0, 100.0),
+		"no gap for a pinned end"
 	);
 	// flipped boxes anchor in their normalized frame
 	let flipped = shape(Kind::Geo(geo(Form::Rect, -200.0, 100.0)));
-	assert_eq!(bind_point(&flipped, &precise, DVec2::ZERO), DVec2::new(-150.0, 100.0));
+	assert_eq!(bind_point(&flipped, &precise, DVec2::ZERO, 0.0), DVec2::new(-150.0, 100.0));
+}
+
+#[test]
+fn bound_ends_keep_a_gap_off_the_outline() {
+	let rect = shape(Kind::Geo(geo(Form::Rect, 200.0, 100.0)));
+	let imprecise = Bind { target: Id(1), anchor: DVec2::splat(0.5), precise: false };
+	let gap = bind_gap(&rect, 2.0);
+	let border = f64::from(Stroke::default().width);
+	assert!((gap - (4.0 + f64::midpoint(border, 2.0))).abs() < 1e-9, "air beyond both half strokes");
+	let at = bind_point(&rect, &imprecise, DVec2::new(1000.0, 50.0), gap);
+	assert!((at - DVec2::new(200.0 + gap, 50.0)).length() < 1e-9, "{at}");
+	// The other end close by: never more than half the way to it.
+	let near = bind_point(&rect, &imprecise, DVec2::new(204.0, 50.0), gap);
+	assert!((near - DVec2::new(202.0, 50.0)).length() < 1e-9, "{near}");
 }
 
 #[test]
@@ -414,7 +515,7 @@ fn bind_point_on_a_rotated_target() {
 		.inverse()
 		.transform_point2(center + DVec2::new(1000.0, 0.0));
 	let bind = Bind { target: target.id, anchor: DVec2::splat(0.5), precise: false };
-	let page = to_page.transform_point2(bind_point(&target, &bind, toward));
+	let page = to_page.transform_point2(bind_point(&target, &bind, toward, 0.0));
 	// rotated a quarter turn the box's height (100) spans x: the rim is 50 right
 	assert!((page - (center + DVec2::new(50.0, 0.0))).length() < 1e-6, "{page} vs {center}");
 }

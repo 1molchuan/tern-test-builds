@@ -175,7 +175,8 @@ impl Core {
 				Some(target) if bind.target != shape.id && geom::can_bind(target) => {
 					let target_page = self.doc.transform(bind.target);
 					let toward = target_page.inverse().transform_point2(aim(other));
-					let at = geom::bind_point(target, &bind, toward);
+					let gap = geom::bind_gap(target, arrow.stroke.width);
+					let at = geom::bind_point(target, &bind, toward, gap);
 					let point = to_local.transform_point2(target_page.transform_point2(at));
 					if point.distance(end.point) > DRIFT {
 						end.point = point;
@@ -554,7 +555,7 @@ impl Core {
 				let area = geom::frame(shape);
 				(t.text.clone(), t.style, area, (!t.autosize).then_some(area.w), false)
 			},
-			Kind::Geo(g) => {
+			Kind::Geo(g) if !g.form.is_open() => {
 				let area = geom::text_box(shape).unwrap_or_default();
 				(g.label.text.clone(), g.label.style, area, Some(area.w), true)
 			},

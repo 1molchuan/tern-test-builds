@@ -7,7 +7,7 @@
 
 use glam::{DAffine2, DVec2};
 
-use crate::model::{Bind, Color, Dash, Look, Shape};
+use crate::model::{Bind, Color, Dash, Form, Look, Shape};
 
 mod arrow;
 pub mod flatten;
@@ -328,6 +328,14 @@ pub fn touches(shape: &Shape, area: &[DVec2]) -> bool {
 	shape::touches(shape, area)
 }
 
+/// Whether the closed local polygon `area` (a lasso) holds most of the
+/// shape's geometry, by length: what a lasso captures, so a loop that
+/// merely crosses a shape leaves it out.
+#[must_use]
+pub fn enclosed(shape: &Shape, area: &[DVec2]) -> bool {
+	shape::enclosed(shape, area)
+}
+
 /// Whether the local segment `a`–`b` passes within `radius` of the shape's
 /// painted geometry (the eraser).
 #[must_use]
@@ -340,6 +348,20 @@ pub fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
 #[must_use]
 pub fn text_box(shape: &Shape) -> Option<Rect> {
 	shape::text_box(shape)
+}
+
+/// A [`Form`]'s painted geometry in its `w`×`h` box, flattened: its outline
+/// (open for the open forms), then a cylinder's rim.
+#[must_use]
+pub fn form_contours(form: Form, w: f64, h: f64) -> Vec<flatten::Polyline> {
+	shape::form_contours(form, w, h)
+}
+
+/// The `w`×`h` box with corners rounded by `radius`, flattened (a
+/// [`Form::Pill`] rounds by half its shorter side).
+#[must_use]
+pub fn rounded_contours(w: f64, h: f64, radius: f64) -> Vec<flatten::Polyline> {
+	flatten::flatten(&shape::rounded_path(w, h, radius), 0.1)
 }
 
 /// Whether arrows may attach to the shape.
@@ -356,10 +378,20 @@ pub fn bind_at(target: &Shape, p: DVec2, zoom: f64) -> (DVec2, bool) {
 	shape::bind_at(target, p, zoom)
 }
 
-/// Where a bound arrow end sits on `target`, local to the target: the
-/// anchor itself when precise, else where the line from the anchor toward
-/// `toward` (target-local) leaves the target's outline.
+/// Where a bound arrow end sits on `target`, local to the target.
+///
+/// The anchor itself when precise, else `gap` past where the line from the
+/// anchor toward `toward` (target-local) leaves the target's outline (at
+/// most half the way to `toward`).
 #[must_use]
-pub fn bind_point(target: &Shape, bind: &Bind, toward: DVec2) -> DVec2 {
-	shape::bind_point(target, bind, toward)
+pub fn bind_point(target: &Shape, bind: &Bind, toward: DVec2, gap: f64) -> DVec2 {
+	shape::bind_point(target, bind, toward, gap)
+}
+
+/// The gap an arrow `width` wide keeps between its imprecisely bound end
+/// and `target`'s outline: a little air beyond half of both strokes, so a
+/// head never sits on the shape's border.
+#[must_use]
+pub fn bind_gap(target: &Shape, width: f32) -> f64 {
+	shape::bind_gap(target, width)
 }

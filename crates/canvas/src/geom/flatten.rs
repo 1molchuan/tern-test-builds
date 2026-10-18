@@ -213,6 +213,87 @@ pub fn polygon_contains(poly: &[DVec2], p: DVec2) -> bool {
 	inside
 }
 
+/// How much of segment `a`–`b` lies inside the closed polygon `poly`
+/// (even-odd), split where it crosses the outline.
+#[must_use]
+pub fn inside_length(a: DVec2, b: DVec2, poly: &[DVec2]) -> f64 {
+	let n = poly.len();
+	if n < 3 {
+		return 0.0;
+	}
+	let d = b - a;
+	let mut cuts = vec![0.0, 1.0];
+	for i in 0..n {
+		let (p, q) = (poly[i], poly[(i + 1) % n]);
+		let e = q - p;
+		let denom = d.perp_dot(e);
+		if denom.abs() < 1e-12 {
+			continue;
+		}
+		let ap = p - a;
+		let (t, s) = (ap.perp_dot(e) / denom, ap.perp_dot(d) / denom);
+		if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&s) {
+			cuts.push(t);
+		}
+	}
+	cuts.sort_unstable_by(f64::total_cmp);
+	let length = d.length();
+	cuts
+		.windows(2)
+		.filter(|w| w[1] > w[0] && polygon_contains(poly, a + d * f64::midpoint(w[0], w[1])))
+		.map(|w| (w[1] - w[0]) * length)
+		.sum()
+}
+
+/// A smooth open curve through `points`: centripetal Catmull-Rom, which
+/// never loops or cusps at sharp corners.
+///
+/// Sampled about `step` apart
+/// (each span in even parameter steps): calls `emit` with each sample, the
+/// index of the input point its span starts at and how far along that span
+/// it is (`0..1`), ending with the last point (its own index, 0). Points
+/// closer than `step / 8` to the previous one are skipped.
+pub fn smooth(points: &[DVec2], step: f64, mut emit: impl FnMut(DVec2, usize, f64)) {
+	let mut kept: Vec<usize> = Vec::with_capacity(points.len());
+	for (i, p) in points.iter().enumerate() {
+		if kept
+			.last()
+			.is_none_or(|&k| points[k].distance(*p) >= step / 8.0)
+		{
+			kept.push(i);
+		}
+	}
+	let n = kept.len();
+	let Some(&last) = kept.last() else {
+		return;
+	};
+	let at = |i: usize| points[kept[i]];
+	for (i, &start) in kept.iter().enumerate().take(n - 1) {
+		let (p1, p2) = (at(i), at(i + 1));
+		// Missing neighbors at the ends: mirrored, so the end runs straight.
+		let p0 = if i > 0 { at(i - 1) } else { 2.0 * p1 - p2 };
+		let p3 = if i + 2 < n { at(i + 2) } else { 2.0 * p2 - p1 };
+		let knot = |a: DVec2, b: DVec2| a.distance(b).sqrt().max(1e-6);
+		let t1 = knot(p0, p1);
+		let t2 = t1 + knot(p1, p2);
+		let t3 = t2 + knot(p2, p3);
+		let lerp =
+			|a: DVec2, b: DVec2, ta: f64, tb: f64, t: f64| a + (b - a) * ((t - ta) / (tb - ta));
+		let steps = (p1.distance(p2) / step).ceil().max(1.0) as usize;
+		for s in 0..steps {
+			let u = s as f64 / steps as f64;
+			let t = t1 + (t2 - t1) * u;
+			let a1 = lerp(p0, p1, 0.0, t1, t);
+			let a2 = lerp(p1, p2, t1, t2, t);
+			let a3 = lerp(p2, p3, t2, t3, t);
+			let b1 = lerp(a1, a2, 0.0, t2, t);
+			let b2 = lerp(a2, a3, t1, t3, t);
+			emit(lerp(b1, b2, t1, t2, t), start, u);
+		}
+	}
+	emit(points[last], last, 0.0);
+}
+
 /// Where the ray `from + t·dir` (`t > 0`) first crosses the closed
 /// polygon's boundary; from inside, where it leaves.
 #[must_use]
@@ -308,5 +389,49 @@ mod tests {
 			DVec2::new(0.0, 10.0),
 		]);
 		assert_eq!(exit, Some(DVec2::new(10.0, 5.0)));
+	}
+
+	#[test]
+	fn inside_length_counts_what_lies_inside_between_crossings() {
+		let square = [
+			DVec2::new(10.0, -10.0),
+			DVec2::new(90.0, -10.0),
+			DVec2::new(90.0, 10.0),
+			DVec2::new(10.0, 10.0),
+		];
+		let (a, b) = (DVec2::ZERO, DVec2::new(100.0, 0.0));
+		assert!((inside_length(a, b, &square) - 80.0).abs() < 1e-9, "both ends outside");
+		// A "U" whose notch the segment runs through: two separate stretches.
+		let u = [
+			DVec2::new(0.0, -10.0),
+			DVec2::new(100.0, -10.0),
+			DVec2::new(100.0, 10.0),
+			DVec2::new(70.0, 10.0),
+			DVec2::new(70.0, -5.0),
+			DVec2::new(30.0, -5.0),
+			DVec2::new(30.0, 10.0),
+			DVec2::new(0.0, 10.0),
+		];
+		assert!((inside_length(a, b, &u) - 60.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn smooth_passes_through_its_points_without_looping_at_corners() {
+		let corner = [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(100.0, 100.0)];
+		let mut out = Vec::new();
+		smooth(&corner, 2.0, |p, _, _| out.push(p));
+		assert_eq!(out.first(), Some(&DVec2::ZERO));
+		assert_eq!(out.last(), Some(&DVec2::new(100.0, 100.0)));
+		assert!(
+			out.iter()
+				.any(|p| p.distance(DVec2::new(100.0, 0.0)) < 1e-9)
+		);
+		assert!(out.windows(2).all(|w| w[0].distance(w[1]) <= 3.0), "dense samples");
+		assert!(out.iter().all(|p| p.x <= 108.0 && p.y >= -8.0), "rounds, never loops: {out:?}");
+		// A hairpin with a tiny last span stays near its points.
+		let hairpin = [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(101.0, 1.0)];
+		out.clear();
+		smooth(&hairpin, 1.0, |p, _, _| out.push(p));
+		assert!(out.iter().all(|p| p.x <= 101.5 && p.y >= -1.5), "{out:?}");
 	}
 }
