@@ -191,13 +191,14 @@ impl Page {
 	}
 
 	/// Applies what the web view reported; whether anything shown changed.
-	/// A blank page's `about:blank` keeps the address empty; a navigation
-	/// starting clears the last failure.
+	/// A blank page's `about:blank` keeps the address empty (a page that
+	/// went there shows it); a navigation starting clears the last failure.
 	pub fn apply(&mut self, event: &WebEvent) -> bool {
 		let before = self.clone();
+		let blank = self.url.is_empty();
 		match event {
 			WebEvent::Title(title) => title.clone_into(&mut self.title),
-			WebEvent::Url(url) if url.is_empty() || url == "about:blank" => {},
+			WebEvent::Url(url) if url.is_empty() || (blank && url == "about:blank") => {},
 			WebEvent::Url(url) => url.clone_into(&mut self.url),
 			WebEvent::Progress(p) if *p >= 1.0 => self.loading = None,
 			WebEvent::Progress(p) => {
@@ -1000,7 +1001,7 @@ mod tests {
 	}
 
 	#[test]
-	fn reports_update_the_page_and_a_blank_page_keeps_no_address() {
+	fn reports_update_the_page_and_only_a_blank_page_keeps_no_address() {
 		let mut page = Page::new(String::new());
 		assert!(!page.apply(&WebEvent::Url(String::from("about:blank"))));
 		assert_eq!(page.site(), BLANK);
@@ -1011,6 +1012,10 @@ mod tests {
 		assert!(page.apply(&WebEvent::Progress(1.0)));
 		assert_eq!(page.loading, None);
 		assert!(!page.apply(&WebEvent::Focus(true)));
+		// A page that went to `about:blank` shows it: an address kept from
+		// before would make the web view load that again.
+		assert!(page.apply(&WebEvent::Url(String::from("about:blank"))));
+		assert_eq!(page.url, "about:blank");
 	}
 
 	/// An app hosting one browser view.

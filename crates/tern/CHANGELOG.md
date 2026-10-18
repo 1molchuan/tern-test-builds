@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
+- A page that goes to `about:blank` no longer jumps back to the page before it
 
 ## 0.9.4
 
