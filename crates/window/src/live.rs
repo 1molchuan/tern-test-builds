@@ -57,12 +57,7 @@
 //! `target devtools` then drives, or closes them ([`crate::devtools`]; not
 //! on hosts without a devtools window).
 
-use std::{
-	cell::RefCell,
-	collections::VecDeque,
-	path::PathBuf,
-	rc::Rc,
-};
+use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_platform::{
@@ -129,10 +124,8 @@ thread_local! {
 pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
 	let main = Later::default();
 	// No listener: a channel whose sender is gone, so never a request.
-	let rx = listener.map_or_else(
-		|| flume::bounded(0).1,
-		|listener| listener.spawn(Wake::Later(main.clone())),
-	);
+	let rx = listener
+		.map_or_else(|| flume::bounded(0).1, |listener| listener.spawn(Wake::Later(main.clone())));
 	let hub = Hub {
 		page,
 		rx,
