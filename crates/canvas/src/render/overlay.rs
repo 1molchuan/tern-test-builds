@@ -296,44 +296,6 @@ pub(super) fn draw(
 	if let Some(pill) = &overlay.pill {
 		pill_draw(cx, pill, pills);
 	}
-}
-
-/// The selection box, its handles, ends and bend handle.
-fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
-	let c = cx.theme.chrome;
-	let corners = selection.corners.map(|p| cx.at(p));
-	let degenerate = (corners[2] - corners[0]).length() < 1e-6;
-	if !degenerate {
-		cx.polygon(&corners, BOX_WIDTH, c.accent);
-	}
-	if selection.resize && !degenerate {
-		let h = HANDLE * 0.5;
-		for p in resize_handles(&corners) {
-			let rect =
-				gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, HANDLE as f32, HANDLE as f32);
-			cx.scene
-				.fill(rect, gfx::Radii::all(1.5), &gfx::Paint::Solid(c.handle));
-			cx.scene
-				.ring(rect, gfx::Radii::all(1.5), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
-		}
-	}
-	if selection.rotate && !degenerate {
-		let at = rotate_handle(&corners);
-		cx.disc(at, ROTATE_RADIUS + 1.5, c.handle);
-		cx.disc(at, ROTATE_RADIUS, c.accent);
-	}
-	if let Some(ends) = selection.ends {
-		for end in ends {
-			let at = cx.at(end);
-			cx.disc(at, END_RADIUS, c.handle);
-			cx.disc(at, END_RADIUS - 1.5, c.accent);
-		}
-	}
-	if let Some(bend) = selection.bend {
-		let at = cx.at(bend);
-		cx.disc(at, BEND_RADIUS, c.handle);
-		cx.ring(at, BEND_RADIUS - 0.75, BOX_WIDTH, c.accent);
-	}
 	super::laser::draw(cx, &overlay.laser);
 }
 
@@ -429,6 +391,44 @@ fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64) {
 			}
 			landing(cx, at, ink);
 		},
+	}
+}
+
+/// The selection box, its handles, ends and bend handle.
+fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
+	let c = cx.theme.chrome;
+	let corners = selection.corners.map(|p| cx.at(p));
+	let degenerate = (corners[2] - corners[0]).length() < 1e-6;
+	if !degenerate {
+		cx.polygon(&corners, BOX_WIDTH, c.accent);
+	}
+	if selection.resize && !degenerate {
+		let h = HANDLE * 0.5;
+		for p in resize_handles(&corners) {
+			let rect =
+				gfx::Rect::new((p.x - h) as f32, (p.y - h) as f32, HANDLE as f32, HANDLE as f32);
+			cx.scene
+				.fill(rect, gfx::Radii::all(1.5), &gfx::Paint::Solid(c.handle));
+			cx.scene
+				.ring(rect, gfx::Radii::all(1.5), BOX_WIDTH, &gfx::Paint::Solid(c.accent));
+		}
+	}
+	if selection.rotate && !degenerate {
+		let at = rotate_handle(&corners);
+		cx.disc(at, ROTATE_RADIUS + 1.5, c.handle);
+		cx.disc(at, ROTATE_RADIUS, c.accent);
+	}
+	if let Some(ends) = selection.ends {
+		for end in ends {
+			let at = cx.at(end);
+			cx.disc(at, END_RADIUS, c.handle);
+			cx.disc(at, END_RADIUS - 1.5, c.accent);
+		}
+	}
+	if let Some(bend) = selection.bend {
+		let at = cx.at(bend);
+		cx.disc(at, BEND_RADIUS, c.handle);
+		cx.ring(at, BEND_RADIUS - 0.75, BOX_WIDTH, c.accent);
 	}
 }
 
