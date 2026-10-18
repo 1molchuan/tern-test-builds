@@ -55,10 +55,13 @@
 //!   document drags its data out with
 //!   [`Document::start_drag`](stencil_ui::Document::start_drag) from a press
 //!   handler (on the web only the primary `PointerDown`), [`HostSync`] hands it
-//!   to the host, and the outcome reaches the source element as `DragEnd`.
-//!   Headless (and over `--control`), the scenario's `drop TARGET …` plays a
-//!   drag from another app and fails when the target rejects it, `drag-end
-//!   [OP]` ends the document's drag out, and `ctl stats` shows it (`drag`).
+//!   to the host, and the outcome reaches the source element as `DragEnd`. iOS
+//!   and Android drag nothing out of the window: there the drag follows the
+//!   press inside it ([`Ui::drag_inside`](stencil_ui::Ui::drag_inside)), over
+//!   the same events. Headless (and over `--control`), the scenario's `drop
+//!   TARGET …` plays a drag from another app and fails when the target rejects
+//!   it, `drag-end [OP]` ends the document's drag out, and `ctl stats` shows it
+//!   (`drag`).
 //! - Web views (Electron's `WebContentsView`): an element given a web view slot
 //!   with [`Document::embed_web`](stencil_ui::Document::embed_web) shows a page
 //!   drawn by the system's browser engine; [`DocWindow`] keeps one native web
@@ -563,7 +566,9 @@ impl HostSync {
 	/// pen's tap (iOS and Android bring the software keyboard up on it),
 	/// copied text, the primary selection (Linux; dropped elsewhere), a hide
 	/// of the pointer while typing and requested drag out of the window
-	/// ([`Document::start_drag`](stencil_ui::Document::start_drag)) to the host.
+	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
+	/// Android drag nothing out: the window carries it inside, see
+	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)) to the host.
 	/// Tooltips are not native: drivers draw them into the document
 	/// ([`stencil_kit::TooltipLayer`]).
 	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
@@ -617,6 +622,7 @@ impl HostSync {
 		if std::mem::take(&mut input.hide_pointer) {
 			host.hide_pointer();
 		}
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(out) = input.start_drag_request() {
 			let data = convert::host_drag_data(&out.data);
 			let image = out.image.as_ref().map(convert::host_drag_image);

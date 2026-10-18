@@ -627,7 +627,8 @@ impl<D: Doc> DocWindow<D> {
 	/// app's queued effects, its web views and its menu changes to the host.
 	/// A drag out requested by an injected event stays with the control
 	/// channel (the host can only drag from a real press), which ends it with
-	/// `drag-end`.
+	/// `drag-end`; on iOS and Android, which drag nothing out of the window,
+	/// the document carries a real press's drag itself ([`Ui::drag_inside`]).
 	fn sync(&mut self, host: &mut Host) {
 		#[cfg(target_os = "linux")]
 		self.paste_primary(host);
@@ -637,11 +638,14 @@ impl<D: Doc> DocWindow<D> {
 			self.doc.ui().input.paste_primary = false;
 		}
 		let cursor = !self.synthetic_pointer;
-		let ui = self.doc.ui();
 		if self.injecting {
-			ui.input.start_drag_request();
+			self.doc.ui().input.start_drag_request();
 		}
-		self.synced.push(host, ui, cursor);
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		if Ui::drag_inside(&mut self.doc, D::ui) {
+			host.request_frame();
+		}
+		self.synced.push(host, self.doc.ui(), cursor);
 		self.doc.sync(host);
 		// The document may have traded the native traffic lights for its own.
 		self.sync_inset(host);
@@ -1232,6 +1236,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Wayland ends touchpad scrolls at `axis_stop` without momentum: the
 		// document coasts them on.
 		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");
+		// Apple Pencil and Android styluses draw right on the screen: they
+		// scroll and tap as fingers do.
+		self.doc.ui().direct_pens = cfg!(any(target_os = "ios", target_os = "android"));
 		self.sync_inset(host);
 		self.doc.gpu(&self.gpu.info);
 		#[cfg(not(target_arch = "wasm32"))]

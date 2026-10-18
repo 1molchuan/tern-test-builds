@@ -3,14 +3,17 @@
 //! platform cursors, text input, drags and web view commands.
 
 use stencil_platform::{self as platform, Event};
+// iOS and Android drag nothing out of the window.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+use stencil_ui::input::DragImage;
 use stencil_ui::{
 	Document, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, PointerType,
 	SwipeDirection, WebEvent, WebInspector, WebNav, WebProfile,
 	a11y::{self, accesskit},
 	gfx,
 	input::{
-		Blob, Cursor, DragData, DragImage, DragKinds, DragOps, DropOp, EditCommand, Pencil,
-		PencilAction, PencilGesture, ScrollPhase,
+		Blob, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Pencil, PencilAction,
+		PencilGesture, ScrollPhase,
 	},
 	paint,
 };
@@ -174,6 +177,7 @@ pub fn drag_ops(ops: platform::DragOps) -> DragOps {
 }
 
 /// Document → platform allowed operations.
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn host_drag_ops(ops: DragOps) -> platform::DragOps {
 	DROP_OPS
 		.into_iter()
@@ -198,6 +202,7 @@ pub fn drag_data(data: platform::DragData) -> DragData {
 }
 
 /// Document → platform drag data (blob bytes shared).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn host_drag_data(data: &DragData) -> platform::DragData {
 	let blob = |b: &Blob| platform::Blob {
 		name:  b.name.clone(),
@@ -214,6 +219,7 @@ pub fn host_drag_data(data: &DragData) -> platform::DragData {
 
 /// Document → platform drag image and the point holding it (view points =
 /// CSS px from its top-left; pixels shared).
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) {
 	let [x, y] = image.grab;
 	let bitmap = platform::Image {
