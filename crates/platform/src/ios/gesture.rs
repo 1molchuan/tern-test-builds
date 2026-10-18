@@ -97,6 +97,9 @@ pub struct Fingers {
 	raw:      bool,
 	/// The Apple Pencil contact, apart from the fingers.
 	pen:      Option<Contact>,
+	/// The pointer id Apple Pencil hovers as, which its next contact takes
+	/// ([`Self::hover_id`]).
+	hover:    Option<u32>,
 	/// The next pointer id (1 is the mouse's).
 	next:     u32,
 }
@@ -108,6 +111,7 @@ impl Default for Fingers {
 			mode:     Mode::Idle,
 			raw:      false,
 			pen:      None,
+			hover:    None,
 			next:     2,
 		}
 	}
@@ -129,13 +133,25 @@ impl Fingers {
 		self.pen.as_ref().map(|pen| pen.key)
 	}
 
+	/// The pointer id of Apple Pencil hovering over the view: the one its
+	/// next contact lands as, so hover and stroke are one pen pointer (after
+	/// a lift it hovers, and lands, as a new one).
+	pub fn hover_id(&mut self) -> u32 {
+		if let Some(id) = self.hover {
+			return id;
+		}
+		let id = self.new_id();
+		self.hover = Some(id);
+		id
+	}
+
 	/// A contact landed.
 	pub fn down(&mut self, touch: Touch) -> Vec<Event> {
 		if touch.kind == PointerKind::Pen {
 			if self.pen.is_some() {
 				return Vec::new();
 			}
-			let id = self.new_id();
+			let id = self.hover.take().unwrap_or_else(|| self.new_id());
 			self.pen = Some(Contact { key: touch.key, id, pos: touch.pos });
 			return vec![press(id, &touch, true)];
 		}
@@ -657,6 +673,21 @@ mod tests {
 		assert!(again.primary && again.id != stylus.id);
 		assert!(f.down(pen(11, 5.0, 5.0)).is_empty());
 		assert!(matches!(f.cancel(10)[..], [Event::PointerCancel { id }] if id == again.id));
+	}
+
+	#[test]
+	fn the_pencil_hovers_as_the_pointer_its_next_contact_lands_as() {
+		let mut f = Fingers::default();
+		let hover = f.hover_id();
+		assert_eq!(f.hover_id(), hover, "stable while it hovers");
+		let finger = pointers(&f.down(touch(1, 0.0, 0.0)))[0];
+		assert_ne!(finger.id, hover, "fingers never take it");
+		let stylus = pointers(&f.down(pen(9, 5.0, 5.0)))[0];
+		assert_eq!(stylus.id, hover);
+		f.up(&pen(9, 5.0, 5.0));
+		let after = f.hover_id();
+		assert!(after != hover && after != finger.id, "a lift hovers as a new pointer");
+		assert_eq!(pointers(&f.down(pen(10, 0.0, 0.0)))[0].id, after);
 	}
 
 	#[test]

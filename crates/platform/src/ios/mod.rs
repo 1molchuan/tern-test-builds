@@ -10,7 +10,12 @@
 //!
 //! Input: fingers and Apple Pencil are touch and pen pointers, a move per
 //! coalesced touch at its own time, with Apple Pencil's predicted touches
-//! ([`Host::predicted`](crate::Host::predicted)). Apple Pencil stays a
+//! ([`Host::predicted`](crate::Host::predicted)); Apple Pencil hovering
+//! over the view (iPadOS 16.1+, `UIHoverGestureRecognizer`) moves its pen
+//! pointer unpressed, at pressure 0 with its tilt (iPadOS 16.4+), as the
+//! pointer its next contact lands as, and leaves
+//! ([`Event::PointerLeave`](crate::Event::PointerLeave)) when the hover ends
+//! (after the lift if it ended while touching). Apple Pencil stays a
 //! pointer whatever the fingers do; a second finger turns the touch into a
 //! pinch ([`Event::Magnify`](crate::Event::Magnify)) or a two-finger swipe
 //! ([`Event::FingerSwipe`](crate::Event::FingerSwipe)) unless the document

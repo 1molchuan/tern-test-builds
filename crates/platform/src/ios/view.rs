@@ -18,6 +18,11 @@
 //! fields under the pencil ([`Event::FindTextFields`]) and focuses the one
 //! the user writes in ([`Event::FocusTextField`]); anywhere else the pencil
 //! is a pointer.
+//!
+//! Apple Pencil hovering over the view (iPadOS 16.1+ on iPads that sense
+//! it) is that pen pointer moving unpressed, through a
+//! `UIHoverGestureRecognizer`; trackpad and mouse hovers it also sees are
+//! not delivered.
 
 use std::{
 	cell::{Cell, OnceCell, RefCell},
@@ -56,7 +61,7 @@ use super::{
 	},
 };
 use crate::{
-	App, EditCommand, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture, Point,
+	App, EditCommand, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture, Point, Pointer,
 	PointerKind, PointerSample, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
 	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
@@ -173,6 +178,12 @@ pub struct ViewIvars {
 	differentiate_without_color: Cell<bool>,
 	/// The fingers on the view.
 	fingers: RefCell<Fingers>,
+	/// The `UIHoverGestureRecognizer` following Apple Pencil's hover (none
+	/// before iPadOS 16.1).
+	hover: OnceCell<Retained<AnyObject>>,
+	/// Apple Pencil hover moves were delivered and their
+	/// [`Event::PointerLeave`] was not.
+	pencil_hover: Cell<bool>,
 	/// The key row's Control is held for the next key.
 	control: Cell<bool>,
 	/// The right Option key is down.
@@ -255,6 +266,11 @@ define_class!(
 		#[unsafe(method(touchesCancelled:withEvent:))]
 		fn touches_canceled(&self, touches: &NSSet<UITouch>, _event: Option<&AnyObject>) {
 			self.touches(touches, Phase::Canceled);
+		}
+
+		#[unsafe(method(stencilHover:))]
+		fn hover_changed(&self, recognizer: &AnyObject) {
+			self.pencil_hover(recognizer);
 		}
 
 		#[unsafe(method(pencilInteractionDidTap:))]
@@ -980,6 +996,8 @@ impl StencilView {
 			increase_contrast: Cell::new(false),
 			differentiate_without_color: Cell::new(false),
 			fingers: RefCell::new(Fingers::default()),
+			hover: OnceCell::new(),
+			pencil_hover: Cell::new(false),
 			control: Cell::new(false),
 			right_alt: Cell::new(false),
 			event_time: Cell::new(None),
@@ -1004,6 +1022,7 @@ impl StencilView {
 			let _: () = msg_send![&*view, setBackgroundColor: &*uikit::color(background)];
 		}
 		view.add_pencil_interaction();
+		view.add_hover_recognizer();
 		view.add_scribble_interactions();
 		view.show_shortcuts(false);
 		view
@@ -1072,6 +1091,32 @@ impl StencilView {
 			let _: () = msg_send![&*interaction, setDelegate: delegate];
 			let _: () = msg_send![self, addInteraction: &*interaction];
 		}
+	}
+
+	/// Has a `UIHoverGestureRecognizer` report Apple Pencil's hover to the
+	/// view ([`Self::pencil_hover`]); none before iPadOS 16.1, whose
+	/// recognizer lacks `zOffset` and sees no pencil.
+	fn add_hover_recognizer(&self) {
+		let Some(class) = AnyClass::get(c"UIHoverGestureRecognizer") else {
+			return;
+		};
+		if !class.responds_to(sel!(zOffset)) {
+			return;
+		}
+		let target: &AnyObject = self;
+		// SAFETY: `initWithTarget:action:` takes an object answering the
+		// one-argument action (held weakly: the view owns the recognizer);
+		// `setCancelsTouchesInView:` takes a `BOOL`; `addGestureRecognizer:`
+		// takes a `UIGestureRecognizer`, which the recognizer is.
+		let recognizer = unsafe {
+			let recognizer: Allocated<AnyObject> = msg_send![class, alloc];
+			let recognizer: Retained<AnyObject> =
+				msg_send![recognizer, initWithTarget: target, action: sel!(stencilHover:)];
+			let _: () = msg_send![&*recognizer, setCancelsTouchesInView: false];
+			let _: () = msg_send![self, addGestureRecognizer: &*recognizer];
+			recognizer
+		};
+		let _ = self.ivars().hover.set(recognizer);
 	}
 
 	/// The view's backing layer, a [`MetalLayer`] (`layerClass`).
@@ -1591,6 +1636,95 @@ impl StencilView {
 			for event in events {
 				self.deliver(event, touch.time, Vec::new());
 			}
+			if touch.kind == PointerKind::Pen && phase != Phase::Began {
+				self.pencil_lifted();
+			}
+		}
+	}
+
+	/// A phase of a hover over the view (the `UIHoverGestureRecognizer`'s
+	/// action). Apple Pencil's (`zOffset` above 0 once in the hover; a
+	/// trackpad's or mouse's stays at 0 and is ignored) moves the pen
+	/// pointer unpressed, at pressure 0 and with its tilt (upright before
+	/// iPadOS 16.4, which lacks the hover's angles), and leaves when the
+	/// hover ends. While the pencil touches, its touch owns the pointer: no
+	/// hover moves, and a hover ending then leaves after the lift
+	/// ([`Self::pencil_lifted`]).
+	fn pencil_hover(&self, recognizer: &AnyObject) {
+		let iv = self.ivars();
+		// SAFETY: `state` returns a `UIGestureRecognizerState` (`NSInteger`).
+		let state: isize = unsafe { msg_send![recognizer, state] };
+		let touching = iv.fingers.borrow().pen().is_some();
+		match state {
+			uikit::gesture_state::BEGAN | uikit::gesture_state::CHANGED if !touching => {},
+			uikit::gesture_state::ENDED | uikit::gesture_state::CANCELLED if !touching => {
+				self.pencil_hover_leave();
+				return;
+			},
+			_ => return,
+		}
+		// SAFETY: `zOffset` (answered: checked when the recognizer was
+		// added) returns a `CGFloat` in `0..=1`.
+		let z: CGFloat = unsafe { msg_send![recognizer, zOffset] };
+		if z <= 0.0 && !iv.pencil_hover.get() {
+			return;
+		}
+		// SAFETY: `locationInView:` returns the hover's point in this view.
+		let pos: CGPoint = unsafe { msg_send![recognizer, locationInView: self] };
+		let class = recognizer.class();
+		let tilt = if class.responds_to(sel!(altitudeAngle))
+			&& class.responds_to(sel!(azimuthAngleInView:))
+		{
+			// SAFETY: both answered (checked above); they return radians as
+			// `CGFloat`s, the azimuth measured in this view.
+			let (altitude, azimuth): (CGFloat, CGFloat) = unsafe {
+				(msg_send![recognizer, altitudeAngle], msg_send![recognizer, azimuthAngleInView: self])
+			};
+			gesture::tilt(altitude, azimuth)
+		} else {
+			[0.0, 0.0]
+		};
+		let id = iv.fingers.borrow_mut().hover_id();
+		iv.pencil_hover.set(true);
+		let moved = Event::PointerMove {
+			pos:     to_point(pos),
+			pressed: false,
+			pointer: Pointer {
+				kind: PointerKind::Pen,
+				id,
+				pressure: 0.0,
+				tilt,
+				primary: true,
+				eraser: false,
+			},
+			mods:    Modifiers::default(),
+		};
+		self.deliver(moved, CACurrentMediaTime(), Vec::new());
+	}
+
+	/// Apple Pencil lifted or its touch was canceled: the hover it left
+	/// leaves too unless the hover recognizer still (or again) follows it.
+	fn pencil_lifted(&self) {
+		let iv = self.ivars();
+		if !iv.pencil_hover.get() || iv.fingers.borrow().pen().is_some() {
+			return;
+		}
+		let hovering = iv.hover.get().is_some_and(|recognizer| {
+			// SAFETY: `state` returns a `UIGestureRecognizerState`
+			// (`NSInteger`).
+			let state: isize = unsafe { msg_send![&**recognizer, state] };
+			matches!(state, uikit::gesture_state::BEGAN | uikit::gesture_state::CHANGED)
+		});
+		if !hovering {
+			self.pencil_hover_leave();
+		}
+	}
+
+	/// Apple Pencil's hover ended: [`Event::PointerLeave`] if it moved the
+	/// pointer since the last.
+	fn pencil_hover_leave(&self) {
+		if self.ivars().pencil_hover.replace(false) {
+			self.deliver(Event::PointerLeave, CACurrentMediaTime(), Vec::new());
 		}
 	}
 

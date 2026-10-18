@@ -47,6 +47,18 @@ pub mod touch_type {
 	pub const PENCIL: isize = 2;
 }
 
+/// `UIGestureRecognizerState`.
+pub mod gesture_state {
+	/// `UIGestureRecognizerStateBegan`.
+	pub const BEGAN: isize = 1;
+	/// `UIGestureRecognizerStateChanged`.
+	pub const CHANGED: isize = 2;
+	/// `UIGestureRecognizerStateEnded`.
+	pub const ENDED: isize = 3;
+	/// `UIGestureRecognizerStateCancelled`.
+	pub const CANCELLED: isize = 4;
+}
+
 /// `UIUserInterfaceStyleDark`.
 pub const INTERFACE_STYLE_DARK: isize = 2;
 /// `UIControlEventTouchUpInside`.

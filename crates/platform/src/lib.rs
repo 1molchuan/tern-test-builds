@@ -46,7 +46,8 @@
 //!   shows the app's `CAMetalLayer`-backed view inside the safe area and above
 //!   the software keyboard. Fingers and Apple Pencil are touch and pen pointers
 //!   (coalesced moves; Apple Pencil's predicted touches through
-//!   `Host::predicted`, its double taps and squeezes as `Pencil`; two fingers
+//!   `Host::predicted`, its hover as unpressed pen moves and a `PointerLeave`
+//!   (iPadOS 16.1+), its double taps and squeezes as `Pencil`; two fingers
 //!   pinch as `Magnify` or swipe as `FingerSwipe` unless the document asked for
 //!   raw touches with `Host::set_raw_touches`), hardware keys arrive like the
 //!   macOS host's, typing and IMEs come through `UITextInput`, and
