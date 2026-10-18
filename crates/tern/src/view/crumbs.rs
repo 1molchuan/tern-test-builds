@@ -45,8 +45,7 @@ use stencil_editor::Crumb;
 use stencil_icons::{Entry as IconEntry, Icon};
 use stencil_kit::fuzzy::fuzzy;
 use stencil_ui::{
-	Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerType, ScrollBlock, Ui,
-	css::Property as P, ui,
+	Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui, css::Property as P, ui,
 };
 
 use super::{Tern, palette::mark_hits};
@@ -1065,10 +1064,11 @@ fn open_file(app: &mut Tern, block: u64, file: FileRef, beside: bool) {
 	app.render();
 }
 
-/// A mouse or pen press inside the picker keeps focus in the filter (rows
-/// still click); a finger's is left alone, so it pans the list.
+/// A mouse or tablet pen press inside the picker keeps focus in the filter
+/// (rows still click); a finger's (or a pen's that touches as one) is left
+/// alone, so it pans the list.
 fn keep_focus(app: &mut Tern, ev: &mut Event) {
-	if ev.target != app.crumbs.input && ev.pointer.kind != PointerType::Touch {
+	if ev.target != app.crumbs.input && !app.ui.direct(ev.pointer) {
 		ev.prevent();
 	}
 }

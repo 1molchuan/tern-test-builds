@@ -24,7 +24,7 @@
 
 use stencil_kit::motion::{Frame, spring_animate, translate};
 use stencil_ui::{
-	Event, EventKind, NodeId, PointerButton, PointerType, Ui,
+	Event, EventKind, NodeId, PointerButton, Ui,
 	anim::{AnimId, Fill},
 	css::{Property, TransformFn},
 };
@@ -122,11 +122,11 @@ pub fn attach(ui: &mut Ui<Tern>, host: NodeId, list: List) {
 }
 
 /// A press on tab `tab` in `list`: a primary one (not ⌃ on a Mac, not a
-/// finger) arms a drag.
+/// finger or a pen that touches as one) arms a drag.
 pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	if ev.button != PointerButton::Primary
 		|| (cfg!(target_os = "macos") && ev.mods.ctrl)
-		|| ev.pointer.kind == PointerType::Touch
+		|| app.ui.direct(ev.pointer)
 	{
 		return;
 	}

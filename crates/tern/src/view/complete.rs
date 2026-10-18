@@ -51,7 +51,7 @@ use stencil_icons::{Entry, Icon};
 use stencil_kit::fuzzy::fuzzy;
 use stencil_term::completion::{self, Item, ItemKind, Request};
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerType, ScrollBlock, Ui,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui,
 	css::Property as P, ui,
 };
 
@@ -630,12 +630,13 @@ fn run(app: &mut Tern, act: Act) {
 	}
 }
 
-/// A mouse or pen press inside the popover keeps focus where it is, in the
-/// filter or, while a candidate shows in the line, in the pane (rows still
-/// click); a finger's is left alone, so it pans the list.
+/// A mouse or tablet pen press inside the popover keeps focus where it is,
+/// in the filter or, while a candidate shows in the line, in the pane (rows
+/// still click); a finger's (or a pen's that touches as one) is left alone,
+/// so it pans the list.
 fn keep_focus(app: &mut Tern, ev: &mut Event) {
 	let shown = app.complete.open.as_ref().is_some_and(|o| o.shown);
-	if (shown || ev.target != app.complete.input) && ev.pointer.kind != PointerType::Touch {
+	if (shown || ev.target != app.complete.input) && !app.ui.direct(ev.pointer) {
 		ev.prevent();
 	}
 }

@@ -3,12 +3,14 @@
 //! **Handles.** The grid itself owns the mouse (selection, and mouse
 //! reporting for full-screen programs), so an ⌥-drag would fight both;
 //! instead each pane shows a small grip (`.tn-grip`, top center) on hover,
-//! which is the handle; a tab's only pane has one too, so it can merge into
-//! another tab (its own tab closes). A press on
-//! a handle arms the drag; past [`THRESHOLD`] px of travel the pane leaves
-//! as a system drag (`Document::start_drag`, HTML5 semantics) carrying
-//! `tern-pane:<id>` text. A click on the grip (no drag) opens the pane menu
-//! under it ([`menus::grip_menu`](super::menus::grip_menu)).
+//! which is the handle (a touch-first window shows a split pane's
+//! outright: fingers hover nothing); a tab's only pane has one too, so it
+//! can merge into another tab (its own tab closes). A press on a handle,
+//! mouse, pen or finger, arms the drag; past [`THRESHOLD`] px of travel the
+//! pane leaves as a system drag (`Document::start_drag`, HTML5 semantics)
+//! carrying `tern-pane:<id>` text, which on iOS and Android stays inside
+//! the window, following the press. A click on the grip (no drag) opens the
+//! pane menu under it ([`menus::grip_menu`](super::menus::grip_menu)).
 //!
 //! **Targets.** While the drag is over another pane of the tab, a
 //! translucent accent overlay (`.tn-drop`) fills where it will land: the

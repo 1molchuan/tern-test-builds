@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Tabs can now be dragged and reordered with stylus inputs
 - **Browser profiles**: the chip in a browser block's address bar picks where its cookies and logins live (Shared, the repository, the session, a profile you name, or Private) and clears them; Settings › General › Browser picks where new blocks start (macOS and Linux)
 - Browser blocks: typing in the address field lists the searches Google predicts; ↓ and ↑ pick one, ↵ or a click opens it
 

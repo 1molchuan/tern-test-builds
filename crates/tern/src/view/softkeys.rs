@@ -3,7 +3,8 @@
 //! app's).
 //!
 //! On a phone the keyboard is the user's to raise, not the app's. A finger
-//! raises it only by pressing what takes typing ([`types`]): a text field, a
+//! (or a pen, which scrolls and taps as one) raises it only by pressing
+//! what takes typing ([`types`]): a text field, a
 //! terminal's cells, a chat's composer. A press anywhere else (a chat's
 //! transcript, a button, the chrome) lets go of the field, so the keyboard
 //! goes down, and a press that turns into a scroll takes back the focus it
@@ -137,14 +138,14 @@ fn chat(ui: &Ui<Tern>, tv: NodeId) -> bool {
 		.any(|&n| ui.has_class(n, "tv-dock") && !ui.children(n).is_empty())
 }
 
-/// A press on a touch client (capture): a finger engages typing on what
-/// takes it, else disengages; a mouse or trackpad press (an iPad's pointer)
-/// goes back to the desktop's rules.
+/// A press on a touch client (capture): a finger or a pen engages typing
+/// on what takes it, else disengages; a mouse or trackpad press (an iPad's
+/// pointer) goes back to the desktop's rules.
 fn press(app: &mut Tern, ev: &mut Event) {
 	if !touch_client(app) || ev.button != PointerButton::Primary {
 		return;
 	}
-	if ev.pointer.kind != PointerType::Touch {
+	if ev.pointer.kind == PointerType::Mouse {
 		app.softkeys.engaged = true;
 		return;
 	}
@@ -152,13 +153,14 @@ fn press(app: &mut Tern, ev: &mut Event) {
 	app.softkeys.engaged = types(&app.ui, ev.target);
 }
 
-/// The finger moves: past the slop, its press is a scroll ([`scrolled`]),
-/// which a terminal's cells take as moves rather than a canceled press.
+/// The finger or pen moves: past the slop, its press is a scroll
+/// ([`scrolled`]), which a terminal's cells take as moves rather than a
+/// canceled press.
 fn moved(app: &mut Tern, ev: &mut Event) {
 	let Some((_, [x, y])) = app.softkeys.was else {
 		return;
 	};
-	if ev.pointer.kind == PointerType::Touch && (ev.x - x).hypot(ev.y - y) > TOUCH_SLOP {
+	if ev.pointer.kind != PointerType::Mouse && (ev.x - x).hypot(ev.y - y) > TOUCH_SLOP {
 		scrolled(app);
 	}
 }
