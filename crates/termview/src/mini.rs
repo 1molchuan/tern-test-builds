@@ -31,7 +31,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use stencil_term::{Config, Run, Screen, SelectionMode};
 use stencil_ui::{
-	Document, Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, PointerType, Tag, Ui,
+	Document, Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui,
 	css::{Length, Property as P},
 	gfx,
 	input::PaintedSelection,
@@ -482,15 +482,13 @@ impl PaintedSelection for Claim {
 /// Hooks the pointer of mini terminal `root`: a primary press makes its
 /// selection the document's and selects (see the module docs), moves while
 /// it is down drag the selection, and the release or a cancel ends the drag.
-/// Secondary presses (the context menu) and touches leave the selection
-/// alone.
+/// Secondary presses (the context menu) and touches (fingers, and pens
+/// where they touch the screen) leave the selection alone.
 fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 	let claim: Rc<dyn PaintedSelection> = Rc::new(Claim(Rc::clone(inner)));
 	let pressed = Rc::clone(inner);
 	ui.on(root, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
-		if ev.button != PointerButton::Primary
-			|| ev.pointer.kind == PointerType::Touch
-			|| crate::secondary(ev)
+		if ev.button != PointerButton::Primary || app.ui().direct(ev.pointer) || crate::secondary(ev)
 		{
 			return;
 		}

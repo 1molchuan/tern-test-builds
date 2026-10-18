@@ -37,9 +37,10 @@
 //! plain click too when the host asks for it ([`TermHost::plain_links`]),
 //! and the context menu learns the URL under the press ([`GridMenu::link`]);
 //! the wheel scrolls the scrollback or sends arrows to full-screen programs. A
-//! finger never selects: its pan scrolls like the wheel (the content follows
-//! it), a tap clicks in a mouse-tracking program, a long press opens the
-//! menu.
+//! finger (or a pen where pens touch the screen,
+//! [`Document::direct`](stencil_ui::Document::direct)) never
+//! selects: its pan scrolls like the wheel (the content follows it), a tap
+//! clicks in a mouse-tracking program, a long press opens the menu.
 //!
 //! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
 //! `grid_images`; image uploads and evictions are debug diagnostics. No
@@ -176,7 +177,7 @@ use stencil_term::{
 };
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, InlineStyle, KeyPress, Modifiers, NodeId, PointerButton,
-	PointerType, ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
+	ScrollPhase, Sheet, TimerId, Ui, WheelScroll,
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
@@ -3645,9 +3646,10 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 				Pressed::Back
 			} else if !secondary(ev) {
 				grid.surface_press = ev.button == PointerButton::Primary;
-				// A finger on a chat's transcript pans it like the cells
-				// ([`pointermove`]); a tap still clicks what it landed on.
-				if ev.pointer.kind == PointerType::Touch && grid.surface_press {
+				// A finger (or a pen that touches as one) on a chat's
+				// transcript pans it like the cells ([`pointermove`]); a tap
+				// still clicks what it landed on.
+				if ui.direct(ev.pointer) && grid.surface_press {
 					grid.touch = Some(Touch::new(ev));
 				}
 				return;
@@ -3659,7 +3661,7 @@ fn pointerdown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 					link:     link_at(ui, ev.target).map(|url| CellUrl { url, hyperlink: false }),
 				}
 			}
-		} else if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
+		} else if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 			// Not prevented: a long press opens the menu, a pan past the
 			// slop comes back as moves that scroll ([`pointermove`]).
 			ui.clear_selection();
