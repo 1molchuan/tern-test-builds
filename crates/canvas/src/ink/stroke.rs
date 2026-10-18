@@ -16,7 +16,7 @@ use glam::{DAffine2, DVec2};
 
 use super::{
 	freehand::{self, END_NOISE_THRESHOLD, Opts, Rails, Streamline, StrokePoint},
-	presets::{Input, Params, PenPressure, params},
+	presets::{Brush, Input, Params, PenPressure, nominal, params},
 };
 use crate::{
 	geom::Path,
@@ -80,6 +80,9 @@ pub struct Drawing {
 	/// Committed samples, local.
 	points:           Vec<InkPoint>,
 	pressure:         PenPressure,
+	/// The last real sample, page (merged ones too): pressure changes are
+	/// limited by the distance from it.
+	last:             Option<DVec2>,
 	/// Predicted samples after `points`, local; replaced by the next real
 	/// sample.
 	predicted:        Vec<InkPoint>,
@@ -106,11 +109,11 @@ pub struct Drawing {
 }
 
 impl Drawing {
-	/// A stroke drawn with `input` and `pen` at the chosen `size` (see
-	/// [`params`](super::params)) in `color`.
+	/// A stroke drawn with `input` and `pen` (with `brush`, for the pen) at
+	/// the chosen `size` (see [`params`](super::params)) in `color`.
 	#[must_use]
-	pub fn new(input: Input, pen: Pen, size: f32, color: Color) -> Self {
-		let params = params(input, pen, size);
+	pub fn new(input: Input, pen: Pen, brush: Brush, size: f32, color: Color) -> Self {
+		let params = params(input, pen, brush, size);
 		Self {
 			params,
 			opts: Opts::new(
@@ -120,12 +123,14 @@ impl Drawing {
 				params.streamline,
 				params.pressure,
 				params.easing,
+				params.nib,
 			),
 			pen,
 			color,
 			origin: None,
 			points: Vec::new(),
 			pressure: PenPressure::default(),
+			last: None,
 			predicted: Vec::new(),
 			predicted_closed: false,
 			straight: None,
@@ -176,7 +181,7 @@ impl Drawing {
 	pub fn push(&mut self, sample: Sample, zoom: f64) {
 		self.clear_predicted();
 		self.straight = None;
-		let pressure = self.commit_pressure(sample.pressure);
+		let pressure = self.commit_pressure(sample);
 		let point = self.local(sample.pos, pressure);
 		match self.points.last_mut() {
 			Some(last) if *last == point => {},
@@ -198,7 +203,7 @@ impl Drawing {
 	pub fn push_straight(&mut self, sample: Sample, free_angle: bool, zoom: f64) {
 		self.clear_predicted();
 		self.free_angle = free_angle;
-		let pressure = self.commit_pressure(sample.pressure);
+		let pressure = self.commit_pressure(sample);
 		let point = self.local(sample.pos, pressure);
 		let Some(last) = self.points.len().checked_sub(1) else {
 			self.points.push(point);
@@ -232,7 +237,9 @@ impl Drawing {
 			return;
 		}
 		let pressure = match self.params.pressure {
-			Pressure::Real => self.pressure.predict(sample.pressure),
+			Pressure::Real => self
+				.pressure
+				.predict(sample.pressure, self.step(sample.pos)),
 			Pressure::Simulated => 0.5,
 		};
 		let last = self.predicted.last().copied().unwrap_or(committed);
@@ -285,18 +292,27 @@ impl Drawing {
 	#[must_use]
 	pub fn wet(&self) -> Option<Wet> {
 		let origin = self.origin?;
-		let tail = if let Some(rails) = self.rails {
-			self.tail(rails)
+		let all = self.points.iter().chain(&self.predicted).copied();
+		let scribble = if self.pen == Pen::Ink {
+			freehand::scribble(all.clone(), &self.opts)
 		} else {
-			let all: Vec<InkPoint> = self.points.iter().chain(&self.predicted).copied().collect();
-			let points = freehand::stroke_points(&all, &self.opts);
-			freehand::smooth(&freehand::outline_points(&points, &self.opts))
+			None
+		};
+		let (chunks, tail) = if let Some(scribble) = scribble {
+			// What the finished stroke draws: a disc (whatever was baked).
+			let pressure = f64::from(nominal(self.params.pressure));
+			(Vec::new(), freehand::smooth(&freehand::disc(scribble, pressure, &self.opts)))
+		} else if let Some(rails) = self.rails {
+			(self.chunks.clone(), self.tail(rails))
+		} else {
+			let points = freehand::stroke_points(&all.collect::<Vec<_>>(), &self.opts);
+			(Vec::new(), freehand::smooth(&freehand::outline_points(&points, &self.opts)))
 		};
 		Some(Wet {
 			transform: DAffine2::from_translation(origin),
 			color: self.color,
 			pen: self.pen,
-			chunks: self.chunks.clone(),
+			chunks,
 			tail,
 		})
 	}
@@ -327,11 +343,20 @@ impl Drawing {
 		Some((corner, self.params.ink(self.pen, self.color, points)))
 	}
 
-	fn commit_pressure(&mut self, raw: f32) -> f32 {
+	fn commit_pressure(&mut self, sample: Sample) -> f32 {
+		let step = self.step(sample.pos);
+		self.last = Some(sample.pos);
 		match self.params.pressure {
-			Pressure::Real => self.pressure.commit(raw),
+			Pressure::Real => self.pressure.commit(sample.pressure, step),
 			Pressure::Simulated => 0.5,
 		}
+	}
+
+	/// The distance from the last real sample to `page`, in stroke sizes.
+	fn step(&self, page: DVec2) -> f32 {
+		self
+			.last
+			.map_or(0.0, |last| (last.distance(page) / f64::from(self.params.size)) as f32)
 	}
 
 	/// `page` as a local point, the first one fixing the local origin.
@@ -363,7 +388,7 @@ impl Drawing {
 					self.stroke.push(first);
 				},
 				Some(line) => {
-					if let Some(sp) = line.step(pos(p), p.pressure, false) {
+					for sp in line.step(pos(p), p.pressure, false) {
 						freehand::push_point(&mut self.stroke, sp);
 						self.bake();
 					}
@@ -402,6 +427,7 @@ impl Drawing {
 			let mut rails = self
 				.rails
 				.unwrap_or_else(|| Rails::start(&self.stroke, &self.opts));
+			rails.begin();
 			// The very first points save their rail points as the library
 			// does; a resumed chunk saves its first.
 			let force = if a == 0 { 2 } else { a + 1 };
@@ -413,7 +439,7 @@ impl Drawing {
 			rails.walk(stroke, a..resume_at, None, total, force, opts, &mut left, &mut right);
 			let resume = rails;
 			rails.walk(stroke, resume_at..b + 1, None, total, force, opts, &mut left, &mut right);
-			freehand::assemble(stroke, a, b, rails.radius, &left, &right, &mut out);
+			freehand::assemble(stroke, a, b, &rails, opts, &left, &right, &mut out);
 			self.chunks.push(Arc::new(freehand::smooth(&out)));
 			self.rails = Some(resume);
 			self.next = resume_at;
@@ -423,12 +449,13 @@ impl Drawing {
 	/// The outline from the last chunk's overlap to the end, predicted
 	/// samples included.
 	fn tail(&self, mut rails: Rails) -> Path {
+		rails.begin();
 		let mut points = self.stroke[self.next..].to_vec();
 		let mut line = self.line.expect("a baked stroke has streamlined points");
 		let rest = &self.points[self.processed..];
 		let count = rest.len() + self.predicted.len();
 		for (i, p) in rest.iter().chain(&self.predicted).enumerate() {
-			if let Some(sp) = line.step(pos(*p), p.pressure, i + 1 == count) {
+			for sp in line.step(pos(*p), p.pressure, i + 1 == count) {
 				points.push(sp);
 			}
 		}
@@ -436,7 +463,7 @@ impl Drawing {
 		let total = points[last].running;
 		let (mut left, mut right, mut out) = (Vec::new(), Vec::new(), Vec::new());
 		rails.walk(&points, 0..points.len(), Some(last), total, 1, &self.opts, &mut left, &mut right);
-		freehand::assemble(&points, 0, last, rails.radius, &left, &right, &mut out);
+		freehand::assemble(&points, 0, last, &rails, &self.opts, &left, &right, &mut out);
 		freehand::smooth(&out)
 	}
 }
@@ -529,7 +556,7 @@ mod tests {
 	}
 
 	fn drawing(input: Input) -> Drawing {
-		Drawing::new(input, Pen::Ink, 4.0, Color::Swatch(Swatch::INK))
+		Drawing::new(input, Pen::Ink, Brush::Pen, 4.0, Color::Swatch(Swatch::INK))
 	}
 
 	/// A rightward stroke at a 5-unit cadence ending at (45, 0).
@@ -556,7 +583,7 @@ mod tests {
 		assert_eq!(d.len(), 1, "0.4 screen px merges");
 		// The second sample's smoothed pressure is the stronger: it stays.
 		let mut smooth = PenPressure::default();
-		let (first, second) = (smooth.commit(0.2), smooth.commit(1.0));
+		let (first, second) = (smooth.commit(0.2, 0.0), smooth.commit(1.0, 0.1));
 		assert!(second > first);
 		assert!((d.points[0].pressure - second).abs() < 1e-6);
 		assert_eq!(d.tip(), Some(DVec2::new(10.0, 10.0)), "the merged sample stays put");
@@ -572,7 +599,9 @@ mod tests {
 		let mut expected = PenPressure::default();
 		for (i, raw) in [0.1, 0.9, 0.9, 0.3].into_iter().enumerate() {
 			d.push(sample(f64::from(i as u32) * 10.0, 0.0, raw), 1.0);
-			assert_eq!(d.points[i].pressure, expected.commit(raw));
+			// Samples 10 apart are 2.5 sizes apart at size 4.
+			let step = if i == 0 { 0.0 } else { 2.5 };
+			assert_eq!(d.points[i].pressure, expected.commit(raw, step));
 		}
 		let mut mouse = drawing(Input::Mouse);
 		mouse.push(sample(0.0, 0.0, 0.9), 1.0);
@@ -698,6 +727,38 @@ mod tests {
 	}
 
 	#[test]
+	fn a_tiny_scribble_draws_wet_as_the_disc_it_commits() {
+		// The dot of a question mark drawn as a little loop, pressed harder
+		// and harder.
+		let mut d = drawing(Input::Pen);
+		for i in 0..=18 {
+			let a = f64::from(i) * 0.4;
+			d.push(sample(50.0 + 2.5 * a.cos(), 50.0 + 2.5 * a.sin(), 0.3 + i as f32 * 0.04), 1.0);
+		}
+		let wet = d.wet().unwrap();
+		let wet = wet.tail.bounds().unwrap().transform(&wet.transform);
+		let (corner, ink) = d.finish().unwrap();
+		assert!(ink.points.len() > 10, "the samples are kept");
+		let b = super::super::outline(&ink).bounds().unwrap();
+		let b = b.transform(&DAffine2::from_translation(corner));
+		assert!(wet.min().distance(b.min()) < 1e-4 && wet.max().distance(b.max()) < 1e-4);
+		assert!(b.center().distance(DVec2::new(50.0, 50.0)) < 0.5, "on the loop: {b:?}");
+		let tip = params(Input::Pen, Pen::Ink, Brush::Pen, 4.0).tip_radius();
+		assert!((b.w / 2.0 - (2.5 + tip)).abs() < 0.1, "covering the loop: {}", b.w / 2.0);
+
+		// The highlighter draws its loop.
+		let mut h =
+			Drawing::new(Input::Pen, Pen::Highlighter, Brush::Pen, 4.0, Color::Swatch(Swatch::YELLOW));
+		for i in 0..=18 {
+			let a = f64::from(i) * 0.4;
+			h.push(sample(50.0 + 2.5 * a.cos(), 50.0 + 2.5 * a.sin(), 0.3), 1.0);
+		}
+		let (_, marker) = h.finish().unwrap();
+		let m = super::super::outline(&marker).bounds().unwrap();
+		assert!(m.w > 12.0, "its own width, not a pen's disc: {m:?}");
+	}
+
+	#[test]
 	fn holding_still_fires_and_the_highlighter_never_does() {
 		let mut d = rightward();
 		d.push(Sample { time_ms: 1000.0, ..sample(50.0, 0.0, 0.5) }, 1.0);
@@ -705,7 +766,8 @@ mod tests {
 		assert!(matches!(d.hold(1300.0, 1.0), HoldState::Arc(_)));
 		assert_eq!(d.hold(1500.0, 1.0), HoldState::Fire);
 
-		let mut h = Drawing::new(Input::Pen, Pen::Highlighter, 4.0, Color::Swatch(Swatch::YELLOW));
+		let mut h =
+			Drawing::new(Input::Pen, Pen::Highlighter, Brush::Pen, 4.0, Color::Swatch(Swatch::YELLOW));
 		for i in 0..10 {
 			h.push(Sample { time_ms: 0.0, ..sample(f64::from(i) * 5.0, 0.0, 0.5) }, 1.0);
 		}

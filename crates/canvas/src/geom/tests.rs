@@ -44,6 +44,7 @@ fn ink(pen: Pen) -> Ink {
 		smoothing: 0.5,
 		streamline: 0.4,
 		easing: Easing::Pen,
+		nib: None,
 	}
 }
 

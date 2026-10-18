@@ -402,6 +402,17 @@ fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() 
 }
 
 #[test]
+fn the_empty_hint_stays_away_from_the_lasso_and_the_laser() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	let hint = app.view().inner.hint;
+	for (tool, shown) in [(Tool::Lasso, false), (Tool::Laser, false), (Tool::Draw, true)] {
+		assert!(CanvasView::run(&mut app, 1, Command::Tool(tool)));
+		app.frame();
+		assert_eq!(app.ui.attr(hint, "hidden").is_none(), shown, "{tool:?}");
+	}
+}
+
+#[test]
 fn the_more_button_shows_a_tool_that_left_the_bar_is_active() {
 	let mut app = App::new(Snapshot::default(), Options::default());
 	let more = app.view().inner.chrome.as_ref().expect("chrome").more;
@@ -551,6 +562,10 @@ fn picking_a_color_sets_the_active_instruments_style() {
 	// A spectrum pick is a custom color, remembered among the recent ones.
 	let field = app.one(".cv-pal-field");
 	let fly = app.one(".cv-pal-colors");
+	// Past the flyout's entrance (bounding rects include its scale).
+	for _ in 0..40 {
+		app.frame();
+	}
 	let before = app.ui.rect(fly);
 	app.click(field);
 	let picked = app.view().editor().style().marker;
@@ -596,6 +611,62 @@ fn tapping_the_active_instrument_toggles_its_options() {
 	app.click(pen);
 	assert_eq!(app.view().editor().tool(), Tool::Draw);
 	assert!(app.ui.query_all(".cv-pal-opts").expect("parses").is_empty(), "the eraser's options go");
+}
+
+#[test]
+fn the_pens_options_choose_its_type() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	app.squeeze(500.0, 420.0);
+	let pen = app.one(".cv-pal-tool[aria-label=\"Pen\"]");
+	app.click(pen);
+	let chips = app
+		.ui
+		.query_all(".cv-pal-opts .cv-pal-brush")
+		.expect("parses");
+	assert_eq!(chips.len(), 3, "pen, monoline, fountain pen");
+	assert_eq!(app.attr(chips[0], "aria-checked").as_deref(), Some("true"), "the pen to start");
+	let fountain = app.one(".cv-pal-brush[aria-label=\"Fountain pen\"]");
+	app.click(fountain);
+	assert_eq!(app.view().editor().style().brush, crate::ink::Brush::Fountain);
+	assert_eq!(app.attr(fountain, "aria-checked").as_deref(), Some("true"));
+	assert_eq!(app.attr(chips[0], "aria-checked").as_deref(), Some("false"));
+	// The highlighter's options have sizes only.
+	let marker = app.one(".cv-pal-tool[aria-label=\"Highlighter\"]");
+	app.click(marker);
+	app.click(marker);
+	app.one(".cv-pal-opts");
+	assert!(
+		app.ui
+			.query_all(".cv-pal-brush")
+			.expect("parses")
+			.is_empty()
+	);
+}
+
+#[test]
+fn a_narrow_views_flyouts_keep_off_the_pen_and_the_chrome() {
+	let mut app = App::new(Snapshot::default(), Options::default());
+	app.resize(390.0);
+	CanvasView::run(&mut app, 1, Command::Tool(Tool::Draw));
+	let nav = {
+		let chrome = app.view().inner.chrome.as_ref().expect("chrome");
+		app.ui.parent(chrome.undo).expect("the view pill")
+	};
+	for (x, y) in [(200.0, 450.0), (200.0, 120.0)] {
+		app.squeeze(x, y);
+		let more = app.one(".cv-pal-btn[aria-label=\"Options\"]");
+		app.click(more);
+		let fly = app.one(".cv-pal-opts");
+		let (f, n) = (app.ui.rect(fly), app.ui.rect(nav));
+		let near = |px: f32, lo: f32, len: f32| px > lo - 16.0 && px < lo + len + 16.0;
+		assert!(!(near(x, f.x, f.w) && near(y, f.y, f.h)), "off the pen at ({x}, {y}): {f:?}");
+		let apart = f.x >= n.x + n.w || n.x >= f.x + f.w || f.y >= n.y + n.h || n.y >= f.y + f.h;
+		assert!(apart, "off the view pill: {f:?} {n:?}");
+		app.key(Key::Escape, Modifiers::default());
+		app.key(Key::Escape, Modifiers::default());
+		app.settle();
+	}
 }
 
 #[test]

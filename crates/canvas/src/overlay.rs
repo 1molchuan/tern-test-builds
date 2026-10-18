@@ -52,6 +52,9 @@ pub struct Overlay {
 	pub tip:       Option<Tip>,
 	/// A hovering pen's shadow on the paper, under the tip.
 	pub shadow:    Option<Shadow>,
+	/// A shape is painted under the hovering pointer's landing point: its
+	/// dot draws in the paper's color so it reads on ink of its own color.
+	pub inked:     bool,
 	/// A hold-to-snap progress arc at a page point, `0..=1`.
 	pub progress:  Option<(DVec2, f32)>,
 	/// A readout pill (size while resizing, angle while rotating).

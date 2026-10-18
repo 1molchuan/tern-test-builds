@@ -234,6 +234,7 @@ pub fn ink(points: Vec<InkPoint>, color: Color, size: f32, pen: Pen) -> Kind {
 		smoothing: 0.62,
 		streamline: 0.28,
 		easing: Easing::Pen,
+		nib: None,
 	})
 }
 

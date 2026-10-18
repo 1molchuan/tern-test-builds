@@ -16,7 +16,7 @@ use crate::{
 	doc::Doc,
 	geom::{self, Rect},
 	model::{Id, Look, TextStyle},
-	overlay::{Guide, Overlay, Pill, Selection, Tip, TipKind},
+	overlay::{Guide, Overlay, Pill, Selection, Shadow, Tip, TipKind},
 	text::{self, TextLayout},
 	theme::Theme,
 };
@@ -53,6 +53,14 @@ const TIP_RIM_MIN: f64 = 4.0;
 /// the hovering pointer would land.
 const DOT: f64 = 1.75;
 const DOT_HALO: f64 = 1.25;
+/// Over ink the dot is the paper's color in a rim of the tool's this wide
+/// (CSS px).
+const DOT_RIM: f64 = 1.0;
+/// The eraser ring's halo width (CSS px).
+const ERASER_HALO: f64 = 1.0;
+/// The least lean that turns the highlighter's chisel to the pen's
+/// azimuth (an upright pen's has none to speak of).
+const CHISEL_LEAN: f64 = 0.05;
 /// The landing dot of tools without ink (eraser, lasso) on the light and
 /// the dark paper.
 const DOT_LIGHT: Rgba = Rgba::new(0.17, 0.19, 0.22, 1.0);
@@ -173,13 +181,18 @@ impl Chromes<'_> {
 
 	/// What outlines shape `id` when hovered or selected, in view space:
 	/// lines and arrows trace their route (their frame is a sliver along
-	/// it), everything else its frame. `None` when it is gone.
+	/// it), brackets and braces themselves (their frame would close their
+	/// open side), everything else its frame. `None` when it is gone.
 	fn outline(&self, doc: &Doc, id: Id) -> Option<(Vec<DVec2>, bool)> {
 		let shape = doc.shape(id)?;
 		let m = self.view * doc.transform(id);
 		let route = match &shape.kind {
 			crate::model::Kind::Line(line) => vec![line.start, line.end],
 			crate::model::Kind::Arrow(arrow) => geom::flatten::flatten(&geom::route(arrow), 0.25)
+				.into_iter()
+				.flat_map(|contour| contour.points)
+				.collect(),
+			crate::model::Kind::Geo(g) if g.form.is_open() => geom::form_contours(g.form, g.w, g.h)
 				.into_iter()
 				.flat_map(|contour| contour.points)
 				.collect(),
@@ -208,7 +221,11 @@ pub(super) fn draw(
 	pills: &mut PillCache,
 ) {
 	let c = cx.theme.chrome;
-	if let Some(shadow) = &overlay.shadow {
+	// Under a tip preview the shadow goes over its halo rings, which would
+	// otherwise cut a pale arc through it ([`tip_draw`]).
+	if let Some(shadow) = &overlay.shadow
+		&& overlay.tip.is_none()
+	{
 		super::shadow::draw(cx, shadow);
 	}
 	if let Some(hover) = overlay.hover
@@ -269,14 +286,14 @@ pub(super) fn draw(
 		lasso_draw(cx, &overlay.lasso);
 	}
 	if let Some(tip) = &overlay.tip {
-		tip_draw(cx, tip, zoom);
+		tip_draw(cx, tip, zoom, overlay.shadow.as_ref(), overlay.inked);
 	} else if let Some(shadow) = &overlay.shadow
 		&& overlay.laser.dot.is_none()
 	{
 		// A hovering pen with no preview of its own (the lasso) still
 		// shows where it would land.
 		let (at, color) = (cx.at(shadow.at), neutral(cx.theme));
-		landing(cx, at, color);
+		landing(cx, at, color, overlay.inked, true);
 	}
 	if let Some((center, progress)) = overlay.progress {
 		let at = cx.at(center);
@@ -327,69 +344,103 @@ const fn neutral(theme: &Theme) -> Rgba {
 	if theme.dark { DOT_DARK } else { DOT_LIGHT }
 }
 
-/// The landing dot: a solid [`DOT`] in `color` at view point `at` on a
-/// halo of the paper's color, so it reads on the paper and over ink.
-fn landing(cx: &mut Chromes<'_>, at: DVec2, color: Rgba) {
-	let halo = cx.theme.chrome.halo;
-	cx.disc(at, DOT + DOT_HALO, halo);
-	cx.disc(at, DOT, color);
+/// The landing dot at view point `at`: on the paper a solid [`DOT`] in
+/// `color`, on a halo of the paper's color when `bare` (no footprint
+/// around it, where the halo would punch a pale washer); over ink
+/// (`inked`), where a dot of the ink's own color would vanish, a dot of
+/// the paper's color in a thin rim of `color`.
+fn landing(cx: &mut Chromes<'_>, at: DVec2, color: Rgba, inked: bool, bare: bool) {
+	let c = cx.theme.chrome;
+	if inked {
+		cx.disc(at, DOT + DOT_RIM, color);
+		cx.disc(at, DOT, c.page);
+	} else {
+		if bare {
+			cx.disc(at, DOT + DOT_HALO, c.halo);
+		}
+		cx.disc(at, DOT, color);
+	}
+}
+
+/// The highlighter chisel's outline in view space: a square of half-side
+/// `o` with corners rounded by `corner`, centered on `at` and turned to
+/// unit vector `turn`.
+fn chisel(at: DVec2, o: f64, corner: f64, turn: DVec2) -> Vec<DVec2> {
+	geom::rounded_contours(2.0 * o, 2.0 * o, corner)
+		.into_iter()
+		.next()
+		.map_or_else(Vec::new, |contour| {
+			contour
+				.points
+				.iter()
+				.map(|&p| at + turn.rotate(p - DVec2::splat(o)))
+				.collect()
+		})
 }
 
 /// The pointer's tool preview: the eraser's circle, or a faint footprint of
-/// the nib in its ink (round for the pen, a chisel for the highlighter)
-/// over a hairline halo that keeps it visible on any ink; a solid landing
-/// dot marks its center.
-fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64) {
+/// the nib in its ink (round for the pen, a chisel turned to the pen's
+/// `lean` for the highlighter) over a hairline halo that keeps it visible
+/// on any ink; the landing dot marks its center (`inked`: over ink). The
+/// hovering pen's `shadow` goes over the halo rings and under the rest.
+fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64, shadow: Option<&Shadow>, inked: bool) {
 	let c = cx.theme.chrome;
 	let at = cx.at(tip.at);
 	let r = tip.radius * zoom;
+	let shade = |cx: &mut Chromes<'_>| {
+		if let Some(shadow) = shadow {
+			super::shadow::draw(cx, shadow);
+		}
+	};
 	match tip.kind {
 		TipKind::Eraser => {
+			cx.ring(at, r + 0.75 + ERASER_HALO * 0.5, ERASER_HALO as f32, c.halo);
+			shade(cx);
 			cx.disc(at, r, c.accent.fade(0.08));
 			cx.ring(at, r, 1.5, c.accent);
 			let dot = neutral(cx.theme);
-			landing(cx, at, dot);
+			landing(cx, at, dot, inked, false);
 		},
 		TipKind::Nib(color) => {
 			let ink = cx.theme.ink(color);
 			let r = r.max(TIP_MIN_RADIUS);
 			// A footprint no wider than the dot's halo is the dot.
-			if r > DOT + DOT_HALO {
+			let footprint = r > DOT + DOT_HALO;
+			if footprint {
 				cx.ring(at, r + 0.5, 1.0, c.halo);
+			}
+			shade(cx);
+			if footprint {
 				cx.disc(at, r, ink.fade(TIP_FILL));
 				if r >= TIP_RIM_MIN {
 					cx.ring(at, r - 0.5, 1.0, ink.fade(TIP_RIM));
 				}
 			}
-			landing(cx, at, ink);
+			landing(cx, at, ink, inked, !footprint);
 		},
 		TipKind::Marker(color) => {
 			let ink = cx.theme.ink(color);
 			let r = r.max(TIP_MIN_RADIUS);
-			let corner = (r * 0.35) as f32;
-			let square = |o: f64| {
-				gfx::Rect::new((at.x - o) as f32, (at.y - o) as f32, (2.0 * o) as f32, (2.0 * o) as f32)
-			};
-			cx.scene.ring(
-				square(r + 1.0),
-				gfx::Radii::all(corner + 1.0),
-				1.0,
-				&gfx::Paint::Solid(c.halo),
-			);
-			cx.scene.fill(
-				square(r),
-				gfx::Radii::all(corner),
-				&gfx::Paint::Solid(ink.fade(geom::HIGHLIGHTER_ALPHA)),
-			);
-			if r >= TIP_RIM_MIN {
-				cx.scene.ring(
-					square(r),
-					gfx::Radii::all(corner),
-					1.0,
-					&gfx::Paint::Solid(ink.fade(TIP_RIM)),
+			let corner = r * 0.35;
+			// The chisel turns with the pen, as its shadow does.
+			let turn = shadow
+				.map(|s| s.lean)
+				.filter(|l| l.length() >= CHISEL_LEAN)
+				.map_or(DVec2::X, DVec2::normalize);
+			cx.polygon(&chisel(at, r + 0.5, corner + 0.5, turn), 1.0, c.halo);
+			shade(cx);
+			if let Some(path) = to_gfx(&geom::Path::polyline(&chisel(at, r, corner, turn), true)) {
+				cx.scene.fill_path(
+					&path,
+					tiny_skia::FillRule::Winding,
+					glam::Affine2::IDENTITY,
+					&gfx::Paint::Solid(ink.fade(geom::HIGHLIGHTER_ALPHA)),
 				);
 			}
-			landing(cx, at, ink);
+			if r >= TIP_RIM_MIN {
+				cx.polygon(&chisel(at, r - 0.5, (corner - 0.5).max(0.0), turn), 1.0, ink.fade(TIP_RIM));
+			}
+			landing(cx, at, ink, inked, false);
 		},
 	}
 }

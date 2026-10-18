@@ -22,6 +22,7 @@ fn ink(points: &[(f64, f64, f32)], pressure: Pressure, easing: Easing) -> Ink {
 		smoothing: 0.5,
 		streamline: 0.3,
 		easing,
+		nib: None,
 	}
 }
 
@@ -157,34 +158,234 @@ fn real_pressure_thins_where_pressure_is_low() {
 	assert!(light < firm * 0.85, "light {light} vs firm {firm}");
 }
 
+/// A pen stroke with `brush` at size 4 through page `samples` (x, y, raw
+/// pressure), finished.
+fn drawn(brush: Brush, samples: impl IntoIterator<Item = (f64, f64, f32)>) -> Ink {
+	let mut drawing = Drawing::new(Input::Pen, Pen::Ink, brush, 4.0, Color::Swatch(Swatch::INK));
+	for (i, (x, y, pressure)) in samples.into_iter().enumerate() {
+		let time_ms = i as f64 * 4.0;
+		drawing.push(Sample { pos: DVec2::new(x, y), pressure, time_ms }, 1.0);
+	}
+	drawing.finish().expect("a stroke").1
+}
+
 /// The half width of a straight pen stroke drawn at a steady raw
 /// `pressure` with the pen preset, size 4, measured mid-stroke.
 fn pen_half_width(pressure: f32) -> f64 {
-	let mut drawing = Drawing::new(Input::Pen, Pen::Ink, 4.0, Color::Swatch(Swatch::INK));
-	for i in 0..=60 {
-		let pos = DVec2::new(f64::from(i) * 4.0, 0.0);
-		drawing.push(Sample { pos, pressure, time_ms: f64::from(i) * 8.0 }, 1.0);
-	}
-	let (_, stroke) = drawing.finish().expect("a stroke");
+	let stroke = drawn(Brush::Pen, (0..=60).map(|i| (f64::from(i) * 4.0, 0.0, pressure)));
 	half_width(&outline_points(&stroke), 100.0, 140.0)
 }
 
 #[test]
-fn pen_pressure_visibly_shapes_the_width() {
+fn pen_pressure_shapes_the_width_evenly() {
 	let widths: Vec<f64> = [0.0, 0.05, 0.1, 0.24, 0.35, 0.6, 1.0]
 		.into_iter()
 		.map(pen_half_width)
 		.collect();
 	assert!(widths.windows(2).all(|w| w[1] > w[0]), "heavier is wider: {widths:?}");
-	let [feather, light, writing, average, heavy, _, full] = widths[..] else {
+	let [feather, _, writing, average, heavy, firm, full] = widths[..] else {
 		unreachable!()
 	};
-	assert!(feather > 0.4, "a feather touch still draws: {feather}");
-	// An average touch keeps the width pens always drew there: 1.18× the
-	// nominal size, a 2.35 half width at size 4.
-	assert!((average - 2.35).abs() < 0.05, "average touch {average}");
-	assert!(heavy / writing >= 2.0, "light to heavy writing doubles: {heavy} / {writing}");
-	assert!(full / light >= 3.5, "feather to full force: {full} / {light}");
+	assert!(feather > 1.0, "a feather touch still draws: {feather}");
+	// An average touch draws 1.16× the nominal size, a 2.32 half width.
+	assert!((average - 2.32).abs() < 0.05, "average touch {average}");
+	let (ordinary, firmer) = (heavy / writing, firm / writing);
+	assert!((1.4..1.55).contains(&ordinary), "light to heavy writing: {ordinary}");
+	assert!((1.65..1.8).contains(&firmer), "light writing to a firm press: {firmer}");
+	assert!((2.3..2.7).contains(&(full / feather)), "feather to full force: {}", full / feather);
+}
+
+#[test]
+fn a_press_at_the_end_of_a_stroke_cannot_balloon() {
+	// Level writing, then the pen slows to a crawl over its last size and
+	// presses down hard (the end of a hook).
+	let mut samples: Vec<_> = (0..=40).map(|i| (f64::from(i) * 4.0, 0.0, 0.2)).collect();
+	samples.extend((1..=16).map(|i| (160.0 + f64::from(i) * 0.25, 0.0, 1.0)));
+	let stroke = drawn(Brush::Pen, samples);
+	let polygon = outline_points(&stroke);
+	let (body, end) = (half_width(&polygon, 100.0, 140.0), half_width(&polygon, 150.0, 170.0));
+	// One size of travel allows a pressure change of `SLEW`: under 10% (the
+	// old pen doubled its width here).
+	assert!(end - body < 0.25, "the end swells by {} over {body}", end - body);
+	assert!(end >= body, "but it still follows the press");
+}
+
+#[test]
+fn a_hard_landing_does_not_blot_the_start() {
+	// The Pencil's first forces read hard as it lands slowly, then settle to
+	// ordinary writing (the old pen drew a blot 1.5× as wide).
+	let landing = (0..3).map(|i| (f64::from(i), 0.0, 1.0));
+	let writing = (1..=40).map(|i| (2.0 + f64::from(i) * 4.0, 0.0, 0.24));
+	let stroke = drawn(Brush::Pen, landing.chain(writing));
+	let polygon = outline_points(&stroke);
+	let (start, body) = (half_width(&polygon, -10.0, 8.0), half_width(&polygon, 100.0, 140.0));
+	assert!(start < body * 1.04, "start {start} vs body {body}");
+}
+
+#[test]
+fn monoline_keeps_its_width_whatever_the_pressure() {
+	let samples = (0..=60).map(|i| (f64::from(i) * 4.0, 0.0, i as f32 / 60.0));
+	let polygon = outline_points(&drawn(Brush::Monoline, samples));
+	for x in [20.0, 80.0, 140.0, 200.0] {
+		let w = half_width(&polygon, x, x + 10.0);
+		assert!((w - 2.0).abs() < 1e-6, "half the size at x {x}: {w}");
+	}
+}
+
+/// The half width across a straight fountain pen stroke heading `degrees`
+/// (clockwise from +x, as seen), measured mid-stroke.
+fn fountain_half_width(degrees: f64) -> f64 {
+	let d = DVec2::from_angle(degrees.to_radians());
+	let stroke = drawn(
+		Brush::Fountain,
+		(0..=40).map(|i| {
+			let p = d * f64::from(i) * 4.0;
+			(p.x, p.y, 0.24)
+		}),
+	);
+	let middle = stroke.points[20];
+	let middle = DVec2::new(f64::from(middle.x), f64::from(middle.y));
+	outline_points(&stroke)
+		.iter()
+		.map(|&p| p - middle)
+		.filter(|p| p.dot(d).abs() < 30.0)
+		.map(|p| d.perp_dot(p).abs())
+		.fold(0.0, f64::max)
+}
+
+#[test]
+fn a_fountain_pen_is_broad_across_its_nib_and_thin_along_it() {
+	// The nib runs up and to the right: a stroke that way is a hairline,
+	// one down and to the right takes the whole nib.
+	let along = fountain_half_width(-45.0);
+	let across = fountain_half_width(45.0);
+	let (level, upright) = (fountain_half_width(0.0), fountain_half_width(90.0));
+	assert!(along < 0.6, "hairline {along}");
+	assert!(across > 3.2, "broad {across}");
+	assert!((level - upright).abs() < 0.05, "level {level} and upright {upright} match");
+	assert!(along < level && level < across);
+	// Reversed, a stroke is as wide: the nib has no front.
+	assert!((fountain_half_width(225.0) - across).abs() < 0.05);
+	assert!((fountain_half_width(135.0) - along).abs() < 0.05);
+}
+
+/// A pen loop of `radius` around (50, 50), a turn and a quarter pressed
+/// harder and harder, at size 4.
+fn pen_loop(brush: Brush, radius: f64) -> Ink {
+	drawn(
+		brush,
+		(0..=50).map(|i| {
+			let a = f64::from(i) * 0.16;
+			(50.0 + radius * a.cos(), 50.0 + radius * a.sin(), 0.2 + i as f32 * 0.015)
+		}),
+	)
+}
+
+#[test]
+fn small_loops_are_round_discs_that_grow_with_the_loop() {
+	let tip = params(Input::Pen, Pen::Ink, Brush::Pen, 4.0).tip_radius();
+	let mut previous: Option<f64> = None;
+	for step in 2..=13 {
+		let radius = f64::from(step) * 0.5;
+		let stroke = pen_loop(Brush::Pen, radius);
+		let path = outline(&stroke);
+		let b = path.bounds().unwrap();
+		let center = b.center();
+		let distances: Vec<f64> = flatten(&path, DVec2::ZERO)
+			.concat()
+			.iter()
+			.map(|p| p.distance(center))
+			.collect();
+		let (near, far) = distances
+			.iter()
+			.fold((f64::MAX, 0.0_f64), |(lo, hi), &d| (lo.min(d), hi.max(d)));
+		// No lumps, no ears: every edge point as far from the center.
+		assert!(far / near < 1.02, "loop {radius}: edge from {near} to {far}");
+		assert!((far - (radius + tip)).abs() < 0.2, "loop {radius}: covers it, {far}");
+		// No cliff: the disc grows as the loop does.
+		if let Some(before) = previous {
+			assert!(far > before && far - before < 0.7, "loop {radius}: {before} → {far}");
+		}
+		previous = Some(far);
+	}
+	// A loop past three and a half sizes is drawn: a ring.
+	let ring = outline(&pen_loop(Brush::Pen, 9.0));
+	let b = ring.bounds().unwrap();
+	let row = spans(&flatten(&ring, DVec2::ZERO), b.center().y);
+	assert!(!inside(&row, b.center().x), "an open ring: {row:?}");
+	// A fountain pen's scribble is its lozenge, grown alike.
+	let small = outline(&pen_loop(Brush::Fountain, 1.0)).bounds().unwrap();
+	let large = outline(&pen_loop(Brush::Fountain, 4.0)).bounds().unwrap();
+	assert!(large.w > small.w + 4.0, "{small:?} → {large:?}");
+}
+
+#[test]
+fn zigzags_turn_sharply_without_knees() {
+	// A zigzag sampled 4 units apart at an average touch, size 4: the line
+	// reaches every corner (streamlining would cut it and bend back: a
+	// knee), and no outline point pokes past the tip (the library's spur).
+	let corners = [(0.0, 0.0), (30.0, 60.0), (60.0, 0.0), (90.0, 60.0), (120.0, 0.0)];
+	let mut samples = Vec::new();
+	for w in corners.windows(2) {
+		let (a, b) = (DVec2::new(w[0].0, w[0].1), DVec2::new(w[1].0, w[1].1));
+		let n = (a.distance(b) / 4.0).ceil() as u32;
+		samples.extend((0..n).map(|i| a.lerp(b, f64::from(i) / f64::from(n))));
+	}
+	samples.push(DVec2::new(120.0, 0.0));
+	for brush in [Brush::Pen, Brush::Monoline] {
+		let stroke = drawn(brush, samples.iter().map(|p| (p.x, p.y, 0.24)));
+		let shift = stroke.points[0];
+		let shift = DVec2::new(f64::from(shift.x), f64::from(shift.y));
+		let line: Vec<DVec2> = corners
+			.iter()
+			.map(|&(x, y)| DVec2::new(x, y) + shift)
+			.collect();
+		let off = |p: DVec2| {
+			line
+				.windows(2)
+				.map(|s| {
+					let (a, d) = (s[0], s[1] - s[0]);
+					let t = ((p - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+					p.distance(a + d * t)
+				})
+				.fold(f64::MAX, f64::min)
+		};
+		let tip = params(Input::Pen, Pen::Ink, brush, 4.0).tip_radius();
+		let worst = outline_points(&stroke)
+			.into_iter()
+			.map(off)
+			.fold(0.0, f64::max);
+		assert!(worst < tip + 1e-3, "{brush:?}: an outline point {worst} off the line");
+		let opts = Opts::of(&stroke);
+		let points = freehand::stroke_points(&stroke.points, &opts);
+		for &c in &line[1..4] {
+			let near = points
+				.iter()
+				.map(|p| p.point.distance(c))
+				.fold(f64::MAX, f64::min);
+			assert!(near < 1e-4, "{brush:?}: corner {c} cut by {near}");
+		}
+	}
+}
+
+#[test]
+fn a_fountain_pen_dot_is_its_nib_shape() {
+	let stroke = drawn(Brush::Fountain, [(10.0, 10.0, 0.5)]);
+	assert_eq!(stroke.points.len(), 1);
+	let tap = DVec2::new(f64::from(stroke.points[0].x), f64::from(stroke.points[0].y));
+	let polygon = outline_points(&stroke);
+	assert!(polygon.len() > 13);
+	let nib = DVec2::from_angle(-std::f64::consts::FRAC_PI_4);
+	let reach = |d: DVec2| {
+		polygon
+			.iter()
+			.map(|&p| (p - tap).dot(d))
+			.fold(0.0, f64::max)
+	};
+	let (long, short) = (reach(nib), reach(nib.perp()));
+	assert!(long > short * 1.2, "longer along the nib: {long} vs {short}");
+	let b = outline(&stroke).bounds().unwrap();
+	assert!(b.center().distance(tap) < 0.1, "centered on the tap");
 }
 
 #[test]
@@ -239,6 +440,11 @@ fn bounds_hold_the_outline() {
 		ink(&corner, Pressure::Real, Easing::Pen),
 		ink(&[(5.0, 5.0, 1.0)], Pressure::Real, Easing::Pen),
 	];
+	for points in [&wave[..], &corner, &[(5.0, 5.0, 1.0)]] {
+		let mut fountain = ink(points, Pressure::Real, Easing::Pen);
+		rebrush(&mut fountain, Brush::Fountain);
+		strokes.push(fountain);
+	}
 	let mut highlighter = ink(&wave, Pressure::Simulated, Easing::Sine);
 	highlighter.thinning = 0.0;
 	highlighter.size = 24.0;
@@ -282,10 +488,15 @@ fn wave(n: usize) -> Vec<Sample> {
 
 #[test]
 fn wet_chunks_cover_what_the_finished_stroke_covers() {
-	for (input, pen) in
-		[(Input::Pen, Pen::Ink), (Input::Mouse, Pen::Ink), (Input::Mouse, Pen::Highlighter)]
-	{
-		let mut drawing = Drawing::new(input, pen, 6.0, Color::Swatch(Swatch::INK));
+	for (input, pen, brush) in [
+		(Input::Pen, Pen::Ink, Brush::Pen),
+		(Input::Mouse, Pen::Ink, Brush::Pen),
+		(Input::Mouse, Pen::Highlighter, Brush::Pen),
+		(Input::Pen, Pen::Ink, Brush::Fountain),
+		(Input::Mouse, Pen::Ink, Brush::Fountain),
+		(Input::Pen, Pen::Ink, Brush::Monoline),
+	] {
+		let mut drawing = Drawing::new(input, pen, brush, 6.0, Color::Swatch(Swatch::INK));
 		for sample in wave(600) {
 			drawing.push(sample, 1.0);
 		}
@@ -328,14 +539,16 @@ fn wet_chunks_cover_what_the_finished_stroke_covers() {
 		let area = f64::from(both + only_full);
 		assert!(
 			f64::from(only_full) / area < 0.01 && f64::from(only_wet) / area < 0.01,
-			"{pen:?}/{input:?}: {both} shared, {only_full} only finished, {only_wet} only wet"
+			"{pen:?}/{input:?}/{brush:?}: {both} shared, {only_full} only finished, {only_wet} only \
+			 wet"
 		);
 	}
 }
 
 #[test]
 fn wet_work_per_sample_is_bounded() {
-	let mut drawing = Drawing::new(Input::Mouse, Pen::Ink, 4.0, Color::Swatch(Swatch::INK));
+	let mut drawing =
+		Drawing::new(Input::Mouse, Pen::Ink, Brush::Pen, 4.0, Color::Swatch(Swatch::INK));
 	let samples = wave(5000);
 	let mut previous: Vec<Arc<Path>> = Vec::new();
 	let mut max_tail = 0;
@@ -357,7 +570,8 @@ fn wet_work_per_sample_is_bounded() {
 
 #[test]
 fn wet_matches_the_finished_outline_before_any_chunk() {
-	let mut drawing = Drawing::new(Input::Pen, Pen::Ink, 6.0, Color::Swatch(Swatch::INK));
+	let mut drawing =
+		Drawing::new(Input::Pen, Pen::Ink, Brush::Pen, 6.0, Color::Swatch(Swatch::INK));
 	for sample in wave(40) {
 		drawing.push(sample, 1.0);
 	}

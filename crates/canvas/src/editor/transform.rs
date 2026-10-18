@@ -162,6 +162,10 @@ pub fn scale_local(shape: &Shape, s: DVec2, fonts: bool) -> Shape {
 				})
 				.collect();
 			i.points = Arc::from(points);
+			// A fountain pen's nib turns with the scale (a flip mirrors it).
+			i.nib = i
+				.nib
+				.map(|a| (s.y * f64::from(a).sin()).atan2(s.x * f64::from(a).cos()) as f32);
 			DVec2::ZERO
 		},
 		Kind::Group => DVec2::ZERO,

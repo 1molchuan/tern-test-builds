@@ -876,6 +876,7 @@ fn style_inspects_agreement_and_applies_where_it_fits() {
 			smoothing:  0.5,
 			streamline: 0.4,
 			easing:     crate::model::Easing::Pen,
+			nib:        None,
 		}),
 	);
 	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true), ink]);
@@ -1573,4 +1574,23 @@ fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
 	assert_eq!(m.ed.overlay().shadow.map(|s| s.lean), Some(DVec2::ZERO), "upright: no lean");
 	m.ed.pointer_leave();
 	assert_eq!(cast(&m), None, "nothing hovers outside the view");
+}
+
+#[test]
+fn the_landing_dot_knows_when_ink_lies_under_it() {
+	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true)]);
+	m.ed.run(Command::Tool(Tool::Draw));
+	let hover = |m: &mut Mouse, x: f64| {
+		let p = Pointer {
+			device: PointerType::Pen,
+			pressure: 0.0,
+			..m.event(x, 150.0, NONE, 1, Button::Primary)
+		};
+		m.ed.pointer_move(&p);
+		m.ed.overlay().inked
+	};
+	assert!(hover(&mut m, 150.0), "over the filled square");
+	assert!(!hover(&mut m, 400.0), "over the paper");
+	m.ed.pointer_leave();
+	assert!(!m.ed.overlay().inked);
 }

@@ -480,6 +480,7 @@ impl<'a> Import<'a> {
 						Some("easeOutSine") => Easing::Sine,
 						_ => Easing::Pen,
 					},
+					nib: None,
 				})
 			},
 			"polygon" => {

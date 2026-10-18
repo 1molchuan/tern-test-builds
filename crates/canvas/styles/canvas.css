@@ -610,10 +610,38 @@
 				color: var(--t3);
 			}
 		}
+		/* One row (`RECENT` chips fit), so picks never grow the flyout. */
 		.cv-pal-chips {
 			display: flex;
-			flex-wrap: wrap;
+			flex-wrap: nowrap;
 			gap: 0;
+		}
+		/* The pen's types as illustrated tiles (Freeform's top row). */
+		.cv-pal-brushes {
+			display: flex;
+			gap: 6px;
+		}
+		.cv-pal-brush {
+			display: flex;
+			flex: 1;
+			align-items: center;
+			justify-content: center;
+			height: 40px;
+			border-radius: 10px;
+			background: var(--l1);
+			color: var(--t2);
+			.ico {
+				width: 22px;
+				height: 22px;
+			}
+			&:hover {
+				color: var(--t1);
+			}
+			&.on {
+				background: rgb(from var(--accent) r g b / 12%);
+				color: var(--accent-ink);
+				box-shadow: inset 0 0 0 1.5px var(--accent);
+			}
 		}
 	}
 

@@ -5,8 +5,9 @@
 //! pointer; the active one raised past its rim on a spring, the pens' tips
 //! in their live ink), the color ring (the colors flyout: the 16 slots,
 //! a spectrum and recent custom colors) and "…" (the active instrument's
-//! sizes and eraser mode, which a tap on the active instrument opens too,
-//! beside it, as on iPadOS).
+//! options, which a tap on the active instrument opens too, beside it, as
+//! on iPadOS: the pen's types and sizes, the highlighter's sizes, the
+//! eraser's mode and sizes).
 //!
 //! The band stays a dark tray in both themes, as on iPadOS: the tools are
 //! illustrated objects whose highlights read on a dark ground, and the tray
@@ -29,12 +30,13 @@ use stencil_ui::{Component, Event, Key, NodeId, PaintCx, Painter, Ui, css::Prope
 
 use super::{
 	CanvasHost, CanvasView, Inner,
-	chrome::{ERASERS, INKS, dots, mark, same, swatch_button, title},
+	chrome::{BRUSHES, ERASERS, INKS, dots, mark, same, swatch_button, title},
 	inner_of,
 	textedit::light_dark,
 };
 use crate::{
 	editor::{Command, EraseMode, StyleEdit, Tool},
+	ink::Brush,
 	model::{Color, Swatch},
 };
 
@@ -64,7 +66,7 @@ const GAP: f64 = 8.0;
 /// its drop shadow is not cut off (`canvas.css` `.cv-pal-band` `inset`).
 const SHADOW: f64 = 40.0;
 /// Custom colors remembered.
-const RECENT: usize = 8;
+const RECENT: usize = 6;
 /// Hue steps around the color ring.
 const HUES: u16 = 60;
 /// Lightness at the spectrum's top and bottom edges (its middle is the pure
@@ -143,6 +145,8 @@ struct Palette {
 	arc:   Placement,
 	/// The root's top-left corner, view px.
 	lo:    DVec2,
+	/// The Pencil's point it opened around, view px.
+	pen:   DVec2,
 	/// The arc's buttons in slot order (keyboard order).
 	items: Vec<NodeId>,
 	/// Undo.
@@ -225,13 +229,15 @@ struct Colors {
 #[derive(Debug)]
 struct ToolOptions {
 	/// `.cv-pal-fly`.
-	root:  NodeId,
+	root:    NodeId,
 	/// The instrument it was built for.
-	tool:  Tool,
+	tool:    Tool,
 	/// Size presets.
-	sizes: Vec<(f32, NodeId)>,
+	sizes:   Vec<(f32, NodeId)>,
 	/// Erase modes (the eraser's).
-	modes: Vec<(EraseMode, NodeId)>,
+	modes:   Vec<(EraseMode, NodeId)>,
+	/// Pen types (the pen's).
+	brushes: Vec<(Brush, NodeId)>,
 }
 
 /// The facts the palette shows.
@@ -251,6 +257,8 @@ struct Shown {
 	color:  Color,
 	/// The active pen's diameter.
 	size:   f32,
+	/// The pen's type.
+	brush:  Brush,
 	/// The eraser's diameter.
 	eraser: f32,
 	/// What the eraser removes.
@@ -579,6 +587,7 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 		root: r.root,
 		arc,
 		lo,
+		pen: at,
 		items,
 		undo,
 		redo,
@@ -816,17 +825,54 @@ fn hits_band(arc: Placement, corner: DVec2, size: DVec2) -> bool {
 	})
 }
 
-/// Puts flyout `fly` beside slot `slot`'s button, clear of the band and
-/// inside the view: outside the arc, else inside it, else above or below
-/// the whole palette; failing all, outside shifted into the view.
+/// Room a flyout keeps around the Pencil's point, view px.
+const PEN_ROOM: f64 = 16.0;
+
+/// The canvas chrome's floating bars (tool bar, view pill, style panel) as
+/// view-px boxes (corner, size); hidden ones are left out.
+fn chrome_boxes<A: 'static>(ui: &mut Ui<A>, inner: &Inner) -> Vec<(DVec2, DVec2)> {
+	let Some(chrome) = &inner.chrome else {
+		return Vec::new();
+	};
+	let bars = [
+		chrome.tools.first().and_then(|&(_, b)| ui.parent(b)),
+		ui.parent(chrome.undo),
+		Some(chrome.style.root),
+	];
+	let origin = ui.rect(inner.surface);
+	let origin = DVec2::new(f64::from(origin.x), f64::from(origin.y));
+	bars
+		.into_iter()
+		.flatten()
+		.filter_map(|bar| {
+			let r = ui.rect(bar);
+			(r.w > 0.0 && r.h > 0.0).then(|| {
+				let corner = DVec2::new(f64::from(r.x), f64::from(r.y)) - origin;
+				(corner, DVec2::new(f64::from(r.w), f64::from(r.h)))
+			})
+		})
+		.collect()
+}
+
+/// Whether boxes `a` and `b` (corner, size) overlap.
+fn overlaps(a: (DVec2, DVec2), b: (DVec2, DVec2)) -> bool {
+	(a.0.cmplt(b.0 + b.1) & b.0.cmplt(a.0 + a.1)).all()
+}
+
+/// Puts flyout `fly` beside slot `slot`'s button, inside the view and clear
+/// of the band, the Pencil's point and the chrome bars: outside the arc,
+/// else inside it, else above or below the whole palette; then the first
+/// of those clear of the band alone; failing all, outside shifted into the
+/// view.
 fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize) {
-	let (arc, lo, view) = {
+	let (arc, lo, pen, view) = {
 		let st = inner.state.borrow();
 		let Some(p) = &st.palette.open else {
 			return;
 		};
-		(p.arc, p.lo, st.size)
+		(p.arc, p.lo, p.pen, st.size)
 	};
+	let bars = chrome_boxes(ui, inner);
 	// Lays the new flyout out to read its size.
 	ui.rect(fly);
 	let [w, h] = ui.box_size(fly);
@@ -856,9 +902,17 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 	let x = anchor.x.clamp(least.x, most.x);
 	let fits = |c: DVec2| overflow(c - size / 2.0, c + size / 2.0, view) == DVec2::ZERO;
 	let clear = |c: DVec2| fits(c) && !hits_band(arc, c - size / 2.0, size);
-	let mid = [outside, inward, DVec2::new(x, top), DVec2::new(x, bottom)]
+	// Off the pen's tip (with room) and the chrome bars too.
+	let free = |c: DVec2| {
+		let b = (c - size / 2.0, size);
+		let tip = (pen - PEN_ROOM, DVec2::splat(2.0 * PEN_ROOM));
+		clear(c) && !overlaps(b, tip) && !bars.iter().any(|&bar| overlaps(b, bar))
+	};
+	let candidates = [outside, inward, DVec2::new(x, top), DVec2::new(x, bottom)];
+	let mid = candidates
 		.into_iter()
-		.find(|&c| clear(c))
+		.find(|&c| free(c))
+		.or_else(|| candidates.into_iter().find(|&c| clear(c)))
 		.unwrap_or_else(|| outside.clamp(least, most));
 	let corner = mid - size / 2.0;
 	let local = (corner - lo) / arc.scale;
@@ -936,6 +990,26 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 			<div class="cv-pal-head">{name}</div>
 		</div>
 	);
+	// The pen's types, illustrated, above its sizes (Freeform's top row).
+	let mut brushes = Vec::new();
+	if tool == Tool::Draw {
+		let row = ui!(ui, r.root =>
+			<div class="cv-pal-brushes" role="radiogroup" aria-label="Pen type"/>
+		);
+		for &(brush, icon, label) in &BRUSHES {
+			let b = ui!(ui, row.root =>
+				<button class="cv-pal-brush" role="radio" aria-label={label.to_owned()}
+					title={label.to_owned()}
+					on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
+					on:click={move |app: &mut A, _| {
+						CanvasView::set_style(app, key, StyleEdit::Brush(brush));
+					}}/>
+			)
+			.root;
+			Component::mount(icon, ui, b);
+			brushes.push((brush, b));
+		}
+	}
 	let mut modes = Vec::new();
 	if tool == Tool::Eraser {
 		let seg = ui!(ui, r.root =>
@@ -965,7 +1039,7 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	};
 	let (_, buttons) = dots(ui, r.root, key, "Size", presets, edit);
 	let sizes = presets.iter().copied().zip(buttons).collect();
-	ToolOptions { root: r.root, tool, sizes, modes }
+	ToolOptions { root: r.root, tool, sizes, modes, brushes }
 }
 
 /// A press (`phase` 0), drag (1) or release (2) on the spectrum: drags show
@@ -1164,6 +1238,7 @@ fn shown(inner: &Inner) -> Option<Shown> {
 		} else {
 			style.ink
 		},
+		brush: style.brush,
 		eraser: style.eraser,
 		erase: style.erase,
 		knob,
@@ -1248,6 +1323,11 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 			}
 			for &(mode, node) in &o.modes {
 				let on = mode == now.erase;
+				mark(ui, node, on);
+				ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
+			}
+			for &(brush, node) in &o.brushes {
+				let on = brush == now.brush;
 				mark(ui, node, on);
 				ui.set_attr(node, "aria-checked", if on { "true" } else { "false" });
 			}

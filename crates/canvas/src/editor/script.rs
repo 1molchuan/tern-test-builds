@@ -245,7 +245,7 @@ impl Batch<'_> {
 					.iter()
 					.map(|p| InkPoint { x: p.x as f32, y: p.y as f32, pressure: 0.5 })
 					.collect();
-				let ink = ink::params(ink::Input::Mouse, pen, size).ink(pen, color, points);
+				let ink = ink::params(ink::Input::Mouse, pen, s.brush, size).ink(pen, color, points);
 				(Kind::Ink(ink), origin)
 			},
 			Make::Image { bytes, at, width } => {

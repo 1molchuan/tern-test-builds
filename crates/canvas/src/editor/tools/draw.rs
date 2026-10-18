@@ -267,7 +267,7 @@ fn scratched(core: &Core, drawing: &Drawing, ms: f64) -> Vec<Id> {
 /// at an ordinary touch: the figure keeps the weight of the ink that drew
 /// it.
 fn width_of(drawing: &Drawing) -> f32 {
-	let ink = (2.0 * drawing.params().nib()).max(f64::MIN_POSITIVE);
+	let ink = (2.0 * drawing.params().tip_radius()).max(f64::MIN_POSITIVE);
 	WIDTHS
 		.into_iter()
 		.min_by(|a, b| {
@@ -514,7 +514,8 @@ impl Gesture for Draw {
 		core.overlay.tip = None;
 		let p = input.pointer;
 		let (size, color) = self.nib(core);
-		let mut drawing = Drawing::new(self::input(p.device), self.pen, size, color);
+		let mut drawing =
+			Drawing::new(self::input(p.device), self.pen, core.style.brush, size, color);
 		Self::feed(core, &mut drawing, p, input.page);
 		self.stroke =
 			Some(Stroke { drawing, ghost: None, snapped: None, scratched: Vec::new(), start: p.time });
@@ -630,7 +631,7 @@ impl Draw {
 			Pen::Ink => TipKind::Nib(color),
 			Pen::Highlighter => TipKind::Marker(color),
 		};
-		let radius = ink::params(self::input(device), self.pen, size).nib();
+		let radius = ink::params(self::input(device), self.pen, core.style.brush, size).tip_radius();
 		core.overlay.tip = Some(Tip { at: input.page, radius, kind });
 	}
 
@@ -753,6 +754,22 @@ mod tests {
 		};
 		assert_eq!(ink.points.len(), 1);
 		assert!(!ink::outline(ink).is_empty(), "the dot paints");
+	}
+
+	#[test]
+	fn the_pen_draws_with_the_chosen_brush() {
+		for brush in ink::Brush::ALL {
+			let mut core = core();
+			core.style.brush = brush;
+			let mut tool = Draw::new(Pen::Ink);
+			let points = path(&[DVec2::new(10.0, 10.0), DVec2::new(300.0, 60.0)]);
+			let end = stroke(&mut tool, &mut core, &points, 0.0);
+			feed(&mut tool, &mut core, 'u', &pen(300.0, 60.0, end + 8.0));
+			let Kind::Ink(ink) = &only(&core).kind else {
+				panic!("ink")
+			};
+			assert_eq!(ink::Brush::of(ink), Some(brush));
+		}
 	}
 
 	#[test]
@@ -978,8 +995,11 @@ mod tests {
 				pressure: 0.5,
 			})
 			.collect();
-		let stroke =
-			ink::params(ink::Input::Pen, Pen::Ink, 4.0).ink(Pen::Ink, core.style.color, points);
+		let stroke = ink::params(ink::Input::Pen, Pen::Ink, ink::Brush::Pen, 4.0).ink(
+			Pen::Ink,
+			core.style.color,
+			points,
+		);
 		let shape = core.new_shape(Kind::Ink(stroke), DVec2::new(110.0, y));
 		let id = shape.id;
 		core.commit(Change::from(Op::Put(shape)));
@@ -1115,7 +1135,8 @@ mod tests {
 		feed(&mut tool, &mut core, 'm', &hover);
 		let tip = core.overlay.tip.expect("the nib shows");
 		assert_eq!((tip.at, tip.kind), (DVec2::new(50.0, 60.0), TipKind::Nib(core.style.color)));
-		assert!((tip.radius - 2.35).abs() < 0.01, "an average touch's width: {}", tip.radius);
+		let average = ink::params(ink::Input::Pen, Pen::Ink, core.style.brush, 4.0).tip_radius();
+		assert!((tip.radius - average).abs() < 1e-9, "an average touch's width: {}", tip.radius);
 		feed(&mut tool, &mut core, 'd', &pen(50.0, 60.0, 8.0));
 		assert!(core.overlay.tip.is_none(), "hidden while drawing");
 		feed(&mut tool, &mut core, 'm', &pen(90.0, 60.0, 16.0));

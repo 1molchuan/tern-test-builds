@@ -365,6 +365,7 @@ mod tests {
 			smoothing: 0.62,
 			streamline: 0.28,
 			easing: Easing::Pen,
+			nib: None,
 		};
 		let shape = core.new_shape(Kind::Ink(ink), DVec2::new(x0, y));
 		let id = shape.id;

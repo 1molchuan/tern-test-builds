@@ -337,6 +337,7 @@ impl Cx<'_> {
 			smoothing: if marker { 0.5 } else { 0.62 },
 			streamline: if marker { 0.38 } else { 0.28 },
 			easing: if marker { Easing::Sine } else { Easing::Pen },
+			nib: None,
 		};
 		let mut node = Node::leaf(self.ids.mint(), lo, 0.0, Kind::Ink(ink), &[]);
 		node.hi = hi;

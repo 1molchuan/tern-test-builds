@@ -2,8 +2,9 @@
 //! and style edits applied to shapes.
 
 use super::{Core, EraseMode, Has, Inspect, Measure, Style, StyleEdit, Tool, edit};
-use crate::model::{
-	Change, Color, Dash, Head, Heads, Kind, Op, Pen, Route, Shape, Swatch, TextStyle,
+use crate::{
+	ink::{self, Brush},
+	model::{Change, Color, Dash, Head, Heads, Kind, Op, Pen, Route, Shape, Swatch, TextStyle},
 };
 
 impl Default for Style {
@@ -16,6 +17,7 @@ impl Default for Style {
 			opacity:     1.0,
 			text:        TextStyle::default(),
 			ink:         4.0,
+			brush:       Brush::Pen,
 			highlighter: 8.0,
 			marker:      Color::Swatch(Swatch::YELLOW),
 			heads:       Heads { start: Head::None, end: Head::Open, size: None },
@@ -92,6 +94,8 @@ impl Inspect {
 				out.color = Some(i.color);
 				out.ink = Some(i.size);
 				out.has.ink = true;
+				out.brush = Brush::of(i);
+				out.has.brush = out.brush.is_some();
 			},
 			Kind::Text(t) => {
 				out.color = Some(t.style.color);
@@ -103,34 +107,43 @@ impl Inspect {
 	}
 }
 
-/// Folds `b` into `a`: fields agree or become `None`; capabilities add up.
-fn merge(a: Inspect, b: Inspect) -> Inspect {
-	fn agree<T: PartialEq>(a: Option<T>, b: Option<T>) -> Option<T> {
-		match (a, b) {
-			(Some(a), Some(b)) => (a == b).then_some(a),
-			(a, None) => a,
-			(None, b) => b,
+/// The inspector over shapes `all`: each field the value every shape that
+/// has it agrees on, else `None` (once two differ it stays mixed, whatever
+/// follows); capabilities add up.
+fn merge(all: &[Inspect]) -> Inspect {
+	fn agree<T: PartialEq + Copy>(values: impl Iterator<Item = Option<T>>) -> Option<T> {
+		let mut out = None;
+		for value in values.flatten() {
+			match out {
+				None => out = Some(value),
+				Some(seen) if seen != value => return None,
+				Some(_) => {},
+			}
 		}
+		out
 	}
+	let any = |f: fn(&Has) -> bool| all.iter().any(|i| f(&i.has));
 	Inspect {
-		color:   agree(a.color, b.color),
-		fill:    agree(a.fill, b.fill),
-		width:   agree(a.width, b.width),
-		dash:    agree(a.dash, b.dash),
-		opacity: agree(a.opacity, b.opacity),
-		size:    agree(a.size, b.size),
-		align:   agree(a.align, b.align),
-		valign:  agree(a.valign, b.valign),
-		ink:     agree(a.ink, b.ink),
-		heads:   agree(a.heads, b.heads),
-		route:   agree(a.route, b.route),
+		color:   agree(all.iter().map(|i| i.color)),
+		fill:    agree(all.iter().map(|i| i.fill)),
+		width:   agree(all.iter().map(|i| i.width)),
+		dash:    agree(all.iter().map(|i| i.dash)),
+		opacity: agree(all.iter().map(|i| i.opacity)),
+		size:    agree(all.iter().map(|i| i.size)),
+		align:   agree(all.iter().map(|i| i.align)),
+		valign:  agree(all.iter().map(|i| i.valign)),
+		ink:     agree(all.iter().map(|i| i.ink)),
+		brush:   agree(all.iter().map(|i| i.brush)),
+		heads:   agree(all.iter().map(|i| i.heads)),
+		route:   agree(all.iter().map(|i| i.route)),
 		has:     Has {
-			stroke: a.has.stroke || b.has.stroke,
-			fill:   a.has.fill || b.has.fill,
-			text:   a.has.text || b.has.text,
-			ink:    a.has.ink || b.has.ink,
-			heads:  a.has.heads || b.has.heads,
-			route:  a.has.route || b.has.route,
+			stroke: any(|h| h.stroke),
+			fill:   any(|h| h.fill),
+			text:   any(|h| h.text),
+			ink:    any(|h| h.ink),
+			brush:  any(|h| h.brush),
+			heads:  any(|h| h.heads),
+			route:  any(|h| h.route),
 		},
 	}
 }
@@ -140,22 +153,18 @@ fn merge(a: Inspect, b: Inspect) -> Inspect {
 #[must_use]
 pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 	let leaves = core.leaves(&core.selection);
-	if let Some(first) = leaves.first() {
-		return leaves
+	if !leaves.is_empty() {
+		let all: Vec<Inspect> = leaves
 			.iter()
-			.skip(1)
 			.filter_map(|&id| core.doc.shape(id))
-			.fold(
-				core
-					.doc
-					.shape(*first)
-					.map_or_else(Inspect::default, Inspect::of),
-				|acc, s| merge(acc, Inspect::of(s)),
-			);
+			.map(Inspect::of)
+			.collect();
+		return merge(&all);
 	}
 	let s = &core.style;
 	let has = match tool {
-		Tool::Draw | Tool::Highlight => Has { ink: true, ..Has::default() },
+		Tool::Draw => Has { ink: true, brush: true, ..Has::default() },
+		Tool::Highlight => Has { ink: true, ..Has::default() },
 		Tool::Arrow => Has { stroke: true, heads: true, route: true, ..Has::default() },
 		Tool::Line => Has { stroke: true, heads: true, ..Has::default() },
 		Tool::Geo(form) if form.is_open() => Has { stroke: true, ..Has::default() },
@@ -165,8 +174,14 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 		Tool::Curve => Has { stroke: true, fill: true, ..Has::default() },
 		Tool::Text => Has { text: true, ..Has::default() },
 		Tool::Laser | Tool::Eraser => Has::default(),
-		Tool::Select | Tool::Lasso | Tool::Hand => {
-			Has { stroke: true, fill: true, text: true, ink: true, heads: true, route: true }
+		Tool::Select | Tool::Lasso | Tool::Hand => Has {
+			stroke: true,
+			fill:   true,
+			text:   true,
+			ink:    true,
+			brush:  true,
+			heads:  true,
+			route:  true,
 		},
 	};
 	Inspect {
@@ -187,6 +202,7 @@ pub fn inspect(core: &Core, tool: Tool) -> Inspect {
 		} else {
 			s.ink
 		}),
+		brush: (tool != Tool::Highlight).then_some(s.brush),
 		heads: Some(s.heads),
 		route: Some(s.route),
 		has,
@@ -218,6 +234,7 @@ pub const fn remember(style: &mut Style, edit: StyleEdit, pen: Pen) {
 			Pen::Ink => style.ink = s.max(0.5),
 			Pen::Highlighter => style.highlighter = s.max(0.5),
 		},
+		StyleEdit::Brush(b) => style.brush = b,
 		StyleEdit::StartHead(h) => style.heads.start = h,
 		StyleEdit::EndHead(h) => style.heads.end = h,
 		StyleEdit::Route(r) => style.route = r,
@@ -294,6 +311,7 @@ pub fn apply(shape: &Shape, edit: StyleEdit) -> Option<Shape> {
 		Kind::Ink(i) => match edit {
 			StyleEdit::Color(c) => i.color = c,
 			StyleEdit::InkSize(v) => i.size = v.max(0.5),
+			StyleEdit::Brush(b) => ink::rebrush(i, b),
 			_ => {},
 		},
 		Kind::Text(t) => text(&mut t.style),
@@ -357,6 +375,7 @@ pub fn edits(shape: &Shape) -> Vec<StyleEdit> {
 	out.extend(i.align.map(StyleEdit::Align));
 	out.extend(i.valign.map(StyleEdit::VAlign));
 	out.extend(i.ink.map(StyleEdit::InkSize));
+	out.extend(i.brush.map(StyleEdit::Brush));
 	if let Some(h) = i.heads {
 		out.push(StyleEdit::StartHead(h.start));
 		out.push(StyleEdit::EndHead(h.end));
@@ -398,4 +417,23 @@ pub fn paste(core: &mut Core, copied: &[StyleEdit]) {
 	core.mark();
 	core.commit(Change { ops });
 	core.mark();
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn colored(color: Option<Color>) -> Inspect {
+		Inspect { color, ..Inspect::default() }
+	}
+
+	#[test]
+	fn a_field_that_differs_anywhere_stays_mixed() {
+		let (red, blue) = (Some(Color::Swatch(Swatch::RED)), Some(Color::Swatch(Swatch::BLUE)));
+		// Two agree, a third differs: mixed, whichever comes last.
+		assert_eq!(merge(&[colored(red), colored(blue), colored(red)]).color, None);
+		assert_eq!(merge(&[colored(red), colored(red), colored(blue)]).color, None);
+		// Shapes without the field (images) leave the others' agreement.
+		assert_eq!(merge(&[colored(red), colored(None), colored(red)]).color, red);
+	}
 }

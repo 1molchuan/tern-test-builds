@@ -21,6 +21,7 @@ use stencil_ui::{Component, NodeId, Ui, ui};
 use super::{CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, textedit::light_dark};
 use crate::{
 	editor::{Command, Editor, EraseMode, Has, Inspect, StyleEdit, Tool, WIDTHS},
+	ink::Brush,
 	model::{Align, Color, Dash, Form, Head, Look, Paper, Route, Swatch, TextStyle},
 };
 
@@ -30,6 +31,12 @@ const OPACITIES: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 const SIZES: [f32; 5] = [14.0, 18.0, 24.0, 32.0, 48.0];
 /// Pen and highlighter diameters (the old pen palette's).
 pub(super) const INKS: [f32; 6] = [2.0, 4.0, 8.0, 12.0, 18.0, 24.0];
+/// The pen's brushes with their illustrations and names.
+pub(super) const BRUSHES: [(Brush, Icon, &str); 3] = [
+	(Brush::Pen, Icon::BrushPen, "Pen"),
+	(Brush::Monoline, Icon::BrushMonoline, "Monoline"),
+	(Brush::Fountain, Icon::BrushFountain, "Fountain pen"),
+];
 /// Eraser diameters, view px.
 pub(super) const ERASERS: [f32; 4] = [12.0, 24.0, 40.0, 64.0];
 /// Eraser modes with their button text and accessible name.
@@ -236,6 +243,8 @@ pub(super) struct StylePanel {
 	heads:           (NodeId, Vec<NodeId>),
 	/// Route row: straight, curve, elbow.
 	route:           (NodeId, Vec<NodeId>),
+	/// The pen's brush row: pen, monoline, fountain pen.
+	brush:           (NodeId, Vec<NodeId>),
 	/// Ink size row and buttons.
 	ink:             (NodeId, Vec<NodeId>),
 	/// Eraser size row and buttons.
@@ -336,8 +345,10 @@ fn row<A: CanvasHost>(ui: &mut Ui<A>, parent: NodeId, label: &str) -> (NodeId, N
 pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Chrome {
 	let r = ui!(ui, root =>
 		<div class="cv-chrome">
-			<div ref=tools class="cv-bar cv-tools" role="toolbar" aria-label="Tools"/>
-			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label="View"/>
+			<div ref=tools class="cv-bar cv-tools" role="toolbar" aria-label="Tools"
+				data-tip-clear="bar"/>
+			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label="View"
+				data-tip-clear="bar"/>
 			<div ref=style class="cv-style" role="region" aria-label="Style" hidden/>
 		</div>
 	);
@@ -586,6 +597,20 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		.collect();
 		(row, buttons)
 	};
+	let brush = {
+		let (row, opts) = row(ui, root, "Pen");
+		let buttons = BRUSHES
+			.iter()
+			.map(|&(brush, icon, label)| {
+				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+					CanvasView::set_style(app, key, StyleEdit::Brush(brush));
+				});
+				ui.add_class(b, "cv-opt");
+				b
+			})
+			.collect();
+		(row, buttons)
+	};
 	let ink = dots(ui, root, key, "Size", &INKS, StyleEdit::InkSize);
 	let eraser = dots(ui, root, key, "Eraser", &ERASERS, StyleEdit::Eraser);
 	let erase = {
@@ -616,6 +641,7 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		format,
 		heads,
 		route,
+		brush,
 		ink,
 		eraser,
 		erase,
@@ -787,9 +813,17 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		items.extend(group.iter().map(&item));
 	}
 	items.extend(line.iter().map(&item));
+	let undo = chrome.undo;
 	let ui = app.ui();
 	let at = ui.rect(button);
 	let bar_top = ui.parent(button).map_or(at.y, |bar| ui.rect(bar).y);
+	// Narrow layouts put the view pill at the top: stay below it.
+	let ceiling = if layout.narrow() {
+		ui.parent(undo)
+			.map_or(0.0, |pill| ui.rect(pill).y + ui.rect(pill).h)
+	} else {
+		0.0
+	};
 	let handle = Menu::default()
 		.label("Shapes")
 		.class("cv-menu")
@@ -800,7 +834,7 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	ui.rect(handle.root);
 	let [_, h] = ui.box_size(handle.root);
 	let above = bar_top - FLYOUT_GAP - h;
-	let top = if above >= FLYOUT_GAP {
+	let top = if above >= ceiling + FLYOUT_GAP {
 		above
 	} else {
 		at.y + at.h + FLYOUT_GAP
@@ -889,12 +923,14 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let Some(chrome) = &inner.chrome else {
 		return;
 	};
-	let more = chrome.more;
+	// Under (or over) the whole pill, clear of its rim, not just the button.
+	let ui = app.ui();
+	let pill = ui.parent(chrome.more).unwrap_or(chrome.more);
 	Menu::default()
 		.label("Canvas")
 		.class("cv-menu")
 		.items(items)
-		.open_below(app.ui(), more);
+		.open_below(ui, pill);
 }
 
 /// Opens the start (or end) head picker.
@@ -1061,7 +1097,7 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	let i = &shown.inspect;
 	// The eraser's panel is its own: size and mode, whatever is selected.
 	let has = if shown.erasing { Has::default() } else { i.has };
-	let Has { stroke, fill, text, ink, heads, route } = has;
+	let Has { stroke, fill, text, ink, brush, heads, route } = has;
 	let colored = stroke || fill || text || ink || heads;
 	let show = |ui: &mut Ui<A>, node: NodeId, on: bool| ui.set_attr(node, "hidden", !on);
 	show(ui, p.targets, fill);
@@ -1073,6 +1109,7 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	show(ui, p.format.0, text);
 	show(ui, p.heads.0, heads);
 	show(ui, p.route.0, route);
+	show(ui, p.brush.0, brush);
 	show(ui, p.ink.0, ink);
 	show(ui, p.eraser.0, shown.erasing);
 	show(ui, p.erase.0, shown.erasing);
@@ -1129,6 +1166,9 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown) {
 	{
 		mark(ui, node, i.route == Some(*r));
 	}
+	for (&(b, ..), &node) in BRUSHES.iter().zip(&p.brush.1) {
+		mark(ui, node, i.brush == Some(b));
+	}
 	for (&s, &node) in INKS.iter().zip(&p.ink.1) {
 		mark(ui, node, same(i.ink, s));
 	}
@@ -1156,6 +1196,10 @@ mod tests {
 		editor.run(Command::Tool(Tool::Draw));
 		let draw = shown(&editor, &local);
 		assert!(draw.panel && draw.inspect.has.ink, "pens show their sizes");
+		assert!(draw.inspect.has.brush && draw.inspect.brush == Some(Brush::Pen), "and brushes");
+		editor.run(Command::Tool(Tool::Highlight));
+		let marker = shown(&editor, &local);
+		assert!(marker.inspect.has.ink && !marker.inspect.has.brush, "the highlighter has none");
 		editor.run(Command::Tool(Tool::Eraser));
 		let erase = shown(&editor, &local);
 		assert!(erase.panel && erase.erasing);

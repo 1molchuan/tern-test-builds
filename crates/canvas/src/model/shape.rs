@@ -385,6 +385,11 @@ pub struct Ink {
 	/// Pressure-to-width easing.
 	#[serde(default, skip_serializing_if = "is_default")]
 	pub easing:     Easing,
+	/// A fountain pen's flat nib: the angle of its broad edge, radians from
+	/// the local +x axis toward +y (`-π/4` runs up and to the right); `None`
+	/// for a round tip.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub nib:        Option<f32>,
 }
 
 /// A text box, `w`×`h` from the local origin.
@@ -549,6 +554,7 @@ mod tests {
 				smoothing:  0.5,
 				streamline: 0.38,
 				easing:     Easing::Sine,
+				nib:        None,
 			}),
 		);
 		shape.x = 10.0;
@@ -556,6 +562,25 @@ mod tests {
 		assert_eq!(json["type"], "ink");
 		assert_eq!(json["props"]["points"], serde_json::json!([0.0, 1.0, 0.5, 2.0, 3.0, 0.25]));
 		assert!(json.get("opacity").is_none(), "defaults are omitted");
+		let back: Shape = serde_json::from_value(json).unwrap();
+		assert_eq!(back, shape);
+	}
+
+	#[test]
+	fn a_fountain_nib_round_trips_and_old_ink_has_a_round_tip() {
+		let old = serde_json::json!({
+			"id": "0000000000000001", "index": "a0", "x": 0.0, "y": 0.0, "type": "ink",
+			"props": {"color": "@0", "size": 4.0, "points": [0.0, 1.0, 0.5],
+				"thinning": 1.0, "smoothing": 0.62, "streamline": 0.28}
+		});
+		let mut shape: Shape = serde_json::from_value(old).unwrap();
+		let Kind::Ink(ink) = &mut shape.kind else {
+			panic!("ink");
+		};
+		assert_eq!(ink.nib, None, "documents from before pen types keep a round tip");
+		ink.nib = Some(-std::f32::consts::FRAC_PI_4);
+		let json = serde_json::to_value(&shape).unwrap();
+		assert!(json["props"]["nib"].is_number());
 		let back: Shape = serde_json::from_value(json).unwrap();
 		assert_eq!(back, shape);
 	}

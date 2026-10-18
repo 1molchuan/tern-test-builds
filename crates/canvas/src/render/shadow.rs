@@ -21,9 +21,13 @@ use crate::overlay::{Instrument, Shadow};
 
 /// The shadow's color (its opacity is the theme's).
 const INK: Rgba = Rgba::new(0.0, 0.0, 0.0, 1.0);
-/// Opacity at the nib over the light and the dark paper.
+/// Opacity at the nib over the light and the dark paper. A shadow
+/// darkens what it falls on by a share of its brightness, so the dark
+/// theme's is barely heavier than the light one's: over its light ink it
+/// darkens about as much as the light theme's does over the paper,
+/// instead of smearing it gray.
 const ALPHA_LIGHT: f32 = 0.18;
-const ALPHA_DARK: f32 = 0.35;
+const ALPHA_DARK: f32 = 0.2;
 /// The share of the opacity the far end loses (it is higher above the
 /// paper).
 const FADE: f32 = 0.55;

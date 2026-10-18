@@ -621,6 +621,15 @@ impl Core {
 					bend: (handles && a.route != crate::model::Route::Straight)
 						.then(|| m.transform_point2(geom::control(a))),
 				},
+				// A bracket's frame runs along its open side: pad the box so
+				// it does not read as a closed outline.
+				Kind::Geo(g) if g.form.is_open() => Selection {
+					corners: padded(corners, OPEN_FORM_PAD / self.camera.zoom.max(f64::MIN_POSITIVE)),
+					resize:  handles,
+					rotate:  handles,
+					ends:    None,
+					bend:    None,
+				},
 				_ => Selection { corners, resize: handles, rotate: handles, ends: None, bend: None },
 			});
 		}
@@ -658,6 +667,22 @@ impl Core {
 		}
 		Some(self.union_frame(ids)?.corners())
 	}
+}
+
+/// How far (view px) the selection box of a bracket or brace stands off it.
+const OPEN_FORM_PAD: f64 = 6.0;
+
+/// A box's four corners (in order round it) grown by `pad` on every side,
+/// along its own edges.
+fn padded(corners: [DVec2; 4], pad: f64) -> [DVec2; 4] {
+	let u = (corners[1] - corners[0])
+		.try_normalize()
+		.unwrap_or(DVec2::X);
+	let v = (corners[3] - corners[0])
+		.try_normalize()
+		.unwrap_or_else(|| u.perp());
+	let (u, v) = (u * pad, v * pad);
+	[corners[0] - u - v, corners[1] + u - v, corners[2] + u + v, corners[3] - u + v]
 }
 
 /// Whether two angles agree within 1e-4 rad (modulo a full turn).

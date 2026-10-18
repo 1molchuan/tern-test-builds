@@ -98,6 +98,7 @@ fn ink(pen: Pen) -> Kind {
 		smoothing: 0.5,
 		streamline: 0.4,
 		easing: Easing::Pen,
+		nib: None,
 	})
 }
 

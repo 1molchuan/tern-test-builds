@@ -68,8 +68,7 @@ use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, PointerType, Tag,
-	TextPos, Ui,
+	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -866,7 +865,7 @@ fn pointer_down<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &mut Event, id: 
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	ed.word = None;
-	if ev.clicks != 2 || ev.pointer.kind == PointerType::Touch || !native || ed.modal {
+	if ev.clicks != 2 || ui.direct(ev.pointer) || !native || ed.modal {
 		return;
 	}
 	let Some(at) = ed.byte_under(ui, [ev.x, ev.y]) else {

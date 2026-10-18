@@ -13,7 +13,8 @@
 //!
 //! - Positions, local points, box sizes, crops, arrow bends, waypoints and
 //!   anchors: within ± [`MAX_COORD`]; not finite: `0`.
-//! - Rotation: any finite angle; not finite: `0`.
+//! - Rotation and ink nib angles: any finite angle; not finite: `0`, a round
+//!   tip for a nib.
 //! - Opacity, ink pressure, smoothing and streamline: `0..=1`; not finite: `1`
 //!   for opacity, `0.5` for the others.
 //! - Ink thinning: `-1..=1`; not finite: `0.5`.
@@ -91,6 +92,7 @@ pub fn shape(shape: &mut Shape) {
 			ink.thinning = finite_or(ink.thinning, 0.5).clamp(-1.0, 1.0);
 			ink.smoothing = unit(ink.smoothing, 0.5);
 			ink.streamline = unit(ink.streamline, 0.5);
+			ink.nib = ink.nib.filter(|angle| angle.is_finite());
 			ink_points(&mut ink.points);
 		},
 		Kind::Text(t) => {
@@ -208,6 +210,7 @@ mod tests {
 				smoothing:  f32::NAN,
 				streamline: 0.3,
 				easing:     crate::model::Easing::Pen,
+				nib:        Some(f32::NAN),
 			}),
 		)
 	}
@@ -262,6 +265,7 @@ mod tests {
 			pressure: 0.5,
 		}]);
 		assert_eq!((i.size, i.thinning, i.smoothing, i.streamline), (4.0, -1.0, 0.5, 0.3));
+		assert_eq!(i.nib, None, "a nonsense nib is a round tip");
 
 		let n = MAX_POINTS * 3 + 7;
 		let long: Vec<InkPoint> = (0..n)

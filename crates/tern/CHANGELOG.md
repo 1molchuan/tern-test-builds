@@ -23,15 +23,50 @@ versions (`src/changelog.rs`).
 - Charts omp draws can show dashed target lines; hover one to see what it marks
 - Hovering omp's background-jobs pill opens a card with each running job's live chart
 
+#### Canvas blocks
+
+- **Pencil palette**: squeezing Apple Pencil Pro (or a double tap set to show the palette) opens an arc of tools at the pencil, as on iPad: undo, redo, eraser, pen, highlighter, lasso, laser pointer, colors with a color picker and recent colors; tap the active tool for its sizes
+- **Pen types**: Pen, Monoline (an even line) and Fountain pen (thin or broad by direction), in the style panel and the Pencil palette
+- **Hover preview**: a hovering Apple Pencil or tablet pen shows the point it will land on and casts a soft shadow of the tool, leaning the way the pen does
+- **Laser pointer** (K): point things out with a glowing trail that fades a moment after you stop; it never becomes part of the canvas
+- **Lasso** (S): circle ink and shapes to select them, then drag to move them; a tap selects what's under the pen
+- Holding a stroke still now also snaps brackets and curly braces in any direction, hexagons, parallelograms, stars (outlined or drawn point to point), database cylinders (an oval, then a U under it), pills, arcs, curved lines, elbow connectors and double-headed arrows, even drawn loosely; the new shapes are in the Shapes menu too
+- Lines snap even with a flick where the pen landed or lifted
+- While a snapped shape follows the pen, Shift makes it a perfect square, circle or equilateral triangle and turns it in 15° steps
+- Arrows and lines snapped from one shape to another stay attached when the shapes move
+- Scribble over handwriting to erase it
+- Partial eraser: the eraser's Erases › Partial removes only the ink under it
+
 ### Changed
 
 - Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo
 
+#### Canvas blocks
+
+- The pen draws thinner when light and thicker when firm, evenly, without blobs where strokes start and end
+- Snapped shapes keep about the width of the ink that drew them
+
 ### Fixed
 
 - Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
+- Menus too tall for a small window scroll instead of running off its edge
 - A browser block shown on two devices no longer sends both back to Google's cookie consent page (or a sign-in page) after you accept it on one; each device follows the addresses you open, not where the other's page went
 - A page that goes to `about:blank` no longer jumps back to the page before it
+
+#### Canvas blocks
+
+- The eraser's circle no longer stays on the canvas after switching tools
+- A shape the session daemon is too old to keep no longer vanishes silently: Tern says so and offers Restart session daemon
+
+#### iOS & Android
+
+- Dragging a pane with a finger or Apple Pencil moves it instead of doing nothing; on touch screens split panes always show the grip to drag them by
+- Taps no longer stop working (buttons only light up) after starting to drag a pane, a file or a database table
+- Apple Pencil and other styluses scroll chats, terminals, editors and lists like a finger instead of selecting text
+
+#### iPad
+
+- The window reaches the bottom of the screen instead of leaving an empty strip above the home indicator
 
 ## 0.9.4
 

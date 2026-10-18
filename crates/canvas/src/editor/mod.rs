@@ -47,6 +47,7 @@ use crate::{
 	doc::{Doc, History},
 	freeform::Import,
 	geom::Rect,
+	ink::Brush,
 	model::{
 		Align, Change, Color, Dash, Form, Head, Heads, Id, Kind, Look, Op, Paper, Route, Snapshot,
 		TextStyle, VAlign,
@@ -238,6 +239,8 @@ pub struct Style {
 	pub text:        TextStyle,
 	/// Pen diameter.
 	pub ink:         f32,
+	/// What the pen draws with: pen, monoline or fountain pen.
+	pub brush:       Brush,
 	/// Highlighter diameter.
 	pub highlighter: f32,
 	/// Highlighter color (its own, so marking up stays yellow while the
@@ -292,6 +295,8 @@ pub enum StyleEdit {
 	Underline(bool),
 	/// Pen or highlighter diameter (whichever the tool or selection is).
 	InkSize(f32),
+	/// The pen's brush (pen strokes take it; the highlighter has none).
+	Brush(Brush),
 	/// The start head.
 	StartHead(Head),
 	/// The end head.
@@ -327,6 +332,8 @@ pub struct Inspect {
 	pub valign:  Option<VAlign>,
 	/// Ink diameter.
 	pub ink:     Option<f32>,
+	/// The pen strokes' brush.
+	pub brush:   Option<Brush>,
 	/// Heads.
 	pub heads:   Option<Heads>,
 	/// Routing.
@@ -348,6 +355,8 @@ pub struct Has {
 	pub text:   bool,
 	/// Ink diameter.
 	pub ink:    bool,
+	/// The pen's brush (pen strokes, the Draw tool).
+	pub brush:  bool,
 	/// Heads.
 	pub heads:  bool,
 	/// Routing.
