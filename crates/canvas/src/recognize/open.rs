@@ -9,6 +9,16 @@
 //! follow the form's outline closely both ways, so an `L`, a `V`, a check
 //! mark or a `U` with long legs is neither.
 //!
+//! Real hands draw braces far looser than that: a long slanted arm, a
+//! wobbly spine, a point off center, a hooked foot. A stroke that misses
+//! the strict reading is read again in the frame of its chord (start to
+//! end: their ends are their tips), against a family of brace outlines
+//! (point position, spine depth and arm length on each side, point width),
+//! of bracket outlines (square to slightly splayed serifs) and against what
+//! else such a stroke could be (a `V` or check mark, an arc, a splayed
+//! `U`): it is the brace or bracket that fits it closely and clearly better
+//! than anything else.
+//!
 //! An arc is a stroke that keeps to one circle over between
 //! [`ARC_MIN_SWEEP`] and [`ARC_MAX_SWEEP`] of it, turning one way: a
 //! parenthesis, or a bow too round for a line.
@@ -52,12 +62,228 @@ const MAX_ERROR: f64 = 0.035;
 /// A tilted reading must fit this much better than the upright one.
 const TILT_ADVANTAGE: f64 = 0.85;
 
+/// How far (mean, both ways, in the chord frame scaled to a unit box) a
+/// loose brace may stray from its best brace outline.
+const LOOSE_ERROR: f64 = 0.065;
+/// …and how much better than any other reading it must fit.
+const LOOSE_ADVANTAGE: f64 = 0.8;
+/// The least share of a stroke's extent along its chord the chord spans
+/// (a brace's ends are its tips).
+const LOOSE_CHORD: f64 = 0.7;
+/// How far behind its chord (share of its depth) a loose brace may reach
+/// on the open side (hooked tips).
+const LOOSE_OVERHANG: f64 = 0.25;
+/// Confidence of a loose brace.
+const LOOSE_SCORE: f64 = 0.9;
+
 /// The bracket, brace or arc an open stroke draws, if any.
 pub(super) fn figure(points: &[DVec2]) -> Option<Recognized> {
 	let samples = cloud::resample(points, FIT_SAMPLES);
 	bracket_or_brace(&samples)
+		.or_else(|| loose_brace(&samples))
 		.or_else(|| arc(&samples))
 		.filter(|r| r.score >= CONFIDENCE)
+}
+
+/// An open stroke in the frame of its chord: `t` along it from the start
+/// (`0..1` over the stroke's extent), `d` toward its bulk (`1` at the
+/// deepest point, `0` on the chord).
+struct Chord {
+	/// The samples as `(t, d)`.
+	unit: Vec<DVec2>,
+	/// Page direction of growing `d`.
+	back: DVec2,
+}
+
+impl Chord {
+	/// The frame of `samples`; `None` unless the stroke runs from one end
+	/// of its extent to the other, keeps to one side of its chord and is
+	/// as deep as a brace may be for its length.
+	fn of(samples: &[DVec2]) -> Option<Self> {
+		let (first, last) = (samples[0], samples[samples.len() - 1]);
+		let along = (last - first).try_normalize()?;
+		let side = along.perp();
+		let proj = |p: DVec2| (p - first).dot(along);
+		let depth = |p: DVec2| (p - first).dot(side);
+		let (lo, hi) = samples
+			.iter()
+			.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &p| {
+				(lo.min(proj(p)), hi.max(proj(p)))
+			});
+		let (shallow, deep) = samples
+			.iter()
+			.fold((0.0_f64, 0.0_f64), |(a, b), &p| (a.min(depth(p)), b.max(depth(p))));
+		// The bulk is on the side the stroke reaches farther to.
+		let (back, reach, over) = if deep >= -shallow {
+			(side, deep, -shallow)
+		} else {
+			(-side, -shallow, deep)
+		};
+		let length = hi - lo;
+		if length <= 0.0
+			|| reach <= 0.0
+			|| first.distance(last) < LOOSE_CHORD * length
+			|| over > LOOSE_OVERHANG * reach
+			|| !(MIN_DEPTH..=MAX_DEPTH).contains(&(reach / length))
+		{
+			return None;
+		}
+		let unit = samples
+			.iter()
+			.map(|&p| DVec2::new((proj(p) - lo) / length, (p - first).dot(back) / reach))
+			.collect();
+		Some(Self { unit, back })
+	}
+
+	/// How far the stroke and `outline` (in `(t, d)`) stray from each
+	/// other, both ways.
+	fn error(&self, outline: &[DVec2]) -> f64 {
+		let stroke = Polyline { points: self.unit.clone(), closed: false };
+		let outline = Polyline { points: outline.to_vec(), closed: false };
+		mutual_distance(&stroke, std::slice::from_ref(&outline))
+	}
+}
+
+/// A brace in `(t, d)`: from its first tip, an arm curling `a1` along to
+/// its spine `s1` deep, on to its point (`1` deep) at `c`, `w` wide, back
+/// to its spine `s2` deep and an arm `a2` long to its other tip.
+fn brace_outline([c, s1, s2, a1, a2, w]: [f64; 6]) -> Vec<DVec2> {
+	let quad = |out: &mut Vec<DVec2>, a: DVec2, k: DVec2, b: DVec2| {
+		out.extend((1..=8).map(|i| {
+			let t = f64::from(i) / 8.0;
+			a * (1.0 - t) * (1.0 - t) + k * 2.0 * t * (1.0 - t) + b * t * t
+		}));
+	};
+	let v = DVec2::new;
+	let mut out = vec![v(0.0, 0.0)];
+	quad(&mut out, v(0.0, 0.0), v(0.0, s1), v(a1, s1));
+	out.push(v(c - w, s1));
+	quad(&mut out, v(c - w, s1), v(c, s1), v(c, 1.0));
+	quad(&mut out, v(c, 1.0), v(c, s2), v(c + w, s2));
+	out.push(v(1.0 - a2, s2));
+	quad(&mut out, v(1.0 - a2, s2), v(1.0, s2), v(1.0, 0.0));
+	out
+}
+
+/// Brackets in `(t, d)`: serifs from the tips straight or slightly splayed
+/// back to the bar.
+fn bracket_outlines() -> impl Iterator<Item = Vec<DVec2>> {
+	[0.0, 0.04, 0.1].into_iter().map(|e| {
+		vec![DVec2::new(0.0, 0.0), DVec2::new(e, 1.0), DVec2::new(1.0 - e, 1.0), DVec2::new(1.0, 0.0)]
+	})
+}
+
+/// What else a stroke read in its chord frame could be: `V`s and check
+/// marks (a point anywhere along), arcs and splayed `U`s.
+fn rivals() -> impl Iterator<Item = Vec<DVec2>> {
+	let v = DVec2::new;
+	let chevrons =
+		(1..=19).map(move |i| vec![v(0.0, 0.0), v(f64::from(i) * 0.05, 1.0), v(1.0, 0.0)]);
+	let arcs = [false, true].into_iter().map(move |round| {
+		(0..=32)
+			.map(|i| {
+				let t = f64::from(i) / 32.0;
+				let x = 2.0 * t - 1.0;
+				v(
+					t,
+					if round {
+						(1.0 - x * x).max(0.0).sqrt()
+					} else {
+						1.0 - x * x
+					},
+				)
+			})
+			.collect()
+	});
+	let boxes = [0.2, 0.3]
+		.into_iter()
+		.map(move |e| vec![v(0.0, 0.0), v(e, 1.0), v(1.0 - e, 1.0), v(1.0, 0.0)]);
+	chevrons.chain(arcs).chain(boxes)
+}
+
+/// The brace outline that fits the chord-framed stroke best: the best of a
+/// coarse grid, refined one parameter at a time; with its error.
+fn best_brace(chord: &Chord) -> f64 {
+	let error = |p: [f64; 6]| chord.error(&brace_outline(p));
+	let mut best = ([0.5, 0.45, 0.45, 0.12, 0.12, 0.12], f64::INFINITY);
+	for c in [0.35, 0.43, 0.5, 0.57, 0.65] {
+		for s in [0.3, 0.45, 0.6] {
+			for a in [0.05, 0.12, 0.22] {
+				for w in [0.06, 0.12, 0.2] {
+					let p = [c, s, s, a, a, w];
+					let e = error(p);
+					if e < best.1 {
+						best = (p, e);
+					}
+				}
+			}
+		}
+	}
+	// Limits per parameter; steps finer and finer, each taken while it
+	// helps (a few times at most).
+	let limits = [(0.25, 0.75), (0.15, 0.8), (0.15, 0.8), (0.02, 0.35), (0.02, 0.35), (0.03, 0.25)];
+	for step in [0.08, 0.04, 0.02] {
+		for _ in 0..8 {
+			let mut moved = false;
+			for (i, &(lo, hi)) in limits.iter().enumerate() {
+				for dir in [-1.0, 1.0] {
+					let mut p = best.0;
+					p[i] = (p[i] + dir * step).clamp(lo, hi);
+					let e = error(p);
+					if e < best.1 {
+						best = (p, e);
+						moved = true;
+					}
+				}
+			}
+			if !moved {
+				break;
+			}
+		}
+	}
+	best.1
+}
+
+/// A brace or bracket drawn the way hands draw them, read in its chord
+/// frame (see the module docs), as a box opening toward its tips.
+fn loose_brace(samples: &[DVec2]) -> Option<Recognized> {
+	let chord = Chord::of(samples)?;
+	let least = |outlines: &mut dyn Iterator<Item = Vec<DVec2>>| {
+		outlines
+			.map(|outline| chord.error(&outline))
+			.fold(f64::INFINITY, f64::min)
+	};
+	let brace = best_brace(&chord);
+	let bracket = least(&mut bracket_outlines());
+	let rival = least(&mut rivals());
+	let (form, error, other) = if brace <= bracket {
+		(Form::Brace, brace, bracket.min(rival))
+	} else {
+		(Form::Bracket, bracket, brace.min(rival))
+	};
+	if error > LOOSE_ERROR || error > LOOSE_ADVANTAGE * other {
+		return None;
+	}
+	// Local +x opens toward the tips (a brace or bracket is the same either
+	// way along); nearly upright stays upright.
+	let tilted = (-chord.back).to_angle();
+	let upright = FRAC_PI_2 * (tilted / FRAC_PI_2).round();
+	let rotation = if normalize_angle(tilted - upright).abs() < MIN_TILT {
+		normalize_angle(upright)
+	} else {
+		tilted
+	};
+	let open = DVec2::from_angle(rotation);
+	let local = |p: DVec2| DVec2::new(p.dot(open), p.dot(open.perp()));
+	let b = Rect::from_points(samples.iter().map(|&p| local(p)))?;
+	let origin = open * b.x + open.perp() * b.y;
+	Some(Recognized {
+		kind: Kind::Geo { form, w: b.w, h: b.h },
+		origin,
+		rotation,
+		score: LOOSE_SCORE,
+		strokes: 1,
+	})
 }
 
 /// A box an open form was fitted in.

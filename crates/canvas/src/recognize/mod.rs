@@ -19,11 +19,13 @@
 //! profile across its spine.
 
 mod cloud;
+mod curve;
 mod cylinder;
 mod elbow;
 mod hold;
 mod open;
 mod scribble;
+mod star;
 
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -54,6 +56,9 @@ const CLOSED_LOOP_RATIO: f64 = 0.32;
 const LOOP_MIN_SHARE: f64 = 0.5;
 const ARROW_MIN_CONFIDENCE: f64 = 0.78;
 const LINE_MIN_CONFIDENCE: f64 = 0.72;
+/// A stroke read without the flicks at its ends is a line only when it
+/// strays at most this share of its length.
+const UNHOOKED_STRAIGHTNESS: f64 = 0.04;
 const ELLIPSE_MIN_CONFIDENCE: f64 = 0.7;
 /// The ellipse template must beat the rectangle's by this much.
 const ELLIPSE_OVER_RECT: f64 = 0.005;
@@ -125,10 +130,10 @@ pub enum Kind {
 		/// A head at `end` (the stroke hooked there).
 		head: bool,
 	},
-	/// An open circular arc (a parenthesis) through `points`, the first at
-	/// the origin.
+	/// An open smooth curve through `points`, the first at the origin: a
+	/// circular arc (a parenthesis) or a curved line.
 	Curve {
-		/// Evenly spaced along the arc, local.
+		/// Evenly spaced along the curve, local.
 		points: [DVec2; ARC_POINTS],
 	},
 }
@@ -218,7 +223,6 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 		return None;
 	}
 	let cloud = cloud::prepare(points);
-	let (first, last) = (points[0], points[points.len() - 1]);
 	let closed = closed_loop(points, diag);
 
 	if closed.is_none()
@@ -227,18 +231,33 @@ fn figure(points: &[DVec2]) -> Option<Recognized> {
 	{
 		return Some(upright(Kind::Arrow { end: tip - tail, double: false }, tail, score));
 	}
-	let line = line_confidence(points);
+	// A line as drawn, or without the flicks the pen left at its ends when
+	// what remains is very straight (a thin brace's arms are no flicks).
+	let unhooked = curve::unhooked(points);
+	let unhooked = (unhooked.len() < points.len()
+		&& straightness(unhooked) <= UNHOOKED_STRAIGHTNESS)
+		.then_some(unhooked);
+	let (straight, line) = std::iter::once(points)
+		.chain(unhooked)
+		.map(|p| (p, line_confidence(p)))
+		.max_by(|a, b| a.1.total_cmp(&b.1))
+		.expect("one reading at least");
 	let line = if line == 0.0 {
 		0.0
 	} else {
 		line.max(cloud::confidence(&cloud, Template::Line))
 	};
 	if line >= LINE_MIN_CONFIDENCE {
+		let (first, last) = (straight[0], straight[straight.len() - 1]);
 		return Some(upright(Kind::Line { end: last - first }, first, line));
 	}
 	match closed {
-		Some(closed) => closed_figure(closed),
-		None => elbow::figure(points, diag).or_else(|| open::figure(points)),
+		// A star read by its points first: the strict fit wants a regular
+		// one, and a lopsided pentagram's corners mislead the heuristics.
+		Some(closed) => star::loose(points).or_else(|| closed_figure(closed)),
+		None => elbow::figure(points, diag)
+			.or_else(|| open::figure(points))
+			.or_else(|| curve::loose(points)),
 	}
 }
 
@@ -755,6 +774,17 @@ fn ellipse_confidence(points: &[DVec2], bounds: Rect) -> f64 {
 	(1.0 - (1.0 - mean).abs() - stdev * 2.0).clamp(0.0, 1.0)
 }
 
+/// How far the points stray from the segment between their ends, as a
+/// share of its length (infinite when the ends meet).
+fn straightness(points: &[DVec2]) -> f64 {
+	let (first, last) = (points[0], points[points.len() - 1]);
+	let span = first.distance(last);
+	if span == 0.0 {
+		return f64::INFINITY;
+	}
+	max_perpendicular_distance(points, first, last) / span
+}
+
 /// Straight and direct: zero unless the stroke strays at most 8% of its
 /// span and its span is at least 96% of its length.
 fn line_confidence(points: &[DVec2]) -> f64 {
@@ -763,7 +793,7 @@ fn line_confidence(points: &[DVec2]) -> f64 {
 	if length == 0.0 || span == 0.0 {
 		return 0.0;
 	}
-	let straightness = max_perpendicular_distance(points, first, last) / span;
+	let straightness = straightness(points);
 	let directness = span / length;
 	if straightness > 0.08 || directness < 0.96 {
 		return 0.0;
