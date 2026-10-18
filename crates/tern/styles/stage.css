@@ -13,12 +13,14 @@
    editors size themselves from the font). */
 
 /* right: the settings sheet's width while it shows (prefs.css); the Files pane's width is an inline margin-left
-   (view/files/mod.rs), so it adds to each layout's left and changing it restyles the stage alone */
+   (view/files/mod.rs), so it adds to each layout's left and changing it restyles the stage alone. bottom: the
+   window's foot, but for what a terminal's rows need, past their 10px padding, to clear the home indicator
+   (--tn-home-clear, layouts.css) */
 .tn-stage {
 	position: absolute;
 	top: 0;
 	left: 0;
-	bottom: 0;
+	bottom: max(0px, calc(var(--tn-home-clear) - 10px));
 	right: var(--tn-sheet);
 }
 

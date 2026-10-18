@@ -11,7 +11,7 @@
 # bar slims.
 size 390 844 3
 phone
-phone home 34
+home-indicator 34
 ready
 run "ls -G"
 tab new
@@ -53,7 +53,7 @@ palette
 wait 500
 shot phone-palette
 key Escape
-phone home 0
+home-indicator 0
 size 390 420 3
 wait 400
 shot phone-keyboard

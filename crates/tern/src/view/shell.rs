@@ -1,5 +1,5 @@
-//! The static skeleton and the layout and pane-header classes the session
-//! drives.
+//! The static skeleton and the layout, pane-header and touch-client classes
+//! the session drives.
 //!
 //! The skeleton is the ambient glow, the vertical tab column's `#sidebar`, the
 //! panel, the drag band an auto-hidden column leaves in rail and studio, the
@@ -39,11 +39,15 @@ pub fn layout(app: &Tern) -> Option<Layout> {
 }
 
 /// Sets the layout class on `<html>` (`lay-<name>`, none under the phone
-/// shell) and when panes wear their headers (`tn-heads-<never|split|always>`).
+/// shell), when panes wear their headers (`tn-heads-<never|split|always>`)
+/// and `tn-touch` on the touch-first client ([`super::phone::client`]),
+/// where what hover reveals elsewhere shows outright.
 pub fn sync(app: &mut Tern) {
 	let layout = layout(app);
 	let heads = app.session.settings.pane_headers;
+	let touch = super::phone::client(app);
 	let html = app.ui.root();
+	app.ui.toggle_class(html, "tn-touch", touch);
 	for each in Layout::ALL {
 		app.ui.toggle_class(html, class(each), Some(each) == layout);
 	}

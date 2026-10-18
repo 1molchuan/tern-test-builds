@@ -295,10 +295,10 @@ html.lay-studio.dense-islands {
 		top: calc(var(--tn-bar) - 4px);
 		left: 4px;
 		right: calc(var(--tn-sheet) + 4px);
-		bottom: 4px;
+		bottom: max(4px, calc(var(--tn-home-clear) - 14px));
 	}
 	&.tn-status .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + 4px);
+		bottom: calc(26px * var(--tn-zoom, 1) + 4px + var(--tn-sl-lift));
 	}
 	.tn-pane {
 		padding: 4px;
@@ -345,8 +345,11 @@ html.lay-studio.tabs-v {
 	#panel {
 		left: 0;
 	}
+	/* the foot keeps 8px or the home indicator's clearance (layouts.css)
+	   off the window's bottom edge */
 	#sidebar {
-		padding: calc(var(--tn-bar) / var(--tn-zoom, 1) + 4px) 6px 8px 10px;
+		padding: calc(var(--tn-bar) / var(--tn-zoom, 1) + 4px) 6px
+			max(8px, calc(var(--tn-home-clear) / var(--tn-zoom, 1))) 10px;
 	}
 	.tn-stage {
 		top: 0;

@@ -7,20 +7,20 @@
 # it, stands in for the keyboard being up.
 size 390 844 3
 phone
-phone home 34
+home-indicator 34
 ready
 surface-play "goldens/fixtures/omp-chat.jsonl" until 3
 wait 300
 shot phone-chat
 touch down 1 150 790
 touch up 1 150 790
-phone home 0
+home-indicator 0
 size 390 470 3
 wait 500
 shot phone-chat-typing
 touch down 2 200 200
 touch up 2 200 200
-phone home 34
+home-indicator 34
 size 390 844 3
 wait 500
 shot phone-chat-done

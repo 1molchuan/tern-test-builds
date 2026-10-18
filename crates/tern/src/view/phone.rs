@@ -115,9 +115,6 @@ pub struct Phone {
 	client:   bool,
 	/// A scenario made it run no programs of its own (`phone no-host`).
 	hostless: bool,
-	/// How far the home indicator reaches into the window (points), as
-	/// `--ph-home` on `<html>` ([`set_home`]).
-	home:     f64,
 	/// `.tn-hello`, the welcome over a session no host runs.
 	hello:    NodeId,
 	/// Whether it shows.
@@ -1203,23 +1200,6 @@ pub fn state(app: &Tern) -> Value {
 	})
 }
 
-/// Tells the shell how far the home indicator reaches up into the window.
-///
-/// In points (0 while the keyboard is up or the window stops above it), as
-/// `--ph-home` on `<html>`: the panes keep out of it, a chat's composer
-/// rests partway into it (`phone.css`). The iOS app reports its host's
-/// `home_indicator` each frame; `phone home` stands in for it.
-pub fn set_home(app: &mut Tern, points: f64) {
-	if app.phone.home == points {
-		return;
-	}
-	app.phone.home = points;
-	let html = app.ui.root();
-	app.ui
-		.style(html)
-		.var("--ph-home", format!("{points}px").as_str());
-}
-
 /// The phone shell's world command (see `world`).
 #[derive(Clone, Debug, PartialEq, Eq, Grammar)]
 pub enum Script {
@@ -1227,10 +1207,6 @@ pub enum Script {
 	/// iOS app is: until a host is added, it offers to connect one.
 	#[op("phone no-host")]
 	NoHost,
-	/// Has the home indicator reach this many points up into the window, as
-	/// an iPhone's does under a window running to the screen's foot.
-	#[op("phone home {points}")]
-	Home(u16),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -1245,7 +1221,6 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::NoHost => app.phone.hostless = true,
-			Self::Home(points) => set_home(app, f64::from(*points)),
 			Self::Phone(on) => app.phone.client = on.is_none_or(OnOff::on),
 		}
 		app.render();

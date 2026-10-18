@@ -131,6 +131,25 @@ fn backdrop(s: &settings::Settings, reduced: bool) -> Backdrop {
 	}
 }
 
+/// Tells the page how far the home indicator reaches up into the window.
+///
+/// In points (0 while the keyboard is up, or with no indicator), as
+/// `--tn-home` on `<html>`: what reaches the window's bottom edge runs under
+/// it, its content kept clear of the pill (`layouts.css`); the phone shell's
+/// panes keep out of it and a chat's composer rests partway into it
+/// (`phone.css`). The iOS app reports its host's `home_indicator` each
+/// frame; `home-indicator` stands in for it.
+pub fn set_home_indicator(app: &mut Tern, points: f64) {
+	if app.home_indicator == points {
+		return;
+	}
+	app.home_indicator = points;
+	let html = app.ui.root();
+	app.ui
+		.style(html)
+		.var("--tn-home", format!("{points}px").as_str());
+}
+
 /// The macOS menu bar (elsewhere none: its keys are `keys`'s).
 ///
 /// The platform's standard one with Check for Updates… (Restart to Update
@@ -681,8 +700,8 @@ impl Doc for Tern {
 			return;
 		}
 		// The key row rides the keyboard only while a terminal's cells
-		// have the keys (`softkeys`). The phone shell runs to the screen's
-		// foot, under the home indicator, keeping out of its reach.
+		// have the keys (`softkeys`). The window runs to the screen's foot,
+		// under the home indicator, its content keeping out of its reach.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		{
 			#[cfg(target_os = "ios")]
@@ -693,8 +712,8 @@ impl Doc for Tern {
 					host.set_key_row(row.then(key_row));
 				}
 			}
-			host.set_under_home_indicator(super::phone::on(self));
-			super::phone::set_home(self, host.home_indicator());
+			host.set_under_home_indicator(true);
+			set_home_indicator(self, host.home_indicator());
 		}
 		let lights = tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
 		if self.lights != Some(lights) {

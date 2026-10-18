@@ -279,6 +279,9 @@ pub struct Tern {
 	pub lights:         Option<f64>,
 	/// What the window was last told to show behind its content.
 	pub backdrop:       Option<Backdrop>,
+	/// How far the home indicator reaches up into the window (points), as
+	/// `--tn-home` on `<html>` ([`window::set_home_indicator`]).
+	pub home_indicator: f64,
 	/// The panes.
 	pub stage:          stage::Stage,
 	/// The ⌘K palette.
@@ -505,6 +508,7 @@ impl Tern {
 			tabbar: tabbar::Tabbar::default(),
 			lights: None,
 			backdrop: None,
+			home_indicator: 0.0,
 			stage: stage::Stage::default(),
 			palette: palette::Palette::default(),
 			find: find::Find::default(),

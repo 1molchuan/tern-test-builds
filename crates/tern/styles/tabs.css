@@ -144,7 +144,9 @@ html.tabs-h .tn-vt-ghosts {
 
 /* ---------- vertical: #sidebar is a tab column at the left edge (list and
    filter only); the bar keeps its tools, the rail's bar (already a column
-   of tabs) becomes the column's head */
+   of tabs) becomes the column's head. The column runs to the window's
+   foot; the filter at its foot (4px under it) keeps 14px or the home
+   indicator's clearance (layouts.css) off that edge */
 html.tabs-v {
 	#sidebar {
 		display: flex;
@@ -154,7 +156,7 @@ html.tabs-v {
 		left: 0;
 		bottom: 0;
 		width: var(--vt-w);
-		padding: 52px 6px 10px 10px;
+		padding: 52px 6px max(10px, calc(var(--tn-home-clear) / var(--tn-zoom, 1) - 4px)) 10px;
 	}
 	#panel {
 		left: calc(var(--vt-room) * var(--tn-zoom, 1));
@@ -353,6 +355,17 @@ html.lay-rail.tabs-v.tabs-auto #panel {
 	.tn-stage .tn-pane:hover &,
 	html.tn-dragging .tn-pane.lifted & {
 		opacity: 1;
+	}
+	/* a finger hovers nothing: on the touch-first client (html.tn-touch,
+	   shell.rs) a split pane's grip stays shown, with room around it for a
+	   fingertip */
+	html.tn-touch .tn-stage .tn-pane.multi & {
+		opacity: 1;
+	}
+	html.tn-touch &::before {
+		content: '';
+		position: absolute;
+		inset: -10px -12px;
 	}
 }
 .tn-pane.lifted .tn-body {

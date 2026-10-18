@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Added automatic notification and update prompts when canvas changes are refused due to session daemon version mismatches
+- Added persistent visibility for pane grips and enlarged interaction targets on touch-first clients
 - Tabs can now be dragged and reordered with stylus inputs
 - **Browser profiles**: the chip in a browser block's address bar picks where its cookies and logins live (Shared, the repository, the session, a profile you name, or Private) and clears them; Settings › General › Browser picks where new blocks start (macOS and Linux)
 - Browser blocks: typing in the address field lists the searches Google predicts; ↓ and ↑ pick one, ↵ or a click opens it
@@ -40,6 +42,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Refined layout calculations to account for home indicator reach and clearance
 - Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo
 
 #### Canvas blocks

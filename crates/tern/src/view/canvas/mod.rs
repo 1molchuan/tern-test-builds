@@ -12,7 +12,12 @@
 //! attached host's daemon, or to this process's hub without one), shows
 //! the hub's snapshot, pushes every edit and applies other windows'
 //! (another block on the same canvas included) as they arrive. Undo is the
-//! block's own: it undoes this window's edits.
+//! block's own: it undoes this window's edits. An edit the host's hub
+//! cannot read (its session daemon runs an older Tern, which does not know
+//! a newer shape) is refused and goes from the block as it resyncs; an
+//! error toast says so, once per canvas until the hub takes one of its
+//! edits again, with Restart (session daemon) on this machine or Update
+//! for a remote host.
 //!
 //! Keys: the canvas chords (`keymap::canvas`: tools, undo, the clipboard,
 //! arrangement, zoom) apply while the canvas holds the keys outside its
@@ -477,8 +482,14 @@ fn apply(app: &mut Tern, event: client::CanvasEvent) -> bool {
 			false
 		},
 		E::Acked { .. } => false,
-		E::Refused { doc, number, error } => {
+		E::Refused { doc, number, error, notify } => {
 			tracing::warn!(doc, number, %error, "canvas change refused; resyncing");
+			if notify
+				&& matches!(error, crate::canvas::wire::Error::Malformed(_))
+				&& let Some(id) = block_of(app, doc)
+			{
+				needs_newer_daemon(app, id);
+			}
 			false
 		},
 		E::Failed { doc, error } => {
@@ -490,6 +501,49 @@ fn apply(app: &mut Tern, event: client::CanvasEvent) -> bool {
 			set_phase(app, id, Phase::Failed(error.to_string()))
 		},
 	}
+}
+
+/// Tells the user block `id`'s change is gone: its host's hub could not
+/// read it, its session daemon running an older Tern. On this machine
+/// Restart session daemon brings it up to date, on a remote host an update
+/// of its Tern.
+fn needs_newer_daemon(app: &mut Tern, id: u64) {
+	let Some(host) = app.stage.canvas(id).map(|v| v.host) else {
+		return;
+	};
+	#[cfg(not(target_arch = "wasm32"))]
+	if hosts::on_this_machine(host) {
+		let text = "This canvas change needs a newer session daemon";
+		let sub = "Run Restart session daemon";
+		if super::daemon::restartable(app) {
+			stencil_kit::toast_action(
+				&mut app.ui,
+				ToastLevel::Error,
+				text,
+				sub,
+				"Restart",
+				"",
+				super::daemon::restart,
+			);
+		} else {
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, text, sub);
+		}
+		return;
+	}
+	let name = app.session.host(host).map_or_default(|h| h.name.clone());
+	let old = super::hosts::too_old(&name, "keep this canvas change");
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	stencil_kit::toast_action(
+		&mut app.ui,
+		ToastLevel::Error,
+		&old.title,
+		&old.detail,
+		"Update",
+		"",
+		move |app: &mut Tern| super::hosts::update::start(app, host),
+	);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &old.title, &old.detail);
 }
 
 /// Moves block `id` to `phase`; whether it changed.

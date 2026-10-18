@@ -13,14 +13,17 @@ html.dense-islands {
 	#panel {
 		background: transparent;
 	}
+	/* the cards' rows keep 18px (the gutter's 4, the pane's 4, the grid's
+	   10) or the home indicator's clearance off the window's foot
+	   (layouts.css) */
 	.tn-stage {
 		top: 4px;
 		left: 4px;
 		right: calc(var(--tn-sheet) + 4px);
-		bottom: 4px;
+		bottom: max(4px, calc(var(--tn-home-clear) - 14px));
 	}
 	&.tn-status .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + 4px);
+		bottom: calc(26px * var(--tn-zoom, 1) + 4px + var(--tn-sl-lift));
 	}
 	.tn-pane {
 		padding: 4px;

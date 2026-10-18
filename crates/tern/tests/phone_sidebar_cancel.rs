@@ -63,7 +63,7 @@ fn cancelled_phone_sidebar_flings_keep_the_committed_state() {
 			"",
 		)
 		.expect("tern boots");
-	for line in ["window-focus on", "ready", "phone on", "phone home 34", "wait 600"] {
+	for line in ["window-focus on", "ready", "phone on", "home-indicator 34", "wait 600"] {
 		run(&mut session, line);
 	}
 	assert_eq!(phone::state(session.app())["on"], true, "real phone shell is active");

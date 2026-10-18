@@ -9,7 +9,7 @@
 	flex-direction: column;
 	justify-content: flex-end;
 	align-items: center;
-	padding: 0 8px calc(var(--ph-home, 0px) * 0.4 + 8px);
+	padding: 0 8px calc(var(--tn-home) * 0.4 + 8px);
 	background: light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.6));
 	animation: tnHdFade 0.2s var(--ease);
 	&[hidden] {

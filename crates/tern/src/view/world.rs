@@ -150,6 +150,11 @@ pub enum World {
 	/// ([`super::csd`]).
 	#[op("decorations {controls}")]
 	Decorations(Controls),
+	/// Has the home indicator reach this many points up into the window, as
+	/// an iPhone's or iPad's does under a window running to the screen's
+	/// foot (0: none, or the keyboard is up).
+	#[op("home-indicator {points}")]
+	HomeIndicator(u16),
 	/// Sets the window glass to that opacity (%), translucent in shots for a
 	/// desktop to show through.
 	///
@@ -477,6 +482,11 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Decorations(controls) => super::csd::force(app, *controls),
+			Self::HomeIndicator(points) => {
+				super::window::set_home_indicator(app, f64::from(*points));
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
 			Self::Glass(Opacity(opacity)) => {
 				s.settings.opacity = *opacity;
 				s.save_settings();

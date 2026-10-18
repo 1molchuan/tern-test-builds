@@ -11,9 +11,25 @@
    its px by the zoom. --tn-bar is a layout's top bar in window px: its px at
    the zoom, never under 28px (a standard macOS title bar, so the traffic
    lights fit at the smallest font; tabbar::MIN_TITLEBAR); the bar takes it
-   over the zoom, the stage starts under it. */
+   over the zoom, the stage starts under it.
+
+   The window runs to the screen's foot, under an iPad's or iPhone's home
+   indicator: --tn-home is how far it reaches up into the window (window
+   px, window.rs set_home_indicator; 0 with none or the keyboard up),
+   --tn-home-clear how far content keeps above the window's bottom edge to
+   clear its pill (the phone shell's clearance, phone.css; never more than
+   the indicator's reach, so 0 without one). Whatever reaches the bottom
+   edge (the stage, the status line, the tab column) still does; its
+   content keeps the greater of its own spacing and --tn-home-clear above
+   the edge, so the strip under the pill is the panes' and nothing moves
+   while it is 0. */
 
 /* ---------- shared */
+html {
+	--tn-home: 0px;
+	--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
+}
+
 #tabbar,
 #statusline,
 #sidebar {
@@ -391,10 +407,13 @@ html.lay-studio {
 	}
 }
 
-/* ---------- status line: under the panes while the status bar shows */
+/* ---------- status line: under the panes while the status bar shows. It
+   runs to the bottom edge; its row (its text 6px off the row's foot) rises
+   by --tn-sl-lift (window px) to keep the text --tn-home-clear above it */
 html.tn-status {
+	--tn-sl-lift: max(0px, calc(var(--tn-home-clear) - 6px * var(--tn-zoom, 1)));
 	.tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1));
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-sl-lift));
 	}
 	#statusline {
 		position: fixed;
@@ -402,11 +421,11 @@ html.tn-status {
 		left: 0;
 		right: 0;
 		bottom: 0;
-		height: 26px;
+		height: calc(26px + var(--tn-sl-lift) / var(--tn-zoom, 1));
 		display: flex;
 		align-items: center;
 		gap: 14px;
-		padding: 0 16px;
+		padding: 0 16px calc(var(--tn-sl-lift) / var(--tn-zoom, 1));
 		font: 11.5px var(--mono);
 		color: var(--t4);
 		white-space: nowrap;
@@ -527,7 +546,8 @@ html.lay-rail {
 		flex-direction: column;
 		align-items: stretch;
 		gap: 0;
-		padding: calc(var(--tn-rail-top) / var(--tn-zoom, 1)) 0 10px 10px;
+		padding: calc(var(--tn-rail-top) / var(--tn-zoom, 1)) 0
+			max(10px, calc(var(--tn-home-clear) / var(--tn-zoom, 1))) 10px;
 	}
 	.tb-in {
 		flex-direction: column;
@@ -801,6 +821,15 @@ html.lay-tiles {
 	}
 	.tn-pane {
 		padding: 3px;
+	}
+	/* the cards' rows keep 16px (the panel's 3, the pane's 3, the grid's
+	   10) or the home indicator's clearance off the window's foot;
+	   islands' panes pad 4px (style.css) */
+	&:not(.tn-status) .tn-stage {
+		bottom: max(0px, calc(var(--tn-home-clear) - 16px));
+	}
+	&.dense-islands:not(.tn-status) .tn-stage {
+		bottom: max(4px, calc(var(--tn-home-clear) - 17px));
 	}
 	.tn-body {
 		overflow: hidden;
