@@ -297,6 +297,102 @@ fn selection_draw(cx: &mut Chromes<'_>, selection: &Selection) {
 		cx.disc(at, BEND_RADIUS, c.handle);
 		cx.ring(at, BEND_RADIUS - 0.75, BOX_WIDTH, c.accent);
 	}
+	super::laser::draw(cx, &overlay.laser);
+}
+
+/// A lasso being drawn (already smoothed): a dashed line over a faint tint
+/// of the area it closes, with a fainter chord back to where it began.
+fn lasso_draw(cx: &mut Chromes<'_>, lasso: &[DVec2]) {
+	let c = cx.theme.chrome;
+	let points: Vec<DVec2> = lasso.iter().map(|&p| cx.at(p)).collect();
+	if points.len() > 2
+		&& let Some(path) = to_gfx(&geom::Path::polyline(&points, true))
+	{
+		cx.scene.fill_path(
+			&path,
+			tiny_skia::FillRule::EvenOdd,
+			glam::Affine2::IDENTITY,
+			&gfx::Paint::Solid(c.accent.fade(LASSO_TINT)),
+		);
+	}
+	cx.line(&points, LASSO_WIDTH, c.accent, true, false);
+	if let (Some(&first), Some(&last)) = (points.first(), points.last())
+		&& points.len() > 2
+	{
+		cx.line(&[last, first], 1.0, c.accent.fade(0.4), true, false);
+	}
+}
+
+/// The landing dot of tools without ink.
+const fn neutral(theme: &Theme) -> Rgba {
+	if theme.dark { DOT_DARK } else { DOT_LIGHT }
+}
+
+/// The landing dot: a solid [`DOT`] in `color` at view point `at` on a
+/// halo of the paper's color, so it reads on the paper and over ink.
+fn landing(cx: &mut Chromes<'_>, at: DVec2, color: Rgba) {
+	let halo = cx.theme.chrome.halo;
+	cx.disc(at, DOT + DOT_HALO, halo);
+	cx.disc(at, DOT, color);
+}
+
+/// The pointer's tool preview: the eraser's circle, or a faint footprint of
+/// the nib in its ink (round for the pen, a chisel for the highlighter)
+/// over a hairline halo that keeps it visible on any ink; a solid landing
+/// dot marks its center.
+fn tip_draw(cx: &mut Chromes<'_>, tip: &Tip, zoom: f64) {
+	let c = cx.theme.chrome;
+	let at = cx.at(tip.at);
+	let r = tip.radius * zoom;
+	match tip.kind {
+		TipKind::Eraser => {
+			cx.disc(at, r, c.accent.fade(0.08));
+			cx.ring(at, r, 1.5, c.accent);
+			let dot = neutral(cx.theme);
+			landing(cx, at, dot);
+		},
+		TipKind::Nib(color) => {
+			let ink = cx.theme.ink(color);
+			let r = r.max(TIP_MIN_RADIUS);
+			// A footprint no wider than the dot's halo is the dot.
+			if r > DOT + DOT_HALO {
+				cx.ring(at, r + 0.5, 1.0, c.halo);
+				cx.disc(at, r, ink.fade(TIP_FILL));
+				if r >= TIP_RIM_MIN {
+					cx.ring(at, r - 0.5, 1.0, ink.fade(TIP_RIM));
+				}
+			}
+			landing(cx, at, ink);
+		},
+		TipKind::Marker(color) => {
+			let ink = cx.theme.ink(color);
+			let r = r.max(TIP_MIN_RADIUS);
+			let corner = (r * 0.35) as f32;
+			let square = |o: f64| {
+				gfx::Rect::new((at.x - o) as f32, (at.y - o) as f32, (2.0 * o) as f32, (2.0 * o) as f32)
+			};
+			cx.scene.ring(
+				square(r + 1.0),
+				gfx::Radii::all(corner + 1.0),
+				1.0,
+				&gfx::Paint::Solid(c.halo),
+			);
+			cx.scene.fill(
+				square(r),
+				gfx::Radii::all(corner),
+				&gfx::Paint::Solid(ink.fade(geom::HIGHLIGHTER_ALPHA)),
+			);
+			if r >= TIP_RIM_MIN {
+				cx.scene.ring(
+					square(r),
+					gfx::Radii::all(corner),
+					1.0,
+					&gfx::Paint::Solid(ink.fade(TIP_RIM)),
+				);
+			}
+			landing(cx, at, ink);
+		},
+	}
 }
 
 /// The readout pill: a rounded chip with its text centered at `pill.at`.

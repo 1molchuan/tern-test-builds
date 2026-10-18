@@ -17,6 +17,11 @@ versions (`src/changelog.rs`).
 
 - Browser blocks: typing in the address field lists the searches Google predicts; ↓ and ↑ pick one, ↵ or a click opens it
 
+#### omp & agent chats
+
+- Charts omp draws can show dashed target lines; hover one to see what it marks
+- Hovering omp's background-jobs pill opens a card with each running job's live chart
+
 ### Changed
 
 - Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo

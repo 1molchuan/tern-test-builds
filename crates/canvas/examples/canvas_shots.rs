@@ -17,7 +17,7 @@ use stencil_canvas::{
 	model::{
 		Asset, AssetId, Color, Form, Image, Kind, Look, Meta, Paper, Pen, Route, Snapshot, Swatch,
 	},
-	overlay::{Guide, Overlay, Pill, Preview, Selection, Wet},
+	overlay::{Guide, Overlay, Pill, Preview, Selection, Tip, TipKind, Wet},
 };
 use stencil_color::Rgba8;
 
@@ -172,7 +172,7 @@ fn board(look: Look) -> (Doc, Overlay) {
 		}),
 		faded: vec![faded],
 		previews: vec![Preview { shape: preview, alpha: 0.4 }],
-		eraser: Some((DVec2::new(520.0, 360.0), 14.0)),
+		tip: Some(Tip { at: DVec2::new(520.0, 360.0), radius: 14.0, kind: TipKind::Eraser }),
 		progress: Some((DVec2::new(760.0, 440.0), 0.6)),
 		pill: Some(Pill { text: "180 × 100".to_owned(), at: DVec2::new(130.0, 165.0) }),
 		..Overlay::default()

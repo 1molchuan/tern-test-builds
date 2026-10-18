@@ -795,6 +795,8 @@ impl Editor {
 		if self.tools.busy() {
 			self.tools.cancel(core);
 			core.mark();
+		} else if tools::laser::clear(core) {
+			// The trail went at once; the next Escape goes on.
 		} else if core.editing.is_some() {
 			edit::cancel(core);
 		} else if let Some(group) = core.focus {
@@ -918,8 +920,16 @@ impl Editor {
 			self.tools.replay(&mut self.core);
 		}
 		let timers = self.tools.tick(&mut self.core);
+		let glowing = tools::laser::tick(&mut self.core, now);
 		self.sync();
-		moving || timers
+		moving || timers || glowing
+	}
+
+	/// When the editor next needs a frame though nothing animates now (the
+	/// laser's idle session starting to fade), ms.
+	#[must_use]
+	pub fn wake(&self) -> Option<f64> {
+		self.core.laser.wake(self.core.now)
 	}
 
 	/// The local edits made since the last call, oldest first.

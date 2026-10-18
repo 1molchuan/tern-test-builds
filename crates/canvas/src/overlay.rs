@@ -46,6 +46,29 @@ pub struct Overlay {
 	pub progress:  Option<(DVec2, f32)>,
 	/// A readout pill (size while resizing, angle while rotating).
 	pub pill:      Option<Pill>,
+	/// The laser pointer's fading trail and dot.
+	pub laser:     Laser,
+}
+
+/// The laser pointer: never part of the document.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Laser {
+	/// Every trail's points, oldest first, trails one after another.
+	pub points: Vec<LaserPoint>,
+	/// Where each trail ends in `points` (exclusive), in order.
+	pub runs:   Vec<usize>,
+	/// The pointer's dot, view px (it stays under a still pointer as the
+	/// camera moves; `None` while the pointer is elsewhere).
+	pub dot:    Option<DVec2>,
+}
+
+/// One point of a laser trail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaserPoint {
+	/// Where, page.
+	pub at:   DVec2,
+	/// How much of it is left, `0..=1`: opacity and width as it fades.
+	pub fade: f32,
 }
 
 /// The selection box: four page corners (clockwise from the box's own

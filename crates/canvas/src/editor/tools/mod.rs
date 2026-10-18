@@ -12,6 +12,7 @@ mod draw;
 mod eraser;
 mod geo;
 mod hand;
+pub mod laser;
 mod polygon;
 pub(crate) mod route;
 mod select;
@@ -76,7 +77,9 @@ pub trait Gesture {
 pub fn gesture(tool: Tool) -> Box<dyn Gesture> {
 	match tool {
 		Tool::Select => Box::new(select::Select::default()),
+		Tool::Lasso => Box::new(select::Select::lasso()),
 		Tool::Hand => Box::new(hand::Hand::default()),
+		Tool::Laser => Box::new(laser::Laser::default()),
 		Tool::Draw => Box::new(draw::Draw::new(crate::model::Pen::Ink)),
 		Tool::Highlight => Box::new(draw::Draw::new(crate::model::Pen::Highlighter)),
 		Tool::Eraser => Box::new(eraser::Eraser::default()),

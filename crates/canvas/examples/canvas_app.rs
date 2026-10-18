@@ -26,7 +26,10 @@ use stencil_canvas::{
 	view::{self, CanvasEvent, CanvasHost, CanvasView, Export, Options},
 };
 use stencil_kit::Theme;
-use stencil_ui::{HasUi, Ui};
+use stencil_ui::{
+	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
+	PointerType, ScrollPhase, Ui,
+};
 use stencil_window::{
 	Clipboard, ClipboardData, CommandError, DialogId, DialogResult, Doc, FileFilter, Mode,
 	OpenDialog, SaveDialog, Settle, System, SystemEvent, WindowOptions,
@@ -36,6 +39,10 @@ use stencil_window::{
 
 /// The one canvas's key.
 const KEY: u64 = 1;
+/// The scenario pen's pointer id.
+const PEN_ID: u32 = 2;
+/// A scenario pen's pressure when the command gives none.
+const PEN_PRESSURE: f32 = 0.5;
 
 /// What a pending dialog is for.
 enum Pending {
@@ -61,6 +68,19 @@ pub struct App {
 	edits:   usize,
 	/// The last object menu's facts (for `state`).
 	menu:    Option<MenuFacts>,
+	/// The scenario pen (`pen` commands), once it came near.
+	pen:     Option<ScenarioPen>,
+}
+
+/// Where the scenario pen is and what it does.
+#[derive(Clone, Copy)]
+struct ScenarioPen {
+	/// Viewport point.
+	at:       [f32; 2],
+	/// Pressure while down.
+	pressure: f32,
+	/// Touching the surface.
+	down:     bool,
 }
 
 impl HasUi for App {
@@ -205,6 +225,26 @@ impl Doc for App {
 }
 
 impl App {
+	/// Feeds `event` to the document as the window would.
+	fn input(&mut self, event: InputEvent) {
+		Ui::handle_input(self, |app| &mut app.ui, event);
+		Ui::dispatch_pending(self, |app| &mut app.ui);
+	}
+
+	/// The scenario pen touching with `pressure` (0 hovering), tilted
+	/// `[tiltX, tiltY]` degrees.
+	const fn pen_pointer(pressure: f32, tilt: [f32; 2]) -> Pointer {
+		Pointer { kind: PointerType::Pen, id: PEN_ID, pressure, tilt, primary: true, eraser: false }
+	}
+
+	/// The pen down, or the error a command that needs it down gives.
+	fn pen_down(&self, command: &str) -> Result<ScenarioPen, CommandError> {
+		self
+			.pen
+			.filter(|p| p.down)
+			.ok_or_else(|| CommandError::Failed(format!("{command}: the pen is not down")))
+	}
+
 	/// Writes `kind` of the selection (else the document) to `path`.
 	fn export(&mut self, kind: Export, path: &std::path::Path) -> Result<(), String> {
 		let dark = Theme::current(&self.ui) == Theme::Dark;
@@ -290,6 +330,7 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 		ids: Ids::new(seed ^ 0x9e37_79b9),
 		edits: 0,
 		menu: None,
+		pen: None,
 	})
 }
 
@@ -393,6 +434,53 @@ pub enum World {
 	/// Opens the object menu popover at a viewport point.
 	#[op("object-menu {x} {y}")]
 	ObjectMenu(f32, f32),
+	/// Touches the pen down at a viewport point (pressure 0.5 unless given).
+	#[op("pen down {x} {y} [pressure {pressure}]")]
+	PenDown {
+		/// Viewport x.
+		x:        f32,
+		/// Viewport y.
+		y:        f32,
+		/// `0..=1`.
+		pressure: Option<f32>,
+	},
+	/// Drags the pen to a viewport point in `steps` even moves (default 1),
+	/// its pressure easing to `pressure` (default: unchanged).
+	#[op("pen move {x} {y} [pressure {pressure}] [steps {steps}]")]
+	PenMove {
+		/// Viewport x.
+		x:        f32,
+		/// Viewport y.
+		y:        f32,
+		/// `0..=1` at the end of the move.
+		pressure: Option<f32>,
+		/// Moves to get there.
+		steps:    Option<usize>,
+	},
+	/// Lifts the pen where it is.
+	#[op("pen up")]
+	PenUp,
+	/// Hovers the pen over a viewport point without touching, upright
+	/// unless tilted `tx` `ty` degrees (DOM tiltX/tiltY: its top toward +x,
+	/// +y).
+	#[op("pen hover {x} {y} [tilt {tx} {ty}]")]
+	PenHover {
+		/// Viewport x.
+		x:  f32,
+		/// Viewport y.
+		y:  f32,
+		/// tiltX, degrees `-90..=90`.
+		tx: Option<f32>,
+		/// tiltY, degrees `-90..=90`.
+		ty: Option<f32>,
+	},
+	/// Squeezes the Apple Pencil (Pro), the user preferring the tool palette.
+	#[op("pencil squeeze")]
+	PencilSqueeze,
+	/// Double-taps the Apple Pencil, the user preferring to switch to the
+	/// eraser.
+	#[op("pencil double-tap")]
+	PencilDoubleTap,
 }
 
 /// A [`Look`] by its word.
@@ -480,6 +568,72 @@ impl WorldCommand for World {
 					.as_ref()
 					.map_or_else(MenuFacts::default, |v| v.editor().menu());
 				CanvasView::open_menu(app, KEY, x, y, &facts);
+			},
+			Self::PenDown { x, y, pressure } => {
+				let pressure = pressure.unwrap_or(PEN_PRESSURE);
+				app.pen = Some(ScenarioPen { at: [x, y], pressure, down: true });
+				app.input(InputEvent::PointerDown {
+					x,
+					y,
+					button: PointerButton::Primary,
+					clicks: 1,
+					pointer: App::pen_pointer(pressure, [0.0; 2]),
+					mods: Modifiers::default(),
+				});
+				return Ok(Settle::After(16.0));
+			},
+			Self::PenMove { x, y, pressure, steps } => {
+				let from = app.pen_down("pen move")?;
+				let to = pressure.unwrap_or(from.pressure);
+				let steps = steps.unwrap_or(1).max(1);
+				for i in 1..=steps {
+					let t = i as f32 / steps as f32;
+					let lerp = |a: f32, b: f32| a + (b - a) * t;
+					app.input(InputEvent::PointerMove {
+						x:       lerp(from.at[0], x),
+						y:       lerp(from.at[1], y),
+						pointer: App::pen_pointer(lerp(from.pressure, to), [0.0; 2]),
+						mods:    Modifiers::default(),
+					});
+				}
+				app.pen = Some(ScenarioPen { at: [x, y], pressure: to, down: true });
+				return Ok(Settle::After(16.0));
+			},
+			Self::PenUp => {
+				let pen = app.pen_down("pen up")?;
+				app.pen = Some(ScenarioPen { down: false, ..pen });
+				app.input(InputEvent::PointerUp {
+					x:       pen.at[0],
+					y:       pen.at[1],
+					button:  PointerButton::Primary,
+					pointer: App::pen_pointer(0.0, [0.0; 2]),
+					mods:    Modifiers::default(),
+				});
+				return Ok(Settle::After(16.0));
+			},
+			Self::PenHover { x, y, tx, ty } => {
+				if app.pen.is_some_and(|p| p.down) {
+					return Err(CommandError::Failed("pen hover: the pen is down".into()));
+				}
+				app.pen = Some(ScenarioPen { at: [x, y], pressure: 0.0, down: false });
+				app.input(InputEvent::PointerMove {
+					x,
+					y,
+					pointer: App::pen_pointer(0.0, [tx.unwrap_or(0.0), ty.unwrap_or(0.0)]),
+					mods: Modifiers::default(),
+				});
+				return Ok(Settle::After(16.0));
+			},
+			Self::PencilSqueeze | Self::PencilDoubleTap => {
+				let (gesture, preferred) = match *self {
+					Self::PencilSqueeze => (PencilGesture::Squeeze, PencilAction::ShowContextualPalette),
+					_ => (PencilGesture::DoubleTap, PencilAction::SwitchEraser),
+				};
+				let hover = app.pen.map(|p| p.at);
+				app.input(InputEvent::Pencil {
+					pencil: Pencil { gesture, preferred, hover },
+					phase:  ScrollPhase::Ended,
+				});
 			},
 		}
 		Ok(Settle::After(120.0))

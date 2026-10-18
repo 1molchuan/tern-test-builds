@@ -30,8 +30,10 @@
 mod emit;
 mod entry;
 mod images;
+mod laser;
 mod overlay;
 mod paper;
+mod shadow;
 pub mod tiles;
 
 use std::sync::Arc;

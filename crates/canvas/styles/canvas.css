@@ -2,7 +2,7 @@
    `.cv` fills its parent: the painter surface, the in-place text editor,
    the empty state, and the house chrome floating on glass: the tool bar
    (bottom center), the view pill (bottom left), the style panel (top
-   right) and the pen palette. The `--canvas-*` properties feed the
+   right) and the Pencil palette. The `--canvas-*` properties feed the
    renderer's chrome colors (`theme::Overrides`). Narrow views
    (`.cv-narrow`, `.cv-tiny`, picked from the view's width) move the pill
    to the top left, drop secondary buttons into menus and open the style
@@ -380,31 +380,240 @@
 		background: currentColor;
 	}
 
-	/* The pen palette: a glass popover above the pen. */
-	.cv-palette {
+	/* The Pencil palette (`view/palette.rs`): an arc band around the
+	   Pencil's tip, placed and turned by Rust (inline left/top/rotate in
+	   design px; `zoom` when the view is too small). The band is a dark
+	   tray in both themes, as on iPadOS: the instruments are illustrated
+	   objects whose highlights read on a dark ground, so its inks are
+	   fixed whites rather than theme tokens. The flyouts are house glass and
+	   follow the theme. It grows from the pen point on a spring, its
+	   buttons pop and its instruments rise in order (`--i`). */
+	.cv-pal {
+		--cv-pal-band: light-dark(#262628, #36363b);
+		--cv-pal-rim: light-dark(rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.11));
 		position: absolute;
 		z-index: 4;
-		display: flex;
-		flex-direction: column;
-		gap: 8px;
-		width: 216px;
-		padding: 8px 10px 10px;
-		border-radius: 14px;
-		background: var(--pop-bg);
-		-webkit-backdrop-filter: blur(24px) saturate(180%);
-		backdrop-filter: blur(24px) saturate(180%);
-		box-shadow: var(--cv-glass-shadow);
-		transform: translate(-50%, calc(-100% - 16px));
-		animation: cvFade 0.22s var(--out);
-		.cv-prow {
+		pointer-events: none;
+		animation: cvPalIn 0.22s spring(220ms, 0.15) backwards;
+		&.out {
+			animation: cvPalOut 0.14s var(--ease) forwards;
+			.cv-pal-btn,
+			.cv-pal-tool,
+			.cv-pal-fly {
+				pointer-events: none;
+			}
+		}
+
+		/* Painted (`band_painter`): fill `color`, edge `--cv-pal-rim`; it
+		   reaches 40px (`SHADOW`) past the box so its shadow shows whole. */
+		.cv-pal-band {
+			position: absolute;
+			inset: -40px;
+			color: var(--cv-pal-band);
+			filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.14)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+		}
+
+		.cv-pal-arc {
+			position: absolute;
+			inset: 0;
+		}
+
+		.cv-pal-btn {
+			position: absolute;
 			display: flex;
 			align-items: center;
-			gap: 2px;
+			justify-content: center;
+			width: 38px;
+			height: 38px;
+			border-radius: 999px;
+			pointer-events: auto;
+			background: rgba(255, 255, 255, 0.09);
+			color: rgba(255, 255, 255, 0.86);
+			transition:
+				background-color 0.15s var(--ease),
+				color 0.15s var(--ease),
+				transform 0.3s spring(300ms, 0.2);
+			animation: cvPalPop 0.16s spring(160ms, 0.2) backwards;
+			animation-delay: calc(var(--i) * 6ms);
+			.ico {
+				width: 18px;
+				height: 18px;
+			}
+			&:hover {
+				background: rgba(255, 255, 255, 0.16);
+				color: #fff;
+				transition: none;
+			}
+			&:active {
+				background: rgba(255, 255, 255, 0.22);
+				transform: scale(0.94);
+			}
+			&.on {
+				background: rgba(255, 255, 255, 0.2);
+				color: #fff;
+			}
+			&.dis {
+				background: rgba(255, 255, 255, 0.05);
+				color: rgba(255, 255, 255, 0.3);
+			}
+			&:focus-visible {
+				box-shadow:
+					0 0 0 2px var(--accent),
+					0 0 0 5px rgb(from var(--accent) r g b / 32%);
+			}
 		}
-		.cv-btn {
-			width: 30px;
-			height: 30px;
-			border-radius: 8px;
+
+		/* The color ring: a painted hue wheel as big as the buttons around
+		   the current color; open, it swells a little (no disc behind). */
+		.cv-pal-color {
+			&,
+			&:hover,
+			&:active,
+			&.on {
+				background: transparent;
+			}
+			&.on {
+				transform: scale(1.06);
+			}
+		}
+		.cv-pal-ring {
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			width: 38px;
+			height: 38px;
+			border-radius: 999px;
+		}
+		.cv-pal-dot {
+			width: 22px;
+			height: 22px;
+			border-radius: 999px;
+			box-shadow:
+				0 0 0 2.5px var(--cv-pal-band),
+				inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+		}
+
+		/* An instrument: a clip standing on the band's inner edge (28×72,
+		   `TOOL`), its illustration (28×72, tip up) showing 44px, inside the
+		   band as on iPadOS; the active one rises 22px on a spring, its tip
+		   about 12px past the band's outer edge. */
+		.cv-pal-tool {
+			position: absolute;
+			width: 28px;
+			height: 72px;
+			overflow: hidden;
+			border-radius: 10px 10px 0 0;
+			pointer-events: auto;
+			background: transparent;
+			&:focus-visible {
+				box-shadow: inset 0 0 0 2px var(--accent);
+			}
+		}
+		.cv-pal-pop {
+			position: absolute;
+			inset: 0;
+			animation: cvPalRise 0.22s spring(220ms, 0.2) backwards;
+			animation-delay: calc(var(--i) * 6ms);
+		}
+		.cv-pal-body {
+			position: absolute;
+			left: 0;
+			bottom: -25px;
+			width: 28px;
+			height: 72px;
+			filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+			transition: transform 0.5s spring(500ms, 0.3);
+		}
+		.cv-pal-tool:hover .cv-pal-body {
+			transform: translateY(-4px);
+		}
+		.cv-pal-tool.on .cv-pal-body {
+			transform: translateY(-22px);
+		}
+
+		/* Flyouts, against the band beside their button, grown from it. */
+		.cv-pal-fly {
+			position: absolute;
+			display: flex;
+			flex-direction: column;
+			gap: 10px;
+			width: 228px;
+			padding: 12px;
+			border-radius: 18px;
+			pointer-events: auto;
+			background: var(--pop-bg);
+			-webkit-backdrop-filter: blur(24px) saturate(180%);
+			backdrop-filter: blur(24px) saturate(180%);
+			box-shadow: var(--cv-glass-shadow);
+			animation: cvPalFly 0.32s spring(320ms, 0.18) backwards;
+		}
+		.cv-pal-head {
+			font: 550 13px/16px var(--sans);
+			letter-spacing: -0.003em;
+			color: var(--t1);
+		}
+		/* Hue left to right, lightness .92 to .08 top to bottom (the
+		   `LIGHT` ramp in `palette.rs`): sRGB mixes of the pure hue with
+		   white or black, exactly HSL at full saturation. */
+		.cv-pal-field {
+			position: relative;
+			height: 112px;
+			border-radius: 10px;
+			outline: none;
+			touch-action: none;
+			cursor: crosshair;
+			background-image:
+				linear-gradient(
+					to bottom,
+					rgba(255, 255, 255, 0.84),
+					rgba(255, 255, 255, 0) 50%,
+					rgba(0, 0, 0, 0) 50%,
+					rgba(0, 0, 0, 0.84)
+				),
+				linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+			box-shadow: inset 0 0 0 1px var(--l2);
+			&:focus-visible {
+				box-shadow:
+					inset 0 0 0 1px var(--l2),
+					0 0 0 1px var(--accent),
+					0 0 0 4px rgb(from var(--accent) r g b / 18%);
+			}
+		}
+		.cv-pal-knob {
+			position: absolute;
+			width: 16px;
+			height: 16px;
+			border-radius: 999px;
+			transform: translate(-50%, -50%);
+			pointer-events: none;
+			box-shadow:
+				0 0 0 2px #fff,
+				0 1px 4px 1px rgba(0, 0, 0, 0.4);
+			&[hidden] {
+				display: none;
+			}
+		}
+		/* Kept in place while empty (`.empty`), so the flyout's size never
+		   changes under the pen and it cannot grow over the band. */
+		.cv-pal-recent {
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			min-height: 24px;
+			&.empty {
+				visibility: hidden;
+			}
+			.cv-lbl {
+				flex: none;
+				width: 44px;
+				font: 400 11.5px/14px var(--sans);
+				color: var(--t3);
+			}
+		}
+		.cv-pal-chips {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 0;
 		}
 	}
 
@@ -442,6 +651,7 @@
 		}
 		.cv-tools .cv-btn {
 			width: 32px;
+			height: 32px;
 		}
 	}
 }
@@ -464,4 +674,59 @@
 		opacity: 0;
 		transform: translateY(-4px);
 	}
+}
+
+/* The Pencil palette: grows from the pen point (opaque within the first
+   quarter, so it reads as a growing band, not a fade), its buttons pop and
+   its instruments rise into the band; it leaves as a plain fade. */
+@keyframes cvPalIn {
+	0% {
+		opacity: 0;
+		transform: scale(0.5);
+	}
+	25% {
+		opacity: 1;
+	}
+}
+
+@keyframes cvPalOut {
+	to {
+		opacity: 0;
+	}
+}
+
+@keyframes cvPalPop {
+	from {
+		opacity: 0;
+		transform: scale(0.7);
+	}
+}
+
+@keyframes cvPalRise {
+	from {
+		transform: translateY(40px);
+	}
+}
+
+@keyframes cvPalFly {
+	from {
+		opacity: 0;
+		transform: scale(0.92);
+	}
+}
+
+/* Reduced motion: the palette fades in and out (kit stills the rest). */
+@media (prefers-reduced-motion: reduce) {
+	.cv .cv-pal {
+		animation: cvFade 0.15s linear backwards !important;
+		&.out {
+			animation: cvPalOut 0.1s linear forwards !important;
+		}
+	}
+}
+
+/* The eraser's mode words in the style panel (Object, Partial). */
+.cv .cv-opt.cv-word {
+	font: 500 12px/1 var(--sans);
+	letter-spacing: -0.01em;
 }

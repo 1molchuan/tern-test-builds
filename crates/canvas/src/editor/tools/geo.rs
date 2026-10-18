@@ -157,7 +157,7 @@ impl Gesture for GeoTool {
 			w:      1.0,
 			h:      1.0,
 			stroke: stroke(core),
-			fill:   core.style.fill,
+			fill:   core.style.fill.filter(|_| !self.form.is_open()),
 			label:  Label { text: String::new(), style: core.style.text },
 		};
 		let mut draft = Draft::new(core, Kind::Geo(geo), input.page);

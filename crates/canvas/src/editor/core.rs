@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 use glam::{DAffine2, DVec2};
 use rustc_hash::FxHashSet;
 
-use super::{Editing, Request, Style};
+use super::{Editing, Request, Style, tools::laser::Trail};
 use crate::{
 	camera::{Camera, Motion},
 	doc::{Doc, History},
@@ -59,6 +59,8 @@ pub struct Core {
 	pub handles_hidden: bool,
 	/// A [`super::Batch`] is open: every commit joins its one undo step.
 	pub batching:       bool,
+	/// The laser pointer's trail, fading on whatever the tool.
+	pub laser:          Trail,
 }
 
 impl Core {
@@ -83,6 +85,7 @@ impl Core {
 			now:            0.0,
 			handles_hidden: false,
 			batching:       false,
+			laser:          Trail::default(),
 		}
 	}
 
