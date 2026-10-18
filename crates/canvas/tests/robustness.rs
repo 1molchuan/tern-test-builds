@@ -203,6 +203,7 @@ fn adversarial() -> Vec<u8> {
 			smoothing: 0.5,
 			streamline: 0.5,
 			easing: Easing::Pen,
+			nib: None,
 		}),
 	);
 	parts.push(serde_json::to_string(&stroke_shape).unwrap().replacen(
