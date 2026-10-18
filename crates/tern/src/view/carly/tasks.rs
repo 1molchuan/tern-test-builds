@@ -491,10 +491,7 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 		context: Context::Window,
 		owner:   Owner { id: format!("schedule-{}", id.0), name: String::from("Carly check"), dir },
 		data:    cache.join("carly/checks"),
-		wake:    app
-			.carly
-			.wake
-			.clone(),
+		wake:    app.carly.wake.clone(),
 		profile: Profile::Carly,
 	})
 	.map_err(|why| format!("check: {why}"))?;

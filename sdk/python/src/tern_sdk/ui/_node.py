@@ -80,15 +80,15 @@ class BaseProps(Handlers, total=False):
     grow: float | None
     shrink: float | None
     basis: float | Literal["content"] | None
-    min: Bounds | None
     props: Mapping[str, Json] | None
     """Extra props set untyped, merged last (an escape hatch for newer props)."""
 
 
 class Common(BaseProps, total=False):
-    """Every common prop: `BaseProps` plus `title`, `max` and `actions`."""
+    """Every common prop: `BaseProps` plus `title`, `min`, `max` and `actions`."""
 
     title: str | None
+    min: Bounds | None
     max: Bounds | None
     actions: Actions | None
 
@@ -96,6 +96,7 @@ class Common(BaseProps, total=False):
 class CommonNoTitle(BaseProps, total=False):
     """Common props for kinds whose `title` is their own."""
 
+    min: Bounds | None
     max: Bounds | None
     actions: Actions | None
 
@@ -104,12 +105,21 @@ class CommonNoMax(BaseProps, total=False):
     """Common props for kinds whose `max` is their own."""
 
     title: str | None
+    min: Bounds | None
+    actions: Actions | None
+
+
+class CommonNoBounds(BaseProps, total=False):
+    """Common props for kinds whose `min` and `max` are their own (`chart`)."""
+
+    title: str | None
     actions: Actions | None
 
 
 class PickerCommon(BaseProps, total=False):
     """Common props for `picker`, whose `title` and `actions` are its own."""
 
+    min: Bounds | None
     max: Bounds | None
 
 

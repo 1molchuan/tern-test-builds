@@ -534,7 +534,9 @@ under the chart.
 | `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. Any other value draws as `md` |
 | `token` | span or palette token | `accent` | Fill color, set as `--chart-c` (`accent` uses the program palette's accent if it has one) |
 | `summary` | Spans | none | A line under the chart and its accessible name |
-| `series` | `{ { value, label?, title? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the largest value; a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label` |
+| `series` | `{ { value, label?, title?, tone? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the value domain (`min`..`max`); a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label`. A `tone` fills that bar instead of `token` |
+| `min`, `max` | number | `0`, the largest series or mark value | `bars`/`spark`: a fixed value domain. Values are clamped into it. A degenerate domain (`max ≤ min`, or not finite) draws every bar empty. On `chart` nodes these are numbers, not the common `{ w, h }` size extents |
+| `marks` | `{ { value, tone?, title? } }` | none | `bars`/`spark`: horizontal dashed reference lines (a target, a limit) at `value`, in value units, across the chart. `tone` colors the line (default: muted foreground); `title` is its tooltip on hover. Marks outside the domain are clamped to its edge |
 | `cells` | `{ { number? } }` (rows of columns) | none | `heatmap`: rows of intensity values 0–1. The widest row sets the column count |
 | `tips` | `{ { string? } }` | none | `heatmap`: a tooltip per cell, indexed like `cells` |
 | `rows` | `{ string }` | none | `heatmap`: a label per row (`"Mon"`, `""`, `"Wed"`, …) |
@@ -546,6 +548,8 @@ with `--chart-c` at 20%, 40%, 65% and 100%.
 
 Note that the builders send `series` entries as `{ value, label }` objects. A Luau table you pass to `tern.ui.node`
 must use those field names too: positional `{ label, value }` pairs only work through `tern.ui.bars`/`spark`.
+
+`min`, `max`, `marks` and series `tone` are newer: an older Tern ignores them (no marks, an automatic domain).
 
 ```lua
 local ui = tern.ui

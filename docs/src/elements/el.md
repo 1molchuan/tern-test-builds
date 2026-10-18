@@ -46,6 +46,7 @@ Every [common prop](index.md) applies too. On an `el` they matter like this:
 | `mark` | `data-mark="…"` |
 | `href` | `data-href="…"`: ⌘-click opens it, as an `href` span does |
 | `title` | `title="…"`: the hover tooltip |
+| `hovercard` | a floating card of that node tree on hover, in place of the `title` tooltip |
 | `aria` | `aria-label="…"`: the element's accessible name |
 | `hidden` | adds `.sf-hidden` (`display: none`) |
 | `key` | identity among siblings; a control's local flips are remembered by this key under its parent, not surface-wide |

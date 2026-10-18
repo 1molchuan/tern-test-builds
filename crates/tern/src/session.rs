@@ -2841,7 +2841,8 @@ impl Session {
 
 	/// The wake for `source`, falling back to the headless session's wake.
 	pub(crate) fn waker_for(&self, source: Source) -> Wake {
-		self.woken
+		self
+			.woken
 			.as_ref()
 			.map_or_else(|| self.wake.clone(), |woken| woken.tagged(source))
 	}

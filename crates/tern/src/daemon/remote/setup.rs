@@ -1818,11 +1818,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		known_hosts,
 	};
 	let (tx, woken) = flume::bounded(1);
-	let setup = match Setup::start(
-		destination,
-		options,
-		stencil_thread::Wake::Channel(tx),
-	) {
+	let setup = match Setup::start(destination, options, stencil_thread::Wake::Channel(tx)) {
 		Ok(setup) => setup,
 		Err(error) => {
 			eprintln!("tern remote setup: {error}");

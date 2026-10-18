@@ -179,7 +179,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			service.describe()
 		));
 	}
-	let worker = match account::Worker::start(stencil_window::secrets(), stencil_thread::Wake::Noop) {
+	let worker = match account::Worker::start(stencil_window::secrets(), stencil_thread::Wake::Noop)
+	{
 		Ok(worker) => worker,
 		Err(error) => return fail(&format!("cannot reach your Stencil sign-in: {error}")),
 	};

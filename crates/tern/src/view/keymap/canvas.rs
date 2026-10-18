@@ -12,7 +12,7 @@
 //!
 //! | keys | action |
 //! |---|---|
-//! | V D H X A L P T R O | select, draw, highlight, erase, arrow, line, polygon, text, rectangle, ellipse |
+//! | V S D H X K A L P T R O | select, lasso, draw, highlight, erase, laser pointer, arrow, line, polygon, text, rectangle, ellipse |
 //! | Q | keep the tool selected |
 //! | ⌘Z / ⇧⌘Z (PCs: Ctrl+Z / Ctrl+Y) | undo / redo |
 //! | ⌘C ⌘X ⌘V | copy, cut, paste |
@@ -91,6 +91,7 @@ impl Chord {
 			Self::Cut => "Cut",
 			Self::Paste => "Paste",
 			Self::Run(Command::Tool(Tool::Select)) => "Select tool",
+			Self::Run(Command::Tool(Tool::Lasso)) => "Lasso tool",
 			Self::Run(Command::Tool(Tool::Hand)) => "Hand tool",
 			Self::Run(Command::Tool(Tool::Draw)) => "Draw tool",
 			Self::Run(Command::Tool(Tool::Highlight)) => "Highlighter",

@@ -13,14 +13,13 @@
 
 use std::path::PathBuf;
 
-use stencil_thread::Later;
-
 use serde::{Deserialize, Serialize};
 use stencil_git::{
 	notes::Level,
 	repos::{Place, Polled, Repos},
 	settings::GitSettings,
 };
+use stencil_thread::Later;
 
 use super::{Body, Pane};
 

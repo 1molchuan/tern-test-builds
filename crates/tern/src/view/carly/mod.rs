@@ -67,7 +67,7 @@ use stencil_carly::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
-	use stencil_thread::Wake;
+use stencil_thread::Wake;
 use stencil_ui::{
 	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},

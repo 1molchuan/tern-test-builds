@@ -21,7 +21,7 @@ the script's 20-second timeout.
 
 | Command | Does |
 | --- | --- |
-| `canvas tool <name>` | Picks a tool: `select`, `hand`, `draw`, `highlight`, `eraser`, `arrow`, `line`, `rect`, `ellipse`, `diamond`, `triangle`, `polygon`, `curve` or `text`. |
+| `canvas tool <name>` | Picks a tool: `select`, `hand`, `draw`, `highlight`, `eraser`, `arrow`, `line`, `rect`, `ellipse`, `diamond`, `triangle`, `hexagon`, `parallelogram`, `star`, `cylinder`, `pill`, `bracket`, `brace`, `polygon`, `curve` or `text`. |
 | `canvas draw <x,y> <x,y> …` | Presses at the first point and drags through the rest with the current tool. |
 | `canvas rect <x> <y> <w> <h>` | Draws a rectangle (the rectangle tool, then a drag). |
 | `canvas text <x> <y> "<text>"` | Clicks with the text tool and types the text. |

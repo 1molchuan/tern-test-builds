@@ -139,8 +139,7 @@ pub fn sync(app: &mut Tern) {
 							),
 						})
 						.ok();
-					if tx.send(levels).is_ok()
-					{
+					if tx.send(levels).is_ok() {
 						wake.wake();
 					}
 				})

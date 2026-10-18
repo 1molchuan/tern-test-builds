@@ -138,38 +138,40 @@ pub fn builtins() -> [Builtin; 4] {
 const EDIT_GUIDE: &str =
 	"Edit a canvas block by shape id: the edits in order, as one undo step (nothing lands when one \
 	 fails). Each edit has an `op` and only the fields that op takes (another field fails it):\n- \
-	 add: `type` rect|ellipse|diamond|triangle (x, y, w, h; `text` inside), text (x, y, `text`; \
-	 `w` wraps it), arrow (each end either attaches to a shape id or ref, `from_shape` / \
-	 `to_shape`, or sits at a point [x, y], `from_point` / `to_point`; `text` on it), line \
-	 (`from_point`, `to_point`), polygon|curve|ink|highlight (`points` [[x, y], …]; polygon \
-	 `text`, curve `closed`), image (`path` of a local file, x, y; `w`). New shapes take the \
-	 canvas's current style; style fields override it. `ref` names the new shape for later edits \
-	 of this call.\n- move (`ids`; by `dx`, `dy`, or to the top-left `x`, `y` of their box), \
-	 resize (`ids`; the box's new `w`, `h`; top-left kept unless `x`, `y`), rotate (`ids`, \
-	 `degrees` clockwise), text (`id`, `text`), style (`ids` and style fields), delete (`ids`), \
-	 lock, unlock (`ids`).\n- group (`ids`; `ref` names the group), ungroup, duplicate (`ids`; \
-	 copies 16 down and right; `ref` for a single copy), order (`ids`, `to` \
-	 front|forward|backward|back), align (`ids`, `edge` left|center|right|top|middle|bottom), \
-	 distribute (`ids`, `axis` horizontal|vertical: three or more spread evenly between the outer \
-	 two; with `gap`, two or more go exactly `gap` apart after the first), flip (`ids`, \
-	 `axis`).\n- layout: places `ids` (each alone) or `groups` (lists of ids, each moved as one) \
-	 `gap` apart (default 40) from the top-left `x`, `y` (default: where they start): `axis` \
-	 horizontal|vertical makes a row or column lined up across it at `edge` (top|middle|bottom, \
-	 left|center|right; default the middle), or `cols` fills a grid row by row, each centered in \
-	 its cell.\n- look (`look` clean|mono|sketch), paper (`paper` dots|grid|lines|none), show \
-	 (`ids`, or x, y, w, h: moves the user's view there; place new shapes inside canvas_read's \
-	 `view` or show them).\nDiagrams: lay out each tier as a row, then stack the tiers with layout \
-	 `groups` and `axis` vertical. A panel behind a tier is a rect sent `order` back, its caption \
-	 the rect's own `text` with `valign` top and `align` left. Leave a gap between shapes an arrow \
-	 joins.\nStyle fields: `color` and `fill` take palette names that follow the light or dark \
-	 theme (ink, red, orange, yellow, green, emerald, cyan, sky, blue, violet, pink, indigo, \
-	 slate, light slate, pale slate, paper) or #rrggbb (fill \"none\" clears it); `width` \
-	 (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` 0-1, `font_size`, `align` \
-	 left|center|right, `valign` top|middle|bottom, `bold`, `italic`, `underline`, `size` (ink \
-	 diameter), `start_head`, `end_head` none|open|filled|bar|dot|diamond, `route` \
-	 straight|curve|elbow. Locked shapes refuse edits until unlocked. Answers with the refs, the \
-	 shapes touched as canvas_read lists them, those removed, and notes on style fields no shape \
-	 took and on arrows whose shapes touch.";
+	 add: `type` rect|ellipse|diamond|triangle|hexagon|parallelogram|star|cylinder|pill (x, y, w, \
+	 h; `text` inside; cylinder is a database, parallelogram input/output, hexagon preparation, \
+	 pill start/end), bracket|brace (x, y, w, h: a `[` or `{` opening right; `rotate` turns it, \
+	 flip `axis` horizontal makes `]`/`}`; arrows do not attach), text (x, y, `text`; `w` wraps \
+	 it), arrow (each end either attaches to a shape id or ref, `from_shape` / `to_shape`, or sits \
+	 at a point [x, y], `from_point` / `to_point`; `text` on it), line (`from_point`, `to_point`), \
+	 polygon|curve|ink|highlight (`points` [[x, y], …]; polygon `text`, curve `closed`), image \
+	 (`path` of a local file, x, y; `w`). New shapes take the canvas's current style; style fields \
+	 override it. `ref` names the new shape for later edits of this call.\n- move (`ids`; by `dx`, \
+	 `dy`, or to the top-left `x`, `y` of their box), resize (`ids`; the box's new `w`, `h`; \
+	 top-left kept unless `x`, `y`), rotate (`ids`, `degrees` clockwise), text (`id`, `text`), \
+	 style (`ids` and style fields), delete (`ids`), lock, unlock (`ids`).\n- group (`ids`; `ref` \
+	 names the group), ungroup, duplicate (`ids`; copies 16 down and right; `ref` for a single \
+	 copy), order (`ids`, `to` front|forward|backward|back), align (`ids`, `edge` \
+	 left|center|right|top|middle|bottom), distribute (`ids`, `axis` horizontal|vertical: three or \
+	 more spread evenly between the outer two; with `gap`, two or more go exactly `gap` apart \
+	 after the first), flip (`ids`, `axis`).\n- layout: places `ids` (each alone) or `groups` \
+	 (lists of ids, each moved as one) `gap` apart (default 40) from the top-left `x`, `y` \
+	 (default: where they start): `axis` horizontal|vertical makes a row or column lined up across \
+	 it at `edge` (top|middle|bottom, left|center|right; default the middle), or `cols` fills a \
+	 grid row by row, each centered in its cell.\n- look (`look` clean|mono|sketch), paper \
+	 (`paper` dots|grid|lines|none), show (`ids`, or x, y, w, h: moves the user's view there; \
+	 place new shapes inside canvas_read's `view` or show them).\nDiagrams: lay out each tier as a \
+	 row, then stack the tiers with layout `groups` and `axis` vertical. A panel behind a tier is \
+	 a rect sent `order` back, its caption the rect's own `text` with `valign` top and `align` \
+	 left. Leave a gap between shapes an arrow joins.\nStyle fields: `color` and `fill` take \
+	 palette names that follow the light or dark theme (ink, red, orange, yellow, green, emerald, \
+	 cyan, sky, blue, violet, pink, indigo, slate, light slate, pale slate, paper) or #rrggbb \
+	 (fill \"none\" clears it); `width` (outline, 0.5-32), `dash` solid|dashed|dotted, `opacity` \
+	 0-1, `font_size`, `align` left|center|right, `valign` top|middle|bottom, `bold`, `italic`, \
+	 `underline`, `size` (ink diameter), `start_head`, `end_head` \
+	 none|open|filled|bar|dot|diamond, `route` straight|curve|elbow. Locked shapes refuse edits \
+	 until unlocked. Answers with the refs, the shapes touched as canvas_read lists them, those \
+	 removed, and notes on style fields no shape took and on arrows whose shapes touch.";
 
 /// The schema of one `canvas_edit` edit.
 fn edit_schema(ids: &Value) -> Value {
@@ -626,6 +628,36 @@ mod tests {
 		assert!(answer.text.starts_with("Nothing changed: edit 2 (move)"), "{}", answer.text);
 		let canvas = read(&mut app);
 		assert_eq!((canvas["total"].as_u64(), canvas["undo"].as_u64()), (Some(0), Some(0)));
+	}
+
+	#[test]
+	fn diagram_forms_add_and_read_back_by_name() {
+		let mut app = app();
+		let forms = ["hexagon", "parallelogram", "star", "cylinder", "pill", "bracket", "brace"];
+		let edits: Vec<Value> = forms
+			.iter()
+			.enumerate()
+			.map(|(i, kind)| {
+				json!({"op": "add", "type": kind, "x": 200 * i, "y": 0, "w": 120, "h": 90, "ref": kind})
+			})
+			.collect();
+		let answer = call(&mut app, "canvas_edit", json!({ "edits": edits }));
+		assert!(!answer.error, "{}", answer.text);
+		let canvas = read(&mut app);
+		let types: Vec<&str> = canvas["shapes"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter_map(|s| s["type"].as_str())
+			.collect();
+		assert_eq!(types, forms, "{canvas}");
+		// Brackets and braces are open: no label, no arrows.
+		let labelled =
+			json!({"op": "add", "type": "brace", "x": 0, "y": 0, "w": 30, "h": 90, "text": "x"});
+		assert!(call(&mut app, "canvas_edit", json!({"edits": [labelled]})).error);
+		let id = canvas["shapes"][5]["id"].clone();
+		let attached = json!({"op": "add", "type": "arrow", "from_shape": id, "to_point": [0, 400]});
+		assert!(call(&mut app, "canvas_edit", json!({"edits": [attached]})).error);
 	}
 
 	#[test]

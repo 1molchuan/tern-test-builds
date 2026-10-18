@@ -239,10 +239,7 @@ fn create(app: &Tern) -> Result<State, String> {
 		context: Context::Window,
 		owner: Owner { id: String::from("carly"), name: String::from("Carly"), dir: snippets },
 		data,
-		wake: app
-			.carly
-			.wake
-			.clone(),
+		wake: app.carly.wake.clone(),
 		profile: Profile::Carly,
 	})?);
 	install_cx(vm.lua()).map_err(|error| error.to_string())?;

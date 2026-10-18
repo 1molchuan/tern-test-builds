@@ -65,11 +65,18 @@ pub const OPS: [&str; 20] = [
 	"show",
 ];
 /// What `add` makes: its `type`.
-pub const TYPES: [&str; 12] = [
+pub const TYPES: [&str; 19] = [
 	"rect",
 	"ellipse",
 	"diamond",
 	"triangle",
+	"hexagon",
+	"parallelogram",
+	"star",
+	"cylinder",
+	"pill",
+	"bracket",
+	"brace",
 	"text",
 	"arrow",
 	"line",
@@ -452,6 +459,13 @@ pub const fn type_name(shape: &Shape) -> &'static str {
 			Form::Ellipse => "ellipse",
 			Form::Diamond => "diamond",
 			Form::Triangle => "triangle",
+			Form::Hexagon => "hexagon",
+			Form::Parallelogram => "parallelogram",
+			Form::Star => "star",
+			Form::Cylinder => "cylinder",
+			Form::Pill => "pill",
+			Form::Bracket => "bracket",
+			Form::Brace => "brace",
 		},
 		Kind::Line(_) => "line",
 		Kind::Arrow(_) => "arrow",
@@ -813,7 +827,8 @@ impl Script {
 				.ok_or_else(|| format!("a line takes `{key}` [x, y]; arrows attach to shapes"))
 		};
 		Ok(match kind {
-			"rect" | "ellipse" | "diamond" | "triangle" => {
+			"rect" | "ellipse" | "diamond" | "triangle" | "hexagon" | "parallelogram" | "star"
+			| "cylinder" | "pill" | "bracket" | "brace" => {
 				let form: Form = serde_json::from_value(json!(kind)).map_err(|e| e.to_string())?;
 				let corner = at()?;
 				let rect = Rect::new(corner.x, corner.y, need(edit, "w")?, need(edit, "h")?);
@@ -960,9 +975,11 @@ fn takes(op: &str, kind: &str, key: &str) -> bool {
 			matches!(key, "type" | "ref")
 				|| STYLE.contains(&key)
 				|| match kind {
-					"rect" | "ellipse" | "diamond" | "triangle" => {
+					"rect" | "ellipse" | "diamond" | "triangle" | "hexagon" | "parallelogram"
+					| "star" | "cylinder" | "pill" => {
 						matches!(key, "x" | "y" | "w" | "h" | "text")
 					},
+					"bracket" | "brace" => matches!(key, "x" | "y" | "w" | "h"),
 					"text" => matches!(key, "x" | "y" | "w" | "text"),
 					"arrow" => {
 						matches!(key, "from_shape" | "to_shape" | "from_point" | "to_point" | "text")
