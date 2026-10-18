@@ -19,8 +19,7 @@ use stencil_kit::{
 use stencil_platform::Keymap;
 use stencil_textbuf::{Selection, Selections, Transaction};
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, PointerType,
-	ScrollPhase, Ui,
+	BeforeInput, EditCommand, Event, EventKind, Modifiers, NodeId, PointerButton, ScrollPhase, Ui,
 	css::{Property as P, TransformFn},
 };
 
@@ -1345,7 +1344,7 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, slot: u32, c: Chord) {
 /// ([`pointermove`]) and a long press opens the menu instead of selecting
 /// as it goes. A finger touching down stops a flick.
 fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
+	if app.ui().direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: panning brings up no keyboard.
 		ev.keep_focus();
 		if let Some(CodeMut { view, .. }) = app.code(id, slot) {
@@ -1363,7 +1362,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
 /// A finger's tap: the primary press it held back ([`pointerdown`]), unless
 /// it touched down to catch a flick.
 fn tap<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &mut Event) {
-	if ev.pointer.kind != PointerType::Touch {
+	if !app.ui().direct(ev.pointer) {
 		return;
 	}
 	let caught = app
@@ -1388,7 +1387,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) -> bool {
 		Open(OpenTarget),
 		Moved,
 	}
-	let touch = ev.pointer.kind == PointerType::Touch;
+	let touch = app.ui().direct(ev.pointer);
 	let (then, x, y, mods) = {
 		let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 			return false;
@@ -1620,7 +1619,7 @@ fn pointermove<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 	let Some(CodeMut { ui, view, doc }) = app.code(id, slot) else {
 		return;
 	};
-	if ev.pointer.kind == PointerType::Touch
+	if ui.direct(ev.pointer)
 		&& let Some(finger) = view.pan.as_mut()
 	{
 		if let Some(travel) = finger.to(ev.x, ev.y, ev.time) {
@@ -1734,7 +1733,7 @@ fn pointerup<A: EditorHost>(app: &mut A, id: u64, slot: u32, ev: &Event) {
 		let Some(CodeMut { ui, view, mut doc }) = app.code(id, slot) else {
 			return;
 		};
-		if ev.pointer.kind == PointerType::Touch
+		if ui.direct(ev.pointer)
 			&& let Some(finger) = view.pan.take()
 		{
 			// A stretched band springs back; else a flick coasts on.

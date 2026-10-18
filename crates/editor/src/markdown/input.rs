@@ -11,8 +11,8 @@
 //! `menu`).
 
 use stencil_ui::{
-	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton,
-	PointerType, Ui, paint,
+	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
+	paint,
 };
 
 use super::{MarkdownEditor, chrome, hooks, keys::Chord, overlay};
@@ -323,7 +323,7 @@ pub fn run_chord<A: EditorHost>(app: &mut A, id: u64, chord: Chord) -> bool {
 /// for the tap ([`tap`]), so a pan from it scrolls the document and a long
 /// press opens the context menu instead of selecting as it goes.
 fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	if ev.pointer.kind == PointerType::Touch && ev.button == PointerButton::Primary {
+	if app.ui().direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: scrolling brings up no keyboard.
 		ev.keep_focus();
 		return;
@@ -335,7 +335,7 @@ fn pointerdown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 
 /// A finger's tap: the primary press it held back ([`pointerdown`]).
 fn tap<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
-	if ev.pointer.kind == PointerType::Touch {
+	if app.ui().direct(ev.pointer) {
 		press(app, id, ev);
 	}
 }
@@ -350,7 +350,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 	if !matches!(button, PointerButton::Primary | PointerButton::Secondary) {
 		return false;
 	}
-	let touch = ev.pointer.kind == PointerType::Touch;
+	let touch = app.ui().direct(ev.pointer);
 	let mut out = Vec::new();
 	let took = with(app, id, |ed, ui, doc| {
 		// Kit's buttons (figures' Copy and Open) and the chrome take their
