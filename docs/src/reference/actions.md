@@ -778,6 +778,13 @@ Run in the focused canvas block while its canvas holds the keys, outside its tex
 | canvas.tool_ellipse | Ellipse |
 | canvas.tool_diamond | Diamond |
 | canvas.tool_triangle | Triangle |
+| canvas.tool_hexagon | Hexagon |
+| canvas.tool_parallelogram | Parallelogram |
+| canvas.tool_star | Star |
+| canvas.tool_cylinder | Cylinder |
+| canvas.tool_pill | Pill |
+| canvas.tool_bracket | Bracket |
+| canvas.tool_brace | Brace |
 | canvas.tool_polygon | Polygon |
 | canvas.tool_curve | Curve |
 | canvas.tool_text | Text tool |

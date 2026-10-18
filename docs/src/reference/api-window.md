@@ -945,9 +945,12 @@ and its `zoom`. Filter with `ids` (with what is inside them), `area`
 `edit` applies its edits in order as one undo step that the user can undo.
 Each edit has an `op`, and only the fields that op takes: any other field
 raises, naming the edit, and nothing lands. `add` makes a `type` (`rect`,
-`ellipse`, `diamond`, `triangle`, `text`, `arrow`, `line`, `polygon`,
+`ellipse`, `diamond`, `triangle`, `hexagon`, `parallelogram`, `star`,
+`cylinder`, `pill`, `bracket`, `brace`, `text`, `arrow`, `line`, `polygon`,
 `curve`, `ink`, `highlight`, `image`) in the canvas's current style, and a
-`ref` names it for later edits of the same call. The other ops are `move`,
+`ref` names it for later edits of the same call. A `bracket` (`[`) or
+`brace` (`{`) opens to the right, takes no text and no arrows; `rotate` and
+`flip` turn it. The other ops are `move`,
 `resize`, `rotate`, `text`, `style`, `delete`, `lock`, `unlock`, `group`,
 `ungroup`, `duplicate`, `order`, `align`, `distribute`, `layout`, `flip`,
 `look`, `paper` and `show`; `help('WhiteboardEdit')` in Carly's VM lists
