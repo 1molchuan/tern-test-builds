@@ -83,6 +83,9 @@ pub enum Source {
 	/// Upload completion.
 	#[cfg(not(target_arch = "wasm32"))]
 	Upload,
+	/// Searches predicted for browser blocks' address fields.
+	#[cfg(not(target_arch = "wasm32"))]
+	Predictions,
 	/// Preferences jobs whose results are applied by the common tail.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Prefs,

@@ -17,13 +17,25 @@
 //! its own: a pinch over the page zooms it alone, kept with the block's page
 //! ([`super::zoom::magnify_page`]).
 //!
+//! What is typed into an address field goes to Google for the searches it
+//! predicts ([`Predictions`]: one worker, the latest text only), listed
+//! under the field; not in a browser tab, which cannot read Google's
+//! answers across origins.
+//!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
 //! ".tn-pane.on .kit-web-page" title "…"`).
 
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_kit::browser::target;
+use std::time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+use flume::{Receiver, Sender};
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::browser::{predict_url, predictions, target};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Qos, Wake};
 use stencil_ui::{Event, EventKind, NodeId, Ui, WebEvent, WebInspector, WebNav};
 use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +50,37 @@ use crate::{
 /// Settle time after a `browser` world command (ms).
 #[cfg(not(target_arch = "wasm32"))]
 const SETTLED_MS: f64 = 450.0;
+
+/// How long Google may take to predict searches: later ones come too late
+/// to help.
+#[cfg(not(target_arch = "wasm32"))]
+const PREDICT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The largest answer read from Google's predictions, in bytes.
+#[cfg(not(target_arch = "wasm32"))]
+const PREDICT_BYTES: u64 = 64 * 1024;
+
+/// What an address field asks the worker: the browser view's id, the text
+/// typed and the window's wake.
+#[cfg(not(target_arch = "wasm32"))]
+type Ask = (u64, String, Wake);
+
+/// What the worker answers: the browser view's id, the text and the
+/// searches predicted for it.
+#[cfg(not(target_arch = "wasm32"))]
+type Answer = (u64, String, Vec<String>);
+
+/// The searches Google predicts for what is typed into address fields
+/// ([`BrowserHost::predict`]).
+///
+/// A worker started on the first ask fetches for the latest text only,
+/// skipping any typed while it waited.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct Predictions {
+	/// The worker's asks and answers, once it started.
+	worker: Option<(Sender<Ask>, Receiver<Answer>)>,
+}
 
 impl BrowserHost for Tern {
 	fn browser(&mut self, id: u64) -> Option<BrowserMut<'_, Self>> {
@@ -124,6 +167,101 @@ impl BrowserHost for Tern {
 	/// The block's tab thumbnails may be waiting for it.
 	fn page_still(&mut self, id: u64) {
 		super::thumbs::page_still(self, id);
+	}
+
+	/// Asks the worker ([`Predictions`]), started now the first time.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn predict(&mut self, id: u64, text: &str) {
+		let wake = self.source_wake(super::woken::Source::Predictions);
+		if self.predictions.worker.is_none() {
+			self.predictions.worker = start_predicting();
+		}
+		if let Some((asks, _)) = &self.predictions.worker {
+			let _ = asks.send((id, text.to_owned(), wake));
+		}
+	}
+}
+
+/// Starts the prediction worker; `None` when its thread does not start
+/// (nothing is predicted).
+#[cfg(not(target_arch = "wasm32"))]
+fn start_predicting() -> Option<(Sender<Ask>, Receiver<Answer>)> {
+	let (ask, asks) = flume::unbounded::<Ask>();
+	let (answer, answers) = flume::unbounded();
+	let spawned = stencil_thread::Builder::new("tern-predict", Qos::User).spawn(move || {
+		let agent = predict_agent();
+		while let Ok(mut latest) = asks.recv() {
+			// Text typed meanwhile makes the older asks moot.
+			while let Ok(newer) = asks.try_recv() {
+				latest = newer;
+			}
+			let (id, text, wake) = latest;
+			let _span = tracing::debug_span!("browser_predict").entered();
+			// A failure keeps what the field lists.
+			let queries = match predict_fetch(&agent, &text) {
+				Ok(queries) => queries,
+				Err(error) => {
+					tracing::debug!(%error, "search predictions failed");
+					continue;
+				},
+			};
+			if answer.send((id, text, queries)).is_err() {
+				return;
+			}
+			wake.wake();
+		}
+	});
+	match spawned {
+		Ok(_) => Some((ask, answers)),
+		Err(error) => {
+			tracing::warn!(%error, "cannot start the search prediction worker");
+			None
+		},
+	}
+}
+
+/// The HTTP agent asking Google: rustls with the platform's trust store,
+/// each request done within [`PREDICT_TIMEOUT`].
+#[cfg(not(target_arch = "wasm32"))]
+fn predict_agent() -> ureq::Agent {
+	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
+	let tls = TlsConfig::builder()
+		.provider(TlsProvider::Rustls)
+		.root_certs(RootCerts::PlatformVerifier)
+		.build();
+	ureq::Agent::config_builder()
+		.tls_config(tls)
+		.timeout_global(Some(PREDICT_TIMEOUT))
+		.user_agent(format!("Tern/{}", crate::VERSION))
+		.build()
+		.into()
+}
+
+/// The searches Google predicts for `text`.
+#[cfg(not(target_arch = "wasm32"))]
+fn predict_fetch(agent: &ureq::Agent, text: &str) -> Result<Vec<String>, ureq::Error> {
+	let mut response = agent.get(predict_url(text)).call()?;
+	let answer = response
+		.body_mut()
+		.with_config()
+		.limit(PREDICT_BYTES)
+		.read_to_vec()?;
+	Ok(predictions(&answer))
+}
+
+/// Lists the searches the worker predicted under the address fields that
+/// asked (each drops what no longer matches its text).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn poll(app: &mut Tern) {
+	while let Some((id, text, queries)) = app
+		.predictions
+		.worker
+		.as_ref()
+		.and_then(|(_, answers)| answers.try_recv().ok())
+	{
+		if let Some(BrowserMut { ui, view }) = app.browser(id) {
+			view.predicted(ui, &text, queries);
+		}
 	}
 }
 

@@ -31,6 +31,43 @@
 		pointer-events: none;
 	}
 }
+/* the address field and the searches predicted for what is typed there, listed under it over the page (which they cut
+   through: data-web-hole) */
+.kit-web-addr {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+}
+.pop.kit-web-sugg {
+	position: absolute;
+	top: calc(100% + 5px);
+	left: 0;
+	right: 0;
+	min-width: 0;
+	padding: 4px;
+	z-index: 2;
+	.mi {
+		height: 28px;
+		gap: 8px;
+		font-size: 13px;
+		cursor: default;
+		.ico {
+			flex: none;
+			width: 13px;
+			height: 13px;
+		}
+	}
+	.mi.sel {
+		background: rgb(from var(--accent) r g b/12%);
+	}
+}
+.kit-web-q {
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
 .kit-web-url {
 	flex: 1;
 	min-width: 0;

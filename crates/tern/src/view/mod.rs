@@ -459,6 +459,10 @@ pub struct Tern {
 	/// ([`upload`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub uploads:        upload::Uploads,
+	/// The searches Google predicts for what is typed into browser blocks'
+	/// address fields ([`browser::Predictions`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub predictions:    browser::Predictions,
 	/// The in-app scanner for pairing codes ([`scan`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub scan:           scan::Sheet,
@@ -591,6 +595,8 @@ impl Tern {
 			pair: pair::Sheet::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
+			#[cfg(not(target_arch = "wasm32"))]
+			predictions: browser::Predictions::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			scan: scan::Sheet::default(),
 			git,
@@ -875,6 +881,10 @@ impl Tern {
 		#[cfg(not(target_arch = "wasm32"))]
 		if sources.has(Source::Upload) {
 			upload::poll(self);
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if sources.has(Source::Predictions) {
+			browser::poll(self);
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		crate::plugins::pending::poll(self);

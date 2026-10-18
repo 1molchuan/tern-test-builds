@@ -28,9 +28,15 @@
 //! shows in one.
 //!
 //! The address field loads what it holds on ↵ ([`target`]: an address, else
-//! a web search; the same address reloads), Esc puts the page's address
+//! a Google search; the same address reloads), Esc puts the page's address
 //! back, and either way the page takes keyboard focus again. ⌘L is the app's
-//! shortcut: it calls [`BrowserView::focus_address`]. [`BrowserView::inspect`]
+//! shortcut: it calls [`BrowserView::focus_address`]. While the user types,
+//! the searches Google predicts for the text list under the field
+//! (`.pop.kit-web-sugg`, cutting through the page): the host fetches them
+//! ([`BrowserHost::predict`], [`predict_url`], [`predictions`]) and hands
+//! them back ([`BrowserView::predicted`]); ↓↑ move through them, the field
+//! showing the highlighted one, a click or ↵ loads it and Esc closes the
+//! list. [`BrowserView::inspect`]
 //! opens the page's Web Inspector, in a window of its own where the platform
 //! has one, else where [`BrowserHost::inspector`] shows it. A mouse's back and
 //! forward side buttons anywhere over the view move through the page's
@@ -86,6 +92,7 @@
 
 use std::{fmt::Write as _, rc::Rc};
 
+use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, Ui, WebEvent,
@@ -99,8 +106,13 @@ const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
 const RELEASE_MS: f64 = 1000.0 / 60.0;
-/// Where text that is not an address is looked up.
-const SEARCH: &str = "https://duckduckgo.com/?q=";
+/// Where text that is not an address is looked up: Google.
+const SEARCH: &str = "https://www.google.com/search?q=";
+/// Where Google predicts the searches starting with a text, answering in
+/// the `OpenSearch` suggestions format ([`predictions`]).
+const PREDICT: &str = "https://www.google.com/complete/search?client=firefox&q=";
+/// The predicted searches the address field lists at most.
+const PREDICTIONS: usize = 8;
 
 /// A web page as a browser view shows it: its address, what the web view
 /// last reported and the zoom the user gave it.
@@ -260,21 +272,58 @@ pub fn target(input: &str) -> Option<String> {
 	if text.is_empty() {
 		return None;
 	}
-	Some(address(text).unwrap_or_else(|| {
-		let mut url = String::from(SEARCH);
-		for byte in text.bytes() {
-			match byte {
-				b' ' => url.push('+'),
-				b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') => {
-					url.push(char::from(b));
-				},
-				b => {
-					write!(url, "%{b:02X}").ok();
-				},
-			}
+	Some(address(text).unwrap_or_else(|| with_query(SEARCH, text)))
+}
+
+/// Where the search engine predicts the searches starting with `text` (the
+/// address field's text as typed); [`predictions`] reads its answer.
+pub fn predict_url(text: &str) -> String {
+	with_query(PREDICT, text)
+}
+
+/// The predicted searches in an answer from [`predict_url`] (`OpenSearch`
+/// suggestions: `["text", ["query", …], …]`), at most eight; none when it
+/// reads otherwise.
+pub fn predictions(answer: &[u8]) -> Vec<String> {
+	let Ok(Json::Array(answer)) = serde_json::from_slice(answer) else {
+		return Vec::new();
+	};
+	let Some(Json::Array(queries)) = answer.into_iter().nth(1) else {
+		return Vec::new();
+	};
+	queries
+		.into_iter()
+		.filter_map(|query| match query {
+			Json::String(query) if !query.trim().is_empty() => Some(query),
+			_ => None,
+		})
+		.take(PREDICTIONS)
+		.collect()
+}
+
+/// `base` followed by `text` form-encoded (spaces as `+`).
+fn with_query(base: &str, text: &str) -> String {
+	let mut url = String::from(base);
+	for byte in text.bytes() {
+		match byte {
+			b' ' => url.push('+'),
+			b if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') => {
+				url.push(char::from(b));
+			},
+			b => {
+				write!(url, "%{b:02X}").ok();
+			},
 		}
-		url
-	}))
+	}
+	url
+}
+
+/// Whether the address field's `text` goes out for predicted searches: not
+/// blank, nor an address naming its scheme or on this machine (`localhost`,
+/// IP addresses), which are never searches and may be private.
+fn predictable(text: &str) -> bool {
+	!text.trim().is_empty()
+		&& address(text).is_none_or(|url| url.starts_with("https://") && !text.contains("://"))
 }
 
 /// The app document hosting browser views: gives the views' handlers the
@@ -312,6 +361,12 @@ pub trait BrowserHost: HasUi + Sized + 'static {
 	fn new_window(&mut self, id: u64, url: &str) {
 		self.navigate(id, url);
 	}
+
+	/// The user typed `text` into view `id`'s address field, text that may
+	/// go out to the search engine: hosts that reach it fetch the searches
+	/// it predicts ([`predict_url`], [`predictions`]) and list them with
+	/// [`BrowserView::predicted`]. Nothing by default.
+	fn predict(&mut self, _id: u64, _text: &str) {}
 
 	/// View `id`'s Web Inspector ([`BrowserView::inspect`]) did not open in
 	/// a window of its own: hosts show its page (WPE WebKit serves one) and
@@ -355,35 +410,44 @@ impl<A: 'static> BrowserMut<'_, A> {
 /// One mounted browser view (see the module docs).
 pub struct BrowserView {
 	/// `.kit-web`.
-	root:    NodeId,
+	root:      NodeId,
 	/// `.kit-web-bar`.
-	bar:     NodeId,
+	bar:       NodeId,
 	/// The back button.
-	back:    NodeId,
+	back:      NodeId,
 	/// The forward button.
-	forward: NodeId,
+	forward:   NodeId,
 	/// The reload (stop while loading) button.
-	reload:  NodeId,
+	reload:    NodeId,
 	/// The address field.
-	field:   NodeId,
+	field:     NodeId,
 	/// `.kit-web-page`: the web view's element.
-	page_el: NodeId,
+	page_el:   NodeId,
 	/// The card's title.
-	title:   NodeId,
+	title:     NodeId,
 	/// The card's address.
-	address: NodeId,
+	address:   NodeId,
 	/// The card's loading or failure note.
-	note:    NodeId,
+	note:      NodeId,
 	/// The loading bar.
-	loading: NodeId,
+	loading:   NodeId,
 	/// `.kit-web-snap`: where a still of the page draws.
-	snap:    NodeId,
+	snap:      NodeId,
+	/// `.kit-web-sugg`: the predicted searches under the address field.
+	list:      NodeId,
+	/// What the user typed into the address field, which the predictions
+	/// listed start with (empty while nobody types there).
+	typed:     String,
+	/// The predicted searches listed.
+	predicted: Vec<String>,
+	/// The highlighted one, which the field shows.
+	pick:      Option<usize>,
 	/// The view's id with its host.
-	id:      u64,
+	id:        u64,
 	/// Frozen ([`BrowserView::freeze`]).
-	frozen:  bool,
+	frozen:    bool,
 	/// The page shown.
-	page:    Page,
+	page:      Page,
 }
 
 impl BrowserView {
@@ -391,7 +455,9 @@ impl BrowserView {
 	///
 	/// DOM: `<div class="kit-web"><div class="kit-web-bar" role="toolbar">`
 	/// back, forward, reload (`button.icon-btn.kit-web-btn`), the address
-	/// field (`input.kit-web-url`), open in the default browser `</div><div
+	/// field (`input.kit-web-url`) with its predicted searches' list
+	/// (`.pop.kit-web-sugg`, `.mi` rows, `.sel` highlighted) in
+	/// `.kit-web-addr`, open in the default browser `</div><div
 	/// class="kit-web-page">` (the web view's element) holding the card
 	/// (`.kit-web-card`: icon, `.kit-web-t` title, `.kit-web-u` address,
 	/// `.kit-web-note`) `</div><div class="kit-web-prog"/></div>`; `.failed`
@@ -409,9 +475,16 @@ impl BrowserView {
 					<button ref=reload class="icon-btn kit-web-btn" title="Reload" aria-label="Reload"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| go(app, id, None)}><i:redo/></button>
-					<input ref=field class="kit-web-url" autocomplete="off" spellcheck="false"
-						placeholder="Search or enter an address" aria-label="Address"
-						on:keydown={move |app: &mut A, ev| field_key(app, id, ev)}/>
+					<div class="kit-web-addr">
+						<input ref=field class="kit-web-url" autocomplete="off" spellcheck="false"
+							placeholder="Search or enter an address" aria-label="Address"
+							role="combobox" aria-autocomplete="list" aria-expanded="false"
+							on:input={move |app: &mut A, _| typed(app, id)}
+							on:blur={move |app: &mut A, _| unlist(app, id)}
+							on:keydown={move |app: &mut A, ev| field_key(app, id, ev)}/>
+						<div ref=list class="pop kit-web-sugg" role="listbox"
+							aria-label="Predicted searches" data-web-hole hidden/>
+					</div>
 					<button class="icon-btn kit-web-btn" title="Open in the default browser"
 						aria-label="Open in the default browser"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
@@ -443,6 +516,10 @@ impl BrowserView {
 			note: r.note,
 			loading: r.loading,
 			snap: r.snap,
+			list: r.list,
+			typed: String::new(),
+			predicted: Vec::new(),
+			pick: None,
 			id,
 			frozen: false,
 			page,
@@ -551,6 +628,67 @@ impl BrowserView {
 	/// platform has one, else where [`BrowserHost::inspector`] shows it.
 	pub fn inspect<A: 'static>(&self, ui: &mut Ui<A>) {
 		ui.web_inspect(self.page_el);
+	}
+
+	/// Lists `queries`, the searches predicted for `text`
+	/// ([`BrowserHost::predict`]), under the address field: only while the
+	/// user is typing `text` there with no prediction highlighted, so late
+	/// answers go. None close the list.
+	pub fn predicted<A: BrowserHost>(&mut self, ui: &mut Ui<A>, text: &str, queries: Vec<String>) {
+		if self.pick.is_none() && self.typed == text && ui.focused() == Some(self.field) {
+			self.list(ui, queries);
+		}
+	}
+
+	/// Lists `queries` under the address field, none highlighted; none hide
+	/// the list.
+	fn list<A: BrowserHost>(&mut self, ui: &mut Ui<A>, queries: Vec<String>) {
+		self.highlight(ui, None);
+		if queries == self.predicted {
+			return;
+		}
+		let (list, id) = (self.list, self.id);
+		ui.clear_children(list);
+		for (row, query) in queries.iter().enumerate() {
+			ui!(ui, list =>
+				<div class="mi" role="option" aria-selected="false"
+					on:pointerdown={|_app: &mut A, ev| { ev.prevent(); ev.stop(); }}
+					on:click={move |app: &mut A, _| choose(app, id, row)}>
+					<i:search/>
+					<span class="kit-web-q">{query.clone()}</span>
+				</div>
+			);
+		}
+		let open = !queries.is_empty();
+		ui.set_attr(list, "hidden", !open);
+		ui.set_attr(self.field, "aria-expanded", if open { "true" } else { "false" });
+		self.predicted = queries;
+	}
+
+	/// Highlights listed prediction `pick` (`None`: none).
+	fn highlight<A: 'static>(&mut self, ui: &mut Ui<A>, pick: Option<usize>) {
+		for (i, row) in ui.children(self.list).to_vec().into_iter().enumerate() {
+			let on = pick == Some(i);
+			ui.toggle_class(row, "sel", on);
+			ui.set_attr(row, "aria-selected", if on { "true" } else { "false" });
+		}
+		self.pick = pick;
+	}
+
+	/// Moves the highlight one listed prediction down or up, the field
+	/// showing it; past either end, none is highlighted and the field shows
+	/// what was typed.
+	fn step<A: 'static>(&mut self, ui: &mut Ui<A>, down: bool) {
+		let count = self.predicted.len();
+		let pick = match (self.pick, down) {
+			(None, true) => (count > 0).then_some(0),
+			(None, false) => count.checked_sub(1),
+			(Some(i), true) => Some(i + 1).filter(|&next| next < count),
+			(Some(i), false) => i.checked_sub(1),
+		};
+		self.highlight(ui, pick);
+		let text = pick.map_or(self.typed.as_str(), |i| self.predicted[i].as_str());
+		ui.set_input_value(self.field, text);
 	}
 
 	/// Syncs the toolbar, the card, the loading bar and the web view with
@@ -677,26 +815,95 @@ fn open_outside<A: BrowserHost>(app: &mut A, id: u64) {
 	}
 }
 
-/// The address field's keys: ↵ loads what it holds (a search when it is no
-/// address; the same address reloads), Esc puts the page's address back.
-/// Either way the page takes keyboard focus again.
+/// The address field's keys: ↓↑ move through the predicted searches listed
+/// and Esc closes their list (the field shows what was typed again); ↵
+/// loads what the field holds, and Esc without a list puts the page's
+/// address back ([`leave`]).
 fn field_key<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let listed = !view.predicted.is_empty();
+	let plain = !(ev.mods.meta || ev.mods.ctrl || ev.mods.alt);
+	match ev.key {
+		Some(Key::Down) if listed && plain => view.step(ui, true),
+		Some(Key::Up) if listed && plain => view.step(ui, false),
+		Some(Key::Escape) if listed => {
+			if view.pick.is_some() {
+				ui.set_input_value(view.field, &view.typed);
+			}
+			unlist(app, id);
+		},
+		Some(Key::Enter) => leave(app, id, true),
+		Some(Key::Escape) => leave(app, id, false),
+		_ => return,
+	}
+	ev.prevent();
+	ev.stop();
+}
+
+/// The address field's text changed as the user typed: the predictions
+/// listed that still start with it stay until the host's arrive
+/// ([`BrowserHost::predict`]); text that does not go out lists none.
+fn typed<A: BrowserHost>(app: &mut A, id: u64) {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let text = ui.input_value(view.field).to_owned();
+	let ask = predictable(&text);
+	let start = text.trim_start().to_lowercase();
+	let kept = view
+		.predicted
+		.iter()
+		.filter(|query| ask && query.to_lowercase().starts_with(&start))
+		.cloned()
+		.collect();
+	view.list(ui, kept);
+	view.typed.clone_from(&text);
+	if ask {
+		app.predict(id, &text);
+	}
+}
+
+/// Closes the predicted searches' list and forgets what was typed, so late
+/// predictions list nothing (the field lost focus, Esc).
+fn unlist<A: BrowserHost>(app: &mut A, id: u64) {
+	if let Some(BrowserMut { ui, view }) = app.browser(id) {
+		view.typed.clear();
+		view.list(ui, Vec::new());
+	}
+}
+
+/// A listed prediction clicked: it loads as if typed.
+fn choose<A: BrowserHost>(app: &mut A, id: u64, row: usize) {
+	let Some(BrowserMut { ui, view }) = app.browser(id) else {
+		return;
+	};
+	let Some(query) = view.predicted.get(row) else {
+		return;
+	};
+	ui.set_input_value(view.field, query);
+	leave(app, id, true);
+}
+
+/// Leaves the address field for the page, which takes keyboard focus
+/// again: loading what the field holds (`load`; a search when it is no
+/// address, the same address reloads), else putting the page's address
+/// back.
+fn leave<A: BrowserHost>(app: &mut A, id: u64, load: bool) {
+	unlist(app, id);
 	let Some((field, node, url)) = app
 		.browser(id)
 		.map(|b| (b.view.field, b.view.page_el, b.view.page.url.clone()))
 	else {
 		return;
 	};
-	let load = match ev.key {
-		Some(Key::Enter) => target(app.ui().input_value(field)),
-		Some(Key::Escape) => {
-			app.ui().set_input_value(field, &url);
-			None
-		},
-		_ => return,
+	let load = if load {
+		target(app.ui().input_value(field))
+	} else {
+		app.ui().set_input_value(field, &url);
+		None
 	};
-	ev.prevent();
-	ev.stop();
 	// Blurred first, so the field shows the address it loads.
 	app.ui().blur();
 	app.ui().web_focus(node, true);
@@ -753,10 +960,43 @@ mod tests {
 	fn text_that_is_no_address_is_searched() {
 		assert_eq!(
 			target("rust borrow checker?").as_deref(),
-			Some("https://duckduckgo.com/?q=rust+borrow+checker%3F")
+			Some("https://www.google.com/search?q=rust+borrow+checker%3F")
 		);
 		assert_eq!(target("example.org").as_deref(), Some("https://example.org"));
 		assert_eq!(target("  "), None);
+	}
+
+	#[test]
+	fn predictions_read_opensearch_suggestions() {
+		assert_eq!(
+			predict_url("café pa&"),
+			"https://www.google.com/complete/search?client=firefox&q=caf%C3%A9+pa%26"
+		);
+		let answer = br#"["rust bor",["rust borrow checker","","rust borrowing"],[],{"google:suggestsubtypes":[[512],[512]]}]"#;
+		assert_eq!(predictions(answer), ["rust borrow checker", "rust borrowing"]);
+		let many = format!(
+			r#"["a",[{}]]"#,
+			(0..12)
+				.map(|i| format!(r#""a{i}""#))
+				.collect::<Vec<_>>()
+				.join(",")
+		);
+		assert_eq!(predictions(many.as_bytes()).len(), PREDICTIONS);
+		assert!(predictions(b"<html>rate limited</html>").is_empty());
+		assert!(predictions(br#"["a"]"#).is_empty());
+		assert!(predictions(br#"{"a":["b"]}"#).is_empty());
+	}
+
+	#[test]
+	fn only_text_that_may_be_a_search_goes_out_for_predictions() {
+		assert!(predictable("rust bor"));
+		assert!(predictable("github.co"), "a host name being typed may be a search");
+		assert!(!predictable("  "));
+		assert!(!predictable("https://example.com/a"));
+		assert!(!predictable("localhost:3000"));
+		assert!(!predictable("app.localhost:5173/x"));
+		assert!(!predictable("192.168.1.20"));
+		assert!(!predictable("about:blank"));
 	}
 
 	#[test]
@@ -776,9 +1016,22 @@ mod tests {
 	/// An app hosting one browser view.
 	struct App {
 		/// The document.
-		ui:   Ui<Self>,
+		ui:    Ui<Self>,
 		/// The view.
-		view: Option<BrowserView>,
+		view:  Option<BrowserView>,
+		/// The texts the view asked predictions for.
+		asked: Vec<String>,
+	}
+
+	/// An app showing a browser view on `url`.
+	fn app(url: &str) -> App {
+		let mut app = App { ui: Ui::new(), view: None, asked: Vec::new() };
+		crate::install(&mut app.ui);
+		app.ui.set_viewport(900.0, 600.0, 1.0);
+		let body = app.ui.body();
+		app.view = Some(BrowserView::mount(&mut app.ui, body, 7, Page::new(url.to_owned())));
+		app.ui.update(0.0);
+		app
 	}
 
 	impl HasUi for App {
@@ -796,6 +1049,119 @@ mod tests {
 		fn open_outside(&mut self, _id: u64, _url: &str) {}
 
 		fn inspector(&mut self, _id: u64, _inspector: &WebInspector) {}
+
+		fn predict(&mut self, _id: u64, text: &str) {
+			self.asked.push(text.to_owned());
+		}
+	}
+
+	/// Sends `event` to the app.
+	fn input(app: &mut App, event: stencil_ui::InputEvent) {
+		Ui::handle_input(app, |app| &mut app.ui, event);
+	}
+
+	/// Presses `key`.
+	fn key(app: &mut App, key: Key) {
+		input(app, stencil_ui::InputEvent::KeyDown {
+			key,
+			mods: stencil_ui::Modifiers::default(),
+			repeat: false,
+			physical: Default::default(),
+		});
+	}
+
+	/// The predicted searches listed under the address field.
+	fn listed(app: &App) -> Vec<String> {
+		let list = app.view.as_ref().expect("the view").list;
+		if app.ui.attr(list, "hidden").is_some() {
+			return Vec::new();
+		}
+		app.ui
+			.children(list)
+			.iter()
+			.map(|&row| app.ui.text_content(row))
+			.collect()
+	}
+
+	/// The view's address field.
+	fn field(app: &App) -> NodeId {
+		app.view.as_ref().expect("the view").field
+	}
+
+	/// Hands the view the searches predicted for `text`.
+	fn answer(app: &mut App, text: &str, queries: &[&str]) {
+		let App { ui, view, .. } = app;
+		let queries = queries.iter().map(|&q| q.to_owned()).collect();
+		view
+			.as_mut()
+			.expect("the view")
+			.predicted(ui, text, queries);
+	}
+
+	#[test]
+	fn typing_lists_the_predicted_searches_and_arrows_pick_one() {
+		let mut app = app("https://a.dev");
+		let field = field(&app);
+		app.ui.focus(field);
+		app.ui.set_input_value(field, "");
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("rust b")));
+		assert_eq!(app.asked, ["rust b"]);
+		answer(&mut app, "rust", &["rust lang"]);
+		assert!(listed(&app).is_empty(), "an answer for older text lists nothing");
+		answer(&mut app, "rust b", &["rust borrow checker", "rust book"]);
+		assert_eq!(listed(&app), ["rust borrow checker", "rust book"]);
+
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("or")));
+		assert_eq!(app.asked, ["rust b", "rust bor"]);
+		assert_eq!(listed(&app), ["rust borrow checker"], "what still starts with it stays");
+		answer(&mut app, "rust bor", &["rust borrow checker", "rust borrowing"]);
+
+		key(&mut app, Key::Down);
+		key(&mut app, Key::Down);
+		assert_eq!(app.ui.input_value(field), "rust borrowing");
+		answer(&mut app, "rust bor", &["rust border"]);
+		assert_eq!(listed(&app).len(), 2, "answers wait while one is highlighted");
+		key(&mut app, Key::Up);
+		key(&mut app, Key::Up);
+		assert_eq!(app.ui.input_value(field), "rust bor", "past the top: what was typed");
+		key(&mut app, Key::Up);
+		assert_eq!(app.ui.input_value(field), "rust borrowing", "up from the field wraps");
+
+		key(&mut app, Key::Enter);
+		let view = app.view.as_ref().expect("the view");
+		assert_eq!(view.page.url, "https://www.google.com/search?q=rust+borrowing");
+		assert!(listed(&app).is_empty());
+		answer(&mut app, "rust bor", &["rust borrow checker"]);
+		assert!(listed(&app).is_empty(), "a late answer after leaving lists nothing");
+	}
+
+	#[test]
+	fn escape_closes_the_predictions_before_putting_the_address_back() {
+		let mut app = app("https://a.dev/");
+		let field = field(&app);
+		app.ui.focus(field);
+		app.ui.set_input_value(field, "");
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("tern")));
+		answer(&mut app, "tern", &["tern terminal", "tern bird"]);
+		key(&mut app, Key::Down);
+		key(&mut app, Key::Escape);
+		assert!(listed(&app).is_empty());
+		assert_eq!(app.ui.input_value(field), "tern", "what was typed comes back");
+		assert_eq!(app.ui.focused(), Some(field), "the field keeps focus");
+		answer(&mut app, "tern", &["tern terminal"]);
+		assert!(listed(&app).is_empty(), "a late answer lists nothing");
+		key(&mut app, Key::Escape);
+		assert_eq!(app.ui.input_value(field), "https://a.dev/");
+		assert_ne!(app.ui.focused(), Some(field));
+	}
+
+	#[test]
+	fn local_addresses_never_go_out_for_predictions() {
+		let mut app = app("");
+		let field = field(&app);
+		app.ui.focus(field);
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("localhost:3000")));
+		assert!(app.asked.is_empty());
 	}
 
 	/// Presses and releases `button` over the middle of `node`.
@@ -823,13 +1189,9 @@ mod tests {
 
 	#[test]
 	fn the_side_buttons_move_the_page_through_its_history() {
-		let mut app = App { ui: Ui::new(), view: None };
-		crate::install(&mut app.ui);
-		app.ui.set_viewport(900.0, 600.0, 1.0);
-		let body = app.ui.body();
-		let view = BrowserView::mount(&mut app.ui, body, 7, Page::new(String::from("https://a.dev")));
+		let mut app = app("https://a.dev");
+		let view = app.view.as_ref().expect("the view");
 		let (page, reload) = (view.page(), view.reload);
-		app.view = Some(view);
 		app.ui.take_web_requests(page);
 
 		press(&mut app, page, PointerButton::Back);

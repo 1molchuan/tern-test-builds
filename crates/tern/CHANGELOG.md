@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Browser blocks: typing in the address field lists the searches Google predicts; ↓ and ↑ pick one, ↵ or a click opens it
+
+### Changed
+
+- Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo
+
 ## 0.9.4
 
 - Smoother animations that use less power

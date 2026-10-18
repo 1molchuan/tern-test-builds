@@ -16,6 +16,8 @@ parking_lot.workspace = true
 resvg.workspace = true
 rustc-hash.workspace = true
 serde.workspace = true
+# Browser views: Google's predicted searches (`browser::predictions`).
+serde_json.workspace = true
 stencil-color.workspace = true
 stencil-diagram.workspace = true
 stencil-icons.workspace = true
