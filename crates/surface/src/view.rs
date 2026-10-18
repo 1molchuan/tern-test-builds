@@ -908,6 +908,8 @@ pub struct State {
 	settled:            Option<(u64, u64)>,
 	/// The dock's composer and its bar as last found ([`composer_node`]).
 	composer:           RefCell<ComposerIds>,
+	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
+	pub(crate) hover:   crate::hovercard::Hover,
 }
 
 /// The ids of the dock's composer column and its bar, found at a dock
@@ -1505,6 +1507,7 @@ impl View {
 			tracked: FxHashSet::default(),
 			settled: None,
 			composer: RefCell::default(),
+			hover: crate::hovercard::Hover::default(),
 		}));
 		for el in [main, dock, layer] {
 			let rc = Rc::clone(&st);
@@ -1725,6 +1728,9 @@ impl View {
 				}
 			}
 		}
+		// After the regions drew the hosts; before `force` ends, which redraws
+		// an open card too.
+		changed |= crate::hovercard::sync(&mut cx);
 		cx.st.force = false;
 		let mut decos = sync_caption(&mut cx);
 		decos |= sync_brand(&mut cx);
@@ -1831,6 +1837,7 @@ impl View {
 		reveal(&mut cx);
 		changed |= fit_pass(&mut cx);
 		sweep_orphans(&mut cx);
+		changed |= crate::hovercard::fit(&mut cx);
 		changed |= kinds::chrome::lift(&mut cx);
 		scroll(&mut cx);
 		cx.st.images.prune(cx.ui, env.surfaces);
@@ -1872,6 +1879,9 @@ impl View {
 			}
 		}
 		if let Some(t) = st.runs.tick(ui, now) {
+			due(t);
+		}
+		if let Some(t) = crate::hovercard::tick(ui, &mut st, now) {
 			due(t);
 		}
 		next
@@ -3719,6 +3729,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.rates.remove(id);
 	st.fitters.remove(id);
 	st.actions.remove(id);
+	st.hover.forget(m.el);
 	if inside || taken || st.regions.contains(&m.el) || !ui.contains(m.el) {
 		return;
 	}
@@ -4045,7 +4056,14 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// Like an `href` span: ⌘-click opens it, and sheets can tell URLs from
 	// paths (`[data-href^="http"]`).
 	set_attr_opt(ui, el, "data-href", p.str("href"));
-	set_attr_opt(ui, el, "title", p.str("title"));
+	// An open hover card stands in for the tooltip ([`crate::hovercard`]).
+	let title = if cx.st.hover.silences(el) {
+		Some("")
+	} else {
+		p.str("title")
+	};
+	set_attr_opt(ui, el, "title", title);
+	cx.st.hover.host(el, node.id(), node.card().is_some());
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
 	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
 	let mut style = InlineStyle::new();

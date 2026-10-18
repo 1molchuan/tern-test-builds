@@ -9,8 +9,11 @@
 //!   column, `--x` = its index for the column-staggered fade-in) >
 //!   span.c[data-l=n|0..4] (titled with its tip)]]`: flex rows and columns, no
 //!   grid placement.
-//! - bars/spark: `div.bars > span.b` with `--v` = the value over the max,
-//!   titled.
+//! - bars/spark: `div.bars > [span.b (one per value: `--v` = where it sits in
+//!   the domain, 0–1, titled, `data-tone` = its `tone`), span.mk (one per mark,
+//!   a dashed line across at `--v`, titled, `data-tone`)]`. The domain
+//!   ([`domain`]) runs from `min` (default 0) to `max` (default the largest
+//!   value or mark).
 //! - `div.sum`: the summary line.
 //!
 //! The whole chart is rebuilt when its props change; charts are small
@@ -144,26 +147,65 @@ fn heatmap<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	}
 }
 
-/// Draws a bar series (`bars`) or a sparkline of thin bars (`spark`).
+/// The value range a bar series spans, `lo` at the bottom and `hi` at the
+/// top: `min` and `max` when given (finite), else from 0 up to the largest
+/// of `values` (the series and the marks). `None` when it is empty or
+/// inverted (`hi` ≤ `lo`): nothing has a height then.
+fn domain(
+	min: Option<f64>,
+	max: Option<f64>,
+	values: impl IntoIterator<Item = f64>,
+) -> Option<(f64, f64)> {
+	let lo = min.filter(|v| v.is_finite()).unwrap_or(0.0);
+	let hi = max.filter(|v| v.is_finite()).unwrap_or_else(|| {
+		values
+			.into_iter()
+			.filter(|v| v.is_finite())
+			.fold(f64::NEG_INFINITY, f64::max)
+	});
+	(hi > lo).then_some((lo, hi))
+}
+
+/// Where `v` sits in `domain`, 0 at the bottom to 1 at the top, clamped; 0
+/// in no domain.
+fn place(v: f64, domain: Option<(f64, f64)>) -> f64 {
+	match domain {
+		Some((lo, hi)) if v.is_finite() => ((v - lo) / (hi - lo)).clamp(0.0, 1.0),
+		_ => 0.0,
+	}
+}
+
+/// The value of series item or mark `item`.
+fn value_of(item: &Value) -> Option<f64> {
+	item.get("value").and_then(Value::as_f64)
+}
+
+/// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone.
+fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
+	if let Some(tone) = item
+		.get("tone")
+		.and_then(Value::as_str)
+		.filter(|t| tokens::TONES.contains(t))
+	{
+		ui.set_attr(el, "data-tone", tone.to_owned());
+	}
+}
+
+/// Draws a bar series (`bars`) or a sparkline of thin bars (`spark`), and
+/// the marks across it.
 fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 	let series = p.arr("series");
-	let max = series
-		.iter()
-		.filter_map(|s| s.get("value").and_then(Value::as_f64))
-		.fold(0.0_f64, f64::max);
+	let marks = p.arr("marks");
+	let domain = domain(p.num("min"), p.num("max"), series.iter().chain(marks).filter_map(value_of));
 	let box_ = ui.create(Tag::Div);
 	ui.add_class(box_, "bars");
 	ui.append(el, box_);
 	for (i, s) in series.iter().enumerate() {
-		let v = s.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+		let v = value_of(s).unwrap_or(0.0);
 		let b = ui.create(Tag::Span);
 		ui.add_class(b, "b");
-		let frac = if max > 0.0 {
-			(v / max).clamp(0.0, 1.0)
-		} else {
-			0.0
-		};
-		ui.style(b).var("--v", frac).var("--x", i);
+		ui.style(b).var("--v", place(v, domain)).var("--x", i);
+		tone(ui, b, s);
 		let title = s
 			.get("title")
 			.and_then(Value::as_str)
@@ -173,11 +215,54 @@ fn bars<A: 'static>(ui: &mut Ui<A>, el: NodeId, p: Props<'_>) {
 		}
 		ui.append(box_, b);
 	}
+	for m in marks {
+		let Some(v) = value_of(m) else { continue };
+		let mk = ui.create(Tag::Span);
+		ui.add_class(mk, "mk");
+		ui.style(mk).var("--v", place(v, domain));
+		tone(ui, mk, m);
+		if let Some(title) = m.get("title").and_then(Value::as_str) {
+			ui.set_attr(mk, "title", title.to_owned());
+		}
+		ui.append(box_, mk);
+	}
 }
 
 #[cfg(test)]
 mod tests {
-	use super::level;
+	use super::{domain, level, place};
+
+	#[test]
+	fn the_domain_runs_from_zero_to_the_largest_value_or_mark() {
+		assert_eq!(domain(None, None, [3.0, 8.0, 5.0]), Some((0.0, 8.0)));
+		// A target above every value still fits under the top.
+		assert_eq!(domain(None, None, [3.0, 8.0, 12.0]), Some((0.0, 12.0)));
+		assert_eq!(place(6.0, Some((0.0, 12.0))), 0.5);
+	}
+
+	#[test]
+	fn min_and_max_fix_the_domain_and_clamp_what_falls_outside() {
+		let d = domain(Some(40.0), Some(50.0), [10.0, 99.0]);
+		assert_eq!(d, Some((40.0, 50.0)));
+		assert_eq!([39.0, 45.0, 51.0].map(|v| place(v, d)), [0.0, 0.5, 1.0]);
+		// Only `min`: the top is still the largest value.
+		assert_eq!(domain(Some(2.0), None, [4.0, 6.0]), Some((2.0, 6.0)));
+	}
+
+	#[test]
+	fn degenerate_domains_draw_nothing_tall() {
+		// Flat at zero, all negative, inverted bounds, no values at all.
+		assert_eq!(domain(None, None, [0.0, 0.0]), None);
+		assert_eq!(domain(None, None, [-3.0, -1.0]), None);
+		assert_eq!(domain(Some(5.0), Some(5.0), [5.0]), None);
+		assert_eq!(domain(Some(9.0), Some(1.0), [5.0]), None);
+		assert_eq!(domain(None, None, []), None);
+		assert_eq!(place(5.0, None), 0.0);
+		// Non-finite bounds and values are ignored.
+		let unbounded = domain(Some(f64::NAN), Some(f64::INFINITY), [f64::NAN, 2.0]);
+		assert_eq!(unbounded, Some((0.0, 2.0)));
+		assert_eq!(place(f64::NAN, Some((0.0, 2.0))), 0.0);
+	}
 
 	#[test]
 	fn heatmap_levels_split_into_four_steps_above_zero() {

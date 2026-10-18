@@ -6421,3 +6421,178 @@ fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 	assert!(pane.el("code").is_some());
 	assert_eq!(extent(&pane), laid_out);
 }
+
+/// Custom property `name` of `el` as computed, as a number.
+fn var_num(pane: &Pane, el: NodeId, name: &str) -> f64 {
+	let text = pane.app.ui.node(el).style.computed.var(name).expect("set");
+	text.trim().parse().expect("a number")
+}
+
+/// The text of attribute `name` of `el`.
+fn attr(pane: &Pane, el: NodeId, name: &str) -> Option<String> {
+	pane
+		.app
+		.ui
+		.attr(el, name)
+		.and_then(|v| v.text())
+		.map(|t| t.to_string())
+}
+
+#[test]
+fn chart_marks_draw_across_the_bars_in_one_domain_with_their_tone_and_tooltip() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "ch", "k": "chart", "p": {"kind": "bars", "series": [
+			{"value": 2, "title": "run 1"},
+			{"value": 4, "tone": "error"},
+			{"value": 9, "tone": "bogus"},
+		], "marks": [
+			{"value": 8, "tone": "success", "title": "target 8 req/s"},
+			{"value": 20},
+		]}},
+		{"id": "fixed", "k": "chart", "p": {"kind": "spark", "min": 40, "max": 50,
+			"series": [{"value": 38}, {"value": 45}, {"value": 52}],
+			"marks": [{"value": 47.5}]}},
+	]}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let bars = pane.child(pane.el("ch").expect("chart drawn"), "bars");
+	let of = |class: &str| -> Vec<NodeId> {
+		ui.children(bars)
+			.iter()
+			.copied()
+			.filter(|&c| ui.has_class(c, class))
+			.collect()
+	};
+	let (b, mk) = (of("b"), of("mk"));
+	// The domain reaches the highest mark: 0 to 20.
+	let v = |els: &[NodeId]| -> Vec<f64> { els.iter().map(|&e| var_num(&pane, e, "--v")).collect() };
+	assert_eq!(v(&b), [0.1, 0.2, 0.45]);
+	assert_eq!(v(&mk), [0.4, 1.0]);
+	let tones = |els: &[NodeId]| -> Vec<Option<String>> {
+		els.iter().map(|&e| attr(&pane, e, "data-tone")).collect()
+	};
+	assert_eq!(tones(&b), [None, Some("error".to_owned()), None], "unknown tones are dropped");
+	assert_eq!(tones(&mk), [Some("success".to_owned()), None]);
+	assert_eq!(attr(&pane, b[0], "title").as_deref(), Some("run 1"));
+	assert_eq!(attr(&pane, mk[0], "title").as_deref(), Some("target 8 req/s"));
+	// The line sits at its value: 40% up the bars' box.
+	let (area, line) = (client_rect(ui, bars), client_rect(ui, mk[0]));
+	let center = line.y + line.h / 2.0;
+	assert!((area.y + area.h * 0.6 - center).abs() < 2.0, "{center} in {area:?}");
+	// `min` and `max` fix the domain; values outside clamp to its edges.
+	let fixed = pane.child(pane.el("fixed").expect("spark drawn"), "bars");
+	assert_eq!(v(ui.children(fixed)), [0.0, 0.5, 1.0, 0.75]);
+}
+
+/// A dock pill with a hover card and a line of text over it in `main`.
+fn hovercard_pane(card: Value) -> Pane {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "far", "k": "text", "p": {"text": "elsewhere"}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "pill", "k": "text",
+				"p": {"text": "2 jobs", "title": "2 jobs running", "hovercard": card}},
+		]}],
+	]));
+	pane.sync();
+	pane
+}
+
+/// A job card: its name and a spark of `n`.
+fn job_card(name: &str, n: u32) -> Value {
+	json!({"k": "col", "p": {"role": "omp.jobs.hovercard"}, "c": [
+		{"k": "text", "p": {"text": name}},
+		{"k": "chart", "p": {"kind": "spark", "series": [{"value": 1}, {"value": n}],
+			"marks": [{"value": 4, "title": "target"}]}},
+	]})
+}
+
+/// Points at the middle of node `id`, and the frame after the move ticks.
+fn point_at(pane: &mut Pane, id: &str) {
+	let r = client_rect(&pane.app.ui, pane.el(id).expect("drawn"));
+	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
+	wait(pane, 0.0);
+}
+
+/// Lets `ms` pass and draws what the view decided.
+fn wait(pane: &mut Pane, ms: f64) {
+	elapse(pane, ms);
+	pane.sync();
+}
+
+#[test]
+fn a_hovercard_opens_once_the_pointer_rests_on_its_node_and_closes_after_it_leaves() {
+	let mut pane = hovercard_pane(job_card("bench", 3));
+	let pill = pane.el("pill").expect("pill drawn");
+	point_at(&mut pane, "pill");
+	wait(&mut pane, 100.0);
+	wait(&mut pane, 200.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "not before the pointer rests");
+	wait(&mut pane, 100.0);
+	let card = with_class(&pane, "sf-hovercard");
+	assert_eq!(card.len(), 1, "open after resting");
+	let card = card[0];
+	let ui = &pane.app.ui;
+	assert!(ui.text_content(card).contains("bench"));
+	assert_eq!(attr(&pane, card, "role").as_deref(), Some("tooltip"));
+	assert!(!ui.has_class(card, "unplaced"), "placed");
+	// Its title gives way to the card, so no tooltip shows over it.
+	assert!(ui.has_class(pill, "sf-hc-open"));
+	assert_eq!(attr(&pane, pill, "title").as_deref(), Some(""));
+	wait(&mut pane, 300.0);
+	assert!(pane.app.ui.input.tooltip.is_none(), "no tooltip over the card");
+	// Beside the pill, clear of it.
+	let (p, c) = (client_rect(&pane.app.ui, pill), client_rect(&pane.app.ui, card));
+	assert!(c.y + c.h <= p.y + 0.5 || c.y >= p.y + p.h - 0.5, "{c:?} clear of {p:?}");
+	assert!(c.w > 0.0 && c.h > 0.0);
+
+	// A new tree redraws only what changed: the root keeps its element.
+	let root = pane.el("pill::hovercard").expect("card root drawn");
+	pane.frame(json!([["set", "pill", {"hovercard": job_card("bench · 2 models", 5)}]]));
+	pane.sync();
+	assert_eq!(pane.el("pill::hovercard"), Some(root));
+	assert!(pane.app.ui.text_content(card).contains("bench · 2 models"));
+
+	// Onto the card: still open. Away from both: open through the grace,
+	// then closed, the title back.
+	point_at(&mut pane, "pill::hovercard");
+	wait(&mut pane, 400.0);
+	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1, "kept open over the card");
+	point_at(&mut pane, "far");
+	wait(&mut pane, 100.0);
+	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1, "open through the grace");
+	wait(&mut pane, 100.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "closed after it");
+	assert!(pane.el("pill::hovercard").is_none(), "its nodes go with it");
+	assert!(!pane.app.ui.has_class(pill, "sf-hc-open"));
+	assert_eq!(attr(&pane, pill, "title").as_deref(), Some("2 jobs running"));
+}
+
+#[test]
+fn a_press_closes_a_hovercard_until_the_pointer_comes_back() {
+	let mut pane = hovercard_pane(job_card("bench", 3));
+	point_at(&mut pane, "pill");
+	wait(&mut pane, 360.0);
+	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1);
+	let r = client_rect(&pane.app.ui, pane.el("pill").expect("pill"));
+	pane.press((r.x + 2.0, r.y + r.h / 2.0), 1);
+	pane.release((r.x + 2.0, r.y + r.h / 2.0));
+	wait(&mut pane, 16.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "a press closes it at once");
+	wait(&mut pane, 1000.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty(), "and it stays closed over the pill");
+	point_at(&mut pane, "far");
+	point_at(&mut pane, "pill");
+	wait(&mut pane, 360.0);
+	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1, "back on the pill, it opens again");
+	// The card leaves with its host's prop.
+	pane.frame(json!([["set", "pill", {"hovercard": null}]]));
+	pane.sync();
+	wait(&mut pane, 16.0);
+	assert!(with_class(&pane, "sf-hovercard").is_empty());
+	let pill = pane.el("pill").expect("pill");
+	assert_eq!(attr(&pane, pill, "title").as_deref(), Some("2 jobs running"));
+}

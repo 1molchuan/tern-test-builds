@@ -4,6 +4,8 @@
 //! left, omp's default palette (`omp-palette.json`, "Use program colors") on
 //! the right — and rendered offscreen in the light and then the dark theme →
 //! `target/surface-gallery-light.png` and `target/surface-gallery-dark.png`.
+//! The pointer rests on the jobs pill of the left pane, so its hover card
+//! shows too.
 //!
 //! `cargo run -p stencil-surface --example surface-gallery`.
 
@@ -21,7 +23,9 @@ use stencil_encoding::{
 use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
-use stencil_ui::{HasUi, Tag, Ui, color::Rgba8, gfx};
+use stencil_ui::{
+	HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx, paint::client_rect,
+};
 
 /// Page width in CSS px.
 const WIDTH: u32 = 1960;
@@ -133,6 +137,22 @@ fn main() {
 			view.sync(&mut app.ui, surface, &env);
 			app.ui.update(now);
 			view.fit(&mut app.ui, surface, &env);
+			// The pointer rests on the left pane's jobs pill until its hover
+			// card opens ([`stencil_surface::hovercard::DELAY_MS`]).
+			if !*program_colors && let Some(pill) = element(&app.ui, "jobs", panes[0]) {
+				let r = client_rect(&app.ui, pill);
+				Ui::handle_input(&mut app, App::ui, InputEvent::PointerMove {
+					x:       r.x + r.w / 2.0,
+					y:       r.y + r.h / 2.0,
+					pointer: Pointer::default(),
+					mods:    Modifiers::default(),
+				});
+				view.tick(&mut app.ui, now);
+				view.tick(&mut app.ui, now + stencil_surface::hovercard::DELAY_MS);
+				view.sync(&mut app.ui, surface, &env);
+				app.ui.update(now);
+				view.fit(&mut app.ui, surface, &env);
+			}
 			if view.pending_images() {
 				settle_images(&mut app, view);
 				// Natural image dimensions can change ancestors' preview fits
@@ -172,6 +192,17 @@ fn main() {
 		shoot(&mut app, &gpu, &mut renderer, (WIDTH, h), now, &path);
 		println!("{} (main {height:.0}px): {}", theme.name(), path.display());
 	}
+}
+
+/// The element drawn for node `id` inside `pane`.
+fn element(ui: &Ui<App>, id: &str, pane: NodeId) -> Option<NodeId> {
+	ui.nodes.iter().find_map(|(el, node)| {
+		let named = node
+			.attr("data-id".into())
+			.and_then(|v| v.text())
+			.is_some_and(|v| v == id);
+		(named && ui.ancestors(el).any(|a| a == pane)).then_some(el)
+	})
 }
 
 /// Fills `media` slot `el` as a host's viewer would, with a caption naming
@@ -568,6 +599,7 @@ fn transcript(blob: &str) -> Value {
 			n("pg1", "progress", &json!({"value": 0.62, "label": "62% · indexing"}), &[]),
 			n("pg2", "progress", &json!({"value": null, "label": "waiting", "tone": "info"}), &[]),
 		]),
+		charts(),
 		n("pick", "card", &json!({"head": [s("Model", "strong")]}), &[
 			n(
 				"tabs",
@@ -624,6 +656,83 @@ fn transcript(blob: &str) -> Value {
 				"rows",
 				&json!({"cols": 40, "lines": ["\x1b[7m legacy \x1b[0m pre-rendered row", "\x1b[33m⚠\x1b[0m fallback content"]}),
 				&[],
+			),
+		]),
+	])
+}
+
+/// Charts with reference lines and toned columns, and a jobs pill whose
+/// hover card stacks job widgets (`hovercard`).
+fn charts() -> Value {
+	let reqs = [612, 655, 701, 688, 742, 790, 774, 821, 866, 843, 902, 931, 958, 944, 989, 1012];
+	let series: Vec<Value> = reqs
+		.iter()
+		.enumerate()
+		.map(|(i, v)| json!({"value": v, "title": format!("#{} {v} req/s", i + 1)}))
+		.collect();
+	let latency = [44, 41, 43, 39, 47, 52, 41, 38, 40, 36, 35, 37];
+	let latency: Vec<Value> = latency
+		.iter()
+		.map(|&v| {
+			if v > 45 {
+				json!({"value": v, "tone": "error"})
+			} else {
+				json!({"value": v})
+			}
+		})
+		.collect();
+	let widget = |title: &str, glance: &str, block: Value| {
+		json!({"k": "col", "p": {"role": "omp.job.widget", "gap": "xs"}, "c": [
+			{"k": "row", "p": {"role": "omp.job.widget.head", "gap": "sm", "align": "baseline"}, "c": [
+				{"k": "text", "p": {"role": "omp.job.widget.title", "spans": [s(title, "strong")],
+					"wrap": "none", "truncate": "end", "grow": 1}},
+				{"k": "text", "p": {"role": "omp.job.widget.headline", "spans": [s(glance, "num strong")],
+					"wrap": "none"}},
+			]},
+			block,
+		]})
+	};
+	let card = json!({"k": "col", "p": {"role": "omp.jobs.hovercard", "gap": "md"}, "c": [
+		widget("verb-bench · 4 pools", "1.01k req/s", json!({"k": "chart", "p": {
+			"kind": "bars", "size": "sm", "series": series,
+			"marks": [{"value": 1200, "tone": "success", "title": "target 1.2k req/s"}]}})),
+		widget("evals · 4 models", "137/200", json!({"k": "meter", "p": {
+			"value": 0.68, "label": "137/200", "size": "sm"}})),
+	]});
+	n("charts", "col", &json!({"gap": "md"}), &[
+		n(
+			"ch1",
+			"chart",
+			&json!({"kind": "bars", "series": series, "marks": [
+				{"value": 1200, "tone": "success", "title": "target 1.2k req/s"},
+				{"value": 700, "title": "baseline 700 req/s"},
+			], "summary": "req/s against the 1.2k target"}),
+			&[],
+		),
+		n("ch.row", "row", &json!({"gap": "lg", "align": "center"}), &[
+			n(
+				"ch2",
+				"chart",
+				&json!({"kind": "spark", "min": 30, "max": 55, "series": latency,
+					"marks": [{"value": 45, "tone": "warning", "title": "p50 budget 45 ms"}],
+					"summary": "p50 ms, 30–55", "grow": 1}),
+				&[],
+			),
+			n(
+				"jobs",
+				"row",
+				&json!({"role": "omp.hud.seg", "gap": "xs", "align": "center",
+					"title": "2 jobs running", "hovercard": card}),
+				&[
+					n("jobs.ic", "icon", &json!({"name": "job", "tone": "accent"}), &[]),
+					n("jobs.n", "text", &json!({"spans": [s("2", "num")], "wrap": "none"}), &[]),
+					n(
+						"jobs.g",
+						"text",
+						&json!({"spans": [s("1.01k req/s", "num strong")], "wrap": "none"}),
+						&[],
+					),
+				],
 			),
 		]),
 	])

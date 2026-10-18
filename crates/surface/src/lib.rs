@@ -52,7 +52,8 @@
 //! (one module per family of kinds), [`text`] (spans and the fitting
 //! rules), [`tokens`] (tones, span tokens, omp theme tokens), [`palette`]
 //! (the program palette as CSS variables), [`icons`] (the role/name icon
-//! table), [`clock`] (timers and rates).
+//! table), [`clock`] (timers and rates), [`hovercard`] (the floating cards
+//! of nodes' `hovercard` trees).
 //!
 //! Chat transcripts come in three skins ([`Chat`]): the regions carry
 //! `sf-chat-reader`, `sf-chat-spine` or `sf-chat-console`, and the matching
@@ -70,6 +71,7 @@ pub mod clock;
 pub mod find;
 mod flow;
 pub mod fold;
+pub mod hovercard;
 pub mod icons;
 pub mod kinds;
 pub mod palette;

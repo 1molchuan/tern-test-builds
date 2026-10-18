@@ -1161,6 +1161,17 @@
 	width: 13px;
 	height: 13px;
 }
+/* a jobs segment with widgets: the freshest job's figure and a mini column chart of its series
+   (omp-panels.css draws the chart); the segment holds its hover state while its hover card is
+   open */
+[data-role='omp.hud.glance'] {
+	color: var(--t1);
+	font-weight: 550;
+}
+.sf-row[data-role='omp.hud.seg'].sf-hc-open {
+	background: var(--l1);
+	color: var(--t1);
+}
 /* the todo's popover opens over the pills row when one sits right over the
    activity line, so it never hides the agents and jobs pills. The row's
    share of the dock: a pill, the row's bottom margin and the dock's gap

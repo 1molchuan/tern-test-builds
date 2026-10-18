@@ -29,6 +29,10 @@ use crate::{
 /// ([`stacks`]): `content-visibility: auto` with its content rows as the
 /// intrinsic height until laid out.
 pub fn skippable<A: HasUi>(cx: &Cx<'_, A>, node: &Node, style: InlineStyle) -> InlineStyle {
+	// A hover card floats in the layer, in view whenever it is drawn.
+	if node.is_card() {
+		return style;
+	}
 	let doc = cx.doc();
 	let Some(parent) = node
 		.parent()
