@@ -60,6 +60,11 @@ impl TooltipTimer {
 			None => None,
 		}
 	}
+
+	/// Until this document time, a newly hovered element shows at once.
+	pub(super) const fn warm_until(&self) -> f64 {
+		self.warm_until
+	}
 }
 
 /// ARIA roles of controls whose `aria-label` doubles as their tooltip when
@@ -182,6 +187,7 @@ pub(super) fn dismiss(doc: &mut Document) {
 		.or(doc.input.tip.pending)
 		.or_else(|| hovered_source(doc));
 	doc.input.tip = TooltipTimer { dismissed: owner, ..TooltipTimer::default() };
+	doc.input.dismissals += 1;
 }
 
 /// The pointer left the window: nothing shows, nothing is warm.

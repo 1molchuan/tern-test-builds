@@ -1016,6 +1016,9 @@ pub struct InputState {
 	pub tooltip:        Option<Tooltip>,
 	/// Rest timer, warm and dismissed state behind `tooltip`.
 	tip:                tooltip::TooltipTimer,
+	/// Press, key, scroll, blur and drag dismissals of hover UI so far
+	/// ([`InputState::dismissals`]).
+	dismissals:         u64,
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
 	pub caret:          Option<[f32; 4]>,
@@ -1197,6 +1200,25 @@ impl InputState {
 	/// one is pending (drivers wake for it).
 	pub const fn tooltip_due(&self) -> Option<f64> {
 		self.tip.due()
+	}
+
+	/// Whether hover UI shows at once at document time `now`: a tooltip
+	/// shows, or one hid less than [`TOOLTIP_WARM_MS`] ago.
+	pub fn tooltip_warm(&self, now: f64) -> bool {
+		self.tooltip.is_some() || now < self.tip.warm_until()
+	}
+
+	/// The deepest hovered element (`None` while the pointer is out of the
+	/// window; touches hover nothing).
+	pub const fn hovered(&self) -> Option<NodeId> {
+		self.hovered
+	}
+
+	/// How many times hover UI was dismissed so far: by a press, key,
+	/// scroll, window blur or drag, which hide a tooltip. Hover UI drawn
+	/// by a view (a hover card) closes when this moves.
+	pub const fn dismissals(&self) -> u64 {
+		self.dismissals
 	}
 
 	/// Document time (ms) a held touch opens the context menu at
