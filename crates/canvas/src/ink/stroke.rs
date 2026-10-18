@@ -49,6 +49,9 @@ const CHUNK: usize = 64;
 const TAIL: usize = 32;
 /// Stroke points consecutive chunks share.
 const OVERLAP: usize = 3;
+/// The pen counts as having come back around its start once it is this
+/// many sizes from where it touched down.
+const CLOSE_SIZES: f64 = 1.0;
 
 /// One pointer sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,6 +292,11 @@ impl Drawing {
 
 	/// The wet stroke to draw this frame; `None` before the first sample.
 	/// Costs the tail only: the chunks are shared, outlined once.
+	///
+	/// A scribble is drawn as its disc only once the pen has closed on it: a
+	/// stroke that has merely curved would otherwise show a dot as wide as its
+	/// box for as long as it stays within the scribble's few sizes, then drop
+	/// it as the stroke grows.
 	#[must_use]
 	pub fn wet(&self) -> Option<Wet> {
 		let origin = self.origin?;
@@ -298,8 +306,9 @@ impl Drawing {
 		} else {
 			None
 		};
-		let (chunks, tail) = if let Some(scribble) = scribble {
-			// What the finished stroke draws: a disc (whatever was baked).
+		let (chunks, tail) = if let Some(scribble) = scribble.filter(|_| self.closed()) {
+			// What the finished stroke draws, once the pen has closed the
+			// shape a disc would cover: a disc (whatever was baked).
 			let pressure = f64::from(nominal(self.params.pressure));
 			(Vec::new(), freehand::smooth(&freehand::disc(scribble, pressure, &self.opts)))
 		} else if let Some(rails) = self.rails {
@@ -315,6 +324,22 @@ impl Drawing {
 			chunks,
 			tail,
 		})
+	}
+
+	/// Whether the samples end within [`CLOSE_SIZES`] sizes of where they
+	/// began: the shape a scribble's disc covers has been drawn.
+	///
+	/// A stroke that has only curved — the hook a hand makes landing, a
+	/// half-drawn loop — reads as a scribble long before it is one, and the
+	/// disc reaches from the samples' center to the farthest of them: several
+	/// times the line's width.
+	fn closed(&self) -> bool {
+		let (Some(first), Some(last)) =
+			(self.points.first(), self.predicted.last().or_else(|| self.points.last()))
+		else {
+			return false;
+		};
+		pos(*first).distance(pos(*last)) <= f64::from(self.params.size) * CLOSE_SIZES
 	}
 
 	/// The finished stroke: the page position of its local origin and the
@@ -756,6 +781,32 @@ mod tests {
 		let (_, marker) = h.finish().unwrap();
 		let m = super::super::outline(&marker).bounds().unwrap();
 		assert!(m.w > 12.0, "its own width, not a pen's disc: {m:?}");
+	}
+
+	#[test]
+	fn a_hooked_start_draws_wet_as_itself_not_as_the_disc() {
+		// A hand landing on the paper curves: the samples read as a scribble
+		// within its first few sizes, and the disc covering them is several
+		// times the line's width. Drawn wet it flashes that dot and drops it
+		// as the stroke grows; it belongs to a stroke that ended there.
+		let mut d = drawing(Input::Pen);
+		for (x, y) in [(0.0, 0.0), (2.0, 4.0), (6.0, 7.0), (11.0, 9.0), (14.0, 5.0), (13.0, 0.0)] {
+			d.push(sample(x, y, 0.3), 1.0);
+		}
+		let wet = d.wet().unwrap();
+		let wet = wet.tail.bounds().expect("the hook draws");
+		let (_, ink) = d.clone().finish().unwrap();
+		let disc = super::super::outline(&ink)
+			.bounds()
+			.expect("the dot paints");
+		assert!(disc.h > wet.h + 4.0, "the disc covers the hook's box: {disc:?} vs {wet:?}");
+		let tip = params(Input::Pen, Pen::Ink, Brush::Pen, 4.0).tip_radius();
+		assert!((wet.h - (9.0 + 2.0 * tip)).abs() < 1.0, "the hook's own ink: {wet:?}");
+		// The pen came back around: the disc is what it draws.
+		d.push(sample(1.0, 2.0, 0.3), 1.0);
+		let wet = d.wet().unwrap();
+		let wet = wet.tail.bounds().expect("the loop draws");
+		assert!(wet.h > 12.0, "the loop's disc, not its thin outline: {wet:?}");
 	}
 
 	#[test]
