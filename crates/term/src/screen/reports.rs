@@ -221,11 +221,10 @@ impl Screen {
 	/// (`screen_report_size`).
 	pub(super) fn report_size(&mut self, which: u32, modifier: u32) {
 		let (code, width, height) = match which {
-			14 => (
-				4,
-				self.cell_px.width.saturating_mul(self.cols as u32),
-				self.cell_px.height.saturating_mul(self.rows as u32),
-			),
+			14 => {
+				let (width, height) = self.text_area_px();
+				(4, width, height)
+			},
 			16 => (6, self.cell_px.width, self.cell_px.height),
 			18 => (8, self.cols as u32, self.rows as u32),
 			_ => return,
@@ -569,6 +568,19 @@ mod tests {
 		assert_eq!(replies(&mut s, "\x1b[16t"), b"\x1b[6;16;8t");
 		assert_eq!(replies(&mut s, "\x1b[18t"), b"\x1b[8;10;20t");
 		assert_eq!(replies(&mut s, "\x1b[4t\x1b[8t"), b"");
+	}
+
+	#[test]
+	fn inband_resize_reports_the_text_area() {
+		let mut s = Screen::new(111, 33);
+		s.set_cell_size(crate::graphics::CellSize { width: 8, height: 16 });
+		// Rows, columns, then the text area's height and width in pixels (the
+		// pty's window size), not one cell's: SGR-pixel mouse reports divide
+		// by them.
+		assert_eq!(replies(&mut s, "\x1b[?2048h"), b"\x1b[48;33;111;528;888t");
+		s.resize(80, 24);
+		s.send_inband_resize();
+		assert_eq!(s.take_replies(), b"\x1b[48;24;80;384;640t");
 	}
 
 	#[test]

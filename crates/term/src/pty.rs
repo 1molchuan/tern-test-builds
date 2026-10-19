@@ -1361,10 +1361,11 @@ impl Terminal {
 	fn apply_resize(&mut self, cols: u16, rows: u16) {
 		tracing::trace!(cols, rows, "resizing pty");
 		self.untold = false;
-		let cell = self.screen.cell_size();
+		self.screen.resize(cols, rows);
+		let (width, height) = self.screen.text_area_px();
 		let pixels = (
-			u16::try_from(u64::from(cell.width) * u64::from(cols)).unwrap_or(u16::MAX),
-			u16::try_from(u64::from(cell.height) * u64::from(rows)).unwrap_or(u16::MAX),
+			u16::try_from(width).unwrap_or(u16::MAX),
+			u16::try_from(height).unwrap_or(u16::MAX),
 		);
 		// A failed resize leaves the program at the old size; the screen
 		// still follows the view so nothing is drawn out of bounds.
@@ -1373,7 +1374,6 @@ impl Terminal {
 			Backend::Pty(local) => local.resize(cols, rows, pixels.0, pixels.1),
 			Backend::Remote(link) => link.resize(cols, rows, pixels.0, pixels.1),
 		}
-		self.screen.resize(cols, rows);
 		self.respond(Screen::send_inband_resize);
 	}
 

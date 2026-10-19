@@ -98,6 +98,17 @@ impl Screen {
 		self.cell_px
 	}
 
+	/// The text area's size in pixels, `(width, height)`: the grid times the
+	/// cell size. The pty's window size, `CSI 14 t` and the ?2048 report all
+	/// give this one.
+	#[must_use]
+	pub const fn text_area_px(&self) -> (u32, u32) {
+		(
+			self.cell_px.width.saturating_mul(self.cols as u32),
+			self.cell_px.height.saturating_mul(self.rows as u32),
+		)
+	}
+
 	/// Sets the cell size in pixels (the renderer's font metrics).
 	///
 	/// The graphics placements are laid out in cells, so a change relayouts
@@ -135,14 +146,14 @@ impl Screen {
 	}
 
 	/// The in-band resize report for the current size, or nothing while
-	/// ?2048 is off (`notify_child_of_resize`).
+	/// height ; width t`, the last two the text area in pixels.
 	#[must_use]
 	pub fn inband_resize_report(&self) -> Vec<u8> {
 		if !self.modes.inband_resize {
 			return Vec::new();
 		}
-		format!("\x1b[48;{};{};{};{}t", self.rows, self.cols, self.cell_px.height, self.cell_px.width)
-			.into_bytes()
+		let (width, height) = self.text_area_px();
+		format!("\x1b[48;{};{};{height};{width}t", self.rows, self.cols).into_bytes()
 	}
 
 	/// Appends the in-band resize report to the pending replies (the embedder
