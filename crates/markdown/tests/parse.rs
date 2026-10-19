@@ -87,6 +87,16 @@ fn underscore_does_not_emphasize_inside_words_but_star_does() {
 }
 
 #[test]
+fn underscore_flanking_reads_whole_cjk_characters_and_full_width_punctuation() {
+	// Between ideographs `_` is intraword; after `）` it only opens and is left
+	// over. Full-width `，` and `：` are punctuation, so `_强调_` emphasizes.
+	assert_eq!(
+		render("请选择_选项：（推荐）_继续，_强调_：完成"),
+		"请选择_选项：（推荐）_继续，<em>强调</em>：完成"
+	);
+}
+
+#[test]
 fn emphasis_rule_of_three_and_leftover_delimiters() {
 	assert_eq!(render("*foo**bar**baz*"), "<em>foo<strong>bar</strong>baz</em>");
 	assert_eq!(render("**foo*"), "*<em>foo</em>");
