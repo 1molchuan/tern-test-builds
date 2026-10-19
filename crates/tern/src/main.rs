@@ -84,6 +84,10 @@ static ALLOC: MiMalloc = MiMalloc;
 /// `tern sandbox` holds a pane to its tab's limits
 /// ([`stencil_tern::sandbox`]); everything else is the app's command line.
 fn main() -> ExitCode {
+	// The launch timing starts here, not in the runtime's `main`: the
+	// window's startup timeline counts the waits below too
+	// (`stencil_window::perf`).
+	stencil_window::perf::launch_mark("main");
 	let command = std::env::args().nth(1);
 	#[cfg(windows)]
 	stencil_tern::crashlog::install(!command.as_deref().is_some_and(is_command_line));
@@ -213,6 +217,9 @@ fn main() -> ExitCode {
 				#[cfg(not(any(windows, target_os = "linux")))]
 				let _ = alone;
 			}
+			// A restart's wait for its predecessor and the claim of the launches
+			// in the launch timing.
+			stencil_window::perf::launch_mark("instance");
 			#[cfg(unix)]
 			stencil_platform::open_files::raise();
 			stencil_tern::view::world::main()

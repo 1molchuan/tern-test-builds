@@ -239,10 +239,12 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
 	};
 	crate::secrets::use_window_store();
+	let boot = tracing::debug_span!("app_boot").entered();
 	let app = A::boot(&app_args, Mode::Window).map_err(|message| {
 		stencil_platform::console::alert(A::DISPLAY_NAME, &message);
 		Usage(message)
 	})?;
+	drop(boot);
 	crate::perf::launch_mark("boot");
 	let listener = match opts.control.as_ref().map(Listener::bind) {
 		Some(Ok(listener)) => Some(listener),

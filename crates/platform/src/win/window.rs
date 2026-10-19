@@ -469,6 +469,7 @@ pub fn open(options: &WindowOptions, app: Box<dyn App>) -> Rc<Shared> {
 		)
 	};
 	assert!(!hwnd.is_null(), "CreateWindowExW failed: {}", std::io::Error::last_os_error());
+	crate::launch_mark("window");
 	WINDOWS.with_borrow_mut(|windows| windows.push(Rc::clone(&shared)));
 	input::disable_touch_feedback(hwnd);
 	if styles.ex_style & accessory::WS_EX_LAYERED != 0 {

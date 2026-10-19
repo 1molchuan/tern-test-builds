@@ -829,6 +829,13 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"TERN_BUILD_URL=ORIGIN",
 			"take updates from the build service at ORIGIN (default https://build.stencil.so)",
 		),
+		(
+			"STENCIL_TRACE=1",
+			"record a profile from launch, for ui.perfetto.dev, into the logs folder (Settings › \
+			 Advanced › Open logs; %LOCALAPPDATA%\\Tern\\Logs on Windows), where tern.log has \
+			 every launch's startup line: ms since start at each step to the first frame. Quit \
+			 Tern first: a running Tern takes the launch",
+		),
 	],
 };
 
@@ -935,6 +942,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	} else {
 		Settings::load()
 	};
+	stencil_window::perf::launch_mark("settings");
 	let (dir, asked) = launch
 		.named_dir()
 		.unwrap_or_else(|| launch_dir(headless, &settings));
@@ -1001,6 +1009,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// epoch, so their shots are the same every run.
 	stencil_kit::model::set_wall_clock(!headless);
 	let mut app = Tern::new(session);
+	// The view built: the kit, its fonts and the plugins loaded.
+	stencil_window::perf::launch_mark("ui");
 	// Offscreen frames have no desktop behind them to show through (nor do
 	// iOS windows).
 	if !headless && !cfg!(any(target_os = "ios", target_os = "android")) {

@@ -4,7 +4,8 @@
 //! `TerminateProcess` on Windows), [`signal_group`] to a process group;
 //! [`alive`] tells whether a process still exists and [`exited_within`]
 //! waits for one to be gone. [`new_session`] and [`in_new_session`] start a
-//! session of its own for this process or for a child about to exec.
+//! session of its own for this process or for a child about to exec. On
+//! Windows [`age`] says how long ago this process was created.
 //!
 //! [`Signal`] exists on every target (it serializes, so a request to signal
 //! a process on another machine can cross a wire); the calls exist on Unix
@@ -210,6 +211,42 @@ pub fn exited_within(pid: u32, wait: Duration) -> bool {
 	let ms = u32::try_from(wait.as_millis()).unwrap_or(u32::MAX - 1);
 	// SAFETY: a live process handle with synchronize access.
 	unsafe { WaitForSingleObject(process.as_raw_handle(), ms) != WAIT_TIMEOUT }
+}
+
+/// How long ago this process was created: before `main`, the loader and
+/// antivirus scans of its executable take their time. `None` when the
+/// system does not say.
+#[cfg(windows)]
+pub fn age() -> Option<Duration> {
+	use windows_sys::Win32::{
+		Foundation::FILETIME,
+		System::{
+			SystemInformation::GetSystemTimeAsFileTime,
+			Threading::{GetCurrentProcess, GetProcessTimes},
+		},
+	};
+	let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+	let (mut created, mut exited, mut kernel, mut user, mut now) = (zero, zero, zero, zero, zero);
+	// SAFETY: this process's pseudo handle and writable out-parameters.
+	let ok = unsafe {
+		GetProcessTimes(
+			GetCurrentProcess(),
+			&raw mut created,
+			&raw mut exited,
+			&raw mut kernel,
+			&raw mut user,
+		)
+	};
+	if ok == 0 {
+		return None;
+	}
+	// SAFETY: a writable out-parameter.
+	unsafe { GetSystemTimeAsFileTime(&raw mut now) };
+	// FILETIMEs count 100 ns ticks.
+	let ticks =
+		|time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+	let elapsed = ticks(now).checked_sub(ticks(created))?;
+	Some(Duration::from_nanos(elapsed.saturating_mul(100)))
 }
 
 /// Makes this process the leader of a new session and of a new process group

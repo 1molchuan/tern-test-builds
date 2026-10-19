@@ -1296,6 +1296,7 @@ pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 /// The thread could not be spawned.
 pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
 	Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
+		let _span = tracing::debug_span!("gpu_open").entered();
 		let choice = choice();
 		// Linux: on the display server connection the window presents to
 		// (GL binds its EGL display to it); Vulkan alone would not need it.
@@ -1362,6 +1363,7 @@ type Device = Gpu;
 /// The device `opening` opened, waiting for it; alerts and exits the process
 /// when there is none.
 fn opened<A: App>(opening: GpuOpening) -> Gpu {
+	let joined = tracing::debug_span!("gpu_join").entered();
 	let gpu = match opening.join() {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
@@ -1371,6 +1373,7 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 		},
 		Err(panic) => std::panic::resume_unwind(panic),
 	};
+	drop(joined);
 	crate::perf::launch_mark("gpu_joined");
 	gpu
 }
@@ -1394,6 +1397,7 @@ impl<A: App> stencil_platform::App for Launch<A> {
 		#[cfg(not(windows))]
 		let gpu = opened::<A>(gpu);
 		tracing::info!(app = A::NAME, "window opening");
+		let _span = tracing::debug_span!("window_attach").entered();
 		self
 			.window
 			.insert(DocWindow::app(Rc::new(gpu), app, &options).opening(opens))

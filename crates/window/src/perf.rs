@@ -16,18 +16,22 @@
 //! exactly like a window frame, on its virtual 120 Hz clock; frames it skips
 //! are counted as idle.
 //!
-//! Launches are timed too ([`launch_mark`]): `main` → app boot (an app may
-//! add its own marks inside it, e.g. Tern's `daemon` handshake) and, on the
-//! device thread meanwhile, `gpu` (the device ready) → `gpu_joined` (the
-//! window took the device: later than `gpu` only when boot won the race),
-//! with the platform's milestones in between (macOS: `appkit` → `menus` →
-//! `platform` → `launching` → `window`,
-//! [`stencil_platform::set_launch_marker`]) → window attached → attach hooks
-//! done → first frame submitted (`frame`) → `interactive`: the main thread back
-//! in its run loop taking input after presenting that frame ([`Perf::turn`]).
-//! With `STENCIL_PERF` set the window prints them once as `startup {…}` (ms
-//! since `main`, plus `main`'s wall-clock time so a launcher can add the time
-//! before it); the control protocol's `perf` carries them as `launch`.
+//! Launches are timed too ([`launch_mark`]): `main` (the runtime's, or the
+//! app's own when it marks it first, as Tern's does) → app boot (an app may
+//! add its own marks inside it, e.g. Tern's `instance`, `settings`, `daemon`
+//! handshake and `ui`) and, on the device thread meanwhile, `gpu` (the device
+//! ready) → `gpu_joined` (the window took the device: later than `gpu` only
+//! when boot won the race), with the platform's milestones in between
+//! (macOS: `appkit` → `menus` → `platform` → `launching` → `window`; Windows:
+//! `window`, [`stencil_platform::set_launch_marker`]) → the renderer built
+//! (`renderer`: its pipelines compiled) → window attached → attach hooks
+//! done → first frame submitted (`frame`) → `interactive`: the main thread
+//! back in its run loop taking input after presenting that frame
+//! ([`Perf::turn`]). The log file gets them once then, as `startup` (ms
+//! since `main`, `main`'s wall-clock time and on Windows `before_main`, the
+//! time the process ran before it); with `STENCIL_PERF` set the window also
+//! prints them as `startup {…}`; the control protocol's `perf` carries them
+//! as `launch`.
 //! `--exit-after-first-frame` ([`exit_when_interactive`]) prints them to stdout
 //! and exits at `interactive`, for launch benchmarks.
 //!
@@ -43,23 +47,29 @@ use stencil_ui::{FlushTimes, PaintCounts, gfx::FrameTimings};
 use web_time::Instant;
 
 /// Launch marks: `main`'s instant and wall-clock time (ms since the Unix
-/// epoch), then each named mark (ms since `main`) in order.
+/// epoch), how long the process ran before it, then each named mark (ms
+/// since `main`) in order.
 static LAUNCH: parking_lot::Mutex<Option<Launch>> = parking_lot::Mutex::new(None);
 
-/// `main`'s instant, its wall-clock time (ms since the Unix epoch) and the
+/// `main`'s instant, its wall-clock time (ms since the Unix epoch), the ms
+/// the process ran before `main` where the system says (Windows) and the
 /// named marks.
-type Launch = (Instant, f64, Vec<(&'static str, f64)>);
+type Launch = (Instant, f64, Option<f64>, Vec<(&'static str, f64)>);
 
 /// Records launch mark `name` (the first one, `main`, starts the clock);
 /// later marks of the same name are ignored, so a second window's first
 /// frame does not move the launch's.
 pub fn launch_mark(name: &'static str) {
 	let mut launch = LAUNCH.lock();
-	let (origin, _, marks) = launch.get_or_insert_with(|| {
+	let (origin, _, _, marks) = launch.get_or_insert_with(|| {
 		let epoch = web_time::SystemTime::now()
 			.duration_since(web_time::UNIX_EPOCH)
 			.map_or(0.0, |d| d.as_secs_f64() * 1000.0);
-		(Instant::now(), epoch, Vec::new())
+		#[cfg(windows)]
+		let before = stencil_platform::process::age().map(|age| age.as_secs_f64() * 1000.0);
+		#[cfg(not(windows))]
+		let before = None;
+		(Instant::now(), epoch, before, Vec::new())
 	});
 	if marks.iter().all(|(n, _)| *n != name) {
 		let at = origin.elapsed().as_secs_f64() * 1000.0;
@@ -67,6 +77,10 @@ pub fn launch_mark(name: &'static str) {
 		tracing::debug!(mark = name, at_ms = at, "launch mark");
 	}
 }
+
+/// Whether the launch marks were logged (the first window's
+/// [`Perf::turn`]; later windows' first frames leave them as they are).
+static LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Whether the process exits once the window is interactive.
 static EXIT_WHEN_INTERACTIVE: AtomicBool = AtomicBool::new(false);
@@ -77,17 +91,24 @@ pub fn exit_when_interactive() {
 	EXIT_WHEN_INTERACTIVE.store(true, Ordering::Relaxed);
 }
 
-/// The launch marks as JSON: `{"main_epoch_ms": …, "main": 0, "boot": …}`
-/// (`null` before the first mark).
+/// The launch marks as JSON: `{"main_epoch_ms": …, "main": 0, "boot": …}`;
+/// `null` before the first mark.
+///
+/// On Windows it adds `before_main`: ms from the process's creation to
+/// `main` (the loader, antivirus scans of the executable).
 pub fn launch() -> serde_json::Value {
 	let launch = LAUNCH.lock();
-	let Some((_, epoch, marks)) = launch.as_ref() else {
+	let Some((_, epoch, before, marks)) = launch.as_ref() else {
 		return serde_json::Value::Null;
 	};
+	let round = |ms: f64| (ms * 100.0).round() / 100.0;
 	let mut out = serde_json::Map::new();
 	out.insert(String::from("main_epoch_ms"), json!(epoch));
+	if let Some(before) = before {
+		out.insert(String::from("before_main"), json!(round(*before)));
+	}
 	for (name, ms) in marks {
-		out.insert((*name).to_owned(), json!((ms * 100.0).round() / 100.0));
+		out.insert((*name).to_owned(), json!(round(*ms)));
 	}
 	serde_json::Value::Object(out)
 }
@@ -609,20 +630,29 @@ impl Perf {
 
 	/// The window's main thread took a callback (a frame, an event, a wake):
 	/// the first one after the first frame marks the launch `interactive`
-	/// (that frame presented, the run loop back to taking input), prints
-	/// `startup {…}` with `STENCIL_PERF` set and, after
-	/// [`exit_when_interactive`], prints the marks to stdout and exits.
+	/// (that frame presented, the run loop back to taking input), logs the
+	/// marks (`startup`) and writes the log out, prints `startup {…}` with
+	/// `STENCIL_PERF` set and, after [`exit_when_interactive`], prints the
+	/// marks to stdout and exits.
 	pub fn turn(&mut self) {
 		if self.count == 0 || self.interactive {
 			return;
 		}
 		self.interactive = true;
 		launch_mark("interactive");
+		let marks = launch();
+		if !LOGGED.swap(true, Ordering::Relaxed) {
+			tracing::info!(ms = %marks, "startup");
+			// On disk now, whatever the process does next: a launch that took
+			// long is the one someone looks into.
+			#[cfg(not(target_arch = "wasm32"))]
+			stencil_trace::flush();
+		}
 		if self.every > 0 {
-			eprintln!("startup {}", launch());
+			eprintln!("startup {marks}");
 		}
 		if EXIT_WHEN_INTERACTIVE.load(Ordering::Relaxed) {
-			println!("{}", launch());
+			println!("{marks}");
 			std::process::exit(0);
 		}
 	}

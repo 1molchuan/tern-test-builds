@@ -50,6 +50,10 @@ versions (`src/changelog.rs`).
 - The pen draws thinner when light and thicker when firm, evenly, without blobs where strokes start and end
 - Snapped shapes keep about the width of the ink that drew them
 
+#### Windows
+
+- Tern's window shows sooner after launch on slower PCs, including with the CPU renderer
+
 ### Fixed
 
 - A change the hub refuses (due to version mismatch) now only notifies the user once, instead of continuously, until the hub successfully takes another change from that canvas

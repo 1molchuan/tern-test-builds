@@ -124,9 +124,16 @@ pub fn install(config: Config<'_>) {
 		.filter(|v| !v.trim().is_empty());
 	if let Some(trace) = trace {
 		let directives = (trace.trim() != "1").then_some(trace.trim());
+		// Also in the log: a Windows window has no standard error to print to.
 		match profile::start(directives) {
-			Ok(path) => eprintln!("{}: recording a profile to {}", config.role, path.display()),
-			Err(why) => eprintln!("{}: STENCIL_TRACE: {why}", config.role),
+			Ok(path) => {
+				eprintln!("{}: recording a profile to {}", config.role, path.display());
+				tracing::info!(path = %path.display(), "recording a profile");
+			},
+			Err(why) => {
+				eprintln!("{}: STENCIL_TRACE: {why}", config.role);
+				tracing::info!("STENCIL_TRACE: {why}");
+			},
 		}
 	}
 }

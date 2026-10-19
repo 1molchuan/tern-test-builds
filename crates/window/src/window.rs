@@ -437,6 +437,7 @@ impl<D: Doc> DocWindow<D> {
 			}
 		});
 		let mut renderer = Renderer::new(&gpu);
+		perf::launch_mark("renderer");
 		let hangs = gpu.hangs();
 		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();

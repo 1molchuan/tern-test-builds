@@ -800,7 +800,8 @@ static LAUNCH_MARKER: std::sync::OnceLock<fn(&'static str)> = std::sync::OnceLoc
 /// (the standard menu bar installed), `platform` (the rest of the
 /// application's setup), `launching` (AppKit's will-finish-launching, where
 /// the first window opens), `window` (that window created, before the app
-/// attaches to it) and `launched` (did-finish-launching).
+/// attaches to it) and `launched` (did-finish-launching); Windows reports
+/// `window` (the first window created, before the app attaches to it).
 pub fn set_launch_marker(mark: fn(&'static str)) {
 	let _ = LAUNCH_MARKER.set(mark);
 }

@@ -285,7 +285,11 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 		"STENCIL_TRACE=1|DIRECTIVES",
 		"record a Chrome trace from launch into the log directory (`trace start` at run time)",
 	),
-	("STENCIL_LOG_DIR=DIR", "where logs and traces go (default ~/Library/Logs/<App> on macOS)"),
+	(
+		"STENCIL_LOG_DIR=DIR",
+		"where logs and traces go (default ~/Library/Logs/<App> on macOS, \
+		 %LOCALAPPDATA%\\<App>\\Logs on Windows, $XDG_STATE_HOME/<app>/logs elsewhere)",
+	),
 ];
 
 /// How [`Writer::wrap`] paints a text.

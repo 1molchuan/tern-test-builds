@@ -30,6 +30,8 @@ use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_color::{PremulRgba8, Rgba8};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
 
 use crate::{
 	Error, Gpu, Presented, RenderOptions, Surface,
@@ -599,6 +601,29 @@ fn pipeline(device: &wgpu::Device, d: &PipelineDesc<'_>) -> wgpu::RenderPipeline
 	})
 }
 
+/// The pipelines `descs` describe, built at once on the interactive pool off
+/// the web. Direct3D 12 compiles a pipeline's shaders with FXC (on the CPU,
+/// WARP included) as it is created, which can take seconds for these large
+/// shaders: one after another on the main thread they held back a Windows
+/// window's first frame by their sum.
+fn pipelines<const N: usize>(
+	device: &wgpu::Device,
+	descs: [PipelineDesc<'_>; N],
+) -> [wgpu::RenderPipeline; N] {
+	#[cfg(not(target_arch = "wasm32"))]
+	{
+		let mut built: [Option<wgpu::RenderPipeline>; N] = [const { None }; N];
+		stencil_thread::pool(Qos::Interactive).scope(|scope| {
+			for (slot, desc) in built.iter_mut().zip(&descs) {
+				scope.spawn(move |_| *slot = Some(pipeline(device, desc)));
+			}
+		});
+		built.map(|built| built.expect("the scope waits for every pipeline"))
+	}
+	#[cfg(target_arch = "wasm32")]
+	descs.map(|desc| pipeline(device, &desc))
+}
+
 fn tex_bind(
 	device: &wgpu::Device,
 	layout: &wgpu::BindGroupLayout,
@@ -751,23 +776,21 @@ impl Raster {
 		);
 		let strip = wgpu::PrimitiveTopology::TriangleStrip;
 		let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
-		let comp = |label: &str, color: wgpu::BlendComponent, pathless: bool| {
-			pipeline(device, &PipelineDesc {
-				label,
-				layout: main_layout,
-				module: &comp_module,
-				vs: if pathless { "vs_comp_flat" } else { "vs_comp" },
-				fs: if pathless { "fs_comp_flat" } else { "fs_comp" },
-				format: TARGET_FORMAT,
-				blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
-				topology: strip,
-				samples,
-				pathless,
-			})
+		let comp = |label, color: wgpu::BlendComponent, pathless: bool| PipelineDesc {
+			label,
+			layout: main_layout,
+			module: &comp_module,
+			vs: if pathless { "vs_comp_flat" } else { "vs_comp" },
+			fs: if pathless { "fs_comp_flat" } else { "fs_comp" },
+			format: TARGET_FORMAT,
+			blend: Some(wgpu::BlendState { color, alpha: wgpu::BlendComponent::OVER }),
+			topology: strip,
+			samples,
+			pathless,
 		};
 		let comp_normal = comp("stencil comp normal", over.color, false);
 		let comp_pathless = comp("stencil comp pathless", over.color, true);
-		let comp_blit = pipeline(device, &PipelineDesc {
+		let comp_blit = PipelineDesc {
 			label: "stencil comp blit",
 			layout: main_layout,
 			module: &comp_module,
@@ -778,7 +801,7 @@ impl Raster {
 			topology: strip,
 			samples,
 			pathless: true,
-		});
+		};
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
 		let comp_multiply = comp(
 			"stencil comp multiply",
@@ -800,19 +823,17 @@ impl Raster {
 			false,
 		);
 		// Destination-out and plus act on alpha like on color.
-		let comp_both = |label: &str, both: wgpu::BlendComponent| {
-			pipeline(device, &PipelineDesc {
-				label,
-				layout: main_layout,
-				module: &comp_module,
-				vs: "vs_comp",
-				fs: "fs_comp",
-				format: TARGET_FORMAT,
-				blend: Some(wgpu::BlendState { color: both, alpha: both }),
-				topology: strip,
-				samples,
-				pathless: false,
-			})
+		let comp_both = |label, both: wgpu::BlendComponent| PipelineDesc {
+			label,
+			layout: main_layout,
+			module: &comp_module,
+			vs: "vs_comp",
+			fs: "fs_comp",
+			format: TARGET_FORMAT,
+			blend: Some(wgpu::BlendState { color: both, alpha: both }),
+			topology: strip,
+			samples,
+			pathless: false,
 		};
 		// Destination-out: Cd*(1-as).
 		let comp_knockout = comp_both("stencil comp destination-out", wgpu::BlendComponent {
@@ -832,45 +853,41 @@ impl Raster {
 			dst_factor: wgpu::BlendFactor::One,
 			operation:  wgpu::BlendOperation::Add,
 		});
-		let prim = |pathless| {
-			pipeline(device, &PipelineDesc {
-				label: if pathless {
-					"stencil prim pathless"
-				} else {
-					"stencil prim"
-				},
-				layout: main_layout,
-				module: &prim_module,
-				vs: "vs_prim",
-				fs: "fs_prim",
-				format: TARGET_FORMAT,
-				blend: Some(over),
-				topology: strip,
-				samples,
-				pathless,
-			})
+		let prim = |pathless| PipelineDesc {
+			label: if pathless {
+				"stencil prim pathless"
+			} else {
+				"stencil prim"
+			},
+			layout: main_layout,
+			module: &prim_module,
+			vs: "vs_prim",
+			fs: "fs_prim",
+			format: TARGET_FORMAT,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			pathless,
 		};
 		let prim_pathless = prim(true);
 		let prim = prim(false);
-		let simple = |label, vs, fs| {
-			pipeline(device, &PipelineDesc {
-				label,
-				layout: main_layout,
-				module: &prim_module,
-				vs,
-				fs,
-				format: TARGET_FORMAT,
-				blend: Some(over),
-				topology: strip,
-				samples,
-				pathless: true,
-			})
+		let simple = |label, vs, fs| PipelineDesc {
+			label,
+			layout: main_layout,
+			module: &prim_module,
+			vs,
+			fs,
+			format: TARGET_FORMAT,
+			blend: Some(over),
+			topology: strip,
+			samples,
+			pathless: true,
 		};
 		let text = simple("stencil text", "vs_prim", "fs_text");
 		let rect = simple("stencil rect", "vs_prim", "fs_rect");
 		let fill = simple("stencil fill", "vs_fill", "fs_fill");
 		let shadow = simple("stencil shadow", "vs_prim", "fs_shadow");
-		let filter = pipeline(device, &PipelineDesc {
+		let filter = PipelineDesc {
 			label: "stencil filter",
 			layout: filter_layout,
 			module: filter_module,
@@ -881,7 +898,40 @@ impl Raster {
 			topology: wgpu::PrimitiveTopology::TriangleList,
 			samples,
 			pathless: false,
-		});
+		};
+		let [
+			prim,
+			prim_pathless,
+			comp_pathless,
+			comp_blit,
+			text,
+			rect,
+			fill,
+			shadow,
+			comp_normal,
+			comp_multiply,
+			comp_screen,
+			comp_knockout,
+			comp_mask,
+			comp_plus,
+			filter,
+		] = pipelines(device, [
+			prim,
+			prim_pathless,
+			comp_pathless,
+			comp_blit,
+			text,
+			rect,
+			fill,
+			shadow,
+			comp_normal,
+			comp_multiply,
+			comp_screen,
+			comp_knockout,
+			comp_mask,
+			comp_plus,
+			filter,
+		]);
 		Self {
 			samples,
 			prim,
