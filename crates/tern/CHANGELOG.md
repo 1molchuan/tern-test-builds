@@ -15,78 +15,84 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Added automatic notification and update prompts when canvas changes are refused due to session daemon version mismatches
-- Added persistent visibility for pane grips and enlarged interaction targets on touch-first clients
-- Tabs can now be dragged and reordered with stylus inputs
-- **Browser profiles**: the chip in a browser block's address bar picks where its cookies and logins live (Shared, the repository, the session, a profile you name, or Private) and clears them; Settings › General › Browser picks where new blocks start (macOS and Linux)
-- Browser blocks: typing in the address field lists the searches Google predicts; ↓ and ↑ pick one, ↵ or a click opens it
+#### Browser blocks
+
+- **Profiles**: the address bar's chip picks where a block keeps cookies and logins (shared, repository, session, a named profile or private) and clears them; Settings › General › Browser sets the default (macOS and Linux)
+- Search suggestions as you type in the address field
 
 #### omp & agent chats
 
-- Charts omp draws can show dashed target lines; hover one to see what it marks
-- Hovering omp's background-jobs pill opens a card with each running job's live chart
+- Charts can show dashed target lines; hover one to see what it marks
+- Hovering the background-jobs pill shows each running job's live chart
 
 #### Canvas blocks
 
-- **Pencil palette**: squeezing Apple Pencil Pro (or a double tap set to show the palette) opens an arc of tools at the pencil, as on iPad: undo, redo, eraser, pen, highlighter, lasso, laser pointer, colors with a color picker and recent colors; tap the active tool for its sizes
-- **Pen types**: Pen, Monoline (an even line) and Fountain pen (thin or broad by direction), in the style panel and the Pencil palette
-- **Hover preview**: a hovering Apple Pencil or tablet pen shows the point it will land on and casts a soft shadow of the tool, leaning the way the pen does
-- **Laser pointer** (K): point things out with a glowing trail that fades a moment after you stop; it never becomes part of the canvas
-- **Lasso** (S): circle ink and shapes to select them, then drag to move them; a tap selects what's under the pen
-- Holding a stroke still now also snaps brackets and curly braces in any direction, hexagons, parallelograms, stars (outlined or drawn point to point), database cylinders (an oval, then a U under it), pills, arcs, curved lines, elbow connectors and double-headed arrows, even drawn loosely; the new shapes are in the Shapes menu too
-- Lines snap even with a flick where the pen landed or lifted
-- While a snapped shape follows the pen, Shift makes it a perfect square, circle or equilateral triangle and turns it in 15° steps
-- Arrows and lines snapped from one shape to another stay attached when the shapes move
+- **Pencil palette**: squeeze Apple Pencil Pro for tools, colors, sizes, undo and redo at the pencil
+- **Pen types**: Pen, Monoline and Fountain pen
+- **Laser pointer** (K): a glowing trail that fades, for pointing things out
+- **Lasso** (S): circle ink and shapes to select and move them
+- A hovering Apple Pencil or tablet pen previews where it will land
+- More shapes snap from hand-drawn strokes: brackets, braces, hexagons, parallelograms, stars, cylinders, pills, arcs, curves, elbow connectors and double-headed arrows; all are in the Shapes menu too
+- Hold Shift while a shape snaps for perfect squares, circles and triangles, turned in 15° steps
+- Snapped arrows and lines stay attached to the shapes they connect
 - Scribble over handwriting to erase it
-- Partial eraser: the eraser's Erases › Partial removes only the ink under it
+- Partial eraser (Erases › Partial) removes only the ink under it
 
 ### Changed
 
-- Refined layout calculations to account for home indicator reach and clearance
-- Browser blocks: text typed in the address field that isn't an address is searched on Google instead of DuckDuckGo
+#### Browser blocks
+
+- Address-field searches go to Google instead of DuckDuckGo
 
 #### Canvas blocks
 
-- The pen draws thinner when light and thicker when firm, evenly, without blobs where strokes start and end
-- Snapped shapes keep about the width of the ink that drew them
+- Pen pressure draws evenly thinner or thicker, with no blobs at stroke ends
+- Snapped shapes keep the width of the ink that drew them
+- Lines snap even with a flick at either end
 
 #### Windows
 
-- Tern's window shows sooner after launch on slower PCs, including with the CPU renderer
-
-### Fixed
-
-- A change the hub refuses (due to version mismatch) now only notifies the user once, instead of continuously, until the hub successfully takes another change from that canvas
-- Browser blocks open plain `http://` sites and dev servers on other machines instead of refusing them as insecure (macOS)
-- Menus too tall for a small window scroll instead of running off its edge
-- A browser block shown on two devices no longer sends both back to Google's cookie consent page (or a sign-in page) after you accept it on one; each device follows the addresses you open, not where the other's page went
-- A page that goes to `about:blank` no longer jumps back to the page before it
-- The native prompt shows the directory, git status and its other segments right away again, instead of `/` for a long while in new tabs after Tern had been running for some time
-- Starting Tern twice at the same moment, or again right after a slow Restart to Update, no longer opens a second Tern with its own window (Windows and Linux)
-
-#### Canvas blocks
-
-- The eraser's circle no longer stays on the canvas after switching tools
-- A shape the session daemon is too old to keep no longer vanishes silently: Tern says so and offers Restart session daemon
-
-#### macOS
-
-- “Fill code” suggestions from Mail and Messages no longer interrupt terminals or chat composers
-
-#### Windows
-
-- Scoop commands and modules, and `starship init` in a PowerShell profile, work in a Tern opened from its installer instead of failing with "Shim: Could not create process" or "untrusted mount point"
-- Ctrl+C stops the running program even when Tern itself was started with Ctrl+C ignored, such as by `start /b tern`
+- The window appears sooner after launch on slower PCs
 
 #### iOS & Android
 
-- Dragging a pane with a finger or Apple Pencil moves it instead of doing nothing; on touch screens split panes always show the grip to drag them by
-- Taps no longer stop working (buttons only light up) after starting to drag a pane, a file or a database table
-- Apple Pencil and other styluses scroll chats, terminals, editors and lists like a finger instead of selecting text
+- Split panes always show a larger drag grip on touch screens
+
+### Fixed
+
+- Menus too tall for the window scroll instead of running off it
+- New tabs no longer show `/` without the native prompt's other segments after Tern has run a while
+- Starting Tern twice at once, or right after Restart to Update, no longer opens a second Tern (Windows and Linux)
+
+#### Browser blocks
+
+- Plain `http://` sites and dev servers on other machines open instead of being refused as insecure (macOS)
+- A block open on two devices no longer sends both back to a consent or sign-in page
+- Pages that go to `about:blank` no longer jump back
+
+#### Canvas blocks
+
+- Shapes an outdated session daemon can't save no longer vanish silently: Tern says so once and offers Restart session daemon
+- The eraser circle no longer lingers after switching tools
+
+#### macOS
+
+- Mail and Messages "Fill code" suggestions no longer interrupt terminals and chat composers
+
+#### Windows
+
+- Scoop and `starship init` in a PowerShell profile work when Tern is opened from its installer
+- Ctrl+C stops programs even when Tern was started with Ctrl+C ignored (`start /b tern`)
+
+#### iOS & Android
+
+- Panes drag with a finger or stylus, and tabs with a stylus, instead of doing nothing
+- Taps keep working after starting to drag a pane, file or table
+- Styluses scroll chats, terminals, editors and lists instead of selecting text
 
 #### iPad
 
-- The window reaches the bottom of the screen instead of leaving an empty strip above the home indicator
+- The window reaches the bottom of the screen instead of leaving a strip above the home indicator
 
 ## 0.9.4
 
