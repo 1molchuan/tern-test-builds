@@ -931,12 +931,6 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		#[cfg(unix)]
 		stencil_platform::signal::catch(&STOP_SIGNALS)?;
 	}
-	// Pane programs inherit whether Ctrl+C is ignored; one a launcher left
-	// ignored would make ConPTY's Ctrl+C stop none of them.
-	#[cfg(windows)]
-	if process && let Err(error) = stencil_platform::console::heed_ctrl_c() {
-		tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
-	}
 	if let Some(dir) = profile::blob_cache() {
 		stencil_thread::Builder::new("tern-daemon-prune", stencil_thread::Qos::Background)
 			.spawn(move || {

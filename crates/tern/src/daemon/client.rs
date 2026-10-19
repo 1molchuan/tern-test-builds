@@ -4766,8 +4766,9 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		use std::os::windows::process::CommandExt as _;
 
 		use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
-		// No new process group: it disables Ctrl+C for the daemon and every
-		// pane program it starts, so ConPTY's Ctrl+C would stop nothing.
+		// No new process group: it would start the daemon ignoring Ctrl+C,
+		// which each pane spawn has to undo for its program
+		// (`stencil_platform::console::heed_ctrl_c`).
 		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
 	}
 	command

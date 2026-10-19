@@ -183,8 +183,8 @@ pub fn attach_parent() {
 /// Lets Ctrl+C reach this process and the console programs it starts again.
 ///
 /// Whether a process ignores Ctrl+C is inherited, and a launcher may have
-/// left it on; the session daemon clears it so a Ctrl+C typed in a pane
-/// (through `ConPTY`) stops the programs there.
+/// left it on; a pane's spawn (`stencil_term`, on `ConPTY`) clears it so a
+/// Ctrl+C typed in the pane stops the programs there.
 ///
 /// # Errors
 /// When the system refuses (the process has no console to speak of).

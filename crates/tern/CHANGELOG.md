@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Scoop commands and modules, and `starship init` in a PowerShell profile, work in a Tern opened from its installer instead of failing with "Shim: Could not create process" or "untrusted mount point"
+- Ctrl+C stops the running program even when Tern itself was started with Ctrl+C ignored, such as by `start /b tern`
 
 #### iOS & Android
 

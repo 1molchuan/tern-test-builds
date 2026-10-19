@@ -83,6 +83,12 @@ impl Local {
 		for (key, value) in spawn.env {
 			command.env(key, value);
 		}
+		// The program inherits whether this process ignores Ctrl+C; one a
+		// launcher left ignoring it (a new process group, `start /b`) would
+		// make the pseudoconsole's Ctrl+C stop nothing here.
+		if let Err(error) = stencil_platform::console::heed_ctrl_c() {
+			tracing::warn!(%error, "cannot stop ignoring Ctrl+C");
+		}
 		let child = pair.slave.spawn_command(command).map_err(|e| {
 			tracing::warn!(program = spawn.program, error = %e, "cannot spawn pty program");
 			TermError::Spawn { program: spawn.program.to_owned(), reason: e.to_string() }
