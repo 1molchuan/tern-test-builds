@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - A browser block shown on two devices no longer sends both back to Google's cookie consent page (or a sign-in page) after you accept it on one; each device follows the addresses you open, not where the other's page went
 - A page that goes to `about:blank` no longer jumps back to the page before it
 - The native prompt shows the directory, git status and its other segments right away again, instead of `/` for a long while in new tabs after Tern had been running for some time
+- Starting Tern twice at the same moment, or again right after a slow Restart to Update, no longer opens a second Tern with its own window (Windows and Linux)
 
 #### Canvas blocks
 

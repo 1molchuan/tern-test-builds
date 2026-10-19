@@ -7,8 +7,11 @@
 //! The handoff is a Unix-domain socket in the temporary directory (macOS,
 //! and Windows since 10 1803): a launch that can connect is a second
 //! instance and writes its working directory and arguments, NUL-separated;
-//! one that cannot binds the socket and becomes the primary. The web has one
-//! instance per page.
+//! one that cannot takes the lock file beside it, which the primary holds
+//! for as long as it runs, then binds the socket and becomes the primary.
+//! Of launches starting together, which all find nobody listening, the lock
+//! picks the one that binds; the others hand over to it once it listens.
+//! The web has one instance per page.
 
 use std::{env, path::PathBuf};
 
@@ -51,6 +54,17 @@ static INBOX: Mutex<Inbox> = Mutex::new(Inbox { pending: Vec::new(), wake: None 
 pub fn single_instance(id: &str, args: Vec<String>) -> bool {
 	let launch = Forwarded { args, cwd: env::current_dir().unwrap_or_default() };
 	imp::claim(id, &launch)
+}
+
+/// Makes this process the primary instance of lock `id` (see
+/// [`single_instance`]) without forwarding a launch; whether it became it.
+///
+/// For a process that runs either way, such as an app's restart started
+/// while the instance it replaces still quits: call it once that one exited.
+/// False when another process is the primary, and where no lock can be taken.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn claim_instance(id: &str) -> bool {
+	imp::take_over(id)
 }
 
 /// Registers the host's main-thread waker; any launch already forwarded
@@ -108,13 +122,28 @@ mod imp {
 	#[cfg(windows)]
 	use std::os::windows::net::{UnixListener, UnixStream};
 	use std::{
-		io::{Read, Write},
-		path::PathBuf,
+		fs::{File, TryLockError},
+		io::{self, Read, Write},
+		path::{Path, PathBuf},
+		time::{Duration, Instant},
 	};
 
+	use parking_lot::Mutex;
 	use stencil_thread::{Builder, Qos};
 
 	use super::{Forwarded, decode, deliver, encode};
+
+	/// How long a launch that finds the lock held but nobody listening
+	/// waits for its holder, which binds the socket right after it locks.
+	const LISTEN_WAIT: Duration = Duration::from_secs(3);
+
+	/// How often that launch tries the socket meanwhile.
+	const LISTEN_POLL: Duration = Duration::from_millis(10);
+
+	/// The lock files of the locks this process holds as the primary
+	/// instance, open for as long as it runs: the system lets them go as it
+	/// exits.
+	static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
 
 	/// The socket of lock `id` in the temporary directory.
 	fn socket(id: &str) -> PathBuf {
@@ -140,7 +169,7 @@ mod imp {
 	/// `--open-url`/`--open-file` arguments
 	/// ([`launch_opens`](crate::mac::associations::launch_opens), which
 	/// returns at once for unbundled processes).
-	fn forward(path: &PathBuf, launch: &Forwarded) -> bool {
+	fn forward(path: &Path, launch: &Forwarded) -> bool {
 		let Ok(mut stream) = UnixStream::connect(path) else {
 			return false;
 		};
@@ -170,24 +199,95 @@ mod imp {
 		}
 	}
 
+	/// The lock file beside socket `path`, which the primary instance holds
+	/// for as long as it runs.
+	fn lock_file(path: &Path) -> io::Result<File> {
+		File::options()
+			.write(true)
+			.create(true)
+			.truncate(false)
+			.open(path.with_extension("lock"))
+	}
+
 	/// See [`super::single_instance`].
 	pub fn claim(id: &str, launch: &Forwarded) -> bool {
 		let path = socket(id);
 		if forward(&path, launch) {
 			return false;
 		}
-		// Nobody answered: a stale socket from a crashed primary, or none.
-		let _ = std::fs::remove_file(&path);
-		let listener = match UnixListener::bind(&path) {
-			Ok(listener) => listener,
-			// Another launch won the race to bind: hand over to it.
-			Err(_) if forward(&path, launch) => return false,
-			// No lock possible (unwritable temp dir): run unlocked.
+		// Nobody answered: none runs, or the socket is one a primary left.
+		// Launches starting together all get here (removing and binding the
+		// socket each, two would both listen, one of them at a path that is
+		// gone); the lock picks the one that binds.
+		let held = match lock_file(&path) {
+			Ok(file) => {
+				let deadline = Instant::now() + LISTEN_WAIT;
+				loop {
+					match file.try_lock() {
+						Ok(()) => break Some(file),
+						Err(TryLockError::WouldBlock) => {},
+						Err(TryLockError::Error(error)) => {
+							tracing::warn!(
+								error = %error,
+								"cannot take the instance lock, claiming without it"
+							);
+							break None;
+						},
+					}
+					// Another launch holds it and binds right after: hand
+					// over to it once it listens.
+					if forward(&path, launch) {
+						return false;
+					}
+					if Instant::now() >= deadline {
+						tracing::warn!("the instance lock is held but nobody listens, running unlocked");
+						return true;
+					}
+					std::thread::sleep(LISTEN_POLL);
+				}
+			},
+			// An unwritable temporary directory.
 			Err(error) => {
-				tracing::warn!(error = %error, "cannot bind the instance socket, running unlocked");
-				return true;
+				tracing::warn!(error = %error, "cannot open the instance lock, claiming without it");
+				None
 			},
 		};
+		if listen(&path, held) {
+			return true;
+		}
+		// An older build's primary binds without the lock: hand over to one
+		// that did meanwhile, else run unlocked.
+		!forward(&path, launch)
+	}
+
+	/// See [`super::claim_instance`].
+	pub fn take_over(id: &str) -> bool {
+		let path = socket(id);
+		match lock_file(&path).map(|file| file.try_lock().map(|()| file)) {
+			Ok(Ok(file)) => listen(&path, Some(file)),
+			Ok(Err(TryLockError::WouldBlock)) => false,
+			Ok(Err(TryLockError::Error(error))) | Err(error) => {
+				tracing::warn!(error = %error, "cannot take the instance lock");
+				false
+			},
+		}
+	}
+
+	/// Makes this process the primary instance at socket `path`, holding
+	/// `lock` (the lock file it took; `None` where none can be) from now on:
+	/// removes the socket a primary left (nothing removes it as one exits),
+	/// binds it and delivers the launches forwarded to it from a thread of
+	/// its own. Whether it listens; the lock is let go when it does not.
+	fn listen(path: &Path, lock: Option<File>) -> bool {
+		let _ = std::fs::remove_file(path);
+		let listener = match UnixListener::bind(path) {
+			Ok(listener) => listener,
+			Err(error) => {
+				tracing::warn!(error = %error, "cannot bind the instance socket");
+				return false;
+			},
+		};
+		HELD.lock().extend(lock);
 		tracing::debug!("single instance acquired");
 		// Without the thread later launches still find the socket and exit;
 		// they are just not delivered, like a primary busy forever.
@@ -252,5 +352,36 @@ mod tests {
 			std::thread::sleep(std::time::Duration::from_millis(5));
 		}
 		assert_eq!(take(), vec![launch]);
+	}
+
+	/// Of launches claiming together, all finding nobody listening, one
+	/// becomes the primary: each primary opens a window of its own.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn launches_claiming_together_make_one_primary() {
+		const LAUNCHES: usize = 8;
+		let id = format!("so.stencil.test-race-{}", std::process::id());
+		let start = std::sync::Arc::new(std::sync::Barrier::new(LAUNCHES));
+		#[expect(
+			clippy::needless_collect,
+			reason = "every launch must start before any is joined: the barrier waits for all"
+		)]
+		let claims: Vec<_> = (0..LAUNCHES)
+			.map(|_| {
+				let (id, start) = (id.clone(), std::sync::Arc::clone(&start));
+				stencil_thread::Builder::new("test-claim", stencil_thread::Qos::User)
+					.spawn(move || {
+						start.wait();
+						imp::take_over(&id)
+					})
+					.expect("spawn")
+			})
+			.collect();
+		let primaries = claims
+			.into_iter()
+			.map(|claim| claim.join().expect("claim"))
+			.filter(|&primary| primary)
+			.count();
+		assert_eq!(primaries, 1);
 	}
 }

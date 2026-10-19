@@ -1116,8 +1116,10 @@ fn open_file(
 const TYPED_FLAG: &str = "--typed";
 
 /// Hands this window launch to the Tern already running for this user's
-/// session daemon; whether one took it (this process then exits). Else
-/// this process takes the launches that follow (`second_launch`).
+/// session daemon; whether one took it (this process then exits).
+///
+/// Else this process takes the launches that follow (`second_launch`), as
+/// does a restart's Tern once the Tern it replaces exited ([`take_over`]).
 ///
 /// Windows and Linux start the executable for every launch (the Start menu,
 /// the taskbar, desktop launchers, a typed `tern`), so a launch while Tern
@@ -1130,19 +1132,44 @@ const TYPED_FLAG: &str = "--typed";
 #[cfg(any(windows, target_os = "linux"))]
 pub fn hand_over() -> bool {
 	let mut args: Vec<String> = std::env::args().skip(1).collect();
-	let own = exec_argv(args.clone())
-		.iter()
-		.any(|arg| matches!(arg.as_str(), "--control" | "--out" | "--exit-after-first-frame"));
-	if own {
-		return false;
-	}
-	let Some(socket) = crate::daemon::socket_path() else {
+	let Some(lock) = instance_lock(&args) else {
 		return false;
 	};
 	if typed() {
 		args.insert(0, TYPED_FLAG.to_owned());
 	}
-	!stencil_platform::single_instance(&instance_id(&socket), args)
+	!stencil_platform::single_instance(&lock, args)
+}
+
+/// Has this restart's Tern take the launches that follow once the Tern it
+/// replaces exited, unless one of them became the running Tern meanwhile.
+///
+/// Without it each would open a process and window of its own.
+/// `update::after_predecessor` calls it once that Tern exited: [`hand_over`]
+/// would hand this launch to the quitting Tern, where it would vanish.
+#[cfg(any(windows, target_os = "linux"))]
+pub fn take_over() {
+	let args: Vec<String> = std::env::args().skip(1).collect();
+	if let Some(lock) = instance_lock(&args)
+		&& stencil_platform::claim_instance(&lock)
+	{
+		tracing::info!("took over the launches of the Tern this restart replaced");
+	}
+}
+
+/// The single-instance lock window launch `args` takes part in
+/// ([`hand_over`]): none for launches for automation and measurement
+/// (`--control`, `--out`, `--exit-after-first-frame`) or without a daemon
+/// socket.
+#[cfg(any(windows, target_os = "linux"))]
+fn instance_lock(args: &[String]) -> Option<String> {
+	let own = exec_argv(args.to_vec())
+		.iter()
+		.any(|arg| matches!(arg.as_str(), "--control" | "--out" | "--exit-after-first-frame"));
+	if own {
+		return None;
+	}
+	crate::daemon::socket_path().map(|socket| instance_id(&socket))
 }
 
 /// The single-instance lock of the Terns using the daemon on `socket`

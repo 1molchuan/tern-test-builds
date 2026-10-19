@@ -197,14 +197,18 @@ fn main() -> ExitCode {
 				}
 				let alone = stencil_tern::update::await_predecessor();
 				// A window launch while Tern runs goes to that Tern. A restart
-				// whose predecessor is still quitting runs unclaimed: that one
-				// would take its launch and vanish.
+				// whose predecessor is still quitting takes the launches that
+				// follow once that one exited: it would take this launch and
+				// vanish.
 				#[cfg(any(windows, target_os = "linux"))]
-				if alone
-					&& !command.as_deref().is_some_and(is_command_line)
-					&& stencil_tern::view::world::hand_over()
-				{
-					return ExitCode::SUCCESS;
+				if !command.as_deref().is_some_and(is_command_line) {
+					if alone {
+						if stencil_tern::view::world::hand_over() {
+							return ExitCode::SUCCESS;
+						}
+					} else {
+						stencil_tern::update::after_predecessor(stencil_tern::view::world::take_over);
+					}
 				}
 				#[cfg(not(any(windows, target_os = "linux")))]
 				let _ = alone;

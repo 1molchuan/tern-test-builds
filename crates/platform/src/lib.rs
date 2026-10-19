@@ -381,6 +381,8 @@ pub use input::{
 	Cursor, EditCommand, Event, Key, Modifiers, MouseButton, PencilAction, PencilGesture, Pointer,
 	PointerKind, PointerSample, ScrollPhase, SwipeDirection, keyboard_layout, vk::us_physical,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use instance::claim_instance;
 pub use instance::single_instance;
 #[cfg(target_os = "ios")]
 pub use ios::{Host, Proxy, RowKey};

@@ -1754,7 +1754,8 @@ pub fn superseded() -> bool {
 /// the wait opens anyway.
 ///
 /// Returns whether that Tern is gone (or there was none), so this one may
-/// take over its launches (`view::world::hand_over`).
+/// take over its launches (`view::world::hand_over`); else it does once
+/// that one exits ([`after_predecessor`]).
 pub fn await_predecessor() -> bool {
 	let Some(&Some(pid)) = RESTARTED_FROM.get() else {
 		return true;
@@ -1765,6 +1766,26 @@ pub fn await_predecessor() -> bool {
 		tracing::warn!(pid, "the Tern this restart replaces is still running");
 	}
 	gone
+}
+
+/// Runs `then` on a thread of its own once the Tern that restarted into
+/// this process has exited, however long that takes after
+/// [`await_predecessor`] gave up waiting (at once for a Tern nobody
+/// restarted).
+pub fn after_predecessor(then: impl FnOnce() + Send + 'static) {
+	let Some(&Some(pid)) = RESTARTED_FROM.get() else {
+		then();
+		return;
+	};
+	let spawned = stencil_thread::Builder::new("tern-predecessor", stencil_thread::Qos::Background)
+		.spawn(move || {
+			while !stencil_platform::process::exited_within(pid, Duration::from_hours(1)) {}
+			tracing::info!(pid, "the Tern this restart replaces exited");
+			then();
+		});
+	if let Err(error) = spawned {
+		tracing::warn!(error = %error, "cannot wait for the Tern this restart replaces");
+	}
 }
 
 /// Claims the restart `key` names in `dir` at `now`: true for the first
