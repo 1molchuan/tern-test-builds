@@ -67,6 +67,13 @@ WizardStyle=modern
 ChangesEnvironment=yes
 ; Running Terns keep going: their files are renamed aside (PrepareToInstall).
 CloseApplications=no
+; No RedirectionGuard (Inno Setup 6.7 enables it by default): it rides on the
+; process token, so the Tern "Open Tern" starts would pass it to its session
+; daemon and every shell there, which then can't follow junctions the user
+; made (Scoop's apps\<app>\current: "Shim: Could not create process",
+; "untrusted mount point", error 448). A per-user install guards nothing
+; with it: Setup has no rights the user lacks.
+RedirectionGuard=no
 
 [Tasks]
 Name: "addtopath"; Description: "Add the tern command to PATH (new terminals)"

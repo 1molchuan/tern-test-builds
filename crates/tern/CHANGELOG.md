@@ -68,6 +68,10 @@ versions (`src/changelog.rs`).
 
 - “Fill code” suggestions from Mail and Messages no longer interrupt terminals or chat composers
 
+#### Windows
+
+- Scoop commands and modules, and `starship init` in a PowerShell profile, work in a Tern opened from its installer instead of failing with "Shim: Could not create process" or "untrusted mount point"
+
 #### iOS & Android
 
 - Dragging a pane with a finger or Apple Pencil moves it instead of doing nothing; on touch screens split panes always show the grip to drag them by
