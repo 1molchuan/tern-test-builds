@@ -48,7 +48,8 @@ impl Facts {
 	/// The facts of `state` and `values` for a screen in directory `cwd` (its
 	/// OSC 7 path; empty when unknown): values computed for another directory
 	/// lose what depends on it, and the directory comes from `cwd` and the
-	/// shell's `HOME` instead. Returns the generic segments to draw too.
+	/// shell's `HOME` instead, as it does while the values have none. Returns
+	/// the generic segments to draw too.
 	pub(crate) fn new(
 		state: &ShellState,
 		values: &Values,
@@ -56,9 +57,16 @@ impl Facts {
 	) -> (Self, BTreeMap<String, Vec<Generic>>) {
 		let core = &values.core;
 		let fresh = cwd.is_empty() || same_dir(&values.cwd, cwd);
+		let dir = match &core.dir {
+			Some(dir) if fresh => dir.clone(),
+			_ => {
+				let cwd = if cwd.is_empty() { &values.cwd } else { cwd };
+				dir_of(cwd, state.env.get("HOME").map(String::as_str))
+			},
+		};
 		let mut facts = Self {
 			os: core.os.clone(),
-			dir: core.dir.clone(),
+			dir,
 			vcs: core.vcs.clone(),
 			status: i64::from(state.status),
 			pipestatus: state.pipestatus.iter().map(|&s| i64::from(s)).collect(),
@@ -78,7 +86,6 @@ impl Facts {
 		facts.context.root |= state.uid == Some(0);
 		let mut extra = values.extra.clone();
 		if !fresh {
-			facts.dir = dir_of(cwd, state.env.get("HOME").map(String::as_str));
 			facts.vcs = None;
 			facts.node.clear();
 			facts.go.clear();

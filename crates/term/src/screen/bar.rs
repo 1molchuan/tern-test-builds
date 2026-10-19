@@ -1042,7 +1042,7 @@ mod tests {
 	/// `values` computed in `dir`, with git on branch `branch`.
 	fn values(dir: &str, branch: &str) -> Arc<Values> {
 		let mut values = Values { cwd: dir.into(), ..Values::default() };
-		values.core.dir = crate::prompt_bar::model::Dir {
+		values.core.dir = Some(crate::prompt_bar::model::Dir {
 			root: "~".into(),
 			parts: dir
 				.trim_start_matches("/home/u/")
@@ -1050,7 +1050,7 @@ mod tests {
 				.map(String::from)
 				.collect(),
 			..Default::default()
-		};
+		});
 		values.core.vcs =
 			Some(crate::prompt_bar::model::Vcs { branch: branch.into(), ..Default::default() });
 		Arc::new(values)
@@ -1119,6 +1119,9 @@ mod tests {
 		assert!(live(&s).contains("main"));
 		s.feed(format!("cd b\r\n{C}\r\n{}{}", cwd("/home/u/b"), prompt(&state(0))).as_bytes());
 		assert!(live(&s).contains("~/b") && !live(&s).contains("main"), "{}", live(&s));
+		// Values for this directory before its directory is computed: the path.
+		s.set_prompt_values(Arc::new(Values { cwd: "/home/u/b".into(), ..Values::default() }));
+		assert!(live(&s).contains("~/b"), "{}", live(&s));
 		s.set_prompt_values(values("/home/u/b", "dev"));
 		assert!(live(&s).contains("dev"), "{}", live(&s));
 		// The directory changes while up (`cd` in a widget): it follows.

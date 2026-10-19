@@ -196,6 +196,51 @@ fn panes_with_identical_inputs_share_one_computation() {
 }
 
 #[test]
+fn slow_segments_leave_a_worker_for_the_rest_after_heavy_use() {
+	static CHURNED: AtomicUsize = AtomicUsize::new(0);
+	static GATE: Gate = Gate::new();
+	static CHURN: Probe = Probe {
+		name:    "churn",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |_| {
+			CHURNED.fetch_add(1, Ordering::SeqCst);
+			Out::Hidden
+		},
+	};
+	static SLOW: Probe = Probe {
+		name:    "slow",
+		watch:   Watch { cwd: true, ..Watch::NONE },
+		compute: |_| {
+			GATE.pass();
+			Out::Hidden
+		},
+	};
+	static FAST: Probe = Probe { name: "fast", watch: Watch::NONE, compute: |_| text("here") };
+	let (engine, wakes) = engine(vec![&CHURN, &SLOW, &FAST]);
+	// Heavy use: bursts of jobs, as prompts in many panes queue them.
+	for pane in 0..16 {
+		engine.open(pane, vec!["churn".into()]);
+	}
+	for round in 0..1000 {
+		for pane in 0..16 {
+			engine.observe(pane, Path::new(&format!("/{pane}/{round}")), &state(), true);
+		}
+		thread::sleep(Duration::from_micros(100));
+	}
+	wait_count(&CHURNED, 16 * 1000);
+	// Every worker but one blocks; the last one still computes.
+	for (pane, dir) in (100..).zip(0..WORKERS - 1) {
+		engine.open(pane, vec!["slow".into()]);
+		engine.observe(pane, Path::new(&format!("/slow/{dir}")), &state(), true);
+	}
+	engine.open(200, vec!["fast".into()]);
+	engine.observe(200, Path::new("/"), &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 200, &mut seen, |v| text_of(v, "fast") == Some("here"));
+	GATE.open();
+}
+
+#[test]
 fn results_for_a_previous_directory_are_dropped() {
 	static GATE: Gate = Gate::new();
 	static STARTED: AtomicUsize = AtomicUsize::new(0);

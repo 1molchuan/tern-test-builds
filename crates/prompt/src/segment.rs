@@ -126,7 +126,7 @@ impl CoreFact {
 	pub fn apply(self, core: &mut Core) {
 		match self {
 			Self::Os(v) => core.os = v,
-			Self::Dir(v) => core.dir = v,
+			Self::Dir(v) => core.dir = Some(v),
 			Self::Vcs(v) => core.vcs = v,
 			Self::Direnv(v) => core.direnv = v,
 			Self::Venv(v) => core.venv = v,
@@ -143,7 +143,7 @@ impl CoreFact {
 	pub fn clear(&self, core: &mut Core) {
 		match self {
 			Self::Os(_) => core.os = String::new(),
-			Self::Dir(_) => core.dir = Dir::default(),
+			Self::Dir(_) => core.dir = None,
 			Self::Vcs(_) => core.vcs = None,
 			Self::Direnv(_) => core.direnv = false,
 			Self::Venv(_) => core.venv = String::new(),

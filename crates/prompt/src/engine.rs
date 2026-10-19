@@ -29,7 +29,7 @@ use std::{
 	time::{Duration, Instant, SystemTime},
 };
 
-use flume::select::SelectError;
+use flume::RecvTimeoutError;
 use parking_lot::Mutex;
 use stencil_term::{ShellState, Values};
 use stencil_thread::{Builder, Qos, Wake};
@@ -57,11 +57,10 @@ const WATCH_LATENCY: Duration = Duration::from_millis(50);
 
 /// Drives the segments for every pane.
 pub struct Engine {
+	/// The only lasting strong reference: the engine's threads hold it weakly,
+	/// so dropping the engine drops the job and timer senders and the threads
+	/// end (leaving queued jobs and timers).
 	shared: Arc<Shared>,
-	/// Never sent on: dropping it with the engine disconnects the threads'
-	/// stop receivers, so the workers and the timer thread end (leaving queued
-	/// jobs and timers) and the rest goes with them.
-	_stop:  flume::Sender<()>,
 }
 
 /// What the engine's threads share.
@@ -237,7 +236,6 @@ impl Engine {
 			.collect();
 		let (jobs, job_rx) = flume::unbounded();
 		let (timers, timer_rx) = flume::unbounded();
-		let (stop, stopped) = flume::bounded::<()>(0);
 		#[cfg_attr(
 			not(any(target_os = "macos", target_os = "linux", windows)),
 			expect(unused_variables, reason = "no file watch here")
@@ -267,13 +265,13 @@ impl Engine {
 			},
 		});
 		for i in 0..WORKERS {
-			let (shared, rx, stopped) = (Arc::clone(&shared), job_rx.clone(), stopped.clone());
+			let (shared, rx) = (Arc::downgrade(&shared), job_rx.clone());
 			let spawned = Builder::new(format!("prompt-worker-{i}"), Qos::User).spawn(move || {
-				// `stopped` first: a stop wins over queued work.
-				while let Some(key) = flume::Selector::new()
-					.recv(&stopped, |_| None)
-					.recv(&rx, Result::ok)
-					.wait()
+				// A plain `recv`, never a `flume::Selector`: a selector woken
+				// for a job another worker took first waits on, unregistered,
+				// and that worker never takes a job again.
+				while let Ok(key) = rx.recv()
+					&& let Some(shared) = shared.upgrade()
 				{
 					shared.work(key);
 				}
@@ -282,13 +280,13 @@ impl Engine {
 				tracing::error!(error = %error, "prompt segments: cannot start a worker");
 			}
 		}
-		let timer_shared = Arc::clone(&shared);
+		let timer_shared = Arc::downgrade(&shared);
 		let spawned = Builder::new("prompt-timers", Qos::User)
-			.spawn(move || timer_shared.run_timers(&timer_rx, &stopped));
+			.spawn(move || Shared::run_timers(&timer_shared, &timer_rx));
 		if let Err(error) = spawned {
 			tracing::error!(error = %error, "prompt segments: cannot start the timers");
 		}
-		Self { shared, _stop: stop }
+		Self { shared }
 	}
 
 	/// The environment variable names shells must report (`TERN_PROMPT_ENV`,
@@ -715,28 +713,30 @@ impl Shared {
 		}
 	}
 
-	/// The timer thread: fires timers at their deadlines until `stopped`
-	/// disconnects.
-	fn run_timers(&self, rx: &flume::Receiver<(Instant, Timer)>, stopped: &flume::Receiver<()>) {
+	/// The timer thread: fires timers at their deadlines until the engine
+	/// goes (and its timer sender with it).
+	fn run_timers(weak: &Weak<Self>, rx: &flume::Receiver<(Instant, Timer)>) {
 		let mut heap: BinaryHeap<std::cmp::Reverse<(Instant, Timer)>> = BinaryHeap::new();
 		loop {
 			let now = Instant::now();
 			while heap.peek().is_some_and(|t| t.0.0 <= now) {
 				if let Some(std::cmp::Reverse((_, timer))) = heap.pop() {
-					self.fire(timer);
+					let Some(shared) = weak.upgrade() else {
+						return;
+					};
+					shared.fire(timer);
 				}
 			}
-			let select = flume::Selector::new()
-				.recv(stopped, |_| None)
-				.recv(rx, Result::ok);
 			let woke = match heap.peek() {
-				Some(next) => select.wait_deadline(next.0.0),
-				None => Ok(select.wait()),
+				Some(next) => rx.recv_deadline(next.0.0),
+				None => rx
+					.recv()
+					.map_err(|flume::RecvError::Disconnected| RecvTimeoutError::Disconnected),
 			};
 			match woke {
-				Ok(Some(timer)) => heap.push(std::cmp::Reverse(timer)),
-				Ok(None) => return,
-				Err(SelectError::Timeout) => {},
+				Ok(timer) => heap.push(std::cmp::Reverse(timer)),
+				Err(RecvTimeoutError::Timeout) => {},
+				Err(RecvTimeoutError::Disconnected) => return,
 			}
 		}
 	}

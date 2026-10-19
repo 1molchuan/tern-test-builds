@@ -67,8 +67,10 @@ pub struct Values {
 pub struct Core {
 	/// `macos`, `windows`, a BSD, `android`, or Linux's `/etc/os-release` ID.
 	pub os:      String,
-	/// The working directory.
-	pub dir:     Dir,
+	/// The working directory; `None` while it computes (bars draw the path
+	/// alone then). Left out rather than `null`: older readers take a `Dir`.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub dir:     Option<Dir>,
 	/// The git work tree the directory is in.
 	pub vcs:     Option<Vcs>,
 	/// direnv is active.
@@ -168,13 +170,13 @@ pub fn sample() -> (ShellState, Values) {
 	let parts = ["work", "stencil", "crates", "termview"].map(String::from);
 	let core = Core {
 		os: String::from("macos"),
-		dir: Dir {
+		dir: Some(Dir {
 			root: String::from("~"),
 			parts: parts.to_vec(),
 			anchors: vec![1, 3],
 			repo: Some(1),
 			..Dir::default()
-		},
+		}),
 		vcs: Some(Vcs {
 			branch: String::from("main"),
 			commit: String::from("4f1c2d9e8b7a6f5e4d3c2b1a09f8e7d6c5b4a392"),

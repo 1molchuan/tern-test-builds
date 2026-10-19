@@ -236,9 +236,10 @@ fn pick_bar(config: &PromptConfig, pick: &Pick, dark: Look) -> PromptBar {
 		state.status = 0;
 		state.pipestatus.clear();
 	}
-	if part != Part::Dir {
-		// A short directory leaves room for the part to show.
-		let dir = &mut values.core.dir;
+	// A short directory leaves room for the part to show.
+	if part != Part::Dir
+		&& let Some(dir) = &mut values.core.dir
+	{
 		dir.parts.truncate(1);
 		dir.anchors.clear();
 		dir.repo = None;
