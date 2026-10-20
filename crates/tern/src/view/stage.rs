@@ -1565,6 +1565,7 @@ pub fn sync(app: &mut Tern) {
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
+		padding: settings.padding(),
 		line_height: settings.line_height(font),
 		smooth_scroll: settings.smooth_scroll,
 		option_as_alt: settings.option_as_alt.alt(),
@@ -1582,6 +1583,10 @@ pub fn sync(app: &mut Tern) {
 	let shown = super::surface::Cx::of(app, true);
 	let mut unfloated = Vec::new();
 	let Tern { ui, session, stage, pip, .. } = app;
+	// The rows' room off the stage's foot, for what clears the home
+	// indicator (stage.css).
+	ui.style(stage.root)
+		.var("--tn-pad-y", Length::Px(grid_options.padding.1));
 	let window_focused = session.window_focused;
 	for view in &mut stage.panes {
 		// A pane on its way out of sight (zooming in) shows until the

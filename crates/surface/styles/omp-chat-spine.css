@@ -1445,6 +1445,7 @@
 	--ov-r: 10px;
 	--ov-y: 14px;
 	--ov-face: var(--sp-panel);
+	--ov-frost: none;
 }
 .sf-chat-spine .sf-overlay[data-role^='omp.overlay.'] .sf-ov-head {
 	min-height: 44px;
@@ -3023,6 +3024,7 @@
 .sf-chat-spine .sf-prefs .pf-editor > .sf-col {
 	--ov-r: 10px;
 	--ov-face: var(--tv-bg, var(--panel));
+	--ov-frost: none;
 	border-radius: var(--ov-r);
 	background: var(--ov-face);
 	-webkit-backdrop-filter: none;

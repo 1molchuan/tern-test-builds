@@ -613,7 +613,6 @@ pub fn terminal(app: &mut Tern) {
 	security(app);
 
 	let sec = section(app, "Built in");
-	let (x, y) = profile::GRID.padding;
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
 		("Fonts after yours", faces),
@@ -621,7 +620,6 @@ pub fn terminal(app: &mut Tern) {
 			"Row height",
 			format!("{} × the font size, then Appearance › Line height", profile::GRID.line_height),
 		),
-		("Padding", format!("{x} × {y} px")),
 		(
 			"Bold text",
 			String::from(if profile::GRID.bold_is_bright {

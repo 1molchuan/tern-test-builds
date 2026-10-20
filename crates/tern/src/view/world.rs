@@ -137,6 +137,9 @@ pub enum World {
 	/// (`2`, `-1`, `20%`).
 	#[op("adjust-cell-height {height}")]
 	CellHeight(CellAdjust),
+	/// Sets Padding: the grid's room across and down (px; one value: both).
+	#[op("padding {x} [{y}]")]
+	Padding(u8, Option<u8>),
 	/// Sets the UI font (none or empty: the built-in face).
 	#[op("ui-font [{families}]")]
 	UiFont(Option<String>),
@@ -513,6 +516,12 @@ impl scenario::World for World {
 			},
 			Self::CellHeight(adjust) => {
 				s.settings.adjust_cell_height = *adjust;
+				s.save_settings();
+			},
+			Self::Padding(x, y) => {
+				s.settings.padding_x = *x;
+				s.settings.padding_y = y.unwrap_or(*x);
+				s.settings.clamp();
 				s.save_settings();
 			},
 			Self::UiFont(families) => {

@@ -18,7 +18,8 @@ use stencil_kit::{
 	caret::{CaretShape, Pulse, Trail},
 	focus,
 	prefs::{
-		Get, Set, Steps, actions, section, segmented, stack, stepper, stepper_input, switch, text,
+		Get, Set, Steps, actions, row, section, segmented, stack, stepper, stepper_input, switch,
+		text,
 	},
 };
 use stencil_surface::{Chat, view::TAB_WIDTH};
@@ -31,9 +32,10 @@ use super::Tern;
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		CellAdjust, ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_WEIGHT, Density, DiffLayout,
-		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, Material, PaneHeaders,
-		PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
+		CellAdjust, ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
+		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_PADDING, Material,
+		PaneHeaders, PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
+		WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 };
@@ -45,6 +47,9 @@ const COLUMNS: usize = 3;
 /// alone.
 const SIZES: Steps =
 	Steps { min: FONT_RANGE.0 as i64, max: FONT_RANGE.1 as i64, step: 1, unit: "", zero: None };
+
+/// The Padding row's px, each axis.
+const PADDING: Steps = Steps { min: 0, max: MAX_PADDING as i64, step: 2, unit: "px", zero: None };
 
 /// The Line height row's hint while its value reads.
 const LINE_HEIGHT_HINT: &str = "Added to each terminal row: whole px (2, -1) or a percentage \
@@ -111,6 +116,7 @@ pub fn build(app: &mut Tern) {
 		SIZES,
 	);
 	line_height(app, sec);
+	padding(app, sec);
 	switch(
 		app,
 		sec,
@@ -490,6 +496,34 @@ fn cursor(app: &mut Tern) {
 		&[(PointerShape::Text, "I-beam"), (PointerShape::Arrow, "Arrow")],
 		|s| s.pointer_shape,
 		|s, v| s.pointer_shape = v,
+	);
+}
+
+/// The Padding row: the grid's room across, then down.
+fn padding(app: &mut Tern, sec: NodeId) {
+	let ctl = row(
+		app,
+		sec,
+		"Padding",
+		"Room between a terminal's text and its block's edges: across, then down, as \
+		 window-padding-x and -y.",
+	);
+	app.ui.add_class(ctl, "pair");
+	stepper_input(
+		app,
+		ctl,
+		"horizontal padding",
+		|s| i64::from(s.padding_x),
+		|s, v| s.padding_x = u8::try_from(v).unwrap_or(DEFAULT_PADDING),
+		PADDING,
+	);
+	stepper_input(
+		app,
+		ctl,
+		"vertical padding",
+		|s| i64::from(s.padding_y),
+		|s, v| s.padding_y = u8::try_from(v).unwrap_or(DEFAULT_PADDING),
+		PADDING,
 	);
 }
 

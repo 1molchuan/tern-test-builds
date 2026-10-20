@@ -6,9 +6,9 @@
 	position: fixed;
 	inset: 0;
 	z-index: 95;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(3px);
-	backdrop-filter: blur(3px);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	animation: dlgFade 0.18s var(--ease);
 }
 @keyframes dlgFade {
@@ -23,9 +23,9 @@
 	width: min(440px, calc(100vw - 48px));
 	transform: translateX(-50%);
 	border-radius: 14px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
@@ -42,8 +42,6 @@
 			0 0 120px -40px rgb(from var(--accent) r g b/35%);
 	}
 	[data-theme='dark'] & {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
 		&,
 		&:focus,
 		&:focus-visible {

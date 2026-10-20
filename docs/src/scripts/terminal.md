@@ -74,6 +74,7 @@ shot split-status
 | `font-weight <n>` | Sets terminal font weight, clamped to 100–900. |
 | `adjust-cell-height <px>\|<n>%` | Adds whole pixels or a finite percentage to terminal row height. |
 | `adjust-cell-height ""` | Resets the row-height adjustment. |
+| `padding <x> [<y>]` | Sets the room between the terminal's text and its block's edges, across and down (whole px, at most 40); one value sets both. |
 | `ui-font ["<families>"]` | Sets UI font families; no argument or an empty string restores the built-in face. |
 | `code-font ["<families>"]` | Sets code font families; no argument or an empty string restores the built-in face. |
 | `decorations system\|lights\|buttons` | Selects system window controls, Tern traffic lights or title-bar buttons. |

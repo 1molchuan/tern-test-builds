@@ -20,8 +20,22 @@ html.tn-themed {
 	--well-line: rgb(from var(--ink) r g b/6.5%);
 	--pop-bg: light-dark(rgb(from var(--tn-pop) r g b/84%), rgb(from var(--tn-pop) r g b/98%));
 	--topbar-bg: light-dark(rgb(from var(--tn-page) r g b/72%), rgb(from var(--tn-page) r g b/56%));
+	/* modals are tinted glass: the accent washes in from the top corner over half the popover
+	   color, the blur short enough that what they cover still reads as shapes, and the dim
+	   light, so the pane stays in view */
+	--modal-bg:
+		radial-gradient(130% 90% at 0% 0%, rgb(from var(--accent) r g b/16%), transparent 60%),
+		radial-gradient(90% 70% at 100% 100%, rgb(from var(--accent) r g b/8%), transparent 60%),
+		rgb(from var(--tn-pop) r g b/52%);
+	--modal-filter: blur(14px) saturate(200%) brightness(1.02);
+	--modal-dim: light-dark(rgb(from var(--tn-page) r g b/20%), rgb(0 0 0/30%));
+	--modal-dim-filter: none;
 	--sf-neutral: var(--ink);
 	--tv-sel: light-dark(rgb(from var(--tn-sel) r g b/22%), rgb(from var(--tn-sel) r g b/34%));
+	/* the dark's glass darkens what it covers, so light ink stays readable over it */
+	&[data-theme='dark'] {
+		--modal-filter: blur(14px) saturate(170%) brightness(0.82);
+	}
 	/* glass windows: the page and the panel let the blurred desktop through,
      as much as the opacity setting says (view/picker.rs sets the alphas for
      the appearance) */
@@ -29,9 +43,6 @@ html.tn-themed {
 		--page: rgb(from var(--tn-page) r g b/var(--tn-page-a));
 		--topbar-bg: transparent;
 		--panel: rgb(from var(--tv-bg) r g b/var(--tn-panel-a));
-	}
-	.tn-cmdk {
-		background: light-dark(rgb(from var(--tn-pop) r g b/90%), var(--pop-bg));
 	}
 	/* the kit's blue ambient glow is its own brand, not the theme's */
 	#ambient {
@@ -80,6 +91,7 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 @media (prefers-reduced-transparency: reduce) {
 	html.tn-themed {
 		--pop-bg: var(--tn-pop);
+		--modal-bg: var(--tn-pop);
 		/* a see-through window the user chose (view/picker.rs) outweighs the
        kit's opaque page and panel; the floating chrome below stays opaque */
 		&.glass.chosen-glass {
@@ -87,19 +99,7 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 			--topbar-bg: transparent !important;
 			--panel: rgb(from var(--tv-bg) r g b/var(--tn-panel-a)) !important;
 		}
-		&.lay-float #tabbar {
-			background: var(--tn-pop);
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
-		}
-		.tn-cmdk,
-		.tn-thm,
-		.pk-sheet,
-		.tn-hd {
-			background: var(--tn-pop);
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
-		}
+		&.lay-float #tabbar,
 		.tn-find,
 		#cmp,
 		.tn-ib,
@@ -114,19 +114,22 @@ html.tn-themed.lay-studio .tn-hd-foot .btn:not(.quiet) {
 }
 @media (prefers-contrast: more) {
 	html.tn-themed {
+		--modal-bg: var(--tn-pop);
+		&,
+		&[data-theme='dark'] {
+			--modal-filter: none;
+		}
 		&.lay-float #tabbar {
 			background: var(--tn-pop);
 			-webkit-backdrop-filter: none;
 			backdrop-filter: none;
 			outline: 1px solid var(--t2);
 		}
-		.tn-cmdk,
-		.tn-thm,
+		.cmdk,
 		.pk-sheet,
-		.tn-hd {
-			background: var(--tn-pop);
-			-webkit-backdrop-filter: none;
-			backdrop-filter: none;
+		.tn-hd,
+		.dlg-card,
+		.mdl {
 			outline: 1px solid var(--t2);
 		}
 		.tn-find,

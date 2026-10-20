@@ -121,20 +121,21 @@ html.tn-themed .pf.sheet {
 }
 /* islands and tiles: the sheet is one more card, a gutter from the panes and the window */
 html.dense-islands .tn-stage > .pf {
-	top: 4px;
-	bottom: 4px;
-	margin-left: 4px;
-	width: calc(var(--tn-sheet) - 8px);
+	top: var(--tn-island-gap);
+	bottom: var(--tn-island-gap);
+	margin-left: var(--tn-island-gap);
+	width: calc(var(--tn-sheet) - 2 * var(--tn-island-gap));
+	border-radius: var(--tn-island-r);
 }
 html.lay-tiles .tn-stage > .pf {
-	top: 3px;
-	bottom: 3px;
-	margin-left: 3px;
-	width: calc(var(--tn-sheet) - 6px);
+	top: var(--tn-tile-gap);
+	bottom: var(--tn-tile-gap);
+	margin-left: var(--tn-tile-gap);
+	width: calc(var(--tn-sheet) - 2 * var(--tn-tile-gap));
+	border-radius: var(--tn-tile-r);
 }
 html.dense-islands .tn-stage > .pf,
 html.lay-tiles .tn-stage > .pf {
-	border-radius: 12px;
 	background: var(--panel);
 	box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
 }
@@ -749,6 +750,11 @@ html.lay-tiles .tn-stage > .pf {
 	.tn-pg-t.on & {
 		display: block;
 	}
+}
+
+/* ---------- two steppers in one row (Appearance › Padding: across, down), each just its number */
+.pf-ctl.pair .pf-step .v {
+	min-width: 44px;
 }
 
 /* ---------- facts and copyable values */

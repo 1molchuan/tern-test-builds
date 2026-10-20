@@ -123,7 +123,8 @@ pub struct Comp {
 	/// Local quad to rasterize.
 	pub quad:   [f32; 4],
 	/// Modes 0 and 2: local rect the texture's used extent covers (2 masks
-	/// the destination). Mode 1: parent device rect of a backdrop texture.
+	/// the destination). Modes 1 and 3: parent device rect of a backdrop
+	/// texture (3 clears what the backdrop composite replaces).
 	pub src:    [f32; 4],
 	/// Coverage shape (local); `w <= 0` means none.
 	pub shape:  [f32; 4],

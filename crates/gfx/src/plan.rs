@@ -102,9 +102,9 @@ struct BackdropJob {
 	ext:        [u32; 2],
 	/// Parent device px of the result's texel 0.
 	tex_origin: [f32; 2],
-	/// The composite sampling the result (`Canvas::comps`), pointed at
-	/// its atlas slot once packed.
-	comp:       usize,
+	/// The punch and the composite sampling the result (`Canvas::comps`),
+	/// pointed at its atlas slot once packed.
+	comps:      [usize; 2],
 	/// In a see-through parent, the draws composing what lies under the
 	/// region (parent logical px); `None` reads the parent's target.
 	draws:      Option<Vec<Draw>>,
@@ -3471,8 +3471,8 @@ impl Canvas {
 				margin,
 				ext: [tw, th],
 				tex_origin,
-				// The composite pushed below.
-				comp: self.comps.len(),
+				// The punch and composite pushed below.
+				comps: [self.comps.len(), self.comps.len() + 1],
 				draws,
 				space,
 			});
@@ -3520,6 +3520,13 @@ impl Canvas {
 			extra: [ext[0], ext[1], mask_base, mask_n],
 		};
 		parent.pending = None;
+		// The filtered backdrop replaces the parent's pixels under the shape
+		// rather than lying over them: where it is translucent (a see-through
+		// window's page), the unfiltered content must not show through it.
+		// The punch clears what the composite leaves of them (see mode 3 in
+		// `composite.wgsl`); over an opaque result it clears nothing.
+		let punch = Comp { params: [opacity, 3.0, parent.clip_f(), mask_kind], ..comp };
+		self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
 		self.push_comp(parent, comp, Pipe::Comp(BlendMode::Normal), out);
 		if job.1.is_none()
 			&& let Some(batch) = parent.batch.as_mut()
@@ -3675,10 +3682,12 @@ impl Canvas {
 					used: frame,
 				});
 				let (src, texel) = self.backdrop_src(atlas, *slot, j.tex_origin);
-				if let Some(c) = self.comps.get_mut(j.comp) {
-					c.src = src;
-					c.extra[0] = texel[0];
-					c.extra[1] = texel[1];
+				for at in j.comps {
+					if let Some(c) = self.comps.get_mut(at) {
+						c.src = src;
+						c.extra[0] = texel[0];
+						c.extra[1] = texel[1];
+					}
 				}
 			}
 		}

@@ -13,6 +13,19 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Padding setting (Settings › Appearance › Padding): the room between a terminal's text and its block's edges, across and down
+
+### Changed
+
+- **Glass modals**: the command palette, pickers, dialogs and omp's panels are tinted glass that shows your work through it, over a lighter dim
+- In the Tiles layout and with Islands density, the gaps between blocks and their rounded corners shrink and grow with the UI font size, like the rest of the window's frame
+
+### Fixed
+
+- Allow connections from your devices (Connect from mobile) works on Linux without systemd, such as with dinit or runit, instead of failing; there the remote service runs until the computer restarts
+
 ### Fixed
 
 #### iOS & Android

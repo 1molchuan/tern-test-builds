@@ -85,6 +85,12 @@
 		radial-gradient(800px 560px at 70% 16%, rgba(236, 238, 255, 0.55), rgba(236, 238, 255, 0) 70%);
 	--grid-dot: light-dark(rgba(40, 50, 90, 0.1), rgba(255, 255, 255, 0.065));
 	--dim: light-dark(rgba(244, 244, 241, 0.5), rgba(0, 0, 0, 0.55));
+	/* modals (the palette and pickers, dialogs) and the dim over what they cover: the popover's
+	   frost here, flat in the dark; an app may retune them (Tern's tinted glass, themes.css) */
+	--modal-bg: var(--pop-bg);
+	--modal-filter: blur(32px) saturate(190%);
+	--modal-dim: var(--dim);
+	--modal-dim-filter: blur(3px);
 	--xp-bg: light-dark(rgba(252, 252, 251, 0.9), rgba(18, 18, 21, 0.86));
 	--tile-a: light-dark(rgba(255, 255, 255, 0.86), rgba(30, 30, 34, 0.78));
 	--tile-b: light-dark(rgba(250, 251, 254, 0.72), rgba(20, 20, 23, 0.72));
@@ -103,6 +109,7 @@
 	--sheet-rim: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09));
 	--sheet-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 	--sheet-drop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 40px -18px rgba(0, 0, 0, 0.7);
+	--modal-filter: none;
 	/* depth in the dark comes from lighter surfaces and hairlines: no colored glow behind the canvas */
 	--cv-glow: none;
 }

@@ -3,9 +3,9 @@
 	position: fixed;
 	inset: 0;
 	z-index: 90;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(2px);
-	backdrop-filter: blur(2px);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	animation: fadeIn 0.18s var(--ease);
 	&[hidden] {
 		display: none;
@@ -24,9 +24,9 @@
 	transform: translateX(-50%);
 	border-radius: 16px;
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
@@ -34,8 +34,6 @@
 		0 0 120px -40px rgb(from var(--accent) r g b/35%);
 	animation: cmdkIn 0.28s var(--out);
 	[data-theme='dark'] & {
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
 		box-shadow:
 			0 0 0 1px var(--l3),
 			inset 0 1px 0 var(--glass-hi),

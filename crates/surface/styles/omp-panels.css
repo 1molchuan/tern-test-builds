@@ -8,8 +8,9 @@
    palette.css, omp-pickers.css): a dim, blurred backdrop; the head over a hairline; a Geist body
    (mono where the content is a machine string); the action row that ends the body as its footer,
    full-bleed under a hairline and pinned while the body scrolls. A chat style retunes the card's
-   corner (--ov-r) and fill (--ov-face, which the pinned footer paints over what scrolls under it)
-   and the body's insets (--ov-x sides, --ov-start a different left, --ov-y top, --ov-end bottom)
+   corner (--ov-r) and fill (--ov-face, which the pinned footer paints over what scrolls under it,
+   frosting it with --ov-frost when the face lets the glass through) and the body's insets
+   (--ov-x sides, --ov-start a different left, --ov-y top, --ov-end bottom)
    instead of restating the rules. acpchat's ask overlay keeps its own action row (omp's ask docks
    in the composer's shell, `omp.editor.ask`). */
 .sf-overlay[data-role^='omp.overlay.'] {
@@ -17,11 +18,8 @@
 	--ov-x: 18px;
 	--ov-y: 16px;
 	--ov-end: 16px;
-	--ov-face: rgb(from var(--pop-bg) r g b / 100%);
-	.sf-ov-dim {
-		-webkit-backdrop-filter: blur(4px);
-		backdrop-filter: blur(4px);
-	}
+	--ov-face: transparent;
+	--ov-frost: blur(14px);
 	.sf-ov-card {
 		border-radius: var(--ov-r);
 		font: 13px/1.4 var(--sans);
@@ -79,6 +77,8 @@
 		padding: 9px 12px;
 		border-radius: 0 0 var(--ov-r) var(--ov-r);
 		background: var(--ov-face);
+		-webkit-backdrop-filter: var(--ov-frost);
+		backdrop-filter: var(--ov-frost);
 		box-shadow: inset 0 1px 0 var(--l1);
 	}
 }
@@ -3857,6 +3857,10 @@
 	}
 	.pk-dim {
 		backdrop-filter: none !important;
+	}
+	/* nothing frosts what scrolls under a pinned footer: it paints the card's face */
+	.sf-overlay[data-role^='omp.overlay.'] {
+		--ov-face: rgb(from var(--pop-bg) r g b / 100%);
 	}
 }
 @media (prefers-contrast: more) {

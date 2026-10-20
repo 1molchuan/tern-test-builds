@@ -22,9 +22,9 @@
 	box-sizing: border-box;
 	border-radius: 22px;
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
-	backdrop-filter: blur(28px) saturate(185%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 30px 80px -20px light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.8));

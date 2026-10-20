@@ -947,12 +947,12 @@
 }
 
 /* ---------- glass: every floating sheet (pickers, panels, popovers, dock
-   panels, the prefs editor) is the composer's card — a white wash over the
-   blur, a hairline ring, a long soft shadow, a lit top edge */
-.sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,
+   panels, the prefs editor) has the composer's frame — a hairline ring, a
+   long soft shadow, a lit top edge. The modal ones (pickers, dimmed panel
+   overlays, the prefs editor) are the app's modal glass (--modal-bg); the
+   rest are the composer's card, a white wash over the blur */
 .sf-chat-reader .sf-ov-card,
 .sf-chat-reader .sf-col[data-role^='omp.overlay.'],
-.sf-chat-reader .sf-prefs .pf-editor > .sf-col,
 .sf-chat-reader .sf-prefs .pf-menu {
 	background:
 		linear-gradient(
@@ -962,6 +962,17 @@
 		var(--pop-bg);
 	-webkit-backdrop-filter: blur(24px) saturate(180%);
 	backdrop-filter: blur(24px) saturate(180%);
+}
+.sf-chat-reader .sf-overlay.modal > .sf-ov-card {
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
+}
+.sf-chat-reader .sf-picker:not(.sz-screen) .pk-sheet,
+.sf-chat-reader .sf-ov-card,
+.sf-chat-reader .sf-col[data-role^='omp.overlay.'],
+.sf-chat-reader .sf-prefs .pf-editor > .sf-col,
+.sf-chat-reader .sf-prefs .pf-menu {
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 16px 40px -20px rgba(0, 0, 0, 0.2),
@@ -990,12 +1001,6 @@
 .sf-chat-reader .sf-overlay[data-role^='omp.overlay.'] {
 	--ov-x: 20px;
 	--ov-end: 18px;
-	--ov-face:
-		linear-gradient(
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
-		),
-		rgb(from var(--pop-bg) r g b / 100%);
 	.sf-ov-card {
 		box-shadow:
 			0 0 0 1px var(--l2),
@@ -1024,17 +1029,11 @@
 	gap: 0;
 	padding: 0;
 }
-/* the prefs editor sheet: the overlay sheets' corner, insets and fill (its pinned footer paints it) */
+/* the prefs editor sheet: the overlay sheets' corner and insets */
 .sf-chat-reader .sf-prefs .pf-editor > .sf-col {
 	--ov-r: 20px;
 	--ov-x: 20px;
 	--ov-end: 18px;
-	--ov-face:
-		linear-gradient(
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055)),
-			light-dark(rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0.055))
-		),
-		var(--pop-bg);
 	border-radius: var(--ov-r);
 }
 
@@ -1264,10 +1263,6 @@
 }
 .sf-chat-reader .pk-g.on::before {
 	background: var(--l4);
-}
-[data-theme='dark'] .sf-chat-reader .pk-sticky {
-	background:
-		linear-gradient(rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.055)), var(--pop-bg);
 }
 .sf-chat-reader .pk-confirm {
 	border-radius: 10px;

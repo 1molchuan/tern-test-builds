@@ -28,6 +28,14 @@
 html {
 	--tn-home: 0px;
 	--tn-home-clear: min(var(--tn-home), calc(var(--tn-home) * 0.4 + 6px));
+	/* the pane cards of tiles and of islands (style.css, studio.css): the
+	   room each side of a card (two cards are twice it apart) and its
+	   corners, in window px at the zoom, as the frame around them; inside a
+	   zoomed element (a pane header) the card's corners are the bare px */
+	--tn-tile-gap: calc(3px * var(--tn-zoom, 1));
+	--tn-tile-r: calc(11px * var(--tn-zoom, 1));
+	--tn-island-gap: calc(4px * var(--tn-zoom, 1));
+	--tn-island-r: calc(12px * var(--tn-zoom, 1));
 }
 
 #tabbar,
@@ -784,14 +792,15 @@ html.lay-float {
 	}
 }
 
-/* ---------- tiles: every pane its own card on the glass, 6px apart;
-   tabs as text in a 40px bar with the pane tools, 6px clear of the
-   window's top and the cards like the cards' own gaps; the tabs clear
-   the traffic lights (--tl-inset, window px). A tab is as wide as its
-   title, as in float; crowded tabs scroll rather than shrink. Shrinking
-   needs a floor or tabs squeeze down to their icons, and none is "its own
-   width, at most N": a `min-width` pads short titles out to N, a `width`
-   (with `flex-basis: content`) sizes the strip to the floors */
+/* ---------- tiles: every pane its own card on the glass, 6px apart (at
+   the zoom: --tn-tile-gap); tabs as text in a 40px bar with the pane
+   tools, 6px clear of the window's top and the cards like the cards' own
+   gaps; the tabs clear the traffic lights (--tl-inset, window px). A tab
+   is as wide as its title, as in float; crowded tabs scroll rather than
+   shrink. Shrinking needs a floor or tabs squeeze down to their icons,
+   and none is "its own width, at most N": a `min-width` pads short titles
+   out to N, a `width` (with `flex-basis: content`) sizes the strip to the
+   floors */
 html.lay-tiles {
 	#tabbar {
 		top: 0;
@@ -813,27 +822,30 @@ html.lay-tiles {
 		display: flex;
 	}
 	#panel {
-		top: calc(var(--tn-bar) - 3px);
-		left: 3px;
-		right: 3px;
-		bottom: 3px;
+		top: calc(var(--tn-bar) - var(--tn-tile-gap));
+		left: var(--tn-tile-gap);
+		right: var(--tn-tile-gap);
+		bottom: var(--tn-tile-gap);
 		background: transparent;
 	}
 	.tn-pane {
-		padding: 3px;
+		padding: var(--tn-tile-gap);
 	}
-	/* the cards' rows keep 16px (the panel's 3, the pane's 3, the grid's
-	   10) or the home indicator's clearance off the window's foot;
-	   islands' panes pad 4px (style.css) */
+	/* the cards' rows keep the panel's gap, the pane's and the grid's
+	   padding (--tn-pad-y, stage.css) or the home indicator's clearance
+	   off the window's foot; islands' panes pad their own gap (style.css) */
 	&:not(.tn-status) .tn-stage {
-		bottom: max(0px, calc(var(--tn-home-clear) - 16px));
+		bottom: max(0px, calc(var(--tn-home-clear) - 2 * var(--tn-tile-gap) - var(--tn-pad-y)));
 	}
 	&.dense-islands:not(.tn-status) .tn-stage {
-		bottom: max(4px, calc(var(--tn-home-clear) - 17px));
+		bottom: max(
+			var(--tn-island-gap),
+			calc(var(--tn-home-clear) - var(--tn-tile-gap) - var(--tn-island-gap) - var(--tn-pad-y))
+		);
 	}
 	.tn-body {
 		overflow: hidden;
-		border-radius: 11px;
+		border-radius: var(--tn-tile-r);
 		background: var(--panel);
 	}
 	.tn-div::before {

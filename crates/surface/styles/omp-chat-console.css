@@ -3136,6 +3136,7 @@
 	--ov-y: 12px;
 	--ov-end: 14px;
 	--ov-face: var(--cn-pane);
+	--ov-frost: none;
 }
 .sf-chat-console .sf-overlay[data-role^='omp.overlay.'] .sf-ov-body {
 	gap: 12px;
@@ -4373,6 +4374,7 @@
 .sf-chat-console .sf-prefs .pf-editor > .sf-col {
 	--ov-r: 6px;
 	--ov-face: var(--cn-pane);
+	--ov-frost: none;
 	border-radius: var(--ov-r);
 	background: var(--ov-face);
 	-webkit-backdrop-filter: none;

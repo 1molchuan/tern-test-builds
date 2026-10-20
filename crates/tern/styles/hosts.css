@@ -524,7 +524,9 @@ html.lay-rail.tabs-h .tn-peers {
 	grid-template-columns: minmax(0, 1fr);
 	place-items: start center;
 	padding: 14vh 16px 0;
-	background: var(--dim);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	animation: tnHdFade 0.2s var(--ease);
 	&[hidden] {
 		display: none;
@@ -542,9 +544,9 @@ html.lay-rail.tabs-h .tn-peers {
 	box-sizing: border-box;
 	border-radius: 16px;
 	overflow: hidden;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(28px) saturate(185%);
-	backdrop-filter: blur(28px) saturate(185%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		0 30px 80px -20px light-dark(rgba(0, 0, 0, 0.4), rgba(0, 0, 0, 0.8)),

@@ -278,6 +278,12 @@ or height, and radius percentages of its shorter side:
 negatives); an empty function takes its default (`1` for amounts, `0` for `blur()` and `hue-rotate()`).
 `drop-shadow()` takes `x y [blur]` and a color, without `inset` or spread.
 
+The filtered backdrop replaces what lies under the element's border box (rounded by its `border-radius`), and the
+element's opacity and mask apply to it. Where the filtered backdrop is translucent, as over a see-through window, what
+shows through is that transparency rather than the unfiltered content. The Filter Effects 2 draft composites the
+filtered backdrop over the original instead (its §2.1 step 7), which lets crisp content show through a blurred
+translucent backdrop.
+
 ```css
 .box  {
 	height: 56px;

@@ -9,9 +9,9 @@
 	align-items: flex-start;
 	justify-content: center;
 	padding: 48px 24px 24px;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(3px);
-	backdrop-filter: blur(3px);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	animation: mdlFade 0.18s var(--ease);
 }
 @keyframes mdlFade {
@@ -28,9 +28,9 @@
 	max-height: 100%;
 	min-height: 0;
 	border-radius: 16px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),

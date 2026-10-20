@@ -292,21 +292,24 @@ html.lay-studio.dense-compact .tn-head {
    they read as one surface with one hairline */
 html.lay-studio.dense-islands {
 	.tn-stage {
-		top: calc(var(--tn-bar) - 4px);
-		left: 4px;
-		right: calc(var(--tn-sheet) + 4px);
-		bottom: max(4px, calc(var(--tn-home-clear) - 14px));
+		top: calc(var(--tn-bar) - var(--tn-island-gap));
+		left: var(--tn-island-gap);
+		right: calc(var(--tn-sheet) + var(--tn-island-gap));
+		bottom: max(
+			var(--tn-island-gap),
+			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))
+		);
 	}
 	&.tn-status .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + 4px + var(--tn-sl-lift));
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-sl-lift));
 	}
 	.tn-pane {
-		padding: 4px;
+		padding: var(--tn-island-gap);
 		&::before {
 			content: '';
 			position: absolute;
-			inset: 4px;
-			border-radius: 12px;
+			inset: var(--tn-island-gap);
+			border-radius: var(--tn-island-r);
 			pointer-events: none;
 			background: var(--panel);
 			box-shadow:
@@ -324,10 +327,10 @@ html.lay-studio.dense-islands {
 	}
 	.tn-body {
 		overflow: hidden;
-		border-radius: 12px;
+		border-radius: var(--tn-island-r);
 	}
 	.tn-pane.headed .tn-body {
-		border-radius: 0 0 12px 12px;
+		border-radius: 0 0 var(--tn-island-r) var(--tn-island-r);
 	}
 }
 
@@ -365,8 +368,8 @@ html.lay-studio.tabs-v {
 	}
 	&.dense-islands {
 		.tn-stage {
-			top: 4px;
-			left: calc(var(--vt-room) * var(--tn-zoom, 1) - 4px);
+			top: var(--tn-island-gap);
+			left: calc(var(--vt-room) * var(--tn-zoom, 1) - var(--tn-island-gap));
 		}
 		.tn-head {
 			height: 32px;
@@ -392,7 +395,7 @@ html.lay-studio.tabs-v {
 		}
 		&.dense-islands {
 			.tn-stage {
-				top: calc(var(--tn-bar) - 4px);
+				top: calc(var(--tn-bar) - var(--tn-island-gap));
 				--pip-head-top: 30px;
 				--pip-head-min: 0px;
 			}
@@ -442,12 +445,9 @@ html.lay-studio {
 
 /* ---------- overlays: the theme's glass, pills, tinted selection */
 html.lay-studio {
-	.tn-cmdk,
-	.pk-sheet,
 	.sf-ov-card,
 	.tn-ib,
 	.tn-hp,
-	.tn-hd,
 	.pop {
 		background: var(--pop-bg);
 	}

@@ -21,7 +21,10 @@
 //!   `loginctl enable-linger`) or a launch agent (`~/Library/LaunchAgents`)
 //!   running `tern remote serve --user`, its host key in Tern's config
 //!   directory (or `--state-dir`). It serves only this user, to the keys in
-//!   their own `authorized_keys`.
+//!   their own `authorized_keys`. On Linux without a systemd user manager
+//!   (another init system, such as dinit or runit), Connect from mobile
+//!   ([`enable_user`]) runs the unit's command itself, detached, until the next
+//!   reboot.
 //!
 //! The service carries the proxy variables (`HTTPS_PROXY`, `NO_PROXY`, …)
 //! set when it is installed, which iroh's relay may need: a service manager
@@ -36,12 +39,17 @@
 
 use std::{
 	fmt::Write as _,
+	fs,
 	io::{self, IsTerminal as _},
+	os::unix::fs::MetadataExt as _,
 	path::{Path, PathBuf},
-	process::ExitCode,
+	process::{Command, ExitCode, Stdio},
+	thread,
+	time::{Duration, Instant},
 };
 
 use stencil_platform::user::{self, Account};
+use stencil_thread::{Builder, Qos};
 
 use super::{
 	policy::{self, Policy},
@@ -90,6 +98,15 @@ const PROXY_VARS: [&str; 8] = [
 /// The usage line.
 const USAGE: &str =
 	"usage: tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow USER]...";
+/// What a user service run detached ([`start_detached`]) printed since it
+/// started, in Tern's state directory (where `tern remote setup` logs one).
+const DETACHED_LOG: &str = "remote.log";
+/// How long a user service run detached gets to fail before it counts as
+/// started: it checks sharing and binds its port at once.
+const DETACHED_GRACE: Duration = Duration::from_secs(1);
+/// How often a user service run detached is looked at within
+/// [`DETACHED_GRACE`].
+const DETACHED_TICK: Duration = Duration::from_millis(50);
 
 /// One file to install.
 struct File {
@@ -152,7 +169,7 @@ pub(super) fn installed(user: bool) -> Option<Installed> {
 	} else {
 		Path::new("/").join(SYSTEMD_UNIT_PATH)
 	};
-	Some(installed_in(&std::fs::read_to_string(path).ok()?))
+	Some(installed_in(&fs::read_to_string(path).ok()?))
 }
 
 /// The service a unit or property list (`text`, as [`files`] writes them)
@@ -402,9 +419,9 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 	use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
 	let path = under(prefix, &file.path);
 	if let Some(dir) = path.parent() {
-		std::fs::create_dir_all(dir)?;
+		fs::create_dir_all(dir)?;
 	}
-	match std::fs::OpenOptions::new()
+	match fs::OpenOptions::new()
 		.write(true)
 		.create_new(true)
 		.mode(file.mode)
@@ -704,9 +721,9 @@ pub(super) fn enable_user() -> Result<(), String> {
 }
 
 /// Starts `account`'s installed user service with its service manager
-/// (one already running is left so).
+/// (one already running is left so); on Linux without a systemd user
+/// manager, runs it detached ([`start_detached`]).
 fn start_user(account: &Account) -> Result<(), String> {
-	use std::process::{Command, Stdio};
 	let run = |program: &str, args: &[&str]| {
 		Command::new(program)
 			.args(args)
@@ -738,7 +755,7 @@ fn start_user(account: &Account) -> Result<(), String> {
 				return Err(failed(&kicked, "launchctl kickstart"));
 			}
 		}
-	} else {
+	} else if succeeds("systemctl", &["--user", "show-environment"]) {
 		let reloaded = run("systemctl", &["--user", "daemon-reload"])?;
 		if !reloaded.status.success() {
 			return Err(failed(&reloaded, "systemctl --user daemon-reload"));
@@ -747,14 +764,115 @@ fn start_user(account: &Account) -> Result<(), String> {
 		if !started.status.success() {
 			return Err(failed(&started, "systemctl --user enable --now"));
 		}
+	} else {
+		start_detached(account)?;
 	}
 	Ok(())
 }
 
-/// Whether this user's own service runs now, as its service manager says.
-/// Blocks.
+/// Runs `account`'s installed user service as its unit's `ExecStart=` says,
+/// for an init system Tern has no unit for (dinit, runit, s6) or a login
+/// the systemd user manager does not run for: in a session of its own, its
+/// output in [`DETACHED_LOG`], until it stops or the machine restarts. One
+/// already running is left so. Blocks for [`DETACHED_GRACE`].
+///
+/// # Errors
+/// The unit cannot be read or names no program, the log cannot be created,
+/// the program cannot start, or it stopped within [`DETACHED_GRACE`] (the
+/// last line it printed says why).
+fn start_detached(account: &Account) -> Result<(), String> {
+	if serving(account.uid) {
+		return Ok(());
+	}
+	let unit = user_service_path(&account.home);
+	let text = fs::read_to_string(&unit).map_err(|e| format!("{}: {e}", unit.display()))?;
+	let words = service_words(&text);
+	let (program, args) = words
+		.split_first()
+		.ok_or_else(|| format!("{} names no program", unit.display()))?;
+	let dir = user::Env::current()
+		.state_dir("Tern")
+		.ok_or("no state directory for the service's log")?;
+	let log = dir.join(DETACHED_LOG);
+	let output = fs::create_dir_all(&dir)
+		.and_then(|()| fs::File::create(&log))
+		.map_err(|e| format!("{}: {e}", log.display()))?;
+	let stderr = output
+		.try_clone()
+		.map_err(|e| format!("{}: {e}", log.display()))?;
+	let mut command = Command::new(program);
+	command
+		.args(args)
+		.stdin(Stdio::null())
+		.stdout(output)
+		.stderr(stderr);
+	stencil_platform::process::in_new_session(&mut command);
+	let mut child = command.spawn().map_err(|e| format!("{program}: {e}"))?;
+	tracing::info!(pid = child.id(), "remote service started detached");
+	let deadline = Instant::now() + DETACHED_GRACE;
+	while Instant::now() < deadline {
+		match child.try_wait() {
+			Ok(None) => thread::sleep(DETACHED_TICK),
+			Ok(Some(status)) => {
+				let said = fs::read_to_string(&log).unwrap_or_default();
+				let last = said.lines().rev().map(str::trim).find(|l| !l.is_empty());
+				return Err(last.map_or_else(
+					|| format!("Tern's remote service stopped ({status})"),
+					str::to_owned,
+				));
+			},
+			Err(error) => return Err(format!("{program}: {error}")),
+		}
+	}
+	// Reaped once it stops; if this process leaves first, init takes it over.
+	Builder::new("tern-remote-reap", Qos::Background)
+		.spawn(move || {
+			let _ = child.wait();
+		})
+		.map_err(|e| format!("Tern's remote service runs, but: {e}"))?;
+	Ok(())
+}
+
+/// Whether a `tern remote serve --user` of user `uid` runs, as `/proc`
+/// lists it: one [`start_detached`] started, or one started by hand.
+fn serving(uid: libc::uid_t) -> bool {
+	let Ok(procs) = fs::read_dir("/proc") else {
+		return false;
+	};
+	procs.flatten().any(|entry| {
+		entry
+			.file_name()
+			.to_str()
+			.is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
+			&& entry.metadata().is_ok_and(|m| m.uid() == uid)
+			&& fs::read(entry.path().join("cmdline")).is_ok_and(|cmdline| serves_user(&cmdline))
+	})
+}
+
+/// Whether `cmdline` (`/proc/PID/cmdline`: its arguments, each ended by a
+/// NUL) runs `tern remote serve --user`, whatever the program's path.
+fn serves_user(cmdline: &[u8]) -> bool {
+	let mut args = cmdline.split(|&b| b == 0).skip(1);
+	args.next() == Some(b"remote".as_slice())
+		&& args.next() == Some(b"serve".as_slice())
+		&& args.any(|arg| arg == b"--user")
+}
+
+/// Whether `program args…` runs and succeeds, its input and output
+/// discarded. Blocks.
+fn succeeds(program: &str, args: &[&str]) -> bool {
+	Command::new(program)
+		.args(args)
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.status()
+		.is_ok_and(|s| s.success())
+}
+
+/// Whether this user's own service runs now, as its service manager says;
+/// on Linux, also one outside systemd ([`serving`]). Blocks.
 pub(super) fn user_running() -> bool {
-	use std::process::{Command, Stdio};
 	let Some(account) = Account::current() else {
 		return false;
 	};
@@ -769,13 +887,8 @@ pub(super) fn user_running() -> bool {
 				out.status.success() && String::from_utf8_lossy(&out.stdout).contains("state = running")
 			})
 	} else {
-		Command::new("systemctl")
-			.args(["--user", "is-active", "--quiet", SYSTEMD_UNIT])
-			.stdin(Stdio::null())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.status()
-			.is_ok_and(|s| s.success())
+		succeeds("systemctl", &["--user", "is-active", "--quiet", SYSTEMD_UNIT])
+			|| serving(account.uid)
 	}
 }
 
@@ -988,6 +1101,18 @@ mod tests {
 			let text = unit(UNIT, &service, &[String::from("--state-dir"), String::from(dir)]);
 			assert_eq!(installed_in(&text).state_dir, Some(PathBuf::from(dir)), "{text}");
 		}
+	}
+
+	#[test]
+	fn only_a_user_service_counts_as_one_running_outside_systemd() {
+		assert!(serves_user(b"/home/me/.local/bin/tern\0remote\0serve\0--user\0"));
+		assert!(serves_user(b"tern\0remote\0serve\0--state-dir\0/home/me/s\0--user\0"));
+		// The system service, other remote commands and stray words don't.
+		assert!(!serves_user(b"/usr/bin/tern\0remote\0serve\0"));
+		assert!(!serves_user(b"tern\0remote\0install\0--user\0"));
+		assert!(!serves_user(b"tern\0--user\0remote\0serve\0"));
+		// A zombie's command line is empty.
+		assert!(!serves_user(b""));
 	}
 
 	#[test]

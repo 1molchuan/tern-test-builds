@@ -102,9 +102,11 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	let ep = in.edge;
 	// Local px per device px, for anti-aliasing edges under any transform.
 	let px = max(max(length(dpdx(lp)), length(dpdy(lp))), 1e-6);
+	// 0 layer, 1 backdrop, 2 destination-in mask, 3 backdrop punch.
+	let mode = u32(c.params.y + 0.5);
 	var color: vec4f;
 	var cov = 1.0;
-	if c.params.y < 0.5 || c.params.y > 1.5 {
+	if mode == 0u || mode == 2u {
 		let uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 		color = textureSampleLevel(tex, lin, uv, 0.0);
 		let e = vec4f(c.src.xy, c.src.zw);
@@ -119,7 +121,7 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	// texels; reusing geometric bounds here would leave unmasked fringes.
 	// Source edge coverage and composite coverage are distinct.
 	let source_cov = cov;
-	if c.params.y > 1.5 {
+	if mode == 2u {
 		cov = 1.0;
 	}
 	if SHAPE_CLIPS && c.shape.z < 0.0 {
@@ -133,11 +135,23 @@ fn shade_comp(in: COut, c: Comp) -> vec4f {
 	if c.params.z >= 0.0 {
 		cov *= clip_cov(u32(c.params.z), g.origin + in.dev.xy / in.dev.z / g.scale);
 	}
-	if c.params.y > 1.5 {
+	if mode == 2u {
 		let alpha = color.a * source_cov * c.params.x * mask_alpha(c, lp);
 		return vec4f(0.0, 0.0, 0.0, mix(1.0, alpha, cov));
 	}
-	return color * (c.params.x * cov * mask_alpha(c, lp));
+	let k = c.params.x * cov * mask_alpha(c, lp);
+	if mode == 3u {
+		// Destination-out before the backdrop's mode-1 composite F·k over
+		// the destination D, so the pair leaves F·k + D·(1 - k): the
+		// filtered backdrop replaces the unfiltered one under the shape
+		// instead of lying over it. Removing p of D makes D's remaining
+		// share (1 - p)(1 - k·Fa) equal 1 - k. Zero over an opaque result
+		// (Fa = 1), which keeps that case exactly the plain composite.
+		let d = 1.0 - k * color.a;
+		let p = select(0.0, clamp(k * (1.0 - color.a) / d, 0.0, 1.0), d > 1e-5);
+		return vec4f(0.0, 0.0, 0.0, p);
+	}
+	return color * k;
 }
 
 @fragment

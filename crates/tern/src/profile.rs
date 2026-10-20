@@ -5,7 +5,7 @@
 //! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`] after the Font setting ([`font_family`]), [`crate::settings::DEFAULT_FONT`] |
 //! | `font-family-bold`, `font-family-italic`, `font-family-bold-italic` (unset) | the Bold, Italic and Bold italic font settings ([`FontStyle`]), empty by default |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
-//! | `window-padding-x/y = 10` | [`GRID`] padding |
+//! | `window-padding-x/y = 10` | the Padding setting ([`crate::settings::Settings::padding_x`], [`crate::settings::Settings::padding_y`]), [`crate::settings::DEFAULT_PADDING`] by default |
 //! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2), adjusted by the Line height setting ([`crate::settings::Settings::adjust_cell_height`], `0` by default) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
 //! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell |
@@ -34,7 +34,10 @@ use stencil_termview::{Keyboard, Options, Pointer};
 use stencil_ui::text::{Family, FontSystem, TextStyle};
 use stencil_window::grammar::Grammar;
 
-use crate::{settings::Settings, themes::Variant};
+use crate::{
+	settings::{DEFAULT_PADDING, Settings},
+	themes::Variant,
+};
 
 /// The shell every pane runs by default, started with its [`login_args`]:
 /// the user's login shell ([`stencil_login::env::shell`], resolved once).
@@ -314,7 +317,7 @@ fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<Strin
 
 /// Grid drawing and key options.
 pub const GRID: Options = Options {
-	padding:        (10.0, 10.0),
+	padding:        (DEFAULT_PADDING as f32, DEFAULT_PADDING as f32),
 	line_height:    1.2,
 	bold_is_bright: true,
 	option_as_alt:  None,

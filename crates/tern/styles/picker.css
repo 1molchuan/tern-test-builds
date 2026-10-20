@@ -10,13 +10,17 @@
 	position: fixed;
 	inset: 0;
 	z-index: 95;
-	background: var(--dim);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	animation: fadeIn 0.18s var(--ease);
 	&[hidden] {
 		display: none;
 	}
 	&.anchored {
 		background: transparent;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 		animation: none;
 		/* placed by picker.rs without the centering translate the palette's
 		   cmdkIn slides from: it arrives like a popover */

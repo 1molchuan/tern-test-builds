@@ -29,9 +29,9 @@
 .pk-dim {
 	position: absolute;
 	inset: 0;
-	background: var(--dim);
-	-webkit-backdrop-filter: blur(4px);
-	backdrop-filter: blur(4px);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	pointer-events: auto;
 }
 .pk-sheet {
@@ -48,9 +48,9 @@
 	max-height: 760px;
 	margin-top: 28px;
 	border-radius: 20px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(32px) saturate(190%);
-	backdrop-filter: blur(32px) saturate(190%);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 	box-shadow:
 		0 0 0 1px var(--l2),
 		inset 0 1px 0 var(--glass-hi),
@@ -715,13 +715,21 @@
 	height: 32px;
 	z-index: 4;
 	padding: 0 18px 7px 20px;
-	background: var(--pop-bg);
-	-webkit-backdrop-filter: blur(16px);
-	backdrop-filter: blur(16px);
+	/* the sheet's glass shows through; the rows scrolling under it are frosted */
+	background: none;
+	-webkit-backdrop-filter: blur(14px);
+	backdrop-filter: blur(14px);
 	box-shadow: 0 1px 0 var(--l1);
 }
 .sf-picker.sz-screen .pk-sticky {
 	background: var(--panel);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+	.pk-sticky {
+		background: rgb(from var(--pop-bg) r g b / 100%);
+	}
 }
 
 /* lead: icon, mark, dot */

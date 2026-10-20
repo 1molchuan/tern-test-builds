@@ -93,6 +93,13 @@ pub const DEFAULT_BLUR: u8 = 56;
 /// Largest [`Settings::blur`] (pt).
 pub const MAX_BLUR: u8 = 100;
 
+/// The default grid padding (px, across and down): the baked
+/// profile's `window-padding-x/y = 10` ([`crate::profile`]).
+pub const DEFAULT_PADDING: u8 = 10;
+
+/// Largest [`Settings::padding_x`] and [`Settings::padding_y`] (px).
+pub const MAX_PADDING: u8 = 40;
+
 /// Smallest and largest [`Settings::scroll_speed`] (%).
 pub const SCROLL_SPEED_RANGE: (u16, u16) = (25, 500);
 /// Smallest and largest [`Settings::surface_tab_width`] (columns).
@@ -1218,6 +1225,12 @@ pub struct Settings {
 	/// ([`Settings::line_height`]). Text stays centered in the row.
 	#[serde(deserialize_with = "cell_adjust_lenient")]
 	pub adjust_cell_height:      CellAdjust,
+	/// Room between the grid's text and its pane's sides (px,
+	/// 0–[`MAX_PADDING`]; Settings › Appearance › Padding).
+	pub padding_x:               u8,
+	/// Room between the grid's text and its pane's top and bottom (px,
+	/// 0–[`MAX_PADDING`]).
+	pub padding_y:               u8,
 	/// The interface's font families as typed (Settings › Appearance › UI
 	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
@@ -1636,6 +1649,8 @@ impl Default for Settings {
 			font_family_bold_italic: String::new(),
 			font_weight: DEFAULT_WEIGHT,
 			adjust_cell_height: CellAdjust::default(),
+			padding_x: DEFAULT_PADDING,
+			padding_y: DEFAULT_PADDING,
 			ui_font: String::new(),
 			code_font: String::new(),
 			agent_command: String::from(DEFAULT_AGENT),
@@ -1727,6 +1742,12 @@ impl Settings {
 		let font = f32::from(font);
 		let natural = (font * crate::profile::GRID.line_height).round();
 		self.adjust_cell_height.apply(natural) / font
+	}
+
+	/// The grid's padding across and down (px): [`Settings::padding_x`] and
+	/// [`Settings::padding_y`].
+	pub fn padding(&self) -> (f32, f32) {
+		(f32::from(self.padding_x), f32::from(self.padding_y))
 	}
 
 	/// The interface's font size (px): [`Settings::ui_font_size`], else the
@@ -1917,6 +1938,8 @@ impl Settings {
 		settings.cursor.glide = settings.cursor.glide.min(MAX_CURSOR_GLIDE);
 		settings.opacity = settings.opacity.min(100);
 		settings.blur = settings.blur.min(MAX_BLUR);
+		settings.padding_x = settings.padding_x.min(MAX_PADDING);
+		settings.padding_y = settings.padding_y.min(MAX_PADDING);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
 		settings.park_pile = if settings.park_pile.is_finite() {
 			settings.park_pile.clamp(0.0, 1.0)

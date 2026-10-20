@@ -415,7 +415,9 @@
 .sf-ov-dim {
 	position: absolute;
 	inset: 0;
-	background: var(--dim);
+	background: var(--modal-dim);
+	-webkit-backdrop-filter: var(--modal-dim-filter);
+	backdrop-filter: var(--modal-dim-filter);
 	pointer-events: auto;
 	animation: sf-fade 0.2s var(--out);
 }
@@ -442,6 +444,13 @@
 	pointer-events: auto;
 	transform-origin: 50% 0;
 	animation: sf-pop 0.22s var(--out);
+}
+/* a modal card (over a dim) is the app's modal glass instead; `:where` keeps a chat style's
+   own frame ahead of it */
+:where(.sf-overlay.modal) > .sf-ov-card {
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
 }
 [data-theme='dark'] .sf-ov-card {
 	box-shadow:

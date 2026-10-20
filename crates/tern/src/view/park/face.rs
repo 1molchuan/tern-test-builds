@@ -78,9 +78,6 @@ const BELOW_CARET: f32 = 10.0;
 /// The smallest a face draws its pane, so its text stays legible: a face
 /// then shows the start of the rows by the caret, not the whole pane.
 const MIN_SCALE: f32 = 0.42;
-/// Room left before the content's left edge in a face (px of the pane): a
-/// terminal's rows have as much from its edge.
-const BESIDE_CONTENT: f32 = crate::profile::GRID.padding.0;
 
 /// The scale a face of `rect` draws a `size` px pane at: covering it, and
 /// no smaller than [`MIN_SCALE`].
@@ -96,10 +93,10 @@ fn top_shown(size: [f32; 2], caret: Option<f32>, shown: f32) -> f32 {
 }
 
 /// The left of the part of a `size` px pane a face `shown` px of the pane
-/// wide shows: from where its content starts (`left`, and a little room),
-/// as far as its right edge allows.
+/// wide shows: from `left` ([`content_left`]), as far as its right edge
+/// allows.
 fn left_shown(size: [f32; 2], left: f32, shown: f32) -> f32 {
-	(left - BESIDE_CONTENT).clamp(0.0, (size[0] - shown).max(0.0))
+	left.clamp(0.0, (size[0] - shown).max(0.0))
 }
 
 /// Draws recording `fragment` of a pane over `rect`, covering it from
@@ -132,17 +129,18 @@ fn caret_end(app: &mut Tern, pane: u64, root: NodeId) -> Option<f32> {
 	Some(cell.y + cell.h - ui.rect(root).y)
 }
 
-/// How far into pane view `root` its content starts (px): where its
+/// How far into pane view `root` its content starts (px), less the room a
+/// terminal's rows have from its edge (the grid's padding): where its
 /// surfaces lay out what they show across it ([`surface::left`]), as omp's
-/// chat reads on a measure centered in a wide pane; else its left edge,
-/// where a terminal's rows start.
+/// chat reads on a measure centered in a wide pane; else its left edge.
 fn content_left(app: &mut Tern, pane: u64, root: NodeId) -> f32 {
-	let Tern { ui, stage, .. } = app;
+	let Tern { ui, session, stage, .. } = app;
 	let Some(views) = stage.surfaces(pane) else {
 		return 0.0;
 	};
+	let room = session.settings.padding().0;
 	let r = ui.rect(root);
-	surface::left(ui, views, [r.y, r.y + r.h]).map_or(0.0, |x| (x - r.x).max(0.0))
+	surface::left(ui, views, [r.y, r.y + r.h]).map_or(0.0, |x| (x - r.x - room).max(0.0))
 }
 
 /// A capture under way.
@@ -202,7 +200,7 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
 		}
 		if let Some(cell) = grid.cell() {
 			let (w, h) = cell.size();
-			let (px, py) = crate::profile::GRID.padding;
+			let (px, py) = session.settings.padding();
 			return Some([f32::from(cols) * w + 2.0 * px, f32::from(rows) * h + 2.0 * py]);
 		}
 	}
@@ -476,9 +474,8 @@ mod tests {
 		let size = [1800.0, 600.0];
 		// A terminal's rows start at its left edge.
 		assert_eq!(left_shown(size, 0.0, 350.0), 0.0);
-		// A chat's measure centered in a wide pane: from its left edge,
-		// with the room a terminal's rows have.
-		assert_eq!(left_shown(size, 460.0, 350.0), 450.0);
+		// A chat's measure centered in a wide pane: from where it starts.
+		assert_eq!(left_shown(size, 450.0, 350.0), 450.0);
 		// No further than the pane's right edge allows.
 		assert_eq!(left_shown(size, 1700.0, 350.0), 1450.0);
 		// A face wider than the pane shows it whole.

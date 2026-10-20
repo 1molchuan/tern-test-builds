@@ -13,24 +13,27 @@ html.dense-islands {
 	#panel {
 		background: transparent;
 	}
-	/* the cards' rows keep 18px (the gutter's 4, the pane's 4, the grid's
-	   10) or the home indicator's clearance off the window's foot
-	   (layouts.css) */
+	/* the cards' rows keep the gutter's gap, the pane's and the grid's
+	   padding (--tn-pad-y, stage.css) or the home indicator's clearance off
+	   the window's foot (layouts.css) */
 	.tn-stage {
-		top: 4px;
-		left: 4px;
-		right: calc(var(--tn-sheet) + 4px);
-		bottom: max(4px, calc(var(--tn-home-clear) - 14px));
+		top: var(--tn-island-gap);
+		left: var(--tn-island-gap);
+		right: calc(var(--tn-sheet) + var(--tn-island-gap));
+		bottom: max(
+			var(--tn-island-gap),
+			calc(var(--tn-home-clear) - var(--tn-island-gap) - var(--tn-pad-y))
+		);
 	}
 	&.tn-status .tn-stage {
-		bottom: calc(26px * var(--tn-zoom, 1) + 4px + var(--tn-sl-lift));
+		bottom: calc(26px * var(--tn-zoom, 1) + var(--tn-island-gap) + var(--tn-sl-lift));
 	}
 	.tn-pane {
-		padding: 4px;
+		padding: var(--tn-island-gap);
 	}
 	.tn-body {
 		overflow: hidden;
-		border-radius: 12px;
+		border-radius: var(--tn-island-r);
 		background: var(--panel);
 		box-shadow:
 			0 0 0 1px var(--l1),
@@ -39,16 +42,17 @@ html.dense-islands {
 	&[data-theme='dark'] .tn-body {
 		box-shadow: 0 0 0 1px var(--l2);
 	}
-	/* the header follows the font size (stage.css); its corners stay the card's 12 window px, and clip the focus stripe */
+	/* the header follows the font size (stage.css) as the card does: its own 12px are the card's corners, and clip the
+	   focus stripe */
 	.tn-pane.headed {
 		.tn-head {
 			overflow: hidden;
-			border-radius: calc(12px / var(--tn-zoom, 1)) calc(12px / var(--tn-zoom, 1)) 0 0;
+			border-radius: 12px 12px 0 0;
 			background: var(--panel);
 			box-shadow: 0 0 0 1px var(--l1);
 		}
 		.tn-body {
-			border-radius: 0 0 12px 12px;
+			border-radius: 0 0 var(--tn-island-r) var(--tn-island-r);
 		}
 	}
 	.tn-div::before {

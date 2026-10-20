@@ -14,13 +14,13 @@
 
 /* right: the settings sheet's width while it shows (prefs.css); the Files pane's width is an inline margin-left
    (view/files/mod.rs), so it adds to each layout's left and changing it restyles the stage alone. bottom: the
-   window's foot, but for what a terminal's rows need, past their 10px padding, to clear the home indicator
-   (--tn-home-clear, layouts.css) */
+   window's foot, but for what a terminal's rows need, past their padding (--tn-pad-y, the Padding setting's,
+   view/stage.rs), to clear the home indicator (--tn-home-clear, layouts.css) */
 .tn-stage {
 	position: absolute;
 	top: 0;
 	left: 0;
-	bottom: max(0px, calc(var(--tn-home-clear) - 10px));
+	bottom: max(0px, calc(var(--tn-home-clear) - var(--tn-pad-y)));
 	right: var(--tn-sheet);
 }
 

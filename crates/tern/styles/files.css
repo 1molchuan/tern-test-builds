@@ -37,20 +37,21 @@
 	}
 	/* islands: one more card with the gutters of the settings sheet; tiles: one more tile, inset like the panes' cards */
 	html.dense-islands & {
-		top: 4px;
-		bottom: 4px;
-		margin-right: 4px;
-		width: calc(var(--ft-w, 256px) - 4px);
+		top: var(--tn-island-gap);
+		bottom: var(--tn-island-gap);
+		margin-right: var(--tn-island-gap);
+		width: calc(var(--ft-w, 256px) - var(--tn-island-gap));
+		border-radius: var(--tn-island-r);
 	}
 	html.lay-tiles & {
-		top: 3px;
-		bottom: 3px;
-		margin-right: 3px;
-		width: calc(var(--ft-w, 256px) - 6px);
+		top: var(--tn-tile-gap);
+		bottom: var(--tn-tile-gap);
+		margin-right: var(--tn-tile-gap);
+		width: calc(var(--ft-w, 256px) - 2 * var(--tn-tile-gap));
+		border-radius: var(--tn-tile-r);
 	}
 	html.dense-islands &,
 	html.lay-tiles & {
-		border-radius: 11px;
 		background: var(--panel);
 		box-shadow: 0 0 0 1px light-dark(var(--l1), var(--l2));
 		overflow: hidden;

@@ -568,6 +568,33 @@ fn backdrop_filter_sees_through_transform_only_layers() {
 	}
 }
 
+/// The filtered backdrop replaces the content under its shape: over a
+/// transparent canvas (a see-through window) a line under a blurring glass
+/// shows only blurred, never crisp through the translucent blur. With the
+/// glass at half opacity, half of the unfiltered line shows.
+#[test]
+fn translucent_backdrop_replaces_the_unfiltered_content_under_it() {
+	let scene = |opacity: f32| {
+		let mut scene = Scene::new();
+		scene.fill(Rect::new(95.0, 0.0, 2.0, 200.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+		let shape = Rect::new(50.0, 50.0, 100.0, 100.0);
+		let mut glass = Layer::new(shape);
+		glass.opacity = opacity;
+		glass.backdrop = vec![Filter::Blur(14.0)];
+		glass.backdrop_shape = Some((shape, Radii::ZERO));
+		scene.push_layer(glass);
+		scene.fill(shape, Radii::ZERO, &Paint::Solid(Rgba::TRANSPARENT));
+		scene.pop_layer();
+		scene
+	};
+	let img = render(&scene(1.0), 200, 200, Rgba::TRANSPARENT);
+	assert_eq!(img.pixel(95, 20).0[3], 255, "the line above the glass");
+	let under = img.pixel(95, 100).0[3];
+	assert!(under > 0 && under < 80, "only the blurred line under the glass, got alpha {under}");
+	let half = render(&scene(0.5), 200, 200, Rgba::TRANSPARENT).pixel(95, 100).0[3];
+	assert!((115..=170).contains(&half), "half the line under a half-opaque glass, got alpha {half}");
+}
+
 /// Glyph `k` is a 6x6 A8 bitmap with a pattern unique to `k + .0` (the
 /// offset models a font system with its own key space).
 struct Patterns(u64);
