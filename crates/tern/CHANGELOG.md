@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Allow connections from your devices (Connect from mobile) works on Linux without systemd, such as with dinit or runit, instead of failing; there the remote service runs until the computer restarts
+- After sharing this Mac's screen, opening Tern from the Dock or Finder opens it again instead of failing with "The application “Tern.app” is not open anymore"
 
 ### Fixed
 

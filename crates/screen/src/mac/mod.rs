@@ -1,7 +1,8 @@
 //! macOS hosting: `ScreenCaptureKit` capture, Quartz event injection.
 //!
 //! [`displays`] asks `ScreenCaptureKit` what it may capture and names each
-//! display after its `NSScreen`; [`open`] starts an `SCStream` of one
+//! display as `CoreDisplay` does ([`display_name`]); [`open`] starts an
+//! `SCStream` of one
 //! ([`capture`]), a thread that follows the pointer and the display layout
 //! ([`watch`]), and returns a [`Source`] that posts Quartz events at the HID
 //! level ([`input`]) and reads and writes the general pasteboard
@@ -18,13 +19,15 @@ mod input;
 mod watch;
 
 use std::{
-	sync::atomic::{AtomicBool, Ordering},
+	sync::{
+		LazyLock,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::Duration,
 };
 
 use block2::RcBlock;
 use objc2::{
-	class, msg_send,
 	rc::{Retained, autoreleasepool},
 	runtime::AnyObject,
 };
@@ -33,7 +36,7 @@ use objc2_core_graphics::{
 	CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
 	CGRequestScreenCaptureAccess,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSString, ns_string};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSError, NSString, ns_string};
 use objc2_screen_capture_kit::{
 	SCDisplay, SCShareableContent, SCStreamErrorCode, SCStreamErrorDomain,
 };
@@ -59,7 +62,6 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 	let _span = tracing::debug_span!("screen_displays").entered();
 	let content = shareable()?;
 	let main = CGMainDisplayID();
-	let names = screen_names();
 	let mut ids: Vec<CGDirectDisplayID> =
 		content.displays.iter().map(|display| display.id).collect();
 	// Stable: the main display first, the others in ScreenCaptureKit's order.
@@ -69,10 +71,7 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 		.enumerate()
 		.map(|(index, &id)| {
 			let geometry = Geometry::of(id);
-			let name = names
-				.iter()
-				.find(|(number, _)| *number == id)
-				.map_or_else(|| format!("Display {}", index + 1), |(_, name)| name.clone());
+			let name = display_name(id).unwrap_or_else(|| format!("Display {}", index + 1));
 			#[expect(clippy::cast_possible_truncation, reason = "a display's scale is a small number")]
 			let scale = geometry.scale as f32;
 			Display {
@@ -336,30 +335,62 @@ fn capture_failure(error: &NSError) -> Failure {
 	}
 }
 
-/// Each `NSScreen`'s display id and localized name.
+/// `CoreDisplay_DisplayCreateInfoDictionary`: a display's info dictionary
+/// (retained, the Create rule; null for no such display), whose
+/// `DisplayProductName` maps locale identifiers to the display's name.
+type InfoDictionary =
+	unsafe extern "C" fn(CGDirectDisplayID) -> *mut NSDictionary<NSString, AnyObject>;
+
+/// `display`'s product name in the person's language, the one `NSScreen`
+/// gives; `None` when `CoreDisplay` names no such display or this macOS
+/// lacks the function.
 ///
-/// `NSScreen`'s typed API is main-thread only, but the daemon lists
-/// displays from a session's thread and never runs `NSApplication`: these
-/// read-only class and property queries go through the runtime instead.
-fn screen_names() -> Vec<(CGDirectDisplayID, String)> {
+/// Not `NSScreen`: its first use checks the process in with Launch
+/// Services as its bundle's app. The session daemon runs Tern's executable
+/// from Tern's bundle and never runs `NSApplication`, so once checked in it
+/// would be sent, and fail, every launch of Tern after ("The application
+/// is not open anymore").
+fn display_name(display: CGDirectDisplayID) -> Option<String> {
+	let info = (*INFO_DICTIONARY)?;
 	autoreleasepool(|_| {
-		// SAFETY: `+[NSScreen screens]` returns an array of `NSScreen`s.
-		let screens: Retained<NSArray<AnyObject>> = unsafe { msg_send![class!(NSScreen), screens] };
-		screens
-			.iter()
-			.filter_map(|screen| {
-				// SAFETY: `deviceDescription` returns a dictionary keyed by
-				// strings; `localizedName` a string.
-				let (description, name): (
-					Retained<NSDictionary<NSString, AnyObject>>,
-					Retained<NSString>,
-				) = unsafe {
-					(msg_send![&screen, deviceDescription], msg_send![&screen, localizedName])
-				};
-				let number = description.objectForKey(ns_string!("NSScreenNumber"))?;
-				let number = number.downcast::<NSNumber>().ok()?;
-				Some((number.unsignedIntValue(), name.to_string()))
-			})
-			.collect()
+		// SAFETY: `info` has `CoreDisplay`'s signature and returns a retained
+		// dictionary or null, which `Retained` takes over.
+		let info = unsafe { Retained::from_raw(info(display)) }?;
+		let names = info
+			.objectForKey(ns_string!("DisplayProductName"))?
+			.downcast::<NSDictionary>()
+			.ok()?;
+		let locales: Vec<Retained<NSString>> = names
+			.allKeys()
+			.into_iter()
+			.filter_map(|key| key.downcast::<NSString>().ok())
+			.collect();
+		let locales = NSArray::from_retained_slice(&locales);
+		let locale = NSBundle::preferredLocalizationsFromArray(&locales)
+			.firstObject()
+			.or_else(|| locales.firstObject())?;
+		let name = names.objectForKey(&locale)?.downcast::<NSString>().ok()?;
+		Some(name.to_string())
 	})
 }
+
+/// `CoreDisplay`'s [`InfoDictionary`], looked up at run time: it is
+/// private, so a macOS without it names displays by number rather than
+/// failing to load.
+static INFO_DICTIONARY: LazyLock<Option<InfoDictionary>> = LazyLock::new(|| {
+	// SAFETY: NUL-terminated path and name; the handle is never closed, so
+	// the symbol stays valid for the process's life.
+	let symbol = unsafe {
+		let handle = libc::dlopen(
+			c"/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay".as_ptr(),
+			libc::RTLD_LAZY | libc::RTLD_LOCAL,
+		);
+		if handle.is_null() {
+			return None;
+		}
+		libc::dlsym(handle, c"CoreDisplay_DisplayCreateInfoDictionary".as_ptr())
+	};
+	// SAFETY: the symbol is `CoreDisplay`'s function of this signature.
+	(!symbol.is_null())
+		.then(|| unsafe { std::mem::transmute::<*mut libc::c_void, InfoDictionary>(symbol) })
+});
