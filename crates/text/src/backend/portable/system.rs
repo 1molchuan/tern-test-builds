@@ -23,14 +23,12 @@ use crate::fonts::{
 	emoji_presentation, family_key, has_color_tables, match_face,
 };
 
-/// Whether the target has platform font directories to scan: Windows, Linux
-/// and the BSDs. Apple targets leave installed fonts to CoreText (the
-/// `portable` feature there sees only [`FontSystem::add_font_dir`]); the web
-/// has no file system.
-const PLATFORM_FONTS: bool = cfg!(any(
-	windows,
-	all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))
-));
+/// Whether the target has platform font directories to scan: Windows,
+/// Linux, Android and the BSDs. Apple targets leave installed fonts to
+/// CoreText (the `portable` feature there sees only
+/// [`FontSystem::add_font_dir`]); the web has no file system.
+const PLATFORM_FONTS: bool =
+	cfg!(any(windows, all(unix, not(any(target_os = "macos", target_os = "ios")))));
 
 /// Faces of the platform's font directories, scanned once per process (on a
 /// background thread started by the first [`Installed::new`]).
@@ -480,7 +478,7 @@ const EMOJI: &[&str] = &[
 	"Symbola",
 ];
 /// Every other script and symbols: Windows' UI and script families, then
-/// the common Linux pan-Unicode families.
+/// the common Linux pan-Unicode families and Android's UI family.
 const OTHER: &[&str] = &[
 	"Segoe UI",
 	"Segoe UI Symbol",
@@ -502,6 +500,7 @@ const OTHER: &[&str] = &[
 	"FreeSans",
 	"FreeSerif",
 	"Symbola",
+	"Roboto",
 ];
 
 /// Han preference by the user's locale (`LC_ALL`, `LC_CTYPE`, `LANG`):
@@ -550,7 +549,8 @@ fn preferred(ch: char, presentation: Presentation) -> &'static [&'static [&'stat
 /// The platform's font directories, user directories first: on Linux and the
 /// BSDs the XDG data directories' `fonts` (NixOS profiles included) and the
 /// directories fontconfig's `fonts.conf` lists; on Windows the system and
-/// per-user font folders; none elsewhere (see [`PLATFORM_FONTS`]).
+/// per-user font folders; on Android the system's fonts and the ones the
+/// device maker adds; none elsewhere (see [`PLATFORM_FONTS`]).
 fn platform_dirs() -> Vec<PathBuf> {
 	#[allow(unused_mut, reason = "empty on targets without platform font directories")]
 	let mut dirs = Vec::new();
@@ -564,6 +564,8 @@ fn platform_dirs() -> Vec<PathBuf> {
 			dirs.push(PathBuf::from(local).join(r"Microsoft\Windows\Fonts"));
 		}
 	}
+	#[cfg(target_os = "android")]
+	dirs.extend(["/system/fonts", "/product/fonts"].map(PathBuf::from));
 	#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 	{
 		let home = env::var_os("HOME")

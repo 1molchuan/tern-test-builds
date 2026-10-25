@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Chinese, Japanese and Korean text, and symbols such as the Send button's ⏎, no longer show as hatched boxes on Android
+
 ## 0.9.5
 
 ### Added
