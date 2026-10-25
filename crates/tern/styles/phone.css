@@ -44,6 +44,12 @@ html.tn-phone {
 	.pk-pile {
 		display: none;
 	}
+	/* except a chat's Send: a button wearing a keycap, not a hint at a key,
+	   where Stop stands while a turn runs */
+	[data-role='omp.composer.send'],
+	[data-role='omp.composer.send'] .kbd {
+		display: inline-flex;
+	}
 
 	/* ---------- the pane: edge to edge under the top bar, down to the
 	   keyboard; one shows at a time, so no stripe marks the focused one */
