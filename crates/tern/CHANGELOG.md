@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- The on-screen keyboard's Enter sends a chat's prompt on Android, also while the agent works
 - Chinese, Japanese and Korean text, and symbols such as the Send button's ⏎, no longer show as hatched boxes on Android
 
 ## 0.9.5

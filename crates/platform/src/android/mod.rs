@@ -62,7 +62,7 @@ use std::{
 pub use android_activity::AndroidApp;
 use android_activity::{
 	InputStatus, MainEvent, PollEvent,
-	input::InputEvent,
+	input::{InputEvent, Keycode, MetaState},
 	ndk::{configuration::UiModeNight, native_window::NativeWindow},
 };
 pub use host::{Host, Proxy};
@@ -577,6 +577,11 @@ impl Looper {
 				ime::Edit::Text(text) => {
 					if self.state.ime.composing.replace(false) {
 						self.dispatch(Event::Preedit { text: String::new(), cursor: None });
+					} else if text == "\n" {
+						// The software keyboard's Return in a multi-line field
+						// commits a newline: it is Enter, as on iOS.
+						self.tap(Keycode::Enter);
+						continue;
 					}
 					if !text.is_empty() {
 						self.dispatch(Event::Text(text));
@@ -588,20 +593,9 @@ impl Looper {
 					self.dispatch(Event::Preedit { text, cursor: composing.then_some(cursor) });
 				},
 				ime::Edit::Delete { before, after } => {
-					use android_activity::input::{Keycode, MetaState};
 					for (code, count) in [(Keycode::Del, before), (Keycode::ForwardDel, after)] {
 						for _ in 0..count {
-							for down in [true, false] {
-								let key = input::VirtualKey {
-									code,
-									meta: MetaState(0),
-									typed: None,
-									down,
-									repeat: false,
-								};
-								let state = Rc::clone(&self.state);
-								input::virtual_key(&state, key, |event| self.dispatch(event));
-							}
+							self.tap(code);
 						}
 					}
 				},
@@ -613,6 +607,15 @@ impl Looper {
 					input::virtual_key(&state, key, |event| self.dispatch(event));
 				},
 			}
+		}
+	}
+
+	/// Presses and releases the key of `code` for the IME, typing nothing.
+	fn tap(&mut self, code: Keycode) {
+		for down in [true, false] {
+			let key = input::VirtualKey { code, meta: MetaState(0), typed: None, down, repeat: false };
+			let state = Rc::clone(&self.state);
+			input::virtual_key(&state, key, |event| self.dispatch(event));
 		}
 	}
 

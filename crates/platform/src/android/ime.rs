@@ -32,7 +32,8 @@ const MAX_DELETE: usize = 64;
 
 /// One editing operation, in the keyboard's order.
 pub(super) enum Edit {
-	/// Committed text, not synthetic key presses.
+	/// Committed text, not synthetic key presses; a lone newline outside a
+	/// composition is the keyboard's Return, delivered as Enter.
 	Text(String),
 	/// Composition and its UTF-8 selection.
 	Preedit { text: String, cursor: (usize, usize) },
