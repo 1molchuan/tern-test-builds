@@ -394,18 +394,23 @@ fn anchor(app: &mut Tern) -> NodeId {
 
 // --------------------------------------------------------------- presence
 
-/// Another client attached to a host, as the views show it.
+/// Another client attached to a host, as the views show it: the
+/// connections with one identity chain (a machine holds one per window it
+/// has open there) as one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Other {
-	/// Its connection id.
+	/// Its first connection's id.
 	conn:    u64,
 	/// Who it is: its origin's principal.
 	name:    String,
 	/// Its identity chain as `tern whoami` prints it.
 	chain:   String,
-	/// Since when, relative (`just now`, `5 min`, `2 h`, `3 d`).
+	/// Since when its first connection came, relative (`just now`, `5 min`,
+	/// `2 h`, `3 d`).
 	since:   String,
-	/// It changed the structure last.
+	/// How many connections it holds: one per window.
+	windows: usize,
+	/// One of them changed the structure last.
 	editing: bool,
 }
 
@@ -413,28 +418,42 @@ struct Other {
 /// they came. Windows and scripts on the host itself are its own user's, not
 /// someone else's presence: the daemon gives them its local identity.
 fn others(app: &Tern, host: HostId) -> Vec<Other> {
-	use crate::daemon::wire::ClientKind;
-
 	let now = web_time::SystemTime::now()
 		.duration_since(web_time::UNIX_EPOCH)
 		.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
-	let editor = app.session.peer_editor(host);
-	app.session
-		.peers(host)
-		.iter()
-		.filter(|c| c.kind == ClientKind::Remote)
-		.map(|c| Other {
-			conn:    c.conn,
-			name:    c
-				.identity
-				.hops
-				.first()
-				.map_or_default(|h| peer_name(&h.principal)),
-			chain:   c.identity.to_string(),
-			since:   ago(now.saturating_sub(c.since) / 1000),
-			editing: editor == Some(c.conn),
-		})
-		.collect()
+	group_others(app.session.peers(host), app.session.peer_editor(host), now)
+}
+
+/// The remote clients among `peers` (in the order they came) as [`Other`]s
+/// at `now` (ms since the Unix epoch), `editor` the connection that
+/// changed the structure last. Connections with the same identity chain
+/// are one: a machine attaches each of its windows on its own, and rows
+/// that read the same would tell nothing apart.
+fn group_others(
+	peers: &[crate::daemon::wire::ClientInfo],
+	editor: Option<u64>,
+	now: u64,
+) -> Vec<Other> {
+	use crate::daemon::wire::ClientKind;
+
+	let mut others: Vec<Other> = Vec::new();
+	for c in peers.iter().filter(|c| c.kind == ClientKind::Remote) {
+		let chain = c.identity.to_string();
+		let editing = editor == Some(c.conn);
+		if let Some(seen) = others.iter_mut().find(|o| o.chain == chain) {
+			seen.windows += 1;
+			seen.editing |= editing;
+			continue;
+		}
+		let name = c
+			.identity
+			.hops
+			.first()
+			.map_or_default(|h| peer_name(&h.principal));
+		let since = ago(now.saturating_sub(c.since) / 1000);
+		others.push(Other { conn: c.conn, name, chain, since, windows: 1, editing });
+	}
+	others
 }
 
 /// What a peer is called after the principal of its first hop
@@ -577,11 +596,13 @@ fn render_others(ui: &mut stencil_ui::Ui<Tern>, card: NodeId, others: Vec<Other>
 	ui!(ui, card => <div class="tn-hp-sec" title="Clients attached to this host from other machines, each named by the SSH key or Tailscale login it signed in with">"Also attached here"</div>);
 	let list = ui!(ui, card => <ul class="tn-hp-peers" aria-label="Also attached"/>).root;
 	for other in others {
-		let when = if other.editing {
-			format!("{} · changed tabs", other.since)
-		} else {
-			other.since.clone()
-		};
+		let mut when = other.since.clone();
+		if other.windows > 1 {
+			when = format!("{} windows · {when}", other.windows);
+		}
+		if other.editing {
+			when = format!("{when} · changed tabs");
+		}
 		let row = ui!(ui, list =>
 			<li class="tn-hp-peer" title={other.chain.clone()}>
 				<span ref=av class="tn-peer-av" aria-hidden="true">{initial(&other.name)}</span>
@@ -1721,6 +1742,42 @@ mod tests {
 			"SHA256:AbCd…defg me@laptop → can@box"
 		);
 		assert_eq!(short_prints("SHA256:short"), "SHA256:short");
+	}
+
+	/// A machine attached with several windows (one connection each) is
+	/// one row saying how many, not as many rows that read the same; another
+	/// machine with the same key stays a row of its own, and the host's own
+	/// windows are none.
+	#[test]
+	fn a_machines_windows_are_one_presence_row() {
+		use crate::daemon::{
+			identity::{Hop, Method},
+			wire::{ClientInfo, ClientKind},
+		};
+
+		let client = |conn: u64, from: &str, kind: ClientKind| ClientInfo {
+			conn,
+			window: Some(String::new()),
+			identity: Identity {
+				hops: vec![Hop::new("SHA256:k me@laptop", Method::SshKey, from, "box", "me")],
+			},
+			kind,
+			since: 0,
+		};
+		let peers = [
+			client(18, "100.64.0.2", ClientKind::Remote),
+			client(19, "100.64.0.2", ClientKind::Remote),
+			client(20, "100.64.0.3", ClientKind::Remote),
+			client(21, "100.64.0.2", ClientKind::Remote),
+			client(22, "", ClientKind::Window),
+		];
+		let others = group_others(&peers, Some(21), 0);
+		let rows: Vec<(u64, usize, bool)> = others
+			.iter()
+			.map(|o| (o.conn, o.windows, o.editing))
+			.collect();
+		assert_eq!(rows, [(18, 3, true), (20, 1, false)]);
+		assert!(others.iter().all(|o| o.name == "me@laptop"));
 	}
 
 	#[cfg(not(target_arch = "wasm32"))]
