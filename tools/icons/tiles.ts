@@ -111,6 +111,15 @@ function hexagon(x: number, y: number, r: number): string {
    return `M${corners.join('L')}Z`;
 }
 
+/** A regular polygon of `sides` centered on (`x`, `y`) with corners at radius `r`, one straight up. */
+function polygon(x: number, y: number, r: number, sides: number): string {
+   const corners = Array.from({ length: sides }, (_, i) => {
+      const t = rad(-90 + (360 / sides) * i);
+      return `${n(x + r * Math.cos(t))} ${n(y + r * Math.sin(t))}`;
+   });
+   return `M${corners.join('L')}Z`;
+}
+
 /** Rays from (`x`, `y`): one per length in `lengths`, evenly turned, the first straight up. */
 function burst(x: number, y: number, from: number, lengths: number[]): string {
    return lengths
@@ -165,6 +174,16 @@ const TILES: Record<string, Tile> = {
          '<circle cx="29.5" cy="20" r="1.6" fill="#28c840"/>' +
          `<path d="m21.5 29.5 4.5 4-4.5 4M29 37.5h6" stroke="#6ef29a" stroke-width="2.4" ${ROUND}/>`,
    },
+   // Terminal multiplexers: tmux's panes over its green status line.
+   tmux: {
+      bg: ['#3a3f47', '#111317'],
+      art: '<rect x="11" y="13" width="42" height="38" rx="5" fill="#1c1f25"/>',
+      over:
+         '<path d="M32 16v24M33.5 28h16.5" stroke="#4d545f" stroke-width="1.6"/>' +
+         `<path d="M15.5 20.5 19 23.5l-3.5 3M21 27h4" stroke="#8b939f" stroke-width="1.8" ${ROUND}/>` +
+         '<path d="M11 42h42v4a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5z" fill="#2fd463"/>' +
+         '<rect x="14.5" y="44.5" width="6" height="3" rx="1" fill="#0d4a20"/>',
+   },
    // ---- editors
    vim: {
       bg: ['#64d97f', '#0f8838'],
@@ -191,6 +210,12 @@ const TILES: Record<string, Tile> = {
          '<rect x="34" y="18" width="4" height="22" fill="#eea21b"/>' +
          '<path d="M26 40h12l-6 11z" fill="#f4d2a2"/><path d="M30.2 47.7 32 51l1.8-3.3z" fill="#3a3f47"/>' +
          '</g>',
+   },
+   emacs: {
+      bg: ['#b48af5', '#5b2a9e'],
+      art: '<circle cx="32" cy="32" r="19" fill="url(#w)"/>',
+      over: `<path d="M41 19.5c-7-2-16-.5-16 3.5s13.5 1.5 13.5 5.5S22 32 22 37s12 5 19 2.5" stroke="#6a35b8" stroke-width="3.8" ${ROUND}/>`,
+      shade: '#2e0f63',
    },
    // ---- monitors
    btop: {
@@ -302,6 +327,40 @@ const TILES: Record<string, Tile> = {
          { x1: 14, y1: 14, x2: 50, y2: 50, user: true },
       ),
       art: `<path d="${sparkle(29, 35, 16)}${sparkle(45, 19, 7.5)}" fill="url(#spark)"/>`,
+   },
+   gemini: {
+      bg: ['#ffffff', '#e6eaf4'],
+      defs: linear(
+         'gem',
+         [
+            [0, '#4f8cff'],
+            [0.55, '#7b6cf6'],
+            [1, '#d46be0'],
+         ],
+         { x1: 14, y1: 14, x2: 50, y2: 50, user: true },
+      ),
+      art: `<path d="${sparkle(32, 32, 20, 2.4)}" fill="url(#gem)"/>`,
+   },
+   copilot: {
+      bg: ['#3d4148', '#0f1114'],
+      art: '<path d="M13 31c0-10 7-15 19-15s19 5 19 15v8c0 6.5-8.5 10.5-19 10.5S13 45.5 13 39z" fill="url(#w)"/>',
+      over:
+         '<rect x="17.5" y="23" width="13" height="9.5" rx="4.75" fill="#1d2027"/>' +
+         '<rect x="33.5" y="23" width="13" height="9.5" rx="4.75" fill="#1d2027"/>' +
+         '<rect x="26.2" y="37.5" width="3" height="5.5" rx="1.5" fill="#1d2027"/>' +
+         '<rect x="34.8" y="37.5" width="3" height="5.5" rx="1.5" fill="#1d2027"/>',
+   },
+   'cursor-agent': {
+      bg: ['#2e2e30', '#09090a'],
+      art:
+         '<path d="M32 14.5 47.5 23.5 32 32.5 16.5 23.5z" fill="#f4f4f5"/>' +
+         '<path d="M16.5 23.5 32 32.5v18L16.5 41.5z" fill="#8e8e93"/>' +
+         '<path d="M32 32.5 47.5 23.5v18L32 50.5z" fill="#c7c7cc"/>',
+   },
+   opencode: {
+      bg: ['#2c2c31', '#0a0a0c'],
+      art: '<path d="M16 12h32v40H16z" fill="url(#w)"/>',
+      over: '<rect x="24" y="20" width="16" height="24" fill="#34343a"/>',
    },
    carly: {
       bg: ['#ff5aa0', '#7559ff'],
@@ -424,6 +483,79 @@ const TILES: Record<string, Tile> = {
          '<path d="M10 35.5h42.5c1.6-2.2 3.4-2.8 5.3-2.4-.4 2.4-1.8 3.8-3.6 4.4C51.5 46 42.5 52 30 52 18.5 52 11.6 45 10 35.5z" fill="url(#w)"/>',
       over: '<circle cx="20" cy="41.5" r="1.8" fill="#1569dc"/>',
       shade: '#00327a',
+   },
+   kubernetes: {
+      bg: ['#5f93f5', '#2155cc'],
+      art: `<path d="${polygon(32, 32, 20, 7)}" fill="url(#w)" stroke="url(#w)" stroke-width="3" stroke-linejoin="round"/>`,
+      over:
+         '<circle cx="32" cy="32" r="11" fill="none" stroke="#326ce5" stroke-width="3"/>' +
+         `<path d="${burst(32, 32, 3.5, [15.5, 15.5, 15.5, 15.5, 15.5, 15.5, 15.5])}" stroke="#326ce5" stroke-width="2.6" ${ROUND}/>` +
+         '<circle cx="32" cy="32" r="3.4" fill="#326ce5"/>',
+      shade: '#0b2c80',
+   },
+   terraform: {
+      bg: ['#a57af0', '#5a2ea6'],
+      art:
+         '<path d="M14 11 25 17.5V30L14 23.5z" fill="url(#w)"/><path d="M28 19.5 39 26V38.5L28 32z" fill="url(#w)"/>' +
+         '<path d="M28 35.5 39 42V54.5L28 48z" fill="url(#w)"/><path d="M42 26 53 19.5V32L42 38.5z" fill="#d9c7fa"/>',
+      shade: '#2b0d66',
+   },
+   nix: {
+      bg: ['#8cc6ff', '#3f74d6'],
+      under: `<g transform="rotate(30 32 32)"><path d="${burst(32, 32, 7, [14, 14, 14, 14, 14, 14])}" stroke="#fff" stroke-opacity=".35" stroke-width="5" ${ROUND}/></g>`,
+      art: `<path d="${burst(32, 32, 6, [19, 19, 19, 19, 19, 19])}" stroke="url(#w)" stroke-width="6.5" ${ROUND}/>`,
+      shade: '#173f8a',
+   },
+   // Package managers (brew, apt, pacman…): a parcel.
+   packages: {
+      bg: ['#ffd27f', '#e8901a'],
+      art:
+         '<path d="M32 13 50 22 32 31 14 22z" fill="#fff4de"/>' +
+         '<path d="M14 22 32 31v22L14 44z" fill="#fbe2b6"/><path d="M32 31 50 22v22L32 53z" fill="#efc98a"/>',
+      over: '<path d="M23 17.5 41 26.5v7" fill="none" stroke="#d48f2f" stroke-width="3"/>',
+      shade: '#8a4a00',
+   },
+   lua: {
+      bg: ['#4252d6', '#00007a'],
+      art: '<circle cx="30" cy="34" r="17" fill="url(#w)"/><circle cx="48.5" cy="15.5" r="5" fill="url(#w)"/>',
+      over: '<circle cx="36" cy="28" r="5" fill="#1b2ab0"/>',
+      shade: '#000033',
+   },
+   php: {
+      bg: ['#a3a7e0', '#5459a3'],
+      art: '<ellipse cx="32" cy="32" rx="21" ry="13" fill="url(#w)"/>',
+      over: `<path d="M19 28v12M19 28h3.5a3 3 0 0 1 0 6H19M28 25v11M28 30.5c0-2.6 4.5-2.6 4.5 0V36M37 28v12M37 28h3.5a3 3 0 0 1 0 6H37" stroke="#4f5398" stroke-width="2.4" ${ROUND}/>`,
+      shade: '#23265e',
+   },
+   elixir: {
+      bg: ['#a77ad6', '#4b2672'],
+      art: '<path d="M32 11c-6 9-15 19-15 29a15 15 0 0 0 30 0c0-10-9-20-15-29z" fill="url(#w)"/>',
+      over: `<path d="M27 34c-2 3-3 6-2 9" stroke="#c9b0e6" stroke-width="2.6" ${ROUND}/>`,
+      shade: '#230a40',
+   },
+   haskell: {
+      bg: ['#9475d6', '#3f3470'],
+      art:
+         '<path d="M12 16h7l9 16-9 16h-7l9-16z" fill="#d8ccf4"/>' +
+         '<path d="M23 16h7l20 32h-7l-6.25-10L30.5 48h-7l10-16z" fill="url(#w)"/>' +
+         '<path d="M42 25.5h10v5h-7zM46.5 33.5h5.5v5h-2.5z" fill="#d8ccf4"/>',
+      shade: '#1c1440',
+   },
+   swift: {
+      bg: ['#ff9a52', '#f0442e'],
+      art: '<path d="M45 44c3-6 1-15-8-23 3 5 3.5 10 1.5 13C33 30 24 23 17 17c5 6 11 12 13 15-6-3-13-8-15-10 6 9 14 17 23 21-5 2-12 2-20-2 6 6 15 9 22 7 4-1 7 0 9 2 0-2-1-4-4-6z" fill="url(#w)"/>',
+      shade: '#801500',
+   },
+   zig: {
+      bg: ['#ffc458', '#ee8a00'],
+      art: '<path d="M16 17h32L28 41h20v6H16l20-24H16z" fill="url(#w)" stroke="url(#w)" stroke-width="2" stroke-linejoin="round"/>',
+      shade: '#7a4100',
+   },
+   julia: {
+      bg: PAPER,
+      art:
+         '<circle cx="32" cy="21" r="9" fill="#389826"/><circle cx="21" cy="40" r="9" fill="#cb3c33"/>' +
+         '<circle cx="43" cy="40" r="9" fill="#9558b2"/>',
    },
    // ---- builds
    make: {

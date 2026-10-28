@@ -8,9 +8,10 @@
 //! a task-manager block's rows the same way from their name and arguments.
 //! Common tools have their own entry and app icon ([`Program::icon`]: the
 //! Deck icon, `view::deck`, stacks them; process rows show one beside their
-//! names); the rest fall into a family (editor, monitor, agent,
-//! build) or [`Program::Other`]. A file block "runs" its file
-//! ([`Program::File`], by the file's type), a board block its task file
+//! names); the rest fall into a family (editor, monitor, agent, build,
+//! package manager, multiplexer) or [`Program::Other`]. A file block
+//! "runs" its file ([`Program::File`], by the file's type), a board block
+//! its task file
 //! ([`Program::Board`]), a screen block its host's display
 //! ([`Program::Screen`]), a Carly block the conversation with Carly
 //! ([`Program::Carly`]). [`tidy`] is Tidy tab title's label
@@ -28,8 +29,10 @@ use crate::session::{Pane, dir_name, file::FileGlyph};
 const TIDY_MAX: usize = 32;
 
 /// Shells: a pane running one of these (or nothing) shows the prompt.
-const SHELLS: &[&str] =
-	&["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "nu", "pwsh", "xonsh", "elvish"];
+const SHELLS: &[&str] = &[
+	"zsh", "bash", "fish", "sh", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "pwsh", "xonsh",
+	"elvish", "oil", "osh", "ysh", "yash", "ion", "murex",
+];
 
 /// The program a pane runs: a cataloged application or its family.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,7 +43,9 @@ pub enum Program {
 	Vim,
 	/// Helix (`hx`).
 	Helix,
-	/// Another editor: emacs, nano, micro, kakoune.
+	/// Emacs.
+	Emacs,
+	/// Another editor: nano, micro, kakoune.
 	Editor,
 	/// btop.
 	Btop,
@@ -62,7 +67,15 @@ pub enum Program {
 	Omp,
 	/// Hermes Agent (its Tern frontend says `hello` as `hermes`).
 	Hermes,
-	/// Another coding agent: aider, gemini, opencode.
+	/// Gemini CLI.
+	Gemini,
+	/// GitHub Copilot CLI.
+	Copilot,
+	/// Cursor's agent CLI.
+	CursorAgent,
+	/// opencode.
+	Opencode,
+	/// Another coding agent: aider, amp, goose.
 	Agent,
 	/// Cargo.
 	Cargo,
@@ -82,6 +95,30 @@ pub enum Program {
 	Docker,
 	/// Go.
 	Go,
+	/// Lua.
+	Lua,
+	/// PHP and Composer.
+	Php,
+	/// Elixir and its REPL, iex.
+	Elixir,
+	/// Haskell: ghc, ghci, stack, cabal.
+	Haskell,
+	/// Swift.
+	Swift,
+	/// Zig.
+	Zig,
+	/// Julia.
+	Julia,
+	/// Kubernetes: kubectl, helm, minikube.
+	Kubernetes,
+	/// Terraform and its open fork, `tofu`.
+	Terraform,
+	/// Nix.
+	Nix,
+	/// A system package manager: brew, apt, pacman.
+	Packages,
+	/// A terminal multiplexer: tmux, zellij, screen.
+	Tmux,
 	/// make and just.
 	Make,
 	/// Another build or dev server: gradle, cmake, bazel.
@@ -210,6 +247,7 @@ impl Program {
 			Self::Shell => Icon::TileShell,
 			Self::Vim => Icon::TileVim,
 			Self::Helix => Icon::TileHelix,
+			Self::Emacs => Icon::TileEmacs,
 			Self::Editor => Icon::TileEditor,
 			Self::Btop => Icon::TileBtop,
 			Self::Htop => Icon::TileHtop,
@@ -221,6 +259,10 @@ impl Program {
 			Self::Codex => Icon::TileCodex,
 			Self::Omp => Icon::TileOmp,
 			Self::Hermes => Icon::TileHermes,
+			Self::Gemini => Icon::TileGemini,
+			Self::Copilot => Icon::TileCopilot,
+			Self::CursorAgent => Icon::TileCursorAgent,
+			Self::Opencode => Icon::TileOpencode,
 			Self::Agent => Icon::TileAgent,
 			Self::Cargo => Icon::TileCargo,
 			Self::Node => Icon::TileNode,
@@ -231,6 +273,18 @@ impl Program {
 			Self::Java => Icon::TileJava,
 			Self::Docker => Icon::TileDocker,
 			Self::Go => Icon::TileGo,
+			Self::Lua => Icon::TileLua,
+			Self::Php => Icon::TilePhp,
+			Self::Elixir => Icon::TileElixir,
+			Self::Haskell => Icon::TileHaskell,
+			Self::Swift => Icon::TileSwift,
+			Self::Zig => Icon::TileZig,
+			Self::Julia => Icon::TileJulia,
+			Self::Kubernetes => Icon::TileKubernetes,
+			Self::Terraform => Icon::TileTerraform,
+			Self::Nix => Icon::TileNix,
+			Self::Packages => Icon::TilePackages,
+			Self::Tmux => Icon::TileTmux,
 			Self::Make => Icon::TileMake,
 			Self::Build => Icon::TileBuild,
 			Self::Ssh => Icon::TileSsh,
@@ -252,6 +306,7 @@ impl Program {
 			Self::Shell | Self::Other => Icon::Terminal,
 			Self::Vim => Icon::AppVim,
 			Self::Helix => Icon::AppHelix,
+			Self::Emacs => Icon::AppEmacs,
 			Self::Editor => Icon::Pen,
 			Self::Btop => Icon::AppBtop,
 			Self::Htop => Icon::AppHtop,
@@ -261,6 +316,10 @@ impl Program {
 			Self::Codex => Icon::AppCodex,
 			Self::Omp => Icon::AppOmp,
 			Self::Hermes => Icon::AppHermes,
+			Self::Gemini => Icon::MiGeminiAi,
+			Self::Copilot => Icon::MiCopilot,
+			Self::CursorAgent => Icon::MiCursor,
+			Self::Opencode => Icon::ProviderOpencode,
 			Self::Agent => Icon::Sparkle,
 			Self::Cargo => Icon::AppRust,
 			Self::Node => Icon::AppNode,
@@ -271,6 +330,18 @@ impl Program {
 			Self::Java => Icon::AppJava,
 			Self::Docker => Icon::AppDocker,
 			Self::Go => Icon::AppGo,
+			Self::Lua => Icon::MiLua,
+			Self::Php => Icon::MiPhp,
+			Self::Elixir => Icon::MiElixir,
+			Self::Haskell => Icon::MiHaskell,
+			Self::Swift => Icon::MiSwift,
+			Self::Zig => Icon::MiZig,
+			Self::Julia => Icon::MiJulia,
+			Self::Kubernetes => Icon::MiKubernetes,
+			Self::Terraform => Icon::MiTerraform,
+			Self::Nix => Icon::MiNix,
+			Self::Packages => Icon::Box,
+			Self::Tmux => Icon::Columns,
 			Self::Make | Self::Build => Icon::AppHammer,
 			Self::Ssh => Icon::Server,
 			Self::Pager => Icon::Doc,
@@ -301,43 +372,78 @@ impl Program {
 	pub fn named(name: &str) -> Self {
 		match name {
 			n if SHELLS.contains(&n.trim_start_matches('-')) => Self::Shell,
-			"nvim" | "vim" | "vi" | "gvim" | "neovim" => Self::Vim,
+			"nvim" | "vim" | "vi" | "gvim" | "neovim" | "lvim" | "vimdiff" | "nvimdiff" => Self::Vim,
 			"hx" | "helix" => Self::Helix,
-			"nano" | "emacs" | "micro" | "kak" | "kakoune" | "ed" | "pico" | "zed" | "code"
-			| "cursor" | "subl" | "windsurf" => Self::Editor,
+			"emacs" | "emacsclient" => Self::Emacs,
+			"nano" | "micro" | "kak" | "kakoune" | "ed" | "pico" | "vis" | "mg" | "jed" | "joe"
+			| "ne" | "mcedit" | "dte" | "zed" | "code" | "cursor" | "subl" | "windsurf" => Self::Editor,
 			"btop" | "bpytop" => Self::Btop,
 			"htop" => Self::Htop,
 			"top" | "atop" => Self::Top,
-			"gtop" | "btm" | "bottom" | "glances" | "nvtop" | "k9s" | "iotop" | "bandwhich" => {
-				Self::Monitor
-			},
-			"git" | "gh" | "tig" | "jj" => Self::Git,
-			"lazygit" | "gitui" | "lazyjj" => Self::Lazygit,
+			"gtop" | "btm" | "bottom" | "glances" | "nvtop" | "k9s" | "iotop" | "bandwhich"
+			| "zenith" | "ytop" | "gotop" | "vtop" | "nmon" | "bmon" | "nload" | "iftop"
+			| "nethogs" | "ctop" | "s-tui" | "asitop" | "macmon" | "mactop" => Self::Monitor,
+			"git" | "gh" | "tig" | "jj" | "glab" | "hub" | "git-lfs" => Self::Git,
+			"lazygit" | "gitui" | "lazyjj" | "gitu" => Self::Lazygit,
 			"claude" => Self::Claude,
 			"codex" => Self::Codex,
 			"omp" => Self::Omp,
 			"hermes" => Self::Hermes,
-			"aider" | "gemini" | "opencode" | "amp" | "goose" | "cursor-agent" | "copilot"
-			| "qwen" => Self::Agent,
-			"cargo" | "rustc" | "cango" | "bacon" | "rust-analyzer" | "rustup" => Self::Cargo,
+			"gemini" => Self::Gemini,
+			"copilot" => Self::Copilot,
+			"cursor-agent" => Self::CursorAgent,
+			"opencode" => Self::Opencode,
+			"aider" | "amp" | "goose" | "qwen" | "crush" | "droid" | "auggie" | "plandex" => {
+				Self::Agent
+			},
+			"cargo" | "rustc" | "cango" | "bacon" | "rust-analyzer" | "rustup" | "rustfmt"
+			| "rustdoc" | "clippy-driver" => Self::Cargo,
 			"node" | "npm" | "npx" | "pnpm" | "yarn" | "vite" | "next" | "nx" | "turbo" | "tsx"
-			| "tsserver" => Self::Node,
+			| "tsserver" | "ts-node" | "nodemon" | "pm2" | "vitest" | "jest" | "webpack"
+			| "esbuild" | "corepack" | "volta" | "fnm" => Self::Node,
 			"bun" | "bunx" => Self::Bun,
 			"deno" => Self::Deno,
 			n if n == "python" || n.starts_with("python3") => Self::Python,
-			"ipython" | "pip" | "pip3" | "uv" | "uvicorn" | "gunicorn" | "jupyter" => Self::Python,
-			"ruby" | "irb" | "gem" | "bundle" | "bundler" | "rake" | "puma" => Self::Ruby,
-			"java" | "javac" | "kotlin" | "jshell" => Self::Java,
-			"docker" | "podman" | "docker-compose" | "lazydocker" => Self::Docker,
-			"go" | "air" => Self::Go,
-			"make" | "gmake" | "just" => Self::Make,
-			"gradle" | "mvn" | "cmake" | "ninja" | "bazel" | "rails" | "mix" | "watchexec" => {
-				Self::Build
-			},
-			"ssh" | "mosh" | "et" | "sftp" | "telnet" | "tailscale" => Self::Ssh,
-			"less" | "more" | "most" | "man" | "bat" | "tldr" => Self::Pager,
+			"ipython" | "pip" | "pip3" | "uv" | "uvicorn" | "gunicorn" | "jupyter" | "uvx"
+			| "pipx" | "poetry" | "pdm" | "hatch" | "conda" | "mamba" | "micromamba" | "pyenv"
+			| "pytest" | "bpython" | "ptpython" | "ruff" | "mypy" | "marimo" | "streamlit"
+			| "flask" | "django-admin" => Self::Python,
+			"ruby" | "irb" | "gem" | "bundle" | "bundler" | "rake" | "puma" | "rspec" | "rubocop"
+			| "pry" | "sidekiq" | "rbenv" => Self::Ruby,
+			"java" | "javac" | "kotlin" | "jshell" | "kotlinc" | "jbang" | "jdb" | "scala" | "sbt"
+			| "clojure" | "clj" | "lein" | "groovy" => Self::Java,
+			"docker" | "podman" | "docker-compose" | "lazydocker" | "colima" | "nerdctl"
+			| "buildah" | "skopeo" | "orb" | "orbctl" | "limactl" | "dive" => Self::Docker,
+			"go" | "air" | "gopls" | "dlv" | "golangci-lint" | "goreleaser" => Self::Go,
+			"lua" | "luajit" | "luarocks" | "luau" | "lua5.1" | "lua5.3" | "lua5.4" => Self::Lua,
+			"php" | "composer" | "artisan" | "psysh" | "phpunit" | "php-fpm" => Self::Php,
+			"elixir" | "iex" | "elixirc" => Self::Elixir,
+			"ghc" | "ghci" | "runghc" | "runhaskell" | "stack" | "cabal" | "ghcup" => Self::Haskell,
+			"swift" | "swiftc" | "swift-frontend" | "sourcekit-lsp" => Self::Swift,
+			"zig" | "zls" => Self::Zig,
+			"julia" => Self::Julia,
+			"kubectl" | "kubectx" | "kubens" | "kubie" | "helm" | "minikube" | "kind" | "k3d"
+			| "kustomize" | "stern" | "oc" => Self::Kubernetes,
+			"terraform" | "tofu" | "terragrunt" => Self::Terraform,
+			"nix" | "nix-shell" | "nix-build" | "nix-env" | "nixos-rebuild" | "darwin-rebuild"
+			| "home-manager" | "devenv" => Self::Nix,
+			"brew" | "apt" | "apt-get" | "aptitude" | "nala" | "dnf" | "yum" | "pacman" | "yay"
+			| "paru" | "zypper" | "apk" | "port" | "emerge" | "xbps-install" | "flatpak" | "snap"
+			| "winget" | "scoop" | "choco" | "mise" | "asdf" => Self::Packages,
+			"tmux" | "zellij" | "screen" | "byobu" => Self::Tmux,
+			"make" | "gmake" | "bmake" | "just" => Self::Make,
+			"gradle" | "mvn" | "cmake" | "ninja" | "bazel" | "rails" | "mix" | "watchexec"
+			| "bazelisk" | "buck2" | "meson" | "scons" | "xcodebuild" | "dotnet" | "msbuild"
+			| "earthly" | "tilt" | "skaffold" | "tox" | "nox" => Self::Build,
+			"ssh" | "mosh" | "et" | "sftp" | "telnet" | "tailscale" | "autossh" | "mosh-client"
+			| "tsh" => Self::Ssh,
+			"less" | "more" | "most" | "man" | "bat" | "tldr" | "info" | "glow" | "moar" | "ov"
+			| "lnav" => Self::Pager,
 			"psql" | "pgcli" | "mysql" | "sqlite3" | "redis-cli" | "mongosh" | "duckdb" | "usql"
-			| "postgres" | "mysqld" | "redis-server" | "mongod" => Self::Database,
+			| "postgres" | "mysqld" | "redis-server" | "mongod" | "mariadb" | "mariadbd" | "mycli"
+			| "litecli" | "clickhouse" | "clickhouse-client" | "sqlcmd" | "cockroach"
+			| "valkey-cli" | "valkey-server" | "cqlsh" | "influx" | "turso" | "harlequin"
+			| "lazysql" | "rainfrog" => Self::Database,
 			_ => Self::Other,
 		}
 	}
@@ -348,6 +454,7 @@ impl Program {
 			Self::Shell => "Shell",
 			Self::Vim => "Vim",
 			Self::Helix => "Helix",
+			Self::Emacs => "Emacs",
 			Self::Editor => "Editor",
 			Self::Btop => "btop",
 			Self::Htop => "htop",
@@ -359,6 +466,10 @@ impl Program {
 			Self::Codex => "Codex",
 			Self::Omp => "omp",
 			Self::Hermes => "Hermes",
+			Self::Gemini => "Gemini CLI",
+			Self::Copilot => "Copilot",
+			Self::CursorAgent => "Cursor Agent",
+			Self::Opencode => "opencode",
 			Self::Agent => "Agent",
 			Self::Cargo => "Cargo",
 			Self::Node => "Node",
@@ -369,6 +480,18 @@ impl Program {
 			Self::Java => "Java",
 			Self::Docker => "Docker",
 			Self::Go => "Go",
+			Self::Lua => "Lua",
+			Self::Php => "PHP",
+			Self::Elixir => "Elixir",
+			Self::Haskell => "Haskell",
+			Self::Swift => "Swift",
+			Self::Zig => "Zig",
+			Self::Julia => "Julia",
+			Self::Kubernetes => "Kubernetes",
+			Self::Terraform => "Terraform",
+			Self::Nix => "Nix",
+			Self::Packages => "Packages",
+			Self::Tmux => "tmux",
 			Self::Make => "make",
 			Self::Build => "Build",
 			Self::Ssh => "SSH",
@@ -482,6 +605,13 @@ mod tests {
 		assert_eq!(Program::of_line("can@studio:~/src"), Program::Other);
 		assert_eq!(Program::of_line("-zsh"), Program::Shell);
 		assert_eq!(Program::of_line("frobnicate --all"), Program::Other);
+		assert_eq!(Program::of_line("emacs -nw notes.org"), Program::Emacs);
+		assert_eq!(Program::of_line("kubectl get pods -A"), Program::Kubernetes);
+		assert_eq!(Program::of_line("brew upgrade"), Program::Packages);
+		assert_eq!(Program::of_line("tmux new -A -s work"), Program::Tmux);
+		assert_eq!(Program::of_line("iex -S mix"), Program::Elixir);
+		assert_eq!(Program::of_line("tofu plan"), Program::Terraform);
+		assert_eq!(Program::of_line("/bin/csh"), Program::Shell);
 	}
 
 	#[test]
@@ -498,6 +628,7 @@ mod tests {
 		assert_eq!(of("python3.12", &["python3.12", "-m", "http.server"]), Program::Python);
 		assert_eq!(of("Google Chrome", &["/Applications/x", "--type=gpu"]), Program::Other);
 		assert_eq!(of("nvim", &["nvim", "bun.lock"]), Program::Vim, "a tool keeps its own name");
+		assert_eq!(of("node", &["node", "/opt/homebrew/bin/gemini"]), Program::Gemini);
 	}
 
 	#[test]

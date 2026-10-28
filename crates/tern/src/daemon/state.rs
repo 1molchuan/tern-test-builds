@@ -694,6 +694,10 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Codex
 		| Program::Omp
 		| Program::Hermes
+		| Program::Gemini
+		| Program::Copilot
+		| Program::CursorAgent
+		| Program::Opencode
 		| Program::Agent
 		| Program::Vim
 		| Program::Helix
@@ -705,6 +709,8 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Pager => true,
 		// Not the GUI editors' launchers, which open windows of their own.
 		Program::Editor => !matches!(name.as_str(), "zed" | "code" | "cursor" | "subl" | "windsurf"),
+		// Not emacsclient, which may open a frame of the server's.
+		Program::Emacs => name == "emacs",
 		_ => false,
 	}
 }
@@ -1616,6 +1622,8 @@ mod tests {
 			"omp",
 			"htop",
 			"less log.txt",
+			"gemini",
+			"emacs -nw notes.org",
 		] {
 			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
 			// An agent pane whose chat reported no session runs it again.
@@ -1632,6 +1640,8 @@ mod tests {
 			"npm run dev",
 			"rm -rf build",
 			"code --wait x",
+			"kubectl apply -f x.yaml",
+			"brew upgrade",
 			"claude; rm -rf x",
 			"claude && make",
 			"vim $(ls)",
