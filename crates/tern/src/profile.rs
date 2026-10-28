@@ -367,8 +367,8 @@ pub const GRID: Options = Options {
 /// The grid's row height (px) at font size `font` and device `scale`, as
 /// its cells measure it: the face the Font setting's families resolve to
 /// (then the built-in [`FONT_FAMILY`]) at the Font weight, [`GRID`]'s line
-/// height adjusted by the Line height setting: for views that take the
-/// terminal's row.
+/// height adjusted by the Line height setting. For views that take the
+/// terminal's row, such as file blocks' code views.
 pub fn row_height(fonts: &mut FontSystem, s: &Settings, font: u16, scale: f32) -> f32 {
 	let face = TextStyle {
 		families: text_families(&font_family(&s.font_family)),

@@ -866,8 +866,11 @@ pub fn sync(app: &mut Tern) {
 		let status = status(doc, block, trail, now);
 		view.status(ui, &status, now);
 		let settings = &session.settings;
+		let scale = ui.scale;
+		let row = crate::profile::row_height(&mut ui.fonts, settings, settings.font_size, scale);
 		let prefs = stencil_editor::Prefs {
 			font:         settings.font_size,
+			line_height:  row / f32::from(settings.font_size),
 			wrap:         wraps_block(settings, block),
 			line_numbers: settings.files.line_numbers,
 			cursor:       settings.cursor.style(settings.cursor.editors),

@@ -301,6 +301,7 @@ fn prefs(app: &Tern) -> Prefs {
 	let cursor = &settings.cursor;
 	Prefs {
 		font:         diff::font(app),
+		line_height:  LINE_HEIGHT,
 		wrap:         settings.git.diff_wrap,
 		line_numbers: true,
 		cursor:       cursor.style(cursor.editors),

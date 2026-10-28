@@ -414,6 +414,8 @@ fn show_text(
 	meta.read_only = Some(String::from("A peek is read-only: open it to edit  ⏎"));
 	let waker = stencil_editor::EditorHost::waker(app);
 	let settings = &app.session.settings;
+	let scale = app.ui.scale;
+	let row = crate::profile::row_height(&mut app.ui.fonts, settings, settings.font_size, scale);
 	let prose = kind == Kind::Markdown
 		|| meta
 			.path
@@ -421,6 +423,7 @@ fn show_text(
 			.is_none_or(|(_, e)| e.eq_ignore_ascii_case("txt"));
 	let prefs = stencil_editor::Prefs {
 		font:         settings.font_size,
+		line_height:  row / f32::from(settings.font_size),
 		wrap:         if prose {
 			settings.files.wrap_prose
 		} else {

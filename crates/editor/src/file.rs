@@ -66,10 +66,14 @@ const SVG_REDRAW_MS: f64 = 150.0;
 const PROSE_LINE_HEIGHT: f32 = 1.55;
 
 /// What the host's settings say about text views ([`FileView::set_prefs`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prefs {
 	/// The shared text size (CSS px; the terminal's).
 	pub font:         u16,
+	/// The code view's row height as a multiple of `font` (the terminal's
+	/// row, so terminals and files read alike); Markdown source keeps the
+	/// prose line height.
+	pub line_height:  f32,
 	/// Soft wrap for this block's kind (code or prose).
 	pub wrap:         bool,
 	/// Line numbers in the gutter.
@@ -2015,7 +2019,7 @@ fn apply_prefs<A: 'static>(
 		if kind == Kind::Markdown {
 			PROSE_LINE_HEIGHT
 		} else {
-			1.0
+			prefs.line_height
 		},
 	);
 	code.set_wrap(

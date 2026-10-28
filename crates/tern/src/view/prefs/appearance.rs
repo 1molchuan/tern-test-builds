@@ -59,8 +59,8 @@ const CELL_WIDTH_HINT: &str = "Added to each terminal column: whole px (1, -1) o
 const THICKEN: Steps = Steps { min: 0, max: u8::MAX as i64, step: 15, unit: "", zero: None };
 
 /// The Line height row's hint while its value reads.
-const LINE_HEIGHT_HINT: &str = "Added to each terminal row: whole px (2, -1) or a percentage \
-                                (20%).";
+const LINE_HEIGHT_HINT: &str = "Added to each terminal and code row: whole px (2, -1) or a \
+                                percentage (20%).";
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
