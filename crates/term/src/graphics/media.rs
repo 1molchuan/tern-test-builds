@@ -202,8 +202,9 @@ fn read_shm(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String
 		)
 	})?;
 	// SAFETY: shm_open only reads the NUL terminated name we pass it and returns
-	// a file descriptor we own.
-	let fd = unsafe { crate::shm::open(cname.as_ptr(), libc::O_RDONLY | libc::O_CLOEXEC, 0) };
+	// a file descriptor we own. It sets close-on-exec itself, as POSIX has it;
+	// macOS refuses `O_CLOEXEC` with EINVAL.
+	let fd = unsafe { crate::shm::open(cname.as_ptr(), libc::O_RDONLY, 0) };
 	if fd == -1 {
 		let e = std::io::Error::last_os_error();
 		return Err(open_error(&e));
@@ -247,10 +248,8 @@ pub fn write_shm(name: &str, data: &[u8]) -> std::io::Result<()> {
 	};
 	let cname = std::ffi::CString::new(name).expect("valid shm name");
 	// SAFETY: shm_open only reads the NUL terminated name; the descriptor it
-	// returns is only used through File.
-	let fd = unsafe {
-		crate::shm::open(cname.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_CLOEXEC, 0o600)
-	};
+	// returns is only used through File. No `O_CLOEXEC`: macOS refuses it.
+	let fd = unsafe { crate::shm::open(cname.as_ptr(), libc::O_RDWR | libc::O_CREAT, 0o600) };
 	if fd == -1 {
 		return Err(std::io::Error::last_os_error());
 	}
