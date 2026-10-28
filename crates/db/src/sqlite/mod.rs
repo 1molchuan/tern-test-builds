@@ -22,14 +22,14 @@
 //!   filters and Find and Replace ([`find`]) share; [`rows`] caches its pages;
 //!   [`data`] tells text, JSON, XML, images and binary apart; [`format`] holds
 //!   display and conditional formats.
-//! - [`csv`], [`import`] and [`export`] move data in and out (CSV, JSON, SQL
-//!   dumps); [`project`] is the state DB4S keeps in `.sqbpro` files.
+//! - [`import`] and [`export`] move data in and out (CSV through
+//!   [`crate::csv`], JSON, SQL dumps); [`project`] is the state DB4S keeps in
+//!   `.sqbpro` files.
 //!
 //! Generated SQL quotes names through [`ident`].
 
 pub mod alter;
 pub mod conn;
-pub mod csv;
 pub mod data;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod engine;

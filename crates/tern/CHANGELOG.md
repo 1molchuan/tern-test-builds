@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **CSV files**: open `.csv` and `.tsv` files to browse, filter and query them with SQL in a SQLite block, with automatic separator detection
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
 - **Parquet files**: open a `.parquet` file (Finder, the Files pane, Open database… or `tern open`) to browse, filter, sort and query it with SQL in a SQLite block, read in place without importing; pages, filters and sorts stay quick on files of millions of rows, and `parquet_schema('file.parquet')`, `parquet_metadata('file.parquet')` and `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` work in any database's Execute SQL
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
@@ -22,8 +23,9 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
+- Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
+- A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
 
 #### omp & agent chats
 

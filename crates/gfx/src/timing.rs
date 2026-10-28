@@ -1,4 +1,5 @@
-//! Frame timing: CPU phases of window frames ([`Renderer::draw`](crate::Renderer::draw),
+//! Frame timing: CPU phases of window frames
+//! ([`Renderer::draw`](crate::Renderer::draw),
 //! [`Renderer::present`](crate::Renderer::present)) and, when enabled, the
 //! GPU time of each presented frame from timestamp
 //! queries. Apple GPUs sample only at pass boundaries (and not in empty

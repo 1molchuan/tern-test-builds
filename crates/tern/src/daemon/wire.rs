@@ -162,8 +162,9 @@ pub const RESTART_WAIT: Duration = Duration::from_secs(10);
 /// The first level whose daemons read stored files for a window's git
 /// sessions.
 ///
-/// They send a diff's media sides with their bytes (`stencil_git::worker::Job::Blob`);
-/// older ones send image sides only, binaries sized.
+/// They send a diff's media sides with their bytes
+/// (`stencil_git::worker::Job::Blob`); older ones send image sides only,
+/// binaries sized.
 pub const GIT_BLOB_LEVEL: u32 = 36;
 
 /// The first level whose daemons start a pane under its tab's resource
@@ -730,6 +731,8 @@ pub struct Events(u32);
 impl Events {
 	/// Every kind.
 	pub const ALL: Self = Self((1 << 10) - 1);
+	/// The name of every kind at once.
+	const ALL_NAME: &str = "all";
 	/// [`Event::Bell`].
 	pub const BELL: Self = Self(1 << 9);
 	/// [`Event::ClientConnected`].
@@ -740,8 +743,6 @@ impl Events {
 	pub const CWD_CHANGED: Self = Self(1 << 8);
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
-	/// The name of every kind at once.
-	const ALL_NAME: &str = "all";
 	/// Every kind with its name, as [`Event`] serializes it.
 	const NAMED: [(&str, Self); 10] = [
 		("client_connected", Self::CLIENT_CONNECTED),

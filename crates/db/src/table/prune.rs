@@ -1,15 +1,15 @@
-//! Which rows a scan reads: the rowid bounds of its `WHERE`, less the row
-//! groups and pages whose statistics show no row can pass a term.
+//! Which rows a scan reads: the rowid bounds of its `WHERE`, less the
+//! chunks and pages whose statistics show no row can pass a term.
 //!
 //! Pruning only drops reads; SQLite still tests every row it gets, so a
 //! term pruning can't judge (an unknown statistic, a value SQLite might
-//! convert first, see [`crate::parquet::compare::operand`]) keeps the rows.
+//! convert first, see [`crate::table::compare::operand`]) keeps the rows.
 
 use std::{cmp::Ordering, ops::Range};
 
 use rusqlite::types::ValueRef;
 
-use crate::parquet::{
+use crate::table::{
 	compare::{Scalar, compare, operand},
 	source::{Bounds, Source},
 };
@@ -109,15 +109,15 @@ fn is(bound: Option<&Scalar>, v: &Scalar, holds: impl Fn(Ordering) -> bool) -> b
 /// and disjoint.
 pub fn ranges(source: &Source, rows: Range<u64>, terms: &[Term]) -> Vec<Range<u64>> {
 	let mut out: Vec<Range<u64>> = Vec::new();
-	for (group, span) in source.groups().enumerate() {
+	for (chunk, span) in source.chunks().iter().enumerate() {
 		let span = span.start.max(rows.start)..span.end.min(rows.end);
 		if span.is_empty() {
 			continue;
 		}
 		let ruled_out = terms.iter().any(|term| {
 			source.columns[term.column]
-				.groups
-				.get(group)
+				.chunks
+				.get(chunk)
 				.is_some_and(|bounds| !term.test.may_pass(bounds))
 		});
 		if ruled_out {
@@ -125,7 +125,7 @@ pub fn ranges(source: &Source, rows: Range<u64>, terms: &[Term]) -> Vec<Range<u6
 		}
 		let mut kept = vec![span];
 		for term in terms {
-			let pages = source.pages(term.column, group);
+			let pages = source.pages(term.column, chunk);
 			if pages.is_empty() {
 				continue;
 			}
@@ -195,7 +195,7 @@ pub fn window(ranges: &mut Vec<Range<u64>>, mut skip: u64, take: Option<u64>) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::parquet::compare::Scalar as Value;
+	use crate::table::compare::Scalar as Value;
 
 	fn bounds(min: i64, max: i64, nulls: Option<u64>) -> Bounds {
 		Bounds { min: Some(Value::Integer(min)), max: Some(Value::Integer(max)), nulls, rows: 10 }

@@ -29,6 +29,7 @@ arrow-select.workspace = true
 bytes.workspace = true
 fallible-iterator.workspace = true
 flume.workspace = true
+memchr.workspace = true
 onig.workspace = true
 parquet.workspace = true
 rayon.workspace = true

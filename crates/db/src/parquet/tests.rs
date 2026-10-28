@@ -1,5 +1,5 @@
-//! The table against SQLite itself: every filter, page and sort must
-//! return what the same rows copied into an ordinary table return.
+//! Parquet tables against SQLite itself ([`crate::table::testing`]), and
+//! the Arrow types a Parquet file holds as SQLite values.
 
 use std::{path::Path, sync::Arc};
 
@@ -19,7 +19,11 @@ use parquet::{
 };
 use rusqlite::{Connection, types::Value};
 
-use crate::parquet::{create_table, prune, register, source::Source};
+use super::file::File;
+use crate::table::{
+	Source, create_sql, prune, register,
+	testing::{column, plan, rows, same_filters, same_pages, same_sorts},
+};
 
 /// Rows of the large fixture.
 const ROWS: i64 = 10_000;
@@ -89,48 +93,14 @@ fn fixture(path: &Path) {
 	write(path, &batch, properties);
 }
 
-/// A connection with the fixture as `t` and its rows copied into `copy`
-/// (a plain table, rowids one higher).
+/// The fixture as `t`, its rows copied into `copy`
+/// ([`crate::table::testing::open`]).
 fn open_fixture() -> (tempfile::TempDir, Connection) {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("fixture.parquet");
 	fixture(&path);
-	let db = Connection::open_in_memory().unwrap();
-	register(&db).unwrap();
-	db.execute_batch(&create_table("t", &path)).unwrap();
-	db.execute_batch("CREATE TABLE copy AS SELECT * FROM t")
-		.unwrap();
+	let db = crate::table::testing::open("parquet", &path);
 	(dir, db)
-}
-
-fn column<T: rusqlite::types::FromSql>(db: &Connection, sql: &str) -> Vec<T> {
-	let mut statement = db.prepare(sql).unwrap();
-	statement
-		.query_map([], |row| row.get(0))
-		.unwrap()
-		.collect::<Result<_, _>>()
-		.unwrap()
-}
-
-fn rows(db: &Connection, sql: &str) -> Vec<Vec<Value>> {
-	let mut statement = db.prepare(sql).unwrap();
-	let width = statement.column_count();
-	statement
-		.query_map([], |row| (0..width).map(|i| row.get(i)).collect())
-		.unwrap()
-		.collect::<Result<_, _>>()
-		.unwrap()
-}
-
-fn plan(db: &Connection, sql: &str) -> String {
-	rows(db, &format!("EXPLAIN QUERY PLAN {sql}"))
-		.into_iter()
-		.filter_map(|row| match row.into_iter().last() {
-			Some(Value::Text(detail)) => Some(detail),
-			_ => None,
-		})
-		.collect::<Vec<_>>()
-		.join("\n")
 }
 
 #[test]
@@ -227,7 +197,8 @@ fn values_map_to_sqlite_types() {
 
 	let db = Connection::open_in_memory().unwrap();
 	register(&db).unwrap();
-	db.execute_batch(&create_table("types", &path)).unwrap();
+	db.execute_batch(&create_sql("parquet", "types", &path))
+		.unwrap();
 	let declared = column::<String>(&db, "SELECT type FROM pragma_table_info('types')");
 	assert_eq!(declared, [
 		"BOOLEAN",
@@ -349,17 +320,7 @@ fn filters_return_what_sqlite_returns() {
 		"grp = 5 AND day > '2022-02-01'",
 		"name = 'name-00031' OR id = 3",
 	];
-	for filter in filters {
-		// The copy's rowids count from 1.
-		let shifted = filter.replace("rowid", "(rowid - 1)");
-		let ours = column::<i64>(&db, &format!("SELECT rowid FROM t WHERE {filter} ORDER BY rowid"));
-		let theirs =
-			column::<i64>(&db, &format!("SELECT rowid - 1 FROM copy WHERE {shifted} ORDER BY rowid"));
-		assert_eq!(ours, theirs, "WHERE {filter}");
-		let ours = column::<i64>(&db, &format!("SELECT count(*) FROM t WHERE {filter}"));
-		let theirs = column::<i64>(&db, &format!("SELECT count(*) FROM copy WHERE {shifted}"));
-		assert_eq!(ours, theirs, "count WHERE {filter}");
-	}
+	same_filters(&db, &filters);
 	// The comparisons reached the table; the rest SQLite filtered alone.
 	let reached = plan(&db, "SELECT * FROM t WHERE id > 5 AND day = '2022-01-08'");
 	assert!(reached.contains("c0>") && reached.contains("c4="), "{reached}");
@@ -370,7 +331,7 @@ fn statistics_skip_row_groups_and_pages() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("fixture.parquet");
 	fixture(&path);
-	let source = Source::open(&path).unwrap();
+	let source = Source::new(Arc::new(File::open(&path).unwrap()));
 	let db = Connection::open_in_memory().unwrap();
 	let term = |sql: &str, column: usize, make: fn(_) -> prune::Test| {
 		let rhs: Value = db
@@ -395,20 +356,7 @@ fn statistics_skip_row_groups_and_pages() {
 #[test]
 fn pages_and_sorts_return_what_sqlite_returns() {
 	let (_dir, db) = open_fixture();
-	let pages = [(0, 25), (995, 10), (5_000, 1_000), (9_990, 50), (20_000, 5)];
-	for (offset, limit) in pages {
-		let ours = rows(&db, &format!("SELECT rowid, * FROM t LIMIT {limit} OFFSET {offset}"));
-		let theirs =
-			rows(&db, &format!("SELECT rowid - 1, * FROM copy LIMIT {limit} OFFSET {offset}"));
-		assert_eq!(ours.len(), theirs.len(), "LIMIT {limit} OFFSET {offset}");
-		for (a, b) in ours.iter().zip(&theirs) {
-			assert_eq!(a[0], b[0]);
-			assert_eq!(a[1..5], b[1..5]);
-		}
-	}
-	// The table took the offset itself.
-	assert!(plan(&db, "SELECT * FROM t LIMIT 5 OFFSET 100").contains("L O"));
-
+	same_pages(&db, &[(0, 25), (995, 10), (5_000, 1_000), (9_990, 50), (20_000, 5)]);
 	let sorts = [
 		"name, id",
 		"val DESC, id",
@@ -418,16 +366,7 @@ fn pages_and_sorts_return_what_sqlite_returns() {
 		"big DESC",
 		"flag, name DESC, id",
 	];
-	for sort in sorts {
-		for (offset, limit) in [(0, 20), (4_321, 37), (9_990, 30)] {
-			let sql = format!("ORDER BY {sort} LIMIT {limit} OFFSET {offset}");
-			let ours = column::<i64>(&db, &format!("SELECT rowid FROM t {sql}"));
-			let theirs = column::<i64>(&db, &format!("SELECT rowid - 1 FROM copy {sql}"));
-			assert_eq!(ours, theirs, "{sql}");
-		}
-		let served = plan(&db, &format!("SELECT * FROM t ORDER BY {sort} LIMIT 5"));
-		assert!(!served.contains("TEMP B-TREE"), "ORDER BY {sort} sorted by SQLite:\n{served}");
-	}
+	same_sorts(&db, &sorts, &[(0, 20), (4_321, 37), (9_990, 30)]);
 	// With a filter SQLite sorts what passes.
 	let filtered = "WHERE grp < 10 ORDER BY name, id LIMIT 30 OFFSET 40";
 	assert_eq!(
@@ -499,10 +438,10 @@ fn files_that_are_not_parquet_fail_to_open() {
 	let db = Connection::open_in_memory().unwrap();
 	register(&db).unwrap();
 	let error = db
-		.execute_batch(&create_table("t", &path))
+		.execute_batch(&create_sql("parquet", "t", &path))
 		.unwrap_err()
 		.to_string();
 	assert!(error.contains("not a readable Parquet file"), "{error}");
-	let missing = db.execute_batch(&create_table("u", &dir.path().join("none.parquet")));
+	let missing = db.execute_batch(&create_sql("parquet", "u", &dir.path().join("none.parquet")));
 	assert!(missing.unwrap_err().to_string().contains("cannot read"));
 }

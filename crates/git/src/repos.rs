@@ -786,7 +786,8 @@ impl Repos {
 			if self.runs_here(host)
 				&& let Some(here) = &self.here
 			{
-				let (cache, wake) = (here.cache.clone(), stencil_thread::Wake::Later(self.waker.clone()));
+				let (cache, wake) =
+					(here.cache.clone(), stencil_thread::Wake::Later(self.waker.clone()));
 				here
 					.avatars
 					.lock()

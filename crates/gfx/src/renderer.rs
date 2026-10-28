@@ -19,15 +19,14 @@
 //! root canvas's first pass or the blit takes it, and the passes of the
 //! other fragment canvases then precede the timed span.
 
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 use std::{
 	borrow::Cow,
 	collections::VecDeque,
 	ops::Range,
 	sync::{Arc, Weak},
 };
-
-#[cfg(target_arch = "wasm32")]
-use std::rc::Rc;
 
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -529,7 +528,10 @@ pub fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
 /// `STENCIL_GPU_DIRECT=0` copies anyway, `=1` writes wherever the device
 /// can map storage buffers.
 fn writes_frame_data(gpu: &Gpu) -> bool {
-	let mappable = gpu.device.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+	let mappable = gpu
+		.device
+		.features()
+		.contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
 	let forced = std::env::var("STENCIL_GPU_DIRECT").ok();
 	mappable
 		&& match forced.as_deref() {
@@ -1694,7 +1696,16 @@ impl Renderer {
 			return false;
 		}
 		let origin = surface.content.map(|_| [left, top]);
-		self.draw_frame(gpu, surface.config.format, [width, height], origin, scene, glyphs, scale, clear);
+		self.draw_frame(
+			gpu,
+			surface.config.format,
+			[width, height],
+			origin,
+			scene,
+			glyphs,
+			scale,
+			clear,
+		);
 		true
 	}
 
@@ -1720,7 +1731,9 @@ impl Renderer {
 			});
 		};
 		let origin = surface.content.map(|_| [left, top]);
-		if drawn.size != [width, height] || drawn.origin != origin || drawn.format != surface.config.format
+		if drawn.size != [width, height]
+			|| drawn.origin != origin
+			|| drawn.format != surface.config.format
 		{
 			self.end_window_frame();
 			return Ok(Presented::Late);

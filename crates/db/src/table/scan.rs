@@ -4,17 +4,16 @@
 //!
 //! In row order a lane streams batches from one reader and starts a new
 //! reader at the cursor when it falls far behind (a column SQLite asks for
-//! only on rows that pass a filter on another), skipping the pages in
-//! between through the offset index. In a served sort a lane gathers the
-//! next [`GATHER`] rows of the order from the file at once, each page read
-//! once, and puts them in order.
+//! only on rows that pass a filter on another), skipping what lies between
+//! as the format can (Parquet pages through its offset index). In a served
+//! sort a lane gathers the next [`GATHER`] rows of the order from the file
+//! at once, each chunk read once, and puts them in order.
 
 use std::{cell::RefCell, ops::Range, sync::Arc};
 
 use arrow_array::{ArrayRef, UInt32Array};
-use parquet::arrow::arrow_reader::ParquetRecordBatchReader;
 
-use crate::parquet::{Error, source::Source};
+use crate::table::{Batches, Error, source::Source};
 
 /// Rows a lane decodes at a time in row order.
 const BATCH: usize = 8192;
@@ -34,7 +33,6 @@ pub enum Walk {
 }
 
 /// A cursor's position in its [`Walk`] and the columns it decoded.
-#[derive(Debug)]
 pub struct Scan {
 	walk:    Walk,
 	/// The current range (in [`Walk::Ranges`]).
@@ -51,13 +49,13 @@ pub struct Scan {
 }
 
 /// One column's decoded values around the cursor.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Lane {
 	/// Values for rows with ordinals `first..first + values.len()`.
 	values: Option<ArrayRef>,
 	first:  u64,
 	/// The reader streaming on from ordinal `next` (row order only).
-	reader: Option<ParquetRecordBatchReader>,
+	reader: Option<Batches>,
 	next:   u64,
 }
 
@@ -143,11 +141,14 @@ impl Scan {
 	) -> Result<R, Error> {
 		let mut lane = self.lanes[column].borrow_mut();
 		lane.reach(self, source, column)?;
-		let values = lane.values.as_ref().ok_or(Error::Exhausted)?;
+		let values = lane
+			.values
+			.as_ref()
+			.ok_or_else(|| Error::Changed(source.path().to_owned()))?;
 		let index = (self.ordinal - lane.first) as usize;
 		let mut scratch = self.scratch.borrow_mut();
 		let uuid = source.columns[column].kind.uuid;
-		Ok(with(crate::parquet::cell::value(values.as_ref(), index, uuid, &mut scratch)))
+		Ok(with(crate::table::cell::value(values.as_ref(), index, uuid, &mut scratch)))
 	}
 
 	/// The rows from the current one to the end of the walk (row order).
@@ -192,16 +193,14 @@ impl Lane {
 		if !close {
 			let left = scan.rest().map(|r| r.end - r.start).sum::<u64>();
 			let batch = left.min(BATCH as u64) as usize;
-			self.reader = Some(source.reader(column, scan.rest(), batch)?);
+			let rest = scan.rest().collect::<Vec<_>>();
+			self.reader = Some(source.reader(column, &rest, batch)?);
 			self.next = ordinal;
 		}
-		let reader = self.reader.as_mut().ok_or(Error::Exhausted)?;
+		let changed = || Error::Changed(source.path().to_owned());
+		let reader = self.reader.as_mut().ok_or_else(changed)?;
 		loop {
-			let batch = reader
-				.next()
-				.ok_or(Error::Exhausted)?
-				.map_err(|error| Error::Arrow { path: source.path.clone(), source: error })?;
-			let values = Arc::clone(batch.column(0));
+			let values = reader.next().ok_or_else(changed)??;
 			self.first = self.next;
 			self.next += values.len() as u64;
 			self.values = Some(values);
@@ -230,6 +229,5 @@ fn gather(source: &Source, column: usize, rows: &[u32]) -> Result<ArrayRef, Erro
 		.iter()
 		.map(|row| ascending.binary_search(row).map_or(0, |i| i as u32))
 		.collect::<UInt32Array>();
-	arrow_select::take::take(values.as_ref(), &positions, None)
-		.map_err(|error| Error::Arrow { path: source.path.clone(), source: error })
+	arrow_select::take::take(values.as_ref(), &positions, None).map_err(|e| source.arrow(e))
 }

@@ -638,7 +638,8 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 	use wasm_bindgen::{JsCast as _, JsValue};
 	use wasm_bindgen_futures::JsFuture;
 	wasm_bindgen_futures::spawn_local(async move {
-		// The body of `url` as the browser's `fetch` gets it, at most `MAX_BYTES`.
+		// The body of `url` as the browser's `fetch` gets it, at most
+		// `MAX_BYTES`.
 		let bytes: Result<Vec<u8>, String> = async {
 			let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
 			let window = web_sys::window().ok_or_else(|| String::from("no window"))?;

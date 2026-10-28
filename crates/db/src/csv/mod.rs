@@ -1,4 +1,5 @@
-//! CSV parsing and writing for import and export.
+//! CSV: the dialect every CSV reader and writer of the crate shares, and
+//! CSV and TSV files as tables.
 //!
 //! [`parse`] is DB4S's `CSVParser`: a byte-level state machine (normal,
 //! inside quotes, after a closing quote) over UTF-8 input that hands each
@@ -8,12 +9,19 @@
 //! [`Writer`] is the CSV side of DB4S's `ExportDataDialog`: a value is
 //! quoted only when it contains the separator, the quote or a line-break
 //! character, binary values are written as Base64.
+//!
+//! Import CSV, Export and the `csv` table ([`file`], native targets) all go
+//! through them, so a file splits into the same rows and fields everywhere.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod file;
 use std::{
 	io::{self, Read, Write},
 	ops::Range,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use file::open;
 use serde::{Deserialize, Serialize};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 
@@ -66,9 +74,16 @@ pub enum Outcome {
 pub struct Row<'a> {
 	text:  &'a str,
 	spans: &'a [Range<usize>],
+	blank: bool,
 }
 
 impl<'a> Row<'a> {
+	/// Whether the line was empty (only its line break), unlike a line
+	/// holding an empty field such as `""`.
+	pub const fn is_blank(&self) -> bool {
+		self.blank
+	}
+
 	/// The number of fields.
 	pub const fn len(&self) -> usize {
 		self.spans.len()
@@ -181,10 +196,12 @@ impl<R: Read> Input<R> {
 /// The row being parsed: its bytes and the fields' spans in them.
 #[derive(Default)]
 struct Record {
-	bytes: Vec<u8>,
-	spans: Vec<Range<usize>>,
-	start: usize,
-	rows:  usize,
+	bytes:   Vec<u8>,
+	spans:   Vec<Range<usize>>,
+	start:   usize,
+	rows:    usize,
+	/// Whether the row holds anything but its line break.
+	touched: bool,
 }
 
 impl Record {
@@ -210,8 +227,9 @@ impl Record {
 	/// Hands the row over (DB4S `addRow`); `false` when the callback
 	/// refused it.
 	fn emit(&mut self, on_row: &mut impl FnMut(usize, &Row<'_>) -> bool) -> bool {
+		let blank = !self.touched;
 		let ok = if let Ok(text) = std::str::from_utf8(&self.bytes) {
-			on_row(self.rows, &Row { text, spans: &self.spans })
+			on_row(self.rows, &Row { text, spans: &self.spans, blank })
 		} else {
 			// Invalid UTF-8 (input not decoded): repair each field.
 			let mut text = String::with_capacity(self.bytes.len());
@@ -221,11 +239,12 @@ impl Record {
 				text.push_str(&String::from_utf8_lossy(&self.bytes[span.clone()]));
 				spans.push(start..text.len());
 			}
-			on_row(self.rows, &Row { text: &text, spans: &spans })
+			on_row(self.rows, &Row { text: &text, spans: &spans, blank })
 		};
 		self.bytes.clear();
 		self.spans.clear();
 		self.start = 0;
+		self.touched = false;
 		self.rows += 1;
 		ok
 	}
@@ -271,6 +290,9 @@ pub fn parse(
 			!separator.is_empty() && c == separator[0] && input.take(&separator[1..])?;
 		let is_quote =
 			!is_separator && !quote.is_empty() && c == quote[0] && input.take(&quote[1..])?;
+		if state != State::Normal || !matches!(c, b'\n' | b'\r') {
+			record.touched = true;
+		}
 		let mut row_ended = false;
 		match state {
 			State::Normal => {

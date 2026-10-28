@@ -703,16 +703,16 @@ pub fn associations() -> stencil_window::Associations {
 				"image/webp",
 			]),
 			kind("SVG drawing", FileRole::Editor, &["svg"], &["image/svg+xml"]),
-			kind("SQLite database", FileRole::Editor, &crate::settings::sqlite::EXTENSIONS, &[
-				"application/vnd.sqlite3",
-				"application/x-sqlite3",
-			]),
-			kind("Parquet file", FileRole::Viewer, &[crate::settings::sqlite::PARQUET_EXTENSION], &[
-				"application/vnd.apache.parquet",
-			]),
 			kind("SQLite project", FileRole::Editor, &["sqbpro"], &["application/x-sqbpro"]),
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
-		],
+		]
+		.into_iter()
+		// What database blocks claim: databases to edit, data files to view.
+		.chain(stencil_db::format::FORMATS.into_iter().filter(|f| f.claims).map(|f| {
+			let role = if f.table().is_some() { FileRole::Viewer } else { FileRole::Editor };
+			kind(f.name, role, f.extensions, f.mime)
+		}))
+		.collect(),
 		folders:    true,
 		terminal:   true,
 	}
@@ -3416,14 +3416,23 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.pane(id)
 				.and_then(Pane::file)
 				.map(|b| b.file.clone());
+			let table = file
+				.as_ref()
+				.is_some_and(|f| super::sqlite::opens_as_table(&f.path));
 			let openers = file.map_or_default(|f| openers(app, &f));
-			if openers.is_empty() {
+			if openers.is_empty() && !table {
 				menu
 			} else {
+				let menu = menu.separator();
+				let menu = if table {
+					menu.item(Action::new(format!("file.{id}.open_table"), "Open as Table"))
+				} else {
+					menu
+				};
 				openers
 					.into_iter()
 					.enumerate()
-					.fold(menu.separator(), |m, (i, (_, title))| {
+					.fold(menu, |m, (i, (_, title))| {
 						m.item(Action::new(
 							format!("file.{id}.open_with.{i}"),
 							format!("Open with {title}"),
@@ -3615,6 +3624,16 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 				.map(|b| b.file.clone());
 			if let (Some(file), Ok(i)) = (file, arg.parse::<usize>()) {
 				open_with(app, &file, i);
+			}
+		},
+		"open_table" => {
+			let file = app
+				.session
+				.pane(block)
+				.and_then(Pane::file)
+				.map(|b| b.file.clone());
+			if let Some(file) = file {
+				super::sqlite::open_as_table(app, &file);
 			}
 		},
 		_ => return false,

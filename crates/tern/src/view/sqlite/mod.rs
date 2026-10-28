@@ -2622,23 +2622,25 @@ fn database_exts(settings: &SqliteSettings) -> Vec<String> {
 		.collect()
 }
 
-/// [`filters`] without projects and Parquet files (where a database is
-/// written).
-fn database_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
-	filters(settings)
+/// The formats that open as a table rather than as a database
+/// ([`stencil_db::format`]).
+fn table_formats() -> impl Iterator<Item = &'static stencil_db::format::Format> {
+	stencil_db::format::FORMATS
 		.into_iter()
-		.filter(|f| {
-			!f.extensions
-				.iter()
-				.any(|e| e == prefs::PROJECT_EXTENSION || e == prefs::PARQUET_EXTENSION)
-		})
-		.collect()
+		.filter(|f| f.table().is_some())
 }
 
-/// The database file types the dialogs offer (the settings' DB file
-/// extensions), Parquet files, projects, then all files.
-fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
-	let mut filters: Vec<FileFilter> = settings
+/// The settings' database file types, then all files: where a database is
+/// written or attached.
+fn database_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
+	let mut filters = settings_filters(settings);
+	filters.push(all_files());
+	filters
+}
+
+/// The settings' database file types as dialog filters.
+fn settings_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
+	settings
 		.file_types
 		.iter()
 		.map(|t| FileFilter {
@@ -2646,19 +2648,29 @@ fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 			extensions: t.extensions().map(str::to_owned).collect(),
 		})
 		.filter(|f| !f.extensions.is_empty())
-		.collect();
-	filters.push(FileFilter {
-		name:       format!("Parquet files (*.{})", prefs::PARQUET_EXTENSION),
-		extensions: vec![String::from(prefs::PARQUET_EXTENSION)],
-	});
+		.collect()
+}
+
+fn all_files() -> FileFilter {
+	FileFilter { name: String::from("All files (*)"), extensions: vec![String::from("*")] }
+}
+
+/// What Open database… offers: the settings' database file types, each
+/// table format, projects, then all files.
+fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
+	let mut filters = settings_filters(settings);
+	filters.extend(table_formats().map(|f| {
+		let patterns = f.extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>();
+		FileFilter {
+			name:       format!("{}s ({})", f.name, patterns.join(" ")),
+			extensions: f.extensions.iter().map(|&e| e.to_owned()).collect(),
+		}
+	}));
 	filters.push(FileFilter {
 		name:       format!("SQLite project files (*.{})", prefs::PROJECT_EXTENSION),
 		extensions: vec![String::from(prefs::PROJECT_EXTENSION)],
 	});
-	filters.push(FileFilter {
-		name:       String::from("All files (*)"),
-		extensions: vec![String::from("*")],
-	});
+	filters.push(all_files());
 	filters
 }
 
@@ -2714,7 +2726,7 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 	let host = app.session.current_host();
 	let settings = &app.session.settings.sqlite;
 	let mut exts = database_exts(settings);
-	exts.push(String::from(prefs::PARQUET_EXTENSION));
+	exts.extend(table_formats().flat_map(|f| f.extensions.iter().map(|&e| e.to_owned())));
 	exts.push(String::from(prefs::PROJECT_EXTENSION));
 	let ask = PathAsk {
 		host,
@@ -2844,14 +2856,26 @@ pub fn open_recent(app: &mut Tern) {
 	menus::open_at(app, stage.x + stage.w / 2.0 - 140.0 * z, stage.y + 60.0 * z, items);
 }
 
-/// Whether `path` (a local file) is a database or project Tern opens.
-///
-/// It opens in a
-/// SQLite block: by extension (the settings' file types), by SQLite's
-/// header, or a `.sqbpro` ([`SqliteSettings::opens`], which the daemon's
-/// `tern open` asks too).
+/// Whether `path` (a local file) is a database, data file or project a
+/// plain open puts in a SQLite block ([`SqliteSettings::opens`], which the
+/// daemon's `tern open` asks too).
 pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
 	settings.opens(path)
+}
+
+/// Whether `path` names a data file a SQLite block opens only when asked
+/// (Open as Table): a table format that leaves plain opens to the file
+/// block, such as CSV.
+pub fn opens_as_table(path: &Path) -> bool {
+	stencil_db::format::by_name(path).is_some_and(|f| !f.claims && f.table().is_some())
+}
+
+/// Open as Table: `file` read-only as a table, in a SQLite block beside
+/// the focused pane on its host.
+pub fn open_as_table(app: &mut Tern, file: &FileRef) {
+	app.session.switch_host(file.host);
+	open_path(app, &file.path, false, Where::Beside);
+	app.render();
 }
 
 /// Whether `file` opens in a SQLite block: on this machine as [`opens`]

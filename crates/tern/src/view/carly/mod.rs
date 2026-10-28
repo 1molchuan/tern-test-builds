@@ -557,7 +557,8 @@ fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 	Some(Brain::Host(HostBrain::new(home, opening(app))))
 }
 
-/// Without an in-process Carly every window is hosted, so there is always a brain.
+/// Without an in-process Carly every window is hosted, so there is always a
+/// brain.
 #[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 fn brain(app: &Tern, wake: Wake) -> Brain {
 	drop(wake);

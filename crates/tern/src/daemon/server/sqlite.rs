@@ -1290,11 +1290,13 @@ mod tests {
 
 	#[test]
 	fn a_window_file_goes_up_imports_and_comes_back_exported() {
-		use stencil_db::sqlite::{
+		use stencil_db::{
 			csv::CsvOptions,
-			export::DataFormat,
-			import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
-			ops::{Dest, Given},
+			sqlite::{
+				export::DataFormat,
+				import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
+				ops::{Dest, Given},
+			},
 		};
 		use stencil_encoding::base64::{Engine as _, STANDARD};
 

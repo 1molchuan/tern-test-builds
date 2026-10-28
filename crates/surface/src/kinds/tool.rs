@@ -161,7 +161,8 @@ fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
 		let hr = !is_gap && !resumes && i.checked_sub(1).and_then(kind).is_some_and(|p| p != k);
 		cx.ui.toggle_class(el, "sf-tool-hr", hr);
 		cx.ui.toggle_class(el, "sf-tool-gap", is_gap);
-		cx.ui.toggle_class(el, "sf-tool-cont", k == Kind::Code && gap(i + 1));
+		cx.ui
+			.toggle_class(el, "sf-tool-cont", k == Kind::Code && gap(i + 1));
 	}
 }
 

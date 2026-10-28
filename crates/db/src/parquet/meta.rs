@@ -28,7 +28,8 @@ use rusqlite::{
 	},
 };
 
-use crate::parquet::{source::Source, vtab};
+use super::file::File;
+use crate::table::{Source, Table as _, vtab};
 
 /// One of the functions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,19 +81,19 @@ impl Function {
 		self.columns().split(',').count()
 	}
 
-	fn rows(self, source: &Source) -> Vec<Vec<Value>> {
+	fn rows(self, file: &File, source: &Source) -> Vec<Vec<Value>> {
 		match self {
-			Self::File => vec![file_row(source)],
+			Self::File => vec![file_row(file)],
 			Self::Schema => {
 				let mut rows = Vec::new();
-				let root = source.metadata().file_metadata().schema();
+				let root = file.metadata().file_metadata().schema();
 				for field in root.get_fields() {
 					schema_rows(field, "", 0, &mut rows);
 				}
 				rows
 			},
-			Self::Metadata => chunk_rows(source),
-			Self::KeyValue => source
+			Self::Metadata => chunk_rows(file, source),
+			Self::KeyValue => file
 				.metadata()
 				.file_metadata()
 				.key_value_metadata()
@@ -211,8 +212,11 @@ unsafe impl VTabCursor for Listed<'_> {
 			return Err(rusqlite::Error::ModuleError(format!("usage: {name}('file.parquet')")));
 		};
 		let resolved = vtab::resolve(self.listing.db, b"main", &path);
-		let source = vtab::guarded(|| Source::open(&resolved))?;
-		self.rows = function.rows(&source);
+		let (file, source) = vtab::guarded(|| {
+			let file = std::sync::Arc::new(File::open(&resolved)?);
+			Ok((std::sync::Arc::clone(&file), Source::new(file)))
+		})?;
+		self.rows = function.rows(&file, &source);
 		self.file = Value::Text(path);
 		self.at = 0;
 		Ok(())
@@ -240,13 +244,13 @@ unsafe impl VTabCursor for Listed<'_> {
 	}
 }
 
-fn file_row(source: &Source) -> Vec<Value> {
+fn file_row(source: &File) -> Vec<Value> {
 	let metadata = source.metadata();
 	let file = metadata.file_metadata();
 	let groups = metadata.row_groups();
 	let compressed = groups.iter().map(|g| g.compressed_size()).sum::<i64>();
 	let uncompressed = groups.iter().map(|g| g.total_byte_size()).sum::<i64>();
-	let bytes = std::fs::metadata(&source.path).map_or(Value::Null, |m| int(m.len()));
+	let bytes = std::fs::metadata(source.path()).map_or(Value::Null, |m| int(m.len()));
 	vec![
 		file.created_by().map_or(Value::Null, text_value),
 		Value::Integer(file.version().into()),
@@ -320,8 +324,8 @@ fn schema_rows(field: &Type, parent: &str, depth: i64, rows: &mut Vec<Vec<Value>
 	}
 }
 
-fn chunk_rows(source: &Source) -> Vec<Vec<Value>> {
-	let metadata = source.metadata();
+fn chunk_rows(file: &File, source: &Source) -> Vec<Vec<Value>> {
+	let metadata = file.metadata();
 	let schema = metadata.file_metadata().schema_descr();
 	let mut rows = Vec::new();
 	for (g, group) in metadata.row_groups().iter().enumerate() {
@@ -332,8 +336,8 @@ fn chunk_rows(source: &Source) -> Vec<Vec<Value>> {
 			let bounds = source
 				.columns
 				.get(root)
-				.filter(|column| column.is_leaf(c))
-				.and_then(|column| column.groups.get(g));
+				.filter(|_| file.leaf(root) == Some(c))
+				.and_then(|column| column.chunks.get(g));
 			let stats = chunk.statistics();
 			let (min, max) = match bounds {
 				Some(b) if b.min.is_some() || b.max.is_some() => (

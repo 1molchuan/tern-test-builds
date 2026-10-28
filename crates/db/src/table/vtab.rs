@@ -1,11 +1,15 @@
-//! The `parquet` virtual table module.
+//! The virtual table every table format registers under its own module
+//! name (`parquet`, `csv`), its [`Open`] as the module's data.
+//!
+//! `CREATE VIRTUAL TABLE t USING module('file', name=value, …)` opens the
+//! file; a relative path starts at the database's directory.
 //!
 //! `xBestIndex` turns what SQLite offers into a [`Plan`]: comparisons of
-//! columns that have statistics (for pruning, [`crate::parquet::prune`]), rowid
+//! columns that have statistics (for pruning, [`crate::table::prune`]), rowid
 //! bounds, and, when the statement has no `WHERE` at all, its `LIMIT` and
 //! `OFFSET` (the scan starts at the offset instead of stepping SQLite
 //! through every row before it) and an `ORDER BY` the file can serve
-//! ([`crate::parquet::sort`]). SQLite still tests every row against the
+//! ([`crate::table::sort`]). SQLite still tests every row against the
 //! `WHERE`; only the `OFFSET` it leaves to the table.
 
 use std::{
@@ -26,17 +30,17 @@ use rusqlite::{
 	},
 };
 
-use crate::parquet::{
-	Error,
+use crate::table::{
+	Error, Open,
 	prune::{self, Term, Test},
 	scan::{Scan, Walk},
 	sort::{self, Key},
 	source::Source,
 };
 
-/// A `parquet` table: one file.
+/// A table over one file.
 #[repr(C)]
-pub struct Table {
+pub struct Virtual {
 	/// SQLite's part; must come first.
 	base:   ffi::sqlite3_vtab,
 	source: Arc<Source>,
@@ -44,7 +48,7 @@ pub struct Table {
 	db:     *mut ffi::sqlite3,
 }
 
-impl Table {
+impl Virtual {
 	fn interrupted(&self) -> bool {
 		// SAFETY: `db` is the connection this table was connected on; it
 		// outlives the table (SQLite disconnects tables before closing), and
@@ -54,28 +58,36 @@ impl Table {
 }
 
 // SAFETY: `base` comes first and `#[repr(C)]` keeps it there, as SQLite's
-// casts between `sqlite3_vtab` and `Table` need.
-unsafe impl<'vtab> VTab<'vtab> for Table {
-	type Aux = ();
+// casts between `sqlite3_vtab` and `Virtual` need.
+unsafe impl<'vtab> VTab<'vtab> for Virtual {
+	type Aux = Open;
 	type Cursor = Cursor<'vtab>;
 
 	fn connect(
 		db: &mut VTabConnection,
-		_aux: Option<&()>,
-		_module: &[u8],
+		aux: Option<&Open>,
+		module: &[u8],
 		database: &[u8],
 		_table: &[u8],
 		args: &[&[u8]],
 	) -> rusqlite::Result<(Cow<'static, CStr>, Self)> {
-		let [arg] = args else {
-			return Err(module_error(
-				"usage: CREATE VIRTUAL TABLE name USING parquet('file.parquet')",
-			));
+		let module = String::from_utf8_lossy(module);
+		let usage =
+			|| module_error(&format!("usage: CREATE VIRTUAL TABLE name USING {module}('file', …)"));
+		let (Some(open), Some((file, options))) = (aux, args.split_first()) else {
+			return Err(usage());
 		};
+		let options = options
+			.iter()
+			.map(|arg| {
+				rusqlite::vtab::parameter(arg)
+					.map(|(name, value)| (name.to_owned(), value.into_owned()))
+			})
+			.collect::<rusqlite::Result<Vec<_>>>()?;
 		// SAFETY: SQLite hands `xConnect` its open connection.
 		let handle = unsafe { db.handle() };
-		let path = resolve(handle, database, &dequote(arg));
-		let source = guarded(|| Source::open(&path))?;
+		let path = resolve(handle, database, &dequote(file));
+		let source = guarded(|| open(&path, &options).map(Source::new))?;
 		let declaration =
 			CString::new(source.declaration()).map_err(|e| module_error(&e.to_string()))?;
 		Ok((Cow::Owned(declaration), Self {
@@ -100,16 +112,16 @@ unsafe impl<'vtab> VTab<'vtab> for Table {
 	}
 }
 
-impl CreateVTab<'_> for Table {
+impl CreateVTab<'_> for Virtual {
 	const KIND: VTabKind = VTabKind::Default;
 }
 
-/// A pass over a `parquet` table.
+/// A pass over a table.
 #[repr(C)]
 pub struct Cursor<'vtab> {
 	/// SQLite's part; must come first.
 	base:  ffi::sqlite3_vtab_cursor,
-	table: &'vtab Table,
+	table: &'vtab Virtual,
 	scan:  Scan,
 }
 
@@ -284,7 +296,7 @@ fn best_index(source: &Source, info: &mut IndexInfo) {
 	let mut rows = source.rows().max(1) as f64;
 	let mut unique = false;
 	let (mut limit, mut offset, mut terms) = (None, None, 0);
-	let groups = source.metadata().num_row_groups().max(1) as f64;
+	let chunks = source.chunks().len().max(1) as f64;
 	let clustered = |column: usize| source.columns[column].clustered;
 	for (i, (column, op, usable)) in offered.iter().enumerate() {
 		match op {
@@ -332,7 +344,7 @@ fn best_index(source: &Source, info: &mut IndexInfo) {
 		// What a term saves is what it prunes: much on a clustered column,
 		// little elsewhere (SQLite still tests every row it gets).
 		rows /= match step {
-			Step::Column(c, Cmp::Eq | Cmp::Is) | Step::In(c) if clustered(c) => groups,
+			Step::Column(c, Cmp::Eq | Cmp::Is) | Step::In(c) if clustered(c) => chunks,
 			Step::Column(c, Cmp::Gt | Cmp::Ge | Cmp::Lt | Cmp::Le) if clustered(c) => 2.0,
 			Step::Column(..) | Step::In(_) | Step::Null(..) => 1.05,
 			_ => 1.0,
@@ -398,7 +410,7 @@ fn has_statistics(source: &Source, column: usize) -> bool {
 	source
 		.columns
 		.get(column)
-		.is_some_and(|c| !c.groups.is_empty())
+		.is_some_and(|c| !c.chunks.is_empty())
 }
 
 /// The rows `plan` visits, given `xFilter`'s arguments.
@@ -563,7 +575,7 @@ fn module_error(message: &str) -> rusqlite::Error {
 pub fn guarded<T>(f: impl FnOnce() -> Result<T, Error>) -> rusqlite::Result<T> {
 	match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
 		Ok(result) => result.map_err(|e| module_error(&e.to_string())),
-		Err(_) => Err(module_error("the Parquet decoder failed on this file")),
+		Err(_) => Err(module_error("the file's decoder failed on it")),
 	}
 }
 

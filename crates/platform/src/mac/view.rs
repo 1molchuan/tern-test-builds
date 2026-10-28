@@ -35,9 +35,7 @@ use objc2_foundation::{
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
 	NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
-use objc2_quartz_core::{
-	CACurrentMediaTime, CADisplayLink, CALayer, CAMetalLayer,
-};
+use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CALayer, CAMetalLayer};
 
 use super::{
 	a11y::Accessibility,

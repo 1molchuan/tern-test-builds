@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use stencil_db::sqlite::ident::Quotes;
+use stencil_db::{format, sqlite::ident::Quotes};
 
 /// Where New database… and Open database… start (DB4S
 /// `db/savedefaultlocation`).
@@ -401,13 +401,15 @@ impl Default for DialogMemory {
 	}
 }
 
-/// DB4S's default database file type.
+/// DB4S's default database file type: SQLite's extensions.
 pub fn default_file_types() -> Vec<FileType> {
 	vec![FileType {
 		description: String::from("SQLite database files"),
-		patterns:    ["*.db", "*.sqlite", "*.sqlite3", "*.db3"]
-			.map(String::from)
-			.to_vec(),
+		patterns:    format::SQLITE
+			.extensions
+			.iter()
+			.map(|e| format!("*.{e}"))
+			.collect(),
 	}]
 }
 
@@ -482,17 +484,8 @@ impl Default for SqliteSettings {
 /// Most entries [`SqliteSettings::max_recent`] allows.
 pub const MAX_RECENT: u8 = 30;
 
-/// The default database file extensions (`db`, `sqlite`, `sqlite3`,
-/// `db3`): what Tern routes to a SQLite block whatever the settings say.
-pub const EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
-
 /// The extension of DB4S project files.
 pub const PROJECT_EXTENSION: &str = "sqbpro";
-
-/// The extension of Apache Parquet files, which a SQLite block opens
-/// read-only as a table over the file (the engine knows one by its first
-/// bytes, whatever its name).
-pub const PARQUET_EXTENSION: &str = "parquet";
 
 impl SqliteSettings {
 	/// Records `path` as opened (DB4S `addToRecentFilesMenu`): the same file
@@ -536,38 +529,33 @@ impl SqliteSettings {
 		}
 	}
 
-	/// Whether `path` names a database by its extension (the configured file
-	/// types, [`EXTENSIONS`] and [`PARQUET_EXTENSION`]).
+	/// Whether `path`'s extension makes it a file a SQLite block opens: one
+	/// of a format that claims plain opens ([`format::Format::claims`]:
+	/// SQLite, Parquet) or one the configured file types name.
 	pub fn is_database_name(&self, path: &Path) -> bool {
-		let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-			return false;
+		let configured = || {
+			path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
+				self
+					.file_types
+					.iter()
+					.flat_map(FileType::extensions)
+					.any(|e| e.eq_ignore_ascii_case(ext))
+			})
 		};
-		let ext = ext.to_ascii_lowercase();
-		EXTENSIONS.contains(&ext.as_str())
-			|| ext == PARQUET_EXTENSION
-			|| self
-				.file_types
-				.iter()
-				.flat_map(FileType::extensions)
-				.any(|e| e.eq_ignore_ascii_case(&ext))
+		format::by_name(path).is_some_and(|f| f.claims) || configured()
 	}
 
 	/// Whether `path` (a local file) is a database or project Tern opens in
-	/// a SQLite block: a `.sqbpro`, a `.parquet`, a name the file types or
-	/// [`EXTENSIONS`] name, or a file starting with SQLite's header. The
-	/// window's opens (Finder, the Files pane, a drop) and the daemon's
-	/// (`tern open`) ask the same.
+	/// a SQLite block: a `.sqbpro`, a name [`Self::is_database_name`] takes,
+	/// or a file starting like a format that claims plain opens (SQLite's
+	/// header, Parquet's `PAR1`) whatever its name. The window's opens
+	/// (Finder, the Files pane, a drop) and the daemon's (`tern open`) ask
+	/// the same; CSV files open in a block only when asked to.
 	pub fn opens(&self, path: &Path) -> bool {
-		if path.is_dir() {
-			return false;
-		}
-		if is_project(path) || self.is_database_name(path) {
-			return true;
-		}
-		let mut head = [0_u8; 16];
-		std::fs::File::open(path)
-			.and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-			.is_ok_and(|()| is_database_header(&head))
+		!path.is_dir()
+			&& (is_project(path)
+				|| self.is_database_name(path)
+				|| format::detect(path).is_some_and(|f| f.claims))
 	}
 
 	/// Clamps values a hand-edited file may have put out of range.
@@ -586,12 +574,6 @@ pub fn is_project(path: &Path) -> bool {
 	path
 		.extension()
 		.is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXTENSION))
-}
-
-/// Whether `head` (a file's first bytes) is a SQLite database's header
-/// (`SQLite format 3\0`).
-pub fn is_database_header(head: &[u8]) -> bool {
-	head.starts_with(b"SQLite format 3\0")
 }
 
 #[cfg(test)]
@@ -660,25 +642,21 @@ mod tests {
 	}
 
 	#[test]
-	fn databases_are_known_by_extension_or_header() {
-		let s = SqliteSettings::default();
-		assert!(s.is_database_name(std::path::Path::new("/x/app.SQLITE3")));
-		assert!(s.is_database_name(std::path::Path::new("/x/part-0.snappy.Parquet")));
-		assert!(!s.is_database_name(std::path::Path::new("/x/app.txt")));
-		assert!(super::is_database_header(b"SQLite format 3\0\x10\0"));
-		assert!(!super::is_database_header(b"SQLite format 2"));
-	}
-
-	#[test]
 	fn files_open_as_databases_by_project_extension_name_or_header() {
 		let dir = tempfile::tempdir().expect("tempdir");
 		let s = SqliteSettings::default();
 		let sniffed = dir.path().join("data.bin");
 		std::fs::write(&sniffed, b"SQLite format 3\0and the rest").expect("write");
+		let parquet = dir.path().join("part-0.bin");
+		std::fs::write(&parquet, b"PAR1\x15\x04\x15").expect("write");
 		let text = dir.path().join("notes.bin");
 		std::fs::write(&text, b"just some text here").expect("write");
 		assert!(s.opens(&sniffed), "SQLite's header opens whatever the name");
+		assert!(s.opens(&parquet), "so does Parquet's");
 		assert!(!s.opens(&text));
+		assert!(s.opens(&dir.path().join("app.SQLITE3")), "databases open by name");
+		assert!(s.opens(&dir.path().join("part-0.snappy.Parquet")));
+		assert!(!s.opens(&dir.path().join("table.csv")), "CSV opens as text unless asked");
 		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
 		assert!(!s.opens(dir.path()), "a folder never does");
 	}

@@ -19,10 +19,10 @@ use arrow_schema::DataType;
 use rayon::prelude::*;
 use stencil_thread::Qos;
 
-use crate::parquet::{Error, cell::Order, source::Source};
+use crate::table::{Error, cell::Order, source::Source};
 
-/// Most bytes of key columns (decoded size, by the footer) a served sort
-/// takes in; larger sorts are SQLite's, which spills to disk.
+/// Most bytes of key columns (decoded size, as the format estimates it) a
+/// served sort takes in; larger sorts are SQLite's, which spills to disk.
 const BUDGET: u64 = 512 << 20;
 
 /// Fewest rows of the order a sort finds: decoding the keys costs the same
@@ -53,7 +53,7 @@ pub fn servable(source: &Source, keys: &[Key]) -> bool {
 	let rows_fit = u32::try_from(source.rows()).is_ok();
 	let bytes = keys
 		.iter()
-		.map(|k| source.columns[k.column].bytes)
+		.map(|k| source.table.size(k.column))
 		.sum::<u64>();
 	rows_fit
 		&& bytes <= BUDGET
@@ -62,11 +62,11 @@ pub fn servable(source: &Source, keys: &[Key]) -> bool {
 			match column.kind.order {
 				Order::Same => true,
 				// Text dates sort as their values only within years
-				// 0–9999: every row group must show it.
+				// 0–9999: every chunk's statistics must show it.
 				Order::Years => {
-					!column.groups.is_empty()
+					!column.chunks.is_empty()
 						&& column
-							.groups
+							.chunks
 							.iter()
 							.all(|b| b.min.is_some() && b.max.is_some())
 				},
@@ -76,11 +76,11 @@ pub fn servable(source: &Source, keys: &[Key]) -> bool {
 }
 
 /// At least the first `needed` rows of `source` in the order of `keys`.
-/// `interrupted` is asked between batches of row groups.
+/// `interrupted` is asked between batches of chunks.
 ///
 /// # Errors
 ///
-/// A row group fails to decode, or `interrupted` says to stop.
+/// A chunk fails to decode, or `interrupted` says to stop.
 pub fn order(
 	source: &Source,
 	keys: &[Key],
@@ -101,7 +101,7 @@ pub fn order(
 	};
 	// Sorting further later costs a full decode again: grow fourfold.
 	let limit = needed.max(PREFIX).max(previous.saturating_mul(4)).min(rows);
-	let _span = tracing::debug_span!("parquet_sort", keys = keys.len(), rows, limit).entered();
+	let _span = tracing::debug_span!("table_sort", keys = keys.len(), rows, limit).entered();
 	let columns = keys
 		.iter()
 		.map(|key| {
@@ -121,28 +121,28 @@ pub fn order(
 		[one] => sort_to_indices(&one.values, one.options, limit),
 		_ => lexsort_to_indices(&columns, limit),
 	}
-	.map_err(|source_error| Error::Arrow { path: source.path.clone(), source: source_error })?;
+	.map_err(|e| source.arrow(e))?;
 	let order = Arc::new(sorted);
 	*cached = Some(Sorted { keys: keys.to_vec(), order: Arc::clone(&order) });
 	Ok(order)
 }
 
-/// Every value of `column`, decoded a few row groups at a time in
-/// parallel, NaN as `NULL` (SQLite has no NaN).
+/// Every value of `column`, decoded a few chunks at a time in parallel,
+/// NaN as `NULL` (SQLite has no NaN).
 fn decode(
 	source: &Source,
 	column: usize,
 	interrupted: &dyn Fn() -> bool,
 ) -> Result<ArrayRef, Error> {
 	let pool = stencil_thread::pool(Qos::User);
-	let groups = source.groups().collect::<Vec<_>>();
-	let mut parts = Vec::with_capacity(groups.len());
-	for chunk in groups.chunks(pool.current_num_threads().max(1)) {
+	let chunks = source.chunks();
+	let mut parts = Vec::with_capacity(chunks.len());
+	for batch in chunks.chunks(pool.current_num_threads().max(1)) {
 		if interrupted() {
 			return Err(Error::Interrupted);
 		}
 		let decoded = pool.install(|| {
-			chunk
+			batch
 				.par_iter()
 				.map(|rows| source.read(column, std::slice::from_ref(rows)))
 				.collect::<Result<Vec<_>, Error>>()
@@ -154,8 +154,7 @@ fn decode(
 		1 => parts.swap_remove(0),
 		_ => {
 			let parts = parts.iter().map(AsRef::as_ref).collect::<Vec<_>>();
-			arrow_select::concat::concat(&parts)
-				.map_err(|error| Error::Arrow { path: source.path.clone(), source: error })?
+			arrow_select::concat::concat(&parts).map_err(|e| source.arrow(e))?
 		},
 	};
 	Ok(nan_as_null(values))

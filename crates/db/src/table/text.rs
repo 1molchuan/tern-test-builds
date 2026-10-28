@@ -5,7 +5,7 @@
 //!
 //! Dates and timestamps keep a fixed width while the year is 0 to 9999, so
 //! within one column their text sorts in time order (what pruning and
-//! served sorts rely on, see [`crate::parquet::cell::Order::Years`]); other
+//! served sorts rely on, see [`crate::table::cell::Order::Years`]); other
 //! years get a sign (`-0044-03-15`, `+10000-01-01`).
 
 use arrow_array::{Array, cast::AsArray, types::*};
@@ -210,7 +210,7 @@ pub fn json(array: &dyn Array, row: usize, out: &mut String) {
 			}
 			out.push('}');
 		},
-		T::Dictionary(..) => match crate::parquet::cell::dictionary_key(array, row) {
+		T::Dictionary(..) => match crate::table::cell::dictionary_key(array, row) {
 			Some((values, key)) => json(values, key, out),
 			None => out.push_str("null"),
 		},

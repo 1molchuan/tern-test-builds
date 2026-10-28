@@ -7980,6 +7980,7 @@ dependencies = [
  "encoding_rs",
  "fallible-iterator",
  "flume",
+ "memchr",
  "onig",
  "parking_lot",
  "parquet",

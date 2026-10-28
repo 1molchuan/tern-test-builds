@@ -23,15 +23,20 @@ use stencil_encoding::{
 	hex,
 };
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::sqlite::{
-	Error, Value,
-	conn::{Conn, Source},
-	csv::{self, Progress},
-	ident,
-	schema::Create,
+use crate::{
+	csv::CsvOptions,
+	sqlite::{ObjectId, Result},
 };
-use crate::sqlite::{ObjectId, Result, csv::CsvOptions};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+	csv::{self, Progress},
+	sqlite::{
+		Error, Value,
+		conn::{Conn, Source},
+		ident,
+		schema::Create,
+	},
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 /// How often (in rows) data exports report progress.
@@ -781,10 +786,12 @@ mod tests {
 		DataFormat, DumpOptions, DumpWhat, dump, dump_to_file, export_csv, export_json,
 		export_rows_csv, export_rows_json, export_tables, file_name, json_number,
 	};
-	use crate::sqlite::{
-		ObjectId,
-		conn::{Conn, OpenOptions, Source, Target},
+	use crate::{
 		csv::CsvOptions,
+		sqlite::{
+			ObjectId,
+			conn::{Conn, OpenOptions, Source, Target},
+		},
 	};
 
 	fn fixture() -> Conn {

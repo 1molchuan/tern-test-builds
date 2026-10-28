@@ -98,25 +98,25 @@ struct CanvasRow {
 /// The mounted Memory panel.
 pub struct Panel {
 	/// Its root element.
-	pub root:   NodeId,
+	pub root:    NodeId,
 	/// The toolbar's status.
-	status:     NodeId,
+	status:      NodeId,
 	/// The empty state.
-	empty:      NodeId,
+	empty:       NodeId,
 	/// The snapshot's body.
-	body:       NodeId,
+	body:        NodeId,
 	/// Summary cards, in [`totals`] order.
-	cards:      Vec<Card>,
+	cards:       Vec<Card>,
 	/// The GPU memory section (hidden without a renderer).
-	gpu:        NodeId,
+	gpu:         NodeId,
 	/// Its heading.
-	gpu_head:   NodeId,
+	gpu_head:    NodeId,
 	/// Its cards, in [`gpu_totals`] order.
-	gpu_cards:  Vec<Card>,
+	gpu_cards:   Vec<Card>,
 	/// Bytes by kind.
-	kind_list:  NodeId,
+	kind_list:   NodeId,
 	/// Pooled kind rows.
-	kind_rows:  Vec<KindRow>,
+	kind_rows:   Vec<KindRow>,
 	/// The largest canvases' heading.
 	canvas_head: NodeId,
 	/// The largest canvases.
@@ -124,21 +124,21 @@ pub struct Panel {
 	/// Pooled canvas rows.
 	canvas_rows: Vec<CanvasRow>,
 	/// The per-tag table's headers.
-	heads:      Vec<NodeId>,
+	heads:       Vec<NodeId>,
 	/// The per-tag table's row container.
-	tag_list:   NodeId,
+	tag_list:    NodeId,
 	/// Pooled per-tag rows.
-	tag_rows:   Vec<TagRow>,
+	tag_rows:    Vec<TagRow>,
 	/// The detached list's heading count.
-	roots_head: NodeId,
+	roots_head:  NodeId,
 	/// The detached list.
-	root_list:  NodeId,
+	root_list:   NodeId,
 	/// Pooled detached rows.
-	root_rows:  Vec<RootRow>,
+	root_rows:   Vec<RootRow>,
 	/// The column the table sorts by, and whether descending.
-	sort:       (Col, bool),
+	sort:        (Col, bool),
 	/// The model version last rendered.
-	seen:       u64,
+	seen:        u64,
 }
 
 impl Panel {
@@ -287,7 +287,12 @@ impl Panel {
 	}
 
 	/// The GPU memory section: `now` compared with `before`.
-	fn gpu(&mut self, ui: &mut Ui<Devtools>, now: Option<&GpuSnapshot>, before: Option<&GpuSnapshot>) {
+	fn gpu(
+		&mut self,
+		ui: &mut Ui<Devtools>,
+		now: Option<&GpuSnapshot>,
+		before: Option<&GpuSnapshot>,
+	) {
 		set_hidden(ui, self.gpu, now.is_none());
 		let Some(now) = now else {
 			return;
@@ -314,9 +319,7 @@ impl Panel {
 			.iter()
 			.enumerate()
 			.filter(|(_, (_, b))| *b > 0)
-			.map(|(i, &(kind, b))| {
-				(kind, b, was.as_ref().map(|w| i128::from(b) - i128::from(w[i].1)))
-			})
+			.map(|(i, &(kind, b))| (kind, b, was.as_ref().map(|w| i128::from(b) - i128::from(w[i].1))))
 			.collect();
 		rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
 		// Last whatever its size: what the device holds beyond the count.

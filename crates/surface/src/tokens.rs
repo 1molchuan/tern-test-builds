@@ -198,10 +198,7 @@ mod tests {
 			Some("var(--omp-toolDiffAdded, var(--sf-c-ins))")
 		);
 		// `mdHeading` maps to `strong`, which names no color.
-		assert_eq!(
-			theme_color("mono mdHeading").as_deref(),
-			Some("var(--omp-mdHeading, inherit)")
-		);
+		assert_eq!(theme_color("mono mdHeading").as_deref(), Some("var(--omp-mdHeading, inherit)"));
 		assert_eq!(
 			theme_color("statusLineModel icon").as_deref(),
 			Some("var(--omp-statusLineModel, var(--sf-c-accent))")

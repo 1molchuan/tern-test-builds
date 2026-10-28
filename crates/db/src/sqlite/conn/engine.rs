@@ -17,29 +17,14 @@ use super::{
 	Collations, Log, LogInner, NewEncoding, ObjectKind, OpenOptions, OpenReport, RESTOREPOINT, Rows,
 	Source, Target, UNDOPOINT, needed_collation,
 };
-use crate::sqlite::{
-	Error, ObjectId, Result, Value, ident, lexer,
-	query::{self, MAKE_SINGLE_VALUE},
-	schema::{Create, Field, MasterRow, Schema, Table},
+use crate::{
+	format::{self, Format},
+	sqlite::{
+		Error, ObjectId, Result, Value, ident, lexer,
+		query::{self, MAKE_SINGLE_VALUE},
+		schema::{Create, Field, MasterRow, Schema, Table},
+	},
 };
-
-/// The table a Parquet file opens as: its name without the last extension
-/// (`trips` for `trips.parquet`).
-fn parquet_table(path: &Path) -> String {
-	path
-		.file_stem()
-		.map(|stem| stem.to_string_lossy().into_owned())
-		.filter(|stem| !stem.is_empty())
-		.unwrap_or_else(|| String::from(crate::parquet::MODULE))
-}
-
-/// Whether the file at `path` starts like a Parquet file.
-fn is_parquet_file(path: &Path) -> bool {
-	let mut head = [0_u8; 4];
-	std::fs::File::open(path)
-		.and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
-		.is_ok_and(|()| crate::parquet::is_parquet(&head))
-}
 
 /// Every live [`Log`] of a [`Conn`], which SQLite's error log reaches.
 static LOGS: LazyLock<Mutex<Vec<std::sync::Weak<Mutex<LogInner>>>>> =
@@ -373,24 +358,27 @@ impl Conn {
 	/// Opens `target` (DB4S `open`/`create`), closing what was open first
 	/// without committing it (decide Write or Revert before). Registers the
 	/// UTF16/UTF16CI collations, the collation stand-in, `REGEXP` (unless
-	/// disabled), [`MAKE_SINGLE_VALUE`] and the `parquet` module with its
-	/// functions ([`crate::parquet`]), sets `foreign_keys`, loads the
-	/// extensions, runs the startup SQL on writable databases and reads the
-	/// schema. Extension and startup-SQL failures don't stop it; they come
-	/// back in the report.
+	/// disabled), [`MAKE_SINGLE_VALUE`] and every table format's module and
+	/// functions ([`crate::table::register`]), sets `foreign_keys`, loads
+	/// the extensions, runs the startup SQL on writable databases and reads
+	/// the schema. Extension and startup-SQL failures don't stop it; they
+	/// come back in the report.
 	///
-	/// A [`Target::File`] that is a Parquet file opens as a read-only
-	/// in-memory database holding one `parquet` table over it, named after
-	/// the file without its extension.
+	/// A [`Target::File`] whose [`crate::format`] opens as a table (a
+	/// Parquet or CSV file) opens read-only as an in-memory database holding
+	/// that one table, named after the file ([`format::table_name`]).
 	pub fn open(&mut self, target: Target, options: &OpenOptions) -> Result<OpenReport> {
 		let _span = tracing::debug_span!("sqlite_open").entered();
 		self.close()?;
 		let flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-		let mut parquet = None;
+		let mut table = None;
 		let (db, path, read_only) = match target {
 			Target::Memory => (rusqlite::Connection::open_in_memory()?, None, false),
-			Target::File { path, .. } if is_parquet_file(&path) => {
-				parquet = Some(crate::parquet::create_table(&parquet_table(&path), &path));
+			Target::File { path, .. }
+				if let Some(format) = format::detect(&path).and_then(Format::table) =>
+			{
+				let name = format::table_name(&path);
+				table = Some(crate::table::create_sql(format.module, &name, &path));
 				(rusqlite::Connection::open_in_memory()?, Some(path), true)
 			},
 			Target::Create(path) => {
@@ -413,8 +401,8 @@ impl Conn {
 				(db, Some(path), read_only)
 			},
 		};
-		crate::parquet::register(&db)?;
-		if let Some(create) = parquet {
+		crate::table::register(&db)?;
+		if let Some(create) = table {
 			self.log.push(Source::App, create.as_str());
 			db.execute_batch(&create)?;
 		}
@@ -637,7 +625,7 @@ impl Conn {
 	pub fn save_as(
 		&mut self,
 		path: &Path,
-		progress: &mut dyn FnMut(crate::sqlite::csv::Progress) -> bool,
+		progress: &mut dyn FnMut(crate::csv::Progress) -> bool,
 	) -> Result<()> {
 		let _span = tracing::debug_span!("sqlite_save_as").entered();
 		let source = self.raw()?;
@@ -657,7 +645,7 @@ impl Conn {
 				| OpenFlags::SQLITE_OPEN_NO_MUTEX,
 		)?;
 		backup(source, &mut target, progress)?;
-		crate::parquet::register(&target)?;
+		crate::table::register(&target)?;
 		let read_only = target.is_readonly("main")? || !dir_writable(path);
 		let allowed = self.auto_collations();
 		let startup_sql = self.options.startup_sql.clone();
@@ -1574,7 +1562,7 @@ fn dir_writable(path: &Path) -> bool {
 fn backup(
 	source: &rusqlite::Connection,
 	target: &mut rusqlite::Connection,
-	progress: &mut dyn FnMut(crate::sqlite::csv::Progress) -> bool,
+	progress: &mut dyn FnMut(crate::csv::Progress) -> bool,
 ) -> Result<()> {
 	use rusqlite::backup::{Backup, StepResult};
 	let backup = Backup::new(source, target)?;
@@ -1583,7 +1571,7 @@ fn backup(
 		let state = backup.progress();
 		let total = u64::try_from(state.pagecount).unwrap_or(0);
 		let done = total.saturating_sub(u64::try_from(state.remaining).unwrap_or(0));
-		if !progress(crate::sqlite::csv::Progress { done, total: Some(total) }) {
+		if !progress(crate::csv::Progress { done, total: Some(total) }) {
 			tracing::debug!(done, total, "backup canceled");
 			return Err(Error::Interrupted);
 		}
@@ -1736,36 +1724,43 @@ mod tests {
 	}
 
 	#[test]
-	fn parquet_files_open_read_only_as_their_table() {
+	fn data_files_open_read_only_as_their_table() {
 		let dir = tempfile::tempdir().unwrap();
-		let path = dir.path().join("trips.v2.parquet");
+		// Parquet goes by its first bytes, whatever the name; CSV by name.
+		let parquet = dir.path().join("trips.v2.data");
 		let fares: arrow_array::ArrayRef =
 			std::sync::Arc::new(arrow_array::Float64Array::from(vec![12.5, 3.0, 40.25]));
 		let batch = arrow_array::RecordBatch::try_from_iter([("fare", fares)]).unwrap();
-		let file = std::fs::File::create(&path).unwrap();
+		let file = std::fs::File::create(&parquet).unwrap();
 		let mut writer = parquet::arrow::ArrowWriter::try_new(file, batch.schema(), None).unwrap();
 		writer.write(&batch).unwrap();
 		writer.close().unwrap();
+		let csv = dir.path().join("trips.v3.csv");
+		std::fs::write(&csv, "fare\n12.5\n3\n40.25\n").unwrap();
 
-		let mut conn = Conn::new();
-		conn
-			.open(Target::file(&path), &OpenOptions::default())
-			.unwrap();
-		assert!(conn.read_only() && !conn.is_memory());
-		assert_eq!(conn.path(), Some(path.as_path()));
-		let table = conn
-			.schema()
-			.table(&ObjectId::main("trips.v2"))
-			.expect("the file's table");
-		assert_eq!(table.field_names(), ["fare"]);
-		// What Browse Data asks: rowid-keyed pages and a count.
-		let sql = r#"SELECT "_rowid_",* FROM "main"."trips.v2" WHERE "fare" > 10"#;
-		let page = conn.fetch(sql, 0, 50, None).unwrap();
-		assert_eq!(page.rows, [[Value::Integer(0), Value::Real(12.5)], [
-			Value::Integer(2),
-			Value::Real(40.25)
-		],]);
-		assert_eq!(conn.count(sql).unwrap(), 2);
+		for (path, table) in [(parquet, "trips.v2"), (csv, "trips.v3")] {
+			let mut conn = Conn::new();
+			conn
+				.open(Target::file(&path), &OpenOptions::default())
+				.unwrap();
+			assert!(conn.read_only() && !conn.is_memory());
+			assert_eq!(conn.path(), Some(path.as_path()));
+			let fields = conn
+				.schema()
+				.table(&ObjectId::main(table))
+				.expect("the file's table")
+				.field_names()
+				.join(",");
+			assert_eq!(fields, "fare");
+			// What Browse Data asks: rowid-keyed pages and a count.
+			let sql = format!(r#"SELECT "_rowid_",* FROM "main"."{table}" WHERE "fare" > 10"#);
+			let page = conn.fetch(&sql, 0, 50, None).unwrap();
+			assert_eq!(page.rows, [[Value::Integer(0), Value::Real(12.5)], [
+				Value::Integer(2),
+				Value::Real(40.25)
+			],]);
+			assert_eq!(conn.count(&sql).unwrap(), 2);
+		}
 	}
 
 	#[test]

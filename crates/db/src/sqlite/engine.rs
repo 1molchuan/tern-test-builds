@@ -16,22 +16,24 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::sqlite::{
-	ObjectId, Value, alter,
-	conn::{
-		Collations, Conn, EditColumn, ObjectKind, OpenOptions, RESTOREPOINT, Rows, Source, Target,
-		coerce_edit,
-	},
+use crate::{
 	csv::Progress,
-	export::{self, DataFormat},
-	find, format, ident,
-	import::{self, ImportOptions, ImportOutcome},
-	ops::{
-		CellData, CsvReply, DataFlag, Dest, Event, Failed, Given, Landed, Op, Opened, Page, PageCaps,
-		Paused, Points, Reply, Status, TableCommit, TableReply, Thumb, Ticket,
+	sqlite::{
+		ObjectId, Value, alter,
+		conn::{
+			Collations, Conn, EditColumn, ObjectKind, OpenOptions, RESTOREPOINT, Rows, Source, Target,
+			coerce_edit,
+		},
+		export::{self, DataFormat},
+		find, format, ident,
+		import::{self, ImportOptions, ImportOutcome},
+		ops::{
+			CellData, CsvReply, DataFlag, Dest, Event, Failed, Given, Landed, Op, Opened, Page,
+			PageCaps, Paused, Points, Reply, Status, TableCommit, TableReply, Thumb, Ticket,
+		},
+		project::{self, Project},
+		run::{self, Outcome, Run, Scope, Step},
 	},
-	project::{self, Project},
-	run::{self, Outcome, Run, Scope, Step},
 };
 
 /// Longest side a cell thumbnail keeps, in px (a grid row is ~26px; this
@@ -1417,11 +1419,13 @@ mod tests {
 
 	#[test]
 	fn exports_and_imports_report_progress_and_stop_when_canceled() {
-		use crate::sqlite::{
+		use crate::{
 			csv::CsvOptions,
-			export::{DataFormat, DumpOptions},
-			import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
-			ops::{Dest, Event, Given},
+			sqlite::{
+				export::{DataFormat, DumpOptions},
+				import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
+				ops::{Dest, Event, Given},
+			},
 		};
 
 		let mut s = session(600, PageCaps::default());

@@ -350,7 +350,8 @@ fn gpu(doc: &Document, memory: crate::GpuMemory) -> GpuSnapshot {
 				.filter(|(node, ..)| doc.contains(*node));
 			GpuCanvas {
 				node:        root.map(|r| r.0),
-				description: root.map_or_else(|| "(no element)".to_owned(), |r| node::describe(doc, r.0)),
+				description: root
+					.map_or_else(|| "(no element)".to_owned(), |r| node::describe(doc, r.0)),
 				px:          f.px,
 				on_screen:   f.on_screen,
 				windowed:    root.is_some_and(|r| r.2),
@@ -524,7 +525,14 @@ mod tests {
 		p.send(Top::Memory(Request::Snapshot));
 		p.settle();
 		let model = p.front.model();
-		let gpu = model.memory.current.as_ref().unwrap().gpu.as_ref().expect("gpu memory");
+		let gpu = model
+			.memory
+			.current
+			.as_ref()
+			.unwrap()
+			.gpu
+			.as_ref()
+			.expect("gpu memory");
 		let [named, still] = [&gpu.largest[0], &gpu.largest[1]];
 		assert_eq!((named.node, named.description.as_str()), (Some(pane), "section.pane"));
 		assert!(named.windowed);

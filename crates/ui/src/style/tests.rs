@@ -117,7 +117,8 @@ fn an_overlay_beats_author_important_and_inline_styles() {
 	let root = doc.root();
 	doc.set_style(root, "--bg: rgb(0,0,1)");
 	doc.set_style(b, "color: rgb(3,0,0)");
-	let errors = doc.replace_overlay_sheet("theme.css", "div{color:rgb(9,0,0)} :root{--bg:rgb(0,0,9)}");
+	let errors =
+		doc.replace_overlay_sheet("theme.css", "div{color:rgb(9,0,0)} :root{--bg:rgb(0,0,9)}");
 	assert!(errors.is_empty(), "{errors:?}");
 	let a_style = style(&mut doc, a);
 	assert_eq!(rgba(a_style.color(Property::Color))[0], 9, "beats a more specific !important");

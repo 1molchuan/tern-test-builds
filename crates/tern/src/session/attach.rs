@@ -28,9 +28,9 @@
 //! who else is attached there ([`Session::peers`]); tabs another client
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
+use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
-use std::collections::HashMap;
 
 use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]

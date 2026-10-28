@@ -19,7 +19,7 @@
 //! | List, Struct, Map, Interval | JSON text | `JSON` |
 //!
 //! Dates and times are text in the forms SQLite's date functions read
-//! ([`crate::parquet::text`]); a timestamp with a time zone is the instant in
+//! ([`crate::table::text`]); a timestamp with a time zone is the instant in
 //! UTC.
 
 use arrow_array::{Array, DictionaryArray, cast::AsArray, types::*};
@@ -27,7 +27,7 @@ use arrow_buffer::ArrowNativeType as _;
 use arrow_schema::{DataType, Field, TimeUnit};
 use rusqlite::types::ValueRef;
 
-use crate::parquet::{compare::Affinity, text};
+use crate::table::{compare::Affinity, text};
 
 /// How one column's Arrow type maps to SQLite.
 #[derive(Clone, Debug)]
@@ -197,21 +197,20 @@ pub fn value<'a>(
 	}
 }
 
-/// A decimal's value: an integer when whole and in range, else the
-/// nearest real (one rounding of the exact quotient for the usual
-/// precisions, and never out of order).
+/// A decimal's value: an integer when whole and in range (as a column of
+/// `NUMERIC` affinity stores it), else the nearest real (one rounding of
+/// the exact quotient for the usual precisions, and never out of order).
 fn decimal(unscaled: i128, scale: i8) -> ValueRef<'static> {
-	if scale <= 0 {
-		let whole = 10_i128
-			.checked_pow(u32::from(scale.unsigned_abs()))
-			.and_then(|p| unscaled.checked_mul(p))
-			.and_then(|v| i64::try_from(v).ok());
-		return whole.map_or_else(
-			|| ValueRef::Real(unscaled as f64 * 10_f64.powi(-i32::from(scale))),
-			ValueRef::Integer,
-		);
-	}
-	ValueRef::Real(unscaled as f64 / 10_f64.powi(i32::from(scale)))
+	let power = 10_i128.checked_pow(u32::from(scale.unsigned_abs()));
+	let whole = if scale <= 0 {
+		power.and_then(|p| unscaled.checked_mul(p))
+	} else {
+		power.filter(|p| unscaled % p == 0).map(|p| unscaled / p)
+	};
+	whole.and_then(|v| i64::try_from(v).ok()).map_or_else(
+		|| ValueRef::Real(unscaled as f64 / 10_f64.powi(i32::from(scale))),
+		ValueRef::Integer,
+	)
 }
 
 /// A dictionary array's values and the index row `row`'s key points at;

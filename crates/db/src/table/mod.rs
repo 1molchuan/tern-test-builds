@@ -1,0 +1,169 @@
+//! Data files of any format as read-only SQLite virtual tables.
+//!
+//! A format implements [`Table`]: its columns as Arrow fields, its rows in
+//! chunks that read independently (Parquet row groups, blocks of CSV
+//! lines), what it knows of each chunk's values, and a reader of one column
+//! over some rows. Everything else is shared:
+//!
+//! - [`vtab`] is the virtual table: `xBestIndex` plans, rowid bounds and, when
+//!   a statement has no `WHERE`, its `LIMIT … OFFSET` and served sorts;
+//! - [`prune`] skips the chunks and pages whose statistics rule out a `WHERE`
+//!   comparison; SQLite still tests every row it gets;
+//! - [`scan`] decodes columns lazily, only those SQLite asks a value of;
+//! - [`sort`] serves `ORDER BY … LIMIT` from the key columns alone;
+//! - [`cell`] and [`text`] are what each Arrow type becomes in SQLite, and
+//!   [`compare`] SQLite's comparison rules, so pruning agrees with SQLite.
+//!
+//! [`register`] adds the module of every table format in
+//! [`crate::format::FORMATS`] to a connection.
+
+pub mod cell;
+pub mod compare;
+pub mod input;
+pub mod prune;
+pub mod scan;
+pub mod sort;
+pub mod source;
+#[cfg(test)]
+pub mod testing;
+pub mod text;
+pub mod vtab;
+
+use std::{
+	fmt,
+	ops::Range,
+	path::{Path, PathBuf},
+	sync::Arc,
+};
+
+use arrow_array::{ArrayRef, UInt64Array};
+use arrow_schema::Fields;
+use rusqlite::{Connection, vtab::Module};
+pub use source::Source;
+
+use crate::format::{FORMATS, Opens};
+
+/// A file's rows as one format reads them.
+pub trait Table: Send + Sync + fmt::Debug {
+	/// The file (errors name it).
+	fn path(&self) -> &Path;
+
+	/// The columns, in order, as the Arrow fields [`Table::read`] decodes.
+	fn fields(&self) -> &Fields;
+
+	/// The rows of each chunk, in order and adjacent from row 0: what
+	/// statistics describe and what is read as a unit.
+	fn chunks(&self) -> &[Range<u64>];
+
+	/// What the format knows of column `column` in each chunk; `None`
+	/// without statistics.
+	fn statistics(&self, column: usize) -> Option<Statistics>;
+
+	/// Column `column`'s pages in chunk `chunk`: their rows (absolute) and
+	/// statistics; `None` without a page index.
+	fn pages(&self, column: usize, chunk: usize) -> Option<(Vec<Range<u64>>, Statistics)> {
+		let _ = (column, chunk);
+		None
+	}
+
+	/// About how many bytes column `column` decodes to (served sorts stay
+	/// under a budget).
+	fn size(&self, column: usize) -> u64;
+
+	/// Column `column`'s values over `rows` (sorted, disjoint), in batches
+	/// of about `batch` rows.
+	///
+	/// # Errors
+	///
+	/// The file can't be read, or no longer holds what it was opened with.
+	fn read(&self, column: usize, rows: &[Range<u64>], batch: usize) -> Result<Batches, Error>;
+}
+
+/// A column's statistics: one entry per chunk (or page), as the column's
+/// Arrow type; a `NULL` entry is unknown.
+#[derive(Debug)]
+pub struct Statistics {
+	/// No value is below this.
+	pub mins:  ArrayRef,
+	/// No value is above this.
+	pub maxes: ArrayRef,
+	/// How many values are `NULL`; `None` when unknown everywhere.
+	pub nulls: Option<UInt64Array>,
+}
+
+/// What [`Table::read`] returns: the values, batch by batch.
+pub type Batches = Box<dyn Iterator<Item = Result<ArrayRef, Error>> + Send>;
+
+/// Opens the file at `path` as a [`Table`]; `options` are the `name=value`
+/// arguments after the file in `CREATE VIRTUAL TABLE … USING module('file',
+/// …)`.
+pub type Open = fn(&Path, &[(String, String)]) -> Result<Arc<dyn Table>, Error>;
+
+/// Registers the module (and SQL functions) of every table format on `db`.
+///
+/// # Errors
+///
+/// SQLite refuses a registration (out of memory).
+pub fn register(db: &Connection) -> rusqlite::Result<()> {
+	const MODULE: Module<'static, vtab::Virtual> = Module::read_only_module();
+	for format in FORMATS {
+		if let Opens::Table(table) = &format.opens {
+			db.create_module(table.module, &MODULE, Some(table.open))?;
+			if let Some(functions) = table.functions {
+				functions(db)?;
+			}
+		}
+	}
+	Ok(())
+}
+
+/// The statement making `path` table `name` of the main schema through
+/// virtual table module `module`.
+pub fn create_sql(module: &str, name: &str, path: &Path) -> String {
+	let path = path.to_string_lossy().replace('\'', "''");
+	format!("CREATE VIRTUAL TABLE \"main\".{} USING {module}('{path}')", source::quote(name))
+}
+
+/// Why a file can't be read as a table.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+	/// The file can't be opened or read.
+	#[error("cannot read {}: {source}", path.display())]
+	Io {
+		/// The file.
+		path:   PathBuf,
+		/// What the system said.
+		source: std::io::Error,
+	},
+	/// The file isn't in the format, or is corrupt, cut short or encoded in
+	/// a way the format's reader doesn't take.
+	#[error("{} is not a readable {format} file: {source}", path.display())]
+	Format {
+		/// The file.
+		path:   PathBuf,
+		/// The format's name.
+		format: &'static str,
+		/// What its reader said.
+		source: Box<dyn std::error::Error + Send + Sync>,
+	},
+	/// Decoded values didn't fit together (a corrupt file).
+	#[error("cannot decode {}: {source}", path.display())]
+	Arrow {
+		/// The file.
+		path:   PathBuf,
+		/// What Arrow said.
+		source: arrow_schema::ArrowError,
+	},
+	/// A `CREATE VIRTUAL TABLE` argument the module doesn't take.
+	#[error("{0}")]
+	Usage(String),
+	/// SQLite failed handing over a value list.
+	#[error("{0}")]
+	Sqlite(String),
+	/// The statement was interrupted while sorting.
+	#[error("interrupted")]
+	Interrupted,
+	/// The file holds fewer rows than when it was opened.
+	#[error("{} changed since it was opened, or is corrupt", .0.display())]
+	Changed(PathBuf),
+}

@@ -21,16 +21,16 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::sqlite::{
-	Error, Result,
-	csv::{self, Outcome, ParseOptions, Progress, Row},
-};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::sqlite::{
 	ObjectId, Value,
 	conn::{Conn, Source as LogSource, generate_savepoint_name},
 	ident,
 	schema::{Create, Field, Table},
+};
+use crate::{
+	csv::{self, Outcome, ParseOptions, Progress, Row},
+	sqlite::{Error, Result},
 };
 
 /// How many rows type detection and the preview look at (DB4S's fixed 20).

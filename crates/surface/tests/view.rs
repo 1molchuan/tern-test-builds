@@ -4041,9 +4041,7 @@ fn a_tree_in_a_host_viewport_opens_and_shuts_on_its_disclosure() {
 #[test]
 fn a_json_value_folds_on_its_rows_locally() {
 	let mut pane = Pane::new();
-	let span = |name: &str| {
-		json!({"name": name, "ts": 62213.5, "args": {"stream": 0, "start": 0, "lines": 70}})
-	};
+	let span = |name: &str| json!({"name": name, "ts": 62213.5, "args": {"stream": 0, "start": 0, "lines": 70}});
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "j", "k": "json", "p": {"value": {"spans": [span("a"), span("b")], "count": 2}}},
 	]}]]));

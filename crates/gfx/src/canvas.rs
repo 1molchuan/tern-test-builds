@@ -40,8 +40,8 @@
 //! canvas whose plan encodes nothing uploads nothing. On unified memory
 //! ([`Shared::direct`]) a plan writes its arrays straight into a mapped
 //! frame buffer instead, one of a few per canvas, mapped again once the
-//! frame was submitted: frames then record no copies at all. Planning jobs own what
-//! they touch: the canvas (moved in and back), the recording (`Arc`), the
+//! frame was submitted: frames then record no copies at all. Planning jobs own
+//! what they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
 //! again). The root (or scratch) canvas plans last on the caller's thread
@@ -326,14 +326,14 @@ fn make_main_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::B
 /// A [`FrameBuf`] with the bind groups reading it.
 #[derive(Debug)]
 struct FrameData {
-	buf:    FrameBuf,
-	main:   wgpu::BindGroup,
-	filter: wgpu::BindGroup,
+	buf:     FrameBuf,
+	main:    wgpu::BindGroup,
+	filter:  wgpu::BindGroup,
 	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
 	/// glyph views of `main` are of.
-	atlas:  u64,
+	atlas:   u64,
 	/// Mapped for writing (direct uploads): no submission reads it.
-	mapped: Arc<AtomicBool>,
+	mapped:  Arc<AtomicBool>,
 	/// Written and unmapped for this frame's passes, to be mapped again once
 	/// they were submitted ([`Canvas::age_pool`]).
 	written: bool,
@@ -359,12 +359,14 @@ impl FrameData {
 			return;
 		}
 		let mapped = Arc::clone(&self.mapped);
-		self.buf.raws[0].slice(..).map_async(wgpu::MapMode::Write, move |done| {
-			// A buffer that failed to map (a lost device) stays taken.
-			if done.is_ok() {
-				mapped.store(true, Ordering::Release);
-			}
-		});
+		self.buf.raws[0]
+			.slice(..)
+			.map_async(wgpu::MapMode::Write, move |done| {
+				// A buffer that failed to map (a lost device) stays taken.
+				if done.is_ok() {
+					mapped.store(true, Ordering::Release);
+				}
+			});
 	}
 
 	/// Points `main` at the glyph atlas's textures again once it grew into
@@ -768,49 +770,49 @@ impl Canvas {
 	/// A canvas with nothing drawn, its buffers on `device`.
 	pub(crate) fn new(device: &wgpu::Device, sh: &Shared) -> Self {
 		Self {
-			frame_target: None,
-			retired: Vec::new(),
-			tiles: Vec::new(),
-			full_redraw: true,
-			redraw: None,
-			root_reads: Vec::new(),
-			items: Vec::new(),
-			nested: Vec::new(),
-			hashes: crate::damage::SceneHashes::default(),
-			chain: Vec::new(),
-			read_mid: Vec::new(),
-			hold: 0,
-			prims: Vec::new(),
-			prev_prims: Vec::new(),
-			runs: FxHashMap::default(),
-			prev_runs: FxHashMap::default(),
-			comps: Vec::new(),
-			data: Vec::new(),
-			globals: Vec::new(),
-			fparams: Vec::new(),
-			ops: Vec::new(),
-			path_tiles: crate::path::TileCache::default(),
-			pool: Vec::new(),
-			cache: FxHashMap::default(),
-			backdrops: FxHashMap::default(),
-			backdrop_atlases: FxHashMap::default(),
-			next_atlas: 0,
-			device: device.clone(),
-			belt: Belt::new(device.clone()),
-			uploaded: 0,
-			bufs: vec![FrameData::new(device, sh, FIRST_CAPS)],
-			current: 0,
-			shadows: Vec::new(),
-			msaa_ops: Vec::new(),
-			copy_params: 0,
-			clear_params: 0,
-			model_passes: Vec::new(),
+			frame_target:      None,
+			retired:           Vec::new(),
+			tiles:             Vec::new(),
+			full_redraw:       true,
+			redraw:            None,
+			root_reads:        Vec::new(),
+			items:             Vec::new(),
+			nested:            Vec::new(),
+			hashes:            crate::damage::SceneHashes::default(),
+			chain:             Vec::new(),
+			read_mid:          Vec::new(),
+			hold:              0,
+			prims:             Vec::new(),
+			prev_prims:        Vec::new(),
+			runs:              FxHashMap::default(),
+			prev_runs:         FxHashMap::default(),
+			comps:             Vec::new(),
+			data:              Vec::new(),
+			globals:           Vec::new(),
+			fparams:           Vec::new(),
+			ops:               Vec::new(),
+			path_tiles:        crate::path::TileCache::default(),
+			pool:              Vec::new(),
+			cache:             FxHashMap::default(),
+			backdrops:         FxHashMap::default(),
+			backdrop_atlases:  FxHashMap::default(),
+			next_atlas:        0,
+			device:            device.clone(),
+			belt:              Belt::new(device.clone()),
+			uploaded:          0,
+			bufs:              vec![FrameData::new(device, sh, FIRST_CAPS)],
+			current:           0,
+			shadows:           Vec::new(),
+			msaa_ops:          Vec::new(),
+			copy_params:       0,
+			clear_params:      0,
+			model_passes:      Vec::new(),
 			turbulence_passes: Vec::new(),
-			timings: crate::FrameTimings::default(),
-			missing: 0,
-			glyph_cmds: FxHashMap::default(),
-			glyph_scratch: FxHashMap::default(),
-			prepared: None,
+			timings:           crate::FrameTimings::default(),
+			missing:           0,
+			glyph_cmds:        FxHashMap::default(),
+			glyph_scratch:     FxHashMap::default(),
+			prepared:          None,
 		}
 	}
 
@@ -1223,11 +1225,11 @@ impl Canvas {
 	/// them. Staged: copies them from the reused staging belt into the frame
 	/// buffer in `encoder` (growing the buffer as needed), which must precede
 	/// this plan's passes in submission, and hands the staging memory to
-	/// `encoder`'s submission (recalled once it completes). (`Queue::write_buffer`
-	/// would allocate a fresh staging buffer per call and frame.) Direct
-	/// ([`Shared::direct`]): writes them into a mapped frame buffer no
-	/// submission reads, mapped again after the frame ([`Self::age_pool`]):
-	/// no copy, so a frame records no transfer work.
+	/// `encoder`'s submission (recalled once it completes).
+	/// (`Queue::write_buffer` would allocate a fresh staging buffer per call
+	/// and frame.) Direct ([`Shared::direct`]): writes them into a mapped
+	/// frame buffer no submission reads, mapped again after the frame
+	/// ([`Self::age_pool`]): no copy, so a frame records no transfer work.
 	pub(crate) fn upload(
 		&mut self,
 		sh: &Shared,
@@ -1359,9 +1361,10 @@ impl Canvas {
 	/// the only one, grown to hold them; direct, a free one holding them,
 	/// else a new one (free ones too small for them are let go).
 	fn frame_data_for(&mut self, sh: &Shared, device: &wgpu::Device, sizes: [u64; 5]) -> usize {
-		let caps = self.bufs.iter().fold(FIRST_CAPS, |c, d| {
-			std::array::from_fn(|i| c[i].max(d.buf.caps[i]))
-		});
+		let caps = self
+			.bufs
+			.iter()
+			.fold(FIRST_CAPS, |c, d| std::array::from_fn(|i| c[i].max(d.buf.caps[i])));
 		if !sh.direct {
 			if !self.bufs[0].buf.holds(sizes) {
 				let to = FrameBuf::grown(caps, sizes);
@@ -1370,11 +1373,17 @@ impl Canvas {
 			}
 			return 0;
 		}
-		if let Some(i) = self.bufs.iter().position(|d| d.free() && d.buf.holds(sizes)) {
+		if let Some(i) = self
+			.bufs
+			.iter()
+			.position(|d| d.free() && d.buf.holds(sizes))
+		{
 			return i;
 		}
 		self.bufs.retain(|d| !d.free());
-		self.bufs.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
+		self
+			.bufs
+			.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
 		self.bufs.len() - 1
 	}
 

@@ -22,13 +22,15 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_db::sqlite::{
-	Value,
+use stencil_db::{
 	csv::CsvOptions,
-	export::{self, DataFormat},
-	ident::ObjectId,
-	ops::{self, Op, Reply},
-	schema::Schema,
+	sqlite::{
+		Value,
+		export::{self, DataFormat},
+		ident::ObjectId,
+		ops::{self, Op, Reply},
+		schema::Schema,
+	},
 };
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -1424,11 +1426,13 @@ pub(super) fn state(d: &ExportData) -> serde_json::Value {
 mod tests {
 	use std::fs;
 
-	use stencil_db::sqlite::{
-		conn::{Conn, OpenOptions, Source, Target},
+	use stencil_db::{
 		csv::CsvOptions,
-		export::{self, DataFormat},
-		ident::ObjectId,
+		sqlite::{
+			conn::{Conn, OpenOptions, Source, Target},
+			export::{self, DataFormat},
+			ident::ObjectId,
+		},
 	};
 	use stencil_window::grammar::OnOff;
 

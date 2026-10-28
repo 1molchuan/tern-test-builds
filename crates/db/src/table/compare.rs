@@ -107,22 +107,40 @@ pub fn operand(rhs: ValueRef<'_>, column: Affinity) -> Option<ValueRef<'_>> {
 	}
 }
 
-/// Whether numeric affinity might turn `text` into a number: a
-/// well-formed integer or real literal between optional spaces (`12`,
-/// ` -1.5e3 `, `.5`), or an infinity or NaN name. `2024-01-01` and `0x10`
-/// stay text.
+/// Whether numeric affinity might turn `text` into a number: a [`literal`],
+/// or an infinity or NaN name. `2024-01-01` and `0x10` stay text.
 fn may_be_numeric(text: &[u8]) -> bool {
+	let unsigned = text.trim_ascii();
+	let unsigned = unsigned
+		.strip_prefix(b"+")
+		.or_else(|| unsigned.strip_prefix(b"-"))
+		.unwrap_or(unsigned);
+	["inf", "infinity", "nan"]
+		.iter()
+		.any(|name| unsigned.eq_ignore_ascii_case(name.as_bytes()))
+		|| literal(text).is_some()
+}
+
+/// The shape of a number written out: SQLite's literal grammar, which CSV
+/// type detection shares so a column it calls numeric is one SQLite reads
+/// as numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Literal {
+	/// Digits only, no point or exponent.
+	pub integer:      bool,
+	/// The digits before the point start with a `0` that isn't alone
+	/// (`007`, `00.5`): an identifier or a code more than a number.
+	pub leading_zero: bool,
+}
+
+/// The [`Literal`] `text` is, between optional ASCII spaces and after an
+/// optional sign (`12`, ` -1.5e3 `, `.5`, `5.`); `None` when it isn't one.
+pub fn literal(text: &[u8]) -> Option<Literal> {
 	let text = text.trim_ascii();
 	let text = text
 		.strip_prefix(b"+")
 		.or_else(|| text.strip_prefix(b"-"))
 		.unwrap_or(text);
-	if ["inf", "infinity", "nan"]
-		.iter()
-		.any(|name| text.eq_ignore_ascii_case(name.as_bytes()))
-	{
-		return true;
-	}
 	let digits = |from: usize| {
 		text[from..]
 			.iter()
@@ -130,15 +148,14 @@ fn may_be_numeric(text: &[u8]) -> bool {
 			.count()
 	};
 	let whole = digits(0);
-	let mut at = whole;
-	let mut mantissa = whole;
-	if text.get(at) == Some(&b'.') {
-		let fraction = digits(at + 1);
-		at += 1 + fraction;
-		mantissa += fraction;
-	}
+	let (mut at, mantissa, mut integer) = if text.get(whole) == Some(&b'.') {
+		let fraction = digits(whole + 1);
+		(whole + 1 + fraction, whole + fraction, false)
+	} else {
+		(whole, whole, true)
+	};
 	if mantissa == 0 {
-		return false;
+		return None;
 	}
 	if matches!(text.get(at), Some(b'e' | b'E')) {
 		at += 1;
@@ -147,11 +164,12 @@ fn may_be_numeric(text: &[u8]) -> bool {
 		}
 		let exponent = digits(at);
 		if exponent == 0 {
-			return false;
+			return None;
 		}
 		at += exponent;
+		integer = false;
 	}
-	at == text.len()
+	(at == text.len()).then_some(Literal { integer, leading_zero: whole > 1 && text[0] == b'0' })
 }
 
 /// SQLite's order of `a` and `b` under the `BINARY` collation; `None` when
@@ -245,5 +263,19 @@ mod tests {
 		assert!(operand(V::Text(b"1e"), Affinity::Integer).is_some());
 		assert!(operand(V::Integer(5), Affinity::Text).is_none());
 		assert!(operand(V::Integer(5), Affinity::Blob).is_some());
+	}
+
+	#[test]
+	fn literals_tell_integers_reals_and_codes_apart() {
+		let shape = |text: &[u8]| literal(text).map(|l| (l.integer, l.leading_zero));
+		assert_eq!(shape(b" -42 "), Some((true, false)));
+		assert_eq!(shape(b"0"), Some((true, false)));
+		assert_eq!(shape(b"007"), Some((true, true)));
+		assert_eq!(shape(b"0.5"), Some((false, false)));
+		assert_eq!(shape(b"00.5"), Some((false, true)));
+		assert_eq!(shape(b"5."), Some((false, false)));
+		assert_eq!(shape(b"1e9"), Some((false, false)));
+		assert_eq!(shape(b"inf"), None);
+		assert_eq!(shape(b"1-2"), None);
 	}
 }

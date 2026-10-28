@@ -46,7 +46,7 @@ pub(super) struct Sheet {
 	pub dark: Option<bool>,
 	/// Its `:root` custom properties (later ones win), over the ones of the
 	/// CSS themes it builds on ([`Self::over`]).
-	vars: BTreeMap<String, String>,
+	vars:     BTreeMap<String, String>,
 }
 
 /// Why a CSS theme is left out of the catalog.
@@ -96,7 +96,10 @@ impl Sheet {
 	/// reach them.
 	pub fn over(&mut self, base: &Self) {
 		for (name, value) in &base.vars {
-			self.vars.entry(name.clone()).or_insert_with(|| value.clone());
+			self
+				.vars
+				.entry(name.clone())
+				.or_insert_with(|| value.clone());
 		}
 	}
 
@@ -229,7 +232,9 @@ mod tests {
 		assert_eq!(sheet.body.lines().count(), text.lines().count());
 		assert!(!sheet.body.contains("@import"));
 		// Only first: a later @import is the CSS's own (unsupported) one.
-		let later = Sheet::parse(":root {}\n@import \"x\";", "t.css").expect("parses").0;
+		let later = Sheet::parse(":root {}\n@import \"x\";", "t.css")
+			.expect("parses")
+			.0;
 		assert_eq!(later.base, None);
 		for bad in ["@import dark-nord;", "@import \"dark-nord\"", "@import \"\";"] {
 			assert_eq!(Sheet::parse(bad, "t.css").err(), Some(Error::Import), "{bad}");
@@ -252,7 +257,9 @@ mod tests {
 		assert!(errors.is_empty(), "{errors:?}");
 		assert_eq!(sheet.dark, Some(false));
 		let base = super::super::Themes::builtin();
-		let titanium = base.get(base.position("titanium").expect("titanium")).expect("theme");
+		let titanium = base
+			.get(base.position("titanium").expect("titanium"))
+			.expect("theme");
 		let v = sheet.apply(titanium.variant, false);
 		assert_eq!(v.background, Rgb8::from_u32(0xfb_f8_f1));
 		assert_eq!(v.ansi[1], Rgb8::from_u32(0xaa_00_00), "light-dark() for the light appearance");

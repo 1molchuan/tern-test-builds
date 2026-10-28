@@ -181,7 +181,10 @@ impl Dirs {
 	/// `*.json`.
 	fn themes(&self) -> impl Iterator<Item = (String, PathBuf)> {
 		let tern = self.tern.iter().flat_map(|dir| files(dir, "css"));
-		let omp = self.omp.iter().flat_map(|s| files(&s.dir.join("themes"), "json"));
+		let omp = self
+			.omp
+			.iter()
+			.flat_map(|s| files(&s.dir.join("themes"), "json"));
 		tern.chain(omp)
 	}
 }
@@ -517,7 +520,9 @@ fn read_sheet(path: &Path) -> Option<css::Sheet> {
 	let warn = |error: &dyn std::fmt::Display| {
 		tracing::warn!(path = %path.display(), error = %error, "cannot read theme");
 	};
-	let text = std::fs::read_to_string(path).inspect_err(|e| warn(e)).ok()?;
+	let text = std::fs::read_to_string(path)
+		.inspect_err(|e| warn(e))
+		.ok()?;
 	let (sheet, errors) = css::Sheet::parse(&text, &path.display().to_string())
 		.inspect_err(|e| warn(e))
 		.ok()?;
@@ -539,7 +544,11 @@ fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>)
 			.is_none_or(|base| named(&list[..], base).is_some())
 	}) {
 		let (name, path, mut sheet) = pending.swap_remove(at);
-		let default = if sheet.dark.unwrap_or(true) { DEFAULT_DARK } else { DEFAULT_LIGHT };
+		let default = if sheet.dark.unwrap_or(true) {
+			DEFAULT_DARK
+		} else {
+			DEFAULT_LIGHT
+		};
 		let Some(base) = named(list, sheet.base.as_deref().unwrap_or(default)).map(|i| &list[i])
 		else {
 			continue;
@@ -553,7 +562,8 @@ fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>)
 			Some(below) => format!("{below}\n{}", sheet.body),
 			None => sheet.body.clone(),
 		};
-		let theme = Theme { name: name.clone(), dark, variant, path: Some(path), sheet: Some(overlay.into()) };
+		let theme =
+			Theme { name: name.clone(), dark, variant, path: Some(path), sheet: Some(overlay.into()) };
 		list.push(theme);
 		layered.insert(name, sheet);
 	}
@@ -1031,7 +1041,11 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 		let (token, _) = OMP_TOKENS[i];
 		let color = json.color(token).filter(|_| !is_fill(token))?;
 		let min = if quiet(token) { 3.0 } else { 4.5 };
-		Some(grounds.iter().fold(color, |c, &on| correct(c, on, &[], min)))
+		Some(
+			grounds
+				.iter()
+				.fold(color, |c, &on| correct(c, on, &[], min)),
+		)
 	})
 }
 
@@ -1306,7 +1320,8 @@ mod tests {
 	#[test]
 	fn css_themes_layer_over_their_base() {
 		let dir = tempfile::tempdir().expect("tempdir");
-		let write = |name: &str, css: &str| std::fs::write(dir.path().join(name), css).expect("write");
+		let write =
+			|name: &str, css: &str| std::fs::write(dir.path().join(name), css).expect("write");
 		write("ember.css", "@import \"dark-gruvbox\";\n:root { --hot: #ff4400; }\n.a { color: red }");
 		write("coal.css", "@import \"Ember\";\n:root { --tv-bg: var(--hot); }\n.b { color: blue }");
 		write("plain.css", ".c { color: green }");

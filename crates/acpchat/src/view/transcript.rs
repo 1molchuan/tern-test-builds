@@ -406,7 +406,13 @@ fn notice_row(tone: Tone, message: Span) -> ui::Row<Msg> {
 		.gap("sm")
 		.align("start")
 		.child(icon)
-		.child(ui::text(message).key("text").wrap("word").grow(1.0).shrink(1.0))
+		.child(
+			ui::text(message)
+				.key("text")
+				.wrap("word")
+				.grow(1.0)
+				.shrink(1.0),
+		)
 }
 
 /// An agent notice: omp's inline notice (`omp.notice.agent` in its tone),
