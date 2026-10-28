@@ -4,10 +4,12 @@
 //! played click focusing a field leaves the first responder alone,
 //! [`super::webview`]) and the real pointer and keyboard are untouched.
 //!
-//! Positions are page CSS px, which are the web view's own coordinates;
-//! they reach the window through the view's coordinate conversion, which
-//! `WebKit` inverts for the page, so a scaled or tilted page gets the point
-//! asked for. The wheel is a pixel `CGEvent` made an `NSEvent`: such an event
+//! Positions are page CSS px. Under a page zoom (`pageZoom`) a CSS px spans
+//! that many of the web view's own coordinates, so positions and wheel
+//! distances are multiplied by it ([`Step::new`]); they then reach the
+//! window through the view's coordinate conversion, which `WebKit` inverts
+//! for the page, so a scaled or tilted page gets the point asked for. The
+//! wheel is a pixel `CGEvent` made an `NSEvent`: such an event
 //! has no window, so its screen location is placed where `WebKit` reads the
 //! window point.
 //!
@@ -172,7 +174,7 @@ enum Step {
 	Mouse {
 		/// Move, press or release.
 		action: PointerAction,
-		/// Where (page CSS px).
+		/// Where (the web view's coordinates).
 		at:     NSPoint,
 		/// The button.
 		button: MouseButton,
@@ -183,11 +185,11 @@ enum Step {
 	},
 	/// [`WebInput::Wheel`].
 	Wheel {
-		/// Where (page CSS px).
+		/// Where (the web view's coordinates).
 		at:   NSPoint,
-		/// Horizontal distance (CSS px, positive: right).
+		/// Horizontal distance (view points, positive: right).
 		dx:   f64,
-		/// Vertical distance (CSS px, positive: down).
+		/// Vertical distance (view points, positive: down).
 		dy:   f64,
 		/// The modifiers held.
 		mods: Modifiers,
@@ -206,14 +208,16 @@ enum Step {
 }
 
 impl Step {
-	/// The step for `input`.
-	fn new(input: WebInput) -> Result<Self, String> {
+	/// The step for `input`, its CSS px multiplied by the page's `zoom` into
+	/// the web view's coordinates (`WebKit` lays a zoomed page out at its
+	/// bounds over the zoom).
+	fn new(input: WebInput, zoom: f64) -> Result<Self, String> {
 		Ok(match input {
 			WebInput::Mouse { action, x, y, button, clicks, mods } => {
-				Self::Mouse { action, at: NSPoint::new(x, y), button, clicks, mods }
+				Self::Mouse { action, at: NSPoint::new(x * zoom, y * zoom), button, clicks, mods }
 			},
 			WebInput::Wheel { x, y, dx, dy, mods } => {
-				Self::Wheel { at: NSPoint::new(x, y), dx, dy, mods }
+				Self::Wheel { at: NSPoint::new(x * zoom, y * zoom), dx: dx * zoom, dy: dy * zoom, mods }
 			},
 			WebInput::Key { down, key, code, text, mods } => {
 				Self::Key { stroke: keys::stroke(&key, code.as_deref(), text.as_deref())?, down, mods }
@@ -246,9 +250,12 @@ pub fn play(
 	call: u64,
 ) -> Option<Result<WebAnswer, String>> {
 	let _span = tracing::trace_span!("web_input", steps = input.len(), call).entered();
+	// SAFETY: a plain property read on the main thread.
+	let zoom = unsafe { web.pageZoom() };
+	let zoom = if zoom > 0.0 { zoom } else { 1.0 };
 	let steps = match input
 		.into_iter()
-		.map(Step::new)
+		.map(|step| Step::new(step, zoom))
 		.collect::<Result<VecDeque<_>, _>>()
 	{
 		Ok(steps) => steps,
