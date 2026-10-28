@@ -31,8 +31,10 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_kit::caret::{self, CaretShape, CursorStyle};
 use stencil_markdown::edit::Selection as TreeSelection;
 use stencil_ui::{
-	NodeKind, PaintCx, Painter, Tag, TextPos, Ui, VarColor, color::Rgba, css::Property as P, gfx,
-	paint,
+	NodeKind, PaintCx, Painter, Tag, TextPos, Ui, VarColor,
+	color::Rgba,
+	css::{Length, Property as P},
+	gfx, paint,
 };
 
 use super::MarkdownEditor;
@@ -309,7 +311,8 @@ fn sync_preedit<A: 'static>(
 		.set(P::Left, (at.x - col.x) / z)
 		.set(P::Top, (at.y - col.y) / z)
 		.set(P::Height, at.h / z)
-		.set(P::LineHeight, at.h / z)
+		// In px: a bare number is a multiple of the font size there.
+		.set(P::LineHeight, Length::Px(at.h / z))
 		.set(P::FontSize, size / z);
 	ui.flush();
 	let r = paint::client_rect(ui, el);

@@ -10,8 +10,8 @@ use std::fmt::Write as _;
 use stencil_textbuf::{Rope, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
-	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, Ui,
-	gfx::Rect, paint,
+	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, TextPos,
+	Ui, gfx::Rect, paint,
 };
 
 mod glue;
@@ -610,6 +610,18 @@ fn the_marked_text_shows_at_the_caret_under_a_zoom() {
 		assert!(
 			(r.x - at.x).abs() < 0.5 && (r.y - at.y).abs() < 0.5 && (r.h - at.h).abs() < 0.5,
 			"zoom {zoom}: the marked text at {r:?}, the caret at {at:?}"
+		);
+		// Its letters draw in that box, not centered in a line many times
+		// as tall a few lines further down.
+		let letters = ui
+			.children(el)
+			.first()
+			.copied()
+			.expect("the marked text's letters");
+		let line = ui.caret_rect(TextPos::new(letters, 0)).expect("laid out");
+		assert!(
+			(line.y - r.y).abs() < 0.5 && (line.h - r.h).abs() < 0.5,
+			"zoom {zoom}: the marked text's line at {line:?}, its box at {r:?}"
 		);
 	}
 }
