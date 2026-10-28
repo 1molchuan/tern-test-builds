@@ -170,7 +170,8 @@ keeps its place when replaced. A reload removes every `plugin:local:*` sheet
 and installs them again, manifest styles first, then `tern.css` sheets.
 Order between plugins (and between local and remote hosts' sheets) shifts
 with reloads; don't depend on it, and use specificity when two plugins style
-the same elements.
+the same elements. A user's [CSS theme](themes.md#css-themes) comes after
+every plugin sheet and wins over all of them.
 
 CSS parse errors don't raise: they are logged as `plugin style sheet has
 errors` with the sheet's name.
@@ -426,5 +427,5 @@ tern.command({
 - [Window API](../reference/api-window.md): `TabInfo`, `PaneInfo`,
   `StatusSegment`.
 - [Limits](../reference/limits.md): budgets and the styles size limit.
-- [Custom Themes](themes.md): recolor Tern, its terminal palette included,
-  with a JSON file instead of a plugin.
+- [Custom Themes](themes.md): recolor and restyle Tern, its terminal palette
+  included, with a CSS file instead of a plugin.

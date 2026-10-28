@@ -159,6 +159,8 @@ pub(crate) mod woken;
 pub mod world;
 pub mod zoom;
 
+use std::sync::Arc;
+
 use stencil_kit::Theme;
 use stencil_platform::Backdrop;
 use stencil_termview::{GridMenu, GridMut, TermHost};
@@ -355,6 +357,8 @@ pub struct Tern {
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
 	pub tint:           Option<crate::themes::Variant>,
+	/// The CSS theme laid over [`Self::tint`] ([`crate::themes::Theme::sheet`]).
+	pub overlay:        Option<Arc<str>>,
 	/// The needs-attention inbox: its badges and popover.
 	pub inbox:          inbox::Inbox,
 	/// The notification banners announcing new inbox entries.
@@ -558,6 +562,7 @@ impl Tern {
 			glass: glass::Hud::default(),
 			fps: fps::Meter::default(),
 			tint: None,
+			overlay: None,
 			inbox: inbox::Inbox::default(),
 			banners: banners::Banners::default(),
 			peek: peek::Peek::default(),
@@ -1056,8 +1061,9 @@ impl Tern {
 		let Some(chosen) = self.session.themes.get(shown) else {
 			return;
 		};
-		let (variant, theme) = (
+		let (variant, sheet, theme) = (
 			chosen.variant,
+			chosen.sheet.clone(),
 			if chosen.dark {
 				Theme::Dark
 			} else {
@@ -1070,10 +1076,11 @@ impl Tern {
 			git::theme_changed(self);
 		}
 		theme_picker::contrast(self, self.session.settings.contrast.applies(theme == Theme::Dark));
-		if self.tint != Some(variant) {
+		if self.tint != Some(variant) || self.overlay != sheet {
 			let fade = self.tint.is_some();
 			self.tint = Some(variant);
-			theme_picker::tint(self, &variant, fade);
+			theme_picker::tint(self, &variant, sheet.as_deref(), fade);
+			self.overlay = sheet;
 			self.session.set_colors(crate::profile::theme(&variant));
 		}
 		self

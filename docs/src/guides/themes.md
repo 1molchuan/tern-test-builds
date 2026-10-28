@@ -1,34 +1,67 @@
 # Custom Themes
 
-Tern uses omp's themes, and you can add your own as JSON files in omp's
-theme format. Each theme is either light or dark, and Tern picks one of each:
-the dark theme when the window is dark and the light one when it is light
-(Settings › Appearance › Appearance). Add a theme, then choose it with **Change
-theme…** (⌃⌘T on macOS, Ctrl+Shift+M elsewhere) or in Settings › Appearance ›
-Theme.
+Tern uses omp's themes, and you can write your own in CSS. Each theme is
+either light or dark, and Tern picks one of each: the dark theme when the
+window is dark and the light one when it is light (Settings › Appearance ›
+Appearance). Add a theme, then choose it with **Change theme…** (⌃⌘T on
+macOS, Ctrl+Shift+M elsewhere) or in Settings › Appearance › Theme.
 
-```json
-{
-	"terminal": {
-		"background": "#1d2021",
-		"foreground": "#ebdbb2"
-	},
-	"colors": {
-		"accent": "#fe8019"
-	}
+```css
+@import "dark-gruvbox";
+
+:root {
+	--tv-bg: #1d2021;
+	--accent: #fe8019;
+	--omp-mdHeading: #fabd2f;
+}
+
+[role='tab'][aria-selected='true'] {
+	font-weight: 600;
 }
 ```
 
-Save this as `<config>/themes/campfire.json` and a dark theme called
-`campfire` appears in the picker.
+Save this as `<config>/themes/campfire.css` and a dark theme called
+`campfire` appears in the picker: gruvbox with a darker terminal, an orange
+accent, yellow headings in omp's chats and a bold current tab.
+
+## CSS themes
+
+A CSS theme builds on another theme and lays its rules over it.
+
+- **The base.** A leading `@import "<theme>";` names the theme it builds
+  on: a built-in one, one of omp's, or another CSS theme, by the name the
+  picker shows. Without one it builds on omp's default theme for its
+  appearance (`titanium` dark, `light` light).
+- **Light or dark.** `color-scheme: light` or `color-scheme: dark` in a
+  `:root` rule makes it that appearance; without one it is its base's, and
+  without either, dark. `light-dark(<light>, <dark>)` values pick the side
+  of the appearance shown.
+- **Every rule wins.** Every declaration counts as `!important`, and the
+  sheet comes after Tern's and every plugin's sheets, so a rule of any
+  specificity beats theirs. Only an inline `!important` beats it.
+- **What to set.** Set the variables Tern draws with on `:root`: the
+  terminal's `--tv-bg`, `--tv-fg`, `--tv-cur` and `--ansi0` … `--ansi15`,
+  the interface's `--page`, `--accent`, `--ink`, `--t1` … `--t4`, `--ok`,
+  `--bad` and `--warn`, highlighted code's `--tk-*`, and the colors of
+  omp's chats, `--omp-<token>`. [CSS Variables](../styles/variables.md)
+  lists them all. The panel follows `--tv-bg`, and hairlines and chip fills
+  follow `--ink`. Any other rule restyles what it selects.
+- **Outside CSS.** The picker's swatches and the colors programs get when
+  they ask the terminal (OSC 4, 10, 11 and 12) come from the theme's bare
+  `:root` rules outside `@media`: `--tv-bg`, `--tv-fg`, `--tv-cur`,
+  `--tv-cur-ink`, `--accent` and `--ansi0` … `--ansi15`, as colors,
+  `light-dark()` or a `var()` of another variable. Tern uses them as
+  written, without the legibility changes it makes to omp's themes.
+- **Chains.** A CSS theme built on another gets both sheets, the base's
+  first, and can use the base's `:root` variables.
 
 ## Where themes live
 
-| Folder | Read when |
-| --- | --- |
-| `<config>/themes/` (Tern's own, beside `settings.json`) | Always. |
-| `Documents/Themes` in Tern's app storage, beside `Plugins` (on iOS, the Files app's On My iPhone or iPad › Tern › Themes) | On iOS and Android, in place of `<config>/themes/`. |
-| omp's `themes/`: `~/.omp/agent/themes/`, or `~/.omp/profiles/<name>/agent/themes/` for a named omp profile | omp is set up on this machine. |
+| Folder | Holds | Read when |
+| --- | --- | --- |
+| `<config>/themes/`, beside `settings.json` | Tern's CSS themes, `<name>.css` | Always. |
+| `Documents/Themes` in Tern's app storage, beside `Plugins` (on iOS, the Files app's On My iPhone or iPad › Tern › Themes) | Tern's CSS themes | On iOS and Android, in place of `<config>/themes/`. |
+| omp's `themes/`: `~/.omp/agent/themes/`, or `~/.omp/profiles/<name>/agent/themes/` for a named omp profile | omp's themes, `<name>.json` | omp is set up on this machine. |
 
 `<config>` is Tern's configuration directory
 ([Directories](../concepts/packages.md#directories)); Settings › Advanced
@@ -37,28 +70,31 @@ before you add the first theme.
 
 A phone or tablet connected to a host reads themes from its own folder, not
 the host's. To use a theme there that lives on your computer, copy its file
-into the `Themes` folder in the Files app.
+into the `Themes` folder in the Files app, along with the CSS themes it
+builds on.
 
-- **Names.** A file's name without `.json` is the theme's name. A file
-  named after a built-in theme (`titanium.json`) is skipped, as it is in
-  omp. When both folders have a file with the same name, Tern uses the one in
-  its own folder.
+- **Names.** A file's name without its extension is the theme's name. A
+  file named after a built-in theme (`titanium.css`) is skipped, as it is in
+  omp. When both folders have a theme of the same name, Tern uses its own.
 - **Live edits.** Tern watches both folders. A new, changed or deleted file
   shows up within about a second, so you can edit a theme while it is
   showing.
-- **Broken files.** A file Tern can't parse is left out of the picker: one
-  that isn't valid JSON, has a section that isn't an object, or has an `ansi`
-  list that isn't exactly 16 entries long. The
-  [log](debugging.md#log-files) gives the line and column of the error.
+- **Broken files.** Tern leaves out a CSS theme whose `@import` isn't a
+  quoted name followed by `;`, or names a theme that doesn't exist or leads
+  back to it, and an omp theme that isn't valid JSON, has a section that
+  isn't an object, or has an `ansi` list that isn't exactly 16 entries long.
+  A CSS declaration Tern can't parse is dropped and the rest applies. The
+  [log](debugging.md#log-files) says why, with the line and column.
 - **Choosing.** Picking a theme in Tern saves it in `settings.json`
   (`theme_dark` or `theme_light`). Until you pick one, Tern follows the
   `theme.dark` and `theme.light` settings in omp's `config.yml`, which may
   name a theme from either folder. Settings › Appearance › **Follow omp**
   clears your picks so Tern follows omp again.
 
-## The format
+## omp's themes
 
-A theme is a JSON object, and every part of it is optional:
+An omp theme is a JSON object in omp's format, and every part of it is
+optional to Tern:
 
 | Key | Holds |
 | --- | --- |
@@ -69,9 +105,7 @@ A theme is a JSON object, and every part of it is optional:
 | `$schema` | Ignored by Tern; editors use it for completion. |
 
 omp only loads a theme whose `colors` has every one of its tokens; Tern
-reads a few of them and works out the rest itself. A file that omp accepts
-looks the same in both. If you only need the theme in Tern, a `terminal`
-section, perhaps with an `accent`, is enough. To check a theme against
+reads a few of them and works out the rest itself. To check a theme against
 omp's schema in your editor, add
 `"$schema": "https://raw.githubusercontent.com/can1357/oh-my-pi/main/packages/coding-agent/theme-schema.json"`.
 
@@ -120,7 +154,8 @@ and cursor.
 
 ### Legibility
 
-Tern changes colors that would be hard to read on the background:
+Tern changes an omp theme's colors that would be hard to read on the
+background:
 
 - Terminal text gets at least 4.5:1 contrast.
 - ANSI colors get at least 3:1. Black on a dark theme and white on a light
@@ -137,46 +172,53 @@ your file can look brighter in Tern.
 
 ## A full example
 
-A Tern-only theme with its own ANSI table, using vars to name the palette
-once:
+A light theme of its own, with its whole ANSI table, on omp's default light
+theme:
 
-```json
-{
-	"vars": {
-		"ink": "#1f2328",
-		"paper": "#fbf8f1",
-		"sand": "#efe9dc",
-		"rust": "#b0412e",
-		"moss": "#4d7a35",
-		"ochre": "#9a6a00",
-		"sea": "#2f5f9e",
-		"plum": "#8a3f8f",
-		"teal": "#1f7a7a"
-	},
-	"colors": {
-		"accent": "sea",
-		"borderAccent": "teal",
-		"success": "moss",
-		"error": "rust",
-		"warning": "ochre",
-		"muted": "#6b6459",
-		"dim": "#9b9385"
-	},
-	"terminal": {
-		"background": "paper",
-		"foreground": "ink",
-		"chrome": "sand",
-		"ansi": [
-			"ink", "rust", "moss", "ochre", "sea", "plum", "teal", "#d8d2c4",
-			"#6b6459", "#c4513c", "#5e9142", "#b07d0a", "#3d72b8", "#a04ea6", "#2a9090", "paper"
-		]
-	}
+```css
+:root {
+	color-scheme: light;
+	--paper: #fbf8f1;
+	--ink: #1f2328;
+
+	--tv-bg: var(--paper);
+	--tv-fg: var(--ink);
+	--tv-cur: #2f5f9e;
+	--tv-cur-ink: var(--paper);
+	--accent: #2f5f9e;
+	--ok: #4d7a35;
+	--bad: #b0412e;
+	--warn: #9a6a00;
+
+	--ansi0: #1f2328;
+	--ansi1: #b0412e;
+	--ansi2: #4d7a35;
+	--ansi3: #9a6a00;
+	--ansi4: #2f5f9e;
+	--ansi5: #8a3f8f;
+	--ansi6: #1f7a7a;
+	--ansi7: #d8d2c4;
+	--ansi8: #6b6459;
+	--ansi9: #c4513c;
+	--ansi10: #5e9142;
+	--ansi11: #b07d0a;
+	--ansi12: #3d72b8;
+	--ansi13: #a04ea6;
+	--ansi14: #2a9090;
+	--ansi15: var(--paper);
+
+	--omp-mdHeading: #8a3f8f;
+	--tk-keyword: #b0412e;
+	--tk-string: #4d7a35;
+}
+
+#statusline {
+	letter-spacing: 0.01em;
 }
 ```
 
 ## See also
 
+- [CSS Variables](../styles/variables.md): every variable a theme can set.
 - [Chrome and Styling](chrome.md): restyle Tern's window from a plugin with
   CSS.
-- [CSS Variables](../styles/variables.md): the theme colors a view's CSS can
-  use.

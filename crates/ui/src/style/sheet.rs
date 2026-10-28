@@ -113,6 +113,9 @@ pub(super) enum Origin {
 	UserAgent,
 	/// Sheets registered with [`Document::add_sheet`].
 	Author,
+	/// Sheets registered with [`Document::replace_overlay_sheet`]: every
+	/// declaration `!important`, cascading after every author sheet.
+	Overlay,
 }
 
 /// One style rule, compiled for matching.
@@ -430,10 +433,14 @@ fn add_parsed(
 			.declarations
 			.iter()
 			.any(|d| matches!(d.property, Property::Content | Property::All));
+		let mut declarations = rule.declarations;
+		if origin == Origin::Overlay {
+			declarations.iter_mut().for_each(|d| d.important = true);
+		}
 		let compiled = Rc::new(Rule {
 			selectors,
 			source: rule.selectors,
-			declarations: rule.declarations.into_boxed_slice(),
+			declarations: declarations.into_boxed_slice(),
 			media: rule.media,
 			origin,
 			sheet: slot,
@@ -617,7 +624,20 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.and_then(|s| s.file.clone());
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, file);
+		self.replace_parsed(name, src, sheet, Origin::Author, file);
+		errors
+	}
+
+	/// [`Document::replace_sheet`] for an overlay, such as a user's theme
+	/// over an app's own look: every declaration counts as `!important`
+	/// and the sheet cascades after every author sheet, so its rules beat
+	/// the app's rules of any specificity, `!important` ones included, and
+	/// normal inline styles (custom properties set with
+	/// [`crate::Ui::style`] too). Only inline `!important` beats it.
+	/// Returns the parse errors.
+	pub fn replace_overlay_sheet(&mut self, name: &str, src: &str) -> Vec<css::ParseError> {
+		let (sheet, errors) = css::parse_stylesheet(src, name);
+		self.replace_parsed(name, src, sheet, Origin::Overlay, None);
 		errors
 	}
 
@@ -626,7 +646,7 @@ impl Document {
 	/// protocol's `css NAME PATH`.
 	pub fn load_sheet(&mut self, name: &str, src: &str, file: PathBuf) -> Vec<css::ParseError> {
 		let (sheet, errors) = css::parse_stylesheet(src, name);
-		self.replace_parsed(name, src, sheet, Some(file));
+		self.replace_parsed(name, src, sheet, Origin::Author, Some(file));
 		errors
 	}
 
@@ -682,17 +702,18 @@ impl Document {
 	) -> Vec<css::ParseError> {
 		let (mut sheet, mut errors) = css::parse_stylesheet(src, name);
 		confine(&mut sheet, name, scope, &mut errors);
-		self.replace_parsed(name, src, sheet, None);
+		self.replace_parsed(name, src, sheet, Origin::Author, None);
 		errors
 	}
 
 	/// Swaps the sheets named `name` for `sheet` (parsed from `source`, read
-	/// from `file`), in the first one's slot.
+	/// from `file`) of `origin`, in the first one's slot.
 	fn replace_parsed(
 		&mut self,
 		name: &str,
 		source: &str,
 		sheet: css::Stylesheet,
+		origin: Origin,
 		file: Option<PathBuf>,
 	) {
 		let slot = self
@@ -702,7 +723,7 @@ impl Document {
 			.find(|s| &*s.name == name)
 			.map(|s| s.slot);
 		self.styles.remove_sheets(name);
-		add_parsed(&mut self.styles, name, source, sheet, Origin::Author, slot, file);
+		add_parsed(&mut self.styles, name, source, sheet, origin, slot, file);
 		self.style_dirty();
 	}
 

@@ -1,9 +1,10 @@
-//! Tern's themes are omp's.
+//! Tern's themes are omp's, and the user's own CSS ones.
 //!
 //! The built-in ones are vendored in `themes/omp.json` (`just
-//! tern-omp-themes` re-syncs them from the pi checkout). The user's own are
-//! files in omp's format in Tern's theme folder ([`folder`]) and in omp's
-//! `themes/` directory; a built-in's name stays the built-in's, and Tern's
+//! tern-omp-themes` re-syncs them from the pi checkout), the user's omp
+//! themes are the JSON files of omp's `themes/` directory, and Tern's own
+//! are the CSS files of Tern's theme folder ([`folder`]), each laid over a
+//! base theme ([`css`]). A built-in's name stays the built-in's, and Tern's
 //! folder beats omp's. Like omp, each theme is one appearance, and a dark
 //! and a light theme are chosen separately: Tern's own choice when the user
 //! made one in Tern, else the one omp shows, else omp's defaults
@@ -11,7 +12,7 @@
 //!
 //! omp's directory is the one omp itself would use ([`Source::find`]: its
 //! profile and agent directory environment). The catalog and what omp shows
-//! follow both folders live: a worker watches Tern's `themes/*.json`, and
+//! follow both folders live: a worker watches Tern's `themes/*.css`, and
 //! `config.yml` and `themes/*.json` in omp's directory ([`Themes::watch`],
 //! [`Themes::poll`]).
 //!
@@ -41,7 +42,7 @@
 use std::{
 	collections::BTreeMap,
 	ffi::OsString,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::{
 		Arc, LazyLock,
 		atomic::{AtomicBool, Ordering},
@@ -55,6 +56,8 @@ use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
 use stencil_surface::tokens::{OMP_TOKENS, is_fill, omp_var};
 use stencil_termview::contrast::correct;
 use stencil_thread::Wake;
+
+mod css;
 
 /// omp's default dark theme (its `theme.dark` setting's default).
 pub const DEFAULT_DARK: &str = "titanium";
@@ -142,12 +145,16 @@ pub struct Chrome {
 pub struct Theme {
 	/// omp's name for it (`titanium`, `dark-nord`, a custom file's stem).
 	pub name:    String,
-	/// A dark theme (its background is).
+	/// A dark theme (its background is, or a CSS theme's `color-scheme`).
 	pub dark:    bool,
 	/// Its colors.
 	pub variant: Variant,
 	/// The file of a user theme; `None` for a built-in one.
 	pub path:    Option<PathBuf>,
+	/// A CSS theme's overlay over `variant`: the sheets of the CSS themes
+	/// it builds on, then its own, every declaration `!important`
+	/// ([`css`]); `None` for omp's themes.
+	pub sheet:   Option<Arc<str>>,
 }
 
 /// Tern's own theme folder: `themes/` beside `settings.json`, on iOS and
@@ -163,18 +170,33 @@ pub fn folder() -> Option<PathBuf> {
 /// Where the user's themes and omp's choice are read from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dirs {
-	/// Tern's own theme folder ([`folder`]).
+	/// Tern's own theme folder ([`folder`]): its `*.css` themes.
 	pub tern: Option<PathBuf>,
-	/// omp's configuration: its `config.yml` and `themes/`.
+	/// omp's configuration: its `config.yml` and `themes/*.json`.
 	pub omp:  Option<Source>,
 }
 
 impl Dirs {
-	/// The folders whose `*.json` files are themes, Tern's first.
-	fn themes(&self) -> impl Iterator<Item = PathBuf> {
-		let omp = self.omp.as_ref().map(|s| s.dir.join("themes"));
-		self.tern.clone().into_iter().chain(omp)
+	/// The theme files under these folders: Tern's `*.css`, then omp's
+	/// `*.json`.
+	fn themes(&self) -> impl Iterator<Item = (String, PathBuf)> {
+		let tern = self.tern.iter().flat_map(|dir| files(dir, "css"));
+		let omp = self.omp.iter().flat_map(|s| files(&s.dir.join("themes"), "json"));
+		tern.chain(omp)
 	}
+}
+
+/// The `<name>.<ext>` files in `dir`, with their names.
+fn files(dir: &Path, ext: &str) -> Vec<(String, PathBuf)> {
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return Vec::new();
+	};
+	entries
+		.flatten()
+		.map(|e| e.path())
+		.filter(|p| p.extension().is_some_and(|e| e == ext))
+		.filter_map(|p| Some((p.file_stem()?.to_str()?.to_owned(), p)))
+		.collect()
 }
 
 /// The dark and light theme names omp chooses.
@@ -405,11 +427,7 @@ impl Themes {
 
 	/// The index of the theme called `name` (case-insensitively).
 	pub fn position(&self, name: &str) -> Option<usize> {
-		let name = name.trim();
-		self
-			.list
-			.iter()
-			.position(|t| t.name.eq_ignore_ascii_case(name))
+		named(&self.list, name.trim())
 	}
 
 	/// What omp's configuration chooses.
@@ -448,21 +466,14 @@ impl<'a> IntoIterator for &'a Themes {
 fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
 	let _span = tracing::debug_span!("themes_load", dirs = ?dirs).entered();
 	let mut list = BUILTIN.clone();
-	let files = dirs
-		.themes()
-		.flat_map(std::fs::read_dir)
-		.flatten()
-		.flatten();
-	for path in files.map(|e| e.path()) {
-		let Some(name) = path
-			.extension()
-			.is_some_and(|e| e == "json")
-			.then(|| path.file_stem().and_then(|s| s.to_str()))
-			.flatten()
-		else {
+	let mut sheets: Vec<(String, PathBuf, css::Sheet)> = Vec::new();
+	for (name, path) in dirs.themes() {
+		let taken = |list: &[Theme]| list.iter().any(|t| t.name == name);
+		if taken(&list) || sheets.iter().any(|(n, ..)| *n == name) {
 			continue;
-		};
-		if list.iter().any(|t| t.name == name) {
+		}
+		if path.extension().is_some_and(|e| e == "css") {
+			sheets.extend(read_sheet(&path).map(|sheet| (name, path, sheet)));
 			continue;
 		}
 		let Some(json) = std::fs::read(&path)
@@ -486,8 +497,9 @@ fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
 			continue;
 		};
 		let (dark, variant) = derive(&json);
-		list.push(Theme { name: name.to_owned(), dark, variant, path: Some(path) });
+		list.push(Theme { name, dark, variant, path: Some(path), sheet: None });
 	}
+	layer(&mut list, sheets);
 	list.sort_by(|a, b| a.name.cmp(&b.name));
 	let config = dirs
 		.omp
@@ -498,16 +510,71 @@ fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
 	(list, config)
 }
 
-/// The files under `dirs` as they are now: omp's settings files and every
-/// theme folder's `*.json`.
+/// CSS theme file `path`, parsed; `None` (and a warning) when it cannot be
+/// read or its `@import` is malformed. Its CSS errors are logged, the
+/// declarations they name left out.
+fn read_sheet(path: &Path) -> Option<css::Sheet> {
+	let warn = |error: &dyn std::fmt::Display| {
+		tracing::warn!(path = %path.display(), error = %error, "cannot read theme");
+	};
+	let text = std::fs::read_to_string(path).inspect_err(|e| warn(e)).ok()?;
+	let (sheet, errors) = css::Sheet::parse(&text, &path.display().to_string())
+		.inspect_err(|e| warn(e))
+		.ok()?;
+	for error in errors {
+		tracing::warn!(error = %error, "theme CSS left out");
+	}
+	Some(sheet)
+}
+
+/// Adds Tern's CSS themes `pending` (name, file, sheet) to `list`, each
+/// over its base: the theme its `@import` names (one of `list`, another
+/// CSS theme included), else omp's default for its appearance. A theme
+/// whose base is missing, or leads back to itself, is left out.
+fn layer(list: &mut Vec<Theme>, mut pending: Vec<(String, PathBuf, css::Sheet)>) {
+	let mut layered: BTreeMap<String, css::Sheet> = BTreeMap::new();
+	while let Some(at) = pending.iter().position(|(_, _, s)| {
+		s.base
+			.as_deref()
+			.is_none_or(|base| named(&list[..], base).is_some())
+	}) {
+		let (name, path, mut sheet) = pending.swap_remove(at);
+		let default = if sheet.dark.unwrap_or(true) { DEFAULT_DARK } else { DEFAULT_LIGHT };
+		let Some(base) = named(list, sheet.base.as_deref().unwrap_or(default)).map(|i| &list[i])
+		else {
+			continue;
+		};
+		if let Some(below) = layered.get(&base.name) {
+			sheet.over(below);
+		}
+		let dark = sheet.dark.unwrap_or(base.dark);
+		let variant = sheet.apply(base.variant, dark);
+		let overlay = match &base.sheet {
+			Some(below) => format!("{below}\n{}", sheet.body),
+			None => sheet.body.clone(),
+		};
+		let theme = Theme { name: name.clone(), dark, variant, path: Some(path), sheet: Some(overlay.into()) };
+		list.push(theme);
+		layered.insert(name, sheet);
+	}
+	for (_, path, sheet) in pending {
+		tracing::warn!(
+			path = %path.display(),
+			base = sheet.base.as_deref().unwrap_or_default(),
+			"theme left out: its @import names no theme, or leads back to it"
+		);
+	}
+}
+
+/// The index of the theme of `list` called `name` (case-insensitively).
+fn named(list: &[Theme], name: &str) -> Option<usize> {
+	list.iter().position(|t| t.name.eq_ignore_ascii_case(name))
+}
+
+/// The files under `dirs` as they are now: omp's settings files and the
+/// theme files ([`Dirs::themes`]).
 fn stamp(dirs: &Dirs) -> Stamp {
-	let themes = dirs
-		.themes()
-		.flat_map(std::fs::read_dir)
-		.flatten()
-		.flatten()
-		.map(|e| e.path())
-		.filter(|p| p.extension().is_some_and(|e| e == "json"));
+	let themes = dirs.themes().map(|(_, path)| path);
 	let configs = dirs
 		.omp
 		.iter()
@@ -540,7 +607,7 @@ static BUILTIN: LazyLock<Vec<Theme>> = LazyLock::new(|| {
 		.into_iter()
 		.map(|(name, json)| {
 			let (dark, variant) = derive(&json);
-			Theme { name, dark, variant, path: None }
+			Theme { name, dark, variant, path: None, sheet: None }
 		})
 		.collect()
 });
@@ -1122,8 +1189,6 @@ impl Variant {
 
 #[cfg(test)]
 mod tests {
-	use std::path::Path;
-
 	use super::*;
 
 	/// A theme file from JSON text.
@@ -1225,17 +1290,53 @@ mod tests {
 		themes.watch(Wake::Noop);
 		// The folder may not exist until the user makes it.
 		std::fs::create_dir(&folder).expect("themes dir");
-		let theme = r##"{"terminal":{"background":"#fdf6e3","foreground":"#586e75"}}"##;
-		std::fs::write(folder.join("paper.json"), theme).expect("write");
+		let theme = ":root { color-scheme: light; --tv-bg: #fdf6e3; }";
+		std::fs::write(folder.join("paper.css"), theme).expect("write");
 		settle(&mut themes, "the new theme");
 		let paper = themes
 			.get(themes.position("paper").expect("paper"))
 			.expect("theme");
 		assert!(!paper.dark);
 		assert_eq!(paper.variant.background, Rgb8::from_u32(0xfd_f6_e3));
-		std::fs::remove_file(folder.join("paper.json")).expect("remove");
+		std::fs::remove_file(folder.join("paper.css")).expect("remove");
 		settle(&mut themes, "the removal");
 		assert_eq!(themes.position("paper"), None);
+	}
+
+	#[test]
+	fn css_themes_layer_over_their_base() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let write = |name: &str, css: &str| std::fs::write(dir.path().join(name), css).expect("write");
+		write("ember.css", "@import \"dark-gruvbox\";\n:root { --hot: #ff4400; }\n.a { color: red }");
+		write("coal.css", "@import \"Ember\";\n:root { --tv-bg: var(--hot); }\n.b { color: blue }");
+		write("plain.css", ".c { color: green }");
+		write("paper.css", ":root { color-scheme: light }");
+		write("lost.css", "@import \"nowhere\";");
+		write("loop-a.css", "@import \"loop-b\";");
+		write("loop-b.css", "@import \"loop-a\";");
+		write("old.json", r##"{"export":{"pageBg":"#fafafa"}}"##);
+		let themes = Themes::load_from(Dirs { tern: Some(dir.path().to_path_buf()), omp: None });
+		let theme = |name: &str| themes.get(themes.position(name).expect(name)).expect(name);
+		let gruvbox = theme("dark-gruvbox");
+		let coal = theme("coal");
+		// Built on ember, built on gruvbox: gruvbox's colors, ember's
+		// variables, both sheets in order.
+		assert!(coal.dark);
+		assert_eq!(coal.variant.background, Rgb8::from_u32(0xff_44_00));
+		assert_eq!(coal.variant.ansi, gruvbox.variant.ansi);
+		let sheet = coal.sheet.as_deref().expect("a CSS theme");
+		let (a, b) = (sheet.find(".a").expect("ember's"), sheet.find(".b").expect("its own"));
+		assert!(a < b, "the base's sheet first");
+		// No @import: omp's default for the appearance it names.
+		assert_eq!(theme("plain").variant, theme(DEFAULT_DARK).variant);
+		let paper = theme("paper");
+		assert!(!paper.dark);
+		assert_eq!(paper.variant, theme(DEFAULT_LIGHT).variant);
+		// A missing base, a loop and JSON in Tern's folder are left out.
+		for name in ["lost", "loop-a", "loop-b", "old"] {
+			assert_eq!(themes.position(name), None, "{name}");
+		}
+		assert_eq!(gruvbox.sheet, None);
 	}
 
 	#[test]
@@ -1390,20 +1491,18 @@ mod tests {
 		// Tern's folder: a theme of its own and one omp also has.
 		let tern = dir.path().join("tern");
 		std::fs::create_dir(&tern).expect("tern dir");
-		std::fs::write(tern.join("titanium.json"), theme).expect("write");
-		let paper = r##"{"export":{"pageBg":"#f4f1ea"}}"##;
-		std::fs::write(tern.join("mine.json"), paper).expect("write");
-		std::fs::write(tern.join("night.json"), r##"{"export":{"pageBg":"#0b0b10"}}"##)
-			.expect("write");
+		std::fs::write(tern.join("titanium.css"), ".x { color: red }").expect("write");
+		std::fs::write(tern.join("mine.css"), ":root { color-scheme: light }").expect("write");
+		std::fs::write(tern.join("night.css"), "@import \"mine\";").expect("write");
 		let themes = Themes::load_from(Dirs { tern: Some(tern.clone()), ..omp(dir.path()) });
 		let path = |name: &str| {
 			let theme = themes.get(themes.position(name).expect(name)).expect(name);
 			theme.path.clone()
 		};
 		assert_eq!(path("titanium"), None);
-		assert_eq!(path("night"), Some(tern.join("night.json")));
+		assert_eq!(path("night"), Some(tern.join("night.css")));
 		// Tern's own `mine` beats omp's, and config.yml's choice names it.
-		assert_eq!(path("mine"), Some(tern.join("mine.json")));
+		assert_eq!(path("mine"), Some(tern.join("mine.css")));
 		assert_eq!(themes.iter().filter(|t| t.name == "mine").count(), 1);
 		assert_eq!(chosen(&themes, false), "mine");
 	}

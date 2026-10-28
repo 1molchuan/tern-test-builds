@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Custom themes without omp**: drop a theme file in omp's JSON format into the `themes` folder beside `settings.json` (Settings › Advanced shows where) and it joins the theme picker, updating as you edit it
+- **CSS themes**: put `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) to add a theme to the picker; it builds on any theme (`@import "dark-nord";`), restyles anything in Tern and updates as you edit it
 - Park pane in the pane menu (right-click a pane or click its grip)
 - `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
 
@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- Custom themes on a phone or tablet: put theme files in Tern's `Themes` folder (on iOS, in the Files app beside `Plugins`)
+- CSS themes on a phone or tablet: put them in Tern's `Themes` folder (on iOS, in the Files app beside `Plugins`)
 
 ### Changed
 

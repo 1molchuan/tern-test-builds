@@ -208,9 +208,14 @@ pub fn catalog(app: &mut Tern) {
 	super::prefs::catalog_changed(app);
 }
 
-/// Applies `variant` to the window: its tokens on the root element and,
-/// with `fade` (and motion allowed), a short cross-fade of the chrome.
-pub fn tint(app: &mut Tern, variant: &Variant, fade: bool) {
+/// The sheet a CSS theme's overlay is registered as.
+const OVERLAY: &str = "user-theme.css";
+
+/// Applies `variant` to the window: its tokens on the root element, a CSS
+/// theme's `sheet` laid over them (every declaration `!important`; its
+/// errors were logged when the catalog read the file) and, with `fade`
+/// (and motion allowed), a short cross-fade of the chrome.
+pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) {
 	let root = app.ui.root();
 	if let Some(timer) = app.theme_picker.fade.take() {
 		app.ui.cancel_timer(timer);
@@ -233,6 +238,14 @@ pub fn tint(app: &mut Tern, variant: &Variant, fade: bool) {
 			Some(value) => app.ui.style(root).var(&name, &value),
 			None => app.ui.style(root).clear_var(&name),
 		};
+	}
+	match sheet {
+		Some(css) => {
+			app.ui.replace_overlay_sheet(OVERLAY, css);
+		},
+		None => {
+			app.ui.remove_sheet(OVERLAY);
+		},
 	}
 	app.ui.add_class(root, "tn-themed");
 	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {

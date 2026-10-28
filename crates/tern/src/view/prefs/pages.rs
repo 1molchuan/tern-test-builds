@@ -893,8 +893,8 @@ pub fn advanced(app: &mut Tern) {
 			app,
 			sec,
 			"Themes folder",
-			"Theme files in omp's JSON format here join the built-in ones and change as you edit \
-			 them. Make the folder if it is missing.",
+			"CSS themes here (NAME.css, each built on another theme) join the built-in ones and \
+			 change as you edit them. Make the folder if it is missing.",
 			&dir.display().to_string(),
 		);
 	}

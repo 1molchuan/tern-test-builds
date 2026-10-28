@@ -20,10 +20,12 @@ Three layers set the variables. Each layer overrides the one before it:
    root element: `--ink`, `--t1`…`--t4`,
    `--accent`, `--accent-ink`, `--accent-fill`, `--a1`, `--a2`, `--grad-ink`, `--ok`, `--ok-fill`, `--bad`,
    `--bad-fill`, `--warn`, `--live`, `--live-fill`, `--card`, `--raise`, `--code-bg`, `--tbl-head`, `--tv-bg`,
-   `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, plus internal
-   `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives `--page`, `--panel`,
-   `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`, `--topbar-bg`, `--sf-neutral`
-   and `--tv-sel` from those values.
+   `--tv-fg`, `--tv-cur`, `--tv-cur-ink`, `--tv-sel-a`, `--tv-sel-b`, `--ansi0`…`--ansi15`, the theme's
+   `--omp-<token>` colors, plus internal `--tn-*` channels. `html.tn-themed` (`themes.css`) then derives
+   `--page`, `--panel`, `--l1`…`--l4`, `--ink2`…`--ink4`, `--chip-bg`, `--well-line`, `--pop-bg`,
+   `--topbar-bg`, `--sf-neutral` and `--tv-sel` from those values. A user's
+   [CSS theme](../guides/themes.md#css-themes) lays its rules over all of this, every declaration
+   `!important`, after every sheet a plugin adds too.
 3. **The surface view.** On each region element (`.sf-main`, `.sf-dock`, `.sf-layer`), the view
    sets the grid metrics `--sf-zoom`, `--sf-fs`, `--sf-lh` and `--sf-cw`, and the tab width
    `--sf-tab`.

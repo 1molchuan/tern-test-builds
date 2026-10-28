@@ -105,6 +105,32 @@ fn specificity_order_inline_and_important() {
 }
 
 #[test]
+fn an_overlay_beats_author_important_and_inline_styles() {
+	let mut doc = doc_with(
+		"#x.a{color:rgb(1,0,0)!important; background-color:var(--bg)}
+		 .b{color:rgb(2,0,0)}",
+	);
+	let body = doc.body();
+	let a = el(&mut doc, body, Tag::Div, "a");
+	doc.set_attr(a, "id", "x");
+	let b = el(&mut doc, body, Tag::Div, "b");
+	let root = doc.root();
+	doc.set_style(root, "--bg: rgb(0,0,1)");
+	doc.set_style(b, "color: rgb(3,0,0)");
+	let errors = doc.replace_overlay_sheet("theme.css", "div{color:rgb(9,0,0)} :root{--bg:rgb(0,0,9)}");
+	assert!(errors.is_empty(), "{errors:?}");
+	let a_style = style(&mut doc, a);
+	assert_eq!(rgba(a_style.color(Property::Color))[0], 9, "beats a more specific !important");
+	assert_eq!(rgba(a_style.color(Property::BackgroundColor))[2], 9, "beats an inline variable");
+	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 9, "beats inline style");
+	// Replaced, it stays an overlay; an inline !important still wins.
+	doc.replace_overlay_sheet("theme.css", "div{color:rgb(8,0,0)}");
+	doc.set_style(b, "color: rgb(4,0,0) !important");
+	assert_eq!(rgba(style(&mut doc, a).color(Property::Color))[0], 8);
+	assert_eq!(rgba(style(&mut doc, b).color(Property::Color))[0], 4, "inline !important wins");
+}
+
+#[test]
 fn sheets_replace_and_drop() {
 	let mut doc = Document::new();
 	doc.add_sheet("base.css", ".a{color:rgb(1,0,0)}");
