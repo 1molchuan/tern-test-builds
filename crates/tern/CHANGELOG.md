@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Animations, such as an agent chat's composer opening as you click into its pane, no longer stutter on high-refresh displays by skipping every other frame (macOS)
 - Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
 - Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 - omp's chats show the theme's own colors again: headings, links, quotes, highlighted code and diffs no longer turn white or take Tern's default colors

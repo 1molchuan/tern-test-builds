@@ -36,7 +36,7 @@ use objc2_foundation::{
 	NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
 use objc2_quartz_core::{
-	CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CALayer, CAMetalLayer,
+	CACurrentMediaTime, CADisplayLink, CALayer, CAMetalLayer,
 };
 
 use super::{
@@ -1811,7 +1811,9 @@ impl StencilView {
 			let link =
 				unsafe { self.displayLinkWithTarget_selector(target, sel!(stencilDisplayTick:)) };
 			link.setPaused(true);
-			link.setPreferredFrameRateRange(CAFrameRateRange::new(60.0, 120.0, 120.0));
+			// No preferred range: the link runs at the display's own rate. A
+			// 120 Hz ceiling (ProMotion's) asks a 144 or 165 Hz display for a
+			// rate its refreshes do not divide into.
 			// SAFETY: scheduling on the main run loop from the main thread;
 			// the mode is an immutable Foundation constant.
 			unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
