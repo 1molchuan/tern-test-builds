@@ -37,6 +37,10 @@ versions (`src/changelog.rs`).
 - Uses about 150 MB less memory on Apple silicon Macs while panes update, such as when an agent streams a reply
 - Agent chat notices read like the rest of the chat instead of terminal text: warnings, errors, files read from `@` mentions, finished background jobs and rule notices show an icon beside the message in the chat's own font (the Console chat style keeps its one font)
 
+#### omp & agent chats
+
+- `omp setup` is a native page: a step bar over Sign in and default model sheets you search, arrow through and click; it no longer asks for symbols, composer shape or theme
+
 ### Fixed
 
 - Animations, such as an agent chat's composer opening as you click into its pane, no longer stutter on high-refresh displays by skipping every other frame (macOS)

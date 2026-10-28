@@ -3,7 +3,8 @@
 //
 //   bun tools/tern/record-omp.ts [--bin PATH] [--omp CMD] [--session FILE] [--keep] [NAME...]
 //
-// NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-chat (see `recipes`).
+// NAMEs (default: all): omp-tools, omp-picker-tree, omp-app-git, omp-setup, omp-chat (see
+// `recipes`).
 //
 // Every recipe runs omp in a headless Tern (--bin, default target/debug/tern) with a fresh HOME
 // and a scripted fake model (tools/tern/omp-rig.ts). Workspaces are rebuilt at fixed paths under
@@ -294,6 +295,33 @@ const recipes: Record<string, Recipe> = {
       },
    },
 
+   // `omp setup`: the splash, the Sign in sheet (the selection moved down two providers), the
+   // Model sheet, then the demo model saved as the default and the outro.
+   'omp-setup': {
+      cwd: '/tmp/omp-setup-demo',
+      workspace: '/tmp/omp-setup-demo',
+      setup(cwd) {
+         fresh(cwd);
+      },
+      command: () => 'setup',
+      eager: true,
+      async drive({ rig, mark }) {
+         mark('splash');
+         await rig.key('Enter', 600);
+         await rig.settle(800);
+         await rig.key('Down');
+         await rig.key('Down');
+         await rig.settle(800);
+         mark('sign-in');
+         await rig.key('Escape', 600);
+         await rig.settle(800);
+         mark('model');
+         await rig.key('Enter', 300);
+         await rig.waitFor('omp.setup.outro');
+         mark('outro');
+         await rig.settle(800);
+      },
+   },
    // A real research turn resumed (--session / OMP_CHAT_SESSION): searches, reads, thoughts and
    // a long answer, idle, at the size the omp-chat goldens use.
    'omp-chat': {

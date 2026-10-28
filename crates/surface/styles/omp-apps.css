@@ -617,6 +617,285 @@
 	padding: 4px 0;
 }
 
+/* ---------- setup (surface role omp.app.setup): omp's onboarding wizard and startup
+   splash as a page in proportional type. The scene page is a 56px header (the mark and
+   wordmark, the stepper of the steps that apply, a quiet Exit setup) over the body; a
+   scene presents itself as a picker sheet (role omp.setup.sheet) seated under the
+   header with no dim, so the header stays live. The splash and outro draw the
+   builtin mark on like the welcome lockup (omp-transcript.css shares its rules). */
+.sf-main[data-surface='omp.app.setup'] {
+	gap: 0;
+	padding: 0;
+	overflow: hidden;
+	font: 13px/1.4 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t1);
+	user-select: none;
+	-webkit-user-select: none;
+	> .sf-col {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+}
+:is(.sf-col[data-role='omp.setup'], .sf-col[data-role='omp.setup.scene']) {
+	flex: 1 1 0;
+	min-height: 0;
+}
+.sf-row[data-role='omp.setup.head'] {
+	position: relative;
+	flex: none;
+	height: 56px;
+	padding: 0 14px 0 20px;
+	gap: 12px;
+}
+.sf-row[data-role='omp.setup.brand'] {
+	flex: 1 1 0;
+	min-width: 0;
+	gap: 8px;
+}
+.sf-image[data-role='omp.setup.mark'] {
+	flex: none;
+	.sf-img-frame {
+		box-shadow: none;
+	}
+	.sf-img-svg {
+		width: 22px !important;
+		height: 19px !important;
+	}
+}
+[data-role='omp.setup.brand.name'] {
+	font: 600 15px/1 var(--mono);
+	letter-spacing: -0.035em;
+	color: var(--t1);
+}
+[data-role='omp.setup.brand.label'] {
+	padding-left: 9px;
+	font: 500 13px/16px var(--sans);
+	color: var(--t3);
+	box-shadow: inset 1px 0 0 var(--l2);
+}
+/* centered on the window, whatever the brand and the button weigh */
+.sf-row[data-role='omp.setup.steps'] {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	transform: translate(-50%, -50%);
+	gap: 10px;
+}
+.sf-row[data-role='omp.setup.step'] {
+	flex: none;
+	gap: 8px;
+	font: 500 13px/16px var(--sans);
+	color: var(--t3);
+	transition: color 0.2s var(--ease);
+}
+[data-role='omp.setup.step.disc'] {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	box-sizing: border-box;
+	width: 20px;
+	height: 20px;
+	border-radius: 999px;
+	font: 550 11px/20px var(--sans);
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	color: var(--t3);
+	box-shadow: inset 0 0 0 1px var(--l3);
+	transition:
+		background-color 0.2s var(--ease),
+		color 0.2s var(--ease);
+}
+.sf-row[data-role='omp.setup.step'][data-tone='accent'] {
+	color: var(--t1);
+	[data-role='omp.setup.step.disc'] {
+		color: #fff;
+		background: var(--accent-fill);
+		box-shadow: 0 2px 6px -2px rgb(from var(--accent) r g b/60%);
+	}
+}
+.sf-row[data-role='omp.setup.step'][data-tone='success'] {
+	color: var(--t2);
+	[data-role='omp.setup.step.disc'] {
+		padding: 4px;
+		color: var(--ok);
+		background: rgb(from var(--ok) r g b/14%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--ok) r g b/26%);
+	}
+}
+.sf-rule[data-role='omp.setup.step.line'] {
+	flex: none;
+	width: 28px;
+	height: 1px;
+	gap: 0;
+	&::before {
+		background: var(--l3);
+	}
+	&[data-tone='success']::before {
+		background: rgb(from var(--ok) r g b/45%);
+	}
+}
+/* the quiet way out: text until hovered */
+.sf-row[data-role='omp.setup.head'] > .sf-row[data-role='omp.btn'] {
+	margin-left: auto;
+	color: var(--t3);
+	background: none;
+	box-shadow: none;
+	&:hover {
+		color: var(--t1);
+		background: var(--l1);
+	}
+}
+/* a narrow window keeps the mark, the stepper and the way out */
+@media (max-width: 640px) {
+	[data-role='omp.setup.brand.label'],
+	.sf-row[data-role='omp.setup.head'] > .sf-row[data-role='omp.btn'] > .sf-text {
+		display: none;
+	}
+	.sf-rule[data-role='omp.setup.step.line'] {
+		width: 16px;
+	}
+}
+/* a short window gives the list the whole sheet: the preview under it goes */
+@media (max-height: 760px) {
+	.sf-picker[data-role='omp.setup.sheet']:is(.pv-below, .pv-below-auto) .pk-pv {
+		display: none;
+	}
+}
+/* without picker sheets: the scene's title over its inline content */
+.sf-col[data-role='omp.setup.body'] {
+	flex: 1 1 0;
+	min-height: 0;
+	gap: 4px;
+	padding: 12px 24px 24px;
+	> :not([data-role^='omp.setup.']) {
+		margin-top: 12px;
+	}
+}
+[data-role='omp.setup.title'] {
+	font: 550 17px/22px var(--sans);
+	letter-spacing: -0.014em;
+	color: var(--t1);
+}
+[data-role='omp.setup.subtitle'] {
+	font: 13px/18px var(--sans);
+	color: var(--t3);
+}
+/* a scene's sheet sits under the header, centered, no dim: clicks beside it reach the page */
+.sf-picker[data-role='omp.setup.sheet'] {
+	> .pk-dim {
+		display: none;
+	}
+	> .pk-sheet {
+		flex: 1 1 0;
+		width: calc(100% - 48px);
+		max-width: 920px;
+		height: auto;
+		min-height: 0;
+		max-height: none;
+		margin: 56px 0 24px;
+	}
+	/* the step's outcome line (the last sign-in) reads whole: no chips share its strip */
+	.pk-strip-l {
+		flex: 1 1 auto;
+		max-width: none;
+		font-size: 13px;
+	}
+	/* Skip / Continue is how a step is left: as legible as the primary in both themes */
+	.pk-bar .pk-btn:not(.primary) {
+		color: light-dark(var(--t2), var(--t1));
+	}
+	/* a preview moved under the list (too narrow a sheet for it beside) stays a footnote */
+	&:is(.pv-below, .pv-below-auto) .pk-pv {
+		height: 30%;
+		max-height: 220px;
+	}
+	/* the head names the step: the title over its one sentence, given the room to read */
+	.pk-title {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		max-width: 56%;
+		.t {
+			max-width: 100%;
+			font-size: 15px;
+			line-height: 18px;
+		}
+		.sub {
+			max-width: 100%;
+			line-height: 16px;
+		}
+	}
+}
+
+/* splash: omp's lockup as the welcome draws it (omp-transcript.css), a quiet Enter hint at the foot */
+.sf-col[data-role='omp.setup.splash'] {
+	flex: 1 1 0;
+	min-height: 0;
+	padding: 24px 24px 28px;
+}
+.sf-col[data-role='omp.setup.splash'] > [data-role='omp.welcome.lockup'] {
+	flex: none;
+}
+.sf-row[data-role='omp.setup.hint'] {
+	flex: none;
+	gap: 6px;
+	font: 12.5px/16px var(--sans);
+	color: var(--t3);
+	animation: omp-setup-fade 0.5s var(--ease) 1s both;
+}
+
+/* outro: the mark, the confirmation, the model now in effect, and omp starting */
+.sf-col[data-role='omp.setup.outro'] {
+	flex: 1 1 0;
+	min-height: 0;
+	padding: 24px;
+}
+.sf-image[data-role='omp.setup.outro.mark'] {
+	animation: omp-welcome-rise 0.5s var(--out) both;
+	.sf-img-frame {
+		box-shadow: none;
+	}
+	.sf-img-svg {
+		width: 56px !important;
+		height: 48px !important;
+	}
+}
+[data-role='omp.setup.outro.title'] {
+	margin-top: 18px;
+	font: 550 22px/28px var(--sans);
+	letter-spacing: -0.02em;
+	color: var(--t1);
+}
+[data-role='omp.setup.outro.model'] {
+	max-width: 100%;
+	margin-top: 4px;
+	font: 13px/18px var(--sans);
+	color: var(--t3);
+}
+[data-role='omp.setup.outro.status'] {
+	margin-top: 20px;
+	font: 12.5px/16px var(--sans);
+	color: var(--t3);
+}
+.sf-progress[data-role='omp.setup.outro.progress'] {
+	flex: none;
+	width: 200px;
+	margin-top: 8px;
+	.track {
+		height: 3px;
+	}
+}
+@keyframes omp-setup-fade {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
 /* ---------- live call panel */
 .sf-row[data-role='omp.app.live.level'] {
 	gap: 10px;
@@ -626,7 +905,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.sf-row[data-role='omp.app.confirm'] {
+	.sf-row[data-role='omp.app.confirm'],
+	[data-role^='omp.setup.'] {
 		animation: none;
 	}
 	.sf-icon[data-role^='omp.app.ibtn'],
