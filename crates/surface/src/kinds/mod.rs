@@ -9,7 +9,10 @@
 //! - `m.el` is the node's element (`.sf.sf-<kind>`, common props applied by the
 //!   view). Build inside it on `pass.first`, patch on `pass.props`. Never
 //!   `set_style` on `m.el` (inline style there is the common props'); classes,
-//!   attributes and `ui.style(el).set(…)` are fine.
+//!   attributes and `ui.style(el).set(…)` are fine, but the common props
+//!   replace that inline style on every props pass, so a value set there
+//!   restyles whatever reads it each time: set one many descendants read (a
+//!   gutter width) on a child the kind owns.
 //! - Container kinds set `m.slot` (default `m.el`) and the view reconciles
 //!   children into it after `render`.
 //! - Kinds that own their children ([`Children::Own`]) are rendered on every
@@ -33,6 +36,7 @@ pub mod editing;
 pub mod editor;
 pub mod effort;
 pub mod el;
+pub mod json;
 pub mod layout;
 pub mod list;
 pub mod md;
@@ -112,7 +116,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		Kind::Ansi | Kind::Rows => term::render(cx, node, m, pass),
 		Kind::Math | Kind::Image => media::render(cx, node, m, pass),
 		Kind::Media => viewer::render(cx, node, m, pass),
-		Kind::Kv | Kind::Table | Kind::Tree => data::render(cx, node, m, pass),
+		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::render(cx, node, m, pass),
 		Kind::Badge | Kind::Kbd | Kind::Icon => chips::render(cx, node, m, pass),
 		Kind::Spinner | Kind::Shimmer | Kind::Elapsed | Kind::Progress | Kind::Rate => {
 			motion::render(cx, node, m, pass);
@@ -161,7 +165,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Diff => diff::fit(cx, node, m),
 		Kind::Code => code::clamp(cx, node, m),
 		Kind::Ansi | Kind::Rows => term::fit(cx, node, m),
-		Kind::Kv | Kind::Table | Kind::Tree => data::fit(cx, node, m),
+		Kind::Kv | Kind::Table | Kind::Tree | Kind::Json => data::fit(cx, node, m),
 		Kind::Md => md::fit(cx, node, m),
 		Kind::Editor | Kind::Input => editor::fit(cx, node, m),
 		Kind::Status | Kind::Seg => chrome::fit(cx, node, m),

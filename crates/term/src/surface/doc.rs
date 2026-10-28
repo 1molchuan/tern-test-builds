@@ -92,6 +92,7 @@ kinds! {
 	Kv = "kv": "An aligned key/value list.",
 	Table = "table": "A table.",
 	Tree = "tree": "A disclosure tree.",
+	Json = "json": "A JSON value as a folding tree: small containers on one row, larger ones as previews.",
 	Badge = "badge": "A pill chip.",
 	Kbd = "kbd": "Keycaps.",
 	Icon = "icon": "A named icon.",

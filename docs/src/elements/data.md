@@ -2,14 +2,16 @@
 
 Data kinds show structured values: key/value pairs, tables, disclosure trees, and the small inline chips that sit
 inside them (badges, keycaps, icons, images), and files Tern shows in its media viewer. Reach for `kv` for a handful
-of labeled values, `table` for rows that share columns, `tree` for nested items the user opens and closes, `badge`,
-`kbd`, `icon` inside rows, cards and headers, and `media` to show a file on disk (or a git revision of it) by path.
+of labeled values, `table` for rows that share columns, `tree` for nested items the user opens and closes, `json` to
+show a raw JSON value as a foldable tree, `badge`, `kbd`, `icon` inside rows, cards and headers, and `media` to show a
+file on disk (or a git revision of it) by path.
 
 | Kind | Builder | Draws |
 | --- | --- | --- |
 | [`kv`](#kv) | `tern.ui.kv(items)` | An aligned key/value grid, or one inline `k v · k v` line |
 | [`table`](#table) | `tern.ui.table(cols, rows)` | A column grid that hides low-priority columns when narrow; text or meter cells |
 | [`tree`](#tree) | `tern.ui.tree(nodes)` | A disclosure tree with guides and turning chevrons |
+| [`json`](#json) | `tern.ui.node("json", { value = … })` | A JSON value as a foldable tree with one-line previews |
 | [`badge`](#badge) | `tern.ui.badge(text, tone)` | A tone-tinted pill |
 | [`kbd`](#kbd) | `tern.ui.node("kbd", { keys = … })` | Keycaps with platform glyphs (`⌃` `⇧` `⏎`) |
 | [`icon`](#icon) | `tern.ui.node("icon", { name = … })` | One icon from Tern's set |
@@ -23,7 +25,7 @@ below (`.sf-kv-k`, `.sf-tbl-c`, …) are Tern's structure: they are documented s
 inner and may change between versions. See [Styling views](../styles/index.md) for sheets and the cascade.
 
 Apart from `image`, which draws its children over the picture, none of these kinds draws children: children of a
-`kv`, `table`, `tree`, `badge`, `kbd`, `icon` or `media` are ignored.
+`kv`, `table`, `tree`, `json`, `badge`, `kbd`, `icon` or `media` are ignored.
 
 ## `kv`
 
@@ -373,6 +375,45 @@ event = function(state, ev, cx)
 		state.open[ev.key] = not ev.collapsed
 	end
 end,
+```
+
+## `json`
+
+A raw JSON value that Tern draws natively as an interactive tree, the way a browser's developer tools show an
+object. Send the value as it is instead of building a `tree` out of it.
+
+- **Entries.** The rows are the value's top-level entries: a root object's keys, a root array's items; a scalar root
+  is one row. Array indices show bare and right-aligned (`0`, not `[0]`).
+- **Short containers stay whole.** A container whose one-line form fits about 60 characters shows on one row:
+  `0: [[3, "vt"], 98]`, `args: {stream: 0, lines: 70}`.
+- **Larger containers fold** to a one-line preview, `{name: "highlight_batch", ts: 62213.5, args: {…}}`, arrays with
+  their length, `(30) [{…}, {…}, …]`, and expand on click.
+- **Multi-line strings** expand into their lines.
+- **Folding is local.** `open` sets how many levels of containers start expanded: `0` lists the top-level entries
+  with every container among them folded, `1` also expands those containers, and so on. The user's clicks fold and
+  unfold from there; they send no events.
+
+**Check support.** `json` is newer than `tree`: look for it in the hello reply's `kinds` (an SDK's
+`supports("json")`) and build a `tree` from the value when it is missing.
+
+**Build it:** `tern.ui.node("json", { value = … })`; in the SDKs `ui::json(value).open(1)` (Rust),
+`ui.JSON{Value: v, Open: 1}` (Go), `ui.json(value, open=1)` (Python), `ui.json({ value, open: 1 })` (TypeScript).
+Plain-text fallbacks print the value pretty-printed with a 2-space indent.
+
+| Prop | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `value` | any JSON value | `null` | The value to draw (object, array, string, number, boolean or null) |
+| `open` | integer ≥ 0 | `0` | How many levels of containers start expanded |
+
+**Children:** none (ignored).
+
+**Events:** none.
+
+```lua
+return tern.ui.node("json", {
+	value = { name = "highlight_batch", ts = 62213.5, args = { stream = 0, lines = 70 } },
+	open = 1,
+})
 ```
 
 ## `badge`

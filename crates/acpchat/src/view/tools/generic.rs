@@ -13,7 +13,7 @@ use serde_json::Value;
 use tern_sdk::ui::{self, Node};
 
 use super::{
-	Card, Clamp, Cx, args, args_summary, content_body, json_tree, note_text, plain_title, texts,
+	Card, Clamp, Cx, args, args_summary, content_body, json_view, note_text, plain_title, texts,
 };
 use crate::{model::Tool, msg::Msg};
 
@@ -107,7 +107,7 @@ fn body(tool: &Tool) -> Vec<Node<Msg>> {
 		if output.starts_with(['{', '['])
 			&& let Ok(parsed) = serde_json::from_str::<Value>(output)
 		{
-			return vec![json_tree(&parsed)];
+			return vec![json_view(parsed)];
 		}
 		return vec![ui::ansi(output).key("output").into()];
 	}
@@ -116,9 +116,9 @@ fn body(tool: &Tool) -> Vec<Node<Msg>> {
 			let shown = o
 				.get("structuredContent")
 				.unwrap_or(result.unwrap_or(&Value::Null));
-			vec![json_tree(shown)]
+			vec![json_view(shown.clone())]
 		},
-		Some(v @ Value::Array(_)) => vec![json_tree(v)],
+		Some(v @ Value::Array(_)) => vec![json_view(v.clone())],
 		_ => Vec::new(),
 	}
 }
@@ -165,7 +165,7 @@ mod tests {
 		);
 		assert_eq!((p["frame"].clone(), p["preview"].clone()), (json!("card"), json!({"lines": 4})));
 		assert_eq!(p.get("note"), None);
-		assert_eq!(all(mcp, "tree").len(), 1, "JSON output is a tree");
+		assert_eq!(all(mcp, "json").len(), 1, "JSON output is Tern's JSON viewer");
 
 		let failed = tool(&nodes, "toolu_13M");
 		let p = failed.props();

@@ -555,7 +555,8 @@ impl DiffState {
 			let moved = match line {
 				Line::Empty => Some(line),
 				Line::Sep(k) => {
-					let same = new.gaps.get(k) == old.gaps.get(k) && new.heads.get(k) == old.heads.get(k);
+					let same =
+						new.gaps.get(k) == old.gaps.get(k) && new.heads.get(k) == old.heads.get(k);
 					same.then_some(line)
 				},
 				Line::One(class, side, i) => map(side, i).map(|n| Line::One(class, side, n)),
@@ -1034,7 +1035,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = code::digits(s.model.max_num()) as f32 * cx.env.cell.0;
-	ui.style(root).var("--sf-gw", Length::Px(cx.st.css(gutter)));
+	ui.style(dom.body)
+		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let mode = match p.str("mode") {
 		Some("unified") => Some(false),
 		Some("split") => Some(true),
@@ -1165,6 +1167,37 @@ mod tests {
 		assert_eq!(m.rows.iter().filter(|r| matches!(r, Row::Sep(_))).count(), 1);
 		assert!(matches!(m.rows[3], Row::Sep(1)));
 		assert_eq!(m.gaps[1], 5);
+	}
+
+	#[test]
+	fn lines_carry_over_by_their_common_head_and_tail() {
+		let side = |texts: &[&str]| -> Vec<SideLine> {
+			texts
+				.iter()
+				.map(|&text| SideLine {
+					text:  text.to_owned(),
+					num:   0,
+					emph:  Vec::new(),
+					spans: None,
+					cells: None,
+				})
+				.collect()
+		};
+		// A line streamed in: the lines around it carry over.
+		assert_eq!(carried(&side(&["a", "b", "z"]), &side(&["a", "b", "c", "z"])), [
+			Some(0),
+			Some(1),
+			Some(3)
+		]);
+		// The line being typed grew: only it is new.
+		assert_eq!(carried(&side(&["a", "b", "z"]), &side(&["a", "bc", "z"])), [
+			Some(0),
+			None,
+			Some(2)
+		]);
+		// Repeated lines carry once: no two old lines take the same new one.
+		assert_eq!(carried(&side(&["x", "x"]), &side(&["x"])), [Some(0), None]);
+		assert_eq!(carried(&side(&["x"]), &side(&["x", "x"])), [Some(0)]);
 	}
 
 	#[test]

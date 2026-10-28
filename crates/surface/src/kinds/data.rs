@@ -1,4 +1,4 @@
-//! Data kinds (`docs/src/elements/data.md`): `kv`, `table` and `tree`.
+//! Data kinds (`docs/src/elements/data.md`): `kv`, `table`, `tree` and `json`.
 //!
 //! - `kv`: `items [{k, v}]` as an aligned two-column grid (`layout:grid`, the
 //!   default: keys in `--t3`, values as spans) or one wrapping `k v · k v` line
@@ -32,6 +32,9 @@
 //!   depth, aria-level, .shut) > [div.sf-tree-row > button.sf-tree-tw +
 //!   span.sf-tree-ic + div.sf-tree-lbl] + div.sf-tree-kids(role=group,
 //!   hidden)`: the visible preorder rows, flat.
+//! - `json`: a `tree` of the items [`json::items`] builds from `value`, its
+//!   element `div.sf-json.sf-tree.windowed`; a click anywhere on a folding row
+//!   turns it, and tells the program nothing.
 //!
 //! The rows are engine virtual containers' items (the grid `kv`, the table
 //! body, the tree; [`stencil_ui::Ui::wanted_items`]): only the rows near the
@@ -42,7 +45,10 @@
 //! Mounted rows patch in place, retaining spans when their source is
 //! unchanged.
 
-use std::hash::{Hash, Hasher};
+use std::{
+	hash::{Hash, Hasher},
+	rc::Rc,
+};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
@@ -56,7 +62,7 @@ use stencil_ui::{
 use crate::{
 	icons,
 	kinds::{
-		chips,
+		chips, json,
 		meter::{self, Part},
 	},
 	props::Props,
@@ -69,12 +75,12 @@ use crate::{
 /// side, see `data.css`).
 const CELL_PAD: f32 = 14.0;
 
-/// Builds or patches a `kv`, `table` or `tree` node.
+/// Builds or patches a `kv`, `table`, `tree` or `json` node.
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Kv => kv(cx, node, m),
 		Kind::Table => table(cx, node, m, pass.first),
-		Kind::Tree => tree(cx, node, m, pass.first),
+		Kind::Tree | Kind::Json => tree(cx, node, m, pass.first),
 		_ => {},
 	}
 }
@@ -797,7 +803,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			kv(cx, node, m);
 			return;
 		},
-		Kind::Tree => {
+		Kind::Tree | Kind::Json => {
 			tree(cx, node, m, false);
 			return;
 		},
@@ -913,6 +919,8 @@ struct Tree {
 	/// changes.
 	rows:    Vec<TreeRow>,
 	version: Option<u64>,
+	/// A `json` node's items ([`json::items`]) and the version they are of.
+	json:    Option<(u64, Rc<[Value]>)>,
 }
 
 /// One drawn tree item.
@@ -941,18 +949,24 @@ struct Item {
 	open:   bool,
 }
 
-/// Draws a `tree`, reconciling items by id.
+/// Draws a `tree` (or a `json` value as one), reconciling items by id.
 fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
 	let el = m.el;
+	let is_json = node.kind() == Kind::Json;
 	if first {
 		cx.ui.set_attr(el, "role", "tree");
 		cx.ui.add_class(el, "windowed");
+		if is_json {
+			cx.ui.add_class(el, "sf-tree");
+		}
 		let tree_id = node.id().to_owned();
+		// A tree turns on its chevrons, a JSON value on its whole rows.
+		let target = if is_json { "sf-tree-row" } else { "sf-tree-tw" };
 		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
-			let tw = ui
+			let hit = ui
 				.inclusive_ancestors(ev.target)
-				.find(|&n| ui.has_class(n, "sf-tree-tw"));
-			let Some(key) = tw
+				.find(|&n| ui.has_class(n, target));
+			let Some(key) = hit
 				.and_then(|n| ui.attr(n, "data-key"))
 				.and_then(|v| v.text())
 				.map(|v| v.into_owned())
@@ -971,7 +985,9 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 			t.open.insert(key.clone(), open);
 			t.version = None;
 			ev.stop();
-			st.event(json!({ "ev": "toggle", "id": tree_id, "key": key, "collapsed": !open }));
+			if !is_json {
+				st.event(json!({ "ev": "toggle", "id": tree_id, "key": key, "collapsed": !open }));
+			}
 			// The rows below the toggled one change: draw them again.
 			st.refit.push(tree_id.clone());
 			st.dirty = true;
@@ -981,7 +997,17 @@ fn tree<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool)
 	let zoom = cx.st.zoom;
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tree>();
-	let source = Props(node.props()).arr("nodes");
+	let p = Props(node.props());
+	if is_json && t.json.as_ref().map(|(v, _)| *v) != Some(node.version()) {
+		let open = p.num("open").map_or(0, |n| n.max(0.0) as usize);
+		let items = json::items(p.get("value").unwrap_or(&Value::Null), open);
+		t.json = Some((node.version(), items.into()));
+	}
+	let items = t
+		.json
+		.as_ref()
+		.map_or_else(Rc::default, |(_, items)| Rc::clone(items));
+	let source = if is_json { &items[..] } else { p.arr("nodes") };
 	if t.version != Some(node.version()) {
 		let mut seen = FxHashSet::default();
 		let mut rows = Vec::new();
@@ -1161,6 +1187,7 @@ fn new_item<A: 'static>(ui: &mut Ui<A>, id: &str) -> Item {
 	ui.add_class(row, "sf-tree-row");
 	ui.add_class(row, "leaf");
 	ui.append(node, row);
+	ui.set_attr(row, "data-key", id.to_owned());
 	let tw = ui.create(Tag::Button);
 	ui.add_class(tw, "sf-tree-tw");
 	ui.set_attr(tw, "data-key", id.to_owned());

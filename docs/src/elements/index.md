@@ -68,6 +68,7 @@ these pages describe is in [Styling Views](../styles/index.md).
 | `kv` | [Data](data.md#kv) | `kv` | none | An aligned key/value list |
 | `table` | [Data](data.md#table) | `table` | none | A table with priority-hidden columns and meter cells |
 | `tree` | [Data](data.md#tree) | `tree`, `parse.json_tree` | none | A disclosure tree |
+| `json` | [Data](data.md#json) | `node` | none | A JSON value as a foldable tree |
 | `badge` | [Data](data.md#badge) | `badge` | none | A pill chip |
 | `kbd` | [Data](data.md#kbd) | `node` | none | Keycaps |
 | `icon` | [Data](data.md#icon) | `node` | none | A named icon |

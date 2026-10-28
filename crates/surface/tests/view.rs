@@ -1013,6 +1013,44 @@ fn a_long_diff_lays_out_only_its_row_groups_near_view() {
 }
 
 #[test]
+fn a_line_streaming_into_a_diff_redraws_only_its_row() {
+	// omp sends an edit's whole diff again for every line it streams: the
+	// work must not grow with the diff, and the lines drawn before keep
+	// their colors and show their new numbers.
+	let hunks = |n: usize| {
+		let lines: Vec<String> = (0..n)
+			.map(|i| format!("+let x{i} = {i};"))
+			.chain((0..3).map(|i| format!(" let tail{i} = {i};")))
+			.collect();
+		json!([{"oldStart": 1, "newStart": 1, "lines": lines}])
+	};
+	let stream = |n: usize| {
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id": "d", "k": "diff",
+			"p": {"lang": "rust", "mode": "unified", "hunks": hunks(n)}})]);
+		pane.sync();
+		stencil_kit::highlight::settle();
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+		pane.app.ui.flush();
+		let colored = with_class(&pane, "tk-keyword").len();
+		assert!(colored >= n, "highlighted");
+		let _ = std::mem::take(&mut pane.app.ui.flush_times);
+		pane.frame(json!([["set", "d", {"hunks": hunks(n + 1)}]]));
+		assert!(pane.sync());
+		let work = std::mem::take(&mut pane.app.ui.flush_times);
+		assert_eq!(with_class(&pane, "tk-keyword").len(), colored, "no line lost its colors");
+		let rows = all(&pane, "[data-id='d'] .sf-dl");
+		assert_eq!(rows.len(), n + 4);
+		let last = *rows.last().expect("rows");
+		assert_eq!(pane.child_text(last, "sf-dg"), (n + 4).to_string(), "renumbered");
+		assert_eq!(pane.child_text(last, "sf-dt"), "let tail2 = 2;");
+		(work.restyled, work.laid_out)
+	};
+	assert_eq!(stream(100), stream(300), "(restyled, laid out) grew with the diff");
+}
+
+#[test]
 fn raster_completion_uses_latest_props_and_shares_one_upload() {
 	let mut pane = Pane::new();
 	let (blob, wire) = image_png(2, 1);
@@ -3925,6 +3963,57 @@ fn a_tree_in_a_host_viewport_opens_and_shuts_on_its_disclosure() {
 	pane.sync();
 	pane.sync();
 	assert_eq!(labels(&pane), ["deps", "name"]);
+}
+
+#[test]
+fn a_json_value_folds_on_its_rows_locally() {
+	let mut pane = Pane::new();
+	let span = |name: &str| {
+		json!({"name": name, "ts": 62213.5, "args": {"stream": 0, "start": 0, "lines": 70}})
+	};
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "j", "k": "json", "p": {"value": {"spans": [span("a"), span("b")], "count": 2}}},
+	]}]]));
+	pane.sync_range(0.0, 600.0);
+	pane.sync();
+	let labels = |pane: &Pane| {
+		pane
+			.app
+			.ui
+			.query_all(".sf-json .sf-tree-node")
+			.expect("json rows")
+			.into_iter()
+			.map(|el| pane.app.ui.text_content(el))
+			.collect::<Vec<_>>()
+	};
+	let row = |pane: &Pane, key: &str| {
+		pane
+			.app
+			.ui
+			.query_all(&format!(".sf-tree-row[data-key=\"{key}\"]"))
+			.expect("row")[0]
+	};
+	assert_eq!(labels(&pane), ["spans: (2) [{…}, {…}]", "count: 2"]);
+	pane.click(row(&pane, "/spans"));
+	pane.sync();
+	pane.sync();
+	assert_eq!(labels(&pane), [
+		"spans: (2) [{…}, {…}]",
+		r#"0: {name: "a", ts: 62213.5, args: {…}}"#,
+		r#"1: {name: "b", ts: 62213.5, args: {…}}"#,
+		"count: 2"
+	]);
+	pane.click(row(&pane, "/spans/1"));
+	pane.sync();
+	pane.sync();
+	assert_eq!(labels(&pane)[5], "args: {stream: 0, start: 0, lines: 70}");
+	assert_eq!(pane.events(), [] as [Value; 0], "folding tells the program nothing");
+	// A new value keeps the folds of the entries it still has.
+	pane.frame(json!([["set", "j", {"value": {"spans": [span("a"), span("c")], "count": 2}}]]));
+	pane.sync();
+	pane.sync();
+	assert_eq!(labels(&pane)[2], r#"1: {name: "c", ts: 62213.5, args: {…}}"#);
+	assert_eq!(labels(&pane).len(), 7);
 }
 
 #[test]
@@ -6843,57 +6932,4 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	assert!(pane.view.popover_open(&pane.app.ui));
 	assert!(pane.view.dismiss(&mut pane.app.ui));
 	assert!(!pane.view.dismiss(&mut pane.app.ui), "nothing left open");
-}
-
-#[test]
-fn zz_measure_streaming_diff() {
-	let hunks = |n: usize| {
-		let mut lines: Vec<String> = Vec::new();
-		for i in 0..10 {
-			lines.push(format!(" fn ctx{i}() {{ let a = {i}; }}"));
-		}
-		for i in 0..60 {
-			lines.push(format!("-\tlet old{i} = compute({i}, \"old\");"));
-		}
-		for i in 0..n {
-			lines.push(format!("+\tlet new{i} = compute({i}, \"new\");"));
-		}
-		for i in 0..20 {
-			lines.push(format!(" fn tail{i}() {{ let a = {i}; }}"));
-		}
-		json!([{"oldStart": 1, "newStart": 1, "lines": lines}])
-	};
-	for (start, clip) in [(255, 900.0), (3, 2000.0)] {
-		let mut pane = Pane::new();
-		pane.clip(clip);
-		pane.main(&[json!({"id": "d", "k": "diff", "p": {"lang": "rust", "hunks": hunks(start)}})]);
-		pane.sync();
-		stencil_kit::highlight::settle();
-		pane.app.ui.update(pane.now);
-		stencil_ui::run_callbacks(&mut pane.app);
-		pane.sync();
-		for n in start + 1..start + 5 {
-			let _ = std::mem::take(&mut pane.app.ui.flush_times);
-			let t0 = std::time::Instant::now();
-			pane.frame(json!([["set", "d", {"hunks": hunks(n)}]]));
-			pane.sync();
-			let sync_ms = t0.elapsed().as_secs_f64() * 1000.0;
-			let a = std::mem::take(&mut pane.app.ui.flush_times);
-			let kw = with_class(&pane, "tk-keyword").len();
-			let t1 = std::time::Instant::now();
-			stencil_kit::highlight::settle();
-			let settle_ms = t1.elapsed().as_secs_f64() * 1000.0;
-			let t2 = std::time::Instant::now();
-			pane.now += 16.0;
-			pane.app.ui.update(pane.now);
-			stencil_ui::run_callbacks(&mut pane.app);
-			pane.app.ui.flush();
-			let land_ms = t2.elapsed().as_secs_f64() * 1000.0;
-			let b = std::mem::take(&mut pane.app.ui.flush_times);
-			println!(
-				"n={n} sync {sync_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} kw {kw} | settle {settle_ms:.2} land {land_ms:.2}ms restyled {} laid {} kw {} | nodes {}",
-				a.restyled, a.laid_out, a.style_ms, a.layout_ms, b.restyled, b.laid_out, with_class(&pane, "tk-keyword").len(), pane.app.ui.nodes.len()
-			);
-		}
-	}
 }

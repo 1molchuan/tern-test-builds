@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - Park pane in the pane menu (right-click a pane or click its grip)
 - `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
 - ⌃⌥⎋ (Ctrl+Alt+Esc on Windows and Linux) switches a screen block from Control to View only, the way out when it shows the computer you're on; press it twice to send it to the screen instead
+- **JSON viewer** in omp and agent chats: tool results and printed data show short arrays and objects on one row and fold larger ones to a one-line preview you click open; plugins draw it with the new `json` element
 
 #### Windows
 
@@ -41,6 +42,7 @@ versions (`src/changelog.rs`).
 - Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
 - Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 - omp's chats show the theme's own colors again: headings, links, quotes, highlighted code and diffs no longer turn white or take Tern's default colors
+- omp's chats no longer stutter while an edit's diff streams in, and the lines already shown keep their colors instead of flashing plain on every new line
 
 ## 0.9.6
 

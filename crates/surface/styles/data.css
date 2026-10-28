@@ -334,6 +334,14 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+/* json: a folding row turns on a click anywhere on it; labels keep the
+   spaces that right-align array indices */
+.sf-json .sf-tree-row:not(.leaf) {
+	cursor: pointer;
+}
+.sf-json .sf-tree-lbl {
+	white-space: pre;
+}
 /* A finite tree mounts visible preorder rows, with explicit ARIA levels and
    sibling positions; the nested groups remain the full-capture shape. */
 .sf-tree.windowed .sf-tree-kids {

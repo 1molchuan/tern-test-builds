@@ -895,7 +895,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "wrap", wrap);
 	#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
-	ui.style(el).var("--sf-gw", Length::Px(cx.st.css(gutter)));
+	ui.style(dom.body)
+		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
 	let width = ui.client_size(dom.lines)[0];
 	let width = if width > 0.0 { width } else { ui.viewport[0] };
 	s.reflow(ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
