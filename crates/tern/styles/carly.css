@@ -833,6 +833,12 @@
 	}
 }
 
+/* A link's menu opened from her replies (view/carly/mod.rs `links`): over
+   her, who sits above the other menus (`.pop` is 95). */
+.pop.cy-menu {
+	z-index: 97;
+}
+
 @keyframes cyDrift {
 	from {
 		transform: translateX(-12%);

@@ -88,6 +88,8 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due
+- When omp can't start, Carly shows omp's own error, and suggests `omp update` only when omp didn't understand her options
+- A link's right-click menu in Carly's answer shows all its items instead of hiding the first under her card
 
 - Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
 #### iOS & Android
