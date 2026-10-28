@@ -779,6 +779,125 @@ impl Doc for Tern {
 		self.session.release_screens();
 	}
 
+	fn system(&mut self) -> Option<&mut System> {
+		Some(&mut self.system)
+	}
+
+	/// The keymap binds the devtools (`devtools`: ⌥⌘I, F12), so they can be
+	/// rebound or unbound and F12 reaches programs once it is.
+	fn devtools_shortcut(&mut self) -> bool {
+		false
+	}
+
+	fn web_calls(&mut self) -> Option<&mut WebCalls> {
+		Some(self.automation.web_calls())
+	}
+
+	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
+		super::automation::report(self, node, report);
+	}
+
+	fn system_event(&mut self, event: &SystemEvent) {
+		match event {
+			SystemEvent::Dialog { id, result } => {
+				if super::ask::dialog(self, *id, result) {
+					return;
+				}
+				if super::pathask::dialog(self, *id, result) {
+					return;
+				}
+				if super::sqlite::dialog(self, *id, result) {
+					return;
+				}
+				if super::notebook::dialog(self, *id, result) {
+					return;
+				}
+				if super::canvas::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(target_os = "macos")]
+				if super::relocate::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::daemon::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::hangs::dialog(self, *id, result) {
+					return;
+				}
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+				if super::omp::dialog(self, *id, result) {
+					return;
+				}
+				if super::prefs::dialog(self, *id, result) {
+					return;
+				}
+				if !super::files::dialog(self, *id, result) {
+					super::file::dialog(self, *id, result);
+				}
+				return;
+			},
+			SystemEvent::OpenFiles(paths) => {
+				super::file::open_files(self, paths);
+				return;
+			},
+			// A browser tab never gets one: each page is its own instance.
+			#[cfg(not(target_arch = "wasm32"))]
+			SystemEvent::SecondInstance { args, cwd } => {
+				super::world::second_launch(self, args, cwd);
+				return;
+			},
+			// A heartbeat alert's notification: Carly shows what she found.
+			SystemEvent::NotificationClicked { id, .. } if id == super::carly::NOTIFICATION => {
+				super::carly::open(self);
+				return;
+			},
+			SystemEvent::GlobalShortcut(accelerator)
+				if super::windows::hotkey_pressed(self, *accelerator) =>
+			{
+				return;
+			},
+			// A registered link: a "Connect from mobile" code pairs; any other
+			// opens as a link in the focused pane would.
+			SystemEvent::OpenUrl(url) => {
+				#[cfg(not(target_arch = "wasm32"))]
+				if super::pair::open_url(self, url) {
+					return;
+				}
+				let focus = self.session.focus_id().unwrap_or_default();
+				stencil_termview::TermHost::open_url(
+					self,
+					focus,
+					url,
+					stencil_ui::Modifiers::default(),
+				);
+				return;
+			},
+			_ => {},
+		}
+		let SystemEvent::Failed { call, error } = event else {
+			return;
+		};
+		let title = match call {
+			Call::OpenPath(_) => "Could not open the file",
+			Call::OpenUrl(_) => "Could not open the link",
+			Call::RegisterShortcut(_) => "Could not set the global hotkey",
+			_ => "The system refused",
+		};
+		stencil_kit::toast_level(
+			&mut self.ui,
+			stencil_kit::ToastLevel::Error,
+			title,
+			&error.to_string(),
+		);
+	}
+}
+
+impl Tern {
+	/// One window turn of [`Doc::sync`], before the session releases its
+	/// screens.
 	fn turn(&mut self, host: &mut Host) {
 		let _span = tracing::trace_span!("view_sync").entered();
 		{
@@ -910,121 +1029,6 @@ impl Doc for Tern {
 				Quit::App => host.quit(),
 			}
 		}
-	}
-
-	fn system(&mut self) -> Option<&mut System> {
-		Some(&mut self.system)
-	}
-
-	/// The keymap binds the devtools (`devtools`: ⌥⌘I, F12), so they can be
-	/// rebound or unbound and F12 reaches programs once it is.
-	fn devtools_shortcut(&mut self) -> bool {
-		false
-	}
-
-	fn web_calls(&mut self) -> Option<&mut WebCalls> {
-		Some(self.automation.web_calls())
-	}
-
-	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
-		super::automation::report(self, node, report);
-	}
-
-	fn system_event(&mut self, event: &SystemEvent) {
-		match event {
-			SystemEvent::Dialog { id, result } => {
-				if super::ask::dialog(self, *id, result) {
-					return;
-				}
-				if super::pathask::dialog(self, *id, result) {
-					return;
-				}
-				if super::sqlite::dialog(self, *id, result) {
-					return;
-				}
-				if super::notebook::dialog(self, *id, result) {
-					return;
-				}
-				if super::canvas::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(target_os = "macos")]
-				if super::relocate::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(target_arch = "wasm32"))]
-				if super::daemon::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(target_arch = "wasm32"))]
-				if super::hangs::dialog(self, *id, result) {
-					return;
-				}
-				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-				if super::omp::dialog(self, *id, result) {
-					return;
-				}
-				if super::prefs::dialog(self, *id, result) {
-					return;
-				}
-				if !super::files::dialog(self, *id, result) {
-					super::file::dialog(self, *id, result);
-				}
-				return;
-			},
-			SystemEvent::OpenFiles(paths) => {
-				super::file::open_files(self, paths);
-				return;
-			},
-			// A browser tab never gets one: each page is its own instance.
-			#[cfg(not(target_arch = "wasm32"))]
-			SystemEvent::SecondInstance { args, cwd } => {
-				super::world::second_launch(self, args, cwd);
-				return;
-			},
-			// A heartbeat alert's notification: Carly shows what she found.
-			SystemEvent::NotificationClicked { id, .. } if id == super::carly::NOTIFICATION => {
-				super::carly::open(self);
-				return;
-			},
-			SystemEvent::GlobalShortcut(accelerator)
-				if super::windows::hotkey_pressed(self, *accelerator) =>
-			{
-				return;
-			},
-			// A registered link: a "Connect from mobile" code pairs; any other
-			// opens as a link in the focused pane would.
-			SystemEvent::OpenUrl(url) => {
-				#[cfg(not(target_arch = "wasm32"))]
-				if super::pair::open_url(self, url) {
-					return;
-				}
-				let focus = self.session.focus_id().unwrap_or_default();
-				stencil_termview::TermHost::open_url(
-					self,
-					focus,
-					url,
-					stencil_ui::Modifiers::default(),
-				);
-				return;
-			},
-			_ => {},
-		}
-		let SystemEvent::Failed { call, error } = event else {
-			return;
-		};
-		let title = match call {
-			Call::OpenPath(_) => "Could not open the file",
-			Call::OpenUrl(_) => "Could not open the link",
-			Call::RegisterShortcut(_) => "Could not set the global hotkey",
-			_ => "The system refused",
-		};
-		stencil_kit::toast_level(
-			&mut self.ui,
-			stencil_kit::ToastLevel::Error,
-			title,
-			&error.to_string(),
-		);
 	}
 }
 
