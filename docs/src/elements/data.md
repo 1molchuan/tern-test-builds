@@ -489,7 +489,7 @@ letters and function keys are upper-cased; anything else shows as written. Scree
 | `tab` | `⇥` | |
 | `backspace` | `⌫` | |
 | `delete`, `del` | `⌦` | |
-| `space` | `␣` | |
+| `space` | `space` | |
 | `up`, `down`, `left`, `right` | `↑` `↓` `←` `→` | |
 | `pageup`, `pagedown` | `⇞` `⇟` | |
 | `home`, `end` | `↖` `↘` | |

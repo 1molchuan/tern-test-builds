@@ -95,7 +95,8 @@ pub fn keycap(key: &str) -> String {
 		"tab" => "⇥",
 		"backspace" => "⌫",
 		"delete" | "del" => "⌦",
-		"space" => "␣",
+		// A word, as `esc`: `␣` sits on the baseline, at the keycap's floor.
+		"space" => "space",
 		"up" => "↑",
 		"down" => "↓",
 		"left" => "←",
@@ -139,10 +140,11 @@ mod tests {
 
 	#[test]
 	fn modifiers_and_named_keys_take_platform_glyphs() {
-		let caps: Vec<String> = ["ctrl", "Shift", "cmd", "enter", "o", "f5", "f12", "fn", "up"]
-			.iter()
-			.map(|k| keycap(k))
-			.collect();
-		assert_eq!(caps, ["⌃", "⇧", "⌘", "⏎", "O", "F5", "F12", "fn", "↑"]);
+		let caps: Vec<String> =
+			["ctrl", "Shift", "cmd", "enter", "o", "f5", "f12", "fn", "up", "Space"]
+				.iter()
+				.map(|k| keycap(k))
+				.collect();
+		assert_eq!(caps, ["⌃", "⇧", "⌘", "⏎", "O", "F5", "F12", "fn", "↑", "space"]);
 	}
 }
