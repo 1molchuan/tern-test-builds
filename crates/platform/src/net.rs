@@ -1,12 +1,14 @@
-//! This host's network interfaces, as `getifaddrs` lists them, and (macOS)
-//! the HTTPS proxy its network settings name.
+//! This host's network interfaces, as `getifaddrs` (Windows:
+//! `GetAdaptersAddresses`) lists them, and (macOS) the HTTPS proxy its
+//! network settings name.
 //!
 //! [`addresses`] reads every IPv4 and IPv6 address of every interface, in the
 //! system's order, with the interface's name and whether it is up.
 //! `system_https_proxy` reads System Settings' "Secure web proxy (HTTPS)".
 
+#[cfg(unix)]
+use std::ffi::CStr;
 use std::{
-	ffi::CStr,
 	io,
 	net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
@@ -14,11 +16,14 @@ use std::{
 /// An IP address of one of this host's network interfaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
-	/// The interface's name (`en0`, `eth0`, `tailscale0`, `utun3`).
+	/// The interface's name (`en0`, `eth0`, `tailscale0`, `utun3`; on
+	/// Windows the adapter's friendly name: `Ethernet`, `Wi-Fi`,
+	/// `Tailscale`).
 	pub interface: String,
 	/// The address.
 	pub ip:        IpAddr,
-	/// Whether the interface is up (`IFF_UP`).
+	/// Whether the interface is up (`IFF_UP`; on Windows, its operational
+	/// status is up).
 	pub up:        bool,
 }
 
@@ -28,6 +33,7 @@ pub struct Address {
 ///
 /// # Errors
 /// When `getifaddrs` fails (out of memory or descriptors).
+#[cfg(unix)]
 pub fn addresses() -> io::Result<Vec<Address>> {
 	let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
 	// SAFETY: getifaddrs stores a list this function owns until freeifaddrs.
@@ -70,6 +76,106 @@ pub fn addresses() -> io::Result<Vec<Address>> {
 	// SAFETY: `list` came from getifaddrs and is freed once; no reference into
 	// it survives.
 	unsafe { libc::freeifaddrs(list) };
+	Ok(out)
+}
+
+/// Every unicast IPv4 and IPv6 address of this host's adapters, in the
+/// system's order (as `ipconfig` lists them), each with its adapter's
+/// friendly name; an adapter with several addresses appears once for each.
+///
+/// # Errors
+/// When `GetAdaptersAddresses` fails.
+#[cfg(windows)]
+pub fn addresses() -> io::Result<Vec<Address>> {
+	use windows_sys::Win32::{
+		Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_NO_DATA, NO_ERROR},
+		NetworkManagement::{
+			IpHelper::{
+				GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+				GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
+			},
+			Ndis::IfOperStatusUp,
+		},
+		Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6},
+	};
+	/// Tries at most: an adapter may come between asking the size and
+	/// filling it in.
+	const ATTEMPTS: usize = 4;
+	let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+	// What Microsoft suggests starting with; the call says when it needs more.
+	let mut size: u32 = 15 * 1024;
+	// `u64`s: the adapters' records are 8-byte aligned.
+	let mut buffer: Vec<u64> = Vec::new();
+	let mut attempt = 0;
+	loop {
+		buffer.resize((size as usize).div_ceil(size_of::<u64>()), 0);
+		// SAFETY: `buffer` holds at least `size` writable bytes, aligned for
+		// the records written there.
+		let status = unsafe {
+			GetAdaptersAddresses(
+				u32::from(AF_UNSPEC),
+				flags,
+				std::ptr::null(),
+				buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>(),
+				&raw mut size,
+			)
+		};
+		attempt += 1;
+		match status {
+			NO_ERROR => break,
+			ERROR_NO_DATA => return Ok(Vec::new()),
+			ERROR_BUFFER_OVERFLOW if attempt < ATTEMPTS => {},
+			error => return Err(io::Error::from_raw_os_error(error.cast_signed())),
+		}
+	}
+	let mut out = Vec::new();
+	let mut adapter = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+	while !adapter.is_null() {
+		// SAFETY: `adapter` is a record of the list GetAdaptersAddresses wrote
+		// into `buffer`, alive until it drops.
+		let record = unsafe { &*adapter };
+		adapter = record.Next.cast_const();
+		let interface = if record.FriendlyName.is_null() {
+			String::new()
+		} else {
+			// SAFETY: a non-null `FriendlyName` is a NUL-terminated UTF-16
+			// string in `buffer`.
+			let name = unsafe {
+				let len = (0..)
+					.take_while(|&i| *record.FriendlyName.add(i) != 0)
+					.count();
+				std::slice::from_raw_parts(record.FriendlyName, len)
+			};
+			String::from_utf16_lossy(name)
+		};
+		let up = record.OperStatus == IfOperStatusUp;
+		let mut unicast = record.FirstUnicastAddress;
+		while !unicast.is_null() {
+			// SAFETY: `unicast` is a node of the adapter's list, in `buffer`.
+			let entry = unsafe { &*unicast };
+			unicast = entry.Next;
+			let sockaddr = entry.Address.lpSockaddr;
+			if sockaddr.is_null() {
+				continue;
+			}
+			// SAFETY: a non-null `lpSockaddr` points at a socket address
+			// whose family says its layout.
+			let ip = unsafe {
+				match (*sockaddr).sa_family {
+					AF_INET => {
+						let sin = &*sockaddr.cast::<SOCKADDR_IN>();
+						IpAddr::V4(Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr)))
+					},
+					AF_INET6 => {
+						let sin6 = &*sockaddr.cast::<SOCKADDR_IN6>();
+						IpAddr::V6(Ipv6Addr::from(sin6.sin6_addr.u.Byte))
+					},
+					_ => continue,
+				}
+			};
+			out.push(Address { interface: interface.clone(), ip, up });
+		}
+	}
 	Ok(out)
 }
 

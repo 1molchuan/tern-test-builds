@@ -197,9 +197,15 @@ pub fn mount(app: &mut Tern) {
 	} else {
 		"this computer"
 	};
+	// Windows has no service manager: the service starts at sign-in.
+	let starts = if cfg!(windows) {
+		" It starts whenever you sign in."
+	} else {
+		""
+	};
 	let off_text = format!(
 		"Your iPhone reaches {device} through Tern's remote service, which isn't on. Turn it on to \
-		 let in the devices you pair with a code: they act as you, and nobody else can."
+		 let in the devices you pair with a code: they act as you, and nobody else can.{starts}"
 	);
 	let r = ui!(ui, body =>
 		<div id="pairdlg" class="tn-hd-back tn-pq-back" hidden on:pointerdown={|app: &mut Tern, ev| if ev.target == app.pair.nodes.root { close(app); }}>
@@ -418,9 +424,14 @@ fn mint(dir: PathBuf) -> Result<Code, String> {
 	let now = jiff::Timestamp::now().as_second();
 	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| format!("The host key: {e}"))?;
 	let offer = pair::mint(&dir, now).map_err(|e| format!("The pairing code: {e}"))?;
+	let unknown = if cfg!(windows) {
+		"This user's name is unknown (USERNAME is not set)."
+	} else {
+		"This user has no password database entry."
+	};
 	let user = stencil_platform::user::Account::current()
 		.map(|a| a.name)
-		.ok_or("This user has no password database entry.")?;
+		.ok_or(unknown)?;
 	let link = Link {
 		id,
 		fingerprint,

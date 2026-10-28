@@ -297,7 +297,7 @@ mod locale;
 #[cfg(target_os = "macos")]
 mod mac;
 pub mod menu;
-#[cfg(unix)]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod net;
 #[cfg(unix)]
 pub mod open_files;
@@ -358,6 +358,8 @@ pub use agent::{
 	Agent, AgentError, agent_process, login_agent_registered, register_login_agent, start_agent,
 	unregister_login_agent,
 };
+#[cfg(windows)]
+pub use agent::{login_command, register_login_command, unregister_login_command};
 #[cfg(target_os = "android")]
 pub use android::{Host, Proxy};
 #[cfg(target_os = "linux")]

@@ -114,16 +114,14 @@ xxhash-rust.workspace = true
 # and notebook outputs' `http(s)` images (a browser tab fetches its own).
 ureq.workspace = true
 
-# The remote service's host key and access policy: it serves from a Unix
-# host; iOS and Windows are only clients.
-[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
-# "Connect from mobile": the pairing link as a QR code.
-qrcodegen.workspace = true
-rcgen.workspace = true
-toml.workspace = true
-
 # Desktop windows only.
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))'.dependencies]
+# The remote service's host key and access policy: it serves from a
+# desktop host; iOS is only a client.
+rcgen.workspace = true
+toml.workspace = true
+# "Connect from mobile": the pairing link as a QR code.
+qrcodegen.workspace = true
 # Updates made from the build installed and a patch (`update::tree`).
 stencil-hpatch.workspace = true
 stencil-acp.workspace = true

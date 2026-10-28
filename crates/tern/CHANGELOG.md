@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Park pane in the pane menu (right-click a pane or click its grip)
 
+#### Windows
+
+- **Host sessions on Windows**: Connect from mobile, `tern remote serve` and Add remote host now take a Windows PC as the host; Tern's remote service there starts when you sign in
+
 ### Changed
 
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead

@@ -16,26 +16,54 @@
 //! once, and each user's session daemon becomes the new build in place as
 //! their first window does ([`super::login`]), every program running on.
 //!
+//! A Windows host has the user's own service alone: `tern remote update`
+//! updates the installation its sign-in entry runs (`HKCU` `Run` value
+//! `so.stencil.tern.remote`), wherever this Tern runs from, and restarts it
+//! through its pipe (`control`): asked to stop, then started again
+//! detached, as `tern remote install` starts it.
+//!
 //! A user's own service also updates over the link ([`over_link`]): a
 //! window that resolved the newest build of the service's target sends it
 //! (`ClientMsg::Update`), the service installs it the same way and starts
 //! itself again as it (`serve`). The window keeps its sign-in; the service
 //! only downloads what the build service's short-lived link names.
 
-use std::{
-	path::Path,
-	process::{Command, ExitCode, Stdio},
-};
+#[cfg(unix)]
+use std::process::{Command, Stdio};
+#[cfg(windows)]
+use std::time::Duration;
+use std::{path::Path, process::ExitCode};
 
+#[cfg(unix)]
 use stencil_platform::user::Account;
 
-use super::{
-	install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path},
-	proto::Build,
-};
+#[cfg(windows)]
+use super::install;
+#[cfg(unix)]
+use super::install::{LAUNCHD_LABEL, SYSTEMD_UNIT, user_service_path};
+use super::proto::Build;
 use crate::{
 	account::{self, TokenError},
 	update::{self, Install},
+};
+
+/// How long a Windows service asked to stop gets to close its connections
+/// and exit.
+#[cfg(windows)]
+const STOP_WAIT: Duration = Duration::from_secs(10);
+/// What `tern remote update` says once it restarted the service.
+const RESTARTED: &str = if cfg!(windows) {
+	"Restarted the service: connected windows reconnect at once."
+} else {
+	"Restarted the service: connected windows reconnect at once, and each user's session daemon \
+	 becomes the new build as they do, its programs running on."
+};
+/// What `tern remote update` says when the service it updated is stopped.
+const STOPPED: &str = if cfg!(windows) {
+	"The service isn't running; it runs the new build once started (at your next sign-in, or now \
+	 with tern remote install)."
+} else {
+	"The service isn't running; it runs the new build once started."
 };
 
 /// The installation a service running `exe` updates over the link: a
@@ -92,18 +120,32 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		ExitCode::FAILURE
 	};
 	// This user's own service (root's too), else, as root, the system's.
-	let user = Account::current().is_some_and(|account| user_service_path(&account.home).exists());
-	if !user && !stencil_platform::user::is_root() {
-		return fail(
-			"run it as root, as the service runs: sudo tern remote update (or install your own with \
-			 tern remote install --user)",
-		);
-	}
-	let install = match std::env::current_exe()
-		.and_then(|exe| exe.canonicalize())
-		.map_err(|e| format!("Tern can't find itself: {e}"))
-		.and_then(|exe| update::installation(&exe))
-	{
+	#[cfg(unix)]
+	let (user, exe) = {
+		let user =
+			Account::current().is_some_and(|account| user_service_path(&account.home).exists());
+		if !user && !stencil_platform::user::is_root() {
+			return fail(
+				"run it as root, as the service runs: sudo tern remote update (or install your own \
+				 with tern remote install --user)",
+			);
+		}
+		let exe = std::env::current_exe()
+			.and_then(|exe| exe.canonicalize())
+			.map_err(|e| format!("Tern can't find itself: {e}"));
+		(user, exe)
+	};
+	// The user's own service alone, from the program its sign-in entry runs.
+	#[cfg(windows)]
+	let (user, exe) = match install::sign_in_command().and_then(|words| words.into_iter().next()) {
+		Some(exe) => (true, Ok(std::path::PathBuf::from(exe))),
+		None => {
+			return fail(
+				"Tern's remote service isn't installed here: set it up with tern remote install",
+			);
+		},
+	};
+	let install = match exe.and_then(|exe| update::installation(&exe)) {
 		Ok(install) => install,
 		Err(why) => return fail(&why),
 	};
@@ -139,12 +181,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Err(why) => return fail(&why),
 	}
 	match running(user) {
-		Ok(false) => println!("The service isn't running; it runs the new build once started."),
+		Ok(false) => println!("{STOPPED}"),
 		Ok(true) => match restart(user) {
-			Ok(()) => println!(
-				"Restarted the service: connected windows reconnect at once, and each user's session \
-				 daemon becomes the new build as they do, its programs running on."
-			),
+			Ok(()) => println!("{RESTARTED}"),
 			Err(why) => return fail(&format!("cannot restart the service: {why}")),
 		},
 		Err(why) => return fail(&format!("restart the service to run the new build ({why})")),
@@ -157,8 +196,37 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 ///
 /// # Errors
 /// The service manager could not be asked.
+#[cfg(unix)]
 fn running(user: bool) -> Result<bool, String> {
 	status(manager(user, &["is-active", "--quiet"], &["print"]).stderr(Stdio::null()))
+}
+
+/// Whether the user's own service runs, as its pipe says (Windows has no
+/// other; `user` is always so).
+///
+/// # Errors
+/// None: the pipe answers or nothing runs.
+#[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the service managers elsewhere may not answer")]
+fn running(user: bool) -> Result<bool, String> {
+	debug_assert!(user, "Windows has no system service");
+	Ok(install::user_running())
+}
+
+/// Restarts the user's own service (Windows has no other; `user` is
+/// always so): asks it through its pipe to stop, which tells connected
+/// windows, which reconnect, then starts it again as its sign-in entry
+/// says ([`install::start_detached`]), so it runs the program installed
+/// there now. Blocks.
+///
+/// # Errors
+/// It runs out of reach (elevated) or did not stop within [`STOP_WAIT`],
+/// or did not start again.
+#[cfg(windows)]
+pub(super) fn restart(user: bool) -> Result<(), String> {
+	debug_assert!(user, "Windows has no system service");
+	super::control::stop(STOP_WAIT)?;
+	install::start_detached()
 }
 
 /// Restarts the service: it tells connected windows, which reconnect.
@@ -166,6 +234,7 @@ fn running(user: bool) -> Result<bool, String> {
 /// # Errors
 /// The service manager could not be asked, or failed (it said why on
 /// standard error).
+#[cfg(unix)]
 pub(super) fn restart(user: bool) -> Result<(), String> {
 	let mut command = manager(user, &["restart"], &["kickstart", "-k"]);
 	if status(&mut command)? {
@@ -179,6 +248,7 @@ pub(super) fn restart(user: bool) -> Result<(), String> {
 /// <systemctl…> tern-remote.service`, on macOS `launchctl <launchctl…>
 /// system/so.stencil.tern.remote`; for the `user`'s own, `systemctl --user`
 /// and launchd's `gui/<uid>` domain.
+#[cfg(unix)]
 fn manager(user: bool, systemctl: &[&str], launchctl: &[&str]) -> Command {
 	if cfg!(target_os = "macos") {
 		let domain = if user {
@@ -205,6 +275,7 @@ fn manager(user: bool, systemctl: &[&str], launchctl: &[&str]) -> Command {
 ///
 /// # Errors
 /// It could not start.
+#[cfg(unix)]
 fn status(command: &mut Command) -> Result<bool, String> {
 	command
 		.stdin(Stdio::null())

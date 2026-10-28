@@ -426,20 +426,13 @@ const fn git_covers(app: &Tern) -> bool {
 
 /// Whether the Connect from mobile or the Cloud environment sheet is open
 /// (the platforms without one have neither).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const fn sheet_covers(app: &Tern) -> bool {
 	super::pair::is_open(app) || super::cloud_env::is_open(app)
 }
 
-/// Whether the Cloud environment sheet is open (no Connect from mobile
-/// sheet here).
-#[cfg(windows)]
-const fn sheet_covers(app: &Tern) -> bool {
-	super::cloud_env::is_open(app)
-}
-
 /// Neither sheet exists on the web, iOS and Android.
-#[cfg(not(any(windows, all(unix, not(any(target_os = "ios", target_os = "android"))))))]
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 const fn sheet_covers(_: &Tern) -> bool {
 	false
 }
@@ -568,7 +561,7 @@ mod tests {
 		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "⌘+ still zooms it with the window");
 	}
 
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[test]
 	fn the_connect_from_mobile_sheet_shows_over_pages() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };

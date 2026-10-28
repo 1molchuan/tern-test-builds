@@ -429,9 +429,9 @@ pub fn mount(app: &mut Tern) {
 			<div ref=card class="hl-card">
 				<span class="hl-mark" aria-hidden="true"><i:tern/></span>
 				<h1 id="tn-hello-t" class="hl-t">"Connect your computer"</h1>
-				<p class="hl-lead">"Tern here runs the sessions on your Mac or Linux computer."</p>
+				<p class="hl-lead">"Tern here runs the sessions on your computer."</p>
 				<ol class="hl-steps">
-					<li><span class="hl-n">"1"</span><span>"On your Mac or Linux computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
+					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
 					<li><span class="hl-n">"2"</span><span>{step}</span></li>
 				</ol>
 				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| {

@@ -10,58 +10,77 @@
 //! authentication succeeds — handshake, control stream, authentication,
 //! the denial — runs under one absolute deadline ([`PRE_AUTH`]).
 //!
-//! On `SIGTERM` or `SIGINT` the service closes every connection saying
-//! `restarting` and gives the closes a moment to go out ([`stop`]), so
-//! clients reconnect at once instead of waiting out their idle timeout.
+//! On `SIGTERM` or `SIGINT` (on Windows, which has neither: asked through
+//! its control pipe, `\\.\pipe\tern-<user>-remote`, or by Ctrl+C,
+//! Ctrl+Break, its console closing or the machine shutting down) the
+//! service closes every connection saying `restarting` and gives the
+//! closes a moment to go out ([`stop`]), so clients reconnect at once
+//! instead of waiting out their idle timeout.
+//!
+//! A Windows host has no system service (logins, PAM, utmpx): it serves
+//! the user who runs it, `--user` or not.
 
 use std::{
 	collections::{HashMap, HashSet},
-	ffi::CStr,
-	fmt,
-	fs::File,
-	io::{self, Read as _},
+	fmt, io,
 	net::{IpAddr, SocketAddr},
-	os::{
-		fd::FromRawFd as _,
-		unix::{ffi::OsStrExt as _, fs::MetadataExt as _},
-	},
 	path::{Path, PathBuf},
-	process::{Child, ExitCode, Stdio},
+	process::{ExitCode, Stdio},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
 	},
 	time::{Duration, Instant},
 };
+#[cfg(unix)]
+use std::{
+	ffi::CStr,
+	fs::File,
+	io::Read as _,
+	os::{
+		fd::FromRawFd as _,
+		unix::{ffi::OsStrExt as _, fs::MetadataExt as _},
+	},
+	process::Child,
+};
 
 use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
-use stencil_platform::user::{self, Account};
+#[cfg(unix)]
+use stencil_platform::user;
+use stencil_platform::user::Account;
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use tokio::{
-	net::{
-		UnixStream,
-		unix::{OwnedReadHalf, OwnedWriteHalf},
-	},
+	io::{AsyncRead, AsyncWrite},
 	sync::{Notify, Semaphore, mpsc},
 };
 
+#[cfg(windows)]
+use super::control;
 use super::{
 	DEFAULT_PORT, auth,
 	conn::Conn,
 	install,
 	limit::{Limiter, Source},
-	login,
 	overlay::{self, Infra},
 	pair,
-	policy::{self, Origin, Pam, Policy},
+	policy::{Origin, Policy, Privilege},
 	proto::{self, ClientMsg, ServerMsg},
 	service::Service,
-	strict, tailscale, tls, update,
+	tailscale, tls, update,
+};
+#[cfg(unix)]
+use super::{
+	login,
+	policy::{self, Pam},
+	strict,
 };
 use crate::{
 	daemon::{
 		identity::{self, Hop, Identity, Method, sanitize},
+		transport::AsyncClientStream,
 		wire::{self, Reply, Request, Route},
 	},
 	sshkey::PublicKey,
@@ -79,7 +98,8 @@ const PRE_AUTH: Duration = Duration::from_secs(15);
 /// thread, for at most [`tailscale::TIMEOUT`]); beyond them clients fall
 /// back to SSH keys.
 const MAX_WHOIS: usize = 4;
-/// The largest `authorized_keys` read.
+/// The largest `authorized_keys` read (system mode).
+#[cfg(unix)]
 const MAX_AUTHORIZED_KEYS: u64 = 1 << 20;
 /// How long a failed attempt waits before it hears "denied".
 const DENY_DELAY: Duration = Duration::from_secs(1);
@@ -110,8 +130,8 @@ const HISTORY_PRIORITY: i32 = -1;
 
 /// Whom the service serves.
 enum Mode {
-	/// `--user`: only the invoking user, no login switching; refused at
-	/// startup while they turned sharing off
+	/// `--user` (on Windows, always): only the invoking user, no login
+	/// switching; refused at startup while they turned sharing off
 	/// ([`crate::settings::Settings::share_sessions`]).
 	User {
 		/// The user.
@@ -126,6 +146,7 @@ enum Mode {
 	},
 	/// Root: any user the policy (re-read per connection) allows, through a
 	/// real login.
+	#[cfg(unix)]
 	System {
 		/// The policy file.
 		access: PathBuf,
@@ -183,18 +204,21 @@ impl Server {
 	/// What the service is, as every acceptance says.
 	fn service(&self) -> Service {
 		Service {
-			version: crate::VERSION.to_owned(),
-			commit:  crate::commit().unwrap_or_default().to_owned(),
-			target:  crate::update::target().to_owned(),
-			system:  matches!(self.mode, Mode::System { .. }),
-			updates: self.install.is_some(),
+			version:                crate::VERSION.to_owned(),
+			commit:                 crate::commit().unwrap_or_default().to_owned(),
+			target:                 crate::update::target().to_owned(),
+			#[cfg(unix)]
+			system:                 matches!(self.mode, Mode::System { .. }),
+			#[cfg(windows)]
+			system:                 false,
+			updates:                self.install.is_some(),
 		}
 	}
 }
 
 /// Parsed `tern remote serve` arguments.
 struct Args {
-	/// `--user`.
+	/// `--user` (on Windows, always).
 	user:            bool,
 	/// `--listen`.
 	listen:          Option<SocketAddr>,
@@ -211,16 +235,18 @@ struct Args {
 /// The variable naming the service's state directory when `--state-dir`
 /// does not.
 pub(super) const STATE_DIR_ENV: &str = "TERN_REMOTE_DIR";
-/// The system service's state directory by default.
+/// The system service's state directory by default (Unix: a Windows host
+/// has no system service).
 pub(super) const SYSTEM_STATE_DIR: &str = "/etc/tern";
 
 /// Where the service keeps its state: the host key (`host_key`,
 /// `host_cert.der`) and, in system mode, the policy
-/// ([`policy::FILE_NAME`]). `flag` (`--state-dir`), else
+/// ([`super::policy::FILE_NAME`]). `flag` (`--state-dir`), else
 /// `$TERN_REMOTE_DIR`, else [`SYSTEM_STATE_DIR`] for the system service
-/// and Tern's config directory for a `user`'s; `None` when the user has
-/// none.
+/// and Tern's config directory for a `user`'s (on Windows every service
+/// is a user's); `None` when the user has none.
 pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
+	let system = cfg!(unix) && !user;
 	flag
 		.map(Path::to_path_buf)
 		.or_else(|| {
@@ -229,10 +255,10 @@ pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
 				.map(PathBuf::from)
 		})
 		.or_else(|| {
-			if user {
-				crate::settings::config_dir()
-			} else {
+			if system {
 				Some(PathBuf::from(SYSTEM_STATE_DIR))
+			} else {
+				crate::settings::config_dir()
 			}
 		})
 }
@@ -254,6 +280,7 @@ pub(super) fn state_dir(user: bool, flag: Option<&Path>) -> Option<PathBuf> {
 ///
 /// # Errors
 /// What is wrong with which directory, link or file, to print.
+#[cfg(unix)]
 pub(super) fn root_only(path: &Path) -> Result<PathBuf, String> {
 	use std::{collections::VecDeque, ffi::OsString, path::Component};
 	/// Symbolic links followed at most (Linux's `MAXSYMLINKS`).
@@ -367,10 +394,11 @@ pub(super) fn root_only(path: &Path) -> Result<PathBuf, String> {
 	Ok(real)
 }
 
-/// Parses the arguments.
+/// Parses the arguments (on Windows `--user` is the only mode, and may be
+/// left out).
 fn parse(args: &[String]) -> Result<Args, String> {
 	let mut out = Args {
-		user:            false,
+		user:            cfg!(windows),
 		listen:          None,
 		access:          None,
 		authorized_keys: None,
@@ -424,18 +452,22 @@ fn parse(args: &[String]) -> Result<Args, String> {
 /// if there is none (what a cloud machine's bootstrap reports back). The
 /// service is the one in `DIR`; with `--user` this user's own `tern remote
 /// serve --user`, installed or not (root's own, which setup may run
-/// detached, among them); else the installed one ([`key_service`]).
+/// detached, among them); else the installed one ([`key_service`]). A
+/// Windows host has no system service: there it is this user's own,
+/// `--user` or not.
 pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		eprintln!("tern remote host-key: {message}");
 		ExitCode::FAILURE
 	};
-	let root = user::is_root();
 	let (user, flag) = match args {
-		[] => match key_service(root, install::installed) {
+		#[cfg(unix)]
+		[] => match key_service(user::is_root(), install::installed) {
 			Ok(service) => service,
 			Err(why) => return fail(why),
 		},
+		#[cfg(windows)]
+		[] => (true, install::installed(true).and_then(|s| s.state_dir)),
 		[flag] if flag == "--user" => (true, install::installed(true).and_then(|s| s.state_dir)),
 		[flag, dir] if flag == "--state-dir" => (true, Some(PathBuf::from(dir))),
 		_ => {
@@ -447,6 +479,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 		return fail("no config directory for the host key; pass --state-dir DIR");
 	};
 	// The system service's directory as the service takes it, or not at all.
+	#[cfg(unix)]
 	let dir = if user {
 		dir
 	} else {
@@ -481,6 +514,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 /// # Errors
 /// The system service's key asked for without root, and a `--user` service
 /// in the system's file (run as some user) asked for by root.
+#[cfg(unix)]
 fn key_service(
 	root: bool,
 	installed: impl Fn(bool) -> Option<install::Installed>,
@@ -518,50 +552,25 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			return ExitCode::from(2);
 		},
 	};
-	let root = user::is_root();
-	let (mode, key_dir) = if args.user {
-		if let Err(error) = super::ensure_sharing_on() {
-			return fail(error);
-		}
-		let Some(account) = Account::current() else {
-			return fail("this user has no password database entry");
-		};
-		let policy = match &args.access {
-			Some(path) => match Policy::load(path) {
-				Ok(policy) => policy,
-				Err(error) => return fail(&error),
-			},
-			None => Policy::own_keys(&account.name),
-		};
-		let authorized = args
-			.authorized_keys
-			.clone()
-			.unwrap_or_else(|| account.home.join(".ssh/authorized_keys"));
-		let Some(dir) = state_dir(true, args.state_dir.as_deref()) else {
-			return fail("no config directory for the host key; pass --state-dir DIR");
-		};
-		(Mode::User { account, policy, authorized, state: dir.clone() }, dir)
+	#[cfg(unix)]
+	let mode = if args.user {
+		user_mode(&args)
 	} else {
-		if !root {
-			return fail("the system service runs as root; pass --user to serve only yourself");
-		}
-		let Some(dir) = state_dir(false, args.state_dir.as_deref()) else {
-			return fail("no state directory; pass --state-dir DIR");
-		};
-		let access = args
-			.access
-			.clone()
-			.unwrap_or_else(|| dir.join(policy::FILE_NAME));
-		// From here on the resolved paths, which nobody but root can swap.
-		let resolved = root_only(&dir).and_then(|dir| Ok((dir, root_only(&access)?)));
-		let (dir, access) = match resolved {
-			Ok(resolved) => resolved,
-			Err(error) => return fail(&error),
-		};
-		if let Err(error) = Policy::load(&access) {
-			return fail(&error);
-		}
-		(Mode::System { access }, dir)
+		system_mode(&args)
+	};
+	#[cfg(windows)]
+	let mode = user_mode(&args);
+	let (mode, key_dir) = match mode {
+		Ok(mode) => mode,
+		Err(error) => return fail(&error),
+	};
+	// One service per user, its control pipe the lock: held for the
+	// service's life, given up before it starts again.
+	#[cfg(windows)]
+	let mut held = match control::claim() {
+		Ok(Some(held)) => held,
+		Ok(None) => return fail(&running_already(control::find())),
+		Err(error) => return fail(&format!("the service's control pipe: {error}")),
 	};
 	let host = match tls::HostKey::load_or_create(&key_dir) {
 		Ok(host) => host,
@@ -575,6 +584,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	// After an update restarted the service, the user's daemon of the old
 	// build becomes this one in place, every program running on, before
 	// the windows reconnect (the system service's logins do it per user).
+	// A Windows daemon never upgrades in place.
+	#[cfg(unix)]
 	if let Mode::User { .. } = mode
 		&& let Some(socket) = crate::daemon::socket_path()
 		&& let Ok(daemon) = std::os::unix::net::UnixStream::connect(&socket)
@@ -613,25 +624,29 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		};
 		tracing::warn!(policy = %policy.describe(), "every login will be refused: {fix}");
 	}
-	runtime.block_on(async move {
-		use tokio::signal::unix::{SignalKind, signal};
-		let (mut term, mut int) =
-			match (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) {
-				(Ok(term), Ok(int)) => (term, int),
-				(Err(error), _) | (_, Err(error)) => return fail(&format!("signals: {error}")),
-			};
+	#[cfg(windows)]
+	let pipe = &mut held;
+	let served = runtime.block_on(async move {
+		#[cfg(unix)]
+		let asked = asked_to_stop();
+		#[cfg(windows)]
+		let asked = asked_to_stop(pipe);
+		let asked = match asked {
+			Ok(asked) => asked,
+			Err(error) => return Err(fail(&format!("signals: {error}"))),
+		};
 		let config = match tls::server_config(&host, IDLE) {
 			Ok(config) => config,
-			Err(error) => return fail(&error.to_string()),
+			Err(error) => return Err(fail(&error.to_string())),
 		};
 		let endpoint = match bind(config, args.listen) {
 			Ok(endpoint) => endpoint,
-			Err(error) => return fail(&listen_failure(args.listen, &error)),
+			Err(error) => return Err(fail(&listen_failure(args.listen, &error))),
 		};
 		let overlay = match &args.iroh {
 			Some(infra) => match overlay::server(host.secret_key(), infra, IDLE).await {
 				Ok(overlay) => Some(overlay),
-				Err(error) => return fail(&format!("iroh: {error}")),
+				Err(error) => return Err(fail(&format!("iroh: {error}"))),
 			},
 			None => None,
 		};
@@ -699,18 +714,126 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			));
 		}
 		tokio::select! {
-			_ = term.recv() => {},
-			_ = int.recv() => {},
+			() = asked => {},
 			() = server.restart.now.notified() => {},
-			_ = direct => return ExitCode::FAILURE,
+			_ = direct => return Err(ExitCode::FAILURE),
 		}
 		tracing::info!("remote server stopping");
 		eprintln!("tern remote serve: stopping");
 		stop(&server, &endpoint, overlay.as_ref()).await;
 		let again = server.restart.exe.lock().take();
-		match again {
-			Some(exe) => start_again(&exe),
-			None => ExitCode::SUCCESS,
+		Ok(again)
+	});
+	// The endpoints, the connections and every task go with the runtime
+	// (and on Windows the control pipe after them): what starts next finds
+	// the port, the sockets and the pipe free.
+	runtime.shutdown_timeout(STOP_GRACE);
+	#[cfg(windows)]
+	drop(held);
+	match served {
+		Ok(Some(exe)) => start_again(&exe),
+		Ok(None) => ExitCode::SUCCESS,
+		Err(code) => code,
+	}
+}
+
+/// The user service `args` ask for (on Windows the only one): the user's
+/// own keys and Tern's config directory, unless the arguments say others.
+///
+/// # Errors
+/// What to print: sharing is off, there is no account, policy or state
+/// directory.
+fn user_mode(args: &Args) -> Result<(Mode, PathBuf), String> {
+	super::ensure_sharing_on()?;
+	#[cfg(unix)]
+	let no_account = "this user has no password database entry";
+	#[cfg(windows)]
+	let no_account = "this user has no user name or profile (%USERNAME%, %USERPROFILE%)";
+	let account = Account::current().ok_or(no_account)?;
+	let policy = match &args.access {
+		Some(path) => Policy::load(path)?,
+		None => Policy::own_keys(&account.name),
+	};
+	let authorized = args
+		.authorized_keys
+		.clone()
+		.unwrap_or_else(|| account.home.join(".ssh").join("authorized_keys"));
+	let dir = state_dir(true, args.state_dir.as_deref())
+		.ok_or("no config directory for the host key; pass --state-dir DIR")?;
+	Ok((Mode::User { account, policy, authorized, state: dir.clone() }, dir))
+}
+
+/// The system service `args` ask for, from its state directory and policy
+/// as root alone can change them ([`root_only`]).
+///
+/// # Errors
+/// What to print: not root, or the state directory or policy does not
+/// qualify or cannot be read.
+#[cfg(unix)]
+fn system_mode(args: &Args) -> Result<(Mode, PathBuf), String> {
+	if !user::is_root() {
+		return Err(String::from(
+			"the system service runs as root; pass --user to serve only yourself",
+		));
+	}
+	let dir = state_dir(false, args.state_dir.as_deref())
+		.ok_or("no state directory; pass --state-dir DIR")?;
+	let access = args
+		.access
+		.clone()
+		.unwrap_or_else(|| dir.join(policy::FILE_NAME));
+	// From here on the resolved paths, which nobody but root can swap.
+	let (dir, access) = (root_only(&dir)?, root_only(&access)?);
+	Policy::load(&access)?;
+	Ok((Mode::System { access }, dir))
+}
+
+/// Why a Windows service cannot start while `found` holds this user's
+/// control pipe.
+#[cfg(windows)]
+fn running_already(found: control::Found) -> String {
+	let which = match found {
+		control::Found::Serving(pid) => format!(" (pid {pid})"),
+		control::Found::Elevated => String::from(" as administrator"),
+		control::Found::Nothing => String::new(),
+	};
+	format!("Tern's remote service runs already{which}: one serves each user")
+}
+
+/// Resolves once the service is asked to stop: `SIGTERM` or `SIGINT`.
+///
+/// # Errors
+/// When the signals cannot be watched.
+#[cfg(unix)]
+fn asked_to_stop() -> io::Result<impl Future<Output = ()>> {
+	use tokio::signal::unix::{SignalKind, signal};
+	let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+	Ok(async move {
+		tokio::select! {
+			_ = term.recv() => {},
+			_ = int.recv() => {},
+		}
+	})
+}
+
+/// Resolves once the service is asked to stop: through its control pipe
+/// (`held`: what `tern remote install` and `tern remote update` do), or by
+/// Ctrl+C, Ctrl+Break, its console closing or the machine shutting down.
+///
+/// # Errors
+/// When the console's events cannot be watched.
+#[cfg(windows)]
+fn asked_to_stop(held: &mut control::Held) -> io::Result<impl Future<Output = ()> + '_> {
+	use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_shutdown};
+	let (mut interrupt, mut breaking) = (ctrl_c()?, ctrl_break()?);
+	let (mut closing, mut shutting_down) = (ctrl_close()?, ctrl_shutdown()?);
+	Ok(async move {
+		tokio::select! {
+			() = held.stop_asked() => {},
+			_ = interrupt.recv() => {},
+			_ = breaking.recv() => {},
+			_ = closing.recv() => {},
+			_ = shutting_down.recv() => {},
 		}
 	})
 }
@@ -718,7 +841,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 /// Starts `exe`, the build an update over the link installed, in this
 /// process's place with the arguments this one started with: the service
 /// again, under whatever runs it (systemd, launchd, or nothing), the
-/// process id kept.
+/// process id kept. The runtime and with it every socket are gone by then
+/// (descriptors close on `exec` all the same).
+#[cfg(unix)]
 fn start_again(exe: &Path) -> ExitCode {
 	use std::os::unix::process::CommandExt as _;
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
@@ -733,6 +858,35 @@ fn start_again(exe: &Path) -> ExitCode {
 	tracing::error!(error = %error, "cannot start the updated build");
 	eprintln!("tern remote serve: cannot start the updated build: {error}");
 	ExitCode::FAILURE
+}
+
+/// Starts `exe`, the build an update over the link installed, with the
+/// arguments this process started with: the service again, detached
+/// (Windows has no `exec`, nor a service manager to start it). This
+/// process gave up its port, sockets and control pipe first, and exits
+/// once it started. The new one logs to Tern's log as this one does; it
+/// writes to no console.
+#[cfg(windows)]
+fn start_again(exe: &Path) -> ExitCode {
+	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
+	eprintln!("tern remote serve: starting again as the updated build");
+	let mut command = std::process::Command::new(exe);
+	command
+		.args(std::env::args_os().skip(1))
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null());
+	match stencil_platform::process::spawn_detached(&mut command) {
+		Ok(child) => {
+			tracing::info!(program = "tern", pid = child.id(), "remote server started again");
+			ExitCode::SUCCESS
+		},
+		Err(error) => {
+			tracing::error!(error = %error, "cannot start the updated build");
+			eprintln!("tern remote serve: cannot start the updated build: {error}");
+			ExitCode::FAILURE
+		},
+	}
 }
 
 /// Closes every connection saying [`RESTARTING`] (clients reconnect at
@@ -1022,7 +1176,12 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 		}
 		return;
 	}
-	let (daemon, login) = match attach(&server, &authed, &peer).await {
+	let attached = match &server.mode {
+		Mode::User { .. } => own_daemon().await.map(Attached::own),
+		#[cfg(unix)]
+		Mode::System { .. } => login_session(&server, &authed, &peer).await,
+	};
+	let attached = match attached {
 		Ok(attached) => attached,
 		Err(error) => {
 			log(
@@ -1048,7 +1207,7 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 	let accepted =
 		ServerMsg::Accepted { identity: authed.identity.clone(), service: Some(server.service()) };
 	if proto::write_msg(&mut send, &accepted).await.is_ok() {
-		let outcome = proxy(&conn, send, recv, daemon, authed.identity).await;
+		let outcome = proxy(&conn, send, recv, attached.daemon, authed.identity).await;
 		log(
 			&peer,
 			&format!(
@@ -1060,7 +1219,8 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 		);
 	}
 	conn.close(0, b"bye");
-	if let Some(mut child) = login {
+	#[cfg(unix)]
+	if let Some(mut child) = attached.login {
 		// Closing its input ends the login; reap it off the loop.
 		drop(child.stdin.take());
 		let pid = child.id();
@@ -1104,6 +1264,7 @@ async fn update_service(
 	let refuse = |why: &str| ServerMsg::Updated(Err(why.to_owned()));
 	let Some(install) = server.install.clone() else {
 		let why = match server.mode {
+			#[cfg(unix)]
 			Mode::System { .. } => {
 				"This is the system service: run sudo tern remote update on the host to update it."
 			},
@@ -1403,10 +1564,13 @@ async fn authenticate(
 /// `authorized_keys`, on a blocking thread, before the usual challenge
 /// (which the key must still pass). Only a user's own service pairs.
 async fn pair_key(server: &Arc<Server>, secret: String, key: Option<String>) -> Result<(), Cause> {
-	let Mode::User { authorized, state, .. } = &server.mode else {
-		return Err(Cause::Pair(String::from("pairing is for a user's own service")));
+	let (authorized, state) = match &server.mode {
+		Mode::User { authorized, state, .. } => (authorized.clone(), state.clone()),
+		#[cfg(unix)]
+		Mode::System { .. } => {
+			return Err(Cause::Pair(String::from("pairing is for a user's own service")));
+		},
 	};
-	let (authorized, state) = (authorized.clone(), state.clone());
 	let now = jiff::Timestamp::now();
 	let today = now.strftime("%Y-%m-%d").to_string();
 	let admitted = tokio::task::spawn_blocking(move || {
@@ -1673,10 +1837,12 @@ impl fmt::Display for Authorized {
 /// Why an identity may not act as a user.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Refusal {
-	/// No account has the name.
+	/// No account has the name (system mode).
+	#[cfg(unix)]
 	NoAccount,
 	/// The name is another spelling of this account's (rules see the
-	/// canonical name, so it admits nobody).
+	/// canonical name, so it admits nobody; system mode).
+	#[cfg(unix)]
 	Alias(String),
 	/// User mode serves only this account.
 	NotServed(String),
@@ -1687,7 +1853,9 @@ pub(super) enum Refusal {
 impl fmt::Display for Refusal {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
+			#[cfg(unix)]
 			Self::NoAccount => f.write_str("no such user"),
+			#[cfg(unix)]
 			Self::Alias(name) => {
 				write!(f, "the name stands for the account {name}; use that spelling")
 			},
@@ -1701,6 +1869,7 @@ impl fmt::Display for Refusal {
 /// `SHA256:` fingerprints) wanting to act as `user` (`None`: each key's
 /// default) under `policy`: the decision a login would get, without
 /// logging in (`tern remote doctor` on the host).
+#[cfg(unix)]
 pub(super) fn check_keys(policy: &Policy, user: Option<&str>, keys: &[String]) -> Vec<KeyCheck> {
 	let mut checker = Checker::new(Accounts::System, policy, user);
 	keys
@@ -1829,6 +1998,7 @@ impl Server {
 	fn policy(&self) -> Result<Policy, String> {
 		match &self.mode {
 			Mode::User { policy, .. } => Ok(policy.clone()),
+			#[cfg(unix)]
 			Mode::System { access } => Policy::load(access),
 		}
 	}
@@ -1837,6 +2007,7 @@ impl Server {
 	fn accounts(&self) -> Accounts<'_> {
 		match &self.mode {
 			Mode::User { account, authorized, .. } => Accounts::Served { account, authorized },
+			#[cfg(unix)]
 			Mode::System { .. } => Accounts::System,
 		}
 	}
@@ -1855,6 +2026,7 @@ enum Accounts<'a> {
 	/// System mode: the password database, and each user's own
 	/// `authorized_keys` (ignored, like sshd's `StrictModes`, when others
 	/// could have written it; the very file checked is read).
+	#[cfg(unix)]
 	System,
 }
 
@@ -1864,16 +2036,19 @@ impl Accounts<'_> {
 	fn default_user(self, policy: &Policy, method: Method, principal: &str) -> Option<String> {
 		match self {
 			Self::Served { account, .. } => Some(account.name.clone()),
+			#[cfg(unix)]
 			Self::System => policy.default_user(method, principal).map(str::to_owned),
 		}
 	}
 
 	/// The account the name `user` stands for (user mode: only the served
-	/// one).
+	/// one, by its name as spelled; on Windows, whose logon names are
+	/// case-insensitive, in any case).
 	fn resolve(self, user: &str) -> Result<Account, Refusal> {
 		match self {
-			Self::Served { account, .. } if account.name == user => Ok(account.clone()),
+			Self::Served { account, .. } if names(&account.name, user) => Ok(account.clone()),
 			Self::Served { account, .. } => Err(Refusal::NotServed(account.name.clone())),
+			#[cfg(unix)]
 			Self::System => resolved(user, Account::lookup(user)),
 		}
 	}
@@ -1896,6 +2071,7 @@ impl Accounts<'_> {
 	fn authorized_path(self, account: &Account) -> PathBuf {
 		match self {
 			Self::Served { authorized, .. } => authorized.to_owned(),
+			#[cfg(unix)]
 			Self::System => account.home.join(".ssh/authorized_keys"),
 		}
 	}
@@ -1905,14 +2081,29 @@ impl Accounts<'_> {
 	fn authorized_keys(self, account: &Account) -> Result<Vec<PublicKey>, String> {
 		match self {
 			Self::Served { authorized, .. } => Ok(auth::authorized_keys(authorized)),
+			#[cfg(unix)]
 			Self::System => owned_authorized_keys(&account.home, account.uid)
 				.map(|text| auth::parse_authorized_keys(&text)),
 		}
 	}
 }
 
+/// Whether the name `user` names the account `name`: as spelled on Unix;
+/// in any case on Windows, whose logon names are case-insensitive.
+fn names(name: &str, user: &str) -> bool {
+	if cfg!(windows) {
+		name
+			.chars()
+			.flat_map(char::to_lowercase)
+			.eq(user.chars().flat_map(char::to_lowercase))
+	} else {
+		name == user
+	}
+}
+
 /// The account `user` stands for, given what the password database
 /// answered for it: none, or one under another spelling, admits nobody.
+#[cfg(unix)]
 fn resolved(user: &str, account: Option<Account>) -> Result<Account, Refusal> {
 	match account {
 		None => Err(Refusal::NoAccount),
@@ -1929,7 +2120,12 @@ fn admit_resolved(
 	principal: &str,
 	account: &Account,
 ) -> Result<(), Refusal> {
-	if policy.allows(method, principal, &account.name, account.uid) {
+	#[cfg(unix)]
+	let privilege = Privilege::of(account.uid);
+	// A Windows service serves its own account, never root.
+	#[cfg(windows)]
+	let privilege = Privilege::User;
+	if policy.allows(method, principal, &account.name, privilege) {
 		Ok(())
 	} else {
 		Err(Refusal::NoRule)
@@ -1940,6 +2136,7 @@ fn admit_resolved(
 /// opened file: owned by `uid` or root, writable by nobody else (a group
 /// of `uid`'s alone counts as nobody, as for Debian's sshd: see
 /// [`strict`]).
+#[cfg(unix)]
 fn open_owned(
 	dir: Option<&File>,
 	name: &CStr,
@@ -1973,6 +2170,7 @@ fn open_owned(
 ///
 /// # Errors
 /// Which of the three is missing or does not count, and why (for the log).
+#[cfg(unix)]
 fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Result<String, String> {
 	let (ssh_path, file_path) = (home.join(".ssh"), home.join(".ssh/authorized_keys"));
 	let at = |path: &Path, error: &dyn fmt::Display| format!("{}: {error}", path.display());
@@ -2000,66 +2198,116 @@ fn owned_authorized_keys(home: &Path, uid: libc::uid_t) -> Result<String, String
 	Ok(text)
 }
 
-/// The authenticated client's session daemon: found or started (user
-/// mode), or through a real login (system mode; the helper stays until the
-/// connection ends).
-#[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
-async fn attach(
-	server: &Server,
-	authed: &Authed,
-	peer: &Peer,
-) -> io::Result<(UnixStream, Option<Child>)> {
-	match &server.mode {
-		Mode::User { .. } => {
-			let socket = crate::daemon::socket_path()
-				.ok_or_else(|| io::Error::other("no directory for the daemon's socket"))?;
-			if let Ok(stream) = UnixStream::connect(&socket).await {
-				return Ok((stream, None));
-			}
-			// What the daemon would refuse to start in, said here rather
-			// than as its socket missing.
-			if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
-				crate::daemon::transport::prepare_dir(dir)?;
-			}
-			crate::daemon::client::start_daemon(&std::env::current_exe()?, &socket)?;
-			let deadline = Instant::now() + STARTUP;
-			loop {
-				match UnixStream::connect(&socket).await {
-					Ok(stream) => return Ok((stream, None)),
-					Err(error) if Instant::now() >= deadline => {
-						let log = stencil_trace::log_dir()
-							.map_or_else(String::new, |dir| format!(" in {}", dir.display()));
-						return Err(io::Error::new(
-							error.kind(),
-							format!(
-								"the session daemon did not start ({}: {error}); its log{log} says why",
-								socket.display()
-							),
-						));
-					},
-					Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
-				}
-			}
-		},
-		Mode::System { .. } => {
-			let (user, uid) = (authed.account.name.clone(), authed.account.uid);
-			let identity = authed.identity.to_env();
-			let from = peer.origin();
-			let pam = server.policy().map_err(io::Error::other)?.pam();
-			tokio::task::spawn_blocking(move || {
-				let (socket, child) = login_helper(&user, &from, &identity, pam)?;
-				let stream = login::connect_owned(&socket, uid)?;
-				stream.set_nonblocking(true)?;
-				Ok((stream, child))
-			})
-			.await
-			.map_err(io::Error::other)?
-			.and_then(|(stream, child)| Ok((UnixStream::from_std(stream)?, Some(child))))
-		},
+/// The session daemon an authenticated client is relayed to.
+struct Attached {
+	/// The connection to it.
+	daemon: AsyncClientStream,
+	/// The login helper that started it (system mode), which stays until
+	/// the connection ends.
+	#[cfg(unix)]
+	login:  Option<Child>,
+}
+
+impl Attached {
+	/// This user's own daemon, `daemon` (user mode).
+	const fn own(daemon: AsyncClientStream) -> Self {
+		Self {
+			daemon,
+			#[cfg(unix)]
+			login: None,
+		}
 	}
 }
 
+/// This user's session daemon (user mode): found, or started.
+#[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
+async fn own_daemon() -> io::Result<AsyncClientStream> {
+	let socket = crate::daemon::socket_path()
+		.ok_or_else(|| io::Error::other("no directory for the daemon's socket"))?;
+	match connect_daemon(&socket).await {
+		Ok(daemon) => return Ok(daemon),
+		// Another user's (or an elevated) daemon holds the pipe: one
+		// started here could not take it.
+		Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {
+			return Err(error);
+		},
+		Err(_) => {},
+	}
+	// What the daemon would refuse to start in, said here rather than as
+	// its socket missing.
+	#[cfg(unix)]
+	if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
+		crate::daemon::transport::prepare_dir(dir)?;
+	}
+	crate::daemon::client::start_daemon(&std::env::current_exe()?, &socket)?;
+	let deadline = Instant::now() + STARTUP;
+	loop {
+		match connect_daemon(&socket).await {
+			Ok(daemon) => return Ok(daemon),
+			Err(error) if Instant::now() >= deadline => {
+				let log = stencil_trace::log_dir()
+					.map_or_else(String::new, |dir| format!(" in {}", dir.display()));
+				return Err(io::Error::new(
+					error.kind(),
+					format!(
+						"the session daemon did not start ({}: {error}); its log{log} says why",
+						socket.display()
+					),
+				));
+			},
+			Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+		}
+	}
+}
+
+/// Connects to this user's session daemon on `socket`.
+///
+/// # Errors
+/// When nothing listens there; on Windows also when the pipe's server is
+/// not this user's process.
+async fn connect_daemon(socket: &Path) -> io::Result<AsyncClientStream> {
+	#[cfg(unix)]
+	{
+		UnixStream::connect(socket).await
+	}
+	// The pipe's owner is checked as it opens, which may wait for a busy
+	// pipe: off the event loop.
+	#[cfg(windows)]
+	{
+		use crate::daemon::transport;
+		let socket = socket.to_path_buf();
+		tokio::task::spawn_blocking(move || {
+			transport::connect(&socket).and_then(transport::into_async)
+		})
+		.await
+		.map_err(io::Error::other)?
+	}
+}
+
+/// The session daemon of the account `authed` acts as, through a real
+/// login (system mode; the helper stays until the connection ends).
+#[cfg(unix)]
+#[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
+async fn login_session(server: &Server, authed: &Authed, peer: &Peer) -> io::Result<Attached> {
+	let (user, uid) = (authed.account.name.clone(), authed.account.uid);
+	let identity = authed.identity.to_env();
+	let from = peer.origin();
+	let pam = server.policy().map_err(io::Error::other)?.pam();
+	tokio::task::spawn_blocking(move || {
+		let (socket, child) = login_helper(&user, &from, &identity, pam)?;
+		let stream = login::connect_owned(&socket, uid)?;
+		stream.set_nonblocking(true)?;
+		Ok((stream, child))
+	})
+	.await
+	.map_err(io::Error::other)?
+	.and_then(|(stream, child)| {
+		Ok(Attached { daemon: UnixStream::from_std(stream)?, login: Some(child) })
+	})
+}
+
 /// Starts `tern remote login` for `user` and waits for its `ready SOCKET`.
+#[cfg(unix)]
 #[tracing::instrument(level = "debug", skip_all, name = "remote_login_helper")]
 fn login_helper(user: &str, from: &str, identity: &str, pam: Pam) -> io::Result<(PathBuf, Child)> {
 	use std::{io::BufRead as _, os::unix::process::CommandExt as _};
@@ -2145,10 +2393,13 @@ async fn proxy(
 	conn: &Conn,
 	send: SendStream,
 	recv: RecvStream,
-	daemon: UnixStream,
+	daemon: AsyncClientStream,
 	identity: Identity,
 ) -> io::Result<()> {
+	#[cfg(unix)]
 	let (from_daemon, to_daemon) = daemon.into_split();
+	#[cfg(windows)]
+	let (from_daemon, to_daemon) = tokio::io::split(daemon);
 	let lanes = Mutex::new(Lanes::default());
 	tokio::select! {
 		result = upstream(recv, to_daemon, identity, &lanes) => result,
@@ -2161,7 +2412,7 @@ async fn proxy(
 #[tracing::instrument(level = "trace", skip_all, name = "remote_upstream")]
 async fn upstream(
 	mut recv: RecvStream,
-	mut to_daemon: OwnedWriteHalf,
+	mut to_daemon: impl AsyncWrite + Unpin,
 	identity: Identity,
 	lanes: &Mutex<Lanes>,
 ) -> io::Result<()> {
@@ -2224,7 +2475,7 @@ fn stamp(
 async fn downstream(
 	conn: &Conn,
 	send: SendStream,
-	mut from_daemon: OwnedReadHalf,
+	mut from_daemon: impl AsyncRead + Unpin,
 	lanes: &Mutex<Lanes>,
 ) -> io::Result<()> {
 	let control = writer(async move { Ok(send) });
@@ -2307,7 +2558,9 @@ mod tests {
 		assert!(parsed.user);
 		assert_eq!(parsed.listen, Some(SocketAddr::from(([127, 0, 0, 1], 0))));
 		assert_eq!(parsed.authorized_keys.as_deref(), Some(Path::new("/k")));
-		assert!(parse(&args(&["--authorized-keys", "/k"])).is_err());
+		// A Windows host has no system service: `--user` may be left out.
+		let bare = parse(&args(&["--authorized-keys", "/k"]));
+		assert_eq!(bare.is_ok(), cfg!(windows));
 		assert!(parse(&args(&["--listen", "nowhere"])).is_err());
 		assert!(parse(&args(&["--bogus"])).is_err());
 		// iroh is on with Stencil's infrastructure unless told otherwise.
@@ -2326,6 +2579,16 @@ mod tests {
 	}
 
 	#[test]
+	fn the_served_account_is_named_as_spelled_on_unix_and_in_any_case_on_windows() {
+		assert!(names("can", "can"));
+		assert_eq!(names("Can", "can"), cfg!(windows));
+		assert_eq!(names("ÇAN", "çan"), cfg!(windows));
+		assert!(!names("can", "cane"));
+		assert!(!names("can", ""));
+	}
+
+	#[test]
+	#[cfg(unix)]
 	fn authorized_keys_writable_by_others_do_not_count() {
 		use std::os::unix::fs::PermissionsExt as _;
 		let chmod = |p: &Path, mode: u32| {
@@ -2372,6 +2635,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(unix)]
 	fn the_system_state_must_be_roots_alone_and_a_given_directory_wins() {
 		// /etc/tern, made by root below root's /etc, qualifies.
 		root_only(&Path::new(SYSTEM_STATE_DIR).join("not-yet/made")).expect("root's /etc");
@@ -2389,6 +2653,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(unix)]
 	fn the_system_state_is_used_by_the_way_checked_never_through_a_users_link() {
 		// Root's own links (macOS's /etc → private/etc) are followed, and the
 		// service goes on with the path they lead to.
@@ -2410,6 +2675,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(unix)]
 	fn host_key_shows_the_installed_services_key_or_says_who_can() {
 		use install::Installed;
 		fn system(state_dir: Option<&'static str>) -> impl Fn(bool) -> Option<Installed> {
@@ -2442,6 +2708,7 @@ mod tests {
 	}
 
 	/// An account for [`resolved`] and [`admit_resolved`].
+	#[cfg(unix)]
 	fn account(name: &str, uid: libc::uid_t) -> Account {
 		Account {
 			name: name.to_owned(),
@@ -2453,6 +2720,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(unix)]
 	fn root_rules_apply_to_the_resolved_uid_not_the_spelling() {
 		let wildcard =
 			Policy::parse("[[allow]]\nidentity = \"*\"\nusers = [\"*\"]\n").expect("parses");

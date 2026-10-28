@@ -484,7 +484,7 @@ pub struct Tern {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub cloud_env:      cloud_env::Sheet,
 	/// The Connect from mobile sheet ([`pair`]).
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub pair:           pair::Sheet,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
@@ -623,7 +623,7 @@ impl Tern {
 			cloud: cloud::View::default(),
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_env: cloud_env::Sheet::default(),
-			#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			pair: pair::Sheet::default(),
 			#[cfg(not(target_arch = "wasm32"))]
 			uploads: upload::Uploads::default(),
@@ -671,7 +671,7 @@ impl Tern {
 		update::mount(&mut app);
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		cloud::mount(&mut app);
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		pair::mount(&mut app);
 		git::mount(&mut app);
 		carly::mount(&mut app);
@@ -906,7 +906,7 @@ impl Tern {
 		if sources.has(Source::CloudEnv) {
 			cloud_env::poll(self);
 		}
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		if sources.has(Source::Pair) {
 			pair::poll(self);
 		}

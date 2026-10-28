@@ -78,7 +78,7 @@ pub enum Source {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	CloudEnv,
 	/// Mobile pairing requests.
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	Pair,
 	/// Upload completion.
 	#[cfg(not(target_arch = "wasm32"))]

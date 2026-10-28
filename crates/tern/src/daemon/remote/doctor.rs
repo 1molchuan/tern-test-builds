@@ -15,7 +15,10 @@
 //!   files): the policy the service reads, one key's way through it and
 //!   `authorized_keys` (`--key SHA256:… --user NAME`), the host key and
 //!   endpoint id, the service unit, who holds the UDP port (a stale process by
-//!   pid), the PAM profile, the relay and this host's own pkarr record.
+//!   pid), the PAM profile, the relay and this host's own pkarr record. A
+//!   Windows host has the user service alone: its sign-in entry and control
+//!   pipe stand for the unit, and the port check says whether the port is
+//!   taken, not by whom.
 //!
 //! The checks run one after another with short timeouts; the exit status is
 //! nonzero when any fails.
@@ -162,28 +165,20 @@ const USAGE: &str = "usage: tern remote doctor [user@]HOST\n       tern remote d
                      [--mode system|user] [--state-dir DIR] [--access FILE] [--authorized-keys \
                      FILE] [--port PORT] [--key SHA256:…] [--user NAME]";
 
+/// The usage line: a Windows host has the user service alone.
+#[cfg(windows)]
+const USAGE: &str = "usage: tern remote doctor [user@]HOST\n       tern remote doctor --host \
+                     [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port PORT] \
+                     [--key SHA256:…]";
+
 /// `tern remote doctor …`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_doctor").entered();
 	match args {
-		[flag, rest @ ..] if flag == "--host" => {
-			#[cfg(unix)]
-			{
-				host::main(rest)
-			}
-			#[cfg(not(unix))]
-			{
-				let _ = rest;
-				eprintln!("tern remote doctor --host: {}", super::WINDOWS_HOSTING);
-				ExitCode::from(2)
-			}
-		},
+		[flag, rest @ ..] if flag == "--host" => host::main(rest),
 		[target] if !target.starts_with('-') => client_main(target),
 		_ => {
-			#[cfg(unix)]
 			eprintln!("{USAGE}");
-			#[cfg(not(unix))]
-			eprintln!("usage: tern remote doctor [user@]HOST\n\n{}", super::WINDOWS_HOSTING);
 			ExitCode::from(2)
 		},
 	}
@@ -605,26 +600,43 @@ fn auth_check(spec: &HostSpec) -> Check {
 }
 
 /// `tern remote doctor --host`: the service's side.
-#[cfg(unix)]
 mod host {
+	#[cfg(unix)]
+	use std::process::{Command, Stdio};
 	use std::{
 		path::{Path, PathBuf},
-		process::{Command, ExitCode, Stdio},
+		process::ExitCode,
 	};
 
-	use stencil_platform::user::{self, Account};
+	#[cfg(unix)]
+	use stencil_platform::user;
+	use stencil_platform::user::Account;
 
 	use super::{Check, IROH_TIMEOUT, Infra, Report, overlay};
+	#[cfg(windows)]
+	use crate::daemon::remote::control::{self, Found};
+	#[cfg(unix)]
+	use crate::daemon::remote::{
+		install::{LAUNCHD_LABEL, SYSTEMD_UNIT},
+		serve::{Authorized, Refusal, Verdict},
+	};
 	use crate::daemon::{
 		identity::Method,
 		remote::{
-			DEFAULT_PORT, auth,
-			install::{self, LAUNCHD_LABEL, SYSTEMD_UNIT},
-			policy::{self, Policy},
-			serve::{self, Authorized, Refusal, Verdict},
-			tls,
+			DEFAULT_PORT, auth, install,
+			policy::{self, Policy, Privilege},
+			serve, tls,
 		},
 	};
+
+	/// What a failed read of a file the service reads asks for.
+	#[cfg(unix)]
+	const UNREADABLE_FIX: &str = "run it as root: sudo tern remote doctor --host";
+	/// What a failed read of a file the service reads asks for: a service
+	/// started as administrator makes files only administrators read.
+	#[cfg(windows)]
+	const UNREADABLE_FIX: &str = "run it from an administrator's terminal (the service ran as \
+	                              administrator), or give this user the file back";
 
 	/// Parsed `--host` arguments.
 	#[derive(Debug, Default)]
@@ -659,7 +671,14 @@ mod host {
 				"--mode" => {
 					out.user = Some(match value()?.as_str() {
 						"user" => true,
+						#[cfg(unix)]
 						"system" => false,
+						#[cfg(windows)]
+						"system" => {
+							return Err(String::from(
+								"--mode system: a Windows host has the user service only",
+							));
+						},
 						other => return Err(format!("--mode: {other:?} is neither system nor user")),
 					});
 				},
@@ -683,6 +702,7 @@ mod host {
 	/// Where the service's files are, by mode.
 	struct Layout {
 		/// The `--user` service (else the system one).
+		#[cfg(unix)]
 		user:       bool,
 		/// The user running this.
 		me:         Account,
@@ -702,12 +722,17 @@ mod host {
 			},
 		};
 		let Some(me) = Account::current() else {
+			#[cfg(unix)]
 			eprintln!("tern remote doctor: this user has no password database entry");
+			#[cfg(windows)]
+			eprintln!("tern remote doctor: USERNAME or USERPROFILE is not set");
 			return ExitCode::FAILURE;
 		};
+		#[cfg(unix)]
 		let root = user::is_root();
 		// Root's own user service when it has one, else the system's; anyone
 		// else's unless only the system's is installed.
+		#[cfg(unix)]
 		let user = args.user.unwrap_or_else(|| {
 			args.authorized_keys.is_some()
 				|| if root {
@@ -716,6 +741,9 @@ mod host {
 					!unit_path(false, &me.home).exists()
 				}
 		});
+		// Windows has the user service alone (`parse` refused `--mode system`).
+		#[cfg(windows)]
+		let user = true;
 		let state = args
 			.state_dir
 			.clone()
@@ -724,9 +752,18 @@ mod host {
 			.authorized_keys
 			.clone()
 			.unwrap_or_else(|| me.home.join(".ssh/authorized_keys"));
-		let layout = Layout { user, state: serve::state_dir(user, state.as_deref()), me, authorized };
+		let layout = Layout {
+			#[cfg(unix)]
+			user,
+			state: serve::state_dir(user, state.as_deref()),
+			me,
+			authorized,
+		};
 		let mut report = Report::printing();
+		#[cfg(unix)]
 		report.add(mode_check(&layout, root));
+		#[cfg(windows)]
+		report.add(user_mode_check(&layout.me));
 		let access = if user {
 			args.access.clone()
 		} else {
@@ -738,6 +775,7 @@ mod host {
 					.join(policy::FILE_NAME)
 			}))
 		};
+		#[cfg(unix)]
 		if let (false, Some(state), Some(access)) = (user, &layout.state, &access) {
 			report.add(state_check(state, access));
 		}
@@ -754,30 +792,31 @@ mod host {
 			report.add(Check::fail("host key", "no state directory (no config directory)"));
 			None
 		};
-		let service = service_state(user, &layout.me);
-		report.add(service_check(&service, user));
-		report.add(port_check(args.port.unwrap_or(DEFAULT_PORT), &service, user));
-		if !user {
-			report.add(pam_check());
+		let port = args.port.unwrap_or(DEFAULT_PORT);
+		#[cfg(unix)]
+		{
+			let service = service_state(user, &layout.me);
+			report.add(service_check(&service, user));
+			report.add(port_check(port, &service, user));
+			if !user {
+				report.add(pam_check());
+			}
+		}
+		#[cfg(windows)]
+		{
+			let service = service_state();
+			report.add(service_check(&service));
+			report.add(port_check(port, &service));
 		}
 		host_iroh(id.as_deref(), &mut report);
 		report.exit()
 	}
 
 	/// Which service is checked.
+	#[cfg(unix)]
 	fn mode_check(layout: &Layout, root: bool) -> Check {
 		if layout.user {
-			let check = Check::ok(
-				"mode",
-				format!("the user service (`tern remote serve --user`) of {}", layout.me.name),
-			);
-			return match crate::daemon::remote::ensure_sharing_on() {
-				Ok(()) => check,
-				Err(why) => {
-					Check::fail("mode", format!("the user service of {}: {why}", layout.me.name))
-						.fix("turn on Settings › Hosts › Share sessions")
-				},
-			};
+			return user_mode_check(&layout.me);
 		}
 		if root {
 			Check::ok("mode", "the system service (logins through PAM)")
@@ -787,8 +826,21 @@ mod host {
 		}
 	}
 
+	/// The user service of `me`, which refuses to start while sharing
+	/// sessions is off.
+	fn user_mode_check(me: &Account) -> Check {
+		let check =
+			Check::ok("mode", format!("the user service (`tern remote serve --user`) of {}", me.name));
+		match crate::daemon::remote::ensure_sharing_on() {
+			Ok(()) => check,
+			Err(why) => Check::fail("mode", format!("the user service of {}: {why}", me.name))
+				.fix("turn on Settings › Hosts › Share sessions"),
+		}
+	}
+
 	/// Whether the system service accepts its state directory `dir` and
 	/// policy `access`: root alone may change them.
+	#[cfg(unix)]
 	fn state_check(dir: &Path, access: &Path) -> Check {
 		match serve::root_only(dir).and_then(|_| serve::root_only(access)) {
 			Ok(_) => Check::ok("state", format!("{} (only root can change it)", dir.display())),
@@ -810,7 +862,7 @@ mod host {
 			Ok(policy) => policy,
 			Err(error) => {
 				let fix = if error.contains("ermission denied") {
-					"run it as root: sudo tern remote doctor --host"
+					UNREADABLE_FIX
 				} else {
 					"fix the file: the service will not start (or denies everyone) while it does not \
 					 parse"
@@ -831,8 +883,24 @@ mod host {
 		(check, Some(policy))
 	}
 
+	/// Whether `key` (a fingerprint or public key) may act as `target` at
+	/// the user service, the only one a Windows host has.
+	#[cfg(windows)]
+	fn key_check(
+		policy: &Policy,
+		layout: &Layout,
+		key: Option<&str>,
+		target: Option<&str>,
+	) -> Check {
+		let Some(key) = key else {
+			return Check::skip("key", "pass --key SHA256:… to follow one key through");
+		};
+		user_key_check(policy, &layout.me, &layout.authorized, key, target)
+	}
+
 	/// Whether `key` (a fingerprint or public key) may act as `target` (the
 	/// policy's default for it when `None`).
+	#[cfg(unix)]
 	fn key_check(
 		policy: &Policy,
 		layout: &Layout,
@@ -902,15 +970,25 @@ mod host {
 		target: Option<&str>,
 	) -> Check {
 		if target.is_some_and(|t| t != me.name) {
-			return Check::fail("key", format!("the user service serves {} only", me.name))
-				.fix("connect as that user, or use the system service");
+			let fix = if cfg!(windows) {
+				"connect as that user"
+			} else {
+				"connect as that user, or use the system service"
+			};
+			return Check::fail("key", format!("the user service serves {} only", me.name)).fix(fix);
 		}
+		#[cfg(unix)]
+		let privilege = Privilege::of(me.uid);
+		// A Windows account has no uid 0: whoever runs it, the user service
+		// admits by the rules for anyone.
+		#[cfg(windows)]
+		let privilege = Privilege::User;
 		let fingerprint = crate::sshkey::PublicKey::from_openssh(key)
 			.map_or_else(|_| key.to_owned(), |k| auth::fingerprint(&k));
 		let listed = auth::authorized_keys(authorized)
 			.iter()
 			.any(|k| auth::fingerprint(k) == fingerprint);
-		if !policy.allows(Method::SshKey, &fingerprint, &me.name, me.uid) {
+		if !policy.allows(Method::SshKey, &fingerprint, &me.name, privilege) {
 			return Check::fail("key", format!("no rule lets {fingerprint} act as {}", me.name))
 				.fix(format!("an [[allow]] rule for {fingerprint} and user {}", me.name));
 		}
@@ -947,8 +1025,7 @@ mod host {
 			},
 			(Err(error), _) => {
 				return (
-					Check::fail("host key", format!("{}: {error}", key.display()))
-						.fix("run it as root: sudo tern remote doctor --host"),
+					Check::fail("host key", format!("{}: {error}", key.display())).fix(UNREADABLE_FIX),
 					None,
 				);
 			},
@@ -969,6 +1046,7 @@ mod host {
 	}
 
 	/// The installed service's unit (systemd) or property list (launchd).
+	#[cfg(unix)]
 	fn unit_path(user: bool, home: &Path) -> PathBuf {
 		if user {
 			install::user_service_path(home)
@@ -980,6 +1058,7 @@ mod host {
 	}
 
 	/// What the service manager says about the service.
+	#[cfg(unix)]
 	#[derive(Debug, Default)]
 	struct Service {
 		/// Its unit or property list, if installed.
@@ -992,7 +1071,96 @@ mod host {
 		pid:    Option<u32>,
 	}
 
+	/// The user service as Windows has it, with no service manager.
+	#[cfg(windows)]
+	#[derive(Debug)]
+	struct Service {
+		/// Its sign-in entry (`HKCU\…\Run\…`), if installed.
+		entry: Option<String>,
+		/// Whether it runs, as its control pipe answers.
+		found: Found,
+	}
+
+	/// Asks the sign-in entry and the control pipe about the user service.
+	#[cfg(windows)]
+	fn service_state() -> Service {
+		Service {
+			entry: install::installed(true)
+				.map(|_| format!(r"{}\{}", install::RUN_KEY, install::RUN_VALUE)),
+			found: control::find(),
+		}
+	}
+
+	/// Whether the user service is installed and running.
+	#[cfg(windows)]
+	fn service_check(service: &Service) -> Check {
+		match (service.found, &service.entry) {
+			(Found::Serving(pid), Some(entry)) => {
+				Check::ok("service", format!("running (pid {pid}; starts at sign-in: {entry})"))
+			},
+			(Found::Serving(pid), None) => Check::ok(
+				"service",
+				format!("running (pid {pid}), not installed: it does not start when you sign in"),
+			),
+			(Found::Elevated, _) => {
+				Check::warn("service", "running as administrator, out of this terminal's reach").fix(
+					"run it from an administrator's terminal, or stop that service and run `tern \
+					 remote install --user` from this one",
+				)
+			},
+			(Found::Nothing, None) => Check::skip(
+				"service",
+				"no user service installed (fine when you run `tern remote serve --user` yourself)",
+			),
+			(Found::Nothing, Some(entry)) => {
+				Check::fail("service", format!("installed ({entry}) but not running"))
+					.fix("tern remote install --user (it keeps the files that exist and starts it)")
+			},
+		}
+	}
+
+	/// Whether UDP `port` is taken: binding it fails.
+	fn port_taken(port: u16) -> bool {
+		[std::net::SocketAddr::from(([0u16; 8], port)), std::net::SocketAddr::from(([0u8; 4], port))]
+			.into_iter()
+			.any(|addr| {
+				std::net::UdpSocket::bind(addr)
+					.is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+			})
+	}
+
+	/// Whether UDP `port` is taken, against what the control pipe says
+	/// (Windows does not name the holder here).
+	#[cfg(windows)]
+	fn port_check(port: u16, service: &Service) -> Check {
+		if !port_taken(port) {
+			let check = Check::fail("udp", format!("nothing listens on UDP {port}"));
+			return if service.found == Found::Nothing {
+				check.fix("start the service (see above)")
+			} else {
+				check.fix("the service runs but did not bind it: see its log (--listen elsewhere?)")
+			};
+		}
+		match service.found {
+			Found::Serving(pid) => {
+				Check::ok("udp", format!("UDP {port} is in use (the service runs, pid {pid})"))
+			},
+			Found::Elevated => {
+				Check::ok("udp", format!("UDP {port} is in use (the service runs as administrator)"))
+			},
+			Found::Nothing => {
+				Check::warn("udp", format!("UDP {port} is in use while the service is not running"))
+					.fix(format!(
+						"the service cannot bind it while another program holds it: find it with \
+						 `Get-Process -Id (Get-NetUDPEndpoint -LocalPort {port}).OwningProcess` in \
+						 PowerShell"
+					))
+			},
+		}
+	}
+
 	/// Asks the service manager about the service.
+	#[cfg(unix)]
 	fn service_state(user: bool, me: &Account) -> Service {
 		let unit = unit_path(user, &me.home);
 		let mut service = Service { unit: unit.exists().then_some(unit), ..Service::default() };
@@ -1038,6 +1206,7 @@ mod host {
 	}
 
 	/// Whether the service is installed and running.
+	#[cfg(unix)]
 	fn service_check(service: &Service, user: bool) -> Check {
 		let Some(unit) = &service.unit else {
 			return if user {
@@ -1079,16 +1248,9 @@ mod host {
 	}
 
 	/// Who holds UDP `port`, against what the service manager says.
+	#[cfg(unix)]
 	fn port_check(port: u16, service: &Service, user: bool) -> Check {
-		let in_use = [
-			std::net::SocketAddr::from(([0u16; 8], port)),
-			std::net::SocketAddr::from(([0u8; 4], port)),
-		]
-		.into_iter()
-		.any(|addr| {
-			std::net::UdpSocket::bind(addr).is_err_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
-		});
-		if !in_use {
+		if !port_taken(port) {
 			let check = Check::fail("udp", format!("nothing listens on UDP {port}"));
 			return if service.active {
 				check.fix("the service runs but did not bind it: see its log (--listen elsewhere?)")
@@ -1145,6 +1307,7 @@ mod host {
 	}
 
 	/// The processes holding UDP `port` this user can see: pid and command.
+	#[cfg(unix)]
 	fn holders(port: u16) -> Vec<(u32, String)> {
 		if cfg!(target_os = "linux") {
 			return proc_holders(port);
@@ -1170,6 +1333,7 @@ mod host {
 
 	/// [`holders`] from `/proc`: the sockets bound to `port`, then the
 	/// processes with a descriptor on one.
+	#[cfg(unix)]
 	fn proc_holders(port: u16) -> Vec<(u32, String)> {
 		let mut inodes = Vec::new();
 		for table in ["/proc/net/udp", "/proc/net/udp6"] {
@@ -1223,6 +1387,7 @@ mod host {
 	}
 
 	/// The PAM profile the system service opens sessions with.
+	#[cfg(unix)]
 	fn pam_check() -> Check {
 		let path = Path::new("/").join(install::PAM_PATH);
 		if path.exists() {
@@ -1321,6 +1486,7 @@ mod host {
 			std::fs::create_dir(home.path().join(".ssh")).expect("mkdir");
 			std::fs::write(home.path().join(".ssh/authorized_keys"), format!("{KEY}\n"))
 				.expect("keys");
+			#[cfg(unix)]
 			let me = Account {
 				name:  String::from("alice"),
 				uid:   501,
@@ -1328,6 +1494,8 @@ mod host {
 				home:  home.path().to_path_buf(),
 				shell: Some(PathBuf::from("/bin/sh")),
 			};
+			#[cfg(windows)]
+			let me = Account { name: String::from("alice"), home: home.path().to_path_buf() };
 			let path = home.path().join("access.toml");
 			std::fs::write(
 				&path,
@@ -1341,7 +1509,13 @@ mod host {
 			assert_eq!(check.status, super::super::Status::Ok, "{check}");
 			let policy = policy.expect("parsed");
 			let authorized = home.path().join(".ssh/authorized_keys");
-			let layout = Layout { user: true, me, state: None, authorized };
+			let layout = Layout {
+				#[cfg(unix)]
+				user: true,
+				me,
+				state: None,
+				authorized,
+			};
 			for key in [FINGERPRINT, KEY] {
 				let check = key_check(&policy, &layout, Some(key), None);
 				assert_eq!(check.status, super::super::Status::Ok, "{check}");

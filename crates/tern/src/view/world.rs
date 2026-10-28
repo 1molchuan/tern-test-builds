@@ -219,7 +219,7 @@ pub enum World {
 	#[op(flatten)]
 	Phone(super::phone::Script),
 	/// The Connect from mobile sheet ([`super::pair::Script`]).
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[op(flatten)]
 	Pair(super::pair::Script),
 	/// A surface protocol recording replayed into the focused pane
@@ -571,7 +571,7 @@ impl scenario::World for World {
 			},
 			Self::Nav(command) => return command.run(app),
 			Self::Phone(script) => return script.run(app),
-			#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::Pair(script) => return script.run(app),
 			Self::Sess(command) => return command.run(app),
 			Self::Remote(command) => return command.run(app),
@@ -1547,7 +1547,7 @@ impl Tern {
 		state["park"] = super::park::state(self);
 		state["phone"] = super::phone::state(self);
 		state["softkeys"] = super::softkeys::state(self);
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		{
 			state["connect_mobile"] = super::pair::state(self);
 		}

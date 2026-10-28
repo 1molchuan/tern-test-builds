@@ -87,6 +87,25 @@ pub(super) enum Pam {
 	Optional,
 }
 
+/// Whether the account a login acts as is the superuser, whom `users =
+/// ["*"]` never admits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Privilege {
+	/// An account with uid 0, whatever its name.
+	Root,
+	/// Any other account (on Windows every one: a user service serves its
+	/// own account alone).
+	User,
+}
+
+impl Privilege {
+	/// The privilege of the account with `uid`.
+	#[cfg(unix)]
+	pub(super) const fn of(uid: libc::uid_t) -> Self {
+		if uid == 0 { Self::Root } else { Self::User }
+	}
+}
+
 /// How a rule names a method.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -125,13 +144,13 @@ impl Rule {
 		method_ok && method != Method::Local && (self.identity == "*" || same)
 	}
 
-	/// Whether the rule lets its identity act as the account `user`
-	/// (`privileged`: its uid is 0, whatever its name).
-	fn admits(&self, user: &str, privileged: bool) -> bool {
+	/// Whether the rule lets its identity act as the account `user` of
+	/// `privilege`.
+	fn admits(&self, user: &str, privilege: Privilege) -> bool {
 		self
 			.users
 			.iter()
-			.any(|u| u == user || (u == "*" && !privileged && user != "root"))
+			.any(|u| u == user || (u == "*" && privilege == Privilege::User && user != "root"))
 	}
 }
 
@@ -255,19 +274,19 @@ impl Policy {
 	}
 
 	/// Whether `principal`, verified by `method`, may act as the account
-	/// named `user` whose uid is `uid` (the resolved account: `*` never
-	/// admits uid 0).
+	/// named `user` of `privilege` (the resolved account: `*` never admits
+	/// root).
 	pub(super) fn allows(
 		&self,
 		method: Method,
 		principal: &str,
 		user: &str,
-		uid: libc::uid_t,
+		privilege: Privilege,
 	) -> bool {
 		self
 			.rules
 			.iter()
-			.any(|r| r.matches(method, principal) && r.admits(user, uid == 0))
+			.any(|r| r.matches(method, principal) && r.admits(user, privilege))
 	}
 
 	/// The user `principal` acts as when the client names none: the first
@@ -308,38 +327,41 @@ mod tests {
 	#[test]
 	fn the_policy_maps_identities_to_users_and_denies_the_rest() {
 		let policy = Policy::parse(EXAMPLE).expect("parses");
-		assert!(policy.allows(Method::Tailscale, "alice@github", "alice", 501));
+		assert!(policy.allows(Method::Tailscale, "alice@github", "alice", Privilege::User));
 		assert!(
-			!policy.allows(Method::Tailscale, "alice@github", "can", 502),
+			!policy.allows(Method::Tailscale, "alice@github", "can", Privilege::User),
 			"only the users named"
 		);
 		assert!(
-			!policy.allows(Method::Tailscale, "someone@github", "someone", 503),
+			!policy.allows(Method::Tailscale, "someone@github", "someone", Privilege::User),
 			"unknown logins are denied"
 		);
 		assert!(
-			policy.allows(Method::Tailscale, "Alice@GitHub", "alice", 501),
+			policy.allows(Method::Tailscale, "Alice@GitHub", "alice", Privilege::User),
 			"logins in another case are the same login"
 		);
 		assert!(
-			!policy.allows(Method::SshKey, "sha256:ROOT-KEY", "root", 0),
+			!policy.allows(Method::SshKey, "sha256:ROOT-KEY", "root", Privilege::Root),
 			"fingerprints are case-sensitive"
 		);
 		assert!(
-			policy.allows(Method::SshKey, "SHA256:any", "can", 502),
+			policy.allows(Method::SshKey, "SHA256:any", "can", Privilege::User),
 			"any authorized key, any user"
 		);
-		assert!(!policy.allows(Method::SshKey, "SHA256:any", "root", 0), "* is never root");
 		assert!(
-			policy.allows(Method::SshKey, "SHA256:root-key", "root", 0),
+			!policy.allows(Method::SshKey, "SHA256:any", "root", Privilege::Root),
+			"* is never root"
+		);
+		assert!(
+			policy.allows(Method::SshKey, "SHA256:root-key", "root", Privilege::Root),
 			"root with its explicit key"
 		);
 		assert!(
-			!policy.allows(Method::Tailscale, "SHA256:root-key", "root", 0),
+			!policy.allows(Method::Tailscale, "SHA256:root-key", "root", Privilege::Root),
 			"…verified the named way"
 		);
 		assert!(
-			!policy.allows(Method::Local, "can", "can", 502),
+			!policy.allows(Method::Local, "can", "can", Privilege::User),
 			"local hops are never network identities"
 		);
 		assert!(!policy.tailscale(), "Tailscale stays off unless switched on");
@@ -353,7 +375,7 @@ mod tests {
 	fn no_file_denies_everything_and_typos_are_errors() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let none = Policy::load(&dir.path().join("access.toml")).expect("missing is fine");
-		assert!(!none.allows(Method::SshKey, "SHA256:x", "can", 502));
+		assert!(!none.allows(Method::SshKey, "SHA256:x", "can", Privilege::User));
 		assert!(none.is_empty(), "a missing file admits nobody");
 		let commented = format!("# {}", EXAMPLE.replace('\n', "\n# "));
 		assert!(Policy::parse(&commented).expect("parses").is_empty(), "only comments: nobody");
@@ -380,21 +402,30 @@ mod tests {
 	#[test]
 	fn wildcards_never_admit_uid_0_by_any_name() {
 		let policy = Policy::parse(EXAMPLE).expect("parses");
-		assert!(!policy.allows(Method::SshKey, "SHA256:any", "toor", 0), "a uid-0 alias is root");
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:any", "toor", Privilege::Root),
+			"a uid-0 alias is root"
+		);
 		let toor =
 			Policy::parse("[[allow]]\nidentity = \"SHA256:k\"\nusers = [\"toor\"]\n").expect("parses");
-		assert!(toor.allows(Method::SshKey, "SHA256:k", "toor", 0), "named explicitly, it may");
+		assert!(
+			toor.allows(Method::SshKey, "SHA256:k", "toor", Privilege::Root),
+			"named explicitly, it may"
+		);
 	}
 
 	#[test]
 	fn user_mode_admits_own_keys_only_as_its_user_root_included() {
 		let mine = Policy::own_keys("can");
-		assert!(mine.allows(Method::SshKey, "SHA256:x", "can", 502));
-		assert!(!mine.allows(Method::SshKey, "SHA256:x", "other", 503));
-		assert!(!mine.allows(Method::SshKey, "SHA256:x", "root", 0));
-		assert!(!mine.allows(Method::Tailscale, "can@github", "can", 502));
+		assert!(mine.allows(Method::SshKey, "SHA256:x", "can", Privilege::User));
+		assert!(!mine.allows(Method::SshKey, "SHA256:x", "other", Privilege::User));
+		assert!(!mine.allows(Method::SshKey, "SHA256:x", "root", Privilege::Root));
+		assert!(!mine.allows(Method::Tailscale, "can@github", "can", Privilege::User));
 		let root = Policy::own_keys("root");
-		assert!(root.allows(Method::SshKey, "SHA256:x", "root", 0));
-		assert!(!root.allows(Method::SshKey, "SHA256:x", "toor", 0), "not a uid-0 alias");
+		assert!(root.allows(Method::SshKey, "SHA256:x", "root", Privilege::Root));
+		assert!(
+			!root.allows(Method::SshKey, "SHA256:x", "toor", Privilege::Root),
+			"not a uid-0 alias"
+		);
 	}
 }

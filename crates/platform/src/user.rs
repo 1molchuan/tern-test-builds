@@ -299,6 +299,26 @@ impl Account {
 	}
 }
 
+/// The user this process runs as, on Windows: what a service serving them
+/// alone needs (`tern remote serve --user`).
+#[cfg(windows)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+	/// Logon name (`%USERNAME%`).
+	pub name: String,
+	/// Profile folder (`%USERPROFILE%`).
+	pub home: PathBuf,
+}
+
+#[cfg(windows)]
+impl Account {
+	/// The user this process runs as; `None` when the environment names no
+	/// user or profile.
+	pub fn current() -> Option<Self> {
+		Some(Self { name: name()?, home: home()? })
+	}
+}
+
 /// The name of the user this process runs as: its [`Account`]'s, else
 /// `$USER`.
 #[cfg(unix)]

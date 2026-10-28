@@ -14,7 +14,7 @@
 
 #[cfg(target_os = "macos")]
 use std::net::Ipv4Addr;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::net::SocketAddr;
 #[cfg(unix)]
 use std::{io, os::unix::net::UnixStream, path::Path};
@@ -79,19 +79,24 @@ pub(super) fn is_tailnet(ip: IpAddr) -> bool {
 /// Whether a connection received on local address `local` came in over
 /// Tailscale: it was addressed to this node's tailnet address, and that
 /// address sits on the Tailscale interface (`tailscale0` on Linux, a `utun`
-/// on macOS). A peer's tailnet source address alone proves nothing: off
-/// the tailnet anyone can send from `100.64.0.0/10`. The server's check;
-/// like [`whois`], iOS and Windows never run it.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+/// on macOS, the adapter `Tailscale` on Windows). A peer's tailnet source
+/// address alone proves nothing: off the tailnet anyone can send from
+/// `100.64.0.0/10`. The server's check; like [`whois`], iOS never runs it.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn arrived_on_tailnet(local: Option<IpAddr>) -> bool {
 	local.is_some_and(|local| tailnet_ingress(local, &interfaces()))
 }
 
 /// [`arrived_on_tailnet`] against the interfaces `ifaces` (name, address).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn tailnet_ingress(local: IpAddr, ifaces: &[(String, IpAddr)]) -> bool {
 	let local = local.to_canonical();
-	let tailscale_interface = |name: &str| name.starts_with("tailscale") || name.starts_with("utun");
+	let tailscale_interface = |name: &str| {
+		name
+			.get(.."tailscale".len())
+			.is_some_and(|start| start.eq_ignore_ascii_case("tailscale"))
+			|| name.starts_with("utun")
+	};
 	is_tailnet(local)
 		&& ifaces
 			.iter()
@@ -101,7 +106,7 @@ fn tailnet_ingress(local: IpAddr, ifaces: &[(String, IpAddr)]) -> bool {
 /// This host's tailnet IPv4 address (else IPv6) on the Tailscale
 /// interface, when it is on a tailnet: what a "Connect from mobile" code
 /// offers phones that cannot reach the endpoint id.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn tailnet_ip() -> Option<IpAddr> {
 	let ifaces = interfaces();
 	let ours = |v4: bool| {
@@ -115,7 +120,7 @@ pub(super) fn tailnet_ip() -> Option<IpAddr> {
 
 /// This host's interface addresses (name, address); none when they cannot
 /// be listed.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn interfaces() -> Vec<(String, IpAddr)> {
 	stencil_platform::net::addresses()
 		.unwrap_or_default()
@@ -125,7 +130,7 @@ fn interfaces() -> Vec<(String, IpAddr)> {
 }
 
 /// Who a tailnet peer is.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Whois {
 	/// Its identity for the policy: the owner's login (`user@github`), or
@@ -140,7 +145,7 @@ pub(super) struct Whois {
 /// # Errors
 /// When neither the `LocalAPI` nor the CLI answers ([`ask`]), or the peer
 /// is unknown.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn whois(addr: SocketAddr) -> Result<Whois, String> {
 	let _span = tracing::debug_span!("tailscale_whois", address = %addr).entered();
 	let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
@@ -154,7 +159,7 @@ pub(super) fn whois(addr: SocketAddr) -> Result<Whois, String> {
 }
 
 /// A `whois` answer as [`Whois`].
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn parse_whois(v: &Value) -> Result<Whois, String> {
 	let node = v["Node"]["Name"]
 		.as_str()
@@ -524,16 +529,18 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn tailscale_ingress_needs_the_tailnet_address_on_the_tailscale_interface() {
 		let ip = |s: &str| s.parse::<IpAddr>().expect("ip");
 		let ifaces = [
 			(String::from("eth0"), ip("100.64.0.9")),
 			(String::from("tailscale0"), ip("100.64.0.5")),
 			(String::from("utun4"), ip("fd7a:115c:a1e0::5")),
+			(String::from("Tailscale"), ip("100.64.0.6")),
 			(String::from("lo"), ip("127.0.0.1")),
 		];
 		assert!(tailnet_ingress(ip("100.64.0.5"), &ifaces));
+		assert!(tailnet_ingress(ip("100.64.0.6"), &ifaces), "Windows' adapter");
 		assert!(
 			tailnet_ingress(ip("::ffff:100.64.0.5"), &ifaces),
 			"dual-stack sockets see mapped addresses"
@@ -547,7 +554,7 @@ mod tests {
 	}
 
 	#[test]
-	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	fn whois_names_logins_and_tagged_nodes() {
 		let parse_whois = |out: &[u8]| json(out).and_then(|v| super::parse_whois(&v));
 		let user = br#"{"Node":{"Name":"laptop.tail1.ts.net.","Tags":null},"UserProfile":{"LoginName":"alice@github"}}"#;

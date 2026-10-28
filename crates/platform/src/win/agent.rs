@@ -2,10 +2,14 @@
 //! `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` holding the command
 //! line, which Explorer runs at each login. Task Manager's Startup apps page
 //! turns one off through a value of the same name under `StartupApproved`.
+//! A login command ([`crate::register_login_command`]) is the same value,
+//! named and filled in at run time rather than from an [`Agent`].
+
+use std::path::Path;
 
 use windows_sys::Win32::System::Registry::REG_BINARY;
 
-use super::associations::{Raw, delete_value, executable, quote, read, write};
+use super::associations::{Raw, delete_value, executable, quote, read, shell_path, text, write};
 use crate::{Agent, AgentError, HostError, app_identity};
 
 /// Where per-user login commands live (under `HKEY_CURRENT_USER`).
@@ -40,6 +44,61 @@ fn command_line(exe: &str, args: &[&str]) -> String {
 	line
 }
 
+/// The words of `line` as the program it starts reads them (the rules of
+/// `CommandLineToArgvW` and Rust's standard library): first the program,
+/// up to the closing quote when quoted, else to the first space or tab;
+/// then the arguments, separated by spaces and tabs, where quotes group
+/// (`""` within them is a quote), `\"` is a quote, and backslashes before a
+/// quote are halved (taken literally anywhere else). [`command_line`]
+/// undone; none for a blank line.
+fn words(line: &str) -> Vec<String> {
+	let mut chars = line.trim_start_matches([' ', '\t']).chars().peekable();
+	if chars.peek().is_none() {
+		return Vec::new();
+	}
+	let program: String = if chars.next_if_eq(&'"').is_some() {
+		chars.by_ref().take_while(|&c| c != '"').collect()
+	} else {
+		chars
+			.by_ref()
+			.take_while(|&c| !matches!(c, ' ' | '\t'))
+			.collect()
+	};
+	let mut words = vec![program];
+	loop {
+		while chars.next_if(|&c| matches!(c, ' ' | '\t')).is_some() {}
+		if chars.peek().is_none() {
+			return words;
+		}
+		let mut word = String::new();
+		let mut quoted = false;
+		while let Some(c) = chars.next() {
+			match c {
+				' ' | '\t' if !quoted => break,
+				'\\' => {
+					let mut count = 1;
+					while chars.next_if_eq(&'\\').is_some() {
+						count += 1;
+					}
+					if chars.peek() == Some(&'"') {
+						word.extend(std::iter::repeat_n('\\', count / 2));
+						if count % 2 == 1 {
+							chars.next();
+							word.push('"');
+						}
+					} else {
+						word.extend(std::iter::repeat_n('\\', count));
+					}
+				},
+				'"' if quoted && chars.next_if_eq(&'"').is_some() => word.push('"'),
+				'"' => quoted = !quoted,
+				c => word.push(c),
+			}
+		}
+		words.push(word);
+	}
+}
+
 /// Whether a `StartupApproved` value turns its entry off: binary data whose
 /// first byte is odd (`03 00 …`).
 fn approval_off(raw: &Raw) -> bool {
@@ -48,25 +107,43 @@ fn approval_off(raw: &Raw) -> bool {
 
 /// See [`crate::register_login_agent`].
 pub fn register(agent: &Agent) -> Result<(), AgentError> {
-	let label = label(agent);
-	let exe = executable().map_err(failed)?;
-	let exe = exe
+	register_command(&label(agent), &executable().map_err(failed)?, agent.args)
+}
+
+/// See [`crate::register_login_command`].
+pub fn register_command(label: &str, program: &Path, args: &[&str]) -> Result<(), AgentError> {
+	let program = shell_path(program).map_err(failed)?;
+	let program = program
 		.to_str()
-		.filter(|exe| !exe.contains('\0'))
+		.filter(|program| !program.contains('\0'))
 		.ok_or_else(|| {
-			failed(HostError::Failed(format!("unusable executable path {}", exe.display())))
+			failed(HostError::Failed(format!("unusable executable path {}", program.display())))
 		})?;
-	write(RUN, &label, &Raw::sz(&command_line(exe, agent.args))).map_err(failed)?;
-	delete_value(APPROVED, &label).map_err(failed)?;
+	if args.iter().any(|arg| arg.contains('\0')) {
+		return Err(failed(HostError::Failed(String::from("an argument holds a NUL"))));
+	}
+	write(RUN, label, &Raw::sz(&command_line(program, args))).map_err(failed)?;
+	delete_value(APPROVED, label).map_err(failed)?;
 	tracing::info!(label, "login command registered");
 	Ok(())
 }
 
+/// See [`crate::login_command`].
+pub fn command(label: &str) -> Result<Option<Vec<String>>, AgentError> {
+	Ok(read(RUN, label)
+		.map_err(failed)?
+		.map(|raw| words(&text(&raw))))
+}
+
 /// See [`crate::unregister_login_agent`].
 pub fn unregister(agent: &Agent) -> Result<(), AgentError> {
-	let label = label(agent);
-	delete_value(RUN, &label).map_err(failed)?;
-	delete_value(APPROVED, &label).map_err(failed)?;
+	unregister_command(&label(agent))
+}
+
+/// See [`crate::unregister_login_command`].
+pub fn unregister_command(label: &str) -> Result<(), AgentError> {
+	delete_value(RUN, label).map_err(failed)?;
+	delete_value(APPROVED, label).map_err(failed)?;
 	tracing::info!(label, "login command unregistered");
 	Ok(())
 }
@@ -94,6 +171,29 @@ mod tests {
 			command_line(r"C:\Program Files\Tern\tern.exe", &["daemon", "--login", "a b", ""]),
 			r#""C:\Program Files\Tern\tern.exe" daemon --login "a b" """#
 		);
+	}
+
+	#[test]
+	fn command_lines_read_back_as_the_words_they_were_made_of() {
+		let program = r"C:\Program Files\Tern\tern.exe";
+		let args = [
+			"remote",
+			"serve",
+			"--user",
+			"--state-dir",
+			r"C:\Users\a b\AppData\Roaming\tern\",
+			"",
+			r#"say "hi" \"#,
+			r"\\server\share\x",
+		];
+		let mut expected = vec![String::from(program)];
+		expected.extend(args.iter().map(|arg| String::from(*arg)));
+		assert_eq!(words(&command_line(program, &args)), expected);
+		// Written by hand: an unquoted program, tabs, `""` within quotes.
+		assert_eq!(words("  tern.exe\tremote  \"a \"\"b\"\"\" c\\d"), [
+			"tern.exe", "remote", "a \"b\"", "c\\d"
+		]);
+		assert!(words(" \t").is_empty());
 	}
 
 	#[test]

@@ -1397,10 +1397,9 @@ impl Command {
 			Self::UpdateRemoteHost => hosts::update::any(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::UpdateRemoteHost => false,
-			// A machine that serves its sessions: macOS and Linux; on
-			// Windows it says it can't yet.
+			// A machine that serves its sessions: macOS, Linux and Windows.
 			Self::ConnectMobile => {
-				cfg!(any(windows, all(unix, not(any(target_os = "ios", target_os = "android")))))
+				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
 			},
 			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
 			// Cloud).
@@ -2001,18 +2000,8 @@ impl Command {
 				return;
 			},
 			Self::ConnectMobile => {
-				#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+				#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 				super::pair::open(app);
-				#[cfg(windows)]
-				{
-					palette::close(app);
-					stencil_kit::toast_level(
-						&mut app.ui,
-						stencil_kit::ToastLevel::Info,
-						"Connect from mobile isn't available on Windows yet",
-						"Phones can connect to Tern on macOS and Linux",
-					);
-				}
 				return;
 			},
 			Self::NewSessionOnHost => {

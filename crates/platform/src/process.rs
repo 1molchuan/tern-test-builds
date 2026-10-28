@@ -4,8 +4,10 @@
 //! `TerminateProcess` on Windows), [`signal_group`] to a process group;
 //! [`alive`] tells whether a process still exists and [`exited_within`]
 //! waits for one to be gone. [`new_session`] and [`in_new_session`] start a
-//! session of its own for this process or for a child about to exec. On
-//! Windows [`age`] says how long ago this process was created.
+//! session of its own for this process or for a child about to exec;
+//! [`spawn_detached`] starts a child that outlives this process's session.
+//! On Windows [`age`] says how long ago this process was created, and
+//! [`started`] when another one was.
 //!
 //! [`Signal`] exists on every target (it serializes, so a request to signal
 //! a process on another machine can cross a wire); the calls exist on Unix
@@ -213,6 +215,28 @@ pub fn exited_within(pid: u32, wait: Duration) -> bool {
 	unsafe { WaitForSingleObject(process.as_raw_handle(), ms) != WAIT_TIMEOUT }
 }
 
+/// A `FILETIME`'s count of 100 ns ticks since 1601.
+#[cfg(windows)]
+fn ticks(time: windows_sys::Win32::Foundation::FILETIME) -> u64 {
+	(u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+/// When `process` (a handle with query access) was created, in ticks
+/// ([`ticks`]); `None` when the system does not say.
+#[cfg(windows)]
+fn created(process: windows_sys::Win32::Foundation::HANDLE) -> Option<u64> {
+	use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetProcessTimes};
+
+	let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
+	let (mut created, mut exited, mut kernel, mut user) = (zero, zero, zero, zero);
+	// SAFETY: a process handle the caller holds open, and writable
+	// out-parameters.
+	let ok = unsafe {
+		GetProcessTimes(process, &raw mut created, &raw mut exited, &raw mut kernel, &raw mut user)
+	};
+	(ok != 0).then(|| ticks(created))
+}
+
 /// How long ago this process was created: before `main`, the loader and
 /// antivirus scans of its executable take their time. `None` when the
 /// system does not say.
@@ -220,33 +244,38 @@ pub fn exited_within(pid: u32, wait: Duration) -> bool {
 pub fn age() -> Option<Duration> {
 	use windows_sys::Win32::{
 		Foundation::FILETIME,
-		System::{
-			SystemInformation::GetSystemTimeAsFileTime,
-			Threading::{GetCurrentProcess, GetProcessTimes},
-		},
+		System::{SystemInformation::GetSystemTimeAsFileTime, Threading::GetCurrentProcess},
 	};
-	let zero = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
-	let (mut created, mut exited, mut kernel, mut user, mut now) = (zero, zero, zero, zero, zero);
-	// SAFETY: this process's pseudo handle and writable out-parameters.
-	let ok = unsafe {
-		GetProcessTimes(
-			GetCurrentProcess(),
-			&raw mut created,
-			&raw mut exited,
-			&raw mut kernel,
-			&raw mut user,
-		)
-	};
-	if ok == 0 {
-		return None;
-	}
+	// SAFETY: returns this process's pseudo handle, which needs no closing.
+	let created = created(unsafe { GetCurrentProcess() })?;
+	let mut now = FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 };
 	// SAFETY: a writable out-parameter.
 	unsafe { GetSystemTimeAsFileTime(&raw mut now) };
-	// FILETIMEs count 100 ns ticks.
-	let ticks =
-		|time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
-	let elapsed = ticks(now).checked_sub(ticks(created))?;
+	let elapsed = ticks(now).checked_sub(created)?;
 	Some(Duration::from_nanos(elapsed.saturating_mul(100)))
+}
+
+/// When process `pid` was created. `None` when it cannot be opened (gone,
+/// or another user's) or the system does not say.
+#[cfg(windows)]
+pub fn started(pid: u32) -> Option<std::time::SystemTime> {
+	use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+
+	use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+	/// From 1601, where `FILETIME`s count from, to 1970.
+	const TO_UNIX: Duration = Duration::from_secs(11_644_473_600);
+	// SAFETY: opens a query-only handle; checked below.
+	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+	if process.is_null() {
+		return None;
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let process = unsafe { OwnedHandle::from_raw_handle(process) };
+	let since = Duration::from_nanos(created(process.as_raw_handle())?.saturating_mul(100));
+	std::time::UNIX_EPOCH
+		.checked_sub(TO_UNIX)?
+		.checked_add(since)
 }
 
 /// Makes this process the leader of a new session and of a new process group
@@ -276,6 +305,78 @@ pub fn in_new_session(command: &mut std::process::Command) -> &mut std::process:
 	// SAFETY: `new_session` is async-signal-safe and touches no memory of
 	// this process, so it may run between fork and exec.
 	unsafe { command.pre_exec(new_session) }
+}
+
+/// Starts `command` so that it outlives this process and the login it runs
+/// in: on Unix in a session of its own ([`in_new_session`]); on Windows with
+/// no console, out of this process's job where the job lets it go
+/// (`CREATE_BREAKAWAY_FROM_JOB`: an `ssh` session's job, which Windows
+/// OpenSSH closes with the session, ending everything still in it), else in
+/// it.
+///
+/// # Errors
+///
+/// The process could not be started.
+#[cfg(unix)]
+pub fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+	in_new_session(command).spawn()
+}
+
+/// Starts `command` so that it outlives this process and the login it runs
+/// in: on Unix in a session of its own ([`in_new_session`]); on Windows with
+/// no console, out of this process's job where the job lets it go
+/// (`CREATE_BREAKAWAY_FROM_JOB`: an `ssh` session's job, which Windows
+/// OpenSSH closes with the session, ending everything still in it), else in
+/// it. On Windows this process's own standard handles stop being
+/// inheritable first, so the child holds none of them (an `ssh` session's
+/// pipes) but those `command` hands it.
+///
+/// # Errors
+///
+/// The process could not be started.
+#[cfg(windows)]
+pub fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::process::Child> {
+	use std::os::windows::process::CommandExt as _;
+
+	use windows_sys::Win32::{
+		Foundation::ERROR_ACCESS_DENIED,
+		System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, DETACHED_PROCESS},
+	};
+	keep_std_handles();
+	// No new process group: its programs would start ignoring Ctrl+C.
+	let flags = DETACHED_PROCESS | CREATE_NO_WINDOW;
+	command.creation_flags(flags | CREATE_BREAKAWAY_FROM_JOB);
+	match command.spawn() {
+		// A job that forbids breaking away refuses the flag itself.
+		Err(error) if error.raw_os_error() == i32::try_from(ERROR_ACCESS_DENIED).ok() => {
+			command.creation_flags(flags);
+			command.spawn()
+		},
+		spawned => spawned,
+	}
+}
+
+/// Makes this process's standard handles ones its children do not inherit
+/// unasked: a child handed them (`Stdio::inherit`) gets copies of its own,
+/// but every child would otherwise inherit them besides its own standard
+/// handles, and a detached one would hold `ssh`'s pipes open after this
+/// process exits, so the session waiting for their end never ends.
+#[cfg(windows)]
+fn keep_std_handles() {
+	use windows_sys::Win32::{
+		Foundation::{HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation},
+		System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE},
+	};
+	for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+		// SAFETY: reads this process's handle table.
+		let handle = unsafe { GetStdHandle(which) };
+		if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+			continue;
+		}
+		// SAFETY: a handle this process holds; only its inherit flag changes.
+		// A failure (a pseudo console handle) leaves it as it was.
+		unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+	}
 }
 
 #[cfg(all(test, unix))]

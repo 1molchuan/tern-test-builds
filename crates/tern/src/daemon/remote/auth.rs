@@ -20,7 +20,7 @@ use std::{
 };
 
 use super::agent::{self, Agent};
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::sshkey::AuthorizedKey;
 use crate::sshkey::{self, Key, PrivateKey, PublicKey, Sshsig};
 
@@ -33,7 +33,7 @@ pub(super) const NAMESPACE: &str = "tern-auth@stencil.so";
 /// other option (`command=`, `from=`, `restrict`, `no-pty`,
 /// `cert-authority`, …) is ignored: Tern cannot honor it. The checks from
 /// here on are the server's, which iOS never runs.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const HARMLESS_OPTIONS: [&str; 10] = [
 	"no-port-forwarding",
 	"no-agent-forwarding",
@@ -318,7 +318,7 @@ fn key_file(path: &Path) -> io::Result<Credential> {
 }
 
 /// Why a proof was not accepted (logged; the client only hears "denied").
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reject {
 	/// The key is not in the user's `authorized_keys` (or only with options
@@ -334,7 +334,7 @@ pub(super) enum Reject {
 	Malformed,
 }
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl std::fmt::Display for Reject {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.write_str(match self {
@@ -349,14 +349,14 @@ impl std::fmt::Display for Reject {
 
 /// The keys in `authorized_keys` at `path` that may log in (entries with
 /// options Tern cannot honor left out); none when it is missing.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn authorized_keys(path: &Path) -> Vec<PublicKey> {
 	std::fs::read_to_string(path).map_or_else(|_| Vec::new(), |text| parse_authorized_keys(&text))
 }
 
 /// The keys in `authorized_keys` text that may log in (entries with options
 /// Tern cannot honor left out).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn parse_authorized_keys(text: &str) -> Vec<PublicKey> {
 	sshkey::authorized_keys(text)
 		.filter(honorable)
@@ -365,7 +365,7 @@ pub(super) fn parse_authorized_keys(text: &str) -> Vec<PublicKey> {
 }
 
 /// Whether every option on `entry` is one Tern honors by construction.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn honorable(entry: &AuthorizedKey) -> bool {
 	entry.options.iter().all(|opt| {
 		let name = opt.split('=').next().unwrap_or(opt).to_ascii_lowercase();
@@ -378,7 +378,7 @@ fn honorable(entry: &AuthorizedKey) -> bool {
 ///
 /// # Errors
 /// The first [`Reject`] that applies.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 #[tracing::instrument(level = "debug", skip_all, name = "remote_proof")]
 pub(super) fn verify(
 	offered: &PublicKey,

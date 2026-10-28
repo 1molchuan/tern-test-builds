@@ -22,6 +22,11 @@
 //! starts agents on demand ([`start_agent`]); other systems have no such
 //! agents.
 //!
+//! On Windows a login command ([`register_login_command`]) is such a `Run`
+//! value for a program and arguments known only at run time (an [`Agent`]'s
+//! are fixed): [`login_command`] reads it back as words,
+//! [`unregister_login_command`] removes it.
+//!
 //! # Example
 //! ```ignore
 //! const DAEMON: Agent = Agent::new("daemon", &["daemon"]);
@@ -30,6 +35,9 @@
 //! 	spawn_daemon_myself();
 //! }
 //! ```
+
+#[cfg(windows)]
+use std::path::Path;
 
 /// A helper process the system runs for the app from its bundle.
 ///
@@ -202,6 +210,46 @@ pub fn unregister_login_agent(agent: &Agent) -> Result<(), AgentError> {
 		let _ = agent;
 		Err(AgentError::Unavailable)
 	}
+}
+
+/// Has Explorer run `program` with `args` at each login, as value `label`
+/// under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (turning it
+/// back on if Task Manager turned it off): a login agent whose command is
+/// known only at run time. `program` loses a verbatim (`\\?\`) prefix,
+/// which the shell refuses; each word is quoted as the program will read
+/// it ([`login_command`] reads it back).
+///
+/// # Errors
+/// [`AgentError::Failed`] when `program` is no Unicode path, a word holds
+/// a NUL, or the registry refuses.
+#[cfg(windows)]
+pub fn register_login_command(
+	label: &str,
+	program: &Path,
+	args: &[&str],
+) -> Result<(), AgentError> {
+	crate::win::agent::register_command(label, program, args)
+}
+
+/// The words of login command `label` ([`register_login_command`]): its
+/// program first, then its arguments, as the program reads them. `None`
+/// when there is none; whether Task Manager turned it off is not asked.
+///
+/// # Errors
+/// [`AgentError::Failed`] when the registry cannot be read.
+#[cfg(windows)]
+pub fn login_command(label: &str) -> Result<Option<Vec<String>>, AgentError> {
+	crate::win::agent::command(label)
+}
+
+/// Removes login command `label` ([`register_login_command`]); a no-op when
+/// there is none.
+///
+/// # Errors
+/// [`AgentError::Failed`] when the registry refuses.
+#[cfg(windows)]
+pub fn unregister_login_command(label: &str) -> Result<(), AgentError> {
+	crate::win::agent::unregister_command(label)
 }
 
 /// Whether the system runs `agent` at login now.

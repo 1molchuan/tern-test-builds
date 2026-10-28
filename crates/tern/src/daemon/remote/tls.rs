@@ -15,17 +15,17 @@
 //! from an endpoint id ([`endpoint_fingerprint`]) and pinning one pins the
 //! other.
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use std::path::Path;
 use std::{io, sync::Arc, time::Duration};
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use noq::crypto::rustls::QuicServerConfig;
 use noq::{IdleTimeout, TransportConfig, VarInt, crypto::rustls::QuicClientConfig};
 use parking_lot::Mutex;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use rcgen::PublicKeyData as _;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{
 	DigitallySignedStruct, SignatureScheme,
@@ -66,13 +66,13 @@ const ED25519_SPKI: [u8; 12] =
 /// The DER of an Ed25519 PKCS#8 key from its algorithm to its seed: the
 /// algorithm identifier, then the private key's octet string holding the
 /// 32-byte seed's (RFC 8410; v1 and v2 documents alike).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 const ED25519_PKCS8_SEED: [u8; 11] =
 	[0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
 /// The server's identity: its key and certificate (the service side, which
 /// iOS never runs).
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) struct HostKey {
 	/// PKCS#8 DER of the Ed25519 key.
 	key:         Vec<u8>,
@@ -84,7 +84,7 @@ pub(super) struct HostKey {
 	seed:        [u8; 32],
 }
 
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 impl HostKey {
 	/// The host key in `dir`, generated (with its directory) on first run.
 	///
@@ -95,7 +95,8 @@ impl HostKey {
 	}
 
 	/// Loads an existing identity, or mixes fresh OS randomness with a boot
-	/// seed.
+	/// seed (a cloud machine's, which runs Unix).
+	#[cfg(unix)]
 	pub(super) fn load_or_create_seeded(dir: &Path, seed: &[u8; 32]) -> io::Result<Self> {
 		match std::fs::metadata(dir.join("host_key")) {
 			Ok(_) => return Self::load_or_create(dir),
@@ -107,6 +108,7 @@ impl HostKey {
 		Self::load_or_create_seeded_random(dir, seed, &random)
 	}
 
+	#[cfg(unix)]
 	fn load_or_create_seeded_random(
 		dir: &Path,
 		seed: &[u8; 32],
@@ -178,7 +180,7 @@ impl HostKey {
 }
 
 /// The 32-byte seed in the DER of an Ed25519 PKCS#8 key.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn seed(der: &[u8]) -> Option<[u8; 32]> {
 	let at = der
 		.windows(ED25519_PKCS8_SEED.len())
@@ -196,7 +198,7 @@ pub(super) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
 }
 
 /// Writes `bytes` to a new file only its owner can read.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	use std::io::Write as _;
 	let mut file = stencil_platform::fs::private_files()
@@ -255,7 +257,7 @@ pub(super) fn congestion() -> Arc<noq::congestion::CubicConfig> {
 ///
 /// # Errors
 /// When rustls rejects the key.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub(super) fn server_config(host: &HostKey, idle: Duration) -> io::Result<noq::ServerConfig> {
 	let tls_error = |e: rustls::Error| io::Error::other(e.to_string());
 	let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(host.key.clone()));

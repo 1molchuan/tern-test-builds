@@ -12,14 +12,18 @@
 //!    ([`SetupEvent::Failed`]'s `needs_terminal`).
 //! 2. **Inspect**: one `sh` script reports the system, the CPU, the C library,
 //!    a `tern` there and whether it runs, a Tern service already running, and
-//!    the tools the next steps use. That names the build target.
+//!    the tools the next steps use. That names the build target. A Windows host
+//!    (no `/bin/sh`, or a `uname` that says so) gets a PowerShell script
+//!    instead, answering the same.
 //! 3. **Install**, unless a `tern` there has what setting up takes (an older
 //!    one, the system's included, is left as it is): the build service's newest
 //!    build of that target (or Send to cloud's matching Linux architecture
 //!    override), which the host downloads with `curl` or `wget` and checks, or
 //!    else this machine downloads, checks and sends through `ssh`; unpacked
 //!    into `~/.local/share/tern/build` and linked as `~/.local/bin/tern`. Never
-//!    `sudo`.
+//!    `sudo`. On Windows it goes where the installer puts Tern and the updater
+//!    keeps it, `%LOCALAPPDATA%\Programs\Tern`, an entry in use set aside as
+//!    `.<name>.old-<stamp>` as the updater does.
 //! 4. **Service**: this device's key ([`crate::device`]) goes into
 //!    `~/.ssh/authorized_keys` once. Unless a Tern service already runs there,
 //!    `tern remote install --user` and systemd (lingering, so the service
@@ -27,8 +31,11 @@
 //!    the lingering manager at `/run/user/<uid>`) or launchd start one; with
 //!    neither, `tern remote serve --user` runs detached until the next reboot.
 //!    Logged in as root, that is root's own service, serving root alone. A
-//!    system service holds the port, so then nothing is started. `tern remote
-//!    host-key` says the service's key.
+//!    system service holds the port, so then nothing is started. On Windows the
+//!    key goes into `%USERPROFILE%\.ssh\authorized_keys`, and `tern remote
+//!    install --user` starts the user service (detached from the `ssh` session,
+//!    whose processes end with it) and has it start at every sign-in. `tern
+//!    remote host-key` says the service's key.
 //! 5. **Route**: that key, learned over SSH, is pinned for its endpoint id. UDP
 //!    8376 is probed at once on the host name `ssh` connects to (unless a
 //!    `ProxyCommand` or `ProxyJump` carries `ssh`: the name is then the
@@ -41,7 +48,12 @@
 //!
 //! Remote scripts are POSIX `sh` fed to `/bin/sh -s` (whatever the login
 //! shell), their values quoted into the script; they answer in `@key=value`
-//! lines, so what a login shell's startup files print is ignored.
+//! lines, so what a login shell's startup files print is ignored. Windows
+//! scripts are PowerShell fed the same way: the command `ssh` runs (in
+//! `cmd.exe` or PowerShell, whichever is the server's shell) is Windows
+//! PowerShell with an encoded bootstrap ([`BOOTSTRAP`]) that reads the
+//! script from standard input, so neither shell's quoting nor `cmd.exe`'s
+//! line limit applies.
 
 use std::{
 	env,
@@ -63,7 +75,10 @@ use flume::{Receiver, RecvTimeoutError};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
-use stencil_encoding::hex;
+use stencil_encoding::{
+	base64::{Engine as _, STANDARD},
+	hex,
+};
 use stencil_window::grammar::Grammar;
 
 use super::{
@@ -371,6 +386,315 @@ main() {
 	fi
 }
 main </dev/null
+"#;
+
+/// What the command `ssh` runs on a Windows host has Windows PowerShell run
+/// ([`encoded`]): reads standard input to its end as UTF-8 and runs it as
+/// a script, which answers on the same standard output and exits with its
+/// own status.
+const BOOTSTRAP: &str = "$i = [Console]::OpenStandardInput(); $m = New-Object IO.MemoryStream; \
+                         $i.CopyTo($m); & ([ScriptBlock]::Create((New-Object Text.UTF8Encoding \
+                         $false).GetString($m.ToArray())))";
+
+/// What every Windows script starts with, before its variables: errors
+/// stop it; `Say` answers a `@key=value` line in UTF-8 (a line break in
+/// the value a space); `Fail` answers `@error`, printing what `$cause` (an
+/// error record) says on standard error, and exits with `$code`; `Last`
+/// is a text's last line that is not blank; `Run` runs a program with
+/// `$arguments`, its standard input closed, for up to `$seconds`,
+/// answering its exit `Code` (`$null` when it did not run or end in time),
+/// `Out` and `Err`.
+const WIN_PRELUDE: &str = r#"$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$utf8 = New-Object Text.UTF8Encoding $false
+$answers = New-Object IO.StreamWriter -ArgumentList ([Console]::OpenStandardOutput()), $utf8
+$answers.AutoFlush = $true
+function Say($key, $value) {
+	$answers.Write("@$key=$("$value" -replace '[\r\n]+', ' ')`n")
+}
+function Fail($message, $code = 1, $cause = $null) {
+	if ($cause) {
+		[Console]::Error.WriteLine($cause.Exception.Message)
+	}
+	Say error $message
+	exit $code
+}
+function Last($text) {
+	@("$text" -split '\r?\n' | Where-Object { $_.Trim() }) | Select-Object -Last 1
+}
+function Run($exe, $arguments, $seconds) {
+	$ran = [pscustomobject]@{ Code = $null; Out = ''; Err = '' }
+	$info = New-Object Diagnostics.ProcessStartInfo
+	$info.FileName = $exe
+	$info.Arguments = $arguments
+	$info.UseShellExecute = $false
+	$info.CreateNoWindow = $true
+	$info.RedirectStandardInput = $true
+	$info.RedirectStandardOutput = $true
+	$info.RedirectStandardError = $true
+	$info.StandardOutputEncoding = $utf8
+	$info.StandardErrorEncoding = $utf8
+	try {
+		$process = [Diagnostics.Process]::Start($info)
+	} catch {
+		$ran.Err = $_.Exception.Message
+		return $ran
+	}
+	$process.StandardInput.Close()
+	$out = $process.StandardOutput.ReadToEndAsync()
+	$err = $process.StandardError.ReadToEndAsync()
+	if ($process.WaitForExit($seconds * 1000)) {
+		$ran.Code = $process.ExitCode
+	} else {
+		try { $process.Kill() } catch {}
+	}
+	# What the program started may hold its output open: read what came.
+	if ($out.Wait(2000)) {
+		$ran.Out = $out.Result
+	}
+	if ($err.Wait(2000)) {
+		$ran.Err = $err.Result
+	}
+	if ($null -eq $ran.Code) {
+		$ran.Err = "$($ran.Err)`n$exe $arguments didn't end within $seconds s"
+	}
+	$ran
+}
+"#;
+
+/// [`INSPECT`] for Windows: `@os=Windows`, the CPU as Windows names it
+/// (lowercase: `amd64`, `arm64`), the user, a `tern` (on `PATH`, else
+/// `tern.com` or `tern.exe` where the installer puts it) that counts as
+/// `INSPECT`'s does, else `@stale`; `@service=user` while the user
+/// service's control pipe (`\\.\pipe\tern-<user>-remote`) is there; the
+/// interfaces' addresses; PowerShell's own download and hash commands.
+const WIN_INSPECT: &str = r#"function Capable($tern) {
+	$key = Run $tern 'remote host-key --setup-probe' 5
+	if ("$($key.Out)`n$($key.Err)" -notmatch '(?m)^usage: tern remote host-key') {
+		return $false
+	}
+	$install = Run $tern 'remote install --setup-probe' 5
+	"$($install.Out)`n$($install.Err)".Contains('--user')
+}
+# A 32-bit PowerShell on 64-bit Windows says x86; the system's CPU is here.
+$arch = $env:PROCESSOR_ARCHITEW6432
+if (-not $arch) {
+	$arch = $env:PROCESSOR_ARCHITECTURE
+}
+Say os Windows
+Say arch ("$arch".ToLowerInvariant())
+Say user $env:USERNAME
+$candidates = @()
+$command = Get-Command tern -CommandType Application -ErrorAction SilentlyContinue |
+	Select-Object -First 1
+if ($command) {
+	$candidates += $command.Path
+}
+if ($env:LOCALAPPDATA) {
+	$programs = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'Tern'
+	$candidates += (Join-Path $programs 'tern.com'), (Join-Path $programs 'tern.exe')
+}
+# tern.com and tern.exe in one folder are one build: the first found speaks.
+$seen = @()
+$stale = $null
+foreach ($tern in $candidates) {
+	$folder = Split-Path -Parent $tern
+	if ($seen -contains $folder -or -not (Test-Path -LiteralPath $tern -PathType Leaf)) {
+		continue
+	}
+	$seen += $folder
+	$version = @((Run $tern '--version' 5).Out -split '\r?\n')[0].Trim()
+	if ($version -like 'tern *' -and (Capable $tern)) {
+		Say tern $tern
+		Say version $version
+		$stale = $null
+		break
+	}
+	if (-not $stale) {
+		$stale = $tern
+	}
+}
+if ($stale) {
+	Say stale $stale
+}
+$service = 'none'
+try {
+	$pipe = "tern-$($env:USERNAME)-remote"
+	$pipes = [IO.Directory]::GetFiles('\\.\pipe\')
+	if ($pipes | Where-Object { [IO.Path]::GetFileName($_) -eq $pipe }) {
+		$service = 'user'
+	}
+} catch {}
+Say service $service
+try {
+	foreach ($interface in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+		if ($interface.OperationalStatus -ne 'Up' -or $interface.NetworkInterfaceType -eq 'Loopback') {
+			continue
+		}
+		foreach ($unicast in $interface.GetIPProperties().UnicastAddresses) {
+			Say addr ($unicast.Address.ToString())
+		}
+	}
+} catch {}
+Say fetch Invoke-WebRequest
+Say hasher Get-FileHash
+"#;
+
+/// Takes the archive this machine sends on standard input into
+/// `%USERPROFILE%\.tern-setup.zip`, where [`WIN_INSTALL`] looks for it.
+const WIN_RECEIVE: &str = r#"$ErrorActionPreference = 'Stop'
+$file = [IO.File]::Create((Join-Path $HOME '.tern-setup.zip'))
+try {
+	[Console]::OpenStandardInput().CopyTo($file)
+} finally {
+	$file.Dispose()
+}
+"#;
+
+/// [`INSTALL`] for Windows: downloads `$url` (or takes the archive this
+/// machine sent), checks its SHA-256 `$sum`, unpacks it and moves the
+/// entries of its `tern` folder into `%LOCALAPPDATA%\Programs\Tern`, each
+/// one there first set aside as `.<name>.old-<stamp>` (a running program
+/// can be renamed, not replaced; the updater deletes what is set aside)
+/// and everything put back should a move fail. Answers `tern.com` (which
+/// runs commands and waits for them) as `@tern`.
+const WIN_INSTALL: &str = r#"$dir = Join-Path (Join-Path $env:LOCALAPPDATA 'Programs') 'Tern'
+$stamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+$work = Join-Path $dir ".setup-$stamp"
+try {
+	[void][IO.Directory]::CreateDirectory($work)
+} catch {
+	Fail "Couldn't create a folder in $dir" 1 $_
+}
+try {
+	$archive = Join-Path $work 'tern.zip'
+	if ($url) {
+		try {
+			# Older Windows PowerShell offers only TLS 1.0 and 1.1 by default.
+			[Net.ServicePointManager]::SecurityProtocol =
+				[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+			Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $archive
+		} catch {
+			Fail "Couldn't download Tern" 3 $_
+		}
+	} else {
+		try {
+			Move-Item -LiteralPath (Join-Path $HOME '.tern-setup.zip') -Destination $archive
+		} catch {
+			Fail 'The archive sent is missing' 1 $_
+		}
+	}
+	if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $sum) {
+		Fail "The downloaded Tern doesn't match its checksum"
+	}
+	try {
+		Add-Type -AssemblyName System.IO.Compression.FileSystem
+		[IO.Compression.ZipFile]::ExtractToDirectory($archive, $work)
+	} catch {
+		Fail "Couldn't unpack Tern" 1 $_
+	}
+	$new = Join-Path $work 'tern'
+	if (-not (Test-Path -LiteralPath (Join-Path $new 'tern.exe') -PathType Leaf)) {
+		Fail 'The archive has no tern\tern.exe'
+	}
+	$moves = @()
+	try {
+		foreach ($entry in @(Get-ChildItem -LiteralPath $new -Force)) {
+			$move = [pscustomobject]@{ To = (Join-Path $dir $entry.Name); Aside = $null; Placed = $false }
+			$moves += $move
+			if (Test-Path -LiteralPath $move.To) {
+				$aside = Join-Path $dir ".$($entry.Name).old-$stamp"
+				Move-Item -LiteralPath $move.To -Destination $aside
+				$move.Aside = $aside
+			}
+			Move-Item -LiteralPath $entry.FullName -Destination $move.To
+			$move.Placed = $true
+		}
+	} catch {
+		$cause = $_
+		foreach ($move in $moves) {
+			if ($move.Placed) {
+				Remove-Item -LiteralPath $move.To -Recurse -Force -ErrorAction SilentlyContinue
+			}
+			if ($move.Aside) {
+				Move-Item -LiteralPath $move.Aside -Destination $move.To -ErrorAction SilentlyContinue
+			}
+		}
+		Fail "Couldn't move Tern into $dir" 1 $cause
+	}
+	# What runs (the session daemon, a window) stays set aside.
+	foreach ($move in $moves) {
+		if ($move.Aside) {
+			Remove-Item -LiteralPath $move.Aside -Recurse -Force -ErrorAction SilentlyContinue
+		}
+	}
+	$tern = Join-Path $dir 'tern.com'
+	if (-not (Test-Path -LiteralPath $tern -PathType Leaf)) {
+		$tern = Join-Path $dir 'tern.exe'
+	}
+	Say tern $tern
+	Say version (@((Run $tern '--version' 30).Out -split '\r?\n')[0].Trim())
+} finally {
+	Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+"#;
+
+/// [`SERVICE`] for Windows: lets `$key` into
+/// `%USERPROFILE%\.ssh\authorized_keys` (the user service's), starts the
+/// user service with `$tern remote install --user` unless `$start` says it
+/// runs, and reports its host key.
+const WIN_SERVICE: &str = r#"$dir = Join-Path $env:USERPROFILE '.ssh'
+$keys = Join-Path $dir 'authorized_keys'
+# The same key may be in already with other options or another comment:
+# match its type and blob only.
+$words = $key.Trim() -split '\s+'
+$found = $false
+try {
+	if (Test-Path -LiteralPath $keys -PathType Leaf) {
+		foreach ($line in [IO.File]::ReadAllLines($keys)) {
+			$have = $line.Trim() -split '\s+'
+			for ($i = 0; $i -lt $have.Count - 1; $i++) {
+				if ($have[$i] -ceq $words[0] -and $have[$i + 1] -ceq $words[1]) {
+					$found = $true
+				}
+			}
+		}
+	}
+} catch {}
+if (-not $found) {
+	try {
+		[void][IO.Directory]::CreateDirectory($dir)
+		$text = "$key`n"
+		if (Test-Path -LiteralPath $keys -PathType Leaf) {
+			$bytes = [IO.File]::ReadAllBytes($keys)
+			if ($bytes.Length -gt 0 -and $bytes[-1] -ne 10) {
+				$text = "`n$text"
+			}
+		}
+		[IO.File]::AppendAllText($keys, $text, $utf8)
+		Say authorized 1
+	} catch {
+		Say unauthorized $keys
+	}
+}
+Say started $start
+if ($start -ne 'running') {
+	$ran = Run $tern 'remote install --user' 120
+	if ($ran.Code -ne 0) {
+		Fail "tern remote install --user failed: $(Last "$($ran.Out)`n$($ran.Err)")"
+	}
+	foreach ($line in ("$($ran.Out)`n$($ran.Err)" -split '\r?\n')) {
+		if ($line.StartsWith('WARNING: ')) {
+			Say warning ($line.Substring(9))
+		}
+	}
+}
+$ran = Run $tern 'remote host-key --user' 30
+if ($ran.Code -eq 0) {
+	Say hostkey ($ran.Out.Trim())
+} else {
+	Say hostkey-error (Last $ran.Err)
+}
 "#;
 
 /// What a setup needs besides the destination.
@@ -830,7 +1154,8 @@ enum Running {
 	None,
 	/// The system's (systemd unit or launchd daemon).
 	System,
-	/// The user's own (systemd user unit or launch agent).
+	/// The user's own (systemd user unit, launch agent, Windows' user
+	/// service).
 	User,
 	/// A `tern remote serve` of the user's outside any service manager.
 	Process,
@@ -846,12 +1171,13 @@ struct Tern {
 	version: String,
 }
 
-/// What [`INSPECT`] found.
+/// What [`INSPECT`] (or [`WIN_INSPECT`]) found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Report {
-	/// `uname -s`.
+	/// `uname -s`; `Windows` on Windows.
 	os:      String,
-	/// `uname -m`.
+	/// `uname -m`; on Windows the CPU as it names it, lowercase (`amd64`,
+	/// `arm64`).
 	arch:    String,
 	/// Whether the C library is musl (Linux).
 	musl:    bool,
@@ -860,7 +1186,8 @@ struct Report {
 	/// A `tern` there that will do.
 	tern:    Option<Tern>,
 	/// Where a `tern` too old (or broken) to use is, when no good one is:
-	/// left alone, a current one goes into `~/.local`.
+	/// left alone, a current one goes into `~/.local` (on Windows into
+	/// `%LOCALAPPDATA%\Programs\Tern`, replacing one there).
 	stale:   Option<String>,
 	/// A Tern service running there.
 	service: Running,
@@ -871,9 +1198,11 @@ struct Report {
 	logind:  bool,
 	/// Whether the user's systemd manager lingers (runs without a login).
 	linger:  bool,
-	/// `curl` or `wget`, whichever is there first.
+	/// `curl` or `wget`, whichever is there first (`Invoke-WebRequest` on
+	/// Windows).
 	fetch:   Option<String>,
-	/// `sha256sum` or `shasum`, whichever is there first.
+	/// `sha256sum` or `shasum`, whichever is there first (`Get-FileHash` on
+	/// Windows).
 	hasher:  Option<String>,
 	/// The host's own addresses, as its interfaces list them.
 	addrs:   Vec<IpAddr>,
@@ -936,6 +1265,8 @@ impl Report {
 			("Linux", _, true, true) => "linux-musl-x86_64",
 			("Darwin", true, ..) => "macos-arm64",
 			("Darwin", _, true, _) => "macos-x86_64",
+			("Windows", true, ..) => "windows-arm64",
+			("Windows", _, true, _) => "windows-x86_64",
 			_ => return Err(format!("Tern has no build for {} on {}", self.os, self.arch)),
 		})
 	}
@@ -944,6 +1275,11 @@ impl Report {
 	fn working(&self) -> Option<(&str, &str)> {
 		let tern = self.tern.as_ref()?;
 		Some((tern.path.as_str(), tern.version.as_str()))
+	}
+
+	/// Whether the host runs Windows (the Windows scripts answered).
+	fn windows(&self) -> bool {
+		self.os == "Windows"
 	}
 }
 
@@ -960,6 +1296,9 @@ enum Start {
 	Launchd,
 	/// `tern remote serve --user`, detached.
 	Detached,
+	/// Windows' user service, which `tern remote install --user` starts
+	/// and has start at every sign-in.
+	Windows,
 }
 
 impl Start {
@@ -969,6 +1308,7 @@ impl Start {
 		match report.service {
 			Running::System => Self::System,
 			Running::User | Running::Process => Self::Running,
+			Running::None if report.windows() => Self::Windows,
 			Running::None if report.os == "Darwin" => Self::Launchd,
 			Running::None if report.systemd || report.logind => Self::Systemd,
 			Running::None => Self::Detached,
@@ -983,12 +1323,13 @@ impl Start {
 			Self::Systemd => "systemd",
 			Self::Launchd => "launchd",
 			Self::Detached => "detached",
+			Self::Windows => "windows",
 		}
 	}
 
 	/// The start the script's `@started` names.
 	fn named(name: &str) -> Option<Self> {
-		[Self::Running, Self::System, Self::Systemd, Self::Launchd, Self::Detached]
+		[Self::Running, Self::System, Self::Systemd, Self::Launchd, Self::Detached, Self::Windows]
 			.into_iter()
 			.find(|start| start.name() == name)
 	}
@@ -1301,6 +1642,29 @@ impl<'a> Ssh<'a> {
 		self.run(step, "/bin/sh -s", Some(&mut bytes), on_pair)
 	}
 
+	/// Runs `body` there with Windows PowerShell ([`ps_text`]).
+	fn powershell(
+		&self,
+		step: SetupStep,
+		vars: &[(&str, &str)],
+		body: &str,
+		on_pair: &mut dyn FnMut(&str, &str),
+	) -> Result<Ran, Halt> {
+		let text = ps_text(vars, body);
+		let mut bytes = text.as_bytes();
+		self.run(step, &encoded(BOOTSTRAP), Some(&mut bytes), on_pair)
+	}
+
+	/// Runs the install script for `report`'s system with `vars`.
+	fn installer(&self, report: &Report, vars: &[(&str, &str)]) -> Result<Ran, Halt> {
+		let step = SetupStep::Install;
+		if report.windows() {
+			self.powershell(step, vars, WIN_INSTALL, &mut |_, _| {})
+		} else {
+			self.script(step, vars, INSTALL, &mut |_, _| {})
+		}
+	}
+
 	/// How `step` failed when its command `ran` did not succeed: the
 	/// script's own error with what was printed last, else `ssh`'s.
 	fn failure(&self, step: SetupStep, ran: &Ran) -> Halt {
@@ -1325,16 +1689,10 @@ impl<'a> Ssh<'a> {
 	fn inspect(&self, emit: &mut dyn FnMut(SetupEvent)) -> Result<Report, Halt> {
 		let _span = tracing::debug_span!("remote_setup_inspect").entered();
 		let step = SetupStep::Inspect;
-		let ran = self.script(step, &[], INSPECT, &mut |_, _| {})?;
+		let mut ran = self.script(step, &[], INSPECT, &mut |_, _| {})?;
 		let host = self.host();
 		if on_windows(ran.get("os"), &ran.stderr) {
-			return Err(Halt::failed(
-				step,
-				format!(
-					"{host} runs Windows, which can't host Tern sessions yet: set up a macOS or Linux \
-					 host instead"
-				),
-			));
+			ran = self.powershell(step, &[], WIN_INSPECT, &mut |_, _| {})?;
 		}
 		if !ran.status.success() || ran.get("os").is_none() {
 			return Err(self.failure(step, &ran));
@@ -1345,6 +1703,10 @@ impl<'a> Ssh<'a> {
 			(Some((path, version)), _) => {
 				emit(SetupEvent::Note(format!("{host}: {system}, Tern {version} at {path}")));
 			},
+			(None, Some(stale)) if report.windows() => emit(SetupEvent::Note(format!(
+				"{host}: {system}; the tern at {stale} is too old to set up with (a current one goes \
+				 into %LOCALAPPDATA%\\Programs\\Tern)"
+			))),
 			(None, Some(stale)) => emit(SetupEvent::Note(format!(
 				"{host}: {system}; the tern at {stale} is too old to set up with (it stays as it is; \
 				 a current one goes into ~/.local)"
@@ -1381,7 +1743,7 @@ impl<'a> Ssh<'a> {
 				("fetch", fetch),
 				("hasher", hasher),
 			];
-			let ran = self.script(step, &vars, INSTALL, &mut |_, _| {})?;
+			let ran = self.installer(report, &vars)?;
 			if ran.status.success() {
 				return Ok(installed(&ran, emit));
 			}
@@ -1394,19 +1756,23 @@ impl<'a> Ssh<'a> {
 			)));
 		}
 		emit(SetupEvent::Note(format!("Downloading {label}…")));
-		let archive = self.scratch.0.join("tern.tar.gz");
+		let (archive, send) = if report.windows() {
+			("tern.zip", encoded(WIN_RECEIVE))
+		} else {
+			("tern.tar.gz", format!("rm -f {STAGED}; cat > {STAGED}"))
+		};
+		let archive = self.scratch.0.join(archive);
 		download(&build, &archive, self.shared)?;
 		emit(SetupEvent::Note(format!("Sending it to {host}…")));
 		let mut file = File::open(&archive)
 			.map_err(|e| Halt::failed(step, format!("{}: {e}", archive.display())))?;
-		let send = format!("rm -f {STAGED}; cat > {STAGED}");
 		let ran = self.run(step, &send, Some(&mut file), &mut |_, _| {})?;
 		if !ran.status.success() {
 			return Err(self.failure(step, &ran));
 		}
 		let hasher = report.hasher.as_deref().unwrap_or_default();
 		let vars = [("url", ""), ("sum", build.sha256.as_str()), ("fetch", ""), ("hasher", hasher)];
-		let ran = self.script(step, &vars, INSTALL, &mut |_, _| {})?;
+		let ran = self.installer(report, &vars)?;
 		if !ran.status.success() {
 			return Err(self.failure(step, &ran));
 		}
@@ -1466,7 +1832,7 @@ impl<'a> Ssh<'a> {
 		let linger = if report.linger { "yes" } else { "no" };
 		let vars =
 			[("key", line.as_str()), ("tern", tern), ("start", start.name()), ("linger", linger)];
-		let ran = self.script(step, &vars, SERVICE, &mut |key, value| match key {
+		let mut on_pair = |key: &str, value: &str| match key {
 			"authorized" => {
 				emit(SetupEvent::Note(format!("Let this device's key into {host}")));
 			},
@@ -1480,7 +1846,12 @@ impl<'a> Ssh<'a> {
 				 refused (an administrator can run it for you)"
 			))),
 			_ => {},
-		})?;
+		};
+		let ran = if report.windows() {
+			self.powershell(step, &vars, WIN_SERVICE, &mut on_pair)?
+		} else {
+			self.script(step, &vars, SERVICE, &mut on_pair)?
+		};
 		if !ran.status.success() {
 			return Err(self.failure(step, &ran));
 		}
@@ -1503,6 +1874,10 @@ impl<'a> Ssh<'a> {
 			Start::Detached => format!(
 				"Started `tern remote serve --user` on {host}; with no service manager there, it \
 				 won't start again after a reboot"
+			),
+			Start::Windows => format!(
+				"Started Tern's service on {host}; it starts again when you sign in to Windows there, \
+				 whose firewall may keep UDP {DEFAULT_PORT} closed (Tern then reaches it over iroh)"
 			),
 		}));
 		if let Some(json) = ran.get("hostkey") {
@@ -1800,10 +2175,10 @@ fn last_line(text: &str) -> Option<&str> {
 		.map(|line| line.strip_prefix("ssh: ").unwrap_or(line))
 }
 
-/// Whether the host runs Windows, by its `uname -s` (`os`: Git Bash,
-/// MSYS2 or Cygwin as the SSH server's shell) or by what its shell printed
-/// (`stderr`): Microsoft's OpenSSH runs commands in `cmd.exe` or
-/// PowerShell, which have no `/bin/sh`.
+/// Whether the host runs Windows, so the Windows scripts set it up: by its
+/// `uname -s` (`os`: Git Bash, MSYS2 or Cygwin as the SSH server's shell)
+/// or by what its shell printed (`stderr`): Microsoft's OpenSSH runs
+/// commands in `cmd.exe` or PowerShell, which have no `/bin/sh`.
 fn on_windows(os: Option<&str>, stderr: &str) -> bool {
 	let lower = stderr.to_ascii_lowercase();
 	os.is_some_and(|os| {
@@ -1824,6 +2199,44 @@ fn on_windows(os: Option<&str>, stderr: &str) -> bool {
 /// `value` as one POSIX `sh` word.
 fn quote(value: &str) -> String {
 	format!("'{}'", value.replace('\'', r"'\''"))
+}
+
+/// `value` as one PowerShell single-quoted string: each quote doubled,
+/// the typographic single quotes PowerShell takes for `'` too.
+fn ps_quote(value: &str) -> String {
+	let mut out = String::with_capacity(value.len() + 2);
+	out.push('\'');
+	for c in value.chars() {
+		out.push(c);
+		if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+			out.push(c);
+		}
+	}
+	out.push('\'');
+	out
+}
+
+/// A Windows script to feed [`BOOTSTRAP`]: [`WIN_PRELUDE`], `vars` set
+/// (quoted), then `body`.
+fn ps_text(vars: &[(&str, &str)], body: &str) -> String {
+	let mut text = String::from(WIN_PRELUDE);
+	for (name, value) in vars {
+		let _ = writeln!(text, "${name} = {}", ps_quote(value));
+	}
+	text.push_str(body);
+	text
+}
+
+/// The command that has Windows PowerShell run `script`, whichever shell
+/// runs the command: `script` encoded (base64 of UTF-16LE), so the
+/// command has no quotes, spaces or characters either shell treats
+/// specially in it.
+fn encoded(script: &str) -> String {
+	let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+	format!(
+		"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+		STANDARD.encode(utf16)
+	)
 }
 
 /// `tern remote setup DESTINATION`: the setup on the command line, `ssh`
@@ -1981,6 +2394,9 @@ mod tests {
 		assert_eq!(target("@os=Linux\n@arch=amd64\n@libc=musl\n"), Ok("linux-musl-x86_64"));
 		assert_eq!(target("@os=Darwin\n@arch=arm64\n@libc=gnu\n"), Ok("macos-arm64"));
 		assert_eq!(target("@os=Darwin\n@arch=x86_64\n@libc=gnu\n"), Ok("macos-x86_64"));
+		assert_eq!(target("@os=Windows\n@arch=amd64\n"), Ok("windows-x86_64"));
+		assert_eq!(target("@os=Windows\n@arch=arm64\n"), Ok("windows-arm64"));
+		assert!(target("@os=Windows\n@arch=x86\n").is_err());
 		assert!(target("@os=Linux\n@arch=riscv64\n").is_err());
 		assert!(target("@os=FreeBSD\n@arch=amd64\n").is_err());
 	}
@@ -2006,6 +2422,75 @@ mod tests {
 	}
 
 	#[test]
+	fn windows_reports_name_the_tern_service_and_addresses() {
+		let got = report(
+			&[
+				"Windows PowerShell",
+				"@os=Windows",
+				"@arch=amd64",
+				"@user=can",
+				r"@tern=C:\Users\can\AppData\Local\Programs\Tern\tern.com",
+				"@version=tern 0.6.0 (abc1234)",
+				"@service=user",
+				"@addr=192.168.1.20",
+				"@addr=fe80::1%12",
+				"@fetch=Invoke-WebRequest",
+				"@hasher=Get-FileHash",
+			]
+			.join("\n"),
+		);
+		assert!(got.windows());
+		assert_eq!(got.target(), Ok("windows-x86_64"));
+		assert_eq!(
+			got.working(),
+			Some((r"C:\Users\can\AppData\Local\Programs\Tern\tern.com", "0.6.0 (abc1234)"))
+		);
+		assert_eq!(got.user, "can");
+		assert_eq!(got.addrs, [
+			"192.168.1.20".parse::<IpAddr>().unwrap(),
+			"fe80::1".parse().unwrap()
+		]);
+		assert_eq!(Start::plan(&got), Start::Running);
+		let fresh = report("@os=Windows\n@arch=arm64\n@stale=C:\\tern\\tern.exe\n@service=none\n");
+		assert_eq!((fresh.working(), fresh.stale.as_deref()), (None, Some(r"C:\tern\tern.exe")));
+		assert_eq!(Start::plan(&fresh), Start::Windows);
+		assert_eq!(Start::named(Start::Windows.name()), Some(Start::Windows));
+	}
+
+	#[test]
+	fn powershell_literals_double_every_quote_it_takes() {
+		assert_eq!(ps_quote("plain"), "'plain'");
+		assert_eq!(ps_quote(""), "''");
+		assert_eq!(ps_quote("it's $HOME `n"), "'it''s $HOME `n'");
+		assert_eq!(ps_quote("a\u{2019}b\u{2018}c"), "'a\u{2019}\u{2019}b\u{2018}\u{2018}c'");
+		let text = ps_text(&[("url", "https://x/y?a='1'"), ("sum", "ab")], "Say done 1\n");
+		assert!(text.starts_with(WIN_PRELUDE));
+		assert!(text.ends_with("$url = 'https://x/y?a=''1'''\n$sum = 'ab'\nSay done 1\n"));
+	}
+
+	#[test]
+	fn the_powershell_command_decodes_to_its_script() {
+		let command = encoded(BOOTSTRAP);
+		let encoded = command
+			.strip_prefix(
+				"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ",
+			)
+			.expect("the command");
+		assert!(
+			encoded
+				.bytes()
+				.all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+		);
+		let bytes = STANDARD.decode(encoded).expect("base64");
+		let units: Vec<u16> = bytes
+			.chunks_exact(2)
+			.map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+			.collect();
+		assert_eq!(String::from_utf16(&units).as_deref(), Ok(BOOTSTRAP));
+		assert!(BOOTSTRAP.contains("Text.UTF8Encoding $false"));
+	}
+
+	#[test]
 	fn windows_hosts_are_told_by_their_shell_or_uname() {
 		let cmd = "'/bin/sh' is not recognized as an internal or external command,\r\noperable \
 		           program or batch file.\r\n";
@@ -2018,6 +2503,7 @@ mod tests {
 		assert!(on_windows(None, pwsh));
 		assert!(on_windows(Some("MINGW64_NT-10.0-22631"), ""));
 		assert!(on_windows(Some("CYGWIN_NT-10.0"), ""));
+		assert!(on_windows(Some("Windows_NT"), ""));
 		assert!(!on_windows(Some("Linux"), ""));
 		assert!(!on_windows(None, "sh: 1: uname: not found\n"));
 	}

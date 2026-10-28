@@ -520,7 +520,7 @@ pub(super) fn executable() -> Result<PathBuf, HostError> {
 
 /// `path` without a verbatim (`\\?\`) prefix, which `ShellExecuteEx` (how
 /// browsers hand a link to its handler) refuses.
-fn shell_path(path: &Path) -> Result<PathBuf, HostError> {
+pub(super) fn shell_path(path: &Path) -> Result<PathBuf, HostError> {
 	let mut components = path.components();
 	let Some(Component::Prefix(prefix)) = components.next() else {
 		return Ok(path.to_path_buf());
@@ -596,7 +596,7 @@ pub(super) fn quote(argument: &str) -> String {
 
 /// The text of a string value (lossy, without trailing NULs); empty for
 /// other types.
-fn text(raw: &Raw) -> String {
+pub(super) fn text(raw: &Raw) -> String {
 	if !matches!(raw.kind, REG_SZ | REG_EXPAND_SZ) {
 		return String::new();
 	}

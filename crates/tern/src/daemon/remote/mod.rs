@@ -11,22 +11,28 @@
 //! windows (on several machines) live in one session.
 //!
 //! Two modes:
-//! - **System** (root, from launchd or systemd; `tern remote install`
-//!   ([`install`]) writes the unit, `/etc/pam.d/tern` and, in the state
-//!   directory (`/etc/tern` or `--state-dir`, root's alone), the host key and
-//!   the policy `access.toml` with a rule per `--allow USER` (nobody otherwise:
-//!   a login needs both the key in the user's `authorized_keys` and a rule),
-//!   and `tern remote update` ([`update`]) later installs the newest build and
-//!   restarts it, each user's daemon following in place): every connection is a
-//!   real login ([`login`]) — PAM account and session, the user's groups, uid
-//!   and gid, a `utmpx` entry so it shows in `who`, the login environment and
-//!   PAM's per-user limits — before the user's daemon is found or started as
-//!   that user.
+//! - **System** (Unix only: root, from launchd or systemd; `tern remote
+//!   install` ([`install`]) writes the unit, `/etc/pam.d/tern` and, in the
+//!   state directory (`/etc/tern` or `--state-dir`, root's alone), the host key
+//!   and the policy `access.toml` with a rule per `--allow USER` (nobody
+//!   otherwise: a login needs both the key in the user's `authorized_keys` and
+//!   a rule), and `tern remote update` ([`update`]) later installs the newest
+//!   build and restarts it, each user's daemon following in place): every
+//!   connection is a real login ([`login`]) — PAM account and session, the
+//!   user's groups, uid and gid, a `utmpx` entry so it shows in `who`, the
+//!   login environment and PAM's per-user limits — before the user's daemon is
+//!   found or started as that user.
 //! - **User** (`tern remote serve --user`; `tern remote install --user` writes
 //!   a systemd user unit or launch agent for it): serves only the invoking
 //!   user's own daemon (root's, run by root); no login switching. Its default
 //!   policy lets the keys in `~/.ssh/authorized_keys` in (and nothing else);
-//!   its host key lives in Tern's config directory (or `--state-dir`).
+//!   its host key lives in Tern's config directory (or `--state-dir`). A
+//!   Windows host has this mode alone (`serve`, `install` and `host-key` take
+//!   `--user` as given): `tern remote install` registers the service to start
+//!   at sign-in (an `HKCU` `Run` value) and starts it at once, out of the `ssh`
+//!   session's job when set up over `ssh`; while it runs it holds a named pipe
+//!   (`control`) through which Tern finds, stops and restarts it, as launchd
+//!   and systemd do elsewhere.
 //!
 //! `tern remote setup [user@]HOST` and the Add remote host dialog ([`Setup`])
 //! do all of that from the client over the system's `ssh`: install Tern in
@@ -200,7 +206,9 @@
 //! - **Other local users**: a session daemon's socket is `0600` in a directory
 //!   created `0700`, and the daemon drops every connection whose peer is
 //!   neither its user nor root — another user (or a remote client logged in as
-//!   one) gets no panes, listings or identities.
+//!   one) gets no panes, listings or identities. On Windows the daemon's pipe
+//!   (and the service's) grants the user's SID alone, and the service talks to
+//!   a pipe only once its server runs as the same user.
 //! - **Skipped or forged identity stamps**: the proxy forwards nothing before
 //!   the client's hello and stamps it with the verified chain; the daemon
 //!   itself acts on nothing but a hello (and `Whoami`) before one.
@@ -274,17 +282,21 @@ mod client;
 mod conn;
 #[cfg(not(target_arch = "wasm32"))]
 mod discover;
-// The service's side of the doctor is Unix-only like the service; an iOS
-// app has no command line.
+// The doctor checks the service's side where it serves (the system
+// service's on Unix alone); an iOS app has no command line.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod doctor;
-// The service side (logins, PAM, utmpx, the access policy) serves from a
-// Unix host; an iOS app or a Windows machine is only ever a client.
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+// The service side serves from a desktop host: a user's own service
+// anywhere, the system service (logins, PAM, utmpx) from a Unix host alone;
+// an iOS app is only ever a client.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod install;
+// What a Windows user service has for launchd and systemd.
+#[cfg(windows)]
+mod control;
 #[cfg(not(target_arch = "wasm32"))]
 mod known;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod limit;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod login;
@@ -296,11 +308,11 @@ mod overlay;
 pub mod pair;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod pam;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod proto;
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod serve;
 // Also what the daemon's socket directory is held to (`transport`).
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
@@ -319,7 +331,7 @@ mod tls;
 pub(crate) fn endpoint_fingerprint(id: &[u8; 32]) -> String {
 	tls::endpoint_fingerprint(id)
 }
-#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod update;
 // Updating a host resolves its build with this machine's Stencil sign-in.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -350,7 +362,7 @@ pub use ssh_config::ssh_hosts;
 pub use upgrade::{HostUpdate, UpdateEvent};
 
 /// `tern remote SUBCOMMAND …`: the network service and its tools (on iOS
-/// and Windows only the tools).
+/// only the tools).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() -> ExitCode {
 	let args: Vec<String> = std::env::args().skip(2).collect();
@@ -375,23 +387,16 @@ pub fn main() -> ExitCode {
 		"update" if !rest.is_empty() => upgrade::main(rest),
 		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"boot" => boot::main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"serve" => serve::main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"host-key" => serve::host_key_main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"install" => install::main(rest),
-		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"update" => update::main(rest),
 		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"login" => login::main(rest),
-		// Hosting (the service, its key and units, logins) is Unix-only:
-		// say so rather than print the usage.
-		#[cfg(windows)]
-		"serve" | "host-key" | "install" | "update" | "login" | "boot" => {
-			eprintln!("tern remote {command}: {WINDOWS_HOSTING}");
-			ExitCode::from(2)
-		},
 		"trust" => trust_main(rest),
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"setup" => setup::main(rest),
@@ -413,11 +418,17 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		_ => {
+			// A Windows host has no system service: it serves the user who
+			// runs it, `--user` or not.
 			#[cfg(windows)]
 			eprintln!(
-				"usage: tern remote trust HOST FINGERPRINT\n       tern remote setup \
-				 [user@]HOST[:SSH-PORT]\n       tern remote update HOST\n       tern remote doctor \
-				 [user@]HOST\n       tern remote hosts | discover\n\n{WINDOWS_HOSTING}"
+				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
+				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
+				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust HOST \
+				 FINGERPRINT\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern remote \
+				 doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] [--authorized-keys \
+				 FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | discover"
 			);
 			#[cfg(not(windows))]
 			eprintln!(
@@ -434,13 +445,6 @@ pub fn main() -> ExitCode {
 		},
 	}
 }
-
-/// Why `tern remote serve` and the rest of the host's side (and Connect
-/// from mobile) do nothing on Windows.
-#[cfg(not(any(unix, target_arch = "wasm32")))]
-pub(crate) const WINDOWS_HOSTING: &str = "hosting isn't supported on Windows yet: this machine \
-                                          can connect to macOS and Linux hosts, but phones and \
-                                          other computers can't connect to it";
 
 /// Makes this process's secret store the one Tern's windows use: the same
 /// app identity first, which names the store.
@@ -499,7 +503,8 @@ pub(super) fn tailnet_identity(
 	let who = tailscale::whois(peer).map_err(|e| format!("tailscale whois: {e}"))?;
 	let account = stencil_platform::user::Account::current()
 		.ok_or("this user has no password database entry")?;
-	if !policy.allows(Method::Tailscale, &who.principal, &account.name, account.uid) {
+	let privilege = policy::Privilege::of(account.uid);
+	if !policy.allows(Method::Tailscale, &who.principal, &account.name, privilege) {
 		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
 	}
 	let from = peer.ip().to_canonical().to_string();

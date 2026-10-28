@@ -26,6 +26,14 @@
 //!   ([`enable_user`]) runs the unit's command itself, detached, until the next
 //!   reboot.
 //!
+//! A Windows host has the user service alone (`--user` is implied; `--allow`
+//! and `--prefix` are refused): a value `so.stencil.tern.remote` under the
+//! user's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` runs `tern
+//! remote serve --user --state-dir DIR` at each sign-in, and `tern remote
+//! install` (or [`enable_user`]) starts it at once, detached and out of an
+//! `ssh` session's job, since Windows has no service manager to ask. The
+//! service's pipe (`control`) says whether it runs, and stops it.
+//!
 //! The service carries the proxy variables (`HTTPS_PROXY`, `NO_PROXY`, …)
 //! set when it is installed, which iroh's relay may need: a service manager
 //! does not pass the installing shell's environment on (`sudo` drops them
@@ -37,11 +45,14 @@
 //! before installing; which PAM profile it gets still follows this host's
 //! PAM stacks (in `/etc/pam.d`), not the prefix's.
 
+#[cfg(unix)]
 use std::{
 	fmt::Write as _,
-	fs,
 	io::{self, IsTerminal as _},
 	os::unix::fs::MetadataExt as _,
+};
+use std::{
+	fs,
 	path::{Path, PathBuf},
 	process::{Command, ExitCode, Stdio},
 	thread,
@@ -51,38 +62,56 @@ use std::{
 use stencil_platform::user::{self, Account};
 use stencil_thread::{Builder, Qos};
 
-use super::{
-	policy::{self, Policy},
-	serve,
-	tls::HostKey,
-};
+#[cfg(unix)]
+use super::policy::{self, Policy, Privilege};
+use super::{serve, tls::HostKey};
+#[cfg(unix)]
 use crate::daemon::identity::Method;
 
 /// The system's systemd unit.
+#[cfg(unix)]
 const UNIT: &str = include_str!("../../../dist/tern-remote.service");
 /// The user's systemd unit.
+#[cfg(unix)]
 const USER_UNIT: &str = include_str!("../../../dist/tern-remote-user.service");
 /// The launchd daemon or agent.
+#[cfg(unix)]
 const PLIST: &str = include_str!("../../../dist/so.stencil.tern.remote.plist");
 /// `/etc/pam.d/tern` for macOS.
+#[cfg(unix)]
 const PAM_MACOS: &str = include_str!("../../../dist/pam.d/tern-macos");
 /// `/etc/pam.d/tern` for Debian-style Linux (`common-*` stacks).
+#[cfg(unix)]
 const PAM_DEBIAN: &str = include_str!("../../../dist/pam.d/tern-debian");
 /// `/etc/pam.d/tern` for Red Hat-style Linux (`password-auth`).
+#[cfg(unix)]
 const PAM_REDHAT: &str = include_str!("../../../dist/pam.d/tern-redhat");
 /// The policy's explanation and commented examples (allowing nobody).
+#[cfg(unix)]
 const ACCESS: &str = include_str!("../../../dist/access.toml");
 /// The systemd unit's name, system or user (`tern remote update` restarts
 /// it).
+#[cfg(unix)]
 pub(super) const SYSTEMD_UNIT: &str = "tern-remote.service";
 /// The launchd job's label, daemon or agent (`tern remote update` restarts
 /// it).
 pub(super) const LAUNCHD_LABEL: &str = "so.stencil.tern.remote";
+/// Where Windows keeps the commands it runs at each sign-in (Task
+/// Manager's Startup apps), for people.
+#[cfg(windows)]
+pub(super) const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+/// The user service's value under [`RUN_KEY`]: the launchd job's label, as
+/// Tern's login agent's is `so.stencil.tern.login` there.
+#[cfg(windows)]
+pub(super) const RUN_VALUE: &str = LAUNCHD_LABEL;
 /// The PAM profile, relative to `/`.
+#[cfg(unix)]
 pub(super) const PAM_PATH: &str = "etc/pam.d/tern";
 /// The system's systemd unit, relative to `/`.
+#[cfg(unix)]
 pub(super) const SYSTEMD_UNIT_PATH: &str = "etc/systemd/system/tern-remote.service";
 /// The launchd daemon, relative to `/`.
+#[cfg(unix)]
 pub(super) const LAUNCHD_PLIST_PATH: &str = "Library/LaunchDaemons/so.stencil.tern.remote.plist";
 /// The proxy variables the service gets as they were at install time (and
 /// passes on to each login, [`super::login`]).
@@ -97,8 +126,11 @@ pub(super) const PROXY_VARS: [&str; 8] = [
 	"no_proxy",
 ];
 /// The usage line.
-const USAGE: &str =
-	"usage: tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow USER]...";
+const USAGE: &str = if cfg!(windows) {
+	"usage: tern remote install [--user] [--state-dir DIR]"
+} else {
+	"usage: tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow USER]..."
+};
 /// What a user service run detached ([`start_detached`]) printed since it
 /// started, in Tern's state directory (where `tern remote setup` logs one).
 const DETACHED_LOG: &str = "remote.log";
@@ -110,6 +142,7 @@ const DETACHED_GRACE: Duration = Duration::from_secs(1);
 const DETACHED_TICK: Duration = Duration::from_millis(50);
 
 /// One file to install.
+#[cfg(unix)]
 struct File {
 	/// Where (absolute; below the prefix when there is one).
 	path: PathBuf,
@@ -120,6 +153,7 @@ struct File {
 }
 
 /// The service being installed.
+#[cfg(unix)]
 struct Service<'a> {
 	/// The program it runs.
 	exe:   &'a Path,
@@ -139,6 +173,7 @@ struct Service<'a> {
 /// Where a user's service is installed: [`SYSTEMD_UNIT`] in
 /// `~/.config/systemd/user`, on macOS [`LAUNCHD_LABEL`] (`.plist`) in
 /// `~/Library/LaunchAgents`.
+#[cfg(unix)]
 pub(super) fn user_service_path(home: &Path) -> PathBuf {
 	if cfg!(target_os = "macos") {
 		home
@@ -162,6 +197,7 @@ pub(super) struct Installed {
 
 /// The installed service: the invoking user's own when `user`, else the
 /// system's (`None`: not installed, or unreadable).
+#[cfg(unix)]
 pub(super) fn installed(user: bool) -> Option<Installed> {
 	let path = if user {
 		user_service_path(&Account::current()?.home)
@@ -173,10 +209,34 @@ pub(super) fn installed(user: bool) -> Option<Installed> {
 	Some(installed_in(&fs::read_to_string(path).ok()?))
 }
 
+/// The installed service: with `user`, the invoking user's own, as its
+/// sign-in entry ([`RUN_VALUE`]) runs it; Windows has no system service
+/// (`None`: not installed, or unreadable).
+#[cfg(windows)]
+pub(super) fn installed(user: bool) -> Option<Installed> {
+	user
+		.then(sign_in_command)
+		.flatten()
+		.map(|words| installed_from(&words))
+}
+
+/// The words of this user's service's sign-in entry ([`RUN_VALUE`]): its
+/// program, then its arguments (`None`: not installed, or unreadable).
+#[cfg(windows)]
+pub(super) fn sign_in_command() -> Option<Vec<String>> {
+	stencil_platform::login_command(RUN_VALUE).ok().flatten()
+}
+
 /// The service a unit or property list (`text`, as [`files`] writes them)
 /// runs.
+#[cfg(unix)]
 fn installed_in(text: &str) -> Installed {
-	let words = service_words(text);
+	installed_from(&service_words(text))
+}
+
+/// The service a command line (`words`: the program, then its arguments)
+/// runs.
+fn installed_from(words: &[String]) -> Installed {
 	let state_dir = words
 		.iter()
 		.position(|w| w == "--state-dir")
@@ -187,6 +247,7 @@ fn installed_in(text: &str) -> Installed {
 
 /// The words of a unit's `ExecStart=`, else a plist's strings (its
 /// `ProgramArguments` among them).
+#[cfg(unix)]
 fn service_words(text: &str) -> Vec<String> {
 	if let Some(exec) = text.lines().find_map(|l| l.strip_prefix("ExecStart=")) {
 		return systemd_words(exec);
@@ -203,6 +264,7 @@ fn service_words(text: &str) -> Vec<String> {
 
 /// The files for `service` on this system; `host` is the root of the
 /// system whose PAM stacks the profile uses (`/`).
+#[cfg(unix)]
 fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 	let mut args = Vec::new();
 	if service.pass {
@@ -248,6 +310,7 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 }
 
 /// `template` (a systemd unit) for `service`, run with `args`.
+#[cfg(unix)]
 fn unit(template: &str, service: &Service<'_>, args: &[String]) -> String {
 	let args = args.iter().fold(String::new(), |mut out, a| {
 		let _ = write!(out, " {}", systemd_quote(a, true));
@@ -264,6 +327,7 @@ fn unit(template: &str, service: &Service<'_>, args: &[String]) -> String {
 }
 
 /// The launchd plist for `service`, run with `args`, logging to `log`.
+#[cfg(unix)]
 fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 	let string = |s: &str| format!("<string>{}</string>", xml_escape(s));
 	let args = args.iter().fold(String::new(), |mut out, a| {
@@ -288,6 +352,7 @@ fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 
 /// The policy to install: [`ACCESS`] and an active rule per user in
 /// `allow`.
+#[cfg(unix)]
 fn policy_text(allow: &[String]) -> String {
 	let mut text = String::from(ACCESS);
 	for user in allow {
@@ -299,6 +364,7 @@ fn policy_text(allow: &[String]) -> String {
 
 /// The rule letting the keys in `user`'s own `authorized_keys` log in as
 /// them; `ours` says `tern remote install` wrote it.
+#[cfg(unix)]
 fn rule(user: &str, ours: bool) -> String {
 	let what = if user == "*" {
 		String::from("Keys in a user's own ~/.ssh/authorized_keys log in as that user (not root).")
@@ -317,6 +383,7 @@ fn rule(user: &str, ours: bool) -> String {
 }
 
 /// `s` as a TOML basic string.
+#[cfg(unix)]
 fn toml_string(s: &str) -> String {
 	let mut out = String::from("\"");
 	for c in s.chars() {
@@ -332,6 +399,7 @@ fn toml_string(s: &str) -> String {
 /// `s` as one word of a systemd command line (`exec`) or an `Environment=`
 /// assignment: quoted when it has to be, with `%` doubled (no specifiers)
 /// and on a command line `$` (no variables).
+#[cfg(unix)]
 fn systemd_quote(s: &str, exec: bool) -> String {
 	let escaped = s
 		.replace('\\', "\\\\")
@@ -355,6 +423,7 @@ fn systemd_quote(s: &str, exec: bool) -> String {
 }
 
 /// The words of a command line [`systemd_quote`] wrote.
+#[cfg(unix)]
 fn systemd_words(line: &str) -> Vec<String> {
 	let mut words = Vec::new();
 	let mut chars = line.chars().peekable();
@@ -385,6 +454,7 @@ fn systemd_words(line: &str) -> Vec<String> {
 }
 
 /// `s` escaped for XML text.
+#[cfg(unix)]
 fn xml_escape(s: &str) -> String {
 	s.replace('&', "&amp;")
 		.replace('<', "&lt;")
@@ -393,6 +463,7 @@ fn xml_escape(s: &str) -> String {
 }
 
 /// [`xml_escape`] undone.
+#[cfg(unix)]
 fn xml_unescape(s: &str) -> String {
 	s.replace("&quot;", "\"")
 		.replace("&gt;", ">")
@@ -402,6 +473,7 @@ fn xml_unescape(s: &str) -> String {
 
 /// The Linux PAM profile for the system rooted at `host`: Debian's
 /// `common-*` stacks where it has them, else Red Hat's `password-auth`.
+#[cfg(unix)]
 fn linux_pam(host: &Path) -> &'static str {
 	if host.join("etc/pam.d/common-account").exists() {
 		PAM_DEBIAN
@@ -411,11 +483,13 @@ fn linux_pam(host: &Path) -> &'static str {
 }
 
 /// `path` below `prefix`.
+#[cfg(unix)]
 fn under(prefix: &Path, path: &Path) -> PathBuf {
 	prefix.join(path.strip_prefix("/").unwrap_or(path))
 }
 
 /// Writes `file` under `prefix` unless it exists; whether it wrote it.
+#[cfg(unix)]
 fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 	use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
 	let path = under(prefix, &file.path);
@@ -473,16 +547,31 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			other => return Err(format!("unknown argument {other}")),
 		}
 	}
+	// Windows hosts have the user service alone, registered rather than
+	// written to files.
+	if cfg!(windows) {
+		out.user = true;
+		if out.prefix.is_some() {
+			return Err(String::from(
+				"--prefix stages the files of a service; on Windows the service is a sign-in entry in \
+				 the registry, with no files to stage",
+			));
+		}
+	}
 	if out.user && !out.allow.is_empty() {
-		return Err(String::from(
+		return Err(String::from(if cfg!(windows) {
+			"--allow is for the system service, which Windows hosts don't have: the service serves \
+			 only you, to the keys in your own %USERPROFILE%\\.ssh\\authorized_keys"
+		} else {
 			"--allow is for the system service; --user serves only you, to the keys in your own \
-			 ~/.ssh/authorized_keys",
-		));
+			 ~/.ssh/authorized_keys"
+		}));
 	}
 	Ok(out)
 }
 
 /// The user who ran `sudo`, unless it was root.
+#[cfg(unix)]
 fn sudo_user() -> Option<String> {
 	std::env::var("SUDO_USER")
 		.ok()
@@ -491,6 +580,7 @@ fn sudo_user() -> Option<String> {
 
 /// Asks on the terminal whether `user`'s own keys may log in as them
 /// (the answer defaults to yes).
+#[cfg(unix)]
 fn ask(user: &str) -> bool {
 	eprint!(
 		"Tern logins need a rule in access.toml as well as the key in authorized_keys.\nLet the \
@@ -505,13 +595,24 @@ fn ask(user: &str) -> bool {
 
 /// Whether `policy` lets some key act as `user` (any key in their
 /// `authorized_keys`, as `--allow` means).
+#[cfg(unix)]
 fn admits(policy: &Policy, user: &str) -> bool {
-	let uid = Account::lookup(user).map_or_else(|| libc::uid_t::from(user != "root"), |a| a.uid);
-	policy.allows(Method::SshKey, "SHA256:tern-install", user, uid)
+	let privilege = Account::lookup(user).map_or_else(
+		|| {
+			if user == "root" {
+				Privilege::Root
+			} else {
+				Privilege::User
+			}
+		},
+		|a| Privilege::of(a.uid),
+	);
+	policy.allows(Method::SshKey, "SHA256:tern-install", user, privilege)
 }
 
 /// The loud note that `access` lets nobody in, with the rule letting
 /// `example`'s keys in.
+#[cfg(unix)]
 fn nobody_warning(access: &Path, example: &str) -> String {
 	format!(
 		"\nWARNING: {} allows nobody: every login will be refused, even with the client's key in \
@@ -523,6 +624,7 @@ fn nobody_warning(access: &Path, example: &str) -> String {
 }
 
 /// `text` indented two spaces.
+#[cfg(unix)]
 fn indent(text: &str) -> String {
 	text.lines().fold(String::new(), |mut out, l| {
 		let _ = writeln!(out, "  {l}");
@@ -541,8 +643,25 @@ fn proxy_env() -> Vec<(String, String)> {
 		.collect()
 }
 
+/// Makes the host key in `keys` unless there is one, and prints its
+/// fingerprint and the endpoint id clients reach the host by.
+///
+/// # Errors
+/// The key could not be read or made.
+fn show_host_key(keys: &Path) -> Result<(), String> {
+	let host = HostKey::load_or_create(keys).map_err(|e| format!("host key: {e}"))?;
+	println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
+	println!(
+		"endpoint id {} (clients reach [user@]<endpoint id> over iroh from anywhere, no inbound UDP \
+		 needed)",
+		host.secret_key().public()
+	);
+	Ok(())
+}
+
 /// `tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow
 /// USER]…`.
+#[cfg(unix)]
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let _span = tracing::debug_span!("remote_install").entered();
 	let fail = |message: &str| {
@@ -614,17 +733,8 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Err(error) => return fail(&format!("{}: {error}", path.display())),
 		}
 	}
-	let keys = under(&prefix, &state);
-	match HostKey::load_or_create(&keys) {
-		Ok(host) => {
-			println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
-			println!(
-				"endpoint id {} (clients reach [user@]<endpoint id> over iroh from anywhere, no \
-				 inbound UDP needed)",
-				host.secret_key().public()
-			);
-		},
-		Err(error) => return fail(&format!("host key: {error}")),
+	if let Err(why) = show_host_key(&under(&prefix, &state)) {
+		return fail(&why);
 	}
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
@@ -638,8 +748,93 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	ExitCode::SUCCESS
 }
 
+/// `tern remote install [--user] [--state-dir DIR]` on Windows: registers
+/// this user's service to start at sign-in ([`register`]), makes its host
+/// key and starts it now ([`start_detached`]) unless sharing is off.
+#[cfg(windows)]
+pub(super) fn main(args: &[String]) -> ExitCode {
+	let _span = tracing::debug_span!("remote_install").entered();
+	let fail = |message: &str| {
+		eprintln!("tern remote install: {message}");
+		ExitCode::FAILURE
+	};
+	let args = match parse(args) {
+		Ok(args) => args,
+		Err(error) => {
+			eprintln!("tern remote install: {error}\n{USAGE}");
+			return ExitCode::from(2);
+		},
+	};
+	let Some(account) = Account::current() else {
+		return fail("this user has no name or profile folder");
+	};
+	let exe = match std::env::current_exe().and_then(|e| e.canonicalize()) {
+		Ok(exe) => exe,
+		Err(error) => return fail(&error.to_string()),
+	};
+	let Some(state) = serve::state_dir(true, args.state.as_deref()) else {
+		return fail("no config directory for the host key; pass --state-dir DIR");
+	};
+	if !state.is_absolute() {
+		return fail(&format!("state directory {}: give an absolute path", state.display()));
+	}
+	match register(&exe, &state) {
+		Ok(true) => println!(r"wrote {RUN_KEY}\{RUN_VALUE}"),
+		Ok(false) => println!(r"kept  {RUN_KEY}\{RUN_VALUE}"),
+		Err(why) => return fail(&why),
+	}
+	if let Err(why) = show_host_key(&state) {
+		return fail(&why);
+	}
+	if let Err(why) = super::ensure_sharing_on() {
+		eprintln!("\nWARNING: the service will refuse to start: {why}.");
+	} else if let Err(why) = start_detached() {
+		return fail(&format!("the service did not start: {why}"));
+	} else {
+		println!("The service runs.");
+	}
+	let env = proxy_env();
+	if !env.is_empty() {
+		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+		println!(
+			"It runs now with this shell's {}; started at sign-in, it gets your account's \
+			 environment variables (set them there for iroh's relay).",
+			names.join(", ")
+		);
+	}
+	user_next(&account);
+	ExitCode::SUCCESS
+}
+
+/// The arguments the sign-in entry runs Tern with: this user's service on
+/// `state`.
+#[cfg(windows)]
+fn service_args(state: &str) -> [&str; 5] {
+	["remote", "serve", "--user", "--state-dir", state]
+}
+
+/// Registers this user's service to start at each sign-in ([`RUN_VALUE`]),
+/// running `exe` on `state`; an entry already there is kept, as service
+/// files are elsewhere. Whether it wrote one.
+///
+/// # Errors
+/// `state` is no Unicode path, or the registry refused.
+#[cfg(windows)]
+fn register(exe: &Path, state: &Path) -> Result<bool, String> {
+	if sign_in_command().is_some() {
+		return Ok(false);
+	}
+	let state = state
+		.to_str()
+		.ok_or_else(|| format!("state directory {}: not Unicode", state.display()))?;
+	stencil_platform::register_login_command(RUN_VALUE, exe, &service_args(state))
+		.map(|()| true)
+		.map_err(|e| format!(r"{RUN_KEY}\{RUN_VALUE}: {e}"))
+}
+
 /// What to do after installing the system service: who may log in, and
 /// how to start it.
+#[cfg(unix)]
 fn system_next(access: &Path, existing: bool, allow: &[String]) {
 	let policy = Policy::load(access);
 	if existing {
@@ -693,6 +888,7 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 ///
 /// # Errors
 /// What failed, for people.
+#[cfg(unix)]
 pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
 	let exe = std::env::current_exe()
@@ -721,9 +917,31 @@ pub(super) fn enable_user() -> Result<(), String> {
 	start_user(&account)
 }
 
+/// Registers this user's own service to start at sign-in as `tern remote
+/// install` does (an entry already there is kept), makes its host key and
+/// starts it ([`start_detached`]): "Connect from mobile"'s "Allow
+/// connections from your devices" ([`super::pair`]). Blocks.
+///
+/// # Errors
+/// What failed, for people.
+#[cfg(windows)]
+pub(super) fn enable_user() -> Result<(), String> {
+	let _span = tracing::debug_span!("remote_enable_user").entered();
+	let exe = std::env::current_exe()
+		.and_then(|e| e.canonicalize())
+		.map_err(|e| format!("Tern's own program: {e}"))?;
+	let state = serve::state_dir(true, None).ok_or("no config directory for the host key")?;
+	if register(&exe, &state)? {
+		tracing::info!(value = RUN_VALUE, "remote service sign-in entry written");
+	}
+	HostKey::load_or_create(&state).map_err(|e| format!("host key: {e}"))?;
+	start_detached()
+}
+
 /// Starts `account`'s installed user service with its service manager
 /// (one already running is left so); on Linux without a systemd user
 /// manager, runs it detached ([`start_detached`]).
+#[cfg(unix)]
 fn start_user(account: &Account) -> Result<(), String> {
 	let run = |program: &str, args: &[&str]| {
 		Command::new(program)
@@ -781,6 +999,7 @@ fn start_user(account: &Account) -> Result<(), String> {
 /// The unit cannot be read or names no program, the log cannot be created,
 /// the program cannot start, or it stopped within [`DETACHED_GRACE`] (the
 /// last line it printed says why).
+#[cfg(unix)]
 fn start_detached(account: &Account) -> Result<(), String> {
 	if serving(account.uid) {
 		return Ok(());
@@ -791,6 +1010,41 @@ fn start_detached(account: &Account) -> Result<(), String> {
 	let (program, args) = words
 		.split_first()
 		.ok_or_else(|| format!("{} names no program", unit.display()))?;
+	run_detached(program, args)
+}
+
+/// Runs this user's service as its sign-in entry ([`RUN_VALUE`]) says,
+/// now rather than at the next sign-in: without a console, out of an `ssh`
+/// session's job (so it outlives the session that set it up), its output
+/// in [`DETACHED_LOG`], until it stops or Windows ends it (signing out,
+/// restarting). One already running, elevated ones included, is left so.
+/// Blocks for [`DETACHED_GRACE`].
+///
+/// # Errors
+/// There is no entry or it names no program, the log cannot be created,
+/// the program cannot start, or it stopped within [`DETACHED_GRACE`] (the
+/// last line it printed says why).
+#[cfg(windows)]
+pub(super) fn start_detached() -> Result<(), String> {
+	if super::control::find() != super::control::Found::Nothing {
+		return Ok(());
+	}
+	let words = sign_in_command()
+		.ok_or_else(|| format!(r"{RUN_KEY}\{RUN_VALUE} is missing: run tern remote install"))?;
+	let (program, args) = words
+		.split_first()
+		.ok_or_else(|| format!(r"{RUN_KEY}\{RUN_VALUE} names no program"))?;
+	run_detached(program, args)
+}
+
+/// Runs `program` with `args` detached
+/// ([`stencil_platform::process::spawn_detached`]), its output in
+/// [`DETACHED_LOG`]; reaped once it stops. Blocks for [`DETACHED_GRACE`].
+///
+/// # Errors
+/// The log cannot be created, the program cannot start, or it stopped
+/// within [`DETACHED_GRACE`] (the last line it printed says why).
+fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 	let dir = user::Env::current()
 		.state_dir("Tern")
 		.ok_or("no state directory for the service's log")?;
@@ -807,8 +1061,8 @@ fn start_detached(account: &Account) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(output)
 		.stderr(stderr);
-	stencil_platform::process::in_new_session(&mut command);
-	let mut child = command.spawn().map_err(|e| format!("{program}: {e}"))?;
+	let mut child = stencil_platform::process::spawn_detached(&mut command)
+		.map_err(|e| format!("{program}: {e}"))?;
 	tracing::info!(pid = child.id(), "remote service started detached");
 	let deadline = Instant::now() + DETACHED_GRACE;
 	while Instant::now() < deadline {
@@ -836,6 +1090,7 @@ fn start_detached(account: &Account) -> Result<(), String> {
 
 /// Whether a `tern remote serve --user` of user `uid` runs, as `/proc`
 /// lists it: one [`start_detached`] started, or one started by hand.
+#[cfg(unix)]
 fn serving(uid: libc::uid_t) -> bool {
 	let Ok(procs) = fs::read_dir("/proc") else {
 		return false;
@@ -852,6 +1107,7 @@ fn serving(uid: libc::uid_t) -> bool {
 
 /// Whether `cmdline` (`/proc/PID/cmdline`: its arguments, each ended by a
 /// NUL) runs `tern remote serve --user`, whatever the program's path.
+#[cfg(unix)]
 fn serves_user(cmdline: &[u8]) -> bool {
 	let mut args = cmdline.split(|&b| b == 0).skip(1);
 	args.next() == Some(b"remote".as_slice())
@@ -861,6 +1117,7 @@ fn serves_user(cmdline: &[u8]) -> bool {
 
 /// Whether `program args…` runs and succeeds, its input and output
 /// discarded. Blocks.
+#[cfg(unix)]
 fn succeeds(program: &str, args: &[&str]) -> bool {
 	Command::new(program)
 		.args(args)
@@ -873,6 +1130,7 @@ fn succeeds(program: &str, args: &[&str]) -> bool {
 
 /// Whether this user's own service runs now, as its service manager says;
 /// on Linux, also one outside systemd ([`serving`]). Blocks.
+#[cfg(unix)]
 pub(super) fn user_running() -> bool {
 	let Some(account) = Account::current() else {
 		return false;
@@ -893,6 +1151,37 @@ pub(super) fn user_running() -> bool {
 	}
 }
 
+/// Whether this user's own service runs now, as its pipe says
+/// ([`super::control::find`]): elevated ones too. Blocks.
+#[cfg(windows)]
+pub(super) fn user_running() -> bool {
+	super::control::find() != super::control::Found::Nothing
+}
+
+/// Restarts this user's own service when the process serving it runs a
+/// build an update has replaced since it started: a service started at
+/// sign-in runs as long as the session (an always-on PC keeps it for
+/// weeks) while updates swap the program under it, so it lacks what came
+/// since. Whether it restarted. Blocks.
+///
+/// # Errors
+/// It could not be stopped ([`super::control::stop`]) or started again.
+#[cfg(windows)]
+pub(super) fn restart_replaced_user() -> Result<bool, String> {
+	let Some(program) = sign_in_command().and_then(|words| words.into_iter().next()) else {
+		return Ok(false);
+	};
+	let program = PathBuf::from(program);
+	let super::control::Found::Serving(pid) = super::control::find() else {
+		return Ok(false);
+	};
+	if !runs_replaced(pid, &program) {
+		return Ok(false);
+	}
+	tracing::info!(pid, program = %program.display(), "the remote service runs a replaced build");
+	super::update::restart(true).map(|()| true)
+}
+
 /// Restarts this user's own service when the process serving it runs a
 /// build an update has replaced since it started: the service manager
 /// keeps the process it started (an always-on Mac runs it for weeks) while
@@ -902,6 +1191,7 @@ pub(super) fn user_running() -> bool {
 ///
 /// # Errors
 /// The service manager could not be asked to restart it, or failed.
+#[cfg(unix)]
 pub(super) fn restart_replaced_user() -> Result<bool, String> {
 	let Some(account) = Account::current() else {
 		return Ok(false);
@@ -929,6 +1219,7 @@ pub(super) fn restart_replaced_user() -> Result<bool, String> {
 
 /// The main process of this user's own service, as its service manager
 /// says (`None`: none runs, or one outside systemd).
+#[cfg(unix)]
 fn user_pid(account: &Account) -> Option<u32> {
 	let (mut command, key) = if cfg!(target_os = "macos") {
 		let mut command = Command::new("launchctl");
@@ -986,14 +1277,87 @@ fn runs_replaced(pid: u32, program: &Path) -> bool {
 /// Whether process `pid` runs an older build than the program: the file it
 /// started from was renamed aside by an update ([`crate::update::replaced`])
 /// or deleted since (`/proc/PID/exe` follows it).
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn runs_replaced(pid: u32, _program: &Path) -> bool {
 	fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| {
 		crate::update::replaced(&exe) || exe.to_string_lossy().ends_with(" (deleted)")
 	})
 }
 
+/// Whether process `pid` runs an older build than `program` holds now: it
+/// started before the program file last changed ([`changed`]; an update
+/// renames a new one into place).
+#[cfg(windows)]
+fn runs_replaced(pid: u32, program: &Path) -> bool {
+	match (stencil_platform::process::started(pid), changed(program)) {
+		(Some(started), Some(changed)) => started < changed,
+		_ => false,
+	}
+}
+
+/// When the file at `path` last changed, its data or its metadata (NTFS's
+/// change time): renaming a file into place moves it, while the creation
+/// time may stay the replaced file's (file system tunneling hands it to a
+/// name reused within seconds) and the modification time the archive's.
+/// `None` when the file cannot be read or the file system keeps none.
+#[cfg(windows)]
+fn changed(path: &Path) -> Option<std::time::SystemTime> {
+	use std::os::windows::io::AsRawHandle as _;
+
+	use windows_sys::Win32::Storage::FileSystem::{
+		FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+	};
+
+	/// From 1601, where file times count from, to 1970.
+	const TO_UNIX: Duration = Duration::from_secs(11_644_473_600);
+	let file = fs::File::open(path).ok()?;
+	let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?;
+	// SAFETY: plain data, valid all zeroes.
+	let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+	// SAFETY: an open file's handle; `info` is writable for `size` bytes,
+	// what `FileBasicInfo` fills.
+	let ok = unsafe {
+		GetFileInformationByHandleEx(
+			file.as_raw_handle(),
+			FileBasicInfo,
+			(&raw mut info).cast(),
+			size,
+		)
+	};
+	// 100 ns ticks; 0 where the file system keeps no change time (FAT).
+	let ticks = u64::try_from(info.ChangeTime)
+		.ok()
+		.filter(|&ticks| ok != 0 && ticks != 0)?;
+	std::time::UNIX_EPOCH
+		.checked_sub(TO_UNIX)?
+		.checked_add(Duration::from_nanos(ticks.saturating_mul(100)))
+}
+
+/// What to do after installing `account`'s user service, which
+/// [`start_detached`] started.
+#[cfg(windows)]
+fn user_next(account: &Account) {
+	println!(
+		"\nWho may log in: the keys in {} (as {} only).",
+		account.home.join(r".ssh\authorized_keys").display(),
+		account.name
+	);
+	println!(
+		"It starts each time you sign in to Windows (Task Manager lists it among the Startup apps); \
+		 `tern remote doctor --host` checks it."
+	);
+	println!(
+		"Windows Firewall may block inbound UDP {port}: clients then reach it over iroh by its \
+		 endpoint id. To let them in directly, allow the port from an administrator's terminal:\n  \
+		 netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow protocol=UDP \
+		 localport={port}",
+		port = super::DEFAULT_PORT
+	);
+	println!("Later, `tern remote update` brings it to the newest build.");
+}
+
 /// What to do after installing `account`'s user service.
+#[cfg(unix)]
 fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {
 		eprintln!("\nWARNING: the service will refuse to start: {why}.");
@@ -1025,6 +1389,7 @@ mod tests {
 	use super::*;
 
 	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
+	#[cfg(unix)]
 	fn system<'a>(allow: &'a [String], env: &'a [(String, String)]) -> Service<'a> {
 		Service {
 			exe: Path::new("/usr/local/bin/tern"),
@@ -1037,6 +1402,7 @@ mod tests {
 	}
 
 	/// Whether `text` has no placeholder left.
+	#[cfg(unix)]
 	fn filled(text: &str) -> bool {
 		!["@TERN@", "@ARGS@", "@ENV@", "@LOG@"]
 			.iter()
@@ -1044,6 +1410,7 @@ mod tests {
 	}
 
 	/// The service file among `files`.
+	#[cfg(unix)]
 	fn service_file(files: &[File]) -> &File {
 		files
 			.iter()
@@ -1054,6 +1421,7 @@ mod tests {
 			.expect("a service")
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn install_writes_each_file_once_and_keeps_existing_ones() {
 		let dir = tempfile::tempdir().expect("tmp");
@@ -1083,6 +1451,7 @@ mod tests {
 		assert!(policy.is_empty());
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn allow_writes_a_rule_letting_that_users_keys_act_as_them_only() {
 		let dir = tempfile::tempdir().expect("tmp");
@@ -1098,10 +1467,16 @@ mod tests {
 		}
 		let access = under(&prefix, &state.join(policy::FILE_NAME));
 		let policy = Policy::load(&access).expect("the loader accepts it");
-		assert!(policy.allows(Method::SshKey, "SHA256:alices-key", "alice", 1001));
-		assert!(!policy.allows(Method::SshKey, "SHA256:alices-key", "bob", 1002), "only alice");
-		assert!(!policy.allows(Method::Tailscale, "alice@github", "alice", 1001), "only keys");
-		assert!(!policy.allows(Method::SshKey, "SHA256:alices-key", "root", 0));
+		assert!(policy.allows(Method::SshKey, "SHA256:alices-key", "alice", Privilege::User));
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:alices-key", "bob", Privilege::User),
+			"only alice"
+		);
+		assert!(
+			!policy.allows(Method::Tailscale, "alice@github", "alice", Privilege::User),
+			"only keys"
+		);
+		assert!(!policy.allows(Method::SshKey, "SHA256:alices-key", "root", Privilege::Root));
 		assert_eq!(policy.default_user(Method::SshKey, "SHA256:alices-key"), Some("alice"));
 		// The service is told where its state is.
 		let unit = if cfg!(target_os = "macos") {
@@ -1115,6 +1490,7 @@ mod tests {
 		assert!(parse(&args(&["--user", "--allow", "alice"])).is_err(), "user mode serves only you");
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn without_a_choice_the_policy_allows_nobody_and_the_warning_says_how_to_fix_it() {
 		let policy = Policy::parse(&policy_text(&[])).expect("parses");
@@ -1132,11 +1508,12 @@ mod tests {
 			.collect::<Vec<_>>()
 			.join("\n");
 		let fixed = Policy::parse(&printed).expect("a valid rule");
-		assert!(fixed.allows(Method::SshKey, "SHA256:k", "carol", 1003), "{printed}");
-		assert!(!fixed.allows(Method::SshKey, "SHA256:k", "dave", 1004), "{printed}");
+		assert!(fixed.allows(Method::SshKey, "SHA256:k", "carol", Privilege::User), "{printed}");
+		assert!(!fixed.allows(Method::SshKey, "SHA256:k", "dave", Privilege::User), "{printed}");
 		assert!(!admits(&policy, "carol") && admits(&fixed, "carol"));
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn a_user_service_starts_with_the_users_manager_without_sudo() {
 		let home = Path::new("/home/alice");
@@ -1191,6 +1568,7 @@ mod tests {
 		assert!(text.contains("\nEnvironment=HTTPS_PROXY=http://u:p@proxy:3128\n"));
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn state_directories_with_awkward_names_survive_the_service_file() {
 		for dir in ["/home/me/tern state", "/srv/100%/$HOME/\"x\"", "/a&b<c>"] {
@@ -1205,6 +1583,40 @@ mod tests {
 	}
 
 	#[test]
+	fn a_sign_in_entry_says_which_service_it_runs() {
+		let words = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let state = r"C:\Users\a b\AppData\Roaming\tern";
+		let program = r"C:\Users\a b\AppData\Local\Programs\Tern\tern.exe";
+		assert_eq!(
+			installed_from(&words(&[program, "remote", "serve", "--user", "--state-dir", state])),
+			Installed { user: true, state_dir: Some(PathBuf::from(state)) }
+		);
+		// One edited by hand to the default state directory.
+		assert_eq!(installed_from(&words(&[program, "remote", "serve", "--user"])), Installed {
+			user:      true,
+			state_dir: None,
+		});
+	}
+
+	/// The sign-in entry runs this user's service on the state directory it
+	/// names, whatever its name.
+	#[cfg(windows)]
+	#[test]
+	fn the_sign_in_entry_runs_the_user_service_on_its_state_directory() {
+		let state = r"C:\Users\a b\AppData\Roaming\tern\";
+		let mut words = vec![String::from(r"C:\tern.exe")];
+		words.extend(service_args(state).map(String::from));
+		assert_eq!(installed_from(&words), Installed {
+			user:      true,
+			state_dir: Some(PathBuf::from(state)),
+		});
+		assert_eq!(parse(&[]).map(|args| args.user), Ok(true), "--user is implied");
+		assert!(parse(&[String::from("--allow"), String::from("alice")]).is_err());
+		assert!(parse(&[String::from("--prefix"), String::from(r"C:\stage")]).is_err());
+	}
+
+	#[cfg(unix)]
+	#[test]
 	fn only_a_user_service_counts_as_one_running_outside_systemd() {
 		assert!(serves_user(b"/home/me/.local/bin/tern\0remote\0serve\0--user\0"));
 		assert!(serves_user(b"tern\0remote\0serve\0--state-dir\0/home/me/s\0--user\0"));
@@ -1216,6 +1628,7 @@ mod tests {
 		assert!(!serves_user(b""));
 	}
 
+	#[cfg(unix)]
 	#[test]
 	fn the_pam_profile_follows_the_host_not_the_staging_prefix() {
 		let debian = tempfile::tempdir().expect("tmp");

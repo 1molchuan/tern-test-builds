@@ -628,11 +628,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 				group:  "Add".into(),
 				icon:   Command::ConnectMobile.icon(),
 				label:  Command::ConnectMobile.label().to_owned(),
-				sub:    String::from(if cfg!(windows) {
-					"not available on Windows yet"
-				} else {
-					"scan a code with your iPhone"
-				}),
+				sub:    String::from("scan a code with your iPhone"),
 				keys:   Command::ConnectMobile.keys(),
 				danger: false,
 			});
