@@ -95,12 +95,35 @@ pub fn login_args(program: &str) -> Vec<String> {
 }
 
 /// The flag before the command string shell `program` runs instead of a
-/// prompt (an agent block's command): cmd's `/c`, every other shell's `-c`.
+/// prompt (an agent block's command): cmd's `/c`, wsl.exe's `--` (it
+/// refuses `-c` and exits with -1), every other shell's `-c`.
 pub fn command_flag(program: &str) -> &'static str {
-	if shell_name(program) == "cmd" {
-		"/c"
+	match shell_name(program).as_str() {
+		"cmd" => "/c",
+		"wsl" => "--",
+		_ => "-c",
+	}
+}
+
+/// The arguments after its [`login_args`] that make shell `program` run
+/// `command` instead of a prompt: its [`command_flag`], then the command.
+///
+/// wsl.exe runs what follows its `--` through the distribution's shell
+/// (`--shell-type login`: a login shell, as everywhere else) exactly as it
+/// reads on wsl.exe's own command line, quotes and all. The command goes as
+/// its words, which reach it unquoted: as one argument, `codex --yolo` would
+/// arrive quoted, a single word naming no program. A `"` in it reaches the
+/// shell escaped (single quotes pass as typed).
+pub fn command_args(program: &str, command: &str) -> Vec<String> {
+	let flag = command_flag(program);
+	if shell_name(program) == "wsl" {
+		["--shell-type", "login", flag]
+			.into_iter()
+			.chain(command.split_whitespace())
+			.map(str::to_owned)
+			.collect()
 	} else {
-		"-c"
+		vec![flag.to_owned(), command.to_owned()]
 	}
 }
 
@@ -571,8 +594,23 @@ mod tests {
 		for shell in ["C:\\Windows\\system32\\cmd.exe", "CMD.EXE"] {
 			assert_eq!(command_flag(shell), "/c", "{shell}");
 		}
-		for shell in ["pwsh.exe", "wsl.exe", "xonsh", "/bin/bash"] {
+		for shell in ["pwsh.exe", "xonsh", "/bin/bash"] {
 			assert_eq!(command_flag(shell), "-c", "{shell}");
+		}
+	}
+
+	#[test]
+	fn an_agent_command_reaches_the_shell_as_it_takes_one() {
+		assert_eq!(command_args("/bin/zsh", "codex --yolo"), ["-c", "codex --yolo"]);
+		assert_eq!(command_args("CMD.EXE", "claude"), ["/c", "claude"]);
+		// wsl.exe refuses `-c` (exit -1) and hands what follows `--` to the
+		// distribution's shell unquoted: the command goes as its words.
+		for shell in ["wsl", "WSL.exe", "C:\\Windows\\System32\\wsl.exe"] {
+			assert_eq!(
+				command_args(shell, " codex  --yolo "),
+				["--shell-type", "login", "--", "codex", "--yolo"],
+				"{shell}"
+			);
 		}
 	}
 }

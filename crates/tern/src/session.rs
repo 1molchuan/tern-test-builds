@@ -627,11 +627,12 @@ impl Pane {
 
 	/// The arguments the block's shell `program` runs with: its
 	/// [`profile::login_args`] (none for an empty program, whose daemon adds
-	/// its own), then the agent command through it when there is one.
+	/// its own), then the agent command through it when there is one
+	/// ([`profile::command_args`]).
 	pub fn args(&self, program: &str) -> Vec<String> {
 		let mut args = profile::login_args(program);
 		if let Some(command) = &self.command {
-			args.extend([profile::command_flag(program).to_owned(), command.clone()]);
+			args.extend(profile::command_args(program, command));
 		}
 		args
 	}

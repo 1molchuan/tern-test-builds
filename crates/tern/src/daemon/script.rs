@@ -758,18 +758,20 @@ impl Script {
 	fn start(&mut self, launch: &Launch, cwd: String, limits: Option<TabLimits>) -> SavedPane {
 		let id = self.id();
 		let cwd = launch.cwd.clone().unwrap_or(cwd);
+		// The shell a window starts a local block in (the daemon is this
+		// host's), its prompt as the user's settings say; a command goes
+		// through it as that shell takes one (cmd's `/c`, wsl.exe's `--`).
+		let settings = crate::settings::Settings::load();
+		let program = settings.shell_program();
 		let args = launch
 			.command
 			.iter()
-			.flat_map(|c| [String::from("-c"), c.clone()])
+			.flat_map(|c| crate::profile::command_args(&program, c))
 			.collect();
-		// The shell a window starts a local block in (the daemon is this
-		// host's), its prompt as the user's settings say.
-		let settings = crate::settings::Settings::load();
 		self.client.start(Spawn {
 			pane: id,
 			cwd: cwd.clone(),
-			program: settings.shell_program(),
+			program,
 			args,
 			cols: 80,
 			rows: 24,
