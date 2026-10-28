@@ -63,6 +63,15 @@ versions (`src/changelog.rs`).
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
 - Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
 - `dust`'s output keeps its folder tree, each folder's contents under it largest first, instead of flattening into one list of names where every `target` and `debug` looks alike
+- zsh no longer prints “shift count must be <= $#” after `sudo -v`, a bare `env` or another prefix command with nothing after it
+- The pointer is an arrow over programs that use the mouse, such as tmux or vim with `set mouse=a`; hold Shift for the I-beam to select text
+- PDFs that begin with a long metadata block open in the PDF viewer instead of as text
+- Text you're composing with an input method in notes and Markdown files shows on the caret's line instead of further down
+- File blocks' Back and Forward buttons no longer list ⌃⌘← and ⌃⌘→ as their shortcuts; those keys move the split divider
+- Also attached here lists another machine once, with how many of its windows are attached, instead of one row per window
+- Switch host (⌃⌘H) connects again to a host whose first connection failed
+- `tern remote setup` run over SSH while the keychain is locked says to run it in a Tern pane or on the machine itself, instead of that the device's key is unavailable
+- Programs built on the Tern SDKs no longer get an unknown id error when they focus a field that was removed while Tern was catching up
 
 #### omp & agent chats
 
