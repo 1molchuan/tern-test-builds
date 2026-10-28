@@ -15,6 +15,9 @@
 # `ssh` becomes a function that carries the terminal's terminfo entry to the
 # host (see ../ssh/ssh.sh), unless the user's own .zshenv defined one.
 #
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE (see _ksi_tern).
+#
 # The marks that belong to the prompt are put into PS1 and PS2, and are put
 # there again before every prompt: zsh reads its startup files after this, and
 # themes are free to replace the prompt afterwards.
@@ -264,6 +267,50 @@ _ksi_path_first() {
 	done
 }
 
+# Completes `tern`'s command line through the Tern that started this shell:
+# `$TERN_EXE __complete WORD…` (protocol: crates/tern/src/completion.rs)
+# answers with candidates in groups, file or directory names too with
+# `:files` or `:dirs`, or `:line N`: the words from its Nth on complete as a
+# command line of their own (`tern ssh …` as `ssh …`).
+_ksi_tern() {
+	'builtin' 'local' -a out tags items
+	'builtin' 'local' rec tag word desc paths='' at=''
+	'builtin' 'local' -i ret=1
+	out=("${(@f)$(command "$TERN_EXE" __complete "${(@Q)words[2,CURRENT-1]}" "${(Q)PREFIX}" 2>/dev/null)}")
+	for rec in $out; do
+		case $rec in
+			(:files|:dirs) paths=$rec ;;
+			(:line\ *) at=${rec#:line } ;;
+			(*$'\t'*$'\t'*)
+				tag=${rec%%$'\t'*}
+				(( ${tags[(Ie)$tag]} )) || tags+=("$tag")
+				;;
+		esac
+	done
+	if [[ -n $at ]]; then
+		# Word N of those given is words[N+2]: it becomes the first.
+		'builtin' 'shift' $(( at + 1 )) words
+		(( CURRENT -= at + 1 ))
+		_normal
+		'builtin' 'return'
+	fi
+	for tag in $tags; do
+		items=()
+		for rec in ${(M)out:#$tag$'\t'*}; do
+			rec=${rec#*$'\t'}
+			word=${rec%%$'\t'*}
+			desc=${rec#*$'\t'}
+			items+=("${word//:/\\:}${desc:+:$desc}")
+		done
+		_describe -t "$tag" "$tag" items && ret=0
+	done
+	case $paths in
+		(:files) _files && ret=0 ;;
+		(:dirs) _files -/ && ret=0 ;;
+	esac
+	'builtin' 'return' ret
+}
+
 # Runs just before each prompt is printed: close the command that just ended,
 # then report where we are and put the marks back.
 _ksi_precmd() {
@@ -271,6 +318,11 @@ _ksi_precmd() {
 	'builtin' 'local' percent=${options[prompt_percent]}
 	'builtin' 'emulate' -L zsh -o no_warn_create_global -o no_aliases
 	[[ -z ${_ksi_path_prepend-} ]] || _ksi_path_first
+	# `tern` completes through _ksi_tern once compinit has run (at any prompt:
+	# a plugin manager may run it late, or again), unless something else
+	# completes it by then.
+	[[ -z ${TERN_EXE-} || -n ${_comps[tern]-} ]] || (( ! $+functions[compdef] )) ||
+		compdef _ksi_tern tern
 	_ksi_unhint
 	if (( _ksi_running )); then
 		(( _ksi_marks )) && _ksi_osc "133;D;$code"

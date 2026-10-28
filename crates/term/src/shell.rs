@@ -108,6 +108,12 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Outside vendor_conf.d too: the integration reads it when the pane asks
 	// for a native prompt preset.
 	("fish/native-prompt.fish", include_str!("../shell/fish/native-prompt.fish")),
+	// fish autoloads it from the integration's data directory to complete
+	// `tern` (`TERN_EXE`).
+	(
+		"fish/vendor_completions.d/tern.fish",
+		include_str!("../shell/fish/vendor_completions.d/tern.fish"),
+	),
 	("powershell/kitty-integration.ps1", POWERSHELL),
 	// Run by the integration when the pane asks for a native prompt preset.
 	("powershell/native-prompt.ps1", include_str!("../shell/powershell/native-prompt.ps1")),

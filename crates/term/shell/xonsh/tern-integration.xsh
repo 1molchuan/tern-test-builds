@@ -18,6 +18,8 @@
 # The window title stays xonsh's own ($TITLE). `ssh` becomes an alias that
 # carries the terminal's terminfo entry to the host (see ../ssh/ssh.sh),
 # unless the user's run control files define one; Windows has no sh to run it.
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE.
 #
 # readline needs the prompt's end mark in $PROMPT, where it is only while the
 # prompt is up: xonsh exports every variable set, and a zsh started from xonsh
@@ -293,6 +295,59 @@ def _ksi_setup(rc_file, ctx):
 		for cli in ("claude", "codex", "copilot"):
 			if cli not in XSH.aliases:
 				XSH.aliases[cli] = [tern, "acp", f"--typed={cli}"]
+
+	# `tern`'s command line completes through the Tern that started this
+	# shell: `$TERN_EXE __complete WORD…` (protocol:
+	# crates/tern/src/completion.rs). xonsh's completer API is recent; older
+	# ones get none.
+	tern_exe = str(env.get("TERN_EXE", ""))
+	try:
+		from xonsh.completers.commands import complete_command
+		from xonsh.completers.completer import add_one_completer
+		from xonsh.completers.path import complete_dir, contextual_complete_path
+		from xonsh.completers.tools import RichCompletion, contextual_command_completer_for
+		from xonsh.parsers.completion_context import CompletionContext
+	except ImportError:
+		tern_exe = ""
+
+	def complete_tern(command):
+		words = [arg.value for arg in command.args[1 : command.arg_index]]
+		try:
+			out = subprocess.run(
+				[tern_exe, "__complete", *words, command.prefix],
+				capture_output=True,
+				text=True,
+				timeout=10,
+			).stdout
+		except (OSError, subprocess.SubprocessError):
+			return None
+		found = set()
+		paths = None
+		for rec in out.splitlines():
+			if rec in (":files", ":dirs"):
+				paths = rec
+			elif rec.startswith(":line "):
+				# Word N of those given starts a command line of its own.
+				at = int(rec[len(":line ") :]) + 1
+				line = command._replace(args=command.args[at:], arg_index=command.arg_index - at)
+				if line.arg_index == 0:
+					return complete_command(line)
+				return XSH.shell.shell.completer.complete_from_context(CompletionContext(line))
+			else:
+				parts = rec.split("\t")
+				if len(parts) == 3 and parts[1].startswith(command.prefix):
+					word = parts[1]
+					if re.search(r"[\s'\"$@#;&|<>(){}\[\]`\\]", word):
+						word = repr(word)
+					found.add(RichCompletion(word, description=parts[2], append_space=True))
+		if paths == ":files":
+			found |= contextual_complete_path(command)[0]
+		elif paths == ":dirs":
+			found |= complete_dir(command)[0]
+		return found or None
+
+	if tern_exe:
+		add_one_completer("tern", contextual_command_completer_for("tern")(complete_tern), "start")
 
 
 _ksi_setup(__file__, globals())

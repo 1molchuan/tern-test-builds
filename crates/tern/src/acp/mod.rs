@@ -141,6 +141,16 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 	}
 }
 
+/// Every agent `tern acp AGENT` takes for this user ([`detect`] under their
+/// settings); none without a home directory. `tern __complete` offers them.
+pub(crate) fn agents() -> Vec<Agent> {
+	let Some(dirs) = Dirs::current() else {
+		return Vec::new();
+	};
+	let path = std::env::var_os("PATH").unwrap_or_default();
+	detect(&Settings::load(), &dirs, &path)
+}
+
 /// Every agent Tern knows under `settings`: built-ins (their adapter
 /// versions from the cached registry, never fetched here) and the user's
 /// own.

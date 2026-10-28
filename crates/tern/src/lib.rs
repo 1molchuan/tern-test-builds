@@ -50,6 +50,8 @@ pub mod canvas;
 pub mod changelog;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod cloud;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+pub mod completion;
 #[cfg(windows)]
 pub mod crashlog;
 pub mod daemon;

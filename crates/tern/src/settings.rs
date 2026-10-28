@@ -43,6 +43,13 @@ pub const LENSES_ENV: &str = "TERN_LENSES";
 /// shell's Tab widget sends its candidates to Tern.
 pub const COMPLETE_ENV: &str = "TERN_COMPLETE";
 
+/// Pane environment variable naming the `tern` executable ([`crate::exe`]).
+///
+/// The shell integration completes `tern`'s command line through it
+/// (`$TERN_EXE __complete …`, [`crate::completion`]): this build knows the
+/// commands it completes, where the `tern` on `PATH` may predate them.
+pub const EXE_ENV: &str = "TERN_EXE";
+
 /// Pane environment variable naming the `tern` executable ([`crate::exe`])
 /// while [`agents::AgentSettings::auto_acp`] is on.
 ///
@@ -62,12 +69,17 @@ pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
 	(String::from(ACP_ENV), String::from(value))
 }
 
-/// A new pane's [`LENSES_ENV`] and [`COMPLETE_ENV`]: `1` when on, empty when
-/// off, so a pane never inherits them from the Tern pane this process (a
+/// A new pane's [`EXE_ENV`], [`LENSES_ENV`] and [`COMPLETE_ENV`]: this
+/// executable (empty when the system can't say), then `1` when on, empty
+/// when off, so a pane never inherits them from the Tern pane this process (a
 /// window, the daemon) was started in.
-pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 2] {
+pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 3] {
 	let flag = |on: bool| String::from(if on { "1" } else { "" });
-	[(String::from(LENSES_ENV), flag(lenses)), (String::from(COMPLETE_ENV), flag(complete))]
+	[
+		(String::from(EXE_ENV), String::from(crate::exe().unwrap_or_default())),
+		(String::from(LENSES_ENV), flag(lenses)),
+		(String::from(COMPLETE_ENV), flag(complete)),
+	]
 }
 
 /// The default grid font size (px).

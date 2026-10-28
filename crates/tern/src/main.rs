@@ -49,6 +49,8 @@
 //! - `tern restart` restarts Tern as installed now: every window opens again
 //!   and the daemon becomes a build installed over its own in place, every
 //!   program running on (`stencil_tern::daemon::cli`).
+//! - `tern __complete WORD…` answers the integrated shells' completion of
+//!   `tern`'s own command line (`stencil_tern::completion`).
 //! - `tern open [--split right|down|--tab|--preview] [--wait]
 //!   PATH[:LINE[:COL]]…` shows files in file blocks beside the block it runs
 //!   in, starting Tern when none runs; `--wait` returns once they close, so
@@ -191,6 +193,8 @@ fn main() -> ExitCode {
 		Some("acp") => stencil_tern::acp::main(),
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		Some("sandbox") => stencil_tern::sandbox::main(),
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		Some("__complete") => stencil_tern::completion::main(),
 		#[cfg(not(target_arch = "wasm32"))]
 		Some(command) if stencil_tern::daemon::cli::handles(command) => stencil_tern::daemon::cli::main(),
 		_ => {
@@ -315,6 +319,7 @@ fn is_command_line(command: &str) -> bool {
 		command,
 		"--version"
 			| "-V"
+			| "__complete"
 			| "daemon"
 			| "remote"
 			| "web"

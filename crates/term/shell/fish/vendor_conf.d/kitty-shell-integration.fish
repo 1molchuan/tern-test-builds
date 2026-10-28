@@ -19,6 +19,10 @@
 # `ssh` becomes a function that carries the terminal's terminfo entry to the
 # host (see ../../ssh/ssh.sh), unless the user's configuration defines one.
 #
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE: see ../vendor_completions.d/tern.fish, which
+# fish found on XDG_DATA_DIRS as it started.
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the prompt drawn
 # by the terminal in a preset style, which needs the prompt marks: see

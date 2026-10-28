@@ -29,8 +29,8 @@ use crate::{
 	plugins::cli as plugin,
 };
 
-/// The commands, as `tern <command>`.
-const COMMANDS: [&str; 23] = [
+/// The commands, as `tern <command>` (`crate::completion` completes each).
+pub(crate) const COMMANDS: [&str; 23] = [
 	"ls",
 	"inspect",
 	"new",
@@ -57,8 +57,9 @@ const COMMANDS: [&str; 23] = [
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
-/// --help` and a wrong call show them.
-const SYNTAX: [(&str, &str); 33] = [
+/// --help` and a wrong call show them (`crate::completion` completes every
+/// flag they name).
+pub(crate) const SYNTAX: [(&str, &str); 33] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),

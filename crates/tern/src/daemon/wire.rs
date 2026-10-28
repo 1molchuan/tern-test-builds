@@ -739,6 +739,8 @@ impl Events {
 	pub const CWD_CHANGED: Self = Self(1 << 8);
 	/// [`Event::LayoutChanged`].
 	pub const LAYOUT_CHANGED: Self = Self(1 << 6);
+	/// The name of every kind at once.
+	const ALL_NAME: &str = "all";
 	/// Every kind with its name, as [`Event`] serializes it.
 	const NAMED: [(&str, Self); 10] = [
 		("client_connected", Self::CLIENT_CONNECTED),
@@ -767,13 +769,19 @@ impl Events {
 
 	/// The kind called `name` (`pane_exited`), or every kind for `all`.
 	pub fn named(name: &str) -> Option<Self> {
-		if name == "all" {
+		if name == Self::ALL_NAME {
 			return Some(Self::ALL);
 		}
 		Self::NAMED
 			.iter()
 			.find(|(n, _)| *n == name)
 			.map(|&(_, kind)| kind)
+	}
+
+	/// Every name [`Self::named`] takes, `all` first (`tern events
+	/// --filter` completes them).
+	pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+		std::iter::once(Self::ALL_NAME).chain(Self::NAMED.iter().map(|(name, _)| *name))
 	}
 
 	/// Whether every kind of `other` is in the set.

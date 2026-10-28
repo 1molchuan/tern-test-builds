@@ -19,6 +19,9 @@
 # `ssh` becomes a function that carries the terminal's terminfo entry to the
 # host (see ../ssh/ssh.sh), unless the startup files defined one.
 #
+# `tern`'s command line completes through the Tern that started the shell,
+# which names itself in TERN_EXE (see _ksi_tern).
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> (with the width of a
 # preset's prompt in TERN_PROMPT_COLUMNS, the variables to report in
@@ -607,6 +610,65 @@ if [[ -n ${TERN_ACP-} ]]; then
 			builtin eval "$_ksi_cli() { _ksi_acp $_ksi_cli \"\$@\"; }"
 	done
 	builtin unset _ksi_cli
+fi
+
+# `tern`'s command line completes through the Tern that started this shell
+# (`$TERN_EXE __complete WORD…`, protocol: crates/tern/src/completion.rs),
+# unless the startup files set a completion for it. Its words go as typed,
+# without their outer quotes; candidates that need quoting have readline
+# quote them as it does file names.
+if [[ -n ${TERN_EXE-} ]] && ! builtin complete -p tern > /dev/null 2>&1; then
+	_ksi_tern() {
+		builtin local cur=${COMP_WORDS[COMP_CWORD]} rec word paths='' at='' w
+		builtin local -a words=()
+		COMPREPLY=()
+		for w in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+			w=${w#[\"\']}
+			words+=("${w%[\"\']}")
+		done
+		cur=${cur#[\"\']}
+		while IFS= builtin read -r rec; do
+			case $rec in
+				:files) paths=f ;;
+				:dirs) paths=d ;;
+				':line '*) at=${rec#:line } ;;
+				*$'\t'*$'\t'*)
+					word=${rec#*$'\t'}
+					word=${word%%$'\t'*}
+					[[ $word == "$cur"* ]] && COMPREPLY+=("$word")
+					;;
+			esac
+		done < <(\builtin command "$TERN_EXE" __complete "${words[@]}" "$cur" 2> /dev/null)
+		if [[ -n $at ]]; then
+			# Word N of those given is COMP_WORDS[N+1]; bash-completion
+			# completes from there as from the start of a line.
+			(( at += 1 ))
+			if builtin declare -F _comp_command_offset > /dev/null; then
+				_comp_command_offset "$at"
+				builtin return
+			elif builtin declare -F _command_offset > /dev/null; then
+				_command_offset "$at"
+				builtin return
+			elif (( COMP_CWORD == at )); then
+				paths=c
+			else
+				paths=f
+			fi
+		fi
+		if [[ -n $paths ]]; then
+			[[ $paths == c ]] || builtin compopt -o filenames 2> /dev/null
+			while IFS= builtin read -r w; do
+				COMPREPLY+=("$w")
+			done < <(\builtin compgen -"$paths" -- "$cur" 2> /dev/null)
+		fi
+		for w in "${COMPREPLY[@]}"; do
+			if [[ $w == *[[:space:]\"\'\\\$\`\;\&\|\<\>\(\)]* ]]; then
+				builtin compopt -o filenames 2> /dev/null
+				break
+			fi
+		done
+	}
+	builtin complete -F _ksi_tern tern
 fi
 
 # Tab opens Tern's native completion list: see tern-complete.bash, next to this file.

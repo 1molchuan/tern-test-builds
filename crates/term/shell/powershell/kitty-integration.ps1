@@ -25,6 +25,9 @@
 # TERM=xterm-256color when TERM's entry is the terminal's own (in TERMINFO),
 # which hosts don't have.
 #
+# `tern`'s command line completes through the Tern that started the session,
+# which names itself in TERN_EXE.
+#
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the shell report
 # its state (status, environment variables named in TERN_PROMPT_ENV, …) before
@@ -288,5 +291,54 @@ if (`$env:TERN_ACP -and (Get-Command `$env:TERN_ACP -CommandType Application -Er
 	& (Get-Command '$cli' -CommandType Application -ErrorAction Stop)[0] @args
 }
 "@))
+	}
+}
+
+# `tern`'s command line completes through the Tern that started this session:
+# `$env:TERN_EXE __complete WORD…` (protocol: crates/tern/src/completion.rs).
+# An empty word goes as `""`, which Windows PowerShell would drop otherwise.
+# With no candidate to show PowerShell completes paths (`:files`, `:dirs`);
+# `:line N` completes the words from the Nth on as a command line.
+if ($env:TERN_EXE) {
+	Register-ArgumentCompleter -Native -CommandName 'tern', 'tern.exe', 'tern.com' -ScriptBlock {
+		param($wordToComplete, $commandAst, $cursorPosition)
+		$elements = @($commandAst.CommandElements)
+		$words = @(foreach ($element in $elements | Select-Object -Skip 1) {
+			if ($element.Extent.EndOffset -ge $cursorPosition) { break }
+			$text = if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+				$element.Value
+			} else {
+				$element.Extent.Text
+			}
+			if ($text) { $text } else { '""' }
+		})
+		$words += if ($wordToComplete) { $wordToComplete } else { '""' }
+		$at = $null
+		$out = try { & $env:TERN_EXE __complete @words 2>$null } catch { @() }
+		$results = @(foreach ($rec in $out) {
+			if ($rec.StartsWith(':line ')) { $at = [int]$rec.Substring(6); continue }
+			$group, $word, $about = $rec -split "`t", 3
+			if ($null -eq $about -or -not $word.StartsWith($wordToComplete, [StringComparison]::OrdinalIgnoreCase)) {
+				continue
+			}
+			$kind = switch ($group) {
+				'options' { 'ParameterName' }
+				'commands' { 'Command' }
+				default { 'ParameterValue' }
+			}
+			$text = if ($word -match '[\s''"`$@#;,(){}|&<>]') { "'" + $word.Replace("'", "''") + "'" } else { $word }
+			[System.Management.Automation.CompletionResult]::new($text, $word, $kind, $(if ($about) { $about } else { $word }))
+		})
+		if ($null -ne $at) {
+			$start = $commandAst.Extent.StartOffset
+			$from = if ($at + 1 -lt $elements.Count) {
+				$elements[$at + 1].Extent.StartOffset - $start
+			} else {
+				$cursorPosition - $start - $wordToComplete.Length
+			}
+			$line = $commandAst.Extent.Text.PadRight($cursorPosition - $start).Substring($from, $cursorPosition - $start - $from)
+			return (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches
+		}
+		$results
 	}
 }
