@@ -153,11 +153,21 @@ const fn buttons_bit(button: i16) -> u16 {
 fn pointer_down(shared: &Shared, event: &web_sys::Event) {
 	let event: &PointerEvent = event.unchecked_ref();
 	drag::abandon(shared);
-	shared.focus_input();
+	let pointer = input::pointer(event);
+	if pointer.kind == PointerKind::Touch {
+		// A finger may be starting a pan or a scrollbar drag: only its tap
+		// focuses the text-input element, as it lifts (`touch_lifted`), so
+		// the software keyboard stays down while scrolling.
+		shared.touch_tapped.set(false);
+		if !shared.is_active(&shared.textarea) {
+			super::shared::focus(&shared.canvas);
+		}
+	} else {
+		shared.focus_input();
+	}
 	shared.dismissed_press.set(None);
 	shared.pointer_id.set(Some(event.pointer_id()));
 	let _ = shared.canvas.set_pointer_capture(event.pointer_id());
-	let pointer = input::pointer(event);
 	match pointer.kind {
 		PointerKind::Mouse => {
 			let primary = (event.button() == 0).then(|| event.pointer_id());

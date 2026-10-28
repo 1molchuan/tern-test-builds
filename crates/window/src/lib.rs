@@ -577,8 +577,9 @@ impl HostSync {
 	/// injected pointer events), whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
 	/// field's text and glyphs for a host that reads fields), a finger's or
-	/// pen's tap (iOS and Android bring the software keyboard up on it), the
-	/// edit menu a long press asks for (iOS shows it), copied text, the
+	/// pen's tap (iOS, Android and phone browsers bring the software keyboard
+	/// up on it), the edit menu a long press asks for (iOS shows it), copied
+	/// text, the
 	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
 	/// while typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
@@ -606,13 +607,13 @@ impl HostSync {
 			self.text_input = text_input;
 		}
 		// After the text input: a tap that focused a field brings its
-		// keyboard up.
-		#[cfg(any(target_os = "ios", target_os = "android"))]
+		// keyboard up (phone browsers' too).
+		#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
 		if let Some(kind) = input.tapped.take() {
 			host.tapped(convert::host_pointer_kind(kind));
 		}
 		// Elsewhere no software keyboard waits for one.
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 		{
 			input.tapped = None;
 		}

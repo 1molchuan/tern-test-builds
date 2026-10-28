@@ -125,6 +125,16 @@ impl Host {
 		self.shared.set_text_input(input.map(|input| input.caret));
 	}
 
+	/// A finger or pen tapped (a press that clicked, reported after the text
+	/// input it focused): a finger's lift then focuses the hidden
+	/// `<textarea>`, which raises a phone browser's software keyboard; a pan,
+	/// a scrollbar drag or a long press reports none, so it raises none.
+	pub fn tapped(&mut self, kind: crate::PointerKind) {
+		if kind == crate::PointerKind::Touch {
+			self.shared.touch_tapped.set(true);
+		}
+	}
+
 	/// Always `false`: the hidden `<textarea>` mirrors no field
 	/// ([`TextInput::field`] stays `None`).
 	pub const fn reads_text_fields(&self) -> bool {

@@ -113,6 +113,29 @@ versions (`src/changelog.rs`).
 - Pasting with Ctrl+V in a browser block gives the page a real paste, so editors and image uploads that handle pasting themselves get the copied text, formatting or image, and Ctrl+Shift+V pastes plain text instead of nothing
 - Right-clicking a page in a browser block opens its context menu: Cut, Copy, Paste and Select All in text fields, Copy for selected text, Open or Copy Link, Back, Forward, Reload and Inspect Element
 - Drop-down lists in browser blocks on WebKitGTK open and show their choices, to pick with a click or the keyboard
+- X11: input methods such as fcitx5 come back when you switch back to Tern after one stopped answering, instead of staying off until Tern restarts
+
+#### Plugins
+
+- Plugin blocks and canvases draw with Native program surfaces turned off instead of staying blank
+- Brand icons (`provider:…`) in plugin status line segments are as small as the other status icons instead of twice their size
+- The Slow Commands example's Copy button copies the selected command line
+
+#### macOS
+
+- Chinese, Japanese and Korean text no longer costs over 100 MB of memory per font, and Mermaid diagrams with CJK labels no longer add hundreds of MB
+- `tern browser` clicks, hovers and scrolls land on the element when Tern's font size isn't the default or the page is pinch-zoomed
+- Images that programs such as yazi send through shared memory show instead of failing with “Invalid argument”
+
+#### Windows
+
+- Agent blocks start when WSL is your shell instead of ending at once with “Shell exited with -1”
+- `tern browser` and agents' browser tools say browser automation isn't supported on Windows instead of “no Tern window is open”
+
+#### Web client
+
+- Large sessions load over slow links, such as a phone's hotspot, instead of giving up after 10 seconds
+- On phones, scrolling a chat or dragging its scrollbar no longer opens the keyboard; tapping a field still does
 
 ## 0.9.7
 

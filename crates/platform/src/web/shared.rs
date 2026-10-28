@@ -156,6 +156,10 @@ pub struct Shared {
 	mouse_at:                Cell<Option<(i32, i32)>>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:               Cell<Option<Rect>>,
+	/// The app reported a finger tap ([`Host::tapped`](crate::Host::tapped))
+	/// since the finger touched down: its lift may raise the software
+	/// keyboard.
+	pub touch_tapped:        Cell<bool>,
 	/// A non-empty IME composition was reported.
 	pub marked:              Cell<bool>,
 	/// Clipboard contents from the last paste or clipboard write.
@@ -276,6 +280,7 @@ impl Shared {
 			typing_hidden: Cell::new(false),
 			mouse_at: Cell::new(None),
 			caret: Cell::new(None),
+			touch_tapped: Cell::new(false),
 			marked: Cell::new(false),
 			clipboard: Clipboard::default(),
 			clipboard_event: RefCell::new(None),
@@ -726,8 +731,10 @@ impl Shared {
 	/// A finger lifted off the canvas: the user gesture phones' browsers
 	/// raise the software keyboard in. Runs the frame the touch asked for now
 	/// (it lays out the field the touch focused, which turns text input on),
-	/// then focuses the text-input element, again if it already had focus,
-	/// while text input is on.
+	/// then, if the app reported the touch as a tap
+	/// ([`Host::tapped`](crate::Host::tapped); a pan, a scrollbar drag or a
+	/// long press is none), focuses the text-input element, again if it
+	/// already had focus, while text input is on.
 	pub fn touch_lifted(&self) {
 		if self.frame_requested.replace(false) {
 			let now = self.now();
@@ -736,7 +743,7 @@ impl Shared {
 				self.frame_requested.set(true);
 			}
 		}
-		if self.caret.get().is_some() && self.focused.get() {
+		if self.touch_tapped.replace(false) && self.caret.get().is_some() && self.focused.get() {
 			focus(&self.textarea);
 		}
 	}
