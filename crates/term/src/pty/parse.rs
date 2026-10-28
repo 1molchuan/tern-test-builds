@@ -11,9 +11,9 @@
 //! ([`Terminal::parse_in_background`]): output pushed to its [`Inbox`]
 //! starts a [`Job`] on the user pool, which parses between the owner's
 //! turns. While the owner holds the lease the job parks, and the release
-//! resumes it; an owner asking for the screen while the job parses waits for
-//! the chunk in hand at most. Whole turns stand in place of per-draw locks,
-//! so the screen keeps its plain references.
+//! resumes it; an owner asking for the screen while the job parses sleeps
+//! until the chunk in hand is parsed ([`Job::hand_over`]). Whole turns stand
+//! in place of per-draw locks, so the screen keeps its plain references.
 //!
 //! [`Terminal`]: super::Terminal
 //! [`Terminal::release`]: super::Terminal::release
@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
 use std::{cell::OnceCell, collections::VecDeque, sync::Arc, time::Duration};
 
 #[cfg(not(target_arch = "wasm32"))]
-use parking_lot::MutexGuard;
+use parking_lot::Condvar;
 use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Qos, Wake};
@@ -202,10 +202,7 @@ impl Lease {
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		if let Some(job) = &self.job {
-			job.waits.store(true, Ordering::Relaxed);
-			let guard = self.state.lock_arc();
-			job.waits.store(false, Ordering::Relaxed);
-			return guard;
+			return job.hand_over();
 		}
 		self.state.lock_arc()
 	}
@@ -263,6 +260,8 @@ impl Lease {
 			inbox: inbox.clone(),
 			phase: AtomicU8::new(IDLE),
 			waits: AtomicBool::new(false),
+			gate: Mutex::new(()),
+			freed: Condvar::new(),
 			told: AtomicBool::new(false),
 			wake,
 		});
@@ -301,6 +300,11 @@ pub(super) struct Job {
 	phase: AtomicU8,
 	/// The owner waits for the state: the job lets go after its chunk.
 	waits: AtomicBool,
+	/// Held by an owner checking the state before it sleeps on `freed`, and
+	/// by the job telling it the state is free, so the telling is not lost.
+	gate:  Mutex<()>,
+	/// Where an owner waiting for the state sleeps ([`Job::hand_over`]).
+	freed: Condvar,
 	/// The owner was woken in this busy period.
 	told:  AtomicBool,
 	/// Wakes the owner.
@@ -360,8 +364,10 @@ impl Job {
 			let parsed = state.parse(JOB_CHUNK, stop, None);
 			state.fresh |= parsed;
 			let more = state.backlogged();
-			// A waiting owner takes the state before this job can again.
-			MutexGuard::unlock_fair(state);
+			drop(state);
+			// A waiting owner takes the state before this job can again: the
+			// job parks at the top of the loop.
+			self.let_go();
 			if parsed {
 				self.tell();
 			}
@@ -383,6 +389,42 @@ impl Job {
 				}
 				return;
 			}
+		}
+	}
+
+	/// Takes the state for the owner once this job lets go of it, after the
+	/// chunk in hand.
+	///
+	/// The owner sleeps on `freed` instead of in the mutex's own wait, which
+	/// spins with `sched_yield` first: macOS answers a yield by lowering the
+	/// thread's priority for up to a scheduler quantum (10 ms), so with the
+	/// cores busy parsing and packing a flood, the window's thread stayed off
+	/// the CPU long after the state was free, and every window and tab it
+	/// draws stalled with it.
+	fn hand_over(&self) -> ArcMutexGuard<RawMutex, Parsed> {
+		let mut gate = self.gate.lock();
+		self.waits.store(true, Ordering::Relaxed);
+		// Pairs with the fence in `Job::let_go`: either this sees the state
+		// unlocked or the job sees the owner waiting.
+		fence(Ordering::SeqCst);
+		let guard = loop {
+			if let Some(guard) = self.state.try_lock_arc() {
+				break guard;
+			}
+			self.freed.wait(&mut gate);
+		};
+		self.waits.store(false, Ordering::Relaxed);
+		guard
+	}
+
+	/// Wakes an owner waiting for the state ([`Job::hand_over`]), which the
+	/// job just let go of.
+	fn let_go(&self) {
+		// Pairs with the fence in `Job::hand_over`.
+		fence(Ordering::SeqCst);
+		if self.waits.load(Ordering::Relaxed) {
+			let _gate = self.gate.lock();
+			self.freed.notify_one();
 		}
 	}
 
@@ -416,7 +458,7 @@ impl Job {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::time::Duration;
+	use std::{fmt::Write as _, time::Duration};
 
 	use stencil_thread::{Builder, Qos, Wake};
 	use web_time::Instant;
@@ -426,13 +468,22 @@ mod tests {
 		pty::{Inbox, Silent, Terminal},
 	};
 
+	/// `count` numbered lines, as a program printing them sends them.
+	fn numbered(count: usize) -> String {
+		let mut text = String::new();
+		for n in 0..count {
+			let _ = write!(text, "line {n}\r\n");
+		}
+		text
+	}
+
 	/// A flood parsed in the background while its owner keeps taking the
 	/// screen and letting it go ends as the flood parsed in one go: however
 	/// the job's parks and resumes fall between the owner's turns, no
 	/// output is lost or parsed twice, and the owner always hears of it.
 	#[test]
 	fn background_parse_survives_owner_turns() {
-		let flood: String = (0..20_000).map(|n| format!("line {n}\r\n")).collect();
+		let flood = numbered(20_000);
 		let mut whole = Screen::new(40, 10);
 		whole.feed(flood.as_bytes());
 		let inbox = Inbox::new();
@@ -459,6 +510,32 @@ mod tests {
 				break;
 			}
 		}
+		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+
+	/// An owner taking the screen back while the job parses, turn after
+	/// turn, always gets it once the job's chunk is parsed, and nothing is
+	/// lost or parsed twice: an owner left asleep for a let-go that never
+	/// comes would freeze the window drawing the terminal.
+	#[test]
+	fn owner_takes_the_screen_back_mid_parse() {
+		let flood = numbered(400_000);
+		let mut whole = Screen::new(40, 10);
+		whole.feed(flood.as_bytes());
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		term.parse_in_background(Wake::Noop);
+		// Queued at once: the job parses chunk after chunk, so the owner's
+		// turns land in the middle of one.
+		inbox.push(flood.as_bytes());
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while term.backlogged() {
+			assert!(Instant::now() < deadline, "the job never finished");
+			term.pump();
+			term.release();
+			std::thread::sleep(Duration::from_micros(50));
+		}
+		term.pump();
 		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
 	}
 }
