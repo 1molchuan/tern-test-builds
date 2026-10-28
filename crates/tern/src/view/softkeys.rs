@@ -17,7 +17,9 @@
 //!
 //! The key row (esc, tab, ctrl, arrows, `|`, `~`) rides the keyboard only
 //! while a terminal's cells have the keys ([`key_row`]); a chat's composer
-//! gets the plain keyboard. While the focused pane is a chat, `#panel`
+//! gets the plain keyboard. Where the platform has no row of its own
+//! (Android) the phone shell draws Termux's extra keys there instead
+//! ([`super::extrakeys`]). While the focused pane is a chat, `#panel`
 //! carries `.ph-chat`, and while the user types into a pane `.ph-typing`
 //! ([`sync`]): the phone shell rests a chat's composer low over the home
 //! indicator and spreads it to the window's edges over the keyboard
@@ -44,19 +46,21 @@ const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";
 #[derive(Debug, Default)]
 pub struct SoftKeys {
 	/// The user's last press landed on what takes typing.
-	engaged: bool,
+	engaged:   bool,
 	/// The touch press under way: whether typing was engaged before it, and
 	/// where it touched down.
-	was:     Option<(bool, [f32; 2])>,
+	was:       Option<(bool, [f32; 2])>,
 	/// The touch press under way doesn't type, though typing was engaged:
 	/// the field lets go when it ends ([`released`], [`scrolled`]).
-	leaving: bool,
+	leaving:   bool,
 	/// Whether the key row rides the keyboard, as the host was last told.
-	pub row: Option<bool>,
+	pub row:   Option<bool>,
 	/// Whether `#panel.ph-typing` is set.
-	typing:  bool,
+	typing:    bool,
 	/// Whether `#panel.ph-chat` is set.
-	chat:    bool,
+	chat:      bool,
+	/// The extra keys the phone shell draws over the keyboard.
+	pub extra: super::extrakeys::ExtraKeys,
 }
 
 /// Marks `#panel.ph-chat` while the focused pane is a chat, and
@@ -83,6 +87,7 @@ pub fn sync(app: &mut Tern) {
 		app.softkeys.chat = chatting;
 		app.ui.toggle_class(panel, "ph-chat", chatting);
 	}
+	super::extrakeys::sync(app, typing);
 }
 
 /// Listens to presses over the window.
@@ -94,6 +99,7 @@ pub fn mount(app: &mut Tern) {
 		.on_capture(body, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| scrolled(app));
 	app.ui.on_capture(body, EventKind::PointerMove, moved);
 	app.ui.on_capture(body, EventKind::PointerUp, released);
+	super::extrakeys::mount(app);
 }
 
 /// Whether the keyboard is the user's to raise: the iOS app, the web client
@@ -124,12 +130,13 @@ pub fn let_go(app: &mut Tern) {
 /// composer, or a terminal's cells and the blocks among them (in a pane,
 /// off its surface content; a chat's blocks are its transcript). An option
 /// (`[role=option]`: a choice in a question omp asks in place of its
-/// editor) is picked, as a button is pressed, not typed into.
+/// editor) is picked, as a button is pressed, not typed into. The extra keys
+/// type into the pane.
 fn types(ui: &Ui<Tern>, target: NodeId) -> bool {
 	if ui.closest(target, "[role=option]").is_some() {
 		return false;
 	}
-	if ui.closest(target, TYPING).is_some() {
+	if ui.closest(target, TYPING).is_some() || ui.closest(target, "#tn-ph-keys").is_some() {
 		return true;
 	}
 	let Some(tv) = ui.closest(target, ".tv") else {
@@ -253,7 +260,11 @@ pub fn key_row(app: &Tern) -> bool {
 
 /// Where the keyboard stands (automation state).
 pub fn state(app: &Tern) -> Value {
-	json!({ "typing": app.softkeys.engaged, "key_row": key_row(app) })
+	json!({
+		"typing": app.softkeys.engaged,
+		"key_row": key_row(app),
+		"extra_keys": super::extrakeys::state(app),
+	})
 }
 
 #[cfg(test)]

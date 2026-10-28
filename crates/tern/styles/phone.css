@@ -21,9 +21,11 @@
 }
 
 html.tn-phone {
-	/* the top bar; the drawer's width, as far as the window slides aside */
+	/* the top bar; the drawer's width, as far as the window slides aside;
+	   the extra keys' two rows */
 	--ph-top: 52px;
 	--ph-dw: min(320px, 84vw);
+	--ph-keys: 80px;
 
 	#tabbar,
 	#sidebar,
@@ -58,6 +60,50 @@ html.tn-phone {
 		left: 0;
 		right: 0;
 		bottom: 0;
+	}
+	/* ---------- the extra keys (extrakeys.rs): Termux's two rows just over
+	   the keyboard while a terminal has the keys, the pane stopping above
+	   them; CTRL and ALT light up while held for the next key */
+	#panel.ph-keys {
+		bottom: var(--ph-keys);
+	}
+	#tn-ph-keys {
+		position: fixed;
+		z-index: 30;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		height: var(--ph-keys);
+		display: grid;
+		grid-template-columns: repeat(8, minmax(0, 1fr));
+		grid-template-rows: repeat(2, minmax(0, 1fr));
+		padding: 2px 2px 0;
+		background: var(--page);
+		box-shadow: 0 -1px 0 var(--l2);
+		touch-action: none;
+		&[hidden] {
+			display: none;
+		}
+	}
+	.ph-k {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 0;
+		margin: 2px;
+		border-radius: 8px;
+		font: 550 12px/1 var(--mono);
+		letter-spacing: 0.02em;
+		color: var(--t2);
+		transition: background 0.2s var(--ease);
+		&:active {
+			background: var(--l1);
+			transition: none;
+		}
+		&[aria-pressed='true'] {
+			color: var(--accent-ink);
+			background: rgb(from var(--accent-fill) r g b / 18%);
+		}
 	}
 	#panel > .tn-stage {
 		top: 0;

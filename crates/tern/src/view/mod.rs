@@ -65,6 +65,7 @@ pub mod csd;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod daemon;
 pub mod deck;
+pub mod extrakeys;
 pub mod file;
 pub mod files;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1124,7 +1125,7 @@ impl TermHost for Tern {
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
-		composer::insert(self, text)
+		extrakeys::text(self, text) || composer::insert(self, text)
 	}
 
 	fn grid_sending(&mut self, id: u64) {

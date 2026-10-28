@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 - Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
 - Tabs and the task manager show icons for many more programs, such as Emacs, tmux, Gemini CLI, Copilot, opencode, kubectl, Terraform, Nix, brew and apt, Lua, PHP, Elixir, Haskell, Swift and Zig
 
+#### iOS & Android
+
+- **Extra keys on Android**: while you type in a terminal, two rows over the keyboard, as in Termux, add ESC, TAB, CTRL, ALT, arrows, HOME, END, PGUP, PGDN and / - | ~; tap CTRL or ALT, then any key (CTRL, then C interrupts). A hardware keyboard's Ctrl and Alt reach terminals too, with the PC shortcuts (Ctrl+Shift+T for a new tab)
+
 ### Changed
 
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed

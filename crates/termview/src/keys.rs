@@ -48,8 +48,8 @@ pub enum Keyboard {
 	/// Windows: `meta` is Ctrl, `ctrl` the Windows key; `AltGr` arrives as
 	/// Ctrl+Alt.
 	Windows,
-	/// Linux: `meta` is Ctrl, `ctrl` the Super key; `AltGr` is a level of its
-	/// own (no modifier the grid sees).
+	/// Linux and Android: `meta` is Ctrl, `ctrl` the Super (Meta) key; `AltGr`
+	/// is a level of its own (no modifier the grid sees).
 	Linux,
 	/// The web client, whose host picks Apple's or the PC convention per
 	/// browser at run time, out of the app's sight: modifiers are taken as
@@ -72,7 +72,7 @@ impl Keyboard {
 	/// This host's.
 	pub const HOST: Self = if cfg!(windows) {
 		Self::Windows
-	} else if cfg!(target_os = "linux") {
+	} else if cfg!(any(target_os = "linux", target_os = "android")) {
 		Self::Linux
 	} else if cfg!(target_arch = "wasm32") {
 		Self::Web

@@ -749,6 +749,9 @@ impl Doc for Tern {
 		fps::tick(self);
 		tabbar::follow(self);
 		super::phone::follow(self);
+		// Focus moved by a click's default or a drawer, without a render:
+		// `.ph-typing` and the extra keys catch up.
+		super::softkeys::sync(self);
 		super::canvas::tick(self);
 		let stage = stage::tick(self);
 		let pip = super::pip::tick(self);
