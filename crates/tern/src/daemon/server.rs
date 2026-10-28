@@ -60,6 +60,7 @@ use bytes::Bytes;
 use flume::RecvTimeoutError;
 use flume::{Receiver, Sender};
 use stencil_files::{proto as fs, worker::Worker};
+use stencil_lens::Registry;
 use stencil_screen::{Failure, FailureKind, proto as screen};
 use stencil_term::{
 	CellSize, Inbox, MouseEvent, PromptConfig, PromptStyle, RelayedBlob, RelayedImage,
@@ -797,6 +798,10 @@ struct Daemon {
 	/// Lines of scrollback each pane keeps: the user's `scrollback_lines`
 	/// setting, then what a window says ([`Request::Scrollback`]).
 	scrollback:     usize,
+	/// The built-in lenses every pane's screen runs, with the ones turned off:
+	/// the user's `lenses_disabled` setting, then what a window says
+	/// ([`Request::Lenses`]).
+	lenses:         Registry,
 	/// The surface clock's origin (TSP chunk timeouts, `elapsed` ages).
 	started:        Instant,
 	/// The state file.
@@ -1040,6 +1045,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	let settings = Settings::load();
 	daemon.surfaces = surfaces_of(&settings);
 	daemon.scrollback = settings.scrollback_lines;
+	daemon.lenses.set_off(&settings.lenses_disabled);
 	daemon.prompt = settings.prompt_config();
 	// Control files of panes an earlier daemon ran: those handed over or
 	// restored below get theirs again.
@@ -1265,6 +1271,7 @@ impl Daemon {
 			surfaces: surfaces_of(&Settings::default()),
 			told: false,
 			scrollback: profile::SCROLLBACK_LINES,
+			lenses: Registry::default(),
 			started: Instant::now(),
 			store,
 			dirty: false,
@@ -2713,6 +2720,7 @@ impl Daemon {
 			// leaves them looking as this machine's own windows say.
 			Request::Theme(_)
 			| Request::Scrollback { .. }
+			| Request::Lenses { .. }
 			| Request::Surfaces { .. }
 			| Request::PromptConfig(_)
 			| Request::PromptPreview(_)
@@ -2732,6 +2740,9 @@ impl Daemon {
 				for pane in self.panes.values_mut() {
 					pane.term.screen_mut().set_scrollback_lines(self.scrollback);
 				}
+			},
+			Request::Lenses { off } => {
+				self.lenses.set_off(&off);
 			},
 			Request::Surfaces {
 				enabled,
@@ -4217,6 +4228,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Whoami { .. } => "whoami",
 		Request::Surfaces { .. } => "surfaces",
 		Request::Scrollback { .. } => "scrollback",
+		Request::Lenses { .. } => "lenses",
 		Request::SetKeepOpen { .. } => "set_keep_open",
 		Request::Inspect { .. } => "inspect",
 		Request::Process { .. } => "process",

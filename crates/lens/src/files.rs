@@ -8,7 +8,7 @@ use serde_json::json;
 use stencil_term::{Attrs, Color, Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, TreeNode, Truncate, span},
 	collect,
 	command::Command,
@@ -17,6 +17,25 @@ use crate::{
 
 /// A view builder handed to [`collect`].
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
+
+/// Listings, trees, sizes and file details.
+pub(crate) const FAMILY: Family = Family {
+	title: "Files",
+	lenses: &[
+		Builtin { id: "files.ls", name: "Listings", commands: "ls, eza, lsd" },
+		Builtin { id: "files.tree", name: "Trees", commands: "tree, eza --tree" },
+		Builtin { id: "files.find", name: "Found files", commands: "find, fd" },
+		Builtin { id: "files.du", name: "Disk usage", commands: "du, dust" },
+		Builtin { id: "files.wc", name: "Counts", commands: "wc" },
+		Builtin { id: "files.stat", name: "File details", commands: "stat, file" },
+		Builtin {
+			id:       "files.which",
+			name:     "Command lookup",
+			commands: "which, whereis, type, command -v",
+		},
+	],
+	open,
+};
 
 /// A lens for a files-family command, or `None` when the program isn't one or
 /// its flags change the output into a shape the views don't read.

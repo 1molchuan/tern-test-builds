@@ -6,7 +6,7 @@ use std::path::Path;
 
 use stencil_term::{Config, Invocation, Lens, Lenses, OutputLine, Pen, Run, Screen};
 
-use crate::{build::Node, registry};
+use crate::{Registry, build::Node};
 
 /// Columns of the scratch screen [`lines`] feeds.
 const COLS: u16 = 200;
@@ -118,7 +118,9 @@ pub fn view(mut lens: Box<dyn Lens>, ansi: &str, status: i32) -> Option<Node> {
 #[must_use]
 pub fn recognize(line: &str) -> Option<String> {
 	let run = Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) };
-	registry().open(&run).map(|lens| lens.id().to_owned())
+	Registry::default()
+		.open(&run)
+		.map(|lens| lens.id().to_owned())
 }
 
 /// Every node of `kind` in `node`, depth-first (for assertions).

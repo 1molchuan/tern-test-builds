@@ -424,6 +424,12 @@ message Request {
   message Scrollback {
     uint64 lines = 1;
   }
+  // Built-in command lenses every pane's screen leaves off from now on
+  // (the `lenses_disabled` setting): their commands print cells.
+  message Lenses {
+    // The lenses' ids (`git.log`).
+    repeated string off = 1;
+  }
   // Replace the daemon with the build at `exe` in place (Unix `exec`),
   // handing it every running program with its screen and scrollback
   // (`Handoff`): nothing ends. Only a local window may (protocol 13). When
@@ -652,6 +658,8 @@ message Request {
     // Level 39.
     Restart restart = 56;
     Relaunches relaunches = 57;
+    // Level 40.
+    Lenses lenses = 58;
   }
   reserved 23, 29;
 }

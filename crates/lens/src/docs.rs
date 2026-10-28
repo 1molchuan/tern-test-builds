@@ -6,7 +6,7 @@
 use stencil_term::{Attrs, Color, Lens, OutputLine, Underline};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Col, MAX_ROWS, Node, NodeExt, Span, TreeNode},
 	collect,
 	command::Command,
@@ -68,6 +68,18 @@ const JOURNAL_OTHER: &[&str] = &[
 	"--smart-relinquish-var",
 	"--new-id128",
 ];
+
+/// Manual pages, help and services; asked last.
+pub(crate) const FAMILY: Family = Family {
+	title: "Documentation",
+	lenses: &[
+		Builtin { id: "docs.man", name: "Manual pages", commands: "man" },
+		Builtin { id: "docs.tldr", name: "tldr pages", commands: "tldr" },
+		Builtin { id: "docs.help", name: "Help", commands: "--help, -h, help" },
+		Builtin { id: "docs.systemd", name: "systemd", commands: "systemctl, journalctl" },
+	],
+	open,
+};
 
 /// Opens the docs lens a command line asks for.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

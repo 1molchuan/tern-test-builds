@@ -4,7 +4,7 @@
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
 	collect,
 	command::Command,
@@ -22,6 +22,27 @@ const JJ_VALUED: &[&str] =
 const IDS: [&str; 12] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11"];
 /// Characters `jj log` draws its graph with.
 const GRAPH: &str = "@○◆●◉×◌│├┤┬┴┼─╭╮╯╰~ ";
+
+/// GitHub's CLI and Jujutsu.
+pub(crate) const FAMILY: Family = Family {
+	title: "GitHub and Jujutsu",
+	lenses: &[
+		Builtin {
+			id:       "gh.list",
+			name:     "GitHub lists",
+			commands: "gh pr list, gh issue list, gh run list, gh repo list, gh release list",
+		},
+		Builtin {
+			id:       "gh.view",
+			name:     "GitHub details",
+			commands: "gh pr view, gh issue view, gh pr checks, gh run view",
+		},
+		Builtin { id: "jj.log", name: "Jujutsu log", commands: "jj log" },
+		Builtin { id: "jj.status", name: "Jujutsu status", commands: "jj status" },
+		Builtin { id: "jj.diff", name: "Jujutsu diffs", commands: "jj diff --git" },
+	],
+	open,
+};
 
 /// A lens for `gh` and `jj` command lines this family reads.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

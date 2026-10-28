@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_lens::{Invocation, OutputLine};
+use stencil_lens::{Invocation, OutputLine, Registry};
 use stencil_plugins::{
 	effect::Effect,
 	host::{Out, Runtime, Target},
@@ -60,7 +60,7 @@ fn terraform_resource_click_copies_complete_special_character_addresses() {
 		r#"module.example.terraform_data.item["quoted\"=key\\tail"]"#,
 	];
 	let line = "terraform plan";
-	let lenses = rt.lenses_for(7);
+	let lenses = rt.lenses_for(7, Registry::default());
 	let mut lens = lenses
 		.open(&Invocation { line, typed: line, cwd: None })
 		.expect("Terraform lens claimed");

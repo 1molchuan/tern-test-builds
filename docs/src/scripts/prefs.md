@@ -18,6 +18,7 @@ Page names are lowercase and case-sensitive:
 | `general` | Shell, agent command, tabs and selection. |
 | `appearance` | Themes, appearance and interface style. |
 | `terminal` | Program surfaces and the built-in profile. |
+| `lenses` | A switch for each built-in command lens. |
 | `databases` | SQLite blocks. |
 | `notebooks` | Notebook kernel, editing, running, outputs and saving. Desktop only. |
 | `carly` | Model, memory, voice and heartbeat. Desktop only. |

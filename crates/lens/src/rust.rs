@@ -8,7 +8,7 @@ use std::{collections::HashSet, fmt::Write as _, path::Path};
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, span},
 	collect,
 	command::Command,
@@ -40,6 +40,39 @@ const TOOLS: &[&str] = &[
 	"ninja", "node", "npm", "npx", "protoc", "python", "python3", "ranlib", "rm", "rustc", "sh",
 	"strip", "tar", "touch", "xcrun", "yacc", "zip",
 ];
+
+/// Builds and tests: cargo, compilers, build runners, Swift.
+pub(crate) const FAMILY: Family = Family {
+	title: "Builds",
+	lenses: &[
+		Builtin {
+			id:       "rust.cargo",
+			name:     "Cargo builds",
+			commands: "cargo build, cargo check, cargo clippy, cargo doc, cargo run",
+		},
+		Builtin {
+			id:       "rust.test",
+			name:     "Cargo tests",
+			commands: "cargo test, cargo bench, cargo nextest run",
+		},
+		Builtin {
+			id:       "build.diag",
+			name:     "Compiler diagnostics",
+			commands: "rustc, clang, gcc, swiftc",
+		},
+		Builtin {
+			id:       "build.make",
+			name:     "Build runners",
+			commands: "make, ninja, cmake --build, just",
+		},
+		Builtin {
+			id:       "build.swift",
+			name:     "Swift and Xcode",
+			commands: "swift build, swift test, xcodebuild",
+		},
+	],
+	open,
+};
 
 /// Opens the build/test lens for cargo, compilers, build runners and Swift
 /// tooling.

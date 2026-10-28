@@ -182,7 +182,7 @@ mod tests {
 	#[test]
 	fn a_profile_block_opens_on_its_hosts_space() {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
-		let mut remote = hosts::Host::local(1);
+		let mut remote = hosts::Host::local(1, stencil_lens::Registry::default());
 		remote.id = 1;
 		remote.kind = hosts::HostKind::Remote(String::from("test"));
 		s.hosts.push(remote);

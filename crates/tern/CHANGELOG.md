@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
 - **Parquet and CSV files as tables**: open a `.parquet` file like a database, or a CSV or TSV file with Open as Table (the Files pane's menu or the file's More menu; its separator, header and column types found for you), to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
 - **Grid tuning**: Settings › Appearance › Cell width narrows or widens terminal columns while letters keep their size, and Thicken text thickens letters at a strength you pick (macOS)
+- Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
 - Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list

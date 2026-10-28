@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_lens::{Invocation, OutputLine, command::Command};
+use stencil_lens::{Invocation, OutputLine, Registry, command::Command};
 use stencil_term::{Config, Screen, SurfaceId};
 
 use super::*;
@@ -111,7 +111,7 @@ fn fixture_lens_end_to_end() {
 	);
 	assert!(rt.catalog_json().contains("\"greet\""));
 
-	let lenses = rt.lenses_for(7);
+	let lenses = rt.lenses_for(7, Registry::default());
 	let mut lens = lenses.open(&run).expect("claimed");
 	assert_eq!(lens.id(), "plugin.hello.greet");
 	assert!(lens.keeps());

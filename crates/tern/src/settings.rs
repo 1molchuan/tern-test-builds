@@ -1218,6 +1218,9 @@ pub struct Settings {
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
 	pub command_lenses:          bool,
+	/// Built-in lens ids (`git.log`, `stencil_lens::FAMILIES`) that stay off
+	/// while [`Self::command_lenses`] is on: their commands print cells.
+	pub lenses_disabled:         Vec<String>,
 	/// A shell command's long output keeps to an eighth of the scrollback
 	/// and a finished one over two screens folds to its first and last
 	/// lines; off, every line stays in the scrollback as printed (folds
@@ -1611,6 +1614,7 @@ impl Default for Settings {
 			density: Density::default(),
 			native_surfaces: true,
 			command_lenses: true,
+			lenses_disabled: Vec::new(),
 			fold_output: true,
 			plugins: true,
 			plugins_disabled: Vec::new(),

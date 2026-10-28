@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, Truncate, span},
 	collect,
 	command::Command,
@@ -90,6 +90,54 @@ const IDS: [&str; 16] = [
 ];
 /// Span tones that tell compose services apart.
 const SERVICE_TONES: [&str; 6] = ["accent", "info", "num", "path", "mark", "em"];
+
+/// Containers, Kubernetes, Helm, Terraform and cloud CLIs.
+pub(crate) const FAMILY: Family = Family {
+	title: "Containers and cloud",
+	lenses: &[
+		Builtin {
+			id:       "docker.table",
+			name:     "Containers and images",
+			commands: "docker ps, docker images, docker compose ps",
+		},
+		Builtin {
+			id:       "docker.build",
+			name:     "Container builds",
+			commands: "docker build, docker pull, docker push, docker compose up",
+		},
+		Builtin {
+			id:       "docker.logs",
+			name:     "Container logs",
+			commands: "docker logs, kubectl logs",
+		},
+		Builtin {
+			id:       "k8s.get",
+			name:     "Kubernetes resources",
+			commands: "kubectl get, kubectl top",
+		},
+		Builtin {
+			id:       "k8s.describe",
+			name:     "Kubernetes details",
+			commands: "kubectl describe, kubectl get -o yaml",
+		},
+		Builtin {
+			id:       "k8s.helm",
+			name:     "Helm releases",
+			commands: "helm list, helm status",
+		},
+		Builtin {
+			id:       "tf.plan",
+			name:     "Terraform plans",
+			commands: "terraform plan, terraform apply, terraform destroy",
+		},
+		Builtin {
+			id:       "cloud.json",
+			name:     "Cloud CLIs",
+			commands: "aws, gcloud --format json, az",
+		},
+	],
+	open,
+};
 
 /// A lens for the container, Kubernetes, Terraform and cloud CLI command lines
 /// this family reads.

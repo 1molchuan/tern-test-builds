@@ -8,7 +8,7 @@ use serde_json::json;
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, TreeNode, Truncate},
 	collect,
 	command::Command,
@@ -39,6 +39,29 @@ pub fn paged(cmd: &Command<'_>) -> bool {
 
 /// A view builder handed to [`collect`].
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
+
+/// Git's working tree, refs and remotes.
+pub(crate) const FAMILY: Family = Family {
+	title: "Git",
+	lenses: &[
+		Builtin { id: "git.status", name: "Status", commands: "git status" },
+		Builtin { id: "git.diff", name: "Diffs", commands: "git diff" },
+		Builtin { id: "git.branch", name: "Branches", commands: "git branch" },
+		Builtin { id: "git.tag", name: "Tags", commands: "git tag" },
+		Builtin { id: "git.remote", name: "Remotes", commands: "git remote -v" },
+		Builtin {
+			id:       "git.transfer",
+			name:     "Fetch and push",
+			commands: "git fetch, git pull, git push, git clone",
+		},
+		Builtin {
+			id:       "git.files",
+			name:     "Tracked files",
+			commands: "git ls-files, git ls-tree -r",
+		},
+	],
+	open,
+};
 
 /// A lens for a `git` command of this family, or `None` for other commands and
 /// formats it doesn't read.

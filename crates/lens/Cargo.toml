@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 jiff.workspace = true
+# The registry's switches, shared by every screen.
+parking_lot.workspace = true
 regex.workspace = true
 # Unused: the features build-time code enables, so it builds once ("One
 # build", workspace manifest).

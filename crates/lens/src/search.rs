@@ -9,7 +9,7 @@ use serde_json::json;
 use stencil_term::{Color, Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt},
 	collect,
 	command::Command,
@@ -111,6 +111,17 @@ struct Mode {
 	/// color.
 	pattern:  Option<Regex>,
 }
+
+/// Search tools' matches.
+pub(crate) const FAMILY: Family = Family {
+	title: "Search",
+	lenses: &[Builtin {
+		id:       "search.grep",
+		name:     "Matches",
+		commands: "rg, grep, ag, ack, git grep",
+	}],
+	open,
+};
 
 /// Opens `search.grep` for a recognized search command.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
@@ -824,7 +835,7 @@ mod tests {
 
 	/// The final view of `line` fed `ansi`.
 	fn run(line: &str, ansi: &str, status: i32) -> Node {
-		let lens = Registry
+		let lens = Registry::default()
 			.open(&Invocation { line, typed: line, cwd: Some(std::path::Path::new("/tmp")) })
 			.expect("recognized");
 		view(lens, ansi, status).expect("a view")
@@ -1021,11 +1032,11 @@ mod tests {
 
 	#[test]
 	fn no_matches_shows_a_note_but_errors_stay_raw() {
-		let lens = Registry
+		let lens = Registry::default()
 			.open(&Invocation { line: "rg nope", typed: "rg nope", cwd: None })
 			.unwrap();
 		assert_eq!(summary(&view(lens, "", 1).unwrap()), "No matches");
-		let lens = Registry
+		let lens = Registry::default()
 			.open(&Invocation { line: "rg nope x", typed: "rg nope x", cwd: None })
 			.unwrap();
 		assert!(view(lens, "rg: x: No such file or directory (os error 2)\n", 2).is_none());

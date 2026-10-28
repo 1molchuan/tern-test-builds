@@ -1523,7 +1523,7 @@ mod tests {
 			crate::profile::config(
 				stencil_term::Theme::default(),
 				crate::profile::SCROLLBACK_LINES,
-				stencil_lens::registry(),
+				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
 		app.session.pane_mut(target).unwrap().term =

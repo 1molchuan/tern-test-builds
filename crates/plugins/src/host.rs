@@ -22,7 +22,7 @@ use std::{
 use flume::{RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
-use stencil_lens::{Invocation, OutputLine, command::Command};
+use stencil_lens::{Invocation, OutputLine, Registry, command::Command};
 use stencil_thread::Wake;
 
 use crate::{
@@ -864,10 +864,10 @@ impl Runtime {
 	}
 
 	/// The lenses of pane `pane`: plugin claims run on the plugins' workers,
-	/// the rest are Tern's built-in lenses.
+	/// the rest go to `builtin`, Tern's built-in lenses.
 	#[must_use]
-	pub fn lenses_for(&self, pane: u64) -> Arc<dyn stencil_term::Lenses> {
-		Lenses::host(self.rules.clone(), HostLink::new(pane, self.shared.router.clone()))
+	pub fn lenses_for(&self, pane: u64, builtin: Registry) -> Arc<dyn stencil_term::Lenses> {
+		Lenses::host(self.rules.clone(), HostLink::new(pane, self.shared.router.clone()), builtin)
 	}
 
 	/// Starts plugin or native canvas block `launch.kind` in pane `pane`; output

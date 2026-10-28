@@ -15,8 +15,8 @@ command line. Then:
    plain terminal output.
 2. It tries the plugins' `match` globs. On a match, the command's output is
    diverted into a block that the claiming lens reads.
-3. Otherwise it asks the built-in lenses, and with no taker the output stays
-   plain terminal output.
+3. Otherwise it asks the built-in lenses, and with no taker (or one turned
+   off in Settings › Lenses) the output stays plain terminal output.
 
 ### Reading the command line
 
@@ -99,6 +99,9 @@ Lenses also need:
 - Settings › Terminal › **Native command output** (`command_lenses`) on, the
   default; off, no command gets any lens, plugin or built-in, and the blocks
   already shown switch to their raw output (except one you switched yourself);
+- for a built-in lens, its switch in Settings › **Lenses** on; off, its id
+  (`git.log`) is in `lenses_disabled` and its commands stay plain from their
+  next run, while blocks already shown keep their view;
 - the pane on its main screen with no program surface open.
 
 A capture that turns interactive (the alternate screen, keypad or mouse
@@ -270,8 +273,9 @@ This rehydration has consequences for how you write a lens:
 | --- | --- |
 | One block | Switch it to **Raw** |
 | Every lens, built-in and plugin | Turn off Settings › Terminal › **Native command output** |
+| One built-in lens | Turn it off in Settings › **Lenses** (it adds its id, such as `git.log`, to `lenses_disabled` in `settings.json`) |
 | One plugin's lenses | Turn the plugin off in Preferences › Plugins (it adds the id to `plugins_disabled` in `settings.json`), which disables the whole plugin |
-| One lens | Narrow or remove its `match` patterns in the manifest; there is no per-lens switch |
+| One plugin lens | Narrow or remove its `match` patterns in the manifest; plugin lenses have no switch of their own |
 
 ## Worked example: `du` as a table
 

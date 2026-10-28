@@ -8271,6 +8271,7 @@ name = "stencil-lens"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "parking_lot",
  "regex",
  "regex-automata",
  "serde_json",

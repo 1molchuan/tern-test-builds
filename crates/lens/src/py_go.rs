@@ -8,7 +8,7 @@ use serde_json::json;
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
 	collect,
 	command::Command,
@@ -59,6 +59,31 @@ const PYTEST_DECLINE: &[&str] = &[
 	"--markers",
 	"--setup-plan",
 ];
+
+/// Python and Go tooling.
+pub(crate) const FAMILY: Family = Family {
+	title: "Python and Go",
+	lenses: &[
+		Builtin { id: "py.test", name: "Python tests", commands: "pytest" },
+		Builtin {
+			id:       "py.lint",
+			name:     "Python checks",
+			commands: "ruff check, mypy, pyright, flake8",
+		},
+		Builtin {
+			id:       "py.pkg",
+			name:     "Python packages",
+			commands: "pip list, pip show, pip install, uv tree, uv sync",
+		},
+		Builtin { id: "go.test", name: "Go tests", commands: "go test" },
+		Builtin {
+			id:       "go.build",
+			name:     "Go builds",
+			commands: "go build, go vet, go install, go mod tidy",
+		},
+	],
+	open,
+};
 
 /// Opens the Python/Go lens for a recognized command.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

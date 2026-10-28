@@ -35,6 +35,7 @@ use std::{sync::Arc, time::Duration};
 
 #[cfg(not(target_arch = "wasm32"))]
 use flume::{Receiver, Sender};
+use stencil_lens::Registry;
 use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
@@ -298,7 +299,7 @@ pub struct Host {
 	/// its panes and updated in place when its catalog changes.
 	pub(super) rules:     Rules,
 	/// The lenses its mirrored screens run: its claims, then the built-in
-	/// lenses.
+	/// lenses the window leaves on.
 	pub(super) lenses:    Arc<Lenses>,
 	/// Bumped whenever its catalog changes.
 	pub plugin_version:   u64,
@@ -340,11 +341,12 @@ pub(super) enum Show {
 }
 
 impl Host {
-	/// This machine, before its daemon attaches; ids start at `next`.
-	pub(super) fn local(next: u64) -> Self {
+	/// This machine, before its daemon attaches; ids start at `next`, and
+	/// its screens run the built-in lenses `builtin` leaves on.
+	pub(super) fn local(next: u64, builtin: Registry) -> Self {
 		let rules = Rules::default();
 		Self {
-			lenses: Lenses::mirror(rules.clone()),
+			lenses: Lenses::mirror(rules.clone(), builtin),
 			rules,
 			catalog: Catalog::default(),
 			plugin_version: 0,
@@ -1140,7 +1142,7 @@ impl Session {
 		let rules = Rules::default();
 		self.hosts.push(Host {
 			id,
-			lenses: Lenses::mirror(rules.clone()),
+			lenses: Lenses::mirror(rules.clone(), self.lenses.clone()),
 			rules,
 			catalog: Catalog::default(),
 			plugin_version: 0,
@@ -2152,7 +2154,7 @@ mod tests {
 	#[test]
 	fn a_shells_directory_is_on_the_machine_its_daemon_connection_reached() {
 		use crate::daemon::identity::{Hop, Identity, Method};
-		let mut devbox = Host::local(1);
+		let mut devbox = Host::local(1, Registry::default());
 		devbox.id = 3;
 		devbox.identity = Some(Identity {
 			hops: vec![

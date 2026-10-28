@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{
 		self, Align, Col, MAX_ROWS, Node, NodeExt, Span, badge, card, code, col, lang_of, md,
 		overflow, row, rule, section, span, table, text,
@@ -69,6 +69,28 @@ const DIFF_LONG: &[&str] = &[
 const FRAME: &str = "─━═-+┌┐└┘├┤┬┴┼╭╮╰╯╞╡╪│|: ";
 /// Frame characters where columns meet.
 const JOINTS: &str = "┌┐└┘├┤┬┴┼╭╮╰╯╞╡╪+|│";
+
+/// Viewers of files and data.
+pub(crate) const FAMILY: Family = Family {
+	title: "Viewers",
+	lenses: &[
+		Builtin {
+			id:       "view.file",
+			name:     "File contents",
+			commands: "cat, bat, head, tail",
+		},
+		Builtin { id: "view.follow", name: "Followed logs", commands: "tail -f" },
+		Builtin { id: "view.diff", name: "Diffs", commands: "diff -u" },
+		Builtin { id: "view.json", name: "JSON and YAML", commands: "jq, yq, gron" },
+		Builtin {
+			id:       "view.sql",
+			name:     "Query results",
+			commands: "sqlite3, psql, mysql, duckdb",
+		},
+		Builtin { id: "view.table", name: "Tables", commands: "column -t, csvlook" },
+	],
+	open,
+};
 
 /// The view lens for `cmd`, or `None` when it isn't one of this family's
 /// commands or asks for output the family doesn't read.

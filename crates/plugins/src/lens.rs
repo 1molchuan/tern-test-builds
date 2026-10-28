@@ -10,7 +10,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock};
 
-use stencil_lens::{Invocation, Lens, OutputLine, command::Command};
+use stencil_lens::{Invocation, Lens, OutputLine, Registry, command::Command};
 
 use crate::catalog::Catalog;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -41,13 +41,14 @@ impl Rules {
 }
 
 /// `stencil_term::Lenses`: plugin claims first, then the built-in
-/// `stencil_lens::Registry`.
+/// [`Registry`].
 #[derive(Debug)]
 pub struct Lenses {
 	/// The host's claims.
 	rules:   Rules,
-	/// The built-in lenses, asked when no plugin claims the command.
-	builtin: stencil_lens::Registry,
+	/// The built-in lenses, asked when no plugin claims the command (the
+	/// replica's, with its switches).
+	builtin: Registry,
 	/// The pane's link to the plugins' workers, on the host.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	host:    Option<HostLink>,
@@ -55,23 +56,24 @@ pub struct Lenses {
 
 impl Lenses {
 	/// Lenses for a replica that doesn't run the plugins' Lua: claimed
-	/// commands open a [`MirrorLens`].
+	/// commands open a [`MirrorLens`], the rest go to `builtin`.
 	#[must_use]
-	pub fn mirror(rules: Rules) -> Arc<Self> {
+	pub fn mirror(rules: Rules, builtin: Registry) -> Arc<Self> {
 		Arc::new(Self {
 			rules,
-			builtin: stencil_lens::Registry,
+			builtin,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			host: None,
 		})
 	}
 
 	/// Lenses for a pane of the host running the plugins: claimed commands
-	/// open a [`HostLens`] feeding the plugin's worker through `link`.
+	/// open a [`HostLens`] feeding the plugin's worker through `link`, the
+	/// rest go to `builtin`.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	#[must_use]
-	pub fn host(rules: Rules, link: HostLink) -> Arc<Self> {
-		Arc::new(Self { rules, builtin: stencil_lens::Registry, host: Some(link) })
+	pub fn host(rules: Rules, link: HostLink, builtin: Registry) -> Arc<Self> {
+		Arc::new(Self { rules, builtin, host: Some(link) })
 	}
 }
 
@@ -270,7 +272,7 @@ mod tests {
 	#[test]
 	fn claims_then_builtin() {
 		let rules = Rules::new(catalog(Status::Ready));
-		let lenses = Lenses::mirror(rules.clone());
+		let lenses = Lenses::mirror(rules.clone(), Registry::default());
 		let mut lens = open(&lenses, "tern-hello a b").expect("claimed");
 		assert_eq!(lens.id(), "plugin.hello.greet");
 		assert!(lens.keeps());

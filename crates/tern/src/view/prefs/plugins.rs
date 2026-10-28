@@ -2,7 +2,7 @@
 //! its status and a switch), Reload, the plugins folder, Install… and the
 //! remote hosts' plugins, read-only.
 
-use stencil_kit::prefs::{PrefsApp, actions, row, section, switch};
+use stencil_kit::prefs::{actions, row, section, switch};
 use stencil_plugins::catalog::{Entry, Status};
 use stencil_ui::{Event, NodeId, ui};
 
@@ -81,28 +81,9 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 	if !tone.is_empty() {
 		ui.add_class(b, tone);
 	}
-	if !editable {
-		return;
+	if editable {
+		super::off_switch(app, ctl, &entry.name, entry.id.clone(), |s| &mut s.plugins_disabled);
 	}
-	let on = !app.session.settings.plugins_disabled.contains(&entry.id);
-	let (id, label) = (entry.id.clone(), entry.name.clone());
-	let ui = &mut app.ui;
-	ui!(ui, ctl =>
-		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label}
-			on:click={move |app: &mut Tern, ev: &mut Event| {
-				let off = &mut app.session.settings.plugins_disabled;
-				let on = if let Some(at) = off.iter().position(|d| *d == id) {
-					off.remove(at);
-					true
-				} else {
-					off.push(id.clone());
-					false
-				};
-				app.ui.toggle_class(ev.current, "on", on);
-				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
-				PrefsApp::save_settings(app);
-			}}><i class="knob"/></button>
-	);
 }
 
 /// Builds the page.

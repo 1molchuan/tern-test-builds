@@ -13,6 +13,7 @@ use std::{
 use stencil_term::{Color, Lens, OutputLine};
 
 use crate::{
+	Builtin, Family,
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
 	command::Command,
 	git_tree::{self, StatRow},
@@ -153,6 +154,24 @@ impl Lens for History {
 		view
 	}
 }
+
+/// Git's history: commits, stashes, blame and authors.
+pub(crate) const FAMILY: Family = Family {
+	title: "Git history",
+	lenses: &[
+		Builtin { id: "git.log", name: "Log", commands: "git log" },
+		Builtin { id: "git.show", name: "Commits and files", commands: "git show" },
+		Builtin { id: "git.reflog", name: "Reflog", commands: "git reflog" },
+		Builtin {
+			id:       "git.stash",
+			name:     "Stashes",
+			commands: "git stash list, git stash show",
+		},
+		Builtin { id: "git.blame", name: "Blame", commands: "git blame" },
+		Builtin { id: "git.shortlog", name: "Authors", commands: "git shortlog" },
+	],
+	open,
+};
 
 /// Opens `git.log`, `git.show`, `git.reflog`, `git.stash`, `git.blame` or
 /// `git.shortlog` for a history command whose output keeps git's own layout (no

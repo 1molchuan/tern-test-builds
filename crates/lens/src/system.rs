@@ -9,7 +9,7 @@ use serde_json::json;
 use stencil_term::{Attrs, Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Cell, Col, Item, MAX_ROWS, Node, NodeExt, Span, Truncate, span},
 	collect,
 	command::Command,
@@ -55,6 +55,39 @@ const NETSTAT_OTHER: &[&str] = &[
 	"--groups",
 	"--masquerade",
 ];
+
+/// Processes, disks, the environment and the machine.
+pub(crate) const FAMILY: Family = Family {
+	title: "System",
+	lenses: &[
+		Builtin { id: "sys.ps", name: "Processes", commands: "ps, pgrep -l" },
+		Builtin { id: "sys.df", name: "Disks", commands: "df" },
+		Builtin {
+			id:       "sys.env",
+			name:     "Environment",
+			commands: "env, printenv, export -p",
+		},
+		Builtin { id: "sys.sockets", name: "Sockets", commands: "lsof -i, netstat, ss" },
+		Builtin {
+			id:       "sys.load",
+			name:     "Load and memory",
+			commands: "uptime, free, vm_stat",
+		},
+		Builtin {
+			id:       "sys.info",
+			name:     "System info",
+			commands: "uname -a, sw_vers, hostnamectl, lsb_release",
+		},
+		Builtin { id: "sys.history", name: "Shell history", commands: "history, fc -l" },
+		Builtin { id: "sys.cal", name: "Calendar", commands: "cal" },
+		Builtin {
+			id:       "sys.brew",
+			name:     "Homebrew",
+			commands: "brew list, brew outdated, brew info, brew search, brew install",
+		},
+	],
+	open,
+};
 
 /// A lens for the system command lines this family reads.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

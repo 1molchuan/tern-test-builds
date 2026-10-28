@@ -23,7 +23,8 @@
 //! interface style;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,
 //! its style and shape pickers with rendered samples ([`prompt`]) and its
-//! segment designer ([`segments`]), the built-in profile),
+//! segment designer ([`segments`]), the built-in profile), Lenses (a
+//! switch per built-in command lens; [`lenses`]),
 //! Databases (the SQLite block's preferences;
 //! [`databases`]), Notebooks (notebook blocks' kernel, running,
 //! editing, outputs and saving; [`notebooks`]), Carly (the assistant's
@@ -61,6 +62,7 @@ mod databases;
 pub(super) mod git;
 mod hosts;
 mod keyboard;
+mod lenses;
 mod notebooks;
 mod pages;
 mod plugins;
@@ -103,6 +105,9 @@ pub enum Page {
 	/// Program surfaces and the built-in profile.
 	#[op("terminal")]
 	Terminal,
+	/// The built-in command lenses, each with a switch.
+	#[op("lenses")]
+	Lenses,
 	/// The SQLite block's preferences.
 	#[op("databases")]
 	Databases,
@@ -134,11 +139,12 @@ pub enum Page {
 
 impl Page {
 	/// Every page in nav order.
-	pub const ALL: [Self; 13] = [
+	pub const ALL: [Self; 14] = [
 		Self::General,
 		Self::Agents,
 		Self::Appearance,
 		Self::Terminal,
+		Self::Lenses,
 		Self::Databases,
 		Self::Notebooks,
 		Self::Carly,
@@ -158,6 +164,7 @@ impl kit::Page for Page {
 			Self::Agents => "Agents",
 			Self::Appearance => "Appearance",
 			Self::Terminal => "Terminal",
+			Self::Lenses => "Lenses",
 			Self::Databases => "Databases",
 			Self::Notebooks => "Notebooks",
 			Self::Carly => "Carly",
@@ -176,6 +183,7 @@ impl kit::Page for Page {
 			Self::Agents => Icon::User,
 			Self::Appearance => Icon::Sun,
 			Self::Terminal => Icon::Terminal,
+			Self::Lenses => Icon::Eye,
 			Self::Databases => Icon::Database,
 			Self::Notebooks => Icon::AppPython,
 			Self::Carly => Icon::Sparkle,
@@ -194,6 +202,7 @@ impl kit::Page for Page {
 			Self::Agents => "Coding agents",
 			Self::Appearance => "Themes and interface style",
 			Self::Terminal => "The terminal itself",
+			Self::Lenses => "Native views of commands",
 			Self::Databases => "SQLite databases",
 			Self::Notebooks => "Jupyter notebooks",
 			Self::Carly => "Your assistant",
@@ -219,6 +228,11 @@ impl kit::Page for Page {
 			},
 			Self::Terminal => {
 				"How programs and the shell's prompt draw, and the profile Tern is built with."
+			},
+			Self::Lenses => {
+				"Commands Tern recognizes show their output as native views, the raw output one click \
+				 away. Turn a lens off and its commands print plain text from their next run; Terminal \
+				 › Native command output turns them all off."
 			},
 			Self::Databases => "How database blocks open, browse and edit SQLite files.",
 			Self::Notebooks => {
@@ -351,6 +365,37 @@ fn discrete(settings: &Settings) -> Settings {
 	}
 }
 
+/// A switch in row slot `ctl`, named `label`, that is on while the id list
+/// `off` picks out of the settings (`plugins_disabled`, `lenses_disabled`)
+/// leaves `id` out: a click takes `id` out of the list or puts it in, and
+/// saves.
+fn off_switch(
+	app: &mut Tern,
+	ctl: NodeId,
+	label: &str,
+	id: String,
+	off: fn(&mut Settings) -> &mut Vec<String>,
+) {
+	let on = !off(&mut app.session.settings).contains(&id);
+	let ui = &mut app.ui;
+	ui!(ui, ctl =>
+		<button class="pf-sw" class:on={on} role="switch" aria-checked={on.to_string()} aria-label={label.to_owned()}
+			on:click={move |app: &mut Tern, ev: &mut Event| {
+				let list = off(&mut app.session.settings);
+				let on = if let Some(at) = list.iter().position(|d| *d == id) {
+					list.remove(at);
+					true
+				} else {
+					list.push(id.clone());
+					false
+				};
+				app.ui.toggle_class(ev.current, "on", on);
+				app.ui.set_attr(ev.current, "aria-checked", on.to_string());
+				PrefsApp::save_settings(app);
+			}}><i class="knob"/></button>
+	);
+}
+
 impl PrefsApp for Tern {
 	type Key = Shape;
 	type Page = Page;
@@ -474,6 +519,7 @@ impl PrefsApp for Tern {
 			Page::Agents => agents::build(self),
 			Page::Appearance => appearance::build(self),
 			Page::Terminal => pages::terminal(self),
+			Page::Lenses => lenses::build(self),
 			Page::Databases => databases::build(self),
 			Page::Notebooks => notebooks::build(self),
 			Page::Carly => carly::build(self),

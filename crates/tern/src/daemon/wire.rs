@@ -91,13 +91,14 @@ use crate::{
 /// (TSP `resize`), so windows send none ([`SURFACE_SIZE_LEVEL`]).
 /// 39: restarts ([`Request::Restart`], [`Request::Relaunches`],
 /// [`Reply::Relaunch`], [`Reply::Restart`], [`RESTART_LEVEL`]).
+/// 40: built-in lenses turned off ([`Request::Lenses`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 39;
+pub const VERSION: u32 = 40;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -591,6 +592,12 @@ pub enum Request {
 	Scrollback {
 		/// The cap.
 		lines: u64,
+	},
+	/// Built-in command lenses its screens leave off (the `lenses_disabled`
+	/// setting), those running now included: their commands print cells.
+	Lenses {
+		/// The lenses' ids (`git.log`).
+		off: Vec<String>,
 	},
 	/// Replace the daemon with the build at `exe` in place (Unix `exec`),
 	/// handing it every running program with its screen and scrollback
@@ -2634,6 +2641,7 @@ impl From<&Request> for pb::Request {
 				request: nested(|out| request.encode(out)),
 			}),
 			&Request::Scrollback { lines } => Kind::Scrollback(request::Scrollback { lines }),
+			Request::Lenses { off } => Kind::Lenses(request::Lenses { off: off.clone() }),
 			Request::Upgrade { id, exe } => {
 				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
 			},
@@ -2796,6 +2804,7 @@ impl TryFrom<pb::Request> for Request {
 				request: stencil_screen::proto::Request::decode(&m.request).map_err(screen_error)?,
 			},
 			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
+			Kind::Lenses(m) => Self::Lenses { off: m.off },
 			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
 			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
@@ -3501,6 +3510,8 @@ mod tests {
 			Request::Kill { pane: 7 },
 			Request::Clear { pane: 7 },
 			Request::Scrollback { lines: 200_000 },
+			Request::Lenses { off: vec![String::from("git.log"), String::from("files.ls")] },
+			Request::Lenses { off: Vec::new() },
 			Request::Layout(String::from("{\"spaces\":[]}")),
 			Request::Theme(Box::new(theme())),
 			Request::Theme(Box::default()),

@@ -9,7 +9,7 @@ use std::{
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Align, Col, Item, MAX_ROWS, Node, NodeExt, Span, span},
 	collect,
 	command::Command,
@@ -79,6 +79,18 @@ const NSLOOKUP_KINDS: &[(&str, &str)] = &[
 	("origin", "SOA"),
 	("service", "SRV"),
 ];
+
+/// Network tools.
+pub(crate) const FAMILY: Family = Family {
+	title: "Network",
+	lenses: &[
+		Builtin { id: "net.ping", name: "Ping", commands: "ping" },
+		Builtin { id: "net.http", name: "HTTP", commands: "curl, wget, http, xh" },
+		Builtin { id: "net.dns", name: "DNS", commands: "dig, host, nslookup" },
+		Builtin { id: "net.trace", name: "Routes", commands: "traceroute, mtr --report" },
+	],
+	open,
+};
 
 /// A lens for the network commands this family reads.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

@@ -208,7 +208,11 @@ fn mirror_config(welcome: &Welcome) -> Config {
 		.as_deref()
 		.expect("the daemon's plugin catalog");
 	let catalog = Catalog::from_json(json).expect("the catalog reads");
-	stencil_tern::profile::config(Theme::default(), 1000, Lenses::mirror(Rules::new(catalog)))
+	stencil_tern::profile::config(
+		Theme::default(),
+		1000,
+		Lenses::mirror(Rules::new(catalog), stencil_lens::Registry::default()),
+	)
 }
 
 /// A window's mirror of one daemon pane, with what the daemon told it.

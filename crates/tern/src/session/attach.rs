@@ -693,6 +693,7 @@ impl Session {
 		if !cfg!(target_arch = "wasm32") {
 			client.surfaces(self.surface_env);
 			client.scrollback(self.scrollback);
+			client.lenses(self.settings.lenses_disabled.clone());
 			client.prompt_config(self.prompt_config.clone());
 			if self.prompt_preview.is_some() {
 				client.prompt_preview(self.prompt_preview.clone());

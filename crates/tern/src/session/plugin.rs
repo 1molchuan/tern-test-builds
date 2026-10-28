@@ -101,11 +101,11 @@ pub(super) struct Local {
 
 impl Session {
 	/// The lenses host `host`'s mirrored screens run: its plugins' claims,
-	/// then the built-in lenses.
+	/// then the built-in lenses this window leaves on.
 	pub(super) fn host_lenses(&self, host: HostId) -> Arc<dyn stencil_term::Lenses> {
 		match self.host(host) {
 			Some(h) => Arc::clone(&h.lenses) as Arc<dyn stencil_term::Lenses>,
-			None => stencil_lens::registry(),
+			None => Arc::new(self.lenses.clone()),
 		}
 	}
 
@@ -531,15 +531,16 @@ impl Session {
 	}
 
 	/// The lenses of pane `id` running here: its plugins' claims run on
-	/// their workers, the rest are the built-in lenses.
+	/// their workers, the rest are the built-in lenses this window leaves on.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
+		let builtin = self.lenses.clone();
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(local) = self.local_plugins() {
-			return local.runtime.lenses_for(id);
+			return local.runtime.lenses_for(id, builtin);
 		}
 		let _ = id;
-		stencil_lens::registry()
+		Arc::new(builtin)
 	}
 
 	/// Runs the plugins' `spawn` filters on a shell about to start here:
@@ -578,6 +579,7 @@ impl Session {
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub(super) fn start_block_here(&mut self, id: u64, plugin: &PluginPane, cwd: &Path) {
 		let (colors, scrollback, surfaces) = (self.colors, self.scrollback, self.surface_env);
+		let builtin = self.lenses.clone();
 		let panes = self.pane_infos_here(Some(id));
 		if plugin.kind == stencil_plugins::catalog::CANVAS
 			&& self.local_plugins().is_none()
@@ -600,7 +602,8 @@ impl Session {
 				};
 				local.runtime.set_panes(panes);
 				local.runtime.start_block(id, &launch, 80, 24).map(|link| {
-					let config = profile::config(colors, scrollback, local.runtime.lenses_for(id));
+					let config =
+						profile::config(colors, scrollback, local.runtime.lenses_for(id, builtin));
 					let mut screen = Screen::with_config(80, 24, config);
 					screen.set_surface_env(surfaces);
 					screen.set_block_surfaces(true);
@@ -842,7 +845,7 @@ mod tests {
 			}],
 			..Catalog::default()
 		};
-		let lenses = Lenses::mirror(Rules::new(catalog));
+		let lenses = Lenses::mirror(Rules::new(catalog), stencil_lens::Registry::default());
 		let config = profile::config(stencil_term::Theme::default(), 1000, lenses);
 		let mut screen = Screen::with_config(80, 24, config);
 		screen.set_surface_env(SurfaceEnv { enabled: true, lenses: true, ..SurfaceEnv::default() });
@@ -939,7 +942,7 @@ mod tests {
 	fn routing_session() -> (Session, u8, u64, u64) {
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
 		let local = s.focus_id().unwrap();
-		let mut remote = crate::session::hosts::Host::local(1);
+		let mut remote = crate::session::hosts::Host::local(1, stencil_lens::Registry::default());
 		remote.id = 1;
 		remote.kind = crate::session::hosts::HostKind::Remote(String::from("test"));
 		s.hosts.push(remote);

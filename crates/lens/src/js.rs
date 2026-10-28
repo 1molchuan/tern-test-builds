@@ -7,7 +7,7 @@ use std::path::Path;
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
-	Ctx,
+	Builtin, Ctx, Family,
 	build::{self, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
 	collect,
 	command::Command,
@@ -53,6 +53,35 @@ const PNPM_VALUED: &[&str] = &["-C", "--dir", "--filter", "-F"];
 const YARN_VALUED: &[&str] = &["--cwd", "--modules-folder"];
 /// Column ids for outdated-table columns beyond package/current/wanted/latest.
 const EXTRA: [&str; 8] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+
+/// JavaScript and TypeScript tooling.
+pub(crate) const FAMILY: Family = Family {
+	title: "JavaScript",
+	lenses: &[
+		Builtin { id: "js.tsc", name: "Type errors", commands: "tsc, vue-tsc" },
+		Builtin {
+			id:       "js.lint",
+			name:     "Lint and format checks",
+			commands: "eslint, oxlint, biome, prettier --check",
+		},
+		Builtin {
+			id:       "js.test",
+			name:     "Tests",
+			commands: "jest, vitest run, node --test, mocha, bun test",
+		},
+		Builtin {
+			id:       "js.install",
+			name:     "Installs",
+			commands: "npm install, bun add, pnpm update, yarn add",
+		},
+		Builtin {
+			id:       "js.pkg",
+			name:     "Packages and scripts",
+			commands: "npm outdated, npm ls, npm run",
+		},
+	],
+	open,
+};
 
 /// A lens for the JavaScript tool the command line runs.
 pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {

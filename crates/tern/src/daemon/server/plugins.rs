@@ -101,14 +101,14 @@ impl Daemon {
 	}
 
 	/// The lenses of pane `pane`'s screen: the plugins' claims run on their
-	/// workers, the rest are Tern's built-in lenses.
+	/// workers, the rest are Tern's built-in lenses but those turned off.
 	pub(super) fn lenses_for(&self, pane: u64) -> Arc<dyn stencil_term::Lenses> {
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(plugins) = &self.plugins {
-			return plugins.lenses_for(pane);
+			return plugins.lenses_for(pane, self.lenses.clone());
 		}
 		let _ = pane;
-		stencil_lens::registry()
+		Arc::new(self.lenses.clone())
 	}
 
 	/// Lenses with the plugins' claims that run nothing (scratch screens a
@@ -116,9 +116,9 @@ impl Daemon {
 	pub(super) fn mirror_lenses(&self) -> Arc<dyn stencil_term::Lenses> {
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(plugins) = &self.plugins {
-			return stencil_plugins::lens::Lenses::mirror(plugins.rules());
+			return stencil_plugins::lens::Lenses::mirror(plugins.rules(), self.lenses.clone());
 		}
-		stencil_lens::registry()
+		Arc::new(self.lenses.clone())
 	}
 
 	/// The plugin catalog windows are welcomed with (JSON); `None` without
@@ -173,7 +173,7 @@ impl Daemon {
 			let config = profile::daemon_config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
-				plugins.lenses_for(spawn.pane),
+				plugins.lenses_for(spawn.pane, self.lenses.clone()),
 			);
 			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 			screen.set_surface_env(self.surfaces);

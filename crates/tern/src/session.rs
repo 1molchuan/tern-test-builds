@@ -905,6 +905,10 @@ pub struct Session {
 	/// ([`Settings::scrollback_lines`], applied by
 	/// [`Self::apply_scrollback`]).
 	scrollback:            usize,
+	/// The built-in lenses every screen here runs, with the ones turned off
+	/// as told to the daemons ([`Settings::lenses_disabled`], applied by
+	/// [`Self::apply_lenses`]).
+	lenses:                stencil_lens::Registry,
 	/// How Tern-rendered prompts look, as told to the daemons and applied
 	/// here ([`Settings::prompt_config`], [`Self::apply_prompt_config`]).
 	prompt_config:         stencil_term::PromptConfig,
@@ -1063,6 +1067,7 @@ impl Session {
 		let native_completion = settings.native_completion;
 		let fold_output = settings.fold_output;
 		let scrollback = settings.scrollback_lines;
+		let lenses = stencil_lens::Registry::new(&settings.lenses_disabled);
 		let prompt_config = settings.prompt_config();
 		let names = if ephemeral {
 			NAME_SEED
@@ -1115,13 +1120,14 @@ impl Session {
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
+			lenses: lenses.clone(),
 			prompt_config,
 			prompt_preview: None,
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
 			window_key: String::new(),
-			hosts: vec![hosts::Host::local(2)],
+			hosts: vec![hosts::Host::local(2, lenses)],
 			#[cfg(not(target_arch = "wasm32"))]
 			attempts: hosts::Attempts::default(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -3566,6 +3572,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
+		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
 		self.touch();
@@ -3600,6 +3607,18 @@ impl Session {
 		}
 	}
 
+	/// Applies a changed [`Settings::lenses_disabled`]: every pane (its
+	/// screen here and its daemon's) leaves those built-in lenses off from
+	/// its next command on.
+	fn apply_lenses(&mut self) {
+		if !self.lenses.set_off(&self.settings.lenses_disabled) {
+			return;
+		}
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.lenses(self.settings.lenses_disabled.clone());
+		}
+	}
+
 	/// Whether the session leaves no files behind (headless ones): settings
 	/// and screenshots are never written.
 	pub const fn ephemeral(&self) -> bool {
@@ -3625,6 +3644,7 @@ impl Session {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
+		self.apply_lenses();
 		self.apply_prompt_config();
 		self.apply_omp_dir();
 		if self.ephemeral {
@@ -4326,6 +4346,8 @@ pub fn dir_name(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+	use std::sync::Arc;
+
 	use super::*;
 
 	/// A session whose shells never start (no wake).
@@ -4494,7 +4516,7 @@ mod tests {
 			profile::config(
 				stencil_term::Theme::default(),
 				profile::SCROLLBACK_LINES,
-				stencil_lens::registry(),
+				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
 		s.pane_mut(id).expect("the pane").term =
@@ -5008,7 +5030,7 @@ mod tests {
 			profile::config(
 				stencil_term::Theme::default(),
 				profile::SCROLLBACK_LINES,
-				stencil_lens::registry(),
+				Arc::new(stencil_lens::Registry::default()),
 			),
 		);
 		s.pane_mut(id).expect("the pane").term =

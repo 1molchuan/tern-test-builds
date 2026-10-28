@@ -3262,6 +3262,12 @@ impl Client {
 		});
 	}
 
+	/// Has every pane of the daemon leave the built-in lenses `off` names
+	/// off, its running ones included.
+	pub fn lenses(&self, off: Vec<String>) {
+		self.shared.send(&Request::Lenses { off });
+	}
+
 	/// Has every pane of the daemon keep at most `lines` lines of
 	/// scrollback, those started later too.
 	pub fn scrollback(&self, lines: usize) {
