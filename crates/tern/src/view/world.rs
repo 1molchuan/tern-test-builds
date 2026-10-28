@@ -78,10 +78,12 @@ pub enum World {
 	/// the harness timeout.
 	#[op("expect {text}")]
 	Expect(String),
-	/// Waits (real time) until the completion popover is open.
+	/// Waits (real time) until the completion popover is open, its rows the
+	/// shell's for the filter.
 	///
-	/// The focused pane's shell answered Tab ([`super::complete`]). Fails at
-	/// the harness timeout.
+	/// The focused pane's shell answered Tab, and the filter, when it asked
+	/// for candidates the shell left out ([`super::complete`]). Fails at the
+	/// harness timeout.
 	#[op("completing")]
 	Completing,
 	/// Splits the focused pane.
@@ -468,7 +470,7 @@ impl scenario::World for World {
 				return Ok(Settle::Until { done: expected, then: 100.0 });
 			},
 			Self::Completing => {
-				return Ok(Settle::Until { done: super::complete::is_open, then: SETTLED_MS });
+				return Ok(Settle::Until { done: super::complete::is_settled, then: SETTLED_MS });
 			},
 			Self::Split(axis) => s.split(*axis),
 			Self::Close => s.close_focused(),

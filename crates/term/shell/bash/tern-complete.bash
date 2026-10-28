@@ -13,7 +13,11 @@
 # readline completes as before. With it the terminal shows the candidates and
 # answers with `cmp;pick;<id>;{"w":…}` (the word becomes the pick, quoted) or
 # `cmp;none;<id>;{"q":…}` (the word becomes `q`, the prefix plus what was typed
-# while the list was open).
+# while the list was open). A request carries at most 2000 candidates
+# (`"more":true` when there are others) and `"find":true`: for one cut short,
+# `cmp;find;<id>;{"f":…}` asks for those of all the candidates that the filter
+# `f` finds, answered with `ESC _ cmp;found;<json> ESC \` while the wait goes
+# on.
 #
 # Tab becomes a macro of two key sequences: the first runs the widget, the
 # second is bound by the widget to readline's completion when readline should
@@ -258,11 +262,56 @@ __tern_cmp_recv() {
 			body+=$c
 		done
 		# Anything else, or an answer to an earlier request, is dropped.
-		if [[ $body =~ ^cmp\;(ok|pick|none)\;$__tern_cmp_id(\;|$) ]]; then
+		if [[ $body =~ ^cmp\;(ok|pick|none|find)\;$__tern_cmp_id(\;|$) ]]; then
 			REPLY=${body#cmp;}
 			return 0
 		fi
 	done
+}
+
+# The JSON members `"groups":…,"items":…,"more":…` for the candidates at
+# indices `$@`, in `REPLY`: at most 2000 items and about 200 000 bytes, `more`
+# true when some were left out.
+__tern_cmp_items() {
+	local -a items=()
+	local item more=false IFS=,
+	local -i i size=0
+	for i; do
+		__tern_cmp_json "${__tern_cmp_words[i]}"
+		item="{\"w\":$REPLY,\"k\":\"${__tern_cmp_kinds[i]}\""
+		[[ ${__tern_cmp_kinds[i]} == dir ]] && item+=',"s":"/"'
+		item+='}'
+		if (( ${#items[@]} >= 2000 || size + ${#item} > 199000 )); then
+			more=true
+			break
+		fi
+		items+=("$item")
+		(( size += ${#item} + 1 ))
+	done
+	REPLY="\"groups\":[],\"items\":[${items[*]}],\"more\":$more"
+}
+
+# Answers the terminal's `find` (its JSON in `$1`) with `cmp;found`: the
+# candidates that hold the characters of the filter in order, spaces aside and
+# ignoring case, as its list's filter matches them.
+__tern_cmp_found() {
+	local f='' pat='*' nocase=''
+	__tern_cmp_field "$1" f && f=$REPLY
+	local -i i
+	for (( i = 0; i < ${#f}; i++ )); do
+		[[ ${f:i:1} == ' ' ]] || pat+="\\${f:i:1}*"
+	done
+	local -a hits=()
+	builtin shopt -q nocasematch && nocase=1
+	builtin shopt -s nocasematch
+	for i in "${!__tern_cmp_words[@]}"; do
+		[[ ${__tern_cmp_words[i]} == $pat ]] && hits+=("$i")
+	done
+	[[ -n $nocase ]] || builtin shopt -u nocasematch
+	__tern_cmp_json "$f"
+	local jf=$REPLY
+	__tern_cmp_items "${hits[@]}"
+	builtin printf '\e_cmp;found;%s\e\\' "{\"id\":$__tern_cmp_id,\"f\":$jf,$REPLY}" >/dev/tty 2>/dev/null
 }
 
 # Replaces the word before the cursor (`__tern_cmp_cur`) with `$1`.
@@ -304,23 +353,9 @@ __tern_complete() {
 	fi
 
 	(( ++__tern_cmp_id ))
-	local -a items=()
-	local item more=false
-	local -i size=0
-	for (( i = 0; i < n; i++ )); do
-		w=${__tern_cmp_words[i]}
-		__tern_cmp_json "$w"
-		item="{\"w\":$REPLY,\"k\":\"${__tern_cmp_kinds[i]}\""
-		[[ ${__tern_cmp_kinds[i]} == dir ]] && item+=',"s":"/"'
-		item+='}'
-		if (( ${#items[@]} >= 2000 || size + ${#item} > 199000 )); then
-			more=true
-			break
-		fi
-		items+=("$item")
-		(( size += ${#item} + 1 ))
-	done
-	local IFS=, request jprefix jline
+	local request members jprefix jline
+	__tern_cmp_items "${!__tern_cmp_words[@]}"
+	members=$REPLY
 	__tern_cmp_json "$__tern_cmp_cur"
 	jprefix=$REPLY
 	__tern_cmp_json "$READLINE_LINE"
@@ -328,16 +363,16 @@ __tern_complete() {
 	local left=${READLINE_LINE:0:READLINE_POINT}
 	local -i cursor
 	cursor=$(LC_ALL=C; \builtin printf '%s' "${#left}")
-	request="{\"v\":1,\"id\":$__tern_cmp_id,\"prefix\":$jprefix,\"line\":$jline,\"cursor\":$cursor,\"groups\":[],\"items\":[${items[*]}],\"more\":$more}"
-	IFS=$' \t\n'
+	request="{\"v\":1,\"id\":$__tern_cmp_id,\"prefix\":$jprefix,\"line\":$jline,\"cursor\":$cursor,$members,\"find\":true}"
 	builtin printf '\e_cmp;q;%s\e\\' "$request" >/dev/tty 2>/dev/null || return 0
 
 	__tern_cmp_typed=''
 	local status=2
 	if __tern_cmp_recv 0.3 && [[ $REPLY == ok\;* ]]; then
 		builtin bind "$noop"
-		__tern_cmp_recv '' stop
-		status=$?
+		while __tern_cmp_recv '' stop; status=$?; (( status == 0 )) && [[ $REPLY == find\;* ]]; do
+			__tern_cmp_found "${REPLY#*;*;}"
+		done
 	fi
 	(( ${#shown} )) && builtin printf '\e[%dD\e[K' "${#shown}" >/dev/tty
 	if (( status == 0 )); then

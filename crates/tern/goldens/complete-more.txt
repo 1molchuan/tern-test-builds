@@ -1,0 +1,14 @@
+# Native completion from a live zsh (compsys plus this checkout's tern-complete, none of the user's startup files) in a folder of 2101 files, more than a request carries: Tab on `cat ` opens the popover with the first 2000, a note says the shell sent the first ones; the filter `zz` has the shell find zz-last among the rest, and ↵ has it insert that.
+ready
+run "d=${TMPDIR:-/tmp}/tern-complete-more && rm -rf $d && mkdir -p $d/many && cd $d/many && zsh -fc 'touch a{0000..2099} zz-last' && clear && exec env ZDOTDIR={fixtures}/../complete-zsh zsh -i"
+expect "many %"
+type "cat "
+expect "cat"
+key Tab
+completing
+shot complete-more
+type "zz"
+completing
+shot complete-more-found
+key Enter
+expect "cat zz-last"

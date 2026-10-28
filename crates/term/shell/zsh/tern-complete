@@ -15,9 +15,13 @@
 # cursor becomes `q`, the prefix plus what was typed while the list was open).
 # Before that, `cmp;sel;<id>;{"w":…}` shows a match in the line as a pick
 # would insert it while the list stays open (the user tabbed to it); the
-# answer replaces it, and `none` puts the line back as it was. Other input
-# ends the wait, the line kept as it is, and `ESC _ cmp;end;<id> ESC \`
-# tells the terminal no answer is read any more.
+# answer replaces it, and `none` puts the line back as it was. A request
+# carries at most 2000 matches (`"more":true` when there are others) and
+# `"find":true`: for one cut short, `cmp;find;<id>;{"f":…}` asks for those of
+# all the matches that the filter `f` finds, answered with
+# `ESC _ cmp;found;<json> ESC \` while the wait goes on. Other input ends the
+# wait, the line kept as it is, and `ESC _ cmp;end;<id> ESC \` tells the
+# terminal no answer is read any more.
 #
 # Tab is taken over at the first prompt, once the user's startup files have
 # run, and only when it is still bound to one of zsh's own completion widgets
@@ -288,11 +292,12 @@ _tern_cmp_json() {
 	REPLY="\"$s\""
 }
 
-# The request for the recorded matches, in `REPLY`: at most 2000 items and
-# about 200 000 bytes, with `"more":true` when some were left out.
-_tern_cmp_request() {
+# The JSON members `"groups":…,"items":…,"more":…` for the recorded matches at
+# indices `$@`, in `REPLY`: at most 2000 items and about 200 000 bytes, `more`
+# true when some were left out.
+_tern_cmp_items() {
 	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
-	'builtin' 'local' prefix=$1 LC_ALL=C
+	'builtin' 'local' LC_ALL=C
 	'builtin' 'local' -a groups items
 	'builtin' 'local' item more=false
 	'builtin' 'integer' i size=0
@@ -303,7 +308,7 @@ _tern_cmp_request() {
 		groups+=("$item}")
 		(( size += $#item + 2 ))
 	done
-	for (( i = 1; i <= $#_tern_cmp_w; i++ )); do
+	for i; do
 		_tern_cmp_json "$_tern_cmp_w[i]"
 		item="{\"w\":$REPLY"
 		if [[ -n $_tern_cmp_d[i] ]]; then
@@ -324,13 +329,44 @@ _tern_cmp_request() {
 		items+=("$item")
 		(( size += $#item + 1 ))
 	done
-	'builtin' 'local' jprefix jline
+	REPLY="\"groups\":[${(j:,:)groups}],\"items\":[${(j:,:)items}],\"more\":$more"
+}
+
+# The request for all the recorded matches (`_tern_cmp_items`), completing the
+# word `$1`, in `REPLY`.
+_tern_cmp_request() {
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
+	'builtin' 'local' prefix=$1 LC_ALL=C jprefix jline members
+	_tern_cmp_items {1..$#_tern_cmp_w}
+	members=$REPLY
 	_tern_cmp_json "$prefix"
 	jprefix=$REPLY
 	_tern_cmp_json "$BUFFER"
 	jline=$REPLY
 	REPLY="{\"v\":1,\"id\":$_tern_cmp_id,\"prefix\":$jprefix,\"line\":$jline,\"cursor\":${#LBUFFER}"
-	REPLY+=",\"groups\":[${(j:,:)groups}],\"items\":[${(j:,:)items}],\"more\":$more,\"inline\":true}"
+	REPLY+=",$members,\"inline\":true,\"find\":true}"
+}
+
+# Answers the terminal's `find` (its JSON in `$1`) with `cmp;found`: the
+# recorded matches whose word or description holds the characters of the
+# filter in order, spaces aside and ignoring case, as its list's filter
+# matches them.
+_tern_cmp_found() {
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
+	_tern_cmp_field "$1" f
+	'builtin' 'local' f=$REPLY pat='(#i)*' c jf
+	'builtin' 'local' -a hits
+	'builtin' 'integer' i
+	for c in ${(s::)f// /}; do
+		pat+="${(b)c}*"
+	done
+	for (( i = 1; i <= $#_tern_cmp_w; i++ )); do
+		[[ $_tern_cmp_w[i] == ${~pat} || $_tern_cmp_d[i] == ${~pat} ]] && hits+=($i)
+	done
+	_tern_cmp_json "$f"
+	jf=$REPLY
+	_tern_cmp_items $hits
+	{ 'builtin' 'print' -rn -- $'\e_cmp;found;'"{\"id\":$_tern_cmp_id,\"f\":$jf,$REPLY}"$'\e\\' >/dev/tty } 2>/dev/null
 }
 
 # Reads terminal input until the terminal's `cmp` message for the current
@@ -363,7 +399,7 @@ _tern_cmp_recv() {
 			body+=$c
 		done
 		# Anything else, or an answer to an earlier request, is dropped.
-		if [[ $body == cmp\;(ok|sel|pick|none)\;$_tern_cmp_id(|\;*) ]]; then
+		if [[ $body == cmp\;(ok|sel|pick|none|find)\;$_tern_cmp_id(|\;*) ]]; then
 			REPLY=${body#cmp;}
 			'builtin' 'return' 0
 		fi
@@ -423,12 +459,12 @@ _tern_cmp_ask() {
 	_tern_cmp_shown=0
 }
 
-# Waits for the terminal's next answer. Status 0: insert match
-# `_tern_cmp_pick`, picked, or shown in the line while the list stays open
-# when `_tern_cmp_shown` is 1 (`sel`); 1: done. A match shown goes back out of
-# the line first. Keys typed meanwhile end the wait and keep the line as it
-# is, the match shown included; the terminal hears that no answer is read any
-# more (`cmp;end`).
+# Waits for the terminal's next answer, answering its `find`s on the way.
+# Status 0: insert match `_tern_cmp_pick`, picked, or shown in the line while
+# the list stays open when `_tern_cmp_shown` is 1 (`sel`); 1: done. A match
+# shown goes back out of the line first. Keys typed meanwhile end the wait
+# and keep the line as it is, the match shown included; the terminal hears
+# that no answer is read any more (`cmp;end`).
 _tern_cmp_answer() {
 	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
 	'builtin' 'local' kind json prefix=$_tern_cmp_prefix
@@ -439,6 +475,10 @@ _tern_cmp_answer() {
 		fi
 		kind=${REPLY%%\;*} json=${REPLY#*\;*\;}
 		[[ $kind == ok ]] && 'builtin' 'continue'
+		if [[ $kind == find ]]; then
+			_tern_cmp_found "$json"
+			'builtin' 'continue'
+		fi
 		if (( _tern_cmp_shown )); then
 			# Forgets the shown match's removable suffix and any menu
 			# completion it started, then puts the line back.

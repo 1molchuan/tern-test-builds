@@ -62,6 +62,7 @@ versions (`src/changelog.rs`).
 
 - Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due
 
+- Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
 #### iOS & Android
 
 - Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size

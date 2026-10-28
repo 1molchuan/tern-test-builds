@@ -132,6 +132,10 @@ pub enum Event {
 	/// waiting on its own (input reached it) and reads no answer: a popover
 	/// still showing the request closes unanswered.
 	CompletionEnded(u64),
+	/// APC `cmp;found`: the candidates the shell's widget found for the
+	/// filter of its request's popover ([`crate::completion::find`]); they
+	/// replace those it showed.
+	CompletionFound(crate::completion::Found),
 	/// The shell reported its state for a native prompt: at a new prompt
 	/// (`npp;s`, `new_prompt`) or while it is up (`npp;m`). Tern's segment
 	/// engine watches it.

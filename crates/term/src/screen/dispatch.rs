@@ -61,7 +61,9 @@ impl Handler for Screen {
 	/// TSP messages (`tsp;`) go to the surfaces, prompt bars (`npp;`) to the
 	/// prompt's rows, completion requests (`cmp;`) to the host as
 	/// [`Event::Completion`](crate::Event::Completion) (their ends as
-	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded)), references
+	/// [`Event::CompletionEnded`](crate::Event::CompletionEnded), what a
+	/// filter found as
+	/// [`Event::CompletionFound`](crate::Event::CompletionFound)), references
 	/// to relayed images (`tern;img;`) to the images, the rest to the
 	/// graphics protocol. Anything but a prompt bar ends a lens capture
 	/// first.
@@ -77,6 +79,8 @@ impl Handler for Screen {
 		} else if let Some(inner) = data.strip_prefix(crate::completion::PREFIX) {
 			if let Some(request) = crate::completion::Request::parse_message(inner) {
 				self.events.push(crate::Event::Completion(request));
+			} else if let Some(found) = crate::completion::Found::parse_message(inner) {
+				self.events.push(crate::Event::CompletionFound(found));
 			} else if let Some(id) = crate::completion::Request::parse_end(inner) {
 				self.events.push(crate::Event::CompletionEnded(id));
 			}

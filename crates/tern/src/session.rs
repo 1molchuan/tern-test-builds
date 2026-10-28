@@ -826,6 +826,14 @@ pub enum Completing {
 		id:   u64,
 	},
 }
+	/// Pane `pane`'s widget answered the popover's filter with the
+	/// candidates it matches.
+	Found {
+		/// The pane.
+		pane:  u64,
+		/// The candidates, for request `found.id`.
+		found: stencil_term::completion::Found,
+	},
 
 /// Everything Tern shows.
 pub struct Session {
@@ -3971,6 +3979,11 @@ impl Session {
 					level: ToastLevel::Error,
 					text:  format!("{what} exited with {status}"),
 					sub:   place,
+					Event::CompletionFound(found) if seen => {
+						self
+							.completions
+							.push(Completing::Found { pane: pane.id, found });
+					},
 					pane:  Some(id),
 				});
 			}

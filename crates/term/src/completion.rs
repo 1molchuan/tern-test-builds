@@ -6,6 +6,12 @@
 //! shows the candidates the user tabs to in its line meanwhile ([`show`]).
 //! A widget that stops waiting on its own says so (`cmp;end;<id>`,
 //! [`crate::Event::CompletionEnded`]).
+//!
+//! A request carries at most 2000 candidates ([`Request::more`] when the
+//! shell had more). Typing into the filter then asks a widget that can
+//! ([`Request::finds`]) for those of all its candidates that the filter
+//! matches ([`find`]), and it answers with a [`Found`] while it keeps
+//! waiting.
 
 use serde_json::{Map, Value};
 
@@ -28,11 +34,33 @@ pub struct Request {
 	pub groups: Vec<Group>,
 	/// The candidates, in the shell's order.
 	pub items:  Vec<Item>,
-	/// The shell truncated the list.
+	/// The shell left some candidates out ([`find`] asks for them).
 	pub more:   bool,
 	/// Whether the widget shows a candidate in its line while the list is
 	/// open ([`show`], `inline`).
 	pub inline: bool,
+	/// Whether the widget answers [`find`] (`find`).
+	pub finds:  bool,
+}
+
+/// The widget's answer to [`find`] (`cmp;found;<json>`).
+///
+/// Of all its candidates for request `id`, those whose word or description
+/// holds the filter's characters in order, spaces aside and ignoring case
+/// (a superset of what the popover's fuzzy filter keeps), cut short as a
+/// [`Request`]'s are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+	/// The request.
+	pub id:     u64,
+	/// The filter they match (`f`).
+	pub filter: String,
+	/// The groups their `g` indexes ([`Request::groups`] or more).
+	pub groups: Vec<Group>,
+	/// The candidates, in the shell's order.
+	pub items:  Vec<Item>,
+	/// The shell left some out.
+	pub more:   bool,
 }
 
 /// A named group of candidates.
@@ -148,50 +176,8 @@ impl Request {
 	}
 
 	fn parse_json(body: &[u8]) -> Option<Self> {
-		let Value::Object(root) = serde_json::from_slice(body).ok()? else {
-			return None;
-		};
-		let string = |map: &Map<String, Value>, key: &str| {
-			map.get(key).and_then(Value::as_str).map(str::to_owned)
-		};
-		let index = |map: &Map<String, Value>, key: &str| {
-			map.get(key)
-				.and_then(Value::as_u64)
-				.and_then(|n| usize::try_from(n).ok())
-		};
-		let array = |key: &str| {
-			root
-				.get(key)
-				.and_then(Value::as_array)
-				.map_or(&[][..], Vec::as_slice)
-		};
-		let groups = array("groups")
-			.iter()
-			.map(|group| match group {
-				Value::Object(map) => Group {
-					name:   string(map, "name").unwrap_or_default(),
-					sorted: map.get("o").and_then(Value::as_bool).unwrap_or(true),
-				},
-				Value::String(name) => Group { name: name.clone(), sorted: true },
-				_ => Group { name: String::new(), sorted: true },
-			})
-			.collect();
-		let items = array("items")
-			.iter()
-			.filter_map(Value::as_object)
-			.filter_map(|item| {
-				Some(Item {
-					word:   string(item, "w")?,
-					desc:   string(item, "d").filter(|desc| !desc.is_empty()),
-					group:  index(item, "g"),
-					kind:   item
-						.get("k")
-						.and_then(Value::as_str)
-						.map_or(ItemKind::Other, ItemKind::parse),
-					suffix: string(item, "s"),
-				})
-			})
-			.collect();
+		let root = object(body)?;
+		let (groups, items, more) = candidates(&root);
 		Some(Self {
 			id: root.get("id")?.as_u64()?,
 			prefix: string(&root, "prefix").unwrap_or_default(),
@@ -199,10 +185,91 @@ impl Request {
 			cursor: index(&root, "cursor").unwrap_or_default(),
 			groups,
 			items,
-			more: root.get("more").and_then(Value::as_bool).unwrap_or(false),
+			more,
 			inline: root.get("inline").and_then(Value::as_bool).unwrap_or(false),
+			finds: root.get("find").and_then(Value::as_bool).unwrap_or(false),
 		})
 	}
+}
+
+impl Found {
+	/// Parses a message after the `cmp;` prefix; only `found` carries one.
+	pub(crate) fn parse_message(inner: &[u8]) -> Option<Self> {
+		let root = object(inner.strip_prefix(b"found;")?);
+		let found = root.as_ref().and_then(|root| {
+			let (groups, items, more) = candidates(root);
+			Some(Self {
+				id: root.get("id")?.as_u64()?,
+				filter: string(root, "f").unwrap_or_default(),
+				groups,
+				items,
+				more,
+			})
+		});
+		if found.is_none() {
+			tracing::debug!(kind = "completion", bytes = inner.len(), "malformed completion found");
+		}
+		found
+	}
+}
+
+/// A message's JSON object.
+fn object(body: &[u8]) -> Option<Map<String, Value>> {
+	match serde_json::from_slice(body).ok()? {
+		Value::Object(root) => Some(root),
+		_ => None,
+	}
+}
+
+/// String member `key` of `map`.
+fn string(map: &Map<String, Value>, key: &str) -> Option<String> {
+	map.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// Index member `key` of `map`.
+fn index(map: &Map<String, Value>, key: &str) -> Option<usize> {
+	map.get(key)
+		.and_then(Value::as_u64)
+		.and_then(|n| usize::try_from(n).ok())
+}
+
+/// The `groups`, `items` and `more` of a [`Request`] or [`Found`].
+fn candidates(root: &Map<String, Value>) -> (Vec<Group>, Vec<Item>, bool) {
+	let array = |key: &str| {
+		root
+			.get(key)
+			.and_then(Value::as_array)
+			.map_or(&[][..], Vec::as_slice)
+	};
+	let groups = array("groups")
+		.iter()
+		.map(|group| match group {
+			Value::Object(map) => Group {
+				name:   string(map, "name").unwrap_or_default(),
+				sorted: map.get("o").and_then(Value::as_bool).unwrap_or(true),
+			},
+			Value::String(name) => Group { name: name.clone(), sorted: true },
+			_ => Group { name: String::new(), sorted: true },
+		})
+		.collect();
+	let items = array("items")
+		.iter()
+		.filter_map(Value::as_object)
+		.filter_map(|item| {
+			Some(Item {
+				word:   string(item, "w")?,
+				desc:   string(item, "d").filter(|desc| !desc.is_empty()),
+				group:  index(item, "g"),
+				kind:   item
+					.get("k")
+					.and_then(Value::as_str)
+					.map_or(ItemKind::Other, ItemKind::parse),
+				suffix: string(item, "s"),
+			})
+		})
+		.collect();
+	let more = root.get("more").and_then(Value::as_bool).unwrap_or(false);
+	(groups, items, more)
 }
 
 fn apc(body: &str) -> Vec<u8> {
@@ -241,6 +308,16 @@ pub fn dismiss(id: u64, query: &str) -> Vec<u8> {
 	apc(&format!("none;{id};{{\"q\":{}}}", Value::from(query)))
 }
 
+/// `ESC _ cmp;find;<id>;{"f":…} ESC \`: the user typed `filter` into a list
+/// the shell cut short.
+///
+/// Request `id` left candidates out ([`Request::more`]); the widget answers
+/// with those `filter` matches ([`Found`]) and keeps waiting.
+#[must_use]
+pub fn find(id: u64, filter: &str) -> Vec<u8> {
+	apc(&format!("find;{id};{{\"f\":{}}}", Value::from(filter)))
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -250,7 +327,7 @@ mod tests {
 		"groups":[{"name":"local branch","o":false},{"name":"files"}],
 		"items":[{"w":"feature/lens","d":"Lens \"core\" ✓","g":0,"k":"branch"},
 			{"w":"fé dir","g":1,"k":"dir","s":"/"},
-			{"w":"x","k":"wat"}],"more":true,"inline":true}"#;
+			{"w":"x","k":"wat"}],"more":true,"inline":true,"find":true}"#;
 
 	#[test]
 	fn parses_a_zsh_request() {
@@ -260,6 +337,7 @@ mod tests {
 		assert_eq!(request.cursor, 15);
 		assert!(request.more);
 		assert!(request.inline);
+		assert!(request.finds);
 		assert_eq!(request.groups, vec![
 			Group { name: "local branch".into(), sorted: false },
 			Group { name: "files".into(), sorted: true },
@@ -298,6 +376,27 @@ mod tests {
 		assert_eq!(Request::parse_end(b"end;7"), Some(7));
 		assert_eq!(Request::parse_end(b"end;"), None);
 		assert_eq!(Request::parse_end(format!("q;{BODY}").as_bytes()), None);
+		assert_eq!(Found::parse_message(format!("q;{BODY}").as_bytes()), None);
+		assert_eq!(Found::parse_message(b"found;{\"f\":\"a\"}"), None, "no id");
+		assert_eq!(Request::parse_message(b"found;{\"id\":7}"), None);
+	}
+
+	#[test]
+	fn parses_what_a_find_found() {
+		let found = Found::parse_message(
+			r#"found;{"id":7,"f":"zq é","groups":[{"name":"files"}],
+				"items":[{"w":"zq-target","g":0,"k":"file"},{"w":"Zeq","d":"é","k":"dir","s":"/"}],"more":false}"#
+				.as_bytes(),
+		)
+		.unwrap();
+		assert_eq!((found.id, found.filter.as_str(), found.more), (7, "zq é", false));
+		assert_eq!(found.groups, vec![Group { name: "files".into(), sorted: true }]);
+		let words: Vec<_> = found
+			.items
+			.iter()
+			.map(|i| (i.word.as_str(), i.group, i.kind))
+			.collect();
+		assert_eq!(words, [("zq-target", Some(0), ItemKind::File), ("Zeq", None, ItemKind::Dir)]);
 	}
 
 	#[test]
@@ -309,6 +408,7 @@ mod tests {
 		);
 		assert_eq!(dismiss(4, "f\x07"), b"\x1b_cmp;none;4;{\"q\":\"f\\u0007\"}\x1b\\".to_vec());
 		assert_eq!(show(5, "a b"), b"\x1b_cmp;sel;5;{\"w\":\"a b\"}\x1b\\".to_vec());
+		assert_eq!(find(6, "z\"q"), b"\x1b_cmp;find;6;{\"f\":\"z\\\"q\"}\x1b\\".to_vec());
 	}
 
 	#[test]

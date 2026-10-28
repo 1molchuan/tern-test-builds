@@ -41,6 +41,12 @@
 //! outside or focus leaving keeps a candidate shown in the line (it is
 //! picked).
 //!
+//! A shell sends at most 2000 candidates (`more` when it had others). The
+//! filter then asks its widget, when it can (`finds`), for all those it
+//! matches (`cmp;find`), one ask at a time, and the rows switch to its
+//! answer (`cmp;found`) when it comes; a narrower filter asks again only
+//! when that answer was cut short too.
+//!
 //! No preview panel: Quick Look peeks at file blocks in their own overlay,
 //! which a popover cannot host.
 
@@ -49,7 +55,7 @@ use std::cmp::Ordering;
 use stencil_files::sort::natural_cmp;
 use stencil_icons::{Entry, Icon};
 use stencil_kit::fuzzy::fuzzy;
-use stencil_term::completion::{self, Item, ItemKind, Request};
+use stencil_term::completion::{self, Found, Item, ItemKind, Request};
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, ScrollBlock, Ui,
 	css::Property as P, ui,
@@ -99,19 +105,27 @@ pub struct Complete {
 /// An open popover.
 struct Open {
 	/// The pane whose shell asked.
-	pane:    u64,
-	/// What it asked with.
-	request: Request,
+	pane:      u64,
+	/// What it asked with, the candidates the shell found for `found_for`
+	/// in place of its own.
+	request:   Request,
+	/// How many candidates the request carried (the count after `of`).
+	total:     usize,
+	/// The filter the candidates in `request` are for (empty: the shell's
+	/// first list).
+	found_for: String,
+	/// Whether a [`completion::find`] waits for its answer.
+	finding:   bool,
 	/// The rows shown, in order.
-	hits:    Vec<Hit>,
+	hits:      Vec<Hit>,
 	/// `.tn-cmp-row`s, parallel to `hits`.
-	rows:    Vec<NodeId>,
+	rows:      Vec<NodeId>,
 	/// The selected row.
-	sel:     usize,
+	sel:       usize,
 	/// Whether the selected candidate shows in the shell's line (the user
 	/// tabbed to it): keys go to the pane, [`shown_key`] keeps those that
 	/// move.
-	shown:   bool,
+	shown:     bool,
 }
 
 /// A candidate the filter matches.
@@ -157,7 +171,7 @@ pub fn mount(app: &mut Tern) {
 				<i:search/>
 				<span ref=prefix class="tn-cmp-pre"/>
 				<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter completions"
-					on:input={|app: &mut Tern, _| render(app)}
+					on:input={|app: &mut Tern, _| narrow(app)}
 					on:keydown={keydown}/>
 				<span class="tn-cmp-n"><span ref=found/><span ref=of/></span>
 			</div>
@@ -181,6 +195,13 @@ pub const fn is_open(app: &Tern) -> bool {
 	app.complete.open.is_some()
 }
 
+/// Whether the popover shows and its rows are the shell's for the filter:
+/// no [`completion::find`] waits for its answer (the `completing` scenario
+/// op).
+pub const fn is_settled(app: &Tern) -> bool {
+	matches!(&app.complete.open, Some(o) if !o.finding)
+}
+
 /// Applies the session's completion traffic, then closes a popover whose
 /// pane is gone or ended and leaves one whose pane lost focus ([`leave`]).
 pub fn sync(app: &mut Tern) {
@@ -193,6 +214,7 @@ pub fn sync(app: &mut Tern) {
 					close(app);
 				}
 			},
+			Completing::Found { pane, found } => fill(app, pane, found),
 			Completing::Ended { pane, id } => {
 				if app
 					.complete
@@ -241,8 +263,17 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
 	ui.light_dismiss(root, None, leave);
-	app.complete.open =
-		Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0, shown: false });
+	app.complete.open = Some(Open {
+		pane,
+		total: request.items.len(),
+		request,
+		found_for: String::new(),
+		finding: false,
+		hits: Vec::new(),
+		rows: Vec::new(),
+		sel: 0,
+		shown: false,
+	});
 	render(app);
 	// A new popover's count shows at once; the filter's changes roll.
 	let (found, of) = (app.complete.found, app.complete.of);
@@ -359,6 +390,59 @@ fn accept(app: &mut Tern, i: usize) {
 	}
 }
 
+/// The filter changed: asks the shell for the candidates it left out when
+/// the filter needs them ([`refine`]) and rebuilds the rows meanwhile.
+fn narrow(app: &mut Tern) {
+	refine(app);
+	render(app);
+}
+
+/// Whether candidates found for the filter `found` hold every candidate
+/// `filter` matches: it is the same filter, or a narrower one (each
+/// candidate it matches also matches `found`) when the shell left none out
+/// (`more`).
+fn covers(found: &str, more: bool, filter: &str) -> bool {
+	filter == found || (!more && filter.starts_with(found))
+}
+
+/// Asks the shell for the candidates the filter matches
+/// ([`completion::find`]) when those shown may lack some ([`covers`]) and
+/// its widget answers ([`Request::finds`]). One ask at a time: its answer
+/// ([`fill`]) asks again if the filter moved on meanwhile.
+fn refine(app: &mut Tern) {
+	let filter = app.ui.input_value(app.complete.input);
+	let Some(o) = &mut app.complete.open else {
+		return;
+	};
+	if !o.request.finds || o.finding || o.shown || covers(&o.found_for, o.request.more, filter) {
+		return;
+	}
+	o.finding = true;
+	let (pane, bytes) = (o.pane, completion::find(o.request.id, filter));
+	send(app, pane, &bytes);
+}
+
+/// Shows the candidates pane `pane`'s shell found for a filter
+/// ([`refine`]) in place of those of its request, unless one of them shows
+/// in the line (the rows stay as they are).
+fn fill(app: &mut Tern, pane: u64, found: Found) {
+	let Some(o) = &mut app.complete.open else {
+		return;
+	};
+	if o.pane != pane || o.request.id != found.id {
+		return;
+	}
+	o.finding = false;
+	if o.shown {
+		return;
+	}
+	o.request.groups = found.groups;
+	o.request.items = found.items;
+	o.request.more = found.more;
+	o.found_for = found.filter;
+	narrow(app);
+}
+
 /// Rebuilds the rows for the filter; the selection goes to the first.
 fn render(app: &mut Tern) {
 	let _span = tracing::trace_span!("completion_render").entered();
@@ -372,7 +456,7 @@ fn render(app: &mut Tern) {
 	let found = hits.len();
 	hits.truncate(LIMIT);
 	o.sel = 0;
-	let total = o.request.items.len();
+	let total = o.total;
 	let groups = {
 		let mut seen: Vec<Option<usize>> =
 			hits.iter().map(|h| o.request.items[h.item].group).collect();
@@ -403,7 +487,12 @@ fn render(app: &mut Tern) {
 		rows.push(mount_row(ui, list, item, hit, i == 0));
 	}
 	if hits.is_empty() {
-		ui!(ui, list => <div class="tn-cmp-empty">"No matches"</div>);
+		let empty = if o.finding {
+			"Searching…"
+		} else {
+			"No matches"
+		};
+		ui!(ui, list => <div class="tn-cmp-empty">{empty}</div>);
 	} else if found > hits.len() || o.request.more {
 		let more = if found > hits.len() {
 			format!("{} more · type to narrow", found - hits.len())
@@ -620,7 +709,7 @@ fn run(app: &mut Tern, act: Act) {
 		Act::Clear => {
 			let input = app.complete.input;
 			app.ui.set_input_value(input, "");
-			render(app);
+			narrow(app);
 		},
 	}
 }
@@ -847,7 +936,7 @@ mod tests {
 	use stencil_term::completion::{Group, Item, ItemKind, Request};
 	use stencil_ui::{Key, Modifiers};
 
-	use super::{Act, act, heading, rank, shown_act};
+	use super::{Act, act, covers, heading, rank, shown_act};
 
 	fn item(word: &str, desc: Option<&str>, group: Option<usize>) -> Item {
 		Item {
@@ -872,6 +961,7 @@ mod tests {
 			items,
 			more: false,
 			inline: false,
+			finds: false,
 		}
 	}
 
@@ -955,6 +1045,22 @@ mod tests {
 		// sorted or as sent.
 		assert_eq!(words(&r, "a"), ["Lake", "lame9", "lame10", "ls-last"]);
 		assert_eq!(words(&r, "s"), ["ls-last", "ls-first", "lzless"]);
+	}
+
+	#[test]
+	fn the_shell_is_asked_again_only_when_its_candidates_may_lack_some() {
+		// A complete list serves every filter; a cut-short one only its own.
+		assert!(covers("", false, "zq"));
+		assert!(!covers("", true, "zq"));
+		assert!(covers("", true, ""));
+		// What a filter found serves narrower ones unless it was cut short
+		// too, and never a wider or different one.
+		assert!(covers("z", false, "zq"));
+		assert!(!covers("z", true, "zq"));
+		assert!(covers("z", true, "z"));
+		assert!(!covers("zq", false, "z"));
+		assert!(!covers("zq", false, ""));
+		assert!(!covers("zq", false, "qz"));
 	}
 
 	#[test]
