@@ -2,7 +2,8 @@
 //! config directory holds the `hello` fixture runs its lens on a pane's
 //! command and hands the view to the windows mirroring it, runs its
 //! `counter` block as a pane that survives a restart, relays a CLI's open
-//! to a window, and runs its hooks and spawn filter on shell panes.
+//! to a window, and runs its hooks and spawn filter on shell panes; beside
+//! the plugins' claims, a built-in lens a window turns off reads nothing.
 #![cfg(unix)]
 
 mod checkout;
@@ -48,6 +49,11 @@ const GREET: &str =
 
 /// The block role of the `hello` lens.
 const GREET_ROLE: &str = "lens.plugin.hello.greet";
+
+/// A shell command the built-in `sys.env` lens reads (`env`), with two
+/// output lines, then a pause so the pane stays.
+const ENV: &str =
+	r"printf '\033]133;C;cmdline=env\007HOME=/home/me\nSHELL=/bin/zsh\n\033]133;D;0\007'; sleep 30";
 
 /// Copies directory `from` (the `hello` fixture with its `icons/`) to `to`.
 fn copy_dir(from: &Path, to: &Path) {
@@ -376,6 +382,46 @@ fn a_disabled_plugin_leaves_its_commands_to_the_grid() {
 			.expect("a capture");
 		(text.contains("a b c") && text.contains("d e f")).then_some(())
 	});
+}
+
+/// Runs [`ENV`] in pane `pane_id` and waits until the daemon's screen shows
+/// its output; the window's mirror of it.
+fn run_env(client: &Client, welcome: &Welcome, pane_id: u64) -> Terminal {
+	let term = client.spawn(pane(pane_id, "/bin/sh", &["-c", ENV]), mirror_config(welcome));
+	let capture = stencil_term::Capture { scrollback: true, surfaces: false };
+	eventually("the variables on the daemon's screen", || {
+		let text = client
+			.capture(pane_id, CaptureFormat::Text, capture)
+			.expect("a capture");
+		text.contains("SHELL").then_some(())
+	});
+	term
+}
+
+/// Whether the daemon's screen of pane `pane` holds a `sys.env` lens block,
+/// as a window taking the pane from it sees.
+fn env_block(socket: &Path, pane: u64) -> bool {
+	let (window, welcome) = connect(socket);
+	let term = eventually("the pane's screen from the daemon", || {
+		window.take_terminal(pane, mirror_config(&welcome))
+	});
+	term
+		.screen()
+		.surfaces()
+		.iter()
+		.any(|s| s.mode() == SurfaceMode::Block && s.role() == Some("lens.sys.env"))
+}
+
+#[test]
+fn a_builtin_lens_a_window_turns_off_leaves_its_commands_on_the_daemons_grid() {
+	let d = Daemon::start("builtin-off", config_dir(None, &[]));
+	let (client, welcome) = connect(&d.socket);
+	let (on, off) = (welcome.ids + 1, welcome.ids + 2);
+	let _on = run_env(&client, &welcome, on);
+	client.lenses(vec![String::from("sys.env")]);
+	let _off = run_env(&client, &welcome, off);
+	assert!(env_block(&d.socket, on), "the lens read the first run");
+	assert!(!env_block(&d.socket, off), "the second run stayed on the grid");
 }
 
 #[test]
