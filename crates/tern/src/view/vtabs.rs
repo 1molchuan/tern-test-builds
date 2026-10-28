@@ -108,6 +108,8 @@ struct Row {
 	hits:   Vec<usize>,
 	/// The active tab of the current session.
 	on:     bool,
+	/// Picked with other tabs ([`tabbar::picked`]).
+	picked: bool,
 	/// Its deck.
 	deck:   Deck,
 	/// The labels of the blocks its title leaves out
@@ -277,8 +279,9 @@ fn heads(s: &Session) -> Vec<Head> {
 }
 
 /// The groups for the session and `query`, by host (in host order), then in
-/// switcher order: the order stays put as sessions are switched.
-fn groups(s: &Session, query: &str) -> Vec<Group> {
+/// switcher order: the order stays put as sessions are switched. `picked`:
+/// the tabs picked together ([`tabbar::picked`]).
+fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
 	let mut spaces: Vec<_> = s.spaces.iter().collect();
 	let rank = |host: HostId| {
 		s.hosts()
@@ -313,6 +316,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 						limits: tab.limits,
 						hits,
 						on: current && i == s.active,
+						picked: picked.contains(&tab.id),
 						deck,
 						rest: s.tab_rest(tab),
 						nth: current.then_some(nth),
@@ -339,7 +343,7 @@ pub fn sync(app: &mut Tern) {
 	let query = app.ui.input_value(app.vtabs.input).trim().to_owned();
 	let next = Shown {
 		heads: heads(&app.session),
-		groups: groups(&app.session, &query),
+		groups: groups(&app.session, &query, &tabbar::picked(app)),
 		query,
 		collapsed: app.vtabs.collapsed.clone(),
 	};
@@ -542,6 +546,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		for row in &group.rows {
 			let r = NavRow::<Tern>::default().label("").mount(ui, handle.items);
 			r.set_on(ui, row.on);
+			ui.toggle_class(r.root, "picked", row.picked);
 			ui.toggle_class(r.root, "working", row.deck.working());
 			let before_deck = decks(row.tab);
 			let dk = deck::mount(ui, r.root, &row.deck, before_deck.as_ref());

@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **Grid tuning**: Settings › Appearance › Cell width narrows or widens terminal columns while letters keep their size, and Thicken text thickens letters at a strength you pick (macOS)
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
+- Select several tabs to close them together: Shift-click picks every tab from the active one to the one clicked, ⌘-click (Ctrl-click on PCs) adds or removes one, and Close tab (its shortcut, the tab menu, a tab's ×) closes them all
 - Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
 - Tabs and the task manager show icons for many more programs, such as Emacs, tmux, Gemini CLI, Copilot, opencode, kubectl, Terraform, Nix, brew and apt, Lua, PHP, Elixir, Haskell, Swift and Zig
 

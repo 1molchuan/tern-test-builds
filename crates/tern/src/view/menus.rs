@@ -643,7 +643,13 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
 	if split {
 		items.push(item(Command::ClosePane));
 	}
-	items.push(item(Command::CloseTab));
+	// Close tab closes the tabs picked together ([`super::tabbar::picked`]).
+	let mut close = item(Command::CloseTab);
+	let picked = super::tabbar::picked(app).len();
+	if picked > 0 {
+		close.label = format!("Close {picked} tabs");
+	}
+	items.push(close);
 	let menu = open(app, x, y, invoker, items);
 	draft(app, menu, id);
 	#[cfg(cloud)]

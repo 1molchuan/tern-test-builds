@@ -21,7 +21,9 @@
 //! (`panedrag::attach_tab`), the new-tab button takes one into a tab of its
 //! own (`panedrag::attach_space`) and opens dropped files in new tabs
 //! (`files::drag::attach_new_tab`), and tabs are dragged to new places
-//! ([`tabdrag`]). `#statusline` holds the focused pane's
+//! ([`tabdrag`]). Shift-clicks and ⌘-clicks (Ctrl on PCs) pick tabs
+//! together (`.picked`), which closing closes together ([`pick`],
+//! [`close_picked`]). `#statusline` holds the focused pane's
 //! directory, last run, scrollback and size while the status bar shows
 //! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
 //! they show changes. When the focused pane's command finishes, its line
@@ -59,7 +61,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, Spring, flip_spring, frames, lerp, px, spring_frames, timing, translate},
 };
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, TimerId,
+	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, TimerId,
 	anim::{AnimId, Fill, KeyframeSpec},
 	css::{Keyword, Property, TimingFunction},
 	gfx::Rect,
@@ -130,6 +132,8 @@ pub struct TabRow {
 	pub panes:  usize,
 	/// Active.
 	pub on:     bool,
+	/// Picked with other tabs ([`picked`]).
+	pub picked: bool,
 	/// Its Deck icon.
 	pub deck:   Deck,
 	/// The labels of the blocks its title leaves out
@@ -252,6 +256,9 @@ pub struct Tabbar {
 	more:           [bool; 2],
 	/// The tabs show their numbers ([`show_numbers`]).
 	nums:           bool,
+	/// The tabs picked together by Shift- and ⌘-clicks (Ctrl on PCs), by
+	/// id, as last picked ([`picked`] says which still hold).
+	picked:         Vec<u64>,
 	/// The New tab button's block strip.
 	pub(super) add: super::addstrip::AddStrip,
 }
@@ -263,6 +270,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 	let (s, plugins) = (&app.session, &app.plugins);
 	let layout = super::shell::layout(app);
 	let retitle = plugins.formatters().tab;
+	let picked = picked(app);
 	s.space_tabs(space)
 		.into_iter()
 		.map(|i| {
@@ -306,6 +314,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 				},
 				panes,
 				on: i == s.active,
+				picked: picked.contains(&t.id),
 				deck,
 				rest: s.tab_rest(t),
 				faces,
@@ -480,6 +489,10 @@ pub fn color(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, color: Option<TabColor
 /// A press on tab `index`: the middle button closes it; any other
 /// activates it, and the secondary button then opens its menu.
 ///
+/// A primary press with Shift or ⌘ (Ctrl on PCs) picks it with other tabs
+/// instead ([`pick`]); a plain one drops the picked tabs, a secondary one
+/// keeps them while it is among them (its menu closes them all).
+///
 /// A single press [`Session::holds_press`] (another session's tab, set to
 /// stay) only flashes the tab (its menu would be the current tab's); a
 /// double click switches.
@@ -498,8 +511,17 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		flash(app, ev.current);
 		return;
 	}
+	let secondary =
+		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
+	if !secondary && pick(app, index, ev.mods) {
+		return;
+	}
+	let id = app.session.tabs.get(index).map(|t| t.id);
+	if !(secondary && id.is_some_and(|id| picked(app).contains(&id))) {
+		app.tabbar.picked.clear();
+	}
 	select(app, index);
-	if ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl) {
+	if secondary {
 		// The document's press handler would close the menu as a press
 		// outside it.
 		ev.stop();
@@ -513,6 +535,119 @@ fn select(app: &mut Tern, index: usize) {
 	app.session.select_tab(index);
 	super::stage::lag(app);
 	app.render();
+}
+
+/// A click on tab `index` in the strip: with Shift or ⌘ (Ctrl on PCs) it
+/// picks the tab with others ([`pick`]), else it selects the tab alone. A
+/// Mac's ⌃-click opened the tab's menu on the press ([`tab_press`]) and
+/// keeps what that picked.
+fn click(app: &mut Tern, index: usize, ev: &Event) {
+	if !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+		if pick(app, index, ev.mods) {
+			return;
+		}
+		app.tabbar.picked.clear();
+	}
+	select(app, index);
+}
+
+/// Picks tab `index` with other tabs of the current session for a click
+/// held with `mods`: Shift picks every tab from the active one to it, ⌘
+/// (Ctrl on PCs) adds it or takes it out; the active tab stays among them
+/// (taking it out activates the last one picked). False when `mods` hold
+/// neither or the tab is another session's: the click selects it as usual.
+fn pick(app: &mut Tern, index: usize, mods: Modifiers) -> bool {
+	let toggle = if cfg!(target_os = "macos") {
+		mods.meta
+	} else {
+		mods.ctrl
+	};
+	if !(mods.shift || toggle) {
+		return false;
+	}
+	let s = &app.session;
+	let order: Vec<u64> = s
+		.space_tabs(s.space)
+		.into_iter()
+		.map(|i| s.tabs[i].id)
+		.collect();
+	let (Some(id), Some(active)) = (s.tabs.get(index).map(|t| t.id), s.tab().map(|t| t.id)) else {
+		return false;
+	};
+	let (Some(to), Some(from)) =
+		(order.iter().position(|&t| t == id), order.iter().position(|&t| t == active))
+	else {
+		return false;
+	};
+	if mods.shift {
+		app.tabbar.picked = order[from.min(to)..=from.max(to)].to_vec();
+		app.render();
+		return true;
+	}
+	let mut ids = picked(app);
+	if ids.is_empty() {
+		ids.push(active);
+	}
+	match ids.iter().position(|&t| t == id) {
+		Some(at) => {
+			ids.remove(at);
+		},
+		None => ids.push(id),
+	}
+	let next = ids
+		.last()
+		.copied()
+		.filter(|_| id == active)
+		.and_then(|next| app.session.tabs.iter().position(|t| t.id == next));
+	app.tabbar.picked = ids;
+	match next {
+		Some(index) => select(app, index),
+		None => app.render(),
+	}
+	true
+}
+
+/// The tabs picked together ([`pick`]), by id: the current session's that
+/// are still open, while the active tab and at least one more are among
+/// them; else none.
+pub fn picked(app: &Tern) -> Vec<u64> {
+	let s = &app.session;
+	let ids: Vec<u64> = app
+		.tabbar
+		.picked
+		.iter()
+		.copied()
+		.filter(|&id| s.tabs.iter().any(|t| t.id == id && t.space == s.space))
+		.collect();
+	let held = ids.len() > 1 && s.tab().is_some_and(|t| ids.contains(&t.id));
+	if held { ids } else { Vec::new() }
+}
+
+/// Closes the picked tabs ([`picked`]) one by one, each as closing it alone
+/// would ([`super::guard::close`]: asking first where that asks); a locked
+/// session refuses once for all. False when no tabs are picked.
+pub fn close_picked(app: &mut Tern) -> bool {
+	let ids = picked(app);
+	if ids.is_empty() {
+		return false;
+	}
+	app.tabbar.picked.clear();
+	// Their highlight goes even while each asks first.
+	app.render();
+	for id in ids {
+		if super::guard::close(app, super::guard::Target::Tab(id)) == super::guard::Closing::Refused {
+			break;
+		}
+	}
+	true
+}
+
+/// Closes tab `id` (its close button): with the tabs picked with it while
+/// it is among them ([`close_picked`]), else alone.
+pub fn close_tab(app: &mut Tern, id: u64) {
+	if !(picked(app).contains(&id) && close_picked(app)) {
+		super::guard::close(app, super::guard::Target::Tab(id));
+	}
 }
 
 /// How long a held press's flash fades (ms).
@@ -725,6 +860,9 @@ fn strip_key(app: &mut Tern, ev: &mut Event) {
 /// Syncs the tabs and the status line.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("tabbar_sync").entered();
+	// Picked tabs that no longer hold (closed, another tab or session
+	// active) are dropped for good.
+	app.tabbar.picked = picked(app);
 	let rows = tab_rows(app, app.session.space);
 	if app.tabbar.shown.as_ref() != Some(&rows) {
 		let before = app.tabbar.shown.take();
@@ -1076,7 +1214,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 		let (index, id) = (row.index, row.id);
 		let r = ui!(ui, host =>
 			<button class="tt" role="tab"
-				on:click={move |app: &mut Tern, _| select(app, index)}>
+				on:click={move |app: &mut Tern, ev: &mut Event| click(app, index, ev)}>
 				<span ref=fc class="fc" aria-hidden="true"/>
 				<span class="tx"><span ref=nm class="nm"/><span ref=sub class="sub"/></span>
 				<span ref=lim class="tn-lim" aria-hidden="true" hidden><i:gauge/></span>
@@ -1131,6 +1269,8 @@ fn fill(
 	let keys = hint(i);
 	let root = item.root;
 	ui.toggle_class(root, "on", row.on);
+	// `.picked`: picked with other tabs, which closing closes together.
+	ui.toggle_class(root, "picked", row.picked);
 	// `.post`: the tab right after the active one drops its leading
 	// hairline (layouts that separate tabs with one).
 	ui.toggle_class(root, "post", post);

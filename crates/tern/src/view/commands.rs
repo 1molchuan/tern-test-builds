@@ -127,7 +127,8 @@ pub enum Command {
 	SplitDown,
 	/// Close the focused pane, or the window when no tab is open.
 	ClosePane,
-	/// Close the active tab, or the window when no tab is open.
+	/// Close the active tab (with the tabs picked with it,
+	/// [`super::tabbar::picked`]), or the window when no tab is open.
 	CloseTab,
 	/// Zoom the focused pane or restore it.
 	Zoom,
@@ -1696,7 +1697,10 @@ impl Command {
 			},
 			Self::CloseTab => {
 				let tab = s.tab().map(|t| super::guard::Target::Tab(t.id));
-				super::guard::close_or_window(app, tab);
+				// Tabs picked together close together.
+				if !super::tabbar::close_picked(app) {
+					super::guard::close_or_window(app, tab);
+				}
 				return;
 			},
 			Self::Zoom => {
