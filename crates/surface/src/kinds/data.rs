@@ -629,18 +629,16 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	m.fit = Some(FitWhen { box_size: true, items: Some(body), ..FitWhen::default() });
 }
 
-/// Width from the wire, without allocating styled spans or meter parts.
+/// Width in cells from the wire ([`text::cells`]: a wide character takes
+/// two), without allocating styled spans or meter parts.
 fn raw_width(value: &Value) -> usize {
 	match value {
-		Value::String(s) => s.chars().count(),
+		Value::String(s) => text::cells(s),
 		Value::Array(spans) => spans
 			.iter()
 			.map(|span| match span {
-				Value::String(s) => s.chars().count(),
-				Value::Object(o) => o
-					.get("t")
-					.and_then(Value::as_str)
-					.map_or(0, |s| s.chars().count()),
+				Value::String(s) => text::cells(s),
+				Value::Object(o) => o.get("t").and_then(Value::as_str).map_or(0, text::cells),
 				_ => 0,
 			})
 			.sum(),
@@ -1246,6 +1244,17 @@ mod tests {
 			METER_CELLS
 		);
 		assert_eq!(raw_lines(&json!(["abc", {"t": "def\nx"}]), 4.0), 3);
+	}
+
+	#[test]
+	fn wide_keys_and_cells_are_measured_two_cells_a_character() {
+		// `캐시 읽기` is five characters but nine cells: a key track or a
+		// column sized by characters cut it or ran it into its value.
+		let key = json!("캐시 읽기");
+		assert_eq!(raw_width(&key), 9);
+		let wire = json!([{"t": "한글", "s": "strong"}, " 모델"]);
+		assert_eq!(raw_width(&wire), 9);
+		assert_eq!(raw_width(&wire), text::width(&Span::parse(&wire)));
 	}
 
 	#[test]

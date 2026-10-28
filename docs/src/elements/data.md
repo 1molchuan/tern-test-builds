@@ -31,8 +31,9 @@ Apart from `image`, which draws its children over the picture, none of these kin
 
 A list of key/value pairs. The default `grid` layout is a two-column grid: keys in the muted `--t3` color, no wrap;
 values wrap anywhere (`white-space: pre-wrap`). The key column is as wide as the widest key in the source, in
-terminal cells, so the values line up even when only part of a long list is mounted. The `inline` layout puts every
-pair on one wrapping line, `key value · key value`, with nothing wrapping inside a pair.
+terminal cells (a wide character such as Chinese, Japanese or Korean counts two), so the values line up even when only
+part of a long list is mounted. The `inline` layout puts every pair on one wrapping line, `key value · key value`,
+with nothing wrapping inside a pair.
 
 Keys and values are spans: a string, or a list of spans with style tokens (see [Text](text.md)).
 
@@ -108,10 +109,11 @@ return line
 A grid of rows under named columns, with a small sans header and hairlines between rows. Rows are keyed by `id`,
 so a row whose cells change patches in place and the others stay mounted.
 
-**Column sizing.** Tern measures each column's natural width: its widest cell (in characters of the cell font; a
-meter cell counts as 8) plus the 14px cell padding, or its header as drawn, whichever is wider. When the columns do
-not fit the table's width, columns hide, lowest `priority` first (a missing priority is `0`; ties hide the rightmost
-first), until the rest fit or one column is left. For this test a `grow` column counts as at most 24 characters wide:
+**Column sizing.** Tern measures each column's natural width: its widest cell (in cells of the cell font, a wide
+character such as Chinese, Japanese or Korean counting two; a meter cell counts as 8) plus the 14px cell padding, or
+its header as drawn, whichever is wider. When the columns do not fit the table's width, columns hide, lowest
+`priority` first (a missing priority is `0`; ties hide the rightmost first), until the rest fit or one column is
+left. For this test a `grow` column counts as at most 24 characters wide:
 a long `grow` column cuts its cells rather than pushing other columns out. Spare width goes to the `grow` columns, in
 proportion to their shares; without any `grow` column the table keeps its natural width. When the shown columns
 still overflow, the `grow` columns give up width first (each down to 24 characters), then every column shrinks in

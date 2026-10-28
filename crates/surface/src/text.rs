@@ -5,7 +5,8 @@
 //! whole directory components go first) and clamping to a number of lines.
 //!
 //! Surface text is set in the terminal's monospace face, so fitting counts
-//! characters against the cell width; the pure functions here
+//! cells (a wide character, CJK or emoji, takes two) against the cell
+//! width; the pure functions here
 //! ([`truncate`], [`clamp_lines`]) do the counting and the text kind applies
 //! their result after layout.
 //!
@@ -22,6 +23,7 @@
 //! covers the space after it.
 
 use serde_json::Value;
+use stencil_textbuf::segment;
 use stencil_ui::{
 	NodeId, Tag, Ui,
 	anim::beat_floor,
@@ -115,10 +117,16 @@ impl Span {
 		self.s.split_ascii_whitespace().any(|t| t == token)
 	}
 
-	/// Width in cells (characters; the surface face is monospace).
+	/// Width in cells ([`cells`]; the surface face is monospace).
 	pub fn width(&self) -> usize {
-		self.t.chars().count()
+		cells(&self.t)
 	}
+}
+
+/// Cells `s` takes in the monospace face: two for a wide character (CJK,
+/// emoji), none for a combining mark or line break, one for the rest.
+pub fn cells(s: &str) -> usize {
+	s.chars().map(segment::char_width).sum()
 }
 
 /// The spans' text joined.
@@ -332,17 +340,17 @@ pub fn truncate(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
 /// `path` with leading directory components replaced by `…/` until it is at
 /// least `excess` cells shorter; `None` when even `…/<file>` is not.
 fn shorten_path(path: &str, excess: usize) -> Option<String> {
-	let len = path.chars().count();
+	let len = cells(path);
 	let parts: Vec<&str> = path.split('/').collect();
 	// Drop 1..n-1 leading components; the file name always stays.
 	(1..parts.len()).find_map(|drop| {
 		let rest = parts[drop..].join("/");
 		let short = format!("{ELLIPSIS}/{rest}");
-		(len.saturating_sub(short.chars().count()) >= excess).then_some(short)
+		(len.saturating_sub(cells(&short)) >= excess).then_some(short)
 	})
 }
 
-/// `spans` cut by characters to `max` cells, the ellipsis counted.
+/// `spans` cut by characters to at most `max` cells, the ellipsis counted.
 fn cut(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
 	let total = width(spans);
 	let keep = max.saturating_sub(1);
@@ -351,36 +359,30 @@ fn cut(spans: &[Span], max: usize, mode: Truncate) -> Vec<Span> {
 		Truncate::Start => (0, keep),
 		Truncate::Middle => (keep.div_ceil(2), keep / 2),
 	};
-	// Keep chars [0, head) and [total - tail, total); the ellipsis goes at
-	// the cut, styled like the span it interrupts.
+	let from = total.saturating_sub(tail);
+	// Keep the characters wholly within cells [0, head) and those starting
+	// at `from` or later (a wide character across the cut goes); the
+	// ellipsis goes before the first character not kept at the head,
+	// styled like the span it interrupts.
 	let mut out = Vec::new();
-	let mut pos = 0;
+	let mut at = 0;
 	let mut placed = false;
 	for span in spans {
-		let n = span.width();
-		let (start, end) = (pos, pos + n);
-		pos = end;
-		let kept: String = span
-			.t
-			.chars()
-			.enumerate()
-			.filter(|(i, _)| {
-				let at = start + i;
-				at < head || at >= total - tail
-			})
-			.map(|(_, c)| c)
-			.collect();
-		let cut_here = !placed && head < end && (head >= start || mode == Truncate::Start);
-		if cut_here {
-			placed = true;
-			// Split the kept text around the ellipsis.
-			let before = head.saturating_sub(start).min(kept.chars().count());
-			let mut text: String = kept.chars().take(before).collect();
-			text.push(ELLIPSIS);
-			text.extend(kept.chars().skip(before));
+		let mut text = String::new();
+		for c in span.t.chars() {
+			let w = segment::char_width(c);
+			let in_head = at < head && at + w <= head;
+			if !in_head && !placed {
+				placed = true;
+				text.push(ELLIPSIS);
+			}
+			if in_head || at >= from {
+				text.push(c);
+			}
+			at += w;
+		}
+		if !text.is_empty() {
 			out.push(Span { t: text, ..span.clone() });
-		} else if !kept.is_empty() {
-			out.push(Span { t: kept, ..span.clone() });
 		}
 	}
 	out
@@ -473,7 +475,8 @@ pub fn clamp_lines(spans: &[Span], cols: usize, lines: usize, wrap: Wrap) -> Vec
 	if end.saturating_sub(start) >= cols {
 		end = trimmed(start + cols - 1);
 	}
-	cut(spans, end + 1, Truncate::End)
+	let kept_cells: usize = kept[..end].iter().copied().map(segment::char_width).sum();
+	cut(spans, kept_cells + 1, Truncate::End)
 }
 
 #[cfg(test)]
@@ -521,6 +524,17 @@ mod tests {
 		assert_eq!(plain(&truncate(&spans, 5, Truncate::Middle)), "ab…ij");
 		assert_eq!(plain(&truncate(&spans, 1, Truncate::End)), "…");
 		assert!(truncate(&spans, 0, Truncate::End).is_empty());
+	}
+
+	#[test]
+	fn wide_characters_take_two_cells_and_are_never_split() {
+		let spans = [span("캐시 읽기", "")];
+		assert_eq!(width(&spans), 9);
+		assert_eq!(truncate(&spans, 9, Truncate::End), spans);
+		assert_eq!(plain(&truncate(&spans, 6, Truncate::End)), "캐시 …");
+		assert_eq!(plain(&truncate(&spans, 5, Truncate::End)), "캐시…");
+		assert_eq!(plain(&truncate(&spans, 5, Truncate::Start)), "…읽기");
+		assert_eq!(plain(&truncate(&spans, 6, Truncate::Middle)), "캐…기");
 	}
 
 	#[test]
