@@ -10,6 +10,11 @@
 //!   to A8 by luminance and applies the mask gamma pre-blend (sRGB, contrast
 //!   0) for the text color's luminance halved.
 //! - `none`: `Edging::kAlias`, a 1-bit mask of aliased CoreGraphics output.
+//!
+//! `-stencil-font-thicken` draws with thickening instead:
+//! CoreGraphics font smoothing into an alpha-only bitmap in linear gray, the
+//! fill's gray the strength (brighter dilates more), its coverage kept as
+//! drawn.
 
 use std::{
 	ptr::{self, NonNull},
@@ -19,7 +24,7 @@ use std::{
 use objc2_core_foundation::{CFRetained, CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
 	CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
-	CGTextDrawingMode,
+	CGTextDrawingMode, kCGColorSpaceLinearGray,
 };
 use objc2_core_text::{CTFont, CTFontOrientation, CTFontUIFontType};
 use stencil_color::Rgb8;
@@ -122,6 +127,7 @@ pub fn glyph_mask(smoothing: FontSmoothing, rgb: Rgb8) -> GlyphMask {
 	match smoothing {
 		FontSmoothing::Antialiased => GlyphMask::Antialiased,
 		FontSmoothing::None => GlyphMask::Aliased,
+		FontSmoothing::Thicken(strength) => GlyphMask::Thickened(strength),
 		FontSmoothing::Auto => match *SMOOTH_BEHAVIOR {
 			// Hinting drops to none: plain antialiased coverage, no pre-blend.
 			SmoothBehavior::None => GlyphMask::Antialiased,
@@ -170,6 +176,7 @@ pub fn rasterize(
 			GlyphMask::Aliased => Mask::Aliased,
 			GlyphMask::Smoothed(table) => Mask::Smoothed(&GAMMA_TABLES[usize::from(table & 7)]),
 			GlyphMask::PreBlended(table) => Mask::PreBlended(&GAMMA_TABLES[usize::from(table & 7)]),
+			GlyphMask::Thickened(strength) => Mask::Thickened(strength),
 		}
 	};
 	raster_glyph(ct, glyph, bin, skew, mask)
@@ -186,16 +193,28 @@ enum Mask {
 	Smoothed(&'static [u8; 256]),
 	/// A8, antialiased without smoothing, through a mask gamma table.
 	PreBlended(&'static [u8; 256]),
+	/// A8 of smoothed output drawn alpha-only, the fill's gray the strength.
+	Thickened(u8),
 	/// Premultiplied RGBA of a color glyph.
 	Color,
 }
 
 impl Mask {
-	/// Coverage (alpha for color glyphs) of one BGRX/BGRA pixel; A8 masks
-	/// come from black-on-white bitmaps.
+	/// Bytes per pixel of the bitmap drawn: alpha alone when thickened,
+	/// BGRX or BGRA otherwise.
+	const fn bpp(self) -> usize {
+		match self {
+			Self::Thickened(_) => 1,
+			_ => 4,
+		}
+	}
+
+	/// Coverage (alpha for color glyphs) of one pixel ([`Mask::bpp`] bytes);
+	/// the other A8 masks come from black-on-white BGRX bitmaps.
 	const fn coverage(self, p: &[u8]) -> u8 {
 		match self {
 			Self::Color => p[3],
+			Self::Thickened(_) => p[0],
 			Self::Antialiased => 255 - p[1],
 			Self::PreBlended(table) => table[255 - p[1] as usize],
 			// `cgpixels_to_bits`: ink where the blue byte is below half.
@@ -215,25 +234,35 @@ impl Mask {
 	}
 }
 
-/// Creates a BGRX (BGRA premultiplied when `color`) bitmap context over
-/// `pixels`.
+/// Creates the bitmap context `mask` draws in over `pixels`: alpha-only in
+/// linear gray for [`Mask::Thickened`], BGRA premultiplied for
+/// [`Mask::Color`], BGRX otherwise.
 ///
 /// # Safety
 ///
-/// `pixels` must hold `width * height * 4` bytes and outlive the context.
+/// `pixels` must hold `width * height * mask.bpp()` bytes and outlive the
+/// context.
 unsafe fn bitmap_context(
 	pixels: &mut [u8],
 	width: usize,
 	height: usize,
-	color: bool,
+	mask: Mask,
 ) -> Option<CFRetained<CGContext>> {
-	let space = CGColorSpace::new_device_rgb()?;
-	let alpha = if color {
-		CGImageAlphaInfo::PremultipliedFirst
-	} else {
-		CGImageAlphaInfo::NoneSkipFirst
+	let (space, info) = match mask {
+		Mask::Thickened(_) => {
+			// SAFETY: a constant CoreGraphics exports, read once.
+			let name = unsafe { kCGColorSpaceLinearGray };
+			(CGColorSpace::with_name(Some(name))?, CGImageAlphaInfo::Only.0)
+		},
+		Mask::Color => (
+			CGColorSpace::new_device_rgb()?,
+			CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
+		),
+		_ => (
+			CGColorSpace::new_device_rgb()?,
+			CGImageAlphaInfo::NoneSkipFirst.0 | CGImageByteOrderInfo::Order32Little.0,
+		),
 	};
-	let info = alpha.0 | CGImageByteOrderInfo::Order32Little.0;
 	// SAFETY: the caller guarantees the buffer size and lifetime.
 	unsafe {
 		CGBitmapContextCreate(
@@ -241,7 +270,7 @@ unsafe fn bitmap_context(
 			width,
 			height,
 			8,
-			width * 4,
+			width * mask.bpp(),
 			Some(&space),
 			info,
 		)
@@ -279,20 +308,22 @@ fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: bool, mask: Mask) -> O
 		return None;
 	}
 	let (width, height) = ((right - left) as usize, (top - bottom) as usize);
-	let mut pixels = vec![0u8; width * height * 4];
+	let mut pixels = vec![0u8; width * height * mask.bpp()];
 	{
-		// SAFETY: `pixels` holds `width * height * 4` bytes and outlives the
-		// context, which is dropped at the end of this block.
-		let context = unsafe { bitmap_context(&mut pixels, width, height, color) }?;
+		// SAFETY: `pixels` holds `width * height * mask.bpp()` bytes and
+		// outlives the context, which is dropped at the end of this block.
+		let context = unsafe { bitmap_context(&mut pixels, width, height, mask) }?;
 		let c = Some(&*context);
-		if !color {
+		// The A8 masks but the thickened one read black ink off white; the
+		// thickened one's alpha starts clear.
+		if !matches!(mask, Mask::Color | Mask::Thickened(_)) {
 			CGContext::set_rgb_fill_color(c, 1.0, 1.0, 1.0, 1.0);
 			CGContext::fill_rect(
 				c,
 				CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64)),
 			);
 		}
-		let smooth = matches!(mask, Mask::Smoothed(_));
+		let smooth = matches!(mask, Mask::Smoothed(_) | Mask::Thickened(_));
 		CGContext::set_allows_font_smoothing(c, smooth);
 		CGContext::set_should_smooth_fonts(c, smooth);
 		let antialias = !matches!(mask, Mask::Aliased);
@@ -303,7 +334,13 @@ fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: bool, mask: Mask) -> O
 		CGContext::set_allows_font_subpixel_quantization(c, false);
 		CGContext::set_should_subpixel_quantize_fonts(c, false);
 		CGContext::set_text_drawing_mode(c, CGTextDrawingMode::Fill);
-		CGContext::set_rgb_fill_color(c, 0.0, 0.0, 0.0, 1.0);
+		match mask {
+			// Smoothing dilates stems by the fill's brightness.
+			Mask::Thickened(strength) => {
+				CGContext::set_gray_fill_color(c, f64::from(strength) / 255.0, 1.0);
+			},
+			_ => CGContext::set_rgb_fill_color(c, 0.0, 0.0, 0.0, 1.0),
+		}
 		CGContext::set_text_matrix(c, CGAffineTransform {
 			a:  1.0,
 			b:  0.0,
@@ -319,8 +356,8 @@ fn raster_glyph(font: &CTFont, glyph: u16, bin: u8, skew: bool, mask: Mask) -> O
 	Some(crop(&pixels, width, height, left as i32, top as i32, mask))
 }
 
-/// Converts BGRX/BGRA pixels to A8 coverage per `mask` or to RGBA and crops
-/// to the rows and columns with ink.
+/// Converts the pixels `mask` drew to A8 coverage or (color glyphs) RGBA
+/// and crops to the rows and columns with ink.
 fn crop(
 	pixels: &[u8],
 	width: usize,
@@ -330,7 +367,8 @@ fn crop(
 	mask: Mask,
 ) -> GlyphBitmap {
 	let color = matches!(mask, Mask::Color);
-	let value = |x: usize, y: usize| mask.coverage(&pixels[(y * width + x) * 4..][..4]);
+	let bpp = mask.bpp();
+	let value = |x: usize, y: usize| mask.coverage(&pixels[(y * width + x) * bpp..][..bpp]);
 	let (mut x0, mut y0, mut x1, mut y1) = (width, height, 0, 0);
 	for y in 0..height {
 		for x in 0..width {

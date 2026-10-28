@@ -992,30 +992,38 @@ pub fn mount(app: &mut Tern) {
 }
 
 /// The font settings [`sync_face`] applies: Font and its bold, italic and
-/// bold italic variants (in [`FontStyle::ALL`] order), Font weight, UI
-/// font and Code font.
+/// bold italic variants (in [`FontStyle::ALL`] order), Font weight, Thicken
+/// text, UI font and Code font.
 struct Faces {
-	grid:   [String; 4],
-	weight: u16,
-	ui:     String,
-	code:   String,
+	grid:    [String; 4],
+	weight:  u16,
+	thicken: Option<u8>,
+	ui:      String,
+	code:    String,
 }
 
 impl Faces {
 	/// The font settings of `s`.
 	fn of(s: &Settings) -> Self {
 		Self {
-			grid:   FontStyle::ALL.map(|style| style.typed(s).to_owned()),
-			weight: s.font_weight,
-			ui:     s.ui_font.clone(),
-			code:   s.code_font.clone(),
+			grid:    FontStyle::ALL.map(|style| style.typed(s).to_owned()),
+			weight:  s.font_weight,
+			thicken: Self::thickening(s),
+			ui:      s.ui_font.clone(),
+			code:    s.code_font.clone(),
 		}
+	}
+
+	/// The strength the grid's text thickens by in `s`, if it does.
+	fn thickening(s: &Settings) -> Option<u8> {
+		s.font_thicken.then_some(s.font_thicken_strength)
 	}
 
 	/// Whether these are the font settings of `s`, compared without
 	/// allocating (every output render asks).
 	fn is(&self, s: &Settings) -> bool {
 		self.weight == s.font_weight
+			&& self.thicken == Self::thickening(s)
 			&& self.ui == s.ui_font
 			&& self.code == s.code_font
 			&& FontStyle::ALL
@@ -1028,8 +1036,9 @@ impl Faces {
 /// Sets the grid face (`--tv-font`: the Font setting's families, then the
 /// built-in ones), the bold, italic and bold italic fonts' families
 /// (`--tv-font-bold` and so on, which the grid tries ahead of `--tv-font`;
-/// unset while empty) and weight (`--tv-weight`) on the stage, the tab
-/// overview and the parked panes' hand, and the interface's faces
+/// unset while empty), weight (`--tv-weight`) and thickening
+/// (`--tv-thicken`, unset while off) on the stage, the tab overview and the
+/// parked panes' hand, and the interface's faces
 /// (`--sans`, the UI font; `--mono`, the Code font, else the built-in
 /// face) on the document, with
 /// `--code-font` (the Code font, unset while empty) ahead of `--tv-font` in
@@ -1058,6 +1067,11 @@ fn sync_face(app: &mut Tern) {
 			}
 		}
 		style.var("--tv-weight", u32::from(faces.weight));
+		if let Some(strength) = faces.thicken {
+			style.var("--tv-thicken", u32::from(strength));
+		} else {
+			style.clear_var("--tv-thicken");
+		}
 	}
 	let named = !profile::quoted_families(&faces.code).is_empty();
 	let html = app.ui.root();
@@ -1593,7 +1607,8 @@ pub fn sync(app: &mut Tern) {
 	let settings = &app.session.settings;
 	let grid_options = Options {
 		padding: settings.padding(),
-		line_height: settings.line_height(font),
+		cell_width: settings.adjust_cell_width,
+		cell_height: settings.adjust_cell_height,
 		smooth_scroll: settings.smooth_scroll,
 		option_as_alt: settings.option_as_alt.alt(),
 		keyboard: settings.keyboard(),

@@ -176,6 +176,10 @@ pub struct FontMetrics {
 	pub descent:             f32,
 	/// Line gap, rounded to whole px like Blink.
 	pub line_gap:            f32,
+	/// Ascent, descent and line gap as the font gives them, unrounded: the
+	/// line height terminals size their rows by,
+	/// where `line-height: normal` adds the rounded three.
+	pub extent:              f32,
 	/// Height of lowercase letters.
 	pub x_height:            f32,
 	/// Height of capital letters.
@@ -972,6 +976,7 @@ impl FontSystem {
 				FontMetrics {
 					ascent: (size * 0.8).round(),
 					descent: (size * 0.2).round(),
+					extent: size,
 					x_height: size * 0.5,
 					cap_height: size * 0.7,
 					underline_offset: size / 12.0,
@@ -985,6 +990,7 @@ impl FontSystem {
 					ascent:              m.ascent.round(),
 					descent:             (-m.descent).round(),
 					line_gap:            m.leading.round(),
+					extent:              m.ascent - m.descent + m.leading,
 					x_height:            m.x_height.unwrap_or(size * 0.5),
 					cap_height:          m.cap_height.unwrap_or(size * 0.7),
 					underline_offset:    m.underline.map_or(size / 12.0, |d| -d.offset),

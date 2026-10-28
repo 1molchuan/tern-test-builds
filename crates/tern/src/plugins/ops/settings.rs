@@ -299,10 +299,10 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 	if !value["status_bar"].is_boolean() {
 		return Err(String::from("status_bar must be a boolean"));
 	}
-	if crate::settings::CellAdjust::deserialize(&value["adjust_cell_height"]).is_err() {
-		return Err(String::from(
-			"adjust_cell_height takes whole px (2, -1) or a percentage (\"20%\").",
-		));
+	for key in ["adjust_cell_width", "adjust_cell_height"] {
+		if stencil_termview::CellAdjust::deserialize(&value[key]).is_err() {
+			return Err(format!("{key} takes whole px (2, -1) or a percentage (\"20%\")."));
+		}
 	}
 	if value["prompt_style"]
 		.as_str()

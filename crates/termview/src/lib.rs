@@ -151,6 +151,7 @@
 
 mod blocks;
 mod boxdraw;
+mod cell;
 mod compose;
 pub mod contrast;
 mod images;
@@ -191,16 +192,17 @@ use stencil_ui::{
 };
 use web_time::{Duration, Instant};
 
+pub use self::{
+	cell::{CellAdjust, row_height},
+	keys::{Keyboard, OptionAsAlt},
+	prompt::PromptSample,
+};
 use self::{
 	compose::Composition,
 	keys::{Press, page_scrollback, press, send_key, term_mods},
 	look::cell_text,
 	paint::{Face, Frame, Row, Source, painter},
 	segments::{Layout, Pos, Span},
-};
-pub use self::{
-	keys::{Keyboard, OptionAsAlt},
-	prompt::PromptSample,
 };
 
 /// The grid stylesheet: palette tokens for both themes, rows, runs, cursor,
@@ -421,8 +423,16 @@ pub struct Options {
 	/// Inset of the cells from the element's left/right and top/bottom
 	/// edges (px).
 	pub padding:        (f32, f32),
-	/// Row height as a multiple of the font size.
-	pub line_height:    f32,
+	/// How tall rows are before [`Options::cell_height`], on whole device
+	/// pixels: [`text::LineHeight::Normal`] is the face's own line height
+	/// (ascent, descent and line gap), a number that many times the font
+	/// size.
+	pub line_height:    text::LineHeight,
+	/// Added to the face's advance for the cells' width: glyphs keep their
+	/// size, centered in their cells.
+	pub cell_width:     CellAdjust,
+	/// Added to the rows' height; text stays centered in its row.
+	pub cell_height:    CellAdjust,
 	/// Bold text in ANSI colors 0–7 uses the bright colors 8–15.
 	pub bold_is_bright: bool,
 	/// Which Option keys send Alt+character instead of typing; `None` picks
@@ -465,7 +475,9 @@ impl Default for Options {
 	fn default() -> Self {
 		Self {
 			padding:        (14.0, 8.0),
-			line_height:    1.42,
+			line_height:    text::LineHeight::Number(1.42),
+			cell_width:     CellAdjust::NONE,
+			cell_height:    CellAdjust::NONE,
 			bold_is_bright: false,
 			option_as_alt:  None,
 			keyboard:       Keyboard::HOST,
@@ -494,9 +506,9 @@ pub struct GridMut<'a, A: 'static> {
 pub struct Cell(Metrics);
 
 impl Cell {
-	/// The cell's (width, height) in px as measured, unrounded: what text in
-	/// the grid's face really advances by, unlike the whole-pixel
-	/// [`stencil_term::CellSize`] the pty is told.
+	/// The cell's (width, height) in px, unrounded: the grid's face's advance
+	/// as [`Options::cell_width`] adjusts it, and its rows, unlike the
+	/// whole-pixel [`stencil_term::CellSize`] the pty is told.
 	#[must_use]
 	pub const fn size(self) -> (f32, f32) {
 		(self.0.w, self.0.h)
@@ -507,11 +519,22 @@ impl Cell {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Metrics {
 	/// Font size (px) the cell was measured at.
-	font: u16,
+	font:    u16,
 	/// Cell width (px).
-	w:    f32,
+	w:       f32,
 	/// Cell (row) height (px).
-	h:    f32,
+	h:       f32,
+	/// The face's own advance (px), which [`Options::cell_width`] adjusts
+	/// into `w`: glyphs keep their size, centered in their cells.
+	advance: f32,
+}
+
+impl Metrics {
+	/// The width (px) a cell's ink may take and keep its size: the cell's,
+	/// or the face's advance in cells narrower than it.
+	const fn room(self) -> f32 {
+		self.w.max(self.advance)
+	}
 }
 
 /// What the cursor element shows.
@@ -603,6 +626,9 @@ pub struct Grid {
 	metrics:       Option<Metrics>,
 	/// The face (computed family and weight) the cell was measured in.
 	face:          Option<Face>,
+	/// The device scale the cell was measured at: rows are whole device
+	/// pixels, so another scale measures again.
+	scale:         f32,
 	/// What the cursor element shows.
 	caret:         Option<Caret>,
 	/// The program wants a blinking cursor.
@@ -1206,7 +1232,8 @@ impl Grid {
 			drop(frame);
 			self.repaint(ui);
 		}
-		if options.line_height != self.options.line_height {
+		let sizing = |o: &Options| (o.line_height, o.cell_width, o.cell_height);
+		if sizing(&options) != sizing(&self.options) {
 			self.metrics = None;
 		}
 		ui.set_ime(self.input, options.ime);
@@ -1657,6 +1684,7 @@ impl Grid {
 			.var("--tv-fs", Length::Px(f32::from(m.font)))
 			.var("--tv-lh", Length::Px(m.h));
 		self.metrics = Some(m);
+		self.scale = ui.scale;
 		let mut frame = self.frame.borrow_mut();
 		frame.metrics = self.metrics;
 		frame.invalidate();
@@ -1682,11 +1710,25 @@ impl Grid {
 		}
 	}
 
-	/// Publishes metrics before layout, so fitting only reads its font probe.
+	/// Publishes metrics before layout, so fitting only reads its font probe
+	/// (the rows in the face last styled: [`Grid::fit`] publishes them again
+	/// when the face changed).
 	fn font_style<A: 'static>(&self, ui: &mut Ui<A>) {
+		let h = self.row_height(ui, self.font);
 		ui.style(self.root)
 			.var("--tv-fs", Length::Px(f32::from(self.font)))
-			.var("--tv-lh", Length::Px(line_height(self.font, self.options.line_height)));
+			.var("--tv-lh", Length::Px(h));
+	}
+
+	/// The height (px) of the rows at font size `font` in the face the probe
+	/// computes ([`cell::row_height`]).
+	fn row_height<A: 'static>(&self, ui: &mut Ui<A>, font: u16) -> f32 {
+		let face = text::TextStyle {
+			size: f32::from(font),
+			..text_style(&ui.node(self.probe).style.computed)
+		};
+		let (Options { line_height, cell_height, .. }, scale) = (self.options, ui.scale);
+		cell::row_height(&mut ui.fonts, &face, line_height, cell_height, scale)
 	}
 
 	/// Whether the grid's input has keyboard focus.
@@ -1746,16 +1788,16 @@ impl Grid {
 		ui.remove_class(self.bar, "has");
 	}
 
-	/// Measures the cell when the font size or face ([`Face`]: the computed
-	/// `font-family` and `font-weight`, `--tv-font` and `--tv-weight`)
-	/// changed and finds the columns and rows that fit the element: the
-	/// [`Resize`] the host gives `term` (telling the program the cell's pixel
-	/// size) before drawing, and whether the grid must draw again: the grid
-	/// size changed, the element's or the dock's height while surface blocks
-	/// show (the content ends above the dock on its bottom edge, so it
-	/// follows a dock growing or shrinking frame by frame, a composer
-	/// folding), or the element's height under a shown scrollbar (its
-	/// track). The resize is the host's so it can resize several grids'
+	/// Measures the cell when the font size, the display's scale or the face
+	/// ([`Face`]: the computed `font-family` and `font-weight`, `--tv-font`
+	/// and `--tv-weight`) changed and finds the columns and rows that fit the
+	/// element: the [`Resize`] the host gives `term` (telling the program the
+	/// cell's pixel size) before drawing, and whether the grid must draw
+	/// again: the grid size changed, the element's or the dock's height while
+	/// surface blocks show (the content ends above the dock on its bottom
+	/// edge, so it follows a dock growing or shrinking frame by frame, a
+	/// composer folding), or the element's height under a shown scrollbar
+	/// (its track). The resize is the host's so it can resize several grids'
 	/// terminals at once: each rewraps its whole scrollback.
 	///
 	/// A shell waiting at its prompt
@@ -1779,16 +1821,20 @@ impl Grid {
 		ui.flush();
 		let probe = &ui.node(self.probe).style.computed;
 		let refaced = !self.face.as_ref().is_some_and(|face| face.is(probe));
-		let resized = self.metrics.is_none_or(|m| m.font != font);
+		let resized = self.metrics.is_none_or(|m| m.font != font) || self.scale != ui.scale;
 		if refaced || resized {
-			let h = line_height(font, self.options.line_height);
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
-			let w = ui.box_size(self.probe)[0] / PROBE as f32;
-			if w <= 0.0 {
+			let advance = ui.box_size(self.probe)[0] / PROBE as f32;
+			if advance <= 0.0 {
 				return Fit::default();
 			}
+			let (h, scale) = (self.row_height(ui, font), ui.scale);
+			let w = self.options.cell_width.apply(advance, scale);
+			// The rows published before layout were the last face's.
+			ui.style(self.root).var("--tv-lh", Length::Px(h));
 			self.face = Some(Face::of(&ui.node(self.probe).style.computed));
-			self.metrics = Some(Metrics { font, w, h });
+			self.scale = scale;
+			self.metrics = Some(Metrics { font, w, h, advance });
 			let mut frame = self.frame.borrow_mut();
 			frame.metrics = self.metrics;
 			frame.invalidate();
@@ -2089,7 +2135,7 @@ impl Grid {
 				self.cursor_font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
 					let style =
 						text::TextStyle { size: font, ..text_style(&ui.node(self.root).style.computed) };
-					let pitch = f32::from(caret.cols) * m.w;
+					let pitch = f32::from(caret.cols) * m.room();
 					paint::cell_fit(&mut ui.fonts, style, ch, pitch, pixel).map(|f| font * f)
 				});
 				self.place_cursor(ui);
@@ -3549,11 +3595,6 @@ const fn moved_by_other(
 		&& (offset as u64).wrapping_sub(was_offset as u64) != pushed.wrapping_sub(was_pushed)
 }
 
-/// The row height for font size `font`.
-fn line_height(font: u16, line: f32) -> f32 {
-	(f32::from(font) * line).round()
-}
-
 /// The columns × rows of `m`-sized cells that fit a `w`×`h` element minus
 /// its `(x, y)` padding; `None` while it has no size.
 fn grid_size(w: f32, h: f32, m: Metrics, (pad_x, pad_y): (f32, f32)) -> Option<(u16, u16)> {
@@ -4646,7 +4687,7 @@ mod tests {
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		ui.set_style(grid.root(), "width:800px;height:600px");
-		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
 		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
 		// A shell's prompt: the bar first, then the marks around two blank
@@ -4738,7 +4779,7 @@ mod tests {
 		let body = ui.body();
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		ui.set_style(grid.root(), "width:800px;height:600px");
-		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
 		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
 		let bar = r#"{"v":1,"shaped":{"input":"❯ ","left":[{"bg":"236","text":"\u001b[38;5;31m ~/w "},{"bg":"236","text":" main "}],"right":[{"bg":"1","text":" ✘ "}]}}"#;
@@ -4785,7 +4826,7 @@ mod tests {
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
-		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
 		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
 		// Tern's native prompt: a bar above each prompt, so the view lays
@@ -4838,7 +4879,7 @@ mod tests {
 		let mut grid = Grid::mount(&mut ui, body, 1);
 		ui.set_style(grid.root(), "width:800px;height:600px");
 		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
-		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 		let inbox = stencil_term::Inbox::new();
 		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
 		let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
@@ -4938,7 +4979,7 @@ mod tests {
 
 	#[test]
 	fn grid_size_fits_whole_cells_inside_the_padding() {
-		let m = Metrics { font: 12, w: 7.5, h: 17.0 };
+		let m = Metrics { font: 12, w: 7.5, h: 17.0, advance: 7.5 };
 		let pad = (14.0, 8.0);
 		let (w, h) = (2.0f32.mul_add(pad.0, 7.5 * 80.0 + 3.0), 2.0f32.mul_add(pad.1, 17.0 * 24.0));
 		assert_eq!(grid_size(w, h, m, pad), Some((80, 24)));
@@ -4983,7 +5024,7 @@ mod tests {
 			let body = ui.body();
 			let mut grid = Grid::mount(&mut ui, body, 1);
 			ui.set_style(grid.root(), "width:800px;height:600px");
-			grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+			grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
 			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
 			let mut screen = stencil_term::Screen::with_config(80, 24, config);
 			screen.feed(b"$ tool\r\n\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\");

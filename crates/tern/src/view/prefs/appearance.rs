@@ -1,5 +1,5 @@
 //! Appearance: the theme gallery, appearance, text (fonts, line height,
-//! snapping text to pixels), the cursor's motion,
+//! cell width, snapping text to pixels, thickening), the cursor's motion,
 //! interface style, panes (headers and the status line: what a pane says
 //! about itself, the same in every layout) and the chat style.
 //!
@@ -24,7 +24,7 @@ use stencil_kit::{
 	},
 };
 use stencil_surface::{Chat, view::TAB_WIDTH};
-use stencil_termview::FONT_RANGE;
+use stencil_termview::{CellAdjust, FONT_RANGE};
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, ScrollBlock, Ui, css::Property as P, ui,
 };
@@ -33,10 +33,9 @@ use super::Tern;
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		CellAdjust, ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
-		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_PADDING, Material,
-		PaneHeaders, PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
-		WEIGHT_RANGE,
+		ComposerText, Contrast, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout,
+		FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_PADDING, Material, PaneHeaders,
+		PointerShape, ReduceMotion, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
 	},
 	view::{commands::Command, keymap},
 };
@@ -51,6 +50,13 @@ const SIZES: Steps =
 
 /// The Padding row's px, each axis.
 const PADDING: Steps = Steps { min: 0, max: MAX_PADDING as i64, step: 2, unit: "px", zero: None };
+
+/// The Cell width row's hint while its value reads.
+const CELL_WIDTH_HINT: &str = "Added to each terminal column: whole px (1, -1) or a percentage \
+                               (-7%). Letters keep their size.";
+
+/// The strengths Thicken text steps through.
+const THICKEN: Steps = Steps { min: 0, max: u8::MAX as i64, step: 15, unit: "", zero: None };
 
 /// The Line height row's hint while its value reads.
 const LINE_HEIGHT_HINT: &str = "Added to each terminal row: whole px (2, -1) or a percentage \
@@ -117,6 +123,7 @@ pub fn build(app: &mut Tern) {
 		SIZES,
 	);
 	line_height(app, sec);
+	cell_width(app, sec);
 	padding(app, sec);
 	switch(
 		app,
@@ -127,6 +134,10 @@ pub fn build(app: &mut Tern) {
 		|s| s.snap_text,
 		|s, v| s.snap_text = v,
 	);
+	// CoreText's font smoothing is what thickens.
+	if cfg!(target_os = "macos") {
+		thicken(app, sec);
+	}
 	segmented(
 		app,
 		sec,
@@ -520,40 +531,68 @@ fn padding(app: &mut Tern, sec: NodeId) {
 	);
 }
 
-/// The Line height row: the adjustment as typed (empty: no
-/// change), applied whenever it reads; its hint says when it does not.
+/// The Line height row ([`adjust_row`]).
 fn line_height(app: &mut Tern, sec: NodeId) {
-	let ctl = text(
+	adjust_row(
 		app,
 		sec,
-		"Line height",
-		LINE_HEIGHT_HINT,
-		"0",
-		|s| {
-			let adjust = s.adjust_cell_height;
-			if adjust == CellAdjust::default() {
-				String::new()
-			} else {
-				adjust.to_string()
-			}
-		},
+		("Line height", LINE_HEIGHT_HINT),
+		"rows keep their height. Try 2, -1 or 20%",
+		|s| typed_adjust(s.adjust_cell_height),
 		|s, v| {
 			if let Some(adjust) = CellAdjust::parse(&v) {
 				s.adjust_cell_height = adjust;
 			}
 		},
 	);
+}
+
+/// The Cell width row ([`adjust_row`]).
+fn cell_width(app: &mut Tern, sec: NodeId) {
+	adjust_row(
+		app,
+		sec,
+		("Cell width", CELL_WIDTH_HINT),
+		"columns keep their width. Try 1, -1 or -7%",
+		|s| typed_adjust(s.adjust_cell_width),
+		|s, v| {
+			if let Some(adjust) = CellAdjust::parse(&v) {
+				s.adjust_cell_width = adjust;
+			}
+		},
+	);
+}
+
+/// `adjust` as its field shows it: empty for no change.
+fn typed_adjust(adjust: CellAdjust) -> String {
+	if adjust == CellAdjust::NONE {
+		String::new()
+	} else {
+		adjust.to_string()
+	}
+}
+
+/// A cell adjustment row, `label` with `hint`: the syntax as typed
+/// (empty: no change) through `get` and `set`, applied whenever it reads;
+/// while it does not, its hint says so and what still holds, `unread`.
+fn adjust_row(
+	app: &mut Tern,
+	sec: NodeId,
+	(label, hint): (&str, &'static str),
+	unread: &'static str,
+	get: Get<Tern, String>,
+	set: Set<Tern, String>,
+) {
+	let ctl = text(app, sec, label, hint, "0", get, set);
 	let Some(&input) = app.ui.children(ctl).first() else {
 		return;
 	};
 	app.ui
-		.on(input, EventKind::Input, |app: &mut Tern, ev: &mut Event| {
+		.on(input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
 			let typed = app.ui.input_value(ev.current).trim().to_owned();
 			let hint = match CellAdjust::parse(&typed) {
-				Some(_) => String::from(LINE_HEIGHT_HINT),
-				None => format!(
-					"{typed} isn't whole px or a percentage; rows keep their height. Try 2, -1 or 20%."
-				),
+				Some(_) => String::from(hint),
+				None => format!("{typed} isn't whole px or a percentage; {unread}."),
 			};
 			if let Some(h) = app
 				.ui
@@ -563,6 +602,28 @@ fn line_height(app: &mut Tern, sec: NodeId) {
 				app.ui.set_text(h, &hint);
 			}
 		});
+}
+
+/// The Thicken text row: the switch, then the strength it
+/// thickens by.
+fn thicken(app: &mut Tern, sec: NodeId) {
+	let ctl = switch(
+		app,
+		sec,
+		"Thicken text",
+		"Thickens the terminal's letters with macOS font smoothing rather than a heavier face, as \
+		 font-thicken: beside it, the strength, from 0, the lightest, to 255.",
+		|s| s.font_thicken,
+		|s, v| s.font_thicken = v,
+	);
+	stepper_input(
+		app,
+		ctl,
+		"thickening strength",
+		|s| i64::from(s.font_thicken_strength),
+		|s, v| s.font_thicken_strength = u8::try_from(v).unwrap_or(u8::MAX),
+		THICKEN,
+	);
 }
 
 /// The Font row and under it the Bold, Italic and Bold italic font rows

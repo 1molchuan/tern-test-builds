@@ -5,8 +5,10 @@
 //! Glyphs are pinned per character cell, not per character: a cell's
 //! glyphs (its character with any combining marks, decomposed Hangul or
 //! joined emoji) start at the cell's left edge whatever the shaper's
-//! advances, and a wide character's are centered in its two cells when
-//! narrower than them, so a fallback face never drifts off the grid.
+//! advances (in from it by half what [`crate::Options::cell_width`] added to
+//! the face's advance, so the face stays centered), and a wide character's
+//! are centered in its two cells when narrower than them, so a fallback
+//! face never drifts off the grid.
 //!
 //! Shaping is cached per row, with what placing it on the grid takes
 //! ([`Shaped`]), and dropped when the row's runs, the cell
@@ -250,14 +252,14 @@ struct Shaped {
 }
 
 impl Shaped {
-	/// `run` laid out as `para`, its glyphs placed on cells `cell_w` px wide
-	/// (`fonts` measures the ink [`fit`] shrinks; `tolerance` and `after` are
-	/// its [`Room`]'s; `starts`: scratch space).
+	/// `run` laid out as `para`, its glyphs placed on cells `m` (`fonts`
+	/// measures the ink [`fit`] shrinks; `tolerance` and `after` are its
+	/// [`Room`]'s; `starts`: scratch space).
 	fn new(
 		run: &Run,
 		para: Paragraph,
 		fonts: &mut text::FontSystem,
-		cell_w: f32,
+		m: Metrics,
 		(tolerance, after): (f32, u16),
 		starts: &mut Vec<usize>,
 	) -> Self {
@@ -266,10 +268,16 @@ impl Shaped {
 		let mut sizes = Vec::new();
 		let mut found = Vec::new();
 		if let (Some(line), Some(w)) = (para.lines.first(), cols) {
-			let pitch = f32::from(w) * cell_w;
+			let pitch = f32::from(w) * m.w;
 			cell_starts(run, starts);
 			found = strokes(run, line, starts, pitch);
-			pin(line, starts, pitch, w == 2 && run.multicell.is_none(), &mut shifts);
+			let inset = if w == 2 && run.multicell.is_none() {
+				None
+			} else {
+				Some((m.w - m.advance) * 0.5)
+			};
+			pin(line, starts, pitch, inset, &mut shifts);
+			let pitch = f32::from(w) * m.room();
 			let room = Room { text: &run.text, starts, pitch, tolerance, after };
 			fit(fonts, line, &room, &mut sizes);
 		}
@@ -676,7 +684,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 						next.col.saturating_sub(run.col + run.cols)
 							+ u16::from(next.text.starts_with(' '))
 					});
-					Shaped::new(run, laid, cx.fonts, m.w, (tolerance, after), starts)
+					Shaped::new(run, laid, cx.fonts, m, (tolerance, after), starts)
 				})
 				.collect()
 		});
@@ -804,21 +812,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 
 /// Fills `shifts` with how far each glyph of `line` (in order) moves from its
 /// shaped x to sit on its run's character cells, `pitch` px wide, which
-/// start at bytes `starts` of the text: a cell's glyphs start at the cell's
-/// left edge whatever the shaper's advances. With `center` (wide
-/// characters) a cell's glyphs narrower than the cell are centered in it (a
-/// fallback face's ideographs are often narrower than two of the grid
-/// font's cells); wider ones keep to its left edge.
-fn pin(line: &text::Line, starts: &[usize], pitch: f32, center: bool, shifts: &mut Vec<f32>) {
+/// start at bytes `starts` of the text: a cell's glyphs start `inset` px
+/// right of the cell's left edge whatever the shaper's advances. Without an
+/// `inset` (wide characters) a cell's glyphs narrower than the cell are
+/// centered in it (a fallback face's ideographs are often narrower than two
+/// of the grid font's cells); wider ones keep to its left edge.
+fn pin(line: &text::Line, starts: &[usize], pitch: f32, inset: Option<f32>, shifts: &mut Vec<f32>) {
 	shifts.clear();
 	// Moves the glyphs from `first` on, those of `cell` whose first glyph
 	// is shaped at `x` and whose advance ends at `end`.
 	let settle = |shifts: &mut Vec<f32>, (cell, x, first): (usize, f32, usize), end: f32| {
 		let natural = end - x;
-		let inset = if center && natural > 0.0 {
-			((pitch - natural) * 0.5).max(0.0)
-		} else {
-			0.0
+		let inset = match inset {
+			Some(inset) => inset,
+			None if natural > 0.0 => ((pitch - natural) * 0.5).max(0.0),
+			None => 0.0,
 		};
 		#[expect(clippy::cast_precision_loss, reason = "column in a visible row")]
 		let at = cell as f32 * pitch + inset;
@@ -1126,7 +1134,7 @@ mod tests {
 		end: f32,
 		starts: &[usize],
 		pitch: f32,
-		center: bool,
+		inset: Option<f32>,
 	) -> Vec<f32> {
 		let glyphs: Vec<PlacedGlyph> = glyphs
 			.iter()
@@ -1137,7 +1145,7 @@ mod tests {
 			..Line::default()
 		};
 		let mut shifts = Vec::new();
-		pin(&line, starts, pitch, center, &mut shifts);
+		pin(&line, starts, pitch, inset, &mut shifts);
 		line.runs[0]
 			.glyphs
 			.iter()
@@ -1165,22 +1173,26 @@ mod tests {
 	fn wide_glyphs_sit_centered_on_their_cells() {
 		// `그리고` in a fallback face 13 px a character, on 8 px cells: each
 		// starts its own two cells, centered, rather than drifting left.
-		assert_eq!(pinned(&[(0.0, 0), (13.0, 3), (26.0, 6)], 39.0, &[0, 3, 6], 16.0, true), [
+		assert_eq!(pinned(&[(0.0, 0), (13.0, 3), (26.0, 6)], 39.0, &[0, 3, 6], 16.0, None), [
 			1.5, 17.5, 33.5
 		]);
 		// Decomposed `가나`: a cell's jamo move together, wherever the
 		// shaper put the cluster boundaries.
-		assert_eq!(pinned(&[(0.0, 0), (6.5, 3), (13.0, 6), (19.5, 9)], 26.0, &[0, 6], 16.0, true), [
+		assert_eq!(pinned(&[(0.0, 0), (6.5, 3), (13.0, 6), (19.5, 9)], 26.0, &[0, 6], 16.0, None), [
 			1.5, 8.0, 17.5, 24.0
 		]);
 		// Wider than two cells: kept at the left edge.
-		assert_eq!(pinned(&[(0.0, 0), (20.0, 3)], 40.0, &[0, 3], 16.0, true), [0.0, 16.0]);
-		// Narrow cells start at their left edge, never centered; `é` with
-		// a combining mark is one cell.
-		assert_eq!(
-			pinned(&[(0.0, 0), (7.5, 1), (7.5, 2), (15.0, 4)], 22.5, &[0, 1, 4], 8.0, false),
-			[0.0, 8.0, 8.0, 16.0]
-		);
+		assert_eq!(pinned(&[(0.0, 0), (20.0, 3)], 40.0, &[0, 3], 16.0, None), [0.0, 16.0]);
+		// Narrow cells start their inset in, never centered on their own
+		// glyphs; `é` with a combining mark is one cell.
+		let narrow = |pitch: f32, inset: f32| {
+			pinned(&[(0.0, 0), (7.5, 1), (7.5, 2), (15.0, 4)], 22.5, &[0, 1, 4], pitch, Some(inset))
+		};
+		assert_eq!(narrow(8.0, 0.0), [0.0, 8.0, 8.0, 16.0]);
+		// Cells a Cell width setting made wider or narrower than the face's
+		// 7.5 px advance keep the face centered in them.
+		assert_eq!(narrow(9.5, 1.0), [1.0, 10.5, 10.5, 20.0]);
+		assert_eq!(narrow(7.0, -0.25), [-0.25, 6.75, 6.75, 13.75]);
 	}
 
 	#[test]

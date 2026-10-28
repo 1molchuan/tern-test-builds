@@ -145,7 +145,7 @@ impl Mini {
 	/// Uses the host terminal's cell: font size `font` px, cells `w`×`h` px.
 	/// Rows repaint at the new size.
 	pub fn set_cell<A: 'static>(&mut self, ui: &mut Ui<A>, font: u16, w: f32, h: f32) {
-		let m = Metrics { font, w, h };
+		let m = Metrics { font, w, h, advance: w };
 		let mut inner = self.inner.borrow_mut();
 		let mut frame = inner.frame.borrow_mut();
 		if frame.metrics == Some(m) {

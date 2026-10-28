@@ -376,6 +376,15 @@ fn smoothing_masks_rasterize_separately() {
 		let (black_key, smoothed) = raster(black);
 		assert_ne!(black_key, aa_key);
 		assert!(ink(&smoothed.data) > ink(&aa.data), "smoothing dilates stems");
+		// Thickening dilates more the stronger it is,
+		// whatever the text color.
+		let thicken = |strength| GlyphMask::new(FontSmoothing::Thicken(strength), Rgb8::WHITE);
+		assert_eq!(thicken(120), GlyphMask::Thickened(120));
+		let (light_key, light) = raster(thicken(0));
+		let (strong_key, strong) = raster(thicken(255));
+		assert_ne!(light_key, strong_key);
+		assert!(ink(&light.data) > ink(&aa.data), "thickening dilates stems");
+		assert!(ink(&strong.data) > ink(&light.data), "a stronger thickening dilates more");
 	}
 }
 

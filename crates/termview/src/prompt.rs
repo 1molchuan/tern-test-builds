@@ -34,7 +34,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, PROBE, line_height,
+	Metrics, PROBE,
 	paint::{Frame, Row, painter},
 	shape::{self, Plates, Slab, Strip},
 };
@@ -996,6 +996,12 @@ impl Slot {
 /// Rows high a [`PromptSample`] is: the bar and the input line.
 const SAMPLE_ROWS: u16 = 2;
 
+/// A [`PromptSample`]'s row height (whole px) at font size `font`, `line`
+/// times as tall.
+fn line_height(font: u16, line: f32) -> f32 {
+	(f32::from(font) * line).round()
+}
+
 /// A prompt drawn outside a terminal, as a pane draws it (a picker's
 /// preview).
 ///
@@ -1111,7 +1117,8 @@ impl PromptSample {
 			if w <= 0.0 {
 				return None;
 			}
-			let m = Metrics { font: self.font, w, h: line_height(self.font, self.line_height) };
+			let h = line_height(self.font, self.line_height);
+			let m = Metrics { font: self.font, w, h, advance: w };
 			self.metrics = Some(m);
 			let mut frame = self.frame.borrow_mut();
 			frame.metrics = Some(m);

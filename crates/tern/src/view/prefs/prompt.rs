@@ -49,7 +49,6 @@ use stencil_ui::{Event, Key, NodeId, Ui, css::Property as P, ui};
 
 use super::Tern;
 use crate::{
-	profile,
 	settings::{
 		Settings,
 		prompt::{Part, Pick, with},
@@ -63,6 +62,11 @@ use crate::{
 /// scale with the font size ([`zoom::factor`]), drawn by the renderer at
 /// that size under a counter-zoom (the grid sizes itself in window px).
 pub(super) const FONT: u16 = 11;
+
+/// The samples' row height as a multiple of [`FONT`]: a terminal row's
+/// look (monospace faces' own line height is about 1.2 em), at a size of
+/// their own like the font's.
+const LINE_HEIGHT: f32 = 1.2;
 
 /// How long the pointer rests on an option before every pane previews it
 /// (ms): a sweep across a list sends one preview, not one per option.
@@ -135,7 +139,7 @@ impl Swatch {
 			reason = "a small positive font size"
 		)]
 		let font = (f32::from(FONT) * zoom).round().max(1.0) as u16;
-		let sample = PromptSample::mount(ui, sw, bar, font, profile::GRID.line_height);
+		let sample = PromptSample::mount(ui, sw, bar, font, LINE_HEIGHT);
 		if let Some(&root) = ui.children(sw).last() {
 			ui.style(root).set(P::Zoom, 1.0 / zoom);
 		}

@@ -1735,6 +1735,7 @@ mod tests {
 		]);
 		all(Property::StencilFollow, &["none", "follow(2 0.5 -1)", "follow(0.1 0 0)"]);
 		all(Property::StencilTextSnap, &["pixel"]);
+		all(Property::StencilFontThicken, &["none", "0", "120", "255"]);
 	}
 
 	#[test]

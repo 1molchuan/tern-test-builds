@@ -1,14 +1,14 @@
 //! Tern's baked-in profile: the owner's terminal setup, compiled in as Tern's defaults.
 //!
-//! | Profile | Tern |
+//! | Config | Tern |
 //! |---|---|
 //! | `font-family = "SF Mono"`, `font-size = 13` | [`FONT_FAMILY`] after the Font setting ([`font_family`]), [`crate::settings::DEFAULT_FONT`] |
 //! | `font-family-bold`, `font-family-italic`, `font-family-bold-italic` (unset) | the Bold, Italic and Bold italic font settings ([`FontStyle`]), empty by default |
 //! | `font-feature = +calt, +liga` | on by default in the text stack |
 //! | `window-padding-x/y = 10` | the Padding setting ([`crate::settings::Settings::padding_x`], [`crate::settings::Settings::padding_y`]), [`crate::settings::DEFAULT_PADDING`] by default |
-//! | `adjust-cell-height = 0` | [`GRID`] line height (SF Mono's own ≈ 1.2), adjusted by the Line height setting ([`crate::settings::Settings::adjust_cell_height`], `0` by default) |
+//! | `adjust-cell-height = 0`, `adjust-cell-width = 0` | [`GRID`] rows as tall as the face's own line height (its ascent, descent and line gap, SF Mono's ≈ 1.19 em) and cells as wide as its advance, adjusted by the Line height and Cell width settings ([`crate::settings::Settings::adjust_cell_height`], [`crate::settings::Settings::adjust_cell_width`], `0` by default) |
 //! | `bold-color = bright` | [`GRID`] `bold_is_bright` |
-//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell |
+//! | `command = /bin/zsh` | [`shell`]: the user's own login shell (zsh for the owner), run as a login shell on macOS |
 //! | `scrollback-limit = 500000000` | [`SCROLLBACK_LINES`], the `scrollback_lines` setting's default |
 //! | `cursor-style = block`, `cursor-style-blink = true` | the grid's default cursor |
 //! | `unfocused-split-opacity = 0.8` | the `.tn-veil` over unfocused panes (`stage.css`) |
@@ -30,8 +30,8 @@ use std::{
 use stencil_kit::caret::CursorStyle;
 use stencil_platform::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme};
-use stencil_termview::{Keyboard, Options, Pointer};
-use stencil_ui::text::{Family, FontSystem, TextStyle};
+use stencil_termview::{CellAdjust, Keyboard, Options, Pointer};
+use stencil_ui::text::{Family, FontSystem, LineHeight, TextStyle};
 use stencil_window::grammar::Grammar;
 
 use crate::{
@@ -351,7 +351,9 @@ fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<Strin
 /// Grid drawing and key options.
 pub const GRID: Options = Options {
 	padding:        (DEFAULT_PADDING as f32, DEFAULT_PADDING as f32),
-	line_height:    1.2,
+	line_height:    LineHeight::Normal,
+	cell_width:     CellAdjust::NONE,
+	cell_height:    CellAdjust::NONE,
 	bold_is_bright: true,
 	option_as_alt:  None,
 	keyboard:       Keyboard::HOST,
@@ -361,6 +363,21 @@ pub const GRID: Options = Options {
 	composer:       CursorStyle::PLAIN,
 	pointer:        Pointer::Text,
 };
+
+/// The grid's row height (px) at font size `font` and device `scale`, as
+/// its cells measure it: the face the Font setting's families resolve to
+/// (then the built-in [`FONT_FAMILY`]) at the Font weight, [`GRID`]'s line
+/// height adjusted by the Line height setting: for views that take the
+/// terminal's row.
+pub fn row_height(fonts: &mut FontSystem, s: &Settings, font: u16, scale: f32) -> f32 {
+	let face = TextStyle {
+		families: text_families(&font_family(&s.font_family)),
+		size: f32::from(font),
+		weight: f32::from(s.font_weight),
+		..TextStyle::default()
+	};
+	stencil_termview::row_height(fonts, &face, GRID.line_height, s.adjust_cell_height, scale)
+}
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's
 /// default (a 500 MB budget is in bytes; this is its order of

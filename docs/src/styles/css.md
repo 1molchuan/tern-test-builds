@@ -501,6 +501,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `font-variant-numeric` | `normal` \| any of `tabular-nums` `proportional-nums` `lining-nums` `oldstyle-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero` | `normal` | yes | no |
 | `-webkit-font-smoothing` | `auto` `none` `antialiased` `subpixel-antialiased` | `auto` | yes | no |
 | `-stencil-text-snap` | `none` `pixel` | `none` | yes | no |
+| `-stencil-font-thicken` | `none` \| `<integer>` 0–255 (macOS: CoreGraphics font smoothing thickens strokes by that strength, 0 the lightest; over `-webkit-font-smoothing`) | `none` | yes | no |
 | `tab-size` | `<number>` \| `<length>` | `8` | yes | yes |
 | `vertical-align` | `baseline` `sub` `super` `text-top` `text-bottom` `middle` `top` `bottom` \| `<length-percentage>` | `baseline` | no | yes |
 | `list-style-type` | `none` `disc` `circle` `square` `decimal` \| `<string>` | `disc` | yes | no |

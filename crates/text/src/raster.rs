@@ -5,8 +5,11 @@ use stencil_color::{Rgb8, linear_to_srgb, srgb_to_linear};
 
 use crate::{backend, fonts::FontSystem};
 
-/// CSS `-webkit-font-smoothing`. Chrome honors it on macOS only; the
-/// DirectWrite and portable backends ignore it like Chrome elsewhere.
+/// How glyph edges are smoothed.
+///
+/// CSS `-webkit-font-smoothing`, unless `-stencil-font-thicken` asks for
+/// [`FontSmoothing::Thicken`]. Honored on macOS only, as Chrome honors the
+/// former; the DirectWrite and portable backends ignore both.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FontSmoothing {
 	/// `auto` (and `subpixel-antialiased`, the same on macOS without LCD
@@ -17,6 +20,10 @@ pub enum FontSmoothing {
 	Antialiased,
 	/// `none`: aliased, 1-bit coverage.
 	None,
+	/// `-stencil-font-thicken: <strength>`: CoreGraphics font smoothing
+	/// dilating stems by `strength` (0, the lightest, to 255), with coverage
+	/// kept as drawn.
+	Thicken(u8),
 }
 
 /// CSS `-stencil-text-snap`: where [`crate::RunGlyphs::key`] puts glyph pens
@@ -48,6 +55,9 @@ pub enum GlyphMask {
 	/// Grayscale antialiasing through the backend's mask gamma table `0..=7`
 	/// (selected by the text color's luminance): Chrome's A8 text on Linux.
 	PreBlended(u8),
+	/// CoreGraphics font smoothing at a strength (0–255), its coverage as
+	/// drawn ([`FontSmoothing::Thicken`]).
+	Thickened(u8),
 }
 
 impl GlyphMask {
@@ -57,33 +67,36 @@ impl GlyphMask {
 		backend::glyph_mask(smoothing, rgb)
 	}
 
-	/// The mask's 5 key bits (mode in bits 0–1, gamma table in bits 2–4).
+	/// The mask's 11 key bits: the mode in bits 0–2, its gamma table or
+	/// strength in bits 3–10.
 	const fn bits(self) -> u64 {
 		match self {
 			Self::Antialiased => 0,
 			Self::Aliased => 1,
-			Self::Smoothed(table) => 2 | ((table as u64 & 7) << 2),
-			Self::PreBlended(table) => 3 | ((table as u64 & 7) << 2),
+			Self::Smoothed(table) => 2 | ((table as u64 & 7) << 3),
+			Self::PreBlended(table) => 3 | ((table as u64 & 7) << 3),
+			Self::Thickened(strength) => 4 | ((strength as u64) << 3),
 		}
 	}
 
 	/// Inverse of [`Self::bits`].
 	const fn from_bits(bits: u64) -> Self {
-		let table = ((bits >> 2) & 7) as u8;
-		match bits & 3 {
+		let value = ((bits >> 3) & 0xff) as u8;
+		match bits & 7 {
 			1 => Self::Aliased,
-			2 => Self::Smoothed(table),
-			3 => Self::PreBlended(table),
+			2 => Self::Smoothed(value & 7),
+			3 => Self::PreBlended(value & 7),
+			4 => Self::Thickened(value),
 			_ => Self::Antialiased,
 		}
 	}
 }
 
 /// Atlas key of a rasterized glyph:
-/// `(sized font id << 32) | (glyph id << 8) | (mask << 2) | x-subpixel bin`.
+/// `(sized font id << 32) | (glyph id << 16) | (mask << 2) | x-subpixel bin`.
 ///
 /// The sized font interns face, variation position, synthetic italic and
-/// device pixel size; the mask is the [`GlyphMask`] (5 bits) and the bin is
+/// device pixel size; the mask is the [`GlyphMask`] (11 bits) and the bin is
 /// `0..=3`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GlyphKey(pub u64);
@@ -91,7 +104,7 @@ pub struct GlyphKey(pub u64);
 impl GlyphKey {
 	/// Packs a sized font, glyph, x bin and coverage mask.
 	pub const fn new(sized: u32, glyph: u16, bin: u8, mask: GlyphMask) -> Self {
-		Self(((sized as u64) << 32) | ((glyph as u64) << 8) | (mask.bits() << 2) | (bin & 3) as u64)
+		Self(((sized as u64) << 32) | ((glyph as u64) << 16) | (mask.bits() << 2) | (bin & 3) as u64)
 	}
 
 	/// Sized font id.
@@ -101,7 +114,7 @@ impl GlyphKey {
 
 	/// Glyph id.
 	pub const fn glyph(self) -> u16 {
-		(self.0 >> 8) as u16
+		(self.0 >> 16) as u16
 	}
 
 	/// Horizontal subpixel bin; the glyph is drawn `bin / 4` device px right of

@@ -25,10 +25,10 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_termview::GridMenu;
+use stencil_termview::{CellAdjust, GridMenu};
 use stencil_window::{
 	CommandError, Mode, Settle,
-	grammar::{Arg, Grammar},
+	grammar::{Arg, Grammar, OnOff},
 	scenario,
 };
 
@@ -37,7 +37,7 @@ use crate::{
 	layout::{Axis, Dir},
 	profile::FontStyle,
 	session::{Alert, Session, TabColor, display_path},
-	settings::{CellAdjust, Layout, Settings, ThemePref},
+	settings::{Layout, Settings, ThemePref},
 };
 
 /// Settle time after a command (ms): animations, then the theme.
@@ -137,7 +137,14 @@ pub enum World {
 	/// Sets Line height: whole px or a percentage added to each grid row
 	/// (`2`, `-1`, `20%`).
 	#[op("adjust-cell-height {height}")]
-	CellHeight(CellAdjust),
+	CellHeight(Adjust),
+	/// Sets Cell width: whole px or a percentage added to each grid column
+	/// (`1`, `-1`, `-7%`).
+	#[op("adjust-cell-width {width}")]
+	CellWidth(Adjust),
+	/// Turns Thicken text on or off, on at a strength (0–255) when given.
+	#[op("font-thicken {on} [{strength}]")]
+	FontThicken(OnOff, Option<u8>),
 	/// Sets Padding: the grid's room across and down (px; one value: both).
 	#[op("padding {x} [{y}]")]
 	Padding(u8, Option<u8>),
@@ -387,6 +394,26 @@ impl fmt::Display for Opacity {
 
 impl Arg for Opacity {}
 
+/// A cell adjustment (`2`, `-1`, `20%`; `""`: none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Adjust(CellAdjust);
+
+impl FromStr for Adjust {
+	type Err = &'static str;
+
+	fn from_str(word: &str) -> Result<Self, Self::Err> {
+		word.parse().map(Self)
+	}
+}
+
+impl fmt::Display for Adjust {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		self.0.fmt(f)
+	}
+}
+
+impl Arg for Adjust {}
+
 /// Real-time state of a running world command.
 #[derive(Debug, Default)]
 pub struct Script {
@@ -516,7 +543,18 @@ impl scenario::World for World {
 				s.save_settings();
 			},
 			Self::CellHeight(adjust) => {
-				s.settings.adjust_cell_height = *adjust;
+				s.settings.adjust_cell_height = adjust.0;
+				s.save_settings();
+			},
+			Self::CellWidth(adjust) => {
+				s.settings.adjust_cell_width = adjust.0;
+				s.save_settings();
+			},
+			Self::FontThicken(on, strength) => {
+				s.settings.font_thicken = on.on();
+				if let Some(strength) = strength {
+					s.settings.font_thicken_strength = *strength;
+				}
 				s.save_settings();
 			},
 			Self::Padding(x, y) => {

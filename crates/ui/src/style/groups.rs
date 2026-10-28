@@ -178,6 +178,7 @@ const GROUPS: [&[Property]; 32] = {
 			P::FontVariantNumeric,
 			P::WebkitFontSmoothing,
 			P::StencilTextSnap,
+			P::StencilFontThicken,
 		],
 		&[P::Color, P::ColorScheme, P::CaretColor, P::ScrollbarColor, P::StencilCaretAnimation],
 		&[P::Cursor, P::PointerEvents, P::Visibility, P::ImageRendering],

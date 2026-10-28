@@ -7,7 +7,8 @@
    measures the cell again, and the next paint shapes the rows again, when
    the font size, the family or the weight changes); --tv-font-bold,
    --tv-font-italic and --tv-font-bold-italic, when set, name the families
-   those runs shape with ahead of --tv-font. */
+   those runs shape with ahead of --tv-font; --tv-thicken, when set, thickens
+   the cells' text by that -stencil-font-thicken strength. */
 
 :root {
 	--tv-font: var(--mono);
@@ -121,6 +122,13 @@
 	position: absolute;
 	left: 0;
 	right: 0;
+}
+/* the cells' text, and the character a covering cursor shows, thickened by the host's strength */
+.tv-rows,
+.tv-mirror,
+.tv-mini-rows,
+.tv-cursor {
+	-stencil-font-thicken: var(--tv-thicken, none);
 }
 
 /* ---------- surface hosts (Tern Surface Protocol): blocks drawn in their

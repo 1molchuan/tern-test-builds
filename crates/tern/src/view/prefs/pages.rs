@@ -627,7 +627,7 @@ pub fn terminal(app: &mut Tern) {
 		("Fonts after yours", faces),
 		(
 			"Row height",
-			format!("{} × the font size, then Appearance › Line height", profile::GRID.line_height),
+			String::from("The font's own line height, then Appearance › Line height"),
 		),
 		(
 			"Bold text",

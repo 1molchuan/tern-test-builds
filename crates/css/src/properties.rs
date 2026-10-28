@@ -265,6 +265,7 @@ properties! {
 		FontVariantNumeric => "font-variant-numeric", "normal", true, false, Layout;
 		WebkitFontSmoothing => "-webkit-font-smoothing", "auto", true, false, Paint;
 		StencilTextSnap => "-stencil-text-snap", "none", true, false, Paint;
+		StencilFontThicken => "-stencil-font-thicken", "none", true, false, Paint;
 		TabSize => "tab-size", "8", true, true, Layout;
 		VerticalAlign => "vertical-align", "baseline", false, true, Layout;
 		ListStyleType => "list-style-type", "disc", true, false, Layout;
@@ -1159,6 +1160,17 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			kw(input, &[K::Auto, K::None, K::Antialiased, K::SubpixelAntialiased])
 		},
 		P::StencilTextSnap => kw(input, &[K::None, K::Pixel]),
+		P::StencilFontThicken => {
+			if input.try_parse(|i| i.expect_ident_matching("none")).is_ok() {
+				return Ok(Value::Keyword(K::None));
+			}
+			let strength = values::integer(input)?;
+			if (0..=255).contains(&strength) {
+				Ok(Value::Integer(strength))
+			} else {
+				values::invalid(format!("thickening strength {strength} is outside 0–255"))
+			}
+		},
 		P::TabSize => {
 			if let Ok(n) = input.try_parse(|i| i.expect_number()) {
 				return Ok(Value::Number(n));

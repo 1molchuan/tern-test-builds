@@ -3145,9 +3145,15 @@ fn text_families(list: &[FontFamily]) -> Vec<text::Family> {
 	families
 }
 
-/// The computed `-webkit-font-smoothing` (`subpixel-antialiased` is `auto`
-/// on macOS, which has no LCD text).
+/// The computed `-stencil-font-thicken` strength when set, else the computed
+/// `-webkit-font-smoothing` (`subpixel-antialiased` is `auto` on macOS,
+/// which has no LCD text).
 pub fn font_smoothing(style: &ComputedStyle) -> text::FontSmoothing {
+	if let Value::Integer(strength) = style.get(Property::StencilFontThicken)
+		&& let Ok(strength) = u8::try_from(*strength)
+	{
+		return text::FontSmoothing::Thicken(strength);
+	}
 	match style.keyword(Property::WebkitFontSmoothing) {
 		Some(Keyword::Antialiased) => text::FontSmoothing::Antialiased,
 		Some(Keyword::None) => text::FontSmoothing::None,
