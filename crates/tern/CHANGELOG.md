@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
+
 ### Fixed
 
 #### Carly

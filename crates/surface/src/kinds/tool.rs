@@ -129,24 +129,39 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
-/// Marks each body child that differs in kind from the one before it: the
-/// sheet draws a hairline above it (code | output | stats).
+/// Classes the body's children by their visible neighbors. A `text` between
+/// two `code` runs is their elision (omp's `…` where line numbers jump):
+/// `sf-tool-gap`, the run above it `sf-tool-cont`, so a sheet can keep the
+/// runs and gaps in one well. Any other child whose kind differs from the one
+/// before it gets `sf-tool-hr`: the sheet draws a hairline above it (code |
+/// output | stats).
 fn divide<A: HasUi>(cx: &mut Cx<'_, A>, kids: &[String]) {
-	let mut prev: Option<Kind> = None;
+	let mut shown: Vec<(NodeId, Kind)> = Vec::with_capacity(kids.len());
 	for id in kids {
-		let Some(node) = cx.doc().get(id) else {
+		let (Some(node), Some(el)) = (cx.doc().get(id), cx.st.nodes.get(id).map(|k| k.el)) else {
 			continue;
 		};
-		let hidden = Props(node.props()).flag("hidden");
-		let kind = node.kind();
-		let Some(el) = cx.st.nodes.get(id).map(|k| k.el) else {
-			continue;
-		};
-		let differs = !hidden && prev.is_some_and(|p| p != kind);
-		cx.ui.toggle_class(el, "sf-tool-hr", differs);
-		if !hidden {
-			prev = Some(kind);
+		if Props(node.props()).flag("hidden") {
+			for class in ["sf-tool-hr", "sf-tool-gap", "sf-tool-cont"] {
+				cx.ui.toggle_class(el, class, false);
+			}
+		} else {
+			shown.push((el, node.kind()));
 		}
+	}
+	let kind = |i: usize| shown.get(i).map(|s| s.1);
+	let gap = |i: usize| {
+		kind(i) == Some(Kind::Text)
+			&& i.checked_sub(1).and_then(kind) == Some(Kind::Code)
+			&& kind(i + 1) == Some(Kind::Code)
+	};
+	for (i, &(el, k)) in shown.iter().enumerate() {
+		let is_gap = gap(i);
+		let resumes = i > 0 && gap(i - 1);
+		let hr = !is_gap && !resumes && i.checked_sub(1).and_then(kind).is_some_and(|p| p != k);
+		cx.ui.toggle_class(el, "sf-tool-hr", hr);
+		cx.ui.toggle_class(el, "sf-tool-gap", is_gap);
+		cx.ui.toggle_class(el, "sf-tool-cont", k == Kind::Code && gap(i + 1));
 	}
 }
 

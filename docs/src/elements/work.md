@@ -43,8 +43,11 @@ verb, the `target`, `meta` facts, badges, a flexible gap, a `note`, an `exit N` 
 a timer, a status glyph, a chevron and hover action buttons. The body holds the
 children in order. Whenever a visible child's kind differs from the visible child
 before it (code, then output, then a table), the child gets `.sf-tool-hr` and the
-sheet draws a hairline above it. Nothing in the body draws a second frame: nested
-`card` and `tool` children lose their ring and tint and draw as borderless
+sheet draws a hairline above it. A `text` between two `code` children is the gap
+between two runs of one file (omp's `…` where line numbers jump): it gets
+`.sf-tool-gap` and the run above it `.sf-tool-cont`, with no hairline, so a sheet
+can draw the runs and their gaps as one block. Nothing in the body draws a second
+frame: nested `card` and `tool` children lose their ring and tint and draw as borderless
 sections (a nested card also hides its head chips), and `code` and `diff` children
 lose their background and frame (a code block also hides its head), so a step
 never shows a frame inside a frame.
@@ -230,7 +233,7 @@ common `actions` on the node.
 		<button class="sf-tool-copy [sf-hidden]" title="Copy command"><svg class="ico">…</svg></button>
 		<span class="sf-tool-acts"><button class="sf-tool-act">Copy<span class="kbd">⌘C</span></button></span>
 	</div>
-	<div class="sf-tool-body"><!-- children; a child whose kind changes gets .sf-tool-hr --></div>
+	<div class="sf-tool-body"><!-- children; a child whose kind changes gets .sf-tool-hr, a text between two code runs .sf-tool-gap (the run above it .sf-tool-cont) --></div>
 	<button class="sf-tool-more"><span class="n">12 more lines</span><span class="dot">·</span>Show all<span class="kbd">⌃O</span></button>
 </div>
 ```
@@ -250,6 +253,7 @@ common `actions` on the node.
 | Action buttons | `.sf-tool-acts`, `.sf-tool-act`, `.sf-tool-act .kbd` (inner, may change) |
 | Copy command | `.sf-tool-copy`, `.sf-tool-copy.sf-hidden` (nothing to copy) (inner, may change) |
 | Body, divider | `.sf-tool-body`, `.sf-tool-body > .sf-tool-hr` (inner, may change) |
+| Gap between code runs, the run above it | `.sf-tool-body > .sf-tool-gap`, `.sf-tool-body > .sf-code.sf-tool-cont` (inner, may change) |
 | Show all button | `.sf-tool-more` with `.n`, `.dot`, `.kbd` (inner, may change) |
 
 Variables: the clamp height is set inline as `--sf-clamp` on the node while

@@ -465,6 +465,47 @@
 .sf-chat-reader .sf-tool-body > .sf-code > .sf-code-body {
 	padding: 8px 12px;
 }
+/* a file's runs split by `…` gaps (tool.rs `divide`) share one well: the gaps sit inside it,
+   the flex gaps around them taken back, the edges where runs meet open */
+.sf-chat-reader .sf-tool-body > .sf-tool-gap {
+	margin: -8px 0;
+	/* under the line numbers: the body's 12px and the gutter's 10px */
+	padding: 0 22px;
+	background: var(--code-bg);
+	box-shadow:
+		inset 1px 0 0 var(--l1),
+		inset -1px 0 0 var(--l1);
+}
+.sf-chat-reader .sf-tool.inline > .sf-tool-body > .sf-tool-gap {
+	margin: -6px 0;
+}
+.sf-chat-reader .sf-tool-body > .sf-code.sf-tool-cont {
+	border-bottom-left-radius: 0;
+	border-bottom-right-radius: 0;
+	box-shadow:
+		inset 1px 0 0 var(--l1),
+		inset -1px 0 0 var(--l1),
+		inset 0 1px 0 var(--l1);
+}
+.sf-chat-reader .sf-tool-body > .sf-tool-gap + .sf-code {
+	border-top-left-radius: 0;
+	border-top-right-radius: 0;
+	box-shadow:
+		inset 1px 0 0 var(--l1),
+		inset -1px 0 0 var(--l1),
+		inset 0 -1px 0 var(--l1);
+}
+.sf-chat-reader .sf-tool-body > .sf-tool-gap + .sf-code.sf-tool-cont {
+	box-shadow:
+		inset 1px 0 0 var(--l1),
+		inset -1px 0 0 var(--l1);
+}
+.sf-chat-reader .sf-tool-body > .sf-code.sf-tool-cont > .sf-code-body {
+	padding-bottom: 2px;
+}
+.sf-chat-reader .sf-tool-body > .sf-tool-gap + .sf-code > .sf-code-body {
+	padding-top: 2px;
+}
 .sf-chat-reader .sf-tool-body > .sf-diff > .sf-diff-body {
 	padding: 4px 0;
 }

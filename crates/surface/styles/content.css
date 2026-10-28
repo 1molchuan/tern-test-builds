@@ -560,15 +560,24 @@
 .sf-code.numbers .sf-lt {
 	padding-left: 2px;
 }
+/* a marked line: a bar at its edge and its number in the mark color (--mk). Status tones also
+   tint the row; `accent` marks (search matches) stay in the gutter with their chroma capped,
+   whatever the theme's accent, so a run of them never reads as a diff */
 .sf-ln.mk {
+	--mk: var(--tc);
+	box-shadow: inset 2px 0 0 rgb(from var(--mk) r g b/70%);
+}
+.sf-ln.mk[data-tone='accent'] {
+	--mk: oklch(from var(--tc) l min(c, 0.06) h);
+}
+.sf-ln.mk:not([data-tone='accent']) {
 	background: light-dark(rgb(from var(--tc) r g b/8%), rgb(from var(--tc) r g b/11%));
-	box-shadow: inset 2px 0 0 rgb(from var(--tc) r g b/70%);
 }
 .sf-ln.mk .sf-gut {
-	color: var(--tc);
+	color: var(--mk);
 }
 .sf-ln.mk .sf-em {
-	background: light-dark(rgb(from var(--tc) r g b/24%), rgb(from var(--tc) r g b/30%));
+	background: light-dark(rgb(from var(--mk) r g b/24%), rgb(from var(--mk) r g b/30%));
 	border-radius: 3px;
 }
 /* a line cut at its drawn length: what was left out (code and diff rows) */
