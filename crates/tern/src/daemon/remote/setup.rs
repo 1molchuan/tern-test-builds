@@ -1825,7 +1825,7 @@ impl<'a> Ssh<'a> {
 		let step = SetupStep::Service;
 		let host = self.host();
 		let key = crate::device::key(&stencil_window::secrets())
-			.map_err(|e| Halt::failed(step, format!("This device's key is unavailable: {e}")))?;
+			.map_err(|e| Halt::failed(step, crate::device::unavailable(&e)))?;
 		let line = crate::device::public_line(&key);
 		let start = Start::plan(report);
 		let linger = if report.linger { "yes" } else { "no" };

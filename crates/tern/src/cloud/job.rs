@@ -730,8 +730,8 @@ fn send_tab(
 				omp_version: version.clone(),
 			}),
 	};
-	let key = device::key(&stencil_window::secrets())
-		.map_err(|error| format!("This device's key is unavailable: {error}"))?;
+	let key =
+		device::key(&stencil_window::secrets()).map_err(|error| device::unavailable(&error))?;
 	let key_line = device::public_line(&key);
 	watch.check()?;
 

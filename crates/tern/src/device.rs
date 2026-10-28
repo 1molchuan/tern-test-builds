@@ -46,6 +46,24 @@ pub fn stored(secrets: &Secrets) -> io::Result<Option<PrivateKey>> {
 		.transpose()
 }
 
+/// What a failed [`key`] tells the user: the store's error, and where to
+/// run instead when the store holds the key but is locked here (a Mac's
+/// login keychain stays locked to an SSH session, which cannot unlock it).
+pub fn unavailable(error: &io::Error) -> String {
+	let locked = error
+		.get_ref()
+		.and_then(|e| e.downcast_ref::<stencil_window::HostError>())
+		.is_some_and(|e| matches!(e, stencil_window::HostError::Locked(_)));
+	if locked {
+		format!(
+			"This device's key is in a keychain that is locked here ({error}). Run this in a Tern \
+			 pane or a terminal on the machine itself: an SSH session can't unlock it"
+		)
+	} else {
+		format!("This device's key is unavailable: {error}")
+	}
+}
+
 /// Makes the unencrypted OpenSSH private key at `path` this device's key
 /// (automation: a key whose public half a test host already trusts).
 ///
