@@ -204,18 +204,6 @@ impl Reopen {
 		}
 	}
 
-	/// What a PowerShell relaunched agent command gets appended, before the
-	/// session file's escaped text and a closing `'`: PowerShell joins all
-	/// after `-c` into one command, so the file goes in as a single-quoted
-	/// literal.
-	const fn powershell(self) -> &'static str {
-		match self {
-			Self::Resume => " --resume '",
-			Self::Restore => " --restore '",
-			Self::Fork => " --fork '",
-		}
-	}
-
 	/// The flag a chat's command opens its session with.
 	pub(super) const fn flag(self) -> &'static str {
 		match self {
@@ -238,12 +226,15 @@ pub(super) enum Flavor {
 	Fish,
 	/// PowerShell: the file is a single-quoted literal in the command.
 	PowerShell,
+	/// nu, which ignores the arguments after `-c COMMAND`: the file is a
+	/// quoted literal in the command, single-quoted unless it holds a `'`.
+	Nu,
 }
 
 impl Flavor {
 	/// The flavor of `program` (a pane's program; empty: this host's
 	/// [`crate::profile::shell`]), by its file name; `None` for a shell Tern
-	/// can't pass the file to (nu, xonsh, …).
+	/// can't pass the file to (xonsh, elvish, cmd, …).
 	pub(super) fn of(program: &str) -> Option<Self> {
 		let program = if program.is_empty() {
 			crate::profile::shell()
@@ -254,6 +245,7 @@ impl Flavor {
 			"sh" | "bash" | "zsh" | "dash" | "ksh" | "mksh" | "ash" | "yash" => Some(Self::Posix),
 			"fish" => Some(Self::Fish),
 			"pwsh" | "powershell" => Some(Self::PowerShell),
+			"nu" => Some(Self::Nu),
 			_ => None,
 		}
 	}
@@ -263,13 +255,23 @@ impl Flavor {
 	const fn suffix(self, reopen: Reopen) -> &'static str {
 		match self {
 			Self::Fish => reopen.fish(),
-			Self::Posix | Self::PowerShell => reopen.posix(),
+			Self::Posix | Self::PowerShell | Self::Nu => reopen.posix(),
+		}
+	}
+
+	/// What calls a program named by a quoted word, which this shell would
+	/// otherwise read as a string: PowerShell's `& `, nu's `^`.
+	const fn call(self) -> &'static str {
+		match self {
+			Self::PowerShell => "& ",
+			Self::Nu => "^",
+			Self::Posix | Self::Fish => "",
 		}
 	}
 
 	/// `words` as one command line for this shell: a single word as it is
-	/// (`make -j8 | tee log`), several single-quoted where they need it, with
-	/// PowerShell's `& ` before a quoted program (`& 'C:\a b\x.exe' arg`).
+	/// (`make -j8 | tee log`), several quoted where they need it, with
+	/// [`Self::call`] before a quoted program (`& 'C:\a b\x.exe' arg`).
 	pub(super) fn command_line(self, words: &[String]) -> Option<String> {
 		let (first, rest) = match words {
 			[] => return None,
@@ -277,8 +279,8 @@ impl Flavor {
 			[first, rest @ ..] => (first, rest),
 		};
 		let mut line = String::new();
-		if self.needs_quotes(first) && matches!(self, Self::PowerShell) {
-			line.push_str("& ");
+		if self.needs_quotes(first) {
+			line.push_str(self.call());
 		}
 		self.word_into(first, &mut line);
 		for word in rest {
@@ -288,12 +290,14 @@ impl Flavor {
 		Some(line)
 	}
 
-	/// Whether `word` must be single-quoted to reach a command as itself.
+	/// Whether `word` must be quoted to reach a command as itself.
 	fn needs_quotes(self, word: &str) -> bool {
 		let safe = match self {
 			Self::Posix | Self::Fish => "@%+=:,./_-",
 			// `@`, `%`, `,` and `+` mean something to PowerShell; `\` doesn't.
 			Self::PowerShell => ":./_-\\",
+			// `@` and `%` start a nu attribute or sigil; `\` means nothing.
+			Self::Nu => "+=:,./_-\\",
 		};
 		word.is_empty()
 			|| !word
@@ -301,20 +305,31 @@ impl Flavor {
 				.all(|c| c.is_ascii_alphanumeric() || safe.contains(c))
 	}
 
-	/// Appends `word` to `line`, single-quoted when it [`Self::needs_quotes`].
+	/// Appends `word` to `line`, quoted when it [`Self::needs_quotes`].
 	fn word_into(self, word: &str, line: &mut String) {
 		if self.needs_quotes(word) {
-			line.push('\'');
-			self.quote_into(word, line);
-			line.push('\'');
+			self.quoted_into(word, line);
 		} else {
 			line.push_str(word);
 		}
 	}
 
-	/// Appends `text` to `line` as the inside of one of this shell's
-	/// single-quoted words.
-	fn quote_into(self, text: &str, line: &mut String) {
+	/// Appends `text` to `line` as one of this shell's quoted words:
+	/// single-quoted, or in nu double-quoted when `text` holds a `'` (nu's
+	/// single-quoted strings escape nothing).
+	fn quoted_into(self, text: &str, line: &mut String) {
+		if matches!(self, Self::Nu) && text.contains('\'') {
+			line.push('"');
+			for c in text.chars() {
+				if matches!(c, '"' | '\\') {
+					line.push('\\');
+				}
+				line.push(c);
+			}
+			line.push('"');
+			return;
+		}
+		line.push('\'');
 		for c in text.chars() {
 			match self {
 				Self::Posix if c == '\'' => line.push_str("'\\''"),
@@ -329,13 +344,76 @@ impl Flavor {
 				_ => line.push(c),
 			}
 		}
+		line.push('\'');
+	}
+
+	/// The text of `literal` when it is one whole quoted word as
+	/// [`Self::quoted_into`] writes it in PowerShell (two quotes in a row
+	/// are one, a lone quote closes it) or nu (single-quoted, or
+	/// double-quoted with `\"` and `\\`); `None` otherwise, and in the
+	/// shells that pass the file as an argument.
+	fn unquote(self, literal: &str) -> Option<String> {
+		let mut text = String::with_capacity(literal.len());
+		match self {
+			Self::PowerShell => {
+				let mut chars = literal.chars();
+				if !powershell_quote(chars.next()?) {
+					return None;
+				}
+				loop {
+					let c = chars.next()?;
+					if !powershell_quote(c) {
+						text.push(c);
+						continue;
+					}
+					match chars.next() {
+						None => return Some(text),
+						Some(quote) if powershell_quote(quote) => text.push(quote),
+						Some(_) => return None,
+					}
+				}
+			},
+			Self::Nu => {
+				if let Some(inside) = literal
+					.strip_prefix('\'')
+					.and_then(|l| l.strip_suffix('\''))
+				{
+					return (!inside.contains('\'')).then(|| inside.to_owned());
+				}
+				let mut chars = literal.strip_prefix('"')?.chars();
+				loop {
+					match chars.next()? {
+						'"' => return chars.next().is_none().then_some(text),
+						'\\' => text.push(chars.next().filter(|c| matches!(c, '"' | '\\'))?),
+						c => text.push(c),
+					}
+				}
+			},
+			Self::Posix | Self::Fish => None,
+		}
+	}
+
+	/// `command` as a relaunch in a shell that quotes the session into it
+	/// (PowerShell, nu) left it: the command it ran again, the session it
+	/// opened and how, when it ends in a [`Reopen::flag`] and one whole
+	/// quoted word ([`Self::unquote`]).
+	fn relaunched(self, command: &str) -> Option<(&str, String, Reopen)> {
+		command.rmatch_indices(" --").find_map(|(at, _)| {
+			let (reopen, literal) = Reopen::ALL.into_iter().find_map(|reopen| {
+				let literal = command[at + 1..]
+					.strip_prefix(reopen.flag())?
+					.strip_prefix(' ')?;
+				Some((reopen, literal))
+			})?;
+			Some((&command[..at], self.unquote(literal)?, reopen))
+		})
 	}
 }
 
 /// How a `shell` command line runs `tern acp`: this executable
 /// ([`crate::exe`]) quoted for the shell (`'/…/tern' acp`; PowerShell
-/// `& '…' acp`), so the chat needs no `tern` on the pane's `PATH` and is
-/// this build; `tern acp` when the executable is unknown.
+/// `& '…' acp`, nu `^'…' acp`), so the chat needs no `tern` on the pane's
+/// `PATH` and is this build; `tern acp` when the executable is unknown.
 fn acp_launcher(shell: Flavor) -> String {
 	launcher(shell, crate::exe())
 }
@@ -345,12 +423,9 @@ fn launcher(shell: Flavor, exe: Option<&str>) -> String {
 	let Some(exe) = exe else {
 		return String::from("tern acp");
 	};
-	let mut line = String::from(match shell {
-		Flavor::PowerShell => "& '",
-		Flavor::Posix | Flavor::Fish => "'",
-	});
-	shell.quote_into(exe, &mut line);
-	line.push_str("' acp");
+	let mut line = String::from(shell.call());
+	shell.quoted_into(exe, &mut line);
+	line.push_str(" acp");
 	line
 }
 
@@ -378,39 +453,6 @@ pub fn own_acp(program: &str, args: &[String]) -> Option<Vec<String>> {
 /// `‘`, `’`, `‚`, `‛`.
 const fn powershell_quote(c: char) -> bool {
 	matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}')
-}
-
-/// `command` as a PowerShell relaunch left it: the command it ran again,
-/// the session file it opened and how, when it ends in a
-/// [`Reopen::powershell`] and a well-formed single-quoted literal (the
-/// file, unescaped).
-fn powershell_relaunched(command: &str) -> Option<(&str, String, Reopen)> {
-	command.rmatch_indices(" --").find_map(|(at, _)| {
-		let (reopen, literal) = Reopen::ALL
-			.into_iter()
-			.find_map(|reopen| Some((reopen, command[at..].strip_prefix(reopen.powershell())?)))?;
-		Some((&command[..at], unquote(literal)?, reopen))
-	})
-}
-
-/// The text of the PowerShell single-quoted literal whose opening quote
-/// `literal` follows, when its closing quote ends `literal`: two quotes in
-/// a row are the second one, a lone quote closes it.
-fn unquote(literal: &str) -> Option<String> {
-	let mut text = String::with_capacity(literal.len());
-	let mut chars = literal.chars();
-	loop {
-		let c = chars.next()?;
-		if !powershell_quote(c) {
-			text.push(c);
-			continue;
-		}
-		match chars.next() {
-			None => return Some(text),
-			Some(quote) if powershell_quote(quote) => text.push(quote),
-			Some(_) => return None,
-		}
-	}
 }
 
 /// `value` when it can be an omp session file: an absolute path ending in
@@ -497,7 +539,8 @@ pub(super) fn relaunch(
 /// `[FLAGS…, "-c", COMMAND --resume "$1", "tern", SESSION]` in a POSIX shell
 /// (`"$argv[2]"` in fish; `--restore` or `--fork` as `reopen` says),
 /// `[FLAGS…, "-c", "COMMAND --resume 'SESSION'"]` in PowerShell (each quote
-/// in SESSION doubled). `args` may be such a relaunch: its command runs
+/// in SESSION doubled) and nu (SESSION double-quoted when it holds a `'`).
+/// `args` may be such a relaunch: its command runs
 /// again, without the handoff a [`hand_over`] gave its first start, and
 /// with no session reported since, it opens its own the way it did (an ACP
 /// chat's when that command is `tern acp`, else an omp's file).
@@ -519,9 +562,11 @@ fn relaunch_in(
 				Some((command, Some((Cow::Borrowed(opened.as_str()), was))))
 			})?
 		},
-		(Flavor::PowerShell, [command]) => match powershell_relaunched(without_handoff(command)) {
-			Some((command, opened, was)) => (command, Some((Cow::Owned(opened), was))),
-			None => (command.as_str(), None),
+		(Flavor::PowerShell | Flavor::Nu, [command]) => {
+			match shell.relaunched(without_handoff(command)) {
+				Some((command, opened, was)) => (command, Some((Cow::Owned(opened), was))),
+				None => (command.as_str(), None),
+			}
 		},
 		_ => return None,
 	};
@@ -551,10 +596,9 @@ fn relaunch_in(
 			RELAUNCHED.to_owned(),
 			text.to_owned(),
 		]),
-		Flavor::PowerShell => {
-			let mut line = format!("{command}{}", reopen.powershell());
-			shell.quote_into(text, &mut line);
-			line.push('\'');
+		Flavor::PowerShell | Flavor::Nu => {
+			let mut line = format!("{command} {} ", reopen.flag());
+			shell.quoted_into(text, &mut line);
 			relaunched.push(line);
 		},
 	}
@@ -583,9 +627,8 @@ pub(super) fn typed_reopen(
 	if !handle.valid() || !handle.exists() {
 		return None;
 	}
-	let mut line = format!("{} {} '", handle.typed_prefix(shell), reopen.flag());
-	shell.quote_into(handle.text(), &mut line);
-	line.push('\'');
+	let mut line = format!("{} {} ", handle.typed_prefix(shell), reopen.flag());
+	shell.quoted_into(handle.text(), &mut line);
 	Some(line)
 }
 
@@ -1255,7 +1298,7 @@ mod tests {
 		if let Ok(out) = std::process::Command::new("fish").args(&args[1..]).output() {
 			assert_eq!(String::from_utf8(out.stdout).expect("UTF-8"), format!("--resume\n{file}\n"));
 		}
-		for shell in ["/usr/bin/nu", "xonsh", "elvish"] {
+		for shell in ["xonsh", "elvish"] {
 			assert_eq!(resume(shell, &agent, Some(file)), None, "{shell}");
 		}
 		assert!(resume("/bin/bash", &agent, Some(file)).is_some());
@@ -1318,6 +1361,72 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
+	fn a_nu_relaunch_passes_the_session_as_one_quoted_literal() {
+		let nu = r"C:\Program Files\nu\bin\nu.exe";
+		// What nu prints running `line`, where it is installed.
+		let printed = |line: &str| {
+			let out = std::process::Command::new("nu")
+				.args(["-n", "-c", line])
+				.output()
+				.ok()?;
+			Some(String::from_utf8(out.stdout).expect("UTF-8"))
+		};
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		let dir = tempfile::tempdir().expect("tmp");
+		let other = dir.path().join("next.jsonl");
+		std::fs::write(&other, b"{}\n").expect("writes");
+		let other = other.to_str().expect("UTF-8");
+		let agent = own(&["-l", "-c", "^printf '%s\\n'"]);
+		let reopen =
+			|args: &[String], file: Option<&str>, how| relaunch(nu, args, file.map(omp).as_ref(), how);
+		// Single-quoted, and double-quoted once the file holds a `'`.
+		for name in ["a $HOME (x) \\n.jsonl", "it's a \"session\" \\n `x`.jsonl"] {
+			let file = dir.path().join(name);
+			std::fs::write(&file, b"{}\n").expect("writes");
+			let file = file.to_str().expect("UTF-8");
+			let resumed = reopen(&agent, Some(file), Reopen::Resume).expect("relaunches");
+			let forked = reopen(&agent, Some(file), Reopen::Fork).expect("forks");
+			let mut handed = forked.clone();
+			hand_over(&mut handed[2], "7-8-9");
+			// Restored with no session reported since, each opens its file
+			// again the way it did, the handoff taken; with one since, that.
+			for (args, again) in [(&resumed, &resumed), (&forked, &forked), (&handed, &forked)] {
+				assert_eq!(reopen(args, None, Reopen::Resume).as_ref(), Some(again), "{args:?}");
+				assert_eq!(
+					reopen(args, Some(other), Reopen::Resume),
+					reopen(&agent, Some(other), Reopen::Resume)
+				);
+			}
+			let typed =
+				typed_reopen(nu, &own(&["-l"]), Some(&omp(file)), Reopen::Fork).expect("typed");
+			let stub = "def --wrapped omp [...rest] { ^printf '%s\\n' ...$rest }; ";
+			for (line, expected) in [
+				(resumed[2].clone(), format!("--resume\n{file}\n")),
+				(forked[2].clone(), format!("--fork\n{file}\n")),
+				(handed[2].clone(), format!("--fork\n{file}\n--handoff\n7-8-9\n")),
+				(format!("{stub}{typed}"), format!("--fork\n{file}\n")),
+			] {
+				if let Some(out) = printed(&line) {
+					assert_eq!(out, expected, "{line}");
+				}
+			}
+		}
+		// A command line calls a quoted program with `^`, and quotes the
+		// words nu would read otherwise.
+		let line = |w: &[&str]| Flavor::Nu.command_line(&words(w));
+		assert_eq!(
+			line(&[r"C:\Program Files\x\y.exe", "arg"]).as_deref(),
+			Some(r"^'C:\Program Files\x\y.exe' arg")
+		);
+		let printf = line(&["printf", "%s|", "it's", "@a", "a,b", r"C:\p", ""]).expect("a line");
+		assert_eq!(printf, r#"printf '%s|' "it's" '@a' a,b C:\p ''"#);
+		if let Some(out) = printed(&printf) {
+			assert_eq!(out, r"it's|@a|a,b|C:\p||");
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
 	fn a_typed_reopen_reaches_omp_as_one_argument_in_each_shell() {
 		let dir = tempfile::tempdir().expect("tmp");
 		let file = dir.path().join("it's a \"session\" $HOME `x` \\n.jsonl");
@@ -1358,7 +1467,7 @@ mod tests {
 		let missing = dir.path().join("gone.jsonl");
 		assert_eq!(typed("/bin/sh", &login, missing.to_str()), None);
 		assert_eq!(typed("/bin/sh", &login, None), None);
-		assert_eq!(typed("/usr/bin/nu", &login, Some(file)), None);
+		assert_eq!(typed("/usr/bin/xonsh", &login, Some(file)), None);
 	}
 
 	#[cfg(unix)]
@@ -1431,6 +1540,7 @@ mod tests {
 			(Flavor::Posix, own(&["-l", "-c", "tern acp --resume \"$1\"", "tern", "claude:abc"])),
 			(Flavor::Fish, own(&["-l", "-c", "tern acp --resume \"$argv[2]\"", "tern", "claude:abc"])),
 			(Flavor::PowerShell, own(&["-l", "-c", "tern acp --resume 'claude:abc'"])),
+			(Flavor::Nu, own(&["-l", "-c", "tern acp --resume 'claude:abc'"])),
 		] {
 			let args = resume(shell, &agent, Some(&handle)).expect("relaunches");
 			assert_eq!(args, expected);
@@ -1467,11 +1577,16 @@ mod tests {
 		std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\"\n").expect("writes");
 		std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
 		let exe = exe.to_str().expect("UTF-8");
-		for (shell, flavor) in [("/bin/sh", Flavor::Posix), ("fish", Flavor::Fish)] {
+		for (shell, flags, flavor) in [
+			("/bin/sh", &["-c"][..], Flavor::Posix),
+			("fish", &["-c"], Flavor::Fish),
+			("nu", &["-n", "-c"], Flavor::Nu),
+		] {
 			let line = format!("{} --resume 'claude:abc'", launcher(flavor, Some(exe)));
 			// Where the shell is installed, the executable runs whole.
 			if let Ok(out) = std::process::Command::new(shell)
-				.args(["-c", &line])
+				.args(flags)
+				.arg(&line)
 				.output()
 			{
 				let out = String::from_utf8(out.stdout).expect("UTF-8");
@@ -1486,7 +1601,7 @@ mod tests {
 		for command in ["tern acpx", "omp", "tern open", " tern acp"] {
 			assert_eq!(own_acp("/bin/zsh", &own(&["-l", "-c", command])), None, "{command:?}");
 		}
-		assert_eq!(own_acp("/usr/bin/nu", &own(&["-c", "tern acp gemini"])), None);
+		assert_eq!(own_acp("/usr/bin/xonsh", &own(&["-c", "tern acp gemini"])), None);
 	}
 
 	#[test]
@@ -1531,7 +1646,7 @@ mod tests {
 		// A relaunch's own arguments, a shell of no known flavor, a pane
 		// running no command and a typed line for a `-c` pane are not reruns.
 		assert_eq!(rerun("/bin/zsh", &own(&["-l", "-c", "omp --resume \"$1\"", "tern", "x"])), None);
-		assert_eq!(rerun("/usr/bin/nu", &own(&["-c", "claude"])), None);
+		assert_eq!(rerun("/usr/bin/xonsh", &own(&["-c", "claude"])), None);
 		assert_eq!(rerun("/bin/zsh", &own(&["-l"])), None);
 		assert_eq!(typed_rerun(&own(&["-l", "-c", "claude"]), Some("claude")), None);
 		assert_eq!(typed_rerun(&own(&["-l"]), None), None);

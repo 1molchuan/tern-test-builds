@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
 - ⌃⌥⎋ (Ctrl+Alt+Esc on Windows and Linux) switches a screen block from Control to View only, the way out when it shows the computer you're on; press it twice to send it to the screen instead
 - **JSON viewer** in omp and agent chats: tool results and printed data show short arrays and objects on one row and fold larger ones to a one-line preview you click open; plugins draw it with the new `json` element
+- Nushell (`nu`) as your shell: forking an omp or agent chat into a new block works, and chats in blocks Tern restores pick up where they left off
 
 #### Windows
 
