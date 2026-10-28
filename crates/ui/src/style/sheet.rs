@@ -435,7 +435,9 @@ fn add_parsed(
 			.any(|d| matches!(d.property, Property::Content | Property::All));
 		let mut declarations = rule.declarations;
 		if origin == Origin::Overlay {
-			declarations.iter_mut().for_each(|d| d.important = true);
+			for d in &mut declarations {
+				d.important = true;
+			}
 		}
 		let compiled = Rc::new(Rule {
 			selectors,

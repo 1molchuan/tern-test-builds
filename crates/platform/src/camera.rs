@@ -93,6 +93,12 @@ pub fn open(sink: Sink) -> Result<Camera, CameraError> {
 
 /// Whether the app may use the camera (never prompts). True where no
 /// permission gates it.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub const fn access() -> bool {
+	imp::access()
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn access() -> bool {
 	imp::access()
 }

@@ -59,21 +59,22 @@ const JOB_SLICE: Duration = Duration::from_millis(4);
 pub(super) struct Parsed {
 	/// The screen model.
 	pub(super) screen: Screen,
-	/// Output taken from the inbox; `backlog[parsed..]` is still to parse
+	/// Output taken from the inbox; `backlog[cursor..]` is still to parse
 	/// (past a pump's budget, or a job that let go of the screen).
 	backlog:           Vec<u8>,
-	parsed:            usize,
+	cursor:            usize,
 	/// Relayed blobs taken from the inbox but not stored yet, each with the
-	/// index in `backlog` before which it is stored (past `parsed`).
+	/// index in `backlog` before which it is stored (past `cursor`).
 	blobs:             VecDeque<(usize, RelayedBlob)>,
 	/// A background job parsed output the owner has not pumped yet.
+	#[cfg(not(target_arch = "wasm32"))]
 	fresh:             bool,
 }
 
 impl Parsed {
 	/// Whether output taken from the inbox waits to be parsed.
 	const fn backlogged(&self) -> bool {
-		self.parsed < self.backlog.len()
+		self.cursor < self.backlog.len()
 	}
 
 	/// Makes what `inbox` holds the backlog once the backlog is parsed (till
@@ -91,7 +92,7 @@ impl Parsed {
 		// A parsed backlog left no blob behind: each was stored at or
 		// before its end.
 		self.backlog.clear();
-		self.parsed = 0;
+		self.cursor = 0;
 		std::mem::swap(&mut self.backlog, &mut bytes);
 		self.blobs.extend(inbox.blobs.lock().drain(..));
 	}
@@ -106,27 +107,27 @@ impl Parsed {
 		mut stop: impl FnMut() -> bool,
 		mut tee: Option<&mut Tee>,
 	) -> bool {
-		let start = self.parsed;
+		let start = self.cursor;
 		let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
 		let mut stored = false;
 		loop {
 			while let Some(&(at, _)) = self.blobs.front()
-				&& at <= self.parsed
+				&& at <= self.cursor
 				&& let Some((_, blob)) = self.blobs.pop_front()
 			{
 				self.screen.store_relayed_blob(blob);
 				stored = true;
 			}
-			if self.parsed == self.backlog.len() || (self.parsed > start && stop()) {
+			if self.cursor == self.backlog.len() || (self.cursor > start && stop()) {
 				break;
 			}
 			// A chunk stops at the next blob, stored before what follows.
 			let next_blob = self.blobs.front().map_or(usize::MAX, |&(at, _)| at);
-			let end = self.backlog.len().min(self.parsed + chunk).min(next_blob);
-			feed(&mut self.screen, &self.backlog[self.parsed..end], tee.as_deref_mut());
-			self.parsed = end;
+			let end = self.backlog.len().min(self.cursor + chunk).min(next_blob);
+			feed(&mut self.screen, &self.backlog[self.cursor..end], tee.as_deref_mut());
+			self.cursor = end;
 		}
-		stored || self.parsed > start
+		stored || self.cursor > start
 	}
 }
 
@@ -160,8 +161,14 @@ impl Lease {
 	/// The state of a terminal showing `screen`, parsed on its owner's
 	/// thread.
 	pub(super) fn new(screen: Screen) -> Self {
-		let parsed =
-			Parsed { screen, backlog: Vec::new(), parsed: 0, blobs: VecDeque::new(), fresh: false };
+		let parsed = Parsed {
+			screen,
+			backlog: Vec::new(),
+			cursor: 0,
+			blobs: VecDeque::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			fresh: false,
+		};
 		Self {
 			state: Arc::new(Mutex::new(parsed)),
 			held: OnceCell::new(),
@@ -490,11 +497,10 @@ mod tests {
 		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
 		let (tx, woken) = flume::bounded(1);
 		term.parse_in_background(Wake::Channel(tx));
-		let feeder = inbox.clone();
 		let pusher = Builder::new("test-pusher", Qos::User)
 			.spawn(move || {
 				for chunk in flood.as_bytes().chunks(997) {
-					feeder.push(chunk);
+					inbox.push(chunk);
 				}
 			})
 			.expect("the pusher starts");

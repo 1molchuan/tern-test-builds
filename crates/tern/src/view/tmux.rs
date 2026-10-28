@@ -377,12 +377,12 @@ pub(super) fn fit(
 			if overlay.shown {
 				overlay.shown = false;
 				ui.add_class(overlay.root, "off");
-				if let Some(term) = tmux
+				let hidden = tmux
 					.mirrors
 					.iter_mut()
 					.find(|m| m.id == overlay.id)
-					.and_then(|m| m.term.as_mut())
-				{
+					.and_then(|m| m.term.as_mut());
+				if let Some(term) = hidden {
 					surface::hide(&mut overlay.surfaces, term);
 				}
 			}

@@ -22,7 +22,7 @@ struct Level {
 /// each, and the offset into the parent.
 ///
 /// Depth arguments count from the document (0); pass `depth() - 1` for
-/// ProseMirror's `-1`.
+/// `ProseMirror`'s `-1`.
 #[derive(Clone)]
 pub struct ResolvedPos {
 	/// The position.

@@ -1,5 +1,6 @@
-//! Tern's host for the TSP `media` kind (`docs/src/elements/data.md`): a
-//! pane surface's `media` node names a file by path (and `rev`, a git
+//! Tern's host for the TSP `media` kind (`docs/src/elements/data.md`).
+//!
+//! A pane surface's `media` node names a file by path (and `rev`, a git
 //! object), and Tern loads it (on the pane's host for a remote program) and
 //! shows it in a [`MediaView`] mounted into the node's slot.
 //!

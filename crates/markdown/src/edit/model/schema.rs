@@ -2,7 +2,7 @@
 //! the flags edits consult (Tiptap's `NodeConfig` / `MarkConfig`).
 //!
 //! The vocabulary is fixed (it is what the parser produces), so types are
-//! enums and their specs a table. Content expressions are ProseMirror's
+//! enums and their specs a table. Content expressions are `ProseMirror`'s
 //! (`"paragraph block*"`, `"inline*"`), compiled once into one automaton
 //! ([`ContentMatch`]) that every edit consults.
 

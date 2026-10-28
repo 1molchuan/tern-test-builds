@@ -361,7 +361,10 @@ pub fn discrete(settings: &CarlySettings) -> CarlySettings {
 fn open_memory(app: &mut Tern) {
 	use super::super::carly;
 
-	if !carly::thinks_here(app) {
+	if carly::thinks_here(app) {
+		#[cfg(not(target_arch = "wasm32"))]
+		open_local_memory(app);
+	} else {
 		match carly::memory(app) {
 			Some(dir) => super::super::files::open_dir(app, &dir),
 			None => stencil_kit::toast_level(
@@ -371,10 +374,7 @@ fn open_memory(app: &mut Tern) {
 				"She opens on her host first.",
 			),
 		}
-		return;
 	}
-	#[cfg(not(target_arch = "wasm32"))]
-	open_local_memory(app);
 }
 
 /// Opens this machine's memory folder, seeded first so it is never empty.

@@ -1,4 +1,4 @@
-//! Steps: atomic, invertible, mappable document changes (ProseMirror's
+//! Steps: atomic, invertible, mappable document changes (`ProseMirror`'s
 //! `step.ts`, `replace_step.ts`, `mark_step.ts`, `attr_step.ts`).
 
 use super::map::{Mappable, StepMap};
@@ -103,7 +103,7 @@ pub enum Step {
 		/// The mark.
 		mark: Mark,
 	},
-	/// Set the attributes of the node at `pos` (ProseMirror's `AttrStep`
+	/// Set the attributes of the node at `pos` (`ProseMirror`'s `AttrStep`
 	/// sets one attribute; attributes here are one typed value).
 	Attr {
 		/// The node's position.

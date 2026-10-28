@@ -1,5 +1,5 @@
 //! Adding and removing marks over ranges, and clearing content a new
-//! parent type does not allow (ProseMirror's `mark.ts`).
+//! parent type does not allow (`ProseMirror`'s `mark.ts`).
 
 use super::{
 	step::{ReplaceStep, Step, StepError},

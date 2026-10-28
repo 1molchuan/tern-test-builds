@@ -1755,10 +1755,12 @@ fn apply(app: &mut Tern) {
 		.set(P::Opacity, (deep * 1.4 - 0.2).clamp(0.0, 1.0));
 }
 
-/// The overlay's state for `state`: level, position, selection (into
-/// `strip`, or in Mission Control into `blocks`), the strip's tab titles,
-/// each session's tab count and named host (`null` while unnamed) and
-/// Mission Control's tab titles and blocks.
+/// The overlay's state for `state`.
+///
+/// Covers the level, position, and selection (into `strip`, or into
+/// `blocks` in Mission Control), the strip's tab titles, each session's tab
+/// count and named host (`null` while unnamed), and Mission Control's tab
+/// titles and blocks.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let p = &app.peek;
 	let s = &app.session;

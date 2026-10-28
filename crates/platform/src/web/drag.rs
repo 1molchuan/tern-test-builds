@@ -140,7 +140,7 @@ impl Drag {
 
 	/// A primary-button press (mouse or pen) is being delivered: the one
 	/// moment [`start`] can arm a browser drag.
-	pub fn delivering_press(&self) -> bool {
+	pub const fn delivering_press(&self) -> bool {
 		self.pressing.get().is_some()
 	}
 }

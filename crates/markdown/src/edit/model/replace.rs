@@ -1,4 +1,4 @@
-//! Slices and replacing a range of a document with one (ProseMirror's
+//! Slices and replacing a range of a document with one (`ProseMirror`'s
 //! `replace.ts`).
 
 use super::{fragment::Fragment, node::Node, resolve::ResolvedPos, schema::NodeType};

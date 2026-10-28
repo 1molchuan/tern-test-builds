@@ -239,17 +239,16 @@ mod mac {
 			}
 			let scene = self.scene();
 			if let Some(surface) = &mut self.surface {
-				self
-					.renderer
-					.render(
-						&self.gpu,
-						surface,
-						&scene,
-						&mut NoGlyphs,
-						self.scale as f32,
-						Rgba::TRANSPARENT,
-					)
-					.expect("render");
+				if self.renderer.draw(
+					&self.gpu,
+					surface,
+					&scene,
+					&mut NoGlyphs,
+					self.scale as f32,
+					Rgba::TRANSPARENT,
+				) {
+					self.renderer.present(&self.gpu, surface).expect("present");
+				}
 			}
 		}
 

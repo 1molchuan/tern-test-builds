@@ -108,7 +108,7 @@ pub(super) struct Shared {
 
 impl Shared {
 	/// A queue filling `queue` and running `wake` for its consumer.
-	pub(super) fn new(queue: Arc<Mutex<Vec<u8>>>, wake: Wake) -> Self {
+	pub(super) const fn new(queue: Arc<Mutex<Vec<u8>>>, wake: Wake) -> Self {
 		Self {
 			queue,
 			wake,

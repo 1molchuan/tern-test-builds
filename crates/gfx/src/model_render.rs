@@ -657,6 +657,13 @@ fn shared_texture(
 	model: &Model,
 	at: usize,
 ) -> Arc<wgpu::TextureView> {
+	#[cfg_attr(
+		target_arch = "wasm32",
+		expect(
+			clippy::arc_with_non_send_sync,
+			reason = "WebGPU texture views are JS objects of the page's one thread"
+		)
+	)]
 	let upload = || Arc::new(texture(gpu, model, at).create_view(&Default::default()));
 	// An image already gone cannot be told from a new one at its address.
 	let Some((source, color)) = model

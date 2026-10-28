@@ -781,18 +781,18 @@ impl Repos {
 	pub fn avatar(&self, host: u8, email: &str, github: Option<(String, String)>) {
 		if let Some(Linked { link: Some(link), .. }) = self.links.get(&host) {
 			link.avatar(email, github);
-			return;
-		}
-		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		if self.runs_here(host)
-			&& let Some(here) = &self.here
-		{
-			let (cache, wake) = (here.cache.clone(), stencil_thread::Wake::Later(self.waker.clone()));
-			here
-				.avatars
-				.lock()
-				.get_or_insert_with(|| Avatars::new(cache, wake))
-				.request(email, github);
+		} else {
+			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+			if self.runs_here(host)
+				&& let Some(here) = &self.here
+			{
+				let (cache, wake) = (here.cache.clone(), stencil_thread::Wake::Later(self.waker.clone()));
+				here
+					.avatars
+					.lock()
+					.get_or_insert_with(|| Avatars::new(cache, wake))
+					.request(email, github);
+			}
 		}
 	}
 

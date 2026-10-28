@@ -356,8 +356,9 @@ pub fn warm() {
 	}
 }
 
-/// The environment of a program other than an interactive login shell: a
-/// login shell's ([`LOGIN`]) with the `PATH` and XDG base
+/// The environment of a program other than an interactive login shell.
+///
+/// It is a login shell's ([`LOGIN`]) with the `PATH` and XDG base
 /// directories an interactive login builds and the other variables it
 /// exports ([`login_vars`], [`captured`]).
 ///

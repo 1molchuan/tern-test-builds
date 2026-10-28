@@ -1,6 +1,6 @@
 //! Node attributes: what a node carries beyond its type and content.
 //!
-//! Typed per node type (ProseMirror keeps a JSON object). Besides meaning
+//! Typed per node type (`ProseMirror` keeps a JSON object). Besides meaning
 //! (a heading's level, a link's target), attributes record how the source
 //! wrote the node (bullet character, fence, setext underline), so a block
 //! written back to Markdown keeps its markup.

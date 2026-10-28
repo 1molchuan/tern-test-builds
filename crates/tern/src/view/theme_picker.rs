@@ -211,10 +211,12 @@ pub fn catalog(app: &mut Tern) {
 /// The sheet a CSS theme's overlay is registered as.
 const OVERLAY: &str = "user-theme.css";
 
-/// Applies `variant` to the window: its tokens on the root element, a CSS
-/// theme's `sheet` laid over them (every declaration `!important`; its
-/// errors were logged when the catalog read the file) and, with `fade`
-/// (and motion allowed), a short cross-fade of the chrome.
+/// Applies `variant` to the window.
+///
+/// Its tokens go on the root element, and a CSS theme's `sheet` is laid over
+/// them (every declaration `!important`; its errors were logged when the
+/// catalog read the file). With `fade` (and motion allowed), the chrome
+/// cross-fades.
 pub fn tint(app: &mut Tern, variant: &Variant, sheet: Option<&str>, fade: bool) {
 	let root = app.ui.root();
 	if let Some(timer) = app.theme_picker.fade.take() {

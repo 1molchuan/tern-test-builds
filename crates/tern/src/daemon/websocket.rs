@@ -46,10 +46,10 @@ pub(super) fn nonce() -> u128 {
 				.and_then(|hex| u128::from_str_radix(&hex, 16).ok());
 			stored.unwrap_or_else(|| {
 				let mut bytes = [0u8; 16];
-				if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok()) {
-					if let Err(error) = crypto.get_random_values_with_u8_array(&mut bytes) {
-						tracing::warn!(?error, "no randomness for the client nonce");
-					}
+				if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok())
+					&& let Err(error) = crypto.get_random_values_with_u8_array(&mut bytes)
+				{
+					tracing::warn!(?error, "no randomness for the client nonce");
 				}
 				let nonce = u128::from_le_bytes(bytes);
 				if let Some(storage) = &storage {

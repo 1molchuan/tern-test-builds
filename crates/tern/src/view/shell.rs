@@ -38,10 +38,12 @@ pub fn layout(app: &Tern) -> Option<Layout> {
 	(!super::phone::on(app)).then_some(app.session.settings.layout)
 }
 
-/// Sets the layout class on `<html>` (`lay-<name>`, none under the phone
-/// shell), when panes wear their headers (`tn-heads-<never|split|always>`)
-/// and `tn-touch` on the touch-first client ([`super::phone::client`]),
-/// where what hover reveals elsewhere shows outright.
+/// Syncs the `<html>` classes with the layout and pane headers.
+///
+/// Sets the layout class (`lay-<name>`, none under the phone shell), when
+/// panes wear their headers (`tn-heads-<never|split|always>`) and `tn-touch`
+/// on the touch-first client ([`super::phone::client`]), where what hover
+/// reveals elsewhere shows outright.
 pub fn sync(app: &mut Tern) {
 	let layout = layout(app);
 	let heads = app.session.settings.pane_headers;

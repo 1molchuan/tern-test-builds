@@ -2,7 +2,8 @@
 //! models) and the public [`Renderer`] entry points. Per-target state and
 //! command encoding live in `canvas.rs`, scene traversal in `plan.rs`.
 //!
-//! Threading: the shared state sits in an `Arc` that the frame's planning
+//! Threading: the shared state sits in a [`SharedRef`] (an `Arc`; an `Rc` on
+//! wasm32, which plans on one thread) that the frame's planning
 //! threads read while fragment canvases plan (see `canvas.rs`); every write
 //! (images, SVG rasters, models, the glyph atlas, options) happens on the
 //! caller's thread between those phases, when it holds the only handle. A
@@ -24,6 +25,9 @@ use std::{
 	ops::Range,
 	sync::{Arc, Weak},
 };
+
+#[cfg(target_arch = "wasm32")]
+use std::rc::Rc;
 
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -354,6 +358,13 @@ pub struct Pipelines {
 	pub(crate) sampler:    wgpu::Sampler,
 }
 
+/// Handle to [`Shared`]: `Arc` where planning threads share it, `Rc` on
+/// wasm32 (one thread; wgpu handles are `!Send` there).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type SharedRef = Arc<Shared>;
+#[cfg(target_arch = "wasm32")]
+pub(crate) type SharedRef = Rc<Shared>;
+
 /// State every canvas plans and encodes against: pipelines, the glyph atlas,
 /// images, SVG rasters, models, the frame counter and options-derived edges.
 #[derive(Debug)]
@@ -432,7 +443,7 @@ struct Drawn {
 pub struct Renderer {
 	/// Shared with planning threads only while a frame's fragment canvases
 	/// plan; the caller's thread has it to itself otherwise (`shared_mut`).
-	pub(crate) sh:        Arc<Shared>,
+	pub(crate) sh:        SharedRef,
 	/// The window's canvas ([`Self::draw`], [`Self::render_offscreen`]).
 	pub(crate) root:      Canvas,
 	/// Canvases of [`Self::render_to_texture`] and [`Self::render_to_image`].
@@ -456,8 +467,8 @@ pub struct Renderer {
 
 /// The shared state, for writing: no planning thread holds it between the
 /// phases of a frame (workers drop their handles before reporting).
-pub fn shared_mut(sh: &mut Arc<Shared>) -> &mut Shared {
-	Arc::get_mut(sh).expect("planning threads hold the shared state only while planning")
+pub fn shared_mut(sh: &mut SharedRef) -> &mut Shared {
+	SharedRef::get_mut(sh).expect("planning threads hold the shared state only while planning")
 }
 
 /// Edge ramp slope per device px that reads as a hard edge.
@@ -1106,7 +1117,7 @@ struct Frame<'a, 'g> {
 /// open encoder `canvas` records into next, [`Rendered::take_encoder`]) and
 /// what they published, which `canvas` encodes against.
 fn plan_into(
-	sh: &mut Arc<Shared>,
+	sh: &mut SharedRef,
 	fragments: &mut Fragments,
 	canvas: &mut Canvas,
 	gpu: &Gpu,
@@ -1428,7 +1439,7 @@ impl Renderer {
 		};
 		let root = Canvas::new(device, &sh);
 		Self {
-			sh: Arc::new(sh),
+			sh: SharedRef::new(sh),
 			root,
 			scratch: Vec::new(),
 			fragments: Fragments::default(),

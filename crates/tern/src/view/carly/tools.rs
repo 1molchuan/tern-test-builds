@@ -714,10 +714,19 @@ impl Pending {
 	}
 
 	/// The next driver slice, process poll or terminal deadline.
+	#[cfg(target_arch = "wasm32")]
+	pub const fn deadline(&self) -> Instant {
+		match self {
+			Self::Term(wait) => deadline(wait),
+			Self::Processes(wait) => wait.deadline(),
+		}
+	}
+
+	/// The next driver slice, process poll or terminal deadline.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn deadline(&self) -> Instant {
 		match self {
 			Self::Term(wait) => deadline(wait),
-			#[cfg(not(target_arch = "wasm32"))]
 			Self::Lua(call) => call.next(),
 			Self::Processes(wait) => wait.deadline(),
 		}

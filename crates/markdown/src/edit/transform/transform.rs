@@ -1,4 +1,4 @@
-//! A transform: a document and the steps that made it (ProseMirror's
+//! A transform: a document and the steps that made it (`ProseMirror`'s
 //! `transform.ts`).
 
 use super::{

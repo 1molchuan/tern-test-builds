@@ -3,8 +3,8 @@
 //! Deleting and joining across block boundaries, lifting, splitting,
 //! wrapping, block types, marks, selection moves, and the base keymaps.
 //!
-//! ProseMirror's `GapCursor` and `AllSelection` are [`Selection::Gap`] and
-//! [`Selection::All`] here; the commands treat them as ProseMirror does
+//! `ProseMirror`'s `GapCursor` and `AllSelection` are [`Selection::Gap`] and
+//! [`Selection::All`] here; the commands treat them as `ProseMirror` does
 //! (neither has a `$cursor`; an all-selection is deleted before a split).
 
 use super::{Command, Cx, Dir, core::default_block_at};
@@ -1227,7 +1227,7 @@ fn del(cx: &mut Cx<'_>) -> bool {
 	super::first(cx, &[&delete_selection, &join_forward, &select_node_forward])
 }
 
-/// [`PC_BASE_KEYMAP`]: key names (ProseMirror's syntax, `Mod`
+/// [`PC_BASE_KEYMAP`]: key names (`ProseMirror`'s syntax, `Mod`
 /// being Ctrl) and their commands.
 pub const PC_BASE_KEYMAP: &[(&str, Command)] = &[
 	("Enter", enter),

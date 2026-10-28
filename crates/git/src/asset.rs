@@ -206,10 +206,11 @@ impl std::fmt::Debug for Blob {
 	}
 }
 
-/// The revision a side of a change under `scope` is stored at, in git's
-/// `<rev>:<path>` syntax (`None`: the worktree): the old side of a commit
-/// or range is its first parent (`<id>^`), the index is `:0`. Viewers read
-/// a side's sibling files (a 3D model's textures) from the same place.
+/// The revision a side of a change under `scope` is stored at.
+///
+/// Returns git's `<rev>:<path>` revision (`None`: the worktree). The old side
+/// of a commit or range is its first parent (`<id>^`), the index is `:0`.
+/// Viewers read a side's sibling files (a 3D model's textures) from the same place.
 pub fn side_rev(scope: &Scope, new: bool) -> Option<String> {
 	Some(match (scope, new) {
 		(Scope::Commit(id), false) => format!("{id}^"),

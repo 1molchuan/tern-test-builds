@@ -38,6 +38,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
+- Fixed window state synchronization to ensure correct initialization behavior
 - Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it

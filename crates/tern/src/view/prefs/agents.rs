@@ -41,7 +41,8 @@ pub fn build(app: &mut Tern) {
 	default(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	acp_chats(app);
-	custom(app);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	custom_list(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	mcp_list(app);
 }
@@ -353,15 +354,7 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 }
 
 /// Custom agents: the user's own ACP commands (desktop; wasm and iOS show
-/// only Default).
-fn custom(app: &mut Tern) {
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	custom_list(app);
-	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
-	let _ = app;
-}
-
-/// The Custom agents list editor.
+/// only Default). The Custom agents list editor.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn custom_list(app: &mut Tern) {
 	let sec = section(app, "Custom agents");

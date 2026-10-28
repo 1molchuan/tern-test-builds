@@ -543,10 +543,12 @@ fn sibling(path: &str, rel: &str) -> Option<String> {
 	(!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// Viewer `view` (a side's id, see [`owner`]) asked for the file `rel`
-/// beside its own ([`EditorHost::asset`](stencil_editor::EditorHost::asset)):
-/// read at the side's revision, from the worktree through the file service,
-/// else from git where the repository is ([`poll`] answers).
+/// Answers a viewer's request for the file `rel` beside its own.
+///
+/// Viewer `view` (a side's id, see [`owner`]) is served through
+/// [`EditorHost::asset`](stencil_editor::EditorHost::asset): read at the
+/// side's revision, from the worktree through the file service, else from
+/// git where the repository is ([`poll`] answers).
 pub fn asset(app: &mut Tern, view: u64, rel: &str) {
 	let Some((block, new)) = owner(view) else {
 		return;
@@ -602,10 +604,11 @@ pub fn settled(app: &Tern, id: u64) -> bool {
 		})
 }
 
-/// The `state` JSON's `media` of block `id`: each viewer side's kind and,
-/// for a picture, its zoom (percent) and rectangle in its view
-/// (`[x, y, w, h]`, CSS px), for a model its format and triangles; `null`
-/// sides show no viewer.
+/// The `state` JSON's `media` of block `id`.
+///
+/// Each viewer side's kind and, for a picture, its zoom (percent) and
+/// rectangle in its view (`[x, y, w, h]`, CSS px), for a model its format
+/// and triangles; `null` sides show no viewer.
 pub fn state(app: &Tern, id: u64) -> serde_json::Value {
 	let side = |v: &Option<Viewer>| {
 		v.as_ref().map(|v| match v.view.facts() {

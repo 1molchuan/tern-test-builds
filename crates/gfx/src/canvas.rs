@@ -84,7 +84,7 @@ use crate::{
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
 	memory::{CanvasMemory, FragmentMemory},
 	renderer::{
-		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared,
+		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
 		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
 	},
 	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Rect, Scene},
@@ -2554,7 +2554,7 @@ impl Fragments {
 	/// in submission order takes the frame's start timestamp `stamp`.
 	pub(crate) fn render(
 		&mut self,
-		sh: &mut Arc<Shared>,
+		sh: &mut SharedRef,
 		gpu: &Gpu,
 		schedule: &Schedule,
 		stamp: Option<&Stamp>,
@@ -3606,10 +3606,10 @@ mod tests {
 		assert_eq!(a.timings.created, 1);
 		b.acquire(sh, device, 100, 70);
 		assert_eq!(b.timings.created, 1, "a target freed mid-frame stays with its canvas");
-		a.end_frame(&sh, 1);
+		a.end_frame(sh, 1);
 		assert_eq!(sh.recycler.len(), 0, "a target just used stays in its pool");
 		let late = 1 + POOL_FRAMES;
-		a.age_pool(&sh, late);
+		a.age_pool(sh, late);
 		assert_eq!(a.pool.iter().flatten().count(), 0, "idle long, it leaves its pool");
 		assert_eq!(sh.recycler.len(), 1);
 		sh.frame = late + 1;
@@ -3663,10 +3663,10 @@ mod tests {
 			if let Some(e) = c.cache.get_mut(&7) {
 				e.used = frame;
 			}
-			c.end_frame(&sh, frame);
+			c.end_frame(sh, frame);
 		}
 		assert_eq!(c.cache.len(), 1, "sampled every frame, it stays cached");
-		c.end_frame(&sh, last + 1);
+		c.end_frame(sh, last + 1);
 		assert!(c.cache.is_empty(), "unsampled, it returns to the pool");
 		assert_eq!(c.pool.iter().flatten().count(), 1, "alive, not expired at once");
 		assert_eq!(sh.recycler.len(), 0);

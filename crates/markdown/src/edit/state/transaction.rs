@@ -1,5 +1,5 @@
 //! Transactions: a transform plus selection, stored marks and metadata
-//! (ProseMirror's `transaction.ts`).
+//! (`ProseMirror`'s `transaction.ts`).
 
 use std::{
 	cell::Cell,
@@ -42,7 +42,7 @@ pub enum UiEvent {
 	Drop,
 }
 
-/// Metadata a transaction carries (ProseMirror's string-keyed
+/// Metadata a transaction carries (`ProseMirror`'s string-keyed
 /// meta, typed).
 #[derive(Clone, Debug, Default)]
 pub struct Meta {

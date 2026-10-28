@@ -692,7 +692,7 @@ pub fn insert_table(
 }
 
 /// Where the selection's head is in a table cell: its resolved position
-/// and the cell's depth (ProseMirror tables' `selectionCell`).
+/// and the cell's depth (`ProseMirror` tables' `selectionCell`).
 fn head_cell(cx: &Cx<'_>) -> Option<(ResolvedPos, usize)> {
 	let rh = cx.tr.doc().resolve(cx.selection().head());
 	let d = (2..=rh.depth())

@@ -78,7 +78,7 @@ impl Cx<'_> {
 
 	/// Whether the caret is at the end of its textblock in direction `dir`
 	/// per the layout; `None` without a layout (commands then fall back
-	/// to positions, as ProseMirror's do without a view).
+	/// to positions, as `ProseMirror`'s do without a view).
 	pub fn end_of_textblock(&self, dir: Dir) -> Option<bool> {
 		self
 			.layout

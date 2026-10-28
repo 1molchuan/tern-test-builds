@@ -112,10 +112,11 @@ pub struct Files {
 	pasted:      Option<stencil_window::Image>,
 }
 
-/// Pastes clipboard `image` (a paste without text) into the focused
-/// rendered Markdown view: the view takes the paste and asks for the image
+/// Pastes clipboard `image` into the focused rendered Markdown view.
+///
+/// The view takes the paste (a paste without text) and asks for the image
 /// ([`EditorHost::paste_image`]), which is saved beside the document and
-/// inserted. Whether such a view has focus.
+/// inserted. Returns whether such a view has focus.
 pub fn paste_markdown_image(app: &mut Tern, image: stencil_window::Image) -> bool {
 	let Some(id) = app.session.focus_id() else {
 		return false;
@@ -1167,7 +1168,6 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if first || d.text.is_none() {
 				let mut file_meta = FileMeta::new(meta.path.clone(), kind, size, meta.text, meta.lossy);
 				file_meta.read_only.clone_from(&d.read_only);
-				let waker = waker.clone();
 				d.text = Some(Rc::new(RefCell::new(Document::new(Rope::new(), file_meta, &waker))));
 				d.load = Load::Loading { done: 0, total: size };
 			} else if let Some(text) = &d.text {

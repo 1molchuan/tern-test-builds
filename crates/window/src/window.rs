@@ -1114,7 +1114,11 @@ impl<D: Doc> DocWindow<D> {
 		self.present(host, web, now);
 		sample.web = web;
 		sample.gfx = self.renderer.frame_timings();
-		self.record(host, sample, at, more);
+		self.record(sample, at, more);
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.perf.frames() == 1 {
+			host.proxy().wake();
+		}
 		if next {
 			host.request_frame();
 		}
@@ -1123,16 +1127,11 @@ impl<D: Doc> DocWindow<D> {
 	/// Records a presented frame's `sample` for the perf summary and the
 	/// devtools: `at` is the host time (s) of the refresh it was drawn in,
 	/// `more` whether it asked for the next.
-	fn record(&mut self, host: &mut Host, sample: perf::Sample, at: f64, more: bool) {
+	fn record(&mut self, sample: perf::Sample, at: f64, more: bool) {
 		let gpu = self.renderer.take_gpu_times();
 		#[cfg(not(target_arch = "wasm32"))]
 		self.devtools_frame(&sample, gpu.last().copied());
 		self.perf.record(sample, &gpu, Some(at), more);
-		// The launch is interactive at the run loop's next turn.
-		#[cfg(not(target_arch = "wasm32"))]
-		if self.perf.frames() == 1 {
-			host.proxy().wake();
-		}
 	}
 
 	/// Dispatches the pointer move held back by [`PlatformApp::event`], if
@@ -1613,7 +1612,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			host.request_frame_when_presentable();
 			self.held = Some(Held { sample, at: time.now, more, next, web, now });
 		} else if drawn {
-			self.record(host, sample, time.now, more);
+			self.record(sample, time.now, more);
+			// The launch is interactive at the run loop's next turn.
+			#[cfg(not(target_arch = "wasm32"))]
+			if self.perf.frames() == 1 {
+				host.proxy().wake();
+			}
 		} else {
 			self.perf.idle(more, Some(time.now));
 		}

@@ -1,5 +1,5 @@
 //! Structural edits: lifting, wrapping, changing block types, splitting
-//! and joining, and finding where they apply (ProseMirror's
+//! and joining, and finding where they apply (`ProseMirror`'s
 //! `structure.ts`).
 
 use super::{

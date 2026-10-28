@@ -436,13 +436,14 @@ pub const AGENT: Agent = Agent::new("daemon", &["daemon"]);
 /// bundles it.
 pub const LOGIN: Agent = Agent::login("login", &["daemon", "--login"]);
 
-/// Where the daemon listens: `$TERN_DAEMON_SOCKET`, else `daemon.sock` in
-/// `$XDG_RUNTIME_DIR/tern` when set, else in the settings directory; on
-/// Windows the pipe `\\.\pipe\tern-%USERNAME%`, and `…-admin` for an
-/// elevated process (Run as administrator), whose daemon's programs run
-/// elevated too and which keeps its state apart
-/// (`tern-%USERNAME%-admin.state`); the two never attach to each other's
-/// daemon.
+/// Where the daemon listens.
+///
+/// `$TERN_DAEMON_SOCKET`, else `daemon.sock` in `$XDG_RUNTIME_DIR/tern` when
+/// set, else in the settings directory. On Windows the pipe
+/// `\\.\pipe\tern-%USERNAME%`, and `…-admin` for an elevated process (Run as
+/// administrator), whose daemon's programs run elevated too and which keeps
+/// its state apart (`tern-%USERNAME%-admin.state`); the two never attach to
+/// each other's daemon.
 pub fn socket_path() -> Option<PathBuf> {
 	let env = Env::current();
 	let path = socket_path_in(env)?;

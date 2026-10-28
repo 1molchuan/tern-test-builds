@@ -506,7 +506,7 @@ impl PartialEq for Node {
 impl Eq for Node {}
 
 impl fmt::Debug for Node {
-	/// ProseMirror's notation: `paragraph("a", strong("b"))`.
+	/// `ProseMirror`'s notation: `paragraph("a", strong("b"))`.
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		for m in &self.0.marks {
 			write!(f, "{}(", m.kind.name())?;

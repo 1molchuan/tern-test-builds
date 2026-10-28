@@ -269,7 +269,7 @@ impl Surface {
 	/// system decorations. Rendering retains the document's pixel density,
 	/// clears the surrounding pixels, and clips the final blit to this
 	/// rectangle. A zero extent skips presentation.
-	pub fn set_content_rect(&mut self, rect: [u32; 4]) {
+	pub const fn set_content_rect(&mut self, rect: [u32; 4]) {
 		self.content = Some(rect);
 	}
 

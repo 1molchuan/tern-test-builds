@@ -69,10 +69,11 @@ pub fn acp_var(agents: &agents::AgentSettings) -> (String, String) {
 	(String::from(ACP_ENV), String::from(value))
 }
 
-/// A new pane's [`EXE_ENV`], [`LENSES_ENV`] and [`COMPLETE_ENV`]: this
-/// executable (empty when the system can't say), then `1` when on, empty
-/// when off, so a pane never inherits them from the Tern pane this process (a
-/// window, the daemon) was started in.
+/// Environment variables for a new pane: [`EXE_ENV`], [`LENSES_ENV`] and [`COMPLETE_ENV`].
+///
+/// The executable is empty when the system can't say; the flags are `1` when on and empty
+/// when off, so a pane never inherits them from the Tern pane this process (a window, the
+/// daemon) was started in.
 pub fn pane_vars(lenses: bool, complete: bool) -> [(String, String); 3] {
 	let flag = |on: bool| String::from(if on { "1" } else { "" });
 	[

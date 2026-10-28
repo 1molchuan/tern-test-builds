@@ -1209,6 +1209,7 @@ impl Session {
 	}
 
 	/// Whether the window has installed its wake.
+	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) const fn wake_ready(&self) -> bool {
 		self.wake_ready
 	}

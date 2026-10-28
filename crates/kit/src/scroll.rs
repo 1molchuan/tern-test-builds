@@ -157,10 +157,11 @@ impl Pan {
 	}
 }
 
-/// A finger's flick coasting on after it lifted ([`Pan::lift`]), slowing by
-/// [`FLING_DECAY`] per ms as a scroll container's momentum does, until
-/// slower than [`FLING_STOP`]; the view also stops it at an end, a press or
-/// the wheel.
+/// A finger's flick coasting on after it lifted ([`Pan::lift`]).
+///
+/// It slows by [`FLING_DECAY`] per ms as a scroll container's momentum does,
+/// until slower than [`FLING_STOP`]; the view also stops it at an end, a press
+/// or the wheel.
 #[derive(Clone, Copy, Debug)]
 pub struct Flick {
 	/// Velocity (px per ms, scroll-delta convention).

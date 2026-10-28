@@ -1,5 +1,5 @@
 //! Selections: a text range, a selected node, the whole document, or a gap
-//! cursor (ProseMirror's `selection.ts` and `prosemirror-gapcursor`).
+//! cursor (`ProseMirror`'s `selection.ts` and `prosemirror-gapcursor`).
 //!
 //! A selection is plain positions; methods that need more take the
 //! document they point into.
@@ -114,7 +114,7 @@ impl Selection {
 	}
 
 	/// The caret's position when this is an empty text selection
-	/// (ProseMirror's `$cursor`).
+	/// (`ProseMirror`'s `$cursor`).
 	pub const fn cursor(&self) -> Option<usize> {
 		match *self {
 			Self::Text { anchor, head } if anchor == head => Some(head),

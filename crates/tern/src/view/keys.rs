@@ -696,7 +696,7 @@ pub fn back(app: &mut Tern) -> bool {
 }
 
 /// These overlays own their keys, including Escape, before the keymap.
-fn local_keys(app: &Tern) -> bool {
+const fn local_keys(app: &Tern) -> bool {
 	palette::is_open(app)
 		|| super::theme_picker::is_open(app)
 		|| super::picker::is_open(app)

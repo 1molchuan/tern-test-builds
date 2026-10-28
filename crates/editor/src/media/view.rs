@@ -36,11 +36,11 @@ const NOT_LOCAL: &str = "No local copy of this file to open";
 /// What a [`MediaView`] shows.
 #[derive(Clone, Copy, Debug)]
 pub enum Media<'a> {
-	/// A raster image's or SVG document's encoded bytes (ImageView).
+	/// A raster image's or SVG document's encoded bytes (`ImageView`).
 	Picture(&'a Arc<[u8]>),
-	/// A 3D model file's bytes, gzip ones too (ModelView).
+	/// A 3D model file's bytes, gzip ones too (`ModelView`).
 	Model(&'a Arc<[u8]>),
-	/// A PDF, video or audio file at this path on this machine (ExternalView,
+	/// A PDF, video or audio file at this path on this machine (`ExternalView`,
 	/// the platform's reader/player).
 	External(&'a Path),
 	/// Nothing to draw: a card with `icon`, `title` and `detail` (binary, too
@@ -94,7 +94,7 @@ pub enum MediaFacts {
 
 /// Which of a [`MediaView`]'s views shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Shown {
+pub enum Shown {
 	/// None: the host shows something else.
 	#[default]
 	None,
@@ -560,7 +560,7 @@ impl MediaView {
 	}
 
 	/// The image view while it shows (the one [`tick`] ticks).
-	fn ticking<'a>(view: &'a mut &mut Self) -> Option<&'a mut ImageView> {
+	fn ticking(view: &mut Self) -> Option<&mut ImageView> {
 		if view.shown == Shown::Picture {
 			view.image.as_mut()
 		} else {
@@ -584,5 +584,5 @@ pub fn tick<A: EditorHost>(ui: &mut Ui<A>, views: &mut [&mut MediaView], now: f6
 	for view in views.iter_mut() {
 		more |= view.tick_own(ui, now);
 	}
-	more | link::tick_by(ui, views, now, MediaView::ticking)
+	more | link::tick_by(ui, views, now, |view| MediaView::ticking(&mut **view))
 }

@@ -1535,8 +1535,13 @@ impl Canvas {
 		if c.m != translation.to_cols_array() {
 			return false;
 		}
+		let span = |r: [f32; 4], a: usize| (r[a], r[a] + r[a + 2]);
 		let contains = |outer: [f32; 4], inner: [f32; 4]| {
-			(0..2).all(|a| outer[a] <= inner[a] && outer[a] + outer[a + 2] >= inner[a] + inner[a + 2])
+			(0..2).all(|a| {
+				let (o_lo, o_hi) = span(outer, a);
+				let (i_lo, i_hi) = span(inner, a);
+				o_lo <= i_lo && o_hi >= i_hi
+			})
 		};
 		if !contains(c.quad, c.src) {
 			return false;

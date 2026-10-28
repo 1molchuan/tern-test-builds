@@ -349,12 +349,12 @@ impl Session {
 		}
 		let mut changed = false;
 		for (id, values) in self.prompts.drain() {
-			if let Some(term) = self
+			let pane_term = self
 				.panes
 				.iter_mut()
 				.find(|p| p.id == id)
-				.and_then(|p| p.term.as_mut())
-			{
+				.and_then(|p| p.term.as_mut());
+			if let Some(term) = pane_term {
 				term.screen_mut().set_prompt_values(values);
 				changed = true;
 			}

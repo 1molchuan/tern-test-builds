@@ -263,7 +263,7 @@ struct Worker {
 #[cfg(target_arch = "wasm32")]
 impl Worker {
 	/// An empty queue.
-	fn new() -> Self {
+	const fn new() -> Self {
 		Self { queued: VecDeque::new() }
 	}
 

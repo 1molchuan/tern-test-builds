@@ -160,9 +160,10 @@ pub const RESTART_LEVEL: u32 = 39;
 pub const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 /// The first level whose daemons read stored files for a window's git
-/// sessions (`stencil_git::worker::Job::Blob`) and send a diff's media
-/// sides with their bytes (older ones send image sides only, binaries
-/// sized).
+/// sessions.
+///
+/// They send a diff's media sides with their bytes (`stencil_git::worker::Job::Blob`);
+/// older ones send image sides only, binaries sized.
 pub const GIT_BLOB_LEVEL: u32 = 36;
 
 /// The first level whose daemons start a pane under its tab's resource
@@ -780,6 +781,7 @@ impl Events {
 
 	/// Every name [`Self::named`] takes, `all` first (`tern events
 	/// --filter` completes them).
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	pub(crate) fn names() -> impl Iterator<Item = &'static str> {
 		std::iter::once(Self::ALL_NAME).chain(Self::NAMED.iter().map(|(name, _)| *name))
 	}

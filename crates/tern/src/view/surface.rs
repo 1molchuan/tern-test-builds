@@ -1004,10 +1004,11 @@ pub struct Planned {
 	pub fit: Fit,
 }
 
-/// [`fit`]'s first half: reserves the views' edge of the pane and fits its
-/// grid to its element (`live`: its program still runs; an exited one's
-/// transcript keeps its size). The host gives the terminal the planned size
-/// ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
+/// [`fit`]'s first half: reserves the views' edge and fits the grid.
+///
+/// The grid fits its element (`live`: its program still runs; an exited
+/// one's transcript keeps its size). The host gives the terminal the planned
+/// size ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
 pub fn plan(
 	ui: &mut Ui<Tern>,
 	grid: &mut Grid,

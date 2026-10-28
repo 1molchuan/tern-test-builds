@@ -1,7 +1,8 @@
-//! Markdown text ↔ document tree: [`parse`] reads a file into a [`Node`]
-//! tree (with the span of every top-level block), [`write()`] writes a tree
-//! back, keeping each block's markup and escaping only what would read back
-//! differently.
+//! Markdown text ↔ document tree.
+//!
+//! [`parse`] reads a file into a [`Node`] tree (with the span of every
+//! top-level block), and [`write()`] writes a tree back, keeping each block's
+//! markup and escaping only what would read back differently.
 //!
 //! The file stays the source of truth on disk: syncing a transaction
 //! re-writes only the touched top-level blocks ([`write_blocks`]) and keeps

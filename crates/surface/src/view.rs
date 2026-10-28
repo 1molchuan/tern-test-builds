@@ -2557,12 +2557,13 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				let at = row.iter().position(|(n, _)| *n == id);
 				let (images, at) = match at {
 					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
-					None => match zoomed(node) {
-						Some((_, z)) => (vec![z], 0),
-						None => {
+					None => {
+						if let Some((_, z)) = zoomed(node) {
+							(vec![z], 0)
+						} else {
 							send_action(cx, &id, node, &act, mods);
 							continue;
-						},
+						}
 					},
 				};
 				cx.st.out.push(Output::Zoom { images, at });

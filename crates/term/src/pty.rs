@@ -260,8 +260,9 @@ impl Link for Silent {
 #[cfg(not(target_arch = "wasm32"))]
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
-/// Program output waiting to be parsed by a [`Terminal::remote`] terminal:
-/// the thread receiving it pushes, then wakes the UI, which pumps; or, for a
+/// Program output waiting to be parsed by a [`Terminal::remote`] terminal.
+///
+/// The thread receiving it pushes, then wakes the UI, which pumps; or, for a
 /// terminal parsing in the background ([`Terminal::parse_in_background`]),
 /// the push starts its job.
 #[derive(Clone, Debug, Default)]
@@ -322,12 +323,16 @@ impl Inbox {
 	/// ([`Terminal::parse_in_background`]): its job wakes the owner once it
 	/// parsed what was pushed, so whoever pushes need not.
 	#[must_use]
+	#[cfg(not(target_arch = "wasm32"))]
 	pub fn parses_in_background(&self) -> bool {
-		#[cfg(not(target_arch = "wasm32"))]
-		let background = self.job.lock().strong_count() > 0;
-		#[cfg(target_arch = "wasm32")]
-		let background = false;
-		background
+		self.job.lock().strong_count() > 0
+	}
+
+	/// Never parses in the background on wasm: there is no job to hold.
+	#[must_use]
+	#[cfg(target_arch = "wasm32")]
+	pub const fn parses_in_background(&self) -> bool {
+		false
 	}
 
 	/// Whether output or a blob waits here.

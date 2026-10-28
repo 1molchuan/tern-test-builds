@@ -1850,10 +1850,11 @@ pub fn assisted(app: &Tern) -> bool {
 			.all(|v| !v.complete.asking() && !v.tip.asking() && !v.help.busy())
 }
 
-/// The editor id of cell `key` of block `block` (`(0b11 << 62) | key <<
-/// 40 | index`, the block by its index,
-/// [`crate::view::editor_block_index`], as its pane id may not fit): the
-/// `EditorHost` callbacks carry only an id.
+/// The editor id of cell `key` of block `block`.
+///
+/// The id is `(0b11 << 62) | key << 40 | index`, with the block given by its
+/// index ([`crate::view::editor_block_index`]), as its pane id may not fit.
+/// The `EditorHost` callbacks carry only an id.
 pub fn code_id(block: u64, key: u32) -> u64 {
 	(0b11 << 62)
 		| (u64::from(key % CODE_KEYS) << CODE_BLOCK_BITS)

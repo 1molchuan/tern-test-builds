@@ -1034,7 +1034,7 @@ pub fn set_text_selection(from: usize, to: usize) -> impl Fn(&mut Cx<'_>) -> boo
 }
 
 /// Selects the node after `pos` (clamped to the document). Fails when no node
-/// follows (ProseMirror throws).
+/// follows (`ProseMirror` throws).
 pub fn set_node_selection(pos: usize) -> impl Fn(&mut Cx<'_>) -> bool {
 	move |cx| {
 		let doc = cx.doc();

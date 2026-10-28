@@ -97,9 +97,12 @@ impl Session {
 			let mirrors = view
 				.mirrors
 				.iter()
-				.map(|&id| match old.iter().position(|m| m.id == id) {
-					Some(at) => old.swap_remove(at),
-					None => Mirror { id, term: daemon.take_terminal(hosts::native(id), config.clone()) },
+				.map(|&id| {
+					let found = old.iter().position(|m| m.id == id);
+					match found {
+						Some(at) => old.swap_remove(at),
+						None => Mirror { id, term: daemon.take_terminal(hosts::native(id), config.clone()) },
+					}
 				})
 				.collect();
 			p.tmux = Some(Tmux { view, mirrors });

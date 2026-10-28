@@ -1,4 +1,4 @@
-//! Position mapping through steps (ProseMirror's `map.ts`).
+//! Position mapping through steps (`ProseMirror`'s `map.ts`).
 
 use std::sync::Arc;
 
@@ -130,7 +130,7 @@ impl StepMap {
 		(self.ranges[r.index * 3] as isize + diff) as usize + r.offset
 	}
 
-	/// Maps `pos` (ProseMirror's `_map`).
+	/// Maps `pos` (`ProseMirror`'s `_map`).
 	fn map_inner(&self, pos: usize, assoc: i8) -> MapResult {
 		let mut diff: isize = 0;
 		let (old_i, new_i) = self.indices();
@@ -336,7 +336,7 @@ impl Mapping {
 		self.to = n;
 	}
 
-	/// Maps with mirror recovery (ProseMirror's `_map`).
+	/// Maps with mirror recovery (`ProseMirror`'s `_map`).
 	fn map_inner(&self, mut pos: usize, assoc: i8) -> MapResult {
 		let mut del_info = 0;
 		let mut i = self.from;

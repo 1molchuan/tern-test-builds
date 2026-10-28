@@ -58,7 +58,7 @@ pub fn threads() -> usize {
 /// others in the user pool (whoever decodes waits for the image). The first
 /// error, a band that panicked included.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn in_bands<J: Send>(
+pub fn in_bands<J: Send>(
 	jobs: Vec<J>,
 	band: &(impl Fn(J) -> Result<(), Error> + Sync),
 ) -> Result<(), Error> {
@@ -84,13 +84,8 @@ pub(crate) fn in_bands<J: Send>(
 /// Runs `band` on each of `jobs` in turn (wasm32 has no threads). The first
 /// error.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn in_bands<J>(
-	jobs: Vec<J>,
-	band: &impl Fn(J) -> Result<(), Error>,
-) -> Result<(), Error> {
-	jobs
-		.into_iter()
-		.fold(Ok(()), |result, job| result.and(band(job)))
+pub fn in_bands<J>(jobs: Vec<J>, band: &impl Fn(J) -> Result<(), Error>) -> Result<(), Error> {
+	jobs.into_iter().try_fold((), |(), job| band(job))
 }
 
 /// An image decoded at `1 / 2^shift` of its size on each axis.

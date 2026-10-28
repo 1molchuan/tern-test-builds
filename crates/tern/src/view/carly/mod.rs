@@ -516,7 +516,11 @@ pub fn set_wake(app: &mut Tern, wake: Wake) {
 	if app.session.ephemeral() || app.carly.brain.is_some() {
 		return;
 	}
-	app.carly.brain = brain(app, wake);
+	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+	let brain = brain(app, wake);
+	#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+	let brain = Some(brain(app, wake));
+	app.carly.brain = brain;
 	tasks::reload(app);
 	configure(app);
 }
@@ -541,9 +545,9 @@ fn home(app: &Tern) -> Option<crate::session::hosts::HostId> {
 /// Where Carly thinks: in this process when her host is this machine,
 /// else on her host's daemon; `None` without the folders an in-process
 /// Carly keeps her state in.
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 	let home = home(app);
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	if home.is_some_and(crate::session::hosts::on_this_machine) {
 		let mut agent = agent(app)?;
 		agent.set_wake(wake);
@@ -551,6 +555,13 @@ fn brain(app: &Tern, wake: Wake) -> Option<Brain> {
 	}
 	drop(wake);
 	Some(Brain::Host(HostBrain::new(home, opening(app))))
+}
+
+/// Without an in-process Carly every window is hosted, so there is always a brain.
+#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
+fn brain(app: &Tern, wake: Wake) -> Brain {
+	drop(wake);
+	Brain::Host(HostBrain::new(home(app), opening(app)))
 }
 
 /// How this window opens a hosted Carly: its model, its build's guide and
@@ -998,12 +1009,12 @@ fn apply(app: &mut Tern, event: Event) {
 			}
 		},
 		Event::Started(Origin::User | Origin::Action) => {
-			if let Some(turn) = app
+			let turn = app
 				.carly
 				.turns
 				.iter_mut()
-				.find(|t| t.kind == Kind::Asked && !t.started && !t.done)
-			{
+				.find(|t| t.kind == Kind::Asked && !t.started && !t.done);
+			if let Some(turn) = turn {
 				turn.started = true;
 				turn.touch();
 			}
@@ -1043,12 +1054,12 @@ fn apply(app: &mut Tern, event: Event) {
 		Event::Dropped(_, why) => {
 			// Dropped prompts come newest first: each is the newest question
 			// still waiting, never the one under way.
-			if let Some(at) = app
+			let at = app
 				.carly
 				.turns
 				.iter()
-				.rposition(|t| t.kind == Kind::Asked && !t.started && !t.done)
-			{
+				.rposition(|t| t.kind == Kind::Asked && !t.started && !t.done);
+			if let Some(at) = at {
 				end(app, at, true, String::new(), Some(why));
 			}
 		},
@@ -1271,12 +1282,12 @@ fn settle_task(
 	}
 	tasks::finished(app, id, text, error.as_deref());
 	let quiet = error.is_none() && stencil_carly::heartbeat::is_ack(text);
-	if let Some(turn) = app
+	let turn = app
 		.carly
 		.turns
 		.iter_mut()
-		.find(|t| t.task == Some(id) && !t.done)
-	{
+		.find(|t| t.task == Some(id) && !t.done);
+	if let Some(turn) = turn {
 		turn.reply = if quiet {
 			String::new()
 		} else {

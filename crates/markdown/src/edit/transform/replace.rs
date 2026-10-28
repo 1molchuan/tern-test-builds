@@ -1,5 +1,5 @@
 //! Fitting a slice into a gap of a document, and the range-level replace
-//! and delete operations built on it (ProseMirror's `replace.ts`).
+//! and delete operations built on it (`ProseMirror`'s `replace.ts`).
 
 use smallvec::SmallVec;
 

@@ -29,8 +29,8 @@
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::{cmp::Ordering, sync::Arc, time::Duration};
-use std::{collections::HashMap, thread};
+use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
+use std::collections::HashMap;
 
 use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
@@ -339,7 +339,10 @@ pub struct SavedPane {
 }
 
 /// Whether a count is zero (serde skips writing it).
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+#[cfg_attr(
+	not(target_arch = "wasm32"),
+	expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")
+)]
 const fn is_zero(n: &u64) -> bool {
 	*n == 0
 }
@@ -1583,12 +1586,12 @@ impl Session {
 					// The link came back: the daemon re-sent the screen.
 					if self.mirror_host(tag(pane)).is_some() {
 						let term = daemon.take_terminal(pane, config.clone());
-						if let Some(mirror) = self
+						let mirror = self
 							.panes
 							.iter_mut()
 							.filter_map(|p| p.tmux.as_mut())
-							.find_map(|t| t.mirror_mut(tag(pane)))
-						{
+							.find_map(|t| t.mirror_mut(tag(pane)));
+						if let Some(mirror) = mirror {
 							mirror.term = term;
 						}
 					} else if let Some(term) = daemon.take_terminal(pane, config.clone())

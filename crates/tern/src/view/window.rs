@@ -770,13 +770,20 @@ impl Doc for Tern {
 	}
 
 	fn sync(&mut self, host: &mut Host) {
+		self.turn(host);
+		// The turn is over, whatever it last looked at: panes parsing in the
+		// background parse on.
+		self.session.release_screens();
+	}
+
+	fn turn(&mut self, host: &mut Host) {
 		let _span = tracing::trace_span!("view_sync").entered();
-		'turn: {
+		{
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if std::mem::take(&mut self.close_window) {
 				keep_place(self, host);
 				host.close();
-				break 'turn;
+				return;
 			}
 			// The key row rides the keyboard only while a terminal's cells
 			// have the keys (`softkeys`). The window runs to the screen's foot,
@@ -876,7 +883,7 @@ impl Doc for Tern {
 			super::clawdi::sync(self, host);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if super::csd::apply(self, host) {
-				break 'turn;
+				return;
 			}
 			// Each window quits once: the host may still deliver events (each
 			// syncing again) while its window goes away, and a second pass would
@@ -900,9 +907,6 @@ impl Doc for Tern {
 				Quit::App => host.quit(),
 			}
 		}
-		// The turn is over, whatever it last looked at: panes parsing in the
-		// background parse on.
-		self.session.release_screens();
 	}
 
 	fn system(&mut self) -> Option<&mut System> {

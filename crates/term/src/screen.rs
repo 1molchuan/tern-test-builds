@@ -1079,7 +1079,9 @@ impl Screen {
 		// Rewrapped narrower, the scrollback can hold more rows than its cap.
 		self.trim_history();
 		// The reflow leaves its rows unpadded; the grid's take the full width.
-		main_grid.iter_mut().for_each(|line| line.pad(cols));
+		for line in &mut main_grid {
+			line.pad(cols);
+		}
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
 		// A tracked row of the reflow is a row of the whole stream: the grid's
 		// rows start at `grid_start`.

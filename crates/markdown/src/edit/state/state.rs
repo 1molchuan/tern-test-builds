@@ -1,4 +1,4 @@
-//! The editor state and applying transactions (ProseMirror's `state.ts`,
+//! The editor state and applying transactions (`ProseMirror`'s `state.ts`,
 //! with the clear-document rule and input-rule state built in).
 
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use crate::edit::{
 };
 
 /// A hook that may append a transaction after others were applied
-/// (ProseMirror's `appendTransaction`): it gets the transactions it has not
+/// (`ProseMirror`'s `appendTransaction`): it gets the transactions it has not
 /// seen yet, the state before them and the state after.
 pub type AppendHook = fn(&[Transaction], &EditorState, &EditorState) -> Option<Transaction>;
 

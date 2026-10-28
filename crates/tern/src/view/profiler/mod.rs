@@ -797,11 +797,11 @@ pub fn stop(app: &mut Tern, id: u64) {
 	if let Some(hosted) = app.profiles.hosted.get(&id) {
 		hosted.session.stop();
 		app.render();
-		return;
-	}
-	#[cfg(not(target_arch = "wasm32"))]
-	if app.profiles.live.stop(id) {
-		app.render();
+	} else {
+		#[cfg(not(target_arch = "wasm32"))]
+		if app.profiles.live.stop(id) {
+			app.render();
+		}
 	}
 }
 

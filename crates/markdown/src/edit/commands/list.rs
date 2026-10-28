@@ -7,7 +7,7 @@
 //! (`extension-list/src/keymap/listHelpers/*` and the branching-list
 //! Delete of `extension-list/src/helpers/*`).
 //!
-//! The item type is always [`NodeType::ListItem`], so ProseMirror's and
+//! The item type is always [`NodeType::ListItem`], so `ProseMirror`'s and
 //! Tiptap's item-type parameters are gone. A to-do (Tiptap's `taskItem`) is
 //! a list item whose [`Attrs::ListItem`] `checked` is set (GFM's `- [ ]`);
 //! a task list (Tiptap's `taskList`) is a bullet list whose items all have
@@ -84,7 +84,7 @@ fn splittable(marks: &MarkSet) -> MarkSet {
 
 /// The marks a split or toggle carries over: the stored marks, else the
 /// marks at the selection's start unless its end is at the start of its
-/// block (ProseMirror's `storedMarks || ($to.parentOffset &&
+/// block (`ProseMirror`'s `storedMarks || ($to.parentOffset &&
 /// $from.marks())`).
 fn carried_marks(tr: &Transaction, rf: &ResolvedPos, rt: &ResolvedPos) -> Option<MarkSet> {
 	tr.stored_marks()
@@ -214,7 +214,7 @@ fn do_wrap_in_list(
 
 /// Splits the list item around the selection (deleting the selection
 /// first): Enter in a list item. Tiptap's `splitListItem`
-/// (`core/src/commands/splitListItem.ts`), ProseMirror's with Tiptap's
+/// (`core/src/commands/splitListItem.ts`), `ProseMirror`'s with Tiptap's
 /// changes:
 /// - the new item gets the split item's attributes through
 ///   [`core::get_splitted_attributes`] (a to-do's box starts unchecked), or
@@ -408,7 +408,7 @@ fn item_range(doc: &Node, sel: Selection) -> Option<NodeRange> {
 /// Lifts the list items around the selection out of their list: into the
 /// outer list when nested, else out of the list altogether (Shift-Tab).
 ///
-/// When dry, it reports whether the lift succeeds (ProseMirror answers
+/// When dry, it reports whether the lift succeeds (`ProseMirror` answers
 /// true whenever there are items to lift).
 pub fn lift_list_item(cx: &mut Cx<'_>) -> bool {
 	let doc = cx.doc();

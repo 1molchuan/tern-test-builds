@@ -39,6 +39,7 @@ use stencil_plugins::{
 	catalog::Catalog,
 	lens::{Lenses, Rules},
 };
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Wake;
 use web_time::Instant;
 
