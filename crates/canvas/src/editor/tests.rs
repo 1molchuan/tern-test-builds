@@ -1350,12 +1350,17 @@ fn a_mouse_wheel_notch_scrolls_forty_px_and_shift_turns_it_sideways() {
 			t += 8.0;
 		}
 	};
+	let near = |ed: &Editor, x: f64, y: f64| (ed.camera().origin - DVec2::new(x, y)).length() < 1e-9;
 	ed.wheel(DVec2::new(300.0, 300.0), DVec2::new(0.0, 40.0), false, NONE, 0.0);
 	settle(&mut ed, 0.0);
-	assert_eq!(ed.camera().origin, DVec2::new(0.0, 40.0));
+	assert!(near(&ed, 0.0, 40.0), "{}", ed.camera().origin);
 	ed.wheel(DVec2::new(300.0, 300.0), DVec2::new(0.0, 40.0), false, SHIFT, 500.0);
 	settle(&mut ed, 500.0);
-	assert_eq!(ed.camera().origin, DVec2::new(40.0, 40.0));
+	assert!(near(&ed, 40.0, 40.0), "{}", ed.camera().origin);
+	// ⌥ zooms, as ⌘ and ⌃ do.
+	ed.wheel(DVec2::new(300.0, 300.0), DVec2::new(0.0, -40.0), false, ALT, 1000.0);
+	settle(&mut ed, 1000.0);
+	assert!(ed.camera().zoom > 1.1, "{}", ed.camera().zoom);
 }
 
 #[test]

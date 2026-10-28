@@ -43,7 +43,7 @@ pub use self::{
 	script::{Batch, End, Make, ScriptError},
 };
 use crate::{
-	camera::Camera,
+	camera::{Camera, Scrolling},
 	doc::{Doc, History},
 	freeform::Import,
 	geom::Rect,
@@ -738,11 +738,12 @@ impl Editor {
 
 	/// A wheel or trackpad scroll at view point `at` (`delta` in view px, a
 	/// mouse wheel's lines already counted as px): pans, sideways for a
-	/// vertical wheel turned with Shift; with ⌘ or ⌃ (or a pinch the host
-	/// reports as a wheel) zooms about `at`.
+	/// vertical wheel turned with Shift; with ⌘, ⌃ or ⌥ (or a pinch the host
+	/// reports as a wheel) zooms about `at`. Mouse-wheel notches glide in
+	/// when [`Scrolling::smooth`].
 	pub fn wheel(&mut self, at: DVec2, delta: DVec2, precise: bool, mods: Modifiers, time: f64) {
 		self.core.now = time;
-		let zoom = mods.meta || mods.ctrl;
+		let zoom = mods.meta || mods.ctrl || mods.alt;
 		// macOS turns Shift+wheel sideways itself; elsewhere it arrives
 		// vertical.
 		let delta = if mods.shift && !zoom && delta.x == 0.0 {
@@ -781,11 +782,20 @@ impl Editor {
 		self.sync();
 	}
 
+	/// Takes the user's scrolling preferences: whether mouse-wheel notches
+	/// glide and whether the view stretches past the edge of its room (hosts
+	/// pass their own, as they change).
+	pub const fn set_scrolling(&mut self, scrolling: Scrolling) {
+		self.core.motion.set_scrolling(scrolling);
+	}
+
 	/// Puts the camera at `camera` at once (zoom clamped), stopping any
 	/// glide (a host restoring a saved view). It stays there, near the
 	/// content or not, until the user moves it.
 	pub fn set_camera(&mut self, camera: Camera) {
+		let scrolling = self.core.motion.scrolling();
 		self.core.motion = crate::camera::Motion::default();
+		self.core.motion.set_scrolling(scrolling);
 		self.core.camera = Camera {
 			zoom: camera
 				.zoom

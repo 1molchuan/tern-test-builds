@@ -87,6 +87,7 @@ pub use self::{
 	menu::{MenuCommand, MenuEntry, menu_items},
 };
 use crate::{
+	camera::Scrolling,
 	editor::{Button, Clip, Command, Editor, Measure, MenuFacts, Paste, Request, StyleEdit, Tool},
 	model::{Change, Form, Snapshot},
 	render::{Frame, Renderer},
@@ -712,6 +713,10 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let ui = app.ui();
 	let origin = inner.sync_size(ui);
 	let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
+	// Scrolling as the user likes it elsewhere in the window.
+	let scrolling =
+		Scrolling { smooth: ui.smooth_scroll && !ui.reduced_motion, elastic: ui.rubber_band };
+	inner.state.borrow_mut().editor.set_scrolling(scrolling);
 	let mut full = true;
 	match ev.kind {
 		EventKind::PointerDown => {
