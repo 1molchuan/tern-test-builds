@@ -14,6 +14,7 @@ use std::{
 	io::{self, Read, Write},
 	num::{NonZeroU16, NonZeroU32},
 	sync::Arc,
+	time::Duration,
 };
 
 use bytes::Bytes;
@@ -88,13 +89,15 @@ use crate::{
 /// [`Reply::Snapshot`] as it comes ([`LATE_SNAPSHOTS`]).
 /// 38: the daemon tells a pane's live surface the size it gives the program
 /// (TSP `resize`), so windows send none ([`SURFACE_SIZE_LEVEL`]).
+/// 39: restarts ([`Request::Restart`], [`Request::Relaunches`],
+/// [`Reply::Relaunch`], [`Reply::Restart`], [`RESTART_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 38;
+pub const VERSION: u32 = 39;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -147,6 +150,14 @@ pub const SQLITE_LEVEL: u32 = 33;
 /// The first level whose daemons relay control lines to windows
 /// ([`Request::Control`]).
 pub const CONTROL_LEVEL: u32 = 34;
+
+/// The first level whose daemons restart Tern for a CLI
+/// ([`Request::Restart`]).
+pub const RESTART_LEVEL: u32 = 39;
+
+/// How long a restarting daemon waits for the windows it told to leave
+/// before it hands itself over all the same ([`Request::Restart`]).
+pub const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 /// The first level whose daemons read stored files for a window's git
 /// sessions (`stencil_git::worker::Job::Blob`) and send a diff's media
@@ -647,6 +658,21 @@ pub enum Request {
 	/// This window runs relayed control lines (right after its hello): only
 	/// windows that said so get [`Reply::ControlCall`]s.
 	Controls,
+	/// Restart Tern on this machine as it is installed now (from a
+	/// [`ClientKind::Cli`] client, [`RESTART_LEVEL`]): every local window
+	/// that said [`Request::Relaunches`] hears [`Reply::Relaunch`], and
+	/// [`Reply::Restart`] answers `id` at once. When the daemon's
+	/// executable changed on disk since it started (the answer's `kept` is
+	/// `None`), the daemon becomes that build in place once those windows
+	/// left, as [`Request::Upgrade`] does: the connection closes, or
+	/// [`Reply::Error`] answers `id` with why it could not.
+	Restart {
+		/// The question's id.
+		id: u64,
+	},
+	/// This window starts Tern again when a restart asks (right after its
+	/// hello): only windows that said so get [`Reply::Relaunch`]es.
+	Relaunches,
 	/// Pane `pane`'s mirror names blobs `ids` in its `image` nodes but
 	/// neither holds them nor finds them in the window machine's blob cache
 	/// (sent while the window was away, to another pane, or before a
@@ -1553,6 +1579,19 @@ pub enum Reply {
 		id:    u64,
 		/// The reply line (control-protocol JSON).
 		reply: String,
+	},
+	/// Tern restarts ([`Request::Restart`]): quit and start again as
+	/// installed, as Restart Tern does.
+	Relaunch,
+	/// The answer to [`Request::Restart`] `id`.
+	Restart {
+		/// The request.
+		id:      u64,
+		/// How many windows were told to start again.
+		windows: u32,
+		/// Why the daemon keeps running its build; `None`: it becomes the
+		/// build installed once those windows left.
+		kept:    Option<String>,
 	},
 }
 
@@ -2609,6 +2648,8 @@ impl From<&Request> for pb::Request {
 				Kind::ControlAnswer(request::ControlAnswer { call: *call, reply: reply.clone() })
 			},
 			Request::Controls => Kind::Controls(request::Controls {}),
+			Request::Restart { id } => Kind::Restart(request::Restart { id: *id }),
+			Request::Relaunches => Kind::Relaunches(request::Relaunches {}),
 			Request::Blobs { pane, ids } => {
 				Kind::Blobs(request::Blobs { pane: *pane, ids: ids.clone() })
 			},
@@ -2753,6 +2794,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Control(m) => Self::Control { id: m.id, line: m.line },
 			Kind::ControlAnswer(m) => Self::ControlAnswer { call: m.call, reply: m.reply },
 			Kind::Controls(_) => Self::Controls,
+			Kind::Restart(m) => Self::Restart { id: m.id },
+			Kind::Relaunches(_) => Self::Relaunches,
 			Kind::Blobs(m) => Self::Blobs { pane: m.pane, ids: m.ids },
 		})
 	}
@@ -2944,6 +2987,10 @@ impl From<&Reply> for pb::Reply {
 			Reply::Control { id, reply } => {
 				Kind::Control(reply::Control { id: *id, reply: reply.clone() })
 			},
+			Reply::Relaunch => Kind::Relaunch(reply::Relaunch {}),
+			Reply::Restart { id, windows, kept } => {
+				Kind::Restart(reply::Restart { id: *id, windows: *windows, kept: kept.clone() })
+			},
 		};
 		Self { kind: Some(kind) }
 	}
@@ -3052,6 +3099,8 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Open(m) => Self::Open { id: m.id, reply: m.reply },
 			Kind::ControlCall(m) => Self::ControlCall { call: m.call, line: m.line },
 			Kind::Control(m) => Self::Control { id: m.id, reply: m.reply },
+			Kind::Relaunch(_) => Self::Relaunch,
+			Kind::Restart(m) => Self::Restart { id: m.id, windows: m.windows, kept: m.kept },
 		})
 	}
 }
@@ -3582,6 +3631,8 @@ mod tests {
 			Request::Control { id: 4, line: String::from("tree ü") },
 			Request::ControlAnswer { call: 5, reply: String::from("{\"ok\":true}") },
 			Request::Controls,
+			Request::Restart { id: 3 },
+			Request::Relaunches,
 			Request::Blobs { pane: 7, ids: vec![String::from("ab12"), String::new()] },
 			Request::Blobs { pane: 7, ids: Vec::new() },
 			Request::TmuxWindow { pane: 7, window: 3 },
@@ -3831,6 +3882,9 @@ mod tests {
 			Reply::Open { id: 6, reply: String::from("{\"unrouted\":true}") },
 			Reply::ControlCall { call: 8, line: String::from("click #ü") },
 			Reply::Control { id: 4, reply: String::from("{\"ok\":false,\"error\":\"x\"}") },
+			Reply::Relaunch,
+			Reply::Restart { id: 5, windows: 2, kept: None },
+			Reply::Restart { id: 5, windows: 0, kept: Some(String::from("ü")) },
 		];
 		for message in replies {
 			let route = match &message {

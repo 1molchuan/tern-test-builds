@@ -346,6 +346,68 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	});
 }
 
+/// Waits until `window` hears that Tern restarts.
+fn hears_relaunch(window: &Client) {
+	eventually("the window hears the restart", || {
+		window
+			.updates()
+			.into_iter()
+			.any(|u| matches!(u, Update::Relaunch))
+			.then_some(())
+	});
+}
+
+#[test]
+fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own() {
+	let dir = tempfile::tempdir().expect("temp dir");
+	let installed = dir.path().join("tern");
+	std::fs::copy(env!("CARGO_BIN_EXE_tern"), &installed).expect("installs");
+	let socket = dir.path().join("daemon.sock");
+	let child = Command::new(&installed)
+		.args(["daemon", "--socket"])
+		.arg(&socket)
+		.env("SHELL", "/bin/sh")
+		.spawn()
+		.expect("the daemon starts");
+	let mut d = Daemon { child, socket };
+	let (window, _) = connect(&d.socket);
+	window.offer_relaunch();
+	let block = ok(&d.socket, &["new", "session", "work", "--", "sleep", "600"]);
+	let block = block.trim();
+	let program = || json_of(&d.socket, &["process", block, "--json"])["child"]["pid"].clone();
+	let running = eventually("the program runs", || Some(program()).filter(Value::is_u64));
+
+	// Nothing installed since: the window restarts, the daemon keeps its build.
+	let kept = json_of(&d.socket, &["restart", "--json"]);
+	assert_eq!(kept["windows"], 1, "{kept}");
+	assert!(kept["kept"].is_string(), "{kept}");
+	hears_relaunch(&window);
+
+	// Another build renamed into place, as an update or a reinstall does: the
+	// daemon waits for the window to leave, then becomes it in place.
+	let staged = dir.path().join("tern.new");
+	std::fs::copy(env!("CARGO_BIN_EXE_tern"), &staged).expect("stages");
+	std::fs::rename(&staged, &installed).expect("installs over it");
+	let restart = command(&d.socket, &["restart", "--json"])
+		.stdout(Stdio::piped())
+		.spawn()
+		.expect("tern runs");
+	hears_relaunch(&window);
+	window.detach();
+	let output = restart.wait_with_output().expect("tern restart ends");
+	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+	let restarted: Value = serde_json::from_slice(&output.stdout).expect("JSON");
+	assert_eq!(restarted["windows"], 1, "{restarted}");
+	assert_eq!(restarted["kept"], Value::Null, "{restarted}");
+	assert!(d.child.try_wait().expect("waits").is_none(), "the same process runs on");
+	assert_eq!(program(), running, "the program kept running");
+
+	// The new image runs what is installed: nothing to become again.
+	let again = json_of(&d.socket, &["restart", "--json"]);
+	assert_eq!(again["windows"], 0, "{again}");
+	assert!(again["kept"].is_string(), "{again}");
+}
+
 /// One frame of a window: apply what its daemon sent, then publish its
 /// structure (`Tern::poll`, then `Tern::render`); the blocks its tab shows.
 fn frame(session: &mut Session) -> Vec<u64> {

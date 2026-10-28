@@ -10,14 +10,16 @@
 use std::{
 	fmt::Write as _,
 	io::{self, Write as _},
+	path::Path,
 	process::ExitCode,
-	time::{Duration, SystemTime},
+	time::{Duration, Instant, SystemTime},
 };
 
 use serde::Serialize;
 use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
 
 use super::{
+	client::{Client, Restarted},
 	open::{self, Place, Target},
 	script::{self, Block, Created, Inspection, Launch, Move, Script, Tree},
 	wire::{self, ClientKind, Events, ProcessInfo, Until},
@@ -28,7 +30,7 @@ use crate::{
 };
 
 /// The commands, as `tern <command>`.
-const COMMANDS: [&str; 22] = [
+const COMMANDS: [&str; 23] = [
 	"ls",
 	"inspect",
 	"new",
@@ -51,11 +53,12 @@ const COMMANDS: [&str; 22] = [
 	"db",
 	"browser",
 	"plugin",
+	"restart",
 ];
 
 /// Every command's syntax, a line each (some take two), as `tern <command>
 /// --help` and a wrong call show them.
-const SYNTAX: [(&str, &str); 32] = [
+const SYNTAX: [(&str, &str); 33] = [
 	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
 	("inspect", "tern inspect [--json]                     that, every pane and every client"),
 	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
@@ -95,6 +98,7 @@ const SYNTAX: [(&str, &str); 32] = [
 	("plugin", "tern plugin link DIR | unlink ID          use a plugin where it is"),
 	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
 	("plugin", "      every verb also takes [--json] [--window KEY]"),
+	("restart", "tern restart [--json]                     Tern again, as installed now"),
 ];
 
 /// Which window's sessions a command works on.
@@ -115,7 +119,7 @@ BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
 look in one session. --json prints what a command found or did as JSON.";
 
 /// Details of the commands that have more to say than their syntax.
-const DETAILS: [(&str, &str); 8] = [
+const DETAILS: [(&str, &str); 9] = [
 	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
 	("wait", "`tern wait` exits with the program's status (124: out of time)."),
 	(
@@ -189,6 +193,16 @@ and exits 1 when a plugin fails or the directory has problems. --window
 KEY picks the window whose daemon list and reload ask; --json prints
 what a verb found or did as JSON.",
 	),
+	(
+		"restart",
+		"\
+`tern restart` restarts Tern as it is installed now: every window quits
+and opens again as Restart Tern does, its programs running on in the
+session daemon. When a build was installed over the one the daemon
+started from (an update, a reinstall), the daemon then becomes it in
+place and every program keeps running (on Windows it keeps its build).
+With no Tern running it does nothing.",
+	),
 ];
 
 /// `tern <name>`'s usage: its syntax, what its words mean and its details,
@@ -220,8 +234,8 @@ fn usage(name: &str) -> String {
 		text.push_str("\n\n");
 		text.push_str(details);
 	}
-	// The plugins directory is the machine's, not a window's.
-	if name != "plugin" {
+	// The plugins directory and restarts are the machine's, not a window's.
+	if name != "plugin" && name != "restart" {
 		text.push_str("\n\n");
 		text.push_str(WINDOW_NOTE);
 	}
@@ -853,6 +867,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				"the session daemon stopped",
 			)))
 		},
+		("restart", []) => {
+			args.allow(&[])?;
+			restart(json)
+		},
 		("plugin", ["list"]) => {
 			args.allow(&[])?;
 			let catalog = plugin::catalog(&args.window());
@@ -993,6 +1011,79 @@ fn mouse(args: &Args, action: &str, (col, row): (&str, &str)) -> Result<MouseArg
 			.map_err(|_| Fail::Usage(format!("no cell {s}")))
 	};
 	Ok((action, button, (cell(col)?, cell(row)?), mods))
+}
+
+/// How long the session daemon's new image gets to answer once a restart
+/// handed it over.
+const RESTARTED: Duration = Duration::from_secs(10);
+
+/// `tern restart`: has this machine's daemon restart Tern
+/// ([`Client::restart`]) and says what restarted, or that no Tern runs.
+fn restart(json: bool) -> Result<ExitCode, Fail> {
+	let socket = script::socket().ok_or_else(|| {
+		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+	})?;
+	let (client, welcome) = match Client::connect_as(&socket, ClientKind::Cli, "") {
+		Ok(connected) => connected,
+		Err(error)
+			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
+		{
+			if json {
+				print_json(&serde_json::json!({ "running": false }))?;
+			} else {
+				out("Tern isn't running");
+			}
+			return Ok(ExitCode::SUCCESS);
+		},
+		Err(error) => return Err(error.into()),
+	};
+	if welcome.version < wire::RESTART_LEVEL {
+		return Err(Fail::Io(io::Error::new(
+			io::ErrorKind::Unsupported,
+			"the session daemon predates `tern restart`: run Restart session daemon from Tern's \
+			 palette first",
+		)));
+	}
+	let Restarted { windows, kept } = client.restart()?;
+	if kept.is_none() {
+		reconnect(&socket)?;
+	}
+	if json {
+		print_json(&serde_json::json!({ "running": true, "windows": windows, "kept": kept }))?;
+		return Ok(ExitCode::SUCCESS);
+	}
+	let windows = match windows {
+		0 => String::from("no window to restart"),
+		1 => String::from("restarting 1 window"),
+		n => format!("restarting {n} windows"),
+	};
+	let daemon = match kept {
+		None => {
+			String::from("the session daemon runs the build installed now, every program kept running")
+		},
+		Some(why) => format!("the session daemon kept its build: {why}"),
+	};
+	out(&format!("{windows}; {daemon}"));
+	Ok(ExitCode::SUCCESS)
+}
+
+/// Waits, up to [`RESTARTED`], for the daemon's new image on `socket` to
+/// answer.
+///
+/// # Errors
+/// When it never does.
+fn reconnect(socket: &Path) -> io::Result<()> {
+	let deadline = Instant::now() + RESTARTED;
+	loop {
+		match Client::connect_as(socket, ClientKind::Cli, "") {
+			Ok(_) => return Ok(()),
+			Err(error) if Instant::now() >= deadline => {
+				let why = format!("the session daemon did not come back: {error}");
+				return Err(io::Error::new(error.kind(), why));
+			},
+			Err(_) => std::thread::sleep(Duration::from_millis(20)),
+		}
+	}
 }
 
 /// Writes `text` to standard output (a reader that went away is fine).

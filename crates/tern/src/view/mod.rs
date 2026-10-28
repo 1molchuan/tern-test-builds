@@ -951,6 +951,11 @@ impl Tern {
 			Some(_) => crate::plugins::reload(self),
 			None => {},
 		}
+		// `tern restart`: Restart Tern.
+		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+		if self.session.take_relaunch() {
+			update::relaunch(self);
+		}
 		self.wake_for_sync();
 		automation::run(self);
 		if let Some(due) = crate::plugins::poll(self) {

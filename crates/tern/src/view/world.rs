@@ -795,6 +795,11 @@ const HELP: stencil_window::Help = stencil_window::Help {
 			"script sessions from the command line, every window following live, with Tern \
 			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
 		),
+		(
+			"tern restart [--json]",
+			"restart Tern as installed now: every window opens again, and the session daemon \
+			 becomes a build installed over its own, every program running on",
+		),
 		("tern whoami [--json]", "the identity chain of the pane it runs in"),
 		(
 			"tern ctl COMMAND...",

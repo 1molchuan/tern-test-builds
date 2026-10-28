@@ -483,6 +483,19 @@ message Request {
   // This window runs relayed control lines: only windows that said so get
   // `Reply.ControlCall`s.
   message Controls {}
+  // Restart Tern on this machine as it is installed now (from a CLI client,
+  // level 39): every local window that said `Relaunches` hears
+  // `Reply.Relaunch`, and `Reply.Restart` answers at once. When the
+  // daemon's executable changed on disk since it started (the answer's
+  // `kept` unset), the daemon becomes that build in place once those
+  // windows left, as `Upgrade` does: the connection closes, or
+  // `Reply.Error` with `id` says why it could not.
+  message Restart {
+    uint64 id = 1;
+  }
+  // This window starts Tern again when a restart asks: only windows that
+  // said so get `Reply.Relaunch`s.
+  message Relaunches {}
   // Write bytes into a file on the daemon's host (level 15): offset 0
   // starts `<path>.part` afresh, later chunks continue it at `offset`,
   // `done` moves it to `path`; files are the daemon user's alone (0600).
@@ -636,6 +649,9 @@ message Request {
     Control control = 53;
     ControlAnswer control_answer = 54;
     Controls controls = 55;
+    // Level 39.
+    Restart restart = 56;
+    Relaunches relaunches = 57;
   }
   reserved 23, 29;
 }
@@ -972,6 +988,17 @@ message Reply {
     // The reply line (control-protocol JSON).
     string reply = 2;
   }
+  // Tern restarts (`Request.Restart`): quit and start again as installed,
+  // as Restart Tern does.
+  message Relaunch {}
+  // The answer to `Request.Restart`: how many windows were told to start
+  // again, and why the daemon keeps running its build (unset: it becomes
+  // the build installed once they left).
+  message Restart {
+    uint64 id = 1;
+    uint32 windows = 2;
+    optional string kept = 3;
+  }
   // The answer to `Request.Put`: the chunk is written; with `done` the
   // file is in place.
   message Put {
@@ -1168,6 +1195,9 @@ message Reply {
     // Level 34.
     ControlCall control_call = 43;
     Control control = 44;
+    // Level 39.
+    Relaunch relaunch = 45;
+    Restart restart = 46;
   }
   reserved 17, 21;
 }

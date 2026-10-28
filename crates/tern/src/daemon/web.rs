@@ -1025,9 +1025,15 @@ async fn forward(
 			Ok(Request::Hello { .. }) => return Err(broken("a browser says hello as a window")),
 			_ if !greeted => return Err(broken("a request before the hello")),
 			// A browser tab drives no pages (scripts' browser ops never go to
-			// it), runs no control lines and never stops the daemon its host
-			// runs.
-			Ok(Request::Browsers | Request::Controls | Request::Stop) => {},
+			// it), runs no control lines, and never stops or restarts the
+			// daemon its host runs.
+			Ok(
+				Request::Browsers
+				| Request::Controls
+				| Request::Stop
+				| Request::Restart { .. }
+				| Request::Relaunches,
+			) => {},
 			// Anything else, a newer protocol's message included, is the
 			// daemon's to read.
 			_ => daemon.write_all(&frame).await?,

@@ -698,6 +698,8 @@ impl Session {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.offer_controls(host, &client);
 		#[cfg(not(target_arch = "wasm32"))]
+		self.offer_relaunch(host, &client);
+		#[cfg(not(target_arch = "wasm32"))]
 		if host == LOCAL {
 			self.daemon_build = welcome.build;
 			self.daemon_version = welcome.version;
@@ -1500,6 +1502,7 @@ impl Session {
 					Update::Lost => "lost",
 					Update::BrowserCall { .. } => "browser_call",
 					Update::ControlCall { .. } => "control_call",
+					Update::Relaunch => "relaunch",
 					Update::Plugins { .. } => "plugins",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
@@ -1597,6 +1600,10 @@ impl Session {
 				},
 				#[cfg(target_arch = "wasm32")]
 				Update::ControlCall { .. } => {},
+				#[cfg(not(target_arch = "wasm32"))]
+				Update::Relaunch => self.hear_relaunch(host),
+				#[cfg(target_arch = "wasm32")]
+				Update::Relaunch => {},
 				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
 				Update::LensView { pane, block, view } => {
 					self.hear_lens_view(tag(pane), block, view);

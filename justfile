@@ -227,12 +227,13 @@ tern dir=invocation_directory() *flags:
     cargo run -p stencil-tern {{ tern_release }} -- {{ dir }} {{ flags }}
 
 # Build Tern (release) as a dev bundle and install it as /Applications/Tern.app, replacing the one
-# there; a running Tern keeps its build until it restarts. Signed as `MACOS_SIGN_IDENTITY`, default
-# your `Apple Development` certificate (`security find-identity -v -p codesigning`): macOS keys
-# privacy grants (Accessibility, Screen Recording, …) and keychain access to a signer, which outlives
-# a rebuild, but to an ad-hoc signature's hash, which does not. `MACOS_SIGN_IDENTITY=-` signs ad hoc
-# (secrets then live in files, not the keychain). It carries no build commit, so it never updates
-# itself from build.stencil.so.
+# there, then restart a running Tern into it (`tern restart`: every window opens again, and the
+# session daemon becomes the new build in place, every program running on). Signed as
+# `MACOS_SIGN_IDENTITY`, default your `Apple Development` certificate (`security find-identity -v
+# -p codesigning`): macOS keys privacy grants (Accessibility, Screen Recording, …) and keychain
+# access to a signer, which outlives a rebuild, but to an ad-hoc signature's hash, which does not.
+# `MACOS_SIGN_IDENTITY=-` signs ad hoc (secrets then live in files, not the keychain). It carries no
+# build commit, so it never updates itself from build.stencil.so.
 [group('tern')]
 [macos]
 tern-install:
@@ -247,6 +248,7 @@ tern-install:
     rm -rf /Applications/Tern.app
     ditto "$stage/Tern.app" /Applications/Tern.app
     echo "installed /Applications/Tern.app"
+    /Applications/Tern.app/Contents/MacOS/tern restart
 
 # Scenarios (crates/tern/goldens/<name>.txt) default to a standard set; shells start in `TERN_SHOT_DIR`
 # (default: the cwd), captures go to `TERN_SHOT_OUT` (default: target/shots/tern), e.g.

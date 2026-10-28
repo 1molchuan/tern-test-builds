@@ -107,6 +107,15 @@
 //! same socket. A daemon that cannot (older, on Windows, or the `exec`
 //! failed) is stopped and restored as after a crash.
 //!
+//! `tern restart` asks the daemon to
+//! [`Restart`](wire::Request::Restart) Tern: every local window that said
+//! it starts again when asked ([`Relaunches`](wire::Request::Relaunches))
+//! hears [`Relaunch`](wire::Reply::Relaunch) and quits as Restart Tern does,
+//! the Tern it starts attaching once it exited; and when the executable the
+//! daemon started from changed on disk since (an update, a reinstall), the
+//! daemon becomes that build in place as above once those windows left, or
+//! after [`wire::RESTART_WAIT`] all the same.
+//!
 //! # Protocol
 //!
 //! Frames of [`wire`] messages over the socket: each a little-endian `u32`

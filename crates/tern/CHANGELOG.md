@@ -15,7 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Custom themes without omp**: drop a theme file in omp's JSON format into the `themes` folder beside `settings.json` (Settings › Advanced shows where) and it joins the theme picker, updating as you edit it
 - Park pane in the pane menu (right-click a pane or click its grip)
+- `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
 
 #### Windows
 
@@ -24,14 +26,14 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
-
-### Fixed
 - Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
 
+### Fixed
+
 - Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
+- Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 
 ## 0.9.6
-- Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 
 ### Added
 

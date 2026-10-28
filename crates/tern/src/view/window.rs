@@ -494,12 +494,13 @@ impl Doc for Tern {
 
 	// Before the first configure (Linux) and before the window shows (macOS,
 	// Windows): it opens with the window controls the settings pick. A
-	// window runs the control lines `tern ctl` in its panes sends; headless
-	// sessions never attach.
+	// window runs the control lines `tern ctl` in its panes sends, and
+	// starts again for `tern restart`; headless sessions never attach.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
 		super::csd::request(self, host);
 		self.session.enable_control_routes();
+		self.session.enable_relaunch();
 	}
 
 	// A phone's or tablet's browser gets the phone client's shell and

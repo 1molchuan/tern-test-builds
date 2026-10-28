@@ -119,6 +119,7 @@ mod plugins;
 mod prompt;
 mod put;
 mod recordings;
+mod restart;
 mod sqlite;
 mod watch;
 
@@ -649,75 +650,78 @@ impl Pane {
 /// One connection: a window, a script, or a client on another machine.
 struct Client {
 	/// Its writer task's queue.
-	tx:        Sender<Bytes>,
+	tx:         Sender<Bytes>,
 	/// It said hello with the right version.
-	ready:     bool,
+	ready:      bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
-	version:   u32,
+	version:    u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
-	identity:  Identity,
+	identity:   Identity,
 	/// What it is (a hello the network service stamped is remote).
-	kind:      ClientKind,
+	kind:       ClientKind,
 	/// When it said hello, in milliseconds since the Unix epoch.
-	since:     u64,
+	since:      u64,
 	/// The events it hears.
-	events:    Events,
+	events:     Events,
 	/// Its Files tree sessions' engines by session id.
-	fs:        HashMap<u64, Worker>,
+	fs:         HashMap<u64, Worker>,
 	/// Its screen sharing sessions by session id.
-	screens:   HashMap<u64, Screen>,
+	screens:    HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
-	gits:      HashMap<u64, GitWorker>,
+	gits:       HashMap<u64, GitWorker>,
 	/// Its process sessions by session id.
-	procs:     HashMap<u64, ProcsFeed>,
+	procs:      HashMap<u64, ProcsFeed>,
 	/// The recording each of its profile sessions follows, by session id
 	/// ([`MAX_PROFILES`] at most).
-	profiles:  HashMap<u64, super::profile::Key>,
+	profiles:   HashMap<u64, super::profile::Key>,
 	/// Its repository finds running ([`MAX_GIT_FINDS`] at most).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	finds:     Arc<GitFinds>,
+	finds:      Arc<GitFinds>,
 	/// Its git sessions' avatar fetcher, once one asked.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	avatars:   Option<GitAvatars>,
+	avatars:    Option<GitAvatars>,
 	/// Its omp sessions' posts by session id.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	omps:      HashMap<u64, Arc<OmpPosts>>,
+	omps:       HashMap<u64, Arc<OmpPosts>>,
 	/// Its omp posts in flight, across its sessions ([`MAX_OMP_POSTS`] at
 	/// most).
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	posting:   Arc<std::sync::atomic::AtomicUsize>,
+	posting:    Arc<std::sync::atomic::AtomicUsize>,
 	/// Its notebook sessions by session id.
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
-	notebooks: HashMap<u64, notebooks::Session>,
+	notebooks:  HashMap<u64, notebooks::Session>,
 	/// Its SQLite sessions' feeds ([`sqlite::Feeds`]) by session id.
-	sqlites:   HashMap<u64, u64>,
+	sqlites:    HashMap<u64, u64>,
 	/// A local window that runs browser ops ([`Request::Browsers`]).
-	browsers:  bool,
+	browsers:   bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
-	opens:     bool,
+	opens:      bool,
 	/// A local window that runs relayed control lines
 	/// ([`Request::Controls`]).
-	controls:  bool,
+	controls:   bool,
+	/// A local window that starts Tern again when a restart asks
+	/// ([`Request::Relaunches`]).
+	relaunches: bool,
 	/// The window key it shows or scripts (empty: the first window).
-	window:    String,
+	window:     String,
 	/// The next id of the block its welcome gave it, for what the daemon
 	/// makes on its behalf (a JSON script's forks).
-	next_id:   u64,
+	next_id:    u64,
 	/// It spawned a block or sent a layout, which may name ids of its block:
 	/// a script that did neither hands the block back when it leaves.
-	spent:     bool,
+	spent:      bool,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	json:      bool,
+	json:       bool,
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
-	closed:    bool,
+	closed:     bool,
 	/// The size it last asked for each pane (cols, rows, pixel width and
 	/// height), applied or not: the panes take them when its sizes come to
 	/// apply ([`Daemon::take_sizes`]).
-	sizes:     HashMap<u64, (u16, u16, u16, u16)>,
+	sizes:      HashMap<u64, (u16, u16, u16, u16)>,
 }
 
 impl Client {
@@ -824,6 +828,14 @@ struct Daemon {
 	/// stand-ins never `exec`).
 	#[cfg(unix)]
 	held:           Option<(RawFd, RawFd)>,
+	/// The executable a `tern daemon` process started from, which a
+	/// restart has it become again once it changed on disk; in process,
+	/// why it never does.
+	#[cfg(unix)]
+	exe:            Result<restart::Exe, String>,
+	/// A restart waiting for the windows it told to leave
+	/// ([`Request::Restart`]).
+	restarting:     Option<restart::Restarting>,
 	/// The note channel, for Files tree engines' wakes (and on Windows
 	/// panes' reader and exit threads).
 	notes:          Arc<Notes>,
@@ -1006,6 +1018,9 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	#[cfg(unix)]
 	{
 		daemon.held = held;
+		if process {
+			daemon.exe = restart::Exe::current();
+		}
 	}
 	#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 	{
@@ -1262,6 +1277,9 @@ impl Daemon {
 			upgrade: None,
 			#[cfg(unix)]
 			held: None,
+			#[cfg(unix)]
+			exe: Err(String::from("this daemon runs inside another program")),
+			restarting: None,
 			notes: Arc::new(notes),
 			files,
 			canvases,
@@ -1739,6 +1757,7 @@ impl Daemon {
 				tracing::warn!(error = %error, "cannot hand the daemon over");
 				self.send(from, &Reply::Error { id, error });
 			}
+			self.restart_due(Instant::now());
 			if checked.elapsed() >= CLAIM_CHECK {
 				if !claim.held() {
 					return End::Orphaned;
@@ -2477,6 +2496,7 @@ impl Daemon {
 					browsers: false,
 					opens: false,
 					controls: false,
+					relaunches: false,
 					window: String::new(),
 					next_id: 0,
 					spent: false,
@@ -2941,6 +2961,14 @@ impl Daemon {
 					&& client.kind == ClientKind::Window
 				{
 					client.controls = true;
+				}
+			},
+			Request::Restart { id } => self.restart(from, id),
+			Request::Relaunches => {
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.kind == ClientKind::Window
+				{
+					client.relaunches = true;
 				}
 			},
 			Request::TmuxWindow { pane, window } => self.tmux_select_window(pane, window),
@@ -4224,6 +4252,8 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Control { .. } => "control",
 		Request::ControlAnswer { .. } => "control_answer",
 		Request::Controls => "controls",
+		Request::Restart { .. } => "restart",
+		Request::Relaunches => "relaunches",
 		Request::Blobs { .. } => "blobs",
 		Request::TmuxWindow { .. } => "tmux_window",
 		Request::TmuxPane { .. } => "tmux_pane",
@@ -4938,14 +4968,14 @@ mod tests {
 
 	/// Connection `id` joining `daemon` without a transport; its frames
 	/// arrive on the receiver.
-	fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
+	pub(super) fn join(daemon: &mut Daemon, id: u64) -> Receiver<Bytes> {
 		let (tx, rx) = flume::unbounded();
 		daemon.note(Note::Joined(id, tx));
 		rx
 	}
 
 	/// The replies waiting on `rx`.
-	fn heard(rx: &Receiver<Bytes>) -> Vec<Reply> {
+	pub(super) fn heard(rx: &Receiver<Bytes>) -> Vec<Reply> {
 		let mut replies = Vec::new();
 		while let Ok(frame) = rx.try_recv() {
 			let mut stream = frame.as_ref();

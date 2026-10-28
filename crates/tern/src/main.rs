@@ -46,6 +46,9 @@
 //!   keep-open|send|capture|process|events …` script the sessions through the
 //!   daemon; every window follows live (`tern ls --help`,
 //!   `stencil_tern::daemon::cli`).
+//! - `tern restart` restarts Tern as installed now: every window opens again
+//!   and the daemon becomes a build installed over its own in place, every
+//!   program running on (`stencil_tern::daemon::cli`).
 //! - `tern open [--split right|down|--tab|--preview] [--wait]
 //!   PATH[:LINE[:COL]]…` shows files in file blocks beside the block it runs
 //!   in, starting Tern when none runs; `--wait` returns once they close, so

@@ -81,6 +81,11 @@ const UPGRADE: Duration = Duration::from_secs(10);
 /// How long the daemon gets to answer a question ([`Client::inspect`],
 /// [`Client::process`], [`Client::capture`]).
 const QUERY: Duration = Duration::from_secs(10);
+/// How long a restarting daemon gets to see the windows it told leave
+/// ([`wire::RESTART_WAIT`] at most) and hand itself over
+/// ([`Client::restart`]).
+#[cfg(not(target_arch = "wasm32"))]
+const RESTART: Duration = Duration::from_secs(wire::RESTART_WAIT.as_secs() + UPGRADE.as_secs());
 /// How long the daemon gets to write one [`Client::put`] chunk (a slow
 /// disk, a crowded relay).
 const PUT_WAIT: Duration = Duration::from_secs(60);
@@ -118,6 +123,17 @@ pub enum Restart {
 	/// programs started again (agent panes resuming their omp sessions,
 	/// agents and editors running again, the rest as shells).
 	Restored,
+}
+
+/// What [`Client::restart`] (`tern restart`) did.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Restarted {
+	/// How many windows were told to start again.
+	pub windows: u32,
+	/// Why the daemon kept running its build; `None`: it became the build
+	/// installed in place, every program running on.
+	pub kept:    Option<String>,
 }
 
 /// What the handshake says.
@@ -288,6 +304,9 @@ pub enum Update {
 		/// The connection it came over ([`Client::conn_id`]).
 		conn: u64,
 	},
+	/// Tern restarts ([`wire::Reply::Relaunch`]; for a window that said it
+	/// starts again when asked, [`Client::offer_relaunch`]).
+	Relaunch,
 	/// The daemon's plugin catalog (JSON) after a reload of `plugin` (empty:
 	/// all of them).
 	Plugins {
@@ -1722,6 +1741,7 @@ impl Shared {
 			| Update::Resync { .. }
 			| Update::BrowserCall { .. }
 			| Update::ControlCall { .. }
+			| Update::Relaunch
 			| Update::Plugins { .. }
 			| Update::LensView { .. }
 			| Update::Effects(_)
@@ -1821,6 +1841,7 @@ impl Shared {
 			| Reply::Plugins { id: 0, .. }
 			| Reply::BrowserCall { .. }
 			| Reply::ControlCall { .. }
+			| Reply::Relaunch
 			| Reply::LensView { .. }
 			| Reply::Effects { .. }
 			| Reply::OpenCall { .. } => Source::Session,
@@ -1915,6 +1936,13 @@ impl Shared {
 					let _ = answer.send(reply);
 				}
 			},
+			// A restart answers at once, then (as [`Reply::Error`]) when the
+			// daemon could not hand itself over: [`Client::restart`] forgets it.
+			Reply::Restart { id, .. } => {
+				if let Some(answer) = self.answers.lock().get(&id) {
+					let _ = answer.send(reply);
+				}
+			},
 			// A relayed open answers more than once: its [`RelayedOpen`]
 			// forgets the call.
 			Reply::Open { id, .. } => {
@@ -1998,6 +2026,7 @@ impl Shared {
 				let conn = self.conn.load(Ordering::Relaxed);
 				self.push(Update::ControlCall { call, line, conn });
 			},
+			Reply::Relaunch => self.push(Update::Relaunch),
 			Reply::LensView { pane, block, view } => self.push(Update::LensView { pane, block, view }),
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
@@ -3020,6 +3049,55 @@ impl Client {
 	/// [`Update::ControlCall`]s.
 	pub fn take_controls(&self) {
 		self.shared.send(&Request::Controls);
+	}
+
+	/// Tells the daemon this window starts Tern again when a restart asks
+	/// ([`Request::Relaunches`]): only then does it get
+	/// [`Update::Relaunch`].
+	pub fn offer_relaunch(&self) {
+		self.shared.send(&Request::Relaunches);
+	}
+
+	/// Restarts Tern on this machine as it is installed now
+	/// ([`Request::Restart`], `tern restart`): the daemon's windows start
+	/// again, and the daemon becomes the build installed where it started
+	/// from when that changed. Returns once the daemon answered and, when
+	/// it hands itself over, once it did (this connection then closed).
+	///
+	/// # Errors
+	/// When the daemon refuses, cannot hand itself over (saying why), does
+	/// not answer or hand over in time, or the connection drops before it
+	/// answered.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn restart(&self) -> io::Result<Restarted> {
+		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
+		let (tx, rx) = flume::unbounded();
+		self.shared.answers.lock().insert(id, tx);
+		self.shared.send(&Request::Restart { id });
+		let outcome = match rx.recv_timeout(QUERY) {
+			Ok(Reply::Restart { windows, kept: Some(why), .. }) => {
+				Ok(Restarted { windows, kept: Some(why) })
+			},
+			// The handover closes the connection; one that failed says why.
+			Ok(Reply::Restart { windows, kept: None, .. }) => match rx.recv_timeout(RESTART) {
+				Err(RecvTimeoutError::Disconnected) => Ok(Restarted { windows, kept: None }),
+				Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
+				Ok(_) => Err(unexpected()),
+				Err(RecvTimeoutError::Timeout) => {
+					Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not restart"))
+				},
+			},
+			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
+			Ok(_) => Err(unexpected()),
+			Err(RecvTimeoutError::Timeout) => {
+				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
+			},
+			Err(RecvTimeoutError::Disconnected) => {
+				Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away"))
+			},
+		};
+		self.shared.answers.lock().remove(&id);
+		outcome
 	}
 
 	/// Sends pane `pane`'s lens block `block` the event `event` (JSON) from

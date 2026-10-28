@@ -880,6 +880,14 @@ pub struct Session {
 	/// view to run ([`Self::take_control_calls`]).
 	#[cfg(not(target_arch = "wasm32"))]
 	control_calls:         Vec<stencil_window::control::Request>,
+	/// The owning view starts Tern again when a restart asks
+	/// ([`Self::enable_relaunch`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	relaunches:            bool,
+	/// This machine's daemon asked for a restart since the view last
+	/// looked ([`Self::take_relaunch`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	relaunch:              bool,
 	/// The window has key focus.
 	pub window_focused:    bool,
 	/// The colors programs see ([`Session::set_colors`]).
@@ -1090,6 +1098,10 @@ impl Session {
 			control_routes: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			control_calls: Vec::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			relaunches: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			relaunch: false,
 			window_focused: true,
 			colors: stencil_term::Theme::default(),
 			scrollback,
@@ -4043,6 +4055,8 @@ pub mod plugin;
 pub mod procs;
 pub mod profiler;
 pub(crate) mod prompt;
+#[cfg(not(target_arch = "wasm32"))]
+mod relaunch;
 pub mod screen;
 pub mod sqlite;
 pub mod tmux;
