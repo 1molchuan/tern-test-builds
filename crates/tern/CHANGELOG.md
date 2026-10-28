@@ -15,175 +15,165 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- Padding setting (Settings › Appearance › Padding): the room between a terminal's text and its block's edges, across and down
-- Fold long output setting (Settings › Terminal): turn off folding of long command output; Find also opens folded output that holds a match
-- Plugins can read their window's key with `cx:window_key()`, and programs they start get it as `TERN_WINDOW_KEY`, so `tern …` commands they run reach the plugin's own window
-- Plugins hear `tern.on("agent_state")` with the pane and its old and new state whenever an agent starts working, waits for input, goes idle or exits
-- Plugins hear `tern.on("budget")` when one of their hooks pauses or resumes
-- `tern plugin reload <id>` reloads one plugin and leaves the others running
-
-### Changed
-
-- **Glass modals**: the command palette, pickers, dialogs and omp's panels are tinted glass that shows your work through it, over a lighter dim
-- In the Tiles layout and with Islands density, the gaps between blocks and their rounded corners shrink and grow with the UI font size, like the rest of the window's frame
-- Mission Control names the host each session runs on, with its connection dot
-- A remote pane whose screen is still on its way shows placeholder lines and "Loading from …" instead of staying blank
-- Agent prompts and replies keep their single line breaks, as omp shows them in a terminal
-- Copied text that spans paragraphs keeps a blank line between them
-- `tern inspect` shows each client's window key next to its `conn`; `--window ""` names the first window, and a key no window has fails, listing the keys there are
-- A plugin hook that runs over its time budget pauses for 5 seconds, longer if it keeps tripping (up to 5 minutes), instead of staying off until reload; timers that came due run when it resumes, and Settings › Plugins and `tern plugin list` show paused hooks
-- Resizing the window or a split is smoother in panes with long scrollback, most of all with several panes side by side
-
-### Fixed
-
-- Allow connections from your devices (Connect from mobile) works on Linux without systemd, such as with dinit or runit, instead of failing; there the remote service runs until the computer restarts
-- After sharing this Mac's screen, opening Tern from the Dock or Finder opens it again instead of failing with "The application “Tern.app” is not open anymore"
-- After the session daemon restarts or crashes, shells that were running an agent CLI (Claude Code, Codex, omp…), an editor or a monitor run it again instead of coming back as plain shells
-- Sessions a closed window left running on a remote host show in the next window or phone that connects, instead of an empty Default session
-- Connecting from your phone or a browser no longer switches your computer's panes to the plain shell prompt or changes their scrollback and look
-- A pane shown in two windows, on your phone or in a browser runs at the size of the window you're using, instead of getting both widths mixed or staying narrow
-- Pasted line breaks no longer turn into an "E" (line 1Eline 2) in omp and shells with Paste line breaks without Enter on
-- Typing into a field a program shows in the transcript no longer jumps the pane to the bottom with every key
-- Copying rendered Markdown keeps list markers on their item's line and nested items indented
-- Scrolling back to the bottom with a mouse wheel while output streams keeps following it instead of stopping a few lines short
-- A wide (CJK) character written over another no longer erases the character after it
-- Images sent through shared memory or temporary files (yazi previews, `kitten icat --transfer-mode=memory`) show up
-- Images drawn with the kitty graphics protocol are sharp on Retina displays
-- The prompt's Git status no longer keeps a CPU core busy in very large repositories
-- `git diff` with an external diff tool such as difftastic pages through less again instead of dumping its output
-- The Git view opens quickly in repositories with many worktrees
-- zsh with fast-syntax-highlighting no longer prints "maximum nested function level reached" after every command
-- bash with ble.sh: new tabs no longer show `_ble_decode_hook 192` as the running command, and commands and their exit status are tracked again
-- Tab titles set by a shell on another machine (`user@host: ~`, such as inside a nested ssh) show instead of being mistaken for the local folder
-- Agent tabs that come back after the session daemon restarts, and forked chats, no longer bring back the native prompt after you turned it off
-- Keys typed into a pane opened by /fork, or a restored agent pane, wait for the agent instead of breaking the command that reopens it
-- One misspelled value in `settings.json` no longer resets your other settings, and saving keeps keys Tern doesn't recognize
-- Typing in Settings › Appearance › Font (and Bold, Italic, Code font, UI font, Line height) no longer erases what you typed after each letter
-- Backspace in the empty Commands palette (⇧⌘P) no longer switches to Files
-- With side tabs or in Rail, the tab menu and palette say Move tab up and Move tab down
-- The Restart to update pill stays put while Tern checks for or downloads a newer build
-- Side tabs in Rail and Studio keep the session button, account, + and bell inside the sidebar, and + opens its block picker under the header
-- The + block picker in an auto-hidden sidebar no longer disappears as you move onto it
-- Tooltips, the Connect from mobile and Cloud environment sheets and the auto-hidden sidebar show in full over a browser block instead of under its page
-- Retry on a "Could not start the shell" card for a disconnected host reconnects it, as the sidebar's Retry does
-- SQLite blocks' Execute editor and notebook cells take typing again after Tern has been in use for a long time
-- Notes and Markdown files: text you're composing with an input method shows on the caret's line at any font size
-- Your proxy settings reach remote sessions and their programs, and on macOS Tern Remote uses the HTTPS proxy from System Settings
-- Setting up a Linux host whose umask is 002 works, and when a host can't start your session the error says why instead of "connection lost over iroh"
-- `tern remote serve` names the UDP port it couldn't listen on and what to do when it's in use
-- Connect from mobile no longer shows codes your phone can't use when the remote service still ran a build from before an update
-- `tern wait --timeout` that runs out says it timed out waiting for the block, not that the session daemon did not answer
-- `tern ctl palette Reload settings` filters by the whole query, not only its first word
-
-#### omp & agent chats
-
-- Agent chats no longer stop drawing after a Glob result lists files with the same name in different folders
-- omp started from the agent block shortcut lists the same providers as in a terminal: agent blocks, Carly and git's AI help see what your `.zshrc` exports, such as API keys
-- Links to files in omp's finished replies stay underlined and open, as they did while the reply streamed
-- Typing in a very long agent chat no longer falls further and further behind
-- The todo list popover stays inside short panes, and Esc or a click outside closes it instead of interrupting the agent
-- An open agent question no longer keeps the GPU busy with its countdown ring (heard as rhythmic coil whine on some cards)
-- The bash and python mode badges in the agent composer no longer have their top edge cut off
-- The agent composer in the Reader chat style uses your UI font
-
-#### Carly
-
-- Carly, git's AI help and cloud hand-offs find the omp Tern installed, even when no shell has it on its PATH
-- Links in Carly's replies open with a click, and a right-click offers to open or copy them
+- Padding setting (Settings › Appearance › Padding) for the space around a terminal's text
+- Fold long output setting (Settings › Terminal); Find opens folded output that matches
 
 #### Plugins
 
-- Window plugins see the same block, tab and session ids as `tern ls`, as numbers or strings, so `cx.session:pane`, `tab_of` and `layout` find blocks again, and read-only `tern` commands no longer use up ids
-- A hook's time budget counts only the plugin's own Lua: slow Tern calls inside it and waits for the CPU no longer switch the hook off
-- A tab split more than 32 levels deep is laid out evenly, instead of the next window losing its sessions and leaving their blocks detached
-- Controls a plugin block draws in its layer (sheets, modals) take clicks instead of passing them to the view underneath
-- A click action named "open", "toggle" or "zoom" reaches the plugin when there's nothing to open, collapse or zoom
-- A plugin list of more than 200 entries keeps two-line rows apart and keeps its headings and links
-- A style sheet rule with an unsupported selector such as `:has()` is logged as unsupported, naming it
-- Tern creates the plugins folder instead of warning on every launch that it can't watch it
-
-#### Web client
-
-- The web client (`tern web serve`) no longer freezes when a tab has a Markdown file or note block open, such as What's new
-- An installed Tern web app connects again without the `?token=` address
-- The web client draws on iPad instead of showing a black screen
-- Dragging a block by its grip in the web client moves it to another spot, tab or a new tab, with the mouse or a finger
-- The web client draws Chinese, Japanese and Korean text in the fonts you set when the serving machine has them
+- `cx:window_key()` and `TERN_WINDOW_KEY`, so `tern` commands a plugin runs reach its own window
+- `agent_state` event when an agent starts, waits for input, goes idle or exits
+- `budget` event when a hook pauses or resumes
+- `tern plugin reload <id>` reloads one plugin
 
 #### iOS & Android
 
-- The on-screen keyboard's Enter sends a chat's prompt on Android, also while the agent works
-- A chat's Send button shows on phones held upright, also after stopping a turn
-- Chinese, Japanese and Korean text, and symbols such as the Send button's ⏎, no longer show as hatched boxes on Android
-- The on-screen keyboard comes up again after using a browser block, after hiding the iPad keyboard and after switching back to Tern
-- With the keyboard up, the first tap on a dialog's Close button or a command palette item does what it says instead of only hiding the keyboard
-- Tapping a text field in a plugin block or an omp dialog opens the keyboard, and tapping a choice in an agent's question no longer does
-- Holding delete keeps deleting in the terminal and chat boxes, on the on-screen keyboard and on an iPad's keyboard
-- Autocorrect, suggestions and dictation work in omp's message box and fields such as Message Carly on iPhone and iPad; commands and host names stay uncorrected
-- Holding a finger in a text field shows Paste, and Copy, Cut and Select All when they apply, on iPhone and iPad
-- Holding a finger on text in a chat's transcript selects it, and Copy appears when you lift, on iPhone and iPad
-- Words typed with the on-screen keyboard reach a chat's composer in order: a space no longer lands before the word just typed, and no words are lost
-- Reopening Tern shows the host and session you used last instead of the first host in the list
-- Coming back to Tern after it sat in the background reconnects within seconds and says "Reconnecting to …" meanwhile, instead of showing old output for up to half a minute
-- Opening Tern shows "Connecting to …" while your saved host reconnects instead of the Connect your computer screen
-- Pairing no longer says a code expired when the computer refused it for another reason, and a code whose first try timed out still pairs
-- Notices such as "Could not connect" show under the top bar, title above detail, instead of squeezed over the composer
-- Add remote host has a Scan code button, so you can pair another computer after the first
-- Add remote host and Connect from mobile scroll when a long error makes them taller than the screen
-- The tab menu (tap the title in the top bar) has Close block, so closing one browser page no longer closes the whole tab
-- The tab menu and rename field keep their size after you pinch the text larger instead of running off the screen
-- The vertical tab list scrolls with a finger when many hosts and sessions fill it, without opening the tab you drag over
-- Settings › Appearance: the theme gallery scrolls under a finger, and a tap keeps the theme
-- Swiping in from the left edge opens the side panel reliably
-- Images open across the whole screen in the image viewer instead of a narrow strip
-- Carly no longer shows a microphone button that does nothing on iPhone and iPad
-- Tern no longer keeps a CPU core busy while it sits idle on Android
+- Scan code in Add remote host, to pair more computers
+
+### Changed
+
+- **Glass modals**: the palette, pickers, dialogs and omp's panels are tinted glass
+- Tiles and Islands gaps and corners scale with the UI font size
+- Mission Control shows each session's host
+- Remote panes show "Loading from …" until their screen arrives
+- Agent prompts and replies keep single line breaks
+- Copied text keeps blank lines between paragraphs
+- Smoother resizing in panes with long scrollback
+
+#### Plugins
+
+- Hooks over their time budget pause briefly instead of staying off until reload (shown in Settings › Plugins and `tern plugin list`)
+- `tern inspect` shows each client's window key
+
+### Fixed
+
+- Agent CLIs, editors and monitors come back running after the session daemon restarts, not as plain shells
+- Connecting from a phone or browser no longer resets your computer's panes, and a shared pane takes the size of the window you're using
+- Sessions a closed window left on a remote host show in the next window or phone that connects
+- Pasted line breaks no longer turn into "E" with Paste line breaks without Enter on
+- Typing into a program's field in the transcript no longer jumps the pane to the bottom
+- Scrolling back to the bottom with a mouse wheel resumes following streaming output
+- Overwriting a wide (CJK) character no longer erases the next one
+- Images sent through shared memory or temp files (yazi, `kitten icat`) show up, and kitty graphics are sharp on Retina
+- Copying rendered Markdown keeps list markers and nesting
+- The prompt's Git status no longer pins a CPU core in huge repos
+- The Git view opens fast with many worktrees
+- `git diff` with an external tool (difftastic) pages through less again
+- zsh with fast-syntax-highlighting no longer prints "maximum nested function level reached"
+- bash with ble.sh: commands and exit status are tracked again
+- Tab titles set by remote shells (`user@host: ~`) show as set
+- A bad value in `settings.json` no longer resets your other settings, and saving keeps unknown keys
+- Font fields in Settings › Appearance no longer erase what you type
+- Backspace in an empty Commands palette no longer switches to Files
+- Side tabs: Rail and Studio keep their buttons inside the sidebar, + works in an auto-hidden sidebar, and menus say Move tab up/down
+- Tooltips, sheets and the auto-hidden sidebar draw over browser blocks
+- The Restart to update pill stays put while Tern checks for updates
+- Retry on "Could not start the shell" reconnects a disconnected host
+- SQLite Execute editors and notebook cells take typing again after long use
+- Input-method text shows on the caret's line in notes and Markdown files
+- Proxy settings reach remote sessions
+- Setting up a Linux host with umask 002 works, and failed sessions say why
+- `tern remote serve` names the UDP port that's in use
+- Connect from mobile no longer shows codes your phone can't use after an update
+- `tern wait --timeout` reports its own timeout, not a daemon error
+
+#### omp & agent chats
+
+- Chats no longer stop drawing after a Glob result with duplicate file names
+- Agent blocks, Carly and git's AI help see what your `.zshrc` exports, such as API keys
+- File links in finished replies stay clickable
+- Typing in very long chats no longer lags
+- The todo popover fits short panes and closes on Esc or a click outside without interrupting the agent
+- An agent question's countdown ring no longer keeps the GPU busy (coil whine)
+- Restored and forked agent tabs keep the native prompt off
+- Keys typed into a forked or restored agent pane wait for the agent
+- Composer: mode badges are no longer clipped, and the Reader style uses your UI font
+
+#### Carly
+
+- Carly, git's AI help and cloud hand-offs find Tern's omp without it on PATH
+- Links in Carly's replies open on click; right-click opens or copies them
+
+#### Plugins
+
+- Window plugins see the same ids as `tern ls`, so `cx.session:pane`, `tab_of` and `layout` find blocks again
+- A hook's time budget counts only the plugin's own Lua
+- Tabs split over 32 levels deep keep their sessions
+- Controls in a plugin block's layer (sheets, modals) take clicks
+- Click actions named `open`, `toggle` or `zoom` reach the plugin when Tern has nothing to do with them
+- Lists over 200 entries keep their row spacing, headings and links
+- Unsupported style selectors such as `:has()` are logged by name
+- Tern creates the plugins folder instead of warning on every launch
+
+#### Web client
+
+- No longer freezes with a Markdown or note block open
+- Installed web apps connect without `?token=`
+- Draws on iPad instead of a black screen
+- Blocks drag by their grip to another spot or tab, with a mouse or finger
+- CJK text uses your fonts when the serving machine has them
+
+#### iOS & Android
+
+- Chats: Enter sends on Android, Send shows on upright phones, and typed words arrive in order
+- CJK text and symbols no longer show as hatched boxes on Android
+- The on-screen keyboard comes back after browser blocks and app switches, and the first tap with it up works
+- Tapping a field in a plugin block or omp dialog opens the keyboard; tapping a question's choice doesn't
+- Holding delete keeps deleting
+- Autocorrect, suggestions and dictation work in chat and Carly fields; commands and host names stay uncorrected (iPhone and iPad)
+- Long-press shows Paste, Copy, Cut and Select All in fields and selects transcript text (iPhone and iPad)
+- Tern reopens on your last host and session and reconnects within seconds
+- Pairing says why a code was refused, and a timed-out first try still pairs
+- Notices show under the top bar instead of over the composer
+- The tab menu has Close block, so closing a browser page keeps the tab
+- The tab menu keeps its size after pinch-zoom
+- Tab lists, the theme gallery and tall sheets scroll with a finger
+- Edge swipes open the side panel reliably
+- Images fill the image viewer
+- Carly no longer shows a dead microphone button (iPhone and iPad)
+- No more idle CPU drain on Android
 
 #### iPad
 
-- ⌘W closes the browser or file block you're in, not the block beside it or the whole split tab
-- A trackpad's two-finger scroll and a mouse wheel scroll terminals, chats and lists
+- ⌘W closes the focused browser or file block
+- Trackpad and mouse wheel scroll terminals, chats and lists
 
 #### macOS
 
-- Tern opens its window on macOS 13 Ventura
-- File upload buttons in browser blocks open the file picker
-- Mouse back and forward buttons that a mouse utility sends as swipes move a browser block's page back and forward instead of switching tabs
-- A link no app handles, such as a plugin's unclaimed `tern-<plugin>://` link, no longer opens a "no application" alert each time
+- Tern opens on macOS 13 Ventura
+- Tern opens from the Dock or Finder after sharing the screen
+- Tern Remote uses the HTTPS proxy from System Settings
+- Browser blocks: upload buttons open the file picker, and mouse back/forward buttons navigate
+- Unhandled links (such as `tern-<plugin>://`) no longer raise an alert
 
 #### Windows
 
-- Claude Code and other agent chats opened in a block stay open instead of closing as soon as they start
-- Tern no longer loses its renderer seconds after starting in virtual machines that draw on the CPU (Hyper-V, RDP, VMware without 3D acceleration); if the graphics device stops, Tern says so and offers to restart
-- Typing no longer hitches every two seconds, worse with more panes open
-- The window opens in about a second after the first launch instead of taking 10 seconds or more every time
-- Windows 10: windows with the Liquid Glass or Solid material drag smoothly
-- Typing after `ls` in an empty folder no longer goes nowhere until Ctrl+C
-- Native command output no longer pushes what you type far below the prompt
-- Tern started with Run as administrator opens its own window whose panes run as administrator, apart from your usual session
-- New tabs pick up environment variables you added, changed or removed in Windows settings, without restarting Tern
-- A new WSL tab opened from a WSL folder starts in that folder instead of your Linux home
-- File links and paths printed by programs in WSL open the file (files under /mnt/c from drive C:)
-- Agent chats no longer drop a single character typed with a Chinese, Japanese or Korean input method
-- Connect from mobile…, `tern remote serve`, `host-key` and `install` say hosting isn't supported on Windows yet, instead of being missing or printing usage
-- Add remote host says a Windows SSH host can't host Tern sessions yet, instead of failing with a cmd.exe error
-- Float layout's tab pill no longer flickers in and out while you type
-- The minimize, maximize and close buttons no longer cover New tab, a pane's buttons or Settings' close button in Studio and in Float with islands (also Linux)
-- Ctrl+V in omp running on a remote host pastes this computer's clipboard, not the host's (also Linux)
+- Agent chats in blocks no longer close right after starting
+- Tern keeps rendering in CPU-drawn VMs (Hyper-V, RDP, VMware) and offers a restart if the GPU stops
+- Typing no longer hitches every two seconds
+- The window opens in about a second, not 10+
+- Windows 10: Liquid Glass and Solid windows drag smoothly
+- Typing after `ls` in an empty folder works
+- Native command output no longer pushes input below the prompt
+- Run as administrator opens a separate elevated window
+- New tabs pick up environment variable changes without a restart
+- WSL: new tabs start in the current WSL folder, and printed file paths open
+- Agent chats no longer drop CJK input-method characters
+- Connect from mobile, `tern remote serve` and Add remote host say hosting on Windows isn't supported yet
+- Float's tab pill no longer flickers while typing
+- Window buttons no longer cover New tab, pane buttons or Settings' close in Studio and Float with islands (also Linux)
+- Ctrl+V in omp on a remote host pastes the local clipboard (also Linux)
 
 #### Linux
 
-- Tern no longer aborts at launch when WebKitGTK can't set up GPU buffers, as with Citrix App Protection installed
-- Launching Tern while it runs (a launcher, a shortcut, `tern` in another terminal) opens a new window instead of nothing
-- Launching Tern no longer opens an empty window beside your restored windows after you closed the first one
-- X11: the window redraws when its workspace is shown or when it first opens, instead of staying blank until focused
-- Wayland: input methods such as fcitx5 and Rime keep working after you switch to another window and back
-- A paste that needs confirming no longer vanishes when zenity or kdialog isn't installed; Tern says what to install
-- Without zenity or kdialog, the one-time offer to manage omp is no longer counted as declined
-- Tern keeps its secrets in GNOME Keyring or KWallet even when `secret-tool` isn't installed
-- Ctrl+V pastes into browser block pages and Ctrl+C copies their text out; pasting no longer crashes Tern on WebKitGTK 2.54.0 and 2.54.1
-- Two browser blocks in one tab no longer keep taking focus from each other
-- Browser blocks on HiDPI screens no longer render at twice the resolution they show at, which made large pages crawl
+- Tern no longer aborts at launch when WebKitGTK lacks GPU buffers (Citrix App Protection)
+- Launching Tern while it runs opens a new window
+- No more empty extra window beside restored ones
+- Connect from mobile works without systemd (dinit, runit)
+- X11: windows draw when first shown or switched to, not only once focused
+- Wayland: fcitx5 and Rime survive switching windows
+- Without zenity or kdialog, paste confirmations say what to install and the omp offer isn't lost
+- Secrets go to GNOME Keyring or KWallet without `secret-tool`
+- Browser blocks: Ctrl+C/Ctrl+V work, pasting no longer crashes on WebKitGTK 2.54.0–2.54.1, two blocks no longer fight for focus, and HiDPI pages no longer crawl
 
 ## 0.9.5
 
