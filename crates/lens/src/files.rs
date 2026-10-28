@@ -1428,47 +1428,102 @@ fn du_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node
 			.flatten()
 	});
 	let total = total.map(|i| rows.remove(i));
-	usage(rows, total, &errs, true, ctx.cwd.as_deref())
+	usage(rows, total, &errs, ctx.cwd.as_deref())
 }
 
-/// `dust`: its bars dropped, rows sorted by size; the least indented row (the
-/// root) as the total when there is one.
-fn dust_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
+/// A `dust` row.
+struct Branch<'a> {
+	/// Column its name starts at, right of its parent's.
+	col:   usize,
+	/// Its size and name.
+	usage: Usage,
+	/// Its share of the total as printed (`77%`; none under `-b`).
+	share: Option<&'a str>,
+}
+
+/// `dust`: its tree as a disclosure tree, children largest first, each name
+/// with its size and share of the total; the lone root (the scanned path or
+/// `(total)`) as the total.
+fn dust_view(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 	let glyph = |c: char| c == ' ' || "─┌┐└┘├┤┬┴│╭╮╰╯".contains(c);
 	let mut rows = Vec::new();
-	let mut indents = Vec::new();
+	let mut top_down = false;
 	for line in lines {
-		let t = line.text.trim_start();
+		let text = line.text.as_str();
+		let t = text.trim_start();
 		if t.is_empty() {
 			continue;
 		}
 		let (size, rest) = t.split_once(' ')?;
 		let name_part = rest.trim_start_matches(glyph);
-		let name = name_part.split('│').next()?.trim();
+		// `name│bar│ 77%`, or the bare name under `-b`.
+		let mut parts = name_part.split('│');
+		let name = parts.next()?.trim();
 		if name.is_empty() {
 			return None;
 		}
-		indents.push(rest.len() - name_part.len());
-		rows.push(Usage { bytes: bytes(size)?, size: size.to_owned(), path: name.to_owned() });
+		let share = parts.nth(1).map(str::trim).filter(|s| s.ends_with('%'));
+		// `-r` hangs children below their parent (`└─┬`), the default above it
+		// (`┌─┴`).
+		top_down |= rest[..rest.len() - name_part.len()].contains(['┬', '└']);
+		let col = text[..text.len() - name_part.len()].chars().count();
+		let usage = Usage { bytes: bytes(size)?, size: size.to_owned(), path: name.to_owned() };
+		rows.push(Branch { col, usage, share });
 	}
-	let least = indents.iter().min().copied();
-	let total = match indents.iter().filter(|&&i| Some(i) == least).count() {
-		1 if rows.len() > 1 => indents
-			.iter()
-			.position(|&i| Some(i) == least)
-			.map(|i| rows.remove(i)),
-		_ => None,
-	};
-	usage(rows, total, &[], false, ctx.cwd.as_deref())
+	if !top_down {
+		rows.reverse();
+	}
+	// Preorder now: a row's subtree is the rows after it right of its column.
+	let least = rows.iter().map(|r| r.col).min()?;
+	let roots = rows.iter().filter(|r| r.col == least).count();
+	let total = (roots == 1 && rows[0].col == least).then(|| rows.remove(0).usage);
+	let hidden = rows.len().saturating_sub(MAX_ROWS);
+	rows.truncate(MAX_ROWS);
+	let nodes = dust_nodes(&rows, &mut 0, None);
+	let mut out = Vec::with_capacity(3);
+	out.extend(total.map(total_line));
+	if !nodes.is_empty() {
+		out.push(build::tree(nodes));
+	}
+	if hidden > 0 {
+		out.push(build::overflow(hidden));
+	}
+	Some(build::col(out))
 }
 
-/// Usage rows as a table sorted by size, largest first, under the total:
+/// Tree nodes of `dust`'s preorder `rows` from `*i` on while they sit right of
+/// `col`, largest first, open, each labeled with its size and share.
+fn dust_nodes(rows: &[Branch<'_>], i: &mut usize, col: Option<usize>) -> Vec<TreeNode> {
+	let mut out = Vec::new();
+	while let Some(r) = rows.get(*i).filter(|r| col.is_none_or(|c| r.col > c)) {
+		*i += 1;
+		let children = dust_nodes(rows, i, Some(r.col));
+		let u = &r.usage;
+		let mut label = vec![span(u.path.as_str(), "path"), span(format!("  {}", u.size), "num")];
+		if let Some(s) = r.share {
+			label.push(span(format!("  {s}"), "muted"));
+		}
+		out.push((u.bytes, TreeNode { label, icon: None, open: true, children }));
+	}
+	out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
+	out.into_iter().map(|(_, n)| n).collect()
+}
+
+/// The "Total SIZE  PATH" line heading a `du`/`dust` view.
+fn total_line(t: Usage) -> Node {
+	build::text(vec![
+		span("Total ", "muted"),
+		span(t.size, "num strong"),
+		span(format!("  {}", t.path), "muted"),
+	])
+}
+
+/// `du` rows as a table sorted by size, largest first, under the total:
 /// path, size and a meter relative to the largest.
 fn usage(
 	mut rows: Vec<Usage>,
 	total: Option<Usage>,
 	errs: &[&str],
-	hrefs: bool,
 	cwd: Option<&Path>,
 ) -> Option<Node> {
 	if rows.is_empty() && total.is_none() {
@@ -1479,13 +1534,7 @@ fn usage(
 	let hidden = rows.len().saturating_sub(MAX_ROWS);
 	rows.truncate(MAX_ROWS);
 	let mut out = Vec::with_capacity(rows.len() + 3);
-	if let Some(t) = total {
-		out.push(build::text(vec![
-			span("Total ", "muted"),
-			span(t.size, "num strong"),
-			span(format!("  {}", t.path), "muted"),
-		]));
-	}
+	out.extend(total.map(total_line));
 	if !rows.is_empty() {
 		let cols = vec![
 			Col { grow: 1.0, priority: 3, truncate: Truncate::Start, ..Col::new("path", "") },
@@ -1500,12 +1549,11 @@ fn usage(
 				} else {
 					r.bytes as f64 / max as f64
 				};
-				let path = if hrefs {
-					build::path(r.path, cwd)
-				} else {
-					span(r.path, "path")
-				};
-				vec![vec![path].into(), vec![span(r.size, "num")].into(), build::meter_cell(frac, None)]
+				vec![
+					vec![build::path(r.path, cwd)].into(),
+					vec![span(r.size, "num")].into(),
+					build::meter_cell(frac, None),
+				]
 			})
 			.collect();
 		out.push(build::table(cols, cells));
@@ -2288,13 +2336,26 @@ mod tests {
 		assert_eq!(texts(&node)[0], "Total 324K  .");
 		assert_eq!(column(&node, "path"), ["./src", "./docs"]);
 		assert_eq!(column(&node, "size"), ["8.0K", "0B"]);
+	}
 
+	#[test]
+	fn dust_keeps_its_tree_largest_first_either_way_up() {
 		let node = run("dust", include_str!("../tests/fixtures/files/dust.txt")).expect("view");
-		assert_eq!(texts(&node)[0], "Total 324Ki  .");
-		assert_eq!(
-			(column(&node, "path")[0].as_str(), column(&node, "size")[0].as_str()),
-			("big.bin", "300Ki")
-		);
+		assert_eq!(texts(&node)[0], "Total 312Ki  .");
+		let nodes = &find(&node, "tree")[0]["p"]["nodes"];
+		assert_eq!(tree_labels(nodes), [
+			"big.bin  300Ki  96%",
+			"src  8.0Ki  3%",
+			"README.md  4.0Ki  1%"
+		]);
+		let src = &child(nodes, "src  8.0Ki  3%")["children"];
+		assert_eq!(tree_labels(src), ["nested  4.0Ki  1%", "main.rs  4.0Ki  1%"]);
+		assert_eq!(tree_labels(&child(src, "nested  4.0Ki  1%")["children"]), ["lib.rs  4.0Ki  1%"]);
+
+		let reversed =
+			run("dust -r", include_str!("../tests/fixtures/files/dust_r.txt")).expect("view");
+		assert_eq!(find(&reversed, "tree")[0], find(&node, "tree")[0]);
+		assert_eq!(texts(&reversed)[0], "Total 312Ki  .");
 	}
 
 	#[test]

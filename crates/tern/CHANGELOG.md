@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
 - Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
+- `dust`'s output keeps its folder tree, each folder's contents under it largest first, instead of flattening into one list of names where every `target` and `debug` looks alike
 
 #### omp & agent chats
 
