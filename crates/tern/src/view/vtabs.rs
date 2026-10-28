@@ -2,12 +2,13 @@
 //!
 //! **The rule, per layout.** Horizontal puts the tabs along the top in the
 //! layout's own tab bar: `#tabbar` (`tabbar`). Vertical puts every
-//! session's tabs down the left edge, grouped by session (the current one
-//! first), each row a Deck icon (its tiles wearing their panes' states), the
-//! title (a glint sweeping it while the pane it names works,
-//! [`Deck::working`]), the shortcut where it fits and the color label, with a
-//! filter at the foot. With remote hosts in the window the list spans
-//! hosts: each remote host heads its sessions with its name and
+//! session's tabs down the left edge, grouped by session in switcher order
+//! (switching sessions never reorders them; the list scrolls to the active
+//! row instead, [`reveal_active`]), each row a Deck icon (its tiles wearing
+//! their panes' states), the title (a glint sweeping it while the pane it
+//! names works, [`Deck::working`]), the shortcut where it fits and the color
+//! label, with a filter at the foot. With remote hosts in the window the list
+//! spans hosts: each remote host heads its sessions with its name and
 //! connection — a steady dot while live, a shimmer while reconnecting, a
 //! red dot and Retry once it gave up — and a press on the head opens the
 //! host popover ([`super::hosts`]). This Mac's sessions come first, headed
@@ -54,7 +55,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, flip, frames, timing},
 };
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton,
+	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollBlock,
 	anim::Fill,
 	css::{Keyword, Property},
 	gfx::Rect,
@@ -150,12 +151,30 @@ struct Group {
 struct Shown {
 	/// Host heads in order; empty without remote hosts.
 	heads:     Vec<Head>,
-	/// Groups in order (by host, then the current session first).
+	/// Groups in order: by host, then in switcher order.
 	groups:    Vec<Group>,
 	/// The filter.
 	query:     String,
 	/// Folded groups.
 	collapsed: Vec<u64>,
+}
+
+impl Shown {
+	/// The active tab, while its row is listed (the filter may leave it out).
+	fn active(&self) -> Option<u64> {
+		self
+			.groups
+			.iter()
+			.flat_map(|g| &g.rows)
+			.find(|r| r.on)
+			.map(|r| r.tab)
+	}
+
+	/// Whether session `space`'s group shows folded: folded, and no filter
+	/// opens it.
+	fn folded(&self, space: u64) -> bool {
+		self.query.is_empty() && self.collapsed.contains(&space)
+	}
 }
 
 /// The vertical list's refs and state.
@@ -257,8 +276,8 @@ fn heads(s: &Session) -> Vec<Head> {
 		.collect()
 }
 
-/// The groups for the session and `query`, by host (in host order), the
-/// current session first within its host.
+/// The groups for the session and `query`, by host (in host order), then in
+/// switcher order: the order stays put as sessions are switched.
 fn groups(s: &Session, query: &str) -> Vec<Group> {
 	let mut spaces: Vec<_> = s.spaces.iter().collect();
 	let rank = |host: HostId| {
@@ -267,7 +286,7 @@ fn groups(s: &Session, query: &str) -> Vec<Group> {
 			.position(|h| h.id == host)
 			.unwrap_or(usize::MAX)
 	};
-	spaces.sort_by_key(|sp| (rank(host_of(sp.id)), sp.id != s.space));
+	spaces.sort_by_key(|sp| rank(host_of(sp.id)));
 	spaces
 		.into_iter()
 		.filter_map(|sp| {
@@ -328,8 +347,12 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let before = app.vtabs.shown.take();
+	let selected = before.as_ref().and_then(Shown::active) != next.active();
 	let was = before.is_some().then(|| lift(app, &next)).flatten();
 	render(app, &next, before.as_ref());
+	if selected {
+		reveal_active(app, &next);
+	}
 	if let Some(was) = was {
 		settle(app, &was);
 	}
@@ -416,6 +439,29 @@ fn settle(app: &mut Tern, was: &Was) {
 	}
 }
 
+/// Scrolls the list to the current session's head, then to the active
+/// tab's row unless its group is folded, after another tab became active:
+/// a session switched to off screen comes into view with its name. Only
+/// then, so a list the user scrolled away from it stays put while titles
+/// update.
+fn reveal_active(app: &mut Tern, shown: &Shown) {
+	let Some(group) = shown.groups.iter().find(|g| g.current) else {
+		return;
+	};
+	let head = app
+		.vtabs
+		.heads
+		.iter()
+		.find(|&&(space, _)| space == group.space)
+		.map(|&(_, head)| head);
+	let active = (!shown.folded(group.space))
+		.then(|| shown.active().and_then(|tab| row(app, tab)))
+		.flatten();
+	for node in [head, active].into_iter().flatten() {
+		app.ui.scroll_into_view(node, ScrollBlock::Nearest);
+	}
+}
+
 /// Window-px rect `r` in the px of an element at zoom `zoom` (what its
 /// styles and animations write).
 fn scaled(r: Rect, zoom: f32) -> Rect {
@@ -489,8 +535,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		panedrag::attach_space(ui, handle.head, Some(space));
 		app.vtabs.heads.push((space, handle.head));
 		handle.set_count(ui, group.total);
-		let folded = shown.query.is_empty() && shown.collapsed.contains(&space);
-		handle.set_collapsed(ui, folded);
+		handle.set_collapsed(ui, shown.folded(space));
 		if group.rows.is_empty() {
 			ui!(ui, handle.items => <div class="tn-vt-none">"No tabs"</div>);
 		}
@@ -861,13 +906,9 @@ mod tests {
 		assert_eq!(retries(&app), 0);
 	}
 
-	/// A list longer than the column scrolls rather than squeezing its
-	/// groups; a finger dragged up from another session's row pans it and
-	/// selects nothing, and a tap on that row selects its tab.
-	#[test]
-	fn a_finger_pans_a_long_list_and_a_tap_selects() {
-		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerType, Ui};
-
+	/// A window with tabs down the side and twelve more sessions of four
+	/// tabs each, more than the column shows; the last one made is current.
+	fn long_list() -> Tern {
 		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(1024.0, 600.0, 1.0);
@@ -880,7 +921,63 @@ mod tests {
 		app.render();
 		app.ui.update(1000.0);
 		app.ui.update(2000.0);
+		app
+	}
+
+	/// The group heads in list order, by space id.
+	fn order(app: &Tern) -> Vec<u64> {
+		app.vtabs.heads.iter().map(|&(space, _)| space).collect()
+	}
+
+	/// Whether the active tab's row and its group's head show whole in the
+	/// list.
+	fn active_shows(app: &mut Tern) -> bool {
+		let tab = app.session.tab().expect("a tab").id;
+		let head = app
+			.vtabs
+			.heads
+			.iter()
+			.find(|&&(space, _)| space == app.session.space)
+			.map(|&(_, head)| head);
+		let bounds = app.ui.rect(app.vtabs.list);
+		[head, row(app, tab)].into_iter().all(|node| {
+			node.is_some_and(|node| {
+				let r = app.ui.rect(node);
+				r.y >= bounds.y && r.y + r.h <= bounds.y + bounds.h
+			})
+		})
+	}
+
+	/// Switching sessions leaves the groups in switcher order; the list
+	/// scrolls to the session switched to instead, down and back up.
+	#[test]
+	fn switching_sessions_keeps_their_order() {
+		let mut app = long_list();
+		let switcher: Vec<u64> = app.session.spaces.iter().map(|sp| sp.id).collect();
+		assert_eq!(order(&app), switcher, "the groups in switcher order");
+		assert!(active_shows(&mut app), "the current session, last in the list, shows");
+
+		app.session.switch_space(switcher[0]);
+		app.render();
+		app.ui.update(3000.0);
+		assert_eq!(order(&app), switcher, "switching moved no group");
+		assert!(active_shows(&mut app), "the list scrolled up to the first session");
+	}
+
+	/// A list longer than the column scrolls rather than squeezing its
+	/// groups; a finger dragged up from another session's row pans it and
+	/// selects nothing, and a tap on that row selects its tab.
+	#[test]
+	fn a_finger_pans_a_long_list_and_a_tap_selects() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerType, Ui};
+
+		let mut app = long_list();
+		// The first session current, so the list rests near its top.
+		app.session.switch_space(app.session.spaces[0].id);
+		app.render();
+		app.ui.update(3000.0);
 		let list = app.vtabs.list;
+		let rest = app.ui.node(list).scroll[1];
 		assert!(app.ui.max_scroll(list)[1] > 0.0, "the long list overflows the column");
 		let heads = app.vtabs.heads.clone();
 		for (_, head) in heads {
@@ -917,7 +1014,7 @@ mod tests {
 		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 60.0, pointer, mods });
 		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
-		assert!(app.ui.node(list).scroll[1] > 0.0, "the finger panned the list");
+		assert!(app.ui.node(list).scroll[1] > rest, "the finger panned the list");
 		input(&mut app, InputEvent::PointerUp { x, y: y - 120.0, button, pointer, mods });
 		app.render();
 		assert_eq!(

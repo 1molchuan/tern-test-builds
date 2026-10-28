@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Park pane in the pane menu (right-click a pane or click its grip)
 
+### Changed
+
+- Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
+
 ### Fixed
 
 - Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
