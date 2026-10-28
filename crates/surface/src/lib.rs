@@ -33,6 +33,7 @@
 //!     match out {
 //!         Output::Event(ev) => screen.surface_event(&ev),
 //!         Output::Typed(text) => term.write(text.as_bytes()),
+//!         Output::Escape => term.press(Key::Escape, Mods::EMPTY),
 //!         Output::Copy { text, .. } => clipboard.write(text),
 //!         Output::Open { target, .. } => system.open(target),
 //!         Output::Run { id, shell, code } => runs.start(id, shell, code), // then view.ran(…)

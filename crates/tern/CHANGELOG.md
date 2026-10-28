@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
+- omp's context line only opens its panel when you click the line itself, not the top of the composer; the panel (and omp's usage, session info, jobs and shortcut panels) closes when you click outside it; turn the line off with Settings › Appearance › Context line
 - Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
 
 #### Canvas blocks

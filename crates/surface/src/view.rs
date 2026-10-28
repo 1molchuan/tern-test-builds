@@ -379,6 +379,11 @@ pub enum Output {
 	/// not read input (`typeahead`), to send the program as typed
 	/// (`Terminal::write`) now that it can.
 	Typed(String),
+	/// Press Escape for the program, as the keyboard would: a press on the
+	/// backdrop of a panel that closes on a click outside it (an omp
+	/// report sheet such as `/context`, [`kinds::overlay`]), which the
+	/// program closes on Escape.
+	Escape,
 	/// Put `text` on the clipboard (the `copy` action).
 	Copy {
 		/// What to copy.

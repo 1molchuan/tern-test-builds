@@ -636,6 +636,7 @@ impl Views {
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
 		let mut typed = String::new();
+		let mut escape = false;
 		asks.append(&mut self.parted);
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
@@ -678,6 +679,9 @@ impl Views {
 					// Typing a field kept until its program could read it.
 					Output::Typed(text) if open && !block => typed.push_str(&text),
 					Output::Typed(_) => {},
+					// A press outside a panel that closes on one.
+					Output::Escape if open && !block => escape = true,
+					Output::Escape => {},
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy { text, node } => {
 						// It shows where it came from, as a copied selection does.
@@ -743,6 +747,9 @@ impl Views {
 		}
 		if !typed.is_empty() {
 			term.write(typed.as_bytes());
+		}
+		if escape {
+			let _ = term.press(stencil_term::Key::Escape, stencil_term::Mods::EMPTY);
 		}
 		if !events.is_empty() {
 			term.respond(|s| {

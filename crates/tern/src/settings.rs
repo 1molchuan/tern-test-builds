@@ -1248,6 +1248,9 @@ pub struct Settings {
 	/// omp's thoughts on surfaces stay open, flush with the answer, without
 	/// the "Thought" head that folds them; the live one keeps its spinner.
 	pub expand_thoughts:         bool,
+	/// omp's context line along the composer's top edge shows (a click
+	/// opens the context panel); off, the composer draws none.
+	pub context_bar:             bool,
 	/// How omp's composer shows its draft: plain text or rendered Markdown.
 	pub composer_text:           ComposerText,
 	/// How chat transcripts on surfaces (omp's) read: Reader, Spine or
@@ -1615,6 +1618,7 @@ impl Default for Settings {
 			surface_tab_width: TAB_WIDTH,
 			surface_fold: false,
 			expand_thoughts: false,
+			context_bar: true,
 			composer_text: ComposerText::default(),
 			surface_chat: Chat::default(),
 			shell: String::new(),

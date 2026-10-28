@@ -1022,6 +1022,12 @@ html.inactive .tn-pane.zoomed .tn-zoomring::after {
 	}
 }
 
+/* ---------- Settings › Context line off (`tn-no-context`, view/shell.rs): omp's composer draws
+   no context line */
+.tn-no-context .sf-meter[data-role='omp.composer.context'] {
+	display: none;
+}
+
 /* ---------- a surface's `media` node (view/surface_media.rs): inside its slot (`.sf-media`, a
    flex column) a bar naming the file, its git revision, the viewer's controls (zoom menu,
    `ⓘ`) and Expand (a picture into the lightbox), the viewer (`.ed-img`, `.ed-mdl`, `.ed-ext`,

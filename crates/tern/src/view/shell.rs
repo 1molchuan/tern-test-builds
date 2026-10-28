@@ -38,18 +38,22 @@ pub fn layout(app: &Tern) -> Option<Layout> {
 	(!super::phone::on(app)).then_some(app.session.settings.layout)
 }
 
-/// Syncs the `<html>` classes with the layout and pane headers.
+/// Syncs the `<html>` classes with the layout, pane headers and omp's
+/// context line.
 ///
 /// Sets the layout class (`lay-<name>`, none under the phone shell), when
 /// panes wear their headers (`tn-heads-<never|split|always>`) and `tn-touch`
 /// on the touch-first client ([`super::phone::client`]), where what hover
-/// reveals elsewhere shows outright.
+/// reveals elsewhere shows outright. `tn-no-context` hides omp's composer
+/// context line (Settings › Context line off, `stage.css`).
 pub fn sync(app: &mut Tern) {
 	let layout = layout(app);
 	let heads = app.session.settings.pane_headers;
 	let touch = super::phone::client(app);
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-touch", touch);
+	app.ui
+		.toggle_class(html, "tn-no-context", !app.session.settings.context_bar);
 	for each in Layout::ALL {
 		app.ui.toggle_class(html, class(each), Some(each) == layout);
 	}

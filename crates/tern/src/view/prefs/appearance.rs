@@ -336,6 +336,15 @@ pub fn build(app: &mut Tern) {
 		|s| s.expand_thoughts,
 		|s, v| s.expand_thoughts = v,
 	);
+	switch(
+		app,
+		sec,
+		"Context line",
+		"The line along the top of omp's composer that fills as the conversation uses its context \
+		 window; a click on it shows what fills it. Off, the composer draws none.",
+		|s| s.context_bar,
+		|s, v| s.context_bar = v,
+	);
 	segmented(
 		app,
 		sec,

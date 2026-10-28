@@ -124,8 +124,10 @@
    icons stand just above the line, clear of it: the line lies on the bar's
    own ring, which can't break for them, so it runs unbroken. The share at
    the fill's end and the window at the line's end read faintly at rest;
-   hovering the 22px box thickens the line, lifts the icons over ticks and
-   brings the share and window to full ink. */
+   hovering the box over it thickens the line, lifts the icons over ticks and
+   brings the share and window to full ink. The box (what hovers and clicks)
+   ends 2px under the line, so a click on the composer's text never opens
+   the context panel. */
 .sf-meter[data-role='omp.composer.context'] {
 	position: absolute;
 	left: 18px;
@@ -133,7 +135,7 @@
 	top: -12px;
 	z-index: 3;
 	display: block;
-	height: 22px;
+	height: 14px;
 	gap: 0;
 	--sf-mt-gap: 0px;
 }

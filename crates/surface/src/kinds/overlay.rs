@@ -19,19 +19,40 @@
 //! div.sf-ov-card(role=dialog, aria-modal)[.above][.nohead] > [div.sf-ov-head >
 //! [span.sf-ov-ic, span.sf-ov-title], div.sf-ov-body]]`. The icon shows
 //! for omp panel sheets (`role` `omp.overlay.<name>`, [`sheet_icon`]).
+//!
+//! omp's read-only panels ([`LIGHT_DISMISS`]: `/context`, usage, session
+//! info, jobs, shortcuts) close on a press outside the card as Tern's
+//! popovers do: a primary press on their backdrop (`.sf-ov-dim.dismiss`)
+//! presses Escape for the program ([`Output::Escape`]), which closes them.
 
 use serde_json::Value;
 use stencil_icons::Icon;
 use stencil_term::Node;
-use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, css::Property as P, gfx, paint::client_rect};
+use stencil_ui::{
+	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, css::Property as P, gfx,
+	paint::client_rect,
+};
 
 use crate::{
 	icons,
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Output, Pass, State},
 };
+
+/// Roles of omp's read-only panel sheets, which a press outside their card
+/// closes (sheets that ask or edit something keep to Escape and their
+/// buttons, so a stray click loses nothing).
+const LIGHT_DISMISS: [&str; 7] = [
+	"omp.overlay.report",
+	"omp.overlay.context",
+	"omp.overlay.usage",
+	"omp.overlay.sessionInfo",
+	"omp.overlay.jobs",
+	"omp.overlay.hotkeys",
+	"omp.overlay.btwHistory",
+];
 
 /// Gap between an anchored card and its anchor, in px.
 const GAP: f32 = 4.0;
@@ -180,8 +201,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let ui = &mut *cx.ui;
 	let el = m.el;
+	let mut fresh = None;
 	if pass.first || m.get::<Ov>().is_none_or(|o| o.card.is_none()) {
 		let dim = ui.create(Tag::Div);
+		fresh = Some(dim);
 		ui.add_class(dim, "sf-ov-dim");
 		ui.set_attr(dim, "aria-hidden", "true");
 		let card = ui.create(Tag::Div);
@@ -218,6 +241,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			..Ov::default()
 		};
 	}
+	if let Some(dim) = fresh {
+		cx.on(dim, EventKind::PointerDown, move |st: &mut State, ui, ev| {
+			if ev.button != PointerButton::Primary || !ui.has_class(dim, "dismiss") {
+				return;
+			}
+			ev.stop();
+			st.out.push(Output::Escape);
+		});
+	}
+	let ui = &mut *cx.ui;
 	let p = Props(node.props());
 	let anchor = Anchor::parse(p.get("anchor"));
 	let modal = p.flag("modal");
@@ -243,6 +276,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	ui.toggle_class(el, "modal", modal);
 	ui.toggle_class(dim, "sf-hidden", !modal);
+	let role = p.str("role").unwrap_or_default();
+	ui.toggle_class(dim, "dismiss", modal && LIGHT_DISMISS.contains(&role));
 	if modal {
 		ui.set_attr(card, "aria-modal", "true");
 	} else {
@@ -265,7 +300,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.toggle_class(card, "nohead", blank);
 		o.spans = spans;
 	}
-	let role = p.str("role").unwrap_or_default();
 	if o.role != role
 		&& let Some(holder) = o.icon
 	{
