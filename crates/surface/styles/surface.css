@@ -259,7 +259,7 @@
 .sf-t-mark,
 mark.sf-mark {
 	color: inherit;
-	background: rgb(from var(--accent) r g b/16%);
+	background: var(--sf-mark-bg, rgb(from var(--accent) r g b/16%));
 	border-radius: 3px;
 	box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/10%);
 }
@@ -458,25 +458,25 @@ mark.sf-mark {
 [data-theme='dark'] .sf-card {
 	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/20%);
 }
-/* every tone keeps the card fill */
+/* a context's --sf-tint-<tone> (styles/variables.md, context fills) tints its cards */
 .sf-card[data-tone='success'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-success, var(--sf-card-bg));
 }
 .sf-card[data-tone='error'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-error, var(--sf-card-bg));
 }
 .sf-card[data-tone='pending'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-pending, var(--sf-card-bg));
 }
 .sf-card[data-tone='user'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-user, var(--sf-card-bg));
 }
 .sf-card[data-tone='info'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-info, var(--sf-card-bg));
 }
 .sf-card[data-tone='neutral'],
 .sf-card:not([data-tone]) {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-neutral, var(--sf-card-bg));
 }
 .sf-card:not([data-tone]) {
 	--tc: var(--sf-neutral);

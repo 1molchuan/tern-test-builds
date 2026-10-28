@@ -385,7 +385,7 @@
 .sf-md .md .sfig {
 	--fig-fg: var(--omp-text, var(--tv-fg, var(--t1)));
 	--fig-muted: var(--omp-muted, var(--sf-c-muted));
-	--fig-surface: var(--raise);
+	--fig-surface: var(--sf-sel, var(--raise));
 	--fig-border: var(--omp-borderMuted, var(--l3));
 	--fig-accent: var(--omp-accent, var(--sf-c-accent));
 	--fig-success: var(--omp-success, var(--sf-c-success));

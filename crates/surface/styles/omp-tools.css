@@ -1,7 +1,8 @@
 /* omp tools: the `tool` kind (one frame, a data head,
    a flattened body), `checklist` (todo card, HUD, reminder) and `agent`
-   (subagent rows). Colors are the theme's omp tokens first (--omp-*),
-   Tern's after; hairlines are always Tern's --l1..--l4. */
+   (subagent rows). Colors are the theme's omp tokens first (--omp-*), a
+   context's fills (--sf-tint-*), Tern's after; hairlines are always Tern's
+   --l1..--l4. */
 
 /* ---------- tool: frame */
 .sf-tool {
@@ -24,10 +25,10 @@
 }
 .sf-tool.card.st-running,
 .sf-tool.card.st-pending {
-	background: rgb(from var(--live) r g b/var(--sf-run-a));
+	background: var(--sf-tint-pending, rgb(from var(--live) r g b/var(--sf-run-a)));
 }
 .sf-tool.card.st-error {
-	background: rgb(from var(--sf-bad) r g b/5%);
+	background: var(--sf-tint-error, rgb(from var(--sf-bad) r g b/5%));
 }
 [data-theme='light'] .sf-tool.card {
 	--sf-run-a: 0.05;

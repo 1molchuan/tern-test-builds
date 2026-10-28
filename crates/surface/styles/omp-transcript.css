@@ -181,7 +181,10 @@
 /* ---------- user message: a head-less frame, the fill says "you" */
 .sf-card[data-role='omp.user'] {
 	border-radius: 12px;
-	background: light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%));
+	background: var(
+		--sf-tint-user,
+		light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%))
+	);
 	box-shadow: none;
 }
 [data-theme='light'] .sf-card[data-role='omp.user'] {
@@ -355,7 +358,7 @@
 /* ---------- error frame: one frame, a 2px leading bar, the message once, actions */
 .sf-card[data-role='omp.error'] {
 	overflow: hidden;
-	background: rgb(from var(--sf-bad) r g b/6%);
+	background: var(--sf-tint-error, rgb(from var(--sf-bad) r g b/6%));
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/14%);
 }
 .sf-card[data-role='omp.error']::before {
@@ -514,7 +517,7 @@
 
 /* ---------- custom, hook and skill messages: one frame in customMessageBg */
 .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-custom, var(--sf-card-bg));
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) > .sf-card-head .sf-head {
@@ -531,7 +534,7 @@
 	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/30%);
 }
 .sf-card[data-role='omp.advisor'][data-tone='neutral'] {
-	background: var(--sf-card-bg);
+	background: var(--sf-tint-neutral, var(--sf-card-bg));
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-row[data-role='omp.advisor.head'] {
