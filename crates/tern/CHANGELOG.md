@@ -77,6 +77,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size
+- Gboard's autocorrect replaces the word you typed instead of adding the correction after it (vall becomes call, not vallcall) (Android)
+- Swiping on Gboard's space bar moves the cursor in terminals and text fields, as do the arrows in its text editing panel (Android)
 
 #### Canvas blocks
 
