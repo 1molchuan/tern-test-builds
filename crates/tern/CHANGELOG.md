@@ -15,45 +15,51 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Zoomed pane ring**: a zoomed pane wears a thin accent rim with a slow light running round its edge, so you can tell it fills the stage even when its header is hidden (reduced motion keeps the rim only)
-- **CSS themes**: put `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) to add a theme to the picker; it builds on any theme (`@import "dark-nord";`), restyles anything in Tern and updates as you edit it
-- Park pane in the pane menu (right-click a pane or click its grip)
-- `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
-- ⌃⌥⎋ (Ctrl+Alt+Esc on Windows and Linux) switches a screen block from Control to View only, the way out when it shows the computer you're on; press it twice to send it to the screen instead
-- **JSON viewer** in omp and agent chats: tool results and printed data show short arrays and objects on one row and fold larger ones to a one-line preview you click open; plugins draw it with the new `json` element
-- Nushell (`nu`) as your shell: forking an omp or agent chat into a new block works, and chats in blocks Tern restores pick up where they left off
-
-#### Windows
-
-- **Host sessions on Windows**: Connect from mobile, `tern remote serve` and Add remote host now take a Windows PC as the host; Tern's remote service there starts when you sign in
-
-#### iOS & Android
-
-- CSS themes on a phone or tablet: put them in Tern's `Themes` folder (on iOS, in the Files app beside `Plugins`)
-
-### Changed
-
-- Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
-- Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
-- Tern stays responsive while a program floods a pane with output (such as `kitten __benchmark__`): typing, scrolling, menus, other panes, other tabs and other windows no longer lag
-- Uses about 150 MB less memory on Apple silicon Macs while panes update, such as when an agent streams a reply
-- Agent chat notices read like the rest of the chat instead of terminal text: warnings, errors, files read from `@` mentions, finished background jobs and rule notices show an icon beside the message in the chat's own font (the Console chat style keeps its one font)
+- **CSS themes**: a `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) joins the theme picker, can build on another theme (`@import "dark-nord";`) and updates as you edit it
+- **Zoomed pane ring**: an accent rim with a light running round it marks a zoomed pane
+- Park pane in the pane menu
+- `tern restart` reopens every window; after a reinstall, running programs carry over to the new build (macOS and Linux)
+- ⌃⌥⎋ (Ctrl+Alt+Esc on Windows and Linux) switches a screen block to View only; press it twice to send it to the screen
 
 #### omp & agent chats
 
-- `omp setup` is a native page: a step bar over Sign in and default model sheets you search, arrow through and click; it no longer asks for symbols, composer shape or theme
+- **JSON viewer**: tool results and printed data fold into previews you click open; plugins draw it with the `json` element
+- Chats fork and resume with Nushell (`nu`) as your shell
+
+#### Windows
+
+- **Host sessions on Windows**: Connect from mobile, `tern remote serve` and Add remote host work with a Windows PC as the host
+
+#### iOS & Android
+
+- CSS themes from Tern's `Themes` folder (on iOS, in the Files app beside `Plugins`)
+
+### Changed
+
+- Faster output with less CPU, most of all for Chinese, Japanese and Korean text and full-screen programs
+- Typing, scrolling and other panes no longer lag while a program floods a pane with output
+- Uses about 150 MB less memory on Apple silicon Macs while panes update
+- Switching side tabs no longer moves the current session to the top
+
+#### omp & agent chats
+
+- `omp setup` is a native page for signing in and picking a default model; it no longer asks for symbols, composer shape or theme
+- Warnings, errors and other notices read like the rest of the chat instead of terminal text
 
 ### Fixed
 
-- Animations, such as an agent chat's composer opening as you click into its pane, no longer stutter on high-refresh displays by skipping every other frame (macOS)
-- Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
-- Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
-- omp's chats show the theme's own colors again: headings, links, quotes, highlighted code and diffs no longer turn white or take Tern's default colors
-- omp's chats no longer stutter while an edit's diff streams in, and the lines already shown keep their colors instead of flashing plain on every new line
-- The "↺ rewound" tag on an omp reply a rule stopped no longer spills its text past the edges of its pill (Reader chat style)
-- Connecting to a host whose Tern service is 0.3.0 or older no longer fails with "The host did not answer… buffer underflow": Tern says the Tern there is too old for it and needs replacing
-- Nerd Font icons no longer draw over the character right after them, such as a git status count after its icon: an icon wider than its cell shrinks to fit it, as in kitty, unless a blank follows for it to spill into
-- An image a chat reply links to (`![alt](path)`) shows in place instead of a chip with the alt text: a file beside the pane, an absolute path, a `data:` URI or an address (a source Tern cannot read keeps the chip, now titled with the path)
+- Animations no longer stutter on high-refresh displays (macOS)
+- Menus and popovers close when you click, scroll or pinch outside them, or click their button again
+- Nerd Font icons no longer draw over the character after them
+- Accents and other combining marks after a tab no longer vanish in full-screen programs
+- Connecting to a host running Tern 0.3.0 or older says it's too old instead of failing with "buffer underflow"
+
+#### omp & agent chats
+
+- omp chats show the theme's colors again instead of white or Tern's defaults
+- omp chats no longer stutter or flash uncolored lines while a diff streams in
+- Images a reply links to show inline instead of as a chip with the alt text
+- The "↺ rewound" tag no longer spills out of its pill (Reader chat style)
 
 ## 0.9.6
 
