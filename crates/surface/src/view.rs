@@ -375,6 +375,10 @@ impl Chat {
 pub enum Output {
 	/// A TSP event for the program (`Screen::surface_event`), `sf` set.
 	Event(Value),
+	/// Text the user typed into a field that kept it while the program could
+	/// not read input (`typeahead`), to send the program as typed
+	/// (`Terminal::write`) now that it can.
+	Typed(String),
 	/// Put `text` on the clipboard (the `copy` action).
 	Copy {
 		/// What to copy.
@@ -1335,6 +1339,11 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		self.st.event(value);
 	}
 
+	/// Queues text a field kept for the program ([`Output::Typed`]).
+	pub fn typed(&mut self, text: String) {
+		self.st.out.push(Output::Typed(text));
+	}
+
 	/// Subscribes `f` to `kind` on `el`; it gets the view state and the DOM.
 	pub fn on(
 		&mut self,
@@ -2045,11 +2054,20 @@ impl View {
 		self.st.borrow().aside
 	}
 
-	/// Whether native editing ([`crate::kinds::editing`]) applies `op` to
-	/// the focused editor now: hosts keep the keys it applies to from the
-	/// program.
+	/// Whether the focused editor takes `op` now, keeping it for its program
+	/// (typeahead, [`kinds::editor::keeps`]) or through native editing
+	/// ([`crate::kinds::editing`]): hosts keep the keys it applies to from
+	/// the program.
 	pub fn accepts<A: 'static>(&self, ui: &Ui<A>, op: EditOp<'_>) -> bool {
 		let st = self.st.borrow();
+		if let Some(m) = focused_editor(&st) {
+			if kinds::editor::keeps(m, op) {
+				return true;
+			}
+			if kinds::editor::holds(m) {
+				return false;
+			}
+		}
 		edits_natively(ui, &st, op)
 			&& st
 				.focus
@@ -2081,21 +2099,28 @@ impl View {
 		composing && !list_at_caret(ui, &st)
 	}
 
-	/// Applies `op` to the focused editor natively: its selection moves, or
+	/// Applies `op` to the focused editor: keeps it for its program
+	/// (typeahead, an empty [`Edited`]), or natively: its selection moves, or
 	/// the host gets the `edit` event (its `sf` set) to send the program and
 	/// text for the clipboard. `None` when it does not apply
 	/// ([`View::accepts`]).
 	pub fn edit<A: 'static>(&mut self, ui: &mut Ui<A>, op: EditOp<'_>) -> Option<Edited> {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
-		if !edits_natively(ui, st, op) {
-			return None;
-		}
 		let id = st.focus.clone()?;
 		let m = st.nodes.get_mut(&id)?;
 		if !matches!(m.kind, Kind::Editor | Kind::Input) {
 			return None;
 		}
+		if kinds::editor::keep(ui, m, op) {
+			st.refit.push(id);
+			st.dirty = true;
+			return Some(Edited::default());
+		}
+		if kinds::editor::holds(m) || !edits_natively(ui, st, op) {
+			return None;
+		}
+		let m = st.nodes.get_mut(&id)?;
 		let mut edited = kinds::editor::edit(ui, m, &id, op)?;
 		if let Some(Value::Object(ev)) = &mut edited.event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
@@ -2103,6 +2128,19 @@ impl View {
 		st.refit.push(id);
 		st.dirty = true;
 		Some(edited)
+	}
+
+	/// Takes the text the focused editor kept for its program (typeahead,
+	/// [`kinds::editor::send_kept`]): hosts write it to the program, as
+	/// typed, ahead of the key about to go to it. `None` when it kept none.
+	pub fn send_kept(&mut self) -> Option<String> {
+		let mut st = self.st.borrow_mut();
+		let id = st.focus.clone()?;
+		let m = st.nodes.get_mut(&id)?;
+		if !matches!(m.kind, Kind::Editor | Kind::Input) {
+			return None;
+		}
+		kinds::editor::send_kept(m)
 	}
 
 	/// Draws the host's IME composition `preedit` at the focused editor's
@@ -2650,6 +2688,12 @@ fn composer_parts<'d>(st: &State, doc: &'d Document) -> [Option<&'d Node>; 2] {
 /// The dock's composer ([`composer_node`]) as drawn.
 fn composer<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
 	Some(cx.st.nodes.get(composer_node(cx.st, cx.doc())?.id())?.el)
+}
+
+/// The focused node, when it is an `editor` or `input` drawn.
+fn focused_editor(st: &State) -> Option<&Mounted> {
+	let m = st.nodes.get(st.focus.as_ref()?)?;
+	matches!(m.kind, Kind::Editor | Kind::Input).then_some(m)
 }
 
 /// Whether native editing may take `op` from the program, whichever editor

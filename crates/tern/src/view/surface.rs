@@ -635,6 +635,7 @@ impl Views {
 	) {
 		let mut reveals = Vec::new();
 		let mut events = Vec::new();
+		let mut typed = String::new();
 		asks.append(&mut self.parted);
 		for m in &mut self.mounted {
 			let Some(surface) = term.screen().surfaces().get(m.key) else {
@@ -674,6 +675,9 @@ impl Views {
 					},
 					Output::Event(_) if block => {},
 					Output::Event(event) => events.push(event),
+					// Typing a field kept until its program could read it.
+					Output::Typed(text) if open && !block => typed.push_str(&text),
+					Output::Typed(_) => {},
 					Output::Reveal { id, at } => reveals.push((m.key, id, at)),
 					Output::Copy { text, node } => {
 						// It shows where it came from, as a copied selection does.
@@ -736,6 +740,9 @@ impl Views {
 			if was.is_some_and(|(.., v)| v != visible) {
 				events.push(json!({"ev": "visible", "sf": sf, "visible": visible}));
 			}
+		}
+		if !typed.is_empty() {
+			term.write(typed.as_bytes());
 		}
 		if !events.is_empty() {
 			term.respond(|s| {

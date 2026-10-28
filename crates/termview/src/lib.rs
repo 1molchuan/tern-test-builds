@@ -338,6 +338,12 @@ pub trait TermHost: HasUi + Sized + 'static {
 		}
 	}
 
+	/// A key or text the user typed is about to go to grid `id`'s program:
+	/// hosts first send it what they held back from it, so it reads both in
+	/// typing order (Tern: what a field kept while the program could not
+	/// read input).
+	fn grid_sending(&mut self, _id: u64) {}
+
 	/// The user typed into grid `id` (a key or text went to its program):
 	/// hosts hide chrome that would distract while typing (Tern's floating
 	/// tab pill).
@@ -3579,26 +3585,31 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		return;
 	}
 	let pages = app.grid_pages(id);
+	let press = {
+		let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) else {
+			return;
+		};
+		let composing = ui.node(grid.input).input.preedit.is_some();
+		let option = grid.options.option_as_alt.unwrap_or_else(|| {
+			if ev.mods.alt {
+				OptionAsAlt::for_layout(stencil_platform::keyboard_layout().as_deref())
+			} else {
+				OptionAsAlt::Off
+			}
+		});
+		let kitty = term.screen().key_flags() != 0;
+		let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
+		if pages || term.screen().at_prompt() {
+			page_scrollback(press)
+		} else {
+			press
+		}
+	};
+	if matches!(press, Press::Send(..)) {
+		app.grid_sending(id);
+	}
 	let Some(GridMut { ui, grid, mut term }) = app.grid(id) else {
 		return;
-	};
-	if term.is_none() {
-		return;
-	}
-	let composing = ui.node(grid.input).input.preedit.is_some();
-	let option = grid.options.option_as_alt.unwrap_or_else(|| {
-		if ev.mods.alt {
-			OptionAsAlt::for_layout(stencil_platform::keyboard_layout().as_deref())
-		} else {
-			OptionAsAlt::Off
-		}
-	});
-	let kitty = term.as_deref().is_some_and(|t| t.screen().key_flags() != 0);
-	let press = press(grid.options.keyboard, &pressed, composing, option, kitty);
-	let press = if pages || term.as_deref().is_some_and(|t| t.screen().at_prompt()) {
-		page_scrollback(press)
-	} else {
-		press
 	};
 	let typed = !matches!(press, Press::Copy);
 	match press {
@@ -3682,6 +3693,7 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	if app.grid_text(id, &text) {
 		return;
 	}
+	app.grid_sending(id);
 	let pasted = {
 		let Some(GridMut { ui, grid, term }) = app.grid(id) else {
 			return;

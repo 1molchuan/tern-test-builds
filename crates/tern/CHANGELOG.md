@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
+
 ### Changed
 
 #### omp & agent chats
@@ -27,6 +31,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
 - A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
 
 #### Carly

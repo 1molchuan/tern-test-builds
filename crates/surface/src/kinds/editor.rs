@@ -17,8 +17,8 @@
 //!
 //! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
 //! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
-//! [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] | [span.sf-caret,
-//! span.sf-ed-ghost | span.sf-ed-ph], runs…]` +
+//! span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] |
+//! [span.sf-caret, span.sf-ed-ghost | span.sf-ed-ph], runs…]` +
 //! `span.sf-ed-mode[data-mode]`. A run is bare text or a token span
 //! ([`crate::text::append`]), inside a `span.tk-*` where the highlighter
 //! colored it; selected runs sit in `span.sf-ed-sel`. The caret
@@ -50,6 +50,14 @@
 //! caret at the IME's caret inside it, in place of the ghost or
 //! placeholder: the text after the caret makes room for it.
 //!
+//! Typeahead ([`keeps`], [`keep`], [`send_kept`]): while its program
+//! cannot read input yet (the `typeahead` prop), the field keeps what is
+//! typed into it (text, and ⌫ over that text) instead of passing it on, and
+//! draws it at the caret as `span.sf-ed-ahead`. It goes to the program as
+//! typed ([`crate::Output::Typed`]) when the prop clears, or ahead of the
+//! first key the field does not keep, and draws on until the program's text
+//! changes.
+//!
 //! A context menu over a `typo` decoration offers the window spell
 //! checker's guesses for it ([`misspelling_at`]); a pick goes to the
 //! program as an `edit` event replacing the word ([`replace`]).
@@ -68,7 +76,8 @@ use stencil_kit::highlight::{Grammar, Spans, Token};
 use stencil_term::{Document, Kind, Node};
 use stencil_textbuf::segment;
 use stencil_ui::{
-	Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag, TextPos, Ui,
+	EditCommand, Event, EventKind, HasUi, InlineStyle, NodeId, NodeKind, PointerButton, Tag,
+	TextPos, Ui,
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
@@ -270,6 +279,9 @@ struct Drawn {
 	md:          Vec<(Range<usize>, Look)>,
 	/// IME composition at the caret.
 	preedit:     Option<Preedit>,
+	/// Typing kept or sent for the program ([`Ahead::shown`]), drawn at the
+	/// caret.
+	ahead:       String,
 	/// Per-line gutter spans, drawn at the start of each line.
 	gutter:      Vec<Vec<Span>>,
 	/// Per-line end-of-line virtual text, drawn at the end of each line.
@@ -334,6 +346,45 @@ struct Ed {
 	nudge:   [f32; 2],
 	/// The IME composition drawn at the caret ([`compose`]).
 	preedit: Option<Preedit>,
+	/// Typing kept for a program that cannot read input yet.
+	ahead:   Ahead,
+}
+
+/// Typing a field keeps while its program cannot read input yet (the
+/// `typeahead` prop, `docs/src/protocol/input.md`): drawn at the caret as
+/// if typed there, it goes to the program as typed when the prop clears, or
+/// first when a key the field does not keep goes to the program
+/// ([`send_kept`]).
+#[derive(Default)]
+struct Ahead {
+	/// The prop is set on a field edited as typed (no `mode`, not
+	/// `readonly`): text typed into it is kept.
+	on:   bool,
+	/// Typed and kept from the program.
+	kept: String,
+	/// Sent to the program, drawn until its text moves on from `over`.
+	sent: String,
+	/// The program's text when `sent` went out.
+	over: String,
+}
+
+impl Ahead {
+	/// What draws at the caret: the text sent, then the text kept.
+	fn shown(&self) -> String {
+		format!("{}{}", self.sent, self.kept)
+	}
+
+	/// Takes the kept text for sending; it draws as sent until the program's
+	/// `text` changes. `None` when nothing is kept.
+	fn send(&mut self, text: &str) -> Option<String> {
+		if self.kept.is_empty() {
+			return None;
+		}
+		text.clone_into(&mut self.over);
+		let kept = std::mem::take(&mut self.kept);
+		self.sent.push_str(&kept);
+		Some(kept)
+	}
 }
 
 /// One text node drawing part of the editor's text.
@@ -551,7 +602,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let placeholder_text = text::plain(&placeholder);
 	ui.toggle_class(el, "focused", focused);
 	ui.toggle_class(el, "readonly", readonly);
-	ui.toggle_class(el, "empty", text.is_empty());
 	ui.set_attr(el, "role", "textbox");
 	ui.set_attr(el, "aria-multiline", if multi { "true" } else { "false" });
 	if readonly {
@@ -591,6 +641,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.toggle_class(el, "nowrap", p.flag("nowrap"));
 	let mode = p.str("mode").filter(|s| !s.is_empty()).map(str::to_owned);
 	let ed = m.state::<Ed>();
+	// The program's text moved on: what was sent reached it (or never will).
+	if !ed.ahead.sent.is_empty() && ed.ahead.over != text {
+		ed.ahead.sent.clear();
+	}
+	ed.ahead.on = p.flag("typeahead") && mode.is_none() && !readonly;
+	let typed = if ed.ahead.on {
+		None
+	} else {
+		ed.ahead.send(text)
+	};
+	let ahead = ed.ahead.shown();
+	ui.toggle_class(el, "empty", text.is_empty() && ahead.is_empty());
 	let started = ed.highlight(text, grammar.filter(|_| p.bool("highlight") != Some(false)));
 	let edited = ed.drawn.as_ref().is_some_and(|d| d.text != text);
 	if !markdown {
@@ -624,6 +686,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		syntax: ed.syntax(),
 		md: ed.md(text),
 		preedit: ed.preedit.clone(),
+		ahead,
 		gutter,
 		virt,
 	};
@@ -670,6 +733,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if let Some(epoch) = started {
 		poll::<A, Ed>(cx.ui, Rc::downgrade(cx.rc), node.id().to_owned(), epoch);
 	}
+	if let Some(text) = typed {
+		cx.typed(text);
+	}
 }
 
 /// Draws IME composition `preedit` at editor `m`'s caret (`None` or empty
@@ -687,6 +753,69 @@ pub fn compose<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, preedit: Option<&Pre
 	d.preedit.clone_from(&ed.preedit);
 	draw(ui, flow, caret, d);
 	true
+}
+
+/// Whether editor `m` keeps `op` from its program ([`Ahead`]): text typed
+/// while its `typeahead` prop is set (no line breaks or other control
+/// characters, which go as a paste), and ⌫ while it holds kept text.
+pub fn keeps(m: &Mounted, op: Op<'_>) -> bool {
+	let Some(ahead) = m.get::<Ed>().map(|ed| &ed.ahead).filter(|a| a.on) else {
+		return false;
+	};
+	match op {
+		Op::Insert(text) => !text.is_empty() && !text.contains(char::is_control),
+		Op::Command(EditCommand::DeleteBackward) => !ahead.kept.is_empty(),
+		Op::Command(_) => false,
+	}
+}
+
+/// Whether editor `m` holds kept text: the keys it does not keep wait for
+/// [`send_kept`] to send it first, and native editing steps aside (its
+/// edits would land before the text).
+pub fn holds(m: &Mounted) -> bool {
+	m.get::<Ed>().is_some_and(|ed| !ed.ahead.kept.is_empty())
+}
+
+/// Keeps `op` in editor `m` ([`keeps`]): appends typed text, or erases the
+/// last character kept; false when it does not keep `op`.
+pub fn keep<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, op: Op<'_>) -> bool {
+	if !keeps(m, op) {
+		return false;
+	}
+	let ahead = &mut m.state::<Ed>().ahead;
+	match op {
+		Op::Insert(text) => ahead.kept.push_str(text),
+		Op::Command(_) => {
+			let at = segment::prev_grapheme(ahead.kept.as_str(), ahead.kept.len());
+			ahead.kept.truncate(at);
+		},
+	}
+	redraw_ahead(ui, m);
+	true
+}
+
+/// Takes the text editor `m` kept, for the host to send its program ahead of
+/// a key it does not keep; it draws until the program's text shows it.
+pub fn send_kept(m: &mut Mounted) -> Option<String> {
+	let ed = m.state::<Ed>();
+	let text = ed.drawn.as_ref().map_or("", |d| d.text.as_str()).to_owned();
+	ed.ahead.send(&text)
+}
+
+/// Draws editor `m`'s kept and sent text anew at its caret.
+fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+	let el = m.el;
+	let ed = m.state::<Ed>();
+	let ahead = ed.ahead.shown();
+	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
+		return;
+	};
+	if d.ahead == ahead {
+		return;
+	}
+	ui.toggle_class(el, "empty", d.text.is_empty() && ahead.is_empty());
+	d.ahead = ahead;
+	draw(ui, flow, caret, d);
 }
 
 /// Whether `node` is in omp's composer (an `omp.editor*` column), the one
@@ -982,11 +1111,12 @@ fn pointer_up<A: 'static>(st: &mut State, ui: &mut Ui<A>, ev: &Event, id: &str) 
 /// placeholder), in order; `None` when they do not add up to the text's
 /// `len` bytes (a run drawn as other characters).
 fn runs<A: 'static>(ui: &Ui<A>, flow: NodeId, len: usize) -> Option<Vec<Run>> {
-	const APART: [&str; 7] = [
+	const APART: [&str; 8] = [
 		"sf-ed-prompt",
 		"sf-ed-ghost",
 		"sf-ed-ph",
 		"sf-ed-preedit",
+		"sf-ed-ahead",
 		"sf-caret",
 		"sf-ed-gutter",
 		"sf-ed-virt",
@@ -1170,6 +1300,12 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 					gutter_pending = false;
 					draw_gutter(ui, flow, d, line, start);
 				}
+				if !d.ahead.is_empty() {
+					let ahead = ui.create(Tag::Span);
+					ui.add_class(ahead, "sf-ed-ahead");
+					ui.append_text(ahead, &d.ahead);
+					ui.append(flow, ahead);
+				}
 				if let Some(p) = &d.preedit {
 					let at = preedit_caret(p);
 					for (i, part) in [&p.text[..at], &p.text[at..]].into_iter().enumerate() {
@@ -1186,6 +1322,11 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 					continue;
 				}
 				ui.append(flow, caret);
+				// Typing kept for the program stands in for its ghost and
+				// placeholder.
+				if !d.ahead.is_empty() {
+					continue;
+				}
 				if !d.ghost.is_empty() {
 					let ghost = ui.create(Tag::Span);
 					ui.add_class(ghost, "sf-ed-ghost");

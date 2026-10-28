@@ -250,6 +250,23 @@ pub fn insert(app: &mut Tern, text: &str) -> bool {
 	apply(app, EditOp::Insert(text))
 }
 
+/// Writes to pane `id`'s program the typing its focused field kept while
+/// the program could not read input (`typeahead`), as typed: input about to
+/// go to the program (a key the field does not keep, a paste) reaches it
+/// after the text typed before it.
+pub fn send_kept(app: &mut Tern, id: u64) {
+	let Tern { session, stage, .. } = app;
+	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
+		return;
+	};
+	let Some(view) = stage.surfaces_mut(id).and_then(|(_, v)| v.live_mut(term)) else {
+		return;
+	};
+	if let Some(text) = view.send_kept() {
+		term.write(text.as_bytes());
+	}
+}
+
 /// Applies `op` to the focused composer: sends its `edit` event, fills
 /// the clipboard, redraws.
 fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {

@@ -16,7 +16,8 @@ become an `edit` event, and the undo key an `undo` event. And in an inline
 surface, while the focus is an `editor` in `dock` (a chat's composer) and no
 `overlay` is anchored at its caret, plain PgUp and PgDn page the pane, as a
 chat app's message field pages its history: `main` scrolls with the pane, so
-they never reach you there.
+they never reach you there. A field with `typeahead` holds typing back until
+you can read it ([Typeahead](#typeahead)).
 
 ## Native editing
 
@@ -68,6 +69,24 @@ ready. Writable text and focus are separate: a focused,
 editable field can still be `sendable:false` while the program starts. Send a
 frame setting `sendable:true` when ready, even if nothing else changed; Tern
 holds its prompts until then.
+
+## Typeahead
+
+A program that cannot read input yet (it is still starting, its event loop
+busy) can set `typeahead: true` on its focused `editor` or `input`, as a
+terminal's line discipline echoes typing before a program reads it. While it
+is set, Tern keeps what is typed into the field instead of writing it to the
+pty, and draws it at your `cursor` as if your text held it: typed text and IME
+commits without line breaks or other control characters, and ⌫ over what it
+kept. Clear the prop once you read keys again: Tern writes what it kept to
+the pty as typed, and draws it on until a frame changes the field's `text`.
+
+Any other key (Enter, an arrow, a shortcut, a paste) goes to the pty as
+usual, after what was kept: you read both in the order they were typed.
+Native editing steps aside while Tern holds kept text. A field with a `mode`
+or `readonly` keeps nothing; what a field kept is lost when the node or the
+surface goes away. A Tern without typeahead ignores the prop: keys reach the
+pty as they are typed.
 
 ## Pointer actions
 

@@ -785,6 +785,7 @@ impl Tern {
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		composer::send_kept(self, pane);
 		self.session.paste_into(pane, text, flavors);
 		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(pane) {
 			grid.show_input(ui, term);
@@ -1124,6 +1125,10 @@ impl TermHost for Tern {
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {
 		composer::insert(self, text)
+	}
+
+	fn grid_sending(&mut self, id: u64) {
+		composer::send_kept(self, id);
 	}
 
 	/// Through kitty's `paste_actions` ([`ask::paste`]).

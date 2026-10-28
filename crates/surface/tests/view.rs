@@ -2575,6 +2575,75 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	assert!(!drawn(&pane, "ed").contains('['));
 }
 
+/// A program that cannot read input yet (`typeahead`) gets the text typed
+/// into its focused field as typed once it clears the prop, in typing order
+/// with the keys around it; until its text shows it, the field draws it at
+/// the caret.
+#[test]
+fn typeahead_keeps_typing_until_the_program_reads_input() {
+	let mut pane = Pane::for_program(&[]);
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0, "placeholder": "Ask", "typeahead": true}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	// The editor's drawn text, what it keeps or sent in braces, the caret `|`.
+	let drawn = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		let mut out = String::new();
+		let mut stack = vec![pane.el("ed").expect("editor drawn")];
+		while let Some(n) = stack.pop() {
+			if ui.has_class(n, "sf-caret") {
+				out.push('|');
+			} else if ui.has_class(n, "sf-ed-ahead") {
+				out.push('{');
+				out.push_str(&ui.text_content(n));
+				out.push('}');
+			} else if ui.children(n).is_empty() {
+				out.push_str(&ui.text_content(n));
+			} else if !ui.has_class(n, "sf-ed-mode") {
+				stack.extend(ui.children(n).iter().rev());
+			}
+		}
+		out
+	};
+	let keeps = |pane: &Pane, op| pane.view.accepts(&pane.app.ui, op);
+	let keep = |pane: &mut Pane, op| pane.view.edit(&mut pane.app.ui, op).is_some();
+	let erase = EditOp::Command(EditCommand::DeleteBackward);
+	assert!(!keeps(&pane, erase), "nothing kept to erase: the program's key");
+	assert!(keep(&mut pane, EditOp::Insert("helo")));
+	assert!(keep(&mut pane, erase));
+	assert!(keep(&mut pane, EditOp::Insert("lo")));
+	assert_eq!(drawn(&pane), "{hello}|", "in place of the placeholder");
+	// A line break goes as a paste, another key as a key: after the text
+	// kept before them, which draws on until the program shows it.
+	assert!(!keeps(&pane, EditOp::Insert("a\nb")));
+	assert!(!keeps(&pane, EditOp::Command(EditCommand::MoveLeft { extend: false })));
+	assert_eq!(pane.view.send_kept().as_deref(), Some("hello"));
+	assert_eq!(pane.view.send_kept(), None);
+	assert!(keep(&mut pane, EditOp::Insert(" world")));
+	assert_eq!(drawn(&pane), "{hello world}|");
+	// The program read `hello` and ←: what it still lacks draws at its caret.
+	pane.frame(json!([["set", "ed", {"text": "hello", "cursor": 4}]]));
+	pane.sync();
+	assert_eq!(drawn(&pane), "hell{ world}|o");
+	// It reads input again: the rest goes to it as typed, once.
+	pane.frame(json!([["set", "ed", {"typeahead": null}]]));
+	pane.sync();
+	assert_eq!(pane.view.take(), [Output::Typed(" world".into())]);
+	assert_eq!(drawn(&pane), "hell{ world}|o");
+	assert!(!keeps(&pane, EditOp::Insert("x")), "typing is the program's again");
+	pane.frame(json!([["set", "ed", {"text": "hell worldo", "cursor": 10}]]));
+	pane.sync();
+	assert_eq!(drawn(&pane), "hell world|o");
+	// A field the program edits modally keeps nothing.
+	pane.frame(json!([["set", "ed", {"typeahead": true, "mode": "NORMAL"}]]));
+	pane.sync();
+	assert!(!keeps(&pane, EditOp::Insert("x")));
+}
+
 #[test]
 fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 	use stencil_ui::input::Preedit;
