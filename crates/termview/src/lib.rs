@@ -656,6 +656,9 @@ pub struct Grid {
 	/// The pointer rests on a URL a click would open, or on a marker
 	/// (`.tv.url`: the hand).
 	on_url:        bool,
+	/// The program tracks the mouse and ⇧ does not bypass it (`.tv.grabbed`:
+	/// the arrow, kitty's `pointer_shape_when_grabbed`).
+	grabbed:       bool,
 	/// The finger on the grid, while one is down.
 	touch:         Option<Touch>,
 	/// A flick coasting on after the finger lifted ([`coast`]).
@@ -4059,6 +4062,7 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		return;
 	};
 	url_hover(ui, grid, term, ev, plain);
+	grab_hover(ui, grid, term, ev);
 	if let Some(touch) = &mut grid.touch {
 		// A finger that long-pressed surface text extends that selection.
 		if ui.input.selecting_text() {
@@ -4130,6 +4134,17 @@ fn url_hover<A: 'static>(
 	if on != grid.on_url {
 		grid.on_url = on;
 		ui.toggle_class(grid.root, "url", on);
+	}
+}
+
+/// Shows the arrow while the program tracks the mouse (`.tv.grabbed`), as
+/// kitty and iTerm2 do: its clicks go to the program, not to a text
+/// selection. ⇧, which selects text past the program, brings the I-beam back.
+fn grab_hover<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, ev: &Event) {
+	let grabbed = term.screen().mouse_reporting() && !ev.mods.shift;
+	if grabbed != grid.grabbed {
+		grid.grabbed = grabbed;
+		ui.toggle_class(grid.root, "grabbed", grabbed);
 	}
 }
 
@@ -4944,6 +4959,35 @@ mod tests {
 		ui.toggle_class(grid.root, "url", false);
 		grid.set_options(&mut ui, Options::default());
 		assert_eq!(cursor(&mut ui, &grid), Some(Keyword::Text), "back to the I-beam");
+	}
+
+	#[test]
+	fn mouse_tracking_shows_the_arrow_until_shift_bypasses_it() {
+		use stencil_ui::css::Keyword;
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let mut cursor = |grid: &mut Grid, term: &Terminal, shift: bool| {
+			let mut ev = Event::new(EventKind::PointerMove, grid.root);
+			ev.mods.shift = shift;
+			grab_hover(&mut ui, grid, term, &ev);
+			ui.flush();
+			ui.node(grid.rows_el).style.computed.keyword(P::Cursor)
+		};
+		assert_eq!(cursor(&mut grid, &term, false), Some(Keyword::Text), "no tracking: I-beam");
+		for mode in ["1000", "1002", "1003"] {
+			inbox.push(format!("\x1b[?{mode}h").as_bytes());
+			term.pump();
+			assert_eq!(cursor(&mut grid, &term, false), Some(Keyword::Default), "{mode}: arrow");
+			assert_eq!(cursor(&mut grid, &term, true), Some(Keyword::Text), "{mode}: ⇧ selects");
+			inbox.push(format!("\x1b[?{mode}l").as_bytes());
+			term.pump();
+			assert_eq!(cursor(&mut grid, &term, false), Some(Keyword::Text), "{mode} off: I-beam");
+		}
 	}
 
 	#[test]

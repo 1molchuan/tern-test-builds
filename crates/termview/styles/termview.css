@@ -59,6 +59,10 @@
 	&.arrow {
 		cursor: default;
 	}
+	/* the arrow while the program tracks the mouse and ⇧ is up (termview `grab_hover`) */
+	&.grabbed {
+		cursor: default;
+	}
 	/* the pointer on a URL a click opens (termview `url_hover`), after .arrow to win */
 	&.url {
 		cursor: pointer;
