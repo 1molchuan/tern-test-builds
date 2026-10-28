@@ -321,7 +321,7 @@ returns. The 50 ms budget stops a runaway handler, but a handler that takes
 ## See also
 
 - [Runtime, Budgets, and JIT](../concepts/runtime.md): budgets and what a
-  trip disables.
+  trip pauses.
 - [Shared API](../reference/api-shared.md): exact signatures.
 - [Trust and Security](../concepts/security.md): what file and process access
   means for users.

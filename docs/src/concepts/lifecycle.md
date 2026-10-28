@@ -117,7 +117,7 @@ current folder and settings.
 | Running lens captures | Finish on the old worker, under the old code; the old worker exits when its last capture finishes. New commands go to the new worker. |
 | Finished lens captures | Their Lua state goes with the old VM; the next event from such a block rebuilds it on the new worker ([below](#lens-rehydration)). |
 | Hooks, the `spawn` filter, timers, pending process and fetch callbacks | End with the old VM; the new entry registers its own. |
-| Hooks disabled by a tripped budget | Enabled again: the VM is new. |
+| Hooks paused by a tripped budget | Run again at once: the VM is new. |
 | `tern.kv`, files in the data folder | Unchanged. |
 
 **Window halves.** The window drops every plugin VM and builds them again.
@@ -128,7 +128,7 @@ current folder and settings.
 | Plugin style sheets | `plugin:local:*` sheets removed and installed again. |
 | Keymap, palette rows, formatters | Rebuilt from the new registrations. |
 | `window_start` | Runs only for plugins that have not run it in this window: a newly added or newly enabled plugin runs it, one that already ran it does not. |
-| Hooks disabled by a tripped budget | Enabled again. |
+| Hooks paused by a tripped budget | Run again at once. |
 
 Anything a window half needs across reloads belongs in `tern.kv` or a file;
 anything a block needs belongs in its `save` result.

@@ -41,8 +41,9 @@ registration's `keys` stay bound.
 `available` runs each time the palette lists the plugin's rows, under the
 4 ms formatter budget. Any value other than `nil` or `false` shows the row. An
 error, or running over budget, hides the row and toasts the failure; a check
-that ran over budget stays disabled, so its row stays hidden until the next
-reload. Keep it to a few table lookups: it runs for every palette open.
+that ran over budget pauses (5 s at first, longer if it keeps tripping), and
+its row stays hidden until the pause ends. Keep it to a few table lookups: it
+runs for every palette open.
 
 `run` has the ordinary 50 ms window budget. Its failures toast as
 `Plugin <name>: command <id> failed`, and an `available` failure as
