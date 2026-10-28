@@ -350,10 +350,10 @@ impl FileView {
 				on:focusout={move |app: &mut A, _| app.focus_left(id)}
 				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
 				<div ref=bar class="ed-bar" role="toolbar" aria-label="File">
-					<button ref=back class="icon-btn ed-nav" title="Back  ⌃⌘←" aria-label="Back"
+					<button ref=back class="icon-btn ed-nav" title="Back" aria-label="Back"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| { app.history(id, false); }}><i:back/></button>
-					<button ref=forward class="icon-btn ed-nav" title="Forward  ⌃⌘→" aria-label="Forward"
+					<button ref=forward class="icon-btn ed-nav" title="Forward" aria-label="Forward"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| { app.history(id, true); }}><i:chev-r/></button>
 					<nav ref=loc class="ed-loc" aria-label="Location">
