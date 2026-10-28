@@ -190,6 +190,7 @@ See [Host Hooks and the Spawn Filter](../guides/hooks.md).
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
+| `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
 
@@ -274,6 +275,16 @@ since the last look fires with `old` nil. A closed agent fires
 | `pane` | The agent's pane |
 | `old` | Its state at the last look (`nil`: new since) |
 | `new` | Its state now |
+
+### `agent_finished`
+
+An agent block's turn ended, or the agent did. A turn that ends while a
+prompt waits for the agent is not reported.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The agent's pane |
+| `result` | `"done"` or `"failed"` as the agent reported it, `"exited"` when its program exited, `"closed"` when its block closed while the program ran |
 
 ### `budget`
 

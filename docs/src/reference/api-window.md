@@ -559,6 +559,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
+| `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 
@@ -1007,6 +1008,7 @@ declare extern type SessionCx with
 	function tabs(self): { TabInfo }
 	function focused(self): number?
 	function resolve(self, spec: string): number?
+	function block_types(self): { BlockTypeInfo }
 end
 ```
 
@@ -1016,6 +1018,7 @@ end
 | `tabs()` | Every tab of the window, in every session, as [`TabInfo`](#ternchrometab_title) |
 | `focused()` | The focused pane's id, or `nil` |
 | `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name, parked panes included; among several matches, one in the active tab first, then one in any tab before a parked one |
+| `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it) |
 
 ```lua
 local pane = cx.session:resolve("nvim")
@@ -1489,8 +1492,8 @@ type Reveal = { focus: boolean? }
 | `split(target, dir, launch?)` | Splits pane `target` with a new pane on its `dir` side, on `target`'s host, in `target`'s directory unless `launch.cwd` is set; the new pane takes its tab's focus | The new pane, or `nil` when `target` is in no tab or the block type is missing |
 | `focus(pane)` | Focuses the pane (in this window) | nothing |
 | `close(pane)` | Raw session close for plugins and Carly | nothing |
-| `move(pane, target, dir, reveal?)` | Moves pane to target's edge, or swaps for `"swap"`; reveals by default for plugins and Carly | Boolean |
-| `resize(pane, dir, cells)` | Moves the pane's nearest divider toward dir by about cells; negative moves it the other way | Boolean |
+| `move(pane, target, dir, reveal?)` | Moves pane to target's edge, or swaps for `"swap"`; reveals by default for plugins and Carly | `true` when it moved, `false` when it was refused |
+| `resize(pane, dir, cells)` | Moves the pane's nearest divider toward dir by about cells; negative moves it the other way | `true` when a divider moved, `false` when none did |
 | `tab(spec)` | Builds a workspace tab and names it | The tab id (`nil` when its first pane can't start), then an error string when any pane couldn't start ([Workspaces](#workspaces)) |
 
 `split`, `move` and `resize` raise ``unknown direction `<dir>` (right, down,

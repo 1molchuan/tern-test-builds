@@ -120,7 +120,10 @@ Keys follow the list conventions: `↑`/`↓` or `j`/`k` select, `Enter`
 copies the selected command line, `c` clears the history and `+`/`-`
 change the threshold by five seconds. The dock repeats the keys and offers
 Copy and Clear badges, whose `actions.click` names arrive in the block's
-`event` handler as `{ev = "action", act = ...}`. The `key` handler returns
+`event` handler as `{ev = "action", act = ...}`. The Copy badge's action is
+`copy_line`, not `copy`: `copy` is one of Tern's own
+[actions](../guides/views.md#actions-and-events), which copies the badge's
+own text and never reaches the plugin. The `key` handler returns
 `true` for every key it acts on and `false` for the rest: an exact `false`
 tells Tern the key changed nothing, so it skips the render and the save.
 

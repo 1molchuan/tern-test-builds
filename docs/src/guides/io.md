@@ -107,10 +107,13 @@ Host halves don't have it. See [`tern.secrets`](../reference/api-window.md#terns
 
 ```text
 tern.process.run(argv, opts?, callback)
+tern.process.run(argv, opts?) -> Awaitable<ProcessResult>
 ```
 
 Runs a program off the calling thread and calls `callback(result, cx?)` on
-the owning thread when it exits.
+the owning thread when it exits. Without a callback it returns an
+[awaitable](../reference/api-shared.md#awaitables-and-ternsleep) instead:
+`:next(function(result, err, cx) … end)` runs when it exits.
 
 | Argument | Meaning |
 | --- | --- |
@@ -119,7 +122,7 @@ the owning thread when it exits.
 | `opts.env` | Variables added to the inherited environment. |
 | `opts.stdin` | Text written to the process's stdin, which then closes. Without it, stdin closes at once. |
 | `opts.timeout_ms` | Kills the process after this many milliseconds. |
-| `callback` | Required. `fn(result, cx?)`. |
+| `callback` | Optional. `fn(result, cx?)`; without it the call returns an awaitable. |
 
 Every process also gets `TERN_PLUGIN_DATA`, the plugin's data directory. A
 window half's processes also get `TERN_WINDOW_KEY`, the key of the plugin's
@@ -146,9 +149,9 @@ scan on Windows) holds the UI thread for that long. It counts against the
 call's wall limit, not its Lua budget.
 
 The callback runs on the context's own thread like any handler, with that
-context's budget, as hook `process`: window callbacks get a fresh `cx` and
-50 ms; host callbacks get no `cx` and 2 s. The callbacks of a VM that was
-dropped by a reload never run.
+context's budget, as hook `process` (an awaitable's `:next` callback as hook
+`await`): window callbacks get a fresh `cx` and 50 ms; host callbacks get no
+`cx` and 2 s. The callbacks of a VM that was dropped by a reload never run.
 
 On iOS there are no processes: `tern.process.run` raises `tern.process is not
 available on iOS`. Check `tern.runtime.os` when a window half should also
@@ -158,13 +161,15 @@ work on iPad.
 
 ```text
 tern.fetch(url, opts?, callback)
+tern.fetch(url, opts?) -> Awaitable<FetchResult>
 ```
 
 Sends one HTTP request off the calling thread and calls
 `callback(result, cx?)` on the owning thread when the whole response has
-arrived or the request failed. Use it to talk to web APIs, webhooks and
-local servers without starting `curl`. Unlike processes it works on iOS, so
-a window half on iPad reaches the network this way.
+arrived or the request failed; without a callback it returns an awaitable.
+Use it to talk to web APIs, webhooks and local servers without starting
+`curl`. Unlike processes it works on iOS, so a window half on iPad reaches
+the network this way.
 
 The request leaves from the context's machine: a host half fetches from the
 session daemon's machine (a remote host's plugins fetch from that host), a

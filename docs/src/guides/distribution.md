@@ -14,8 +14,10 @@ tern plugin install github.com/you/tern-k8s
 ## Packaging a repository
 
 `install` takes the package from the root of the source: the repository root
-(or the directory given) must hold `plugin.toml`. There is no way to name a
-subdirectory, so publish one plugin per repository.
+(or the directory given) must hold `plugin.toml`. A git URL is always
+installed from its root; to ship several plugins from one GitHub repository,
+give each its own directory and install it as
+`github.com/OWNER/REPO/PATH` (see [Installing](#installing)).
 
 ```text
 tern-k8s/

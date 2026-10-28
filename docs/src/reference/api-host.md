@@ -373,7 +373,7 @@ A declared lens still undefined when the entry finishes fails the plugin:
 type LensDef<S> = {
 	open: (run: LensRun, cx: EffectCx) -> S,
 	line: (state: S, l: LensLine) -> (),
-	finish: (state: S, status: number?) -> (),
+	finish: (state: S, status: number) -> (),
 	view: (state: S) -> Node?,
 	event: ((state: S, ev: UiEvent, cx: EffectCx) -> ())?,
 }
@@ -398,9 +398,9 @@ most once per 250 ms per block (only when lines arrived since the last view),
 then once at finish. If `open` raises, the capture has no state and the block
 keeps its raw output.
 
-`finish` always receives the numeric exit status (the declaration's `nil`
-case does not occur). A capture that ends without finishing (aborted, pane
-closed) gets no `finish`; its state is dropped.
+`finish` always receives the numeric exit status. A capture that ends
+without finishing (aborted, pane closed) gets no `finish`; its state is
+dropped.
 
 ### `LensRun`
 
