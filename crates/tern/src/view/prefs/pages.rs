@@ -492,9 +492,9 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Smooth scrolling",
-		"Ease mouse-wheel steps in terminals, files and lists. Off, scrolling is immediate and \
-		 terminals scroll by whole rows. Respects Reduce Motion; trackpads follow the fingers \
-		 directly and programs that handle the mouse keep their own scrolling.",
+		"Ease mouse-wheel steps in terminals, files, lists and canvases. Off, scrolling is \
+		 immediate and terminals scroll by whole rows. Respects Reduce Motion; trackpads follow the \
+		 fingers directly and programs that handle the mouse keep their own scrolling.",
 		|s| s.smooth_scroll,
 		|s, v| s.smooth_scroll = v,
 	);
@@ -502,8 +502,8 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Elastic overscroll",
-		"Stretch and spring back when scrolling past the top or bottom of terminals, files and \
-		 lists. Off, scrolling stops at the edge.",
+		"Stretch and spring back when scrolling past the edges of terminals, files, lists and \
+		 canvases. Off, scrolling stops at the edge.",
 		|s| s.overscroll,
 		|s, v| s.overscroll = v,
 	);
@@ -523,8 +523,8 @@ pub fn terminal(app: &mut Tern) {
 		app,
 		sec,
 		"Scroll speed",
-		"How far the mouse wheel and trackpad scroll terminals, files and lists, against the \
-		 system's own speed.",
+		"How far the mouse wheel and trackpad scroll terminals, files, lists and canvases, against \
+		 the system's own speed.",
 		|s| i64::from(s.scroll_speed),
 		|s, v| s.scroll_speed = u16::try_from(v).unwrap_or(100),
 		Steps {

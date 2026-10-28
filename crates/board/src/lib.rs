@@ -56,6 +56,7 @@
 mod date;
 mod edit;
 mod history;
+mod ids;
 mod line;
 mod meta;
 mod parse;

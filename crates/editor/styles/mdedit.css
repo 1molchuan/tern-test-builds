@@ -34,11 +34,13 @@
 	}
 }
 /* Runs of top-level blocks; those away from the viewport skip layout and
-   paint (each carries its estimated height inline). */
+   paint (each carries its estimated height inline). A run laid out keeps
+   none of its blocks' margins inside: they collapse across its edges as
+   between two blocks within it, so where one run ends and the next begins
+   never shows. */
 .mde-chunk {
 	display: block;
-	padding-bottom: 1px;
-	> :first-child {
+	&:first-child > :first-child {
 		margin-top: 0;
 	}
 }

@@ -7866,6 +7866,9 @@ dependencies = [
 [[package]]
 name = "stencil-board"
 version = "0.1.0"
+dependencies = [
+ "stencil-diff",
+]
 
 [[package]]
 name = "stencil-canvas"

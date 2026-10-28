@@ -15,9 +15,9 @@
 //! writer changed since, and is saved at once; a save that finds the file
 //! changed on disk merges the board's change into it once.
 
-use std::{borrow::Cow, collections::HashSet};
+use std::borrow::Cow;
 
-use stencil_board::{Board, LaneId};
+use stencil_board::Board;
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
 use stencil_textbuf::{ChangeSet, Rope, Side};
@@ -208,18 +208,20 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 }
 
 /// Replaces `view`'s board with `board`, read from `text` (version
-/// `version` of the document; `missing`: no file on disk), keeping the
-/// selection on the same card when it is still there (by its text, else
-/// its place) and the same sections folded, and starting a new history.
-fn apply(view: &mut BoardView, board: Board, text: Rope, version: u64, missing: bool) {
-	view.folded = carry_folds(&view.board, &board, &view.folded);
-	let near = |id: Option<stencil_board::CardId>| {
-		let id = id?;
-		let text = view.board.card(id)?.text.clone();
-		Some((text, view.board.find(id)?))
-	};
-	let cursor = near(view.cursor);
-	let details = near(view.details);
+/// `version` of the document; `missing`: no file on disk), and starts a new
+/// history. The cards and lanes still there keep their ids
+/// ([`Board::keep_ids`]), so their mounted nodes stay and what the user
+/// reads stays in place (the scroll anchors on them), as do the selection
+/// and the folded sections; a selected card that went leaves the
+/// selection on the card now in its place.
+fn apply(view: &mut BoardView, mut board: Board, text: Rope, version: u64, missing: bool) {
+	board.keep_ids(&view.board);
+	view
+		.folded
+		.retain(|lane| board.lanes.iter().any(|l| l.id == *lane));
+	let place = |id: Option<stencil_board::CardId>| Some((id?, view.board.find(id?)?));
+	let cursor = place(view.cursor);
+	let details = place(view.details);
 	view.board = board;
 	view.epoch = super::api::epoch();
 	view.base = text;
@@ -229,44 +231,20 @@ fn apply(view: &mut BoardView, board: Board, text: Rope, version: u64, missing: 
 	view.history.clear();
 	view.rev += 1;
 	let board = &view.board;
-	let find = |near: Option<(String, (usize, usize))>| {
-		let (text, (lane, at)) = near?;
-		board
-			.lanes
-			.iter()
-			.flat_map(|l| &l.cards)
-			.find(|c| c.text == text)
-			.or_else(|| {
-				let lane = board.lanes.get(lane)?;
-				lane.cards.get(at.min(lane.cards.len().checked_sub(1)?))
-			})
+	let find = |place: Option<(stencil_board::CardId, (usize, usize))>| {
+		let (id, (lane, at)) = place?;
+		if board.card(id).is_some() {
+			return Some(id);
+		}
+		let lane = board.lanes.get(lane)?;
+		lane
+			.cards
+			.get(at.min(lane.cards.len().checked_sub(1)?))
 			.map(|c| c.id)
 	};
 	view.cursor = find(cursor);
 	view.details = find(details);
 	view.lane = view.lane.min(board.lanes.len().saturating_sub(1));
-}
-
-/// The lanes of `old` in `folded` as `new` numbers them (a re-read numbers
-/// every lane anew), found by title: the nth lane so titled stays the nth.
-/// A lane `new` no longer has drops out.
-fn carry_folds(old: &Board, new: &Board, folded: &HashSet<LaneId>) -> HashSet<LaneId> {
-	old.lanes
-		.iter()
-		.enumerate()
-		.filter(|(_, lane)| folded.contains(&lane.id))
-		.filter_map(|(i, lane)| {
-			let nth = old.lanes[..i]
-				.iter()
-				.filter(|l| l.title == lane.title)
-				.count();
-			new.lanes
-				.iter()
-				.filter(|l| l.title == lane.title)
-				.nth(nth)
-				.map(|l| l.id)
-		})
-		.collect()
 }
 
 /// Why block `id`'s file takes no change from the board (`None`: it does,
@@ -586,10 +564,9 @@ pub(super) fn open_dialog(app: &mut Tern) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_board::Board;
 	use stencil_textbuf::Rope;
 
-	use super::{carry_folds, rebase};
+	use super::rebase;
 
 	/// `current` with the board's change from `base` to `mine` rebased into
 	/// it.
@@ -632,19 +609,6 @@ mod tests {
 				"## Todo\n- [ ] A\n- [ ] Theirs\n",
 			),
 			"## Todo\n- [ ] A\n- [ ] Mine\n- [ ] Theirs\n",
-		);
-	}
-
-	#[test]
-	fn folds_follow_their_lanes_by_title_when_a_reread_renumbers_them() {
-		let old = Board::parse("## Todo\n- [ ] A\n- [ ] B\n\n## Notes\n\n## Notes\n\n## Done\n");
-		let folded = [old.lanes[2].id, old.lanes[3].id].into_iter().collect();
-		// A card left Todo, so every lane after it renumbers, and Done went.
-		let new = Board::parse("## Todo\n- [ ] B\n\n## Notes\n\n## Notes\n");
-		assert_eq!(
-			carry_folds(&old, &new, &folded),
-			std::iter::once(new.lanes[2].id).collect(),
-			"the second Notes stays folded, not the first; Done's fold drops"
 		);
 	}
 

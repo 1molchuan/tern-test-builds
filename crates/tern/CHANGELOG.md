@@ -31,12 +31,14 @@ versions (`src/changelog.rs`).
 - **Touch**: one finger scrolls a canvas with the select tool; touch and hold, then drag, to select with a box, and touch and hold a shape for its menu
 - After you draw with Apple Pencil, a finger selects, moves and scrolls whatever tool is picked while the Pencil draws
 - Scrolling, flinging and pinching stay near what's on the canvas instead of wandering off into the empty page, and the view springs back when pushed past the edge
-- Mouse wheel scrolling glides, and Shift with the wheel scrolls sideways (Windows and Linux)
+- Mouse wheel scrolling and zooming glide as in the rest of Tern (Settings › Terminal › Scrolling); ⌥ with the wheel zooms too (Alt on PCs), and Shift scrolls sideways (Windows and Linux)
 
 ### Fixed
 
 - Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
+- When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
+- Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
 
 #### omp & agent chats
 

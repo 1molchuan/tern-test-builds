@@ -2,10 +2,12 @@
 //! program (an agent) moves a ticket from Backlog to the top of Done, and
 //! every lane still shows all its cards, the ones already done included;
 //! then it deletes a card, and the section folded in List stays folded.
-//! Before, the re-read numbered the lanes anew: the lanes after the edit
-//! were mounted fresh and freed the old ones with the cards still in them
-//! (missing until the block was closed and reopened), and the folds, kept
-//! by lane, lost their lanes.
+//! Last, scrolled down a long list, it adds cards above the ones in sight,
+//! which stay where they were. Before, the re-read numbered the lanes anew:
+//! the lanes after the edit were mounted fresh and freed the old ones with
+//! the cards still in them (missing until the block was closed and
+//! reopened), the folds, kept by lane, lost their lanes, and every card
+//! node showed the card a place above its own, so the list slid down.
 //!
 //! Headless ([`hermetic::session`]).
 
@@ -42,6 +44,18 @@ fn texts(session: &mut Session<Tern>, selector: &str) -> Vec<String> {
 /// The titles of the cards `lanes` (a lane selector) show, in order.
 fn titles(session: &mut Session<Tern>, lanes: &str) -> Vec<String> {
 	texts(session, &format!("{lanes} .bd-card .bd-ct"))
+}
+
+/// Where the card titled `title` shows (its title's top, px).
+fn top(session: &mut Session<Tern>, title: &str) -> f64 {
+	let tree = run(session, "tree .bd-card .bd-ct").expect("tree");
+	tree["nodes"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.find(|n| n["text"] == title)
+		.and_then(|n| n["rect"][1].as_f64())
+		.unwrap_or_else(|| panic!("{title} shows"))
 }
 
 /// The titles of the folded sections.
@@ -87,4 +101,21 @@ fn a_board_keeps_its_cards_and_folds_when_another_program_edits_it() {
 	assert_ne!(deleted, moved, "the fixture has the card to delete");
 	write(&mut session, &deleted);
 	assert_eq!(folded(&mut session), ["Doing"], "Doing stays folded after a card above it went");
+
+	let long: String = std::iter::once(String::from("## Todo\n\n"))
+		.chain((1..=60).map(|n| format!("- [ ] Card {n}\n")))
+		.collect();
+	write(&mut session, &long);
+	run(&mut session, "move 1200 450");
+	run(&mut session, "wheel 0 1200");
+	run(&mut session, "wait 300");
+	let before = top(&mut session, "Card 40");
+	assert!((100.0..800.0).contains(&before), "Card 40 is in sight: {before}");
+	let added = long.replacen("- [ ] Card 3\n", "- [ ] New A\n- [ ] New B\n- [ ] Card 3\n", 1);
+	write(&mut session, &added);
+	let after = top(&mut session, "Card 40");
+	assert!(
+		(after - before).abs() < 0.5,
+		"the cards in sight stay where they were: {before} → {after}"
+	);
 }

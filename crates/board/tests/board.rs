@@ -16,6 +16,16 @@ fn id(board: &Board, text: &str) -> CardId {
 		.unwrap()
 }
 
+/// Every card's id, in file order.
+fn ids(board: &Board) -> Vec<CardId> {
+	board
+		.lanes
+		.iter()
+		.flat_map(|lane| &lane.cards)
+		.map(|card| card.id)
+		.collect()
+}
+
 /// Each lane's title and card texts.
 fn shape(board: &Board) -> Vec<(Option<&str>, Vec<&str>)> {
 	board
@@ -386,6 +396,44 @@ fn board_api_metadata_replaces_fields_without_flattening_markdown() {
 		Meta::replace("Task ``#not-a-token` #replace", Some(&[]), None),
 		"Task ``#not-a-token`",
 	);
+}
+
+#[test]
+fn a_reread_keeps_the_ids_of_cards_still_there_and_of_edited_ones_in_place() {
+	let old = Board::parse("## Todo\n- [ ] A\n- [ ] B\n- [ ] C\n\n## Done\n- [x] D\n");
+	// Another program added two cards above B, ticked C and renamed D.
+	let mut new = Board::parse(
+		"## Todo\n- [ ] A\n- [ ] New 1\n- [ ] New 2\n- [ ] B\n- [x] C\n\n## Done\n- [x] D, renamed\n",
+	);
+	new.keep_ids(&old);
+	for text in ["A", "B", "C"] {
+		assert_eq!(id(&new, text), id(&old, text), "{text} keeps its id");
+	}
+	assert_eq!(id(&new, "D, renamed"), id(&old, "D"), "an edited card keeps its id in place");
+	let (one, two) = (id(&new, "New 1"), id(&new, "New 2"));
+	let kept = ids(&old);
+	assert!(one != two && !kept.contains(&one) && !kept.contains(&two), "new cards get unused ids");
+	assert_eq!(new.lanes[0].id, old.lanes[0].id);
+	assert_eq!(new.lanes[1].id, old.lanes[1].id);
+	// Ids made later never collide with the kept ones.
+	new.insert_card(0, 0, "New 3");
+	let mut all = ids(&new);
+	let cards = all.len();
+	all.sort();
+	all.dedup();
+	assert_eq!(all.len(), cards, "every card has its own id");
+}
+
+#[test]
+fn a_reread_drops_the_ids_of_cards_and_lanes_that_went() {
+	let old = Board::parse("## Todo\n- [ ] A\n- [ ] B\n\n## Doing\n- [ ] C\n\n## Done\n");
+	let mut new = Board::parse("## Todo\n- [ ] B\n\n## Done\n- [x] C\n");
+	new.keep_ids(&old);
+	assert_eq!(id(&new, "B"), id(&old, "B"));
+	assert_eq!(id(&new, "C"), id(&old, "C"), "a card moved to the next lane keeps its id");
+	assert_eq!(new.card(id(&old, "A")), None, "a deleted card's id is gone");
+	assert_eq!(new.lanes[0].id, old.lanes[0].id);
+	assert_eq!(new.lanes[1].id, old.lanes[2].id, "Done keeps its id after Doing went");
 }
 
 #[test]
