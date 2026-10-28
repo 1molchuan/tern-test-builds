@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Carly
+
+- Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due
+
 ## 0.9.7
 
 ### Added

@@ -40,6 +40,10 @@ use crate::plugins::{cx, ops::Caller};
 
 const MAX_NAP: Duration = Duration::from_mins(5);
 const RETRY: Duration = Duration::from_mins(1);
+/// How often a window without its key's lease looks again while a task of
+/// that key is due: the holder fires it, and this window takes over within
+/// this once the holder closes.
+const LEASE_RETRY: Duration = Duration::from_mins(1);
 #[cfg(not(target_arch = "wasm32"))]
 const CHECK_LIMIT: Duration = Duration::from_millis(50);
 /// How long reads trust the schedule files' last check: edits from other
@@ -61,6 +65,9 @@ pub struct State {
 	retries: HashMap<TaskId, Instant>,
 	resumed: HashSet<TaskId>,
 	running: HashSet<TaskId>,
+	/// Whether the last [`leased`] found this window firing its key's tasks,
+	/// for [`due`], which doesn't try to take the lease.
+	owner:   bool,
 	/// The window key whose tasks this window fires, with its lease.
 	#[cfg(not(target_arch = "wasm32"))]
 	lease:   Option<(String, Lease)>,
@@ -75,13 +82,13 @@ fn hosted(app: &Tern) -> bool {
 /// holder fires the key's tasks. A hosted Carly holds it on her host; a
 /// window without a cache folder (or an ephemeral one) fires its own.
 fn leased(app: &mut Tern) -> bool {
-	if let Some(host) = app.carly.brain.as_ref().and_then(Brain::host) {
-		return host.leased();
-	}
-	if app.session.ephemeral() {
-		return true;
-	}
-	file_lease(app)
+	let owner = if let Some(host) = app.carly.brain.as_ref().and_then(Brain::host) {
+		host.leased()
+	} else {
+		app.session.ephemeral() || file_lease(app)
+	};
+	app.carly.tasks.owner = owner;
+	owner
 }
 
 /// Takes this machine's lease file for the window's key ([`leased`]).
@@ -993,7 +1000,9 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Returns a bounded monotonic wake time for wall-clock scheduling.
+/// Returns a bounded monotonic wake time for wall-clock scheduling. A window
+/// without its key's lease can't fire what is due, so it wakes no sooner
+/// than [`LEASE_RETRY`] to try for the lease again.
 pub fn due(app: &Tern) -> Option<Instant> {
 	if app.session.ephemeral() {
 		return None;
@@ -1021,15 +1030,18 @@ pub fn due(app: &Tern) -> Option<Instant> {
 		.copied()
 		.min()
 		.unwrap_or(now + MAX_NAP);
-	Some(
-		next
-			.map_or(now + MAX_NAP, |at| {
-				// Past times (negative) wake at once.
-				let wait = Duration::try_from(at.duration_since(Timestamp::now())).unwrap_or_default();
-				now + wait.min(MAX_NAP)
-			})
-			.min(retry),
-	)
+	let wake = next
+		.map_or(now + MAX_NAP, |at| {
+			// Past times (negative) wake at once.
+			let wait = Duration::try_from(at.duration_since(Timestamp::now())).unwrap_or_default();
+			now + wait.min(MAX_NAP)
+		})
+		.min(retry);
+	Some(if app.carly.tasks.owner {
+		wake
+	} else {
+		wake.max(now + LEASE_RETRY)
+	})
 }
 
 /// Delivers the same drained window events plugins receive to task watches.
