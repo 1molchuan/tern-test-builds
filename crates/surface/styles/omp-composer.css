@@ -84,28 +84,28 @@
 /* mode cues: a 2px stripe in the mode's color at the bar's leading edge */
 .sf-col[data-role='omp.editor.bash'] {
 	box-shadow:
-		inset 2px 0 0 var(--warn),
+		inset 2px 0 0 var(--omp-bashMode, var(--warn)),
 		0 0 0 1px var(--l2),
 		0 18px 50px -14px rgba(0, 0, 0, 0.28),
 		inset 0 1px 0 var(--glass-hi);
 }
 .sf-col[data-role='omp.editor.python'] {
 	box-shadow:
-		inset 2px 0 0 var(--sf-info),
+		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info)),
 		0 0 0 1px var(--l2),
 		0 18px 50px -14px rgba(0, 0, 0, 0.28),
 		inset 0 1px 0 var(--glass-hi);
 }
 [data-theme='dark'] .sf-col[data-role='omp.editor.bash'] {
 	box-shadow:
-		inset 2px 0 0 var(--warn),
+		inset 2px 0 0 var(--omp-bashMode, var(--warn)),
 		0 0 0 1px var(--l2),
 		0 24px 60px -16px rgba(0, 0, 0, 0.75),
 		inset 0 1px 0 var(--glass-hi);
 }
 [data-theme='dark'] .sf-col[data-role='omp.editor.python'] {
 	box-shadow:
-		inset 2px 0 0 var(--sf-info),
+		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info)),
 		0 0 0 1px var(--l2),
 		0 24px 60px -16px rgba(0, 0, 0, 0.75),
 		inset 0 1px 0 var(--glass-hi);

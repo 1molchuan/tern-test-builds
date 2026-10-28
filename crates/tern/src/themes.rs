@@ -32,13 +32,16 @@
 //!
 //! The view applies a variant as custom properties on the root element
 //! ([`Variant::tokens`]); `styles/themes.css` turns the `--tn-*` channels
-//! into the kit tokens (glass-aware). Programs see the same colors
-//! through `crate::profile::theme` (OSC 4/10/11/12 answers).
+//! into the kit tokens (glass-aware). The theme's own colors for omp's text
+//! tokens go on the root too, as the `--omp-<token>` properties surfaces
+//! read ([`Variant::omp_tokens`]): an omp chat's headings, code and diffs
+//! keep their theme's colors. Programs see the same colors through
+//! `crate::profile::theme` (OSC 4/10/11/12 answers).
 
 use std::{
 	collections::BTreeMap,
 	ffi::OsString,
-	path::{Path, PathBuf},
+	path::PathBuf,
 	sync::{
 		Arc, LazyLock,
 		atomic::{AtomicBool, Ordering},
@@ -49,6 +52,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
+use stencil_surface::tokens::{OMP_TOKENS, is_fill, omp_var};
 use stencil_termview::contrast::correct;
 use stencil_thread::Wake;
 
@@ -85,6 +89,10 @@ pub struct Variant {
 	pub ansi:        [Rgb8; 16],
 	/// The window around the terminal.
 	pub chrome:      Chrome,
+	/// The theme's own colors for omp's text tokens, by [`OMP_TOKENS`]
+	/// index, made to read on the surfaces they draw on ([`token_colors`]);
+	/// `None` for fills and the tokens the theme leaves out.
+	pub omp:         [Option<Rgb8>; OMP_TOKENS.len()],
 }
 
 /// The chrome tint of a [`Variant`]: what the kit tokens become.
@@ -930,9 +938,30 @@ fn derive(json: &Json) -> (bool, Variant) {
 		cursor_text: background,
 		selection: accent,
 		ansi,
+		omp: token_colors(json, &[background, chrome.code, chrome.pop]),
 		chrome,
 	};
 	(dark, variant)
+}
+
+/// Whether omp text token `token` is meant to read quietly (comments,
+/// hairlines, separators): it keeps 3:1, not 4.5:1.
+fn quiet(token: &str) -> bool {
+	matches!(token, "muted" | "dim" | "thinkingOff" | "syntaxComment" | "mdHr")
+		|| token.starts_with("border")
+		|| token.ends_with("Border")
+		|| token.ends_with("Sep")
+}
+
+/// The theme's colors for omp's text tokens ([`Variant::omp`]), each
+/// relit until it reads on every one of `grounds`.
+fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len()] {
+	std::array::from_fn(|i| {
+		let (token, _) = OMP_TOKENS[i];
+		let color = json.color(token).filter(|_| !is_fill(token))?;
+		let min = if quiet(token) { 3.0 } else { 4.5 };
+		Some(grounds.iter().fold(color, |c, &on| correct(c, on, &[], min)))
+	})
 }
 
 /// The ANSI table of a theme whose `terminal` section names none, before
@@ -1068,6 +1097,18 @@ impl Variant {
 		out
 	}
 
+	/// The `--omp-<token>` properties of every omp text token
+	/// ([`Self::omp`]), with `None` for the ones this theme leaves out: the
+	/// view clears those, so a token the last theme set falls back to the
+	/// surfaces' own colors.
+	pub fn omp_tokens(&self) -> impl Iterator<Item = (String, Option<String>)> + '_ {
+		OMP_TOKENS
+			.iter()
+			.zip(self.omp)
+			.filter(|((token, _), _)| !is_fill(token))
+			.map(|((token, _), color)| (omp_var(token), color.map(|c| c.to_string())))
+	}
+
 	/// The picker's swatch strip: the six ANSI hues, then the accent.
 	pub const fn swatch(&self) -> [Rgb8; 7] {
 		let a = &self.ansi;
@@ -1077,6 +1118,8 @@ impl Variant {
 
 #[cfg(test)]
 mod tests {
+	use std::path::Path;
+
 	use super::*;
 
 	/// A theme file from JSON text.
@@ -1264,6 +1307,33 @@ mod tests {
 		let mut broken = theme;
 		broken.terminal.ansi = Some(ansi.try_into().expect("16"));
 		assert_ne!(derive(&broken).1.ansi[1], Rgb8::from_u32(0xff_00_00));
+	}
+
+	#[test]
+	fn token_colors_come_from_the_theme_and_read_where_they_draw() {
+		let theme = json(
+			r##"{"vars":{"h":"#ff8800"},
+			"colors":{"mdHeading":"h","syntaxComment":"#202024","userMessageBg":"#333333","text":""},
+			"export":{"pageBg":"#101014"}}"##,
+		);
+		let (_, v) = derive(&theme);
+		let vars: BTreeMap<String, Option<String>> = v.omp_tokens().collect();
+		let color = |token: &str| {
+			let hex = vars[&format!("--omp-{token}")].as_deref().expect(token);
+			Rgba8::parse_hex(hex).expect("hex").rgb()
+		};
+		// A color that reads already is the theme's own.
+		assert_eq!(color("mdHeading"), Rgb8::from_u32(0xff_88_00));
+		// A comment as dark as the page is relit until it reads, quietly, on
+		// every surface it lands on.
+		for on in [v.background, v.chrome.code, v.chrome.pop] {
+			let ratio = color("syntaxComment").contrast(on);
+			assert!(ratio >= 3.0, "comment {ratio:.2} on {on}");
+		}
+		// Left out, or left to the terminal: cleared, so surfaces fall back.
+		assert_eq!(vars["--omp-mdQuote"], None);
+		assert_eq!(vars["--omp-text"], None);
+		assert!(!vars.contains_key("--omp-userMessageBg"), "fills are not text colors");
 	}
 
 	#[test]

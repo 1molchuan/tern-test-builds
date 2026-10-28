@@ -228,6 +228,12 @@ pub fn tint(app: &mut Tern, variant: &Variant, fade: bool) {
 	for (name, value) in variant.tokens() {
 		app.ui.style(root).var(name, &value);
 	}
+	for (name, value) in variant.omp_tokens() {
+		match value {
+			Some(value) => app.ui.style(root).var(&name, &value),
+			None => app.ui.style(root).clear_var(&name),
+		};
+	}
 	app.ui.add_class(root, "tn-themed");
 	if app.theme_picker.open && app.theme_picker.drawn != Some(app.dark_slot()) {
 		list(app);

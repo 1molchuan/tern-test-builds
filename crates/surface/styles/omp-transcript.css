@@ -192,7 +192,7 @@
 	padding: 10px 14px;
 }
 .sf-card[data-role='omp.user'] .sf-md .md {
-	color: var(--t1);
+	color: var(--omp-userMessageText, var(--t1));
 }
 /* attached images over the prompt: thumbnails at most 160px tall, a click zooms them (the lightbox) */
 [data-role='omp.user.images'] {
@@ -268,7 +268,7 @@
 	margin: 4px 0 0 3px;
 	padding: 0 0 0 10px;
 	box-shadow: inset 1px 0 0 var(--l2);
-	color: var(--t3);
+	color: var(--omp-thinkingText, var(--t3));
 	font-style: italic;
 	line-height: var(--sf-lh);
 }
@@ -277,7 +277,7 @@
 }
 /* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role='omp.thinking.spin'] {
-	color: var(--accent);
+	color: var(--omp-thinkingMedium, var(--accent));
 }
 .sf-section[data-role='omp.thinking.live'] > .sf-section-head :is(.sf-elapsed, .sf-rate) {
 	font-variant-numeric: tabular-nums;
@@ -322,7 +322,7 @@
 /* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */
 .sf-row[data-role='omp.recap'] {
 	gap: 8px;
-	color: var(--t3);
+	color: var(--omp-thinkingText, var(--t3));
 	font-style: italic;
 	line-height: var(--sf-lh);
 }
@@ -519,7 +519,7 @@
 }
 .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) > .sf-card-head .sf-head {
 	font: 550 12px/1.3 var(--sans);
-	color: var(--t2);
+	color: var(--omp-customMessageLabel, var(--t2));
 }
 
 /* ---------- advisor notes: a callout tinted by its worst note (the card's tone). omp's head

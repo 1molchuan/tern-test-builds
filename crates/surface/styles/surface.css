@@ -7,7 +7,12 @@
      so it comes out in the host's px;
    - --tc: the node's tone color ([data-tone] on the node's element), used
      as var(--tc) / rgb(from var(--tc) r g b/10%);
-   - --sf-c-<token>: span token colors (both themes);
+   - --omp-<token>: the host theme's own color for omp theme token <token>
+     (`mdHeading`, `syntaxKeyword`, `toolDiffAdded`, …), set on the root by
+     a host whose theme is an omp theme (Tern) and contrast-corrected there;
+     every use falls back to the host's own colors when it is unset;
+   - --sf-c-<token>: span token colors (both themes), through the omp tokens
+     nearest each;
    - --sf-ok / --sf-warn / --sf-bad / --sf-info / --sf-muted / --sf-neutral /
      --sf-user: the tone colors (kit's where kit has them);
    - --sf-block-gap / --sf-inner-gap: the transcript's vertical rhythm, between
@@ -27,20 +32,20 @@
 	--sf-muted: light-dark(#64666e, #939393);
 	--sf-neutral: light-dark(#181a2c, #fff);
 	--sf-user: var(--ink-pen);
-	--sf-c-muted: var(--t3);
-	--sf-c-dim: var(--t4);
-	--sf-c-accent: var(--accent-ink);
-	--sf-c-success: var(--ok);
-	--sf-c-warning: var(--warn);
-	--sf-c-error: var(--bad);
-	--sf-c-info: var(--sf-info);
-	--sf-c-link: var(--accent);
-	--sf-c-num: light-dark(#b25e00, #f5b54a);
-	--sf-c-path: var(--t1);
+	--sf-c-muted: var(--omp-muted, var(--t3));
+	--sf-c-dim: var(--omp-dim, var(--t4));
+	--sf-c-accent: var(--omp-accent, var(--accent-ink));
+	--sf-c-success: var(--omp-success, var(--ok));
+	--sf-c-warning: var(--omp-warning, var(--warn));
+	--sf-c-error: var(--omp-error, var(--bad));
+	--sf-c-info: var(--omp-syntaxType, var(--sf-info));
+	--sf-c-link: var(--omp-mdLink, var(--omp-accent, var(--accent)));
+	--sf-c-num: var(--omp-syntaxNumber, light-dark(#b25e00, #f5b54a));
+	--sf-c-path: var(--omp-statusLinePath, var(--omp-mdLinkUrl, var(--t1)));
 	--sf-c-key: var(--t2);
-	--sf-c-ins: var(--ok);
-	--sf-c-del: var(--t3);
-	--sf-c-code: currentColor;
+	--sf-c-ins: var(--omp-toolDiffAdded, var(--omp-success, var(--ok)));
+	--sf-c-del: var(--omp-toolDiffRemoved, var(--omp-error, var(--t3)));
+	--sf-c-code: var(--omp-mdCode, currentColor);
 	--sf-card-bg: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.028));
 	--sf-shade: light-dark(
 		color-mix(in srgb, var(--t1) 2.8%, transparent),
@@ -55,7 +60,7 @@
 	--tc: var(--sf-neutral);
 	position: relative;
 	min-width: 0;
-	color: var(--tv-fg, var(--t1));
+	color: var(--omp-text, var(--tv-fg, var(--t1)));
 	font-family: var(--tv-font, var(--mono)), 'Berkeley Mono', monospace;
 	font-size: var(--sf-fs, 12px);
 	line-height: var(--sf-lh, 17px);
@@ -924,7 +929,7 @@ mark.sf-mark {
 	flex: none;
 	width: 14px;
 	height: 14px;
-	--fire: color-mix(in srgb, var(--bad) 45%, #ff5a1f);
+	--fire: color-mix(in srgb, var(--omp-thinkingMax, var(--bad)) 45%, #ff5a1f);
 	--fire-hi: #ffc24a;
 }
 .sf-eff {
@@ -1096,4 +1101,76 @@ mark.sf-mark {
 		width: 100%;
 		opacity: 0.35;
 	}
+}
+
+/* the host theme's omp tokens (--omp-*): syntax* color highlighted code and
+   markdown fences, md* the prose (headings, quotes and bullets in
+   content.css); categories an omp theme has no token for take the nearest
+   one it has (tags as keywords, properties as variables, escapes as
+   operators). Unset, each falls back to the kit's highlight.css color. */
+.sf-region .tk-comment {
+	color: var(--omp-syntaxComment, var(--tk-comment));
+}
+.sf-region .tk-doc {
+	color: var(--omp-syntaxComment, var(--tk-doc, var(--tk-comment)));
+}
+.sf-region .tk-macro {
+	color: var(--omp-syntaxFunction, var(--tk-macro, var(--tk-function)));
+}
+.sf-region .tk-property {
+	color: var(--omp-syntaxVariable, var(--tk-property, var(--tk-variable)));
+}
+.sf-region .tk-escape {
+	color: var(--omp-syntaxOperator, var(--tk-escape, var(--tk-string)));
+}
+.sf-region .tk-constant {
+	color: var(--omp-syntaxNumber, var(--tk-constant, var(--tk-number)));
+}
+.sf-region .tk-tag {
+	color: var(--omp-syntaxKeyword, var(--tk-tag, var(--tk-keyword)));
+}
+.sf-region .tk-heading {
+	color: var(--omp-mdHeading, var(--tk-heading, var(--tk-keyword)));
+}
+.sf-region .tk-link {
+	color: var(--omp-mdLink, var(--tk-link, var(--tk-function)));
+}
+.sf-region .tk-keyword {
+	color: var(--omp-syntaxKeyword, var(--tk-keyword));
+}
+.sf-region .tk-function {
+	color: var(--omp-syntaxFunction, var(--tk-function));
+}
+.sf-region .tk-variable {
+	color: var(--omp-syntaxVariable, var(--tk-variable));
+}
+.sf-region .tk-string {
+	color: var(--omp-syntaxString, var(--tk-string));
+}
+.sf-region .tk-number {
+	color: var(--omp-syntaxNumber, var(--tk-number));
+}
+.sf-region .tk-type {
+	color: var(--omp-syntaxType, var(--tk-type));
+}
+.sf-region .tk-operator {
+	color: var(--omp-syntaxOperator, var(--tk-operator));
+}
+.sf-region .tk-punct {
+	color: var(--omp-syntaxPunctuation, var(--tk-punct));
+}
+.sf-region .tk-inserted {
+	color: var(--sf-c-ins);
+}
+.sf-region .tk-deleted {
+	color: var(--sf-c-error);
+}
+.sf-region .md a {
+	color: var(--omp-mdLink, var(--accent-ink));
+}
+.sf-region .md :not(pre) > code {
+	color: var(--omp-mdCode, var(--t1));
+}
+.sf-region .md hr {
+	background: var(--omp-mdHr, var(--l2));
 }

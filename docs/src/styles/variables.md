@@ -392,24 +392,26 @@ rule wins on specificity.
 ## Span token colors
 
 Defined on `:root` in `surface.css`. A span's style tokens become `.sf-t-<token>`
-classes. Each colored token reads one `--sf-c-<token>` variable:
+classes. Each colored token reads one `--sf-c-<token>` variable, which takes the theme's color for the
+nearest omp token first ([Theme token colors](#theme-token-colors)) and Tern's own color when the
+theme has none:
 
 | Variable | Class | Default | Stability |
 | --- | --- | --- | --- |
-| `--sf-c-muted` | `.sf-t-muted` | `var(--t3)` | stable |
-| `--sf-c-dim` | `.sf-t-dim` | `var(--t4)` | stable |
-| `--sf-c-accent` | `.sf-t-accent` | `var(--accent-ink)` | stable |
-| `--sf-c-success` | `.sf-t-success` | `var(--ok)` | stable |
-| `--sf-c-warning` | `.sf-t-warning` | `var(--warn)` | stable |
-| `--sf-c-error` | `.sf-t-error` | `var(--bad)` | stable |
-| `--sf-c-info` | `.sf-t-info` | `var(--sf-info)` | stable |
-| `--sf-c-link` | `.sf-t-link`, `.sf-link` | `var(--accent)` | stable |
-| `--sf-c-num` | `.sf-t-num` | `#b25e00` / `#f5b54a` | stable |
-| `--sf-c-path` | `.sf-t-path` (its `.dir` part uses `--sf-c-muted`) | `var(--t1)` | stable |
+| `--sf-c-muted` | `.sf-t-muted` | `--omp-muted`, else `var(--t3)` | stable |
+| `--sf-c-dim` | `.sf-t-dim` | `--omp-dim`, else `var(--t4)` | stable |
+| `--sf-c-accent` | `.sf-t-accent` | `--omp-accent`, else `var(--accent-ink)` | stable |
+| `--sf-c-success` | `.sf-t-success` | `--omp-success`, else `var(--ok)` | stable |
+| `--sf-c-warning` | `.sf-t-warning` | `--omp-warning`, else `var(--warn)` | stable |
+| `--sf-c-error` | `.sf-t-error` | `--omp-error`, else `var(--bad)` | stable |
+| `--sf-c-info` | `.sf-t-info` | `--omp-syntaxType`, else `var(--sf-info)` | stable |
+| `--sf-c-link` | `.sf-t-link`, `.sf-link` | `--omp-mdLink`, `--omp-accent`, else `var(--accent)` | stable |
+| `--sf-c-num` | `.sf-t-num` | `--omp-syntaxNumber`, else `#b25e00` / `#f5b54a` | stable |
+| `--sf-c-path` | `.sf-t-path` (its `.dir` part uses `--sf-c-muted`) | `--omp-statusLinePath`, `--omp-mdLinkUrl`, else `var(--t1)` | stable |
 | `--sf-c-key` | `.sf-t-key` | `var(--t2)` | stable |
-| `--sf-c-ins` | `.sf-t-ins` | `var(--ok)` | stable |
-| `--sf-c-del` | `.sf-t-del` | `var(--t3)` | stable |
-| `--sf-c-code` | `.sf-t-code` | `currentColor` | stable |
+| `--sf-c-ins` | `.sf-t-ins` | `--omp-toolDiffAdded`, `--omp-success`, else `var(--ok)` | stable |
+| `--sf-c-del` | `.sf-t-del` | `--omp-toolDiffRemoved`, `--omp-error`, else `var(--t3)` | stable |
+| `--sf-c-code` | `.sf-t-code` | `--omp-mdCode`, else `currentColor` | stable |
 
 The other span tokens don't use a color variable. `strong` uses `color: var(--t1)` with weight 600. `em`,
 `mono`, `icon` and `hide` only set style, tabular numerals, face or visibility. `mark` uses `--sf-mark-bg`
@@ -423,8 +425,8 @@ with a fallback of `rgb(from var(--accent) r g b/16%)`. `typo` draws spelling do
 </figure>
 
 Kinds that take a color `token` (chart series, meter parts, effort) resolve it the same way. A semantic
-token becomes `var(--sf-c-<token>)`; any other token name maps to the nearest semantic token.
-So recoloring `--sf-c-success` also recolors a meter part with `token = "success"`.
+token becomes `var(--sf-c-<token>)`; an omp token becomes `var(--omp-<token>, …)` over the nearest
+semantic token's. So recoloring `--sf-c-success` also recolors a meter part with `token = "success"`.
 
 ```css
 /* make "muted" spans quieter only in this block */
@@ -434,6 +436,27 @@ So recoloring `--sf-c-success` also recolors a meter part with `token = "success
 ```
 
 See [Styling Views](index.md) for the full span token class list.
+
+### Theme token colors
+
+Tern's themes are omp themes ([Custom Themes](../guides/themes.md)), and Tern sets the theme's own color
+for each of omp's text tokens on the root element as `--omp-<token>`: `--omp-mdHeading`,
+`--omp-syntaxKeyword`, `--omp-toolDiffAdded` and the rest of the names in
+[Text and Code](../elements/text.md#program-theme-tokens), except the `…Bg` fills. Each is already
+relit to read on the terminal background, code blocks and popovers. A token the theme leaves out is not
+defined, so always read one with a fallback.
+
+They color what omp's colors would: a span styled with an omp token (`toolTitle`, `statusLineModel`)
+reads its own variable before its semantic class's, highlighted code reads the `syntax*` ones before
+the `--tk-*` colors, and markdown reads `mdHeading`, `mdLink`, `mdCode`, `mdQuote`, `mdQuoteBorder`,
+`mdListBullet`, `mdHr` and `mdCodeBlock`.
+
+```css
+/* a plugin's section titles in the theme's heading color */
+[data-surface='plugin.ci.main'] .title {
+	color: var(--omp-mdHeading, var(--t1));
+}
+```
 
 ## Context fills
 

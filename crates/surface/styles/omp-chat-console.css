@@ -17,14 +17,14 @@
    accent strip, headings are `## title`, keys are plain text, toggles are
    [x] / (•), tabs and footers are the status line's segmented strip. */
 
-/* ---------- tokens: the quote color, the md
+/* ---------- tokens: the quote color omp's theme has no name for, the md
    heading, and the recipes the surfaces share (pane fill, box fill, strip
    fill, selection strip, dotted leader) */
 .sf-chat-console {
 	--cn-quote: light-dark(#9a6b12, #e0c48a);
 	--cn-gut: calc(3 * var(--sf-cw, 7.2px));
 	--cn-gap: calc(0.75 * var(--sf-lh, 17px));
-	--cn-head: var(--t1);
+	--cn-head: var(--omp-mdHeading, var(--t1));
 	--cn-pane: var(--tn-pop, light-dark(#fcfcfa, #232327));
 	--cn-box: light-dark(rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.02));
 	--cn-strip: light-dark(rgba(0, 0, 0, 0.03), rgba(0, 0, 0, 0.25));
@@ -90,7 +90,7 @@
 	-webkit-user-select: none;
 }
 .sf-chat-console .sf-card[data-role='omp.user'] .sf-md .md {
-	color: var(--t1);
+	color: var(--omp-userMessageText, var(--t1));
 }
 /* the hover footers hang flush under their block, in the main gap (and the strip's margin),
    a message's under its text, not the strip's edge */
@@ -221,7 +221,7 @@
 	}
 }
 .sf-chat-console .sf-section[data-role='omp.thinking.live'] > .sf-section-head::before {
-	color: var(--accent);
+	color: var(--omp-thinkingMedium, var(--accent));
 }
 .sf-chat-console [data-role='omp.thinking.spin'] {
 	display: none;
@@ -331,14 +331,14 @@
 	line-height: var(--sf-lh);
 }
 .sf-chat-console .sf-tool.st-done > .sf-tool-head > .sf-tool-ic {
-	color: var(--ok);
+	color: var(--omp-success, var(--ok));
 }
 .sf-chat-console .sf-tool.st-running > .sf-tool-head > .sf-tool-ic {
 	color: var(--live);
 	animation: sf-pulse 1.2s steps(6) infinite;
 }
 .sf-chat-console .sf-tool.st-error > .sf-tool-head > .sf-tool-ic {
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 .sf-chat-console .sf-tool.st-cancelled > .sf-tool-head > .sf-tool-ic {
 	color: var(--t4);
@@ -354,7 +354,7 @@
 		500 var(--sf-fs)/var(--sf-lh) var(--tv-font, var(--mono)),
 		monospace;
 	letter-spacing: 0;
-	color: var(--t1);
+	color: var(--omp-toolTitle, var(--t1));
 }
 .sf-chat-console .sf-tool-target {
 	font-size: inherit;
@@ -416,7 +416,7 @@
 	color: var(--t3);
 }
 .sf-chat-console .sf-tool-exit {
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 .sf-chat-console .sf-tool-time {
 	font:
@@ -492,7 +492,7 @@
 	box-shadow: inset 1px 0 0 var(--l3);
 }
 .sf-chat-console .sf-tool [data-role='omp.run'][data-tone='error'] > .sf-code > .sf-code-body {
-	box-shadow: inset 1px 0 0 var(--bad);
+	box-shadow: inset 1px 0 0 var(--omp-error, var(--bad));
 }
 .sf-chat-console .sf-tool [data-role='omp.run'][data-tone='warning'] > .sf-code > .sf-code-body {
 	box-shadow: inset 1px 0 0 var(--warn);
@@ -658,7 +658,7 @@
 	background: none;
 	box-shadow: none;
 	font: inherit;
-	color: var(--t1);
+	color: var(--omp-mdCode, var(--t1));
 }
 .sf-chat-console .sf-md .md :is(h1, h2, h3, h4) code {
 	color: inherit;
@@ -671,18 +671,18 @@
 	margin-top: 0;
 }
 .sf-chat-console .sf-md .md a {
-	color: var(--accent-ink);
+	color: var(--omp-mdLink, var(--accent-ink));
 	box-shadow: none;
 	text-decoration: underline;
 	text-decoration-color: color-mix(
 		in srgb,
-		var(--accent-ink) 38%,
+		var(--omp-mdLink, var(--accent-ink)) 38%,
 		transparent
 	);
 }
 .sf-chat-console .sf-md .md a:hover {
 	box-shadow: none;
-	text-decoration-color: var(--accent-ink);
+	text-decoration-color: var(--omp-mdLink, var(--accent-ink));
 }
 .sf-chat-console .sf-md .md strong {
 	color: var(--t1);
@@ -701,7 +701,7 @@
 	position: absolute;
 	left: 0;
 	top: 0;
-	color: var(--t4);
+	color: var(--omp-mdListBullet, var(--t4));
 }
 .sf-chat-console .sf-md .md li li {
 	color: var(--t2);
@@ -736,7 +736,7 @@
 .sf-chat-console .sf-md .md blockquote {
 	border-left: 0;
 	padding-left: calc(2 * var(--sf-cw));
-	box-shadow: inset 1px 0 0 var(--l3);
+	box-shadow: inset 1px 0 0 var(--omp-mdQuoteBorder, var(--l3));
 }
 /* fences: ```lang, a left rule, ``` */
 .sf-chat-console .sf-md .md .code {
@@ -816,7 +816,7 @@
 	margin-left: calc(0.5 * var(--sf-cw));
 	padding: 0 0 0 calc(1.5 * var(--sf-cw));
 	box-shadow: inset 1px 0 0 var(--l3);
-	color: var(--t2);
+	color: var(--omp-mdCodeBlock, var(--t2));
 }
 .sf-chat-console .sf-md .md .code::after {
 	content: '```';
@@ -1120,14 +1120,14 @@
 	> :is([data-role='omp.composer.line'], .sf-editor) {
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
-		inset 2px 0 0 var(--warn);
+		inset 2px 0 0 var(--omp-bashMode, var(--warn));
 }
 .sf-chat-console
 	.sf-col[data-role='omp.editor.python']
 	> :is([data-role='omp.composer.line'], .sf-editor) {
 	box-shadow:
 		inset 0 0 0 1px var(--l3),
-		inset 2px 0 0 var(--sf-info);
+		inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
 }
 /* the context hairline runs along the box's top edge on its measure, clear of its corners, not across the pane */
 .sf-chat-console .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {
@@ -1195,10 +1195,10 @@
 	-webkit-user-select: none;
 }
 .sf-chat-console .sf-col[data-role='omp.editor.bash'] .sf-editor::before {
-	color: var(--warn);
+	color: var(--omp-bashMode, var(--warn));
 }
 .sf-chat-console .sf-col[data-role='omp.editor.python'] .sf-editor::before {
-	color: var(--sf-info);
+	color: var(--omp-pythonMode, var(--sf-info));
 }
 .sf-chat-console [data-role='omp.composer.mode'] {
 	height: var(--sf-lh);
@@ -1282,7 +1282,7 @@
 }
 .sf-chat-console [data-role='omp.composer.stop']:hover {
 	background: none;
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 
 /* ---------- status line: a flat full-width segmented bar */
@@ -2774,7 +2774,7 @@
 }
 /* the current item: ✓ in the ok color */
 .sf-chat-console .pk-cur {
-	color: var(--ok);
+	color: var(--omp-success, var(--ok));
 }
 .sf-chat-console .pk-cur .ico {
 	display: none;
@@ -3097,7 +3097,7 @@
 	color: var(--accent-ink);
 }
 .sf-chat-console .pk-btn.danger {
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 .sf-chat-console .pk-btn.off:hover {
 	background: none;
@@ -3232,7 +3232,7 @@
 .sf-chat-console .sf-row[data-role='omp.btn'][data-tone='error'] {
 	background: none;
 	box-shadow: none;
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 .sf-chat-console .sf-row[data-role='omp.btn'][data-tone='error']:hover {
 	background: rgb(from var(--sf-bad) r g b/10%);
@@ -4244,7 +4244,7 @@
 }
 .sf-chat-console .sf-prefs .pf-check {
 	width: calc(2 * var(--sf-cw));
-	color: var(--ok);
+	color: var(--omp-success, var(--ok));
 }
 .sf-chat-console .sf-prefs .pf-check .ico {
 	display: none;

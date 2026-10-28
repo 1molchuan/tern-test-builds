@@ -1,7 +1,7 @@
 /* omp tools: the `tool` kind (one frame, a data head,
    a flattened body), `checklist` (todo card, HUD, reminder) and `agent`
-   (subagent rows). Colors are Tern's; hairlines are
-   always Tern's --l1..--l4. */
+   (subagent rows). Colors are the theme's omp tokens first (--omp-*),
+   Tern's after; hairlines are always Tern's --l1..--l4. */
 
 /* ---------- tool: frame */
 .sf-tool {
@@ -89,7 +89,7 @@
 	place-items: center;
 	width: 16px;
 	height: 16px;
-	color: var(--t2);
+	color: var(--omp-toolTitle, var(--t2));
 	transition: color 0.18s var(--ease);
 }
 .sf-tool-ic .ico {
@@ -118,7 +118,7 @@
 	flex: none;
 	font: 550 13px/1 var(--sans);
 	letter-spacing: -0.006em;
-	color: var(--t1);
+	color: var(--omp-toolTitle, var(--t1));
 }
 .sf-tool-target {
 	flex: 0 1 auto;
@@ -134,20 +134,20 @@
 	overflow-wrap: anywhere;
 }
 .sf-tool-target.command .cmd {
-	color: var(--t1);
+	color: var(--omp-syntaxFunction, var(--t1));
 	font-weight: 600;
 }
 .sf-tool-target.command .flag {
-	color: var(--t2);
+	color: var(--omp-syntaxKeyword, var(--t2));
 }
 .sf-tool-target.command .str {
-	color: var(--sf-c-success);
+	color: var(--omp-syntaxString, var(--sf-c-success));
 }
 .sf-tool-target.command .var {
-	color: var(--sf-c-info);
+	color: var(--omp-syntaxVariable, var(--sf-c-info));
 }
 .sf-tool-target.command .op {
-	color: var(--t3);
+	color: var(--omp-syntaxOperator, var(--t3));
 }
 .sf-tool-target.path .dir {
 	color: var(--t3);
@@ -178,10 +178,10 @@
 	color: var(--t3);
 }
 .sf-tool-meta .add {
-	color: var(--ok);
+	color: var(--omp-toolDiffAdded, var(--ok));
 }
 .sf-tool-meta .del {
-	color: var(--bad);
+	color: var(--omp-toolDiffRemoved, var(--bad));
 }
 .sf-tool-line > .sf-badge {
 	align-self: center;
@@ -558,33 +558,33 @@
 /* the diff inside a tool: toolDiffAdded/Removed fills, fold rows */
 .sf-tool-body .sf-dl.add {
 	background: light-dark(
-		color-mix(in srgb, var(--ok) 12%, transparent),
-		color-mix(in srgb, var(--ok) 10%, transparent)
+		color-mix(in srgb, var(--omp-toolDiffAdded, var(--ok)) 12%, transparent),
+		color-mix(in srgb, var(--omp-toolDiffAdded, var(--ok)) 10%, transparent)
 	);
 }
 .sf-tool-body .sf-dl.del {
 	background: light-dark(
-		color-mix(in srgb, var(--bad) 12%, transparent),
-		color-mix(in srgb, var(--bad) 10%, transparent)
+		color-mix(in srgb, var(--omp-toolDiffRemoved, var(--bad)) 12%, transparent),
+		color-mix(in srgb, var(--omp-toolDiffRemoved, var(--bad)) 10%, transparent)
 	);
 }
 .sf-tool-body .sf-dl.add > .sf-dg {
-	box-shadow: inset 2px 0 0 var(--ok);
+	box-shadow: inset 2px 0 0 var(--omp-toolDiffAdded, var(--ok));
 }
 .sf-tool-body .sf-dl.del > .sf-dg {
-	box-shadow: inset 2px 0 0 var(--bad);
+	box-shadow: inset 2px 0 0 var(--omp-toolDiffRemoved, var(--bad));
 }
 .sf-tool-body .sf-dl.add .sf-dm {
-	color: var(--ok);
+	color: var(--omp-toolDiffAdded, var(--ok));
 }
 .sf-tool-body .sf-dl.del .sf-dm {
-	color: var(--bad);
+	color: var(--omp-toolDiffRemoved, var(--bad));
 }
 .sf-tool-body .sf-dl.add .sf-em {
-	background: color-mix(in srgb, var(--ok) 18%, transparent);
+	background: color-mix(in srgb, var(--omp-toolDiffAdded, var(--ok)) 18%, transparent);
 }
 .sf-tool-body .sf-dl.del .sf-em {
-	background: color-mix(in srgb, var(--bad) 18%, transparent);
+	background: color-mix(in srgb, var(--omp-toolDiffRemoved, var(--bad)) 18%, transparent);
 }
 .sf-tool-body .sf-dl .sf-dt {
 	color: var(--t1);
@@ -693,7 +693,7 @@
 	box-shadow: inset 0 0 0 1px var(--run-ring, var(--l2));
 }
 .sf-tool .sf-col[data-role='omp.run'][data-tone='error'] {
-	box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b/45%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--omp-error, var(--bad)) r g b/45%);
 }
 .sf-tool .sf-col[data-role='omp.run'][data-tone='warning'] {
 	box-shadow: inset 0 0 0 1px rgb(from var(--warn) r g b/45%);
@@ -705,7 +705,7 @@
 	box-shadow: inset 0 1px 0 var(--l1);
 }
 .sf-tool [data-role='omp.run'] > .sf-ansi {
-	color: var(--t2);
+	color: var(--omp-toolOutput, var(--t2));
 }
 .sf-tool [data-role='omp.run'] > .sf-ansi > .sf-ansi-more:first-child {
 	margin: -2px 0 4px -8px;
@@ -761,13 +761,13 @@
 	color: var(--t3);
 }
 .sf-tool [data-role='omp.run.state'][data-tone='success'] {
-	color: var(--ok);
+	color: var(--omp-success, var(--ok));
 }
 .sf-tool [data-role='omp.run.state'][data-tone='error'] {
-	color: var(--bad);
+	color: var(--omp-error, var(--bad));
 }
 .sf-tool [data-role='omp.run.state'][data-tone='warning'] {
-	color: var(--warn);
+	color: var(--omp-warning, var(--warn));
 }
 .sf-tool [data-role='omp.run.state'][data-tone='pending'] {
 	color: var(--live);
@@ -827,7 +827,7 @@
 	stroke-width: 2;
 }
 .sf-ring .fl {
-	stroke: var(--ok);
+	stroke: var(--omp-success, var(--ok));
 	stroke-width: 2;
 	stroke-linecap: round;
 	transition: stroke-dasharray 0.6s var(--out);
@@ -940,7 +940,7 @@
 	font-weight: 550;
 }
 .sf-ck-item.st-done .sf-ck-g {
-	background: var(--ok);
+	background: var(--omp-success, var(--ok));
 	color: var(--panel, #fff);
 }
 .sf-ck-item.st-done .sf-ck-g .ico {
@@ -1131,7 +1131,7 @@
 	animation: sf-pulse 1.6s steps(8) infinite;
 }
 .sf-agent.st-done .sf-agent-g {
-	color: var(--ok);
+	color: var(--omp-success, var(--ok));
 }
 .sf-agent.st-failed .sf-agent-g {
 	color: var(--bad);
@@ -1207,7 +1207,7 @@
 	gap: 6px;
 }
 .sf-agent-stats .cost {
-	color: var(--t2);
+	color: var(--omp-statusLineCost, var(--t2));
 }
 .sf-agent-stats .time {
 	color: var(--t2);

@@ -1,7 +1,8 @@
 /* omp panels: usage, context, agent hub preview, plan
    review, ask, login, hotkeys, session info, jobs, stats, and the `chart`
    kind. Role styles over the kinds' own look; unknown roles fall back.
-   Tokens: Tern's --t* / --l* for text and hairlines, kit --ink-pen/--grad/--warn with fallbacks. */
+   Tokens: the theme's omp tokens through --omp-*, Tern's --t* / --l* for text and
+   hairlines, kit --ink-pen/--grad/--warn with fallbacks. */
 
 /* ---------- sheets: every panel overlay is a glass sheet on the ⌘K palette's anatomy (kit
    palette.css, omp-pickers.css): a dim, blurred backdrop; the head over a hairline; a Geist body

@@ -10,7 +10,8 @@
 //! their result after layout.
 //!
 //! Span DOM: a span with no style is a bare text node; a styled one is
-//! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`]);
+//! `span.sf-t-<token>…` (omp theme tokens mapped by [`crate::tokens`],
+//! colored by the host theme's variable for the token when it sets one);
 //! `href` spans are `span.sf-link` that open on ⌘-click; `fx:"shimmer"` and
 //! `fx:"pulse"` add `sf-fx-*`, their loops phased to the document clock so a
 //! redrawn span carries on where the last one was. `icon` spans hold a Nerd
@@ -189,7 +190,8 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 		}
 		let classes = tokens::span_classes(&span.s);
 		let fx = matches!(span.fx.as_str(), "shimmer" | "pulse");
-		if classes.is_empty() && !fx && span.href.is_none() {
+		let theme = tokens::theme_color(&span.s);
+		if classes.is_empty() && !fx && span.href.is_none() && theme.is_none() {
 			ui.append_text(parent, &span.t);
 			continue;
 		}
@@ -219,6 +221,9 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			ui.add_class(el, "sf-link");
 			ui.set_attr(el, "data-href", href.clone());
 			ui.set_attr(el, "title", format!("{href}  ⌘-click to open"));
+		}
+		if let Some(color) = &theme {
+			ui.style(el).text(P::Color, color);
 		}
 		if span.fx == "shimmer" {
 			shimmer_chars(ui, el, &span.t, 0);

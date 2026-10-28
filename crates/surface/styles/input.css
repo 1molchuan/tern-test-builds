@@ -217,12 +217,12 @@
 .sf-editor.markdown :is(.md-code, .md-pre) {
 	font-family: var(--tv-font, var(--mono));
 	font-size: 0.9em;
-	color: var(--t1);
+	color: var(--omp-mdCode, var(--t1));
 	border-radius: 3px;
 	background: var(--l1);
 }
 .sf-editor.markdown .md-pre {
-	color: var(--t2);
+	color: var(--omp-mdCodeBlock, var(--t2));
 }
 .sf-editor.markdown .md-fence {
 	font-family: var(--tv-font, var(--mono));
@@ -230,11 +230,11 @@
 	color: var(--t4);
 }
 .sf-editor.markdown .md-link {
-	color: var(--accent-ink);
+	color: var(--omp-mdLink, var(--accent-ink));
 	text-decoration: underline;
 	text-decoration-color: color-mix(
 		in srgb,
-		var(--accent-ink) 38%,
+		var(--omp-mdLink, var(--accent-ink)) 38%,
 		transparent
 	);
 }
@@ -242,7 +242,7 @@
 	font-weight: 650;
 	letter-spacing: -0.012em;
 	line-height: 1.3;
-	color: var(--t1);
+	color: var(--omp-mdHeading, var(--t1));
 }
 .sf-editor.markdown .md-h1 {
 	font-size: 1.5em;
@@ -254,22 +254,22 @@
 	font-size: 1.12em;
 }
 .sf-editor.markdown .md-quote {
-	color: var(--t2);
+	color: var(--omp-mdQuote, var(--t2));
 }
 .sf-editor.markdown .md-bar {
 	color: transparent;
-	box-shadow: inset 2px 0 0 var(--l3);
+	box-shadow: inset 2px 0 0 var(--omp-mdQuoteBorder, var(--l3));
 }
 .sf-editor.markdown .md-bullet {
 	color: transparent;
 	background: radial-gradient(
 		circle at 50% 55%,
-		var(--t3) 0 2.5px,
+		var(--omp-mdListBullet, var(--t3)) 0 2.5px,
 		transparent 3px
 	);
 }
 .sf-editor.markdown :is(.md-num, .md-task) {
-	color: var(--t3);
+	color: var(--omp-mdListBullet, var(--t3));
 }
 .sf-editor.markdown .md-done {
 	text-decoration: line-through;
@@ -279,7 +279,7 @@
 	color: transparent;
 	background: linear-gradient(
 		transparent calc(50% - 0.5px),
-		var(--l3) 0 calc(50% + 0.5px),
+		var(--omp-mdHr, var(--l3)) 0 calc(50% + 0.5px),
 		transparent 0
 	);
 }

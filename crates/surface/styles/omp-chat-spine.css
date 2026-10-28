@@ -263,7 +263,7 @@
 	> .sf-section[data-role='omp.thinking.live']::before {
 	background: radial-gradient(
 		circle,
-		var(--accent) 0 2.5px,
+		var(--omp-thinkingMedium, var(--accent)) 0 2.5px,
 		var(--sp-node) 3px
 	);
 	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/45%);
@@ -355,7 +355,7 @@
 	width: 4px;
 	height: 4px;
 	border-radius: 50%;
-	background: var(--t3);
+	background: var(--omp-mdListBullet, var(--t3));
 }
 .sf-chat-spine.sf-main .sf-md .md li > .li-t > :is(ul, ol) {
 	margin-top: 5px;
@@ -367,7 +367,7 @@
 	width: 5px;
 	height: 5px;
 	background: none;
-	box-shadow: inset 0 0 0 1px var(--t3);
+	box-shadow: inset 0 0 0 1px var(--omp-mdListBullet, var(--t3));
 }
 .sf-chat-spine.sf-main .sf-md .md blockquote {
 	margin: 0;
@@ -741,12 +741,12 @@
 .sf-chat-spine .sf-col[data-role='omp.editor.bash'],
 [data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.bash'] {
 	padding-left: 12px;
-	box-shadow: inset 2px 0 0 var(--warn);
+	box-shadow: inset 2px 0 0 var(--omp-bashMode, var(--warn));
 }
 .sf-chat-spine .sf-col[data-role='omp.editor.python'],
 [data-theme='dark'] .sf-chat-spine .sf-col[data-role='omp.editor.python'] {
 	padding-left: 12px;
-	box-shadow: inset 2px 0 0 var(--sf-info);
+	box-shadow: inset 2px 0 0 var(--omp-pythonMode, var(--sf-info));
 }
 .sf-chat-spine [data-role='omp.composer.line'] {
 	min-height: 40px;

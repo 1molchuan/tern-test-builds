@@ -155,9 +155,10 @@ and editors, so a Nerd glyph never overlaps the text after it.
 
 ### Program (theme) tokens
 
-The omp theme token names also work as span tokens. Each maps to a semantic token, so Tern's theme colors it
-with that token's `--sf-c-<token>` color. omp's `accent`, `dim`, `muted`, `error`, `success` and `warning` are
-semantic tokens already.
+The omp theme token names also work as span tokens. Each draws in the theme's own color for it
+(`--omp-<token>`, see [Theme token colors](../styles/variables.md#theme-token-colors)), else in the color of
+the semantic token it maps to. omp's `accent`, `dim`, `muted`, `error`, `success` and `warning` are semantic
+tokens already.
 
 | Tokens | Map to |
 | --- | --- |
