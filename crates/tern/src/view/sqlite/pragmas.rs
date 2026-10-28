@@ -16,14 +16,14 @@
 
 use std::{collections::HashMap, hash::BuildHasher};
 
-use stencil_kit::{
-	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
-	SelectHandle, SelectOption,
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	conn::{JOURNAL_MODES, LOCKING_MODES},
 	ops::{Op, Reply, Ticket},
+};
+use stencil_kit::{
+	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
+	SelectHandle, SelectOption,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -843,7 +843,7 @@ impl Script {
 mod tests {
 	use std::collections::HashMap;
 
-	use stencil_sqlite::conn::{Conn, OpenOptions, Target};
+	use stencil_db::sqlite::conn::{Conn, OpenOptions, Target};
 
 	use super::{GROUPS, SAVE_ORDER, Script, normalize, ordered};
 

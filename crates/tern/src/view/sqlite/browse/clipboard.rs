@@ -16,9 +16,9 @@
 use std::{borrow::Cow, fmt::Write as _, ops::Range, sync::LazyLock};
 
 use regex::Regex;
+use stencil_db::sqlite::{ObjectId, Value, ident};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_kit::grid::{Align, CellStyle, GridSelection};
-use stencil_sqlite::{ObjectId, Value, ident};
 
 /// What a copy writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,8 +482,8 @@ pub fn number_text(f: f64) -> String {
 mod tests {
 	use std::borrow::Cow;
 
+	use stencil_db::sqlite::{ObjectId, Value};
 	use stencil_kit::grid::{GridSelection, Pos, SelectMode};
-	use stencil_sqlite::{ObjectId, Value};
 
 	use super::{Copy, Source, copy, number_text, parse, pick, plan, stats};
 

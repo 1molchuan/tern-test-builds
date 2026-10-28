@@ -184,7 +184,7 @@ impl HexEditor {
 		} else {
 			&self.bytes[sel]
 		};
-		stencil_sqlite::data::hex_dump(bytes)
+		stencil_db::sqlite::data::hex_dump(bytes)
 	}
 
 	/// The selection as hex digits (`48 65 6c`), or as text on the ASCII

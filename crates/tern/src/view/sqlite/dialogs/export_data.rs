@@ -1,6 +1,6 @@
 //! Export data as CSV / JSON (DB4S `ExportDataDialog`): tables and views
 //! of every schema, or one query's result (Browse's filtered view,
-//! Execute's results), written by `stencil_sqlite::export`.
+//! Execute's results), written by `stencil_db::sqlite::export`.
 //!
 //! The tables are a checkable list (main's first, then each attached
 //! schema's, each sorted; a tri-state head selects all or none) beside
@@ -22,18 +22,18 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_icons::Icon;
-use stencil_kit::{
-	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select,
-	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	csv::CsvOptions,
 	export::{self, DataFormat},
 	ident::ObjectId,
 	ops::{self, Op, Reply},
 	schema::Schema,
+};
+use stencil_icons::Icon;
+use stencil_kit::{
+	CheckState, Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select,
+	SelectHandle, SelectOption, TextField, ToastLevel, form, toast_level,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1424,7 +1424,7 @@ pub(super) fn state(d: &ExportData) -> serde_json::Value {
 mod tests {
 	use std::fs;
 
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		conn::{Conn, OpenOptions, Source, Target},
 		csv::CsvOptions,
 		export::{self, DataFormat},

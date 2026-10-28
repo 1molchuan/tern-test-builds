@@ -24,19 +24,19 @@
 use std::num::NonZero;
 use std::{collections::VecDeque, sync::Arc};
 
+use stencil_db::sqlite::{
+	import::{
+		self, Answer, Decision, ImportOptions, ImportOutcome, Imported, NumberLocale, OnConflict,
+		Preview, Proceed, Source,
+	},
+	ops::{self, CsvReply, Op},
+};
 use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, FieldHandle,
 	NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption, TextField,
 	ToastLevel, form,
 	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
-};
-use stencil_sqlite::{
-	import::{
-		self, Answer, Decision, ImportOptions, ImportOutcome, Imported, NumberLocale, OnConflict,
-		Preview, Proceed, Source,
-	},
-	ops::{self, CsvReply, Op},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -2098,7 +2098,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 mod tests {
 	use std::path::PathBuf;
 
-	use stencil_sqlite::import::{NumberLocale, OnConflict, Source};
+	use stencil_db::sqlite::import::{NumberLocale, OnConflict, Source};
 
 	use super::{
 		CharPick, CharSetting, DialogMemory, QUOTES, SEPARATORS, Verb, conflict_of, conflict_word,

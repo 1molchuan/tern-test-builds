@@ -2,13 +2,13 @@
 //! is shown (and filtered) through an SQL expression, one of DB4S's
 //! presets or a custom one the database vets before it is used.
 
+use stencil_db::sqlite::{
+	format,
+	ops::{Op, Reply},
+};
 use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle, SelectOption, TextField,
 	form,
-};
-use stencil_sqlite::{
-	format,
-	ops::{Op, Reply},
 };
 use stencil_ui::Component;
 

@@ -29,9 +29,9 @@ mod run;
 mod script;
 mod tabs;
 
+use stencil_db::sqlite::run::Scope;
 use stencil_editor::{CodeMut, MenuContext, keys::Chord as CodeChord};
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
-use stencil_sqlite::run::Scope;
 use stencil_textbuf::Transaction;
 use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, css::Length, ui};
 use stencil_window::DialogResult;

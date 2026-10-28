@@ -1693,7 +1693,7 @@ fn basename(path: &str) -> String {
 fn database_block(path: &Path, read_only: bool, mut startup: Startup) -> io::Result<SqliteBlock> {
 	if crate::settings::sqlite::is_project(path) {
 		let xml = std::fs::read_to_string(path)?;
-		let head = stencil_sqlite::project::head(&xml, path)
+		let head = stencil_db::sqlite::project::head(&xml, path)
 			.map_err(|e| invalid(format!("{}: {e}", path.display())))?;
 		let mut block = SqliteBlock::new(
 			SqliteTarget::File { path: head.db, read_only: read_only || head.read_only },

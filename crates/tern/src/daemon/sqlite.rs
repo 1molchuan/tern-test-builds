@@ -2,7 +2,7 @@
 //! [`super::wire::Reply::Sqlite`]): JSON, as notebook sessions' are.
 //!
 //! A SQLite block on another host holds a session with that host's daemon,
-//! which runs the block's engine (`stencil_sqlite::Db`): the window sends
+//! which runs the block's engine (`stencil_db::sqlite::Db`): the window sends
 //! the same [`Op`]s it would hand an in-process engine and hears their
 //! [`Event`]s back numbered ([`SqliteReply::Event`]), with the statement log
 //! mirrored ([`SqliteReply::Log`]). An engine outlives its window's
@@ -13,7 +13,7 @@
 //! the window side runs everywhere.
 
 use serde::{Deserialize, Serialize};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	conn::Entry,
 	ops::{Event, Op, PageCaps, Ticket},
 };
@@ -101,7 +101,7 @@ pub enum SqliteRequest {
 	Close,
 	/// Bytes of window file `upload` (base64) from `offset`, `done` on the
 	/// last: the host stages them for
-	/// [`stencil_sqlite::import::Source::Staged`], acknowledging each with
+	/// [`stencil_db::sqlite::import::Source::Staged`], acknowledging each with
 	/// [`SqliteReply::Uploaded`].
 	Upload {
 		/// The upload's id (the window's).
@@ -115,7 +115,7 @@ pub enum SqliteRequest {
 	},
 	/// The window takes `chunks` more [`SqliteReply::Chunk`]s of `transfer`.
 	Credit {
-		/// The transfer ([`stencil_sqlite::ops::Dest::Window`]).
+		/// The transfer ([`stencil_db::sqlite::ops::Dest::Window`]).
 		transfer: u64,
 		/// How many more.
 		chunks:   u32,
@@ -160,7 +160,7 @@ pub enum SqliteReply {
 		offset: u64,
 	},
 	/// Bytes of the file an op exported to
-	/// [`stencil_sqlite::ops::Dest::Window`] `transfer` (base64) from
+	/// [`stencil_db::sqlite::ops::Dest::Window`] `transfer` (base64) from
 	/// `offset`, `done` on the last; all of them arrive before the op's
 	/// [`Event::Done`].
 	Chunk {
@@ -177,7 +177,7 @@ pub enum SqliteReply {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::ops::{Event, Op, Reply};
+	use stencil_db::sqlite::ops::{Event, Op, Reply};
 
 	use super::{SqliteReply, SqliteRequest};
 
@@ -195,7 +195,7 @@ mod tests {
 		let reply = SqliteReply::Event {
 			seq:    3,
 			ticket: 7,
-			event:  Event::Done(Box::new(Reply::Value(Ok(stencil_sqlite::Value::Integer(1))))),
+			event:  Event::Done(Box::new(Reply::Value(Ok(stencil_db::sqlite::Value::Integer(1))))),
 		};
 		let json = serde_json::to_string(&reply).unwrap();
 		assert!(matches!(serde_json::from_str(&json).unwrap(), SqliteReply::Event {

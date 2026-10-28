@@ -26,13 +26,13 @@ use std::num::NonZero;
 use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 pub use export_data::DataKind;
-use stencil_icons::Icon;
-use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	ident::ObjectId,
 	import::Source,
 	ops::{Dest, Op, Reply, Ticket},
 };
+use stencil_icons::Icon;
+use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
 	css::{Length, Property as P},
@@ -884,7 +884,7 @@ pub fn export_rows(
 	app: &mut Tern,
 	id: u64,
 	columns: Vec<String>,
-	rows: Vec<Vec<stencil_sqlite::Value>>,
+	rows: Vec<Vec<stencil_db::sqlite::Value>>,
 	name: String,
 	kind: DataKind,
 ) {

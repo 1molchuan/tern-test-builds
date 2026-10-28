@@ -181,9 +181,9 @@ impl Script {
 						CommandError::Failed(String::from("the database isn't open for writing"))
 					})?;
 				// As DB4S's runs do: Undo takes back this one.
-				view.submit("Ran the statements", true, stencil_sqlite::ops::Op::Batch {
+				view.submit("Ran the statements", true, stencil_db::sqlite::ops::Op::Batch {
 					sql:        sql.clone(),
-					mode:       stencil_sqlite::run::Batch::Revertible,
+					mode:       stencil_db::sqlite::run::Batch::Revertible,
 					undo_point: true,
 				});
 				app.render();
@@ -209,7 +209,7 @@ impl Script {
 /// on an engine session of its own.
 #[cfg(not(target_arch = "wasm32"))]
 fn fixture(name: &str) -> Result<PathBuf, String> {
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		engine::{Generations, Session},
 		ops::{Op, PageCaps, Reply},
 		run::Batch,
@@ -228,10 +228,10 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 	let _ = std::fs::remove_file(&path);
 	let failed = |e: &dyn std::fmt::Display| format!("{name}.sql: {e}");
 	let mut session = Session::new(Generations::default(), PageCaps::default());
-	let target = stencil_sqlite::conn::Target::Create(path.clone());
+	let target = stencil_db::sqlite::conn::Target::Create(path.clone());
 	session
 		.conn_mut()
-		.open(target, &stencil_sqlite::conn::OpenOptions::default())
+		.open(target, &stencil_db::sqlite::conn::OpenOptions::default())
 		.map_err(|e| failed(&e))?;
 	for op in [Op::Batch { sql, mode: Batch::Revertible, undo_point: false }, Op::Write, Op::Close] {
 		match session.apply(0, op, &mut |_| {}) {

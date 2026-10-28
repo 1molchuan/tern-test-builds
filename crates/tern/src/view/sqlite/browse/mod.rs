@@ -39,6 +39,14 @@ use std::{
 	str::FromStr,
 };
 
+use stencil_db::sqlite::{
+	Class, ObjectId, Value,
+	conn::EditColumn,
+	ops::Engine,
+	project::{BrowseSettings, BrowseTab, Project},
+	query::Query,
+	schema::{Relation, Schema},
+};
 use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem, Select, SelectHandle, SelectOption, TextField, ToastLevel,
@@ -46,14 +54,6 @@ use stencil_kit::{
 		Cell, CellKind, CellStyle, EditMode, Grid, GridCtx, GridEvent, GridModel, GridSelection,
 		Header, MenuTarget, Pos, SelectMode,
 	},
-};
-use stencil_sqlite::{
-	Class, ObjectId, Value,
-	conn::EditColumn,
-	ops::Engine,
-	project::{BrowseSettings, BrowseTab, Project},
-	query::Query,
-	schema::{Relation, Schema},
 };
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar};
@@ -81,7 +81,7 @@ use crate::{
 pub struct ColumnMeta {
 	/// Its name.
 	pub name:      String,
-	/// How an edit types its text ([`stencil_sqlite::conn::coerce_edit`]).
+	/// How an edit types its text ([`stencil_db::sqlite::conn::coerce_edit`]).
 	pub edit:      Option<EditColumn>,
 	/// Its storage class by affinity (numbers right-align).
 	pub affinity:  Option<Class>,
@@ -454,7 +454,7 @@ fn build(
 /// The editing shape of `relation` browsed through `query`.
 fn meta_of(schema: &Schema, table: &ObjectId, relation: Relation<'_>, query: &Query) -> Meta {
 	let as_table = relation.as_table();
-	let class_of = |f: &stencil_sqlite::schema::Field| {
+	let class_of = |f: &stencil_db::sqlite::schema::Field| {
 		if f.is_integer() {
 			Some(Class::Integer)
 		} else if f.is_real() || f.is_numeric() {
@@ -2421,7 +2421,7 @@ impl Script {
 			},
 			Self::Find { text, case, whole, regex } => {
 				let options =
-					stencil_sqlite::find::Options { case: *case, whole: *whole, regex: *regex };
+					stencil_db::sqlite::find::Options { case: *case, whole: *whole, regex: *regex };
 				find::run(app, id, text, options);
 			},
 			Self::Replace(with, all) => find::run_replace(app, id, with, *all),

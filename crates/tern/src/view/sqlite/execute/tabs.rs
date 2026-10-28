@@ -16,9 +16,9 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_editor::{CodeView, Document, FileMeta, Kind, Layout, Load};
 use stencil_kit::ToastLevel;
-use stencil_sqlite::project::{SqlSource, SqlTab};
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
 use stencil_window::{FileFilter, MessageBox, MessageKind};
@@ -354,7 +354,7 @@ pub fn open_sql(app: &mut Tern, id: u64, title: &str, sql: String, run: bool) {
 	}
 	new_tab(app, id, Some(title.to_owned()), sql);
 	if run {
-		super::run::execute(app, id, stencil_sqlite::run::Scope::All);
+		super::run::execute(app, id, stencil_db::sqlite::run::Scope::All);
 	}
 	app.render();
 }

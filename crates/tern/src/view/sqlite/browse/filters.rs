@@ -5,18 +5,18 @@
 //! Typing applies after the `filter_delay_ms` setting (⏎ or leaving the
 //! field at once), Tab/⇧Tab move between the fields (Tab past the last
 //! one gives the grid focus), and the text follows the filter grammar of
-//! `stencil_sqlite::filter` with the escape-character setting. A field's
+//! `stencil_db::sqlite::filter` with the escape-character setting. A field's
 //! context menu sets presets and operator helpers (the `?` placeholder
 //! comes selected), shows the grammar, and turns the filter into a
 //! conditional format. The global filter matches each space-separated term
 //! in any column. Filters live in the table's project settings (`filters`
 //! by column name, `global_filters`), so they come back with the table.
 
-use stencil_kit::{FieldHandle, MenuItem, SearchField, TextField};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	filter::{self, CellFilter},
 };
+use stencil_kit::{FieldHandle, MenuItem, SearchField, TextField};
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, css::Property as P, ui,
 };
@@ -172,14 +172,16 @@ pub fn invalid(text: &str) -> Option<String> {
 /// Why `pattern` does not compile in the dialect `REGEXP` runs.
 #[cfg(not(target_arch = "wasm32"))]
 fn pattern_error(pattern: &str) -> Option<String> {
-	stencil_sqlite::regex::Regex::new(pattern).err().map(|e| {
-		e.to_string()
-			.lines()
-			.last()
-			.unwrap_or_default()
-			.trim()
-			.to_owned()
-	})
+	stencil_db::sqlite::regex::Regex::new(pattern)
+		.err()
+		.map(|e| {
+			e.to_string()
+				.lines()
+				.last()
+				.unwrap_or_default()
+				.trim()
+				.to_owned()
+		})
 }
 
 /// A browser tab has no regex engine of its own: the query reports a bad
@@ -337,7 +339,7 @@ fn filter_change(
 	id: u64,
 	col: usize,
 	text: &str,
-) -> Option<(stencil_sqlite::ObjectId, String)> {
+) -> Option<(stencil_db::sqlite::ObjectId, String)> {
 	let name = column_name(app, id, col)?;
 	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
 	let current = super::super::block_of(&app.session, id)
@@ -383,7 +385,7 @@ fn global_change(
 	app: &Tern,
 	id: u64,
 	text: &str,
-) -> Option<(stencil_sqlite::ObjectId, Vec<String>)> {
+) -> Option<(stencil_db::sqlite::ObjectId, Vec<String>)> {
 	let table = super::tab(app.stage.sqlite(id)?)?.table.clone();
 	let terms = filter::global_terms(text);
 	let current = super::super::block_of(&app.session, id)

@@ -16,15 +16,15 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_db::sqlite::{
+	conn::default_alias,
+	ident::ObjectId,
+	ops::{Op, Reply, Ticket},
+};
 use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
 	ToastLevel, form,
-};
-use stencil_sqlite::{
-	conn::default_alias,
-	ident::ObjectId,
-	ops::{Op, Reply, Ticket},
 };
 use stencil_ui::{Component, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1111,7 +1111,7 @@ impl Script {
 				project::save_to(
 					app,
 					id,
-					&stencil_sqlite::project::with_extension(Path::new(path)),
+					&stencil_db::sqlite::project::with_extension(Path::new(path)),
 					false,
 				);
 			},

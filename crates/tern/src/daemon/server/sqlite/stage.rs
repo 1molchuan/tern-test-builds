@@ -11,11 +11,11 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_encoding::base64::{Engine as _, STANDARD};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	import::Source,
 	ops::{Dest, Op},
 };
+use stencil_encoding::base64::{Engine as _, STANDARD};
 
 use crate::daemon::sqlite::{FIRST_CREDIT, SqliteReply, TRANSFER_CHUNK};
 

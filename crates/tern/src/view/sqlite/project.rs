@@ -16,13 +16,13 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_editor::Load;
-use stencil_icons::Icon;
-use stencil_kit::{MenuItem, ToastLevel};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	ops::Op,
 	project::{self as sqbpro, Project},
 };
+use stencil_editor::Load;
+use stencil_icons::Icon;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_window::{FileFilter, MessageBox, MessageKind};
 
 use super::{Reload, SqliteView, execute, structure, tools};
@@ -400,7 +400,7 @@ pub fn modified(app: &Tern, id: u64) -> bool {
 	let (Some(view), Some(mut now)) = (app.stage.sqlite(id), current(app, id)) else {
 		return false;
 	};
-	let columns = |t: &stencil_sqlite::ident::ObjectId| sqbpro::schema_columns(&view.schema, t);
+	let columns = |t: &stencil_db::sqlite::ident::ObjectId| sqbpro::schema_columns(&view.schema, t);
 	// What the file held when last read or written (not known yet: a read
 	// is on its way, nothing to ask about).
 	let Some((_, xml)) = view.project_disk.as_ref().filter(|(p, _)| *p == path) else {

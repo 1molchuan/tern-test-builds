@@ -26,15 +26,15 @@ use std::{
 };
 
 use stencil_color::{Rgba, Rgba8};
-use stencil_kit::{
-	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
-	grid::{Align as GridAlign, CellStyle},
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	format::{self, Align, CondFormat},
 	ops::{Engine, Op, Reply, Ticket},
 	project::BrowseSettings,
+};
+use stencil_kit::{
+	ColorWell, ColorWellHandle, Combo, ComboHandle, NumberField, NumberHandle, NumberRange,
+	grid::{Align as GridAlign, CellStyle},
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -48,7 +48,7 @@ use crate::{
 #[cfg(not(target_arch = "wasm32"))]
 enum Pattern {
 	/// It compiled.
-	Valid(stencil_sqlite::regex::Regex),
+	Valid(stencil_db::sqlite::regex::Regex),
 	/// Invalid: matches nothing, as SQLite's `REGEXP` fails.
 	Invalid,
 }
@@ -68,8 +68,9 @@ impl Rule {
 	/// Compiles `format`.
 	fn new(format: &CondFormat) -> Self {
 		#[cfg(not(target_arch = "wasm32"))]
-		let regex = regex_pattern(&format.filter)
-			.map(|p| stencil_sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid));
+		let regex = regex_pattern(&format.filter).map(|p| {
+			stencil_db::sqlite::regex::Regex::new(p).map_or(Pattern::Invalid, Pattern::Valid)
+		});
 		Self {
 			format: format.clone(),
 			#[cfg(not(target_arch = "wasm32"))]
@@ -842,7 +843,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, settings: &SqliteSettings,
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{Value, format::Align, project::BrowseSettings};
+	use stencil_db::sqlite::{Value, format::Align, project::BrowseSettings};
 
 	use super::{Change, Defaults, Styles, Targets, clear, from_filter, modify, style};
 

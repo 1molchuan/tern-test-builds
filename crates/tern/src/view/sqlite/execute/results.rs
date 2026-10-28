@@ -14,11 +14,11 @@
 
 use std::{borrow::Cow, ops::Range};
 
+use stencil_db::sqlite::{Value, conn::Rows, ops::Engine};
 use stencil_kit::{
 	Grid, GridEvent, MenuItem,
 	grid::{Cell, CellKind, GridCtx, GridModel, Header, MenuTarget, Pos, SelectMode},
 };
-use stencil_sqlite::{Value, conn::Rows, ops::Engine};
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
 
@@ -527,7 +527,7 @@ impl clipboard::Source for Copied<'_> {
 	}
 
 	fn is_binary(&self, value: &Value) -> bool {
-		stencil_sqlite::data::value_is_binary(value, None)
+		stencil_db::sqlite::data::value_is_binary(value, None)
 	}
 }
 
@@ -722,15 +722,15 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 	tracing::debug!(block = id, "save the results as a view");
 	let create = format!(
 		"CREATE VIEW {} AS {};",
-		stencil_sqlite::ident::quote(&name),
+		stencil_db::sqlite::ident::quote(&name),
 		sql.trim().trim_end_matches(';')
 	);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.view_dialog = None;
-		view.submit("View successfully created.", true, stencil_sqlite::ops::Op::Exec {
+		view.submit("View successfully created.", true, stencil_db::sqlite::ops::Op::Exec {
 			sql:    create,
-			source: stencil_sqlite::conn::Source::App,
-			points: stencil_sqlite::ops::Points::Undo,
+			source: stencil_db::sqlite::conn::Source::App,
+			points: stencil_db::sqlite::ops::Points::Undo,
 			detail: name,
 		});
 	}

@@ -19,16 +19,16 @@
 use std::num::NonZero;
 use std::sync::Arc;
 
-use stencil_icons::Icon;
-use stencil_kit::{
-	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle,
-	SelectOption, TextField, ToastLevel, form,
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	conn::generate_savepoint_name,
 	ident::ObjectId,
 	ops::{Op, Reply},
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
+};
+use stencil_icons::Icon;
+use stencil_kit::{
+	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, Select, SelectHandle,
+	SelectOption, TextField, ToastLevel, form,
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -1035,7 +1035,7 @@ pub(super) fn state(d: &EditIndex) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		ident::ObjectId,
 		schema::{Field, Index, IndexedColumn, Order, Table},
 	};

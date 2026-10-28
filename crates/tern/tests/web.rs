@@ -720,7 +720,7 @@ fn a_notebook_session_over_the_websocket_runs_a_cell() {
 
 #[test]
 fn a_web_window_runs_sqlite_sessions_on_its_daemon() {
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		conn::{OpenOptions, Target},
 		ident::Quotes,
 		ops::{Event, Op, PageCaps, Reply as OpReply},
@@ -768,7 +768,7 @@ fn a_web_window_runs_sqlite_sessions_on_its_daemon() {
 			SqliteReply::Event { ticket: 2, event: Event::Done(reply), .. } => {
 				assert!(opened, "the open answers first");
 				assert!(
-					matches!(*reply, OpReply::Value(Ok(stencil_sqlite::Value::Integer(1)))),
+					matches!(*reply, OpReply::Value(Ok(stencil_db::sqlite::Value::Integer(1)))),
 					"{reply:?}"
 				);
 				break;

@@ -12,6 +12,7 @@
 
 use std::rc::Rc;
 
+use stencil_db::sqlite::ident::Quotes;
 use stencil_icons::Icon;
 use stencil_kit::{
 	MenuItem,
@@ -19,7 +20,6 @@ use stencil_kit::{
 		self as kit, Get, Set, Steps, actions, row, section, segmented, stack, stepper, switch, text,
 	},
 };
-use stencil_sqlite::ident::Quotes;
 use stencil_ui::{Event, EventKind, InlineStyle, NodeId, css::Property as P, ui};
 use stencil_window::{DialogId, DialogResult, FileFilter, OpenDialog, Pick};
 

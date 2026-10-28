@@ -44,14 +44,14 @@ use std::{
 	str::FromStr,
 };
 
-use stencil_icons::Icon;
-use stencil_kit::{
-	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	ObjectId, Value,
 	project::{LineStyle, PlotSeries, PlotSettings, PointShape},
 	rows::RowCache,
+};
+use stencil_icons::Icon;
+use stencil_kit::{
+	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
 };
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -2172,7 +2172,7 @@ impl Script {
 mod tests {
 	use std::path::PathBuf;
 
-	use stencil_sqlite::project::{LineStyle, PointShape};
+	use stencil_db::sqlite::project::{LineStyle, PointShape};
 
 	use super::{Format, Script, Style, Toggle, YAxis, default_line, default_shape, format_of};
 	use crate::settings::sqlite::SqliteSettings;

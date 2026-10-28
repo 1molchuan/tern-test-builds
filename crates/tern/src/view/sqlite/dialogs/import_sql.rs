@@ -3,7 +3,7 @@
 //! a failure rolls it back) or into a new database file, created as a new
 //! SQLite block beside this one, that runs it once it has opened.
 //!
-//! The run (`stencil_sqlite::import::import_sql` on the block's engine)
+//! The run (`stencil_db::sqlite::import::import_sql` on the block's engine)
 //! reads the file (a byte-order mark decides its encoding and is dropped),
 //! defers foreign keys for the script, runs it with progress and Stop,
 //! puts `defer_foreign_keys` back, and the dialog says how it went: `Import
@@ -13,12 +13,12 @@
 
 use std::{cell::RefCell, path::PathBuf};
 
-use stencil_kit::ToastLevel;
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	import::ImportOutcome,
 	ops::{Op, Reply},
 	run::Batch,
 };
+use stencil_kit::ToastLevel;
 use stencil_window::{
 	DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, Pick, SaveDialog,
 };

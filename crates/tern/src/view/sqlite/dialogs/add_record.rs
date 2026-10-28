@@ -22,13 +22,13 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::num::NonZero;
 
-use stencil_icons::Icon;
-use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	ident::{self, ObjectId},
 	ops::{Op, Reply},
 	schema::{Affinity, Relation},
 };
+use stencil_icons::Icon;
+use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
 use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::Grammar;
@@ -739,7 +739,7 @@ pub(super) fn state(d: &AddRecord) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{ident::ObjectId, schema::Affinity};
+	use stencil_db::sqlite::{ident::ObjectId, schema::Affinity};
 
 	use super::{Column, Entry, insert_sql, numeric};
 

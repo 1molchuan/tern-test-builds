@@ -19,12 +19,12 @@
 
 use std::time::Duration;
 
-use stencil_editor::Diagnostic;
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	conn::Source as LogSource,
 	ops::{Op, Paused, Reply, Ticket},
 	run::{self, Outcome, Scope, Statement, Step},
 };
+use stencil_editor::Diagnostic;
 use stencil_window::{MessageBox, MessageKind};
 
 use super::{Asked, results};
@@ -524,7 +524,7 @@ fn end(app: &mut Tern, id: u64) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::run::Scope;
+	use stencil_db::sqlite::run::Scope;
 
 	use super::scope_of;
 

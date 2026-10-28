@@ -9,12 +9,12 @@
 //! Deleting asks nothing: every record job sets an undo point first, so
 //! ⌘Z brings the rows back.
 
-use stencil_icons::Icon;
-use stencil_kit::{MenuItem, ToastLevel};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	ObjectId, Value,
 	ops::{Op, Reply, Ticket},
 };
+use stencil_icons::Icon;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_ui::NodeId;
 
 use super::{Chord, chord_item, tab, tab_mut};

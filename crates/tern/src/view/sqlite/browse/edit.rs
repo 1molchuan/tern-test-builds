@@ -3,11 +3,11 @@
 //!
 //! Every write goes through [`write_cell`] (or [`write_many`]): the value
 //! shows in the grid at once, then the connection runs
-//! [`stencil_sqlite::conn::Conn::update_record`] (an undo point each, so
+//! [`stencil_db::sqlite::conn::Conn::update_record`] (an undo point each, so
 //! ⌘Z takes edits back one by one); the refetch after the job puts the
 //! database's truth back (a refused edit returns to the old value, with
 //! SQLite's message in a toast). Text is typed by the column's affinity
-//! ([`stencil_sqlite::conn::coerce_edit`]): numbers in integer and real
+//! ([`stencil_db::sqlite::conn::coerce_edit`]): numbers in integer and real
 //! columns, `0` for an emptied integer primary key; blobs and `NULL`
 //! are written as they are.
 //!
@@ -16,17 +16,17 @@
 //! completion threshold, the column's distinct non-empty values filtered
 //! by what is typed; ↑↓ pick, ⏎ commits.
 
-use stencil_kit::{
-	MenuItem, ToastLevel,
-	grid::{EditStart, Pos},
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	conn::coerce_edit,
 	filter::CellFilter,
 	ident,
 	ops::{Op, Reply, Ticket},
 	query::rowid_value,
+};
+use stencil_kit::{
+	MenuItem, ToastLevel,
+	grid::{EditStart, Pos},
 };
 use stencil_ui::{DragData, EventKind, Key, NodeId, Ui, ui};
 
@@ -107,7 +107,7 @@ impl clipboard::Source for CopySource<'_> {
 
 	fn is_binary(&self, value: &Value) -> bool {
 		let encoding = self.tab.model.source().and_then(|s| s.encoding);
-		stencil_sqlite::data::value_is_binary(value, encoding)
+		stencil_db::sqlite::data::value_is_binary(value, encoding)
 	}
 
 	/// The cell's settings and format look over the browse font; numbers
@@ -479,7 +479,7 @@ pub fn write_many(app: &mut Tern, id: u64, writes: Vec<Write>, done: Option<Stri
 pub fn write_to(
 	app: &mut Tern,
 	id: u64,
-	table: &stencil_sqlite::ObjectId,
+	table: &stencil_db::sqlite::ObjectId,
 	column: &str,
 	row: usize,
 	key: &Value,
@@ -925,7 +925,7 @@ pub fn dropped(app: &mut Tern, id: u64, row: usize, col: usize, data: &DragData)
 		match read {
 			Ok(bytes) => {
 				let value = match String::from_utf8(bytes) {
-					Ok(text) if !stencil_sqlite::data::is_binary(text.as_bytes(), None) => {
+					Ok(text) if !stencil_db::sqlite::data::is_binary(text.as_bytes(), None) => {
 						Value::Text(text)
 					},
 					Ok(text) => Value::Blob(text.into_bytes()),
@@ -990,7 +990,7 @@ fn use_as_filter(app: &mut Tern, id: u64, p: Pos, f: CellFilter) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::Value;
+	use stencil_db::sqlite::Value;
 
 	use super::short;
 

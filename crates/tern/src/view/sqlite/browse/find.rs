@@ -12,17 +12,17 @@
 //! A browser tab has no regex engine of its own: there Replace too runs on
 //! the engine, over the current cell.
 
-use stencil_kit::{FieldHandle, TextField};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	conn::coerce_edit,
 	find::{Matcher, searchable},
 };
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	find::{Options, Search},
 	ops::{Op, Reply, Ticket},
 };
+use stencil_kit::{FieldHandle, TextField};
 use stencil_ui::{Component as _, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Chord, SqliteView, tab, title, with_current};
@@ -442,7 +442,7 @@ fn submit_replace(app: &mut Tern, id: u64, cell: Option<(String, usize)>, done: 
 			.column(c)
 			.is_some_and(|m| !m.generated && !tab.query.formats.contains_key(&m.name))
 	});
-	let columns: Vec<(String, Option<stencil_sqlite::conn::EditColumn>)> = tab
+	let columns: Vec<(String, Option<stencil_db::sqlite::conn::EditColumn>)> = tab
 		.meta
 		.columns
 		.iter()

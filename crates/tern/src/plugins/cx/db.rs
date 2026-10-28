@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc};
 
 use mlua::{Lua, Table, UserData, UserDataMethods};
 use serde_json::{Value as Json, json};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Db,
 	conn::{OpenOptions, Rows, Source, Target},
 	ops::{Engine, Event, Op, Reply, Ticket},
@@ -181,7 +181,7 @@ impl UserData for DbCx<'_> {
 			let db = database(lua, id)?;
 			let sql = format!(
 				"SELECT sql FROM main.sqlite_schema WHERE type IN ('table', 'view') AND name = {}",
-				stencil_sqlite::ident::string(&table),
+				stencil_db::sqlite::ident::string(&table),
 			);
 			let mut app = borrow(&cx.app)?;
 			hold(lua, &mut app, db, Op::Value { sql }, move |reply| {
@@ -245,17 +245,17 @@ fn rows(reply: Reply) -> Result<Rows, String> {
 }
 
 /// Encodes cells losslessly across the JSON-to-Luau awaitable bridge.
-fn cell(value: stencil_sqlite::Value) -> Json {
+fn cell(value: stencil_db::sqlite::Value) -> Json {
 	match value {
-		stencil_sqlite::Value::Null => Json::Null,
-		stencil_sqlite::Value::Integer(n) if n.unsigned_abs() > (1_u64 << 53) => {
+		stencil_db::sqlite::Value::Null => Json::Null,
+		stencil_db::sqlite::Value::Integer(n) if n.unsigned_abs() > (1_u64 << 53) => {
 			json!({"integer": n.to_string()})
 		},
-		stencil_sqlite::Value::Integer(n) => json!(n),
-		stencil_sqlite::Value::Real(n) if !n.is_finite() => json!({"real": n.to_string()}),
-		stencil_sqlite::Value::Real(n) => json!(n),
-		stencil_sqlite::Value::Text(s) => Json::String(s),
-		stencil_sqlite::Value::Blob(bytes) => json!({"blob": bytes}),
+		stencil_db::sqlite::Value::Integer(n) => json!(n),
+		stencil_db::sqlite::Value::Real(n) if !n.is_finite() => json!({"real": n.to_string()}),
+		stencil_db::sqlite::Value::Real(n) => json!(n),
+		stencil_db::sqlite::Value::Text(s) => Json::String(s),
+		stencil_db::sqlite::Value::Blob(bytes) => json!({"blob": bytes}),
 	}
 }
 

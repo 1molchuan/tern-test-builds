@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use stencil_sqlite::project::Project;
+use stencil_db::sqlite::project::Project;
 use stencil_window::grammar::Grammar;
 
 use super::{Body, Pane, Session, file::Where, hosts};

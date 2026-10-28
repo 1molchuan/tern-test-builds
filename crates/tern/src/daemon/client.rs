@@ -832,9 +832,9 @@ struct SqliteDownload {
 /// Why a transfer stopped when its connection dropped.
 const SQLITE_TRANSFER_DROPPED: &str = "The connection to the host dropped during the transfer";
 
-/// The uploads `op` reads ([`stencil_sqlite::import::Source::Staged`]).
-fn staged_uploads(op: &stencil_sqlite::ops::Op) -> Vec<u64> {
-	use stencil_sqlite::{import::Source, ops::Op};
+/// The uploads `op` reads ([`stencil_db::sqlite::import::Source::Staged`]).
+fn staged_uploads(op: &stencil_db::sqlite::ops::Op) -> Vec<u64> {
+	use stencil_db::sqlite::{import::Source, ops::Op};
 	let staged = |source: &Source| match source {
 		Source::Staged(upload) => Some(*upload),
 		Source::File(_) | Source::Text(_) => None,
@@ -863,13 +863,15 @@ struct SqliteTrack {
 	seq:       Mutex<u64>,
 	/// Ops not done yet by ticket, to go again when the host never got
 	/// them or to fail when they are lost.
-	held: Mutex<std::collections::BTreeMap<stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Op>>,
+	held: Mutex<
+		std::collections::BTreeMap<stencil_db::sqlite::ops::Ticket, stencil_db::sqlite::ops::Op>,
+	>,
 	/// The connection status the last op reported (for failed ops' replies).
-	status:    Mutex<stencil_sqlite::ops::Status>,
+	status:    Mutex<stencil_db::sqlite::ops::Status>,
 	/// Events not drained yet, with their tickets.
-	events:    Mutex<VecDeque<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)>>,
+	events:    Mutex<VecDeque<(stencil_db::sqlite::ops::Ticket, stencil_db::sqlite::ops::Event)>>,
 	/// The mirror of the host's statement log.
-	log:       stencil_sqlite::conn::Log,
+	log:       stencil_db::sqlite::conn::Log,
 	/// Why the host lost its engine (and its unwritten changes), not taken
 	/// yet.
 	lost:      Mutex<Option<String>>,
@@ -884,7 +886,7 @@ struct SqliteTrack {
 	/// Downloads by id, until taken.
 	downloads: Mutex<HashMap<u64, SqliteDownload>>,
 	/// Held ops not sent yet, in order: the first waits for its uploads.
-	deferred:  Mutex<VecDeque<stencil_sqlite::ops::Ticket>>,
+	deferred:  Mutex<VecDeque<stencil_db::sqlite::ops::Ticket>>,
 }
 
 impl SqliteTrack {
@@ -896,14 +898,18 @@ impl SqliteTrack {
 	/// The request that runs `op` under `ticket`: an [`Op::Open`]
 	/// (re)starts the engine.
 	///
-	/// [`Op::Open`]: stencil_sqlite::ops::Op::Open
-	fn request(&self, ticket: u64, op: &stencil_sqlite::ops::Op) -> super::sqlite::SqliteRequest {
+	/// [`Op::Open`]: stencil_db::sqlite::ops::Op::Open
+	fn request(
+		&self,
+		ticket: u64,
+		op: &stencil_db::sqlite::ops::Op,
+	) -> super::sqlite::SqliteRequest {
 		use super::sqlite::{REMOTE_CELL_BYTES, REMOTE_PAGE_BYTES, SqliteRequest};
-		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+		if matches!(op, stencil_db::sqlite::ops::Op::Open { .. }) {
 			SqliteRequest::Open {
 				ticket,
 				op: Box::new(op.clone()),
-				caps: stencil_sqlite::ops::PageCaps {
+				caps: stencil_db::sqlite::ops::PageCaps {
 					bytes:      Some(REMOTE_PAGE_BYTES),
 					cell_bytes: Some(REMOTE_CELL_BYTES),
 				},
@@ -931,11 +937,11 @@ impl SqliteTrack {
 		let status = self.status.lock().clone();
 		let mut events = self.events.lock();
 		for (ticket, op) in held {
-			if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+			if matches!(op, stencil_db::sqlite::ops::Op::Open { .. }) {
 				self.open.store(false, Ordering::Relaxed);
 			}
 			let reply = op.failed(why.to_owned(), status.clone());
-			events.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+			events.push_back((ticket, stencil_db::sqlite::ops::Event::Done(Box::new(reply))));
 		}
 		drop(events);
 		self.deferred.lock().clear();
@@ -954,7 +960,7 @@ impl SqliteTrack {
 
 	/// Whether `op` waits to be sent: an op before it waits, or an upload
 	/// it reads isn't staged yet.
-	fn defers(&self, op: &stencil_sqlite::ops::Op) -> bool {
+	fn defers(&self, op: &stencil_db::sqlite::ops::Op) -> bool {
 		if !self.deferred.lock().is_empty() {
 			return true;
 		}
@@ -1048,7 +1054,7 @@ impl SqliteTrack {
 				self
 					.events
 					.lock()
-					.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+					.push_back((ticket, stencil_db::sqlite::ops::Event::Done(Box::new(reply))));
 			}
 		}
 	}
@@ -1056,7 +1062,7 @@ impl SqliteTrack {
 	/// Files a reply ([`super::sqlite::SqliteReply`] JSON); `resend` sends
 	/// the requests an adopted engine never got, in order.
 	fn file(&self, id: u64, json: &str, resend: impl Fn(&super::sqlite::SqliteRequest)) {
-		use stencil_sqlite::ops::{Event, Reply};
+		use stencil_db::sqlite::ops::{Event, Reply};
 
 		use super::sqlite::SqliteReply;
 		let reply = match serde_json::from_str::<SqliteReply>(json) {
@@ -3464,7 +3470,7 @@ impl Client {
 	/// nothing runs there until its [`Op::Open`]; replies wake the window;
 	/// dropping it sends `Close`.
 	///
-	/// [`Op::Open`]: stencil_sqlite::ops::Op::Open
+	/// [`Op::Open`]: stencil_db::sqlite::ops::Op::Open
 	pub fn sqlite_session(&self, block: u64) -> SqliteSession {
 		let id = self.shared.next_sqlite.fetch_add(1, Ordering::Relaxed);
 		let track = Arc::new(SqliteTrack::new(block));
@@ -4440,7 +4446,7 @@ impl SqliteSession {
 	}
 
 	/// Starts uploading a window file read from `reader` to the host:
-	/// [`stencil_sqlite::import::Source::Staged`] with the id returned reads
+	/// [`stencil_db::sqlite::import::Source::Staged`] with the id returned reads
 	/// it there (ops naming it go once it's staged). It stays staged until
 	/// the session ends.
 	pub fn upload(&self, reader: Box<dyn std::io::Read + Send>) -> u64 {
@@ -4456,7 +4462,7 @@ impl SqliteSession {
 		upload
 	}
 
-	/// A transfer for [`stencil_sqlite::ops::Dest::Window`]: the file the
+	/// A transfer for [`stencil_db::sqlite::ops::Dest::Window`]: the file the
 	/// op exports streams back, taken with [`Self::take_download`] once the
 	/// op is done.
 	pub fn download(&self) -> u64 {
@@ -4485,8 +4491,8 @@ impl SqliteSession {
 	}
 }
 
-impl stencil_sqlite::ops::Engine for SqliteSession {
-	fn submit(&self, op: stencil_sqlite::ops::Op) -> stencil_sqlite::ops::Ticket {
+impl stencil_db::sqlite::ops::Engine for SqliteSession {
+	fn submit(&self, op: stencil_db::sqlite::ops::Op) -> stencil_db::sqlite::ops::Ticket {
 		let ticket = self.track.next.fetch_add(1, Ordering::Relaxed);
 		let (id, shared) = &*self.link.lock();
 		if shared.sqlite_down.load(Ordering::Relaxed) {
@@ -4496,18 +4502,18 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 				.track
 				.events
 				.lock()
-				.push_back((ticket, stencil_sqlite::ops::Event::Done(Box::new(reply))));
+				.push_back((ticket, stencil_db::sqlite::ops::Event::Done(Box::new(reply))));
 			shared.mark(Source::Sqlite);
 			shared.wake();
 			return ticket;
 		}
-		if matches!(op, stencil_sqlite::ops::Op::Open { .. }) {
+		if matches!(op, stencil_db::sqlite::ops::Op::Open { .. }) {
 			self.track.open.store(true, Ordering::Relaxed);
 			// The new engine starts a log of its own.
 			for source in [
-				stencil_sqlite::conn::Source::User,
-				stencil_sqlite::conn::Source::App,
-				stencil_sqlite::conn::Source::Error,
+				stencil_db::sqlite::conn::Source::User,
+				stencil_db::sqlite::conn::Source::App,
+				stencil_db::sqlite::conn::Source::Error,
 			] {
 				self.track.log.clear(source);
 			}
@@ -4515,14 +4521,14 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		// Held while sending, so a resend after `Resumed` keeps the order.
 		let mut held = self.track.held.lock();
 		let op = held.entry(ticket).or_insert(op);
-		if !matches!(op, stencil_sqlite::ops::Op::Open { .. }) && self.track.defers(op) {
+		if !matches!(op, stencil_db::sqlite::ops::Op::Open { .. }) && self.track.defers(op) {
 			// It goes once the uploads it reads are staged.
 			self.track.deferred.lock().push_back(ticket);
 			return ticket;
 		}
 		send_sqlite(shared, *id, &self.track.request(ticket, op));
 		// A new engine on the host watches as the old one did.
-		if matches!(op, stencil_sqlite::ops::Op::Open { .. })
+		if matches!(op, stencil_db::sqlite::ops::Op::Open { .. })
 			&& self.track.watching.load(Ordering::Relaxed)
 		{
 			send_sqlite(shared, *id, &super::sqlite::SqliteRequest::Watch { on: true });
@@ -4530,7 +4536,7 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		ticket
 	}
 
-	fn drain(&self) -> Vec<(stencil_sqlite::ops::Ticket, stencil_sqlite::ops::Event)> {
+	fn drain(&self) -> Vec<(stencil_db::sqlite::ops::Ticket, stencil_db::sqlite::ops::Event)> {
 		self.track.events.lock().drain(..).collect()
 	}
 
@@ -4538,7 +4544,7 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		self.send(&super::sqlite::SqliteRequest::Interrupt);
 	}
 
-	fn cancel(&self, ticket: stencil_sqlite::ops::Ticket) {
+	fn cancel(&self, ticket: stencil_db::sqlite::ops::Ticket) {
 		self.send(&super::sqlite::SqliteRequest::Cancel { ticket });
 	}
 
@@ -4546,7 +4552,7 @@ impl stencil_sqlite::ops::Engine for SqliteSession {
 		self.send(&super::sqlite::SqliteRequest::Stale { model, generation });
 	}
 
-	fn log(&self) -> &stencil_sqlite::conn::Log {
+	fn log(&self) -> &stencil_db::sqlite::conn::Log {
 		&self.track.log
 	}
 
@@ -5192,7 +5198,7 @@ mod tests {
 	/// narrow.
 	#[test]
 	fn open_and_synthetic_engine_wakes_reach_their_consumers() {
-		use stencil_sqlite::ops::Engine as _;
+		use stencil_db::sqlite::ops::Engine as _;
 
 		let (client, _) = sqlite_client();
 		let woken = Woken::new(stencil_thread::Wake::Noop, None);
@@ -5473,11 +5479,11 @@ mod tests {
 	}
 
 	/// An open of `/srv/a.db`.
-	fn sqlite_open() -> stencil_sqlite::ops::Op {
-		stencil_sqlite::ops::Op::Open {
-			target:  stencil_sqlite::conn::Target::file("/srv/a.db"),
-			options: stencil_sqlite::conn::OpenOptions::default(),
-			quotes:  stencil_sqlite::ident::Quotes::default(),
+	fn sqlite_open() -> stencil_db::sqlite::ops::Op {
+		stencil_db::sqlite::ops::Op::Open {
+			target:  stencil_db::sqlite::conn::Target::file("/srv/a.db"),
+			options: stencil_db::sqlite::conn::OpenOptions::default(),
+			quotes:  stencil_db::sqlite::ident::Quotes::default(),
 			project: None,
 		}
 	}
@@ -5487,7 +5493,7 @@ mod tests {
 	/// in order.
 	#[test]
 	fn a_sqlite_reattach_resumes_after_the_last_event_and_resends_the_unseen_ops() {
-		use stencil_sqlite::ops::{Engine, Event, Landed, Op, Reply as OpReply, Status};
+		use stencil_db::sqlite::ops::{Engine, Event, Landed, Op, Reply as OpReply, Status};
 
 		use crate::daemon::sqlite::{SqliteReply, SqliteRequest};
 
@@ -5534,7 +5540,7 @@ mod tests {
 	/// once; so does a dropped link for ops submitted while it is down.
 	#[test]
 	fn a_lost_sqlite_engine_fails_its_outstanding_ops() {
-		use stencil_sqlite::ops::{Engine, Event, Op, Reply as OpReply};
+		use stencil_db::sqlite::ops::{Engine, Event, Op, Reply as OpReply};
 
 		use crate::daemon::sqlite::SqliteReply;
 
@@ -5563,7 +5569,7 @@ mod tests {
 	/// and log entries reach the mirror.
 	#[test]
 	fn sqlite_events_drain_by_ticket_and_the_log_is_mirrored() {
-		use stencil_sqlite::{
+		use stencil_db::sqlite::{
 			conn::{Entry, Source},
 			ops::{Engine, Event, Op},
 		};
@@ -5602,7 +5608,7 @@ mod tests {
 	/// hears nothing of one.
 	#[test]
 	fn below_the_sqlite_level_nothing_is_sent() {
-		use stencil_sqlite::ops::Engine;
+		use stencil_db::sqlite::ops::Engine;
 
 		let (client, sent) = sqlite_client();
 		client

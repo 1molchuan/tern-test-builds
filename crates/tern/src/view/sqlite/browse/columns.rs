@@ -21,17 +21,17 @@
 
 use std::{convert::Infallible, fmt, str::FromStr};
 
-use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
-	SearchField, TextField, form,
-	grid::{Pos, SelectMode, Sort},
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	conn::Source,
 	ident::{self, ObjectId},
 	ops::{Op, Points, Reply, Ticket},
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
+};
+use stencil_kit::{
+	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
+	SearchField, TextField, form,
+	grid::{Pos, SelectMode, Sort},
 };
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
@@ -1203,17 +1203,18 @@ pub fn state(view: &SqliteView, block: &SqliteBlock) -> serde_json::Value {
 		.cloned()
 		.unwrap_or_default();
 	let c = &view.browse.columns;
-	let fmt = |f: &stencil_sqlite::format::CondFormat| {
+	let fmt = |f: &stencil_db::sqlite::format::CondFormat| {
 		serde_json::json!({
 			"filter": f.filter, "fg": f.fg, "bg": f.bg, "font": f.font, "size": f.size,
 			"bold": f.bold, "italic": f.italic, "underline": f.underline, "align": f.align.label(),
 		})
 	};
-	let map = |m: &std::collections::BTreeMap<usize, Vec<stencil_sqlite::format::CondFormat>>| {
-		m.iter()
-			.map(|(k, v)| (k.to_string(), serde_json::Value::Array(v.iter().map(fmt).collect())))
-			.collect::<serde_json::Map<_, _>>()
-	};
+	let map =
+		|m: &std::collections::BTreeMap<usize, Vec<stencil_db::sqlite::format::CondFormat>>| {
+			m.iter()
+				.map(|(k, v)| (k.to_string(), serde_json::Value::Array(v.iter().map(fmt).collect())))
+				.collect::<serde_json::Map<_, _>>()
+		};
 	serde_json::json!({
 		"filters": s.filters,
 		"global": s.global_filters,
@@ -1553,8 +1554,8 @@ impl Script {
 				let col = at(app, c)?;
 				let name = filters::column_name(app, id, col)
 					.ok_or_else(|| fail(String::from("not a data column")))?;
-				if let Some(expr) = stencil_sqlite::format::expr_for(key, &name) {
-					let stored = if key == stencil_sqlite::format::DEFAULT {
+				if let Some(expr) = stencil_db::sqlite::format::expr_for(key, &name) {
+					let stored = if key == stencil_db::sqlite::format::DEFAULT {
 						String::new()
 					} else {
 						expr
@@ -1628,7 +1629,7 @@ impl Script {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{ObjectId, query::Query};
+	use stencil_db::sqlite::{ObjectId, query::Query};
 
 	use super::{Script, find_column, header_sort};
 
@@ -1659,11 +1660,23 @@ mod tests {
 	#[test]
 	fn sort_marks_number_columns_only_when_several_sort() {
 		let mut q = Query::new(ObjectId::new("main", "t"), vec!["a".into(), "b".into()]);
-		stencil_sqlite::query::click_sort(&mut q.order, "b", stencil_sqlite::query::Additive::No);
+		stencil_db::sqlite::query::click_sort(
+			&mut q.order,
+			"b",
+			stencil_db::sqlite::query::Additive::No,
+		);
 		let s = header_sort(&q, 2).unwrap();
 		assert_eq!((s.descending, s.ordinal), (false, None));
-		stencil_sqlite::query::click_sort(&mut q.order, "a", stencil_sqlite::query::Additive::Yes);
-		stencil_sqlite::query::click_sort(&mut q.order, "a", stencil_sqlite::query::Additive::Yes);
+		stencil_db::sqlite::query::click_sort(
+			&mut q.order,
+			"a",
+			stencil_db::sqlite::query::Additive::Yes,
+		);
+		stencil_db::sqlite::query::click_sort(
+			&mut q.order,
+			"a",
+			stencil_db::sqlite::query::Additive::Yes,
+		);
 		let a = header_sort(&q, 1).unwrap();
 		assert_eq!((a.descending, a.ordinal), (true, Some(2)));
 		assert!(header_sort(&q, 0).is_none());

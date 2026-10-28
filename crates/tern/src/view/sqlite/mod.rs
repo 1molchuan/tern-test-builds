@@ -3,7 +3,7 @@
 //!
 //! The session keeps what each block holds and how it is arranged
 //! ([`SqliteBlock`]); every window mounting one owns its connection: an
-//! engine on the block's host (`stencil_sqlite`'s `Db` on its own thread on
+//! engine on the block's host (`stencil_db::sqlite`'s `Db` on its own thread on
 //! this machine, a [`SqliteSession`] with the host's daemon elsewhere), the
 //! open job, the schema it last read, and the views of the areas. Every
 //! edit happens inside the
@@ -68,17 +68,17 @@ use std::{
 	sync::Arc,
 };
 
-use stencil_icons::Icon;
-use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_sqlite::Db;
-use stencil_sqlite::{
+use stencil_db::sqlite::Db;
+use stencil_db::sqlite::{
 	conn::OpenOptions,
 	ident::Quotes,
 	ops::{self, Engine, Op, Reply, Status, Ticket},
 	project::Project,
 	schema::Schema,
 };
+use stencil_icons::Icon;
+use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
 use stencil_window::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
@@ -275,7 +275,7 @@ pub struct Inbox {
 	/// Each finished op's reply.
 	replies:  HashMap<Ticket, Reply>,
 	/// The Execute SQL statements that ran, oldest first.
-	ran:      Vec<(Ticket, stencil_sqlite::run::Statement)>,
+	ran:      Vec<(Ticket, stencil_db::sqlite::run::Statement)>,
 	/// Each long op's latest progress: units done and in all.
 	progress: HashMap<Ticket, (u64, Option<u64>)>,
 }
@@ -309,7 +309,7 @@ impl Inbox {
 	}
 
 	/// The statements `ticket` ran since the last take, oldest first.
-	pub fn take_ran(&mut self, ticket: Ticket) -> Vec<stencil_sqlite::run::Statement> {
+	pub fn take_ran(&mut self, ticket: Ticket) -> Vec<stencil_db::sqlite::run::Statement> {
 		let (taken, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.ran)
 			.into_iter()
 			.partition(|(t, _)| *t == ticket);
@@ -576,7 +576,7 @@ impl Engine for Hosted {
 		self.0.stale(model, generation);
 	}
 
-	fn log(&self) -> &stencil_sqlite::conn::Log {
+	fn log(&self) -> &stencil_db::sqlite::conn::Log {
 		self.0.log()
 	}
 
@@ -599,16 +599,16 @@ pub fn open_options(settings: &SqliteSettings) -> OpenOptions {
 		startup_sql:             settings.startup_sql.clone(),
 		encoding:                encoding(&settings.encoding),
 		collations:              if settings.dont_ask_collation {
-			stencil_sqlite::conn::Collations::Fallback
+			stencil_db::sqlite::conn::Collations::Fallback
 		} else {
-			stencil_sqlite::conn::Collations::Ask
+			stencil_db::sqlite::conn::Collations::Ask
 		},
 	}
 }
 
 /// The engine's encoding for new databases named `name`.
-fn encoding(name: &str) -> stencil_sqlite::conn::NewEncoding {
-	use stencil_sqlite::conn::NewEncoding;
+fn encoding(name: &str) -> stencil_db::sqlite::conn::NewEncoding {
+	use stencil_db::sqlite::conn::NewEncoding;
 	match name.to_ascii_lowercase().as_str() {
 		"utf-16" => NewEncoding::Utf16,
 		"utf-16le" => NewEncoding::Utf16le,
@@ -618,8 +618,8 @@ fn encoding(name: &str) -> stencil_sqlite::conn::NewEncoding {
 }
 
 /// The engine's target for `block`.
-fn conn_target(block: &SqliteBlock) -> stencil_sqlite::conn::Target {
-	use stencil_sqlite::conn::Target as T;
+fn conn_target(block: &SqliteBlock) -> stencil_db::sqlite::conn::Target {
+	use stencil_db::sqlite::conn::Target as T;
 	match (&block.target, block.start) {
 		(Target::File { path, .. }, Start::Create) => T::Create(path.clone()),
 		(Target::File { path, read_only }, _) => {
@@ -869,7 +869,7 @@ pub(crate) fn project_read(app: &mut Tern, id: u64, path: &Path, read: Result<St
 	};
 	let placeholder = block.target.path() == Some(path);
 	let head = read.and_then(|xml| {
-		stencil_sqlite::project::head(&xml, path)
+		stencil_db::sqlite::project::head(&xml, path)
 			.map(|head| (head, xml))
 			.map_err(|e| e.to_string())
 	});
@@ -1020,7 +1020,7 @@ fn sync_quotes(app: &mut Tern) {
 	}
 	let first = app.sqlite.quotes.is_none();
 	app.sqlite.quotes = Some(quotes);
-	stencil_sqlite::ident::set_quotes(quotes);
+	stencil_db::sqlite::ident::set_quotes(quotes);
 	if first {
 		return;
 	}
@@ -1276,7 +1276,7 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 		};
 		let Some(path) = startup.sql.first().cloned() else {
 			if let Some(table) = &startup.table {
-				browse::show_table(app, id, &stencil_sqlite::ObjectId::main(table.clone()));
+				browse::show_table(app, id, &stencil_db::sqlite::ObjectId::main(table.clone()));
 				show_area(app, id, Area::Browse);
 			}
 			if !startup.import_csv.is_empty() {
@@ -1323,7 +1323,7 @@ fn poll_startup(app: &mut Tern, id: u64) -> bool {
 				if let Some(view) = app.stage.sqlite_mut(id) {
 					view.submit(format!("Ran {name}"), true, Op::Batch {
 						sql,
-						mode: stencil_sqlite::run::Batch::Clean,
+						mode: stencil_db::sqlite::run::Batch::Clean,
 						undo_point: false,
 					});
 				}
@@ -2945,7 +2945,7 @@ fn open_project(app: &mut Tern, path: &Path, read_only: bool, how: Where) -> Opt
 			return None;
 		},
 	};
-	let head = match stencil_sqlite::project::head(&xml, path) {
+	let head = match stencil_db::sqlite::project::head(&xml, path) {
 		Ok(head) => head,
 		Err(e) => {
 			stencil_kit::toast_level(
@@ -3350,8 +3350,8 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 	if v.phase != Phase::Open {
 		return value;
 	}
-	let fields = |fields: &[stencil_sqlite::schema::Field],
-	              pk: &[stencil_sqlite::schema::IndexedColumn]| {
+	let fields = |fields: &[stencil_db::sqlite::schema::Field],
+	              pk: &[stencil_db::sqlite::schema::IndexedColumn]| {
 		fields
 			.iter()
 			.map(|f| {
@@ -3420,20 +3420,20 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 
 /// Converts an actual SQL storage value, keeping NULL distinct from unloaded
 /// rows.
-fn read_cell(value: &stencil_sqlite::Value, caps: &super::read::Caps) -> serde_json::Value {
+fn read_cell(value: &stencil_db::sqlite::Value, caps: &super::read::Caps) -> serde_json::Value {
 	use serde_json::json;
 	match value {
-		stencil_sqlite::Value::Null => serde_json::Value::Null,
-		stencil_sqlite::Value::Integer(n) => json!(n),
-		stencil_sqlite::Value::Real(n) => json!(n),
-		stencil_sqlite::Value::Text(text) => json!(super::read::prefix(text, caps.chars)),
-		stencil_sqlite::Value::Blob(bytes) => json!({ "blob": bytes.len() }),
+		stencil_db::sqlite::Value::Null => serde_json::Value::Null,
+		stencil_db::sqlite::Value::Integer(n) => json!(n),
+		stencil_db::sqlite::Value::Real(n) => json!(n),
+		stencil_db::sqlite::Value::Text(text) => json!(super::read::prefix(text, caps.chars)),
+		stencil_db::sqlite::Value::Blob(bytes) => json!({ "blob": bytes.len() }),
 	}
 }
 
 /// Converts one cached row, counting text cells whose contents were capped.
 fn read_row(
-	row: &[stencil_sqlite::Value],
+	row: &[stencil_db::sqlite::Value],
 	offset: usize,
 	caps: &super::read::Caps,
 ) -> (Vec<serde_json::Value>, usize) {
@@ -3443,7 +3443,7 @@ fn read_row(
 		.skip(offset)
 		.map(|cell| {
 			let value = read_cell(cell, caps);
-			if let stencil_sqlite::Value::Text(text) = cell
+			if let stencil_db::sqlite::Value::Text(text) = cell
 				&& value.as_str().is_some_and(|s| s.len() < text.len())
 			{
 				clipped += 1;
@@ -3699,7 +3699,7 @@ pub fn image(app: &mut Tern, id: u64) -> Option<stencil_editor::ImageMut<'_, Ter
 /// An in-process engine on a memory database after `sql` ran (tests).
 #[cfg(test)]
 pub fn memory_db(sql: &str) -> Db {
-	use stencil_sqlite::conn::{OpenOptions, Source as LogSource, Target};
+	use stencil_db::sqlite::conn::{OpenOptions, Source as LogSource, Target};
 	let db = Db::spawn(stencil_thread::Wake::Noop);
 	db.submit(Op::Open {
 		target:  Target::Memory,
@@ -3773,7 +3773,7 @@ mod host_tests {
 	fn a_project_on_another_host_round_trips_through_block_documents() {
 		use std::sync::Arc;
 
-		use stencil_sqlite::{
+		use stencil_db::sqlite::{
 			conn::{OpenOptions, Target},
 			ident::Quotes,
 			ops::{Engine as _, Op},
@@ -3783,7 +3783,7 @@ mod host_tests {
 		let dir = tempfile::tempdir().expect("tmp");
 		let root = dir.path().canonicalize().expect("canonical");
 		let db = root.join("data.db");
-		let made = stencil_sqlite::Db::spawn(stencil_thread::Wake::Noop);
+		let made = stencil_db::sqlite::Db::spawn(stencil_thread::Wake::Noop);
 		made.submit(Op::Open {
 			target:  Target::Create(db.clone()),
 			options: OpenOptions::default(),
@@ -3875,7 +3875,7 @@ mod host_tests {
 #[cfg(test)]
 mod read_tests {
 	use serde_json::json;
-	use stencil_sqlite::Value;
+	use stencil_db::sqlite::Value;
 
 	use super::{
 		Inbox,

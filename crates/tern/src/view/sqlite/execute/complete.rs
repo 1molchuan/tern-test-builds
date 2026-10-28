@@ -18,12 +18,12 @@
 
 use std::rc::Rc;
 
-use stencil_icons::Icon;
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	keywords::{FUNCTIONS, KEYWORDS},
 	lexer::{self, Kind as TokenKind},
 	schema::Schema,
 };
+use stencil_icons::Icon;
 use stencil_ui::Ui;
 
 use crate::{
@@ -159,7 +159,7 @@ fn plain(name: &str) -> bool {
 		.next()
 		.is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
 		&& chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-		&& !stencil_sqlite::keywords::is_keyword(name)
+		&& !stencil_db::sqlite::keywords::is_keyword(name)
 }
 
 /// `name` as it goes into SQL: bare when it can be, quoted (the configured
@@ -168,7 +168,7 @@ fn sql_name(name: &str) -> String {
 	if plain(name) {
 		name.to_owned()
 	} else {
-		stencil_sqlite::ident::quote(name)
+		stencil_db::sqlite::ident::quote(name)
 	}
 }
 
@@ -211,7 +211,9 @@ fn alias_target(text: &str, alias: &str) -> Option<(Option<String>, String)> {
 }
 
 /// The schemas of `schema`, `main` first.
-fn schemas(schema: &Schema) -> impl Iterator<Item = (&String, &stencil_sqlite::schema::Objects)> {
+fn schemas(
+	schema: &Schema,
+) -> impl Iterator<Item = (&String, &stencil_db::sqlite::schema::Objects)> {
 	let main = schema.schemata.iter().filter(|(n, _)| n.as_str() == "main");
 	main.chain(schema.schemata.iter().filter(|(n, _)| n.as_str() != "main"))
 }
@@ -533,7 +535,7 @@ pub fn accept(app: &mut Tern, id: u64, i: Option<usize>) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::schema::{MasterRow, Schema};
+	use stencil_db::sqlite::schema::{MasterRow, Schema};
 
 	use super::*;
 

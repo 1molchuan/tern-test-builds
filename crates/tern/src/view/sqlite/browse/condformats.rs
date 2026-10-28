@@ -8,11 +8,11 @@
 //! the grid's look and the next serial background, Reset (after a
 //! confirmation) empties the list. Nothing changes until Save.
 
+use stencil_db::sqlite::format::{self, Align, CondFormat};
 use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
 	SelectOption, Side, form,
 };
-use stencil_sqlite::format::{self, Align, CondFormat};
 use stencil_ui::{
 	Component, InlineStyle, NodeId, Ui,
 	css::{FontFamily, Keyword as K, Property as P, Value},

@@ -7,7 +7,7 @@
 //! default, check, collation, foreign key) and the table constraints
 //! (primary key / unique keys, foreign keys, checks), with DB4S's rules
 //! for each change and a live `CREATE TABLE` preview. Accept creates the
-//! table, or rebuilds it with `stencil_sqlite::alter::alter_table` and the
+//! table, or rebuilds it with `stencil_db::sqlite::alter::alter_table` and the
 //! column tracking the edits built (renamed columns keep their data).
 //!
 //! As in DB4S, a savepoint is set when the dialog opens and Cancel reverts
@@ -20,14 +20,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
-use stencil_icons::Icon;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_kit::FieldHandle;
-use stencil_kit::{
-	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
-	SelectOption, TextField, ToastLevel, form,
-};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	alter::{Altered, Track},
 	conn::generate_savepoint_name,
 	ident::{self, ObjectId},
@@ -36,6 +29,13 @@ use stencil_sqlite::{
 		Check, Collate, Conflict, Constraint, Create, DATATYPES, DATATYPES_STRICT, DefaultValue,
 		Field, ForeignKey, IndexedColumn, NotNull, PrimaryKey, Schema, Table, Unique, UniqueKey,
 	},
+};
+use stencil_icons::Icon;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_kit::FieldHandle;
+use stencil_kit::{
+	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
+	SelectOption, TextField, ToastLevel, form,
 };
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -2506,7 +2506,7 @@ fn find_key(ui: &Ui<Tern>, root: NodeId, key: &str) -> Option<NodeId> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		alter::Track,
 		parse,
 		schema::{Conflict, Constraint},

@@ -2,7 +2,7 @@
 //! that applies to a block, with DB4S's defaults, plus the recently opened
 //! databases.
 //!
-//! The view feeds them to the engine (`stencil_sqlite::conn::OpenOptions`,
+//! The view feeds them to the engine (`stencil_db::sqlite::conn::OpenOptions`,
 //! the identifier quotes) and to the areas (browse colors and limits, the
 //! SQL editor). What DB4S keeps that a Tern block has no use for (toolbar
 //! styles, language, application style, `SQLCipher`, proxy, update checks)
@@ -11,7 +11,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use stencil_sqlite::ident::Quotes;
+use stencil_db::sqlite::ident::Quotes;
 
 /// Where New database… and Open database… start (DB4S
 /// `db/savedefaultlocation`).
@@ -602,7 +602,7 @@ mod tests {
 	fn square_quotes_load_and_save_unchanged() {
 		let text = r#"{"sqlite":{"quotes":"square"}}"#;
 		let settings = crate::settings::Settings::parse(text.as_bytes());
-		assert_eq!(settings.sqlite.quotes, stencil_sqlite::ident::Quotes::Brackets);
+		assert_eq!(settings.sqlite.quotes, stencil_db::sqlite::ident::Quotes::Brackets);
 		assert_eq!(
 			settings.changes().expect("json"),
 			serde_json::from_str::<serde_json::Value>(text).expect("json")

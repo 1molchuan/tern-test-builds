@@ -51,17 +51,17 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_db::sqlite::{
+	ObjectId, Value,
+	data::{self, Kind, json, xml},
+	ops::{Op, Reply, Ticket},
+};
 use stencil_editor::{
 	CodeMut, CodeView, Diagnostic, DocMut, Document, EditorHost, FileMeta, ImageMut, ImageView,
 	Layout, MenuContext, Zoom,
 };
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
-use stencil_sqlite::{
-	ObjectId, Value,
-	data::{self, Kind, json, xml},
-	ops::{Op, Reply, Ticket},
-};
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -2731,7 +2731,7 @@ impl Script {
 mod tests {
 	use std::path::Path;
 
-	use stencil_sqlite::data::{Image, ImageFormat, Kind};
+	use stencil_db::sqlite::data::{Image, ImageFormat, Kind};
 
 	use super::{Mode, Offset, Script, Target, target_of};
 

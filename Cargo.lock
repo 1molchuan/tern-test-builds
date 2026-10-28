@@ -7968,6 +7968,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-db"
+version = "0.1.0"
+dependencies = [
+ "arrow-array",
+ "arrow-buffer",
+ "arrow-ord",
+ "arrow-schema",
+ "arrow-select",
+ "bytes",
+ "encoding_rs",
+ "fallible-iterator",
+ "flume",
+ "onig",
+ "parking_lot",
+ "parquet",
+ "quick-xml 0.42.0",
+ "rayon",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "stencil-encoding",
+ "stencil-image",
+ "stencil-thread",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "web-time",
+]
+
+[[package]]
 name = "stencil-devtools"
 version = "0.1.0"
 dependencies = [
@@ -8336,27 +8367,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-parquet"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "arrow-buffer",
- "arrow-ord",
- "arrow-schema",
- "arrow-select",
- "bytes",
- "fallible-iterator",
- "parking_lot",
- "parquet",
- "rayon",
- "rusqlite",
- "stencil-thread",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
-]
-
-[[package]]
 name = "stencil-platform"
 version = "0.1.0"
 dependencies = [
@@ -8546,31 +8556,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "stencil-sqlite"
-version = "0.1.0"
-dependencies = [
- "arrow-array",
- "encoding_rs",
- "flume",
- "onig",
- "parking_lot",
- "parquet",
- "quick-xml 0.42.0",
- "regex",
- "rusqlite",
- "serde",
- "serde_json",
- "stencil-encoding",
- "stencil-image",
- "stencil-parquet",
- "stencil-thread",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "web-time",
-]
-
-[[package]]
 name = "stencil-surface"
 version = "0.1.0"
 dependencies = [
@@ -8704,6 +8689,7 @@ dependencies = [
  "stencil-carly",
  "stencil-clawdi",
  "stencil-color",
+ "stencil-db",
  "stencil-diff",
  "stencil-e2b",
  "stencil-editor",
@@ -8723,7 +8709,6 @@ dependencies = [
  "stencil-procs",
  "stencil-prompt",
  "stencil-screen",
- "stencil-sqlite",
  "stencil-surface",
  "stencil-term",
  "stencil-termview",

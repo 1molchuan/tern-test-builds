@@ -491,7 +491,7 @@ pub fn plot(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> Vec<u
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::project::{LineStyle, PointShape};
+	use stencil_db::sqlite::project::{LineStyle, PointShape};
 
 	use super::{
 		super::chart::{self, ColumnType, Options, Series, YAxis, Zoom},

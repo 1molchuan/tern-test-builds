@@ -14,7 +14,7 @@
 
 use std::fmt::Write as _;
 
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Value,
 	project::{LineStyle, PointShape},
 };
@@ -1528,7 +1528,7 @@ pub fn svg(scene: &Scene, data: &Data, colors: &Palette, legend: bool) -> String
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{Value, project::LineStyle};
+	use stencil_db::sqlite::{Value, project::LineStyle};
 
 	use super::*;
 

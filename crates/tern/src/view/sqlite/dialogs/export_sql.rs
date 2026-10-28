@@ -1,5 +1,6 @@
 //! Export SQL (DB4S `ExportSqlDialog` → `DBBrowserDB::dump`): main's
-//! tables written as a SQL script by `stencil_sqlite::export::dump_to_file`.
+//! tables written as a SQL script by
+//! `stencil_db::sqlite::export::dump_to_file`.
 //!
 //! The tables are a checkable list (all checked, or only those the
 //! caller names, as DB4S preselects the browsed table) beside the dump's
@@ -25,18 +26,18 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_db::sqlite::{
+	export::{DumpOptions, DumpWhat},
+	ident::{self, ObjectId},
+	ops::{Op, Reply},
+	schema::Schema,
+};
 use stencil_icons::Icon;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Select, SelectHandle, SelectOption,
 	ToastLevel,
 	form::{self, FormRow},
 	toast_level,
-};
-use stencil_sqlite::{
-	export::{DumpOptions, DumpWhat},
-	ident::{self, ObjectId},
-	ops::{Op, Reply},
-	schema::Schema,
 };
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
@@ -662,7 +663,7 @@ pub(super) fn state(d: &ExportSql) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		conn::{Conn, OpenOptions, Source, Target},
 		export::{self, DumpOptions, DumpWhat},
 	};
@@ -823,7 +824,7 @@ mod tests {
 			.execute_clean("CREATE VIEW v AS SELECT 1;", Source::App)
 			.unwrap();
 		conn.reload_schema().unwrap();
-		assert_eq!(listed(conn.schema()), [(stencil_sqlite::ident::ObjectId::main("v"), true)]);
+		assert_eq!(listed(conn.schema()), [(stencil_db::sqlite::ident::ObjectId::main("v"), true)]);
 		let c = DumpChoices::remembered(&DialogMemory::default());
 		let out = String::from_utf8(dumped(&conn, &c.options(Vec::new()))).unwrap();
 		assert!(out.contains("CREATE VIEW"), "{out}");

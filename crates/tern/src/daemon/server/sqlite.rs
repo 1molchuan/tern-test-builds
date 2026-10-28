@@ -31,7 +31,7 @@ use std::{
 
 use bytes::Bytes;
 use flume::Sender;
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Db,
 	conn::{Entry, Target},
 	ops::{Engine as _, Event, Op, PageCaps, Reply as OpReply, Status, Ticket},
@@ -806,7 +806,7 @@ mod tests {
 
 	use bytes::Bytes;
 	use flume::Receiver;
-	use stencil_sqlite::{
+	use stencil_db::sqlite::{
 		Db, Value,
 		conn::{OpenOptions, Source, Target},
 		ident::Quotes,
@@ -1290,13 +1290,13 @@ mod tests {
 
 	#[test]
 	fn a_window_file_goes_up_imports_and_comes_back_exported() {
-		use stencil_encoding::base64::{Engine as _, STANDARD};
-		use stencil_sqlite::{
+		use stencil_db::sqlite::{
 			csv::CsvOptions,
 			export::DataFormat,
 			import::{ImportOptions, ImportOutcome, Imported, Source as CsvSource},
 			ops::{Dest, Given},
 		};
+		use stencil_encoding::base64::{Engine as _, STANDARD};
 
 		let (wakeup, mut daemon) = daemon();
 		let rx = window(&mut daemon, 1, None);
@@ -1408,8 +1408,8 @@ mod tests {
 		assert!(!dir.join("upload-1").exists(), "the partial upload is gone");
 		// An import of it fails at once.
 		let (imported, _) = rig.run(1, &rx, 2, Op::SqlImport {
-			source: stencil_sqlite::import::Source::Staged(1),
-			mode:   stencil_sqlite::run::Batch::Clean,
+			source: stencil_db::sqlite::import::Source::Staged(1),
+			mode:   stencil_db::sqlite::run::Batch::Clean,
 		});
 		assert!(matches!(imported, OpReply::Imported(Err(Some(_)))), "{imported:?}");
 	}

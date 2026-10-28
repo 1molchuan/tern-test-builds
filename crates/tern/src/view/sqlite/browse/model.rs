@@ -27,12 +27,12 @@ use std::{
 	time::Duration,
 };
 
-use stencil_kit::grid::{Cell, CellKind, GridModel, Header};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	Class, Value, data,
 	ops::{Engine, Failed, Op, Page, Reply, Thumb, Ticket},
 	rows::RowCache,
 };
+use stencil_kit::grid::{Cell, CellKind, GridModel, Header};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{ImageData, ImageFormat},
@@ -723,7 +723,7 @@ impl GridModel for Plain<'_> {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{Db, Value};
+	use stencil_db::sqlite::{Db, Value};
 
 	use super::{QueryModel, RowCount, Source, truncated};
 	use crate::view::sqlite::{Inbox, memory_db};

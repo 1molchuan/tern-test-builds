@@ -12,15 +12,15 @@
 //! document and scroll into view, a switch of source or a Clear starts it
 //! over.
 
+use stencil_db::sqlite::{
+	conn::{Entry, Source},
+	ops::Engine,
+};
 use stencil_editor::{
 	CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, MenuContext, WrapMode,
 	keys::Chord as CodeChord,
 };
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
-use stencil_sqlite::{
-	conn::{Entry, Source},
-	ops::Engine,
-};
 use stencil_textbuf::Rope;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -417,7 +417,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::conn::{Entry, Source};
+	use stencil_db::sqlite::conn::{Entry, Source};
 
 	use super::{source_code, source_of, text_of};
 

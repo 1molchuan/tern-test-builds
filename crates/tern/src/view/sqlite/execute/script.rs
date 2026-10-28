@@ -5,9 +5,9 @@
 
 use std::{convert::Infallible, fmt, str::FromStr};
 
-use stencil_sqlite::conn::Source;
+use stencil_db::sqlite::conn::Source;
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_sqlite::run::Scope;
+use stencil_db::sqlite::run::Scope;
 use stencil_window::grammar::{self, Arg, Grammar, OnOff, Token};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};

@@ -34,15 +34,15 @@
 
 use std::collections::{HashMap, HashSet};
 
-use stencil_icons::Icon;
-use stencil_kit::{MenuItem, ToastLevel};
-use stencil_sqlite::{
+use stencil_db::sqlite::{
 	conn::ObjectKind,
 	ident::{self, ObjectId},
 	ops::{Op, Reply, Ticket},
 	project::ExpandedItem,
 	schema::{Objects, Schema},
 };
+use stencil_icons::Icon;
+use stencil_kit::{MenuItem, ToastLevel};
 use stencil_ui::{
 	Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, css::Length, ui,
 };
@@ -774,14 +774,14 @@ fn start_jobs(view: &mut SqliteView) {
 }
 
 /// The row counts by table name in `rows` (name, …, count).
-fn row_counts(rows: stencil_sqlite::conn::Rows) -> HashMap<String, u64> {
+fn row_counts(rows: stencil_db::sqlite::conn::Rows) -> HashMap<String, u64> {
 	rows
 		.rows
 		.into_iter()
 		.filter_map(|r| {
 			let name = r.first()?.text().into_owned();
 			let n = match r.get(2)? {
-				stencil_sqlite::Value::Integer(n) => u64::try_from(*n).ok()?,
+				stencil_db::sqlite::Value::Integer(n) => u64::try_from(*n).ok()?,
 				_ => return None,
 			};
 			Some((name, n))
@@ -2068,7 +2068,7 @@ fn run_dropped(app: &mut Tern, id: u64, text: String) {
 		// failed multi-statement run back); Undo takes the whole drop back.
 		Op::Batch {
 			sql:        text,
-			mode:       stencil_sqlite::run::Batch::Revertible,
+			mode:       stencil_db::sqlite::run::Batch::Revertible,
 			undo_point: true,
 		},
 		tools::Then::Nothing,
@@ -2237,7 +2237,7 @@ impl Script {
 
 #[cfg(test)]
 mod tests {
-	use stencil_sqlite::{ident::ObjectId, schema::Schema};
+	use stencil_db::sqlite::{ident::ObjectId, schema::Schema};
 
 	use super::{Item, Kind, Script, drop_text, edit_sql, row_counts_sql};
 	use crate::settings::sqlite::DropSettings;
@@ -2317,12 +2317,15 @@ mod tests {
 	#[test]
 	fn row_counts_union_every_table_and_view_of_main() {
 		assert_eq!(row_counts_sql(&Schema::new()), None);
-		let mut c = stencil_sqlite::conn::Conn::new();
-		c.open(stencil_sqlite::conn::Target::Memory, &stencil_sqlite::conn::OpenOptions::default())
-			.unwrap();
+		let mut c = stencil_db::sqlite::conn::Conn::new();
+		c.open(
+			stencil_db::sqlite::conn::Target::Memory,
+			&stencil_db::sqlite::conn::OpenOptions::default(),
+		)
+		.unwrap();
 		c.execute(
 			"CREATE TABLE b(x); CREATE TABLE \"it's\"(y); CREATE VIEW v AS SELECT 1;",
-			stencil_sqlite::conn::Source::User,
+			stencil_db::sqlite::conn::Source::User,
 		)
 		.unwrap();
 		let sql = row_counts_sql(c.schema()).unwrap();
