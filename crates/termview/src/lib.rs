@@ -185,7 +185,9 @@ use stencil_ui::{
 	gfx,
 	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
 	paint::client_rect,
-	sheet, ui,
+	sheet,
+	style::text_style,
+	text, ui,
 };
 use web_time::{Duration, Instant};
 
@@ -545,6 +547,10 @@ pub struct Grid {
 	/// paints as the cells do rather than as its text
 	/// ([`powerline::cursor_painter`]).
 	cursor_sprite: Rc<std::cell::Cell<Option<powerline::Shape>>>,
+	/// The covering cursor's font size (px) while the character under it
+	/// draws wider than its cell, shrunk as the cells shrink it
+	/// ([`paint::cell_fit`]); `None` keeps the grid's.
+	cursor_font:   Option<f32>,
 	/// `.tv-fx`: the cursor's trails and pulses, under the cursor.
 	fx:            NodeId,
 	/// What `.tv-fx` draws this frame.
@@ -2060,7 +2066,6 @@ impl Grid {
 				ui.toggle_class(self.cursor, "thin", !caret.shape.covers());
 				ui.toggle_class(self.cursor, "soft", caret.shape == CaretShape::Soft);
 				ui.toggle_class(self.cursor, "lock", caret.lock);
-				self.place_cursor(ui);
 				// A covering cursor shows the character under it in its ink; a
 				// powerline separator as the cells draw it, not as text. A lock
 				// shows neither.
@@ -2073,6 +2078,15 @@ impl Grid {
 				if self.cursor_sprite.replace(sprite) != sprite {
 					ui.mark_paint(self.cursor);
 				}
+				// Its text shrinks into the cell as the cells' glyphs do.
+				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
+				self.cursor_font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
+					let style =
+						text::TextStyle { size: font, ..text_style(&ui.node(self.root).style.computed) };
+					let pitch = f32::from(caret.cols) * m.w;
+					paint::cell_fit(&mut ui.fonts, style, ch, pitch, pixel).map(|f| font * f)
+				});
+				self.place_cursor(ui);
 				if caret.lock {
 					self.show_lock(ui, m);
 				} else {
@@ -3212,14 +3226,15 @@ impl Grid {
 			self.options.cursor.glide_ms
 		};
 		let at = self.travel.place(to, ui.now, ms);
-		ui.set_style(
-			self.cursor,
-			InlineStyle::new()
-				.with(P::Left, at.x)
-				.with(P::Top, at.y)
-				.with(P::Width, at.w)
-				.with(P::Height, at.h),
-		);
+		let mut style = InlineStyle::new()
+			.with(P::Left, at.x)
+			.with(P::Top, at.y)
+			.with(P::Width, at.w)
+			.with(P::Height, at.h);
+		if let Some(size) = self.cursor_font {
+			style = style.with(P::FontSize, size);
+		}
+		ui.set_style(self.cursor, style);
 	}
 
 	/// A frame of the cursor's and the composer caret's glides and of their

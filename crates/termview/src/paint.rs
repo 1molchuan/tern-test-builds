@@ -232,6 +232,10 @@ struct Shaped {
 	/// How far each glyph moves onto its cell ([`pin`]); empty when the run
 	/// mixes widths and its glyphs keep their shaped places.
 	shifts:  Vec<f32>,
+	/// What size each glyph is rasterized at ([`fit`]), in the same order as
+	/// `shifts`: 1, or less for a glyph whose cell's ink is wider than the
+	/// cell.
+	sizes:   Vec<f32>,
 	/// The cells drawn as sprites instead of glyphs ([`strokes`]), by byte.
 	strokes: Vec<Stroke>,
 	/// The text is only powerline separators and blanks ([`joins`]).
@@ -247,20 +251,32 @@ struct Shaped {
 
 impl Shaped {
 	/// `run` laid out as `para`, its glyphs placed on cells `cell_w` px wide
-	/// (`starts`: scratch space).
-	fn new(run: &Run, para: Paragraph, cell_w: f32, starts: &mut Vec<usize>) -> Self {
+	/// (`fonts` measures the ink [`fit`] shrinks; `tolerance` and `after` are
+	/// its [`Room`]'s; `starts`: scratch space).
+	fn new(
+		run: &Run,
+		para: Paragraph,
+		fonts: &mut text::FontSystem,
+		cell_w: f32,
+		(tolerance, after): (f32, u16),
+		starts: &mut Vec<usize>,
+	) -> Self {
 		let cols = char_cols(run);
 		let mut shifts = Vec::new();
+		let mut sizes = Vec::new();
 		let mut found = Vec::new();
 		if let (Some(line), Some(w)) = (para.lines.first(), cols) {
 			let pitch = f32::from(w) * cell_w;
 			cell_starts(run, starts);
 			found = strokes(run, line, starts, pitch);
 			pin(line, starts, pitch, w == 2 && run.multicell.is_none(), &mut shifts);
+			let room = Room { text: &run.text, starts, pitch, tolerance, after };
+			fit(fonts, line, &room, &mut sizes);
 		}
 		Self {
 			para,
 			shifts,
+			sizes,
 			strokes: found,
 			joins: joins(&run.text),
 			glyphs: Vec::new(),
@@ -641,10 +657,26 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			runs
 				.iter()
 				.zip(&*looks)
-				.map(|(run, look)| {
+				.enumerate()
+				.map(|(i, (run, look))| {
 					let style = faces.style(base(), look.attrs);
 					let item = InlineItem::Text { text: run.text.clone(), style, span: 0 };
-					Shaped::new(run, text::layout(cx.fonts, &[item], None, &para), m.w, starts)
+					let laid = text::layout(cx.fonts, &[item], None, &para);
+					// Ink a device pixel over its cell keeps its size, italic
+					// ink up to half a cell (its slant), as kitty keeps them.
+					let tolerance = if look.attrs.contains(Attrs::ITALIC) {
+						m.w * 0.5
+					} else {
+						1.0 / scale
+					};
+					// Blank columns after the run: up to the next run (one more
+					// when that starts with a space); the row's blank rest after
+					// the last.
+					let after = runs.get(i + 1).map_or(1, |next| {
+						next.col.saturating_sub(run.col + run.cols)
+							+ u16::from(next.text.starts_with(' '))
+					});
+					Shaped::new(run, laid, cx.fonts, m.w, (tolerance, after), starts)
 				})
 				.collect()
 		});
@@ -687,12 +719,16 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 				if shaped.keyed != Some(x_at) {
 					shaped.glyphs.clear();
 					let mut shift = shaped.shifts.iter().copied();
+					let mut size = shaped.sizes.iter().copied();
 					for grun in &line.runs {
 						let run_glyphs = shaped
 							.para
 							.run_glyphs(cx.fonts, grun, mask, snapping, scale);
 						for g in &grun.glyphs {
 							let x = left + g.x + shift.next().unwrap_or(0.0);
+							// A cell whose ink is wider than the cell rasterizes
+							// smaller ([`fit`]), inside its columns.
+							let size = size.next().unwrap_or(1.0);
 							let cluster = g.cluster as usize;
 							if shaped
 								.strokes
@@ -701,7 +737,11 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 							{
 								continue;
 							}
-							let (key, pen) = run_glyphs.key(g, x * scale);
+							let (key, pen) = if size < 1.0 {
+								run_glyphs.rescaled(cx.fonts, size).key(g, x * scale)
+							} else {
+								run_glyphs.key(g, x * scale)
+							};
 							shaped.glyphs.push(gfx::GlyphInstance {
 								key: gfx::GlyphKey(key.0),
 								x:   pen / scale,
@@ -802,6 +842,124 @@ fn pin(line: &text::Line, starts: &[usize], pitch: f32, center: bool, shifts: &m
 	if let Some(done) = open {
 		let end = line.runs.last().map_or(done.1, |grun| grun.x + grun.width);
 		settle(shifts, done, end);
+	}
+}
+
+/// The cells a run's glyphs [`fit`] in.
+struct Room<'a> {
+	/// The run's text.
+	text:      &'a str,
+	/// Where each cell starts in `text` (byte offsets), as [`pin`] takes them.
+	starts:    &'a [usize],
+	/// A cell's width (px).
+	pitch:     f32,
+	/// How much wider than its room a cell's ink may be and keep its size
+	/// (px).
+	tolerance: f32,
+	/// Blank columns right after the run, before the row's next ink.
+	after:     u16,
+}
+
+impl Room<'_> {
+	/// Whether cell `cell` of the run (one past its last: the column after
+	/// it) is blank, room an overflowing cell before it may draw into.
+	fn blank(&self, cell: usize) -> bool {
+		match self.starts.get(cell) {
+			Some(&from) => {
+				let to = self
+					.starts
+					.get(cell + 1)
+					.copied()
+					.unwrap_or(self.text.len());
+				self.text.get(from..to) == Some(" ")
+			},
+			None => self.after > 0,
+		}
+	}
+}
+
+/// Fills `sizes` with the factor each glyph of `line` (in order) is rasterized
+/// at so the ink of the cell it draws on fits its room ([`factor`]): 1, or
+/// less for a cell whose ink is wider. The shaper's advances say nothing about
+/// ink, so a face may draw a character wider than the cell it covers — a Nerd
+/// Fonts icon at twice its advance over one cell — and it would draw over its
+/// neighbours; shrinking it keeps the grid legible, as kitty's rescale does.
+/// A cell's room is the cells its cluster covers (all of a ligature the shaper
+/// merged into one glyph), and the cell after them when that one is blank:
+/// the space Nerd Fonts' wide icons are made to spill into.
+fn fit(fonts: &mut text::FontSystem, line: &text::Line, room: &Room<'_>, sizes: &mut Vec<f32>) {
+	sizes.clear();
+	// Sizes the glyphs from `first` on, those of `cell` with `ink` px, up to
+	// cell `next` (the next one with glyphs, or past the run).
+	#[expect(clippy::cast_precision_loss, reason = "cells of a visible row")]
+	let settle = |sizes: &mut Vec<f32>, (cell, ink, first): (usize, f32, usize), next: usize| {
+		let cells = next.saturating_sub(cell).max(1) + usize::from(room.blank(next));
+		sizes[first..].fill(factor(ink, cells as f32 * room.pitch, room.tolerance));
+	};
+	// The cell being measured, its ink (px from the cell's pen, where `pin`
+	// puts the cell's first glyph) and where its glyphs start in `sizes`,
+	// and that pen.
+	let mut open: Option<(usize, f32, usize)> = None;
+	let mut pen = 0.0f32;
+	for grun in &line.runs {
+		for g in &grun.glyphs {
+			let cell = room
+				.starts
+				.partition_point(|&s| s <= g.cluster as usize)
+				.saturating_sub(1);
+			if open.is_none_or(|(c, ..)| c != cell) {
+				if let Some(done) = open {
+					settle(sizes, done, cell);
+				}
+				open = Some((cell, 0.0, sizes.len()));
+				pen = g.x;
+			}
+			// The glyph's ink, px from the cell's pen (`ink` measures in em).
+			if let (Some([x, _, w, _]), Some((_, ink, _))) =
+				(fonts.ink(grun.font, g.glyph), open.as_mut())
+			{
+				*ink = ink.max(g.x - pen + (x + w) * grun.size);
+			}
+			sizes.push(1.0);
+		}
+	}
+	if let Some(done) = open {
+		settle(sizes, done, room.starts.len());
+	}
+}
+
+/// The factor `text`, one cell `pitch` px wide in `style`, is shrunk by to fit
+/// that cell alone ([`fit`]), `None` when it fits as it is: what a covering
+/// cursor, which draws the character under it as its own text, sets its font
+/// size by.
+pub fn cell_fit(
+	fonts: &mut text::FontSystem,
+	style: TextStyle,
+	text: &str,
+	pitch: f32,
+	tolerance: f32,
+) -> Option<f32> {
+	let para = ParagraphStyle {
+		white_space: WhiteSpace::Pre,
+		direction: text::Direction::LtrOverride,
+		..ParagraphStyle::default()
+	};
+	let item = InlineItem::Text { text: text.to_owned(), style, span: 0 };
+	let laid = text::layout(fonts, &[item], None, &para);
+	let room = Room { text, starts: &[0], pitch, tolerance, after: 0 };
+	let mut sizes = Vec::new();
+	fit(fonts, laid.lines.first()?, &room, &mut sizes);
+	sizes.first().copied().filter(|&f| f < 1.0)
+}
+
+/// The size a cell's `ink` px is rasterized at to fit `pitch` px: 1 while the
+/// ink fits, else the shrink that fits it. Ink within `tolerance` px of the
+/// cell keeps its size: a glyph a device pixel past its advance reads better
+fn factor(ink: f32, pitch: f32, tolerance: f32) -> f32 {
+	if ink > pitch + tolerance {
+		pitch / ink
+	} else {
+		1.0
 	}
 }
 
@@ -1023,6 +1181,98 @@ mod tests {
 			pinned(&[(0.0, 0), (7.5, 1), (7.5, 2), (15.0, 4)], 22.5, &[0, 1, 4], 8.0, false),
 			[0.0, 8.0, 8.0, 16.0]
 		);
+	}
+
+	#[test]
+	fn a_cell_whose_ink_overflows_its_room_rasterizes_smaller() {
+		// Berkeley Mono's Nerd Fonts face draws `nf-fa-question_circle`
+		// (U+F059) 923 units of ink wide on its 600-unit advance: half a cell
+		// over whatever follows it.
+		const SIZE: f32 = 13.0;
+		// Berkeley Mono advances 0.6 em: 7.8 px cells at 13 px.
+		const CELL: f32 = 0.6 * SIZE;
+		let mut fonts = fonts();
+		let lay_out = |fonts: &mut FontSystem, text: &str| {
+			let style = TextStyle {
+				families: font_families("\"Berkeley Mono\""),
+				size: SIZE,
+				..TextStyle::default()
+			};
+			let item = InlineItem::Text { text: text.to_owned(), style, span: 0 };
+			let para = text::layout(fonts, &[item], None, &ParagraphStyle {
+				white_space: WhiteSpace::Pre,
+				..ParagraphStyle::default()
+			});
+			assert_eq!(para.lines.len(), 1);
+			para
+		};
+		// The sizes of `text`'s glyphs, one cell per character, with `after`
+		// blank columns after it.
+		let sizes = |fonts: &mut FontSystem, para: &Paragraph, text: &str, after: u16| {
+			let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+			let room = Room { text, starts: &starts, pitch: CELL, tolerance: 0.5, after };
+			let mut sizes = Vec::new();
+			fit(fonts, &para.lines[0], &room, &mut sizes);
+			sizes
+		};
+
+		// Before a digit, the icon shrinks into its cell; the digit keeps its
+		// size.
+		let para = lay_out(&mut fonts, "\u{f059}6");
+		let line = &para.lines[0];
+		let fitted = sizes(&mut fonts, &para, "\u{f059}6", 0);
+		let [icon, digit] = fitted[..] else {
+			panic!("two glyphs: {fitted:?}")
+		};
+		assert!(icon < 1.0, "the icon shrinks: {fitted:?}");
+		assert_eq!(digit, 1.0, "the digit keeps its size");
+		let glyph = line.runs[0].glyphs[0];
+		let [x, _, w, _] = fonts
+			.ink(line.runs[0].font, glyph.glyph)
+			.expect("the icon has ink");
+		assert!((x + w) * SIZE * icon <= CELL + 0.5, "the shrunk ink fits its cell");
+		assert!(icon > 0.6, "a shrink, not a collapse: {icon}");
+		// And the glyph rasterizes that much narrower, which is what the
+		// painter draws.
+		let keys = para.run_glyphs(
+			&mut fonts,
+			&line.runs[0],
+			GlyphMask::Antialiased,
+			text::TextSnap::default(),
+			2.0,
+		);
+		let (key, _) = keys.key(&glyph, 0.0);
+		let (small, _) = keys.rescaled(&mut fonts, icon).key(&glyph, 0.0);
+		assert_ne!(key, small);
+		let (wide, shrunk) = (
+			fonts.rasterize(key).expect("the icon rasterizes"),
+			fonts.rasterize(small).expect("the shrunk icon rasterizes"),
+		);
+		assert!(shrunk.width < wide.width, "{} px vs {} px", shrunk.width, wide.width);
+
+		// Before a space, or at the end of a run with blank columns after it,
+		// the icon spills into that blank cell as the font means it to.
+		let para = lay_out(&mut fonts, "\u{f059} 6");
+		assert_eq!(sizes(&mut fonts, &para, "\u{f059} 6", 0), [1.0, 1.0, 1.0]);
+		let para = lay_out(&mut fonts, "6\u{f059}");
+		assert_eq!(sizes(&mut fonts, &para, "6\u{f059}", 1), [1.0, 1.0]);
+		// With the next run right after it, it shrinks.
+		assert_eq!(sizes(&mut fonts, &para, "6\u{f059}", 0)[1], icon);
+
+		// A cluster the shaper merged over both cells (a ligature drawn as
+		// one glyph) has both: the icon fits them as it is.
+		let mut merged = lay_out(&mut fonts, "\u{f059}6");
+		merged.lines[0].runs[0].glyphs.truncate(1);
+		assert_eq!(sizes(&mut fonts, &merged, "\u{f059}6", 0), [1.0]);
+	}
+
+	#[test]
+	fn ink_within_a_pixel_of_its_cell_keeps_its_size() {
+		assert_eq!(factor(8.0, 8.0, 0.5), 1.0);
+		assert_eq!(factor(8.5, 8.0, 0.5), 1.0);
+		assert_eq!(factor(8.6, 8.0, 0.5), 8.0 / 8.6);
+		// Half a cell of ink over two cells' advance.
+		assert_eq!(factor(24.0, 16.0, 0.5), 16.0 / 24.0);
 	}
 
 	/// A one-run row reading `text`.

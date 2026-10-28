@@ -303,6 +303,11 @@ pub struct PlacedBox {
 pub struct RunGlyphs {
 	/// Interned sized font id.
 	sized: u32,
+	/// Font instance id and device-pixel size `sized` was interned at, so the
+	/// run can be interned smaller for one glyph ([`Self::rescaled`]).
+	font:  u32,
+	/// Device-pixel font size.
+	px:    f32,
 	/// Effective coverage mask (color faces override to antialiased).
 	mask:  GlyphMask,
 	/// Where pens land.
@@ -310,6 +315,15 @@ pub struct RunGlyphs {
 }
 
 impl RunGlyphs {
+	/// The same run rasterized at `factor` of its size (never larger), for a
+	/// glyph whose ink is wider than the cells it covers: a Nerd Fonts icon
+	/// whose face draws it at twice its advance. Pens and shaped positions
+	/// stay, so the glyph shrinks inside its cell instead of over its
+	/// neighbours.
+	pub fn rescaled(&self, fonts: &mut FontSystem, factor: f32) -> Self {
+		Self { sized: fonts.sized_font(self.font, self.px * factor), ..*self }
+	}
+
 	/// Atlas key and integer device-pixel pen origin for drawing `glyph` at
 	/// device x `device_x`. The fractional part selects one of four x bins
 	/// (`round(frac * 4)`), or with [`TextSnap::Pixel`] rounds the pen to
@@ -1995,14 +2009,15 @@ impl Paragraph {
 		snap: TextSnap,
 		scale: f32,
 	) -> RunGlyphs {
-		let sized = fonts.sized_font(run.font, run.size * scale);
+		let px = run.size * scale;
+		let sized = fonts.sized_font(run.font, px);
 		let face = fonts.fonts[run.font as usize].face;
 		let mask = if fonts.faces[face as usize].color {
 			GlyphMask::Antialiased
 		} else {
 			mask
 		};
-		RunGlyphs { sized, mask, snap }
+		RunGlyphs { sized, font: run.font, px, mask, snap }
 	}
 
 	/// Per-line rectangles `(x, y, width, height)` covering span `span`'s
