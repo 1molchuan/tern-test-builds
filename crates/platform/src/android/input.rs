@@ -374,6 +374,14 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 			return true;
 		}
 	}
+	// Dedicated Cut, Copy and Paste keys (KEYCODE_CUT/COPY/PASTE, from
+	// keyboards or `input keyevent`) type no character to look up.
+	if let Some(command) = clipboard_key(code) {
+		if down && !repeat {
+			dispatch(Event::Command(command));
+		}
+		return true;
+	}
 	let held = held(meta);
 	let mods = held.modifiers(Keymap::Pc);
 	// Ctrl+letter can type a control code, which is not the key's shortcut
@@ -452,6 +460,17 @@ pub const fn edit_role(role: crate::Role) -> Option<crate::EditCommand> {
 		Role::Copy => EditCommand::Copy,
 		Role::Paste => EditCommand::Paste,
 		Role::SelectAll => EditCommand::SelectAll,
+		_ => return None,
+	})
+}
+
+/// The Edit command of a dedicated clipboard key.
+const fn clipboard_key(code: Keycode) -> Option<crate::EditCommand> {
+	use crate::EditCommand;
+	Some(match code {
+		Keycode::Cut => EditCommand::Cut,
+		Keycode::Copy => EditCommand::Copy,
+		Keycode::Paste => EditCommand::Paste,
 		_ => return None,
 	})
 }
