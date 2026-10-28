@@ -210,27 +210,45 @@ fn read_shm(name: &str, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String
 		return Err(open_error(&e));
 	}
 	// SAFETY: fd is a fresh, valid descriptor that nothing else owns.
-	let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
-	let result = (|| {
-		let mut data = Vec::new();
-		if offset != 0 {
-			file
-				.seek(SeekFrom::Start(u64::from(offset)))
-				.map_err(|e| read_error(&e))?;
-		}
-		if size == 0 {
-			file.read_to_end(&mut data).map_err(|e| read_error(&e))?;
-		} else {
-			file
-				.take(u64::from(size))
-				.read_to_end(&mut data)
-				.map_err(|e| read_error(&e))?;
-		}
-		Ok(data)
-	})();
+	let file = unsafe { std::fs::File::from_raw_fd(fd) };
+	let result = mapped(&file, offset, size);
 	// SAFETY: shm_unlink only reads the NUL terminated name.
 	unsafe { crate::shm::unlink(cname.as_ptr()) };
 	result
+}
+
+/// Bytes `offset..offset + size` (`size` 0: to the end, either cut at the
+/// end) of shared memory object `file`. Read through a mapping: macOS cannot
+/// read(2) a shared memory object (ENXIO).
+#[cfg(unix)]
+fn mapped(file: &std::fs::File, offset: u32, size: u32) -> Result<Vec<u8>, (Code, String)> {
+	use std::os::fd::AsRawFd as _;
+	let len = file.metadata().map_err(|e| read_error(&e))?.len();
+	let len = usize::try_from(len).map_err(|_| read_error(&std::io::Error::other("too large")))?;
+	let start = usize::try_from(offset).unwrap_or(usize::MAX).min(len);
+	let end = match size {
+		0 => len,
+		size => start
+			.saturating_add(usize::try_from(size).unwrap_or(usize::MAX))
+			.min(len),
+	};
+	if start == end {
+		return Ok(Vec::new());
+	}
+	// SAFETY: maps `len` readable bytes of the open object; unmapped below,
+	// once, before returning.
+	let map = unsafe {
+		libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, file.as_raw_fd(), 0)
+	};
+	if map == libc::MAP_FAILED {
+		return Err(read_error(&std::io::Error::last_os_error()));
+	}
+	// SAFETY: `map` points at `len` mapped, readable bytes until the munmap
+	// below, and `start..end` lies within them.
+	let data = unsafe { std::slice::from_raw_parts(map.cast::<u8>(), len) }[start..end].to_vec();
+	// SAFETY: `map` and `len` are the mapping made above.
+	unsafe { libc::munmap(map, len) };
+	Ok(data)
 }
 
 /// Shared memory objects do not exist on this platform.
@@ -242,10 +260,7 @@ fn read_shm(_name: &str, _offset: u32, _size: u32) -> Result<Vec<u8>, (Code, Str
 /// Create a POSIX shared memory object holding `data`, for tests.
 #[cfg(all(test, unix))]
 pub fn write_shm(name: &str, data: &[u8]) -> std::io::Result<()> {
-	use std::{
-		io::Write as _,
-		os::{fd::FromRawFd, unix::fs::PermissionsExt as _},
-	};
+	use std::os::fd::{AsRawFd as _, FromRawFd};
 	let cname = std::ffi::CString::new(name).expect("valid shm name");
 	// SAFETY: shm_open only reads the NUL terminated name; the descriptor it
 	// returns is only used through File. No `O_CLOEXEC`: macOS refuses it.
@@ -254,9 +269,28 @@ pub fn write_shm(name: &str, data: &[u8]) -> std::io::Result<()> {
 		return Err(std::io::Error::last_os_error());
 	}
 	// SAFETY: fd is a fresh, valid descriptor that nothing else owns.
-	let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
-	file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-	file.write_all(data)?;
+	let file = unsafe { std::fs::File::from_raw_fd(fd) };
+	// Sized, then written through a mapping: macOS cannot write(2) one.
+	file.set_len(u64::try_from(data.len()).map_err(std::io::Error::other)?)?;
+	// SAFETY: maps the `data.len()` bytes the object was just sized to;
+	// unmapped below, once.
+	let map = unsafe {
+		libc::mmap(
+			std::ptr::null_mut(),
+			data.len(),
+			libc::PROT_READ | libc::PROT_WRITE,
+			libc::MAP_SHARED,
+			file.as_raw_fd(),
+			0,
+		)
+	};
+	if map == libc::MAP_FAILED {
+		return Err(std::io::Error::last_os_error());
+	}
+	// SAFETY: `map` points at `data.len()` writable bytes, apart from `data`.
+	unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), map.cast::<u8>(), data.len()) };
+	// SAFETY: `map` is the mapping made above.
+	unsafe { libc::munmap(map, data.len()) };
 	Ok(())
 }
 
@@ -356,8 +390,10 @@ mod tests {
 		let name = format!("/stencil-graphics-test-{}", std::process::id());
 		// Some systems (macOS under a sandbox, for instance) refuse to create
 		// shared memory objects at all; the failure path is checked regardless.
+		// macOS rounds an object up to its page size, so the read names the
+		// size, as clients do (`S`).
 		if write_shm(&name, b"shared memory payload").is_ok() {
-			assert_eq!(read_medium(Transmission::Shm, &name, 0, 0).unwrap(), b"shared memory payload");
+			assert_eq!(read_medium(Transmission::Shm, &name, 7, 6).unwrap(), b"memory");
 			// The object was unlinked, so a second read fails.
 			assert_eq!(read_medium(Transmission::Shm, &name, 0, 0).unwrap_err().0, Code::EBadF);
 		}
