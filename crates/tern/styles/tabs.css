@@ -733,6 +733,58 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	}
 }
 
+/* a tab's close button, ending its row (tabbar.rs close_button; the strip
+   and the vertical list): its room is kept so tabs don't shift, and it
+   shows on the hovered tab, the active one and one with focus inside. The
+   phone closes tabs from their menu */
+.tn-tx {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	margin: 0 -5px 0 auto;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: var(--t3);
+	opacity: 0;
+	pointer-events: none;
+	transition:
+		opacity 0.15s var(--ease),
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	.ico {
+		width: 10px;
+		height: 10px;
+	}
+	.tt:hover &,
+	.tt.on &,
+	.tt:focus-within &,
+	.nav-row:hover &,
+	.nav-row.on &,
+	.nav-row:focus-within & {
+		opacity: 1;
+		pointer-events: auto;
+	}
+	&:hover {
+		background: var(--l2);
+		color: var(--t1);
+	}
+	/* the list's rows color and stroke their icons (kit sidebar.css); the
+	   button's follow the button */
+	.nav-row & .ico,
+	.nav-row:hover & .ico,
+	.nav-row.on & .ico {
+		color: inherit;
+		stroke: currentColor;
+	}
+	html.tn-phone & {
+		display: none;
+	}
+}
+
 /* a tab whose title's pane works (deck.rs Deck::working; tabbar.rs,
    vtabs.rs .working): a glint sweeps its title left to right, then rests,
    on the beat its working icon pulses to (deck.css tnFaceLive).

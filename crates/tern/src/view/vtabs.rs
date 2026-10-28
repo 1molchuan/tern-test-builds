@@ -561,6 +561,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				tabbar::limits_gauge(ui, r.root, r.meta, l);
 			}
 			ui!(ui, r.root => <span class="tn-tc" aria-hidden="true"/>);
+			tabbar::close_button(ui, r.root, row.tab);
 			if let Some(nth) = row.nth {
 				number(ui, r.root, Some(r.meta), nth);
 			}

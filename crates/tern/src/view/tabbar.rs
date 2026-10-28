@@ -476,6 +476,20 @@ fn gauge_title(limited: &str) -> String {
 	format!("Limited to {limited}")
 }
 
+/// Ends tab row `row` with its close button (`.tn-tx`).
+///
+/// `row` is a strip's tab button or a vertical list's row. The button shows
+/// on hover, on the active tab and with focus inside; a click closes tab `id`
+/// as Close tab would, locks and the close confirmation included
+/// ([`close_tab`]). It is no Tab stop of its own: the keys close tabs.
+pub fn close_button(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, id: u64) {
+	ui!(ui, row =>
+		<button class="tn-tx" tabindex="-1" title="Close tab" aria-label="Close tab"
+			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
+			on:click={move |app: &mut Tern, ev| { ev.stop(); close_tab(app, id); }}><i:x/></button>
+	);
+}
+
 /// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
 /// dot ending its row and, where the active tab is a floating fill, the
 /// fill), or clears it.
@@ -1223,6 +1237,7 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 			</button>
 		);
 		number(ui, r.root, Some(r.mk), i);
+		close_button(ui, r.root, id);
 		panedrag::attach_tab(ui, r.root, index);
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
 			// A plain primary press selects on `on:click`, unless it drags
