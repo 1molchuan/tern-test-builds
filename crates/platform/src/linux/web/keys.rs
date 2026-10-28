@@ -16,8 +16,9 @@ const KEY_V: u32 = 47;
 
 /// The clipboard command a key press (evdev `code`, keysym `sym`, `held`)
 /// gives a page by the engines' key bindings: Ctrl+C or Ctrl+Insert copy,
-/// Ctrl+X or Shift+Delete cut, Ctrl+V or Shift+Insert paste. A letter
-/// that is not Latin (Ctrl+С on a Cyrillic layout) counts by its key.
+/// Ctrl+X or Shift+Delete cut, Ctrl+V, Ctrl+Shift+V (WebKitGTK's paste as
+/// plain text) or Shift+Insert paste. A letter that is not Latin (Ctrl+С
+/// on a Cyrillic layout) counts by its key.
 pub fn clipboard_chord(code: u32, sym: u32, held: Held) -> Option<EditCommand> {
 	if held.alt || held.meta {
 		return None;
@@ -35,7 +36,7 @@ pub fn clipboard_chord(code: u32, sym: u32, held: Held) -> Option<EditCommand> {
 			Some(EditCommand::Copy)
 		},
 		(true, false) if letter(u32::from('x'), KEY_X) => Some(EditCommand::Cut),
-		(true, false) if letter(u32::from('v'), KEY_V) => Some(EditCommand::Paste),
+		(true, _) if letter(u32::from('v'), KEY_V) => Some(EditCommand::Paste),
 		(false, true) if sym == sym::Delete => Some(EditCommand::Cut),
 		(false, true) if sym == sym::Insert => Some(EditCommand::Paste),
 		_ => None,
@@ -209,7 +210,12 @@ mod tests {
 		// Dvorak's V key types K: Ctrl+K is no paste, Ctrl+V on its key is.
 		assert_eq!(chord(KEY_V, u32::from('k'), ctrl), None);
 		assert_eq!(chord(52, u32::from('v'), ctrl), Some(EditCommand::Paste));
-		assert_eq!(chord(KEY_V, u32::from('v'), Held { shift: true, ..ctrl }), None);
+		// WebKitGTK pastes plain text on Ctrl+Shift+V: it goes through the
+		// system clipboard too, never GTK's (empty, or a crash on 2.54.0–2.54.1).
+		let ctrl_shift = Held { shift: true, ..ctrl };
+		assert_eq!(chord(KEY_V, u32::from('V'), ctrl_shift), Some(EditCommand::Paste));
+		assert_eq!(chord(KEY_C, u32::from('C'), ctrl_shift), None, "no engine copies on it");
+		assert_eq!(chord(KEY_X, u32::from('X'), ctrl_shift), None);
 		assert_eq!(chord(KEY_V, u32::from('v'), Held { alt: true, ..ctrl }), None);
 		assert_eq!(chord(KEY_V, u32::from('v'), Held::default()), None);
 	}
