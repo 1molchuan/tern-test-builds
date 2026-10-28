@@ -157,6 +157,10 @@ pub const LOCKING_MODES: [&str; 2] = ["NORMAL", "EXCLUSIVE"];
 pub enum Target {
 	/// An existing database file. A file (or its directory) that is not
 	/// writable opens read-only whatever `read_only` says.
+	///
+	/// A Parquet file opens read-only as a database in memory holding one
+	/// `parquet` virtual table over the file (`stencil-parquet`), which
+	/// Browse Data and Execute SQL query in place.
 	File {
 		/// The file.
 		path:      PathBuf,

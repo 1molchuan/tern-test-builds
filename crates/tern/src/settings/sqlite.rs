@@ -489,6 +489,11 @@ pub const EXTENSIONS: [&str; 4] = ["db", "sqlite", "sqlite3", "db3"];
 /// The extension of DB4S project files.
 pub const PROJECT_EXTENSION: &str = "sqbpro";
 
+/// The extension of Apache Parquet files, which a SQLite block opens
+/// read-only as a table over the file (the engine knows one by its first
+/// bytes, whatever its name).
+pub const PARQUET_EXTENSION: &str = "parquet";
+
 impl SqliteSettings {
 	/// Records `path` as opened (DB4S `addToRecentFilesMenu`): the same file
 	/// opened the same way moves to the front, the list keeps
@@ -532,13 +537,14 @@ impl SqliteSettings {
 	}
 
 	/// Whether `path` names a database by its extension (the configured file
-	/// types and [`EXTENSIONS`]).
+	/// types, [`EXTENSIONS`] and [`PARQUET_EXTENSION`]).
 	pub fn is_database_name(&self, path: &Path) -> bool {
 		let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
 			return false;
 		};
 		let ext = ext.to_ascii_lowercase();
 		EXTENSIONS.contains(&ext.as_str())
+			|| ext == PARQUET_EXTENSION
 			|| self
 				.file_types
 				.iter()
@@ -547,10 +553,10 @@ impl SqliteSettings {
 	}
 
 	/// Whether `path` (a local file) is a database or project Tern opens in
-	/// a SQLite block: a `.sqbpro`, a name the file types or [`EXTENSIONS`]
-	/// name, or a file starting with SQLite's header. The window's opens
-	/// (Finder, the Files pane, a drop) and the daemon's (`tern open`) ask
-	/// the same.
+	/// a SQLite block: a `.sqbpro`, a `.parquet`, a name the file types or
+	/// [`EXTENSIONS`] name, or a file starting with SQLite's header. The
+	/// window's opens (Finder, the Files pane, a drop) and the daemon's
+	/// (`tern open`) ask the same.
 	pub fn opens(&self, path: &Path) -> bool {
 		if path.is_dir() {
 			return false;
@@ -657,6 +663,7 @@ mod tests {
 	fn databases_are_known_by_extension_or_header() {
 		let s = SqliteSettings::default();
 		assert!(s.is_database_name(std::path::Path::new("/x/app.SQLITE3")));
+		assert!(s.is_database_name(std::path::Path::new("/x/part-0.snappy.Parquet")));
 		assert!(!s.is_database_name(std::path::Path::new("/x/app.txt")));
 		assert!(super::is_database_header(b"SQLite format 3\0\x10\0"));
 		assert!(!super::is_database_header(b"SQLite format 2"));

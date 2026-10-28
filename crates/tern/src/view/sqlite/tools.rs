@@ -529,7 +529,7 @@ pub fn ask_attach(app: &mut Tern, id: u64) {
 		title: String::from("Attach database"),
 		kind: PathKind::Open { exts: super::database_exts(&app.session.settings.sqlite) },
 		button: Some(String::from("Choose")),
-		filters: super::filters(&app.session.settings.sqlite),
+		filters: super::database_filters(&app.session.settings.sqlite),
 	};
 	pathask::ask(
 		app,

@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
+- **Parquet files**: open a `.parquet` file (Finder, the Files pane, Open database… or `tern open`) to browse, filter, sort and query it with SQL in a SQLite block, read in place without importing; pages, filters and sorts stay quick on files of millions of rows, and `parquet_schema('file.parquet')`, `parquet_metadata('file.parquet')` and `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` work in any database's Execute SQL
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 
 ### Changed

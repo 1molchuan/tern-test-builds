@@ -115,14 +115,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			let name = script
 				.file_stem()
 				.map(|s| format!("{}.db", s.to_string_lossy()));
-			let filters = super::super::filters(&app.session.settings.sqlite)
-				.into_iter()
-				.filter(|f| {
-					!f.extensions
-						.iter()
-						.any(|e| e == crate::settings::sqlite::PROJECT_EXTENSION)
-				})
-				.collect();
+			let filters = super::super::database_filters(&app.session.settings.sqlite);
 			let dialog = SaveDialog {
 				title: Some(String::from("Choose a filename to save under")),
 				button: Some(String::from("Create")),

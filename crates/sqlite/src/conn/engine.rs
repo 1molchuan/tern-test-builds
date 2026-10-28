@@ -23,6 +23,24 @@ use crate::{
 	schema::{Create, Field, MasterRow, Schema, Table},
 };
 
+/// The table a Parquet file opens as: its name without the last extension
+/// (`trips` for `trips.parquet`).
+fn parquet_table(path: &Path) -> String {
+	path
+		.file_stem()
+		.map(|stem| stem.to_string_lossy().into_owned())
+		.filter(|stem| !stem.is_empty())
+		.unwrap_or_else(|| String::from(stencil_parquet::MODULE))
+}
+
+/// Whether the file at `path` starts like a Parquet file.
+fn is_parquet_file(path: &Path) -> bool {
+	let mut head = [0_u8; 4];
+	std::fs::File::open(path)
+		.and_then(|mut file| std::io::Read::read_exact(&mut file, &mut head))
+		.is_ok_and(|()| stencil_parquet::is_parquet(&head))
+}
+
 /// Every live [`Log`] of a [`Conn`], which SQLite's error log reaches.
 static LOGS: LazyLock<Mutex<Vec<std::sync::Weak<Mutex<LogInner>>>>> =
 	LazyLock::new(|| Mutex::new(Vec::new()));
@@ -354,16 +372,26 @@ impl Conn {
 	/// Opens `target` (DB4S `open`/`create`), closing what was open first
 	/// without committing it (decide Write or Revert before). Registers the
 	/// UTF16/UTF16CI collations, the collation stand-in, `REGEXP` (unless
-	/// disabled) and [`MAKE_SINGLE_VALUE`], sets `foreign_keys`, loads the
+	/// disabled), [`MAKE_SINGLE_VALUE`] and the `parquet` module with its
+	/// functions ([`stencil_parquet`]), sets `foreign_keys`, loads the
 	/// extensions, runs the startup SQL on writable databases and reads the
 	/// schema. Extension and startup-SQL failures don't stop it; they come
 	/// back in the report.
+	///
+	/// A [`Target::File`] that is a Parquet file opens as a read-only
+	/// in-memory database holding one `parquet` table over it, named after
+	/// the file without its extension.
 	pub fn open(&mut self, target: Target, options: &OpenOptions) -> Result<OpenReport> {
 		let _span = tracing::debug_span!("sqlite_open").entered();
 		self.close()?;
 		let flags = OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+		let mut parquet = None;
 		let (db, path, read_only) = match target {
 			Target::Memory => (rusqlite::Connection::open_in_memory()?, None, false),
+			Target::File { path, .. } if is_parquet_file(&path) => {
+				parquet = Some(stencil_parquet::create_table(&parquet_table(&path), &path));
+				(rusqlite::Connection::open_in_memory()?, Some(path), true)
+			},
 			Target::Create(path) => {
 				create_file(&path, options.encoding, &self.log)?;
 				let db = rusqlite::Connection::open_with_flags(
@@ -384,6 +412,11 @@ impl Conn {
 				(db, Some(path), read_only)
 			},
 		};
+		stencil_parquet::register(&db)?;
+		if let Some(create) = parquet {
+			self.log.push(Source::App, create.as_str());
+			db.execute_batch(&create)?;
+		}
 		self.adopt(db, path, read_only, options, &[])
 	}
 
@@ -620,6 +653,7 @@ impl Conn {
 				| OpenFlags::SQLITE_OPEN_NO_MUTEX,
 		)?;
 		backup(source, &mut target, progress)?;
+		stencil_parquet::register(&target)?;
 		let read_only = target.is_readonly("main")? || !dir_writable(path);
 		let allowed = self.auto_collations();
 		let startup_sql = self.options.startup_sql.clone();
@@ -1695,6 +1729,39 @@ mod tests {
 				.execute_clean("INSERT INTO t VALUES (1)", Source::User)
 				.is_err()
 		);
+	}
+
+	#[test]
+	fn parquet_files_open_read_only_as_their_table() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("trips.v2.parquet");
+		let fares: arrow_array::ArrayRef =
+			std::sync::Arc::new(arrow_array::Float64Array::from(vec![12.5, 3.0, 40.25]));
+		let batch = arrow_array::RecordBatch::try_from_iter([("fare", fares)]).unwrap();
+		let file = std::fs::File::create(&path).unwrap();
+		let mut writer = parquet::arrow::ArrowWriter::try_new(file, batch.schema(), None).unwrap();
+		writer.write(&batch).unwrap();
+		writer.close().unwrap();
+
+		let mut conn = Conn::new();
+		conn
+			.open(Target::file(&path), &OpenOptions::default())
+			.unwrap();
+		assert!(conn.read_only() && !conn.is_memory());
+		assert_eq!(conn.path(), Some(path.as_path()));
+		let table = conn
+			.schema()
+			.table(&ObjectId::main("trips.v2"))
+			.expect("the file's table");
+		assert_eq!(table.field_names(), ["fare"]);
+		// What Browse Data asks: rowid-keyed pages and a count.
+		let sql = r#"SELECT "_rowid_",* FROM "main"."trips.v2" WHERE "fare" > 10"#;
+		let page = conn.fetch(sql, 0, 50, None).unwrap();
+		assert_eq!(page.rows, [[Value::Integer(0), Value::Real(12.5)], [
+			Value::Integer(2),
+			Value::Real(40.25)
+		],]);
+		assert_eq!(conn.count(sql).unwrap(), 2);
 	}
 
 	#[test]

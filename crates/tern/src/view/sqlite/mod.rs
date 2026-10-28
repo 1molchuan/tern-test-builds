@@ -2622,16 +2622,21 @@ fn database_exts(settings: &SqliteSettings) -> Vec<String> {
 		.collect()
 }
 
-/// [`filters`] without projects (where a database is written).
+/// [`filters`] without projects and Parquet files (where a database is
+/// written).
 fn database_filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 	filters(settings)
 		.into_iter()
-		.filter(|f| !f.extensions.iter().any(|e| e == prefs::PROJECT_EXTENSION))
+		.filter(|f| {
+			!f.extensions
+				.iter()
+				.any(|e| e == prefs::PROJECT_EXTENSION || e == prefs::PARQUET_EXTENSION)
+		})
 		.collect()
 }
 
 /// The database file types the dialogs offer (the settings' DB file
-/// extensions), then all files.
+/// extensions), Parquet files, projects, then all files.
 fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 	let mut filters: Vec<FileFilter> = settings
 		.file_types
@@ -2642,6 +2647,10 @@ fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 		})
 		.filter(|f| !f.extensions.is_empty())
 		.collect();
+	filters.push(FileFilter {
+		name:       format!("Parquet files (*.{})", prefs::PARQUET_EXTENSION),
+		extensions: vec![String::from(prefs::PARQUET_EXTENSION)],
+	});
 	filters.push(FileFilter {
 		name:       format!("SQLite project files (*.{})", prefs::PROJECT_EXTENSION),
 		extensions: vec![String::from(prefs::PROJECT_EXTENSION)],
@@ -2705,6 +2714,7 @@ pub fn open_dialog(app: &mut Tern, read_only: bool) {
 	let host = app.session.current_host();
 	let settings = &app.session.settings.sqlite;
 	let mut exts = database_exts(settings);
+	exts.push(String::from(prefs::PARQUET_EXTENSION));
 	exts.push(String::from(prefs::PROJECT_EXTENSION));
 	let ask = PathAsk {
 		host,

@@ -2,9 +2,10 @@
 //! to a database, without a UI.
 //!
 //! - [`conn::Conn`] owns one SQLite connection: opening (read-only, new, in
-//!   memory), attaching, the savepoints every edit happens in (write, revert,
-//!   undo), pragmas, record edits, extensions, the `REGEXP` function and the
-//!   log of every statement it runs.
+//!   memory, or a Parquet file as a `parquet` table in memory, a module every
+//!   connection has, see `stencil-parquet`), attaching, the savepoints every
+//!   edit happens in (write, revert, undo), pragmas, record edits, extensions,
+//!   the `REGEXP` function and the log of every statement it runs.
 //! - [`ops`] is what a view asks of its engine, as data: [`ops::Op`]s in,
 //!   [`ops::Event`]s out, under tickets, through an [`ops::Engine`]; it builds
 //!   on every target, the engine itself natively.

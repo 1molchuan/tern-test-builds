@@ -706,6 +706,9 @@ pub fn associations() -> stencil_window::Associations {
 				"application/vnd.sqlite3",
 				"application/x-sqlite3",
 			]),
+			kind("Parquet file", FileRole::Viewer, &[crate::settings::sqlite::PARQUET_EXTENSION], &[
+				"application/vnd.apache.parquet",
+			]),
 			kind("SQLite project", FileRole::Editor, &["sqbpro"], &["application/x-sqbpro"]),
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
 		],
