@@ -255,6 +255,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			view.follow = end;
 		}
 	});
+	super::links(ui, r.log, Some(id));
 	CarlyView {
 		root:   r.root,
 		log:    r.log,

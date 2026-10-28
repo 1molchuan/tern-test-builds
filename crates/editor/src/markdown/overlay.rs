@@ -302,12 +302,15 @@ fn sync_preedit<A: 'static>(
 		_ => dom,
 	};
 	let size = ui.node(host).style.computed.font_size();
+	// Window px (the caret, the column, the computed font size) written
+	// under a zoomed column (Tern's `--tn-zoom`) would be zoomed again.
+	let z = ui.current_zoom(ed.col);
 	ui.style(el)
-		.set(P::Left, at.x - col.x)
-		.set(P::Top, at.y - col.y)
-		.set(P::Height, at.h)
-		.set(P::LineHeight, at.h)
-		.set(P::FontSize, size);
+		.set(P::Left, (at.x - col.x) / z)
+		.set(P::Top, (at.y - col.y) / z)
+		.set(P::Height, at.h / z)
+		.set(P::LineHeight, at.h / z)
+		.set(P::FontSize, size / z);
 	ui.flush();
 	let r = paint::client_rect(ui, el);
 	Some(gfx::Rect::new(r.x + r.w, at.y, 0.0, at.h))

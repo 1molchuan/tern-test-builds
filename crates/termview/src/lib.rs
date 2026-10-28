@@ -39,8 +39,10 @@
 //! the wheel scrolls the scrollback or sends arrows to full-screen programs. A
 //! finger (or a pen where pens touch the screen,
 //! [`Document::direct`](stencil_ui::Document::direct)) never
-//! selects: its pan scrolls like the wheel (the content follows it), a tap
-//! clicks in a mouse-tracking program, a long press opens the menu.
+//! selects cells: its pan scrolls like the wheel (the content follows it), a
+//! tap clicks in a mouse-tracking program, a long press opens the menu (on a
+//! surface's text it selects a word instead, and the finger's moves extend
+//! that selection rather than scroll).
 //!
 //! Profiling separates `grid_fit`, `grid_update`, `grid_paint` and
 //! `grid_images`; image uploads and evictions are debug diagnostics. No
@@ -82,8 +84,9 @@
 //!
 //! Each frame the app calls [`Grid::tick`] (blinks the cursor, reports
 //! focus) with its other writes, then once the frame is laid out
-//! [`Grid::fit`] (sizes the terminal to the element) and, when it or a
-//! surface block's height moved ([`Grid::laid_out`]), [`Grid::draw`]; after
+//! [`Grid::fit`] (finds the terminal's size for the element, which the app
+//! gives it with [`Resize::apply`]) and, when it or a surface block's
+//! height moved ([`Grid::laid_out`]), [`Grid::draw`]; after
 //! new output too. A draw reads sizes as last laid out and forces no style
 //! or layout pass of its own.
 //!
@@ -247,6 +250,39 @@ const BAR_INSET: f32 = 2.0;
 /// Largest share of the pane [`Grid::set_aside`] reserves.
 pub const ASIDE_SHARE: f32 = 0.6;
 
+/// What [`Grid::fit`] found: the size its terminal must take and whether
+/// the grid must draw again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Fit {
+	/// The terminal's new size; `None` when it has it already.
+	pub resize: Option<Resize>,
+	/// Whether the grid must draw again, once the terminal took the size.
+	pub draw:   bool,
+}
+
+/// A size [`Grid::fit`] found for its terminal, kept apart from the grid so
+/// a host can resize several terminals at once (on any thread).
+#[derive(Clone, Copy, Debug)]
+pub struct Resize {
+	cols: u16,
+	rows: u16,
+	cell: CellSize,
+	/// Whether the program hears of it now: a shell at its prompt waits for
+	/// the size to hold ([`PROMPT_HOLD_MS`]).
+	tell: bool,
+}
+
+impl Resize {
+	/// Resizes `term`, rewrapping its screen.
+	pub fn apply(self, term: &mut Terminal) {
+		if self.tell {
+			term.resize_pixels(self.cols, self.rows, self.cell);
+		} else {
+			term.reflow_pixels(self.cols, self.rows, self.cell);
+		}
+	}
+}
+
 /// The app document hosting grids: gives the grid's handlers the grid and
 /// its terminal by id, and receives what only the app can do (menus,
 /// typing and selection bookkeeping, opening URLs).
@@ -290,7 +326,8 @@ pub trait TermHost: HasUi + Sized + 'static {
 
 	/// Pastes `text` into grid `id`'s program, bracketed when it asked: a
 	/// paste into the grid's input, or an input method committing several
-	/// characters at once. Hosts may rewrite or confirm it first (Tern:
+	/// characters with a line break or control character at once. Hosts may
+	/// rewrite or confirm it first (Tern:
 	/// kitty's `paste_actions`).
 	fn grid_paste(&mut self, id: u64, text: &str) {
 		if let Some(GridMut { ui, grid, term: Some(term) }) = self.grid(id) {
@@ -627,6 +664,9 @@ pub struct Grid {
 	wheel:         f32,
 	/// Discrete wheel travel easing toward its destination.
 	motion:        WheelScroll,
+	/// [`Self::motion`] heads for the content's end: output arriving while
+	/// it glides moves its destination along, so it lands tail-locked.
+	wheel_end:     bool,
 	/// This frame uses pixel positions, including partial grid rows.
 	pixels:        bool,
 	/// Some shown run has blinking text (SGR 5).
@@ -699,6 +739,10 @@ pub struct Grid {
 	/// The focused surface editor sits in the dock (the program's
 	/// composer): a plain Return in it sends, so it re-locks the tail.
 	composer:      bool,
+	/// The focused surface editor's caret element outside the dock (a field
+	/// in a block): typing into it keeps the view on it, not at the live
+	/// end ([`Grid::send_typed`]).
+	field:         Option<NodeId>,
 	/// The IME composition as last drawn: inline at the terminal cursor
 	/// ([`compose`]); at a surface caret the host draws it in the editor
 	/// ([`Grid::composition`]).
@@ -1461,9 +1505,16 @@ impl Grid {
 	/// Puts the IME field at a focused surface editor's caret element, or
 	/// back at the terminal cursor with `None`. A caret inside the dock
 	/// marks that editor as the composer: sending from it (a plain Return)
-	/// follows the live end again.
+	/// follows the live end again, and the field takes prose there (its
+	/// `spellcheck` on: the host's text system corrects words, as in a chat
+	/// app's message field) where the cells take commands.
 	pub fn set_caret<A: 'static>(&mut self, ui: &mut Ui<A>, caret: Option<NodeId>) {
-		self.composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
+		let composer = caret.is_some_and(|c| ui.ancestors(c).any(|a| a == self.dock));
+		if self.composer != composer {
+			ui.set_attr(self.input, "spellcheck", if composer { "true" } else { "false" });
+		}
+		self.composer = composer;
+		self.field = caret.filter(|_| !composer);
 		self.follow_composer(ui, caret.filter(|_| self.composer));
 		// Mapped back into the cells' own px: a transform carrying the whole
 		// pane (a picture in picture moving and tilting) leaves it alone, so
@@ -1685,14 +1736,15 @@ impl Grid {
 
 	/// Measures the cell when the font size or face ([`Face`]: the computed
 	/// `font-family` and `font-weight`, `--tv-font` and `--tv-weight`)
-	/// changed and resizes `term` to the columns and rows that fit the
-	/// element (telling the program the cell's pixel size); true when it
-	/// must draw again: the grid size changed, the element's or the dock's
-	/// height while surface blocks
+	/// changed and finds the columns and rows that fit the element: the
+	/// [`Resize`] the host gives `term` (telling the program the cell's pixel
+	/// size) before drawing, and whether the grid must draw again: the grid
+	/// size changed, the element's or the dock's height while surface blocks
 	/// show (the content ends above the dock on its bottom edge, so it
 	/// follows a dock growing or shrinking frame by frame, a composer
 	/// folding), or the element's height under a shown scrollbar (its
-	/// track).
+	/// track). The resize is the host's so it can resize several grids'
+	/// terminals at once: each rewraps its whole scrollback.
 	///
 	/// A shell waiting at its prompt
 	/// ([`stencil_term::Screen::redraws_prompt`]) hears of the size only
@@ -1707,7 +1759,7 @@ impl Grid {
 	/// flushes only what is still pending), so a grid whose element, font
 	/// and dock are as they were finds nothing to do without another style
 	/// or layout pass.
-	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) -> bool {
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, term: &Terminal) -> Fit {
 		let _span = tracing::trace_span!("grid_fit", id = self.id).entered();
 		let font = self.font;
 		// The flush resolves the probe wherever the grid shows; where it does
@@ -1721,7 +1773,7 @@ impl Grid {
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w <= 0.0 {
-				return false;
+				return Fit::default();
 			}
 			self.face = Some(Face::of(&ui.node(self.probe).style.computed));
 			self.metrics = Some(Metrics { font, w, h });
@@ -1732,13 +1784,13 @@ impl Grid {
 			self.seen = None;
 		}
 		let Some(m) = self.metrics else {
-			return false;
+			return Fit::default();
 		};
 		// The layout box, before transforms: a grid moved or scaled by a
 		// transform (a host's peek or zoom animation) never reflows.
 		let [w, h] = ui.box_size(self.root);
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
-			return false;
+			return Fit::default();
 		};
 		let redocked = self
 			.docked
@@ -1750,28 +1802,31 @@ impl Grid {
 			((grown || redocked) && !self.blocks.is_empty()) || (grown && self.bar_geo.is_some());
 		self.box_h = h;
 		let screen = term.screen();
+		// In device pixels, as kitty reports them: programs size images
+		// from them, and a Retina display's would be drawn from half
+		// as many pixels as it has. The pictures scale back by the cell
+		// ([`images`]).
+		let scale = ui.scale;
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
 			reason = "cell sizes are small positive pixel counts"
 		)]
-		let cell = CellSize::new(m.w.round() as u32, m.h.round() as u32);
+		let cell = CellSize::new((m.w * scale).round() as u32, (m.h * scale).round() as u32);
 		let changed = (cols, rows) != (screen.cols(), screen.rows()) || screen.cell_size() != cell;
 		if !changed && !term.size_untold() {
-			return moved;
+			return Fit { resize: None, draw: moved };
 		}
 		if changed {
 			self.sized = ui.now;
 		}
 		let due = self.sized + PROMPT_HOLD_MS;
-		if screen.redraws_prompt() && ui.now < due {
-			term.reflow_pixels(cols, rows, cell);
+		let tell = !(screen.redraws_prompt() && ui.now < due);
+		if !tell {
 			// The frame at `due` tells the shell.
 			ui.wake_at(due);
-		} else {
-			term.resize_pixels(cols, rows, cell);
 		}
-		changed || moved
+		Fit { resize: Some(Resize { cols, rows, cell, tell }), draw: changed || moved }
 	}
 
 	/// Lays the content out (rows and surface blocks), keeps the scroll
@@ -2584,14 +2639,66 @@ impl Grid {
 		self.spot = None;
 	}
 
-	/// Tail-locks the view for keys or text the user sends the program, so
-	/// the prompt and what was typed show, as in every terminal; not while
-	/// the docked composer has the keys (the dock is always in view, and
-	/// only sending from it follows).
-	const fn follow_typing(&mut self) {
-		if !self.composer {
+	/// Whether keys or text the user sends the program tail-lock the view,
+	/// so the prompt and what was typed show, as in every terminal: not
+	/// while a surface editor has the keys. The docked composer is always
+	/// in view, and only `sending` from it (a plain Return) follows, as in
+	/// a chat; a field in a block keeps the view on it.
+	const fn follows_typing(&self, sending: bool) -> bool {
+		self.field.is_none() && (!self.composer || sending)
+	}
+
+	/// Sends keys or text the user typed (`sending`: a plain Return) to the
+	/// program through `send`: the view follows the live end
+	/// ([`Grid::follows_typing`]), or keeps its place, taking back the
+	/// terminal's return to the live end for any input
+	/// ([`Terminal::write`]), and scrolls a field's caret scrolled out of
+	/// view back into it.
+	fn send_typed<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		term: &mut Terminal,
+		sending: bool,
+		send: impl FnOnce(&mut Terminal),
+	) {
+		if self.follows_typing(sending) {
 			self.follow();
+			send(term);
+			return;
 		}
+		let was = i64::try_from(term.screen().display_offset()).unwrap_or(0);
+		send(term);
+		let offset = i64::try_from(term.screen().display_offset()).unwrap_or(0);
+		if was != offset {
+			term.scroll(i32::try_from(was - offset).unwrap_or(0));
+		}
+		self.reveal_field(ui, term);
+	}
+
+	/// Scrolls the focused field's caret in a block ([`Grid::set_caret`])
+	/// into view by as little as it takes, while it is out of view.
+	fn reveal_field<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal) {
+		let Some(caret) = self.field.filter(|&c| ui.contains(c)) else {
+			return;
+		};
+		let Some((key, el)) = self
+			.blocks
+			.iter()
+			.find(|b| ui.ancestors(caret).any(|a| a == b.el))
+			.map(|b| (b.key, b.el))
+		else {
+			return;
+		};
+		let Some(y) = self.block_y(key) else {
+			return;
+		};
+		let (at, origin) = (ui.rect(caret), ui.rect(el));
+		let top = at.y - origin.y;
+		let caret_y = y + f64::from(top);
+		if caret_y >= self.scroll && caret_y + f64::from(at.h) <= self.scroll + self.view_h {
+			return;
+		}
+		self.reveal(ui, term, Target::Block { key, top, h: at.h }, Align::Nearest);
 	}
 
 	/// Back to the live end for text the host sends the program for the
@@ -2605,14 +2712,13 @@ impl Grid {
 
 	/// Sends `bytes` the host's keymap binds to a key the user pressed (Tern's
 	/// `text:` bindings: ⌘⌫ as `^U`), as a typed key goes: the view follows
-	/// the live end, the echo predictor takes them as a keystroke it can't
-	/// guess, and the cursor stops blinking.
+	/// the live end ([`Grid::send_typed`]), the echo predictor takes them as
+	/// a keystroke it can't guess, and the cursor stops blinking.
 	pub fn type_bytes<A: 'static>(&mut self, ui: &mut Ui<A>, term: &mut Terminal, bytes: &[u8]) {
-		self.follow_typing();
 		self
 			.predict
 			.key(predict::Stroke::Other, term.screen(), ui.now);
-		term.write(bytes);
+		self.send_typed(ui, term, false, |term| term.write(bytes));
 		self.epoch = ui.now;
 		self.draw(ui, term);
 		self.blink(ui, false);
@@ -3204,11 +3310,19 @@ impl Grid {
 			return;
 		}
 		let animate = self.options.smooth_scroll && !ui.reduced_motion;
+		let end = self.tail();
+		if self.wheel_end {
+			// Wheeled to the end: the end output moved on since is the goal,
+			// or the glide would stop short of it and no longer follow.
+			let to = self.motion.target(self.scroll, f64::INFINITY);
+			if end > to {
+				self.motion.push(end - to, ui.now, self.scroll, end);
+			}
+		}
 		let delta = self.motion.step(ui.now, animate);
 		if delta == 0.0 {
 			return;
 		}
-		let end = self.tail();
 		let target = (self.scroll + delta).clamp(0.0, end);
 		if target == 0.0 || target == end {
 			self.motion.clear();
@@ -3330,8 +3444,10 @@ impl Grid {
 				.clamp(0.0, f32::from(n.saturating_sub(1))) as u16
 		};
 		let (dx, dy) = (x - origin.x, y - origin.y);
+		// In device pixels, as the cell size programs are told ([`Grid::fit`]).
+		let scale = ui.scale;
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
-		let px = (dx.max(0.0) as u32, dy.max(0.0) as u32);
+		let px = ((dx.max(0.0) * scale) as u32, (dy.max(0.0) * scale) as u32);
 		let col = clamp(dx, m.w, screen.cols());
 		if !self.layout.segmented() && !self.pixels {
 			return Some(((clamp(dy, m.h, screen.rows()), col), px));
@@ -3483,15 +3599,12 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 		},
 		Press::Send(key, mods) => {
 			if let Some(term) = term.as_deref_mut() {
+				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
 				// A plain Return follows the live end even from the
 				// composer: sending brings the reply into view, like a chat.
-				if key == TermKey::Enter && mods == Mods::EMPTY {
-					grid.follow();
-				} else {
-					grid.follow_typing();
-				}
-				grid.predict.key(stroke(key, mods), term.screen(), ui.now);
-				send_key(term, key, mods, pressed.us_char());
+				let sending = key == TermKey::Enter && mods == Mods::EMPTY;
+				let base = pressed.us_char();
+				grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
 			}
 		},
 		Press::Page(dir) => {
@@ -3523,9 +3636,22 @@ fn keydown<A: TermHost>(app: &mut A, id: u64, ev: &mut Event) {
 	}
 }
 
-/// The input's `input`: writes what the text input committed (one
-/// character typed as is, more — a paste or an IME commit — as a paste) and
-/// empties it.
+/// Whether text the input committed goes to the program as a paste
+/// ([`TermHost::grid_paste`]) rather than as typed: several characters
+/// holding a line break or another control character, which a program
+/// could run as keys. Anything else is typing, an input method's committed
+/// word or dictated sentence too, written at once and so in order with the
+/// keys around it: a paste may reach the program later (one that reads
+/// pastes itself asks for the text first), and a space typed after a word
+/// would land before it.
+fn commits_as_paste(text: &str) -> bool {
+	let mut chars = text.chars();
+	chars.next().is_some() && chars.next().is_some() && text.contains(char::is_control)
+}
+
+/// The input's `input`: writes what the text input committed (typed text
+/// as is, several characters with a line break or control character as a
+/// paste, [`commits_as_paste`]) and empties it.
 fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	let text = {
 		let Some(GridMut { ui, .. }) = app.grid(id) else {
@@ -3554,11 +3680,10 @@ fn input<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				_ => predict::Stroke::Other,
 			};
 			grid.predict.key(typed, term.screen(), ui.now);
-			if typed == predict::Stroke::Other {
+			if commits_as_paste(&text) {
 				pasted = true;
 			} else {
-				grid.follow_typing();
-				term.write(text.as_bytes());
+				grid.send_typed(ui, term, false, |term| term.write(text.as_bytes()));
 				grid.draw(ui, term);
 			}
 		}
@@ -3867,6 +3992,10 @@ fn pointermove<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 	};
 	url_hover(ui, grid, term, ev, plain);
 	if let Some(touch) = &mut grid.touch {
+		// A finger that long-pressed surface text extends that selection.
+		if ui.input.selecting_text() {
+			return;
+		}
 		let dy = touch.y - ev.y;
 		touch.y = ev.y;
 		#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
@@ -3951,8 +4080,11 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 		let marker = grid.marker.take();
 		let dragged = grid.press.take().is_some();
 		let surface = std::mem::take(&mut grid.surface_press);
+		// Surface text the press selected (a drag, or a finger's long press:
+		// no tap).
+		let surface_selected = surface && !stencil_ui::input::selection_text(ui).is_empty();
 		let touch = grid.touch.take();
-		let tap = touch.is_some_and(|t| !t.panned);
+		let tap = touch.is_some_and(|t| !t.panned) && !surface_selected;
 		grid.pointer = None;
 		// A pan the finger flicked off coasts on.
 		if let Some(t) = touch.filter(|t| t.panned)
@@ -3990,8 +4122,7 @@ fn pointerup<A: TermHost>(app: &mut A, id: u64, ev: &Event) {
 				.as_deref()
 				.and_then(|t| t.screen().selection_text())
 				.is_some_and(|t| !t.is_empty());
-		let selected =
-			drag_selected || (surface && !stencil_ui::input::selection_text(ui).is_empty());
+		let selected = drag_selected || surface_selected;
 		let link = link.filter(|_| !drag_selected && ev.button == PointerButton::Primary);
 		// Released on the row it pressed, as a click.
 		let marker = marker.filter(|&row| {
@@ -4349,6 +4480,7 @@ fn wheel_scrollback<A: TermHost>(
 			grid
 				.motion
 				.push(f64::from(travel), ui.now, grid.scroll, max);
+			grid.wheel_end = travel > 0.0 && grid.motion.target(grid.scroll, max) >= max - 0.5;
 			grid.show_bar(ui);
 		}
 		return true;
@@ -4671,6 +4803,56 @@ mod tests {
 	}
 
 	#[test]
+	fn typing_into_a_field_in_the_content_keeps_the_view_where_it_is() {
+		let mut ui = Ui::<BarApp>::new();
+		ui.add_compiled(&SHEET);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		let body = ui.body();
+		let mut grid = Grid::mount(&mut ui, body, 1);
+		ui.set_style(grid.root(), "width:800px;height:600px");
+		grid.set_options(&mut ui, Options { smooth_scroll: true, ..Options::default() });
+		grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Box::new(Silent), &inbox);
+		let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+		let prompt = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07");
+		for n in 0..3 {
+			inbox.push(format!("{prompt}cmd{n}\r\n\x1b]133;C\x07").as_bytes());
+			for i in 0..30 {
+				inbox.push(format!("out{n}-{i}\r\n").as_bytes());
+			}
+			inbox.push(b"\x1b]133;D;0\x07");
+		}
+		inbox.push(prompt.as_bytes());
+		let frame = |ui: &mut Ui<BarApp>, grid: &mut Grid, term: &mut Terminal| {
+			term.pump();
+			grid.draw(ui, term);
+			ui.update(0.0);
+			grid.draw(ui, term);
+		};
+		frame(&mut ui, &mut grid, &mut term);
+		assert!(grid.layout.segmented(), "laid out around the bars");
+		assert!(grid.scroll_to_prompt(&mut ui, &mut term, -1));
+		frame(&mut ui, &mut grid, &mut term);
+		frame(&mut ui, &mut grid, &mut term);
+		let back = term.screen().display_offset();
+		assert!(back > 0, "scrolled back");
+		// A focused surface editor outside the dock has the keys (a field
+		// in a block): what is typed into it leaves the view where it is.
+		let field = grid.root();
+		grid.set_caret(&mut ui, Some(field));
+		grid.type_bytes(&mut ui, &mut term, b"1");
+		frame(&mut ui, &mut grid, &mut term);
+		frame(&mut ui, &mut grid, &mut term);
+		assert_eq!(term.screen().display_offset(), back, "the view stayed");
+		// At the terminal cursor typing follows the live end.
+		grid.set_caret(&mut ui, None);
+		grid.type_bytes(&mut ui, &mut term, b"2");
+		frame(&mut ui, &mut grid, &mut term);
+		assert_eq!(term.screen().display_offset(), 0, "back at the live end");
+	}
+
+	#[test]
 	fn pointer_option_picks_the_cells_cursor_and_links_keep_the_hand() {
 		use stencil_ui::css::Keyword;
 		let mut ui = Ui::<BarApp>::new();
@@ -4737,6 +4919,18 @@ mod tests {
 		assert_eq!(grid_size(10.0, 10.0, m, pad), Some((2, 1)));
 		// Less padding fits more.
 		assert_eq!(grid_size(w, h, m, (10.0, 4.0)), Some((81, 24)));
+	}
+
+	#[test]
+	fn committed_words_are_typed_and_only_line_breaks_paste() {
+		// An input method's word, CJK text or a dictated sentence is typing,
+		// in order with the keys after it.
+		assert!(!commits_as_paste("this"));
+		assert!(!commits_as_paste("你好"));
+		assert!(!commits_as_paste("hello there, world"));
+		assert!(!commits_as_paste("\n"), "one key is typed as it is");
+		assert!(commits_as_paste("ls\nrm -rf x"));
+		assert!(commits_as_paste("a\tb"));
 	}
 
 	/// A pane read inside a flow surface's block: the block's view lays out

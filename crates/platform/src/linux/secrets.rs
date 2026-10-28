@@ -1,27 +1,24 @@
-//! Secure storage in the Secret Service (GNOME Keyring, `KWallet`) through
-//! libsecret's `secret-tool`: items with the attributes `service` and
-//! `account`, labeled with the service.
+//! Secure storage in the Secret Service (GNOME Keyring, `KWallet`), spoken
+//! to directly over the D-Bus session bus: items with the attributes
+//! `service` and `account`, labeled with the service, created in the
+//! default keyring. The secrets travel over the user's own bus socket in a
+//! `plain` session, opened once per process (again after a failed call: a
+//! restarted keyring daemon forgets it).
 //!
-//! Secrets are stored hex-encoded behind [`MARKER`] (the tool reads and
-//! writes text); an item without the marker, stored by something else, is
-//! returned as its raw bytes.
+//! Secrets are stored as text, hex-encoded behind [`MARKER`], as earlier
+//! versions stored them through libsecret's `secret-tool`; an item without
+//! the marker, stored by something else, is returned as its raw bytes.
 //!
-//! `secret-tool lookup` exits 1 without a word both when nothing matches and
-//! when the matching item's keyring stayed locked (its unlock prompt
-//! dismissed or never shown), so [`get`] asks `secret-tool search`, which
-//! lists locked items without prompting, which of the two it was: a locked
-//! item is [`HostError::Locked`], not missing.
+//! A locked item, or the default keyring when storing, is unlocked through
+//! the service's prompt (the keyring's password dialog), which may take
+//! [`PROMPT_TIMEOUT`]; dismissed or left unanswered, the call is
+//! [`HostError::Locked`]: the item exists.
 //!
-//! A run of the tool that takes longer than [`TIMEOUT`] is killed and fails,
-//! and so does every later call in the process without running it: an
-//! activatable Secret Service that never claims its bus name (`KWallet` with
-//! its Secret Service API off, a crashing keyring daemon) otherwise holds
-//! every call for D-Bus's 25-second timeout, once per round trip. Once the
-//! service answered in the process, a `lookup` or `store` (either can wait
-//! on an unlock prompt) gets [`PROMPT_TIMEOUT`] instead, and outliving it is
-//! [`HostError::Locked`] alone: nobody unlocked the keyring in time. Until
-//! then [`get`] asks with `search` first, so a prompt never runs against
-//! the short limit.
+//! A call the service does not answer within [`TIMEOUT`] fails, and so does
+//! every later call in the process without making it: an activatable Secret
+//! Service that never claims its bus name (`KWallet` with its Secret Service
+//! API off, a crashing keyring daemon) otherwise holds every call for
+//! D-Bus's 25-second timeout. No Secret Service on the bus fails at once.
 //!
 //! [`encrypt`] seals with AES-256-GCM under a random 32-byte key kept as the
 //! secret of account [`KEY_ACCOUNT`] under the service (created by the
@@ -31,8 +28,6 @@
 
 use std::{
 	collections::HashMap,
-	io::{Read, Write},
-	process::{Command, Stdio},
 	sync::{
 		LazyLock,
 		atomic::{AtomicBool, Ordering},
@@ -47,6 +42,13 @@ use aes_gcm::{
 use parking_lot::Mutex;
 use stencil_encoding::hex;
 use stencil_thread::{Builder, Qos};
+use zbus::{
+	MatchRule,
+	blocking::{Connection, MessageIterator, connection::Builder as BusBuilder},
+	export::serde::Serialize,
+	message::Type as MessageType,
+	zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue, Value},
+};
 
 use crate::HostError;
 
@@ -64,24 +66,45 @@ const TAG_LEN: usize = 16;
 const OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 /// What [`decrypt`] reports for input [`encrypt`] did not produce.
 const FOREIGN: &str = "not encrypted by this app";
-/// How long one `secret-tool` run may take before the Secret Service
-/// answered in this process, or when it cannot prompt: well past a
+/// How long one call to the Secret Service may take: well past a
 /// responsive service's answer, short of D-Bus's 25-second timeout an
 /// unresponsive service costs per round trip.
 const TIMEOUT: Duration = Duration::from_secs(15);
-/// How long a `lookup` or `store` may take once the service answered in
-/// this process: time to notice its unlock prompt and type the keyring's
-/// password.
+/// How long an unlock prompt may stay unanswered: time to notice it and
+/// type the keyring's password.
 const PROMPT_TIMEOUT: Duration = Duration::from_mins(2);
 
-/// A `secret-tool` run outlived [`TIMEOUT`]: the Secret Service does not
-/// answer, so later calls fail at once.
+/// The Secret Service's bus name.
+const SECRETS: &str = "org.freedesktop.secrets";
+/// The service's object.
+const SERVICE_PATH: &str = "/org/freedesktop/secrets";
+/// The service's interface.
+const SERVICE: &str = "org.freedesktop.Secret.Service";
+/// A collection's (keyring's) interface.
+const COLLECTION: &str = "org.freedesktop.Secret.Collection";
+/// An item's interface.
+const ITEM: &str = "org.freedesktop.Secret.Item";
+/// A prompt's interface.
+const PROMPT: &str = "org.freedesktop.Secret.Prompt";
+/// The path the service answers for no object: no prompt needed, no
+/// collection by that alias.
+const NO_OBJECT: &str = "/";
+/// The content type of what this host stores.
+const CONTENT_TYPE: &str = "text/plain";
+/// Why the store fails without a Secret Service.
+const NO_SERVICE: &str = "no Secret Service (GNOME Keyring, KWallet) answers on the session D-Bus";
+
+/// A call outlived [`TIMEOUT`]: the Secret Service does not answer, so
+/// later calls fail at once.
 static UNRESPONSIVE: AtomicBool = AtomicBool::new(false);
 
-/// The Secret Service answered a `secret-tool` run in this process: a later
-/// slow `lookup` or `store` waits on its unlock prompt, not on a service
-/// that never answers.
-static ANSWERED: AtomicBool = AtomicBool::new(false);
+/// The connection to the Secret Service and its session, once opened;
+/// dropped after a failed call.
+static BUS: LazyLock<Mutex<Option<Bus>>> = LazyLock::new(Mutex::default);
+
+/// A secret as the service sends it: the session, its parameters (none in
+/// a `plain` session), the value and its content type.
+type Secret = (OwnedObjectPath, Vec<u8>, Vec<u8>, String);
 
 /// An AES-256 key.
 type Key = [u8; 32];
@@ -91,114 +114,230 @@ type Key = [u8; 32];
 /// concurrent first uses create one key.
 static KEYS: LazyLock<Mutex<HashMap<String, Key>>> = LazyLock::new(Mutex::default);
 
-/// Runs `secret-tool` with `args`, feeding it `input`: its exit status and
-/// output, within [`TIMEOUT`] (or [`PROMPT_TIMEOUT`]).
-fn secret_tool(args: &[&str], input: Option<&[u8]>) -> Result<(bool, Vec<u8>, String), HostError> {
-	let unresponsive = || {
-		HostError::Failed(format!(
-			"secret-tool: the Secret Service did not answer within {} s",
-			TIMEOUT.as_secs()
-		))
-	};
-	let operation = args.first().copied().unwrap_or_default();
-	let _span = tracing::debug_span!("secret_tool", operation).entered();
-	if UNRESPONSIVE.load(Ordering::Relaxed) {
-		tracing::debug!("skipping secret-tool: the Secret Service did not answer before");
-		return Err(unresponsive());
+/// The session bus's connection to the Secret Service and the session the
+/// secrets travel in.
+#[derive(Clone)]
+struct Bus {
+	/// The connection, which keeps the session open.
+	conn:    Connection,
+	/// The `plain` session.
+	session: OwnedObjectPath,
+}
+
+impl Bus {
+	/// Calls the service's `method` of `iface` on `path`; its reply.
+	fn call<B, R>(&self, path: &str, iface: &str, method: &str, body: &B) -> Result<R, HostError>
+	where
+		B: Serialize + DynamicType,
+		R: for<'d> DynamicDeserialize<'d>,
+	{
+		self
+			.conn
+			.call_method(Some(SECRETS), path, Some(iface), method, body)
+			.and_then(|reply| reply.body().deserialize())
+			.map_err(|error| Self::failed(method, &error))
 	}
-	let started = std::time::Instant::now();
-	let mut child = Command::new("secret-tool")
-		.args(args)
-		.stdin(if input.is_some() {
-			Stdio::piped()
-		} else {
-			Stdio::null()
-		})
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped())
-		.spawn()
-		.map_err(|err| {
-			if err.kind() == std::io::ErrorKind::NotFound {
-				tracing::debug!("secret-tool is not installed");
-				HostError::Unsupported
-			} else {
-				tracing::warn!(error = %err, "cannot start secret-tool");
-				HostError::Failed(format!("secret-tool: {err}"))
-			}
-		})?;
-	// The pipes are fed and drained on a thread, so a tool that stops
-	// reading or writing never holds this one past the timeout.
-	let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-	let input = input.map(<[u8]>::to_vec);
-	let (tx, rx) = flume::unbounded();
-	let piped = Builder::new("stencil-secret-tool", Qos::User).spawn(move || {
-		let fed = match (input, stdin) {
-			(Some(input), Some(mut stdin)) => stdin.write_all(&input),
-			_ => Ok(()),
-		};
-		let (mut out, mut err) = (Vec::new(), Vec::new());
-		let read = fed
-			.and_then(|()| stdout.map_or(Ok(0), |mut s| s.read_to_end(&mut out)))
-			.and_then(|_| stderr.map_or(Ok(0), |mut s| s.read_to_end(&mut err)));
-		let _ = tx.send(read.map(|_| (out, err)));
-	});
-	if let Err(err) = piped {
-		tracing::warn!(error = %err, "cannot start the secret-tool pipe thread");
-		let _ = child.kill();
-		let _ = child.wait();
-		return Err(HostError::Failed(format!("secret-tool: {err}")));
+
+	/// [`Bus::call`] for a method that answers nothing.
+	fn call_unit<B>(&self, path: &str, iface: &str, method: &str, body: &B) -> Result<(), HostError>
+	where
+		B: Serialize + DynamicType,
+	{
+		self
+			.conn
+			.call_method(Some(SECRETS), path, Some(iface), method, body)
+			.map(drop)
+			.map_err(|error| Self::failed(method, &error))
 	}
-	let prompts = ANSWERED.load(Ordering::Relaxed) && matches!(operation, "lookup" | "store");
-	let timeout = if prompts { PROMPT_TIMEOUT } else { TIMEOUT };
-	let Ok(piped) = rx.recv_timeout(timeout) else {
-		let _ = child.kill();
-		let _ = child.wait();
-		if prompts {
-			tracing::warn!(?timeout, "secret-tool timed out, the keyring was not unlocked");
-			return Err(HostError::Locked(format!(
-				"the keyring was not unlocked within {} s",
-				timeout.as_secs()
-			)));
-		}
-		tracing::warn!(?timeout, "secret-tool timed out, the service is unresponsive");
+
+	/// [`failure`] of `method`, dropping the connection so the next call
+	/// opens a session again.
+	fn failed(method: &str, error: &zbus::Error) -> HostError {
+		let failure = failure(method, error);
+		*BUS.lock() = None;
+		failure
+	}
+}
+
+/// The Secret Service did not answer within [`TIMEOUT`].
+fn unresponsive() -> HostError {
+	HostError::Failed(format!("the Secret Service did not answer within {} s", TIMEOUT.as_secs()))
+}
+
+/// What the Secret Service's failed `method` comes to: one it did not
+/// answer marks it unresponsive.
+fn failure(method: &str, error: &zbus::Error) -> HostError {
+	if let zbus::Error::InputOutput(io) = error
+		&& io.kind() == std::io::ErrorKind::TimedOut
+	{
+		tracing::warn!(method, timeout = ?TIMEOUT, "the Secret Service did not answer");
 		UNRESPONSIVE.store(true, Ordering::Relaxed);
+		return unresponsive();
+	}
+	if let zbus::Error::MethodError(name, ..) = error {
+		match name.as_str() {
+			"org.freedesktop.DBus.Error.ServiceUnknown" => {
+				tracing::debug!("no Secret Service on the session bus");
+				return HostError::Failed(String::from(NO_SERVICE));
+			},
+			"org.freedesktop.Secret.Error.IsLocked" => {
+				return HostError::Locked(String::from("the keyring holding it is locked"));
+			},
+			_ => {},
+		}
+	}
+	tracing::warn!(method, %error, "the Secret Service failed");
+	HostError::Failed(format!("the Secret Service failed ({method}): {error}"))
+}
+
+/// The connection to the Secret Service, opening it and its session the
+/// first time.
+fn bus() -> Result<Bus, HostError> {
+	if UNRESPONSIVE.load(Ordering::Relaxed) {
+		tracing::debug!("skipping the Secret Service: it did not answer before");
 		return Err(unresponsive());
+	}
+	let mut open = BUS.lock();
+	if let Some(bus) = &*open {
+		return Ok(bus.clone());
+	}
+	let _span = tracing::debug_span!("secret_service_open").entered();
+	let conn = BusBuilder::session()
+		.and_then(|builder| builder.method_timeout(TIMEOUT).build())
+		.map_err(|error| {
+			tracing::warn!(%error, "cannot reach the session D-Bus");
+			HostError::Failed(format!("cannot reach the session D-Bus: {error}"))
+		})?;
+	let plain = ("plain", Value::from(""));
+	let (_, session): (OwnedValue, OwnedObjectPath) = conn
+		.call_method(Some(SECRETS), SERVICE_PATH, Some(SERVICE), "OpenSession", &plain)
+		.and_then(|reply| reply.body().deserialize())
+		.map_err(|error| failure("OpenSession", &error))?;
+	let bus = Bus { conn, session };
+	*open = Some(bus.clone());
+	Ok(bus)
+}
+
+/// The items for `service` + `account`: the unlocked ones, then the locked.
+fn search(
+	bus: &Bus,
+	service: &str,
+	account: &str,
+) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), HostError> {
+	let attributes = HashMap::from([("service", service), ("account", account)]);
+	bus.call(SERVICE_PATH, SERVICE, "SearchItems", &(attributes,))
+}
+
+/// The first item for `service` + `account`, unlocked (through the
+/// service's prompt when its keyring is locked); `None` when there is none.
+fn unlocked_item(
+	bus: &Bus,
+	service: &str,
+	account: &str,
+) -> Result<Option<OwnedObjectPath>, HostError> {
+	let (unlocked, locked) = search(bus, service, account)?;
+	if let Some(item) = unlocked.into_iter().next() {
+		return Ok(Some(item));
+	}
+	let Some(item) = locked.into_iter().next() else {
+		return Ok(None);
 	};
-	ANSWERED.store(true, Ordering::Relaxed);
-	let status = child.wait();
-	let (out, err) = piped.map_err(|err| {
-		tracing::warn!(error = %err, "cannot talk to secret-tool");
-		HostError::Failed(format!("secret-tool: {err}"))
-	})?;
-	let status = status.map_err(|err| {
-		tracing::warn!(error = %err, "cannot wait for secret-tool");
-		HostError::Failed(format!("secret-tool: {err}"))
-	})?;
-	tracing::debug!(status = %status, elapsed = ?started.elapsed(), "secret-tool finished");
-	let error = String::from_utf8_lossy(&err).trim().to_owned();
-	Ok((status.success(), out, error))
+	unlock(bus, std::slice::from_ref(&item))?;
+	Ok(Some(item))
+}
+
+/// Unlocks `objects` (items or collections), through the service's prompt
+/// when it asks for one.
+fn unlock(bus: &Bus, objects: &[OwnedObjectPath]) -> Result<(), HostError> {
+	let (_, prompt): (Vec<OwnedObjectPath>, OwnedObjectPath) =
+		bus.call(SERVICE_PATH, SERVICE, "Unlock", &(objects,))?;
+	prompt_through(bus, &prompt)
+}
+
+/// Shows the service's prompt `prompt` (none at [`NO_OBJECT`]) and waits
+/// for its answer, at most [`PROMPT_TIMEOUT`].
+fn prompt_through(bus: &Bus, prompt: &OwnedObjectPath) -> Result<(), HostError> {
+	if prompt.as_str() == NO_OBJECT {
+		return Ok(());
+	}
+	// Watched before it shows, so its answer is never missed.
+	let watch = |error: zbus::Error| failure("Prompt", &error);
+	let rule = MatchRule::builder()
+		.msg_type(MessageType::Signal)
+		.interface(PROMPT)
+		.and_then(|rule| rule.member("Completed"))
+		.and_then(|rule| rule.path(prompt.as_str()))
+		.map_err(watch)?
+		.build();
+	let completed = MessageIterator::for_match_rule(rule, &bus.conn, Some(8)).map_err(watch)?;
+	let (tx, rx) = flume::bounded(1);
+	Builder::new("stencil-secret-prompt", Qos::User)
+		.spawn(move || {
+			for message in completed {
+				let Ok(message) = message else {
+					break;
+				};
+				if let Ok((dismissed, _)) = message.body().deserialize::<(bool, OwnedValue)>() {
+					let _ = tx.send(dismissed);
+					break;
+				}
+			}
+		})
+		.map_err(|error| {
+			tracing::warn!(%error, "cannot start the secret prompt thread");
+			HostError::Failed(format!("cannot wait for the keyring's prompt: {error}"))
+		})?;
+	bus.call_unit(prompt.as_str(), PROMPT, "Prompt", &("",))?;
+	match rx.recv_timeout(PROMPT_TIMEOUT) {
+		Ok(false) => Ok(()),
+		Ok(true) => Err(HostError::Locked(String::from("the keyring's prompt was dismissed"))),
+		Err(flume::RecvTimeoutError::Timeout) => {
+			tracing::warn!(timeout = ?PROMPT_TIMEOUT, "the keyring's prompt went unanswered");
+			// Takes the prompt down; its `Completed` ends the thread.
+			let _ = bus.call_unit(prompt.as_str(), PROMPT, "Dismiss", &());
+			Err(HostError::Locked(format!(
+				"the keyring was not unlocked within {} s",
+				PROMPT_TIMEOUT.as_secs()
+			)))
+		},
+		Err(flume::RecvTimeoutError::Disconnected) => {
+			Err(HostError::Failed(String::from("the connection to the Secret Service closed")))
+		},
+	}
+}
+
+/// The default keyring, created (through the service's prompt) when there
+/// is none.
+fn default_collection(bus: &Bus) -> Result<OwnedObjectPath, HostError> {
+	let alias = || bus.call::<_, OwnedObjectPath>(SERVICE_PATH, SERVICE, "ReadAlias", &("default",));
+	let collection = alias()?;
+	if collection.as_str() != NO_OBJECT {
+		return Ok(collection);
+	}
+	let properties =
+		HashMap::from([("org.freedesktop.Secret.Collection.Label", Value::from("Default keyring"))]);
+	let (collection, prompt): (OwnedObjectPath, OwnedObjectPath) =
+		bus.call(SERVICE_PATH, SERVICE, "CreateCollection", &(properties, "default"))?;
+	if collection.as_str() != NO_OBJECT {
+		return Ok(collection);
+	}
+	prompt_through(bus, &prompt)?;
+	let collection = alias()?;
+	if collection.as_str() == NO_OBJECT {
+		return Err(HostError::Failed(String::from("the Secret Service made no default keyring")));
+	}
+	Ok(collection)
 }
 
 /// The secret stored for `service` + `account`, `None` when there is none.
 pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
-	if !ANSWERED.load(Ordering::Relaxed) && !exists(service, account)? {
+	let bus = bus()?;
+	let Some(item) = unlocked_item(&bus, service, account)? else {
 		return Ok(None);
-	}
-	let (found, stored, error) =
-		secret_tool(&["lookup", "service", service, "account", account], None)?;
-	if !found {
-		if !error.is_empty() {
-			return Err(HostError::Failed(error));
-		}
-		// Nothing matches, or the item's keyring stayed locked.
-		return if exists(service, account)? {
-			Err(HostError::Locked(String::from("the keyring holding it is locked")))
-		} else {
-			Ok(None)
-		};
-	}
+	};
+	let (_, _, stored, _): Secret = bus.call(item.as_str(), ITEM, "GetSecret", &(&bus.session,))?;
 	Ok(Some(match stored.strip_prefix(MARKER.as_bytes()) {
-		// `secret-tool` may end what it prints with a newline.
+		// Text stored by hand (`secret-tool store`) may end with a newline.
 		Some(digits) => hex::decode(digits.trim_ascii()).ok_or_else(|| {
 			HostError::Failed(format!("the secret of {service}/{account} is corrupt"))
 		})?,
@@ -206,45 +345,42 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 	}))
 }
 
-/// Whether the Secret Service holds an item for `service` + `account`,
-/// locked or not, asked without prompting to unlock it.
-fn exists(service: &str, account: &str) -> Result<bool, HostError> {
-	let (listed, items, error) =
-		secret_tool(&["search", "service", service, "account", account], None)?;
-	if listed {
-		Ok(!items.is_empty())
-	} else {
-		Err(HostError::Failed(error))
-	}
-}
-
 /// Stores `secret` for `service` + `account`, replacing any.
 pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), HostError> {
 	let mut text = String::from(MARKER);
 	hex::encode_into(secret, &mut text);
-	let label = format!("--label={service}");
-	let (stored, _, error) = secret_tool(
-		&["store", &label, "service", service, "account", account],
-		Some(text.as_bytes()),
-	)?;
-	if stored {
-		Ok(())
-	} else {
-		Err(HostError::Failed(error))
+	let bus = bus()?;
+	let value = (&bus.session, Vec::<u8>::new(), text.as_bytes(), CONTENT_TYPE);
+	if let Some(item) = unlocked_item(&bus, service, account)? {
+		return bus.call_unit(item.as_str(), ITEM, "SetSecret", &(value,));
 	}
+	let collection = default_collection(&bus)?;
+	unlock(&bus, std::slice::from_ref(&collection))?;
+	let attributes = HashMap::from([("service", service), ("account", account)]);
+	let properties = HashMap::from([
+		("org.freedesktop.Secret.Item.Label", Value::from(service)),
+		("org.freedesktop.Secret.Item.Attributes", Value::from(attributes)),
+	]);
+	let (_, prompt): (OwnedObjectPath, OwnedObjectPath) =
+		bus.call(collection.as_str(), COLLECTION, "CreateItem", &(properties, value, true))?;
+	prompt_through(&bus, &prompt)
 }
 
 /// Deletes the secret for `service` + `account`; whether there was one.
 pub fn delete(service: &str, account: &str) -> Result<bool, HostError> {
-	let existed = get(service, account)?.is_some();
-	if existed {
-		let (cleared, _, error) =
-			secret_tool(&["clear", "service", service, "account", account], None)?;
-		if !cleared {
-			return Err(HostError::Failed(error));
-		}
+	let bus = bus()?;
+	let (unlocked, locked) = search(&bus, service, account)?;
+	if unlocked.is_empty() && locked.is_empty() {
+		return Ok(false);
 	}
-	Ok(existed)
+	if !locked.is_empty() {
+		unlock(&bus, &locked)?;
+	}
+	for item in unlocked.iter().chain(&locked) {
+		let prompt: OwnedObjectPath = bus.call(item.as_str(), ITEM, "Delete", &())?;
+		prompt_through(&bus, &prompt)?;
+	}
+	Ok(true)
 }
 
 /// `service`'s [`encrypt`] key, created when missing and `create`; `None`

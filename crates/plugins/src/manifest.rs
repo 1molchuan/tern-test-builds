@@ -195,6 +195,7 @@ impl Package {
 			window: m.window.is_some(),
 			status,
 			icon,
+			paused: Vec::new(),
 		}
 	}
 }

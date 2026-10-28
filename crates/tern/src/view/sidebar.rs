@@ -132,10 +132,14 @@ fn needed(app: &Tern) -> bool {
 }
 
 /// Whether the column, once out, stays out when the pointer leaves: it is
-/// [`needed`], ⌥'s tab numbers show in it, or the host popover or a menu
-/// (opened from it) is open.
+/// [`needed`], ⌥'s tab numbers show in it, or the host popover, a menu or
+/// the New tab button's block strip (opened from it) is open.
 fn held(app: &Tern) -> bool {
-	needed(app) || super::tabbar::numbers(app) || hosts::popover_open(app) || menus::is_open(app)
+	needed(app)
+		|| super::tabbar::numbers(app)
+		|| hosts::popover_open(app)
+		|| menus::is_open(app)
+		|| super::addstrip::is_open(app)
 }
 
 /// Follows ⌥'s tab numbers showing or going ([`super::tabbar::show_numbers`]):
@@ -217,6 +221,15 @@ pub fn sync(app: &mut Tern) {
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tabs-auto", auto);
 	app.ui.toggle_class(html, "tn-vt-out", out);
+	// Out, the column floats over the stage, where a web page (drawn above
+	// the document) would hide it: it cuts through pages while it auto-hides
+	// (sliding either way), and so does the head out with it in rail and
+	// studio (transparent while in, so cutting nothing then).
+	let side = app.regions.sidebar;
+	app.ui.set_attr(side, "data-web-hole", auto);
+	let head = matches!(super::shell::layout(app), Some(Layout::Rail | Layout::Studio));
+	let bar = super::tabbar::bar(app);
+	app.ui.set_attr(bar, "data-web-hole", auto && head && out);
 }
 
 /// Whether the auto-hidden column is out (automation state; `false` while

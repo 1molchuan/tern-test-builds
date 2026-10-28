@@ -107,6 +107,10 @@ message SurfaceEnv {
   // The window's system reads a 12-hour clock (`hour12` in the `hello`
   // reply); unset (an older window): 24-hour.
   bool hour12 = 6;
+  // Keep shell commands' long output whole: no budget in the scrollback,
+  // no folds (the "Fold long output" setting off); unset (an older
+  // window): fold.
+  bool whole_output = 7;
 }
 
 // A plugin block type a pane runs in place of a program (protocol 14).
@@ -429,10 +433,12 @@ message Request {
     uint64 id = 1;
     string exe = 2;
   }
-  // Reload every plugin; answered by `Reply.Plugins` carrying `id` (and
-  // broadcast with id 0).
+  // Reload every plugin, or only `plugin` when set; answered by
+  // `Reply.Plugins` carrying `id` (and broadcast with id 0). An older
+  // daemon ignores `plugin` and reloads them all.
   message PluginReload {
     uint64 id = 1;
+    string plugin = 2;
   }
   // An event from a lens block's native surface (fire-and-forget).
   message BlockEvent {
@@ -642,6 +648,9 @@ message ClientInfo {
   ClientKind kind = 3;
   // When it said hello, in milliseconds since the Unix epoch.
   uint64 since = 4;
+  // The window key it shows or scripts (empty: the first window), what
+  // `--window` takes; unset from daemons before it was told.
+  optional string window = 5;
 }
 
 // One pane in an inspection.
@@ -920,10 +929,12 @@ message Reply {
     bytes event = 2;
   }
   // The plugin catalog (JSON): the answer to `Request.PluginReload`, or
-  // with id 0 the broadcast after any reload.
+  // with id 0 the broadcast after any reload; `plugin` names the one
+  // plugin reloaded (empty: all of them).
   message Plugins {
     uint64 id = 1;
     string catalog = 2;
+    string plugin = 3;
   }
   // A lens block's native view after a block event (unset: none).
   message LensView {
@@ -1206,6 +1217,10 @@ message PaneState {
   // The omp it ran understands `--restore` (it set `omp_restore`), which a
   // restart relaunches it with.
   bool omp_restore = 19;
+  // The command line its shell was running (`OSC 133;C`), which a restart
+  // runs again at the new shell's first prompt when it is an interactive
+  // program safe to start again (an agent CLI, an editor, a monitor).
+  optional string command = 20;
 }
 
 // What the daemon keeps on disk so that a daemon started after it crashed

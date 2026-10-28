@@ -146,13 +146,13 @@
 		margin: 0 2px 0 6px;
 	}
 }
-/* the vertical tab column's foot: only rail, whose tab bar shrinks to the
-   column's head row with vertical tabs */
+/* the vertical tab column's foot: rail and studio, whose tab bar shrinks
+   to the column's head row with vertical tabs, too narrow for it */
 html.tn-update {
 	#sidebar .tn-up {
 		display: none;
 	}
-	&.lay-rail.tabs-v {
+	&.tabs-v:is(.lay-rail, .lay-studio) {
 		#tabbar .tn-up {
 			display: none;
 		}

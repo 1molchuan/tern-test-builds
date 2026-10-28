@@ -233,6 +233,14 @@ pub trait Link: Send {
 	fn answers_surfaces(&self) -> bool {
 		false
 	}
+	/// Whether the far end tells the program's live surface the size it
+	/// gives the program (TSP `resize`): a session daemon sizing a pane
+	/// several windows show by one of them. Its [`Terminal::remote`] window
+	/// then sends no `resize` events of its own
+	/// ([`Terminal::far_end_sizes_surfaces`]), so the program hears one width.
+	fn sizes_surfaces(&self) -> bool {
+		false
+	}
 }
 
 /// A program served nowhere: a test hands its [`Terminal::remote`] the
@@ -748,6 +756,14 @@ impl Terminal {
 	#[must_use]
 	pub const fn is_remote(&self) -> bool {
 		matches!(self.backend, Backend::Remote(_))
+	}
+
+	/// Whether the far end tells the program's surfaces its size
+	/// ([`Link::sizes_surfaces`]): this window then leaves the `resize`
+	/// events to it.
+	#[must_use]
+	pub fn far_end_sizes_surfaces(&self) -> bool {
+		matches!(&self.backend, Backend::Remote(link) if link.sizes_surfaces())
 	}
 
 	/// [`Terminal::pump`], also appending the output it parsed to `tee`
@@ -1363,10 +1379,8 @@ impl Terminal {
 		self.untold = false;
 		self.screen.resize(cols, rows);
 		let (width, height) = self.screen.text_area_px();
-		let pixels = (
-			u16::try_from(width).unwrap_or(u16::MAX),
-			u16::try_from(height).unwrap_or(u16::MAX),
-		);
+		let pixels =
+			(u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX));
 		// A failed resize leaves the program at the old size; the screen
 		// still follows the view so nothing is drawn out of bounds.
 		match &mut self.backend {

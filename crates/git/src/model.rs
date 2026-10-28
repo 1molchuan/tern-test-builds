@@ -177,7 +177,8 @@ pub struct Worktree {
 	pub branch:  Option<String>,
 	/// Its `HEAD` commit.
 	pub head:    Option<Oid>,
-	/// Changed paths there (its WIP row shows when non-zero).
+	/// Changed paths there (its WIP row shows when non-zero); 0 when not
+	/// counted, as in a repository with many worktrees.
 	pub changes: usize,
 	/// `git worktree lock`ed.
 	pub locked:  bool,

@@ -21,11 +21,12 @@
 //!
 //! Host services beyond the display server go through the desktop's command
 //! line tools: `xdg-open` and the file manager's D-Bus interface (`gdbus`),
-//! `gio trash`, `notify-send`, `zenity` or `kdialog`, `secret-tool`,
-//! `xdg-mime`; the appearance, reduced motion and the accent color come from
-//! the settings portal (`gdbus`). Sounds play through `PulseAudio`'s simple
-//! API (`libpulse-simple`, loaded at run time; `PipeWire` provides it). What
-//! neither server nor the desktop has
+//! `gio trash`, `notify-send`, `zenity` or `kdialog`, `xdg-mime`; the
+//! appearance, reduced motion and the accent color come from the settings
+//! portal (`gdbus`). Secrets are the Secret Service's, spoken to over the
+//! D-Bus session bus directly (`secrets`). Sounds play through `PulseAudio`'s
+//! simple API (`libpulse-simple`, loaded at run time; `PipeWire` provides it).
+//! What neither server nor the desktop has
 //! an equivalent for (Dock and tray menus, badges, progress, global
 //! shortcuts, sharing, accessibility through AT-SPI) is a documented no-op
 //! or [`HostError::Unsupported`].

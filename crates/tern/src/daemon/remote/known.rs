@@ -36,8 +36,14 @@ use stencil_platform::fs::{open_no_follow, private_dirs, private_files};
 #[cfg(unix)]
 fn untrusted(file: &File) -> io::Result<Option<String>> {
 	let meta = file.metadata()?;
-	if meta.uid() != stencil_platform::user::uid() {
+	let me = stencil_platform::user::uid();
+	if meta.uid() != me {
 		return Ok(Some(format!("owned by uid {}", meta.uid())));
+	}
+	// A group whose one member is this user (`umask 002`) counts as nobody.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	if super::strict::foreign_writers(&meta, me).is_none() {
+		return Ok(None);
 	}
 	Ok((meta.mode() & 0o022 != 0)
 		.then(|| format!("writable by others (mode {:o})", meta.mode() & 0o7777)))

@@ -705,6 +705,79 @@ fn cell_of(doc: &Document, node: NodeId) -> Option<(NodeId, NodeId, usize)> {
 	Some((cell, row, index))
 }
 
+/// Whether text node `node` is a list item's marker: its `::marker`, or a
+/// `::before` drawing one for a list styled `list-style: none` (omp's
+/// console `-`).
+fn in_marker(doc: &Document, node: NodeId) -> bool {
+	doc.parent(node).is_some_and(|p| match doc.node(p).pseudo {
+		Some(PseudoElement::Marker) => true,
+		Some(PseudoElement::Before) => doc
+			.parent(p)
+			.is_some_and(|li| doc.node(li).tag() == Some(Tag::Li)),
+		_ => false,
+	})
+}
+
+/// The columns list item `li`'s shown marker takes on its line: its text
+/// and one space after it (none without a marker).
+fn marker_width(doc: &Document, li: NodeId) -> usize {
+	doc.children(li)
+		.iter()
+		.filter(|&&c| {
+			let node = doc.node(c);
+			matches!(node.pseudo, Some(PseudoElement::Marker | PseudoElement::Before))
+				&& !node.style.computed.is(Property::Display, Keyword::None)
+		})
+		.find_map(|&m| doc.children(m).iter().find_map(|&t| text_of(doc, t)))
+		.map_or(0, |text| match text.trim_end().chars().count() {
+			0 => 0,
+			n => n + 1,
+		})
+}
+
+/// Pushes the indent of a line that `node` starts: the marker width of each
+/// list item it is in, but the item whose marker heads the line.
+fn indent(doc: &Document, node: NodeId, out: &mut String) {
+	let mut items = doc
+		.ancestors(node)
+		.filter(|&n| doc.node(n).tag() == Some(Tag::Li));
+	if in_marker(doc, node) {
+		items.next();
+	}
+	let width: usize = items.map(|li| marker_width(doc, li)).sum();
+	out.extend(std::iter::repeat_n(' ', width));
+}
+
+/// Whether element `n` is a block a copy sets apart by a blank line, as
+/// Markdown separates its blocks: a paragraph, heading, quote, code block,
+/// table, or a list outside any list item (a nested list goes on with its
+/// item).
+fn spaced(doc: &Document, n: NodeId) -> bool {
+	match doc.node(n).tag() {
+		Some(
+			Tag::P | Tag::H1 | Tag::H2 | Tag::H3 | Tag::H4 | Tag::Pre | Tag::Blockquote | Tag::Table,
+		) => true,
+		Some(Tag::Ul | Tag::Ol) => !doc.ancestors(n).any(|a| doc.node(a).tag() == Some(Tag::Li)),
+		_ => false,
+	}
+}
+
+/// The line break between copied nodes `from` and `to` on different lines:
+/// a blank line when it leaves or enters a [`spaced`] block.
+fn line_break(doc: &Document, from: NodeId, to: NodeId) -> &'static str {
+	let (a, b) = (chain_of(doc, from), chain_of(doc, to));
+	let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+	if a[common..]
+		.iter()
+		.chain(&b[common..])
+		.any(|&n| spaced(doc, n))
+	{
+		"\n\n"
+	} else {
+		"\n"
+	}
+}
+
 /// The selected text (see [`super::selection_text`]).
 pub(super) fn text(doc: &Document) -> String {
 	if let Some(painted) = &doc.input.painted {
@@ -716,8 +789,10 @@ pub(super) fn text(doc: &Document) -> String {
 	};
 	let mut last_holder = None;
 	let mut last_cell: Option<(NodeId, NodeId, usize)> = None;
-	// An outside list marker lays out apart from its item's text but heads
-	// the item's first line: no line break after it.
+	let mut last: Option<NodeId> = None;
+	// An outside list marker (or a `::before` drawing one) lays out apart
+	// from its item's text but heads the item's first line: no line break
+	// after it, a space when the marker has none.
 	let mut after_marker = false;
 	walk(doc, bounds.start.node, bounds.end.node, |node| {
 		let Some(piece) = copied_piece(doc, &bounds, node) else {
@@ -728,7 +803,12 @@ pub(super) fn text(doc: &Document) -> String {
 		let holder = inline_layout(doc, node)
 			.map_or((node, None), |(holder, inline)| (holder, Some(inline.origin)));
 		let cell = cell_of(doc, node);
-		if !out.is_empty() && Some(holder) != last_holder && !after_marker {
+		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
+		if !out.is_empty() && Some(holder) != last_holder && after_marker {
+			if !out.ends_with(char::is_whitespace) && !piece.starts_with(char::is_whitespace) {
+				out.push(' ');
+			}
+		} else if !out.is_empty() && Some(holder) != last_holder {
 			// Cells end with a tab each (as many as the row's empty cells
 			// skipped), rows with a line break; blocks within one cell join
 			// with a space, keeping each table row on one line.
@@ -737,18 +817,24 @@ pub(super) fn text(doc: &Document) -> String {
 				(Some((_, row_a, a)), Some((_, row_b, b))) if row_a == row_b => {
 					out.extend(std::iter::repeat_n('\t', b.saturating_sub(a).max(1)));
 				},
-				(_, Some((.., b))) => {
+				(Some(_), Some((.., b))) => {
 					out.push('\n');
 					out.extend(std::iter::repeat_n('\t', b));
 				},
-				_ => out.push('\n'),
+				(None, Some((.., b))) => {
+					out.push_str(breaks(last));
+					out.extend(std::iter::repeat_n('\t', b));
+				},
+				_ => {
+					out.push_str(breaks(last));
+					indent(doc, node, &mut out);
+				},
 			}
 		}
 		last_holder = Some(holder);
 		last_cell = cell;
-		after_marker = doc
-			.parent(node)
-			.is_some_and(|p| doc.node(p).pseudo == Some(PseudoElement::Marker));
+		last = Some(node);
+		after_marker = in_marker(doc, node);
 		out.push_str(&piece);
 	});
 	out

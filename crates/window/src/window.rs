@@ -104,6 +104,9 @@ pub struct DocWindow<D: Doc> {
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
 	/// frame rendered: more after a frame reach [`Doc::gpu_hung`].
 	hangs:                  u64,
+	/// The device was lost ([`Gpu::lost`]) and the app told
+	/// ([`Doc::gpu_lost`]): frames render no more, as each would fail.
+	lost:                   bool,
 	/// The app.
 	pub(crate) doc:         D,
 	/// Name for the control protocol's `target` (`main` for the first).
@@ -454,6 +457,7 @@ impl<D: Doc> DocWindow<D> {
 			stale: true,
 			look: None,
 			hangs,
+			lost: false,
 			doc,
 			name: crate::MAIN,
 			title: options.title.clone(),
@@ -644,6 +648,13 @@ impl<D: Doc> DocWindow<D> {
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if Ui::drag_inside(&mut self.doc, D::ui) {
+			host.request_frame();
+		}
+		// A browser drags out only from the mouse or pen press it is
+		// delivering; one asked for later (past a move threshold, as pane and
+		// file drags are) or from a finger is carried inside the page.
+		#[cfg(target_arch = "wasm32")]
+		if !host.drags_out() && Ui::drag_inside(&mut self.doc, D::ui) {
 			host.request_frame();
 		}
 		self.synced.push(host, self.doc.ui(), cursor);
@@ -1234,12 +1245,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			differentiate_without_color: host.differentiate_without_color(),
 			focused: self.doc.ui().window_focused(),
 		};
-		// Wayland ends touchpad scrolls at `axis_stop` without momentum: the
-		// document coasts them on.
-		self.doc.ui().kinetic_wheel = cfg!(target_os = "linux");
+		// Wayland ends touchpad scrolls at `axis_stop` without momentum, and
+		// UIKit an iPad trackpad's when the fingers lift: the document coasts
+		// them on.
+		self.doc.ui().kinetic_wheel = cfg!(any(target_os = "linux", target_os = "ios"));
 		// Apple Pencil and Android styluses draw right on the screen: they
 		// scroll and tap as fingers do.
 		self.doc.ui().direct_pens = cfg!(any(target_os = "ios", target_os = "android"));
+		// UIKit shows the edit menu a long press on text offers Copy in.
+		self.doc.ui().edit_menus = cfg!(target_os = "ios");
 		self.sync_inset(host);
 		self.doc.gpu(&self.gpu.info);
 		#[cfg(not(target_arch = "wasm32"))]
@@ -1344,6 +1358,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// first one back in view paints afresh.
 		let visible = on_screen(host);
 		self.doc.ui().set_occluded(!visible);
+		// The server lost what the window showed (X11 expose, shown again):
+		// the last frame draws again even when nothing changed.
+		#[cfg(target_os = "linux")]
+		if host.take_exposed() {
+			self.stale = true;
+		}
 		let span = tracing::trace_span!("tick").entered();
 		let ticking = self.doc.tick(self.now);
 		drop(span);
@@ -1365,12 +1385,23 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
+		if !self.lost && self.gpu.lost() {
+			self.lost = true;
+			let reason = self.gpu.lost_reason();
+			tracing::error!(
+				gpu = %self.gpu.info,
+				reason = reason.as_deref().unwrap_or("not given"),
+				"the gpu device is lost; the window stops drawing"
+			);
+			self.doc.gpu_lost(&self.gpu.info, reason.as_deref());
+		}
+		let lost = self.lost;
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.
 		let mut drawn = false;
 		if !visible {
 			self.stale = true;
-		} else if let Some(surface) = &mut self.surface {
+		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
 			surface.set_options(&self.gpu, &options);
 			self.renderer.set_options(&self.gpu, &options);
 			let look = Some((options, clear));

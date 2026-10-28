@@ -168,6 +168,41 @@ const EXCEEDED_MEMORY_LIMIT: c_uint = 1;
 /// `WEBKIT_WEB_PROCESS_TERMINATED_BY_API`.
 const TERMINATED_BY_API: c_uint = 2;
 
+/// Answers, within [`COPY_WAIT_MS`], the plain text the page's next copy
+/// or cut puts on its clipboard: what a handler that took it over set, else
+/// the selection of the focused field or of the focused (same-origin) frame;
+/// `null` when none comes, nothing is selected or the field is a password.
+/// It listens where the copy reaches last, so it sees the page's handlers.
+const WATCH_COPY: &str = r"let d = document;
+while (d.activeElement && d.activeElement.contentDocument) d = d.activeElement.contentDocument;
+const w = d.defaultView || window;
+return await new Promise((done) => {
+	const read = (e) => {
+		if (e.defaultPrevented) return e.clipboardData ? e.clipboardData.getData('text/plain') : null;
+		const a = d.activeElement;
+		if (a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && a.selectionStart !== null))) {
+			return a.type === 'password' ? null : a.value.slice(a.selectionStart, a.selectionEnd);
+		}
+		const s = d.getSelection();
+		return s ? s.toString() : null;
+	};
+	let timer = 0;
+	const on = (e) => finish(read(e));
+	const finish = (text) => {
+		w.removeEventListener('copy', on);
+		w.removeEventListener('cut', on);
+		clearTimeout(timer);
+		done(text);
+	};
+	w.addEventListener('copy', on);
+	w.addEventListener('cut', on);
+	timer = setTimeout(() => finish(null), __WAIT__);
+});";
+
+/// How long [`WATCH_COPY`] waits for the copy (ms): the key behind it may
+/// go through an input method first.
+const COPY_WAIT_MS: u32 = 1000;
+
 /// Where a view's page reports go.
 pub type Report = Box<dyn Fn(WebViewEvent)>;
 
@@ -267,6 +302,78 @@ impl View {
 		};
 		// SAFETY: a live view.
 		unsafe { call(self.raw) };
+	}
+
+	/// Inserts `text` where the page edits, as if typed (WebKit's
+	/// `InsertText`), without the engine's clipboard.
+	pub fn insert_text(&self, text: &str) {
+		let text = glib::c_string(text);
+		// SAFETY: a live view; WebKit copies the command and text.
+		unsafe {
+			(self
+				.api
+				.webkit_web_view_execute_editing_command_with_argument)(
+				self.raw,
+				c"InsertText".as_ptr(),
+				text.as_ptr(),
+			);
+		}
+	}
+
+	/// Calls `then` with the plain text the page's next copy or cut (within
+	/// a second) puts on the engine's clipboard, `None` without one
+	/// ([`WATCH_COPY`]). Ask before the key that copies goes in.
+	pub fn watch_copy(&self, then: impl FnOnce(Option<String>) + 'static) {
+		let (api, glib) = (self.api, self.glib);
+		let (callback, data) = glib::ready(move |view, result| {
+			let mut error: *mut GError = std::ptr::null_mut();
+			// SAFETY: the call's view and result; the value and error are
+			// ours to release.
+			let text = unsafe {
+				let value = (api.webkit_web_view_call_async_javascript_function_finish)(
+					view,
+					result,
+					&raw mut error,
+				);
+				if value.is_null() {
+					let why = glib::take_error(glib, error, "the script failed");
+					tracing::debug!(error = %why, "cannot read a page's copy");
+					None
+				} else {
+					let text = if (api.jsc_value_is_string)(value) != 0 {
+						glib::take_text(glib, (api.jsc_value_to_string)(value))
+					} else {
+						None
+					};
+					glib.unref(value);
+					text
+				}
+			};
+			then(text);
+		});
+		let body = glib::c_string(&WATCH_COPY.replace("__WAIT__", &COPY_WAIT_MS.to_string()));
+		let g = &glib.api;
+		// SAFETY: a live view; the (empty) arguments dictionary is built,
+		// sunk, read during the call and released; WebKit calls `callback`
+		// once.
+		unsafe {
+			// WPE WebKit runs nothing with null arguments.
+			let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
+			let arguments = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
+			(g.g_variant_dict_unref)(dict);
+			(api.webkit_web_view_call_async_javascript_function)(
+				self.raw,
+				body.as_ptr(),
+				-1,
+				arguments,
+				std::ptr::null(),
+				std::ptr::null(),
+				std::ptr::null_mut(),
+				callback,
+				data,
+			);
+			(g.g_variant_unref)(arguments);
+		}
 	}
 }
 

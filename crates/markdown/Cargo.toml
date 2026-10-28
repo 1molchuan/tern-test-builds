@@ -16,6 +16,7 @@ editor = [
 	"dep:stencil-textbuf",
 	"dep:stencil-ui",
 	"dep:thiserror",
+	"dep:web-time",
 ]
 
 [dependencies]
@@ -27,6 +28,7 @@ stencil-textbuf = { workspace = true, optional = true }
 stencil-ui = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }
 tracing.workspace = true
+web-time = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

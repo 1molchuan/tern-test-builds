@@ -11,8 +11,8 @@
 //! `SessionCx::add_methods` (likewise for `LayoutCx`). Stored contexts expire.
 //!
 //! Pane and tab ids cross into Lua as numbers ([`lua_id`]): Luau numbers are
-//! doubles, so a remote host's tag moves from bit 56 down to bit 44, where
-//! the id stays exact.
+//! doubles, so this machine's ids go as they are and a remote host's are
+//! packed below 2^53, where the id stays exact.
 
 use std::{
 	cell::{RefCell, RefMut},
@@ -23,6 +23,7 @@ use mlua::{AnyUserData, Lua, LuaString, MetaMethod, Scope, Table, UserData, User
 use stencil_kit::ToastLevel;
 
 use crate::{
+	daemon::identity::WINDOW_KEY_ENV,
 	plugins::ops::{Caller, app_id, lua_id},
 	session::Toast,
 	view::{Tern, commands::Command, file},
@@ -174,6 +175,9 @@ pub fn scoped<R>(
 	f: impl FnOnce(AnyUserData) -> mlua::Result<R>,
 ) -> mlua::Result<R> {
 	let caller = Rc::new(caller.clone());
+	// Processes the call starts script this window: its key, which a
+	// reconnect may have changed since the last call.
+	stencil_plugins::vm::Vm::set_process_env(lua, WINDOW_KEY_ENV, app.session.window_key());
 	let app: Shared<'_> = Rc::new(RefCell::new(app));
 	lua.scope(|scope| {
 		let spaces = SPACES
@@ -199,6 +203,19 @@ pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 fn borrow<'b, 'a>(app: &'b Shared<'a>) -> mlua::Result<RefMut<'b, &'a mut Tern>> {
 	app.try_borrow_mut()
 		.map_err(|_| mlua::Error::runtime("cx is already in use"))
+}
+
+/// The pane string `spec` names: a Lua id written out ([`app_id`]: what
+/// `cx` hands out, `tern ls`'s ids on this machine), else what
+/// [`Session::resolve`](crate::session::Session::resolve) makes of it
+/// (`@focused`, a title, a program name).
+fn resolve_spec(session: &crate::session::Session, spec: &str) -> Option<u64> {
+	spec
+		.trim()
+		.parse::<i64>()
+		.ok()
+		.and_then(|n| session.resolve(&app_id(n).to_string()))
+		.or_else(|| session.resolve(spec))
 }
 
 /// A toast level named `success`, `info` or `error`.
@@ -296,6 +313,11 @@ impl UserData for Cx<'_> {
 			borrow(&cx.app)?.ui.input.copied = Some(text);
 			Ok(())
 		});
+		// What `tern … --window` takes and `tern inspect` lists: "" for the
+		// first window.
+		methods.add_method("window_key", |_, cx, ()| {
+			Ok(borrow(&cx.app)?.session.window_key().to_owned())
+		});
 		methods.add_method(
 			"new_block",
 			|_, cx, (kind, args, how, opts):
@@ -316,5 +338,74 @@ impl UserData for Cx<'_> {
 				Ok(pane.map(lua_id))
 			},
 		);
+	}
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+	use std::{path::PathBuf, time::Duration};
+
+	use mlua::MultiValue;
+	use stencil_plugins::vm::{Context, Owner, Profile, Setup, Vm};
+
+	use super::{Caller, scoped};
+	use crate::{session::Session, settings::Settings, view::Tern};
+
+	/// Generous: a loaded test run must not trip the window's budget.
+	const BUDGET: Duration = Duration::from_secs(10);
+
+	struct Dir(PathBuf);
+	impl Drop for Dir {
+		fn drop(&mut self) {
+			let _ = std::fs::remove_dir_all(&self.0);
+		}
+	}
+
+	/// Runs `code` as a plugin handler with `cx` in scope.
+	fn run<R: mlua::FromLuaMulti>(vm: &Vm, app: &mut Tern, code: &str) -> R {
+		vm.call("test", BUDGET, |lua| {
+			scoped(lua, app, &Caller::Plugin(String::from("test")), |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load(code).eval::<R>()
+			})
+		})
+		.expect("the handler runs")
+	}
+
+	#[test]
+	fn a_plugin_knows_its_window_key_and_its_processes_script_that_window() {
+		let dir = Dir(std::env::temp_dir().join(format!("tern-cx-key-{}", std::process::id())));
+		std::fs::create_dir_all(&dir.0).expect("VM dir");
+		let vm = Vm::new(Setup {
+			context: Context::Window,
+			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
+			data:    dir.0.join("data"),
+			wake:    stencil_thread::Wake::Noop,
+			profile: Profile::Plugin,
+		})
+		.expect("VM");
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		assert_eq!(run::<String>(&vm, &mut app, "return cx:window_key()"), "");
+		app.session.set_window_key(String::from("2"));
+		assert_eq!(run::<String>(&vm, &mut app, "return cx:window_key()"), "2");
+		run::<()>(
+			&vm,
+			&mut app,
+			r#"tern.process.run({"sh", "-c", "printf %s \"$TERN_WINDOW_KEY\""}, function(r) got = r.stdout end)"#,
+		);
+		let deadline = std::time::Instant::now() + BUDGET;
+		let ready = loop {
+			let ready = vm.ready();
+			if !ready.is_empty() {
+				break ready;
+			}
+			assert!(std::time::Instant::now() < deadline, "the process ended");
+			std::thread::sleep(Duration::from_millis(10));
+		};
+		for r in ready {
+			vm.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+				.expect("the callback runs");
+		}
+		assert_eq!(run::<String>(&vm, &mut app, "return got"), "2");
 	}
 }

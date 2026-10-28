@@ -134,7 +134,8 @@ for these messages:
 | Message | Means |
 | --- | --- |
 | `plugin handler failed` | A handler raised; the line has `plugin`, `hook` and the error with its traceback. |
-| `plugin hook exceeded its budget; disabled until reload` | A budget tripped. |
+| `plugin hook exceeded its budget; paused` | A budget tripped; `paused_ms` says for how long. |
+| `plugin hook resumed after its pause` | The paused hook runs again. |
 | `plugin failed to load` | A host entry failed. |
 | `plugin window entry failed to load` | A window entry failed. |
 | `not a usable plugin` | A folder problem. |
@@ -146,12 +147,16 @@ for these messages:
 ## Budgets as a signal
 
 A handler that runs past its budget raises `tern: <hook> exceeded <n> ms`,
-is toasted once, and its hook is then **disabled until the next reload**.
-Later calls are skipped without a toast. The symptom is a command, binding,
-formatter or block view that worked once, raised one toast, and then
-silently does nothing. A window logs each skipped call as `plugin handler
-failed` with the error `tern: <hook> is disabled after exceeding its
-budget`; a host logs `disabled plugin hook skipped` at debug level.
+is toasted once, and its hook is then **paused**: 5 s after a first trip,
+twice as long for each trip soon after the last pause (up to 5 minutes).
+Calls during the pause are skipped without a toast and logged at debug
+level as `paused plugin hook skipped`; due timer, process and fetch
+callbacks wait and run when the pause ends. The symptom is a command,
+binding, formatter or block view that raised one toast and then does
+nothing for a while. Preferences › Plugins and, for host halves,
+`tern plugin list` show the paused hooks; a window half hears
+`tern.on("budget", …)` when a hook pauses and resumes.
+`tern plugin reload <id>` ends the pause of one plugin at once.
 
 | Budget | Applies to |
 | --- | --- |

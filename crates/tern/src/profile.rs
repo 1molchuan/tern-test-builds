@@ -170,6 +170,41 @@ pub fn font_list(typed: &str, built_in: &str) -> String {
 	css
 }
 
+/// The CSS family list that the font settings of `s` name.
+///
+/// The families every font setting of `s` names, as one CSS family list in
+/// the order they apply: the Font setting's styles (regular, bold, italic,
+/// bold italic), then the Code and UI fonts; empty when none names any. The
+/// faces `tern web serve` hands a tab for what its own fonts lack come from
+/// these first.
+pub fn configured_families(s: &Settings) -> String {
+	let typed = FontStyle::ALL
+		.map(|style| style.typed(s))
+		.into_iter()
+		.chain([s.code_font.as_str(), s.ui_font.as_str()]);
+	let mut css = String::new();
+	for list in typed {
+		let quoted = quoted_families(list);
+		if quoted.is_empty() {
+			continue;
+		}
+		if !css.is_empty() {
+			css.push_str(", ");
+		}
+		css.push_str(&quoted);
+	}
+	css
+}
+
+/// The families of `list` (a CSS family list, or names separated by
+/// commas) as a text style's, each generic as its keyword, installed or
+/// not (the cascade passes over the missing).
+pub fn text_families(list: &str) -> Vec<Family> {
+	families(list)
+		.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
+		.collect()
+}
+
 /// The families `typed` names as a CSS family list, quoted (generics
 /// bare); empty when it names none.
 pub fn quoted_families(typed: &str) -> String {
@@ -305,9 +340,7 @@ impl Face {
 /// The face the first family (or face name) `list` names that is installed
 /// resolves to in `fonts`, matched in `style`; `None` when none is.
 fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<String> {
-	let families: Vec<Family> = families(list)
-		.map(|(name, generic)| Family::Named(generic.unwrap_or(name).to_owned()))
-		.collect();
+	let families = text_families(list);
 	if families.is_empty() {
 		return None;
 	}

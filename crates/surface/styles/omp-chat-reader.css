@@ -649,13 +649,12 @@
 		border-radius: 22px;
 	}
 }
-/* Geist, with the mono face for key glyphs (⇧ ⇥ ⏎) Geist lacks */
+/* the UI font (Geist unless set), with the mono face for key glyphs (⇧ ⇥ ⏎) it lacks */
 .sf-chat-reader .sf-col[data-role^='omp.editor'] .sf-editor {
 	--sf-lh: 22px;
 	font:
-		14px/22px Geist,
-		'Berkeley Mono',
-		var(--sans);
+		14px/22px var(--sans),
+		'Berkeley Mono';
 	letter-spacing: -0.006em;
 }
 /* a shell-mode draft is code: the mono face on the same line box */
@@ -665,6 +664,10 @@
 }
 .sf-chat-reader .sf-col[data-role^='omp.editor'] .sf-ed-ph {
 	color: var(--t3);
+}
+/* the mode chip centers on the composer's 22px line, not the pane's */
+.sf-chat-reader [data-role='omp.composer.mode'] {
+	margin-top: 1px;
 }
 /* the tail wraps under the text as a toolbar: thinking pill left, send/stop right */
 .sf-chat-reader [data-role='omp.composer.line'] {

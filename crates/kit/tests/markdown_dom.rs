@@ -464,7 +464,7 @@ fn selected_tables_and_formulas_copy_as_text() {
 	Ui::handle_input(&mut app, ui_of, InputEvent::PointerUp { x, y, button, pointer, mods });
 	assert_eq!(
 		selection_text(app.ui.document()),
-		"Area $\\pi r^2$ here.\na\tb\n1\t$x$\n\tz\n$$e^{i\\pi}$$\nafter"
+		"Area $\\pi r^2$ here.\n\na\tb\n1\t$x$\n\tz\n\n$$e^{i\\pi}$$\n\nafter"
 	);
 }
 

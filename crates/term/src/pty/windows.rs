@@ -79,7 +79,16 @@ impl Local {
 			command.env_clear();
 		}
 		command.args(spawn.args);
-		command.cwd(spawn.cwd);
+		// `canonicalize` spells a share `\\?\UNC\…`, which wsl.exe can't
+		// translate: it would start at home.
+		match spawn
+			.cwd
+			.to_str()
+			.and_then(stencil_platform::path::legacy_windows)
+		{
+			Some(dir) => command.cwd(dir),
+			None => command.cwd(spawn.cwd),
+		}
 		for (key, value) in spawn.env {
 			command.env(key, value);
 		}

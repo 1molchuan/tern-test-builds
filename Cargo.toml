@@ -342,7 +342,8 @@ objc2-service-management = { version = "0.3.2", default-features = false, featur
 	"objc2-foundation",
 ] }
 # stencil-platform (macOS): the Bonjour local host name, standing in for a
-# kernel host name that is not a valid DNS name.
+# kernel host name that is not a valid DNS name, and the network settings'
+# HTTPS proxy.
 objc2-system-configuration = { version = "0.3.2", default-features = false, features = [
 	"std",
 	"SCDynamicStore",
@@ -734,7 +735,8 @@ xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 # rsync delta mode of the kitty file transfer protocol.
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 # stencil-screen (Linux): the desktop portal's ScreenCast, RemoteDesktop and
-# Clipboard sessions over the D-Bus session bus (pure Rust, blocking API).
+# Clipboard sessions over the D-Bus session bus (pure Rust, blocking API);
+# stencil-platform (Linux): the Secret Service (GNOME Keyring, KWallet).
 zbus = "5.19.0"
 # stencil-image: JPEG decoding (already in the tree through resvg).
 zune-jpeg = "0.5.15"

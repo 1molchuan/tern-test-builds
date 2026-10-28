@@ -81,6 +81,10 @@ pub struct Options {
 	/// typed space shows). Two or more before a line ending stay a hard
 	/// break.
 	pub trailing_spaces: bool,
+	/// Make every line ending inside a paragraph or heading a hard break,
+	/// as omp draws Markdown in a terminal and GitHub draws comments
+	/// (CommonMark joins the lines with a space).
+	pub breaks:          bool,
 }
 
 /// A parsed markdown document, borrowing from its source.
@@ -331,7 +335,7 @@ pub enum Inline<'a> {
 	},
 	/// Link: inline `[text](href "title")`, reference `[text][ref]` /
 	/// `[text][]` / `[text]`, angle autolink `<https://…>`, or a bare URL,
-	/// `www.` host or email. Only `http:`, `https:`, `mailto:` and
+	/// `www.` host or email. Only `http:`, `https:`, `mailto:`, `file:` and
 	/// scheme-less (relative) targets become links; any other scheme
 	/// (`javascript:`, `data:`, …) leaves just the content.
 	Link {

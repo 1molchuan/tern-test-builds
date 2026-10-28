@@ -131,6 +131,10 @@ message ServerMsg {
   message Denied {
     // A reason safe to tell an unauthenticated peer.
     string reason = 1;
+    // Why the session could not start, told only a peer that
+    // authenticated (with `reason` "the session could not start");
+    // empty otherwise.
+    string detail = 2;
   }
 
   // An update under way: bytes of the build downloaded so far.

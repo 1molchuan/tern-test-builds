@@ -808,6 +808,10 @@ fn a_window_reports_the_offer_once_when_it_claims_it() {
 	assert_eq!(first.offer, Some(OfferKind::Install), "{first:?}");
 	assert!(!first.managed);
 	assert!(root.load().offered);
+	// A window that couldn't show it (no dialog tool) leaves it for the next.
+	unoffer(&root);
+	let again = start(&root);
+	assert_eq!(again.offer, Some(OfferKind::Install), "{again:?}");
 	let second = start(&root);
 	assert_eq!(second.offer, None, "{second:?}");
 }

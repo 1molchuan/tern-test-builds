@@ -360,6 +360,11 @@ pub fn available(app: &Tern) -> bool {
 		&& root(app).is_some()
 }
 
+/// Whether the sheet shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.cloud_env.open.is_some()
+}
+
 /// Opens the sheet for the focused pane's checkout (or brings an open one
 /// for it forward), saying why when there is none.
 pub fn open(app: &mut Tern) {

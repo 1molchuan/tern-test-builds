@@ -130,8 +130,8 @@ pub fn lens_seed(
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{
-	Window, load, override_command, palette_commands, poll, reload, route_link, route_open,
-	run_action, set_wake, window_start,
+	Window, load, override_command, palette_commands, poll, reload, reload_one, route_link,
+	route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -364,6 +364,16 @@ pub enum Event {
 		/// How it ended.
 		end:  TurnEnd,
 	},
+	/// An agent's state, as `cx.agents:list()` gives it, changed
+	/// (`agent_state`).
+	AgentState {
+		/// The agent's pane.
+		pane: u64,
+		/// The state before (`None`: an agent new since the last look).
+		old:  Option<&'static str>,
+		/// The state now.
+		new:  &'static str,
+	},
 }
 
 /// How an agent's turn ended ([`Event::AgentFinished`]).
@@ -405,6 +415,7 @@ impl Event {
 			Self::Cwd { .. } => "cwd",
 			Self::Title { .. } => "title",
 			Self::AgentFinished { .. } => "agent_finished",
+			Self::AgentState { .. } => "agent_state",
 		}
 	}
 }
@@ -819,6 +830,10 @@ pub const fn load(_: &mut Tern) {}
 /// Reloads nothing.
 #[cfg(target_arch = "wasm32")]
 pub const fn reload(_: &mut Tern) {}
+
+/// Reloads nothing.
+#[cfg(target_arch = "wasm32")]
+pub const fn reload_one(_: &mut Tern, _: &str) {}
 
 /// No plugin action runs here.
 #[cfg(target_arch = "wasm32")]

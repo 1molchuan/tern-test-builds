@@ -53,6 +53,10 @@ pub struct Entry {
 	pub window:      bool,
 	/// Whether it runs.
 	pub status:      Status,
+	/// Its hooks paused now for running over their budget (`timer`,
+	/// `command <id>`, …); missing from older hosts.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub paused:      Vec<String>,
 }
 
 /// A plugin block type (kind `<plugin>.<id>`).

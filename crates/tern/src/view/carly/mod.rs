@@ -67,9 +67,10 @@ use stencil_carly::{
 };
 use stencil_icons::Icon;
 use stencil_kit::{MarkdownHandle, MarkdownView, ToastLevel};
+use stencil_termview::TermHost as _;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component as _, Event as UiEvent, EventKind, Key, NodeId, Tag, Ui,
+	Component as _, Event as UiEvent, EventKind, Key, NodeId, PointerButton, Tag, Ui,
 	css::{Property as P, TransformFn},
 	ui,
 };
@@ -426,6 +427,7 @@ pub fn mount(app: &mut Tern) {
 			.var("--i", f32::from(i));
 		ui.append(r.spin, tick);
 	}
+	links(ui, r.log, None);
 	app.carly.nodes = Nodes {
 		root:   r.root,
 		orb:    r.orb,
@@ -449,9 +451,49 @@ pub fn mount(app: &mut Tern) {
 				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
 				open(app);
 			}
+		} else if app.ui.closest(ev.target, ".pop").is_some() {
+			// A menu over her (a link's) leaves her open.
 		} else if app.carly.peek || !working(app) {
 			close(app);
 		}
+	});
+}
+
+/// Makes the links in Carly's replies under `root` work as a pane's do: a
+/// click opens one ([`stencil_termview::TermHost::open_url`]: a web page
+/// where Settings › General › Links says, a path in a file block), unless
+/// it ended a text selection; a secondary press (⌃-click on macOS) opens
+/// its menu, to open or copy it. A path resolves against `pane` (the Carly
+/// block's), else the focused pane.
+fn links(ui: &mut Ui<Tern>, root: NodeId, pane: Option<u64>) {
+	ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
+		let Some(url) = stencil_termview::link_at(&app.ui, ev.target) else {
+			return;
+		};
+		if !stencil_ui::input::selection_text(&app.ui).is_empty() {
+			return;
+		}
+		ev.prevent();
+		ev.stop();
+		let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
+		app.open_url(id, &url, ev.mods);
+	});
+	ui.on(root, EventKind::PointerDown, move |app: &mut Tern, ev| {
+		if ev.button != PointerButton::Secondary && !(cfg!(target_os = "macos") && ev.mods.ctrl) {
+			return;
+		}
+		let Some(url) = stencil_termview::link_at(&app.ui, ev.target) else {
+			return;
+		};
+		// The pane's own menu would open over it.
+		ev.prevent();
+		ev.stop();
+		let id = pane.or_else(|| app.session.focus_id()).unwrap_or_default();
+		let target = app.session.settings.link_target;
+		let mut items = super::menus::link_items(id, url, false, target);
+		// Its closing separator.
+		items.pop();
+		super::menus::open_at(app, ev.x, ev.y, items);
 	});
 }
 

@@ -1924,6 +1924,49 @@ fn the_native_prompt_takes_over_whatever_aliases_the_zshrc_defines() {
 }
 
 #[test]
+#[expect(
+	clippy::literal_string_with_formatting_args,
+	reason = "zsh function bodies, not format arguments"
+)]
+fn a_zshrc_plugin_that_wraps_the_zle_hooks_leaves_accepted_lines_alone() {
+	// fast-syntax-highlighting, loaded last, wraps zle-line-finish (by then
+	// add-zle-hook-widget's dispatcher) in a widget that calls the dispatcher.
+	// Hooks put in after it kept the wrapper as a hook of the dispatcher's,
+	// which recursed until FUNCNEST on every accepted line.
+	if !Path::new("/bin/zsh").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-npp-fsh-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).unwrap();
+	let zshrc = [
+		"PROMPT='PLAIN> '",
+		"FUNCNEST=100",
+		"autoload -Uz add-zle-hook-widget",
+		"plugin_finish() { : }",
+		"zle -N plugin_finish",
+		"add-zle-hook-widget line-finish plugin_finish",
+		"zle -N orig-fsh-zle-line-finish azhw:zle-line-finish",
+		"fsh_wrapper() { zle orig-fsh-zle-line-finish -- \"$@\" }",
+		"zle -N zle-line-finish fsh_wrapper",
+	];
+	std::fs::write(fixture.join(".zshrc"), zshrc.join("\n") + "\n").unwrap();
+	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Lean, 100);
+	settle(&mut term, |_| true).unwrap();
+	term.write(b"print -r -- DONE-$((6 * 7))\n");
+	let done = wait_until(&mut term, Duration::from_secs(10), |term| {
+		screen_text(term).contains("DONE-42")
+			&& bars(term).last().is_some_and(|(_, row_bar)| row_bar.live())
+	});
+	let text = screen_text(&term);
+	assert!(done, "{text}");
+	for recursed in ["maximum nested function level", "recursion limit exceeded"] {
+		assert!(!text.contains(recursed), "{text}");
+	}
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
+#[test]
 fn p10k_hooks_come_back_unchanged_by_the_aliases_the_zshrc_defines() {
 	// The takeover leaves p10k's precmd hook a one-shot body that puts the
 	// saved hook back at the next prompt, outside the integration: zsh

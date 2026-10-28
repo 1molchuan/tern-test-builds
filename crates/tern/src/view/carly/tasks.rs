@@ -1051,6 +1051,9 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 			Event::AgentFinished { pane, end } => {
 				json!({"pane":lua_id(*pane),"result":end.name()})
 			},
+			Event::AgentState { pane, old, new } => {
+				json!({"pane":lua_id(*pane),"old":old,"new":new})
+			},
 		};
 		payload["ev"] = json!(event.name());
 		let tasks: Vec<_> = store(app)

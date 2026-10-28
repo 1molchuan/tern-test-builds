@@ -32,6 +32,19 @@ heap per sequence of samplers (Parallels' driver reads sampler tables from the
 start of the bound heap), naga's heap-indexed HLSL is rewritten to plain sampler
 registers, and FXC compiles shader model 5.1 when the device runs no DXIL.
 
+Keeps FXC's bytecode on disk across processes once the app names a folder
+(`wgpu_hal::dx12::set_fxc_cache_dir`): FXC took seconds per large shader, so
+every launch on Direct3D 12 waited for the same compiles before its first
+frame. An entry is named by a hash of the HLSL, entry point, target and
+flags, opens with a second hash to tell collisions, and is read back only as
+a whole DXBC container (`FxcDiskCache` in src/dx12/shader_compilation.rs).
+
+Opens WARP's (the software adapter's) queue with
+`D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT`, falling back to a plain queue
+where it is refused: WARP draws on the CPU, and on slow virtual machines
+(Hyper-V over RDP, VMware without 3D acceleration) the device was removed
+seconds after the first frames.
+
 Reruns the build script only when it changes: as a path dependency, its
 default (rerun when any file in the package gets a newer mtime) fired on every
 fresh checkout and rebuilt wgpu and everything on it.
@@ -164,6 +177,60 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  
          // If we also support acceleration structures these are shared so we must halve it.
          // It's unlikely that this affects anything because most devices that support ray tracing
+@@ -1061,18 +1070,42 @@
+         limits: &wgt::Limits,
+         memory_hints: &wgt::MemoryHints,
+     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
+-        let queue: Direct3D12::ID3D12CommandQueue = {
+-            profiling::scope!("ID3D12Device::CreateCommandQueue");
+-            unsafe {
+-                self.device
+-                    .CreateCommandQueue(&Direct3D12::D3D12_COMMAND_QUEUE_DESC {
+-                        Type: Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
+-                        Priority: Direct3D12::D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+-                        Flags: Direct3D12::D3D12_COMMAND_QUEUE_FLAG_NONE,
+-                        NodeMask: 0,
+-                    })
++        // stencil patch: WARP (the software adapter) runs a frame's work on
++        // the CPU, which on a slow virtual machine can outlast the system's
++        // GPU timeout; the device was then removed seconds after the first
++        // frames. Its queue goes without the timeout where WARP takes it.
++        let software = unsafe { self.raw.GetDesc1() }.is_ok_and(|desc| {
++            Dxgi::DXGI_ADAPTER_FLAG(desc.Flags as i32).contains(Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE)
++        });
++        let queue_desc = |flags| Direct3D12::D3D12_COMMAND_QUEUE_DESC {
++            Type: Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
++            Priority: Direct3D12::D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
++            Flags: flags,
++            NodeMask: 0,
++        };
++        let untimed = software
++            .then(|| {
++                profiling::scope!("ID3D12Device::CreateCommandQueue");
++                let queue: windows::core::Result<Direct3D12::ID3D12CommandQueue> = unsafe {
++                    self.device.CreateCommandQueue(&queue_desc(
++                        Direct3D12::D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT,
++                    ))
++                };
++                queue
++                    .inspect_err(|e| log::warn!("WARP queue without GPU timeout failed: {e}"))
++                    .ok()
++            })
++            .flatten();
++        let queue: Direct3D12::ID3D12CommandQueue = match untimed {
++            Some(queue) => queue,
++            None => {
++                profiling::scope!("ID3D12Device::CreateCommandQueue");
++                unsafe {
++                    self.device
++                        .CreateCommandQueue(&queue_desc(Direct3D12::D3D12_COMMAND_QUEUE_FLAG_NONE))
++                }
++                .into_device_result("Queue creation")?
+             }
+-            .into_device_result("Queue creation")?
+         };
+ 
+         let device = super::Device::new(
 --- a/src/dx12/command.rs
 +++ b/src/dx12/command.rs
 @@ -97,12 +97,64 @@
@@ -262,19 +329,19 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          for cmd_buf in command_buffers {
              self.free_lists.push(cmd_buf.raw);
          }
-@@ -1129,6 +1186,12 @@
-     ) {
+@@ -1130,6 +1187,12 @@
          let info = layout.bind_group_infos[index as usize].as_ref().unwrap();
          let mut root_index = info.base_root_index as usize;
-+
+ 
 +        // stencil patch: the group's samplers go into the sampler table.
 +        if self.pass.sampler_groups[index as usize] != group.samplers {
 +            self.pass.sampler_groups[index as usize] = group.samplers.clone();
 +            self.pass.dirty_sampler_table = true;
 +        }
- 
++
          // Bind CBV/SRC/UAV descriptor tables
          if info.tables.contains(super::TableTypes::SRV_CBV_UAV) {
+             self.pass.root_elements[root_index] =
 --- a/src/dx12/device.rs
 +++ b/src/dx12/device.rs
 @@ -381,6 +381,14 @@
@@ -490,11 +557,10 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      }
 --- a/src/dx12/mod.rs
 +++ b/src/dx12/mod.rs
-@@ -51,6 +51,17 @@
- Without this transform we would need separate set of sampler descriptors for each unique combination of samplers
+@@ -52,6 +52,17 @@
  in a bind group. This results in a lot of duplication and makes it easy to hit the 2048 limit. With the transform
  the limit is merely 2048 unique samplers in existence, which is much more reasonable.
-+
+ 
 +stencil patch: Resource Binding Tier 1 hardware (D3D12 on Direct3D 11 class GPUs and
 +virtual adapters such as Parallels') sees at most 16 samplers per stage, so the
 +heap above can't be bound there. On those adapters a pipeline layout has one sampler
@@ -505,10 +571,21 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +Parallels' driver reads sampler tables from the start of the bound heap whatever their
 +handle says. naga still writes the heap form, which `sampler::bind_sampler_registers`
 +turns into plain `register(sN)` declarations.
- 
++
  ## Resource binding
  
-@@ -680,6 +691,10 @@
+ See [`crate::Device::create_pipeline_layout`] documentation for the structure
+@@ -92,6 +103,9 @@
+ mod types;
+ mod view;
+ 
++// stencil patch: FXC's output cached on disk across processes.
++pub use shader_compilation::set_fxc_cache_dir;
++
+ use alloc::{borrow::ToOwned as _, string::String, sync::Arc, vec::Vec};
+ use core::{ffi, fmt, mem, ops::Deref, sync::atomic::AtomicU64};
+ 
+@@ -680,6 +694,10 @@
      shader_model: naga::back::hlsl::ShaderModel,
      max_sampler_descriptor_heap_size: u32,
      unrestricted_buffer_texture_copy_pitch_supported: bool,
@@ -519,7 +596,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  }
  
  impl PrivateCapabilities {
-@@ -861,12 +876,15 @@
+@@ -861,12 +879,15 @@
  struct Temp {
      marker: Vec<u16>,
      barriers: Vec<Direct3D12::D3D12_RESOURCE_BARRIER>,
@@ -535,7 +612,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      }
  }
  
-@@ -944,6 +962,13 @@
+@@ -944,6 +965,13 @@
      vertex_buffers: [Direct3D12::D3D12_VERTEX_BUFFER_VIEW; crate::MAX_VERTEX_BUFFERS],
      dirty_vertex_buffers: usize,
      kind: PassKind,
@@ -549,7 +626,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  }
  
  // `root_elements` size must match `dirty_root_elements` bit size
-@@ -960,6 +985,7 @@
+@@ -960,6 +988,7 @@
                  special_constants: None,
                  immediates_info: None,
                  sampler_heap_root_index: None,
@@ -557,7 +634,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              },
              root_elements: [RootElement::Empty; MAX_ROOT_ELEMENTS],
              immediates: [0; MAX_IMMEDIATES],
-@@ -968,6 +994,10 @@
+@@ -968,6 +997,10 @@
              vertex_buffers: [Default::default(); crate::MAX_VERTEX_BUFFERS],
              dirty_vertex_buffers: 0,
              kind: PassKind::Transfer,
@@ -568,7 +645,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
          }
      }
  
-@@ -989,6 +1019,9 @@
+@@ -989,6 +1022,9 @@
      temp_rtv_handles: Vec<descriptor::Handle>,
  
      intermediate_copy_bufs: Vec<Buffer>,
@@ -578,7 +655,7 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  
      null_rtv_handle: descriptor::Handle,
      list: Option<Direct3D12::ID3D12GraphicsCommandList>,
-@@ -1248,6 +1281,9 @@
+@@ -1248,6 +1284,9 @@
  pub struct BindGroup {
      handle_views: Option<descriptor::DualHandle>,
      sampler_index_buffer: Option<SamplerIndexBuffer>,
@@ -588,14 +665,14 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
      dynamic_buffers: Vec<DynamicBuffer>,
  }
  
-@@ -1290,8 +1326,20 @@
+@@ -1290,6 +1329,18 @@
      special_constants: Option<PipelineLayoutSpecialConstants>,
      immediates_info: Option<ImmediatesInfo>,
      sampler_heap_root_index: Option<RootIndex>,
 +    /// stencil patch: the sampler table, without bindless samplers.
 +    sampler_table: Option<SamplerTableLayout>,
- }
- 
++}
++
 +/// stencil patch: where a pipeline layout without bindless samplers has its
 +/// sampler table and which bind groups fill it.
 +#[derive(Debug, Clone, Copy)]
@@ -604,11 +681,9 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    /// A bit per bind group with samplers; the table holds their samplers in
 +    /// group order.
 +    groups: u8,
-+}
-+
- unsafe impl Send for PipelineLayoutShared {}
- unsafe impl Sync for PipelineLayoutShared {}
+ }
  
+ unsafe impl Send for PipelineLayoutShared {}
 --- a/src/dx12/sampler.rs
 +++ b/src/dx12/sampler.rs
 @@ -1,8 +1,12 @@
@@ -737,8 +812,8 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            }
              state.freelist.push(cache_entry.index);
              hash_map_entry.remove();
-+        }
-+    }
+         }
+     }
 +
 +    /// stencil patch: the heap of the sampler table holding `samplers` (the
 +    /// samplers of a draw's bind groups, in register order), made on first use
@@ -780,15 +855,15 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +            unsafe {
 +                device.CopyDescriptorsSimple(1, dst, src, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
 +            };
-         }
++        }
 +        let table = SamplerTableHeap {
 +            gpu: unsafe { heap.GetGPUDescriptorHandleForHeapStart() },
 +            heap,
 +        };
 +        tables.insert(samplers.into(), table.clone());
 +        Ok(table)
-     }
- }
++    }
++}
 +
 +/// stencil patch: turns the HLSL naga writes for bindless samplers into
 +/// samplers in registers of their own, for pipeline layouts that bind a
@@ -878,7 +953,181 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        )),
 +        None => Ok(out),
 +    }
+ }
+--- a/src/dx12/shader_compilation.rs
++++ b/src/dx12/shader_compilation.rs
+@@ -114,15 +114,34 @@
+         full_stage: &str,
+     ) -> Result<super::CompiledShader, crate::PipelineError> {
+         match self {
+-            CompilerContainer::Fxc(CompilerFxc { fxc }) => compile_fxc(
+-                device,
+-                source,
+-                source_name,
+-                raw_ep,
+-                stage_bit,
+-                full_stage,
+-                fxc,
+-            ),
++            // stencil patch: FXC's output is kept on disk across processes.
++            CompilerContainer::Fxc(CompilerFxc { fxc }) => {
++                let cached = FxcDiskCache::new(device, source, raw_ep, full_stage);
++                if let Some(bytecode) = cached.as_ref().and_then(FxcDiskCache::load) {
++                    return Ok(super::CompiledShader::Precompiled(bytecode));
++                }
++                let compiled = compile_fxc(
++                    device,
++                    source,
++                    source_name,
++                    raw_ep,
++                    stage_bit,
++                    full_stage,
++                    fxc,
++                )?;
++                if let (Some(cache), super::CompiledShader::Fxc(blob)) = (&cached, &compiled) {
++                    // SAFETY: the blob owns `GetBufferSize` bytes at
++                    // `GetBufferPointer` while it lives.
++                    let bytecode = unsafe {
++                        core::slice::from_raw_parts(
++                            blob.GetBufferPointer().cast::<u8>(),
++                            blob.GetBufferSize(),
++                        )
++                    };
++                    cache.store(bytecode);
++                }
++                Ok(compiled)
++            }
+             CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
+             | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
+                 device,
+@@ -219,6 +238,110 @@
+     }
+ }
+ 
++/// stencil patch: where [`FxcDiskCache`] keeps FXC's output, set once by the
++/// app ([`set_fxc_cache_dir`]); nothing is kept without it.
++static FXC_CACHE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
++
++/// stencil patch: keeps the bytecode FXC compiles in `dir` from now on, and
++/// reads it from there instead of compiling the same shader again: FXC takes
++/// seconds for large shaders, which every process paid before its first
++/// frame. Only the first call counts.
++pub fn set_fxc_cache_dir(dir: PathBuf) {
++    if FXC_CACHE_DIR.set(dir).is_err() {
++        log::debug!("the FXC cache folder was already set");
++    }
 +}
++
++/// stencil patch: one shader's place in the FXC cache: a file named by a
++/// hash of everything FXC's output depends on (the HLSL, entry point,
++/// target and flags), which starts with a second hash of the same to tell a
++/// collision, then the DXBC container.
++struct FxcDiskCache {
++    path: PathBuf,
++    check: u64,
++}
++
++impl FxcDiskCache {
++    /// Bumped when the file layout changes.
++    const LAYOUT: u32 = 1;
++
++    /// The entry for `source`'s `raw_ep` compiled for `full_stage` on
++    /// `device`; `None` without a cache folder.
++    fn new(device: &super::Device, source: &str, raw_ep: &str, full_stage: &str) -> Option<Self> {
++        let dir = FXC_CACHE_DIR.get()?;
++        let hash = |seed: u8| {
++            use core::hash::{Hash as _, Hasher as _};
++            // `new` keys SipHash the same in every process of a build.
++            let mut hasher = std::hash::DefaultHasher::new();
++            (seed, Self::LAYOUT, source, raw_ep, full_stage, fxc_flags(device)).hash(&mut hasher);
++            hasher.finish()
++        };
++        Some(Self {
++            path: dir.join(alloc::format!("{:016x}.dxbc", hash(0))),
++            check: hash(1),
++        })
++    }
++
++    /// The cached bytecode: a whole DXBC container (its `DXBC` tag and the
++    /// size it records match) behind the expected check; `None` otherwise.
++    fn load(&self) -> Option<Vec<u8>> {
++        let mut bytes = std::fs::read(&self.path).ok()?;
++        let check = bytes.get(..8)?;
++        if u64::from_le_bytes(check.try_into().ok()?) != self.check {
++            log::warn!("FXC cache entry {} belongs to another shader", self.path.display());
++            return None;
++        }
++        let dxbc = bytes.get(8..)?;
++        let size = dxbc.get(24..28)?;
++        if !dxbc.starts_with(b"DXBC")
++            || u32::from_le_bytes(size.try_into().ok()?) as usize != dxbc.len()
++        {
++            log::warn!("FXC cache entry {} is damaged", self.path.display());
++            return None;
++        }
++        let len = bytes.len() - 8;
++        bytes.copy_within(8.., 0);
++        bytes.truncate(len);
++        Some(bytes)
++    }
++
++    /// Writes `bytecode` to the entry through a temporary file renamed over
++    /// it, so a reader never sees half of one. Failures are logged and
++    /// otherwise ignored: the shader compiles again next time.
++    fn store(&self, bytecode: &[u8]) {
++        let write = || -> std::io::Result<()> {
++            if let Some(dir) = self.path.parent() {
++                std::fs::create_dir_all(dir)?;
++            }
++            let tmp = self.path.with_extension(alloc::format!("{}.tmp", std::process::id()));
++            let mut bytes = Vec::with_capacity(8 + bytecode.len());
++            bytes.extend_from_slice(&self.check.to_le_bytes());
++            bytes.extend_from_slice(bytecode);
++            std::fs::write(&tmp, &bytes)?;
++            std::fs::rename(&tmp, &self.path).inspect_err(|_| {
++                let _ = std::fs::remove_file(&tmp);
++            })
++        };
++        if let Err(e) = write() {
++            log::warn!("cannot cache FXC output in {}: {e}", self.path.display());
++        }
++    }
++}
++
++/// The flags FXC compiles `device`'s shaders with.
++fn fxc_flags(device: &super::Device) -> u32 {
++    let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
++    if device
++        .shared
++        .private_caps
++        .instance_flags
++        .contains(wgt::InstanceFlags::DEBUG)
++    {
++        compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
++    }
++    compile_flags
++}
++
+ fn compile_fxc(
+     device: &super::Device,
+     source: &str,
+@@ -229,15 +352,7 @@
+     fxc: &FxcLib,
+ ) -> Result<super::CompiledShader, crate::PipelineError> {
+     profiling::scope!("compile_fxc");
+-    let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
+-    if device
+-        .shared
+-        .private_caps
+-        .instance_flags
+-        .contains(wgt::InstanceFlags::DEBUG)
+-    {
+-        compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
+-    }
++    let compile_flags = fxc_flags(device);
+ 
+     let mut shader_data = None;
+     let mut error = None;
 --- a/src/metal/adapter.rs
 +++ b/src/metal/adapter.rs
 @@ -1,11 +1,11 @@
@@ -897,12 +1146,10 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
  };
  use wgt::{AstcBlock, AstcChannel};
  
-@@ -26,6 +26,59 @@
- /// at runtime but doesn't declare the methods in its class.
- fn device_class_responds_to(device: &ProtocolObject<dyn MTLDevice>, sel: Sel) -> bool {
+@@ -28,6 +28,59 @@
      AnyObject::class(device.as_ref()).responds_to(sel)
-+}
-+
+ }
+ 
 +/// stencil patch: the newest MSL version up to `ceiling` that `device`'s
 +/// compiler accepts, found by compiling an empty kernel with each in turn.
 +/// `ceiling` when none compiles, so pipelines still report the compiler's own
@@ -954,9 +1201,11 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +        );
 +    }
 +    version
- }
- 
++}
++
  /// Maximum number of command buffers for `MTLCommandQueue`s that we create.
+ ///
+ /// If a [new command buffer] is requested when Metal has run out of command
 @@ -729,6 +782,7 @@
          } else {
              MTLLanguageVersion::Version1_0
@@ -1469,15 +1718,15 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
              command_buffer.commit();
              command_buffer.waitUntilCompleted();
          });
-@@ -1305,8 +1329,21 @@
+@@ -1305,6 +1329,19 @@
  #[derive(Default)]
  struct Temp {
      binding_sizes: Vec<u32>,
 +    // stencil patch: the label `begin_encoding` got, for the command buffer it
 +    // defers (`DeferredCommandBuffer::labeled`).
 +    label: String,
- }
- 
++}
++
 +/// stencil patch: what `begin_encoding` sets up on the command buffer it leaves
 +/// to the first command that encodes into one (`create_command_buffer`).
 +#[derive(Debug)]
@@ -1486,11 +1735,9 @@ Reapply on a fresh copy of a newer wgpu-hal: `patch -p1 -d vendor/wgpu-hal < ven
 +    labeled: bool,
 +    /// The strict event sync relay value to wait for, as of `begin_encoding`.
 +    relay_wait: Option<u64>,
-+}
-+
+ }
+ 
  // Any state in this struct that may be dirty after an abandoned encoding must
- // be reset in `discard_encoding` for possible encoder reuse.
- struct CommandState {
 @@ -1354,6 +1391,8 @@
      shared: Arc<AdapterShared>,
      queue_shared: Arc<QueueShared>,

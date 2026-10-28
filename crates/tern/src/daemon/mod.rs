@@ -48,14 +48,25 @@
 //! ask for, and two windows of one key mirror each other: a launch whose
 //! key only another machine's window shows mirrors that window, so the
 //! first windows of two machines share their sessions whichever opened
-//! first. The first window's welcome lists the keys whose structures no
-//! window shows (`"windows"` in its structure) for it to open again at
-//! launch; a key whose structure lost its last pane is forgotten, as is
+//! first. Another machine's window asking for a key the daemon keeps
+//! nothing for (no structure, no window) takes the lowest key whose
+//! structure names panes no window shows, and its welcome names that key
+//! (the window asks for it again as it reconnects): sessions left running
+//! by a window that never came back show there rather than beside an empty
+//! session of its own. The first window's welcome lists the keys whose
+//! structures no window shows (`"windows"` in its structure) for it to
+//! open again at launch; a key whose structure lost its last pane is
+//! forgotten (unless it names the remote session its window shows: its
+//! sessions are on that host, and it reopens there), as is
 //! one whose window closed for good
 //! ([`Request::CloseWindow`](wire::Request::CloseWindow): a window closed
 //! while the app keeps others open, unless another window mirrors it),
 //! whose programs end. Quitting keeps every window's. Panes learn their
-//! key (`TERN_WINDOW_KEY`), so scripts run in them work on their window.
+//! key (`TERN_WINDOW_KEY`), as do the processes window plugins start, so
+//! scripts run in them work on their window; inspections name each
+//! client's key, and a script asking for a key no window shows and no
+//! structure holds hears which keys windows show
+//! ([`script::Script::check_window`]).
 //!
 //! # Crash recovery
 //!
@@ -142,7 +153,10 @@
 //! [`Reply::PromptValues`](wire::Reply::PromptValues), never into the
 //! program's output. Windows say how bars look
 //! ([`Request::PromptConfig`](wire::Request::PromptConfig): on attach and
-//! when the settings change); the panes whose bars it computes take it at
+//! when the settings change; a window on another machine only while none of
+//! this machine's is attached, as for the theme, surface settings and
+//! scrollback, and a browser tab not on attach); the panes whose bars it
+//! computes take it at
 //! once, which windows learn as
 //! [`Reply::PromptConfig`](wire::Reply::PromptConfig), and so do panes
 //! started later. Snapshots carry both.
@@ -154,9 +168,15 @@
 //! daemon's screen and every window's, through the pane's output), publish
 //! the structure (`Layout`, relayed to the other windows of its key so they
 //! stay live) and the theme.
-//! Sizes follow the window of each key focused last: a window that gains
-//! focus says [`Request::Focus`](wire::Request::Focus) and resends its
-//! sizes, and the daemon ignores resizes from any other window of its key.
+//! Sizes follow the window of each key the user worked in last: a window
+//! that gains focus, or is typed or pressed in, says
+//! [`Request::Focus`](wire::Request::Focus), and the panes take the sizes
+//! it last asked for (the daemon keeps every window's, applying only the
+//! holder's; the first to size a key holds it, and when the holder leaves
+//! another window of its key takes over). The daemon tells a pane's live
+//! surface each width it applies (TSP `resize`), and windows send none of
+//! their own ([`wire::SURFACE_SIZE_LEVEL`]), so a program shown in several
+//! windows hears one width.
 //!
 //! Windows also list directories on the daemon's machine
 //! ([`Request::ListDir`](wire::Request::ListDir), answered in
@@ -409,9 +429,21 @@ pub const LOGIN: Agent = Agent::login("login", &["daemon", "--login"]);
 
 /// Where the daemon listens: `$TERN_DAEMON_SOCKET`, else `daemon.sock` in
 /// `$XDG_RUNTIME_DIR/tern` when set, else in the settings directory; on
-/// Windows the pipe `\\.\pipe\tern-%USERNAME%`.
+/// Windows the pipe `\\.\pipe\tern-%USERNAME%`, and `…-admin` for an
+/// elevated process (Run as administrator), whose daemon's programs run
+/// elevated too and which keeps its state apart
+/// (`tern-%USERNAME%-admin.state`); the two never attach to each other's
+/// daemon.
 pub fn socket_path() -> Option<PathBuf> {
-	socket_path_in(Env::current())
+	let env = Env::current();
+	let path = socket_path_in(env)?;
+	#[cfg(windows)]
+	if env.path(SOCKET_ENV).is_none() && transport::sid::elevated() {
+		let mut name = path.into_os_string();
+		name.push("-admin");
+		return Some(PathBuf::from(name));
+	}
+	Some(path)
 }
 
 /// [`socket_path`] for `env`: the network service finds a user's daemon

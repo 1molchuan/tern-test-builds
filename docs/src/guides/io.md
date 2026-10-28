@@ -20,14 +20,19 @@ end)
 | --- | --- | --- |
 | Machine | Where the panes run (the session daemon's machine, a remote host for its panes). | The machine showing the window, also for panes of remote hosts. |
 | Thread | The plugin's worker thread. | The window's UI thread. |
-| Budget per call | 2 s. | 50 ms (4 ms in chrome formatters and `available`). |
+| Budget per call | 2 s of Lua time. | 50 ms of Lua time (4 ms in chrome formatters and `available`). |
 | Callback `cx` | None. | A fresh window `cx`. |
 
-`tern.fs` and `tern.kv` are synchronous: the call returns when the disk does,
-and the time counts against the calling handler's budget. In the window half
-that time is the UI thread's. Reading a small config file is fine; walking a
-tree, reading a large file or touching a network file system belongs in a
-process, or in the host half.
+`tern.fs` and `tern.kv` are synchronous: the call returns when the disk does.
+That time is native, so it doesn't count against the calling handler's Lua
+budget, only against its wall limit of ten budgets; in the window half it is
+still the UI thread's, and the window draws nothing meanwhile. Reading a
+small config file is fine; walking a tree, reading a large file or touching
+a network file system belongs in a process, or in the host half. Never block
+the UI thread: `tern.fs.read` without `max_bytes` on a FIFO, or on a file
+whose mount stopped answering, waits until data comes, and no budget can
+interrupt it, so the window hangs; pass `max_bytes` for anything that may
+not be a regular file.
 
 ## Files: `tern.fs`
 
@@ -116,7 +121,10 @@ the owning thread when it exits.
 | `opts.timeout_ms` | Kills the process after this many milliseconds. |
 | `callback` | Required. `fn(result, cx?)`. |
 
-Every process also gets `TERN_PLUGIN_DATA`, the plugin's data directory.
+Every process also gets `TERN_PLUGIN_DATA`, the plugin's data directory. A
+window half's processes also get `TERN_WINDOW_KEY`, the key of the plugin's
+window (`cx:window_key()`), so `tern ls`, `tern split` and the other
+`tern …` commands they run work on that window instead of the first one.
 
 The result:
 
@@ -130,6 +138,12 @@ The result:
 A program that can't start raises at the call: `tern.process.run nope: No
 such file or directory (os error 2)`. An empty `argv` raises too. Bad
 argument shapes raise `tern.process.run(argv, opts?, cb): bad arguments`.
+
+The process starts on the calling thread before `tern.process.run` returns;
+only the waiting and reading happen elsewhere. Starting is usually quick,
+but in the window half a slow start (a large environment, an antivirus
+scan on Windows) holds the UI thread for that long. It counts against the
+call's wall limit, not its Lua budget.
 
 The callback runs on the context's own thread like any handler, with that
 context's budget, as hook `process`: window callbacks get a fresh `cx` and
@@ -228,9 +242,10 @@ tern.timer(60000, tick)
 
 All of a plugin's timer callbacks run as hook `timer`, all its process
 callbacks as hook `process`, and all its fetch callbacks as hook `fetch`.
-A hook that runs over budget is disabled until the next reload, so one slow
-timer callback stops every timer callback of that plugin. Timers die with
-their VM on reload.
+A hook that runs over budget pauses (5 s, longer for repeated trips), so
+one slow timer callback holds every timer callback of that plugin until the
+pause ends; the timers that came due meanwhile then run, each once. Timers
+die with their VM on reload.
 
 `tern.now()` returns monotonic milliseconds, fractional, counted from the
 first call in the process. Use it for durations; it is no wall clock, and

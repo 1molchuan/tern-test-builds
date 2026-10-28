@@ -36,6 +36,7 @@ const SURFACES: SurfaceEnv = SurfaceEnv {
 	hour12:        false,
 	lenses:        true,
 	complete:      false,
+	whole_output:  false,
 };
 
 /// A shell command the `hello` lens claims (`tern-hello x`), with two
@@ -562,13 +563,13 @@ fn a_plugin_reload_answers_the_asker_and_tells_every_window() {
 	let (window, _) = connect(&d.socket);
 	let (cli, _) = connect_as(&d.socket, ClientKind::Cli);
 	let catalog = cli
-		.reload_plugins_and_wait(Duration::from_secs(10))
+		.reload_plugins_and_wait("", Duration::from_secs(10))
 		.expect("the catalog");
 	let parsed = Catalog::from_json(&catalog).expect("the catalog reads");
 	assert!(parsed.plugins.iter().any(|p| p.id == "hello"), "{catalog}");
 	let told = eventually("the broadcast catalog", || {
 		window.updates().into_iter().find_map(|u| match u {
-			Update::Plugins(catalog) => Some(catalog),
+			Update::Plugins { catalog, .. } => Some(catalog),
 			_ => None,
 		})
 	});

@@ -33,8 +33,8 @@ failures toast in that window.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `tern: <hook> exceeded <n> ms` | The call ran past its budget: 2000 (host), 50 (window) or 4 (formatters, `available`). Every later interrupt in that call raises again, so `pcall` can't recover | Move the work to `tern.process.run`, split it across `tern.timer` callbacks, or cap the input. The hook stays disabled in that VM until the next reload |
-| `tern: <hook> is disabled after exceeding its budget` | A call of a hook that tripped earlier; skipped without running, logged at debug, never toasted | Fix the slow hook and reload |
+| `tern: <hook> exceeded <n> ms` | The call ran past its budget: 2000 (host), 50 (window) or 4 (formatters, `available`). Every later interrupt in that call raises again, so `pcall` can't recover | Move the work to `tern.process.run`, split it across `tern.timer` callbacks, or cap the input. The hook pauses in that VM, 5 s at first and longer for repeated trips |
+| `tern: <hook> is paused for <n> s after exceeding its budget` | A call of a hook that tripped earlier and is still paused; skipped without running, logged at debug, never toasted | Fix the slow hook; it runs again when the pause ends, or at once after `tern plugin reload <id>` |
 | A Luau memory error | The VM reached 256 MiB | Keep less state; drop references to large strings and tables |
 | `cx is already in use` | A window `cx` call made while another call of the same `cx` is still running (for example from a nested handler) | Use the `cx` your handler received, one call at a time |
 | `the plugin is gone` | `tern.timer` was called after its VM was dropped (from a callback that outlived a reload) | None needed; the old VM is gone |
@@ -184,7 +184,8 @@ These go to the log at warn level and never toast:
 | --- | --- |
 | `plugin spawn filter took over 50 ms; skipped` | A plugin's `spawn` answer came too late and was discarded |
 | `plugin keeps re-rendering; requests dropped` | `cx` requests were still queued after 8 rounds (a `view` that calls `cx:render`) |
-| `plugin hook exceeded its budget; disabled until reload` | A budget trip (also toasted, once) |
+| `plugin hook exceeded its budget; paused` | A budget trip (also toasted, once), with `paused_ms` |
+| `plugin hook resumed after its pause` | The pause of a hook that tripped ended |
 | `plugin style sheet has errors` | CSS in `styles` or `tern.css` didn't parse cleanly; valid rules still apply |
 | `plugin worker didn't retire in time` | A reload waited 3 s for an old worker |
 | `cannot create the plugin data directory` | `<state>/plugin-data/<id>` could not be made; `tern.kv` writes will fail |

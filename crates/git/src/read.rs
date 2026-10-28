@@ -16,7 +16,7 @@
 //!    ahead/behind, tag subjects; also the input of [`refs_signature`]);
 //! 3. `config --get-regexp` for the remotes;
 //! 4. `worktree list --porcelain`, plus one `status --porcelain` per *linked*
-//!    worktree (none in the common case);
+//!    worktree (none in the common case, and none past [`COUNTED_WORKTREES`]);
 //! 5. one `log --date-order` over every tip, fed on stdin (skipped when there
 //!    are no commits);
 //! 6. one `rev-list --not --remotes` for the unpushed set (skipped without
@@ -715,16 +715,26 @@ fn stashes(repo: &Repo) -> Result<Vec<Stash>, GitError> {
 		.collect())
 }
 
-/// Linked worktrees other than this one, with their changed-path counts.
+/// The most linked worktrees whose changes a snapshot counts. Counting runs
+/// `git status` in each, so a repository with hundreds of them (one per agent
+/// task) would take minutes to open; past this many none is counted.
+const COUNTED_WORKTREES: usize = 16;
+
+/// Linked worktrees other than this one, with their changed-path counts
+/// while there are at most [`COUNTED_WORKTREES`].
 fn worktrees(repo: &Repo) -> Result<Vec<Worktree>, GitError> {
 	let out = repo.git(&["worktree", "list", "--porcelain"])?;
 	let here = canonical(&repo.root);
-	Ok(parse_worktrees(&out)
+	let linked: Vec<WorktreeEntry> = parse_worktrees(&out)
 		.into_iter()
 		.filter(|w| canonical(&w.worktree.path) != here && !w.bare)
+		.collect();
+	let count = linked.len() <= COUNTED_WORKTREES;
+	Ok(linked
+		.into_iter()
 		.map(|w| {
 			let mut worktree = w.worktree;
-			if !w.prunable {
+			if count && !w.prunable {
 				worktree.changes = changes_in(repo, &worktree.path);
 			}
 			worktree
@@ -1703,6 +1713,20 @@ mod tests {
 		assert_eq!(s.worktrees.len(), 1, "the main worktree, not this one");
 		assert_eq!(s.worktrees[0].branch.as_deref(), Some("main"));
 		assert_eq!(s.working.files.len(), 2);
+	}
+
+	#[test]
+	fn many_linked_worktrees_are_listed_without_counting_changes() {
+		let t = TempRepo::new();
+		let first = t.commit("a.txt", "1\n", "first");
+		for i in 0..=COUNTED_WORKTREES {
+			let wt = t.base.join(format!("wt{i}"));
+			t.git(&["worktree", "add", "-q", "-b", &format!("b{i}"), wt.to_str().unwrap(), &first]);
+			fs::write(wt.join("a.txt"), "changed\n").unwrap();
+		}
+		let s = snapshot(&t.repo, 100).unwrap();
+		assert_eq!(s.worktrees.len(), COUNTED_WORKTREES + 1);
+		assert!(s.worktrees.iter().all(|w| w.changes == 0));
 	}
 
 	#[test]

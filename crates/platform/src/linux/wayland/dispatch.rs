@@ -946,7 +946,7 @@ impl Dispatch<WlTouch, ()> for State {
 impl Dispatch<ZwpTextInputV3, ()> for State {
 	fn event(
 		state: &mut Self,
-		_: &ZwpTextInputV3,
+		input: &ZwpTextInputV3,
 		event: zwp_text_input_v3::Event,
 		(): &(),
 		_: &Connection,
@@ -960,7 +960,16 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 					win.sync_text_input();
 				}
 			},
-			zwp_text_input_v3::Event::Leave { .. } => seat.text_focus.set(None),
+			zwp_text_input_v3::Event::Leave { .. } => {
+				seat.text_focus.set(None);
+				// The protocol asks for disable once the surface has no input
+				// focus. Compositors that keep a text input enabled across
+				// leave (Hyprland) only activate the input method when it
+				// turns enabled, so without it the next enter's enable
+				// changes nothing and fcitx5 never gets the focus back.
+				input.disable();
+				input.commit();
+			},
 			zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
 				state.wl.seat.ime.borrow_mut().preedit =
 					text.map(|text| (text, cursor_begin, cursor_end));

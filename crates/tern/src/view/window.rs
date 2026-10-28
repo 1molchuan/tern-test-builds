@@ -520,6 +520,11 @@ impl Doc for Tern {
 		super::hangs::stopped(self, info, hangs);
 	}
 
+	#[cfg(not(target_arch = "wasm32"))]
+	fn gpu_lost(&mut self, info: &stencil_ui::gfx::GpuInfo, reason: Option<&str>) {
+		super::hangs::lost(self, info, reason);
+	}
+
 	fn waker(&mut self, wake: Wake) {
 		let woken = Woken::new(wake, self.woken.take());
 		self.session.set_woken(woken.clone());
@@ -573,6 +578,14 @@ impl Doc for Tern {
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
+		// The window the user works in sizes the programs it shows, though
+		// another one (a phone, a browser) took them meanwhile.
+		if matches!(
+			event,
+			Event::Key { down: true, repeat: false, .. } | Event::PointerDown { .. } | Event::Text(_)
+		) {
+			self.session.acted();
+		}
 		if matches!(event, Event::Back) {
 			return super::keys::back(self);
 		}

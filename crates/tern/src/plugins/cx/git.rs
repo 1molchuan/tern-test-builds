@@ -16,7 +16,7 @@ use stencil_git::{
 	repos::{Opening, Place},
 };
 
-use super::{Shared, app_id, borrow, lua_id};
+use super::{Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{plugins::pending, session::hosts, view::Tern};
 
 /// The scoped repository API shared by plugins and Carly.
@@ -142,7 +142,7 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 		Value::Table(repo) => directory(app, Value::String(repo.get::<mlua::LuaString>("root")?)),
 		Value::String(text) => {
 			let text = text.to_str()?;
-			if let Some(id) = app.session.resolve(&text) {
+			if let Some(id) = resolve_spec(&app.session, &text) {
 				return pane(id);
 			}
 			if text.starts_with('@') || text.is_empty() {

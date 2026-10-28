@@ -565,7 +565,7 @@ fn platform_dirs() -> Vec<PathBuf> {
 		}
 	}
 	#[cfg(target_os = "android")]
-	dirs.extend(["/system/fonts", "/product/fonts"].map(PathBuf::from));
+	dirs.extend(["/system/fonts", "/product/fonts", "/system_ext/fonts"].map(PathBuf::from));
 	#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 	{
 		let home = env::var_os("HOME")

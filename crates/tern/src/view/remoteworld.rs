@@ -122,6 +122,12 @@ pub enum Remote {
 	/// Disconnects a host.
 	#[op("remote disconnect {name}")]
 	Disconnect(String),
+	/// Pairs with a host at an address that refuses the code.
+	///
+	/// The host is added as a scanned code adds it, then fails as a
+	/// computer refusing the code fails it: the toast says what to do.
+	#[op("remote pair-refused {address}")]
+	PairRefused(String),
 	/// Sets a host's link round trip, in milliseconds, as its panes see it.
 	///
 	/// Predictive echo guesses above 30 ms and underlines its guesses above
@@ -436,6 +442,10 @@ impl Remote {
 				let id = host(app, name)?;
 				hosts::disconnect(app, id);
 			},
+			Self::PairRefused(address) => {
+				let id = app.session.stage_host(address).map_err(failed)?;
+				app.session.refuse_pairing(id);
+			},
 			Self::Rtt(name, ms) => {
 				let id = host(app, name)?;
 				app.session
@@ -557,6 +567,7 @@ fn peer_join(app: &mut Tern, from: &str, identity: &str) -> Result<(), String> {
 		identity: Identity { hops: vec![hop] },
 		kind: ClientKind::Remote,
 		since,
+		window: Some(app.session.window_key().to_owned()),
 	});
 	Ok(())
 }

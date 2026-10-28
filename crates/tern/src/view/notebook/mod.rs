@@ -101,7 +101,8 @@ const NARROW: f32 = 640.0;
 /// How long a double press's second press may wait (ms).
 pub const TWICE_MS: f64 = 500.0;
 
-/// Bits of an editor id holding the block (the cell key sits above them).
+/// Bits of an editor id holding the block's index
+/// ([`crate::view::editor_block_index`]; the cell key sits above them).
 const CODE_BLOCK_BITS: u32 = 40;
 
 /// The most cell keys an editor id holds.
@@ -1847,11 +1848,13 @@ pub fn assisted(app: &Tern) -> bool {
 }
 
 /// The editor id of cell `key` of block `block` (`(0b11 << 62) | key <<
-/// 40 | block`): the `EditorHost` callbacks carry only an id.
+/// 40 | index`, the block by its index,
+/// [`crate::view::editor_block_index`], as its pane id may not fit): the
+/// `EditorHost` callbacks carry only an id.
 pub fn code_id(block: u64, key: u32) -> u64 {
 	(0b11 << 62)
 		| (u64::from(key % CODE_KEYS) << CODE_BLOCK_BITS)
-		| (block & ((1 << CODE_BLOCK_BITS) - 1))
+		| (crate::view::editor_block_index(block) & ((1 << CODE_BLOCK_BITS) - 1))
 }
 
 /// The block and cell key editor id `id` stands for ([`code_id`]); `None`
@@ -1861,7 +1864,7 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 		return None;
 	}
 	let key = u32::try_from((id >> CODE_BLOCK_BITS) & (u64::from(CODE_KEYS) - 1)).ok()?;
-	Some((id & ((1 << CODE_BLOCK_BITS) - 1), key))
+	Some((crate::view::editor_block(id & ((1 << CODE_BLOCK_BITS) - 1))?, key))
 }
 
 /// Cell editor `id`'s code view with its document (`EditorHost::code`).
@@ -2116,6 +2119,16 @@ mod tests {
 		assert_eq!(id >> 62, 0b11);
 		assert_eq!(code_of(1 << 63), None, "SQLite's ids are not ours");
 		assert_eq!(code_of(5), None);
+	}
+
+	#[test]
+	fn editor_ids_name_blocks_past_forty_bits() {
+		// A window the daemon welcomed as its 300th, and a pane on host 2.
+		for block in [1 + 300 * (1 << 32) + 5, (2 << 56) | 7] {
+			assert_eq!(code_of(code_id(block, 3)), Some((block, 3)));
+			let sqlite = crate::view::sqlite::code_id(block, 9);
+			assert_eq!(crate::view::sqlite::code_of(sqlite), Some((block, 9)));
+		}
 	}
 
 	/// A notebook on a host whose daemon predates notebook sessions loads

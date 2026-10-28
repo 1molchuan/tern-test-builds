@@ -6,9 +6,9 @@
 
 use super::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, Physical, Preedit, UiOf,
-	dispatch::dispatch, edit, field, focus, select,
+	assist, dispatch::dispatch, edit, field, focus, select,
 };
-use crate::{Document, NodeId, Tag};
+use crate::{Document, NodeId, Tag, paint};
 
 /// The focused `<button>`, if any.
 fn focused_button(doc: &Document) -> Option<NodeId> {
@@ -200,8 +200,22 @@ pub(super) fn command<A: 'static>(app: &mut A, ui_of: UiOf<A>, command: EditComm
 		let event = edit::deliver(app, ui_of, node, BeforeInput::Command(command));
 		return event.is_prevented() || (command == EditCommand::Copy && select::copy(ui_of(app)));
 	}
+	let menu_field = doc.input.menu_field.take();
 	match focus::focused_field(doc) {
-		Some(node) => field::command(doc, node, command),
+		// Select All from the field's edit menu shows it again over the
+		// selected value, offering Copy and Cut.
+		Some(node) if command == EditCommand::SelectAll && menu_field == Some(node) => {
+			let ran = field::command(doc, node, command);
+			let r = paint::client_rect(doc, node);
+			assist::field_menu(doc, node, [r.x, r.y, r.w, r.h]);
+			ran
+		},
+		// A field that keeps the keys while text outside it is selected (a
+		// terminal's hidden input under its selected transcript) copies
+		// that text when nothing in it is selected.
+		Some(node) => {
+			field::command(doc, node, command) || (command == EditCommand::Copy && select::copy(doc))
+		},
 		None => command == EditCommand::Copy && select::copy(doc),
 	}
 }

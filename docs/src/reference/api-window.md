@@ -104,9 +104,10 @@ one plugin, registration order.
 
 ## Pane and tab ids
 
-Pane and tab ids are Lua numbers. A pane on a remote host carries a host tag
-that Tern moves from bit 56 down to bit 44 for Lua, so the id stays exact in
-a double. Pass ids back unchanged, as received from `cx.session`, payloads
+Pane and tab ids are Lua numbers. This machine's ids are the ones `tern ls`
+shows. A pane on a remote host carries a host tag that Tern packs, with the
+id, below 2^53 for Lua, so the id stays exact in a double. Pass ids back
+unchanged, as received from `cx.session`, payloads
 and `cx.layout` results; don't compute with them or compare them across
 windows.
 
@@ -351,8 +352,8 @@ each kind (a later call replaces it). Results are cached per distinct input
 cleared whenever a plugin's registrations change or a plugin calls
 [`tern.chrome.refresh`](#ternchromerefresh), so otherwise a formatter runs
 again only when its input changes. Failures are toasted at the window's
-next poll; a formatter that runs past 4 ms is disabled until the next
-reload.
+next poll; a formatter that runs past 4 ms pauses (5 s, longer if it keeps
+tripping).
 
 ### `tern.chrome.tab_title`
 
@@ -557,6 +558,8 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `command_finished` | `({pane, line, status, took_ms}, cx)` |
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
+| `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
+| `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 
 Raises ``tern.on: unknown window event `<name>` ``. Hook names are the event
@@ -650,6 +653,7 @@ declare extern type WindowCx with
 	function prompt(self, opts: PromptOptions?): Awaitable<string?>
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
 	function copy(self, text: string): ()
+	function window_key(self): string
 end
 
 type ToastLevel = "success" | "info" | "error"
@@ -690,6 +694,7 @@ running raises `cx is already in use`.
 | `cx:prompt(opts?)` | [Asks the user](#asking-the-user) to type a line in a field over the focused pane; resolves with the text, `nil` when dismissed | |
 | `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info or error)`` |
 | `cx:copy(text)` | Puts `text` on the clipboard | |
+| `cx:window_key()` | This window's key: what `tern … --window KEY` takes and `tern inspect` lists beside each client's `conn` (`""` for the first window, `"2"`, `"3"`, … for the others). Processes started with `tern.process.run` from the window context get it as `TERN_WINDOW_KEY`, so `tern …` commands they run reach this window without `--window` | |
 
 `how` values: `default`, `beside`, `split` (same as `beside`), `below`,
 `tab`, `replace` (in place of the focused block; `default` when nothing has

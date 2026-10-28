@@ -84,28 +84,34 @@ const REDIAL_MOST: Duration = Duration::from_secs(2);
 #[derive(Default)]
 pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away.
-	redial:   Option<Redial>,
+	redial:                Option<Redial>,
 	/// The window's content size in points, as the structure keeps it.
-	size:     Option<(u32, u32)>,
+	size:                  Option<(u32, u32)>,
 	/// The size the saved structure opens the window at, until the view
 	/// applies it.
-	open_at:  Option<(u32, u32)>,
+	open_at:               Option<(u32, u32)>,
 	/// Who else is attached to each host.
-	presence: HashMap<HostId, Presence>,
+	presence:              HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
-	changed:  HashMap<u64, u32>,
+	changed:               HashMap<u64, u32>,
 	/// The keys of the other windows this machine's daemon keeps sessions
 	/// for that no window shows, for the view to open (the first window,
 	/// as it attaches at launch).
-	reopen:   Vec<String>,
+	reopen:                Vec<String>,
 	/// The window closed for good ([`Session::close_window`]): it publishes
 	/// nothing more.
-	closed:   bool,
+	closed:                bool,
 	/// The window takes its key as it is at launch ([`Attach::Restore`]):
 	/// a restart's replacement showing its predecessor's window
 	/// ([`Session::restore_windows`]), not a launch opening afresh.
 	#[cfg(not(target_arch = "wasm32"))]
-	restore:  bool,
+	restore:               bool,
+	/// The address of the remote host whose session the window last showed,
+	/// as remembered for the next launch
+	/// ([`crate::daemon::remote::set_last_shown`]): a
+	/// phone keeps no local structure naming it.
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	pub(super) last_shown: String,
 }
 
 /// A worker redialling this machine's daemon, which went away, and the
@@ -583,8 +589,9 @@ impl Session {
 	/// Restarts this machine's attached daemon as this build's
 	/// ([`Client::restart_local`]) and takes its panes' screens afresh: one
 	/// that upgrades in place keeps every program running; an older one's
-	/// programs end, agent panes resume their omp sessions and the rest
-	/// come back as shells under their scrollback. Other windows reconnect
+	/// programs end, agent panes resume their omp sessions, agents and
+	/// editors start again and the rest come back as shells under their
+	/// scrollback. Other windows reconnect
 	/// by themselves.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub fn restart_daemon(&mut self) {
@@ -598,7 +605,9 @@ impl Session {
 				self.join_host(LOCAL, client, welcome, true);
 				let sub = match restart {
 					Restart::HandedOver => "every program kept running",
-					Restart::Restored => "omp sessions resumed · other panes restarted as shells",
+					Restart::Restored => {
+						"agents and editors started again · other panes restarted as shells"
+					},
 				};
 				self.toasts.push(Toast {
 					level: ToastLevel::Success,
@@ -665,12 +674,16 @@ impl Session {
 			client.set_wake(self.wake.clone());
 		}
 		// Panes its scripts start from now on get this window's settings,
-		// and every pane its scrollback cap.
-		client.surfaces(self.surface_env);
-		client.scrollback(self.scrollback);
-		client.prompt_config(self.prompt_config.clone());
-		if self.prompt_preview.is_some() {
-			client.prompt_preview(self.prompt_preview.clone());
+		// and every pane its scrollback cap. A browser tab is a guest of the
+		// machine serving it, whose own settings its daemon has: its page's
+		// would turn that machine's prompts and panes to the defaults.
+		if !cfg!(target_arch = "wasm32") {
+			client.surfaces(self.surface_env);
+			client.scrollback(self.scrollback);
+			client.prompt_config(self.prompt_config.clone());
+			if self.prompt_preview.is_some() {
+				client.prompt_preview(self.prompt_preview.clone());
+			}
 		}
 		// Scripts on this machine drive pages through windows that can.
 		if host == LOCAL && super::web::DRIVES_PAGES {
@@ -690,7 +703,15 @@ impl Session {
 			self.daemon_version = welcome.version;
 		}
 		// The key this machine's daemon took the window for: a fresh window
-		// whose key another window shows gets one of its own.
+		// whose key another window shows gets one of its own. A remote host
+		// may give it sessions it kept under another key, which the window
+		// asks for again (reconnecting) and closes for good.
+		#[cfg(not(target_arch = "wasm32"))]
+		let given = if host == LOCAL {
+			None
+		} else {
+			welcome.window.clone()
+		};
 		if host == LOCAL
 			&& let Some(key) = welcome.window
 		{
@@ -704,6 +725,10 @@ impl Session {
 		h.next = h.next.max(welcome.ids);
 		h.identity = Some(welcome.identity);
 		h.state = HostState::Connected;
+		#[cfg(not(target_arch = "wasm32"))]
+		if given.is_some() {
+			h.key = given;
+		}
 		let show = h.show.take();
 		if let Some(old) = h.client.replace(client) {
 			old.detach();
@@ -738,6 +763,14 @@ impl Session {
 					self.attached.reopen.push(key);
 				}
 			}
+			// Only a native window reconnects the remote hosts it showed,
+			// one whose sessions were all on a remote host (it kept none
+			// here) included.
+			#[cfg(not(target_arch = "wasm32"))]
+			{
+				let shown = structure.shown.take();
+				self.restore = self.restore.take().map(|_| Restore { shown });
+			}
 		}
 		let saved = saved.filter(|s| !s.spaces.is_empty());
 		let mode = match show {
@@ -748,21 +781,8 @@ impl Session {
 			None => Adopt::Join,
 		};
 		match saved {
-			#[cfg_attr(
-				target_arch = "wasm32",
-				expect(unused_mut, reason = "only a native window takes the shown hosts out")
-			)]
-			Some(mut structure) => {
+			Some(structure) => {
 				if host == LOCAL && !rejoin {
-					// Only a native window reconnects the remote hosts it
-					// showed.
-					#[cfg(not(target_arch = "wasm32"))]
-					{
-						self.restore = self
-							.restore
-							.take()
-							.map(|_| Restore { shown: structure.shown.take() });
-					}
 					self.attached.open_at = structure.window;
 				}
 				self.adopt(host, structure, mode);
@@ -956,7 +976,8 @@ impl Session {
 		for host in &mut self.hosts {
 			#[cfg(not(target_arch = "wasm32"))]
 			if let Some(spec) = host.spec.clone() {
-				Self::close_remote(spec, key.clone(), host.client.take());
+				let key = host.key.clone().unwrap_or_else(|| key.clone());
+				Self::close_remote(spec, key, host.client.take());
 				continue;
 			}
 			if let Some(client) = host.client.take() {
@@ -1124,6 +1145,30 @@ impl Session {
 				host.published = json;
 			}
 		}
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		self.remember_shown_host();
+	}
+
+	/// Remembers the remote host whose session the window shows, so the next
+	/// launch shows it again ([`Session::restore_hosts`]).
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	fn remember_shown_host(&mut self) {
+		if self.ephemeral {
+			return;
+		}
+		let Some(address) = self
+			.host(host_of(self.space))
+			.filter(|h| h.client.is_some())
+			.map(|h| h.address())
+			.filter(|a| !a.is_empty() && *a != self.attached.last_shown)
+			.map(str::to_owned)
+		else {
+			return;
+		};
+		if let Err(error) = crate::daemon::remote::set_last_shown(&address) {
+			tracing::warn!(error = %error, "cannot remember the host shown");
+		}
+		self.attached.last_shown = address;
 	}
 
 	/// Replaces host `host`'s sessions, tabs and panes with `s` (in its
@@ -1415,15 +1460,16 @@ impl Session {
 		let tag = |id: u64| tagged(host, id);
 		let updates = daemon.updates();
 		let mut changed = !updates.is_empty();
-		// Panes whose screen arrived after they were adopted.
+		// Panes whose screen arrived after they were adopted, those marked
+		// lost with their host's last connection included: a reconnect's
+		// welcome comes before the screens it sends.
 		let config = profile::config(self.colors, self.scrollback, self.host_lenses(host));
-		for pane in self
-			.panes
-			.iter_mut()
-			.filter(|p| host_of(p.id) == host && p.term.is_none() && p.body.is_program() && p.alive())
-		{
+		for pane in self.panes.iter_mut().filter(|p| {
+			host_of(p.id) == host && p.term.is_none() && p.body.is_program() && p.exited.is_none()
+		}) {
 			if let Some(term) = daemon.take_terminal(native(pane.id), config.clone()) {
 				pane.term = Some(term);
+				pane.error = None;
 				seed(pane);
 				changed = true;
 			}
@@ -1454,7 +1500,7 @@ impl Session {
 					Update::Lost => "lost",
 					Update::BrowserCall { .. } => "browser_call",
 					Update::ControlCall { .. } => "control_call",
-					Update::Plugins(_) => "plugins",
+					Update::Plugins { .. } => "plugins",
 					Update::LensView { .. } => "lens_view",
 					Update::Effects(_) => "effects",
 					Update::Prompt { .. } => "prompt",
@@ -1551,7 +1597,7 @@ impl Session {
 				},
 				#[cfg(target_arch = "wasm32")]
 				Update::ControlCall { .. } => {},
-				Update::Plugins(json) => self.hear_reload(host, &json),
+				Update::Plugins { catalog, plugin } => self.hear_reload(host, &catalog, &plugin),
 				Update::LensView { pane, block, view } => {
 					self.hear_lens_view(tag(pane), block, view);
 				},

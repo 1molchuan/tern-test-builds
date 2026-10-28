@@ -23,7 +23,7 @@ use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
 	NSAppearanceNameDarkAqua, NSApplication, NSCellImagePosition, NSColor, NSDragOperation,
 	NSDraggingContext, NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent,
-	NSEventModifierFlags, NSMenu, NSMenuItem, NSResponder, NSStatusBar, NSStatusItem,
+	NSEventModifierFlags, NSMenu, NSMenuItem, NSResponder, NSScreen, NSStatusBar, NSStatusItem,
 	NSTextInputClient, NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea,
 	NSTrackingAreaOptions, NSVariableStatusItemLength, NSView, NSViewFrameDidChangeNotification,
 	NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy, NSWorkspace,
@@ -31,7 +31,7 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
-	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSNotification,
+	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSNotification,
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
 	NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSUInteger,
 };
@@ -131,6 +131,70 @@ pub enum Deferred {
 /// 120 Hz display; the held-back frame draws once the stream ends.
 const RESIZE_STREAM: u64 = 2;
 
+/// Refresh rate the [`Clock::Timer`] ticks at when the screen reports none.
+const FALLBACK_HZ: f64 = 60.0;
+
+/// The view's vsync clock, paused while no frame is requested: the view's
+/// `CADisplayLink` (macOS 14 and later), or on macOS 13, whose views have no
+/// display link, a repeating `NSTimer` at the screen's refresh rate.
+enum Clock {
+	/// The display link.
+	Link(Retained<CADisplayLink>),
+	/// The timer standing in for a display link: fires every `interval`
+	/// seconds while not `paused` (its fire date is in the distant future
+	/// then).
+	Timer {
+		timer:    Retained<NSTimer>,
+		interval: f64,
+		paused:   Cell<bool>,
+		/// When the tick due as it paused was to fire (seconds since the
+		/// reference date): resuming never ticks sooner, so requests between
+		/// ticks keep to the interval.
+		next:     Cell<f64>,
+	},
+}
+
+impl Clock {
+	/// Stops or resumes the ticks. A resumed timer ticks when its paused
+	/// tick was due (at once when that has passed), then every interval.
+	fn set_paused(&self, paused: bool) {
+		match self {
+			Self::Link(link) => link.setPaused(paused),
+			Self::Timer { timer, interval, paused: state, next } => {
+				if state.replace(paused) == paused {
+					return;
+				}
+				if paused {
+					// Inside its own callback the timer still names the tick
+					// that fired: the next one is an interval later.
+					let due = timer.fireDate().timeIntervalSinceReferenceDate();
+					let now = NSDate::now().timeIntervalSinceReferenceDate();
+					next.set(if due <= now { due + *interval } else { due });
+					timer.setFireDate(&NSDate::distantFuture());
+				} else {
+					timer.setFireDate(&NSDate::dateWithTimeIntervalSinceReferenceDate(next.get()));
+				}
+			},
+		}
+	}
+
+	/// `CACurrentMediaTime` of the refresh the current tick's frame shows at.
+	fn target_timestamp(&self) -> f64 {
+		match self {
+			Self::Link(link) => link.targetTimestamp(),
+			Self::Timer { interval, .. } => CACurrentMediaTime() + *interval,
+		}
+	}
+
+	/// Stops the clock for good, releasing its target.
+	fn invalidate(&self) {
+		match self {
+			Self::Link(link) => link.invalidate(),
+			Self::Timer { timer, .. } => timer.invalidate(),
+		}
+	}
+}
+
 /// Work that arrived while the app was already being called (re-entrancy).
 enum Queued {
 	/// An event to deliver.
@@ -158,7 +222,7 @@ pub struct ViewIvars {
 	/// by every proxy of the view so later wakes ride on it.
 	wake_queued: Arc<AtomicBool>,
 	/// The vsync clock; paused while no frame is requested.
-	link: RefCell<Option<Retained<CADisplayLink>>>,
+	clock: RefCell<Option<Clock>>,
 	/// The app asked for another frame.
 	frame_requested: Cell<bool>,
 	/// A frame skipped for want of a drawable draws when one comes back
@@ -269,7 +333,7 @@ impl ViewIvars {
 			deferred: RefCell::new(Vec::new()),
 			queued: RefCell::new(Vec::new()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
-			link: RefCell::new(None),
+			clock: RefCell::new(None),
 			frame_requested: Cell::new(false),
 			awaiting_drawable: Cell::new(false),
 			refresh: Cell::new(0),
@@ -724,8 +788,13 @@ define_class!(
 		}
 
 		#[unsafe(method(stencilDisplayTick:))]
-		fn display_tick(&self, link: &CADisplayLink) {
-			self.tick(link);
+		fn display_tick(&self, _link: &CADisplayLink) {
+			self.tick();
+		}
+
+		#[unsafe(method(stencilClockTimerTick:))]
+		fn clock_timer_tick(&self, _timer: &NSTimer) {
+			self.tick();
 		}
 
 		#[unsafe(method(stencilTimerFired:))]
@@ -1038,7 +1107,7 @@ impl StencilView {
 			.set(workspace.accessibilityDisplayShouldIncreaseContrast());
 		iv.differentiate_without_color
 			.set(workspace.accessibilityDisplayShouldDifferentiateWithoutColor());
-		self.start_display_link();
+		self.start_clock();
 		let center = NSWorkspace::sharedWorkspace().notificationCenter();
 		let observer: &AnyObject = self;
 		// SAFETY: the observer implements the selector taking an
@@ -1076,8 +1145,8 @@ impl StencilView {
 		super::global_input::window_closed(self);
 		super::sound::window_closed(self);
 		self.close_popup_menu();
-		if let Some(link) = iv.link.replace(None) {
-			link.invalidate();
+		if let Some(clock) = iv.clock.replace(None) {
+			clock.invalidate();
 		}
 		if let Some(timer) = iv.timer.replace(None) {
 			timer.invalidate();
@@ -1260,10 +1329,14 @@ impl StencilView {
 
 	/// Requests a display-link frame.
 	pub(crate) fn request_frame(&self) {
-		let iv = self.ivars();
-		iv.frame_requested.set(true);
-		if let Some(link) = iv.link.borrow().as_ref() {
-			link.setPaused(false);
+		self.ivars().frame_requested.set(true);
+		self.pause_clock(false);
+	}
+
+	/// Pauses or resumes the vsync clock, if it runs.
+	fn pause_clock(&self, paused: bool) {
+		if let Some(clock) = self.ivars().clock.borrow().as_ref() {
+			clock.set_paused(paused);
 		}
 	}
 
@@ -1727,18 +1800,50 @@ impl StencilView {
 		}
 	}
 
-	/// Creates the paused display link on the main run loop.
-	fn start_display_link(&self) {
+	/// Creates the paused vsync clock on the main run loop: the view's
+	/// display link, or where `NSView` has none (macOS 13) a timer at the
+	/// screen's refresh rate.
+	fn start_clock(&self) {
 		let target: &AnyObject = self;
-		// SAFETY: the target implements `stencilDisplayTick:` taking the
-		// CADisplayLink.
-		let link = unsafe { self.displayLinkWithTarget_selector(target, sel!(stencilDisplayTick:)) };
-		link.setPaused(true);
-		link.setPreferredFrameRateRange(CAFrameRateRange::new(60.0, 120.0, 120.0));
-		// SAFETY: scheduling on the main run loop from the main thread; the
-		// mode is an immutable Foundation constant.
-		unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
-		self.ivars().link.replace(Some(link));
+		let clock = if self.respondsToSelector(sel!(displayLinkWithTarget:selector:)) {
+			// SAFETY: the target implements `stencilDisplayTick:` taking the
+			// CADisplayLink.
+			let link =
+				unsafe { self.displayLinkWithTarget_selector(target, sel!(stencilDisplayTick:)) };
+			link.setPaused(true);
+			link.setPreferredFrameRateRange(CAFrameRateRange::new(60.0, 120.0, 120.0));
+			// SAFETY: scheduling on the main run loop from the main thread;
+			// the mode is an immutable Foundation constant.
+			unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
+			Clock::Link(link)
+		} else {
+			let hz = self
+				.window()
+				.and_then(|window| window.screen())
+				.or_else(|| NSScreen::mainScreen(self.mtm()))
+				.map_or(FALLBACK_HZ, |screen| screen.maximumFramesPerSecond() as f64);
+			let hz = if hz >= 1.0 { hz } else { FALLBACK_HZ };
+			let interval = 1.0 / hz;
+			tracing::debug!(hz, "no display link (before macOS 14): frames follow a timer");
+			// SAFETY: the target implements `stencilClockTimerTick:` taking
+			// the NSTimer, and the timer retains it until invalidated
+			// (`detach`).
+			let timer = unsafe {
+				NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+					interval,
+					target,
+					sel!(stencilClockTimerTick:),
+					None,
+					true,
+				)
+			};
+			timer.setFireDate(&NSDate::distantFuture());
+			// SAFETY: scheduling on the main run loop from the main thread;
+			// the mode is an immutable Foundation constant.
+			unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes) };
+			Clock::Timer { timer, interval, paused: Cell::new(true), next: Cell::new(0.0) }
+		};
+		self.ivars().clock.replace(Some(clock));
 	}
 
 	/// Display-link tick: starts the next refresh interval and runs one
@@ -1748,17 +1853,17 @@ impl StencilView {
 	/// manager's animation costs one frame per step instead of two. When
 	/// the stream ends, the first refresh past it draws. Pauses once nothing
 	/// is requested and the next refresh is past the stream.
-	fn tick(&self, link: &CADisplayLink) {
+	fn tick(&self) {
 		let _span = tracing::trace_span!("display_link").entered();
 		let iv = self.ivars();
 		let refresh = iv.refresh.get() + 1;
 		iv.refresh.set(refresh);
 		if !iv.attached.get() {
-			link.setPaused(true);
+			self.pause_clock(true);
 			return;
 		}
-		self.draw_requested(link, refresh);
-		link.setPaused(!iv.frame_requested.get() && !self.streaming(refresh + 1));
+		self.draw_requested(refresh);
+		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
 
 	/// Whether resizes stream at refresh `refresh`: a synchronous resize
@@ -1771,14 +1876,20 @@ impl StencilView {
 			.is_some_and(|resized| refresh - resized <= RESIZE_STREAM)
 	}
 
-	/// Runs the requested frame in refresh `refresh` of `link`, unless
+	/// Runs the requested frame in refresh `refresh` of the clock, unless
 	/// resizes stream and the next resize's frame draws it
 	/// ([`Self::tick`]).
-	fn draw_requested(&self, link: &CADisplayLink, refresh: u64) {
+	fn draw_requested(&self, refresh: u64) {
 		let iv = self.ivars();
 		if iv.frame_requested.get() && (iv.resize_deferred.get() || !self.streaming(refresh)) {
 			iv.frame_requested.set(false);
-			let time = FrameTime { now: CACurrentMediaTime(), target: link.targetTimestamp() };
+			let now = CACurrentMediaTime();
+			let target = iv
+				.clock
+				.borrow()
+				.as_ref()
+				.map_or(now, Clock::target_timestamp);
+			let time = FrameTime { now, target };
 			if self
 				.with_client(|app, host| app.frame(host, time))
 				.is_none()
@@ -1814,9 +1925,8 @@ impl StencilView {
 		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {
 			return;
 		}
-		let link = iv.link.borrow().clone();
-		if let Some(link) = link {
-			self.draw_requested(&link, iv.refresh.get());
+		if iv.clock.borrow().is_some() {
+			self.draw_requested(iv.refresh.get());
 		}
 	}
 
@@ -1878,9 +1988,7 @@ impl StencilView {
 		}
 		// The link runs through the stream's refreshes even with nothing
 		// requested: its ticks number the refreshes coalescing counts.
-		if let Some(link) = iv.link.borrow().as_ref() {
-			link.setPaused(false);
-		}
+		self.pause_clock(false);
 	}
 
 	/// Runs `f` with the app and host, then performs deferred work. Returns

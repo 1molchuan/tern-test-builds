@@ -414,6 +414,7 @@ fn covered(app: &Tern) -> bool {
 		|| super::hosts::popover_open(app)
 		|| super::hosts::dialog_open(app)
 		|| git_covers(app)
+		|| sheet_covers(app)
 		|| app.pane_drag.dragging().is_some()
 		|| app.ui.effect_playing().is_some()
 }
@@ -421,6 +422,26 @@ fn covered(app: &Tern) -> bool {
 /// Whether a git form dialog or commit peek is open.
 const fn git_covers(app: &Tern) -> bool {
 	super::git::dialog::is_open(app) || super::git::peek::root(app).is_some()
+}
+
+/// Whether the Connect from mobile or the Cloud environment sheet is open
+/// (the platforms without one have neither).
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+const fn sheet_covers(app: &Tern) -> bool {
+	super::pair::is_open(app) || super::cloud_env::is_open(app)
+}
+
+/// Whether the Cloud environment sheet is open (no Connect from mobile
+/// sheet here).
+#[cfg(windows)]
+const fn sheet_covers(app: &Tern) -> bool {
+	super::cloud_env::is_open(app)
+}
+
+/// Neither sheet exists on the web, iOS and Android.
+#[cfg(not(any(windows, all(unix, not(any(target_os = "ios", target_os = "android"))))))]
+const fn sheet_covers(_: &Tern) -> bool {
+	false
 }
 
 /// Applies Tern's policy to the web views on the stage before the window
@@ -545,5 +566,22 @@ mod tests {
 		Command::FontUp.run(&mut app);
 		assert!(app.session.settings.font_size > font);
 		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "⌘+ still zooms it with the window");
+	}
+
+	#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+	#[test]
+	fn the_connect_from_mobile_sheet_shows_over_pages() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let hidden = |app: &mut Tern| {
+			sync(app);
+			let page = app.stage.web(id).expect("the block's view").page();
+			app.ui.web_slot(page).expect("its web view").hidden
+		};
+		assert!(!hidden(&mut app), "the page shows");
+		super::super::pair::open(&mut app);
+		assert!(hidden(&mut app), "the page, drawn above the document, would cut the sheet");
 	}
 }

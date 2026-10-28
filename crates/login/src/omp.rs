@@ -2,9 +2,10 @@
 //!
 //! Tern's Carly (`omp --mode rpc`) and git AI help (`omp auth-gateway
 //! stdio`), and Clawdi's usage limits (`omp usage --json`), start it from
-//! [`command`], in the environment a program running `omp` starts from
-//! ([`env::pane`]: an interactive login shell's `PATH`, and its XDG base
-//! directories, where omp may keep its credentials and models).
+//! [`command`] (Tern its own omp first, [`command_at`]), in the environment a
+//! program running `omp` starts from ([`env::pane`]: an interactive login
+//! shell's `PATH`, its XDG base directories, where omp may keep its
+//! credentials and models, and the provider keys its startup files export).
 //!
 //! That `PATH` can still lack omp (a profile that never added its directory,
 //! or a login shell that has not answered yet), so omp is also looked for
@@ -32,6 +33,7 @@ use crate::env;
 pub fn command() -> Option<Command> {
 	static FOUND: OnceLock<PathBuf> = OnceLock::new();
 	let env = login_env();
+	let env = env.as_deref();
 	if let Some(program) = FOUND.get() {
 		return Some(launch(program, env));
 	}
@@ -42,18 +44,11 @@ pub fn command() -> Option<Command> {
 /// [`command`] for the omp at `program` (a development build) instead of the
 /// user's.
 pub fn command_at(program: &Path) -> Command {
-	launch(program, login_env())
+	launch(program, login_env().as_deref())
 }
 
 /// The environment omp is found and run in: a program's running `omp`.
-#[cfg(unix)]
-fn login_env() -> Option<&'static [(String, String)]> {
-	env::pane("omp", &[])
-}
-
-/// `None`: omp inherits this process's environment (Windows).
-#[cfg(not(unix))]
-const fn login_env() -> Option<&'static [(String, String)]> {
+fn login_env() -> Option<std::borrow::Cow<'static, [(String, String)]>> {
 	env::pane("omp", &[])
 }
 

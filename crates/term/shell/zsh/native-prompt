@@ -2175,5 +2175,12 @@ fi
 
 'builtin' 'typeset' -ga precmd_functions
 precmd_functions=(${precmd_functions:#_npp_precmd} _npp_precmd)
+# The hooks go in now, before .zshrc: put in after a plugin there wrapped the
+# ZLE hook widgets (fast-syntax-highlighting wraps zle-line-finish, already
+# add-zle-hook-widget's dispatcher, and calls it from the wrapper), the
+# dispatcher kept that wrapper as a hook of its own, which called the
+# dispatcher again until FUNCNEST, on every line. Without ZLE now, the first
+# prompt puts them in.
+[[ -o zle ]] && _npp_install
 options[aliases]=$_npp_aliases
 'builtin' 'unset' _npp_aliases

@@ -38,7 +38,13 @@
 
 		const wasm = document.getElementById("wasm");
 		const status = document.getElementById("status");
-		const token = new URLSearchParams(location.search).get("token");
+		// The token the address carries, else the one the last visit with one
+		// kept: an installed app opens the manifest's start_url, which has no
+		// ?token=. The daemon keeps its token across restarts (`web-token`).
+		const TOKEN_KEY = "tern-web-token";
+		const storage = (() => { try { return localStorage; } catch { return null; } })();
+		const given = new URLSearchParams(location.search).get("token");
+		const token = given ?? storage?.getItem(TOKEN_KEY) ?? null;
 		const scheme = location.protocol === "https:" ? "wss" : "ws";
 		const wire = new URL(`${scheme}://${location.host}/wire`);
 		if (token) wire.searchParams.set("token", token);
@@ -74,11 +80,13 @@
 			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");
 			window.tern = await mount(canvas, wire.href);
+			// Kept only once it got in, so a mistyped token never sticks.
+			if (given) try { storage?.setItem(TOKEN_KEY, given); } catch {}
 			status.remove();
 			canvas.focus();
 		} catch (err) {
 			status.textContent = `Tern could not start: ${err.message ?? err}` +
-				(token ? "" : "\nOpen the address `tern web serve` printed (it carries ?token=…).");
+				(given ? "" : "\nOpen the address `tern web serve` printed (it carries ?token=…).");
 			status.className = "error";
 			throw err;
 		}

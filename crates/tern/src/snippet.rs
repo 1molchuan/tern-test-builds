@@ -98,7 +98,7 @@ impl Group {
 
 /// Where a run's environment comes from: [`stencil_login::env::pane`]'s
 /// signature (`None` inherits this process's).
-type Resolve = fn(&str, &[&str]) -> Option<&'static [(String, String)]>;
+type Resolve = fn(&str, &[&str]) -> Option<std::borrow::Cow<'static, [(String, String)]>>;
 
 /// One running code block: a worker thread reporting its output and end.
 /// Dropping it kills the group and stops the reports.
@@ -307,7 +307,7 @@ mod tests {
 	use super::*;
 
 	/// The test process's own environment.
-	fn inherit(_: &str, _: &[&str]) -> Option<&'static [(String, String)]> {
+	fn inherit(_: &str, _: &[&str]) -> Option<std::borrow::Cow<'static, [(String, String)]>> {
 		None
 	}
 

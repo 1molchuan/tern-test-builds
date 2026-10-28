@@ -39,6 +39,10 @@ pub fn dir() -> Option<PathBuf> {
 pub fn choice() -> GpuChoice {
 	let choice = choice_in(Settings::saved_renderer(), dir().as_deref());
 	tracing::info!(?choice, "renderer");
+	#[cfg(windows)]
+	if let Some(root) = stencil_platform::user::Env::current().cache_dir("Tern") {
+		stencil_ui::gfx::set_shader_cache(shader_cache(&root.join(SHADERS), crate::VERSION));
+	}
 	#[cfg(target_os = "linux")]
 	{
 		let set = stencil_platform::software_gl::added();
@@ -47,6 +51,36 @@ pub fn choice() -> GpuChoice {
 		}
 	}
 	choice
+}
+
+/// The folder in the cache directory the compiled shaders are kept in, a
+/// folder per Tern version.
+#[cfg(any(windows, test))]
+const SHADERS: &str = "shaders";
+
+/// The folder in `root` ([`SHADERS`]) that version `version` keeps its
+/// compiled shaders in. Other versions' folders are removed first: a release
+/// never reads the shaders of another, which would otherwise pile up with
+/// each update. A failed removal is logged and tried again next launch.
+#[cfg(any(windows, test))]
+fn shader_cache(root: &Path, version: &str) -> PathBuf {
+	if let Ok(entries) = std::fs::read_dir(root) {
+		for entry in entries.flatten() {
+			if entry.file_name() == version {
+				continue;
+			}
+			let path = entry.path();
+			let removed = if path.is_dir() {
+				std::fs::remove_dir_all(&path)
+			} else {
+				std::fs::remove_file(&path)
+			};
+			if let Err(error) = removed {
+				tracing::warn!(path = %path.display(), %error, "cannot remove old compiled shaders");
+			}
+		}
+	}
+	root.join(version)
 }
 
 /// Readies Mesa's software rasterizer when this process draws on the CPU.
@@ -185,6 +219,23 @@ mod tests {
 		assert!(hung(&dir).is_empty());
 		// Forgetting nothing is fine.
 		forget(&dir);
+	}
+
+	#[test]
+	fn compiled_shaders_are_kept_per_version_and_old_versions_go() {
+		let tmp = tempfile::tempdir().unwrap();
+		let root = tmp.path().join(SHADERS);
+		// No folder yet: nothing to remove.
+		assert_eq!(shader_cache(&root, "0.9.6"), root.join("0.9.6"));
+		std::fs::create_dir_all(root.join("0.9.5")).unwrap();
+		std::fs::write(root.join("0.9.5").join("a.dxbc"), b"DXBC").unwrap();
+		std::fs::create_dir_all(root.join("0.9.6")).unwrap();
+		std::fs::write(root.join("0.9.6").join("b.dxbc"), b"DXBC").unwrap();
+		std::fs::write(root.join("stray"), b"").unwrap();
+		assert_eq!(shader_cache(&root, "0.9.6"), root.join("0.9.6"));
+		assert!(!root.join("0.9.5").exists());
+		assert!(!root.join("stray").exists());
+		assert!(root.join("0.9.6").join("b.dxbc").exists());
 	}
 
 	#[test]

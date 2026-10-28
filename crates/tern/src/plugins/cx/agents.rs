@@ -14,7 +14,7 @@ use stencil_term::{
 	surface::{Document, Kind, Node},
 };
 
-use super::{Caller, Shared, app_id, borrow, lua_id};
+use super::{Caller, Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::{
 	plugins::ops::agents::{self as ops, AgentScope, agents, chat, exited, find, pane_info, role},
 	session::Pane,
@@ -174,7 +174,9 @@ fn last_message(pane: &Pane) -> Option<String> {
 	(!value.is_empty()).then_some(value)
 }
 
-fn state(pane: &Pane) -> &'static str {
+/// Agent `pane`'s state as `cx.agents:list()` and the `agent_state` event
+/// name it: `working`, `waiting_input`, `idle` or `exited`.
+pub fn state(pane: &Pane) -> &'static str {
 	if exited(pane) {
 		return "exited";
 	}
@@ -224,7 +226,7 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		{
 			Some(app_id(id as i64))
 		},
-		Value::String(spec) => app.session.resolve(&spec.to_str()?),
+		Value::String(spec) => resolve_spec(&app.session, &spec.to_str()?),
 		Value::UserData(agent) if agent.is::<Agent>() => Some(agent.borrow::<Agent>()?.pane),
 		_ => {
 			return Err(mlua::Error::runtime(

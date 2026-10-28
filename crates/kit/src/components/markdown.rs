@@ -463,6 +463,8 @@ pub struct MarkdownView<A: 'static> {
 	source:     String,
 	/// Drop a leading `# ` title (the doc view shows it separately).
 	skip_title: bool,
+	/// Every line ending inside a paragraph is a line break.
+	breaks:     bool,
 	/// Host callbacks.
 	hooks:      Hooks<A>,
 	/// The source is still arriving.
@@ -476,6 +478,7 @@ impl<A: 'static> Default for MarkdownView<A> {
 		Self {
 			source:     String::new(),
 			skip_title: false,
+			breaks:     false,
 			hooks:      Hooks::default(),
 			streaming:  false,
 			defs:       Rc::default(),
@@ -495,6 +498,14 @@ impl<A: 'static> MarkdownView<A> {
 	#[must_use]
 	pub const fn skip_title(mut self, skip_title: bool) -> Self {
 		self.skip_title = skip_title;
+		self
+	}
+
+	/// Draws every line ending inside a paragraph as a line break, as omp
+	/// does in a terminal ([`Options::breaks`]); CommonMark joins the lines.
+	#[must_use]
+	pub const fn breaks(mut self, breaks: bool) -> Self {
+		self.breaks = breaks;
 		self
 	}
 
@@ -602,7 +613,7 @@ pub struct MarkdownHandle<A: 'static> {
 	/// Images still waiting for the host.
 	images:       Images,
 	/// Parse options of the current source.
-	skip_title:   bool,
+	opts:         Options,
 	/// Host callbacks.
 	hooks:        Hooks<A>,
 	/// The source is still arriving.
@@ -734,8 +745,7 @@ impl<A: HasUi> MarkdownHandle<A> {
 	/// Builds the document's DOM anew.
 	fn render(&mut self, ui: &mut Ui<A>) {
 		ui.clear_children(self.root);
-		let opts = Options { skip_title: self.skip_title, ..Options::default() };
-		let doc = stencil_markdown::parse_with(&self.source, &opts, &self.defs);
+		let doc = stencil_markdown::parse_with(&self.source, &self.opts, &self.defs);
 		let mut builder = Builder::new(ui, &self.hooks, &mut self.highlights)
 			.streaming(self.streaming)
 			.lazy(true);
@@ -765,7 +775,7 @@ impl<A: HasUi> Component<A> for MarkdownView<A> {
 			figures: Vec::new(),
 			highlights: Vec::new(),
 			images: Images::default(),
-			skip_title: self.skip_title,
+			opts: Options { skip_title: self.skip_title, breaks: self.breaks, ..Options::default() },
 			hooks: self.hooks,
 			streaming: self.streaming,
 			held: false,

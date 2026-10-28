@@ -56,7 +56,8 @@ fn host_rect(rect: gfx::Rect) -> platform::Rect {
 }
 
 /// The document's text input as the host takes it (`None`: off): the
-/// focused input's caret and accessibility id and, for a host that reads
+/// focused input's caret, accessibility id and whether it takes prose (its
+/// `spellcheck` state, [`Document::spellchecks`]) and, for a host that reads
 /// fields (`fields`), the focused text field when it takes handwriting
 /// ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
@@ -68,8 +69,23 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 	Some(platform::TextInput {
 		caret: host_rect(gfx::Rect::new(x, y, w, h)),
 		element: focused.map_or(0, |node| a11y::node_id(node).0),
+		autocorrect: focused.is_some_and(|node| doc.spellchecks(node)),
 		field,
 	})
+}
+
+/// Document → platform edit menu
+/// ([`stencil_ui::input::InputState::edit_menu`]).
+#[cfg(target_os = "ios")]
+pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
+	let [x, y, w, h] = menu.rect;
+	platform::EditMenu {
+		rect:       host_rect(gfx::Rect::new(x, y, w, h)),
+		copy:       menu.copy,
+		cut:        menu.cut,
+		paste:      menu.paste,
+		select_all: menu.select_all,
+	}
 }
 
 /// Text field `node` as the host's text system reads it, named by its

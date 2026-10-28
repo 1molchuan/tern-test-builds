@@ -443,4 +443,46 @@ fn a_spinning_handler_trips_and_the_worker_keeps_serving() {
 	assert!(matches!(outs[0], Out::Effects { to: Target::Pane(2), .. }));
 	let spec = filtered(&rt, &SpawnSpec::default());
 	assert_eq!(spec.env, [("SPUN".into(), "1".into())]);
+	// The paused hook shows in the catalog `tern plugin list` reads.
+	let catalog = Catalog::from_json(&rt.catalog_json()).expect("the catalog reads");
+	let spin = catalog
+		.plugins
+		.iter()
+		.find(|e| e.id == "spin")
+		.expect("spin");
+	assert_eq!(spin.paused, ["command_started"]);
+}
+
+#[test]
+fn reloading_one_plugin_leaves_the_others_running() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(&plugins, "keep", "", "");
+	plugin(&plugins, "fix", "", "error('boom')");
+	let mut rt = runtime(&plugins, &tmp.path().join("data"));
+	ready(&rt, "keep");
+	let status = |rt: &Runtime, id: &str| {
+		rt.catalog()
+			.plugins
+			.iter()
+			.find(|e| e.id == id)
+			.map(|e| e.status.clone())
+	};
+	assert!(matches!(status(&rt, "fix"), Some(Status::Failed(_))));
+	let keep = rt
+		.workers
+		.iter()
+		.find(|w| w.id == "keep")
+		.map(|w| w.tx.clone())
+		.expect("keep runs");
+	plugin(&plugins, "fix", "", "");
+	assert!(rt.reload_one("fix", Switches::default()), "the catalog changed");
+	assert_eq!(status(&rt, "fix"), Some(Status::Ready));
+	assert!(
+		rt.workers
+			.iter()
+			.any(|w| w.id == "keep" && w.tx.same_channel(&keep)),
+		"the other plugin kept its worker"
+	);
+	assert_eq!(rt.catalog().plugins.len(), 2);
 }

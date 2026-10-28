@@ -63,6 +63,7 @@ fn parse_filtered<'a>(
 	let mut machine = Machine::new(src, &lines, defs);
 	machine.window = window;
 	machine.spaces = opts.trailing_spaces;
+	machine.breaks = opts.breaks;
 	machine.run();
 	let mut m = Mapper { map, parent: BlockSpan::ROOT };
 	let mut mermaid = 0;
@@ -630,6 +631,9 @@ struct Machine<'s, 'a, 'd> {
 	/// Keep paragraph and heading lines' trailing spaces and tabs as text
 	/// ([`Options::trailing_spaces`]).
 	spaces:    bool,
+	/// Every line ending inside a paragraph is a hard break
+	/// ([`Options::breaks`]).
+	breaks:    bool,
 }
 
 /// A math opener whose closer a lookahead searches for.
@@ -858,6 +862,7 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 			eof_fence: None,
 			window: None,
 			spaces: false,
+			breaks: false,
 		}
 	}
 
@@ -1550,10 +1555,10 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 		}
 		if m.on() {
 			let mut runs = TextRuns::default();
-			let nodes = inline::parse_mapped(content, &self.refs, self.spaces, &mut runs);
+			let nodes = inline::parse_mapped(content, &self.refs, self.spaces, self.breaks, &mut runs);
 			(nodes, Some(runs))
 		} else {
-			(inline::parse(content, &self.refs, self.spaces), None)
+			(inline::parse(content, &self.refs, self.spaces, self.breaks), None)
 		}
 	}
 

@@ -381,13 +381,14 @@ pub fn sync(app: &mut Tern) {
 }
 
 /// Where the host popover opens: the host button, else the peer stack
-/// (this machine's host button is hidden).
-const fn anchor(app: &Tern) -> NodeId {
-	let h = &app.hosts;
-	if matches!(h.shown, Some(Shown(Some(_)))) {
-		h.bar
+/// (this machine's host button is hidden, and vertical tabs leave it out:
+/// their host heads name the host, `tabs.css`).
+fn anchor(app: &mut Tern) -> NodeId {
+	let (bar, peers) = (app.hosts.bar, app.hosts.bar_peers);
+	if matches!(app.hosts.shown, Some(Shown(Some(_)))) && app.ui.rect(bar).w > 0.0 {
+		bar
 	} else {
-		h.bar_peers
+		peers
 	}
 }
 
@@ -1025,6 +1026,7 @@ fn mount_dialog(app: &mut Tern) {
 					<div ref=error class="tn-hd-err" hidden/>
 					<div class="tn-hd-foot">
 						<span class="tn-hd-keys"><Kbds keys={&add}/></span>
+						<button ref=scan class="btn sm quiet" on:click={|app: &mut Tern, _| scan_code(app)}><i:scan-qr/>"Scan code"</button>
 						<span class="grow"/>
 						<button class="btn sm quiet" on:click={|app: &mut Tern, _| cancel_dialog(app)}>"Cancel"<Kbd key="esc"/></button>
 						<button ref=retry class="btn sm quiet" hidden on:click={|app: &mut Tern, _| submit(app)}>"Retry"</button>
@@ -1049,6 +1051,9 @@ fn mount_dialog(app: &mut Tern) {
 			</div>
 		</div>
 	);
+	// Phones pair with another computer from its "Connect from mobile" code
+	// here too, not only on the first-run screen.
+	ui.set_attr(r.scan, "hidden", !stencil_platform::camera::SUPPORTED);
 	stencil_kit::focus::contain(ui, r.card);
 	app.hosts.dialog = Dialog {
 		root: r.root,
@@ -1144,6 +1149,14 @@ fn show_device_key(app: &mut Tern) {
 	});
 	ui.insert_before(address, r.root, next);
 	app.hosts.dialog.device = Some(r.root);
+}
+
+/// Scan code: closes the dialog for the scanner, which pairs with the host
+/// whose "Connect from mobile" code it reads.
+fn scan_code(app: &mut Tern) {
+	cancel_dialog(app);
+	#[cfg(not(target_arch = "wasm32"))]
+	super::scan::open(app);
 }
 
 /// Whether the dialog shows.

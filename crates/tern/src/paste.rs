@@ -17,7 +17,10 @@ use crate::settings::PasteSettings;
 pub const LARGE: usize = 16 * 1024;
 
 /// NEL (`ESC E`): a newline that moves to the next line without being
-/// Enter, which [`PasteSettings::replace_newline`] and sanitizing paste.
+/// Enter, which [`PasteSettings::replace_newline`] and sanitizing paste
+/// into a program without bracketed paste. A program with it takes
+/// newlines as text, and NEL would reach it as an Alt+E key (`line 1Eline
+/// 2`).
 const NEL: &str = "\x1bE";
 
 /// Where a paste lands.
@@ -52,7 +55,8 @@ pub enum Paste {
 ///
 /// Quote a URL at the prompt, replace control codes and newlines,
 /// then confirm danger before size. A Windows line ending (CRLF) is one
-/// newline, never a control code.
+/// newline, never a control code. Newlines become NEL only for a program
+/// without bracketed paste, the one that would run each line.
 pub fn prepare(text: &str, actions: &PasteSettings, target: Target) -> Paste {
 	let _span = tracing::trace_span!("paste_prepare", bytes = text.len()).entered();
 	let mut text = text.replace("\r\n", "\n");
@@ -62,21 +66,22 @@ pub fn prepare(text: &str, actions: &PasteSettings, target: Target) -> Paste {
 	if actions.replace_dangerous_control_codes {
 		text = replace_controls(&text);
 	}
+	let replace_newline = actions.replace_newline && !target.bracketed;
 	if actions.confirm {
 		let mut sanitized = replace_controls(&text);
 		let controls = sanitized != text;
 		let runs_lines = !target.bracketed && !actions.replace_newline && text.contains('\n');
 		if controls || runs_lines {
-			if !target.bracketed || actions.replace_newline {
+			if !target.bracketed {
 				sanitized = sanitized.replace('\n', NEL);
 			}
-			if actions.replace_newline {
+			if replace_newline {
 				text = text.replace('\n', NEL);
 			}
 			return Paste::Dangerous { text, sanitized };
 		}
 	}
-	if actions.replace_newline {
+	if replace_newline {
 		text = text.replace('\n', NEL);
 	}
 	if actions.confirm_if_large && text.len() > LARGE {
@@ -165,6 +170,20 @@ mod tests {
 		assert_eq!(prepare("a\x1bb\nc", &quiet, RAW), Paste::Ready(String::from("a␛b\x1bEc")));
 		let off = PasteSettings { confirm: false, ..kitty() };
 		assert_eq!(prepare("a\x1bb\nc", &off, RAW), Paste::Ready(String::from("a\x1bb\nc")));
+	}
+
+	#[test]
+	fn newlines_stay_newlines_in_a_bracketed_paste() {
+		// NEL reaches a program with bracketed paste (omp, bash) as Alt+E:
+		// "line 1Eline 2".
+		let nel = PasteSettings { replace_newline: true, ..kitty() };
+		let text = "line 1\nline 2";
+		assert_eq!(prepare(text, &nel, PROMPT), Paste::Ready(text.to_owned()));
+		assert_eq!(prepare("a\x1b\nb", &nel, PROMPT), Paste::Dangerous {
+			text:      String::from("a\x1b\nb"),
+			sanitized: String::from("a␛\nb"),
+		});
+		assert_eq!(prepare(text, &nel, RAW), Paste::Ready(String::from("line 1\x1bEline 2")));
 	}
 
 	#[test]

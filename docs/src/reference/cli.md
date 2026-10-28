@@ -9,7 +9,7 @@ packages into the Files app's Tern › Plugins folder instead.
 
 ```sh
 tern plugin list [--json]
-tern plugin reload [--json]
+tern plugin reload [ID] [--json]
 tern plugin dir [--json]
 tern plugin install SRC [--force] [--json]
 tern plugin remove ID [--json]
@@ -87,7 +87,7 @@ problem /Users/me/Library/Application Support/Tern/plugins/broken: no plugin.tom
 | `ID VERSION NAME` | From the manifest |
 | `— N blocks, M lenses` | Counts of `[[blocks]]` and `[[lenses]]` |
 | `, window` | Present when the manifest has a `window` entry |
-| Status (after two spaces) | `ready`, `disabled`, or `failed: ` and the first line of the error |
+| Status (after two spaces) | `ready`, `disabled`, or `failed: ` and the first line of the error; a ready plugin whose host-half hooks are paused for running over budget adds `, paused over budget: ` and their names (`ready, paused over budget: timer`) |
 | `problem DIR: ERROR` | A folder entry that is not a usable plugin |
 
 An empty folder prints `no plugins`. Exit code 0.
@@ -126,14 +126,18 @@ An empty folder prints `no plugins`. Exit code 0.
 | `.lenses[].patterns` | The manifest `match` globs |
 | `.host`, `.window` | Whether each entry exists |
 | `.status` | `"ready"`, `"disabled"`, or `{"failed": "<full error>"}` |
+| `.paused` | Host-half hooks paused now for running over their budget; left out when none |
 | `problems[]` | `{dir, error}` per unusable folder entry |
 | `jit` | Whether the daemon runs Luau with native code generation; always `false` without a daemon |
 
 ## `tern plugin reload`
 
 Has the daemon re-read `settings.json` and the plugins folder and reload
-every plugin, then prints the new catalog as `list` does. Running blocks
-restart from their last saved state; see
+every plugin, or only plugin `ID` when given, then prints the new catalog as
+`list` does. The windows of this machine reload the same: all their window
+halves, or only `ID`'s. Running blocks of the reloaded plugins restart from
+their last saved state; the other plugins keep running untouched. A daemon
+older than this reloads every plugin even when `ID` is given. See
 [Lifecycle and Reload](../concepts/lifecycle.md#reloading).
 
 Exits 1 when a plugin is Failed or the folder has problems, after printing
@@ -141,6 +145,7 @@ the catalog, so scripts and CI can check a package:
 
 ```sh
 tern plugin link . && tern plugin reload
+tern plugin reload hello   # only the plugin you're working on
 ```
 
 | Error | Exit |

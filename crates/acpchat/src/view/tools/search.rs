@@ -3,7 +3,7 @@
 //! `Glob` / `LS`, Codex `List files …` commands; omp's `glob.ts`) and `find`
 //! (Codex fuzzy file search; omp's `find.ts`). All three are inline.
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use serde_json::Value;
 use stencil_acp::acp;
@@ -206,6 +206,9 @@ pub(super) fn glob(tool: &Tool, cx: &Cx<'_>) -> Card {
 	{
 		names.iter().filter_map(Value::as_str).collect()
 	} else if ls && let Some(entries) = ls_tree(&text) {
+		tree = entries;
+		tree.iter().map(String::as_str).collect()
+	} else if let Some(entries) = grouped_tree(&text) {
 		tree = entries;
 		tree.iter().map(String::as_str).collect()
 	} else {
@@ -589,6 +592,9 @@ fn split_context<'a>(line: &'a str, known: &[&str]) -> Option<(&'a str, u64, &'a
 /// name, the full path in the tooltip); linked when `link` (the paths are
 /// relative to the session's directory).
 fn file_list(files: &[&str], cx: &Cx<'_>, link: bool) -> Node<Msg> {
+	// Each path once: rows and chips are keyed by it.
+	let mut seen = HashSet::with_capacity(files.len());
+	let files: Vec<&str> = files.iter().copied().filter(|f| seen.insert(*f)).collect();
 	let entries = files.iter().map(|f| {
 		let dir = f.ends_with('/');
 		let bare = Path::new(f.trim_end_matches('/'));
@@ -700,6 +706,51 @@ fn long_listing(line: &str) -> bool {
 			&& b[1..10]
 				.iter()
 				.all(|c| matches!(c, b'r' | b'w' | b'x' | b'-' | b's' | b't' | b'S' | b'T')))
+}
+
+/// The paths of omp's grouped file tree (`formatGroupedPaths`): a header
+/// per directory (`# web/src/`, one `#` per level, single-child chains
+/// folded into one header: `## dev/brackets/`), files bare under the header
+/// that owns them; a header with nothing under it is a matched directory
+/// (kept with its `/`). Notes after the tree (past a blank line) are left
+/// out. `None` when the text has no headers.
+fn grouped_tree(text: &str) -> Option<Vec<String>> {
+	fn header(line: &str) -> Option<(usize, &str)> {
+		let depth = line.bytes().take_while(|&b| b == b'#').count();
+		let name = line[depth..].strip_prefix(' ')?;
+		(depth > 0 && name.len() > 1 && name.ends_with('/')).then_some((depth, name))
+	}
+	if !text.lines().any(|l| header(l.trim()).is_some()) {
+		return None;
+	}
+	// The open headers' names (each ending in `/`), one per level.
+	let mut dirs: Vec<&str> = Vec::new();
+	// The last header's level while nothing is listed under it yet.
+	let mut empty: Option<usize> = None;
+	let mut out = Vec::new();
+	for line in text.lines().map(str::trim) {
+		if line.is_empty() {
+			if dirs.is_empty() && out.is_empty() {
+				continue;
+			}
+			break;
+		}
+		if let Some((depth, name)) = header(line) {
+			if empty.is_some_and(|d| depth <= d) {
+				out.push(dirs.concat());
+			}
+			dirs.truncate(depth - 1);
+			dirs.push(name);
+			empty = Some(depth);
+		} else {
+			empty = None;
+			out.push(format!("{}{line}", dirs.concat()));
+		}
+	}
+	if empty.is_some() {
+		out.push(dirs.concat());
+	}
+	Some(out)
 }
 
 /// The entries of Claude's `LS` tree (`- /root/`, `  - src/`, `    - a.ts`):
@@ -1026,6 +1077,38 @@ mod tests {
 			}
 			assert_eq!(child_roles(n), case.roles, "{}", case.name);
 		}
+	}
+
+	/// omp's grouped glob output (sdk#99): files under their headers' full
+	/// paths, so a name repeated in nested folders is no duplicate key; a
+	/// header with nothing under it is a matched directory; the notes after
+	/// the tree are no files.
+	#[test]
+	fn glob_grouped_tree_paths() {
+		let text = "# web/src/data/pro-teams/\n## brackets/worlds/\nindex.ts\n### \
+		            2025/\nindex.ts\nknockout-stage.ts\n## empty/\n\nSkipped missing paths: gone";
+		let mut t = live();
+		apply(&mut t, &[
+			json!({"toolCallId":"g1","sessionUpdate":"tool_call","name":"glob","rawInput":{"pattern":"**/worlds/**"},
+				"status":"pending","title":"glob","kind":"search","content":[]}),
+			json!({"toolCallId":"g1","sessionUpdate":"tool_call_update","status":"completed",
+				"rawOutput":{"content":[{"type":"text","text":text}]},
+				"content":[{"type":"content","content":{"type":"text","text":text}}]}),
+		]);
+		let nodes = render(&t);
+		let n = tool(&nodes, "g1");
+		let keys: Vec<&str> = all(n, "row")
+			.into_iter()
+			.filter(|r| r.props()["role"] == "omp.tool.file")
+			.map(|r| r.props()["key"].as_str().unwrap())
+			.collect();
+		assert_eq!(keys, [
+			"web/src/data/pro-teams/brackets/worlds/index.ts",
+			"web/src/data/pro-teams/brackets/worlds/2025/index.ts",
+			"web/src/data/pro-teams/brackets/worlds/2025/knockout-stage.ts",
+			"web/src/data/pro-teams/empty/",
+		]);
+		assert_eq!(n.props()["meta"], json!(["4 files"]));
 	}
 
 	#[test]

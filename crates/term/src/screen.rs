@@ -180,6 +180,11 @@ struct Modes {
 	/// xterm modifyOtherKeys (`CSI > 4 ; Pv m`): 0 off, 1 only ambiguous
 	/// keys, 2 every modified key; one level for both screens, as in xterm.
 	modify_other_keys: u8,
+	/// ?9001: win32-input-mode was asked for, which Windows' `ConPTY` does
+	/// as it starts. Keys are still sent as VT; it says a `ConPTY` keeps a
+	/// screen of its own between the program and this one
+	/// ([`Screen::behind_conpty`]). A reset keeps it: the `ConPTY` stays.
+	win32_input:       bool,
 }
 
 impl Default for Modes {
@@ -207,6 +212,7 @@ impl Default for Modes {
 			termios_signals:   false,
 			decsace:           false,
 			modify_other_keys: 0,
+			win32_input:       false,
 		}
 	}
 }
@@ -1072,6 +1078,8 @@ impl Screen {
 		self.elide_rebuilt(&track[3..]);
 		// Rewrapped narrower, the scrollback can hold more rows than its cap.
 		self.trim_history();
+		// The reflow leaves its rows unpadded; the grid's take the full width.
+		main_grid.iter_mut().for_each(|line| line.pad(cols));
 		main_grid.resize_with(rows, || Line::blank(cols, Color::Default));
 		// A tracked row of the reflow is a row of the whole stream: the grid's
 		// rows start at `grid_start`.
@@ -1905,7 +1913,7 @@ impl Screen {
 			self.clear_history();
 			self.graphics_reset(true);
 		}
-		self.modes = Modes::default();
+		self.modes = Modes { win32_input: self.modes.win32_input, ..Modes::default() };
 		// The mode's reset ends a held synchronized update.
 		self.frozen = None;
 		self.saved_modes = SavedModes::default();

@@ -14,6 +14,13 @@ pub(super) fn describe(pid: u32) -> Option<Proc> {
 	Some(Proc { pid, name, argv: argv(pid).unwrap_or_default(), cwd: cwd(pid) })
 }
 
+/// Whether another process's working directory and executable are read
+/// here (macOS and Linux). Elsewhere [`cwd`] and [`exe`] read nothing, so
+/// neither a tmux client in front of a pane nor where its program works can
+/// be followed, and finding the process in front is not worth its cost
+/// (on Windows, a snapshot of every process on the system per pane).
+pub(super) const FOLLOWS: bool = cfg!(any(target_os = "macos", target_os = "linux"));
+
 /// The process doing the work in front of a terminal whose foreground
 /// group `leader` leads: down from it while the process is a shell waiting
 /// on a command — a `$SHELL -c 'omp; …'` that did not `exec` its command

@@ -137,6 +137,12 @@ impl Drag {
 	pub fn armed(&self) -> bool {
 		self.armed.borrow().is_some()
 	}
+
+	/// A primary-button press (mouse or pen) is being delivered: the one
+	/// moment [`start`] can arm a browser drag.
+	pub fn delivering_press(&self) -> bool {
+		self.pressing.get().is_some()
+	}
 }
 
 /// [`Host::start_drag`](crate::Host::start_drag): arms a drag on the press

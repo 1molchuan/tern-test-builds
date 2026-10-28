@@ -10,7 +10,7 @@
 //! captures finish on the worker that opened them.
 
 use std::{
-	collections::{HashMap, VecDeque},
+	collections::{BTreeMap, HashMap, VecDeque},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
@@ -503,6 +503,9 @@ pub(crate) struct Shared {
 	router: Router,
 	/// What `tern.pane.list()` returns.
 	panes:  Arc<RwLock<Vec<PaneInfo>>>,
+	/// Each plugin's hooks paused now for running over their budget, as
+	/// its worker last told ([`Runtime::catalog_json`] lists them).
+	paused: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
 }
 
 impl Shared {
@@ -585,8 +588,13 @@ impl Runtime {
 	}
 
 	fn create(paths: Option<Paths>, switches: Switches, wake: Wake) -> Self {
-		let shared =
-			Shared { outbox: Arc::default(), wake, router: Router::default(), panes: Arc::default() };
+		let shared = Shared {
+			outbox: Arc::default(),
+			wake,
+			router: Router::default(),
+			panes: Arc::default(),
+			paused: Arc::default(),
+		};
 		let mut runtime = Self {
 			paths,
 			switches,
@@ -687,20 +695,117 @@ impl Runtime {
 			.retired
 			.retain(|w| w.thread.as_ref().is_some_and(|t| !t.is_finished()));
 		self.shared.router.0.workers.write().clear();
+		self.shared.paused.lock().clear();
 		self.start();
 		self.rules.set(self.catalog.clone());
-		self.restart_blocks();
+		self.restart_blocks(None);
 		self.json != before
 	}
 
-	/// Starts every running block on its plugin's new worker; ends those
-	/// whose plugin or block type is gone.
-	fn restart_blocks(&self) {
+	/// Reloads only plugin `id` with `switches`; the others keep running.
+	/// Its worker restarts, its running blocks restart on the new worker
+	/// from their last saved state, its running lens captures finish on the
+	/// old one. A plugin gone from the directory leaves the catalog. True
+	/// when the catalog JSON changed.
+	pub fn reload_one(&mut self, id: &str, switches: Switches) -> bool {
+		let before = self.json.clone();
+		self.switches = switches;
+		if let Some(at) = self.workers.iter().position(|w| w.id == id) {
+			let worker = self.workers.remove(at);
+			let (ack, done) = flume::bounded(1);
+			let _ = worker.tx.send(Msg::Retire(ack));
+			if done.recv_timeout(RETIRE_WAIT).is_err() {
+				tracing::warn!(plugin = worker.id, "plugin worker didn't retire in time");
+			}
+			self.retired.push(worker);
+		}
+		self
+			.retired
+			.retain(|w| w.thread.as_ref().is_some_and(|t| !t.is_finished()));
+		self.shared.router.0.workers.write().remove(id);
+		self.shared.paused.lock().remove(id);
+		let Some(paths) = self.paths.clone() else {
+			return false;
+		};
+		let installed = manifest::load(&paths.plugins);
+		self.catalog.plugins.retain(|e| e.id != id);
+		if let Some(package) = installed.packages.iter().find(|p| p.id() == id) {
+			let (entry, worker) = self.launch_one(package, &paths);
+			if let Some((worker, jit)) = worker {
+				self.catalog.jit |= jit;
+				self
+					.shared
+					.router
+					.0
+					.workers
+					.write()
+					.insert(worker.id.clone(), worker.tx.clone());
+				self.workers.push(worker);
+			}
+			self.catalog.plugins.push(entry);
+			self.catalog.plugins.sort_by(|a, b| a.id.cmp(&b.id));
+		}
+		self.json = self.catalog.to_json();
+		self.rules.set(self.catalog.clone());
+		self.restart_blocks(Some(id));
+		self.json != before
+	}
+
+	/// Plugin `package`'s catalog entry and, when its host half loaded,
+	/// its worker and whether its VM generates native code.
+	fn launch_one(
+		&self,
+		package: &manifest::Package,
+		paths: &Paths,
+	) -> (Entry, Option<(Worker, bool)>) {
+		if !self.switches.allows(package.id()) {
+			return (package.entry(Status::Disabled), None);
+		}
+		let mut entry = package.entry(Status::Ready);
+		if package.manifest.host.is_none() {
+			return (entry, None);
+		}
+		let data = package.data_dir(paths);
+		let spawned = match worker::spawn(package.clone(), data, self.shared.clone()) {
+			Ok(spawned) => spawned,
+			Err(error) => {
+				entry.status = Status::Failed(error);
+				return (entry, None);
+			},
+		};
+		let mut worker = Worker {
+			id:     entry.id.clone(),
+			tx:     spawned.tx,
+			spawn:  spawned.spawn,
+			thread: Some(spawned.thread),
+		};
+		match spawned.loaded.recv() {
+			Ok(Ok(jit)) => (entry, Some((worker, jit))),
+			Ok(Err(error)) => {
+				tracing::warn!(plugin = worker.id, %error, "plugin failed to load");
+				entry.status = Status::Failed(error);
+				worker.stop();
+				(entry, None)
+			},
+			Err(_) => {
+				entry.status = Status::Failed("the plugin's worker stopped".into());
+				worker.stop();
+				(entry, None)
+			},
+		}
+	}
+
+	/// Starts every running block (of plugin `only`, when given) on its
+	/// plugin's new worker; ends those whose plugin or block type is gone.
+	fn restart_blocks(&self, only: Option<&str>) {
 		let router = &self.shared.router;
 		let mut gone = Vec::new();
 		{
 			let blocks = router.0.blocks.lock();
 			for (&pane, record) in blocks.iter() {
+				if only.is_some_and(|id| record.plugin != id) {
+					continue;
+				}
 				let start = In::BlockStart {
 					pane,
 					kind: record.launch.kind.clone(),
@@ -734,10 +839,21 @@ impl Runtime {
 		&self.catalog
 	}
 
-	/// The catalog as JSON (`Welcome.plugins`).
+	/// The catalog as JSON (`Welcome.plugins`), with the hooks each plugin
+	/// has paused now.
 	#[must_use]
-	pub fn catalog_json(&self) -> &str {
-		&self.json
+	pub fn catalog_json(&self) -> String {
+		let paused = self.shared.paused.lock();
+		if paused.values().all(Vec::is_empty) {
+			return self.json.clone();
+		}
+		let mut catalog = self.catalog.clone();
+		for entry in &mut catalog.plugins {
+			if let Some(hooks) = paused.get(&entry.id) {
+				entry.paused.clone_from(hooks);
+			}
+		}
+		catalog.to_json()
 	}
 
 	/// The lens claims, shared with every pane's lenses and updated in place

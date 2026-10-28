@@ -16,7 +16,15 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("open_url").entered();
 	let parsed = NSURL::URLWithString(&NSString::from_str(url))
 		.ok_or_else(|| HostError::Failed(format!("not a valid URL: {url}")))?;
-	if NSWorkspace::sharedWorkspace().openURL(&parsed) {
+	let workspace = NSWorkspace::sharedWorkspace();
+	// Asked first: `openURL` of a scheme no app claims puts up a modal "no
+	// application set to open the URL" alert per call (a file's alert, which
+	// offers to choose an app, stays).
+	if !parsed.isFileURL() && workspace.URLForApplicationToOpenURL(&parsed).is_none() {
+		tracing::debug!("no application opens the url");
+		return Err(HostError::Failed(format!("no application could open {url}")));
+	}
+	if workspace.openURL(&parsed) {
 		Ok(())
 	} else {
 		tracing::debug!("no application could open the url");

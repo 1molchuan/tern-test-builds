@@ -8,7 +8,6 @@ use std::{
 	cmp::Reverse,
 	collections::HashSet,
 	path::{Path, PathBuf},
-	time::{SystemTime, UNIX_EPOCH},
 };
 
 use stencil_term::{Color, Lens, OutputLine};
@@ -1211,11 +1210,10 @@ fn when(date: &str, now: i64) -> String {
 	}
 }
 
-/// Seconds since the Unix epoch now.
+/// Seconds since the Unix epoch now (jiff's clock, which the web build reads
+/// from the browser).
 fn now() -> i64 {
-	SystemTime::now()
-		.duration_since(UNIX_EPOCH)
-		.map_or(0, |d| d.as_secs() as i64)
+	jiff::Timestamp::now().as_second()
 }
 
 /// A span of `secs` in the largest fitting unit: `3 days ago`, or `3d` when

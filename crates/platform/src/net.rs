@@ -1,7 +1,9 @@
-//! This host's network interfaces, as `getifaddrs` lists them.
+//! This host's network interfaces, as `getifaddrs` lists them, and (macOS)
+//! the HTTPS proxy its network settings name.
 //!
 //! [`addresses`] reads every IPv4 and IPv6 address of every interface, in the
 //! system's order, with the interface's name and whether it is up.
+//! `system_https_proxy` reads System Settings' "Secure web proxy (HTTPS)".
 
 use std::{
 	ffi::CStr,
@@ -69,4 +71,61 @@ pub fn addresses() -> io::Result<Vec<Address>> {
 	// it survives.
 	unsafe { libc::freeifaddrs(list) };
 	Ok(out)
+}
+
+/// The HTTPS proxy that macOS network settings turn on.
+///
+/// The HTTPS proxy the macOS network settings turn on (System Settings ›
+/// Network › Details › Proxies › Secure web proxy (HTTPS)), which a process
+/// launchd or the Dock started finds in no environment variable: its
+/// `http://host:port`, and the hosts it bypasses ("Bypass proxy settings
+/// for these hosts & domains") as a `NO_PROXY` list (`*.corp` as `corp`,
+/// which takes its subdomains too).
+/// `None` when none is on, or only an automatic configuration (a PAC file,
+/// WPAD) is, which takes a JavaScript engine to evaluate.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn system_https_proxy() -> Option<(String, String)> {
+	use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+	use objc2_system_configuration::SCDynamicStore;
+	let proxies = SCDynamicStore::proxies(None)?;
+	// SAFETY: the proxy settings map `CFString` keys (`kSCPropNetProxies…`)
+	// to CF values.
+	let proxies = unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(proxies) };
+	let get = |key: &'static str| proxies.get(&CFString::from_static_str(key));
+	let number = |key: &'static str| {
+		get(key)
+			.and_then(|value| value.downcast::<CFNumber>().ok())
+			.and_then(|n| n.as_i64())
+	};
+	if number("HTTPSEnable").is_none_or(|on| on == 0) {
+		return None;
+	}
+	let host = get("HTTPSProxy")?.downcast::<CFString>().ok()?.to_string();
+	let host = host.trim();
+	if host.is_empty() {
+		return None;
+	}
+	let proxy = match number("HTTPSPort").filter(|&port| port > 0) {
+		Some(port) => format!("http://{host}:{port}"),
+		None => format!("http://{host}"),
+	};
+	let bypass = get("ExceptionsList")
+		.and_then(|value| value.downcast::<CFArray>().ok())
+		.map_or_else(Default::default, |list| {
+			// SAFETY: the exceptions are an array of CF values (strings).
+			let list = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
+			list
+				.iter()
+				.filter_map(|entry| entry.downcast::<CFString>().ok())
+				.map(|entry| {
+					let entry = entry.to_string();
+					entry
+						.strip_prefix("*.")
+						.map_or_else(|| entry.clone(), str::to_owned)
+				})
+				.collect::<Vec<_>>()
+				.join(",")
+		});
+	Some((proxy, bypass))
 }

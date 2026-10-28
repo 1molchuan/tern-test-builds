@@ -224,11 +224,13 @@ impl Document {
 	/// press), with the performed operation ([`Event::drop_operation`];
 	/// `None` when canceled or rejected).
 	///
-	/// On the web a drag can only start from the primary `PointerDown`: the
-	/// browser arms it at the press and starts it once the pointer moves
-	/// past its threshold (a release without moving ends it with `None`);
-	/// requested later, it ends with `None`. On iOS and Android the drag
-	/// stays inside the window, following the press ([`Ui::drag_inside`]).
+	/// On the web only a drag from the primary `PointerDown` of a mouse or
+	/// pen leaves the page: the browser arms it at the press and starts it
+	/// once the pointer moves past its threshold (a release without moving
+	/// ends it with `None`); one requested later (a move past the app's own
+	/// threshold) or by a finger stays inside the page, as on iOS and
+	/// Android, where the drag stays inside the window, following the press
+	/// ([`Ui::drag_inside`]).
 	///
 	/// The press no longer clicks, a finger's press opens no context menu
 	/// and pans nothing, and a text selection drag it started stops. A new

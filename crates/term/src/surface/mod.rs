@@ -481,6 +481,10 @@ pub struct SurfaceEnv {
 	/// The host answers native completion requests ([`crate::completion`]);
 	/// hosts that start programs say so in their environment.
 	pub complete:      bool,
+	/// Keep shell commands' long output whole: no budget in the scrollback
+	/// and no folds, whatever `Config::fold_long_output` says. Folds made
+	/// before stay.
+	pub whole_output:  bool,
 }
 
 /// The program name and version a host announces to its children

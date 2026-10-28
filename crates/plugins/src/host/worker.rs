@@ -558,6 +558,7 @@ impl Worker {
 			if self.retired && !self.lenses.values().any(|l| !l.finished) {
 				break;
 			}
+			self.publish_pauses();
 			let deadline = [self.vm.next_deadline(), self.lens_deadline()]
 				.into_iter()
 				.flatten()
@@ -589,6 +590,21 @@ impl Worker {
 		}
 	}
 
+	/// After a hook paused or resumed (the VM logs it), tells the runtime
+	/// which hooks are paused now, for `tern plugin list`.
+	fn publish_pauses(&self) {
+		if self.vm.notices().is_empty() || self.retired {
+			return;
+		}
+		let paused = self.vm.paused();
+		let mut all = self.shared.paused.lock();
+		if paused.is_empty() {
+			all.remove(&self.plugin);
+		} else {
+			all.insert(self.plugin.clone(), paused);
+		}
+	}
+
 	/// Calls `f` with `args` as hook `hook`; a failure is logged and toasted
 	/// to `target`.
 	fn call<R: FromLuaMulti>(
@@ -611,7 +627,7 @@ impl Worker {
 	/// Reports a failed call.
 	fn fail(&self, failure: &Failure, target: Target) {
 		if failure.disabled {
-			tracing::debug!(plugin = self.plugin, hook = failure.hook, "disabled plugin hook skipped");
+			tracing::debug!(plugin = self.plugin, hook = failure.hook, "paused plugin hook skipped");
 			return;
 		}
 		tracing::warn!(

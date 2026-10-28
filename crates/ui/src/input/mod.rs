@@ -51,7 +51,8 @@
 //! pans the nearest scroll container (canceling the press) with
 //! rubber-band overscroll, momentum and spring back after the finger lifts
 //! ([`FLING_DECAY`], [`RUBBER_BAND`], [`SPRING_RATE`]), a press held
-//! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click),
+//! [`LONG_PRESS_MS`] opens the context menu (a secondary press, no click)
+//! or, on selectable text, selects the word and offers Copy when it lifts,
 //! and two fingers pinch and rotate; CSS `touch-action` takes pans and
 //! pinches away (`none`: every finger reaches the document as its own
 //! pointer, as drawing surfaces need; [`InputState::raw_touches`]). Pen
@@ -1006,6 +1007,29 @@ pub trait PaintedSelection {
 	fn release(&self, doc: &mut Document);
 }
 
+/// The system edit menu of a document.
+///
+/// The system edit menu a document asks the host to show
+/// ([`Document::show_edit_menu`]): a touch's long press in a text field
+/// ([`touch`]) or on selected text. Its items reach the document as the
+/// [`EditCommand`]s they name; iOS shows it (`UIEditMenuInteraction`), other
+/// hosts drop it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EditMenu {
+	/// What the menu points at, `[x, y, w, h]` in viewport CSS px (the
+	/// caret, the selection): it shows beside it, never over it.
+	pub rect:       [f32; 4],
+	/// Copy is offered (something is selected).
+	pub copy:       bool,
+	/// Cut is offered (something editable is selected).
+	pub cut:        bool,
+	/// Paste is offered (an editable field; the host adds it only while
+	/// the clipboard holds text).
+	pub paste:      bool,
+	/// Select All is offered (there is more to select).
+	pub select_all: bool,
+}
+
 /// Document-wide input state (hovered chain, pressed node, focus, capture,
 /// cursor, tooltip, gestures, touch).
 #[derive(Default)]
@@ -1051,6 +1075,13 @@ pub struct InputState {
 	/// keyboard bring it up for the focused field then, not when a touch
 	/// pans or long-presses; the host takes this.
 	pub tapped:         Option<PointerType>,
+	/// The edit menu to show ([`Document::show_edit_menu`]); the host takes
+	/// this.
+	pub edit_menu:      Option<EditMenu>,
+	/// The text field whose edit menu was asked for last, until a press, key
+	/// or the next command: Select All from it shows the menu again
+	/// ([`assist::field_menu`]).
+	menu_field:         Option<NodeId>,
 	/// The drag out of the window requested with [`Document::start_drag`],
 	/// until its `DragEnd`.
 	drag_out:           Option<DragOut>,
@@ -1229,6 +1260,13 @@ impl InputState {
 		self.touch.long_press_due()
 	}
 
+	/// Whether a press extends the document text selection: a mouse drag
+	/// from a press on text, or a finger whose long press selected text.
+	/// Views that pan under a finger leave its moves to the selection.
+	pub const fn selecting_text(&self) -> bool {
+		matches!(self.drag, Some(Drag::Text { .. }))
+	}
+
 	/// Whether the fingers of the touch sequence in progress go to the
 	/// document as pointers of their own rather than pinching: the first
 	/// finger landed where `touch-action` allows no `pinch-zoom` (`none`,
@@ -1280,6 +1318,13 @@ impl Document {
 	/// `PointerMove` events carry them as [`Event::predicted`].
 	pub fn set_predicted(&mut self, samples: Vec<PointerSample>) {
 		self.input.predicted = samples;
+	}
+
+	/// Asks the host to show the system edit menu `menu` (replacing one it
+	/// shows); hosts without one drop it. A chosen item arrives as its
+	/// [`EditCommand`].
+	pub const fn show_edit_menu(&mut self, menu: EditMenu) {
+		self.input.edit_menu = Some(menu);
 	}
 }
 
@@ -1438,8 +1483,11 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 
 /// The document selection as text (DOM `getSelection().toString()`).
 ///
-/// Text nodes in tree order, a line break between paragraphs, a list item's
-/// marker on its first line, table cells tab-separated with a row per line,
+/// Text nodes in tree order, a line break between lines, a blank line
+/// around paragraphs, headings, quotes, code blocks, tables and top-level
+/// lists, a list item's marker (`::marker`, or an item's `::before`) on its
+/// first line, nested items indented by their parents' markers, table cells
+/// tab-separated with a row per line,
 /// and the `data-copy` text of a spanned `img` or `svg` (a formula's TeX);
 /// a claimed [`PaintedSelection`]'s text instead; empty when nothing is
 /// selected.
@@ -1706,6 +1754,13 @@ fn handle<A: 'static>(
 		| InputEvent::DragEnter { .. } => tooltip::dismiss(ui_of(app)),
 		InputEvent::PointerLeave => tooltip::clear(ui_of(app)),
 		_ => {},
+	}
+	// Only a command right after it can come from a field's edit menu.
+	if matches!(
+		event,
+		InputEvent::PointerDown { .. } | InputEvent::KeyDown { .. } | InputEvent::Text(_)
+	) {
+		ui_of(app).input.menu_field = None;
 	}
 	// A key the IME kept waits through the IME's answer to it (preedit,
 	// commit, the key passed back as a command), nothing else.

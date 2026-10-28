@@ -76,7 +76,7 @@ use stencil_surface::{
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
-use stencil_termview::{Align, Grid, Target, TermHost};
+use stencil_termview::{Align, Fit, Grid, Target, TermHost};
 use stencil_ui::{Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
@@ -713,7 +713,11 @@ impl Views {
 			let was = self.told;
 			self.told = Some(told);
 			let (cols, (w, h), visible) = told;
-			if was.is_none_or(|(c, size, _)| (c, size) != (cols, (w, h))) {
+			// A daemon's pane, which other windows may show at other sizes,
+			// hears its size from the daemon: the one it gives the program.
+			if was.is_none_or(|(c, size, _)| (c, size) != (cols, (w, h)))
+				&& !term.far_end_sizes_surfaces()
+			{
 				events.push(
 					json!({"ev": "resize", "sf": sf, "cols": cols, "cell": {"w": w, "h": h}, "visible": visible}),
 				);
@@ -841,6 +845,21 @@ impl Views {
 		self.mounted.iter().any(|m| m.key == key)
 	}
 
+	/// Whether one of the views has a popover open ([`View::popover_open`]).
+	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		self.mounted.iter().any(|m| m.view.popover_open(ui))
+	}
+
+	/// Closes the views' open popovers but the one holding `keep`
+	/// ([`View::dismiss`]); whether any closed.
+	pub fn dismiss<A: stencil_ui::HasUi>(&mut self, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
+		let mut closed = false;
+		for m in &mut self.mounted {
+			closed |= m.view.dismiss(ui, keep);
+		}
+		closed
+	}
+
 	/// Shows surface `key`'s view what became of its run `id`
 	/// ([`View::ran`]); false when the surface has no view.
 	pub fn ran<A: 'static>(
@@ -950,17 +969,8 @@ pub fn sync<A: stencil_ui::HasUi>(
 }
 
 /// The fits of pane `pane`'s frame once it is laid out
-/// ([`stencil_window::Doc::fit`]); true when the terminal took a new size.
-///
-/// Fits its grid to its element (`live`: its program still runs; an
-/// exited one's transcript keeps its size), draws it again when that or
-/// its blocks' heights moved, fits the views to the part of their blocks
-/// it then shows (drawing again while their fits move what it lays out:
-/// materialize, lay out and measure, place the view on its held anchor),
-/// while the engine holds the keyed reading position. A pass that runs out
-/// of rounds asks for the next frame and keeps that position. It
-/// then puts the IME field at a surface caret and acknowledges what the
-/// pane shows; asks for the window go to `asks`.
+/// ([`stencil_window::Doc::fit`]): [`plan`], the terminal taking the
+/// planned size, then [`finish`]; true when the terminal took a new size.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
 pub fn fit<A: stencil_ui::HasUi>(
 	ui: &mut Ui<A>,
@@ -972,16 +982,72 @@ pub fn fit<A: stencil_ui::HasUi>(
 	live: bool,
 	asks: &mut Vec<Ask>,
 ) -> bool {
-	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
+	let planned = plan(ui, grid, views, term, cx, live);
+	if let Some(resize) = planned.fit.resize {
+		resize.apply(term);
+	}
+	finish(ui, grid, views, term, pane, cx, planned, asks)
+}
+
+/// A pane's grid fitted to its element ([`plan`]), its terminal still at
+/// the size it had.
+#[derive(Clone, Copy, Debug)]
+pub struct Planned {
+	/// The terminal's columns and rows before the fit.
+	size:    (u16, u16),
+	/// The size the terminal takes before [`finish`], and whether the grid
+	/// draws again.
+	pub fit: Fit,
+}
+
+/// [`fit`]'s first half: reserves the views' edge of the pane and fits its
+/// grid to its element (`live`: its program still runs; an exited one's
+/// transcript keeps its size). The host gives the terminal the planned size
+/// ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
+pub fn plan<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &Views,
+	term: &Terminal,
+	cx: &Cx,
+	live: bool,
+) -> Planned {
+	let _span = tracing::trace_span!("pane_plan").entered();
 	views.reserve(ui, grid, term, cx);
 	let size = (term.screen().cols(), term.screen().rows());
-	let fitted = live && grid.fit(ui, term);
-	let resized = size != (term.screen().cols(), term.screen().rows());
+	let fit = if live { grid.fit(ui, term) } else { Fit::default() };
+	Planned { size, fit }
+}
+
+/// [`fit`]'s second half, once the terminal took the size [`plan`] found;
+/// true when that was a new one.
+///
+/// Draws the grid again when its fit or its blocks' heights moved, fits
+/// the views to the part of their blocks it then shows (drawing again
+/// while their fits move what it lays out: materialize, lay out and
+/// measure, place the view on its held anchor), while the engine holds the
+/// keyed reading position. A pass that runs out of rounds asks for the
+/// next frame and keeps that position. It then puts the IME field at a
+/// surface caret and acknowledges what the pane shows; asks for the window
+/// go to `asks`.
+#[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
+pub fn finish<A: stencil_ui::HasUi>(
+	ui: &mut Ui<A>,
+	grid: &mut Grid,
+	views: &mut Views,
+	term: &mut Terminal,
+	pane: &PaneCx<'_>,
+	cx: &Cx,
+	planned: Planned,
+	asks: &mut Vec<Ask>,
+) -> bool {
+	let _span = tracing::trace_span!("pane_fit", id = pane.id).entered();
+	let resized = planned.size != (term.screen().cols(), term.screen().rows());
 	// The blocks as the frame laid them out place the views' viewports
 	// before the views fit to them. `laid_out` flushes first, so every draw
 	// here reads the layout the fits left, with the line held in a block
 	// where that layout moved it.
-	if !grid.laid_out(ui) || fitted {
+	if !grid.laid_out(ui) || planned.fit.draw {
 		grid.draw(ui, term);
 	}
 	let mut draw = views.fit(ui, grid, term, cx, pane, false);
@@ -1135,6 +1201,44 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 		return;
 	};
 	term.respond(|s| s.surface_event(&json!({"ev": "visible", "sf": sf, "visible": false})));
+}
+
+/// A press at `target` closes the surface popovers (a todo list's) it falls
+/// outside of, in every pane.
+pub fn press_outside(app: &mut Tern, target: NodeId) {
+	let Tern { ui, stage, .. } = app;
+	let mut closed = false;
+	for views in stage.all_surfaces_mut() {
+		closed |= views.dismiss(ui, Some(target));
+	}
+	if closed {
+		app.render();
+	}
+}
+
+/// Whether the focused pane shows a surface popover, which Escape closes
+/// ([`escape`]) rather than reaching the program.
+pub fn popover_open(app: &Tern) -> bool {
+	app.session
+		.focus_id()
+		.and_then(|id| app.stage.surfaces(id))
+		.is_some_and(|views| views.popover_open(&app.ui))
+}
+
+/// Escape closes the focused pane's open surface popovers; whether any was
+/// open.
+pub fn escape(app: &mut Tern) -> bool {
+	let Some(id) = app.session.focus_id() else {
+		return false;
+	};
+	let Tern { ui, stage, .. } = app;
+	let closed = stage
+		.surfaces_mut(id)
+		.is_some_and(|(_, views)| views.dismiss(ui, None));
+	if closed {
+		app.render();
+	}
+	closed
 }
 
 /// Does what the views asked of the window.

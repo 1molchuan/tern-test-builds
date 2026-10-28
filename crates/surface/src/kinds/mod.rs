@@ -169,6 +169,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Picker => picker::fit(cx, node, m),
 		Kind::Prefs => prefs::fit(cx, node, m),
 		Kind::Tool => tool::fit(cx, node, m),
+		Kind::Checklist => work::fit(cx, node, m),
 		_ => {},
 	}
 }

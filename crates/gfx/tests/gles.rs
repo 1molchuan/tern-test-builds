@@ -24,6 +24,51 @@ const SHAPES: &str = concat!(
 );
 const COMMON: &str = include_str!("../src/shaders/common.wgsl");
 
+/// The fragment stages `renderer.rs` specializes (its `pathless` pipelines)
+/// read both overrides they are given: Safari before WebKit 315653@main
+/// (iPadOS 26) fails a pipeline handed a constant its stage doesn't use
+/// ("Fragment library could not be created"), a black web client.
+#[test]
+fn specialized_fragment_stages_read_both_overrides() {
+	let caps = limits::wgsl();
+	let modules = [
+		(
+			"prim",
+			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/prim.wgsl")),
+			&["fs_prim", "fs_text", "fs_rect", "fs_fill", "fs_shadow"][..],
+		),
+		(
+			"composite",
+			format!("{caps}{SHAPES}{COMMON}\n{}", include_str!("../src/shaders/composite.wgsl")),
+			&["fs_comp_flat"][..],
+		),
+	];
+	for (name, src, fragments) in &modules {
+		let src = src.replace("SAMPLING", "center");
+		let module =
+			wgsl::parse_str(&src).unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&src)));
+		for fs in *fragments {
+			let mut single = module.clone();
+			single
+				.entry_points
+				.retain(|ep| ep.stage == naga::ShaderStage::Fragment && ep.name == *fs);
+			assert_eq!(single.entry_points.len(), 1, "{name} has no fragment stage {fs}");
+			naga::compact::compact(&mut single, naga::compact::KeepUnused::No);
+			let read: Vec<&str> = single
+				.overrides
+				.iter()
+				.filter_map(|(_, o)| o.name.as_deref())
+				.collect();
+			for constant in ["RETAINED_PATHS", "SHAPE_CLIPS"] {
+				assert!(
+					read.contains(&constant),
+					"{name} {fs} doesn't read {constant} (reads {read:?})"
+				);
+			}
+		}
+	}
+}
+
 #[test]
 fn every_entry_point_translates_to_glsl() {
 	let caps = limits::wgsl();

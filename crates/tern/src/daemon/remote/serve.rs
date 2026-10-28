@@ -626,7 +626,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		};
 		let endpoint = match bind(config, args.listen) {
 			Ok(endpoint) => endpoint,
-			Err(error) => return fail(&format!("listen: {error}")),
+			Err(error) => return fail(&listen_failure(args.listen, &error)),
 		};
 		let overlay = match &args.iroh {
 			Some(infra) => match overlay::server(host.secret_key(), infra, IDLE).await {
@@ -941,6 +941,22 @@ fn bind(config: noq::ServerConfig, listen: Option<SocketAddr>) -> io::Result<End
 		.or_else(|_| Endpoint::server(config, SocketAddr::from(([0u8; 4], DEFAULT_PORT))))
 }
 
+/// What [`bind`] failing on `listen` (`None`: [`DEFAULT_PORT`] of every
+/// address) with `error` says: the UDP port it tried, and for one in use
+/// what to do.
+fn listen_failure(listen: Option<SocketAddr>, error: &io::Error) -> String {
+	let at = listen.map_or_else(|| format!("UDP port {DEFAULT_PORT}"), |addr| format!("UDP {addr}"));
+	if error.kind() == io::ErrorKind::AddrInUse {
+		format!(
+			"listen on {at}: {error}; another program has it (another `tern remote serve`, or the \
+			 service `tern remote install` set up): stop it, or listen elsewhere with --listen \
+			 ADDR:PORT"
+		)
+	} else {
+		format!("listen on {at}: {error}")
+	}
+}
+
 /// A log line about `peer`: the operator's on standard error, as the
 /// server always printed it, and the same in the log file. Whatever a
 /// client supplied is [`sanitize`]d where it goes into `message`; here
@@ -1016,8 +1032,15 @@ async fn handle(server: Arc<Server>, arriving: Arriving) {
 					authed.account.name
 				),
 			);
-			let denied = ServerMsg::Denied { reason: String::from(proto::NO_SESSION) };
+			// The client authenticated: it hears why, and hears it before
+			// the connection closes (closing drops what is unsent).
+			let denied = ServerMsg::Denied {
+				reason: String::from(proto::NO_SESSION),
+				detail: error.to_string(),
+			};
 			let _ = proto::write_msg(&mut send, &denied).await;
+			let _ = send.finish();
+			let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
 			conn.close(2, b"no session");
 			return;
 		},
@@ -1210,7 +1233,8 @@ async fn preauth(
 			// Whatever the cause, the peer hears the same words after the
 			// same delay.
 			tokio::time::sleep(DENY_DELAY).await;
-			let denied = ServerMsg::Denied { reason: String::from(proto::DENIED) };
+			let denied =
+				ServerMsg::Denied { reason: String::from(proto::DENIED), detail: String::new() };
 			let _ = proto::write_msg(&mut send, &denied).await;
 			let _ = send.finish();
 			let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
@@ -1992,12 +2016,27 @@ async fn attach(
 			if let Ok(stream) = UnixStream::connect(&socket).await {
 				return Ok((stream, None));
 			}
+			// What the daemon would refuse to start in, said here rather
+			// than as its socket missing.
+			if let Some(dir) = socket.parent().filter(|d| !d.as_os_str().is_empty()) {
+				crate::daemon::transport::prepare_dir(dir)?;
+			}
 			crate::daemon::client::start_daemon(&std::env::current_exe()?, &socket)?;
 			let deadline = Instant::now() + STARTUP;
 			loop {
 				match UnixStream::connect(&socket).await {
 					Ok(stream) => return Ok((stream, None)),
-					Err(error) if Instant::now() >= deadline => return Err(error),
+					Err(error) if Instant::now() >= deadline => {
+						let log = stencil_trace::log_dir()
+							.map_or_else(String::new, |dir| format!(" in {}", dir.display()));
+						return Err(io::Error::new(
+							error.kind(),
+							format!(
+								"the session daemon did not start ({}: {error}); its log{log} says why",
+								socket.display()
+							),
+						));
+					},
 					Err(_) => tokio::time::sleep(Duration::from_millis(20)).await,
 				}
 			}
@@ -2601,7 +2640,7 @@ mod tests {
 			<[_; 3]>::try_from(outcomes).expect("three attempts");
 		// The peer hears the same words whatever the cause (only the
 		// challenge, by design, told the last one its key was accepted).
-		let denied = ServerMsg::Denied { reason: String::from(proto::DENIED) };
+		let denied = ServerMsg::Denied { reason: String::from(proto::DENIED), detail: String::new() };
 		assert_eq!([&first.1, &second.1, &third.1], [&denied, &denied, &denied]);
 		assert_eq!([first.0, second.0, third.0], [false, false, true]);
 		// The log names the key and the check it failed.

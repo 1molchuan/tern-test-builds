@@ -38,7 +38,7 @@ There is no separate completion or pending-wait field.
 | `resize left\|right\|up\|down` | Moves a split boundary to resize the focused pane. |
 | `tab new\|next\|prev\|close\|<n>` | Creates, cycles, closes or selects a tab; `<n>` is a positive, one-based number. |
 | `rename "<name>"` | Renames the active tab. |
-| `palette ["<query>"]` | Opens the command palette with an optional query. |
+| `palette [<query>...]` | Opens the command palette, filtered by the rest of the line when given (`palette reload settings`). |
 | `find "<query>"` | Opens search in the focused pane's scrollback. |
 | `context pane\|tab` | Opens the focused pane's menu or the active tab's menu. |
 | `layout rail\|float\|tiles\|studio` | Switches the window layout. |

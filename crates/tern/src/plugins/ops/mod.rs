@@ -11,22 +11,46 @@ pub mod settings;
 
 use crate::session::hosts;
 
-/// Where a remote host's tag sits in a Lua id.
-const LUA_SHIFT: u32 = 44;
-/// The daemon's own bits of a Lua id.
-const LUA_NATIVE: u64 = (1 << LUA_SHIFT) - 1;
+/// The bit that marks a packed Lua id ([`lua_id`]); below it, a Lua id is
+/// this machine's daemon id itself.
+const LUA_PACKED: u64 = 1 << 52;
+/// Where a packed Lua id's host slot sits.
+const LUA_HOST: u32 = 44;
+/// Where a packed Lua id's connection block sits: a daemon id is the block
+/// a connection's welcome gave it (high 32 bits) and its place in that block.
+const LUA_BLOCK: u32 = 24;
+/// The connection block bits a packed Lua id keeps.
+const LUA_BLOCKS: u64 = (1 << (LUA_HOST - LUA_BLOCK)) - 1;
+/// The place bits a packed Lua id keeps.
+const LUA_PLACES: u64 = (1 << LUA_BLOCK) - 1;
 
-/// Pane or tab id `id` as a Lua number: exact in a double.
+/// Converts a pane or tab id to a Lua number.
+///
+/// Pane or tab id `id` as a Lua number below 2^53, so exact in a double.
+/// This machine's ids go as its daemon (and `tern ls`) has them. A remote
+/// host's are packed above [`LUA_PACKED`]: its slot, the low 20 bits of the
+/// connection block and the low 24 bits of the place in it, which hold
+/// every id until its daemon has welcomed a million windows.
 pub fn lua_id(id: u64) -> i64 {
-	let id = (u64::from(hosts::host_of(id)) << LUA_SHIFT) | (hosts::native(id) & LUA_NATIVE);
+	let (host, native) = (hosts::host_of(id), hosts::native(id));
+	let id = if host == hosts::LOCAL && native < LUA_PACKED {
+		native
+	} else {
+		let block = (native >> 32) & LUA_BLOCKS;
+		LUA_PACKED | (u64::from(host) << LUA_HOST) | (block << LUA_BLOCK) | (native & LUA_PLACES)
+	};
 	i64::try_from(id).unwrap_or(i64::MAX)
 }
 
 /// The pane or tab id Lua number `n` names ([`lua_id`]'s inverse).
 pub fn app_id(n: i64) -> u64 {
 	let n = n.cast_unsigned();
-	let host = hosts::HostId::try_from(n >> LUA_SHIFT).unwrap_or(hosts::LOCAL);
-	hosts::tagged(host, n & LUA_NATIVE)
+	if n < LUA_PACKED {
+		return hosts::tagged(hosts::LOCAL, n);
+	}
+	let host = hosts::HostId::try_from((n >> LUA_HOST) & 0xff).unwrap_or(hosts::LOCAL);
+	let block = (n >> LUA_BLOCK) & LUA_BLOCKS;
+	hosts::tagged(host, (block << 32) | (n & LUA_PLACES))
 }
 
 /// Who a window operation acts for.
@@ -60,5 +84,31 @@ impl Caller {
 			Self::Plugin(id) => stencil_carly::By::Plugin(id.clone()),
 			Self::Carly { .. } => stencil_carly::By::Carly,
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{app_id, lua_id};
+	use crate::session::hosts;
+
+	#[test]
+	fn lua_ids_round_trip_exactly_and_local_ones_match_the_daemon() {
+		// Past the 4096th connection block, where ids once lost bits.
+		let local = (0x10d2 << 32) | 2;
+		assert_eq!(lua_id(local), 0x10d2_0000_0002);
+		for id in [
+			1,
+			local,
+			(0xf_ffff << 32) | 7,
+			hosts::tagged(1, 5),
+			hosts::tagged(3, (0x10d2 << 32) | 2),
+			hosts::tagged(255, (0xf_ffff << 32) | 0xff_ffff),
+		] {
+			let n = lua_id(id);
+			assert!((0..1 << 53).contains(&n), "{id:#x} → {n:#x} is not exact in a double");
+			assert_eq!(app_id(n), id, "{id:#x}");
+		}
+		assert_ne!(lua_id(hosts::tagged(1, 5)), lua_id(hosts::tagged(2, 5)));
 	}
 }

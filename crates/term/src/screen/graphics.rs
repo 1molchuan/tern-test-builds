@@ -5,8 +5,9 @@
 //! grid or the cell size changes, and the visible rows are rescanned for
 //! Unicode placeholders before a frame is drawn.
 //!
-//! A screen a host mirrors elsewhere relays the direct uploads it decoded
-//! ([`Screen::take_relayed_images`]); the mirror's output carries a
+//! A screen a host mirrors elsewhere relays the uploads it decoded, direct
+//! or read from a file or shared memory ([`Screen::take_relayed_images`]);
+//! the mirror's output carries a
 //! reference where each ended ([`crate::parser::IMAGE_REF`]), which takes
 //! in the image the host relayed ([`Screen::queue_relayed_image`]).
 
@@ -880,6 +881,32 @@ mod tests {
 			.image_by_id(1)
 			.expect("the image");
 		assert_eq!(image.pixels.as_slice(), data);
+	}
+
+	#[test]
+	fn a_temp_file_upload_reaches_a_mirror_relayed() {
+		// The host reads the temporary file and deletes it: the mirror gets
+		// the image, not a name it could no longer read.
+		let temp =
+			std::env::temp_dir().join(format!("tty-graphics-protocol-tern-{}", std::process::id()));
+		let data = vec![7_u8; 4 * 2 * 3];
+		std::fs::write(&temp, &data).expect("the temporary file");
+		let name = STANDARD.encode(temp.to_str().expect("a UTF-8 path"));
+		let upload = format!("\x1b_Ga=T,f=24,s=4,v=2,i=5,t=t,q=2;{name}\x1b\\");
+		let mut mirrored = Mirrored::new(&Config::default());
+		mirrored.feed(upload.as_bytes());
+		mirrored.settle();
+		assert!(!temp.exists(), "the host deleted the temporary file");
+		assert_eq!(String::from_utf8_lossy(&mirrored.imageless), "\x1b_tern;img;0\x1b\\");
+		assert_eq!(mirrored.relayed, [0]);
+		assert_eq!(state(mirrored.mirror.screen()), state(&mirrored.host));
+		let image = mirrored
+			.mirror
+			.screen()
+			.graphics_main
+			.image_by_id(5)
+			.expect("the image");
+		assert_eq!(image.pixels.as_slice(), [7_u8, 7, 7, 255].repeat(8));
 	}
 
 	#[test]

@@ -134,6 +134,16 @@ fn interactive() -> bool {
 	read != 0 && flags.dwFlags & WSF_VISIBLE as u32 != 0
 }
 
+/// Keeps the shaders Direct3D 12 compiles in `dir` between launches. They
+/// compile with FXC on the CPU as the renderer's pipelines are created,
+/// seconds each for its large shaders, and a window's first frame waited
+/// for them on every launch. Call before the device opens; only the first
+/// call counts.
+#[cfg(windows)]
+pub fn set_shader_cache(dir: std::path::PathBuf) {
+	wgpu::hal::dx12::set_fxc_cache_dir(dir);
+}
+
 /// Errors from device, surface and frame setup.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -235,6 +245,8 @@ pub struct Gpu {
 	pub queue:    wgpu::Queue,
 	/// What the adapter is, for diagnostics and settings pages.
 	pub info:     GpuInfo,
+	/// Set when the device is lost ([`Self::lost`]), from wgpu's callback.
+	lost:         std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -869,14 +881,47 @@ impl Gpu {
 				..Default::default()
 			})
 			.await?;
-		device.set_device_lost_callback(|reason, message| {
+		let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+		let flag = std::sync::Arc::clone(&lost);
+		device.set_device_lost_callback(move |reason, message| {
 			if reason == wgpu::DeviceLostReason::Destroyed {
 				tracing::debug!(%message, "gpu device destroyed");
 			} else {
 				tracing::error!(?reason, %message, "gpu device lost");
+				flag.store(true, std::sync::atomic::Ordering::Relaxed);
 			}
 		});
-		Ok(Self { instance, adapter, device, queue, info })
+		Ok(Self { instance, adapter, device, queue, info, lost })
+	}
+
+	/// Whether the device was lost: its driver removed or reset it (a hang
+	/// past the system's watchdog, a driver update or crash, the GPU going
+	/// away). Nothing draws on it any more; frames fail until the process
+	/// opens another device.
+	#[must_use]
+	pub fn lost(&self) -> bool {
+		self.lost.load(std::sync::atomic::Ordering::Relaxed)
+	}
+
+	/// Why the system removed the device ([`Self::lost`]), as Direct3D 12
+	/// says (`GetDeviceRemovedReason`: hung, reset, a driver error, out of
+	/// memory, ...); `None` on other backends or while it is not removed.
+	#[cfg(windows)]
+	#[must_use]
+	pub fn lost_reason(&self) -> Option<String> {
+		// SAFETY: the Direct3D 12 device is only asked why it was removed, and
+		// the guard drops before returning.
+		let hal = unsafe { self.device.as_hal::<wgpu::hal::api::Dx12>() }?;
+		// SAFETY: a plain query of a live device.
+		let removed = unsafe { hal.raw_device().GetDeviceRemovedReason() };
+		removed.err().map(|e| e.to_string())
+	}
+
+	/// Why the system removed the device: only Direct3D 12 says.
+	#[cfg(not(windows))]
+	#[must_use]
+	pub const fn lost_reason(&self) -> Option<String> {
+		None
 	}
 
 	/// Whether window surfaces are swapchains on a `DirectComposition` visual

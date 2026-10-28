@@ -16,7 +16,9 @@
 //! hiding the view or focusing it away hands the keyboard back. While a
 //! page has focus its keys go to it, except chords with Ctrl, Alt or Super
 //! and function keys, which go through the app first (its shortcuts, then
-//! the menu's accelerators) and reach the page only when unused. Pages get
+//! the menu's accelerators) and reach the page only when unused; a page's
+//! copy, cut and paste chords go through the system clipboard, which the
+//! engines' own clipboards do not reach here ([`clipboard`]). Pages get
 //! the input method's composed text only as typed keys (no preedit), and
 //! keep the app's cursor (neither engine reports the page's cursor here).
 //!
@@ -60,8 +62,8 @@ use super::{
 	window::Win,
 };
 use crate::{
-	Cursor, Event, MouseButton, Point, Rect, WebAnswer, WebCall, WebInspector, WebNav, WebStore,
-	WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	ClipboardData, Cursor, EditCommand, Event, MouseButton, Point, Rect, WebAnswer, WebCall,
+	WebInspector, WebNav, WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
@@ -434,18 +436,27 @@ impl WebViews {
 		}
 	}
 
-	/// Focuses web view `id`, blurring another.
+	/// Focuses web view `id`, blurring another. The new page's focus is
+	/// reported before the old one's loss: the app brings its focus in step
+	/// after each report, and a loss alone (no page focused yet) would have
+	/// it focus the old page again, whose own pair of reports would then
+	/// trade focus between the two forever.
 	fn focus_page(&self, win: &Win, id: WebViewId) {
 		if self.focused.get() == Some(id) || self.find(id).is_none() {
 			return;
 		}
-		self.blur();
-		self.focused.set(Some(id));
+		let previous = self.focused.replace(Some(id));
+		if let Some(web) = previous.and_then(|old| self.find(old)) {
+			web.set_focused(false);
+		}
 		let active = win.shared.seat.keyboard_focus.get() == Some(win.id);
 		if let Some(web) = self.find(id) {
 			web.set_focused(active);
 		}
 		self.report(id, WebViewEvent::Focus(true));
+		if let Some(old) = previous {
+			self.report(old, WebViewEvent::Focus(false));
+		}
 	}
 
 	/// Takes the keyboard from the focused page, if any.
@@ -896,13 +907,90 @@ impl WebViews {
 		self.focused.get()
 	}
 
-	/// Feeds a key to the focused page; `false` without one.
-	pub fn key(&self, code: u32, sym: u32, pressed: bool, text: Option<String>, held: Held) -> bool {
+	/// Feeds a key to the focused page; `false` without one. Its clipboard
+	/// chords ([`keys::clipboard_chord`]) go through the system clipboard
+	/// ([`clipboard`]).
+	pub fn key(
+		&self,
+		win: &Win,
+		code: u32,
+		sym: u32,
+		pressed: bool,
+		text: Option<String>,
+		held: Held,
+	) -> bool {
 		let Some(web) = self.focused.get().and_then(|id| self.find(id)) else {
 			return false;
 		};
+		if pressed
+			&& let Some(command) = keys::clipboard_chord(code, sym, held)
+			&& clipboard(win, &web, command)
+		{
+			return true;
+		}
 		web.with_page(|page| page.input(&Input::Key { code, sym, pressed, text, held }));
 		true
+	}
+}
+
+/// Carries clipboard chord `command` of `web`'s page through the system
+/// clipboard, which the engines' own never reach here: WPE WebKit keeps
+/// one in memory, and WebKitGTK's connection to a Wayland compositor never
+/// has the keyboard focus the compositor gives the clipboard to (its reads
+/// fail, and crash WebKitGTK 2.54.0 and 2.54.1; its writes are refused).
+/// A paste takes the system clipboard's text: staged on WPE WebKit's
+/// clipboard for the key's own paste, typed into a WebKitGTK page instead
+/// of the key (`true`: the key is used up). What a copy or cut puts on the
+/// engine's clipboard goes on the system's too. WebKitGTK on X11 reaches
+/// the clipboard itself.
+fn clipboard(win: &Win, web: &Web, command: EditCommand) -> bool {
+	let Ok(page) = web.page.try_borrow() else {
+		return false;
+	};
+	let Some(page) = page.as_ref() else {
+		return false;
+	};
+	let wpe = page.is_wpe();
+	if !wpe && win.wayland().is_none() {
+		return false;
+	}
+	let shared = &win.shared;
+	match command {
+		EditCommand::Paste => {
+			let text = shared.server.clipboard_text(shared).unwrap_or_default();
+			tracing::debug!(bytes = text.len(), wpe, "system clipboard pasted into a page");
+			if !wpe {
+				if !text.is_empty() {
+					page.view().insert_text(&text);
+				}
+				return true;
+			}
+			let html = shared
+				.server
+				.clipboard_flavors(&["text/html"])
+				.into_iter()
+				.next()
+				.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
+			if let Some(engine) = Engine::loaded() {
+				engine.stage_paste(&text, html.as_deref());
+			}
+			false
+		},
+		EditCommand::Copy | EditCommand::Cut => {
+			let shared = Rc::downgrade(shared);
+			page.view().watch_copy(move |text| {
+				let Some(text) = text.filter(|text| !text.is_empty()) else {
+					return;
+				};
+				if let Some(shared) = shared.upgrade() {
+					tracing::debug!(bytes = text.len(), "page copy placed on the clipboard");
+					let data = ClipboardData { text: Some(text), ..ClipboardData::default() };
+					shared.server.set_clipboard(&shared, &data);
+				}
+			});
+			false
+		},
+		_ => false,
 	}
 }
 

@@ -4100,6 +4100,86 @@ fn a_virtual_list_keeps_its_rows_through_a_prop_change() {
 }
 
 #[test]
+fn a_virtual_list_grows_its_rows_to_a_second_line_a_sheet_gives_them() {
+	let mut pane = Pane::new();
+	#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
+	pane.app.ui.add_sheet(
+		"rows.css",
+		".sf-list .sf-item{display:block}.sf-list .sf-item>span{display:block}",
+	);
+	let items: Vec<Value> = (0..300)
+		.map(|i| {
+			json!({"id": format!("i{i}"), "k": "item",
+				"p": {"label": format!("row {i}"), "detail": format!("detail {i}")}})
+		})
+		.collect();
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "l", "k": "list", "p": {"max": {"lines": 8}}, "c": items},
+	]}]]));
+	pane.sync();
+	pane.sync();
+	assert_eq!(
+		pane
+			.app
+			.ui
+			.query_all(".sf-list.virtual")
+			.expect("selector")
+			.len(),
+		1
+	);
+	let ui = &pane.app.ui;
+	let rows: Vec<NodeId> = ui
+		.query_all(".sf-item")
+		.expect("selector")
+		.into_iter()
+		.filter(|&r| ui.is_attached(r))
+		.collect();
+	let pairs: Vec<(NodeId, NodeId)> = rows
+		.iter()
+		.map(|&r| (r, pane.child(r, "sf-item-detail")))
+		.collect();
+	let ui = &mut pane.app.ui;
+	let mut boxes: Vec<_> = pairs
+		.into_iter()
+		.map(|(r, d)| (ui.rect(r), ui.rect(d)))
+		.collect();
+	boxes.sort_by(|a, b| a.0.y.total_cmp(&b.0.y));
+	assert!(boxes.len() > 1, "rows are drawn");
+	for (r, detail) in &boxes {
+		assert!(
+			detail.y + detail.h <= r.y + r.h + 0.5,
+			"the second line is inside its row: {r:?} {detail:?}"
+		);
+	}
+	for pair in boxes.windows(2) {
+		let (a, b) = (pair[0].0, pair[1].0);
+		assert!(b.y >= a.y + a.h - 0.5, "rows do not overlap: {a:?} {b:?}");
+	}
+}
+
+#[test]
+fn a_long_list_of_other_kinds_than_items_stays_mounted() {
+	let mut pane = Pane::new();
+	let mut kids: Vec<Value> = (0..250)
+		.map(|i| json!({"id": format!("i{i}"), "k": "item", "p": {"label": format!("row {i}")}}))
+		.collect();
+	kids.insert(0, json!({"id": "head", "k": "text", "p": {"text": "Today"}}));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "l", "k": "list", "c": kids},
+	]}]]));
+	pane.sync();
+	assert!(
+		pane
+			.app
+			.ui
+			.query_all(".sf-list.virtual")
+			.expect("selector")
+			.is_empty()
+	);
+	assert!(pane.el("head").is_some(), "the heading is drawn");
+}
+
+#[test]
 fn a_cmd_click_on_a_markdown_link_opens_it() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
@@ -4963,6 +5043,60 @@ fn a_click_inside_a_form_carries_its_values() {
 		"values": {"size": "l", "notify": true, "tags": ["a", "b", "c"]}, "sf": "s1"})]);
 	pane.click_id("out");
 	assert_eq!(pane.events(), [json!({"ev": "action", "id": "out", "act": "submit", "sf": "s1"})]);
+}
+
+#[test]
+fn a_builtin_action_with_nothing_to_act_on_reaches_the_program() {
+	let mut pane = Pane::new();
+	let button = |id: &str, act: &str, extra: Value| {
+		let mut p = json!({"tag": "button", "text": id, "actions": {"click": act}});
+		for (k, v) in extra.as_object().expect("props") {
+			p[k] = v.clone();
+		}
+		el(id, p, &[])
+	};
+	pane.main(&[
+		button("o", "open", json!({})),
+		button("t", "toggle", json!({})),
+		button("z", "zoom", json!({})),
+		button("h", "open", json!({"href": "https://example.com"})),
+	]);
+	for (id, act) in [("o", "open"), ("t", "toggle"), ("z", "zoom")] {
+		pane.click_id(id);
+		assert_eq!(
+			pane.view.take(),
+			[Output::Event(json!({"ev": "action", "id": id, "act": act, "sf": "s1"}))],
+			"{act} on a node it can't act on"
+		);
+	}
+	pane.click_id("h");
+	assert_eq!(pane.view.take(), [Output::Open {
+		target: "https://example.com".into(),
+		mods:   Modifiers::default(),
+	}]);
+}
+
+#[test]
+fn what_the_layer_draws_takes_clicks_and_the_rest_of_it_lets_them_through() {
+	let mut pane = Pane::new();
+	let button = |id: &str| {
+		el(id, json!({"tag": "button", "text": id, "actions": {"click": format!("{id}-click")}}), &[])
+	};
+	pane.main(&[button("under"), button("below")]);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+		button("sheet"),
+		{"id": "ov", "k": "overlay", "p": {"anchor": "bottom", "size": "sm"},
+			"c": [{"id": "toast", "k": "text", "p": {"text": "Saved"}}]},
+	]}]]));
+	pane.sync();
+	for id in ["sheet", "below"] {
+		pane.click_id(id);
+		assert_eq!(
+			pane.events(),
+			[json!({"ev": "action", "id": id, "act": format!("{id}-click"), "sf": "s1"})],
+			"a click on {id}"
+		);
+	}
 }
 
 #[test]
@@ -6647,4 +6781,55 @@ fn a_press_closes_a_hovercard_until_the_pointer_comes_back() {
 	assert!(with_class(&pane, "sf-hovercard").is_empty());
 	let pill = pane.el("pill").expect("pill");
 	assert_eq!(attr(&pane, pill, "title").as_deref(), Some("2 jobs running"));
+}
+
+#[test]
+fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
+	let mut pane = Pane::new();
+	pane.still = true;
+	// The dock sits 200px down the pane (the layer region covers it from 0).
+	pane.app.ui.set_style(pane.host, "height:200px".to_owned());
+	let items: Vec<Value> = (0..40)
+		.map(|i| json!({"id": format!("0.{i}"), "text": format!("Step {i}"), "status": "pending"}))
+		.collect();
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "todo", "k": "checklist", "p": {"mode": "hud", "role": "omp.hud.todo",
+				"phases": [{"id": "0", "title": "Plan", "items": items}]}},
+		]}],
+	]));
+	pane.sync();
+	let root = pane.el("todo").expect("todo drawn");
+	let pill = pane.child(root, "sf-ck-pill");
+	pane.click(pill);
+	pane.sync();
+	assert!(pane.view.popover_open(&pane.app.ui));
+	let pop = pane.child(root, "sf-ck-pop");
+	let (p, b) = (pane.app.ui.rect(pop), pane.app.ui.rect(pill));
+	// A list taller than the room over the pill scrolls inside the popover,
+	// which ends under the pane's top and never reaches the pill.
+	assert!(p.y >= 7.5, "the popover stays in the pane: {p:?}");
+	assert!(p.y + p.h <= b.y, "it opens over its pill: {p:?} {b:?}");
+	pane.events();
+	// A press inside it keeps it; Escape or a press elsewhere closes it, as
+	// its pill does.
+	assert!(!pane.view.dismiss(&mut pane.app.ui, Some(pop)));
+	assert!(pane.view.dismiss(&mut pane.app.ui, Some(pane.host)));
+	pane.sync();
+	assert!(!pane.view.popover_open(&pane.app.ui));
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.child(root, "sf-ck-pop"), "sf-hidden")
+	);
+	let events = pane.events();
+	assert!(
+		events
+			.iter()
+			.any(|e| e["ev"] == "activate" && e["id"] == "todo" && e["item"] == "hud"),
+		"{events:?}"
+	);
+	assert!(!pane.view.dismiss(&mut pane.app.ui, None), "nothing left open");
 }

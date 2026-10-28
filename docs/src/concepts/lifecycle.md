@@ -86,6 +86,7 @@ halves, a window reloads its window halves.
 | --- | --- | --- |
 | A change in a watched folder | The daemon (or the window running panes without one) reloads; if the catalog changed, the daemon sends it to every window | Each window on the machine reloads from its own watch |
 | `tern plugin reload` | The daemon reloads and answers with its catalog, which it also sends to every window | Windows of this machine reload when their daemon's catalog arrives |
+| `tern plugin reload ID` | As `tern plugin reload`, for plugin `ID` only; the other plugins keep running | Windows of this machine reload plugin `ID` only |
 | `tern plugin install`, `remove`, `link`, `unlink` | As `tern plugin reload`, after the change | As `tern plugin reload` |
 | Palette: Reload plugins | Every host the window is attached to reloads, remote ones included; a window without a daemon reloads its own runtime | This window reloads |
 | Preferences › Plugins: a switch, Reload, Install… | As the palette command | This window reloads |
@@ -136,8 +137,12 @@ anything a block needs belongs in its `save` result.
 
 **Restart.** When the daemon starts and finds the state file of one that
 stopped (quit, crashed, or the machine restarted), it loads plugins first
-and then restores the saved panes. Shells come back as login shells; a
-plugin block comes back as the same block type, started from the state its
+and then restores the saved panes. Shells come back as login shells; one
+that was running an agent CLI (`claude`, `codex`, `omp`, …), a terminal
+editor, a monitor or a pager runs that command line again at its first
+prompt, and agent sessions that reported their id resume. Anything else
+(builds, servers, scripts) is not run again. A plugin block comes back as
+the same block type, started from the state its
 `save` returned last, at its last size, on a blank screen. Nothing outside
 the block's view is kept, and a block is never restored as a shell. If no
 Ready plugin on the host defines the block type any more, the pane is not

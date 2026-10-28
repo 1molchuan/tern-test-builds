@@ -347,7 +347,7 @@ fn mounted(app: &mut Tern) -> Nodes {
 				</div>
 				<div class="tn-sc-body">
 					<div class="tn-sc-t">"Scan a code"</div>
-					<div class="tn-sc-s">"On your computer, choose "<b>"Connect from mobile…"</b>" in Tern's command palette."</div>
+					<div class="tn-sc-s">"On your Mac or Linux computer, choose "<b>"Connect from mobile…"</b>" in Tern's command palette."</div>
 				</div>
 				<div class="tn-sc-foot">
 					<button ref=close class="btn" on:click={|app: &mut Tern, _| close(app)}>"Cancel"</button>

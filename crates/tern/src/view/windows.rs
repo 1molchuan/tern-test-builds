@@ -7,12 +7,15 @@
 //! only once this machine's daemon took it: a daemon from before windows of
 //! their own hangs up on its hello, and a toast offers to restart it.
 //!
-//! The first window has the empty key; the others are numbered from 2,
+//! The first window has the empty key, unless that window was closed for
+//! good: then the daemon gives it the lowest kept window's instead of an
+//! empty session. The others are numbered from 2,
 //! never reusing a key this process opened or the daemon reported, and the
 //! daemon gives a fresh window another when one of another Tern process
 //! shows its key (as it does for a `tern` typed on macOS while Tern runs:
 //! every new window has sessions of its own; on Windows and Linux such a
-//! launch goes to the running Tern, `world::hand_over`). Quitting keeps
+//! launch goes to the running Tern, `world::hand_over`, which on Linux opens
+//! it in a window of its own, `launch`). Quitting keeps
 //! every window's sessions in the daemon for the next launch, as does
 //! closing the last window, which
 //! quits the app. Closing a window while others stay open closes it for
@@ -92,13 +95,33 @@ thread_local! {
 #[derive(Default)]
 pub struct Window {
 	/// ⌘N asked for a new window; [`sync`] opens it.
-	new:    bool,
+	new:      bool,
+	/// Launches handed over to this Tern that open windows of their own
+	/// ([`launch`]); [`sync`] opens them.
+	#[cfg(target_os = "linux")]
+	launches: Vec<Launched>,
 	/// Its entry among the open windows, once it can be woken.
-	slot:   Option<Slot>,
+	slot:     Option<Slot>,
 	/// The `global_hotkey` setting as this window last saw it.
-	seen:   Option<String>,
+	seen:     Option<String>,
 	/// The global hotkey this window holds for the process.
-	hotkey: Option<Accelerator>,
+	hotkey:   Option<Accelerator>,
+}
+
+/// A window a launch handed over to this Tern opens (Linux,
+/// `world::second_launch`): what that launch's own window would have shown.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub struct Launched {
+	/// Where its first tab starts.
+	pub dir:     std::path::PathBuf,
+	/// The launch named `dir` for a tab (a folder argument, a typed `tern`),
+	/// not only for a fresh session (`--dir`).
+	pub asked:   bool,
+	/// What its first tab runs (`tern -e COMMAND`).
+	pub command: Option<String>,
+	/// `tern FILE[:LINE[:COL]]`: the file, opened in a tab of its own.
+	pub file:    Option<(std::path::PathBuf, Option<u32>, Option<u32>)>,
 }
 
 /// A window's entry among the open windows, gone with the window.
@@ -260,6 +283,23 @@ pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
 	true
 }
 
+/// Whether one of the process's windows has focus (window `app` alone in
+/// its process: whether it has).
+#[cfg(target_os = "linux")]
+pub fn any_focused(app: &Tern) -> bool {
+	match app.windows.slot {
+		Some(_) => REGISTRY.with_borrow(|r| r.focused.is_some()),
+		None => app.session.window_focused,
+	}
+}
+
+/// Opens `launched` in a window of its own on [`sync`] (window `app`
+/// [`can_open`]).
+#[cfg(target_os = "linux")]
+pub fn launch(app: &mut Tern, launched: Launched) {
+	app.windows.launches.push(launched);
+}
+
 /// Whether a persistent owner window is currently attached.
 pub fn is_open_key(key: &str) -> bool {
 	REGISTRY.with_borrow(|r| r.open_keys.values().any(|open| open == key))
@@ -378,6 +418,17 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				failed(app, "Couldn't reopen a window", &error);
 			}
 		}
+		#[cfg(target_os = "linux")]
+		for launched in std::mem::take(&mut app.windows.launches) {
+			// Taken once the window opens, as New Window's.
+			let key = REGISTRY.with_borrow(|r| lowest_free(&r.keys));
+			match open_launched(host, key, launched) {
+				Ok(key) => REGISTRY.with_borrow_mut(|r| {
+					r.keys.insert(key);
+				}),
+				Err(error) => failed(app, "Couldn't open a new window", &error),
+			}
+		}
 		if std::mem::take(&mut app.windows.new) {
 			// Taken once the window opens: a refused one leaves it free.
 			let key = REGISTRY.with_borrow(|r| lowest_free(&r.keys));
@@ -447,12 +498,54 @@ fn open(
 	dir: std::path::PathBuf,
 	attach: Attach,
 ) -> Result<String, ConnectError> {
-	let mut session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
+	let session = crate::session::Session::new(crate::settings::Settings::load(), dir, false);
+	show(host, session, key, attach, |_| {})
+}
+
+/// Opens a window of key `key` (or another the daemon gives it, as for
+/// New Window) showing what handed-over launch `launched` asked for.
+///
+/// # Errors
+/// As [`open`].
+#[cfg(target_os = "linux")]
+fn open_launched(host: &mut Host, key: String, launched: Launched) -> Result<String, ConnectError> {
+	let Launched { dir, asked, command, file } = launched;
+	let mut session =
+		crate::session::Session::new(crate::settings::Settings::load(), dir.clone(), false);
+	// As `world::boot` does for its own launch.
+	if asked || command.is_some() {
+		session.launch_in(dir, command);
+	}
+	show(host, session, key, Attach::Fresh, |app| {
+		if let Some(file) = file
+			&& let Err(error) = super::world::open_file(app, file)
+		{
+			stencil_kit::toast_level(
+				&mut app.ui,
+				ToastLevel::Error,
+				"Couldn't open what Tern was started with",
+				&error,
+			);
+		}
+	})
+}
+
+/// Attaches `session` as the window of key `key` and opens its window,
+/// `ready` given the view first; returns the key it took ([`open`]).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn show(
+	host: &mut Host,
+	mut session: crate::session::Session,
+	key: String,
+	attach: Attach,
+	ready: impl FnOnce(&mut Tern),
+) -> Result<String, ConnectError> {
 	session.set_window_key(key);
 	session.join_daemon(attach)?;
 	let key = session.window_key().to_owned();
 	let mut app = Tern::new(session);
 	stencil_kit::set_glass(&mut app.ui);
+	ready(&mut app);
 	// World commands and `state` from `tern ctl` in its panes run on it.
 	let _ = stencil_window::open_app(host, app, &super::window::options(), TARGET);
 	Ok(key)

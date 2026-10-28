@@ -36,6 +36,7 @@ def _ksi_setup(rc_file, ctx):
 	import re
 	import shutil
 	import socket
+	import subprocess
 	import sys
 	import urllib.parse
 
@@ -159,11 +160,32 @@ def _ksi_setup(rc_file, ctx):
 					return []
 				if w.pop(0) in ("-C", "-c") and w:
 					w.pop(0)
+			if w and w[0] == "diff" and ext_diff(w[1:]):
+				return []
 			return [("GIT_PAGER", "cat")] if w and w[0] in paged else []
 		if prog == "docker":
 			building = w[:1] == ["build"] or (w[:1] in (["compose"], ["buildx"]) and w[1:2] == ["build"])
 			return [("BUILDKIT_PROGRESS", "plain")] if building else []
 		return [simple[prog]] if prog in simple else []
+
+	# Whether `git diff` with arguments `args` runs an external diff tool
+	# (`GIT_EXTERNAL_DIFF` or `diff.external`, as difftastic is set up): no
+	# lens reads what it prints, so git's pager stays.
+	def ext_diff(args):
+		if "--no-ext-diff" in args:
+			return False
+		if env.get("GIT_EXTERNAL_DIFF"):
+			return True
+		try:
+			found = subprocess.run(
+				["git", "config", "--get", "diff.external"],
+				capture_output=True,
+				text=True,
+				cwd=str(env.get("PWD") or os.getcwd()),
+			)
+		except Exception:
+			return False
+		return bool(found.stdout.strip())
 
 	# What the hints replaced, to put back once the command is done.
 	hinted = []

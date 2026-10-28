@@ -9,6 +9,8 @@
 //! a tile previews it on the whole window (as the theme picker does,
 //! [`super::super::theme_picker::shown`]); leaving the gallery restores the
 //! current theme; a click or ⏎ keeps it as the current appearance's theme.
+//! A finger previews nothing: its press may start a pan through the
+//! gallery, so it moves no focus and the tap alone keeps the theme.
 //! While Tern follows omp's choice the section says so, naming the omp
 //! profile it reads; once a theme is kept here, a button goes back to
 //! following omp.
@@ -705,6 +707,15 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	let grid = ui!(ui, sec =>
 		<div class="tn-pg" role="radiogroup" aria-label="Themes"
 			on:pointerleave={|app: &mut Tern, _| preview_pointer(app, None)}
+			on:pointerdown={|app: &mut Tern, ev: &mut Event| {
+				// A finger's press may start a pan through the tiles:
+				// focusing its tile would preview it on the whole window
+				// and scroll it into view under the finger. The tap
+				// (`Click`) keeps the theme.
+				if app.ui.direct(ev.pointer) {
+					ev.keep_focus();
+				}
+			}}
 			on:focusout={|app: &mut Tern, ev: &mut Event| {
 				// Tabbing out of the gallery ends an arrowed preview.
 				let grid = ev.current;
@@ -917,4 +928,91 @@ fn find(ui: &Ui<Tern>, root: NodeId, class: &str) -> Option<NodeId> {
 			find(ui, n, class)
 		}
 	})
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::path::PathBuf;
+
+	use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
+
+	use super::*;
+	use crate::{session::Session, settings::Settings, view::prefs};
+
+	/// The gallery's tiles wholly in its scrollport, with their catalog
+	/// indices.
+	fn shown(app: &mut Tern) -> Vec<(NodeId, usize)> {
+		let tiles = tiles(app);
+		let grid = tiles
+			.first()
+			.and_then(|&(tile, _)| app.ui.parent(tile))
+			.expect("the gallery");
+		let g = app.ui.rect(grid);
+		tiles
+			.into_iter()
+			.filter(|&(tile, _)| {
+				let r = app.ui.rect(tile);
+				r.y >= g.y && r.y + r.h <= g.y + g.h
+			})
+			.collect()
+	}
+
+	/// A finger dragged up from a tile pans the gallery and previews
+	/// nothing, the window keeping its theme; a tap on a tile keeps that
+	/// tile's theme.
+	#[test]
+	fn a_finger_pans_the_gallery_and_a_tap_keeps_a_theme() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.update(2000.0);
+		let dark = app.dark_slot();
+		let saved = app.session.theme(dark);
+		let grid = tiles(&app)
+			.first()
+			.and_then(|&(tile, _)| app.ui.parent(tile))
+			.expect("the gallery");
+		assert!(app.ui.max_scroll(grid)[1] > 0.0, "the tiles overflow the gallery");
+
+		let pointer = Pointer {
+			kind: PointerType::Touch,
+			id: 1,
+			pressure: 0.5,
+			primary: true,
+			..Pointer::MOUSE
+		};
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+
+		let (tile, _) = shown(&mut app)
+			.into_iter()
+			.rfind(|&(_, i)| i != saved)
+			.expect("a tile shows");
+		let r = app.ui.rect(tile);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		assert_eq!(prefs::preview(&app), None, "the press previews nothing");
+		input(&mut app, InputEvent::PointerMove { x, y: y - 60.0, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
+		assert!(app.ui.node(grid).scroll[1] > 0.0, "the finger panned the gallery");
+		input(&mut app, InputEvent::PointerUp { x, y: y - 120.0, button, pointer, mods });
+		app.render();
+		assert_eq!(prefs::preview(&app), None, "the pan previewed nothing");
+		assert_eq!(app.session.theme(dark), saved, "the pan kept no theme");
+
+		app.ui.update(6000.0);
+		let (tile, index) = shown(&mut app)
+			.into_iter()
+			.find(|&(_, i)| i != saved)
+			.expect("another tile shows");
+		let r = app.ui.rect(tile);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert_eq!(app.session.theme(dark), index, "the tap kept the tile's theme");
+		assert_eq!(prefs::preview(&app), None);
+	}
 }

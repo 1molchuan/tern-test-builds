@@ -258,8 +258,8 @@ mod spec;
 
 pub use service::{Service, Upgrade};
 pub use spec::{
-	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, hosts, remove_host, rename_host,
-	saved_name,
+	DEFAULT_PORT, HostSpec, ParseError, SavedHost, add_host, hosts, last_shown, remove_host,
+	rename_host, saved_name, set_last_shown,
 };
 
 // The client side (QUIC, keys from ssh-agent or files, pinned host keys,
@@ -302,8 +302,9 @@ mod policy;
 mod proto;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod serve;
+// Also what the daemon's socket directory is held to (`transport`).
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
-mod strict;
+pub(in crate::daemon) mod strict;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod setup;
@@ -384,6 +385,13 @@ pub fn main() -> ExitCode {
 		"update" => update::main(rest),
 		#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 		"login" => login::main(rest),
+		// Hosting (the service, its key and units, logins) is Unix-only:
+		// say so rather than print the usage.
+		#[cfg(windows)]
+		"serve" | "host-key" | "install" | "update" | "login" | "boot" => {
+			eprintln!("tern remote {command}: {WINDOWS_HOSTING}");
+			ExitCode::from(2)
+		},
 		"trust" => trust_main(rest),
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		"setup" => setup::main(rest),
@@ -405,6 +413,13 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		_ => {
+			#[cfg(windows)]
+			eprintln!(
+				"usage: tern remote trust HOST FINGERPRINT\n       tern remote setup \
+				 [user@]HOST[:SSH-PORT]\n       tern remote update HOST\n       tern remote doctor \
+				 [user@]HOST\n       tern remote hosts | discover\n\n{WINDOWS_HOSTING}"
+			);
+			#[cfg(not(windows))]
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
 				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
@@ -419,6 +434,13 @@ pub fn main() -> ExitCode {
 		},
 	}
 }
+
+/// Why `tern remote serve` and the rest of the host's side (and Connect
+/// from mobile) do nothing on Windows.
+#[cfg(not(any(unix, target_arch = "wasm32")))]
+pub(crate) const WINDOWS_HOSTING: &str = "hosting isn't supported on Windows yet: this machine \
+                                          can connect to macOS and Linux hosts, but phones and \
+                                          other computers can't connect to it";
 
 /// Makes this process's secret store the one Tern's windows use: the same
 /// app identity first, which names the store.

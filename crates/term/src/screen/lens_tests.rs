@@ -52,8 +52,9 @@ impl Lenses for TestLenses {
 	}
 }
 
-/// A lens listing its lines and then its tail as text nodes, or never
-/// showing anything.
+/// A lens listing its lines and then its tail as text nodes (an empty list
+/// too, as an `ls` lens lists an empty directory), or never showing
+/// anything.
 struct Collect {
 	/// Whether it has a view.
 	reads:  bool,
@@ -105,7 +106,7 @@ impl Lens for Collect {
 			.chain(&self.tail)
 			.map(|t| json!({"k": "text", "p": {"text": t}}))
 			.collect();
-		(self.reads && !texts.is_empty()).then(|| json!({"k": "col", "c": texts}))
+		self.reads.then(|| json!({"k": "col", "c": texts}))
 	}
 }
 
@@ -379,6 +380,29 @@ fn output_no_lens_reads_unwraps_into_an_identical_grid() {
 }
 
 #[test]
+fn a_command_that_printed_nothing_unwraps_into_an_identical_grid() {
+	// `ls` in an empty directory: the lens has a view, an empty listing, but
+	// the cursor goes back where the shell left it (a `ConPTY` draws the
+	// prompt and its echo from its own screen, which has no anchor row).
+	for output in ["", "\r\n", "  \r\n\r\n"] {
+		let (mut s, lenses) = lensed(12, 5, 100);
+		let mut p = plain(12, 5, 100);
+		let bytes = [
+			"\x1b]133;A\x07$ ls\r\n".to_owned(),
+			run("ls"),
+			output.to_owned(),
+			"\x1b]133;D;0\x07\x1b]133;A\x07$ ".to_owned(),
+		];
+		for chunk in &bytes {
+			s.feed(chunk.as_bytes());
+			p.feed(chunk.as_bytes());
+		}
+		assert!(lenses.seen.lock().iter().all(|l| l.text.is_empty()), "{output:?}");
+		assert_same(&s, &p);
+	}
+}
+
+#[test]
 fn a_keeping_lens_without_a_view_ends_done() {
 	let (mut s, lenses) = lensed(20, 6, 100);
 	s.set_surface_clock(1000);
@@ -615,4 +639,23 @@ fn captures_and_copies_read_a_block_as_its_output() {
 		s.capture(CaptureFormat::Html, crate::Capture { scrollback: true, surfaces: false });
 	assert!(html.contains(">a</span>\nb\n$"), "{html}");
 	assert_eq!(block(&s).and_then(Surface::block_text).as_deref(), Some("a\nb"));
+}
+
+#[test]
+fn behind_a_conpty_output_stays_in_the_grid() {
+	// A `ConPTY` asks for win32-input-mode as it starts and keeps every row
+	// of the output on its own screen: a block standing in for them would
+	// put the prompt's echo, drawn at its rows, that far below the prompt.
+	let (mut s, lenses) = lensed(20, 8, 100);
+	s.feed(b"\x1b[?9001h\x1b[?1004h");
+	assert!(s.behind_conpty());
+	s.feed(b"\x1b]133;A\x07$ ls\r\n");
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a\r\nb\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ");
+	assert!(block(&s).is_none());
+	assert!(lenses.asked.lock().is_empty());
+	assert_eq!(s.cursor_cell(), Some((3, 2)));
+	// A reset leaves the `ConPTY` where it is.
+	s.feed(b"\x1bc");
+	assert!(s.behind_conpty());
 }

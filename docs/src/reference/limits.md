@@ -26,14 +26,18 @@ See [Manifest Reference](manifest.md).
 | Limit | Value | At the limit |
 | --- | --- | --- |
 | Memory per VM | 256 MiB | The allocating call raises a Luau memory error |
-| Host call budget | 2 s per call, including running `host.luau` | Raises `tern: <hook> exceeded 2000 ms`; the hook is disabled in that VM until reload |
-| Window call budget | 50 ms per call, including running `window.luau` | Raises `tern: <hook> exceeded 50 ms`; hook disabled |
-| Chrome formatters and `available` | 4 ms per call | Raises `tern: <hook> exceeded 4 ms`; hook disabled |
+| Host call budget | 2 s of Lua time per call, including running `host.luau` | Raises `tern: <hook> exceeded 2000 ms`; the hook pauses in that VM |
+| Window call budget | 50 ms of Lua time per call, including running `window.luau` | Raises `tern: <hook> exceeded 50 ms`; hook paused |
+| Chrome formatters and `available` | 4 ms of Lua time per call | Raises `tern: <hook> exceeded 4 ms`; hook paused |
+| Wall time per call, native calls included | 10 budgets (20 s, 500 ms, 40 ms) | Raises `tern: <hook> exceeded <n> ms, native calls included`; hook paused |
 | Nested calls | The outer call's deadline when earlier | |
-| Disabled hook | Until the VM is replaced by a reload | Calls are skipped: `tern: <hook> is disabled after exceeding its budget`, logged at debug |
+| Paused hook | 5 s after a first trip; doubled for a trip within 10 min of the last pause's end, up to 5 min; back to 5 s after 10 min without one. A reload ends it | Calls are skipped: `tern: <hook> is paused for <n> s after exceeding its budget`, logged at debug; due timer, process, fetch and await callbacks run when it ends |
 
-Budgets are checked at Luau's interrupt (function calls and loop
-iterations): a single long native operation finishes before the check. See
+Lua time leaves out native calls (Tern's API, `tern.fs`, `tern.kv`, starting
+a process, compiling a module, long builtins) and waits for the CPU. Budgets
+are checked at Luau's interrupt (function calls, returns and loop
+iterations): a native call finishes before the check, and one that never
+returns (an unbounded `tern.fs.read` of a FIFO) hangs its thread. See
 [Runtime, Budgets, and JIT](../concepts/runtime.md#budgets).
 
 ## Host workers

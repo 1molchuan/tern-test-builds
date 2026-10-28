@@ -74,7 +74,9 @@ by `%`; missing, nonnumeric or out-of-range progress fails. `failed` and
 
 A newly pending release announces an "Update ready" toast and exposes the
 "Restart to update" pill and palette action. The pill is hidden while the
-account gate shows. Repeating the same sample release does not announce it
+account gate shows. `checking` or `downloading` after `ready` or `installed`
+keeps that release pending, pill included, until another status settles.
+Repeating the same sample release does not announce it
 again unless answering a requested check. In a headless window with no real
 updater, clicking Restart only reports that updates are off; it does not
 restart or install the sample build.

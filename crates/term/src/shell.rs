@@ -1466,6 +1466,35 @@ mod tests {
 	}
 
 	#[test]
+	fn git_diff_keeps_its_pager_for_an_external_diff_tool() {
+		// difftastic (`GIT_EXTERNAL_DIFF=difft`) prints what no lens reads, so
+		// `git diff` pages as it would anywhere else; `--no-ext-diff` and other
+		// subcommands still get the hint.
+		for (shell, rc) in [("/bin/zsh", ".zshrc"), ("/bin/bash", ".bashrc")] {
+			if !Path::new(shell).exists() {
+				continue;
+			}
+			let name = &shell[5..];
+			let integration = scratch(&format!("{name}-ext-diff"));
+			install(&integration).expect("install");
+			let home = scratch(&format!("{name}-ext-diff-home"));
+			fs::create_dir_all(&home).expect("create home");
+			let script = concat!(
+				"TERN_LENSES=1\n",
+				"export GIT_EXTERNAL_DIFF=difft\n",
+				"git() { echo \"PAGER=[${GIT_PAGER-unset}]\"; }\n",
+			);
+			fs::write(home.join(rc), script).expect("write rc");
+			let input = "git diff\ngit diff --no-ext-diff\ngit log\nexit\n";
+			let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+			assert_eq!(output.matches("PAGER=[unset]").count(), 1, "{shell}: {output:?}");
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[test]
 	fn bash_reports_no_expansion_with_its_aliases_off() {
 		// With `expand_aliases` off, `gst` runs no alias even though one is
 		// defined, and the terminal must not be told it does.

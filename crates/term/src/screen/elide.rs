@@ -31,7 +31,7 @@
 
 use std::{collections::VecDeque, fmt::Write as _};
 
-use super::{Screen, pack, packer::Packed, scrollback::PAGE};
+use super::{Screen, marks::Marker as SearchMarker, pack, packer::Packed, scrollback::PAGE};
 use crate::{
 	cell::{Attrs, Color, Line, Pen, Prompt, Style},
 	prompt_bar::RowBar,
@@ -432,6 +432,29 @@ impl Screen {
 		self.activate(i).is_some()
 	}
 
+	/// Unfolds every folded command output holding a line `marker` finds,
+	/// so a search of the scrollback marks and reaches what folds hide: as
+	/// a click on each fold's marker, which also folds it back. Nothing on
+	/// the alternate screen or while images are placed. True when one
+	/// opened.
+	pub fn unfold_matches(&mut self, marker: &SearchMarker) -> bool {
+		if self.alt_screen() || self.graphics_main.has_any_images() {
+			return false;
+		}
+		let mut opened = false;
+		// Newest first: unfolding puts the markers a fold held after it.
+		for i in (0..self.elided.markers.len()).rev() {
+			let Kind::Fold { store, open: false, .. } = &self.elided.markers[i].kind else {
+				continue;
+			};
+			if store.lines().any(|line| marker.finds(&line)) {
+				self.unfold(i);
+				opened = true;
+			}
+		}
+		opened
+	}
+
 	/// The index of the marker visible row `row` shows.
 	fn marker_index(&self, row: u16) -> Option<usize> {
 		let row = usize::from(row);
@@ -470,12 +493,19 @@ impl Screen {
 		})
 	}
 
+	/// Whether long command output keeps to a budget and folds:
+	/// [`crate::Config::fold_long_output`], unless the host asks for it
+	/// whole ([`crate::SurfaceEnv::whole_output`]).
+	const fn folds_output(&self) -> bool {
+		self.config.fold_long_output && !self.surfaces.env.whole_output
+	}
+
 	/// Whether output from absolute line `start` on may leave the
 	/// scrollback: none of it anchors a surface or carries a prompt bar, no
 	/// image is placed (placements follow rows, not lines) and no lens reads
 	/// it.
 	fn elidable(&self, start: u64) -> bool {
-		self.config.fold_long_output
+		self.folds_output()
 			&& !self.alt_screen()
 			&& self.lens.is_none()
 			&& !self.graphics_main.has_any_images()
@@ -488,7 +518,7 @@ impl Screen {
 
 	/// `OSC 133;C`: a command's output starts on the cursor's row.
 	pub(super) fn elide_started(&mut self) {
-		let running = (self.config.fold_long_output && !self.alt_screen())
+		let running = (self.folds_output() && !self.alt_screen())
 			.then(|| Running { start: self.pushed + self.cursor.row as u64, overflow: false });
 		self.elided.running = running;
 	}
@@ -1160,6 +1190,37 @@ mod tests {
 		run(&mut plain, "seq 1 500", (1..=500).map(|n| n.to_string()));
 		assert!(plain.elided.markers.is_empty());
 		assert!(plain.scrollback_text().contains("\n250\n"));
+	}
+
+	#[test]
+	fn output_asked_whole_neither_folds_nor_keeps_to_a_budget() {
+		let mut s = screen(20_000);
+		s.set_surface_env(crate::SurfaceEnv { whole_output: true, ..s.surface_env() });
+		// Twice the budget: kept to it, it would fold and overflow.
+		run(&mut s, "seq 1 5000", (1..=5_000).map(|n| n.to_string()));
+		assert!(s.elided.markers.is_empty());
+		let all = s.scrollback_text();
+		assert!(all.contains("$ seq 1 5000\n1\n2\n"));
+		assert!(all.contains("\n2500\n2501\n"));
+	}
+
+	#[test]
+	fn a_search_unfolds_the_folds_it_finds_text_in() {
+		let mut s = screen(20_000);
+		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("first {n}")));
+		run(&mut s, "seq 1 300", (1..=300).map(|n| format!("second {n}")));
+		assert_eq!(s.elided.markers.iter().filter(|m| is_fold(m)).count(), 2);
+		let none = SearchMarker::itext("nowhere", 1).expect("marker");
+		assert!(!s.unfold_matches(&none));
+		let marker = SearchMarker::itext("FIRST 150", 1).expect("marker");
+		assert!(s.unfold_matches(&marker));
+		let all = s.scrollback_text();
+		assert!(all.contains("first 149\nfirst 150\nfirst 151\n"));
+		assert!(all.contains("second 10\n▸ 280 more lines\n"));
+		// Found again once open: it stays as it is.
+		assert!(!s.unfold_matches(&marker));
+		s.set_marker(Some(marker));
+		assert!(!s.marker_hits().is_empty());
 	}
 
 	#[test]

@@ -126,7 +126,7 @@ impl Daemon {
 	pub(super) fn catalog_json(&self) -> Option<String> {
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		if let Some(plugins) = &self.plugins {
-			return Some(plugins.catalog_json().to_owned());
+			return Some(plugins.catalog_json());
 		}
 		None
 	}
@@ -296,14 +296,18 @@ impl Daemon {
 	}
 
 	/// Client `from`'s [`Request::PluginReload`](super::Request::PluginReload)
-	/// `id`: the settings read again and every plugin reloaded, the catalog
-	/// to it as the answer and to every window as the broadcast (id 0).
-	pub(super) fn reload_plugins(&mut self, from: u64, id: u64) {
+	/// `id`: the settings read again and plugin `plugin` reloaded (empty:
+	/// every plugin), the catalog to it as the answer and to every window
+	/// as the broadcast (id 0), which reloads the same in them.
+	pub(super) fn reload_plugins(&mut self, from: u64, id: u64, plugin: &str) {
 		let settings = Settings::load();
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		match &mut self.plugins {
-			Some(plugins) => {
+			Some(plugins) if plugin.is_empty() => {
 				plugins.reload(plugins::switches(&settings));
+			},
+			Some(plugins) => {
+				plugins.reload_one(plugin, plugins::switches(&settings));
 			},
 			None => self.load_plugins(&settings),
 		}
@@ -312,9 +316,10 @@ impl Daemon {
 		let catalog = self
 			.catalog_json()
 			.unwrap_or_else(|| stencil_plugins::catalog::Catalog::default().to_json());
-		tracing::info!(id, "plugins reloaded");
-		self.send(from, &Reply::Plugins { id, catalog: catalog.clone() });
-		self.tell_windows(&Reply::Plugins { id: 0, catalog });
+		tracing::info!(id, plugin, "plugins reloaded");
+		let plugin = plugin.to_owned();
+		self.send(from, &Reply::Plugins { id, catalog: catalog.clone(), plugin: plugin.clone() });
+		self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin });
 	}
 
 	/// Pane `pane`'s lens block `block` heard `event` (JSON) from a window:
@@ -356,9 +361,9 @@ impl Daemon {
 				return;
 			};
 			if plugins.stale() && plugins.reload(plugins::switches(&Settings::load())) {
-				let catalog = plugins.catalog_json().to_owned();
+				let catalog = plugins.catalog_json();
 				tracing::info!("plugins changed on disk; reloaded");
-				self.tell_windows(&Reply::Plugins { id: 0, catalog });
+				self.tell_windows(&Reply::Plugins { id: 0, catalog, plugin: String::new() });
 			}
 			let outs = self.plugins.as_ref().map_or_default(Runtime::drain);
 			for out in outs {

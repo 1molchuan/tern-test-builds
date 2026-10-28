@@ -563,6 +563,17 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 		return false;
 	};
 	let (_, ask) = app.asks.open.remove(at);
+	// Nobody saw the question (Linux without a dialog tool): a paste held
+	// back for it would vanish without a word.
+	if matches!(result, DialogResult::Unshown) && matches!(ask, Ask::Paste { .. }) {
+		stencil_kit::toast_level(
+			&mut app.ui,
+			stencil_kit::ToastLevel::Error,
+			"Couldn't ask before pasting",
+			"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
+		);
+		return true;
+	}
 	let DialogResult::Message { button, .. } = *result else {
 		return true;
 	};

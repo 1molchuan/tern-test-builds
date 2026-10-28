@@ -298,6 +298,14 @@ impl Host {
 		drag::start(&self.shared, data, image, allowed);
 	}
 
+	/// Whether [`start_drag`](Self::start_drag) can start a browser drag
+	/// now: only while the primary press of a mouse or pen is delivered. A
+	/// drag asked for at any other time (a move past the app's threshold, a
+	/// finger's press) is the window's to carry inside the page.
+	pub fn drags_out(&self) -> bool {
+		self.shared.drag.delivering_press()
+	}
+
 	/// Shares `data` through `navigator.share` (the Web Share API), called
 	/// right away so it runs inside the user gesture being handled (browsers
 	/// refuse it otherwise); the browser places its sheet itself, so `anchor`

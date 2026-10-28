@@ -135,7 +135,7 @@ the rejected message named a surface.
 | Event | Payload | When |
 | --- | --- | --- |
 | `ack` | `s` | The highest frame applied *and drawn*; at most one per displayed frame ([Flow control](operations.md#flow-control)). |
-| `resize` | `cols`, `cell` (`{"w","h"}`), `visible` | The pane's live surface was first drawn, or the pane's width in columns or its cell size changed. Only needed for `rows` and ANSI-width decisions. |
+| `resize` | `cols`, `cell` (`{"w","h"}`), `visible` | The pane's live surface was first drawn, or the pane's width in columns or its cell size changed. A pane shown in several windows (another computer, a phone, a browser) has one width, that of the window the user worked in last, and only it is reported; the first one may then only come with a change, the `hello` reply's `cols` standing until then. Only needed for `rows` and ANSI-width decisions. |
 | `theme` | `dark` | The appearance switched. |
 | `motion` | `reduce` | Reduce Motion was toggled. |
 | `visible` | `visible` | The pane was hidden (another tab) or shown again: pause expensive work. |

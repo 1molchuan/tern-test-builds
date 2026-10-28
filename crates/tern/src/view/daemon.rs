@@ -62,9 +62,9 @@ pub fn ask(app: &mut Tern) {
 	}
 	let detail = String::from(
 		"It is from an older Tern that cannot read this window's hello, so they cannot talk. \
-		 Replacing it restarts every program it runs: omp sessions resume, other panes come back as \
-		 shells with their scrollback. Keeping it runs this window's programs in the window, and \
-		 they end when it closes.",
+		 Replacing it restarts every program it runs: omp sessions resume, agents and editors start \
+		 again, other panes come back as shells with their scrollback. Keeping it runs this \
+		 window's programs in the window, and they end when it closes.",
 	);
 	app.daemon_ask = Some(app.system.message_box(MessageBox {
 		kind:     MessageKind::Warning,
@@ -201,7 +201,8 @@ fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 	let sub = if keeps_programs {
 		"Restart it to finish updating: everything keeps running"
 	} else {
-		"Restart it to finish updating: omp sessions resume, other programs end"
+		"Restart it to finish updating: omp sessions resume, agents and editors start again, other \
+		 programs end"
 	};
 	stencil_kit::toast_action(
 		&mut app.ui,
@@ -220,8 +221,8 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 	let ends = if keeps_programs {
 		"Everything it runs keeps running."
 	} else {
-		"Restarting it ends the programs it runs: omp sessions resume, other panes come back as \
-		 shells with their scrollback."
+		"Restarting it ends the programs it runs: omp sessions resume, agents and editors start \
+		 again, other panes come back as shells with their scrollback."
 	};
 	let detail = format!(
 		"It runs an older Tern, which starts new panes with that version's code. {ends} Restart \

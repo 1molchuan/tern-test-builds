@@ -539,7 +539,15 @@ impl Pane {
 					.filter(|t| !t.is_empty())
 			});
 		}
-		(!title.is_empty() && !echoes_dir(title, &self.cwd)).then_some(title)
+		// The machine `cwd` is on: the host that reported it, else this one
+		// (a remote host's pane, whose machine the pane doesn't know, takes
+		// any).
+		let here = hosts::on_this_machine(hosts::host_of(self.id));
+		let names_cwd_host = |name: &str| match self.cwd_host.as_deref() {
+			Some(host) => hosts::same_host(name, host),
+			None => !here || hosts::names_this_machine(name),
+		};
+		(!title.is_empty() && !echoes_dir(title, &self.cwd, names_cwd_host)).then_some(title)
 	}
 
 	/// What to call the pane: the program's [`title`](Self::title), else the
@@ -1011,8 +1019,9 @@ pub struct Session {
 	/// ([`Self::take_plugin_effects`]).
 	plugin_effects:        Vec<(Option<u64>, stencil_plugins::effect::Effect)>,
 	/// This machine's daemon broadcast its plugin catalog: the window's
-	/// plugins reload too ([`Self::take_window_reload`]).
-	window_reload:         bool,
+	/// plugins reload too, the one named or all when empty
+	/// ([`Self::take_window_reload`]).
+	window_reload:         Option<String>,
 	/// Files `media` nodes named since the last [`Self::take_named_media`],
 	/// with their pane, oldest first.
 	named_media:           Vec<(u64, stencil_term::NamedMedia)>,
@@ -1038,6 +1047,7 @@ impl Session {
 		let native_surfaces = settings.native_surfaces;
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
+		let fold_output = settings.fold_output;
 		let scrollback = settings.scrollback_lines;
 		let prompt_config = settings.prompt_config();
 		let names = if ephemeral {
@@ -1129,6 +1139,7 @@ impl Session {
 				hour12:        !ephemeral && stencil_platform::hour12().unwrap_or(false),
 				lenses:        command_lenses,
 				complete:      native_completion,
+				whole_output:  !fold_output,
 			},
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
@@ -1147,7 +1158,7 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			canvas_actions: Vec::new(),
 			plugin_effects: Vec::new(),
-			window_reload: false,
+			window_reload: None,
 			named_media: Vec::new(),
 			landing: Landing::Beside,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1739,7 +1750,7 @@ impl Session {
 		let base_env = stencil_login::env::pane(program, &args);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		crate::omp::pane_path(&mut env, base_env);
+		crate::omp::pane_path(&mut env, base_env.as_deref());
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
 			program,
@@ -1751,7 +1762,7 @@ impl Session {
 			config: profile::config(self.colors, self.scrollback, lenses),
 			shell_integration: native
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env,
+			base_env: base_env.as_deref(),
 			env: &env,
 		};
 		let engine_wake = wake.clone();
@@ -2045,11 +2056,28 @@ impl Session {
 	}
 
 	/// Notes whether the window has focus; the daemon hands the programs'
-	/// sizes to the focused window.
+	/// sizes to the focused window. On iOS and Android, where focus comes
+	/// back as the app returns to the front (after the device may have
+	/// slept), the remote links make sure their connections still answer
+	/// ([`crate::daemon::client::Client::check_link`]).
 	pub fn set_window_focused(&mut self, focused: bool) {
+		let back = focused && !self.window_focused;
 		self.window_focused = focused;
 		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
 			client.focus(focused);
+			if back && cfg!(any(target_os = "ios", target_os = "android")) {
+				client.check_link();
+			}
+		}
+	}
+
+	/// The user typed or pressed in this window: the programs it shows
+	/// take its sizes again on every host, where another window (a phone,
+	/// a browser) may have taken them while this one kept its focus
+	/// ([`crate::daemon::client::Client::acted`]).
+	pub fn acted(&self) {
+		for client in self.hosts.iter().filter_map(|h| h.client.as_ref()) {
+			client.acted();
 		}
 	}
 
@@ -2292,6 +2320,26 @@ impl Session {
 		pane.surfaced = false;
 		self.start(id);
 		self.touch();
+	}
+
+	/// Retries pane `id` as its card's Retry (and ↵) asks: a remote pane
+	/// whose host this window has no connection to connects that host again
+	/// ([`Self::retry_host`], as the host's own Retry does), whose daemon
+	/// then hands the pane its program back; any other pane restarts its
+	/// program ([`Self::restart`]), which there would only say again that
+	/// the host is not connected.
+	pub fn retry(&mut self, id: u64) {
+		// The web client has no other hosts to reconnect to.
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			let host = hosts::host_of(id);
+			if host != hosts::LOCAL && self.host(host).is_some_and(|h| h.client.is_none()) {
+				tracing::debug!(id, host, "pane retry reconnects its host");
+				self.retry_host(host);
+				return;
+			}
+		}
+		self.restart(id);
 	}
 
 	/// Pastes `text` into the focused pane (bracketed when its program asked).
@@ -3191,6 +3239,7 @@ impl Session {
 			hour12: self.surface_env.hour12,
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
+			whole_output: !self.settings.fold_output,
 		};
 		let was = self.surface_env;
 		if env == was {
@@ -4136,15 +4185,18 @@ fn tilde(path: &Path, home: &Path) -> String {
 
 /// Whether a window title only names `dir`: its path (absolute or
 /// `~`-abbreviated) or last component, optionally after a shell's
-/// `user@host:` prefix.
-fn echoes_dir(title: &str, dir: &Path) -> bool {
-	let rest = match title.split_once(':') {
+/// `user@host:` prefix whose host is where `dir` is (`names_dir_host`):
+/// another machine's `~` (an `ssh` with no shell integration, which reports
+/// no directory) is another directory.
+fn echoes_dir(title: &str, dir: &Path, names_dir_host: impl Fn(&str) -> bool) -> bool {
+	let (host, rest) = match title.split_once(':') {
 		Some((prefix, rest)) if prefix.contains('@') && !prefix.contains(char::is_whitespace) => {
-			rest.trim()
+			(prefix.rsplit_once('@').map(|(_, host)| host), rest.trim())
 		},
-		_ => title,
+		_ => (None, title),
 	};
-	rest == display_path(dir) || rest == dir.display().to_string() || rest == dir_name(dir)
+	(rest == display_path(dir) || rest == dir.display().to_string() || rest == dir_name(dir))
+		&& host.is_none_or(names_dir_host)
 }
 
 /// The last component of `path` (`~` for home, `/` for the root).
@@ -4794,12 +4846,23 @@ mod tests {
 			p.title = title.to_owned();
 			p.label()
 		};
+		// The shell on studio reported /tmp.
+		s.pane_mut(id).expect("the pane").cwd_host = Some(String::from("studio.lan"));
 		assert_eq!(label(&mut s, "can@studio:/tmp"), "tmp");
 		assert_eq!(label(&mut s, "can@studio: /tmp"), "tmp");
 		assert_eq!(label(&mut s, "/tmp"), "tmp");
 		assert_eq!(label(&mut s, "tmp"), "tmp");
 		assert_eq!(label(&mut s, "can@studio:/tmp/other"), "can@studio:/tmp/other");
 		assert_eq!(label(&mut s, "vim: notes.md"), "vim: notes.md");
+		// Another machine's /tmp is another directory.
+		assert_eq!(label(&mut s, "can@build:/tmp"), "can@build:/tmp");
+		// An ssh that reports no directory: its `~` isn't this machine's home.
+		let p = s.pane_mut(id).expect("the pane");
+		(p.cwd, p.cwd_host) = (home_dir(), None);
+		assert_eq!(label(&mut s, "can@far.invalid: ~"), "can@far.invalid: ~");
+		if let Some(me) = stencil_platform::user::host_name() {
+			assert_eq!(label(&mut s, &format!("can@{me}: ~")), "~");
+		}
 	}
 
 	/// The far end of a pane whose output the test plays: input goes nowhere.

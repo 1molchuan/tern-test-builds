@@ -49,6 +49,8 @@ pub(super) struct Capture {
 	pending: String,
 	/// Bytes captured so far.
 	len:     usize,
+	/// A line the lens read had visible text.
+	printed: bool,
 	/// Output reached the capture since the lens's last view.
 	dirty:   bool,
 	/// The surface clock at the last view.
@@ -78,6 +80,7 @@ impl Capture {
 			line: OutputLine::default(),
 			pending: String::new(),
 			len: 0,
+			printed: false,
 			dirty: false,
 			viewed: None,
 			undo,
@@ -91,14 +94,20 @@ impl Capture {
 
 	/// Hands the rows the scratch screen scrolled off to the lens.
 	fn drain_history(&mut self) {
-		let lens = &mut self.lens;
-		drain_history(&mut self.scratch, &mut self.line, &mut |line| lens.line(line));
+		let (lens, printed) = (&mut self.lens, &mut self.printed);
+		drain_history(&mut self.scratch, &mut self.line, &mut |line| {
+			*printed |= !line.text.is_empty();
+			lens.line(line);
+		});
 	}
 
 	/// Hands every remaining row to the lens.
 	fn drain_all(&mut self) {
-		let lens = &mut self.lens;
-		drain_all(&mut self.scratch, &mut self.line, &mut |line| lens.line(line));
+		let (lens, printed) = (&mut self.lens, &mut self.printed);
+		drain_all(&mut self.scratch, &mut self.line, &mut |line| {
+			*printed |= !line.text.is_empty();
+			lens.line(line);
+		});
 	}
 
 	/// The lines [`Self::drain_all`] would hand the lens now, left in place.
@@ -352,9 +361,14 @@ impl Screen {
 	/// `OSC 133;C`: asks the lenses about the command (`expanded` is the
 	/// alias-expanded line, when the shell sent one) and, when one reads
 	/// it, anchors a block at the cursor and starts diverting. Only on the
-	/// main screen, with lenses on, while no program surface is live.
+	/// main screen, with lenses on, while no program surface is live, and
+	/// never behind a `ConPTY` ([`Screen::behind_conpty`]): its own screen
+	/// keeps every row of the output the block stands in for, and the
+	/// prompt's echo, drawn at its rows, would land that far below the
+	/// prompt.
 	pub(super) fn lens_open(&mut self, typed: &str, expanded: Option<&str>) {
 		if self.lens.is_some()
+			|| self.behind_conpty()
 			|| !self.surfaces.env.lenses
 			|| self.surfaces_restoring
 			|| self.alt_screen()
@@ -536,7 +550,11 @@ impl Screen {
 
 	/// `133;D` (or a `133;A` that came without one): the lens reads the
 	/// rest and finishes; with a view the block is done, without one it
-	/// unwraps into the grid.
+	/// unwraps into the grid. So does a command that printed nothing (`ls`
+	/// in an empty directory): its block would show nothing, and the grid
+	/// is left as a plain terminal's, with the cursor where the shell put
+	/// it. Under Windows a `ConPTY` keeps a screen of its own that never saw
+	/// the anchor row, and draws the prompt and its echo from that.
 	pub(super) fn lens_finish(&mut self, status: i32) {
 		let Some(mut cap) = self.lens.take() else {
 			return;
@@ -545,7 +563,7 @@ impl Screen {
 		cap.drain_all();
 		cap.lens.finish(status);
 		let view = cap.lens.view();
-		if view.is_none() && !cap.lens.keeps() {
+		if (view.is_none() || !cap.printed) && !cap.lens.keeps() {
 			self.lens_unwind(*cap);
 			return;
 		}

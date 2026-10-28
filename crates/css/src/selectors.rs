@@ -661,10 +661,14 @@ fn compound_list(input: &mut Parser<'_>) -> PResult<Vec<Compound>> {
 	})
 }
 
-/// Parses the arguments of `:nth-child()` and friends.
+/// Parses the arguments of `:nth-child()` and friends. Any other name is
+/// reported as unsupported before its arguments are read, which another
+/// grammar (`:has(.a)`) would fail as an unexpected token.
 fn structural(name: &str, input: &mut Parser<'_>) -> PResult<PseudoClass> {
-	let (a, b) = cssparser::parse_nth(input)?;
-	let nth = Nth { a, b };
+	let nth = |i: &mut Parser<'_>| -> PResult<Nth> {
+		let (a, b) = cssparser::parse_nth(i)?;
+		Ok(Nth { a, b })
+	};
 	let of = |i: &mut Parser<'_>| -> PResult<Option<Vec<Compound>>> {
 		if i.try_parse(|i| i.expect_ident_matching("of")).is_ok() {
 			return compound_list(i).map(Some);
@@ -672,10 +676,16 @@ fn structural(name: &str, input: &mut Parser<'_>) -> PResult<PseudoClass> {
 		Ok(None)
 	};
 	Ok(match name {
-		"nth-child" => PseudoClass::NthChild(nth, of(input)?),
-		"nth-last-child" => PseudoClass::NthLastChild(nth, of(input)?),
-		"nth-of-type" => PseudoClass::NthOfType(nth),
-		"nth-last-of-type" => PseudoClass::NthLastOfType(nth),
+		"nth-child" => {
+			let n = nth(input)?;
+			PseudoClass::NthChild(n, of(input)?)
+		},
+		"nth-last-child" => {
+			let n = nth(input)?;
+			PseudoClass::NthLastChild(n, of(input)?)
+		},
+		"nth-of-type" => PseudoClass::NthOfType(nth(input)?),
+		"nth-last-of-type" => PseudoClass::NthLastOfType(nth(input)?),
 		_ => return invalid(format!("unsupported pseudo-class `:{name}()`")),
 	})
 }

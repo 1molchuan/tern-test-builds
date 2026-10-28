@@ -57,6 +57,13 @@ impl Marker {
 		Ok(Self { patterns })
 	}
 
+	/// Whether any alternative matches `line`'s text, as
+	/// [`Screen::set_marker`] would mark it.
+	pub(super) fn finds(&self, line: &Line) -> bool {
+		let (text, _) = line_text(line);
+		self.patterns.iter().any(|(_, regex)| regex.is_match(&text))
+	}
+
 	/// The group of every alternative, for tests and diagnostics.
 	#[must_use]
 	pub fn groups(&self) -> Vec<u8> {

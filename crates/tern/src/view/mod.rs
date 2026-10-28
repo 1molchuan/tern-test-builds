@@ -175,6 +175,33 @@ use crate::{
 	settings::{LinkClick, LinkTarget, ThemePref},
 };
 
+/// The blocks the SQLite and notebook blocks' editor ids name, by their
+/// index in it ([`editor_block_index`]): an editor id has room for 40 bits
+/// of a block, not its pane id, which passes them once the daemon has
+/// welcomed 256 windows over its life (each takes 2³² ids) or names another
+/// host in its top byte. One entry per block a view ever gave an editor.
+static EDITOR_BLOCKS: parking_lot::Mutex<Vec<u64>> = parking_lot::Mutex::new(Vec::new());
+
+/// The index the editor ids of block `block` name it by
+/// ([`EDITOR_BLOCKS`]; [`editor_block`] reads it back).
+pub(crate) fn editor_block_index(block: u64) -> u64 {
+	let mut blocks = EDITOR_BLOCKS.lock();
+	let index = blocks
+		.iter()
+		.position(|&known| known == block)
+		.unwrap_or_else(|| {
+			blocks.push(block);
+			blocks.len() - 1
+		});
+	index as u64
+}
+
+/// The block editor ids name by `index` ([`editor_block_index`]).
+pub(crate) fn editor_block(index: u64) -> Option<u64> {
+	let index = usize::try_from(index).ok()?;
+	EDITOR_BLOCKS.lock().get(index).copied()
+}
+
 /// The app's own stylesheets in cascade order: after kit's, termview's and
 /// the surfaces', before the file views'. `shell.css` and `prefs.css` are
 /// registered as `tern-*` so a `css` control command names one sheet, not
@@ -919,8 +946,10 @@ impl Tern {
 		if sources.has(Source::Prefs) {
 			prefs::poll(self);
 		}
-		if self.session.take_window_reload() {
-			crate::plugins::reload(self);
+		match self.session.take_window_reload() {
+			Some(plugin) if !plugin.is_empty() => crate::plugins::reload_one(self, &plugin),
+			Some(_) => crate::plugins::reload(self),
+			None => {},
 		}
 		self.wake_for_sync();
 		automation::run(self);
@@ -1071,7 +1100,7 @@ impl TermHost for Tern {
 	}
 
 	fn grid_keeps(&self, press: &stencil_ui::KeyPress) -> bool {
-		composer::takes(self, press) || keys::kept(self, press)
+		composer::takes(self, press) || keys::kept(self, press) || keys::closes_popover(self, press)
 	}
 
 	fn grid_pages(&self, id: u64) -> bool {

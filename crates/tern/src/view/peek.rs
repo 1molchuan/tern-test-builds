@@ -57,7 +57,7 @@ use stencil_window::grammar::Grammar;
 use super::{Tern, deck, menus, stage, tabbar, thumbs};
 use crate::{
 	layout::Rect,
-	session::{Session, Tab, TabColor},
+	session::{Session, Tab, TabColor, hosts::host_of},
 };
 
 /// Swipe progress that moves one level.
@@ -414,6 +414,23 @@ struct Block {
 	key:         Option<BlockKey>,
 }
 
+/// One mounted Mission Control group: a session's head and its tabs.
+struct Group {
+	/// The session's id.
+	space:   u64,
+	/// `.tp-group`.
+	node:    NodeId,
+	/// How many tabs it holds (the next ones in [`Peek::clusters`]).
+	tabs:    usize,
+	/// `.tp-gm`, the host the session runs on: hidden while the views
+	/// don't name hosts ([`Session::named`]).
+	machine: NodeId,
+	/// The host's connection dot.
+	dot:     NodeId,
+	/// The host's name.
+	name:    NodeId,
+}
+
 /// What a Mission Control tab shows around its blocks.
 #[derive(Clone, Debug, PartialEq)]
 struct ClusterKey {
@@ -492,8 +509,8 @@ pub struct Peek {
 	clusters: Vec<Cluster>,
 	/// Mission Control blocks, tab by tab.
 	blocks:   Vec<Block>,
-	/// Mission Control groups: (space id, `.tp-group`, tab count).
-	groups:   Vec<(u64, NodeId, usize)>,
+	/// Mission Control groups, session by session.
+	groups:   Vec<Group>,
 	/// The geometry last applied.
 	geometry: Geometry,
 }
@@ -1140,8 +1157,9 @@ fn sync_grid(app: &mut Tern) {
 		.collect();
 	let mut shown = Vec::with_capacity(app.peek.blocks.len());
 	let (mut tabs, mut panes) = (app.peek.clusters.iter(), app.peek.blocks.iter());
-	for &(space, _, n) in &app.peek.groups {
-		for cluster in tabs.by_ref().take(n) {
+	for group in &app.peek.groups {
+		let space = group.space;
+		for cluster in tabs.by_ref().take(group.tabs) {
 			shown.extend(
 				panes
 					.by_ref()
@@ -1172,6 +1190,10 @@ fn sync_grid(app: &mut Tern) {
 					<h3 class="tp-gh">
 						<span class="tp-gn">{name}</span>
 						<span ref=cur class="tp-gc">"current"</span>
+						<span ref=machine class="tp-gm">
+							<span ref=dot aria-hidden="true"/>
+							<span ref=host class="nm"/>
+						</span>
 						<span class="tp-gk">{counts}</span>
 					</h3>
 					<div ref=tabs class="tp-tabs"/>
@@ -1188,9 +1210,17 @@ fn sync_grid(app: &mut Tern) {
 				}
 				app.peek.clusters.push(cluster);
 			}
-			app.peek.groups.push((*space, r.root, count));
+			app.peek.groups.push(Group {
+				space:   *space,
+				node:    r.root,
+				tabs:    count,
+				machine: r.machine,
+				dot:     r.dot,
+				name:    r.host,
+			});
 		}
 	}
+	sync_machines(app);
 	let mut clusters = std::mem::take(&mut app.peek.clusters);
 	let mut blocks = std::mem::take(&mut app.peek.blocks);
 	let mut next = blocks.iter_mut();
@@ -1206,6 +1236,23 @@ fn sync_grid(app: &mut Tern) {
 	}
 	app.peek.clusters = clusters;
 	app.peek.blocks = blocks;
+}
+
+/// Names each Mission Control group's host, with its connection dot, while
+/// the views name hosts ([`Session::named`]): which machine a session's
+/// blocks run on.
+fn sync_machines(app: &mut Tern) {
+	let Tern { ui, session, peek, .. } = app;
+	for group in &peek.groups {
+		let host = session
+			.host(host_of(group.space))
+			.filter(|h| session.named(h));
+		ui.toggle_class(group.machine, "off", host.is_none());
+		if let Some(host) = host {
+			ui.set_text(group.name, &host.name);
+			super::hosts::set_dot(ui, group.dot, &host.state);
+		}
+	}
 }
 
 /// Tab `tab`'s blocks in its Mission Control card ([`explode`]): its
@@ -1565,8 +1612,8 @@ fn drop_card(app: &mut Tern, card: Card) {
 fn clear_grid(app: &mut Tern) {
 	app.peek.clusters.clear();
 	app.peek.blocks.clear();
-	for (_, node, _) in std::mem::take(&mut app.peek.groups) {
-		app.ui.remove(node);
+	for group in std::mem::take(&mut app.peek.groups) {
+		app.ui.remove(group.node);
 	}
 }
 
@@ -1710,7 +1757,8 @@ fn apply(app: &mut Tern) {
 
 /// The overlay's state for `state`: level, position, selection (into
 /// `strip`, or in Mission Control into `blocks`), the strip's tab titles,
-/// each session's tab count and Mission Control's tab titles and blocks.
+/// each session's tab count and named host (`null` while unnamed) and
+/// Mission Control's tab titles and blocks.
 pub fn state(app: &Tern) -> serde_json::Value {
 	let p = &app.peek;
 	let s = &app.session;
@@ -1733,7 +1781,16 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"pos": (p.pos * 100.0).round() / 100.0,
 		"selected": p.selected,
 		"strip": p.cards.iter().filter_map(|c| title(c.index)).collect::<Vec<_>>(),
-		"groups": p.groups.iter().map(|g| g.2).collect::<Vec<_>>(),
+		"groups": p.groups.iter().map(|g| g.tabs).collect::<Vec<_>>(),
+		"hosts": p
+			.groups
+			.iter()
+			.map(|g| {
+				s.host(host_of(g.space))
+					.filter(|h| s.named(h))
+					.map(|h| h.name.clone())
+			})
+			.collect::<Vec<_>>(),
 		"tabs": p.clusters.iter().filter_map(|c| title(c.index)).collect::<Vec<_>>(),
 		"blocks": blocks,
 		"thumbnails": thumbs::state(app),

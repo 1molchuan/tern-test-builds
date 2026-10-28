@@ -1171,8 +1171,8 @@ fn pack(ended: &[Ended], plan: &Plan, sign_ins: bool, runs_omp: bool) -> Result<
 /// Runs this machine's omp with `args` (`what` names the call): its
 /// standard output.
 fn omp(args: &[&OsStr], what: &str) -> Result<Vec<u8>, String> {
-	let mut command = stencil_login::omp::command()
-		.ok_or_else(|| String::from("omp isn't installed on this computer"))?;
+	let mut command =
+		crate::omp::command().ok_or_else(|| String::from("omp isn't installed on this computer"))?;
 	command.args(args).stdin(Stdio::null());
 	let output = command
 		.output()

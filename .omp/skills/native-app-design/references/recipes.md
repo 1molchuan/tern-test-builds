@@ -104,7 +104,7 @@ Empty side of a split pair: diagonal hatch `repeating-linear-gradient(135deg,var
 ```
 
 ## Toast
-Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, check icon `--ok`, mono sub-line, fades after 2.2s. Errors: same shell, `--bad` warn icon, 1px `rgba(229,72,77,.35)` ring, stay ~5s.
+Kit `stencil_kit::toast(ui, text, sub)`: bottom-center, 40px, radius 12, glass, check icon `--ok`, mono sub-line, fades after 2.2s. Errors: same shell, `--bad` warn icon, 1px `rgba(229,72,77,.35)` ring, stay ~5s. In a window ≤600px wide (a phone) the title stands over the sub-line, both wrapping, the sub-line in the body face (`--t2`).
 
 ## Skeleton shimmer
 ```css

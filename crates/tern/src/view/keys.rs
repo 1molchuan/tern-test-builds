@@ -558,6 +558,15 @@ pub fn kept(app: &Tern, press: &KeyPress) -> bool {
 	}
 }
 
+/// Whether a focused grid hands a plain Escape to the app because its pane
+/// shows a surface popover (omp's todo list), which the Escape closes
+/// ([`dismiss_chrome`]) instead of interrupting the program.
+pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
+	matches!(press.key, Key::Escape)
+		&& press.mods == Modifiers::default()
+		&& super::surface::popover_open(app)
+}
+
 /// Whether a focused file view hands `press` to the app
 /// (`EditorHost::keeps`).
 pub fn kept_in_file(app: &Tern, press: &KeyPress) -> bool {
@@ -619,6 +628,12 @@ pub fn install(app: &mut Tern) {
 	app.ui.on(body, EventKind::PointerDown, pointerdown);
 	app.ui.on_capture(body, EventKind::KeyDown, interrupt);
 	app.ui.on_capture(body, EventKind::PointerDown, interrupt);
+	// Before the grid takes the press: a surface popover closes on a press
+	// anywhere outside it.
+	app.ui
+		.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
+			super::surface::press_outside(app, ev.target);
+		});
 	app.ui.on_capture(body, EventKind::KeyDown, follow_numbers);
 	app.ui.on_capture(body, EventKind::KeyUp, follow_numbers);
 }
@@ -707,6 +722,7 @@ fn dismiss_chrome(app: &mut Tern) -> bool {
 	super::tabdrag::cancel(app)
 		|| super::panedrag::cancel(app)
 		|| menus::close(app)
+		|| super::surface::escape(app)
 		|| git_escape(app)
 		|| prefs::escape(app)
 		|| close_find(app)
@@ -943,7 +959,7 @@ fn restart_ended(app: &mut Tern) -> bool {
 		return false;
 	};
 	let id = pane.id;
-	app.session.restart(id);
+	app.session.retry(id);
 	app.render();
 	true
 }

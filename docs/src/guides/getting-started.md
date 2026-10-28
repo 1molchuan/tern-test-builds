@@ -222,7 +222,8 @@ named after the plugin; choosing it shows a toast "Hello from First" with
 | A handler raises or runs over budget | A toast "Plugin First: seq.view failed" (the hook name varies) with the error's first line, and a log line `plugin handler failed` |
 
 A failing handler loses only that call; the plugin keeps running. A handler
-over its budget stays disabled until the next reload.
+over its budget pauses: its hook is skipped for 5 s, longer if it keeps
+tripping.
 
 `print` and `tern.log` write to Tern's log under the target `tern::plugin`,
 which the default log filter drops. Start Tern (or the daemon) with

@@ -1092,6 +1092,57 @@ fn field_select_all_copy_cut_and_paste() {
 	assert!(!command(&mut app, EditCommand::Paste), "the host answers Paste with InputEvent::Paste");
 }
 
+/// A finger held in a focused text field asks the host for its edit menu
+/// (Paste, Select All); Select All chosen from it shows it again with Copy
+/// and Cut, a later Select All (after a press) does not.
+#[test]
+fn a_long_press_in_a_field_shows_its_edit_menu() {
+	let (mut app, input) = field_app();
+	app.ui.set_input_value(input, "hello");
+	app.ui.update(0.0);
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
+	app.ui.update(LONG_PRESS_MS);
+	crate::run_callbacks(&mut app);
+	let menu = app
+		.ui
+		.input
+		.edit_menu
+		.take()
+		.expect("the long press asks for the edit menu");
+	assert!(menu.paste && menu.select_all, "{menu:?}");
+	assert!(!menu.copy && !menu.cut, "nothing is selected: {menu:?}");
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(input));
+	assert_eq!(app.ui.input.edit_menu, None, "the lift asks for nothing");
+
+	command(&mut app, EditCommand::SelectAll);
+	assert_eq!(caret(&app, input), (0, 5));
+	let menu = app
+		.ui
+		.input
+		.edit_menu
+		.take()
+		.expect("Select All from the menu shows it again");
+	assert!(menu.copy && menu.cut && menu.paste && !menu.select_all, "{menu:?}");
+
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(input));
+	command(&mut app, EditCommand::SelectAll);
+	assert_eq!(app.ui.input.edit_menu, None, "a tap ended the menu's turn");
+
+	// A read-only field offers no Paste or Cut.
+	app.ui.set_attr(input, "readonly", "");
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(input));
+	app.ui.update(LONG_PRESS_MS * 3.0);
+	crate::run_callbacks(&mut app);
+	let menu = app
+		.ui
+		.input
+		.edit_menu
+		.take()
+		.expect("a read-only field still selects");
+	assert!(!menu.paste && !menu.cut, "{menu:?}");
+}
+
 #[test]
 fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
 	let (mut app, input) = field_app();
@@ -2499,11 +2550,12 @@ fn a_drag_beside_nested_blocks_selects_up_to_the_line_level_with_it() {
 	});
 	send_real(&mut app, move_at(5.0, 50.0));
 	assert_eq!(app.ui.input.hovered, Some(item), "the pointer is over the item, not its text");
-	assert_eq!(selection_text(&app.ui), "head\none");
+	assert_eq!(selection_text(&app.ui), "head\n\none");
 }
 
 /// A selected list copies one item per line, each headed by its marker
-/// (laid out apart from the item's text), a nested list's items too.
+/// (laid out apart from the item's text), a nested list's items too,
+/// indented by their parent item's marker.
 #[test]
 fn a_copied_list_keeps_each_marker_on_its_items_line() {
 	let mut app = app();
@@ -2525,7 +2577,102 @@ fn a_copied_list_keeps_each_marker_on_its_items_line() {
 		&mut app.ui,
 		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 3) }),
 	);
-	assert_eq!(selection_text(&app.ui), "1. one\n\u{25e6} nested\n2. two");
+	assert_eq!(selection_text(&app.ui), "1. one\n   \u{25e6} nested\n2. two");
+}
+
+/// A list drawn as omp's console draws Markdown (`list-style: none`, each
+/// item's `-` an absolutely positioned `::before`, its text a block
+/// `span.li-t`), with a nested list of `·` items.
+fn console_list(app: &mut App, parent: NodeId, items: &[(&str, &[&str])]) -> NodeId {
+	let ul = el(app, parent, Tag::Ul);
+	for &(text, nested) in items {
+		let li = el(app, ul, Tag::Li);
+		let t = el(app, li, Tag::Span);
+		app.ui.add_class(t, "li-t");
+		app.ui.append_text(t, text);
+		if !nested.is_empty() {
+			console_list(app, t, &nested.iter().map(|&n| (n, &[][..])).collect::<Vec<_>>());
+		}
+	}
+	ul
+}
+
+const CONSOLE_LISTS: &str = "html,body{margin:0;font:16px/20px \
+                             sans-serif}p{margin:0}ul{list-style:none;padding-left:0;margin:\
+                             0}li{position:relative;padding-left:16px}li::before{content:'-';\
+                             position:absolute;left:0;top:0}ul ul > \
+                             li::before{content:'\u{b7}'}.li-t{display:block}";
+
+/// The `::before` that draws list item `li`'s marker, and its text.
+fn before_text(app: &App, li: NodeId) -> NodeId {
+	let doc = app.ui.document();
+	let before = *doc
+		.children(li)
+		.iter()
+		.find(|&&c| doc.node(c).pseudo == Some(crate::css::PseudoElement::Before))
+		.expect("::before");
+	doc.node(before).children[0]
+}
+
+/// Copied Markdown keeps its paragraphs apart by a blank line and each
+/// `::before` list marker on its item's line (tern-sdk#152).
+#[test]
+fn copied_markdown_keeps_paragraphs_apart_and_before_markers_on_their_lines() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("console.css", CONSOLE_LISTS);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let para = |app: &mut App, text: &str| {
+		let p = el(app, body, Tag::P);
+		app.ui.append_text(p, text);
+		p
+	};
+	let first = para(&mut app, "Weekly status");
+	para(&mut app, "The import job is done and validated.");
+	para(&mut app, "Validated so far:");
+	console_list(&mut app, body, &[
+		("The parser reads every record and reports bad rows.", &[]),
+		("The loader retries failed batches and resumes after a restart.", &[]),
+	]);
+	para(&mut app, "Next steps:");
+	let last = console_list(&mut app, body, &[("Run the full import against staging.", &[])]);
+	app.ui.update(0.0);
+	let item = app.ui.children(last)[0];
+	let text = *app.ui.children(item).last().expect("li-t");
+	select_between(&mut app, first, text);
+	assert_eq!(
+		selection_text(&app.ui),
+		"Weekly status\n\nThe import job is done and validated.\n\nValidated so far:\n\n- The \
+		 parser reads every record and reports bad rows.\n- The loader retries failed batches and \
+		 resumes after a restart.\n\nNext steps:\n\n- Run the full import against staging."
+	);
+}
+
+/// A copied nested list drawn with `::before` markers keeps each marker on
+/// its item's line, nested items indented under their parent's text.
+#[test]
+fn a_copied_nested_list_indents_its_items_under_their_parent() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("console.css", CONSOLE_LISTS);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let ul = console_list(&mut app, body, &[
+		("item one", &["bullet item", "bullet item"]),
+		("item two", &[]),
+	]);
+	app.ui.update(0.0);
+	let items = app.ui.children(ul).to_vec();
+	let start = before_text(&app, items[0]);
+	let t = *app.ui.children(items[1]).last().expect("li-t");
+	let end = app.ui.children(t)[0];
+	super::select::set_selection(
+		&mut app.ui,
+		Some(Selection { anchor: TextPos::new(start, 0), focus: TextPos::new(end, 8) }),
+	);
+	assert_eq!(
+		selection_text(&app.ui),
+		"- item one\n  \u{b7} bullet item\n  \u{b7} bullet item\n- item two"
+	);
 }
 
 /// Selects from the start of `from`'s first text node to the end of `to`'s
@@ -2570,7 +2717,7 @@ fn a_copied_table_is_tab_separated_rows() {
 	select_between(&mut app, cells[0], cells[8]);
 	assert_eq!(selection_text(&app.ui), "a\tb\tc\n\t2 more\t3\nx\t\tz");
 	select_between(&mut app, before, after);
-	assert_eq!(selection_text(&app.ui), "intro\na\tb\tc\n\t2 more\t3\nx\t\tz\noutro");
+	assert_eq!(selection_text(&app.ui), "intro\n\na\tb\tc\n\t2 more\t3\nx\t\tz\n\noutro");
 }
 
 /// A selection spanning a typeset formula (an `svg` with no text) copies
@@ -2597,7 +2744,7 @@ fn a_copied_formula_is_its_source() {
 	app.ui.append_text(after, "done");
 	app.ui.update(0.0);
 	select_between(&mut app, p, after);
-	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n$$e^{i\\pi}$$\ndone");
+	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n\n$$e^{i\\pi}$$\n\ndone");
 }
 
 /// A laid-out app with one `.g` element in `<body>`, styled by `css`.
@@ -3810,6 +3957,66 @@ fn a_long_press_opens_the_context_menu_instead_of_clicking() {
 	crate::run_callbacks(&mut app);
 	send(&mut app, touch_up(1, 5.0, 30.0), Some(button));
 	assert_eq!(app.log, ["down", "move", "up"]);
+}
+
+/// A finger held on selectable text selects the word under it instead of
+/// opening the context menu, its moves extend the selection by words, and
+/// its lift offers Copy: the host's edit menu beside the selection, or,
+/// without one, the context menu. A tap clears the selection.
+#[test]
+fn a_long_press_on_text_selects_its_word_and_offers_copy() {
+	let mut app = app();
+	let errors = app.ui.add_sheet("select.css", "html,body,p{ margin:0 }");
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "hello brave new world");
+	log_presses(&mut app, p);
+	app.ui.update(0.0);
+	app.ui.edit_menus = true;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
+	app.ui.update(LONG_PRESS_MS);
+	crate::run_callbacks(&mut app);
+	assert_eq!(selection_text(&app.ui), "hello");
+	assert_eq!(app.log, ["down"], "no context menu");
+	send(&mut app, touch_move(1, 500.0, 5.0), Some(p));
+	assert_eq!(selection_text(&app.ui), "hello brave new world", "extended by words");
+	assert_eq!(app.ui.input.edit_menu, None, "not while the finger is down");
+	send(&mut app, touch_up(1, 500.0, 5.0), Some(p));
+	let menu = app.ui.input.edit_menu.take().expect("the edit menu");
+	assert!(menu.copy && !menu.cut && !menu.paste, "{menu:?}");
+	assert!(menu.rect[2] > 0.0 && menu.rect[3] > 0.0, "beside the selection: {menu:?}");
+	assert_eq!(app.log, ["down", "move", "up"], "no click");
+
+	// Without an edit menu the lift opens the context menu.
+	app.log.clear();
+	app.ui.edit_menus = false;
+	send(&mut app, touch_down(1, 2.0, 5.0), Some(p));
+	assert_eq!(selection_text(&app.ui), "", "a press clears the selection");
+	app.ui.update(LONG_PRESS_MS * 2.0);
+	crate::run_callbacks(&mut app);
+	assert_eq!(selection_text(&app.ui), "hello");
+	send(&mut app, touch_up(1, 2.0, 5.0), Some(p));
+	assert_eq!(app.log, ["down", "up", "down Secondary", "up Secondary"]);
+	assert_eq!(app.ui.input.edit_menu, None);
+}
+
+/// Copy with a text field holding the keys but nothing selected in it (a
+/// terminal's hidden input) copies the document selection.
+#[test]
+fn copy_in_a_field_without_a_selection_copies_the_document_selection() {
+	let (mut app, first, _) = paragraphs_app();
+	let body = app.ui.body();
+	let field = el(&mut app, body, Tag::Textarea);
+	app.ui.focus(field);
+	assert_eq!(app.ui.focused(), Some(field));
+	let text = app.ui.children(first)[0];
+	super::select::set_selection(
+		&mut app.ui,
+		Some(Selection { anchor: TextPos::new(text, 0), focus: TextPos::new(text, 5) }),
+	);
+	assert!(command(&mut app, EditCommand::Copy));
+	assert_eq!(app.ui.input.copied.as_deref(), Some("first"));
 }
 
 #[test]

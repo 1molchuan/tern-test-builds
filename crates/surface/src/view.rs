@@ -689,7 +689,8 @@ struct Act {
 
 /// What an [`Act`] does.
 enum Do {
-	/// Runs this action (`copy`, `open`, `select`, `activate` or custom).
+	/// Runs this action (`toggle`, `copy`, `open`, `zoom`, `select`,
+	/// `activate` or custom).
 	Action(String),
 	/// Reports a control the user flipped ([`kinds::el::changed`]).
 	Flip,
@@ -1234,10 +1235,11 @@ impl State {
 
 	/// Flips the local collapse state of disclosure `id` (card, section,
 	/// tool, agent; the `toggle` action, a head click or a preview button in
-	/// it): updates the DOM, tells the program and asks for a refit.
-	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) {
+	/// it): updates the DOM, tells the program and asks for a refit. False
+	/// when `id` is not a disclosure, so nothing flipped.
+	pub fn toggle<A: 'static>(&mut self, ui: &mut Ui<A>, id: &str) -> bool {
 		let Some(m) = self.nodes.get_mut(id) else {
-			return;
+			return false;
 		};
 		let flipped = match m.kind {
 			Kind::Tool => kinds::tool::toggle(ui, m),
@@ -1245,7 +1247,7 @@ impl State {
 			_ => kinds::layout::toggle(ui, m),
 		};
 		let Some(toggle) = flipped else {
-			return;
+			return false;
 		};
 		let kids = m.kids.clone();
 		let mut ev = json!({ "ev": "toggle", "id": id, "collapsed": toggle.collapsed });
@@ -1260,6 +1262,7 @@ impl State {
 		if self.thoughts.contains_key(id) {
 			thoughts::follow(ui, self, id, toggle.collapsed);
 		}
+		true
 	}
 }
 
@@ -2018,6 +2021,18 @@ impl View {
 		true
 	}
 
+	/// Whether a popover the view draws over the pane is open (a HUD todo
+	/// list's), which Escape or a press outside it closes ([`View::dismiss`]).
+	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::work::popover_open(&self.st.borrow(), ui)
+	}
+
+	/// Closes the open popovers but the one holding `keep` (a press inside
+	/// it), as their own button does; whether any closed.
+	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
+		kinds::work::dismiss(&mut self.st.borrow_mut(), ui, keep)
+	}
+
 	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked
 	/// at the pane's right edge: the host reserves that edge
 	/// (`stencil_termview::Grid::set_aside`) so `main` and `dock` end beside
@@ -2477,7 +2492,11 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			Do::Action(act) => act,
 		};
 		match act.as_str() {
-			"toggle" => cx.st.toggle(cx.ui, &id),
+			"toggle" => {
+				if !cx.st.toggle(cx.ui, &id) {
+					send_action(cx, &id, node, &act, mods);
+				}
+			},
 			"copy" => {
 				// A node with an `href` (a "Copy link" button) copies the link, not
 				// its label; a command block copies its raw output as plain text.
@@ -2492,10 +2511,12 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			},
 			"open" => {
 				let p = Props(node.props());
-				if let Some(target) = p.str("href").or_else(|| p.str("path")) {
-					cx.st
+				match p.str("href").or_else(|| p.str("path")) {
+					Some(target) => cx
+						.st
 						.out
-						.push(Output::Open { target: target.to_owned(), mods });
+						.push(Output::Open { target: target.to_owned(), mods }),
+					None => send_action(cx, &id, node, &act, mods),
 				}
 			},
 			"zoom" => {
@@ -2524,7 +2545,10 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 					Some(at) => (row.into_iter().map(|(_, z)| z).collect(), at),
 					None => match zoomed(node) {
 						Some((_, z)) => (vec![z], 0),
-						None => continue,
+						None => {
+							send_action(cx, &id, node, &act, mods);
+							continue;
+						},
 					},
 				};
 				cx.st.out.push(Output::Zoom { images, at });
@@ -2540,29 +2564,33 @@ fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 				}
 				cx.st.event(ev);
 			},
-			_ => {
-				// `act=value` (a picker's scope menu) sends the value apart.
-				let mut ev = match act.split_once('=') {
-					Some((act, value)) => {
-						json!({ "ev": "action", "id": id, "act": act, "value": value })
-					},
-					None => json!({ "ev": "action", "id": id, "act": act }),
-				};
-				let names: Vec<&str> =
-					[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
-						.into_iter()
-						.filter_map(|(on, name)| on.then_some(name))
-						.collect();
-				if !names.is_empty() {
-					ev["mods"] = json!(names);
-				}
-				if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
-					ev["values"] = values;
-				}
-				cx.st.event(ev);
-			},
+			_ => send_action(cx, &id, node, &act, mods),
 		}
 	}
+}
+
+/// Tells the program about action `act` on `node` (`{"ev":"action"}`): a
+/// custom action, or a built-in one with nothing to act on (`toggle` on a
+/// node that does not fold, `open` without an `href` or `path`, `zoom` off
+/// an image), which would otherwise do nothing at all.
+fn send_action<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, node: &Node, act: &str, mods: Modifiers) {
+	// `act=value` (a picker's scope menu) sends the value apart.
+	let mut ev = match act.split_once('=') {
+		Some((act, value)) => json!({ "ev": "action", "id": id, "act": act, "value": value }),
+		None => json!({ "ev": "action", "id": id, "act": act }),
+	};
+	let names: Vec<&str> =
+		[(mods.shift, "shift"), (mods.ctrl, "ctrl"), (mods.alt, "alt"), (mods.meta, "meta")]
+			.into_iter()
+			.filter_map(|(on, name)| on.then_some(name))
+			.collect();
+	if !names.is_empty() {
+		ev["mods"] = json!(names);
+	}
+	if let Some(values) = kinds::el::values(cx.doc(), node, cx.st) {
+		ev["values"] = values;
+	}
+	cx.st.event(ev);
 }
 
 /// The text `copy` puts on the clipboard: markdown source for `md`, raw
@@ -4191,11 +4219,10 @@ pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
 	!stencil_ui::input::selection_text(ui).is_empty()
 }
 
-/// Runs a pointer action: `toggle` locally at once, the rest on the next
-/// sync.
+/// Runs a pointer action: `toggle` of a disclosure locally at once, the rest
+/// on the next sync.
 pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
-	if act == "toggle" {
-		st.toggle(ui, id);
+	if act == "toggle" && st.toggle(ui, id) {
 		return;
 	}
 	st.acts

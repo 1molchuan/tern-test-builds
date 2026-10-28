@@ -341,7 +341,7 @@ const fn with_fallback(process: OsString) -> OsString {
 /// Every agent under `path` (loading the cached registry, fetched again
 /// when stale), and whether omp is installed.
 fn detect(path: &OsString, custom: &[Custom]) -> (Vec<Agent>, bool) {
-	let omp = stencil_login::omp::command().is_some();
+	let omp = crate::omp::command().is_some();
 	let Some(dirs) = Dirs::current() else {
 		return (Vec::new(), omp);
 	};

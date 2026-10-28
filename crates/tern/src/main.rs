@@ -110,7 +110,7 @@ fn main() -> ExitCode {
 	// bundle's panes have its `Contents/MacOS` on `PATH`, so `tern` runs
 	// in them even when no folder on the login shell's `PATH` took the
 	// command-line link (`stencil_tern::firstrun`).
-	#[cfg(unix)]
+	#[cfg(not(target_arch = "wasm32"))]
 	stencil_login::env::configure(stencil_login::env::App {
 		kept:    &[stencil_tern::settings::CONFIG_DIR_ENV, stencil_tern::daemon::SOCKET_ENV],
 		own_bin: true,

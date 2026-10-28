@@ -148,6 +148,10 @@ yours and arrives as an event.
 For `select` and `activate` on an item of a `list`, `id` is the list and
 `item` the item; elsewhere both are the node.
 
+When `toggle`, `open` or `zoom` has nothing to act on (a node that doesn't
+collapse, no `href` or `path`, not an `image`), Tern sends it as
+`{ev = "action", id, act}` like any other name.
+
 A custom action's event is built from its name:
 
 ```lua

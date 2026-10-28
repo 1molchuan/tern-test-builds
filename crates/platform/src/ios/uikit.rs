@@ -47,6 +47,10 @@ pub mod touch_type {
 	pub const PENCIL: isize = 2;
 }
 
+/// `UIScrollTypeMaskAll`: a pan recognizer takes a trackpad's continuous
+/// scrolls and a mouse wheel's discrete ones.
+pub const SCROLL_TYPE_MASK_ALL: isize = 3;
+
 /// `UIGestureRecognizerState`.
 pub mod gesture_state {
 	/// `UIGestureRecognizerStateBegan`.
@@ -78,9 +82,13 @@ pub const ACTION_STYLE_DEFAULT: isize = 0;
 /// `UIAlertActionStyleCancel`.
 pub const ACTION_STYLE_CANCEL: isize = 1;
 /// `UITextAutocorrectionTypeNo` (also `UITextSpellCheckingTypeNo`,
-/// `UITextSmartQuotesTypeNo`, `UITextSmartDashesTypeNo` and
-/// `UITextSmartInsertDeleteTypeNo`: 1 in every one of those enums).
+/// `UITextSmartQuotesTypeNo`, `UITextSmartDashesTypeNo`,
+/// `UITextSmartInsertDeleteTypeNo` and `UITextInlinePredictionTypeNo`: 1 in
+/// every one of those enums).
 pub const TRAIT_NO: isize = 1;
+/// `UITextAutocorrectionTypeYes` (also `UITextSpellCheckingTypeYes`: 2 in
+/// both).
+pub const TRAIT_YES: isize = 2;
 /// `UITextAutocapitalizationTypeNone`.
 pub const AUTOCAPITALIZATION_NONE: isize = 0;
 /// `UIKeyboardTypeDefault`.

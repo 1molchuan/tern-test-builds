@@ -14,6 +14,14 @@ pub use pip::{
 };
 use stencil_window::grammar::Grammar;
 
+/// Most splits from a tab's root down to a pane. A deeper tree, which only
+/// a run of splits each inside the last makes (a script or plugin opening
+/// block after block beside the newest), is rebuilt balanced over the same
+/// panes: its JSON would nest past the 128 levels a layout is read back
+/// with (two per split), so the next window would restore nothing and the
+/// panes would run on in no tab; and its deepest panes are long invisible.
+const MAX_DEPTH: usize = 32;
+
 /// Which way a split divides its area, named for where the new pane goes
 /// (`split right|down`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, Grammar)]
@@ -308,8 +316,16 @@ impl Node {
 	}
 
 	/// Splits pane `pane` along `axis` with `new` after it, as split
-	/// `split`; false when `pane` is not in the tree.
+	/// `split`; false when `pane` is not in the tree. Past [`MAX_DEPTH`]
+	/// the tree is rebuilt balanced.
 	pub fn split(&mut self, pane: u64, new: u64, split: u64, axis: Axis) -> bool {
+		let done = self.split_in(pane, new, split, axis);
+		self.keep_shallow();
+		done
+	}
+
+	/// [`Self::split`] without the depth check.
+	fn split_in(&mut self, pane: u64, new: u64, split: u64, axis: Axis) -> bool {
 		match self {
 			Self::Leaf(id) if *id == pane => {
 				*self = Self::Split(Split {
@@ -322,8 +338,63 @@ impl Node {
 				true
 			},
 			Self::Leaf(_) => false,
-			Self::Split(s) => s.a.split(pane, new, split, axis) || s.b.split(pane, new, split, axis),
+			Self::Split(s) => {
+				s.a.split_in(pane, new, split, axis) || s.b.split_in(pane, new, split, axis)
+			},
 		}
+	}
+
+	/// The most splits from this node down to a pane.
+	fn depth(&self) -> usize {
+		match self {
+			Self::Leaf(_) => 0,
+			Self::Split(s) => 1 + s.a.depth().max(s.b.depth()),
+		}
+	}
+
+	/// Appends the split ids under this node to `out`, outer first.
+	fn split_ids(&self, out: &mut Vec<u64>) {
+		if let Self::Split(s) = self {
+			out.push(s.id);
+			s.a.split_ids(out);
+			s.b.split_ids(out);
+		}
+	}
+
+	/// Rebuilds a tree deeper than [`MAX_DEPTH`] balanced: the same panes
+	/// in reading order, each with an equal share, under its own split ids.
+	fn keep_shallow(&mut self) {
+		if self.depth() <= MAX_DEPTH {
+			return;
+		}
+		let leaves = self.leaves();
+		let mut ids = Vec::with_capacity(leaves.len());
+		self.split_ids(&mut ids);
+		*self = Self::balanced(&leaves, &mut ids.into_iter(), Axis::Row);
+	}
+
+	/// A balanced tree over `panes` (at least one), splitting along `axis`
+	/// first and alternating, its splits taking ids from `ids`.
+	fn balanced(panes: &[u64], ids: &mut impl Iterator<Item = u64>, axis: Axis) -> Self {
+		let [first, rest @ ..] = panes else {
+			return Self::Leaf(0);
+		};
+		if rest.is_empty() {
+			return Self::Leaf(*first);
+		}
+		let mid = panes.len() / 2;
+		let next = if axis == Axis::Row {
+			Axis::Column
+		} else {
+			Axis::Row
+		};
+		Self::Split(Split {
+			id: ids.next().unwrap_or_default(),
+			axis,
+			ratio: mid as f32 / panes.len() as f32,
+			a: Box::new(Self::balanced(&panes[..mid], ids, next)),
+			b: Box::new(Self::balanced(&panes[mid..], ids, next)),
+		})
 	}
 
 	/// Removes pane `pane`, its sibling taking the parent split's place;
@@ -547,8 +618,16 @@ impl Node {
 	}
 
 	/// Splits pane `target` with pane `pane` on its `dir` side, half and
-	/// half, as split `split`; false when `target` is not in the tree.
+	/// half, as split `split`; false when `target` is not in the tree. Past
+	/// [`MAX_DEPTH`] the tree is rebuilt balanced.
 	pub fn insert(&mut self, target: u64, pane: u64, split: u64, dir: Dir) -> bool {
+		let inserted = self.insert_in(target, pane, split, dir);
+		self.keep_shallow();
+		inserted
+	}
+
+	/// [`Self::insert`] without the depth check.
+	fn insert_in(&mut self, target: u64, pane: u64, split: u64, dir: Dir) -> bool {
 		match self {
 			Self::Leaf(id) if *id == target => {
 				let (a, b) = if dir.forward() {
@@ -567,7 +646,7 @@ impl Node {
 			},
 			Self::Leaf(_) => false,
 			Self::Split(s) => {
-				s.a.insert(target, pane, split, dir) || s.b.insert(target, pane, split, dir)
+				s.a.insert_in(target, pane, split, dir) || s.b.insert_in(target, pane, split, dir)
 			},
 		}
 	}
@@ -617,6 +696,7 @@ impl Node {
 			a:     Box::new(a),
 			b:     Box::new(b),
 		});
+		self.keep_shallow();
 		true
 	}
 }
@@ -624,6 +704,19 @@ impl Node {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_run_of_nested_splits_stays_shallow_enough_to_read_back() {
+		let mut root = Node::Leaf(1);
+		for pane in 2..=200 {
+			assert!(root.split(pane - 1, pane, 1000 + pane, Axis::Row));
+		}
+		assert!(root.insert(200, 201, 2000, Dir::Down));
+		assert!(root.depth() <= MAX_DEPTH, "{}", root.depth());
+		assert_eq!(root.leaves(), (1..=201).collect::<Vec<_>>());
+		let json = serde_json::to_string(&root).expect("writes");
+		assert_eq!(serde_json::from_str::<Node>(&json).expect("reads back"), root);
+	}
 
 	/// 1 | (2 / 3): pane 1 left, 2 over 3 on the right.
 	fn tree() -> Node {

@@ -154,17 +154,15 @@ fn chat(launch: Launch) -> Exit {
 	hangup::watch(move || wake.wake());
 	app.begin(&mut ui);
 	loop {
-		match ui.tern.next(None) {
-			Ok(Some(input)) => {
-				app.input(&mut ui, input);
-				app.dirty = true;
-			},
-			Ok(None) => {},
-			Err(tern_sdk::Error::InputClosed) => app.exit = Some(Exit::Quit(0)),
-			Err(err) => {
-				tracing::warn!(%err, "reading the terminal failed");
-				app.exit = Some(Exit::Quit(0));
-			},
+		// Inputs that arrived while the last frame rendered are applied
+		// together and drawn once: a long transcript makes a render cost more
+		// than the gap between keys, and drawing after every key left typing
+		// further and further behind.
+		if read(&mut app, &mut ui, None) {
+			while app.exit.is_none()
+				&& app.login.is_none()
+				&& read(&mut app, &mut ui, Some(Duration::ZERO))
+			{}
 		}
 		if let Some(code) = hangup::exit_code() {
 			tracing::info!(code, "hung up; leaving");
@@ -186,6 +184,29 @@ fn chat(launch: Launch) -> Exit {
 		if app.dirty {
 			app.render(&mut ui);
 		}
+	}
+}
+
+/// Waits up to `timeout` (`None`: until something arrives) for the next
+/// input and applies it to `app`; whether one came. The end of input, or a
+/// failed read, quits.
+fn read(app: &mut App, ui: &mut Ui, timeout: Option<Duration>) -> bool {
+	match ui.tern.next(timeout) {
+		Ok(Some(input)) => {
+			app.input(ui, input);
+			app.dirty = true;
+			true
+		},
+		Ok(None) => false,
+		Err(tern_sdk::Error::InputClosed) => {
+			app.exit = Some(Exit::Quit(0));
+			false
+		},
+		Err(err) => {
+			tracing::warn!(%err, "reading the terminal failed");
+			app.exit = Some(Exit::Quit(0));
+			false
+		},
 	}
 }
 

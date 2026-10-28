@@ -1048,7 +1048,8 @@ pub struct PasteSettings {
 	/// visible symbols (␛), without asking.
 	pub replace_dangerous_control_codes: bool,
 	/// `replace-newline`: newlines paste as NEL, which moves to the next line
-	/// without being Enter.
+	/// without being Enter, into a program without bracketed paste (one with
+	/// it takes newlines as text).
 	pub replace_newline: bool,
 }
 
@@ -1282,6 +1283,11 @@ pub struct Settings {
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.
 	pub command_lenses:          bool,
+	/// A shell command's long output keeps to an eighth of the scrollback
+	/// and a finished one over two screens folds to its first and last
+	/// lines; off, every line stays in the scrollback as printed (folds
+	/// made before stay). Applies to running panes.
+	pub fold_output:             bool,
 	/// Plugins under `<config>/plugins` (`docs`) load on
 	/// this machine; off, none does.
 	pub plugins:                 bool,
@@ -1667,6 +1673,7 @@ impl Default for Settings {
 			density: Density::default(),
 			native_surfaces: true,
 			command_lenses: true,
+			fold_output: true,
 			plugins: true,
 			plugins_disabled: Vec::new(),
 			native_completion: true,
@@ -1914,17 +1921,60 @@ impl Settings {
 	/// clamped.
 	fn parse(text: &[u8]) -> Self {
 		let mut settings = serde_json::from_slice::<Self>(text).unwrap_or_else(|error| {
-			if !text.is_empty() {
+			if text.is_empty() {
+				return Self::default();
+			}
+			// One unreadable value (a misspelled enum word) leaves just
+			// that setting at its default, not the whole file.
+			if let Ok(Value::Object(values)) = serde_json::from_slice::<Value>(text) {
+				serde_json::from_value(Value::Object(Self::readable(values, &[]))).unwrap_or_else(
+					|error| {
+						tracing::warn!(%error, "cannot read settings; using defaults");
+						Self::default()
+					},
+				)
+			} else {
 				tracing::warn!(
 					line = error.line(),
 					column = error.column(),
 					"cannot parse settings; using defaults"
 				);
+				Self::default()
 			}
-			Self::default()
 		});
 		settings.clamp();
 		settings
+	}
+
+	/// The entries of `values`, at `path` inside the settings, that read:
+	/// an object's unreadable entries are left out one by one, any other
+	/// unreadable value whole, with a warning naming it.
+	fn readable(values: Map<String, Value>, path: &[&str]) -> Map<String, Value> {
+		values
+			.into_iter()
+			.filter_map(|(key, value)| {
+				let Err(error) = serde_json::from_value::<Self>(nest(path, &key, value.clone())) else {
+					return Some((key, value));
+				};
+				if let Value::Object(entries) = value {
+					let read = {
+						let mut inner = path.to_vec();
+						inner.push(key.as_str());
+						Self::readable(entries, &inner)
+					};
+					let read = Value::Object(read);
+					if serde_json::from_value::<Self>(nest(path, &key, read.clone())).is_ok() {
+						return Some((key, read));
+					}
+				}
+				tracing::warn!(
+					key = %dotted(path, &key),
+					%error,
+					"cannot read a setting; using its default"
+				);
+				None
+			})
+			.collect()
 	}
 
 	/// Keeps preferences within the same bounds used when loading settings.
@@ -2004,11 +2054,8 @@ impl Settings {
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let dir = config_dir()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
-		let json = self
-			.changes()
-			.and_then(|changes| serde_json::to_vec_pretty(&changes))
-			.map_err(io::Error::other)?;
-		writer::queue(writer::Save { dir, json, wake });
+		let changes = self.changes().map_err(io::Error::other)?;
+		writer::queue(writer::Save { dir, changes, wake });
 		Ok(())
 	}
 
@@ -2022,14 +2069,90 @@ impl Settings {
 		let _ = wake;
 		let storage = local_storage()
 			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;
-		let text = self
-			.changes()
-			.and_then(|changes| serde_json::to_string(&changes))
+		let old = storage.get_item(FILE).ok().flatten();
+		let changes = self.changes().map_err(io::Error::other)?;
+		let text = serde_json::to_string(&with_unread(changes, old.as_deref().map(str::as_bytes)))
 			.map_err(io::Error::other)?;
 		storage
 			.set_item(FILE, &text)
 			.map_err(|_| io::Error::other("the browser refused to store the settings"))
 	}
+}
+
+/// `value` as the settings JSON holding it at `path` then `key`
+/// (`{"cursor": {"glide": 120}}`).
+fn nest(path: &[&str], key: &str, value: Value) -> Value {
+	let mut nested = Value::Object(Map::from_iter([(key.to_owned(), value)]));
+	for section in path.iter().rev() {
+		nested = Value::Object(Map::from_iter([((*section).to_owned(), nested)]));
+	}
+	nested
+}
+
+/// `key` at `path`, dotted (`cursor.glide`).
+fn dotted(path: &[&str], key: &str) -> String {
+	path
+		.iter()
+		.copied()
+		.chain([key])
+		.collect::<Vec<_>>()
+		.join(".")
+}
+
+/// Adds to `changes` (at `path`; what [`Settings::changes`] keeps) the
+/// entries of the file's previous `old` ones that the settings did not take
+/// in, so a save keeps them: names this version does not know (a newer
+/// Tern's, a misspelling) and values it cannot read, both loaded as the
+/// defaults. An entry that read as a setting is the settings' to keep or
+/// leave out; a section is merged field by field.
+fn keep_unread(
+	changes: &mut Map<String, Value>,
+	old: Map<String, Value>,
+	path: &[&str],
+	base: &Settings,
+) {
+	for (key, value) in old {
+		let inner: Vec<&str> = path.iter().copied().chain([key.as_str()]).collect();
+		match value {
+			Value::Object(old) if schema::is_section(&inner.join(".")) => {
+				match changes.get_mut(&key) {
+					Some(Value::Object(fields)) => keep_unread(fields, old, &inner, base),
+					Some(_) => {},
+					None => {
+						let mut fields = Map::new();
+						keep_unread(&mut fields, old, &inner, base);
+						if !fields.is_empty() {
+							changes.insert(key.clone(), Value::Object(fields));
+						}
+					},
+				}
+			},
+			value => {
+				if changes.contains_key(&key) {
+					continue;
+				}
+				let read = serde_json::from_value::<Settings>(nest(path, &key, value.clone()));
+				if !matches!(read, Ok(read) if read != *base) {
+					changes.insert(key.clone(), value);
+				}
+			},
+		}
+	}
+}
+
+/// `changes` ([`Settings::changes`]) with what the file's previous `old`
+/// text holds that the settings did not read ([`keep_unread`]).
+fn with_unread(changes: Value, old: Option<&[u8]>) -> Value {
+	let Value::Object(mut changes) = changes else {
+		return changes;
+	};
+	let old = old.and_then(|text| serde_json::from_slice::<Value>(text).ok());
+	if let Some(Value::Object(old)) = old
+		&& let Ok(base) = serde_json::from_value::<Settings>(Value::Object(Map::new()))
+	{
+		keep_unread(&mut changes, old, &[], &base);
+	}
+	Value::Object(changes)
 }
 
 /// Drops the fields of `values` (at the dotted `path`, empty at the root)
@@ -2056,11 +2179,16 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 	});
 }
 
-/// Writes `json` to `dir/settings.json` atomically.
+/// Writes `changes` ([`Settings::changes`]) to `dir/settings.json`
+/// atomically, keeping what the file held that the settings did not read
+/// ([`with_unread`]).
 #[cfg(not(target_arch = "wasm32"))]
-fn write(dir: &Path, json: &[u8]) -> io::Result<()> {
+fn write(dir: &Path, changes: Value) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
 	std::fs::create_dir_all(dir)?;
+	let old = std::fs::read(dir.join(FILE)).ok();
+	let json =
+		serde_json::to_vec_pretty(&with_unread(changes, old.as_deref())).map_err(io::Error::other)?;
 	let tmp = dir.join(format!("{FILE}.tmp"));
 	std::fs::write(&tmp, json)?;
 	std::fs::rename(&tmp, dir.join(FILE))
@@ -2292,7 +2420,7 @@ mod tests {
 			..Settings::default()
 		};
 		let changes = settings.changes().expect("json");
-		write(&dir, &serde_json::to_vec_pretty(&changes).expect("json")).expect("save");
+		write(&dir, changes).expect("save");
 		assert_eq!(Settings::load_from(&dir), settings);
 		let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 		assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
@@ -2335,6 +2463,39 @@ mod tests {
 		std::fs::write(dir.join(FILE), b"not json").expect("write");
 		assert_eq!(Settings::load_from(&dir), Settings::default());
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn an_unreadable_value_defaults_alone_and_saves_keep_what_did_not_read() {
+		let dir = std::env::temp_dir().join(format!("tern-settings-unread-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("dir");
+		std::fs::write(
+			dir.join(FILE),
+			br#"{"tabs": "vertical", "status_bar": true, "surface_fold": true, "font_size": 15,
+			"from_a_newer_tern": {"x": 1}, "cursor": {"glide": "fast", "blink": false}}"#,
+		)
+		.expect("write");
+		let mut loaded = Settings::load_from(&dir);
+		assert_eq!(loaded.tabs, TabOrientation::default());
+		assert!(loaded.status_bar && loaded.surface_fold);
+		assert_eq!(loaded.font_size, 15);
+		assert_eq!((loaded.cursor.blink, loaded.cursor.glide), (false, 0));
+		loaded.font_size = 16;
+		loaded.status_bar = false;
+		write(&dir, loaded.changes().expect("json")).expect("save");
+		let saved: Value =
+			serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
+		let _ = std::fs::remove_dir_all(&dir);
+		assert_eq!(
+			saved,
+			serde_json::json!({
+				"tabs": "vertical",
+				"surface_fold": true,
+				"font_size": 16,
+				"from_a_newer_tern": {"x": 1},
+				"cursor": {"glide": "fast", "blink": false},
+			})
+		);
 	}
 
 	#[test]

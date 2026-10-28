@@ -324,7 +324,9 @@ html.tn-phone {
 		left: 0;
 		top: var(--ph-top);
 		bottom: 0;
-		width: 16px;
+		/* wide enough for a thumb's swipe in from the edge to land on, short
+		   of a chat composer's text (its 8px margin and 16px padding) */
+		width: 20px;
 		touch-action: none;
 	}
 	#tn-drawer {
@@ -763,6 +765,13 @@ html.tn-phone {
 		}
 	}
 
+	/* ---------- menus and the rename field: chrome, so they keep their
+	   size as the bars do; zoomed with a pinched font they outgrow the
+	   screen (the tab menu's swatches and sliders past its right edge) */
+	body > .pop:is([role='menu'], .tn-rename) {
+		zoom: 1;
+	}
+
 	/* ---------- the palette: a sheet from the bottom, by the thumb and the
 	   keyboard */
 	.tn-cmdk {
@@ -781,6 +790,29 @@ html.tn-phone {
 	}
 	.tn-pl-list {
 		max-height: min(420px, calc(100vh - 160px));
+	}
+
+	/* ---------- the image lightbox (overlays.css): the picture spans the
+	   screen; the desktop's side margins (room for the side buttons, which
+	   float over it here) and the traffic lights' lead would leave a strip
+	   of picture a third narrower than the phone */
+	.tn-lb-bar {
+		zoom: 1;
+		padding-left: 10px;
+	}
+	.tn-lb-frame {
+		margin: 0 0 var(--tn-home-clear);
+	}
+
+	/* ---------- toasts (the kit's, under <body>): they drop in under the
+	   top bar; the screen's foot is a chat's composer's, which a toast there
+	   covered */
+	body > .toast {
+		top: calc(var(--ph-top) + 8px);
+		bottom: auto;
+		&:not(.swap) {
+			animation-name: phToastIn;
+		}
 	}
 }
 /* the keyboard is up: the terminal keeps the rows */
@@ -815,6 +847,38 @@ html.tn-phone {
 		max-width: 360px;
 		text-align: center;
 		animation: phHello 0.45s var(--out);
+		&[hidden] {
+			display: none;
+		}
+	}
+	/* a host on its way: the mark in a soft pulsing ring, after a beat (a quick connection never flashes it) */
+	.hl-wait {
+		animation: phHello 0.45s var(--out) 0.25s both;
+		.hl-lead {
+			margin: 0;
+		}
+	}
+	.hl-ring {
+		position: relative;
+		display: grid;
+		place-items: center;
+		margin-bottom: 6px;
+		.hl-mark {
+			margin: 0;
+		}
+		&::before,
+		&::after {
+			content: '';
+			position: absolute;
+			inset: -10px;
+			border-radius: 28px;
+			box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+			pointer-events: none;
+			animation: phRing 2.8s var(--ease) infinite;
+		}
+		&::after {
+			animation-delay: 0.35s;
+		}
 	}
 	.hl-mark {
 		display: grid;
@@ -913,10 +977,29 @@ html.tn-phone {
 		transform: translateY(8px);
 	}
 }
+@keyframes phRing {
+	0% {
+		transform: scale(0.8);
+		opacity: 0;
+	}
+	30% {
+		opacity: 1;
+	}
+	100% {
+		transform: scale(1.35);
+		opacity: 0;
+	}
+}
 @keyframes phSheetIn {
 	from {
 		transform: translateX(32px);
 		opacity: 0;
+	}
+}
+@keyframes phToastIn {
+	from {
+		opacity: 0;
+		transform: translate(-50%, -10px);
 	}
 }
 @keyframes phSheetUp {

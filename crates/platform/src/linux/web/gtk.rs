@@ -15,6 +15,9 @@
 //! Accelerated compositing is off: an offscreen window has no GL context,
 //! and WebKit's DMA-BUF renderer aborts the process when it cannot make one
 //! (NVIDIA on Wayland), so pages paint with cairo and WebGL is unavailable.
+//! For the same reason WebKit is kept off GBM ([`NO_GBM`]): it never hands
+//! this host GPU buffers, yet it opens an EGL display on GBM for them and
+//! aborts when that fails to initialize.
 //!
 //! GTK pop-ups cannot show from an offscreen window, so the context menu,
 //! `<select>` pop-up menus and tooltips are suppressed (a `<select>` still
@@ -27,6 +30,16 @@
 //! dialog runs a modal loop (`gtk_dialog_run`) inside the host's dispatch of
 //! the main context, which would hold the whole window until the dialog
 //! closed.
+//!
+//! Audio and video never load: WebKitGTK counts a view in an offscreen
+//! window as in no window, and WebKit lets a page load media only once its
+//! view is in one (its `<video>` waits at `readyState` 0). WPE WebKit plays
+//! them; [`Engine::load`] says so in the log.
+//!
+//! GDK renders the offscreen window at the first monitor's integer scale
+//! (2 on a monitor at 1.5), under WebKit's own zoom: the view is sized and
+//! zoomed over that scale ([`Page::resize`]), so pages render at the
+//! window's.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -59,6 +72,7 @@ api! {
 		fn gtk_widget_grab_focus(*mut c_void);
 		fn gtk_widget_set_size_request(*mut c_void, c_int, c_int);
 		fn gtk_widget_get_window(*mut c_void) -> *mut c_void;
+		fn gtk_widget_get_scale_factor(*mut c_void) -> c_int;
 		fn gtk_main_do_event(*mut c_void);
 		fn gtk_settings_get_default() -> *mut c_void;
 		fn gdk_event_new(c_int) -> *mut c_void;
@@ -133,6 +147,13 @@ const REGION_VISIBLE: c_uint = 0;
 const REGION_FULL_DOCUMENT: c_uint = 1;
 /// `WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER`.
 const ACCELERATION_NEVER: c_uint = 2;
+/// WebKit's switch that keeps its DMA-BUF renderer off GBM. Without it,
+/// WebKit opens an EGL display on the render node's GBM device and calls
+/// `abort()` when that display does not initialize (two GPUs, or a
+/// preloaded library that unloads the GPU vendor's GBM backend, as Citrix
+/// App Protection does), taking the app down with it. This host reads every
+/// frame from the offscreen window in shared memory, so GBM buys it nothing.
+const NO_GBM: &str = "WEBKIT_DMABUF_RENDERER_DISABLE_GBM";
 /// `WEBKIT_WEBSITE_DATA_ALL` of WebKitGTK 4.1's API.
 const DATA_ALL: c_uint = (1 << 15) - 1;
 /// `G_PRIORITY_DEFAULT_IDLE`.
@@ -407,6 +428,14 @@ impl Engine {
 			Display::Wayland(_) => (c"wayland", "Wayland"),
 			Display::X11 { .. } => (c"x11", "X"),
 		};
+		// WebKit reads it as it starts its web processes, which inherit it;
+		// a value the user set stays.
+		if std::env::var_os(NO_GBM).is_none() {
+			// SAFETY: once, on the main thread, before GTK and WebKit start;
+			// the app's threads read the environment through `std::env`,
+			// which this write locks out.
+			unsafe { std::env::set_var(NO_GBM, "1") };
+		}
 		// SAFETY: once per process on the main thread, before anything else
 		// of GTK; the host's C locale stays as it is; null arguments are
 		// allowed.
@@ -421,6 +450,10 @@ impl Engine {
 		// SAFETY: plain reads of the library's version.
 		let version = unsafe { ((gtk.webkit_get_major_version)(), (gtk.webkit_get_minor_version)()) };
 		tracing::debug!(major = version.0, minor = version.1, "WebKitGTK loaded");
+		tracing::info!(
+			"pages on WebKitGTK play no audio or video (WebKit loads media only in a shown window); \
+			 WPE WebKit plays them"
+		);
 		Ok(Self {
 			glib,
 			webkit,
@@ -726,6 +759,7 @@ impl Engine {
 			window,
 			state,
 			size: Cell::new((1.0, 1.0)),
+			factor: Cell::new(1.0),
 			inside: Cell::new(false),
 			touch: Cell::new(None),
 			skew: Cell::new(0),
@@ -903,8 +937,12 @@ pub struct Page {
 	window: Window,
 	/// The damage handler's state (freed last).
 	state:  Box<State>,
-	/// The view's size in device px.
+	/// The view's size in GTK's px ([`Self::factor`] device px each).
 	size:   Cell<(f64, f64)>,
+	/// Device px per GTK px of the offscreen window: GDK's scale of the
+	/// first monitor (2 on a monitor scaled 1.5 or 2), which WebKit renders
+	/// at on top of the view's zoom.
+	factor: Cell<f64>,
 	/// The pointer is over the page (it was told so).
 	inside: Cell<bool>,
 	/// The touch driving the pointer.
@@ -1059,19 +1097,23 @@ impl Page {
 	}
 
 	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS
-	/// px: the view is the device-px size and zoomed by `scale`, so frames
-	/// are device px and the page's viewport (and `devicePixelRatio`)
-	/// follow.
+	/// px: frames are device px and the page's viewport (and
+	/// `devicePixelRatio`) follow. GDK already renders the offscreen window
+	/// at its own scale ([`Self::factor`]), so the view is the device-px
+	/// size over it and zoomed by `scale` over it ([`view_layout`]).
 	pub fn resize(&self, width: u32, height: u32, scale: f64) {
-		let device = |css: u32| (f64::from(css) * scale).round().max(1.0);
-		let (w, h) = (device(width), device(height));
-		self.size.set((w, h));
 		let gtk = &self.engine.gtk;
+		// SAFETY: the live window (realized when shown, as made).
+		let factor = unsafe { (gtk.gtk_widget_get_scale_factor)(self.window.raw) };
+		let factor = f64::from(factor.max(1));
+		self.factor.set(factor);
+		let (w, h, zoom) = view_layout(width, height, scale, factor);
+		self.size.set((w, h));
 		// SAFETY: the live view; the offscreen window takes its size.
-		#[allow(clippy::cast_possible_truncation, reason = "whole device px of a view")]
+		#[allow(clippy::cast_possible_truncation, reason = "whole GTK px of a view")]
 		unsafe {
 			(gtk.gtk_widget_set_size_request)(self.view.raw(), w as c_int, h as c_int);
-			(gtk.webkit_web_view_set_zoom_level)(self.view.raw(), scale);
+			(gtk.webkit_web_view_set_zoom_level)(self.view.raw(), zoom);
 		}
 	}
 
@@ -1110,8 +1152,11 @@ impl Page {
 	/// widgets without touch support: WebKitGTK only takes touch events
 	/// from a seat with a touchscreen, which GDK's connection may not have.
 	pub fn input(&self, input: &Input) {
+		// Positions and travel come in device px; GDK's are its own px.
+		let factor = self.factor.get();
 		match *input {
 			Input::Motion { x, y, buttons, held } => {
+				let (x, y) = (x / factor, y / factor);
 				if !self.inside.replace(true) {
 					self.crossing(kind::ENTER, x, y);
 				}
@@ -1147,6 +1192,7 @@ impl Page {
 				} else {
 					buttons | bit
 				};
+				let (x, y) = (x / factor, y / factor);
 				let Some(event) = self.event(kind, self.view.raw(), true) else {
 					return;
 				};
@@ -1173,6 +1219,7 @@ impl Page {
 					return;
 				};
 				let (width, height) = self.size.get();
+				let (x, y, dx, dy) = (x / factor, y / factor, dx / factor, dy / factor);
 				// SAFETY: a scroll event; its device, when set, is the
 				// seat's live pointer.
 				unsafe {
@@ -1426,6 +1473,17 @@ fn state(held: Held, buttons: Buttons) -> c_uint {
 		.fold(0, |state, (_, bit)| state | bit)
 }
 
+/// The view's size in GTK px and its zoom for a page laid out at `width` ×
+/// `height` CSS px at `scale` device px per CSS px in an offscreen window
+/// GDK renders at `factor` device px per GTK px: the device-px size over
+/// `factor` (whole px, at least 1), zoomed by `scale` over `factor`, so
+/// WebKit's own scale times the zoom is `scale` again and nothing renders
+/// at more px than the frames show.
+fn view_layout(width: u32, height: u32, scale: f64, factor: f64) -> (f64, f64, f64) {
+	let view = |css: u32| (f64::from(css) * scale / factor).round().max(1.0);
+	(view(width), view(height), scale / factor)
+}
+
 /// The smooth-scroll delta (wheel ticks) that WebKitGTK turns into `px`
 /// view px of travel along an axis `view` px long: it scales each tick by
 /// a line step, [`LINE_STEP`] before 2.42 and for precise devices, since
@@ -1545,5 +1603,18 @@ mod tests {
 		assert!((wheel_ticks(-15.0, 1080.0, true) * 105.0 + 15.0).abs() < 1e-9);
 		// A view not laid out yet has no size to step by.
 		assert!((wheel_ticks(53.0, 0.0, true) * LINE_STEP - 53.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn a_page_renders_at_its_scale_whatever_gdk_scales_the_window_by() {
+		// A monitor at 1.5 that GDK scales by 2: 800 × 600 CSS px are
+		// 1200 × 900 device px, a 600 × 450 view zoomed by 0.75.
+		assert_eq!(view_layout(800, 600, 1.5, 2.0), (600.0, 450.0, 0.75));
+		let (w, _, zoom) = view_layout(800, 600, 1.5, 2.0);
+		assert_eq!((w * 2.0, 2.0 * zoom), (1200.0, 1.5), "1200 px frames, devicePixelRatio 1.5");
+		// GDK at 1: the view is the device px, zoomed by the scale.
+		assert_eq!(view_layout(800, 600, 1.5, 1.0), (1200.0, 900.0, 1.5));
+		// Never under one px.
+		assert_eq!(view_layout(0, 1, 0.25, 2.0).0, 1.0);
 	}
 }

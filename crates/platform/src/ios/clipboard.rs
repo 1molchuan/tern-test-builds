@@ -29,6 +29,13 @@ pub fn text() -> Option<String> {
 	text.map(|text| text.to_string())
 }
 
+/// Whether the pasteboard holds text (`hasStrings`, which reads none of
+/// it, so asking never shows the system's paste prompt).
+pub fn has_text() -> bool {
+	// SAFETY: `hasStrings` returns a `BOOL`.
+	unsafe { msg_send![&*general(), hasStrings] }
+}
+
 /// Replaces the pasteboard with `text`.
 pub fn set_text(text: &str) {
 	// SAFETY: `setString:` takes a string.

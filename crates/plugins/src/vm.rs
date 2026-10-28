@@ -6,7 +6,13 @@
 //!
 //! Plugin entries go through [`Vm::call`], which sets the call's
 //! budget; a call that runs past it errors with `tern: <hook> exceeded <n>
-//! ms`, and its hook stays disabled until the VM is dropped. Timer, process
+//! ms`, and its hook pauses: [`FIRST_PAUSE`], doubling for each trip soon
+//! after the last up to [`MOST_PAUSE`] ([`Vm::notices`] tells the owner when
+//! it pauses and resumes). The budget
+//! counts the time Lua runs: a native call (Tern's API, a compile, a long
+//! builtin) or a wait for the CPU shows as a pause of [`NATIVE_GAP`] or more
+//! between two interrupts and is left out, up to [`WALL_FACTOR`] times the
+//! budget in all. Timer, process
 //! and fetch callbacks never run on other threads: they surface through
 //! [`Vm::ready`] and the owner runs each under [`Vm::call`].
 //! Carly chunks use persistent globals and sliced root coroutines instead;
@@ -14,7 +20,7 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	collections::{HashMap, HashSet},
+	collections::{BTreeMap, HashMap},
 	fmt,
 	path::{self, Component, Path, PathBuf},
 	rc::{Rc, Weak},
@@ -41,6 +47,56 @@ pub use crate::api::awaitable::Awaitable;
 
 /// Most memory one VM may allocate.
 const MEMORY_LIMIT: usize = 256 << 20;
+
+/// The shortest pause between two interrupts that the Lua budget leaves out:
+/// Lua reaches an interrupt at every call, return and loop iteration, far
+/// sooner than this, so a pause this long was a native call (Tern's API, a
+/// compile, a long builtin) or the thread waiting for the CPU.
+const NATIVE_GAP: Duration = Duration::from_millis(1);
+
+/// How many budgets of wall time a call may take, native calls included,
+/// before it errors: a loop of slow native calls still ends.
+const WALL_FACTOR: u32 = 10;
+
+/// How long a hook pauses after its first trip ([`Vm::call`]).
+const FIRST_PAUSE: Duration = Duration::from_secs(5);
+/// The longest pause: a trip within [`CLEAN_RUN`] of the last pause's end
+/// doubles it, up to this. A hook that keeps tripping runs once per pause.
+const MOST_PAUSE: Duration = Duration::from_secs(300);
+/// How long after its pause a hook must go without a trip for the next
+/// trip to pause it for [`FIRST_PAUSE`] again.
+const CLEAN_RUN: Duration = Duration::from_secs(600);
+
+/// A hook paused for running over its budget.
+#[derive(Clone, Copy, Debug)]
+struct Pause {
+	/// How long it lasts.
+	length:  Duration,
+	/// When the hook runs again.
+	until:   Instant,
+	/// [`Vm::notices`] said it resumed.
+	resumed: bool,
+}
+
+/// A hook pausing or resuming, for the owner to log and tell the plugin
+/// ([`Vm::notices`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+	/// Hook `hook` ran over its budget of `ms` and is skipped for `paused_for`.
+	Paused {
+		/// The hook.
+		hook:       String,
+		/// Its budget in ms.
+		ms:         u128,
+		/// How long it is skipped.
+		paused_for: Duration,
+	},
+	/// Hook `hook`'s pause is over: it runs again.
+	Resumed {
+		/// The hook.
+		hook: String,
+	},
+}
 
 /// Which half of a plugin a VM runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,9 +217,9 @@ pub struct Failure {
 	pub hook:     String,
 	/// The error, possibly with a traceback after the first line.
 	pub message:  String,
-	/// Whether the call ran past its budget (the hook is now disabled).
+	/// Whether the call ran past its budget (the hook is now paused).
 	pub tripped:  bool,
-	/// Whether the hook was disabled by an earlier trip and didn't run.
+	/// Whether the hook is paused by an earlier trip and didn't run.
 	pub disabled: bool,
 }
 
@@ -227,7 +283,9 @@ struct Frame {
 	hook:     String,
 	/// Its budget in ms.
 	ms:       u128,
-	/// When it runs out.
+	/// When its Lua time runs out: [`State::lua_time`] reaching this.
+	lua_end:  Duration,
+	/// When its wall time runs out ([`WALL_FACTOR`] budgets).
 	deadline: Instant,
 	/// Whether this frame set the deadline (else it kept an outer one).
 	owner:    bool,
@@ -277,17 +335,29 @@ pub(crate) struct State {
 	pub(crate) dir: PathBuf,
 	/// The data directory.
 	pub(crate) data: PathBuf,
+	/// Environment variables the owner sets for every `tern.process.run`
+	/// ([`Vm::set_process_env`]), before the call's own `env`.
+	pub(crate) process_env: RefCell<Vec<(String, String)>>,
 	/// Wakes the owner.
 	pub(crate) wake: Wake,
 	/// Whether native code generation is active.
 	pub(crate) jit: bool,
 	/// Budgets of the running calls, innermost last.
 	frames: RefCell<Vec<Frame>>,
+	/// How long Lua has run in this VM, native calls left out
+	/// ([`NATIVE_GAP`]).
+	lua_time: Cell<Duration>,
+	/// The last interrupt, or the start of the last call.
+	checked: Cell<Instant>,
 	/// Whether the innermost owning call ran out (every interrupt errors
 	/// until it returns).
 	tripped: Cell<bool>,
-	/// Hooks that ran out of budget.
-	disabled: RefCell<HashSet<String>>,
+	/// Hooks that ran out of budget, paused or since resumed, by name.
+	paused: RefCell<BTreeMap<String, Pause>>,
+	/// Pauses not yet taken by [`Vm::notices`].
+	notices: RefCell<Vec<Notice>>,
+	/// Due callbacks of paused hooks, until their pause ends ([`Vm::ready`]).
+	held: RefCell<Vec<(Instant, Ready)>>,
 	/// Next timer or callback id.
 	next_id: Cell<u64>,
 	/// Pending timers.
@@ -359,10 +429,15 @@ impl State {
 		Ok(path)
 	}
 
-	/// The interrupt: errors once the innermost deadline passed.
+	/// The interrupt: errors once the innermost call's Lua time or wall
+	/// time ran out.
 	fn interrupt(&self, lua: &Lua) -> mlua::Result<VmState> {
+		let now = Instant::now();
+		let gap = now.saturating_duration_since(self.checked.replace(now));
+		if gap < NATIVE_GAP {
+			self.lua_time.set(self.lua_time.get() + gap);
+		}
 		if let Some(slice) = self.slicing.borrow().as_ref() {
-			let now = Instant::now();
 			if self.tripped.get() || now >= slice.hard {
 				self.tripped.set(true);
 				return Err(mlua::Error::runtime(format!(
@@ -379,9 +454,17 @@ impl State {
 		let Some(top) = frames.last() else {
 			return Ok(VmState::Continue);
 		};
-		if self.tripped.get() || Instant::now() >= top.deadline {
+		if self.tripped.get() || self.lua_time.get() >= top.lua_end {
 			self.tripped.set(true);
 			return Err(mlua::Error::runtime(format!("tern: {} exceeded {} ms", top.hook, top.ms)));
+		}
+		if now >= top.deadline {
+			self.tripped.set(true);
+			return Err(mlua::Error::runtime(format!(
+				"tern: {} exceeded {} ms, native calls included",
+				top.hook,
+				top.ms * u128::from(WALL_FACTOR)
+			)));
 		}
 		Ok(VmState::Continue)
 	}
@@ -417,11 +500,16 @@ impl Vm {
 			process_outcomes: RefCell::default(),
 			dir: dir.clone(),
 			data: setup.data,
+			process_env: RefCell::default(),
 			wake: setup.wake,
 			jit,
 			frames: RefCell::default(),
+			lua_time: Cell::default(),
+			checked: Cell::new(Instant::now()),
 			tripped: Cell::new(false),
-			disabled: RefCell::default(),
+			paused: RefCell::default(),
+			notices: RefCell::default(),
+			held: RefCell::default(),
 			next_id: Cell::new(0),
 			timers: RefCell::default(),
 			callbacks: RefCell::default(),
@@ -621,6 +709,24 @@ impl Vm {
 		self.state.context
 	}
 
+	/// Sets environment variable `name` to `value` for every process
+	/// `tern.process.run` in the VM of `lua` starts from now on (a window's
+	/// `TERN_WINDOW_KEY`); a call's own `env` still wins. A Lua no [`Vm`]
+	/// made is left alone.
+	pub fn set_process_env(lua: &Lua, name: &str, value: &str) {
+		let Some(state) = lua
+			.app_data_ref::<Weak<State>>()
+			.and_then(|state| state.upgrade())
+		else {
+			return;
+		};
+		let mut env = state.process_env.borrow_mut();
+		match env.iter_mut().find(|(n, _)| n == name) {
+			Some((_, v)) => value.clone_into(v),
+			None => env.push((name.to_owned(), value.to_owned())),
+		}
+	}
+
 	/// Whether native code generation is active for this VM.
 	#[must_use]
 	pub const fn jit(&self) -> bool {
@@ -642,33 +748,49 @@ impl Vm {
 			.map_err(|f| f.message)
 	}
 
-	/// Runs `f` under `budget`. Nested calls keep the outer (earlier)
-	/// deadline. A disabled hook returns `Err(Failure { disabled: true, ..
+	/// Runs `f` under `budget` of Lua time, and [`WALL_FACTOR`] budgets of
+	/// wall time with native calls. Nested calls keep the outer (earlier)
+	/// deadline. A paused hook returns `Err(Failure { disabled: true, ..
 	/// })` without running. A tripped budget errors with `"tern: <hook>
-	/// exceeded <n> ms"` and disables `hook` until the VM is dropped.
+	/// exceeded <n> ms"` and pauses `hook`: [`FIRST_PAUSE`], or twice the
+	/// last pause (at most [`MOST_PAUSE`]) when it tripped again within
+	/// [`CLEAN_RUN`] of that pause's end.
 	///
 	/// # Errors
-	/// When `f` fails, runs out of time, or `hook` is disabled.
+	/// When `f` fails, runs out of time, or `hook` is paused.
 	pub fn call<R>(
 		&self,
 		hook: &str,
 		budget: Duration,
 		f: impl FnOnce(&Lua) -> mlua::Result<R>,
 	) -> Result<R, Failure> {
-		if self.state.disabled.borrow().contains(hook) {
+		let now = Instant::now();
+		if let Some(pause) = self.state.paused.borrow().get(hook)
+			&& now < pause.until
+		{
+			let left = pause.until.saturating_duration_since(now).as_secs() + 1;
 			return Err(Failure {
 				hook:     hook.to_owned(),
-				message:  format!("tern: {hook} is disabled after exceeding its budget"),
+				message:  format!("tern: {hook} is paused for {left} s after exceeding its budget"),
 				tripped:  false,
 				disabled: true,
 			});
 		}
-		let deadline = Instant::now() + budget;
+		// What ran before this call is the caller's, not this budget's.
+		self.state.checked.set(now);
+		let lua_end = self.state.lua_time.get() + budget;
+		let deadline = now + budget * WALL_FACTOR;
 		let owner = {
 			let mut frames = self.state.frames.borrow_mut();
 			let frame = match frames.last() {
-				Some(outer) if outer.deadline <= deadline => Frame { owner: false, ..outer.clone() },
-				_ => Frame { hook: hook.to_owned(), ms: budget.as_millis(), deadline, owner: true },
+				Some(outer) if outer.lua_end <= lua_end => Frame { owner: false, ..outer.clone() },
+				outer => Frame {
+					hook: hook.to_owned(),
+					ms: budget.as_millis(),
+					lua_end,
+					deadline: outer.map_or(deadline, |o| o.deadline.min(deadline)),
+					owner: true,
+				},
 			};
 			let owner = frame.owner;
 			frames.push(frame);
@@ -678,12 +800,7 @@ impl Vm {
 		self.state.frames.borrow_mut().pop();
 		let tripped = owner && self.state.tripped.replace(false);
 		if tripped {
-			self.state.disabled.borrow_mut().insert(hook.to_owned());
-			tracing::warn!(
-				plugin = self.state.id,
-				hook,
-				"plugin hook exceeded its budget; disabled until reload"
-			);
+			self.pause(hook, budget);
 		}
 		result.map_err(|error| Failure {
 			hook: hook.to_owned(),
@@ -693,8 +810,64 @@ impl Vm {
 		})
 	}
 
+	/// Pauses hook `hook` after it ran over `budget` ([`Vm::call`]).
+	fn pause(&self, hook: &str, budget: Duration) {
+		let now = Instant::now();
+		let mut paused = self.state.paused.borrow_mut();
+		let length = match paused.get(hook) {
+			Some(last) if now.saturating_duration_since(last.until) < CLEAN_RUN => {
+				(last.length * 2).min(MOST_PAUSE)
+			},
+			_ => FIRST_PAUSE,
+		};
+		paused.insert(hook.to_owned(), Pause { length, until: now + length, resumed: false });
+		tracing::warn!(
+			plugin = self.state.id,
+			hook,
+			paused_ms = u64::try_from(length.as_millis()).unwrap_or(u64::MAX),
+			"plugin hook exceeded its budget; paused"
+		);
+		self.state.notices.borrow_mut().push(Notice::Paused {
+			hook:       hook.to_owned(),
+			ms:         budget.as_millis(),
+			paused_for: length,
+		});
+	}
+
+	/// Hooks paused since the last call and hooks whose pause ended since,
+	/// in that order; the owner logs them and tells the plugin.
+	#[must_use]
+	pub fn notices(&self) -> Vec<Notice> {
+		let now = Instant::now();
+		let mut notices = std::mem::take(&mut *self.state.notices.borrow_mut());
+		for (hook, pause) in self.state.paused.borrow_mut().iter_mut() {
+			if !pause.resumed && now >= pause.until {
+				pause.resumed = true;
+				tracing::info!(plugin = self.state.id, hook, "plugin hook resumed after its pause");
+				notices.push(Notice::Resumed { hook: hook.clone() });
+			}
+		}
+		notices
+	}
+
+	/// The hooks paused now, by name.
+	#[must_use]
+	pub fn paused(&self) -> Vec<String> {
+		let now = Instant::now();
+		self
+			.state
+			.paused
+			.borrow()
+			.iter()
+			.filter(|(_, p)| now < p.until)
+			.map(|(hook, _)| hook.clone())
+			.collect()
+	}
+
 	/// Settles due async results and returns queued callbacks, oldest first.
-	/// The owner calls each under [`Vm::call`].
+	/// The owner calls each under [`Vm::call`]. Those of a paused hook wait
+	/// for its pause to end (a timer that came due again meanwhile runs
+	/// once), so a timer that schedules the next one keeps going.
 	#[must_use]
 	pub fn ready(&self) -> Vec<Ready> {
 		let now = Instant::now();
@@ -702,13 +875,32 @@ impl Vm {
 		ready.extend(api::finished(&self.lua, &self.state));
 		api::awaitable::wake_sleepers(&self.lua, &self.state, now);
 		ready.extend(std::mem::take(&mut *self.state.await_ready.borrow_mut()));
+		ready.extend(std::mem::take(&mut *self.state.held.borrow_mut()));
+		{
+			let paused = self.state.paused.borrow();
+			let (run, wait): (Vec<_>, Vec<_>) = ready
+				.into_iter()
+				.partition(|(_, r)| paused.get(r.hook).is_none_or(|p| now >= p.until));
+			let mut held = self.state.held.borrow_mut();
+			for (at, r) in wait {
+				if !held
+					.iter()
+					.any(|(_, h)| h.hook == r.hook && h.func == r.func)
+				{
+					held.push((at, r));
+				}
+			}
+			ready = run;
+		}
 		ready.sort_by_key(|(at, _)| *at);
 		ready.into_iter().map(|(_, r)| r).collect()
 	}
 
-	/// When the earliest pending timer is due.
+	/// When the earliest pending timer is due, or a pause ends
+	/// ([`Vm::notices`] has news then).
 	#[must_use]
 	pub fn next_deadline(&self) -> Option<Instant> {
+		let (now, paused) = (Instant::now(), self.state.paused.borrow());
 		self
 			.state
 			.timers
@@ -716,6 +908,12 @@ impl Vm {
 			.iter()
 			.map(|t| t.due)
 			.chain(self.state.sleeps.borrow().iter().map(|(_, due)| *due))
+			.chain(
+				paused
+					.values()
+					.filter(|p| !p.resumed && p.until > now)
+					.map(|p| p.until),
+			)
 			.min()
 	}
 }
@@ -727,6 +925,7 @@ impl Drop for Vm {
 		self.state.callbacks.borrow_mut().clear();
 		self.state.awaits.borrow_mut().clear();
 		self.state.await_ready.borrow_mut().clear();
+		self.state.held.borrow_mut().clear();
 		self.state.slicing.borrow_mut().take();
 	}
 }

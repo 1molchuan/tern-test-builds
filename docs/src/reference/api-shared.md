@@ -422,7 +422,10 @@ status, not an await error.
 | `stderr` | Captured standard error, at most 16 MiB |
 | `timed_out` | `true` when `timeout_ms` elapsed and the process was killed |
 
-Every process also gets `TERN_PLUGIN_DATA` set to `tern.plugin.data`.
+Every process also gets `TERN_PLUGIN_DATA` set to `tern.plugin.data`. In
+the window context it also gets `TERN_WINDOW_KEY` set to the window's key
+([`cx:window_key()`](api-window.md#window-cx)), so `tern …` commands it
+runs work on that window's sessions; `opts.env` can override either.
 
 Raises at the call:
 

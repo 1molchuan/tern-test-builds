@@ -795,15 +795,17 @@ impl Screen {
 	}
 
 	/// Clears both cells of the wide character at (`row`, `col`), keeping each
-	/// cell's attributes and only replacing its text.
+	/// cell's attributes and only replacing its text. A narrow cell there
+	/// belongs to no wide character: the wide one that may start in the next
+	/// column is left alone.
 	fn clear_wide(&mut self, row: usize, col: usize, spaces: bool) {
 		if col >= self.cols {
 			return;
 		}
-		let start = if self.grid[row].cells()[col].width() == Width::Spacer {
-			col.saturating_sub(1)
-		} else {
-			col
+		let start = match self.grid[row].cells()[col].width() {
+			Width::Narrow => return,
+			Width::Spacer => col.saturating_sub(1),
+			Width::Wide => col,
 		};
 		// Through `Line::set`, which keeps the row's blank end: most calls
 		// change nothing.
@@ -1785,6 +1787,15 @@ mod tests {
 		check("😸", 3, " 😸");
 		check("\u{304}", 1, "😸\u{304}");
 		check("\r", 0, "😸");
+	}
+
+	#[test]
+	fn wide_character_over_a_wide_one_keeps_its_right_neighbor() {
+		let mut s = screen(10, 3);
+		s.feed("\x1b[2J\x1b[1;1H好好好\x1b[1;3H好\n".as_bytes());
+		assert_eq!(line(&s, 0), "好好好");
+		assert_eq!(s.grid[0].cells()[4].width(), Width::Wide);
+		assert_eq!(s.grid[0].cells()[5].width(), Width::Spacer);
 	}
 
 	#[test]

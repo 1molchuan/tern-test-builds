@@ -357,6 +357,12 @@ fn structural_pseudo_classes_parse_with_specificity() {
 	assert_eq!(pseudo(":only-child"), PseudoClass::OnlyChild);
 	assert_eq!(pseudo(":nth-child(odd)"), PseudoClass::NthChild(Nth { a: 2, b: 1 }, None));
 	assert!(parse_selectors(":nth-child(2x)").is_err());
+	// An unsupported functional pseudo-class is named, not failed on its
+	// arguments.
+	for src in [".a:has(.b)", ".a:not(:has(> .b))"] {
+		let error = parse_selectors(src).expect_err(src);
+		assert!(error.message.contains("`:has()`"), "{src}: {}", error.message);
+	}
 
 	let even = Nth { a: 2, b: 0 };
 	assert!(even.matches(2) && even.matches(4) && !even.matches(1) && !even.matches(3));

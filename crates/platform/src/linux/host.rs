@@ -79,6 +79,13 @@ impl Host {
 		self.win.request_frame_after(seconds);
 	}
 
+	/// Whether the server lost what the window showed since the last call
+	/// (an X11 expose, the window shown again): the frame must draw it all,
+	/// changed or not.
+	pub fn take_exposed(&mut self) -> bool {
+		self.win.take_exposed()
+	}
+
 	/// A handle other threads use to wake the app on the main thread
 	/// ([`App::wake`](crate::App::wake)).
 	pub fn proxy(&self) -> Proxy {

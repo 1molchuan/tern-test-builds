@@ -32,8 +32,8 @@ Formatters are pure:
 - **No `cx`.** A formatter receives only its input table. It can read
   `tern.kv`, `tern.fs` and upvalues, but it cannot act on the window.
 - **4 ms budget.** A formatter that runs longer raises `tern: tab_title
-  exceeded 4 ms` (or `window_title`, `status`), is toasted, and stays
-  disabled until the next reload.
+  exceeded 4 ms` (or `window_title`, `status`), is toasted, and pauses:
+  5 s at first, longer if it keeps tripping.
 - **Cached by input.** Each distinct input table is formatted once; Tern
   reuses the result until the input changes. The cache keeps up to 256
   inputs per formatter and is dropped whenever a plugin reloads or registers

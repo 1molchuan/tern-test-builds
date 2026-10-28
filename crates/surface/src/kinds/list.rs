@@ -7,9 +7,11 @@
 //! labels (contiguous case-insensitive substring first, else the kit's fuzzy
 //! subsequence). `max` caps it to `{"lines":N}` rows (N × `--sf-row`, the
 //! row height `list.css` sets and a sheet may raise) or a fraction of the
-//! window, and it scrolls inside itself. Past [`NODE_ITEMS_MAX`] items (or
-//! with `virtual:true`) the items are not mounted as nodes: rows are one line
-//! plus [`ROW_PAD`] tall, the item slot is an engine virtual container
+//! window, and it scrolls inside itself. Past [`NODE_ITEMS_MAX`] children,
+//! all of them items (or with `virtual:true`), the items are not mounted as
+//! nodes: rows are one line plus [`ROW_PAD`] tall, or as tall as the tallest
+//! row drawn when a stylesheet makes them taller, the item slot is an engine
+//! virtual container
 //! ([`stencil_ui::Ui::set_uniform_items`]) and the rows it wants are drawn
 //! from item data cached in the list's state.
 //! Clicks send `select`, double clicks `activate`, except a ⌘-click
@@ -75,7 +77,15 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if let Some(item) = ls.reveal.take() {
 		scroll_to_item(cx.ui, &cx.st.nodes, ls, &item, RevealAt::Nearest);
 	}
-	refill(cx, ls);
+	// Rows just drawn are measured at once: the layout they get settles this
+	// fit (the view records it as seen), so a later fit would not run for
+	// them, and a row a stylesheet gives a second line would overlap the next.
+	if refill(cx, ls) {
+		cx.ui.flush();
+		if ls.measure(cx.ui, cx.st.zoom) {
+			refill(cx, ls);
+		}
+	}
 	m.fit = Some(ls.fit_when());
 }
 
@@ -458,7 +468,12 @@ struct ListState {
 	own:        bool,
 	/// The `max-height` drawn (CSS text).
 	max:        Option<String>,
-	/// Row height (window px).
+	/// One line plus [`ROW_PAD`] (window px): the least row height.
+	line_h:     f32,
+	/// [`Self::line_h`] in the region's CSS px.
+	line_css:   f32,
+	/// Row height (window px): [`Self::line_h`], or the tallest row drawn
+	/// when a stylesheet makes rows taller (virtual).
 	row_h:      f32,
 	/// Row height in the region's CSS px (its zoom makes it [`Self::row_h`]).
 	row_css:    f32,
@@ -487,6 +502,28 @@ impl ListState {
 	fn fit_when(&self) -> FitWhen {
 		let items = self.dom.filter(|_| self.virt).map(|dom| dom.slot);
 		FitWhen { items, ..FitWhen::default() }
+	}
+
+	/// Raises a virtual list's row height to its tallest drawn row (a
+	/// stylesheet giving rows a second line), so rows never overlap; true
+	/// when it changed.
+	fn measure<A: 'static>(&mut self, ui: &mut Ui<A>, zoom: f32) -> bool {
+		let Some(dom) = self.dom.filter(|_| self.virt) else {
+			return false;
+		};
+		let tallest = self
+			.drawn
+			.iter()
+			.map(|r| ui.box_size(r.view.el)[1])
+			.fold(0.0, f32::max);
+		if tallest <= self.row_h + 0.5 {
+			return false;
+		}
+		self.row_h = tallest;
+		self.row_css = tallest / zoom;
+		self.generation += 1;
+		ui.set_uniform_items(dom.slot, self.rows.len(), self.row_h);
+		true
 	}
 
 	/// Re-reads the items `ids` from `doc`; true when anything changed.
@@ -558,7 +595,7 @@ impl ListState {
 			};
 			let el = row.view.el;
 			if row.generation != self.generation {
-				ui.style(el).set(P::Height, self.row_css);
+				ui.style(el).set(P::MinHeight, self.row_css);
 				ui.set_attr(el, "data-item", item.id.clone());
 				if item.data.is_none() {
 					item.data = doc.get(&item.id).map(ItemData::read);
@@ -622,11 +659,14 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let ls = m.state::<ListState>();
 	let ui = &mut *cx.ui;
 
-	let row_css = cx.st.css(env.cell.1.max(1.0)) + ROW_PAD;
-	let row_h = row_css * cx.st.zoom;
-	if (row_css - ls.row_css).abs() > f32::EPSILON || (row_h - ls.row_h).abs() > f32::EPSILON {
-		ls.row_css = row_css;
-		ls.row_h = row_h;
+	let line_css = cx.st.css(env.cell.1.max(1.0)) + ROW_PAD;
+	let line_h = line_css * cx.st.zoom;
+	if (line_css - ls.line_css).abs() > f32::EPSILON || (line_h - ls.line_h).abs() > f32::EPSILON {
+		// Rows measure again ([`ListState::measure`]) from the new line.
+		ls.line_css = line_css;
+		ls.line_h = line_h;
+		ls.row_css = line_css;
+		ls.row_h = line_h;
 		ls.generation += 1;
 	}
 	let max = max_css(p);
@@ -659,7 +699,13 @@ fn render_list<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ls.reveal = ls.selected.clone();
 	}
 
-	let virt = p.flag("virtual") || ids.len() > NODE_ITEMS_MAX;
+	// Only `item` rows can be drawn from item data: a long list of other
+	// kinds (headings, links, `el` rows) stays mounted.
+	let virt = p.flag("virtual")
+		|| (ids.len() > NODE_ITEMS_MAX
+			&& ids
+				.iter()
+				.all(|id| doc.get(id).is_none_or(|n| n.kind() == Kind::Item)));
 	if virt != ls.virt {
 		ls.virt = virt;
 		ui.toggle_class(el, "virtual", virt);
@@ -801,14 +847,13 @@ fn scroll_to_item<A: 'static>(
 }
 
 /// Mounts the rows a virtual list's container wants (as of the last
-/// layout).
-fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) {
-	if !ls.virt {
-		return;
+/// layout); true when it drew any.
+fn refill<A: HasUi>(cx: &mut Cx<'_, A>, ls: &mut ListState) -> bool {
+	if !ls.virt || !ls.fill(cx.ui, cx.surface.doc()) {
+		return false;
 	}
-	if ls.fill(cx.ui, cx.surface.doc()) {
-		cx.st.dirty = true;
-	}
+	cx.st.dirty = true;
+	true
 }
 
 // ---------------------------------------------------------------- tabs

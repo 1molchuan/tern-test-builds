@@ -308,6 +308,40 @@ pub fn remove_host(spec: &HostSpec) -> io::Result<()> {
 	write_hosts(&path, &hosts)
 }
 
+/// The address of the host whose session the window showed last (a
+/// window with no local daemon to remember it), if any.
+pub fn last_shown() -> Option<String> {
+	let path = last_shown_path()?;
+	let text = std::fs::read_to_string(&path)
+		.inspect_err(|error| {
+			if error.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), error = %error, "cannot read last host");
+			}
+		})
+		.ok()?;
+	let address = text.trim();
+	(!address.is_empty()).then(|| address.to_owned())
+}
+
+/// Remembers `address` as the host the window shows, for the next launch.
+///
+/// # Errors
+/// When there is no config directory or the file cannot be written.
+pub fn set_last_shown(address: &str) -> io::Result<()> {
+	let path = last_shown_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	if let Some(dir) = path.parent() {
+		std::fs::create_dir_all(dir)?;
+	}
+	let tmp = path.with_extension("tmp");
+	std::fs::write(&tmp, format!("{address}\n"))?;
+	std::fs::rename(&tmp, path)
+}
+
+/// `last-host` in Tern's config directory.
+fn last_shown_path() -> Option<PathBuf> {
+	crate::settings::config_dir().map(|dir| dir.join("last-host"))
+}
+
 /// A display name as stored: one line, trimmed, `None` when blank.
 fn clean_name(name: &str) -> Option<String> {
 	let name = name.split_whitespace().collect::<Vec<_>>().join(" ");

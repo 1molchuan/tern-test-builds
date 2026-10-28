@@ -359,14 +359,23 @@ impl<'a> Reader<'a> {
 			let mut base = Cell::text('\0', style, link);
 			base.set_mark(mark);
 			if seg & SEG_PLAIN != 0 {
-				let text = self.str()?;
-				let before = line.cells().len();
-				line.cells_mut().extend(text.chars().map(|ch| {
+				let bytes = self.bytes()?;
+				let cells = line.cells_mut();
+				let before = cells.len();
+				let cell = |ch: char| {
 					let mut cell = base;
 					cell.set_ch(ch);
 					cell
-				}));
-				if line.cells().len() - before != len {
+				};
+				// One byte per cell is ASCII text (most of a scrollback): no
+				// UTF-8 to decode.
+				if bytes.len() == len && bytes.is_ascii() {
+					cells.extend(bytes.iter().map(|&b| cell(char::from(b))));
+				} else {
+					let text = std::str::from_utf8(bytes).map_err(|_| Corrupt)?;
+					cells.extend(text.chars().map(cell));
+				}
+				if cells.len() - before != len {
 					return Err(Corrupt);
 				}
 				continue;

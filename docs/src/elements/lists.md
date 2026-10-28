@@ -52,10 +52,12 @@ that sends `reveal`; changing `selected` is how a plugin brings an item into
 view. A selected item inside a list that scrolls with `main` is not scrolled
 to by the list.
 
-**Virtual lists.** Past 200 items, or with `virtual = true`, the items are
-not mounted as nodes. Rows get a fixed height and only the rows near the
-view are drawn inside `.sf-list-slot` (the space of the others is kept as
-padding). An item's content is read only when its row is drawn. Clicks still send `select` and `activate` with the item's
+**Virtual lists.** Past 200 children that are all `item`s, or with
+`virtual = true`, the items are not mounted as nodes. Rows share one height
+(one line plus 6px, or the tallest drawn row when your stylesheet makes rows
+taller) and only the rows near the view are drawn inside `.sf-list-slot` (the
+space of the others is kept as padding). A long list with other kinds among
+its children (headings, links) stays mounted. An item's content is read only when its row is drawn. Clicks still send `select` and `activate` with the item's
 node id. In a virtual list, an item's own `actions` and its links are not
 wired: the row only selects and activates.
 

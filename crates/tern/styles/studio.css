@@ -73,6 +73,10 @@ html.lay-studio {
 	.tb-add {
 		margin-left: 4px;
 	}
+	/* Tern's own window controls (html.csd, tabs.css) take the far end */
+	&.csd:not(.tabs-v) #tabbar {
+		padding-right: calc(112px / var(--tn-zoom, 1));
+	}
 }
 
 html.lay-studio .tn-session-tab {
@@ -379,8 +383,11 @@ html.lay-studio.tabs-v {
 		}
 	}
 	/* auto-hidden (tabs.css): the column takes its head along, so the panes
-     sit under studio's titlebar row (#tn-band) headed as in horizontal */
-	&.tabs-auto {
+     sit under studio's titlebar row (#tn-band) headed as in horizontal; so
+     they do beside Tern's own window controls (Linux, Windows: html.csd,
+     tabs.css), which take that row's trailing end */
+	&.tabs-auto,
+	&.csd {
 		.tn-stage {
 			top: var(--tn-bar);
 			--pip-head-top: 30px;

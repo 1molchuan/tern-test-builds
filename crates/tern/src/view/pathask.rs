@@ -135,7 +135,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	let path = match result {
 		DialogResult::Open { files, .. } => files.first().cloned(),
 		DialogResult::Save(path) => path.clone(),
-		DialogResult::Written(_) | DialogResult::Message { .. } => None,
+		DialogResult::Written(_) | DialogResult::Message { .. } | DialogResult::Unshown => None,
 	};
 	reply(app, path.map(|path| FileRef { host, path }));
 	true

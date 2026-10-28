@@ -5,7 +5,42 @@
 
 use xkbcommon_dl::keysyms as sym;
 
-use crate::{input::vk, keycodes};
+use crate::{EditCommand, conventions::Held, input::vk, keycodes};
+
+/// Evdev codes of the C, X and V keys.
+const KEY_C: u32 = 46;
+/// See [`KEY_C`].
+const KEY_X: u32 = 45;
+/// See [`KEY_C`].
+const KEY_V: u32 = 47;
+
+/// The clipboard command a key press (evdev `code`, keysym `sym`, `held`)
+/// gives a page by the engines' key bindings: Ctrl+C or Ctrl+Insert copy,
+/// Ctrl+X or Shift+Delete cut, Ctrl+V or Shift+Insert paste. A letter
+/// that is not Latin (Ctrl+С on a Cyrillic layout) counts by its key.
+pub fn clipboard_chord(code: u32, sym: u32, held: Held) -> Option<EditCommand> {
+	if held.alt || held.meta {
+		return None;
+	}
+	let latin = sym <= 0xff;
+	let letter = |ch: u32, key: u32| {
+		if latin {
+			sym == ch || sym == ch - 0x20
+		} else {
+			code == key
+		}
+	};
+	match (held.ctrl, held.shift) {
+		(true, false) if letter(u32::from('c'), KEY_C) || sym == sym::Insert => {
+			Some(EditCommand::Copy)
+		},
+		(true, false) if letter(u32::from('x'), KEY_X) => Some(EditCommand::Cut),
+		(true, false) if letter(u32::from('v'), KEY_V) => Some(EditCommand::Paste),
+		(false, true) if sym == sym::Delete => Some(EditCommand::Cut),
+		(false, true) if sym == sym::Insert => Some(EditCommand::Paste),
+		_ => None,
+	}
+}
 
 /// What a played key event carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,5 +190,27 @@ mod tests {
 		assert_eq!((q.code, q.text.as_deref()), (16, Some("à")));
 		assert!(stroke("Hyper", None, None).is_err());
 		assert!(stroke("a", Some("KeyAB"), None).is_err());
+	}
+
+	#[test]
+	fn the_engines_clipboard_chords() {
+		let ctrl = Held { ctrl: true, ..Held::default() };
+		let shift = Held { shift: true, ..Held::default() };
+		let chord = clipboard_chord;
+		assert_eq!(chord(KEY_V, u32::from('v'), ctrl), Some(EditCommand::Paste));
+		assert_eq!(chord(KEY_V, u32::from('V'), ctrl), Some(EditCommand::Paste), "Caps Lock");
+		assert_eq!(chord(KEY_C, u32::from('c'), ctrl), Some(EditCommand::Copy));
+		assert_eq!(chord(KEY_X, u32::from('x'), ctrl), Some(EditCommand::Cut));
+		assert_eq!(chord(110, sym::Insert, ctrl), Some(EditCommand::Copy));
+		assert_eq!(chord(110, sym::Insert, shift), Some(EditCommand::Paste));
+		assert_eq!(chord(111, sym::Delete, shift), Some(EditCommand::Cut));
+		// Ctrl+М on a Cyrillic layout is the V key.
+		assert_eq!(chord(KEY_V, 0x6cd, ctrl), Some(EditCommand::Paste));
+		// Dvorak's V key types K: Ctrl+K is no paste, Ctrl+V on its key is.
+		assert_eq!(chord(KEY_V, u32::from('k'), ctrl), None);
+		assert_eq!(chord(52, u32::from('v'), ctrl), Some(EditCommand::Paste));
+		assert_eq!(chord(KEY_V, u32::from('v'), Held { shift: true, ..ctrl }), None);
+		assert_eq!(chord(KEY_V, u32::from('v'), Held { alt: true, ..ctrl }), None);
+		assert_eq!(chord(KEY_V, u32::from('v'), Held::default()), None);
 	}
 }

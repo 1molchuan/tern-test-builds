@@ -92,8 +92,9 @@ daemon itself sets on top of the pane's base environment:
 | `TERN_PANE`, `TERN_IDENTITY`, `TERN_PANE_SOCKET`, `TERN_WINDOW_KEY`, `TERN_WINDOW_SOCKET`, `TERN_LENSES`, `TERN_COMPLETE`, `TERN_BLOB_DIR` | `HOME`, `PATH`, `USER`, `SHELL`, anything from your profile |
 
 A local pane starts from a fresh login's environment (your account's
-`HOME`, `USER`, `SHELL` and a `PATH` the login shell builds), not from the
-daemon's, and the
+`HOME`, `USER`, `SHELL` and a `PATH` the login shell builds; on Windows the
+system and user variables as they are set when the pane starts), not from
+the daemon's, and the
 daemon applies `spec.env` over it. So `dirvars` can add and override
 variables but cannot read the pane's base environment. When `${NAME}`
 names something no file set and `spec.env` doesn't hold, it falls back to

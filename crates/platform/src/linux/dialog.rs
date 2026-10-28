@@ -1,8 +1,9 @@
 //! Dialogs through the desktop's dialog tools: `zenity` (GNOME and most
 //! desktops), else `kdialog` (KDE). Each runs on a thread as its own window
 //! (Wayland has no way to parent another process's window); the answer
-//! arrives as [`Event::Dialog`]. Without either tool, dialogs answer as
-//! canceled. These subprocess tools expose no API for choosing an answer,
+//! arrives as [`Event::Dialog`]. Without either tool, file dialogs answer
+//! as canceled and message boxes as [`DialogResult::Unshown`]. These
+//! subprocess tools expose no API for choosing an answer,
 //! so control responses explicitly report unsupported.
 
 use std::{
@@ -64,8 +65,11 @@ fn answer(kind: &Kind) -> DialogResult {
 			DialogResult::Written(written)
 		},
 		Kind::Message(message) => {
+			let Some(tool) = tool else {
+				return DialogResult::Unshown;
+			};
 			let button = tool
-				.and_then(|t| t.message(message))
+				.message(message)
 				.or(message.cancel)
 				.unwrap_or(message.default);
 			let checked = message

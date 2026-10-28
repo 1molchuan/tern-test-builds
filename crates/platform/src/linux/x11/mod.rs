@@ -557,7 +557,7 @@ impl Conn {
 		match event {
 			Event::Expose(e) if e.count == 0 => {
 				if let Some(win) = Self::window_of(shared, e.window) {
-					win.request_frame();
+					win.expose();
 				} else {
 					web::exposed(shared, e.window);
 				}

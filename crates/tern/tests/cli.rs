@@ -254,6 +254,20 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 	let inspect = json_of(&d.socket, &["inspect", "--json"]);
 	let clients = inspect["clients"].as_array().expect("clients");
 	assert!(clients.iter().any(|c| c["kind"] == "window"), "{inspect:#}");
+	// Each client says its window key beside its conn: the first window's
+	// is empty, and `--window` takes it as inspect spells it.
+	assert!(
+		clients
+			.iter()
+			.any(|c| c["kind"] == "window" && c["window"] == ""),
+		"{inspect:#}"
+	);
+	assert!(ok(&d.socket, &["inspect"]).contains("window \"\""));
+	assert!(ok(&d.socket, &["ls", "--window", ""]).contains("work (shown)"));
+	let missing = tern(&d.socket, &["ls", "--window", "7"]);
+	assert!(!missing.status.success());
+	let why = String::from_utf8_lossy(&missing.stderr);
+	assert!(why.contains("no window has key 7; window keys: \"\" (the first)"), "{why}");
 	assert!(
 		inspect["panes"]
 			.as_array()

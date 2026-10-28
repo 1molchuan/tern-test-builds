@@ -89,6 +89,60 @@ pub fn window() -> String {
 	std::env::var(WINDOW_KEY_ENV).unwrap_or_default()
 }
 
+/// Window key `key` as `--window` takes it on a command line and `tern
+/// inspect` shows it: `""` for the first window's (empty) key, a
+/// numbered key as it is.
+pub fn spell_window(key: &str) -> String {
+	if !key.is_empty()
+		&& key
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+	{
+		key.to_owned()
+	} else {
+		format!("{key:?}")
+	}
+}
+
+/// Why window key `key` names no window, `None` when it does: a window (not
+/// a script) shows it, or the daemon keeps its structure (`held`) or panes
+/// (`panes`) for it. The first window's (empty) key always does: it is the
+/// default, scripted with no window open too. The reason names the keys
+/// windows show. A daemon whose `clients` do not say their keys (older) is
+/// taken at its word.
+fn unknown_window(key: &str, held: bool, panes: bool, clients: &[ClientInfo]) -> Option<String> {
+	if key.is_empty() || held || panes || clients.iter().all(|c| c.window.is_none()) {
+		return None;
+	}
+	let mut shown: Vec<&str> = clients
+		.iter()
+		.filter(|c| c.kind != ClientKind::Cli)
+		.filter_map(|c| c.window.as_deref())
+		.collect();
+	if shown.contains(&key) {
+		return None;
+	}
+	// Keys count from 2 after the empty one: shorter is lower.
+	shown.sort_by_key(|k| (k.len(), *k));
+	shown.dedup();
+	let asked = spell_window(key);
+	Some(if shown.is_empty() {
+		format!("no window has key {asked}, and no window is open")
+	} else {
+		let keys: Vec<String> = shown
+			.iter()
+			.map(|k| {
+				if k.is_empty() {
+					format!("{} (the first)", spell_window(k))
+				} else {
+					spell_window(k)
+				}
+			})
+			.collect();
+		format!("no window has key {asked}; window keys: {}", keys.join(", "))
+	})
+}
+
 /// A new block: what it runs and where.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
@@ -329,6 +383,8 @@ pub struct Script {
 	panes:     Vec<PaneInfo>,
 	/// Every client that said hello.
 	clients:   Vec<ClientInfo>,
+	/// The daemon keeps a structure for this script's window key.
+	held:      bool,
 	/// The daemon's plugin catalog (JSON) as it said hello; `None` from a
 	/// daemon without plugins.
 	plugins:   Option<String>,
@@ -376,6 +432,7 @@ impl Script {
 			structure: Structure::default(),
 			panes: Vec::new(),
 			clients: Vec::new(),
+			held: false,
 			plugins: welcome.plugins,
 		};
 		script.reload()?;
@@ -394,13 +451,14 @@ impl Script {
 		self.plugins.as_deref()
 	}
 
-	/// Has the daemon reload every plugin; the new catalog (JSON).
+	/// Has the daemon reload plugin `plugin`, or every plugin when it is
+	/// empty; the new catalog (JSON).
 	///
 	/// # Errors
 	/// When the daemon does not answer within a minute or the connection
 	/// drops.
-	pub fn reload_plugins(&self) -> io::Result<String> {
-		self.client.reload_plugins_and_wait(PLUGIN_RELOAD)
+	pub fn reload_plugins(&self, plugin: &str) -> io::Result<String> {
+		self.client.reload_plugins_and_wait(plugin, PLUGIN_RELOAD)
 	}
 
 	/// Loads what runs again (windows may have changed it since).
@@ -410,6 +468,7 @@ impl Script {
 	pub fn reload(&mut self) -> io::Result<()> {
 		let _span = tracing::debug_span!("script_reload").entered();
 		let inspect = self.client.inspect()?;
+		self.held = inspect.layout.is_some();
 		self.structure = inspect
 			.layout
 			.as_deref()
@@ -474,6 +533,20 @@ impl Script {
 			.map(|p| self.block(p.pane, None))
 			.collect();
 		Tree { sessions, detached }
+	}
+
+	/// Fails unless window key `key`, the one this script connected for,
+	/// names a window: one shows it, or the daemon keeps its sessions. The
+	/// error names the keys windows show, as `--window` takes them
+	/// ([`spell_window`]).
+	///
+	/// # Errors
+	/// When no window has that key.
+	pub fn check_window(&self, key: &str) -> io::Result<()> {
+		match unknown_window(key, self.held, !self.panes.is_empty(), &self.clients) {
+			None => Ok(()),
+			Some(why) => Err(io::Error::new(io::ErrorKind::NotFound, why)),
+		}
 	}
 
 	/// The tree, every pane as the daemon has it and every client.
@@ -2504,5 +2577,75 @@ mod tests {
 		assert_eq!(json, serde_json::json!({ "owner": 3, "corner": "br", "stashed": null }));
 		let blocks = [named(2, "logs", &["tail"]), named(3, "", &["zsh"]), named(7, "", &["zsh"])];
 		assert_eq!(lookup(&s, &blocks, "work/logs", None), Ok(2));
+	}
+
+	/// Client `conn` of `kind` on window key `window`.
+	fn client(conn: u64, kind: ClientKind, window: Option<&str>) -> ClientInfo {
+		ClientInfo {
+			conn,
+			window: window.map(str::to_owned),
+			identity: super::super::identity::Identity::local(),
+			kind,
+			since: 1,
+		}
+	}
+
+	#[test]
+	fn window_keys_are_spelled_as_a_command_line_takes_them() {
+		assert_eq!(spell_window(""), "\"\"");
+		assert_eq!(spell_window("2"), "2");
+		assert_eq!(spell_window("job-7"), "job-7");
+		assert_eq!(spell_window("a b"), "\"a b\"");
+	}
+
+	#[test]
+	fn every_window_key_shown_is_addressable_and_others_name_them() {
+		let clients = [
+			client(40, ClientKind::Window, Some("2")),
+			client(41, ClientKind::Window, Some("")),
+			client(42, ClientKind::Cli, Some("17")),
+		];
+		// The first window (empty key) is reachable explicitly, as is 2.
+		assert_eq!(unknown_window("", false, false, &clients), None);
+		assert_eq!(unknown_window("2", false, false, &clients), None);
+		// A script on a key is no window of it.
+		assert_eq!(
+			unknown_window("17", false, false, &clients).as_deref(),
+			Some("no window has key 17; window keys: \"\" (the first), 2")
+		);
+		// Sessions kept for a key no window shows are still there to script.
+		assert_eq!(unknown_window("3", true, false, &clients), None);
+		assert_eq!(unknown_window("3", false, true, &clients), None);
+		assert_eq!(
+			unknown_window("5", false, false, &[client(42, ClientKind::Cli, Some("5"))]).as_deref(),
+			Some("no window has key 5, and no window is open")
+		);
+		// The default key needs no window: scripts run headless.
+		assert_eq!(unknown_window("", false, false, &[client(42, ClientKind::Cli, Some(""))]), None);
+		// An older daemon says no keys: take the key at its word.
+		assert_eq!(unknown_window("9", false, false, &[client(1, ClientKind::Window, None)]), None);
+	}
+
+	#[test]
+	fn inspected_clients_carry_their_window_key_beside_conn() {
+		let inspection = Inspection {
+			tree:    Tree { sessions: Vec::new(), detached: Vec::new() },
+			panes:   Vec::new(),
+			clients: vec![
+				client(40, ClientKind::Window, Some("")),
+				client(41, ClientKind::Window, Some("2")),
+			],
+		};
+		let json = serde_json::to_value(&inspection).expect("serializes");
+		let keys: Vec<(&serde_json::Value, &serde_json::Value)> = json["clients"]
+			.as_array()
+			.expect("clients")
+			.iter()
+			.map(|c| (&c["conn"], &c["window"]))
+			.collect();
+		assert_eq!(keys, [
+			(&serde_json::json!(40), &serde_json::json!("")),
+			(&serde_json::json!(41), &serde_json::json!("2"))
+		]);
 	}
 }

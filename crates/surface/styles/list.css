@@ -4,8 +4,9 @@
    terminal mono face, --sf-row tall: one line (--sf-lh) + 6px, which a sheet
    may raise; `max {lines:N}` caps the list at N of them (list.rs). A virtual
    list's slot is an engine virtual container of rows list.rs sizes at one
-   line + 6px, so a sheet leaves .virtual lists alone. Lists opt out of text
-   selection; a command lens's lists opt back in (lens.css). */
+   line + 6px, or at its tallest drawn row when a sheet makes rows taller.
+   Lists opt out of text selection; a command lens's lists opt back in
+   (lens.css). */
 
 /* ---------- list */
 .sf-list {

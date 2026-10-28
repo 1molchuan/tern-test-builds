@@ -112,6 +112,11 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
 	AddStrip { button: Some(button), strip: Some(strip), ..AddStrip::default() }
 }
 
+/// Whether the strip is out.
+pub const fn is_open(app: &Tern) -> bool {
+	app.tabbar.add.open
+}
+
 /// A block's tooltip: its name, with its command's keys when it has some.
 fn title(name: &str, command: Command) -> String {
 	let keys = command.shortcut();
@@ -262,6 +267,8 @@ fn close(app: &mut Tern) {
 	if had_focus {
 		app.ui.focus(button);
 	}
+	// An auto-hidden column it held out may go back in now.
+	super::sidebar::sync(app);
 }
 
 /// Keys in the strip: ← → Home End move between blocks, Esc folds it.

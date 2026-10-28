@@ -108,9 +108,10 @@ pub enum World {
 	/// Renames the active tab.
 	#[op("rename {name}")]
 	Rename(String),
-	/// Opens the command palette, typing the query when one is given.
-	#[op("palette [{query}]")]
-	Palette(Option<String>),
+	/// Opens the command palette, typing the query when one is given (the
+	/// rest of the line: `palette reload settings`).
+	#[op("palette {query...}")]
+	Palette(String),
 	/// Finds in the focused pane's scrollback.
 	#[op("find {query}")]
 	Find(String),
@@ -471,7 +472,7 @@ impl scenario::World for World {
 			Self::Rename(name) => s.rename_tab(Some(name)),
 			Self::Palette(query) => {
 				palette::open(app);
-				palette::set_query(app, query.as_deref().unwrap_or_default());
+				palette::set_query(app, query);
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Find(query) => {
@@ -1119,7 +1120,7 @@ impl Launch {
 }
 
 /// Opens a launch's `tern FILE[:LINE[:COL]]` in a tab of its own.
-fn open_file(
+pub(super) fn open_file(
 	app: &mut Tern,
 	(path, line, col): (PathBuf, Option<u32>, Option<u32>),
 ) -> Result<(), String> {
@@ -1201,13 +1202,38 @@ fn instance_id(socket: &Path) -> String {
 
 /// A window launch another Tern process handed this one (`hand_over`,
 /// `args` and `cwd` its own): Tern comes to the front and opens the tab, `-e`
-/// command and file it asked for, as [`boot`] would have.
+/// command and file it asked for, as [`boot`] would have. On Linux it opens
+/// them in a window of its own instead (`own_window`), as a launch of a
+/// desktop's terminal does.
 pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
 	let (typed, args) = match args.split_first() {
 		Some((first, rest)) if first == TYPED_FLAG => (true, rest),
 		_ => (false, args),
 	};
 	tracing::info!(typed, args = args.len(), "window launch handed over");
+	#[cfg(target_os = "linux")]
+	if super::windows::can_open(app) {
+		let focused = super::windows::any_focused(app);
+		let start = app.session.settings.start_folder_dir();
+		match own_window(args, cwd, typed, focused, start) {
+			Ok(Some(launched)) => {
+				super::windows::launch(app, launched);
+				app.render();
+				return;
+			},
+			Ok(None) => {},
+			Err(error) => {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Error,
+					"Couldn't open what Tern was started with",
+					&error,
+				);
+				app.render();
+				return;
+			},
+		}
+	}
 	app.system.activate_app();
 	if let Err(error) = open_launch(app, args, cwd, typed) {
 		stencil_kit::toast_level(
@@ -1218,6 +1244,43 @@ pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
 		);
 	}
 	app.render();
+}
+
+/// The window handed-over launch `args` from `cwd` (`typed` or not) opens
+/// on Linux ([`second_launch`]), `None` to open what it asks for in the
+/// focused window instead: a tab, command or file asked while one of
+/// Tern's windows has focus (`focused`: `tern .` or `tern FILE` typed in a
+/// pane). Every other launch gets a window of its own, as its own process
+/// would have shown, starting where it names, else in the start folder
+/// `start`: the running Tern's window cannot come to the front on Wayland
+/// without the launcher's activation token, which this process never had,
+/// so the launch would show nothing (and one asking for nothing, from a
+/// desktop launcher or a keyboard shortcut, nothing anywhere).
+///
+/// # Errors
+/// The arguments do not read, or name a folder that is missing.
+#[cfg(any(target_os = "linux", test))]
+fn own_window(
+	args: &[String],
+	cwd: &Path,
+	typed: bool,
+	focused: bool,
+	start: PathBuf,
+) -> Result<Option<super::windows::Launched>, String> {
+	let launch = Launch::parse(&exec_argv(args.to_vec()), cwd)?;
+	let named = launch.named_dir();
+	let (dir, asked) = named
+		.clone()
+		.unwrap_or_else(|| here_or_home(Some(cwd.to_path_buf()), typed));
+	if focused && (asked || launch.command.is_some() || launch.file.is_some()) {
+		return Ok(None);
+	}
+	let dir = if named.is_some() || asked {
+		dunce::canonicalize(&dir).map_err(|e| format!("{}: {e}", dir.display()))?
+	} else {
+		start
+	};
+	Ok(Some(super::windows::Launched { dir, asked, command: launch.command, file: launch.file }))
 }
 
 /// Opens what launch `args` from `cwd` asked for in window `app`
@@ -1562,6 +1625,36 @@ mod tests {
 		assert_eq!(here_or_home(None, true), (crate::session::home_dir(), false));
 	}
 
+	/// A launch handed to the running Tern on Linux opens a window of its
+	/// own, unless it asks for something while a Tern window has focus.
+	#[test]
+	fn a_handed_over_launch_opens_its_own_window_unless_typed_into_tern() {
+		use super::super::windows::Launched;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let cwd = dunce::canonicalize(tmp.path()).expect("cwd");
+		let start = PathBuf::from("/start");
+		let home = crate::session::home_dir();
+		let own = |words: &[&str], at: &Path, typed, focused| {
+			own_window(&strings(words), at, typed, focused, start.clone())
+		};
+		// A desktop launcher or a keyboard shortcut asks for nothing: a window
+		// in the start folder, Tern focused or not.
+		let bare = Launched { dir: start.clone(), asked: false, command: None, file: None };
+		assert_eq!(own(&[], &home, false, false), Ok(Some(bare)));
+		assert!(matches!(own(&[], &home, false, true), Ok(Some(_))));
+		// `tern` typed in another terminal: a window with a tab where it ran.
+		let here = Launched { dir: cwd.clone(), asked: true, command: None, file: None };
+		assert_eq!(own(&[], &cwd, true, false), Ok(Some(here)));
+		assert_eq!(
+			own(&["-e", "htop"], &home, false, false).map(|l| l.and_then(|l| l.command)),
+			Ok(Some(String::from("htop")))
+		);
+		// Typed in a Tern pane: the focused window opens it.
+		assert_eq!(own(&[], &cwd, true, true), Ok(None));
+		assert_eq!(own(&["-e", "htop"], &home, false, true), Ok(None));
+		assert!(own(&["missing"], &cwd, false, false).is_err());
+	}
+
 	#[test]
 	fn font_commands_reject_extra_arguments_rather_than_reset_the_font() {
 		let parsed = |line: &str| match scenario::parse_line::<World>(line) {
@@ -1579,6 +1672,18 @@ mod tests {
 		for line in extra {
 			assert!(parsed(line).is_err(), "{line} is a syntax error");
 		}
+	}
+
+	#[test]
+	fn palette_takes_the_rest_of_the_line_as_its_query() {
+		let parsed = |line: &str| match scenario::parse_line::<World>(line) {
+			Ok(Some(scenario::Command::World(world))) => Ok(world),
+			other => Err(format!("{other:?}")),
+		};
+		assert_eq!(parsed("palette"), Ok(World::Palette(String::new())));
+		let reload = Ok(World::Palette("Reload settings".into()));
+		assert_eq!(parsed("palette Reload settings"), reload);
+		assert_eq!(parsed("palette \"Reload settings\""), reload);
 	}
 
 	#[cfg(unix)]

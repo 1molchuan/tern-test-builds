@@ -71,8 +71,8 @@ iOS), it reads directly and checks the length afterwards.
 
 The limit comes from the host's call budget. Parsing happens in the
 process callback, which is one call into the plugin with a 2-second
-budget; a call that runs longer fails, and Tern disables that hook until
-the plugin reloads. A 4 MiB file parses within the budget on an Apple M4
+budget; a call that runs longer fails, and Tern pauses that hook for a
+while. A 4 MiB file parses within the budget on an Apple M4
 Max. Slower machines have less headroom, and a larger limit would turn a
 big file into a budget error instead of an error view.
 

@@ -40,6 +40,10 @@
 //! | ←/→/↑/↓ …, Backspace, Delete (Ctrl: word), typing, pasting | collapse, delete or replace the selection |
 //!
 //! Alt and the Windows/Super key chords stay the program's and the app's.
+//! Ctrl+V in another machine's pane whose program reads pastes itself
+//! (mode 5522: omp) pastes this machine's clipboard with or without a
+//! selection ([`reads_elsewhere`]): the program's own paste key would read
+//! that machine's.
 //!
 //! Without a selection only the selecting keys, the drawn-line moves and
 //! the moves to the text's start or end are Tern's; the rest stay the
@@ -180,12 +184,29 @@ pub fn takes(app: &Tern, press: &KeyPress) -> bool {
 }
 
 /// Whether text-editing command `command` applies to the focused composer
-/// now: a paste, as typing does, only over a selection.
+/// now: a paste, as typing does, only over a selection (or for a program
+/// on another machine that reads pastes, [`reads_elsewhere`]).
 pub fn applies(app: &Tern, command: EditCommand) -> bool {
 	match command {
-		EditCommand::Paste => accepts(app, EditOp::Insert("")),
+		EditCommand::Paste => accepts(app, EditOp::Insert("")) || reads_elsewhere(app),
 		command => accepts(app, EditOp::Command(command)),
 	}
+}
+
+/// Whether the focused grid's pane runs on another machine and its program
+/// reads pastes itself (mode 5522, as omp does): its own paste key (a PC's
+/// Ctrl+V) would read that machine's clipboard, not this one's, so the
+/// window pastes instead (as a paste event, image and files too).
+fn reads_elsewhere(app: &Tern) -> bool {
+	use crate::session::hosts;
+	focused_grid(app).is_some_and(|id| {
+		!hosts::on_this_machine(hosts::host_of(id))
+			&& app
+				.session
+				.pane(id)
+				.and_then(|p| p.term.as_ref())
+				.is_some_and(|t| t.screen().paste_events())
+	})
 }
 
 /// Whether native editing applies `op` to the focused pane's composer.

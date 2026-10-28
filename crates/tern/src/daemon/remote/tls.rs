@@ -135,7 +135,11 @@ impl HostKey {
 				} else {
 					rcgen::KeyPair::generate_for(&rcgen::PKCS_ED25519).map_err(bad)?
 				};
-				std::fs::create_dir_all(dir)?;
+				// Private whatever the umask: in user mode it is Tern's
+				// config directory, where the session daemon's socket goes.
+				stencil_platform::fs::private_dirs()
+					.recursive(true)
+					.create(dir)?;
 				write_private(&key_path, &key.serialize_der())?;
 				let _ = std::fs::remove_file(&cert_path);
 				key

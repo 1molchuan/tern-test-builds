@@ -19,16 +19,21 @@ use crate::Rect;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextInput {
 	/// The caret, view points: where input methods anchor their candidates.
-	pub caret:   Rect,
+	pub caret:       Rect,
 	/// The focused input's id (0 without one): it changes whenever focus
 	/// moves to another input, so a host restarts its input method session
 	/// there and a composition never commits into a different input.
-	pub element: u64,
+	pub element:     u64,
+	/// The text system may correct the words typed into the focused input
+	/// (iOS autocorrection and its spell checking): it takes prose, as the
+	/// HTML `spellcheck` state says. Hosts without such corrections ignore
+	/// it.
+	pub autocorrect: bool,
 	/// The focused text field when it takes handwriting (an editable,
 	/// visible field that is not a password) and the host reads fields;
 	/// `None` for elements whose app owns the text, whose text system sees
-	/// only compositions.
-	pub field:   Option<TextField>,
+	/// only what it types there itself (and compositions).
+	pub field:       Option<TextField>,
 }
 
 /// A text field's value, selection and glyph geometry: what the text system
@@ -63,6 +68,24 @@ pub struct TextLine {
 	/// its right edge. A line that ends in a line break ends before it; an
 	/// empty line has its one stop.
 	pub stops: Vec<(usize, f64)>,
+}
+
+/// The system edit menu the app asks for over a text field or selected
+/// text (iOS's `Host::show_edit_menu`): the items it offers, each of which
+/// reaches the app as its [`Event::Command`](crate::Event::Command).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EditMenu {
+	/// What the menu points at (the caret, the selection), view points: it
+	/// shows beside it, never over it.
+	pub rect:       Rect,
+	/// Copy is offered.
+	pub copy:       bool,
+	/// Cut is offered.
+	pub cut:        bool,
+	/// Paste is offered (while the clipboard holds text).
+	pub paste:      bool,
+	/// Select All is offered.
+	pub select_all: bool,
 }
 
 /// A text field that takes handwriting, as the app answers

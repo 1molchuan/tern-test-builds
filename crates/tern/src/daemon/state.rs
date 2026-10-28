@@ -34,14 +34,19 @@
 //! `tern acp`. An omp that said it understands `--restore` (the user
 //! variable [`OMP_RESTORE_VAR`]) runs with `--restore FILE`, so omp itself
 //! goes on with the turn and the subagents the end cut off; any other with
-//! `--resume FILE`.
+//! `--resume FILE`. An agent pane whose chat reported no session runs its
+//! command again as it was when that is a `tern acp` chat or an
+//! interactive program safe to start again ([`rerun`], [`restartable`]:
+//! Claude Code's own interface, an editor).
 //! Every other pane runs its program as a login shell (with the native
 //! prompt style it had), and the structure the next window's welcome offers
 //! marks it `"restored": true` (its window drops the agent command it
 //! named). A shell that was running an omp gets the same flag typed at its
 //! first prompt, `omp --restore FILE` or `omp --resume FILE`
 //! ([`typed_reopen`]; an ACP chat `tern acp --resume AGENT:SESSION`), so
-//! that chat comes back in it as if typed again. The daemon's own saves
+//! that chat comes back in it as if typed again; a shell that was running
+//! another restartable program gets that command line typed again
+//! ([`typed_rerun`]: `claude`, `nvim notes.md`). The daemon's own saves
 //! replace the file from then on.
 //!
 //! The same relaunch starts the pane a chat forks into, with `--fork` in
@@ -594,6 +599,73 @@ pub fn typed_resume(shell: &str, file: &str) -> Option<String> {
 	typed_reopen(shell, &[], Some(&handle), Reopen::Resume)
 }
 
+/// The arguments a restore starts agent pane `program` (a login shell
+/// running `args`, `[FLAGS…, "-c", COMMAND]`) with when it relaunches no
+/// chat session ([`relaunch`]): its own, so its program starts again, when
+/// COMMAND is a `tern acp` chat (one that reported no session: Claude
+/// Code's own interface, say) or [`restartable`]. `None` (a login shell)
+/// otherwise, and in a shell of no known [`Flavor`].
+pub(super) fn rerun(program: &str, args: &[String]) -> Option<Vec<String>> {
+	Flavor::of(program)?;
+	let at = args.iter().position(|a| a == "-c")?;
+	let [command] = &args[at + 1..] else {
+		return None;
+	};
+	let acp = command
+		.strip_prefix("tern acp")
+		.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '));
+	(acp || restartable(command)).then(|| args.to_vec())
+}
+
+/// What a restored login shell (its `args` run no command) is typed at its
+/// first prompt to run again `command`, the command line it was running:
+/// the line as it was, when [`restartable`]. `None` when `args` run a
+/// command (`-c`: [`rerun`] runs it again) or the line is not restartable.
+pub(super) fn typed_rerun(args: &[String], command: Option<&str>) -> Option<String> {
+	if args.iter().any(|a| a == "-c") {
+		return None;
+	}
+	command.filter(|line| restartable(line)).map(str::to_owned)
+}
+
+/// Whether shell command line `line` runs again safely in a restored pane:
+/// one simple command (no list, pipe, redirection, substitution, variable
+/// or control character, which could do more than start it) whose program
+/// is interactive and does nothing until asked: an agent CLI, a terminal
+/// editor, a monitor, a pager, lazygit. Builds, servers and scripts are
+/// not: running them again unasked could repeat what they did.
+pub(super) fn restartable(line: &str) -> bool {
+	use crate::program::Program;
+	if line.trim().is_empty()
+		|| line.chars().any(|c| {
+			c.is_control() || matches!(c, ';' | '&' | '|' | '<' | '>' | '`' | '$' | '(' | ')')
+		}) {
+		return false;
+	}
+	let Some(name) = stencil_lens::command::program_name(line) else {
+		return false;
+	};
+	let name = name.to_lowercase();
+	match Program::named(&name) {
+		Program::Claude
+		| Program::Codex
+		| Program::Omp
+		| Program::Hermes
+		| Program::Agent
+		| Program::Vim
+		| Program::Helix
+		| Program::Btop
+		| Program::Htop
+		| Program::Top
+		| Program::Monitor
+		| Program::Lazygit
+		| Program::Pager => true,
+		// Not the GUI editors' launchers, which open windows of their own.
+		Program::Editor => !matches!(name.as_str(), "zed" | "code" | "cursor" | "subl" | "windsurf"),
+		_ => false,
+	}
+}
+
 /// Where the daemon on `socket` keeps its state: `daemon.state` in the
 /// user's state directory for the user's own daemon (the socket
 /// [`super::socket_path`] names without `$TERN_DAEMON_SOCKET`), else beside
@@ -993,6 +1065,7 @@ mod tests {
 			omp_session_file: None,
 			omp_restore:      false,
 			acp_session:      None,
+			command:          None,
 			cwd:              String::from("/"),
 			width:            0,
 			height:           0,
@@ -1414,6 +1487,54 @@ mod tests {
 			assert_eq!(own_acp("/bin/zsh", &own(&["-l", "-c", command])), None, "{command:?}");
 		}
 		assert_eq!(own_acp("/usr/bin/nu", &own(&["-c", "tern acp gemini"])), None);
+	}
+
+	#[test]
+	fn a_restore_runs_interactive_programs_again_and_nothing_else() {
+		let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+		for line in [
+			"claude",
+			"claude --dangerously-skip-permissions",
+			"FOO=1 codex",
+			"/opt/homebrew/bin/nvim notes.md",
+			"tern acp claude",
+			"omp",
+			"htop",
+			"less log.txt",
+		] {
+			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
+			// An agent pane whose chat reported no session runs it again.
+			let args = own(&["-l", "-c", line]);
+			assert_eq!(rerun("/bin/zsh", &args), Some(args.clone()), "{line:?}");
+			// A shell that was running it gets it typed again.
+			assert_eq!(typed_rerun(&own(&["-l"]), Some(line)).is_some(), restartable(line));
+		}
+		assert_eq!(typed_rerun(&own(&["-l"]), Some("claude")).as_deref(), Some("claude"));
+		for line in [
+			"",
+			"make deploy",
+			"cargo test",
+			"npm run dev",
+			"rm -rf build",
+			"code --wait x",
+			"claude; rm -rf x",
+			"claude && make",
+			"vim $(ls)",
+			"less x > y",
+			"claude\nmake",
+			"ssh host",
+		] {
+			assert!(!restartable(line), "{line:?}");
+			assert_eq!(rerun("/bin/zsh", &own(&["-l", "-c", line])), None, "{line:?}");
+			assert_eq!(typed_rerun(&own(&["-l"]), Some(line)), None, "{line:?}");
+		}
+		// A relaunch's own arguments, a shell of no known flavor, a pane
+		// running no command and a typed line for a `-c` pane are not reruns.
+		assert_eq!(rerun("/bin/zsh", &own(&["-l", "-c", "omp --resume \"$1\"", "tern", "x"])), None);
+		assert_eq!(rerun("/usr/bin/nu", &own(&["-c", "claude"])), None);
+		assert_eq!(rerun("/bin/zsh", &own(&["-l"])), None);
+		assert_eq!(typed_rerun(&own(&["-l", "-c", "claude"]), Some("claude")), None);
+		assert_eq!(typed_rerun(&own(&["-l"]), None), None);
 	}
 
 	#[test]

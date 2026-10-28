@@ -1326,11 +1326,20 @@ impl<'a> Ssh<'a> {
 		let _span = tracing::debug_span!("remote_setup_inspect").entered();
 		let step = SetupStep::Inspect;
 		let ran = self.script(step, &[], INSPECT, &mut |_, _| {})?;
+		let host = self.host();
+		if on_windows(ran.get("os"), &ran.stderr) {
+			return Err(Halt::failed(
+				step,
+				format!(
+					"{host} runs Windows, which can't host Tern sessions yet: set up a macOS or Linux \
+					 host instead"
+				),
+			));
+		}
 		if !ran.status.success() || ran.get("os").is_none() {
 			return Err(self.failure(step, &ran));
 		}
 		let report = Report::parse(&ran.pairs);
-		let host = self.host();
 		let system = format!("{} {}", report.os, report.arch);
 		match (report.working(), &report.stale) {
 			(Some((path, version)), _) => {
@@ -1791,6 +1800,27 @@ fn last_line(text: &str) -> Option<&str> {
 		.map(|line| line.strip_prefix("ssh: ").unwrap_or(line))
 }
 
+/// Whether the host runs Windows, by its `uname -s` (`os`: Git Bash,
+/// MSYS2 or Cygwin as the SSH server's shell) or by what its shell printed
+/// (`stderr`): Microsoft's OpenSSH runs commands in `cmd.exe` or
+/// PowerShell, which have no `/bin/sh`.
+fn on_windows(os: Option<&str>, stderr: &str) -> bool {
+	let lower = stderr.to_ascii_lowercase();
+	os.is_some_and(|os| {
+		["MINGW", "MSYS", "CYGWIN", "Windows_NT"]
+			.iter()
+			.any(|name| os.starts_with(name))
+	}) || [
+		// cmd.exe
+		"is not recognized as an internal or external command",
+		// Windows PowerShell, then PowerShell 7
+		"is not recognized as the name of a cmdlet",
+		"is not recognized as a name of a cmdlet",
+	]
+	.iter()
+	.any(|said| lower.contains(said))
+}
+
 /// `value` as one POSIX `sh` word.
 fn quote(value: &str) -> String {
 	format!("'{}'", value.replace('\'', r"'\''"))
@@ -1973,6 +2003,23 @@ mod tests {
 		assert_eq!(Start::plan(&report("@os=Linux\n@service=none\n@logind=1\n")), Start::Systemd);
 		assert_eq!(Start::plan(&report("@os=Darwin\n@service=none\n")), Start::Launchd);
 		assert_eq!(Start::plan(&report("@os=Linux\n@service=system\n@systemd=1\n")), Start::System);
+	}
+
+	#[test]
+	fn windows_hosts_are_told_by_their_shell_or_uname() {
+		let cmd = "'/bin/sh' is not recognized as an internal or external command,\r\noperable \
+		           program or batch file.\r\n";
+		assert!(on_windows(None, cmd));
+		let powershell = "/bin/sh : The term '/bin/sh' is not recognized as the name of a cmdlet, \
+		                  function, script file, or operable program.\r\n";
+		assert!(on_windows(None, powershell));
+		let pwsh = "The term '/bin/sh' is not recognized as a name of a cmdlet, function, script \
+		            file, or executable program.\r\n";
+		assert!(on_windows(None, pwsh));
+		assert!(on_windows(Some("MINGW64_NT-10.0-22631"), ""));
+		assert!(on_windows(Some("CYGWIN_NT-10.0"), ""));
+		assert!(!on_windows(Some("Linux"), ""));
+		assert!(!on_windows(None, "sh: 1: uname: not found\n"));
 	}
 
 	#[test]

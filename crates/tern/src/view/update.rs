@@ -45,6 +45,10 @@ pub struct View {
 	updater:   Option<Updater>,
 	/// What it last reported (or a scenario put in place).
 	status:    Option<Status>,
+	/// The release a restart would bring as of the last settled status:
+	/// it stays ready on disk while the updater checks or downloads a
+	/// newer one ([`pending`]).
+	ready:     Option<Release>,
 	/// The user asked (Check for Updates): the next settled status
 	/// answers with a toast.
 	asked:     bool,
@@ -86,7 +90,7 @@ struct Rows {
 /// Mounts the hidden Restart to update pills.
 ///
 /// One in the tab bar, before the inbox bell, and one at the foot of the
-/// vertical tab column (the rail layout with vertical tabs shrinks its tab
+/// vertical tab column (rail and studio with vertical tabs shrink their tab
 /// bar to the column's head row); `update.css` shows the one the layout
 /// has.
 pub fn mount(app: &mut Tern) {
@@ -140,6 +144,9 @@ pub fn poll(app: &mut Tern) {
 /// answers a check the user asked for once it settles, and shows it.
 fn apply(app: &mut Tern, status: Status) {
 	let settled = !matches!(status, Status::Checking | Status::Downloading { .. });
+	if settled {
+		app.update.ready = status.pending().cloned();
+	}
 	app.update.status = Some(status);
 	let fresh = app
 		.update
@@ -285,9 +292,18 @@ pub const fn behind(app: &Tern) -> bool {
 	matches!(app.update.status, Some(Status::Installed(_)))
 }
 
-/// The release a restart would bring, when there is one.
+/// The release a restart would install, if one is ready.
+///
+/// The release a restart would bring, when there is one. A check or a
+/// download under way leaves the one already ready in place (installing it
+/// still works), so the pills and the menu bar keep it rather than leave
+/// and come back with every check (hourly, every two minutes while a newer
+/// build waits for its patch), shifting the tab bar each time.
 pub fn pending(app: &Tern) -> Option<&Release> {
-	app.update.status.as_ref().and_then(Status::pending)
+	match &app.update.status {
+		Some(Status::Checking | Status::Downloading { .. }) => app.update.ready.as_ref(),
+		status => status.as_ref().and_then(Status::pending),
+	}
 }
 
 /// This build: `0.1.0 (abc1234)`, or `0.1.0 · Development build` without a
@@ -592,5 +608,34 @@ impl Script {
 		apply(app, status);
 		app.render();
 		Ok(Settle::After(450.0))
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A ready build stays pending, its pill in place, while the updater
+	/// checks or downloads a newer one, and goes once a check settles with
+	/// none.
+	#[test]
+	fn a_check_keeps_the_ready_build_pending() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (release, size) = sample();
+		apply(&mut app, Status::Ready(release.clone()));
+		assert_eq!(pending(&app), Some(&release));
+		apply(&mut app, Status::Checking);
+		assert_eq!(pending(&app), Some(&release), "checking");
+		apply(&mut app, Status::Downloading {
+			release:  release.clone(),
+			received: 0,
+			total:    size,
+		});
+		assert_eq!(pending(&app), Some(&release), "downloading a newer build");
+		apply(&mut app, Status::Idle { checked: 0 });
+		assert_eq!(pending(&app), None, "settled with none");
+		apply(&mut app, Status::Checking);
+		assert_eq!(pending(&app), None, "nothing was ready");
 	}
 }

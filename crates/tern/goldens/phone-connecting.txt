@@ -1,0 +1,16 @@
+# The iPhone app opened while the host it showed last reconnects: in place of how to connect a
+# computer, the welcome names the host on its way (its mark in a pulsing ring), its sessions showing
+# once it attaches. Then an attached host gone quiet: the pane keeps what it showed, the latest
+# message and the composer included, under a chip saying it reconnects.
+size 390 844 3
+phone
+phone no-host
+home-indicator 34
+ready
+remote stage you@studio
+wait 700
+shot phone-connecting
+remote loopback can@devbox
+remote state devbox stalled
+wait 700
+shot phone-stalled

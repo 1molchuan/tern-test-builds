@@ -51,6 +51,13 @@ const SETTLE: Duration = Duration::from_millis(150);
 /// File changes recompute a segment at most this often (the first at once).
 const THROTTLE: Duration = Duration::from_secs(2);
 
+/// A slow segment rests longer: file changes recompute it at most once per
+/// this many times its last computation took, so `git status` taking seconds
+/// in a huge work tree that something keeps touching holds a core a fifth of
+/// the time instead of all of it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const SLOW_REST: u32 = 5;
+
 /// How long file events gather before they are handed over.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const WATCH_LATENCY: Duration = Duration::from_millis(50);
@@ -152,7 +159,8 @@ impl Basis {
 enum Done {
 	/// The basis still holds: the value stands.
 	Unchanged,
-	Computed(Out, Arc<Basis>),
+	/// The value, its basis and how long computing it took.
+	Computed(Out, Arc<Basis>, Duration),
 }
 
 /// One pane.
@@ -193,6 +201,9 @@ struct SegState {
 	/// When a file change last recomputed it.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	file_at:   Option<Instant>,
+	/// How long its last computation took.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	took:      Duration,
 	/// A throttled file change waits for this timer generation (0: none).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	throttled: u64,
@@ -569,11 +580,13 @@ impl Shared {
 			Done::Unchanged
 		} else {
 			let _span = tracing::debug_span!("prompt_segment", name = segment.name()).entered();
+			let started = Instant::now();
 			let out = catch_unwind(AssertUnwindSafe(|| segment.compute(&cx))).unwrap_or_else(|_| {
 				tracing::error!(name = segment.name(), "prompt segment panicked");
 				Out::Hidden
 			});
-			Done::Computed(out, Arc::new(Basis { files, deps: cx.into_deps() }))
+			let took = started.elapsed();
+			Done::Computed(out, Arc::new(Basis { files, deps: cx.into_deps() }), took)
 		};
 		self.deliver(&key, done);
 	}
@@ -605,8 +618,14 @@ impl Shared {
 			if !p.shown.contains(&key.seg) || p.key(self, key.seg) != *key {
 				continue;
 			}
-			if let Done::Computed(out, basis) = &done {
+			if let Done::Computed(out, basis, took) = &done {
 				let seg = p.segs.entry(key.seg).or_default();
+				#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+				{
+					seg.took = *took;
+				}
+				#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+				let _ = took;
 				let paths: Vec<PathBuf> = basis.paths().map(Path::to_path_buf).collect();
 				let old = std::mem::replace(&mut seg.watched, paths.clone());
 				seg.basis = Some(Arc::clone(basis));
@@ -696,13 +715,14 @@ impl Shared {
 			let Some(s) = st.panes.get_mut(&pane).and_then(|p| p.segs.get_mut(&seg)) else {
 				continue;
 			};
+			let rest = shared.throttle.max(s.took.saturating_mul(SLOW_REST));
 			match s.file_at {
-				Some(at) if now < at + shared.throttle => {
+				Some(at) if now < at + rest => {
 					if s.throttled == 0 {
 						st.next_gen += 1;
 						s.throttled = st.next_gen;
 						let timer = Timer::Throttled { pane, seg, epoch: s.throttled };
-						let _ = shared.timers.send((at + shared.throttle, timer));
+						let _ = shared.timers.send((at + rest, timer));
 					}
 				},
 				_ => {

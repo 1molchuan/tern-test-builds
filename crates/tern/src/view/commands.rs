@@ -873,6 +873,18 @@ impl Command {
 		}
 	}
 
+	/// Its label where it shows in `app` (palette, tab menu): Move tab
+	/// left and right read up and down where the tabs run down a column
+	/// (vertical tabs, rail's column).
+	pub fn label_in(self, app: &Tern) -> &'static str {
+		let column = || vtabs::vertical(app) || super::shell::layout(app) == Some(Layout::Rail);
+		match self {
+			Self::MoveTabLeft if column() => "Move tab up",
+			Self::MoveTabRight if column() => "Move tab down",
+			_ => self.label(),
+		}
+	}
+
 	/// Words the palette finds it by besides its label.
 	pub const fn keywords(self) -> &'static [&'static str] {
 		match self {
@@ -882,6 +894,8 @@ impl Command {
 			Self::NewCarlyBlock => &["chat", "messages", "assistant"],
 			Self::ParkPane => &["deck", "put away", "minimize"],
 			Self::ParkedPanes => &["deck", "unpark", "bring back"],
+			Self::MoveTabLeft => &["up"],
+			Self::MoveTabRight => &["down"],
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				&["oh-my-pi", "agent", "coding agent", "path"]
 			},
@@ -1389,8 +1403,11 @@ impl Command {
 			Self::UpdateRemoteHost => hosts::update::any(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]
 			Self::UpdateRemoteHost => false,
-			// A machine that serves its sessions: macOS and Linux.
-			Self::ConnectMobile => cfg!(all(unix, not(any(target_os = "ios", target_os = "android")))),
+			// A machine that serves its sessions: macOS and Linux; on
+			// Windows it says it can't yet.
+			Self::ConnectMobile => {
+				cfg!(any(windows, all(unix, not(any(target_os = "ios", target_os = "android")))))
+			},
 			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
 			// Cloud).
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -1993,6 +2010,16 @@ impl Command {
 			Self::ConnectMobile => {
 				#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 				super::pair::open(app);
+				#[cfg(windows)]
+				{
+					palette::close(app);
+					stencil_kit::toast_level(
+						&mut app.ui,
+						stencil_kit::ToastLevel::Info,
+						"Connect from mobile isn't available on Windows yet",
+						"Phones can connect to Tern on macOS and Linux",
+					);
+				}
 				return;
 			},
 			Self::NewSessionOnHost => {

@@ -569,6 +569,15 @@ pub fn terminal(app: &mut Tern) {
 	switch(
 		app,
 		sec,
+		"Fold long output",
+		"A command's output longer than two screens folds to its first and last lines once it \
+		 finishes, and one command keeps to an eighth of the scrollback. Off, every line stays.",
+		|s| s.fold_output,
+		|s, v| s.fold_output = v,
+	);
+	switch(
+		app,
+		sec,
 		"Native completion",
 		"Show Tab completions in a native popover; the shell still decides what completes.",
 		|s| s.native_completion,
@@ -698,7 +707,8 @@ fn security(app: &mut Tern) {
 		app,
 		sec,
 		"Paste line breaks without Enter",
-		"Line breaks paste as NEL, which starts a new line without running the one before.",
+		"Into a program that would run each line, line breaks paste as NEL, which starts a new line \
+		 without running the one before.",
 		|s| s.paste.replace_newline,
 		|s, v| s.paste.replace_newline = v,
 	);

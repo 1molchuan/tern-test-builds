@@ -15,9 +15,11 @@
 //! attribute `data-tip-side="above"|"below"` on the anchor or an ancestor
 //! makes it prefer that side (it still flips when the side overflows and the
 //! other does not): controls over a native web view keep their tooltips off
-//! the page, which draws above everything the document draws. A
-//! `data-tip-clear` ancestor (a floating tool bar) is kept clear as a
-//! whole: its buttons' tooltips sit beyond the bar's rim, not on it.
+//! the page. A `data-tip-clear` ancestor (a floating tool bar) is kept clear
+//! as a whole: its buttons' tooltips sit beyond the bar's rim, not on it.
+//!
+//! A native web view draws above everything the document draws, so the
+//! tooltip cuts through any page it lands on (`data-web-hole`).
 
 use stencil_ui::{Document, NodeId, Tag, css::Property as P, gfx, input::Tooltip};
 
@@ -172,7 +174,8 @@ fn place(tip: &Tooltip, side: Side, size: [f32; 2], viewport: [f32; 2]) -> ([f32
 /// The overlay drawing a document's tooltip; one per document, owned by the
 /// driver.
 ///
-/// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true">
+/// DOM: `<div class="tooltip [above]" role="tooltip" aria-hidden="true"
+/// data-web-hole>
 /// <span class="tt-lbl">New branch</span><span class="kbds"><span
 /// class="kbd">⌘</span><span class="kbd">B</span></span></div>`; a
 /// multi-line title adds `rows` and wraps each line's parts in a
@@ -222,6 +225,7 @@ impl TooltipLayer {
 			doc.add_class(node, "tooltip");
 			doc.set_attr(node, "role", "tooltip");
 			doc.set_attr(node, "aria-hidden", "true");
+			doc.set_attr(node, "data-web-hole", true);
 			let body = doc.body();
 			doc.append(body, node);
 			node
@@ -399,5 +403,36 @@ mod tests {
 		assert_eq!(Side::of(&doc, button), Side::Above);
 		doc.set_attr(button, "data-tip-side", "below");
 		assert_eq!(Side::of(&doc, button), Side::Below, "the anchor's own wins");
+	}
+
+	#[test]
+	fn a_tooltip_over_a_web_page_cuts_through_it() {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		#[expect(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
+		let errors = doc.add_sheet("tooltip", ".tooltip{position:fixed}");
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		doc.set_style(body, "margin:0");
+		let page = doc.create(Tag::Div);
+		doc.set_style(page, "width:400px;height:300px");
+		doc.append(body, page);
+		doc.embed_web(page, "https://example.com/");
+		let button = gfx::Rect { x: 360.0, y: 8.0, w: 28.0, h: 28.0 };
+		doc.input.tooltip = Some(Tooltip {
+			text:    String::from("Open in default browser"),
+			anchor:  page,
+			rect:    button,
+			pointer: [374.0, 22.0],
+		});
+		let mut layer = TooltipLayer::default();
+		assert!(layer.sync(&mut doc));
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		doc.web_layers(&mut layers, &mut holes);
+		assert_eq!(layers[0].holes.len(), 1, "the page does not hide the tooltip");
+		doc.input.tooltip = None;
+		assert!(layer.sync(&mut doc));
+		doc.web_layers(&mut layers, &mut holes);
+		assert!(layers[0].holes.is_empty(), "gone, it cuts nothing");
 	}
 }

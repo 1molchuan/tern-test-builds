@@ -157,6 +157,7 @@ impl Report {
 }
 
 /// The usage line.
+#[cfg(unix)]
 const USAGE: &str = "usage: tern remote doctor [user@]HOST\n       tern remote doctor --host \
                      [--mode system|user] [--state-dir DIR] [--access FILE] [--authorized-keys \
                      FILE] [--port PORT] [--key SHA256:…] [--user NAME]";
@@ -173,13 +174,16 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			#[cfg(not(unix))]
 			{
 				let _ = rest;
-				eprintln!("tern remote doctor: the service runs on macOS and Linux only");
+				eprintln!("tern remote doctor --host: {}", super::WINDOWS_HOSTING);
 				ExitCode::from(2)
 			}
 		},
 		[target] if !target.starts_with('-') => client_main(target),
 		_ => {
+			#[cfg(unix)]
 			eprintln!("{USAGE}");
+			#[cfg(not(unix))]
+			eprintln!("usage: tern remote doctor [user@]HOST\n\n{}", super::WINDOWS_HOSTING);
 			ExitCode::from(2)
 		},
 	}
@@ -576,7 +580,7 @@ fn auth_check(spec: &HostSpec) -> Check {
 						"an agent that declined to sign (a confirmation, a hardware key) shows here too",
 					)),
 				),
-				DenialStage::Session { user } => (
+				DenialStage::Session { user, .. } => (
 					"refused at login",
 					Some(format!(
 						"on the host, `sudo tern remote doctor --host{}` checks the PAM profile and the \

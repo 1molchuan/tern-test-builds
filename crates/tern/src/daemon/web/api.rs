@@ -776,9 +776,9 @@ async fn wait_daemon(
 		}
 	};
 	match timeout {
-		Some(timeout) => tokio::time::timeout(timeout, waiting).await.map_err(|_| {
-			io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer")
-		})?,
+		Some(timeout) => tokio::time::timeout(timeout, waiting)
+			.await
+			.map_err(|_| crate::daemon::client::wait_timed_out(block, until, timeout))?,
 		None => waiting.await,
 	}
 }

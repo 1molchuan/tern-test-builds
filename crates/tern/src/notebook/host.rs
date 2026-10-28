@@ -17,7 +17,7 @@ use stencil_notebook::{
 
 /// The login environment kernels and interpreter discovery see.
 fn login_env() -> Option<Vec<(String, String)>> {
-	stencil_login::env::pane("python3", &[]).map(<[(String, String)]>::to_vec)
+	stencil_login::env::pane("python3", &[]).map(std::borrow::Cow::into_owned)
 }
 
 /// Starts a kernel the way a shell starts.

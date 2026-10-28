@@ -166,6 +166,9 @@ pub enum DenialStage {
 	Session {
 		/// The user, when the host said (by challenging a key for them).
 		user: Option<String>,
+		/// What failed, as the host said (`None` from a host before it
+		/// said).
+		why:  Option<String>,
 	},
 }
 
@@ -262,7 +265,10 @@ impl fmt::Display for Denial {
 				"{} as {user}: it accepted the key {key} but not its signature; {log} says why",
 				self.reason
 			),
-			DenialStage::Session { user } => write!(
+			DenialStage::Session { user, why: Some(why) } => {
+				write!(f, "{} as {}: {why}", self.reason, user.as_deref().unwrap_or(who))
+			},
+			DenialStage::Session { user, why: None } => write!(
 				f,
 				"{} as {}: it authenticated you, but the login failed (PAM, the account or the \
 				 session daemon); {log} says why",
@@ -586,6 +592,16 @@ impl Outgoing {
 	}
 }
 
+/// What the window asks of the link beside its requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+	/// Connect afresh now ([`Client::reconnect`]).
+	Retry,
+	/// The app came back to the front ([`Client::check_link`]): make sure
+	/// the connection still answers.
+	Check,
+}
+
 /// The [`Transport`] of a remote client: requests queue for the link's
 /// thread (and wait out outages there).
 struct Remote {
@@ -593,9 +609,9 @@ struct Remote {
 	tx:    mpsc::UnboundedSender<Outgoing>,
 	/// Smoothed RTT in microseconds (0: unknown).
 	rtt:   Arc<AtomicU64>,
-	/// The user's asks to connect afresh ([`Client::reconnect`]): beside
-	/// the requests, which wait out a stalled write or an outage.
-	retry: mpsc::UnboundedSender<()>,
+	/// The window's asks ([`Ask`]): beside the requests, which wait out a
+	/// stalled write or an outage.
+	retry: mpsc::UnboundedSender<Ask>,
 }
 
 impl Transport for Remote {
@@ -621,7 +637,11 @@ impl Transport for Remote {
 	}
 
 	fn reconnect(&self) {
-		let _ = self.retry.send(());
+		let _ = self.retry.send(Ask::Retry);
+	}
+
+	fn check(&self) {
+		let _ = self.retry.send(Ask::Check);
 	}
 }
 
@@ -730,6 +750,10 @@ struct Link {
 	/// The pairing secret its hellos carry until a login is accepted
 	/// ([`Options::pair`]): spent then, so reconnects go without it.
 	pair:    Mutex<Option<String>>,
+	/// The window key its hellos ask for: [`Options::window`], then the one
+	/// the host's last welcome gave (it may hand a window sessions it kept
+	/// under another key), so a reconnect gets the same sessions back.
+	window:  Mutex<String>,
 }
 
 /// How a link reaches its host.
@@ -757,6 +781,11 @@ const TICK: Duration = Duration::from_millis(250);
 /// The least silence after which a connection counts as stalled: three
 /// keep-alive intervals ([`tls::KEEP_ALIVE`]) without a packet.
 const STALL: Duration = Duration::from_secs(3);
+/// The silence after the app came back to the front ([`Ask::Check`]) past
+/// which a connection counts as stalled: a keep-alive interval and a half,
+/// as a live one answers the first keep-alive (or a direct one's move to a
+/// fresh socket) by then.
+const WAKE_STALL: Duration = Duration::from_millis(1500);
 /// The most a reconnect attempt's login may take: a network that is gone
 /// gets a fresh attempt (and socket) this often rather than once per
 /// [`Options::timeout`].
@@ -930,18 +959,19 @@ impl Link {
 			rtt: Arc::new(AtomicU64::new(0)),
 			update: false,
 			pair: Mutex::new(options.pair.clone()),
+			window: Mutex::new(options.window.clone()),
 		}
 	}
 
 	/// Connects, reports the first handshake on `first`, then pumps and
-	/// reconnects (at once when `retry` hears the user ask) until the
+	/// reconnects (at once when `retry` hears the window ask) until the
 	/// client is gone, detaches or the host refuses.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_client")]
 	async fn run(
 		self,
 		shared: Weak<Shared>,
 		mut requests: mpsc::UnboundedReceiver<Outgoing>,
-		mut retry: mpsc::UnboundedReceiver<()>,
+		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
 		let dialer = match self.dialer().await {
@@ -1037,19 +1067,30 @@ impl Link {
 	/// stays dead ends at the idle timeout and the link reconnects, or
 	/// sooner when the user asks (`retry`; an ask while the connection
 	/// answers is dropped).
+	///
+	/// The app coming back to the front ([`Ask::Check`]) puts the
+	/// connection on notice: its clocks stopped while the device slept, so
+	/// neither the stall watch nor the idle timeout counted the time the
+	/// host may have hung up in. A direct one moves to a fresh socket at
+	/// once; then, silent for [`WAKE_STALL`], it is stalled, and silent
+	/// for [`stall_after`] its round trip, it reconnects without waiting
+	/// out the idle timeout (up to [`Options::timeout`], or the 30 s iroh
+	/// keeps a relayed path).
 	async fn pump(
 		&self,
 		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
 		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
-		retry: &mut mpsc::UnboundedReceiver<()>,
+		retry: &mut mpsc::UnboundedReceiver<Ask>,
 	) -> Pumped {
 		let mut tick = tokio::time::interval(TICK);
 		tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 		// The datagrams received so far, and when that count last moved.
 		let mut heard = (session.conn.received(), Instant::now());
 		let mut stalled = false;
+		// The app came back to the front and nothing was heard since.
+		let mut woke = false;
 		// A frame is with the writer: the next request waits in the queue.
 		let mut writing = false;
 		let gone = || String::from("the control stream closed");
@@ -1085,10 +1126,20 @@ impl Link {
 					Some(Err(error)) => return Pumped::Lost(error.to_string()),
 					None => return Pumped::Lost(gone()),
 				},
-				Some(()) = retry.recv() => if stalled {
-					tracing::info!("remote link reconnecting as asked");
-					session.conn.close(0, b"bye");
-					return Pumped::Lost(String::from("reconnecting as asked"));
+				Some(ask) = retry.recv() => {
+					if stalled {
+						tracing::info!(?ask, "remote link reconnecting as asked");
+						session.conn.close(0, b"bye");
+						return Pumped::Lost(String::from("reconnecting as asked"));
+					}
+					if ask == Ask::Check {
+						tracing::debug!("remote link checked after the app came back");
+						woke = true;
+						heard = (session.conn.received(), Instant::now());
+						if let Dialer::Direct { endpoint, .. } = dialer {
+							rebind(endpoint);
+						}
+					}
 				},
 				_ = tick.tick() => {
 					let Some(state) = shared.upgrade() else {
@@ -1100,14 +1151,23 @@ impl Link {
 						self.rtt.store(micros, Ordering::Relaxed);
 					}
 					let received = session.conn.received();
+					let quiet = if woke { WAKE_STALL } else { stall_after(rtt) };
 					if received != heard.0 {
 						heard = (received, Instant::now());
+						woke = false;
 						if std::mem::take(&mut stalled) {
 							tracing::info!("remote link answering again");
 							state.push(Update::Link(LinkState::Connected));
 							state.wake();
 						}
-					} else if !stalled && heard.1.elapsed() >= stall_after(rtt) {
+					} else if woke && heard.1.elapsed() >= stall_after(rtt) {
+						tracing::info!(
+							silent_ms = heard.1.elapsed().as_millis(),
+							"remote link silent since the app came back"
+						);
+						session.conn.close(0, b"bye");
+						return Pumped::Lost(String::from("no answer since the app came back"));
+					} else if !stalled && heard.1.elapsed() >= quiet {
 						stalled = true;
 						tracing::info!(silent_ms = heard.1.elapsed().as_millis(), "remote link stalled");
 						state.push(Update::Link(LinkState::Stalled));
@@ -1136,7 +1196,7 @@ impl Link {
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
 		requests: &mpsc::UnboundedReceiver<Outgoing>,
-		retry: &mut mpsc::UnboundedReceiver<()>,
+		retry: &mut mpsc::UnboundedReceiver<Ask>,
 		mut error: String,
 	) -> Option<Session> {
 		let measured = match self.rtt.swap(0, Ordering::Relaxed) {
@@ -1235,7 +1295,7 @@ impl Link {
 				version:  wire::VERSION,
 				identity: None,
 				kind:     ClientKind::Window,
-				window:   self.options.window.clone(),
+				window:   self.window.lock().clone(),
 				fresh:    false,
 			}
 			.encode();
@@ -1263,7 +1323,12 @@ impl Link {
 		let watch = Watch::new(conn.streamed(), start, deadline, Instant::now());
 		let welcomed = watched(watch, &conn, welcome(&mut session, shared)).await;
 		match welcomed {
-			Ok(welcome) => Ok((session, welcome)),
+			Ok(welcome) => {
+				if let Some(key) = &welcome.window {
+					self.window.lock().clone_from(key);
+				}
+				Ok((session, welcome))
+			},
 			Err(error) => {
 				// What the host still sends would only slow the next attempt.
 				conn.close(0, b"bye");
@@ -1483,12 +1548,13 @@ async fn watched<T>(
 	}
 }
 
-/// Waits out `backoff` before a reconnect attempt; true when the user
-/// asked to retry meanwhile (on `retry`), which ends it.
-async fn wait_out(backoff: Duration, retry: &mut mpsc::UnboundedReceiver<()>) -> bool {
+/// Waits out `backoff` before a reconnect attempt; true when the window
+/// asked meanwhile (on `retry`: the user's retry, or the app back in front),
+/// which ends it.
+async fn wait_out(backoff: Duration, retry: &mut mpsc::UnboundedReceiver<Ask>) -> bool {
 	tokio::select! {
 		() = tokio::time::sleep(backoff) => false,
-		Some(()) = retry.recv() => true,
+		Some(_) = retry.recv() => true,
 	}
 }
 
@@ -1561,12 +1627,13 @@ async fn authenticate(
 			ServerMsg::UpdateProgress { .. } | ServerMsg::Updated(_) => {
 				return Err(ConnectError::Protocol(String::from("update news before the acceptance")));
 			},
-			ServerMsg::Denied { reason } => {
+			ServerMsg::Denied { reason, detail } => {
 				let stage = match challenged {
 					_ if reason == proto::NO_SESSION => DenialStage::Session {
 						user: challenged
 							.map(|(_, user)| user)
 							.or_else(|| asked.user.map(str::to_owned)),
+						why:  Some(detail).filter(|d| !d.is_empty()),
 					},
 					None => DenialStage::Hello,
 					Some((credential, user)) => {
@@ -1879,6 +1946,30 @@ mod tests {
 				.await
 				.expect("the retry ends the wait");
 			assert!(ended, "the wait ended for the retry");
+		});
+	}
+
+	/// The app coming back to the front ends the wait before the next
+	/// reconnect attempt as a retry does: the network it slept through is
+	/// likely back.
+	#[test]
+	fn the_app_back_in_front_ends_the_wait_before_the_next_attempt() {
+		let (tx, _) = mpsc::unbounded_channel();
+		let (retry, mut asked) = mpsc::unbounded_channel();
+		let rtt = Arc::new(AtomicU64::new(0));
+		let shared = Arc::new(Shared::new(Box::new(Remote { tx, rtt, retry })));
+		let client = Client::from_shared(shared);
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_time()
+			.build()
+			.expect("runtime");
+		runtime.block_on(async {
+			client.check_link();
+			let long = wait_out(Duration::from_secs(3600), &mut asked);
+			let ended = tokio::time::timeout(Duration::from_secs(30), long)
+				.await
+				.expect("the check ends the wait");
+			assert!(ended, "the wait ended for the check");
 		});
 	}
 }

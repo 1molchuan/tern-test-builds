@@ -114,15 +114,34 @@ impl CompilerContainer {
         full_stage: &str,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
         match self {
-            CompilerContainer::Fxc(CompilerFxc { fxc }) => compile_fxc(
-                device,
-                source,
-                source_name,
-                raw_ep,
-                stage_bit,
-                full_stage,
-                fxc,
-            ),
+            // stencil patch: FXC's output is kept on disk across processes.
+            CompilerContainer::Fxc(CompilerFxc { fxc }) => {
+                let cached = FxcDiskCache::new(device, source, raw_ep, full_stage);
+                if let Some(bytecode) = cached.as_ref().and_then(FxcDiskCache::load) {
+                    return Ok(super::CompiledShader::Precompiled(bytecode));
+                }
+                let compiled = compile_fxc(
+                    device,
+                    source,
+                    source_name,
+                    raw_ep,
+                    stage_bit,
+                    full_stage,
+                    fxc,
+                )?;
+                if let (Some(cache), super::CompiledShader::Fxc(blob)) = (&cached, &compiled) {
+                    // SAFETY: the blob owns `GetBufferSize` bytes at
+                    // `GetBufferPointer` while it lives.
+                    let bytecode = unsafe {
+                        core::slice::from_raw_parts(
+                            blob.GetBufferPointer().cast::<u8>(),
+                            blob.GetBufferSize(),
+                        )
+                    };
+                    cache.store(bytecode);
+                }
+                Ok(compiled)
+            }
             CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
             | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
                 device,
@@ -219,6 +238,110 @@ impl FxcLib {
     }
 }
 
+/// stencil patch: where [`FxcDiskCache`] keeps FXC's output, set once by the
+/// app ([`set_fxc_cache_dir`]); nothing is kept without it.
+static FXC_CACHE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// stencil patch: keeps the bytecode FXC compiles in `dir` from now on, and
+/// reads it from there instead of compiling the same shader again: FXC takes
+/// seconds for large shaders, which every process paid before its first
+/// frame. Only the first call counts.
+pub fn set_fxc_cache_dir(dir: PathBuf) {
+    if FXC_CACHE_DIR.set(dir).is_err() {
+        log::debug!("the FXC cache folder was already set");
+    }
+}
+
+/// stencil patch: one shader's place in the FXC cache: a file named by a
+/// hash of everything FXC's output depends on (the HLSL, entry point,
+/// target and flags), which starts with a second hash of the same to tell a
+/// collision, then the DXBC container.
+struct FxcDiskCache {
+    path: PathBuf,
+    check: u64,
+}
+
+impl FxcDiskCache {
+    /// Bumped when the file layout changes.
+    const LAYOUT: u32 = 1;
+
+    /// The entry for `source`'s `raw_ep` compiled for `full_stage` on
+    /// `device`; `None` without a cache folder.
+    fn new(device: &super::Device, source: &str, raw_ep: &str, full_stage: &str) -> Option<Self> {
+        let dir = FXC_CACHE_DIR.get()?;
+        let hash = |seed: u8| {
+            use core::hash::{Hash as _, Hasher as _};
+            // `new` keys SipHash the same in every process of a build.
+            let mut hasher = std::hash::DefaultHasher::new();
+            (seed, Self::LAYOUT, source, raw_ep, full_stage, fxc_flags(device)).hash(&mut hasher);
+            hasher.finish()
+        };
+        Some(Self {
+            path: dir.join(alloc::format!("{:016x}.dxbc", hash(0))),
+            check: hash(1),
+        })
+    }
+
+    /// The cached bytecode: a whole DXBC container (its `DXBC` tag and the
+    /// size it records match) behind the expected check; `None` otherwise.
+    fn load(&self) -> Option<Vec<u8>> {
+        let mut bytes = std::fs::read(&self.path).ok()?;
+        let check = bytes.get(..8)?;
+        if u64::from_le_bytes(check.try_into().ok()?) != self.check {
+            log::warn!("FXC cache entry {} belongs to another shader", self.path.display());
+            return None;
+        }
+        let dxbc = bytes.get(8..)?;
+        let size = dxbc.get(24..28)?;
+        if !dxbc.starts_with(b"DXBC")
+            || u32::from_le_bytes(size.try_into().ok()?) as usize != dxbc.len()
+        {
+            log::warn!("FXC cache entry {} is damaged", self.path.display());
+            return None;
+        }
+        let len = bytes.len() - 8;
+        bytes.copy_within(8.., 0);
+        bytes.truncate(len);
+        Some(bytes)
+    }
+
+    /// Writes `bytecode` to the entry through a temporary file renamed over
+    /// it, so a reader never sees half of one. Failures are logged and
+    /// otherwise ignored: the shader compiles again next time.
+    fn store(&self, bytecode: &[u8]) {
+        let write = || -> std::io::Result<()> {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let tmp = self.path.with_extension(alloc::format!("{}.tmp", std::process::id()));
+            let mut bytes = Vec::with_capacity(8 + bytecode.len());
+            bytes.extend_from_slice(&self.check.to_le_bytes());
+            bytes.extend_from_slice(bytecode);
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &self.path).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
+        };
+        if let Err(e) = write() {
+            log::warn!("cannot cache FXC output in {}: {e}", self.path.display());
+        }
+    }
+}
+
+/// The flags FXC compiles `device`'s shaders with.
+fn fxc_flags(device: &super::Device) -> u32 {
+    let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
+    if device
+        .shared
+        .private_caps
+        .instance_flags
+        .contains(wgt::InstanceFlags::DEBUG)
+    {
+        compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
+    }
+    compile_flags
+}
+
 fn compile_fxc(
     device: &super::Device,
     source: &str,
@@ -229,15 +352,7 @@ fn compile_fxc(
     fxc: &FxcLib,
 ) -> Result<super::CompiledShader, crate::PipelineError> {
     profiling::scope!("compile_fxc");
-    let mut compile_flags = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
-    if device
-        .shared
-        .private_caps
-        .instance_flags
-        .contains(wgt::InstanceFlags::DEBUG)
-    {
-        compile_flags |= Fxc::D3DCOMPILE_DEBUG | Fxc::D3DCOMPILE_SKIP_OPTIMIZATION;
-    }
+    let compile_flags = fxc_flags(device);
 
     let mut shader_data = None;
     let mut error = None;

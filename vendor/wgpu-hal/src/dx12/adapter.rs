@@ -1070,18 +1070,42 @@ impl crate::Adapter for super::Adapter {
         limits: &wgt::Limits,
         memory_hints: &wgt::MemoryHints,
     ) -> Result<crate::OpenDevice<super::Api>, crate::DeviceError> {
-        let queue: Direct3D12::ID3D12CommandQueue = {
-            profiling::scope!("ID3D12Device::CreateCommandQueue");
-            unsafe {
-                self.device
-                    .CreateCommandQueue(&Direct3D12::D3D12_COMMAND_QUEUE_DESC {
-                        Type: Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
-                        Priority: Direct3D12::D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
-                        Flags: Direct3D12::D3D12_COMMAND_QUEUE_FLAG_NONE,
-                        NodeMask: 0,
-                    })
+        // stencil patch: WARP (the software adapter) runs a frame's work on
+        // the CPU, which on a slow virtual machine can outlast the system's
+        // GPU timeout; the device was then removed seconds after the first
+        // frames. Its queue goes without the timeout where WARP takes it.
+        let software = unsafe { self.raw.GetDesc1() }.is_ok_and(|desc| {
+            Dxgi::DXGI_ADAPTER_FLAG(desc.Flags as i32).contains(Dxgi::DXGI_ADAPTER_FLAG_SOFTWARE)
+        });
+        let queue_desc = |flags| Direct3D12::D3D12_COMMAND_QUEUE_DESC {
+            Type: Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
+            Priority: Direct3D12::D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+            Flags: flags,
+            NodeMask: 0,
+        };
+        let untimed = software
+            .then(|| {
+                profiling::scope!("ID3D12Device::CreateCommandQueue");
+                let queue: windows::core::Result<Direct3D12::ID3D12CommandQueue> = unsafe {
+                    self.device.CreateCommandQueue(&queue_desc(
+                        Direct3D12::D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT,
+                    ))
+                };
+                queue
+                    .inspect_err(|e| log::warn!("WARP queue without GPU timeout failed: {e}"))
+                    .ok()
+            })
+            .flatten();
+        let queue: Direct3D12::ID3D12CommandQueue = match untimed {
+            Some(queue) => queue,
+            None => {
+                profiling::scope!("ID3D12Device::CreateCommandQueue");
+                unsafe {
+                    self.device
+                        .CreateCommandQueue(&queue_desc(Direct3D12::D3D12_COMMAND_QUEUE_FLAG_NONE))
+                }
+                .into_device_result("Queue creation")?
             }
-            .into_device_result("Queue creation")?
         };
 
         let device = super::Device::new(

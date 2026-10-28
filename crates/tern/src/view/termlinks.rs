@@ -495,7 +495,7 @@ fn find(app: &mut Tern) -> Option<Over> {
 		} else {
 			Path::new("~")
 		};
-		pathlink::resolve(&mut t.path, &links.written, &pane.cwd, home);
+		pathlink::resolve_in(&mut t.path, host, &links.written, &pane.cwd, home);
 		let cells = &links.row.cells;
 		*t = Target {
 			on: true,

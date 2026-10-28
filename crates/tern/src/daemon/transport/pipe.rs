@@ -348,9 +348,17 @@ unsafe impl Send for Security {}
 
 impl Security {
 	/// A protected DACL with one entry: everything for `user`; nobody else
-	/// (no administrators, no system) may open the pipe.
+	/// (no administrators, no system) may open the pipe. An elevated
+	/// daemon's pipe is labeled high integrity besides: the user's
+	/// unelevated programs may not write to it, which would run theirs with
+	/// the administrator's rights.
 	fn for_user(user: &User) -> io::Result<Self> {
-		let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{})", user.sid_string()?)));
+		let label = if super::sid::elevated() {
+			"S:(ML;;NW;;;HI)"
+		} else {
+			""
+		};
+		let sddl = wide(OsStr::new(&format!("D:P(A;;GA;;;{}){label}", user.sid_string()?)));
 		let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
 		// SAFETY: a NUL-terminated SDDL string and an out-parameter the call
 		// allocates with LocalAlloc.

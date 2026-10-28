@@ -589,6 +589,31 @@ fn the_caret_keeps_its_lines_height_along_mixed_inline_content() {
 	}
 }
 
+#[test]
+fn the_marked_text_shows_at_the_caret_under_a_zoom() {
+	// Tern zooms its file panes with the font size: the composition still
+	// draws on the caret's line, as tall as the text there.
+	for zoom in ["1", "1.5"] {
+		let mut app = app("Some words here.\n\nA second paragraph.\n");
+		let root = app.md().root();
+		app.ui.set_style(root, format!("zoom:{zoom}"));
+		frame(&mut app, 16.0);
+		goto(&mut app, 5);
+		frame(&mut app, 24.0);
+		app.send(InputEvent::Preedit { text: "ceshi".into(), cursor: None });
+		frame(&mut app, 32.0);
+		let (md, ui, _) = app.parts();
+		let pos = md.editor.preedit().expect("composing").pos;
+		let at = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
+		let el = md.preedit_el.expect("the marked text shows");
+		let r = paint::client_rect(ui, el);
+		assert!(
+			(r.x - at.x).abs() < 0.5 && (r.y - at.y).abs() < 0.5 && (r.h - at.h).abs() < 0.5,
+			"zoom {zoom}: the marked text at {r:?}, the caret at {at:?}"
+		);
+	}
+}
+
 /// Every caret position on `text`'s lines (one paragraph) has the y and
 /// height of the visual line it is on.
 fn line_carets_agree(app: &mut App, text: &str, style: Option<&str>) {

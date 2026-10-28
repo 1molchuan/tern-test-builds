@@ -216,7 +216,9 @@ impl Daemon {
 				typed: None,
 				plugin: None,
 				inbox: None,
-				running: None,
+				// Its shell still runs that command; a later restore runs it
+				// again.
+				running: saved.command.map(|line| (line, Instant::now())),
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,

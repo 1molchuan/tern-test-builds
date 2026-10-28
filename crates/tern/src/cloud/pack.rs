@@ -97,8 +97,7 @@ pub fn run(dir: &Path) -> ExitCode {
 /// `back.json`.
 pub fn execute(dir: &Path) -> Result<Back, String> {
 	execute_with(dir, &crate::session::home_dir(), || {
-		stencil_login::omp::command()
-			.ok_or_else(|| String::from("omp isn't installed on this machine"))
+		crate::omp::command().ok_or_else(|| String::from("omp isn't installed on this machine"))
 	})
 }
 

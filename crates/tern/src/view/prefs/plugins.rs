@@ -29,16 +29,22 @@ const fn rank(status: &Status) -> u8 {
 }
 
 /// This machine's plugins as both contexts see them: `host`'s catalog
-/// entries and `window`'s by id, each with the worse status of the two,
-/// sorted by id.
+/// entries and `window`'s by id, each with the worse status of the two and
+/// the hooks either has paused, sorted by id.
 pub(super) fn merge(host: &[Entry], window: &[Entry]) -> Vec<Entry> {
 	let mut merged: Vec<Entry> = host.to_vec();
 	for entry in window {
 		match merged.iter_mut().find(|e| e.id == entry.id) {
-			Some(have) if rank(&entry.status) > rank(&have.status) => {
-				have.status = entry.status.clone();
+			Some(have) => {
+				if rank(&entry.status) > rank(&have.status) {
+					have.status = entry.status.clone();
+				}
+				for hook in &entry.paused {
+					if !have.paused.contains(hook) {
+						have.paused.push(hook.clone());
+					}
+				}
 			},
-			Some(_) => {},
 			None => merged.push(entry.clone()),
 		}
 	}
@@ -66,7 +72,10 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 		format!("{} · {}", entry.version, entry.id)
 	};
 	let ctl = row(app, sec, &entry.name, &hint);
-	let (tone, text) = badge(&entry.status);
+	let (tone, mut text) = badge(&entry.status);
+	if entry.status == Status::Ready && !entry.paused.is_empty() {
+		text = format!("Ready · paused: {}", entry.paused.join(", "));
+	}
 	let ui = &mut app.ui;
 	let b = ui!(ui, ctl => <span class="tn-pf-badge">{text}</span>).root;
 	if !tone.is_empty() {

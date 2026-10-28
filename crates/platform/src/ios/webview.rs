@@ -26,7 +26,7 @@ use objc2::{
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSError, NSString, NSURL};
+use objc2_foundation::{NSArray, NSError, NSString, NSURL};
 use objc2_quartz_core::{
 	CACornerMask, CALayer, CAShapeLayer, CATransaction, CATransform3D, CATransform3DIdentity,
 };
@@ -451,21 +451,32 @@ impl WebView {
 		}
 	}
 
-	/// Gives it keyboard focus, or hands focus back to the app's view.
+	/// Gives it keyboard focus, or hands focus back to the app's view while
+	/// the page holds it (its content view, a subview, is first responder:
+	/// the web view itself never is).
 	fn focus(&self, on: bool) {
-		// SAFETY: `isFirstResponder`, `becomeFirstResponder` and
-		// `resignFirstResponder` take nothing and return a BOOL.
-		unsafe {
-			if on {
-				let _: bool = msg_send![self, becomeFirstResponder];
-			} else {
-				let first: bool = msg_send![self, isFirstResponder];
-				if first && let Some(view) = self.ivars().view.load() {
-					let _: bool = msg_send![&*view, becomeFirstResponder];
-				}
-			}
+		if on {
+			// SAFETY: `becomeFirstResponder` takes nothing and returns a BOOL.
+			let _: bool = unsafe { msg_send![self, becomeFirstResponder] };
+		} else if holds_first_responder(self)
+			&& let Some(view) = self.ivars().view.load()
+		{
+			// SAFETY: as above.
+			let _: bool = unsafe { msg_send![&*view, becomeFirstResponder] };
 		}
 	}
+}
+
+/// Whether `view` or a view inside it is first responder.
+fn holds_first_responder(view: &UIView) -> bool {
+	// SAFETY: `isFirstResponder` takes nothing and returns a BOOL;
+	// `subviews` returns the view's subviews.
+	let (first, subviews) = unsafe {
+		let first: bool = msg_send![view, isFirstResponder];
+		let subviews: Retained<NSArray<UIView>> = msg_send![view, subviews];
+		(first, subviews)
+	};
+	first || subviews.iter().any(|sub| holds_first_responder(&sub))
 }
 
 /// `rect` in the view's coordinates.

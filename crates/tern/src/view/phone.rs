@@ -97,6 +97,12 @@ const SUB_MS: f64 = 1600.0;
 /// How fast a released drag must move to settle the way it went, however far
 /// out the drawer is (px/ms).
 const FLING: f32 = 0.35;
+/// How far back (ms) a drag's moves give its speed as it lets go, as a
+/// `UIKit` pan's velocity does: a finger slowing in its last moves before it
+/// lifts still flings the drawer the way it went.
+const VELOCITY_MS: f64 = 100.0;
+/// The most moves a drag keeps for its speed (100 ms of a 120 Hz screen's).
+const RECENT: usize = 16;
 /// How far a press on the open drawer or the scrim travels sideways before
 /// it drags the drawer (px).
 const SLOP: f32 = 10.0;
@@ -119,6 +125,11 @@ pub struct Phone {
 	hello:    NodeId,
 	/// Whether it shows.
 	greets:   bool,
+	/// Its parts that say a host is on its way.
+	wait:     Wait,
+	/// The host it says is on its way (named), in place of how to connect
+	/// one.
+	waits:    Option<String>,
 	/// The drawer is open.
 	open:     bool,
 	/// Bumped as the drawer opens or closes, so a late hide leaves a newer
@@ -143,6 +154,18 @@ pub struct Phone {
 	quiet:    Option<TimerId>,
 	/// What the drawer last showed.
 	listed:   Option<Sheet>,
+}
+
+/// The welcome's parts that say a host is on its way (`.hl-wait`): while
+/// one connects, a session no host runs is only waiting for it.
+#[derive(Clone, Copy, Default)]
+struct Wait {
+	/// `.hl-wait`.
+	card:  NodeId,
+	/// Its title, which names the host.
+	title: NodeId,
+	/// The card on how to connect a computer, which it stands in for.
+	steps: NodeId,
 }
 
 /// The top bar's mounted parts.
@@ -201,17 +224,18 @@ struct Drawer {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// How far out the drawer was at the press (0 in, 1 out).
-	from:  f32,
+	from:   f32,
 	/// The pointer's x at the press (viewport px).
-	x0:    f32,
+	x0:     f32,
 	/// The drawer's width (px): a drag across it moves it all the way.
-	width: f32,
+	width:  f32,
 	/// How far out it is now.
-	at:    f32,
-	/// The pointer's last x and when (document ms).
-	last:  (f32, f64),
-	/// How fast it moves (px/ms, positive outward), smoothed.
-	speed: f32,
+	at:     f32,
+	/// The pointer's recent x positions and when (document ms), oldest
+	/// first: the ones up to [`VELOCITY_MS`] before the latest.
+	recent: [(f32, f64); RECENT],
+	/// How many of `recent` are set.
+	len:    usize,
 }
 
 /// Who the avatars show: the signed-in Stencil account (its picture once
@@ -397,12 +421,17 @@ pub fn mount(app: &mut Tern) {
 	};
 	let hello = ui!(ui, panel =>
 		<section class="tn-hello" aria-labelledby="tn-hello-t" hidden>
-			<div class="hl-card">
+			<div ref=wait class="hl-card hl-wait" role="status" hidden>
+				<span class="hl-ring" aria-hidden="true"><span class="hl-mark"><i:tern/></span></span>
+				<h1 ref=wait_t id="tn-hello-w" class="hl-t">"Connecting…"</h1>
+				<p class="hl-lead">"Your sessions show here as soon as it answers."</p>
+			</div>
+			<div ref=card class="hl-card">
 				<span class="hl-mark" aria-hidden="true"><i:tern/></span>
 				<h1 id="tn-hello-t" class="hl-t">"Connect your computer"</h1>
-				<p class="hl-lead">"Tern here runs the sessions on your Mac or PC."</p>
+				<p class="hl-lead">"Tern here runs the sessions on your Mac or Linux computer."</p>
 				<ol class="hl-steps">
-					<li><span class="hl-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
+					<li><span class="hl-n">"1"</span><span>"On your Mac or Linux computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
 					<li><span class="hl-n">"2"</span><span>{step}</span></li>
 				</ol>
 				<button ref=scan class="btn accent hl-add" on:click={|app: &mut Tern, _| {
@@ -420,6 +449,7 @@ pub fn mount(app: &mut Tern) {
 		</section>
 	);
 	ui.set_attr(hello.scan, "hidden", !stencil_platform::camera::SUPPORTED);
+	app.phone.wait = Wait { card: hello.wait, title: hello.wait_t, steps: hello.card };
 	let hello = hello.root;
 	app.phone.hello = hello;
 	app.phone.win = win;
@@ -528,6 +558,9 @@ pub fn apply(app: &mut Tern) {
 
 /// Shows the welcome while the current session waits for a host this device
 /// can't be ([`HOSTLESS`]): the session is this device's, which runs nothing.
+/// While a host is on its way ([`crate::session::Session::arriving`]: the
+/// one a relaunch reconnects to, or one just added) it says so, its sessions
+/// showing once it attaches, instead of how to connect a computer.
 fn sync_hello(app: &mut Tern) {
 	let greets = (HOSTLESS || app.phone.hostless)
 		&& app.session.current_host() == crate::session::hosts::LOCAL;
@@ -536,6 +569,31 @@ fn sync_hello(app: &mut Tern) {
 		let hello = app.phone.hello;
 		app.ui.set_attr(hello, "hidden", !greets);
 	}
+	let waits = app
+		.session
+		.arriving()
+		.filter(|_| greets)
+		.map(|h| h.name.clone());
+	if waits == app.phone.waits {
+		return;
+	}
+	let Wait { card, title, steps } = app.phone.wait;
+	let ui = &mut app.ui;
+	ui.set_attr(card, "hidden", waits.is_none());
+	ui.set_attr(steps, "hidden", waits.is_some());
+	ui.set_attr(
+		app.phone.hello,
+		"aria-labelledby",
+		if waits.is_some() {
+			"tn-hello-w"
+		} else {
+			"tn-hello-t"
+		},
+	);
+	if let Some(name) = &waits {
+		ui.set_text(title, &format!("Connecting to {name}…"));
+	}
+	app.phone.waits = waits;
 }
 
 /// Re-renders once the window crossed [`COMPACT`] (each frame: a rotation,
@@ -1099,8 +1157,9 @@ fn begin(app: &mut Tern, from: f32, ev: &Event) {
 		app.ui.add_class(node, "ph-drag");
 	}
 	let width = app.ui.rect(root).w.max(1.0);
-	app.phone.drag =
-		Some(Drag { from, x0: ev.x, width, at: from, last: (ev.x, ev.time), speed: 0.0 });
+	let mut drag = Drag { from, x0: ev.x, width, at: from, recent: [(0.0, 0.0); RECENT], len: 0 };
+	drag.sample(ev.x, ev.time);
+	app.phone.drag = Some(drag);
 }
 
 /// Moves the drawer with the pointer at `x` (document time `t`).
@@ -1109,12 +1168,7 @@ fn follow_drag(app: &mut Tern, x: f32, t: f64) {
 		return;
 	};
 	drag.at = (drag.from + (x - drag.x0) / drag.width).clamp(0.0, 1.0);
-	#[expect(clippy::cast_possible_truncation, reason = "a frame's milliseconds")]
-	let dt = (t - drag.last.1) as f32;
-	if dt > 0.0 {
-		drag.speed = drag.speed.mul_add(0.4, (x - drag.last.0) / dt * 0.6);
-		drag.last = (x, t);
-	}
+	drag.sample(x, t);
 	app.phone.drag = Some(drag);
 	let (at, width) = (drag.at, drag.width);
 	let [root, scrim, win] = moving(app);
@@ -1160,11 +1214,44 @@ impl Drag {
 	/// Whether letting go leaves the drawer open: the way it moved when
 	/// flung past [`FLING`], else whether it is at least half out.
 	fn settles_open(&self) -> bool {
-		if self.speed.abs() > FLING {
-			self.speed > 0.0
+		let speed = self.speed();
+		if speed.abs() > FLING {
+			speed > 0.0
 		} else {
 			self.at >= 0.5
 		}
+	}
+
+	/// Records the pointer at `x` at document time `t`, forgetting the moves
+	/// more than [`VELOCITY_MS`] before it (and the oldest past [`RECENT`]).
+	fn sample(&mut self, x: f32, t: f64) {
+		if self.len > 0 && self.recent[self.len - 1].1 >= t {
+			self.recent[self.len - 1] = (x, t);
+		} else if self.len < RECENT {
+			self.recent[self.len] = (x, t);
+			self.len += 1;
+		} else {
+			self.recent.rotate_left(1);
+			self.recent[RECENT - 1] = (x, t);
+		}
+		let stale = self.recent[..self.len]
+			.iter()
+			.take_while(|&&(_, at)| t - at > VELOCITY_MS)
+			.count();
+		self.recent.copy_within(stale..self.len, 0);
+		self.len -= stale;
+	}
+
+	/// How fast it moves (px/ms, positive outward): its travel over the last
+	/// [`VELOCITY_MS`], none under a millisecond of it.
+	fn speed(&self) -> f32 {
+		let moves = &self.recent[..self.len];
+		let (Some(&(x0, t0)), Some(&(x1, t1))) = (moves.first(), moves.last()) else {
+			return 0.0;
+		};
+		#[expect(clippy::cast_possible_truncation, reason = "a drag's milliseconds")]
+		let dt = (t1 - t0) as f32;
+		if dt < 1.0 { 0.0 } else { (x1 - x0) / dt }
 	}
 }
 
@@ -1197,6 +1284,7 @@ pub fn state(app: &Tern) -> Value {
 		"client": client(app),
 		"drawer": app.phone.open,
 		"hello": app.phone.greets,
+		"connecting": app.phone.waits,
 	})
 }
 
@@ -1232,14 +1320,42 @@ impl Script {
 mod tests {
 	use super::*;
 
+	/// A drag at rest at `at` (how far out), from the pointer at 0 at time 0.
+	fn drag(at: f32) -> Drag {
+		let mut drag =
+			Drag { from: 0.0, x0: 0.0, width: 300.0, at, recent: [(0.0, 0.0); RECENT], len: 0 };
+		drag.sample(0.0, 0.0);
+		drag
+	}
+
 	#[test]
 	fn a_flick_wins_over_how_far_the_drawer_is_out() {
 		let settles = |at: f32, speed: f32| {
-			Drag { from: 0.0, x0: 0.0, width: 300.0, at, last: (0.0, 0.0), speed }.settles_open()
+			let mut drag = drag(at);
+			drag.sample(speed * 10.0, 10.0);
+			drag.settles_open()
 		};
 		assert!(settles(0.2, FLING * 2.0), "a quick pull opens it from barely out");
 		assert!(!settles(0.9, -FLING * 2.0), "a quick push closes it from nearly out");
 		assert!(settles(0.5, 0.1), "a slow drag half out stays out");
 		assert!(!settles(0.45, FLING * 0.9), "short of a flick, where it is decides");
+	}
+
+	/// A pull from the edge that slows in its last moves before the finger
+	/// lifts flings by how fast it went over the last 100 ms; a finger that
+	/// rested longer than that lifts without a flick.
+	#[test]
+	fn a_pull_slowing_as_it_lifts_still_flings() {
+		let mut pull = drag(0.0);
+		let (mut x, mut t) = (0.0, 0.0);
+		for step in [7.0; 10].into_iter().chain([1.0; 4]) {
+			x += step;
+			t += 8.0;
+			pull.sample(x, t);
+		}
+		pull.at = x / 320.0;
+		assert!(pull.settles_open(), "74 px in 112 ms, the last 32 ms slow, open it");
+		pull.sample(x, t + 150.0);
+		assert!(!pull.settles_open(), "resting before the lift, where it is decides");
 	}
 }

@@ -270,11 +270,12 @@
 	}
 }
 
+/* centered on the first text line, never above it: the line clips (the fold) */
 [data-role='omp.composer.mode'] {
 	flex: none;
 	gap: 4px;
 	height: 20px;
-	margin-top: calc((var(--sf-lh) - 20px) / 2);
+	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
 	padding: 0 8px;
 	border-radius: 999px;
 	font: 500 11.5px/1 var(--mono);
@@ -404,7 +405,7 @@
 /* vim: NORMAL in accent, VISUAL in warning, INSERT hidden; block caret outside insert */
 .sf-col[data-role^='omp.editor'] .sf-ed-mode {
 	height: 20px;
-	margin-top: calc((var(--sf-lh) - 20px) / 2);
+	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
 	font: 550 10.5px/1 var(--mono);
 	letter-spacing: 0.02em;
 }

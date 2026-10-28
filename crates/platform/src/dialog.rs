@@ -159,6 +159,9 @@ pub enum DialogResult {
 		/// The checkbox state (false without one).
 		checked: bool,
 	},
+	/// No [`MessageBox`] could be shown (Linux without `zenity` or
+	/// `kdialog`): nobody saw it, so nobody answered.
+	Unshown,
 }
 
 /// A programmatic response to a native dialog, delivered by its normal

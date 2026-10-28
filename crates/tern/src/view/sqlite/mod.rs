@@ -3547,7 +3547,8 @@ pub fn block_of(session: &Session, id: u64) -> Option<&SqliteBlock> {
 	session.pane(id).and_then(Pane::sqlite)
 }
 
-/// Bits of an editor id holding the block (the slot sits above them).
+/// Bits of an editor id holding the block's index
+/// ([`crate::view::editor_block_index`]; the slot sits above them).
 const CODE_BLOCK_BITS: u32 = 40;
 
 /// Bits of an editor id holding the slot (above the block's).
@@ -3558,12 +3559,13 @@ const CODE_SLOT_BITS: u32 = 22;
 /// The slot is an SQL tab's key,
 /// or [`cell::SLOT`]: the `EditorHost` callbacks carry only an id, so
 /// the SQLite block's editors get ids of their own, the top two bits `10`
-/// (pane ids never reach them; `11` is a notebook cell's,
-/// `crate::view::notebook::code_id`).
+/// (`11` is a notebook cell's, `crate::view::notebook::code_id`), naming
+/// the block by its index ([`crate::view::editor_block_index`]): its pane
+/// id may not fit.
 pub fn code_id(block: u64, slot: u32) -> u64 {
 	(0b10 << 62)
 		| ((u64::from(slot) & ((1 << CODE_SLOT_BITS) - 1)) << CODE_BLOCK_BITS)
-		| (block & ((1 << CODE_BLOCK_BITS) - 1))
+		| (crate::view::editor_block_index(block) & ((1 << CODE_BLOCK_BITS) - 1))
 }
 
 /// The block and slot editor id `id` stands for ([`code_id`]); `None`
@@ -3573,7 +3575,7 @@ pub fn code_of(id: u64) -> Option<(u64, u32)> {
 		return None;
 	}
 	let slot = u32::try_from((id >> CODE_BLOCK_BITS) & ((1 << CODE_SLOT_BITS) - 1)).ok()?;
-	Some((id & ((1 << CODE_BLOCK_BITS) - 1), slot))
+	Some((crate::view::editor_block(id & ((1 << CODE_BLOCK_BITS) - 1))?, slot))
 }
 
 /// The code view editor id `id` names, with its document

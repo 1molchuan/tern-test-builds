@@ -1,0 +1,13 @@
+# The iPhone app after a scanned Connect from mobile code was refused: the toast says the computer
+# refused it and what to do, its title over the advice, both wrapping at a phone's width in the
+# body face. Then the same at a large font size, which scales the toast.
+size 390 844 3
+phone
+phone no-host
+home-indicator 34
+ready
+remote pair-refused you@studio
+shot phone-pair-refused
+font 20
+remote pair-refused you@studio-2
+shot phone-pair-refused-large

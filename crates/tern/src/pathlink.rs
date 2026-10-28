@@ -3,7 +3,9 @@
 //! Where a path points ([`resolve`]), the path a link target names
 //! ([`linked`]) and whether a path exists ([`Exists`], read off the UI
 //! thread). The grammar that finds paths in text is
-//! [`stencil_termview::pathlink`].
+//! [`stencil_termview::pathlink`]. On a Windows client a pane on this
+//! machine may run WSL, whose programs write Linux paths: those name the
+//! WSL file system ([`resolve_in`], [`wsl`]).
 //!
 //! Existence on this machine is one worker thread's job; a path on another
 //! machine (a remote host's pane) is asked of that host's file hub through
@@ -46,6 +48,124 @@ pub fn resolve(into: &mut PathBuf, path: &str, cwd: &Path, home: &Path) {
 			Component::CurDir => {},
 			Component::ParentDir => up(into),
 			other => into.push(other),
+		}
+	}
+}
+
+/// [`resolve`] for a pane on `host`.
+///
+/// On Windows, in a pane on this machine, a path rooted with no drive
+/// (`/home/me/x.rs`, as a program in WSL writes it), or one relative to
+/// such a directory (a WSL shell's OSC 7), names a file WSL keeps ([`wsl`]).
+pub fn resolve_in(into: &mut PathBuf, host: HostId, path: &str, cwd: &Path, home: &Path) {
+	#[cfg(windows)]
+	if hosts::on_this_machine(host) {
+		if let Some(native) = wsl(Path::new(path)) {
+			resolve(into, &native.to_string_lossy(), cwd, home);
+			return;
+		}
+		if let Some(cwd) = wsl(cwd) {
+			resolve(into, path, &cwd, home);
+			return;
+		}
+	}
+	#[cfg(not(windows))]
+	let _ = host;
+	resolve(into, path, cwd, home);
+}
+
+/// Where Windows reaches `path`, a Linux path a program in WSL wrote (rooted,
+/// with no drive): `/mnt/c/x` (WSL's mount of drive C:) and `/c/x` (Git
+/// Bash's) are `C:\x`, anything else is in the default WSL distribution
+/// (`\\wsl.localhost\Ubuntu\home\me\x`). `None` for a path with a drive or a
+/// server, or a Linux path with no WSL distribution to hold it.
+#[cfg(windows)]
+pub fn wsl(path: &Path) -> Option<PathBuf> {
+	static DISTRO: std::sync::LazyLock<Option<String>> =
+		std::sync::LazyLock::new(lxss::default_distro);
+	linux_native(path.to_str()?, DISTRO.as_deref()).map(PathBuf::from)
+}
+
+/// [`wsl`]'s Windows path for `path` (`/` or `\` separated), with `distro`
+/// the default WSL distribution.
+#[cfg(any(windows, test))]
+fn linux_native(path: &str, distro: Option<&str>) -> Option<String> {
+	let sep = |c: char| c == '/' || c == '\\';
+	let rest = path.strip_prefix(sep).filter(|r| !r.starts_with(sep))?;
+	let drive = |name: &str| name.len() == 1 && name.as_bytes()[0].is_ascii_alphabetic();
+	let (first, after) = rest.split_once(sep).unwrap_or((rest, ""));
+	let (second, below) = after.split_once(sep).unwrap_or((after, ""));
+	let (mut out, names) = if first == "mnt" && drive(second) {
+		(format!("{}:", second.to_ascii_uppercase()), below)
+	} else if drive(first) {
+		(format!("{}:", first.to_ascii_uppercase()), after)
+	} else {
+		(format!(r"\\wsl.localhost\{}", distro?), rest)
+	};
+	for name in names.split(sep).filter(|n| !n.is_empty()) {
+		out.push('\\');
+		out.push_str(name);
+	}
+	if out.ends_with(':') {
+		out.push('\\');
+	}
+	Some(out)
+}
+
+/// The WSL distributions registered for the user.
+#[cfg(windows)]
+mod lxss {
+	use std::ptr;
+
+	use windows_sys::Win32::{
+		Foundation::ERROR_MORE_DATA,
+		System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW},
+	};
+
+	/// The key WSL registers them under, one subkey (`{GUID}`) each.
+	const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+
+	/// The default distribution's name (`wsl.exe` with no `-d` starts it);
+	/// `None` without WSL or a distribution.
+	pub(super) fn default_distro() -> Option<String> {
+		let id = text(LXSS, "DefaultDistribution")?;
+		text(&format!(r"{LXSS}\{id}"), "DistributionName").filter(|name| !name.is_empty())
+	}
+
+	/// String value `name` of the current user's key `key`; `None` when
+	/// absent or unreadable.
+	fn text(key: &str, name: &str) -> Option<String> {
+		let wide = |s: &str| {
+			s.encode_utf16()
+				.chain(std::iter::once(0))
+				.collect::<Vec<u16>>()
+		};
+		let (key, name) = (wide(key), wide(name));
+		let mut buf: Vec<u16> = vec![0; 128];
+		loop {
+			let mut size = u32::try_from(buf.len() * 2).ok()?;
+			// SAFETY: both strings are NUL-terminated; `buf` holds `size`
+			// bytes.
+			let status = unsafe {
+				RegGetValueW(
+					HKEY_CURRENT_USER,
+					key.as_ptr(),
+					name.as_ptr(),
+					RRF_RT_REG_SZ,
+					ptr::null_mut(),
+					buf.as_mut_ptr().cast(),
+					&mut size,
+				)
+			};
+			match status {
+				0 => {
+					buf.truncate(size as usize / 2);
+					let text = String::from_utf16_lossy(&buf);
+					return Some(text.trim_end_matches('\0').to_owned());
+				},
+				ERROR_MORE_DATA => buf.resize((size as usize).div_ceil(2), 0),
+				_ => return None,
+			}
 		}
 	}
 }
@@ -283,6 +403,28 @@ mod tests {
 		// This machine's home is a real directory.
 		resolve(&mut out, "~/../file", cwd, home);
 		assert_eq!(out, Path::new("/home/file"));
+	}
+
+	#[test]
+	fn wsl_paths_name_the_distributions_files_and_its_drive_mounts() {
+		let win = |path: &str| linux_native(path, Some("Ubuntu"));
+		assert_eq!(win("/home/me/x.rs").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\me\x.rs"));
+		// A WSL shell's directory as a Windows client reads its OSC 7.
+		assert_eq!(win(r"\home\me\proj").as_deref(), Some(r"\\wsl.localhost\Ubuntu\home\me\proj"));
+		assert_eq!(win("/").as_deref(), Some(r"\\wsl.localhost\Ubuntu"));
+		assert_eq!(win("/mnt/c/Users/me/a b.md").as_deref(), Some(r"C:\Users\me\a b.md"));
+		assert_eq!(win("/mnt/d").as_deref(), Some(r"D:\"));
+		assert_eq!(win("/c/Users/me").as_deref(), Some(r"C:\Users\me"));
+		assert_eq!(win("/mnt/data/x").as_deref(), Some(r"\\wsl.localhost\Ubuntu\mnt\data\x"));
+		// Windows paths and relative ones are not Linux paths.
+		for path in
+			[r"C:\Users\me", "C:/x", r"\\server\share\x", "//server/share", "src/a.rs", "~/x", ""]
+		{
+			assert_eq!(win(path), None, "{path}");
+		}
+		// Without WSL only the drives are reached.
+		assert_eq!(linux_native("/home/me/x.rs", None), None);
+		assert_eq!(linux_native("/mnt/c/x", None).as_deref(), Some(r"C:\x"));
 	}
 
 	#[test]

@@ -19,8 +19,9 @@
 //!   output the same way: the last `height` rows are the new grid, the rest is
 //!   the new scrollback, and if fewer than `height` rows come out the grid is
 //!   padded with blank rows at the bottom (the reflow drops the blank rows
-//!   below the content, [`content_end`]). The rows come out always `cols` cells
-//!   wide.
+//!   below the content, [`content_end`]). The rows come out at most `cols`
+//!   cells wide, ending at their last copied cell: pad the grid's to the full
+//!   width ([`Line::pad`]); the scrollback keeps rows trimmed anyway.
 //! * Then clamp every tracked point: rows to the new height (a row equal to the
 //!   result length means the point was below the content), columns to `cols -
 //!   1`.
@@ -142,10 +143,44 @@ impl<'a, O: Output> Reflow<'a, O> {
 		// Where this row's text starts: tracked points of rows that place
 		// nothing (blank lines) anchor here.
 		let anchor = (rewrap.out.len(), rewrap.row.cells().len());
+		if newline
+			&& !source.wrapped
+			&& x_limit <= cols
+			&& source.cells()[..x_limit]
+				.iter()
+				.all(|cell| cell.multicell().is_none())
+		{
+			// A logical line of one row that fits comes out as it went in
+			// (most of a scrollback): the row moves whole, its trailing
+			// blanks dropped, and its tracked points keep their columns.
+			source.truncate(x_limit);
+			rewrap.row = source;
+			rewrap.assign_rest(row, anchor);
+			rewrap.pending = Prompt::None;
+			return;
+		}
+		if newline {
+			// Filled cell by cell from here: room for a whole row at once.
+			rewrap.row = Line::from_cells(Vec::with_capacity(cols));
+		}
 		let mut src = 0;
 		while src < x_limit {
 			if rewrap.row.cells().len() == cols {
 				rewrap.next_row(true);
+			}
+			// Narrow cells go a run at a time, as far as the row has room.
+			let room = (cols - rewrap.row.cells().len()).min(x_limit - src);
+			let run = source.cells()[src..src + room]
+				.iter()
+				.take_while(|cell| cell.width() != Width::Wide && cell.multicell().is_none())
+				.count();
+			if run > 0 {
+				rewrap.assign(row, src, run, x_limit);
+				rewrap
+					.row
+					.extend_cells(&source.cells()[src..src + run], &source);
+				src += run;
+				continue;
 			}
 			let width = unit_width(source.cells(), src);
 			if width == 0 {
@@ -172,9 +207,9 @@ impl<'a, O: Output> Reflow<'a, O> {
 				rewrap.next_row(true);
 			}
 			rewrap.assign(row, src, width, x_limit);
-			for &cell in &source.cells()[src..src + width] {
-				rewrap.row.push_cell(cell, &source);
-			}
+			rewrap
+				.row
+				.extend_cells(&source.cells()[src..src + width], &source);
 			src += width;
 		}
 		rewrap.assign_rest(row, anchor);
@@ -313,7 +348,7 @@ impl<'a, O: Output> Rewrap<'a, O> {
 		Self {
 			cols,
 			out,
-			row: Line::from_cells(Vec::with_capacity(cols)),
+			row: Line::default(),
 			started: false,
 			mark: Prompt::None,
 			pending: Prompt::None,
@@ -350,12 +385,17 @@ impl<'a, O: Output> Rewrap<'a, O> {
 		}
 	}
 
-	/// Takes the row being filled, padded to the full width, and leaves an
-	/// empty one to continue in.
+	/// Takes the row being filled and leaves an empty one to continue in:
+	/// with a buffer when `continued` (the rest of the logical line fills it
+	/// cell by cell), without one otherwise (the next source row may move in
+	/// whole, see [`Reflow::push`]).
 	fn take_row(&mut self, continued: bool) -> Line {
-		self.row.cells_mut().resize(self.cols, Cell::default());
-		let mut line =
-			std::mem::replace(&mut self.row, Line::from_cells(Vec::with_capacity(self.cols)));
+		let next = if continued {
+			Line::from_cells(Vec::with_capacity(self.cols))
+		} else {
+			Line::default()
+		};
+		let mut line = std::mem::replace(&mut self.row, next);
 		line.wrapped = continued;
 		line.prompt = self.mark;
 		line.surface = self.surface;
@@ -432,14 +472,21 @@ mod tests {
 		}
 	}
 
-	/// `lines` rewrapped whole.
+	/// `lines` rewrapped whole, every row then padded to the full width as
+	/// the screen pads its grid's.
 	fn reflow(lines: Vec<Line>, cols: usize, track: &mut [(usize, usize)]) -> Vec<Line> {
 		let end = content_end(content_rows(lines.iter()), track, |row| lines.get(row));
+		let cols = cols.max(1);
 		let mut reflow = Reflow::new(Vec::new(), cols, track, end);
 		for line in lines {
 			reflow.push(line);
 		}
-		reflow.finish()
+		let mut out = reflow.finish();
+		for line in &mut out {
+			assert!(line.cells().len() <= cols, "a row wider than the grid");
+			line.pad(cols);
+		}
+		out
 	}
 
 	/// The cells of `text`; `世` is two columns wide like any CJK ideograph.
@@ -522,7 +569,6 @@ mod tests {
 		assert_eq!(rows(&narrow), layout(PARA, 6).iter().map(row_text).collect::<Vec<_>>());
 		assert!(narrow[..narrow.len() - 1].iter().all(|line| line.wrapped));
 		assert!(!narrow[narrow.len() - 1].wrapped);
-		assert!(narrow.iter().all(|line| line.cells().len() == 6));
 
 		let back = reflow(narrow, 10, &mut []);
 		assert_eq!(rows(&back), layout(PARA, 10).iter().map(row_text).collect::<Vec<_>>());
@@ -670,7 +716,6 @@ mod tests {
 		let lines = vec![row("a", 4, false), blank(), row("b", 4, false), blank(), blank()];
 		let out = reflow(lines, 4, &mut []);
 		assert_eq!(rows(&out), ["a", "", "b"]);
-		assert!(out.iter().all(|line| line.cells().len() == 4));
 		assert!(out.iter().all(|line| !line.wrapped));
 	}
 
@@ -736,7 +781,6 @@ mod tests {
 	fn a_zero_width_grid_still_produces_rows() {
 		let out = reflow(vec![row("ab", 2, false)], 0, &mut []);
 		assert_eq!(out.len(), 2);
-		assert!(out.iter().all(|line| line.cells().len() == 1));
 		assert!(out[0].wrapped && !out[1].wrapped);
 	}
 

@@ -6,13 +6,13 @@
 //!   service: the login keychain, Credential Manager, the Secret Service;
 //!   unsupported on the web), falling back to one `0600` file per account under
 //!   `<state dir>/<app name>/secrets` whenever the system's store fails (no
-//!   Secret Service or `secret-tool` on Linux, a locked keychain the user would
-//!   not unlock, a secret too large for Credential Manager), so a secret is
-//!   never lost to a missing keyring, and a deletion the failing system missed
-//!   never brings its stale copy back once the system answers again; reading a
-//!   secret the system holds but keeps locked ([`HostError::Locked`]) fails
-//!   rather than finding nothing, while other failures of the system read as
-//!   nothing (without a keyring the files hold everything);
+//!   Secret Service on Linux, a locked keychain the user would not unlock, a
+//!   secret too large for Credential Manager), so a secret is never lost to a
+//!   missing keyring, and a deletion the failing system missed never brings its
+//!   stale copy back once the system answers again; reading a secret the system
+//!   holds but keeps locked ([`HostError::Locked`]) fails rather than finding
+//!   nothing, while other failures of the system read as nothing (without a
+//!   keyring the files hold everything);
 //! - a window of a development build the system cannot recognize across
 //!   rebuilds (ad-hoc signed or unsigned on macOS, see
 //!   [`stencil_platform::secrets::stable_identity`]): the same files under

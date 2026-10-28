@@ -9,11 +9,11 @@
 //! - Windows: Credential Manager (generic credentials, target
 //!   `<service>/<account>`); [`encrypt`] uses DPAPI (`CryptProtectData`, bound
 //!   to the user).
-//! - Linux: the Secret Service (GNOME Keyring, `KWallet`) through `secret-tool`
-//!   (items with `service` and `account` attributes); [`encrypt`] as on macOS,
-//!   its key kept in the Secret Service; [`HostError::Unsupported`] without
-//!   `secret-tool`; a Secret Service that does not answer within 15 seconds
-//!   fails that call and every later one in the process (once it answered, an
+//! - Linux: the Secret Service (GNOME Keyring, `KWallet`) over the D-Bus
+//!   session bus (items with `service` and `account` attributes); [`encrypt`]
+//!   as on macOS, its key kept in the Secret Service; [`HostError::Failed`]
+//!   without a Secret Service on the bus; a Secret Service that does not answer
+//!   within 15 seconds fails that call and every later one in the process (an
 //!   unlock prompt gets two minutes).
 //! - The web: [`HostError::Unsupported`] (browsers offer no synchronous secret
 //!   store).

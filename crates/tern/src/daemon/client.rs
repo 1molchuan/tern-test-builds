@@ -115,7 +115,8 @@ pub enum Restart {
 	/// It became this build in place: every program runs on.
 	HandedOver,
 	/// It stopped and this build's daemon restored what it saved: the
-	/// programs started again (agent panes resuming their omp sessions).
+	/// programs started again (agent panes resuming their omp sessions,
+	/// agents and editors running again, the rest as shells).
 	Restored,
 }
 
@@ -287,8 +288,14 @@ pub enum Update {
 		/// The connection it came over ([`Client::conn_id`]).
 		conn: u64,
 	},
-	/// The daemon's plugin catalog (JSON) after a reload.
-	Plugins(String),
+	/// The daemon's plugin catalog (JSON) after a reload of `plugin` (empty:
+	/// all of them).
+	Plugins {
+		/// The catalog.
+		catalog: String,
+		/// The one plugin reloaded (empty: all).
+		plugin:  String,
+	},
 	/// A lens block's native view after a block event
 	/// ([`Client::block_event`]).
 	LensView {
@@ -374,6 +381,10 @@ pub(super) trait Transport: Send + Sync {
 	/// [`LinkState::Reconnecting`] try a fresh connection now; nothing for a
 	/// local socket.
 	fn reconnect(&self) {}
+	/// The app came back to the front: a network link makes sure its
+	/// connection still answers, connecting afresh soon when it does not;
+	/// nothing for a local socket.
+	fn check(&self) {}
 }
 
 /// The local daemon's socket (a named pipe on Windows).
@@ -1711,7 +1722,7 @@ impl Shared {
 			| Update::Resync { .. }
 			| Update::BrowserCall { .. }
 			| Update::ControlCall { .. }
-			| Update::Plugins(_)
+			| Update::Plugins { .. }
 			| Update::LensView { .. }
 			| Update::Effects(_)
 			| Update::Prompt { .. }
@@ -1887,7 +1898,9 @@ impl Shared {
 				self.prompts.lock().entry(pane).or_default().config = Some(config);
 				self.push(Update::Prompt { pane });
 			},
-			Reply::Plugins { id: 0, catalog } => self.push(Update::Plugins(catalog)),
+			Reply::Plugins { id: 0, catalog, plugin } => {
+				self.push(Update::Plugins { catalog, plugin });
+			},
 			Reply::Inspect { id, .. }
 			| Reply::Process { id, .. }
 			| Reply::Put { id, .. }
@@ -2321,7 +2334,8 @@ impl Client {
 	/// `socket` in its place ([`start_daemon`]), then attaches as a window of
 	/// key `window`, taking it as `attach` says. The old daemon's programs
 	/// end; the new one restores what it saved: agent panes resume their omp
-	/// sessions, the rest come back as shells under their scrollback. On
+	/// sessions, agents and editors start again, the rest come back as
+	/// shells under their scrollback. On
 	/// Unix the old daemon saves once more
 	/// as SIGTERM stops it; on Windows `TerminateProcess` leaves its last
 	/// periodic save.
@@ -2947,9 +2961,12 @@ impl Client {
 		until: Until,
 		timeout: Option<Duration>,
 	) -> io::Result<Option<i32>> {
-		match self.ask(|id| Request::Wait { id, pane, until }, timeout)? {
-			Reply::Waited { status, .. } => Ok(status),
-			_ => Err(unexpected()),
+		// The daemon answers a wait once the condition is met, so running
+		// out of time is the condition still unmet, not a silent daemon.
+		match self.ask_within(|id| Request::Wait { id, pane, until }, timeout)? {
+			Some(Reply::Waited { status, .. }) => Ok(status),
+			Some(_) => Err(unexpected()),
+			None => Err(wait_timed_out(pane, until, timeout.unwrap_or_default())),
 		}
 	}
 
@@ -3017,16 +3034,20 @@ impl Client {
 	/// the new catalog arrives as [`Update::Plugins`].
 	pub fn reload_plugins(&self) {
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
-		self.shared.send(&Request::PluginReload { id });
+		self
+			.shared
+			.send(&Request::PluginReload { id, plugin: String::new() });
 	}
 
-	/// Asks the daemon to reload every plugin ([`Request::PluginReload`])
-	/// and waits at most `timeout` for the new catalog (JSON).
+	/// Asks the daemon to reload plugin `plugin`, or every plugin when it is
+	/// empty ([`Request::PluginReload`]), and waits at most `timeout` for
+	/// the new catalog (JSON).
 	///
 	/// # Errors
 	/// When the time runs out or the connection drops.
-	pub fn reload_plugins_and_wait(&self, timeout: Duration) -> io::Result<String> {
-		match self.ask(|id| Request::PluginReload { id }, Some(timeout))? {
+	pub fn reload_plugins_and_wait(&self, plugin: &str, timeout: Duration) -> io::Result<String> {
+		let plugin = plugin.to_owned();
+		match self.ask(|id| Request::PluginReload { id, plugin }, Some(timeout))? {
 			Reply::Plugins { catalog, .. } => Ok(catalog),
 			_ => Err(unexpected()),
 		}
@@ -3080,6 +3101,21 @@ impl Client {
 		request: impl FnOnce(u64) -> Request,
 		timeout: Option<Duration>,
 	) -> io::Result<Reply> {
+		self.ask_within(request, timeout)?.ok_or_else(|| {
+			tracing::warn!("daemon request timed out");
+			io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer")
+		})
+	}
+
+	/// [`Self::ask`], `None` when the time runs out.
+	///
+	/// # Errors
+	/// When the daemon answers with an error or the connection drops.
+	fn ask_within(
+		&self,
+		request: impl FnOnce(u64) -> Request,
+		timeout: Option<Duration>,
+	) -> io::Result<Option<Reply>> {
 		let _span = tracing::debug_span!("daemon_round_trip").entered();
 		let id = self.shared.next_query.fetch_add(1, Ordering::Relaxed);
 		let (tx, rx) = flume::unbounded();
@@ -3092,11 +3128,8 @@ impl Client {
 		self.shared.answers.lock().remove(&id);
 		match answer {
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
-			Ok(reply) => Ok(reply),
-			Err(RecvTimeoutError::Timeout) => {
-				tracing::warn!("daemon request timed out");
-				Err(io::Error::new(io::ErrorKind::TimedOut, "the session daemon did not answer"))
-			},
+			Ok(reply) => Ok(Some(reply)),
+			Err(RecvTimeoutError::Timeout) => Ok(None),
 			Err(_) => {
 				Err(io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away"))
 			},
@@ -3119,7 +3152,15 @@ impl Client {
 	/// [`Client::take_terminal`]) follow the same settings.
 	pub fn surfaces(&self, env: stencil_term::SurfaceEnv) {
 		*self.shared.surfaces.lock() = env;
-		let stencil_term::SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = env;
+		let stencil_term::SurfaceEnv {
+			enabled,
+			dark,
+			reduce_motion,
+			hour12,
+			lenses,
+			complete,
+			whole_output,
+		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
 			dark,
@@ -3127,6 +3168,7 @@ impl Client {
 			lenses,
 			complete,
 			hour12,
+			whole_output,
 		});
 	}
 
@@ -3142,6 +3184,17 @@ impl Client {
 		let was = self.shared.focused.swap(focused, Ordering::Relaxed);
 		if focused && !was {
 			self.shared.claim_sizes();
+		}
+	}
+
+	/// The user typed or pressed in this focused window: its sizes apply
+	/// again, which the daemon gives the programs from the sizes it last
+	/// sent (another window, or a phone, may have taken them while this
+	/// one kept its focus). Nothing for a window without focus, whose next
+	/// [`Self::focus`] claims them.
+	pub fn acted(&self) {
+		if self.shared.focused() {
+			self.shared.send(&Request::Focus);
 		}
 	}
 
@@ -3170,6 +3223,15 @@ impl Client {
 	/// starting over. Nothing for a connected link or a local daemon.
 	pub fn reconnect(&self) {
 		self.shared.transport.reconnect();
+	}
+
+	/// Has a network link whose app just came back to the front (an
+	/// iPhone's or iPad's, which slept meanwhile, its clocks with it) make
+	/// sure its connection still answers: one the host hung up on reconnects
+	/// within seconds instead of after its idle timeout, and a reconnect's
+	/// wait between attempts ends. Nothing for a local daemon.
+	pub fn check_link(&self) {
+		self.shared.transport.check();
 	}
 
 	/// Starts listing `path` on the daemon's machine (`~` is its user's
@@ -3386,6 +3448,21 @@ impl Client {
 	pub fn detach(self) {
 		self.shared.transport.close();
 	}
+}
+
+/// A wait for block `pane` to meet `until` that ran out of `after`
+/// ([`io::ErrorKind::TimedOut`]): the condition still unmet, which the
+/// daemon only answers once it is met.
+pub fn wait_timed_out(pane: u64, until: Until, after: Duration) -> io::Error {
+	let what = match until {
+		Until::Exit => String::from("exit"),
+		Until::Prompt => String::from("show its prompt"),
+		Until::Idle(ms) => format!("go {ms} ms without output"),
+	};
+	io::Error::new(
+		io::ErrorKind::TimedOut,
+		format!("timed out after {after:?} waiting for block {pane} to {what}"),
+	)
 }
 
 /// An answer of another kind than the question's.
@@ -4771,14 +4848,22 @@ pub(super) fn start_daemon(exe: &Path, socket: &Path) -> io::Result<()> {
 		// (`stencil_platform::console::heed_ctrl_c`).
 		command.creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW);
 	}
-	command
-		.spawn()
-		.map(|child| {
-			tracing::debug!(program = "tern", pid = child.id(), "daemon process spawned");
-		})
-		.inspect_err(|error| {
-			tracing::error!(error = %error, "cannot spawn daemon process");
-		})
+	let mut child = command.spawn().inspect_err(|error| {
+		tracing::error!(error = %error, "cannot spawn daemon process");
+	})?;
+	let pid = child.id();
+	tracing::debug!(program = "tern", pid, "daemon process spawned");
+	// Waited for, so one that exits (refusing to start, or later) leaves
+	// no zombie behind under a long-lived parent (`tern remote serve`).
+	let reaper = stencil_thread::Builder::new("tern-daemon-reap", stencil_thread::Qos::Background)
+		.spawn(move || match child.wait() {
+			Ok(status) => tracing::debug!(program = "tern", pid, status = %status, "daemon exited"),
+			Err(error) => tracing::warn!(pid, error = %error, "cannot wait for the daemon"),
+		});
+	if let Err(error) = reaper {
+		tracing::warn!(pid, error = %error, "cannot start the daemon's reaper");
+	}
+	Ok(())
 }
 
 /// Whether Tern's launch agent is `exe`'s daemon on `socket`: it runs this
@@ -4852,6 +4937,12 @@ impl Link for PaneLink {
 			tracing::debug!(pane = self.pane, ids = ids.len(), "asking the daemon for blobs");
 			self.shared.send(&Request::Blobs { pane: self.pane, ids });
 		}
+	}
+
+	/// A daemon at [`wire::SURFACE_SIZE_LEVEL`] tells the program's surfaces
+	/// the size it gives the program, whichever window's that is.
+	fn sizes_surfaces(&self) -> bool {
+		self.shared.level.load(Ordering::Relaxed) >= wire::SURFACE_SIZE_LEVEL
 	}
 }
 

@@ -565,6 +565,99 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 
+/* ---------- a remote pane waiting on its host (stage.rs `sync_wait`): placeholder lines where its
+   screen has not come yet, and a glass chip naming the work (loading from the host, or reconnecting
+   to it over what the pane still shows); both after a beat, so a quick answer never flashes them.
+   Only the chip takes the pointer (its tooltip): what the pane shows stays in reach */
+.tn-wait {
+	position: absolute;
+	inset: 0;
+	z-index: 7;
+	pointer-events: none;
+	zoom: var(--tn-zoom, 1);
+}
+.tn-wait-sk {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 52px 16px 16px;
+	animation: tnWaitIn 0.3s var(--out) 0.25s both;
+	.sk {
+		height: 10px;
+		border-radius: 5px;
+		background: linear-gradient(90deg, var(--l1) 0, var(--l2) 40%, var(--l1) 80%);
+		background-size: 300% 100%;
+		animation: tnWaitSk 1.6s var(--ease) infinite;
+		&:nth-child(1) {
+			width: 42%;
+		}
+		&:nth-child(2) {
+			width: 78%;
+		}
+		&:nth-child(3) {
+			width: 64%;
+		}
+		&:nth-child(4) {
+			width: 86%;
+		}
+		&:nth-child(5) {
+			width: 52%;
+		}
+		&:nth-child(6) {
+			width: 70%;
+		}
+	}
+}
+.tn-wait-chip {
+	position: absolute;
+	top: 10px;
+	left: 50%;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: calc(100% - 24px);
+	height: 28px;
+	padding: 0 12px 0 11px;
+	border-radius: 999px;
+	font-size: 12.5px;
+	color: var(--t2);
+	white-space: nowrap;
+	pointer-events: auto;
+	background: var(--pop-bg);
+	-webkit-backdrop-filter: blur(24px) saturate(180%);
+	backdrop-filter: blur(24px) saturate(180%);
+	box-shadow:
+		0 0 0 1px var(--l2),
+		0 6px 16px -10px rgba(0, 0, 0, 0.4),
+		inset 0 1px 0 var(--glass-hi);
+	transform: translateX(-50%);
+	animation: tnWaitChip 0.32s var(--out) 0.25s both;
+	.tn-wait-say {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+}
+@keyframes tnWaitIn {
+	from {
+		opacity: 0;
+	}
+}
+@keyframes tnWaitSk {
+	from {
+		background-position: 100% 0;
+	}
+	to {
+		background-position: -100% 0;
+	}
+}
+@keyframes tnWaitChip {
+	from {
+		opacity: 0;
+		transform: translateX(-50%) translateY(-4px);
+	}
+}
+
 /* ---------- exit / error card */
 .tn-card-host {
 	position: absolute;

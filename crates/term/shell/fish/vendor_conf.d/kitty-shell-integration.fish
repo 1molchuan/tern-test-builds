@@ -147,8 +147,18 @@ function __ksi_hints --description "Pager hints for a command line"
 				contains -- $w[1] -C -c; and set -e w[1]
 				set -e w[1]
 			end
-			contains -- "$w[1]" log show diff branch tag stash reflog blame shortlog grep ls-files ls-tree
-			and echo GIT_PAGER cat
+			if test "$w[1]" = diff
+				# An external diff tool (`GIT_EXTERNAL_DIFF` or `diff.external`, as
+				# difftastic is set up) prints what no lens reads: git's pager stays.
+				if not contains -- --no-ext-diff $w
+					set -q GIT_EXTERNAL_DIFF; and test -n "$GIT_EXTERNAL_DIFF"; and return
+					set --local external (command git config --get diff.external 2>/dev/null)
+					test -n "$external"; and return
+				end
+				echo GIT_PAGER cat
+			else if contains -- "$w[1]" log show branch tag stash reflog blame shortlog grep ls-files ls-tree
+				echo GIT_PAGER cat
+			end
 		case gh
 			echo GH_PAGER cat
 		case man

@@ -827,7 +827,7 @@ fn return_run(
 			.get(conversation.pane)
 			.ok_or_else(|| String::from("Cloud conversation names an unknown pane"))?;
 		let cwd = map_cwd(&order.machine, &landed, &pane.dir);
-		let mut omp = stencil_login::omp::command()
+		let mut omp = crate::omp::command()
 			.ok_or_else(|| String::from("omp isn't installed on this computer"))?;
 		let output = omp
 			.arg("session")

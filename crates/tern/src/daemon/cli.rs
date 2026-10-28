@@ -88,7 +88,7 @@ const SYNTAX: [(&str, &str); 32] = [
 		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
 	),
 	("plugin", "tern plugin list                          plugins, how they loaded, problems"),
-	("plugin", "tern plugin reload                        the daemon loads every plugin again"),
+	("plugin", "tern plugin reload [ID]                   load every plugin again, or only ID"),
 	("plugin", "tern plugin dir                           where plugins are installed"),
 	("plugin", "tern plugin install SRC [--force]         from a git URL or a directory"),
 	("plugin", "tern plugin remove ID"),
@@ -101,7 +101,8 @@ const SYNTAX: [(&str, &str); 32] = [
 const WINDOW_NOTE: &str = "\
 Every command works on one window's sessions: --window KEY's, else the
 window of the pane it runs in (its key is $TERN_WINDOW_KEY there), else
-the first window.";
+the first window. `tern inspect` shows each window's key after its kind
+(window 2); the first window's key is empty: --window \"\".";
 
 /// What LAUNCH means, for commands that start a block.
 const LAUNCH_NOTE: &str = "\
@@ -352,6 +353,30 @@ impl Args {
 			.map_or_else(script::window, str::to_owned)
 	}
 
+	/// A script connected for the window key to work on ([`Self::window`]);
+	/// a key `--window` names that has no window fails, naming the keys
+	/// that do ([`Script::check_window`]).
+	fn script(&self) -> Result<Script, Fail> {
+		let script = Script::connect(&self.window())?;
+		if let Some(key) = self.value("--window") {
+			script.check_window(key)?;
+		}
+		Ok(script)
+	}
+
+	/// Fails when `--window` names a key that has no window of a daemon
+	/// that answers ([`Self::script`]); with no daemon there is nothing to
+	/// check (opening starts Tern).
+	fn check_window(&self) -> Result<(), Fail> {
+		match self.value("--window") {
+			Some(key) => match Script::connect(key) {
+				Ok(script) => Ok(script.check_window(key)?),
+				Err(_) => Ok(()),
+			},
+			None => Ok(()),
+		}
+	}
+
 	/// Whether flag `name` is given.
 	fn has(&self, name: &str) -> bool {
 		self.flags.iter().any(|(n, _)| n == name)
@@ -428,7 +453,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 	match (name, words.as_slice()) {
 		("ls", []) => {
 			args.allow(&[])?;
-			let tree = Script::connect(&args.window())?.tree();
+			let tree = args.script()?.tree();
 			if json {
 				print_json(&tree)?;
 			} else {
@@ -438,7 +463,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("inspect", []) => {
 			args.allow(&[])?;
-			let inspection = Script::connect(&args.window())?.inspect();
+			let inspection = args.script()?.inspect();
 			if json {
 				print_json(&inspection)?;
 			} else {
@@ -448,13 +473,13 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("new", ["session", session]) => {
 			args.allow(&LAUNCH)?;
-			let created = Script::connect(&args.window())?.new_session(session, &args.launch(true))?;
+			let created = args.script()?.new_session(session, &args.launch(true))?;
 			print_created(created, json)?;
 			Ok(ExitCode::SUCCESS)
 		},
 		("new", ["tab", rest @ ..]) if rest.len() <= 1 => {
 			args.allow(&LAUNCH)?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let session = match rest {
 				[session] => script.session(session)?,
 				_ => script.shown_session()?,
@@ -470,7 +495,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				"down" => Axis::Column,
 				_ => return Err(Fail::Usage(format!("split goes right or down, not {dir}"))),
 			};
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let block = script.resolve(block)?;
 			let created = script.split(block, axis, &args.launch(false))?;
 			print_created(created, json)?;
@@ -482,7 +507,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if command.is_empty() {
 				return Err(Fail::Usage(String::from("run takes a command")));
 			}
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			script.run(block, &command)?;
 			done(json, "block", block)?;
@@ -490,7 +515,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("move", [block, to @ ..]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			let to = match to {
 				["tab", n] => Move::Tab(
@@ -527,7 +552,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					Corner::parse(c).ok_or_else(why)
 				})
 				.transpose()?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			let over = args
 				.value("--over")
@@ -552,7 +577,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					},
 				})
 				.transpose()?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			script.dock(pane, dir)?;
 			done(json, "block", pane)?;
@@ -560,7 +585,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("rename", ["session", session, name]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let session = script.session(session)?;
 			script.rename_session(session, name)?;
 			done(json, "session", session)?;
@@ -568,7 +593,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("rename", ["tab", block, name]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let block = script.resolve(block)?;
 			script.rename_tab(block, Some(*name))?;
 			done(json, "block", block)?;
@@ -576,7 +601,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("rename", [target, name]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			if let Ok(session) = script.session(target) {
 				script.rename_session(session, name)?;
 				done(json, "session", session)?;
@@ -589,7 +614,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("focus", [block]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let block = script.resolve(block)?;
 			script.focus(block)?;
 			done(json, "block", block)?;
@@ -597,7 +622,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("close", [block]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let block = script.resolve(block)?;
 			script.close(block)?;
 			done(json, "block", block)?;
@@ -605,7 +630,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("kill", ["session", session]) => {
 			args.allow(&[])?;
-			let mut script = Script::connect(&args.window())?;
+			let mut script = args.script()?;
 			let session = script.session(session)?;
 			script.kill_session(session)?;
 			done(json, "session", session)?;
@@ -615,7 +640,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&["--until", "--timeout"])?;
 			let until = until(args.value("--until").unwrap_or("exit"))?;
 			let timeout = args.timeout()?;
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			let status = script.wait(block, until, timeout)?;
 			if json {
@@ -626,7 +651,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("browser", [op]) => {
 			args.allow(&["--timeout"])?;
 			let timeout = args.timeout()?;
-			let answer = Script::connect(&args.window())?.browser(op, timeout)?;
+			let answer = args.script()?.browser(op, timeout)?;
 			out(&answer);
 			let ok =
 				serde_json::from_str::<serde_json::Value>(&answer).is_ok_and(|a| a.get("ok").is_some());
@@ -643,7 +668,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				"off" => false,
 				_ => return Err(Fail::Usage(format!("keep-open is on or off, not {on}"))),
 			};
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			script.keep_open(block, on)?;
 			done(json, "block", block)?;
@@ -651,7 +676,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("send", [block, "keys", combos @ ..]) if !combos.is_empty() => {
 			args.allow(&[])?;
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			script.send_keys(block, combos)?;
 			done(json, "block", block)?;
@@ -660,7 +685,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("send", [block, how @ ("text" | "paste"), ..]) => {
 			args.allow(&[])?;
 			let text = args.text(2);
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			if *how == "text" {
 				script.type_text(block, &text)?;
@@ -673,7 +698,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("send", [block, "mouse", action, col, row]) => {
 			args.allow(&["--button", "--mods"])?;
 			let (action, button, cell, mods) = mouse(args, action, (*col, *row))?;
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			script.mouse(block, action, button, cell, mods)?;
 			done(json, "block", block)?;
@@ -702,6 +727,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if files.is_empty() {
 				return Err(Fail::Usage(String::from("open takes a file")));
 			}
+			args.check_window()?;
 			let opened = open::open(&files, place, args.has("--wait"), &args.window())?;
 			if json {
 				print_json(&opened)?;
@@ -759,6 +785,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					import_csv: files("--import-csv"),
 				},
 			};
+			args.check_window()?;
 			let opened = open::open_database(&db, place, &args.window())?;
 			if json {
 				print_json(&opened)?;
@@ -773,7 +800,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				(false, true) => CaptureFormat::Ansi,
 				(false, false) => CaptureFormat::Text,
 			};
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			let text = script.capture(block, format, stencil_term::Capture {
 				scrollback: args.has("--scrollback"),
@@ -788,7 +815,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("process", [block]) => {
 			args.allow(&[])?;
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let block = script.resolve(block)?;
 			let process = script.process(block)?;
 			if json {
@@ -808,7 +835,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				})?,
 				None => Events::ALL,
 			};
-			let script = Script::connect(&args.window())?;
+			let script = args.script()?;
 			let feed = script.events(events);
 			let mut stdout = io::stdout().lock();
 			while let Some(event) = feed.recv() {
@@ -836,9 +863,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			}
 			Ok(ExitCode::SUCCESS)
 		},
-		("plugin", ["reload"]) => {
+		("plugin", ["reload", rest @ ..]) if rest.len() <= 1 => {
 			args.allow(&[])?;
-			let catalog = plugin::reload(&args.window())?;
+			let id = rest.first().map_or("", |id| *id);
+			let catalog = plugin::reload(&args.window(), id)?;
 			if json {
 				print_json(&catalog)?;
 			} else {
@@ -1104,7 +1132,12 @@ fn inspection_text(inspection: &Inspection) -> String {
 			60..3600 => format!("{}m{}s", secs / 60, secs % 60),
 			_ => format!("{}h{}m", secs / 3600, secs / 60 % 60),
 		};
-		write!(text, "\n    {:>4}  {kind}  {}  for {age}", client.conn, client.identity).ok();
+		// The window key, as `--window` takes it.
+		let key = client
+			.window
+			.as_deref()
+			.map_or_default(|k| format!(" {}", script::spell_window(k)));
+		write!(text, "\n    {:>4}  {kind}{key}  {}  for {age}", client.conn, client.identity).ok();
 	}
 	text
 }

@@ -122,7 +122,9 @@ pub struct Outcome {
 ///
 /// A direct upload is `a=t`, `a=T` or no `a` (not a query) with the image
 /// data in the escape codes; a host mirroring the screen relays it decoded
-/// instead of the escape codes ([`RelayedImage`]).
+/// instead of the escape codes ([`RelayedImage`]). An upload naming a file,
+/// a temporary file or shared memory is one command and relayed the same
+/// way, as a mirror cannot read the medium the host read (and deleted).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Upload {
 	/// The command started the upload.
@@ -431,10 +433,13 @@ impl Graphics {
 		let direct = cmd.transmission.unwrap_or(Transmission::Direct) == Transmission::Direct;
 		let first = !(direct && self.loading.loading_for.is_some());
 		let added = self.handle_add(cmd, data, iid, is_query, reply);
-		if direct && !is_query {
+		// An upload from a file, a temporary file or shared memory is relayed
+		// as a direct one is: the host has read (and for the last two,
+		// deleted) the medium, which a mirror could not read again.
+		if !is_query {
 			let state = match added {
 				Some(image) => UploadState::Stored(image),
-				None if self.loading.loading_for.is_some() => UploadState::Loading,
+				None if direct && self.loading.loading_for.is_some() => UploadState::Loading,
 				None => UploadState::Failed,
 			};
 			let start = &self.loading.start_command;
@@ -757,7 +762,9 @@ impl Graphics {
 				) {
 					Ok(data) => {
 						self.loading.buf = data;
+						// Read whole: nothing is loading any more, as after a
 						self.loading.completed = true;
+						self.loading.loading_for = None;
 						true
 					},
 					Err((code, message)) => {

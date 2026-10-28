@@ -168,10 +168,10 @@
 //!   URI lists); the primary selection (`Host::set_primary`,
 //!   `Host::primary_text`, Linux only) is `primary-selection-unstable-v1`'s on
 //!   Wayland and `PRIMARY` on X11; dialogs, notifications, opening and
-//!   revealing files, secrets and the desktop's appearance go through the
-//!   freedesktop tools (`zenity` or `kdialog`, `notify-send`, `xdg-open`,
-//!   `gdbus`, `secret-tool`); the trash is the freedesktop.org trash
-//!   specification's, implemented directly.
+//!   revealing files and the desktop's appearance go through the freedesktop
+//!   tools (`zenity` or `kdialog`, `notify-send`, `xdg-open`, `gdbus`); secrets
+//!   are the Secret Service's, spoken to over D-Bus directly; the trash is the
+//!   freedesktop.org trash specification's, implemented directly.
 //! - wasm32: [`run`] attaches to an HTML canvas and returns a [`Mount`]; the
 //!   browser's event loop drives the [`App`] until it is unmounted. The window
 //!   menu has no visible bar (its accelerators apply), context menus are an
@@ -400,7 +400,7 @@ pub use system::{
 	ClipboardData, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
 	Notification, PowerEvent, Progress,
 };
-pub use text_input::{TextField, TextFieldFrame, TextInput, TextLine};
+pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 pub use trash::Trashed;
 #[cfg(any(target_vendor = "apple", target_os = "linux", target_os = "android", windows))]
 pub use trash::rename_new;

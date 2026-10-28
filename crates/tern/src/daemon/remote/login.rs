@@ -111,9 +111,11 @@ pub(super) fn groups(account: &Account) -> io::Result<Vec<libc::gid_t>> {
 
 /// The environment of `account`'s login: the basics a login sets
 /// ([`basics`]: `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `MAIL`), the
-/// locale and time zone the service passes on (`kept` reads its
-/// environment), then whatever the PAM session set (it wins), then the
-/// identity chain.
+/// locale, time zone and proxy variables ([`PROXY_VARS`]) the service passes
+/// on (`kept` reads its environment), then whatever the PAM session set (it
+/// wins), then the identity chain.
+///
+/// [`PROXY_VARS`]: super::install::PROXY_VARS
 pub(super) fn login_env(
 	account: &Account,
 	pam: &[(String, String)],
@@ -121,7 +123,12 @@ pub(super) fn login_env(
 	kept: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
 	let mut env = basics(account);
-	env.extend(KEPT.iter().filter_map(|&k| Some((k.to_owned(), kept(k)?))));
+	env.extend(
+		KEPT
+			.iter()
+			.chain(&super::install::PROXY_VARS)
+			.filter_map(|&k| Some((k.to_owned(), kept(k)?))),
+	);
 	env.extend(pam.iter().cloned());
 	env.push((String::from(IDENTITY_ENV), identity.to_env()));
 	// The last setting of a variable wins.
@@ -487,6 +494,7 @@ mod tests {
 		let kept = |k: &str| match k {
 			"LANG" => Some(String::from("en_US.UTF-8")),
 			"TZ" => Some(String::from("Europe/Berlin")),
+			"HTTPS_PROXY" => Some(String::from("http://proxy:3128")),
 			"SSH_AUTH_SOCK" | "HOME" => Some(String::from("leaked")),
 			_ => None,
 		};
@@ -505,7 +513,8 @@ mod tests {
 		assert_eq!(get("PATH"), Some("/pam/bin"), "PAM overrides the default path");
 		assert_eq!(get("LANG"), Some("de_DE.UTF-8"), "PAM overrides the kept locale");
 		assert_eq!(get("TZ"), Some("Europe/Berlin"));
-		assert_eq!(get("SSH_AUTH_SOCK"), None, "only the locale and time zone pass");
+		assert_eq!(get("HTTPS_PROXY"), Some("http://proxy:3128"), "the proxy reaches the daemon");
+		assert_eq!(get("SSH_AUTH_SOCK"), None, "only the locale, time zone and proxy pass");
 		assert_eq!(get("XDG_RUNTIME_DIR"), Some("/run/user/501"));
 		assert_eq!(
 			get(IDENTITY_ENV).map(|j| serde_json::from_str::<Identity>(j).ok()),

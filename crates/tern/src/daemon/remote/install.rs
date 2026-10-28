@@ -84,8 +84,9 @@ pub(super) const PAM_PATH: &str = "etc/pam.d/tern";
 pub(super) const SYSTEMD_UNIT_PATH: &str = "etc/systemd/system/tern-remote.service";
 /// The launchd daemon, relative to `/`.
 pub(super) const LAUNCHD_PLIST_PATH: &str = "Library/LaunchDaemons/so.stencil.tern.remote.plist";
-/// The proxy variables the service gets as they were at install time.
-const PROXY_VARS: [&str; 8] = [
+/// The proxy variables the service gets as they were at install time (and
+/// passes on to each login, [`super::login`]).
+pub(super) const PROXY_VARS: [&str; 8] = [
 	"HTTPS_PROXY",
 	"https_proxy",
 	"HTTP_PROXY",
@@ -892,6 +893,106 @@ pub(super) fn user_running() -> bool {
 	}
 }
 
+/// Restarts this user's own service when the process serving it runs a
+/// build an update has replaced since it started: the service manager
+/// keeps the process it started (an always-on Mac runs it for weeks) while
+/// updates swap the program under it, so it lacks what came since (one
+/// from before Connect from mobile ignores the code a phone brings and
+/// refuses the phone). Whether it restarted. Blocks.
+///
+/// # Errors
+/// The service manager could not be asked to restart it, or failed.
+pub(super) fn restart_replaced_user() -> Result<bool, String> {
+	let Some(account) = Account::current() else {
+		return Ok(false);
+	};
+	let Ok(text) = fs::read_to_string(user_service_path(&account.home)) else {
+		return Ok(false);
+	};
+	let words = service_words(&text);
+	let Some(program) = words
+		.windows(3)
+		.find(|w| w[1] == "remote" && w[2] == "serve")
+		.map(|w| PathBuf::from(&w[0]))
+	else {
+		return Ok(false);
+	};
+	let Some(pid) = user_pid(&account) else {
+		return Ok(false);
+	};
+	if !runs_replaced(pid, &program) {
+		return Ok(false);
+	}
+	tracing::info!(pid, program = %program.display(), "the remote service runs a replaced build");
+	super::update::restart(true).map(|()| true)
+}
+
+/// The main process of this user's own service, as its service manager
+/// says (`None`: none runs, or one outside systemd).
+fn user_pid(account: &Account) -> Option<u32> {
+	let (mut command, key) = if cfg!(target_os = "macos") {
+		let mut command = Command::new("launchctl");
+		command
+			.arg("print")
+			.arg(format!("gui/{}/{LAUNCHD_LABEL}", account.uid));
+		(command, "pid = ")
+	} else {
+		let mut command = Command::new("systemctl");
+		command.args(["--user", "show", "-p", "MainPID", SYSTEMD_UNIT]);
+		(command, "MainPID=")
+	};
+	let output = command
+		.stdin(Stdio::null())
+		.stderr(Stdio::null())
+		.output()
+		.ok()
+		.filter(|out| out.status.success())?;
+	String::from_utf8_lossy(&output.stdout)
+		.lines()
+		.find_map(|line| line.trim().strip_prefix(key))
+		.and_then(|pid| pid.trim().parse().ok())
+		.filter(|&pid| pid != 0)
+}
+
+/// Whether process `pid` runs an older build than `program` holds now: it
+/// started before the program file was made (an update makes a new one,
+/// the old bundle renamed aside and later deleted).
+#[cfg(target_os = "macos")]
+fn runs_replaced(pid: u32, program: &Path) -> bool {
+	let Ok(made) = fs::metadata(program).and_then(|m| m.created()) else {
+		return false;
+	};
+	let (Ok(pid), Ok(size)) = (
+		libc::c_int::try_from(pid),
+		libc::c_int::try_from(std::mem::size_of::<libc::proc_bsdinfo>()),
+	) else {
+		return false;
+	};
+	// SAFETY: the struct is plain data, valid all zeroes.
+	let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+	// SAFETY: `info` is writable for `size` bytes, what PROC_PIDTBSDINFO
+	// fills.
+	let written =
+		unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+	if written != size {
+		return false;
+	}
+	let started = std::time::UNIX_EPOCH
+		+ Duration::from_secs(info.pbi_start_tvsec)
+		+ Duration::from_micros(info.pbi_start_tvusec);
+	started < made
+}
+
+/// Whether process `pid` runs an older build than the program: the file it
+/// started from was renamed aside by an update ([`crate::update::replaced`])
+/// or deleted since (`/proc/PID/exe` follows it).
+#[cfg(not(target_os = "macos"))]
+fn runs_replaced(pid: u32, _program: &Path) -> bool {
+	fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| {
+		crate::update::replaced(&exe) || exe.to_string_lossy().ends_with(" (deleted)")
+	})
+}
+
 /// What to do after installing `account`'s user service.
 fn user_next(account: &Account) {
 	if let Err(why) = super::ensure_sharing_on() {
@@ -1144,5 +1245,44 @@ mod tests {
 			};
 			assert!(has("auth") && has("account") && has("session"), "{profile}");
 		}
+	}
+
+	/// A service process that started before its program file was made
+	/// (an update made it since) runs a replaced build; one started after
+	/// it runs the installed one.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_service_started_before_its_program_was_made_runs_a_replaced_build() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let before = dir.path().join("before");
+		fs::write(&before, "old").expect("write");
+		thread::sleep(Duration::from_millis(20));
+		let mut child = Command::new("/bin/sleep").arg("5").spawn().expect("sleep");
+		thread::sleep(Duration::from_millis(20));
+		let after = dir.path().join("after");
+		fs::write(&after, "new").expect("write");
+		let (old, new) = (runs_replaced(child.id(), &before), runs_replaced(child.id(), &after));
+		let _ = child.kill();
+		let _ = child.wait();
+		assert!(!old, "it started after its program was made");
+		assert!(new, "its program was made after it started");
+	}
+
+	/// A service process whose program an update renamed aside runs a
+	/// replaced build.
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn a_service_whose_program_was_set_aside_runs_a_replaced_build() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let program = dir.path().join("sleep");
+		fs::copy("/bin/sleep", &program).expect("copy");
+		let mut child = Command::new(&program).arg("5").spawn().expect("sleep");
+		let current = runs_replaced(child.id(), &program);
+		fs::rename(&program, dir.path().join(".sleep.old-1")).expect("set aside");
+		let aside = runs_replaced(child.id(), &program);
+		let _ = child.kill();
+		let _ = child.wait();
+		assert!(!current, "it runs the program as installed");
+		assert!(aside, "its program was set aside");
 	}
 }

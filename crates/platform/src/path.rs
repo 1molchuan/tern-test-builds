@@ -199,6 +199,22 @@ pub fn file_url_of(bytes: &[u8], style: PathStyle) -> Option<String> {
 	Some(url)
 }
 
+/// Converts a Windows verbatim path to the form older programs take.
+///
+/// A Windows verbatim path (`\\?\C:\x`, `\\?\UNC\server\share\x`: what
+/// `canonicalize` gives) as programs unaware of that form take it (`C:\x`,
+/// `\\server\share\x`); `None` for any other path, and for a verbatim one
+/// naming neither a drive nor a share (`\\?\Volume{…}\x`). wsl.exe, for one,
+/// can't translate a verbatim working directory and starts at home.
+pub fn legacy_windows(path: &str) -> Option<String> {
+	if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+		return Some(format!(r"\\{share}"));
+	}
+	let rest = path.strip_prefix(r"\\?\")?;
+	let bytes = rest.as_bytes();
+	(bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':').then(|| rest.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -259,5 +275,17 @@ mod tests {
 		let unix = |path: &[u8]| file_url_of(path, PathStyle::Unix);
 		assert_eq!(unix(b"/C:/x").as_deref(), Some("file:///C%3A/x"));
 		assert_eq!(unix(b"//x").as_deref(), Some("file:////x"));
+	}
+
+	#[test]
+	fn verbatim_windows_paths_take_their_legacy_form() {
+		assert_eq!(
+			legacy_windows(r"\\?\UNC\wsl.localhost\Ubuntu\home\u").as_deref(),
+			Some(r"\\wsl.localhost\Ubuntu\home\u")
+		);
+		assert_eq!(legacy_windows(r"\\?\C:\Users\u").as_deref(), Some(r"C:\Users\u"));
+		assert_eq!(legacy_windows(r"\\?\Volume{1234}\x"), None);
+		assert_eq!(legacy_windows(r"\\wsl$\Ubuntu"), None);
+		assert_eq!(legacy_windows(r"C:\Users\u"), None);
 	}
 }

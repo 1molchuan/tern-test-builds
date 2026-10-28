@@ -12,13 +12,51 @@ use windows_sys::Win32::{
 	Foundation::{HANDLE, LocalFree},
 	Security::{
 		Authorization::{ConvertSidToStringSidW, GetSecurityInfo, SE_FILE_OBJECT},
-		EqualSid, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID, TOKEN_QUERY,
-		TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+		EqualSid, GetTokenInformation, IsWellKnownSid, OWNER_SECURITY_INFORMATION, PSID,
+		TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
+		WinBuiltinAdministratorsSid, WinLocalSystemSid,
 	},
 	System::Threading::{
 		GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 	},
 };
+
+/// Whether this process runs elevated (Run as administrator, or an
+/// administrator account UAC doesn't split): its programs then have the
+/// administrator's rights, which a daemon the user's other processes
+/// started never has. Asked once.
+pub(in crate::daemon) fn elevated() -> bool {
+	static ELEVATED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+		let mut token: HANDLE = ptr::null_mut();
+		// SAFETY: the pseudo handle for this process needs no closing, and
+		// an out-parameter.
+		if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+			tracing::warn!(error = %io::Error::last_os_error(), "cannot open this process's token");
+			return false;
+		}
+		// SAFETY: a fresh handle nothing else owns.
+		let token = unsafe { OwnedHandle::from_raw_handle(token) };
+		let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+		let mut len = 0u32;
+		// SAFETY: `elevation` is the TOKEN_ELEVATION the class asks for,
+		// `len` an out-parameter.
+		let ok = unsafe {
+			GetTokenInformation(
+				token.as_raw_handle(),
+				TokenElevation,
+				(&raw mut elevation).cast(),
+				size_of::<TOKEN_ELEVATION>() as u32,
+				&raw mut len,
+			)
+		};
+		if ok == 0 {
+			tracing::warn!(error = %io::Error::last_os_error(), "cannot read whether Tern runs elevated");
+			return false;
+		}
+		elevation.TokenIsElevated != 0
+	});
+	*ELEVATED
+}
 
 /// A user, as a process token names it: the token's `TOKEN_USER` (the SID
 /// follows it in the same buffer, 8-byte aligned).

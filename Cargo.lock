@@ -7987,6 +7987,7 @@ dependencies = [
  "stencil-platform",
  "stencil-thread",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8011,6 +8012,7 @@ dependencies = [
  "stencil-ui",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -8128,6 +8130,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "x11rb",
  "xkbcommon-dl",
+ "zbus",
 ]
 
 [[package]]

@@ -25,6 +25,15 @@ impl Screen {
 		!matches!(self.modes.mouse_tracking, MouseTracking::Off)
 	}
 
+	/// Whether a Windows `ConPTY` runs between the program and this screen:
+	/// it asked for win32-input-mode (?9001), as a `ConPTY` does when it
+	/// starts. It keeps a screen of its own and draws from that, at absolute
+	/// rows, so rows this screen adds or takes away put text elsewhere.
+	#[must_use]
+	pub const fn behind_conpty(&self) -> bool {
+		self.modes.win32_input
+	}
+
 	/// Whether focus changes are reported (?1004).
 	#[must_use]
 	pub const fn focus_events(&self) -> bool {
@@ -262,6 +271,8 @@ impl Screen {
 				}
 			},
 			5522 => self.modes.paste_events = on,
+			// Keys still go as VT, which a `ConPTY` takes too.
+			9001 => self.modes.win32_input = on,
 			19997 => self.modes.termios_signals = on,
 			// DECSCLM (?4), DECNRCM (?42) and application escape mode
 			// (?7727) are ignored, as in kitty.

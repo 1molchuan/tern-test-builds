@@ -2,7 +2,7 @@
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
 
-use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id};
+use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_spec};
 /// Restores the session's visible focus and private focus-event bookkeeping.
 pub use crate::session::Shown;
 use crate::{
@@ -366,7 +366,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 			blocks.push(match pane? {
 				Value::Integer(id) => app_id(id),
 				Value::Number(id) => app_id(id as i64),
-				Value::String(name) => s.resolve(&name.to_str()?).ok_or_else(|| {
+				Value::String(name) => resolve_spec(s, &name.to_str()?).ok_or_else(|| {
 					mlua::Error::runtime(format!("unknown block `{}`", name.to_string_lossy()))
 				})?,
 				_ => return Err(mlua::Error::runtime("blocks must contain ids or block specs")),
@@ -417,6 +417,45 @@ mod tests {
 			lua.globals().set("cx", cx)?;
 			lua.load(code).eval()
 		})
+	}
+
+	#[test]
+	fn ids_past_2_44_round_trip_through_cx_as_numbers_and_strings() {
+		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		// A daemon past its 4096th id block, as after many `tern ls`.
+		s.continue_ids_at((0x10d2 << 32) | 2);
+		s.new_tab();
+		let mut app = Tern::new(s);
+		let pane = app.session.focus_id().expect("a focused pane");
+		assert!(pane >= 1 << 44, "{pane:#x}");
+		let plugin = Caller::Plugin(String::from("test"));
+		let got = run(
+			&mut app,
+			&plugin,
+			"
+			local f = cx.session:focused()
+			local text = string.format('%d', f)
+			assert(cx.session:pane(f), 'pane by number')
+			assert(cx.session:pane(text), 'pane by string')
+			assert(cx.session:resolve(text) == f, 'resolve')
+			local tab = cx.session:tab_of(f)
+			assert(tab, 'tab_of')
+			local layout = cx.session:layout(tab)
+			assert(layout and layout.tab == tab and layout.focus == f, 'layout')
+			assert(cx.layout:split(f, 'right'), 'split by id')
+			cx.layout:focus(f)
+			return f
+		",
+		)
+		.expect("full-width ids");
+		let n = match got.into_iter().next() {
+			Some(mlua::Value::Number(n)) => n as i64,
+			Some(mlua::Value::Integer(n)) => n,
+			other => panic!("no id: {other:?}"),
+		};
+		assert_eq!(app_id(n), pane);
+		assert_eq!(lua_id(pane), n, "Lua sees the id `tern ls` shows");
+		assert_eq!(app.session.focus_id(), Some(pane));
 	}
 
 	#[test]

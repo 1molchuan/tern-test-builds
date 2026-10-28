@@ -3,9 +3,10 @@
 //!
 //! - The first finger presses like a mouse button (`PointerDown`, `:active`,
 //!   focus, a field's caret) but never hovers, shows a tooltip, moves the
-//!   cursor or starts a selection drag. Lifting it within [`TOUCH_SLOP`] of
-//!   where it touched down is a tap: `PointerUp` and `Click`. Touching down on
-//!   a scroll container in momentum stops it, and that touch clicks nothing.
+//!   cursor or starts a selection drag on touching down. Lifting it within
+//!   [`TOUCH_SLOP`] of where it touched down is a tap: `PointerUp` and `Click`.
+//!   Touching down on a scroll container in momentum stops it, and that touch
+//!   clicks nothing.
 //! - Past the slop the finger pans the nearest scroll container that can move
 //!   that way (else the nearest one that could on that axis, which
 //!   rubber-bands), after a `PointerCancel` of the press — unless the document
@@ -16,8 +17,15 @@
 //!   overscroll, momentum and spring back ([`super::momentum`]).
 //! - Held within the slop for [`LONG_PRESS_MS`], a press the document did not
 //!   claim opens the context menu: a secondary `PointerDown` + `PointerUp` at
-//!   the press target (the assistive `ShowContextMenu` path). `:active` stays
-//!   until the finger lifts, which clicks nothing.
+//!   the press target (the assistive `ShowContextMenu` path); in a text field
+//!   no handler prevented it on, the host's edit menu
+//!   ([`crate::Document::show_edit_menu`]). `:active` stays until the finger
+//!   lifts, which clicks nothing.
+//! - Held so over selectable text (where a mouse press would start a
+//!   selection), the press selects the word there instead of opening the
+//!   context menu; the finger's moves extend the selection by words, and its
+//!   lift offers Copy: the host's edit menu beside the selection where it has
+//!   one ([`crate::Document::edit_menus`]), else the context menu at the lift.
 //! - A second finger turns the contact into a pinch: `PointerCancel` of the
 //!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
 //!   about the two fingers' centroid — `Began` at the element under it, which
@@ -46,11 +54,11 @@
 use smallvec::SmallVec;
 
 use super::{
-	EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, assist,
+	EditMenu, EventKind, Modifiers, Pointer, PointerButton, PointerType, ScrollPhase, UiOf, assist,
 	dispatch::dispatch,
-	gesture, momentum,
+	edit, gesture, momentum,
 	pointer::{self, PointerInput},
-	scroll,
+	scroll, select,
 };
 use crate::{
 	Document, NodeId,
@@ -204,6 +212,9 @@ pub(super) struct TouchState {
 	allowed:  Allowed,
 	/// Document time the held press opens the context menu at.
 	long_due: Option<f64>,
+	/// The first finger's long press selected text: its moves extend the
+	/// selection, its lift offers Copy ([`offer_copy`]).
+	select:   bool,
 }
 
 impl TouchState {
@@ -332,8 +343,9 @@ impl Document {
 	/// Whether `pointer` touches the screen it points at: a finger, or a pen
 	/// where pens do ([`Document::direct_pens`]). Its presses follow the
 	/// touch rules (a drag pans, a tap clicks, a hold opens the context
-	/// menu, no selection drag), so views that pan, tap or select by
-	/// themselves ask this rather than the pointer's kind.
+	/// menu or selects text, no selection drag on touching down), so views
+	/// that pan, tap or select by themselves ask this rather than the
+	/// pointer's kind.
 	pub const fn direct(&self, pointer: Pointer) -> bool {
 		match pointer.kind {
 			PointerType::Touch => true,
@@ -560,6 +572,7 @@ fn lift(doc: &mut Document, id: u32) {
 	if touch.contacts.is_empty() {
 		touch.mode = Mode::Idle;
 		touch.long_due = None;
+		touch.select = false;
 	}
 }
 
@@ -589,8 +602,13 @@ pub(super) fn up<A: 'static>(
 	let mode = doc.input.touch.mode.clone();
 	match mode {
 		Mode::Press { id: pressing, .. } | Mode::Held { id: pressing } if pressing == id => {
+			let selected = doc.input.touch.select;
 			lift(doc, id);
-			pointer::up(app, ui_of, hit, p)
+			let ran = pointer::up(app, ui_of, hit, p);
+			if selected {
+				return offer_copy(app, ui_of, contact.target, p) || ran;
+			}
+			ran
 		},
 		Mode::Pan(mut pan) if pan.id == id => {
 			pan_to(doc, &mut pan, p.pos, ScrollPhase::Changed);
@@ -662,9 +680,10 @@ pub(super) fn cancel<A: 'static>(app: &mut A, ui_of: UiOf<A>, id: u32) -> bool {
 	}
 }
 
-/// The held press's long-press time came: opens the context menu with a
-/// secondary press at the press target; `:active` stays, the lift clicks
-/// nothing. Returns whether a handler ran.
+/// The held press's long-press time came: selects the word under it when it
+/// is over selectable text, else opens the context menu with a secondary
+/// press at the press target; `:active` stays, the lift clicks nothing.
+/// Returns whether a handler ran or text was selected.
 pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	let doc: &mut Document = ui_of(app);
 	doc.input.touch.long_due = None;
@@ -686,5 +705,42 @@ pub(super) fn long_press<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	if !doc.contains(press.target) {
 		return false;
 	}
+	// Over selectable text the press selects the word there, as a double
+	// click does, and goes on extending it by words; editors (edit
+	// contexts, and text boxes a view edits itself, `role=textbox`) keep
+	// the context menu's press, which offers Paste.
+	if select::over_text(doc, press.target, press.pos)
+		&& !doc
+			.inclusive_ancestors(press.target)
+			.any(|n| edit::is_edit(doc, n))
+		&& doc
+			.closest(press.target, "[role=textbox],[role=searchbox]")
+			.is_none()
+		&& let Some(drag) = select::pointer_down(doc, press.target, press.pos, 2, false)
+	{
+		doc.input.drag = Some(drag);
+		doc.input.touch.select = true;
+		return true;
+	}
 	assist::context_menu(app, ui_of, press.target, press.pos, press.pointer)
+}
+
+/// A finger whose long press selected text lifted at `p` (it touched down on
+/// `target`): the host's edit menu offers Copy beside the selection, or,
+/// without one, the context menu opens at the lift. Nothing when the
+/// selection is gone. Returns whether a handler ran or a menu was asked for.
+fn offer_copy<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId, p: PointerInput) -> bool {
+	let doc: &mut Document = ui_of(app);
+	let Some(bounds) = select::rects(doc).into_iter().reduce(|a, b| a.union(&b)) else {
+		return false;
+	};
+	if doc.edit_menus {
+		doc.show_edit_menu(EditMenu {
+			rect: [bounds.x, bounds.y, bounds.w, bounds.h],
+			copy: true,
+			..EditMenu::default()
+		});
+		return true;
+	}
+	doc.contains(target) && assist::context_menu(app, ui_of, target, p.pos, p.pointer)
 }

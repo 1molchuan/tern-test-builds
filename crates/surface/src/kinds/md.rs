@@ -1,6 +1,7 @@
 //! `md` (`docs/src/elements/text.md`): markdown in omp's dialect through
 //! kit's [`MarkdownView`], set in the terminal's mono face unless a chat style
-//! sets prose in its own.
+//! sets prose in its own. As omp draws it in a terminal, a line ending inside
+//! a paragraph is a line break ([`MarkdownView::breaks`]).
 //!
 //! Streaming: the source is split into top-level block chunks
 //! ([`stencil_markdown::chunks`]) and each chunk is its own [`MarkdownView`],
@@ -149,6 +150,7 @@ pub(crate) fn mount_view<A: HasUi>(
 	let Content { source, streaming, marks, definitions, state: st } = content;
 	let view = MarkdownView::<A>::default()
 		.source(source)
+		.breaks(true)
 		.streaming(streaming)
 		.definitions(definitions)
 		.fences(true)

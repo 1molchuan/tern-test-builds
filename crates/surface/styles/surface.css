@@ -86,6 +86,12 @@
 	inset: 0;
 	pointer-events: none;
 }
+/* the empty layer lets clicks through to main, what's drawn in it takes them; zero
+   specificity, so kinds that cover the layer and catch clicks only on their own parts
+   (.sf-overlay, .sf-picker) keep pointer-events: none */
+:where(.sf-layer) > :where(.sf) {
+	pointer-events: auto;
+}
 /* a screen surface fills the pane cover: main takes the height and scrolls itself, its dock sits under it */
 .tv-cover > .sf-main {
 	flex: 1 1 0;

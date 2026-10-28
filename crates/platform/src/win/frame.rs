@@ -21,8 +21,9 @@
 //! dark or light. Earlier versions lack the attribute, so the backdrop is
 //! the window's accent policy instead (`SetWindowCompositionAttribute`, as
 //! Alacritty and `window-vibrancy` use): Acrylic
-//! (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, Windows 10 1803 and later; a plain
-//! blur before) for a material, a plain blur (`ACCENT_ENABLE_BLURBEHIND`)
+//! (`ACCENT_ENABLE_ACRYLICBLURBEHIND`, Windows 10 1803 and 1809; a plain
+//! blur before, and from 1903, where Acrylic makes dragging the window lag)
+//! for a material, a plain blur (`ACCENT_ENABLE_BLURBEHIND`)
 //! for a blur, and none (the desktop sharp) for `Backdrop::Blur(0)`.
 
 use std::{ffi::c_void, mem, sync::LazyLock};
@@ -183,6 +184,11 @@ const SYSTEM_BACKDROP_BUILD: u32 = 22621;
 /// The first build with the Acrylic accent (Windows 10 1803).
 const ACRYLIC_ACCENT_BUILD: u32 = 17134;
 
+/// The first build where the Acrylic accent makes moving and resizing the
+/// window lag far behind the pointer (Windows 10 1903, through Windows 11
+/// 21H2; `window-vibrancy` documents the same).
+const LAGGY_ACRYLIC_BUILD: u32 = 18362;
+
 /// `WINDOWCOMPOSITIONATTRIB::WCA_ACCENT_POLICY`.
 const WCA_ACCENT_POLICY: u32 = 19;
 
@@ -303,12 +309,15 @@ pub fn set_backdrop(hwnd: HWND, material: Material, backdrop: Backdrop, fullscre
 }
 
 /// The accent for `backdrop` on `build` (before Windows 11 22H2): Acrylic
-/// for the material (a plain blur before Windows 10 1803), a plain blur
-/// for any non-zero blur (the accent takes no radius), none for
-/// `Backdrop::Blur(0)`.
+/// for the material on Windows 10 1803 and 1809, a plain blur otherwise
+/// (Acrylic is missing before; from 1903 it makes dragging the window
+/// crawl, [`LAGGY_ACRYLIC_BUILD`]), a plain blur for any non-zero blur (the
+/// accent takes no radius), none for `Backdrop::Blur(0)`.
 const fn accent_state(build: u32, backdrop: Backdrop) -> u32 {
 	match backdrop {
-		Backdrop::Material if build >= ACRYLIC_ACCENT_BUILD => ACCENT_ENABLE_ACRYLICBLURBEHIND,
+		Backdrop::Material if build >= ACRYLIC_ACCENT_BUILD && build < LAGGY_ACRYLIC_BUILD => {
+			ACCENT_ENABLE_ACRYLICBLURBEHIND
+		},
 		Backdrop::Material | Backdrop::Blur(1..) => ACCENT_ENABLE_BLURBEHIND,
 		Backdrop::Blur(0) => ACCENT_DISABLED,
 	}

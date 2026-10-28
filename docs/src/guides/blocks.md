@@ -106,7 +106,7 @@ good view stays on screen.
 | --- | --- |
 | `main` | The block's area |
 | `dock` | A strip under it |
-| `layer` | A layer over it, for sheets and overlays |
+| `layer` | A layer over it, for sheets and overlays. What you draw in it takes clicks; the rest of it lets them through to `main` |
 
 A region you leave out shows nothing. Each region's root node is the region
 itself: Tern draws its children into the pane, and applies the root's

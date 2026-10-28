@@ -181,7 +181,8 @@ pub fn offer_message(kind: &OfferKind) -> MessageBox {
 }
 
 /// A dialog [`offer`] opened answered; whether it was ours. Install omp
-/// installs it; anything else leaves it (the offer never comes back).
+/// installs it; a dialog that couldn't be shown leaves the offer for a later
+/// launch; anything else leaves it (the offer never comes back).
 pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	if app.omp.offer != Some(id) {
 		return false;
@@ -189,6 +190,11 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 	app.omp.offer = None;
 	if matches!(result, DialogResult::Message { button: 0, .. }) {
 		install(app);
+	} else if matches!(result, DialogResult::Unshown) {
+		tracing::info!("omp offer not shown; offering it again next launch");
+		if let Some(manager) = &app.omp.manager {
+			manager.unoffer();
+		}
 	} else {
 		tracing::info!("omp offer declined");
 	}

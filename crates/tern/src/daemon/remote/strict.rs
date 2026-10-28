@@ -19,7 +19,7 @@ use stencil_platform::user::Account;
 /// Why the file `meta` describes could have been written by someone other
 /// than `uid` or root, if it could: another owner, write access for
 /// others, or for a group with members besides `uid`.
-pub(super) fn foreign_writers(meta: &Metadata, uid: libc::uid_t) -> Option<String> {
+pub(in crate::daemon) fn foreign_writers(meta: &Metadata, uid: libc::uid_t) -> Option<String> {
 	if meta.uid() != uid && meta.uid() != 0 {
 		return Some(format!("owned by uid {}, neither the user nor root", meta.uid()));
 	}

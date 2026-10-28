@@ -124,6 +124,9 @@ fn spawn(
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
 	cmd.current_dir(&state.dir);
+	for (name, value) in state.process_env.borrow().iter() {
+		cmd.env(name, value);
+	}
 	let (stdin, timeout) = match opts {
 		None => (None, None),
 		Some(opts) => options(state, &mut cmd, opts)?,

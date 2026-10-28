@@ -18,6 +18,7 @@ connection states, SSH setup progress and presence can be staged.
 | `remote service <name> <version>\|old [system]` | Stages the host's Tern service version and update capability. |
 | `remote switch <name>` | Switches to the named host. |
 | `remote disconnect <name>` | Disconnects the named host. |
+| `remote pair-refused <address>` | Adds a host as scanning a Connect from mobile code does, then fails it as a computer refusing the code does: the refusal toast shows. |
 
 Host names match without regard to ASCII case; an unknown name fails. Use
 `remote loopback` or `remote stage` to create a host before setting its

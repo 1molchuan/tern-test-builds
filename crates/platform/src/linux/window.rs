@@ -198,6 +198,9 @@ pub struct Win {
 	deadline:      Cell<Option<f64>>,
 	/// The app's frame is running (its commit follows).
 	framing:       Cell<bool>,
+	/// The server lost what the window showed (X11 expose, shown again):
+	/// the app's next frame draws everything ([`Win::take_exposed`]).
+	exposed:       Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	pub caret:     Cell<Option<Rect>>,
 	/// The input method takes text input while it is on
@@ -255,6 +258,7 @@ pub fn open(
 		frame_wanted: Cell::new(false),
 		deadline: Cell::new(None),
 		framing: Cell::new(false),
+		exposed: Cell::new(false),
 		caret: Cell::new(None),
 		ime: Cell::new(true),
 		composing: Cell::new(false),
@@ -455,6 +459,11 @@ impl Win {
 		if first || was.suspended != states.suspended {
 			self.frame_wanted.set(true);
 		}
+		// Shown again: the last frame may be gone (an unmapped X window
+		// keeps no contents, and frames do not run while hidden).
+		if was.suspended && !states.suspended {
+			self.exposed.set(true);
+		}
 		if self.sync() {
 			self.frame_wanted.set(true);
 		}
@@ -525,6 +534,18 @@ impl Win {
 	/// Requests a frame when the server is ready for one.
 	pub fn request_frame(&self) {
 		self.frame_wanted.set(true);
+	}
+
+	/// The server lost what the window showed (an X11 expose): a frame
+	/// draws it all again, changed or not.
+	pub fn expose(&self) {
+		self.exposed.set(true);
+		self.frame_wanted.set(true);
+	}
+
+	/// Whether the server lost what the window showed since the last call.
+	pub fn take_exposed(&self) -> bool {
+		self.exposed.replace(false)
 	}
 
 	/// Requests a frame after `seconds`; an earlier pending deadline wins.
@@ -954,7 +975,7 @@ impl Win {
 		if down && (held.ctrl || held.alt || held.meta || function) {
 			return false;
 		}
-		self.webviews.key(code, sym, down, text, held)
+		self.webviews.key(self, code, sym, down, text, held)
 	}
 
 	/// A chord the app left unused reaches the focused page.
@@ -963,7 +984,7 @@ impl Win {
 			Some(xkb) => xkb.sym(code),
 			None => return,
 		};
-		self.webviews.key(code, sym, true, None, held);
+		self.webviews.key(self, code, sym, true, None, held);
 	}
 
 	/// Types evdev key `code` into the focused field through compose

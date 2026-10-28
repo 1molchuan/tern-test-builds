@@ -233,6 +233,18 @@ enum Card {
 	Error(String, bool),
 }
 
+/// What a remote program pane waits on from its host, shown over its body
+/// (`.tn-wait`) until it comes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Wait {
+	/// The host's name.
+	host:   String,
+	/// Its screen has not come yet: placeholder lines stand in for it.
+	screen: bool,
+	/// The host stopped answering: what the pane shows may be behind.
+	link:   bool,
+}
+
 /// One mounted pane.
 struct PaneView {
 	/// Pane id.
@@ -261,6 +273,8 @@ struct PaneView {
 	progress: NodeId,
 	/// `.tn-card` host.
 	card:     NodeId,
+	/// `.tn-wait`, what it waits on from its host.
+	wait:     NodeId,
 	/// `.tn-body`, which a ripple distorts.
 	inner:    NodeId,
 	/// What shows its body.
@@ -279,6 +293,8 @@ struct PaneView {
 	head:     Option<Head>,
 	/// The card last shown.
 	shown:    Option<Card>,
+	/// What it last showed it waits on.
+	waited:   Option<Wait>,
 	/// Progress last shown (the bar mounts hidden: none).
 	prog:     Option<(ProgressState, u8)>,
 	/// What it draws over its grid for a tmux client in it.
@@ -917,6 +933,11 @@ impl Stage {
 		}
 	}
 
+	/// Every pane's surface views.
+	pub fn all_surfaces_mut(&mut self) -> impl Iterator<Item = &mut super::surface::Views> {
+		self.panes.iter_mut().map(|v| &mut v.surfaces)
+	}
+
 	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
 	/// overlay's.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
@@ -1049,6 +1070,9 @@ fn sync_face(app: &mut Tern) {
 		style.clear_var("--code-font");
 	}
 	app.stage.face = Some(faces);
+	// The host's faces for what the tab's fonts lack follow the settings.
+	#[cfg(target_arch = "wasm32")]
+	crate::web::fonts::follow_settings(app);
 }
 
 /// Mounts pane `id`'s view: a terminal grid, a browser block's toolbar
@@ -1195,6 +1219,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		BodyView::Grid(Box::new(grid))
 	};
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
+	let wait = ui!(ui, r.body => <div class="tn-wait"/>).root;
 	ui!(ui, r.body => <div class="tn-veil"/>);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
@@ -1253,6 +1278,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		zoom: r.zoom,
 		progress,
 		card,
+		wait,
 		inner: r.body,
 		body,
 		surfaces: super::surface::Views::default(),
@@ -1262,6 +1288,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		finish: None,
 		head: None,
 		shown: None,
+		waited: None,
 		prog: None,
 		tmux: super::tmux::Layer::default(),
 	});
@@ -1651,6 +1678,7 @@ pub fn sync(app: &mut Tern) {
 		let git = session.git_of(view.id).cloned();
 		let place = session.pane(view.id).map_or_default(|p| session.place(p));
 		let run_code = super::runs::here(session, view.id);
+		let wait = wait_of(session, view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
@@ -1688,6 +1716,7 @@ pub fn sync(app: &mut Tern) {
 		let zoomed = zoomed && on && !session_pip;
 		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
 		sync_card(ui, view, pane, &place);
+		sync_wait(ui, view, wait);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
 		let own = pane
@@ -2546,7 +2575,7 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane, pl
 			<div class="tn-card-t">{title}</div>
 			<div class="tn-card-s">{detail}</div>
 			<div class="tn-card-row">
-				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.restart(id); app.render(); }}>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry(id); app.render(); }}>
 					<i:rewind/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
 				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}>
@@ -2556,6 +2585,54 @@ fn sync_card(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, pane: &Pane, pl
 		</div>
 	);
 	view.shown = Some(card);
+}
+
+/// What remote program pane `id` waits on from its host: its screen, which
+/// streams in after the host attached (a long agent session's takes a
+/// while), or the host itself while its link is stalled or reconnecting
+/// (the pane keeps showing what it had, the latest message and the composer
+/// included). Nothing for a local pane, an ended one or a block.
+fn wait_of(session: &Session, id: u64) -> Option<Wait> {
+	use crate::session::hosts::HostState;
+	let host = session.remote_host_of(id)?;
+	let pane = session
+		.pane(id)
+		.filter(|p| p.body.is_program() && p.alive())?;
+	let screen = pane.term.is_none();
+	let link = matches!(host.state, HostState::Stalled | HostState::Reconnecting { .. });
+	(screen || link).then(|| Wait { host: host.name.clone(), screen, link })
+}
+
+/// Syncs what a pane waits on from its host (`.tn-wait`): placeholder lines
+/// where its screen has not come, and a chip naming the work. Both show
+/// after a beat (`stage.css`), so a quick answer never flashes them.
+fn sync_wait(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, wait: Option<Wait>) {
+	if view.waited == wait {
+		return;
+	}
+	ui.clear_children(view.wait);
+	if let Some(w) = &wait {
+		if w.screen {
+			ui!(ui, view.wait =>
+				<div class="tn-wait-sk" aria-hidden="true">
+					<span class="sk"/><span class="sk"/><span class="sk"/>
+					<span class="sk"/><span class="sk"/><span class="sk"/>
+				</div>
+			);
+		}
+		let say = if w.link {
+			format!("Reconnecting to {}…", w.host)
+		} else {
+			format!("Loading from {}…", w.host)
+		};
+		ui!(ui, view.wait =>
+			<div class="tn-wait-chip" role="status" title={say.clone()}>
+				<span class="tn-hdot busy" aria-hidden="true"/>
+				<span class="tn-wait-say">{say}</span>
+			</div>
+		);
+	}
+	view.waited = wait;
 }
 
 /// Syncs a pane's progress bar (OSC 9;4).
@@ -2760,6 +2837,11 @@ pub fn focus_grid(app: &mut Tern) {
 /// The fits of a frame, once it is laid out ([`stencil_window::Doc::fit`]):
 /// every visible pane's views and grid ([`super::surface::fit`]); the tab
 /// bar shows a grid size that changed in the same frame.
+///
+/// Every grid finds its size first ([`super::surface::plan`]) and the
+/// terminals take theirs together ([`resize`]) before any pane draws: each
+/// rewraps its whole scrollback, so a frame resizing several panes (a
+/// window drag) waits for the slowest of them, not for all in turn.
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
 	let size = app.ui.box_size(app.stage.root);
@@ -2773,6 +2855,21 @@ pub fn fit(app: &mut Tern) {
 	let mut asks = Vec::new();
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
+	let mut plans = Vec::new();
+	for view in &mut stage.panes {
+		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
+			continue;
+		};
+		let Some(pane) = session.pane(view.id) else {
+			continue;
+		};
+		let live = pane.term.is_some();
+		if let Some(term) = pane.term.as_ref().or(pane.ended.as_ref()) {
+			let planned = super::surface::plan(ui, grid, &view.surfaces, term, &shown, live);
+			plans.push((view.id, planned));
+		}
+	}
+	resize(session, &plans);
 	for view in &mut stage.panes {
 		let Some(grid) = view.body.grid_mut().filter(|_| visible.contains(&view.id)) else {
 			continue;
@@ -2782,7 +2879,6 @@ pub fn fit(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		let live = pane.term.is_some();
 		let caption = pane.label();
 		let me = super::surface::PaneCx {
 			id: view.id,
@@ -2791,9 +2887,20 @@ pub fn fit(app: &mut Tern) {
 			place: place.as_ref(),
 			run_code,
 		};
-		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut()) {
-			resized |=
-				super::surface::fit(ui, grid, &mut view.surfaces, term, &me, &shown, live, &mut asks);
+		let planned = plans.iter().find(|(id, _)| *id == view.id).map(|(_, p)| *p);
+		if let Some(term) = pane.term.as_mut().or(pane.ended.as_mut())
+			&& let Some(planned) = planned
+		{
+			resized |= super::surface::finish(
+				ui,
+				grid,
+				&mut view.surfaces,
+				term,
+				&me,
+				&shown,
+				planned,
+				&mut asks,
+			);
 		}
 		let focused = me.focused;
 		super::tmux::fit(ui, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
@@ -2803,6 +2910,33 @@ pub fn fit(app: &mut Tern) {
 		super::tabbar::sync(app);
 	}
 	super::carly::block::fit(app);
+}
+
+/// Gives the live panes the sizes their grids planned
+/// ([`stencil_termview::Resize::apply`]): on the interactive pool when
+/// several resize at once, so their rewraps run side by side.
+fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned)]) {
+	let jobs: Vec<_> = session
+		.panes
+		.iter_mut()
+		.filter_map(|pane| {
+			let (_, planned) = plans.iter().find(|(id, _)| *id == pane.id)?;
+			Some((pane.term.as_mut()?, planned.fit.resize?))
+		})
+		.collect();
+	#[cfg(not(target_arch = "wasm32"))]
+	if jobs.len() > 1 {
+		let _span = tracing::trace_span!("pane_resizes", count = jobs.len()).entered();
+		stencil_thread::pool(stencil_thread::Qos::Interactive).scope(|scope| {
+			for (term, resize) in jobs {
+				scope.spawn(move |_| resize.apply(term));
+			}
+		});
+		return;
+	}
+	for (term, resize) in jobs {
+		resize.apply(term);
+	}
 }
 
 /// Advances the stage one tick; returns whether frames are needed.

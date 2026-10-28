@@ -86,12 +86,21 @@ pub fn build(app: &mut Tern) {
 			app,
 			sec,
 			"Share sessions",
-			&format!(
-				"Let tern remote serve --user and tern web serve offer the sessions on {} to other \
-				 machines and browsers. Off, both refuse to start; connecting to other hosts works \
-				 either way.",
-				crate::session::hosts::THIS_MACHINE
-			),
+			&if cfg!(windows) {
+				format!(
+					"Let tern web serve offer the sessions on {} to browsers. Off, it refuses to \
+					 start; connecting to other hosts works either way. Phones and other computers \
+					 can't connect to Windows yet.",
+					crate::session::hosts::THIS_MACHINE
+				)
+			} else {
+				format!(
+					"Let tern remote serve --user and tern web serve offer the sessions on {} to other \
+					 machines and browsers. Off, both refuse to start; connecting to other hosts works \
+					 either way.",
+					crate::session::hosts::THIS_MACHINE
+				)
+			},
 			|s| s.share_sessions,
 			|s, v| s.share_sessions = v,
 		);

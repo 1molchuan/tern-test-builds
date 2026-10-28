@@ -76,9 +76,12 @@ fn fixtures() -> Vec<(String, String, Options)> {
 	assert!(!out.is_empty(), "no fixtures");
 	// The editor's parse too: line-end spaces kept as text.
 	let spaces = Options { trailing_spaces: true, ..Options::default() };
+	// omp's dialect: every line ending a hard break.
+	let breaks = Options { breaks: true, ..Options::default() };
 	for (i, src) in CORPUS.iter().enumerate() {
 		out.push((format!("corpus-{i}"), (*src).to_owned(), Options::default()));
 		out.push((format!("spaces-{i}"), (*src).to_owned(), spaces));
+		out.push((format!("breaks-{i}"), (*src).to_owned(), breaks));
 	}
 	out
 }

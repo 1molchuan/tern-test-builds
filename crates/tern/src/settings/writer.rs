@@ -1,22 +1,24 @@
 //! The `tern-settings` thread: writes `settings.json` off the window's
-//! thread, where a write and rename can stall the UI (on Windows a virus
-//! scanner opens every new file). A save queues the newest JSON, replacing
-//! one still waiting; a failed write is kept for [`take_failure`] and wakes
-//! the window that saved. Every window of the process shares the thread.
+//! thread, where a read, write and rename can stall the UI (on Windows a
+//! virus scanner opens every new file). A save queues the newest JSON,
+//! replacing one still waiting; a failed write is kept for [`take_failure`] and
+//! wakes the window that saved. Every window of the process shares the thread.
 
 use std::{path::PathBuf, sync::LazyLock};
 
 use parking_lot::{Condvar, Mutex, MutexGuard};
+use serde_json::Value;
 use stencil_thread::Wake;
 
-/// One save: the JSON for `dir`, and the window to wake should it fail.
+/// One save: the changed settings for `dir`, and the window to wake should
+/// it fail.
 pub(super) struct Save {
 	/// The folder `settings.json` goes in.
-	pub dir:  PathBuf,
-	/// The file's contents.
-	pub json: Vec<u8>,
+	pub dir:     PathBuf,
+	/// The settings off their defaults (`Settings::changes`).
+	pub changes: Value,
 	/// Woken when the write fails.
-	pub wake: Wake,
+	pub wake:    Wake,
 }
 
 /// What the savers and the thread share.
@@ -85,7 +87,7 @@ fn run() {
 
 /// Writes `save`, keeping and reporting a failure.
 fn write(save: Save) {
-	let Err(error) = super::write(&save.dir, &save.json) else {
+	let Err(error) = super::write(&save.dir, save.changes) else {
 		return;
 	};
 	tracing::error!(%error, "cannot save settings");

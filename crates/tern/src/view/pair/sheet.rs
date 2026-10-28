@@ -4,7 +4,9 @@
 //! Opening it checks off the UI thread that this user's own remote service
 //! runs ([`pair::remote_access_on`]); if not, the sheet explains and offers
 //! one button that installs and starts it, as `tern remote install --user`
-//! would ([`pair::allow_connections`]). Then it mints an offer and shows
+//! would ([`pair::allow_connections`]). One that runs a build an update
+//! replaced since it started restarts as the installed build
+//! ([`pair::restart_replaced_service`]). Then it mints an offer and shows
 //! its link ([`Link`]) as a QR code: dark modules on a white card with a
 //! quiet zone in both themes (phones read no inverted codes), drawn by a
 //! painter on whole device pixels. Under it the host's name and a mono
@@ -265,6 +267,11 @@ pub fn mount(app: &mut Tern) {
 	};
 }
 
+/// Whether the sheet shows.
+pub const fn is_open(app: &Tern) -> bool {
+	app.pair.open
+}
+
 /// Opens the sheet: a code for this machine, or first the offer to turn
 /// remote access on.
 pub fn open(app: &mut Tern) {
@@ -393,6 +400,9 @@ fn prepare(job: Job) -> Prepared {
 		}
 	} else if job == Job::Check && !pair::remote_access_on() {
 		return Prepared::Off;
+	}
+	if job != Job::Renew {
+		pair::restart_replaced_service();
 	}
 	let Some(dir) = pair::service_dir() else {
 		return Prepared::Failed(String::from("There is no config directory for Tern's state."));

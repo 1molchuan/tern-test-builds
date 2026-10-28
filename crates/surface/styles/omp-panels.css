@@ -1450,6 +1450,11 @@
 	.sf-row[data-role='omp.actions'] > .sf-meter {
 		margin-right: 2px;
 	}
+	/* the countdown ring: omp sends its value once a second and the arc steps there; a sweep
+	   would redraw the window at the display's rate for half of every second the question waits */
+	.sf-meter[data-id$='/timer'] .sf-mt-ring .arc {
+		transition: stroke 0.3s var(--ease);
+	}
 	[data-role='omp.ask.summary'] {
 		flex: 1 1 0;
 		min-width: 0;

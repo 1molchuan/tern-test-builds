@@ -34,6 +34,11 @@ html.tabs-h .tn-vt-ghosts {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	/* the host heads and session groups keep their height: a long list
+	   scrolls rather than squeezing them (a group's rows clip, .nav-items) */
+	> * {
+		flex: none;
+	}
 	html.tabs-v & {
 		animation: vtIn 0.38s var(--out);
 	}
@@ -177,8 +182,8 @@ html.lay-rail.tabs-h.tn-status #statusline {
 }
 
 /* rail: the head is one row under the traffic lights, where rail's own
-   column starts: the host, the account, the session button with its name
-   (taking the room), then +, Files and the bell as bare icons */
+   column starts: the account, the session button with its name (taking
+   the room, down to its icon), then +, Files and the bell as bare icons */
 html.lay-rail.tabs-v {
 	#tabbar {
 		bottom: auto;
@@ -194,21 +199,19 @@ html.lay-rail.tabs-v {
 		gap: 2px;
 		height: 32px;
 	}
-	.tn-host-tab {
-		width: auto;
-		max-width: 96px;
-		margin: 0 2px 0 0;
-	}
 	.tn-peers {
 		margin: 0 2px 0 0;
 	}
 	.tn-session-tab {
 		flex: 1 1 auto;
 		width: auto;
-		min-width: 0;
+		min-width: 28px;
 		height: 28px;
 		margin: 0;
 		padding: 0 8px;
+		.nm {
+			min-width: 0;
+		}
 	}
 	#tabbar .tb-row {
 		flex: none;
@@ -228,6 +231,56 @@ html.lay-rail.tabs-v {
 	}
 	#sidebar {
 		padding-top: calc(var(--tn-rail-top) / var(--tn-zoom, 1) + 40px);
+	}
+}
+
+/* every vertical column: its host heads name the hosts (vtabs.rs), so the
+   bar has no host button beside them */
+html.tabs-v .tn-host-tab {
+	display: none;
+}
+/* rail's and studio's column head: + opens its blocks as a card under the
+   head (#tabbar, fixed, holds it), the icons wrapping to the column's
+   width, rather than stretching the strip past the column */
+html.tabs-v:is(.lay-rail, .lay-studio) #tabbar {
+	/* a crowd of peers gives way before the head outgrows the column */
+	.tn-peers {
+		flex-shrink: 1;
+		min-width: 30px;
+		overflow: hidden;
+	}
+	.tb-add.open {
+		border-radius: var(--tb-btn-r);
+		box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/30%);
+	}
+	.tb-blocks {
+		position: absolute;
+		z-index: 2;
+		top: calc(100% + 4px);
+		left: 8px;
+		right: 8px;
+		flex-wrap: wrap;
+		height: auto;
+		max-width: none;
+		max-height: 0;
+		margin: 0;
+		border-radius: 10px;
+		transition:
+			max-height 0.36s var(--out),
+			padding 0.36s var(--out),
+			opacity 0.2s var(--ease);
+		&.open {
+			max-height: 72px;
+			padding: 4px 6px;
+			background-color: var(--pop-bg);
+			background-image: linear-gradient(
+				rgb(from var(--accent) r g b/12%),
+				rgb(from var(--accent) r g b/12%)
+			);
+			box-shadow:
+				inset 0 0 0 1px rgb(from var(--accent) r g b/30%),
+				0 14px 40px -14px rgba(0, 0, 0, 0.5);
+		}
 	}
 }
 
@@ -297,7 +350,8 @@ html.lay-studio.tabs-v.tabs-auto.tn-vt-out #tabbar {
 #tn-band {
 	display: none;
 	html.lay-rail.tabs-v.tabs-auto &,
-	html.lay-studio.tabs-v.tabs-auto & {
+	html.lay-studio.tabs-v.tabs-auto &,
+	html.csd.lay-studio.tabs-v & {
 		display: block;
 		position: fixed;
 		z-index: 11;
@@ -311,7 +365,8 @@ html.lay-studio.tabs-v.tabs-auto.tn-vt-out #tabbar {
 html.lay-rail.tabs-v.tabs-auto {
 	--tn-band: max(28px, calc(40px * var(--tn-zoom, 1)));
 }
-html.lay-studio.tabs-v.tabs-auto {
+html.lay-studio.tabs-v.tabs-auto,
+html.csd.lay-studio.tabs-v {
 	--tn-band: var(--tn-bar);
 }
 html.lay-rail.tabs-v.tabs-auto #panel {
@@ -479,6 +534,18 @@ html.csd {
 	}
 	&.lay-rail {
 		--tn-rail-top: max(52px, calc(52px * var(--tn-zoom, 1)));
+	}
+	/* float's islands run the panes up under the bar: here they start under
+	   it, so the top pane's header and the settings sheet's close button
+	   stay clear of the controls, and the bar beside the pill drags the
+	   window again */
+	&.lay-float.dense-islands {
+		#tabbar {
+			pointer-events: auto;
+		}
+		.tn-stage {
+			top: calc(var(--tn-bar) - var(--tn-island-gap));
+		}
 	}
 }
 

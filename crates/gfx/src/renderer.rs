@@ -564,6 +564,10 @@ struct PipelineDesc<'a> {
 	samples:  u32,
 	/// Specializes retained-path and `ShapeSet` coverage out of the fragment
 	/// shader (`RETAINED_PATHS`/`SHAPE_CLIPS` false) for rounded-rect draws.
+	/// Only for a fragment entry point that reads both: Safari before WebKit
+	/// 315653@main (iPadOS 26) fails a pipeline given a constant its stage
+	/// doesn't use ("Fragment library could not be created"), which left the
+	/// web client black (`specialized_fragment_stages_read_both_overrides`).
 	pathless: bool,
 }
 
@@ -800,7 +804,8 @@ impl Raster {
 			blend: Some(over),
 			topology: strip,
 			samples,
-			pathless: true,
+			// `fs_comp_blit` reads neither override, so it takes no values.
+			pathless: false,
 		};
 		// Multiply: Cs*Cd + Cd*(1-as); exact when the destination is opaque.
 		let comp_multiply = comp(

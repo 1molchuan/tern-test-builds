@@ -156,7 +156,7 @@ pub fn names_machine_of(hosts: &[Host], host: HostId, name: &str) -> bool {
 
 /// Whether host names `a` and `b` name one machine: equal ignoring case, or
 /// one is the other's short name (`box` and `box.lan`).
-fn same_host(a: &str, b: &str) -> bool {
+pub(crate) fn same_host(a: &str, b: &str) -> bool {
 	let short = |s: &str| s.split('.').next().unwrap_or(s).to_owned();
 	a.eq_ignore_ascii_case(b)
 		|| a.eq_ignore_ascii_case(&short(b))
@@ -308,6 +308,11 @@ pub struct Host {
 	/// the name its identity suggests).
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(super) named:     bool,
+	/// The window key its daemon took this window as, as its last welcome
+	/// said (remote hosts): it may hand the window sessions it kept under
+	/// another key ([`Session::connect_host`], [`Session::close_remote`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) key:       Option<String>,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	cloud_resume:         CloudResume,
@@ -360,6 +365,8 @@ impl Host {
 			spec: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			named: false,
+			#[cfg(not(target_arch = "wasm32"))]
+			key: None,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -586,6 +593,25 @@ impl Session {
 		host_of(self.space)
 	}
 
+	/// The remote host whose sessions the window waits for: one connecting
+	/// (or resuming) without having attached since launch, preferably the
+	/// one whose sessions show once it attaches (the one the window showed
+	/// before a relaunch, or one just added). `None` while none is on its
+	/// way.
+	pub fn arriving(&self) -> Option<&Host> {
+		let on_its_way = |h: &&Host| {
+			!h.is_local()
+				&& h.client.is_none()
+				&& matches!(h.state, HostState::Connecting | HostState::Resuming)
+		};
+		self
+			.hosts
+			.iter()
+			.filter(on_its_way)
+			.find(|h| h.show.is_some())
+			.or_else(|| self.hosts.iter().find(on_its_way))
+	}
+
 	/// The host pane `id` runs on, when it is remote (the views mark it).
 	pub fn remote_host_of(&self, id: u64) -> Option<&Host> {
 		self.host(host_of(id)).filter(|h| !h.is_local())
@@ -670,6 +696,15 @@ impl Session {
 	/// screen block's display is shared by the daemon of its pane's host.
 	pub fn screen_client(&self, host: HostId) -> Option<&Client> {
 		self.host(host).and_then(|h| h.client.as_ref())
+	}
+
+	/// Makes this machine's next fresh ids start at `next`, as a daemon
+	/// past many id blocks hands them out.
+	#[cfg(test)]
+	pub(crate) fn continue_ids_at(&mut self, next: u64) {
+		if let Some(h) = self.host_mut(LOCAL) {
+			h.next = next;
+		}
 	}
 
 	/// A fresh id on host `host` (from its daemon's block).
@@ -901,10 +936,10 @@ impl Session {
 	/// and connects by endpoint id with the code's secret, then at the
 	/// fallback address if the endpoint id cannot be reached. Once the host
 	/// accepts, it is saved under the link's name and its sessions show; a
-	/// refusal says the code expired or was used. A host already connected
-	/// is just shown. An ephemeral session (automation) only adds the host,
-	/// waiting in [`HostState::Connecting`]: no pins, keys or network.
-	/// Returns its id.
+	/// refusal of the code says so, any other failure what it was. A host
+	/// already connected is just shown. An ephemeral session (automation)
+	/// only adds the host, waiting in [`HostState::Connecting`]: no pins,
+	/// keys or network. Returns its id.
 	///
 	/// # Errors
 	/// When every host slot is taken.
@@ -976,12 +1011,27 @@ impl Session {
 				if let Err(error) = crate::device::key(&secrets) {
 					tracing::warn!(error = %error, "no device key to pair with");
 				}
-				let mut result = remote::connect_with(&spec, &options);
+				let mut target = spec;
+				let mut result = remote::connect_with(&target, &options);
 				if matches!(&result, Err(ConnectError::Unreachable(_)))
 					&& let Some(fallback) = link.addr_spec()
 				{
 					tracing::debug!(host = id, "pairing at the tailnet address instead");
-					result = remote::connect_with(&fallback, &options);
+					target = fallback;
+					result = remote::connect_with(&target, &options);
+				}
+				// The host refuses a code it already took, though the key it
+				// authorized then logs in: an attempt that reached it and ran
+				// out of time spent the code, or this one was scanned again.
+				if matches!(
+					&result,
+					Err(ConnectError::Denied(denial)) if denial.stage == remote::DenialStage::Hello
+				) {
+					tracing::debug!(host = id, "code refused; logging in without it");
+					let options = remote::Options { pair: None, ..options };
+					if let Ok(connected) = remote::connect_with(&target, &options) {
+						result = Ok(connected);
+					}
 				}
 				let _ = tx.send(Attempt::Paired { host: id, result, name: link.name });
 				wake.wake();
@@ -1115,6 +1165,7 @@ impl Session {
 			client: None,
 			git: None,
 			spec: Some(spec),
+			key: None,
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			cloud_resume: CloudResume::default(),
 			settable: false,
@@ -1131,6 +1182,27 @@ impl Session {
 			host.state = state;
 			self.touch();
 		}
+	}
+
+	/// Has host `id`'s pairing end as a computer refusing the code ends it
+	/// (automation: goldens show the refusal without a network).
+	pub fn refuse_pairing(&mut self, id: HostId) {
+		let Some(name) = self.host(id).map(|h| h.name.clone()) else {
+			return;
+		};
+		let denial = remote::Denial {
+			user:      None,
+			keys:      Vec::new(),
+			tailscale: false,
+			stage:     remote::DenialStage::Hello,
+			reason:    String::from("permission denied"),
+		};
+		let result = Err(ConnectError::Denied(Box::new(denial)));
+		let _ = self
+			.attempts
+			.tx
+			.send(Attempt::Paired { host: id, result, name });
+		self.poll_attempts();
 	}
 
 	/// Sets host `id`'s identity chain (automation: a stand-in daemon on
@@ -1269,10 +1341,14 @@ impl Session {
 		};
 		host.state = HostState::Connecting;
 		host.settable = false;
+		// The sessions the host gave this window last time, else its own.
+		let window = host.key.clone();
 		let tx = self.attempts.tx.clone();
 		let wake = self.wake.clone();
-		let options =
-			remote::Options { window: self.window_key.clone(), ..remote::Options::default() };
+		let options = remote::Options {
+			window: window.unwrap_or_else(|| self.window_key.clone()),
+			..remote::Options::default()
+		};
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		let secrets = stencil_window::secrets();
 		let spawned =
@@ -1412,6 +1488,14 @@ impl Session {
 				} else {
 					let options = remote::Options { window: key.clone(), ..Default::default() };
 					match remote::connect_with(&spec, &options) {
+						// The host keeps nothing under this window's key and
+						// handed the link sessions kept for another: there is
+						// nothing to close, and those must not end.
+						Ok((client, welcome)) if welcome.window.as_ref().is_some_and(|w| *w != key) => {
+							tracing::info!("window kept nothing on its host");
+							client.detach();
+							return;
+						},
 						Ok((client, _)) => client,
 						Err(error) if error.fatal() => {
 							tracing::warn!(error = %error, "cannot close a window on its host");
@@ -1483,7 +1567,21 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		for (i, remote::SavedHost { spec, name }) in remote::hosts().into_iter().enumerate() {
+		let saved = remote::hosts();
+		// iOS keeps no local structure naming the session shown: the host
+		// shown last shows its own saved one (else the first, when that host
+		// was forgotten since).
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let first = {
+			let last = remote::last_shown().unwrap_or_default();
+			let at = saved
+				.iter()
+				.position(|h| h.spec.to_string() == last)
+				.unwrap_or(0);
+			self.attached.last_shown = last;
+			at
+		};
+		for (i, remote::SavedHost { spec, name }) in saved.into_iter().enumerate() {
 			let address = spec.to_string();
 			if self.hosts.iter().any(|h| h.address() == address) {
 				continue;
@@ -1493,11 +1591,10 @@ impl Session {
 				.as_ref()
 				.filter(|shown| shown.host == address)
 				.map(|shown| Show::At(shown.space, shown.tab));
-			// iOS keeps no local structure naming the session shown: the
-			// first host shows its own saved one.
-			let show = show.or_else(|| {
-				(cfg!(any(target_os = "ios", target_os = "android")) && i == 0).then_some(Show::Saved)
-			});
+			#[cfg(any(target_os = "ios", target_os = "android"))]
+			let show = show.or_else(|| (i == first).then_some(Show::Saved));
+			#[cfg(not(any(target_os = "ios", target_os = "android")))]
+			let _ = i;
 			let id = match self.register_host(spec, name, show) {
 				Ok(id) => id,
 				Err(error) => {
@@ -1581,18 +1678,29 @@ impl Session {
 						self.paired(host, &name);
 					}
 				},
-				Err(ConnectError::Denied(_)) if paired.is_some() => {
-					tracing::warn!(host, "pairing refused: the code expired or was used");
-					let why = String::from("the pairing code expired or was used");
+				// Refused before any key was challenged: the host took no key
+				// for the code. It says no more by design (its log says which:
+				// the code expired, was used or withdrawn, or the service there
+				// cannot pair). A refusal after the challenge means the code
+				// was taken, so it is the host's to explain below.
+				Err(ConnectError::Denied(denial))
+					if paired.is_some() && denial.stage == remote::DenialStage::Hello =>
+				{
+					tracing::warn!(
+						host,
+						reason = %denial.reason,
+						"pairing refused: no key taken for the code"
+					);
+					let why = String::from("the computer refused the pairing code");
 					if let Some(h) = self.host_mut(host) {
 						h.state = HostState::Failed(why);
 					}
 					self.toasts.push(Toast {
 						level: stencil_kit::ToastLevel::Error,
-						text:  String::from("This code expired or was already used"),
+						text:  String::from("Your computer refused this code"),
 						sub:   String::from(
-							"Show a new one on your computer (Connect from mobile in its command \
-							 palette) and scan it again.",
+							"Codes work once, for 10 minutes. If a new one is refused too, update Tern \
+							 on your computer and show a new code.",
 						),
 						pane:  None,
 					});
@@ -1786,6 +1894,48 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Retry on a remote pane whose host this window has no connection to
+	/// is the host's to answer: the pane is not restarted (which would only
+	/// say again that the host is not connected) and keeps its card until
+	/// the host's daemon hands its program back.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn retrying_a_pane_on_an_unconnected_host_leaves_it_to_the_host() {
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		let host = s.stage_host("me@example.com").expect("a host");
+		s.new_space_on(host, None);
+		let pane = s
+			.panes
+			.iter()
+			.find(|p| host_of(p.id) == host)
+			.expect("a pane there")
+			.id;
+		let lost = String::from("Lost the connection to example.com");
+		s.pane_mut(pane).expect("the pane").error = Some(lost.clone());
+		// Still connecting: nothing to ask again, and nothing to restart.
+		s.retry(pane);
+		assert_eq!(s.pane(pane).expect("the pane").error, Some(lost));
+		assert_eq!(s.host(host).expect("the host").state, HostState::Connecting);
+	}
+
+	/// The welcome over a hostless device's own session says which host is
+	/// on its way only while one connects without having attached: once it
+	/// failed, it is how to connect a computer again.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_host_is_arriving_only_while_it_first_connects() {
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		assert!(s.arriving().is_none(), "no host added");
+		let host = s.stage_host("me@example.com").expect("a host");
+		assert_eq!(s.arriving().map(|h| h.id), Some(host));
+		s.set_host_state(host, HostState::Resuming);
+		assert_eq!(s.arriving().map(|h| h.id), Some(host), "a cloud machine waking");
+		s.set_host_state(host, HostState::Failed(String::from("timed out")));
+		assert!(s.arriving().is_none(), "it gave up");
+	}
 
 	#[test]
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -2024,6 +2174,58 @@ mod tests {
 		assert!(!names_machine_of(&hosts, 3, "other"));
 		assert!(!names_machine_of(&hosts, 3, "laptop"), "not the chain's origin");
 		assert!(!names_machine_of(&hosts, 4, "devbox"), "only that host's machine");
+	}
+
+	/// A pairing refused before any key was challenged blames the code;
+	/// one refused after it (the code was taken, the login failed) or a
+	/// computer that never answered says what happened instead.
+	#[test]
+	#[cfg(not(target_arch = "wasm32"))]
+	fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
+		let mut s =
+			Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+		let denied = |stage| {
+			ConnectError::Denied(Box::new(remote::Denial {
+				user: Some(String::from("you")),
+				keys: Vec::new(),
+				tailscale: false,
+				stage,
+				reason: String::from("permission denied"),
+			}))
+		};
+		let cases = [
+			("you@one.example", denied(remote::DenialStage::Hello), "Your computer refused this code"),
+			(
+				"you@two.example",
+				denied(remote::DenialStage::Session { user: Some(String::from("you")), why: None }),
+				"Could not connect to ",
+			),
+			(
+				"you@three.example",
+				ConnectError::Unreachable(remote::Unreachable {
+					route:   None,
+					timeout: Some(Duration::from_secs(10)),
+					why:     String::from("timed out"),
+				}),
+				"Could not connect to ",
+			),
+		];
+		for (address, error, says) in cases {
+			let host = s.stage_host(address).expect("a host");
+			let name = String::from("studio");
+			s.attempts
+				.tx
+				.send(Attempt::Paired { host, result: Err(error), name })
+				.expect("sent");
+			s.toasts.clear();
+			assert!(s.poll_attempts(), "{address}: the attempt landed");
+			let toast = s.toasts.last().expect("a toast");
+			assert!(toast.text.starts_with(says), "{address}: {:?}", toast.text);
+			assert!(
+				matches!(s.host(host).expect("the host").state, HostState::Failed(_)),
+				"{address}"
+			);
+		}
 	}
 
 	#[test]

@@ -573,6 +573,22 @@ pub fn allow_connections() -> Result<(), String> {
 	super::install::enable_user()
 }
 
+/// Restarts this user's remote service when it runs an outdated build.
+///
+/// Has this user's own service run the installed build before a code is
+/// shown: one still running a build an update replaced (from before
+/// Connect from mobile, it ignores the code and refuses the phone) starts
+/// again as the new one. A failure is logged; the code shows all the same.
+/// Blocks.
+#[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
+pub fn restart_replaced_service() {
+	match super::install::restart_replaced_user() {
+		Ok(true) => tracing::info!("restarted the remote service as the installed build"),
+		Ok(false) => {},
+		Err(error) => tracing::warn!(error = %error, "cannot restart the outdated remote service"),
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;

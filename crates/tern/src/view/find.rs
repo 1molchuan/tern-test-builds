@@ -2,7 +2,8 @@
 //!
 //! A glass bar floats over the focused pane's top-right corner (over the
 //! cells, never a toolbar that reflows them). It marks every
-//! case-insensitive match in the scrollback and screen, counts them, and
+//! case-insensitive match in the scrollback and screen (folded command
+//! output holding one unfolds), counts them, and
 //! steps through them one at a time (↵ older, ⇧↵ newer, starting at the
 //! newest): the current match is emphasised by the grid and scrolled into
 //! view about a third down the pane. When the bar would cover the current
@@ -314,6 +315,11 @@ fn search(app: &mut Tern, id: u64) -> bool {
 		return false;
 	};
 	let screen = term.screen_mut();
+	// Folded command output holding a match opens, so its matches are
+	// marked and counted with the rest.
+	if let Some(marker) = &marker {
+		screen.unfold_matches(marker);
+	}
 	screen.set_marker(marker);
 	let mut hits: Vec<Hit> = screen
 		.marker_hits()

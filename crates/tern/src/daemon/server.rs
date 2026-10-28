@@ -27,7 +27,9 @@
 //! focused last. A window opening afresh (`fresh`) whose key another window
 //! of the daemon's own user shows gets a key of its own ([`Daemon::claim`]);
 //! one whose key only another machine's window shows mirrors that window.
-//! A window closed for good ends its key's panes ([`Request::CloseWindow`]).
+//! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
+//! a launch's first window, its key's structure gone so, takes a kept
+//! window's key instead ([`Daemon::kept_for_first`]).
 //!
 //! The daemon hosts this machine's plugins' host halves ([`plugins`]):
 //! their lenses read its panes' commands, their blocks run as panes, and
@@ -89,8 +91,8 @@ use crate::{
 };
 
 /// What panes learn before a window says ([`Request::Surfaces`]):
-/// `settings`' native surfaces, command lenses and native completion, in
-/// the dark, on a 24-hour clock.
+/// `settings`' native surfaces, command lenses, native completion and
+/// output folding, in the dark, on a 24-hour clock.
 const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
 		enabled:       settings.native_surfaces,
@@ -99,6 +101,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		hour12:        false,
 		lenses:        settings.command_lenses,
 		complete:      settings.native_completion,
+		whole_output:  !settings.fold_output,
 	}
 }
 
@@ -423,6 +426,29 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 	}
 }
 
+/// How long keys typed into a pane wait for the command its shell is typed
+/// ([`Typed`]): a shell that shows no marked prompt by then gets them.
+const HOLD_TYPING: Duration = Duration::from_secs(10);
+
+/// What a pane's shell is typed at its first prompt ([`Pane::typed`]) and
+/// the keys typed into the pane before that command starts, which go to it
+/// once it runs instead of reaching the shell's prompt before the line.
+struct Typed {
+	/// The line, until it is typed.
+	line:  Option<String>,
+	/// When the pane began waiting for it.
+	since: Instant,
+	/// The keys typed meanwhile.
+	held:  Vec<u8>,
+}
+
+impl Typed {
+	/// Waiting to type `line`.
+	fn new(line: String) -> Self {
+		Self { line: Some(line), since: Instant::now(), held: Vec::new() }
+	}
+}
+
 /// One pane's program.
 struct Pane {
 	/// The program and its authoritative screen.
@@ -461,10 +487,12 @@ struct Pane {
 	/// [`Handle::Omp`]; forgotten with an omp's handle.
 	restores:  bool,
 	/// What its shell is typed at its first prompt to open a chat session
-	/// ([`state::typed_reopen`]): a restored shell's, the chat it ran, or a
-	/// fork's, the chat it forks; `None` once typed, or once the shell ran a
-	/// command first.
-	typed:     Option<String>,
+	/// ([`state::typed_reopen`]) or run a program again
+	/// ([`state::typed_rerun`]): a restored shell's, the chat or program it
+	/// ran, or a fork's, the chat it forks; `None` once the command it
+	/// typed (or one the shell ran first) starts. Keys typed into the pane
+	/// meanwhile wait for that command ([`Pane::input`]).
+	typed:     Option<Typed>,
 	/// The plugin block it runs in place of a program, with the state the
 	/// block saved last.
 	plugin:    Option<PluginLaunch>,
@@ -501,6 +529,27 @@ struct FollowedTmux {
 	dir:    Option<PathBuf>,
 	/// A question to its server is on its way ([`Note::Tmux`]).
 	asking: bool,
+}
+
+impl Pane {
+	/// Writes the keys a window typed to its program, holding them while
+	/// its shell is yet to run the line it is typed ([`Typed`]), at most
+	/// [`HOLD_TYPING`]: past that the line is given up and the keys held
+	/// go first.
+	fn input(&mut self, bytes: &[u8]) {
+		if let Some(typed) = &mut self.typed {
+			if typed.since.elapsed() < HOLD_TYPING {
+				typed.held.extend_from_slice(bytes);
+				return;
+			}
+			if let Some(typed) = self.typed.take()
+				&& !typed.held.is_empty()
+			{
+				self.term.write(&typed.held);
+			}
+		}
+		self.term.write(bytes);
+	}
 }
 
 impl Pane {
@@ -655,6 +704,9 @@ struct Client {
 	/// The next id of the block its welcome gave it, for what the daemon
 	/// makes on its behalf (a JSON script's forks).
 	next_id:   u64,
+	/// It spawned a block or sent a layout, which may name ids of its block:
+	/// a script that did neither hands the block back when it leaves.
+	spent:     bool,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
@@ -662,12 +714,22 @@ struct Client {
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
 	closed:    bool,
+	/// The size it last asked for each pane (cols, rows, pixel width and
+	/// height), applied or not: the panes take them when its sizes come to
+	/// apply ([`Daemon::take_sizes`]).
+	sizes:     HashMap<u64, (u16, u16, u16, u16)>,
 }
 
 impl Client {
 	/// What [`Request::Inspect`] and client events tell about it.
 	fn info(&self, conn: u64) -> ClientInfo {
-		ClientInfo { conn, identity: self.identity.clone(), kind: self.kind, since: self.since }
+		ClientInfo {
+			conn,
+			identity: self.identity.clone(),
+			kind: self.kind,
+			since: self.since,
+			window: Some(self.window.clone()),
+		}
 	}
 
 	/// `reply` as a frame for it: protobuf, or for a JSON script the
@@ -1214,7 +1276,7 @@ impl Daemon {
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			omp: None,
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
-			omp_launcher: stencil_login::omp::command,
+			omp_launcher: crate::omp::command,
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
 			carlys: HashMap::new(),
 			#[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -1276,26 +1338,49 @@ impl Daemon {
 	}
 
 	/// The structure of window key `window` a window of that key is
-	/// welcomed with; the first window's (empty key) for a local window
-	/// also lists the other keys whose structure still holds panes but no
-	/// window shows ([`with_windows`]), for it to open their windows, even
-	/// when the first window was closed for good and kept nothing.
-	fn welcome_layout(&self, window: &str, kind: ClientKind) -> Option<String> {
+	/// welcomed with; a launch's `first` window (the empty key, or the kept
+	/// one it took, [`Daemon::kept_for_first`]) that is local also gets the
+	/// other keys whose structure still holds panes but no window shows
+	/// ([`with_windows`]), for it to open their windows.
+	fn welcome_layout(&self, window: &str, first: bool, kind: ClientKind) -> Option<String> {
 		let layout = self.layouts.get(window);
-		if !window.is_empty() || kind != ClientKind::Window {
+		if !first || kind != ClientKind::Window {
 			return layout.cloned();
 		}
-		let detached: Vec<&str> = self
-			.layouts
-			.keys()
-			.map(String::as_str)
-			.filter(|&key| !key.is_empty() && !self.shows(key))
-			.collect();
+		let detached: Vec<&str> = self.detached().filter(|&key| key != window).collect();
 		match layout {
 			Some(layout) => Some(with_windows(layout, &detached)),
 			None if detached.is_empty() => None,
 			None => Some(with_windows("{}", &detached)),
 		}
+	}
+
+	/// The keys after the first whose structure no window shows: windows a
+	/// launch reopens.
+	fn detached(&self) -> impl Iterator<Item = &str> {
+		self
+			.layouts
+			.keys()
+			.map(String::as_str)
+			.filter(move |&key| !key.is_empty() && !self.shows(key))
+	}
+
+	/// The kept window a launch's first window takes instead of the empty
+	/// key, `None` to keep it. A local window ([`ClientKind::Window`])
+	/// asking afresh (`fresh`) for the empty key `window` whose structure
+	/// is gone (that window was closed for good while another stayed open)
+	/// takes the lowest key no window shows: else it would open an empty
+	/// session beside the windows it reopens, launch after launch.
+	fn kept_for_first(&self, window: &str, fresh: bool, kind: ClientKind) -> Option<String> {
+		let launch = window.is_empty() && fresh && kind == ClientKind::Window;
+		if !launch || self.layouts.contains_key("") {
+			return None;
+		}
+		// Keys count from 2: shorter is lower.
+		self
+			.detached()
+			.min_by_key(|key| (key.len(), *key))
+			.map(str::to_owned)
 	}
 
 	/// Whether a welcomed window (not a script) shows window key `key`, one
@@ -1326,8 +1411,15 @@ impl Daemon {
 	/// ([`Daemon::shown_here`]), or (a numbered key) its structure waits for
 	/// its own window to reopen. Then the lowest key from 2 that no window
 	/// (another machine's included) shows and no structure holds: a window
-	/// of its own, as New Window gives, whichever way it opened.
-	fn claim(&self, asked: String, fresh: bool) -> String {
+	/// of its own, as New Window gives, whichever way it opened. Another
+	/// machine's window (`remote`: a window the network service vouched
+	/// for, not a script) may take kept sessions instead
+	/// ([`Daemon::orphan_for`]).
+	fn claim(&self, asked: String, fresh: bool, remote: bool) -> String {
+		if remote && let Some(kept) = self.orphan_for(&asked) {
+			tracing::info!(asked = %asked, kept = %kept, "remote window takes kept sessions");
+			return kept;
+		}
 		let held = |key: &str| !key.is_empty() && self.layouts.contains_key(key);
 		if !fresh || !(self.shown_here(&asked) || held(&asked)) {
 			return asked;
@@ -1339,6 +1431,32 @@ impl Daemon {
 			.map(|n| n.to_string())
 			.find(|key| !self.shows(key) && !held(key))
 			.unwrap_or(asked)
+	}
+
+	/// The key whose sessions another machine's window asking for window
+	/// key `asked` takes, `None` to keep `asked`: when no structure holds
+	/// `asked` and no window shows it, the lowest window key whose
+	/// structure names panes no window shows. Their window quit and never
+	/// came back (or was of another machine, or another key): their
+	/// programs, agents among them, run on here, and without this no window
+	/// of another key could show them again, each opening an empty session
+	/// beside them. Keys of windows alone (empty or numbered): a cloud
+	/// job's work window neither takes nor gives any.
+	fn orphan_for(&self, asked: &str) -> Option<String> {
+		let window_key = |key: &str| key.bytes().all(|b| b.is_ascii_digit());
+		if !window_key(asked) || self.layouts.contains_key(asked) || self.shows(asked) {
+			return None;
+		}
+		self
+			.layouts
+			.iter()
+			.filter(|(key, layout)| {
+				window_key(key.as_str()) && !self.shows(key) && !pane_ids(layout).is_empty()
+			})
+			.map(|(key, _)| key.as_str())
+			// Keys count from 2 after the empty one: shorter is lower.
+			.min_by_key(|key| (key.len(), *key))
+			.map(str::to_owned)
 	}
 
 	/// Client `from`'s window closed for good, not as the app quit: it no
@@ -1408,9 +1526,119 @@ impl Daemon {
 		}
 	}
 
+	/// Client `id` may have used ids of its block ([`Client::spent`]).
+	fn spend(&mut self, id: u64) {
+		if let Some(client) = self.clients.get_mut(&id) {
+			client.spent = true;
+		}
+	}
+
 	/// The window key of client `id` (empty when it is gone).
 	fn window_of(&self, id: u64) -> String {
 		self.clients.get(&id).map_or_default(|c| c.window.clone())
+	}
+
+	/// Whether client `from` may say how every pane looks (theme, surface
+	/// settings, scrollback, prompt config and preview): any but a window on
+	/// another machine ([`ClientKind::Remote`]), which may only while none
+	/// of the daemon's own user's windows is attached, so a phone or
+	/// another computer showing this machine's panes doesn't restyle them
+	/// under its owner (who sent them on attach; they stay when it goes).
+	fn sets_looks(&self, from: u64) -> bool {
+		self
+			.clients
+			.get(&from)
+			.is_some_and(|c| c.kind != ClientKind::Remote)
+			|| !self
+				.clients
+				.values()
+				.any(|c| c.ready && c.kind == ClientKind::Window && !c.closed)
+	}
+
+	/// Client `from`'s sizes apply to its window key's panes from now on:
+	/// each pane takes the size it last asked for there, which went unapplied
+	/// while another window's applied.
+	fn take_sizes(&mut self, from: u64) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let sizes: Vec<(u64, (u16, u16, u16, u16))> = client
+			.sizes
+			.iter()
+			.map(|(&pane, &size)| (pane, size))
+			.collect();
+		self.sizing.insert(client.window.clone(), from);
+		for (pane, size) in sizes {
+			self.resize_pane(pane, size);
+		}
+	}
+
+	/// Client `id` left: another window of each key whose sizes it held
+	/// takes them (this machine's own first), so its programs don't keep
+	/// the size of a phone that went away.
+	fn sizes_left(&mut self, id: u64) {
+		let held: Vec<String> = self
+			.sizing
+			.iter()
+			.filter(|&(_, &holder)| holder == id)
+			.map(|(window, _)| window.clone())
+			.collect();
+		for window in held {
+			self.sizing.remove(&window);
+			let next = self
+				.clients
+				.iter()
+				.filter(|(_, c)| {
+					c.ready
+						&& c.kind != ClientKind::Cli
+						&& !c.closed
+						&& c.window == window
+						&& !c.sizes.is_empty()
+				})
+				.max_by_key(|&(&conn, c)| (c.kind == ClientKind::Window, conn))
+				.map(|(&conn, _)| conn);
+			if let Some(next) = next {
+				self.take_sizes(next);
+			}
+		}
+	}
+
+	/// Resizes pane `pane` to `(cols, rows, width, height)` as the window
+	/// whose sizes apply asked (a tmux mirror takes only the pixels: tmux
+	/// sizes its panes). Its program hears it (`SIGWINCH`), and so does its
+	/// live surface (TSP `resize`, which windows of
+	/// [`wire::SURFACE_SIZE_LEVEL`] leave to the daemon) when its columns or
+	/// cell size changed, so it hears one width however many windows show it.
+	fn resize_pane(&mut self, pane: u64, (cols, rows, width, height): (u16, u16, u16, u16)) {
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		let (cols, rows) = if p.shadow.is_some() {
+			(p.term.screen().cols(), p.term.screen().rows())
+		} else {
+			(cols, rows)
+		};
+		self.dirty = true;
+		let before = (p.term.screen().cols(), p.term.screen().cell_size());
+		let resized = p.resize(cols, rows, width, height);
+		let screen = p.term.screen();
+		let (cols, rows, cell) = (screen.cols(), screen.rows(), screen.cell_size());
+		let live = screen.surfaces().live().map(|s| s.id().to_owned());
+		if (cols, cell) != before
+			&& let Some(sf) = live
+		{
+			let event = serde_json::json!({
+				"ev": "resize",
+				"sf": sf,
+				"cols": cols,
+				"cell": {"w": cell.width, "h": cell.height},
+				"visible": true,
+			});
+			p.term.respond(|s| s.surface_event(&event));
+		}
+		if resized {
+			self.emit(&Event::PaneResized { pane, cols, rows });
+		}
 	}
 
 	/// Pane `pane`'s pane-scoped `reply` to its window key's windows.
@@ -1742,6 +1970,7 @@ impl Daemon {
 						Some(Handle::Acp(session)) => Some(session.clone()),
 						_ => None,
 					},
+					command: p.running.as_ref().map(|(line, _)| line.clone()),
 					cwd: p.dir().to_string_lossy().into_owned(),
 					width: p.pixels.0,
 					height: p.pixels.1,
@@ -1772,9 +2001,12 @@ impl Daemon {
 	/// window, and each pane afresh in its last directory at its last size,
 	/// under its saved screen and scrollback (its surfaces closed, read-only
 	/// there): an agent pane whose chat session is known resuming it
-	/// ([`state::relaunch`]), any other its program as a login shell (with
-	/// its native prompt style), which resumes the chat it was running once
-	/// its prompt shows ([`state::typed_reopen`]); an omp that understands
+	/// ([`state::relaunch`]) or else, when restartable, running its command
+	/// again ([`state::rerun`]), any other its program as a login shell
+	/// (with its native prompt style), which resumes the chat it was
+	/// running once its prompt shows ([`state::typed_reopen`]), else runs
+	/// the restartable program it was running ([`state::typed_rerun`]);
+	/// an omp that understands
 	/// `--restore` restores it instead ([`Handle::reopen`]), going on with
 	/// what the end cut off. A plugin block starts
 	/// again from the state it saved last, on a blank screen. The structure
@@ -1798,6 +2030,9 @@ impl Daemon {
 			.iter()
 			.flat_map(|(window, layout)| pane_ids(layout).into_iter().map(|id| (id, window.as_str())))
 			.collect();
+		// A shell started with a native prompt starts again without one once
+		// the user turned it off (read as it starts: the daemon isn't told).
+		let native_prompt = Settings::load().native_prompt;
 		for pane in saved.panes {
 			let window = owners
 				.get(&pane.pane)
@@ -1818,13 +2053,22 @@ impl Daemon {
 			});
 			let handle = handle.as_ref();
 			let reopen = handle.map_or(Reopen::Resume, Handle::reopen);
-			let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen);
+			let relaunch = state::relaunch(&pane.program, &pane.args, handle, reopen).or_else(|| {
+				pane
+					.exited
+					.is_none()
+					.then(|| state::rerun(&pane.program, &pane.args))
+					.flatten()
+			});
 			let relaunched = relaunch.is_some();
 			let args = relaunch.unwrap_or_else(|| profile::login_args(&pane.program));
 			let typed = seed
 				.as_ref()
 				.is_some_and(|s| s.running)
-				.then(|| state::typed_reopen(&pane.program, &pane.args, handle, reopen))
+				.then(|| {
+					state::typed_reopen(&pane.program, &pane.args, handle, reopen)
+						.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
+				})
 				.flatten();
 			let spawn = Spawn {
 				pane: pane.pane,
@@ -1835,7 +2079,7 @@ impl Daemon {
 				rows: pane.rows,
 				theme: None,
 				keep_open: pane.keep_open,
-				prompt: pane.prompt,
+				prompt: pane.prompt.filter(|_| native_prompt),
 				plugin: None,
 				limits: pane.limits,
 			};
@@ -1848,7 +2092,7 @@ impl Daemon {
 			}
 			if let Some(p) = self.panes.get_mut(&pane.pane) {
 				p.resize(pane.cols, pane.rows, pane.width, pane.height);
-				p.typed = typed;
+				p.typed = typed.map(Typed::new);
 				if let Some(seed) = seed {
 					let screen = p.term.screen_mut();
 					screen.seed_surfaces(seed.surfaces.0, &seed.surfaces.1);
@@ -1960,11 +2204,11 @@ impl Daemon {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return;
 		};
-		if pane.typed.is_some()
+		if pane.typed.as_ref().is_some_and(|t| t.line.is_some())
 			&& state::at_prompt(pane.term.screen())
-			&& let Some(line) = pane.typed.take()
+			&& let Some(line) = pane.typed.as_mut().and_then(|t| t.line.take())
 		{
-			tracing::debug!(id, "shell opening an omp session");
+			tracing::debug!(id, "shell reopening the program it ran");
 			pane.term.write(format!("{line}\r").as_bytes());
 		}
 		let blobbed = |level: u32| level >= floor && level >= wire::BLOB_LEVEL;
@@ -2025,11 +2269,15 @@ impl Daemon {
 	/// Follows tmux clients in front of the panes' shells
 	/// ([`Daemon::follow_tmux`]), and where the programs of the panes
 	/// running a command work ([`Daemon::follow_dir`]); the tmux sessions
-	/// watched are queried again ([`Daemon::tmux_sweep`]).
+	/// watched are queried again ([`Daemon::tmux_sweep`]). Where neither can
+	/// be read ([`process::FOLLOWS`]: Windows) no pane is looked into: the
+	/// process in front would cost a snapshot of the whole system per pane,
+	/// on the loop that carries keys to the panes.
 	fn follow_dirs(&mut self) {
 		let ids: Vec<u64> = self
 			.panes
 			.iter()
+			.filter(|_| process::FOLLOWS)
 			.filter(|(_, p)| p.plugin.is_none() && p.shadow.is_none() && p.exited.is_none())
 			.map(|(&id, _)| id)
 			.collect();
@@ -2231,8 +2479,10 @@ impl Daemon {
 					controls: false,
 					window: String::new(),
 					next_id: 0,
+					spent: false,
 					json: false,
 					closed: false,
+					sizes: HashMap::new(),
 				});
 			},
 			Note::Gone(id) => {
@@ -2244,6 +2494,17 @@ impl Daemon {
 				}
 				if let Some(mut client) = self.clients.remove(&id) {
 					tracing::info!(id, kind = ?client.kind, "daemon client detached");
+					// A script that used none of the ids its welcome gave it
+					// (`tern ls`) hands the block back while it is the last
+					// one out, so scripts polling the daemon don't push the
+					// next window's ids up, past what a double holds exactly.
+					if client.ready
+						&& client.kind == ClientKind::Cli
+						&& !client.spent
+						&& self.next_block == client.next_id + ID_BLOCK
+					{
+						self.next_block = client.next_id;
+					}
 					retire(client.fs.drain().map(|(_, worker)| worker).collect());
 					retire(client.screens.drain().map(|(_, screen)| screen).collect());
 					retire(client.gits.drain().map(|(_, worker)| worker).collect());
@@ -2278,7 +2539,7 @@ impl Daemon {
 				if self.focused == Some(id) {
 					self.focused = None;
 				}
-				self.sizing.retain(|_, &mut client| client != id);
+				self.sizes_left(id);
 				for (to, reply) in self.relay.left(id) {
 					self.send(to, &reply);
 				}
@@ -2370,33 +2631,41 @@ impl Daemon {
 		}
 		match request {
 			Request::Hello { version, identity, kind, window, fresh } => {
-				let window = self.claim(window, fresh);
-				self.hello(from, version, identity, kind, window);
+				let remote = identity.is_some() && kind == ClientKind::Window;
+				let window = self.claim(window, fresh, remote);
+				self.hello(from, version, identity, kind, window, fresh);
 			},
-			Request::Spawn(spawn) => self.spawn(from, &spawn),
+			Request::Spawn(spawn) => {
+				self.spend(from);
+				self.spawn(from, &spawn);
+			},
 			Request::Input { pane, bytes } => {
 				if let Some(p) = self.panes.get_mut(&pane) {
-					p.term.write(&bytes);
+					p.input(&bytes);
 				}
 			},
 			Request::Resize { pane, cols, rows, width, height } => {
-				let window = self.window_of(from);
-				if self.sizing.get(&window).is_some_and(|&f| f != from) {
-					return;
-				}
-				let Some(p) = self.panes.get_mut(&pane) else {
+				let size = (cols, rows, width, height);
+				let Some(client) = self.clients.get_mut(&from) else {
 					return;
 				};
-				// tmux sizes its panes: a mirror takes only the pixels.
-				let (cols, rows) = if p.shadow.is_some() {
-					(p.term.screen().cols(), p.term.screen().rows())
-				} else {
-					(cols, rows)
+				// Kept for when its sizes come to apply.
+				client.sizes.insert(pane, size);
+				let window = client.window.clone();
+				let script = client.kind == ClientKind::Cli;
+				// The first window to size its key's panes holds the sizes
+				// until another takes them (focus, typing, it leaving), so
+				// two windows' sizes never mix.
+				let holder = match self.sizing.get(&window).copied() {
+					Some(holder) => holder,
+					None if !script => {
+						self.sizing.insert(window, from);
+						from
+					},
+					None => from,
 				};
-				self.dirty = true;
-				if p.resize(cols, rows, width, height) {
-					let (cols, rows) = (p.term.screen().cols(), p.term.screen().rows());
-					self.emit(&Event::PaneResized { pane, cols, rows });
+				if holder == from {
+					self.resize_pane(pane, size);
 				}
 			},
 			Request::Clear { pane } => {
@@ -2416,8 +2685,20 @@ impl Daemon {
 				}
 			},
 			Request::Layout(json) => {
+				self.spend(from);
 				let window = self.window_of(from);
 				self.relay_layout(from, window, json);
+			},
+			// A phone or another computer showing this machine's panes
+			// leaves them looking as this machine's own windows say.
+			Request::Theme(_)
+			| Request::Scrollback { .. }
+			| Request::Surfaces { .. }
+			| Request::PromptConfig(_)
+			| Request::PromptPreview(_)
+				if !self.sets_looks(from) =>
+			{
+				tracing::debug!(client = from, "network window's look ignored");
 			},
 			Request::Theme(theme) => {
 				self.theme = *theme;
@@ -2432,8 +2713,17 @@ impl Daemon {
 					pane.term.screen_mut().set_scrollback_lines(self.scrollback);
 				}
 			},
-			Request::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 } => {
-				let surfaces = SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete };
+			Request::Surfaces {
+				enabled,
+				dark,
+				reduce_motion,
+				lenses,
+				complete,
+				hour12,
+				whole_output,
+			} => {
+				let surfaces =
+					SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output };
 				self.dirty |= !self.told || surfaces != self.surfaces;
 				self.surfaces = surfaces;
 				self.told = true;
@@ -2445,7 +2735,9 @@ impl Daemon {
 			Request::Focus => {
 				self.focused = Some(from);
 				let window = self.window_of(from);
-				self.sizing.insert(window, from);
+				if self.sizing.get(&window) != Some(&from) {
+					self.take_sizes(from);
+				}
 			},
 			Request::Stop => {
 				self.stopping |= self
@@ -2465,7 +2757,7 @@ impl Daemon {
 					self.send(from, &Reply::Error { id, error });
 				}
 			},
-			Request::PluginReload { id } => self.reload_plugins(from, id),
+			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
 			Request::BlockEvent { pane, block, event } => self.block_event(pane, block, event),
 			Request::Open { id, request } => {
 				let window = self.window_of(from);
@@ -3525,8 +3817,9 @@ impl Daemon {
 	}
 
 	/// Welcomes client `id`: its id block and the structure of its window
-	/// key `window`, then for a window every screen and every scrollback of
-	/// that key's panes.
+	/// key `window` (a launch's first window may take a kept one,
+	/// [`Daemon::kept_for_first`]; `fresh`: it asked afresh), then for a
+	/// window every screen and every scrollback of that key's panes.
 	fn hello(
 		&mut self,
 		id: u64,
@@ -3534,6 +3827,7 @@ impl Daemon {
 		identity: Option<Identity>,
 		kind: ClientKind,
 		window: String,
+		fresh: bool,
 	) {
 		// Only the network service says who connects; a local connection
 		// cannot pass for a remote one.
@@ -3542,7 +3836,9 @@ impl Daemon {
 			(false, ClientKind::Remote) => ClientKind::Window,
 			(false, kind) => kind,
 		};
-		let layout = self.welcome_layout(&window, kind);
+		let first = window.is_empty();
+		let window = self.kept_for_first(&window, fresh, kind).unwrap_or(window);
+		let layout = self.welcome_layout(&window, first, kind);
 		let catalog = self.catalog_json();
 		// Mirrors of tmux panes and tmux views go only to windows that know
 		// them (and no script).
@@ -3727,8 +4023,10 @@ impl Daemon {
 			}
 		}
 		// Another window whose blocks are all closed is forgotten
-		// (no launch reopens it); the first window's stays.
-		if named.is_empty() && !window.is_empty() {
+		// (no launch reopens it); the first window's stays, as does one
+		// showing a remote host's session: its sessions are there, and it
+		// reopens to show them again.
+		if named.is_empty() && !window.is_empty() && !shows_remote(&json) {
 			self.layouts.remove(&window);
 		} else {
 			self.layouts.insert(window, json);
@@ -3801,16 +4099,16 @@ impl Daemon {
 		let base_env = stencil_login::env::pane(&program, &argv);
 		// Tern's omp, once installed, is the `omp` every pane runs.
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-		crate::omp::pane_path(&mut env, base_env);
+		crate::omp::pane_path(&mut env, base_env.as_deref());
 		let launcher: Vec<&str> = sandbox.iter().map(String::as_str).collect();
 		let options = SpawnOptions {
-			program: &program,
-			args: &argv,
-			launcher: &launcher,
-			cwd: &cwd,
-			cols: spawn.cols,
-			rows: spawn.rows,
-			config: profile::daemon_config(
+			program:           &program,
+			args:              &argv,
+			launcher:          &launcher,
+			cwd:               &cwd,
+			cols:              spawn.cols,
+			rows:              spawn.rows,
+			config:            profile::daemon_config(
 				spawn.theme.as_deref().copied().unwrap_or(self.theme),
 				self.scrollback,
 				self.lenses_for(spawn.pane),
@@ -3818,8 +4116,8 @@ impl Daemon {
 			shell_integration: spawn
 				.prompt
 				.map_or(ShellIntegration::Enabled, ShellIntegration::NativePrompt),
-			base_env,
-			env: &env,
+			base_env:          base_env.as_deref(),
+			env:               &env,
 		};
 		let (notes, pane) = (self.notes.clone(), spawn.pane);
 		let spawned = Terminal::spawn_with(
@@ -4067,6 +4365,13 @@ fn pane_ids(layout: &str) -> Vec<u64> {
 		})
 }
 
+/// Whether structure `layout` names the remote session its window shows
+/// (`crate::session::attach::Structure::shown`).
+fn shows_remote(layout: &str) -> bool {
+	serde_json::from_str::<serde_json::Value>(layout)
+		.is_ok_and(|value| value.get("shown").is_some_and(|shown| !shown.is_null()))
+}
+
 /// The first window's structure `layout` with `"windows"`: the keys of
 /// the other windows whose structures no window shows, for it to open
 /// (`crate::session::attach::Structure::windows`). Without any, or when
@@ -4164,7 +4469,12 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed) {
 			Term::CommandStarted { cmdline } => {
 				pane.handle = None;
 				pane.restores = false;
-				pane.typed = None;
+				// The chat it typed runs: the keys typed meanwhile are its.
+				if let Some(typed) = pane.typed.take()
+					&& !typed.held.is_empty()
+				{
+					term.write(&typed.held);
+				}
 				let cwd = term
 					.screen()
 					.cwd()
@@ -5104,6 +5414,48 @@ done
 	}
 
 	#[test]
+	fn a_script_that_used_no_ids_hands_its_block_back() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |kind| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind,
+			window: String::new(),
+			fresh: false,
+		};
+		let ids = |replies: &[Reply]| match replies {
+			[Reply::Welcome { ids, .. }] => *ids,
+			other => panic!("no welcome: {other:?}"),
+		};
+		// Scripts that only look (`tern ls`, polled) take no ids for good.
+		for id in 1..=3 {
+			let script = join(&mut daemon, id);
+			daemon.note(Note::Request(id, hello(ClientKind::Cli)));
+			assert_eq!(ids(&heard(&script)), 1);
+			daemon.note(Note::Gone(id));
+		}
+		// One that spawned keeps its block, as does a window.
+		let script = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello(ClientKind::Cli)));
+		assert_eq!(ids(&heard(&script)), 1);
+		daemon.note(Note::Request(4, Request::Layout(String::from("{}"))));
+		daemon.note(Note::Gone(4));
+		let window = join(&mut daemon, 5);
+		daemon.note(Note::Request(5, hello(ClientKind::Window)));
+		assert_eq!(ids(&heard(&window)), 1 + ID_BLOCK);
+		// A script whose block is no longer the last one out keeps it.
+		let script = join(&mut daemon, 6);
+		daemon.note(Note::Request(6, hello(ClientKind::Cli)));
+		assert_eq!(ids(&heard(&script)), 1 + 2 * ID_BLOCK);
+		let later = join(&mut daemon, 7);
+		daemon.note(Note::Request(7, hello(ClientKind::Window)));
+		heard(&later);
+		daemon.note(Note::Gone(6));
+		assert_eq!(daemon.next_block, 1 + 4 * ID_BLOCK);
+	}
+
+	#[test]
 	fn a_launch_mirrors_the_first_window_of_another_machine_and_not_of_its_own() {
 		let (_wakeup, notes) = channel().expect("channel");
 		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
@@ -5190,6 +5542,118 @@ done
 		let later = join(&mut daemon, 6);
 		daemon.note(Note::Request(6, hello("")));
 		assert_eq!(layout_of(&heard(&later)).as_deref(), Some(r#"{"panes":[]}"#));
+	}
+
+	#[test]
+	fn another_machines_window_takes_the_sessions_no_window_shows() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let chain = || {
+			Some(Identity::chain(
+				Vec::new(),
+				Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+			))
+		};
+		let hello = |identity, window: &str| Request::Hello {
+			version: wire::VERSION,
+			identity,
+			kind: ClientKind::Window,
+			window: window.to_owned(),
+			fresh: false,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		// Window 2 left its agents running and never came back.
+		let gone = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello(None, "2")));
+		heard(&gone);
+		let kept = String::from(r#"{"panes":[{"id":7}],"spaces":[1]}"#);
+		daemon.note(Note::Request(1, Request::Layout(kept.clone())));
+		daemon.note(Note::Gone(1));
+		// A phone's first window, which the host keeps nothing for, shows
+		// them rather than an empty session of its own.
+		let phone = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello(chain(), "")));
+		assert_eq!(welcome(&heard(&phone)), (Some(String::from("2")), Some(kept)));
+		// Shown there, they are no one else's: another machine's new
+		// window gets a key of its own.
+		let other = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello(chain(), "3")));
+		assert_eq!(welcome(&heard(&other)), (Some(String::from("3")), None));
+		// This machine's windows keep the key they ask for.
+		daemon.note(Note::Gone(2));
+		let local = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello(None, "4")));
+		assert_eq!(welcome(&heard(&local)), (Some(String::from("4")), None));
+		// A window whose sessions are all on a remote host keeps its
+		// structure to reopen there, until it shows none.
+		let shown = String::from(r#"{"panes":[],"shown":{"host":"box","space":3,"tab":5}}"#);
+		daemon.note(Note::Request(4, Request::Layout(shown)));
+		assert!(daemon.layouts.contains_key("4"));
+		daemon.note(Note::Request(4, Request::Layout(String::from(r#"{"panes":[]}"#))));
+		assert!(!daemon.layouts.contains_key("4"));
+	}
+
+	#[test]
+	fn a_launch_whose_first_window_closed_for_good_takes_a_kept_window() {
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let hello = |window: &str, fresh| Request::Hello {
+			version: wire::VERSION,
+			identity: None,
+			kind: ClientKind::Window,
+			window: window.to_owned(),
+			fresh,
+		};
+		let welcome = |replies: &[Reply]| match replies {
+			[Reply::Welcome { window, layout, .. }] => (window.clone(), layout.clone()),
+			other => panic!("no welcome: {other:?}"),
+		};
+		let first = join(&mut daemon, 1);
+		daemon.note(Note::Request(1, hello("", true)));
+		let second = join(&mut daemon, 2);
+		daemon.note(Note::Request(2, hello("2", true)));
+		let third = join(&mut daemon, 3);
+		daemon.note(Note::Request(3, hello("3", true)));
+		heard(&first);
+		heard(&second);
+		heard(&third);
+		let kept = r#"{"panes":[{"id":7}],"spaces":[1]}"#;
+		for (id, layout) in [
+			(1, r#"{"panes":[{"id":6}],"spaces":[1]}"#),
+			(2, kept),
+			(3, r#"{"panes":[{"id":8}],"spaces":[1]}"#),
+		] {
+			daemon.note(Note::Request(id, Request::Layout(layout.to_owned())));
+		}
+		// The first window closes for good while the others stay; then Tern
+		// quits, keeping theirs.
+		daemon.note(Note::Request(1, Request::CloseWindow));
+		for id in 1..=3 {
+			daemon.note(Note::Gone(id));
+		}
+		// The next launch's first window shows window 2's sessions, not an
+		// empty one beside them, and reopens window 3.
+		let launch = join(&mut daemon, 4);
+		daemon.note(Note::Request(4, hello("", true)));
+		let (key, layout) = welcome(&heard(&launch));
+		assert_eq!(key.as_deref(), Some("2"));
+		let layout: serde_json::Value =
+			serde_json::from_str(&layout.expect("window 2's structure")).expect("JSON");
+		let mut expected: serde_json::Value = serde_json::from_str(kept).expect("JSON");
+		expected["windows"] = serde_json::json!(["3"]);
+		assert_eq!(layout, expected);
+		// Window 3 reopens as itself.
+		let reopened = join(&mut daemon, 5);
+		daemon.note(Note::Request(5, hello("3", false)));
+		assert_eq!(welcome(&heard(&reopened)).0.as_deref(), Some("3"));
+		// A launch beside it, the first key's structure still gone, opens
+		// afresh: nothing is left to take.
+		let beside = join(&mut daemon, 6);
+		daemon.note(Note::Request(6, hello("", true)));
+		assert_eq!(welcome(&heard(&beside)), (Some(String::new()), None));
 	}
 
 	/// The window that started the daemon connects after its first frame,
@@ -5750,6 +6214,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
+			whole_output:  false,
 		}));
 		heard(&new);
 		heard(&old);
@@ -5946,6 +6411,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
+			whole_output:  false,
 		}));
 		heard(&first);
 		// A program starts a timer, then prints nothing more.
@@ -6031,6 +6497,7 @@ done
 			lenses:        false,
 			complete:      false,
 			hour12:        false,
+			whole_output:  false,
 		}));
 		heard(&first);
 		// A surface holding more than a grid ever does (an omp chat).
@@ -6271,5 +6738,141 @@ done
 		daemon.note(Note::Request(1, Request::Kill { pane }));
 		assert!(!daemon.prompts.tracks(pane));
 		assert!(!control.exists());
+	}
+
+	#[test]
+	fn a_network_window_leaves_the_looks_to_this_machines_window() {
+		use stencil_term::PromptConfig;
+
+		let (_wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+		let chain = Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		);
+		let hello = |identity| Request::Hello {
+			version: wire::VERSION,
+			identity,
+			kind: ClientKind::Window,
+			window: String::new(),
+			fresh: false,
+		};
+		let (_local, _phone) = (join(&mut daemon, 1), join(&mut daemon, 2));
+		daemon.note(Note::Request(1, hello(None)));
+		daemon.note(Note::Request(2, hello(Some(chain))));
+		let lean = PromptConfig { style: PromptStyle::Lean, ..PromptConfig::default() };
+		daemon.note(Note::Request(1, Request::PromptConfig(lean.clone())));
+		daemon.note(Note::Request(1, Request::Scrollback { lines: 5_000 }));
+
+		// The phone attaching says its own (the defaults): this machine's
+		// window's stay.
+		daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
+		daemon.note(Note::Request(2, Request::PromptPreview(Some(PromptConfig::default()))));
+		daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
+		assert_eq!(daemon.prompt, lean);
+		assert!(daemon.preview.is_none());
+		assert_eq!(daemon.scrollback, 5_000);
+
+		// Once no window of this machine is attached, the phone's apply.
+		daemon.note(Note::Gone(1));
+		daemon.note(Note::Request(2, Request::PromptConfig(PromptConfig::default())));
+		daemon.note(Note::Request(2, Request::Scrollback { lines: 100 }));
+		assert_eq!(daemon.prompt, PromptConfig::default());
+		assert_eq!(daemon.scrollback, 100);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_that() {
+		let run = tempfile::tempdir().expect("run dir");
+		let (wakeup, notes) = channel().expect("channel");
+		let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+		let hello = Request::Hello {
+			version:  wire::VERSION,
+			identity: None,
+			kind:     ClientKind::Window,
+			window:   String::new(),
+			fresh:    false,
+		};
+		let (_one, _two) = (join(&mut daemon, 1), join(&mut daemon, 2));
+		daemon.note(Note::Request(1, hello.clone()));
+		daemon.note(Note::Request(2, hello));
+		// A program with a surface open that keeps what it reads.
+		let heard_at = run.path().join("heard");
+		let open = "\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\";
+		let pane = 5;
+		let spawn = Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: [
+				"-c",
+				r#"stty raw -echo; printf '%s' "$1"; exec cat > "$2""#,
+				"sh",
+				open,
+				&heard_at.to_string_lossy(),
+			]
+			.map(String::from)
+			.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+		};
+		daemon.note(Note::Request(1, Request::Spawn(spawn)));
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+			daemon.panes[&pane]
+				.term
+				.screen()
+				.surfaces()
+				.live()
+				.is_some()
+		});
+		let resize = |daemon: &mut Daemon, from: u64, cols: u16| {
+			let (rows, width, height) = (24, cols * 8, 24 * 16);
+			daemon.note(Note::Request(from, Request::Resize { pane, cols, rows, width, height }));
+		};
+		let cols = |daemon: &Daemon| daemon.panes[&pane].term.screen().cols();
+
+		// The first window to size the pane holds its sizes; the other's
+		// wait instead of mixing in.
+		resize(&mut daemon, 1, 120);
+		resize(&mut daemon, 2, 60);
+		assert_eq!(cols(&daemon), 120);
+		// Focus (or typing) hands them over, at the size that window asked.
+		daemon.note(Note::Request(2, Request::Focus));
+		assert_eq!(cols(&daemon), 60);
+		resize(&mut daemon, 1, 130);
+		assert_eq!(cols(&daemon), 60, "the other window's size waits");
+		daemon.note(Note::Request(1, Request::Focus));
+		assert_eq!(cols(&daemon), 130);
+		// The holder leaving hands them back.
+		daemon.note(Note::Request(2, Request::Focus));
+		assert_eq!(cols(&daemon), 60);
+		daemon.note(Note::Gone(2));
+		assert_eq!(cols(&daemon), 130);
+
+		// The program's surface heard each width the pane took, in order.
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let widths = loop {
+			let text = std::fs::read_to_string(&heard_at).unwrap_or_default();
+			let widths: Vec<u64> = text
+				.split("\x1b_tsp;e;")
+				.skip(1)
+				.filter_map(|event| event.split("\x1b\\").next())
+				.filter_map(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+				.filter(|event| event["ev"] == "resize")
+				.filter_map(|event| event["cols"].as_u64())
+				.collect();
+			if widths.len() >= 5 || Instant::now() >= deadline {
+				break widths;
+			}
+			thread::sleep(Duration::from_millis(20));
+		};
+		assert_eq!(widths, [120, 60, 130, 60, 130]);
+		daemon.note(Note::Request(1, Request::Kill { pane }));
 	}
 }

@@ -1389,14 +1389,26 @@ impl Line {
 		self.extras = Some(fresh);
 	}
 
-	/// Appends `cell` of `from`, taking its continuation text along.
-	pub(crate) fn push_cell(&mut self, cell: Cell, from: &Self) {
+	/// Appends `cells` of `from`, taking their continuation text along.
+	pub(crate) fn extend_cells(&mut self, cells: &[Cell], from: &Self) {
 		self.own_len();
-		self.cells.push(Cell { extra: 0, ..cell });
-		self.written(self.cells.len() - 1, cell);
-		if cell.extra != 0 {
-			let col = self.cells.len() - 1;
-			self.set_extra(col, from.extra_of(cell));
+		let start = self.cells.len();
+		self
+			.cells
+			.extend(cells.iter().map(|&cell| Cell { extra: 0, ..cell }));
+		// The blank bounds move as far as the outermost written cells.
+		if let Some(first) = cells.iter().position(|cell| *cell != Cell::BLANK) {
+			let last = cells
+				.iter()
+				.rposition(|cell| *cell != Cell::BLANK)
+				.unwrap_or(first);
+			self.written(start + first, cells[first]);
+			self.written(start + last, cells[last]);
+		}
+		for (i, &cell) in cells.iter().enumerate() {
+			if cell.extra != 0 {
+				self.set_extra(start + i, from.extra_of(cell));
+			}
 		}
 	}
 
@@ -1488,6 +1500,16 @@ impl Line {
 		{
 			extras.clear();
 		}
+	}
+
+	/// Pads the row with [`Cell::BLANK`] to `cols` cells (truncating a longer
+	/// one), keeping its blank end known so [`Line::content_len`] still skips
+	/// the padding: a rewrapped row taking the full width.
+	pub(crate) fn pad(&mut self, cols: usize) {
+		self.own_len();
+		let len = self.cells.len();
+		self.cells.resize(cols, Cell::BLANK);
+		self.blank_from = self.blank_from.min(len);
 	}
 
 	/// Pads or truncates to exactly `cols` cells, neither splitting a wide
@@ -1612,7 +1634,7 @@ mod tests {
 		line.cells[3] = line.cells[0];
 		assert_eq!(line.extra(3), Some("\u{301}"));
 		let mut other = Line::from_cells(vec![Cell::BLANK]);
-		other.push_cell(line.cells[3], &line);
+		other.extend_cells(&line.cells[3..4], &line);
 		let mut text = String::new();
 		other.push_text(1, &mut text);
 		assert_eq!(text, "e\u{301}");

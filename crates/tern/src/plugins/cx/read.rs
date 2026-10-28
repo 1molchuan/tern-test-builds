@@ -4,7 +4,7 @@ use mlua::{Lua, Table, UserDataMethods, Value};
 use serde_json::Value as Json;
 use stencil_plugins::{api::json, catalog::CANVAS};
 
-use super::{SessionCx, app_id, borrow, lua_id};
+use super::{SessionCx, app_id, borrow, lua_id, resolve_spec};
 use crate::view::{
 	Tern,
 	read::{self, Caps},
@@ -20,7 +20,7 @@ pub(super) fn resolve(app: &Tern, pane: Value) -> mlua::Result<Option<u64>> {
 		{
 			Ok(Some(app_id(id as i64)))
 		},
-		Value::String(spec) => Ok(app.session.resolve(&spec.to_str()?)),
+		Value::String(spec) => Ok(resolve_spec(&app.session, &spec.to_str()?)),
 		_ => Err(mlua::Error::runtime("pane must be an id or resolve spec")),
 	}
 }

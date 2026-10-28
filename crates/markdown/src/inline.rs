@@ -25,9 +25,14 @@ use crate::{
 };
 
 /// Parses a leaf's inline content (`spaces`: keeping the spaces and tabs
-/// before a soft break as text).
-pub fn parse<'a>(content: &Content<'a>, refs: &Refs<'a, '_>, spaces: bool) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, false, spaces);
+/// before a soft break as text; `breaks`: every line ending a hard break).
+pub fn parse<'a>(
+	content: &Content<'a>,
+	refs: &Refs<'a, '_>,
+	spaces: bool,
+	breaks: bool,
+) -> Vec<Inline<'a>> {
+	let mut scanner = Scanner::new(content, refs, false, spaces, breaks);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(None)
@@ -39,9 +44,10 @@ pub fn parse_mapped<'a>(
 	content: &Content<'a>,
 	refs: &Refs<'a, '_>,
 	spaces: bool,
+	breaks: bool,
 	runs: &mut TextRuns,
 ) -> Vec<Inline<'a>> {
-	let mut scanner = Scanner::new(content, refs, true, spaces);
+	let mut scanner = Scanner::new(content, refs, true, spaces, breaks);
 	scanner.scan();
 	scanner.process_emphasis(0);
 	scanner.build(Some(runs))
@@ -76,8 +82,8 @@ fn push_plain(out: &mut String, nodes: &[Inline<'_>]) {
 	}
 }
 
-/// Whether a link to `href` is kept: `http:`, `https:`, `mailto:` or no
-/// scheme at all.
+/// Whether a link to `href` is kept: `http:`, `https:`, `mailto:`, `file:`
+/// or no scheme at all.
 fn allowed(href: &str) -> bool {
 	let Some(colon) = href.find(':') else {
 		return true;
@@ -91,7 +97,7 @@ fn allowed(href: &str) -> bool {
 			.bytes()
 			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'));
 	!is_scheme
-		|| ["http", "https", "mailto"]
+		|| ["http", "https", "mailto", "file"]
 			.iter()
 			.any(|s| scheme.eq_ignore_ascii_case(s))
 }
@@ -353,6 +359,8 @@ struct Scanner<'s, 'a> {
 	last:     Last,
 	/// Whether spaces and tabs before a soft break stay text.
 	spaces:   bool,
+	/// Whether every line ending is a hard break ([`crate::Options::breaks`]).
+	breaks:   bool,
 }
 
 /// Offset of the last occurrence of each far-reaching terminator, found on
@@ -382,8 +390,15 @@ fn occurs_from(cell: &OnceCell<Option<usize>>, s: &str, needle: &str, from: usiz
 
 impl<'s, 'a> Scanner<'s, 'a> {
 	/// A scanner over `content`, recording hints when `mapped`, keeping the
-	/// spaces before soft breaks when `spaces`.
-	fn new(content: &'s Content<'a>, refs: &'s Refs<'a, 's>, mapped: bool, spaces: bool) -> Self {
+	/// spaces before soft breaks when `spaces`, breaking every line ending
+	/// when `breaks`.
+	fn new(
+		content: &'s Content<'a>,
+		refs: &'s Refs<'a, 's>,
+		mapped: bool,
+		spaces: bool,
+		breaks: bool,
+	) -> Self {
 		Self {
 			content,
 			s: content.as_str(),
@@ -397,6 +412,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			ticks: Ticks::default(),
 			last: Last::default(),
 			spaces,
+			breaks,
 		}
 	}
 
@@ -464,10 +480,11 @@ impl<'s, 'a> Scanner<'s, 'a> {
 			.count()
 	}
 
-	/// A line ending: soft break, or hard break after two spaces.
+	/// A line ending: soft break, or hard break after two spaces (any with
+	/// `breaks`).
 	fn newline(&mut self, pos: usize) -> usize {
 		let b = self.s.as_bytes();
-		let hard = pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ';
+		let hard = self.breaks || (pos >= 2 && b[pos - 1] == b' ' && b[pos - 2] == b' ');
 		self.flush(pos, hard || !self.spaces);
 		if hard {
 			let mut spaces = pos;

@@ -1,7 +1,8 @@
 //! `StencilView`: the app's view. A `UIView` whose layer is the
 //! `CAMetalLayer` the app renders into; it owns the display link, the
 //! redraw timer, touch, Apple Pencil and hardware-key translation, the
-//! text-input document the software keyboard, IMEs and Apple Pencil's
+//! text-input document the software keyboard (its autocorrection, in inputs
+//! taking prose, and dictation included), IMEs and Apple Pencil's
 //! handwriting (Scribble) edit (`UITextInput` over a [`Document`]), the row
 //! of keys above the keyboard, and it dispatches everything to the [`App`].
 //!
@@ -45,6 +46,7 @@ use objc2_foundation::{
 use objc2_quartz_core::{CACurrentMediaTime, CADisplayLink, CAFrameRateRange, CAMetalLayer};
 
 use super::{
+	clipboard,
 	document::{Changes, Document},
 	gesture::{self, Fingers, Touch},
 	host::Host,
@@ -61,8 +63,8 @@ use super::{
 	},
 };
 use crate::{
-	App, EditCommand, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture, Point, Pointer,
-	PointerKind, PointerSample, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
+	App, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture,
+	Point, Pointer, PointerKind, PointerSample, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
 	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
 	input::vk,
@@ -197,6 +199,14 @@ pub struct ViewIvars {
 	key_row: RefCell<Option<Retained<KeyRowView>>>,
 	/// The window menu, resolved: its accelerators apply to hardware keys.
 	menu: RefCell<Vec<Entry>>,
+	/// The `UIEditMenuInteraction` showing the app's edit menu
+	/// ([`StencilView::show_edit_menu`]), made the first time one shows.
+	edit_menu: OnceCell<Retained<AnyObject>>,
+	/// The edit menu the app asked for, while it shows: the edit actions the
+	/// view performs are the ones it offers.
+	edit_items: Cell<Option<EditMenu>>,
+	/// What the last edit menu points at, view points.
+	edit_rect: Cell<Rect>,
 }
 
 define_class!(
@@ -273,6 +283,11 @@ define_class!(
 			self.pencil_hover(recognizer);
 		}
 
+		#[unsafe(method(stencilScroll:))]
+		fn scroll_changed(&self, recognizer: &AnyObject) {
+			self.wheel_scroll(recognizer);
+		}
+
 		#[unsafe(method(pencilInteractionDidTap:))]
 		fn pencil_interaction_did_tap(&self, _interaction: &AnyObject) {
 			self.pencil_double_tap();
@@ -336,7 +351,33 @@ define_class!(
 
 		#[unsafe(method(canPerformAction:withSender:))]
 		fn can_perform_action(&self, action: Sel, _sender: Option<&AnyObject>) -> bool {
-			edit_action(action).is_some()
+			// No early `return`: `define_class!` turns a `bool` result into `Bool`
+			// around the body, so a `return false` would skip the conversion.
+			edit_action(action).is_some_and(|command| {
+				self.ivars()
+					.edit_items
+					.get()
+					.is_none_or(|menu| offers(&menu, command))
+			})
+		}
+
+		#[unsafe(method(editMenuInteraction:targetRectForConfiguration:))]
+		fn edit_menu_target_rect(
+			&self,
+			_interaction: &AnyObject,
+			_configuration: &AnyObject,
+		) -> CGRect {
+			cg(self.ivars().edit_rect.get())
+		}
+
+		#[unsafe(method(editMenuInteraction:willDismissMenuForConfiguration:animator:))]
+		fn edit_menu_will_dismiss(
+			&self,
+			_interaction: &AnyObject,
+			_configuration: &AnyObject,
+			_animator: &AnyObject,
+		) {
+			self.ivars().edit_items.set(None);
 		}
 
 		#[unsafe(method(copy:))]
@@ -375,6 +416,15 @@ define_class!(
 			}
 		}
 
+		// `UITextInputTraits`' iOS 17 property, outside the protocol block
+		// (older systems' protocol lacks it): no predictions drawn inline
+		// (as marked text, which the app would take for a composition), the
+		// keyboard's suggestion bar offers them.
+		#[unsafe(method(inlinePredictionType))]
+		fn inline_prediction_type(&self) -> isize {
+			uikit::TRAIT_NO
+		}
+
 		#[unsafe(method(stencilReduceMotionChanged:))]
 		fn reduce_motion_changed(&self, _notification: &NSNotification) {
 			let iv = self.ivars();
@@ -401,7 +451,7 @@ define_class!(
 	unsafe impl UITextInputTraits for StencilView {
 		#[unsafe(method(autocorrectionType))]
 		fn autocorrection_type(&self) -> isize {
-			uikit::TRAIT_NO
+			self.prose_trait()
 		}
 
 		#[unsafe(method(autocapitalizationType))]
@@ -411,7 +461,7 @@ define_class!(
 
 		#[unsafe(method(spellCheckingType))]
 		fn spell_checking_type(&self) -> isize {
-			uikit::TRAIT_NO
+			self.prose_trait()
 		}
 
 		#[unsafe(method(smartQuotesType))]
@@ -463,6 +513,7 @@ define_class!(
 		#[unsafe(method(deleteBackward))]
 		fn delete_backward(&self) {
 			if !self.ivars().document.borrow().is_composing() {
+				self.ivars().document.borrow_mut().delete_typed();
 				self.edit(|| self.tap_key(Key::Backspace, Held::default()));
 			}
 		}
@@ -522,6 +573,7 @@ define_class!(
 		fn unmark_text(&self) {
 			let text = self.ivars().document.borrow_mut().take_marked();
 			if !text.is_empty() {
+				self.ivars().document.borrow_mut().typed(&text);
 				self.edit(|| {
 					self.dispatch(Event::Preedit { text: String::new(), cursor: None });
 					self.dispatch(Event::Text(text));
@@ -857,14 +909,47 @@ impl StencilView {
 		self.ivars().editing.set(was);
 	}
 
+	/// `UITextAutocorrectionType` and `UITextSpellCheckingType`: yes in an
+	/// input taking prose ([`Document::autocorrects`]), else no.
+	fn prose_trait(&self) -> isize {
+		if self.ivars().document.borrow().autocorrects() {
+			uikit::TRAIT_YES
+		} else {
+			uikit::TRAIT_NO
+		}
+	}
+
+	/// The app's text may have changed or its caret moved without the input
+	/// system (a key other than delete, a touch): the document drops what
+	/// the input system typed ([`Document::forget_typed`]), telling it so
+	/// unless it is the one editing.
+	fn forget_typed(&self) {
+		let iv = self.ivars();
+		if !iv.document.borrow().has_typed() {
+			return;
+		}
+		let tell = !iv.editing.get();
+		let changes = Changes { text: true, selection: true };
+		if tell {
+			self.notify(changes, false);
+		}
+		iv.document.borrow_mut().forget_typed();
+		if tell {
+			self.notify(changes, true);
+		}
+	}
+
 	/// Text the input system commits: typed text, or the composition's end
 	/// and its result.
 	fn commit_text(&self, text: String) {
 		if !self.ivars().document.borrow().is_composing() {
-			self.type_text(&text);
+			if self.type_text(&text) {
+				self.ivars().document.borrow_mut().typed(&text);
+			}
 			return;
 		}
 		self.ivars().document.borrow_mut().take_marked();
+		self.ivars().document.borrow_mut().typed(&text);
 		self.dispatch(Event::Preedit { text: String::new(), cursor: None });
 		if !text.is_empty() {
 			self.dispatch(Event::Text(text));
@@ -902,21 +987,39 @@ impl StencilView {
 	}
 
 	/// The input system replaced `range` with `text` (Apple Pencil wrote,
-	/// scratched words out or joined them; dictation): the field selects
-	/// the range and types the text over it. While composing, or without a
-	/// field, the text commits at the selection.
+	/// scratched words out or joined them; autocorrection; dictation): the
+	/// field selects the range and types the text over it. Without a field,
+	/// in what the input system typed, the characters before the caret back
+	/// to where the two differ are deleted and the rest typed
+	/// ([`Document::retype`]). While composing, or for another range without
+	/// a field, the text commits at the selection.
 	fn replace_text(&self, range: &UITextRange, text: String) {
-		let replaced = text::span_of(Some(range)).and_then(|span| {
+		let span = text::span_of(Some(range));
+		let replaced = span.and_then(|span| {
 			self
 				.ivars()
 				.document
 				.borrow_mut()
 				.replace(span.start, span.end, &text)
 		});
+		let retyped = span.filter(|_| replaced.is_none()).and_then(|span| {
+			self
+				.ivars()
+				.document
+				.borrow_mut()
+				.retype(span.start, span.end, &text)
+		});
 		self.edit(|| {
 			if let Some((anchor, focus)) = replaced {
 				self.dispatch(Event::SelectText { anchor, focus });
 				self.dispatch(Event::Text(text));
+			} else if let Some((gone, typed)) = retyped {
+				for _ in 0..gone {
+					self.tap_key(Key::Backspace, Held::default());
+				}
+				if !typed.is_empty() {
+					self.dispatch(Event::Text(typed));
+				}
 			} else {
 				self.commit_text(text);
 			}
@@ -1004,6 +1107,9 @@ impl StencilView {
 			predicted: RefCell::new(Vec::new()),
 			key_row: RefCell::new(None),
 			menu: RefCell::new(Vec::new()),
+			edit_menu: OnceCell::new(),
+			edit_items: Cell::new(None),
+			edit_rect: Cell::new(Rect::default()),
 		});
 		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
 		// SAFETY: `initWithFrame:` is UIView's designated initializer.
@@ -1023,6 +1129,7 @@ impl StencilView {
 		}
 		view.add_pencil_interaction();
 		view.add_hover_recognizer();
+		view.add_scroll_recognizer();
 		view.add_scribble_interactions();
 		view.show_shortcuts(false);
 		view
@@ -1117,6 +1224,83 @@ impl StencilView {
 			recognizer
 		};
 		let _ = self.ivars().hover.set(recognizer);
+	}
+
+	/// Has a `UIPanGestureRecognizer` that takes no touches (fingers on the
+	/// screen stay the view's own) report an iPad trackpad's two-finger
+	/// scrolls and a mouse's wheel ([`Self::wheel_scroll`]): UIKit hands
+	/// those to no view's touch methods, only to recognizers that allow
+	/// scroll types (iPadOS 13.4+; none before).
+	fn add_scroll_recognizer(&self) {
+		let Some(class) = AnyClass::get(c"UIPanGestureRecognizer") else {
+			return;
+		};
+		if !class.responds_to(sel!(setAllowedScrollTypesMask:)) {
+			return;
+		}
+		let target: &AnyObject = self;
+		let no_touches: &AnyObject = &NSArray::<AnyObject>::new();
+		// SAFETY: `initWithTarget:action:` takes an object answering the
+		// one-argument action (held weakly: the view owns the recognizer);
+		// `setAllowedScrollTypesMask:` takes a `UIScrollTypeMask`
+		// (`NSInteger`), `setAllowedTouchTypes:` an array of `NSNumber`s
+		// (empty: no touch type), `setCancelsTouchesInView:` a `BOOL`;
+		// `addGestureRecognizer:` takes a `UIGestureRecognizer`, which the
+		// recognizer is, and retains it.
+		unsafe {
+			let recognizer: Allocated<AnyObject> = msg_send![class, alloc];
+			let recognizer: Retained<AnyObject> =
+				msg_send![recognizer, initWithTarget: target, action: sel!(stencilScroll:)];
+			let _: () =
+				msg_send![&*recognizer, setAllowedScrollTypesMask: uikit::SCROLL_TYPE_MASK_ALL];
+			let _: () = msg_send![&*recognizer, setAllowedTouchTypes: no_touches];
+			let _: () = msg_send![&*recognizer, setCancelsTouchesInView: false];
+			let _: () = msg_send![self, addGestureRecognizer: &*recognizer];
+		}
+	}
+
+	/// The scroll recognizer moved ([`Self::add_scroll_recognizer`]): its
+	/// travel since the last call reaches the app as a precise, phased
+	/// [`Event::Scroll`] at the pointer, positive toward the end as the DOM
+	/// has it (UIKit's translation follows the fingers, with the system's
+	/// scroll direction applied). UIKit sends no momentum: the document
+	/// coasts on after the fingers lift.
+	fn wheel_scroll(&self, recognizer: &AnyObject) {
+		// SAFETY: `state` returns a `UIGestureRecognizerState` (`NSInteger`).
+		let state: isize = unsafe { msg_send![recognizer, state] };
+		let phase = match state {
+			uikit::gesture_state::BEGAN => ScrollPhase::Began,
+			uikit::gesture_state::CHANGED => ScrollPhase::Changed,
+			uikit::gesture_state::ENDED => ScrollPhase::Ended,
+			uikit::gesture_state::CANCELLED => ScrollPhase::Canceled,
+			_ => return,
+		};
+		let flags_known = recognizer.class().responds_to(sel!(modifierFlags));
+		// SAFETY: `locationInView:` and `translationInView:` return points in
+		// this view; `setTranslation:inView:` takes a point and the view;
+		// `modifierFlags` (answered: checked above) returns the
+		// `UIKeyModifierFlags` (`NSInteger`) held.
+		let (pos, moved, flags): (CGPoint, CGPoint, isize) = unsafe {
+			let pos: CGPoint = msg_send![recognizer, locationInView: self];
+			let moved: CGPoint = msg_send![recognizer, translationInView: self];
+			let _: () = msg_send![recognizer, setTranslation: CGPoint::new(0.0, 0.0), inView: self];
+			let flags: isize = if flags_known {
+				msg_send![recognizer, modifierFlags]
+			} else {
+				0
+			};
+			(pos, moved, flags)
+		};
+		let scroll = Event::Scroll {
+			pos: to_point(pos),
+			dx: -moved.x,
+			dy: -moved.y,
+			precise: true,
+			phase,
+			momentum: ScrollPhase::None,
+			mods: keys::held(flags).modifiers(Keymap::Apple),
+		};
+		self.deliver(scroll, CACurrentMediaTime(), Vec::new());
 	}
 
 	/// The view's backing layer, a [`MetalLayer`] (`layerClass`).
@@ -1275,10 +1459,13 @@ impl StencilView {
 	/// the app's own changes to the field (not of the outcome of its
 	/// edits); turning text input off ends a composition. The software
 	/// keyboard stays up while text input stays on and goes with it; a tap
-	/// brings it up ([`Self::tapped`]).
+	/// brings it up ([`Self::tapped`]). Focus moving between an input that
+	/// takes prose and one that does not turns autocorrection on or off in
+	/// the keyboard showing.
 	pub(crate) fn set_text_input(&self, input: Option<&TextInput>) {
 		let iv = self.ivars();
 		let changes = iv.document.borrow().changes(input);
+		let was_prose = iv.document.borrow().autocorrects();
 		let tell = !iv.editing.get();
 		if tell {
 			self.notify(changes, false);
@@ -1287,15 +1474,90 @@ impl StencilView {
 		if tell {
 			self.notify(changes, true);
 		}
-		self.show_keyboard(input.is_some() && iv.keyboard.get());
+		let keyboard = input.is_some() && iv.keyboard.get();
+		self.show_keyboard(keyboard);
+		if keyboard && iv.document.borrow().autocorrects() != was_prose {
+			self.reload_input_views();
+		}
 	}
 
 	/// A tap of `kind` (stencil-ui's `InputState::tapped`, reported after
 	/// the text input it focused): brings the software keyboard up over a
-	/// focused field when such a tap does ([`keyboard_touch`]).
+	/// focused field when such a tap does ([`keyboard_touch`]), and makes
+	/// the view first responder again if it lost that (iPadOS's
+	/// hide-keyboard key resigns it; a page or a presented controller can
+	/// keep it): the field takes typing and its keyboard shows.
 	pub(crate) fn tapped(&self, kind: PointerKind) {
-		if keyboard_touch(kind) && self.ivars().document.borrow().is_on() {
+		if !self.ivars().document.borrow().is_on() {
+			return;
+		}
+		if keyboard_touch(kind) {
 			self.show_keyboard(true);
+		}
+		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
+		// and return a BOOL.
+		unsafe {
+			let first: bool = msg_send![self, isFirstResponder];
+			if !first {
+				tracing::debug!("first responder again");
+				let _: bool = msg_send![self, becomeFirstResponder];
+			}
+		}
+	}
+
+	/// Shows the system edit menu `menu` (a `UIEditMenuInteraction`,
+	/// replacing one that shows) beside its rect: the items it offers that
+	/// the view can perform ([`offers`]; Paste only while the pasteboard
+	/// holds text), each reaching the app as its [`Event::Command`] through
+	/// `copy:`, `cut:`, `paste:` and `selectAll:` on the view, made first
+	/// responder for them. Shows nothing when it would offer nothing.
+	pub(crate) fn show_edit_menu(&self, menu: &EditMenu) {
+		let commands =
+			[EditCommand::Copy, EditCommand::Cut, EditCommand::Paste, EditCommand::SelectAll];
+		if !commands.into_iter().any(|command| offers(menu, command)) {
+			return;
+		}
+		let (Some(class), Some(configurations)) =
+			(AnyClass::get(c"UIEditMenuInteraction"), AnyClass::get(c"UIEditMenuConfiguration"))
+		else {
+			return;
+		};
+		let iv = self.ivars();
+		let interaction = iv.edit_menu.get_or_init(|| {
+			let delegate: &AnyObject = self;
+			// SAFETY: `initWithDelegate:` is the interaction's initializer,
+			// taking an object answering the delegate's optional methods
+			// (held weakly: the view owns the interaction); `addInteraction:`
+			// takes a `UIInteraction`, which it is.
+			unsafe {
+				let interaction: Allocated<AnyObject> = msg_send![class, alloc];
+				let interaction: Retained<AnyObject> =
+					msg_send![interaction, initWithDelegate: delegate];
+				let _: () = msg_send![self, addInteraction: &*interaction];
+				interaction
+			}
+		});
+		iv.edit_items.set(Some(*menu));
+		iv.edit_rect.set(menu.rect);
+		let r = menu.rect;
+		let at = CGPoint::new(r.x + r.width / 2.0, r.y);
+		let no_identifier: Option<&AnyObject> = None;
+		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
+		// and return a BOOL; `configurationWithIdentifier:sourcePoint:` takes
+		// an optional identifier and a point in the interaction's view and
+		// returns a configuration, which `presentEditMenuWithConfiguration:`
+		// takes.
+		unsafe {
+			let first: bool = msg_send![self, isFirstResponder];
+			if !first {
+				let _: bool = msg_send![self, becomeFirstResponder];
+			}
+			let configuration: Retained<AnyObject> = msg_send![
+				configurations,
+				configurationWithIdentifier: no_identifier,
+				sourcePoint: at
+			];
+			let _: () = msg_send![&**interaction, presentEditMenuWithConfiguration: &*configuration];
 		}
 	}
 
@@ -1425,29 +1687,40 @@ impl StencilView {
 				self.set_control(held);
 			},
 			RowKey::Key { key, .. } => {
+				self.forget_typed();
 				let control = self.take_control();
 				self.tap_key(*key, Held { ctrl: control, ..Held::default() });
 			},
-			RowKey::Text(text) => self.type_text(text),
+			RowKey::Text(text) => {
+				// Typed past the input system: it no longer knows what is
+				// before the caret.
+				self.forget_typed();
+				self.type_text(text);
+			},
 		}
 	}
 
 	/// Types `text` from the software keyboard or the key row: a newline
 	/// is Return, one character with the row's Control held is that
-	/// Control chord, anything else is committed text.
-	fn type_text(&self, text: &str) {
+	/// Control chord (both drop the input system's typed text: the app's
+	/// moves on), anything else is committed text. Returns whether it was
+	/// committed as text.
+	fn type_text(&self, text: &str) -> bool {
 		if text == "\n" {
+			self.forget_typed();
 			self.tap_key(Key::Enter, Held::default());
-			return;
+			return false;
 		}
 		let mut chars = text.chars();
 		if let (Some(ch), None) = (chars.next(), chars.next())
 			&& self.take_control()
 		{
+			self.forget_typed();
 			self.tap_key(Key::Char(ch), Held { ctrl: true, ..Held::default() });
-			return;
+			return false;
 		}
 		self.dispatch(Event::Text(text.to_owned()));
+		true
 	}
 
 	/// Presses and releases `key` with `held` (the key row, the software
@@ -1549,6 +1822,14 @@ impl StencilView {
 		let held = keys::held(flags);
 		let unmodified = unmodified.to_string();
 		let key = keys::key(usage, &unmodified, held.shift);
+		// UIKit sends one press however long a key is held, and repeats only
+		// what its text system handles: Backspace alone goes there while
+		// text input is on, deleting through `deleteBackward` as the software
+		// keyboard's delete does and repeating while held.
+		if key == Key::Backspace && held == Held::default() && self.ivars().document.borrow().is_on()
+		{
+			return false;
+		}
 		let stroke = Stroke {
 			key,
 			code: keys::virtual_key(usage),
@@ -1558,7 +1839,13 @@ impl StencilView {
 		let mut mods = held.modifiers(Keymap::Apple);
 		mods.right_alt = held.alt && self.ivars().right_alt.get();
 		if down {
-			self.press(stroke, chars, held, mods)
+			// One the app took never reaches the input system, which then no
+			// longer knows what is before the caret.
+			let taken = self.press(stroke, chars, held, mods);
+			if taken {
+				self.forget_typed();
+			}
+			taken
 		} else {
 			self.dispatch(stroke.event(chars, mods, false))
 		}
@@ -1620,8 +1907,12 @@ impl StencilView {
 	/// Touches began, ended or were canceled: one by one through the finger
 	/// tracker to the app, each touch's events delivered at its time before
 	/// the next touch is taken (the app asks for raw touches while a
-	/// finger's `PointerDown` is delivered).
+	/// finger's `PointerDown` is delivered). A touch beginning may move the
+	/// caret: the input system's typed text goes ([`Self::forget_typed`]).
 	fn touches(&self, touches: &NSSet<UITouch>, phase: Phase) {
+		if phase == Phase::Began {
+			self.forget_typed();
+		}
 		let iv = self.ivars();
 		for touch in touches.iter() {
 			let touch = self.touch(&touch);
@@ -2186,6 +2477,18 @@ fn preferred_pencil_action(kind: PencilGesture) -> PencilAction {
 		}
 	};
 	gesture::pencil_action(raw)
+}
+
+/// Whether edit menu `menu` offers `command` (one of [`edit_action`]'s):
+/// Paste only while the pasteboard holds text.
+fn offers(menu: &EditMenu, command: EditCommand) -> bool {
+	match command {
+		EditCommand::Copy => menu.copy,
+		EditCommand::Cut => menu.cut,
+		EditCommand::Paste => menu.paste && clipboard::has_text(),
+		EditCommand::SelectAll => menu.select_all,
+		_ => false,
+	}
 }
 
 /// The edit command of a standard edit action the view performs.

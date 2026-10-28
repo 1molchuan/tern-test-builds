@@ -241,6 +241,9 @@ pub struct Tabbar {
 	facts:          Option<MediaFacts>,
 	/// `.tb-in.tn-typing` is set (float: the pill is hidden).
 	typing:         bool,
+	/// Where the pointer last moved to (viewport px): a move to the same
+	/// place is no move ([`moved`]).
+	pointer:        Option<[f32; 2]>,
 	/// The strip's motion under way.
 	motion:         Option<Motion>,
 	/// Tabs hide before the strip's start and past its end
@@ -624,7 +627,7 @@ pub fn mount(app: &mut Tern) {
 	stencil_kit::focus::roving_manual(ui, r.tabs, stencil_kit::focus::Axis::Row);
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(r.tabs, EventKind::Wheel, sideways);
-	ui.on(body, EventKind::PointerMove, |app: &mut Tern, _| set_typing(app, false));
+	ui.on(body, EventKind::PointerMove, moved);
 	app.tabbar = Tabbar {
 		bar: r.root,
 		inner: r.inner,
@@ -891,6 +894,17 @@ pub fn follow(app: &mut Tern) {
 		app.tabbar.more = more;
 		app.ui.toggle_class(host, "more-start", more[0]);
 		app.ui.toggle_class(host, "more-end", more[1]);
+	}
+}
+
+/// The pointer moved: the pill comes back. Only a move to another place:
+/// Windows repeats the last move where the pointer rests (as the cursor
+/// hides for typing, or the window changes under it), which would bring the
+/// pill back after every keystroke and fade it again with the next.
+fn moved(app: &mut Tern, ev: &mut Event) {
+	let at = [ev.x, ev.y];
+	if app.tabbar.pointer.replace(at) != Some(at) {
+		set_typing(app, false);
 	}
 }
 
@@ -1594,5 +1608,40 @@ fn sync_segments(app: &mut Tern, segments: &[crate::plugins::Segment]) {
 				&format!("{command}: {err}"),
 			),
 		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+
+	use super::*;
+	use crate::settings::Settings;
+
+	/// Typing fades the float pill and moving the pointer brings it back,
+	/// but not a move to where the pointer already rests: Windows repeats
+	/// one as the cursor hides for typing, which flashed the pill in and
+	/// out with every keystroke.
+	#[test]
+	fn only_a_real_pointer_move_brings_the_float_pill_back() {
+		let settings = Settings { layout: Layout::Float, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let to = |app: &mut Tern, x: f32, y: f32| {
+			let ev = InputEvent::PointerMove { x, y, pointer, mods };
+			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+		};
+		to(&mut app, 300.0, 300.0);
+		typed(&mut app);
+		assert!(app.tabbar.typing, "typing hid the pill");
+		to(&mut app, 300.0, 300.0);
+		assert!(app.tabbar.typing, "a repeated move where the pointer rests keeps it hidden");
+		to(&mut app, 302.0, 300.0);
+		assert!(!app.tabbar.typing, "moving the pointer brings it back");
 	}
 }

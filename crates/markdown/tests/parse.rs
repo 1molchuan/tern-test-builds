@@ -188,8 +188,13 @@ fn bare_autolinks_trim_and_respect_left_boundaries() {
 }
 
 #[test]
-fn only_web_mail_and_relative_links_survive() {
+fn only_web_mail_file_and_relative_links_survive() {
 	assert_eq!(render("[x](javascript:alert(1)) [y](data:text/html,z)"), "x y");
+	// omp hands a finished reply's links over resolved to `file:` URLs.
+	assert_eq!(
+		render("[a.rs](file:///work/a.rs#L3) <file:///b%20c.md>"),
+		"<a file:///work/a.rs#L3>a.rs</a> <a file:///b%20c.md>file:///b%20c.md</a>"
+	);
 	assert_eq!(render("<ftp://f.org/x> ftp://f.org/y"), "ftp://f.org/x ftp://f.org/y");
 	assert_eq!(
 		render("[m](MAILTO:a@b.c) <HTTPS://a.b>"),
@@ -667,6 +672,25 @@ fn trailing_spaces_keeps_line_end_spaces_as_text() {
 		Inline::Break,
 		text("c")
 	]);
+}
+
+#[test]
+fn breaks_makes_every_line_ending_a_hard_break() {
+	let opts = Options { breaks: true, ..Options::default() };
+	let doc = parse("a \nb  \n*c\nd*\n\ne", &opts);
+	match &doc.blocks[..] {
+		[Block::Paragraph(p), Block::Paragraph(e)] => {
+			assert_eq!(p, &[
+				text("a"),
+				Inline::Break,
+				text("b"),
+				Inline::Break,
+				Inline::Em(vec![text("c"), Inline::Break, text("d")]),
+			]);
+			assert_eq!(e, &[text("e")], "a blank line still ends the paragraph");
+		},
+		other => panic!("{other:?}"),
+	}
 }
 
 #[test]

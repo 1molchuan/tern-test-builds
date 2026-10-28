@@ -405,7 +405,12 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 /// a click does; so is a link that is a path), anything else in its default
 /// app; the link (a file's
 /// path) copies. A `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
-fn link_items(id: u64, url: String, hyperlink: bool, target: LinkTarget) -> Vec<MenuItem<Tern>> {
+pub(super) fn link_items(
+	id: u64,
+	url: String,
+	hyperlink: bool,
+	target: LinkTarget,
+) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
 	let path = file::file_url(&url, crate::session::hosts::host_of(id))
 		.map(|(path, ..)| path.display().to_string())
@@ -480,6 +485,9 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		return;
 	};
 	let others = s.space_tabs(s.space).len() > 1;
+	// The phone shows one block of a split tab at a time, headerless: its
+	// Close block lives here, beside Close tab, which would end them all.
+	let split = super::phone::on(app) && s.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let locked = s.is_locked(s.space);
 	let swatches = swatches(&mut app.ui, color);
 	let mut items = vec![
@@ -507,8 +515,14 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 	}
 	items.extend([MenuItem::separator(), item(Command::NewTab)]);
 	if others {
-		items.push(item(Command::MoveTabLeft));
-		items.push(item(Command::MoveTabRight));
+		for command in [Command::MoveTabLeft, Command::MoveTabRight] {
+			items.push(
+				MenuItem::new(command.label_in(app))
+					.lead(command.icon())
+					.sub(command.shortcut())
+					.on_click(move |app: &mut Tern| command.run(app)),
+			);
+		}
 	}
 	items.push(MenuItem::separator());
 	let lock = if locked {
@@ -521,6 +535,9 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 			.lead(Icon::Lock)
 			.on_click(|app: &mut Tern| Command::LockSession.run(app)),
 	);
+	if split {
+		items.push(item(Command::ClosePane));
+	}
 	items.push(item(Command::CloseTab));
 	let menu = open_at(app, x, y, items);
 	draft(app, menu, id);

@@ -623,6 +623,37 @@ fn a_restored_shell_resumes_the_omp_it_was_running_and_not_one_that_ended() {
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_restored_shell_runs_again_the_agent_cli_it_was_running_but_not_a_build() {
+	let mut d = daemon_with("rerun", &[("SHELL", "/bin/sh")]);
+	let dir = std::env::temp_dir().join(format!("tern-rerun-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	let started = |line: &str| format!(r"printf '{line}\r\n\033]133;C;cmdline={line}\007'");
+	let agent =
+		fake_shell(&dir.join("agent"), &format!("{}; echo agent-running", started("claude")));
+	let build = fake_shell(&dir.join("build"), &format!("{}; echo build-running", started("make")));
+	let (client, welcome) = connect(&d.socket);
+	let (a, b) = (welcome.ids + 1, welcome.ids + 2);
+	let _a = client.spawn(pane(a, agent.to_str().expect("UTF-8"), &["-l"]), Config::default());
+	let _b = client.spawn(pane(b, build.to_str().expect("UTF-8"), &["-l"]), Config::default());
+	capture_until(&client, a, "claude running", |t| t.contains("agent-running"));
+	capture_until(&client, b, "make running", |t| t.contains("build-running"));
+	client.publish(format!(r#"{{"panes":[{{"id":{a}}},{{"id":{b}}}]}}"#));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	d.crash_and_restart();
+
+	let (client, _) = connect(&d.socket);
+	let typed = eventually("claude typed into the shell it ran in", || {
+		std::fs::read_to_string(dir.join("agent/typed")).ok()
+	});
+	assert_eq!(typed.trim_end(), "claude");
+	capture_until(&client, b, "the restored prompt", |t| t.contains("restored"));
+	thread::sleep(Duration::from_millis(300));
+	assert!(!dir.join("build/typed").exists(), "a build is not run again");
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Which omp a [`fake_omp`] stands in for.
 #[derive(Clone, Copy)]
 enum OmpBuild {
@@ -989,10 +1020,12 @@ fn a_window_closed_for_good_ends_its_programs_and_only_windows_that_quit_reopen(
 	let d = daemon("close-window");
 	// The first window and windows 2 and 3, each running a program.
 	let mut windows = Vec::new();
+	let mut ids = Vec::new();
 	for key in ["", "2", "3"] {
 		let (client, welcome) = connect_window(&d.socket, key, Attach::Fresh);
 		assert_eq!(welcome.window.as_deref(), Some(key));
 		let id = welcome.ids + 1;
+		ids.push(id);
 		let term = client.spawn(pane(id, "/bin/sh", &["-c", "sleep 30"]), Config::default());
 		client.publish(format!(r#"{{"panes":[{{"id":{id}}}]}}"#));
 		eventually("the window's pane and structure", || {
@@ -1034,17 +1067,28 @@ fn a_window_closed_for_good_ends_its_programs_and_only_windows_that_quit_reopen(
 	let closed = first.inspect().expect("inspect");
 	assert!(closed.panes.is_empty() && closed.layout.is_none(), "{closed:?}");
 	first.detach();
-	// …and the next launch (once the others left) reopens window 3 alone,
-	// which kept its program.
-	let offered = eventually("the launch's welcome naming the windows to reopen", || {
+	// …so the next launch's first window (once the others left) shows
+	// window 3, which kept its program, rather than an empty session
+	// beside it, and has no other window to reopen.
+	let (launch, welcome) = eventually("the launch's first window taking window 3", || {
 		let (client, welcome) = connect_window(&d.socket, "", Attach::Fresh);
-		client.detach();
-		welcome.layout.filter(|l| l.contains("windows"))
+		if welcome.window.as_deref() == Some("3") {
+			Some((client, welcome))
+		} else {
+			client.detach();
+			None
+		}
 	});
-	let offered: serde_json::Value = serde_json::from_str(&offered).expect("JSON");
-	assert_eq!(offered, serde_json::json!({ "windows": ["3"] }), "nothing of its own");
+	let layout = welcome.layout.expect("window 3's structure");
+	assert!(layout.contains(&format!(r#""id":{}"#, ids[2])), "{layout}");
+	assert!(!layout.contains("windows"), "nothing else to reopen: {layout}");
+	assert!(launch.take_terminal(ids[2], Config::default()).is_some(), "window 3's program runs on");
 	let (script, _) = Client::connect_as(&d.socket, ClientKind::Cli, "3").expect("window 3's key");
 	assert_eq!(script.inspect().expect("inspect").panes.len(), 1, "window 3's program runs on");
+	// A launch beside it finds nothing left to take: a fresh first window.
+	let (_beside, welcome) = connect_window(&d.socket, "", Attach::Fresh);
+	assert_eq!(welcome.window.as_deref(), Some(""));
+	assert_eq!(welcome.layout, None);
 }
 
 #[test]
@@ -1396,6 +1440,17 @@ fn a_subscriber_hears_clients_and_panes_come_and_go_in_order() {
 	let id = welcome.ids + 1;
 	let mut term = window.spawn(pane(id, "/bin/sh", &["-c", "sleep 1; exit 3"]), Config::default());
 	term.resize(100, 30);
+	// Out of time is the condition unmet, not a daemon that went quiet.
+	let early = window
+		.wait(id, Until::Exit, Some(Duration::from_millis(100)))
+		.expect_err("still running");
+	assert_eq!(early.kind(), std::io::ErrorKind::TimedOut);
+	assert!(
+		early
+			.to_string()
+			.contains(&format!("waiting for block {id} to exit")),
+		"{early}"
+	);
 	let status = window
 		.wait(id, Until::Exit, Some(Duration::from_secs(10)))
 		.expect("it exits");

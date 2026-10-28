@@ -166,7 +166,7 @@ fn running(user: bool) -> Result<bool, String> {
 /// # Errors
 /// The service manager could not be asked, or failed (it said why on
 /// standard error).
-fn restart(user: bool) -> Result<(), String> {
+pub(super) fn restart(user: bool) -> Result<(), String> {
 	let mut command = manager(user, &["restart"], &["kickstart", "-k"]);
 	if status(&mut command)? {
 		Ok(())

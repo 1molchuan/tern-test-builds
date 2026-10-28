@@ -112,17 +112,24 @@ pub fn commit() -> Option<&'static str> {
 	option_env!("TERN_BUILD_COMMIT").filter(|c| !c.is_empty())
 }
 
-/// This executable's path; `None` when the system can't say or it isn't
-/// UTF-8.
+/// The path a shell runs this build of `tern` by; `None` when the system
+/// can't say or it isn't UTF-8.
 ///
 /// The `tern acp` chats Tern starts in panes run it, so they need no `tern`
 /// on the pane's `PATH` (a local or development build puts none there) and
-/// are this build.
+/// are this build. It is this executable, except on Windows when the
+/// console launcher `tern.com` is beside it: `tern.exe` is a GUI-subsystem
+/// program that cmd and PowerShell neither wait for nor hand their console
+/// (`crates/tern-console`), so a chat run as `tern.exe` ends at once.
 pub fn exe() -> Option<&'static str> {
 	static EXE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
-		std::env::current_exe()
-			.ok()
-			.and_then(|exe| exe.into_os_string().into_string().ok())
+		let exe = std::env::current_exe().ok()?;
+		#[cfg(windows)]
+		let exe = {
+			let launcher = exe.with_file_name("tern.com");
+			if launcher.is_file() { launcher } else { exe }
+		};
+		exe.into_os_string().into_string().ok()
 	});
 	EXE.as_deref()
 }

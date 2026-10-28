@@ -414,6 +414,15 @@ fn claim_offer(root: &Root, on_path: Option<bool>, other: Option<&Other>) -> Opt
 	claimed
 }
 
+/// The window couldn't show the offer [`claim_offer`] handed it (Linux
+/// without a dialog tool): it isn't recorded as shown, so a later launch
+/// offers it again.
+fn unoffer(root: &Root) {
+	if let Err(error) = root.update(|state| state.offered = false) {
+		tracing::warn!(error = %error, "cannot forget the omp offer");
+	}
+}
+
 /// A build in `versions` that `bin/omp` runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
@@ -1284,6 +1293,8 @@ enum Job {
 	Check,
 	/// Stop managing omp.
 	Stop,
+	/// The offer couldn't be shown: offer it again on a later launch.
+	Unoffer,
 }
 
 /// The omp manager: a thread that installs, checks and stops, reporting
@@ -1322,6 +1333,12 @@ impl Manager {
 	/// Stops managing omp: removes what Tern made.
 	pub fn stop(&self) {
 		let _ = self.jobs.send(Job::Stop);
+	}
+
+	/// The first-time offer couldn't be shown: a later launch offers it
+	/// again.
+	pub fn unoffer(&self) {
+		let _ = self.jobs.send(Job::Unoffer);
 	}
 
 	/// The latest report since the last poll, offering omp when any of them
@@ -1386,6 +1403,10 @@ fn run(
 				let stopped = stop(&root, outside);
 				other = (outside.survey)(&root);
 				Some(stopped)
+			},
+			Some(Job::Unoffer) => {
+				unoffer(&root);
+				None
 			},
 			None if state.due(account::now()) && Instant::now() >= next_try => {
 				Some(check(&root, base, outside, false, &mut emit, &mut other))
@@ -1605,13 +1626,31 @@ fn stop(root: &Root, outside: Outside) -> Result<(), String> {
 	Ok(())
 }
 
+/// The command that runs omp for Tern's own programs.
+///
+/// The command starting the omp Tern's own programs run (Carly, git's AI
+/// help, cloud hand-offs, the agent list's omp): Tern's once it is installed
+/// ([`Root::command`]), as panes run it first ([`pane_path`]), else the
+/// user's ([`stencil_login::omp::command`]); `None` when there is neither.
+/// Tern's needs no `PATH` entry, which a running Tern on Windows only sees
+/// after a restart, nor a link in the user's shells.
+pub fn command() -> Option<std::process::Command> {
+	match Root::locate()
+		.map(|root| root.command())
+		.filter(|omp| omp.is_file())
+	{
+		Some(own) => Some(stencil_login::omp::command_at(&own)),
+		None => stencil_login::omp::command(),
+	}
+}
+
 /// The omp command Carly runs on (desktop windows and the daemon's hosted
 /// Carlys alike): `$TERN_CARLY_OMP` (a development build, a test's stand-in),
-/// else the user's omp ([`stencil_login::omp`]).
+/// else Tern's or the user's omp ([`command`]).
 pub fn carly_command() -> Result<std::process::Command, String> {
 	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
 		Some(program) => Ok(stencil_login::omp::command_at(program.as_ref())),
-		None => stencil_login::omp::command()
+		None => command()
 			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
 	}
 }

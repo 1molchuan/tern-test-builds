@@ -523,7 +523,10 @@ html.lay-rail.tabs-h .tn-peers {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	place-items: start center;
-	padding: 14vh 16px 0;
+	padding: 14vh 16px 24px;
+	/* a card taller than the window (a long error on a phone) scrolls whole */
+	overflow-y: auto;
+	scrollbar-width: none;
 	background: var(--modal-dim);
 	-webkit-backdrop-filter: var(--modal-dim-filter);
 	backdrop-filter: var(--modal-dim-filter);
@@ -738,6 +741,7 @@ html.lay-rail.tabs-h .tn-peers {
 	color: var(--t4);
 }
 .tn-hd-err {
+	overflow-wrap: anywhere;
 	padding: 7px 9px;
 	border-radius: 8px;
 	font: 11.5px/1.45 var(--mono);

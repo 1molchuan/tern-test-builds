@@ -84,6 +84,7 @@ pub fn state_v7(bytes: &[u8]) -> Result<State, DecodeError> {
 				omp_session_file,
 				omp_restore: false,
 				acp_session: None,
+				command: None,
 				cwd,
 				width,
 				height,
@@ -266,6 +267,7 @@ impl<'a> Reader<'a> {
 			hour12:        false,
 			lenses:        bits & 8 != 0,
 			complete:      bits & 16 != 0,
+			whole_output:  false,
 		})
 	}
 

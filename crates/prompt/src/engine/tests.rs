@@ -417,6 +417,41 @@ fn a_change_to_a_file_it_read_recomputes_it() {
 	wait_for(&engine, &wakes, 1, &mut seen, |v| !v.extra.contains_key("reads"));
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[test]
+fn a_slow_segment_rests_between_recomputes_for_file_changes() {
+	// `git status` in a huge work tree that something keeps touching.
+	static COUNT: AtomicUsize = AtomicUsize::new(0);
+	static BUSY: Probe = Probe {
+		name:    "busy",
+		watch:   Watch { files: &["busy"], ..Watch::NONE },
+		compute: |_| {
+			COUNT.fetch_add(1, Ordering::SeqCst);
+			thread::sleep(Duration::from_millis(200));
+			text("x")
+		},
+	};
+	let dir = tempfile::tempdir().expect("tempdir");
+	let busy = dir.path().join("busy");
+	fs::write(&busy, "0").expect("write");
+	let (engine, wakes) = engine(vec![&BUSY]);
+	engine.open(1, vec!["busy".into()]);
+	engine.observe(1, dir.path(), &state(), true);
+	let mut seen = Vec::new();
+	wait_for(&engine, &wakes, 1, &mut seen, |v| text_of(v, "busy") == Some("x"));
+	// Changes every 20 ms for 3 s: back to back that is 15 computations; at
+	// most one per five times the 200 ms one takes, it is about 4.
+	let start = Instant::now();
+	let mut n = 0_u32;
+	while start.elapsed() < Duration::from_secs(3) {
+		n += 1;
+		fs::write(&busy, n.to_string()).expect("write");
+		thread::sleep(Duration::from_millis(20));
+	}
+	let count = COUNT.load(Ordering::SeqCst);
+	assert!((2..=6).contains(&count), "computed {count} times");
+}
+
 #[test]
 fn a_new_prompt_rechecks_files_and_recomputes_only_on_change() {
 	static COUNT: AtomicUsize = AtomicUsize::new(0);

@@ -189,6 +189,8 @@ See [Host Hooks and the Spawn Filter](../guides/hooks.md).
 | `command_finished` | `(ev, cx)` | `{pane: number, line: string, status: number, took_ms: number}` |
 | `cwd` | `(ev, cx)` | `{pane: number, path: string}` |
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
+| `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
+| `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
 
 Any other name raises ``tern.on: unknown window event `<name>` ``.
@@ -255,6 +257,38 @@ by the window, from the start report it saw to the finish report.
 As the host events of the same name, for every pane in this window's
 sessions. A remote pane's `path` is a path on its host.
 
+### `agent_state`
+
+An agent block's state changed, as `cx.agents:list()` reports it:
+`working`, `waiting_input` (a question or permission prompt waits, or a
+prompt could not be delivered), `idle` or `exited`. It fires once per
+change, for agents in every session of the window. The window compares
+states after a render, at most every 250 ms, and only while some plugin
+listens: the first comparison after a load only learns the states, and a
+change that reverts within one look fires nothing. An agent that appeared
+since the last look fires with `old` nil. A closed agent fires
+`agent_finished` instead.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The agent's pane |
+| `old` | Its state at the last look (`nil`: new since) |
+| `new` | Its state now |
+
+### `budget`
+
+One of this plugin's own hooks ran over its budget and is paused, or its
+pause ended ([Runtime, Budgets, and JIT](../concepts/runtime.md#a-tripped-budget)).
+Only the plugin whose hook it is hears it, in the window where it tripped.
+Host-half pauses are not delivered here; `tern plugin list` shows them.
+
+| Field | Meaning |
+| --- | --- |
+| `hook` | The hook (`timer`, `command <id>`, `status`, …) |
+| `state` | `"paused"` or `"resumed"` |
+| `ms` | The budget it ran over (`paused` only) |
+| `paused_ms` | How long it is paused (`paused` only) |
+
 ### `canvas_action`
 
 A click on a node with a custom `actions` name in a canvas this plugin owns
@@ -266,7 +300,8 @@ delivers the same action without a pointer, after the calling handler
 returns; `id` is the node's id as a click reports it, and `text`, `title`
 and `about` are read from the canvas as the call left it, updates made just
 before included. Toggle, selection and Tern's own actions (`copy`, `open`,
-`zoom`) never arrive.
+`zoom`) never arrive, except a `toggle`, `open` or `zoom` with nothing to
+collapse, open or zoom, which arrives as a custom action.
 
 | Field | Meaning |
 | --- | --- |
@@ -290,9 +325,9 @@ before included. Toggle, selection and Tern's own actions (`copy`, `open`,
 - Events that happen while the window has no loaded window half are dropped,
   not saved for later.
 - A handler that raises toasts "Plugin *name*: *event* failed" in this
-  window; the next handler still runs. A trip of the 50 ms budget disables
-  that event's handlers in that plugin, in this window, until the next
-  reload.
+  window; the next handler still runs. A trip of the 50 ms budget pauses
+  that event's handlers in that plugin, in this window (5 s, longer if it
+  keeps tripping); events during the pause are skipped.
 - The web client runs no Lua; its window hears nothing.
 
 ## Related pages

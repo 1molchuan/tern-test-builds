@@ -5,8 +5,9 @@ use std::{
 	cell::Cell,
 	ops::{Deref, DerefMut},
 	sync::Arc,
-	time::{SystemTime, UNIX_EPOCH},
 };
+
+use web_time::{SystemTime, UNIX_EPOCH};
 
 use super::{selection::Selection, state::EditorState};
 use crate::edit::{

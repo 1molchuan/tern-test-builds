@@ -776,8 +776,8 @@ pub struct Document {
 	/// Whether the engine coasts trackpad scrolls on after the fingers lift
 	/// (momentum-phase Wheel events): for hosts whose platform ends them
 	/// without momentum, where kinetic scrolling is the client's job
-	/// (Wayland's `axis_stop`). Off by default: AppKit, Windows and browsers
-	/// supply the momentum themselves.
+	/// (Wayland's `axis_stop`, an iPad trackpad's pan). Off by default:
+	/// AppKit, Windows and browsers supply the momentum themselves.
 	pub kinetic_wheel: bool,
 	/// Whether pens touch the screen they point at (iOS, Android): a pen
 	/// pressed while no finger is down then pans, taps and long-presses as a
@@ -785,6 +785,11 @@ pub struct Document {
 	/// ([`crate::input`]'s touch rules). Off by default: a desktop tablet's
 	/// pen is a precise pointer, like a mouse.
 	pub direct_pens: bool,
+	/// Whether the host shows the system edit menu
+	/// ([`Document::show_edit_menu`], iOS): a long press that selects text
+	/// offers Copy there when the finger lifts; without one it opens the
+	/// context menu instead. Off by default.
+	pub edit_menus: bool,
 	/// Whether fingers moving together that never scroll (three on a trackpad,
 	/// two on a touch screen, and discrete three-finger swipes) are offered as
 	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
@@ -901,6 +906,7 @@ impl Document {
 			rubber_band: true,
 			kinetic_wheel: false,
 			direct_pens: false,
+			edit_menus: false,
 			finger_swipes: true,
 			wheel_scale: 1.0,
 			smooth_scroll: true,

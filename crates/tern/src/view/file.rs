@@ -3787,7 +3787,9 @@ fn note_file_name(title: &str) -> String {
 /// The link resolves on `host`, the host of the pane that printed it, so the
 /// URL's host part (`ls --hyperlink` writes its machine's name) is dropped,
 /// except in a Windows client's own panes, where another machine's name is
-/// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`.
+/// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`, and
+/// a Linux path (`file:///home/me/a.txt`, from a program in WSL) is the WSL
+/// file system's ([`crate::pathlink::wsl`]).
 pub fn file_url(
 	url: &str,
 	host: crate::session::hosts::HostId,
@@ -3796,6 +3798,10 @@ pub fn file_url(
 	let (path, line, col) = file_url_text(url, cfg!(windows), |server| {
 		shares && !crate::session::hosts::names_this_machine(server)
 	})?;
+	#[cfg(windows)]
+	if shares && let Some(native) = crate::pathlink::wsl(Path::new(&path)) {
+		return Some((native, line, col));
+	}
 	Some((PathBuf::from(path), line, col))
 }
 
@@ -3847,10 +3853,12 @@ fn file_url_text(
 ///
 /// `~` is home, a relative path is under the pane's directory (the home folder
 /// before the shell reports one). On another machine `~` stays as written:
-/// the host's hub expands it.
+/// the host's hub expands it. A WSL program's Linux path names the WSL file
+/// system ([`crate::pathlink::resolve_in`]).
 pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let (written, line, col) = crate::pathlink::linked(url)?;
-	let home = if crate::session::hosts::on_this_machine(crate::session::hosts::host_of(id)) {
+	let host = crate::session::hosts::host_of(id);
+	let home = if crate::session::hosts::on_this_machine(host) {
 		crate::session::home_dir()
 	} else {
 		PathBuf::from("~")
@@ -3860,7 +3868,7 @@ pub fn link_path(app: &Tern, id: u64, url: &str) -> Option<(PathBuf, Option<u32>
 		.pane(id)
 		.map_or_else(|| home.clone(), |p| p.cwd.clone());
 	let mut path = PathBuf::new();
-	crate::pathlink::resolve(&mut path, &written, &cwd, &home);
+	crate::pathlink::resolve_in(&mut path, host, &written, &cwd, &home);
 	Some((path, line, col))
 }
 

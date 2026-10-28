@@ -195,8 +195,8 @@ impl Host {
 	/// for `Backdrop::Blur(0)`, leaving the desktop sharp behind the app's
 	/// translucent pixels. No-op without a material. Before Windows 11 22H2
 	/// the window's accent policy stands in: Acrylic for `Backdrop::Material`
-	/// (a plain blur before Windows 10 1803), a plain blur for any
-	/// `Backdrop::Blur` radius above 0, none for `Backdrop::Blur(0)`.
+	/// on Windows 10 1803 and 1809 (a plain blur on other builds), a plain blur
+	/// for any `Backdrop::Blur` radius above 0, none for `Backdrop::Blur(0)`.
 	pub fn set_backdrop(&mut self, backdrop: Backdrop) {
 		self.shared.set_backdrop(backdrop);
 	}

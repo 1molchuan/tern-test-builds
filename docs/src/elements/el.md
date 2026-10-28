@@ -361,8 +361,9 @@ triggers are `click` and `dblclick` (one action id each) and `menu` (a list
 of action ids for the right-click menu, which gets a Copy item unless it
 lists `copy`); see [Views](../guides/views.md) and the [common
 props](index.md). Tern keeps `toggle`, `copy`, `open` and `zoom` for itself
-and sends `select` and `activate` as their own events; pick another name for
-an action of yours. A `button` is the natural choice: it reads as a button to
+(`toggle`, `open` and `zoom` with nothing to collapse, open or zoom arrive as
+`action` events) and sends `select` and `activate` as their own events; pick
+another name for an action of yours. A `button` is the natural choice: it reads as a button to
 assistive technology.
 
 ```lua

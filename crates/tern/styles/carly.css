@@ -249,6 +249,11 @@
 			background: linear-gradient(135deg, #ff4f9a, #7b5cff);
 			box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.18);
 		}
+
+		/* A hosted Carly (a phone's, a remote window's) has no voice. */
+		&[hidden] {
+			display: none;
+		}
 	}
 
 	/* Thinking: the microphone gives way to a ring of Siri-colored ticks
@@ -456,6 +461,20 @@
 		.md {
 			> :first-child {
 				margin-top: 0;
+			}
+
+			/* A click opens a link, a secondary press offers to copy it. */
+			a[href],
+			.ilink {
+				color: var(--accent-ink);
+				text-decoration: none;
+				cursor: pointer;
+				border-radius: 3px;
+			}
+
+			a[href]:hover,
+			.ilink:hover {
+				background: rgb(from var(--accent) r g b/10%);
 			}
 
 			> :last-child {

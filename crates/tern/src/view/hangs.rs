@@ -7,6 +7,9 @@
 //! so it shows while the GPU is stuck. Settings › Advanced › Rendering lists
 //! the GPUs recorded and forgets them ([`forget`]). Headless sessions keep
 //! the record in memory, never in the user's state directory.
+//!
+//! A device the system removed or reset ([`stencil_window::Doc::gpu_lost`])
+//! draws nothing more: [`lost`] asks once per process whether to restart.
 
 use std::{
 	path::PathBuf,
@@ -21,6 +24,8 @@ use crate::settings::Renderer;
 
 /// The restart question was asked in this process (by any window).
 static ASKED: AtomicBool = AtomicBool::new(false);
+/// The lost device was reported in this process (by any window).
+static LOST: AtomicBool = AtomicBool::new(false);
 
 /// What a window knows of the GPUs that hung.
 #[derive(Debug, Default)]
@@ -114,6 +119,36 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from("Graphics card stopped responding")),
 		message:  String::from("The graphics card stopped responding"),
+		detail:   Some(detail),
+		buttons:  vec![String::from("Restart Now"), String::from("Later")],
+		default:  0,
+		cancel:   Some(1),
+		checkbox: None,
+	}));
+	app.render();
+}
+
+/// Reports a lost GPU device and offers a restart.
+///
+/// The device `info` names was lost (`reason`, the system's, when it gives
+/// one): the windows can't draw any more, so this asks once per process,
+/// in a native message box the system draws, whether to restart now. Unlike
+/// a hang, nothing is recorded: a driver update or reset loses a device
+/// that works again after a restart.
+pub fn lost(app: &mut Tern, info: &GpuInfo, reason: Option<&str>) {
+	if LOST.swap(true, Ordering::Relaxed) {
+		return;
+	}
+	let why = reason.map_or_default(|reason| format!(" ({reason})"));
+	let detail = format!(
+		"{} stopped working{why}, so Tern's windows can't draw any more. Restart Tern to draw \
+		 again; your programs keep running.",
+		info.name
+	);
+	app.hangs.ask = Some(app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Tern can't draw")),
+		message:  String::from("The graphics device stopped working"),
 		detail:   Some(detail),
 		buttons:  vec![String::from("Restart Now"), String::from("Later")],
 		default:  0,

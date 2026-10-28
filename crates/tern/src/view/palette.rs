@@ -20,8 +20,9 @@
 //! runs something: commands, the focused SQLite, notebook or board block's
 //! actions and, in a git repository, the open diff's and git commands. A query
 //! starting with `>` in any other scope switches to it, the rest staying
-//! the query; ⌫ on its empty query goes back to the scope `>` left, or to
-//! Files after ⇧⌘P, as deleting VS Code's `>` turns its box into Go to File.
+//! the query; ⌫ on its empty query goes back to the scope `>` left, as
+//! deleting VS Code's `>` does. Opened by ⇧⌘P there is no `>` to delete:
+//! ⌫ stays put.
 //!
 //! A query that reads as a web address (`example.com`, `localhost:3000`,
 //! `https://…`) lists three rows first: open it in a browser block of its
@@ -258,7 +259,7 @@ pub struct Palette {
 	/// What it lists.
 	scope:          Scope,
 	/// Where ⌫ on an empty query goes from the Commands scope: the scope
-	/// `>` left, or Files after ⇧⌘P (`None`: reached otherwise).
+	/// `>` left (`None`: reached otherwise).
 	back:           Option<Scope>,
 	/// The scope tabs, parallel to [`Scope::ALL`].
 	scopes:         Vec<NodeId>,
@@ -339,11 +340,9 @@ pub fn open_scope(app: &mut Tern, scope: Scope) {
 	set_scope(app, scope);
 }
 
-/// Opens the palette in the Commands scope (⇧⌘P); ⌫ on its empty query
-/// lists Files, VS Code's ⇧⌘P box turning into its ⌘P one.
+/// Opens the palette in the Commands scope (⇧⌘P).
 pub fn open_commands(app: &mut Tern) {
 	open_scope(app, Scope::Commands);
-	app.palette.back = Some(Scope::Files);
 }
 
 /// Lists `scope` (the query stays).
@@ -629,7 +628,11 @@ fn host_items(app: &Tern) -> Vec<Item> {
 				group:  "Add".into(),
 				icon:   Command::ConnectMobile.icon(),
 				label:  Command::ConnectMobile.label().to_owned(),
-				sub:    String::from("scan a code with your iPhone"),
+				sub:    String::from(if cfg!(windows) {
+					"not available on Windows yet"
+				} else {
+					"scan a code with your iPhone"
+				}),
 				keys:   Command::ConnectMobile.keys(),
 				danger: false,
 			});
@@ -902,7 +905,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				Command::Files => super::files::toggle_label(super::files::is_open(app)),
 				Command::Sidebar if super::sidebar::hidden(app) == Some(true) => "Show sidebar",
 				Command::Sidebar => "Hide sidebar",
-				_ => command.label(),
+				_ => command.label_in(app),
 			}
 			.to_owned(),
 			sub,
@@ -1612,8 +1615,8 @@ pub(super) fn ctrl_key(ev: &Event) -> bool {
 /// go to the ends ([`list_jump`]), ⇥/⇧⇥ and →/← (empty query; in a typed
 /// one they move the caret) switch scope, ↵ runs, Esc closes
 /// (focus goes back where it was, [`refocus`]), ⌫ on an empty query goes
-/// back from the Commands scope ([`Palette::back`]), F2 and ⇧⌘⌫ rename and
-/// close the selected session ([`space_key`]).
+/// back to the scope a typed `>` left ([`Palette::back`]), F2 and ⇧⌘⌫ rename
+/// and close the selected session ([`space_key`]).
 fn keydown(app: &mut Tern, ev: &mut Event) {
 	if matches!(ev.key, Some(Key::Backspace))
 		&& let Some(back) = app.palette.back
@@ -1698,6 +1701,36 @@ mod tests {
 				app.palette.actions
 			);
 		}
+	}
+
+	/// ⌫ in the empty query of the palette ⇧⌘P opened stays in Commands:
+	/// there is no `>` to delete. After a typed `>` it goes back to the
+	/// scope the `>` left.
+	#[test]
+	fn backspace_on_an_empty_query_undoes_only_a_typed_prompt() {
+		use stencil_ui::{InputEvent, Key, Modifiers, Ui};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let backspace = |app: &mut Tern| {
+			let input = app.palette.input;
+			app.ui.focus(input);
+			Ui::handle_input(app, |app: &mut Tern| &mut app.ui, InputEvent::KeyDown {
+				key:      Key::Backspace,
+				mods:     Modifiers::default(),
+				repeat:   false,
+				physical: Default::default(),
+			});
+		};
+		super::open_commands(&mut app);
+		backspace(&mut app);
+		assert_eq!(app.palette.scope, Scope::Commands, "⇧⌘P's empty query keeps Commands");
+
+		super::open(&mut app);
+		super::set_query(&mut app, ">");
+		assert_eq!(app.palette.scope, Scope::Commands, "`>` switches to Commands");
+		backspace(&mut app);
+		assert_eq!(app.palette.scope, Scope::All, "⌫ deletes the `>`");
 	}
 
 	#[test]

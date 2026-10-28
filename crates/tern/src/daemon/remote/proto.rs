@@ -140,6 +140,9 @@ pub(super) enum ServerMsg {
 	Denied {
 		/// A reason safe to tell an unauthenticated peer.
 		reason: String,
+		/// Why the session could not start, told only a peer that
+		/// authenticated ([`NO_SESSION`]); empty otherwise.
+		detail: String,
 	},
 	/// An update under way: bytes of the build downloaded so far.
 	UpdateProgress {
@@ -237,9 +240,10 @@ impl From<&ServerMsg> for pb::ServerMsg {
 					service:  service.as_ref().map(pb::Service::from),
 				})
 			},
-			ServerMsg::Denied { reason } => {
-				server_msg::Kind::Denied(server_msg::Denied { reason: reason.clone() })
-			},
+			ServerMsg::Denied { reason, detail } => server_msg::Kind::Denied(server_msg::Denied {
+				reason: reason.clone(),
+				detail: detail.clone(),
+			}),
 			ServerMsg::UpdateProgress { downloaded, size } => {
 				server_msg::Kind::UpdateProgress(server_msg::UpdateProgress {
 					downloaded: *downloaded,
@@ -270,7 +274,7 @@ impl TryFrom<pb::ServerMsg> for ServerMsg {
 				identity: m.identity.ok_or(DecodeError::Malformed)?.try_into()?,
 				service:  m.service.map(Service::from),
 			},
-			server_msg::Kind::Denied(m) => Self::Denied { reason: m.reason },
+			server_msg::Kind::Denied(m) => Self::Denied { reason: m.reason, detail: m.detail },
 			server_msg::Kind::UpdateProgress(m) => {
 				Self::UpdateProgress { downloaded: m.downloaded, size: m.size }
 			},
@@ -485,7 +489,11 @@ mod tests {
 			ServerMsg::Challenge { nonce: [7; 32], key: 1, user: String::from("me") },
 			ServerMsg::Accepted { identity: Identity::local(), service: None },
 			ServerMsg::Accepted { identity: Identity::local(), service: Some(service()) },
-			ServerMsg::Denied { reason: String::from("no") },
+			ServerMsg::Denied { reason: String::from("no"), detail: String::new() },
+			ServerMsg::Denied {
+				reason: String::from(NO_SESSION),
+				detail: String::from("/home/u/.config/tern: not private"),
+			},
 			ServerMsg::UpdateProgress { downloaded: 1 << 20, size: 40 << 20 },
 			ServerMsg::Updated(Ok(true)),
 			ServerMsg::Updated(Ok(false)),

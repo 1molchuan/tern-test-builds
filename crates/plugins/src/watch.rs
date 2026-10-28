@@ -45,6 +45,11 @@ impl Watcher {
 	/// Starts watching `plugins_dir` and the packages of `installed`.
 	#[must_use]
 	pub fn new(plugins_dir: &Path, installed: &Installed, wake: Wake) -> Self {
+		// A fresh install has none yet: made, so the watch has a tree to
+		// see the first plugin arrive in.
+		if let Err(error) = fs::create_dir_all(plugins_dir) {
+			tracing::debug!(dir = %plugins_dir.display(), %error, "plugins: cannot create the directory");
+		}
 		let dirty = Arc::new(AtomicBool::new(false));
 		let mut roots = vec![plugins_dir.to_path_buf()];
 		for package in &installed.packages {

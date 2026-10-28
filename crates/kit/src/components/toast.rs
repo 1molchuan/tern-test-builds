@@ -42,7 +42,9 @@ pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 /// DOM: `<div class="toast [info|err] [swap]" role="status|alert" aria-live=
 /// "polite|assertive"><svg class="ico" aria-hidden="true"/><span>text</span>
 /// <span class="mono">sub</span></div>`; `sub` keeps its first line (at most
-/// 120 characters). Errors are alerts, the others polite status messages. It
+/// 120 characters, an ellipsis where it is cut). In a window at most 600px
+/// wide the text stands over `sub`, both wrapping, `sub` in the body face.
+/// Errors are alerts, the others polite status messages. It
 /// fades after 2.2 s (successes) or 5.2 s and is then removed. Replacing a
 /// toast still up swaps it in place (`.swap`: no second entrance), so a
 /// notice updated in quick succession reads as one toast changing its text.
@@ -149,13 +151,11 @@ fn show<A: HasUi>(
 	ui.append(root, main);
 	let mono = ui.create(Tag::Span);
 	ui.add_class(mono, "mono");
-	let sub: String = sub
-		.lines()
-		.next()
-		.unwrap_or_default()
-		.chars()
-		.take(SUB_MAX)
-		.collect();
+	let line = sub.lines().next().unwrap_or_default();
+	let sub = match line.char_indices().nth(SUB_MAX) {
+		Some((cut, _)) => format!("{}…", line[..cut].trim_end()),
+		None => line.to_owned(),
+	};
 	ui.append_text(mono, &sub);
 	ui.append(root, mono);
 	ui.append(body, root);

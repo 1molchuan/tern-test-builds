@@ -283,19 +283,24 @@ impl Session {
 		self.set_catalog(host, catalog);
 	}
 
-	/// Host `host`'s daemon reloaded its plugins and broadcast the catalog
-	/// (`tern plugin reload`, a change on disk): this machine's reload
-	/// reaches the window's plugins too.
-	pub(super) fn hear_reload(&mut self, host: HostId, json: &str) {
-		self.window_reload |= host == hosts::LOCAL;
+	/// Host `host`'s daemon reloaded plugin `plugin` (empty: all of them)
+	/// and broadcast the catalog (`tern plugin reload`, a change on disk):
+	/// this machine's reload reaches the window's plugins too.
+	pub(super) fn hear_reload(&mut self, host: HostId, json: &str, plugin: &str) {
+		if host == hosts::LOCAL {
+			self.window_reload = Some(match self.window_reload.take() {
+				// Two different reloads before the window got to them.
+				Some(pending) if pending != plugin => String::new(),
+				_ => plugin.to_owned(),
+			});
+		}
 		self.hear_catalog(host, Some(json));
 	}
 
-	/// Whether this machine's daemon sent its plugin catalog since the last
-	/// call (`tern plugin reload`, a change on disk): the window's plugins
-	/// reload too.
-	pub fn take_window_reload(&mut self) -> bool {
-		std::mem::take(&mut self.window_reload)
+	/// The plugin this machine's daemon reloaded since the last call (empty:
+	/// all of them; `None`: none): the window's plugins reload the same.
+	pub const fn take_window_reload(&mut self) -> Option<String> {
+		self.window_reload.take()
 	}
 
 	/// Makes `catalog` host `host`'s: its mirrored screens' claims follow at

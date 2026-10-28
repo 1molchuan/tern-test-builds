@@ -148,7 +148,11 @@ impl Daemon {
 			rows,
 			theme: None,
 			keep_open: false,
-			prompt: source.prompt,
+			// Its source's style, unless the user turned the native prompt off
+			// since (the daemon isn't told: read as it starts).
+			prompt: source
+				.prompt
+				.filter(|_| crate::settings::Settings::load().native_prompt),
 			plugin: None,
 			// The fork shares its source's tab, and so its sandbox.
 			limits: source.limits,
@@ -158,7 +162,7 @@ impl Daemon {
 			.start(&spawn, identity, window.clone())
 			.map_err(ForkError::Failed)?;
 		if let Some(p) = self.panes.get_mut(&pane) {
-			p.typed = typed;
+			p.typed = typed.map(super::Typed::new);
 		}
 		self.started(pane, from, None);
 		self.relay_layout(from, window, json);

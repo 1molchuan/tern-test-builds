@@ -136,6 +136,99 @@ fn budget_trips_and_disables() {
 }
 
 #[test]
+fn a_tripped_hook_pauses_with_backoff_and_resumes() {
+	let f = fixture(&[]);
+	let spin = |f: &Fixture| {
+		f.vm
+			.call("spin", Duration::from_millis(10), |lua| lua.load("while true do end").exec())
+	};
+	let end_pause = |f: &Fixture| {
+		f.vm
+			.state
+			.paused
+			.borrow_mut()
+			.get_mut("spin")
+			.expect("paused")
+			.until = Instant::now();
+	};
+	assert!(spin(&f).unwrap_err().tripped);
+	assert!(matches!(&f.vm.notices()[..], [Notice::Paused { hook, ms: 10, paused_for }]
+			if hook == "spin" && *paused_for == FIRST_PAUSE));
+	assert_eq!(f.vm.paused(), ["spin"]);
+	let skipped = f.vm.call("spin", BUDGET, |_| Ok(())).unwrap_err();
+	assert!(skipped.disabled && !skipped.tripped, "{skipped:?}");
+	// The pause ends: the hook runs again, and that is told once.
+	end_pause(&f);
+	assert_eq!(f.vm.notices(), [Notice::Resumed { hook: String::from("spin") }]);
+	assert!(f.vm.notices().is_empty());
+	assert!(f.vm.paused().is_empty());
+	assert!(f.vm.call("spin", BUDGET, |_| Ok(())).is_ok());
+	// Tripping again soon doubles the pause, up to the longest.
+	assert!(spin(&f).unwrap_err().tripped);
+	assert!(
+		matches!(&f.vm.notices()[..], [Notice::Paused { paused_for, .. }] if *paused_for == FIRST_PAUSE * 2)
+	);
+	for _ in 0..10 {
+		end_pause(&f);
+		let _ = f.vm.notices();
+		assert!(spin(&f).unwrap_err().tripped);
+	}
+	assert!(
+		matches!(f.vm.notices().last(), Some(Notice::Paused { paused_for, .. }) if *paused_for == MOST_PAUSE)
+	);
+	// A trip long after the last pause ended starts over.
+	if let Some(long_ago) = Instant::now().checked_sub(CLEAN_RUN + Duration::from_secs(1)) {
+		f.vm
+			.state
+			.paused
+			.borrow_mut()
+			.get_mut("spin")
+			.expect("paused")
+			.until = long_ago;
+		let _ = f.vm.notices();
+		assert!(spin(&f).unwrap_err().tripped);
+		assert!(
+			matches!(&f.vm.notices()[..], [Notice::Paused { paused_for, .. }] if *paused_for == FIRST_PAUSE)
+		);
+	}
+}
+
+#[test]
+fn native_calls_do_not_count_against_the_budget_but_end_at_the_wall_limit() {
+	let f = fixture(&[]);
+	let nap = || {
+		f.vm
+			.lua
+			.create_function(|_, ()| {
+				thread::sleep(Duration::from_millis(30));
+				Ok(())
+			})
+			.unwrap()
+	};
+	// A slow native call, even the last one, leaves the Lua budget alone.
+	let ran = f.vm.call("slow", Duration::from_millis(50), |lua| {
+		lua.load("local nap = ...; nap(); nap(); return 1")
+			.call::<i32>(nap())
+	});
+	assert_eq!(ran.unwrap(), 1);
+	// A loop of them still ends, at ten budgets of wall time.
+	let failure = f
+		.vm
+		.call("loop", Duration::from_millis(20), |lua| {
+			lua.load("local nap = ...; while true do nap() end")
+				.call::<()>(nap())
+		})
+		.unwrap_err();
+	assert!(failure.tripped, "{failure:?}");
+	assert!(
+		failure
+			.message
+			.contains("tern: loop exceeded 200 ms, native calls included"),
+		"{failure:?}"
+	);
+}
+
+#[test]
 fn nested_calls_keep_the_outer_deadline() {
 	let f = fixture(&[]);
 	let failure = f
@@ -188,6 +281,25 @@ fn json_empties_and_arrays() {
 	)
 	.unwrap();
 	assert!(decoded);
+}
+
+#[test]
+fn a_paused_hooks_due_callbacks_wait_for_the_pause_to_end() {
+	let f = fixture(&[]);
+	run(&f, "tern.timer(0, function() end)").unwrap();
+	f.vm.pause("timer", Duration::from_millis(50));
+	assert!(f.vm.ready().is_empty(), "held while paused");
+	assert!(f.vm.ready().is_empty(), "still held, not dropped");
+	f.vm
+		.state
+		.paused
+		.borrow_mut()
+		.get_mut("timer")
+		.expect("paused")
+		.until = Instant::now();
+	let ready = f.vm.ready();
+	assert_eq!(ready.len(), 1);
+	assert_eq!(ready[0].hook, "timer");
 }
 
 #[test]
@@ -258,6 +370,37 @@ fn process_results_surface_through_ready() {
 	)
 	.unwrap();
 	assert_eq!(summary, "3|in|err\n|false|-1|true");
+}
+
+#[cfg(unix)]
+#[test]
+fn owner_env_reaches_every_process_and_a_calls_own_env_wins() {
+	let f = fixture(&[]);
+	Vm::set_process_env(f.vm.lua(), "TERN_WINDOW_KEY", "3");
+	Vm::set_process_env(f.vm.lua(), "TERN_WINDOW_KEY", "2");
+	run(
+		&f,
+		r#"
+		tern.process.run({"sh", "-c", "printf %s \"$TERN_WINDOW_KEY\""}, function(r) own = r.stdout end)
+		tern.process.run({"sh", "-c", "printf %s \"$TERN_WINDOW_KEY\""}, {env = {TERN_WINDOW_KEY = ""}},
+			function(r) given = r.stdout end)
+		"#,
+	)
+	.unwrap();
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let mut done = 0;
+	while done < 2 && Instant::now() < deadline {
+		for r in f.vm.ready() {
+			f.vm
+				.call(r.hook, BUDGET, |_| r.func.call::<()>(MultiValue::from_vec(r.args)))
+				.unwrap();
+			done += 1;
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
+	assert_eq!(done, 2);
+	let both: String = eval(&f.vm, "return own .. '|' .. given").unwrap();
+	assert_eq!(both, "2|");
 }
 
 #[test]

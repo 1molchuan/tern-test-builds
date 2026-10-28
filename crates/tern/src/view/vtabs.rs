@@ -19,8 +19,9 @@
 //! Preferences gear before the filter. Rail's bar is already a column of
 //! the current session's tabs: horizontal keeps it, vertical swaps it for
 //! the grouped list in the same place and keeps the bar as the column's
-//! head, one row under the traffic lights (host, account, session button,
-//! `+`, Files, bell). The column can auto-hide to a strip at the edge, which
+//! head, one row under the traffic lights (account, session button, `+`,
+//! Files, bell; no host button, as the host heads name it). The column can
+//! auto-hide to a strip at the edge, which
 //! ⌘B turns on and off (`super::sidebar`).
 //!
 //! The filter fuzzy-matches titles (kit `fuzzy`) and marks the hits with a
@@ -53,7 +54,7 @@ use stencil_kit::{
 	motion::{Frame, OUT, flip, frames, timing},
 };
 use stencil_ui::{
-	Component, Event, EventKind, InlineStyle, Key, NodeId,
+	Component, Event, EventKind, InlineStyle, Key, NodeId, PointerButton,
 	anim::Fill,
 	css::{Keyword, Property},
 	gfx::Rect,
@@ -519,8 +520,19 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			ui.set_attr(r.root, "aria-label", format!("{}{spoken}", row.title));
 			let (index, tab) = (row.index, row.tab);
 			ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+				// A finger's press may be the start of a pan through the
+				// list: it selects on the tap (`Click`), as selecting
+				// rebuilds the list and the pan would lose its row.
+				if app.ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
+					return;
+				}
 				tab_press(app, index, ev);
 				tabdrag::arm(app, List::Vertical, tab, ev);
+			});
+			ui.on(r.root, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
+				if app.ui.direct(ev.pointer) {
+					tab_press(app, index, ev);
+				}
 			});
 			ui.on(r.root, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 				let m = ev.mods;
@@ -847,5 +859,85 @@ mod tests {
 		let remote = app.session.host(host).expect("the host").name.clone();
 		assert_eq!(shown_heads(&app), [format!("Host {local}"), format!("Host {remote}")]);
 		assert_eq!(retries(&app), 0);
+	}
+
+	/// A list longer than the column scrolls rather than squeezing its
+	/// groups; a finger dragged up from another session's row pans it and
+	/// selects nothing, and a tap on that row selects its tab.
+	#[test]
+	fn a_finger_pans_a_long_list_and_a_tap_selects() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerType, Ui};
+
+		let settings = Settings { tabs: TabOrientation::Vertical, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		for n in 0..12 {
+			app.session.new_space(Some(format!("session {n}")));
+			for _ in 0..3 {
+				app.session.new_tab();
+			}
+		}
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.update(2000.0);
+		let list = app.vtabs.list;
+		assert!(app.ui.max_scroll(list)[1] > 0.0, "the long list overflows the column");
+		let heads = app.vtabs.heads.clone();
+		for (_, head) in heads {
+			assert!(app.ui.rect(head).h >= 20.0, "no group is squeezed");
+		}
+
+		let (space, active) = (app.session.space, app.session.active);
+		let bounds = app.ui.rect(list);
+		let rows = app.vtabs.rows.clone();
+		let (tab, row) = rows
+			.into_iter()
+			.find(|&(tab, node)| {
+				let r = app.ui.rect(node);
+				let other = app
+					.session
+					.tabs
+					.iter()
+					.any(|t| t.id == tab && t.space != space);
+				other && r.y > bounds.y + 150.0 && r.y + r.h < bounds.y + bounds.h
+			})
+			.expect("another session's row shows");
+		let r = app.ui.rect(row);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		let pointer = Pointer {
+			kind: PointerType::Touch,
+			id: 1,
+			pressure: 0.5,
+			primary: true,
+			..Pointer::MOUSE
+		};
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, |app: &mut Tern| &mut app.ui, ev);
+
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 60.0, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 120.0, pointer, mods });
+		assert!(app.ui.node(list).scroll[1] > 0.0, "the finger panned the list");
+		input(&mut app, InputEvent::PointerUp { x, y: y - 120.0, button, pointer, mods });
+		app.render();
+		assert_eq!(
+			(app.session.space, app.session.active),
+			(space, active),
+			"the pan selected nothing"
+		);
+
+		app.ui.update(4000.0);
+		let r = app.ui.rect(row);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		let index = app
+			.session
+			.tabs
+			.iter()
+			.position(|t| t.id == tab)
+			.expect("the tab");
+		assert_eq!(app.session.active, index, "the tap selected the row's tab");
 	}
 }

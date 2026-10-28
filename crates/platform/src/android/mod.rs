@@ -394,7 +394,10 @@ impl Looper {
 			(Some(due), Some(edge)) => Some(due.min(edge)),
 			(due, edge) => due.or(edge),
 		};
-		wake.map(|at| Duration::from_secs_f64((at - now()).max(0.0)))
+		// The looper waits whole milliseconds and android-activity truncates:
+		// a wait under one would poll without blocking, spinning a core until
+		// it is due. Round up instead.
+		wake.map(|at| Duration::from_millis(((at - now()) * 1000.0).max(0.0).ceil() as u64))
 	}
 
 	/// Delivers a held edge touch that rested long enough to be a press

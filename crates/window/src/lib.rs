@@ -54,9 +54,10 @@
 //!   answers the system with the operation the `DragOver` handlers chose; a
 //!   document drags its data out with
 //!   [`Document::start_drag`](stencil_ui::Document::start_drag) from a press
-//!   handler (on the web only the primary `PointerDown`), [`HostSync`] hands it
-//!   to the host, and the outcome reaches the source element as `DragEnd`. iOS
-//!   and Android drag nothing out of the window: there the drag follows the
+//!   handler (on the web only the primary `PointerDown` of a mouse or pen
+//!   leaves the page; a later one stays inside it as below), [`HostSync`] hands
+//!   it to the host, and the outcome reaches the source element as `DragEnd`.
+//!   iOS and Android drag nothing out of the window: there the drag follows the
 //!   press inside it ([`Ui::drag_inside`](stencil_ui::Ui::drag_inside)), over
 //!   the same events. Headless (and over `--control`), the scenario's `drop
 //!   TARGET …` plays a drag from another app and fails when the target rejects
@@ -288,6 +289,15 @@ pub trait Doc: HasUi + 'static {
 	/// count so far ([`Gpu::hangs`](stencil_ui::gfx::Gpu::hangs)). Checked
 	/// after every frame a window renders; never headless.
 	fn gpu_hung(&mut self, _info: &stencil_ui::gfx::GpuInfo, _hangs: u64) {}
+
+	/// The device `info` names was lost
+	/// ([`Gpu::lost`](stencil_ui::gfx::Gpu::lost): its driver removed or
+	/// reset it), so the window draws nothing more until the process opens
+	/// another device. `reason` is the system's, where it gives one
+	/// ([`Gpu::lost_reason`](stencil_ui::gfx::Gpu::lost_reason)). Called
+	/// once per window, before the frame that would have drawn; never
+	/// headless.
+	fn gpu_lost(&mut self, _info: &stencil_ui::gfx::GpuInfo, _reason: Option<&str>) {}
 
 	/// How to wake the driver from worker threads or other windows. Called
 	/// once, before the first frame. Calling the wake from any thread schedules
@@ -563,9 +573,10 @@ impl HostSync {
 	/// injected pointer events), whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
 	/// field's text and glyphs for a host that reads fields), a finger's or
-	/// pen's tap (iOS and Android bring the software keyboard up on it),
-	/// copied text, the primary selection (Linux; dropped elsewhere), a hide
-	/// of the pointer while typing and requested drag out of the window
+	/// pen's tap (iOS and Android bring the software keyboard up on it), the
+	/// edit menu a long press asks for (iOS shows it), copied text, the
+	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
+	/// while typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
 	/// Android drag nothing out: the window carries it inside, see
 	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)) to the host.
@@ -600,6 +611,16 @@ impl HostSync {
 		#[cfg(not(any(target_os = "ios", target_os = "android")))]
 		{
 			input.tapped = None;
+		}
+		// After the text input: the menu edits the field a long press
+		// focused. Only iOS shows one.
+		#[cfg(target_os = "ios")]
+		if let Some(menu) = input.edit_menu.take() {
+			host.show_edit_menu(&convert::host_edit_menu(menu));
+		}
+		#[cfg(not(target_os = "ios"))]
+		{
+			input.edit_menu = None;
 		}
 		let html = input.copied_html.take();
 		if let Some(text) = input.copied.take() {

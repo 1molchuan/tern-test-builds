@@ -217,8 +217,9 @@ fn click<A: 'static>(app: &mut A, ui_of: UiOf<A>, target: NodeId) {
 
 /// A secondary press and release by `pointer` at `pos` on `target` (apps
 /// open context menus on the secondary `PointerDown`): the assistive
-/// `ShowContextMenu` action and a touch's long press. Returns whether a
-/// handler ran.
+/// `ShowContextMenu` action and a touch's long press. A text field's own
+/// context menu, unless a handler prevented the press, is the system edit
+/// menu ([`field_menu`]). Returns whether a handler ran.
 pub(super) fn context_menu<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
@@ -237,7 +238,43 @@ pub(super) fn context_menu<A: 'static>(
 	let mut down = press(EventKind::PointerDown);
 	let mut up = press(EventKind::PointerUp);
 	let ran = dispatch(app, ui_of, &mut down);
-	dispatch(app, ui_of, &mut up) || ran
+	let ran = dispatch(app, ui_of, &mut up) || ran;
+	let doc: &mut Document = ui_of(app);
+	let focused = doc
+		.inclusive_ancestors(target)
+		.find(|&n| field::is_field(doc, n))
+		.filter(|&n| doc.focused() == Some(n) && !disabled(doc, n));
+	if let Some(node) = focused
+		&& !down.is_prevented()
+	{
+		let rect = doc.input.caret.unwrap_or([pos[0], pos[1], 0.0, 0.0]);
+		field_menu(doc, node, rect);
+	}
+	ran
+}
+
+/// Asks the host for the edit menu of focused text field `node`, pointing
+/// at `rect` (viewport CSS px): Copy and Cut over a selection (never a
+/// password's), Paste where it takes edits, Select All while not all of
+/// the value is selected. A Select All chosen from it shows it again
+/// ([`super::InputState::menu_field`]), as `UIKit`'s fields do.
+pub(super) fn field_menu(doc: &mut Document, node: NodeId, rect: [f32; 4]) {
+	let input = &doc.node(node).input;
+	if input.preedit.is_some() {
+		return;
+	}
+	let (start, end) = (input.anchor.min(input.caret), input.anchor.max(input.caret));
+	let all = start == 0 && end == input.value.len();
+	let copy = start != end && !doc.password_focused();
+	let writable = editable(doc, node);
+	doc.input.menu_field = Some(node);
+	doc.show_edit_menu(super::EditMenu {
+		rect,
+		copy,
+		cut: copy && writable,
+		paste: writable,
+		select_all: !all,
+	});
 }
 
 /// `key` pressed and released on `target` (Increment / Decrement). Returns

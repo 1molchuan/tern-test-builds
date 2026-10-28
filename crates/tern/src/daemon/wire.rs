@@ -86,13 +86,15 @@ use crate::{
 /// their bytes ([`GIT_BLOB_LEVEL`]).
 /// 37: a network window connects at the welcome and takes each pane's
 /// [`Reply::Snapshot`] as it comes ([`LATE_SNAPSHOTS`]).
+/// 38: the daemon tells a pane's live surface the size it gives the program
+/// (TSP `resize`), so windows send none ([`SURFACE_SIZE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 37;
+pub const VERSION: u32 = 38;
 
 /// The first protocol level whose daemons hand their running programs to
 /// the build replacing them ([`Request::Upgrade`]); older ones are stopped
@@ -184,6 +186,15 @@ pub const BLOBS_LEVEL: u32 = 25;
 /// a stream of its own ([`Route::History`]), which could bring it before the
 /// replacement and lose it.
 pub const LATE_SNAPSHOTS: u32 = 37;
+
+/// The first level whose daemons resize a pane's live surface.
+///
+/// The first level whose daemons tell a pane's live surface the size they
+/// give its program (TSP `resize`, as the window whose sizes apply resizes
+/// it or another window takes them over): windows showing the pane send no
+/// `resize` of their own, so the program hears one width, not each
+/// window's.
+pub const SURFACE_SIZE_LEVEL: u32 = 38;
 
 /// How many bytes one [`Request::Put`] carries at most.
 pub const PUT_CHUNK: usize = 1 << 20;
@@ -348,6 +359,9 @@ pub enum Request {
 		complete:      bool,
 		/// The window's system reads a 12-hour clock.
 		hour12:        bool,
+		/// Keep long command output whole: no budget, no folds (the "Fold
+		/// long output" setting off).
+		whole_output:  bool,
 	},
 	/// Keep pane `pane` after its program exits (its screen and exit status
 	/// stay until it is killed), or let it go as usual.
@@ -576,11 +590,14 @@ pub enum Request {
 		/// The executable to become.
 		exe: String,
 	},
-	/// Reload every plugin; [`Reply::Plugins`] answers `id` (and is
-	/// broadcast with id 0).
+	/// Reload every plugin, or only `plugin` when it is not empty (an
+	/// older daemon reloads them all); [`Reply::Plugins`] answers `id` (and
+	/// is broadcast with id 0).
 	PluginReload {
 		/// The question's id.
-		id: u64,
+		id:     u64,
+		/// The one plugin to reload (empty: all).
+		plugin: String,
 	},
 	/// An event from a lens block's native surface (fire-and-forget).
 	BlockEvent {
@@ -961,8 +978,11 @@ pub struct TmuxOverlay {
 /// One client in an [`Inspect`] or a client [`Event`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ClientInfo {
-	/// Its connection id.
+	/// Its connection id (a new one each time it connects).
 	pub conn:     u64,
+	/// The window key it shows or scripts (empty: the first window), as
+	/// `--window` takes it; `None` from a daemon that does not say.
+	pub window:   Option<String>,
 	/// Who it is.
 	pub identity: Identity,
 	/// What it is.
@@ -1487,6 +1507,8 @@ pub enum Reply {
 		id:      u64,
 		/// The catalog.
 		catalog: String,
+		/// The one plugin reloaded (empty: all of them).
+		plugin:  String,
 	},
 	/// A lens block's native view after a block event.
 	LensView {
@@ -1681,6 +1703,10 @@ pub struct PaneState {
 	/// The `<agent>:<session>` the `tern acp` chat it runs reported
 	/// (`tern_acp_session`), which a restart resumes with `tern acp`.
 	pub acp_session:      Option<String>,
+	/// The command line its shell was running (`OSC 133;C`), which a
+	/// restart runs again at the new shell's first prompt when it is
+	/// restartable (`state::restartable`).
+	pub command:          Option<String>,
 	/// Its working directory: the last one its shell reported, else where
 	/// it started.
 	pub cwd:              String,
@@ -1739,11 +1765,13 @@ impl State {
 				let args: usize = p.args.iter().map(String::len).sum();
 				let file = p.omp_session_file.as_ref().map_or(0, String::len);
 				let acp = p.acp_session.as_ref().map_or(0, String::len);
+				let command = p.command.as_ref().map_or(0, String::len);
 				PANE_FRAMING
 					+ p.program.len()
 					+ args
 					+ file
 					+ acp
+					+ command
 					+ p.cwd.len()
 					+ p.screen.len()
 					+ p.history.len()
@@ -2084,15 +2112,16 @@ impl TryFrom<pb::Theme> for Theme {
 
 impl From<SurfaceEnv> for pb::SurfaceEnv {
 	fn from(env: SurfaceEnv) -> Self {
-		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = env;
-		Self { enabled, dark, reduce_motion, lenses, complete, hour12 }
+		let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output } = env;
+		Self { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output }
 	}
 }
 
 impl From<pb::SurfaceEnv> for SurfaceEnv {
 	fn from(pb: pb::SurfaceEnv) -> Self {
-		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete, hour12 } = pb;
-		Self { enabled, dark, reduce_motion, hour12, lenses, complete }
+		let pb::SurfaceEnv { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output } =
+			pb;
+		Self { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output }
 	}
 }
 
@@ -2183,6 +2212,7 @@ impl From<&ClientInfo> for pb::ClientInfo {
 			identity: Some(pb::Identity::from(&client.identity)),
 			kind:     client_kind_code(client.kind),
 			since:    client.since,
+			window:   client.window.clone(),
 		}
 	}
 }
@@ -2196,6 +2226,7 @@ impl TryFrom<pb::ClientInfo> for ClientInfo {
 			identity: identity_of(pb.identity)?,
 			kind:     client_kind_of(pb.kind)?,
 			since:    pb.since,
+			window:   pb.window,
 		})
 	}
 }
@@ -2439,16 +2470,23 @@ impl From<&Request> for pb::Request {
 			},
 			&Request::CancelList { id } => Kind::CancelList(request::CancelList { id }),
 			&Request::Whoami { pane } => Kind::Whoami(request::Whoami { pane }),
-			&Request::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 } => {
-				Kind::Surfaces(pb::SurfaceEnv {
-					enabled,
-					dark,
-					reduce_motion,
-					lenses,
-					complete,
-					hour12,
-				})
-			},
+			&Request::Surfaces {
+				enabled,
+				dark,
+				reduce_motion,
+				lenses,
+				complete,
+				hour12,
+				whole_output,
+			} => Kind::Surfaces(pb::SurfaceEnv {
+				enabled,
+				dark,
+				reduce_motion,
+				lenses,
+				complete,
+				hour12,
+				whole_output,
+			}),
 			&Request::SetKeepOpen { pane, on } => Kind::SetKeepOpen(request::SetKeepOpen { pane, on }),
 			&Request::Inspect { id } => Kind::Inspect(request::Inspect { id }),
 			&Request::Process { id, pane } => Kind::Process(request::Process { id, pane }),
@@ -2549,7 +2587,9 @@ impl From<&Request> for pb::Request {
 			Request::Upgrade { id, exe } => {
 				Kind::Upgrade(request::Upgrade { id: *id, exe: exe.clone() })
 			},
-			&Request::PluginReload { id } => Kind::PluginReload(request::PluginReload { id }),
+			Request::PluginReload { id, plugin } => {
+				Kind::PluginReload(request::PluginReload { id: *id, plugin: plugin.clone() })
+			},
 			Request::BlockEvent { pane, block, event } => Kind::BlockEvent(request::BlockEvent {
 				pane:  *pane,
 				block: *block,
@@ -2621,8 +2661,9 @@ impl TryFrom<pb::Request> for Request {
 			Kind::CancelList(m) => Self::CancelList { id: m.id },
 			Kind::Whoami(m) => Self::Whoami { pane: m.pane },
 			Kind::Surfaces(m) => {
-				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete } = m.into();
-				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12 }
+				let SurfaceEnv { enabled, dark, reduce_motion, hour12, lenses, complete, whole_output } =
+					m.into();
+				Self::Surfaces { enabled, dark, reduce_motion, lenses, complete, hour12, whole_output }
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
 			Kind::Inspect(m) => Self::Inspect { id: m.id },
@@ -2704,7 +2745,7 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Scrollback(m) => Self::Scrollback { lines: m.lines },
 			Kind::Upgrade(m) => Self::Upgrade { id: m.id, exe: m.exe },
-			Kind::PluginReload(m) => Self::PluginReload { id: m.id },
+			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
 			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },
@@ -2884,9 +2925,11 @@ impl From<&Reply> for pb::Reply {
 			Reply::Screen { id, event } => {
 				Kind::Screen(reply::Screen { id: *id, event: nested(|out| event.encode(out)) })
 			},
-			Reply::Plugins { id, catalog } => {
-				Kind::Plugins(reply::Plugins { id: *id, catalog: catalog.clone() })
-			},
+			Reply::Plugins { id, catalog, plugin } => Kind::Plugins(reply::Plugins {
+				id:      *id,
+				catalog: catalog.clone(),
+				plugin:  plugin.clone(),
+			}),
 			Reply::LensView { pane, block, view } => {
 				Kind::LensView(reply::LensView { pane: *pane, block: *block, view: view.clone() })
 			},
@@ -3002,7 +3045,7 @@ impl TryFrom<pb::Reply> for Reply {
 				id:    m.id,
 				event: stencil_screen::proto::Event::decode(&m.event).map_err(screen_error)?,
 			},
-			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog },
+			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog, plugin: m.plugin },
 			Kind::LensView(m) => Self::LensView { pane: m.pane, block: m.block, view: m.view },
 			Kind::Effects(m) => Self::Effects { effects: m.effects },
 			Kind::OpenCall(m) => Self::OpenCall { call: m.call, request: m.request },
@@ -3082,6 +3125,7 @@ impl From<&PaneState> for pb::PaneState {
 			omp_session_file: pane.omp_session_file.clone(),
 			omp_restore:      pane.omp_restore,
 			acp_session:      pane.acp_session.clone(),
+			command:          pane.command.clone(),
 			cwd:              pane.cwd.clone(),
 			width:            u32::from(pane.width),
 			height:           u32::from(pane.height),
@@ -3110,6 +3154,7 @@ impl TryFrom<pb::PaneState> for PaneState {
 			omp_session_file: pb.omp_session_file,
 			omp_restore:      pb.omp_restore,
 			acp_session:      pb.acp_session,
+			command:          pb.command,
 			cwd:              pb.cwd,
 			width:            u16_of(pb.width)?,
 			height:           u16_of(pb.height)?,
@@ -3433,6 +3478,7 @@ mod tests {
 				lenses:        false,
 				complete:      true,
 				hour12:        false,
+				whole_output:  true,
 			},
 			Request::Surfaces {
 				enabled:       false,
@@ -3441,6 +3487,7 @@ mod tests {
 				lenses:        true,
 				complete:      false,
 				hour12:        true,
+				whole_output:  false,
 			},
 			Request::SetKeepOpen { pane: 7, on: true },
 			Request::SetKeepOpen { pane: 7, on: false },
@@ -3522,7 +3569,8 @@ mod tests {
 			Request::Browser { id: u64::MAX, json: String::from("{\"op\":\"state\",\"ü\":1}") },
 			Request::BrowserAnswer { call: 3, json: String::from("{\"ok\":{}}") },
 			Request::Browsers,
-			Request::PluginReload { id: 5 },
+			Request::PluginReload { id: 5, plugin: String::new() },
+			Request::PluginReload { id: 6, plugin: String::from("hello") },
 			Request::BlockEvent {
 				pane:  7,
 				block: u32::MAX,
@@ -3692,12 +3740,14 @@ mod tests {
 							identity: Identity::local(),
 							kind:     ClientKind::Window,
 							since:    1_700_000_000_000,
+							window:   Some(String::new()),
 						},
 						ClientInfo {
 							conn:     2,
 							identity: chain.clone(),
 							kind:     ClientKind::Remote,
 							since:    0,
+							window:   Some(String::from("2")),
 						},
 					],
 				},
@@ -3744,12 +3794,14 @@ mod tests {
 				identity: chain.clone(),
 				kind:     ClientKind::Cli,
 				since:    9,
+				window:   Some(String::from("2")),
 			})),
 			Reply::Event(Event::ClientLeft(ClientInfo {
 				conn:     3,
 				identity: chain,
 				kind:     ClientKind::Cli,
 				since:    9,
+				window:   None,
 			})),
 			Reply::Event(Event::PaneSpawned { pane: 2, by: 3 }),
 			Reply::Event(Event::PaneResized { pane: 2, cols: 100, rows: 30 }),
@@ -3766,8 +3818,12 @@ mod tests {
 			Reply::Event(Event::Bell { pane: 2 }),
 			Reply::Browser { id: 9, json: String::from("{\"ok\":{}}") },
 			Reply::BrowserCall { call: 1, json: String::new() },
-			Reply::Plugins { id: 0, catalog: String::from("{\"blocks\":[\"ü\"]}") },
-			Reply::Plugins { id: 4, catalog: String::new() },
+			Reply::Plugins {
+				id:      0,
+				catalog: String::from("{\"blocks\":[\"ü\"]}"),
+				plugin:  String::new(),
+			},
+			Reply::Plugins { id: 4, catalog: String::new(), plugin: String::from("hello") },
 			Reply::LensView { pane: 2, block: 3, view: Some(String::from("{\"kind\":\"text\"}")) },
 			Reply::LensView { pane: 2, block: 0, view: None },
 			Reply::Effects { effects: String::from("[{\"copy\":\"ü\"}]") },
@@ -4268,6 +4324,7 @@ mod tests {
 			omp_session_file: (pane == 2).then(|| String::from("/tmp/a b.jsonl")),
 			omp_restore: pane == 2,
 			acp_session: (pane == 3).then(|| String::from("claude:abc")),
+			command: (pane == 1).then(|| String::from("claude --model opus")),
 			cwd: String::from("/tmp"),
 			width: 640,
 			height: 480,
@@ -4495,12 +4552,13 @@ mod tests {
 
 	#[test]
 	fn a_state_file_of_the_previous_encoding_still_reads() {
-		// That encoding predates plugin panes, ACP chats, tab limits and
-		// `--restore`.
+		// That encoding predates plugin panes, ACP chats, tab limits,
+		// `--restore` and the commands shells ran.
 		let mut state = state();
 		for pane in &mut state.panes {
 			pane.plugin = None;
 			pane.acp_session = None;
+			pane.command = None;
 			pane.limits = None;
 			pane.omp_restore = false;
 		}

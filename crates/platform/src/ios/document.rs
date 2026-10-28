@@ -5,13 +5,31 @@
 //! writing and gestures (scratching words out, circling them, writing between
 //! them) are measured against.
 //!
-//! Without a field (an element whose app owns its text, such as a terminal,
-//! or a password) the document is the marked text alone and every position
-//! sits at the caret. Platform-independent: tested everywhere.
+//! Without a field (an element whose app owns its text, such as a terminal
+//! or a program's composer in one, or a password) the document is the
+//! marked text, the caret at its end, after what the input system typed
+//! there itself when the element takes prose (a composer, not a terminal's
+//! commands or a password) since it last could lose track of the app's
+//! text (focus moved, a key other than delete, a touch): autocorrection
+//! reads the word it corrects there and dictation the words it revises,
+//! and their replacements of that text become deletes and typing
+//! ([`Document::retype`]). It starts with [`APP_TEXT`], standing for the
+//! app's text before all that, so the caret is never at the document's
+//! start: `UIKit` stops repeating a held delete key there.
+//! Platform-independent: tested everywhere.
 
 use std::borrow::Cow;
 
 use crate::{Point, Rect, TextField, TextInput, TextLine, input::utf16_to_byte};
+
+/// Without a field, the document's start: the app's own text before the
+/// caret, which the input system cannot read, as one space. With the caret
+/// at the document's start `UIKit` takes the text as all deleted and stops a
+/// held delete key after its first delete (its autodelete checks
+/// `_selectionAtDocumentStart` on every repeat), yet a terminal's line or a
+/// program's draft usually has more to delete there. A space reads to the
+/// keyboard as a word break, so the words typed after it stay whole.
+const APP_TEXT: &str = " ";
 
 /// What the input system reads and edits.
 #[derive(Debug, Default)]
@@ -22,6 +40,9 @@ pub struct Document {
 	marked:           String,
 	/// The IME's selection inside `marked` (UTF-16 start, end).
 	marked_selection: (usize, usize),
+	/// Without a field, in an input taking prose: what the input system
+	/// typed, the document before the marked text (see the module docs).
+	typed:            String,
 }
 
 /// What [`Document::set_input`] changed, for the input delegate.
@@ -51,6 +72,12 @@ impl Document {
 		self.input.is_some()
 	}
 
+	/// Whether the text system may correct the words typed into the
+	/// focused input ([`TextInput::autocorrect`]).
+	pub fn autocorrects(&self) -> bool {
+		self.input.as_ref().is_some_and(|input| input.autocorrect)
+	}
+
 	/// The focused field, when the app reported one.
 	pub fn field(&self) -> Option<&TextField> {
 		self.input.as_ref()?.field.as_ref()
@@ -76,20 +103,100 @@ impl Document {
 		let ended = input.is_none() && self.is_composing();
 		let old = self.field();
 		let new = input.and_then(|input| input.field.as_ref());
+		let forgets = self.forgets(input);
+		let value = old.map(|f| (f.id, &f.text)) != new.map(|f| (f.id, &f.text));
 		Changes {
-			text:      ended || old.map(|f| (f.id, &f.text)) != new.map(|f| (f.id, &f.text)),
-			selection: old.map(|f| f.selection) != new.map(|f| f.selection),
+			text:      ended || forgets || value,
+			selection: forgets || old.map(|f| f.selection) != new.map(|f| f.selection),
 		}
 	}
 
 	/// Takes the app's text input (`None`: text input off, which ends any
-	/// composition).
+	/// composition). The typed text goes with the element it was typed in.
 	pub fn set_input(&mut self, input: Option<TextInput>) {
+		if self.forgets(input.as_ref()) {
+			self.typed.clear();
+		}
 		if input.is_none() {
 			self.marked.clear();
 			self.marked_selection = (0, 0);
 		}
 		self.input = input;
+	}
+
+	/// Whether taking `input` drops the typed text: text input goes off,
+	/// focus moves to another element, a field shows instead or the input
+	/// stops taking prose (a terminal's composer gave way to its cells).
+	fn forgets(&self, input: Option<&TextInput>) -> bool {
+		!self.typed.is_empty()
+			&& input.is_none_or(|new| {
+				!new.autocorrect
+					|| new.field.is_some()
+					|| self
+						.input
+						.as_ref()
+						.is_none_or(|old| old.element != new.element)
+			})
+	}
+
+	/// The input system typed (committed) `text` at the caret: without a
+	/// field, in an input taking prose ([`Self::autocorrects`]: not a
+	/// terminal's commands or a password), the document keeps it.
+	pub fn typed(&mut self, text: &str) {
+		if self.autocorrects() && self.field().is_none() {
+			self.typed.push_str(text);
+		}
+	}
+
+	/// The input system deleted the character before the caret: without a
+	/// field, the typed text's last.
+	pub fn delete_typed(&mut self) {
+		if self.field().is_none() {
+			self.typed.pop();
+		}
+	}
+
+	/// Whether the document holds typed text.
+	pub const fn has_typed(&self) -> bool {
+		!self.typed.is_empty()
+	}
+
+	/// The app's text may have changed or its caret moved without the input
+	/// system: the typed text no longer tells what is before the caret.
+	pub fn forget_typed(&mut self) {
+		self.typed.clear();
+	}
+
+	/// Replaces UTF-16 `start..end` of the document, inside the typed text,
+	/// with `text` (autocorrection and its undo, dictation revising its
+	/// words), the caret staying at the end: returns how many characters
+	/// before the caret the app's text loses and what is typed after, which
+	/// together put `text` and the typed text that followed the range there
+	/// (what already reads so stays). `None` while composing, with a field,
+	/// in an input not taking prose, or for a range outside the typed text.
+	pub fn retype(&mut self, start: usize, end: usize, text: &str) -> Option<(usize, String)> {
+		if !self.autocorrects() || self.is_composing() || self.field().is_some() {
+			return None;
+		}
+		let app = utf16_len(APP_TEXT);
+		let (start, end) = (start.min(end).checked_sub(app)?, start.max(end).checked_sub(app)?);
+		if end > utf16_len(&self.typed) {
+			return None;
+		}
+		let (from, to) = (utf16_to_byte(&self.typed, start), utf16_to_byte(&self.typed, end));
+		let after = [text, &self.typed[to..]].concat();
+		let old = &self.typed[from..];
+		let same: usize = old
+			.chars()
+			.zip(after.chars())
+			.take_while(|(a, b)| a == b)
+			.map(|(a, _)| a.len_utf8())
+			.sum();
+		let gone = old[same..].chars().count();
+		let typed = after[same..].to_owned();
+		self.typed.truncate(from);
+		self.typed.push_str(&after);
+		Some((gone, typed))
 	}
 
 	/// Whether an IME composition is open.
@@ -117,8 +224,7 @@ impl Document {
 
 	/// The document's end: its length in UTF-16 units.
 	pub fn end(&self) -> usize {
-		let (before, marked, after) = self.parts();
-		utf16_len(before) + utf16_len(marked) + utf16_len(after)
+		self.parts().into_iter().map(utf16_len).sum()
 	}
 
 	/// The document's text between UTF-16 offsets `start` and `end`.
@@ -127,14 +233,16 @@ impl Document {
 	}
 
 	/// The selection (UTF-16, ordered): the IME's inside the marked text
-	/// while composing, else the field's.
+	/// while composing, else the field's (without one, the caret after the
+	/// typed text).
 	pub fn selection(&self) -> (usize, usize) {
 		if self.is_composing() {
 			let base = self.marked_start();
 			return (base + self.marked_selection.0, base + self.marked_selection.1);
 		}
 		let Some(field) = self.field() else {
-			return (0, 0);
+			let end = self.typed_end();
+			return (end, end);
 		};
 		let (anchor, focus) = field.selection;
 		let (a, b) = (to_utf16(&field.text, anchor), to_utf16(&field.text, focus));
@@ -277,30 +385,38 @@ impl Document {
 	/// selection while composing.
 	fn text(&self) -> Cow<'_, str> {
 		match self.parts() {
-			(before, "", "") => Cow::Borrowed(before),
-			(before, marked, after) => Cow::Owned([before, marked, after].concat()),
+			["", before, "", ""] => Cow::Borrowed(before),
+			parts => Cow::Owned(parts.concat()),
 		}
 	}
 
-	/// The document as the field's text before the marked text, the marked
-	/// text and the field's text after it.
-	fn parts(&self) -> (&str, &str, &str) {
+	/// The document in order: the field's text before the marked text, the
+	/// marked text and the field's text after it, without a field
+	/// [`APP_TEXT`], the typed text and the marked text.
+	fn parts(&self) -> [&str; 4] {
 		let marked = self.marked.as_str();
 		let Some(field) = self.field() else {
-			return ("", marked, "");
+			return [APP_TEXT, &self.typed, marked, ""];
 		};
 		if marked.is_empty() {
-			return (&field.text, "", "");
+			return ["", &field.text, "", ""];
 		}
 		let (start, end) = ordered(field);
-		(&field.text[..start], marked, &field.text[end..])
+		["", &field.text[..start], marked, &field.text[end..]]
 	}
 
-	/// Where the marked text starts (UTF-16): the field's selection start.
+	/// Where the marked text starts (UTF-16): the field's selection start,
+	/// else the typed text's end.
 	fn marked_start(&self) -> usize {
 		self
 			.field()
-			.map_or(0, |field| to_utf16(&field.text, ordered(field).0))
+			.map_or_else(|| self.typed_end(), |field| to_utf16(&field.text, ordered(field).0))
+	}
+
+	/// Without a field, where the typed text ends (UTF-16): after
+	/// [`APP_TEXT`] and the typed text, the caret unless composing.
+	fn typed_end(&self) -> usize {
+		utf16_len(APP_TEXT) + utf16_len(&self.typed)
 	}
 
 	/// The field and its lines, when positions have geometry: a field laid
@@ -431,9 +547,10 @@ mod tests {
 			})
 			.collect();
 		TextInput {
-			caret:   Rect { x: 1.0, y: 2.0, width: 0.5, height: 18.0 },
-			element: 7,
-			field:   Some(TextField {
+			caret:       Rect { x: 1.0, y: 2.0, width: 0.5, height: 18.0 },
+			element:     7,
+			autocorrect: true,
+			field:       Some(TextField {
 				id: 7,
 				frame: Rect { x: 90.0, y: 40.0, width: 300.0, height: 60.0 },
 				text: text.to_owned(),
@@ -476,11 +593,64 @@ mod tests {
 	fn without_a_field_the_document_is_the_composition_at_the_caret() {
 		let mut doc = Document::default();
 		doc.set_input(Some(TextInput::default()));
-		assert_eq!((doc.end(), doc.select(0, 0)), (0, None));
+		assert_eq!((doc.text_in(0, doc.end()).as_str(), doc.select(0, 0)), (APP_TEXT, None));
+		assert_eq!(doc.selection(), (1, 1), "off the start, where UIKit stops a held delete");
 		doc.set_marked("ni".into(), 2, 0);
-		assert_eq!((doc.text_in(0, 2).as_str(), doc.marked_range()), ("ni", Some((0, 2))));
-		assert_eq!(doc.closest(Point { x: 500.0, y: 500.0 }), 2, "the selection's end");
+		assert_eq!((doc.text_in(1, 3).as_str(), doc.marked_range()), ("ni", Some((1, 3))));
+		assert_eq!(doc.closest(Point { x: 500.0, y: 500.0 }), 3, "the selection's end");
 		assert_eq!(doc.caret().width, 1.0, "a caret is at least a point wide");
+	}
+
+	/// Text input in element `element` without a field (a terminal's
+	/// composer when `prose`, its cells otherwise).
+	fn fieldless(element: u64, prose: bool) -> TextInput {
+		TextInput { element, autocorrect: prose, ..TextInput::default() }
+	}
+
+	#[test]
+	fn without_a_field_prose_shows_what_the_input_system_typed() {
+		let mut doc = doc(fieldless(3, true));
+		doc.typed("I sa");
+		doc.delete_typed();
+		doc.typed("aw teh");
+		assert_eq!(doc.text_in(0, doc.end()), " I saw teh", "after the app's text");
+		assert_eq!(doc.selection(), (10, 10), "the caret after it");
+		assert_eq!(doc.retype(7, 10, "the"), Some((2, "he".into())), "autocorrection keeps the t");
+		assert_eq!(doc.text_in(1, doc.end()), "I saw the");
+		assert_eq!(doc.retype(10, 10, " cat"), Some((0, " cat".into())), "dictation at the caret");
+		assert_eq!(doc.retype(7, 10, "teh"), Some((6, "eh cat".into())), "undoing the correction");
+		assert_eq!(doc.text_in(1, doc.end()), "I saw teh cat");
+		assert_eq!(doc.selection(), (14, 14), "the caret stays at the end");
+		assert_eq!(doc.retype(3, 6, "saw"), Some((0, String::new())), "no change, nothing sent");
+		assert_eq!(doc.retype(13, 15, "x"), None, "a range past the caret");
+		assert_eq!(doc.retype(0, 2, "x"), None, "a range into the app's own text");
+		assert_eq!(doc.retype(7, 10, "the"), Some((6, "he cat".into())));
+		doc.set_marked("ca".into(), 2, 0);
+		assert_eq!(doc.text_in(1, doc.end()), "I saw the catca", "the composition after it");
+		assert_eq!(doc.marked_range(), Some((14, 16)));
+		assert_eq!(doc.retype(11, 14, "dog"), None, "no range edits while composing");
+		doc.take_marked();
+		assert!(!doc.changes(Some(&fieldless(3, true))).text, "the same composer keeps it");
+		assert!(doc.changes(Some(&fieldless(4, true))).text, "focus moving drops it");
+		doc.set_input(Some(fieldless(3, false)));
+		assert_eq!(doc.end(), 1, "the composer gave way to the cells");
+		doc.typed("ls");
+		assert_eq!(doc.end(), 1, "a terminal's commands are not kept");
+		assert_eq!(doc.retype(1, 1, "ls"), None);
+		doc.delete_typed();
+		assert_eq!(doc.selection(), (1, 1), "a held delete never reaches the start");
+	}
+
+	#[test]
+	fn forgetting_the_typed_text_leaves_the_caret_alone() {
+		let mut composer = doc(fieldless(3, true));
+		composer.typed("hello");
+		assert!(composer.has_typed());
+		composer.forget_typed();
+		assert_eq!((composer.end(), composer.selection()), (1, (1, 1)));
+		let mut with_field = doc(field("ab", (2, 2), &[]));
+		with_field.typed("c");
+		assert_eq!(with_field.text_in(0, with_field.end()), "ab", "a field's value is the app's");
 	}
 
 	#[test]

@@ -729,6 +729,43 @@ mod tests {
 	}
 
 	#[test]
+	fn agent_state_changes_reach_listening_plugins_once_each() {
+		let mut h = harness(
+			"seen = {}
+			tern.on('agent_state', function(ev)
+				table.insert(seen, string.format('%d %s %s', ev.pane, tostring(ev.old), ev.new))
+			end)",
+		);
+		let id = h
+			.app
+			.session
+			.new_agent(PathBuf::from("/tmp"), String::from("omp"), None);
+		let seen = |h: &Harness| -> String {
+			h.app.plugins.plugins[0]
+				.vm
+				.call("read", BUDGET, |lua| lua.load("return table.concat(seen, ';')").eval())
+				.unwrap()
+		};
+		let look = |h: &mut Harness| {
+			h.app.plugins.agents_at = None;
+			super::super::poll(&mut h.app);
+		};
+		// The first look learns the states; nothing changed yet.
+		look(&mut h);
+		let first = crate::plugins::cx::agents::state(h.app.session.pane(id).expect("agent"));
+		assert!(first != "working" && first != "exited", "{first}");
+		assert_eq!(seen(&h), "");
+		h.app.session.pane_mut(id).expect("agent").agent_pending = true;
+		look(&mut h);
+		look(&mut h);
+		let pane = crate::plugins::ops::lua_id(id);
+		assert_eq!(seen(&h), format!("{pane} {first} working"), "once per change");
+		h.app.session.pane_mut(id).expect("agent").exited = Some(0);
+		look(&mut h);
+		assert_eq!(seen(&h), format!("{pane} {first} working;{pane} working exited"));
+	}
+
+	#[test]
 	fn over_budget_context_is_dropped_and_other_providers_are_bounded() {
 		let mut h = harness("tern.carly.context(function() while true do end end)");
 		assert_eq!(context(&mut h.app), "");
@@ -739,8 +776,7 @@ mod tests {
 					.exec()
 			})
 			.unwrap();
-		// A tripped provider stays disabled until reload, even after
-		// re-registration.
+		// A tripped provider stays paused, even after re-registration.
 		assert_eq!(context(&mut h.app), "");
 		let mut h = harness("tern.carly.context(function() return string.rep('x', 1000) end)");
 		let text = context(&mut h.app);

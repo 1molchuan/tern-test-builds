@@ -2,7 +2,7 @@
 
 use mlua::UserDataMethods;
 
-use super::{SessionCx, borrow, lua_id};
+use super::{SessionCx, borrow, lua_id, resolve_spec};
 
 /// Registers session inspection on each scoped context.
 pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
@@ -31,6 +31,6 @@ pub(super) fn methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &mut M) {
 	});
 	methods.add_method("focused", |_, cx, ()| Ok(borrow(&cx.app)?.session.focus_id().map(lua_id)));
 	methods.add_method("resolve", |_, cx, spec: String| {
-		Ok(borrow(&cx.app)?.session.resolve(&spec).map(lua_id))
+		Ok(resolve_spec(&borrow(&cx.app)?.session, &spec).map(lua_id))
 	});
 }

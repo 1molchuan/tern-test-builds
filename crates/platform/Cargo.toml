@@ -91,6 +91,7 @@ wayland-protocols.workspace = true
 wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 xkbcommon-dl.workspace = true
+zbus.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity.workspace = true

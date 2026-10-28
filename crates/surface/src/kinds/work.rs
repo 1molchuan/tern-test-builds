@@ -41,6 +41,7 @@ use stencil_term::{Kind, Node};
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
 	css::{Length, Property as P, Value as CssValue},
+	paint::client_rect,
 };
 
 use crate::{
@@ -49,7 +50,7 @@ use crate::{
 	kinds::{chips, layout, meter},
 	props::Props,
 	text::{self, Span},
-	view::{self, Cx, LocalKey, Mounted, Pass, State, local_key},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
 };
 
 /// Builds or patches a `checklist` or `agent`.
@@ -209,6 +210,9 @@ fn phases(p: Props<'_>) -> Vec<Phase> {
 
 /// Draws a checklist (see the module docs).
 fn checklist<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	// A HUD's popover is bounded by the pane ([`fit`]).
+	let hud = Props(node.props()).str("mode") == Some("hud");
+	m.fit = hud.then_some(FitWhen { resize: true, ..FitWhen::default() });
 	let value = Value::Object(node.props().clone());
 	m.state::<Checklist>().last = Some(value);
 	if let Some((was, ms)) = draw_checklist(cx.ui, m, node.id(), cx.rc) {
@@ -421,8 +425,76 @@ fn flip_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	if let Some(&head) = ui.children(root).first() {
 		ui.set_attr(head, "aria-expanded", if open { "true" } else { "false" });
 	}
+	if open {
+		// Bounded by the pane once laid out ([`fit`]).
+		st.refit.push(id.to_owned());
+	}
 	st.dirty = true;
 }
+
+/// The open HUD checklist whose popover `m` draws: its `div.sf-ck-pop`.
+fn open_pop<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<NodeId> {
+	let s = m.get::<Checklist>()?;
+	if !s.open || s.pill.is_none() {
+		return None;
+	}
+	ui.children(m.el).iter().copied().find(|&c| {
+		ui.node(c)
+			.classes
+			.iter()
+			.any(|k| k.text().as_ref() == "sf-ck-pop")
+	})
+}
+
+/// Whether a HUD checklist's popover is open.
+pub fn popover_open<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+	st.nodes.values().any(|m| open_pop(ui, m).is_some())
+}
+
+/// Closes every open HUD popover but the one whose checklist holds `keep`
+/// (a press on its pill or inside it), as a click on the pill does; whether
+/// any closed.
+pub fn dismiss<A: HasUi>(st: &mut State, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
+	let seen: &Ui<A> = ui;
+	let open: Vec<String> = st
+		.nodes
+		.iter()
+		.filter(|(_, m)| {
+			open_pop(seen, m).is_some()
+				&& keep.is_none_or(|k| k != m.el && !seen.ancestors(k).any(|a| a == m.el))
+		})
+		.map(|(id, _)| id.clone())
+		.collect();
+	for id in &open {
+		flip_open(st, ui, id);
+		st.event(serde_json::json!({ "ev": "activate", "id": id, "item": "hud" }));
+	}
+	!open.is_empty()
+}
+
+/// Bounds an open HUD popover by its pane.
+///
+/// Bounds an open HUD popover by the pane: it opens up from the pill and
+/// ends [`POP_MARGIN`] under the top of the layer region (which covers the
+/// pane), so a long list scrolls inside it instead of running off the pane
+/// (`--sf-ck-room`, which its CSS `max-height` reads).
+pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
+	let ui = &mut *cx.ui;
+	let Some(pop) = open_pop(ui, m) else {
+		return;
+	};
+	let (layer, pop_r) = (client_rect(ui, cx.st.regions[2]), client_rect(ui, pop));
+	if layer.h <= 0.0 || pop_r.h <= 0.0 {
+		return;
+	}
+	let room = (cx.st.css(pop_r.y + pop_r.h - layer.y) - POP_MARGIN)
+		.floor()
+		.max(0.0);
+	ui.style(pop).var("--sf-ck-room", Length::Px(room));
+}
+
+/// The least gap between a HUD popover and the pane's top (CSS px).
+const POP_MARGIN: f32 = 8.0;
 
 /// Draws the `full` list into `parent`.
 fn full<A: HasUi>(
@@ -467,6 +539,8 @@ fn full<A: HasUi>(
 				}
 				// A fold redraws the same pill text: nothing is swapped out.
 				let _ = draw_checklist(ui, m, &key, &own);
+				// The redrawn popover is bounded again ([`fit`]).
+				st.refit.push(key.clone());
 				st.dirty = true;
 			});
 		}

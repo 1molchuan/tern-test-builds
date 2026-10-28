@@ -152,7 +152,11 @@ impl Host {
 	/// [`Event::Command`](crate::Event::Command)s; the caret places the IME
 	/// candidates. Apple Pencil writes only inside [`TextInput::field`] (and
 	/// the fields [`Self::set_text_fields`] names): call again whenever its
-	/// value, selection or layout changes. Hardware keys arrive either way.
+	/// value, selection or layout changes. The keyboard corrects words only
+	/// in an input taking prose ([`TextInput::autocorrect`]); without a field
+	/// there, its corrections and dictation's revisions of what it typed
+	/// arrive as deletes and [`Event::Text`](crate::Event::Text). Hardware
+	/// keys arrive either way.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self.view.set_text_input(input);
 	}
@@ -163,6 +167,15 @@ impl Host {
 	/// a pencil tap does nothing while the system expects handwriting.
 	pub fn tapped(&mut self, kind: crate::PointerKind) {
 		self.view.tapped(kind);
+	}
+
+	/// Shows the system edit menu `menu` (Copy, Cut, Paste, Select All as it
+	/// offers them; Paste only while the clipboard holds text) beside its
+	/// rect, replacing one that shows; a chosen item arrives as its
+	/// [`Event::Command`](crate::Event::Command). Nothing shows when it
+	/// would offer nothing.
+	pub fn show_edit_menu(&mut self, menu: &crate::EditMenu) {
+		self.view.show_edit_menu(menu);
 	}
 
 	/// Always `true`: `UIKit`'s text system reads the focused field, which

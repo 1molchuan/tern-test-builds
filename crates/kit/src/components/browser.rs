@@ -49,7 +49,9 @@
 //! forward side buttons anywhere over the view move through the page's
 //! history, as in a browser: hosts whose engine ignores them (`WebKit`) hand
 //! those presses over the native page to the document, `WebView2` goes
-//! through history itself.
+//! through history itself. So does a discrete sideways swipe over the view
+//! (what mouse utilities send for the side buttons on macOS), read as
+//! `WebKit` reads it, instead of reaching the window.
 //!
 //! The app hosts views through [`BrowserHost`], which hands the view with
 //! the document to its handlers by id and receives what only the app can
@@ -102,8 +104,8 @@ use std::{fmt::Write as _, rc::Rc};
 use serde_json::Value as Json;
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, Ui, WebEvent,
-	WebInspector, WebNav, WebProfile,
+	Component, Event, EventKind, HasUi, Key, NodeId, PaintCx, Painter, PointerButton, ScrollPhase,
+	SwipeDirection, SwipeKind, Ui, WebEvent, WebInspector, WebNav, WebProfile,
 	css::{Length, Property as P},
 	gfx, ui,
 };
@@ -487,6 +489,9 @@ pub struct BrowserView {
 	id:        u64,
 	/// Frozen ([`BrowserView::freeze`]).
 	frozen:    bool,
+	/// A claimed three-finger swipe moves over it ([`swipe`]): its end is
+	/// no discrete swipe.
+	fingers:   bool,
 	/// The page shown.
 	page:      Page,
 }
@@ -577,6 +582,7 @@ impl BrowserView {
 			pick: None,
 			id,
 			frozen: false,
+			fingers: false,
 			page,
 		};
 		ui.set_painter(view.snap, Some(still_painter(view.page_el)));
@@ -584,6 +590,8 @@ impl BrowserView {
 		ui.on_capture(view.root, EventKind::PointerDown, move |app: &mut A, ev| {
 			side_button(app, id, ev);
 		});
+		// Bubbling, before the window's own swipes see it.
+		ui.on(view.root, EventKind::Swipe, move |app: &mut A, ev| swipe(app, id, ev));
 		let page = view.page.clone();
 		view.render(ui, &page);
 		view
@@ -878,6 +886,43 @@ fn side_button<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let nav = match ev.button {
 		PointerButton::Back => WebNav::Back,
 		PointerButton::Forward => WebNav::Forward,
+		_ => return,
+	};
+	ev.prevent();
+	ev.stop();
+	go(app, id, Some(nav));
+}
+
+/// A swipe over view `id`. A discrete one sideways (a lone `Ended`: AppKit's
+/// `swipeWithEvent:`, which mouse utilities send for the side buttons) moves
+/// the page through its history instead of reaching the window (which
+/// switches tabs with it), the way `WebKit` reads it: a positive `deltaX`,
+/// which the platform reports as [`SwipeDirection::Left`], goes back
+/// (`WebViewImpl::swipeWithEvent`). A claimed three-finger swipe passes by:
+/// its `Changed` steps come before its end.
+fn swipe<A: BrowserHost>(app: &mut A, id: u64, ev: &mut Event) {
+	if ev.swipe_kind != SwipeKind::Fingers {
+		return;
+	}
+	let phased = {
+		let Some(view) = app.browser(id) else {
+			return;
+		};
+		match ev.phase {
+			ScrollPhase::Changed => {
+				view.view.fingers = true;
+				return;
+			},
+			ScrollPhase::Ended | ScrollPhase::Canceled => std::mem::take(&mut view.view.fingers),
+			ScrollPhase::Began | ScrollPhase::None => return,
+		}
+	};
+	if phased || ev.phase != ScrollPhase::Ended {
+		return;
+	}
+	let nav = match ev.swipe {
+		Some(SwipeDirection::Left) => WebNav::Back,
+		Some(SwipeDirection::Right) => WebNav::Forward,
 		_ => return,
 	};
 	ev.prevent();
@@ -1342,6 +1387,43 @@ mod tests {
 		// Other buttons leave history alone.
 		press(&mut app, page, PointerButton::Auxiliary);
 		press(&mut app, page, PointerButton::Secondary);
+		assert!(app.ui.take_web_requests(page).navs.is_empty());
+	}
+
+	#[test]
+	fn a_discrete_swipe_moves_the_page_through_its_history() {
+		use stencil_ui::InputEvent;
+		let mut app = app("https://a.dev");
+		let page = app.view.as_ref().expect("the view").page();
+		app.ui.take_web_requests(page);
+		// The window switches tabs with every swipe it sees.
+		let body = app.ui.body();
+		app.ui
+			.on(body, EventKind::Swipe, |_: &mut App, ev: &mut Event| {
+				if ev.phase == ScrollPhase::Began {
+					ev.prevent();
+				}
+			});
+		let r = app.ui.rect(page);
+		let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+		// What mouse utilities send for the side buttons: lone swipes, back
+		// the way `WebKit` goes back.
+		for direction in [SwipeDirection::Left, SwipeDirection::Right, SwipeDirection::Up] {
+			Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::Swipe { x, y, direction });
+		}
+		assert_eq!(app.ui.take_web_requests(page).navs, [WebNav::Back, WebNav::Forward]);
+		// Three fingers moving on the trackpad stay the window's swipe.
+		for (dx, phase) in
+			[(0.0, ScrollPhase::Began), (300.0, ScrollPhase::Changed), (0.0, ScrollPhase::Ended)]
+		{
+			Ui::handle_input(&mut app, |app| &mut app.ui, InputEvent::FingerSwipe {
+				x,
+				y,
+				dx,
+				dy: 0.0,
+				phase,
+			});
+		}
 		assert!(app.ui.take_web_requests(page).navs.is_empty());
 	}
 

@@ -103,6 +103,9 @@ mod suballocation;
 mod types;
 mod view;
 
+// stencil patch: FXC's output cached on disk across processes.
+pub use shader_compilation::set_fxc_cache_dir;
+
 use alloc::{borrow::ToOwned as _, string::String, sync::Arc, vec::Vec};
 use core::{ffi, fmt, mem, ops::Deref, sync::atomic::AtomicU64};
 

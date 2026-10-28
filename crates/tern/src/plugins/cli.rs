@@ -87,15 +87,16 @@ pub fn local() -> Catalog {
 	}
 }
 
-/// Has the daemon serving window `window` reload its plugins; its new
-/// catalog.
+/// Has the daemon serving window `window` reload plugin `plugin`, or all
+/// its plugins when `plugin` is empty (its windows reload the same); its
+/// new catalog.
 ///
 /// # Errors
 /// When no daemon runs, or it does not answer with a catalog.
-pub fn reload(window: &str) -> io::Result<Catalog> {
+pub fn reload(window: &str, plugin: &str) -> io::Result<Catalog> {
 	let script = Script::connect(window)
 		.map_err(|_| io::Error::new(io::ErrorKind::NotConnected, "no daemon running"))?;
-	let json = script.reload_plugins()?;
+	let json = script.reload_plugins(plugin)?;
 	Catalog::from_json(&json).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
@@ -108,7 +109,7 @@ pub fn apply(window: &str) -> String {
 	let Ok(script) = Script::connect(window) else {
 		return NO_DAEMON.to_owned();
 	};
-	match script.reload_plugins().and_then(|json| {
+	match script.reload_plugins("").and_then(|json| {
 		Catalog::from_json(&json).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 	}) {
 		Ok(catalog) => trouble(&catalog),
@@ -170,7 +171,11 @@ fn line(entry: &Entry) -> String {
 		Status::Disabled => "disabled",
 		Status::Failed(why) => return format!("{}failed: {}", head(entry), first_line(why)),
 	};
-	format!("{}{status}", head(entry))
+	if entry.paused.is_empty() {
+		format!("{}{status}", head(entry))
+	} else {
+		format!("{}{status}, paused over budget: {}", head(entry), entry.paused.join(", "))
+	}
 }
 
 /// A plugin line up to its status.

@@ -10,20 +10,27 @@
 //! basics a login sets for the user's password-database entry ([`basics`],
 //! which remote logins start from too), the user's login shell ([`shell`]) as
 //! `SHELL`, and the session variables in [`KEPT`] (and the app's own,
-//! [`App::kept`]) read from this process. On Windows programs inherit this
-//! process's environment.
+//! [`App::kept`]) read from this process. On Windows a program starts from
+//! the user's environment as the registry has it when it starts (the
+//! system's and the user's variables, as a new Explorer window would), with
+//! the app's own ([`App::kept`]) from this process: a variable the user
+//! added, changed or removed since the daemon started is so in each new
+//! pane.
 //!
 //! `PATH` is [`DEFAULT_PATH`] for an interactive login shell, which builds
 //! its own from the system's and the user's startup files (a longer one would
 //! come back with their entries twice). Anything else gets the `PATH` and the
 //! XDG base directories ([`CAPTURED_VARS`]) an interactive login shell builds
-//! ([`login_vars`]), and lacks those it unsets or empties: the ones a
-//! terminal's prompt has: a program run directly, a shell named without a
-//! path, and a login shell running a command (`$SHELL -l -c COMMAND`), which
-//! reads the profile but not `.zshrc` and the like, where installers such as
-//! bun's put their directories (entries the profile adds may then come
-//! twice); omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that
-//! is set. It is asked for once, and again until it answers ([`direct`]);
+//! ([`login_vars`]), and lacks those it unsets or empties, with every other
+//! variable it exports but those of its own session ([`SESSION_VARS`]): the
+//! ones a terminal's prompt has: a program run directly, a shell named
+//! without a path, and a login shell running a command (`$SHELL -l -c
+//! COMMAND`, an agent block), which reads the profile but not `.zshrc` and
+//! the like, where installers such as bun's put their directories (entries
+//! the profile adds may then come twice) and users export the API keys
+//! agents read (omp's `CLINE_API_KEY`, Copilot's `COPILOT_PROVIDER_*`);
+//! omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that is
+//! set. It is asked for once, and again until it answers ([`direct`]);
 //! until then such a program gets [`fallback_path`], which on Linux puts the
 //! Nix profiles first, where NixOS keeps nearly every program.
 //!
@@ -33,6 +40,9 @@
 //! shell's `PATH` took the command-line link; the login shell asked for its
 //! `PATH` never sees it.
 
+use std::borrow::Cow;
+#[cfg(windows)]
+use std::sync::OnceLock;
 #[cfg(unix)]
 use std::{
 	io::{self, Read as _},
@@ -62,13 +72,12 @@ const NIX_SYSTEM_BIN: &str = "/run/current-system/sw/bin";
 
 /// What an app adds to the environment its programs start from
 /// ([`configure`]); the default adds nothing.
-#[cfg(unix)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct App {
-	/// Variables kept from this process's environment besides [`KEPT`]: the
-	/// relocations the app itself honors (a settings directory, a daemon
-	/// socket), so its command-line tool run by one of its programs finds the
-	/// same ones.
+	/// Variables kept from this process's environment (on Unix besides
+	/// `KEPT`): the relocations the app itself honors (a settings directory,
+	/// a daemon socket), so its command-line tool run by one of its programs
+	/// finds the same ones.
 	pub kept:    &'static [&'static str],
 	/// Whether a macOS app bundle's `Contents/MacOS` ends its programs'
 	/// `PATH` ([`own_bin`]).
@@ -77,7 +86,6 @@ pub struct App {
 
 /// The [`App`] this process [`configure`]d; the default once an environment
 /// has been built without one.
-#[cfg(unix)]
 static APP: OnceLock<App> = OnceLock::new();
 
 /// Sets what this app adds to the environment its programs start from.
@@ -85,7 +93,6 @@ static APP: OnceLock<App> = OnceLock::new();
 /// Call it before anything here builds an environment ([`pane`],
 /// [`shell_path`], [`warm`]), as the process starts; a later call, or a
 /// second, is ignored with a warning.
-#[cfg(unix)]
 pub fn configure(app: App) {
 	if APP.set(app).is_err() {
 		tracing::warn!(?app, "login environment configured after its first use; ignored");
@@ -93,7 +100,6 @@ pub fn configure(app: App) {
 }
 
 /// The [`App`] this process [`configure`]d, the default when none was.
-#[cfg(unix)]
 fn app() -> App {
 	*APP.get_or_init(App::default)
 }
@@ -102,10 +108,12 @@ fn app() -> App {
 /// time zone, the per-user temporary directory, the SSH agent, the macOS
 /// session (`__CF_USER_TEXT_ENCODING`, `COMMAND_MODE`), what shell
 /// integration reads (`ZDOTDIR`, `XDG_DATA_DIRS`, `TERMINFO_DIRS`), the
-/// user's XDG base directories and the desktop session (X11, Wayland, D-Bus);
-/// the app's own relocations are [`App::kept`].
+/// user's XDG base directories, the desktop session (X11, Wayland, D-Bus)
+/// and the HTTP proxy (`HTTPS_PROXY`, `NO_PROXY`, … in either case, as a
+/// service or a desktop session sets them); the app's own relocations are
+/// [`App::kept`].
 #[cfg(unix)]
-const KEPT: [&str; 19] = [
+const KEPT: [&str; 27] = [
 	"LANG",
 	"TZ",
 	"TMPDIR",
@@ -125,6 +133,14 @@ const KEPT: [&str; 19] = [
 	"XDG_CURRENT_DESKTOP",
 	"XDG_CONFIG_DIRS",
 	"DBUS_SESSION_BUS_ADDRESS",
+	"HTTPS_PROXY",
+	"https_proxy",
+	"HTTP_PROXY",
+	"http_proxy",
+	"ALL_PROXY",
+	"all_proxy",
+	"NO_PROXY",
+	"no_proxy",
 ];
 
 /// Prefixes of the variable families a program keeps ([`KEPT`]): the
@@ -142,12 +158,47 @@ const FIRST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// What a program other than an interactive login shell takes from
-/// one ([`direct`]): `PATH` first, then the XDG base directories its startup
-/// files may set or unset.
+/// What a program other than an interactive login shell takes from one
+/// ([`direct`]) whether it has them or not: `PATH` first, then the XDG base
+/// directories its startup files may set or unset. The other variables it
+/// exports come as it has them ([`Answer::exported`]).
 #[cfg(unix)]
 const CAPTURED_VARS: [&str; 5] =
 	["PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"];
+
+/// Variables an interactive login shell exports about its own session, not
+/// the user's setup, which a program it answered for takes none of
+/// ([`marked`]): its directories, nesting and last command, and the terminal
+/// it ran without (a `.zshrc`'s `GPG_TTY=$(tty)` is `not a tty` there,
+/// powerlevel10k marks the terminal as one it has seen).
+#[cfg(unix)]
+const SESSION_VARS: [&str; 13] = [
+	"PWD",
+	"OLDPWD",
+	"SHLVL",
+	"_",
+	"TERM",
+	"COLORTERM",
+	"TERM_PROGRAM",
+	"TERM_PROGRAM_VERSION",
+	"COLUMNS",
+	"LINES",
+	"GPG_TTY",
+	"P9K_TTY",
+	"_P9K_TTY",
+];
+
+/// What an interactive login shell answered ([`login_vars`]).
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+struct Answer {
+	/// The [`CAPTURED_VARS`] in their order, `None` for those it lacks or has
+	/// empty.
+	vars:     Vec<(&'static str, Option<String>)>,
+	/// Every other variable it exports with a value, but [`SESSION_VARS`], in
+	/// the order it printed them.
+	exported: Vec<(String, String)>,
+}
 
 /// Brackets the environment the login shell prints ([`login_vars`]), apart
 /// from whatever its startup files print.
@@ -193,11 +244,12 @@ pub fn basics(account: &Account) -> Vec<(String, String)> {
 /// The environment a program running as `program` with `args` starts from
 /// (a terminal's pane, a helper the app runs).
 ///
-/// See the [module docs](self); `None` inherits this process's (Windows).
+/// See the [module docs](self); `None` inherits this process's (a Windows
+/// user environment that cannot be read).
 /// The first program that is not an interactive login shell named by path
 /// waits for [`login_vars`] ([`direct`]) unless [`warm`] has had it asked.
 #[cfg(unix)]
-pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]> {
+pub fn pane(program: &str, args: &[&str]) -> Option<Cow<'static, [(String, String)]>> {
 	let prompt = Path::new(program).is_absolute()
 		&& args
 			.first()
@@ -206,7 +258,7 @@ pub fn pane(program: &str, args: &[&str]) -> Option<&'static [(String, String)]>
 	let env = if prompt { LOGIN.as_slice() } else { direct() };
 	#[cfg(target_os = "macos")]
 	let env = with_own_bin(env);
-	Some(env)
+	Some(Cow::Borrowed(env))
 }
 
 /// `env` ([`LOGIN`] or [`CAPTURED`]) with [`own_bin`] at the end of its
@@ -284,6 +336,7 @@ pub fn shell_path() -> Option<&'static str> {
 #[cfg(unix)]
 pub fn fresh_shell_path() -> Option<String> {
 	login_vars(shell(), &LOGIN, RETRY_CAPTURE_TIMEOUT)?
+		.vars
 		.into_iter()
 		.find(|(key, _)| *key == "PATH")
 		.and_then(|(_, path)| path)
@@ -305,7 +358,8 @@ pub fn warm() {
 
 /// The environment of a program other than an interactive login shell: a
 /// login shell's ([`LOGIN`]) with the `PATH` and XDG base
-/// directories an interactive login builds ([`login_vars`]).
+/// directories an interactive login builds and the other variables it
+/// exports ([`login_vars`], [`captured`]).
 ///
 /// The first ask waits for the login shell, up to [`FIRST_CAPTURE_TIMEOUT`];
 /// so do asks made meanwhile. Until one answers, every ask gets [`fallback`]
@@ -319,10 +373,10 @@ fn direct() -> &'static [(String, String)] {
 	/// Whether the login shell is being asked again in the background.
 	static RETRYING: AtomicBool = AtomicBool::new(false);
 
-	/// Asks the login shell for [`CAPTURED_VARS`], keeping its answer.
+	/// Asks the login shell for its environment, keeping its answer.
 	fn capture(timeout: Duration) {
-		if let Some(vars) = login_vars(shell(), &LOGIN, timeout) {
-			let _ = CAPTURED.set(captured(LOGIN.clone(), vars));
+		if let Some(answer) = login_vars(shell(), &LOGIN, timeout) {
+			let _ = CAPTURED.set(captured(LOGIN.clone(), answer));
 		}
 	}
 
@@ -448,11 +502,92 @@ fn env_program(shell: &str, usr_bin_env: bool) -> &'static str {
 	}
 }
 
-/// The environment a program running as `program` with `args` starts from;
-/// `None` inherits this process's (Windows).
-#[cfg(not(unix))]
-pub const fn pane(_program: &str, _args: &[&str]) -> Option<&'static [(String, String)]> {
-	None
+/// The environment a program running as `program` with `args` starts from:
+/// the user's as the registry has it now ([`user_env`]), not this process's,
+/// which a daemon keeps from whenever it started, with the [`App::kept`]
+/// variables of this process. `None` inherits this process's, when the
+/// user's cannot be read.
+#[cfg(windows)]
+pub fn pane(_program: &str, _args: &[&str]) -> Option<Cow<'static, [(String, String)]>> {
+	let mut env = user_env()
+		.inspect_err(|error| {
+			tracing::warn!(%error, "cannot read the user's environment; programs inherit Tern's");
+		})
+		.ok()?;
+	for key in app().kept {
+		if let Ok(value) = std::env::var(key) {
+			env.retain(|(name, _)| !name.eq_ignore_ascii_case(key));
+			env.push(((*key).to_owned(), value));
+		}
+	}
+	Some(Cow::Owned(env))
+}
+
+/// The environment a new login of this process's user gets
+/// (`CreateEnvironmentBlock` without this process's): the system's and the
+/// user's variables from the registry, `PATH` the system's then the user's,
+/// and the profile's folders and the session's volatile variables.
+///
+/// # Errors
+/// When this process's token cannot be opened or the block built.
+#[cfg(windows)]
+fn user_env() -> std::io::Result<Vec<(String, String)>> {
+	use std::{
+		io,
+		os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+		ptr,
+	};
+
+	use windows_sys::Win32::{
+		Security::{TOKEN_DUPLICATE, TOKEN_QUERY},
+		System::{
+			Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+			Threading::{GetCurrentProcess, OpenProcessToken},
+		},
+	};
+
+	let mut token = ptr::null_mut();
+	let access = TOKEN_QUERY | TOKEN_DUPLICATE;
+	// SAFETY: the pseudo handle for this process needs no closing, and an
+	// out-parameter.
+	if unsafe { OpenProcessToken(GetCurrentProcess(), access, &raw mut token) } == 0 {
+		return Err(io::Error::last_os_error());
+	}
+	// SAFETY: a fresh handle nothing else owns.
+	let token = unsafe { OwnedHandle::from_raw_handle(token) };
+	let mut block = ptr::null_mut();
+	// SAFETY: a primary token with query and duplicate access, and an
+	// out-parameter the call allocates.
+	if unsafe { CreateEnvironmentBlock(&raw mut block, token.as_raw_handle(), 0) } == 0 {
+		return Err(io::Error::last_os_error());
+	}
+	let start = block.cast::<u16>().cast_const();
+	let mut len = 0;
+	// SAFETY: the block is `KEY=value` strings, each ending in a NUL, and an
+	// empty one (a second NUL) after the last: reads stop there.
+	while unsafe { *start.add(len) != 0 || *start.add(len + 1) != 0 } {
+		len += 1;
+	}
+	// SAFETY: the `len + 1` units read above, before the closing NULs.
+	let env = block_vars(unsafe { std::slice::from_raw_parts(start, len + 1) });
+	// SAFETY: built above, destroyed once.
+	unsafe { DestroyEnvironmentBlock(block) };
+	Ok(env)
+}
+
+/// The variables in a Windows environment block's `KEY=value` strings
+/// (NUL-separated, UTF-16): a `=` that starts an entry is part of its name
+/// (`=C:`); an entry that isn't Unicode, or has no `=`, is left out.
+#[cfg(any(windows, test))]
+fn block_vars(block: &[u16]) -> Vec<(String, String)> {
+	block
+		.split(|&unit| unit == 0)
+		.filter_map(|entry| {
+			let entry = String::from_utf16(entry).ok()?;
+			let at = entry.get(1..)?.find('=')? + 1;
+			Some((entry[..at].to_owned(), entry[at + 1..].to_owned()))
+		})
+		.collect()
 }
 
 /// An interactive login shell's environment: this user's [`basics`] (what
@@ -526,22 +661,18 @@ fn login_shell(
 		.unwrap_or_else(|| String::from("/bin/sh"))
 }
 
-/// The [`CAPTURED_VARS`] `shell` has as an interactive login shell started
-/// with `env`, `None` for those it lacks or has empty: what `env -0` prints
-/// between [`MARK`] lines through `-l -i -c`, so what its startup files print
-/// is left out ([`marked`]). `None` when it fails, prints no `PATH` or takes
-/// longer than `timeout`.
+/// The environment `shell` exports as an interactive login shell started
+/// with `env` ([`Answer`]): what `env -0` prints between [`MARK`] lines
+/// through `-l -i -c`, so what its startup files print is left out
+/// ([`marked`]). `None` when it fails, prints no `PATH` or takes longer than
+/// `timeout`.
 ///
 /// The shell runs in a session of its own, without a terminal to take over
 /// when this process has one. Once it has answered or run out of time, it goes
 /// with everything left in its session: its logout files, and what its startup
 /// files left running, which could hold the output open.
 #[cfg(unix)]
-fn login_vars(
-	shell: &str,
-	env: &[(String, String)],
-	timeout: Duration,
-) -> Option<Vec<(&'static str, Option<String>)>> {
+fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Option<Answer> {
 	let _span = tracing::debug_span!("login_environment").entered();
 	let started = Instant::now();
 	let home = env
@@ -631,15 +762,15 @@ fn login_vars(
 	vars.ok()
 }
 
-/// The [`CAPTURED_VARS`] in the environment `env -0` printed after the first
-/// [`MARK`] line in `out`, `None` for those it lacks or has empty, once the
-/// closing mark is in and `PATH` (the first) is not empty.
+/// The environment `env -0` printed after the first [`MARK`] line in `out`
+/// ([`Answer`]), once the closing mark is in and `PATH` (the first of the
+/// [`CAPTURED_VARS`]) is not empty.
 ///
 /// Each `KEY=value` entry ends with a NUL, which no value holds, so a value
 /// keeps its newlines and spaces and the closing mark is the first entry that
 /// starts with a mark line.
 #[cfg(unix)]
-fn marked(out: &[u8]) -> Option<Vec<(&'static str, Option<String>)>> {
+fn marked(out: &[u8]) -> Option<Answer> {
 	let mark = MARK.as_bytes();
 	let is_mark = |line: &[u8]| {
 		line
@@ -648,10 +779,11 @@ fn marked(out: &[u8]) -> Option<Vec<(&'static str, Option<String>)>> {
 	};
 	let open = out.windows(mark.len() + 1).position(is_mark)?;
 	let mut vars: Vec<_> = CAPTURED_VARS.into_iter().map(|key| (key, None)).collect();
+	let mut exported = Vec::new();
 	for entry in out[open + mark.len() + 1..].split(|&byte| byte == 0) {
 		if is_mark(entry) {
 			vars[0].1.as_ref()?;
-			return Some(vars);
+			return Some(Answer { vars, exported });
 		}
 		let Some(eq) = entry.iter().position(|&byte| byte == b'=') else {
 			continue;
@@ -659,24 +791,31 @@ fn marked(out: &[u8]) -> Option<Vec<(&'static str, Option<String>)>> {
 		let (key, value) = (&entry[..eq], &entry[eq + 1..]);
 		if let Some(var) = vars.iter_mut().find(|(name, _)| name.as_bytes() == key) {
 			var.1 = (!value.is_empty()).then(|| String::from_utf8_lossy(value).into_owned());
+		} else if !value.is_empty()
+			&& let Ok(key) = std::str::from_utf8(key)
+			&& !key.is_empty()
+			&& !SESSION_VARS.contains(&key)
+		{
+			exported.push((key.to_owned(), String::from_utf8_lossy(value).into_owned()));
 		}
 	}
 	None
 }
 
-/// `env` with the [`CAPTURED_VARS`] a login shell answered with
-/// ([`login_vars`]): those it has set, those it lacks removed, so a value
-/// this process passed on does not outlive the shell unsetting it.
+/// `env` with what a login shell answered ([`login_vars`]): the
+/// [`CAPTURED_VARS`] it has set, those it lacks removed, so a value this
+/// process passed on does not outlive the shell unsetting it; then every
+/// other variable it exports, its value winning.
 #[cfg(unix)]
-fn captured(
-	mut env: Vec<(String, String)>,
-	vars: Vec<(&'static str, Option<String>)>,
-) -> Vec<(String, String)> {
-	for (key, value) in vars {
+fn captured(mut env: Vec<(String, String)>, answer: Answer) -> Vec<(String, String)> {
+	for (key, value) in answer.vars {
 		match value {
 			Some(value) => set(&mut env, key, value),
 			None => env.retain(|(existing, _)| existing != key),
 		}
+	}
+	for (key, value) in answer.exported {
+		set(&mut env, &key, value);
 	}
 	env
 }
@@ -727,15 +866,30 @@ mod tests {
 			(
 				".zshrc",
 				"echo zshrc banner\nexport PATH=\"$HOME/rc-bin:$PATH\"\nexport \
-				 XDG_DATA_HOME=\"$HOME/data\"\n",
+				 XDG_DATA_HOME=\"$HOME/data\"\nexport CLINE_API_KEY=\"secret key\"\nexport \
+				 GPG_TTY=$(tty)\n",
 			),
 			(".zlogout", "echo bye\n"),
 		]) else {
 			return;
 		};
-		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let answer = login_vars("/bin/zsh", &env, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
-		let vars = vars.expect("the shell answers");
+		let answer = answer.expect("the shell answers");
+		// What `.zshrc` exports reaches an agent block (`zsh -l -c`), which
+		// never reads it; the capture's own session doesn't.
+		let exported = |key: &str| {
+			answer
+				.exported
+				.iter()
+				.find(|(k, _)| k == key)
+				.map(|(_, v)| v.as_str())
+		};
+		assert_eq!(exported("CLINE_API_KEY"), Some("secret key"));
+		for session in ["PWD", "SHLVL", "GPG_TTY", "PATH", "XDG_DATA_HOME"] {
+			assert_eq!(exported(session), None, "{session}");
+		}
+		let vars = &answer.vars;
 		let path = vars[0].1.as_deref().expect("a PATH");
 		assert_eq!(vars[0].0, "PATH");
 		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
@@ -757,9 +911,9 @@ mod tests {
 		)]) else {
 			return;
 		};
-		let vars = login_vars("/bin/zsh", &env, Duration::from_secs(10));
+		let answer = login_vars("/bin/zsh", &env, Duration::from_secs(10));
 		std::fs::remove_dir_all(&home).unwrap();
-		let vars = vars.expect("the shell answers despite `set -e`");
+		let vars = answer.expect("the shell answers despite `set -e`").vars;
 		let path = var(&vars, "PATH").expect("a PATH");
 		assert!(path.starts_with(&format!("{}/rc-bin:", home.display())), "{path}");
 		assert_eq!(var(&vars, "XDG_DATA_HOME"), None);
@@ -799,20 +953,29 @@ mod tests {
 	fn the_captured_vars_replace_and_remove_the_inherited_ones() {
 		let env = vec![
 			(String::from("HOME"), String::from("/home/me")),
+			(String::from("SSH_AUTH_SOCK"), String::from("/launchd/agent")),
 			(String::from("PATH"), String::from(DEFAULT_PATH)),
 			(String::from("XDG_DATA_HOME"), String::from("/stale")),
 		];
-		let env = captured(env, vec![
-			("PATH", Some(String::from("/a:/b"))),
-			("XDG_CONFIG_HOME", Some(String::from("/conf"))),
-			("XDG_DATA_HOME", None),
-			("XDG_STATE_HOME", None),
-			("XDG_CACHE_HOME", None),
-		]);
+		let env = captured(env, Answer {
+			vars:     vec![
+				("PATH", Some(String::from("/a:/b"))),
+				("XDG_CONFIG_HOME", Some(String::from("/conf"))),
+				("XDG_DATA_HOME", None),
+				("XDG_STATE_HOME", None),
+				("XDG_CACHE_HOME", None),
+			],
+			exported: vec![
+				(String::from("SSH_AUTH_SOCK"), String::from("/rc/agent")),
+				(String::from("COPILOT_MODEL"), String::from("own")),
+			],
+		});
 		assert_eq!(env, [
 			(String::from("HOME"), String::from("/home/me")),
+			(String::from("SSH_AUTH_SOCK"), String::from("/rc/agent")),
 			(String::from("PATH"), String::from("/a:/b")),
 			(String::from("XDG_CONFIG_HOME"), String::from("/conf")),
+			(String::from("COPILOT_MODEL"), String::from("own")),
 		]);
 	}
 
@@ -871,20 +1034,27 @@ mod tests {
 	fn the_vars_count_once_the_closing_mark_is_in() {
 		let mark = |text: &str| marked(text.replace('#', MARK).as_bytes());
 		assert_eq!(
-			mark("motd\n#\nHOME=/h\0XDG_DATA_HOME=/d\0PATH=/a:/b\0XDG_CONFIG_HOME=\0#\nbye\0\n"),
-			Some(vec![
-				("PATH", Some(String::from("/a:/b"))),
-				("XDG_CONFIG_HOME", None),
-				("XDG_DATA_HOME", Some(String::from("/d"))),
-				("XDG_STATE_HOME", None),
-				("XDG_CACHE_HOME", None),
-			])
+			mark(concat!(
+				"motd\n#\nHOME=/h\0XDG_DATA_HOME=/d\0PATH=/a:/b\0XDG_CONFIG_HOME=\0",
+				"SHLVL=1\0EMPTY=\0#\nbye\0\n",
+			)),
+			Some(Answer {
+				vars:     vec![
+					("PATH", Some(String::from("/a:/b"))),
+					("XDG_CONFIG_HOME", None),
+					("XDG_DATA_HOME", Some(String::from("/d"))),
+					("XDG_STATE_HOME", None),
+					("XDG_CACHE_HOME", None),
+				],
+				exported: vec![(String::from("HOME"), String::from("/h"))],
+			})
 		);
 		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), None, "the end may still come");
 		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), None, "no PATH");
 		let odd = mark("#\nPATH=/a\0F=x\n#\nPATH=/no\0XDG_DATA_HOME= /c=\n/d \0#\n").expect("closed");
-		assert_eq!(odd[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
-		assert_eq!(odd[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
+		assert_eq!(odd.vars[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
+		assert_eq!(odd.exported, [(String::from("F"), format!("x\n{MARK}\nPATH=/no"))]);
+		assert_eq!(odd.vars[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
 		assert_eq!(mark("no marks at all\n"), None);
 	}
 
@@ -953,7 +1123,24 @@ mod tests {
 			.stdin(Stdio::null())
 			.output();
 		std::fs::remove_dir_all(&home).unwrap();
-		let vars = marked(&out.expect("zsh runs").stdout).expect("the marked environment");
+		let vars = marked(&out.expect("zsh runs").stdout)
+			.expect("the marked environment")
+			.vars;
 		assert!(var(&vars, "PATH").is_some_and(|path| path.contains("/usr/bin")), "{vars:?}");
+	}
+
+	#[test]
+	fn a_windows_environment_block_reads_as_its_variables() {
+		let block: Vec<u16> = "=C:=C:\\work\0Path=C:\\a;C:\\b\0EMPTY=\0X=a=b\0noequals\0\0"
+			.encode_utf16()
+			.collect();
+		let vars = block_vars(&block[..block.len() - 1]);
+		let expected = [("=C:", "C:\\work"), ("Path", "C:\\a;C:\\b"), ("EMPTY", ""), ("X", "a=b")];
+		assert_eq!(
+			vars,
+			expected
+				.map(|(key, value)| (key.to_owned(), value.to_owned()))
+				.to_vec()
+		);
 	}
 }

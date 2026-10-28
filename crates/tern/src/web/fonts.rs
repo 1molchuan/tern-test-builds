@@ -31,7 +31,7 @@ use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Cache, Response};
 
-use crate::view::Tern;
+use crate::{profile, view::Tern};
 
 /// The Cache API cache keeping the faces between visits.
 const CACHE: &str = "tern-fonts";
@@ -58,6 +58,10 @@ struct State {
 	landed:    Vec<Landed>,
 	/// Wakes the window when a face lands.
 	wake:      Wake,
+	/// The families the tab's font settings name
+	/// ([`profile::configured_families`]): the server draws a character
+	/// from the first of them that has it before its own choice.
+	families:  String,
 }
 
 /// A face loaded from the server or the cache.
@@ -104,8 +108,16 @@ pub fn attach(app: &mut Tern, wire: &str) {
 		return;
 	};
 	app.web_fonts.0.lock().server = Some(server);
+	follow_settings(app);
 	let fonts = app.web_fonts.clone();
 	app.ui.fonts.on_missing(Box::new(move |ch| fonts.want(ch)));
+}
+
+/// Takes the font settings' families for the lookups to come (on attach,
+/// and when a font setting changed).
+pub fn follow_settings(app: &Tern) {
+	let families = profile::configured_families(&app.session.settings);
+	app.web_fonts.0.lock().families = families;
 }
 
 /// Hands the window's wake to the loader: a face landing wakes it.
@@ -146,10 +158,10 @@ impl Fonts {
 	/// Asks the server for the faces of the characters wanted, then loads
 	/// those never asked for before.
 	async fn look_up(self) {
-		let (chars, server) = {
+		let (chars, server, families) = {
 			let mut state = self.0.lock();
 			state.scheduled = false;
-			(std::mem::take(&mut state.wanted), state.server.clone())
+			(std::mem::take(&mut state.wanted), state.server.clone(), state.families.clone())
 		};
 		let Some(server) = server else {
 			return;
@@ -159,7 +171,7 @@ impl Fonts {
 				.iter()
 				.map(|&ch| format!("{:x}", u32::from(ch)))
 				.collect();
-			let faces = match server.lookup(&list.join(",")).await {
+			let faces = match server.lookup(&list.join(","), &families).await {
 				Ok(faces) => faces,
 				Err(error) => {
 					tracing::warn!(%error, "the server named no fonts");
@@ -220,9 +232,15 @@ impl Server {
 		}
 	}
 
-	/// The faces drawing `chars` (hex codepoints separated by commas).
-	async fn lookup(&self, chars: &str) -> Result<Vec<FaceRef>, String> {
-		let response = fetch(&self.address(&format!("/fonts?chars={chars}"))).await?;
+	/// The faces drawing `chars` (hex codepoints separated by commas), from
+	/// `families` (a CSS family list) first.
+	async fn lookup(&self, chars: &str, families: &str) -> Result<Vec<FaceRef>, String> {
+		let mut path = format!("/fonts?chars={chars}");
+		if !families.is_empty() {
+			path.push_str("&families=");
+			path.push_str(&String::from(js_sys::encode_uri_component(families)));
+		}
+		let response = fetch(&self.address(&path)).await?;
 		let text = JsFuture::from(response.text().map_err(why)?)
 			.await
 			.map_err(why)?

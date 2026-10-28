@@ -9,7 +9,8 @@
 //! ([`client`]), on a runtime of its own that outlives any one link.
 //!
 //! Both reach the relay and the pkarr server through the HTTP(S) proxy the
-//! environment names ([`proxy_for`]), checking their certificates against
+//! environment names (on macOS without one, the network settings' HTTPS
+//! proxy; [`proxy_for`]), checking their certificates against
 //! the OS trust store ([`ca_tls`]). A client dials an endpoint id through
 //! its own relay at once while it asks the pkarr server where the host is,
 //! so a host on Stencil's relay is reached even when it could not publish
@@ -141,9 +142,39 @@ fn ca_tls() -> iroh::tls::CaTlsConfig {
 /// # Errors
 /// When the proxy named is not an `http` or `https` URL (iroh's relay
 /// client tunnels with `CONNECT` only).
+///
+/// On macOS, where none of those variables is set (a launchd service, an
+/// app opened from the Dock), the HTTPS proxy and bypass list of the
+/// network settings count as `HTTPS_PROXY` and `NO_PROXY`
+/// (`stencil_platform::net::system_https_proxy`).
 pub(super) fn proxy_for(target: &Url) -> Result<Option<Url>, String> {
+	#[cfg(target_os = "macos")]
+	if PROXY_NAMES
+		.iter()
+		.all(|name| std::env::var_os(name).is_none())
+		&& let Some((proxy, bypass)) = stencil_platform::net::system_https_proxy()
+	{
+		return proxy_in(target, |name| match name {
+			"HTTPS_PROXY" => Some(proxy.clone()),
+			"NO_PROXY" => Some(bypass.clone()),
+			_ => None,
+		});
+	}
 	proxy_in(target, |name| std::env::var(name).ok())
 }
+
+/// Every variable [`proxy_in`] reads.
+#[cfg(target_os = "macos")]
+const PROXY_NAMES: [&str; 8] = [
+	"HTTPS_PROXY",
+	"https_proxy",
+	"HTTP_PROXY",
+	"http_proxy",
+	"ALL_PROXY",
+	"all_proxy",
+	"NO_PROXY",
+	"no_proxy",
+];
 
 /// [`proxy_for`] with the environment variables `var` gives.
 fn proxy_in(target: &Url, var: impl Fn(&str) -> Option<String>) -> Result<Option<Url>, String> {

@@ -238,7 +238,9 @@ _ksi_hints() {
 				w=("${w[@]:1}")
 			done
 			case ${w[0]-} in
-				log|show|diff|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree)
+				diff)
+					_ksi_ext_diff "${w[@]:1}" || _ksi_reply=(GIT_PAGER cat) ;;
+				log|show|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree)
 					_ksi_reply=(GIT_PAGER cat) ;;
 			esac
 			;;
@@ -255,6 +257,18 @@ _ksi_hints() {
 			fi
 			;;
 	esac
+}
+
+# Whether `git diff` with arguments `$@` runs an external diff tool
+# (`GIT_EXTERNAL_DIFF` or `diff.external`, as difftastic is set up): no lens
+# reads what it prints, so git's pager stays.
+_ksi_ext_diff() {
+	builtin local a
+	for a in "$@"; do
+		[[ $a == --no-ext-diff ]] && return 1
+	done
+	[[ -n ${GIT_EXTERNAL_DIFF-} ]] && return 0
+	[[ -n $(command git config --get diff.external 2>/dev/null) ]]
 }
 
 # Exports the hints for command line `$1`, remembering what they replace.
@@ -466,26 +480,37 @@ _ksi_preexec() {
 
 # The marks that belong to the prompt are part of it, so that bash writes them
 # again whenever it redraws it. `\[` and `\]` keep bash from counting them.
-if (( _ksi_marks )); then
-	_ksi_mark_start=$'\e]133;A\a'
-	_ksi_mark_end=$'\e]133;B\a'
-	_ksi_mark_continuation=$'\e]133;A;k=s\a'
-	[[ $PS1 == *"$_ksi_mark_start"* ]] || PS1="\[$_ksi_mark_start\]$PS1"
-	[[ $PS1 == *"$_ksi_mark_end"* ]] || PS1="$PS1\[$_ksi_mark_end\]"
-	[[ $PS2 == *"$_ksi_mark_continuation"* ]] ||
-		PS2="\[$_ksi_mark_continuation\]$PS2"
-	builtin unset _ksi_mark_start _ksi_mark_end _ksi_mark_continuation
-fi
+_ksi_mark_prompt() {
+	builtin local start=$'\e]133;A\a' end=$'\e]133;B\a' continuation=$'\e]133;A;k=s\a'
+	[[ $PS1 == *"$start"* ]] || PS1="\[$start\]$PS1"
+	[[ $PS1 == *"$end"* ]] || PS1="$PS1\[$end\]"
+	[[ $PS2 == *"$continuation"* ]] || PS2="\[$continuation\]$PS2"
+}
+(( ! _ksi_marks )) || _ksi_mark_prompt
 
+# ble.sh (loaded by the startup files above) runs a DEBUG trap set through its
+# `trap` for the user's commands only: set with the builtin, the trap ran for
+# its line editor's `bind -x` input handlers too (`_ble_decode_hook 192`),
+# which read as a command running at the prompt.
+_ksi_ble=
+[[ -z ${BLE_VERSION-} ]] || ! builtin declare -F trap > /dev/null || _ksi_ble=1
 # Chain any trap already installed rather than dropping it.
-_ksi_existing=$(builtin trap -p DEBUG)
+if [[ -n $_ksi_ble ]]; then
+	_ksi_existing=$(\trap -p DEBUG)
+else
+	_ksi_existing=$(builtin trap -p DEBUG)
+fi
 if [[ -n $_ksi_existing ]]; then
 	_ksi_existing=${_ksi_existing#trap -- }
 	_ksi_existing=${_ksi_existing% DEBUG}
 	builtin eval "_ksi_prev_debug=$_ksi_existing"
 fi
 builtin unset _ksi_existing
-builtin trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
+if [[ -n $_ksi_ble ]]; then
+	\trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
+else
+	builtin trap '_ksi_trap_pipestatus="${PIPESTATUS[*]}" \_ksi_preexec' DEBUG
+fi
 
 # Run before the user's own prompt commands, so that the status reported is the
 # status of the command that ran rather than of their prompting. `_ksi_status`
@@ -534,6 +559,22 @@ else
 	PROMPT_COMMAND=$_ksi_pc$'\n'$PROMPT_COMMAND$'\n'$_ksi_armed
 fi
 builtin unset _ksi_pc _ksi_armed
+# ble.sh, once attached (perhaps already, by the startup files), draws the
+# prompt from the PS1 and runs the prompt commands it saved as it attached:
+# what this file set after that is lost. Its PRECMD hook gets the last
+# command's status and may change PS1: the prompt commands run there too
+# (once more is harmless: the status is reported once a command ran), and
+# put the marks back.
+if [[ -n $_ksi_ble ]] && builtin declare -F blehook > /dev/null; then
+	_ksi_ble_precmd() {
+		_ksi_status=$?
+		\_ksi_prompt_command
+		\_ksi_arm
+		(( ! _ksi_marks )) || \_ksi_mark_prompt
+	}
+	blehook PRECMD+='\_ksi_ble_precmd 2>/dev/null'
+fi
+builtin unset _ksi_ble
 
 # ssh.sh is in ../ssh. A function the startup files defined is kept.
 if (( _ksi_ssh )) && ! builtin declare -F ssh > /dev/null; then

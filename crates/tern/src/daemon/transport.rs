@@ -407,13 +407,15 @@ fn lock_path(socket: &Path) -> PathBuf {
 }
 
 /// Makes `dir` ready for the socket: created `0700` when missing; when it
-/// exists, this user's and writable by nobody else, or a root-owned sticky
-/// directory like `/tmp` (where nobody can replace another's socket).
+/// exists, this user's and writable by nobody else (a group whose one
+/// member is the user, which `umask 002` gives every folder, counts as
+/// nobody: [`own_group_only`]), or a root-owned sticky directory like
+/// `/tmp` (where nobody can replace another's socket).
 ///
 /// # Errors
 /// When it cannot be created or is not safe.
 #[cfg(unix)]
-fn prepare_dir(dir: &Path) -> io::Result<()> {
+pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
 	stencil_platform::fs::private_dirs()
 		.recursive(true)
 		.create(dir)?;
@@ -421,7 +423,10 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
 	let me = stencil_platform::user::uid();
 	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.
 	let sticky = meta.mode() & 0o1000 != 0;
-	if (meta.uid() == me && meta.mode() & 0o022 == 0) || (meta.uid() == 0 && sticky) {
+	if (meta.uid() == me && meta.mode() & 0o022 == 0)
+		|| (meta.uid() == 0 && sticky)
+		|| own_group_only(&meta, me)
+	{
 		return Ok(());
 	}
 	Err(io::Error::new(
@@ -433,6 +438,25 @@ fn prepare_dir(dir: &Path) -> io::Result<()> {
 			meta.mode() & 0o7777
 		),
 	))
+}
+
+/// Whether `meta` is `me`'s and writable, besides by `me`, only by a group
+/// whose one member `me` is: the private group `useradd` makes for every
+/// account, which `umask 002` setups hand down to every folder (sshd's
+/// `StrictModes` allows it on Debian too, [`strict`]).
+///
+/// [`strict`]: super::remote::strict
+#[cfg(unix)]
+fn own_group_only(meta: &std::fs::Metadata, me: libc::uid_t) -> bool {
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	{
+		meta.uid() == me && super::remote::strict::foreign_writers(meta, me).is_none()
+	}
+	#[cfg(any(target_os = "ios", target_os = "android"))]
+	{
+		let _ = (meta, me);
+		false
+	}
 }
 
 /// Whether a connection from `peer` may talk to a daemon run by `me`: the

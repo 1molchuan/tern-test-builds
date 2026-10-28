@@ -217,6 +217,7 @@ fn read_modes(r: &mut Reader<'_>) -> Result<Modes, Corrupt> {
 		termios_signals,
 		decsace,
 		modify_other_keys: 0,
+		win32_input: false,
 	})
 }
 

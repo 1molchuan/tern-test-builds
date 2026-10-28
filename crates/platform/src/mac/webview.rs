@@ -10,7 +10,8 @@
 //! either goes. The web view itself ([`WebView`], a `WKWebView` subclass)
 //! reports becoming and resigning first responder. Everything reaches the
 //! view's app as [`Event::WebView`]. A page asking for a new window opens
-//! nothing here: the request is reported ([`WebViewEvent::NewWindow`]).
+//! nothing here: the request is reported ([`WebViewEvent::NewWindow`]). A
+//! page's file chooser shows as an open panel sheet on the window.
 //!
 //! Focus: only a click into the view (`AppKit` routes it) or the app
 //! ([`crate::Host::focus_webview`]) makes it first responder. A page focusing
@@ -51,7 +52,7 @@ use std::{
 	sync::LazyLock,
 };
 
-use block2::RcBlock;
+use block2::{DynBlock, RcBlock};
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier, MainThreadBound};
 use objc2::{
 	DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -59,18 +60,21 @@ use objc2::{
 	runtime::{AnyObject, NSObject, ProtocolObject},
 	sel,
 };
-use objc2_app_kit::{NSApplication, NSEvent, NSEventType, NSImage, NSResponder, NSView};
+use objc2_app_kit::{
+	NSApplication, NSEvent, NSEventType, NSImage, NSModalResponse, NSModalResponseOK, NSOpenPanel,
+	NSResponder, NSView,
+};
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
-	NSBundle, NSComparisonResult, NSError, NSKeyValueObservingOptions,
+	NSArray, NSBundle, NSComparisonResult, NSError, NSKeyValueObservingOptions,
 	NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint, NSProcessInfo, NSRect,
 	NSSize, NSString, NSURL, NSURLRequest,
 };
 use objc2_quartz_core::{CACornerMask, CAShapeLayer, CATransaction, CATransform3DIdentity};
 use objc2_web_kit::{
-	WKContentWorld, WKNavigation, WKNavigationAction, WKNavigationDelegate, WKSnapshotConfiguration,
-	WKUIDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration,
-	WKWindowFeatures,
+	WKContentWorld, WKFrameInfo, WKNavigation, WKNavigationAction, WKNavigationDelegate,
+	WKOpenPanelParameters, WKSnapshotConfiguration, WKUIDelegate, WKUserScript,
+	WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWindowFeatures,
 };
 
 use super::{view::StencilView, webcall::Driver, webinput, webstore};
@@ -301,8 +305,54 @@ define_class!(
 			self.ivars().target.new_window(action);
 			None
 		}
+
+		#[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+		fn open_panel(
+			&self,
+			web: &WKWebView,
+			parameters: &WKOpenPanelParameters,
+			_frame: &WKFrameInfo,
+			done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+		) {
+			choose_files(web, parameters, done);
+		}
 	}
 );
+
+/// Shows a page's file chooser (`<input type="file">`, which `WebKit` leaves
+/// to its UI delegate) as an open panel sheet on `web`'s window; `done` gets
+/// the chosen files, or none when it is cancelled.
+fn choose_files(
+	web: &WKWebView,
+	parameters: &WKOpenPanelParameters,
+	done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
+) {
+	let Some(window) = web.window() else {
+		tracing::debug!("file chooser without a window");
+		done.call((std::ptr::null_mut(),));
+		return;
+	};
+	let panel = NSOpenPanel::openPanel(web.mtm());
+	// SAFETY: plain property reads.
+	let (multiple, directories) =
+		unsafe { (parameters.allowsMultipleSelection(), parameters.allowsDirectories()) };
+	panel.setCanChooseFiles(true);
+	panel.setCanChooseDirectories(directories);
+	panel.setAllowsMultipleSelection(multiple);
+	let done = done.copy();
+	// Taken by the handler: breaks the panel → handler → panel cycle.
+	let held = Cell::new(Some(panel.clone()));
+	let handler = RcBlock::new(move |response: NSModalResponse| {
+		let Some(panel) = held.take() else { return };
+		if response == NSModalResponseOK {
+			let urls = panel.URLs();
+			done.call((Retained::as_ptr(&urls).cast_mut(),));
+		} else {
+			done.call((std::ptr::null_mut(),));
+		}
+	});
+	panel.beginSheetModalForWindow_completionHandler(&window, &handler);
+}
 
 impl Watcher {
 	/// A watcher reporting `web`'s changes to `target`, installed as its

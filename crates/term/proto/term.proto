@@ -156,6 +156,9 @@ message Modes {
   bool decsace = 21;
   // xterm modifyOtherKeys level (`CSI > 4 ; Pv m`): 0, 1 or 2.
   uint32 modify_other_keys = 22;
+  // ?9001, win32-input-mode: a Windows `ConPTY` runs between the program
+  // and the screen.
+  bool win32_input = 23;
 }
 
 // A screen without its scrollback (`Screen::save`).

@@ -3,7 +3,7 @@
 use mlua::{Table, UserData, UserDataMethods, Value};
 use stencil_plugins::api::json;
 
-use super::{Shared, app_id, borrow, lua_id};
+use super::{Shared, app_id, borrow, lua_id, resolve_spec};
 use crate::view::{Tern, read::Caps, screen};
 
 /// Scoped screen-sharing controls.
@@ -20,7 +20,7 @@ fn pane(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		{
 			Some(app_id(id as i64))
 		},
-		Value::String(spec) => app.session.resolve(&spec.to_str()?),
+		Value::String(spec) => resolve_spec(&app.session, &spec.to_str()?),
 		_ => None,
 	};
 	id.filter(|id| app.session.pane(*id).is_some_and(|p| p.screen().is_some()))

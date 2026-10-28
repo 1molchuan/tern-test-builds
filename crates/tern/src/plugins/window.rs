@@ -49,9 +49,11 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 12] = [
+const EVENTS: [&str; 14] = [
 	"window_start",
 	"canvas_action",
+	"budget",
+	"agent_state",
 	"focus",
 	"pane_created",
 	"pane_closed",
@@ -116,6 +118,13 @@ pub struct Window {
 	statuses:     RefCell<HashMap<PaneInput, Vec<Segment>>>,
 	/// Formatter failures waiting to be toasted ([`poll`]).
 	failures:     RefCell<Vec<Toast>>,
+	/// Each agent's state at the last look, while a plugin listens to
+	/// `agent_state` ([`agent_states`]).
+	agents:       Option<HashMap<u64, &'static str>>,
+	/// When agents' states were last looked at.
+	agents_at:    Option<Instant>,
+	/// A look put off to then (the last was too recent).
+	agents_due:   Option<Instant>,
 }
 
 /// One loaded plugin's window half.
@@ -201,10 +210,16 @@ impl Window {
 		&self.commands
 	}
 
-	/// This window's local plugins with their status (Preferences ›
-	/// Plugins).
+	/// This window's local plugins with their status and the window hooks
+	/// paused now (Preferences › Plugins).
 	pub fn loaded(&self) -> Vec<Entry> {
-		self.entries.clone()
+		let mut entries = self.entries.clone();
+		for entry in &mut entries {
+			if let Some(p) = self.plugins.iter().find(|p| p.vm.id() == entry.id) {
+				entry.paused = p.vm.paused();
+			}
+		}
+		entries
 	}
 
 	/// Plugins directory entries that are not usable plugins, and why.
@@ -354,11 +369,14 @@ impl Def {
 }
 
 impl WindowPlugin {
-	/// Runs `package`'s window entry `entry` in a fresh VM.
+	/// Runs `package`'s window entry `entry` in a fresh VM of the window
+	/// with key `key` (`TERN_WINDOW_KEY` for its processes; each call with
+	/// a `cx` sets it again, [`cx::scoped`]).
 	fn start(
 		package: &Package,
 		entry: &str,
 		paths: &Paths,
+		key: &str,
 		wake: stencil_thread::Wake,
 	) -> Result<Self, String> {
 		let vm = Vm::new(Setup {
@@ -368,6 +386,7 @@ impl WindowPlugin {
 			data:    package.data_dir(paths),
 			wake:    wake.clone(),
 		})?;
+		Vm::set_process_env(vm.lua(), crate::daemon::identity::WINDOW_KEY_ENV, key);
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
 		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;
@@ -575,7 +594,7 @@ fn cached<K: Hash + Eq + Clone, V: Clone>(
 /// its trip was toasted).
 fn toast(plugin: &WindowPlugin, failure: &Failure) -> Option<Toast> {
 	if failure.disabled {
-		tracing::debug!(plugin = plugin.vm.id(), hook = failure.hook, "disabled plugin hook skipped");
+		tracing::debug!(plugin = plugin.vm.id(), hook = failure.hook, "paused plugin hook skipped");
 		return None;
 	}
 	tracing::warn!(plugin = plugin.vm.id(), hook = failure.hook, error = %failure.message, "plugin handler failed");
@@ -724,8 +743,107 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("pane", lua_id(*pane))?;
 			t.set("result", end.name())?;
 		},
+		Event::AgentState { pane, old, new } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("old", *old)?;
+			t.set("new", *new)?;
+		},
 	}
 	Ok(t)
+}
+
+/// A `budget` event's payload: a hook paused (with its budget and the
+/// pause, in ms) or resumed.
+fn budget_table(lua: &Lua, notice: &vm::Notice) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	let ms = |d: u128| u64::try_from(d).unwrap_or(u64::MAX);
+	match notice {
+		vm::Notice::Paused { hook, ms: budget, paused_for } => {
+			t.set("hook", hook.as_str())?;
+			t.set("state", "paused")?;
+			t.set("ms", ms(*budget))?;
+			t.set("paused_ms", ms(paused_for.as_millis()))?;
+		},
+		vm::Notice::Resumed { hook } => {
+			t.set("hook", hook.as_str())?;
+			t.set("state", "resumed")?;
+		},
+	}
+	Ok(t)
+}
+
+/// Hands plugin `p`'s `tern.on("budget")` handlers its hooks that paused
+/// or resumed since the last look (the VM logged each).
+fn budget_events(p: &WindowPlugin, app: &mut Tern) {
+	let notices = p.vm.notices();
+	if notices.is_empty() {
+		return;
+	}
+	let funcs: Vec<Function> = p
+		.handlers
+		.borrow()
+		.events
+		.iter()
+		.filter(|(e, _)| e == "budget")
+		.map(|(_, f)| f.clone())
+		.collect();
+	for notice in &notices {
+		for func in &funcs {
+			let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+				Ok(MultiValue::from_vec(vec![Value::Table(budget_table(lua, notice)?)]))
+			};
+			invoke(p, app, "budget", CALL, func, args, |_| Ok(()));
+		}
+	}
+}
+
+/// How often agents' states are compared at most ([`agent_states`]).
+const AGENT_LOOK: Duration = Duration::from_millis(250);
+
+/// Adds an `agent_state` event to `events` for every agent whose state
+/// (`cx.agents:list()`'s) changed since the last look, while a plugin
+/// listens; looks at most every [`AGENT_LOOK`].
+fn agent_states(app: &mut Tern, events: &mut Vec<Event>) {
+	let listens = app.plugins.plugins.iter().any(|p| {
+		p.handlers
+			.borrow()
+			.events
+			.iter()
+			.any(|(e, _)| e == "agent_state")
+	});
+	let w = &mut app.plugins;
+	if !listens {
+		w.agents = None;
+		w.agents_due = None;
+		return;
+	}
+	let now = Instant::now();
+	if w.agents_at.is_some_and(|at| now < at + AGENT_LOOK) {
+		w.agents_due = w.agents_at.map(|at| at + AGENT_LOOK);
+		return;
+	}
+	w.agents_at = Some(now);
+	w.agents_due = None;
+	let states: HashMap<u64, &'static str> =
+		super::ops::agents::agents(&app.session, super::ops::agents::AgentScope {
+			all_sessions: true,
+		})
+		.map(|pane| (pane.id, cx::agents::state(pane)))
+		.collect();
+	// The first look only learns the states.
+	if let Some(before) = &app.plugins.agents {
+		let mut changed: Vec<Event> = states
+			.iter()
+			.filter(|&(pane, new)| before.get(pane) != Some(new))
+			.map(|(&pane, &new)| Event::AgentState { pane, old: before.get(&pane).copied(), new })
+			.collect();
+		changed.sort_by_key(|e| match e {
+			Event::AgentState { pane, .. } => *pane,
+			_ => 0,
+		});
+		events.extend(changed);
+	}
+	app.plugins.agents = Some(states);
 }
 
 /// Runs `f` with the runtime out of `app` (re-entered hook paths find no
@@ -893,22 +1011,50 @@ fn start(
 	let vm_wake = stencil_thread::Wake::Later(window.wake.clone());
 	let mut toasts = Vec::new();
 	for package in &installed.packages {
-		let id = package.id();
-		if !switches.allows(id) {
-			window.entries.push(package.entry(Status::Disabled));
-			continue;
-		}
-		if !package.css.is_empty() {
-			install_sheet(
-				&mut app.ui,
-				&mut window.sheets,
-				&format!("plugin:local:{id}:styles"),
-				&super::css::resolve_urls(&package.css, id, Some(&package.dir)),
-			);
-		}
-		let status = match package.manifest.window.as_deref() {
-			None => Status::Ready,
-			Some(entry) => match WindowPlugin::start(package, entry, &paths, vm_wake.clone()) {
+		start_package(app, &mut window, package, &paths, &switches, &vm_wake, &mut toasts);
+	}
+	if window.failed != prior {
+		app.session.toasts.extend(toasts);
+	}
+	tracing::debug!(count = window.plugins.len(), "plugin window halves loaded");
+	window.problems.clone_from(&installed.problems);
+	if !app.session.ephemeral() {
+		window.watcher = Some(Watcher::new(&paths.plugins, &installed, vm_wake));
+	}
+	window.rebuild();
+	window
+}
+
+/// Loads `package` into `window` when `switches` allow it: its styles and
+/// its window entry, run in a fresh VM. A failure to load is logged, kept
+/// in `window.failed` and queued in `toasts`.
+fn start_package(
+	app: &mut Tern,
+	window: &mut Window,
+	package: &Package,
+	paths: &Paths,
+	switches: &manifest::Switches,
+	vm_wake: &stencil_thread::Wake,
+	toasts: &mut Vec<Toast>,
+) {
+	let id = package.id();
+	if !switches.allows(id) {
+		window.entries.push(package.entry(Status::Disabled));
+		return;
+	}
+	if !package.css.is_empty() {
+		install_sheet(
+			&mut app.ui,
+			&mut window.sheets,
+			&format!("plugin:local:{id}:styles"),
+			&super::css::resolve_urls(&package.css, id, Some(&package.dir)),
+		);
+	}
+	let status = match package.manifest.window.as_deref() {
+		None => Status::Ready,
+		Some(entry) => {
+			match WindowPlugin::start(package, entry, paths, app.session.window_key(), vm_wake.clone())
+			{
 				Ok(plugin) => {
 					window.plugins.push(plugin);
 					Status::Ready
@@ -925,20 +1071,58 @@ fn start(
 					window.failed.push((id.to_owned(), error.clone()));
 					Status::Failed(error)
 				},
-			},
-		};
-		window.entries.push(package.entry(status));
+			}
+		},
+	};
+	window.entries.push(package.entry(status));
+}
+
+/// Reloads plugin `id` alone.
+///
+/// Drops and recreates plugin `id`'s VM, sheets and registrations only
+/// (`tern plugin reload <id>`); the other plugins keep running as they
+/// are. Its `window_start` handlers don't run again, as with [`reload`];
+/// asked during a plugin call, every plugin reloads once the call returns.
+pub fn reload_one(app: &mut Tern, id: &str) {
+	if !app.plugins.live {
+		app.plugins.reload_asked = true;
+		return;
 	}
-	if window.failed != prior {
+	let _span = tracing::debug_span!("plugins_window_reload_one", plugin = id).entered();
+	let mut window = std::mem::take(&mut app.plugins);
+	if let Some(at) = window.plugins.iter().position(|p| p.vm.id() == id) {
+		let old = window.plugins.remove(at);
+		// Its unanswered Carly exports fail before its VM goes.
+		carly::reload(&Window { plugins: vec![old], ..Window::default() });
+	}
+	let prefix = format!("plugin:local:{id}:");
+	for name in window.sheets.iter().filter(|s| s.starts_with(&prefix)) {
+		app.ui.remove_sheet(name);
+	}
+	window.sheets.retain(|s| !s.starts_with(&prefix));
+	window.entries.retain(|e| e.id != id);
+	let failed_before = window.failed.iter().find(|(f, _)| f == id).cloned();
+	window.failed.retain(|(f, _)| f != id);
+	let mut toasts = Vec::new();
+	if let Some(paths) = super::paths() {
+		let switches = super::switches_for(&app.session);
+		let installed = manifest::load(&paths.plugins);
+		if let Some(package) = installed.packages.iter().find(|p| p.id() == id) {
+			let vm_wake = stencil_thread::Wake::Later(window.wake.clone());
+			start_package(app, &mut window, package, &paths, &switches, &vm_wake, &mut toasts);
+		}
+	}
+	window.entries.sort_by(|a, b| a.id.cmp(&b.id));
+	window.plugins.sort_by(|a, b| a.vm.id().cmp(b.vm.id()));
+	// The same failure as before is not toasted again.
+	if window.failed.iter().find(|(f, _)| f == id) != failed_before.as_ref() {
 		app.session.toasts.extend(toasts);
 	}
-	tracing::debug!(count = window.plugins.len(), "plugin window halves loaded");
-	window.problems.clone_from(&installed.problems);
-	if !app.session.ephemeral() {
-		window.watcher = Some(Watcher::new(&paths.plugins, &installed, vm_wake));
-	}
 	window.rebuild();
-	window
+	app.plugins = window;
+	settle(app);
+	crate::view::keys::apply(app);
+	app.render();
 }
 
 /// Gives the plugins the window's wake (timers, processes and the
@@ -1216,7 +1400,8 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		reload(app);
 	}
 	let failures = app.plugins.failures.take();
-	let events = std::mem::take(&mut app.session.plugin_events);
+	let mut events = std::mem::take(&mut app.session.plugin_events);
+	agent_states(app, &mut events);
 	crate::view::carly::tasks::events(app, &events);
 	if !app.plugins.plugins.is_empty() {
 		with(app, true, |w, app| {
@@ -1245,6 +1430,9 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 					invoke(p, app, hook, CALL, &func, |_| Ok(MultiValue::from_vec(args)), |_| Ok(()));
 				}
 			}
+			for p in &w.plugins {
+				budget_events(p, app);
+			}
 		});
 	}
 	for (pane, event, canvas) in app.session.take_canvas_actions() {
@@ -1259,6 +1447,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 		.plugins
 		.iter()
 		.filter_map(|p| p.vm.next_deadline())
+		.chain(app.plugins.agents_due)
 		.min();
 	#[cfg(not(any(target_os = "ios", target_os = "android")))]
 	let deadline = deadline

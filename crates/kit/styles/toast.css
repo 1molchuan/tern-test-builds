@@ -78,3 +78,35 @@
 		}
 	}
 }
+/* a phone-narrow window: the title over the detail, both wrapping, the detail
+   in the body face (in one row a long detail squeezed the title into a column
+   and ended in an ellipsis) */
+@media (max-width: 600px) {
+	.toast {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		align-items: start;
+		gap: 2px 10px;
+		> span {
+			grid-column: 2;
+		}
+		> span:not(.mono) {
+			font-weight: 500;
+			text-wrap: balance;
+		}
+		.mono {
+			max-width: none;
+			overflow: visible;
+			white-space: normal;
+			font-family: inherit;
+			font-size: 13px;
+			line-height: 18px;
+			color: var(--t2);
+		}
+		.toast-act {
+			grid-column: 2;
+			justify-self: start;
+			margin: 6px 0 0;
+		}
+	}
+}

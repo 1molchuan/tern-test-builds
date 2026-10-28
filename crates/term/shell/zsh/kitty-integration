@@ -188,8 +188,11 @@ _ksi_hints() {
 				[[ $w[1] == -[Cc] ]] && shift w
 				shift w
 			done
-			[[ $w[1] == (log|show|diff|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree) ]] &&
+			if [[ $w[1] == diff ]]; then
+				_ksi_ext_diff $w[2,-1] || reply=(GIT_PAGER cat)
+			elif [[ $w[1] == (log|show|branch|tag|stash|reflog|blame|shortlog|grep|ls-files|ls-tree) ]]; then
 				reply=(GIT_PAGER cat)
+			fi
 			;;
 		gh) reply=(GH_PAGER cat) ;;
 		man) reply=(MANPAGER cat) ;;
@@ -203,6 +206,15 @@ _ksi_hints() {
 				reply=(BUILDKIT_PROGRESS plain)
 			;;
 	esac
+}
+
+# Whether `git diff` with arguments `$@` runs an external diff tool
+# (`GIT_EXTERNAL_DIFF` or `diff.external`, as difftastic is set up): no lens
+# reads what it prints, so git's pager stays.
+_ksi_ext_diff() {
+	(( ${@[(Ie)--no-ext-diff]} )) && return 1
+	[[ -n ${GIT_EXTERNAL_DIFF-} ]] && return 0
+	[[ -n $('command' 'git' config --get diff.external 2>/dev/null) ]]
 }
 
 # Exports the hints for command line `$1`, remembering what they replace.

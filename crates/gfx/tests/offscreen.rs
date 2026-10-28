@@ -591,8 +591,13 @@ fn translucent_backdrop_replaces_the_unfiltered_content_under_it() {
 	assert_eq!(img.pixel(95, 20).0[3], 255, "the line above the glass");
 	let under = img.pixel(95, 100).0[3];
 	assert!(under > 0 && under < 80, "only the blurred line under the glass, got alpha {under}");
-	let half = render(&scene(0.5), 200, 200, Rgba::TRANSPARENT).pixel(95, 100).0[3];
-	assert!((115..=170).contains(&half), "half the line under a half-opaque glass, got alpha {half}");
+	let half = render(&scene(0.5), 200, 200, Rgba::TRANSPARENT)
+		.pixel(95, 100)
+		.0[3];
+	assert!(
+		(115..=170).contains(&half),
+		"half the line under a half-opaque glass, got alpha {half}"
+	);
 }
 
 /// Glyph `k` is a 6x6 A8 bitmap with a pattern unique to `k + .0` (the

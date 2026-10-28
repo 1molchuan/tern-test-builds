@@ -14,5 +14,9 @@ stencil-platform.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# `env::pane`: the user's environment as the registry has it now.
+windows-sys = { workspace = true, features = ["Win32_System_Environment"] }
+
 [lints]
 workspace = true
