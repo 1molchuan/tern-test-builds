@@ -338,6 +338,14 @@ impl Atlas {
 		}
 	}
 
+	/// Texel bytes of both texture arrays.
+	pub fn bytes(&self) -> u64 {
+		[&self.mono, &self.color]
+			.iter()
+			.map(|s| u64::from(s.edge).pow(2) * s.pages.len() as u64 * u64::from(s.bpp))
+			.sum()
+	}
+
 	/// Forgets every glyph (a new key space, e.g. a new font system).
 	pub fn clear(&mut self) {
 		tracing::debug!(glyphs = self.glyphs.len(), "clearing the glyph atlas");

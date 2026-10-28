@@ -692,6 +692,18 @@ impl Document {
 		self.fragment_root(node, on.then_some(true));
 	}
 
+	/// Every fragment root with the renderer canvas id it records for and
+	/// whether it is windowed: diagnostics name a canvas by its element.
+	pub fn fragment_roots(&self) -> Vec<(NodeId, gfx::FragmentId, bool)> {
+		self
+			.paint
+			.fragments
+			.borrow()
+			.iter()
+			.map(|(&node, state)| (node, state.id, state.windowed))
+			.collect()
+	}
+
 	/// Makes `node` a fragment root, windowed or not (`Some`), or paints it
 	/// inline again (`None`).
 	fn fragment_root(&mut self, node: NodeId, mode: Option<bool>) {

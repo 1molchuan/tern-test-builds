@@ -1829,8 +1829,12 @@ impl<A: App> Session<A> {
 
 	/// `stats`: clocks, frame count, the target document's size, viewport,
 	/// pointer, cursor, what keeps frames coming, its drag out of the window,
-	/// its web views, phase timings.
+	/// its web views, phase timings, its renderer's GPU memory.
 	fn stats(&mut self) -> Value {
+		let gpu = {
+			let (pane, slot, gpu) = self.parts(self.target);
+			control::gpu_json(gpu, &slot.renderer, pane.doc())
+		};
 		let slot = &self.slots[self.target];
 		let (name, viewport, pointer) = (slot.name, slot.viewport, slot.pointer);
 		let frozen = self.frozen || (self.target == 0 && self.main_clock.frozen());
@@ -1854,6 +1858,7 @@ impl<A: App> Session<A> {
 			"drag": control::drag_json(doc),
 			"webviews": dump::webviews_json(doc),
 			"ms": { "update": timings.update, "render": timings.render },
+			"gpu": gpu,
 		})
 	}
 }

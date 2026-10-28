@@ -214,7 +214,8 @@ const CONTROL: &[(&str, &str)] = &[
 	("state", "the app's own state JSON"),
 	(
 		"stats",
-		"clocks, frames, document size, viewport, pointer, cursor and what keeps frames coming",
+		"clocks, frames, document size, viewport, pointer, cursor, what keeps frames coming and the \
+		 renderer's GPU memory (`gpu`, bytes, the largest fragment canvases by element)",
 	),
 	("layers", "the last frame's compositing layers in paint order"),
 	(

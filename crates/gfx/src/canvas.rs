@@ -70,12 +70,13 @@ use stencil_color::Rgba;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use web_time::Instant;
-use wgpu::util::StagingBelt;
 
 use crate::{
 	Gpu,
 	atlas::PageSet,
+	belt::Belt,
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
+	memory::{CanvasMemory, FragmentMemory},
 	renderer::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared,
 		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
@@ -84,8 +85,6 @@ use crate::{
 	timing::Stamp,
 };
 
-/// Staging belt chunk size: a typical frame's uploads share one chunk.
-const BELT_CHUNK: u64 = 1 << 20;
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).
 const MAX_DEPTH: usize = 16;
@@ -234,6 +233,11 @@ impl FrameBuf {
 			vec![create(caps.iter().sum())]
 		};
 		Self { raws, caps, split }
+	}
+
+	/// Bytes of its buffers.
+	fn bytes(&self) -> u64 {
+		self.raws.iter().map(wgpu::Buffer::size).sum()
 	}
 
 	/// The buffer holding `region`.
@@ -434,8 +438,11 @@ pub struct Canvas {
 	pub(crate) backdrop_atlases: FxHashMap<u64, BackdropAtlas>,
 	/// Next backdrop atlas id.
 	pub(crate) next_atlas: u64,
-	/// Reused, mapped staging memory for each plan's buffer uploads.
-	belt: StagingBelt,
+	/// Reused, mapped staging memory for each plan's buffer uploads, let go
+	/// of [`POOL_FRAMES`] after the last ([`Self::age_pool`]).
+	belt: Belt,
+	/// Frame of the last upload.
+	uploaded: u64,
 	/// This plan's instances, data and uniforms on the GPU.
 	frame_buf: FrameBuf,
 	main_bind: wgpu::BindGroup,
@@ -665,6 +672,11 @@ impl Recycler {
 		}
 	}
 
+	/// Texel bytes of the free targets kept.
+	pub(crate) fn bytes(&self) -> u64 {
+		self.0.lock().bytes
+	}
+
 	/// Free targets kept.
 	#[cfg(test)]
 	fn len(&self) -> usize {
@@ -717,7 +729,8 @@ impl Canvas {
 			backdrops: FxHashMap::default(),
 			backdrop_atlases: FxHashMap::default(),
 			next_atlas: 0,
-			belt: StagingBelt::new(device.clone(), BELT_CHUNK),
+			belt: Belt::new(device.clone()),
+			uploaded: 0,
 			frame_buf,
 			main_bind,
 			main_atlas,
@@ -1154,7 +1167,8 @@ impl Canvas {
 		encoder: &mut wgpu::CommandEncoder,
 	) {
 		self.stage(sh, device, encoder);
-		self.belt.finish_and_recall_on_submit(encoder);
+		self.belt.finish(encoder);
+		self.uploaded = sh.frame;
 	}
 
 	/// Whether [`Self::encode`] records nothing for this plan: no model or
@@ -1246,7 +1260,7 @@ impl Canvas {
 				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
 					continue;
 				};
-				let mut view = self.belt.write_buffer(encoder, buf.buffer(region), 0, size);
+				let mut view = self.belt.write(encoder, buf.buffer(region), size);
 				write(&mut view, region, 0);
 			}
 			return;
@@ -1257,9 +1271,7 @@ impl Canvas {
 		let Some(size) = wgpu::BufferSize::new(end) else {
 			return;
 		};
-		let mut view = self
-			.belt
-			.write_buffer(encoder, buf.buffer(Region::Globals), 0, size);
+		let mut view = self.belt.write(encoder, buf.buffer(Region::Globals), size);
 		for region in regions {
 			write(&mut view, region, buf.offset(region) as usize);
 		}
@@ -1604,9 +1616,13 @@ impl Canvas {
 	/// Between frames (for a canvas that did not plan in `frame`, or from
 	/// [`Self::end_frame`]): hands the free pool targets idle for
 	/// [`POOL_FRAMES`] or more and the frame targets replaced this frame to
-	/// `recycler`, where any canvas can take them. Caches and the frame
-	/// target stay.
+	/// `recycler`, where any canvas can take them, and lets go of the
+	/// staging memory once [`POOL_FRAMES`] passed without an upload. Caches
+	/// and the frame target stay.
 	pub(crate) fn age_pool(&mut self, recycler: &Recycler, frame: u64) {
+		if frame.saturating_sub(self.uploaded) >= POOL_FRAMES {
+			self.belt.trim();
+		}
 		let idle = |t: &Target| !t.busy && frame.saturating_sub(t.used) >= POOL_FRAMES;
 		recycler.put(
 			self
@@ -1632,6 +1648,7 @@ impl Canvas {
 		);
 		self.backdrops.clear();
 		self.shadows.clear();
+		self.belt.trim();
 		self.tiles.clear();
 		self.full_redraw = true;
 	}
@@ -1639,15 +1656,31 @@ impl Canvas {
 	/// Texel bytes of the textures this canvas holds: its frame, pool,
 	/// layer cache, backdrop atlases and multisampled shadows.
 	pub(crate) fn resident_bytes(&self) -> u64 {
-		let targets = self
-			.frame_target
-			.iter()
-			.map(|(t, _)| t)
-			.chain(&self.retired)
-			.chain(self.pool.iter().flatten())
-			.chain(self.cache.values().map(|e| &e.target))
-			.chain(self.backdrop_atlases.values().map(|a| &a.target));
-		targets.map(Target::bytes).sum::<u64>() + self.shadows.iter().map(|s| s.bytes).sum::<u64>()
+		let m = self.memory();
+		m.frames + m.pool + m.cache + m.backdrops + m.msaa
+	}
+
+	/// The GPU memory it holds, by role ([`crate::Renderer::memory`]).
+	pub(crate) fn memory(&self) -> CanvasMemory {
+		fn sum<'a>(targets: impl Iterator<Item = &'a Target>) -> u64 {
+			targets.map(Target::bytes).sum()
+		}
+		CanvasMemory {
+			count:      1,
+			frames:     sum(
+				self
+					.frame_target
+					.iter()
+					.map(|(t, _)| t)
+					.chain(&self.retired),
+			),
+			pool:       sum(self.pool.iter().flatten()),
+			cache:      sum(self.cache.values().map(|e| &e.target)),
+			backdrops:  sum(self.backdrop_atlases.values().map(|a| &a.target)),
+			msaa:       self.shadows.iter().map(|s| s.bytes).sum(),
+			frame_data: self.frame_buf.bytes(),
+			staging:    self.belt.bytes(),
+		}
 	}
 }
 
@@ -2721,6 +2754,28 @@ impl Fragments {
 		if newer {
 			self.newest.insert(fragment.id, Arc::clone(fragment));
 		}
+	}
+
+	/// What the canvases hold, those the last window frame drew and the
+	/// others, and each canvas, most first.
+	pub(crate) fn memory(&self) -> (CanvasMemory, CanvasMemory, Vec<FragmentMemory>) {
+		let (mut shown, mut hidden) = (CanvasMemory::default(), CanvasMemory::default());
+		let mut each: Vec<FragmentMemory> = self
+			.map
+			.iter()
+			.map(|(&id, f)| {
+				let bytes = f.canvas.memory();
+				if f.on_screen { &mut shown } else { &mut hidden }.add(&bytes);
+				FragmentMemory { id, px: f.px, scale: f.scale, on_screen: f.on_screen, bytes }
+			})
+			.collect();
+		each.sort_unstable_by(|a, b| {
+			b.bytes
+				.total()
+				.cmp(&a.bytes.total())
+				.then(a.id.get().cmp(&b.id.get()))
+		});
+		(shown, hidden, each)
 	}
 
 	/// Between frames, drops fragment `id`'s canvas, its targets handed to

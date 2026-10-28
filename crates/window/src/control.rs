@@ -856,6 +856,68 @@ pub fn animating_json(doc: &stencil_ui::Document, next_timer: Option<f64>, now: 
 	})
 }
 
+/// The fragment canvases [`gpu_json`] lists.
+const GPU_LARGEST: usize = 24;
+
+/// The GPU memory a window's renderer holds (`stats`' `gpu`), in bytes.
+///
+/// The device's own total (Metal), what the renderer counts of it by kind,
+/// and the fragment canvases holding the most with the element each draws
+/// (`null` for a recording no element records, such as a tab still).
+pub fn gpu_json(
+	gpu: &stencil_ui::gfx::Gpu,
+	renderer: &stencil_ui::gfx::Renderer,
+	doc: &stencil_ui::Document,
+) -> Value {
+	use stencil_ui::gfx::CanvasMemory;
+	let canvases = |m: &CanvasMemory| {
+		json!({
+			"count": m.count,
+			"total": m.total(),
+			"frames": m.frames,
+			"pool": m.pool,
+			"cache": m.cache,
+			"backdrops": m.backdrops,
+			"msaa": m.msaa,
+			"frameData": m.frame_data,
+			"staging": m.staging,
+		})
+	};
+	let memory = renderer.memory(GPU_LARGEST);
+	let roots = doc.fragment_roots();
+	let largest: Vec<Value> = memory
+		.largest
+		.iter()
+		.map(|f| {
+			let root = roots.iter().find(|(_, id, _)| *id == f.id);
+			let mut entry = canvases(&f.bytes);
+			entry["px"] = json!(f.px);
+			entry["scale"] = json!(f.scale);
+			entry["onScreen"] = json!(f.on_screen);
+			entry["windowed"] = json!(root.map(|r| r.2));
+			entry["node"] = json!(
+				root
+					.filter(|(node, ..)| doc.contains(*node))
+					.map(|(node, ..)| crate::dump::paths(doc, *node).0)
+			);
+			entry
+		})
+		.collect();
+	json!({
+		"allocated": gpu.allocated(),
+		"counted": memory.total(),
+		"root": canvases(&memory.root),
+		"scratch": canvases(&memory.scratch),
+		"shown": canvases(&memory.shown),
+		"hidden": canvases(&memory.hidden),
+		"recycler": memory.recycler,
+		"glyphs": memory.glyphs,
+		"images": memory.images,
+		"freeImages": memory.free_images,
+		"largest": largest,
+	})
+}
+
 /// The document's drag out of the window
 /// ([`Document::start_drag`](stencil_ui::Document::start_drag)) until it
 /// ends, `null` without one.

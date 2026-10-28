@@ -1590,6 +1590,29 @@ impl Renderer {
 		self.fragments.trim(&self.sh, web_time::Instant::now())
 	}
 
+	/// The GPU memory this renderer holds, by what holds it, with the
+	/// `largest` fragment canvases holding the most.
+	#[must_use]
+	pub fn memory(&self, largest: usize) -> crate::Memory {
+		let mut scratch = crate::CanvasMemory::default();
+		for s in &self.scratch {
+			scratch.add(&s.canvas.memory());
+		}
+		let (shown, hidden, mut each) = self.fragments.memory();
+		each.truncate(largest);
+		crate::Memory {
+			root: self.root.memory(),
+			scratch,
+			shown,
+			hidden,
+			recycler: self.sh.recycler.bytes(),
+			glyphs: self.sh.atlas.bytes(),
+			images: self.sh.images.values().map(ImageEntry::bytes).sum(),
+			free_images: self.sh.free_images.bytes,
+			largest: each,
+		}
+	}
+
 	/// Renders `scene` at `scale` device px per logical px and presents it,
 	/// unless the surface has nothing to present into ([`Presented`]).
 	pub fn render(

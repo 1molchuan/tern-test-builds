@@ -166,7 +166,7 @@ export function commands(z: Zod): Command[] {
       bare(
          'stats',
          'read',
-         'Clocks, frames, document size, viewport and scale, pointer, resolved cursor, what keeps frames coming (animations, caret, next timer) and any drag out of the window.'
+         'Clocks, frames, document size, viewport and scale, pointer, resolved cursor, what keeps frames coming (animations, caret, next timer), any drag out of the window and the renderer GPU memory (`gpu`: bytes by kind, the largest fragment canvases by element).'
       ),
       bare('layers', 'read', "The last frame's compositing layers in paint order: depth, bounds, opacity, clip, mask, filters."),
       bare(

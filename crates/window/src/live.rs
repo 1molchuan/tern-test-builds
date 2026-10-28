@@ -1248,8 +1248,8 @@ impl<D: crate::Doc> DocWindow<D> {
 	}
 
 	/// `stats`: clocks, frames, document size, viewport, pointer, cursor,
-	/// what keeps frames coming, the drag out of the window and the web
-	/// views.
+	/// what keeps frames coming, the drag out of the window, the web views
+	/// and the renderer's GPU memory.
 	fn stats(&mut self) -> Value {
 		let (now, doc_now, frozen, frames) =
 			(self.now, self.doc_now(), self.timeline.frozen(), self.perf.frames());
@@ -1280,6 +1280,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				"commitFrame": e.commit_at,
 				"presentFrame": e.present_at,
 			},
+			"gpu": control::gpu_json(&self.gpu, &self.renderer, doc),
 		})
 	}
 }

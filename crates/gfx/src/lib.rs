@@ -19,6 +19,7 @@
 #![recursion_limit = "256"]
 
 mod atlas;
+mod belt;
 mod bins;
 mod canvas;
 mod damage;
@@ -26,6 +27,7 @@ mod gpu_types;
 mod image;
 mod limits;
 pub mod melt;
+mod memory;
 mod model;
 mod model_render;
 mod options;
@@ -41,6 +43,7 @@ mod turbulence_render;
 
 pub use atlas::AtlasGeometry;
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
+pub use memory::{CanvasMemory, FragmentMemory, Memory};
 pub use model::{
 	MAX_MODEL_LIGHTS, Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight,
 	ModelLightKind, ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot,
@@ -962,6 +965,27 @@ impl Gpu {
 			return wgpu::hal::metal::command_buffer_hangs();
 		}
 		0
+	}
+
+	/// Bytes of GPU memory the device holds for this process (Metal's
+	/// `currentAllocatedSize`: every buffer and texture, drawables and the
+	/// driver's padding included), the total [`Renderer::memory`] breaks
+	/// down; `None` off Metal.
+	#[cfg(target_os = "macos")]
+	#[must_use]
+	pub fn allocated(&self) -> Option<u64> {
+		use objc2_metal::MTLDevice as _;
+		// SAFETY: the Metal device is only read, and the guard drops before
+		// returning.
+		let hal = unsafe { self.device.as_hal::<wgpu::hal::api::Metal>() }?;
+		Some(hal.raw_device().currentAllocatedSize() as u64)
+	}
+
+	/// Bytes of GPU memory the device holds: only Metal says.
+	#[cfg(not(target_os = "macos"))]
+	#[must_use]
+	pub const fn allocated(&self) -> Option<u64> {
+		None
 	}
 
 	/// Blocks until the GPU has finished all submitted work (and runs its
