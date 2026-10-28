@@ -973,8 +973,24 @@ pub fn open_pick(app: &mut Tern, pick: Pick) {
 	palette::set_scope(app, palette::Scope::Hosts);
 }
 
-/// Runs the palette's pick on host `id`.
+/// Runs the palette's pick on host `id`. Switching to a host that failed to
+/// connect and has no session in the window connects to it again (its
+/// sessions show once it attaches): its row is the way back to a host whose
+/// first connection failed, which has no session to open its host menu (and
+/// Retry) from.
 pub fn pick(app: &mut Tern, id: HostId) {
+	#[cfg(not(target_arch = "wasm32"))]
+	if app.hosts.pick == Pick::Switch
+		&& app
+			.session
+			.host(id)
+			.is_some_and(|h| matches!(h.state, HostState::Failed(_)))
+		&& app.session.host_spaces(id).is_empty()
+	{
+		app.session.retry_host(id);
+		app.render();
+		return;
+	}
 	match app.hosts.pick {
 		Pick::Switch => app.session.switch_host(id),
 		Pick::NewSession => {
