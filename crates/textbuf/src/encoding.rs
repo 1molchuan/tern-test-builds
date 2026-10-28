@@ -36,14 +36,16 @@ pub const INDENT_SAMPLE: usize = 1000;
 /// indented line would otherwise be read whole, on the UI thread).
 pub const INDENT_LINES: usize = 100_000;
 
-/// Whether `head` (the start of a file) looks binary: a NUL within the first
-/// [`SNIFF_BYTES`] bytes. UTF-16 with a BOM is text (NULs are normal there).
+/// Whether `head` (the start of a file) looks binary: a PDF signature, or a
+/// NUL within the first [`SNIFF_BYTES`] bytes. UTF-16 with a BOM is text
+/// (NULs are normal there). A PDF can open with kilobytes of uncompressed
+/// metadata (an XMP packet) and no NUL in sight.
 #[must_use]
 pub fn sniff_binary(head: &[u8]) -> bool {
 	if head.starts_with(&[0xff, 0xfe]) || head.starts_with(&[0xfe, 0xff]) {
 		return false;
 	}
-	memchr::memchr(0, &head[..head.len().min(SNIFF_BYTES)]).is_some()
+	head.starts_with(b"%PDF-") || memchr::memchr(0, &head[..head.len().min(SNIFF_BYTES)]).is_some()
 }
 
 /// A line-ending style.

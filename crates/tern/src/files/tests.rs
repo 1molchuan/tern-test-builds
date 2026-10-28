@@ -333,6 +333,32 @@ fn binary_content_is_refused_as_text_and_read_by_range() {
 }
 
 #[test]
+fn a_pdf_with_no_nul_up_front_is_refused_as_text() {
+	// Its first stream is a long, readable XMP packet (tern-sdk#59).
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("paper.pdf");
+	let mut bytes = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<</Type/Metadata>>stream\n".to_vec();
+	bytes.extend(b"<x:xmpmeta xmlns:x='adobe:ns:meta/'></x:xmpmeta>\n".repeat(400));
+	bytes.extend(b"endstream\nendobj\n\0\x01\x02%%EOF\n");
+	std::fs::write(&path, &bytes).unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let doc = files.open(&FileRef::local(&path), false);
+	let mut heard = Vec::new();
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Failed { ticket, .. } if *ticket == doc),
+	);
+	let size = bytes.len() as u64;
+	assert!(
+		matches!(heard[..], [FileEvent::Failed { error: Error::Binary(n), .. }] if n == size),
+		"{heard:?}"
+	);
+}
+
+#[test]
 fn a_clean_buffer_whose_file_turns_binary_is_let_go_not_decoded() {
 	// Opened empty (a tool about to write it), then written as a PNG.
 	let (_dir, path) = fixture("shot.png", "");
