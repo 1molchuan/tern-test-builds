@@ -17,7 +17,10 @@
 //!
 //! The enums here are the API; each converts to and from its message, and a
 //! peer of another [`VERSION`] is served the same way, skipping what it does
-//! not know (the compatibility notes in `proto/remote.proto`).
+//! not know (the compatibility notes in `proto/remote.proto`). Tern 0.3.0
+//! and older spoke handshake version 1, JSON, which no build since reads:
+//! [`read_server`] tells their answers apart, so a client can say what runs
+//! there rather than that a message broke.
 //!
 //! From then on the control stream carries [`wire`](crate::daemon::wire)
 //! frames; each server-opened unidirectional stream starts with the `u64`
@@ -50,6 +53,11 @@ use crate::{
 pub(super) const VERSION: u32 = 4;
 /// The largest frame accepted before authentication completes.
 pub(super) const MAX_AUTH_FRAME: usize = 64 << 10;
+/// What [`read_server`] says of an answer in JSON: the service there is
+/// Tern 0.3.0 or older (handshake version 1), which answers a protobuf
+/// hello with a JSON refusal.
+const JSON_ERA: &str = "its Tern service is 0.3.0 or older, which can't talk to this Tern: \
+                        replace that Tern there with a current one and restart the service";
 /// [`ServerMsg::Denied`]'s reason for every refused authentication,
 /// whatever the cause (the server's log says which): no key or identity
 /// may log in, or the proof failed.
@@ -424,10 +432,16 @@ pub(super) async fn read_client(r: &mut (impl AsyncRead + Unpin)) -> io::Result<
 /// Reads one server message.
 ///
 /// # Errors
-/// When the stream fails, or the frame is too large or not a message this
-/// build handles.
+/// When the stream fails or ends, or with [`io::ErrorKind::InvalidData`]
+/// when the host answered what this build doesn't read: a frame too large,
+/// not a message this build handles, or a Tern 0.3.0 or older's JSON.
 pub(super) async fn read_server(r: &mut (impl AsyncRead + Unpin)) -> io::Result<ServerMsg> {
 	let payload = read_frame(r, MAX_AUTH_FRAME).await?;
+	// A JSON object's `{` would be field 15 as a group: no `ServerMsg`
+	// starts so.
+	if payload.first() == Some(&b'{') {
+		return Err(io::Error::new(io::ErrorKind::InvalidData, JSON_ERA));
+	}
 	decode::<pb::ServerMsg, _>(&payload)
 }
 

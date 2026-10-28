@@ -339,6 +339,17 @@ impl ConnectError {
 		Self::Unreachable(Unreachable::new(why))
 	}
 
+	/// A handshake answer [`proto::read_server`] could not read: the host
+	/// did answer when it answered what this build doesn't read (an older
+	/// Tern, say), which is [`Self::Protocol`]; else the stream broke.
+	fn answer(error: io::Error) -> Self {
+		if error.kind() == io::ErrorKind::InvalidData {
+			Self::Protocol(error.to_string())
+		} else {
+			Self::unreachable(error)
+		}
+	}
+
 	/// The same error, saying it went by `route` when it is
 	/// [`Self::Unreachable`] and says nothing of its way.
 	fn via(self, route: Option<&Route>) -> Self {
@@ -1598,7 +1609,7 @@ async fn authenticate(
 	// The key challenged and the user it was for.
 	let mut challenged: Option<(&Credential, String)> = None;
 	loop {
-		match proto::read_server(recv).await.map_err(broken)? {
+		match proto::read_server(recv).await.map_err(ConnectError::answer)? {
 			ServerMsg::Challenge { nonce, key, user } => {
 				let credential = usize::try_from(key)
 					.ok()
@@ -1971,5 +1982,23 @@ mod tests {
 				.expect("the check ends the wait");
 			assert!(ended, "the wait ended for the check");
 		});
+	}
+
+	/// A Tern 0.3.0 or older refuses the protobuf hello in JSON: the host
+	/// answered, so that is no unreachable host (which setup and the cloud
+	/// retry), while an answer cut short is.
+	#[tokio::test(flavor = "current_thread")]
+	async fn a_json_era_service_answered_and_a_cut_answer_did_not() {
+		let mut json = Vec::new();
+		proto::write_frame(&mut json, br#"{"type":"denied","reason":"permission denied"}"#)
+			.await
+			.expect("write");
+		let read = proto::read_server(&mut json.as_slice()).await;
+		let error = read.map_err(ConnectError::answer).expect_err("JSON is no answer");
+		assert!(matches!(error, ConnectError::Protocol(_)), "{error:?}");
+		let cut = &json[..json.len() - 1];
+		let read = proto::read_server(&mut &cut[..]).await;
+		let error = read.map_err(ConnectError::answer).expect_err("half a frame");
+		assert!(matches!(error, ConnectError::Unreachable(_)), "{error:?}");
 	}
 }
