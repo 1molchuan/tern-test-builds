@@ -296,7 +296,7 @@ that host). A source Tern cannot read keeps the chip — an image icon and the a
 | GFM tables | pipes, `:---:` alignment | `div.tbl > table > thead + tbody`; alignment as inline `text-align` |
 | Severity pills | a table cell that is exactly `high`, `medium` or `low` (any case) | `span.sev.<level> > i + text` |
 | Task lists | `- [ ]`, `- [x]` | `ul.tasks > li.task` (`.done` when checked, its text struck through), read-only boxes `span.cb[role=checkbox]` (`.on` when checked) |
-| Strikethrough, autolinks | `~~x~~`, bare URLs and emails | `del`, links |
+| Strikethrough, autolinks | `~~x~~`, bare URLs (`http://`, `https://`, `file://`, `www.`) and emails | `del`, links |
 | Callouts | a quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` (any case) | `div.callout.<kind> > .co-ic + div.co-body`; warning and caution tint with `--warn` and a warning icon, the rest with `--accent` and an info icon |
 | Math | `$…$`, `\(…\)` inline; `$$…$$`, `\[…\]`, a `\begin{env}…\end{env}` block display | `span.math` (`.display`) or `div.math-display` around a typeset `svg` in `currentColor`; a formula that fails shows `code.math-err` titled with the error. The wrapper holds the TeX in `data-tex`, and a text selection copies it as `$tex$` / `$$tex$$` |
 | Code fences | ```` ```lang ```` | `div.code > div.code-head (language + Copy) + pre > code` on `--code-bg`, one span per line, highlighted with `.tk-*` classes (see [`code`](#code)). The head shows only on hover or focus, at the block's top right. The label is the lowercased fence language, `text` without one |

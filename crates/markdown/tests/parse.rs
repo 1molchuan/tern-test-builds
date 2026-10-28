@@ -195,6 +195,11 @@ fn only_web_mail_file_and_relative_links_survive() {
 		render("[a.rs](file:///work/a.rs#L3) <file:///b%20c.md>"),
 		"<a file:///work/a.rs#L3>a.rs</a> <a file:///b%20c.md>file:///b%20c.md</a>"
 	);
+	// A bare `file://` URL links as a bare web URL does (tern-sdk#19).
+	assert_eq!(
+		render("see file:///tmp/x/page.html."),
+		"see <a file:///tmp/x/page.html>file:///tmp/x/page.html</a>."
+	);
 	assert_eq!(render("<ftp://f.org/x> ftp://f.org/y"), "ftp://f.org/x ftp://f.org/y");
 	assert_eq!(
 		render("[m](MAILTO:a@b.c) <HTTPS://a.b>"),

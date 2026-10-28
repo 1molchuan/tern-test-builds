@@ -943,7 +943,8 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		pos + 1
 	}
 
-	/// A GFM bare URL (`http://`, `https://`, `ftp://`, `www.`) at a left
+	/// A GFM bare URL (`http://`, `https://`, `ftp://`, `www.`), or a bare
+	/// `file://` URL as omp writes local pages, at a left
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
 	/// punctuation, unbalanced `)` and an entity-like `&name;`. Inside link
 	/// text it ends before `]`, so the enclosing link still closes.
@@ -953,7 +954,7 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		let scheme = if www {
 			4
 		} else {
-			["http://", "https://", "ftp://"]
+			["http://", "https://", "ftp://", "file://"]
 				.into_iter()
 				.find(|p| starts_with_ci(b, p))?
 				.len()
