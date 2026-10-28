@@ -77,6 +77,10 @@ pub enum Command {
 	/// machine the current session runs on, live, with control
 	/// ([`super::screen`]).
 	NewScreenBlock,
+	/// Stop the focused screen block controlling its host (view only): the
+	/// way out when that host is this machine, whose input comes back to the
+	/// block ([`super::screen::release_control`]).
+	ReleaseScreen,
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock,
@@ -440,7 +444,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 210] = [
+	pub const ALL: [Self; 211] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -471,6 +475,7 @@ impl Command {
 		Self::NewTaskManagerBlock,
 		Self::ProfileProcess,
 		Self::NewScreenBlock,
+		Self::ReleaseScreen,
 		Self::NewGitBlock,
 		Self::NewDatabase,
 		Self::NewMemoryDatabase,
@@ -673,6 +678,7 @@ impl Command {
 			Self::NewTaskManagerBlock => "New task-manager block",
 			Self::ProfileProcess => "Profile process",
 			Self::NewScreenBlock => "New screen block",
+			Self::ReleaseScreen => "Stop controlling the screen",
 			Self::NewGitBlock => "New git block",
 			Self::NewDatabase => "New database…",
 			Self::NewMemoryDatabase => "New in-memory database",
@@ -892,6 +898,7 @@ impl Command {
 			Self::ParkedPanes => &["deck", "unpark", "bring back"],
 			Self::MoveTabLeft => &["up"],
 			Self::MoveTabRight => &["down"],
+			Self::ReleaseScreen => &["release", "escape", "view only", "remote control"],
 			Self::InstallOmp | Self::CheckOmpUpdates | Self::StopManagingOmp => {
 				&["oh-my-pi", "agent", "coding agent", "path"]
 			},
@@ -919,6 +926,7 @@ impl Command {
 			Self::NewTaskManagerBlock => "new_task_manager_block",
 			Self::ProfileProcess => "profile_process",
 			Self::NewScreenBlock => "new_screen_block",
+			Self::ReleaseScreen => "release_screen",
 			Self::NewGitBlock => "new_git_block",
 			Self::NewDatabase => "new_database",
 			Self::NewMemoryDatabase => "new_memory_database",
@@ -1186,6 +1194,7 @@ impl Command {
 			Self::NewTaskManagerBlock => Icon::Activity,
 			Self::ProfileProcess => Icon::Flame,
 			Self::NewScreenBlock => Icon::Monitor,
+			Self::ReleaseScreen => Icon::Eye,
 			Self::NewGitBlock => Icon::Branch,
 			Self::NewDatabase
 			| Self::NewMemoryDatabase
@@ -1430,6 +1439,8 @@ impl Command {
 			},
 			// One process selected in a focused task-manager block.
 			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
+			// A focused screen block driving its host.
+			Self::ReleaseScreen => super::screen::controlled(app),
 			// Where this machine runs git, or the current session's host's
 			// daemon runs it.
 			Self::NewGitBlock => {
@@ -1649,6 +1660,10 @@ impl Command {
 			},
 			Self::NewScreenBlock => {
 				super::screen::open(app);
+				return;
+			},
+			Self::ReleaseScreen => {
+				super::screen::release_control(app);
 				return;
 			},
 			Self::NewGitBlock => {

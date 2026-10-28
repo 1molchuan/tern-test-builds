@@ -29,7 +29,7 @@ use stencil_sqlite::{
 	ops::{Op, Reply},
 	schema::{Affinity, Relation},
 };
-use stencil_ui::{Component, Event, NodeId, PointerButton, Shortcut, Ui, ui};
+use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::Grammar;
 use stencil_window::{DialogResult, MessageBox, MessageKind};
@@ -39,7 +39,7 @@ use super::Words;
 use crate::view::{
 	Tern,
 	keymap::{self, sqlite::dialogs::Key as Chord},
-	menus,
+	keys, menus,
 };
 
 /// What Add Record asked a native dialog.
@@ -552,9 +552,7 @@ fn is_set_null(ev: &Event) -> bool {
 	let Some(press) = ev.key_press() else {
 		return false;
 	};
-	let want = keymap::Action::Sqlite(keymap::SqliteChord::Dialogs(Chord::SetNull));
-	let map = keymap::current();
-	Shortcut::pressed(&press).any(|s| map.get(&[s]).contains(&want))
+	keys::binds(&press, &keymap::Action::Sqlite(keymap::SqliteChord::Dialogs(Chord::SetNull)))
 }
 
 /// The focused value input's row, if one is focused.

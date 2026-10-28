@@ -666,6 +666,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
 	("ctrl+shift+tab", "show_previous_tab"),
 	("ctrl+alt+down", "peek"),
 	("ctrl+alt+up", "mission_control"),
+	// Virtual machines' release keys (⌃⌥, PCs Ctrl+Alt) with Esc; pressed
+	// twice, the chord goes to the screen's host (`view::screen`).
+	("ctrl+alt+escape", "release_screen"),
 	// Ctrl+Shift+↑↓ on every keyboard (on PCs they used to scroll a line).
 	("apple:ctrl+shift+down", "park_pane"),
 	("pc:ctrl+shift+down", "park_pane"),

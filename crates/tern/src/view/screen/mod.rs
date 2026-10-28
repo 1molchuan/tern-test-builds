@@ -35,6 +35,13 @@
 //! clipboard's text going first; text the host copies comes back to this
 //! clipboard. Focus leaving the block, or the window, releases everything
 //! held there.
+//!
+//! The release chord (`release_screen`: ⌃⌥⎋, PCs Ctrl+Alt+Esc, after
+//! virtual machines' ⌃⌥ and Ctrl+Alt) switches the block to view only,
+//! letting go of everything held on the host: the way out when the host is
+//! this machine, whose pointer and keys come back to the block. Pressed
+//! again right away (its key lifted in between), it turns control back on
+//! and goes to the host instead, as tmux's prefix pressed twice does.
 
 mod input;
 mod paint;
@@ -57,7 +64,12 @@ use stencil_ui::{
 use web_time::Instant;
 
 use self::paint::{Scene, Shape};
-use super::{Tern, menus};
+use super::{
+	Tern,
+	commands::Command,
+	keymap::{self, Action},
+	menus,
+};
 use crate::{
 	daemon::client::ScreenSession,
 	session::{
@@ -192,6 +204,8 @@ struct Face {
 	banner:  Option<(String, bool)>,
 	/// The frame's size at actual size (the canvas's size in the scroller).
 	frame:   Option<[u32; 2]>,
+	/// The release chord's keys (empty when unbound).
+	release: String,
 }
 
 /// One screen block's mounted view and its session.
@@ -256,6 +270,9 @@ pub struct ScreenView {
 	fit_at:   f64,
 	/// Input state: buttons and keys held on the host, the last pointer.
 	held:     input::Held,
+	/// When the release chord last switched it to view only, while it may
+	/// still be pressed again to go to the host.
+	released: Option<input::Released>,
 	/// The chrome as last shown.
 	face:     Option<Face>,
 }
@@ -372,6 +389,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		fit: None,
 		fit_at: f64::NEG_INFINITY,
 		held: input::Held::default(),
+		released: None,
 		face: None,
 	}
 }
@@ -397,6 +415,31 @@ pub fn open(app: &mut Tern) {
 /// Whether the focused pane is a screen block.
 pub fn focused(app: &Tern) -> bool {
 	app.session.focused().is_some_and(|p| p.screen().is_some())
+}
+
+/// Whether the focused pane is a screen block with control on.
+pub fn controlled(app: &Tern) -> bool {
+	app.session
+		.focused()
+		.and_then(Pane::screen)
+		.is_some_and(|b| b.control)
+}
+
+/// The release chord: the focused screen block switches to view only and
+/// lets go of everything it holds on its host. The chord pressed again
+/// right away goes to the host instead ([`input::key_down`]).
+pub fn release_control(app: &mut Tern) {
+	let Some(id) = app.session.focus_id().filter(|_| controlled(app)) else {
+		return;
+	};
+	tracing::debug!(id, "screen control released");
+	app.session.set_screen_control(id, false);
+	let at = app.ui.now;
+	if let Some(view) = app.stage.screen_mut(id) {
+		input::release(view);
+		view.released = Some(input::Released { at, lifted: false });
+	}
+	app.render();
 }
 
 /// Screen block `id`'s display and modes (the defaults once it is gone).
@@ -860,6 +903,7 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 		note,
 		banner,
 		frame: view.frame.filter(|_| block.actual),
+		release: keymap::shown_label(&Action::Run(Command::ReleaseScreen)),
 	})
 }
 
@@ -884,11 +928,21 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 			.set_value(ui, if face.actual { "actual" } else { "fit" });
 		ui.toggle_class(view.root, "actual", face.actual);
 	}
-	if was(|f| f.control) != Some(face.control) {
+	if was(|f| f.control) != Some(face.control)
+		|| before.as_ref().map(|f| &f.release) != Some(&face.release)
+	{
 		let (icon, label, title) = if face.control {
-			(Icon::Cursor, "Control", "Control: the pointer and keys go to the screen")
+			let title = if face.release.is_empty() {
+				String::from("Control: the pointer and keys go to the screen")
+			} else {
+				format!(
+					"Control: the pointer and keys go to the screen ({} for view only)",
+					face.release
+				)
+			};
+			(Icon::Cursor, "Control", title)
 		} else {
-			(Icon::Eye, "View only", "View only: the pointer and keys stay here")
+			(Icon::Eye, "View only", String::from("View only: the pointer and keys stay here"))
 		};
 		ui.clear_children(view.glyph);
 		Component::<Tern>::mount(icon, ui, view.glyph);
@@ -1160,6 +1214,19 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	} else {
 		("Control", true)
 	};
+	let mut toggle = MenuItem::new(mode)
+		.lead(if control { Icon::Cursor } else { Icon::Eye })
+		.on_click(move |app: &mut Tern| {
+			app.session.set_screen_control(id, control);
+			app.render();
+		});
+	// The release chord switches to view only from the keyboard.
+	if !control {
+		let keys = keymap::shown_label(&Action::Run(Command::ReleaseScreen));
+		if !keys.is_empty() {
+			toggle = toggle.sub(keys);
+		}
+	}
 	vec![
 		MenuItem::new(size)
 			.lead(if actual { Icon::Expand } else { Icon::Shrink })
@@ -1167,12 +1234,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				app.session.set_screen_actual(id, actual);
 				app.render();
 			}),
-		MenuItem::new(mode)
-			.lead(if control { Icon::Cursor } else { Icon::Eye })
-			.on_click(move |app: &mut Tern| {
-				app.session.set_screen_control(id, control);
-				app.render();
-			}),
+		toggle,
 		MenuItem::new("Reconnect")
 			.lead(Icon::Repeat)
 			.on_click(move |app: &mut Tern| reconnect(app, id)),

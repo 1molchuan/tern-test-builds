@@ -8,18 +8,27 @@
 //! to USB HID) with the modifiers held after them; text an input method
 //! commits, or a key without a position types, goes as text. A key goes one
 //! way or the other, never both: a key sent is consumed before it can type.
+//!
+//! The release chord (`release_screen`) runs as Tern's own chords do; once
+//! it switched the block to view only, the same chord pressed again within
+//! [`AGAIN_MS`], its key lifted in between and no other key pressed, turns
+//! control back on and goes to the host ([`key_down`]). On this machine
+//! that press comes back to the block as a fresh one, which releases again.
 
 use stencil_screen::{Button, Buttons, Mods, Os, keys::Code, proto::Request};
-use stencil_ui::{Event, Modifiers, PointerButton, Ui};
+use stencil_ui::{Event, KeyPress, Modifiers, PointerButton, Ui};
 use web_time::Instant;
 
 use super::{ScreenView, Tern, block_of, paint};
-use crate::view::commands::Command;
+use crate::view::{commands::Command, keymap::Action, keys};
 
 /// USB HID usage of the C key (the copy chord's).
 pub const HID_C: u16 = 0x06;
 /// USB HID usage of the V key (the paste chord's).
 pub const HID_V: u16 = 0x19;
+/// How soon after the release chord switched a block to view only the same
+/// chord, pressed again, goes to the host instead (ms).
+const AGAIN_MS: f64 = 500.0;
 
 /// What a block holds down on its host, so it can let go.
 #[derive(Debug, Default)]
@@ -34,6 +43,17 @@ pub struct Held {
 	pub mods:    Mods,
 	/// When input last went to the host (scripts wait for what it draws).
 	pub sent:    Option<Instant>,
+}
+
+/// The release chord's last press on a block, which switched it to view
+/// only.
+#[derive(Clone, Copy, Debug)]
+pub struct Released {
+	/// When (document time, ms).
+	pub at:     f64,
+	/// A key went up since: a press of the chord now is a second one, not
+	/// its key repeating.
+	pub lifted: bool,
 }
 
 /// The modifiers the UI reports, as the protocol carries them.
@@ -309,12 +329,23 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 /// window's keys; with control on every other key goes to the host by its
 /// position (consumed, so it types nothing here), except while an input
 /// method composes and for keys without a position, whose text arrives as
-/// [`text`].
+/// [`text`]. The release chord pressed again right after it switched the
+/// block to view only goes to the host ([`again`]); any other key ends that
+/// chance.
 pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};
-	if super::super::keys::kept(app, &press) {
+	if again(app, id, &press, ev.time) {
+		pass(app, id, ev);
+		return;
+	}
+	if press.key.modifier().is_none()
+		&& let Some(view) = app.stage.screen_mut(id)
+	{
+		view.released = None;
+	}
+	if keys::kept(app, &press) {
 		return;
 	}
 	let control = block_of(app, id).control;
@@ -367,6 +398,11 @@ pub fn key_up(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(code) = ev.physical.code.and_then(Code::from_mac) else {
 		return;
 	};
+	if modifier(code).is_none()
+		&& let Some(released) = &mut view.released
+	{
+		released.lifted = true;
+	}
 	let Some(at) = view.held.keys.iter().position(|&k| k == code) else {
 		return;
 	};
@@ -400,15 +436,49 @@ pub fn text(app: &mut Tern, id: u64, ev: &Event) {
 	}
 }
 
+/// Whether `press` at `at` presses the release chord again: block `id`
+/// is still in the view only it switched to under [`AGAIN_MS`] ago, and a
+/// key went up since.
+fn again(app: &Tern, id: u64, press: &KeyPress, at: f64) -> bool {
+	let Some(released) = app.stage.screen(id).and_then(|v| v.released) else {
+		return false;
+	};
+	released.lifted
+		&& at - released.at <= AGAIN_MS
+		&& !block_of(app, id).control
+		&& keys::binds(press, &Action::Run(Command::ReleaseScreen))
+}
+
+/// The release chord pressed again on block `id`: control comes back on
+/// and the chord, as pressed, goes to the host.
+fn pass(app: &mut Tern, id: u64, ev: &mut Event) {
+	tracing::debug!(id, "screen release chord passed to the host");
+	app.session.set_screen_control(id, true);
+	if let Some(view) = app.stage.screen_mut(id) {
+		view.released = None;
+		if let Some(code) = ev.physical.code.and_then(Code::from_mac) {
+			tap(view, code, mods(ev.mods));
+		}
+	}
+	app.render();
+	ev.prevent();
+	ev.stop();
+}
+
 /// Presses and releases `key` with the host's command modifier (⌘ on a
-/// Mac, else Ctrl): its copy or paste chord. The release lets go of the
-/// modifier too, whatever is held here.
+/// Mac, else Ctrl): its copy or paste chord.
 pub fn chord(view: &mut ScreenView, key: Code) {
 	let mods = if view.os.unwrap_or_default() == Os::Mac {
 		Mods::META
 	} else {
 		Mods::CONTROL
 	};
+	tap(view, key, mods);
+}
+
+/// Presses and releases `key` on the host with `mods` held. The release
+/// lets go of the modifiers too, whatever is held here.
+fn tap(view: &mut ScreenView, key: Code, mods: Mods) {
 	send(view, Request::Key { code: key, down: true, mods });
 	send(view, Request::Key { code: key, down: false, mods: Mods::NONE });
 	view.held.mods = Mods::NONE;

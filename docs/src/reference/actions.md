@@ -73,6 +73,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `new_task_manager_block` | New task-manager block |  |
 | `profile_process` | Profile process |  |
 | `new_screen_block` | New screen block |  |
+| `release_screen` | Stop controlling the screen | The focused screen block switches to view only (⌃⌥⎋, PCs Ctrl+Alt+Esc). Pressed again within half a second, the chord turns control back on and goes to the screen's host |
 | `new_git_block` | New git block |  |
 | `new_board_block` | New board block |  |
 | `open_board` | Open board… |  |

@@ -988,10 +988,14 @@ const JSON_NODES: usize = 200;
 const JSON_SCALAR: usize = 2000;
 /// Levels open initially.
 const JSON_OPEN: usize = 2;
+/// Characters a container's one-line form may take before a [`json_tree`]
+/// lists its entries instead.
+const JSON_INLINE: usize = 60;
 
 /// omp's `describeJsonTree`: a `tree` (key `json`) of a JSON value:
-/// containers are nodes labeled with their key and size, scalars `key:
-/// value` leaves styled by type; bounded by depth, count and length.
+/// containers that fit [`JSON_INLINE`] are `key: [1, "a"]` leaves, larger ones
+/// nodes labeled with their key and size, scalars `key: value` leaves styled
+/// by type; bounded by depth, count and length.
 fn json_tree(value: &Value) -> Node<Msg> {
 	struct Builder {
 		next:   usize,
@@ -1028,6 +1032,13 @@ fn json_tree(value: &Value) -> Node<Msg> {
 				.map(|k| Span::new(k).style("muted"))
 				.into_iter()
 				.collect();
+			if let Some(inline) = json_inline(value) {
+				if key.is_some() {
+					label.push(Span::new(": ").style("muted"));
+				}
+				label.extend(inline);
+				return TreeItem::new(id, label);
+			}
 			match value {
 				Value::Array(_) | Value::Object(_) => {
 					let entries = json_entries(value);
@@ -1044,9 +1055,6 @@ fn json_tree(value: &Value) -> Node<Msg> {
 						.style("dim"),
 					);
 					let mut item = TreeItem::new(id, label);
-					if entries.is_empty() {
-						return item;
-					}
 					item.children = if depth >= JSON_DEPTH {
 						vec![self.leaf(vec![Span::new("…").style("dim")])]
 					} else {
@@ -1102,6 +1110,83 @@ fn json_tree(value: &Value) -> Node<Msg> {
 			}
 		}
 	}
+	/// omp's `inlineJson`: a container's one-line form (`[[3, "vt"], 98]`,
+	/// `{lines: 70, done: true}`) as styled spans, `None` for a scalar or a
+	/// form past [`JSON_INLINE`] characters. Keys stay bare when ASCII word
+	/// characters, `$` or `-`; strings are JSON-escaped.
+	fn json_inline(value: &Value) -> Option<Vec<Span>> {
+		#[derive(Default)]
+		struct Line {
+			runs: Vec<(String, &'static str)>,
+			len:  usize,
+		}
+		impl Line {
+			/// Appends `text`, merged into the last run when `style` matches;
+			/// `None` once the line passes [`JSON_INLINE`].
+			fn push(&mut self, text: &str, style: &'static str) -> Option<()> {
+				self.len += text.chars().count();
+				if self.len > JSON_INLINE {
+					return None;
+				}
+				match self.runs.last_mut() {
+					Some((run, last)) if *last == style => run.push_str(text),
+					_ => self.runs.push((text.to_owned(), style)),
+				}
+				Some(())
+			}
+
+			// Every container pushes a bracket before descending, so depth is
+			// bounded by the cap.
+			fn value(&mut self, value: &Value) -> Option<()> {
+				match value {
+					Value::Array(items) => {
+						self.push("[", "muted")?;
+						for (i, item) in items.iter().enumerate() {
+							if i > 0 {
+								self.push(", ", "muted")?;
+							}
+							self.value(item)?;
+						}
+						self.push("]", "muted")
+					},
+					Value::Object(map) => {
+						self.push("{", "muted")?;
+						for (i, (key, item)) in map.iter().enumerate() {
+							if i > 0 {
+								self.push(", ", "muted")?;
+							}
+							let bare = !key.is_empty()
+								&& key
+									.chars()
+									.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '-'));
+							if bare {
+								self.push(key, "muted")?;
+							} else {
+								self.push(&serde_json::to_string(key).ok()?, "muted")?;
+							}
+							self.push(": ", "muted")?;
+							self.value(item)?;
+						}
+						self.push("}", "muted")
+					},
+					Value::String(_) => self.push(&value.to_string(), "syntaxString"),
+					Value::Number(_) => self.push(&value.to_string(), "syntaxNumber"),
+					Value::Bool(_) | Value::Null => self.push(&value.to_string(), "syntaxKeyword"),
+				}
+			}
+		}
+		if !value.is_array() && !value.is_object() {
+			return None;
+		}
+		let mut line = Line::default();
+		line.value(value)?;
+		Some(
+			line.runs
+				.into_iter()
+				.map(|(text, style)| Span::new(text).style(style))
+				.collect(),
+		)
+	}
 	/// `value`'s entries: `[i]` for arrays, keys for objects.
 	fn json_entries(value: &Value) -> Vec<(String, &Value)> {
 		match value {
@@ -1133,7 +1218,48 @@ fn json_tree(value: &Value) -> Node<Msg> {
 
 #[cfg(test)]
 mod tests {
-	use super::bare_error;
+	use serde_json::{Value, json};
+
+	use super::{JSON_INLINE, bare_error, json_tree};
+
+	/// The top-level rows of `value`'s tree: label text, and whether it expands.
+	fn tree_rows(value: &Value) -> Vec<(String, bool)> {
+		let tree = json_tree(value);
+		tree.props()["nodes"]
+			.as_array()
+			.expect("tree nodes")
+			.iter()
+			.map(|item| {
+				let text = match &item["label"] {
+					Value::String(s) => s.clone(),
+					spans => spans
+						.as_array()
+						.expect("label spans")
+						.iter()
+						.filter_map(|s| s["t"].as_str())
+						.collect(),
+				};
+				(text, item.get("children").is_some())
+			})
+			.collect()
+	}
+
+	#[test]
+	fn small_json_containers_take_one_row() {
+		let fits = "x".repeat(JSON_INLINE - 4);
+		let rows = tree_rows(&json!([
+			[[3, "daemon_wire_decode"], 121],
+			{"stream": 0, "line count": 70, "empty": []},
+			[fits],
+			[format!("{fits}x")],
+		]));
+		assert_eq!(rows, [
+			(r#"[0]: [[3, "daemon_wire_decode"], 121]"#.to_owned(), false),
+			(r#"[1]: {stream: 0, "line count": 70, empty: []}"#.to_owned(), false),
+			(format!(r#"[2]: ["{fits}"]"#), false),
+			("[3] [1]".to_owned(), true),
+		]);
+	}
 
 	#[test]
 	fn claudes_error_wrapping_comes_off() {

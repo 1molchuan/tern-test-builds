@@ -50,7 +50,7 @@
 //! | With a SQLite block focused: ⌘S, ⌘Z, ⌥⌘1…4, ⌘E ⌥⌘D ⌘I, ⌘L; ⌘C ⌘V ⌘F go to its area | write, undo, areas, sheets, log (`keymap::sqlite`; `view::sqlite`) |
 //! | With a notebook block focused: Jupyter's command- and edit-mode keys (⇧↵ ⌃↵ ⌥↵ run, A B X C V D,D Z Y M R 1–6 J K L O I,I 0,0 …), ⌘S; ⌘C ⌘V ⌘F go to its cells | cells, runs, kernel (`keymap::notebook`; `view::notebook`) |
 //! | With a board block focused (outside its fields): ↑↓←→ / K J H L, ⌥ or ⇧ with them, Space X, ↵ F2, N O ⇧N ⇧O, ⌫, ⌘Z ⇧⌘Z, ⌘I I, /, V, ⇧X, Esc | select, move, mark done, edit, new, delete, undo, details, filter, view, hide done (`keymap::board`; `view::board`) |
-//! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first |
+//! | With a screen block focused (Control on): every key Tern doesn't bind, ⌃ and ⌥ chords and unbound ⌘ ones too; ⌘C / ⌘V; ⌃⌥⎋ (PCs: Ctrl+Alt+Esc) | goes to its host by position (`view::screen`); copy / paste on the host with its chord (⌘ on a Mac, else Ctrl), this clipboard's text going first; view only (the pointer and keys stay here), pressed twice it goes to the host |
 //! | ⌃⌘K | switch session (the palette's Sessions scope; F2 / ⇧⌘⌫ rename / close the selected session) |
 //! | ⌃⌘H / ⌃⌘N | switch host (the palette's Hosts scope) / add a remote host |
 //! | ⌘D / ⇧⌘D | split right / split down |
@@ -468,6 +468,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		},
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		Action::Run(Command::InspectPage) => browser,
+		// Only while a screen block drives its host; elsewhere the program
+		// gets the keys.
+		Action::Run(Command::ReleaseScreen) => super::screen::controlled(app),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
 		Action::Run(Command::Save | Command::SaveAs | Command::Revert | Command::GoToLine) => {
@@ -562,6 +565,14 @@ pub fn kept(app: &Tern, press: &KeyPress) -> bool {
 		Some(Resolved::Sequence(_)) => true,
 		None => false,
 	}
+}
+
+/// Whether `press` is one of `action`'s keys wherever focus is, for views
+/// that look a chord up themselves: a screen block passing its release
+/// chord through, a dialog's text fields their Set NULL.
+pub fn binds(press: &KeyPress, action: &Action) -> bool {
+	let keymap = keymap::current();
+	chords(press).any(|chord| keymap.get(&[chord]).contains(action))
 }
 
 /// Whether a focused grid hands a plain Escape to the app because its pane

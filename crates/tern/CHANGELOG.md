@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 - **CSS themes**: put `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) to add a theme to the picker; it builds on any theme (`@import "dark-nord";`), restyles anything in Tern and updates as you edit it
 - Park pane in the pane menu (right-click a pane or click its grip)
 - `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
+- ⌃⌥⎋ (Ctrl+Alt+Esc on Windows and Linux) switches a screen block from Control to View only, the way out when it shows the computer you're on; press it twice to send it to the screen instead
 
 #### Windows
 
@@ -32,6 +33,7 @@ versions (`src/changelog.rs`).
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
 - Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
 - Tern stays responsive while a program floods a pane with output (such as `kitten __benchmark__`): typing, scrolling, menus, other panes, other tabs and other windows no longer lag
+- Uses about 150 MB less memory on Apple silicon Macs while panes update, such as when an agent streams a reply
 
 ### Fixed
 
