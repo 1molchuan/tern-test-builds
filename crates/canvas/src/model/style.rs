@@ -312,7 +312,7 @@ pub enum Look {
 	/// Clean geometry, Geist text.
 	#[default]
 	Clean,
-	/// Clean geometry, Berkeley Mono text.
+	/// Clean geometry, Ioskeley Mono text.
 	Mono,
 	/// Seeded hand-drawn outlines, hachure fills, Excalifont text.
 	Sketch,

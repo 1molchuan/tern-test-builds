@@ -6,7 +6,7 @@
 (`stencil_kit::register_fonts` on wasm32) into `assets/fonts/web/`.
 
 A browser gives wasm none of its installed fonts, so whatever the page fonts
-(Geist, Berkeley Mono, Excalifont) lack would draw as `.notdef` boxes: keycaps
+(Geist, Ioskeley Mono, Excalifont) lack would draw as `.notdef` boxes: keycaps
 (⌘ ⌥ ⏎), check marks, spinner stars, arrows, Greek, emoji. Native builds find
 those in the system's fonts.
 
@@ -16,11 +16,15 @@ those in the system's fonts.
   symbol blocks.
 - Twemoji Mozilla (packages/ui/fonts): every emoji, as COLR color glyphs.
 
-The cascade tries registered faces in order, so each subset drops what the
-faces before it map. CJK, Hangul and Indic scripts stay out: no subset can
-cover them. Tern's web client asks `tern web serve` for the host's installed
-faces of whatever these lack (`crates/tern/src/web/fonts.rs`). Output is
-byte-reproducible; run with `just web-fonts`.
+The cascade never walks the page fonts: a page family draws only text that
+names it, so these faces must cover what any one of them lacks (a Greek letter
+in Geist text, say, even though Ioskeley Mono maps it). The subsets drop only
+the characters every page font maps, and each drops what the fallback faces
+before it map, as the cascade tries them in order. CJK, Hangul and Indic
+scripts stay out: no subset can cover them. Tern's web client asks `tern web
+serve` for the host's installed faces of whatever these lack
+(`crates/tern/src/web/fonts.rs`). Output is byte-reproducible; run with
+`just web-fonts`.
 """
 
 import hashlib
@@ -39,8 +43,9 @@ SOURCES = ROOT / 'packages/ui/fonts'
 OUT = PAGE_FONTS / 'web'
 CACHE = ROOT / 'target/web-fonts'
 
-# The faces `stencil_kit` registers ahead of the fallbacks.
-PAGE = ['GeistVariable.ttf', 'BerkeleyMonoNerdFont-Regular.ttf', 'Excalifont-Regular.ttf']
+# The page families `stencil_kit` registers (one face each suffices: a
+# family's faces map the same characters).
+PAGE = ['GeistVariable.ttf', 'IoskeleyMonoTerm-Regular.ttf', 'Excalifont-Regular.ttf']
 
 DEJAVU_URL = (
     'https://github.com/dejavu-fonts/dejavu-fonts/releases/download/'
@@ -102,8 +107,7 @@ def main() -> None:
     wanted = set()
     for lo, hi in RANGES:
         wanted.update(range(lo, hi + 1))
-    for name in PAGE:
-        wanted -= mapped(TTFont(PAGE_FONTS / name))
+    wanted -= set.intersection(*(mapped(TTFont(PAGE_FONTS / name)) for name in PAGE))
     OUT.mkdir(exist_ok=True)
 
     # Instance after subsetting: limiting axes first leaves gvar without

@@ -28,7 +28,7 @@ use stencil_ui::{
 const WIDTH: u32 = 980;
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
-/// Terminal font size and cell (Berkeley Mono advances 0.6 em).
+/// Terminal font size and cell (Ioskeley Mono Term advances 0.6 em).
 const FONT: f32 = 12.5;
 /// The terminal cell (w, h) in px.
 const CELL: (f32, f32) = (7.5, 18.0);

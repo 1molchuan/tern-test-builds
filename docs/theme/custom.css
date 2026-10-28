@@ -1,6 +1,6 @@
 /* Tern SDK docs theme: Tern's own look (the stencil.so/tern landing and the app) laid over
    mdBook. Near-black canvas lit by the teal → periwinkle eclipse, frosted glass where chrome
-   floats, Geist for prose, Berkeley Mono for code, hairlines instead of borders, the house
+   floats, Geist for prose, Ioskeley Mono for code, hairlines instead of borders, the house
    16px stroke icons in place of Font Awesome. Restyles mdBook's `navy` (dark, the default)
    and `light` themes; coal, ayu and rust keep their own palettes under the same layout.
    `page.js` adds the page actions, kicker and pager this sheet styles (`.tn-*`). */
@@ -10,7 +10,7 @@
 	--menu-bar-height: 56px;
 	--content-max-width: 760px;
 	--page-padding: 24px;
-	--mono-font: 'Berkeley Mono', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas,
+	--mono-font: 'Ioskeley Mono Term', ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas,
 		monospace;
 	--code-font-size: 0.86em;
 
@@ -835,7 +835,7 @@ kbd {
 
 /* ---------- code ---------- */
 
-/* Berkeley Mono draws `->` as an arrow; docs show the characters a reader types. */
+/* Ioskeley Mono's `calt` draws `->` as an arrow; docs show the characters a reader types. */
 code {
 	font-variant-ligatures: none;
 }

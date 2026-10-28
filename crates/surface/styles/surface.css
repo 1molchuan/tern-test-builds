@@ -61,7 +61,7 @@
 	position: relative;
 	min-width: 0;
 	color: var(--omp-text, var(--tv-fg, var(--t1)));
-	font-family: var(--tv-font, var(--mono)), 'Berkeley Mono', monospace;
+	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
 	font-size: var(--sf-fs, 12px);
 	line-height: var(--sf-lh, 17px);
 	letter-spacing: 0;
@@ -276,7 +276,7 @@ mark.sf-mark {
 .sf-t-icon {
 	display: inline-block;
 	width: 1.2em;
-	font-family: 'Berkeley Mono', monospace;
+	font-family: 'Ioskeley Mono Term', monospace;
 	font-size: 1.1em;
 	line-height: 1;
 	text-align: center;

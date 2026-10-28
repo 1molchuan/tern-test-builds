@@ -80,7 +80,7 @@ HTML input:
 const SCALE: f32 = 2.0;
 /// Tern's default grid font size (px).
 const FONT: f32 = 13.0;
-/// The terminal cell (w, h) at [`FONT`] (Berkeley Mono advances 0.6 em).
+/// The terminal cell (w, h) at [`FONT`] (Ioskeley Mono Term advances 0.6 em).
 const CELL: (f32, f32) = (7.8, 17.0);
 /// Default page width (CSS px).
 const WIDTH: u32 = 560;

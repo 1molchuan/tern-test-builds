@@ -6,7 +6,7 @@
 //! them, so typed and committed text break lines identically (the old
 //! engine measured in three places and disagreed).
 //!
-//! The face comes from the document's [`Look`]: Geist (clean), Berkeley Mono
+//! The face comes from the document's [`Look`]: Geist (clean), Ioskeley Mono
 //! (mono), Excalifont (sketch). The host registers those families (Stencil's
 //! kit does); a missing family falls back to the system's.
 
@@ -36,7 +36,7 @@ pub const GREEK_THICKNESS: f32 = 0.55;
 pub const fn family(look: Look) -> &'static str {
 	match look {
 		Look::Clean => "Geist",
-		Look::Mono => "Berkeley Mono",
+		Look::Mono => "Ioskeley Mono Term",
 		Look::Sketch => "Excalifont",
 	}
 }
@@ -317,15 +317,15 @@ mod tests {
 
 	use super::*;
 
-	/// A font system with the repository's Geist, Berkeley Mono and
+	/// A font system with the repository's Geist, Ioskeley Mono and
 	/// Excalifont.
 	fn fonts() -> FontSystem {
 		let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
 		let mut fonts = FontSystem::new();
 		for (family, file, weight) in [
 			("Geist", "GeistVariable.ttf", (100.0, 900.0)),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Medium.ttf", (500.0, 600.0)),
 			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
 		] {
 			fonts

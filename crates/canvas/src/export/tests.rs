@@ -17,14 +17,14 @@ use crate::{
 	theme::Theme,
 };
 
-/// A font system with the repository's Geist, Berkeley Mono and Excalifont.
+/// A font system with the repository's Geist, Ioskeley Mono and Excalifont.
 fn fonts() -> FontSystem {
 	let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
 	let mut fonts = FontSystem::new();
 	for (family, file, weight) in [
 		("Geist", "GeistVariable.ttf", (100.0, 900.0)),
-		("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
-		("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+		("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),
+		("Ioskeley Mono Term", "IoskeleyMonoTerm-Medium.ttf", (500.0, 600.0)),
 		("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
 	] {
 		fonts

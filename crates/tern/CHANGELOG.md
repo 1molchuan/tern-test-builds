@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
+- **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
 
 #### omp & agent chats
 

@@ -71,7 +71,7 @@ fn counted(f: impl FnOnce()) -> u64 {
 }
 
 const CSS: &str = r"
-body{margin:0;font:400 13px/18px 'Berkeley Mono',monospace;color:#1b1c20;background:#fff}
+body{margin:0;font:400 13px/18px 'Ioskeley Mono Term',monospace;color:#1b1c20;background:#fff}
 .scroller{display:flex;height:400px;overflow:auto}
 .gutter{flex:none;width:48px}
 .rows{flex:1}
@@ -93,8 +93,8 @@ fn steady_scroll_frames_allocate_nothing() {
 	let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
 	doc.fonts
 		.add_face(
-			"Berkeley Mono",
-			&fonts.join("BerkeleyMonoNerdFont-Regular.ttf"),
+			"Ioskeley Mono Term",
+			&fonts.join("IoskeleyMonoTerm-Regular.ttf"),
 			(400.0, 400.0),
 			false,
 		)

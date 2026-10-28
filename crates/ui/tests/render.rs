@@ -11,7 +11,7 @@ const CSS: &str = r#"
   --t1:#1b1c20; --t2:#55575f; --a1:#44cfff; --a2:#3b6cff;
   --accent-rgb:61,111,255; --accent-ink:#2448c4;
   --sans:"Geist",-apple-system,system-ui,sans-serif;
-  --mono:"Berkeley Mono",ui-monospace,Menlo,monospace;
+  --mono:"Ioskeley Mono Term",ui-monospace,Menlo,monospace;
   --tile-a:rgba(255,255,255,.86); --tile-b:rgba(250,251,254,.72); --glass-hi:#fff;
 }
 *,*::before,*::after{box-sizing:border-box}
@@ -39,16 +39,16 @@ fn renders_page_components() {
 		.unwrap();
 	doc.fonts
 		.add_face(
-			"Berkeley Mono",
-			&fonts.join("BerkeleyMonoNerdFont-Regular.ttf"),
+			"Ioskeley Mono Term",
+			&fonts.join("IoskeleyMonoTerm-Regular.ttf"),
 			(400.0, 400.0),
 			false,
 		)
 		.unwrap();
 	doc.fonts
 		.add_face(
-			"Berkeley Mono",
-			&fonts.join("BerkeleyMonoNerdFont-Medium.ttf"),
+			"Ioskeley Mono Term",
+			&fonts.join("IoskeleyMonoTerm-Medium.ttf"),
 			(500.0, 600.0),
 			false,
 		)

@@ -11,16 +11,16 @@
 }
 
 @font-face {
-	font-family: 'Berkeley Mono';
-	src: url('{{ resource "fonts/BerkeleyMono-Regular.woff2" }}') format('woff2');
+	font-family: 'Ioskeley Mono Term';
+	src: url('{{ resource "fonts/IoskeleyMonoTerm-Regular.woff2" }}') format('woff2');
 	font-display: swap;
 	font-style: normal;
 	font-weight: 400;
 }
 
 @font-face {
-	font-family: 'Berkeley Mono';
-	src: url('{{ resource "fonts/BerkeleyMono-Medium.woff2" }}') format('woff2');
+	font-family: 'Ioskeley Mono Term';
+	src: url('{{ resource "fonts/IoskeleyMonoTerm-Medium.woff2" }}') format('woff2');
 	font-display: swap;
 	font-style: normal;
 	font-weight: 500;

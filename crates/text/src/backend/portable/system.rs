@@ -202,8 +202,6 @@ pub struct Installed {
 	extra:     Option<Index>,
 	/// (file, collection index) → loaded face.
 	loaded:    FxHashMap<(PathBuf, u32), FaceId>,
-	/// Faces loaded from installed files (not registered `@font-face`s).
-	faces:     FxHashSet<FaceId>,
 	/// Preferred fallback family → its regular face, when installed.
 	preferred: FxHashMap<&'static str, Option<FaceId>>,
 	/// Faces earlier coverage scans picked, tried before scanning again.
@@ -235,7 +233,6 @@ impl Installed {
 			dirs:      Vec::new(),
 			extra:     None,
 			loaded:    FxHashMap::default(),
-			faces:     FxHashSet::default(),
 			preferred: FxHashMap::default(),
 			scanned:   Vec::new(),
 			chars:     FxHashMap::default(),
@@ -285,7 +282,6 @@ fn load(fonts: &mut FontSystem, pick: Pick) -> Option<FaceId> {
 	let id = fonts.push_face(face);
 	tracing::debug!(id, path = %key.0.display(), "fallback font loaded");
 	fonts.installed.loaded.insert(key, id);
-	fonts.installed.faces.insert(id);
 	Some(id)
 }
 
@@ -313,13 +309,15 @@ pub fn system(
 }
 
 /// Cascade fallback for `ch` in `presentation` after `primary`: the first
-/// registered face that maps it (not the built-in symbols, which only answer
-/// private-use characters, ahead of this cascade), then installed faces: the
-/// preferred families of its script (the emoji families for emoji
-/// presentation), faces earlier scans picked, then a coverage scan of every
-/// installed face. Faces of the presentation (color for emoji) win; a face of
-/// the other one is the last resort. The installed pick is cached per
-/// codepoint and presentation.
+/// cascade-only face ([`FontSystem::add_fallback_data`], in registration
+/// order) that maps it, then installed faces: the preferred families of its
+/// script (the emoji families for emoji presentation), faces earlier scans
+/// picked, then a coverage scan of every installed face. Like Chrome's
+/// cascade it never walks the `@font-face` families, which draw only runs
+/// that name them, nor the built-in symbols, which answer private-use
+/// characters ahead of this cascade. Faces of the presentation (color for
+/// emoji) win; a face of the other one is the last resort. The installed
+/// pick is cached per codepoint and presentation.
 pub fn fallback(
 	fonts: &mut FontSystem,
 	primary: FaceId,
@@ -328,12 +326,8 @@ pub fn fallback(
 ) -> Option<FaceId> {
 	let color = presentation == Presentation::Emoji;
 	let mut other = None;
-	for id in 0..fonts.faces.len() as FaceId {
-		if id != primary
-			&& !fonts.installed.faces.contains(&id)
-			&& !fonts.is_symbols(id)
-			&& fonts.faces[id as usize].glyph(ch) != 0
-		{
+	for &id in &fonts.cascade_faces {
+		if id != primary && fonts.faces[id as usize].glyph(ch) != 0 {
 			if fonts.faces[id as usize].color == color {
 				return Some(id);
 			}

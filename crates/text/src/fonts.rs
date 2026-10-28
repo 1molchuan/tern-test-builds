@@ -608,7 +608,7 @@ pub fn family_key(name: &str) -> String {
 pub type MissingHook = Box<dyn FnMut(char) + Send>;
 
 /// Load state of the built-in [`SYMBOLS`] face.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Symbols {
 	/// No private-use character has needed it yet.
 	Unloaded,
@@ -655,6 +655,10 @@ pub struct FontSystem {
 	cascade:                  u64,
 	/// The built-in [`SYMBOLS`] face, loaded on first use.
 	symbols:                  Symbols,
+	/// Faces registered for the cascade alone
+	/// ([`FontSystem::add_fallback_data`]), in registration order.
+	#[cfg(portable)]
+	pub(crate) cascade_faces: Vec<FaceId>,
 	/// Told of characters no face draws ([`FontSystem::on_missing`]).
 	#[cfg(portable)]
 	missing:                  Option<MissingHook>,
@@ -700,6 +704,8 @@ impl FontSystem {
 			fallbacks: FxHashMap::default(),
 			cascade: 0,
 			symbols: Symbols::Unloaded,
+			#[cfg(portable)]
+			cascade_faces: Vec::new(),
 			#[cfg(portable)]
 			missing: None,
 			#[cfg(portable)]
@@ -773,9 +779,11 @@ impl FontSystem {
 
 	/// Registers face `index` of a font file (0 unless it is a collection) no
 	/// family names, for the cascade alone: a character no family of a run
-	/// maps tries the registered faces in order, this one after those before
-	/// it, then the installed fonts. For hosts without installed fonts (the
-	/// web). `name` labels a parse error.
+	/// maps tries these faces in registration order, then the installed
+	/// fonts. `@font-face` families ([`Self::add_face`]) never join the
+	/// cascade: they draw only runs whose family list names them or aliases
+	/// to them, as in Chrome. For hosts without installed fonts (the web).
+	/// `name` labels a parse error.
 	///
 	/// Text laid out before keeps the faces it took until its owner lays it
 	/// out again ([`Self::cascade_generation`]).
@@ -790,7 +798,8 @@ impl FontSystem {
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
 		let face = Face::new(data, index, None, false, false, None, FaceHandle::default())
 			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
-		self.push_face(face);
+		let id = self.push_face(face);
+		self.cascade_faces.push(id);
 		self.fallbacks.clear();
 		self.cascade += 1;
 		Ok(())
@@ -1207,17 +1216,6 @@ impl FontSystem {
 			},
 		};
 		(self.faces[id as usize].glyph(ch) != 0).then_some(id)
-	}
-
-	/// Whether `id` is the built-in symbols face, which answers private-use
-	/// characters only (the portable cascade's walk of registered faces
-	/// skips it).
-	#[cfg_attr(
-		not(portable),
-		expect(dead_code, reason = "the platform's cascade never walks our faces")
-	)]
-	pub(crate) fn is_symbols(&self, id: FaceId) -> bool {
-		self.symbols == Symbols::Face(id)
 	}
 
 	/// [`Self::resolve`] for family `at` of `style`, at its weight and
@@ -1714,11 +1712,11 @@ mod tests {
 		// for; face 5 a family whose name reads as one of its face names;
 		// face 6 a variable family.
 		for (family, file, weight, italic) in [
-			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (300.0, 300.0), false),
-			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), false),
-			("Test Mono", "BerkeleyMonoNerdFont-Medium.ttf", (700.0, 700.0), false),
-			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (300.0, 300.0), true),
-			("Test Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), true),
+			("Test Mono", "IoskeleyMonoTerm-Regular.ttf", (300.0, 300.0), false),
+			("Test Mono", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0), false),
+			("Test Mono", "IoskeleyMonoTerm-Medium.ttf", (700.0, 700.0), false),
+			("Test Mono", "IoskeleyMonoTerm-Regular.ttf", (300.0, 300.0), true),
+			("Test Mono", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0), true),
 			("Test Mono Black", "Excalifont-Regular.ttf", (400.0, 400.0), false),
 			("Test Sans", "GeistVariable.ttf", (100.0, 900.0), false),
 		] {
@@ -1766,7 +1764,7 @@ mod tests {
 	#[test]
 	fn resolved_chains_follow_registrations_and_aliases() {
 		let mut fonts = FontSystem::new();
-		let mono = font_dir().join("BerkeleyMonoNerdFont-Regular.ttf");
+		let mono = font_dir().join("IoskeleyMonoTerm-Regular.ttf");
 		fonts
 			.add_face("Test Mono", &mono, (400.0, 400.0), false)
 			.unwrap();
@@ -1818,17 +1816,17 @@ mod tests {
 		for (family, file, weight, italic) in [
 			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0), false),
 			("Slanted", "GeistVariable.ttf", (100.0, 900.0), true),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0), false),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0), false),
 		] {
 			fonts
 				.add_face(family, &dir.join(file), weight, italic)
 				.unwrap();
 		}
 		// `a` in Excalifont, `§` only in Slanted, the powerline arrow only
-		// in Berkeley Mono.
+		// in Ioskeley Mono.
 		let mut drawn = |unsynthesized: usize| {
 			let style = TextStyle {
-				families: ["Excalifont", "Slanted", "Berkeley Mono"]
+				families: ["Excalifont", "Slanted", "Ioskeley Mono Term"]
 					.map(|name| Family::Named(name.to_owned()))
 					.to_vec(),
 				italic: true,

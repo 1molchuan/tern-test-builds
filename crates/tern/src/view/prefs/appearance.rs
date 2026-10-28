@@ -93,8 +93,8 @@ pub fn build(app: &mut Tern) {
 		sec,
 		"Code font",
 		"Monospace text outside the grid: editors, blocks and labels. Empty: editors follow Font, \
-		 the rest use the built-in Berkeley Mono.",
-		"Berkeley Mono",
+		 the rest use the built-in Ioskeley Mono Term.",
+		"Ioskeley Mono Term",
 		|s| s.code_font.clone(),
 		|s, v| s.code_font = v,
 	);

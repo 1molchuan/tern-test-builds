@@ -5,7 +5,7 @@
 //! `FontStyle` families map onto the text stack's families: a named family
 //! as written, `SERIF`, `SANS` and `TYPEWRITER` as the generic `serif`,
 //! `sans-serif` and `monospace` (the platform's own where it has them, else
-//! the page's Geist and Berkeley Mono). Each character takes the first
+//! the page's Geist and Ioskeley Mono). Each character takes the first
 //! family that maps it, else the text stack's fallback cascade, as UI text
 //! does. Bold draws at weight 700, italic takes an italic face or slants an
 //! upright one. Among faces for the same characters the cascade picks by the
@@ -170,11 +170,10 @@ mod tests {
 
 	/// The page's Geist.
 	const GEIST: &[u8] = include_bytes!("../../../../assets/fonts/GeistVariable.ttf");
-	/// The page's regular Berkeley Mono.
-	const MONO: &[u8] = include_bytes!("../../../../assets/fonts/BerkeleyMonoNerdFont-Regular.ttf");
-	/// The page's medium Berkeley Mono (it serves bold).
-	const MONO_BOLD: &[u8] =
-		include_bytes!("../../../../assets/fonts/BerkeleyMonoNerdFont-Medium.ttf");
+	/// The page's regular Ioskeley Mono.
+	const MONO: &[u8] = include_bytes!("../../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf");
+	/// The page's medium Ioskeley Mono (it serves bold).
+	const MONO_BOLD: &[u8] = include_bytes!("../../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf");
 
 	/// The face `fonts` gives `ch` for `families`.
 	fn face(
@@ -197,18 +196,18 @@ mod tests {
 	fn named_families_come_first_in_order() {
 		let fonts = ModelFonts::new();
 		let named = |name: &str| FontFamily::Named(name.to_owned());
-		let families = [named("No Such Family"), named("Berkeley Mono"), FontFamily::Sans];
+		let families = [named("No Such Family"), named("Ioskeley Mono Term"), FontFamily::Sans];
 		let found = face(&fonts, &families, false, false, 'A');
 		assert_eq!(bytes(&found), MONO, "an unknown name passes the turn on");
 		assert!(!found.oblique);
-		let found = face(&fonts, &[named("Geist"), named("Berkeley Mono")], false, false, 'A');
+		let found = face(&fonts, &[named("Geist"), named("Ioskeley Mono Term")], false, false, 'A');
 		assert_eq!(bytes(&found), GEIST);
 	}
 
 	#[test]
 	fn bold_and_italic_pick_the_face_and_instance() {
 		let fonts = ModelFonts::new();
-		let mono = [FontFamily::Named(String::from("Berkeley Mono"))];
+		let mono = [FontFamily::Named(String::from("Ioskeley Mono Term"))];
 		let bold = face(&fonts, &mono, true, false, 'A');
 		assert_eq!(bytes(&bold), MONO_BOLD, "the heavier face serves bold");
 		assert_eq!(bold.variations, [(*b"wght", BOLD)]);

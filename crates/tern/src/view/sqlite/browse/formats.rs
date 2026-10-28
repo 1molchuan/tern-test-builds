@@ -469,7 +469,7 @@ pub fn serial_count(settings: &BrowseSettings) -> usize {
 
 /// Font families the font field suggests.
 pub const FONTS: [&str; 8] = [
-	"Berkeley Mono",
+	"Ioskeley Mono Term",
 	"Geist",
 	"Helvetica Neue",
 	"Menlo",

@@ -774,7 +774,7 @@
 		background: none;
 		font:
 			14px/20px var(--sans),
-			'Berkeley Mono';
+			'Ioskeley Mono Term';
 		color: var(--t1);
 
 		&:focus-visible {

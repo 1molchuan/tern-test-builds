@@ -29,7 +29,7 @@ Contents: 1 Type scale · 2 Tracking & leading · 3 Numbers & mono · 4 Truncati
 ## 3. Numbers & mono
 
 - **Geist digits are proportional by default** ("0" is 663 units, "1" is 384). Put `font-variant-numeric: tabular-nums` on every number that updates, sits in a column, or is right-aligned: nav counts, badges, `+12 −3`, the status bar, timers, progress. Numbers inside prose stay proportional.
-- **Mixed sans and mono in one row aligns on the baseline,** not the center (`align-items: baseline`). With equal line boxes, Berkeley Mono 13 sits ~.35px off Geist 14, and 12 sits ~.7px off; both are visible at 2×. Mono one px smaller than the sans beside it (13 next to 14) reads as deliberately secondary.
+- **Mixed sans and mono in one row aligns on the baseline,** not the center (`align-items: baseline`). With equal line boxes, Ioskeley Mono Term 13 sits ~.55px off Geist 14, and 12 sits ~.9px off; both are visible at 2×. Mono one px smaller than the sans beside it (13 next to 14) reads as deliberately secondary.
 - Geist has no slashed zero, and the engine has no `font-feature-settings`, so identifiers where 0/O or l/I matter (SHAs, IDs, tokens) go in mono. Only `tabular-nums` is wired among the font-variant features.
 
 ## 4. Truncation & wrapping

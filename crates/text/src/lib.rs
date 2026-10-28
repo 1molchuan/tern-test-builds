@@ -20,9 +20,11 @@
 //! platform's font directories (fontconfig's and the XDG ones on Linux, the
 //! system and per-user font folders on Windows, `/system/fonts` and
 //! `/product/fonts` on Android, plus `FontSystem::add_font_dir`), fallback
-//! walks the registered faces and then the installed ones (per-script
-//! preferred families, then codepoint coverage), and glyphs are skrifa
-//! outlines filled by tiny-skia. Off macOS,
+//! walks the cascade-only faces of `FontSystem::add_fallback_data` and then
+//! the installed ones (per-script preferred families, then codepoint
+//! coverage), and glyphs are skrifa outlines filled by tiny-skia. As in
+//! Chrome, no backend's cascade walks the `@font-face` families: they draw
+//! only runs whose family list names them. Off macOS,
 //! generic families resolve through [`FontSystem::alias`], advances come from
 //! skrifa, glyphs are always antialiased (like Chrome off macOS), and color
 //! glyphs (COLR, CBDT and sbix bitmaps, SVG documents) paint in RGBA from

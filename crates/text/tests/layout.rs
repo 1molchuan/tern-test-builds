@@ -22,16 +22,16 @@ fn fonts() -> FontSystem {
 		.unwrap();
 	fonts
 		.add_face(
-			"Berkeley Mono",
-			&dir.join("BerkeleyMonoNerdFont-Regular.ttf"),
+			"Ioskeley Mono Term",
+			&dir.join("IoskeleyMonoTerm-Regular.ttf"),
 			(400.0, 400.0),
 			false,
 		)
 		.unwrap();
 	fonts
 		.add_face(
-			"Berkeley Mono",
-			&dir.join("BerkeleyMonoNerdFont-Medium.ttf"),
+			"Ioskeley Mono Term",
+			&dir.join("IoskeleyMonoTerm-Medium.ttf"),
 			(500.0, 600.0),
 			false,
 		)
@@ -58,7 +58,7 @@ fn sans(size: f32) -> TextStyle {
 
 fn mono(size: f32) -> TextStyle {
 	TextStyle {
-		families: vec![Family::Named("Berkeley Mono".into()), Family::Monospace],
+		families: vec![Family::Named("Ioskeley Mono Term".into()), Family::Monospace],
 		..sans(size)
 	}
 }
@@ -162,7 +162,7 @@ fn tabular_nums_equalize_digits() {
 fn missing_glyph_falls_back_through_the_platform_cascade() {
 	let mut fonts = fonts();
 	let paragraph =
-		layout(&mut fonts, &text("\u{2318}K", &mono(13.0)), None, &ParagraphStyle::default());
+		layout(&mut fonts, &text("\u{270E}K", &mono(13.0)), None, &ParagraphStyle::default());
 	let runs = &paragraph.lines[0].runs;
 	assert_eq!(runs.len(), 2, "{runs:?}");
 	assert_ne!(runs[0].font, runs[1].font);
@@ -175,23 +175,30 @@ fn missing_glyph_falls_back_through_the_platform_cascade() {
 
 /// Nerd Fonts icons (powerline, Font Awesome, Material Design) in text whose
 /// families lack them draw from the built-in Symbols Nerd Font, never from
-/// whatever installed font the platform's cascade finds; a listed family
-/// that maps them keeps them.
+/// whatever installed font the platform's cascade finds, in the code font
+/// too; a listed family that maps them (Ioskeley Mono's powerline glyphs)
+/// keeps them.
 #[test]
 fn private_use_icons_take_the_built_in_symbols_unless_a_family_maps_them() {
 	let mut fonts = fonts();
 	let symbols = std::fs::read(Path::new(FONTS).join("SymbolsNerdFont-Regular.ttf")).unwrap();
-	let berkeley = std::fs::read(Path::new(FONTS).join("BerkeleyMonoNerdFont-Regular.ttf")).unwrap();
+	let ioskeley = std::fs::read(Path::new(FONTS).join("IoskeleyMonoTerm-Regular.ttf")).unwrap();
 	for icon in ['\u{E0A0}', '\u{F121}', '\u{F084E}', '\u{F04C5}'] {
 		let (_, face) = fonts
 			.face_for_char(&sans(13.0), icon)
 			.expect("a face maps the icon");
 		assert!(*face.data == *symbols, "{icon:?} in the interface font");
+	}
+	for icon in ['\u{F121}', '\u{F084E}', '\u{F04C5}'] {
 		let (_, face) = fonts
 			.face_for_char(&mono(13.0), icon)
 			.expect("a face maps the icon");
-		assert!(*face.data == *berkeley, "{icon:?} in Berkeley Mono");
+		assert!(*face.data == *symbols, "{icon:?} in the code font");
 	}
+	let (_, face) = fonts
+		.face_for_char(&mono(13.0), '\u{E0A0}')
+		.expect("a face maps the powerline branch");
+	assert!(*face.data == *ioskeley, "the powerline branch in Ioskeley Mono");
 }
 
 #[cfg(any(coretext, dwrite))]
@@ -401,9 +408,10 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 	}
 }
 
-/// Cascade-only faces (the web build's fallbacks) draw what the registered
-/// families lack, in registration order, emoji from the color one whatever
-/// its place; the families keep what they map.
+/// Cascade-only faces (the web build's fallbacks) draw what a run's families
+/// lack, in registration order, emoji from the color one whatever its place;
+/// the families keep what they map, and a family the run does not name never
+/// draws for it (as in Chrome, the cascade never walks `@font-face`s).
 #[cfg(portable)]
 #[test]
 fn fallback_faces_draw_what_the_families_lack() {
@@ -414,14 +422,16 @@ fn fallback_faces_draw_what_the_families_lack() {
 			.add_fallback_data(name, std::fs::read(dir.join(name)).unwrap(), 0)
 			.unwrap();
 	}
-	// After Geist, Berkeley Mono (two faces) and Excalifont.
-	let (inter, dejavu, twemoji) = (4, 5, 6);
-	let mut face = |ch| fonts.face_for_char(&sans(13.0), ch).map(|(id, _)| id);
-	assert_eq!(face('a'), Some(0));
-	assert_eq!(face('█'), Some(1), "Berkeley Mono before the fallbacks");
-	assert_eq!(face('⌘'), Some(inter));
-	assert_eq!(face('✻'), Some(dejavu), "Inter lacks it");
-	assert_eq!(face('✨'), Some(twemoji), "emoji presentation takes the color face");
+	// Faces 0 Geist, 1 and 2 Ioskeley Mono, 3 Excalifont, then the fallbacks.
+	let (ioskeley, inter, dejavu, twemoji) = (1, 4, 5, 6);
+	let mut face = |style: &TextStyle, ch| fonts.face_for_char(style, ch).map(|(id, _)| id);
+	let (sans, mono) = (sans(13.0), mono(13.0));
+	assert_eq!(face(&sans, 'a'), Some(0));
+	assert_eq!(face(&sans, '█'), Some(dejavu), "a fallback face, not the code font");
+	assert_eq!(face(&mono, '█'), Some(ioskeley), "the code font keeps its own");
+	assert_eq!(face(&sans, '⌘'), Some(inter));
+	assert_eq!(face(&sans, '✻'), Some(dejavu), "Inter lacks it");
+	assert_eq!(face(&sans, '✨'), Some(twemoji), "emoji presentation takes the color face");
 }
 
 /// The missing-character hook hears of a character no face draws once,
@@ -459,7 +469,7 @@ fn a_character_no_face_draws_is_told_once() {
 
 /// Vietnamese `đ` and `Đ` draw their crossbar in the bundled code font, in
 /// both weights: some row of each carries at least a pixel more ink than the
-/// same row of `d` or `D` (upstream Berkeley Mono draws `đ` as a plain `d`).
+/// same row of `d` or `D` (Ioskeley Mono draws the crossbar itself).
 #[test]
 fn stroked_d_draws_its_crossbar() {
 	let mut fonts = fonts();
@@ -624,15 +634,15 @@ fn space_before_end_edge_hangs_at_line_end() {
 
 #[cfg(coretext)]
 #[test]
-fn return_symbol_walks_family_list_to_menlo() {
+fn a_character_the_first_families_lack_walks_the_family_list_to_menlo() {
 	let mut fonts = fonts();
-	// `.kbd`: `"Berkeley Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo,
-	// monospace` at 500. Neither Berkeley Mono nor SF Mono has U+21B5, Menlo
-	// does; Chrome takes it from Menlo instead of the system cascade (Lucida
-	// Grande).
+	// `.kbd`: `"Ioskeley Mono Term", ui-monospace, "SF Mono", SFMono-Regular,
+	// Menlo, monospace` at 500. Neither Ioskeley Mono nor SF Mono has U+270E
+	// (✎), Menlo does; Chrome takes it from Menlo instead of the system
+	// cascade.
 	let kbd = TextStyle {
 		families: vec![
-			Family::Named("Berkeley Mono".into()),
+			Family::Named("Ioskeley Mono Term".into()),
 			Family::Monospace,
 			Family::Named("SF Mono".into()),
 			Family::Named("SFMono-Regular".into()),
@@ -644,8 +654,8 @@ fn return_symbol_walks_family_list_to_menlo() {
 	};
 	let menlo = TextStyle { families: vec![Family::Named("Menlo".into())], ..kbd };
 	let para = ParagraphStyle::default();
-	let picked = layout(&mut fonts, &text("\u{21b5}", &kbd), None, &para);
-	let expected = layout(&mut fonts, &text("\u{21b5}", &menlo), None, &para);
+	let picked = layout(&mut fonts, &text("\u{270e}", &kbd), None, &para);
+	let expected = layout(&mut fonts, &text("\u{270e}", &menlo), None, &para);
 	let (run, want) = (&picked.lines[0].runs[0], &expected.lines[0].runs[0]);
 	assert_eq!(run.font, want.font);
 	assert_eq!(run.glyphs[0].glyph, want.glyphs[0].glyph);
@@ -653,7 +663,7 @@ fn return_symbol_walks_family_list_to_menlo() {
 	assert!((run.width - 11.0 * 1233.0 / 2048.0).abs() < 0.01, "{}", run.width);
 	// The generic `monospace` alone resolves to Menlo too.
 	let generic = TextStyle { families: vec![Family::Named("monospace".into())], ..kbd };
-	let generic = layout(&mut fonts, &text("\u{21b5}", &generic), None, &para);
+	let generic = layout(&mut fonts, &text("\u{270e}", &generic), None, &para);
 	assert_eq!(generic.lines[0].runs[0].font, want.font);
 }
 
@@ -671,7 +681,7 @@ fn letter_spacing_disables_contextual_ligatures() {
 			.collect()
 	};
 	let equals = glyphs(&mut fonts, "=", 0.0)[0];
-	// Berkeley Mono draws `===` as a contextual (`calt`) ligature...
+	// Ioskeley Mono draws `===` as a contextual (`calt`) ligature...
 	assert_ne!(glyphs(&mut fonts, "===", 0.0), [equals; 3]);
 	// ...which Blink turns off with any non-zero letter-spacing (`.md` -.005em).
 	assert_eq!(glyphs(&mut fonts, "===", -0.065), [equals; 3]);

@@ -5,14 +5,14 @@
 	font-display: swap;
 }
 @font-face {
-	font-family: 'Berkeley Mono';
-	src: url('../../../../packages/ui/fonts/BerkeleyMonoNerdFont-Regular.woff2') format('woff2');
+	font-family: 'Ioskeley Mono Term';
+	src: url('../../../../packages/ui/fonts/IoskeleyMonoTerm-Regular.woff2') format('woff2');
 	font-weight: 400;
 	font-display: swap;
 }
 @font-face {
-	font-family: 'Berkeley Mono';
-	src: url('../../../../packages/ui/fonts/BerkeleyMonoNerdFont-Medium.woff2') format('woff2');
+	font-family: 'Ioskeley Mono Term';
+	src: url('../../../../packages/ui/fonts/IoskeleyMonoTerm-Medium.woff2') format('woff2');
 	font-weight: 500 600;
 	font-display: swap;
 }

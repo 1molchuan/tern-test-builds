@@ -587,7 +587,7 @@ fn overflows(layout: &TextLayout, area: Rect) -> bool {
 const fn family_list(look: Look) -> &'static str {
 	match look {
 		Look::Clean => "Geist, system-ui, sans-serif",
-		Look::Mono => "'Berkeley Mono', ui-monospace, monospace",
+		Look::Mono => "'Ioskeley Mono Term', ui-monospace, monospace",
 		Look::Sketch => "Excalifont, cursive",
 	}
 }

@@ -105,7 +105,7 @@ pub enum ExportError {
 /// [`Options::padding`], one SVG unit per page unit. Text is laid out with
 /// `fonts` exactly as the canvas lays it out ([`crate::text`]: the same
 /// wrapping and label fitting), so `fonts` must hold the faces the canvas
-/// draws with (Geist, Berkeley Mono, Excalifont, registered by the host as
+/// draws with (Geist, Ioskeley Mono, Excalifont, registered by the host as
 /// `stencil-kit` does); each line is written as a `<tspan>` in the look's
 /// family with generic fallbacks, so a viewer without those faces still
 /// shows the text, set in its own fonts.

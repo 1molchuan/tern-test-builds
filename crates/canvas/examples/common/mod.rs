@@ -76,8 +76,8 @@ impl Harness {
 		let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
 		for (family, file, weight) in [
 			("Geist", "GeistVariable.ttf", (100.0, 900.0)),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Medium.ttf", (500.0, 600.0)),
 			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
 		] {
 			ui.fonts

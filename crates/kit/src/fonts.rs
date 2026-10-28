@@ -7,21 +7,22 @@ use stencil_ui::text::{Error, Family, FontSystem};
 const FACES: [(&str, &[u8], (f32, f32)); 4] = [
 	("Geist", include_bytes!("../../../assets/fonts/GeistVariable.ttf"), (100.0, 900.0)),
 	(
-		"Berkeley Mono",
-		include_bytes!("../../../assets/fonts/BerkeleyMonoNerdFont-Regular.ttf"),
+		"Ioskeley Mono Term",
+		include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf"),
 		(400.0, 400.0),
 	),
 	(
-		"Berkeley Mono",
-		include_bytes!("../../../assets/fonts/BerkeleyMonoNerdFont-Medium.ttf"),
+		"Ioskeley Mono Term",
+		include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf"),
 		(500.0, 600.0),
 	),
 	("Excalifont", include_bytes!("../../../assets/fonts/Excalifont-Regular.ttf"), (400.0, 400.0)),
 ];
 
-/// `(name, font file)` of the faces the cascade tries, in order, for what the
-/// page fonts lack on the web, where no installed font backs them: Inter's
-/// symbols and scripts, then the remaining symbol blocks, then emoji.
+/// `(name, font file)` of the faces the cascade tries, in order, for what a
+/// run's page family lacks on the web, where no installed font backs them
+/// (the cascade never walks the other page families): Inter's symbols and
+/// scripts, then the remaining symbol blocks, then emoji.
 /// `crates/kit/tools/web-fonts.py` (`just web-fonts`) builds them.
 #[cfg(target_arch = "wasm32")]
 const FALLBACKS: [(&str, &[u8]); 3] = [
@@ -35,7 +36,7 @@ pub fn files() -> impl Iterator<Item = &'static [u8]> {
 	FACES.iter().map(|&(_, data, _)| data)
 }
 
-/// Registers Geist, Berkeley Mono and Excalifont, and maps the generic
+/// Registers Geist, Ioskeley Mono Term and Excalifont, and maps the generic
 /// families onto them for hosts without system fonts.
 ///
 /// The system's own families win where they exist. On the web it also
@@ -59,8 +60,8 @@ pub fn register(fonts: &mut FontSystem) -> Result<(), Error> {
 	}
 	fonts.alias(Family::SystemUi, "Geist");
 	fonts.alias(Family::Named("sans-serif".to_owned()), "Geist");
-	fonts.alias(Family::Monospace, "Berkeley Mono");
-	fonts.alias(Family::Named("monospace".to_owned()), "Berkeley Mono");
+	fonts.alias(Family::Monospace, "Ioskeley Mono Term");
+	fonts.alias(Family::Named("monospace".to_owned()), "Ioskeley Mono Term");
 	fonts.alias(Family::Cursive, "Excalifont");
 	Ok(())
 }

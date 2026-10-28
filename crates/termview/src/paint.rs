@@ -1185,16 +1185,16 @@ mod tests {
 
 	#[test]
 	fn a_cell_whose_ink_overflows_its_room_rasterizes_smaller() {
-		// Berkeley Mono's Nerd Fonts face draws `nf-fa-question_circle`
-		// (U+F059) 923 units of ink wide on its 600-unit advance: half a cell
-		// over whatever follows it.
+		// Ioskeley Mono Term has no `nf-fa-question_circle` (U+F059); the
+		// built-in Symbols Nerd Font draws it 0.92 em of ink wide, where a
+		// cell is 0.6 em: half a cell over whatever follows it.
 		const SIZE: f32 = 13.0;
-		// Berkeley Mono advances 0.6 em: 7.8 px cells at 13 px.
+		// Ioskeley Mono Term advances 0.6 em: 7.8 px cells at 13 px.
 		const CELL: f32 = 0.6 * SIZE;
 		let mut fonts = fonts();
 		let lay_out = |fonts: &mut FontSystem, text: &str| {
 			let style = TextStyle {
-				families: font_families("\"Berkeley Mono\""),
+				families: font_families("\"Ioskeley Mono Term\""),
 				size: SIZE,
 				..TextStyle::default()
 			};
@@ -1261,7 +1261,9 @@ mod tests {
 
 		// A cluster the shaper merged over both cells (a ligature drawn as
 		// one glyph) has both: the icon fits them as it is.
+		// The icon and the digit come from different faces, so two runs.
 		let mut merged = lay_out(&mut fonts, "\u{f059}6");
+		merged.lines[0].runs.truncate(1);
 		merged.lines[0].runs[0].glyphs.truncate(1);
 		assert_eq!(sizes(&mut fonts, &merged, "\u{f059}6", 0), [1.0]);
 	}
@@ -1323,14 +1325,14 @@ mod tests {
 		assert_eq!(frame.rows[1].runs.as_deref().map(|r| r[0].text.as_str()), Some("-1"));
 	}
 
-	/// A font system with the repository's Berkeley Mono (Regular and
+	/// A font system with the repository's Ioskeley Mono Term (Regular and
 	/// Medium) and Excalifont (one upright face).
 	fn fonts() -> FontSystem {
 		let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts"));
 		let mut fonts = FontSystem::new();
 		for (family, file, weight) in [
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Regular.ttf", (400.0, 400.0)),
-			("Berkeley Mono", "BerkeleyMonoNerdFont-Medium.ttf", (500.0, 600.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Regular.ttf", (400.0, 400.0)),
+			("Ioskeley Mono Term", "IoskeleyMonoTerm-Medium.ttf", (500.0, 600.0)),
 			("Excalifont", "Excalifont-Regular.ttf", (400.0, 400.0)),
 		] {
 			fonts
@@ -1343,7 +1345,8 @@ mod tests {
 	#[test]
 	fn named_families_shape_their_styles_in_their_own_faces() {
 		let mut fonts = fonts();
-		let base = TextStyle { families: font_families("\"Berkeley Mono\""), ..TextStyle::default() };
+		let base =
+			TextStyle { families: font_families("\"Ioskeley Mono Term\""), ..TextStyle::default() };
 		let mut bold_italic = Attrs::BOLD;
 		bold_italic.insert(Attrs::ITALIC);
 		let look = |faces: &Faces, fonts: &mut FontSystem, attrs: Attrs| {

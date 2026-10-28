@@ -175,8 +175,8 @@ fn layout_matches_chrome_view_boxes() {
 
 /// Chinese labels draw in the face the text stack falls back to for them (a
 /// system CJK font such as `PingFang` SC, or Hiragino Sans where `PingFang`'s
-/// outlines are `hvgl`) instead of Berkeley Mono's hatched `.notdef` or
-/// nothing, and node boxes fit that face's advances. Without an installed
+/// outlines are `hvgl`) instead of Ioskeley Mono's `.notdef` (it has no CJK)
+/// or nothing, and node boxes fit that face's advances. Without an installed
 /// CJK font resvg can draw there is nothing to fall back to, and nothing to
 /// check.
 #[test]
@@ -197,7 +197,7 @@ fn cjk_labels_draw_and_measure_in_the_fallback_face() {
 			.node_box(|id| id.contains("-A-"))
 			.expect("node A")[2]
 	};
-	// Six ideographs about an em wide where Berkeley Mono's glyphs take 0.6em,
+	// Six ideographs about an em wide where Ioskeley Mono's glyphs take 0.6em,
 	// at the 12.5px label size.
 	let wider = width("客户端/浏览器") - width("abcdef/");
 	assert!((20.0..40.0).contains(&wider), "CJK labels widen their box by {wider}px");

@@ -107,7 +107,7 @@ pub fn command_flag(program: &str) -> &'static str {
 /// The built-in grid faces, most preferred first: the grid's faces while
 /// the Font setting is empty, and the fallback after the families it names
 /// ([`font_family`]).
-pub const FONT_FAMILY: &str = "\"SF Mono\", \"Berkeley Mono\", monospace";
+pub const FONT_FAMILY: &str = "\"SF Mono\", \"Ioskeley Mono Term\", monospace";
 
 /// CSS generic family keywords: typed bare, one stays a keyword.
 const GENERICS: [&str; 13] = [
@@ -158,7 +158,7 @@ pub const SANS_FAMILY: &str = "\"Geist\", -apple-system, \"SF Pro Text\", system
 /// The kit's built-in monospace face (`--mono`, `theme.css`): the Code font
 /// setting's fallback.
 pub const MONO_FAMILY: &str =
-	"\"Berkeley Mono\", ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, monospace";
+	"\"Ioskeley Mono Term\", ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, monospace";
 
 /// The families `typed` names quoted (generics bare), then `built_in`.
 pub fn font_list(typed: &str, built_in: &str) -> String {

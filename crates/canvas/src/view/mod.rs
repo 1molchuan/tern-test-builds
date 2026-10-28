@@ -11,7 +11,7 @@
 //!
 //! 1. Register the stylesheet once, after kit's sheets:
 //!    `ui.add_compiled(&stencil_canvas::view::SHEET)`. The fonts the looks use
-//!    (Geist, Berkeley Mono, Excalifont) come with `stencil_kit::install`.
+//!    (Geist, Ioskeley Mono, Excalifont) come with `stencil_kit::install`.
 //! 2. Implement [`CanvasHost`] on the app (once; route by key): give the
 //!    handlers the [`CanvasView`] mounted under `key`, and take its
 //!    [`CanvasEvent`]s:

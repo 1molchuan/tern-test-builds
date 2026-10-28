@@ -13,7 +13,7 @@
 
 use stencil_ui::{NodeId, Ui};
 
-/// The mono face's advance (Berkeley Mono, em): the facts are mono, so
+/// The mono face's advance (Ioskeley Mono, em): the facts are mono, so
 /// their width follows from their length without a layout.
 const MONO_ADV: f32 = 0.5968;
 /// A cell of the facts (11px, `.ed-facts` in `file.css`).

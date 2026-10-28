@@ -125,8 +125,8 @@ fn installed_families_resolve_by_name_with_loose_spacing() {
 
 #[test]
 fn face_names_pick_an_installed_family_s_face() {
-	let regular = format!("{ASSETS}/BerkeleyMonoNerdFont-Regular.ttf");
-	let medium = format!("{ASSETS}/BerkeleyMonoNerdFont-Medium.ttf");
+	let regular = format!("{ASSETS}/IoskeleyMonoTerm-Regular.ttf");
+	let medium = format!("{ASSETS}/IoskeleyMonoTerm-Medium.ttf");
 	let dir = FontDir::new("faces", &[&regular, &medium]);
 	let mut fonts = fonts(&dir);
 	let mut face = |name: &str, weight: f32| {
@@ -135,15 +135,15 @@ fn face_names_pick_an_installed_family_s_face() {
 	};
 	// The installed family indexes its typographic name only; its Medium
 	// face's name picks that face, in any case and spacing.
-	assert_eq!(face("BerkeleyMono Nerd Font", 400.0).as_deref(), Some("BerkeleyMono Nerd Font"));
-	for name in ["BerkeleyMono Nerd Font Medium", "berkeleymono nerd font MEDIUM"] {
-		assert_eq!(face(name, 400.0).as_deref(), Some("BerkeleyMono Nerd Font Medium"));
+	assert_eq!(face("Ioskeley Mono Term", 400.0).as_deref(), Some("Ioskeley Mono Term"));
+	for name in ["Ioskeley Mono Term Medium", "ioskeleymonoterm MEDIUM", "IoskeleyMonoTerm-Medium"] {
+		assert_eq!(face(name, 400.0).as_deref(), Some("Ioskeley Mono Term Medium"));
 	}
 	assert_eq!(
-		face("BerkeleyMono Nerd Font Black", 400.0).as_deref(),
-		Some("BerkeleyMono Nerd Font Medium")
+		face("Ioskeley Mono Term Black", 400.0).as_deref(),
+		Some("Ioskeley Mono Term Medium")
 	);
-	assert_eq!(face("BerkeleyMono Nerd Font Lite", 400.0), None);
+	assert_eq!(face("Ioskeley Mono Term Lite", 400.0), None);
 }
 
 #[test]

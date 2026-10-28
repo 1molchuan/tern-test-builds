@@ -9,11 +9,11 @@ use serde_json::{Map, Value, json};
 use crate::{Theme, measure::LETTER_SPACING_PX};
 
 /// `FONT` (L1210): the mermaid `fontFamily` and `themeVariables.fontFamily`.
-pub const FONT: &str = r#""Berkeley Mono", ui-monospace, Menlo, monospace"#;
+pub const FONT: &str = r#""Ioskeley Mono Term", ui-monospace, Menlo, monospace"#;
 
 /// `--mono` (L26): the family stack the page's `.mmd svg` overrides force on
 /// every label.
-const MONO: &str = r#""Berkeley Mono",ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace"#;
+const MONO: &str = r#""Ioskeley Mono Term",ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace"#;
 
 /// `themeVariables.fontSize` (L1213, L1227): the diagram font size.
 pub const FONT_SIZE: &str = "12.5px";

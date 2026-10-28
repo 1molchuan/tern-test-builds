@@ -5,7 +5,7 @@
 //! (`mermaid.initialize` with the page's theme variables, layout spacing and
 //! `.mmd svg` CSS overrides) through merman's resvg-safe SVG pipeline, so
 //! labels come out as plain SVG text instead of `<foreignObject>` HTML. Text
-//! is measured the way Chrome measures the page's Berkeley Mono labels
+//! is measured the way Chrome measures the page's Ioskeley Mono labels
 //! (`measure`), and the page CSS that reshapes HTML labels is applied before
 //! merman flattens them (`labels`).
 //! [`Parsed`] resolves that SVG to shared geometry with the page's fonts,
@@ -38,19 +38,16 @@ use skrifa::{
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_text::{FaceData, FaceId, Family, FontSystem, TextStyle};
 use usvg::{
-	fontdb::{self, FaceInfo, Language},
+	fontdb,
 	roxmltree::{self, Node},
 };
 
 /// SVG id merman scopes the diagram's stylesheet under.
 const DIAGRAM_ID: &str = "mmd";
 
-/// Family name inside the bundled Berkeley Mono files.
-const BERKELEY_FAMILY: &str = "BerkeleyMono Nerd Font";
-
-/// Family name the page's CSS asks for (`FONT`, `--mono`); aliased onto the
-/// bundled faces.
-const MONO_FAMILY: &str = "Berkeley Mono";
+/// Family name of the bundled Ioskeley Mono faces, as the page's CSS asks for
+/// them (`FONT`, `--mono`).
+const MONO_FAMILY: &str = "Ioskeley Mono Term";
 
 /// Family name of the bundled Geist variable font (`--sans`).
 const SANS_FAMILY: &str = "Geist";
@@ -225,7 +222,7 @@ fn translation(node: Node) -> (f64, f64) {
 /// Fonts for laying out and rasterizing diagrams and other SVG text drawn as
 /// the page draws it ([`Self::fallback`]).
 ///
-/// They are the page's Berkeley Mono, Geist and Excalifont faces, plus, as
+/// They are the page's Ioskeley Mono, Geist and Excalifont faces, plus, as
 /// text needs them, the faces the text stack falls back to for characters
 /// those lack (a system CJK font such as `PingFang` SC for Chinese labels),
 /// picked by the same font matching as the UI's own text.
@@ -240,60 +237,61 @@ pub struct Fonts(Mutex<FontsInner>);
 struct FontsInner {
 	/// The page faces and the fallback faces loaded so far, shared with every
 	/// usvg parse so faces are loaded once.
-	db:        Arc<fontdb::Database>,
+	db:     Arc<fontdb::Database>,
 	/// The text stack over the page faces: its matching (the label family,
 	/// then the platform's cascade) picks the face of a character.
-	text:      FontSystem,
+	text:   FontSystem,
 	/// How many of `text`'s faces are the page's (they come first).
-	page:      u32,
-	/// Per non-ASCII character seen: its fallback face, `None` when a page
-	/// face draws it (or nothing maps it).
-	fallbacks: FxHashMap<char, Option<Fallback>>,
+	page:   u32,
+	/// Per non-ASCII character seen: the face it draws in, `None` when
+	/// nothing maps it.
+	glyphs: FxHashMap<char, Option<Glyph>>,
 	/// Database faces of the fallback faces loaded so far, by text-stack face.
-	loaded:    FxHashMap<FaceId, fontdb::ID>,
+	loaded: FxHashMap<FaceId, fontdb::ID>,
 }
 
-/// The face a character the page fonts lack draws in.
+/// The face a non-ASCII character draws in.
 #[derive(Clone, Copy)]
-struct Fallback {
-	/// The face in [`FontsInner::db`].
-	face:    fontdb::ID,
+struct Glyph {
+	/// The fallback face in [`FontsInner::db`], `None` for a page face.
+	fallback: Option<fontdb::ID>,
 	/// The character's advance in em.
-	advance: f64,
+	advance:  f64,
 }
 
 impl FontsInner {
-	/// `ch`'s fallback face, resolved once.
-	fn fallback(&mut self, ch: char) -> Option<Fallback> {
-		// The page's Berkeley Mono maps all of ASCII.
+	/// `ch`'s face, resolved once.
+	fn glyph(&mut self, ch: char) -> Option<Glyph> {
+		// The page's Ioskeley Mono maps all of ASCII, every character 0.6em
+		// wide.
 		if ch.is_ascii() {
 			return None;
 		}
-		if let Some(&found) = self.fallbacks.get(&ch) {
+		if let Some(&found) = self.glyphs.get(&ch) {
 			return found;
 		}
 		let found = self.resolve(ch);
-		self.fallbacks.insert(ch, found);
+		self.glyphs.insert(ch, found);
 		found
 	}
 
-	/// The face the text stack draws `ch` of a label with, when it is not a
-	/// page face, loaded into the database.
-	fn resolve(&mut self, ch: char) -> Option<Fallback> {
+	/// The face the text stack draws `ch` of a label with and its advance
+	/// there; a face that is not a page face is loaded into the database.
+	fn resolve(&mut self, ch: char) -> Option<Glyph> {
 		let style = TextStyle {
 			families: vec![Family::Named(MONO_FAMILY.to_owned())],
 			..TextStyle::default()
 		};
 		let (id, face) = self.text.drawable_face_for_char(&style, ch)?;
-		if id < self.page {
-			return None;
-		}
 		let font = skrifa::FontRef::from_index(&face.data, face.index).ok()?;
 		let glyph = font.charmap().map(ch)?;
 		let advance = font
 			.glyph_metrics(Size::unscaled(), LocationRef::default())
 			.advance_width(glyph)?;
-		let advance = f64::from(advance / face.upem);
+		let advance = f64::from(advance) / f64::from(face.upem);
+		if id < self.page {
+			return Some(Glyph { fallback: None, advance });
+		}
 		let index = face.index;
 		let face = if let Some(&loaded) = self.loaded.get(&id) {
 			loaded
@@ -311,7 +309,7 @@ impl FontsInner {
 			self.loaded.insert(id, loaded);
 			loaded
 		};
-		Some(Fallback { face, advance })
+		Some(Glyph { fallback: Some(face), advance })
 	}
 }
 
@@ -322,10 +320,9 @@ fn font_name(db: &fontdb::Database, id: fontdb::ID) -> &str {
 }
 
 impl Fonts {
-	/// Loads every font in `dir` (recursively) and maps the page's families onto
-	/// them: the Berkeley Mono faces also answer to `"Berkeley Mono"` and
-	/// `monospace`, Geist to `sans-serif`, Excalifont to `cursive`. Unreadable
-	/// files are skipped.
+	/// Loads every font in `dir` (recursively) and maps the page's generic
+	/// families onto them: Ioskeley Mono answers to `monospace`, Geist to
+	/// `sans-serif`, Excalifont to `cursive`. Unreadable files are skipped.
 	pub fn load(dir: &Path) -> Self {
 		let mut db = fontdb::Database::new();
 		db.load_fonts_dir(dir);
@@ -341,28 +338,10 @@ impl Fonts {
 		Self::from_db(db)
 	}
 
-	/// Maps the page's families onto `db`: the Berkeley Mono faces also answer
-	/// to `"Berkeley Mono"` and `monospace`, Geist to `sans-serif`, Excalifont
-	/// to `cursive`. The text stack gets the same faces under the same
-	/// families.
+	/// Maps the page's generic families onto `db`: Ioskeley Mono answers to
+	/// `monospace`, Geist to `sans-serif`, Excalifont to `cursive`. The text
+	/// stack gets the same faces under the same families.
 	fn from_db(mut db: fontdb::Database) -> Self {
-		let berkeley: Vec<FaceInfo> = db
-			.faces()
-			.filter(|face| {
-				face
-					.families
-					.iter()
-					.any(|(name, _)| name == BERKELEY_FAMILY)
-			})
-			.cloned()
-			.collect();
-		for mut face in berkeley {
-			db.remove_face(face.id);
-			face
-				.families
-				.insert(0, (MONO_FAMILY.to_owned(), Language::English_UnitedStates));
-			db.push_face_info(face);
-		}
 		db.set_monospace_family(MONO_FAMILY);
 		db.set_sans_serif_family(SANS_FAMILY);
 		db.set_cursive_family(CURSIVE_FAMILY);
@@ -390,17 +369,20 @@ impl Fonts {
 			db: Arc::new(db),
 			text,
 			page,
-			fallbacks: FxHashMap::default(),
+			glyphs: FxHashMap::default(),
 			loaded: FxHashMap::default(),
 		}))
 	}
 
-	/// Advances of the characters of `text` the page fonts lack.
-	fn advances(&self, text: &str) -> measure::Fallbacks {
+	/// Advances of the characters of `text` that do not advance like the
+	/// page's mono (`0.6em`): its long arrows (`1.2em`) and zero-width marks,
+	/// and the characters it lacks in their fallback faces.
+	fn advances(&self, text: &str) -> measure::Advances {
 		let mut inner = self.0.lock();
 		text
 			.chars()
-			.filter_map(|ch| Some((ch, inner.fallback(ch)?.advance)))
+			.filter_map(|ch| Some((ch, inner.glyph(ch)?.advance)))
+			.filter(|&(_, advance)| (advance - measure::MONO_ADVANCE_EM).abs() > f64::EPSILON)
 			.collect()
 	}
 
@@ -416,7 +398,7 @@ impl Fonts {
 		let mut inner = self.0.lock();
 		let faces: FxHashMap<char, fontdb::ID> = text
 			.chars()
-			.filter_map(|ch| Some((ch, inner.fallback(ch)?.face)))
+			.filter_map(|ch| Some((ch, inner.glyph(ch)?.fallback?)))
 			.collect();
 		let others = usvg::FontResolver::default_fallback_selector();
 		let select: usvg::FallbackSelectionFn<'static> = Box::new(move |ch, used, db| {

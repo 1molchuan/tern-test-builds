@@ -779,7 +779,7 @@
 .sf-chat-spine .sf-col[data-role^='omp.editor'] .sf-editor {
 	font:
 		14px/1.5 var(--sans),
-		'Berkeley Mono',
+		'Ioskeley Mono Term',
 		monospace;
 	letter-spacing: -0.003em;
 	color: var(--t1);
