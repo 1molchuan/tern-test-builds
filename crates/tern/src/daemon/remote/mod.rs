@@ -58,7 +58,7 @@
 //! multiplexes every pane. It reaches the host one of two ways, behind one
 //! connection type ([`conn`]):
 //! - **Directly**: `host[:port]` ([`HostSpec`]) over UDP — the LAN, a public
-//!   address, the tailnet.
+//!   address, a private network ([`network`]: a tailnet, Cloudflare Mesh).
 //! - **Over iroh**: `<endpoint id>` — the host key's public half — from
 //!   anywhere, without Tailscale. iroh punches through NATs where it can and
 //!   otherwise relays through `https://iroh.stencil.so`; the service
@@ -69,6 +69,15 @@
 //!   relay and the pkarr server through the proxy `HTTPS_PROXY`/`ALL_PROXY`
 //!   name (minus `NO_PROXY`). One client endpoint (a throwaway key) serves
 //!   every link of a process.
+//!
+//! A host is its key, so every authority `known_hosts` pins to that key is
+//! a way to it: setup pins the endpoint id beside the address it found, a
+//! "Connect from mobile" code the id beside the host's address on each
+//! private network. A client tries a host's ways together, its saved one
+//! first, those on a private network this device is on next, then the
+//! endpoint id, then the rest, each started 250 ms after the one before (at
+//! once when one fails); the first QUIC handshake to finish carries the
+//! login, alone.
 //!
 //! Over both the ALPN is `tern` and everything below is the same. The
 //! client opens one bidirectional **control stream**: the authentication
@@ -145,9 +154,11 @@
 //!     connection (SSHSIG, namespace `tern-auth@stencil.so`); the key must be
 //!     listed in the target user's `authorized_keys`;
 //!   - Tailscale, when the policy turns it on (`tailscale = true`): a peer
-//!     whose connection arrived directly on this host's Tailscale interface is
-//!     identified by Tailscale's `LocalAPI` `whois` ([`tailscale`]), e.g.
-//!     `alice@github`. Never over iroh, whatever path it took.
+//!     whose connection arrived directly on this host's Tailscale interface
+//!     ([`network`]) is identified by Tailscale's `LocalAPI` `whois`
+//!     ([`tailscale`]), e.g. `alice@github`. Never over iroh, whatever path
+//!     it took, and never over Cloudflare Mesh, which says nothing of who
+//!     connects.
 //!
 //!   The policy then decides which local user that identity may act as.
 //!   The resulting [identity chain](super::identity) goes to the daemon,
@@ -197,7 +208,10 @@
 //!   below the home, so nothing can be swapped in between check and read.
 //! - **Spoofed tailnet sources**: Tailscale identities count only when the
 //!   policy turns them on and the connection was addressed to this host's
-//!   tailnet address on the Tailscale interface.
+//!   tailnet address on the Tailscale interface — told by its name, or on macOS
+//!   by the tailnet IPv6 address it holds, not by being a `utun` with an
+//!   address in `100.64.0.0/10`: another VPN's (Cloudflare Mesh's) is one too,
+//!   and its peers may send from an address the tailnet gave someone.
 //! - **Log and terminal injection**: identity strings a client or tailnet
 //!   supplies are [`sanitize`](super::identity::sanitize)d before they are
 //!   logged, written to `utmpx`, put in the environment or shown.
@@ -301,6 +315,8 @@ mod limit;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod login;
 #[cfg(not(target_arch = "wasm32"))]
+mod network;
+#[cfg(not(target_arch = "wasm32"))]
 mod overlay;
 // "Connect from mobile": the link every client reads; offers on the
 // serving side.
@@ -344,7 +360,7 @@ use std::process::ExitCode;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use client::{
-	Auth, ConnectError, Denial, DenialStage, OfferedKey, Options, Route, Unreachable, connect,
+	Auth, ConnectError, Denial, DenialStage, OfferedKey, Options, Unreachable, Way, connect,
 	connect_with, trust,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -496,7 +512,7 @@ pub(super) fn tailnet_identity(
 	// and the connection came in over the Tailscale interface.
 	if !policy.tailscale()
 		|| !tailscale::is_tailnet(peer.ip())
-		|| !tailscale::arrived_on_tailnet(Some(local))
+		|| network::Interfaces::current().carrying(local) != Some(network::Network::Tailscale)
 	{
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}

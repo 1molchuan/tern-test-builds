@@ -932,10 +932,10 @@ impl Session {
 
 	/// Pairs with the host a "Connect from mobile" code names (the phone's
 	/// camera opened its `tern://pair` link): pins the host key the link
-	/// names, for its endpoint id and its fallback address (so no
-	/// fingerprint question follows), makes sure this device has a key,
-	/// and connects by endpoint id with the code's secret, then at the
-	/// fallback address if the endpoint id cannot be reached. Once the host
+	/// names, for its endpoint id and each address it gives (so no
+	/// fingerprint question follows, and every later connection tries them
+	/// all), makes sure this device has a key, and connects with the code's
+	/// secret by whichever of those ways answers first. Once the host
 	/// accepts, it is saved under the link's name and its sessions show; a
 	/// refusal of the code says so, any other failure what it was. A host
 	/// already connected is just shown. An ephemeral session (automation)
@@ -967,8 +967,9 @@ impl Session {
 				None => self.register_host(spec, Some(link.name.clone()), Some(Show::Saved)),
 			};
 		}
+		// Every way pinned to the key is one connecting tries.
 		let mut pins = vec![spec.authority()];
-		pins.extend(link.addr_spec().map(|s| s.authority()));
+		pins.extend(link.addr_specs().map(|s| s.authority()));
 		if let Some(path) = remote::KnownHosts::default_path() {
 			let known = remote::KnownHosts::at(path);
 			for authority in &pins {
@@ -1012,15 +1013,7 @@ impl Session {
 				if let Err(error) = crate::device::key(&secrets) {
 					tracing::warn!(error = %error, "no device key to pair with");
 				}
-				let mut target = spec;
-				let mut result = remote::connect_with(&target, &options);
-				if matches!(&result, Err(ConnectError::Unreachable(_)))
-					&& let Some(fallback) = link.addr_spec()
-				{
-					tracing::debug!(host = id, "pairing at the tailnet address instead");
-					target = fallback;
-					result = remote::connect_with(&target, &options);
-				}
+				let mut result = remote::connect_with(&spec, &options);
 				// The host refuses a code it already took, though the key it
 				// authorized then logs in: an attempt that reached it and ran
 				// out of time spent the code, or this one was scanned again.
@@ -1030,7 +1023,7 @@ impl Session {
 				) {
 					tracing::debug!(host = id, "code refused; logging in without it");
 					let options = remote::Options { pair: None, ..options };
-					if let Ok(connected) = remote::connect_with(&target, &options) {
+					if let Ok(connected) = remote::connect_with(&spec, &options) {
 						result = Ok(connected);
 					}
 				}
@@ -2204,7 +2197,7 @@ mod tests {
 			(
 				"you@three.example",
 				ConnectError::Unreachable(remote::Unreachable {
-					route:   None,
+					ways:    Vec::new(),
 					timeout: Some(Duration::from_secs(10)),
 					why:     String::from("timed out"),
 				}),

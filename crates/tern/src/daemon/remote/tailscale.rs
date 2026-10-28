@@ -11,6 +11,9 @@
 //! exchange as a whole and the CLI (killed and reaped when late or when it
 //! writes more than [`MAX_RESPONSE`]). The async server calls it on the
 //! blocking pool.
+//!
+//! Whether a connection came in over the tailnet is for its interface to
+//! say ([`super::network`]).
 
 #[cfg(target_os = "macos")]
 use std::net::Ipv4Addr;
@@ -74,59 +77,6 @@ pub(super) fn is_tailnet(ip: IpAddr) -> bool {
 		},
 		IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
 	}
-}
-
-/// Whether a connection received on local address `local` came in over
-/// Tailscale: it was addressed to this node's tailnet address, and that
-/// address sits on the Tailscale interface (`tailscale0` on Linux, a `utun`
-/// on macOS, the adapter `Tailscale` on Windows). A peer's tailnet source
-/// address alone proves nothing: off the tailnet anyone can send from
-/// `100.64.0.0/10`. The server's check; like [`whois`], iOS never runs it.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub(super) fn arrived_on_tailnet(local: Option<IpAddr>) -> bool {
-	local.is_some_and(|local| tailnet_ingress(local, &interfaces()))
-}
-
-/// [`arrived_on_tailnet`] against the interfaces `ifaces` (name, address).
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-fn tailnet_ingress(local: IpAddr, ifaces: &[(String, IpAddr)]) -> bool {
-	let local = local.to_canonical();
-	let tailscale_interface = |name: &str| {
-		name
-			.get(.."tailscale".len())
-			.is_some_and(|start| start.eq_ignore_ascii_case("tailscale"))
-			|| name.starts_with("utun")
-	};
-	is_tailnet(local)
-		&& ifaces
-			.iter()
-			.any(|(name, ip)| ip.to_canonical() == local && tailscale_interface(name))
-}
-
-/// This host's tailnet IPv4 address (else IPv6) on the Tailscale
-/// interface, when it is on a tailnet: what a "Connect from mobile" code
-/// offers phones that cannot reach the endpoint id.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub(super) fn tailnet_ip() -> Option<IpAddr> {
-	let ifaces = interfaces();
-	let ours = |v4: bool| {
-		ifaces
-			.iter()
-			.map(|(_, ip)| ip.to_canonical())
-			.find(|&ip| ip.is_ipv4() == v4 && tailnet_ingress(ip, &ifaces))
-	};
-	ours(true).or_else(|| ours(false))
-}
-
-/// This host's interface addresses (name, address); none when they cannot
-/// be listed.
-#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-fn interfaces() -> Vec<(String, IpAddr)> {
-	stencil_platform::net::addresses()
-		.unwrap_or_default()
-		.into_iter()
-		.map(|address| (address.interface, address.ip))
-		.collect()
 }
 
 /// Who a tailnet peer is.
@@ -526,31 +476,6 @@ mod tests {
 		for ip in ["100.63.255.255", "100.128.0.0", "10.0.0.1", "fd7a:115c:a1e1::1", "::1"] {
 			assert!(!is_tailnet(ip.parse().expect("ip")), "{ip}");
 		}
-	}
-
-	#[test]
-	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-	fn tailscale_ingress_needs_the_tailnet_address_on_the_tailscale_interface() {
-		let ip = |s: &str| s.parse::<IpAddr>().expect("ip");
-		let ifaces = [
-			(String::from("eth0"), ip("100.64.0.9")),
-			(String::from("tailscale0"), ip("100.64.0.5")),
-			(String::from("utun4"), ip("fd7a:115c:a1e0::5")),
-			(String::from("Tailscale"), ip("100.64.0.6")),
-			(String::from("lo"), ip("127.0.0.1")),
-		];
-		assert!(tailnet_ingress(ip("100.64.0.5"), &ifaces));
-		assert!(tailnet_ingress(ip("100.64.0.6"), &ifaces), "Windows' adapter");
-		assert!(
-			tailnet_ingress(ip("::ffff:100.64.0.5"), &ifaces),
-			"dual-stack sockets see mapped addresses"
-		);
-		assert!(tailnet_ingress(ip("fd7a:115c:a1e0::5"), &ifaces));
-		assert!(!tailnet_ingress(ip("100.64.0.9"), &ifaces), "a CGNAT address on another interface");
-		assert!(!tailnet_ingress(ip("127.0.0.1"), &ifaces), "loopback");
-		assert!(!tailnet_ingress(ip("100.64.0.7"), &ifaces), "no interface has it");
-		assert!(!arrived_on_tailnet(None), "an unknown local address never counts");
-		assert!(!arrived_on_tailnet(Some(ip("127.0.0.1"))));
 	}
 
 	#[test]

@@ -3,16 +3,22 @@
 //! over QUIC on a thread of its own, reconnecting with backoff when the
 //! network goes (or the service restarts) and resyncing from fresh
 //! snapshots.
+//!
+//! A host is its key: every authority `known_hosts` pins to the key of the
+//! host a link names is a [`Way`] to it, and each attempt races them, the
+//! link's own first ([`Link::race`]).
 
 use std::{
 	collections::HashSet,
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
+	pin::Pin,
 	sync::{
-		Arc, Weak,
+		Arc, LazyLock, Weak,
 		atomic::{AtomicU64, Ordering},
 	},
+	task::Poll,
 	time::Duration,
 };
 
@@ -27,10 +33,11 @@ use super::{
 	auth::{self, Credential, KeySource},
 	conn::Conn,
 	known::KnownHosts,
+	network::{Interfaces, Network},
 	overlay,
 	proto::{self, Build, ClientMsg, ServerMsg},
 	service::Service,
-	spec, ssh_config, tailscale, tls,
+	spec, ssh_config, tls,
 };
 use crate::daemon::{
 	client::{Client, LinkState, Shared, Transport, Update, Welcome},
@@ -175,17 +182,19 @@ pub enum DenialStage {
 /// A connection attempt that got no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreachable {
-	/// Which way it went (`None`: it failed before dialing).
-	pub route:   Option<Route>,
+	/// The ways it went, in the order it took them (none: it failed before
+	/// dialing).
+	pub ways:    Vec<Way>,
 	/// How long it waited, when it ran out of time.
 	pub timeout: Option<Duration>,
-	/// What went wrong.
+	/// What went wrong (the first way's, when several went unanswered).
 	pub why:     String,
 }
 
-/// Which way a connection attempt went.
+/// A way to a host: every authority `known_hosts` pins to the host's key is
+/// one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Route {
+pub enum Way {
 	/// QUIC over UDP straight to this address.
 	Udp(SocketAddr),
 	/// QUIC over iroh to this endpoint id.
@@ -299,35 +308,55 @@ impl fmt::Display for Unreachable {
 			Some(timeout) => write!(f, "no answer within {} s", timeout.as_secs_f32())?,
 			None => f.write_str(&self.why)?,
 		}
-		match &self.route {
-			Some(Route::Udp(addr)) => {
-				write!(f, " over UDP to {addr}")?;
-				if self.timeout.is_some() {
-					write!(
-						f,
-						" (UDP port {} must reach the host and its replies come back; SSH and TCP \
-						 tunnels don't carry it. A host that only SSH reaches can be reached by its \
-						 endpoint id over iroh instead)",
-						addr.port()
-					)?;
-				}
-				Ok(())
+		for (at, way) in self.ways.iter().enumerate() {
+			write!(f, "{}{way}", if at == 0 { " " } else { " nor " })?;
+		}
+		// Silence over UDP alone: the usual sign of UDP that does not get
+		// through.
+		let mut ports = Vec::new();
+		for way in &self.ways {
+			match way {
+				Way::Udp(addr) if !ports.contains(&addr.port()) => ports.push(addr.port()),
+				Way::Udp(_) => {},
+				Way::Iroh { .. } => return Ok(()),
+			}
+		}
+		if self.timeout.is_none() || ports.is_empty() {
+			return Ok(());
+		}
+		let noun = if ports.len() == 1 { "port" } else { "ports" };
+		let ports = ports
+			.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.join(", ");
+		write!(
+			f,
+			" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP \
+			 tunnels don't carry it. A host that only SSH reaches can be reached by its endpoint id \
+			 over iroh instead)"
+		)
+	}
+}
+
+impl fmt::Display for Way {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Udp(addr) => write!(f, "over UDP to {addr}"),
+			Self::Iroh { id, relay: Some(relay) } => {
+				write!(f, "over iroh to endpoint {id} via relay {relay}")
 			},
-			Some(Route::Iroh { id, relay: Some(relay) }) => {
-				write!(f, " over iroh to endpoint {id} via relay {relay}")
+			Self::Iroh { id, relay: None } => {
+				write!(f, "over iroh to endpoint {id} (no relay: direct paths only)")
 			},
-			Some(Route::Iroh { id, relay: None }) => {
-				write!(f, " over iroh to endpoint {id} (no relay: direct paths only)")
-			},
-			None => Ok(()),
 		}
 	}
 }
 
 impl Unreachable {
-	/// No answer, for `why`, before the route is known.
+	/// No answer, for `why`, before the way is known.
 	fn new(why: impl fmt::Display) -> Self {
-		Self { route: None, timeout: None, why: why.to_string() }
+		Self { ways: Vec::new(), timeout: None, why: why.to_string() }
 	}
 }
 
@@ -350,12 +379,12 @@ impl ConnectError {
 		}
 	}
 
-	/// The same error, saying it went by `route` when it is
-	/// [`Self::Unreachable`] and says nothing of its way.
-	fn via(self, route: Option<&Route>) -> Self {
+	/// The same error, saying it went by `ways` when it is
+	/// [`Self::Unreachable`] and says nothing of its ways.
+	fn via(self, ways: &[Way]) -> Self {
 		match self {
-			Self::Unreachable(Unreachable { route: None, timeout, why }) => {
-				Self::Unreachable(Unreachable { route: route.cloned(), timeout, why })
+			Self::Unreachable(Unreachable { ways: none, timeout, why }) if none.is_empty() => {
+				Self::Unreachable(Unreachable { ways: ways.to_vec(), timeout, why })
 			},
 			other => other,
 		}
@@ -447,21 +476,21 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 /// # Errors
 /// See [`ConnectError`].
 pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, ConnectError> {
-	let link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
+	let mut link = Link::new(spec, options, &KnownHosts::at(&options.known_hosts));
+	// The diagnosis is of the way `spec` names, not of the host's others.
+	link.ways.truncate(1);
 	let runtime = tokio::runtime::Builder::new_current_thread()
 		.enable_all()
 		.build()
 		.map_err(ConnectError::unreachable)?;
 	runtime.block_on(async {
-		let dialer = link.dialer().await?;
-		let mut route = None;
-		let login = link.login(&dialer, &mut route, None);
+		let dialer = link.dialer()?;
+		let tried = Mutex::new(Vec::new());
+		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
-		let login = settle(outcome, route.as_ref(), options.timeout)?;
+		let login = settle(outcome, &tried.lock(), options.timeout)?;
 		login.conn.close(0, b"bye");
-		if let Dialer::Direct { endpoint, .. } = &dialer {
-			let _ = tokio::time::timeout(options.timeout, endpoint.wait_idle()).await;
-		}
+		let _ = tokio::time::timeout(options.timeout, dialer.wait_idle()).await;
 		Ok(login.identity)
 	})
 }
@@ -480,17 +509,15 @@ fn update_login<T>(
 		.build()
 		.map_err(|e| e.to_string())?;
 	runtime.block_on(async {
-		let dialer = link.dialer().await.map_err(|e| e.to_string())?;
-		let mut route = None;
-		let login = link.login(&dialer, &mut route, None);
+		let dialer = link.dialer().map_err(|e| e.to_string())?;
+		let tried = Mutex::new(Vec::new());
+		let login = link.login(&dialer, &tried, None, None);
 		let outcome = tokio::time::timeout(options.timeout, login).await;
 		let mut login =
-			settle(outcome, route.as_ref(), options.timeout).map_err(|e| e.to_string())?;
+			settle(outcome, &tried.lock(), options.timeout).map_err(|e| e.to_string())?;
 		let result = then(&mut login).await;
 		login.conn.close(0, b"bye");
-		if let Dialer::Direct { endpoint, .. } = &dialer {
-			let _ = tokio::time::timeout(options.timeout, endpoint.wait_idle()).await;
-		}
+		let _ = tokio::time::timeout(options.timeout, dialer.wait_idle()).await;
 		result
 	})
 }
@@ -747,12 +774,19 @@ struct Link {
 	spec:    HostSpec,
 	/// How.
 	options: Options,
-	/// The pinned host key, if any.
+	/// The key pinned for the spec's authority, if any.
 	pinned:  Option<String>,
+	/// The host's key as the link knows it: an endpoint id's (the id is the
+	/// key), else the pinned one.
+	key:     Option<String>,
 	/// Keys trusted without asking when nothing is pinned: those of the
 	/// endpoint ids in `known_hosts`.
 	vouched: Vec<String>,
-	/// The key the host presented in the current attempt.
+	/// Every way to the host, the spec first: the other authorities
+	/// `known_hosts` pins to its key, each with the spec's user.
+	ways:    Vec<HostSpec>,
+	/// The key the host presented on the connection last logged in over
+	/// (`None`: a resumed session, or iroh, which checks the key itself).
 	seen:    Arc<Mutex<Option<String>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
@@ -767,24 +801,80 @@ struct Link {
 	window:  Mutex<String>,
 }
 
-/// How a link reaches its host.
-enum Dialer {
-	/// Straight to its address: an endpoint of the link's own, and one
-	/// configuration for every attempt (it keeps the session tickets that
-	/// make reconnects quick).
-	Direct {
-		/// The endpoint.
-		endpoint: noq::Endpoint,
-		/// The TLS and transport settings.
-		config:   noq::ClientConfig,
-	},
-	/// Over iroh, through the process's shared endpoint.
-	Iroh {
-		/// The endpoint.
-		client: overlay::Client,
-		/// The host's endpoint id.
-		id:     iroh::EndpointId,
-	},
+/// How a link reaches its host: a lane per way, and what they dial from,
+/// kept across attempts.
+struct Dialer {
+	/// The lanes, the spec's first ([`Link::ways`]).
+	lanes:     Vec<Lane>,
+	/// The endpoints direct ways dial from, the IPv4 one and the IPv6 one,
+	/// each made when a way of its family first needs it.
+	endpoints: [Mutex<Option<noq::Endpoint>>; 2],
+	/// The process's shared iroh endpoint, once an iroh way needed it.
+	iroh:      Mutex<Option<overlay::Client>>,
+}
+
+/// A way to the host, and what dialing it keeps between attempts.
+struct Lane {
+	/// The host as this way names it.
+	spec: HostSpec,
+	/// How it is dialed.
+	leg:  Leg,
+	/// The key the host presented in this way's last handshake.
+	seen: Arc<Mutex<Option<String>>>,
+}
+
+/// How a [`Lane`] is dialed.
+enum Leg {
+	/// Straight to its address, with TLS and transport settings of its own
+	/// (they keep the session tickets that make reconnects quick, and leave
+	/// what the host presented in the lane's `seen`).
+	Direct(noq::ClientConfig),
+	/// Over iroh to the host's endpoint id, which iroh checks is its key.
+	Iroh(iroh::EndpointId),
+}
+
+/// How a way reaches the host this attempt, which orders the race
+/// ([`order`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Class {
+	/// Directly, over a private network ([`Interfaces::toward`]).
+	Network,
+	/// Over iroh.
+	Iroh,
+	/// Directly, any other way (or not at all: its name did not resolve).
+	Direct,
+}
+
+/// What the lanes of one connection attempt share.
+struct Attempt<'a> {
+	/// The ways dialed so far, in order; only the winner's once one won.
+	tried:       &'a Mutex<Vec<Way>>,
+	/// The round trip direct handshakes start from: a reconnect's last
+	/// measured one ([`tls::client_transport`]).
+	rtt:         Option<Duration>,
+	/// The keys to offer, loaded when a way first needs them.
+	credentials: tokio::sync::OnceCell<Vec<Credential>>,
+	/// This machine's private networks, listed when a way first asks.
+	interfaces:  LazyLock<Interfaces>,
+}
+
+/// A lane's address and the network the system routes it over, or why it
+/// has none.
+type Resolved = Result<(SocketAddr, Option<Network>), ConnectError>;
+
+/// A way's handshake, done as far as the host's key.
+struct Reached {
+	/// The lane's index.
+	lane:      usize,
+	/// The QUIC connection.
+	conn:      Conn,
+	/// Whether the host takes the 0-RTT data the hello may go as, when the
+	/// connection is a resumed session's yet unconfirmed.
+	early:     Option<noq::ZeroRttAccepted>,
+	/// Which way it went.
+	way:       Way,
+	/// Whether the Tailscale identity is offered that way.
+	tailscale: bool,
 }
 
 /// How often [`Link::pump`] looks at what the connection heard.
@@ -805,6 +895,9 @@ const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
 /// welcome ([`Watch`]): a link that only trickles gets a fresh attempt
 /// rather than holding this one forever.
 const WELCOME_MOST: Duration = Duration::from_mins(2);
+/// How long a race gives each way before the next one starts too (at once
+/// when one fails, [`Link::race`]).
+const STAGGER: Duration = Duration::from_millis(250);
 
 /// A reconnect's attempts: which comes next.
 #[derive(Clone, Copy, Debug, Default)]
@@ -926,6 +1019,57 @@ fn rebind(endpoint: &noq::Endpoint) {
 	}
 }
 
+impl Dialer {
+	/// The endpoint direct ways of an address family (`v6`) dial from,
+	/// made on first use.
+	fn endpoint(&self, v6: bool) -> Result<noq::Endpoint, ConnectError> {
+		let mut slot = self.endpoints[usize::from(v6)].lock();
+		if let Some(endpoint) = &*slot {
+			return Ok(endpoint.clone());
+		}
+		let any = if v6 {
+			SocketAddr::from(([0u16; 8], 0))
+		} else {
+			SocketAddr::from(([0u8; 4], 0))
+		};
+		let endpoint = noq::Endpoint::client(any).map_err(ConnectError::unreachable)?;
+		*slot = Some(endpoint.clone());
+		Ok(endpoint)
+	}
+
+	/// The process's iroh endpoint, made on first use (off the loop: making
+	/// it blocks until it is bound).
+	async fn iroh(&self) -> Result<overlay::Client, ConnectError> {
+		let made = self.iroh.lock().clone();
+		if let Some(client) = made {
+			return Ok(client);
+		}
+		let client = tokio::task::spawn_blocking(overlay::client)
+			.await
+			.map_err(ConnectError::unreachable)?
+			.map_err(|e| ConnectError::unreachable(format!("iroh: {e}")))?;
+		*self.iroh.lock() = Some(client.clone());
+		Ok(client)
+	}
+
+	/// The direct endpoints made so far.
+	fn made(&self) -> impl Iterator<Item = noq::Endpoint> {
+		self.endpoints.iter().filter_map(|slot| slot.lock().clone())
+	}
+
+	/// Moves every direct endpoint to a fresh socket ([`rebind`]).
+	fn rebind(&self) {
+		self.made().for_each(|endpoint| rebind(&endpoint));
+	}
+
+	/// Waits until every direct endpoint's connections have closed.
+	async fn wait_idle(&self) {
+		for endpoint in self.made() {
+			endpoint.wait_idle().await;
+		}
+	}
+}
+
 /// A connection authenticated by [`Link::login`], its control stream
 /// ready for the daemon's hello (or already carrying it).
 struct Login {
@@ -961,11 +1105,28 @@ impl Link {
 		} else {
 			Vec::new()
 		};
+		let key = spec
+			.endpoint_id()
+			.map(|id| tls::endpoint_fingerprint(&id))
+			.or_else(|| pinned.clone());
+		// A host is its key: whatever else is pinned to it reaches it too.
+		let mut ways = vec![spec.clone()];
+		for authority in key.as_deref().map(|key| known.ways(key)).unwrap_or_default() {
+			let Ok(way) = authority.parse::<HostSpec>() else {
+				continue;
+			};
+			let way = HostSpec { user: spec.user.clone(), ..way };
+			if !ways.iter().any(|w| w.authority() == way.authority()) {
+				ways.push(way);
+			}
+		}
 		Self {
 			spec: spec.clone(),
 			options: options.clone(),
 			pinned,
+			key,
 			vouched,
+			ways,
 			seen: Arc::new(Mutex::new(None)),
 			rtt: Arc::new(AtomicU64::new(0)),
 			update: false,
@@ -985,14 +1146,14 @@ impl Link {
 		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
-		let dialer = match self.dialer().await {
+		let dialer = match self.dialer() {
 			Ok(dialer) => dialer,
 			Err(error) => {
 				let _ = first.send(Err(error));
 				return;
 			},
 		};
-		let mut session = match self.establish(&dialer, &shared, self.options.timeout).await {
+		let mut session = match self.establish(&dialer, &shared, self.options.timeout, None).await {
 			Ok((session, welcome)) => {
 				let _ = first.send(Ok(welcome));
 				tracing::info!("remote client connected");
@@ -1016,9 +1177,7 @@ impl Link {
 					tracing::info!("remote client disconnected");
 					session.conn.close(0, b"bye");
 					// The shared iroh endpoint sends the close on its own.
-					if let Dialer::Direct { endpoint, .. } = &dialer {
-						endpoint.wait_idle().await;
-					}
+					dialer.wait_idle().await;
 					return;
 				},
 			};
@@ -1037,32 +1196,31 @@ impl Link {
 		}
 	}
 
-	/// How to reach the host: the process's iroh endpoint for an endpoint
-	/// id, else an endpoint of the link's own for the host's address family.
+	/// How to reach the host: a lane per way, an endpoint id's over the
+	/// process's iroh endpoint, any other straight to its address, trusting
+	/// the host's key (or, nothing pinned, those vouched for). An endpoint
+	/// id that is no key fails the spec's way, and leaves out another.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_dialer")]
-	async fn dialer(&self) -> Result<Dialer, ConnectError> {
-		if let Some(id) = self.spec.endpoint_id() {
-			tracing::debug!(kind = "iroh", "remote dialer selected");
-			let id = iroh::EndpointId::from_bytes(&id)
-				.map_err(|e| ConnectError::Protocol(format!("{}: {e}", self.spec.host)))?;
-			let client = tokio::task::spawn_blocking(overlay::client)
-				.await
-				.map_err(ConnectError::unreachable)?
-				.map_err(|e| ConnectError::unreachable(format!("iroh: {e}")))?;
-			return Ok(Dialer::Iroh { client, id });
+	fn dialer(&self) -> Result<Dialer, ConnectError> {
+		let trusted: Vec<String> = self.key.iter().chain(&self.vouched).cloned().collect();
+		let mut lanes = Vec::with_capacity(self.ways.len());
+		for (at, spec) in self.ways.iter().enumerate() {
+			let seen = Arc::new(Mutex::new(None));
+			let leg = match spec.endpoint_id().map(|id| iroh::EndpointId::from_bytes(&id)) {
+				Some(Ok(id)) => Leg::Iroh(id),
+				Some(Err(e)) if at == 0 => {
+					return Err(ConnectError::Protocol(format!("{}: {e}", spec.host)));
+				},
+				Some(Err(_)) => continue,
+				None => Leg::Direct(
+					tls::client_config(trusted.clone(), Arc::clone(&seen), self.options.timeout)
+						.map_err(|e| ConnectError::Protocol(e.to_string()))?,
+				),
+			};
+			lanes.push(Lane { spec: spec.clone(), leg, seen });
 		}
-		tracing::debug!(kind = "quic", "remote dialer selected");
-		let v6 = self.spec.host.contains(':');
-		let endpoint = noq::Endpoint::client(if v6 {
-			SocketAddr::from(([0u16; 8], 0))
-		} else {
-			SocketAddr::from(([0u8; 4], 0))
-		})
-		.map_err(ConnectError::unreachable)?;
-		let trusted = self.pinned.iter().chain(&self.vouched).cloned().collect();
-		let config = tls::client_config(trusted, Arc::clone(&self.seen), self.options.timeout)
-			.map_err(|e| ConnectError::Protocol(e.to_string()))?;
-		Ok(Dialer::Direct { endpoint, config })
+		tracing::debug!(ways = lanes.len(), "remote dialer ready");
+		Ok(Dialer { lanes, endpoints: Default::default(), iroh: Mutex::new(None) })
 	}
 
 	/// Applies replies and sends requests until the connection drops
@@ -1147,9 +1305,7 @@ impl Link {
 						tracing::debug!("remote link checked after the app came back");
 						woke = true;
 						heard = (session.conn.received(), Instant::now());
-						if let Dialer::Direct { endpoint, .. } = dialer {
-							rebind(endpoint);
-						}
+						dialer.rebind();
 					}
 				},
 				_ = tick.tick() => {
@@ -1183,9 +1339,7 @@ impl Link {
 						tracing::info!(silent_ms = heard.1.elapsed().as_millis(), "remote link stalled");
 						state.push(Update::Link(LinkState::Stalled));
 						state.wake();
-						if let Dialer::Direct { endpoint, .. } = dialer {
-							rebind(endpoint);
-						}
+						dialer.rebind();
 					}
 				},
 			}
@@ -1196,11 +1350,10 @@ impl Link {
 	/// (`None` after [`LinkState::Failed`] and [`Update::Lost`]), or the
 	/// client is gone. The user asking (`retry`) ends the wait between
 	/// attempts and starts the count over; an attempt in flight goes on (a
-	/// quiet host ends it soon enough), and the next one follows at once. A
-	/// direct dialer's attempts start from the round trip the lost
-	/// connection measured ([`tls::client_transport`]), so a lost handshake
-	/// packet is sent again within a few round trips rather than after a
-	/// second.
+	/// quiet host ends it soon enough), and the next one follows at once.
+	/// Direct ways' attempts start from the round trip the lost connection
+	/// measured ([`tls::client_transport`]), so a lost handshake packet is
+	/// sent again within a few round trips rather than after a second.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_reconnect")]
 	async fn reconnect(
 		&self,
@@ -1214,15 +1367,6 @@ impl Link {
 			0 => None,
 			micros => Some(Duration::from_micros(micros)),
 		};
-		let tuned = match (dialer, measured) {
-			(Dialer::Direct { endpoint, config }, Some(rtt)) => {
-				let mut config = config.clone();
-				config.transport_config(tls::client_transport(self.options.timeout, Some(rtt)));
-				Some(Dialer::Direct { endpoint: endpoint.clone(), config })
-			},
-			_ => None,
-		};
-		let dialer = tuned.as_ref().unwrap_or(dialer);
 		let mut retries = Retries::default();
 		loop {
 			// Asked while the last attempt ran: this one is the first again.
@@ -1243,11 +1387,9 @@ impl Link {
 			if requests.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
-			if let Dialer::Direct { endpoint, .. } = dialer {
-				rebind(endpoint);
-			}
+			dialer.rebind();
 			let deadline = self.options.timeout.min(RECONNECT_DEADLINE);
-			match self.establish(dialer, shared, deadline).await {
+			match self.establish(dialer, shared, deadline, measured).await {
 				Ok((session, welcome)) => {
 					let state = shared.upgrade()?;
 					if let Some(layout) = welcome.layout {
@@ -1291,16 +1433,18 @@ impl Link {
 	/// attempt, its connection closed so it stops sending. Pane snapshots
 	/// are not waited for: they stream in behind it and [`Self::pump`]
 	/// applies them, so a slow link is connected as soon as it is welcomed
-	/// rather than timing out while screens transfer.
+	/// rather than timing out while screens transfer. Direct handshakes
+	/// start from `rtt` when given ([`Attempt::rtt`]).
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_establish")]
 	async fn establish(
 		&self,
 		dialer: &Dialer,
 		shared: &Weak<Shared>,
 		deadline: Duration,
+		rtt: Option<Duration>,
 	) -> Result<(Session, Welcome), ConnectError> {
 		let start = Instant::now();
-		let mut route = None;
+		let tried = Mutex::new(Vec::new());
 		let login = async {
 			let hello = Request::Hello {
 				version:  wire::VERSION,
@@ -1311,7 +1455,7 @@ impl Link {
 			}
 			.encode();
 			let Login { conn, mut send, recv, greeted, service, .. } = self
-				.login(dialer, &mut route, Some(hello.as_slice()))
+				.login(dialer, &tried, rtt, Some(hello.as_slice()))
 				.await?;
 			// Before the welcome reaches the session: what it shows of the
 			// host's Tern is this connection's.
@@ -1329,7 +1473,7 @@ impl Link {
 			Ok(Session { conn, frames, written, replies, histories })
 		};
 		let outcome = tokio::time::timeout(deadline, login).await;
-		let mut session = settle(outcome, route.as_ref(), deadline)?;
+		let mut session = settle(outcome, &tried.lock(), deadline)?;
 		let conn = session.conn.clone();
 		let watch = Watch::new(conn.streamed(), start, deadline, Instant::now());
 		let welcomed = watched(watch, &conn, welcome(&mut session, shared)).await;
@@ -1343,68 +1487,72 @@ impl Link {
 			Err(error) => {
 				// What the host still sends would only slow the next attempt.
 				conn.close(0, b"bye");
-				Err(error.via(route.as_ref()))
+				Err(error.via(&tried.lock()))
 			},
 		}
 	}
 
-	/// Resolves the host, dials it (noting the way in `route`), checks its
-	/// key and authenticates, writing the daemon's `hello` frame right
-	/// behind the proof when there is one ([`authenticate`]).
+	/// Dials the host — its one way, else racing its ways ([`Self::race`]),
+	/// noting in `tried` those dialed, then only the one that answered —
+	/// checks its key, says hello and authenticates, writing the daemon's
+	/// `hello` frame right behind the proof when there is one
+	/// ([`authenticate`]). Direct handshakes start from `rtt` when given.
 	async fn login(
 		&self,
 		dialer: &Dialer,
-		route: &mut Option<Route>,
+		tried: &Mutex<Vec<Way>>,
+		rtt: Option<Duration>,
 		mut hello: Option<&[u8]>,
 	) -> Result<Login, ConnectError> {
-		let addr = match dialer {
-			Dialer::Direct { .. } => Some(
-				tokio::net::lookup_host(self.spec.authority())
-					.await
-					.map_err(|e| ConnectError::unreachable(format!("{}: {e}", self.spec.host)))?
-					.next()
-					.ok_or_else(|| {
-						ConnectError::unreachable(format!("{}: no address", self.spec.host))
-					})?,
-			),
-			// Tailscale identities never reach a host over iroh.
-			Dialer::Iroh { .. } if self.options.auth == Auth::Tailscale => {
-				return Err(ConnectError::NoCredentials(String::from(
-					"a host reached by endpoint id takes SSH keys, not Tailscale identities",
-				)));
-			},
-			Dialer::Iroh { .. } => None,
+		let attempt = Attempt {
+			tried,
+			rtt,
+			credentials: tokio::sync::OnceCell::new(),
+			interfaces: LazyLock::new(Interfaces::current),
 		};
-		let way = match (dialer, addr) {
-			(Dialer::Iroh { client, .. }, _) => Route::Iroh {
-				id:    self.spec.host.clone(),
-				relay: client.relay().map(|u| u.to_string()),
-			},
-			(Dialer::Direct { .. }, Some(addr)) => Route::Udp(addr),
-			(Dialer::Direct { .. }, None) => return Err(ConnectError::unreachable("no address")),
+		// One way says hello as 0-RTT data when it can; a race says it on
+		// the winner alone, so a pairing secret goes out once.
+		let Reached { lane, conn, early, way, tailscale } = match dialer.lanes.len() {
+			1 => self.reach(dialer, 0, None, &attempt, true).await?,
+			_ => self.race(dialer, &attempt).await?,
 		};
-		*route = Some(way);
-		let tailscale = matches!(self.options.auth, Auth::Auto | Auth::Tailscale)
-			&& addr.is_some_and(|addr| tailscale::is_tailnet(addr.ip()));
-		let credentials = self.credentials().await?;
-		if credentials.is_empty() && !tailscale {
-			return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
-				"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
-			} else {
-				"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys only)"
-			})));
+		{
+			let mut tried = tried.lock();
+			tried.clear();
+			tried.push(way);
 		}
-		*self.seen.lock() = None;
-		let (conn, mut send, mut recv) = self
-			.handshake(dialer, addr, tailscale, &credentials)
+		let lane = &dialer.lanes[lane];
+		let credentials = self.keys(&attempt).await?;
+		let message = ClientMsg::Hello {
+			version: proto::VERSION,
+			user: self.spec.user.clone(),
+			tailscale,
+			keys: credentials.iter().map(Credential::openssh).collect(),
+			prior: Identity::from_env().map_or_default(|i| i.hops),
+			update: self.update,
+			pair: self.pair.lock().clone(),
+		};
+		let (mut send, mut recv) = greet(&conn, early, &message)
 			.await
-			.map_err(|e| self.host_error(e))?;
-		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials: &credentials };
+			.map_err(|e| self.host_error(&lane.seen, e))?;
+		let presented = lane.seen.lock().clone();
+		*self.seen.lock() = presented;
+		let asked = Asked { user: self.spec.user.as_deref(), tailscale, credentials };
 		let (identity, service) =
 			authenticate(&conn, &mut send, &mut recv, &asked, &mut hello).await?;
 		// The host took the code: it is spent.
 		self.pair.lock().take();
 		Ok(Login { conn, send, recv, identity, service, greeted: hello.is_none() })
+	}
+
+	/// The keys to offer in `attempt`, loaded when a way first needs them
+	/// ([`Self::credentials`]).
+	async fn keys<'a>(&self, attempt: &'a Attempt<'_>) -> Result<&'a [Credential], ConnectError> {
+		attempt
+			.credentials
+			.get_or_try_init(|| self.credentials())
+			.await
+			.map(Vec::as_slice)
 	}
 
 	/// The keys to offer.
@@ -1425,89 +1573,169 @@ impl Link {
 		.map_err(|e| ConnectError::NoCredentials(e.to_string()))
 	}
 
-	/// The QUIC handshake (to `addr` directly, else over iroh) and the
-	/// control stream with the hello sent (directly as 0-RTT data when a
-	/// resumed session allows it). A host key that is not the pinned one
-	/// becomes [`ConnectError::UnknownHost`] or
-	/// [`ConnectError::HostKeyMismatch`]; over iroh the endpoint id is the
-	/// key, which iroh checks.
-	async fn handshake(
+	/// Dials lane `index` as far as the host's key, noting its way in the
+	/// attempt's `tried`: resolves it (unless `resolved` says where it is
+	/// and over which network), checks there is something to log in with
+	/// that way, and shakes hands, 0-RTT allowed when `early`
+	/// ([`Self::dial`]). A key that is not the host's is
+	/// [`ConnectError::UnknownHost`] or [`ConnectError::HostKeyMismatch`];
+	/// an unanswered dial names its way.
+	async fn reach(
 		&self,
 		dialer: &Dialer,
-		addr: Option<SocketAddr>,
-		tailscale: bool,
-		credentials: &[Credential],
-	) -> Result<(Conn, SendStream, RecvStream), ConnectError> {
-		let unreachable = |e: &dyn fmt::Display| ConnectError::unreachable(e);
-		let hello = ClientMsg::Hello {
-			version: proto::VERSION,
-			user: self.spec.user.clone(),
-			tailscale,
-			keys: credentials.iter().map(Credential::openssh).collect(),
-			prior: Identity::from_env().map_or_default(|i| i.hops),
-			update: self.update,
-			pair: self.pair.lock().clone(),
-		};
-		let (conn, early) = match dialer {
-			Dialer::Direct { endpoint, config } => {
-				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
-				let connecting = endpoint
-					.connect_with(config.clone(), addr, "tern")
-					.map_err(|e| unreachable(&e))?;
-				match connecting.into_0rtt() {
-					Ok((conn, accepted)) => (Conn::Direct(conn), Some(accepted)),
-					Err(connecting) => {
-						// Silence until the idle timeout (the options' timeout) is
-						// the usual sign of UDP that does not get through.
-						let conn = connecting.await.map_err(|e| match e {
-							noq::ConnectionError::TimedOut => ConnectError::Unreachable(Unreachable {
-								route:   None,
-								timeout: Some(self.options.timeout),
-								why:     e.to_string(),
-							}),
-							e => unreachable(&e),
-						})?;
-						(Conn::Direct(conn), None)
+		index: usize,
+		resolved: Option<Resolved>,
+		attempt: &Attempt<'_>,
+		early: bool,
+	) -> Result<Reached, ConnectError> {
+		let lane = &dialer.lanes[index];
+		let offers = matches!(self.options.auth, Auth::Auto | Auth::Tailscale);
+		let (way, addr, tailscale) = match &lane.leg {
+			Leg::Direct(_) => {
+				let (addr, network) = match resolved {
+					Some(resolved) => resolved?,
+					None => {
+						let addr = resolve(&lane.spec).await?;
+						(addr, offers.then(|| attempt.interfaces.toward(addr)).flatten())
 					},
-				}
+				};
+				(Way::Udp(addr), Some(addr), offers && network == Some(Network::Tailscale))
 			},
-			Dialer::Iroh { client, id } => {
-				let conn = overlay::connect(client, *id, self.options.timeout)
-					.await
-					.map_err(|e| unreachable(&e))?;
-				(Conn::Iroh(conn), None)
+			// Tailscale identities never reach a host over iroh.
+			Leg::Iroh(_) if self.options.auth == Auth::Tailscale => {
+				return Err(ConnectError::NoCredentials(String::from(
+					"a host reached by endpoint id takes SSH keys, not Tailscale identities",
+				)));
+			},
+			Leg::Iroh(_) => {
+				let relay = dialer.iroh().await?.relay().map(|u| u.to_string());
+				(Way::Iroh { id: lane.spec.host.clone(), relay }, None, false)
 			},
 		};
-		let hello = &hello;
-		let open = |conn: Conn| async move {
-			let (mut send, recv) = conn.open_bi().await.map_err(|e| unreachable(&e))?;
-			proto::write_msg(&mut send, hello)
-				.await
-				.map_err(|e| unreachable(&e))?;
-			Ok::<_, ConnectError>((send, recv))
-		};
-		let first = open(conn.clone()).await;
-		let rejected = match early {
-			Some(accepted) => !accepted.await,
-			None => false,
-		};
-		// Rejected 0-RTT data is gone: say hello again.
-		let streams = if rejected {
-			open(conn.clone()).await?
-		} else {
-			first?
-		};
-		Ok((conn, streams.0, streams.1))
+		attempt.tried.lock().push(way.clone());
+		let credentials = self.keys(attempt).await?;
+		if credentials.is_empty() && !tailscale {
+			return Err(ConnectError::NoCredentials(String::from(if addr.is_some() {
+				"no SSH keys in ssh-agent or ~/.ssh, and the host is not on the tailnet"
+			} else {
+				"no SSH keys in ssh-agent or ~/.ssh (a host reached by endpoint id takes SSH keys only)"
+			})));
+		}
+		*lane.seen.lock() = None;
+		let (conn, early) = self
+			.dial(dialer, lane, addr, attempt.rtt, early)
+			.await
+			.map_err(|e| self.host_error(&lane.seen, e).via(std::slice::from_ref(&way)))?;
+		Ok(Reached { lane: index, conn, early, way, tailscale })
 	}
 
-	/// A failed handshake as the user should see it: a host whose key is
-	/// not pinned is [`ConnectError::UnknownHost`], one whose key changed
+	/// The QUIC handshake over `lane` (to `addr` directly, else over iroh),
+	/// with the settings the lane keeps, a direct one's first round trip
+	/// guessed at `rtt` when given. With `early`, a resumed session returns
+	/// at once with its 0-RTT acceptance to come, so the hello can go as
+	/// early data; otherwise it completes, the host's key checked (over
+	/// iroh the endpoint id is the key, which iroh checks).
+	async fn dial(
+		&self,
+		dialer: &Dialer,
+		lane: &Lane,
+		addr: Option<SocketAddr>,
+		rtt: Option<Duration>,
+		early: bool,
+	) -> Result<(Conn, Option<noq::ZeroRttAccepted>), ConnectError> {
+		let unreachable = |e: &dyn fmt::Display| ConnectError::unreachable(e);
+		match &lane.leg {
+			Leg::Direct(config) => {
+				let addr = addr.ok_or_else(|| unreachable(&"no address"))?;
+				let endpoint = dialer.endpoint(addr.is_ipv6())?;
+				let mut config = config.clone();
+				if rtt.is_some() {
+					config.transport_config(tls::client_transport(self.options.timeout, rtt));
+				}
+				let mut connecting = endpoint
+					.connect_with(config, addr, "tern")
+					.map_err(|e| unreachable(&e))?;
+				if early {
+					match connecting.into_0rtt() {
+						Ok((conn, accepted)) => return Ok((Conn::Direct(conn), Some(accepted))),
+						Err(full) => connecting = full,
+					}
+				}
+				// Silence until the idle timeout (the options' timeout) is the
+				// usual sign of UDP that does not get through.
+				let conn = connecting.await.map_err(|e| match e {
+					noq::ConnectionError::TimedOut => ConnectError::Unreachable(Unreachable {
+						ways:    Vec::new(),
+						timeout: Some(self.options.timeout),
+						why:     e.to_string(),
+					}),
+					e => unreachable(&e),
+				})?;
+				Ok((Conn::Direct(conn), None))
+			},
+			Leg::Iroh(id) => {
+				let client = dialer.iroh().await?;
+				let conn = overlay::connect(&client, *id, self.options.timeout)
+					.await
+					.map_err(|e| unreachable(&e))?;
+				Ok((Conn::Iroh(conn), None))
+			},
+		}
+	}
+
+	/// Races the ways (more than one): the spec's at once, the others in
+	/// [`order`] once their names resolved, each [`STAGGER`] after the one
+	/// before (at once when one fails), each a handshake as far as the
+	/// host's key, without early data. The first there wins; the others are
+	/// dropped, closing their connections. When every way fails: a key that
+	/// is not the host's, else the ways that went unanswered ([`failed`]).
+	async fn race(&self, dialer: &Dialer, attempt: &Attempt<'_>) -> Result<Reached, ConnectError> {
+		let start = move |seq: usize, index: usize, resolved: Option<Resolved>| {
+			Box::pin(async move { (seq, self.reach(dialer, index, resolved, attempt, false).await) })
+		};
+		let mut running = vec![start(0, 0, None)];
+		let mut started = 1;
+		let mut ordering = std::pin::pin!(ordered(dialer, attempt));
+		let mut queue: Option<std::vec::IntoIter<(usize, Option<Resolved>)>> = None;
+		let mut next = std::pin::pin!(tokio::time::sleep(STAGGER));
+		let mut failures = Vec::new();
+		loop {
+			tokio::select! {
+				(seq, outcome) = first(&mut running), if !running.is_empty() => match outcome {
+					Ok(reached) => {
+						tracing::debug!(way = %reached.way, "remote way answered first");
+						return Ok(reached);
+					},
+					Err(error) => {
+						tracing::debug!(error = %error, "remote way failed");
+						failures.push((seq, error));
+						next.as_mut().reset(Instant::now());
+					},
+				},
+				rest = &mut ordering, if queue.is_none() => queue = Some(rest.into_iter()),
+				() = &mut next, if queue.as_ref().is_some_and(|rest| !rest.as_slice().is_empty()) => {
+					if let Some((index, resolved)) = queue.as_mut().and_then(Iterator::next) {
+						running.push(start(started, index, resolved));
+						started += 1;
+					}
+					next.as_mut().reset(Instant::now() + STAGGER);
+				},
+				else => break,
+			}
+		}
+		failures.sort_by_key(|&(seq, _)| seq);
+		Err(failed(failures.into_iter().map(|(_, error)| error).collect()))
+	}
+
+	/// A failed handshake as the user should see it, `seen` holding the key
+	/// the host presented in it: a host whose key is not pinned is
+	/// [`ConnectError::UnknownHost`], one whose key changed
 	/// [`ConnectError::HostKeyMismatch`].
-	fn host_error(&self, error: ConnectError) -> ConnectError {
-		let Some(got) = self.seen.lock().take() else {
+	fn host_error(&self, seen: &Mutex<Option<String>>, error: ConnectError) -> ConnectError {
+		let Some(got) = seen.lock().take() else {
 			return error;
 		};
-		match &self.pinned {
+		match &self.key {
 			None if self.vouched.contains(&got) => error,
 			None => ConnectError::UnknownHost { fingerprint: got },
 			Some(expected) if *expected != got => {
@@ -1519,22 +1747,148 @@ impl Link {
 }
 
 /// An attempt's outcome as the user should see it: out of time after
-/// `deadline`, and an unanswered one naming the way it went (`route`, once
-/// known).
+/// `deadline`, and an unanswered one naming the ways it went (`tried`).
 fn settle<T>(
 	outcome: Result<Result<T, ConnectError>, tokio::time::error::Elapsed>,
-	route: Option<&Route>,
+	tried: &[Way],
 	deadline: Duration,
 ) -> Result<T, ConnectError> {
 	outcome
 		.unwrap_or_else(|_| {
 			Err(ConnectError::Unreachable(Unreachable {
-				route:   None,
+				ways:    Vec::new(),
 				timeout: Some(deadline),
 				why:     String::from("timed out"),
 			}))
 		})
-		.map_err(|error| error.via(route))
+		.map_err(|error| error.via(tried))
+}
+
+/// Opens the control stream on `conn` and says `hello` on it: as early data
+/// when `early` (a resumed session's 0-RTT acceptance, to come) is given,
+/// and again once the host turned that down.
+async fn greet(
+	conn: &Conn,
+	early: Option<noq::ZeroRttAccepted>,
+	hello: &ClientMsg,
+) -> Result<(SendStream, RecvStream), ConnectError> {
+	let unreachable = |e: &dyn fmt::Display| ConnectError::unreachable(e);
+	let open = || async move {
+		let (mut send, recv) = conn.open_bi().await.map_err(|e| unreachable(&e))?;
+		proto::write_msg(&mut send, hello)
+			.await
+			.map_err(|e| unreachable(&e))?;
+		Ok::<_, ConnectError>((send, recv))
+	};
+	let first = open().await;
+	let rejected = match early {
+		Some(accepted) => !accepted.await,
+		None => false,
+	};
+	// Rejected 0-RTT data is gone: say hello again.
+	if rejected { open().await } else { first }
+}
+
+/// The address `spec` names (the first the system resolves it to).
+async fn resolve(spec: &HostSpec) -> Result<SocketAddr, ConnectError> {
+	tokio::net::lookup_host(spec.authority())
+		.await
+		.map_err(|e| ConnectError::unreachable(format!("{}: {e}", spec.host)))?
+		.next()
+		.ok_or_else(|| ConnectError::unreachable(format!("{}: no address", spec.host)))
+}
+
+/// The ways after the spec's, in the order this attempt races them
+/// ([`order`]): every direct one's name resolved (all at once), with the
+/// network the system routes its address over.
+async fn ordered(dialer: &Dialer, attempt: &Attempt<'_>) -> Vec<(usize, Option<Resolved>)> {
+	let lanes = &dialer.lanes;
+	let mut lookups: Vec<_> = (1..lanes.len())
+		.filter(|&at| matches!(lanes[at].leg, Leg::Direct(_)))
+		.map(|at| Box::pin(async move { (at, resolve(&lanes[at].spec).await) }))
+		.collect();
+	let mut resolved: Vec<Option<Resolved>> =
+		std::iter::repeat_with(|| None).take(lanes.len()).collect();
+	while !lookups.is_empty() {
+		let (at, addr) = first(&mut lookups).await;
+		resolved[at] = Some(addr.map(|addr| (addr, attempt.interfaces.toward(addr))));
+	}
+	let classes: Vec<Class> = lanes
+		.iter()
+		.zip(&resolved)
+		.map(|(lane, resolved)| match (&lane.leg, resolved) {
+			(Leg::Iroh(_), _) => Class::Iroh,
+			(Leg::Direct(_), Some(Ok((_, Some(_))))) => Class::Network,
+			(Leg::Direct(_), _) => Class::Direct,
+		})
+		.collect();
+	order(&classes)
+		.into_iter()
+		.skip(1)
+		.map(|at| (at, resolved[at].take()))
+		.collect()
+}
+
+/// The order a race tries ways of `classes` in: the first (the spec's own)
+/// first, then those over a private network, over iroh, and any other,
+/// each kind in `known_hosts` order.
+fn order(classes: &[Class]) -> Vec<usize> {
+	let mut order: Vec<usize> = (0..classes.len()).collect();
+	if let Some(rest) = order.get_mut(1..) {
+		rest.sort_by_key(|&at| classes[at]);
+	}
+	order
+}
+
+/// What a race comes to when every way failed (`failures`, in the order
+/// the ways started): a key that is not the host's (the user must act),
+/// else the unanswered ways as one, else the first way's failure.
+fn failed(mut failures: Vec<ConnectError>) -> ConnectError {
+	let mismatch = failures
+		.iter()
+		.position(|e| matches!(e, ConnectError::HostKeyMismatch { .. }));
+	let unknown = || {
+		failures
+			.iter()
+			.position(|e| matches!(e, ConnectError::UnknownHost { .. }))
+	};
+	if let Some(at) = mismatch.or_else(unknown) {
+		return failures.swap_remove(at);
+	}
+	let mut unanswered = failures.iter().filter_map(|error| match error {
+		ConnectError::Unreachable(unreachable) if !unreachable.ways.is_empty() => Some(unreachable),
+		_ => None,
+	});
+	if let Some(lead) = unanswered.next() {
+		let mut all = lead.clone();
+		for other in unanswered {
+			all.ways.extend(other.ways.iter().cloned());
+			all.timeout = all.timeout.zip(other.timeout).map(|(a, b)| a.max(b));
+		}
+		return ConnectError::Unreachable(all);
+	}
+	failures
+		.into_iter()
+		.next()
+		.unwrap_or_else(|| ConnectError::unreachable("no way to the host"))
+}
+
+/// The output of whichever of `futures` is ready first, taken out of them
+/// (pending while there are none).
+fn first<F: Future>(futures: &mut Vec<Pin<Box<F>>>) -> impl Future<Output = F::Output> {
+	std::future::poll_fn(move |cx| {
+		let ready = futures
+			.iter_mut()
+			.enumerate()
+			.find_map(|(at, future)| match future.as_mut().poll(cx) {
+				Poll::Ready(output) => Some((at, output)),
+				Poll::Pending => None,
+			});
+		ready.map_or(Poll::Pending, |(at, output)| {
+			futures.remove(at);
+			Poll::Ready(output)
+		})
+	})
 }
 
 /// Runs `work`, a handshake past its login on `conn`, while `watch` lets
@@ -1609,7 +1963,10 @@ async fn authenticate(
 	// The key challenged and the user it was for.
 	let mut challenged: Option<(&Credential, String)> = None;
 	loop {
-		match proto::read_server(recv).await.map_err(ConnectError::answer)? {
+		match proto::read_server(recv)
+			.await
+			.map_err(ConnectError::answer)?
+		{
 			ServerMsg::Challenge { nonce, key, user } => {
 				let credential = usize::try_from(key)
 					.ok()
@@ -1984,6 +2341,52 @@ mod tests {
 		});
 	}
 
+	/// A race tries the spec's own way first whatever it is, then the ways
+	/// over a private network, the iroh way and the rest, each kind in
+	/// `known_hosts` order.
+	#[test]
+	fn a_race_tries_the_spec_then_private_networks_then_iroh_then_the_rest() {
+		use Class::{Direct, Iroh, Network};
+		assert_eq!(order(&[Direct, Direct, Iroh, Network, Direct, Network]), [0, 3, 5, 2, 1, 4]);
+		assert_eq!(order(&[Iroh, Direct, Network]), [0, 2, 1]);
+		assert_eq!(order(&[Direct]), [0]);
+	}
+
+	/// When every way fails, a key that is not the host's is what the user
+	/// must hear; else the ways that went unanswered, named together.
+	#[test]
+	fn a_race_lost_on_every_way_names_the_wrong_key_or_every_silent_way() {
+		let udp = |port: u16| Way::Udp(SocketAddr::from(([100u8, 96, 0, 7], port)));
+		let iroh = Way::Iroh { id: String::from("ab12"), relay: None };
+		let silent = |way: &Way| {
+			ConnectError::Unreachable(Unreachable {
+				ways:    vec![way.clone()],
+				timeout: Some(Duration::from_secs(4)),
+				why:     String::from("timed out"),
+			})
+		};
+		let none = ConnectError::NoCredentials(String::from("no keys"));
+		let both = failed(vec![silent(&udp(8376)), none.clone(), silent(&iroh)]);
+		assert_eq!(
+			both.to_string(),
+			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor over \
+			 iroh to endpoint ab12 (no relay: direct paths only)"
+		);
+		let mismatch = ConnectError::HostKeyMismatch {
+			expected: String::from("SHA256:a"),
+			got:      String::from("SHA256:b"),
+		};
+		let unknown = ConnectError::UnknownHost { fingerprint: String::from("SHA256:c") };
+		assert_eq!(failed(vec![silent(&udp(8376)), unknown, mismatch.clone()]), mismatch);
+		assert_eq!(failed(vec![none.clone()]), none, "no way dialed: the first failure");
+		// Silence over UDP alone says what UDP needs.
+		let udp_only = failed(vec![silent(&udp(8376)), silent(&udp(9000))]).to_string();
+		assert!(
+			udp_only.contains(" nor over UDP to 100.96.0.7:9000 (UDP ports 8376, 9000 must"),
+			"{udp_only}"
+		);
+	}
+
 	/// A Tern 0.3.0 or older refuses the protobuf hello in JSON: the host
 	/// answered, so that is no unreachable host (which setup and the cloud
 	/// retry), while an answer cut short is.
@@ -1994,11 +2397,15 @@ mod tests {
 			.await
 			.expect("write");
 		let read = proto::read_server(&mut json.as_slice()).await;
-		let error = read.map_err(ConnectError::answer).expect_err("JSON is no answer");
+		let error = read
+			.map_err(ConnectError::answer)
+			.expect_err("JSON is no answer");
 		assert!(matches!(error, ConnectError::Protocol(_)), "{error:?}");
 		let cut = &json[..json.len() - 1];
 		let read = proto::read_server(&mut &cut[..]).await;
-		let error = read.map_err(ConnectError::answer).expect_err("half a frame");
+		let error = read
+			.map_err(ConnectError::answer)
+			.expect_err("half a frame");
 		assert!(matches!(error, ConnectError::Unreachable(_)), "{error:?}");
 	}
 }

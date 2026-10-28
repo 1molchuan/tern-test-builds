@@ -37,7 +37,9 @@
 # connections that arrive on this host's Tailscale interface. Turn it on
 # only where nothing but tailscaled can deliver packets from tailnet
 # addresses (100.64.0.0/10, fd7a:115c:a1e0::/48): tailscaled's own firewall
-# rules on Linux, or an equivalent firewall elsewhere.
+# rules on Linux, or an equivalent firewall elsewhere. Clients on Cloudflare
+# Mesh log in with SSH keys: Mesh says nothing of who connects, and its
+# addresses are never taken for Tailscale ones.
 #
 # A host without libpam refuses every login unless `pam = "optional"`.
 #

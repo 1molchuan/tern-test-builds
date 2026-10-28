@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - **CSV files**: open `.csv` and `.tsv` files to browse, filter and query them with SQL in a SQLite block, with automatic separator detection
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
+- **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
 - **Parquet files**: open a `.parquet` file (Finder, the Files pane, Open database… or `tern open`) to browse, filter, sort and query it with SQL in a SQLite block, read in place without importing; pages, filters and sorts stay quick on files of millions of rows, and `parquet_schema('file.parquet')`, `parquet_metadata('file.parquet')` and `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` work in any database's Execute SQL
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
@@ -44,6 +45,7 @@ versions (`src/changelog.rs`).
 - Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
 - Fixed window state synchronization to ensure correct initialization behavior
 - Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
+- With `tailscale = true` in `access.toml`, a Mac running another VPN beside Tailscale (such as the Cloudflare One Client) no longer treats connections over that VPN as Tailscale ones
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
 - Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks

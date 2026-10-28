@@ -64,6 +64,7 @@ use super::{
 	conn::Conn,
 	install,
 	limit::{Limiter, Source},
+	network::{Interfaces, Network},
 	overlay::{self, Infra},
 	pair,
 	policy::{Origin, Policy, Privilege},
@@ -1452,13 +1453,15 @@ async fn authenticate(
 	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
 	// directly over the Tailscale interface (a tailnet source address alone
-	// can be spoofed from anywhere; iroh peers never count).
+	// can be spoofed from anywhere, Cloudflare Mesh included; iroh peers
+	// never count).
 	let tailnet = match *peer {
 		Peer::Ip { remote, local }
 			if tailscale
 				&& policy.tailscale()
 				&& tailscale::is_tailnet(remote.ip())
-				&& tailscale::arrived_on_tailnet(local) =>
+				&& local.and_then(|local| Interfaces::current().carrying(local))
+					== Some(Network::Tailscale) =>
 		{
 			Some(remote)
 		},

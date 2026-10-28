@@ -64,8 +64,8 @@ use stencil_tern::{
 		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
 		remote::{
-			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Route,
-			Unreachable, connect_with, iroh_hint, iroh_use_infra,
+			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Unreachable,
+			Way, connect_with, iroh_hint, iroh_use_infra,
 		},
 		wire::Spawn,
 	},
@@ -1811,13 +1811,35 @@ fn a_host_whose_udp_never_answers_is_unreachable_naming_the_way_tried_and_the_wa
 	let spec = HostSpec { host: String::from("127.0.0.1"), port: addr.port(), user: None };
 	let opts = Options { timeout: Duration::from_secs(1), ..options(&dir, &dir.join("id_me")) };
 	match connect_with(&spec, &opts) {
-		Err(ConnectError::Unreachable(Unreachable {
-			route: Some(Route::Udp(tried)),
-			timeout: Some(waited),
-			..
-		})) => assert_eq!((tried, waited), (addr, opts.timeout)),
+		Err(ConnectError::Unreachable(Unreachable { ways, timeout: Some(waited), .. })) => {
+			assert_eq!((ways, waited), (vec![Way::Udp(addr)], opts.timeout));
+		},
 		other => panic!("a silent host got {other:?}"),
 	}
+	drop(silent);
+}
+
+#[test]
+fn a_host_saved_where_nothing_answers_logs_in_by_another_way_pinned_to_its_key() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	// Saved where a socket swallows every packet, like an address whose
+	// network went away; the host's key is pinned there and, by the next
+	// line, at its real port too.
+	let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind");
+	let port = silent.local_addr().expect("addr").port();
+	let spec = HostSpec { host: String::from("127.0.0.1"), port, user: None };
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&spec.authority(), &server.fingerprint)
+		.expect("pin");
+	pinned(&dir, &server, None);
+	let (client, welcome) =
+		connect_with(&spec, &options(&dir, &dir.join("id_me"))).expect("logs in the other way");
+	assert_eq!(welcome.identity.acting().method, Method::SshKey);
+	assert_eq!(server.logged_in(1), 1, "one login, over the way that answered");
+	client.detach();
 	drop(silent);
 }
 

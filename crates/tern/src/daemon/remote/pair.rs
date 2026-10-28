@@ -9,8 +9,10 @@
 //! then a rename) under a lock beside it, the expired pruned and at most
 //! [`MAX_OFFERS`] live. The window shows the secret in a
 //! [`Link`] as a QR code; the phone's camera opens it in Tern, which pins
-//! the host key the link names (no trust-on-first-use question), saves the
-//! host and connects by its endpoint id with the secret in its hello. The
+//! the host key the link names (no trust-on-first-use question) for its
+//! endpoint id and for the host's address on each private network it is on
+//! ([`network_addrs`]), saves the host by its endpoint id and connects with
+//! the secret in its hello, by whichever of those ways answers first. The
 //! user's own service ([`admit`]) takes the offer off the file — once, and
 //! only before it expires — and appends the first offered key, which must
 //! be an Ed25519 one, to the user's `authorized_keys` ([`authorize`]); the
@@ -28,6 +30,8 @@ use std::{
 
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
+use super::network::{Interfaces, Network};
 use super::{HostSpec, spec, tls};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::sshkey::{self, PublicKey};
@@ -41,8 +45,13 @@ const VERSION: &str = "1";
 const MAX_LINK: usize = 1024;
 /// The longest host name or user a link may carry.
 const MAX_NAME: usize = 64;
-/// The link's fields, in [`Link::parse`]'s order.
+/// The link's fields given once, in [`Link::parse`]'s order.
 const FIELDS: [&str; 7] = ["v", "id", "fp", "name", "user", "key", "addr"];
+/// The field each address past the first goes in, once per address: Terns
+/// that read only `addr` skip it (a second `addr` would fail their parse).
+const ALT: &str = "alt";
+/// The most addresses a link may give.
+const MAX_ADDRS: usize = 4;
 /// A secret's size in bytes.
 pub const SECRET_LEN: usize = 32;
 /// How long an offer lasts, in seconds.
@@ -57,7 +66,8 @@ const MAX_OFFERS: usize = 4;
 const MAX_OFFERS_FILE: u64 = 16 << 10;
 
 /// A "Connect from mobile" link: `tern://pair?v=1&id=<endpoint id>`
-/// `&fp=<SHA256:…>&name=<host>&user=<user>&key=<secret>[&addr=<ip:port>]`
+/// `&fp=<SHA256:…>&name=<host>&user=<user>&key=<secret>`
+/// `[&addr=<ip:port>[&alt=<ip:port>…]]`
 /// (query values form-encoded; the id in base32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -71,9 +81,10 @@ pub struct Link {
 	pub user:        String,
 	/// The one-time secret, base64url without padding.
 	pub secret:      String,
-	/// An address to try when the endpoint id cannot be reached (the host's
-	/// tailnet address and service port).
-	pub addr:        Option<SocketAddr>,
+	/// Where else the host is reached: its address and service port on each
+	/// private network it is on, best first (the first in `addr`, the rest
+	/// in [`ALT`]).
+	pub addrs:       Vec<SocketAddr>,
 }
 
 /// Why a link is not a pairing link Tern takes.
@@ -109,7 +120,7 @@ pub enum LinkError {
 	/// A secret that is not [`SECRET_LEN`] bytes of base64url.
 	#[error("the link's code is not valid")]
 	BadSecret,
-	/// An address that is not `ip:port`.
+	/// An address that is not `ip:port`, or more than [`MAX_ADDRS`].
 	#[error("the link's address is not valid")]
 	BadAddr,
 }
@@ -146,7 +157,12 @@ impl Link {
 			return Err(LinkError::NotPair);
 		}
 		let mut fields: [Option<String>; 7] = Default::default();
+		let mut alts = Vec::new();
 		for (key, value) in parsed.query_pairs() {
+			if key == ALT {
+				alts.push(value.into_owned());
+				continue;
+			}
 			let Some(at) = FIELDS.iter().position(|name| *name == key) else {
 				continue;
 			};
@@ -191,10 +207,15 @@ impl Link {
 		if decode_secret(&secret).is_none() {
 			return Err(LinkError::BadSecret);
 		}
-		let addr = addr
+		if usize::from(addr.is_some()) + alts.len() > MAX_ADDRS {
+			return Err(LinkError::BadAddr);
+		}
+		let addrs = addr
+			.into_iter()
+			.chain(alts)
 			.map(|a| a.parse::<SocketAddr>().map_err(|_| LinkError::BadAddr))
-			.transpose()?;
-		Ok(Self { id, fingerprint, name: name.to_owned(), user, secret, addr })
+			.collect::<Result<_, _>>()?;
+		Ok(Self { id, fingerprint, name: name.to_owned(), user, secret, addrs })
 	}
 
 	/// The link as text (what the QR code encodes).
@@ -207,8 +228,12 @@ impl Link {
 			.append_pair("name", &self.name)
 			.append_pair("user", &self.user)
 			.append_pair("key", &self.secret);
-		if let Some(addr) = self.addr {
+		let mut addrs = self.addrs.iter();
+		if let Some(addr) = addrs.next() {
 			query.append_pair("addr", &addr.to_string());
+		}
+		for addr in addrs {
+			query.append_pair(ALT, &addr.to_string());
 		}
 		format!("{SCHEME}://pair?{}", query.finish())
 	}
@@ -222,9 +247,10 @@ impl Link {
 		}
 	}
 
-	/// The host as reached at [`Self::addr`], when the link gives one.
-	pub fn addr_spec(&self) -> Option<HostSpec> {
-		self.addr.map(|addr| HostSpec {
+	/// The host as reached at each of [`Self::addrs`], acting as
+	/// [`Self::user`].
+	pub fn addr_specs(&self) -> impl Iterator<Item = HostSpec> + '_ {
+		self.addrs.iter().map(|addr| HostSpec {
 			host: addr.ip().to_canonical().to_string(),
 			port: addr.port(),
 			user: Some(self.user.clone()),
@@ -565,12 +591,17 @@ pub fn sample_host() -> ([u8; 32], String) {
 	(id, fingerprint)
 }
 
-/// This host's tailnet address and the service's port, when it is on a
-/// tailnet: where a phone on the same tailnet reaches it if the endpoint
-/// id does not get through.
+/// This host's address on each private network it is on (Tailscale, then
+/// Cloudflare Mesh), with the service's port: where a phone on the same
+/// network reaches it when the endpoint id does not get through.
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-pub fn tailnet_addr() -> Option<SocketAddr> {
-	super::tailscale::tailnet_ip().map(|ip| SocketAddr::new(ip, spec::DEFAULT_PORT))
+pub fn network_addrs() -> Vec<SocketAddr> {
+	let interfaces = Interfaces::current();
+	Network::ALL
+		.into_iter()
+		.filter_map(|network| interfaces.addresses(network).next())
+		.map(|ip| SocketAddr::new(ip, spec::DEFAULT_PORT))
+		.collect()
 }
 
 /// Whether this user's own service is installed and running (and sharing
@@ -622,7 +653,10 @@ mod tests {
 			name: String::from("Can's MacBook Pro"),
 			user: String::from("can"),
 			secret: URL_SAFE_NO_PAD.encode([9; SECRET_LEN]),
-			addr: Some(SocketAddr::from(([100, 64, 1, 2], 8376))),
+			addrs: vec![
+				SocketAddr::from(([100, 64, 1, 2], 8376)),
+				SocketAddr::from(([100, 96, 3, 4], 8376)),
+			],
 		}
 	}
 
@@ -636,11 +670,16 @@ mod tests {
 		assert_eq!(Link::parse(&url), Ok(link.clone()));
 		assert_eq!(link.spec().endpoint_id(), Some(link.id));
 		assert_eq!(link.spec().user.as_deref(), Some("can"));
-		assert_eq!(link.addr_spec().map(|s| s.to_string()).as_deref(), Some("can@100.64.1.2"));
+		let specs: Vec<String> = link.addr_specs().map(|s| s.to_string()).collect();
+		assert_eq!(specs, ["can@100.64.1.2", "can@100.96.3.4"]);
+		// Terns that read one `addr` (and fail on two) still read the link.
+		assert_eq!(url.matches("addr=").count(), 1, "{url}");
+		let first = Link { addrs: link.addrs[..1].to_vec(), ..link.clone() };
+		assert_eq!(Link::parse(&url.replace("&alt=100.96.3.4%3A8376", "")), Ok(first));
 		// No address: none tried.
-		let bare = Link { addr: None, ..link };
+		let bare = Link { addrs: Vec::new(), ..link };
 		assert_eq!(Link::parse(&bare.to_url()), Ok(bare.clone()));
-		assert_eq!(bare.addr_spec(), None);
+		assert_eq!(bare.addr_specs().next(), None);
 		// Unknown fields are skipped; hex ids are read too.
 		let hex = bare.to_url().replace(
 			&format!("id={}", spec::base32_text(&bare.id)),
@@ -678,6 +717,9 @@ mod tests {
 		let secret = link().secret;
 		assert_eq!(Link::parse(&swap(&secret, &secret[..20])), Err(LinkError::BadSecret));
 		assert_eq!(Link::parse(&swap("100.64.1.2%3A8376", "nowhere")), Err(LinkError::BadAddr));
+		assert_eq!(Link::parse(&swap("100.96.3.4%3A8376", "nowhere")), Err(LinkError::BadAddr));
+		let crowded = format!("{good}{}", "&alt=10.0.0.1%3A8376".repeat(MAX_ADDRS - 1));
+		assert_eq!(Link::parse(&crowded), Err(LinkError::BadAddr));
 	}
 
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]

@@ -39,12 +39,12 @@
 //! 5. **Route**: that key, learned over SSH, is pinned for its endpoint id. UDP
 //!    8376 is probed at once on the host name `ssh` connects to (unless a
 //!    `ProxyCommand` or `ProxyJump` carries `ssh`: the name is then the
-//!    proxy's) and on the host's own addresses, Tailscale's first, then private
-//!    ones; the first, in that order, that answers with that key is the way
-//!    there and pinned too, else the endpoint id over iroh is. No trust prompt
-//!    follows. A system service's key is root's: then the first address that
-//!    answers is taken, nothing is pinned, and the first connection asks as
-//!    usual.
+//!    proxy's) and on the host's own addresses, those this machine reaches over
+//!    Tailscale or Cloudflare Mesh first, then private ones; the first, in that
+//!    order, that answers with that key is the way there and pinned too, else
+//!    the endpoint id over iroh is. No trust prompt follows. A system service's
+//!    key is root's: then the first address that answers is taken, nothing is
+//!    pinned, and the first connection asks as usual.
 //!
 //! Remote scripts are POSIX `sh` fed to `/bin/sh -s` (whatever the login
 //! shell), their values quoted into the script; they answer in `@key=value`
@@ -60,7 +60,7 @@ use std::{
 	fmt::Write as _,
 	fs::{self, File},
 	io::{self, BufRead as _, BufReader, IsTerminal as _, Read, Write as _},
-	net::IpAddr,
+	net::{IpAddr, SocketAddr},
 	path::{Path, PathBuf},
 	process::{Child, Command, ExitCode, ExitStatus, Stdio},
 	sync::{
@@ -84,6 +84,7 @@ use stencil_window::grammar::Grammar;
 use super::{
 	DEFAULT_PORT, HostSpec, KnownHosts,
 	client::{self, ConnectError, Options},
+	network::Interfaces,
 	tls,
 };
 use crate::{
@@ -968,7 +969,13 @@ fn setup(
 	let user = Some(report.user.clone())
 		.filter(|u| !u.is_empty())
 		.or_else(|| effective.user.clone());
-	let candidates = candidates(&effective, &ssh.destination.host, &report.addrs)
+	let interfaces = Interfaces::current();
+	let on_network = |ip: IpAddr| {
+		interfaces
+			.toward(SocketAddr::new(ip, DEFAULT_PORT))
+			.is_some()
+	};
+	let candidates = candidates(&effective, &ssh.destination.host, &report.addrs, on_network)
 		.into_iter()
 		.map(|host| HostSpec { host, port: DEFAULT_PORT, user: user.clone() })
 		.collect();
@@ -983,8 +990,14 @@ const MAX_ADDRESSES: usize = 6;
 /// Where UDP may reach the host, best first: the host name `ssh` connects
 /// to (as typed when `ssh -G` said nothing) unless a proxy carries `ssh`
 /// there (the name is then the proxy's business, often a local port), then
-/// the host's own addresses ([`ranked`]).
-fn candidates(effective: &Effective, typed: &str, addrs: &[IpAddr]) -> Vec<String> {
+/// the host's own addresses ([`ranked`], `on_network` saying which this
+/// machine reaches over a private network).
+fn candidates(
+	effective: &Effective,
+	typed: &str,
+	addrs: &[IpAddr],
+	on_network: impl Fn(IpAddr) -> bool,
+) -> Vec<String> {
 	let mut out = Vec::new();
 	if !effective.proxied {
 		out.push(
@@ -994,7 +1007,7 @@ fn candidates(effective: &Effective, typed: &str, addrs: &[IpAddr]) -> Vec<Strin
 				.unwrap_or_else(|| typed.to_owned()),
 		);
 	}
-	for addr in ranked(addrs).into_iter().take(MAX_ADDRESSES) {
+	for addr in ranked(addrs, on_network).into_iter().take(MAX_ADDRESSES) {
 		let addr = addr.to_string();
 		if !out.contains(&addr) {
 			out.push(addr);
@@ -1003,32 +1016,18 @@ fn candidates(effective: &Effective, typed: &str, addrs: &[IpAddr]) -> Vec<Strin
 	out
 }
 
-/// `addrs` worth probing, best first: Tailscale's (`100.64.0.0/10`,
-/// `fd7a:115c:a1e0::/48`), then private ones (RFC 1918, unique local), then
-/// the rest; IPv4 before IPv6 in each, else in the order given. Loopback,
-/// link-local, unspecified and multicast addresses reach nothing from here.
-fn ranked(addrs: &[IpAddr]) -> Vec<IpAddr> {
+/// `addrs` worth probing, best first: those `on_network` says this machine
+/// reaches over a private network (Tailscale, Cloudflare Mesh), then
+/// private ones (RFC 1918, unique local), then the rest; IPv4 before IPv6
+/// in each, else in the order given. Loopback, link-local, unspecified and
+/// multicast addresses reach nothing from here.
+fn ranked(addrs: &[IpAddr], on_network: impl Fn(IpAddr) -> bool) -> Vec<IpAddr> {
 	let rank = |addr: &IpAddr| match addr {
-		IpAddr::V4(v4) => {
-			let [a, b, ..] = v4.octets();
-			if a == 100 && b & 0xc0 == 64 {
-				0
-			} else if v4.is_private() {
-				2
-			} else {
-				4
-			}
-		},
-		IpAddr::V6(v6) => {
-			let s = v6.segments();
-			if s[..3] == [0xfd7a, 0x115c, 0xa1e0] {
-				1
-			} else if s[0] & 0xfe00 == 0xfc00 {
-				3
-			} else {
-				5
-			}
-		},
+		_ if on_network(*addr) => u8::from(addr.is_ipv6()),
+		IpAddr::V4(v4) if v4.is_private() => 2,
+		IpAddr::V6(v6) if v6.segments()[0] & 0xfe00 == 0xfc00 => 3,
+		IpAddr::V4(_) => 4,
+		IpAddr::V6(_) => 5,
 	};
 	let useless = |addr: &IpAddr| {
 		addr.is_loopback()
@@ -1953,7 +1952,16 @@ impl<'a> Ssh<'a> {
 		pin(&by_id)?;
 		if let Some(direct) = self.reach(&candidates, Some(&key.fingerprint))? {
 			pin(&direct)?;
-			emit(SetupEvent::Note(format!("UDP {DEFAULT_PORT} reaches {host} at {}", direct.host)));
+			let over = direct
+				.host
+				.parse::<IpAddr>()
+				.ok()
+				.and_then(|ip| Interfaces::current().toward(SocketAddr::new(ip, direct.port)))
+				.map_or_default(|network| format!(" over {network}"));
+			emit(SetupEvent::Note(format!(
+				"UDP {DEFAULT_PORT} reaches {host} at {}{over}",
+				direct.host
+			)));
 			return Ok(direct);
 		}
 		emit(SetupEvent::Note(if tried.is_empty() {
@@ -2366,23 +2374,32 @@ mod tests {
 	fn udp_candidates_skip_a_proxied_name_and_rank_the_hosts_addresses() {
 		let addrs = report(
 			"@addr=192.168.1.20\n@addr=127.0.0.1\n@addr=fe80::1%en0\n@addr=203.0.113.9\n@addr=fd7a:\
-			 115c:a1e0::5\n@addr=100.101.102.103\n@addr=fd00::7\n@addr=169.254.3.3\n@addr=nonsense\n",
+			 115c:a1e0::5\n@addr=100.101.102.103\n@addr=fd00::7\n@addr=169.254.3.3\n@addr=nonsense\n@\
+			 addr=100.70.0.9\n",
 		)
 		.addrs;
+		// This machine reaches two of them over a private network; the other
+		// CGNAT address is just another address.
+		let on_network = |ip: IpAddr| {
+			["100.101.102.103", "fd7a:115c:a1e0::5"]
+				.iter()
+				.any(|a| a.parse::<IpAddr>() == Ok(ip))
+		};
 		let direct =
 			Effective { hostname: Some(String::from("spark.internal")), ..Effective::default() };
-		assert_eq!(candidates(&direct, "spark", &addrs), [
+		assert_eq!(candidates(&direct, "spark", &addrs, on_network), [
 			"spark.internal",
 			"100.101.102.103",
 			"fd7a:115c:a1e0::5",
 			"192.168.1.20",
 			"fd00::7",
-			"203.0.113.9"
+			"203.0.113.9",
+			"100.70.0.9"
 		]);
 		let proxied =
 			Effective { hostname: Some(String::from("127.0.0.1")), proxied: true, ..direct };
-		assert_eq!(candidates(&proxied, "orb", &addrs[..1]), ["192.168.1.20"]);
-		assert_eq!(candidates(&Effective::default(), "spark", &[]), ["spark"]);
+		assert_eq!(candidates(&proxied, "orb", &addrs[..1], on_network), ["192.168.1.20"]);
+		assert_eq!(candidates(&Effective::default(), "spark", &[], on_network), ["spark"]);
 	}
 
 	#[test]

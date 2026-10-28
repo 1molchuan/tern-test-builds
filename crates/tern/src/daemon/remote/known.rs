@@ -1,5 +1,6 @@
 //! Pinned host keys, trust on first use: `known_hosts` in Tern's config
-//! directory, one `host:port SHA256:…` line per host.
+//! directory, one `host:port SHA256:…` line per authority. Every authority
+//! pinned to the same key is a way to that one host ([`KnownHosts::ways`]).
 //!
 //! A host is pinned only when the user says so ([`KnownHosts::trust`]
 //! after [`ConnectError::UnknownHost`](super::ConnectError::UnknownHost),
@@ -190,6 +191,17 @@ impl KnownHosts {
 			.collect()
 	}
 
+	/// Every authority pinned to `fingerprint`, in file order: the ways to
+	/// the host whose key it is (none from a file that pins nothing).
+	pub fn ways(&self, fingerprint: &str) -> Vec<String> {
+		self
+			.entries()
+			.into_iter()
+			.filter(|(_, pinned)| pinned == fingerprint)
+			.map(|(authority, _)| authority)
+			.collect()
+	}
+
 	/// Pins `fingerprint` for `authority`, replacing an earlier pin.
 	///
 	/// # Errors
@@ -311,6 +323,26 @@ mod tests {
 		assert!(!known.forget("a:1").expect("forget again"), "already gone");
 		assert_eq!(known.entries(), [(String::from("b:1"), String::from("SHA256:y"))]);
 		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown);
+	}
+
+	#[test]
+	fn the_ways_to_a_key_are_the_authorities_pinned_to_it() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("known_hosts"));
+		assert!(known.ways("SHA256:x").is_empty(), "a missing file pins nothing");
+		known.trust("a:1", "SHA256:x").expect("pin");
+		known.trust("b:1", "SHA256:y").expect("pin");
+		known.trust("c:1", "SHA256:x").expect("pin");
+		assert_eq!(known.ways("SHA256:x"), ["a:1", "c:1"], "in file order");
+		assert_eq!(known.ways("SHA256:y"), ["b:1"]);
+		assert!(known.ways("SHA256:z").is_empty());
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			let writable = std::fs::Permissions::from_mode(0o666);
+			std::fs::set_permissions(known.path(), writable).expect("chmod");
+			assert!(known.ways("SHA256:x").is_empty(), "a file others can write pins nothing");
+		}
 	}
 
 	#[test]

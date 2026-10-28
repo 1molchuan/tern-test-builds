@@ -38,6 +38,7 @@ use super::{
 	auth::{self, KeySource},
 	client,
 	known::KnownHosts,
+	network::{Interfaces, Network},
 	overlay::{self, Infra},
 	spec, ssh_config, tls,
 };
@@ -187,7 +188,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 /// `tern remote doctor [user@]HOST`.
 fn client_main(target: &str) -> ExitCode {
 	let mut report = Report::printing();
-	let Some((spec, addr)) = resolve(target, &mut report) else {
+	let Some((spec, addr, network)) = resolve(target, &mut report) else {
 		return report.exit();
 	};
 	let runtime = match tokio::runtime::Builder::new_current_thread()
@@ -200,7 +201,7 @@ fn client_main(target: &str) -> ExitCode {
 			return ExitCode::FAILURE;
 		},
 	};
-	identities(&spec, addr, &mut report);
+	identities(&spec, network, &mut report);
 	let known = KnownHosts::at(Options::default().known_hosts);
 	let over_iroh = spec.endpoint_id();
 	// What the host presents: over iroh the endpoint id is the key.
@@ -223,7 +224,7 @@ fn client_main(target: &str) -> ExitCode {
 				.collect();
 			let answer = runtime.block_on(udp(addr, trusted));
 			let id = known_id(&known, &spec, answer.as_ref().ok().map(String::as_str));
-			report.add(udp_check(&spec, addr, &answer, id.as_deref()));
+			report.add(udp_check(&spec, addr, network, &answer, id.as_deref()));
 			answer.ok()
 		},
 		(None, None) => {
@@ -247,8 +248,11 @@ fn client_main(target: &str) -> ExitCode {
 
 /// The host spec `target` names — a saved host's display name, else
 /// `[user@]host[:port]` or `[user@]<endpoint id>` — and, reached directly,
-/// its first address.
-fn resolve(target: &str, report: &mut Report) -> Option<(HostSpec, Option<SocketAddr>)> {
+/// its first address and the private network that is on, if any.
+fn resolve(
+	target: &str,
+	report: &mut Report,
+) -> Option<(HostSpec, Option<SocketAddr>, Option<Network>)> {
 	let saved = spec::hosts().into_iter().find(|h| {
 		h.name
 			.as_deref()
@@ -269,7 +273,7 @@ fn resolve(target: &str, report: &mut Report) -> Option<(HostSpec, Option<Socket
 	};
 	if spec.endpoint_id().is_some() {
 		report.add(Check::ok("spec", format!("{spec}{via}: endpoint id, reached over iroh")));
-		return Some((spec, None));
+		return Some((spec, None, None));
 	}
 	let first = (spec.host.as_str(), spec.port)
 		.to_socket_addrs()
@@ -277,12 +281,14 @@ fn resolve(target: &str, report: &mut Report) -> Option<(HostSpec, Option<Socket
 		.and_then(|mut addrs| addrs.next().ok_or_else(|| String::from("no address")));
 	match first {
 		Ok(addr) => {
-			report.add(Check::ok("spec", format!("{spec}{via} is {addr}, reached over UDP")));
-			Some((spec, Some(addr)))
+			let network = Interfaces::current().toward(addr);
+			let over = network.map_or_else(String::new, |network| format!(" on {network}"));
+			report.add(Check::ok("spec", format!("{spec}{via} is {addr}{over}, reached over UDP")));
+			Some((spec, Some(addr), network))
 		},
 		Err(why) => {
 			report.add(unresolved(&spec, &why));
-			Some((spec, None))
+			Some((spec, None, None))
 		},
 	}
 }
@@ -296,9 +302,9 @@ fn unresolved(spec: &HostSpec, why: &str) -> Check {
 	)
 }
 
-/// The keys this machine offers `spec`'s host (at `addr` when reached
-/// directly), as connecting gathers them.
-fn identities(spec: &HostSpec, addr: Option<SocketAddr>, report: &mut Report) {
+/// The keys this machine offers `spec`'s host (over `network` when reached
+/// on one), as connecting gathers them.
+fn identities(spec: &HostSpec, network: Option<Network>, report: &mut Report) {
 	let ssh = ssh_config::lookup(&spec.host, spec.user.as_deref());
 	let socket = agent::socket(&ssh);
 	report.add(match &socket {
@@ -337,26 +343,33 @@ fn identities(spec: &HostSpec, addr: Option<SocketAddr>, report: &mut Report) {
 		);
 	}
 	if credentials.is_empty() {
-		report.add(no_keys(addr));
+		report.add(no_keys(network));
 	}
 }
 
-/// The line for having no SSH key to offer the host at `addr` (`None`:
-/// reached by endpoint id, or unresolved): in the way unless the host is on
-/// the tailnet, where connecting offers this machine's Tailscale identity
-/// instead (the authentication check says whether the host takes it).
-fn no_keys(addr: Option<SocketAddr>) -> Check {
+/// The line for having no SSH key to offer a host reached over `network`
+/// (`None`: on none, by endpoint id, or unresolved): in the way unless it
+/// is the tailnet, where connecting offers this machine's Tailscale
+/// identity instead (the authentication check says whether the host takes
+/// it). Cloudflare Mesh says nothing of who connects.
+fn no_keys(network: Option<Network>) -> Check {
 	let fix = "`ssh-add` your key, or name it with IdentityFile in ~/.ssh/config (Tern reads \
 	           unencrypted key files only; encrypted ones go in the agent)";
-	if addr.is_some_and(|addr| super::tailscale::is_tailnet(addr.ip())) {
-		return Check::warn(
+	match network {
+		Some(Network::Tailscale) => Check::warn(
 			"keys",
 			"no SSH keys: the host is on the tailnet, so this machine's Tailscale identity is \
 			 offered instead",
 		)
-		.fix(format!("if the host's policy takes SSH keys only: {fix}"));
+		.fix(format!("if the host's policy takes SSH keys only: {fix}")),
+		Some(Network::Mesh) => Check::fail(
+			"keys",
+			"nothing to log in with: Cloudflare Mesh does not say who connects, so the host takes \
+			 SSH keys only",
+		)
+		.fix(fix),
+		None => Check::fail("keys", "nothing to log in with").fix(fix),
 	}
-	Check::fail("keys", "nothing to log in with").fix(fix)
 }
 
 /// Asks `addr` for a QUIC handshake: the key it presents (its fingerprint)
@@ -390,11 +403,12 @@ async fn udp(addr: SocketAddr, trusted: Vec<String>) -> Result<String, String> {
 	}
 }
 
-/// The UDP check's line: `answer` is [`udp`]'s; `id` the host's endpoint
-/// id if known.
+/// The UDP check's line: `answer` is [`udp`]'s from `addr`, reached over
+/// `network`; `id` the host's endpoint id if known.
 fn udp_check(
 	spec: &HostSpec,
 	addr: SocketAddr,
+	network: Option<Network>,
 	answer: &Result<String, String>,
 	id: Option<&str>,
 ) -> Check {
@@ -414,6 +428,19 @@ fn udp_check(
 	};
 	match answer {
 		Ok(_) => Check::ok("udp", format!("{addr} answers over UDP {port} (QUIC)")),
+		Err(why) if why == "timeout" && network == Some(Network::Mesh) => Check::fail(
+			"udp",
+			format!(
+				"no answer over UDP {port} from {addr} over Cloudflare Mesh in {}s: the account's \
+				 Gateway, the host's firewall, or the service is not running",
+				UDP_TIMEOUT.as_secs()
+			),
+		)
+		.fix(format!(
+			"{instead}, or let UDP {port} through: turn on Gateway's UDP proxy, allow UDP {port} to \
+			 the host in the Gateway network policies, and on a Windows host allow it in from the \
+			 Mesh range (Windows Firewall blocks 100.96.0.0/12 by default)"
+		)),
 		Err(why) if why == "timeout" => Check::fail(
 			"udp",
 			format!(
@@ -1560,11 +1587,9 @@ mod tests {
 	#[test]
 	fn no_ssh_keys_fail_only_where_keys_are_the_way_in() {
 		// A tailnet host takes this machine's Tailscale identity.
-		let tailnet = SocketAddr::from(([100, 101, 102, 103], DEFAULT_PORT));
-		assert_eq!(no_keys(Some(tailnet)).status, Status::Warn);
-		// Elsewhere, and over iroh, SSH keys are all there is.
-		let lan = SocketAddr::from(([10, 0, 0, 5], DEFAULT_PORT));
-		assert_eq!(no_keys(Some(lan)).status, Status::Fail);
+		assert_eq!(no_keys(Some(Network::Tailscale)).status, Status::Warn);
+		// Over Mesh, elsewhere, and over iroh, SSH keys are all there is.
+		assert_eq!(no_keys(Some(Network::Mesh)).status, Status::Fail);
 		assert_eq!(no_keys(None).status, Status::Fail);
 	}
 
@@ -1587,7 +1612,7 @@ mod tests {
 		let spec: HostSpec = "me@arca".parse().expect("spec");
 		let addr = SocketAddr::from(([10, 0, 0, 5], DEFAULT_PORT));
 		let id = "a".repeat(64);
-		let check = udp_check(&spec, addr, &Err(String::from("timeout")), Some(&id));
+		let check = udp_check(&spec, addr, None, &Err(String::from("timeout")), Some(&id));
 		assert_eq!(check.status, Status::Fail);
 		assert!(
 			check.detail.contains("no answer over UDP 8376") && check.detail.contains("firewall/NAT")
