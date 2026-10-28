@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 
 #### omp & agent chats

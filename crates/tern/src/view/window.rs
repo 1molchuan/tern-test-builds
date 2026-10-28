@@ -15,6 +15,8 @@ use stencil_platform::{
 	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Material, Menu,
 	Role, Size, Submenu, SubmenuKind, WindowOptions,
 };
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+use stencil_platform::{Display, Rect};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
 use stencil_ui::{InputEvent, Modifiers, Ui};
@@ -89,6 +91,65 @@ pub fn options() -> WindowOptions {
 		// title bar ([`super::csd`]).
 		chrome: Chrome::Client,
 		..WindowOptions::default()
+	}
+}
+
+/// How far below its top edge a window is dragged by (points): past the
+/// invisible resize border a maximized Windows window hangs above its
+/// screen, inside any title bar.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const GRIP_DEPTH: f64 = 16.0;
+/// How much of the line it is dragged by a display must show for a window
+/// to reopen where it was (points).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+const GRIP_WIDTH: f64 = 64.0;
+
+/// Whether a window at `frame` (screen points) can be dragged on one of
+/// `displays`: a work area holds [`GRIP_WIDTH`] points of the line
+/// [`GRIP_DEPTH`] below its top edge. False once the display it was on is
+/// gone, or moved away from under it.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn draggable(frame: Rect, displays: &[Display]) -> bool {
+	let y = frame.y + GRIP_DEPTH;
+	displays.iter().map(|d| d.work_area).any(|area| {
+		let wide = (frame.x + frame.width).min(area.x + area.width) - frame.x.max(area.x);
+		(area.y..area.y + area.height).contains(&y) && wide >= GRIP_WIDTH
+	})
+}
+
+/// Sizes and places window `app` as the saved structure kept it, once
+/// ([`Session::take_open_place`](crate::session::Session::take_open_place)):
+/// a restart or relaunch reopens it on the display it was on, where that
+/// display still shows it ([`draggable`]); else it stays where the system
+/// opened it.
+#[cfg(not(target_arch = "wasm32"))]
+fn reopen(app: &mut Tern, host: &mut Host) {
+	let place = app.session.take_open_place();
+	if let Some((width, height)) = place.size {
+		host.set_content_size(Size { width, height });
+	}
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	if let Some((x, y)) = place.at {
+		let window = host.window();
+		let frame = Rect { x, y, ..window.frame() };
+		if draggable(frame, &host.displays()) {
+			window.set_frame(frame);
+		}
+	}
+}
+
+/// Keeps where window `app` is for the structure as it quits or closes, so
+/// the next launch reopens it there. Read then rather than every turn: the
+/// window's frame is a server round trip on X11.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn keep_place(app: &mut Tern, host: &Host) {
+	let size = host.size();
+	let frame = host.window().frame();
+	if app
+		.session
+		.set_window_place((size.width, size.height), Some((frame.x, frame.y)))
+	{
+		app.session.publish();
 	}
 }
 
@@ -499,6 +560,8 @@ impl Doc for Tern {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn attached(&mut self, host: &mut Host) {
 		super::csd::request(self, host);
+		// Before it shows, after the window controls that set its frame.
+		reopen(self, host);
 		self.session.enable_control_routes();
 		self.session.enable_relaunch();
 	}
@@ -711,6 +774,7 @@ impl Doc for Tern {
 		'turn: {
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			if std::mem::take(&mut self.close_window) {
+				keep_place(self, host);
 				host.close();
 				break 'turn;
 			}
@@ -741,16 +805,18 @@ impl Doc for Tern {
 				self.backdrop = Some(backdrop);
 				host.set_backdrop(backdrop);
 			}
-			// The window opens at the size the saved structure kept, and the
-			// structure keeps its size for the next launch (a browser tab's
-			// page size is no window's).
+			// The window opens at the size and place the saved structure kept
+			// (one that came after it showed), and the structure keeps its size
+			// for the next launch (a browser tab's page size is no window's);
+			// its place as it quits ([`keep_place`]).
 			#[cfg(not(target_arch = "wasm32"))]
 			{
-				if let Some((width, height)) = self.session.take_open_size() {
-					host.set_content_size(Size { width, height });
-				}
+				reopen(self, host);
 				let size = host.size();
-				if self.session.set_window_size(size.width, size.height) {
+				if self
+					.session
+					.set_window_place((size.width, size.height), None)
+				{
 					self.session.publish();
 				}
 			}
@@ -819,8 +885,15 @@ impl Doc for Tern {
 			let asked = std::mem::take(&mut self.quit);
 			match super::windows::quitting(self, asked) {
 				Quit::No => {},
-				Quit::Own => quit(self, false),
+				Quit::Own => {
+					#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+					keep_place(self, host);
+					quit(self, false);
+				},
 				Quit::Last => {
+					// Before an update's relaunch starts the Tern that reads it.
+					#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+					keep_place(self, host);
 					quit(self, true);
 					host.quit();
 				},
@@ -1131,5 +1204,29 @@ mod tests {
 		until(&mut app, "the text pasted", |t| {
 			t.screen().scrollback_text().contains("^[[200~hi^[[201~")
 		});
+	}
+
+	/// A window reopens where it was while a display still shows enough of
+	/// its top to drag it by, else where the system opens it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[test]
+	fn a_window_reopens_where_a_display_still_shows_its_top() {
+		let display = |x: f64, width: f64, height: f64| Display {
+			frame:     Rect { x, y: 0.0, width, height },
+			work_area: Rect { x, y: 25.0, width, height: height - 25.0 },
+			scale:     2.0,
+			primary:   x == 0.0,
+		};
+		let main = display(0.0, 1920.0, 1080.0);
+		let both = [main, display(1920.0, 2560.0, 1440.0)];
+		let at = |x: f64, y: f64| Rect { x, y, width: 1280.0, height: 800.0 };
+		assert!(draggable(at(2200.0, 100.0), &both), "on the second display");
+		assert!(!draggable(at(2200.0, 100.0), &[main]), "its display is gone");
+		// A maximized window's resize border hangs above the work area.
+		assert!(draggable(at(-8.0, 17.0), &[main]));
+		assert!(draggable(at(-1280.0 + 64.0, 300.0), &[main]), "off the left edge");
+		assert!(!draggable(at(-1280.0 + 63.0, 300.0), &[main]));
+		assert!(!draggable(at(400.0, 1080.0 - 16.0), &[main]), "its top below the screen");
+		assert!(!draggable(at(400.0, 25.0 - 17.0), &[main]), "its top above the screen");
 	}
 }

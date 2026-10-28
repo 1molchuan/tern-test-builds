@@ -80,16 +80,22 @@ const REDIAL_FIRST: Duration = Duration::from_millis(250);
 const REDIAL_MOST: Duration = Duration::from_secs(2);
 
 /// The window's side of its daemons beyond the structure: redialling this
-/// machine's, the window size, who else is attached.
+/// machine's, the window's size and place, who else is attached.
 #[derive(Default)]
 pub(super) struct Attached {
 	/// A worker redialling this machine's daemon, which went away.
 	redial:                Option<Redial>,
 	/// The window's content size in points, as the structure keeps it.
 	size:                  Option<(u32, u32)>,
+	/// The window frame's top-left corner in screen points, as the
+	/// structure keeps it.
+	at:                    Option<(i32, i32)>,
 	/// The size the saved structure opens the window at, until the view
 	/// applies it.
-	open_at:               Option<(u32, u32)>,
+	open_size:             Option<(u32, u32)>,
+	/// Where the saved structure opens the window (its frame's top-left
+	/// corner), until the view applies it.
+	open_at:               Option<(i32, i32)>,
 	/// Who else is attached to each host.
 	presence:              HashMap<HostId, Presence>,
 	/// How often another client changed each tab (tagged id).
@@ -164,33 +170,37 @@ struct Presence {
 #[serde(default)]
 pub struct Structure {
 	/// Sessions in switcher order.
-	pub(crate) spaces: Vec<SavedSpace>,
+	pub(crate) spaces:    Vec<SavedSpace>,
 	/// The session shown.
-	pub(crate) space:  u64,
+	pub(crate) space:     u64,
 	/// Tabs of every session, in tab order.
-	pub(crate) tabs:   Vec<SavedTab>,
+	pub(crate) tabs:      Vec<SavedTab>,
 	/// The tab shown (id).
-	pub(crate) active: Option<u64>,
+	pub(crate) active:    Option<u64>,
 	/// Every pane.
-	pub(crate) panes:  Vec<SavedPane>,
+	pub(crate) panes:     Vec<SavedPane>,
 	/// The tab each session showed last (session id, tab id).
-	pub(crate) recent: Vec<(u64, u64)>,
+	pub(crate) recent:    Vec<(u64, u64)>,
 	/// The remote session the window showed (local structure only).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	shown:             Option<Shown>,
+	shown:                Option<Shown>,
 	/// A pane every window adopting this structure shows at once (`tern
 	/// focus`); windows never publish it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) reveal: Option<u64>,
+	pub(crate) reveal:    Option<u64>,
 	/// The window's content size in points (local structure only): the
 	/// next launch opens at it.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) window: Option<(u32, u32)>,
+	pub(crate) window:    Option<(u32, u32)>,
+	/// The window frame's top-left corner in screen points (local structure
+	/// only): the next launch opens there while a display shows it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) window_at: Option<(i32, i32)>,
 	/// The keys of the other windows whose sessions the daemon keeps but no
 	/// window shows (the first window's welcome only; windows never
 	/// publish it): the first window opens them.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	windows:           Vec<String>,
+	windows:              Vec<String>,
 }
 
 /// A saved [`Space`].
@@ -785,7 +795,8 @@ impl Session {
 		match saved {
 			Some(structure) => {
 				if host == LOCAL && !rejoin {
-					self.attached.open_at = structure.window;
+					self.attached.open_size = structure.window;
+					self.attached.open_at = structure.window_at;
 				}
 				self.adopt(host, structure, mode);
 				if let Some(h) = self.host_mut(host) {
@@ -1110,7 +1121,10 @@ impl Session {
 			shown,
 			reveal: None,
 			window: (host == LOCAL)
-				.then(|| self.attached.open_at.or(self.attached.size))
+				.then(|| self.attached.open_size.or(self.attached.size))
+				.flatten(),
+			window_at: (host == LOCAL)
+				.then(|| self.attached.open_at.or(self.attached.at))
 				.flatten(),
 			windows: Vec::new(),
 		}
@@ -2003,34 +2017,69 @@ impl Session {
 		dropped
 	}
 
-	/// Keeps the window's content size (points) for the structure: the next
-	/// launch opens at it. True when it changed. A size below
-	/// [`MIN_WINDOW`] (a minimized window measures 0×0) is no window's, and
-	/// is not kept.
-	pub fn set_window_size(&mut self, width: f64, height: f64) -> bool {
+	/// Keeps the window's content `size` (points) and, given `at`, its
+	/// frame's top-left corner (screen points) for the structure: the next
+	/// launch opens there. True when either changed. A size below
+	/// [`MIN_WINDOW`] is no window's and keeps neither: a minimized window
+	/// measures 0×0 (on Windows it also sits far off screen). Nothing is kept
+	/// before the view applied the saved structure's
+	/// ([`Session::take_open_place`]).
+	pub fn set_window_place(&mut self, (width, height): (f64, f64), at: Option<(f64, f64)>) -> bool {
 		#[expect(
 			clippy::cast_possible_truncation,
 			clippy::cast_sign_loss,
 			reason = "whole points; the window never exceeds `u32`"
 		)]
 		let size = (width.max(0.0).round() as u32, height.max(0.0).round() as u32);
-		if !fits(size) || self.attached.open_at.is_some() || self.attached.size == Some(size) {
+		#[expect(
+			clippy::cast_possible_truncation,
+			reason = "whole points; screens never reach `i32`'s limits"
+		)]
+		let at = at.map(|(x, y)| (x.round() as i32, y.round() as i32));
+		let pending = self.attached.open_size.is_some() || self.attached.open_at.is_some();
+		if !fits(size) || pending {
+			return false;
+		}
+		let at = at.or(self.attached.at);
+		if self.attached.size == Some(size) && self.attached.at == at {
 			return false;
 		}
 		self.attached.size = Some(size);
+		self.attached.at = at;
 		true
 	}
 
-	/// The content size (points) the saved structure opens the window at,
-	/// once: the view applies it before the window settles on its own.
-	/// `None` when the structure kept none, or a size below [`MIN_WINDOW`]
-	/// (an older build saved one for a window that was minimized): the window
-	/// opens at its default size and keeps its own from then on.
-	pub fn take_open_size(&mut self) -> Option<(f64, f64)> {
-		let (w, h) = self.attached.open_at.take().filter(|&size| fits(size))?;
-		self.attached.size = Some((w, h));
-		Some((f64::from(w), f64::from(h)))
+	/// Where the saved structure opens the window, once: its content size
+	/// (points) and its frame's top-left corner (screen points), for the view
+	/// to apply before the window settles on its own. No size when the
+	/// structure kept none, or one below [`MIN_WINDOW`] (an older build saved
+	/// one for a window that was minimized): the window opens at its default
+	/// size and keeps its own from then on. No corner when the structure kept
+	/// none (an older build's): the window opens where the system puts it.
+	pub fn take_open_place(&mut self) -> Place {
+		let size = self.attached.open_size.take().filter(|&size| fits(size));
+		let at = self.attached.open_at.take();
+		if size.is_some() {
+			self.attached.size = size;
+		}
+		if at.is_some() {
+			self.attached.at = at;
+		}
+		Place {
+			size: size.map(|(w, h)| (f64::from(w), f64::from(h))),
+			at:   at.map(|(x, y)| (f64::from(x), f64::from(y))),
+		}
 	}
+}
+
+/// Where the saved structure opens the window
+/// ([`Session::take_open_place`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+	/// Its content size in points.
+	pub size: Option<(f64, f64)>,
+	/// Its frame's top-left corner in screen points.
+	pub at:   Option<(f64, f64)>,
 }
 
 /// Whether `size` (points) can be a window's content size: at least
@@ -2600,29 +2649,46 @@ mod tests {
 	}
 
 	#[test]
-	fn a_window_size_below_the_minimum_is_neither_kept_nor_opened_at() {
+	fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 		let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
-		// A minimized window measures 0×0; it must not reach the structure
-		// the daemon keeps for every later launch.
+		let kept = |s: &Session| {
+			let structure = s.structure(LOCAL);
+			(structure.window, structure.window_at)
+		};
+		// A minimized window measures 0×0 (on Windows it also sits far off
+		// screen); neither may reach the structure the daemon keeps for every
+		// later launch.
 		let mut s = new();
-		assert!(!s.set_window_size(0.0, 0.0));
-		assert!(!s.set_window_size(1280.0, 100.0));
-		assert_eq!(s.structure(LOCAL).window, None);
-		assert!(s.set_window_size(1280.0, 800.0));
-		assert_eq!(s.structure(LOCAL).window, Some((1280, 800)));
+		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0))));
+		assert!(!s.set_window_place((1280.0, 100.0), None));
+		assert_eq!(kept(&s), (None, None));
+		assert!(s.set_window_place((1280.0, 800.0), Some((1920.4, -120.6))));
+		assert_eq!(kept(&s), (Some((1280, 800)), Some((1920, -121))));
+		// Minimized as it quits: where it was before stays.
+		assert!(!s.set_window_place((0.0, 0.0), Some((-32000.0, -32000.0))));
+		// A size change alone keeps the corner last read.
+		assert!(s.set_window_place((1100.0, 700.0), None));
+		assert_eq!(kept(&s), (Some((1100, 700)), Some((1920, -121))));
 
 		// A structure an older build saved with such a size: the window opens
 		// at its default size and keeps its own from then on.
 		let mut s = new();
-		s.attached.open_at = Some((0, 0));
-		assert_eq!(s.take_open_size(), None);
-		assert!(s.set_window_size(1100.0, 700.0));
-		assert_eq!(s.structure(LOCAL).window, Some((1100, 700)));
+		s.attached.open_size = Some((0, 0));
+		assert_eq!(s.take_open_place(), Place::default());
+		assert!(s.set_window_place((1100.0, 700.0), None));
+		assert_eq!(kept(&s), (Some((1100, 700)), None));
 
+		// Until the view applies the saved place, the window's own (where it
+		// opened by default) does not replace it.
 		let mut s = new();
-		s.attached.open_at = Some((900, 600));
-		assert_eq!(s.take_open_size(), Some((900.0, 600.0)));
-		assert_eq!(s.structure(LOCAL).window, Some((900, 600)));
+		s.attached.open_size = Some((900, 600));
+		s.attached.open_at = Some((2000, 40));
+		assert!(!s.set_window_place((1280.0, 800.0), Some((320.0, 120.0))));
+		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
+		let saved = Place { size: Some((900.0, 600.0)), at: Some((2000.0, 40.0)) };
+		assert_eq!(s.take_open_place(), saved);
+		assert_eq!(s.take_open_place(), Place::default(), "once");
+		assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
 	}
 
 	#[test]
