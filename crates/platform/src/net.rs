@@ -79,8 +79,9 @@ pub fn addresses() -> io::Result<Vec<Address>> {
 	Ok(out)
 }
 
-/// Every unicast IPv4 and IPv6 address of this host's adapters, in the
-/// system's order (as `ipconfig` lists them), each with its adapter's
+/// Every unicast IPv4 and IPv6 address of this host's adapters.
+///
+/// In the system's order (as `ipconfig` lists them), each with its adapter's
 /// friendly name; an adapter with several addresses appears once for each.
 ///
 /// # Errors
@@ -141,9 +142,10 @@ pub fn addresses() -> io::Result<Vec<Address>> {
 			// SAFETY: a non-null `FriendlyName` is a NUL-terminated UTF-16
 			// string in `buffer`.
 			let name = unsafe {
-				let len = (0..)
-					.take_while(|&i| *record.FriendlyName.add(i) != 0)
-					.count();
+				let mut len = 0;
+				while *record.FriendlyName.add(len) != 0 {
+					len += 1;
+				}
 				std::slice::from_raw_parts(record.FriendlyName, len)
 			};
 			String::from_utf16_lossy(name)

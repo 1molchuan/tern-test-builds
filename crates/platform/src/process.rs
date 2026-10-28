@@ -263,8 +263,6 @@ pub fn started(pid: u32) -> Option<std::time::SystemTime> {
 
 	use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
-	/// From 1601, where `FILETIME`s count from, to 1970.
-	const TO_UNIX: Duration = Duration::from_secs(11_644_473_600);
 	// SAFETY: opens a query-only handle; checked below.
 	let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
 	if process.is_null() {
@@ -272,10 +270,7 @@ pub fn started(pid: u32) -> Option<std::time::SystemTime> {
 	}
 	// SAFETY: a fresh handle nothing else owns.
 	let process = unsafe { OwnedHandle::from_raw_handle(process) };
-	let since = Duration::from_nanos(created(process.as_raw_handle())?.saturating_mul(100));
-	std::time::UNIX_EPOCH
-		.checked_sub(TO_UNIX)?
-		.checked_add(since)
+	crate::fs::file_time(created(process.as_raw_handle())?)
 }
 
 /// Makes this process the leader of a new session and of a new process group
@@ -308,11 +303,12 @@ pub fn in_new_session(command: &mut std::process::Command) -> &mut std::process:
 }
 
 /// Starts `command` so that it outlives this process and the login it runs
-/// in: on Unix in a session of its own ([`in_new_session`]); on Windows with
-/// no console, out of this process's job where the job lets it go
+/// in.
+///
+/// On Unix it starts a session of its own ([`in_new_session`]); on Windows
+/// it has no console and leaves this process's job where the job lets it go
 /// (`CREATE_BREAKAWAY_FROM_JOB`: an `ssh` session's job, which Windows
-/// OpenSSH closes with the session, ending everything still in it), else in
-/// it.
+/// OpenSSH closes with the session, ending everything still in it).
 ///
 /// # Errors
 ///
@@ -323,13 +319,15 @@ pub fn spawn_detached(command: &mut std::process::Command) -> io::Result<std::pr
 }
 
 /// Starts `command` so that it outlives this process and the login it runs
-/// in: on Unix in a session of its own ([`in_new_session`]); on Windows with
-/// no console, out of this process's job where the job lets it go
+/// in.
+///
+/// On Unix it starts a session of its own; on Windows it has no console and
+/// leaves this process's job where the job lets it go
 /// (`CREATE_BREAKAWAY_FROM_JOB`: an `ssh` session's job, which Windows
-/// OpenSSH closes with the session, ending everything still in it), else in
-/// it. On Windows this process's own standard handles stop being
-/// inheritable first, so the child holds none of them (an `ssh` session's
-/// pipes) but those `command` hands it.
+/// OpenSSH closes with the session, ending everything still in it). This
+/// process's own standard handles stop being inheritable first, so the child
+/// holds none of them (an `ssh` session's pipes) but those `command` hands
+/// it.
 ///
 /// # Errors
 ///

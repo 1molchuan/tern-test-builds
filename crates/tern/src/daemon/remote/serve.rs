@@ -1995,6 +1995,10 @@ impl<'a> Checker<'a> {
 
 impl Server {
 	/// The policy in force for this connection.
+	#[cfg_attr(
+		windows,
+		expect(clippy::unnecessary_wraps, reason = "only system mode reads a file, which may fail")
+	)]
 	fn policy(&self) -> Result<Policy, String> {
 		match &self.mode {
 			Mode::User { policy, .. } => Ok(policy.clone()),
@@ -2033,6 +2037,14 @@ enum Accounts<'a> {
 impl Accounts<'_> {
 	/// Who `principal` acts as when it names nobody: the served user in
 	/// user mode, else the policy's default.
+	#[cfg_attr(
+		windows,
+		expect(
+			unused_variables,
+			clippy::unnecessary_wraps,
+			reason = "only system mode reads the policy here, and may find nobody"
+		)
+	)]
 	fn default_user(self, policy: &Policy, method: Method, principal: &str) -> Option<String> {
 		match self {
 			Self::Served { account, .. } => Some(account.name.clone()),
@@ -2068,6 +2080,7 @@ impl Accounts<'_> {
 	}
 
 	/// Where `account`'s `authorized_keys` is.
+	#[cfg_attr(windows, expect(unused_variables, reason = "only system mode looks in the home"))]
 	fn authorized_path(self, account: &Account) -> PathBuf {
 		match self {
 			Self::Served { authorized, .. } => authorized.to_owned(),
@@ -2078,6 +2091,14 @@ impl Accounts<'_> {
 
 	/// The keys that may log in as `account`, or why its `authorized_keys`
 	/// does not count.
+	#[cfg_attr(
+		windows,
+		expect(
+			unused_variables,
+			clippy::unnecessary_wraps,
+			reason = "only system mode looks in the home, and may refuse what it finds"
+		)
+	)]
 	fn authorized_keys(self, account: &Account) -> Result<Vec<PublicKey>, String> {
 		match self {
 			Self::Served { authorized, .. } => Ok(auth::authorized_keys(authorized)),
@@ -2936,6 +2957,7 @@ mod tests {
 	/// on a (fake) build index, and the service downloads, checks and swaps
 	/// it into its installation, reporting the download, then asks to start
 	/// again as it. No session starts on such a login.
+	#[cfg(unix)]
 	#[test]
 	fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		use sha2::Digest as _;

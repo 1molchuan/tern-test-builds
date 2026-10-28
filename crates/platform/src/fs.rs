@@ -7,7 +7,8 @@
 //! refuses a symlink (on Windows any reparse point) where the file should
 //! be, and on Unix does not wait on a FIFO. [`symlink`] and [`copy_link`]
 //! make links as Windows needs them, file or directory links; the browser
-//! has no file system to link in.
+//! has no file system to link in. On Windows [`changed`] says when a file
+//! last changed, renames included.
 
 use std::{
 	fs::{DirBuilder, File, OpenOptions},
@@ -34,6 +35,54 @@ pub fn private_files() -> OpenOptions {
 	#[cfg(unix)]
 	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 	options
+}
+
+/// The time a Windows `FILETIME` of `ticks` (100 ns since 1601) names;
+/// `None` when [`std::time::SystemTime`] cannot hold it.
+#[cfg(windows)]
+pub(crate) fn file_time(ticks: u64) -> Option<std::time::SystemTime> {
+	use std::time::{Duration, UNIX_EPOCH};
+
+	/// From 1601, where file times count from, to 1970.
+	const TO_UNIX: Duration = Duration::from_hours(3_234_576);
+	UNIX_EPOCH
+		.checked_sub(TO_UNIX)?
+		.checked_add(Duration::from_nanos(ticks.saturating_mul(100)))
+}
+
+/// When the file at `path` last changed, its data or its metadata (NTFS's
+/// change time).
+///
+/// Renaming a file into place moves it, while its creation time may stay
+/// the replaced file's (file system tunneling hands it to a name reused
+/// within seconds) and its modification time the archive's it came from.
+/// `None` when the file cannot be opened or the file system keeps none
+/// (FAT).
+#[cfg(windows)]
+pub fn changed(path: &Path) -> Option<std::time::SystemTime> {
+	use std::os::windows::io::AsRawHandle as _;
+
+	use windows_sys::Win32::Storage::FileSystem::{
+		FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+	};
+	let file = File::open(path).ok()?;
+	let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?;
+	// SAFETY: plain data, valid all zeroes.
+	let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+	// SAFETY: an open file's handle; `info` is writable for `size` bytes,
+	// what `FileBasicInfo` fills.
+	let ok = unsafe {
+		GetFileInformationByHandleEx(
+			file.as_raw_handle(),
+			FileBasicInfo,
+			(&raw mut info).cast(),
+			size,
+		)
+	};
+	let ticks = u64::try_from(info.ChangeTime)
+		.ok()
+		.filter(|&ticks| ok != 0 && ticks != 0)?;
+	file_time(ticks)
 }
 
 /// Opens `path` with `options` without following a link in its place.

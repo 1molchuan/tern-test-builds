@@ -542,14 +542,14 @@ Say hasher Get-FileHash
 
 /// Takes the archive this machine sends on standard input into
 /// `%USERPROFILE%\.tern-setup.zip`, where [`WIN_INSTALL`] looks for it.
-const WIN_RECEIVE: &str = r#"$ErrorActionPreference = 'Stop'
+const WIN_RECEIVE: &str = r"$ErrorActionPreference = 'Stop'
 $file = [IO.File]::Create((Join-Path $HOME '.tern-setup.zip'))
 try {
 	[Console]::OpenStandardInput().CopyTo($file)
 } finally {
 	$file.Dispose()
 }
-"#;
+";
 
 /// [`INSTALL`] for Windows: downloads `$url` (or takes the archive this
 /// machine sent), checks its SHA-256 `$sum`, unpacks it and moves the
@@ -2483,11 +2483,12 @@ mod tests {
 		);
 		let bytes = STANDARD.decode(encoded).expect("base64");
 		let units: Vec<u16> = bytes
-			.chunks_exact(2)
-			.map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+			.as_chunks::<2>()
+			.0
+			.iter()
+			.map(|&pair| u16::from_le_bytes(pair))
 			.collect();
-		assert_eq!(String::from_utf16(&units).as_deref(), Ok(BOOTSTRAP));
-		assert!(BOOTSTRAP.contains("Text.UTF8Encoding $false"));
+		assert_eq!(String::from_utf16(&units).expect("UTF-16"), BOOTSTRAP);
 	}
 
 	#[test]

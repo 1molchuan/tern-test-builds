@@ -212,10 +212,12 @@ pub fn unregister_login_agent(agent: &Agent) -> Result<(), AgentError> {
 	}
 }
 
-/// Has Explorer run `program` with `args` at each login, as value `label`
-/// under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (turning it
-/// back on if Task Manager turned it off): a login agent whose command is
-/// known only at run time. `program` loses a verbatim (`\\?\`) prefix,
+/// Has Explorer run `program` with `args` at each login: a login agent
+/// whose command is known only at run time.
+///
+/// It is value `label` under
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, turned back on if
+/// Task Manager turned it off. `program` loses a verbatim (`\\?\`) prefix,
 /// which the shell refuses; each word is quoted as the program will read
 /// it ([`login_command`] reads it back).
 ///

@@ -92,6 +92,7 @@ pub(super) enum Pam {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Privilege {
 	/// An account with uid 0, whatever its name.
+	#[cfg_attr(not(unix), allow(dead_code, reason = "Windows has no superuser account to serve"))]
 	Root,
 	/// Any other account (on Windows every one: a user service serves its
 	/// own account alone).
@@ -269,6 +270,7 @@ impl Policy {
 	}
 
 	/// Whether logins need PAM.
+	#[cfg_attr(not(unix), allow(dead_code, reason = "PAM logins are the Unix system service's"))]
 	pub(super) const fn pam(&self) -> Pam {
 		self.pam
 	}
@@ -291,6 +293,7 @@ impl Policy {
 
 	/// The user `principal` acts as when the client names none: the first
 	/// user a matching rule names explicitly.
+	#[cfg_attr(not(unix), allow(dead_code, reason = "only the system service asks: Unix only"))]
 	pub(super) fn default_user(&self, method: Method, principal: &str) -> Option<&str> {
 		self
 			.rules

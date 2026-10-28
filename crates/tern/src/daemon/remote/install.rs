@@ -809,7 +809,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 /// The arguments the sign-in entry runs Tern with: this user's service on
 /// `state`.
 #[cfg(windows)]
-fn service_args(state: &str) -> [&str; 5] {
+const fn service_args(state: &str) -> [&str; 5] {
 	["remote", "serve", "--user", "--state-dir", state]
 }
 
@@ -1285,52 +1285,14 @@ fn runs_replaced(pid: u32, _program: &Path) -> bool {
 }
 
 /// Whether process `pid` runs an older build than `program` holds now: it
-/// started before the program file last changed ([`changed`]; an update
-/// renames a new one into place).
+/// started before the program file last changed (an update renames a new
+/// one into place: [`stencil_platform::fs::changed`]).
 #[cfg(windows)]
 fn runs_replaced(pid: u32, program: &Path) -> bool {
-	match (stencil_platform::process::started(pid), changed(program)) {
+	match (stencil_platform::process::started(pid), stencil_platform::fs::changed(program)) {
 		(Some(started), Some(changed)) => started < changed,
 		_ => false,
 	}
-}
-
-/// When the file at `path` last changed, its data or its metadata (NTFS's
-/// change time): renaming a file into place moves it, while the creation
-/// time may stay the replaced file's (file system tunneling hands it to a
-/// name reused within seconds) and the modification time the archive's.
-/// `None` when the file cannot be read or the file system keeps none.
-#[cfg(windows)]
-fn changed(path: &Path) -> Option<std::time::SystemTime> {
-	use std::os::windows::io::AsRawHandle as _;
-
-	use windows_sys::Win32::Storage::FileSystem::{
-		FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
-	};
-
-	/// From 1601, where file times count from, to 1970.
-	const TO_UNIX: Duration = Duration::from_secs(11_644_473_600);
-	let file = fs::File::open(path).ok()?;
-	let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).ok()?;
-	// SAFETY: plain data, valid all zeroes.
-	let mut info: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
-	// SAFETY: an open file's handle; `info` is writable for `size` bytes,
-	// what `FileBasicInfo` fills.
-	let ok = unsafe {
-		GetFileInformationByHandleEx(
-			file.as_raw_handle(),
-			FileBasicInfo,
-			(&raw mut info).cast(),
-			size,
-		)
-	};
-	// 100 ns ticks; 0 where the file system keeps no change time (FAT).
-	let ticks = u64::try_from(info.ChangeTime)
-		.ok()
-		.filter(|&ticks| ok != 0 && ticks != 0)?;
-	std::time::UNIX_EPOCH
-		.checked_sub(TO_UNIX)?
-		.checked_add(Duration::from_nanos(ticks.saturating_mul(100)))
 }
 
 /// What to do after installing `account`'s user service, which
