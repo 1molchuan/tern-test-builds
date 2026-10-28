@@ -2721,6 +2721,8 @@ impl Client {
 		self.shared.inboxes.lock().insert(spawn.pane, inbox.clone());
 		let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 		screen.set_surface_env(*self.shared.surfaces.lock());
+		// A plugin block draws only surfaces, with program surfaces off too.
+		screen.set_block_surfaces(spawn.plugin.is_some());
 		// The daemon's screen takes the config shown now; its values follow.
 		if spawn.prompt.is_some() {
 			let shown = self.shared.preview.lock().clone();

@@ -2144,7 +2144,14 @@ fn answer(rx: &mut Option<Receiver<Inspect>>) -> Option<Inspect> {
 /// took from its daemon: a restored screen keeps its program's last title and
 /// the progress and status it reported, which omp sends only as a turn starts
 /// or ends, so an agent this window attaches to mid-turn reads as it said.
+/// A plugin block's screen keeps its surfaces with program surfaces off: it
+/// draws nothing else.
 fn seed(pane: &mut Pane) {
+	if pane.plugin.is_some()
+		&& let Some(term) = pane.term.as_mut()
+	{
+		term.screen_mut().set_block_surfaces(true);
+	}
 	if let Some(screen) = pane.term.as_ref().map(stencil_term::Terminal::screen) {
 		screen.title().clone_into(&mut pane.title);
 		if let Some(cwd) = screen.cwd() {

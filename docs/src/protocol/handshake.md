@@ -137,7 +137,8 @@ own renderer. omp starts this way.
   The environment doesn't survive ssh; the query does, so the handshake is
   what counts.
 - Tern's "Native program surfaces" setting turns TSP off: Tern then never
-  answers `hello` and ignores every TSP message.
+  answers `hello` and ignores every TSP message. Plugin blocks and canvases
+  are Tern's own and keep drawing.
 - `TERN_BLOB_DIR` names Tern's blob cache folder on the machine your program
   runs on, for handing blobs over without the pty
   ([Through Tern's blob cache](transport.md#through-terns-blob-cache)).

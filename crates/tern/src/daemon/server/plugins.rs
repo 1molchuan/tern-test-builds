@@ -177,6 +177,7 @@ impl Daemon {
 			);
 			let mut screen = Screen::with_config(spawn.cols, spawn.rows, config);
 			screen.set_surface_env(self.surfaces);
+			screen.set_block_surfaces(true);
 			let inbox = Inbox::new();
 			let term = Terminal::remote(screen, link, &inbox);
 			tracing::debug!(id = spawn.pane, kind = %launch.kind, "plugin block started");

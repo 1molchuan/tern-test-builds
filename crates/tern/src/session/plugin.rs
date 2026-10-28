@@ -603,6 +603,7 @@ impl Session {
 					let config = profile::config(colors, scrollback, local.runtime.lenses_for(id));
 					let mut screen = Screen::with_config(80, 24, config);
 					screen.set_surface_env(surfaces);
+					screen.set_block_surfaces(true);
 					let inbox = Inbox::new();
 					let term = Terminal::remote(screen, link, &inbox);
 					local.inboxes.insert(id, inbox);

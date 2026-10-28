@@ -1212,6 +1212,8 @@ pub struct Settings {
 	pub density:                 Density,
 	/// Programs that speak the Tern Surface Protocol (omp) draw native
 	/// surfaces; off, Tern never answers their `hello` and they paint cells.
+	/// Plugin blocks and canvases, which have no cells to fall back to, keep
+	/// theirs.
 	pub native_surfaces:         bool,
 	/// Recognized commands (git, ls, cargo, docker…) show their output as
 	/// native blocks, the raw output one toggle away; off, they print cells.

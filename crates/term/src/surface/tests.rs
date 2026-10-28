@@ -1529,6 +1529,28 @@ fn ris_and_disabling_forget_surfaces() {
 	assert!(s.surfaces().is_empty(), "ignored while disabled");
 }
 
+#[test]
+fn a_block_screen_keeps_its_surfaces_with_program_surfaces_off() {
+	let mut s = screen(20, 6, 100, crate::SURFACE_BUDGET);
+	s.set_surface_env(SurfaceEnv { enabled: false, ..s.surface_env() });
+	s.set_block_surfaces(true);
+	s.feed(&msg("o", &json!({"id": "p", "role": "plugin.demo.dash"})));
+	s.feed(&msg(
+		"f",
+		&json!({"sf": "p", "s": 1, "ops": [
+			["add", "main", "p", null, {"id": "main", "k": "col", "c": [
+				{"id": "t", "k": "text", "p": {"spans": [{"t": "Refresh"}]}},
+			]}],
+		]}),
+	));
+	let surface = s
+		.surfaces()
+		.iter()
+		.find(|x| x.role() == Some("plugin.demo.dash"))
+		.expect("the block's surface is modeled");
+	assert!(surface.doc().get("t").is_some(), "its frame applied");
+}
+
 /// The state of the newest surface with program id `id`.
 fn state_of(s: &Screen, id: &str) -> Option<SurfaceState> {
 	s.surfaces()

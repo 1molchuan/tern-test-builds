@@ -166,6 +166,14 @@ impl Screen {
 		self.surfaces.env = env;
 	}
 
+	/// Models surfaces even when [`SurfaceEnv::enabled`] is false: for a
+	/// screen showing one of the host's own blocks (a plugin block), which
+	/// draws nothing but surfaces, so turning program surfaces off would
+	/// leave it blank.
+	pub const fn set_block_surfaces(&mut self, on: bool) {
+		self.block_surfaces = on;
+	}
+
 	/// Advances the host clock (monotonic milliseconds) that times chunk
 	/// inactivity and nodes' ages. The crate never reads wall time; call
 	/// this before feeding output. Until the first call time stands still,
@@ -406,7 +414,7 @@ impl Screen {
 	/// An `APC tsp;…` string: `inner` is what follows `tsp;`.
 	pub(super) fn surface_apc(&mut self, inner: &[u8]) {
 		let _span = tracing::trace_span!("surface_protocol", bytes = inner.len()).entered();
-		if !self.surfaces.env.enabled && !self.surfaces_restoring {
+		if !self.surfaces.env.enabled && !self.block_surfaces && !self.surfaces_restoring {
 			return;
 		}
 		let Some(message) = wire::split(inner) else {

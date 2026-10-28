@@ -577,6 +577,9 @@ pub struct Screen {
 	inline_undo:         Option<(SurfaceId, surface::Anchored)>,
 	/// Whether a snapshot's surfaces are being replayed.
 	surfaces_restoring:  bool,
+	/// Whether surfaces are modeled whatever [`crate::SurfaceEnv::enabled`] says
+	/// ([`Screen::set_block_surfaces`]).
+	block_surfaces:      bool,
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:       Vec<crate::surface::RelayedBlob>,
@@ -701,6 +704,7 @@ impl Screen {
 			surface_acks: Vec::new(),
 			inline_undo: None,
 			surfaces_restoring: false,
+			block_surfaces: false,
 			relayed_blobs: Vec::new(),
 			missing_blobs: Vec::new(),
 			image_relay: graphics::ImageRelay::default(),
