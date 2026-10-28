@@ -1472,6 +1472,27 @@ mod tests {
 	}
 
 	#[test]
+	fn zsh_hints_a_bare_prefix_command_quietly() {
+		// `sudo -v` or `git -C` leave no words after the prefix and its
+		// options: working out their hints must not print a `shift` error.
+		if !Path::new("/bin/zsh").exists() {
+			return;
+		}
+		let integration = scratch("zsh-bare-prefix");
+		install(&integration).expect("install");
+		let home = scratch("zsh-bare-prefix-home");
+		fs::create_dir_all(&home).expect("create home");
+		let script = "TERN_LENSES=1\nsudo() { echo SUDO_RAN; }\ngit() { echo GIT_RAN; }\n";
+		fs::write(home.join(".zshrc"), script).expect("write .zshrc");
+		let input = "sudo -v\ngit -C\nexit\n";
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		assert!(!output.contains("shift count"), "{output:?}");
+		assert!(output.contains("SUDO_RAN") && output.contains("GIT_RAN"), "{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+	}
+
+	#[test]
 	fn git_diff_keeps_its_pager_for_an_external_diff_tool() {
 		// difftastic (`GIT_EXTERNAL_DIFF=difft`) prints what no lens reads, so
 		// `git diff` pages as it would anywhere else; `--no-ext-diff` and other

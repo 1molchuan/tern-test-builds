@@ -182,14 +182,15 @@ _ksi_hints() {
 		fi
 	done
 	'builtin' 'local' prog=${w[1]:t}
-	shift w
+	# `sudo -v` or a bare `env` leaves no words: `shift` would complain.
+	(( $#w )) && shift w
 	case $prog in
 		git)
 			while [[ $w[1] == -* ]]; do
 				# `git -p log` asks for the pager: leave it be.
 				[[ $w[1] == (-p|--paginate) ]] && return 0
 				[[ $w[1] == -[Cc] ]] && shift w
-				shift w
+				(( $#w )) && shift w
 			done
 			if [[ $w[1] == diff ]]; then
 				_ksi_ext_diff $w[2,-1] || reply=(GIT_PAGER cat)
