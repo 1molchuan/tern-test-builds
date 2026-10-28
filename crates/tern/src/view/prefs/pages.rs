@@ -625,10 +625,7 @@ pub fn terminal(app: &mut Tern) {
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
 		("Fonts after yours", faces),
-		(
-			"Row height",
-			String::from("The font's own line height, then Appearance › Line height"),
-		),
+		("Row height", String::from("The font's own line height, then Appearance › Line height")),
 		(
 			"Bold text",
 			String::from(if profile::GRID.bold_is_bright {
