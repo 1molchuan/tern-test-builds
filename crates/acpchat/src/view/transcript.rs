@@ -23,7 +23,7 @@ use crate::{
 };
 
 /// The node id of call `id`'s card (for `Session::reveal`), when it is on
-/// screen. A turn's call is `main.e<entry id>.<toolCallId>` (`view::Main`
+/// screen. A turn's call is `main.e<entry id>.tool:<toolCallId>` (`view::Main`
 /// keys entries `e<id>` under the `main` region); a run of reads draws as
 /// one card keyed by its first read; a subagent's call sits in its parent's
 /// agent node (`<parent>/agent`, or `<parent>/<thread>` for a Codex collab
@@ -37,11 +37,11 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 		let parent = transcript.tool(parent)?;
 		if parent.name != "task" {
 			// Other calls draw their children after their own body.
-			return Some(format!("{card}.{id}"));
+			return Some(format!("{card}.{}", tools::key(id)));
 		}
 		let input = |key: &str| parent.raw_input.as_ref().and_then(|i| i.get(key));
 		if input("receiverThreadIds").is_none() && input("agentThreadId").is_none() {
-			return Some(format!("{card}.{}/agent.{id}", parent.id));
+			return Some(format!("{card}.{}/agent.{}", parent.id, tools::key(id)));
 		}
 		let legacy = input("agentThreadId")
 			.and_then(serde_json::Value::as_str)
@@ -55,8 +55,8 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 				}),
 		};
 		return Some(match threads[..] {
-			[thread] => format!("{card}.{}/{thread}.{id}", parent.id),
-			_ => format!("{card}.{id}"),
+			[thread] => format!("{card}.{}/{thread}.{}", parent.id, tools::key(id)),
+			_ => format!("{card}.{}", tools::key(id)),
 		});
 	}
 	transcript.items().iter().find_map(|item| {
@@ -68,13 +68,13 @@ pub fn tool_node(transcript: &Transcript, id: &str) -> Option<String> {
 			let run = read_run(&turn.blocks[i..]);
 			if run.len() > 1 {
 				if run.iter().any(|t| t.id == id) {
-					return Some(format!("main.e{}.{}", item.id, run[0].id));
+					return Some(format!("main.e{}.{}", item.id, tools::key(&run[0].id)));
 				}
 				i += run.len();
 				continue;
 			}
 			if matches!(&turn.blocks[i], Block::Tool(t) if t.id == id) {
-				return Some(format!("main.e{}.{id}", item.id));
+				return Some(format!("main.e{}.{}", item.id, tools::key(id)));
 			}
 			i += 1;
 		}

@@ -177,6 +177,15 @@ struct Head<'t> {
 	took:    Option<u64>,
 }
 
+/// The node key of call `id`'s card. Its own namespace (`tool:<id>`): an
+/// agent picks its call ids freely, and one like `b1` or `error` would
+/// otherwise collide with the key of a turn's text block or a card's error
+/// line and stop the whole chat from rendering.
+/// [`super::transcript::tool_node`] builds node ids from it.
+pub fn key(id: &str) -> String {
+	format!("tool:{id}")
+}
+
 /// The `tool` node of one call.
 pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
 	let mut card = match tool.name.as_str() {
@@ -280,7 +289,7 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	let has_body = !card.body.is_empty();
 	let toggle_key = head.key.to_owned();
 	let mut n = ui::tool(head.name)
-		.key(head.key)
+		.key(key(head.key))
 		.role(format!("omp.tool.{}", head.name))
 		.title(card.title)
 		.status(status.name())

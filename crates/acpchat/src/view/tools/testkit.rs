@@ -65,12 +65,13 @@ pub fn all<'a>(node: &'a Node<Msg>, kind: &str) -> Vec<&'a Node<Msg>> {
 	out
 }
 
-/// The `tool` node keyed `id` among `nodes`.
+/// The `tool` node of call `id` among `nodes` (keyed [`super::key`]).
 pub fn tool<'a>(nodes: &'a [Node<Msg>], id: &str) -> &'a Node<Msg> {
+	let key = super::key(id);
 	nodes
 		.iter()
 		.flat_map(|n| all(n, "tool"))
-		.find(|n| n.props().get("key").and_then(Value::as_str) == Some(id))
+		.find(|n| n.props().get("key").and_then(Value::as_str) == Some(key.as_str()))
 		.unwrap_or_else(|| panic!("no tool node {id}"))
 }
 

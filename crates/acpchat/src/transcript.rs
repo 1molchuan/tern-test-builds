@@ -2779,6 +2779,28 @@ mod tests {
 		assert!(matches!(&blocks[1], Block::Text(text, _) if text == "Hello"));
 	}
 
+	/// A call whose id is one of the turn's own keys (`b0`, its first text
+	/// block's) draws beside that block instead of failing the whole chat
+	/// with a duplicate key: cards key in their own namespace.
+	#[test]
+	fn a_call_named_like_a_text_block_renders_beside_it() {
+		let mut t = Transcript::new();
+		t.submit("list it", 0, 1_000);
+		apply(&mut t, said("Looking."), 1_050);
+		apply(
+			&mut t,
+			json!({"sessionUpdate": "tool_call", "toolCallId": "b0", "title": "Run ls", "kind": "execute",
+				"status": "completed", "rawInput": {"command": "ls"}}),
+			1_100,
+		);
+		apply(&mut t, said("Done."), 1_200);
+		let nodes = render(&t);
+		let card = tool_node(&t, "b0").expect("on screen");
+		assert!(at(&nodes, &card).is_some(), "the card is at {card}");
+		let rendered = tern_sdk::reconcile::Doc::from_view(tern_sdk::View::new().main(nodes));
+		assert_eq!(rendered.err().map(|e| e.to_string()), None);
+	}
+
 	#[test]
 	fn an_edit_with_a_diff_carries_clawdis_props() {
 		let mut t = Transcript::new();
@@ -3196,7 +3218,7 @@ mod tests {
 			.filter(|n| n.kind() == "tool")
 			.map(|n| n.props()["key"].clone())
 			.collect::<Vec<_>>();
-		assert_eq!(keys, [json!("toolu_09A")]);
+		assert_eq!(keys, [json!("tool:toolu_09A")]);
 	}
 
 	#[test]
@@ -3803,9 +3825,10 @@ mod tests {
 		);
 
 		let nodes = render(&t);
-		for (id, want) in
-			[("a7f3c2", "main.e1.a7f3c2"), ("toolu_02", "main.e1.a7f3c2.a7f3c2/agent.toolu_02")]
-		{
+		for (id, want) in [
+			("a7f3c2", "main.e1.tool:a7f3c2"),
+			("toolu_02", "main.e1.tool:a7f3c2.a7f3c2/agent.tool:toolu_02"),
+		] {
 			let node = tool_node(&t, id).expect("on screen");
 			assert_eq!(node, want);
 			assert_eq!(at(&nodes, &node).map(Node::kind), Some("tool"), "{node} is the card");
@@ -3944,17 +3967,18 @@ mod tests {
 		assert!(t.reveal_folds("nope").is_empty());
 
 		let nodes = render(&t);
-		let card = at(&nodes, "main.e1.a7f3c2.a7f3c2/agent.b9").expect("the grandchild card");
+		let card =
+			at(&nodes, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
 		assert_eq!(card.props()["collapsed"], true, "folded by default");
 		for key in &keys {
 			t.toggle(key, false);
 		}
 		let nodes = render(&t);
 		for id in [
-			"main.e1.a7f3c2",
-			"main.e1.a7f3c2.a7f3c2/agent",
-			"main.e1.a7f3c2.a7f3c2/agent.b9",
-			"main.e1.a7f3c2.a7f3c2/agent.b9.b9/agent",
+			"main.e1.tool:a7f3c2",
+			"main.e1.tool:a7f3c2.a7f3c2/agent",
+			"main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9",
+			"main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent",
 		] {
 			let node = at(&nodes, id).unwrap_or_else(|| panic!("{id} on screen"));
 			assert_eq!(node.props()["collapsed"], false, "{id} is open");
@@ -3977,7 +4001,7 @@ mod tests {
 		apply(&mut t, read("toolu_r1", "/work/app/a.rs"), 1_100);
 		apply(&mut t, read("toolu_r2", "/work/app/b.rs"), 1_200);
 		assert_eq!(t.reveal_folds("toolu_r2")[0], "toolu_r1");
-		assert_eq!(tool_node(&t, "toolu_r2").as_deref(), Some("main.e1.toolu_r1"));
+		assert_eq!(tool_node(&t, "toolu_r2").as_deref(), Some("main.e1.tool:toolu_r1"));
 	}
 
 	/// A child's own subagent nests under the child's card; a disconnected
@@ -4008,9 +4032,10 @@ mod tests {
 
 		let nodes = render(&t);
 		let id = tool_node(&t, "toolu_g").expect("on screen");
-		assert_eq!(id, "main.e1.a7f3c2.a7f3c2/agent.b9.b9/agent.toolu_g");
+		assert_eq!(id, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9.b9/agent.tool:toolu_g");
 		assert!(at(&nodes, &id).is_some());
-		let card = at(&nodes, "main.e1.a7f3c2.a7f3c2/agent.b9").expect("the grandchild card");
+		let card =
+			at(&nodes, "main.e1.tool:a7f3c2.a7f3c2/agent.tool:b9").expect("the grandchild card");
 		assert_eq!(card.props()["note"], "disconnected");
 
 		t.clear();
@@ -4242,13 +4267,13 @@ mod tests {
 			apply(&mut t, update, 1_100);
 		}
 		let nodes = render(&t);
-		let read = at(&nodes, "main.e1.r1").expect("the read");
+		let read = at(&nodes, "main.e1.tool:r1").expect("the read");
 		assert_eq!(read.props()["target"], "src/main.rs:42");
 		assert_eq!(read.props()["href"], "file:///work/app/src/main.rs#L42");
-		let edit = at(&nodes, "main.e1.e1").expect("the edit");
+		let edit = at(&nodes, "main.e1.tool:e1").expect("the edit");
 		assert_eq!(edit.props()["target"], "src/lib.rs:7");
 		assert_eq!(edit.props()["href"], "file:///work/app/src/lib.rs#L7");
-		let find = keyed(&nodes[1], "fuzzyFileSearch.s1").expect("the find");
+		let find = keyed(&nodes[1], "tool:fuzzyFileSearch.s1").expect("the find");
 		let hits = with_role(find, "omp.tool.file");
 		let hrefs: Vec<String> = hits
 			.iter()
@@ -4335,7 +4360,7 @@ mod tests {
 		);
 		assert_eq!(turn(&t, 1).blocks.len(), 1, "one card for the call");
 		let nodes = render(&t);
-		let card = at(&nodes, "main.e1.c1").expect("the todo card");
+		let card = at(&nodes, "main.e1.tool:c1").expect("the todo card");
 		assert_eq!(card.props()["role"], "omp.tool.todo");
 		assert_eq!(card.props()["target"], "2/3");
 
@@ -4363,7 +4388,7 @@ mod tests {
 			("task", ToolStatus::Done, Some(4_200))
 		);
 		let nodes = render(&t);
-		let card = at(&nodes, "main.e1.c2").expect("the card");
+		let card = at(&nodes, "main.e1.tool:c2").expect("the card");
 		assert_eq!(card.props()["role"], "omp.tool.task");
 		assert_eq!(card.props()["target"], "Explore the repo");
 		let agent = find(card, "agent").expect("the agent node");
@@ -4396,12 +4421,12 @@ mod tests {
 		assert_eq!(t.tool("g1").expect("g1").images, [(0, "cat".to_owned())]);
 		assert!(t.tool("g2").expect("g2").images.is_empty());
 		let nodes = render(&t);
-		let shown = at(&nodes, "main.e1.g1").expect("g1");
+		let shown = at(&nodes, "main.e1.tool:g1").expect("g1");
 		assert_eq!(find(shown, "image").expect("the image").props()["blob"], "cat");
 		assert_eq!(shown.props()["role"], "omp.tool.image", "the image icon");
 		assert_eq!(shown.props()["title"], "Generate image");
 		assert_eq!(shown.props()["target"], "A cat");
-		let linked = at(&nodes, "main.e1.g2").expect("g2");
+		let linked = at(&nodes, "main.e1.tool:g2").expect("g2");
 		assert!(find(linked, "image").is_none());
 		assert!(mentions(linked, "file:///nowhere/cat.png"));
 	}
@@ -4457,7 +4482,7 @@ mod tests {
 		t.cursor_plan(&plan, 1_100);
 		assert_eq!(t.tool("p1").expect("the plan").status, ToolStatus::Pending);
 		let nodes = render(&t);
-		let card = at(&nodes, "main.e1.p1").expect("the plan card");
+		let card = at(&nodes, "main.e1.tool:p1").expect("the plan card");
 		assert_eq!(card.props()["role"], "omp.tool.plan_mode");
 		assert_eq!(card.props()["target"], "Refactor");
 		let list = find(card, "checklist").expect("the todos");
@@ -4467,7 +4492,7 @@ mod tests {
 		let tool = t.tool("p1").expect("the plan");
 		assert_eq!((tool.status, tool.took), (ToolStatus::Done, Some(400)));
 		let nodes = render(&t);
-		let card = at(&nodes, "main.e1.p1").expect("the plan card");
+		let card = at(&nodes, "main.e1.tool:p1").expect("the plan card");
 		assert_eq!(card.props()["badges"][0]["text"], "rejected");
 		assert_eq!(with_role(card, "omp.tool.context").len(), 2, "the overview and the reason");
 
@@ -4588,7 +4613,7 @@ mod tests {
 
 		let nodes = render(&t);
 		let id = tool_node(&t, "c").expect("on screen");
-		assert_eq!(id, "main.e1.p.c");
+		assert_eq!(id, "main.e1.tool:p.tool:c");
 		assert!(at(&nodes, &id).is_some());
 		let status = with_role(&nodes[1], "omp.turn.status");
 		assert_eq!(status.len(), 1);

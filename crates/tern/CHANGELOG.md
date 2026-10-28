@@ -78,6 +78,12 @@ versions (`src/changelog.rs`).
 
 - What you type into omp's composer while omp is still starting shows as you type, instead of all at once when it is ready (with the next omp release)
 - A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
+- Key/value lists and tables with Chinese, Japanese or Korean text no longer run a key into its value or cut off a cell that has room
+- `file://` addresses in chats, Carly and Markdown files are clickable links
+- `@` file completion shows long file names in full when the row has room
+- The Space key on chat buttons, such as Mute in a voice call, reads “space” instead of a symbol sitting low in its keycap
+- Todo phase titles and the todo above the composer no longer cut off the bottoms of letters like p and g
+- Chats with an agent that gives its tool calls short ids (such as `b1`) no longer stop drawing after one of those calls
 
 #### Carly
 
