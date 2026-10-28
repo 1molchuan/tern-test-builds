@@ -19,7 +19,8 @@
 //! layout (`html.lay-*`) and hides where a layout leaves them out. Tabs take
 //! dropped panes
 //! (`panedrag::attach_tab`), the new-tab button takes one into a tab of its
-//! own (`panedrag::attach_space`), and tabs are dragged to new places
+//! own (`panedrag::attach_space`) and opens dropped files in new tabs
+//! (`files::drag::attach_new_tab`), and tabs are dragged to new places
 //! ([`tabdrag`]). `#statusline` holds the focused pane's
 //! directory, last run, scrollback and size while the status bar shows
 //! ([`Session::status_bar`], `html.tn-status`). Both rebuild only when what
@@ -621,6 +622,7 @@ pub fn mount(app: &mut Tern) {
 	ui.set_attr(dot, "aria-hidden", "true");
 	let add = super::addstrip::mount(ui, r.add, r.blocks);
 	panedrag::attach_space(ui, r.add, None);
+	super::files::drag::attach_new_tab(ui, r.add);
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).

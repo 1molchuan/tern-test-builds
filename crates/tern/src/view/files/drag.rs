@@ -18,29 +18,34 @@
 //! scrolls.
 //!
 //! **Onto a terminal pane** ([`attach_pane_body`]). Files from anywhere,
-//! or a Files drag of the pane's host, dropped within [`EDGE_ZONE`] of an
-//! edge open in file blocks split off that side; elsewhere they are typed
-//! at the prompt as quoted paths (relative to the pane's directory inside
-//! it) plus a space, and the pane takes focus; a browser
-//! block opens the first local file. A terminal whose screen shows a live
-//! surface (omp's chat) is one attach target instead: no edge splits, the
-//! overlay reads *Attach* (*Attach N files*), and the drop pastes the
-//! absolute paths, backslash-escaped as macOS terminals type dropped files,
-//! so the program can attach them. While the drag is over the pane,
-//! `panedrag`'s overlay (`.tn-drop`) shows where it lands: the half a
-//! split takes (*Open right*), or the pane's center (*Insert path*, *Open
-//! here*). This machine's files onto another host's terminal are copied
-//! there first ([`crate::view::upload`]) and handed over as their copies'
-//! paths. Any other drag from another host is refused (as is one onto a
-//! host whose Tern takes no files), the pane showing `.no-drop` and a
-//! `span.tn-nodrop` hint. Drags without files (a pane's
-//! `tern-pane:`) pass by unanswered for `panedrag`.
+//! or a Files drag of the pane's host, land in the zones a dragged pane
+//! does ([`panedrag::edge_at`]): toward an edge they open in file blocks
+//! split off that side; in the center they are typed at the prompt as
+//! quoted paths (relative to the pane's directory inside it) plus a space,
+//! and the pane takes focus; a browser block opens the first local file. A
+//! terminal whose screen shows a live surface (omp's chat) attaches them in
+//! the center and on its composer (the surface's dock, `.sf-dock`)
+//! instead: the overlay reads *Attach* (*Attach N files*), and
+//! the drop pastes the absolute paths, backslash-escaped as macOS terminals
+//! type dropped files, so the program can attach them. While the drag is
+//! over the pane, `panedrag`'s overlay (`.tn-drop`) shows where it lands:
+//! the half a split takes (*Open right*), or the whole pane (*Attach*,
+//! *Insert path*, *Open here*). This machine's files onto another host's
+//! terminal are copied there first ([`crate::view::upload`]) and handed
+//! over as their copies' paths. Any other drag from another host is
+//! refused (as is one onto a host whose Tern takes no files), the pane
+//! showing `.no-drop` and a `span.tn-nodrop` hint. Drags without files (a
+//! pane's `tern-pane:`) pass by unanswered for `panedrag`.
 //!
 //! **Onto an editor block**, the same, except that the center opens the
 //! files (*Open here*): the first in that block (a dirty one splits
 //! instead), each next one split off the one before. A document that takes
 //! drops itself (the Markdown editor links them) answers first and keeps
 //! them.
+//!
+//! **Onto the New tab button** ([`attach_new_tab`]), files of the current
+//! session's host open each in a tab of its own (the button gets `.drop`);
+//! another host's are refused.
 
 use std::path::{Path, PathBuf};
 
@@ -73,9 +78,6 @@ const EDGE: f32 = 24.0;
 const SCROLL_MAX: f32 = 14.0;
 /// Edge scroll tick (ms).
 const TICK_MS: f64 = 16.0;
-/// Share of a pane's width or height along each edge where dropped files
-/// open in a split on that side; the rest of the pane takes them itself.
-const EDGE_ZONE: f32 = 0.2;
 /// The most files one drop opens in blocks (the tree's multi-open cap).
 const OPEN_MAX: usize = 20;
 
@@ -234,6 +236,23 @@ fn end(app: &mut Tern) {
 	d.session = None;
 	d.over = false;
 	clear_hover(app);
+}
+
+/// The host of the files `ev` drags (a Files drag's, else this machine's
+/// for files from outside); `None` when it drags none.
+fn files_host(app: &Tern, ev: &Event) -> Option<HostId> {
+	match &app.tree.drag.session {
+		Some(s) => Some(s.host),
+		None => (ev.kinds.files > 0).then_some(hosts::LOCAL),
+	}
+}
+
+/// The files drop `ev` carries and their host.
+fn dropped(app: &Tern, ev: &Event) -> (HostId, Vec<PathBuf>) {
+	match &app.tree.drag.session {
+		Some(s) => (s.host, s.paths.clone()),
+		None => (hosts::LOCAL, ev.data.as_ref().map_or_default(|d| d.files.clone())),
+	}
 }
 
 /// What drags `ev`: a Files drag, files from outside, or nothing this
@@ -582,11 +601,7 @@ fn pane_verdict(app: &Tern, pane: u64, ev: &Event) -> Option<Result<(), String>>
 	if (p.file().is_some() && ev.is_prevented()) || p.canvas().is_some() {
 		return None;
 	}
-	let from = match (&app.tree.drag.session, ev.kinds.files) {
-		(Some(s), _) => s.host,
-		(None, n) if n > 0 => hosts::LOCAL,
-		(None, _) => return None,
-	};
+	let from = files_host(app, ev)?;
 	let at = hosts::host_of(pane);
 	if p.page().is_some() {
 		return hosts::on_this_machine(from).then_some(Ok(()));
@@ -635,33 +650,21 @@ fn host_label(app: &Tern, host: HostId) -> String {
 		.map_or_else(|| String::from("the other host"), |h| h.name.clone())
 }
 
-/// Where files dropped at (`fx`, `fy`), in fractions of a pane, land: a
-/// split on the nearest edge within [`EDGE_ZONE`] of it, else (`None`) the
-/// pane itself.
-fn edge_at(fx: f32, fy: f32) -> Option<Dir> {
-	[(fx, Dir::Left), (1.0 - fx, Dir::Right), (fy, Dir::Up), (1.0 - fy, Dir::Down)]
-		.into_iter()
-		.filter(|&(d, _)| d < EDGE_ZONE)
-		.min_by(|a, b| a.0.total_cmp(&b.0))
-		.map(|(_, dir)| dir)
-}
-
 /// The edge of pane `pane` a drop at `ev`'s point splits (`None`: the pane
-/// takes it). Only a pane on the files' host splits (a tab holds one
-/// host's blocks), and a picture in picture never does.
+/// takes it), as a dragged pane's would ([`panedrag::edge_at`]). Only a
+/// pane on the files' host splits (a tab holds one host's blocks), a
+/// picture in picture never does, and neither does a drop on omp's
+/// composer.
 fn pane_edge(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> Option<Dir> {
-	let host = app
-		.tree
-		.drag
-		.session
-		.as_ref()
-		.map_or(hosts::LOCAL, |s| s.host);
-	if host != hosts::host_of(pane) || app.session.is_pip(pane) || has_surface(app, pane) {
+	if files_host(app, ev) != Some(hosts::host_of(pane))
+		|| app.session.is_pip(pane)
+		|| on_composer(app, pane, ev.target)
+	{
 		return None;
 	}
 	let r = app.ui.rect(app.stage.pane_root(pane).unwrap_or(body));
 	(r.w > 0.0 && r.h > 0.0)
-		.then(|| edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
+		.then(|| panedrag::edge_at((ev.x - r.x) / r.w, (ev.y - r.y) / r.h))
 		.flatten()
 }
 
@@ -681,8 +684,19 @@ pub fn paths_text(app: &Tern, pane: u64, paths: &[PathBuf]) -> Option<String> {
 	})
 }
 
+/// Whether `node` is in the dock of pane `pane`'s live surface (omp's
+/// composer, at the pane's bottom edge): files dropped there attach
+/// wherever it sits, as they would dropped on any chat's input.
+fn on_composer(app: &Tern, pane: u64, node: NodeId) -> bool {
+	has_surface(app, pane)
+		&& app
+			.ui
+			.inclusive_ancestors(node)
+			.any(|n| app.ui.has_class(n, "sf-dock"))
+}
+
 /// Whether pane `pane` is a terminal whose screen shows a live surface (a
-/// TSP program such as omp owns it): the whole pane takes drops as
+/// TSP program such as omp owns it): its center and composer take drops as
 /// attachments.
 fn has_surface(app: &Tern, pane: u64) -> bool {
 	app.session
@@ -795,18 +809,24 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	if verdict.is_err() {
 		return;
 	}
-	let (host, paths) = match &app.tree.drag.session {
-		Some(s) => (s.host, s.paths.clone()),
-		None => (hosts::LOCAL, ev.data.as_ref().map_or_default(|d| d.files.clone())),
+	let (host, paths) = dropped(app, ev);
+	let Some(p) = app.session.pane(pane) else {
+		return;
 	};
+	// Relative paths read from the pane's directory, as its shell would
+	// read them typed.
+	let files: Vec<PathBuf> = paths.iter().map(|path| p.cwd.join(path)).collect();
+	let editor = p.file().is_some();
 	if let Some(dir) = pane_edge(app, pane, body, ev)
-		&& open_files(app, pane, Where::Split(pane, dir), dir, host, &paths)
+		&& open_files(app, host, &files, |last| Where::Split(last.unwrap_or(pane), dir))
 	{
 		keys_to_pane(app);
 		return;
 	}
-	if app.session.pane(pane).is_some_and(|p| p.file().is_some()) {
-		if open_files(app, pane, Where::Replace(pane), Dir::Right, host, &paths) {
+	if editor {
+		let how =
+			|last: Option<u64>| last.map_or(Where::Replace(pane), |l| Where::Split(l, Dir::Right));
+		if open_files(app, host, &files, how) {
 			keys_to_pane(app);
 		}
 		return;
@@ -846,36 +866,60 @@ fn keys_to_pane(app: &mut Tern) {
 	crate::view::stage::focus_grid(app);
 }
 
-/// Opens the files among `paths` (on `host`; relative ones from pane
-/// `pane`'s directory, as its shell would read them typed) in file blocks:
-/// the first `first` (a split off one side of the pane, or the pane
-/// itself), each next one split off the one before on its `dir` side. At
-/// most [`OPEN_MAX`] (the tree's multi-open); false when none is a file
-/// (folders never open in blocks).
+/// Opens the files among `paths` (on `host`) in file blocks, each where
+/// `how` says given the block the one before opened in (`None` for the
+/// first). At most [`OPEN_MAX`] (the tree's multi-open); false when none
+/// is a file (folders never open in blocks).
 fn open_files(
 	app: &mut Tern,
-	pane: u64,
-	first: Where,
-	dir: Dir,
 	host: HostId,
 	paths: &[PathBuf],
+	how: impl Fn(Option<u64>) -> Where,
 ) -> bool {
-	let Some(cwd) = app.session.pane(pane).map(|p| p.cwd.clone()) else {
-		return false;
-	};
-	let files: Vec<PathBuf> = paths
-		.iter()
-		.map(|p| cwd.join(p))
-		.filter(|p| !is_folder(host, p))
-		.take(OPEN_MAX)
-		.collect();
 	let mut last = None;
-	for path in files {
-		let how = last.map_or(first, |l| Where::Split(l, dir));
-		let open = Open::new(FileRef { host, path }, how);
+	for path in paths.iter().filter(|p| !is_folder(host, p)).take(OPEN_MAX) {
+		let open = Open::new(FileRef { host, path: path.clone() }, how(last));
 		last = file::open_from(app, open, crate::plugins::Origin::Drop).or(last);
 	}
 	last.is_some()
+}
+
+// ------------------------------------------------- onto the New tab button
+
+/// Makes the New tab button `node` take dropped files: each opens in a tab
+/// of its own (panes dropped on it are `panedrag`'s).
+pub fn attach_new_tab(ui: &mut Ui<Tern>, node: NodeId) {
+	let over = move |app: &mut Tern, ev: &mut Event| {
+		let Some(fits) = tab_verdict(app, ev) else {
+			return;
+		};
+		ev.stop();
+		ev.set_drop_operation(pick(DropOp::Copy, ev.allowed).filter(|_| fits));
+		app.ui.toggle_class(node, "drop", fits);
+	};
+	ui.on(node, EventKind::DragEnter, over);
+	ui.on(node, EventKind::DragOver, over);
+	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
+		app.ui.remove_class(node, "drop");
+	});
+	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
+		app.ui.remove_class(node, "drop");
+		let Some(fits) = tab_verdict(app, ev) else {
+			return;
+		};
+		ev.stop();
+		let (host, paths) = dropped(app, ev);
+		if fits && open_files(app, host, &paths, |_| Where::Tab) {
+			keys_to_pane(app);
+		}
+	});
+}
+
+/// Whether the New tab button takes the files `ev` drags: those on the
+/// current session's host (its tabs hold that host's blocks); `None` when
+/// it drags none.
+fn tab_verdict(app: &Tern, ev: &Event) -> Option<bool> {
+	files_host(app, ev).map(|host| host == app.session.current_host())
 }
 
 /// Whether `path` on `host` is a folder, as far as this machine can tell.

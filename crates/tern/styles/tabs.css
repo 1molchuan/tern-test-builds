@@ -940,7 +940,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 	white-space: nowrap;
 }
 
-/* tabs take dropped panes */
+/* tabs take dropped panes (the New tab button files too) */
 .tt.drop,
 .nav-row.drop,
 .tn-session-tab.drop,

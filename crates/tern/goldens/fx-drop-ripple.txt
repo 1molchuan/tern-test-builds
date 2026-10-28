@@ -4,7 +4,7 @@
 ready
 feed "goldens/fixtures/prompt-native.txt"
 freeze-anims
-drop 300 210 file "/tmp/notes.md"
+drop ".tn-pane.on .tn-body" file "/tmp/notes.md"
 motion-at 150
 shot fx-drop-ripple-150
 motion-at 400

@@ -579,7 +579,8 @@ impl Stage {
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid
 	/// ([`super::tmux`]).
 	pub fn grid_mut(&mut self, id: u64) -> Option<&mut Grid> {
-		match self.panes.iter().position(|v| v.id == id) {
+		let at = self.panes.iter().position(|v| v.id == id);
+		match at {
 			Some(at) => self.panes[at].body.grid_mut(),
 			None => self.panes.iter_mut().find_map(|v| v.tmux.grid_mut(id)),
 		}
@@ -587,7 +588,8 @@ impl Stage {
 
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid.
 	pub fn grid(&self, id: u64) -> Option<&Grid> {
-		match self.panes.iter().find(|v| v.id == id) {
+		let found = self.panes.iter().find(|v| v.id == id);
+		match found {
 			Some(v) => v.body.grid(),
 			None => self.panes.iter().find_map(|v| v.tmux.grid(id)),
 		}
@@ -927,7 +929,8 @@ impl Stage {
 
 	/// Pane `id`'s surface views, or tmux pane mirror `id`'s overlay's.
 	pub fn surfaces(&self, id: u64) -> Option<&super::surface::Views> {
-		match self.panes.iter().find(|v| v.id == id) {
+		let found = self.panes.iter().find(|v| v.id == id);
+		match found {
 			Some(v) => Some(&v.surfaces),
 			None => self.panes.iter().find_map(|v| v.tmux.surfaces(id)),
 		}
@@ -936,7 +939,8 @@ impl Stage {
 	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
 	/// overlay's.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
-		match self.panes.iter().position(|v| v.id == id) {
+		let at = self.panes.iter().position(|v| v.id == id);
+		match at {
 			Some(at) => {
 				let v = &mut self.panes[at];
 				Some((v.body.grid_mut()?, &mut v.surfaces))
@@ -2108,7 +2112,8 @@ fn ripple(
 	let id = view.id;
 	view.ripple = Some(ui.after(kind.ms(), move |app: &mut Tern| {
 		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+		let found = stage.panes.iter_mut().find(|v| v.id == id);
+		if let Some(view) = found {
 			view.ripple = None;
 			end_ripple(ui, view);
 		}
@@ -2127,7 +2132,8 @@ fn finish(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView) {
 	let id = view.id;
 	view.finish = Some(ui.after(FINISH_MS, move |app: &mut Tern| {
 		let Tern { ui, stage, .. } = app;
-		if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+		let found = stage.panes.iter_mut().find(|v| v.id == id);
+		if let Some(view) = found {
 			view.finish = None;
 			ui.remove_class(view.root, "finished");
 		}
@@ -2157,7 +2163,8 @@ fn end_ripple(ui: &mut stencil_ui::Ui<Tern>, view: &PaneView) {
 /// files dropped onto it went in ([`super::files::drag`]).
 pub fn drop_ripple(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Tern { ui, stage, .. } = app;
-	if let Some(view) = stage.panes.iter_mut().find(|v| v.id == id) {
+	let found = stage.panes.iter_mut().find(|v| v.id == id);
+	if let Some(view) = found {
 		ripple(ui, view, Ripple::Drop, Some((x, y)));
 	}
 }

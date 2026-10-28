@@ -28,8 +28,10 @@
 //! the pane it lands on. A pane dropped on itself or
 //! its own tab changes nothing; one dropped on another host's session or
 //! tab stays put and a toast says why; Esc or dropping elsewhere cancels.
-//! Files dragged over a pane show where they land on the same overlay
-//! ([`show_on_pane`], from `files::drag`).
+//! Files dragged over a pane land in the same zones and show where on the
+//! same overlay ([`edge_at`], [`show_on_pane`], from `files::drag`): an
+//! edge's half opens them in a split there, the center (no swap) gives
+//! them to the pane; the New tab button opens them in new tabs.
 //!
 //! **New blocks.** The icons of the New tab button's strip
 //! ([`addstrip`](super::addstrip)) are handles too: one dragged out carries
@@ -362,11 +364,16 @@ pub fn place_at(fx: f32, fy: f32) -> Place {
 	if (left || right) && (top || bottom) {
 		return Place::Float(crate::layout::Corner::of(right, bottom));
 	}
+	edge_at(fx, fy).map_or(Place::Swap, Place::Edge)
+}
+
+/// The edge a drop at (`fx`, `fy`), in fractions of a pane, splits: the
+/// nearest one, `None` in the center (a dragged pane's swap). Dropped files
+/// land in these zones too (`files::drag`), the center taking them.
+pub fn edge_at(fx: f32, fy: f32) -> Option<Dir> {
 	let half = SWAP_ZONE / 2.0;
-	if (fx - 0.5).abs() < half && (fy - 0.5).abs() < half {
-		return Place::Swap;
-	}
-	Place::Edge(nearest_edge(fx, fy))
+	let center = (fx - 0.5).abs() < half && (fy - 0.5).abs() < half;
+	(!center).then(|| nearest_edge(fx, fy))
 }
 
 /// The edge of a pane nearest (`fx`, `fy`), in fractions of it.

@@ -1,9 +1,11 @@
 //! The New tab button's block strip.
 //!
 //! A click on + opens a terminal tab; a pane dropped on + moves into a new
-//! tab of its own (`panedrag::attach_space`). Holding it, its secondary press,
-//! resting the pointer on it, or ↓ / → while it has focus turns the + into ×
-//! and stretches an icon-only strip out of it: the blocks a new tab can hold
+//! tab of its own (`panedrag::attach_space`), and files dropped on it open
+//! each in a new tab (`files::drag::attach_new_tab`). Holding it, its
+//! secondary press, resting the pointer on it, or ↓ / → while it has focus
+//! turns the + into × and stretches an icon-only strip out of it: the
+//! blocks a new tab can hold
 //! (terminal, browser, note, database, …; no agents), each opening its block
 //! in a tab of its own through that block's own command ([`open_block`]).
 //! An icon dragged onto a pane instead opens its block on the side of that
