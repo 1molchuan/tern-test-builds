@@ -46,6 +46,7 @@ mod ime;
 mod input;
 pub mod secrets;
 pub mod spelling;
+pub mod storage;
 
 use std::{
 	cell::{Cell, RefCell},

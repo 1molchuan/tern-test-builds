@@ -1168,6 +1168,11 @@ pub struct Settings {
 	pub code_font:               String,
 	/// What an agent block runs, through the login shell (`omp`).
 	pub agent_command:           String,
+	/// omp's folder as typed (Settings › Advanced › omp folder): where
+	/// Tern reads omp's `config.yml` theme choice and `themes/` (`~` is the
+	/// home directory); empty uses the one omp's environment selects
+	/// ([`crate::themes::Source::find`]).
+	pub omp_dir:                 String,
 	/// Where the tab list sits.
 	pub tabs:                    TabOrientation,
 	/// The vertical tab column hides to a strip at the window's left edge
@@ -1586,6 +1591,7 @@ impl Default for Settings {
 			ui_font: String::new(),
 			code_font: String::new(),
 			agent_command: String::from(DEFAULT_AGENT),
+			omp_dir: String::new(),
 			tabs: TabOrientation::default(),
 			tabs_autohide: false,
 			system_title_bar: false,

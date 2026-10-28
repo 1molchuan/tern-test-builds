@@ -1071,6 +1071,11 @@ impl Session {
 				.map_or(NAME_SEED, |d| d.as_nanos().try_into().unwrap_or(NAME_SEED))
 		};
 		let repos = git::repos(&settings.git, ephemeral);
+		let themes = if ephemeral {
+			crate::themes::Themes::builtin()
+		} else {
+			crate::themes::Themes::load(&settings.omp_dir)
+		};
 		let mut session = Self {
 			spaces: vec![Space {
 				id:     1,
@@ -1086,11 +1091,7 @@ impl Session {
 			panes: Vec::new(),
 			stage_size: [1.0, 1.0],
 			settings,
-			themes: if ephemeral {
-				crate::themes::Themes::builtin()
-			} else {
-				crate::themes::Themes::load()
-			},
+			themes,
 			toasts: Vec::new(),
 			clipboard: None,
 			primary: None,
@@ -3513,7 +3514,20 @@ impl Session {
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
+		self.apply_omp_dir();
 		self.touch();
+	}
+
+	/// Applies a changed [`Settings::omp_dir`]: omp's themes and theme
+	/// choice come from the folder it names now (ephemeral sessions keep
+	/// the built-in themes alone).
+	fn apply_omp_dir(&mut self) {
+		if self.ephemeral {
+			return;
+		}
+		let source = crate::themes::Source::find(&self.settings.omp_dir);
+		let wake = self.wake_ready.then(|| self.wake.clone());
+		self.themes.set_source(source, wake);
 	}
 
 	/// Applies a changed [`Settings::scrollback_lines`]: every pane (its
@@ -3559,6 +3573,7 @@ impl Session {
 		self.agents.configure(&self.settings.agents);
 		self.apply_scrollback();
 		self.apply_prompt_config();
+		self.apply_omp_dir();
 		if self.ephemeral {
 			return;
 		}

@@ -899,16 +899,76 @@ pub fn advanced(app: &mut Tern) {
 		);
 	}
 
-	if let Some(source) = crate::themes::Source::find() {
-		let profile = source
-			.profile
-			.as_ref()
-			.map_or_else(String::new, |name| format!("omp profile {name}. "));
-		let hint = format!(
-			"{profile}Themes follow config.yml here as it changes; your own themes in themes/ join \
-			 the built-in ones."
+	#[cfg(not(target_arch = "wasm32"))]
+	omp_folder(app, sec);
+}
+
+/// Advanced › omp folder ([`settings::Settings::omp_dir`]): a field with
+/// the path picker's drop-down of folders, empty showing the folder omp's
+/// environment selects. On Android, the shared storage access a folder
+/// outside Tern's own needs.
+#[cfg(not(target_arch = "wasm32"))]
+fn omp_folder(app: &mut Tern, sec: NodeId) {
+	use crate::view::git::pathpick;
+
+	let value = app.session.settings.omp_dir.clone();
+	let home = stencil_platform::user::home();
+	let automatic = crate::themes::Source::automatic();
+	let placeholder = automatic
+		.as_ref()
+		.map_or_else(String::new, |s| pathpick::tilde(&s.dir, home.as_deref()));
+	let profile = automatic
+		.and_then(|s| s.profile)
+		.map_or_else(String::new, |name| format!(" (omp profile {name})"));
+	let android = if cfg!(target_os = "android") {
+		" Termux's home is private to Termux: keep omp's folder in shared storage (/sdcard/omp), \
+		 link ~/.omp/agent to it in Termux, name it here and allow all files access."
+	} else {
+		""
+	};
+	let hint = format!(
+		"Where Tern reads omp's theme choice (config.yml) and your themes in themes/, following \
+		 them as they change. Empty uses the folder omp itself would{profile}.{android}"
+	);
+	let ctl = row(app, sec, "omp folder", &hint);
+	stack(app, ctl);
+	app.ui.add_class(ctl, "wide");
+	let opts = pathpick::Opts {
+		value:       &value,
+		placeholder: &placeholder,
+		kind:        pathpick::Kind::Dir,
+		inline:      false,
+		source:      crate::browse::Source::Local,
+		on_change:   std::rc::Rc::new(|app: &mut Tern, text: &str| {
+			text.trim().clone_into(&mut app.session.settings.omp_dir);
+			stencil_kit::prefs::save_soon(app);
+		}),
+	};
+	let picker = pathpick::mount(app, ctl, &opts);
+	app.prefs.git.pickers.push(picker);
+
+	#[cfg(target_os = "android")]
+	{
+		let granted = stencil_platform::android::storage::all_files_access();
+		let ctl = actions(
+			app,
+			sec,
+			"All files access",
+			"Lets Tern read an omp folder in shared storage. Android asks in its settings; come back \
+			 to Tern once it is on.",
 		);
-		value(app, sec, "omp folder", &hint, &source.dir.display().to_string());
+		let ui = &mut app.ui;
+		if granted {
+			ui!(ui, ctl => <span class="dim">"Allowed"</span>);
+		} else {
+			ui!(ui, ctl =>
+				<div class="pf-btns">
+					<button class="btn sm" on:click={|_: &mut Tern, _| {
+						stencil_platform::android::storage::request_all_files_access();
+					}}><i:folder-open/>"Allow…"</button>
+				</div>
+			);
+		}
 	}
 }
 

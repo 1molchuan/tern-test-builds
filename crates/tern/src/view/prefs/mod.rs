@@ -328,6 +328,7 @@ fn discrete(settings: &Settings) -> Settings {
 		shell: String::new(),
 		agent_command: String::new(),
 		start_folder: String::new(),
+		omp_dir: String::new(),
 		font_family: String::new(),
 		font_family_bold: String::new(),
 		font_family_italic: String::new(),

@@ -10,8 +10,9 @@
 //! made one in Tern, else the one omp shows, else omp's defaults
 //! ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
 //!
-//! omp's directory is the one omp itself would use ([`Source::find`]: its
-//! profile and agent directory environment). The catalog and what omp shows
+//! omp's directory is the folder Settings › Advanced › omp folder names,
+//! else the one omp itself would use ([`Source::find`]: its profile and
+//! agent directory environment). The catalog and what omp shows
 //! follow both folders live: a worker watches Tern's `themes/*.css`, and
 //! `config.yml` and `themes/*.json` in omp's directory ([`Themes::watch`],
 //! [`Themes::poll`]).
@@ -232,9 +233,22 @@ pub struct Source {
 }
 
 impl Source {
+	/// omp's configuration in `folder` (the omp folder setting,
+	/// [`crate::settings::Settings::omp_dir`]: `~` is the home directory,
+	/// relative paths are under it), else, when that is blank, as Tern's
+	/// environment selects it ([`Self::automatic`]).
+	pub fn find(folder: &str) -> Option<Self> {
+		if folder.trim().is_empty() {
+			return Self::automatic();
+		}
+		let home = stencil_platform::user::home();
+		let dir = crate::view::git::pathpick::expand(folder, home.as_deref());
+		Some(Self { dir, profile: None })
+	}
+
 	/// omp's configuration as Tern's environment selects it
 	/// ([`Self::resolve`]); `None` without a home directory.
-	pub fn find() -> Option<Self> {
+	pub fn automatic() -> Option<Self> {
 		Self::resolve(|key| std::env::var_os(key))
 	}
 
@@ -330,9 +344,9 @@ impl Themes {
 
 	/// The built-in themes, the user's from Tern's theme folder ([`folder`])
 	/// and omp's `themes/` directory, and omp's choice from its `config.yml`
-	/// ([`Source::find`]).
-	pub fn load() -> Self {
-		Self::load_from(Dirs { tern: folder(), omp: Source::find() })
+	/// (omp's folder: [`Source::find`] of `omp_dir`).
+	pub fn load(omp_dir: &str) -> Self {
+		Self::load_from(Dirs { tern: folder(), omp: Source::find(omp_dir) })
 	}
 
 	/// [`Self::load`] from `dirs`.
@@ -352,6 +366,28 @@ impl Themes {
 	/// only).
 	pub const fn source(&self) -> Option<&Source> {
 		self.dirs.omp.as_ref()
+	}
+
+	/// Reads omp's themes and choice from `omp` from now on (the omp folder
+	/// setting changed): the catalog and omp's choice are read again, and
+	/// the worker starts over watching the new folder, woken by `wake`
+	/// (`None` before the window routes wakes: [`Self::watch`] starts it
+	/// then). Nothing changes while the folder stays.
+	pub fn set_source(&mut self, omp: Option<Source>, wake: Option<Wake>) {
+		if self.dirs.omp == omp {
+			return;
+		}
+		self.dirs.omp = omp;
+		self.stamp = stamp(&self.dirs);
+		let (list, config) = read(&self.dirs);
+		self.list = list;
+		self.omp = config.unwrap_or_default();
+		self.generation += 1;
+		// The old worker ends once it sees its flag dropped.
+		self.changed = None;
+		if let Some(wake) = wake {
+			self.watch(wake);
+		}
 	}
 
 	/// Starts the worker watching Tern's `themes/*.json`, and omp's
@@ -1275,6 +1311,34 @@ mod tests {
 		assert_eq!(resolve(&inherited), at("/h/.omp/agent", None));
 		let own = [home, ("OMP_PROFILE", ""), ("PI_PROFILE", "work"), ("PI_CODING_AGENT_DIR", "/x")];
 		assert_eq!(resolve(&own), at("/x", None));
+	}
+
+	#[test]
+	fn the_omp_folder_setting_names_the_folder_and_switching_rereads_and_rewatches_it() {
+		// A typed folder wins over the environment's; blank falls back to it.
+		let typed = Source::find(" /srv/omp ").expect("a folder");
+		assert_eq!(typed, Source { dir: PathBuf::from("/srv/omp"), profile: None });
+		assert_eq!(Source::find("  "), Source::automatic());
+
+		let (a, b) = (tempfile::tempdir().expect("tempdir"), tempfile::tempdir().expect("tempdir"));
+		std::fs::write(a.path().join("config.yml"), "theme:\n  dark: dark-nord\n").expect("write");
+		let config = b.path().join("config.yml");
+		std::fs::write(&config, "theme:\n  dark: amethyst\n").expect("write");
+		let mut themes = Themes::load_from(omp(a.path()));
+		themes.watch(Wake::Noop);
+		assert_eq!(chosen(&themes, true), "dark-nord");
+		let generation = themes.generation();
+		themes.set_source(omp(b.path()).omp, Some(Wake::Noop));
+		assert_eq!(chosen(&themes, true), "amethyst");
+		assert!(themes.generation() > generation);
+		// The worker now watches the new folder.
+		std::fs::write(&config, "theme:\n  dark: dark-nord\n").expect("write");
+		settle(&mut themes, "the new folder's change");
+		assert_eq!(chosen(&themes, true), "dark-nord");
+		// A folder without a config.yml chooses nothing: omp's defaults.
+		let empty = tempfile::tempdir().expect("tempdir");
+		themes.set_source(omp(empty.path()).omp, None);
+		assert_eq!(chosen(&themes, true), DEFAULT_DARK);
 	}
 
 	#[test]
