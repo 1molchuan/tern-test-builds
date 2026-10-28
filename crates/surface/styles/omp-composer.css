@@ -1247,9 +1247,9 @@
 .sf-overlay[data-role='omp.autocomplete'] .sf-item.sel .sf-item-ic {
 	color: var(--t1);
 }
+/* the name takes the room it needs (list.css: it shrinks only once the detail, basis 0, has
+   given up its own): a fixed share cut long names while the row had room to spare */
 .sf-overlay[data-role='omp.autocomplete'] .sf-item-label {
-	flex: none;
-	max-width: 45%;
 	font-family: var(--mono);
 	color: var(--t1);
 }
