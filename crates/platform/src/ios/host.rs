@@ -85,10 +85,9 @@ impl Host {
 		self.view.request_frame();
 	}
 
-	/// Requests the frame this refresh skipped because
-	/// [`Self::can_present`] said no: it runs as soon as Core Animation
-	/// hands a drawable back, in time for the next refresh, or else at that
-	/// refresh.
+	/// Requests a [`frame`](crate::App::frame) for when [`Self::can_present`]
+	/// says yes again: it runs as soon as Core Animation hands a drawable
+	/// back, or else at the next refresh.
 	pub fn request_frame_when_presentable(&mut self) {
 		self.view.request_frame_when_presentable();
 	}

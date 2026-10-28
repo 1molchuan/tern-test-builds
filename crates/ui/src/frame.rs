@@ -343,7 +343,7 @@ impl Document {
 	}
 
 	/// [`Self::scene`] together with a glyph source over the document's fonts,
-	/// borrowed side by side for [`gfx::Renderer::render`] /
+	/// borrowed side by side for [`gfx::Renderer::draw`] /
 	/// [`gfx::Renderer::render_to_image`].
 	pub fn frame(
 		&mut self,
@@ -361,7 +361,7 @@ impl Document {
 		(&self.paint.scene, GlyphSource { fonts: &mut self.fonts })
 	}
 
-	/// A glyph source over the document's fonts for [`gfx::Renderer::render`].
+	/// A glyph source over the document's fonts for [`gfx::Renderer::draw`].
 	pub const fn glyph_source(&mut self) -> GlyphSource<'_> {
 		GlyphSource { fonts: &mut self.fonts }
 	}

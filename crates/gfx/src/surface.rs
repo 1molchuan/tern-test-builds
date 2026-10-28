@@ -21,8 +21,8 @@ use objc2_quartz_core::CAMetalLayer;
 
 use crate::{Error, Gpu, RenderOptions};
 
-/// What became of a frame [`Renderer::render`](crate::Renderer::render) was
-/// asked to present.
+/// What became of a frame [`Renderer::present`](crate::Renderer::present)
+/// was asked to present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presented {
 	/// It is on its way to the screen.

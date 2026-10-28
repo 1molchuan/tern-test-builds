@@ -1,6 +1,6 @@
 //! The Apple hosts' `CAMetalLayer` ([`MetalLayer`]): it counts the drawables
-//! Core Animation still holds, so the frame clock can skip a refresh instead
-//! of blocking in `nextDrawable`.
+//! Core Animation still holds, so a frame can wait for one without blocking
+//! in `nextDrawable`.
 //!
 //! With display sync on (vsync), a presented drawable stays queued until
 //! Core Animation shows it, and the one on screen stays until the next one
@@ -11,13 +11,15 @@
 //! asks for them, input then queues behind those waits with no CPU in use.
 //! [`MetalLayer::can_present`] says whether a drawable is free.
 //!
-//! A drawable shown at a refresh is reported (its presented handler runs)
-//! a fraction of a millisecond after that refresh's display-link callback,
-//! so a callback often still counts it and finds the queue full while the
-//! drawable is already free. Skipping to the next refresh then drops a frame
-//! for nothing: [`MetalLayer::when_presentable`] instead runs a callback as
-//! soon as a drawable comes back, and the host draws the skipped frame then,
-//! in time for the same refresh.
+//! A display-link callback often finds every drawable held: the one the
+//! display shows next comes back (its presented handler runs) only as it
+//! shows, anywhere from a fraction of a millisecond after the callback to
+//! nearly a refresh later (about 5.9 ms into a 6.06 ms refresh on a 165 Hz
+//! external display). Skipping to the next refresh would drop a frame for
+//! nothing: [`MetalLayer::when_presentable`] runs a callback as soon as a
+//! drawable comes back. The window draws its frame at the callback and only
+//! presents it then, which leaves the copy into the drawable as the sole
+//! work in what remains of the refresh.
 
 use std::{
 	ptr::NonNull,

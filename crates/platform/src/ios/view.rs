@@ -2291,9 +2291,9 @@ impl StencilView {
 		}
 	}
 
-	/// Requests the frame a refresh skipped while Core Animation held every
-	/// drawable, and draws it as soon as one comes back, in time for the
-	/// next refresh, instead of a refresh later ([`crate::drawables`]).
+	/// Requests a frame for when Core Animation, holding every drawable now,
+	/// hands one back: it runs as soon as one does rather than at the next
+	/// refresh ([`crate::drawables`]).
 	pub(crate) fn request_frame_when_presentable(&self) {
 		self.request_frame();
 		let iv = self.ivars();
@@ -2306,7 +2306,7 @@ impl StencilView {
 	}
 
 	/// A drawable came back for [`Self::request_frame_when_presentable`]:
-	/// draws the requested frame in the current refresh.
+	/// runs the requested frame in the current refresh.
 	fn draw_skipped(&self) {
 		let iv = self.ivars();
 		if !iv.awaiting_drawable.replace(false) || !iv.attached.get() {

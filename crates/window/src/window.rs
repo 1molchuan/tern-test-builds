@@ -107,6 +107,9 @@ pub struct DocWindow<D: Doc> {
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`Doc::gpu_lost`]): frames render no more, as each would fail.
 	lost:                   bool,
+	/// A frame drawn while the surface held every drawable, presented as
+	/// soon as one comes back ([`PlatformApp::frame`]).
+	held:                   Option<Held>,
 	/// The app.
 	pub(crate) doc:         D,
 	/// Name for the control protocol's `target` (`main` for the first).
@@ -391,6 +394,25 @@ impl SystemMedia {
 	}
 }
 
+/// A frame drawn while the surface held every drawable, waiting for one
+/// ([`DocWindow::present_held`]).
+struct Held {
+	/// Its timing so far; presenting completes it.
+	sample: perf::Sample,
+	/// Host time (s) of the refresh it was drawn in: its place among the
+	/// frame gaps.
+	at:     f64,
+	/// Whether animations asked for the frame after it.
+	more:   bool,
+	/// Whether the frame after it is wanted at the next refresh (the
+	/// request it made went to waiting for a drawable).
+	next:   bool,
+	/// Whether web view geometry staged with it goes out as it presents.
+	web:    bool,
+	/// Its document time (ms).
+	now:    f64,
+}
+
 /// Whether the window shows on screen: macOS may run frames for a window
 /// out of sight (covered by others, minimized, its app hidden), whose layer
 /// then refuses them.
@@ -458,6 +480,7 @@ impl<D: Doc> DocWindow<D> {
 			look: None,
 			hangs,
 			lost: false,
+			held: None,
 			doc,
 			name: crate::MAIN,
 			title: options.title.clone(),
@@ -1031,6 +1054,87 @@ impl<D: Doc> DocWindow<D> {
 		self.timeline.at((secs - self.start) * 1000.0)
 	}
 
+	/// Presents the frame the renderer drew, sending web view geometry staged
+	/// with it (`web`) in the Core Animation transaction it presents in,
+	/// where the host has one, so a page never moves a frame ahead of its
+	/// chrome. Keeps [`Self::stale`] and the next frame's request in step
+	/// with what became of it. `now`: its document time (ms).
+	fn present(&mut self, host: &mut Host, web: bool, now: f64) {
+		let Some(surface) = self.surface.as_mut() else {
+			return;
+		};
+		#[cfg(any(target_os = "macos", target_os = "ios"))]
+		if web {
+			surface.set_present_with_transaction(true);
+			host.begin_geometry();
+		}
+		if web {
+			self.webviews.push(host);
+			if let Some(due) = self.webviews.still_due() {
+				host.request_frame_after(((due - now) / 1000.0).max(0.0));
+			}
+		}
+		let presented = self
+			.renderer
+			.present(&self.gpu, surface)
+			.unwrap_or_else(|err| {
+				tracing::warn!(error = %err, "frame skipped");
+				Presented::Hidden
+			});
+		// Not on screen: the next frame renders again, changed or not.
+		self.stale = presented != Presented::Shown;
+		#[cfg(target_os = "android")]
+		host.startup_frame(presented == Presented::Shown);
+		if presented == Presented::Late {
+			self.perf.deferred();
+			host.request_frame();
+		}
+		// Glyphs the atlas had no room for draw next frame, which makes
+		// room: render it even when nothing else changes.
+		if self.renderer.missing_glyphs() {
+			self.stale = true;
+			host.request_frame();
+		}
+		if web {
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			{
+				host.commit_geometry();
+				surface.set_present_with_transaction(host.live_resizing());
+			}
+			let in_step = presented == Presented::Shown && host.webviews_in_step();
+			self.webviews.committed(in_step);
+		}
+	}
+
+	/// Presents `held` now that the surface has a drawable free, and asks
+	/// for the frame after it when it wanted one.
+	fn present_held(&mut self, host: &mut Host, held: Held) {
+		let _frame = tracing::trace_span!("present_held").entered();
+		let Held { mut sample, at, more, next, web, now } = held;
+		self.present(host, web, now);
+		sample.web = web;
+		sample.gfx = self.renderer.frame_timings();
+		self.record(host, sample, at, more);
+		if next {
+			host.request_frame();
+		}
+	}
+
+	/// Records a presented frame's `sample` for the perf summary and the
+	/// devtools: `at` is the host time (s) of the refresh it was drawn in,
+	/// `more` whether it asked for the next.
+	fn record(&mut self, host: &mut Host, sample: perf::Sample, at: f64, more: bool) {
+		let gpu = self.renderer.take_gpu_times();
+		#[cfg(not(target_arch = "wasm32"))]
+		self.devtools_frame(&sample, gpu.last().copied());
+		self.perf.record(sample, &gpu, Some(at), more);
+		// The launch is interactive at the run loop's next turn.
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.perf.frames() == 1 {
+			host.proxy().wake();
+		}
+	}
+
 	/// Dispatches the pointer move held back by [`PlatformApp::event`], if
 	/// any, so it reaches the document before what follows it.
 	fn flush_move(&mut self, host: &mut Host) {
@@ -1300,6 +1404,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
 		self.stale = true;
+		// Drawn for the old size: the next frame draws for the new one.
+		self.held = None;
 		self
 			.doc
 			.ui()
@@ -1329,13 +1435,24 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
 		// The display has not taken the frames already presented: asking for
 		// a drawable would block the main thread, and input with it, until it
-		// does. The frame runs once one comes back (often within the
-		// millisecond: the display showed it at this refresh and reports it
-		// just after this callback), or else at the next refresh.
+		// does. One comes back as the display shows a frame, which can be
+		// most of a refresh after this callback, and the frame due then has
+		// only what is left of that refresh. So the frame draws now and is
+		// held; only its copy into the drawable waits for one
+		// (`Self::present_held`).
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		if self.surface.is_some() && !host.can_present() {
-			self.perf.deferred();
-			host.request_frame_when_presentable();
+		let full = self.surface.is_some() && !host.can_present();
+		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+		let full = false;
+		if let Some(held) = self.held.take() {
+			if full {
+				self.held = Some(held);
+				self.perf.deferred();
+				#[cfg(any(target_os = "macos", target_os = "ios"))]
+				host.request_frame_when_presentable();
+			} else {
+				self.present_held(host, held);
+			}
 			return;
 		}
 		let _frame = tracing::trace_span!("frame").entered();
@@ -1399,6 +1516,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// Whether this frame paints and renders: when nothing changed, the
 		// surface keeps showing the last frame.
 		let mut drawn = false;
+		// What it drew: whether web view geometry goes out with it, and
+		// whether it waits for a drawable.
+		let mut staged = None;
 		if !visible {
 			self.stale = true;
 		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
@@ -1416,60 +1536,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				sample.paint = ms(start);
 				sample.painted(std::mem::take(&mut ui.paint_counts));
 			}
-			// Web view geometry goes out with this frame: inside the Core
-			// Animation transaction the frame presents in, where the host
-			// has one, so a page never moves a frame ahead of its chrome.
+			// Web view geometry goes out with this frame as it presents.
 			let web = self.webviews.stage(ui, webviews::Caps::of(host), now);
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			if web {
-				surface.set_present_with_transaction(true);
-				host.begin_geometry();
-			}
-			if web {
-				self.webviews.push(host);
-				if let Some(due) = self.webviews.still_due() {
-					host.request_frame_after(((due - now) / 1000.0).max(0.0));
-				}
-			}
 			// Moved web views present with a frame (the last one again when
 			// the document is unchanged), in the transaction they commit in.
 			drawn = stale || web;
 			if drawn {
 				let (scene, mut glyphs) = self.doc.ui().painted();
 				let span = tracing::trace_span!("render").entered();
-				let presented = self
+				let ready = self
 					.renderer
-					.render(&self.gpu, surface, scene, &mut glyphs, scale, clear)
-					.unwrap_or_else(|err| {
-						tracing::warn!(error = %err, "frame skipped");
-						Presented::Hidden
-					});
+					.draw(&self.gpu, surface, scene, &mut glyphs, scale, clear);
 				drop(span);
-				// Not on screen: the next frame renders again, changed or not.
-				self.stale = presented != Presented::Shown;
-				#[cfg(target_os = "android")]
-				host.startup_frame(presented == Presented::Shown);
-				if presented == Presented::Late {
-					self.perf.deferred();
-					host.request_frame();
-				}
-				// Glyphs the atlas had no room for draw next frame, which makes
-				// room: render it even when nothing else changes.
-				if self.renderer.missing_glyphs() {
-					self.stale = true;
-					host.request_frame();
-				}
-				if web {
-					#[cfg(any(target_os = "macos", target_os = "ios"))]
-					{
-						host.commit_geometry();
-						surface.set_present_with_transaction(host.live_resizing());
-					}
-					let in_step = presented == Presented::Shown && host.webviews_in_step();
-					self.webviews.committed(in_step);
-				}
-				sample.web = web;
-				sample.gfx = self.renderer.frame_timings();
+				staged = Some((web, full && ready));
 			}
 			// Hidden panes' canvases age by wall time: wake to drop them
 			// even when nothing draws.
@@ -1477,6 +1556,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				host.request_frame_after(due.as_secs_f64());
 			}
 		}
+		// A frame that waits for a drawable presents later; the rest now.
+		let hold = match staged {
+			Some((web, true)) => Some(web),
+			Some((web, false)) => {
+				self.present(host, web, now);
+				sample.web = web;
+				sample.gfx = self.renderer.frame_timings();
+				None
+			},
+			None => None,
+		};
 		// Command buffers that hung since the last frame (the GPU was
 		// reset): the app may move off the device.
 		if drawn {
@@ -1515,21 +1605,19 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				}
 			}
 		}
-		if drawn {
-			let gpu = self.renderer.take_gpu_times();
-			#[cfg(not(target_arch = "wasm32"))]
-			self.devtools_frame(&sample, gpu.last().copied());
-			self.perf.record(sample, &gpu, Some(time.now), more);
+		// Out of sight, only the app's own tick keeps frames coming at once.
+		let next = (more && visible) || ticking || self.scrolls.pending();
+		if let Some(web) = hold {
+			self.perf.deferred();
+			#[cfg(any(target_os = "macos", target_os = "ios"))]
+			host.request_frame_when_presentable();
+			self.held = Some(Held { sample, at: time.now, more, next, web, now });
+		} else if drawn {
+			self.record(host, sample, time.now, more);
 		} else {
 			self.perf.idle(more, Some(time.now));
 		}
-		// The launch is interactive at the run loop's next turn.
-		#[cfg(not(target_arch = "wasm32"))]
-		if drawn && self.perf.frames() == 1 {
-			host.proxy().wake();
-		}
-		// Out of sight, only the app's own tick keeps frames coming at once.
-		if (more && visible) || ticking || self.scrolls.pending() {
+		if next {
 			host.request_frame();
 		} else if let Some(due) = self.doc.ui().next_timer_due()
 			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())

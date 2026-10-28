@@ -407,11 +407,30 @@ pub struct Scratch {
 /// Replays [`Scene`]s on the GPU: instanced primitives, layers, filters,
 /// backdrop effects and readback.
 #[derive(Debug)]
+/// A window frame drawn into the root canvas, short of its last pass: the
+/// copy into a drawable ([`Renderer::present`]).
+#[derive(Debug)]
+struct Drawn {
+	/// Format of the drawable it copies into.
+	format:     wgpu::TextureFormat,
+	/// The document canvas, device px.
+	size:       [u32; 2],
+	/// Where the canvas lands in a surface that also holds system
+	/// decorations; `None`: it fills the surface.
+	origin:     Option<[u32; 2]>,
+	/// Dynamic offset of the copy's filter parameters in the root canvas's.
+	params:     u32,
+	/// What the copy clears the drawable to around the canvas.
+	background: wgpu::Color,
+	/// No earlier pass took the frame's GPU start timestamp: the copy does.
+	unstamped:  bool,
+}
+
 pub struct Renderer {
 	/// Shared with planning threads only while a frame's fragment canvases
 	/// plan; the caller's thread has it to itself otherwise (`shared_mut`).
 	pub(crate) sh:        Arc<Shared>,
-	/// The window's canvas ([`Self::render`], [`Self::render_offscreen`]).
+	/// The window's canvas ([`Self::draw`], [`Self::render_offscreen`]).
 	pub(crate) root:      Canvas,
 	/// Canvases of [`Self::render_to_texture`] and [`Self::render_to_image`].
 	pub(crate) scratch:   Vec<Scratch>,
@@ -424,6 +443,9 @@ pub struct Renderer {
 	/// Side renders since the last window frame.
 	side_renders:         u32,
 	/// Render targets those side renders created.
+	/// The window frame [`Self::draw`] drew and [`Self::present`] has yet to
+	/// copy into a drawable.
+	drawn:                Option<Drawn>,
 	side_created:         u32,
 	/// Phases and counters of the last render (window frame or side render).
 	timings:              crate::FrameTimings,
@@ -1395,14 +1417,14 @@ impl Renderer {
 	}
 
 	/// CPU phases and counters of the last render: a window frame
-	/// ([`Self::render`], [`Self::render_offscreen`]) or a side render
+	/// ([`Self::present`], [`Self::render_offscreen`]) or a side render
 	/// ([`Self::render_to_texture`], [`Self::render_to_image`], whose
 	/// counters are its scratch canvas's and the fragments it planned).
 	pub const fn frame_timings(&self) -> crate::FrameTimings {
 		self.timings
 	}
 
-	/// Turns GPU frame timing of [`Self::render`] on or off; returns whether
+	/// Turns GPU frame timing of window frames on or off; returns whether
 	/// it is on (the device needs timestamp queries).
 	pub fn set_gpu_timing(&mut self, gpu: &Gpu, on: bool) -> bool {
 		self.gpu_timer = if on {
@@ -1412,6 +1434,7 @@ impl Renderer {
 		};
 		self.gpu_timer.is_some()
 	}
+			drawn: None,
 
 	/// Every canvas: the root, the scratch canvases and the fragments'.
 	fn canvases_mut(&mut self) -> impl Iterator<Item = &mut Canvas> {
@@ -1613,45 +1636,80 @@ impl Renderer {
 		}
 	}
 
-	/// Renders `scene` at `scale` device px per logical px and presents it,
-	/// unless the surface has nothing to present into ([`Presented`]).
-	pub fn render(
+	/// Draws `scene` at `scale` device px per logical px for `surface`:
+	/// plans, encodes and submits every pass of the window frame but its
+	/// last, the copy into a drawable that [`Self::present`] makes. Needs no
+	/// drawable, so a host whose surface holds them all draws at the
+	/// refresh and presents once one comes back, the wait costing the frame
+	/// none of its time. A frame drawn before and never presented is
+	/// dropped. False when the surface has nothing to draw for (unconfigured
+	/// or empty).
+	pub fn draw(
 		&mut self,
 		gpu: &Gpu,
-		surface: &mut Surface,
+		surface: &Surface,
 		scene: &Scene,
 		glyphs: &mut dyn GlyphSource,
 		scale: f32,
 		clear: Rgba,
-	) -> Result<Presented, Error> {
+	) -> bool {
+		self.drop_drawn();
 		let [left, top, width, height] = surface.content_rect();
-		if width == 0 || height == 0 {
-			return Ok(Presented::Hidden);
+		if !surface.configured || width == 0 || height == 0 {
+			return false;
+		}
+		let origin = surface.content.map(|_| [left, top]);
+		self.draw_frame(gpu, surface.config.format, [width, height], origin, scene, glyphs, scale, clear);
+		true
+	}
+
+	/// Presents the frame [`Self::draw`] drew last: acquires a drawable,
+	/// copies the frame into it and presents it ([`Presented::Shown`]).
+	///
+	/// # Errors
+	/// [`Error::SurfaceTexture`] when acquiring failed validation; the frame
+	/// is dropped.
+	///
+	/// Skips the frame, also dropping it, as [`Presented::Hidden`] while the
+	/// surface has nothing to show it in (unconfigured, empty or occluded)
+	/// and as [`Presented::Late`] when no drawable came in time, nothing was
+	/// drawn since the last present, or the surface changed size or format
+	/// since the draw.
+	pub fn present(&mut self, gpu: &Gpu, surface: &mut Surface) -> Result<Presented, Error> {
+		let [left, top, width, height] = surface.content_rect();
+		let Some(drawn) = self.drawn.take() else {
+			return Ok(if !surface.configured || width == 0 || height == 0 {
+				Presented::Hidden
+			} else {
+				Presented::Late
+			});
+		};
+		let origin = surface.content.map(|_| [left, top]);
+		if drawn.size != [width, height] || drawn.origin != origin || drawn.format != surface.config.format
+		{
+			self.end_window_frame();
+			return Ok(Presented::Late);
 		}
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("acquire").entered();
-		let acquired = surface.acquire(gpu)?;
+		let acquired = surface.acquire(gpu);
 		drop(span);
 		self.root.timings.acquire_ms = ms_since(start);
 		let frame = match acquired {
-			Acquired::Texture(frame) => frame,
-			Acquired::Skip(skip) => return Ok(skip),
+			Ok(Acquired::Texture(frame)) => frame,
+			Ok(Acquired::Skip(skip)) => {
+				self.end_window_frame();
+				return Ok(skip);
+			},
+			Err(err) => {
+				self.end_window_frame();
+				return Err(err);
+			},
 		};
 		let view = frame
 			.texture
 			.create_view(&wgpu::TextureViewDescriptor::default());
-		let origin = surface.content.map(|_| [left, top]);
-		self.draw_frame(
-			gpu,
-			&view,
-			surface.config.format,
-			[width, height],
-			origin,
-			scene,
-			glyphs,
-			scale,
-			clear,
-		);
+		self.copy_frame(gpu, &view, &drawn);
 		let start = web_time::Instant::now();
 		let span = tracing::trace_span!("present").entered();
 		gpu.queue.present(frame);
@@ -1661,8 +1719,16 @@ impl Renderer {
 		Ok(Presented::Shown)
 	}
 
-	/// Renders `scene` exactly like [`Self::render`] (same planning, passes
-	/// and final blit) into an offscreen `width_px x height_px` target in the
+	/// Ends the window frame [`Self::draw`] drew, if any, without presenting
+	/// it: its canvases go back as after a present.
+	fn drop_drawn(&mut self) {
+		if self.drawn.take().is_some() {
+			self.end_window_frame();
+		}
+	}
+
+	/// Renders `scene` exactly like a window frame (same planning, passes
+	/// and final copy) into an offscreen `width_px x height_px` target in the
 	/// window's swapchain format, without presenting or reading back: a
 	/// headless driver's frame, for timing ([`Self::frame_timings`], GPU
 	/// timing). It draws the root canvas like a window frame.
@@ -1707,7 +1773,10 @@ impl Renderer {
 			return;
 		};
 		self.root.timings.acquire_ms = 0.0;
-		self.draw_frame(gpu, &view, format, [w, h], None, scene, glyphs, scale, clear);
+		self.draw_frame(gpu, format, [w, h], None, scene, glyphs, scale, clear);
+		if let Some(drawn) = self.drawn.take() {
+			self.copy_frame(gpu, &view, &drawn);
+		}
 		self.root.timings.present_ms = 0.0;
 		self.end_window_frame();
 	}
@@ -1730,6 +1799,7 @@ impl Renderer {
 			scene,
 			glyphs,
 			px: [w, h],
+		self.drop_drawn();
 			scale,
 			clear,
 			stamp,
@@ -1740,14 +1810,13 @@ impl Renderer {
 		out
 	}
 
-	/// Plans, encodes and submits a `size` document canvas into `view` in
-	/// `format`: fragment passes, root passes, then a 1:1 blit at `origin`
-	/// when the native surface also contains system decorations.
+	/// Plans, encodes and submits a `size` document canvas for a drawable in
+	/// `format`: fragment passes, then root passes. Its last pass, the copy
+	/// into the drawable ([`Self::copy_frame`]), waits in [`Self::drawn`].
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	fn draw_frame(
 		&mut self,
 		gpu: &Gpu,
-		view: &wgpu::TextureView,
 		format: wgpu::TextureFormat,
 		[w, h]: [u32; 2],
 		origin: Option<[u32; 2]>,
@@ -1794,7 +1863,6 @@ impl Renderer {
 		let env = Env { sh: &self.sh, frags: &views };
 		let own = self.root.encode(env, &mut encoder, &mut writes) + 1;
 		let passes = rendered.passes + own;
-		let unstamped = writes.is_some();
 		let background = if origin.is_some() {
 			let [r, g, b, a] = clear.premultiply().0.map(f64::from);
 			wgpu::Color { r, g, b, a }
@@ -1804,19 +1872,24 @@ impl Renderer {
 		{
 			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
 				label: Some("stencil present"),
-				timestamp_writes: self.gpu_timer.as_ref().and_then(|t| t.last_pass(unstamped)),
+				timestamp_writes: self
+					.gpu_timer
+					.as_ref()
+					.and_then(|t| t.last_pass(drawn.unstamped)),
 				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
 					view,
 					depth_slice: None,
 					resolve_target: None,
 					ops: wgpu::Operations {
-						load:  wgpu::LoadOp::Clear(background),
+						load:  wgpu::LoadOp::Clear(drawn.background),
 						store: wgpu::StoreOp::Store,
 					},
 				})],
 				..Default::default()
 			});
-			if let Some([left, top]) = origin {
+		// The copy is the frame's own last pass.
+			let [w, h] = drawn.size;
+			if let Some([left, top]) = drawn.origin {
 				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
 				pass.set_scissor_rect(left, top, w, h);
 			}
@@ -1825,8 +1898,31 @@ impl Renderer {
 				.frame_target
 				.as_ref()
 				.map_or(&self.sh.dummy, |f| &f.0);
-			pass.set_pipeline(&self.sh.pipes.blit[&format]);
-			pass.set_bind_group(0, &self.root.filter_bind, &[blit_params]);
+		self.drawn = Some(Drawn {
+			format,
+			size: [w, h],
+			origin,
+			params: blit_params,
+			background,
+			unstamped: writes.is_some(),
+		});
+		self.fragments.submit(&gpu.queue, rendered, encoder, own);
+		self.root.timings.passes = passes;
+		drop(span);
+		self.root.timings.encode_ms = ms(start);
+	}
+
+	/// The last pass of the window frame `drawn`: copies the root canvas 1:1
+	/// into `view` (at its origin when the surface also holds system
+	/// decorations), ends the frame's GPU timing and submits.
+	fn copy_frame(&mut self, gpu: &Gpu, view: &wgpu::TextureView, drawn: &Drawn) {
+		let start = web_time::Instant::now();
+		let span = tracing::trace_span!("copy").entered();
+		let mut encoder = gpu
+			.device
+			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil copy") });
+			pass.set_pipeline(&self.sh.pipes.blit[&drawn.format]);
+			pass.set_bind_group(0, &self.root.filter_bind, &[drawn.params]);
 			pass.set_bind_group(1, &root.bind, &[]);
 			pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
 			pass.draw(0..3, 0..1);
@@ -1834,13 +1930,12 @@ impl Renderer {
 		if let Some(timer) = &self.gpu_timer {
 			timer.resolve(&mut encoder);
 		}
-		self.fragments.submit(&gpu.queue, rendered, encoder, own);
-		self.root.timings.passes = passes;
+		gpu.queue.submit([encoder.finish()]);
 		if let Some(timer) = &mut self.gpu_timer {
 			timer.submitted(gpu);
 		}
 		drop(span);
-		self.root.timings.encode_ms = ms(start);
+		self.root.timings.encode_ms += ms_since(start);
 	}
 
 	/// Ends a window frame: returns the targets of every canvas it planned
