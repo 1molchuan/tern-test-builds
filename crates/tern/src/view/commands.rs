@@ -59,6 +59,12 @@ pub enum Command {
 	LockSession,
 	/// Close the current session and end its programs.
 	CloseSession,
+	/// Move the current session up in the switcher (and the vertical tab
+	/// list), among its host's sessions.
+	MoveSessionUp,
+	/// Move the current session down in the switcher (and the vertical tab
+	/// list), among its host's sessions.
+	MoveSessionDown,
 	/// Open a shell block beside the focused one.
 	NewShellBlock,
 	/// Open an agent block beside the focused one.
@@ -445,7 +451,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 211] = [
+	pub const ALL: [Self; 213] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -457,6 +463,8 @@ impl Command {
 		Self::RenameSession,
 		Self::LockSession,
 		Self::CloseSession,
+		Self::MoveSessionUp,
+		Self::MoveSessionDown,
 		Self::SwitchHost,
 		Self::AddRemoteHost,
 		Self::ConnectMobile,
@@ -673,6 +681,8 @@ impl Command {
 			Self::RenameSession => "Rename session…",
 			Self::LockSession => "Lock session",
 			Self::CloseSession => "Close session",
+			Self::MoveSessionUp => "Move session up",
+			Self::MoveSessionDown => "Move session down",
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
@@ -921,6 +931,8 @@ impl Command {
 			Self::RenameSession => "rename_session",
 			Self::LockSession => "lock_session",
 			Self::CloseSession => "close_session",
+			Self::MoveSessionUp => "move_session_up",
+			Self::MoveSessionDown => "move_session_down",
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
@@ -1188,6 +1200,8 @@ impl Command {
 			Self::RenameSession => Icon::Pen,
 			Self::LockSession => Icon::Lock,
 			Self::CloseSession => Icon::X,
+			Self::MoveSessionUp => Icon::ChevUp,
+			Self::MoveSessionDown => Icon::Chev,
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
@@ -1379,6 +1393,11 @@ impl Command {
 					.len()
 					> 1
 			}),
+			// Another session on the current one's host to pass.
+			Self::MoveSessionUp | Self::MoveSessionDown => {
+				let s = &app.session;
+				s.host_spaces(crate::session::hosts::host_of(s.space)).len() > 1
+			},
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),
 			// A window that updates itself; Restart while a build is pending.
@@ -1753,6 +1772,14 @@ impl Command {
 			Self::PrevTabAcross => s.cycle_tab_across(-1),
 			Self::MoveTabRight => s.move_tab(1),
 			Self::MoveTabLeft => s.move_tab(-1),
+			Self::MoveSessionUp => {
+				let space = s.space;
+				s.move_space(space, -1);
+			},
+			Self::MoveSessionDown => {
+				let space = s.space;
+				s.move_space(space, 1);
+			},
 			Self::Rename => {
 				palette::close(app);
 				menus::rename(app);

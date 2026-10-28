@@ -2774,6 +2774,58 @@ impl Session {
 		}
 	}
 
+	/// Moves space `id` to place `nth` (clamped to the last) among its
+	/// host's spaces, the others keeping their order (a session dragged in
+	/// the vertical tab list): the switcher order, which the saved
+	/// structure keeps.
+	pub fn move_space_to(&mut self, id: u64, nth: usize) {
+		let host = hosts::host_of(id);
+		let slots: Vec<usize> = self
+			.spaces
+			.iter()
+			.enumerate()
+			.filter(|(_, s)| hosts::host_of(s.id) == host)
+			.map(|(i, _)| i)
+			.collect();
+		let Some(from) = slots.iter().position(|&i| self.spaces[i].id == id) else {
+			return;
+		};
+		let to = nth.min(slots.len() - 1);
+		if from == to {
+			return;
+		}
+		// Other hosts' spaces may sit between this host's in `spaces`: the
+		// moved one steps along its own host's slots only.
+		if from < to {
+			for k in from..to {
+				self.spaces.swap(slots[k], slots[k + 1]);
+			}
+		} else {
+			for k in (to..from).rev() {
+				self.spaces.swap(slots[k], slots[k + 1]);
+			}
+		}
+		self.touch();
+	}
+
+	/// Moves space `space` `step` places along its host's spaces, wrapping.
+	pub fn move_space(&mut self, space: u64, step: isize) {
+		let ids: Vec<u64> = self
+			.host_spaces(hosts::host_of(space))
+			.iter()
+			.map(|s| s.id)
+			.collect();
+		let Some(at) = ids.iter().position(|&s| s == space) else {
+			return;
+		};
+		let Some(n) = isize::try_from(ids.len()).ok().filter(|&n| n > 1) else {
+			return;
+		};
+		let from = isize::try_from(at).unwrap_or(0);
+		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
+		self.move_space_to(space, to);
+	}
+
 	/// Closes space `id` and ends its tabs' and parked panes' programs.
 	/// Closing the current space melts the window ([`Self::melt`]) and moves
 	/// to the next one (else the previous); closing the only space leaves it
@@ -5087,6 +5139,28 @@ mod tests {
 		assert_eq!(s.current_space().name, DEFAULT_SPACE);
 		s.rename_space(default, String::from(" work "));
 		assert_eq!(s.current_space().name, "work");
+	}
+
+	#[test]
+	fn moving_a_space_reorders_the_switcher_and_keeps_the_current_one() {
+		let mut s = session();
+		let first = s.space;
+		let a = s.new_space(Some(String::from("a")));
+		let b = s.new_space(Some(String::from("b")));
+		let order = |s: &Session| s.spaces.iter().map(|sp| sp.id).collect::<Vec<_>>();
+		s.move_space_to(b, 0);
+		assert_eq!(order(&s), [b, first, a]);
+		assert_eq!(s.space, b, "the current session stays current");
+		// Past the end lands last.
+		s.move_space_to(b, 9);
+		assert_eq!(order(&s), [first, a, b]);
+		s.move_space(first, -1);
+		assert_eq!(order(&s), [a, b, first], "up from the top wraps to the bottom");
+		s.move_space(a, 1);
+		assert_eq!(order(&s), [b, a, first]);
+		let version = s.version;
+		s.move_space_to(a, 1);
+		assert_eq!(s.version, version, "staying put changes nothing");
 	}
 
 	#[test]

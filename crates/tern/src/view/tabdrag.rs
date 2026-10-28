@@ -16,11 +16,18 @@
 //! in its group, and under a filter it trades places with the matching
 //! tabs it passes.
 //!
+//! A session moves the same way in the vertical list: a press on its
+//! group's head ([`arm_session`]) lifts the whole group, the other groups
+//! of its host slide out of its way, and the drop gives the sessions the
+//! new switcher order ([`Session::move_space_to`]), which the saved
+//! structure keeps. A drag never folds the group whose head it pressed.
+//!
 //! The list's host holds the pointer while a press lasts, so a list
 //! rebuilt under a drag (a title or a live dot changed) keeps it: [`sync`]
 //! finds the tabs' new elements by id.
 //!
 //! [`Session::move_tab_to`]: crate::session::Session::move_tab_to
+//! [`Session::move_space_to`]: crate::session::Session::move_space_to
 
 use stencil_kit::motion::{Frame, spring_animate, translate};
 use stencil_ui::{
@@ -30,7 +37,7 @@ use stencil_ui::{
 };
 
 use super::{Tern, tabbar, vtabs};
-use crate::settings::Layout;
+use crate::{session::hosts::host_of, settings::Layout};
 
 /// Pointer travel (px) before a press on a tab becomes a drag.
 const THRESHOLD: f32 = 4.0;
@@ -46,6 +53,15 @@ pub enum List {
 	Vertical,
 }
 
+/// What a drag moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+	/// A tab, among its session's tabs.
+	Tab,
+	/// A session's group in the vertical list, among its host's sessions.
+	Session,
+}
+
 /// The tab drag under way.
 #[derive(Debug, Default)]
 pub struct TabDrag {
@@ -58,14 +74,16 @@ pub struct TabDrag {
 	settle:  Option<(NodeId, AnimId)>,
 }
 
-/// A press on a tab, and once it lifted, the drag.
+/// A press on a tab (or a session's head), and once it lifted, the drag.
 #[derive(Debug)]
 struct Press {
 	/// The list it runs in.
 	list:     List,
-	/// The pressed tab's id.
-	tab:      u64,
-	/// Its session.
+	/// What it moves.
+	what:     What,
+	/// The pressed tab's id, or the pressed session's.
+	id:       u64,
+	/// The tab's session, or the session itself.
 	space:    u64,
 	/// The pointer at the press (viewport px).
 	start:    [f32; 2],
@@ -78,8 +96,8 @@ struct Press {
 	zoom:     f32,
 	/// Past the threshold: the tab follows the pointer.
 	lifted:   bool,
-	/// The session's tabs in the list, as laid out (measured on lifting
-	/// and after a rebuild).
+	/// The session's tabs in the list (a session's drag: its host's
+	/// groups), as laid out (measured on lifting and after a rebuild).
 	slots:    Vec<Slot>,
 	/// The held tab's slot.
 	from:     usize,
@@ -87,12 +105,12 @@ struct Press {
 	to:       usize,
 }
 
-/// One tab's place in its list along the list's axis, in the host's
-/// layout px at its zoom (what its tabs' transforms write).
+/// One tab's (or session group's) place in its list along the list's axis,
+/// in the host's layout px at its zoom (what its tabs' transforms write).
 #[derive(Clone, Copy, Debug)]
 struct Slot {
-	/// The tab's id.
-	tab:   u64,
+	/// The tab's id, or the session's.
+	id:    u64,
 	/// Its element.
 	node:  NodeId,
 	/// Where its box starts.
@@ -115,7 +133,7 @@ impl Slot {
 /// pointer's moves and release reach it while a press on a tab lasts.
 pub fn attach(ui: &mut Ui<Tern>, host: NodeId, list: List) {
 	ui.on(host, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| follow(app, list, ev));
-	ui.on(host, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| drop_tab(app, list));
+	ui.on(host, EventKind::PointerUp, move |app: &mut Tern, _: &mut Event| drop_held(app, list));
 	ui.on(host, EventKind::PointerCancel, |app: &mut Tern, _: &mut Event| {
 		cancel(app);
 	});
@@ -124,12 +142,6 @@ pub fn attach(ui: &mut Ui<Tern>, host: NodeId, list: List) {
 /// A press on tab `tab` in `list`: a primary one (not ⌃ on a Mac, not a
 /// finger or a pen that touches as one) arms a drag.
 pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
-	if ev.button != PointerButton::Primary
-		|| (cfg!(target_os = "macos") && ev.mods.ctrl)
-		|| app.ui.direct(ev.pointer)
-	{
-		return;
-	}
 	let Some(space) = app
 		.session
 		.tabs
@@ -139,6 +151,28 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	else {
 		return;
 	};
+	start(app, list, What::Tab, tab, space, ev);
+}
+
+/// A press on session `space`'s group head in the vertical list: a primary
+/// one (as [`arm`]) arms a drag of the whole group among its host's.
+pub fn arm_session(app: &mut Tern, space: u64, ev: &Event) {
+	if app.session.space_of(space).is_none() {
+		return;
+	}
+	start(app, List::Vertical, What::Session, space, space, ev);
+}
+
+/// Arms a drag of `what` `id` (of session `space`) in `list` on press
+/// `ev`, unless it is not a primary press (⌃ on a Mac, a finger or a pen
+/// that touches as one).
+fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event) {
+	if ev.button != PointerButton::Primary
+		|| (cfg!(target_os = "macos") && ev.mods.ctrl)
+		|| app.ui.direct(ev.pointer)
+	{
+		return;
+	}
 	cancel(app);
 	// The rail's tab bar is a column.
 	let vertical = list == List::Vertical || super::shell::layout(app) == Some(Layout::Rail);
@@ -147,7 +181,8 @@ pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	let zoom = app.ui.current_zoom(host);
 	app.tab_drag.press = Some(Press {
 		list,
-		tab,
+		what,
+		id,
 		space,
 		start: [ev.x, ev.y],
 		at: [ev.x, ev.y],
@@ -181,6 +216,12 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
+/// Whether a tab (or session) is lifted and following the pointer: a
+/// focused terminal then leaves Esc to [`cancel`].
+pub fn lifted(app: &Tern) -> bool {
+	app.tab_drag.press.as_ref().is_some_and(|p| p.lifted)
+}
+
 /// Esc during a drag: the tab goes back to its place. False when none
 /// runs (an unmoved press is forgotten too, and stays a click).
 pub fn cancel(app: &mut Tern) -> bool {
@@ -201,13 +242,16 @@ const fn host(app: &Tern, list: List) -> NodeId {
 	}
 }
 
-/// The elements showing session `space`'s tabs in `list`, in order, by
-/// tab id.
-fn shown(app: &Tern, list: List, space: u64) -> Vec<(u64, NodeId)> {
-	match list {
-		List::Bar if app.session.space == space => tabbar::tab_nodes(app),
-		List::Bar => Vec::new(),
-		List::Vertical => vtabs::rows_of(app, space),
+/// The elements a drag of `what` in session `space` moves among in `list`,
+/// in order: the session's tabs by tab id, or its host's groups by space
+/// id.
+fn shown(app: &Tern, list: List, what: What, space: u64) -> Vec<(u64, NodeId)> {
+	match (what, list) {
+		(What::Session, List::Vertical) => vtabs::groups_of(app, host_of(space)),
+		(What::Session, List::Bar) => Vec::new(),
+		(What::Tab, List::Bar) if app.session.space == space => tabbar::tab_nodes(app),
+		(What::Tab, List::Bar) => Vec::new(),
+		(What::Tab, List::Vertical) => vtabs::rows_of(app, space),
 	}
 }
 
@@ -247,12 +291,12 @@ fn place(app: &mut Tern) {
 	let Some(mut p) = app.tab_drag.press.take() else {
 		return;
 	};
-	let nodes = shown(app, p.list, p.space);
+	let nodes = shown(app, p.list, p.what, p.space);
 	let same = nodes.len() == p.slots.len()
 		&& nodes
 			.iter()
 			.zip(&p.slots)
-			.all(|(&(tab, node), s)| tab == s.tab && node == s.node);
+			.all(|(&(id, node), s)| id == s.id && node == s.node);
 	if !same {
 		// What remains of the old elements (a closed tab's, fading out)
 		// stops showing the drag.
@@ -262,15 +306,15 @@ fn place(app: &mut Tern) {
 		let axis = usize::from(p.vertical);
 		p.slots = nodes
 			.iter()
-			.map(|&(tab, node)| Slot {
-				tab,
+			.map(|&(id, node)| Slot {
+				id,
 				node,
 				start: app.ui.offset_in(node, host)[axis] / p.zoom,
 				size: app.ui.box_size(node)[axis] / p.zoom,
 				shift: 0.0,
 			})
 			.collect();
-		let Some(from) = p.slots.iter().position(|s| s.tab == p.tab) else {
+		let Some(from) = p.slots.iter().position(|s| s.id == p.id) else {
 			release(app, &p, false);
 			return;
 		};
@@ -334,23 +378,28 @@ fn place(app: &mut Tern) {
 }
 
 /// The pointer was released over or held by `list`'s host: a drag drops its
-/// tab into the place under it.
-fn drop_tab(app: &mut Tern, list: List) {
+/// tab (or session) into the place under it.
+fn drop_held(app: &mut Tern, list: List) {
 	let Some(p) = app.tab_drag.press.take_if(|p| p.list == list) else {
 		return;
 	};
 	if !p.lifted {
-		// A click: the tab's own handlers take it.
+		// A click: the tab's (or head's) own handlers take it.
 		return;
 	}
 	let s = &app.session;
 	let nth = (p.to != p.from)
 		.then(|| p.slots.get(p.to))
 		.flatten()
-		.and_then(|target| {
-			s.space_tabs(p.space)
+		.and_then(|target| match p.what {
+			What::Tab => s
+				.space_tabs(p.space)
 				.iter()
-				.position(|&i| s.tabs[i].id == target.tab)
+				.position(|&i| s.tabs[i].id == target.id),
+			What::Session => s
+				.host_spaces(host_of(p.space))
+				.iter()
+				.position(|sp| sp.id == target.id),
 		});
 	let Some(nth) = nth else {
 		release(app, &p, true);
@@ -361,7 +410,10 @@ fn drop_tab(app: &mut Tern, list: List) {
 		.iter()
 		.map(|s| (s.node, axis_vector(p.vertical, s.shift)))
 		.collect();
-	app.session.move_tab_to(p.tab, nth);
+	match p.what {
+		What::Tab => app.session.move_tab_to(p.id, nth),
+		What::Session => app.session.move_space_to(p.id, nth),
+	}
 	app.render();
 	app.tab_drag.landing.clear();
 	// Elements the render kept (none once the list rebuilt) go back too.

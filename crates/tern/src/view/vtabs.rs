@@ -34,8 +34,10 @@
 //! A press on another session's row switches to it, unless
 //! [`crate::settings::CrossSessionClick::Stay`] holds it: then the row
 //! flashes and the current session stays; a double click still switches.
-//! Dragging a row moves its tab within its session's group
-//! ([`super::tabdrag`]).
+//! Dragging a row moves its tab within its session's group, and dragging a
+//! group's head moves the whole session among its host's: the switcher
+//! order, which restarts keep ([`super::tabdrag`]). ⌥↑↓ on a focused head
+//! moves its session too.
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
@@ -194,6 +196,8 @@ pub struct Vtabs {
 	rows:      Vec<(u64, NodeId)>,
 	/// Group heads by space id, for FLIP.
 	heads:     Vec<(u64, NodeId)>,
+	/// Group roots by space id, in list order, for dragging a session.
+	groups:    Vec<(u64, NodeId)>,
 	/// `.tn-vt-ghosts`, where rows that go fade out.
 	ghosts:    NodeId,
 	/// What was last shown.
@@ -244,6 +248,17 @@ pub fn rows_of(app: &Tern, space: u64) -> Vec<(u64, NodeId)> {
 		.iter()
 		.copied()
 		.filter(|&(tab, _)| s.tabs.iter().any(|t| t.id == tab && t.space == space))
+		.collect()
+}
+
+/// Host `host`'s session groups in the vertical list, in order, by space
+/// id.
+pub fn groups_of(app: &Tern, host: HostId) -> Vec<(u64, NodeId)> {
+	app.vtabs
+		.groups
+		.iter()
+		.copied()
+		.filter(|&(space, _)| host_of(space) == host)
 		.collect()
 }
 
@@ -501,6 +516,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 	ui.clear_children(list);
 	app.vtabs.rows.clear();
 	app.vtabs.heads.clear();
+	app.vtabs.groups.clear();
 	let mut headed: Option<HostId> = None;
 	// The heads mounted so far: the ones before this host's are of hosts
 	// listing no sessions (connecting, failed) and come first.
@@ -537,7 +553,12 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 			})
 			.mount(ui, list);
 		panedrag::attach_space(ui, handle.head, Some(space));
+		// Dragging the head moves the whole session among its host's.
+		ui.on(handle.head, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| {
+			tabdrag::arm_session(app, space, ev);
+		});
 		app.vtabs.heads.push((space, handle.head));
+		app.vtabs.groups.push((space, handle.root));
 		handle.set_count(ui, group.total);
 		handle.set_collapsed(ui, shown.folded(space));
 		if group.rows.is_empty() {
@@ -674,10 +695,15 @@ pub fn focus_list(app: &mut Tern) {
 }
 
 /// The list's keys: ↑↓ Home End move between its items (the moved-to one
-/// becomes the Tab stop), Esc returns to the terminal. A row's ↵ / Space
-/// opens its tab (its own handler).
+/// becomes the Tab stop), ⌥↑↓ on a session's head moves the session up or
+/// down among its host's, Esc puts back a tab or session being dragged,
+/// else returns to the terminal. A row's ↵ / Space opens its tab (its own
+/// handler).
 fn list_key(app: &mut Tern, ev: &mut Event) {
 	let m = ev.mods;
+	if m.alt && !(m.meta || m.ctrl || m.shift) && move_session_key(app, ev) {
+		return;
+	}
 	if m.meta || m.ctrl || m.alt {
 		return;
 	}
@@ -685,6 +711,10 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 	if ev.key == Some(Key::Escape) {
 		ev.prevent();
 		ev.stop();
+		// A press on a head or row focused it: its drag goes back first.
+		if tabdrag::cancel(app) {
+			return;
+		}
 		app.ui.blur();
 		super::stage::focus_grid(app);
 		return;
@@ -712,6 +742,46 @@ fn list_key(app: &mut Tern, ev: &mut Event) {
 			.set_attr(i, "tabindex", if i == items[next] { "0" } else { "-1" });
 	}
 	stencil_kit::focus::focus(&mut app.ui, items[next]);
+}
+
+/// ⌥↑ / ⌥↓ with a session's head focused: moves the session one place up
+/// or down among its host's (wrapping), keeping its head focused. False for
+/// any other key or focus.
+fn move_session_key(app: &mut Tern, ev: &mut Event) -> bool {
+	let step = match ev.key {
+		Some(Key::Up) => -1,
+		Some(Key::Down) => 1,
+		_ => return false,
+	};
+	let Some(space) = app.ui.focused().and_then(|f| {
+		app.vtabs
+			.heads
+			.iter()
+			.find(|&&(_, head)| head == f)
+			.map(|&(space, _)| space)
+	}) else {
+		return false;
+	};
+	ev.prevent();
+	ev.stop();
+	app.session.move_space(space, step);
+	app.render();
+	let Some(head) = app
+		.vtabs
+		.heads
+		.iter()
+		.find(|&&(s, _)| s == space)
+		.map(|&(_, head)| head)
+	else {
+		return true;
+	};
+	for i in list_items(&app.ui, app.vtabs.list) {
+		app.ui
+			.set_attr(i, "tabindex", if i == head { "0" } else { "-1" });
+	}
+	stencil_kit::focus::focus(&mut app.ui, head);
+	app.ui.scroll_into_view(head, ScrollBlock::Nearest);
+	true
 }
 
 /// One host's head: its connection dot, name and state; Retry once it

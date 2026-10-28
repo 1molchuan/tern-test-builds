@@ -112,6 +112,25 @@ html.tabs-h .tn-vt-ghosts {
 			0 4px 14px -4px rgba(0, 0, 0, 0.28);
 	}
 }
+/* dragging a session by its name (tabdrag.rs): the held group, its tabs
+   with it, follows the pointer as a card, the groups it passes slide out
+   of its way without lighting up */
+#sidebar .tn-vt.dragging .nav-group {
+	transition: transform 0.32s var(--out);
+	.nav-head {
+		pointer-events: none;
+	}
+	&.lifted {
+		position: relative;
+		z-index: 2;
+		transition: none;
+		border-radius: 8px;
+		background: var(--pop-bg);
+		box-shadow:
+			0 0 0 1px var(--l2),
+			0 4px 14px -4px rgba(0, 0, 0, 0.28);
+	}
+}
 .tn-vt-none {
 	padding: 2px 10px 8px 30px;
 	font-size: 12.5px;
