@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 - omp's chats show the theme's own colors again: headings, links, quotes, highlighted code and diffs no longer turn white or take Tern's default colors
 - omp's chats no longer stutter while an edit's diff streams in, and the lines already shown keep their colors instead of flashing plain on every new line
+- The "↺ rewound" tag on an omp reply a rule stopped no longer spills its text past the edges of its pill (Reader chat style)
 
 ## 0.9.6
 
