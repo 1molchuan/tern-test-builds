@@ -15,13 +15,15 @@
 //!   with a `from` and no blob is a copy of it.
 //!
 //! [`reconstruct`] builds the package in a folder, checking every file it
-//! writes against the manifest's size and SHA-256.
+//! writes against the manifest's size and SHA-256, and reports the bytes it
+//! has written of the package's.
 
 use std::{
 	collections::HashSet,
 	fs::{self, File},
 	io::{self, BufWriter, Cursor, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
+	time::Instant,
 };
 
 use serde::Deserialize;
@@ -29,7 +31,7 @@ use sha2::{Digest, Sha256};
 use stencil_encoding::hex;
 use stencil_platform::fs::LinkTo;
 
-use super::is_sha256;
+use super::{PROGRESS_EVERY, is_sha256};
 
 /// The container's first bytes.
 const MAGIC: &[u8; 8] = b"TREEPAT1";
@@ -97,16 +99,31 @@ struct Blob {
 /// area. Then each `from` file is checked against its SHA-256 before use
 /// and each file written against its size and SHA-256.
 ///
+/// `progress` hears the bytes written so far and the package's files' in
+/// all: at the start, at most every [`PROGRESS_EVERY`] while it writes, and
+/// once done.
+///
 /// # Errors
 /// What is wrong; `root` then holds a part of the package.
 pub fn reconstruct(
 	patch: &Path,
 	source: &dyn Fn(&str) -> Option<PathBuf>,
 	root: &Path,
+	progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_tree_patch").entered();
 	let mut file = File::open(patch).map_err(|e| format!("{}: {e}", patch.display()))?;
 	let (entries, blobs) = read(&mut file).map_err(|e| format!("The update's patch: {e}"))?;
+	let total = entries
+		.iter()
+		.filter_map(|entry| match entry {
+			Entry::File { size, .. } => Some(*size),
+			Entry::Dir { .. } | Entry::Symlink { .. } => None,
+		})
+		.fold(0u64, u64::saturating_add);
+	tracing::info!(bytes = total, "update rebuild from patch started");
+	progress(0, total);
+	let mut meter = Meter { done: 0, total, reported: Instant::now(), report: progress };
 	let mut dirs = Vec::new();
 	for entry in &entries {
 		match entry {
@@ -130,7 +147,7 @@ pub fn reconstruct(
 				let blob = blob
 					.as_ref()
 					.map(|b| (&mut file, blobs + b.offset, b.length));
-				write_file(&dest, from.as_ref(), blob, source)
+				write_file(&dest, from.as_ref(), blob, source, &mut meter)
 					.and_then(|(len, digest)| {
 						if len == *size && digest == *sha256 {
 							Ok(())
@@ -147,6 +164,7 @@ pub fn reconstruct(
 	for (dest, mode) in dirs.iter().rev() {
 		set_mode(dest, *mode).map_err(|e| format!("{}: {e}", dest.display()))?;
 	}
+	(meter.report)(total, total);
 	tracing::debug!(entries = entries.len(), "update tree patch applied");
 	Ok(())
 }
@@ -244,12 +262,14 @@ fn safe(path: &str) -> bool {
 
 /// Writes the new file `dest`: `from` (the old package's file, found with
 /// `source`) patched with `blob` (the patch file, the blob's start and
-/// length) or copied, or `blob` applied to nothing. Its size and SHA-256.
+/// length) or copied, or `blob` applied to nothing, counting what it writes
+/// on `meter`. Its size and SHA-256.
 fn write_file(
 	dest: &Path,
 	from: Option<&Origin>,
 	blob: Option<(&mut File, u64, u64)>,
 	source: &dyn Fn(&str) -> Option<PathBuf>,
+	meter: &mut Meter<'_>,
 ) -> Result<(u64, String), String> {
 	let old = match from {
 		Some(from) => {
@@ -272,9 +292,10 @@ fn write_file(
 		.open(dest)
 		.map_err(|e| format!("{}: {e}", dest.display()))?;
 	let mut out = Digesting {
-		inner:  BufWriter::with_capacity(256 * 1024, out),
+		inner: BufWriter::with_capacity(256 * 1024, out),
 		hasher: Sha256::new(),
-		len:    0,
+		len: 0,
+		meter,
 	};
 	match (old, blob) {
 		(Some(mut old), Some((file, start, len))) => {
@@ -307,18 +328,44 @@ fn sha256_of(file: &mut File) -> io::Result<String> {
 	}
 }
 
-/// A writer that hashes and counts what passes through it.
-struct Digesting<W> {
+/// The bytes of the package written so far, reported at most every
+/// [`PROGRESS_EVERY`].
+struct Meter<'a> {
+	/// Bytes written.
+	done:     u64,
+	/// The package's files' bytes in all.
+	total:    u64,
+	/// When `report` last heard.
+	reported: Instant,
+	/// Hears the bytes written and in all.
+	report:   &'a mut dyn FnMut(u64, u64),
+}
+
+impl Meter<'_> {
+	/// Counts `n` more bytes written, reporting them when it is time.
+	fn add(&mut self, n: usize) {
+		self.done = self.done.saturating_add(n as u64);
+		if self.reported.elapsed() >= PROGRESS_EVERY {
+			self.reported = Instant::now();
+			(self.report)(self.done.min(self.total), self.total);
+		}
+	}
+}
+
+/// A writer that hashes and counts what passes through it, telling `meter`.
+struct Digesting<'a, 'b, W> {
 	inner:  W,
 	hasher: Sha256,
 	len:    u64,
+	meter:  &'a mut Meter<'b>,
 }
 
-impl<W: Write> Write for Digesting<W> {
+impl<W: Write> Write for Digesting<'_, '_, W> {
 	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
 		let n = self.inner.write(buf)?;
 		self.hasher.update(&buf[..n]);
 		self.len += n as u64;
+		self.meter.add(n);
 		Ok(n)
 	}
 
@@ -494,7 +541,7 @@ pub mod tests {
 			let patch = self.old.with_file_name("patch");
 			fs::write(&patch, container(entries, blobs)).expect("write");
 			let old = self.old.clone();
-			reconstruct(&patch, &|p| Some(old.join(p)), &self.new)
+			reconstruct(&patch, &|p| Some(old.join(p)), &self.new, &mut |_, _| {})
 		}
 	}
 
@@ -535,6 +582,26 @@ pub mod tests {
 		}
 		// The old package is untouched.
 		assert_eq!(fs::read(case.old.join("pkg/tern")).expect("old"), A);
+	}
+
+	#[test]
+	fn reports_the_bytes_written_up_to_the_whole_package() {
+		let case = Case::new();
+		let patch = case.old.with_file_name("patch");
+		fs::write(&patch, container(&entries(), &[A_B, TO_C])).expect("write");
+		let mut seen = Vec::new();
+		reconstruct(&patch, &|p| Some(case.old.join(p)), &case.new, &mut |done, total| {
+			seen.push((done, total));
+		})
+		.expect("apply");
+		let total = (B.len() + b"kept".len() + C.len()) as u64;
+		assert_eq!(seen.first(), Some(&(0, total)));
+		assert_eq!(seen.last(), Some(&(total, total)));
+		assert!(
+			seen
+				.windows(2)
+				.all(|w| w[0].0 <= w[1].0 && w[0].1 == w[1].1)
+		);
 	}
 
 	#[test]
@@ -592,7 +659,7 @@ pub mod tests {
 		// Not a tree patch at all.
 		let patch = case.old.with_file_name("patch");
 		fs::write(&patch, b"TREEPAT2\0\0\0\0").expect("write");
-		assert!(reconstruct(&patch, &|_| None, &case.new).is_err());
+		assert!(reconstruct(&patch, &|_| None, &case.new, &mut |_, _| {}).is_err());
 	}
 
 	#[test]
@@ -624,6 +691,6 @@ pub mod tests {
 			return;
 		};
 		fs::create_dir(&out).expect("TREEPAT_OUT must be a new folder");
-		reconstruct(&patch, &|p| Some(from.join(p)), &out).expect("apply");
+		reconstruct(&patch, &|p| Some(from.join(p)), &out, &mut |_, _| {}).expect("apply");
 	}
 }

@@ -13,7 +13,10 @@
 //! macOS a Developer ID–signed Tern takes only a bundle signed by the same
 //! team ([`Install::trusts`]). It is then [`Status::Ready`]: [`install`]
 //! swaps it in with renames, when the window quits or on Restart to Update
-//! ([`relaunch`] then starts it).
+//! ([`relaunch`] then starts it). Meanwhile it is [`Status::Downloading`],
+//! then [`Status::Preparing`]; the thread does that work in the utility
+//! class rather than its background one, which macOS holds back on a busy
+//! machine.
 //!
 //! The check names the commit installed (`from_commit`), and when the build
 //! service has a patch from that build ready (format `tree`, [`tree`]) the
@@ -1130,6 +1133,17 @@ pub enum Status {
 		/// Bytes in all.
 		total:    u64,
 	},
+	/// Downloaded and verified, making `release` ready: rebuilding it from
+	/// its patch, or unpacking it, then checking its signature.
+	Preparing {
+		/// The build.
+		release: Release,
+		/// Bytes of the package written so far.
+		done:    u64,
+		/// The package's bytes in all; 0 while it is unpacked, which tells
+		/// nothing of its progress.
+		total:   u64,
+	},
 	/// A newer build waits for its patch from the build service: it
 	/// downloads within [`PATCH_WAIT`], whole if the patch doesn't come.
 	Waiting,
@@ -1366,9 +1380,20 @@ fn fetch(
 		tracing::info!(build = %wait.build, since = wait.since, "update waits for its patch");
 	}
 	if let Some(offer) = wanted.filter(|_| waiting.is_none()) {
-		stage(&offer, install, &store.build_dir(&offer.release.id), &mut |received, total| {
-			emit(Status::Downloading { release: offer.release.clone(), received, total });
-		})?;
+		// Downloading and making the package is a minute or so of network,
+		// disk and CPU work the window shows the progress of. In the
+		// background class macOS runs it only when no other work wants a
+		// core and throttles its disk: on a busy Mac that is an hour.
+		stencil_thread::set(stencil_thread::Qos::Utility);
+		let staged = stage(&offer, install, &store.build_dir(&offer.release.id), &mut |step| {
+			let release = offer.release.clone();
+			emit(match step {
+				Step::Download { received, total } => Status::Downloading { release, received, total },
+				Step::Prepare { done, total } => Status::Preparing { release, done, total },
+			});
+		});
+		stencil_thread::set(stencil_thread::Qos::Background);
+		staged?;
 		let _lock = store.state_lock().map_err(|e| e.to_string())?;
 		shared = store.load();
 		shared.ready = Some(offer.release.clone());
@@ -1385,15 +1410,35 @@ fn fetch(
 /// The tree patch's file in a staging folder.
 const PATCH_FILE: &str = "update.treepatch";
 
-/// Downloads `offer` into `dir` (emptied first), reporting bytes received
-/// and expected, checks it and unpacks it into `dir/root`; on a failure
-/// `dir` goes. With a tree patch it first tries that ([`stage_patch`]),
-/// and on any failure downloads the archive.
+/// How far [`stage`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+	/// Downloading: bytes received and expected.
+	Download {
+		/// Bytes so far.
+		received: u64,
+		/// Bytes in all.
+		total:    u64,
+	},
+	/// Downloaded and verified, making the package: bytes of it written and
+	/// in all (from a tree patch), or `total` 0 while an archive unpacks.
+	Prepare {
+		/// Bytes written so far.
+		done:  u64,
+		/// The package's bytes in all.
+		total: u64,
+	},
+}
+
+/// Downloads `offer` into `dir` (emptied first), checks it and unpacks it
+/// into `dir/root`, reporting each [`Step`]; on a failure `dir` goes. With
+/// a tree patch it first tries that ([`stage_patch`]), and on any failure
+/// downloads the archive.
 fn stage(
 	offer: &Offer,
 	install: &Install,
 	dir: &Path,
-	progress: &mut dyn FnMut(u64, u64),
+	progress: &mut dyn FnMut(Step),
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_stage").entered();
 	let _ = fs::remove_dir_all(dir);
@@ -1416,7 +1461,10 @@ fn stage(
 		}
 	}
 	let archive = dir.join(&offer.name);
-	download(&offer.download, offer.size, &offer.sha256, &archive, progress)?;
+	download(&offer.download, offer.size, &offer.sha256, &archive, &mut |received, total| {
+		progress(Step::Download { received, total });
+	})?;
+	progress(Step::Prepare { done: 0, total: 0 });
 	fs::create_dir(&root).map_err(|e| format!("{}: {e}", root.display()))?;
 	let unpacked = unpack(&archive, &root)
 		.and_then(|()| install.entries(&root).map(drop))
@@ -1433,20 +1481,28 @@ fn stage(
 	unpacked
 }
 
-/// Downloads `patch` into `dir`, reporting bytes received and expected,
-/// and builds the package in `root` (which doesn't exist yet) from it and
-/// the files of `install`, checked as an unpacked archive is.
+/// Downloads `patch` into `dir` and builds the package in `root` (which
+/// doesn't exist yet) from it and the files of `install`, checked as an
+/// unpacked archive is, reporting each [`Step`].
 fn stage_patch(
 	patch: &Patch,
 	install: &Install,
 	dir: &Path,
 	root: &Path,
-	progress: &mut dyn FnMut(u64, u64),
+	progress: &mut dyn FnMut(Step),
 ) -> Result<(), String> {
 	let file = dir.join(PATCH_FILE);
-	let staged = download(&patch.url, patch.size, &patch.sha256, &file, progress)
+	let downloaded =
+		download(&patch.url, patch.size, &patch.sha256, &file, &mut |received, total| {
+			progress(Step::Download { received, total });
+		});
+	let staged = downloaded
 		.and_then(|()| fs::create_dir(root).map_err(|e| format!("{}: {e}", root.display())))
-		.and_then(|()| tree::reconstruct(&file, &|path| install.source(path), root))
+		.and_then(|()| {
+			tree::reconstruct(&file, &|path| install.source(path), root, &mut |done, total| {
+				progress(Step::Prepare { done, total });
+			})
+		})
 		.and_then(|()| install.entries(root).map(drop))
 		.and_then(|()| install.trusts(root));
 	let _ = fs::remove_file(&file);
@@ -1599,7 +1655,12 @@ pub(crate) fn install_offer(
 	let dir = install
 		.dir
 		.join(format!(".tern-update-{}", std::process::id()));
-	let installed = stage(offer, install, &dir, progress)
+	let mut downloading = |step: Step| {
+		if let Step::Download { received, total } = step {
+			progress(received, total);
+		}
+	};
+	let installed = stage(offer, install, &dir, &mut downloading)
 		.and_then(|()| install.entries(&dir.join("root")))
 		.and_then(|pairs| swap(&pairs, now()));
 	let _ = fs::remove_dir_all(&dir);
@@ -2241,7 +2302,8 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&entries, &[A_B])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| install.source(p), &root).expect("reconstruct");
+		tree::reconstruct(&patch, &|p| install.source(p), &root, &mut |_, _| {})
+			.expect("reconstruct");
 		let pairs = install.entries(&root).expect("entries");
 		assert_eq!(pairs, [(root.join("Tern.app"), bundle.clone())]);
 		swap(&pairs, 9).expect("swap");
@@ -2317,6 +2379,15 @@ pub(crate) mod tests {
 		assert!(seen.iter().any(|s| matches!(
 			s,
 			Status::Downloading { received, total, .. } if *received == patch_size && *total == patch_size
+		)));
+		// Once downloaded, the rebuild reports its own progress, to the end.
+		let downloaded = seen
+			.iter()
+			.rposition(|s| matches!(s, Status::Downloading { .. }))
+			.expect("downloading");
+		assert!(seen[downloaded..].iter().any(|s| matches!(
+			s,
+			Status::Preparing { done, total, .. } if *total == 3 && *done == 3
 		)));
 		assert!(!store.build_dir(&release.id).join(PATCH_FILE).exists());
 		assert_eq!(install_ready(&install, &store).expect("install"), Some(release));
@@ -2556,7 +2627,8 @@ pub(crate) mod tests {
 		fs::write(&patch, container(&Value::Array(entries), &[])).expect("write");
 		let root = tmp.path().join("root");
 		fs::create_dir(&root).expect("mkdir");
-		tree::reconstruct(&patch, &|p| Some(old.join(p)), &root).expect("reconstruct");
+		tree::reconstruct(&patch, &|p| Some(old.join(p)), &root, &mut |_, _| {})
+			.expect("reconstruct");
 		let verified = codesign(&["--verify", "--strict"], &root.join("Tern.app"));
 		assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stderr));
 	}

@@ -154,7 +154,8 @@ impl Later {
 
 /// The scheduling class a thread runs in.
 ///
-/// Pick by who waits: the frame, the user, or nobody.
+/// Pick by who waits: the frame, the user, a user watching its progress, or
+/// nobody.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Qos {
 	/// The thread drawing frames, and work a frame waits on (planning a
@@ -166,6 +167,11 @@ pub enum Qos {
 	/// search, diff, file or request they started, the loops carrying any of
 	/// those to a window.
 	User,
+	/// Work a user watches progress through but does not wait on: a
+	/// download, unpacking or rebuilding an update with its progress shown.
+	/// macOS throttles its disk I/O lightly and, unlike [`Qos::Background`],
+	/// keeps it running on a busy machine.
+	Utility,
 	/// Work nobody waits on: indexing, watching for changes that are not
 	/// shown at once, prefetching, update checks, telemetry, flushing logs,
 	/// reaping children. macOS also throttles its disk and network I/O.
@@ -178,6 +184,7 @@ impl Qos {
 		match self {
 			Self::Interactive => "interactive",
 			Self::User => "user",
+			Self::Utility => "utility",
 			Self::Background => "background",
 		}
 	}
@@ -187,7 +194,8 @@ impl Qos {
 ///
 /// For threads this crate did not start: the main thread (the macOS host
 /// raises it to [`Qos::Interactive`]). [`Builder`] and [`pool`] threads set
-/// their class themselves.
+/// their class themselves; a dedicated thread may also call it to do a
+/// stretch of work in another class and then return to its own.
 #[cfg_attr(
 	not(target_os = "macos"),
 	expect(clippy::missing_const_for_fn, reason = "the macOS body sets the QoS class")
@@ -197,10 +205,12 @@ pub fn set(qos: Qos) {
 	{
 		use libc::qos_class_t::{
 			QOS_CLASS_BACKGROUND, QOS_CLASS_USER_INITIATED, QOS_CLASS_USER_INTERACTIVE,
+			QOS_CLASS_UTILITY,
 		};
 		let class = match qos {
 			Qos::Interactive => QOS_CLASS_USER_INTERACTIVE,
 			Qos::User => QOS_CLASS_USER_INITIATED,
+			Qos::Utility => QOS_CLASS_UTILITY,
 			Qos::Background => QOS_CLASS_BACKGROUND,
 		};
 		// SAFETY: sets the calling thread's own class; no pointers.
@@ -293,10 +303,12 @@ pub fn pool(qos: Qos) -> &'static rayon::ThreadPool {
 
 	static INTERACTIVE: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Interactive));
 	static USER: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::User));
+	static UTILITY: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Utility));
 	static BACKGROUND: LazyLock<rayon::ThreadPool> = LazyLock::new(|| start(Qos::Background));
 	match qos {
 		Qos::Interactive => &INTERACTIVE,
 		Qos::User => &USER,
+		Qos::Utility => &UTILITY,
 		Qos::Background => &BACKGROUND,
 	}
 }
@@ -325,10 +337,12 @@ pub fn io(qos: Qos) -> &'static tokio::runtime::Handle {
 
 	static INTERACTIVE: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Interactive));
 	static USER: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::User));
+	static UTILITY: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Utility));
 	static BACKGROUND: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| drive(Qos::Background));
 	match qos {
 		Qos::Interactive => &INTERACTIVE,
 		Qos::User => &USER,
+		Qos::Utility => &UTILITY,
 		Qos::Background => &BACKGROUND,
 	}
 }

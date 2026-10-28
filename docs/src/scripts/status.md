@@ -55,6 +55,7 @@ shot account-picture
 | `update idle` | Shows an up-to-date status, checked just now. |
 | `update checking` | Shows a check in progress. |
 | `update downloading <percent>[%]` | Shows download progress from 0 to 100 percent. |
+| `update preparing <percent>[%]` | Shows the downloaded build being made ready, 0 to 100 percent along. |
 | `update waiting` | Shows a newer build waiting for its patch from the build service. |
 | `update ready` | Shows a downloaded build ready to install. |
 | `update installed` | Shows a build already installed by another window. |
@@ -63,19 +64,21 @@ shot account-picture
 
 These commands are unavailable on iOS. They replace the displayed status
 without checking the network or downloading or installing anything. Each
-settles for 450 ms, not for a real update. `checking` and `downloading` stay in
-that state until another status is supplied.
+settles for 450 ms, not for a real update. `checking`, `downloading` and
+`preparing` stay in that state until another status is supplied.
 
 The sample release is `0.2.0 (abcdef0)` with a download size of 48,000,000
-bytes. Download progress takes an integer from 0 to 100, optionally followed
-by `%`; missing, nonnumeric or out-of-range progress fails. `failed` and
-`unsupported` require a nonblank message and join remaining words with spaces.
+bytes. Download and preparing progress take an integer from 0 to 100,
+optionally followed by `%`; missing, nonnumeric or out-of-range progress
+fails. `failed` and `unsupported` require a nonblank message and join
+remaining words with spaces.
 `idle`, `checking`, `waiting`, `ready` and `installed` ignore trailing words.
 
 A newly pending release announces an "Update ready" toast and exposes the
 "Restart to update" pill and palette action. The pill is hidden while the
-account gate shows. `checking` or `downloading` after `ready` or `installed`
-keeps that release pending, pill included, until another status settles.
+account gate shows. `checking`, `downloading` or `preparing` after `ready` or
+`installed` keeps that release pending, pill included, until another status
+settles.
 Repeating the same sample release does not announce it
 again unless answering a requested check. In a headless window with no real
 updater, clicking Restart only reports that updates are off; it does not
@@ -83,7 +86,8 @@ restart or install the sample build.
 
 `tern ctl state` exposes `update.status`, `release`, `received`, `total` and
 `message`. `asked` records an outstanding user-requested check; `announced`
-records the announced release ID. Downloading fills byte counts; failure and
+records the announced release ID. Downloading and preparing fill byte counts
+(`received` holds the bytes downloaded or written so far); failure and
 unsupported states fill `message`. Before any status or updater is present,
 `status` is `off`.
 

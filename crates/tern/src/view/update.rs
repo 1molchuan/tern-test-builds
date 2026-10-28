@@ -143,7 +143,8 @@ pub fn poll(app: &mut Tern) {
 /// Takes `status` in: announces a release the first time it is pending,
 /// answers a check the user asked for once it settles, and shows it.
 fn apply(app: &mut Tern, status: Status) {
-	let settled = !matches!(status, Status::Checking | Status::Downloading { .. });
+	let settled =
+		!matches!(status, Status::Checking | Status::Downloading { .. } | Status::Preparing { .. });
 	if settled {
 		app.update.ready = status.pending().cloned();
 	}
@@ -199,7 +200,7 @@ fn answer(app: &mut Tern) {
 			announce(app, &release);
 			return;
 		},
-		Some(Status::Checking | Status::Downloading { .. }) => return,
+		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. }) => return,
 	};
 	stencil_kit::toast_level(&mut app.ui, level, text, &sub);
 }
@@ -208,7 +209,10 @@ fn answer(app: &mut Tern) {
 /// a build already pending, or none that could be, answers at once.
 pub fn check(app: &mut Tern) {
 	tracing::info!("update check requested");
-	let busy = matches!(app.update.status, Some(Status::Checking | Status::Downloading { .. }));
+	let busy = matches!(
+		app.update.status,
+		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. })
+	);
 	let settled = matches!(
 		app.update.status,
 		Some(Status::Unsupported(_) | Status::Ready(_) | Status::Installed(_))
@@ -301,7 +305,9 @@ pub const fn behind(app: &Tern) -> bool {
 /// build waits for its patch), shifting the tab bar each time.
 pub fn pending(app: &Tern) -> Option<&Release> {
 	match &app.update.status {
-		Some(Status::Checking | Status::Downloading { .. }) => app.update.ready.as_ref(),
+		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. }) => {
+			app.update.ready.as_ref()
+		},
 		status => status.as_ref().and_then(Status::pending),
 	}
 }
@@ -399,6 +405,13 @@ fn describe(app: &Tern) -> (&'static str, Icon, String) {
 			let words = match received.saturating_mul(100).checked_div(*total) {
 				Some(percent) => format!("Downloading {} · {}%", release.label(), percent.min(100)),
 				None => format!("Downloading {}…", release.label()),
+			};
+			("", Icon::Download, words)
+		},
+		Some(Status::Preparing { release, done, total }) => {
+			let words = match done.saturating_mul(100).checked_div(*total) {
+				Some(percent) => format!("Preparing {} · {}%", release.label(), percent.min(100)),
+				None => format!("Preparing {}…", release.label()),
 			};
 			("", Icon::Download, words)
 		},
@@ -505,6 +518,9 @@ pub fn state(app: &Tern) -> Value {
 		Some(Status::Downloading { release, received, total }) => {
 			("downloading", Some(release), Some(*received), Some(*total), None)
 		},
+		Some(Status::Preparing { release, done, total }) => {
+			("preparing", Some(release), Some(*done), Some(*total), None)
+		},
 		Some(Status::Ready(release)) => ("ready", Some(release), None, None, None),
 		Some(Status::Installed(release)) => ("installed", Some(release), None, None, None),
 		Some(Status::Failed(message)) => ("failed", None, None, None, Some(message)),
@@ -534,6 +550,9 @@ pub enum Script {
 	/// Shows the auto update downloading, this far along.
 	#[op("update downloading {percent}")]
 	Downloading(Percent),
+	/// Shows the downloaded update being made ready, this far along.
+	#[op("update preparing {percent}")]
+	Preparing(Percent),
 	/// Shows a newer build waiting for its patch from the build service.
 	#[op("update waiting")]
 	Waiting,
@@ -599,6 +618,9 @@ impl Script {
 			Self::Downloading(Percent(percent)) => {
 				Status::Downloading { release, received: size / 100 * u64::from(*percent), total: size }
 			},
+			Self::Preparing(Percent(percent)) => {
+				Status::Preparing { release, done: size / 100 * u64::from(*percent), total: size }
+			},
 			Self::Waiting => Status::Waiting,
 			Self::Ready => Status::Ready(release),
 			Self::Installed => Status::Installed(release),
@@ -633,6 +655,8 @@ mod tests {
 			total:    size,
 		});
 		assert_eq!(pending(&app), Some(&release), "downloading a newer build");
+		apply(&mut app, Status::Preparing { release: release.clone(), done: 0, total: size });
+		assert_eq!(pending(&app), Some(&release), "preparing a newer build");
 		apply(&mut app, Status::Idle { checked: 0 });
 		assert_eq!(pending(&app), None, "settled with none");
 		apply(&mut app, Status::Checking);
