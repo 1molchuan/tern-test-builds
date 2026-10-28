@@ -13,7 +13,7 @@
 //! turns, never inside one.
 
 use std::{
-	cell::RefCell,
+	cell::{Cell, RefCell},
 	rc::Rc,
 	sync::{Arc, Weak},
 	time::Duration,
@@ -62,9 +62,14 @@ pub(super) fn nonce() -> u128 {
 	NONCE.with(|nonce| *nonce)
 }
 
-/// How long the handshake may take (the welcome and every pane's screen,
-/// over the network) before the tab gives up on the daemon.
+/// How long the handshake (the welcome, then every pane's screen, over the
+/// network) may go without a message before the tab gives up on the daemon
+/// ([`watch`]).
 const HANDSHAKE: Duration = Duration::from_secs(10);
+/// The most a handshake may take in all while the daemon keeps sending: a
+/// link that only trickles gets a fresh attempt rather than holding this one
+/// forever.
+const WELCOME_MOST: Duration = Duration::from_mins(2);
 /// The first wait before redialling a daemon that went away.
 const REDIAL_FIRST: Duration = Duration::from_millis(500);
 /// The longest wait between two redials.
@@ -130,6 +135,9 @@ struct Conn {
 	settle:  RefCell<Option<Function>>,
 	/// What the handshake yielded, for [`connect`] to take.
 	outcome: RefCell<Option<Result<(Client, Welcome), String>>>,
+	/// When the last message came (page milliseconds, `Date.now()`), else
+	/// when the connection started ([`watch`]).
+	heard:   Cell<f64>,
 }
 
 impl Conn {
@@ -142,10 +150,14 @@ impl Conn {
 		}
 	}
 
+	/// Whether the handshake is still under way.
+	fn shaking(&self) -> bool {
+		matches!(*self.phase.borrow(), Phase::Hello | Phase::Screens { .. })
+	}
+
 	/// Fails the handshake, if it is still under way, and closes the socket.
 	fn fail(&self, error: String) {
-		let shaking = matches!(*self.phase.borrow(), Phase::Hello | Phase::Screens { .. });
-		if !shaking {
+		if !self.shaking() {
 			return;
 		}
 		*self.phase.borrow_mut() = Phase::Over;
@@ -168,6 +180,7 @@ impl Conn {
 	/// One frame arrived.
 	fn received(&self, frame: &[u8]) {
 		let _span = tracing::trace_span!("websocket_message", bytes = frame.len()).entered();
+		self.heard.set(js_sys::Date::now());
 		let reply = match wire::read_frame(&mut &frame[..]).map(|p| Reply::decode(Bytes::from(p))) {
 			Ok(Ok(reply)) => Some(reply),
 			Ok(Err(DecodeError::Unknown)) => {
@@ -273,31 +286,55 @@ pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
 	ADDRESS.with_borrow_mut(|address| *address = Some(url.to_owned()));
 	let socket = WebSocket::new(url).map_err(|e| describe(&e))?;
 	socket.set_binary_type(BinaryType::Arraybuffer);
+	let started = js_sys::Date::now();
 	let conn = Rc::new(Conn {
 		socket,
 		phase: RefCell::new(Phase::Hello),
 		settle: RefCell::new(None),
 		outcome: RefCell::new(None),
+		heard: Cell::new(started),
 	});
 	let settled = Promise::new(&mut |resolve, _reject| {
 		*conn.settle.borrow_mut() = Some(resolve);
 	});
 	listen(&conn);
-	let stalled = Rc::clone(&conn);
-	let timeout = Closure::once_into_js(move || {
-		stalled.fail(String::from("the session daemon did not answer"));
-	});
-	if let Some(window) = web_sys::window() {
-		let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-			timeout.unchecked_ref(),
-			millis(HANDSHAKE),
-		);
-	}
+	watch(&conn, started, HANDSHAKE);
 	let _ = JsFuture::from(settled).await;
 	conn
 		.outcome
 		.take()
 		.unwrap_or_else(|| Err(String::from("the handshake never finished")))
+}
+
+/// Checks the handshake that started at `started` (page milliseconds) after
+/// `delay`: it fails once nothing came for [`HANDSHAKE`], goes on while the
+/// daemon keeps sending (a large session's screens over a slow link), and
+/// fails past [`WELCOME_MOST`] in all.
+fn watch(conn: &Rc<Conn>, started: f64, delay: Duration) {
+	let conn = Rc::clone(conn);
+	let check = Closure::once_into_js(move || {
+		if !conn.shaking() {
+			return;
+		}
+		let now = js_sys::Date::now();
+		let quiet = Duration::from_secs_f64(((now - conn.heard.get()) / 1000.0).max(0.0));
+		if quiet >= HANDSHAKE {
+			conn.fail(String::from("the session daemon did not answer"));
+		} else if now - started >= WELCOME_MOST.as_secs_f64() * 1000.0 {
+			conn.fail(format!(
+				"the session daemon was still sending the session after {} s",
+				WELCOME_MOST.as_secs()
+			));
+		} else {
+			watch(&conn, started, (HANDSHAKE - quiet).max(Duration::from_millis(1)));
+		}
+	});
+	if let Some(window) = web_sys::window() {
+		let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
+			check.unchecked_ref(),
+			millis(delay),
+		);
+	}
 }
 
 /// Installs the socket's handlers for the life of the page (the socket
