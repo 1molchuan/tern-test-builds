@@ -21,7 +21,10 @@ lz4_flex.workspace = true
 # The parser's scan for the end of OSC/DCS/APC strings.
 memchr.workspace = true
 miniz_oxide.workspace = true
-parking_lot.workspace = true
+# `arc_lock`: a terminal's owner keeps its screen locked across a turn
+# (`pty::parse::Lease`); `send_guard`: the terminal, holding that lock, still
+# moves between threads (Tern resizes panes side by side on a pool).
+parking_lot = { workspace = true, features = ["arc_lock", "send_guard"] }
 prost.workspace = true
 regex.workspace = true
 # `rc`: snapshots store a bar's `Arc<Values>` (other crates enable it on native
@@ -51,7 +54,8 @@ windows-sys.workspace = true
 # terminal only mirrors a program served elsewhere (`Terminal::remote`).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libc.workspace = true
-# The pseudoterminal's threads, scrollback packing and blob cache writes.
+# The pseudoterminal's threads, scrollback packing, blob cache writes and
+# remote terminals parsing in the background.
 stencil-thread.workspace = true
 
 # `proto/term.proto` → the snapshot messages (`src/pb.rs`), without `protoc`.

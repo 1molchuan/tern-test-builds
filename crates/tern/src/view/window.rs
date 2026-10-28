@@ -708,122 +708,128 @@ impl Doc for Tern {
 
 	fn sync(&mut self, host: &mut Host) {
 		let _span = tracing::trace_span!("view_sync").entered();
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if std::mem::take(&mut self.close_window) {
-			host.close();
-			return;
-		}
-		// The key row rides the keyboard only while a terminal's cells
-		// have the keys (`softkeys`). The window runs to the screen's foot,
-		// under the home indicator, its content keeping out of its reach.
-		#[cfg(any(target_os = "ios", target_os = "android"))]
-		{
-			#[cfg(target_os = "ios")]
+		'turn: {
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if std::mem::take(&mut self.close_window) {
+				host.close();
+				break 'turn;
+			}
+			// The key row rides the keyboard only while a terminal's cells
+			// have the keys (`softkeys`). The window runs to the screen's foot,
+			// under the home indicator, its content keeping out of its reach.
+			#[cfg(any(target_os = "ios", target_os = "android"))]
 			{
-				let row = super::softkeys::key_row(self);
-				if self.softkeys.row != Some(row) {
-					self.softkeys.row = Some(row);
-					host.set_key_row(row.then(key_row));
+				#[cfg(target_os = "ios")]
+				{
+					let row = super::softkeys::key_row(self);
+					if self.softkeys.row != Some(row) {
+						self.softkeys.row = Some(row);
+						host.set_key_row(row.then(key_row));
+					}
+				}
+				host.set_under_home_indicator(true);
+				set_home_indicator(self, host.home_indicator());
+			}
+			let lights =
+				tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
+			if self.lights != Some(lights) {
+				self.lights = Some(lights);
+				host.set_titlebar_height(lights);
+			}
+			let backdrop = backdrop(&self.session.settings, self.ui.reduced_transparency);
+			if self.backdrop != Some(backdrop) {
+				self.backdrop = Some(backdrop);
+				host.set_backdrop(backdrop);
+			}
+			// The window opens at the size the saved structure kept, and the
+			// structure keeps its size for the next launch (a browser tab's
+			// page size is no window's).
+			#[cfg(not(target_arch = "wasm32"))]
+			{
+				if let Some((width, height)) = self.session.take_open_size() {
+					host.set_content_size(Size { width, height });
+				}
+				let size = host.size();
+				if self.session.set_window_size(size.width, size.height) {
+					self.session.publish();
 				}
 			}
-			host.set_under_home_indicator(true);
-			set_home_indicator(self, host.home_indicator());
-		}
-		let lights = tabbar::titlebar_height(self.session.settings.layout, super::zoom::factor(self));
-		if self.lights != Some(lights) {
-			self.lights = Some(lights);
-			host.set_titlebar_height(lights);
-		}
-		let backdrop = backdrop(&self.session.settings, self.ui.reduced_transparency);
-		if self.backdrop != Some(backdrop) {
-			self.backdrop = Some(backdrop);
-			host.set_backdrop(backdrop);
-		}
-		// The window opens at the size the saved structure kept, and the
-		// structure keeps its size for the next launch (a browser tab's
-		// page size is no window's).
-		#[cfg(not(target_arch = "wasm32"))]
-		{
-			if let Some((width, height)) = self.session.take_open_size() {
-				host.set_content_size(Size { width, height });
+			if std::mem::take(&mut self.tree.ops.paste_pending) {
+				super::files::ops::paste_clipboard(self, host.clipboard());
 			}
-			let size = host.size();
-			if self.session.set_window_size(size.width, size.height) {
-				self.session.publish();
+			// Carly's field reads every flavor: files, an image or a long text
+			// become her attachments.
+			if self.paste.is_some() && super::carly::attach::takes_paste(self) {
+				self.paste = None;
+				super::carly::attach::paste(self, host.clipboard());
+				self.render();
 			}
-		}
-		if std::mem::take(&mut self.tree.ops.paste_pending) {
-			super::files::ops::paste_clipboard(self, host.clipboard());
-		}
-		// Carly's field reads every flavor: files, an image or a long text
-		// become her attachments.
-		if self.paste.is_some() && super::carly::attach::takes_paste(self) {
-			self.paste = None;
-			super::carly::attach::paste(self, host.clipboard());
-			self.render();
-		}
-		// A canvas reads every flavor: its own shapes, Freeform's, an image,
-		// text.
-		if self.paste.is_some() && super::canvas::takes_paste(self) {
-			self.paste = None;
-			super::canvas::paste(self, &*host);
-		}
-		if let Some(to) = self.paste.take() {
-			#[cfg(not(target_arch = "wasm32"))]
-			let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
-			#[cfg(not(target_arch = "wasm32"))]
-			let image =
-				image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
-			#[cfg(target_arch = "wasm32")]
-			let image = false;
-			let data = if image { Some(host.clipboard()) } else { None };
-			match data {
+			// A canvas reads every flavor: its own shapes, Freeform's, an image,
+			// text.
+			if self.paste.is_some() && super::canvas::takes_paste(self) {
+				self.paste = None;
+				super::canvas::paste(self, &*host);
+			}
+			if let Some(to) = self.paste.take() {
 				#[cfg(not(target_arch = "wasm32"))]
-				Some(data) if data.text.is_none() && data.image.is_some() => {
-					// A notebook's markdown cell takes it as an attachment, else
-					// a SQLite cell does.
-					let data = if super::notebook::wants_image(self) {
-						super::notebook::paste_data(self, data);
-						None
-					} else {
-						Some(data)
-					};
-					if let Some(data) = data {
-						super::sqlite::paste_data(self, data);
-					}
-					self.render();
+				let image = matches!(to, super::Paste::Pane) && super::sqlite::wants_image(self);
+				#[cfg(not(target_arch = "wasm32"))]
+				let image =
+					image || (matches!(to, super::Paste::Pane) && super::notebook::wants_image(self));
+				#[cfg(target_arch = "wasm32")]
+				let image = false;
+				let data = if image { Some(host.clipboard()) } else { None };
+				match data {
+					#[cfg(not(target_arch = "wasm32"))]
+					Some(data) if data.text.is_none() && data.image.is_some() => {
+						// A notebook's markdown cell takes it as an attachment, else
+						// a SQLite cell does.
+						let data = if super::notebook::wants_image(self) {
+							super::notebook::paste_data(self, data);
+							None
+						} else {
+							Some(data)
+						};
+						if let Some(data) = data {
+							super::sqlite::paste_data(self, data);
+						}
+						self.render();
+					},
+					Some(data) => paste(self, to, &data),
+					None => paste(self, to, &*host),
+				}
+			}
+			super::git::host_sync(self);
+			#[cfg(not(target_arch = "wasm32"))]
+			super::daemon::ask(self);
+			// Before the window brings the web views in step.
+			super::browser::sync(self);
+			super::automation::sync(self, host);
+			super::windows::sync(self, host);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			super::clawdi::sync(self, host);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if super::csd::apply(self, host) {
+				break 'turn;
+			}
+			// Each window quits once: the host may still deliver events (each
+			// syncing again) while its window goes away, and a second pass would
+			// relaunch twice. The window that asked quits last, the update's
+			// install or relaunch with it.
+			let asked = std::mem::take(&mut self.quit);
+			match super::windows::quitting(self, asked) {
+				Quit::No => {},
+				Quit::Own => quit(self, false),
+				Quit::Last => {
+					quit(self, true);
+					host.quit();
 				},
-				Some(data) => paste(self, to, &data),
-				None => paste(self, to, &*host),
+				Quit::App => host.quit(),
 			}
 		}
-		super::git::host_sync(self);
-		#[cfg(not(target_arch = "wasm32"))]
-		super::daemon::ask(self);
-		// Before the window brings the web views in step.
-		super::browser::sync(self);
-		super::automation::sync(self, host);
-		super::windows::sync(self, host);
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		super::clawdi::sync(self, host);
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if super::csd::apply(self, host) {
-			return;
-		}
-		// Each window quits once: the host may still deliver events (each
-		// syncing again) while its window goes away, and a second pass would
-		// relaunch twice. The window that asked quits last, the update's
-		// install or relaunch with it.
-		let asked = std::mem::take(&mut self.quit);
-		match super::windows::quitting(self, asked) {
-			Quit::No => {},
-			Quit::Own => quit(self, false),
-			Quit::Last => {
-				quit(self, true);
-				host.quit();
-			},
-			Quit::App => host.quit(),
-		}
+		// The turn is over, whatever it last looked at: panes parsing in the
+		// background parse on.
+		self.session.release_screens();
 	}
 
 	fn system(&mut self) -> Option<&mut System> {

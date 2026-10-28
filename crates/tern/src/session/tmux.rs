@@ -213,6 +213,8 @@ impl Session {
 	) -> bool {
 		let policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != crate::settings::Permission::Deny;
+		#[cfg(not(target_arch = "wasm32"))]
+		let parsed = self.parse_wake();
 		let mut screens = false;
 		for pane in &mut self.panes {
 			if held.contains(&hosts::host_of(pane.id)) {
@@ -226,6 +228,10 @@ impl Session {
 				let Some(term) = mirror.term.as_mut() else {
 					continue;
 				};
+				#[cfg(not(target_arch = "wasm32"))]
+				if let Some(wake) = &parsed {
+					term.parse_in_background(wake.clone());
+				}
 				let overlaid = shown && tmux.view.overlays.iter().any(|o| o.pane == mirror.id);
 				term.set_visible(overlaid);
 				let screen = term.screen_mut();

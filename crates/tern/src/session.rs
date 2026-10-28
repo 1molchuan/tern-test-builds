@@ -3578,9 +3578,36 @@ impl Session {
 			.min()
 	}
 
-	/// Whether a pane's output waits past the last poll's parse budget
-	/// ([`Terminal::backlogged`]): the window polls again each frame until
-	/// it has caught up.
+	/// What wakes the window when output of a pane was parsed in the
+	/// background ([`Terminal::parse_in_background`]): every program pane's
+	/// terminal does, once the window routes wakes, so a flood of output
+	/// keeps off the window's thread. `None` for a session without routes
+	/// (tests), whose terminals parse in its polls.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn parse_wake(&self) -> Option<Wake> {
+		self
+			.woken
+			.as_ref()
+			.map(|woken| woken.tagged(Source::Session))
+	}
+
+	/// Ends the window's turn with its terminals' screens
+	/// ([`Terminal::release`]): those parsing in the background parse on
+	/// until the window looks again. Each poll ends with it, as does each
+	/// event, wake and frame of a window.
+	pub fn release_screens(&mut self) {
+		for pane in &mut self.panes {
+			let mirrors = pane.tmux.iter_mut().flat_map(|t| &mut t.mirrors);
+			let terms = pane.term.iter_mut().chain(pane.ended.iter_mut());
+			for term in terms.chain(mirrors.filter_map(|m| m.term.as_mut())) {
+				term.release();
+			}
+		}
+	}
+
+	/// Whether a pane's output waits past the last poll's parse budget, or
+	/// is being parsed in the background ([`Terminal::backlogged`]): the
+	/// window polls again each frame until it has caught up.
 	pub fn backlogged(&self) -> bool {
 		self
 			.panes
@@ -3623,12 +3650,18 @@ impl Session {
 		let held = self.held_hosts();
 		let clipboard_policy = self.settings.clipboard_policy();
 		let hyperlinks = self.settings.hyperlinks != Permission::Deny;
+		#[cfg(not(target_arch = "wasm32"))]
+		let parsed = self.parse_wake();
 		for pane in &mut self.panes {
 			let Some(term) = pane.term.as_mut() else {
 				continue;
 			};
 			if held.contains(&hosts::host_of(pane.id)) {
 				continue;
+			}
+			#[cfg(not(target_arch = "wasm32"))]
+			if let Some(wake) = &parsed {
+				term.parse_in_background(wake.clone());
 			}
 			term.set_visible(visible.contains(&pane.id));
 			let screen = term.screen_mut();
@@ -3968,6 +4001,7 @@ impl Session {
 		{
 			changed |= self.agents.poll();
 		}
+		self.release_screens();
 		if changed {
 			if !git_changed {
 				self.touch();

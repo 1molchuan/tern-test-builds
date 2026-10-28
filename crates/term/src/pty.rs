@@ -4,7 +4,8 @@
 //! state mouse reporting needs. Output is read on a background thread into a
 //! queue, in batches while the program streams and up to a bound
 //! (`reader`); the UI calls [`Terminal::pump`] (after its `wake`) to parse it
-//! on its own thread and draw the screen.
+//! on its own thread and draw the screen. A remote terminal may parse on a
+//! pool thread instead, between its owner's turns (`parse`).
 //!
 //! On Unix the crate starts programs itself (`spawn`), and a terminal costs
 //! one descriptor and no thread while its program is quiet: a reader thread
@@ -25,6 +26,7 @@
 mod conpty_input;
 #[cfg(any(windows, test))]
 mod conpty_output;
+mod parse;
 #[cfg(unix)]
 mod poller;
 #[cfg(unix)]
@@ -75,15 +77,6 @@ pub const SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a bar predicted for the next prompt (an Enter on an empty native
 /// prompt) waits for that prompt before the bar it superseded is put back.
 const PREDICTION_TIMEOUT: Duration = Duration::from_secs(1);
-
-/// How long one [`Terminal::pump`] of a remote terminal may parse before it
-/// leaves the rest for the next ([`Terminal::backlogged`]): about half a
-/// 60 Hz frame, so a window mirroring a program that floods output still
-/// presents every frame instead of parsing the whole flood first.
-const PARSE_BUDGET: Duration = Duration::from_millis(8);
-
-/// The bytes a budgeted parse feeds between clock checks.
-const PARSE_CHUNK: usize = 64 * 1024;
 
 /// Why a terminal could not start.
 #[cfg(not(target_arch = "wasm32"))]
@@ -268,7 +261,9 @@ impl Link for Silent {
 const CLEAR: &[u8] = b"\x1b[H\x1b[2J\x1b[3J";
 
 /// Program output waiting to be parsed by a [`Terminal::remote`] terminal:
-/// the thread receiving it pushes, then wakes the UI, which pumps.
+/// the thread receiving it pushes, then wakes the UI, which pumps; or, for a
+/// terminal parsing in the background ([`Terminal::parse_in_background`]),
+/// the push starts its job.
 #[derive(Clone, Debug, Default)]
 pub struct Inbox {
 	/// The output, in order (a local terminal's reader thread fills it).
@@ -280,6 +275,10 @@ pub struct Inbox {
 	/// Images relayed by the far end, each pushed before the output that
 	/// refers to it. Locked after `bytes`.
 	images: Arc<Mutex<Vec<RelayedImage>>>,
+	/// The job parsing this output in the background, while its terminal
+	/// lives.
+	#[cfg(not(target_arch = "wasm32"))]
+	job:    Arc<Mutex<std::sync::Weak<parse::Job>>>,
 }
 
 impl Inbox {
@@ -292,6 +291,8 @@ impl Inbox {
 	/// Queues program output.
 	pub fn push(&self, bytes: &[u8]) {
 		self.bytes.lock().extend_from_slice(bytes);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.kick();
 	}
 
 	/// Queues a blob the far end's screen took in
@@ -300,8 +301,12 @@ impl Inbox {
 	/// and saves it to the blob cache, before it parses the output queued
 	/// after it.
 	pub fn push_blob(&self, blob: RelayedBlob) {
-		let bytes = self.bytes.lock();
-		self.blobs.lock().push((bytes.len(), blob));
+		{
+			let bytes = self.bytes.lock();
+			self.blobs.lock().push((bytes.len(), blob));
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		self.kick();
 	}
 
 	/// Queues an image the far end's screen relayed
@@ -311,6 +316,34 @@ impl Inbox {
 	/// reference is parsed.
 	pub fn push_image(&self, image: RelayedImage) {
 		self.images.lock().push(image);
+	}
+
+	/// Whether a terminal parses this output in the background
+	/// ([`Terminal::parse_in_background`]): its job wakes the owner once it
+	/// parsed what was pushed, so whoever pushes need not.
+	#[must_use]
+	pub fn parses_in_background(&self) -> bool {
+		#[cfg(not(target_arch = "wasm32"))]
+		let background = self.job.lock().strong_count() > 0;
+		#[cfg(target_arch = "wasm32")]
+		let background = false;
+		background
+	}
+
+	/// Whether output or a blob waits here.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn pending(&self) -> bool {
+		let bytes = self.bytes.lock();
+		!bytes.is_empty() || !self.blobs.lock().is_empty()
+	}
+
+	/// Starts the job parsing this output, if one does.
+	#[cfg(not(target_arch = "wasm32"))]
+	fn kick(&self) {
+		let job = self.job.lock().upgrade();
+		if let Some(job) = job {
+			job.kick();
+		}
 	}
 }
 
@@ -368,15 +401,18 @@ struct Spawn<'a> {
 /// A program on a pseudoterminal, parsed into a [`Screen`].
 ///
 /// Output is read on a background thread into a queue; the UI calls
-/// [`Terminal::pump`] (after `wake`) to parse it on its own thread. Dropping
-/// a local terminal kills the program; dropping a remote one only detaches.
+/// [`Terminal::pump`] (after `wake`) to parse it on its own thread, or a
+/// remote terminal parses it on a pool thread between the UI's turns
+/// ([`Terminal::parse_in_background`]). Dropping a local terminal kills the
+/// program; dropping a remote one only detaches.
 pub struct Terminal {
 	/// The program: a local child or a remote link.
 	backend:         Backend,
 	/// Output read (or, remote, received) but not yet parsed.
 	inbox:           Inbox,
-	/// The screen model.
-	screen:          Screen,
+	/// The screen model, with the output taken from `inbox` and not parsed
+	/// yet.
+	state:           parse::Lease,
 	/// The program's exit code once known.
 	status:          Option<i32>,
 	/// The cell the pointer was last in, so mouse motion is only reported when
@@ -399,13 +435,6 @@ pub struct Terminal {
 	/// The screen took a size the program has not been told yet
 	/// ([`Terminal::reflow_pixels`]).
 	untold:          bool,
-	/// A remote terminal's output taken from the inbox but past the last
-	/// pump's [`PARSE_BUDGET`]; `backlog[parsed..]` is still to parse.
-	backlog:         Vec<u8>,
-	parsed:          usize,
-	/// Relayed blobs taken from the inbox but not stored yet, each with the
-	/// index in `backlog` before which it is stored (past `parsed`).
-	blobs:           std::collections::VecDeque<(usize, RelayedBlob)>,
 	/// The question `kitten ssh`'s askpass waits on, asked on the screen:
 	/// typed input answers it instead of reaching the program.
 	#[cfg(unix)]
@@ -427,7 +456,7 @@ enum Held {
 impl std::fmt::Debug for Terminal {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("Terminal")
-			.field("screen", &self.screen)
+			.field("screen", self.screen())
 			.field("status", &self.status)
 			.finish_non_exhaustive()
 	}
@@ -605,7 +634,7 @@ impl Terminal {
 		Ok(Self {
 			backend: Backend::Pty(local),
 			inbox,
-			screen,
+			state: parse::Lease::new(screen),
 			status: None,
 			last_mouse_cell: None,
 			held_button: None,
@@ -614,9 +643,6 @@ impl Terminal {
 			predicted_at: None,
 			lens_at: None,
 			untold: false,
-			backlog: Vec::new(),
-			parsed: 0,
-			blobs: std::collections::VecDeque::new(),
 			#[cfg(unix)]
 			asking: None,
 			held: None,
@@ -647,7 +673,7 @@ impl Terminal {
 		Ok(Self {
 			backend: Backend::Pty(local),
 			inbox,
-			screen,
+			state: parse::Lease::new(screen),
 			status,
 			last_mouse_cell: None,
 			held_button: None,
@@ -656,9 +682,6 @@ impl Terminal {
 			predicted_at: None,
 			lens_at: None,
 			untold: false,
-			backlog: Vec::new(),
-			parsed: 0,
-			blobs: std::collections::VecDeque::new(),
 			asking: None,
 			held: None,
 		})
@@ -674,23 +697,20 @@ impl Terminal {
 		drop(screen.take_replies());
 		screen.set_surface_answers_apart(link.answers_surfaces());
 		Self {
-			backend: Backend::Remote(link),
-			inbox: inbox.clone(),
-			screen,
-			status: None,
-			last_mouse_cell: None,
-			held_button: None,
-			focus: None,
-			held_update: None,
-			predicted_at: None,
-			lens_at: None,
-			untold: false,
-			backlog: Vec::new(),
-			parsed: 0,
-			blobs: std::collections::VecDeque::new(),
+			backend:             Backend::Remote(link),
+			inbox:               inbox.clone(),
+			state:               parse::Lease::new(screen),
+			status:              None,
+			last_mouse_cell:     None,
+			held_button:         None,
+			focus:               None,
+			held_update:         None,
+			predicted_at:        None,
+			lens_at:             None,
+			untold:              false,
 			#[cfg(unix)]
-			asking: None,
-			held: None,
+			asking:              None,
+			held:                None,
 		}
 	}
 
@@ -709,7 +729,7 @@ impl Terminal {
 	/// the program, interrupting a startup that hangs. Nothing happens on a
 	/// screen that shows anything from the cursor on, or a prompt.
 	pub fn expect_prompt(&mut self) {
-		if self.held.is_none() && self.screen.expect_prompt() {
+		if self.held.is_none() && self.state.screen_mut().expect_prompt() {
 			self.held = Some(Vec::new());
 		}
 	}
@@ -725,15 +745,16 @@ impl Terminal {
 				return false;
 			}
 			held.clear();
-			self.screen.ahead_discard();
+			self.state.screen_mut().ahead_discard();
 			return true;
 		}
 		match held.last_mut() {
 			Some(Held::Keys(keys)) => keys.extend_from_slice(bytes),
 			_ => held.push(Held::Keys(bytes.to_vec())),
 		}
-		self.screen.ahead_type(bytes);
-		self.screen.prompt_bar_keys(bytes);
+		let screen = self.state.screen_mut();
+		screen.ahead_type(bytes);
+		screen.prompt_bar_keys(bytes);
 		true
 	}
 
@@ -741,7 +762,7 @@ impl Terminal {
 	/// once the screen no longer waits for that prompt to take it (its
 	/// input started, or output ruled it out).
 	fn release_held(&mut self) {
-		if self.screen.ahead_output() {
+		if self.state.screen_mut().ahead_output() {
 			return;
 		}
 		for input in self.held.take().unwrap_or_default() {
@@ -791,10 +812,38 @@ impl Terminal {
 	}
 
 	/// Whether output a [`Terminal::pump`] left past its parse budget is
-	/// waiting: the host should pump again on its next frame.
+	/// waiting, or a terminal parsing in the background has output to parse
+	/// still: the host should pump again on its next frame.
 	#[must_use]
-	pub const fn backlogged(&self) -> bool {
-		self.parsed < self.backlog.len()
+	pub fn backlogged(&self) -> bool {
+		self.state.backlogged()
+	}
+
+	/// Parses this remote terminal's output on a pool thread from now on,
+	/// instead of in [`Terminal::pump`], which then only reports what was
+	/// parsed: a program flooding output no longer holds up the thread that
+	/// owns the terminal.
+	///
+	/// The pool thread parses between the owner's turns: the owner's first
+	/// access to the terminal locks the screen until it ends its turn with
+	/// [`Terminal::release`], and an access while the pool thread parses
+	/// waits for the chunk in hand. `wake` wakes the owner when the pool
+	/// thread starts on output and when it caught up; in between
+	/// [`Terminal::backlogged`] holds, so the owner pumps every frame.
+	/// Nothing for a local terminal, nor a second time.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub fn parse_in_background(&mut self, wake: Wake) {
+		if self.is_remote() {
+			self.state.parse_in_background(&self.inbox, wake);
+		}
+	}
+
+	/// Ends the owner's turn: the screen goes back to the pool thread
+	/// parsing in the background ([`Terminal::parse_in_background`]) until
+	/// the owner's next access. Nothing for a terminal parsed on its owner's
+	/// thread.
+	pub fn release(&mut self) {
+		self.state.release();
 	}
 
 	/// Whether more of the program's output is on its way to the next
@@ -815,7 +864,7 @@ impl Terminal {
 		match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => {
-				self.screen.mid_sequence() || local.out().pending(&self.inbox.bytes.lock())
+				self.screen().mid_sequence() || local.out().pending(&self.inbox.bytes.lock())
 			},
 			Backend::Remote(_) => false,
 		}
@@ -833,95 +882,25 @@ impl Terminal {
 		sync.into_iter().chain(predicted).chain(self.lens_at).min()
 	}
 
-	/// Parses `bytes` into the screen, copying them to `tee` when given.
-	fn feed(screen: &mut Screen, bytes: &[u8], tee: Option<&mut Tee>) {
-		match tee {
-			Some(tee) => {
-				screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
-				if let Some(raw) = &mut tee.raw {
-					raw.extend_from_slice(bytes);
-				}
-				tee.parsed += bytes.len();
-			},
-			None => screen.feed(bytes),
-		}
-	}
-
 	/// [`Terminal::pump`], copying the parsed output to `tee` when given.
 	///
 	/// Every update is timed on its own: one that ends and the next that
 	/// begins in the same batch leave the frame between them frozen to draw,
 	/// so back-to-back updates still show the frames they complete.
-	fn pump_inner(&mut self, mut tee: Option<&mut Tee>) -> bool {
+	fn pump_inner(&mut self, tee: Option<&mut Tee>) -> bool {
 		let mut changed = match &self.backend {
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(local) => {
 				let bytes = local.out().taken(&mut self.inbox.bytes.lock());
 				if !bytes.is_empty() {
 					let _span = tracing::trace_span!("pty_parse", bytes = bytes.len()).entered();
-					Self::feed(&mut self.screen, &bytes, tee);
+					parse::feed(self.state.screen_mut(), &bytes, tee);
 				}
 				!bytes.is_empty()
 			},
-			Backend::Remote(_) => {
-				{
-					let mut inbox = self.inbox.bytes.lock();
-					for image in self.inbox.images.lock().drain(..) {
-						self.screen.queue_relayed_image(image);
-					}
-					let mut blobs = self.inbox.blobs.lock();
-					// Blobs still waiting lie past `parsed`, which is dropped.
-					for (at, _) in &mut self.blobs {
-						*at -= self.parsed;
-					}
-					if self.parsed == self.backlog.len() {
-						self.backlog.clear();
-						self.parsed = 0;
-						std::mem::swap(&mut self.backlog, &mut inbox);
-					} else {
-						self.backlog.drain(..self.parsed);
-						self.parsed = 0;
-						let queued = self.backlog.len();
-						for (at, _) in blobs.iter_mut() {
-							*at += queued;
-						}
-						self.backlog.extend_from_slice(&inbox);
-						inbox.clear();
-					}
-					self.blobs.extend(blobs.drain(..));
-				}
-				let start = self.parsed;
-				let deadline = Instant::now() + PARSE_BUDGET;
-				let _span =
-					tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
-				let mut stored = false;
-				loop {
-					while let Some(&(at, _)) = self.blobs.front()
-						&& at <= self.parsed
-						&& let Some((_, blob)) = self.blobs.pop_front()
-					{
-						self.screen.store_relayed_blob(blob);
-						stored = true;
-					}
-					if self.parsed == self.backlog.len()
-						|| (self.parsed > start && Instant::now() >= deadline)
-					{
-						break;
-					}
-					// A chunk stops at the next blob, stored before what follows.
-					let next_blob = self.blobs.front().map_or(usize::MAX, |&(at, _)| at);
-					let end = self
-						.backlog
-						.len()
-						.min(self.parsed + PARSE_CHUNK)
-						.min(next_blob);
-					Self::feed(&mut self.screen, &self.backlog[self.parsed..end], tee.as_deref_mut());
-					self.parsed = end;
-				}
-				stored || self.parsed > start
-			},
+			Backend::Remote(_) => self.state.pump(&self.inbox, tee),
 		};
-		let missing = self.screen.take_missing_blobs();
+		let missing = self.state.screen_mut().take_missing_blobs();
 		if !missing.is_empty()
 			&& let Backend::Remote(link) = &mut self.backend
 		{
@@ -933,18 +912,18 @@ impl Terminal {
 			self.release_held();
 		}
 		// A lens view the tick held back shows though no more output comes.
-		changed |= self.screen.lens_fed();
+		changed |= self.state.screen_mut().lens_fed();
 		self.lens_at = self
-			.screen
+			.screen()
 			.lens_wait()
 			.map(|ms| Instant::now() + Duration::from_millis(ms));
 		// A predicted prompt that doesn't come in time isn't coming: the bar
 		// it superseded is live again.
-		if self.screen.prompt_bar_predicted() {
+		if self.screen().prompt_bar_predicted() {
 			let now = Instant::now();
 			match self.predicted_at {
 				Some(at) if now.duration_since(at) >= PREDICTION_TIMEOUT => {
-					self.screen.cancel_prompt_bar_prediction();
+					self.state.screen_mut().cancel_prompt_bar_prediction();
 					self.predicted_at = None;
 					changed = true;
 				},
@@ -954,7 +933,7 @@ impl Terminal {
 		} else {
 			self.predicted_at = None;
 		}
-		match self.screen.held_frame() {
+		match self.screen().held_frame() {
 			Some(frame) => {
 				let now = Instant::now();
 				match self.held_update {
@@ -962,7 +941,7 @@ impl Terminal {
 						if now.duration_since(start) < SYNC_TIMEOUT {
 							return false;
 						}
-						self.screen.clear_synchronized();
+						self.state.screen_mut().clear_synchronized();
 						self.held_update = None;
 						changed = true;
 					},
@@ -980,7 +959,7 @@ impl Terminal {
 	/// `kitten ssh` (a password, say), input answers it instead of reaching
 	/// the program.
 	pub fn write(&mut self, bytes: &[u8]) {
-		self.screen.scroll_display(i32::MIN);
+		self.state.screen_mut().scroll_display(i32::MIN);
 		#[cfg(unix)]
 		if self.answer_question(bytes) {
 			return;
@@ -990,7 +969,7 @@ impl Terminal {
 		}
 		// An Enter on an empty native prompt shows the next prompt's bar as
 		// soon as the shell accepts it.
-		self.screen.prompt_bar_keys(bytes);
+		self.state.screen_mut().prompt_bar_keys(bytes);
 		self.send(bytes);
 	}
 
@@ -1007,13 +986,14 @@ impl Terminal {
 	/// the flavors are dropped. A remote terminal hands the paste to the far
 	/// end ([`Link::paste`]).
 	pub fn paste(&mut self, text: &str, flavors: Vec<(String, Vec<u8>)>) {
-		self.screen.prompt_bar_keys(b"");
+		self.state.screen_mut().prompt_bar_keys(b"");
 		// Pasted for the first prompt: pasted into it once it takes input,
 		// bracketed as it asks then.
 		if let Some(held) = &mut self.held {
 			held.push(Held::Paste(text.to_owned(), flavors));
-			self.screen.scroll_display(i32::MIN);
-			self.screen.ahead_type(text.as_bytes());
+			let screen = self.state.screen_mut();
+			screen.scroll_display(i32::MIN);
+			screen.ahead_type(text.as_bytes());
 			return;
 		}
 		#[cfg_attr(
@@ -1021,7 +1001,7 @@ impl Terminal {
 			expect(irrefutable_let_patterns, reason = "every terminal is remote on the web")
 		)]
 		if let Backend::Remote(link) = &mut self.backend {
-			self.screen.scroll_display(i32::MIN);
+			self.state.screen_mut().scroll_display(i32::MIN);
 			link.paste(text, flavors);
 			return;
 		}
@@ -1031,18 +1011,20 @@ impl Terminal {
 			self.write(text.as_bytes());
 			return;
 		}
-		if self.screen.paste_events() {
+		if self.screen().paste_events() {
 			let data = paste_data(text, flavors);
 			let password = one_time_password();
-			for packet in self
-				.screen
-				.paste_event(crate::ClipboardTarget::Clipboard, data, &password)
+			for packet in
+				self
+					.state
+					.screen_mut()
+					.paste_event(crate::ClipboardTarget::Clipboard, data, &password)
 			{
 				self.send(&packet);
 			}
 			return;
 		}
-		let bytes = crate::encode_paste(text, self.screen.bracketed_paste());
+		let bytes = crate::encode_paste(text, self.screen().bracketed_paste());
 		self.write(&bytes);
 	}
 
@@ -1057,14 +1039,14 @@ impl Terminal {
 	#[must_use]
 	pub fn key(&mut self, event: &KeyEvent<'_>) -> bool {
 		// Pushed kitty flags win over modifyOtherKeys, as in kitty and foot.
-		let flags = self.screen.key_flags();
+		let flags = self.screen().key_flags();
 		let other = if flags == 0 {
-			crate::encode_other_key(event, self.screen.modify_other_keys())
+			crate::encode_other_key(event, self.screen().modify_other_keys())
 		} else {
 			None
 		};
 		let bytes =
-			other.unwrap_or_else(|| crate::encode_key(event, flags, self.screen.app_cursor()));
+			other.unwrap_or_else(|| crate::encode_key(event, flags, self.screen().app_cursor()));
 		if bytes.is_empty() {
 			return false;
 		}
@@ -1075,7 +1057,7 @@ impl Terminal {
 		let asking = false;
 		if bytes.len() == 1
 			&& !asking
-			&& self.screen.termios_signals()
+			&& self.screen().termios_signals()
 			&& self.signal_for_key(bytes[0])
 		{
 			return true;
@@ -1126,8 +1108,8 @@ impl Terminal {
 	/// during motion, or the encoding cannot express the coordinate — so the
 	/// embedder may use it for its own selection.
 	pub fn mouse(&mut self, event: &MouseEvent) -> bool {
-		let tracking = self.screen.mouse_tracking();
-		let encoding = self.screen.mouse_encoding();
+		let tracking = self.screen().mouse_tracking();
+		let encoding = self.screen().mouse_encoding();
 		let changed = self.last_mouse_cell != Some((event.col, event.row));
 		self.last_mouse_cell = Some((event.col, event.row));
 		self.update_held_button(event);
@@ -1159,7 +1141,7 @@ impl Terminal {
 	/// nothing in any other encoding. Returns whether a report was written.
 	#[must_use]
 	pub fn mouse_leave(&mut self, mods: crate::Mods, x: u32, y: u32) -> bool {
-		match crate::mouse::encode_mouse_leave(mods, x, y, self.screen.mouse_encoding()) {
+		match crate::mouse::encode_mouse_leave(mods, x, y, self.screen().mouse_encoding()) {
 			Some(bytes) => {
 				self.write(&bytes);
 				true
@@ -1178,7 +1160,7 @@ impl Terminal {
 			return false;
 		}
 		self.focus = Some(focused);
-		if !self.screen.focus_events() {
+		if !self.screen().focus_events() {
 			return false;
 		}
 		self.send(crate::mouse::encode_focus(focused));
@@ -1189,14 +1171,14 @@ impl Terminal {
 	/// visibility reports (mode 2033); a repeat of the current state sends
 	/// nothing.
 	pub fn set_visible(&mut self, visible: bool) {
-		self.screen.set_visibility(visible);
+		self.state.screen_mut().set_visibility(visible);
 		self.flush_replies();
 	}
 
 	/// Takes the events the program raised for the embedder (bell, …), oldest
 	/// first.
 	pub fn events(&mut self) -> Vec<Event> {
-		self.screen.take_events()
+		self.state.screen_mut().take_events()
 	}
 
 	/// Clears the screen and scrollback and has the program redraw (^L), as
@@ -1208,7 +1190,7 @@ impl Terminal {
 		match &mut self.backend {
 			Backend::Remote(link) => {
 				link.clear();
-				self.screen.scroll_display(i32::MIN);
+				self.state.screen_mut().scroll_display(i32::MIN);
 			},
 			#[cfg(not(target_arch = "wasm32"))]
 			Backend::Pty(_) => {
@@ -1222,7 +1204,7 @@ impl Terminal {
 	/// permission, notification activation — and flushes the screen's answers
 	/// to the program immediately.
 	pub fn respond(&mut self, f: impl FnOnce(&mut Screen)) {
-		f(&mut self.screen);
+		f(self.state.screen_mut());
 		self.flush_replies();
 	}
 
@@ -1231,7 +1213,7 @@ impl Terminal {
 	/// with [`Terminal::resize_pixels`].
 	pub fn resize(&mut self, cols: u16, rows: u16) {
 		let (cols, rows) = (cols.max(1), rows.max(1));
-		if !self.untold && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+		if !self.untold && (cols, rows) == (self.screen().cols(), self.screen().rows()) {
 			return;
 		}
 		self.apply_resize(cols, rows);
@@ -1242,9 +1224,10 @@ impl Terminal {
 	/// window does.
 	pub fn resize_pixels(&mut self, cols: u16, rows: u16, cell: CellSize) {
 		let (cols, rows) = (cols.max(1), rows.max(1));
-		let cell_changed = self.screen.cell_size() != cell;
-		self.screen.set_cell_size(cell);
-		if !cell_changed && !self.untold && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+		let screen = self.state.screen_mut();
+		let cell_changed = screen.cell_size() != cell;
+		screen.set_cell_size(cell);
+		if !cell_changed && !self.untold && (cols, rows) == (screen.cols(), screen.rows()) {
 			return;
 		}
 		self.apply_resize(cols, rows);
@@ -1256,12 +1239,13 @@ impl Terminal {
 	/// every size it hears of ([`Screen::redraws_prompt`]).
 	pub fn reflow_pixels(&mut self, cols: u16, rows: u16, cell: CellSize) {
 		let (cols, rows) = (cols.max(1), rows.max(1));
-		let cell_changed = self.screen.cell_size() != cell;
-		self.screen.set_cell_size(cell);
-		if !cell_changed && (cols, rows) == (self.screen.cols(), self.screen.rows()) {
+		let screen = self.state.screen_mut();
+		let cell_changed = screen.cell_size() != cell;
+		screen.set_cell_size(cell);
+		if !cell_changed && (cols, rows) == (screen.cols(), screen.rows()) {
 			return;
 		}
-		self.screen.resize(cols, rows);
+		screen.resize(cols, rows);
 		self.untold = true;
 	}
 
@@ -1272,21 +1256,23 @@ impl Terminal {
 		self.untold
 	}
 
-	/// The screen model.
+	/// The screen model. A terminal parsing in the background
+	/// ([`Terminal::parse_in_background`]) keeps it from the pool thread
+	/// until [`Terminal::release`].
 	#[must_use]
-	pub const fn screen(&self) -> &Screen {
-		&self.screen
+	pub fn screen(&self) -> &Screen {
+		self.state.screen()
 	}
 
 	/// The screen model, for selection changes.
-	pub const fn screen_mut(&mut self) -> &mut Screen {
-		&mut self.screen
+	pub fn screen_mut(&mut self) -> &mut Screen {
+		self.state.screen_mut()
 	}
 
 	/// Scrolls the viewport `delta` lines back into history (negative:
 	/// towards the live screen), clamped; 0 offset is the live screen.
 	pub fn scroll(&mut self, delta: i32) {
-		self.screen.scroll_display(delta);
+		self.state.screen_mut().scroll_display(delta);
 	}
 
 	/// The program's exit code once it has exited.
@@ -1305,7 +1291,7 @@ impl Terminal {
 			// No prompt comes from a program that exited.
 			if self.status.is_some() {
 				self.held = None;
-				self.screen.ahead_end();
+				self.state.screen_mut().ahead_end();
 			}
 		}
 		self.status
@@ -1314,7 +1300,7 @@ impl Terminal {
 	/// The title the program set (OSC 0/2).
 	#[must_use]
 	pub fn title(&self) -> &str {
-		self.screen.title()
+		self.screen().title()
 	}
 
 	/// Whether the program waits for a password: its pseudoterminal reads
@@ -1377,8 +1363,9 @@ impl Terminal {
 	fn apply_resize(&mut self, cols: u16, rows: u16) {
 		tracing::trace!(cols, rows, "resizing pty");
 		self.untold = false;
-		self.screen.resize(cols, rows);
-		let (width, height) = self.screen.text_area_px();
+		let screen = self.state.screen_mut();
+		screen.resize(cols, rows);
+		let (width, height) = screen.text_area_px();
 		let pixels =
 			(u16::try_from(width).unwrap_or(u16::MAX), u16::try_from(height).unwrap_or(u16::MAX));
 		// A failed resize leaves the program at the old size; the screen
@@ -1466,7 +1453,7 @@ impl Terminal {
 	/// this terminal's pseudoterminal; a remote terminal's far end answers
 	/// for itself.
 	fn answer_kittens(&mut self) {
-		let requests = self.screen.take_kitten_requests();
+		let requests = self.state.screen_mut().take_kitten_requests();
 		#[cfg(not(target_arch = "wasm32"))]
 		if !self.is_remote() {
 			use crate::kitten::Request;
@@ -1494,7 +1481,7 @@ impl Terminal {
 	/// second while the first waits is answered empty at once.
 	#[cfg(unix)]
 	fn ask(&mut self, name: &[u8]) {
-		match crate::kitten::Ask::open(name, self.screen.at_line_start()) {
+		match crate::kitten::Ask::open(name, self.screen().at_line_start()) {
 			Ok((ask, text)) => {
 				if self
 					.asking
@@ -1554,15 +1541,16 @@ impl Terminal {
 	/// pointer and view events) are input this window originates, so they go
 	/// out either way.
 	fn flush_replies(&mut self) {
-		let replies = self.screen.take_replies();
+		let screen = self.state.screen_mut();
+		let replies = screen.take_replies();
+		let answers = screen.take_surface_answers();
+		let input = screen.take_surface_input();
 		if !replies.is_empty() && !self.is_remote() {
 			self.send(&replies);
 		}
-		let answers = self.screen.take_surface_answers();
 		if !answers.is_empty() {
 			self.send(&answers);
 		}
-		let input = self.screen.take_surface_input();
 		if !input.is_empty() {
 			self.send(&input);
 		}

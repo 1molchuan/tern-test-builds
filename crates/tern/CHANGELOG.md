@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
 - Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
+- Tern stays responsive while a program floods a pane with output (such as `kitten __benchmark__`): typing, scrolling, menus and other panes no longer lag
 
 ### Fixed
 

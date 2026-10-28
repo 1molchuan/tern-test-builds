@@ -1863,6 +1863,10 @@ impl Shared {
 			Reply::Output { pane, bytes } => {
 				if let Some(inbox) = self.inboxes.lock().get(&pane) {
 					inbox.push(&bytes);
+					// Its terminal's job wakes the window once it parsed it.
+					if inbox.parses_in_background() {
+						return;
+					}
 				}
 			},
 			Reply::Blob { pane, id, mime, bytes } => {

@@ -1,0 +1,464 @@
+//! Parsing a terminal's output into its screen: on the thread that owns the
+//! terminal or, for a remote terminal, on a pool thread beside it.
+//!
+//! A [`Terminal`] keeps its screen in a [`Parsed`] behind a mutex that its
+//! owner leases ([`Lease`]): the owner's first access locks it and keeps the
+//! lock, so `&Screen` borrows nest freely and cost nothing, until the owner
+//! ends its turn ([`Terminal::release`]). A terminal parsing on its owner's
+//! thread is never let go: nothing else wants it.
+//!
+//! A remote terminal may parse in the background instead
+//! ([`Terminal::parse_in_background`]): output pushed to its [`Inbox`]
+//! starts a [`Job`] on the user pool, which parses between the owner's
+//! turns. While the owner holds the lease the job parks, and the release
+//! resumes it; an owner asking for the screen while the job parses waits for
+//! the chunk in hand at most. Whole turns stand in place of per-draw locks,
+//! so the screen keeps its plain references.
+//!
+//! [`Terminal`]: super::Terminal
+//! [`Terminal::release`]: super::Terminal::release
+//! [`Terminal::parse_in_background`]: super::Terminal::parse_in_background
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering, fence};
+use std::{cell::OnceCell, collections::VecDeque, sync::Arc, time::Duration};
+
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::MutexGuard;
+use parking_lot::{ArcMutexGuard, Mutex, RawMutex};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::{Qos, Wake};
+use web_time::Instant;
+
+use super::{Inbox, Tee};
+use crate::{RelayedBlob, Screen};
+
+/// How long one [`Terminal::pump`](super::Terminal::pump) of a remote
+/// terminal parsing on its owner's thread may parse before it leaves the
+/// rest for the next ([`Lease::backlogged`]): about half a 60 Hz frame, so a
+/// window mirroring a program that floods output still presents every frame
+/// instead of parsing the whole flood first.
+const PARSE_BUDGET: Duration = Duration::from_millis(8);
+
+/// The bytes a budgeted parse feeds between clock checks.
+const PARSE_CHUNK: usize = 64 * 1024;
+
+/// The bytes a background job parses between checks for an owner waiting
+/// for the screen: tens of microseconds of text, the longest the owner
+/// waits.
+#[cfg(not(target_arch = "wasm32"))]
+const JOB_CHUNK: usize = 16 * 1024;
+
+/// How long a background job parses before it lets go of the screen to
+/// wake the owner with what it parsed: half a 120 Hz frame.
+#[cfg(not(target_arch = "wasm32"))]
+const JOB_SLICE: Duration = Duration::from_millis(4);
+
+/// What parsing changes: the screen, and a remote terminal's output taken
+/// from its inbox and not parsed yet.
+pub(super) struct Parsed {
+	/// The screen model.
+	pub(super) screen: Screen,
+	/// Output taken from the inbox; `backlog[parsed..]` is still to parse
+	/// (past a pump's budget, or a job that let go of the screen).
+	backlog:           Vec<u8>,
+	parsed:            usize,
+	/// Relayed blobs taken from the inbox but not stored yet, each with the
+	/// index in `backlog` before which it is stored (past `parsed`).
+	blobs:             VecDeque<(usize, RelayedBlob)>,
+	/// A background job parsed output the owner has not pumped yet.
+	fresh:             bool,
+}
+
+impl Parsed {
+	/// Whether output taken from the inbox waits to be parsed.
+	const fn backlogged(&self) -> bool {
+		self.parsed < self.backlog.len()
+	}
+
+	/// Makes what `inbox` holds the backlog once the backlog is parsed (till
+	/// then it waits there, so taking never copies the backlog): relayed
+	/// images go to the screen, which takes each in where its reference is
+	/// parsed, and relayed blobs keep their place in the output.
+	fn take(&mut self, inbox: &Inbox) {
+		if self.backlogged() {
+			return;
+		}
+		let mut bytes = inbox.bytes.lock();
+		for image in inbox.images.lock().drain(..) {
+			self.screen.queue_relayed_image(image);
+		}
+		// A parsed backlog left no blob behind: each was stored at or
+		// before its end.
+		self.backlog.clear();
+		self.parsed = 0;
+		std::mem::swap(&mut self.backlog, &mut bytes);
+		self.blobs.extend(inbox.blobs.lock().drain(..));
+	}
+
+	/// Parses the backlog `chunk` bytes at a time, each relayed blob stored
+	/// before the output after it, until it is all parsed or `stop`, asked
+	/// after each chunk, says so; copies the output to `tee` when given.
+	/// True when it parsed or stored anything.
+	fn parse(
+		&mut self,
+		chunk: usize,
+		mut stop: impl FnMut() -> bool,
+		mut tee: Option<&mut Tee>,
+	) -> bool {
+		let start = self.parsed;
+		let _span = tracing::trace_span!("pty_parse", bytes = self.backlog.len() - start).entered();
+		let mut stored = false;
+		loop {
+			while let Some(&(at, _)) = self.blobs.front()
+				&& at <= self.parsed
+				&& let Some((_, blob)) = self.blobs.pop_front()
+			{
+				self.screen.store_relayed_blob(blob);
+				stored = true;
+			}
+			if self.parsed == self.backlog.len() || (self.parsed > start && stop()) {
+				break;
+			}
+			// A chunk stops at the next blob, stored before what follows.
+			let next_blob = self.blobs.front().map_or(usize::MAX, |&(at, _)| at);
+			let end = self.backlog.len().min(self.parsed + chunk).min(next_blob);
+			feed(&mut self.screen, &self.backlog[self.parsed..end], tee.as_deref_mut());
+			self.parsed = end;
+		}
+		stored || self.parsed > start
+	}
+}
+
+/// Parses `bytes` into `screen`, copying them to `tee` when given.
+pub(super) fn feed(screen: &mut Screen, bytes: &[u8], tee: Option<&mut Tee>) {
+	match tee {
+		Some(tee) => {
+			screen.feed_tee(bytes, tee.blobless.as_mut(), tee.imageless.as_mut());
+			if let Some(raw) = &mut tee.raw {
+				raw.extend_from_slice(bytes);
+			}
+			tee.parsed += bytes.len();
+		},
+		None => screen.feed(bytes),
+	}
+}
+
+/// A terminal's [`Parsed`] as its owner holds it (see the
+/// [module docs](self)).
+pub(super) struct Lease {
+	/// The state, shared with the background job.
+	state: Arc<Mutex<Parsed>>,
+	/// The lock the owner holds, from its first access until its turn ends.
+	held:  OnceCell<ArcMutexGuard<RawMutex, Parsed>>,
+	/// The job parsing in the background, once there is one.
+	#[cfg(not(target_arch = "wasm32"))]
+	job:   Option<Arc<Job>>,
+}
+
+impl Lease {
+	/// The state of a terminal showing `screen`, parsed on its owner's
+	/// thread.
+	pub(super) fn new(screen: Screen) -> Self {
+		let parsed =
+			Parsed { screen, backlog: Vec::new(), parsed: 0, blobs: VecDeque::new(), fresh: false };
+		Self {
+			state: Arc::new(Mutex::new(parsed)),
+			held: OnceCell::new(),
+			#[cfg(not(target_arch = "wasm32"))]
+			job: None,
+		}
+	}
+
+	/// The screen, locked for the rest of the owner's turn.
+	pub(super) fn screen(&self) -> &Screen {
+		&self.get().screen
+	}
+
+	/// [`Lease::screen`], to change.
+	pub(super) fn screen_mut(&mut self) -> &mut Screen {
+		&mut self.get_mut().screen
+	}
+
+	/// The state, locked for the rest of the owner's turn.
+	fn get(&self) -> &Parsed {
+		self.held.get_or_init(|| self.lock())
+	}
+
+	/// [`Lease::get`], to change.
+	fn get_mut(&mut self) -> &mut Parsed {
+		if self.held.get().is_none() {
+			let guard = self.lock();
+			let _ = self.held.set(guard);
+		}
+		self.held.get_mut().expect("the lease was just taken")
+	}
+
+	/// Locks the state for the owner; a job parsing it lets go after its
+	/// chunk.
+	fn lock(&self) -> ArcMutexGuard<RawMutex, Parsed> {
+		if let Some(guard) = self.state.try_lock_arc() {
+			return guard;
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(job) = &self.job {
+			job.waits.store(true, Ordering::Relaxed);
+			let guard = self.state.lock_arc();
+			job.waits.store(false, Ordering::Relaxed);
+			return guard;
+		}
+		self.state.lock_arc()
+	}
+
+	/// Whether output waits to be parsed: past the last pump's budget, or a
+	/// background job parses, waits for the owner's turn to end or has yet
+	/// to start on output pushed.
+	pub(super) fn backlogged(&self) -> bool {
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(job) = &self.job {
+			// The inbox too: a job going idle looks there after it says so.
+			return job.phase.load(Ordering::Acquire) != IDLE || job.inbox.pending();
+		}
+		self.get().backlogged()
+	}
+
+	/// A remote terminal's pump: what the background job parsed since the
+	/// last one, or else `inbox`'s output parsed here within
+	/// [`PARSE_BUDGET`], copied to `tee` when given. True when the screen
+	/// changed.
+	pub(super) fn pump(&mut self, inbox: &Inbox, tee: Option<&mut Tee>) -> bool {
+		#[cfg(not(target_arch = "wasm32"))]
+		if self.job.is_some() {
+			return std::mem::take(&mut self.get_mut().fresh);
+		}
+		let state = self.get_mut();
+		state.take(inbox);
+		let deadline = Instant::now() + PARSE_BUDGET;
+		state.parse(PARSE_CHUNK, || Instant::now() >= deadline, tee)
+	}
+
+	/// Ends the owner's turn: a job that parked while the owner held the
+	/// state parses on. Nothing without a job, whose owner keeps the lock.
+	pub(super) fn release(&mut self) {
+		#[cfg(not(target_arch = "wasm32"))]
+		if let Some(job) = &self.job {
+			drop(self.held.take());
+			// Pairs with the fence in `Job::park`: either the job sees the
+			// state unlocked or this sees the job parked.
+			fence(Ordering::SeqCst);
+			job.resume();
+		}
+	}
+
+	/// Hands parsing to a [`Job`] fed by `inbox`, waking the owner with
+	/// `wake`, and starts it on what `inbox` holds already. Nothing when a
+	/// job parses already.
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(super) fn parse_in_background(&mut self, inbox: &Inbox, wake: Wake) {
+		if self.job.is_some() {
+			return;
+		}
+		let job = Arc::new(Job {
+			state: Arc::clone(&self.state),
+			inbox: inbox.clone(),
+			phase: AtomicU8::new(IDLE),
+			waits: AtomicBool::new(false),
+			told: AtomicBool::new(false),
+			wake,
+		});
+		*inbox.job.lock() = Arc::downgrade(&job);
+		self.job = Some(Arc::clone(&job));
+		self.release();
+		job.kick();
+	}
+}
+
+/// A [`Job`] neither queued nor parsing: output pushed starts it.
+#[cfg(not(target_arch = "wasm32"))]
+const IDLE: u8 = 0;
+/// A [`Job`] queued on the pool or parsing.
+#[cfg(not(target_arch = "wasm32"))]
+const RUNNING: u8 = 1;
+/// A [`Job`] waiting for the owner's turn to end ([`Lease::release`]).
+#[cfg(not(target_arch = "wasm32"))]
+const PARKED: u8 = 2;
+
+/// Parses a remote terminal's output on the user pool between its owner's
+/// turns (see the [module docs](self)). At most one runs per terminal.
+///
+/// The owner hears of a busy period (output pushed until all of it is
+/// parsed) twice: once it starts, after which the owner pumps every frame
+/// while [`Lease::backlogged`] says so, and once it ends. Waking it for
+/// every slice parsed would only have it take the state from the job
+/// more often than it draws.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct Job {
+	/// The state the owner leases.
+	state: Arc<Mutex<Parsed>>,
+	/// Where the output arrives.
+	inbox: Inbox,
+	/// [`IDLE`], [`RUNNING`] or [`PARKED`].
+	phase: AtomicU8,
+	/// The owner waits for the state: the job lets go after its chunk.
+	waits: AtomicBool,
+	/// The owner was woken in this busy period.
+	told:  AtomicBool,
+	/// Wakes the owner.
+	wake:  Wake,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Job {
+	/// Output arrived: starts the job, unless it runs already (it takes the
+	/// output before it stops) or waits for the owner's turn to end.
+	pub(super) fn kick(self: &Arc<Self>) {
+		if self
+			.phase
+			.compare_exchange(IDLE, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+			.is_ok()
+		{
+			self.spawn();
+		}
+	}
+
+	/// The owner's turn ended: a parked job parses on.
+	fn resume(self: &Arc<Self>) {
+		if self
+			.phase
+			.compare_exchange(PARKED, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+			.is_ok()
+		{
+			tracing::trace!("pty job resumed");
+			self.spawn();
+		}
+	}
+
+	/// Queues the job on the user pool.
+	fn spawn(self: &Arc<Self>) {
+		let job = Arc::clone(self);
+		stencil_thread::pool(Qos::User).spawn(move || job.run());
+	}
+
+	/// Parses until the inbox is empty or the owner holds the state.
+	fn run(&self) {
+		loop {
+			// An owner waiting for the state gets it before this job again.
+			let state = if self.waits.load(Ordering::Acquire) {
+				None
+			} else {
+				self.state.try_lock()
+			};
+			let Some(mut state) = state else {
+				if self.park() {
+					return;
+				}
+				continue;
+			};
+			state.take(&self.inbox);
+			let deadline = Instant::now() + JOB_SLICE;
+			let stop = || self.waits.load(Ordering::Relaxed) || Instant::now() >= deadline;
+			let parsed = state.parse(JOB_CHUNK, stop, None);
+			state.fresh |= parsed;
+			let more = state.backlogged();
+			// A waiting owner takes the state before this job can again.
+			MutexGuard::unlock_fair(state);
+			if parsed {
+				self.tell();
+			}
+			if more {
+				continue;
+			}
+			self.phase.store(IDLE, Ordering::SeqCst);
+			// Output pushed after the take found the job running: it goes
+			// on, unless that push's kick started it again already.
+			if !self.inbox.pending()
+				|| self
+					.phase
+					.compare_exchange(IDLE, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+					.is_err()
+			{
+				// The busy period is over: the owner draws where it ended.
+				if self.told.swap(false, Ordering::AcqRel) {
+					self.wake.wake();
+				}
+				return;
+			}
+		}
+	}
+
+	/// The owner holds the state or waits for it: leaves the job to the end
+	/// of its turn ([`Lease::release`]), waking it; false when the owner let
+	/// go meanwhile and the job runs on.
+	fn park(&self) -> bool {
+		self.phase.store(PARKED, Ordering::SeqCst);
+		// Pairs with the fence in `Lease::release`.
+		fence(Ordering::SeqCst);
+		if self.state.is_locked() || self.waits.load(Ordering::Acquire) {
+			tracing::trace!("pty job parked");
+			self.tell();
+			return true;
+		}
+		// Released before the job parked; unless the release saw it parked
+		// and started it again, it runs on here.
+		self
+			.phase
+			.compare_exchange(PARKED, RUNNING, Ordering::SeqCst, Ordering::SeqCst)
+			.is_err()
+	}
+
+	/// Wakes the owner, unless it heard of this busy period already.
+	fn tell(&self) {
+		if !self.told.swap(true, Ordering::AcqRel) {
+			self.wake.wake();
+		}
+	}
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use std::time::Duration;
+
+	use stencil_thread::{Builder, Qos, Wake};
+	use web_time::Instant;
+
+	use crate::{
+		Screen,
+		pty::{Inbox, Silent, Terminal},
+	};
+
+	/// A flood parsed in the background while its owner keeps taking the
+	/// screen and letting it go ends as the flood parsed in one go: however
+	/// the job's parks and resumes fall between the owner's turns, no
+	/// output is lost or parsed twice, and the owner always hears of it.
+	#[test]
+	fn background_parse_survives_owner_turns() {
+		let flood: String = (0..20_000).map(|n| format!("line {n}\r\n")).collect();
+		let mut whole = Screen::new(40, 10);
+		whole.feed(flood.as_bytes());
+		let inbox = Inbox::new();
+		let mut term = Terminal::remote(Screen::new(40, 10), Box::new(Silent), &inbox);
+		let (tx, woken) = flume::bounded(1);
+		term.parse_in_background(Wake::Channel(tx));
+		let feeder = inbox.clone();
+		let pusher = Builder::new("test-pusher", Qos::User)
+			.spawn(move || {
+				for chunk in flood.as_bytes().chunks(997) {
+					feeder.push(chunk);
+				}
+			})
+			.expect("the pusher starts");
+		let deadline = Instant::now() + Duration::from_secs(30);
+		loop {
+			let _ = woken.recv_timeout(Duration::from_millis(2));
+			term.pump();
+			let done = pusher.is_finished() && !term.backlogged();
+			// The owner's turn: it looks at the screen, then lets go.
+			assert!(Instant::now() < deadline, "{}", term.screen().scrollback_text());
+			term.release();
+			if done {
+				break;
+			}
+		}
+		assert_eq!(term.screen().scrollback_text(), whole.scrollback_text());
+	}
+}

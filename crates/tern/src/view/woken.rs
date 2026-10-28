@@ -128,9 +128,14 @@ impl Woken {
 		self.bits.fetch_or(source.bit(), Ordering::Release);
 	}
 
-	/// Signals a batch whose producers were already marked.
+	/// Signals a batch whose producers were already marked; nothing when
+	/// none was (output that panes parsing in the background take, whose
+	/// jobs wake the window themselves), as an unmarked refresh polls every
+	/// producer.
 	pub(crate) fn wake(&self) {
-		self.base.wake();
+		if self.bits.load(Ordering::Acquire) != 0 {
+			self.base.wake();
+		}
 	}
 
 	/// Takes pending producers without erasing wakes arriving during the drain.
