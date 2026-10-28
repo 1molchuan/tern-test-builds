@@ -451,10 +451,11 @@ pub fn for_string(font: &CTFont, text: &str) -> CFRetained<CTFont> {
 }
 
 /// Tables that only carry glyph images or outlines; shaping never needs them
-/// and some (sbix, CFF) are tens of megabytes for system fallback fonts.
-const HEAVY_TABLES: [&[u8; 4]; 12] = [
+/// and some (sbix, CFF, `PingFang`'s `hvgl`) are tens of megabytes for system
+/// fallback fonts.
+const HEAVY_TABLES: [&[u8; 4]; 13] = [
 	b"glyf", b"loca", b"CFF ", b"CFF2", b"sbix", b"CBDT", b"CBLC", b"EBDT", b"EBLC", b"SVG ",
-	b"COLR", b"CPAL",
+	b"COLR", b"CPAL", b"hvgl",
 ];
 
 /// Tables a glyph reader without CoreText draws glyphs from (resvg: outlines,
@@ -494,7 +495,12 @@ pub fn sfnt_from_tables(font: &CTFont, which: Tables) -> Vec<u8> {
 	}
 	tables.sort_unstable_by_key(|table| table.0);
 	let count = tables.len();
-	let mut out = Vec::new();
+	// Allocated once at its final size: grown table by table, a buffer
+	// doubles past a large table and keeps the spare half.
+	let size = tables
+		.iter()
+		.fold(12 + 16 * count, |size, (_, data)| size + data.len().next_multiple_of(4));
+	let mut out = Vec::with_capacity(size);
 	let mut search = 1usize;
 	let mut selector = 0u16;
 	while search * 2 <= count {
@@ -757,5 +763,25 @@ impl FontFuncs for AdvanceFuncs<'_> {
 			}
 			(advance.width as f32 * 65536.0) as i32
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A CJK fallback face holds only the tables shaping reads, in a buffer
+	/// of exactly their size: `PingFang`'s `hvgl` outlines (56 MiB on recent
+	/// macOS) stay with CoreText, which draws its glyphs.
+	#[test]
+	fn fallback_faces_copy_what_shaping_reads_into_a_fitted_buffer() {
+		let Some(font) = family_font("PingFang SC", 400.0, false) else {
+			return;
+		};
+		let data = sfnt_from_tables(&font, Tables::Shaping);
+		assert_eq!(data.len(), data.capacity(), "no spare half kept");
+		let face = skrifa::FontRef::new(&data).expect("the copy parses");
+		assert!(face.table_data(Tag::new(b"hvgl")).is_none());
+		assert!(face.table_data(Tag::new(b"cmap")).is_some());
 	}
 }
