@@ -22,6 +22,7 @@
 - [Extending Carly](guides/carly.md)
 - [Routing Opens and Links](guides/routing.md)
 - [Chrome and Styling](guides/chrome.md)
+- [Custom Themes](guides/themes.md)
 - [Layout and Workspaces](guides/layout.md)
 - [Files, Processes, and Storage](guides/io.md)
 - [Debugging](guides/debugging.md)

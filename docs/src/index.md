@@ -55,6 +55,8 @@ quitting. The window half sees and changes one window. See
   every class, attribute and variable a sheet can use.
 - **Script Tern:** [scripts](scripts/index.md) drive a window or a headless
   run command by command, from opening panes to screenshots.
+- **Recolor Tern:** a [custom theme](guides/themes.md) is a JSON file in
+  omp's theme format, no plugin needed.
 
 Start with [Getting Started](guides/getting-started.md), then read the
 [example plugins](examples/index.md): each is a complete, realistic plugin.

@@ -426,3 +426,5 @@ tern.command({
 - [Window API](../reference/api-window.md): `TabInfo`, `PaneInfo`,
   `StatusSegment`.
 - [Limits](../reference/limits.md): budgets and the styles size limit.
+- [Custom Themes](themes.md): recolor Tern, its terminal palette included,
+  with a JSON file instead of a plugin.
