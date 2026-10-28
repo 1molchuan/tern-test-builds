@@ -664,6 +664,8 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, s: &Rc<ComboState<A>>, all: bool) {
 		let body = ui.body();
 		ui.append(body, list);
 		s.list.set(Some(list));
+		let st = Rc::clone(s);
+		ui.light_dismiss(list, Some(s.field.root), move |app: &mut A| close_list(app.ui(), &st));
 		list
 	};
 	let suggestions = s.suggestions.borrow();

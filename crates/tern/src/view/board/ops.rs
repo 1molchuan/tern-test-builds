@@ -777,9 +777,9 @@ pub(super) fn click(app: &mut Tern, id: u64, ev: &mut Event) {
 		add_card(app, id, lane, shown);
 	} else if app.ui.closest(t, ".bd-lplus").is_some() {
 		add_card(app, id, lane, 0);
-	} else if app.ui.closest(t, ".bd-lmore").is_some() {
-		let r = app.ui.rect(ev.target);
-		lane_menu(app, id, lane, r.x, r.y + r.h + 4.0);
+	} else if let Some(more) = app.ui.closest(t, ".bd-lmore") {
+		let r = app.ui.rect(more);
+		lane_menu(app, id, lane, Some(more), r.x, r.y + r.h + 4.0);
 	} else if app.ui.closest(t, ".bd-fold").is_some()
 		|| (shown_as(app, id) == View::List
 			&& app.ui.closest(t, ".bd-lh").is_some()
@@ -892,8 +892,18 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 }
 
 /// The menu of lane `lane` at (`x`, `y`): new card, rename, move, done
-/// lane, delete.
-pub(super) fn lane_menu(app: &mut Tern, id: u64, lane: usize, x: f32, y: f32) {
+/// lane, delete. The lane's ⋯ button (`invoker`) toggles it.
+pub(super) fn lane_menu(
+	app: &mut Tern,
+	id: u64,
+	lane: usize,
+	invoker: Option<stencil_ui::NodeId>,
+	x: f32,
+	y: f32,
+) {
+	if invoker.is_some_and(|i| menus::untoggle(app, i)) {
+		return;
+	}
 	let Some(view) = view_mut(app, id) else {
 		return;
 	};
@@ -932,7 +942,14 @@ pub(super) fn lane_menu(app: &mut Tern, id: u64, lane: usize, x: f32, y: f32) {
 		item(BoardChord::DeleteLane, Some(Icon::Trash), true),
 	];
 	app.render();
-	menus::open_at(app, x, y, items);
+	match invoker.filter(|&i| app.ui.contains(i)) {
+		Some(invoker) => {
+			menus::toggle_at(app, invoker, x, y, items);
+		},
+		None => {
+			menus::open_at(app, x, y, items);
+		},
+	}
 }
 
 // ---------------------------------------------------------------- filter
@@ -1156,7 +1173,7 @@ pub(super) fn press_card(app: &mut Tern, id: u64, ev: &mut Event) -> Option<Card
 		{
 			ev.prevent();
 			ev.stop();
-			lane_menu(app, id, lane, ev.x, ev.y);
+			lane_menu(app, id, lane, None, ev.x, ev.y);
 		}
 		return None;
 	}

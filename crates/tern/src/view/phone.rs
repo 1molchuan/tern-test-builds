@@ -726,14 +726,15 @@ fn flash_sub(app: &mut Tern) {
 	}));
 }
 
-/// A press on the title: the tab's menu, under the bar.
+/// A click on the title: the tab's menu under the bar, or closing it.
 fn head_press(app: &mut Tern, ev: &mut Event) {
 	if app.session.tab().is_none() {
 		return;
 	}
 	ev.stop();
-	let r = app.ui.rect(app.phone.bar.head);
-	menus::tab_menu(app, r.x, r.y + r.h + 4.0);
+	let head = app.phone.bar.head;
+	let r = app.ui.rect(head);
+	menus::tab_menu(app, Some(head), r.x, r.y + r.h + 4.0);
 }
 
 // ------------------------------------------------------------------ the drawer

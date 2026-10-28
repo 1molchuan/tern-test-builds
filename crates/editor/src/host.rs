@@ -90,18 +90,19 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// Opens the context menu of `id` at viewport (`x`, `y`).
 	fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
 
-	/// Shows popover menu `items` of `id` with its top-left corner at
-	/// viewport (`x`, `y`): rendered Markdown's block menu and Turn into…, a
-	/// code block's language, the image view's zoom. The app keeps one
-	/// popover open at a time, on screen, closed by a press outside it or
-	/// Esc; it returns the mounted menu (the view tells a press on the
-	/// control that opened it from one that should open it). Hosts without
-	/// popovers ignore it.
+	/// Shows popover menu `items` of `id`, opened from control `invoker`
+	/// (the image view's zoom button), with its top-left corner at viewport
+	/// (`x`, `y`). The app keeps one popover open at a time, on screen,
+	/// closed by input outside it and `invoker` (light dismiss) or Esc;
+	/// asked again for the same `invoker` while its menu shows, it closes
+	/// that menu instead (the control toggles it) and returns `None`, else
+	/// the mounted menu. Hosts without popovers ignore it.
 	fn popup(
 		&mut self,
 		_id: u64,
 		_x: f32,
 		_y: f32,
+		_invoker: stencil_ui::NodeId,
 		_items: Vec<MenuItem<Self>>,
 	) -> Option<MenuHandle> {
 		None

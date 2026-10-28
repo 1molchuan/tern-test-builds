@@ -1994,15 +1994,15 @@ impl View {
 	}
 
 	/// Whether a popover the view draws over the pane is open (a HUD todo
-	/// list's), which Escape or a press outside it closes ([`View::dismiss`]).
+	/// list's), which Escape ([`View::dismiss`]) or input outside it closes.
 	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		kinds::work::popover_open(&self.st.borrow(), ui)
 	}
 
-	/// Closes the open popovers but the one holding `keep` (a press inside
-	/// it), as their own button does; whether any closed.
-	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
-		kinds::work::dismiss(&mut self.st.borrow_mut(), ui, keep)
+	/// Closes the open popovers (Escape), as their own button does; whether
+	/// any closed.
+	pub fn dismiss<A: HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+		kinds::work::dismiss(&mut self.st.borrow_mut(), ui)
 	}
 
 	/// Whether `layer` holds a `prefs` page, which draws as a sheet docked

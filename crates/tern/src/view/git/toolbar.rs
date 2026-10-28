@@ -253,7 +253,7 @@ fn pull_menu(app: &mut Tern, id: u64, ev: &Event) {
 			}
 		})
 		.collect();
-	menus::open_below(app, ev.current, items);
+	menus::toggle_below(app, ev.current, items);
 }
 
 /// Git block `id`'s more actions: fetch, new branch, stash, add remote,
@@ -340,5 +340,5 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 				}),
 		);
 	}
-	menus::open_below(app, ev.current, items);
+	menus::toggle_below(app, ev.current, items);
 }

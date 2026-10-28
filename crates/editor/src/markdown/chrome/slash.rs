@@ -176,9 +176,7 @@ fn matching(query: &str) -> Vec<usize> {
 #[derive(Default)]
 pub(in crate::markdown) struct Slash {
 	/// The open palette.
-	open:  Option<Open>,
-	/// The press-outside listener is on the body.
-	wired: bool,
+	open: Option<Open>,
 }
 
 /// An open palette.
@@ -336,7 +334,6 @@ pub(super) fn follow<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 
 /// Opens the palette for `range` and `query`, or re-filters the open one.
 fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, range: Range<usize>, query: &str) {
-	wire(ed, ui);
 	if let Some(open) = &mut ed.chrome.slash.open {
 		let refilter = open.query != query;
 		open.range = range;
@@ -365,6 +362,27 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, range: Range<usi
 	fill(ui, &mut open);
 	ed.chrome.slash.open = Some(open);
 	put(ed, ui, true);
+	light_dismiss(ui, ed.id, ed.root, pop);
+}
+
+/// Input outside the editor (`root`) and palette `pop` closes the palette
+/// and dismisses the trigger ([`Ui::light_dismiss`]); a press in the
+/// document moves the caret, which the editor answers.
+fn light_dismiss<A: EditorHost>(ui: &mut Ui<A>, id: u64, root: NodeId, pop: NodeId) {
+	ui.light_dismiss(pop, Some(root), move |app: &mut A| {
+		let mut out = Vec::new();
+		let _ = with(app, id, |ed, ui, doc| {
+			if ed.chrome.slash.open.is_none() {
+				return;
+			}
+			close(ed, ui);
+			let hooks = hooks::<A>(id);
+			let esc = KeyPress::new(Key::Escape, stencil_ui::Modifiers::default());
+			ed.editor.key_down(ui, &esc, &mut ed.kit.views(&hooks));
+			ed.drain(ui, doc, &mut out);
+		});
+		report(app, id, out);
+	});
 }
 
 /// Mounts the glass and its list into column `col` of block `id`, with
@@ -744,33 +762,6 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		ev.prevent();
 	}
 	ev.stop();
-}
-
-/// Listens for presses outside the palette once per editor: a press
-/// outside the editor closes it and dismisses the trigger (a press in the
-/// document moves the caret, which the editor answers).
-fn wire<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
-	if ed.chrome.slash.wired {
-		return;
-	}
-	ed.chrome.slash.wired = true;
-	let (id, root) = (ed.id, ed.root);
-	let body = ui.body();
-	ui.on(body, EventKind::PointerDown, move |app: &mut A, ev| {
-		let target = ev.target;
-		let mut out = Vec::new();
-		let _ = with(app, id, |ed, ui, doc| {
-			if ed.chrome.slash.open.is_none() || ui.inclusive_ancestors(target).any(|n| n == root) {
-				return;
-			}
-			close(ed, ui);
-			let hooks = hooks::<A>(id);
-			let esc = KeyPress::new(Key::Escape, stencil_ui::Modifiers::default());
-			ed.editor.key_down(ui, &esc, &mut ed.kit.views(&hooks));
-			ed.drain(ui, doc, &mut out);
-		});
-		report(app, id, out);
-	});
 }
 
 #[cfg(test)]

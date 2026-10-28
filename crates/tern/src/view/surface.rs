@@ -846,12 +846,12 @@ impl Views {
 		self.mounted.iter().any(|m| m.view.popover_open(ui))
 	}
 
-	/// Closes the views' open popovers but the one holding `keep`
-	/// ([`View::dismiss`]); whether any closed.
-	pub fn dismiss<A: stencil_ui::HasUi>(&mut self, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
+	/// Closes the views' open popovers ([`View::dismiss`]); whether any
+	/// closed.
+	pub fn dismiss<A: stencil_ui::HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
 		let mut closed = false;
 		for m in &mut self.mounted {
-			closed |= m.view.dismiss(ui, keep);
+			closed |= m.view.dismiss(ui);
 		}
 		closed
 	}
@@ -1203,19 +1203,6 @@ pub fn hide(views: &mut Views, term: &mut Terminal) {
 	term.respond(|s| s.surface_event(&json!({"ev": "visible", "sf": sf, "visible": false})));
 }
 
-/// A press at `target` closes the surface popovers (a todo list's) it falls
-/// outside of, in every pane.
-pub fn press_outside(app: &mut Tern, target: NodeId) {
-	let Tern { ui, stage, .. } = app;
-	let mut closed = false;
-	for views in stage.all_surfaces_mut() {
-		closed |= views.dismiss(ui, Some(target));
-	}
-	if closed {
-		app.render();
-	}
-}
-
 /// Whether the focused pane shows a surface popover, which Escape closes
 /// ([`escape`]) rather than reaching the program.
 pub fn popover_open(app: &Tern) -> bool {
@@ -1234,7 +1221,7 @@ pub fn escape(app: &mut Tern) -> bool {
 	let Tern { ui, stage, .. } = app;
 	let closed = stage
 		.surfaces_mut(id)
-		.is_some_and(|(_, views)| views.dismiss(ui, None));
+		.is_some_and(|(_, views)| views.dismiss(ui));
 	if closed {
 		app.render();
 	}

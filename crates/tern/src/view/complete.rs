@@ -31,13 +31,13 @@
 //! it Tab moves.
 //!
 //! Hover selects (not while a candidate shows in the line), a click
-//! accepts, the wheel scrolls, a press outside dismisses. Every reply
+//! accepts, the wheel scrolls, input outside dismisses. Every reply
 //! carries `q`, the word as the user left it (the request's prefix and
 //! what they typed), so dismissing never loses typing. The popover closes
 //! without a reply when the shell moves on (a command starts or finishes,
 //! or its widget stops waiting, `cmp;end`), the pane's program ends or the
 //! pane closes, or a new request replaces it; it dismisses (replying, so
-//! the shell unblocks) when focus leaves the pane or the window. A press
+//! the shell unblocks) when focus leaves the pane or the window. Input
 //! outside or focus leaving keeps a candidate shown in the line (it is
 //! picked).
 //!
@@ -215,16 +215,9 @@ pub fn sync(app: &mut Tern) {
 	}
 }
 
-/// A press outside the popover leaves it ([`leave`]).
-pub fn press_outside(app: &mut Tern, target: NodeId) {
-	let root = app.complete.root;
-	if is_open(app) && target != root && !app.ui.ancestors(target).any(|a| a == root) {
-		leave(app);
-	}
-}
-
-/// Closes as the user turns elsewhere: a candidate shown in the line stays
-/// there (picked), else nothing was picked.
+/// Closes as the user turns elsewhere (input outside the popover, focus
+/// leaving): a candidate shown in the line stays there (picked), else
+/// nothing was picked.
 fn leave(app: &mut Tern) {
 	match &app.complete.open {
 		Some(o) if o.shown => {
@@ -237,7 +230,8 @@ fn leave(app: &mut Tern) {
 }
 
 /// Shows `request` from pane `pane`'s shell, replacing an open popover (its
-/// widget asked again, so it waits no more).
+/// widget asked again, so it waits no more). Input outside it leaves it
+/// ([`leave`]).
 fn open(app: &mut Tern, pane: u64, request: Request) {
 	let c = &app.complete;
 	let (root, prefix, input) = (c.root, c.prefix, c.input);
@@ -246,6 +240,7 @@ fn open(app: &mut Tern, pane: u64, request: Request) {
 	ui.set_input_value(input, "");
 	ui.set_style(root, "");
 	ui.remove_attr(root, "hidden");
+	ui.light_dismiss(root, None, leave);
 	app.complete.open =
 		Some(Open { pane, request, hits: Vec::new(), rows: Vec::new(), sel: 0, shown: false });
 	render(app);

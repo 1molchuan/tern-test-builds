@@ -846,8 +846,7 @@ fn select<T: Copy + PartialEq + 'static>(
 				})
 			})
 			.collect();
-		let r = app.ui.rect(ev.current);
-		menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+		menus::toggle_below(app, ev.current, items);
 	});
 }
 

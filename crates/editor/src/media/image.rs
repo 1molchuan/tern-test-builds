@@ -344,7 +344,7 @@ impl ImageView {
 				</button>
 				<button ref=info_btn class="icon-btn ed-info-btn" title="Info  I" aria-label="Info" aria-expanded="false"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
-					on:click={move |app: &mut A, _| info(app, id)}><i:info/></button>
+					on:click={move |app: &mut A, _| { info(app, id); }}><i:info/></button>
 			</span>
 		);
 		// Until the size is known the image will open fitted.
@@ -1194,7 +1194,7 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			}
 		})
 		.is_some(),
-		Key::Char('i') if plain => with(app, id, |ui, v| v.toggle_info(ui)).is_some(),
+		Key::Char('i') if plain => info(app, id),
 		Key::Escape if plain => with(app, id, |ui, v| v.close_info(ui)).unwrap_or(false),
 		Key::Space if plain => with(app, id, |ui, v| {
 			if !v.space {
@@ -1291,7 +1291,6 @@ fn down<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	let target = ev.current;
 	with(app, id, |ui, v| {
 		ui.focus(v.stage);
-		v.close_info(ui);
 		if v.glance {
 			return;
 		}
@@ -1481,9 +1480,19 @@ fn repeat<A: EditorHost>(app: &mut A, id: u64) {
 	});
 }
 
-/// The `ⓘ` button.
-fn info<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| v.toggle_info(ui));
+/// The `ⓘ` button (and I): opens or closes the metadata popover, which
+/// input outside it and the button closes too ([`Ui::light_dismiss`]).
+/// Whether view `id` is there.
+fn info<A: EditorHost>(app: &mut A, id: u64) -> bool {
+	with(app, id, |ui, v| {
+		v.toggle_info(ui);
+		if let Some(pop) = v.popover {
+			ui.light_dismiss(pop, Some(v.info_btn), move |app: &mut A| {
+				with(app, id, |ui, v| v.close_info(ui));
+			});
+		}
+	})
+	.is_some()
 }
 
 /// The zoom menu under its button: Fit, 100%, Actual pixels, the steps.
@@ -1522,7 +1531,7 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 			.into_iter()
 			.map(|s| item(percent(s), !fit && near(s), Zoom::Percent(s * 100.0))),
 	);
-	app.popup(id, rect.x, rect.y + rect.h + 4.0, items);
+	app.popup(id, rect.x, rect.y + rect.h + 4.0, current, items);
 }
 
 #[cfg(test)]

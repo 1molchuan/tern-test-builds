@@ -5,8 +5,8 @@
 //! reveal, open in the default app and the external editor (for a
 //! repository on this machine, [`here`]), a shell block in the repository
 //! and a remote's web page where web links open. The menus are
-//! Tern's popovers ([`crate::view::menus`]): one is open at a time, and any
-//! press outside it or Escape closes it.
+//! Tern's popovers ([`crate::view::menus`]): one is open at a time, and
+//! input outside it or Escape closes it.
 
 use std::path::{Path, PathBuf};
 
@@ -38,10 +38,17 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Op
 	Some(handle)
 }
 
-/// Opens `items` under `anchor`, left-aligned with it.
-pub fn open_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem<Tern>>) {
+/// Opens `items` under toggle control `anchor`, left-aligned with it, or
+/// closes them on its second click ([`crate::view::menus::toggle_at`]).
+pub fn toggle_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem<Tern>>) {
+	if items.is_empty() {
+		crate::view::menus::close(app);
+		return;
+	}
 	let r = app.ui.rect(anchor);
-	open_at(app, r.x, r.y + r.h + 6.0, items);
+	if let Some(handle) = crate::view::menus::toggle_at(app, anchor, r.x, r.y + r.h + 6.0, items) {
+		app.ui.add_class(handle.root, "gb-menu");
+	}
 }
 
 /// Runs `op` in `origin`'s repository and re-renders.

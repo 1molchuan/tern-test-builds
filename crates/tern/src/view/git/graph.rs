@@ -1548,7 +1548,7 @@ fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, hidden: &[Chip], commit: &
 				}
 			}),
 	);
-	menus::open_at(app, x, y, items);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// Selects git block `id`'s working tree and shows it in the Files pane's

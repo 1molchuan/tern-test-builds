@@ -15,7 +15,9 @@
 //! `:hover` / `:active` / `:focus*` state flags, pointer capture, the cursor
 //! (CSS `cursor`, I-beam over selectable text) and the tooltip to show
 //! (`title`, or an icon-only control's `aria-label`, after the pointer rests;
-//! see [`Tooltip`]). System drag and drop follows HTML5's (`dragenter`,
+//! see [`Tooltip`]). Popups registered with [`Ui::light_dismiss`] close when
+//! a press, scroll or pinch starts outside them, before any handler sees it.
+//! System drag and drop follows HTML5's (`dragenter`,
 //! `dragover`, `dragleave`, `drop`, `dragend`): drops onto the window reach
 //! the element under the pointer that accepts them in `DragOver`
 //! ([`Event::set_drop_operation`], [`InputState::drop_operation`]), and
@@ -79,6 +81,7 @@
 mod assist;
 mod autoscroll;
 mod caret;
+pub(crate) mod dismiss;
 pub(crate) mod dispatch;
 mod drag;
 pub mod edit;
@@ -1736,6 +1739,18 @@ fn handle<A: 'static>(
 		let doc: &mut Document = ui_of(app);
 		pointer::target(doc, hit_test(doc, x, y))
 	};
+	// Input starting at a point first dismisses the popups it falls outside
+	// of ([`Ui::light_dismiss`]); their closing changed the DOM, so it hits
+	// again.
+	let hit_dismissing = |app: &mut A, x: f32, y: f32| {
+		let target = hit(app, x, y);
+		if !dismiss::outside(app, ui_of, |_| target) {
+			return target;
+		}
+		ui_of(app).flush();
+		hit(app, x, y)
+	};
+	let starts = |phase: ScrollPhase| matches!(phase, ScrollPhase::None | ScrollPhase::Began);
 	if matches!(event, InputEvent::PointerDown { .. } | InputEvent::Wheel { .. })
 		&& kinetic::stop(app, ui_of, hit_test)
 	{
@@ -1789,7 +1804,7 @@ fn handle<A: 'static>(
 			}
 		},
 		InputEvent::PointerDown { x, y, button, clicks, pointer, mods } => {
-			let target = hit(app, x, y);
+			let target = hit_dismissing(app, x, y);
 			scroll::end_ticks(ui_of(app), None);
 			if let Some(target) = target {
 				wheel_smooth::cancel_path(ui_of(app), target);
@@ -1813,15 +1828,23 @@ fn handle<A: 'static>(
 		InputEvent::PointerCancel { id } => touch::cancel(app, ui_of, id),
 		InputEvent::PointerLeave => pointer::leave(app, ui_of),
 		InputEvent::Magnify { x, y, scale, phase } => {
-			let target = hit(app, x, y);
+			let target = if starts(phase) {
+				hit_dismissing(app, x, y)
+			} else {
+				hit(app, x, y)
+			};
 			gesture::magnify(app, ui_of, target, [x, y], scale, phase)
 		},
 		InputEvent::Rotate { x, y, degrees, phase } => {
-			let target = hit(app, x, y);
+			let target = if starts(phase) {
+				hit_dismissing(app, x, y)
+			} else {
+				hit(app, x, y)
+			};
 			gesture::rotate(app, ui_of, target, [x, y], degrees, phase)
 		},
 		InputEvent::SmartMagnify { x, y } => {
-			let target = hit(app, x, y);
+			let target = hit_dismissing(app, x, y);
 			gesture::smart_magnify(app, ui_of, target, [x, y])
 		},
 		InputEvent::Swipe { x, y, direction } => {
@@ -1837,6 +1860,12 @@ fn handle<A: 'static>(
 		},
 		InputEvent::Pencil { pencil, phase } => gesture::pencil(app, ui_of, pencil, phase),
 		InputEvent::Wheel { x, y, dx, dy, precise, phase, momentum, mods } => {
+			if momentum == ScrollPhase::None
+				&& starts(phase)
+				&& dismiss::outside(app, ui_of, |app| hit(app, x, y))
+			{
+				ui_of(app).flush();
+			}
 			let scale = ui_of(app).wheel_scale;
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };

@@ -502,7 +502,7 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 		// The document's press handler would close the menu as a press
 		// outside it.
 		ev.stop();
-		menus::tab_menu(app, ev.x, ev.y);
+		menus::tab_menu(app, None, ev.x, ev.y);
 	}
 }
 

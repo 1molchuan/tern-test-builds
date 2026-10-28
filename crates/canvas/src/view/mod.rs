@@ -373,7 +373,6 @@ impl CanvasView {
 			ui.on(s, kind, move |app: &mut A, ev| drag_event(app, key, ev));
 		}
 		let root = r.root;
-		ui.on(root, EventKind::PointerDown, move |app: &mut A, ev| palette::press(app, key, ev));
 		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev| key_event(app, key, ev, true));
 		ui.on(root, EventKind::KeyUp, move |app: &mut A, ev| key_event(app, key, ev, false));
 		ui.on(root, EventKind::Pencil, move |app: &mut A, ev| pencil_event(app, key, ev));
@@ -723,13 +722,6 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			// takes the keys itself.
 			ev.prevent();
 			ev.stop();
-			// The palette's band takes its own presses; touching the canvas
-			// anywhere else puts the palette away.
-			if palette::on_band(&inner, at) {
-				return;
-			}
-			palette::close(ui, &inner);
-			chrome::close_style(ui, &inner);
 			textedit::commit(ui, &inner);
 			ui.focus(inner.surface);
 			ui.set_pointer_capture(inner.surface);

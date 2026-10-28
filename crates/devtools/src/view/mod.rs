@@ -166,7 +166,8 @@ pub struct Devtools {
 	theme:           Option<bool>,
 	/// The core model version last rendered.
 	seen:            u64,
-	/// The open menu: one at a time, closed by a press outside it.
+	/// The open menu: one at a time, closed by input outside it (kit
+	/// [`Menu`] light dismiss).
 	menu:            Option<OpenMenu>,
 }
 
@@ -438,22 +439,6 @@ impl Devtools {
 		let open = self.menu.take().filter(|m| m.handle.is_open(&self.ui))?;
 		open.handle.close(&mut self.ui);
 		Some(open)
-	}
-
-	/// A press on `target` (capture phase, any button) closes the open menu
-	/// when it lands outside the menu and its button. The menu's own
-	/// focus-out misses such presses: a secondary press moves no focus, and
-	/// focus going back where it was when the menu opened (the Elements
-	/// tree under its context menu) leaves the menu open.
-	fn press(&mut self, target: NodeId) {
-		let Some(open) = self.menu.filter(|m| m.handle.is_open(&self.ui)) else {
-			return;
-		};
-		let ui = &self.ui;
-		let within = |n: NodeId| ui.inclusive_ancestors(target).any(|a| a == n);
-		if !within(open.handle.root) && !open.anchor.is_some_and(within) {
-			self.close_menu();
-		}
 	}
 
 	/// Applies the theme setting over the system appearance.
@@ -732,7 +717,6 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 	// target the body, outside the shell.
 	let root = ui.root();
 	ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| dt.key(ev));
-	ui.on_capture(root, EventKind::PointerDown, |dt: &mut Devtools, ev| dt.press(ev.target));
 	let shell = Shell {
 		root: r.root,
 		pick: r.pick,

@@ -8,7 +8,7 @@
 //! in a tab of its own through that block's own command ([`open_block`]).
 //! An icon dragged onto a pane instead opens its block on the side of that
 //! pane the drop overlay shows ([`land`]; the drag is `panedrag`'s). ×, Esc,
-//! a press elsewhere, or (when hovering opened it) the pointer leaving folds
+//! input elsewhere, or (when hovering opened it) the pointer leaving folds
 //! it back. The morph itself is CSS (`styles/layouts.css`, `.tb-add.open`,
 //! `.tb-blocks.open`).
 
@@ -103,12 +103,6 @@ pub fn mount(ui: &mut Ui<Tern>, button: NodeId, strip: NodeId) -> AddStrip {
 		});
 	}
 	ui.on(strip, EventKind::KeyDown, strip_key);
-	let body = ui.body();
-	ui.on(body, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-		if app.tabbar.add.open && !inside(app, ev.target) {
-			close(app);
-		}
-	});
 	AddStrip { button: Some(button), strip: Some(strip), ..AddStrip::default() }
 }
 
@@ -197,14 +191,6 @@ fn stop_timer(app: &mut Tern) {
 	}
 }
 
-/// Whether `node` is + or inside the strip.
-fn inside(app: &Tern, node: NodeId) -> bool {
-	let add = &app.tabbar.add;
-	app.ui
-		.inclusive_ancestors(node)
-		.any(|n| Some(n) == add.button || Some(n) == add.strip)
-}
-
 /// The strip's blocks that can open now.
 fn shown(app: &Tern) -> Vec<NodeId> {
 	let Some(strip) = app.tabbar.add.strip else {
@@ -219,7 +205,8 @@ fn shown(app: &Tern) -> Vec<NodeId> {
 }
 
 /// Stretches the strip out of + (`hovered`: by resting the pointer on it;
-/// `focus`: the first block takes keyboard focus).
+/// `focus`: the first block takes keyboard focus). Input outside it and +
+/// (whose click folds it) folds it.
 fn open(app: &mut Tern, hovered: bool, focus: bool) {
 	stop_timer(app);
 	let (Some(button), Some(strip)) = (app.tabbar.add.button, app.tabbar.add.strip) else {
@@ -235,6 +222,7 @@ fn open(app: &mut Tern, hovered: bool, focus: bool) {
 	app.ui.remove_attr(strip, "inert");
 	app.ui.set_attr(button, "aria-expanded", "true");
 	app.ui.set_attr(button, "title", "Close  Esc");
+	app.ui.light_dismiss(strip, Some(button), close);
 	let add = &mut app.tabbar.add;
 	add.open = true;
 	add.hovered = hovered;

@@ -221,7 +221,7 @@ impl Script {
 					let at = view.lane;
 					let head = view.lanes.get(at).ok_or_else(gone)?.head;
 					let r = app.ui.rect(head);
-					ops::lane_menu(app, id, at, r.x + r.w - 24.0, r.y + r.h);
+					ops::lane_menu(app, id, at, None, r.x + r.w - 24.0, r.y + r.h);
 				} else {
 					let card = view
 						.cursor

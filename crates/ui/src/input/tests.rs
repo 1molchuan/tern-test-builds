@@ -1424,6 +1424,98 @@ fn a_press_keeping_focus_leaves_it_where_a_handler_put_it() {
 	assert_eq!(app.ui.focused(), Some(button));
 }
 
+/// Mounts a light-dismiss popup under `parent` toggled by `invoker`; its
+/// dismissal logs `dismiss NAME` and removes it.
+fn popup(app: &mut App, parent: NodeId, invoker: Option<NodeId>, name: &'static str) -> NodeId {
+	let pop = el(app, parent, Tag::Div);
+	app.ui.light_dismiss(pop, invoker, move |app: &mut App| {
+		app.log.push(format!("dismiss {name}"));
+		app.ui.remove(pop);
+	});
+	pop
+}
+
+#[test]
+fn a_press_outside_dismisses_a_popup_before_any_handler_can_keep_it() {
+	let mut app = app();
+	let body = app.ui.body();
+	let canvas = el(&mut app, body, Tag::Div);
+	let button = el(&mut app, body, Tag::Button);
+	// A drawing surface keeps every press to itself.
+	app.ui
+		.on(canvas, EventKind::PointerDown, |app: &mut App, ev: &mut Event| {
+			ev.prevent();
+			ev.stop();
+			ev.keep_focus();
+			app.log.push("canvas down".into());
+		});
+	let menu = popup(&mut app, body, Some(button), "menu");
+	let item = el(&mut app, menu, Tag::Button);
+
+	send(&mut app, down(1), Some(item));
+	send(&mut app, down(1), Some(button));
+	assert!(app.ui.contains(menu), "presses inside it or on its invoker keep it");
+	assert!(app.log.is_empty());
+	let secondary = InputEvent::PointerDown {
+		x:       1.0,
+		y:       1.0,
+		button:  PointerButton::Secondary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	};
+	send(&mut app, secondary, Some(canvas));
+	assert_eq!(app.log, ["dismiss menu", "canvas down"], "the press still reaches the canvas");
+	assert!(!app.ui.contains(menu));
+}
+
+#[test]
+fn input_inside_a_lower_popup_dismisses_only_those_above_it() {
+	let mut app = app();
+	let body = app.ui.body();
+	let outside = el(&mut app, body, Tag::Div);
+	let panel = popup(&mut app, body, None, "panel");
+	let select = el(&mut app, panel, Tag::Button);
+	let options = popup(&mut app, body, Some(select), "options");
+	let option = el(&mut app, options, Tag::Div);
+
+	send(&mut app, down(1), Some(option));
+	assert!(app.log.is_empty(), "a press in the top popup keeps the one below too");
+	send(&mut app, down(1), Some(panel));
+	assert_eq!(app.log, ["dismiss options"]);
+	assert!(app.ui.contains(panel));
+
+	let options = popup(&mut app, body, Some(select), "options");
+	app.log.clear();
+	send(&mut app, down(1), Some(outside));
+	assert_eq!(app.log, ["dismiss options", "dismiss panel"], "topmost first");
+	assert!(!app.ui.contains(options));
+	send(&mut app, down(1), None);
+	assert_eq!(app.log.len(), 2, "a dismissed popup is no longer registered");
+}
+
+#[test]
+fn only_the_start_of_a_scroll_or_pinch_outside_dismisses() {
+	use ScrollPhase::{Began, Changed, None as Unphased};
+	let mut app = app();
+	let body = app.ui.body();
+	let outside = el(&mut app, body, Tag::Div);
+	let pinch = |phase| InputEvent::Magnify { x: 1.0, y: 1.0, scale: 1.1, phase };
+	for (event, dismisses) in [
+		(pad(0.0, 4.0, Changed, Unphased), false),
+		(pad(0.0, 4.0, Unphased, Began), false),
+		(pinch(Changed), false),
+		(pad(0.0, 4.0, Began, Unphased), true),
+		(wheel(40.0, Unphased, Unphased), true),
+		(pinch(Began), true),
+	] {
+		let menu = popup(&mut app, body, None, "menu");
+		send(&mut app, event.clone(), Some(outside));
+		assert_eq!(app.ui.contains(menu), !dismisses, "{event:?}");
+		app.ui.remove(menu);
+	}
+}
+
 #[test]
 fn tab_moves_focus_in_tree_order() {
 	let mut app = app();

@@ -178,8 +178,7 @@ fn default(app: &mut Tern) {
 			kit::refresh(app);
 			kit::save(app);
 		}));
-		let r = app.ui.rect(ev.current);
-		menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+		menus::toggle_below(app, ev.current, items);
 	});
 	if custom {
 		text(
@@ -640,8 +639,7 @@ fn mcp_list(app: &mut Tern) {
 					})
 				})
 				.collect();
-			let r = app.ui.rect(ev.current);
-			menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+			menus::toggle_below(app, ev.current, items);
 		});
 		let catalog = Rc::clone(&catalog);
 		ui.on(b.agents, EventKind::Click, move |app: &mut Tern, ev: &mut Event| {
@@ -689,8 +687,7 @@ fn mcp_list(app: &mut Tern) {
 					kit::save(app);
 				}));
 			}
-			let r = app.ui.rect(ev.current);
-			menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+			menus::toggle_below(app, ev.current, items);
 		});
 	}
 }

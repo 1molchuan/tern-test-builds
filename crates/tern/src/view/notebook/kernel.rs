@@ -30,7 +30,7 @@ use stencil_notebook::{
 	},
 	python::Interpreter,
 };
-use stencil_ui::Event;
+use stencil_ui::{Event, NodeId};
 use stencil_window::{FileFilter, MessageBox, MessageKind};
 use web_time::Instant;
 
@@ -177,8 +177,9 @@ pub struct Runner {
 	session:         Option<Arc<NotebookSession>>,
 	/// Starts on the host given up on whose answers are still to come.
 	stale:           u32,
-	/// Where the interpreter picker opens once the list arrives.
-	picking:         Option<(f32, f32)>,
+	/// Where the interpreter picker opens once the list arrives, and the
+	/// chip when a click on it asked (the chip toggles the picker).
+	picking:         Option<((f32, f32), Option<NodeId>)>,
 	/// This machine's interpreter listing on a worker.
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	listing:         Option<flume::Receiver<Vec<Interpreter>>>,
@@ -1083,11 +1084,14 @@ fn picker_items(
 	items
 }
 
-/// The kernel chip's menu under it.
+/// The kernel chip's menu under it, or closing it when it shows.
 pub fn chip_menu(app: &mut Tern, id: u64, ev: &Event) {
+	if menus::untoggle(app, ev.current) {
+		return;
+	}
 	app.session.focus(id);
 	let r = app.ui.rect(ev.current);
-	list_interpreters(app, id, (r.x, r.y + r.h + 4.0));
+	list_interpreters(app, id, (r.x, r.y + r.h + 4.0), Some(ev.current));
 }
 
 /// The interpreter picker over block `id`'s chip (the palette's Change
@@ -1097,19 +1101,19 @@ pub fn open_picker(app: &mut Tern, id: u64) {
 		return;
 	};
 	let r = app.ui.rect(chip);
-	list_interpreters(app, id, (r.x, r.y + r.h + 4.0));
+	list_interpreters(app, id, (r.x, r.y + r.h + 4.0), None);
 }
 
 /// Lists the interpreters for block `id`'s folder on its host (on a worker
 /// here, by its daemon elsewhere); the picker opens at `at` when they land
-/// ([`interpreters_found`]).
-fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32)) {
+/// ([`interpreters_found`]), toggled by `chip` when a click on it asked.
+fn list_interpreters(app: &mut Tern, id: u64, at: (f32, f32), chip: Option<NodeId>) {
 	let host = host_of(id);
 	let dir = folder(app, id);
 	let Some(view) = app.stage.notebook_mut(id) else {
 		return;
 	};
-	view.kernel.picking = Some(at);
+	view.kernel.picking = Some((at, chip));
 	if runs_here(host) {
 		#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 		list_here(app, id, dir);
@@ -1150,7 +1154,7 @@ fn list_here(app: &mut Tern, id: u64, dir: PathBuf) {
 /// Opens block `id`'s interpreter picker where it was asked for with the
 /// interpreters its host found (or why none).
 pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter>, String>) {
-	let Some((x, y)) = app
+	let Some(((x, y), chip)) = app
 		.stage
 		.notebook_mut(id)
 		.and_then(|v| v.kernel.picking.take())
@@ -1158,7 +1162,14 @@ pub fn interpreters_found(app: &mut Tern, id: u64, found: Result<Vec<Interpreter
 		return;
 	};
 	let items = picker_items(app, id, found);
-	menus::open_at(app, x, y, items);
+	match chip.filter(|&c| app.ui.contains(c)) {
+		Some(chip) => {
+			menus::toggle_at(app, chip, x, y, items);
+		},
+		None => {
+			menus::open_at(app, x, y, items);
+		},
+	}
 	app.render();
 }
 

@@ -555,7 +555,6 @@ fn clear_sort(app: &mut Tern, id: u64) {
 
 /// The Save Table As menu (DB4S `actionSaveFilterAsPopup`).
 fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
-	let r = app.ui.rect(ev.current);
 	let item = |chord: Chord| MenuItem::new(chord.label()).sub(caps(chord));
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
 	let items = vec![
@@ -568,7 +567,7 @@ fn save_menu(app: &mut Tern, id: u64, ev: &Event) {
 			.disabled(!writable)
 			.on_click(move |app: &mut Tern| ask_view(app, id)),
 	];
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, ev.current, items);
 }
 
 /// Export the filtered, sorted rows (DB4S `exportCsvFilteredTable`).

@@ -258,10 +258,9 @@ pub fn new_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 		.stage
 		.sqlite(id)
 		.is_some_and(|v| v.browse.tab().is_some_and(|t| super::editable(v, t)));
-	let r = app.ui.rect(anchor);
 	let items: Vec<MenuItem<Tern>> = vec![
 		chord_item(id, Chord::NewRecord, Some(Icon::FilePlus), !can),
 		chord_item(id, Chord::InsertValues, Some(Icon::List), !can),
 	];
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, anchor, items);
 }

@@ -739,9 +739,8 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 
 /// The Save results menu under its button.
 fn save_menu(app: &mut Tern, id: u64, ev: &stencil_ui::Event) {
-	let r = app.ui.rect(ev.current);
 	let items = save_items(app, id);
-	crate::view::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	crate::view::menus::toggle_below(app, ev.current, items);
 }
 
 /// Save results' rows: export to CSV, to JSON, save as view.

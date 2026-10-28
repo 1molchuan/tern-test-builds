@@ -139,8 +139,7 @@ pub fn menu(app: &mut Tern, id: u64, chip: NodeId) {
 				.on_click(move |app: &mut Tern| ask::clear_web_data(app, profile.clone(), &label)),
 		);
 	}
-	let r = app.ui.rect(chip);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, chip, items);
 }
 
 /// Moves browser block `id`'s page to `profile`'s store: every window's

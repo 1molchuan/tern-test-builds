@@ -933,11 +933,6 @@ impl Stage {
 		}
 	}
 
-	/// Every pane's surface views.
-	pub fn all_surfaces_mut(&mut self) -> impl Iterator<Item = &mut super::surface::Views> {
-		self.panes.iter_mut().map(|v| &mut v.surfaces)
-	}
-
 	/// Pane `id`'s grid with its surface views, or tmux pane mirror `id`'s
 	/// overlay's.
 	pub fn surfaces_mut(&mut self, id: u64) -> Option<(&mut Grid, &mut super::surface::Views)> {
@@ -1230,7 +1225,6 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// taking focus (a click into a page, which the native view keeps from
 	// the document).
 	ui.on_capture(r.body, EventKind::PointerDown, move |app: &mut Tern, _| {
-		menus::close(app);
 		app.stage.pressed = (app.session.focus_id() != Some(id)).then_some(id);
 		claim(app, id);
 	});

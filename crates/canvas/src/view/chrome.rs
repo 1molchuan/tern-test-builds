@@ -9,13 +9,14 @@
 //! pill moves to the top left, Line, the laser pointer and Insert image
 //! leave the tool bar (for the shapes flyout and the "…" menu) and the
 //! style panel becomes a popover over the tool bar that its Style button
-//! opens (`.cv-narrow`); below [`TINY`] px the Hand tool, the highlighter,
-//! the tool lock and the zoom steps leave too, for the "…" menu
-//! (`.cv-tiny`). The "…" button is marked while the active tool is one
-//! that went into it ([`in_more`]).
+//! toggles and input outside closes (`.cv-narrow`); below [`TINY`] px the
+//! Hand tool, the highlighter, the tool lock and the zoom steps leave too,
+//! for the "…" menu (`.cv-tiny`). The "…" button is marked while the active
+//! tool is one that went into it ([`in_more`]). The menu buttons toggle
+//! their menus.
 
 use stencil_icons::{Icon, IconHandle};
-use stencil_kit::{Menu, MenuItem};
+use stencil_kit::{Menu, MenuHandle, MenuItem};
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{CanvasEvent, CanvasHost, CanvasView, Export, Inner, inner_of, textedit::light_dark};
@@ -154,6 +155,9 @@ pub(super) struct Local {
 	width:      f32,
 	/// The style popover is open (narrow layouts).
 	styling:    bool,
+	/// The last menu a chrome button opened, with that button: its next
+	/// click closes the menu instead of opening another.
+	menu:       Option<(NodeId, MenuHandle)>,
 }
 
 /// The facts the chrome shows.
@@ -714,15 +718,39 @@ fn set_target<A: CanvasHost>(app: &mut A, key: u64, target: Target) {
 	}
 }
 
-/// Opens or closes the style popover (narrow layouts).
+/// Opens or closes the style popover (narrow layouts); input outside it and
+/// the Style button closes it ([`Ui::light_dismiss`]).
 fn toggle_style<A: CanvasHost>(app: &mut A, key: u64) {
-	if let Some(inner) = inner_of(app, key) {
-		{
-			let mut st = inner.state.borrow_mut();
-			let panel = shown(&st.editor, &st.chrome).panel;
-			st.chrome.styling = panel && !st.chrome.styling;
-		}
-		sync(app.ui(), &inner);
+	let Some(inner) = inner_of(app, key) else {
+		return;
+	};
+	let styling = {
+		let mut st = inner.state.borrow_mut();
+		let panel = shown(&st.editor, &st.chrome).panel;
+		st.chrome.styling = panel && !st.chrome.styling;
+		st.chrome.styling
+	};
+	let ui = app.ui();
+	sync(ui, &inner);
+	if styling && let Some(chrome) = &inner.chrome {
+		ui.light_dismiss(chrome.style.root, Some(chrome.styler), move |app: &mut A| {
+			if let Some(inner) = inner_of(app, key) {
+				close_style(app.ui(), &inner);
+			}
+		});
+	}
+}
+
+/// Closes the menu `invoker` opened, when it is still open (the second click
+/// on a menu button); whether it did.
+fn close_menu<A: 'static>(ui: &mut Ui<A>, inner: &Inner, invoker: NodeId) -> bool {
+	let last = inner.state.borrow_mut().chrome.menu.take();
+	match last {
+		Some((by, menu)) if by == invoker && menu.is_open(ui) => {
+			menu.close(ui);
+			true
+		},
+		_ => false,
 	}
 }
 
@@ -787,6 +815,9 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		(st.editor.tool(), st.chrome.layout)
 	};
 	let button = chrome.shapes.0;
+	if close_menu(app.ui(), &inner, button) {
+		return;
+	}
 	// Narrow tool bars leave Line to the flyout, with the point tools.
 	let line: &[(Tool, Icon, &str)] = if layout.narrow() {
 		&[(Tool::Line, Icon::Line, "Line")]
@@ -828,7 +859,9 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		.label("Shapes")
 		.class("cv-menu")
 		.items(items)
+		.invoker(button)
 		.open(ui, at.x, bar_top);
+	inner.state.borrow_mut().chrome.menu = Some((button, handle));
 	// Above the whole bar (not just the button), or below the button when
 	// the view has no room above.
 	ui.rect(handle.root);
@@ -847,6 +880,12 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let Some(inner) = inner_of(app, key) else {
 		return;
 	};
+	let Some(chrome) = &inner.chrome else {
+		return;
+	};
+	if close_menu(app.ui(), &inner, chrome.more) {
+		return;
+	}
 	let (meta, locked, layout, tool) = {
 		let st = inner.state.borrow();
 		(*st.editor.doc().meta(), st.editor.tool_locked(), st.chrome.layout, st.editor.tool())
@@ -920,17 +959,17 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 				}),
 		);
 	}
-	let Some(chrome) = &inner.chrome else {
-		return;
-	};
-	// Under (or over) the whole pill, clear of its rim, not just the button.
+	// Under (or over) the whole pill, clear of its rim, but toggled by the
+	// button alone.
 	let ui = app.ui();
 	let pill = ui.parent(chrome.more).unwrap_or(chrome.more);
-	Menu::default()
+	let handle = Menu::default()
 		.label("Canvas")
 		.class("cv-menu")
 		.items(items)
+		.invoker(chrome.more)
 		.open_below(ui, pill);
+	inner.state.borrow_mut().chrome.menu = Some((chrome.more, handle));
 }
 
 /// Opens the start (or end) head picker.
@@ -941,6 +980,10 @@ fn heads_menu<A: CanvasHost>(app: &mut A, key: u64, end: bool) {
 	let Some(chrome) = &inner.chrome else {
 		return;
 	};
+	let anchor = chrome.style.heads.1[usize::from(end)];
+	if close_menu(app.ui(), &inner, anchor) {
+		return;
+	}
 	let heads = inner.state.borrow().editor.inspect().heads;
 	let current = heads.map(|h| if end { h.end } else { h.start });
 	let items = HEADS.iter().map(|&(head, name)| {
@@ -956,12 +999,12 @@ fn heads_menu<A: CanvasHost>(app: &mut A, key: u64, end: bool) {
 				CanvasView::set_style(app, key, edit);
 			})
 	});
-	let anchor = chrome.style.heads.1[usize::from(end)];
-	Menu::default()
+	let handle = Menu::default()
 		.label(if end { "End head" } else { "Start head" })
 		.class("cv-menu")
 		.items(items)
 		.open_below(app.ui(), anchor);
+	inner.state.borrow_mut().chrome.menu = Some((anchor, handle));
 }
 
 /// A text glyph for `head` at the start (or end) of a line.

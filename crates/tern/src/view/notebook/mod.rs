@@ -1274,8 +1274,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	app.session.focus(id);
 	let items = more_items(app, id);
-	let r = app.ui.rect(ev.current);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, ev.current, items);
 }
 
 /// A press anywhere in block `id`: the secondary button off the outputs'

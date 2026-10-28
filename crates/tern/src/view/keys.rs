@@ -624,22 +624,15 @@ pub fn apply(app: &mut Tern) {
 	}
 }
 
-/// Puts the keymap in effect and installs the document-level key and press
-/// handlers.
+/// Puts the keymap in effect and installs the document-level key handlers
+/// and the press listener ending a modifier tap.
 pub fn install(app: &mut Tern) {
 	apply(app);
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::KeyDown, keydown);
 	app.ui.on(body, EventKind::KeyUp, keyup);
-	app.ui.on(body, EventKind::PointerDown, pointerdown);
 	app.ui.on_capture(body, EventKind::KeyDown, interrupt);
 	app.ui.on_capture(body, EventKind::PointerDown, interrupt);
-	// Before the grid takes the press: a surface popover closes on a press
-	// anywhere outside it.
-	app.ui
-		.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-			super::surface::press_outside(app, ev.target);
-		});
 	app.ui.on_capture(body, EventKind::KeyDown, follow_numbers);
 	app.ui.on_capture(body, EventKind::KeyUp, follow_numbers);
 }
@@ -663,28 +656,6 @@ fn interrupt(app: &mut Tern, ev: &mut Event) {
 		Some(press) => app.taps.interrupt(&press),
 		None => app.taps = Taps::default(),
 	}
-}
-
-/// Closes the open menu or rename field on a press outside it. A target
-/// gone by now was re-rendered by its own handler (a sidebar row that just
-/// opened a menu), which already decided what stays open.
-fn pointerdown(app: &mut Tern, ev: &mut Event) {
-	if !app.ui.contains(ev.target) {
-		return;
-	}
-	let outside = |app: &Tern, root: Option<NodeId>| {
-		root.is_some_and(|r| {
-			app.ui.contains(r) && ev.target != r && !app.ui.ancestors(ev.target).any(|a| a == r)
-		})
-	};
-	if outside(app, app.menus.root()) {
-		menus::close(app);
-		super::stage::focus_grid(app);
-	}
-	super::inbox::press_outside(app, ev.target);
-	super::quicklook::press_outside(app, ev.target);
-	super::complete::press_outside(app, ev.target);
-	super::crumbs::press_outside(app, ev.target);
 }
 
 /// Android navigation, not a key for the focused program. Transients keep

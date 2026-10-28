@@ -1831,7 +1831,6 @@ fn row_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 
 /// The update interval menu under the button `ev` pressed.
 fn speed_menu(app: &mut Tern, ev: &Event) {
-	let r = app.ui.rect(ev.current);
 	let items = INTERVALS
 		.iter()
 		.enumerate()
@@ -1847,7 +1846,7 @@ fn speed_menu(app: &mut Tern, ev: &Event) {
 			item
 		})
 		.collect();
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, ev.current, items);
 }
 
 /// Pauses or resumes sampling.

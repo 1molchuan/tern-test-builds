@@ -118,7 +118,8 @@ pub const RECENT_MAX: usize = COLUMNS;
 ///
 /// Keys: arrows move between swatches (rows keep the column), ⏎/Space
 /// choose, Tab reaches the hex field (⏎ there applies a valid color), Esc
-/// closes. Focus leaving it closes it.
+/// closes. Input outside it and its anchor ([`Ui::light_dismiss`]) or focus
+/// leaving it closes it.
 pub struct ColorPicker<A: 'static> {
 	/// The current color.
 	value:    Option<String>,
@@ -130,11 +131,21 @@ pub struct ColorPicker<A: 'static> {
 	on_pick:  Option<OnPick<A>>,
 	/// Called when it closed without a choice.
 	on_close: Option<OnClose<A>>,
+	/// The control it opened under ([`ColorPicker::open_below`]), whose
+	/// own toggle closes it.
+	invoker:  Option<NodeId>,
 }
 
 impl<A: 'static> Default for ColorPicker<A> {
 	fn default() -> Self {
-		Self { value: None, none: None, recent: Vec::new(), on_pick: None, on_close: None }
+		Self {
+			value:    None,
+			none:     None,
+			recent:   Vec::new(),
+			on_pick:  None,
+			on_close: None,
+			invoker:  None,
+		}
 	}
 }
 
@@ -168,8 +179,8 @@ impl<A: 'static> ColorPicker<A> {
 		self
 	}
 
-	/// Sets the callback run when it closed without a pick (Esc, a press
-	/// elsewhere).
+	/// Sets the callback run when it closed without a pick (Esc, input or
+	/// focus elsewhere).
 	#[must_use]
 	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
 		self.on_close = Some(Rc::new(f));
@@ -252,6 +263,7 @@ impl<A: HasUi> ColorPicker<A> {
 	/// the current color's swatch (else the first).
 	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> ColorPickerHandle {
 		let restore = ui.focused();
+		let invoker = self.invoker;
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "pop");
 		ui.add_class(root, "cp");
@@ -409,18 +421,25 @@ impl<A: HasUi> ColorPicker<A> {
 			}
 		});
 		let s = Rc::clone(&shared);
+		ui.light_dismiss(root, invoker, move |app: &mut A| finish(app, &s, Outcome::Cancelled));
+		// Focus moving elsewhere without a press (Tab out) closes it too;
+		// focus going back where it was or to the anchor is its own closing
+		// or the anchor's toggle.
+		let s = Rc::clone(&shared);
 		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
 			let ui = app.ui();
 			if !ui.contains(root) {
 				return;
 			}
-			let to = ui.focused();
-			if to.is_some_and(|f| f == root || ui.ancestors(f).any(|a| a == root))
-				|| (to.is_some() && to == restore)
-			{
-				return;
+			let stays = ui.focused().is_some_and(|to| {
+				Some(to) == restore
+					|| ui
+						.inclusive_ancestors(to)
+						.any(|a| a == root || Some(a) == invoker)
+			});
+			if !stays {
+				finish(app, &s, Outcome::Cancelled);
 			}
-			finish(app, &s, Outcome::Cancelled);
 		});
 		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
 		ui.focus(focus.unwrap_or_else(|| {
@@ -435,7 +454,8 @@ impl<A: HasUi> ColorPicker<A> {
 
 	/// Opens the picker under `anchor` (above it without room), kept in the
 	/// viewport.
-	pub fn open_below(self, ui: &mut Ui<A>, anchor: NodeId) -> ColorPickerHandle {
+	pub fn open_below(mut self, ui: &mut Ui<A>, anchor: NodeId) -> ColorPickerHandle {
+		self.invoker = Some(anchor);
 		let r = ui.rect(anchor);
 		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
 		ui.rect(handle.root);

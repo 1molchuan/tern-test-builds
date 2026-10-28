@@ -11,7 +11,7 @@
 //! pane) · mono detail, then a repeat count and, outside headless runs, how
 //! long ago. ↑↓ (j/k) select, ↵ jumps to the pane (switching tab and
 //! session, which clears its entries), ⌫ dismisses one, ⌘⌫ clears all, Esc
-//! or a press outside closes it. Nothing is modal: the terminal keeps
+//! or input outside it closes it. Nothing is modal: the terminal keeps
 //! running underneath and the popover follows the log while open.
 //!
 //! What calls for you arrives as a banner first ([`super::banners`]); the
@@ -229,7 +229,8 @@ pub fn toggle(app: &mut Tern) {
 }
 
 /// Opens the popover on the newest entry, under the badge of the current
-/// layout, with the keyboard in the list.
+/// layout, with the keyboard in the list. Input outside it and its badge
+/// (whose click toggles it) closes it.
 pub fn open(app: &mut Tern) {
 	menus::close(app);
 	palette::close(app);
@@ -244,6 +245,8 @@ pub fn open(app: &mut Tern) {
 	app.inbox.sel = 0;
 	app.inbox.shown = None;
 	app.ui.remove_attr(root, "hidden");
+	let badge = badge_button(app);
+	app.ui.light_dismiss(root, badge, close);
 	sync(app);
 	app.ui.focus(list);
 }
@@ -266,18 +269,6 @@ fn shut(app: &mut Tern, back: Option<NodeId>) {
 	app.ui.blur();
 	app.render();
 	stage::return_focus(app, back);
-}
-
-/// Closes the popover on a press outside it and its badge (from the
-/// document's press handler).
-pub fn press_outside(app: &mut Tern, target: NodeId) {
-	if !app.inbox.open {
-		return;
-	}
-	let inside = |node: NodeId| node == target || app.ui.ancestors(target).any(|a| a == node);
-	if !inside(app.inbox.root) && !app.inbox.bar.is_some_and(|b| inside(b.button)) {
-		close(app);
-	}
 }
 
 /// Syncs the badge's count and, while open, the list and placement.

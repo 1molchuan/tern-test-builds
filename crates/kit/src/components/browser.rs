@@ -743,6 +743,9 @@ impl BrowserView {
 			);
 		}
 		let open = !queries.is_empty();
+		if open && self.predicted.is_empty() {
+			ui.light_dismiss(list, Some(self.field), move |app: &mut A| unlist(app, id));
+		}
 		ui.set_attr(list, "hidden", !open);
 		ui.set_attr(self.field, "aria-expanded", if open { "true" } else { "false" });
 		self.predicted = queries;

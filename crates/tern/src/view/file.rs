@@ -4309,8 +4309,15 @@ impl EditorHost for Tern {
 		menu(self, id, x, y, &at);
 	}
 
-	fn popup(&mut self, _id: u64, x: f32, y: f32, items: Vec<MenuItem<Self>>) -> Option<MenuHandle> {
-		Some(super::menus::open_at(self, x, y, items))
+	fn popup(
+		&mut self,
+		_id: u64,
+		x: f32,
+		y: f32,
+		invoker: NodeId,
+		items: Vec<MenuItem<Self>>,
+	) -> Option<MenuHandle> {
+		super::menus::toggle_at(self, invoker, x, y, items)
 	}
 
 	fn crumb(&mut self, id: u64, at: Crumb, crumb: NodeId) {

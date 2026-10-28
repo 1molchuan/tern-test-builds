@@ -779,6 +779,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: b
 	let mut menu = Menu::default()
 		.label("Turn into")
 		.class("mde-turn")
+		.invoker(button)
 		.items(items)
 		.on_close(move |app: &mut A| {
 			let _ = with(app, id, |ed, ui, _| close_menu(ed, ui));

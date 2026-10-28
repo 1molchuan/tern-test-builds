@@ -11,7 +11,8 @@
 //! - `hud`: `div.sf-checklist.hud[.open] > button.sf-ck-pill > svg.sf-ring +
 //!   span.t (the active item) + span.n` over a glass `div.sf-ck-pop` holding
 //!   the `full` list; a click opens or closes the popover and tells the program
-//!   (`activate`, item `hud`). The pill stays between draws: a new active item
+//!   (`activate`, item `hud`), as input outside the checklist closing it does
+//!   ([`Ui::light_dismiss`]). The pill stays between draws: a new active item
 //!   swaps in where the CSS asks (`--sf-swap`, `view::swap_text`), the count
 //!   changes as text (so a CSS text effect can roll it) and the ring's fill
 //!   moves on by its transition.
@@ -280,10 +281,11 @@ fn draw_checklist<A: HasUi>(
 				let ring = ring(ui, pill, done, total);
 				let t = el(ui, pill, Tag::Span, "t");
 				let n = el(ui, pill, Tag::Span, "n");
-				let key = id.to_owned();
+				let (key, pop_rc) = (id.to_owned(), std::rc::Rc::clone(rc));
 				on(ui, rc, pill, move |st, ui| {
 					flip_open(st, ui, &key);
 					st.event(serde_json::json!({ "ev": "activate", "id": key, "item": "hud" }));
+					light_dismiss(st, ui, &pop_rc, root, &key);
 				});
 				let pill = Pill { el: pill, ring, t, n };
 				m.state::<Checklist>().pill = Some(pill);
@@ -446,23 +448,55 @@ fn open_pop<A: 'static>(ui: &Ui<A>, m: &Mounted) -> Option<NodeId> {
 	})
 }
 
+/// Light-dismisses HUD checklist `id`'s popover when it is open: input
+/// outside the checklist (`root`, its pill included) closes it as a click
+/// on the pill does.
+fn light_dismiss<A: HasUi>(
+	st: &State,
+	ui: &mut Ui<A>,
+	rc: &std::rc::Rc<std::cell::RefCell<State>>,
+	root: NodeId,
+	id: &str,
+) {
+	let seen: &Ui<A> = ui;
+	if st
+		.nodes
+		.get(id)
+		.is_none_or(|m| open_pop(seen, m).is_none())
+	{
+		return;
+	}
+	let (rc, id) = (std::rc::Rc::clone(rc), id.to_owned());
+	ui.light_dismiss(root, None, move |app: &mut A| {
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return;
+		};
+		let ui = app.ui();
+		let seen: &Ui<A> = ui;
+		if st
+			.nodes
+			.get(&id)
+			.is_some_and(|m| open_pop(seen, m).is_some())
+		{
+			flip_open(&mut st, ui, &id);
+			st.event(serde_json::json!({ "ev": "activate", "id": id, "item": "hud" }));
+		}
+	});
+}
+
 /// Whether a HUD checklist's popover is open.
 pub fn popover_open<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 	st.nodes.values().any(|m| open_pop(ui, m).is_some())
 }
 
-/// Closes every open HUD popover but the one whose checklist holds `keep`
-/// (a press on its pill or inside it), as a click on the pill does; whether
-/// any closed.
-pub fn dismiss<A: HasUi>(st: &mut State, ui: &mut Ui<A>, keep: Option<NodeId>) -> bool {
+/// Closes every open HUD popover (Escape), as a click on its pill does;
+/// whether any closed.
+pub fn dismiss<A: HasUi>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	let seen: &Ui<A> = ui;
 	let open: Vec<String> = st
 		.nodes
 		.iter()
-		.filter(|(_, m)| {
-			open_pop(seen, m).is_some()
-				&& keep.is_none_or(|k| k != m.el && !seen.ancestors(k).any(|a| a == m.el))
-		})
+		.filter(|(_, m)| open_pop(seen, m).is_some())
 		.map(|(id, _)| id.clone())
 		.collect();
 	for id in &open {

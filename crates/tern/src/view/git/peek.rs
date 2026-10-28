@@ -7,7 +7,7 @@
 
 use stencil_git::model::{RefKind, RefLabel};
 use stencil_icons::Icon;
-use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
+use stencil_ui::{NodeId, css::Property as P, ui};
 
 use super::{avatar, fmt};
 use crate::view::Tern;
@@ -24,24 +24,11 @@ pub struct PeekView {
 	pop: Option<NodeId>,
 }
 
-/// Closes the open peek on any press outside it.
-pub fn mount(app: &mut Tern) {
-	let body = app.ui.body();
-	app.ui
-		.on(body, EventKind::PointerDown, |app: &mut Tern, ev: &mut Event| {
-			let Some(pop) = root(app) else {
-				return;
-			};
-			let inside = ev.target == pop || app.ui.ancestors(ev.target).any(|a| a == pop);
-			if !inside {
-				close(app);
-			}
-		});
-}
-
 /// Opens the peek for commit `commit` of git block `id` under `row`, its
-/// left edge near viewport `x`; replaces any open peek or menu. False when
-/// the commit is not loaded.
+/// left edge near viewport `x`; false when the commit is not loaded.
+///
+/// Replaces any open peek or menu. Input outside it closes it
+/// ([`stencil_ui::Ui::light_dismiss`]).
 pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool {
 	let _span = tracing::trace_span!("git_peek", id).entered();
 	let Some(c) =
@@ -89,6 +76,9 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 	avatar::mount(app, r.av, &c.author, &c.email, "lg");
 	place(app, r.root, row, x);
 	app.git.peek.pop = Some(r.root);
+	app.ui.light_dismiss(r.root, None, |app: &mut Tern| {
+		close(app);
+	});
 	true
 }
 
@@ -153,7 +143,7 @@ pub fn close(app: &mut Tern) -> bool {
 	}
 }
 
-/// The open peek (for outside-press checks).
+/// The open peek.
 pub const fn root(app: &Tern) -> Option<NodeId> {
 	app.git.peek.pop
 }

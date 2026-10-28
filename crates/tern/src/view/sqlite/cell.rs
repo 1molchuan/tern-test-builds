@@ -1382,9 +1382,8 @@ fn cell_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 
 /// The ⋯ menu under its button.
 fn more(app: &mut Tern, id: u64, ev: &Event) {
-	let r = app.ui.rect(ev.current);
 	let items = cell_items(app, id);
-	crate::view::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	crate::view::menus::toggle_below(app, ev.current, items);
 }
 
 /// Focuses the editor of the current mode.

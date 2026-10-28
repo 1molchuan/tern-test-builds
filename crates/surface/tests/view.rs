@@ -6810,10 +6810,18 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	assert!(p.y >= 7.5, "the popover stays in the pane: {p:?}");
 	assert!(p.y + p.h <= b.y, "it opens over its pill: {p:?} {b:?}");
 	pane.events();
-	// A press inside it keeps it; Escape or a press elsewhere closes it, as
-	// its pill does.
-	assert!(!pane.view.dismiss(&mut pane.app.ui, Some(pop)));
-	assert!(pane.view.dismiss(&mut pane.app.ui, Some(pane.host)));
+	// A press inside it keeps it; a press elsewhere closes it, as its pill
+	// does.
+	// Clear of its rounded corners, which hit nothing.
+	let inside = (p.x + p.w / 2.0, p.y + 2.0);
+	pane.press(inside, 1);
+	pane.release(inside);
+	pane.sync();
+	assert!(pane.view.popover_open(&pane.app.ui), "a press inside keeps it");
+	let h = pane.app.ui.rect(pane.host);
+	let outside = (h.x + h.w - 2.0, h.y + 2.0);
+	pane.press(outside, 1);
+	pane.release(outside);
 	pane.sync();
 	assert!(!pane.view.popover_open(&pane.app.ui));
 	assert!(
@@ -6829,5 +6837,10 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 			.any(|e| e["ev"] == "activate" && e["id"] == "todo" && e["item"] == "hud"),
 		"{events:?}"
 	);
-	assert!(!pane.view.dismiss(&mut pane.app.ui, None), "nothing left open");
+	// Escape closes it too.
+	pane.click(pill);
+	pane.sync();
+	assert!(pane.view.popover_open(&pane.app.ui));
+	assert!(pane.view.dismiss(&mut pane.app.ui));
+	assert!(!pane.view.dismiss(&mut pane.app.ui), "nothing left open");
 }

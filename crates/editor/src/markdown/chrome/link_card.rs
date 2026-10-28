@@ -7,7 +7,8 @@
 //! the bubble bar's Link ([`open`]) and the card's Edit show it as a
 //! field: ⏎ links the whole link (or the selection) to what was typed, an
 //! empty field unlinks, Esc cancels. Open asks the host to open the
-//! target; Copy puts it on the clipboard.
+//! target; Copy puts it on the clipboard. Input outside the card closes it
+//! ([`Ui::light_dismiss`]).
 
 use stencil_markdown::edit::{
 	Cx, MarkAttrs, MarkType, Selection,
@@ -254,6 +255,9 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, ed
 		}
 	}
 	ui.on(pop, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
+	ui.light_dismiss(pop, None, move |app: &mut A| {
+		let _ = with(app, id, |ed, ui, _| close(ed, ui));
+	});
 	let input = card.input;
 	ed.chrome.card.card = Some(card);
 	ed.chrome.card.away = None;
@@ -377,21 +381,13 @@ pub(super) fn key<A: EditorHost>(
 	false
 }
 
-/// A press in the document: one outside the card closes it; one on the
-/// card (not its controls) is the card's.
-pub(super) fn press<A: EditorHost>(
-	ed: &mut MarkdownEditor,
-	ui: &mut Ui<A>,
-	target: NodeId,
-) -> bool {
-	let Some(pop) = ed.chrome.card.pop() else {
-		return false;
-	};
-	if inside(ui, target, pop) {
-		return true;
-	}
-	close(ed, ui);
-	false
+/// A press in the document: one on the card (not its controls) is the
+/// card's.
+pub(super) fn press<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, target: NodeId) -> bool {
+	ed.chrome
+		.card
+		.pop()
+		.is_some_and(|pop| inside(ui, target, pop))
 }
 
 /// The scroller scrolled: a hovered card hides, a field follows the text.

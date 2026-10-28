@@ -1141,8 +1141,7 @@ fn display_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	if items.is_empty() {
 		items.push(MenuItem::new("Waiting for the host's displays…"));
 	}
-	let r = app.ui.rect(anchor);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// The pane menu's screen items for block `id`: fit or actual size,

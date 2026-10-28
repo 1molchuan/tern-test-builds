@@ -15,10 +15,11 @@
 //! in a web view (headless: the page's card).
 //!
 //! ⏎ or the header's Open opens the target as ⌘-click would (⌥: beside,
-//! or a URL in a browser block); Esc, a press outside or opening closes
-//! the card. The card holds keyboard focus while open (Tab cycles its Open
-//! button and text); a click in its text
-//! selects for copying. Its view and page are hosted under [`BLOCK`].
+//! or a URL in a browser block); Esc, input outside it
+//! ([`stencil_ui::Ui::light_dismiss`]) or opening closes the card. The card
+//! holds keyboard focus while open (Tab cycles its Open button and text); a
+//! click in its text selects for copying. Its view and page are hosted
+//! under [`BLOCK`].
 
 use stencil_editor::{
 	DocMut, Document, EditorMut, Failure, FileMeta, FileView, Kind, Load, OpenTarget, Status,
@@ -257,7 +258,13 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			load(app, n, file);
 		},
 	}
-	app.ui.focus(r.root);
+	let root = r.root;
+	app.ui.light_dismiss(root, None, move |app: &mut Tern| {
+		if app.quicklook.pop.as_ref().is_some_and(|p| p.root == root) {
+			close(app);
+		}
+	});
+	app.ui.focus(root);
 	app.render();
 	true
 }
@@ -562,16 +569,6 @@ pub fn action(app: &mut Tern, what: stencil_editor::FileAction) {
 			app.system.open_path(&file.path);
 		},
 		_ => {},
-	}
-}
-
-/// A press anywhere: outside the card, it closes.
-pub fn press_outside(app: &mut Tern, target: NodeId) {
-	let Some(root) = app.quicklook.pop.as_ref().map(|p| p.root) else {
-		return;
-	};
-	if target != root && !app.ui.ancestors(target).any(|a| a == root) {
-		close(app);
 	}
 }
 

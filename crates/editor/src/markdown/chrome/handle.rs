@@ -1157,7 +1157,8 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 
 /// Opens `menu` beside the grip inside the pane: below it when it fits,
 /// else on the side with more room, its height capped to that room (its
-/// rows scroll inside its glass).
+/// rows scroll inside its glass). The grip toggles it (its press closes
+/// an open one), so it is the menu's invoker.
 fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, menu: Menu<A>) {
 	if let Some(open) = ed.chrome.handle.menu.take() {
 		open.close(ui);
@@ -1166,6 +1167,7 @@ fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, m
 	let anchor = paint::client_rect(ui, els.grip);
 	let menu = menu
 		.class("mde-block-menu")
+		.invoker(els.grip)
 		.open(ui, anchor.x, anchor.bottom());
 	ui.flush();
 	let root = menu.root();

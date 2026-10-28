@@ -673,7 +673,7 @@ impl DockHandle {
 
 /// Asks for the context menu of mark `id` at the pointer.
 fn menu<A: HasUi>(app: &mut A, calls: &Calls<A>, id: &str, ev: &mut Event) {
-	// Stopped: the app's "press outside closes menus" must not see it.
+	// Stopped: the press is the menu's, nothing above acts on it.
 	ev.prevent();
 	ev.stop();
 	if let Some(f) = &calls.menu {

@@ -1719,6 +1719,8 @@ pub struct Ui<A: 'static> {
 	/// Item builders of closure-driven virtual containers
 	/// ([`Ui::set_items`]).
 	pub(crate) items: FxHashMap<NodeId, crate::items::Items<A>>,
+	/// The open light-dismiss popups ([`Ui::light_dismiss`]).
+	pub(crate) popups: crate::input::dismiss::Popups<A>,
 }
 
 impl<A: 'static> Default for Ui<A> {
@@ -1738,6 +1740,7 @@ impl<A: 'static> Ui<A> {
 			callbacks:          crate::callbacks::Callbacks::default(),
 			snapshot_callbacks: crate::snapshot::SnapshotCallbacks::default(),
 			items:              FxHashMap::default(),
+			popups:             crate::input::dismiss::Popups::default(),
 		}
 	}
 

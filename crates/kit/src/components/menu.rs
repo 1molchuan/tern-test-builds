@@ -11,6 +11,10 @@
 //! slider, swatches). The pointer selects what it rests on; a submenu opens
 //! after the pointer rests on its item for [`SUBMENU_DELAY_MS`]; a control
 //! row under the pointer or focus takes the highlight away.
+//!
+//! A press, scroll or pinch outside the menu and its invoker closes it
+//! ([`Ui::light_dismiss`]), whatever handles that input, as does focus
+//! moving out of it.
 
 use std::{
 	cell::{Cell, RefCell},
@@ -215,7 +219,7 @@ pub struct Menu<A: 'static> {
 	/// Rows in order.
 	items:    Vec<MenuItem<A>>,
 	/// Called whenever the menu closes itself (a click inside it, a chosen
-	/// item, Esc).
+	/// item, Esc, input or focus outside it).
 	on_close: Option<Callback<A>>,
 	/// Extra classes on the `.pop`.
 	class:    Option<String>,
@@ -223,11 +227,20 @@ pub struct Menu<A: 'static> {
 	label:    Option<String>,
 	/// The row highlighted when it opens.
 	select:   Option<usize>,
+	/// The control toggling the menu ([`Menu::invoker`]).
+	invoker:  Option<NodeId>,
 }
 
 impl<A: 'static> Default for Menu<A> {
 	fn default() -> Self {
-		Self { items: Vec::new(), on_close: None, class: None, label: None, select: None }
+		Self {
+			items:    Vec::new(),
+			on_close: None,
+			class:    None,
+			label:    None,
+			select:   None,
+			invoker:  None,
+		}
 	}
 }
 
@@ -343,7 +356,7 @@ impl<A: HasUi> Menu<A> {
 	}
 
 	/// Sets the callback run after the menu closed itself (a click inside
-	/// it, a chosen item, Esc).
+	/// it, a chosen item, Esc, input or focus outside it).
 	#[must_use]
 	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
 		self.on_close = Some(Rc::new(f));
@@ -374,14 +387,26 @@ impl<A: HasUi> Menu<A> {
 		self
 	}
 
+	/// Names the control that toggles the menu (a toolbar button opening it
+	/// with [`Menu::open`]; [`Menu::open_below`] takes its anchor): pressing
+	/// it, or focus moving to it, leaves the closing to its own toggle
+	/// instead of closing the menu for it to reopen.
+	#[must_use]
+	pub const fn invoker(mut self, node: NodeId) -> Self {
+		self.invoker = Some(node);
+		self
+	}
+
 	/// Mounts the menu under `<body>` with its top-left corner at viewport
 	/// (`x`, `y`) px (whatever `zoom` the app's sheets give `.pop`) and
 	/// focuses it. Pressing an item keeps the document
 	/// selection; any click inside stops propagation, runs the clicked
 	/// item's action and closes the menu (except on a submenu's, title's or
-	/// disabled item).
+	/// disabled item). Input outside it and its [`Menu::invoker`] closes it
+	/// ([`Ui::light_dismiss`]).
 	pub fn open(self, ui: &mut Ui<A>, x: f32, y: f32) -> MenuHandle {
 		let restore = ui.focused();
+		let invoker = self.invoker;
 		let root = ui.create(Tag::Div);
 		let handle = MenuHandle { root, restore };
 		ui.add_class(root, "pop");
@@ -408,21 +433,26 @@ impl<A: HasUi> Menu<A> {
 			ev.stop();
 			close_all(app, &t);
 		});
-		// Focus leaving the menu (a press elsewhere) closes it. A press on
-		// the control that opened it (focus going back to it) leaves the
-		// closing to that control's own toggle.
+		let t = Rc::clone(&top);
+		ui.light_dismiss(root, invoker, move |app: &mut A| close_all(app, &t));
+		// Focus moving elsewhere without a press (Tab out, a shortcut
+		// focusing a pane) closes it too. Focus going back to where it was
+		// or to the invoker is the menu's own closing or the invoker's
+		// toggle.
 		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
 			let ui = app.ui();
 			if !ui.contains(root) {
 				return;
 			}
-			let to = ui.focused();
-			if to.is_some_and(|f| f == root || ui.ancestors(f).any(|a| a == root))
-				|| (to.is_some() && to == restore)
-			{
-				return;
+			let stays = ui.focused().is_some_and(|to| {
+				Some(to) == restore
+					|| ui
+						.inclusive_ancestors(to)
+						.any(|a| a == root || Some(a) == invoker)
+			});
+			if !stays {
+				close_all(app, &top);
 			}
-			close_all(app, &top);
 		});
 		ui.focus(root);
 		if let Some(i) = select {
@@ -436,7 +466,8 @@ impl<A: HasUi> Menu<A> {
 	/// a toolbar button does. The menu is at least as wide as the anchor.
 	/// A menu without submenus that fits neither below nor above scrolls
 	/// on the roomier side (`.pop.scroll`), clear of the anchor.
-	pub fn open_below(self, ui: &mut Ui<A>, anchor: NodeId) -> MenuHandle {
+	pub fn open_below(mut self, ui: &mut Ui<A>, anchor: NodeId) -> MenuHandle {
+		self.invoker.get_or_insert(anchor);
 		let r = ui.rect(anchor);
 		// Submenus sit beside their level, inside its box: a scrolling level
 		// would clip them.
@@ -958,7 +989,9 @@ fn close_all<A: HasUi>(app: &mut A, top: &Top<A>) {
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
-	use stencil_ui::{HasUi, InputEvent, Key, Modifiers, NodeId, Tag, Ui};
+	use stencil_ui::{
+		Event, EventKind, HasUi, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, Ui,
+	};
 
 	use super::{Menu, MenuHandle, MenuItem, step};
 
@@ -1176,6 +1209,45 @@ mod tests {
 		assert!(!handle.is_open(&app.ui));
 		assert_eq!(*app.log.borrow(), ["closed"]);
 		assert_eq!(app.ui.focused(), Some(opener));
+	}
+
+	#[test]
+	fn a_press_on_a_surface_keeping_it_closes_the_menu_opened_from_there() {
+		let mut app = App { ui: Ui::new(), log: Rc::default() };
+		crate::install(&mut app.ui);
+		app.ui.set_viewport(800.0, 600.0, 1.0);
+		// A canvas: focused when the menu opened, it keeps every press to
+		// itself and takes focus back.
+		let body = app.ui.body();
+		let canvas = app.ui.create(Tag::Div);
+		app.ui.append(body, canvas);
+		app.ui.set_attr(canvas, "tabindex", "0");
+		app.ui
+			.set_style(canvas, "position:fixed;left:400px;top:300px;width:100px;height:100px");
+		app.ui
+			.on(canvas, EventKind::PointerDown, move |app: &mut App, ev: &mut Event| {
+				ev.prevent();
+				ev.stop();
+				app.ui.focus(canvas);
+			});
+		app.ui.focus(canvas);
+		let log = Rc::clone(&app.log);
+		let handle = rows(2, "Copy")
+			.on_close(move |_: &mut App| log.borrow_mut().push("closed".into()))
+			.open(&mut app.ui, 10.0, 10.0);
+		app.ui.update(0.0);
+		let down = InputEvent::PointerDown {
+			x:       450.0,
+			y:       350.0,
+			button:  PointerButton::Primary,
+			clicks:  1,
+			pointer: Pointer::MOUSE,
+			mods:    Modifiers::default(),
+		};
+		Ui::handle_input(&mut app, |app| &mut app.ui, down);
+		assert!(!handle.is_open(&app.ui));
+		assert_eq!(*app.log.borrow(), ["closed"]);
+		assert_eq!(app.ui.focused(), Some(canvas));
 	}
 
 	/// Opens a menu with a submenu at (100, 50) under `zoom`, then its

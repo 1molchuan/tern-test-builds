@@ -5,8 +5,8 @@
 //!
 //! The menu is clipped glass placed inside the pane with its own scroller:
 //! ↑↓ move the highlight without wrapping, Home/End go to the ends, ⏎
-//! chooses, Esc (or a press outside) closes; the pointer highlights the row
-//! it moves over.
+//! chooses, Esc (or input outside it and its chip's head, a scroll of the
+//! document) closes; the pointer highlights the row it moves over.
 
 use std::sync::Arc;
 
@@ -76,8 +76,8 @@ const fn label(lang: &str) -> &str {
 	if lang.is_empty() { "Plain text" } else { lang }
 }
 
-/// A press in the document: on a code block's chip it opens (or closes)
-/// the menu; on the menu it is the menu's; elsewhere the menu closes.
+/// A press in the document: on a code block's chip it opens the menu, or
+/// closes it when it is that block's; on the menu it is the menu's.
 pub(super) fn press<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
@@ -87,9 +87,8 @@ pub(super) fn press<A: EditorHost>(
 		if inside(ui, target, m.pop) {
 			return true;
 		}
-		let was = m.pos;
-		close(ed, ui);
-		if chip_block(ed, ui, target) == Some(was) {
+		if chip_block(ed, ui, target) == Some(m.pos) {
+			close(ed, ui);
 			return true;
 		}
 	}
@@ -133,7 +132,9 @@ pub(super) fn hover<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 	}
 }
 
-/// Opens the menu of the code block at `pos` under `chip`.
+/// Opens the menu of the code block at `pos` under `chip`. Input outside
+/// it and the block's head (whose press toggles it) closes it
+/// ([`Ui::light_dismiss`]).
 pub(in crate::markdown) fn open<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
@@ -176,6 +177,10 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 		rows.push(row);
 	}
 	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, ev));
+	let head = ui.closest(chip, ".code-head").unwrap_or(chip);
+	ui.light_dismiss(r.root, Some(head), move |app: &mut A| {
+		let _ = with(app, id, |ed, ui, _| close(ed, ui));
+	});
 	ed.chrome.language = Some(Menu { pop: r.root, rows, langs, index, pos });
 	ui.flush();
 	let under = paint::client_rect(ui, chip);

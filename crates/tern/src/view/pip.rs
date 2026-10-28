@@ -2349,10 +2349,9 @@ pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
 	let secondary =
 		ev.button == PointerButton::Secondary || (cfg!(target_os = "macos") && ev.mods.ctrl);
 	ev.stop();
-	menus::close(app);
 	if secondary {
 		ev.prevent();
-		pip_menu(app, id, ev.x, ev.y);
+		pip_menu(app, id, None, ev.x, ev.y);
 		return;
 	}
 	if ev.button != PointerButton::Primary {
@@ -3325,8 +3324,9 @@ pub fn tick(app: &mut Tern) -> bool {
 // ------------------------------------------------------------ menu
 
 /// `PiP` `id`'s menu: focus, return to split, dock, corners, owner, the
-/// block's own items, close.
-pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
+/// block's own items, close; opened from toggle control `invoker` when
+/// one opened it (its grip).
+pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32) {
 	let Some(p) = app.session.pip(id).cloned() else {
 		return;
 	};
@@ -3417,7 +3417,14 @@ pub fn pip_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			super::guard::close(app, super::guard::Target::Pane(id));
 		}),
 	));
-	menus::open_at(app, x, y, items);
+	match invoker {
+		Some(invoker) => {
+			menus::toggle_at(app, invoker, x, y, items);
+		},
+		None => {
+			menus::open_at(app, x, y, items);
+		},
+	}
 }
 
 // ------------------------------------------------------------ state
@@ -3716,7 +3723,7 @@ impl Script {
 					.pane_root(id)
 					.map(|n| app.ui.rect(n))
 					.ok_or_else(missing)?;
-				pip_menu(app, id, r.x + r.w / 2.0, r.y + 12.0);
+				pip_menu(app, id, None, r.x + r.w / 2.0, r.y + 12.0);
 			},
 		}
 		Ok(Settle::After(SCRIPT_MS))

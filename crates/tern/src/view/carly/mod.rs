@@ -28,10 +28,11 @@
 //!
 //! Esc anywhere in her, the corner's ×, or ⌘ twice again closes her (the
 //! voice stops; a turn under way goes on and its answer comes back as a
-//! toast); a press outside closes her when she is idle. A press on her card
-//! keeps the keys with her. ↵ asks (the field empties) with the attachments
-//! whose tokens the field holds ([`attach`]: what a paste of files, an image
-//! or a long text becomes), ↵ on an empty field is a click on the microphone,
+//! toast); input outside her ([`dismissed`]) closes her when she is idle or
+//! only peeking. A press on her card keeps the keys with her. ↵ asks (the
+//! field empties) with the attachments whose tokens the field holds
+//! ([`attach`]: what a paste of files, an image or a long text becomes), ↵
+//! on an empty field is a click on the microphone,
 //! ↑/↓ walk the questions asked, `/new` starts a new conversation, a click on
 //! the glyph or the spinner's stop stops her mid-turn (as omp does when it
 //! stops answering for a while).
@@ -441,22 +442,30 @@ pub fn mount(app: &mut Tern) {
 		link_t: r.link_t,
 		take:   r.take,
 	};
-	ui.on_capture(body, EventKind::PointerDown, |app: &mut Tern, ev| {
-		if !app.carly.open {
-			return;
-		}
-		if app.ui.closest(ev.target, "#carly").is_some() {
-			if app.carly.peek {
-				app.carly.peek = false;
-				app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
-				open(app);
-			}
-		} else if app.ui.closest(ev.target, ".pop").is_some() {
-			// A menu over her (a link's) leaves her open.
-		} else if app.carly.peek || !working(app) {
-			close(app);
+	// Before whatever in her takes the press: a press on her while she
+	// peeks gives her the keys.
+	ui.on_capture(r.root, EventKind::PointerDown, |app: &mut Tern, _| {
+		if app.carly.open && app.carly.peek {
+			app.carly.peek = false;
+			app.carly.peek_epoch = app.carly.peek_epoch.wrapping_add(1);
+			open(app);
 		}
 	});
+}
+
+/// Input outside Carly (and the menus opened over her, a link's) closes her
+/// when she only peeks or is idle; while she works she stays, waiting for
+/// the next.
+fn dismissed(app: &mut Tern) {
+	if !app.carly.open {
+		return;
+	}
+	if app.carly.peek || !working(app) {
+		close(app);
+	} else {
+		let root = app.carly.nodes.root;
+		app.ui.light_dismiss(root, None, dismissed);
+	}
 }
 
 /// Makes the links in Carly's replies under `root` work as a pane's do: a
@@ -723,6 +732,7 @@ fn show(app: &mut Tern) {
 	}
 	c.placeholder = placeholder;
 	app.ui.remove_attr(root, "hidden");
+	app.ui.light_dismiss(root, None, dismissed);
 	sync(app);
 }
 

@@ -3,10 +3,11 @@
 //! up/down) and the foreign key editor (DB4S `ForeignKeyEditorDelegate`:
 //! referenced table, current table first, its column and the clauses).
 //!
-//! Both float over the dialog card next to the control that opened them;
-//! Esc or Cancel closes them without a change, Apply hands the result to
-//! Edit Table ([`super::edit_table::picked`]). In the column lists ↑↓ move
-//! the highlight, ⏎/Space (or a double click) moves the item across, and
+//! Both float over the dialog card next to the control that opened them,
+//! which closes them again; Esc, Cancel or input outside them
+//! ([`super::set_popover`]) closes them without a change, Apply hands the
+//! result to Edit Table ([`super::edit_table::picked`]). In the column lists ↑↓
+//! move the highlight, ⏎/Space (or a double click) moves the item across, and
 //! ⌥↑/⌥↓ reorder the selected columns.
 
 use stencil_icons::Icon;
@@ -26,7 +27,7 @@ pub(super) enum Popover {
 
 impl Popover {
 	/// Its root.
-	const fn root(&self) -> NodeId {
+	pub(super) const fn root(&self) -> NodeId {
 		match self {
 			Self::Items(p) => p.root,
 			Self::Fk(p) => p.root,
@@ -34,7 +35,7 @@ impl Popover {
 	}
 
 	/// What opened it (focus returns there).
-	const fn anchor(&self) -> NodeId {
+	pub(super) const fn anchor(&self) -> NodeId {
 		match self {
 			Self::Items(p) => p.anchor,
 			Self::Fk(p) => p.anchor,

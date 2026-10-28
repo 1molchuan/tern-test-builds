@@ -393,6 +393,13 @@ fn a_narrow_view_condenses_the_chrome_and_pops_the_style_panel_over_the_tools() 
 	app.key(Key::Escape, Modifiers::default());
 	assert!(app.ui.attr(style, "hidden").is_some(), "Esc closes it");
 	assert_eq!(app.view().editor().tool(), Tool::Draw, "and leaves the tool alone");
+	app.click(styler);
+	app.click(styler);
+	assert!(app.ui.attr(style, "hidden").is_some(), "Style toggles it closed");
+	app.click(styler);
+	app.down(300.0, 200.0, PointerButton::Primary, MOUSE);
+	assert!(app.ui.attr(style, "hidden").is_some(), "a press on the canvas closes it");
+	app.up(300.0, 200.0, MOUSE);
 
 	app.resize(400.0);
 	assert!(app.ui.has_class(root, "cv-narrow") && app.ui.has_class(root, "cv-tiny"));
@@ -426,6 +433,33 @@ fn the_more_button_shows_a_tool_that_left_the_bar_is_active() {
 	assert!(!app.ui.has_class(more, "on"));
 	app.resize(400.0);
 	assert!(app.ui.has_class(more, "on"), "tiny: so is the highlighter");
+}
+
+#[test]
+fn input_on_the_canvas_closes_the_object_menu() {
+	let mut app = App::new(boxed(), Options::default());
+	let facts = app.view().editor().menu();
+	let open = |app: &App| !app.ui.query_all(".pop").expect("parses").is_empty();
+	for wheel in [false, true] {
+		CanvasView::open_menu(&mut app, 1, 600.0, 300.0, &facts);
+		assert!(open(&app), "the menu opens");
+		if wheel {
+			app.input(InputEvent::Wheel {
+				x:        500.0,
+				y:        250.0,
+				dx:       0.0,
+				dy:       40.0,
+				precise:  true,
+				phase:    stencil_ui::ScrollPhase::Began,
+				momentum: stencil_ui::ScrollPhase::None,
+				mods:     Modifiers::default(),
+			});
+		} else {
+			app.down(500.0, 250.0, PointerButton::Primary, MOUSE);
+			app.up(500.0, 250.0, MOUSE);
+		}
+		assert!(!open(&app), "scrolling or pressing the canvas closes it (wheel: {wheel})");
+	}
 }
 
 /// The Apple Pencil hovering, not touching.

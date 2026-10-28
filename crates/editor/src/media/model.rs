@@ -609,8 +609,7 @@ impl ModelView {
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, tools: NodeId, id: u64) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="ed-mdl"
-				on:keydown={move |app: &mut A, ev| key(app, id, ev)}
-				on:pointerdown={move |app: &mut A, _| press(app, id)}>
+				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
 				<div ref=stage class="ed-mdl-stage" role="img" aria-label="3D model"/>
 				<div ref=ph class="ed-mdl-ph" aria-hidden="true"><i:cube/></div>
 				<div ref=err class="ed-mdl-err" role="status"/>
@@ -1495,7 +1494,8 @@ impl ModelView {
 		ui.remove_class(self.ph, "on");
 	}
 
-	/// Opens or closes the popover.
+	/// Opens or closes the popover; input outside it and the `ⓘ` button
+	/// closes it too ([`Ui::light_dismiss`]).
 	fn toggle_info<A: EditorHost>(&mut self, ui: &mut Ui<A>) {
 		if let Some(pop) = self.popover.take() {
 			if ui.contains(pop) {
@@ -1554,7 +1554,6 @@ impl ModelView {
 				let li = ui!(ui, v.list =>
 					<li>
 						<button ref=btn class="ed-mdl-vp" aria-pressed="false" title={description.clone()}
-							on:pointerdown={|_app: &mut A, ev| ev.stop()}
 							on:click={move |app: &mut A, _| view_from(app, id, index)}>{description}</button>
 					</li>
 				);
@@ -1640,6 +1639,10 @@ impl ModelView {
 		self.popover = Some(r.root);
 		ui.set_attr(self.info_btn, "aria-expanded", "true");
 		ui.add_class(self.info_btn, "on");
+		let id = self.id;
+		ui.light_dismiss(r.root, Some(self.info_btn), move |app: &mut A| {
+			with(app, id, |ui, v| v.close_info(ui));
+		});
 	}
 
 	/// What did not load, and why: files the parse needed, libraries,
@@ -2012,11 +2015,6 @@ fn key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		ev.prevent();
 		ev.stop();
 	}
-}
-
-/// A press in the view: the popover closes.
-fn press<A: EditorHost>(app: &mut A, id: u64) {
-	with(app, id, |ui, v| v.close_info(ui));
 }
 
 /// The Reset view button: the camera flies home.

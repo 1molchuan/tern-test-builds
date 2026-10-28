@@ -335,11 +335,11 @@ pub fn refocus(ui: &mut Ui<Tern>, region: NodeId, kept: Option<Kept>) {
 ///
 /// The Changes and Refs tabs' hosts are the
 /// Files pane's ([`changes::mount`], [`refs::mount`] run when it mounts),
-/// the dialog and peek overlays here; git context menus are Tern's popover
-/// menus ([`crate::view::menus`]).
+/// the dialog overlay here; the commit peek mounts as it opens
+/// ([`peek::open`]); git context menus are Tern's popover menus
+/// ([`crate::view::menus`]).
 pub fn mount(app: &mut Tern) {
 	dialog::mount(app);
-	peek::mount(app);
 	refdrag::install(app);
 	schedule_poll(app);
 	schedule_auto_fetch(app);

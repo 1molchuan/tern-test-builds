@@ -17,8 +17,10 @@
 //! It opens around the Pencil's hover point, turned (up, down, right, left)
 //! to stay inside the canvas, else shifted, and scaled down in views too
 //! small for it. It stays open while instruments change (as on iPadOS) and
-//! closes when the pen touches the canvas, on a press elsewhere, on Esc (an
-//! open flyout first) and when the canvas loses focus.
+//! closes on input outside it ([`Ui::light_dismiss`]: the pen touching the
+//! canvas, a press, scroll or pinch elsewhere; presses on its band, between
+//! the buttons, are its own), on Esc (an open flyout first) and when the
+//! canvas loses focus.
 
 use std::{f64::consts::PI, rc::Rc};
 
@@ -440,6 +442,16 @@ fn band_painter(center: DVec2, lo: f64, hi: f64, width: f64) -> Painter {
 	})
 }
 
+/// The band's center line as an SVG path (design px): the arc of radius
+/// [`RADIUS`] around `center` from slot angle `lo` to `hi` (degrees
+/// clockwise from up). Stroked [`BAND`] wide with round caps (invisibly) it
+/// covers the band, so presses between the buttons land in the palette.
+fn band_line(center: DVec2, lo: f64, hi: f64) -> String {
+	let (a, b) = (center + dir(lo) * RADIUS, center + dir(hi) * RADIUS);
+	let large = u8::from(hi - lo > 180.0);
+	format!("M{:.2} {:.2}A{RADIUS} {RADIUS} 0 {large} 1 {:.2} {:.2}", a.x, a.y, b.x, b.y)
+}
+
 /// The color ring's painter: a hue wheel around the node's edge in iPadOS's
 /// order (yellow at the top, hue decreasing clockwise: red right, blue at
 /// the bottom, green left), softened as there.
@@ -502,16 +514,34 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 		origin.x,
 		origin.y,
 	);
+	let (first, last) = (arc.angle(0), arc.angle(SLOTS.len() - 1));
+	let (from, to) = (first.min(last), first.max(last));
 	let r = ui!(ui, inner.root =>
 		<div class="cv-pal" role="dialog" aria-label="Pencil palette" style={style}
 			on:keydown={move |app: &mut A, ev| arc_key(app, key, ev)}
 			on:keyup={|app: &mut A, ev| own_space(app, ev)}>
 			<div ref=band class="cv-pal-band" aria-hidden="true"/>
+			<svg class="cv-pal-hit" aria-hidden="true" width={format!("{:.2}", design.x)}
+				height={format!("{:.2}", design.y)}
+				viewBox={format!("0 0 {:.2} {:.2}", design.x, design.y)}
+				on:pointerdown={|_app: &mut A, ev| { ev.prevent(); ev.stop(); }}>
+				<path d={band_line(center, from, to)} fill="none" stroke="transparent"
+					stroke-width={format!("{BAND}")} stroke-linecap="round"/>
+			</svg>
 			<div ref=bar class="cv-pal-arc" role="toolbar" aria-label="Pencil tools"/>
 		</div>
 	);
-	let (first, last) = (arc.angle(0), arc.angle(SLOTS.len() - 1));
-	ui.set_painter(r.band, Some(band_painter(center, first.min(last), first.max(last), design.x)));
+	ui.set_painter(r.band, Some(band_painter(center, from, to, design.x)));
+	let root = r.root;
+	ui.light_dismiss(root, None, move |app: &mut A| {
+		let Some(inner) = inner_of(app, key) else {
+			return;
+		};
+		let open = inner.state.borrow().palette.open.as_ref().map(|p| p.root);
+		if open == Some(root) {
+			close(app.ui(), &inner);
+		}
+	});
 	let at_slot = |i: usize, radius: f64| center + dir(arc.angle(i)) * radius;
 	let mut items = Vec::with_capacity(SLOTS.len());
 	let mut tools = Vec::new();
@@ -658,43 +688,6 @@ pub(super) fn escape<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> bool {
 		return true;
 	}
 	close(ui, inner)
-}
-
-/// A press anywhere in the canvas off the surface (the chrome): closes the
-/// palette unless it lands in it.
-pub(super) fn press<A: CanvasHost>(app: &mut A, key: u64, ev: &Event) {
-	let Some(inner) = inner_of(app, key) else {
-		return;
-	};
-	let Some(root) = inner.state.borrow().palette.open.as_ref().map(|p| p.root) else {
-		return;
-	};
-	let ui = app.ui();
-	if ev.target != root && !ui.ancestors(ev.target).any(|a| a == root) {
-		close(ui, &inner);
-	}
-}
-
-/// Whether view point `at` lies on the open palette's band (between its
-/// buttons): a press there belongs to the palette, not the canvas.
-pub(super) fn on_band(inner: &Inner, at: DVec2) -> bool {
-	let st = inner.state.borrow();
-	let Some(p) = &st.palette.open else {
-		return false;
-	};
-	let a = p.arc;
-	let v = (at - a.center) / a.scale;
-	let ends = [dir(a.angle(0)) * RADIUS, dir(a.angle(SLOTS.len() - 1)) * RADIUS];
-	if ends.iter().any(|&e| e.distance(v) <= BAND / 2.0) {
-		return true;
-	}
-	if (v.length() - RADIUS).abs() > BAND / 2.0 {
-		return false;
-	}
-	// Its angle along the slots, in slot steps from the first.
-	let deg = v.x.atan2(-v.y).to_degrees();
-	let along = ((deg - a.spin) * a.turn - START).rem_euclid(360.0);
-	along <= STEP * (SLOTS.len() - 1) as f64
 }
 
 /// Chooses instrument `tool` (in slot `slot`); the palette stays open (as on

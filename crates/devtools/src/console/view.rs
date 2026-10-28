@@ -920,6 +920,13 @@ fn complete(dt: &mut Devtools) {
 				.unwrap_or(0);
 			dt.panels.console.open = Some(Suggest { input, start, items, at });
 			draw_list(dt);
+			let (list, prompt) = (dt.panels.console.suggest, dt.panels.console.prompt);
+			dt.ui
+				.light_dismiss(list, Some(prompt), |dt: &mut Devtools| {
+					if dt.panels.console.open.is_some() {
+						close_list(dt);
+					}
+				});
 		},
 	}
 }

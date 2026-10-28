@@ -1127,7 +1127,8 @@ impl CodeView {
 	}
 
 	/// Opens the peek of the hunk at document line `line`: the base's old
-	/// lines under it, with "Revert change".
+	/// lines under it, with "Revert change". Input outside it closes it
+	/// ([`Ui::light_dismiss`]).
 	pub fn open_peek<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document, line: usize) {
 		self.close_peek(ui);
 		let (Some(base), Some(hunk)) = (self.git.base(), git::at(self.git.hunks(), line).cloned())
@@ -1169,6 +1170,11 @@ impl CodeView {
 		}
 		self.peek = Some((hunk, r.root));
 		self.place_peek(ui, doc);
+		ui.light_dismiss(r.root, None, move |app: &mut A| {
+			if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
+				view.close_peek(ui);
+			}
+		});
 	}
 
 	/// Closes the hunk peek.

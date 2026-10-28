@@ -7,7 +7,8 @@
 //! typed; math that does not typeset shows its error inline. The edits of
 //! one opening make one undo step: the first breaks the history group and
 //! all of them are recorded with the same time and caret ([`edit_group`]).
-//! ⌘⏎ (or leaving the field) keeps them; Esc undoes them, restoring the
+//! ⌘⏎ (or leaving the field, or input outside the popover:
+//! [`Ui::light_dismiss`]) keeps them; Esc undoes them, restoring the
 //! original. Either way the atom stays selected and the document gets its
 //! focus back.
 //!
@@ -181,6 +182,11 @@ pub(in crate::markdown) fn open_at<A: EditorHost>(
 				finish(ed, ui, doc, false, false, &mut out);
 			}
 		});
+		report(app, id, out);
+	});
+	ui.light_dismiss(r.root, None, move |app: &mut A| {
+		let mut out = Vec::new();
+		let _ = with(app, id, |ed, ui, doc| finish(ed, ui, doc, false, false, &mut out));
 		report(app, id, out);
 	});
 	let at = ed.editor.offset_of(pos);

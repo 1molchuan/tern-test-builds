@@ -370,14 +370,14 @@ fn mount(
 						if secondary {
 							ev.prevent();
 							ev.stop();
-							row_menu(app, id, i, ev.x, ev.y);
+							row_menu(app, id, i, None, ev.x, ev.y);
 						}
 					}}/>
 				<button ref=more class="icon-btn sq-ar-more" aria-label={format!("Value options for {}", column.name)}
 					title="Value options"
 					on:click={move |app: &mut Tern, ev: &mut Event| {
 						let b = app.ui.rect(ev.current);
-						row_menu(app, id, i, b.x, b.y + b.h + 4.0);
+						row_menu(app, id, i, Some(ev.current), b.x, b.y + b.h + 4.0);
 					}}><i:more/></button>
 			</div>
 		);
@@ -500,8 +500,8 @@ fn set_entry(app: &mut Tern, id: u64, row: usize, entry: Entry, show: bool) {
 }
 
 /// The row's ⋯ menu (and the value's context menu): Set to NULL, an
-/// empty string, back to the default.
-fn row_menu(app: &mut Tern, id: u64, row: usize, x: f32, y: f32) {
+/// empty string, back to the default. The ⋯ button (`invoker`) toggles it.
+fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32, y: f32) {
 	let Some(d) = super::get::<AddRecord>(app, id) else {
 		return;
 	};
@@ -533,7 +533,14 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, x: f32, y: f32) {
 			.disabled(*entry == Entry::Default)
 			.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Default, true)),
 	];
-	menus::open_at(app, x, y, items);
+	match invoker {
+		Some(invoker) => {
+			menus::toggle_at(app, invoker, x, y, items);
+		},
+		None => {
+			menus::open_at(app, x, y, items);
+		},
+	}
 }
 
 // Keys, accept, restore.

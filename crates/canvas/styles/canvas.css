@@ -399,7 +399,8 @@
 			animation: cvPalOut 0.14s var(--ease) forwards;
 			.cv-pal-btn,
 			.cv-pal-tool,
-			.cv-pal-fly {
+			.cv-pal-fly,
+			.cv-pal-hit path {
 				pointer-events: none;
 			}
 		}
@@ -411,6 +412,17 @@
 			inset: -40px;
 			color: var(--cv-pal-band);
 			filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.14)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2));
+		}
+
+		/* The band's hit area (`band_line`): an invisible stroke as wide as
+		   the band, so presses between the buttons land in the palette. */
+		.cv-pal-hit {
+			position: absolute;
+			left: 0;
+			top: 0;
+			path {
+				pointer-events: auto;
+			}
 		}
 
 		.cv-pal-arc {

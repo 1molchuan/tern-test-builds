@@ -319,5 +319,5 @@ fn options(app: &mut Tern, anchor: NodeId) {
 			.lead(Icon::Check)
 			.on_click(|app: &mut Tern| commit(app, false)),
 	];
-	menus::open_below(app, anchor, items);
+	menus::toggle_below(app, anchor, items);
 }

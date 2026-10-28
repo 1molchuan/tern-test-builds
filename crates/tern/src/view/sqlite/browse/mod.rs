@@ -303,7 +303,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 					<i:file-plus/><span class="lbl">"New Record"</span>
 				</button>
 				<button ref=new_more class="icon-btn sq-hb sq-br-more" aria-label="New record options"
-					on:click={move |app: &mut Tern, ev| records::new_menu(app, id, ev.target)}><i:chev/></button>
+					on:click={move |app: &mut Tern, ev| records::new_menu(app, id, ev.current)}><i:chev/></button>
 				<button ref=del_btn class="icon-btn sq-hb" aria-label="Delete records"
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::DeleteRecords)}><i:trash/></button>
 				<span class="sq-div"/>

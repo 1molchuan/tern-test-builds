@@ -250,11 +250,25 @@ fn error(app: &mut Tern, id: u64, error: Option<&str>) {
 	}
 }
 
-/// Opens the popover `popover` in block `id` (one at a time).
+/// Opens the popover `popover` in block `id` (one at a time), or closes
+/// both when the open one has the same anchor (its control's second
+/// click). Input outside it and its anchor cancels it.
 fn set_popover(app: &mut Tern, id: u64, popover: select_items::Popover) {
+	let (root, anchor) = (popover.root(), popover.anchor());
+	let again = app
+		.stage
+		.sqlite(id)
+		.and_then(|v| v.dialogs.popover.as_ref())
+		.is_some_and(|p| p.anchor() == anchor);
 	close_popover(app, id);
+	if again {
+		popover.close(&mut app.ui);
+		return;
+	}
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.dialogs.popover = Some(popover);
+		app.ui
+			.light_dismiss(root, Some(anchor), move |app: &mut Tern| close_popover(app, id));
 	}
 }
 

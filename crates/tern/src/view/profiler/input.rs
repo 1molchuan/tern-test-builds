@@ -720,6 +720,5 @@ pub fn thread_menu(app: &mut Tern, id: u64, ev: &Event) {
 				.on_click(move |app: &mut Tern| set_thread(app, id, Some(thread))),
 		);
 	}
-	let r = app.ui.rect(ev.current);
-	menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	menus::toggle_below(app, ev.current, items);
 }

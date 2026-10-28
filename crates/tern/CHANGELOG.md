@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Park pane in the pane menu (right-click a pane or click its grip)
 
+### Fixed
+
+- Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
+
 ## 0.9.6
 
 ### Added

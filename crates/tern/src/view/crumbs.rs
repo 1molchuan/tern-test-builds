@@ -32,9 +32,9 @@
 //! | Esc | clear the filter, else close |
 //!
 //! Hover selects, a click opens a file or toggles a folder (⌥-click opens
-//! beside), the wheel scrolls, a press outside closes. The card also closes
-//! when its block goes or shows another file, and when the window loses
-//! focus.
+//! beside), the wheel scrolls, input outside it and its crumb closes it
+//! ([`dismissible`]). The card also closes when its block goes or shows
+//! another file, and when the window loses focus.
 
 use std::{
 	collections::HashMap,
@@ -396,10 +396,19 @@ pub fn open(app: &mut Tern, block: u64, at: Crumb, crumb: NodeId) {
 	app.ui.set_input_value(input, "");
 	app.ui.set_style(root, "");
 	app.ui.remove_attr(root, "hidden");
+	dismissible(app, crumb);
 	drain(app);
 	render(app, None);
 	place(app, true);
 	app.ui.focus(input);
+}
+
+/// Light-dismisses the open picker, toggled by `crumb` (its crumb's
+/// button): input outside both closes it.
+fn dismissible(app: &mut Tern, crumb: NodeId) {
+	let root = app.crumbs.root;
+	app.ui
+		.light_dismiss(root, Some(crumb), |app: &mut Tern| close(app, Refocus::Leave));
 }
 
 /// Takes what the listings under way delivered; re-renders when any landed.
@@ -447,19 +456,7 @@ pub fn sync(app: &mut Tern) {
 		if let Some(o) = &mut app.crumbs.open {
 			o.crumb = now;
 		}
-	}
-}
-
-/// A press outside the picker (and its crumb, whose click toggles it)
-/// closes it.
-pub fn press_outside(app: &mut Tern, target: NodeId) {
-	let Some(o) = &app.crumbs.open else {
-		return;
-	};
-	let (root, crumb) = (app.crumbs.root, o.crumb);
-	let inside = |n: NodeId| target == n || app.ui.ancestors(target).any(|a| a == n);
-	if !inside(root) && !inside(crumb) {
-		close(app, Refocus::Leave);
+		dismissible(app, now);
 	}
 }
 

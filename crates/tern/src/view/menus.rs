@@ -1,5 +1,7 @@
-//! Context menus as kit popovers (pane and tab menus) and the rename
-//! field. One is open at a time; a press outside or Esc closes it.
+//! Context menus as kit popovers (pane and tab menus) and the rename field.
+//!
+//! One is open at a time; input outside it ([`dismissible`]), Esc, or a
+//! second click on the control that opened it ([`toggle_at`]) closes it.
 //!
 //! The tab menus' vCPU and RAM sliders ([`limit_rows`]) edit a draft of the
 //! tab's resource limits; the draft applies when the menu closes, through
@@ -37,16 +39,18 @@ const RAM_GIB: [u32; 16] = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128, 1
 #[derive(Clone, Debug, Default)]
 pub struct Menus {
 	/// The open menu.
-	open:   Option<MenuHandle>,
+	open:    Option<MenuHandle>,
+	/// The control the open menu was opened from ([`toggle_at`]).
+	invoker: Option<NodeId>,
 	/// The rename popover and its input.
-	rename: Option<(NodeId, NodeId)>,
+	rename:  Option<(NodeId, NodeId)>,
 	/// What the rename field names.
-	target: Renaming,
+	target:  Renaming,
 	/// Where focus was when the popover opened (outside any popover): the
 	/// rename field returns focus there ([`super::stage::return_focus`]).
-	opener: Option<NodeId>,
+	opener:  Option<NodeId>,
 	/// The open tab menu's limit sliders' values.
-	draft:  Option<Draft>,
+	draft:   Option<Draft>,
 }
 
 /// What a tab menu's limit sliders ([`limit_rows`]) moved to, applied when
@@ -132,22 +136,96 @@ impl Menus {
 	}
 }
 
-/// Opens `items` with the top-left corner at viewport (`x`, `y`), kept on
-/// screen ([`place_at`]); replaces any open popover.
+/// Opens `items` as a context menu with the top-left corner at viewport
+/// (`x`, `y`), kept on screen ([`place_at`]); replaces any open popover (a
+/// shortcut's, or the menu whose item opens this one).
 pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> MenuHandle {
+	open(app, x, y, None, items)
+}
+
+/// Opens `items` at viewport (`x`, `y`) as [`open_at`] does, from toggle
+/// control `invoker` (the button whose click opens it).
+///
+/// A press on `invoker` leaves the menu open; its click closes it
+/// (returning `None`) instead of opening it again.
+pub fn toggle_at(
+	app: &mut Tern,
+	invoker: NodeId,
+	x: f32,
+	y: f32,
+	items: Vec<MenuItem<Tern>>,
+) -> Option<MenuHandle> {
+	if untoggle(app, invoker) {
+		return None;
+	}
+	Some(open(app, x, y, Some(invoker), items))
+}
+
+/// Closes the open menu when toggle control `invoker` opened it (its
+/// second click); whether it did. For toggles whose menu opens later
+/// ([`toggle_at`] once its items are known).
+pub fn untoggle(app: &mut Tern, invoker: NodeId) -> bool {
+	let open =
+		app.menus.invoker == Some(invoker) && app.menus.open.is_some_and(|m| m.is_open(&app.ui));
+	if open {
+		close(app);
+	}
+	open
+}
+
+/// [`toggle_at`] under toggle control `anchor`, left-aligned with it.
+pub fn toggle_below(
+	app: &mut Tern,
+	anchor: NodeId,
+	items: Vec<MenuItem<Tern>>,
+) -> Option<MenuHandle> {
+	let r = app.ui.rect(anchor);
+	toggle_at(app, anchor, r.x, r.y + r.h + 4.0, items)
+}
+
+/// Opens `items` at viewport (`x`, `y`), from toggle control `invoker`
+/// when one opened it; replaces any open popover.
+fn open(
+	app: &mut Tern,
+	x: f32,
+	y: f32,
+	invoker: Option<NodeId>,
+	items: Vec<MenuItem<Tern>>,
+) -> MenuHandle {
 	close(app);
 	app.menus.opener = opener(app);
-	let menu = items.into_iter().fold(Menu::default(), Menu::item);
+	let mut menu = items.into_iter().fold(Menu::default(), Menu::item);
+	if let Some(invoker) = invoker {
+		menu = menu.invoker(invoker);
+	}
 	let handle = menu
 		// An item may have opened the next menu (a submenu) before this
 		// one closed: that one stays tracked.
 		.on_close(|app: &mut Tern| {
 			app.menus.open = app.menus.open.filter(|m| m.is_open(&app.ui));
+			if app.menus.open.is_none() {
+				app.menus.invoker = None;
+			}
 			settle(app);
 		})
 		.open_at(&mut app.ui, x, y);
 	app.menus.open = Some(handle);
+	app.menus.invoker = invoker;
+	dismissible(app, handle.root, invoker);
 	handle
+}
+
+/// Light-dismisses popover `root` (a menu, in place of the kit's own
+/// registration, or the rename field) toggled by `invoker`: input outside
+/// them closes it, and the keys go back to the focused pane's grid
+/// ([`super::stage::focus_grid`]) unless that input's target takes them.
+fn dismissible(app: &mut Tern, root: NodeId, invoker: Option<NodeId>) {
+	app.ui.light_dismiss(root, invoker, move |app: &mut Tern| {
+		if app.menus.root() == Some(root) {
+			close(app);
+			super::stage::focus_grid(app);
+		}
+	});
 }
 
 /// Applies the limit sliders' draft once its menu is gone, when they moved
@@ -165,6 +243,7 @@ fn settle(app: &mut Tern) {
 /// Closes the open menu or rename field; returns whether one was open.
 pub fn close(app: &mut Tern) -> bool {
 	let mut closed = false;
+	app.menus.invoker = None;
 	if let Some(menu) = app.menus.open.take() {
 		closed = menu.is_open(&app.ui);
 		menu.close(&mut app.ui);
@@ -209,22 +288,34 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// screen block its modes first).
 pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 	let (x, y) = (menu.x, menu.y);
-	open_pane_menu(app, id, Some(menu), x, y);
+	open_pane_menu(app, id, Some(menu), None, x, y);
 }
 
 /// Pane `id`'s menu from a click on its grip (`grip`, the `.tn-grip`
-/// handle), under the grip: the pane's own items, none about content.
+/// handle), under the grip: the pane's own items, none about content. The
+/// grip toggles it.
 pub fn grip_menu(app: &mut Tern, id: u64, grip: NodeId) {
+	if untoggle(app, grip) {
+		return;
+	}
 	let r = app.ui.rect(grip);
-	open_pane_menu(app, id, None, r.x, r.y + r.h + 4.0);
+	open_pane_menu(app, id, None, Some(grip), r.x, r.y + r.h + 4.0);
 }
 
-/// Opens pane `id`'s menu at viewport (`x`, `y`); `press`, the press on
-/// the pane's content, adds the items about what lies under it.
-fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f32) {
+/// Opens pane `id`'s menu at viewport (`x`, `y`), from toggle control
+/// `invoker` when one opened it; `press`, the press on the pane's content,
+/// adds the items about what lies under it.
+fn open_pane_menu(
+	app: &mut Tern,
+	id: u64,
+	press: Option<GridMenu>,
+	invoker: Option<NodeId>,
+	x: f32,
+	y: f32,
+) {
 	// A picture in picture has its own menu (return to split, dock, corners).
 	if app.session.is_pip(id) {
-		super::pip::pip_menu(app, id, x, y);
+		super::pip::pip_menu(app, id, invoker, x, y);
 		return;
 	}
 	if app.session.focus_id() != Some(id) {
@@ -336,7 +427,11 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	}
 	// Notebooks and SQL editors keep its chord: no hint there.
 	let park = item(Command::ParkPane);
-	items.push(if keys::runs(app, Command::ParkPane) { park } else { park.sub(String::new()) });
+	items.push(if keys::runs(app, Command::ParkPane) {
+		park
+	} else {
+		park.sub(String::new())
+	});
 	items.push(MenuItem::separator());
 	if shell {
 		items.push(item(Command::Find));
@@ -355,7 +450,7 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 		items.push(MenuItem::separator());
 	}
 	items.push(item(Command::ClosePane));
-	open_at(app, x, y, items);
+	open(app, x, y, invoker, items);
 }
 
 /// The pane menu's guesses for the word misspelled under (`x`, `y`) in
@@ -479,12 +574,18 @@ fn copy_item(label: &str, text: String) -> MenuItem<Tern> {
 }
 
 /// The tab menu, about the active tab (a secondary press on a tab selects
-/// it first): rename, tidy title, color label, resource limits and Send to
-/// cloud, then new, move, lock its session and close.
-pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
+/// it first).
+///
+/// Rename, tidy title, color label, resource limits and Send to cloud, then
+/// new, move, lock its session and close. Toggle control `invoker` (the
+/// phone's title) opens and closes it.
+pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, x: f32, y: f32) {
+	if invoker.is_some_and(|i| untoggle(app, i)) {
+		return;
+	}
 	let s = &app.session;
 	let Some((id, color, limits)) = s.tab().map(|t| (t.id, t.color, t.limits)) else {
-		open_at(app, x, y, vec![item(Command::NewTab)]);
+		open(app, x, y, invoker, vec![item(Command::NewTab)]);
 		return;
 	};
 	let others = s.space_tabs(s.space).len() > 1;
@@ -542,7 +643,7 @@ pub fn tab_menu(app: &mut Tern, x: f32, y: f32) {
 		items.push(item(Command::ClosePane));
 	}
 	items.push(item(Command::CloseTab));
-	let menu = open_at(app, x, y, items);
+	let menu = open(app, x, y, invoker, items);
 	draft(app, menu, id);
 	#[cfg(cloud)]
 	if let Some(d) = app.menus.draft.as_mut() {
@@ -906,6 +1007,7 @@ fn open_rename(app: &mut Tern, title: &str, current: &str, empty: &str, anchor: 
 	app.ui.focus(r.input);
 	app.menus.rename = Some((r.root, r.input));
 	app.menus.target = Renaming::None;
+	dismissible(app, r.root, None);
 }
 
 /// The rename field's keys: Enter saves, Esc cancels; ⇥ stays in the field.

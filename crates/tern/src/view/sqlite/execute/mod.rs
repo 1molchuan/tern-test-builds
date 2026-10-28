@@ -964,8 +964,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 			row(Chord::ZoomReset, None),
 		]),
 	];
-	let r = app.ui.rect(ev.current);
-	super::super::menus::open_at(app, r.x, r.y + r.h + 4.0, items);
+	super::super::menus::toggle_below(app, ev.current, items);
 }
 
 /// A native dialog an Execute area opened.
