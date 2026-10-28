@@ -1,13 +1,12 @@
 //! The per-kind implementations behind the module's public functions.
 
-use glam::DVec2;
+use glam::{DAffine2, DVec2};
 
 use super::{
 	Blend, Cap, HIGHLIGHTER_ALPHA, Hit, Outline, Paint, Part, Path, Rect,
 	arrow::{self, HeadShape, route_line},
 	flatten::{
-		Polyline, flatten, inside_length, polygon_contains, ray_exit, segment_segment_distance,
-		segments_cross,
+		Cover, Polyline, Region, flatten, polygon_contains, ray_exit, segment_segment_distance,
 	},
 	sketch::{self, Rng},
 };
@@ -417,14 +416,13 @@ pub(super) fn bounds(shape: &Shape) -> Rect {
 		Kind::Polygon(p) => stroked(frame(shape), &p.stroke),
 		Kind::Curve(c) => stroked(frame(shape), &c.stroke),
 		Kind::Line(_) | Kind::Arrow(_) => {
-			let sk = skeleton(shape);
+			let (edges, _) = contours(shape);
 			let stroke = match &shape.kind {
 				Kind::Line(l) => &l.stroke,
 				Kind::Arrow(a) => &a.stroke,
 				_ => unreachable!(),
 			};
-			let lines = sk
-				.contours
+			let lines = edges
 				.iter()
 				.filter(|c| c.edge)
 				.flat_map(|c| c.line.points.iter().copied());
@@ -548,6 +546,7 @@ fn open_part(
 }
 
 /// One contour of a shape's hit geometry.
+#[derive(Clone, Debug)]
 struct Contour {
 	/// The geometry.
 	line:   Polyline,
@@ -557,14 +556,203 @@ struct Contour {
 	inside: Option<Hit>,
 }
 
-/// The geometry hit tests, brushes and the eraser measure.
-struct Skeleton {
+/// A shape's geometry as hit tests, brushes and the eraser measure it.
+///
+/// Its contours (an ink stroke's centerline, a form's outline, arrowheads,
+/// label chips) are built once from the [`Shape`], so repeated tests reuse
+/// them. Built in the shape's local space; [`Skeleton::transformed`] moves it
+/// into page space for brushes, which test many shapes against one area.
+#[derive(Clone, Debug)]
+pub struct Skeleton {
 	contours: Vec<Contour>,
 	/// Half the painted stroke width around edge contours.
 	pad:      f64,
+	/// The smallest and largest coordinates of every contour point; `None`
+	/// without any.
+	extent:   Option<(DVec2, DVec2)>,
 }
 
-fn skeleton(shape: &Shape) -> Skeleton {
+impl Skeleton {
+	/// The geometry of `shape`, local.
+	#[must_use]
+	pub fn new(shape: &Shape) -> Self {
+		let (contours, pad) = contours(shape);
+		Self::of(contours, pad)
+	}
+
+	/// A skeleton of `contours`, with their extent.
+	fn of(contours: Vec<Contour>, pad: f64) -> Self {
+		let extent = contours
+			.iter()
+			.flat_map(|c| &c.line.points)
+			.fold(None, |e: Option<(DVec2, DVec2)>, &p| {
+				Some(e.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))))
+			});
+		Self { contours, pad, extent }
+	}
+
+	/// The same geometry under the rigid (rotation and translation)
+	/// transform `m`, such as the shape's page transform; stroke padding
+	/// keeps its length.
+	#[must_use]
+	pub fn transformed(&self, m: &DAffine2) -> Self {
+		let contours = self
+			.contours
+			.iter()
+			.map(|c| Contour {
+				line: Polyline {
+					points: c
+						.line
+						.points
+						.iter()
+						.map(|&p| m.transform_point2(p))
+						.collect(),
+					closed: c.line.closed,
+				},
+				..*c
+			})
+			.collect();
+		Self::of(contours, self.pad)
+	}
+
+	/// The box around its contours; `None` when it has none (groups).
+	#[must_use]
+	pub fn bounds(&self) -> Option<Rect> {
+		self
+			.extent
+			.map(|(lo, hi)| Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
+	}
+
+	/// Whether the box from `lo` to `hi` comes within `reach` of the
+	/// contours' extent.
+	fn near(&self, lo: DVec2, hi: DVec2, reach: f64) -> bool {
+		self.extent.is_some_and(|(min, max)| {
+			lo.x <= max.x + reach
+				&& hi.x >= min.x - reach
+				&& lo.y <= max.y + reach
+				&& hi.y >= min.y - reach
+		})
+	}
+
+	/// Whether point `p` hits the shape, with `tolerance` around strokes;
+	/// `None` for a miss.
+	///
+	/// Strokes hit within `tolerance` plus half their width ([`Hit::Edge`]);
+	/// ink within `size/2 + tolerance` of its centerline; lines and arrows
+	/// along their route and heads (a filled head's inside counts as edge).
+	/// The inside hits ([`Hit::Inside`]) only where the old engines counted
+	/// it: filled or labelled geos and polygons, filled closed curves, text,
+	/// images and arrow label chips. Hollow unlabelled shapes hit on their
+	/// edge only.
+	#[must_use]
+	pub fn hit(&self, p: DVec2, tolerance: f64) -> Option<Hit> {
+		if !self.near(p, p, tolerance + self.pad) {
+			return None;
+		}
+		if self
+			.contours
+			.iter()
+			.any(|c| c.edge && c.line.distance(p) <= tolerance + self.pad)
+		{
+			return Some(Hit::Edge);
+		}
+		let inside = |hit| {
+			self
+				.contours
+				.iter()
+				.any(|c| c.inside == Some(hit) && c.line.closed && polygon_contains(&c.line.points, p))
+		};
+		if inside(Hit::Edge) {
+			return Some(Hit::Edge);
+		}
+		inside(Hit::Inside).then_some(Hit::Inside)
+	}
+
+	/// Whether `p` lies inside one of the closed contours, as if the shape
+	/// were filled (arrow ends attach inside hollow shapes).
+	#[must_use]
+	pub fn within(&self, p: DVec2) -> bool {
+		self.near(p, p, 0.0)
+			&& self
+				.contours
+				.iter()
+				.any(|c| c.line.closed && polygon_contains(&c.line.points, p))
+	}
+
+	/// Whether the geometry touches or lies inside `area` (a marquee or a
+	/// lasso, in the same space).
+	///
+	/// Brush selection asks this: bounding boxes alone do not count. An area
+	/// wholly inside a shape touches it only where [`Skeleton::hit`] would
+	/// report [`Hit::Inside`] there.
+	#[must_use]
+	pub fn touches(&self, area: &Region) -> bool {
+		let Some(bounds) = self.bounds() else {
+			return false;
+		};
+		match area.cover(bounds) {
+			Cover::Inside => return true,
+			Cover::Outside => return false,
+			Cover::Partly => {},
+		}
+		let first = area.points()[0];
+		self.contours.iter().any(|c| {
+			c.line.points.iter().any(|&p| area.contains(p))
+				|| c.line.edges().any(|(a, b)| area.crosses(a, b))
+				|| (c.inside.is_some() && c.line.closed && polygon_contains(&c.line.points, first))
+		})
+	}
+
+	/// Whether `area` (a lasso, in the same space) holds most of the
+	/// geometry, by length: what a lasso captures, so a loop that merely
+	/// crosses a shape leaves it out. A dot weighs one unit.
+	#[must_use]
+	pub fn enclosed(&self, area: &Region) -> bool {
+		let Some(bounds) = self.bounds() else {
+			return false;
+		};
+		match area.cover(bounds) {
+			Cover::Inside => return true,
+			Cover::Outside => return false,
+			Cover::Partly => {},
+		}
+		let (mut inside, mut total) = (0.0, 0.0);
+		let mut cuts = Vec::new();
+		for c in &self.contours {
+			for (a, b) in c.line.edges() {
+				let length = a.distance(b);
+				if length < 1e-9 {
+					// A dot (one point) weighs a unit.
+					inside += f64::from(u8::from(area.contains(a)));
+					total += 1.0;
+				} else {
+					inside += area.inside_length(a, b, &mut cuts);
+					total += length;
+				}
+			}
+		}
+		total > 0.0 && inside >= ENCLOSED * total
+	}
+
+	/// Whether the segment `a`–`b` passes within `radius` of the painted
+	/// geometry (the eraser).
+	#[must_use]
+	pub fn crossed(&self, a: DVec2, b: DVec2, radius: f64) -> bool {
+		if !self.near(a.min(b), a.max(b), radius + self.pad) {
+			return false;
+		}
+		self.contours.iter().any(|c| {
+			let reach = radius + if c.edge { self.pad } else { 0.0 };
+			c.line
+				.edges()
+				.any(|(p, q)| segment_segment_distance(a, b, p, q) <= reach)
+				|| (c.inside.is_some() && c.line.closed && polygon_contains(&c.line.points, a))
+		})
+	}
+}
+
+/// A shape's hit contours and the half stroke width around them.
+fn contours(shape: &Shape) -> (Vec<Contour>, f64) {
 	let edge = |line: Polyline, inside: Option<Hit>| Contour { line, edge: true, inside };
 	let solid = |yes: bool| yes.then_some(Hit::Inside);
 	let half = |s: &Stroke| f64::from(s.width) * 0.5;
@@ -590,12 +778,12 @@ fn skeleton(shape: &Shape) -> Skeleton {
 					edge(l, inside)
 				})
 				.collect();
-			Skeleton { contours, pad: half(&g.stroke) }
+			(contours, half(&g.stroke))
 		},
 		Kind::Polygon(p) => {
 			let inside = solid(p.fill.is_some() || !p.label.text.is_empty());
 			let line = Polyline { points: p.points.clone(), closed: true };
-			Skeleton { contours: vec![edge(line, inside)], pad: half(&p.stroke) }
+			(vec![edge(line, inside)], half(&p.stroke))
 		},
 		Kind::Curve(c) => {
 			let inside = solid(c.closed && c.fill.is_some());
@@ -603,13 +791,13 @@ fn skeleton(shape: &Shape) -> Skeleton {
 				.into_iter()
 				.map(|l| edge(l, inside))
 				.collect();
-			Skeleton { contours, pad: half(&c.stroke) }
+			(contours, half(&c.stroke))
 		},
 		Kind::Line(l) => {
 			let points = [l.start, l.end];
 			let mut contours = vec![edge(Polyline { points: points.to_vec(), closed: false }, None)];
 			contours.extend(heads(&points, &l.heads, &l.stroke));
-			Skeleton { contours, pad: half(&l.stroke) }
+			(contours, half(&l.stroke))
 		},
 		Kind::Arrow(a) => {
 			let line = route_line(a);
@@ -619,87 +807,16 @@ fn skeleton(shape: &Shape) -> Skeleton {
 				let line = Polyline { points: label.corners().to_vec(), closed: true };
 				contours.push(Contour { line, edge: false, inside: Some(Hit::Inside) });
 			}
-			Skeleton { contours, pad: half(&a.stroke) }
+			(contours, half(&a.stroke))
 		},
 		Kind::Ink(i) => {
 			let line = Polyline { points: ink::centerline(i), closed: false };
-			Skeleton { contours: vec![edge(line, None)], pad: f64::from(i.size) * 0.5 }
+			(vec![edge(line, None)], f64::from(i.size) * 0.5)
 		},
-		Kind::Text(t) => {
-			Skeleton { contours: vec![edge(rect(t.w, t.h), Some(Hit::Inside))], pad: 0.0 }
-		},
-		Kind::Image(i) => {
-			Skeleton { contours: vec![edge(rect(i.w, i.h), Some(Hit::Inside))], pad: 0.0 }
-		},
-		Kind::Group => Skeleton { contours: Vec::new(), pad: 0.0 },
+		Kind::Text(t) => (vec![edge(rect(t.w, t.h), Some(Hit::Inside))], 0.0),
+		Kind::Image(i) => (vec![edge(rect(i.w, i.h), Some(Hit::Inside))], 0.0),
+		Kind::Group => (Vec::new(), 0.0),
 	}
-}
-
-pub(super) fn hit(shape: &Shape, p: DVec2, tolerance: f64) -> Option<Hit> {
-	let sk = skeleton(shape);
-	if sk
-		.contours
-		.iter()
-		.any(|c| c.edge && c.line.distance(p) <= tolerance + sk.pad)
-	{
-		return Some(Hit::Edge);
-	}
-	let inside = |hit| {
-		sk.contours
-			.iter()
-			.any(|c| c.inside == Some(hit) && c.line.closed && polygon_contains(&c.line.points, p))
-	};
-	if inside(Hit::Edge) {
-		return Some(Hit::Edge);
-	}
-	inside(Hit::Inside).then_some(Hit::Inside)
-}
-
-pub(super) fn touches(shape: &Shape, area: &[DVec2]) -> bool {
-	if area.len() < 3 {
-		return false;
-	}
-	let n = area.len();
-	skeleton(shape).contours.iter().any(|c| {
-		c.line.points.iter().any(|&p| polygon_contains(area, p))
-			|| c
-				.line
-				.edges()
-				.any(|(a, b)| (0..n).any(|j| segments_cross(a, b, area[j], area[(j + 1) % n])))
-			|| (c.inside.is_some() && c.line.closed && polygon_contains(&c.line.points, area[0]))
-	})
-}
-
-pub(super) fn enclosed(shape: &Shape, area: &[DVec2]) -> bool {
-	if area.len() < 3 {
-		return false;
-	}
-	let (mut inside, mut total) = (0.0, 0.0);
-	for c in &skeleton(shape).contours {
-		for (a, b) in c.line.edges() {
-			let length = a.distance(b);
-			if length < 1e-9 {
-				// A dot (one point) weighs a unit.
-				inside += f64::from(u8::from(polygon_contains(area, a)));
-				total += 1.0;
-			} else {
-				inside += inside_length(a, b, area);
-				total += length;
-			}
-		}
-	}
-	total > 0.0 && inside >= ENCLOSED * total
-}
-
-pub(super) fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
-	let sk = skeleton(shape);
-	sk.contours.iter().any(|c| {
-		let reach = radius + if c.edge { sk.pad } else { 0.0 };
-		c.line
-			.edges()
-			.any(|(p, q)| segment_segment_distance(a, b, p, q) <= reach)
-			|| (c.inside.is_some() && c.line.closed && polygon_contains(&c.line.points, a))
-	})
 }
 
 /// Label padding inside a `w`×`h` box: `clamp(min(|w|, |h|)·0.08, 4, 12)`.

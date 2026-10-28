@@ -7,7 +7,7 @@ use stencil_gfx as gfx;
 use stencil_ui::PaintCx;
 
 use super::{
-	entry::{Draw, Entry, Picture, TextBlock, affine, gfx_rect},
+	entry::{Draw, Entry, Part, Picture, TextBlock, affine, gfx_rect},
 	images::{Found, Images},
 };
 use crate::{doc::Doc, geom::Rect};
@@ -101,11 +101,13 @@ pub(super) fn emit(
 	if thin && let Some(ink) = &mut entry.ink {
 		let color = ink.color.fade(paint_alpha);
 		let width = (ink.size * 0.75).max(1.0 / dpp) as f32;
-		if let Some(line) = ink.line() {
+		if let Some(line) = ink.line(dpp) {
+			// Joins this thin are invisible; round ones would add an arc per
+			// vertex.
 			let stroke = tiny_skia::Stroke {
 				width,
 				line_cap: tiny_skia::LineCap::Round,
-				line_join: tiny_skia::LineJoin::Round,
+				line_join: tiny_skia::LineJoin::Bevel,
 				..tiny_skia::Stroke::default()
 			};
 			cx.scene
@@ -113,13 +115,19 @@ pub(super) fn emit(
 		}
 	} else {
 		let m = affine(&scene_m);
-		for part in &entry.parts {
-			let paint = gfx::Paint::Solid(part.color.fade(paint_alpha));
-			match &part.draw {
+		let ink = entry.ink.as_ref().map(|i| &i.ink);
+		for Part { path, draw, color, thin: lod } in &mut entry.parts {
+			let paint = gfx::Paint::Solid(color.fade(paint_alpha));
+			// Dense where it is drawn: a thinned copy.
+			let path = lod
+				.as_mut()
+				.and_then(|lod| lod.at(dpp, ink))
+				.unwrap_or(path);
+			match draw {
 				Draw::Fill => cx
 					.scene
-					.fill_path(&part.path, tiny_skia::FillRule::Winding, m, &paint),
-				Draw::Stroke(s) => cx.scene.stroke_path(&part.path, s, m, &paint),
+					.fill_path(path, tiny_skia::FillRule::Winding, m, &paint),
+				Draw::Stroke(s) => cx.scene.stroke_path(path, s, m, &paint),
 			}
 		}
 	}

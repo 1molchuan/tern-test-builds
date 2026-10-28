@@ -12,6 +12,22 @@ fn shape(kind: Kind) -> Shape {
 	Shape::new(Id(7), ZIndex::first(), kind)
 }
 
+fn hit(shape: &Shape, p: DVec2, tolerance: f64) -> Option<Hit> {
+	Skeleton::new(shape).hit(p, tolerance)
+}
+
+fn touches(shape: &Shape, area: &[DVec2]) -> bool {
+	Skeleton::new(shape).touches(&flatten::Region::new(area.to_vec()))
+}
+
+fn enclosed(shape: &Shape, area: &[DVec2]) -> bool {
+	Skeleton::new(shape).enclosed(&flatten::Region::new(area.to_vec()))
+}
+
+fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
+	Skeleton::new(shape).crossed(a, b, radius)
+}
+
 fn geo(form: Form, w: f64, h: f64) -> Geo {
 	Geo { form, w, h, stroke: Stroke::default(), fill: None, label: Label::default() }
 }
@@ -391,6 +407,43 @@ fn touches_concave_lasso_and_containment() {
 	let filled =
 		shape(Kind::Geo(Geo { fill: Some(Color::default()), ..geo(Form::Rect, 100.0, 100.0) }));
 	assert!(touches(&filled, &marquee));
+	// a marquee holding the whole shape touches it, one beside it does not
+	assert!(touches(&hollow, &Rect::new(-10.0, -10.0, 120.0, 120.0).corners()));
+	assert!(!touches(&hollow, &Rect::new(110.0, -10.0, 50.0, 120.0).corners()));
+}
+
+#[test]
+fn enclosed_by_length_inside_a_concave_lasso() {
+	// The same "U", local to shapes at the origin.
+	let lasso = [
+		DVec2::new(0.0, 0.0),
+		DVec2::new(30.0, 0.0),
+		DVec2::new(30.0, 170.0),
+		DVec2::new(170.0, 170.0),
+		DVec2::new(170.0, 0.0),
+		DVec2::new(200.0, 0.0),
+		DVec2::new(200.0, 200.0),
+		DVec2::new(0.0, 200.0),
+	];
+	let line = |start: DVec2, end: DVec2| {
+		let heads = Heads::default();
+		shape(Kind::Line(Line { start, end, stroke: Stroke::default(), heads }))
+	};
+	// In the notch: inside the lasso's box, outside the lasso.
+	assert!(!enclosed(&line(DVec2::new(60.0, 50.0), DVec2::new(140.0, 50.0)), &lasso));
+	// In the base: wholly inside.
+	assert!(enclosed(&line(DVec2::new(10.0, 185.0), DVec2::new(190.0, 185.0)), &lasso));
+	assert!(enclosed(&line(DVec2::new(15.0, 50.0), DVec2::new(15.0, 50.0)), &lasso), "a dot");
+	// Out past the left side: 140 of 180 inside (78%)…
+	assert!(enclosed(&line(DVec2::new(-40.0, 185.0), DVec2::new(140.0, 185.0)), &lasso));
+	// …and 100 of 180 (56%) is not most of it.
+	assert!(!enclosed(&line(DVec2::new(-80.0, 185.0), DVec2::new(100.0, 185.0)), &lasso));
+	// A lasso moved with its shape decides the same in page space.
+	let at = DAffine2::from_angle_translation(0.7, DVec2::new(500.0, -300.0));
+	let page: Vec<DVec2> = lasso.iter().map(|&p| at.transform_point2(p)).collect();
+	let sk = Skeleton::new(&line(DVec2::new(-40.0, 185.0), DVec2::new(140.0, 185.0)));
+	assert!(sk.transformed(&at).enclosed(&flatten::Region::new(page)));
+	assert!(!enclosed(&shape(Kind::Group), &lasso), "nothing to hold");
 }
 
 #[test]

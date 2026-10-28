@@ -148,8 +148,15 @@ impl Harness {
 		Timing { build, plan: t.plan_ms + t.fragments_ms, encode: t.encode_ms }
 	}
 
-	/// Paints one frame and reads it back.
+	/// Paints frames until a new raster zoom's tiles have all replaced the
+	/// old ones, then one more, read back.
 	pub fn image(&mut self) -> gfx::Image {
+		for _ in 0..64 {
+			self.frame(16.0);
+			if !self.state.borrow().renderer.stats().refreshing {
+				break;
+			}
+		}
 		self.now += 16.0;
 		self.ui.mark_paint(self.node);
 		self.ui.update(self.now);

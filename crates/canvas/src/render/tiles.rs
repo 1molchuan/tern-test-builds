@@ -4,6 +4,11 @@
 //! layer-local space is CSS px at the raster zoom measured from the tile's
 //! own corner, so what a tile draws (and so its cached raster's key) does
 //! not depend on where the camera is.
+//!
+//! When the raster zoom changes, the old tiles stay on screen (scaled) as
+//! a [`Backdrop`] while the new ones replace them a few per frame
+//! ([`refresh`]): a busy board re-rasters over several frames instead of
+//! stalling one.
 
 use glam::DVec2;
 
@@ -21,6 +26,66 @@ pub const HOLD_IN: f64 = 1.18;
 /// How long after the last zoom change the raster zoom catches up (ms),
 /// when the host does not say a gesture is running.
 pub const SETTLE_MS: f64 = 120.0;
+/// Shape draws a frame re-rasters at most, past its first tile, while a
+/// new raster zoom's tiles replace a backdrop's.
+pub const REFRESH_DRAWS: usize = 1200;
+
+/// The tiles of a raster zoom being replaced, drawn (from their cached
+/// rasters) under the new raster zoom's tiles until those are all drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Backdrop {
+	/// Their grid.
+	pub grid: Grid,
+	/// The tiles.
+	pub span: Span,
+}
+
+/// The tiles of `span` (of `grid`) to draw this frame over `backdrop`.
+///
+/// All of them without a backdrop; else the ones drawn last frame
+/// (`ready`: their rasters are cached), the ones whose part of `visible`
+/// the backdrop leaves bare, and of the rest the ones nearest the view's
+/// center while their shape draws (`draws`) fit [`REFRESH_DRAWS`], at
+/// least one.
+pub fn refresh(
+	grid: Grid,
+	span: Span,
+	visible: Rect,
+	ready: impl Fn(i64, i64) -> bool,
+	backdrop: Option<Backdrop>,
+	draws: impl Fn(i64, i64) -> usize,
+) -> Vec<(i64, i64)> {
+	let Some(back) = backdrop else {
+		return span.tiles().collect();
+	};
+	let b = back.span;
+	let cover = back
+		.grid
+		.rect(b.x0, b.y0)
+		.union(&back.grid.rect(b.x1, b.y1));
+	let (mut chosen, mut waiting) = (Vec::with_capacity(span.len()), Vec::new());
+	for (x, y) in span.tiles() {
+		let tile = grid.rect(x, y);
+		let (lo, hi) = (tile.min().max(visible.min()), tile.max().min(visible.max()));
+		let shown = Rect { x: lo.x, y: lo.y, w: (hi.x - lo.x).max(0.0), h: (hi.y - lo.y).max(0.0) };
+		if ready(x, y) || !cover.contains_rect(&shown) {
+			chosen.push((x, y));
+		} else {
+			waiting.push(((tile.center() - visible.center()).length(), (x, y)));
+		}
+	}
+	waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
+	let mut spent = 0;
+	for (_, (x, y)) in waiting {
+		let cost = draws(x, y).max(1);
+		if spent > 0 && spent + cost > REFRESH_DRAWS {
+			break;
+		}
+		spent += cost;
+		chosen.push((x, y));
+	}
+	chosen
+}
 
 /// The tile grid at one raster zoom and device scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -217,6 +282,33 @@ mod tests {
 		let b = Span { x0: 0, y0: 3, x1: 5, y1: 9 };
 		assert_eq!(a.intersect(&b), Some(Span { x0: 0, y0: 3, x1: 1, y1: 3 }));
 		assert_eq!(a.intersect(&Span { x0: 2, y0: 0, x1: 4, y1: 0 }), None);
+	}
+
+	#[test]
+	fn a_new_raster_zoom_replaces_the_backdrop_center_first_within_the_budget() {
+		// Tiles of 512 units over a 1024² view: 3×3 touch it.
+		let grid = Grid { zoom: 1.0, scale: 1.0 };
+		let visible = Rect::new(0.0, 0.0, 1024.0, 1024.0);
+		let span = grid.span(visible);
+		let none = |_: i64, _: i64| false;
+		let heavy = |_: i64, _: i64| REFRESH_DRAWS * 2 / 3;
+		assert_eq!(refresh(grid, span, visible, none, None, heavy).len(), 9, "no backdrop: all");
+		// The old raster zoom's one tile covers the view.
+		let old = Grid { zoom: 0.5, scale: 1.0 };
+		let back = Some(Backdrop { grid: old, span: old.span(Rect::new(0.0, 0.0, 1.0, 1.0)) });
+		let first = refresh(grid, span, visible, none, back, heavy);
+		assert_eq!(first, [(0, 0)], "one heavy tile a frame, nearest the center first");
+		let ready = |x: i64, y: i64| first.contains(&(x, y));
+		let second = refresh(grid, span, visible, ready, back, heavy);
+		assert_eq!(second.len(), 2, "the drawn one stays, one more comes: {second:?}");
+		let light = |_: i64, _: i64| 10;
+		assert_eq!(refresh(grid, span, visible, ready, back, light).len(), 9, "light tiles at once");
+		// Panned right past the backdrop: the bare column comes at once.
+		let panned = Rect::new(300.0, 0.0, 1024.0, 1024.0);
+		let tiles = refresh(grid, grid.span(panned), panned, none, back, heavy);
+		let bare = tiles.iter().filter(|(x, _)| *x == 2).count();
+		assert_eq!(bare, 3, "{tiles:?}");
+		assert_eq!(tiles.len(), 4, "plus one covered tile: {tiles:?}");
 	}
 
 	#[test]

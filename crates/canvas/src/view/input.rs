@@ -56,13 +56,14 @@ pub fn pointer(ev: &Event, origin: [f32; 2], button: Button) -> Pointer {
 	}
 }
 
-/// A trackpad phase as the editor's: no phase (a wheel pinch) and changes
-/// are steps, a cancel ends.
+/// A trackpad phase as the editor's: no phase is a lone step (a wheel
+/// pinch), a cancel ends.
 #[must_use]
 pub const fn phase(phase: ScrollPhase) -> Phase {
 	match phase {
 		ScrollPhase::Began => Phase::Began,
-		ScrollPhase::None | ScrollPhase::Changed => Phase::Changed,
+		ScrollPhase::None => Phase::Step,
+		ScrollPhase::Changed => Phase::Changed,
 		ScrollPhase::Ended | ScrollPhase::Canceled => Phase::Ended,
 	}
 }
@@ -181,7 +182,7 @@ mod tests {
 
 	#[test]
 	fn phases_end_on_cancel() {
-		assert_eq!(phase(ScrollPhase::None), Phase::Changed);
+		assert_eq!(phase(ScrollPhase::None), Phase::Step, "a wheel pinch has no gesture to end");
 		assert_eq!(phase(ScrollPhase::Began), Phase::Began);
 		assert_eq!(phase(ScrollPhase::Canceled), Phase::Ended);
 	}

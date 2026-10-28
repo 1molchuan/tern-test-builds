@@ -1,7 +1,13 @@
-//! Where the view looks: page ↔ view mapping and zoom limits.
+//! Where the view looks: page ↔ view mapping, zoom limits, and the room the
+//! camera roams in.
 //!
 //! View coordinates are CSS px from the canvas surface's top-left; page
 //! coordinates are the document's units. `view = (page − origin) · zoom`.
+//!
+//! The page is endless but the camera is not let loose on it: user motion
+//! (drags, scrolls, pinches, inertia) keeps the view near the content
+//! ([`Room`]), stretching past the limits like a rubber band and springing
+//! back when it lets go.
 
 use std::ops::{Mul, Sub};
 
@@ -85,10 +91,30 @@ const ZOOM_MIN_RELEASE: f64 = 0.08;
 const ZOOM_MAX_RELEASE: f64 = 4.0;
 /// Zoom inertia below this (log zoom/s) stops.
 const ZOOM_STOP: f64 = 0.002;
-/// Wheel zoom: the factor is `exp(-dy · speed)`.
+/// Wheel zoom: the factor is `exp(-dy · speed)` for pixel-precise deltas
+/// (a pinch the host reports as Ctrl+wheel)…
 const WHEEL_ZOOM_SPEED: f64 = 0.002;
+/// …and for a mouse wheel's notches (40 px each: about 22% a notch).
+const NOTCH_ZOOM_SPEED: f64 = 0.005;
 /// Glide of a discrete wheel's zoom step, ms.
 const WHEEL_GLIDE_MS: f64 = 150.0;
+/// Glide of a mouse wheel notch's pan, ms.
+const NOTCH_PAN_MS: f64 = 120.0;
+/// A trackpad scroll ends this long after its last event, ms: a camera it
+/// left stretched past the room's limits springs back then.
+const WHEEL_REST_MS: f64 = 120.0;
+/// Rubber band past the room's limits: the stretch starts at this share
+/// of the motion and approaches a view's size (`UIScrollView`'s constant).
+const ELASTIC: f64 = 0.55;
+/// The spring back inside the room's limits, ms.
+const BOUNCE_MS: f64 = 300.0;
+/// Extra inertia decay (per second) past the room's limits: the glide runs
+/// into the band and stops there.
+const BOUNCE_DECAY: f64 = 30.0;
+/// Inertia past the room's limits ends below this speed (view px/s).
+const BOUNCE_STOP: f64 = 60.0;
+/// A camera this near (view px) its place inside the room is inside.
+const ROOM_SLACK: f64 = 0.5;
 /// Glide of a precise (pinch-as-wheel) zoom step, tight so fingers stay
 /// tracked, ms.
 const PINCH_GLIDE_MS: f64 = 64.0;
@@ -100,12 +126,134 @@ const STRETCH: f64 = 0.2;
 /// Zoom stops for [`step`].
 const STEPS: [f64; 10] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0, 16.0];
 
-/// The camera's animations: drag pans with release inertia, wheel and
-/// pinch zoom glides anchored under the pointer, and flights to a target
-/// (zoom to fit, to selection, steps).
+/// Where user motion may take the camera: never far from what is on the
+/// page.
 ///
-/// Frame-rate independent: everything
-/// advances by input or tick timestamps (ms).
+/// The view's center stays in the content's box grown on every side by
+/// the content's own size (the navigable world is three times the content
+/// across), or by half the view where that is more, so the content can
+/// always be pushed to the view's edge but never leaves the view stranded
+/// in the empty page. On an empty page the camera roams freely.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Room {
+	/// The page box of everything on the page; `None` when it is empty.
+	pub content: Option<Rect>,
+	/// The view's size, CSS px.
+	pub view:    DVec2,
+}
+
+impl Room {
+	/// The page box the view's center stays in at `zoom`; `None` on an
+	/// empty page.
+	#[must_use]
+	pub fn limits(&self, zoom: f64) -> Option<Rect> {
+		let half = self.half(zoom);
+		let content = self.content?;
+		let margin = DVec2::new(content.w.max(half.x), content.h.max(half.y));
+		Some(Rect {
+			x: content.x - margin.x,
+			y: content.y - margin.y,
+			w: content.w + 2.0 * margin.x,
+			h: content.h + 2.0 * margin.y,
+		})
+	}
+
+	/// `camera` moved the least distance that puts its center within the
+	/// limits.
+	#[must_use]
+	pub fn clamp(&self, camera: Camera) -> Camera {
+		let Some(l) = self.limits(camera.zoom) else {
+			return camera;
+		};
+		let half = self.half(camera.zoom);
+		let center = (camera.origin + half).max(l.min()).min(l.max());
+		Camera { origin: center - half, ..camera }
+	}
+
+	/// Whether `camera`'s center is past the limits.
+	#[must_use]
+	pub fn outside(&self, camera: &Camera) -> bool {
+		(self.clamp(*camera).origin - camera.origin).length() * camera.zoom > ROOM_SLACK
+	}
+
+	/// Half the view at `zoom`, page units.
+	fn half(&self, zoom: f64) -> DVec2 {
+		self.view * (0.5 / zoom)
+	}
+
+	/// The camera at `zoom` showing the free center `raw` (page): `raw`
+	/// within the limits, past them stretched like a rubber band that gives
+	/// at most a view's size.
+	fn elastic(&self, raw: DVec2, zoom: f64) -> Camera {
+		let center = self.limits(zoom).map_or(raw, |l| {
+			let reach = self.view / zoom;
+			DVec2::new(band(raw.x, l.x, l.x + l.w, reach.x), band(raw.y, l.y, l.y + l.h, reach.y))
+		});
+		Camera { origin: center - self.half(zoom), zoom }
+	}
+
+	/// The free center `camera` shows ([`Self::elastic`] undone), so motion
+	/// that starts while the camera is stretched carries on from there.
+	fn free(&self, camera: &Camera) -> DVec2 {
+		let c = camera.origin + self.half(camera.zoom);
+		self.limits(camera.zoom).map_or(c, |l| {
+			let reach = self.view / camera.zoom;
+			DVec2::new(unband(c.x, l.x, l.x + l.w, reach.x), unband(c.y, l.y, l.y + l.h, reach.y))
+		})
+	}
+}
+
+/// `x` between `lo` and `hi`; past them, a rubber band whose stretch grows
+/// ever slower toward `reach`.
+fn band(x: f64, lo: f64, hi: f64, reach: f64) -> f64 {
+	let stretch = |over: f64| {
+		if reach > 0.0 {
+			over * ELASTIC * reach / (over * ELASTIC + reach)
+		} else {
+			0.0
+		}
+	};
+	if x < lo {
+		lo - stretch(lo - x)
+	} else if x > hi {
+		hi + stretch(x - hi)
+	} else {
+		x
+	}
+}
+
+/// The `x` [`band`] stretches to `shown` (a stretch at or past `reach`
+/// counts as just under it).
+fn unband(shown: f64, lo: f64, hi: f64, reach: f64) -> f64 {
+	let free = |over: f64| {
+		if reach > 0.0 {
+			let over = over.min(reach * 0.999);
+			over * reach / (ELASTIC * (reach - over))
+		} else {
+			0.0
+		}
+	};
+	if shown < lo {
+		lo - free(lo - shown)
+	} else if shown > hi {
+		hi + free(shown - hi)
+	} else {
+		shown
+	}
+}
+
+/// The camera's animations: drags, scrolls, pinches, inertia and flights.
+///
+/// Drag pans glide on after a quick release; wheel and pinch zooms glide
+/// anchored under the pointer; mouse wheel notches glide; flights go to a
+/// target (zoom to fit, to selection, steps). User motion stays in a
+/// [`Room`]: past its limits drags, trackpad
+/// scrolls and inertia stretch like a rubber band, and once the motion ends
+/// the camera springs back; wheel notches stop at the limits. Flights go
+/// where they are sent.
+///
+/// Frame-rate independent: everything advances by input or tick
+/// timestamps (ms).
 #[derive(Clone, Debug, Default)]
 pub struct Motion {
 	/// The latest input or tick time, ms: the next tick's step starts here.
@@ -115,8 +263,10 @@ pub struct Motion {
 	/// The drag's travel so far (view px), sampled for the release velocity.
 	travel:   DVec2,
 	samples:  Samples<DVec2>,
-	/// Drag travel (view px) the release reported but could not apply yet.
-	pending:  DVec2,
+	/// Where the drag, the scroll or the inertia under way would put the
+	/// view's center without the room's limits (page): the camera shows it
+	/// rubber-banded.
+	free:     Option<DVec2>,
 	/// Pan inertia, view px/s.
 	velocity: DVec2,
 	/// Zoom inertia after a pinch.
@@ -125,6 +275,11 @@ pub struct Motion {
 	glide:    Option<Glide>,
 	/// A pinch in progress.
 	pinch:    Option<Pinch>,
+	/// When the trackpad scroll under way ends (ms).
+	rest:     Option<f64>,
+	/// The user moved the camera since it last settled: once the motion
+	/// ends it springs back inside the room.
+	loose:    bool,
 }
 
 /// Zoom inertia about a fixed view point.
@@ -207,60 +362,76 @@ where
 }
 
 impl Motion {
-	/// A drag pan starts at view point `at`.
-	pub fn grab(&mut self, _camera: &Camera, at: DVec2, time: f64) {
+	/// A drag pan starts at view point `at`; a camera stretched past the
+	/// room's limits carries on from where it shows.
+	pub fn grab(&mut self, camera: &Camera, at: DVec2, time: f64, room: &Room) {
 		self.stop();
 		self.clock = Some(time);
 		self.drag = Some(at);
 		self.travel = DVec2::ZERO;
 		self.samples.clear();
 		self.samples.push(time, DVec2::ZERO);
+		self.free = Some(room.free(camera));
+		self.loose = true;
 	}
 
-	/// The drag pan moved to `at`.
-	pub fn drag(&mut self, camera: &mut Camera, at: DVec2, time: f64) {
+	/// The drag pan moved to `at`: the page follows the pointer, stretching
+	/// past the room's limits.
+	pub fn drag(&mut self, camera: &mut Camera, at: DVec2, time: f64, room: &Room) {
 		self.clock = Some(time);
 		let Some(last) = self.drag else {
-			self.grab(camera, at, time);
+			self.grab(camera, at, time, room);
 			return;
 		};
 		let delta = at - last;
-		camera.origin -= delta / camera.zoom;
+		let free = self.free.unwrap_or_else(|| room.free(camera)) - delta / camera.zoom;
+		self.free = Some(free);
+		*camera = room.elastic(free, camera.zoom);
 		self.drag = Some(at);
 		self.travel += delta;
 		self.samples.push(time, self.travel);
 	}
 
 	/// The drag pan ended at `at`: inertia from the recent velocity (none
-	/// when the pointer rested before lifting).
-	pub fn release(&mut self, _camera: &Camera, at: DVec2, time: f64) {
+	/// when the pointer rested before lifting); a camera stretched past the
+	/// room's limits springs back instead.
+	pub fn release(&mut self, camera: &mut Camera, at: DVec2, time: f64, room: &Room) {
 		self.clock = Some(time);
-		let Some(last) = self.drag.take() else {
+		if self.drag.is_some_and(|last| last != at) {
+			self.drag(camera, at, time, room);
+		}
+		if self.drag.take().is_none() {
 			return;
-		};
-		let rest = at - last;
-		if rest != DVec2::ZERO {
-			self.travel += rest;
-			self.samples.push(time, self.travel);
-			self.pending += rest;
 		}
 		let velocity = self.samples.velocity(time).unwrap_or_default();
 		self.samples.clear();
-		self.velocity = if velocity.length() >= PAN_MIN_RELEASE {
-			velocity
+		if velocity.length() >= PAN_MIN_RELEASE && !room.outside(camera) {
+			self.velocity = velocity;
 		} else {
-			DVec2::ZERO
-		};
+			self.settle(camera, time, room);
+		}
 	}
 
-	/// A wheel or trackpad scroll: pans by `delta` (view px; line deltas
-	/// already scaled), or zooms about `at` when `zoom`.
+	/// The drag pan was called off: the camera stays, without inertia,
+	/// springing back inside the room when stretched past it.
+	pub fn drop_drag(&mut self, camera: &Camera, time: f64, room: &Room) {
+		if self.drag.take().is_some() {
+			self.samples.clear();
+			self.settle(camera, time, room);
+		}
+	}
+
+	/// A wheel or trackpad scroll: pans by `delta` (view px), or zooms
+	/// about `at` when `zoom`.
 	///
 	/// `delta` follows the web convention: positive `y` scrolls down (the
-	/// view moves down the page). A zoom step glides, compounding from the
-	/// glide in flight so quick steps add up: 150 ms for a discrete wheel,
-	/// 64 ms for a `precise` (trackpad pinch) one. A pan during a zoom glide
-	/// carries the glide's anchor along.
+	/// view moves down the page). A trackpad's (`precise`) pan follows the
+	/// fingers, stretching past the room's limits until the scroll rests; a
+	/// mouse wheel's notch glides there and stops at the limits. A zoom
+	/// step glides, compounding from the glide in flight so quick steps add
+	/// up: 150 ms for a notch, 64 ms for a `precise` (pinch) one. A pan
+	/// during a zoom glide carries the glide's anchor along.
+	#[expect(clippy::too_many_arguments, reason = "one scroll event, unpacked")]
 	pub fn wheel(
 		&mut self,
 		camera: &mut Camera,
@@ -269,32 +440,66 @@ impl Motion {
 		precise: bool,
 		zoom: bool,
 		time: f64,
+		room: &Room,
 	) {
 		self.clock = Some(time);
+		if !delta.is_finite() || delta == DVec2::ZERO {
+			return;
+		}
+		self.loose = true;
 		if zoom {
-			if delta.y == 0.0 || !delta.y.is_finite() {
+			if delta.y == 0.0 {
 				return;
 			}
-			let target = self.target(camera).zoom * (-delta.y * WHEEL_ZOOM_SPEED).exp();
-			let duration = if precise {
-				PINCH_GLIDE_MS
+			let (speed, duration) = if precise {
+				(WHEEL_ZOOM_SPEED, PINCH_GLIDE_MS)
 			} else {
-				WHEEL_GLIDE_MS
+				(NOTCH_ZOOM_SPEED, WHEEL_GLIDE_MS)
 			};
+			let target = self.target(camera).zoom * (-delta.y * speed).exp();
 			self.glide_zoom(camera, at, target, time, duration);
 			return;
 		}
 		let shift = delta / camera.zoom;
-		camera.origin += shift;
 		self.velocity = DVec2::ZERO;
 		self.spin = None;
 		match &mut self.glide {
 			Some(Glide { to, anchor: Some((_, page)), .. }) => {
 				*page += shift;
 				to.origin += shift;
+				camera.origin += shift;
 			},
-			_ => self.glide = None,
+			glide if precise => {
+				*glide = None;
+				let free = match self.free {
+					Some(free) if self.rest.is_some() => free,
+					_ => room.free(camera),
+				} + shift;
+				self.free = Some(free);
+				*camera = room.elastic(free, camera.zoom);
+				self.rest = Some(time + WHEEL_REST_MS);
+			},
+			glide => {
+				// Notches compound from where the glide in flight lands.
+				let from = glide.map_or(*camera, |g| g.to);
+				let to = room.clamp(Camera { origin: from.origin + shift, ..from });
+				*glide =
+					Some(Glide { from: *camera, to, start: time, duration: NOTCH_PAN_MS, anchor: None });
+			},
 		}
+	}
+
+	/// A zoom step by `factor` about view point `at` with no gesture around
+	/// it (a pinch the host reports as Ctrl+wheel): glides there in 64 ms,
+	/// compounding with the step in flight.
+	pub fn zoom_step(&mut self, camera: &Camera, at: DVec2, factor: f64, time: f64) {
+		self.clock = Some(time);
+		if !factor.is_finite() || factor <= 0.0 {
+			return;
+		}
+		self.loose = true;
+		let target = self.target(camera).zoom * factor;
+		self.glide_zoom(camera, at, target, time, PINCH_GLIDE_MS);
 	}
 
 	/// A pinch step: the fingers' center `at` and the zoom factor since the
@@ -303,14 +508,25 @@ impl Motion {
 	/// The page point under the previous center follows the fingers, so a
 	/// moving pinch pans too. Past the zoom limits the zoom stretches ever
 	/// slower (a rubber band); released there it springs back, else a quick
-	/// release keeps zooming and slows down.
-	pub fn pinch(&mut self, camera: &mut Camera, at: DVec2, scale: f64, end: bool, time: f64) {
+	/// release keeps zooming and slows down. Left past the room's limits,
+	/// the camera springs back inside once it rests.
+	pub fn pinch(
+		&mut self,
+		camera: &mut Camera,
+		at: DVec2,
+		scale: f64,
+		end: bool,
+		time: f64,
+		room: &Room,
+	) {
 		self.clock = Some(time);
 		if self.pinch.is_none() {
 			self.stop();
 			self.drag = None;
+			self.free = None;
 			self.pinch = Some(Pinch { at, raw: camera.zoom, samples: Samples::default() });
 		}
+		self.loose = true;
 		let Some(pinch) = &mut self.pinch else {
 			return;
 		};
@@ -339,44 +555,50 @@ impl Motion {
 			.velocity(time)
 			.unwrap_or_default()
 			.clamp(-ZOOM_MAX_RELEASE, ZOOM_MAX_RELEASE);
-		if velocity.abs() >= ZOOM_MIN_RELEASE {
+		if velocity.abs() >= ZOOM_MIN_RELEASE && !room.outside(camera) {
 			self.spin = Some(Spin { anchor: at, page: camera.to_page(at), velocity });
+		} else {
+			self.settle(camera, time, room);
 		}
 	}
 
 	/// The pinch's contacts were taken away: it ends without inertia (a
-	/// rubber-banded zoom still springs back inside the limits).
-	pub fn cancel_pinch(&mut self, camera: &Camera, time: f64) {
+	/// rubber-banded zoom still springs back inside the limits, the camera
+	/// inside the room).
+	pub fn cancel_pinch(&mut self, camera: &Camera, time: f64, room: &Room) {
 		let Some(pinch) = self.pinch.take() else {
 			return;
 		};
 		self.clock = Some(time);
 		let limited = camera.zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-		if limited != camera.zoom {
+		if limited == camera.zoom {
+			self.settle(camera, time, room);
+		} else {
 			self.glide_zoom(camera, pinch.at, limited, time, FLY_MS);
 		}
 	}
 
 	/// Flies to `target` (eased; a jump when `instant`, landed by the next
-	/// [`Motion::tick`]). The target's zoom is clamped to the limits.
+	/// [`Motion::tick`]). The target's zoom is clamped to the limits; the
+	/// camera stays where it lands, in the room or not.
 	pub const fn fly(&mut self, camera: &Camera, target: Camera, instant: bool, time: f64) {
 		self.stop();
 		self.clock = Some(time);
+		self.free = None;
+		self.loose = false;
 		let to = Camera { zoom: target.zoom.clamp(MIN_ZOOM, MAX_ZOOM), ..target };
 		let duration = if instant { 0.0 } else { FLY_MS };
 		self.glide = Some(Glide { from: *camera, to, start: time, duration, anchor: None });
 	}
 
-	/// Advances to `time`; whether the camera is still moving.
-	pub fn tick(&mut self, camera: &mut Camera, time: f64) -> bool {
+	/// Advances to `time`; whether the camera is still moving. Once the
+	/// user's motion ends past the room's limits, the camera springs back.
+	pub fn tick(&mut self, camera: &mut Camera, time: f64, room: &Room) -> bool {
+		let was = self.moving();
 		let dt = self
 			.clock
 			.map_or(0.0, |clock| ((time - clock) / 1000.0).max(0.0));
 		self.clock = Some(time);
-		if self.pending != DVec2::ZERO {
-			camera.origin -= self.pending / camera.zoom;
-			self.pending = DVec2::ZERO;
-		}
 		let step = dt.min(MAX_STEP_S);
 		let travel = (1.0 - (-DECAY * step).exp()) / DECAY;
 		let decay = (-DECAY * dt).exp();
@@ -410,23 +632,39 @@ impl Motion {
 				self.spin = None;
 			}
 		} else if self.velocity != DVec2::ZERO {
-			camera.origin -= self.velocity * travel / camera.zoom;
+			let free =
+				self.free.unwrap_or_else(|| room.free(camera)) - self.velocity * travel / camera.zoom;
+			self.free = Some(free);
+			*camera = room.elastic(free, camera.zoom);
+			// Past the limits the glide runs into the band and stops there.
+			let (decay, stop) = if room.outside(camera) {
+				((-(DECAY + BOUNCE_DECAY) * dt).exp(), BOUNCE_STOP)
+			} else {
+				(decay, PAN_STOP)
+			};
 			self.velocity *= decay;
-			if self.velocity.length() < PAN_STOP {
+			if self.velocity.length() < stop {
 				self.velocity = DVec2::ZERO;
 			}
+		}
+		if self.rest.is_some_and(|rest| time >= rest) {
+			self.rest = None;
+		}
+		if was && !self.moving() {
+			self.settle(camera, time, room);
 		}
 		self.moving()
 	}
 
-	/// Whether an animation is running (a glide, inertia, a pinch).
+	/// Whether an animation is running (a glide, inertia, a pinch, a
+	/// trackpad scroll not yet at rest).
 	#[must_use]
 	pub fn moving(&self) -> bool {
 		self.glide.is_some()
 			|| self.spin.is_some()
 			|| self.pinch.is_some()
 			|| self.velocity != DVec2::ZERO
-			|| self.pending != DVec2::ZERO
+			|| self.rest.is_some()
 	}
 
 	/// Stops every animation where it is.
@@ -434,6 +672,7 @@ impl Motion {
 		self.glide = None;
 		self.spin = None;
 		self.velocity = DVec2::ZERO;
+		self.rest = None;
 	}
 
 	/// Where `camera` lands once the eased move under way (a flight, a zoom
@@ -465,6 +704,17 @@ impl Motion {
 		self.spin = None;
 		self.glide =
 			Some(Glide { from: *camera, to, start: time, duration, anchor: Some((at, page)) });
+	}
+
+	/// The user's motion ended at `camera`: past the room's limits it
+	/// springs back inside.
+	fn settle(&mut self, camera: &Camera, time: f64, room: &Room) {
+		self.free = None;
+		if std::mem::take(&mut self.loose) && room.outside(camera) {
+			let to = room.clamp(*camera);
+			self.glide =
+				Some(Glide { from: *camera, to, start: time, duration: BOUNCE_MS, anchor: None });
+		}
 	}
 }
 
@@ -528,11 +778,27 @@ mod tests {
 
 	const FRAME: f64 = 1000.0 / 120.0;
 
+	/// A room no motion here reaches the limits of.
+	fn open() -> Room {
+		Room { content: Some(Rect::new(-1e9, -1e9, 2e9, 2e9)), view: DVec2::new(800.0, 600.0) }
+	}
+
+	/// A 100-unit square of content at the origin seen in an 800×600 view:
+	/// at zoom 1 the view's center stays in x −400..500, y −300..400.
+	fn small() -> Room {
+		Room { content: Some(Rect::new(0.0, 0.0, 100.0, 100.0)), view: DVec2::new(800.0, 600.0) }
+	}
+
+	/// The view's center, page.
+	fn center(camera: &Camera) -> DVec2 {
+		camera.to_page(DVec2::new(400.0, 300.0))
+	}
+
 	/// Ticks from `now` until the camera rests; the time it rested at.
-	fn settle(motion: &mut Motion, camera: &mut Camera, mut now: f64, frame: f64) -> f64 {
+	fn settle(motion: &mut Motion, camera: &mut Camera, mut now: f64, room: &Room) -> f64 {
 		for _ in 0..100_000 {
-			now += frame;
-			if !motion.tick(camera, now) {
+			now += FRAME;
+			if !motion.tick(camera, now, room) {
 				return now;
 			}
 		}
@@ -551,19 +817,36 @@ mod tests {
 	}
 
 	#[test]
+	fn the_room_reaches_a_content_size_or_half_a_view_past_the_content() {
+		let room = small();
+		let limits = |zoom| room.limits(zoom).expect("content");
+		assert_eq!(limits(1.0), Rect::new(-400.0, -300.0, 900.0, 700.0), "half a view wins");
+		assert_eq!(limits(8.0), Rect::new(-100.0, -100.0, 300.0, 300.0), "the content's size");
+		let empty = Room { content: None, ..room };
+		let anywhere = Camera { origin: DVec2::splat(1e7), zoom: 2.0 };
+		assert!(!empty.outside(&anywhere) && empty.clamp(anywhere) == anywhere, "an empty page");
+		let far = Camera { origin: DVec2::new(5000.0, -5000.0), zoom: 1.0 };
+		assert!(room.outside(&far));
+		let back = room.clamp(far);
+		assert!(!room.outside(&back));
+		assert_eq!(center(&back), DVec2::new(500.0, -300.0), "the nearest place inside");
+	}
+
+	#[test]
 	fn a_drag_pans_with_the_pointer_and_a_fast_release_glides_about_v_over_k() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera { origin: DVec2::ZERO, zoom: 2.0 };
-		motion.grab(&camera, DVec2::ZERO, 0.0);
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
 		// 8 px per 8 ms: 1000 px/s.
 		for i in 1..=6 {
-			motion.drag(&mut camera, DVec2::new(8.0 * f64::from(i), 0.0), 8.0 * f64::from(i));
+			motion.drag(&mut camera, DVec2::new(8.0 * f64::from(i), 0.0), 8.0 * f64::from(i), &room);
 		}
 		assert!((camera.origin.x + 24.0).abs() < 1e-9, "content follows the pointer");
-		motion.release(&camera, DVec2::new(48.0, 0.0), 50.0);
+		motion.release(&mut camera, DVec2::new(48.0, 0.0), 50.0, &room);
 		assert!(motion.moving(), "a fast release glides");
 		let before = camera.origin.x;
-		settle(&mut motion, &mut camera, 50.0, FRAME);
+		settle(&mut motion, &mut camera, 50.0, &room);
 		// v0/k = 200 view px = 100 page units at zoom 2, minus the tail
 		// under the stop speed.
 		let glide = before - camera.origin.x;
@@ -573,54 +856,50 @@ mod tests {
 	#[test]
 	fn a_release_after_resting_does_not_fling() {
 		// A1: a fast 300 px drag, held still for 600 ms, then released.
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
-		motion.grab(&camera, DVec2::ZERO, 0.0);
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
 		for i in 1..=4 {
-			motion.drag(&mut camera, DVec2::new(75.0 * f64::from(i), 0.0), 16.0 * f64::from(i));
+			motion.drag(&mut camera, DVec2::new(75.0 * f64::from(i), 0.0), 16.0 * f64::from(i), &room);
 		}
 		let rested = camera;
-		motion.release(&camera, DVec2::new(300.0, 0.0), 664.0);
+		motion.release(&mut camera, DVec2::new(300.0, 0.0), 664.0, &room);
 		assert!(!motion.moving());
-		assert!(!motion.tick(&mut camera, 680.0));
+		assert!(!motion.tick(&mut camera, 680.0, &room));
 		assert_eq!(camera, rested);
 	}
 
 	#[test]
-	fn a_slow_release_stays_put() {
+	fn a_slow_release_stays_put_and_its_last_step_lands_at_once() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
-		motion.grab(&camera, DVec2::ZERO, 0.0);
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
 		for i in 1..=6 {
-			motion.drag(&mut camera, DVec2::new(0.2 * f64::from(i), 0.0), 8.0 * f64::from(i));
+			motion.drag(&mut camera, DVec2::new(0.2 * f64::from(i), 0.0), 8.0 * f64::from(i), &room);
 		}
-		motion.release(&camera, DVec2::new(0.2 * 6.0, 0.0), 50.0);
+		motion.release(&mut camera, DVec2::new(0.2 * 6.0, 1.0), 50.0, &room);
 		assert!(!motion.moving(), "25 px/s is under the release floor");
-	}
-
-	#[test]
-	fn release_travel_lands_on_the_next_tick() {
-		let mut motion = Motion::default();
-		let mut camera = Camera::default();
-		motion.grab(&camera, DVec2::ZERO, 0.0);
-		motion.release(&camera, DVec2::new(0.0, 1.0), 2000.0);
-		assert!(motion.moving());
-		assert!(!motion.tick(&mut camera, 2001.0));
-		assert!((camera.origin.y + 1.0).abs() < 1e-9);
+		assert!((camera.origin.y + 1.0).abs() < 1e-9, "the release's own step applies");
 	}
 
 	#[test]
 	fn inertia_is_frame_rate_independent() {
+		let room = open();
 		let run = |frame: f64| {
 			let mut motion = Motion::default();
 			let mut camera = Camera::default();
-			motion.grab(&camera, DVec2::ZERO, 0.0);
+			motion.grab(&camera, DVec2::ZERO, 0.0, &room);
 			for i in 1..=5 {
 				let t = 10.0 * f64::from(i);
-				motion.drag(&mut camera, DVec2::new(10.0, 6.0) * f64::from(i), t);
+				motion.drag(&mut camera, DVec2::new(10.0, 6.0) * f64::from(i), t, &room);
 			}
-			motion.release(&camera, DVec2::new(50.0, 30.0), 50.0);
-			settle(&mut motion, &mut camera, 50.0, frame);
+			motion.release(&mut camera, DVec2::new(50.0, 30.0), 50.0, &room);
+			let mut now = 50.0;
+			while motion.tick(&mut camera, now + frame, &room) {
+				now += frame;
+			}
 			camera.origin
 		};
 		let (slow, fast) = (run(1000.0 / 60.0), run(1000.0 / 144.0));
@@ -630,32 +909,133 @@ mod tests {
 	}
 
 	#[test]
-	fn wheel_pans_by_scroll_deltas() {
+	fn a_drag_past_the_room_stretches_less_and_less_and_springs_back() {
+		let room = small();
+		let mut motion = Motion::default();
+		let mut camera = Camera { origin: DVec2::new(-350.0, -250.0), zoom: 1.0 };
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
+		// The pointer runs right: the view runs left, past x = −400.
+		let mut stretch = Vec::new();
+		for i in 1..=8 {
+			let x = 250.0 * f64::from(i);
+			motion.drag(&mut camera, DVec2::new(x, 0.0), 8.0 * f64::from(i), &room);
+			stretch.push(-400.0 - center(&camera).x);
+		}
+		assert!(stretch[0] < 0.0, "inside the room the view follows freely");
+		assert!(stretch[7] > 0.0 && stretch[7] < 800.0, "stretched, at most a view: {stretch:?}");
+		let gains: Vec<f64> = stretch.windows(2).map(|w| w[1] - w[0]).collect();
+		assert!(gains.windows(2).skip(1).all(|g| g[1] < g[0]), "ever stiffer: {gains:?}");
+		// Held still, then lifted: back to the limit, no fling.
+		motion.release(&mut camera, DVec2::new(2000.0, 0.0), 600.0, &room);
+		assert!(motion.moving(), "springs back");
+		let rested = settle(&mut motion, &mut camera, 600.0, &room);
+		assert!(rested - 600.0 <= BOUNCE_MS + FRAME);
+		assert!((center(&camera).x + 400.0).abs() < 1e-9, "{}", center(&camera).x);
+		// A grab mid-stretch carries on from where the camera shows.
+		motion.grab(&camera, DVec2::ZERO, 1000.0, &room);
+		motion.drag(&mut camera, DVec2::new(300.0, 0.0), 1008.0, &room);
+		let shown = center(&camera).x;
+		motion.grab(&camera, DVec2::ZERO, 1010.0, &room);
+		motion.drag(&mut camera, DVec2::new(0.0, 0.0), 1012.0, &room);
+		assert!((center(&camera).x - shown).abs() < 1e-6, "no jump on a fresh grab");
+	}
+
+	#[test]
+	fn a_fling_runs_into_the_room_limit_and_springs_back_inside() {
+		let room = small();
+		let mut motion = Motion::default();
+		let mut camera = Camera { origin: DVec2::new(-350.0, -250.0), zoom: 1.0 };
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
+		// 4000 px/s to the right: the view heads left, fast.
+		for i in 1..=6 {
+			motion.drag(&mut camera, DVec2::new(32.0 * f64::from(i), 0.0), 8.0 * f64::from(i), &room);
+		}
+		motion.release(&mut camera, DVec2::new(192.0, 0.0), 48.0, &room);
+		assert!(motion.moving());
+		let mut deepest: f64 = 0.0;
+		let mut now = 48.0;
+		while motion.tick(&mut camera, now + FRAME, &room) {
+			now += FRAME;
+			deepest = deepest.max(-400.0 - center(&camera).x);
+		}
+		assert!(deepest > 0.0 && deepest < 200.0, "overshot a little: {deepest}");
+		assert!((center(&camera).x + 400.0).abs() < 1e-9, "rests at the limit");
+		assert!(now - 48.0 < 1500.0, "settles quickly: {now}");
+	}
+
+	#[test]
+	fn trackpad_scrolls_pan_at_once_stretch_past_the_room_and_spring_back_once_at_rest() {
+		let room = small();
 		let mut motion = Motion::default();
 		let mut camera = Camera { origin: DVec2::new(10.0, 10.0), zoom: 2.0 };
-		motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(-20.0, 40.0), true, false, 0.0);
+		motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(-20.0, 40.0), true, false, 0.0, &room);
 		assert_eq!(camera.origin, DVec2::new(0.0, 30.0), "scrolling down moves down the page");
-		assert!(!motion.moving());
+		// Far down: stretched, still while the scroll goes on.
+		for i in 1..=40 {
+			let t = 8.0 * f64::from(i);
+			motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(0.0, 80.0), true, false, t, &room);
+			assert!(motion.tick(&mut camera, t, &room), "not at rest yet");
+		}
+		let limit = room.limits(2.0).expect("content").max().y;
+		let over = center(&camera).y - limit;
+		assert!(over > 0.0 && over < 300.0, "{over}");
+		let rested = settle(&mut motion, &mut camera, 320.0, &room);
+		assert!(rested >= 320.0 + WHEEL_REST_MS, "waits for the scroll to rest");
+		assert!((center(&camera).y - limit).abs() < 1e-9);
+	}
+
+	#[test]
+	fn wheel_notches_glide_compound_and_stop_at_the_room_limits() {
+		let room = small();
+		let mut motion = Motion::default();
+		let mut camera = Camera { origin: DVec2::new(-350.0, -250.0), zoom: 1.0 };
+		motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(0.0, 40.0), false, false, 0.0, &room);
+		assert_eq!(camera.origin.y, -250.0, "a notch glides");
+		motion.tick(&mut camera, NOTCH_PAN_MS / 2.0, &room);
+		motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(0.0, 40.0), false, false, 60.0, &room);
+		settle(&mut motion, &mut camera, 60.0, &room);
+		assert!((camera.origin.y + 170.0).abs() < 1e-9, "two notches, 80 px: {}", camera.origin.y);
+		for i in 0..200 {
+			let t = 1000.0 + 10.0 * f64::from(i);
+			motion.wheel(&mut camera, DVec2::ZERO, DVec2::new(0.0, 120.0), false, false, t, &room);
+			motion.tick(&mut camera, t, &room);
+		}
+		settle(&mut motion, &mut camera, 3000.0, &room);
+		assert!((center(&camera).y - 400.0).abs() < 1e-9, "the wheel stops at the limit");
+	}
+
+	#[test]
+	fn flights_land_where_they_are_sent_even_out_of_the_room() {
+		let room = small();
+		let mut motion = Motion::default();
+		let mut camera = Camera::default();
+		let target = Camera { origin: DVec2::new(9000.0, 0.0), zoom: 1.0 };
+		motion.fly(&camera, target, true, 0.0);
+		settle(&mut motion, &mut camera, 0.0, &room);
+		assert_eq!(camera, target);
 	}
 
 	#[test]
 	fn wheel_zoom_glides_with_the_anchor_fixed_and_lands_on_time() {
-		for (precise, duration) in [(false, WHEEL_GLIDE_MS), (true, PINCH_GLIDE_MS)] {
+		let room = open();
+		for (precise, speed, duration) in
+			[(false, NOTCH_ZOOM_SPEED, WHEEL_GLIDE_MS), (true, WHEEL_ZOOM_SPEED, PINCH_GLIDE_MS)]
+		{
 			let mut motion = Motion::default();
 			let mut camera = Camera { origin: DVec2::new(40.0, -25.0), zoom: 1.0 };
 			let anchor = DVec2::new(300.0, 200.0);
 			let page = camera.to_page(anchor);
 			// exp(ln 2) = 2: one step doubles the zoom.
-			let dy = -std::f64::consts::LN_2 / WHEEL_ZOOM_SPEED;
-			motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), precise, true, 0.0);
+			let dy = -std::f64::consts::LN_2 / speed;
+			motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), precise, true, 0.0, &room);
 			let frames = ((duration - 1e-9) / FRAME).floor() as u32;
 			for frame in 1..=frames {
 				let now = f64::from(frame) * FRAME;
-				assert!(motion.tick(&mut camera, now), "still gliding at {now}");
+				assert!(motion.tick(&mut camera, now, &room), "still gliding at {now}");
 				assert!(camera.to_page(anchor).distance(page) < 1e-9, "the anchor drifted");
 				assert!(camera.zoom < 2.0);
 			}
-			assert!(!motion.tick(&mut camera, duration), "the glide ends at {duration} ms");
+			assert!(!motion.tick(&mut camera, duration, &room), "the glide ends at {duration} ms");
 			assert!((camera.zoom - 2.0).abs() < 1e-12);
 			assert!(camera.to_page(anchor).distance(page) < 1e-9);
 		}
@@ -663,19 +1043,20 @@ mod tests {
 
 	#[test]
 	fn quick_wheel_steps_compound_from_the_glide_target() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let anchor = DVec2::new(200.0, 150.0);
-		let dy = -std::f64::consts::LN_2 / WHEEL_ZOOM_SPEED;
-		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 0.0);
-		motion.tick(&mut camera, 50.0);
+		let dy = -std::f64::consts::LN_2 / NOTCH_ZOOM_SPEED;
+		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 0.0, &room);
+		motion.tick(&mut camera, 50.0, &room);
 		let mid = camera.zoom;
 		assert!(mid > 1.0 && mid < 2.0);
-		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 50.0);
+		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 50.0, &room);
 		let mut previous = camera.zoom;
 		assert_eq!(previous, mid, "retargeting does not jump");
 		let mut now = 50.0;
-		while motion.tick(&mut camera, now + FRAME) {
+		while motion.tick(&mut camera, now + FRAME, &room) {
 			now += FRAME;
 			assert!(camera.zoom >= previous, "the zoom never reverses");
 			previous = camera.zoom;
@@ -685,30 +1066,32 @@ mod tests {
 
 	#[test]
 	fn a_pan_during_a_zoom_glide_carries_it() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let anchor = DVec2::new(100.0, 100.0);
-		let dy = -std::f64::consts::LN_2 / WHEEL_ZOOM_SPEED;
-		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 0.0);
-		motion.tick(&mut camera, 30.0);
+		let dy = -std::f64::consts::LN_2 / NOTCH_ZOOM_SPEED;
+		motion.wheel(&mut camera, anchor, DVec2::new(0.0, dy), false, true, 0.0, &room);
+		motion.tick(&mut camera, 30.0, &room);
 		let page = camera.to_page(anchor);
-		motion.wheel(&mut camera, anchor, DVec2::new(24.0, 0.0), true, false, 30.0);
+		motion.wheel(&mut camera, anchor, DVec2::new(24.0, 0.0), true, false, 30.0, &room);
 		assert!(motion.moving(), "the pan kept the glide");
 		let shifted = page + DVec2::new(24.0 / camera.zoom, 0.0);
-		settle(&mut motion, &mut camera, 30.0, FRAME);
+		settle(&mut motion, &mut camera, 30.0, &room);
 		assert!((camera.zoom - 2.0).abs() < 1e-9);
 		assert!(camera.to_page(anchor).distance(shifted) < 1e-9, "the glide moved with the pan");
 	}
 
 	#[test]
 	fn a_pinch_rubber_bands_past_the_limit_and_springs_back() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera { origin: DVec2::ZERO, zoom: 8.0 };
 		let at = DVec2::new(400.0, 300.0);
 		let page = camera.to_page(at);
 		let mut zooms = Vec::new();
 		for i in 0..6 {
-			motion.pinch(&mut camera, at, 2.0, false, 16.0 * f64::from(i));
+			motion.pinch(&mut camera, at, 2.0, false, 16.0 * f64::from(i), &room);
 			zooms.push(camera.zoom);
 			assert!(camera.to_page(at).distance(page) < 1e-9, "the pinch is anchored");
 		}
@@ -718,10 +1101,10 @@ mod tests {
 		let overshoot = |i: usize| zooms[i] / zooms[i - 1];
 		assert!(overshoot(5) < overshoot(2), "ever slower");
 		// Held still, then lifted: springs back to the limit, anchored.
-		motion.pinch(&mut camera, at, 1.0, true, 1000.0);
+		motion.pinch(&mut camera, at, 1.0, true, 1000.0, &room);
 		assert!(motion.moving());
 		let mut now = 1000.0;
-		while motion.tick(&mut camera, now + FRAME) {
+		while motion.tick(&mut camera, now + FRAME, &room) {
 			now += FRAME;
 			assert!(camera.to_page(at).distance(page) < 1e-9);
 		}
@@ -730,14 +1113,30 @@ mod tests {
 	}
 
 	#[test]
+	fn a_pinch_that_ends_past_the_room_springs_back_inside() {
+		let room = small();
+		let mut motion = Motion::default();
+		let mut camera = Camera { origin: DVec2::new(-350.0, -250.0), zoom: 1.0 };
+		// Two fingers drag the page far left without zooming.
+		for i in 0..=10 {
+			let at = DVec2::new(400.0 - 150.0 * f64::from(i), 300.0);
+			motion.pinch(&mut camera, at, 1.0, i == 10, 600.0 * f64::from(i), &room);
+		}
+		assert!(room.outside(&camera));
+		settle(&mut motion, &mut camera, 6000.0, &room);
+		assert!(!room.outside(&camera));
+	}
+
+	#[test]
 	fn a_moving_pinch_pans_with_its_center() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let start = DVec2::new(100.0, 100.0);
 		let page = camera.to_page(start);
-		motion.pinch(&mut camera, start, 1.0, false, 0.0);
+		motion.pinch(&mut camera, start, 1.0, false, 0.0, &room);
 		let end = DVec2::new(160.0, 80.0);
-		motion.pinch(&mut camera, end, 1.5, false, 16.0);
+		motion.pinch(&mut camera, end, 1.5, false, 16.0, &room);
 		assert!((camera.zoom - 1.5).abs() < 1e-12);
 		assert!(camera.to_page(end).distance(page) < 1e-9, "the page point follows the fingers");
 	}
@@ -745,18 +1144,19 @@ mod tests {
 	#[test]
 	fn a_quick_pinch_release_keeps_zooming_and_a_rested_one_does_not() {
 		// D18: zoom inertia after the fingers lift.
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let at = DVec2::new(300.0, 200.0);
 		let page = camera.to_page(at);
 		for i in 0..5 {
-			motion.pinch(&mut camera, at, 1.05, false, 10.0 * f64::from(i));
+			motion.pinch(&mut camera, at, 1.05, false, 10.0 * f64::from(i), &room);
 		}
-		motion.pinch(&mut camera, at, 1.0, true, 45.0);
+		motion.pinch(&mut camera, at, 1.0, true, 45.0, &room);
 		let released = camera.zoom;
 		assert!(motion.moving(), "the zoom keeps going");
 		let mut now = 45.0;
-		while motion.tick(&mut camera, now + FRAME) {
+		while motion.tick(&mut camera, now + FRAME, &room) {
 			now += FRAME;
 			assert!(camera.to_page(at).distance(page) < 1e-9, "zoom inertia is anchored");
 		}
@@ -765,40 +1165,42 @@ mod tests {
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		for i in 0..5 {
-			motion.pinch(&mut camera, at, 1.05, false, 10.0 * f64::from(i));
+			motion.pinch(&mut camera, at, 1.05, false, 10.0 * f64::from(i), &room);
 		}
-		motion.pinch(&mut camera, at, 1.0, true, 600.0);
+		motion.pinch(&mut camera, at, 1.0, true, 600.0, &room);
 		assert!(!motion.moving(), "fingers rested before lifting");
 	}
 
 	#[test]
 	fn a_flight_eases_out_and_an_instant_one_jumps() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
 		let target = Camera { origin: DVec2::new(100.0, 0.0), zoom: 2.0 };
 		motion.fly(&camera, target, false, 0.0);
-		assert!(motion.tick(&mut camera, FLY_MS / 2.0));
+		assert!(motion.tick(&mut camera, FLY_MS / 2.0, &room));
 		// ease-out cubic at one half: 0.875, front-loaded.
 		assert!((camera.origin.x - 87.5).abs() < 1e-9, "{}", camera.origin.x);
-		assert!(!motion.tick(&mut camera, FLY_MS));
+		assert!(!motion.tick(&mut camera, FLY_MS, &room));
 		assert_eq!(camera, target);
 
 		let mut camera = Camera::default();
 		motion.fly(&camera, target, true, 500.0);
-		assert!(!motion.tick(&mut camera, 500.0));
+		assert!(!motion.tick(&mut camera, 500.0, &room));
 		assert_eq!(camera, target);
 	}
 
 	#[test]
 	fn a_new_grab_stops_inertia() {
+		let room = open();
 		let mut motion = Motion::default();
 		let mut camera = Camera::default();
-		motion.grab(&camera, DVec2::ZERO, 0.0);
-		motion.drag(&mut camera, DVec2::new(40.0, 0.0), 20.0);
-		motion.release(&camera, DVec2::new(40.0, 0.0), 20.0);
+		motion.grab(&camera, DVec2::ZERO, 0.0, &room);
+		motion.drag(&mut camera, DVec2::new(40.0, 0.0), 20.0, &room);
+		motion.release(&mut camera, DVec2::new(40.0, 0.0), 20.0, &room);
 		assert!(motion.moving());
-		motion.tick(&mut camera, 36.0);
-		motion.grab(&camera, DVec2::new(5.0, 5.0), 40.0);
+		motion.tick(&mut camera, 36.0, &room);
+		motion.grab(&camera, DVec2::new(5.0, 5.0), 40.0, &room);
 		assert!(!motion.moving());
 	}
 

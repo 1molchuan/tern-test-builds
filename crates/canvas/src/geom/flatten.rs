@@ -4,7 +4,7 @@
 
 use glam::DVec2;
 
-use super::{El, Path};
+use super::{El, Path, Rect};
 
 /// One flattened contour of a [`Path`].
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -216,36 +216,239 @@ pub fn polygon_contains(poly: &[DVec2], p: DVec2) -> bool {
 /// A turn sharper than this (radians) is a corner [`smooth`] keeps.
 pub const CORNER: f64 = 55.0 * std::f64::consts::PI / 180.0;
 
-/// How much of segment `a`–`b` lies inside the closed polygon `poly`
-/// (even-odd), split where it crosses the outline.
-#[must_use]
-pub fn inside_length(a: DVec2, b: DVec2, poly: &[DVec2]) -> f64 {
-	let n = poly.len();
-	if n < 3 {
-		return 0.0;
+/// At most this many bands sort a [`Region`]'s edges.
+const MAX_BANDS: usize = 4096;
+/// How far [`Region::cover`] grows the rectangle it is asked about, so an
+/// outline that grazes it counts as passing through.
+const COVER_SLACK: f64 = 1e-6;
+
+/// How a rectangle lies against a [`Region`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+	/// Wholly inside: the outline misses it and it sits on the inside.
+	Inside,
+	/// Wholly outside: the outline misses it and it sits outside.
+	Outside,
+	/// The outline passes through it.
+	Partly,
+}
+
+/// A closed polygon (a brush's area) prepared for many even-odd queries.
+///
+/// Its edges are sorted into horizontal bands, so containment, crossings
+/// and inside lengths visit only the edges near what they ask about.
+/// Containment agrees with [`polygon_contains`] on the same points.
+#[derive(Clone, Debug, Default)]
+pub struct Region {
+	/// The vertices (the closing edge is implied).
+	points: Vec<DVec2>,
+	/// The vertices' smallest coordinates…
+	lo:     DVec2,
+	/// …and largest.
+	hi:     DVec2,
+	/// Bands per unit of height (zero for a flat region's one band).
+	scale:  f64,
+	/// Band `i` holds `edges[starts[i]..starts[i + 1]]`; empty when the
+	/// region has fewer than three vertices.
+	starts: Vec<usize>,
+	/// Edge indices by band: edge `k` runs from vertex `k` to the next.
+	edges:  Vec<usize>,
+}
+
+impl Region {
+	/// The region inside the closed polygon `points` (fewer than three
+	/// points hold nothing).
+	#[must_use]
+	pub fn new(points: Vec<DVec2>) -> Self {
+		let n = points.len();
+		if n < 3 {
+			return Self { points, ..Self::default() };
+		}
+		let (lo, hi) = points
+			.iter()
+			.fold((points[0], points[0]), |(lo, hi), &p| (lo.min(p), hi.max(p)));
+		let height = hi.y - lo.y;
+		let count = if height > 0.0 { n.min(MAX_BANDS) } else { 1 };
+		let scale = if height > 0.0 {
+			count as f64 / height
+		} else {
+			0.0
+		};
+		let mut region =
+			Self { points, lo, hi, scale, starts: vec![0; count + 1], edges: Vec::new() };
+		for k in 0..n {
+			for b in region.edge_bands(k) {
+				region.starts[b + 1] += 1;
+			}
+		}
+		for b in 0..count {
+			region.starts[b + 1] += region.starts[b];
+		}
+		let mut fill = region.starts.clone();
+		region.edges = vec![0; region.starts[count]];
+		for k in 0..n {
+			for b in region.edge_bands(k) {
+				region.edges[fill[b]] = k;
+				fill[b] += 1;
+			}
+		}
+		region
 	}
+
+	/// The vertices it was made from.
+	#[must_use]
+	pub fn points(&self) -> &[DVec2] {
+		&self.points
+	}
+
+	/// Whether it holds nothing (fewer than three vertices).
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.starts.is_empty()
+	}
+
+	/// The box around its vertices; `None` when it holds nothing.
+	#[must_use]
+	pub fn bounds(&self) -> Option<Rect> {
+		let size = self.hi - self.lo;
+		(!self.is_empty()).then(|| Rect::new(self.lo.x, self.lo.y, size.x, size.y))
+	}
+
+	/// The band height `y` falls in (clamped to the first and last).
+	fn band(&self, y: f64) -> usize {
+		let last = self.starts.len().saturating_sub(2);
+		(((y - self.lo.y) * self.scale).floor().max(0.0) as usize).min(last)
+	}
+
+	/// The bands edge `k` spans.
+	fn edge_bands(&self, k: usize) -> std::ops::RangeInclusive<usize> {
+		let (p, q) = (self.points[k], self.points[(k + 1) % self.points.len()]);
+		self.band(p.y.min(q.y))..=self.band(p.y.max(q.y))
+	}
+
+	/// The edges that may reach heights `lo..=hi`, as (start, end) vertex
+	/// pairs; an edge spanning several bands comes once per band.
+	fn near(&self, lo: f64, hi: f64) -> impl Iterator<Item = (DVec2, DVec2)> + '_ {
+		let bands = if self.is_empty() || hi < self.lo.y || lo > self.hi.y {
+			1..1
+		} else {
+			self.band(lo)..self.band(hi) + 1
+		};
+		let n = self.points.len();
+		bands.flat_map(move |b| {
+			self.edges[self.starts[b]..self.starts[b + 1]]
+				.iter()
+				.map(move |&k| (self.points[k], self.points[(k + 1) % n]))
+		})
+	}
+
+	/// Whether `p` is inside (even-odd), as [`polygon_contains`] says.
+	#[must_use]
+	pub fn contains(&self, p: DVec2) -> bool {
+		// Above or below every vertex no edge spans `p.y`.
+		if self.is_empty() || p.y < self.lo.y || p.y > self.hi.y {
+			return false;
+		}
+		let mut inside = false;
+		// Each edge once: only the band `p.y` falls in. Ends taken in
+		// `polygon_contains`'s order, so the arithmetic is the same.
+		for (b, a) in self.near(p.y, p.y) {
+			if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+				inside = !inside;
+			}
+		}
+		inside
+	}
+
+	/// Whether segment `a`–`b` meets the outline (touching counts).
+	#[must_use]
+	pub fn crosses(&self, a: DVec2, b: DVec2) -> bool {
+		self
+			.near(a.y.min(b.y), a.y.max(b.y))
+			.any(|(p, q)| segments_cross(a, b, p, q))
+	}
+
+	/// How much of segment `a`–`b` lies inside (even-odd), split where it
+	/// crosses the outline; `cuts` is scratch.
+	pub(crate) fn inside_length(&self, a: DVec2, b: DVec2, cuts: &mut Vec<f64>) -> f64 {
+		if self.is_empty() {
+			return 0.0;
+		}
+		let d = b - a;
+		cuts.clear();
+		cuts.extend([0.0, 1.0]);
+		for (p, q) in self.near(a.y.min(b.y), a.y.max(b.y)) {
+			let e = q - p;
+			let denom = d.perp_dot(e);
+			if denom.abs() < 1e-12 {
+				continue;
+			}
+			let ap = p - a;
+			let (t, s) = (ap.perp_dot(e) / denom, ap.perp_dot(d) / denom);
+			if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&s) {
+				cuts.push(t);
+			}
+		}
+		// An edge met in two bands cuts twice at the same place: the empty
+		// span between is skipped.
+		cuts.sort_unstable_by(f64::total_cmp);
+		let length = d.length();
+		cuts
+			.windows(2)
+			.filter(|w| w[1] > w[0] && self.contains(a + d * f64::midpoint(w[0], w[1])))
+			.map(|w| (w[1] - w[0]) * length)
+			.sum()
+	}
+
+	/// How `rect` lies against the region: when the outline misses it, the
+	/// whole rectangle is on one side, which one point decides.
+	#[must_use]
+	pub fn cover(&self, rect: Rect) -> Cover {
+		let (lo, hi) = (rect.min() - COVER_SLACK, rect.max() + COVER_SLACK);
+		if self.is_empty()
+			|| hi.x < self.lo.x
+			|| lo.x > self.hi.x
+			|| hi.y < self.lo.y
+			|| lo.y > self.hi.y
+		{
+			return Cover::Outside;
+		}
+		if self
+			.near(lo.y, hi.y)
+			.any(|(p, q)| segment_meets_box(p, q, lo, hi))
+		{
+			return Cover::Partly;
+		}
+		if self.contains(rect.center()) {
+			Cover::Inside
+		} else {
+			Cover::Outside
+		}
+	}
+}
+
+/// Whether segment `a`–`b` meets the closed box `lo`–`hi` (Liang–Barsky).
+fn segment_meets_box(a: DVec2, b: DVec2, lo: DVec2, hi: DVec2) -> bool {
 	let d = b - a;
-	let mut cuts = vec![0.0, 1.0];
-	for i in 0..n {
-		let (p, q) = (poly[i], poly[(i + 1) % n]);
-		let e = q - p;
-		let denom = d.perp_dot(e);
-		if denom.abs() < 1e-12 {
-			continue;
-		}
-		let ap = p - a;
-		let (t, s) = (ap.perp_dot(e) / denom, ap.perp_dot(d) / denom);
-		if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&s) {
-			cuts.push(t);
+	let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+	for (p, q) in [(-d.x, a.x - lo.x), (d.x, hi.x - a.x), (-d.y, a.y - lo.y), (d.y, hi.y - a.y)] {
+		if p == 0.0 {
+			if q < 0.0 {
+				return false;
+			}
+		} else {
+			let t = q / p;
+			if p < 0.0 {
+				t0 = t0.max(t);
+			} else {
+				t1 = t1.min(t);
+			}
+			if t0 > t1 {
+				return false;
+			}
 		}
 	}
-	cuts.sort_unstable_by(f64::total_cmp);
-	let length = d.length();
-	cuts
-		.windows(2)
-		.filter(|w| w[1] > w[0] && polygon_contains(poly, a + d * f64::midpoint(w[0], w[1])))
-		.map(|w| (w[1] - w[0]) * length)
-		.sum()
+	true
 }
 
 /// A smooth open curve through `points`: centripetal Catmull-Rom, which
@@ -313,6 +516,60 @@ pub fn smooth(points: &[DVec2], step: f64, mut emit: impl FnMut(DVec2, usize, f6
 		}
 	}
 	emit(points[last], last, 0.0);
+}
+
+/// `points` thinned to within `tolerance` (Ramer–Douglas–Peucker).
+///
+/// Every dropped vertex lies within `tolerance` of the result, which keeps
+/// the ends of an open polyline and, for a `closed` ring, its first vertex
+/// and the one farthest from it. Fewer than three points, or a tolerance
+/// that is not positive, come back as they are.
+#[must_use]
+pub fn simplify(points: &[DVec2], tolerance: f64, closed: bool) -> Vec<DVec2> {
+	let n = points.len();
+	if n < 3 || tolerance.is_nan() || tolerance <= 0.0 {
+		return points.to_vec();
+	}
+	let mut keep = vec![false; n];
+	keep[0] = true;
+	// Spans as (first, last) indices; `n` stands for the first vertex again,
+	// closing a ring.
+	let mut spans = Vec::with_capacity(32);
+	if closed {
+		let far = (1..n)
+			.max_by(|&a, &b| {
+				points[a]
+					.distance_squared(points[0])
+					.total_cmp(&points[b].distance_squared(points[0]))
+			})
+			.unwrap_or(n - 1);
+		keep[far] = true;
+		spans.push((0, far));
+		spans.push((far, n));
+	} else {
+		keep[n - 1] = true;
+		spans.push((0, n - 1));
+	}
+	while let Some((a, b)) = spans.pop() {
+		let (pa, pb) = (points[a], points[b % n]);
+		let mut worst = (tolerance, None);
+		for (i, &p) in points.iter().enumerate().take(b).skip(a + 1) {
+			let d = segment_distance(p, pa, pb);
+			if d > worst.0 {
+				worst = (d, Some(i));
+			}
+		}
+		if let (_, Some(i)) = worst {
+			keep[i] = true;
+			spans.push((a, i));
+			spans.push((i, b));
+		}
+	}
+	points
+		.iter()
+		.zip(keep)
+		.filter_map(|(&p, k)| k.then_some(p))
+		.collect()
 }
 
 /// Where the ray `from + t·dir` (`t > 0`) first crosses the closed
@@ -414,6 +671,9 @@ mod tests {
 
 	#[test]
 	fn inside_length_counts_what_lies_inside_between_crossings() {
+		let length = |a: DVec2, b: DVec2, poly: &[DVec2]| {
+			Region::new(poly.to_vec()).inside_length(a, b, &mut Vec::new())
+		};
 		let square = [
 			DVec2::new(10.0, -10.0),
 			DVec2::new(90.0, -10.0),
@@ -421,7 +681,7 @@ mod tests {
 			DVec2::new(10.0, 10.0),
 		];
 		let (a, b) = (DVec2::ZERO, DVec2::new(100.0, 0.0));
-		assert!((inside_length(a, b, &square) - 80.0).abs() < 1e-9, "both ends outside");
+		assert!((length(a, b, &square) - 80.0).abs() < 1e-9, "both ends outside");
 		// A "U" whose notch the segment runs through: two separate stretches.
 		let u = [
 			DVec2::new(0.0, -10.0),
@@ -433,7 +693,97 @@ mod tests {
 			DVec2::new(30.0, 10.0),
 			DVec2::new(0.0, 10.0),
 		];
-		assert!((inside_length(a, b, &u) - 60.0).abs() < 1e-9);
+		assert!((length(a, b, &u) - 60.0).abs() < 1e-9);
+		assert!((length(a, b, &u[..2]) - 0.0).abs() < 1e-9, "two points hold nothing");
+	}
+
+	#[test]
+	fn a_region_agrees_with_polygon_contains_and_crossings() {
+		// A wobbly loop that crosses itself (a figure eight), with a flat
+		// stretch and repeated vertices.
+		let mut ring: Vec<DVec2> = (0..300)
+			.map(|i| {
+				let t = f64::from(i) / 300.0 * std::f64::consts::TAU;
+				DVec2::new(100.0 * t.sin(), 60.0 * (2.0 * t).sin() + 3.0 * (t * 17.0).cos())
+			})
+			.collect();
+		ring.extend([DVec2::new(0.0, 20.0), DVec2::new(40.0, 20.0), DVec2::new(40.0, 20.0)]);
+		let region = Region::new(ring.clone());
+		let mut seed = 7_u64;
+		let mut unit = || {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed >> 11) as f64 / (1_u64 << 53) as f64
+		};
+		for _ in 0..4000 {
+			let p = DVec2::new(unit() * 240.0 - 120.0, unit() * 160.0 - 80.0);
+			assert_eq!(region.contains(p), polygon_contains(&ring, p), "{p}");
+			let q = p + DVec2::new(unit() * 60.0 - 30.0, unit() * 60.0 - 30.0);
+			let n = ring.len();
+			let crosses = (0..n).any(|j| segments_cross(p, q, ring[j], ring[(j + 1) % n]));
+			assert_eq!(region.crosses(p, q), crosses, "{p}–{q}");
+		}
+		for v in &ring {
+			assert_eq!(region.contains(*v), polygon_contains(&ring, *v), "vertex {v}");
+		}
+		assert!(!Region::new(ring[..2].to_vec()).contains(DVec2::ZERO));
+	}
+
+	#[test]
+	fn a_rectangle_is_inside_outside_or_crossed_by_a_concave_region() {
+		// A "U": its notch is inside the bounds but outside the region.
+		let u = Region::new(vec![
+			DVec2::new(0.0, 0.0),
+			DVec2::new(30.0, 0.0),
+			DVec2::new(30.0, 70.0),
+			DVec2::new(70.0, 70.0),
+			DVec2::new(70.0, 0.0),
+			DVec2::new(100.0, 0.0),
+			DVec2::new(100.0, 100.0),
+			DVec2::new(0.0, 100.0),
+		]);
+		assert_eq!(u.cover(Rect::new(40.0, 10.0, 20.0, 20.0)), Cover::Outside, "in the notch");
+		assert_eq!(u.cover(Rect::new(5.0, 75.0, 90.0, 20.0)), Cover::Inside, "in the base");
+		assert_eq!(u.cover(Rect::new(20.0, 10.0, 20.0, 20.0)), Cover::Partly, "across an arm");
+		assert_eq!(u.cover(Rect::new(200.0, 10.0, 5.0, 5.0)), Cover::Outside, "beyond it");
+		assert_eq!(u.cover(Rect::new(-10.0, -10.0, 200.0, 200.0)), Cover::Partly, "around it");
+		assert_eq!(u.cover(Rect::new(30.0, 30.0, 10.0, 10.0)), Cover::Partly, "on an edge");
+		assert_eq!(u.bounds(), Some(Rect::new(0.0, 0.0, 100.0, 100.0)));
+	}
+
+	#[test]
+	fn simplify_drops_what_lies_within_tolerance_and_keeps_the_rest() {
+		// A wobbly line: the wobble is under the tolerance, the step is not.
+		let mut line: Vec<DVec2> = (0..=100)
+			.map(|i| DVec2::new(f64::from(i), if i % 2 == 0 { 0.0 } else { 0.2 }))
+			.collect();
+		line.push(DVec2::new(100.0, 50.0));
+		let out = simplify(&line, 0.5, false);
+		assert_eq!(out, [DVec2::ZERO, DVec2::new(100.0, 0.0), DVec2::new(100.0, 50.0)]);
+		for p in &line {
+			let near = out
+				.windows(2)
+				.map(|w| segment_distance(*p, w[0], w[1]))
+				.fold(f64::INFINITY, f64::min);
+			assert!(near <= 0.5, "{p} strays {near}");
+		}
+		// A ring keeps its corners, whatever vertex it starts at.
+		let square: Vec<DVec2> = (0..40)
+			.map(|i| {
+				let t = f64::from(i % 10) * 10.0;
+				match i / 10 {
+					0 => DVec2::new(t, 0.0),
+					1 => DVec2::new(100.0, t),
+					2 => DVec2::new(100.0 - t, 100.0),
+					_ => DVec2::new(0.0, 100.0 - t),
+				}
+			})
+			.collect();
+		let ring = simplify(&square, 0.1, true);
+		assert_eq!(ring.len(), 4, "{ring:?}");
+		assert!(ring.contains(&DVec2::new(100.0, 100.0)));
+		assert_eq!(simplify(&line[..2], 1.0, false), line[..2], "too short to thin");
 	}
 
 	#[test]

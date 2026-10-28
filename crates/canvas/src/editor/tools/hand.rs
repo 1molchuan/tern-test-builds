@@ -1,4 +1,4 @@
-//! Drag to pan, with release inertia.
+//! Drag to pan, with release inertia, stretching past the camera's room.
 
 use stencil_ui::Cursor;
 
@@ -14,30 +14,36 @@ pub struct Hand {
 impl Gesture for Hand {
 	fn down(&mut self, core: &mut Core, input: Input<'_>) {
 		self.panning = true;
+		let room = core.room();
 		core
 			.motion
-			.grab(&core.camera, input.pointer.pos, input.pointer.time);
+			.grab(&core.camera, input.pointer.pos, input.pointer.time, &room);
 	}
 
 	fn moved(&mut self, core: &mut Core, input: Input<'_>) {
 		if self.panning {
+			let room = core.room();
 			core
 				.motion
-				.drag(&mut core.camera, input.pointer.pos, input.pointer.time);
+				.drag(&mut core.camera, input.pointer.pos, input.pointer.time, &room);
 		}
 	}
 
 	fn up(&mut self, core: &mut Core, input: Input<'_>) {
 		if std::mem::take(&mut self.panning) {
+			let room = core.room();
 			core
 				.motion
-				.release(&core.camera, input.pointer.pos, input.pointer.time);
+				.release(&mut core.camera, input.pointer.pos, input.pointer.time, &room);
 		}
 	}
 
-	fn cancel(&mut self, _core: &mut Core) {
+	fn cancel(&mut self, core: &mut Core) {
 		// The camera stays where the drag took it, without inertia.
-		self.panning = false;
+		if std::mem::take(&mut self.panning) {
+			let room = core.room();
+			core.motion.drop_drag(&core.camera, core.now, &room);
+		}
 	}
 
 	fn busy(&self) -> bool {
@@ -77,7 +83,8 @@ mod tests {
 		assert!(!hand.busy());
 		assert!(core.motion.moving(), "a quick release glides");
 		let before = core.camera.origin;
-		core.motion.tick(&mut core.camera, 56.0);
+		let room = core.room();
+		core.motion.tick(&mut core.camera, 56.0, &room);
 		assert!(core.camera.origin.x < before.x, "the glide continues the drag");
 	}
 

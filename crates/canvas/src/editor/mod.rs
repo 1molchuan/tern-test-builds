@@ -158,6 +158,9 @@ pub enum Phase {
 	Changed,
 	/// Lifted.
 	Ended,
+	/// A step with no gesture around it (a pinch the host reports as
+	/// Ctrl+wheel, on the web and Windows).
+	Step,
 }
 
 /// An Apple Pencil gesture.
@@ -506,9 +509,6 @@ pub struct Editor {
 	hidden:  Option<Id>,
 }
 
-/// Wheel line deltas are this many px.
-const LINE: f64 = 16.0;
-
 /// Labelled shape `id` placed on the page with its label emptied (drawn
 /// while its label is edited); `None` for text boxes and other kinds.
 fn unlabelled(core: &Core, id: Id) -> Option<overlay::Preview> {
@@ -632,8 +632,8 @@ impl Editor {
 		self.tools.locked()
 	}
 
-	/// Whether fingers pan instead of drawing (a pen was seen, or the user
-	/// chose it).
+	/// Whether only pens draw while fingers select and pan (a pen was seen,
+	/// or the user chose it).
 	#[must_use]
 	pub fn pencil_only(&self) -> bool {
 		self.tools.router().pencil_only()
@@ -736,28 +736,40 @@ impl Editor {
 		self.tools.leave(&mut self.core);
 	}
 
-	/// A wheel or trackpad scroll at view point `at`: pans; with ⌘ or ⌃
-	/// (or a pinch the host reports as a wheel) zooms about `at`.
+	/// A wheel or trackpad scroll at view point `at` (`delta` in view px, a
+	/// mouse wheel's lines already counted as px): pans, sideways for a
+	/// vertical wheel turned with Shift; with ⌘ or ⌃ (or a pinch the host
+	/// reports as a wheel) zooms about `at`.
 	pub fn wheel(&mut self, at: DVec2, delta: DVec2, precise: bool, mods: Modifiers, time: f64) {
 		self.core.now = time;
-		let delta = if precise { delta } else { delta * LINE };
 		let zoom = mods.meta || mods.ctrl;
+		// macOS turns Shift+wheel sideways itself; elsewhere it arrives
+		// vertical.
+		let delta = if mods.shift && !zoom && delta.x == 0.0 {
+			DVec2::new(delta.y, 0.0)
+		} else {
+			delta
+		};
+		let room = self.core.room();
 		self
 			.core
 			.motion
-			.wheel(&mut self.core.camera, at, delta, precise, zoom, time);
+			.wheel(&mut self.core.camera, at, delta, precise, zoom, time, &room);
 		self.tools.replay(&mut self.core);
 		self.sync();
 	}
 
 	/// A trackpad pinch step about view point `at` (`scale` multiplies the
-	/// zoom).
+	/// zoom); a [`Phase::Step`] glides there.
 	pub fn magnify(&mut self, at: DVec2, scale: f64, phase: Phase, time: f64) {
 		self.core.now = time;
-		self
-			.core
-			.motion
-			.pinch(&mut self.core.camera, at, scale, phase == Phase::Ended, time);
+		let room = self.core.room();
+		let motion = &mut self.core.motion;
+		if phase == Phase::Step {
+			motion.zoom_step(&self.core.camera, at, scale, time);
+		} else {
+			motion.pinch(&mut self.core.camera, at, scale, phase == Phase::Ended, time, &room);
+		}
 		self.tools.replay(&mut self.core);
 		self.sync();
 	}
@@ -770,9 +782,10 @@ impl Editor {
 	}
 
 	/// Puts the camera at `camera` at once (zoom clamped), stopping any
-	/// glide (a host restoring a saved view).
+	/// glide (a host restoring a saved view). It stays there, near the
+	/// content or not, until the user moves it.
 	pub fn set_camera(&mut self, camera: Camera) {
-		self.core.motion.stop();
+		self.core.motion = crate::camera::Motion::default();
 		self.core.camera = Camera {
 			zoom: camera
 				.zoom
@@ -952,7 +965,8 @@ impl Editor {
 	pub fn tick(&mut self, now: f64) -> bool {
 		self.core.now = now;
 		let before = self.core.camera;
-		let moving = self.core.motion.tick(&mut self.core.camera, now);
+		let room = self.core.room();
+		let moving = self.core.motion.tick(&mut self.core.camera, now, &room);
 		if self.core.camera != before {
 			self.tools.replay(&mut self.core);
 		}

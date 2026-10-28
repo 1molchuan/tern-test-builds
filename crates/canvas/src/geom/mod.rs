@@ -17,6 +17,7 @@ pub mod sketch;
 mod tests;
 
 pub use arrow::{arrow_label_at, control, default_bend, head_size, label_box, route};
+pub use shape::Skeleton;
 use shape::ellipse_path;
 
 /// The highlighter's group opacity ([`Outline::alpha`] of highlighter ink;
@@ -301,46 +302,6 @@ pub fn bounds(shape: &Shape) -> Rect {
 #[must_use]
 pub fn outline(shape: &Shape, look: Look) -> Outline {
 	shape::outline(shape, look)
-}
-
-/// Whether local point `p` hits the shape, with `tolerance` in local units
-/// around strokes; `None` for a miss.
-///
-/// Strokes hit within `tolerance` plus half their width ([`Hit::Edge`]);
-/// ink within `size/2 + tolerance` of its centerline; lines and arrows along
-/// their route and heads (a filled head's inside counts as edge). The inside
-/// hits ([`Hit::Inside`]) only where the old engines counted it: filled or
-/// labelled geos and polygons, filled closed curves, text, images and arrow
-/// label chips. Hollow unlabelled shapes hit on their edge only.
-#[must_use]
-pub fn hit(shape: &Shape, p: DVec2, tolerance: f64) -> Option<Hit> {
-	shape::hit(shape, p, tolerance)
-}
-
-/// Whether the shape's geometry touches or lies inside the closed local
-/// polygon `area` (a marquee's corners or a lasso).
-///
-/// Brush selection asks this: bounding boxes alone do not count. An area
-/// wholly inside a shape
-/// touches it only where [`hit`] would report [`Hit::Inside`] there.
-#[must_use]
-pub fn touches(shape: &Shape, area: &[DVec2]) -> bool {
-	shape::touches(shape, area)
-}
-
-/// Whether the closed local polygon `area` (a lasso) holds most of the
-/// shape's geometry, by length: what a lasso captures, so a loop that
-/// merely crosses a shape leaves it out.
-#[must_use]
-pub fn enclosed(shape: &Shape, area: &[DVec2]) -> bool {
-	shape::enclosed(shape, area)
-}
-
-/// Whether the local segment `a`–`b` passes within `radius` of the shape's
-/// painted geometry (the eraser).
-#[must_use]
-pub fn crossed(shape: &Shape, a: DVec2, b: DVec2, radius: f64) -> bool {
-	shape::crossed(shape, a, b, radius)
 }
 
 /// The local box a shape's label or text lays out in (inside its padding);

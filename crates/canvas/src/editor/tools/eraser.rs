@@ -10,7 +10,7 @@ use stencil_ui::{Cursor, Key, Modifiers};
 use super::{Gesture, Input};
 use crate::{
 	editor::{Core, EraseMode},
-	geom::{self, Rect},
+	geom::Rect,
 	ink,
 	model::{Change, Id, InkPoint, Kind, Op, Shape, ZIndex},
 	overlay::{InPlace, Tip, TipKind},
@@ -117,16 +117,13 @@ impl Eraser {
 		if self.victims.contains(&id) {
 			return false;
 		}
-		let Some(shape) = core
-			.doc
-			.shape(id)
-			.filter(|s| !matches!(s.kind, Kind::Group))
-		else {
+		// A group's skeleton is empty: only its children are erased.
+		let Some(skeleton) = core.skeleton(id) else {
 			return false;
 		};
 		let to_local = core.doc.transform(id).inverse();
 		let (lp, lq) = (to_local.transform_point2(p), to_local.transform_point2(q));
-		let hit = geom::crossed(shape, lp, lq, radius);
+		let hit = skeleton.crossed(lp, lq, radius);
 		if hit {
 			self.victims.push(id);
 		}
@@ -147,7 +144,7 @@ impl Eraser {
 			};
 			let to_local = core.doc.transform(id).inverse();
 			let (lp, lq) = (to_local.transform_point2(p), to_local.transform_point2(q));
-			if !geom::crossed(shape, lp, lq, radius) {
+			if !core.skeleton(id).is_some_and(|s| s.crossed(lp, lq, radius)) {
 				return false;
 			}
 			self.cuts.push(Cut {

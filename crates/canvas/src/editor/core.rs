@@ -1,15 +1,15 @@
 //! The state every gesture shares and the helpers that change it.
 
-use std::cmp::Reverse;
+use std::{cell::RefCell, cmp::Reverse, rc::Rc};
 
 use glam::{DAffine2, DVec2};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{Editing, Request, Style, tools::laser::Trail};
 use crate::{
-	camera::{Camera, Motion},
+	camera::{Camera, Motion, Room},
 	doc::{Doc, History},
-	geom::{self, Rect},
+	geom::{self, Rect, Skeleton},
 	model::{
 		Align, Arrow, Bind, Change, Id, Ids, Kind, Op, Shape, Snapshot, Terminal, Text, TextStyle,
 		VAlign, ZIndex,
@@ -61,7 +61,22 @@ pub struct Core {
 	pub batching:       bool,
 	/// The laser pointer's trail, fading on whatever the tool.
 	pub laser:          Trail,
+	/// Shapes' hit geometry, built on first use (hover, press, pen hover,
+	/// eraser, brushes).
+	skeletons:          RefCell<Skeletons>,
 }
+
+/// Shapes' local [`Skeleton`]s by id, each with the [`Doc::version`] it
+/// was built at: a newer version builds it again.
+#[derive(Default)]
+struct Skeletons {
+	built: FxHashMap<Id, (u64, Rc<Skeleton>)>,
+	/// At this many entries the next insert first drops the stale ones.
+	limit: usize,
+}
+
+/// The fewest entries [`Skeletons`] keeps before pruning.
+const SKELETONS_MIN: usize = 256;
 
 impl Core {
 	/// A core over `snapshot`, minting ids from `seed`, with a default
@@ -86,6 +101,7 @@ impl Core {
 			handles_hidden: false,
 			batching:       false,
 			laser:          Trail::default(),
+			skeletons:      RefCell::default(),
 		}
 	}
 
@@ -263,6 +279,13 @@ impl Core {
 		self.camera.to_page(v)
 	}
 
+	/// Where user motion may take the camera: around the document's
+	/// content, as the view sees it.
+	#[must_use]
+	pub fn room(&self) -> Room {
+		Room { content: self.doc.content(), view: self.view }
+	}
+
 	/// The hit tolerance, 8 view px in page units.
 	#[must_use]
 	pub fn tolerance(&self) -> f64 {
@@ -426,15 +449,37 @@ impl Core {
 		self.leaf_at(p).map(|id| self.selectable(id))
 	}
 
+	/// Shape `id`'s hit geometry, local; `None` when it is absent. Built once
+	/// per version of the shape and shared until it changes.
+	#[must_use]
+	pub fn skeleton(&self, id: Id) -> Option<Rc<Skeleton>> {
+		let version = self.doc.version(id);
+		let mut cache = self.skeletons.borrow_mut();
+		if let Some((built, skeleton)) = cache.built.get(&id)
+			&& *built == version
+		{
+			return Some(Rc::clone(skeleton));
+		}
+		let skeleton = Rc::new(Skeleton::new(self.doc.shape(id)?));
+		if cache.built.len() >= cache.limit {
+			cache
+				.built
+				.retain(|&id, (built, _)| self.doc.version(id) == *built);
+			cache.limit = (cache.built.len() * 2).max(SKELETONS_MIN);
+		}
+		cache.built.insert(id, (version, Rc::clone(&skeleton)));
+		Some(skeleton)
+	}
+
 	/// The topmost unlocked non-group shape at page point `p`.
 	#[must_use]
 	pub fn leaf_at(&self, p: DVec2) -> Option<Id> {
 		let tol = self.tolerance();
 		self.candidates(p, tol).into_iter().find(|&id| {
 			!self.locked(id)
-				&& self.doc.shape(id).is_some_and(|s| {
+				&& self.skeleton(id).is_some_and(|s| {
 					let local = self.doc.transform(id).inverse().transform_point2(p);
-					geom::hit(s, local, tol).is_some()
+					s.hit(local, tol).is_some()
 				})
 		})
 	}
@@ -448,11 +493,15 @@ impl Core {
 			if except.contains(&id) {
 				return false;
 			}
-			let Some(shape) = self.doc.shape(id).filter(|s| geom::can_bind(s)) else {
+			if !self.doc.shape(id).is_some_and(geom::can_bind) {
+				return false;
+			}
+			let Some(skeleton) = self.skeleton(id) else {
 				return false;
 			};
 			let local = self.doc.transform(id).inverse().transform_point2(p);
-			geom::hit(shape, local, tol).is_some() || geom::hit(&solid(shape), local, tol).is_some()
+			// Arrow ends attach inside hollow shapes too.
+			skeleton.hit(local, tol).is_some() || skeleton.within(local)
 		})
 	}
 
@@ -689,16 +738,4 @@ fn padded(corners: [DVec2; 4], pad: f64) -> [DVec2; 4] {
 fn angle_eq(a: f64, b: f64) -> bool {
 	let d = (a - b).rem_euclid(std::f64::consts::TAU);
 	d < 1e-4 || std::f64::consts::TAU - d < 1e-4
-}
-
-/// `shape` filled, so its inside hits (arrow ends attach inside hollow
-/// shapes).
-fn solid(shape: &Shape) -> Shape {
-	let mut s = shape.clone();
-	match &mut s.kind {
-		Kind::Geo(g) if g.fill.is_none() => g.fill = Some(g.stroke.color),
-		Kind::Polygon(p) if p.fill.is_none() => p.fill = Some(p.stroke.color),
-		_ => {},
-	}
-	s
 }

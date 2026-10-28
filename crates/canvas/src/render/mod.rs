@@ -16,7 +16,9 @@
 //!
 //! The raster zoom follows the camera at rest and holds while it zooms
 //! (the layers scale the cached rasters) until the camera drifts past
-//! [`tiles::HOLD_OUT`]/[`tiles::HOLD_IN`] or the zoom settles.
+//! [`tiles::HOLD_OUT`]/[`tiles::HOLD_IN`] or the zoom settles. A new raster
+//! zoom's tiles then replace the old ones a few per frame, the old ones
+//! showing under them meanwhile ([`tiles::refresh`]).
 //!
 //! Each shape's outline, text and level-of-detail inputs are cached in its
 //! local space keyed by [`Doc::version`] and rebuilt only when it changes.
@@ -25,12 +27,16 @@
 //!
 //! Level of detail, in device px at the raster zoom: ink thinner than
 //! [`emit::INK_LOD_PX`] draws its center line, text smaller than
-//! [`emit::GREEK_PX`] draws greek bars, shapes under a pixel are skipped.
+//! [`emit::GREEK_PX`] draws greek bars, shapes under a pixel are skipped,
+//! and a part whose segments are shorter than `lod::DENSE_PX` (a pen
+//! stroke, a sketched outline) draws a copy thinned to within
+//! `lod::TOL_PX`, cached per power-of-two scale.
 
 mod emit;
 mod entry;
 mod images;
 mod laser;
+mod lod;
 mod overlay;
 mod paper;
 mod shadow;
@@ -58,7 +64,7 @@ use self::{
 	entry::{Entry, affine, to_gfx},
 	images::Images,
 	overlay::{Chromes, PillCache},
-	tiles::{Grid, RasterZoom, Span},
+	tiles::{Backdrop, Grid, RasterZoom, Span},
 };
 use crate::{
 	camera::Camera,
@@ -97,11 +103,14 @@ pub struct Frame<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
 	/// World tiles emitted (the visible ones).
-	pub tiles:  usize,
+	pub tiles:      usize,
 	/// Shapes on them.
-	pub shapes: usize,
+	pub shapes:     usize,
 	/// Shape entries rebuilt this frame.
-	pub built:  usize,
+	pub built:      usize,
+	/// Tiles of a new raster zoom still wait their turn (the old ones
+	/// show under them): more frames follow until they are all drawn.
+	pub refreshing: bool,
 }
 
 /// One visible shape this frame.
@@ -120,6 +129,27 @@ struct Item {
 	/// An overlay shape standing in for a document shape (its entry is in
 	/// `Renderer::inplace`).
 	stand: bool,
+}
+
+/// The shapes on a span of one grid's tiles, per tile in paint order.
+#[derive(Debug, Default)]
+struct Layout {
+	/// Query results.
+	ids:     Vec<Id>,
+	/// The shapes, in paint order.
+	items:   Vec<Item>,
+	/// Per tile of the span, indexes into `items`.
+	buckets: Vec<Vec<u32>>,
+}
+
+/// The tiles of one grid drawn last frame: their rasters are cached.
+#[derive(Debug)]
+struct Drawn {
+	grid:  Grid,
+	/// The visible tiles then.
+	span:  Span,
+	/// The ones drawn.
+	tiles: FxHashSet<(i64, i64)>,
 }
 
 /// Draws one canvas, keeping what it can between frames.
@@ -151,12 +181,14 @@ pub struct Renderer {
 	raster:    RasterZoom,
 	/// Frames painted.
 	frames:    u64,
-	/// This frame's query results.
-	ids:       Vec<Id>,
-	/// This frame's visible shapes, in paint order.
-	items:     Vec<Item>,
-	/// Per visible tile, indexes into `items`.
-	buckets:   Vec<Vec<u32>>,
+	/// The visible tiles' shapes.
+	front:     Layout,
+	/// The backdrop's shapes.
+	back:      Layout,
+	/// What the world drew last frame.
+	drawn:     Option<Drawn>,
+	/// The tiles of the raster zoom being replaced, while it is.
+	backdrop:  Option<Backdrop>,
 	/// What the last frame drew.
 	stats:     Stats,
 }
@@ -240,29 +272,79 @@ impl Renderer {
 		}
 	}
 
-	/// The world tiles; true while an image waits for its decode.
+	/// The world tiles; true while an image waits for its decode or tiles
+	/// of a new raster zoom wait for their turn.
 	fn world(&mut self, cx: &mut PaintCx<'_>, frame: &Frame<'_>, rz: f64, offset: DVec2) -> bool {
+		let grid = Grid { zoom: rz, scale: f64::from(cx.scale) };
+		let size = DVec2::new(f64::from(cx.content.w), f64::from(cx.content.h));
+		let visible = frame.camera.visible(size);
+		let span = grid.span(visible);
+		// A new raster zoom: the old one's tiles, when they covered the
+		// view, show under the new ones until those are all drawn.
+		let ready = match self.drawn.take() {
+			Some(d) if d.grid == grid => d.tiles,
+			Some(d) => {
+				if d.tiles.len() == d.span.len() {
+					self.backdrop = Some(Backdrop { grid: d.grid, span: d.span });
+				}
+				FxHashSet::default()
+			},
+			None => FxHashSet::default(),
+		};
+		let backdrop = self.backdrop.and_then(|b| {
+			let span = b.grid.span(visible).intersect(&b.span)?;
+			Some(Backdrop { span, ..b })
+		});
+		let mut front = std::mem::take(&mut self.front);
+		self.lay_out(&mut front, cx, frame, grid, span);
+		let ready = |x, y| ready.contains(&(x, y));
+		let draws = |x, y| front.buckets[span.index(x, y)].len();
+		let tiles = tiles::refresh(grid, span, visible, ready, backdrop, draws);
+		let mut pending = false;
+		match backdrop {
+			Some(b) if tiles.len() < span.len() => {
+				let mut back = std::mem::take(&mut self.back);
+				self.lay_out(&mut back, cx, frame, b.grid, b.span);
+				self.draw_tiles(cx, frame, &back, b.grid, b.span, b.span.tiles(), offset);
+				self.back = back;
+				// The rest of the new tiles come next frame.
+				self.stats.refreshing = true;
+				pending = true;
+			},
+			_ => self.backdrop = None,
+		}
+		pending |= self.draw_tiles(cx, frame, &front, grid, span, tiles.iter().copied(), offset);
+		self.front = front;
+		self.drawn = Some(Drawn { grid, span, tiles: tiles.into_iter().collect() });
+		pending
+	}
+
+	/// Fills `layout` with the shapes on `span`'s tiles of `grid`, building
+	/// the entries that are stale.
+	fn lay_out(
+		&mut self,
+		layout: &mut Layout,
+		cx: &mut PaintCx<'_>,
+		frame: &Frame<'_>,
+		grid: Grid,
+		span: Span,
+	) {
 		let doc = frame.doc;
-		let camera = frame.camera;
 		let look = doc.meta().look;
 		let theme = self.theme();
-		let scale = f64::from(cx.scale);
-		let grid = Grid { zoom: rz, scale };
-		let size = DVec2::new(f64::from(cx.content.w), f64::from(cx.content.h));
-		let visible = camera.visible(size);
-		let span = grid.span(visible);
-		// Every shape on the visible tiles, not only on their visible parts:
-		// what a tile draws must not depend on where the view cuts it, or its
+		let (rz, scale) = (grid.zoom, grid.scale);
+		// Every shape on the tiles, not only on their visible parts: what a
+		// tile draws must not depend on where the view cuts it, or its
 		// raster would miss the cache at every pan step.
 		let tiles = grid
 			.rect(span.x0, span.y0)
 			.union(&grid.rect(span.x1, span.y1));
-		self.ids.clear();
-		doc.query(tiles.inflate(QUERY_MARGIN / rz), &mut self.ids);
+		layout.ids.clear();
+		doc.query(tiles.inflate(QUERY_MARGIN / rz), &mut layout.ids);
 		let hidden: FxHashSet<Id> = frame.overlay.hidden.iter().copied().collect();
 		let faded: FxHashSet<Id> = frame.overlay.faded.iter().copied().collect();
-		self.items.clear();
-		for &id in &self.ids {
+		layout.items.clear();
+		for &id in &layout.ids {
 			if hidden.contains(&id) {
 				continue;
 			}
@@ -298,31 +380,51 @@ impl Renderer {
 				continue;
 			};
 			let depth = doc.depth(id).unwrap_or(usize::MAX);
-			self
+			layout
 				.items
 				.push(Item { id, depth, page, alpha, span: tiles, stand: false });
 		}
-		self.stand_in(cx, frame, grid, span, rz * scale);
-		self.items.sort_by_key(|i| i.depth);
-		if self.buckets.len() < span.len() {
-			self.buckets.resize_with(span.len(), Vec::new);
+		self.stand_in(&mut layout.items, cx, frame, grid, span, rz * scale);
+		layout.items.sort_by_key(|i| i.depth);
+		if layout.buckets.len() < span.len() {
+			layout.buckets.resize_with(span.len(), Vec::new);
 		}
-		for bucket in &mut self.buckets[..span.len()] {
+		for bucket in &mut layout.buckets[..span.len()] {
 			bucket.clear();
 		}
-		for (k, item) in self.items.iter().enumerate() {
+		for (k, item) in layout.items.iter().enumerate() {
 			for (x, y) in item.span.tiles() {
-				self.buckets[span.index(x, y)].push(k as u32);
+				layout.buckets[span.index(x, y)].push(k as u32);
 			}
 		}
+	}
+
+	/// Draws `tiles` of `span` (of `grid`) from `layout`, each a cached
+	/// layer; true while an image waits for its decode.
+	#[expect(clippy::too_many_arguments, reason = "one grid's tiles and where they go")]
+	fn draw_tiles(
+		&mut self,
+		cx: &mut PaintCx<'_>,
+		frame: &Frame<'_>,
+		layout: &Layout,
+		grid: Grid,
+		span: Span,
+		tiles: impl Iterator<Item = (i64, i64)>,
+		offset: DVec2,
+	) -> bool {
+		let doc = frame.doc;
+		let camera = frame.camera;
+		let theme = self.theme();
+		let rz = grid.zoom;
 		let local = grid.local();
 		let bounds = gfx::Rect::new(0.0, 0.0, local as f32, local as f32);
 		let k = (camera.zoom / rz) as f32;
 		let page = gfx::Paint::Solid(theme.chrome.page);
 		let paper = doc.meta().paper;
 		let mut pending = false;
-		let Self { entries, inplace, images, scratch, items, buckets, stats, .. } = self;
-		for (x, y) in span.tiles() {
+		let Self { entries, inplace, images, scratch, stats, .. } = self;
+		let Layout { items, buckets, .. } = layout;
+		for (x, y) in tiles {
 			let bucket = &buckets[span.index(x, y)];
 			stats.tiles += 1;
 			stats.shapes += bucket.len();
@@ -364,10 +466,11 @@ impl Renderer {
 		pending
 	}
 
-	/// Adds the overlay's in-place shapes to this frame's items at the depth
-	/// of the shapes they stand in for; `px` is device px per page unit.
+	/// Adds the overlay's in-place shapes to `items` at the depth of the
+	/// shapes they stand in for; `px` is device px per page unit.
 	fn stand_in(
 		&mut self,
+		items: &mut Vec<Item>,
 		cx: &mut PaintCx<'_>,
 		frame: &Frame<'_>,
 		grid: Grid,
@@ -411,9 +514,7 @@ impl Renderer {
 			};
 			let alpha = opacity(doc, shape);
 			let id = shape.id;
-			self
-				.items
-				.push(Item { id, depth, page, alpha, span: tiles, stand: true });
+			items.push(Item { id, depth, page, alpha, span: tiles, stand: true });
 		}
 	}
 

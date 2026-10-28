@@ -25,6 +25,13 @@ versions (`src/changelog.rs`).
 - Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
 - Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
 
+#### Canvas blocks
+
+- **Touch**: one finger scrolls a canvas with the select tool; touch and hold, then drag, to select with a box, and touch and hold a shape for its menu
+- After you draw with Apple Pencil, a finger selects, moves and scrolls whatever tool is picked while the Pencil draws
+- Scrolling, flinging and pinching stay near what's on the canvas instead of wandering off into the empty page, and the view springs back when pushed past the edge
+- Mouse wheel scrolling glides, and Shift with the wheel scrolls sideways (Windows and Linux)
+
 ### Fixed
 
 - Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
@@ -42,6 +49,13 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size
+
+#### Canvas blocks
+
+- Zooming out of a canvas full of handwriting no longer freezes Tern for seconds, and zooming in and out stays smooth
+- The lasso no longer lags on canvases full of handwriting
+- A mouse wheel no longer scrolls a canvas far too far with each notch
+- A touchpad pinch no longer leaves a canvas blurry and redrawing (Windows and the web client)
 
 ## 0.9.7
 

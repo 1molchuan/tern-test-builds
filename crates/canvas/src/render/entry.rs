@@ -7,9 +7,9 @@ use stencil_color::Rgba;
 use stencil_gfx as gfx;
 use stencil_text::{FontSystem, GlyphMask};
 
+use super::lod::{self, Levels, Thin};
 use crate::{
 	geom::{self, Blend, Cap, Rect},
-	ink,
 	model::{AssetId, Color, Crop, Dash, Geo, Kind, Look, Polygon, Shape, TextStyle, VAlign},
 	text::{self, TextLayout},
 	theme::Theme,
@@ -40,6 +40,9 @@ pub(super) struct Part {
 	pub draw:  Draw,
 	/// The color, resolved for the theme.
 	pub color: Rgba,
+	/// Thinned copies for when it is drawn dense (`None`: too few
+	/// segments to need them).
+	pub thin:  Option<Box<Thin>>,
 }
 
 /// A stroke's inputs for drawing its center line at low zoom.
@@ -49,26 +52,20 @@ pub(super) struct InkLod {
 	pub size:  f64,
 	/// Color.
 	pub color: Rgba,
-	/// The center line, once built (`None` too for fewer than two points).
-	pub line:  Option<gfx::Path>,
-	/// Whether `line` was built.
-	pub built: bool,
-	/// The ink, kept to build the center line.
+	/// The center line, thinned per scale bucket it is drawn at.
+	pub lines: Levels,
+	/// The ink, kept to build the center line and thin its outline.
 	pub ink:   crate::model::Ink,
 }
 
 impl InkLod {
-	/// The center line as a retained path, built on first use (`None` for
-	/// fewer than two points).
-	pub fn line(&mut self) -> Option<&gfx::Path> {
-		if !self.built {
-			self.built = true;
-			let points = ink::centerline(&self.ink);
-			self.line = (points.len() >= 2)
-				.then(|| to_gfx(&geom::Path::polyline(&points, false)))
-				.flatten();
-		}
-		self.line.as_ref()
+	/// The center line to draw at `dpp` device px per local unit, thinned
+	/// for its scale and built on first use (`None` for fewer than two
+	/// points).
+	pub fn line(&mut self, dpp: f64) -> Option<&gfx::Path> {
+		let b = lod::bucket(dpp);
+		let Self { lines, ink, .. } = self;
+		lines.get(b, || lod::centerline(ink, lod::tolerance(b)))
 	}
 }
 
@@ -191,6 +188,9 @@ impl Entry {
 			}
 		};
 		let mut bounds = geom::bounds(shape);
+		// An ink outline thins from the ink it is rebuilt from, so its path
+		// is not kept twice.
+		let keep = !matches!(shape.kind, Kind::Ink(_));
 		let parts = outline
 			.parts
 			.iter()
@@ -202,7 +202,7 @@ impl Entry {
 						(Draw::Stroke(stroke_style(width, dash, cap)), resolve(color))
 					},
 				};
-				Some(Part { path, draw, color })
+				Some(Part { path, draw, color, thin: Thin::of(&part.path, keep) })
 			})
 			.collect();
 		let blend = match (outline.blend, theme.dark) {
@@ -214,8 +214,7 @@ impl Entry {
 			Kind::Ink(i) => Some(InkLod {
 				size:  f64::from(i.size),
 				color: theme.ink(i.color),
-				line:  None,
-				built: false,
+				lines: Levels::default(),
 				ink:   i.clone(),
 			}),
 			_ => None,

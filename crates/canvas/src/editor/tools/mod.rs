@@ -5,6 +5,13 @@
 //! (Space or the middle button pans, a pen's eraser end erases, from any
 //! tool) and restores the active tool when they end, and sends creation
 //! tools back to select after a shape unless the tool lock is on.
+//!
+//! Fingers: one finger works the active tool until a pen is seen (or the
+//! user chooses pencil-only drawing); from then on only pens draw and a
+//! finger selects, moves and pans as the select tool does on touch, as in
+//! Freeform. The select tool on touch pans from empty canvas, draws a
+//! marquee after a finger held still there, and opens the object menu for
+//! a finger held still on a shape. Two fingers pinch.
 
 mod arrow;
 mod curve;
@@ -24,7 +31,7 @@ use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 use self::route::{Route, Router};
 use super::{Button, Core, Pencil, Pointer, Request, Tool};
 use crate::{
-	geom::{self, Rect},
+	geom::Rect,
 	overlay::{self, Instrument, Shadow},
 };
 
@@ -97,9 +104,9 @@ fn inked(core: &Core, page: DVec2) -> bool {
 		.query(Rect::new(page.x - reach, page.y - reach, reach * 2.0, reach * 2.0), &mut near);
 	near.iter().any(|&id| {
 		!core.overlay.hidden.contains(&id)
-			&& core.doc.shape(id).is_some_and(|shape| {
+			&& core.skeleton(id).is_some_and(|skeleton| {
 				let local = core.doc.transform(id).inverse().transform_point2(page);
-				geom::hit(shape, local, reach).is_some()
+				skeleton.hit(local, reach).is_some()
 			})
 	})
 }
@@ -133,6 +140,8 @@ enum Why {
 	Middle,
 	/// A pen's eraser end (until it lifts).
 	Eraser,
+	/// A finger while only pens draw: it selects and pans (until it lifts).
+	Finger,
 }
 
 /// A tool standing in for the active one.
@@ -160,8 +169,6 @@ pub struct Tools {
 	space:     bool,
 	/// The contact the gesture in progress belongs to.
 	owner:     Option<u32>,
-	/// The contact panning the camera (pencil-only fingers).
-	panning:   Option<u32>,
 	/// The latest pointer event, replayed when the camera moves under a
 	/// gesture.
 	last:      Option<Pointer>,
@@ -181,7 +188,6 @@ impl Default for Tools {
 			router:    Router::default(),
 			space:     false,
 			owner:     None,
-			panning:   None,
 			last:      None,
 			before:    None,
 			pen_at:    None,
@@ -328,6 +334,7 @@ impl Tools {
 		let tool = match why {
 			Why::Space | Why::Middle => Tool::Hand,
 			Why::Eraser => Tool::Eraser,
+			Why::Finger => Tool::Select,
 		};
 		match &self.transient {
 			Some(t) if t.why == why => {},
@@ -336,6 +343,15 @@ impl Tools {
 				self.transient = Some(Transient { why, gesture: gesture(tool) });
 			},
 		}
+	}
+
+	/// Whether a finger pressing now selects and pans instead of working
+	/// the active tool: only pens draw, and the tool is neither the select
+	/// tool (which does that for fingers itself) nor the hand.
+	fn finger_selects(&self, p: &Pointer) -> bool {
+		p.device == PointerType::Touch
+			&& self.router.pencil_only()
+			&& !matches!(self.tool, Tool::Select | Tool::Hand)
 	}
 
 	/// A hover move: a pen flipped to its eraser end hovers with the eraser
@@ -386,21 +402,14 @@ impl Tools {
 		match route {
 			Route::Ignore => {},
 			Route::Tap(n) => self.tap(core, n),
-			Route::Pan => {
-				self.yield_contact(core, p.id);
-				core.motion.grab(&core.camera, p.pos, p.time);
-				self.panning = Some(p.id);
-			},
 			Route::Pinch { center, scale, end } => {
 				// A second finger: whatever the first one started stops.
 				self.cancel(core);
 				core.mark();
-				if self.panning.take().is_some() {
-					core.motion.stop();
-				}
+				let room = core.room();
 				core
 					.motion
-					.pinch(&mut core.camera, center, scale, end, p.time);
+					.pinch(&mut core.camera, center, scale, end, p.time, &room);
 			},
 			Route::Tool | Route::Erase => {
 				self.yield_contact(core, p.id);
@@ -415,6 +424,8 @@ impl Tools {
 					self.arm(core, Why::Middle);
 				} else if self.space {
 					self.arm(core, Why::Space);
+				} else if self.finger_selects(p) {
+					self.arm(core, Why::Finger);
 				} else if self
 					.transient
 					.as_ref()
@@ -475,15 +486,11 @@ impl Tools {
 			self.pen_at = Some(p.pos);
 		}
 		match self.router.moved(p) {
-			Route::Pan => {
-				if self.panning == Some(p.id) {
-					core.motion.drag(&mut core.camera, p.pos, p.time);
-				}
-			},
 			Route::Pinch { center, scale, end } => {
+				let room = core.room();
 				core
 					.motion
-					.pinch(&mut core.camera, center, scale, end, p.time);
+					.pinch(&mut core.camera, center, scale, end, p.time, &room);
 			},
 			Route::Tap(_) | Route::Ignore => {},
 			Route::Tool | Route::Erase => {
@@ -508,15 +515,11 @@ impl Tools {
 	pub fn up(&mut self, core: &mut Core, p: &Pointer) {
 		core.now = p.time;
 		match self.router.up(p) {
-			Route::Pan => {
-				if self.panning.take() == Some(p.id) {
-					core.motion.release(&core.camera, p.pos, p.time);
-				}
-			},
 			Route::Pinch { center, scale, end } => {
+				let room = core.room();
 				core
 					.motion
-					.pinch(&mut core.camera, center, scale, end, p.time);
+					.pinch(&mut core.camera, center, scale, end, p.time, &room);
 			},
 			Route::Tap(n) => self.tap(core, n),
 			Route::Ignore => {},
@@ -545,11 +548,8 @@ impl Tools {
 	/// gesture is abandoned and transient tools end.
 	pub fn pointer_cancel(&mut self, core: &mut Core, id: u32) {
 		if self.router.cancel(id) {
-			core.motion.cancel_pinch(&core.camera, core.now);
-		}
-		if self.panning == Some(id) {
-			self.panning = None;
-			core.motion.stop();
+			let room = core.room();
+			core.motion.cancel_pinch(&core.camera, core.now, &room);
 		}
 		if self.owner.is_none_or(|o| o == id) {
 			self.cancel(core);

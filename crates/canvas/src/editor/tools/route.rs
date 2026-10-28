@@ -1,6 +1,7 @@
 //! Which input goes where before any tool sees it: palm rejection, the
-//! pen's eraser end, touch pans and pinches, two- and three-finger taps
-//! (undo, redo), and pencil-only drawing (fingers pan once a pen was seen).
+//! pen's eraser end, two-finger pinches, two- and three-finger taps (undo,
+//! redo), and whether fingers draw (until a pen is seen, or as the user
+//! chose; [`super::Tools`] gives them the select gesture otherwise).
 //!
 //! Palm rejection follows the old hosts (`pen-augment.ts`,
 //! `wgpu-editor.ts`): every touch landing while a pen is on the surface is
@@ -30,8 +31,6 @@ pub enum Route {
 	Tool,
 	/// To a transient eraser (the pen's eraser end).
 	Erase,
-	/// One finger pans the camera (pencil-only mode).
-	Pan,
 	/// Two fingers zoom and pan about their center.
 	Pinch {
 		/// The fingers' center, view px.
@@ -76,8 +75,6 @@ enum Fingers {
 	/// One finger, routed to the tool (or none down).
 	#[default]
 	Tool,
-	/// One finger panning (pencil-only).
-	Pan,
 	/// Two or more fingers; `pinching` while the first two still zoom.
 	Multi { pinching: bool },
 }
@@ -197,8 +194,8 @@ impl Router {
 		broke
 	}
 
-	/// Whether fingers pan instead of drawing (a pen has been used, or the
-	/// user chose it).
+	/// Whether only pens draw and fingers select and pan instead (a pen has
+	/// been used, or the user chose it).
 	#[must_use]
 	pub fn pencil_only(&self) -> bool {
 		self.explicit.unwrap_or(self.auto)
@@ -243,15 +240,11 @@ impl Router {
 			tap:   true,
 		});
 		match (self.touches.len(), self.fingers) {
-			(1, _) if self.pencil_only() => {
-				self.fingers = Fingers::Pan;
-				Route::Pan
-			},
 			(1, _) => {
 				self.fingers = Fingers::Tool;
 				Route::Tool
 			},
-			(2, Fingers::Tool | Fingers::Pan) => {
+			(2, Fingers::Tool) => {
 				self.fingers = Fingers::Multi { pinching: true };
 				Route::Pinch { center: self.center(), scale: 1.0, end: false }
 			},
@@ -275,7 +268,6 @@ impl Router {
 		}
 		match self.fingers {
 			Fingers::Tool => Route::Tool,
-			Fingers::Pan => Route::Pan,
 			Fingers::Multi { .. } if !pair => Route::Ignore,
 			Fingers::Multi { pinching } => {
 				self.fingers = Fingers::Multi { pinching: true };
@@ -311,15 +303,10 @@ impl Router {
 			.lifts
 			.push(Lift { start: touch.start, end: p.pos, since: touch.since, at: p.time, tap });
 		match self.fingers {
-			Fingers::Tool | Fingers::Pan if !self.touches.is_empty() => Route::Ignore,
+			Fingers::Tool if !self.touches.is_empty() => Route::Ignore,
 			Fingers::Tool => {
 				self.lifts.clear();
 				Route::Tool
-			},
-			Fingers::Pan => {
-				self.lifts.clear();
-				self.fingers = Fingers::Tool;
-				Route::Pan
 			},
 			Fingers::Multi { pinching } => {
 				let broke = i < 2;
@@ -537,26 +524,19 @@ mod tests {
 	#[test]
 	fn pencil_only_switches_on_with_the_first_pen_unless_chosen() {
 		let mut router = Router::default();
-		assert!(!router.pencil_only());
-		assert_eq!(router.down(&touch(1, 10.0, 10.0, 0.0)), Route::Tool, "fingers draw at first");
-		router.up(&touch(1, 10.0, 10.0, 300.0));
+		assert!(!router.pencil_only(), "fingers draw at first");
 		router.down(&pen(10.0, 10.0, 1000.0));
 		router.up(&pen(10.0, 10.0, 1100.0));
 		assert!(router.pencil_only(), "a pen was seen");
-		assert_eq!(router.down(&touch(1, 10.0, 10.0, 5000.0)), Route::Pan);
-		assert_eq!(router.moved(&touch(1, 40.0, 10.0, 5010.0)), Route::Pan);
-		assert_eq!(router.up(&touch(1, 40.0, 10.0, 5020.0)), Route::Pan);
-
+		assert_eq!(router.down(&touch(1, 10.0, 10.0, 5000.0)), Route::Tool, "the tools decide");
+		router.up(&touch(1, 10.0, 10.0, 5010.0));
 		router.set_pencil_only(Some(false));
 		assert!(!router.pencil_only(), "the explicit choice wins");
-		assert_eq!(router.down(&touch(1, 10.0, 10.0, 6000.0)), Route::Tool);
-		router.up(&touch(1, 10.0, 10.0, 6010.0));
 		router.set_pencil_only(None);
 		assert!(router.pencil_only(), "back to automatic");
-
 		let mut chosen = Router::default();
 		chosen.set_pencil_only(Some(true));
-		assert_eq!(chosen.down(&touch(1, 10.0, 10.0, 0.0)), Route::Pan);
+		assert!(chosen.pencil_only());
 	}
 
 	#[test]

@@ -12,20 +12,30 @@
 //! the selection (over unselected shapes too) draws a lasso, which captures
 //! the shapes it mostly encloses as it goes; a drag on the selection moves
 //! it; double clicks make nothing.
+//!
+//! A finger works the select tool as on Apple's touch canvases: a drag
+//! from empty canvas moves the page (a marquee needs the finger held still
+//! there first, [`HOLD_MS`]); held still on a shape it opens the object
+//! menu (on empty canvas, once it lifts). Fingers drag past
+//! [`TOUCH_SLOP`], not the mouse's few px.
 
 use std::f64::consts::PI;
 
 use glam::{DAffine2, DVec2};
-use stencil_ui::{Cursor, Modifiers};
+use rustc_hash::FxHashMap;
+use stencil_ui::{
+	Cursor, Modifiers, PointerType,
+	input::{LONG_PRESS_MS, TOUCH_SLOP},
+};
 
 use super::{Gesture, Input};
 use crate::{
 	editor::{
-		Core, clipboard,
+		Core, Request, clipboard,
 		snap::{self, Snap},
 		transform::{self, MIN_EXTENT},
 	},
-	geom::{self, Rect},
+	geom::{self, Rect, Skeleton, flatten::Region},
 	model::{Bind, Change, Id, Kind, Op, Shape},
 	overlay::Pill,
 	render::{BEND_RADIUS, END_RADIUS, HANDLE, ROTATE_RADIUS, resize_handles, rotate_handle},
@@ -33,6 +43,9 @@ use crate::{
 
 /// How far a press moves before it drags, view px.
 const DRAG: f64 = 4.0;
+/// How long a finger rests on a press before it holds (ms): on empty canvas
+/// a drag then draws a marquee, on a shape the object menu opens.
+const HOLD_MS: f64 = LONG_PRESS_MS;
 /// Rotation snap step with Shift.
 const ROTATE_STEP: f64 = PI / 12.0;
 /// Edge scrolling: the band along the view's edges, view px.
@@ -47,6 +60,9 @@ const EDGE_SPEED: f64 = 960.0;
 const SLOP: f64 = 4.0;
 /// A lasso's smoothed loop is sampled about this far apart, view px.
 const LASSO_STEP: f64 = 2.0;
+/// A lasso tests its smoothed loop less the vertices that stray from it by
+/// under this, view px.
+const LASSO_SIMPLIFY: f64 = 0.5;
 /// The resize handles' positions in the box (corners clockwise from the
 /// top-left, then the top, right, bottom and left edges' middles).
 const HANDLE_UV: [DVec2; 8] = [
@@ -141,18 +157,34 @@ enum State {
 		page:  DVec2,
 		press: Press,
 	},
+	/// A finger moving the page (it pressed empty canvas).
+	Pan,
 	Translate(Translate),
 	Resize(Resize),
 	Rotate(Rotate),
 	Marquee {
 		start: DVec2,
 		base:  Vec<Id>,
+		brush: Brush,
 	},
 	Lasso {
 		points: Vec<DVec2>,
 		base:   Vec<Id>,
+		brush:  Brush,
 	},
 	End(EndDrag),
+}
+
+/// What a marquee or lasso keeps over its gesture: the page geometry of
+/// the shapes its area has reached, and the area it last tested.
+#[derive(Debug, Default)]
+struct Brush {
+	/// Page-space skeletons by shape, with the version each was built at.
+	shapes: FxHashMap<Id, (u64, Skeleton)>,
+	/// The area last tested.
+	area:   Region,
+	/// Scratch for spatial queries.
+	found:  Vec<Id>,
 }
 
 /// Select, move, resize, rotate, marquee and lasso, edit on double click.
@@ -173,6 +205,12 @@ pub struct Select {
 	/// The lasso tool's hovering pointer is over the selection (a drag
 	/// there moves it).
 	over:   bool,
+	/// The press is a finger's.
+	touch:  bool,
+	/// When the press began, ms.
+	since:  f64,
+	/// The finger rested past [`HOLD_MS`] without dragging.
+	held:   bool,
 }
 
 impl Select {
@@ -285,9 +323,9 @@ impl Select {
 				};
 				if lasso {
 					core.handles_hidden = true;
-					State::Lasso { points: vec![start], base }
+					State::Lasso { points: vec![start], base, brush: Brush::default() }
 				} else {
-					State::Marquee { start, base }
+					State::Marquee { start, base, brush: Brush::default() }
 				}
 			},
 		};
@@ -399,7 +437,7 @@ impl Select {
 		let mods = self.mods;
 		let zoom = core.camera.zoom;
 		match &mut self.state {
-			State::Idle | State::Pointing { .. } => {},
+			State::Idle | State::Pointing { .. } | State::Pan => {},
 			State::Translate(t) => {
 				let mut delta = page - t.start;
 				let mut axes = [true, true];
@@ -501,26 +539,27 @@ impl Select {
 					at:   core.camera.to_view(page) + DVec2::new(0.0, 32.0),
 				});
 			},
-			State::Marquee { start, base } => {
+			State::Marquee { start, base, brush } => {
 				let rect = Rect::from_points([*start, page]).unwrap_or_default();
 				core.overlay.marquee = Some(rect);
-				let hits = brushed(core, &rect.corners(), rect, geom::touches);
-				let selection = union(base, hits);
-				core.set_selection(selection);
+				if let Some(hits) = brush.brushed(core, rect.corners().to_vec(), Skeleton::touches) {
+					core.set_selection(union(base, hits));
+				}
 			},
-			State::Lasso { points, base } => {
+			State::Lasso { points, base, brush } => {
 				if points.last().is_none_or(|l| l.distance(page) * zoom >= 2.0) {
 					points.push(page);
 				}
-				// What is drawn is what is tested: the smoothed loop.
+				// What is drawn is what is tested: the smoothed loop, less the
+				// vertices that stray from it by under half a view px.
 				let mut smooth = std::mem::take(&mut core.overlay.lasso);
 				smooth.clear();
 				geom::flatten::smooth(points, LASSO_STEP / zoom, |p, _, _| smooth.push(p));
-				if let Some(area) = Rect::from_points(smooth.iter().copied())
-					&& smooth.len() >= 3
-				{
-					let hits = brushed(core, &smooth, area, geom::enclosed);
-					core.set_selection(union(base, hits));
+				if smooth.len() >= 3 {
+					let area = geom::flatten::simplify(&smooth, LASSO_SIMPLIFY / zoom, true);
+					if let Some(hits) = brush.brushed(core, area, Skeleton::enclosed) {
+						core.set_selection(union(base, hits));
+					}
 				}
 				core.overlay.lasso = smooth;
 			},
@@ -568,6 +607,32 @@ impl Select {
 		}
 	}
 
+	/// A finger resting on its press: past [`HOLD_MS`] on a shape it opens
+	/// the object menu (and the press ends), on empty canvas a drag from
+	/// here draws a marquee. Hosts tick held presses ([`Gesture::tick`]).
+	fn hold(&mut self, core: &mut Core) {
+		let State::Pointing { press, .. } = self.state else {
+			return;
+		};
+		if !self.touch || self.held || self.lasso || core.now - self.since < HOLD_MS {
+			return;
+		}
+		self.held = true;
+		if let Press::Shape { .. } = press {
+			core.request(Request::Menu { at: self.at });
+			self.state = State::Idle;
+		}
+	}
+
+	/// A finger moving the page lets go where it is (cancelled or finished
+	/// early): no inertia, back inside the room when stretched past it.
+	fn let_go(&self, core: &mut Core) {
+		if matches!(self.state, State::Pan) {
+			let room = core.room();
+			core.motion.drop_drag(&core.camera, core.now, &room);
+		}
+	}
+
 	/// Edge scrolling while a drag holds the pointer near the view's edge.
 	fn edge_scroll(&mut self, core: &mut Core) -> bool {
 		let dragging = matches!(
@@ -593,7 +658,11 @@ impl Select {
 		let t = ((self.edge - EDGE_DELAY) / EDGE_EASE).min(1.0);
 		let speed = EDGE_SPEED * t * t * t * dt / 1000.0;
 		if speed > 0.0 {
-			core.camera.origin += factor * speed / core.camera.zoom;
+			// What is dragged grows the room as it goes; a marquee stops at
+			// its edge.
+			let mut camera = core.camera;
+			camera.origin += factor * speed / camera.zoom;
+			core.camera = core.room().clamp(camera);
 			let page = core.page(self.at);
 			self.drag(core, page);
 		}
@@ -743,41 +812,64 @@ fn union(base: &[Id], hits: Vec<Id>) -> Vec<Id> {
 	out
 }
 
-/// The shapes (selectable at the current level, unlocked, inside the
-/// entered group) the page polygon `area` captures: whose local geometry
-/// `caught` accepts ([`geom::touches`] for a marquee, [`geom::enclosed`]
-/// for a lasso).
-fn brushed(
-	core: &Core,
-	area: &[DVec2],
-	bounds: Rect,
-	caught: fn(&Shape, &[DVec2]) -> bool,
-) -> Vec<Id> {
-	let mut found = Vec::new();
-	core.doc.query(bounds, &mut found);
-	found.sort_unstable_by_key(|&id| core.doc.depth(id));
-	let mut out = Vec::new();
-	for id in found {
-		if core.locked(id)
-			|| core
-				.focus
-				.is_some_and(|f| !core.ancestors(id).any(|a| a == f))
-		{
-			continue;
+impl Brush {
+	/// The shapes (selectable at the current level, unlocked, inside the
+	/// entered group) the page polygon `area` captures: whose geometry
+	/// `caught` accepts ([`Skeleton::touches`] for a marquee,
+	/// [`Skeleton::enclosed`] for a lasso). `None` when `area` is the one
+	/// tested last (the drag moved nothing), so the selection stands.
+	fn brushed(
+		&mut self,
+		core: &Core,
+		area: Vec<DVec2>,
+		caught: fn(&Skeleton, &Region) -> bool,
+	) -> Option<Vec<Id>> {
+		if area == self.area.points() {
+			return None;
 		}
-		let Some(shape) = core.doc.shape(id) else {
-			continue;
+		self.area = Region::new(area);
+		let mut out = Vec::new();
+		let Some(bounds) = self.area.bounds() else {
+			return Some(out);
 		};
-		let inv = core.doc.transform(id).inverse();
-		let local: Vec<DVec2> = area.iter().map(|&p| inv.transform_point2(p)).collect();
-		if caught(shape, &local) {
-			let item = core.selectable(id);
-			if !out.contains(&item) {
-				out.push(item);
+		let mut found = std::mem::take(&mut self.found);
+		found.clear();
+		core.doc.query(bounds, &mut found);
+		found.sort_unstable_by_key(|&id| (core.doc.depth(id), id));
+		found.dedup();
+		for &id in &found {
+			if core.locked(id)
+				|| core
+					.focus
+					.is_some_and(|f| !core.ancestors(id).any(|a| a == f))
+			{
+				continue;
+			}
+			// Page geometry is built once per gesture (again if the shape
+			// changes meanwhile).
+			let version = core.doc.version(id);
+			if self
+				.shapes
+				.get(&id)
+				.is_none_or(|(built, _)| *built != version)
+			{
+				let Some(local) = core.skeleton(id) else {
+					continue;
+				};
+				let page = local.transformed(&core.doc.transform(id));
+				self.shapes.insert(id, (version, page));
+			}
+			if caught(&self.shapes[&id].1, &self.area) {
+				// A leaf comes once; a group many of its children select once.
+				let item = core.selectable(id);
+				if item == id || !out.contains(&item) {
+					out.push(item);
+				}
 			}
 		}
+		self.found = found;
+		Some(out)
 	}
-	out
 }
 
 /// Edge-scroll strength on one axis: `-1..0` near the start, `0..1` near
@@ -819,6 +911,9 @@ impl Gesture for Select {
 		self.edge = 0.0;
 		self.ticked = None;
 		self.over = false;
+		self.touch = p.device == PointerType::Touch;
+		self.since = p.time;
+		self.held = false;
 		core.overlay.hover = None;
 		if p.clicks >= 2 && !self.lasso {
 			Self::double(core, page);
@@ -860,6 +955,9 @@ impl Gesture for Select {
 		self.at = p.pos;
 		self.mods = p.mods;
 		match self.state {
+			// A finger never hovers (it moves here only after its long press
+			// opened the menu).
+			State::Idle if p.device == PointerType::Touch => {},
 			State::Idle => {
 				self.hover = Self::handle_at(core, p.pos);
 				if self.lasso {
@@ -882,15 +980,27 @@ impl Gesture for Select {
 				};
 			},
 			State::Pointing { at, page: start, press } => {
-				let threshold = if matches!(press, Press::Handle(_)) {
-					0.5
-				} else {
-					DRAG
+				let threshold = match press {
+					Press::Handle(_) => 0.5,
+					_ if self.touch => f64::from(TOUCH_SLOP),
+					_ => DRAG,
 				};
-				if at.distance(p.pos) >= threshold {
-					self.begin(core, start, press);
-					self.drag(core, page);
+				if at.distance(p.pos) < threshold {
+					return;
 				}
+				if self.touch && !self.held && matches!(press, Press::Empty { lasso: false }) {
+					let room = core.room();
+					core.motion.grab(&core.camera, at, self.since, &room);
+					core.motion.drag(&mut core.camera, p.pos, p.time, &room);
+					self.state = State::Pan;
+					return;
+				}
+				self.begin(core, start, press);
+				self.drag(core, page);
+			},
+			State::Pan => {
+				let room = core.room();
+				core.motion.drag(&mut core.camera, p.pos, p.time, &room);
 			},
 			_ => self.drag(core, page),
 		}
@@ -900,6 +1010,16 @@ impl Gesture for Select {
 		self.at = input.pointer.pos;
 		self.mods = input.pointer.mods;
 		match std::mem::take(&mut self.state) {
+			State::Pan => {
+				let room = core.room();
+				let p = input.pointer;
+				core.motion.release(&mut core.camera, p.pos, p.time, &room);
+			},
+			// A finger held still on empty canvas: the menu (paste, select
+			// all) where it lifts.
+			State::Pointing { press: Press::Empty { .. }, .. } if self.held => {
+				core.request(Request::Menu { at: self.at });
+			},
 			// A tap with the lasso selects what is under it (tap or circle).
 			State::Pointing { page, press: Press::Empty { .. }, .. }
 				if self.lasso && core.shape_at(page).is_some() =>
@@ -939,7 +1059,8 @@ impl Gesture for Select {
 	}
 
 	fn cancel(&mut self, core: &mut Core) {
-		let dragged = !matches!(self.state, State::Idle | State::Pointing { .. });
+		self.let_go(core);
+		let dragged = !matches!(self.state, State::Idle | State::Pointing { .. } | State::Pan);
 		let base = match &self.state {
 			State::Marquee { base, .. } | State::Lasso { base, .. } => Some(base.clone()),
 			_ => None,
@@ -954,12 +1075,14 @@ impl Gesture for Select {
 	}
 
 	fn finish(&mut self, core: &mut Core) {
+		self.let_go(core);
 		self.state = State::Idle;
 		Self::clear(core);
 		core.mark();
 	}
 
 	fn tick(&mut self, core: &mut Core) -> bool {
+		self.hold(core);
 		self.edge_scroll(core)
 	}
 
@@ -972,7 +1095,7 @@ impl Gesture for Select {
 			State::Idle => self.hover,
 			State::Pointing { press: Press::Handle(h), .. } => Some(*h),
 			State::Resize(r) => Some(Handle::Resize(r.handle)),
-			State::Rotate(_) => return Cursor::Grabbing,
+			State::Rotate(_) | State::Pan => return Cursor::Grabbing,
 			State::End(e) => Some(e.handle),
 			State::Translate(_) => return Cursor::Move,
 			_ => None,
@@ -1007,7 +1130,7 @@ mod tests {
 		editor::{
 			Pointer,
 			tools::{
-				geo::tests::{core, drag, feed},
+				geo::tests::{core, drag, feed, mouse},
 				route::pointer,
 			},
 		},
@@ -1110,5 +1233,164 @@ mod tests {
 		feed(&mut lasso, &mut core, 'd', &tap);
 		feed(&mut lasso, &mut core, 'u', &tap);
 		assert!(core.doc.snapshot().shapes.is_empty() && core.editing.is_none());
+	}
+
+	/// How shape `id`'s page geometry lies against the closed page polygon
+	/// `area`: which shapes the brushes decide by bounds alone.
+	fn cover(core: &Core, id: Id, area: &[DVec2]) -> geom::flatten::Cover {
+		let skeleton = core.skeleton(id).expect("present");
+		let page = skeleton.transformed(&core.doc.transform(id));
+		Region::new(area.to_vec()).cover(page.bounds().expect("geometry"))
+	}
+
+	#[test]
+	fn a_concave_lasso_captures_by_containment_then_by_length() {
+		use geom::flatten::Cover;
+
+		let mut core = core();
+		// A "U" whose notch spans x 160..340 down to y 340; the closing edge
+		// runs up x = 100.
+		let notch = rect(&mut core, 200.0, 150.0, 100.0, 100.0);
+		let base = rect(&mut core, 180.0, 360.0, 140.0, 25.0);
+		// Across the left side: 190 of 260 inside (73%)…
+		let mostly = rect(&mut core, 80.0, 350.0, 100.0, 30.0);
+		// …and 100 of 240 (42%).
+		let barely = rect(&mut core, 40.0, 352.0, 100.0, 20.0);
+		let corners = [
+			(100.0, 100.0),
+			(160.0, 100.0),
+			(160.0, 340.0),
+			(340.0, 340.0),
+			(340.0, 100.0),
+			(400.0, 100.0),
+			(400.0, 400.0),
+			(100.0, 400.0),
+		];
+		let mut path = vec![DVec2::new(100.0, 100.0)];
+		for w in corners.windows(2) {
+			let (a, b) = (DVec2::from(w[0]), DVec2::from(w[1]));
+			let steps = (a.distance(b) / 5.0) as usize;
+			path.extend((1..=steps).map(|i| a.lerp(b, i as f64 / steps as f64)));
+		}
+		let mut lasso = Select::lasso();
+		for (i, p) in path.iter().enumerate() {
+			let phase = if i == 0 { 'd' } else { 'm' };
+			feed(&mut lasso, &mut core, phase, &pen(p.x, p.y, i as f64 * 8.0));
+		}
+		let drawn = core.overlay.lasso.clone();
+		assert_eq!(cover(&core, notch, &drawn), Cover::Outside, "the notch, inside the box");
+		assert_eq!(cover(&core, base, &drawn), Cover::Inside, "the base, by bounds alone");
+		assert_eq!(cover(&core, mostly, &drawn), Cover::Partly);
+		assert_eq!(cover(&core, barely, &drawn), Cover::Partly);
+		let end = path.last().expect("a path");
+		feed(&mut lasso, &mut core, 'u', &pen(end.x, end.y, 1e4));
+		let mut selected = core.selection.clone();
+		selected.sort_unstable();
+		let mut expected = [base, mostly];
+		expected.sort_unstable();
+		assert_eq!(selected, expected);
+	}
+
+	#[test]
+	fn a_marquee_touches_what_it_holds_or_crosses() {
+		use geom::flatten::Cover;
+
+		let mut core = core();
+		let held = rect(&mut core, 100.0, 100.0, 50.0, 50.0);
+		let crossed = rect(&mut core, 250.0, 100.0, 100.0, 50.0);
+		let beside = rect(&mut core, 350.0, 200.0, 40.0, 40.0);
+		// Around the marquee, hollow: its outline stays outside.
+		let around = rect(&mut core, 20.0, 20.0, 400.0, 400.0);
+		let mut marquee = Select::default();
+		feed(&mut marquee, &mut core, 'd', &mouse(50.0, 50.0, 0.0));
+		feed(&mut marquee, &mut core, 'm', &mouse(300.0, 300.0, 10.0));
+		let area = Rect::new(50.0, 50.0, 250.0, 250.0).corners();
+		assert_eq!(cover(&core, held, &area), Cover::Inside, "by bounds alone");
+		assert_eq!(cover(&core, crossed, &area), Cover::Partly);
+		assert_eq!(cover(&core, beside, &area), Cover::Outside);
+		assert_eq!(cover(&core, around, &area), Cover::Partly);
+		feed(&mut marquee, &mut core, 'u', &mouse(300.0, 300.0, 20.0));
+		let mut selected = core.selection.clone();
+		selected.sort_unstable();
+		let mut expected = [held, crossed];
+		expected.sort_unstable();
+		assert_eq!(selected, expected);
+	}
+
+	/// Prints a lasso's per-move cost on a dense hand sketch (1000 strokes
+	/// of 150 points over 2000×2000, a 400-point loop around half of them):
+	/// `cango test -p stencil-canvas --release -- --ignored lasso_cost
+	/// --nocapture`.
+	#[test]
+	#[ignore = "measurement"]
+	fn lasso_cost() {
+		use std::{sync::Arc, time::Instant};
+
+		use crate::model::{Easing, Ink, InkPoint, Pen, Pressure, Snapshot, ZIndex};
+
+		let mut seed = 42_u64;
+		let mut unit = move || {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed >> 11) as f64 / (1_u64 << 53) as f64
+		};
+		let shapes = (0..1000_u64)
+			.map(|i| {
+				let (mut p, mut heading) = (DVec2::ZERO, unit() * 2.0 * PI);
+				let points: Arc<[InkPoint]> = (0..150)
+					.map(|_| {
+						heading += (unit() - 0.5) * 0.6;
+						p += DVec2::from_angle(heading) * 1.5;
+						InkPoint { x: p.x as f32, y: p.y as f32, pressure: 0.5 }
+					})
+					.collect();
+				let ink = Ink {
+					pen: Pen::Ink,
+					color: crate::model::Color::default(),
+					size: 3.0,
+					points,
+					pressure: Pressure::Simulated,
+					thinning: 0.5,
+					smoothing: 0.5,
+					streamline: 0.4,
+					easing: Easing::Pen,
+					nib: None,
+				};
+				let mut s = Shape::new(Id(i + 1), ZIndex::first(), Kind::Ink(ink));
+				(s.x, s.y) = (unit() * 1900.0 + 50.0, unit() * 1900.0 + 50.0);
+				s
+			})
+			.collect();
+		let mut core = Core::new(Snapshot { shapes, ..Snapshot::default() }, 7);
+		core.camera.zoom = 0.5;
+		let mut lasso = Select::lasso();
+		// A wobbly loop around the left half, in view px at zoom ½.
+		let loop_at = |i: usize| {
+			let t = i as f64 / 400.0 * 2.0 * PI;
+			let wobble = 1.0 + 0.03 * (t * 7.0).sin();
+			DVec2::new(250.0 - 260.0 * t.cos() * wobble, 500.0 - 520.0 * t.sin() * wobble)
+		};
+		let p = |i: usize| {
+			let v = loop_at(i);
+			pen(v.x, v.y, i as f64 * 8.0)
+		};
+		feed(&mut lasso, &mut core, 'd', &p(0));
+		let mut times = Vec::with_capacity(400);
+		for i in 1..=400 {
+			let t = Instant::now();
+			feed(&mut lasso, &mut core, 'm', &p(i));
+			times.push(t.elapsed());
+		}
+		let selected = core.selection.len();
+		feed(&mut lasso, &mut core, 'u', &p(400));
+		let total: std::time::Duration = times.iter().sum();
+		let last: std::time::Duration = times[350..].iter().sum::<std::time::Duration>() / 50;
+		println!(
+			"lasso over 1000 strokes: {:?} per move on average, {last:?} over the last 50, max {:?}; \
+			 {selected} captured",
+			total / 400,
+			times.iter().max().expect("moves"),
+		);
 	}
 }

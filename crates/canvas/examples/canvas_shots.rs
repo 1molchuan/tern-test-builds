@@ -1,7 +1,9 @@
 //! Renders a small board with every kind of shape and chrome to PNGs in
 //! both themes and the clean and sketch looks:
 //! `target/canvas-shot-{light,dark}-{clean,sketch}.png`, plus a zoomed-in
-//! frame held mid-gesture (`target/canvas-shot-held.png`).
+//! frame held mid-gesture (`target/canvas-shot-held.png`), and the bench's
+//! dense board from zoom 1 out to 0.065, where pen strokes draw thinned
+//! (`target/canvas-shot-dense-<zoom>.png`).
 //!
 //! `cango run --release -p stencil-canvas --example canvas_shots`
 
@@ -56,6 +58,22 @@ fn main() {
 				println!("{}", path.display());
 			}
 		}
+	}
+	let (cols, rows, cell) = (48, 32, 220.0);
+	let Some(mut h) = Harness::new(Doc::new(common::board(cols, rows, cell)), 900.0, 600.0, 2.0)
+	else {
+		return;
+	};
+	let center = DVec2::new(cols as f64, rows as f64) * cell * 0.5;
+	for zoom in [1.0, 0.5, 0.25, 0.15, 0.1, 0.065] {
+		{
+			let s = &mut *h.state.borrow_mut();
+			s.camera.origin = center - DVec2::new(450.0, 300.0) / zoom;
+			s.camera.zoom = zoom;
+		}
+		let path = out.join(format!("canvas-shot-dense-{zoom}.png"));
+		h.image().save_png(&path).expect("png writes");
+		println!("{}", path.display());
 	}
 }
 

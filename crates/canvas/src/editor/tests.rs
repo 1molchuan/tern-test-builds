@@ -1227,6 +1227,137 @@ fn a_cancelled_pointer_ends_transient_tools() {
 	assert!(m.ed.overlay().marquee.is_none());
 }
 
+/// Contact `id` of `device` at view (`x`, `y`) at `time`.
+fn contact(device: PointerType, id: u32, x: f64, y: f64, time: f64) -> Pointer {
+	Pointer {
+		id,
+		device,
+		button: Button::Primary,
+		pos: DVec2::new(x, y),
+		pressure: 0.5,
+		tilt: [0.0; 2],
+		mods: NONE,
+		time,
+		clicks: 1,
+		primary: id == 1,
+		predicted: Vec::new(),
+	}
+}
+
+/// A contact pressing at `from`, moving to `to` in five steps 16 ms apart
+/// and lifting there `rest` ms later.
+fn stroke(ed: &mut Editor, device: PointerType, from: DVec2, to: DVec2, start: f64, rest: f64) {
+	ed.pointer_down(&contact(device, 1, from.x, from.y, start));
+	for i in 1..=5 {
+		let p = from.lerp(to, f64::from(i) / 5.0);
+		ed.pointer_move(&contact(device, 1, p.x, p.y, start + 16.0 * f64::from(i)));
+	}
+	ed.pointer_up(&contact(device, 1, to.x, to.y, start + 80.0 + rest));
+}
+
+#[test]
+fn a_finger_on_empty_canvas_pans_and_held_still_first_draws_a_marquee() {
+	let mut ed = editor(vec![geo(1, 400, 300, 100, 80, false)]);
+	let page = ed.camera().to_page(DVec2::new(100.0, 100.0));
+	stroke(
+		&mut ed,
+		PointerType::Touch,
+		DVec2::new(100.0, 100.0),
+		DVec2::new(200.0, 100.0),
+		0.0,
+		500.0,
+	);
+	let moved = ed.camera().to_page(DVec2::new(200.0, 100.0));
+	assert!(moved.distance(page) < 1e-9, "the page followed the finger: {moved} vs {page}");
+	assert!(ed.selection().is_empty() && ed.overlay().marquee.is_none());
+	// Held still first, the same kind of drag selects what it covers (the
+	// box now shows at view 500, 300).
+	let camera = ed.camera();
+	let finger = |x, y, t| contact(PointerType::Touch, 1, x, y, t);
+	ed.pointer_down(&finger(150.0, 150.0, 1000.0));
+	ed.tick(1000.0 + stencil_ui::input::LONG_PRESS_MS + 10.0);
+	ed.pointer_move(&finger(400.0, 300.0, 1600.0));
+	ed.pointer_move(&finger(650.0, 450.0, 1616.0));
+	assert!(ed.overlay().marquee.is_some());
+	ed.pointer_up(&finger(650.0, 450.0, 1632.0));
+	assert_eq!(ed.camera(), camera, "a held finger does not pan");
+	assert_eq!(ed.selection(), [Id(1)]);
+	assert!(ed.take_requests().is_empty(), "a drag after the hold opens no menu");
+}
+
+#[test]
+fn a_finger_held_still_opens_the_object_menu() {
+	let mut ed = editor(vec![geo(1, 100, 100, 100, 80, true)]);
+	let finger = |x, y, t| contact(PointerType::Touch, 1, x, y, t);
+	// On a shape: selected, and its menu opens while the finger rests.
+	ed.pointer_down(&finger(150.0, 140.0, 0.0));
+	ed.tick(stencil_ui::input::LONG_PRESS_MS - 10.0);
+	assert!(ed.take_requests().is_empty(), "not yet");
+	ed.tick(stencil_ui::input::LONG_PRESS_MS + 10.0);
+	assert_eq!(ed.take_requests(), [Request::Menu { at: DVec2::new(150.0, 140.0) }]);
+	assert_eq!(ed.selection(), [Id(1)]);
+	ed.pointer_move(&finger(260.0, 140.0, 600.0));
+	ed.pointer_up(&finger(260.0, 140.0, 620.0));
+	let s = ed.doc().shape(Id(1)).expect("present");
+	assert_eq!((s.x, s.y), (100.0, 100.0), "the menu took the press: nothing moved");
+	// On empty canvas: the menu opens where the finger lifts.
+	ed.pointer_down(&finger(500.0, 500.0, 1000.0));
+	ed.tick(1000.0 + stencil_ui::input::LONG_PRESS_MS + 10.0);
+	assert!(ed.take_requests().is_empty());
+	ed.pointer_up(&finger(502.0, 500.0, 1700.0));
+	assert_eq!(ed.take_requests(), [Request::Menu { at: DVec2::new(502.0, 500.0) }]);
+}
+
+#[test]
+fn once_a_pen_drew_fingers_select_move_and_pan_whatever_the_tool() {
+	let mut ed = editor(vec![geo(1, 100, 100, 100, 80, true)]);
+	assert!(ed.run(Command::Tool(Tool::Draw)));
+	assert!(!ed.pencil_only());
+	stroke(&mut ed, PointerType::Pen, DVec2::new(400.0, 400.0), DVec2::new(500.0, 450.0), 0.0, 0.0);
+	assert_eq!(ed.doc().records().shapes().len(), 2, "the pen drew");
+	assert!(ed.pencil_only());
+	// A finger on the box moves it; the pen keeps its tool.
+	stroke(
+		&mut ed,
+		PointerType::Touch,
+		DVec2::new(150.0, 140.0),
+		DVec2::new(250.0, 140.0),
+		1000.0,
+		0.0,
+	);
+	let s = ed.doc().shape(Id(1)).expect("present");
+	assert_eq!((s.x, s.y), (200.0, 100.0));
+	assert_eq!(ed.tool(), Tool::Draw);
+	// From empty canvas it pans, drawing nothing.
+	let origin = ed.camera().origin;
+	stroke(
+		&mut ed,
+		PointerType::Touch,
+		DVec2::new(700.0, 600.0),
+		DVec2::new(600.0, 600.0),
+		2000.0,
+		500.0,
+	);
+	assert_eq!(ed.doc().records().shapes().len(), 2);
+	assert!((ed.camera().origin - origin - DVec2::new(100.0, 0.0)).length() < 1e-9);
+}
+
+#[test]
+fn a_mouse_wheel_notch_scrolls_forty_px_and_shift_turns_it_sideways() {
+	let mut ed = editor(vec![geo(1, 0, 0, 2000, 2000, false)]);
+	let settle = |ed: &mut Editor, mut t: f64| {
+		while ed.tick(t) {
+			t += 8.0;
+		}
+	};
+	ed.wheel(DVec2::new(300.0, 300.0), DVec2::new(0.0, 40.0), false, NONE, 0.0);
+	settle(&mut ed, 0.0);
+	assert_eq!(ed.camera().origin, DVec2::new(0.0, 40.0));
+	ed.wheel(DVec2::new(300.0, 300.0), DVec2::new(0.0, 40.0), false, SHIFT, 500.0);
+	settle(&mut ed, 500.0);
+	assert_eq!(ed.camera().origin, DVec2::new(40.0, 40.0));
+}
+
 #[test]
 fn a_cancelled_pinch_stops_the_camera() {
 	let mut m = Mouse::new(vec![]);

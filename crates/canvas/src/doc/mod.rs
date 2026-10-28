@@ -167,6 +167,20 @@ impl Doc {
 		})
 	}
 
+	/// The page box around everything on the page (each shape's
+	/// [`Doc::bounds`]); `None` when nothing has bounds. Kept until the next
+	/// change, so the camera asks it on every input for free.
+	#[must_use]
+	pub fn content(&self) -> Option<Rect> {
+		*self.derived.content.get_or_init(|| {
+			self
+				.children(None)
+				.iter()
+				.filter_map(|id| self.derived.nodes.get(id).and_then(|n| n.bounds))
+				.reduce(|a, b| a.union(&b))
+		})
+	}
+
 	/// The non-group shapes whose page bounds meet `area`, appended to `out`
 	/// in no particular order.
 	pub fn query(&self, area: Rect, out: &mut Vec<Id>) {
@@ -244,6 +258,8 @@ struct Derived {
 	/// Shapes on a cycle of parent links (normally none).
 	on_cycle:   FxHashSet<Id>,
 	paint:      OnceLock<Paint>,
+	/// [`Doc::content`], computed on first ask after a change.
+	content:    OnceLock<Option<Rect>>,
 	clock:      u64,
 	look_stamp: u64,
 }
@@ -582,6 +598,7 @@ impl Derived {
 		if structural {
 			self.paint = OnceLock::new();
 		}
+		self.content = OnceLock::new();
 	}
 
 	/// How many resolved ancestors `id` has.
