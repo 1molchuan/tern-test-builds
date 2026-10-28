@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.7
+
 ### Added
 
 - **CSS themes**: a `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) joins the theme picker, can build on another theme (`@import "dark-nord";`) and updates as you edit it
