@@ -736,6 +736,11 @@ pub struct Status {
 	pub read_only:  bool,
 	/// An in-memory database.
 	pub memory:     bool,
+	/// A data file (Parquet, CSV) opened as its one read-only table, with
+	/// no structure to edit ([`crate::sqlite::conn::Conn::data_file`]).
+	/// Missing from older engines' replies: `false`.
+	#[serde(default)]
+	pub data_file:  bool,
 	/// The database's text encoding (`UTF-8`, …).
 	pub encoding:   String,
 	/// The live values of the pragmas a project stores (DB4S counts a

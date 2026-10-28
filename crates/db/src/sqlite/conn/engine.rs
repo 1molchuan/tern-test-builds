@@ -302,6 +302,8 @@ pub struct Conn {
 	/// Opened read-only (asked for, or the file or its directory is not
 	/// writable).
 	read_only: bool,
+	/// A data file opened as its one table ([`Conn::data_file`]).
+	data_file: bool,
 	/// The savepoints set and not yet released, oldest first (DB4S
 	/// `savepointList`); non-empty = unsaved changes.
 	savepoints: Vec<String>,
@@ -328,6 +330,7 @@ impl Conn {
 			log,
 			path: None,
 			read_only: false,
+			data_file: false,
 			savepoints: Vec::new(),
 			schema: Schema::new(),
 			load_extension_from_sql: false,
@@ -402,11 +405,14 @@ impl Conn {
 			},
 		};
 		crate::table::register(&db)?;
+		let data_file = table.is_some();
 		if let Some(create) = table {
 			self.log.push(Source::App, create.as_str());
 			db.execute_batch(&create)?;
 		}
-		self.adopt(db, path, read_only, options, &[])
+		let report = self.adopt(db, path, read_only, options, &[])?;
+		self.data_file = data_file;
+		Ok(report)
 	}
 
 	/// Makes `db` the open database and sets it up as [`Conn::open`]
@@ -436,6 +442,7 @@ impl Conn {
 		self.db = Some(db);
 		self.path = path;
 		self.read_only = read_only;
+		self.data_file = false;
 		self.savepoints.clear();
 		self.load_extension_from_sql = options.load_extension_from_sql;
 		options.clone_into(&mut self.options);
@@ -510,6 +517,7 @@ impl Conn {
 		}
 		self.path = None;
 		self.read_only = false;
+		self.data_file = false;
 		self.savepoints.clear();
 		self.schema = Schema::new();
 		Ok(())
@@ -534,6 +542,13 @@ impl Conn {
 	/// refused).
 	pub const fn read_only(&self) -> bool {
 		self.read_only
+	}
+
+	/// Whether the open database is a data file (Parquet, CSV) opened as
+	/// its one read-only table, which has no structure to edit: no
+	/// indices, triggers or columns to change.
+	pub const fn data_file(&self) -> bool {
+		self.data_file
 	}
 
 	/// The main database's text encoding (`PRAGMA encoding`: `UTF-8`,
@@ -1743,7 +1758,7 @@ mod tests {
 			conn
 				.open(Target::file(&path), &OpenOptions::default())
 				.unwrap();
-			assert!(conn.read_only() && !conn.is_memory());
+			assert!(conn.read_only() && conn.data_file() && !conn.is_memory());
 			assert_eq!(conn.path(), Some(path.as_path()));
 			let fields = conn
 				.schema()
@@ -1773,7 +1788,7 @@ mod tests {
 		assert!(std::fs::metadata(&path).unwrap().len() > 0);
 		assert_eq!(conn.encoding().unwrap(), "UTF-16le");
 		assert_eq!(conn.path(), Some(path.as_path()));
-		assert!(!conn.is_memory() && !conn.read_only());
+		assert!(!conn.is_memory() && !conn.read_only() && !conn.data_file());
 		assert!(conn.schema().objects("main").unwrap().is_empty());
 	}
 

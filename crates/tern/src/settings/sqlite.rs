@@ -534,13 +534,16 @@ impl SqliteSettings {
 	/// SQLite, Parquet) or one the configured file types name.
 	pub fn is_database_name(&self, path: &Path) -> bool {
 		let configured = || {
-			path.extension().and_then(|e| e.to_str()).is_some_and(|ext| {
-				self
-					.file_types
-					.iter()
-					.flat_map(FileType::extensions)
-					.any(|e| e.eq_ignore_ascii_case(ext))
-			})
+			path
+				.extension()
+				.and_then(|e| e.to_str())
+				.is_some_and(|ext| {
+					self
+						.file_types
+						.iter()
+						.flat_map(FileType::extensions)
+						.any(|e| e.eq_ignore_ascii_case(ext))
+				})
 		};
 		format::by_name(path).is_some_and(|f| f.claims) || configured()
 	}

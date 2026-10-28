@@ -15,10 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **CSV files**: open `.csv` and `.tsv` files to browse, filter and query them with SQL in a SQLite block, with automatic separator detection
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
 - **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
-- **Parquet and CSV files as tables**: open a `.parquet` file like a database, or a CSV or TSV file with Open as Table (the Files pane's menu or the file's More menu), to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
+- **Parquet and CSV files as tables**: open a `.parquet` file like a database, or a CSV or TSV file with Open as Table (the Files pane's menu or the file's More menu; its separator, header and column types found for you), to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
 - **Grid tuning**: Settings › Appearance › Cell width narrows or widens terminal columns while letters keep their size, and Thicken text thickens letters at a strength you pick (macOS)
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
@@ -29,6 +28,7 @@ versions (`src/changelog.rs`).
 - Terminal rows are as tall as their font's own line height instead of 1.2 × the font size: taller in fonts such as JetBrains Mono, while SF Mono's barely change; Settings › Appearance › Line height still adjusts them
 - Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
 - A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
+- A database holding a single table opens on its rows (Browse) rather than its structure
 
 #### omp & agent chats
 

@@ -708,10 +708,19 @@ pub fn associations() -> stencil_window::Associations {
 		]
 		.into_iter()
 		// What database blocks claim: databases to edit, data files to view.
-		.chain(stencil_db::format::FORMATS.into_iter().filter(|f| f.claims).map(|f| {
-			let role = if f.table().is_some() { FileRole::Viewer } else { FileRole::Editor };
-			kind(f.name, role, f.extensions, f.mime)
-		}))
+		.chain(
+			stencil_db::format::FORMATS
+				.into_iter()
+				.filter(|f| f.claims)
+				.map(|f| {
+					let role = if f.table().is_some() {
+						FileRole::Viewer
+					} else {
+						FileRole::Editor
+					};
+					kind(f.name, role, f.extensions, f.mime)
+				}),
+		)
 		.collect(),
 		folders:    true,
 		terminal:   true,

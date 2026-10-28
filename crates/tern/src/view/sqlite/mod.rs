@@ -71,6 +71,7 @@ use std::{
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_db::sqlite::Db;
 use stencil_db::sqlite::{
+	ObjectId,
 	conn::OpenOptions,
 	ident::Quotes,
 	ops::{self, Engine, Op, Reply, Status, Ticket},
@@ -393,6 +394,9 @@ pub struct SqliteView {
 	/// Bumped whenever a job changed data (edits, revert, undo, scripts):
 	/// shown rows fetch again.
 	pub data_seq:     u64,
+	/// Opened just now rather than restored: its first open picks the area
+	/// ([`land`]).
+	fresh:            bool,
 	/// The open op.
 	opening:          Option<Ticket>,
 	/// The engine's replies since the last poll.
@@ -678,22 +682,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			ui.set_attr(node, "aria-label", chord.label());
 		}
 	}
-	let modes = Segmented::default()
-		.options(
-			Area::ALL
-				.iter()
-				.map(|a| (a.code().to_owned(), a.label().to_owned()))
-				.collect(),
-		)
-		.value(block.area.code())
-		.on_change(move |app: &mut Tern, value| {
-			if let Some(area) = Area::from_code(value) {
-				show_area(app, id, area);
-			}
-		})
-		.mount(ui, bar.modes);
-	ui.add_class(modes.root, "mode-seg");
-	ui.set_attr(modes.root, "aria-label", "Area");
+	let modes = mount_modes(ui, bar.modes, id, &Area::ALL, block.area);
 	let r = ui!(ui, body =>
 		<div class="tn-sql" role="region" aria-label="SQLite database" tabindex="-1"
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
@@ -779,6 +768,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		schema: Arc::new(Schema::new()),
 		schema_seq: 0,
 		data_seq: 0,
+		fresh: false,
 		opening: None,
 		inbox: Inbox::default(),
 		jobs: Vec::new(),
@@ -851,6 +841,7 @@ pub fn start(app: &mut Tern, id: u64) {
 	}
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.project = project;
+		view.fresh = block.start != Start::Restored;
 	}
 	let reopen = app.session.settings.sqlite.reopen_on_restore;
 	if block.start != Start::Restored || reopen || block.startup.is_some() {
@@ -1366,6 +1357,87 @@ fn listen_shift(app: &mut Tern) {
 	}
 }
 
+/// The areas of a data file's block: no Structure, a data file having no
+/// indices, triggers or columns to edit.
+const DATA_FILE_AREAS: [Area; 3] = [Area::Browse, Area::Execute, Area::Pragmas];
+
+/// The areas `view` offers.
+fn areas(view: &SqliteView) -> &'static [Area] {
+	if view.status.data_file {
+		&DATA_FILE_AREAS
+	} else {
+		&Area::ALL
+	}
+}
+
+/// The area switch: `areas` in `host`, `current` selected.
+fn mount_modes(
+	ui: &mut Ui<Tern>,
+	host: NodeId,
+	id: u64,
+	areas: &[Area],
+	current: Area,
+) -> SegmentedHandle {
+	let modes = Segmented::default()
+		.options(
+			areas
+				.iter()
+				.map(|a| (a.code().to_owned(), a.label().to_owned()))
+				.collect(),
+		)
+		.value(current.code())
+		.on_change(move |app: &mut Tern, value| {
+			if let Some(area) = Area::from_code(value) {
+				show_area(app, id, area);
+			}
+		})
+		.mount(ui, host);
+	ui.add_class(modes.root, "mode-seg");
+	ui.set_attr(modes.root, "aria-label", "Area");
+	modes
+}
+
+/// Where block `id` stands once a database opened, unless a project chose
+/// its tab: a block opened just now on a database whose main schema holds
+/// one table (as a data file's does) shows that table's rows; one on an
+/// area the database doesn't offer (a data file's Structure) moves to
+/// Browse. The area switch offers what the database does.
+fn land(app: &mut Tern, id: u64, project_tab: bool) {
+	let Some(view) = app.stage.sqlite_mut(id) else {
+		return;
+	};
+	let fresh = std::mem::take(&mut view.fresh);
+	let offered = areas(view);
+	let table = single_table(&view.schema);
+	let area = app.session.pane(id).and_then(Pane::sqlite).map(|b| b.area);
+	if let Some(host) = app.ui.parent(view.modes.root) {
+		app.ui.clear_children(host);
+		view.modes = mount_modes(&mut app.ui, host, id, offered, area.unwrap_or_default());
+	}
+	if project_tab {
+		return;
+	}
+	if fresh && let Some(table) = table {
+		browse::show_table(app, id, &table);
+	} else if area.is_some_and(|a| !offered.contains(&a)) {
+		show_area(app, id, Area::Browse);
+	}
+}
+
+/// The main schema's one table besides SQLite's own (`sqlite_…`), when it
+/// has exactly one.
+fn single_table(schema: &Schema) -> Option<ObjectId> {
+	let mut tables = schema
+		.objects("main")?
+		.tables
+		.keys()
+		.filter(|name| !name.starts_with("sqlite_"));
+	match (tables.next(), tables.next()) {
+		(Some(name), None) => Some(ObjectId::main(name.clone())),
+		_ => None,
+	}
+}
+
 /// Takes block `id`'s open result; whether one landed.
 fn poll_open(app: &mut Tern, id: u64) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
@@ -1386,6 +1458,7 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 			view.data_seq += 1;
 			let from_project = view.project.take().map(|(path, _)| path);
 			let warnings = opened.warnings;
+			let mut project_tab = false;
 			if let Some(project) = opened.project {
 				// The project's main tab shows (DB4S `current_tab`).
 				let area = project
@@ -1395,8 +1468,10 @@ fn poll_open(app: &mut Tern, id: u64) -> bool {
 				app.session.update_sqlite_project(id, |p| *p = project);
 				if let Some(area) = area {
 					app.session.set_sqlite_area(id, area);
+					project_tab = true;
 				}
 			}
+			land(app, id, project_tab);
 			if let Some(path) = &from_project {
 				app.session.set_sqlite_project_file(id, Some(path.clone()));
 			}
@@ -1832,6 +1907,13 @@ fn pressed(app: &mut Tern, id: u64, ev: &mut Event) {
 /// Shows `area` in block `id`; the project keeps it as its current main
 /// tab (DB4S `current_tab`).
 pub fn show_area(app: &mut Tern, id: u64, area: Area) {
+	if app
+		.stage
+		.sqlite(id)
+		.is_some_and(|v| !areas(v).contains(&area))
+	{
+		return;
+	}
 	// Focus in the area that hides (its grid, list or editor) moves into the
 	// shown one rather than falling to nothing.
 	let areas = app.stage.sqlite(id).map(|v| v.areas);
@@ -2660,7 +2742,11 @@ fn all_files() -> FileFilter {
 fn filters(settings: &SqliteSettings) -> Vec<FileFilter> {
 	let mut filters = settings_filters(settings);
 	filters.extend(table_formats().map(|f| {
-		let patterns = f.extensions.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>();
+		let patterns = f
+			.extensions
+			.iter()
+			.map(|e| format!("*.{e}"))
+			.collect::<Vec<_>>();
 		FileFilter {
 			name:       format!("{}s ({})", f.name, patterns.join(" ")),
 			extensions: f.extensions.iter().map(|&e| e.to_owned()).collect(),
@@ -3119,7 +3205,8 @@ fn ready(app: &Tern, chord: SqliteChord) -> bool {
 		SqliteChord::Write => view.writable() && view.status.dirty,
 		SqliteChord::Revert => view.is_open() && view.status.dirty,
 		SqliteChord::Undo => view.is_open() && view.status.can_undo,
-		SqliteChord::Area(_) | SqliteChord::Sheet(_) | SqliteChord::Log | SqliteChord::Close => true,
+		SqliteChord::Area(area) => areas(view).contains(&area),
+		SqliteChord::Sheet(_) | SqliteChord::Log | SqliteChord::Close => true,
 		SqliteChord::ReadOnly => block.is_some_and(|b| b.target.path().is_some()),
 		SqliteChord::Structure(k) => structure::applies(app, view, k),
 		SqliteChord::Browse(k) => browse::applies(app, view, k),
@@ -3273,7 +3360,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		chord_item(SqliteChord::Undo, Icon::Undo, !(view.is_open() && view.status.can_undo)),
 		MenuItem::separator(),
 	];
-	for a in Area::ALL {
+	for &a in areas(view) {
 		items.push(
 			MenuItem::new(a.label())
 				.radio(area == Some(a))

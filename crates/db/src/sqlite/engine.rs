@@ -494,6 +494,7 @@ pub fn status(conn: &Conn) -> Status {
 		can_undo:   conn.can_undo(),
 		read_only:  conn.read_only(),
 		memory:     conn.is_memory(),
+		data_file:  conn.data_file(),
 		encoding:   conn.encoding().unwrap_or_default(),
 		pragmas:    live.pragmas,
 		attached:   live.attached,
