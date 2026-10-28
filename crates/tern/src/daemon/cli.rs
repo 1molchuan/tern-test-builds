@@ -71,7 +71,7 @@ pub(crate) const SYNTAX: [(&str, &str); 33] = [
 	("pip", "tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]"),
 	("dock", "tern dock BLOCK [left|right|up|down]      a picture in picture back into the split"),
 	("rename", "tern rename SESSION|BLOCK NAME            a session, or a block's tab"),
-	("focus", "tern focus BLOCK                          every window shows it"),
+	("focus", "tern focus BLOCK                          its window shows it"),
 	("close", "tern close BLOCK"),
 	("kill", "tern kill session SESSION"),
 	("wait", "tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]"),

@@ -1032,8 +1032,8 @@ impl Script {
 		self.commit(false, &[])
 	}
 
-	/// Focuses block `pane` in its tab and shows that tab: every window
-	/// switches to it.
+	/// Focuses block `pane` in its tab and shows that tab: the windows of
+	/// the window key this script connected as switch to it, others don't.
 	///
 	/// # Errors
 	/// When `pane` is in no tab.
