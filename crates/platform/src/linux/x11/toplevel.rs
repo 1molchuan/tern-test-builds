@@ -163,6 +163,8 @@ impl Toplevel {
 		} else {
 			pixel(options.background)
 		};
+		// Core key events: what other clients send with `XSendEvent` (the
+		// keyboard's own keys come as `XInput` 2 events).
 		let mut aux = CreateWindowAux::new()
 			.background_pixel(background)
 			.border_pixel(0)
@@ -170,7 +172,9 @@ impl Toplevel {
 				EventMask::EXPOSURE
 					| EventMask::STRUCTURE_NOTIFY
 					| EventMask::PROPERTY_CHANGE
-					| EventMask::FOCUS_CHANGE,
+					| EventMask::FOCUS_CHANGE
+					| EventMask::KEY_PRESS
+					| EventMask::KEY_RELEASE,
 			);
 		if visual.colormap != 0 {
 			aux = aux.colormap(visual.colormap);

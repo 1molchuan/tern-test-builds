@@ -10,7 +10,10 @@
 //! without valuators. Leaving the window while a button is held is the
 //! implicit grab's, not a leave (Wayland keeps the pointer focus there too).
 //! Keys are `XInput` 2 key events (their repeat flag marks the server's
-//! repeats), focus the core focus events, modifiers and layouts XKB's
+//! repeats); keys other clients send (`XSendEvent`, as text expanders and
+//! `xdotool --window` type) are core events, which `XInput` 2 never carries,
+//! and type with the modifiers and layout they name. Focus comes from the
+//! core focus events, modifiers and layouts from XKB's
 //! state notifications, applied to the xkbcommon keymap libxkbcommon-x11
 //! reads from the server (and reads again when the keyboard or its mapping
 //! changes), or without it to the layout the server names in
@@ -29,7 +32,7 @@ use x11rb::{
 			PointerEventFlags, ScrollType, XIEventMask,
 		},
 		xkb::{self, ConnectionExt as _},
-		xproto::{AtomEnum, ConnectionExt as _, NotifyDetail, Window},
+		xproto::{self, AtomEnum, ConnectionExt as _, NotifyDetail, Window},
 	},
 	xcb_ffi::XCBConnection,
 };
@@ -401,6 +404,12 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 			}
 			win.key(e.detail.saturating_sub(8), down, repeat);
 		},
+		// The keyboard's own keys reach a window taking `XInput` keys as
+		// `XInput` events; core key events count only when another client
+		// sent them.
+		Event::KeyPress(e) | Event::KeyRelease(e) if e.response_type & 0x80 != 0 => {
+			sent_key(shared, &e);
+		},
 		Event::XinputButtonPress(e) | Event::XinputButtonRelease(e) => {
 			let pressed = e.event_type == xinput::BUTTON_PRESS_EVENT;
 			if pressed {
@@ -636,6 +645,36 @@ pub fn handle(x: &Conn, shared: &Rc<Shared>, event: Event) {
 		},
 		_ => {},
 	}
+}
+
+/// A key event another client sent (`XSendEvent`): types into the window it
+/// names, else the focused one, with the modifiers and layout of its state,
+/// which the keyboard's own state (the server's) does not reflect.
+fn sent_key(shared: &Shared, e: &xproto::KeyPressEvent) {
+	let seat = &shared.seat;
+	let Some(win) = Conn::window_of(shared, e.event)
+		.or_else(|| seat.keyboard_focus.get().and_then(|id| shared.window(id)))
+	else {
+		return;
+	};
+	let Some(code) = u32::from(e.detail).checked_sub(8) else {
+		return;
+	};
+	let down = e.response_type & 0x7f == xproto::KEY_PRESS_EVENT;
+	let (mods, group) = super::ime::core_split(u16::from(e.state));
+	let set = |mods: [u32; 3], groups: [u32; 3]| {
+		if let Some(xkb) = seat.xkb.borrow().as_ref() {
+			xkb.set_modifiers(mods, groups);
+			seat.held.set(xkb.held());
+		}
+	};
+	let Some((latest_mods, latest_groups)) = seat.xkb.borrow().as_ref().map(Keyboard::modifiers)
+	else {
+		return;
+	};
+	set([mods, 0, 0], [group, 0, 0]);
+	win.key(code, down, false);
+	set(latest_mods, latest_groups);
 }
 
 /// Keyboard focus came to (`focused`) or left `window`; the focus moving

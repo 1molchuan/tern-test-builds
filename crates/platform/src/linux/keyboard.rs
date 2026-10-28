@@ -180,6 +180,15 @@ impl Keyboard {
 		}
 	}
 
+	/// The modifier and layout state in effect, as
+	/// [`set_modifiers`](Self::set_modifiers) takes it.
+	pub fn modifiers(&self) -> ([u32; 3], [u32; 3]) {
+		match &self.map {
+			Map::Xkb(xkb) => xkb.modifiers(),
+			Map::Us(us) => (us.modifiers(), [0; 3]),
+		}
+	}
+
 	/// Follows evdev key `code` going down or up when the keyboard's state
 	/// comes from the keys ([`StateFrom::Keys`]): the modifiers held after
 	/// it, else `None`.
@@ -477,6 +486,31 @@ impl Xkb {
 				locked_layout,
 			);
 		}
+	}
+
+	/// See [`Keyboard::modifiers`].
+	fn modifiers(&self) -> ([u32; 3], [u32; 3]) {
+		let state = self.state.as_ptr();
+		let mods = |component| {
+			// SAFETY: `state` is live.
+			unsafe { (self.lib.xkb_state_serialize_mods)(state, component) }
+		};
+		let layout = |component| {
+			// SAFETY: `state` is live.
+			unsafe { (self.lib.xkb_state_serialize_layout)(state, component) }
+		};
+		(
+			[
+				mods(xkb_state_component::XKB_STATE_MODS_DEPRESSED),
+				mods(xkb_state_component::XKB_STATE_MODS_LATCHED),
+				mods(xkb_state_component::XKB_STATE_MODS_LOCKED),
+			],
+			[
+				layout(xkb_state_component::XKB_STATE_LAYOUT_DEPRESSED),
+				layout(xkb_state_component::XKB_STATE_LAYOUT_LATCHED),
+				layout(xkb_state_component::XKB_STATE_LAYOUT_LOCKED),
+			],
+		)
 	}
 
 	/// Moves the state by evdev key `code` going down or up.

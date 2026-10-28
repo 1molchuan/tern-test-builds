@@ -87,6 +87,10 @@ versions (`src/changelog.rs`).
 - A mouse wheel no longer scrolls a canvas far too far with each notch
 - A touchpad pinch no longer leaves a canvas blurry and redrawing (Windows and the web client)
 
+#### Linux
+
+- Text expanders such as espanso, and `xdotool type --window`, type into Tern on X11 instead of their keys being dropped
+
 ## 0.9.7
 
 ### Added

@@ -1331,7 +1331,7 @@ const fn core_state(mods: u32, group: u32) -> u16 {
 }
 
 /// The modifiers and layout of a core event's state field.
-const fn core_split(state: u16) -> (u32, u32) {
+pub const fn core_split(state: u16) -> (u32, u32) {
 	((state & 0xff) as u32, ((state >> 13) & 3) as u32)
 }
 

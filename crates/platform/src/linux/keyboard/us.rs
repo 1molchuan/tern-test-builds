@@ -53,6 +53,11 @@ impl Us {
 		self.mods.set(mods);
 	}
 
+	/// The depressed, latched and locked core modifiers in effect.
+	pub const fn modifiers(&self) -> [u32; 3] {
+		self.mods.get()
+	}
+
 	/// Follows evdev key `code` going down or up: a modifier key holds its
 	/// modifier while down (either Shift keeps Shift), Caps Lock and Num Lock
 	/// toggle theirs as they go down.
