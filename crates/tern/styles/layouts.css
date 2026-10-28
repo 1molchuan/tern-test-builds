@@ -513,7 +513,9 @@ html.tn-status {
 	align-items: center;
 	gap: 4px;
 	color: var(--t3);
-	.ico {
+	/* Every icon, `.ico` or a brand logo (`provider-*`), at one size. */
+	svg {
+		flex: none;
 		width: 12px;
 		height: 12px;
 	}

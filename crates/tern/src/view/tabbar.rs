@@ -1745,7 +1745,10 @@ fn sync_segments(app: &mut Tern, segments: &[crate::plugins::Segment]) {
 			.as_deref()
 			.and_then(stencil_surface::icons::named)
 		{
-			icon.mount(ui, span);
+			// A brand logo (`provider-*`) comes sized to its viewBox
+			// inline, not by `.ico`: the segment's CSS sizes it instead.
+			let svg = icon.mount(ui, span).root;
+			ui.style(svg).clear(Property::Width).clear(Property::Height);
 		}
 		ui.append_text(span, &segment.text);
 		let Some(command) = &segment.command else {
@@ -1800,5 +1803,29 @@ mod tests {
 		assert!(app.tabbar.typing, "a repeated move where the pointer rests keeps it hidden");
 		to(&mut app, 302.0, 300.0);
 		assert!(!app.tabbar.typing, "moving the pointer brings it back");
+	}
+
+	/// A plugin's status segment draws a brand logo (`provider:openai`, a
+	/// 24-unit mark) as large as any other icon, not at its own 24 px.
+	#[test]
+	fn status_segment_brand_logos_take_the_icon_size() {
+		let settings = Settings { status_bar: true, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let segment = |icon: &str| crate::plugins::Segment {
+			plugin:  String::from("probe"),
+			text:    String::from("label"),
+			icon:    Some(icon.to_owned()),
+			tone:    None,
+			command: None,
+		};
+		sync_segments(&mut app, &[segment("provider:openai"), segment("sparkle")]);
+		app.ui.update(1000.0);
+		let icons = app.ui.query_all(".sl-plugin svg").unwrap();
+		assert_eq!(icons.len(), 2, "both segments show an icon");
+		for icon in icons {
+			assert_eq!(app.ui.box_size(icon), [12.0, 12.0]);
+		}
 	}
 }
