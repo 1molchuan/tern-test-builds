@@ -213,7 +213,8 @@ async fn run(
 }
 
 /// Why a child's output ended, from the last lines of its stderr: the first
-/// meaningful one, with what to do when it never got ready.
+/// meaningful one, with what to do when it never got ready because it is an
+/// omp without RPC mode (it rejected a flag, or said nothing).
 fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 	let line = said
 		.iter()
@@ -223,11 +224,27 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 	match (ready, line) {
 		(true, Some(line)) => format!("omp stopped: {line}"),
 		(true, None) => String::from("omp stopped"),
-		(false, line) => format!(
-			"omp could not start{}; Carly needs an omp with RPC mode (`omp update`)",
-			line.map_or_default(|line| format!(": {line}"))
-		),
+		(false, None) => {
+			String::from("omp could not start; Carly needs an omp with RPC mode (`omp update`)")
+		},
+		(false, Some(line)) if rejected_flag(line) => {
+			format!("omp could not start: {line}; Carly needs an omp with RPC mode (`omp update`)")
+		},
+		// Something else stopped it (a version manager's shim that cannot
+		// resolve omp, a broken install): its own words, without a hint that
+		// would send the user to update an omp that may well have RPC mode.
+		(false, Some(line)) => format!("omp could not start: {line}"),
 	}
+}
+
+/// Whether stderr line `line` says a command-line flag was not understood,
+/// as an omp too old for Carly's flags says.
+fn rejected_flag(line: &str) -> bool {
+	let line = line.to_ascii_lowercase();
+	line.contains("unknown")
+		&& ["flag", "option", "argument"]
+			.iter()
+			.any(|what| line.contains(what))
 }
 
 #[cfg(test)]
@@ -247,5 +264,17 @@ mod tests {
 		);
 		assert_eq!(exit_reason(true, &said), "omp stopped: unknown flag --mode");
 		assert_eq!(exit_reason(true, &VecDeque::new()), "omp stopped");
+		assert_eq!(
+			exit_reason(false, &VecDeque::new()),
+			"omp could not start; Carly needs an omp with RPC mode (`omp update`)"
+		);
+	}
+
+	#[test]
+	fn exit_reason_leaves_out_the_update_hint_when_omp_never_ran() {
+		// An aqua shim that cannot resolve omp without its config variables.
+		let shim = r#"ERR aqua failed exe_name=omp error="command is not found""#;
+		let said = VecDeque::from([String::from(shim)]);
+		assert_eq!(exit_reason(false, &said), format!("omp could not start: {shim}"));
 	}
 }
