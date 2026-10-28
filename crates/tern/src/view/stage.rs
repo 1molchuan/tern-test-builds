@@ -1216,6 +1216,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let card = ui!(ui, r.body => <div class="tn-card-host"/>).root;
 	let wait = ui!(ui, r.body => <div class="tn-wait"/>).root;
 	ui!(ui, r.body => <div class="tn-veil"/>);
+	// The zoom ring of a pane filling the stage (`.tn-pane.zoomed`, stage.css).
+	ui!(ui, r.body => <div class="tn-zoomring" aria-hidden="true"/>);
 	// In the body, so the bar spans and clips to the content's rounded box
 	// in every layout.
 	let progress = ui!(ui, r.body => <div class="tn-prog"/>).root;
@@ -1730,6 +1732,7 @@ pub fn sync(app: &mut Tern) {
 			end_finish(ui, view);
 		}
 		ui.toggle_class(view.root, "working", pane.carly_working());
+		ui.toggle_class(view.root, "zoomed", zoomed);
 		if pane.bells > view.bells {
 			view.bells = pane.bells;
 			let cursor = pane

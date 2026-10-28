@@ -406,6 +406,65 @@ html.tn-status .tn-head .tn-git {
 	}
 }
 
+/* a pane filling the stage (`Tab::zoomed`, stage.rs `zoomed`): a hairline of --accent rims its edge, and a soft comet of
+   the same color laps it every 6s, so the zoom reads even where the pane's header is hidden. It fades in with the zoom
+   and stands still in an inactive window; reduced motion keeps the rim only. */
+.tn-zoomring {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	pointer-events: none;
+	border-radius: inherit;
+	opacity: 0;
+	visibility: hidden;
+	transition:
+		opacity 0.3s var(--ease),
+		visibility 0s linear 0.3s;
+}
+.tn-pane.zoomed .tn-zoomring {
+	opacity: 1;
+	visibility: visible;
+	transition:
+		opacity 0.31s var(--out),
+		visibility 0s;
+}
+.tn-zoomring::before,
+.tn-zoomring::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
+.tn-zoomring::before {
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b/40%);
+}
+.tn-zoomring::after {
+	padding: 1.5px;
+	background-image: perimeter-gradient(12px, 0, transparent 0%, transparent 60%, var(--accent) 96%, transparent 100%);
+	-webkit-mask:
+		linear-gradient(#000 0 0) content-box,
+		linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+	animation: tnZoomLap 6s steps(120) infinite paused;
+}
+.tn-pane.zoomed .tn-zoomring::after {
+	animation-play-state: running;
+}
+html.inactive .tn-pane.zoomed .tn-zoomring::after {
+	animation-play-state: paused;
+}
+@keyframes tnZoomLap {
+	to {
+		background-image: perimeter-gradient(12px, 1, transparent 0%, transparent 60%, var(--accent) 96%, transparent 100%);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.tn-zoomring::after {
+		display: none;
+	}
+}
+
 /* a program said it finished (session.rs `Pane::turns`, stage.rs `finish`) where the user wasn't looking (never the
    focused pane of the focused window): its edge closes like an activity ring, --ok light drawing round the body in .8s
    on --out behind a bright head, then the closed ring holds and breathes out by 1.5s (stage.rs `FINISH_MS`). Its icon

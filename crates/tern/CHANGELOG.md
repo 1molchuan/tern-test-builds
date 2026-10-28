@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Zoomed pane ring**: a zoomed pane wears a thin accent rim with a slow light running round its edge, so you can tell it fills the stage even when its header is hidden (reduced motion keeps the rim only)
 - **CSS themes**: put `NAME.css` in the `themes` folder beside `settings.json` (Settings › Advanced shows where) to add a theme to the picker; it builds on any theme (`@import "dark-nord";`), restyles anything in Tern and updates as you edit it
 - Park pane in the pane menu (right-click a pane or click its grip)
 - `tern restart` restarts Tern from the command line: every window opens again, and after a reinstall the session daemon switches to the new build with every program still running (macOS and Linux)
