@@ -13,6 +13,8 @@
 //! config, so apply's `--global` writes stay in the test.
 #![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 
+mod checkout;
+
 use std::{
 	ffi::OsString,
 	io::{BufRead as _, BufReader, Write as _},
@@ -150,7 +152,7 @@ impl Lab {
 
 	/// `tern args…` in the home.
 	fn tern(&self, args: &[&str]) -> Output {
-		Command::new(env!("CARGO_BIN_EXE_tern"))
+		Command::new(checkout::tern())
 			.args(args)
 			.current_dir(&self.home)
 			.envs(self.env())
@@ -471,7 +473,7 @@ fn a_tab_with_two_checkouts_and_two_conversations_lands_whole() {
 	]);
 	let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
 	let config = lab.home.join(".config/tern");
-	let output = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let output = Command::new(checkout::tern())
 		.args(["cloud", "apply", &format!("{JOB_DIR}/t")])
 		.current_dir(&lab.home)
 		.envs(lab.env())

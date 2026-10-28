@@ -2,9 +2,8 @@
 //! takes them from the stage as tabs leave it, and activating a scaled card
 //! keeps the transcript's prose visible.
 
+mod checkout;
 mod hermetic;
-
-use std::path::PathBuf;
 
 use stencil_tern::view::Tern;
 use stencil_window::{Json, Session, Viewport};
@@ -53,7 +52,7 @@ fn tabs_leaving_the_stage_keep_their_last_frame() {
 	session
 		.open("mission-stills", out, viewport, false, "")
 		.expect("tern boots");
-	let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-tools.jsonl");
+	let fixture = checkout::crate_dir().join("goldens/fixtures/omp-tools.jsonl");
 	let play = format!("surface-play {:?} until 39", fixture.display().to_string());
 	let setup =
 		["window-focus on", "ready", "files hide", "wait 500", "run \"ls -G\"", "split right"];
@@ -89,7 +88,7 @@ fn mission_control_preserves_prose_and_sleeps_with_cached_frames() {
 	session
 		.open("mission-perf", out, viewport, false, "")
 		.expect("tern boots");
-	let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-tools.jsonl");
+	let fixture = checkout::crate_dir().join("goldens/fixtures/omp-tools.jsonl");
 	let play = format!("surface-play {:?} until 39", fixture.display().to_string());
 	// Ordinary headless scenarios do not paint between updates unless a
 	// capture requests it. Window prefetch must still reach capture readiness.

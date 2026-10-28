@@ -7,6 +7,7 @@
 //! forks itself into a block beside its own.
 #![cfg(unix)]
 
+mod checkout;
 mod json_script;
 
 use std::{
@@ -95,7 +96,7 @@ fn state_of(socket: &Path) -> PathBuf {
 
 /// Starts `tern daemon` on `socket` with `env` set.
 fn start(socket: &Path, env: &[(&str, &str)]) -> Child {
-	Command::new(env!("CARGO_BIN_EXE_tern"))
+	Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(socket)
 		.envs(env.iter().copied())
@@ -1550,7 +1551,7 @@ fn a_daemon_upgraded_in_place_keeps_every_line_a_streaming_program_wrote() {
 		window:   String::new(),
 		fresh:    false,
 	};
-	let upgrade = Request::Upgrade { id: 1, exe: env!("CARGO_BIN_EXE_tern").to_owned() };
+	let upgrade = Request::Upgrade { id: 1, exe: checkout::tern().to_string_lossy().into_owned() };
 	wire::write_frame(&mut window, &hello.frame().expect("frame")).expect("says hello");
 	wire::write_frame(&mut window, &upgrade.frame().expect("frame")).expect("asks");
 	// It closes the connection once it hands over, answering only a failure.
@@ -1713,7 +1714,7 @@ fn a_stale_daemon_is_replaced_by_this_builds_daemon() {
 	assert_eq!(stale.pid, Some(stand_in.0.id()), "the socket's peer is the stand-in");
 
 	let (client, welcome) =
-		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "", Attach::Fresh)
+		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh)
 			.expect("replaced");
 	let status = stand_in.0.wait().expect("the stand-in's status");
 	assert_eq!(status.signal(), Some(libc::SIGTERM), "stopped politely: {status:?}");
@@ -1767,7 +1768,7 @@ fn replacer_in_a_stale_pane() {
 		Ok(_) => panic!("the stand-in welcomed a window"),
 	});
 	let (client, _) =
-		Client::replace(Path::new(env!("CARGO_BIN_EXE_tern")), &socket, &stale, "", Attach::Fresh)
+		Client::replace(&checkout::tern(), &socket, &stale, "", Attach::Fresh)
 			.expect("replaced");
 	// Long enough for the hang-up to arrive.
 	thread::sleep(Duration::from_secs(2));

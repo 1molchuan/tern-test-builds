@@ -239,7 +239,7 @@ mod webviews;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use app::{App, CommandError, Companion, Mode, Settle, fixture_root};
+pub use app::{App, CommandError, Companion, Mode, Settle, SourceCrate, fixture_root};
 pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
 #[cfg(not(target_arch = "wasm32"))]
 pub use help::Help;

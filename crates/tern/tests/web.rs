@@ -5,6 +5,8 @@
 //! hosted Carly parks, resumes and moves between tabs.
 #![cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 
+mod checkout;
+
 use std::{
 	collections::VecDeque,
 	fs::OpenOptions,
@@ -51,7 +53,7 @@ impl Drop for Daemon {
 fn daemon(name: &str) -> Daemon {
 	let socket = std::env::temp_dir().join(format!("tern-web-{name}-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
-	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let child = Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env("SHELL", "/bin/sh")
@@ -107,7 +109,7 @@ fn web(socket: &Path) -> Web {
 	std::fs::create_dir_all(assets.join("pkg")).expect("the client's directory");
 	std::fs::write(assets.join("index.html"), "<p>tern</p>").expect("the page");
 	std::fs::write(assets.join("pkg/client.wasm"), b"\0asm").expect("the module");
-	let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let mut child = Command::new(checkout::tern())
 		.args(["web", "serve", "--listen", "127.0.0.1:0", "--token"])
 		.arg(&token)
 		.arg("--assets")
@@ -139,7 +141,7 @@ fn serve_refuses_to_start_while_sharing_is_off() {
 	let config = tempfile::tempdir().expect("a directory");
 	std::fs::write(config.path().join("settings.json"), r#"{"share_sessions": false}"#)
 		.expect("the settings");
-	let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let mut child = Command::new(checkout::tern())
 		.args(["web", "serve", "--listen", "127.0.0.1:0"])
 		.env("TERN_CONFIG_DIR", config.path())
 		.stdout(Stdio::piped())
@@ -810,7 +812,7 @@ fn carly_daemon(name: &str, home: &Path) -> Daemon {
 	std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
 	let socket = std::env::temp_dir().join(format!("tern-web-{name}-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
-	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let child = Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env("SHELL", "/bin/sh")

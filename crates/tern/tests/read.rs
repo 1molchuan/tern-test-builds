@@ -3,6 +3,7 @@
 
 #![cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 
+mod checkout;
 mod hermetic;
 
 use serde_json::{Value, json};
@@ -149,8 +150,7 @@ fn native_reads_match_golden_models_and_surface_wire() {
 	compare(&reader, repo, &["ready", "head", "operation", "stashes", "running"]);
 	native_info(&mut session, "git");
 
-	let path =
-		std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/files/sample.rs");
+	let path = checkout::crate_dir().join("goldens/fixtures/files/sample.rs");
 	run(&mut session, &format!("file open {:?} split", path.to_string_lossy()));
 	let state = run(&mut session, "state").unwrap();
 	let reader = shown(&mut session);

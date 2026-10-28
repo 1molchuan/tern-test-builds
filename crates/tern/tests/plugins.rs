@@ -5,6 +5,8 @@
 //! to a window, and runs its hooks and spawn filter on shell panes.
 #![cfg(unix)]
 
+mod checkout;
+
 use std::{
 	os::unix::net::UnixStream,
 	path::{Path, PathBuf},
@@ -65,7 +67,7 @@ fn copy_dir(from: &Path, to: &Path) {
 /// id and `host.luau`), with `settings` as its `settings.json`.
 fn config_dir(settings: Option<&str>, extra: &[(&str, &str)]) -> tempfile::TempDir {
 	let dir = tempfile::tempdir().expect("a config directory");
-	let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures/hello");
+	let fixture = checkout::crate_dir().join("../plugins/fixtures/hello");
 	copy_dir(&fixture, &dir.path().join("plugins/hello"));
 	for (id, host) in extra {
 		let plugin = dir.path().join("plugins").join(id);
@@ -135,7 +137,7 @@ fn state_of(socket: &Path) -> PathBuf {
 
 /// Starts `tern daemon` on `socket` with `config` as its config directory.
 fn spawn_daemon(socket: &Path, config: &Path) -> Child {
-	Command::new(env!("CARGO_BIN_EXE_tern"))
+	Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(socket)
 		.env("TERN_CONFIG_DIR", config)

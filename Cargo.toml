@@ -971,7 +971,7 @@ codegen-units = 16
 
 # What CI ships (tools/build/package-tern.sh): `release` with panic and
 # #[track_caller] locations redacted by -Zlocation-detail=none. stencil_shipping
-# removes automatic tracing source metadata, checkout-bound fixture roots and
+# removes automatic tracing source metadata, the developer fixture-root lookup and
 # comments from embedded stylesheets (`sheet!`); named fixtures instead use
 # STENCIL_FIXTURE_ROOT at runtime. trim-paths
 # normalizes compiler-generated paths, not arbitrary application strings.

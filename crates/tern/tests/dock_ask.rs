@@ -7,7 +7,7 @@
 //! Headless: omp's three-question ask (`omp-panel-ask-multi.jsonl`) in the
 //! lower pane of a 760×600 window split down.
 
-use std::path::Path;
+mod checkout;
 
 use stencil_tern::view::Tern;
 use stencil_window::{Json, Session, Viewport};
@@ -62,8 +62,7 @@ fn a_tall_ask_stays_inside_a_split_pane() {
 	session
 		.open(name, std::env::temp_dir().join(format!("stencil-{name}")), viewport, false, "")
 		.expect("tern boots");
-	let fixture =
-		Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/omp-panel-ask-multi.jsonl");
+	let fixture = checkout::crate_dir().join("goldens/fixtures/omp-panel-ask-multi.jsonl");
 	let play =
 		|until: u32| format!("surface-play {:?} until {until}", fixture.display().to_string());
 

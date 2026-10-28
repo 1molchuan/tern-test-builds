@@ -10,8 +10,10 @@
 //! Fixture and named-scenario roots honor `STENCIL_FIXTURE_ROOT`, which names
 //! the app crate directory (for Tern, `crates/tern`, containing `goldens`;
 //! plugins are in the sibling `../plugins/fixtures`). Developer builds default
-//! to the checkout. Shipping builds require this override only for built-in
-//! fixtures; explicit file paths and ordinary commands work without it.
+//! to this crate in the checkout, found at run time
+//! ([`stencil_window::SourceCrate`]). Shipping builds require this override
+//! only for built-in fixtures; explicit file paths and ordinary commands work
+//! without it.
 
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -7,6 +7,8 @@
 //! plugin` on a temporary plugins directory with no daemon.
 #![cfg(unix)]
 
+mod checkout;
+
 use std::{
 	io::{BufRead as _, BufReader},
 	path::{Path, PathBuf},
@@ -59,7 +61,7 @@ fn daemon(name: &str) -> Daemon {
 	let socket = std::env::temp_dir().join(format!("tern-cli-{name}-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
 	let _ = std::fs::remove_file(state_of(&socket));
-	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let child = Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env("SHELL", "/bin/sh")
@@ -84,7 +86,7 @@ fn connect(socket: &Path) -> (Client, Welcome) {
 
 /// `tern ARGS…` against the daemon on `socket`, not started.
 fn command(socket: &Path, args: &[&str]) -> Command {
-	let mut command = Command::new(env!("CARGO_BIN_EXE_tern"));
+	let mut command = Command::new(checkout::tern());
 	command
 		.args(args)
 		.env("TERN_DAEMON_SOCKET", socket)
@@ -158,7 +160,7 @@ struct Feed {
 impl Feed {
 	/// Starts `tern events ARGS…` against the daemon on `socket`.
 	fn start(socket: &Path, args: &[&str]) -> Self {
-		let mut child = Command::new(env!("CARGO_BIN_EXE_tern"))
+		let mut child = Command::new(checkout::tern())
 			.arg("events")
 			.args(args)
 			.env("TERN_DAEMON_SOCKET", socket)
@@ -361,7 +363,7 @@ fn hears_relaunch(window: &Client) {
 fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own() {
 	let dir = tempfile::tempdir().expect("temp dir");
 	let installed = dir.path().join("tern");
-	std::fs::copy(env!("CARGO_BIN_EXE_tern"), &installed).expect("installs");
+	std::fs::copy(checkout::tern(), &installed).expect("installs");
 	let socket = dir.path().join("daemon.sock");
 	let child = Command::new(&installed)
 		.args(["daemon", "--socket"])
@@ -386,7 +388,7 @@ fn restart_tells_the_windows_and_hands_the_daemon_a_build_installed_over_its_own
 	// Another build renamed into place, as an update or a reinstall does: the
 	// daemon waits for the window to leave, then becomes it in place.
 	let staged = dir.path().join("tern.new");
-	std::fs::copy(env!("CARGO_BIN_EXE_tern"), &staged).expect("stages");
+	std::fs::copy(checkout::tern(), &staged).expect("stages");
 	std::fs::rename(&staged, &installed).expect("installs over it");
 	let restart = command(&d.socket, &["restart", "--json"])
 		.stdout(Stdio::piped())
@@ -779,7 +781,7 @@ fn plugin_commands_install_list_link_and_remove_packages() {
 	let config = tempfile::tempdir().expect("tmp");
 	let config = std::fs::canonicalize(config.path()).expect("canonical");
 	let plugins = config.join("plugins");
-	let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/fixtures/hello");
+	let fixture = checkout::crate_dir().join("../plugins/fixtures/hello");
 	let fixture = std::fs::canonicalize(fixture).expect("the fixture");
 	let source = fixture.to_str().expect("UTF-8");
 	let line = "hello 0.1.0 Hello — 1 blocks, 1 lenses, window  ready";

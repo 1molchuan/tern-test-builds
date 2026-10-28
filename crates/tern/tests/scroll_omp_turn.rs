@@ -9,6 +9,7 @@
 //! the benchmark's first recorded omp session resumed, then its next turn
 //! played at its recorded pace.
 
+mod checkout;
 mod hermetic;
 
 use stencil_tern::view::Tern;
@@ -50,7 +51,8 @@ fn an_omp_turn_below_a_scrolled_up_transcript_leaves_the_view_still() {
 	let mut session = hermetic::session("scroll-omp-turn");
 	let out = std::env::temp_dir().join(format!("stencil-scroll-omp-turn-{}", std::process::id()));
 	std::fs::create_dir_all(&out).expect("output directory");
-	let bench = concat!(env!("CARGO_MANIFEST_DIR"), "/bench/omp");
+	let bench = checkout::crate_dir().join("bench/omp");
+	let bench = bench.display();
 	let viewport = Viewport { width: 1200.0, height: 800.0, scale: 1.0 };
 	session
 		.open("scroll-omp-turn", out, viewport, false, "")

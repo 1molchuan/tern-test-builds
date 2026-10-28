@@ -2,7 +2,10 @@
 //! name, identity, window, boot, world commands, URL schemes and file types,
 //! and inspection state.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+	path::{Path, PathBuf},
+	time::Duration,
+};
 
 use stencil_platform::{Agent, AppIcon, AppIdentity, Associations, WindowOptions};
 use stencil_ui::gfx::GpuChoice;
@@ -14,16 +17,18 @@ use crate::{Doc, Help, Pane, scenario::World};
 /// `STENCIL_FIXTURE_ROOT` overrides the developer checkout root and should
 /// contain the app's `goldens` directory. For Tern, point it at `crates/tern`;
 /// plugin fixtures remain at `../plugins/fixtures` relative to that root.
-/// Prefer [`fixture_root!`](crate::fixture_root!) so shipping builds never
-/// embed the caller's checkout directory.
+/// Without it, a developer build finds its crate in the checkout at run time
+/// ([`SourceCrate`]). Prefer [`fixture_root!`](crate::fixture_root!), which
+/// passes no [`SourceCrate`] in shipping builds.
 ///
 /// # Errors
-/// Neither a nonempty runtime override nor a developer root is available.
-pub fn fixture_root(developer_root: Option<&str>) -> std::io::Result<PathBuf> {
+/// Neither a nonempty runtime override nor the developer's crate directory is
+/// available.
+pub fn fixture_root(developer: Option<SourceCrate>) -> std::io::Result<PathBuf> {
 	std::env::var_os("STENCIL_FIXTURE_ROOT")
 		.filter(|root| !root.is_empty())
 		.map(PathBuf::from)
-		.or_else(|| developer_root.map(PathBuf::from))
+		.or_else(|| developer.and_then(SourceCrate::dir))
 		.ok_or_else(|| {
 			std::io::Error::new(
 				std::io::ErrorKind::NotFound,
@@ -33,20 +38,59 @@ pub fn fixture_root(developer_root: Option<&str>) -> std::io::Result<PathBuf> {
 		})
 }
 
+/// An app crate a developer build locates in its checkout at run time, so
+/// the compiled code embeds no checkout path and is reusable from a build
+/// cache across checkouts. [`fixture_root!`](crate::fixture_root!) builds it.
+#[derive(Clone, Copy, Debug)]
+pub struct SourceCrate {
+	/// The crate's package name (`CARGO_PKG_NAME`).
+	pub package: &'static str,
+	/// One of its source files as rustc saw it (`file!()`): relative to the
+	/// workspace root for workspace members.
+	pub source:  &'static str,
+}
+
+impl SourceCrate {
+	/// The crate directory: `CARGO_MANIFEST_DIR` when cargo or nextest runs
+	/// this package; otherwise the nearest directory with a `Cargo.toml` above
+	/// [`Self::source`], under the first ancestor of the executable or the
+	/// working directory that holds it.
+	fn dir(self) -> Option<PathBuf> {
+		if std::env::var_os("CARGO_PKG_NAME").is_some_and(|name| name == self.package)
+			&& let Some(dir) = std::env::var_os("CARGO_MANIFEST_DIR")
+		{
+			return Some(PathBuf::from(dir));
+		}
+		let starts = [std::env::current_exe(), std::env::current_dir()];
+		let source = starts
+			.iter()
+			.flatten()
+			.flat_map(|start| start.ancestors())
+			.map(|root| root.join(self.source))
+			.find(|file| file.is_file())?;
+		source
+			.ancestors()
+			.skip(1)
+			.find(|dir| dir.join("Cargo.toml").is_file())
+			.map(Path::to_path_buf)
+	}
+}
+
 /// Resolves fixtures relative to the calling app's crate directory.
 ///
 /// Honors `STENCIL_FIXTURE_ROOT` in every profile. Developer builds default
-/// to the calling crate's manifest directory; `cfg(stencil_shipping)` removes
-/// that directory from the compiled code and requires the runtime override.
+/// to the calling crate's directory, found at run time ([`SourceCrate`]);
+/// `cfg(stencil_shipping)` drops that default and requires the override.
 /// Returns [`std::io::Result<std::path::PathBuf>`].
 #[macro_export]
 macro_rules! fixture_root {
 	() => {{
 		#[cfg(not(stencil_shipping))]
-		let developer_root = Some(env!("CARGO_MANIFEST_DIR"));
+		let developer =
+			Some($crate::SourceCrate { package: env!("CARGO_PKG_NAME"), source: file!() });
 		#[cfg(stencil_shipping)]
-		let developer_root = None;
-		$crate::fixture_root(developer_root)
+		let developer = None;
+		$crate::fixture_root(developer)
 	}};
 }
 
@@ -263,5 +307,36 @@ pub trait App: Doc + Sized {
 	/// App state for the `state` control command (for assertions).
 	fn state(&mut self) -> serde_json::Value {
 		serde_json::Value::Null
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::SourceCrate;
+
+	/// The crate directory cargo and nextest name for this test process.
+	fn manifest_dir() -> PathBuf {
+		PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"))
+	}
+
+	#[test]
+	fn the_running_package_takes_cargo_s_manifest_dir_without_a_search() {
+		let running = SourceCrate { package: env!("CARGO_PKG_NAME"), source: "no/such/file.rs" };
+		assert_eq!(running.dir(), Some(manifest_dir()));
+	}
+
+	#[test]
+	fn another_package_is_the_nearest_manifest_above_its_source() {
+		let other = SourceCrate { package: "another-app", source: file!() };
+		let found = other.dir().expect("the source is in this checkout");
+		assert_eq!(found.canonicalize().ok(), manifest_dir().canonicalize().ok());
+	}
+
+	#[test]
+	fn a_source_outside_every_ancestor_is_no_crate() {
+		let other = SourceCrate { package: "another-app", source: "no/such/file.rs" };
+		assert_eq!(other.dir(), None);
 	}
 }

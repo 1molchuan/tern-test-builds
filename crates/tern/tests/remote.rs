@@ -33,6 +33,8 @@
 //! `sudo -E cargo test -p stencil-tern --test remote -- --ignored`.
 #![cfg(unix)]
 
+mod checkout;
+
 use std::{
 	io::{BufRead as _, BufReader},
 	net::{SocketAddr, UdpSocket},
@@ -64,8 +66,8 @@ use stencil_tern::{
 		client::{Client, Depth, FsSession, LinkState, ScreenSession, Update},
 		identity::Method,
 		remote::{
-			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Unreachable,
-			Way, connect_with, iroh_hint, iroh_use_infra,
+			Auth, ConnectError, Denial, DenialStage, HostSpec, KnownHosts, Options, Unreachable, Way,
+			connect_with, iroh_hint, iroh_use_infra,
 		},
 		wire::Spawn,
 	},
@@ -221,7 +223,7 @@ fn serve_with(dir: &Path, port: u16, extra: &[&str]) -> Server {
 /// [`serve_with`], the service's environment having `env` too.
 fn serve_env(dir: &Path, port: u16, extra: &[&str], env: &[(&str, &str)]) -> Server {
 	launch(
-		Command::new(env!("CARGO_BIN_EXE_tern"))
+		Command::new(checkout::tern())
 			.args(["remote", "serve", "--user", "--listen", &format!("127.0.0.1:{port}")])
 			.args(extra)
 			.envs(env.iter().copied())
@@ -875,8 +877,8 @@ fn a_remote_session_logs_in_runs_programs_and_survives_losing_the_connection() {
 	wait_for(&mut sh, "the shell's answer", |t| t.contains("got 42"));
 
 	// `tern whoami` in the pane asks its daemon, which recorded the chain.
-	let tern = env!("CARGO_BIN_EXE_tern");
-	sh.write(format!("{tern} whoami\r").as_bytes());
+	let tern = checkout::tern();
+	sh.write(format!("{} whoami\r", tern.display()).as_bytes());
 	let text = wait_for(&mut sh, "whoami", |t| t.contains("via ssh key from 127.0.0.1 as"));
 	assert!(text.contains(&hop.principal[..20]), "whoami names the key:\n{text}");
 
@@ -1747,7 +1749,7 @@ fn wrong_keys_denied_users_and_changed_host_keys_are_refused() {
 /// state directory as installed under the prefix, and the host key's
 /// fingerprint install printed.
 fn install(root: &Path, state: &Path, allow: &str) -> (PathBuf, String) {
-	let out = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let out = Command::new(checkout::tern())
 		.args(["remote", "install", "--prefix"])
 		.arg(root)
 		.arg("--state-dir")
@@ -2052,7 +2054,7 @@ mod system {
 			return;
 		};
 		let account = Account::lookup(&user).expect("the user has a password database entry");
-		let tern = env!("CARGO_BIN_EXE_tern");
+		let tern = checkout::tern();
 		// Under /tmp (root's, sticky), not the invoking user's TMPDIR: the
 		// system service takes its policy and host key only from where root
 		// alone can change them.

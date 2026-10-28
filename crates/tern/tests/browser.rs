@@ -8,6 +8,7 @@
 //! `close` answer, runtime ops answer the headless error.
 #![cfg(unix)]
 
+mod checkout;
 mod json_script;
 
 use std::{
@@ -48,7 +49,7 @@ fn daemon(name: &str) -> Daemon {
 	let socket =
 		std::env::temp_dir().join(format!("tern-browser-{name}-{}.sock", std::process::id()));
 	let _ = std::fs::remove_file(&socket);
-	let child = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let child = Command::new(checkout::tern())
 		.args(["daemon", "--socket"])
 		.arg(&socket)
 		.env("SHELL", "/bin/sh")
@@ -73,7 +74,7 @@ fn connect(socket: &Path, kind: ClientKind) -> (Client, Welcome) {
 
 /// `tern browser OP` against the daemon on `socket`, started.
 fn browser(socket: &Path, op: &Value) -> Child {
-	Command::new(env!("CARGO_BIN_EXE_tern"))
+	Command::new(checkout::tern())
 		.args(["browser", &op.to_string(), "--timeout", "15"])
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
@@ -283,7 +284,7 @@ fn frames(session: &mut stencil_window::Session<stencil_tern::view::Tern>, ms: u
 /// `tern ls --json`'s blocks of the first tab, as JSON.
 #[cfg(target_os = "macos")]
 fn blocks(socket: &Path) -> Vec<Value> {
-	let output = Command::new(env!("CARGO_BIN_EXE_tern"))
+	let output = Command::new(checkout::tern())
 		.args(["ls", "--json"])
 		.env("TERN_DAEMON_SOCKET", socket)
 		.env_remove("TERN_PANE_SOCKET")
@@ -335,8 +336,7 @@ fn a_headless_snapshot_fails_without_driving_and_keeps_the_sync_page_read() {
 
 	let d = daemon("snapshot");
 	let (mut session, _) = window(&d.socket);
-	let fixture =
-		Path::new(env!("CARGO_MANIFEST_DIR")).join("goldens/fixtures/browser/snapshot.html");
+	let fixture = checkout::crate_dir().join("goldens/fixtures/browser/snapshot.html");
 	let url = format!("file://{}", fixture.display());
 	let block = session
 		.app()
