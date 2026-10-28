@@ -699,7 +699,9 @@ running raises `cx is already in use`.
 
 `how` values: `default`, `beside`, `split` (same as `beside`), `below`,
 `tab`, `replace` (in place of the focused block; `default` when nothing has
-focus), `preview`.
+focus), `preview`. `replace` and `preview` place files: `cx:new_block` opens
+its plugin block beside the focused block for every value but `below` and
+`tab`, and never takes another block's place.
 
 Layout and session changes replicate to the other windows of the session;
 focus stays this window's own.
