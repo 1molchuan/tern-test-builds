@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 - Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
 - Tern stays responsive while a program floods a pane with output (such as `kitten __benchmark__`): typing, scrolling, menus, other panes, other tabs and other windows no longer lag
 - Uses about 150 MB less memory on Apple silicon Macs while panes update, such as when an agent streams a reply
+- Agent chat notices read like the rest of the chat instead of terminal text: warnings, errors, files read from `@` mentions, finished background jobs and rule notices show an icon beside the message in the chat's own font (the Console chat style keeps its one font)
 
 ### Fixed
 

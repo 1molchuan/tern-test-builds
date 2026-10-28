@@ -454,6 +454,43 @@
 	color: var(--sf-warn);
 }
 
+/* ---------- notice rows (omp.notice.<tone>): warnings, errors, background
+   activity and prompt file reads, alone or stacked in an omp.status-block. A
+   14px icon on the first line, in its tone's color (an info icon stays
+   quiet), beside the wrapped message; a warning or error reads a step louder */
+.sf-row[data-role^='omp.notice.'] {
+	gap: 8px;
+	line-height: var(--sf-lh);
+	color: var(--t3);
+}
+.sf-row:is([data-role='omp.notice.warning'], [data-role='omp.notice.error']) {
+	color: var(--t2);
+}
+.sf-row[data-role^='omp.notice.'] > .sf-icon {
+	width: 14px;
+	height: 14px;
+	margin-top: calc((var(--sf-lh) - 14px) / 2);
+	color: var(--t4);
+}
+.sf-row[data-role^='omp.notice.'] > .sf-icon[data-tone] {
+	color: var(--tc);
+}
+.sf-row[data-role^='omp.notice.'] > .sf-text {
+	flex: 1 1 0;
+	min-width: 0;
+	color: inherit;
+	user-select: text;
+}
+.sf-row[data-role^='omp.notice.'] .sf-t-path {
+	color: var(--t2);
+}
+.sf-row[data-role^='omp.notice.'] .sf-t-path .dir {
+	color: var(--t4);
+}
+[data-role='omp.status-block'] {
+	gap: 2px;
+}
+
 /* ---------- compaction / handoff / branch: a centered divider chip */
 .sf-section:is([data-role='omp.compaction'], [data-role='omp.handoff'], [data-role='omp.branch'])
 	> .sf-section-head {

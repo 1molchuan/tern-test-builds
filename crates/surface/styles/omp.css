@@ -45,10 +45,6 @@
 }
 
 /* dock chrome (composer and its bar, working row, HUD): omp-composer.css */
-[data-role='omp.activity'] {
-	padding: 2px 12px;
-	color: var(--t2);
-}
 
 /* todo phases and tasks */
 [data-role='omp.todo.phase'] {

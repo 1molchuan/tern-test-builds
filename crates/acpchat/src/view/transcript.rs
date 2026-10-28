@@ -2,7 +2,8 @@
 //! chat styles are written against: `omp.user` cards, `omp.assistant`
 //! columns holding `omp.thinking` sections, streamed `md` and `tool` nodes,
 //! an `omp.turn.usage` footer, agent notices (`omp.notice.agent`) and
-//! compactions (`omp.compaction`), plan documents (`plan_update`), notices,
+//! compactions (`omp.compaction`), plan documents (`plan_update`), notice
+//! rows (`omp.notice.<tone>`, a turn's warning among them),
 //! `omp.error` cards with `omp.btn` buttons, the turn footer's 'Fork from
 //! here' button and the `omp.custom` setup card.
 
@@ -106,20 +107,11 @@ pub fn entry(
 		Entry::User(user) => user_node(user, index, key),
 		Entry::Turn(turn) => turn_node(transcript, turn, index, item.id, key, cx),
 		Entry::Notice { tone, text, href } => {
-			let style = if tone.name() == "info" {
-				"muted"
-			} else {
-				tone.name()
-			};
-			let mut span = Span::new(text.as_str()).style(style);
+			let mut span = Span::new(text.as_str());
 			if let Some(href) = href {
 				span = span.href(href.as_str());
 			}
-			ui::text(span)
-				.key(key)
-				.role(format!("omp.notice.{}", tone.name()))
-				.wrap("word")
-				.into()
+			notice_row(*tone, span).key(key).into()
 		},
 		Entry::Error { title, code, message, actions } => error_card(
 			key,
@@ -312,10 +304,8 @@ fn turn_node(
 	}
 	if let Some(warning) = &turn.warning {
 		children.push(
-			ui::text(Span::new(warning.as_str()).style("warning"))
+			notice_row(Tone::Warning, Span::new(warning.as_str()))
 				.key("warning")
-				.role("omp.notice")
-				.wrap("word")
 				.into(),
 		);
 	}
@@ -393,6 +383,30 @@ fn thinking(t: &Thinking, live: bool, id: &str, key: &str, cx: &Context<'_>) -> 
 			section.into()
 		},
 	}
+}
+
+/// An inline notice row as omp draws its warnings, errors and status lines
+/// (`omp.notice.<tone>`): the tone's icon beside the wrapped message. The
+/// icon takes the tone's color unless it is info; a warning's or error's
+/// icon is named for screen readers, the word a terminal would lead with.
+fn notice_row(tone: Tone, message: Span) -> ui::Row<Msg> {
+	let name = tone.name();
+	let mut icon = ui::icon(name).key("icon");
+	if tone != Tone::Info {
+		icon = icon.tone(name);
+	}
+	match tone {
+		Tone::Warning => icon = icon.aria("Warning"),
+		Tone::Error => icon = icon.aria("Error"),
+		Tone::Info | Tone::Success => {},
+	}
+	ui::row()
+		.role(format!("omp.notice.{name}"))
+		.tone(name)
+		.gap("sm")
+		.align("start")
+		.child(icon)
+		.child(ui::text(message).key("text").wrap("word").grow(1.0).shrink(1.0))
 }
 
 /// An agent notice: omp's inline notice (`omp.notice.agent` in its tone),

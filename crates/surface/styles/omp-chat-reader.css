@@ -303,6 +303,31 @@
 	margin-top: 3px;
 }
 
+/* ---------- notices: Geist like the prose around them, paths and ids in mono.
+   Notice rows (warnings, errors, background activity, prompt file reads) at
+   13px; inline notices (TTSR, todo reminders), markers and retry/abort lines
+   at 12.5px */
+.sf-chat-reader .sf-row[data-role^='omp.notice.'] {
+	font: 13px/20px var(--sans);
+	letter-spacing: -0.003em;
+}
+.sf-chat-reader .sf-row[data-role^='omp.notice.'] > .sf-icon {
+	margin-top: 3px;
+}
+.sf-chat-reader .sf-row[data-role^='omp.notice.'] :is(.sf-t-path, .sf-t-mono, .sf-t-code) {
+	font: 12.5px/1 var(--tv-font, var(--mono));
+	letter-spacing: 0;
+}
+.sf-chat-reader .sf-section[data-role^='omp.notice.'] > .sf-section-head,
+.sf-chat-reader .sf-section[data-role^='omp.notice.'] > .sf-section-body,
+.sf-chat-reader [data-role^='omp.marker.'],
+.sf-chat-reader .sf-section[data-role='omp.assistant.recovered'] > .sf-section-head,
+.sf-chat-reader [data-role='omp.assistant.abort'] {
+	font-family: var(--sans);
+	font-size: 12.5px;
+	letter-spacing: -0.003em;
+}
+
 /* ---------- tools: no frame, a quiet head row, the body flush with its icon */
 .sf-chat-reader .sf-tool.card {
 	border-radius: 0;

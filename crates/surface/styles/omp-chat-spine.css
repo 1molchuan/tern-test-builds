@@ -665,6 +665,31 @@
 	box-shadow: none;
 	font-family: var(--sans);
 }
+/* notice rows (warnings, errors, background activity, prompt file reads) in
+   Geist, paths and ids in mono; one standing alone in the transcript is a
+   node: its icon covers the dot on the rail, the first line centered on it */
+.sf-chat-spine .sf-row[data-role^='omp.notice.'] {
+	font: 12.5px/20px var(--sans);
+	letter-spacing: -0.003em;
+}
+.sf-chat-spine .sf-row[data-role^='omp.notice.'] > .sf-icon {
+	margin-top: 3px;
+}
+.sf-chat-spine .sf-row[data-role^='omp.notice.'] :is(.sf-t-path, .sf-t-mono, .sf-t-code) {
+	font: 12px/1 var(--tv-font, var(--mono));
+	letter-spacing: 0;
+}
+.sf-chat-spine.sf-main > .sf-row[data-role^='omp.notice.'] {
+	padding-top: 4px;
+}
+.sf-chat-spine.sf-main > .sf-row[data-role^='omp.notice.'] > .sf-icon {
+	position: absolute;
+	z-index: 2;
+	left: -33px;
+	top: 7px;
+	margin: 0;
+	background: var(--sp-node);
+}
 /* the error keeps its frame; its node turns bad */
 .sf-chat-spine .sf-card[data-role='omp.error'] {
 	overflow: visible;

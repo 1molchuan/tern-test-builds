@@ -901,6 +901,47 @@
 .sf-chat-console [data-role='omp.tool.elided'] {
 	font-size: inherit;
 }
+/* notice rows: a tone glyph for the icon (in the gutter when the row stands
+   alone in the transcript), a warning or error line in its tone's color */
+.sf-chat-console .sf-row[data-role^='omp.notice.'] {
+	position: relative;
+	gap: var(--sf-cw);
+	font-size: inherit;
+	line-height: var(--sf-lh);
+}
+.sf-chat-console .sf-row[data-role^='omp.notice.'] > .sf-icon {
+	display: none;
+}
+.sf-chat-console .sf-row[data-role^='omp.notice.']::before {
+	content: '·';
+	flex: none;
+	width: calc(2 * var(--sf-cw));
+	text-align: center;
+	color: var(--t4);
+}
+.sf-chat-console .sf-row[data-role='omp.notice.success']::before {
+	content: '✓';
+	color: var(--sf-ok);
+}
+.sf-chat-console .sf-row[data-role='omp.notice.warning']::before {
+	content: '!';
+	color: var(--sf-warn);
+}
+.sf-chat-console .sf-row[data-role='omp.notice.error']::before {
+	content: '✗';
+	color: var(--sf-bad);
+}
+.sf-chat-console.sf-main > .sf-row[data-role^='omp.notice.']::before {
+	position: absolute;
+	left: calc(0px - var(--cn-gut));
+	top: 0;
+}
+.sf-chat-console .sf-row[data-role='omp.notice.warning'] {
+	color: var(--sf-c-warning);
+}
+.sf-chat-console .sf-row[data-role='omp.notice.error'] {
+	color: var(--sf-c-error);
+}
 .sf-chat-console .sf-card[data-role='omp.error'] {
 	margin-left: -12px;
 	border-radius: 0;
