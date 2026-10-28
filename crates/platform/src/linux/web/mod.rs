@@ -21,6 +21,11 @@
 //! engines' own clipboards do not reach here ([`clipboard`]). Pages get
 //! the input method's composed text only as typed keys (no preedit), and
 //! keep the app's cursor (neither engine reports the page's cursor here).
+//! Neither engine shows a page's context menu here: it is reported
+//! ([`WebViewEvent::ContextMenu`]) for the app to draw, and while a menu of
+//! the app's shows it holds the pages' input as a native menu's grab would
+//! ([`WebViews::set_menu_shown`]); its rows act through
+//! [`WebViews::edit`] and the history.
 //!
 //! A page's first [`WebCall`] makes it driven ([`drive`]): scripts in the
 //! page and an isolated world, captures ([`capture`]), trusted input
@@ -46,6 +51,7 @@ mod play;
 pub mod present;
 mod webkit;
 mod wpe;
+mod wpe_platform;
 
 use std::{
 	cell::{Cell, RefCell},
@@ -58,6 +64,7 @@ pub use present::{BufferData, Slot, WebFrame, WebSurface};
 use wayland_client::{Proxy, protocol::wl_buffer::WlBuffer};
 
 use super::{
+	payload::{HTML, PNG},
 	shared::{Shared, Touch},
 	window::Win,
 };
@@ -187,6 +194,10 @@ pub struct WebViews {
 	buttons:    Cell<Buttons>,
 	/// Previous press into a page, for click counting.
 	last_press: Cell<Option<Press>>,
+	/// A context menu the app draws shows: like a native menu's grab, it
+	/// takes the keyboard, presses, motion and the wheel from the pages
+	/// ([`set_menu_shown`](Self::set_menu_shown)).
+	menu:       Cell<bool>,
 }
 
 impl WebViews {
@@ -571,7 +582,10 @@ impl WebViews {
 			return;
 		}
 		let _span = tracing::trace_span!("web_events", count = events.len()).entered();
-		for (id, event) in events {
+		for (id, mut event) in events {
+			if let WebViewEvent::ContextMenu(menu) = &mut event {
+				menu.at = self.menu_at(id);
+			}
 			win.dispatch(Event::WebView { id, event });
 		}
 	}
@@ -757,7 +771,7 @@ impl WebViews {
 	/// position in its frame's device px.
 	fn interactive(&self, over: Over) -> Option<(Rc<Web>, (f64, f64))> {
 		let web = self.find(over.view)?;
-		let interactive = web.present.borrow().look().interactive;
+		let interactive = web.present.borrow().look().interactive && !self.menu.get();
 		interactive.then(|| {
 			let at = web.to_page(over.pos);
 			(web, at)
@@ -830,7 +844,21 @@ impl WebViews {
 		let Some(over) = self.over.get() else {
 			return;
 		};
-		let Some((web, (x, y))) = self.interactive(over).filter(|_| !side_button(code)) else {
+		// A button pressed into the page lifts there, also once a menu of
+		// the app's shows (the press may have asked for it).
+		let lifts = !pressed
+			&& BUTTONS
+				.iter()
+				.any(|&(c, _, bit)| c == code && self.buttons.get() & bit != 0);
+		let target = if lifts {
+			self.find(over.view).map(|web| {
+				let at = web.to_page(over.pos);
+				(web, at)
+			})
+		} else {
+			self.interactive(over)
+		};
+		let Some((web, (x, y))) = target.filter(|_| !side_button(code)) else {
 			// Pointer motion over a page that takes it never reached the app.
 			win.shared.seat.pointer_pos.set(over.pos);
 			win.pointer_button(code, pressed);
@@ -865,7 +893,7 @@ impl WebViews {
 		let Some(web) = self.find(over.view) else {
 			return false;
 		};
-		if !web.present.borrow().look().wheel {
+		if !web.present.borrow().look().wheel || self.menu.get() {
 			return false;
 		}
 		let (x, y) = web.to_page(over.pos);
@@ -902,14 +930,26 @@ impl WebViews {
 		web.with_page(|page| page.input(&Input::Touch { id, phase, x, y }));
 	}
 
-	/// The focused page, if any.
-	pub const fn focused(&self) -> Option<WebViewId> {
-		self.focused.get()
+	/// Whether the focused page takes the keys: one has focus and no menu
+	/// of the app's shows (which takes them, as a native menu would).
+	pub const fn keyed(&self) -> bool {
+		self.focused.get().is_some() && !self.menu.get()
+	}
+
+	/// A context menu the app draws in the window shows (`true`) or no
+	/// longer does. While it shows, the keyboard, presses, motion and the
+	/// wheel over the pages go to the app as a native menu's grab would
+	/// take them, so a press on a page dismisses the menu instead of
+	/// reaching the page.
+	pub fn set_menu_shown(&self, shown: bool) {
+		if self.menu.replace(shown) != shown {
+			tracing::debug!(shown, "the app's menu holds the pages' input");
+		}
 	}
 
 	/// Feeds a key to the focused page; `false` without one. Its clipboard
 	/// chords ([`keys::clipboard_chord`]) go through the system clipboard
-	/// ([`clipboard`]).
+	/// ([`clipboard`]); Ctrl+Shift+V pastes plain text.
 	pub fn key(
 		&self,
 		win: &Win,
@@ -924,12 +964,46 @@ impl WebViews {
 		};
 		if pressed
 			&& let Some(command) = keys::clipboard_chord(code, sym, held)
-			&& clipboard(win, &web, command)
+			&& clipboard(win, &web, command, held.ctrl && held.shift)
 		{
 			return true;
 		}
 		web.with_page(|page| page.input(&Input::Key { code, sym, pressed, text, held }));
 		true
+	}
+
+	/// Carries Edit command `command` out in web view `id`'s page (a row of
+	/// the context menu it asked for, [`WebViewEvent::ContextMenu`]) as its
+	/// key would, through the system clipboard ([`clipboard`]).
+	pub fn edit(&self, win: &Win, id: WebViewId, command: EditCommand) {
+		let Some(web) = self.find(id) else {
+			return;
+		};
+		let name = match command {
+			EditCommand::Undo => c"Undo",
+			EditCommand::Redo => c"Redo",
+			EditCommand::Cut => c"Cut",
+			EditCommand::Copy => c"Copy",
+			EditCommand::Paste => c"Paste",
+			EditCommand::SelectAll => c"SelectAll",
+			_ => return,
+		};
+		if clipboard(win, &web, command, false) {
+			return;
+		}
+		web.with_page(|page| page.view().edit(name));
+	}
+
+	/// Where the context menu web view `id` asked for opens (window points):
+	/// at the pointer over it, else in its middle (the Menu key).
+	fn menu_at(&self, id: WebViewId) -> Point {
+		if let Some(over) = self.over.get().filter(|over| over.view == id) {
+			return over.pos;
+		}
+		let page = self
+			.find(id)
+			.map_or_default(|web| web.present.borrow().page());
+		Point { x: page.x + page.width / 2.0, y: page.y + page.height / 2.0 }
 	}
 }
 
@@ -938,12 +1012,14 @@ impl WebViews {
 /// one in memory, and WebKitGTK's connection to a Wayland compositor never
 /// has the keyboard focus the compositor gives the clipboard to (its reads
 /// fail, and crash WebKitGTK 2.54.0 and 2.54.1; its writes are refused).
-/// A paste takes the system clipboard's text: staged on WPE WebKit's
-/// clipboard for the key's own paste, typed into a WebKitGTK page instead
-/// of the key (`true`: the key is used up). What a copy or cut puts on the
-/// engine's clipboard goes on the system's too. WebKitGTK on X11 reaches
-/// the clipboard itself.
-fn clipboard(win: &Win, web: &Web, command: EditCommand) -> bool {
+/// A paste takes the system clipboard's text and HTML (only its text when
+/// `plain`): staged on WPE WebKit's clipboard for the key's own paste (a
+/// plain one runs WebKit's `PasteAsPlainText` instead of the key), handed
+/// to a WebKitGTK page with its image too as a `paste` event of the page's
+/// own instead of the key ([`View::paste`](webkit::View::paste); `true`:
+/// the key is used up). What a copy or cut puts on the engine's clipboard
+/// goes on the system's too. WebKitGTK on X11 reaches the clipboard itself.
+fn clipboard(win: &Win, web: &Web, command: EditCommand, plain: bool) -> bool {
 	let Ok(page) = web.page.try_borrow() else {
 		return false;
 	};
@@ -958,23 +1034,38 @@ fn clipboard(win: &Win, web: &Web, command: EditCommand) -> bool {
 	match command {
 		EditCommand::Paste => {
 			let text = shared.server.clipboard_text(shared).unwrap_or_default();
-			tracing::debug!(bytes = text.len(), wpe, "system clipboard pasted into a page");
+			// WPE WebKit's clipboard takes no image.
+			let kinds: &[&str] = match (plain, wpe) {
+				(true, _) => &[],
+				(false, true) => &[HTML],
+				(false, false) => &[HTML, PNG],
+			};
+			let flavors = shared.server.clipboard_flavors(kinds);
+			let flavor = |kind: &str| {
+				flavors
+					.iter()
+					.find(|(k, _)| k == kind)
+					.map(|(_, bytes)| bytes.as_slice())
+			};
+			let html = flavor(HTML).and_then(|bytes| std::str::from_utf8(bytes).ok());
+			tracing::debug!(
+				bytes = text.len(),
+				html = html.is_some(),
+				plain,
+				wpe,
+				"system clipboard pasted into a page"
+			);
 			if !wpe {
-				if !text.is_empty() {
-					page.view().insert_text(&text);
-				}
+				page.view().paste(&text, html, flavor(PNG));
 				return true;
 			}
-			let html = shared
-				.server
-				.clipboard_flavors(&["text/html"])
-				.into_iter()
-				.next()
-				.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
 			if let Some(engine) = Engine::loaded() {
-				engine.stage_paste(&text, html.as_deref());
+				engine.stage_paste(&text, html);
 			}
-			false
+			if plain {
+				page.view().edit(c"PasteAsPlainText");
+			}
+			plain
 		},
 		EditCommand::Copy | EditCommand::Cut => {
 			let shared = Rc::downgrade(shared);

@@ -19,10 +19,11 @@
 //! this host GPU buffers, yet it opens an EGL display on GBM for them and
 //! aborts when that fails to initialize.
 //!
-//! GTK pop-ups cannot show from an offscreen window, so the context menu,
-//! `<select>` pop-up menus and tooltips are suppressed (a `<select>` still
-//! changes with the keyboard). File choosers open as GTK's own windows on
-//! GDK's connection, and so does a page's Web Inspector ([`Page::inspect`]):
+//! GTK pop-ups cannot show from an offscreen window, so tooltips are
+//! suppressed, a `<select>`'s pop-up list is drawn by the page itself
+//! ([`on_option_menu`]), and the context menu is the app's to draw
+//! ([`View`]'s `context-menu` handler). File choosers open as GTK's own windows
+//! on GDK's connection, and so does a page's Web Inspector ([`Page::inspect`]):
 //! WebKit would dock it into the inspected view, inside the offscreen
 //! window where it gets no input, so a dock is undone into WebKit's own
 //! inspector window ([`on_inspector_attach`]). A page's `window.print()`
@@ -46,6 +47,7 @@ use std::{
 	collections::HashMap,
 	ffi::{CStr, c_char, c_int, c_uint, c_void},
 	path::Path,
+	rc::Rc,
 };
 
 use super::{
@@ -54,7 +56,9 @@ use super::{
 	glib::{self, AsyncReady, GError, Glib},
 	webkit::{self, Report, View},
 };
-use crate::{MouseButton, WebStore, WebViewSnapshot, conventions::Held, linux::now};
+use crate::{
+	MouseButton, WebStore, WebViewSnapshot, conventions::Held, linux::now, webview::SCRIPT_WORLD,
+};
 
 api! {
 	/// GTK 3, GDK 3, cairo and the WebKitGTK-only functions (reached
@@ -108,7 +112,17 @@ api! {
 		fn webkit_web_view_new_with_context(*mut c_void) -> *mut c_void;
 		fn webkit_web_view_set_zoom_level(*mut c_void, f64);
 		fn webkit_settings_set_hardware_acceleration_policy(*mut c_void, c_uint);
+		fn webkit_web_view_get_zoom_level(*mut c_void) -> f64;
 		fn webkit_option_menu_close(*mut c_void);
+		fn webkit_option_menu_get_n_items(*mut c_void) -> c_uint;
+		fn webkit_option_menu_get_item(*mut c_void, c_uint) -> *mut c_void;
+		fn webkit_option_menu_activate_item(*mut c_void, c_uint);
+		fn webkit_option_menu_item_get_label(*mut c_void) -> *const c_char;
+		fn webkit_option_menu_item_get_tooltip(*mut c_void) -> *const c_char;
+		fn webkit_option_menu_item_is_group_label(*mut c_void) -> c_int;
+		fn webkit_option_menu_item_is_group_child(*mut c_void) -> c_int;
+		fn webkit_option_menu_item_is_enabled(*mut c_void) -> c_int;
+		fn webkit_option_menu_item_is_selected(*mut c_void) -> c_int;
 		fn g_strdup(*const c_char) -> *mut c_char;
 		fn webkit_user_content_manager_register_script_message_handler(*mut c_void, *const c_char) -> c_int;
 		fn webkit_user_content_manager_register_script_message_handler_in_world(*mut c_void, *const c_char, *const c_char) -> c_int;
@@ -690,7 +704,7 @@ impl Engine {
 			raw
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
-		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
+		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, true) };
 		// SAFETY: plain GTK calls on a new toplevel and the live view; the
 		// window keeps a reference to the view, the view one to its
 		// inspector; the handlers match their signals and use no data but
@@ -702,16 +716,12 @@ impl Engine {
 			}
 			(gtk.gtk_container_add)(window, raw);
 			(gtk.gtk_widget_set_size_request)(raw, 1, 1);
-			let context_menu: glib::Callback =
-				std::mem::transmute(on_context_menu as unsafe extern "C" fn(_, _, _, _, _) -> _);
-			self
-				.glib
-				.connect(raw, c"context-menu", context_menu, std::ptr::null_mut(), None);
+			let engine = (&raw const *self).cast_mut().cast();
 			let option_menu: glib::Callback =
 				std::mem::transmute(on_option_menu as unsafe extern "C" fn(_, _, _, _, _) -> _);
 			self
 				.glib
-				.connect(raw, c"show-option-menu", option_menu, gtk_data(gtk), None);
+				.connect(raw, c"show-option-menu", option_menu, engine, None);
 			let tooltip: glib::Callback =
 				std::mem::transmute(on_query_tooltip as unsafe extern "C" fn(_, _, _, _, _, _) -> _);
 			self
@@ -725,7 +735,6 @@ impl Engine {
 			let attach: glib::Callback =
 				std::mem::transmute(on_inspector_attach as unsafe extern "C" fn(_, _) -> _);
 			let inspector = (gtk.webkit_web_view_get_inspector)(raw);
-			let engine = (&raw const *self).cast_mut().cast();
 			self
 				.glib
 				.connect(inspector, c"attach", attach, engine, None);
@@ -766,11 +775,6 @@ impl Engine {
 			press: Cell::new(0),
 		})
 	}
-}
-
-/// `gtk` as handler data (the engine's table lives for the process).
-const fn gtk_data(gtk: &'static Gtk) -> *mut c_void {
-	(&raw const *gtk).cast_mut().cast()
 }
 
 /// What the window's `damage-event` handler reaches.
@@ -1508,31 +1512,437 @@ unsafe extern "C" fn on_damage(
 	0
 }
 
-/// `context-menu`: suppressed (GTK menus cannot pop up from an offscreen
-/// window).
-const unsafe extern "C" fn on_context_menu(
-	_view: *mut c_void,
-	_menu: *mut c_void,
+/// `show-option-menu`: a `<select>`'s pop-up. GTK's cannot show from an
+/// offscreen window, so the page draws the list over itself
+/// ([`OPTION_MENU`]) and the item picked there is activated
+/// ([`OptionMenu`]).
+unsafe extern "C" fn on_option_menu(
+	view: *mut c_void,
+	menu: *mut c_void,
 	_event: *mut c_void,
-	_hit: *mut c_void,
-	_data: *mut c_void,
+	rect: *const Rectangle,
+	data: *mut c_void,
 ) -> c_int {
+	use std::fmt::Write as _;
+
+	use super::drive::json_string;
+
+	// SAFETY: the engine connected with the handler (it lives for the
+	// process), the live view and menu WebKit passes, its items (owned by
+	// the menu) and the select's rectangle, alive for the emission.
+	unsafe {
+		let engine = &*data.cast::<Engine>();
+		let gtk = &engine.gtk;
+		let count = (gtk.webkit_option_menu_get_n_items)(menu);
+		if count == 0 || rect.is_null() {
+			(gtk.webkit_option_menu_close)(menu);
+			return 1;
+		}
+		let mut items = String::from("[");
+		for index in 0..count {
+			let item = (gtk.webkit_option_menu_get_item)(menu, index);
+			if index > 0 {
+				items.push(',');
+			}
+			let label = glib::text((gtk.webkit_option_menu_item_get_label)(item)).unwrap_or_default();
+			let tip = glib::text((gtk.webkit_option_menu_item_get_tooltip)(item)).unwrap_or_default();
+			let _ = write!(
+				items,
+				r#"{{"l":{},"t":{},"g":{},"c":{},"e":{},"s":{}}}"#,
+				json_string(&label),
+				json_string(&tip),
+				(gtk.webkit_option_menu_item_is_group_label)(item) != 0,
+				(gtk.webkit_option_menu_item_is_group_child)(item) != 0,
+				(gtk.webkit_option_menu_item_is_enabled)(item) != 0,
+				(gtk.webkit_option_menu_item_is_selected)(item) != 0,
+			);
+		}
+		items.push(']');
+		// The rectangle is in the view's units, the page's CSS pixels zoomed.
+		let zoom = (gtk.webkit_web_view_get_zoom_level)(view);
+		let zoom = if zoom > 0.0 { zoom } else { 1.0 };
+		let rect = &*rect;
+		let css = |units: c_int| (f64::from(units) / zoom).to_string();
+		let (x, y, width, height) = (css(rect.x), css(rect.y), css(rect.width), css(rect.height));
+		let open = Rc::new(OptionMenu {
+			engine,
+			menu: (engine.glib.api.g_object_ref)(menu),
+			done: Cell::new(false),
+		});
+		let closed: glib::Callback =
+			std::mem::transmute(on_option_menu_closed as unsafe extern "C" fn(_, _));
+		engine.glib.connect(
+			menu,
+			c"close",
+			closed,
+			Rc::into_raw(Rc::clone(&open)).cast_mut().cast(),
+			Some(drop_option_menu),
+		);
+		let arguments = [
+			(c"items", items.as_str()),
+			(c"x", x.as_str()),
+			(c"y", y.as_str()),
+			(c"w", width.as_str()),
+			(c"h", height.as_str()),
+		];
+		run_isolated(engine, view, OPTION_MENU, &arguments, move |answer| {
+			let item = match answer {
+				Ok(answer) => answer.and_then(|index| index.parse::<c_uint>().ok()),
+				Err(why) => {
+					tracing::debug!(error = %why, "a select's pop-up failed to show");
+					None
+				},
+			};
+			open.end(item.filter(|&item| item < count));
+		});
+	}
 	1
 }
 
-/// `show-option-menu`: a `<select>`'s pop-up is closed at once (it cannot
-/// show from an offscreen window); the keyboard still changes the choice.
-unsafe extern "C" fn on_option_menu(
-	_view: *mut c_void,
-	menu: *mut c_void,
-	_event: *mut c_void,
-	_rect: *mut c_void,
-	data: *mut c_void,
-) -> c_int {
-	// SAFETY: the engine's table connected with the handler, and the live
-	// menu WebKit passes.
-	unsafe { ((*data.cast::<Gtk>()).webkit_option_menu_close)(menu) };
-	1
+/// The body showing a `<select>`'s pop-up in the page ([`on_option_menu`]):
+/// its `items` (JSON: label, tooltip, group label, in a group, enabled,
+/// selected) in a list under (or above) the select's box `x`, `y`, `w`,
+/// `h` (CSS pixels in the viewport), in the top layer, in a closed shadow
+/// root. A click, Enter or Space picks an item, the arrows, Home, End,
+/// Page Up, Page Down and typing its first letters move to one; Esc, Tab, a
+/// press elsewhere, scrolling, resizing, the page losing focus or the
+/// select losing it close the list. Answers the index picked, or `""`.
+const OPTION_MENU: &str = r"
+const list = JSON.parse(items);
+const at = { x: Number(x), y: Number(y), w: Number(w), h: Number(h) };
+if (typeof globalThis.__stencilOptionMenu === 'function') globalThis.__stencilOptionMenu(null);
+const doc = document;
+const parent = doc.documentElement;
+if (!parent) return '';
+return await new Promise((resolve) => {
+	const host = doc.createElement('div');
+	const root = host.attachShadow({ mode: 'closed' });
+	const menu = doc.createElement('div');
+	const css = (element, properties) => {
+		for (const [name, value] of Object.entries(properties)) element.style.setProperty(name, value, 'important');
+	};
+	const pickable = (index) => !!list[index] && list[index].e && !list[index].g;
+	const step = (from, delta) => {
+		for (let index = from + delta; index >= 0 && index < list.length; index += delta) {
+			if (pickable(index)) return index;
+		}
+		return from;
+	};
+	const anchor = doc.activeElement;
+	let open = true;
+	let frame = 0;
+	let current = -1;
+	let typed = '';
+	let typedAt = 0;
+	const finish = (index) => {
+		if (!open) return;
+		open = false;
+		cancelAnimationFrame(frame);
+		removeEventListener('keydown', onKey, true);
+		removeEventListener('pointerdown', onOutside, true);
+		removeEventListener('scroll', onClose, true);
+		removeEventListener('resize', onClose);
+		removeEventListener('blur', onClose);
+		if (globalThis.__stencilOptionMenu === finish) globalThis.__stencilOptionMenu = undefined;
+		host.remove();
+		resolve(index === null || !pickable(index) ? '' : String(index));
+	};
+	const onClose = () => finish(null);
+	const onOutside = (event) => {
+		if (!event.composedPath().includes(host)) finish(null);
+	};
+	const mark = (index, reveal) => {
+		if (index === current) return;
+		if (current >= 0) css(rows[current], { background: 'transparent' });
+		current = index;
+		if (current < 0) return;
+		css(rows[current], { background: 'light-dark(#dce6f7, #3b4d6b)' });
+		if (reveal) rows[current].scrollIntoView({ block: 'nearest' });
+	};
+	const onKey = (event) => {
+		if (event.isComposing) return;
+		const key = event.key;
+		if (key === 'Tab') return finish(null);
+		if (event.ctrlKey || event.metaKey) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+		const recent = performance.now() - typedAt < 1000;
+		switch (key) {
+			case 'Escape':
+				return finish(null);
+			case 'Enter':
+				return finish(current);
+			case ' ':
+				if (typed && recent) break;
+				return finish(current);
+			case 'ArrowDown':
+			case 'ArrowUp':
+				if (event.altKey) return finish(current);
+				return mark(step(current, key === 'ArrowDown' ? 1 : -1), true);
+			case 'Home':
+				return mark(step(-1, 1), true);
+			case 'End':
+				return mark(step(list.length, -1), true);
+			case 'PageDown':
+			case 'PageUp': {
+				let to = current;
+				for (let n = 0; n < 10; n++) to = step(to, key === 'PageDown' ? 1 : -1);
+				return mark(to, true);
+			}
+		}
+		if (key.length !== 1 || event.altKey) return;
+		typed = recent ? typed + key.toLowerCase() : key.toLowerCase();
+		typedAt = performance.now();
+		const start = Math.max(typed.length > 1 ? current : current + 1, 0);
+		for (let n = 0; n < list.length; n++) {
+			const index = (start + n) % list.length;
+			if (pickable(index) && list[index].l.trim().toLowerCase().startsWith(typed)) return mark(index, true);
+		}
+	};
+	css(host, {
+		all: 'initial',
+		display: 'block',
+		position: 'fixed',
+		left: '0',
+		top: '0',
+		right: 'auto',
+		bottom: 'auto',
+		width: '0',
+		height: '0',
+		margin: '0',
+		padding: '0',
+		border: '0',
+		overflow: 'visible',
+		background: 'transparent',
+		'z-index': '2147483647',
+		'color-scheme': 'light dark',
+	});
+	menu.setAttribute('role', 'listbox');
+	css(menu, {
+		position: 'fixed',
+		'box-sizing': 'border-box',
+		'min-width': at.w + 'px',
+		'max-width': Math.max(at.w, innerWidth - 8) + 'px',
+		'overflow-x': 'hidden',
+		'overflow-y': 'auto',
+		margin: '0',
+		padding: '4px 0',
+		background: 'light-dark(#ffffff, #2d2d2d)',
+		color: 'light-dark(#1f1f1f, #ececec)',
+		border: '1px solid light-dark(rgb(0 0 0 / 0.18), rgb(255 255 255 / 0.14))',
+		'border-radius': '6px',
+		'box-shadow': '0 4px 16px rgb(0 0 0 / 0.25)',
+		font: '13px/1.4 system-ui, sans-serif',
+		'white-space': 'nowrap',
+		'user-select': 'none',
+		cursor: 'default',
+	});
+	const rows = list.map((item, index) => {
+		const row = doc.createElement('div');
+		if (!item.g && !item.e && !item.l.trim()) {
+			css(row, { height: '1px', margin: '4px 0', background: 'light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.12))' });
+			return row;
+		}
+		row.textContent = item.l || '\u00a0';
+		if (item.t) row.title = item.t;
+		row.setAttribute('role', item.g ? 'presentation' : 'option');
+		row.setAttribute('aria-selected', String(!!item.s));
+		if (!item.g && !item.e) row.setAttribute('aria-disabled', 'true');
+		css(row, {
+			padding: '3px 12px 3px ' + (item.c ? 24 : 12) + 'px',
+			'font-weight': item.g ? '600' : 'normal',
+			opacity: item.e || item.g ? '1' : '0.45',
+			overflow: 'hidden',
+			'text-overflow': 'ellipsis',
+		});
+		if (pickable(index)) {
+			row.addEventListener('pointermove', () => mark(index, false));
+			row.addEventListener('click', () => finish(index));
+		}
+		return row;
+	});
+	menu.append(...rows);
+	// Presses in the list keep the focus on the select.
+	menu.addEventListener('pointerdown', (event) => event.preventDefault());
+	menu.addEventListener('mousedown', (event) => event.preventDefault());
+	root.append(menu);
+	parent.append(host);
+	if (typeof host.showPopover === 'function') {
+		host.popover = 'manual';
+		try {
+			host.showPopover();
+		} catch {}
+	}
+	const below = innerHeight - (at.y + at.h) - 4;
+	const above = at.y - 4;
+	const natural = menu.scrollHeight + 2;
+	const down = natural <= below || below >= above;
+	const room = Math.max(32, down ? below : above);
+	css(menu, {
+		'max-height': room + 'px',
+		top: (down ? at.y + at.h : Math.max(4, at.y - Math.min(natural, room))) + 'px',
+		left: Math.max(4, Math.min(at.x, innerWidth - menu.offsetWidth - 4)) + 'px',
+	});
+	const chosen = list.findIndex((item, index) => item.s && pickable(index));
+	mark(chosen >= 0 ? chosen : step(-1, 1), true);
+	globalThis.__stencilOptionMenu = finish;
+	addEventListener('keydown', onKey, true);
+	addEventListener('pointerdown', onOutside, true);
+	addEventListener('scroll', onClose, true);
+	addEventListener('resize', onClose);
+	addEventListener('blur', onClose);
+	const watch = () => {
+		if (anchor && (!anchor.isConnected || doc.activeElement !== anchor)) return finish(null);
+		frame = requestAnimationFrame(watch);
+	};
+	frame = requestAnimationFrame(watch);
+});
+";
+
+/// GDK's `GdkRectangle`.
+#[repr(C)]
+struct Rectangle {
+	/// Left edge.
+	x:      c_int,
+	/// Top edge.
+	y:      c_int,
+	/// Width.
+	width:  c_int,
+	/// Height.
+	height: c_int,
+}
+
+/// A `<select>`'s pop-up the page shows ([`on_option_menu`]), until it is
+/// answered or WebKit closes it first (the select lost focus or went away).
+struct OptionMenu {
+	/// The engine.
+	engine: &'static Engine,
+	/// The `WebKitOptionMenu` (a reference of ours).
+	menu:   *mut c_void,
+	/// Answered or closed: WebKit hears no more of it.
+	done:   Cell<bool>,
+}
+
+impl OptionMenu {
+	/// Handler data identifying this pop-up's `close` handler.
+	const fn data(&self) -> *mut c_void {
+		std::ptr::from_ref(self).cast_mut().cast()
+	}
+
+	/// Activates `item`, or closes the menu without a choice, unless it
+	/// ended already.
+	fn end(&self, item: Option<c_uint>) {
+		if self.done.replace(true) {
+			return;
+		}
+		let (gtk, glib) = (&self.engine.gtk, &self.engine.glib);
+		// SAFETY: our reference keeps the menu alive; with this handler
+		// gone first, the close below reaches only WebKit's.
+		unsafe {
+			glib.disconnect_data(self.menu, self.data());
+			match item {
+				Some(item) => (gtk.webkit_option_menu_activate_item)(self.menu, item),
+				None => (gtk.webkit_option_menu_close)(self.menu),
+			}
+		}
+	}
+}
+
+impl Drop for OptionMenu {
+	fn drop(&mut self) {
+		// SAFETY: the reference taken in `on_option_menu`, released once.
+		unsafe { self.engine.glib.unref(self.menu) };
+	}
+}
+
+/// The menu's `close`: WebKit closed the pop-up itself; the page's list
+/// goes on its own ([`OPTION_MENU`]), and an answer it gives is dropped.
+unsafe extern "C" fn on_option_menu_closed(_menu: *mut c_void, data: *mut c_void) {
+	// SAFETY: `data` is the `Rc` handed to the handler, alive while it is
+	// connected; a strong count of this call's own keeps it alive past the
+	// disconnect, which drops the handler's.
+	unsafe {
+		Rc::increment_strong_count(data.cast::<OptionMenu>());
+		let open = Rc::from_raw(data.cast::<OptionMenu>());
+		if !open.done.replace(true) {
+			open.engine.glib.disconnect_data(open.menu, open.data());
+		}
+	}
+}
+
+/// Drops the `close` handler's `Rc` ([`on_option_menu`]).
+unsafe extern "C" fn drop_option_menu(data: *mut c_void) {
+	// SAFETY: the `Rc` handed to the handler, dropped once by GLib.
+	drop(unsafe { Rc::from_raw(data.cast::<OptionMenu>()) });
+}
+
+/// Runs async function `body` in the main frame of `view` in the app's
+/// script world ([`SCRIPT_WORLD`]), out of the page's scripts' reach, with
+/// string `arguments` (its variables), then `then` with the string it
+/// answers (`None` for another value), or why it failed.
+fn run_isolated(
+	engine: &'static Engine,
+	view: *mut c_void,
+	body: &str,
+	arguments: &[(&CStr, &str)],
+	then: impl FnOnce(Result<Option<String>, String>) + 'static,
+) {
+	let (api, glib) = (&engine.webkit, &engine.glib);
+	let (callback, data) = glib::ready(move |view, result| {
+		let mut error: *mut GError = std::ptr::null_mut();
+		// SAFETY: the call's view and result; the value and error are ours
+		// to release.
+		let answer = unsafe {
+			let value = (api.webkit_web_view_call_async_javascript_function_finish)(
+				view,
+				result,
+				&raw mut error,
+			);
+			if value.is_null() {
+				Err(glib::take_error(glib, error, "the script failed"))
+			} else {
+				let text = if (api.jsc_value_is_string)(value) != 0 {
+					glib::take_text(glib, (api.jsc_value_to_string)(value))
+				} else {
+					None
+				};
+				glib.unref(value);
+				Ok(text)
+			}
+		};
+		then(answer);
+	});
+	let body = glib::c_string(body);
+	let world = glib::c_string(SCRIPT_WORLD);
+	let g = &glib.api;
+	// SAFETY: a live view; the arguments dictionary is built (WebKit copies
+	// the keys; each value is floating, taken by the dictionary), sunk, read
+	// during the call and released; WebKit calls `callback` once.
+	unsafe {
+		let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
+		for (key, value) in arguments {
+			let value = glib::c_string(value);
+			(g.g_variant_dict_insert_value)(
+				dict,
+				key.as_ptr(),
+				(g.g_variant_new_string)(value.as_ptr()),
+			);
+		}
+		let arguments = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
+		(g.g_variant_dict_unref)(dict);
+		(api.webkit_web_view_call_async_javascript_function)(
+			view,
+			body.as_ptr(),
+			-1,
+			arguments,
+			world.as_ptr(),
+			std::ptr::null(),
+			std::ptr::null_mut(),
+			callback,
+			data,
+		);
+		(g.g_variant_unref)(arguments);
+	}
 }
 
 /// `print` (a page's `window.print()`): handled by doing nothing, so

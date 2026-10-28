@@ -1,0 +1,994 @@
+//! WPE WebKit through WPE Platform (2.54 and later), where libwpe and
+//! WPEBackend-fdo are not installed: a display and a view of the host's own
+//! (subclasses of `WPEDisplay` and `WPEView`, registered here) take the
+//! buffers the web process draws and hand them to the presenter as the fdo
+//! exportable did: GPU buffers (`WPEBufferDMABuf`, allocated on the GPU
+//! behind the host's EGL display) when that display imports `linux-dmabuf`
+//! and the presenter takes them, else shared memory (`WPEBufferSHM`), each
+//! released once the presenter is done with it. Input goes in as
+//! `WPEEvent`s, in CSS px. Each view sits in a toplevel of WPE's headless
+//! platform, which only keeps state (size, scale, active), so WebKit sees
+//! it in a window; the clipboard WebKit pastes from is the display's
+//! ([`Platform::stage_paste`]).
+
+use std::{
+	cell::{Cell, RefCell},
+	ffi::{CStr, c_char, c_int, c_uint, c_void},
+	sync::OnceLock,
+};
+
+use super::{
+	dl::{Library, api},
+	egl,
+	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase},
+	glib::{self, GError, Glib},
+	wpe::{ObjectNew, gpu_disabled},
+};
+use crate::{MouseButton, conventions::Held, linux::now};
+
+api! {
+	/// WPE WebKit's version.
+	struct Version {
+		fn webkit_get_major_version() -> c_uint;
+		fn webkit_get_minor_version() -> c_uint;
+	}
+}
+
+api! {
+	/// WPE Platform and the parts of GObject's type system it needs
+	/// (reached through WPE WebKit, which links both).
+	struct Api {
+		fn webkit_web_view_get_wpe_view(*mut c_void) -> *mut c_void;
+		fn g_type_register_static(usize, *const c_char, *const TypeInfo, c_uint) -> usize;
+		fn g_type_query(usize, *mut TypeQuery);
+		fn g_type_check_instance_is_a(*mut c_void, usize) -> c_int;
+		fn g_object_set_data(*mut c_void, *const c_char, *mut c_void);
+		fn g_object_get_data(*mut c_void, *const c_char) -> *mut c_void;
+		fn g_object_weak_ref(*mut c_void, WeakNotify, *mut c_void);
+		fn g_object_weak_unref(*mut c_void, WeakNotify, *mut c_void);
+		fn g_bytes_get_data(*mut c_void, *mut usize) -> *const c_void;
+		fn wpe_display_get_type() -> usize;
+		fn wpe_view_get_type() -> usize;
+		fn wpe_toplevel_headless_get_type() -> usize;
+		fn wpe_buffer_dma_buf_get_type() -> usize;
+		fn wpe_buffer_shm_get_type() -> usize;
+		fn wpe_display_connect(*mut c_void, *mut *mut GError) -> c_int;
+		fn wpe_display_set_available_input_devices(*mut c_void, c_uint);
+		fn wpe_display_get_clipboard(*mut c_void) -> *mut c_void;
+		fn wpe_clipboard_set_content(*mut c_void, *mut c_void);
+		fn wpe_clipboard_content_new() -> *mut c_void;
+		fn wpe_clipboard_content_set_text(*mut c_void, *const c_char);
+		fn wpe_clipboard_content_set_bytes(*mut c_void, *const c_char, *mut c_void);
+		fn wpe_clipboard_content_unref(*mut c_void);
+		fn wpe_drm_device_new(*const c_char, *const c_char) -> *mut c_void;
+		fn wpe_view_get_toplevel(*mut c_void) -> *mut c_void;
+		fn wpe_view_resized(*mut c_void, c_int, c_int);
+		fn wpe_view_set_visible(*mut c_void, c_int);
+		fn wpe_view_map(*mut c_void);
+		fn wpe_view_focus_in(*mut c_void);
+		fn wpe_view_focus_out(*mut c_void);
+		fn wpe_view_buffer_rendered(*mut c_void, *mut c_void);
+		fn wpe_view_buffer_released(*mut c_void, *mut c_void);
+		fn wpe_view_event(*mut c_void, *mut c_void);
+		fn wpe_toplevel_resized(*mut c_void, c_int, c_int);
+		fn wpe_toplevel_scale_changed(*mut c_void, f64);
+		fn wpe_event_pointer_button_new(c_int, *mut c_void, c_int, u32, c_uint, c_uint, f64, f64, c_uint) -> *mut c_void;
+		fn wpe_event_pointer_move_new(c_int, *mut c_void, c_int, u32, c_uint, f64, f64, f64, f64) -> *mut c_void;
+		fn wpe_event_scroll_new(*mut c_void, c_int, u32, c_uint, f64, f64, c_int, c_int, f64, f64) -> *mut c_void;
+		fn wpe_event_keyboard_new(c_int, *mut c_void, c_int, u32, c_uint, c_uint, c_uint) -> *mut c_void;
+		fn wpe_event_touch_new(c_int, *mut c_void, c_int, u32, c_uint, u32, f64, f64) -> *mut c_void;
+		fn wpe_event_unref(*mut c_void);
+		fn wpe_buffer_get_width(*mut c_void) -> c_int;
+		fn wpe_buffer_get_height(*mut c_void) -> c_int;
+		fn wpe_buffer_dma_buf_get_format(*mut c_void) -> u32;
+		fn wpe_buffer_dma_buf_get_n_planes(*mut c_void) -> u32;
+		fn wpe_buffer_dma_buf_get_fd(*mut c_void, u32) -> c_int;
+		fn wpe_buffer_dma_buf_get_offset(*mut c_void, u32) -> u32;
+		fn wpe_buffer_dma_buf_get_stride(*mut c_void, u32) -> u32;
+		fn wpe_buffer_dma_buf_get_modifier(*mut c_void) -> u64;
+		fn wpe_buffer_shm_get_data(*mut c_void) -> *mut c_void;
+		fn wpe_buffer_shm_get_stride(*mut c_void) -> c_uint;
+	}
+}
+
+/// `GWeakNotify`.
+type WeakNotify = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+/// `GClassInitFunc`.
+type ClassInit = unsafe extern "C" fn(*mut c_void, *mut c_void);
+
+/// `GTypeInfo`.
+#[repr(C)]
+struct TypeInfo {
+	/// The class structure's size.
+	class_size:     u16,
+	/// `GBaseInitFunc`.
+	base_init:      Option<unsafe extern "C" fn(*mut c_void)>,
+	/// `GBaseFinalizeFunc`.
+	base_finalize:  Option<unsafe extern "C" fn(*mut c_void)>,
+	/// Fills the class structure in.
+	class_init:     Option<ClassInit>,
+	/// `GClassFinalizeFunc`.
+	class_finalize: Option<ClassInit>,
+	/// What `class_init` gets.
+	class_data:     *const c_void,
+	/// The instance structure's size.
+	instance_size:  u16,
+	/// Unused.
+	n_preallocs:    u16,
+	/// `GInstanceInitFunc`.
+	instance_init:  Option<unsafe extern "C" fn(*mut c_void, *mut c_void)>,
+	/// `GTypeValueTable`.
+	value_table:    *const c_void,
+}
+
+/// `GTypeQuery`.
+#[repr(C)]
+struct TypeQuery {
+	/// The type (0 when it is not registered).
+	type_id:       usize,
+	/// Its name.
+	type_name:     *const c_char,
+	/// Its class structure's size.
+	class_size:    c_uint,
+	/// Its instance structure's size.
+	instance_size: c_uint,
+}
+
+/// `GObjectClass` (the same size in every GLib 2).
+#[repr(C)]
+#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
+struct ObjectClass {
+	/// `GTypeClass`.
+	type_class:             usize,
+	/// `construct_properties`.
+	construct_properties:   *mut c_void,
+	/// `constructor` to `constructed`.
+	functions:              [*mut c_void; 8],
+	/// `flags`.
+	flags:                  usize,
+	/// `n_construct_properties`.
+	n_construct_properties: usize,
+	/// `pspecs`.
+	pspecs:                 *mut c_void,
+	/// `n_pspecs`.
+	n_pspecs:               usize,
+	/// Reserved.
+	pdummy:                 [*mut c_void; 3],
+}
+
+/// `WPEViewClass::render_buffer`.
+type RenderBuffer =
+	unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void, c_uint, *mut *mut GError) -> c_int;
+
+/// `WPEViewClass` (WPE Platform 2.54).
+#[repr(C)]
+#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
+struct ViewClass {
+	/// `GObjectClass`.
+	parent:          ObjectClass,
+	/// `buffers_changed`.
+	buffers_changed: *mut c_void,
+	/// `render_buffer`.
+	render_buffer:   Option<RenderBuffer>,
+	/// `lock_pointer` to `get_accessible`, then the padding.
+	rest:            [*mut c_void; 7 + 32],
+}
+
+/// `WPEDisplayClass::connect`.
+type Connect = unsafe extern "C" fn(*mut c_void, *mut *mut GError) -> c_int;
+
+/// `WPEDisplayClass` (WPE Platform 2.54).
+#[repr(C)]
+#[allow(dead_code, reason = "GLib makes class structures; the host only writes into them")]
+struct DisplayClass {
+	/// `GObjectClass`.
+	parent: ObjectClass,
+	/// `connect`.
+	connect: Option<Connect>,
+	/// `create_view`.
+	create_view: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+	/// `get_egl_display`.
+	get_egl_display: Option<unsafe extern "C" fn(*mut c_void, *mut *mut GError) -> *mut c_void>,
+	/// `get_keymap`.
+	get_keymap: *mut c_void,
+	/// `get_clipboard`.
+	get_clipboard: *mut c_void,
+	/// `get_preferred_buffer_formats`.
+	get_preferred_buffer_formats: *mut c_void,
+	/// `get_n_screens`.
+	get_n_screens: *mut c_void,
+	/// `get_screen`.
+	get_screen: *mut c_void,
+	/// `get_drm_device`.
+	get_drm_device: Option<unsafe extern "C" fn(*mut c_void) -> *mut c_void>,
+	/// `use_explicit_sync`.
+	use_explicit_sync: *mut c_void,
+	/// `create_input_method_context`.
+	create_input_method_context: *mut c_void,
+	/// `create_toplevel`.
+	create_toplevel: Option<unsafe extern "C" fn(*mut c_void, c_uint) -> *mut c_void>,
+	/// `create_gamepad_manager`.
+	create_gamepad_manager: *mut c_void,
+	/// Padding.
+	padding: [*mut c_void; 32],
+}
+
+/// `WPEEventType`s.
+mod event {
+	use std::ffi::c_int;
+
+	/// `WPE_EVENT_POINTER_DOWN`.
+	pub const POINTER_DOWN: c_int = 1;
+	/// `WPE_EVENT_POINTER_UP`.
+	pub const POINTER_UP: c_int = 2;
+	/// `WPE_EVENT_POINTER_MOVE`.
+	pub const POINTER_MOVE: c_int = 3;
+	/// `WPE_EVENT_POINTER_LEAVE`.
+	pub const POINTER_LEAVE: c_int = 5;
+	/// `WPE_EVENT_KEYBOARD_KEY_DOWN`.
+	pub const KEY_DOWN: c_int = 7;
+	/// `WPE_EVENT_KEYBOARD_KEY_UP`.
+	pub const KEY_UP: c_int = 8;
+	/// `WPE_EVENT_TOUCH_DOWN`.
+	pub const TOUCH_DOWN: c_int = 9;
+	/// `WPE_EVENT_TOUCH_UP`.
+	pub const TOUCH_UP: c_int = 10;
+	/// `WPE_EVENT_TOUCH_MOVE`.
+	pub const TOUCH_MOVE: c_int = 11;
+}
+
+/// `WPE_INPUT_SOURCE_MOUSE`.
+const SOURCE_MOUSE: c_int = 0;
+/// `WPE_INPUT_SOURCE_KEYBOARD`.
+const SOURCE_KEYBOARD: c_int = 2;
+/// `WPE_INPUT_SOURCE_TOUCHSCREEN`.
+const SOURCE_TOUCHSCREEN: c_int = 3;
+/// `WPE_AVAILABLE_INPUT_DEVICE_MOUSE | WPE_AVAILABLE_INPUT_DEVICE_KEYBOARD`.
+const MOUSE_AND_KEYBOARD: c_uint = 1 | 2;
+/// What WebKit multiplies a mouse's precise scroll deltas by (libwpe took
+/// them as they were).
+const SCROLL_MULTIPLIER: f64 = 2.5;
+/// The view's data key for its page's [`State`].
+const STATE_KEY: &CStr = c"stencil-wpe-page";
+
+/// What the classes' functions reach, set once before the display is made.
+struct Shared {
+	/// WPE Platform.
+	api:           Api,
+	/// `g_object_new`.
+	new:           ObjectNew,
+	/// The host's view type.
+	view_type:     usize,
+	/// `WPEToplevelHeadless`.
+	toplevel_type: usize,
+	/// `WPEBufferDMABuf`.
+	dmabuf_type:   usize,
+	/// `WPEBufferSHM`.
+	shm_type:      usize,
+	/// GPU buffers: the host's `EGLDisplay` and the `WPEDRMDevice` behind it
+	/// (kept for the process), as addresses; `None`: shared memory only.
+	gpu:           Option<(usize, usize)>,
+}
+
+/// The process's WPE Platform types and functions.
+static SHARED: OnceLock<Shared> = OnceLock::new();
+
+/// WPE Platform, set up: the host's display.
+pub struct Platform {
+	/// What the classes' functions reach.
+	shared:  &'static Shared,
+	/// The host's `WPEDisplay` (kept for the process).
+	display: *mut c_void,
+}
+
+impl Platform {
+	/// Registers the host's display and view types on WPE WebKit 2.54 or
+	/// later (whose class layouts they follow) and makes the display, on
+	/// the GPU behind the host's EGL display (`caps` and [`gpu_disabled`]
+	/// permitting) or for shared memory.
+	pub fn load(lib: Library, caps: Caps, new: ObjectNew, glib: &Glib) -> Result<Self, String> {
+		let version = Version::load(lib)?;
+		// SAFETY: plain getters.
+		let (major, minor) =
+			unsafe { ((version.webkit_get_major_version)(), (version.webkit_get_minor_version)()) };
+		if (major, minor) < (2, 54) {
+			return Err(format!(
+				"libWPEBackend-fdo-1.0.so.1 not found, which WPE WebKit {major}.{minor} needs (2.54 \
+				 and later run without it)"
+			));
+		}
+		let api = Api::load(lib)?;
+		let wanted = caps.dmabuf && !gpu_disabled();
+		let gpu = wanted
+			.then(|| egl::display(caps.display))
+			.flatten()
+			.and_then(|display| {
+				let nodes = egl::drm_nodes(caps.display)?;
+				let primary = nodes.primary.as_ref()?;
+				let render = nodes
+					.render
+					.as_ref()
+					.map_or(std::ptr::null(), |n| n.as_ptr());
+				// SAFETY: NUL-terminated paths (the render node may be null),
+				// copied.
+				let device = unsafe { (api.wpe_drm_device_new)(primary.as_ptr(), render) };
+				(!device.is_null()).then_some((display as usize, device as usize))
+			});
+		if wanted && gpu.is_none() {
+			tracing::warn!("WPE WebKit has no EGL device on the host's display, frames use shm");
+		}
+		// SAFETY: type getters.
+		let (display_parent, view_parent, toplevel_type, dmabuf_type, shm_type) = unsafe {
+			(
+				(api.wpe_display_get_type)(),
+				(api.wpe_view_get_type)(),
+				(api.wpe_toplevel_headless_get_type)(),
+				(api.wpe_buffer_dma_buf_get_type)(),
+				(api.wpe_buffer_shm_get_type)(),
+			)
+		};
+		let view_type =
+			register(&api, view_parent, c"StencilWPEView", size_of::<ViewClass>(), view_class_init)?;
+		let display_type = register(
+			&api,
+			display_parent,
+			c"StencilWPEDisplay",
+			size_of::<DisplayClass>(),
+			display_class_init,
+		)?;
+		SHARED
+			.set(Shared { api, new, view_type, toplevel_type, dmabuf_type, shm_type, gpu })
+			.map_err(|_| String::from("WPE Platform is already set up"))?;
+		let shared = SHARED.get().ok_or("WPE Platform is not set up")?;
+		// SAFETY: the display type registered above, without properties
+		// (the list NUL-terminated). The first display made is WPE's
+		// primary one, whose clipboard WebKit uses.
+		let display = unsafe { new(display_type, std::ptr::null::<c_char>()) };
+		if display.is_null() {
+			return Err(String::from("WPE Platform cannot make a display"));
+		}
+		let mut error = std::ptr::null_mut();
+		// SAFETY: a live display; `error` is filled on failure.
+		if unsafe { (shared.api.wpe_display_connect)(display, &mut error) } == 0 {
+			// SAFETY: the error WPE handed over.
+			return Err(unsafe { glib::take_error(glib, error, "WPE Platform cannot connect") });
+		}
+		// SAFETY: a live display.
+		unsafe {
+			(shared.api.wpe_display_set_available_input_devices)(display, MOUSE_AND_KEYBOARD);
+		}
+		tracing::debug!(
+			gpu = gpu.is_some(),
+			dmabuf = caps.dmabuf,
+			major,
+			minor,
+			"WPE Platform loaded"
+		);
+		Ok(Self { shared, display })
+	}
+
+	/// The host's `WPEDisplay`, which web views are made on.
+	pub const fn display(&self) -> *mut c_void {
+		self.display
+	}
+
+	/// Puts `text` (and `html`) on the display's clipboard, which WebKit's
+	/// `Paste` reads.
+	pub fn stage_paste(&self, glib: &Glib, text: &str, html: Option<&str>) {
+		let api = &self.shared.api;
+		let text = glib::c_string(text);
+		// SAFETY: a live display, whose clipboard lives with it; the content
+		// copies the text and references the bytes, both released here.
+		unsafe {
+			let content = (api.wpe_clipboard_content_new)();
+			(api.wpe_clipboard_content_set_text)(content, text.as_ptr());
+			if let Some(html) = html {
+				let bytes = (glib.api.g_bytes_new)(html.as_ptr().cast(), html.len());
+				(api.wpe_clipboard_content_set_bytes)(content, c"text/html".as_ptr(), bytes);
+				(glib.api.g_bytes_unref)(bytes);
+			}
+			(api.wpe_clipboard_set_content)((api.wpe_display_get_clipboard)(self.display), content);
+			(api.wpe_clipboard_content_unref)(content);
+		}
+	}
+
+	/// The surface of `web_view` (made on [`display`](Self::display)): its
+	/// view, whose frames go to `sink`, shown.
+	pub fn surface(
+		&self,
+		glib: &'static Glib,
+		web_view: *mut c_void,
+		sink: Sink,
+	) -> Result<Surface, String> {
+		let shared = self.shared;
+		// SAFETY: a live web view, which owns its view.
+		let view = unsafe { (shared.api.webkit_web_view_get_wpe_view)(web_view) };
+		if view.is_null() {
+			return Err(String::from("WPE WebKit made a web view without a WPE view"));
+		}
+		// SAFETY: a live view; this reference is the state's.
+		let view = unsafe { (glib.api.g_object_ref)(view) };
+		let state = Box::new(State {
+			shared,
+			glib,
+			view,
+			sink,
+			shown: Cell::new(std::ptr::null_mut()),
+			watched: RefCell::new(Vec::new()),
+		});
+		// SAFETY: a live view; the state stays at this address until its
+		// drop clears the data.
+		unsafe {
+			(shared.api.g_object_set_data)(
+				view,
+				STATE_KEY.as_ptr(),
+				std::ptr::from_ref(&*state).cast_mut().cast(),
+			);
+			(shared.api.wpe_view_map)(view);
+		}
+		Ok(Surface { state, scale: Cell::new(1.0), pointer: Cell::new(None), buttons: Cell::new(0) })
+	}
+}
+
+/// Registers type `name` deriving from `parent`, its class filled in by
+/// `class_init`, if the parent's class structure has (at least) the `needs`
+/// bytes the host writes into.
+fn register(
+	api: &Api,
+	parent: usize,
+	name: &CStr,
+	needs: usize,
+	class_init: ClassInit,
+) -> Result<usize, String> {
+	let mut query = TypeQuery {
+		type_id:       0,
+		type_name:     std::ptr::null(),
+		class_size:    0,
+		instance_size: 0,
+	};
+	// SAFETY: a registered type and a query to fill.
+	unsafe { (api.g_type_query)(parent, &mut query) };
+	let (Ok(class_size), Ok(instance_size)) =
+		(u16::try_from(query.class_size), u16::try_from(query.instance_size))
+	else {
+		return Err(format!("WPE Platform's classes are too large for {}", name.to_string_lossy()));
+	};
+	if query.type_id == 0 || usize::from(class_size) < needs {
+		return Err(format!(
+			"WPE Platform's classes differ from what {} expects",
+			name.to_string_lossy()
+		));
+	}
+	let info = TypeInfo {
+		class_size,
+		base_init: None,
+		base_finalize: None,
+		class_init: Some(class_init),
+		class_finalize: None,
+		class_data: std::ptr::null(),
+		instance_size,
+		n_preallocs: 0,
+		instance_init: None,
+		value_table: std::ptr::null(),
+	};
+	// SAFETY: a derivable parent, a NUL-terminated name and the info, which
+	// GLib copies.
+	let registered = unsafe { (api.g_type_register_static)(parent, name.as_ptr(), &info, 0) };
+	if registered == 0 {
+		return Err(format!("cannot register {}", name.to_string_lossy()));
+	}
+	Ok(registered)
+}
+
+/// Fills the display class in: connecting succeeds at once, views are the
+/// host's, toplevels headless; with GPU buffers, the host's EGL display and
+/// its device.
+unsafe extern "C" fn display_class_init(class: *mut c_void, _: *mut c_void) {
+	let gpu = SHARED.get().is_some_and(|shared| shared.gpu.is_some());
+	let class = class.cast::<DisplayClass>();
+	// SAFETY: the class structure GLib made at the parent's size, which
+	// `register` checked covers `DisplayClass`.
+	unsafe {
+		(*class).connect = Some(display_connect);
+		(*class).create_view = Some(display_create_view);
+		(*class).create_toplevel = Some(display_create_toplevel);
+		if gpu {
+			(*class).get_egl_display = Some(display_egl);
+			(*class).get_drm_device = Some(display_drm_device);
+		}
+	}
+}
+
+/// Fills the view class in: buffers go to the page's presenter.
+unsafe extern "C" fn view_class_init(class: *mut c_void, _: *mut c_void) {
+	// SAFETY: as above, for `ViewClass`.
+	unsafe { (*class.cast::<ViewClass>()).render_buffer = Some(view_render_buffer) };
+}
+
+/// The display has nothing to connect to.
+const unsafe extern "C" fn display_connect(_: *mut c_void, _: *mut *mut GError) -> c_int {
+	1
+}
+
+/// A new view of the host's type on `display`.
+unsafe extern "C" fn display_create_view(display: *mut c_void) -> *mut c_void {
+	let Some(shared) = SHARED.get() else {
+		return std::ptr::null_mut();
+	};
+	// SAFETY: the view type with its construct property, the list
+	// NUL-terminated.
+	unsafe {
+		(shared.new)(shared.view_type, c"display".as_ptr(), display, std::ptr::null::<c_char>())
+	}
+}
+
+/// A new headless toplevel on `display` (its size and state only).
+unsafe extern "C" fn display_create_toplevel(display: *mut c_void, _: c_uint) -> *mut c_void {
+	let Some(shared) = SHARED.get() else {
+		return std::ptr::null_mut();
+	};
+	// SAFETY: as above, for `WPEToplevelHeadless`.
+	unsafe {
+		(shared.new)(shared.toplevel_type, c"display".as_ptr(), display, std::ptr::null::<c_char>())
+	}
+}
+
+/// The host's EGL display (installed only with GPU buffers).
+unsafe extern "C" fn display_egl(_: *mut c_void, _: *mut *mut GError) -> *mut c_void {
+	SHARED
+		.get()
+		.and_then(|shared| shared.gpu)
+		.map_or(std::ptr::null_mut(), |(display, _)| display as *mut c_void)
+}
+
+/// The GPU behind the host's EGL display (installed only with GPU buffers;
+/// the display keeps it).
+unsafe extern "C" fn display_drm_device(_: *mut c_void) -> *mut c_void {
+	SHARED
+		.get()
+		.and_then(|shared| shared.gpu)
+		.map_or(std::ptr::null_mut(), |(_, device)| device as *mut c_void)
+}
+
+/// WebKit hands `view` a frame: it goes to the page's presenter, or, with
+/// the page gone, back at once.
+unsafe extern "C" fn view_render_buffer(
+	view: *mut c_void,
+	buffer: *mut c_void,
+	_: *const c_void,
+	_: c_uint,
+	_: *mut *mut GError,
+) -> c_int {
+	let Some(shared) = SHARED.get() else {
+		return 1;
+	};
+	// SAFETY: a live view; its data is its page's state, or null once the
+	// page is gone.
+	let state = unsafe { (shared.api.g_object_get_data)(view, STATE_KEY.as_ptr()) };
+	if state.is_null() {
+		// SAFETY: a live view and the buffer it was handed.
+		unsafe {
+			(shared.api.wpe_view_buffer_rendered)(view, buffer);
+			(shared.api.wpe_view_buffer_released)(view, buffer);
+		}
+	} else {
+		// SAFETY: the state `Platform::surface` set, alive until it clears
+		// the data.
+		unsafe { (*state.cast::<State>()).render(buffer) };
+	}
+	1
+}
+
+/// A watched GPU buffer was destroyed.
+unsafe extern "C" fn buffer_finalized(data: *mut c_void, buffer: *mut c_void) {
+	// SAFETY: the state that watched it, which stops watching before it
+	// goes.
+	let state = unsafe { &*data.cast::<State>() };
+	let key = buffer as usize;
+	state.watched.borrow_mut().retain(|&k| k != key);
+	(state.sink.gone)(key);
+}
+
+/// What a page's view reaches while it renders: the frame sink and the
+/// buffers handed over.
+struct State {
+	/// WPE Platform.
+	shared:  &'static Shared,
+	/// GLib.
+	glib:    &'static Glib,
+	/// The `WPEView` (a reference of its own).
+	view:    *mut c_void,
+	/// Where frames go.
+	sink:    Sink,
+	/// The buffer last handed to the presenter (a reference), until its
+	/// frame is on screen.
+	shown:   Cell<*mut c_void>,
+	/// GPU buffers handed over, watched (weak references) for their
+	/// destruction.
+	watched: RefCell<Vec<usize>>,
+}
+
+impl State {
+	/// Hands `buffer` to the presenter: a GPU buffer as is (released when
+	/// the presenter is done with it), shared memory copied and released at
+	/// once.
+	fn render(&self, buffer: *mut c_void) {
+		let api = &self.shared.api;
+		// SAFETY: a live buffer; the reference is dropped once its frame is
+		// done.
+		let previous = self
+			.shown
+			.replace(unsafe { (self.glib.api.g_object_ref)(buffer) });
+		if !previous.is_null() {
+			// SAFETY: the reference taken for the previous frame.
+			unsafe { self.glib.unref(previous) };
+		}
+		// SAFETY: a live buffer and the types it may be.
+		let (dmabuf, shm) = unsafe {
+			(
+				(api.g_type_check_instance_is_a)(buffer, self.shared.dmabuf_type) != 0,
+				(api.g_type_check_instance_is_a)(buffer, self.shared.shm_type) != 0,
+			)
+		};
+		let handed = if dmabuf {
+			self.dmabuf(buffer);
+			true
+		} else {
+			let copied = shm && self.shm(buffer);
+			if !shm {
+				static LOGGED: std::sync::atomic::AtomicBool =
+					std::sync::atomic::AtomicBool::new(false);
+				if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+					tracing::warn!("WPE WebKit rendered a buffer that is neither dmabuf nor shm");
+				}
+			}
+			// SAFETY: the live view and the buffer it was handed, copied (or
+			// not shown).
+			unsafe { (api.wpe_view_buffer_released)(self.view, buffer) };
+			copied
+		};
+		if !handed {
+			self.frame_done();
+		}
+	}
+
+	/// Hands GPU buffer `buffer` over, its destruction watched so the
+	/// presenter drops its own buffer.
+	fn dmabuf(&self, buffer: *mut c_void) {
+		let api = &self.shared.api;
+		let key = buffer as usize;
+		if !self.watched.borrow().contains(&key) {
+			// SAFETY: a live buffer; the state stops watching before it goes.
+			unsafe {
+				(api.g_object_weak_ref)(
+					buffer,
+					buffer_finalized,
+					std::ptr::from_ref(self).cast_mut().cast(),
+				);
+			}
+			self.watched.borrow_mut().push(key);
+		}
+		// SAFETY: a live `WPEBufferDMABuf` and its planes.
+		let frame = unsafe {
+			let modifier = (api.wpe_buffer_dma_buf_get_modifier)(buffer);
+			let planes = (0..(api.wpe_buffer_dma_buf_get_n_planes)(buffer).min(4))
+				.map(|i| Plane {
+					fd: (api.wpe_buffer_dma_buf_get_fd)(buffer, i),
+					offset: (api.wpe_buffer_dma_buf_get_offset)(buffer, i),
+					stride: (api.wpe_buffer_dma_buf_get_stride)(buffer, i),
+					modifier,
+				})
+				.collect();
+			Dmabuf {
+				key,
+				width: (api.wpe_buffer_get_width)(buffer).max(0) as u32,
+				height: (api.wpe_buffer_get_height)(buffer).max(0) as u32,
+				format: (api.wpe_buffer_dma_buf_get_format)(buffer),
+				planes,
+			}
+		};
+		(self.sink.frame)(Frame::Dmabuf(frame));
+	}
+
+	/// Copies shared-memory buffer `buffer` to the presenter; whether it
+	/// had pixels to copy.
+	fn shm(&self, buffer: *mut c_void) -> bool {
+		let api = &self.shared.api;
+		// SAFETY: a live `WPEBufferSHM`; its bytes live with it, and are read
+		// before it is released.
+		unsafe {
+			let bytes = (api.wpe_buffer_shm_get_data)(buffer);
+			if bytes.is_null() {
+				return false;
+			}
+			let mut size = 0;
+			let pixels = (api.g_bytes_get_data)(bytes, &mut size).cast::<u8>();
+			let width = (api.wpe_buffer_get_width)(buffer).max(0) as u32;
+			let height = (api.wpe_buffer_get_height)(buffer).max(0) as u32;
+			let stride = (api.wpe_buffer_shm_get_stride)(buffer);
+			let len = stride as usize * height as usize;
+			if pixels.is_null() || width == 0 || height == 0 || stride < width * 4 || size < len {
+				return false;
+			}
+			let data = std::slice::from_raw_parts(pixels, len);
+			// `WPE_PIXEL_FORMAT_ARGB8888`, the only one: premultiplied, blue
+			// first in memory.
+			(self.sink.frame)(Frame::Shm(Shm {
+				width,
+				height,
+				stride,
+				format: Format::Argb8888,
+				data,
+			}));
+		}
+		true
+	}
+
+	/// The last frame is on screen: WebKit may draw the next.
+	fn frame_done(&self) {
+		let buffer = self.shown.replace(std::ptr::null_mut());
+		if buffer.is_null() {
+			return;
+		}
+		// SAFETY: the live view and the buffer referenced since it was handed
+		// over, released here.
+		unsafe {
+			(self.shared.api.wpe_view_buffer_rendered)(self.view, buffer);
+			self.glib.unref(buffer);
+		}
+	}
+
+	/// Hands GPU buffer `key` back (one no longer watched is gone).
+	fn release(&self, key: usize) {
+		if self.watched.borrow().contains(&key) {
+			// SAFETY: the live view and a live buffer it was handed.
+			unsafe { (self.shared.api.wpe_view_buffer_released)(self.view, key as *mut c_void) };
+		}
+	}
+}
+
+impl Drop for State {
+	fn drop(&mut self) {
+		let api = &self.shared.api;
+		let data = std::ptr::from_mut(self).cast::<c_void>();
+		// SAFETY: the buffers still watched are alive (their destruction
+		// stops the watch); the view is alive through the state's reference,
+		// dropped last.
+		unsafe {
+			for key in self.watched.take() {
+				(api.g_object_weak_unref)(key as *mut c_void, buffer_finalized, data);
+			}
+			let shown = self.shown.replace(std::ptr::null_mut());
+			if !shown.is_null() {
+				self.glib.unref(shown);
+			}
+			(api.g_object_set_data)(self.view, STATE_KEY.as_ptr(), std::ptr::null_mut());
+			self.glib.unref(self.view);
+		}
+	}
+}
+
+/// One page's view.
+pub struct Surface {
+	/// What its view reaches (boxed: the view and its buffers point at it).
+	state:   Box<State>,
+	/// Device px per CSS px.
+	scale:   Cell<f64>,
+	/// The pointer's last position in CSS px, while over the page.
+	pointer: Cell<Option<(f64, f64)>>,
+	/// Buttons held (as [`Buttons`]).
+	buttons: Cell<Buttons>,
+}
+
+impl Surface {
+	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
+	pub fn resize(&self, width: u32, height: u32, scale: f64) {
+		let api = &self.state.shared.api;
+		let view = self.state.view;
+		let scale = if scale > 0.0 { scale } else { 1.0 };
+		self.scale.set(scale);
+		let size = |n: u32| c_int::try_from(n.max(1)).unwrap_or(c_int::MAX);
+		let (width, height) = (size(width), size(height));
+		// SAFETY: a live view and its toplevel, if any.
+		unsafe {
+			let toplevel = (api.wpe_view_get_toplevel)(view);
+			if !toplevel.is_null() {
+				(api.wpe_toplevel_scale_changed)(toplevel, scale);
+				(api.wpe_toplevel_resized)(toplevel, width, height);
+			}
+			(api.wpe_view_resized)(view, width, height);
+		}
+	}
+
+	/// Shows or hides the page.
+	pub fn set_visible(&self, visible: bool) {
+		let api = &self.state.shared.api;
+		// SAFETY: a live view.
+		unsafe { (api.wpe_view_set_visible)(self.state.view, c_int::from(visible)) };
+	}
+
+	/// Focuses or blurs the page.
+	pub fn set_focused(&self, focused: bool) {
+		let api = &self.state.shared.api;
+		// SAFETY: a live view.
+		unsafe {
+			if focused {
+				(api.wpe_view_focus_in)(self.state.view);
+			} else {
+				(api.wpe_view_focus_out)(self.state.view);
+			}
+		}
+	}
+
+	/// Feeds `input` (device px) to the page (CSS px).
+	pub fn input(&self, input: &Input) {
+		let api = &self.state.shared.api;
+		let view = self.state.view;
+		let scale = self.scale.get();
+		let time = (now() * 1000.0) as u64 as u32;
+		// SAFETY: every constructor takes the live view and plain values,
+		// and returns a new event, handed to the view and released below.
+		let event = unsafe {
+			match *input {
+				Input::Motion { x, y, buttons, held } => {
+					self.buttons.set(buttons);
+					let (x, y) = (x / scale, y / scale);
+					let (dx, dy) = self
+						.pointer
+						.replace(Some((x, y)))
+						.map_or((0.0, 0.0), |(px, py)| (x - px, y - py));
+					(api.wpe_event_pointer_move_new)(
+						event::POINTER_MOVE,
+						view,
+						SOURCE_MOUSE,
+						time,
+						modifiers(held, buttons),
+						x,
+						y,
+						dx,
+						dy,
+					)
+				},
+				Input::Button { x, y, button, pressed, buttons, clicks, held } => {
+					self.buttons.set(buttons);
+					let (x, y) = (x / scale, y / scale);
+					self.pointer.set(Some((x, y)));
+					let button = match button {
+						MouseButton::Left => 1,
+						MouseButton::Middle => 2,
+						MouseButton::Right => 3,
+						MouseButton::Back => 4,
+						MouseButton::Forward => 5,
+					};
+					(api.wpe_event_pointer_button_new)(
+						if pressed {
+							event::POINTER_DOWN
+						} else {
+							event::POINTER_UP
+						},
+						view,
+						SOURCE_MOUSE,
+						time,
+						modifiers(held, buttons),
+						button,
+						x,
+						y,
+						if pressed { clicks.max(1) } else { 0 },
+					)
+				},
+				Input::Leave => {
+					self.pointer.set(None);
+					(api.wpe_event_pointer_move_new)(
+						event::POINTER_LEAVE,
+						view,
+						SOURCE_MOUSE,
+						time,
+						0,
+						-1.0,
+						-1.0,
+						0.0,
+						0.0,
+					)
+				},
+				Input::Scroll { x, y, dx, dy, held } => {
+					// WebKit's wheel deltas point the other way (content
+					// moving), in CSS px over its multiplier.
+					let delta = |d: f64| -d / scale / SCROLL_MULTIPLIER;
+					(api.wpe_event_scroll_new)(
+						view,
+						SOURCE_MOUSE,
+						time,
+						modifiers(held, self.buttons.get()),
+						delta(dx),
+						delta(dy),
+						1,
+						0,
+						x / scale,
+						y / scale,
+					)
+				},
+				Input::Key { code, sym, pressed, held, .. } => (api.wpe_event_keyboard_new)(
+					if pressed {
+						event::KEY_DOWN
+					} else {
+						event::KEY_UP
+					},
+					view,
+					SOURCE_KEYBOARD,
+					time,
+					modifiers(held, 0),
+					code + 8,
+					sym,
+				),
+				Input::Touch { id, phase, x, y } => (api.wpe_event_touch_new)(
+					match phase {
+						TouchPhase::Down => event::TOUCH_DOWN,
+						TouchPhase::Motion => event::TOUCH_MOVE,
+						TouchPhase::Up => event::TOUCH_UP,
+					},
+					view,
+					SOURCE_TOUCHSCREEN,
+					time,
+					0,
+					id as u32,
+					x / scale,
+					y / scale,
+				),
+			}
+		};
+		if event.is_null() {
+			return;
+		}
+		// SAFETY: a live view and the new event, released after.
+		unsafe {
+			(api.wpe_view_event)(view, event);
+			(api.wpe_event_unref)(event);
+		}
+	}
+
+	/// The last frame is on screen.
+	pub fn frame_done(&self) {
+		self.state.frame_done();
+	}
+
+	/// Hands GPU buffer `key` back.
+	pub fn release(&self, key: usize) {
+		self.state.release(key);
+	}
+}
+
+/// `WPEModifiers` for `held` and `buttons`.
+const fn modifiers(held: Held, buttons: Buttons) -> c_uint {
+	let mut bits = 0;
+	if held.ctrl {
+		bits |= 1;
+	}
+	if held.shift {
+		bits |= 1 << 1;
+	}
+	if held.alt {
+		bits |= 1 << 2;
+	}
+	if held.meta {
+		bits |= 1 << 3;
+	}
+	// Left, middle, right, back, forward: `WPE_MODIFIER_POINTER_BUTTON1`
+	// to `5`.
+	if buttons & 1 != 0 {
+		bits |= 1 << 8;
+	}
+	if buttons & 4 != 0 {
+		bits |= 1 << 9;
+	}
+	if buttons & 2 != 0 {
+		bits |= 1 << 10;
+	}
+	if buttons & 8 != 0 {
+		bits |= 1 << 11;
+	}
+	if buttons & 16 != 0 {
+		bits |= 1 << 12;
+	}
+	bits
+}

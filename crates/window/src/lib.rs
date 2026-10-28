@@ -68,10 +68,12 @@
 //!   drawn by the system's browser engine; [`DocWindow`] keeps one native web
 //!   view per slot over the element's box (hidden while it is out of sight or
 //!   the app hides it for its overlays), loads, navigates, focuses and destroys
-//!   it, and delivers what the page reports to the element as `WebView`.
-//!   Headless there is no page: `ctl stats` lists the slots (`webviews`:
-//!   element, address, title, box), `tree` marks their elements (`web`), and
-//!   the scenario's `webview SELECTOR title|url|…` plays a page's reports.
+//!   it, and delivers what the page reports to the element as `WebView`. On
+//!   Linux, where the engines show none, it draws the context menu a page asks
+//!   for like the document's own and carries its rows out on the page. Headless
+//!   there is no page: `ctl stats` lists the slots (`webviews`: element,
+//!   address, title, box), `tree` marks their elements (`web`), and the
+//!   scenario's `webview SELECTOR title|url|…` plays a page's reports.
 //!   `stencil_kit::browser::BrowserView` is the browser component on top.
 //! - [`System`] is a document's system integration (Electron's `dialog`,
 //!   `shell`, `Notification`, clipboard writes, Dock / taskbar and window
@@ -215,6 +217,8 @@ mod help;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 mod menus;
+#[cfg(target_os = "linux")]
+mod page_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod pane;
 pub mod perf;

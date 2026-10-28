@@ -138,6 +138,14 @@ pub enum WebIn {
 	Still(platform::WebViewSnapshot),
 	/// To the app ([`Doc::web_report`](crate::Doc::web_report)).
 	Report(WebReport),
+	/// The page's context menu, for the window to draw (Linux).
+	Menu(
+		#[cfg_attr(
+			not(target_os = "linux"),
+			expect(dead_code, reason = "only Linux pages ask the app for their menu")
+		)]
+		platform::WebContextMenu,
+	),
 }
 
 /// Platform → document web view report.
@@ -154,6 +162,7 @@ pub fn web_event(event: platform::WebViewEvent) -> WebIn {
 		E::Snapshot(still) => return WebIn::Still(still),
 		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
 		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
+		E::ContextMenu(menu) => return WebIn::Menu(menu),
 	})
 }
 

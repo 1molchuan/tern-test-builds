@@ -415,8 +415,8 @@ pub use webcall::{
 	WebInput, WebPageEvent, WebScript, WebWorld,
 };
 pub use webview::{
-	WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId, WebViewLook,
-	WebViewSnapshot,
+	WebContextMenu, WebInspector, WebNav, WebStore, WebViewEvent, WebViewHole, WebViewId,
+	WebViewLook, WebViewSnapshot,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};

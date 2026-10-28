@@ -12,9 +12,9 @@ use super::{
 };
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, Notification,
-	OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame, TextInput, Tray,
-	WebNav, WebViewId, WindowOptions, menu,
+	DragData, DragOps, DropOp, EditCommand, Event, HostError, Image, KeepAwake, Menu, MessageBox,
+	Notification, OpenDialog, Point, Progress, Rect, SaveDialog, ShareData, Size, TextFieldFrame,
+	TextInput, Tray, WebNav, WebViewId, WindowOptions, menu,
 };
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
@@ -501,6 +501,14 @@ impl Host {
 		self.win.end_menu(chosen);
 	}
 
+	/// A context menu the app draws in its document shows (`true`) or no
+	/// longer does. While it shows it takes the keyboard and the pointer
+	/// from the web views, as a native menu's grab would: a press on a page
+	/// reaches the app (dismissing the menu), not the page.
+	pub fn set_drawn_menu(&mut self, shown: bool) {
+		self.win.webviews.set_menu_shown(shown);
+	}
+
 	/// No-op: Linux has no Dock.
 	pub const fn set_dock_menu(&mut self, _menu: Option<&Menu>) {}
 
@@ -799,6 +807,15 @@ impl Host {
 	/// Moves web view `id` through its history, reloads or stops it.
 	pub fn webview_go(&mut self, id: WebViewId, nav: WebNav) {
 		self.win.webviews.go(id, nav);
+	}
+
+	/// Carries Edit command `command` (Undo, Redo, Cut, Copy, Paste, Select
+	/// All) out in web view `id`'s page as its key would, through the
+	/// system clipboard: a row of the context menu the page asked for
+	/// ([`WebViewEvent::ContextMenu`](crate::WebViewEvent::ContextMenu)),
+	/// which the app draws.
+	pub fn webview_edit(&mut self, id: WebViewId, command: EditCommand) {
+		self.win.webviews.edit(&self.win, id, command);
 	}
 
 	/// Gives web view `id` the keyboard (`focus`) or hands it back to the

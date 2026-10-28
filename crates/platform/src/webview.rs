@@ -122,6 +122,33 @@ pub enum WebViewEvent {
 	},
 	/// What a driven page reported on its own ([`WebPageEvent`]).
 	Page(WebPageEvent),
+	/// The page asked for its context menu (a right-click, the Menu key),
+	/// for the app to show: on Linux, whose engines show none there (the
+	/// other hosts show the engine's own). Its rows act on the page through
+	/// the Linux host's `webview_edit`,
+	/// [`Host::webview_go`](crate::Host::webview_go) and the clipboard.
+	ContextMenu(WebContextMenu),
+}
+
+/// What is under the pointer where a page asked for its context menu
+/// ([`WebViewEvent::ContextMenu`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WebContextMenu {
+	/// Where it opens, in view points: the pointer, or the page's middle
+	/// when the pointer is elsewhere (the Menu key).
+	pub at:        crate::Point,
+	/// The address of the link there.
+	pub link:      Option<String>,
+	/// The address of the image there.
+	pub image:     Option<String>,
+	/// It is an editable field.
+	pub editable:  bool,
+	/// It is selected content.
+	pub selection: bool,
+	/// History can go back.
+	pub back:      bool,
+	/// History can go forward.
+	pub forward:   bool,
 }
 
 /// Where a page's Web Inspector is when it does not open in a window of its

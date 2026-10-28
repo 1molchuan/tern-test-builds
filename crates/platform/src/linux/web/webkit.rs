@@ -11,13 +11,13 @@
 //! `script-message-received` handlers have the same names in both
 //! libraries, so they join [`Api`] and [`View`] once for both engines.
 
-use std::ffi::{c_char, c_int, c_uint, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 
 use super::{
 	dl::api,
 	glib::{self, AsyncReady, GError, GList, Glib},
 };
-use crate::{WebNav, WebViewEvent};
+use crate::{WebContextMenu, WebNav, WebViewEvent};
 
 api! {
 	/// The `WebKitWebView` functions both engines export.
@@ -113,6 +113,9 @@ api! {
 		fn soup_cookie_set_same_site_policy(*mut c_void, c_uint);
 		fn webkit_website_data_manager_clear(*mut c_void, c_uint, i64, *mut c_void, AsyncReady, *mut c_void);
 		fn webkit_website_data_manager_clear_finish(*mut c_void, *mut c_void, *mut *mut GError) -> c_int;
+		fn webkit_hit_test_result_get_context(*mut c_void) -> c_uint;
+		fn webkit_hit_test_result_get_link_uri(*mut c_void) -> *const c_char;
+		fn webkit_hit_test_result_get_image_uri(*mut c_void) -> *const c_char;
 	}
 }
 
@@ -167,6 +170,14 @@ const CANCELED: c_int = 302;
 const EXCEEDED_MEMORY_LIMIT: c_uint = 1;
 /// `WEBKIT_WEB_PROCESS_TERMINATED_BY_API`.
 const TERMINATED_BY_API: c_uint = 2;
+/// `WEBKIT_HIT_TEST_RESULT_CONTEXT_LINK`.
+const HIT_LINK: c_uint = 1 << 2;
+/// `WEBKIT_HIT_TEST_RESULT_CONTEXT_IMAGE`.
+const HIT_IMAGE: c_uint = 1 << 3;
+/// `WEBKIT_HIT_TEST_RESULT_CONTEXT_EDITABLE`.
+const HIT_EDITABLE: c_uint = 1 << 5;
+/// `WEBKIT_HIT_TEST_RESULT_CONTEXT_SELECTION`.
+const HIT_SELECTION: c_uint = 1 << 7;
 
 /// Answers, within [`COPY_WAIT_MS`], the plain text the page's next copy
 /// or cut puts on its clipboard: what a handler that took it over set, else
@@ -203,6 +214,40 @@ return await new Promise((done) => {
 /// go through an input method first.
 const COPY_WAIT_MS: u32 = 1000;
 
+/// Pastes `text`, `html` and `png` (a PNG image in base64; an empty string
+/// stands for none) as a paste does: a `paste` event carrying them as its
+/// `clipboardData` at the focused element of the focused (same-origin)
+/// frame, or at the selection in an editable host, else at the body; unless
+/// a handler prevents it, the text goes in as typed (`insertText`, as
+/// WebKit's own default inserts it). Answers `pasted`, or `frame` when the
+/// focus is in a frame of another origin, which the script cannot reach.
+const PASTE: &str = r"let d = document;
+while (d.activeElement && d.activeElement.contentDocument) d = d.activeElement.contentDocument;
+let t = d.activeElement;
+if (t && ['IFRAME', 'FRAME', 'OBJECT'].includes(t.tagName)) return 'frame';
+while (t && t.shadowRoot && t.shadowRoot.activeElement) t = t.shadowRoot.activeElement;
+if (t === d.body || t === d.documentElement) t = null;
+const s = d.getSelection();
+if ((!t || t.isContentEditable) && s && s.rangeCount) {
+	const n = s.getRangeAt(0).startContainer;
+	const e = n.nodeType === 1 ? n : n.parentElement;
+	if (e && (!t || t.contains(e))) t = e;
+}
+t = t || d.body || d.documentElement;
+const w = d.defaultView || window;
+const data = new w.DataTransfer();
+if (text) data.setData('text/plain', text);
+if (html) data.setData('text/html', html);
+if (png) {
+	const b = w.atob(png);
+	const bytes = new Uint8Array(b.length);
+	for (let i = 0; i < b.length; i++) bytes[i] = b.charCodeAt(i);
+	data.items.add(new w.File([bytes], 'image.png', { type: 'image/png' }));
+}
+const e = new w.ClipboardEvent('paste', { bubbles: true, cancelable: true, composed: true, clipboardData: data });
+if (t.dispatchEvent(e) && text) d.execCommand('insertText', false, text);
+return 'pasted';";
+
 /// Where a view's page reports go.
 pub type Report = Box<dyn Fn(WebViewEvent)>;
 
@@ -218,7 +263,8 @@ struct Hooks {
 
 /// One `WebKitWebView` (a reference the wrapper owns) and the handlers
 /// reporting its title, address, loading, failures, history, new-window
-/// requests (which open nothing here) and the death of its web process.
+/// requests (which open nothing here), context menu requests (which show
+/// nothing here: the app draws the menu) and the death of its web process.
 pub struct View {
 	/// The engine's functions.
 	api:   &'static Api,
@@ -234,7 +280,9 @@ pub struct View {
 
 impl View {
 	/// Wraps `raw` (a reference the caller hands over) and reports what its
-	/// page does through `report`.
+	/// page does through `report`. `gdk_event`: its `context-menu` signal
+	/// passes a `GdkEvent` before the hit test result (WebKitGTK 4.1; WPE
+	/// WebKit 2.0's passes none).
 	///
 	/// # Safety
 	/// `raw` is a live `WebKitWebView` of the engine `api` was loaded from.
@@ -243,6 +291,7 @@ impl View {
 		glib: &'static Glib,
 		raw: *mut c_void,
 		report: Report,
+		gdk_event: bool,
 	) -> Self {
 		let hooks = Box::into_raw(Box::new(Hooks { api, view: raw, report }));
 		let data = hooks.cast::<c_void>();
@@ -266,6 +315,16 @@ impl View {
 			let terminated: glib::Callback =
 				std::mem::transmute(on_terminated as unsafe extern "C" fn(_, _, _));
 			glib.connect(raw, c"web-process-terminated", terminated, data, None);
+			let context_menu: glib::Callback = if gdk_event {
+				std::mem::transmute::<unsafe extern "C" fn(_, _, _, _, _) -> _, glib::Callback>(
+					on_context_menu_gdk,
+				)
+			} else {
+				std::mem::transmute::<unsafe extern "C" fn(_, _, _, _) -> _, glib::Callback>(
+					on_context_menu,
+				)
+			};
+			glib.connect(raw, c"context-menu", context_menu, data, None);
 		}
 		// SAFETY: a live view owns its list.
 		let list = unsafe { (api.webkit_web_view_get_back_forward_list)(raw) };
@@ -304,41 +363,72 @@ impl View {
 		unsafe { call(self.raw) };
 	}
 
-	/// Inserts `text` where the page edits, as if typed (WebKit's
-	/// `InsertText`), without the engine's clipboard.
-	pub fn insert_text(&self, text: &str) {
-		let text = glib::c_string(text);
-		// SAFETY: a live view; WebKit copies the command and text.
-		unsafe {
-			(self
-				.api
-				.webkit_web_view_execute_editing_command_with_argument)(
-				self.raw,
-				c"InsertText".as_ptr(),
-				text.as_ptr(),
-			);
-		}
+	/// Runs WebKit editing command `command` (`PasteAsPlainText`…).
+	pub fn edit(&self, command: &CStr) {
+		// SAFETY: a live view and a NUL-terminated command.
+		unsafe { (self.api.webkit_web_view_execute_editing_command)(self.raw, command.as_ptr()) };
+	}
+
+	/// Pastes `text`, `html` and PNG image `png` into the page through a
+	/// `paste` event of its own ([`PASTE`]), without the engine's clipboard:
+	/// its handlers read them from the event's `clipboardData`, and unless
+	/// one prevents it the text is inserted. A page focused in a frame the
+	/// script cannot reach (or whose script fails) gets the text inserted
+	/// without the event.
+	pub fn paste(&self, text: &str, html: Option<&str>, png: Option<&[u8]>) {
+		let png = png.map_or_default(base64);
+		let arguments =
+			[(c"text", text), (c"html", html.unwrap_or_default()), (c"png", png.as_str())];
+		let api = self.api;
+		let typed = (!text.is_empty()).then(|| glib::c_string(text));
+		self.call(PASTE, &arguments, move |view, answer| {
+			match answer {
+				Ok(Some(answer)) if answer == "pasted" => return,
+				Ok(_) => tracing::debug!("paste in a frame of another origin typed instead"),
+				Err(why) => tracing::debug!(error = %why, "paste event failed, typed instead"),
+			}
+			if let Some(text) = typed {
+				// SAFETY: the call's view, alive while its result is read.
+				unsafe { insert_text(api, view, &text) };
+			}
+		});
 	}
 
 	/// Calls `then` with the plain text the page's next copy or cut (within
 	/// a second) puts on the engine's clipboard, `None` without one
 	/// ([`WATCH_COPY`]). Ask before the key that copies goes in.
 	pub fn watch_copy(&self, then: impl FnOnce(Option<String>) + 'static) {
+		let body = WATCH_COPY.replace("__WAIT__", &COPY_WAIT_MS.to_string());
+		self.call(&body, &[], move |_, answer| {
+			then(answer.unwrap_or_else(|why| {
+				tracing::debug!(error = %why, "cannot read a page's copy");
+				None
+			}));
+		});
+	}
+
+	/// Runs `body` in the page's main world with string `arguments` (its
+	/// variables), then calls `then` with the view and the string the
+	/// script answers (`None` for another value), or why it failed.
+	fn call(
+		&self,
+		body: &str,
+		arguments: &[(&CStr, &str)],
+		then: impl FnOnce(*mut c_void, Result<Option<String>, String>) + 'static,
+	) {
 		let (api, glib) = (self.api, self.glib);
 		let (callback, data) = glib::ready(move |view, result| {
 			let mut error: *mut GError = std::ptr::null_mut();
 			// SAFETY: the call's view and result; the value and error are
 			// ours to release.
-			let text = unsafe {
+			let answer = unsafe {
 				let value = (api.webkit_web_view_call_async_javascript_function_finish)(
 					view,
 					result,
 					&raw mut error,
 				);
 				if value.is_null() {
-					let why = glib::take_error(glib, error, "the script failed");
-					tracing::debug!(error = %why, "cannot read a page's copy");
-					None
+					Err(glib::take_error(glib, error, "the script failed"))
 				} else {
 					let text = if (api.jsc_value_is_string)(value) != 0 {
 						glib::take_text(glib, (api.jsc_value_to_string)(value))
@@ -346,19 +436,28 @@ impl View {
 						None
 					};
 					glib.unref(value);
-					text
+					Ok(text)
 				}
 			};
-			then(text);
+			then(view, answer);
 		});
-		let body = glib::c_string(&WATCH_COPY.replace("__WAIT__", &COPY_WAIT_MS.to_string()));
+		let body = glib::c_string(body);
 		let g = &glib.api;
-		// SAFETY: a live view; the (empty) arguments dictionary is built,
+		// SAFETY: a live view; the arguments dictionary is built (WebKit
+		// copies the keys; each value is floating, taken by the dictionary),
 		// sunk, read during the call and released; WebKit calls `callback`
 		// once.
 		unsafe {
 			// WPE WebKit runs nothing with null arguments.
 			let dict = (g.g_variant_dict_new)(std::ptr::null_mut());
+			for (key, value) in arguments {
+				let value = glib::c_string(value);
+				(g.g_variant_dict_insert_value)(
+					dict,
+					key.as_ptr(),
+					(g.g_variant_new_string)(value.as_ptr()),
+				);
+			}
 			let arguments = (g.g_variant_ref_sink)((g.g_variant_dict_end)(dict));
 			(g.g_variant_dict_unref)(dict);
 			(api.webkit_web_view_call_async_javascript_function)(
@@ -390,6 +489,41 @@ impl Drop for View {
 			self.glib.unref(self.raw);
 		}
 	}
+}
+
+/// Inserts `text` where `view`'s page edits, as if typed (WebKit's
+/// `InsertText`).
+///
+/// # Safety
+/// `view` is a live `WebKitWebView` of the engine `api` was loaded from.
+unsafe fn insert_text(api: &Api, view: *mut c_void, text: &CStr) {
+	// SAFETY: per the caller; WebKit copies the command and text.
+	unsafe {
+		(api.webkit_web_view_execute_editing_command_with_argument)(
+			view,
+			c"InsertText".as_ptr(),
+			text.as_ptr(),
+		);
+	}
+}
+
+/// `bytes` in base64 with padding (what a script's `atob` reads).
+fn base64(bytes: &[u8]) -> String {
+	/// The digits.
+	const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+	for chunk in bytes.chunks(3) {
+		let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or_default());
+		let group = (byte(0) << 16) | (byte(1) << 8) | byte(2);
+		for digit in 0..4 {
+			if digit <= chunk.len() {
+				out.push(char::from(DIGITS[((group >> (18 - 6 * digit)) & 63) as usize]));
+			} else {
+				out.push('=');
+			}
+		}
+	}
+	out
 }
 
 impl Hooks {
@@ -501,6 +635,60 @@ unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mu
 	(hooks.report)(WebViewEvent::Failed(String::from(message)));
 }
 
+/// `context-menu` (WPE WebKit 2.0): the page asked for its context menu.
+/// The engine's own never shows (WebKitGTK cannot pop one up from an
+/// offscreen window, WPE WebKit has none to show): what is under the
+/// pointer is reported for the app to draw one
+/// ([`WebViewEvent::ContextMenu`], placed by the window).
+unsafe extern "C" fn on_context_menu(
+	view: *mut c_void,
+	_menu: *mut c_void,
+	hit: *mut c_void,
+	data: *mut c_void,
+) -> c_int {
+	// SAFETY: GObject passes the live view, its hit test result (alive for
+	// the emission) and the data connected with the handler.
+	unsafe {
+		let hooks = &*data.cast::<Hooks>();
+		let api = hooks.api;
+		let context = if hit.is_null() {
+			0
+		} else {
+			(api.webkit_hit_test_result_get_context)(hit)
+		};
+		let uri = |flag: c_uint, get: unsafe extern "C" fn(*mut c_void) -> *const c_char| {
+			if context & flag == 0 {
+				return None;
+			}
+			glib::text(get(hit)).filter(|uri| !uri.is_empty())
+		};
+		tracing::debug!(context, "page context menu asked for");
+		(hooks.report)(WebViewEvent::ContextMenu(WebContextMenu {
+			at:        crate::Point::default(),
+			link:      uri(HIT_LINK, api.webkit_hit_test_result_get_link_uri),
+			image:     uri(HIT_IMAGE, api.webkit_hit_test_result_get_image_uri),
+			editable:  context & HIT_EDITABLE != 0,
+			selection: context & HIT_SELECTION != 0,
+			back:      (api.webkit_web_view_can_go_back)(view) != 0,
+			forward:   (api.webkit_web_view_can_go_forward)(view) != 0,
+		}));
+	}
+	1
+}
+
+/// `context-menu` (WebKitGTK 4.1, whose signal passes the `GdkEvent` that
+/// asked for it): [`on_context_menu`].
+unsafe extern "C" fn on_context_menu_gdk(
+	view: *mut c_void,
+	menu: *mut c_void,
+	_event: *mut c_void,
+	hit: *mut c_void,
+	data: *mut c_void,
+) -> c_int {
+	// SAFETY: as GObject passes them to the handler.
+	unsafe { on_context_menu(view, menu, hit, data) }
+}
+
 /// `decide-policy`: a new-window request is reported and ignored.
 unsafe extern "C" fn on_decide_policy(
 	_view: *mut c_void,
@@ -547,5 +735,20 @@ unsafe extern "C" fn on_history(
 	unsafe {
 		let hooks = &*data.cast::<Hooks>();
 		(hooks.report)(hooks.history(hooks.view));
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::base64;
+
+	#[test]
+	fn base64_pads_like_atob_reads() {
+		assert_eq!(base64(b""), "");
+		assert_eq!(base64(b"f"), "Zg==");
+		assert_eq!(base64(b"fo"), "Zm8=");
+		assert_eq!(base64(b"foo"), "Zm9v");
+		assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+		assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
 	}
 }

@@ -270,10 +270,10 @@ impl Engine {
 				tracing::warn!(error = %wpe, "WPE WebKit is unavailable, trying WebKitGTK");
 				gtk().map_err(|gtk| {
 					format!(
-						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit with \
-						 wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1), \
-						 or webkit2gtk-4.1 (Debian, Ubuntu: libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) \
-						 [WPE: {wpe}; GTK: {gtk}]"
+						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit 2.54 or later, \
+						 or an older wpewebkit with wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 \
+						 libwpebackend-fdo-1.0-1), or webkit2gtk-4.1 (Debian, Ubuntu: \
+						 libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) [WPE: {wpe}; GTK: {gtk}]"
 					)
 				})
 			}),

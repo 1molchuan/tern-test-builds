@@ -27,6 +27,8 @@ use crate::drawn_menu::{DrawnMenu, Route};
 use crate::live::Live;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
+#[cfg(target_os = "linux")]
+use crate::page_menu::{PageAction, PageMenu};
 use crate::{
 	Doc, HostSync, SystemEvent, WebReport, clear_color,
 	convert::{self, host_drop_op},
@@ -189,6 +191,14 @@ pub struct DocWindow<D: Doc> {
 	/// The context menu drawn in the document (Linux has no native ones).
 	#[cfg(any(target_os = "linux", target_os = "android"))]
 	drawn:                  DrawnMenu,
+	/// The context menu a page asked for, until [`Self::sync_drawn_menu`]
+	/// shows it (Linux).
+	#[cfg(target_os = "linux")]
+	page_menu_asked:        Option<PageMenu>,
+	/// The page's context menu [`Self::drawn`] shows, when it shows one
+	/// rather than the document's: its row goes to the page.
+	#[cfg(target_os = "linux")]
+	page_menu:              Option<PageMenu>,
 }
 
 thread_local! {
@@ -524,6 +534,10 @@ impl<D: Doc> DocWindow<D> {
 			spelling: crate::spelling::WindowSpelling::default(),
 			#[cfg(any(target_os = "linux", target_os = "android"))]
 			drawn: DrawnMenu::default(),
+			#[cfg(target_os = "linux")]
+			page_menu_asked: None,
+			#[cfg(target_os = "linux")]
+			page_menu: None,
 		}
 	}
 
@@ -710,19 +724,36 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
-	/// Ends the drawn context menu that closed itself (its choice and
-	/// `MenuClosed` come from the host), then shows or closes the one the
-	/// document asks for, taking the request from [`crate::Menus::push`].
+	/// Ends the drawn context menu that closed itself
+	/// ([`Self::drawn_menu_ended`]), shows the one a page asked for (Linux),
+	/// then shows or closes the one the document asks for, taking the
+	/// request from [`crate::Menus::push`].
 	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn sync_drawn_menu(&mut self, host: &mut Host) {
 		if let Some(ended) = self.drawn.ended(self.doc.ui()) {
+			#[cfg(target_os = "linux")]
+			self.drawn_menu_ended(host, ended.chosen);
+			#[cfg(target_os = "android")]
 			host.end_drawn_menu(ended.chosen);
+		}
+		#[cfg(target_os = "linux")]
+		if let Some(page) = self.page_menu_asked.take() {
+			let rows = menu::resolve(&page.menu(), Target::Linux, &self.title);
+			let at = [page.what.at.x as f32, page.what.at.y as f32];
+			self.end_drawn_menu(host);
+			self.drawn.open(self.doc.ui(), rows, at);
+			self.page_menu = Some(page);
+			host.set_drawn_menu(true);
+			host.request_frame();
 		}
 		let Some(menus) = self.doc.menus() else {
 			return;
 		};
 		let open = match menus.take_request() {
 			None => return,
+			// The document's menu is not the one showing.
+			#[cfg(target_os = "linux")]
+			Some(Request::Close) if self.page_menu.is_some() => return,
 			Some(Request::Close) => None,
 			Some(Request::Open(popup)) => {
 				Some((menu::resolve(&popup.menu, Target::Linux, &self.title), popup.at))
@@ -731,16 +762,71 @@ impl<D: Doc> DocWindow<D> {
 		self.end_drawn_menu(host);
 		if let Some((rows, at)) = open {
 			self.drawn.open(self.doc.ui(), rows, at);
+			#[cfg(target_os = "linux")]
+			host.set_drawn_menu(true);
 		}
 		host.request_frame();
 	}
 
 	/// Removes the drawn context menu, if one shows, and ends it without a
-	/// choice: `MenuClosed` follows from the host.
+	/// choice: `MenuClosed` follows from the host (on Linux, for the
+	/// document's menu: [`Self::drawn_menu_ended`]).
 	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn end_drawn_menu(&mut self, host: &mut Host) {
 		if self.drawn.close(self.doc.ui()) {
+			#[cfg(target_os = "linux")]
+			self.drawn_menu_ended(host, None);
+			#[cfg(target_os = "android")]
 			host.end_drawn_menu(None);
+		}
+	}
+
+	/// The drawn context menu ended, with row `chosen` or none: the pages
+	/// take input again, and a page's row is carried out on the page
+	/// ([`Self::run_page_menu`]); the document's menu ends through the
+	/// host, whose `MenuClosed` (and the row's action) follows.
+	#[cfg(target_os = "linux")]
+	fn drawn_menu_ended(&mut self, host: &mut Host, chosen: Option<menu::Command>) {
+		host.set_drawn_menu(false);
+		if let Some(page) = self.page_menu.take() {
+			if let Some(chosen) = chosen {
+				self.run_page_menu(host, &page, &chosen);
+			}
+			return;
+		}
+		host.end_drawn_menu(chosen);
+	}
+
+	/// Carries row `chosen` of the context menu `page` asked for out on its
+	/// page: an Edit command as its key would, history, loading the link,
+	/// opening it as the page's new window would (to the element, like a
+	/// `target="_blank"` link), the clipboard or the Web Inspector.
+	#[cfg(target_os = "linux")]
+	fn run_page_menu(&mut self, host: &mut Host, page: &PageMenu, chosen: &menu::Command) {
+		let Some(action) = page.action(chosen) else {
+			return;
+		};
+		let id = page.view;
+		tracing::debug!(id = id.0, "page context menu row chosen");
+		match action {
+			PageAction::Edit(command) => host.webview_edit(id, command),
+			PageAction::Go(nav) => host.webview_go(id, nav),
+			PageAction::Load(url) => host.webview_navigate(id, &url),
+			PageAction::Copy(url) => host.set_clipboard_text(&url),
+			PageAction::NewWindow(url) => {
+				if let Some(node) = self.webviews.node(id) {
+					let event = stencil_ui::WebEvent::NewWindow(url);
+					Ui::web_event(&mut self.doc, D::ui, node, event);
+				}
+			},
+			PageAction::Inspect => {
+				if let Some(node) = self.webviews.node(id)
+					&& let Some(inspector) = host.inspect_webview(id)
+				{
+					let event = stencil_ui::WebEvent::Inspector(convert::web_inspector(inspector));
+					Ui::web_event(&mut self.doc, D::ui, node, event);
+				}
+			},
 		}
 	}
 
@@ -890,6 +976,15 @@ impl<D: Doc> DocWindow<D> {
 				self.web_report(node, report);
 				return true;
 			},
+			// Shown by the sync that follows ([`Self::sync_drawn_menu`]).
+			#[cfg(target_os = "linux")]
+			convert::WebIn::Menu(what) => {
+				self.page_menu_asked = Some(PageMenu { view: id, what });
+				return true;
+			},
+			// Only Linux pages ask: the other hosts show the engine's menu.
+			#[cfg(not(target_os = "linux"))]
+			convert::WebIn::Menu(_) => return false,
 			convert::WebIn::Still(still) => {
 				let size = [still.width, still.height];
 				let key = self.doc.ui().add_image(stencil_ui::gfx::ImageData {

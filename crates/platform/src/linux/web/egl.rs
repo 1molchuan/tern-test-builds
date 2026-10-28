@@ -12,11 +12,12 @@
 //! Xvfb, a remote server, or EGL without the XCB platform), Mesa's
 //! surfaceless platform on a render node (`EGL_MESA_platform_surfaceless`).
 //! Neither imports GPU buffers on a software-only system, and WPE WebKit
-//! then draws into shared memory.
+//! then draws into shared memory. WPE Platform (WPE WebKit 2.54 and later)
+//! also takes the display's GPU ([`drm_nodes`]) to allocate the buffers on.
 
 use std::{
 	cell::OnceCell,
-	ffi::{CStr, c_char, c_void},
+	ffi::{CStr, CString, c_char, c_void},
 };
 
 use super::{
@@ -70,6 +71,10 @@ type CreateImage =
 type DestroyImage = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u32;
 /// `glEGLImageTargetTexture2DOES`.
 type ImageTarget = unsafe extern "C" fn(u32, *mut c_void);
+/// `eglQueryDisplayAttribEXT`.
+type QueryDisplayAttrib = unsafe extern "C" fn(*mut c_void, Int, *mut isize) -> u32;
+/// `eglQueryDeviceStringEXT`.
+type QueryDeviceString = unsafe extern "C" fn(*mut c_void, Int) -> *const c_char;
 
 /// `EGL_PLATFORM_WAYLAND_KHR`.
 const PLATFORM_WAYLAND: u32 = 0x31d8;
@@ -81,6 +86,12 @@ const PLATFORM_XCB_SCREEN: Int = 0x31de;
 const PLATFORM_SURFACELESS: u32 = 0x31dd;
 /// `EGL_EXTENSIONS`.
 const EXTENSIONS: Int = 0x3055;
+/// `EGL_DEVICE_EXT`.
+const DEVICE: Int = 0x322c;
+/// `EGL_DRM_DEVICE_FILE_EXT`.
+const DRM_DEVICE_FILE: Int = 0x3233;
+/// `EGL_DRM_RENDER_NODE_FILE_EXT`.
+const DRM_RENDER_NODE_FILE: Int = 0x3377;
 /// `EGL_OPENGL_ES_API`.
 const OPENGL_ES_API: u32 = 0x30a0;
 /// `EGL_CONTEXT_CLIENT_VERSION`.
@@ -164,6 +175,82 @@ pub fn display(display: Display) -> Option<*mut c_void> {
 			.as_ref()
 			.map(|s| s.display)
 	})
+}
+
+/// The DRM device files of a GPU.
+pub struct DrmNodes {
+	/// Its primary node (`/dev/dri/cardN`).
+	pub primary: Option<CString>,
+	/// Its render node (`/dev/dri/renderDN`).
+	pub render:  Option<CString>,
+}
+
+/// The DRM nodes of the GPU behind [`display`]'s EGL display, as
+/// `EGL_EXT_device_drm` and `EGL_EXT_device_drm_render_node` report them;
+/// `None` without that display, without `EGL_EXT_device_query`, or for a
+/// device with neither node (software rendering).
+pub fn drm_nodes(display: Display) -> Option<DrmNodes> {
+	STATE.with(|cell| {
+		let state = cell.get_or_init(|| open(display)).as_ref()?;
+		let egl = &state.egl;
+		let proc = |name: &CStr| {
+			// SAFETY: a NUL-terminated name.
+			let f = unsafe { (egl.eglGetProcAddress)(name.as_ptr()) };
+			(!f.is_null()).then_some(f)
+		};
+		let (Some(query_display), Some(query_device)) =
+			(proc(c"eglQueryDisplayAttribEXT"), proc(c"eglQueryDeviceStringEXT"))
+		else {
+			tracing::debug!("EGL cannot name its device (no EGL_EXT_device_query)");
+			return None;
+		};
+		// SAFETY: functions `eglGetProcAddress` returned for these names.
+		let (query_display, query_device) = unsafe {
+			(
+				std::mem::transmute::<*mut c_void, QueryDisplayAttrib>(query_display),
+				std::mem::transmute::<*mut c_void, QueryDeviceString>(query_device),
+			)
+		};
+		let mut device: isize = 0;
+		// SAFETY: an initialized display and an `EGLAttrib` to fill.
+		if unsafe { query_display(state.display, DEVICE, &mut device) } == 0 || device == 0 {
+			tracing::debug!("EGL has no device for its display");
+			return None;
+		}
+		let device = device as *mut c_void;
+		let node = |name: Int| {
+			// SAFETY: the display's device; the string, when there is one,
+			// is NUL-terminated and copied before the next EGL call.
+			let file = unsafe { query_device(device, name) };
+			// SAFETY: as above, not null.
+			(!file.is_null()).then(|| unsafe { CStr::from_ptr(file) }.to_owned())
+		};
+		let render = node(DRM_RENDER_NODE_FILE);
+		let primary = node(DRM_DEVICE_FILE).or_else(|| render.as_deref().and_then(primary_of));
+		let nodes = DrmNodes { primary, render };
+		tracing::debug!(primary = ?nodes.primary, render = ?nodes.render, "EGL device nodes");
+		(nodes.primary.is_some() || nodes.render.is_some()).then_some(nodes)
+	})
+}
+
+/// The primary node of the GPU whose render node is `render`
+/// (`/dev/dri/renderD128` → `/dev/dri/card0`), from sysfs.
+fn primary_of(render: &CStr) -> Option<CString> {
+	let name = std::path::Path::new(render.to_str().ok()?).file_name()?;
+	let dir = std::path::Path::new("/sys/class/drm")
+		.join(name)
+		.join("device/drm");
+	std::fs::read_dir(dir)
+		.ok()?
+		.filter_map(Result::ok)
+		.map(|entry| entry.file_name())
+		.find(|card| {
+			card
+				.to_str()
+				.and_then(|c| c.strip_prefix("card"))
+				.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+		})
+		.and_then(|card| CString::new(format!("/dev/dri/{}", card.to_string_lossy())).ok())
 }
 
 /// Opens EGL on `display`'s server.

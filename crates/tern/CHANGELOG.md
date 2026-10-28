@@ -90,6 +90,10 @@ versions (`src/changelog.rs`).
 #### Linux
 
 - Text expanders such as espanso, and `xdotool type --window`, type into Tern on X11 instead of their keys being dropped
+- Browser blocks run on WPE WebKit 2.54 and later as Arch ships it (without wpebackend-fdo) instead of falling back to WebKitGTK without audio or video
+- Pasting with Ctrl+V in a browser block gives the page a real paste, so editors and image uploads that handle pasting themselves get the copied text, formatting or image, and Ctrl+Shift+V pastes plain text instead of nothing
+- Right-clicking a page in a browser block opens its context menu: Cut, Copy, Paste and Select All in text fields, Copy for selected text, Open or Copy Link, Back, Forward, Reload and Inspect Element
+- Drop-down lists in browser blocks on WebKitGTK open and show their choices, to pick with a click or the keyboard
 
 ## 0.9.7
 

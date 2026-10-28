@@ -884,7 +884,7 @@ impl Win {
 			seat.repeat.set(None);
 		}
 		let mods = held.modifiers(Keymap::Pc);
-		if self.webviews.focused().is_some() && self.key_to_page(code, down, key, held) {
+		if self.webviews.keyed() && self.key_to_page(code, down, key, held) {
 			return;
 		}
 		let at = super::keyboard::virtual_key(code);
@@ -902,7 +902,7 @@ impl Win {
 		// Chords by their US keys on non-Latin layouts (Ctrl+С copies).
 		let chord = vk::latin_key(key, at);
 		let accelerated = find_accelerator(&self.menu.borrow(), chord, mods, Keymap::Pc).cloned();
-		let page = self.webviews.focused().is_some();
+		let page = self.webviews.keyed();
 		// A focused page edits its own text: the Edit menu's roles reach it
 		// as their keys, like the first responder on macOS.
 		let edits_page = page

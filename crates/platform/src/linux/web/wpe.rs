@@ -1,10 +1,12 @@
-//! WPE WebKit through libwpe and WPEBackend-fdo's exportable view backend:
-//! the web process draws into buffers the backend's nested compositor hands
-//! over (GPU buffers when EGL on the host's display server imports
-//! `linux-dmabuf` and the presenter takes them — the compositor's
-//! `zwp_linux_dmabuf_v1` on Wayland, reading them back on X11 — else shared
-//! memory, which the web process then fills with software GL); input goes in
-//! through libwpe's events. Each persistent store is a
+//! WPE WebKit through libwpe and WPEBackend-fdo's exportable view backend
+//! where both are installed (WPE WebKit's legacy API), else through WPE
+//! Platform (2.54 and later, [`super::wpe_platform`]): the web process
+//! draws into buffers the backend's nested compositor hands over (GPU
+//! buffers when EGL on the host's display server imports `linux-dmabuf` and
+//! the presenter takes them — the compositor's `zwp_linux_dmabuf_v1` on
+//! Wayland, reading them back on X11 — else shared memory, which the web
+//! process then fills with software rendering); input goes in through
+//! libwpe's events (WPE Platform's). Each persistent store is a
 //! `WebKitNetworkSession` with its data and cache under the app's
 //! directories ([`store_dir`]); a private page has an ephemeral session of
 //! its own.
@@ -43,6 +45,7 @@ use super::{
 	},
 	glib::{self, Destroy, Glib},
 	webkit::{self, Report, View},
+	wpe_platform::{self, Platform},
 };
 use crate::{MouseButton, WebInspector, WebStore, conventions::Held, linux::now};
 
@@ -115,9 +118,15 @@ api! {
 }
 
 api! {
+	/// The legacy API's view backend (WPE WebKit built with libwpe).
+	struct Legacy {
+		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
+	}
+}
+
+api! {
 	/// The WPE-only WebKit functions.
 	struct WebKitWpe {
-		fn webkit_web_view_backend_new(*mut c_void, Option<Destroy>, *mut c_void) -> *mut c_void;
 		fn webkit_web_view_get_type() -> usize;
 		fn webkit_network_session_new(*const c_char, *const c_char) -> *mut c_void;
 		fn webkit_network_session_new_ephemeral() -> *mut c_void;
@@ -131,7 +140,7 @@ api! {
 }
 
 /// `g_object_new`.
-type ObjectNew = unsafe extern "C" fn(usize, *const c_char, ...) -> *mut c_void;
+pub type ObjectNew = unsafe extern "C" fn(usize, *const c_char, ...) -> *mut c_void;
 
 /// `WEBKIT_WEBSITE_DATA_ALL` of WPE WebKit 2.0's API.
 const DATA_ALL: std::ffi::c_uint = (1 << 13) - 1;
@@ -318,51 +327,58 @@ pub struct Engine {
 	wpe_kit:  WebKitWpe,
 	/// `g_object_new`.
 	new:      ObjectNew,
-	/// libwpe.
-	wpe:      Wpe,
-	/// WPEBackend-fdo.
-	fdo:      Fdo,
+	/// What pages draw into and take input through.
+	backend:  Backend,
 	/// Network sessions of the persistent stores, by directory
 	/// ([`store_dir`]; kept for the process's life).
 	sessions: RefCell<HashMap<String, usize>>,
 }
 
+/// What WPE WebKit's pages draw into and take input through.
+#[expect(clippy::large_enum_variant, reason = "one per process")]
+enum Backend {
+	/// libwpe and WPEBackend-fdo's exportable view backend (the legacy API).
+	Fdo {
+		/// libwpe.
+		wpe:    Wpe,
+		/// WPEBackend-fdo.
+		fdo:    Fdo,
+		/// The legacy API's view backend.
+		legacy: Legacy,
+	},
+	/// WPE Platform (2.54 and later).
+	Platform(Platform),
+}
+
 impl Engine {
-	/// Loads WPE WebKit 2.0, libwpe and WPEBackend-fdo, and sets the backend
-	/// up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or shared
-	/// memory; fails where its sandbox cannot start ([`sandbox_starts`]).
+	/// Loads WPE WebKit 2.0 with libwpe and WPEBackend-fdo where both are
+	/// installed ([`load_fdo`]), else with WPE Platform (2.54 and later), either
+	/// set up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or
+	/// shared memory; fails where its sandbox cannot start
+	/// ([`sandbox_starts`]).
 	pub fn load(caps: Caps) -> Result<Self, String> {
 		let lib =
 			Library::open(&[c"libWPEWebKit-2.0.so.1"]).ok_or("libWPEWebKit-2.0.so.1 not found")?;
-		let fdo_lib = Library::open(&[c"libWPEBackend-fdo-1.0.so.1"])
-			.ok_or("libWPEBackend-fdo-1.0.so.1 not found")?;
 		sandbox_starts()?;
-		let wpe = Wpe::load(lib)?;
-		let fdo = Fdo::load(fdo_lib)?;
 		let webkit = webkit::Api::load(lib)?;
 		let wpe_kit = WebKitWpe::load(lib)?;
 		let new = lib.symbol(c"g_object_new").ok_or("missing g_object_new")?;
 		// SAFETY: `g_object_new`'s address.
 		let new: ObjectNew = unsafe { std::mem::transmute(new) };
-		// SAFETY: plain initialization calls, once per process.
-		unsafe {
-			if !(wpe.wpe_loader_init)(c"libWPEBackend-fdo-1.0.so.1".as_ptr()) {
-				return Err(String::from("libwpe cannot load WPEBackend-fdo"));
-			}
-			let gpu = caps.dmabuf
-				&& !gpu_disabled()
-				&& egl::display(caps.display)
-					.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
-			if !gpu && caps.dmabuf && !gpu_disabled() {
-				tracing::warn!("WPE WebKit has no EGL on the host's display, frames use shm");
-			}
-			if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
-				return Err(String::from("WPEBackend-fdo cannot start"));
-			}
-			tracing::debug!(gpu, dmabuf = caps.dmabuf, "WPE WebKit loaded");
-		}
 		let glib = Glib::load(lib)?;
-		Ok(Self { glib, webkit, wpe_kit, new, wpe, fdo, sessions: RefCell::default() })
+		let backend = match Library::open(&[c"libWPEBackend-fdo-1.0.so.1"]) {
+			Some(fdo_lib) if lib.symbol(c"webkit_web_view_backend_new").is_some() => {
+				load_fdo(lib, fdo_lib, caps)?
+			},
+			fdo_lib => {
+				tracing::debug!(
+					fdo = fdo_lib.is_some(),
+					"WPEBackend-fdo or WPE WebKit's legacy API is missing, using WPE Platform"
+				);
+				Backend::Platform(Platform::load(lib, caps, new, &glib)?)
+			},
+		};
+		Ok(Self { glib, webkit, wpe_kit, new, backend, sessions: RefCell::default() })
 	}
 
 	/// GLib.
@@ -430,9 +446,21 @@ impl Engine {
 		}
 	}
 
-	/// Puts `text` (and `html`) on libwpe's pasteboard, which WebKit's
-	/// `Paste` reads.
+	/// Puts `text` (and `html`) where WebKit's `Paste` reads: libwpe's
+	/// pasteboard, or WPE Platform's display clipboard.
 	pub fn stage_paste(&self, text: &str, html: Option<&str>) {
+		tracing::debug!(
+			bytes = text.len(),
+			html_bytes = html.map_or(0, str::len),
+			"web paste staged"
+		);
+		let wpe = match &self.backend {
+			Backend::Fdo { wpe, .. } => wpe,
+			Backend::Platform(platform) => {
+				platform.stage_paste(&self.glib, text, html);
+				return;
+			},
+		};
 		let string = |s: &str| PasteboardString { data: s.as_ptr().cast(), length: s.len() as u64 };
 		let mut pairs =
 			vec![PasteboardPair { kind: string("text/plain;charset=utf-8"), value: string(text) }];
@@ -440,17 +468,12 @@ impl Engine {
 			pairs
 				.push(PasteboardPair { kind: string("text/html;charset=utf-8"), value: string(html) });
 		}
-		tracing::debug!(
-			bytes = text.len(),
-			html_bytes = html.map_or(0, str::len),
-			"web paste staged"
-		);
 		let mut map = PasteboardMap { pairs: pairs.as_ptr(), length: pairs.len() as u64 };
 		// SAFETY: libwpe copies the strings, which outlive the call.
 		unsafe {
-			let pasteboard = (self.wpe.wpe_pasteboard_get_singleton)();
+			let pasteboard = (wpe.wpe_pasteboard_get_singleton)();
 			if !pasteboard.is_null() {
-				(self.wpe.wpe_pasteboard_write)(pasteboard, &mut map);
+				(wpe.wpe_pasteboard_write)(pasteboard, &mut map);
 			}
 		}
 	}
@@ -494,31 +517,77 @@ impl Engine {
 		report: Report,
 		sink: Sink,
 	) -> Result<Page, String> {
-		let state = Rc::new(State {
-			fdo: &self.fdo,
-			sink,
-			exportable: Cell::new(std::ptr::null_mut()),
-			listeners: RefCell::new(Vec::new()),
-		});
-		let data = Rc::into_raw(Rc::clone(&state)).cast_mut().cast::<c_void>();
-		// SAFETY: `CLIENT` is static; `data` (a reference on `state`) lives
-		// until the backend's destroy notification drops it.
-		let exportable =
-			unsafe { (self.fdo.wpe_view_backend_exportable_fdo_create)(&CLIENT, data, 1, 1) };
-		if exportable.is_null() {
-			// SAFETY: the reference made above, unused.
-			drop(unsafe { Rc::from_raw(data.cast::<State>()) });
-			return Err(String::from("WPEBackend-fdo cannot make a view backend"));
-		}
-		state.exportable.set(exportable);
-		// SAFETY: a live exportable.
-		let backend =
-			unsafe { (self.fdo.wpe_view_backend_exportable_fdo_get_view_backend)(exportable) };
-		// SAFETY: WebKit takes the backend and calls `backend_destroyed`
-		// with `data` once done with it.
-		let view_backend = unsafe {
-			(self.wpe_kit.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data)
+		let (raw, surface) = match &self.backend {
+			Backend::Fdo { wpe, fdo, legacy } => {
+				let state = Rc::new(State {
+					fdo,
+					sink,
+					exportable: Cell::new(std::ptr::null_mut()),
+					listeners: RefCell::new(Vec::new()),
+				});
+				let data = Rc::into_raw(Rc::clone(&state)).cast_mut().cast::<c_void>();
+				// SAFETY: `CLIENT` is static; `data` (a reference on `state`)
+				// lives until the backend's destroy notification drops it.
+				let exportable =
+					unsafe { (fdo.wpe_view_backend_exportable_fdo_create)(&CLIENT, data, 1, 1) };
+				if exportable.is_null() {
+					// SAFETY: the reference made above, unused.
+					drop(unsafe { Rc::from_raw(data.cast::<State>()) });
+					return Err(String::from("WPEBackend-fdo cannot make a view backend"));
+				}
+				state.exportable.set(exportable);
+				// SAFETY: a live exportable.
+				let backend =
+					unsafe { (fdo.wpe_view_backend_exportable_fdo_get_view_backend)(exportable) };
+				// SAFETY: WebKit takes the backend and calls `backend_destroyed`
+				// with `data` once done with it.
+				let view_backend = unsafe {
+					(legacy.webkit_web_view_backend_new)(backend, Some(backend_destroyed), data)
+				};
+				let raw = self.web_view(store, c"backend", view_backend)?;
+				let surface = FdoSurface {
+					wpe,
+					fdo,
+					state,
+					backend,
+					buttons: Cell::new(0),
+					button: Cell::new((0, 0)),
+					touches: RefCell::new(Vec::new()),
+				};
+				(raw, Surface::Fdo(surface))
+			},
+			Backend::Platform(platform) => {
+				let raw = self.web_view(store, c"display", platform.display())?;
+				match platform.surface(&self.glib, raw, sink) {
+					Ok(surface) => (raw, Surface::Platform(surface)),
+					Err(e) => {
+						// SAFETY: the new view's only reference, unused.
+						unsafe { self.glib.unref(raw) };
+						return Err(e);
+					},
+				}
+			},
 		};
+		// SAFETY: a new view of this engine, whose reference is handed over.
+		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, false) };
+		if let Surface::Fdo(surface) = &surface {
+			// SAFETY: a live backend.
+			unsafe {
+				(surface.wpe.wpe_view_backend_add_activity_state)(surface.backend, VISIBLE | IN_WINDOW);
+			}
+		}
+		Ok(Page { view, surface })
+	}
+
+	/// A web view drawing through `backend` (the construct property naming
+	/// it, and its value: a view backend or a display) and keeping its data
+	/// in `store`: its persistent session, or an ephemeral one of its own.
+	fn web_view(
+		&self,
+		store: WebStore<'_>,
+		backend: &CStr,
+		value: *mut c_void,
+	) -> Result<*mut c_void, String> {
 		let dir = store_dir(store);
 		let session = match &dir {
 			Some(dir) => self.session(dir),
@@ -526,12 +595,12 @@ impl Engine {
 			None => unsafe { (self.wpe_kit.webkit_network_session_new_ephemeral)() },
 		};
 		// SAFETY: the web view type with its construct properties, the list
-		// NUL-terminated; the backend is handed over.
+		// NUL-terminated; a view backend is handed over, a display referenced.
 		let raw = unsafe {
 			(self.new)(
 				(self.wpe_kit.webkit_web_view_get_type)(),
-				c"backend".as_ptr(),
-				view_backend,
+				backend.as_ptr(),
+				value,
 				c"network-session".as_ptr(),
 				session,
 				std::ptr::null::<c_char>(),
@@ -550,19 +619,7 @@ impl Engine {
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
 			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, 1);
 		}
-		// SAFETY: a new view of this engine, whose reference is handed over.
-		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report) };
-		// SAFETY: a live backend.
-		unsafe { (self.wpe.wpe_view_backend_add_activity_state)(backend, VISIBLE | IN_WINDOW) };
-		Ok(Page {
-			engine: self,
-			view,
-			state,
-			backend,
-			buttons: Cell::new(0),
-			button: Cell::new((0, 0)),
-			touches: RefCell::new(Vec::new()),
-		})
+		Ok(raw)
 	}
 }
 
@@ -593,10 +650,73 @@ impl Drop for State {
 
 /// One WPE page.
 pub struct Page {
-	/// The engine.
-	engine:  &'static Engine,
 	/// The view (dropped first: it releases the backend).
 	view:    View,
+	/// What it draws into and takes input through.
+	surface: Surface,
+}
+
+/// What a page draws into and takes input through.
+enum Surface {
+	/// A libwpe view backend of WPEBackend-fdo's.
+	Fdo(FdoSurface),
+	/// A WPE Platform view.
+	Platform(wpe_platform::Surface),
+}
+
+/// Forwards a call to the page's surface.
+macro_rules! surface {
+	($page:expr, $surface:ident => $call:expr) => {
+		match &$page.surface {
+			Surface::Fdo($surface) => $call,
+			Surface::Platform($surface) => $call,
+		}
+	};
+}
+
+impl Page {
+	/// The shared view.
+	pub const fn view(&self) -> &View {
+		&self.view
+	}
+
+	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
+	pub fn resize(&self, width: u32, height: u32, scale: f64) {
+		surface!(self, surface => surface.resize(width, height, scale));
+	}
+
+	/// Shows or hides the page.
+	pub fn set_visible(&self, visible: bool) {
+		surface!(self, surface => surface.set_visible(visible));
+	}
+
+	/// Focuses or blurs the page.
+	pub fn set_focused(&self, focused: bool) {
+		surface!(self, surface => surface.set_focused(focused));
+	}
+
+	/// Feeds `input` to the page.
+	pub fn input(&self, input: &Input) {
+		surface!(self, surface => surface.input(input));
+	}
+
+	/// The last frame is on screen.
+	pub fn frame_done(&self) {
+		surface!(self, surface => surface.frame_done());
+	}
+
+	/// Hands GPU buffer `key` back.
+	pub fn release(&self, key: usize) {
+		surface!(self, surface => surface.release(key));
+	}
+}
+
+/// A page's libwpe view backend.
+struct FdoSurface {
+	/// libwpe.
+	wpe:     &'static Wpe,
+	/// WPEBackend-fdo.
+	fdo:     &'static Fdo,
 	/// The backend's callbacks' state.
 	state:   Rc<State>,
 	/// The libwpe view backend.
@@ -609,15 +729,10 @@ pub struct Page {
 	touches: RefCell<Vec<TouchPoint>>,
 }
 
-impl Page {
-	/// The shared view.
-	pub const fn view(&self) -> &View {
-		&self.view
-	}
-
+impl FdoSurface {
 	/// Lays out at `width` × `height` CSS px at `scale` device px per CSS px.
-	pub fn resize(&self, width: u32, height: u32, scale: f64) {
-		let wpe = &self.engine.wpe;
+	fn resize(&self, width: u32, height: u32, scale: f64) {
+		let wpe = self.wpe;
 		// SAFETY: a live backend.
 		unsafe {
 			(wpe.wpe_view_backend_dispatch_set_device_scale_factor)(self.backend, scale as f32);
@@ -626,8 +741,8 @@ impl Page {
 	}
 
 	/// Shows or hides the page.
-	pub fn set_visible(&self, visible: bool) {
-		let wpe = &self.engine.wpe;
+	fn set_visible(&self, visible: bool) {
+		let wpe = self.wpe;
 		// SAFETY: a live backend.
 		unsafe {
 			if visible {
@@ -639,8 +754,8 @@ impl Page {
 	}
 
 	/// Focuses or blurs the page.
-	pub fn set_focused(&self, focused: bool) {
-		let wpe = &self.engine.wpe;
+	fn set_focused(&self, focused: bool) {
+		let wpe = self.wpe;
 		// SAFETY: a live backend.
 		unsafe {
 			if focused {
@@ -652,8 +767,8 @@ impl Page {
 	}
 
 	/// Feeds `input` to the page.
-	pub fn input(&self, input: &Input) {
-		let wpe = &self.engine.wpe;
+	fn input(&self, input: &Input) {
+		let wpe = self.wpe;
 		let time = (now() * 1000.0) as u64 as u32;
 		match *input {
 			Input::Motion { x, y, buttons, held } => {
@@ -765,11 +880,10 @@ impl Page {
 	}
 
 	/// The last frame is on screen.
-	pub fn frame_done(&self) {
+	fn frame_done(&self) {
 		// SAFETY: a live exportable.
 		unsafe {
 			(self
-				.engine
 				.fdo
 				.wpe_view_backend_exportable_fdo_dispatch_frame_complete)(
 				self.state.exportable.get()
@@ -778,12 +892,11 @@ impl Page {
 	}
 
 	/// Hands GPU buffer `key` back.
-	pub fn release(&self, key: usize) {
+	fn release(&self, key: usize) {
 		// SAFETY: a live exportable; `key` is a buffer resource it exported
 		// (an unknown one is ignored).
 		unsafe {
 			(self
-				.engine
 				.fdo
 				.wpe_view_backend_exportable_fdo_dispatch_release_buffer)(
 				self.state.exportable.get(),
@@ -793,10 +906,37 @@ impl Page {
 	}
 }
 
+/// Loads libwpe and WPEBackend-fdo (`fdo_lib`) for WPE WebKit `lib` and
+/// sets the backend up for GPU buffers (`caps` and [`gpu_disabled`]
+/// permitting) or shared memory.
+fn load_fdo(lib: Library, fdo_lib: Library, caps: Caps) -> Result<Backend, String> {
+	let wpe = Wpe::load(lib)?;
+	let fdo = Fdo::load(fdo_lib)?;
+	let legacy = Legacy::load(lib)?;
+	// SAFETY: plain initialization calls, once per process.
+	unsafe {
+		if !(wpe.wpe_loader_init)(c"libWPEBackend-fdo-1.0.so.1".as_ptr()) {
+			return Err(String::from("libwpe cannot load WPEBackend-fdo"));
+		}
+		let gpu = caps.dmabuf
+			&& !gpu_disabled()
+			&& egl::display(caps.display)
+				.is_some_and(|display| (fdo.wpe_fdo_initialize_for_egl_display)(display));
+		if !gpu && caps.dmabuf && !gpu_disabled() {
+			tracing::warn!("WPE WebKit has no EGL on the host's display, frames use shm");
+		}
+		if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
+			return Err(String::from("WPEBackend-fdo cannot start"));
+		}
+		tracing::debug!(gpu, dmabuf = caps.dmabuf, "WPE WebKit loaded with WPEBackend-fdo");
+	}
+	Ok(Backend::Fdo { wpe, fdo, legacy })
+}
+
 /// Whether WebKit's GPU switches (`WEBKIT_DISABLE_COMPOSITING_MODE`,
 /// `WEBKIT_DISABLE_DMABUF_RENDERER`) are on: set to anything but `0`, as
 /// WebKitGTK reads them.
-fn gpu_disabled() -> bool {
+pub fn gpu_disabled() -> bool {
 	["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"]
 		.into_iter()
 		.any(|name| std::env::var_os(name).is_some_and(|value| value != "0"))
