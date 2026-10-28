@@ -235,8 +235,9 @@
 //! [`Request::Browser`](wire::Request::Browser) op (JSON: `{"op": …}`,
 //! scripts only; `tern browser`) is relayed to one window on this machine
 //! that runs browser ops (it said
-//! [`Request::Browsers`](wire::Request::Browsers) after its hello: macOS
-//! windows do; `tern web serve` tabs and remote clients never get ops) as
+//! [`Request::Browsers`](wire::Request::Browsers) after its hello: desktop
+//! windows do, those that cannot drive pages answering `unsupported`;
+//! `tern web serve` tabs and remote clients never get ops) as
 //! [`Reply::BrowserCall`](wire::Reply::BrowserCall) under a call id of the
 //! daemon's; the window's
 //! [`Request::BrowserAnswer`](wire::Request::BrowserAnswer) (`{"ok": …}`

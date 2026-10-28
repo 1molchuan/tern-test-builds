@@ -698,8 +698,13 @@ impl Session {
 				client.prompt_preview(self.prompt_preview.clone());
 			}
 		}
-		// Scripts on this machine drive pages through windows that can.
-		if host == LOCAL && super::web::DRIVES_PAGES {
+		// Scripts on this machine send their browser ops to its desktop
+		// windows: those that drive pages run them, the others (Windows)
+		// answer `unsupported` (`crate::view::automation`) rather than leave
+		// the daemon with no window to answer at all (`no_window`).
+		if host == LOCAL
+			&& cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
+		{
 			client.offer_browsers();
 		}
 		// Only a view that consumes opens takes them away from the daemon's

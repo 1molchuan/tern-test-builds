@@ -241,7 +241,9 @@ Operations without a listed result return only success. Page input accepts:
 Mouse, wheel and key events accept `mods`, an array of `shift`,
 `ctrl|control`, `alt|option` and `meta|cmd|command` (default empty).
 Native page capabilities vary by platform; parsing a call does not guarantee
-that the host supports it. Tern browser operations such as `snapshot` and
+that the host supports it. Pages are driven on macOS and Linux; on Windows
+every `webcall` fails with `driving web pages is not supported on this
+platform`. Tern browser operations such as `snapshot` and
 `act` are not accepted here; use [Browser Blocks](browser.md).
 
 ## See also

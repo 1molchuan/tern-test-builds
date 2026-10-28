@@ -1422,7 +1422,9 @@ end)
 `cx.browser:call(op) -> Awaitable<BrowserResult>` runs the `tern browser` op
 vocabulary. Plugins use `:next(function(result, err, cx) ... end)`; Carly uses
 `await`. Answers are `{ok = answer}` or `{error = {kind, message}}`.
-Resetting the conversation drops outstanding Carly answers.
+Resetting the conversation drops outstanding Carly answers. Browser blocks can
+be driven on macOS and Linux; on Windows every op, from here or `tern browser`,
+answers with the error kind `unsupported`.
 
 `blocks` lists every browser block of the window, the user's included, as
 `{block, url, title, owner, shown, driven}`: `owner` is the block a picture
