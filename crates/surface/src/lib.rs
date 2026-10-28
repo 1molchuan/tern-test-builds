@@ -22,7 +22,8 @@
 //!     expand_thoughts: false, chat: Chat::Reader, focused: true, window_focused: true,
 //!     caption: "",
 //!     place: Place::default(), native_editing: true, markdown_composer: false,
-//!     plain_links: false, run_code: true, native_output: true };
+//!     plain_links: false, run_code: true, native_output: true,
+//!     images: Some(images.clone()), images_version: images.revision() };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {
@@ -53,6 +54,12 @@
 //! rules), [`tokens`] (tones, span tokens, omp theme tokens), [`icons`] (the
 //! role/name icon table), [`clock`] (timers and rates), [`hovercard`] (the
 //! floating cards of nodes' `hovercard` trees).
+//!
+//! The host owns images a document names but does not carry: an `md` node's
+//! `![alt](src)` images resolve through [`Env::images`], which the host
+//! answers (a path, `file://`, `data:` or an address, decoded off the UI
+//! thread), and it bumps [`Env::images_version`] when one lands, so a view
+//! asks again and draws it in place.
 //!
 //! Chat transcripts come in three skins ([`Chat`]): the regions carry
 //! `sf-chat-reader`, `sf-chat-spine` or `sf-chat-console`, and the matching

@@ -306,6 +306,7 @@ fn draw_hidden(app: &mut Tern, pane: u64) -> bool {
 	let caption = p.label();
 	let me = surface::PaneCx {
 		id:       pane,
+		dir:      p.cwd.clone(),
 		focused:  false,
 		caption:  &caption,
 		place:    None,

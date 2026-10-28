@@ -190,24 +190,27 @@ struct Results {
 #[derive(Default)]
 struct State {
 	/// Entries by key.
-	entries: FxHashMap<Key, Entry>,
+	entries:  FxHashMap<Key, Entry>,
 	/// Where decodes report, once one job was asked for.
 	#[cfg(not(target_arch = "wasm32"))]
-	results: Option<Results>,
+	results:  Option<Results>,
 	/// The decodes queued in the cooperative work queue.
 	#[cfg(target_arch = "wasm32")]
-	tasks:   Vec<stencil_editor::work::Handle<Done>>,
+	tasks:    Vec<stencil_editor::work::Handle<Done>>,
 	/// Wakes the window when a job is done.
-	wake:    stencil_thread::Wake,
+	wake:     stencil_thread::Wake,
 	/// Use counter.
-	tick:    u64,
+	tick:     u64,
 	/// Save dialogs waiting.
-	saves:   FxHashMap<DialogId, Save>,
+	saves:    FxHashMap<DialogId, Save>,
 	/// Other hosts' files to read through their hubs: the block asking and
 	/// the path.
-	wanted:  Vec<(u64, PathBuf)>,
+	wanted:   Vec<(u64, PathBuf)>,
 	/// An entry changed outside the decodes (bytes that never came).
-	changed: bool,
+	changed:  bool,
+	/// What [`Images::revision`] counts up on: bumped whenever an entry
+	/// changes, so a view showing these images knows to ask for them again.
+	revision: u64,
 }
 
 /// The notebook blocks' image cache (clones share it).
@@ -218,6 +221,15 @@ impl Images {
 	/// Sets what wakes the window when an image lands.
 	pub fn set_wake(&self, wake: stencil_thread::Wake) {
 		self.0.borrow_mut().wake = wake;
+	}
+
+	/// A version of what the cache has drawn from: bumped whenever an entry
+	/// changes (a decode lands, bytes never came). A view showing these
+	/// images outside the notebook compares it to know when to ask its own
+	/// views for them again (a surface pane's Markdown,
+	/// [`crate::view::surface::Cx::images`]).
+	pub fn revision(&self) -> u64 {
+		self.0.borrow().revision
 	}
 
 	/// Takes the images that landed since the last call; true when any did
@@ -236,8 +248,12 @@ impl Images {
 		state.tasks.retain(|task| !task.drain(|d| done.push(d)));
 		let changed = std::mem::take(&mut state.changed);
 		if done.is_empty() {
+			if changed {
+				state.revision += 1;
+			}
 			return changed;
 		}
+		state.revision += 1;
 		for Done { key, result } in done {
 			let Some(entry) = state.entries.get_mut(&key) else {
 				continue;

@@ -215,6 +215,8 @@ impl Pane {
 			plain_links:       self.plain,
 			run_code:          self.run,
 			native_output:     self.native,
+			images:            None,
+			images_version:    0,
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);
@@ -3560,6 +3562,8 @@ fn sync_data_cold(pane: &mut Pane) {
 		plain_links:       false,
 		run_code:          false,
 		native_output:     true,
+		images:            None,
+		images_version:    0,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();

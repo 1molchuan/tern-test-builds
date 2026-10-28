@@ -88,7 +88,10 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde_json::{Value, json};
 use stencil_icons::Icon;
-use stencil_kit::motion::{Frame, frames, timing};
+use stencil_kit::{
+	markdown::OnImage,
+	motion::{Frame, frames, timing},
+};
 use stencil_term::{
 	Document, Kind, Node, ProgramFeatures, RevealAt, ScrollBy, Surface, SurfaceMode, Surfaces,
 };
@@ -185,8 +188,8 @@ impl Placed {
 }
 
 /// Host state for one [`View::sync`] or [`View::fit`].
-#[derive(Clone, Copy)]
-pub struct Env<'a> {
+#[derive(Clone)]
+pub struct Env<'a, A: 'static> {
 	/// The screen's surfaces: blobs and the clock.
 	pub surfaces:          &'a Surfaces,
 	/// Dark theme.
@@ -272,9 +275,22 @@ pub struct Env<'a> {
 	/// native view; off, its raw output. A block the user switched with its
 	/// Native/Raw control keeps that choice ([`kinds::block`]).
 	pub native_output:     bool,
+	/// The host's Markdown images (kit's [`OnImage`]): an `md` node
+	/// resolves the sources of its `![alt](src)` images through it — a
+	/// path, `file://`, `data:` or an address — and the host decodes them
+	/// off the UI thread, answering [`Picture::Loading`] until the pixels
+	/// are uploaded. `None`: every image shows its chip.
+	///
+	/// [`Picture::Loading`]: stencil_kit::markdown::Picture::Loading
+	pub images:            Option<OnImage<A>>,
+	/// What the host's images have drawn from: a version the host bumps
+	/// when an image lands ([`Env::images`]). A view that sees a new one
+	/// asks its `md` images for their pixels again
+	/// ([`kinds::md::arrived`]).
+	pub images_version:    u64,
 }
 
-impl Env<'_> {
+impl<A: 'static> Env<'_, A> {
 	/// The regions' CSS `zoom`: the interface's font size over
 	/// [`DESIGN_FONT`].
 	pub fn zoom(&self) -> f32 {
@@ -773,6 +789,10 @@ pub struct State {
 	/// came since may be one a drawn image waits for
 	/// ([`kinds::media::arrived`]).
 	blob_version:       u64,
+	/// [`Env::images_version`] the `md` images were drawn with: one the
+	/// host landed since may be what a drawn image waits for
+	/// ([`kinds::md::arrived`]).
+	images_version:     u64,
 	/// The runs of `md` nodes' shell code blocks, whether drawn or not.
 	pub(crate) runs:    kinds::run::Runs,
 	/// The toasts shown, by node id, whether a window has their node
@@ -937,12 +957,12 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags(env: &Env<'_>) -> [bool; 5] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 5] {
 		[env.reduce_motion, env.visible, env.focused, env.window_focused, env.sized_headings]
 	}
 
 	/// Whether `surface` and `env` are what was drawn.
-	fn holds(&self, surface: &Surface, env: &Env<'_>) -> bool {
+	fn holds<A: 'static>(&self, surface: &Surface, env: &Env<'_, A>) -> bool {
 		self.doc == surface.doc().version()
 			&& self.output == is_output(surface)
 			&& self.flags == Self::flags(env)
@@ -951,7 +971,7 @@ impl Drawn {
 	}
 
 	/// Records `surface` and `env` as drawn into `slot`.
-	fn record(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_>) {
+	fn record<A: 'static>(slot: &mut Option<Self>, surface: &Surface, env: &Env<'_, A>) {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
@@ -1081,7 +1101,12 @@ impl State {
 	/// holds, and nothing local (a toggle, an action, an unfolding
 	/// composer) waits. Refits, windows to pick again and overlays
 	/// following their anchors are [`View::fit`]'s.
-	fn idle(&self, surface: &Surface, env: &Env<'_>, look: (u32, u32, u32, u32)) -> bool {
+	fn idle<A: 'static>(
+		&self,
+		surface: &Surface,
+		env: &Env<'_, A>,
+		look: (u32, u32, u32, u32),
+	) -> bool {
 		!self.dirty
 			&& !self.force
 			&& self.acts.is_empty()
@@ -1100,6 +1125,7 @@ impl State {
 			&& self.app.as_deref() == env.surfaces.app()
 			&& self.sheets_version == surface.sheets_version()
 			&& self.blob_version == env.surfaces.blob_version()
+			&& self.images_version == env.images_version
 			&& self.drawn.as_ref().is_some_and(|d| d.holds(surface, env))
 	}
 
@@ -1260,7 +1286,7 @@ pub struct Cx<'a, A: 'static> {
 	/// The shared state, for handlers.
 	pub rc:      &'a Rc<RefCell<State>>,
 	/// Host state.
-	pub env:     &'a Env<'a>,
+	pub env:     &'a Env<'a, A>,
 	/// The surface drawn.
 	pub surface: &'a Surface,
 }
@@ -1442,6 +1468,7 @@ impl View {
 			pass: 0,
 			images: kinds::media::ImageCache::default(),
 			blob_version: 0,
+			images_version: 0,
 			runs: kinds::run::Runs::default(),
 			toasts: FxHashMap::default(),
 			copy: false,
@@ -1528,7 +1555,7 @@ impl View {
 	///
 	/// Idle when the document and the host's inputs are as the last sync
 	/// left them and nothing local waits.
-	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+	pub fn sync<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_apply", nodes = surface.doc().len()).entered();
 		let rc = Rc::clone(&self.st);
 		let mut guard = rc.borrow_mut();
@@ -1720,6 +1747,11 @@ impl View {
 			cx.st.blob_version = blobs;
 			changed |= kinds::media::arrived(&mut cx);
 		}
+		let images = env.images_version;
+		if cx.st.images_version != images {
+			cx.st.images_version = images;
+			changed |= kinds::md::arrived(&mut cx);
+		}
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
 		kinds::run::prune(cx.st, doc);
@@ -1746,7 +1778,7 @@ impl View {
 	/// A `main` out of the render tree (its host hidden, as a pane in a tab
 	/// out of sight is) has no layout to read. The fits wait until it is
 	/// rendered again.
-	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+	pub fn fit<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let _span = tracing::trace_span!("surface_fit").entered();
 		let mut changed = false;
 		for round in 0..4 {
@@ -1773,7 +1805,7 @@ impl View {
 
 	/// Fits against one layout snapshot; [`Self::fit`] commits its measurements
 	/// and repeats when that commit moves the geometry these callbacks read.
-	fn fit_once<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_>) -> bool {
+	fn fit_once<A: HasUi>(&mut self, ui: &mut Ui<A>, surface: &Surface, env: &Env<'_, A>) -> bool {
 		let dirty = self.st.borrow().dirty;
 		let synced = dirty && self.sync(ui, surface, env);
 		let rc = Rc::clone(&self.st);

@@ -51,6 +51,8 @@ versions (`src/changelog.rs`).
 - omp's chats no longer stutter while an edit's diff streams in, and the lines already shown keep their colors instead of flashing plain on every new line
 - The "↺ rewound" tag on an omp reply a rule stopped no longer spills its text past the edges of its pill (Reader chat style)
 - Connecting to a host whose Tern service is 0.3.0 or older no longer fails with "The host did not answer… buffer underflow": Tern says the Tern there is too old for it and needs replacing
+- Nerd Font icons no longer draw over the character after them: an icon the font draws wider than its cell, such as `nf-fa-question_circle` before a git status count, shrinks to fit its cell
+- An image a chat reply links to (`![alt](path)`) shows in place instead of a chip with the alt text: a file beside the pane, an absolute path, a `data:` URI or an address (a source Tern cannot read keeps the chip, now titled with the path)
 
 ## 0.9.6
 

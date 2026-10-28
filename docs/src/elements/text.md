@@ -272,6 +272,11 @@ the viewport is not laid out and holds the height it last had (an estimate befor
 line groups of a long code fence and the items of a long list (once it stops streaming) do the same. Find and
 copy still see the whole source.
 
+**Images.** An `![alt](src)` image resolves through Tern, not the program: a file beside the pane (or an
+absolute path, `file://`, `~/`), a `data:` URI or an `http(s)` address is read and decoded off the UI thread
+and shows in place at its natural size, never wider than the column (a file on another host is read through
+that host). A source Tern cannot read keeps the chip — an image icon and the alt text, titled with the source.
+
 **Build it:** `tern.ui.md(text)` (see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
 

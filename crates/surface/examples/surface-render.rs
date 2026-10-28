@@ -375,6 +375,8 @@ fn draw(
 		plain_links: false,
 		run_code: false,
 		native_output: true,
+		images: None,
+		images_version: 0,
 	};
 	// Drawn, laid out, then fit to that layout.
 	view.sync(&mut app.ui, surface, &env);

@@ -1688,6 +1688,7 @@ pub fn sync(app: &mut Tern) {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
+				dir: pane.cwd.clone(),
 				focused: typed == Some(view.id),
 				caption: &caption,
 				place: (!places).then_some(&place),
@@ -2879,6 +2880,7 @@ pub fn fit(app: &mut Tern) {
 		let caption = pane.label();
 		let me = super::surface::PaneCx {
 			id: view.id,
+			dir: pane.cwd.clone(),
 			focused: typed == Some(view.id),
 			caption: &caption,
 			place: place.as_ref(),
@@ -3007,6 +3009,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			let caption = pane.label();
 			let me = super::surface::PaneCx {
 				id: view.id,
+				dir: pane.cwd.clone(),
 				focused: typed == Some(view.id),
 				caption: &caption,
 				place: place.as_ref(),

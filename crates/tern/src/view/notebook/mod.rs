@@ -594,16 +594,20 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Reads the image files other hosts' notebooks name through their hubs,
-/// and hands the cache what arrived.
+/// Reads the image files other hosts' panes name through their hubs, and
+/// hands the cache what arrived.
+///
+/// A pane asks as itself, whether a notebook's Markdown or a chat's
+/// ([`crate::view::surface::Cx::images`]): the bytes come back under the pane
+/// and show in whatever names them, panes out of sight included.
 fn fetch_images(app: &mut Tern) {
 	for (block, path) in app.notebooks.images.wanted() {
 		let key = path.to_string_lossy().into_owned();
 		let file = FileRef { host: hosts::host_of(block), path };
 		super::file::fetch_bytes(app, block, &file, key);
 	}
-	let ids: Vec<u64> = app.stage.notebook_views_ref().map(|v| v.id).collect();
-	for id in ids {
+	let panes: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
+	for id in panes {
 		for (path, bytes) in super::file::fetched_bytes(app, id) {
 			app.notebooks
 				.images

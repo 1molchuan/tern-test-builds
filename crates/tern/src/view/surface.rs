@@ -68,7 +68,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
-use std::{fmt, str::FromStr};
+use std::{fmt, path::PathBuf, str::FromStr};
 
 use serde_json::{Value, json};
 use stencil_surface::{
@@ -85,7 +85,7 @@ use stencil_window::{CommandError, Settle};
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::session::Pane;
-use crate::session::place::Place;
+use crate::{session::place::Place, view::notebook::output::Images};
 
 /// Largest APC body the player sends in one message (the protocol's
 /// default `apc` limit); longer ones are chunked.
@@ -144,7 +144,7 @@ pub struct Views {
 }
 
 /// What a pane's views need from the window this frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone)]
 pub struct Cx {
 	/// Dark appearance.
 	pub dark:              bool,
@@ -182,6 +182,10 @@ pub struct Cx {
 	/// The window has keyboard focus: carets blink
 	/// ([`stencil_surface::Env::window_focused`]).
 	pub window_focused:    bool,
+	/// The window's image cache (the notebooks'): the `md` images of a
+	/// pane's chats resolve through it, against the pane's directory
+	/// ([`stencil_surface::Env::images`]).
+	pub images:            Images,
 }
 
 impl Cx {
@@ -207,15 +211,20 @@ impl Cx {
 			plain_links: app.session.settings.link_click == crate::settings::LinkClick::Click,
 			native_output: app.session.settings.command_lenses,
 			window_focused: app.session.window_focused,
+			images: app.notebooks.images.clone(),
 		}
 	}
 }
 
 /// What one pane adds to the window's [`Cx`] for its views.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct PaneCx<'a> {
 	/// The pane.
 	pub id:       u64,
+	/// Where the pane works ([`crate::session::Pane::cwd`]): what the
+	/// images of its chats' Markdown resolve relative sources against
+	/// ([`stencil_surface::Env::images`]).
+	pub dir:      PathBuf,
 	/// The pane is its tab's focus: the composer unfolds; elsewhere it
 	/// folds to its caption and usage ([`stencil_surface::Env::focused`]).
 	pub focused:  bool,
@@ -389,7 +398,7 @@ fn env<'a>(
 	pane: &PaneCx<'a>,
 	cell: (f32, f32),
 	now: f64,
-) -> Env<'a> {
+) -> Env<'a, Tern> {
 	Env {
 		surfaces,
 		dark: cx.dark,
@@ -420,6 +429,12 @@ fn env<'a>(
 		plain_links: cx.plain_links,
 		run_code: pane.run_code,
 		native_output: cx.native_output,
+		// A chat's Markdown images: the pane's directory, its host's files
+		// through its hub ([`crate::view::notebook::fetch_images`]), `data:`
+		// URIs and addresses; the window's cache decodes them off the UI
+		// thread.
+		images: Some(cx.images.resolver(pane.id, pane.dir.clone(), None)),
+		images_version: cx.images.revision(),
 	}
 }
 
@@ -427,9 +442,9 @@ impl Views {
 	/// Mounts views for new surfaces, drops those of gone ones and diffs
 	/// every view with its document ([`View::sync`]); true when any DOM
 	/// changed.
-	fn sync<A: stencil_ui::HasUi>(
+	fn sync(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
 		term: &Terminal,
 		cx: &Cx,
@@ -547,9 +562,9 @@ impl Views {
 	/// extents moved: marks read off an earlier layout would stay on heights
 	/// already gone). True when the marks changed: the grid draws its track
 	/// again.
-	fn fit<A: stencil_ui::HasUi>(
+	fn fit(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
 		term: &Terminal,
 		cx: &Cx,
@@ -596,7 +611,7 @@ impl Views {
 	/// Reserves the grid's aside ([`Grid::set_aside`]) for a settings sheet
 	/// docked in the live inline surface's layer: the grid (and the
 	/// program) narrow beside it at the pane's right edge.
-	fn reserve<A: 'static>(&self, ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal, cx: &Cx) {
+	fn reserve(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal, cx: &Cx) {
 		let covered = term
 			.screen()
 			.surfaces()
@@ -609,9 +624,9 @@ impl Views {
 	/// After the grid drew: acknowledges the frames now on screen, tells
 	/// the program about size and visibility changes, handles `reveal`
 	/// requests and collects what the views asked for.
-	fn after_draw<A: 'static>(
+	fn after_draw(
 		&mut self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
 		term: &mut Terminal,
 		pane: u64,
@@ -740,9 +755,9 @@ impl Views {
 
 	/// Scrolls the pane so node `id` of surface `key` shows, placed by
 	/// `align`; nothing while the node is not mounted (virtualized away).
-	fn reveal<A: 'static>(
+	fn reveal(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		grid: &mut Grid,
 		term: &mut Terminal,
 		key: SurfaceId,
@@ -757,9 +772,9 @@ impl Views {
 
 	/// Node `id`'s (top, height) inside surface `key`'s block (px): exact
 	/// when drawn, else its view's estimate (it may be virtualized away).
-	pub fn offset<A: 'static>(
+	pub fn offset(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		term: &Terminal,
 		key: SurfaceId,
 		id: &str,
@@ -773,7 +788,7 @@ impl Views {
 	/// the next change is due within a frame. A later one (an `elapsed`
 	/// ticking once a second) gets a wake-up timer instead, so an idle
 	/// surface never keeps the window drawing.
-	fn tick<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+	fn tick(&mut self, ui: &mut Ui<Tern>) -> bool {
 		let now = ui.now;
 		let mut next: Option<f64> = None;
 		for m in &mut self.mounted {
@@ -792,14 +807,14 @@ impl Views {
 		}
 		if self.wake.is_none_or(|w| w <= now || due < w) {
 			self.wake = Some(due);
-			ui.after(due - now, |_: &mut A| {});
+			ui.after(due - now, |_: &mut Tern| {});
 		}
 		false
 	}
 
 	/// Puts the grid's IME field at the live view's focused editor's caret
 	/// ([`Grid::set_caret`]), where the frame's draws left it.
-	fn place_caret<A: 'static>(&self, ui: &mut Ui<A>, grid: &mut Grid, term: &Terminal) {
+	fn place_caret(&self, ui: &mut Ui<Tern>, grid: &mut Grid, term: &Terminal) {
 		let caret = self.live(term).and_then(|v| v.caret(ui));
 		grid.set_caret(ui, caret);
 	}
@@ -813,7 +828,7 @@ impl Views {
 
 	/// Whether plain `PageUp` and `PageDown` page the pane for `term`'s live
 	/// surface ([`View::pages_pane`]).
-	pub fn pages<A: 'static>(&self, ui: &Ui<A>, term: &Terminal) -> bool {
+	pub fn pages(&self, ui: &Ui<Tern>, term: &Terminal) -> bool {
 		let surfaces = term.screen().surfaces();
 		surfaces
 			.live()
@@ -842,13 +857,13 @@ impl Views {
 	}
 
 	/// Whether one of the views has a popover open ([`View::popover_open`]).
-	pub fn popover_open<A: 'static>(&self, ui: &Ui<A>) -> bool {
+	pub fn popover_open(&self, ui: &Ui<Tern>) -> bool {
 		self.mounted.iter().any(|m| m.view.popover_open(ui))
 	}
 
 	/// Closes the views' open popovers ([`View::dismiss`]); whether any
 	/// closed.
-	pub fn dismiss<A: stencil_ui::HasUi>(&mut self, ui: &mut Ui<A>) -> bool {
+	pub fn dismiss(&mut self, ui: &mut Ui<Tern>) -> bool {
 		let mut closed = false;
 		for m in &mut self.mounted {
 			closed |= m.view.dismiss(ui);
@@ -858,13 +873,7 @@ impl Views {
 
 	/// Shows surface `key`'s view what became of its run `id`
 	/// ([`View::ran`]); false when the surface has no view.
-	pub fn ran<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		key: SurfaceId,
-		id: RunId,
-		ran: Ran<'_>,
-	) -> bool {
+	pub fn ran(&mut self, ui: &mut Ui<Tern>, key: SurfaceId, id: RunId, ran: Ran<'_>) -> bool {
 		let Some(m) = self.mounted.iter_mut().find(|m| m.key == key) else {
 			return false;
 		};
@@ -876,7 +885,7 @@ impl Views {
 	/// Shows `hit` in surface `key`'s view as the find's current match
 	/// ([`View::set_hit`]), clearing it from every other view; `None` clears
 	/// them all.
-	pub fn set_hit<A: 'static>(&mut self, ui: &mut Ui<A>, hit: Option<(SurfaceId, &Hit)>) {
+	pub fn set_hit(&mut self, ui: &mut Ui<Tern>, hit: Option<(SurfaceId, &Hit)>) {
 		for m in &mut self.mounted {
 			let mine = hit
 				.filter(|(key, _)| *key == m.key)
@@ -898,11 +907,7 @@ impl Views {
 
 	/// The viewport rectangle of the find's current match in surface `key`,
 	/// once its view measured it.
-	pub fn hit_rect<A: 'static>(
-		&self,
-		ui: &mut Ui<A>,
-		key: SurfaceId,
-	) -> Option<stencil_ui::gfx::Rect> {
+	pub fn hit_rect(&self, ui: &mut Ui<Tern>, key: SurfaceId) -> Option<stencil_ui::gfx::Rect> {
 		self
 			.mounted
 			.iter()
@@ -912,9 +917,9 @@ impl Views {
 	}
 
 	/// The viewport rectangle of node `id` of surface `key`, when mounted.
-	pub fn rect<A: 'static>(
+	pub fn rect(
 		&self,
-		ui: &mut Ui<A>,
+		ui: &mut Ui<Tern>,
 		key: SurfaceId,
 		id: &str,
 	) -> Option<stencil_ui::gfx::Rect> {
@@ -928,11 +933,7 @@ impl Views {
 
 	/// The rendered markdown block under viewport point `at` in any of the
 	/// pane's surfaces ([`View::markdown_at`]).
-	pub fn markdown_at<A: 'static>(
-		&self,
-		ui: &Ui<A>,
-		at: [f32; 2],
-	) -> Option<stencil_surface::MarkdownAt> {
+	pub fn markdown_at(&self, ui: &Ui<Tern>, at: [f32; 2]) -> Option<stencil_surface::MarkdownAt> {
 		self.mounted.iter().find_map(|m| m.view.markdown_at(ui, at))
 	}
 
@@ -951,8 +952,8 @@ const DRAW_ROUNDS: usize = 3;
 /// The writes of pane `pane`'s frame: syncs its surfaces' views and draws
 /// its grid, both from the layout as last flushed; [`fit`] follows once
 /// the frame is laid out.
-pub fn sync<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn sync(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -968,8 +969,8 @@ pub fn sync<A: stencil_ui::HasUi>(
 /// ([`stencil_window::Doc::fit`]): [`plan`], the terminal taking the
 /// planned size, then [`finish`]; true when the terminal took a new size.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
-pub fn fit<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn fit(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1000,8 +1001,8 @@ pub struct Planned {
 /// grid to its element (`live`: its program still runs; an exited one's
 /// transcript keeps its size). The host gives the terminal the planned size
 /// ([`stencil_termview::Resize::apply`]), which [`finish`] expects done.
-pub fn plan<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn plan(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &Views,
 	term: &Terminal,
@@ -1031,8 +1032,8 @@ pub fn plan<A: stencil_ui::HasUi>(
 /// surface caret and acknowledges what the pane shows; asks for the window
 /// go to `asks`.
 #[expect(clippy::too_many_arguments, reason = "a pane's parts, borrowed apart")]
-pub fn finish<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn finish(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1076,7 +1077,7 @@ pub fn finish<A: stencil_ui::HasUi>(
 /// `band` is viewport px, top and bottom; the result is the left edge
 /// (viewport px) of the leftmost of their `main` regions' content there
 /// ([`View::left`]), `None` while they show none there.
-pub fn left<A: 'static>(ui: &mut Ui<A>, views: &Views, band: [f32; 2]) -> Option<f32> {
+pub fn left(ui: &mut Ui<Tern>, views: &Views, band: [f32; 2]) -> Option<f32> {
 	views
 		.mounted
 		.iter()
@@ -1089,8 +1090,8 @@ pub fn left<A: 'static>(ui: &mut Ui<A>, views: &Views, band: [f32; 2]) -> Option
 /// Unlike `fit`, this never resizes the terminal, moves its input field,
 /// consumes view outputs or sends visibility/viewport events: the pane is shown
 /// again on the content it was held on.
-pub fn refresh_hidden<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn refresh_hidden(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1129,8 +1130,8 @@ pub fn refresh_hidden<A: stencil_ui::HasUi>(
 /// Syncs and fits the darkroom copies only, returning actual window
 /// readiness. A first-painted Markdown window continues on a later frame;
 /// it is never frozen after an arbitrary number of fit rounds.
-pub fn sync_copies<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn sync_copies(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &Terminal,
@@ -1177,8 +1178,8 @@ pub fn acknowledge(views: &mut Views, term: &mut Terminal, captured: &[(SurfaceI
 
 /// A frame's writes for pane `pane`: diffs its views (cheap when nothing
 /// changed); returns whether frames are needed (motion the views clock).
-pub fn tick<A: stencil_ui::HasUi>(
-	ui: &mut Ui<A>,
+pub fn tick(
+	ui: &mut Ui<Tern>,
 	grid: &mut Grid,
 	views: &mut Views,
 	term: &mut Terminal,
@@ -1288,7 +1289,7 @@ pub fn mirror(app: &mut Tern, pane: u64, mirror: NodeId) {
 /// Mounts a copy of `m`'s view into `grid`'s mirror `mirror`: a screen
 /// surface's into the mirror's cover, an inline one's into the mirror's
 /// copy of its block, with the mirror's dock and layer ([`mirror_regions`]).
-fn copy<A: stencil_ui::HasUi>(ui: &mut Ui<A>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
+fn copy(ui: &mut Ui<Tern>, grid: &mut Grid, m: &mut Mounted, mirror: NodeId) {
 	let hosts = if m.cover {
 		let Some(cover) = grid.mirror_cover(ui, mirror) else {
 			return;
@@ -1306,7 +1307,7 @@ fn copy<A: stencil_ui::HasUi>(ui: &mut Ui<A>, grid: &mut Grid, m: &mut Mounted, 
 
 /// Mirror `mirror`'s `.tv-dock` and `.tv-layer`, which its inline surfaces'
 /// copies share; created on first use.
-fn mirror_regions<A: 'static>(ui: &mut Ui<A>, mirror: NodeId) -> (NodeId, NodeId) {
+fn mirror_regions(ui: &mut Ui<Tern>, mirror: NodeId) -> (NodeId, NodeId) {
 	let found = ui.children(mirror).iter().find_map(|&wrap| {
 		let kids = ui.children(wrap);
 		match *kids {

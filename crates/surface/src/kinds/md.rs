@@ -17,6 +17,13 @@
 //! fence instead draws as it arrives ([`stencil_kit::figure`]), in the
 //! surface's colors (`--fig-*` from the theme's `--omp-*`, `content.css`).
 //!
+//! An image (`![alt](src)`) resolves through the host ([`crate::Env::images`],
+//! kit's `on_image`): the host reads and decodes the source, and the pixels
+//! show in place as they land ([`arrived`], called when the host bumps
+//! [`crate::Env::images_version`]); a source the host has nothing for, or a
+//! host that resolves none, keeps kit's chip (an image icon and the alt
+//! text).
+//!
 //! Prose draws through [`crate::text::append`], so Nerd codepoints are icon
 //! spans, and each literal run of a `marks` span (`[{t, s}]`, omp's chip,
 //! skill and mention tokens in a sent prompt) is drawn as that span wherever
@@ -53,9 +60,9 @@ use std::{
 	rc::{Rc, Weak},
 };
 
-use stencil_kit::{MarkdownHandle, MarkdownView, figure};
+use stencil_kit::{MarkdownHandle, MarkdownView, figure, markdown::OnImage};
 use stencil_markdown::{Block, Definitions, Options};
-use stencil_term::Node;
+use stencil_term::{Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{
 	Component, HasUi, NodeId, ScrollBlock, Tag, Ui,
@@ -122,7 +129,7 @@ impl<A: 'static> Default for MdState<A> {
 }
 
 /// Source and host context for one retained Markdown chunk.
-pub(crate) struct Content<'a> {
+pub(crate) struct Content<'a, A: 'static> {
 	/// The complete source chunk.
 	pub source:      &'a str,
 	/// An unfinished streamed chunk.
@@ -133,6 +140,9 @@ pub(crate) struct Content<'a> {
 	pub definitions: Rc<Definitions>,
 	/// The owning surface view.
 	pub state:       Weak<RefCell<State>>,
+	/// The host's images ([`crate::Env::images`]): what the chunk's
+	/// `![alt](src)` images resolve through, `None` for their chips.
+	pub images:      Option<OnImage<A>>,
 }
 
 /// Mounts a markdown view of `src` into `parent`.
@@ -145,10 +155,10 @@ pub(crate) struct Content<'a> {
 pub(crate) fn mount_view<A: HasUi>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
-	content: Content<'_>,
+	content: Content<'_, A>,
 ) -> MarkdownHandle<A> {
-	let Content { source, streaming, marks, definitions, state: st } = content;
-	let view = MarkdownView::<A>::default()
+	let Content { source, streaming, marks, definitions, state: st, images } = content;
+	let mut view = MarkdownView::<A>::default()
 		.source(source)
 		.breaks(true)
 		.streaming(streaming)
@@ -186,7 +196,52 @@ pub(crate) fn mount_view<A: HasUi>(
 		.on_open(move |_app: &mut A, _, source: &str, _| {
 			push(&st, Output::Diagram(source.to_owned()));
 		});
+	if let Some(images) = images {
+		view = view.on_image(move |ui, src| images(ui, src));
+	}
 	Component::<A>::mount(view, ui, parent)
+}
+
+/// Draws again the `md` images whose pixels the host has since uploaded
+/// ([`crate::Env::images_version`]); [`crate::View::sync`] calls it when
+/// that version moved. Returns whether any node had images waiting for it.
+pub(crate) fn arrived<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let waiting: Vec<String> = cx
+		.st
+		.nodes
+		.iter()
+		.filter(|(_, m)| m.kind == Kind::Md)
+		.filter_map(|(id, m)| {
+			let s = m.get::<MdState<A>>()?;
+			s.chunks
+				.iter()
+				.any(|chunk| {
+					chunk
+						.view
+						.as_ref()
+						.is_some_and(|view| view.waiting_images() > 0)
+				})
+				.then(|| id.clone())
+		})
+		.collect();
+	for id in &waiting {
+		let Some(mut m) = cx.st.nodes.remove(id) else {
+			continue;
+		};
+		if let Some(s) = m
+			.state
+			.as_mut()
+			.and_then(|s| s.downcast_mut::<MdState<A>>())
+		{
+			for chunk in &mut s.chunks {
+				if let Some(view) = chunk.view.as_mut() {
+					view.refresh_images(cx.ui);
+				}
+			}
+		}
+		cx.st.nodes.insert(id.clone(), m);
+	}
+	!waiting.is_empty()
 }
 
 /// SVG figure element `fig` as [`Output::Figure`] shows it: its source in its
@@ -315,6 +370,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// Draws the chunks whose views are missing or stale, in order.
 fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) {
 	let (line, cols) = s.wrap;
+	let images = cx.env.images.clone();
 	let mut order = Vec::with_capacity(s.chunks.len());
 	let tail = s.chunks.len().saturating_sub(1);
 	for (index, chunk) in s.chunks.iter_mut().enumerate() {
@@ -331,6 +387,7 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				marks:       Rc::clone(&s.marks),
 				definitions: Rc::clone(&s.defs),
 				state:       Rc::downgrade(cx.rc),
+				images:      images.clone(),
 			}));
 			chunk.dirty = false;
 			chunk.live = live;

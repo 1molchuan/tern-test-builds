@@ -671,6 +671,14 @@ impl<A: HasUi> MarkdownHandle<A> {
 		self.images.refresh(ui, &self.hooks);
 	}
 
+	/// How many images still wait for the host ([`Hooks::on_image`]): a
+	/// host that keeps drawing them compares it to know a render has
+	/// something to ask for.
+	#[must_use]
+	pub const fn waiting_images(&self) -> usize {
+		self.images.len()
+	}
+
 	/// The box to scroll to for source byte `offset`: the nearest element
 	/// generating a box (as last laid out) around its innermost source row
 	/// ([`Self::source_row`]; a code line is an inline span, so its line
