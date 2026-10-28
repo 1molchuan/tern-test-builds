@@ -32,265 +32,271 @@ tern.override("split_right", function(cx)
 end)
 ```
 
+The **Apple** and **PC** columns are Tern's default keys on Apple keyboards and on PC keyboards (Windows and Linux; Win reads Super on Linux). A `keymap` preset or your `keybinds` change them ([Keymap layering](../guides/commands.md#keymap-layering)), and Settings › Keyboard shows the keys in effect. Where one key runs several actions, a press runs the first that applies where it lands: ⌘L focuses a browser block's address field and selects lines in a code view. On a PC, Ctrl+Shift+PgUp and Ctrl+Shift+PgDn scroll a terminal; plain PgUp and PgDn go to its program.
+
 Every command can be overridden. The override is consulted at the top of the command's run, so it applies however the command starts: palette, key, menu, toolbar button, or another part of Tern. Commands that do nothing in the current context (for example `save` with no file block focused) still reach the override first.
 
 ### Tabs, windows and sessions
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `new_tab` | New tab |  |
-| `new_window` | New window |  |
-| `switch_session` | Switch session… |  |
-| `new_session` | New session |  |
-| `rename_session` | Rename session… |  |
-| `lock_session` | Lock session | Shows as current while the session is locked |
-| `close_session` | Close session | Destructive |
-| `close_tab` | Close tab | Destructive |
-| `next_tab` | Next tab |  |
-| `previous_tab` | Previous tab |  |
-| `next_tab_across_sessions` | Next tab across sessions | Past a session's last tab, the next session's first |
-| `previous_tab_across_sessions` | Previous tab across sessions |  |
-| `move_tab_right` | Move tab right |  |
-| `move_tab_left` | Move tab left |  |
-| `rename_tab` | Rename tab… |  |
-| `show_previous_tab` | Show previous tab |  |
-| `tidy_tab_title` | Tidy tab title |  |
-| `focus_tabs` | Focus tab list |  |
-| `peek` | Peek at tabs |  |
-| `mission_control` | Mission Control |  |
-| `park_pane` | Park pane | Takes the focused pane out of its tab into the session's parked panes; its program keeps running. With the parked panes open, closes them |
-| `parked_panes` | Parked panes | Opens the session's parked panes with the first card selected; open, brings the selected one back beside the focused pane |
-| `inbox` | Show needs-attention inbox |  |
-| `clear_inbox` | Clear needs-attention inbox |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `new_tab` | New tab | ⌘T | Ctrl+Shift+T | |
+| `new_window` | New window | ⌘N | Ctrl+Shift+N | |
+| `switch_session` | Switch session… | ⌃⌘K | Ctrl+Shift+Space | |
+| `new_session` | New session | | | |
+| `rename_session` | Rename session… | | | |
+| `lock_session` | Lock session | | | Shows as current while the session is locked |
+| `close_session` | Close session | | | Destructive |
+| `move_session_up` | Move session up | | | Among its host's sessions, wrapping; ⌥↑ on a session's name in the vertical tab list |
+| `move_session_down` | Move session down | | | Among its host's sessions, wrapping; ⌥↓ on a session's name in the vertical tab list |
+| `close_tab` | Close tab | ⌥⌘W | Ctrl+Shift+Q, Ctrl+Alt+Shift+W | Destructive |
+| `next_tab` | Next tab | ⇧⌘] | Ctrl+Shift+→ | |
+| `previous_tab` | Previous tab | ⇧⌘[ | Ctrl+Shift+← | |
+| `next_tab_across_sessions` | Next tab across sessions | | | Past a session's last tab, the next session's first |
+| `previous_tab_across_sessions` | Previous tab across sessions | | | |
+| `move_tab_right` | Move tab right | | Ctrl+Shift+. | |
+| `move_tab_left` | Move tab left | | Ctrl+Shift+, | |
+| `rename_tab` | Rename tab… | ⇧⌘R | Ctrl+Alt+Shift+T | |
+| `show_previous_tab` | Show previous tab | ⌃⇧Tab | Ctrl+Shift+Tab | |
+| `tidy_tab_title` | Tidy tab title | | | |
+| `focus_tabs` | Focus tab list | | | |
+| `peek` | Peek at tabs | ⌃⌥↓ | Ctrl+Alt+↓ | |
+| `mission_control` | Mission Control | ⌃⌥↑ | Ctrl+Alt+↑ | |
+| `park_pane` | Park pane | ⌃⇧↓ | Ctrl+Shift+↓ | Takes the focused pane out of its tab into the session's parked panes; its program keeps running. With the parked panes open, closes them |
+| `parked_panes` | Parked panes | ⌃⇧↑ | Ctrl+Shift+↑ | Opens the session's parked panes with the first card selected; open, brings the selected one back beside the focused pane |
+| `inbox` | Show needs-attention inbox | ⇧⌘I | Ctrl+Shift+I | |
+| `clear_inbox` | Clear needs-attention inbox | | | |
 
 ### Blocks and panes
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `new_shell_block` | New shell block |  |
-| `new_agent_block` | New agent block |  |
-| `new_browser_block` | New browser block… |  |
-| `new_task_manager_block` | New task-manager block |  |
-| `profile_process` | Profile process |  |
-| `new_screen_block` | New screen block |  |
-| `release_screen` | Stop controlling the screen | The focused screen block switches to view only (⌃⌥⎋, PCs Ctrl+Alt+Esc). Pressed again within half a second, the chord turns control back on and goes to the screen's host |
-| `new_git_block` | New git block |  |
-| `new_board_block` | New board block |  |
-| `open_board` | Open board… |  |
-| `open_as_board` | Open as board |  |
-| `new_canvas_block` | New canvas block |  |
-| `open_canvas` | Open canvas file… |  |
-| `open_url_in_split` | Open URL in split |  |
-| `focus_address` | Focus address field |  |
-| `inspect_page` | Inspect page |  |
-| `split_right` | Split right |  |
-| `split_down` | Split down |  |
-| `close_pane` | Close block | Destructive (palette tints it) |
-| `zoom` | Zoom block |  |
-| `equalize` | Even out splits |  |
-| `next_pane` | Next block |  |
-| `previous_pane` | Previous block |  |
-| `move_pane:left` | Move pane left |  |
-| `move_pane:right` | Move pane right |  |
-| `move_pane:up` | Move pane up |  |
-| `move_pane:down` | Move pane down |  |
-| `move_pane_to_tab` | Move pane to tab… |  |
-| `move_pane_to_session` | Move pane to session… |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `new_shell_block` | New shell block | ⇧⌘T | ``Ctrl+Shift+` `` | |
+| `new_agent_block` | New agent block | ⇧⌘A | Ctrl+Shift+A | |
+| `new_browser_block` | New browser block… | ⇧⌘B | Ctrl+Shift+B | |
+| `new_task_manager_block` | New task-manager block | | | |
+| `profile_process` | Profile process | | | |
+| `new_screen_block` | New screen block | | | |
+| `release_screen` | Stop controlling the screen | ⌃⌥Esc | Ctrl+Alt+Esc | The focused screen block switches to view only (⌃⌥⎋, PCs Ctrl+Alt+Esc). Pressed again within half a second, the chord turns control back on and goes to the screen's host |
+| `new_git_block` | New git block | ⌥⌘G | Ctrl+Alt+Shift+G | |
+| `new_board_block` | New board block | ⌥⌘K | Ctrl+Alt+Shift+K | |
+| `open_board` | Open board… | | | |
+| `open_as_board` | Open as board | | | |
+| `new_canvas_block` | New canvas block | ⌥⌘E | Ctrl+Alt+Shift+E | |
+| `open_canvas` | Open canvas file… | | | |
+| `open_url_in_split` | Open URL in split | | | |
+| `focus_address` | Focus address field | ⌘L | Ctrl+Shift+L | |
+| `inspect_page` | Inspect page | ⌥⌘I, F12 | F12 | |
+| `split_right` | Split right | ⌘D | Ctrl+Shift+Enter, Ctrl+Shift+D | |
+| `split_down` | Split down | ⇧⌘D | Ctrl+Shift+O | |
+| `close_pane` | Close block | ⌘W | Ctrl+Shift+W | Destructive (palette tints it) |
+| `zoom` | Zoom block | ⇧⌘⏎ | Ctrl+Shift+R | |
+| `equalize` | Even out splits | ⌃⌘= | Alt+Shift+= | |
+| `next_pane` | Next block | ⌘] | Ctrl+Shift+] | |
+| `previous_pane` | Previous block | ⌘[ | Ctrl+Shift+[ | |
+| `move_pane:left` | Move pane left | ⌥⇧⌘← | Ctrl+Alt+Shift+Home | |
+| `move_pane:right` | Move pane right | ⌥⇧⌘→ | Ctrl+Alt+Shift+End | |
+| `move_pane:up` | Move pane up | ⌥⇧⌘↑ | Ctrl+Alt+Shift+PgUp | |
+| `move_pane:down` | Move pane down | ⌥⇧⌘↓ | Ctrl+Alt+Shift+PgDn | |
+| `move_pane_to_tab` | Move pane to tab… | | | |
+| `move_pane_to_session` | Move pane to session… | | | |
 
 ### Picture in picture
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `pip` | Picture in picture |  |
-| `pip_dock:left` | Dock picture in picture left |  |
-| `pip_dock:right` | Dock picture in picture right |  |
-| `pip_dock:up` | Dock picture in picture up |  |
-| `pip_dock:down` | Dock picture in picture down |  |
-| `pip_corner:top_left` | Move picture in picture to top left |  |
-| `pip_corner:top_right` | Move picture in picture to top right |  |
-| `pip_corner:bottom_left` | Move picture in picture to bottom left |  |
-| `pip_corner:bottom_right` | Move picture in picture to bottom right |  |
-| `pip_stash_all` | Hide pictures in picture |  |
-| `pip_over` | Picture in picture over… |  |
-| `new_browser_pip` | New browser picture in picture |  |
-| `open_url_in_pip` | Open URL in picture in picture |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `pip` | Picture in picture | ⌃⌘P | Ctrl+Alt+Shift+P | |
+| `pip_dock:left` | Dock picture in picture left | | | |
+| `pip_dock:right` | Dock picture in picture right | | | |
+| `pip_dock:up` | Dock picture in picture up | | | |
+| `pip_dock:down` | Dock picture in picture down | | | |
+| `pip_corner:top_left` | Move picture in picture to top left | | | |
+| `pip_corner:top_right` | Move picture in picture to top right | | | |
+| `pip_corner:bottom_left` | Move picture in picture to bottom left | | | |
+| `pip_corner:bottom_right` | Move picture in picture to bottom right | | | |
+| `pip_stash_all` | Hide pictures in picture | ⌃⌥⌘P | Ctrl+Shift+; | |
+| `pip_over` | Picture in picture over… | | | |
+| `new_browser_pip` | New browser picture in picture | ⌥⇧⌘B | Ctrl+Alt+Shift+B | |
+| `open_url_in_pip` | Open URL in picture in picture | | | |
 
 ### Terminal
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `copy` | Copy | On Apple keyboards ⌘C is also taken natively by the grid and text fields |
-| `paste` | Paste | On Apple keyboards ⌘V is also taken natively |
-| `paste_selection` | Paste selection |  |
-| `find` | Find in scrollback |  |
-| `scroll_line_up` | Scroll up a line |  |
-| `scroll_line_down` | Scroll down a line |  |
-| `scroll_page_up` | Scroll up a page |  |
-| `scroll_page_down` | Scroll down a page |  |
-| `scroll_top` | Scroll to top |  |
-| `scroll_bottom` | Scroll to bottom |  |
-| `previous_prompt` | Jump to previous prompt |  |
-| `next_prompt` | Jump to next prompt |  |
-| `reply_start` | Jump to start of reply | In a chat (omp's): the start of the reply above the view; ⌘↑ / Ctrl+Shift+Z there |
-| `open_scrollback` | Open scrollback in editor |  |
-| `toggle_output_fold` | Fold or unfold long output | The long command output nearest the view; clicking its `▸ N more lines` marker does the same |
-| `clear` | Clear screen and scrollback |  |
-| `restart` | Restart shell |  |
-| `goto_directory` | Go to directory… |  |
-| `insert_path` | Insert path… |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `copy` | Copy | ⌘C | Ctrl+Shift+C, Ctrl+Insert | On Apple keyboards ⌘C is also taken natively by the grid and text fields |
+| `paste` | Paste | ⌘V | Ctrl+Shift+V, Shift+Insert | On Apple keyboards ⌘V is also taken natively |
+| `paste_selection` | Paste selection | | Ctrl+Shift+S | |
+| `find` | Find in scrollback | ⌘F | Ctrl+Shift+F | |
+| `scroll_line_up` | Scroll up a line | | | |
+| `scroll_line_down` | Scroll down a line | | | |
+| `scroll_page_up` | Scroll up a page | ⌘PgUp | Ctrl+Shift+PgUp | |
+| `scroll_page_down` | Scroll down a page | ⌘PgDn | Ctrl+Shift+PgDn | |
+| `scroll_top` | Scroll to top | ⌘Home | Ctrl+Shift+Home | |
+| `scroll_bottom` | Scroll to bottom | ⌘End | Ctrl+Shift+End | |
+| `previous_prompt` | Jump to previous prompt | ⌘↑ | Ctrl+Shift+Z | |
+| `next_prompt` | Jump to next prompt | ⌘↓ | Ctrl+Shift+X | |
+| `reply_start` | Jump to start of reply | ⌘↑ | Ctrl+Shift+Z | In a chat (omp's): the start of the reply above the view; ⌘↑ / Ctrl+Shift+Z there |
+| `open_scrollback` | Open scrollback in editor | | Ctrl+Shift+H | |
+| `toggle_output_fold` | Fold or unfold long output | | | The long command output nearest the view; clicking its `▸ N more lines` marker does the same |
+| `clear` | Clear screen and scrollback | ⇧⌘K | Ctrl+Shift+K | |
+| `restart` | Restart shell | | | |
+| `goto_directory` | Go to directory… | ⇧⌘G | Ctrl+Shift+G | |
+| `insert_path` | Insert path… | ⌥⌘P | Ctrl+Shift+/ | |
 
 ### Carly
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `carly` | Ask Carly… |  |
-| `carly_new_conversation` | Carly: New conversation |  |
-| `carly_tasks` | Carly: Scheduled tasks | Opens Settings › Carly › Scheduled |
-| `new_carly_block` | New Carly block | The conversation with Carly as a chat beside the focused block |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `carly` | Ask Carly… | ⌘ twice | Ctrl twice | |
+| `carly_new_conversation` | Carly: New conversation | | | |
+| `carly_tasks` | Carly: Scheduled tasks | | | Opens Settings › Carly › Scheduled |
+| `new_carly_block` | New Carly block | | | The conversation with Carly as a chat beside the focused block |
 
 ### Databases and notebooks
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `new_database` | New database… |  |
-| `new_memory_database` | New in-memory database |  |
-| `open_database` | Open database… |  |
-| `open_database_read_only` | Open database read-only… |  |
-| `open_recent_database` | Open recent database |  |
-| `new_notebook` | New notebook |  |
-| `open_notebook` | Open notebook… |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `new_database` | New database… | | | |
+| `new_memory_database` | New in-memory database | | | |
+| `open_database` | Open database… | | | |
+| `open_database_read_only` | Open database read-only… | ⇧⌘O | Ctrl+Alt+Shift+O | |
+| `open_recent_database` | Open recent database | | | |
+| `new_notebook` | New notebook | | | |
+| `open_notebook` | Open notebook… | | | |
 
 ### Files and notes
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `open_file` | Open file… |  |
-| `new_note` | New note |  |
-| `session_note` | Session note |  |
-| `pane_note` | Block note |  |
-| `reopen_note` | Reopen closed note |  |
-| `save` | Save |  |
-| `save_as` | Save as… |  |
-| `revert` | Revert to saved |  |
-| `toggle_source` | Toggle Markdown source |  |
-| `go_to_line` | Go to line… |  |
-| `toggle_wrap` | Wrap lines |  |
-| `next_change` | Next change |  |
-| `previous_change` | Previous change |  |
-| `fold_all` | Fold all | Code views (the editor's ⇧⌥⌘[) |
-| `unfold_all` | Unfold all | Code views (the editor's ⇧⌥⌘]) |
-| `reopen_with_encoding` | Reopen with encoding… |  |
-| `line_endings` | Convert line endings… |  |
-| `browse_folder` | Browse folder… | The files beside the focused file, as a click on its name in the toolbar shows them |
-| `reveal_file` | Reveal file in Finder |  |
-| `open_file_outside` | Open file in default app |  |
-| `copy_file_path` | Copy file path |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `open_file` | Open file… | ⌘O, ⌘P | Ctrl+F12 | |
+| `new_note` | New note | ⌥⌘N | Ctrl+Alt+Shift+N | |
+| `session_note` | Session note | | | |
+| `pane_note` | Block note | | | |
+| `reopen_note` | Reopen closed note | ⌘Z | Ctrl+Shift+Z | |
+| `save` | Save | ⌘S | Ctrl+S | |
+| `save_as` | Save as… | ⌥⇧⌘S | Ctrl+Alt+Shift+S | |
+| `revert` | Revert to saved | | | |
+| `toggle_source` | Toggle Markdown source | ⌘E | Ctrl+E | |
+| `go_to_line` | Go to line… | ⌃G | Ctrl+G | |
+| `toggle_wrap` | Wrap lines | ⌥Z | Alt+Z | |
+| `next_change` | Next change | ⌥F5 | Alt+F5 | |
+| `previous_change` | Previous change | ⌥⇧F5 | Alt+Shift+F5 | |
+| `fold_all` | Fold all | | | Code views (the editor's ⇧⌥⌘[) |
+| `unfold_all` | Unfold all | | | Code views (the editor's ⇧⌥⌘]) |
+| `reopen_with_encoding` | Reopen with encoding… | | | |
+| `line_endings` | Convert line endings… | | | |
+| `browse_folder` | Browse folder… | | | The files beside the focused file, as a click on its name in the toolbar shows them |
+| `reveal_file` | Reveal file in Finder | | | |
+| `open_file_outside` | Open file in default app | | | |
+| `copy_file_path` | Copy file path | | | |
 
 ### Files pane
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `files` | Show/hide files |  |
-| `focus_files` | Focus Files |  |
-| `reveal_active_file` | Files: Reveal active file |  |
-| `reveal_cwd` | Files: Reveal directory |  |
-| `files_pin` | Files: Pin folder / Follow block |  |
-| `open_folder` | Files: Open folder… |  |
-| `files_filter` | Files: Filter… |  |
-| `files_collapse_all` | Files: Collapse all |  |
-| `files_toggle_hidden` | Files: Show/hide hidden files |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `files` | Show/hide files | ⌃⌘E | Ctrl+Shift+E | |
+| `focus_files` | Focus Files | ⇧⌘E | Ctrl+0 | |
+| `reveal_active_file` | Files: Reveal active file | | | |
+| `reveal_cwd` | Files: Reveal directory | | | |
+| `files_pin` | Files: Pin folder / Follow block | | | |
+| `open_folder` | Files: Open folder… | | | |
+| `files_filter` | Files: Filter… | | | |
+| `files_collapse_all` | Files: Collapse all | | | |
+| `files_toggle_hidden` | Files: Show/hide hidden files | | | |
 
 ### Appearance and layout
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `increase_font_size` | Increase font size |  |
-| `decrease_font_size` | Decrease font size |  |
-| `reset_font_size` | Reset font size |  |
-| `theme` | Change theme… |  |
-| `opacity` | Change opacity… |  |
-| `blur` | Change blur… |  |
-| `appearance:system` | System appearance |  |
-| `appearance:light` | Light appearance |  |
-| `appearance:dark` | Dark appearance |  |
-| `copy_on_select` | Copy on select |  |
-| `contrast` | Automatic contrast correction |  |
-| `native_surfaces` | Native program surfaces |  |
-| `surface_headings:auto` | Markdown headings: Automatic |  |
-| `surface_headings:annotated` | Markdown headings: Annotated |  |
-| `surface_headings:sized` | Markdown headings: Sized |  |
-| `surface_diffs` | Edits: inline or split |  |
-| `surface_fold` | Fold tool calls |  |
-| `expand_thoughts` | Expand thoughts |  |
-| `composer_text` | Composer: plain text or Markdown |  |
-| `chat:reader` | Chat style: Reader |  |
-| `chat:spine` | Chat style: Spine |  |
-| `chat:console` | Chat style: Console |  |
-| `native_prompt` | Native prompt |  |
-| `prompt_style` | Prompt style… |  |
-| `prompt_part:palette` | Prompt: next colors |  |
-| `prompt_part:fill` | Prompt: next fill |  |
-| `prompt_part:shape` | Prompt: next shape |  |
-| `prompt_part:frame` | Prompt: next frame |  |
-| `prompt_part:line_end` | Prompt: frame line end on or off |  |
-| `prompt_part:gap` | Prompt: next gap |  |
-| `prompt_part:char` | Prompt: next prompt character |  |
-| `prompt_part:separator` | Prompt: next separators |  |
-| `prompt_part:git` | Prompt: next git format |  |
-| `prompt_part:dir` | Prompt: next directory format |  |
-| `prompt_part:icons` | Prompt: icons on or off |  |
-| `prompt_part:clock` | Prompt: next clock |  |
-| `prompt_segments` | Prompt segments… |  |
-| `prompt_collapse` | Collapse past prompts |  |
-| `next_layout` | Next layout |  |
-| `layout:rail` | Layout: Rail |  |
-| `layout:float` | Layout: Float |  |
-| `layout:tiles` | Layout: Tiles |  |
-| `layout:studio` | Layout: Studio |  |
-| `toggle_tab_orientation` | Toggle tab orientation |  |
-| `tabs:horizontal` | Horizontal tabs |  |
-| `tabs:vertical` | Vertical tabs |  |
-| `pane_headers:never` | Pane headers: Never |  |
-| `pane_headers:split` | Pane headers: When split |  |
-| `pane_headers:always` | Pane headers: Always |  |
-| `status_bar` | Show status line |  |
-| `interface_style` | Change interface style… |  |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `increase_font_size` | Increase font size | ⌘=, ⇧⌘= | Ctrl+Shift+= | |
+| `decrease_font_size` | Decrease font size | ⌘- | Ctrl+Shift+- | |
+| `reset_font_size` | Reset font size | ⌘0 | Ctrl+Shift+Backspace | |
+| `theme` | Change theme… | ⌃⌘T | Ctrl+Shift+M | |
+| `opacity` | Change opacity… | | | |
+| `blur` | Change blur… | | | |
+| `appearance:system` | System appearance | | | |
+| `appearance:light` | Light appearance | | | |
+| `appearance:dark` | Dark appearance | | | |
+| `copy_on_select` | Copy on select | | | |
+| `contrast` | Automatic contrast correction | | | |
+| `native_surfaces` | Native program surfaces | | | |
+| `surface_headings:auto` | Markdown headings: Automatic | | | |
+| `surface_headings:annotated` | Markdown headings: Annotated | | | |
+| `surface_headings:sized` | Markdown headings: Sized | | | |
+| `surface_diffs` | Edits: inline or split | | | |
+| `surface_fold` | Fold tool calls | | | |
+| `expand_thoughts` | Expand thoughts | | | |
+| `composer_text` | Composer: plain text or Markdown | | | |
+| `chat:reader` | Chat style: Reader | | | |
+| `chat:spine` | Chat style: Spine | | | |
+| `chat:console` | Chat style: Console | | | |
+| `native_prompt` | Native prompt | | | |
+| `prompt_style` | Prompt style… | | | |
+| `prompt_part:palette` | Prompt: next colors | | | |
+| `prompt_part:fill` | Prompt: next fill | | | |
+| `prompt_part:shape` | Prompt: next shape | | | |
+| `prompt_part:frame` | Prompt: next frame | | | |
+| `prompt_part:line_end` | Prompt: frame line end on or off | | | |
+| `prompt_part:gap` | Prompt: next gap | | | |
+| `prompt_part:char` | Prompt: next prompt character | | | |
+| `prompt_part:separator` | Prompt: next separators | | | |
+| `prompt_part:git` | Prompt: next git format | | | |
+| `prompt_part:dir` | Prompt: next directory format | | | |
+| `prompt_part:icons` | Prompt: icons on or off | | | |
+| `prompt_part:clock` | Prompt: next clock | | | |
+| `prompt_segments` | Prompt segments… | | | |
+| `prompt_collapse` | Collapse past prompts | | | |
+| `next_layout` | Next layout | ⌃⌘L | Ctrl+Shift+L | |
+| `layout:rail` | Layout: Rail | | | |
+| `layout:float` | Layout: Float | | | |
+| `layout:tiles` | Layout: Tiles | | | |
+| `layout:studio` | Layout: Studio | | | |
+| `toggle_tab_orientation` | Toggle tab orientation | ⇧⌘S | Ctrl+Shift+\ | |
+| `tabs:horizontal` | Horizontal tabs | | | |
+| `tabs:vertical` | Vertical tabs | | | |
+| `toggle_sidebar` | Show/hide sidebar | ⌘B | Ctrl+Alt+Shift+\ | |
+| `pane_headers:never` | Pane headers: Never | | | |
+| `pane_headers:split` | Pane headers: When split | | | |
+| `pane_headers:always` | Pane headers: Always | | | |
+| `status_bar` | Show status line | | | |
+| `interface_style` | Change interface style… | | | |
 
 ### Remote hosts
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `switch_host` | Switch host… |  |
-| `add_remote_host` | Add remote host… |  |
-| `new_session_on_host` | New session on host… |  |
-| `disconnect_host` | Disconnect from host… |  |
-| `update_remote_host` | Update remote host… | Listed while a connected host runs an older Tern |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `switch_host` | Switch host… | ⌃⌘H | Ctrl+Shift+J | |
+| `add_remote_host` | Add remote host… | ⌃⌘N | Ctrl+Shift+Y | |
+| `new_session_on_host` | New session on host… | | | |
+| `disconnect_host` | Disconnect from host… | | | |
+| `update_remote_host` | Update remote host… | | | Listed while a connected host runs an older Tern |
 
 ### App
 
-| Id | Palette label | Notes |
-| --- | --- | --- |
-| `preferences` | Settings… |  |
-| `secure_keyboard_entry` | Toggle Secure Keyboard Entry | macOS only |
-| `open_config` | Open settings.json |  |
-| `reload_config` | Reload settings |  |
-| `reload_plugins` | Reload plugins |  |
-| `open_logs` | Open logs and app state |  |
-| `open_app_data` | Open app data folder |  |
-| `quit` | Quit Tern | Destructive |
-| `restart_tern` | Restart Tern |  |
-| `fps` | Debug: Show FPS |  |
-| `screenshot` | Screenshot |  |
-| `show_commands` | Show all commands |  |
-| `sign_out` | Sign out of Stencil |  |
-| `check_for_updates` | Check for updates |  |
-| `release_notes` | What's new: release notes |  |
-| `help` | Help & documentation | Opens docs.stencil.so/tern |
-| `restart_to_update` | Restart to update |  |
-| `restart_session_daemon` | Restart session daemon |  |
-| `install_omp` | Install omp | Desktop; until Tern manages omp |
-| `check_omp_updates` | Check for omp updates | While Tern manages omp |
-| `stop_managing_omp` | Stop managing omp | While Tern manages omp |
+| Id | Palette label | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `preferences` | Settings… | ⌘, | Ctrl+, | |
+| `secure_keyboard_entry` | Toggle Secure Keyboard Entry | | | macOS only |
+| `open_config` | Open settings.json | | Ctrl+Shift+F2 | |
+| `reload_config` | Reload settings | | Ctrl+Shift+F5 | |
+| `reload_plugins` | Reload plugins | | | |
+| `open_logs` | Open logs and app state | | | |
+| `open_app_data` | Open app data folder | | | |
+| `quit` | Quit Tern | ⌘Q | Alt+F4 | Destructive |
+| `restart_tern` | Restart Tern | | | |
+| `fps` | Debug: Show FPS | | | |
+| `devtools` | Toggle developer tools | ⌥⌘I, F12 | F12 | In a browser block these keys inspect its page instead (`inspect_page`) |
+| `screenshot` | Screenshot | | | |
+| `show_commands` | Show all commands | ⇧⌘P | Ctrl+Shift+F1 | |
+| `sign_out` | Sign out of Stencil | | | |
+| `check_for_updates` | Check for updates | | | |
+| `release_notes` | What's new: release notes | | | |
+| `help` | Help & documentation | | | Opens docs.stencil.so/tern |
+| `restart_to_update` | Restart to update | | | |
+| `restart_session_daemon` | Restart session daemon | | | |
+| `install_omp` | Install omp | | | Desktop; until Tern manages omp |
+| `check_omp_updates` | Check for omp updates | | | While Tern manages omp |
+| `stop_managing_omp` | Stop managing omp | | | While Tern manages omp |
 
 
 ### How overrides run
@@ -306,18 +312,18 @@ While any plugin handler runs, the window's plugins are taken out of the window,
 
 `tern.bind(chord, action)` takes any name in this section, any [command id](#commands), or a [plugin action](#plugin-actions). The name is parsed when the keymap is rebuilt, by the same parser as `settings.json` `keybinds`.
 
-| Action | What it does | Notes |
-| --- | --- | --- |
-| `palette` | Opens the command palette | |
-| `goto_tab:N` | Activates the session's tab `N` | 1-based; `goto_tab:0` and non-numbers don't parse |
-| `last_tab` | Activates the session's last tab | |
-| `focus_pane:DIR` | Focuses the pane in direction `DIR` | `left`, `right`, `up`, `down` |
-| `resize_split:DIR` | Moves the nearest divider | `left`, `right`, `up`, `down` |
-| `find_older` | Steps to the older find match | While the find bar is open |
-| `find_newer` | Steps to the newer find match | While the find bar is open |
-| `scroll_top_at_shell` | Scrolls to the top | In a terminal, outside full-screen programs |
-| `scroll_bottom_at_shell` | Scrolls to the bottom | In a terminal, outside full-screen programs |
-| `text:BYTES` | Writes `BYTES` to the focused terminal's program | Escapes `\e`, `\r`, `\n`, `\t`, `\\`, `\xHH`; any other escape doesn't parse |
+| Action | What it does | Apple | PC | Notes |
+| --- | --- | --- | --- | --- |
+| `palette` | Opens the command palette | ⌘K | Ctrl+Shift+P | |
+| `goto_tab:N` | Activates the session's tab `N` | ⌘1 … ⌘9, ⌥1 … ⌥9 | Ctrl+Shift+1 … Ctrl+Shift+9, Ctrl+Shift+0 (tab 10), Alt+1 … Alt+9 | 1-based; `goto_tab:0` and non-numbers don't parse |
+| `last_tab` | Activates the session's last tab | | | |
+| `focus_pane:DIR` | Focuses the pane in direction `DIR` | ⌥⌘ and an arrow | Ctrl+Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
+| `resize_split:DIR` | Moves the nearest divider | ⌃⌘ and an arrow | Alt+Shift and an arrow | `left`, `right`, `up`, `down` |
+| `find_older` | Steps to the older find match | ⌘G | F3, Ctrl+Shift+G | While the find bar is open |
+| `find_newer` | Steps to the newer find match | ⇧⌘G | Shift+F3 | While the find bar is open |
+| `scroll_top_at_shell` | Scrolls to the top | | | In a terminal, outside full-screen programs |
+| `scroll_bottom_at_shell` | Scrolls to the bottom | | | In a terminal, outside full-screen programs |
+| `text:BYTES` | Writes `BYTES` to the focused terminal's program | | | Escapes `\e`, `\r`, `\n`, `\t`, `\\`, `\xHH`; any other escape doesn't parse |
 
 `unbind` (and `[]`) is special to `settings.json` `keybinds`; it is not an action name, so `tern.bind(chord, "unbind")` is left out.
 
@@ -344,71 +350,71 @@ Applies to the focused editor or text field, never to a terminal (whose program 
 
 Run by the focused code or hex view. They act on one chord only: in `settings.json` an `editor.*` action on a sequence is rejected.
 
-| Action | What it does | Default (Apple) |
-| --- | --- | --- |
-| editor.move_lines_up | Move the selected lines up | ⌥↑ |
-| editor.move_lines_down | Move the selected lines down | ⌥↓ |
-| editor.duplicate_lines_up | Duplicate the selected lines (selection on the upper copy) | ⌥⇧↑ |
-| editor.duplicate_lines_down | Duplicate the selected lines (selection on the lower copy) | ⌥⇧↓ |
-| editor.add_caret_above | Add a caret on the row above | ⌃⇧↑ |
-| editor.add_caret_below | Add a caret on the row below | ⌃⇧↓ |
-| editor.add_next_occurrence | Select the word, then add the next occurrence | ⌘D |
-| editor.skip_occurrence | Skip to the next occurrence | ⌥⌘D |
-| editor.select_all_occurrences | Select every occurrence | ⇧⌘L |
-| editor.select_line | Select the carets' whole lines, line breaks included; again, one more line (Tern on PCs: Ctrl+L) | ⌘L |
-| editor.carets_at_line_ends | A caret at each line end of the selections | ⌥⇧I |
-| editor.toggle_comment | Toggle line comments | ⌘/ |
-| editor.indent | Indent | Tab |
-| editor.outdent | Outdent | ⇧Tab |
-| editor.undo | Undo | ⌘Z |
-| editor.redo | Redo | ⇧⌘Z |
-| editor.escape | One layer: find bar, extra carets, selection, inline block | Esc |
-| editor.leave_inline_block | Leave an inline code block (Markdown); in a block view the key opens a line below | ⌘⏎ |
-| editor.newline_below | A new line below each caret's line without splitting it, indented as ⏎ at its end would (file code views) | ⌘⏎ |
-| editor.newline_above | A new line above each caret's line, with its indentation (a level more before a closer) | ⌥⌘⏎ |
-| editor.toggle_wrap | Toggle soft wrap | ⌥Z |
-| editor.find | Find | ⌘F |
-| editor.find_replace | Find and replace | ⌥⌘F |
-| editor.go_to_line | Go to line (hex view: go to offset) | ⌃G |
-| editor.find_next | Next match | ⌘G |
-| editor.find_previous | Previous match | ⇧⌘G |
-| editor.use_selection_for_find | Use the selection for find | ⌘E |
-| editor.delete_to_line_end | Delete to the line's end (at its end: the line break) into the kill buffer, which every code view shares apart from the clipboard; presses with no other edit or caret move between them add to it | ⌃K |
-| editor.yank | Insert the kill buffer at every caret (one piece per caret when as many carets killed them) | ⌃Y |
-| editor.join_lines | Join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space, none before `)` `]` `}` or a blank line (Tern on PCs: Ctrl+J) | ⌃J |
-| editor.next_change | Next git change (wrapping) | ⌥F5 |
-| editor.previous_change | Previous git change (wrapping) | ⇧⌥F5 |
-| editor.subword_left | To the previous subword start (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts; PCs: Ctrl+Alt+←) | ⌃⌥← |
-| editor.subword_right | To the next subword end (PCs: Ctrl+Alt+→) | ⌃⌥→ |
-| editor.select_subword_left | Extend to the previous subword start | ⌃⌥⇧← |
-| editor.select_subword_right | Extend to the next subword end | ⌃⌥⇧→ |
-| editor.delete_subword_backward | Delete to the previous subword start (PCs: Ctrl+Alt+Backspace) | ⌃⌥⌫ |
-| editor.delete_subword_forward | Delete to the next subword end | ⌃⌥⌦ |
-| editor.expand_selection | Grow every selection: subword, word, string contents, string, bracket contents, brackets (outward), whole lines, document (PCs: Alt+Shift+→) | ⌃⇧→ |
-| editor.shrink_selection | Back to the selections the last expand replaced (PCs: Alt+Shift+←) | ⌃⇧← |
-| editor.fold | Fold the innermost range around each caret, or every range starting in a multi-line selection | ⌥⌘[ |
-| editor.unfold | Unfold the folds on the selections' lines | ⌥⌘] |
-| editor.toggle_fold | Fold or unfold at the primary caret | ⌥⌘\ |
-| editor.fold_all | Fold every range (nested ones too) | ⇧⌥⌘[ |
-| editor.unfold_all | Unfold everything | ⇧⌥⌘] |
+| Action | What it does | Apple | PC |
+| --- | --- | --- | --- |
+| editor.move_lines_up | Move the selected lines up | ⌥↑ | Alt+↑ |
+| editor.move_lines_down | Move the selected lines down | ⌥↓ | Alt+↓ |
+| editor.duplicate_lines_up | Duplicate the selected lines (selection on the upper copy) | ⌥⇧↑ | Alt+Shift+↑ |
+| editor.duplicate_lines_down | Duplicate the selected lines (selection on the lower copy) | ⌥⇧↓ | Alt+Shift+↓ |
+| editor.add_caret_above | Add a caret on the row above | ⌃⇧↑ | Win+Shift+↑ |
+| editor.add_caret_below | Add a caret on the row below | ⌃⇧↓ | Win+Shift+↓ |
+| editor.add_next_occurrence | Select the word, then add the next occurrence | ⌘D | Ctrl+Shift+D, Ctrl+D |
+| editor.skip_occurrence | Skip to the next occurrence | ⌥⌘D | Ctrl+Alt+D |
+| editor.select_all_occurrences | Select every occurrence | ⇧⌘L | Ctrl+F2, Ctrl+Shift+L |
+| editor.select_line | Select the carets' whole lines, line breaks included; again, one more line (Tern on PCs: Ctrl+L) | ⌘L | Ctrl+L |
+| editor.carets_at_line_ends | A caret at each line end of the selections | ⌥⇧I | Alt+Shift+I |
+| editor.toggle_comment | Toggle line comments | ⌘/ | Ctrl+/ |
+| editor.indent | Indent | Tab | Tab |
+| editor.outdent | Outdent | ⇧Tab | Shift+Tab |
+| editor.undo | Undo | ⌘Z | Ctrl+Z |
+| editor.redo | Redo | ⇧⌘Z | Ctrl+Shift+Z |
+| editor.escape | One layer: find bar, extra carets, selection, inline block | Esc | Esc |
+| editor.leave_inline_block | Leave an inline code block (Markdown); in a block view the key opens a line below | ⌘⏎ | Ctrl+Enter |
+| editor.newline_below | A new line below each caret's line without splitting it, indented as ⏎ at its end would (file code views) | ⌘⏎ | Ctrl+Enter |
+| editor.newline_above | A new line above each caret's line, with its indentation (a level more before a closer) | ⌥⌘⏎ | Ctrl+Alt+Enter |
+| editor.toggle_wrap | Toggle soft wrap | ⌥Z | Alt+Z |
+| editor.find | Find | ⌘F | Ctrl+F |
+| editor.find_replace | Find and replace | ⌥⌘F | Ctrl+Alt+F |
+| editor.go_to_line | Go to line (hex view: go to offset) | ⌃G | Win+G |
+| editor.find_next | Next match | ⌘G | F3, Ctrl+G |
+| editor.find_previous | Previous match | ⇧⌘G | Shift+F3, Ctrl+Shift+G |
+| editor.use_selection_for_find | Use the selection for find | ⌘E | Ctrl+E |
+| editor.delete_to_line_end | Delete to the line's end (at its end: the line break) into the kill buffer, which every code view shares apart from the clipboard; presses with no other edit or caret move between them add to it | ⌃K | Win+K |
+| editor.yank | Insert the kill buffer at every caret (one piece per caret when as many carets killed them) | ⌃Y | Win+Y |
+| editor.join_lines | Join each selection's lines (a caret's line with the next): each line break and the blanks around it become one space, none before `)` `]` `}` or a blank line (Tern on PCs: Ctrl+J) | ⌃J | Ctrl+J, Win+J |
+| editor.next_change | Next git change (wrapping) | ⌥F5 | Alt+F5 |
+| editor.previous_change | Previous git change (wrapping) | ⇧⌥F5 | Alt+Shift+F5 |
+| editor.subword_left | To the previous subword start (camelCase humps, acronyms, digits, `snake_case` and `kebab-case` parts; PCs: Ctrl+Alt+←) | ⌃⌥← | Ctrl+Alt+←, Win+Alt+← |
+| editor.subword_right | To the next subword end (PCs: Ctrl+Alt+→) | ⌃⌥→ | Ctrl+Alt+→, Win+Alt+→ |
+| editor.select_subword_left | Extend to the previous subword start | ⌃⌥⇧← | Win+Alt+Shift+← |
+| editor.select_subword_right | Extend to the next subword end | ⌃⌥⇧→ | Win+Alt+Shift+→ |
+| editor.delete_subword_backward | Delete to the previous subword start (PCs: Ctrl+Alt+Backspace) | ⌃⌥⌫ | Ctrl+Alt+Backspace, Win+Alt+Backspace |
+| editor.delete_subword_forward | Delete to the next subword end | ⌃⌥⌦ | Win+Alt+Delete |
+| editor.expand_selection | Grow every selection: subword, word, string contents, string, bracket contents, brackets (outward), whole lines, document (PCs: Alt+Shift+→) | ⌃⇧→ | Alt+Shift+→, Win+Shift+→ |
+| editor.shrink_selection | Back to the selections the last expand replaced (PCs: Alt+Shift+←) | ⌃⇧← | Alt+Shift+←, Win+Shift+← |
+| editor.fold | Fold the innermost range around each caret, or every range starting in a multi-line selection | ⌥⌘[ | Ctrl+Alt+[ |
+| editor.unfold | Unfold the folds on the selections' lines | ⌥⌘] | Ctrl+Alt+] |
+| editor.toggle_fold | Fold or unfold at the primary caret | ⌥⌘\ | Ctrl+Alt+\ |
+| editor.fold_all | Fold every range (nested ones too) | ⇧⌥⌘[ | Ctrl+Alt+Shift+[ |
+| editor.unfold_all | Unfold everything | ⇧⌥⌘] | Ctrl+Alt+Shift+] |
 
 ### Rendered Markdown: `markdown.*`
 
 Run by the focused rendered Markdown view; one chord only, like `editor.*`.
 
-| Action | What it does | Default (Apple) |
-| --- | --- | --- |
-| markdown.bold | Bold: wrap or unwrap the selection | ⌘B |
-| markdown.italic | Italic | ⌘I |
-| markdown.strikethrough | Strikethrough | ⇧⌘X |
-| markdown.link | The link card | ⇧⌘K |
-| markdown.move_block_up | Move the block(s) up | ⌥↑ |
-| markdown.move_block_down | Move the block(s) down | ⌥↓ |
-| markdown.duplicate_block | Duplicate the block (block selection) | ⌘D |
-| markdown.outdent | Lift a list item / previous table cell | ⇧Tab |
-| markdown.hard_break | A hard break | ⇧⏎ |
-| markdown.extend_blocks_up | Extend block selection up | ⇧↑ |
-| markdown.extend_blocks_down | Extend block selection down | ⇧↓ |
+| Action | What it does | Apple | PC |
+| --- | --- | --- | --- |
+| markdown.bold | Bold: wrap or unwrap the selection | ⌘B | Ctrl+B |
+| markdown.italic | Italic | ⌘I | Ctrl+I |
+| markdown.strikethrough | Strikethrough | ⇧⌘X | Ctrl+Shift+X |
+| markdown.link | The link card | ⇧⌘K | Ctrl+Shift+K |
+| markdown.move_block_up | Move the block(s) up | ⌥↑ | Alt+↑ |
+| markdown.move_block_down | Move the block(s) down | ⌥↓ | Alt+↓ |
+| markdown.duplicate_block | Duplicate the block (block selection) | ⌘D | Ctrl+Shift+D, Ctrl+D |
+| markdown.outdent | Lift a list item / previous table cell | ⇧Tab | Shift+Tab |
+| markdown.hard_break | A hard break | ⇧⏎ | Shift+Enter |
+| markdown.extend_blocks_up | Extend block selection up | ⇧↑ | Shift+↑ |
+| markdown.extend_blocks_down | Extend block selection down | ⇧↓ | Shift+↓ |
 
 ### Git: `git.*`
 
