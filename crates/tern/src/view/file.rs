@@ -3486,7 +3486,8 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 			.item(cmd(Command::Save))
 			.item(cmd(Command::SaveAs))
 			.item(cmd(Command::SplitDown))
-			.item(cmd(Command::MovePaneToTab)),
+			.item(cmd(Command::MovePaneToTab))
+			.item(cmd(Command::ParkPane)),
 	};
 	let menu = if matches!(at, MenuContext::More | MenuContext::Encoding | MenuContext::LineEndings)
 	{

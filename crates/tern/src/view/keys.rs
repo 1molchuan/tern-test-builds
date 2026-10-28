@@ -540,6 +540,12 @@ fn applies(app: &Tern, action: &Action) -> bool {
 	}
 }
 
+/// Whether `command`'s chord runs it where focus is, for menus that show the
+/// chord beside it (a notebook keeps ⌃⇧↓ for its cells).
+pub fn runs(app: &Tern, command: Command) -> bool {
+	applies(app, &Action::Run(command))
+}
+
 /// Whether focus is in a git block or the Files pane's Changes or Refs tab
 /// (the terminal's chords don't apply there).
 fn in_git(app: &Tern) -> bool {

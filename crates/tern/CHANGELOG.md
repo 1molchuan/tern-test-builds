@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Park pane in the pane menu (right-click a pane or click its grip)
+
 ## 0.9.6
 
 ### Added

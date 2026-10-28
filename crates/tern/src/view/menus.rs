@@ -15,7 +15,7 @@ use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_ui::{Event, Key, Modifiers, NodeId, Tag, Ui, ui};
 
-use super::{Tern, ask, browser, commands::Command, file, guard, tabbar};
+use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use crate::settings::cloud::MachineSize;
 use crate::{
@@ -201,8 +201,8 @@ fn item(command: Command) -> MenuItem<Tern> {
 /// program's composer), the link under it, copy (a rendered table as TSV with
 /// its HTML, a formula's TeX) and paste.
 ///
-/// Also splits, zoom, find, clear, restart and close. It acts on pane `id`,
-/// which the press focused.
+/// Also splits, zoom, moving and parking the pane, find, clear, restart and
+/// close. It acts on pane `id`, which the press focused.
 ///
 /// A browser or task-manager block gets only the splits, zoom and close (a
 /// browser block also Inspect page, a task-manager block its filter, a
@@ -334,6 +334,9 @@ fn open_pane_menu(app: &mut Tern, id: u64, press: Option<GridMenu>, x: f32, y: f
 	if Command::MovePaneToSession.available(app) {
 		items.push(item(Command::MovePaneToSession));
 	}
+	// Notebooks and SQL editors keep its chord: no hint there.
+	let park = item(Command::ParkPane);
+	items.push(if keys::runs(app, Command::ParkPane) { park } else { park.sub(String::new()) });
 	items.push(MenuItem::separator());
 	if shell {
 		items.push(item(Command::Find));
