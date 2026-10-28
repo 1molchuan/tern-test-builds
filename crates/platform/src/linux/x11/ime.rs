@@ -29,10 +29,11 @@
 //! the context; text the server sends a context without focus is dropped.
 //! A server that goes away (its windows are destroyed) or stops answering
 //! (several key presses without a message for a second) is dropped and the
-//! keys it left unanswered are typed directly, until an input method
-//! registers in `XIM_SERVERS` again. Trigger keys (XIM's dynamic event flow)
-//! are not used: every key goes to the server, which the input methods
-//! still served over XIM handle.
+//! keys it left unanswered are typed directly, until a window gains keyboard
+//! focus again or an input method registers in `XIM_SERVERS` (a server not
+//! found is looked for again the same way). Trigger keys (XIM's dynamic event
+//! flow) are not used: every key goes to the server, which the input
+//! methods still served over XIM handle.
 
 use std::{
 	cell::RefCell,
@@ -148,8 +149,11 @@ pub struct Ime {
 struct State {
 	/// The connection, from the first focused field on.
 	session: Option<Session>,
-	/// No server of that name answered: wait for `XIM_SERVERS` to change.
+	/// No server of that name answered, or it stopped answering: wait for
+	/// `XIM_SERVERS` to change or a window to gain keyboard focus.
 	absent:  bool,
+	/// The window with keyboard focus, as last synced.
+	focused: Option<Window>,
 	/// The window whose field takes text (focused, with a caret) and the
 	/// spot under the caret in its pixels.
 	target:  Option<(Window, [i16; 2])>,
@@ -370,6 +374,16 @@ impl Ime {
 			.filter(|_| focused && win.ime.get())
 			.map(|caret| [pixel(caret.x * scale), pixel((caret.y + caret.height) * scale)]);
 		let mut state = self.state.borrow_mut();
+		if focused && state.focused != Some(window) {
+			// Gaining focus retries a server given up on (one that stopped
+			// answering, or was not there yet): Fcitx 5 keeps serving without
+			// registering again, so waiting for `XIM_SERVERS` alone would
+			// leave input methods off until Tern restarts.
+			state.focused = Some(window);
+			state.absent = false;
+		} else if !focused && state.focused == Some(window) {
+			state.focused = None;
+		}
 		match spot {
 			Some(spot) => state.target = Some((window, spot)),
 			None if state.target.is_some_and(|(target, _)| target == window) => state.target = None,
@@ -416,7 +430,8 @@ impl Ime {
 				tracing::warn!(
 					server = self.server.as_deref(),
 					keys = session.unanswered,
-					"the input method stopped answering; typing without it"
+					"the input method stopped answering; typing without it until the window is focused \
+					 again"
 				);
 				let skip = session.sent.len() - session.unanswered;
 				stalled.extend(session.sent.iter().skip(skip).map(|&key| Action::Key(key)));
