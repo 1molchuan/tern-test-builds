@@ -390,6 +390,9 @@ pub struct Shared {
 	/// Canvases keep their per-frame arrays in a buffer per binding
 	/// ([`splits_frame_data`]).
 	pub(crate) split:           bool,
+	/// Canvases write their per-frame arrays into mapped buffers their
+	/// passes read instead of copying them in ([`writes_frame_data`]).
+	pub(crate) direct:          bool,
 	/// Free render targets any canvas takes on a miss of its own pool.
 	pub(crate) recycler:        Recycler,
 }
@@ -404,9 +407,6 @@ pub struct Scratch {
 	pub(crate) canvas: Canvas,
 }
 
-/// Replays [`Scene`]s on the GPU: instanced primitives, layers, filters,
-/// backdrop effects and readback.
-#[derive(Debug)]
 /// A window frame drawn into the root canvas, short of its last pass: the
 /// copy into a drawable ([`Renderer::present`]).
 #[derive(Debug)]
@@ -426,6 +426,9 @@ struct Drawn {
 	unstamped:  bool,
 }
 
+/// Replays [`Scene`]s on the GPU: instanced primitives, layers, filters,
+/// backdrop effects and readback.
+#[derive(Debug)]
 pub struct Renderer {
 	/// Shared with planning threads only while a frame's fragment canvases
 	/// plan; the caller's thread has it to itself otherwise (`shared_mut`).
@@ -440,12 +443,12 @@ pub struct Renderer {
 	gpu_timer:            Option<crate::timing::GpuTimer>,
 	/// Target of [`Renderer::render_offscreen`].
 	offscreen:            Option<wgpu::Texture>,
-	/// Side renders since the last window frame.
-	side_renders:         u32,
-	/// Render targets those side renders created.
 	/// The window frame [`Self::draw`] drew and [`Self::present`] has yet to
 	/// copy into a drawable.
 	drawn:                Option<Drawn>,
+	/// Side renders since the last window frame.
+	side_renders:         u32,
+	/// Render targets those side renders created.
 	side_created:         u32,
 	/// Phases and counters of the last render (window frame or side render).
 	timings:              crate::FrameTimings,
@@ -504,6 +507,25 @@ const VMWARE: u32 = 0x15ad;
 /// forces the split layout on other adapters and `=0` turns it off.
 pub fn splits_frame_data(info: &wgpu::AdapterInfo) -> bool {
 	split_policy(info.vendor, std::env::var("STENCIL_GPU_SPLIT").ok().as_deref())
+}
+
+/// Whether canvases write their per-frame arrays straight into the buffers
+/// their passes read: on a GPU sharing the CPU's memory that offers mapped
+/// storage buffers (Apple silicon), where a buffer the CPU writes reads as
+/// fast as one it copies into. Metal keeps a pool of memory for transfer
+/// work in every process that copies on the GPU each frame (about 150 MB
+/// on Apple silicon), which a frame without copies spares.
+/// `STENCIL_GPU_DIRECT=0` copies anyway, `=1` writes wherever the device
+/// can map storage buffers.
+fn writes_frame_data(gpu: &Gpu) -> bool {
+	let mappable = gpu.device.features().contains(wgpu::Features::MAPPABLE_PRIMARY_BUFFERS);
+	let forced = std::env::var("STENCIL_GPU_DIRECT").ok();
+	mappable
+		&& match forced.as_deref() {
+			Some("1" | "true") => true,
+			Some("0" | "false") => false,
+			_ => gpu.unified_memory(),
+		}
 }
 
 fn split_policy(vendor: u32, forced: Option<&str>) -> bool {
@@ -1380,6 +1402,7 @@ impl Renderer {
 		if split {
 			tracing::info!("splitting per-frame data into a buffer per binding for this adapter");
 		}
+		let direct = !split && writes_frame_data(gpu);
 		let sh = Shared {
 			recycler: Recycler::default(),
 			pipes,
@@ -1401,6 +1424,7 @@ impl Renderer {
 			edge: 1.0,
 			pixel_edge: 1.0,
 			split,
+			direct,
 		};
 		let root = Canvas::new(device, &sh);
 		Self {
@@ -1410,6 +1434,7 @@ impl Renderer {
 			fragments: Fragments::default(),
 			gpu_timer: None,
 			offscreen: None,
+			drawn: None,
 			side_renders: 0,
 			side_created: 0,
 			timings: crate::FrameTimings::default(),
@@ -1434,7 +1459,6 @@ impl Renderer {
 		};
 		self.gpu_timer.is_some()
 	}
-			drawn: None,
 
 	/// Every canvas: the root, the scratch canvases and the fragments'.
 	fn canvases_mut(&mut self) -> impl Iterator<Item = &mut Canvas> {
@@ -1772,6 +1796,7 @@ impl Renderer {
 		else {
 			return;
 		};
+		self.drop_drawn();
 		self.root.timings.acquire_ms = 0.0;
 		self.draw_frame(gpu, format, [w, h], None, scene, glyphs, scale, clear);
 		if let Some(drawn) = self.drawn.take() {
@@ -1799,7 +1824,6 @@ impl Renderer {
 			scene,
 			glyphs,
 			px: [w, h],
-		self.drop_drawn();
 			scale,
 			clear,
 			stamp,
@@ -1861,6 +1885,7 @@ impl Renderer {
 			.filter(|_| !rendered.stamped)
 			.map(Stamp::writes);
 		let env = Env { sh: &self.sh, frags: &views };
+		// The copy is the frame's own last pass.
 		let own = self.root.encode(env, &mut encoder, &mut writes) + 1;
 		let passes = rendered.passes + own;
 		let background = if origin.is_some() {
@@ -1869,35 +1894,6 @@ impl Renderer {
 		} else {
 			wgpu::Color::BLACK
 		};
-		{
-			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-				label: Some("stencil present"),
-				timestamp_writes: self
-					.gpu_timer
-					.as_ref()
-					.and_then(|t| t.last_pass(drawn.unstamped)),
-				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-					view,
-					depth_slice: None,
-					resolve_target: None,
-					ops: wgpu::Operations {
-						load:  wgpu::LoadOp::Clear(drawn.background),
-						store: wgpu::StoreOp::Store,
-					},
-				})],
-				..Default::default()
-			});
-		// The copy is the frame's own last pass.
-			let [w, h] = drawn.size;
-			if let Some([left, top]) = drawn.origin {
-				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
-				pass.set_scissor_rect(left, top, w, h);
-			}
-			let root = self
-				.root
-				.frame_target
-				.as_ref()
-				.map_or(&self.sh.dummy, |f| &f.0);
 		self.drawn = Some(Drawn {
 			format,
 			size: [w, h],
@@ -1921,8 +1917,36 @@ impl Renderer {
 		let mut encoder = gpu
 			.device
 			.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("stencil copy") });
+		{
+			let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+				label: Some("stencil present"),
+				timestamp_writes: self
+					.gpu_timer
+					.as_ref()
+					.and_then(|t| t.last_pass(drawn.unstamped)),
+				color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+					view,
+					depth_slice: None,
+					resolve_target: None,
+					ops: wgpu::Operations {
+						load:  wgpu::LoadOp::Clear(drawn.background),
+						store: wgpu::StoreOp::Store,
+					},
+				})],
+				..Default::default()
+			});
+			let [w, h] = drawn.size;
+			if let Some([left, top]) = drawn.origin {
+				pass.set_viewport(left as f32, top as f32, w as f32, h as f32, 0.0, 1.0);
+				pass.set_scissor_rect(left, top, w, h);
+			}
+			let root = self
+				.root
+				.frame_target
+				.as_ref()
+				.map_or(&self.sh.dummy, |f| &f.0);
 			pass.set_pipeline(&self.sh.pipes.blit[&drawn.format]);
-			pass.set_bind_group(0, &self.root.filter_bind, &[drawn.params]);
+			pass.set_bind_group(0, self.root.filter_bind(), &[drawn.params]);
 			pass.set_bind_group(1, &root.bind, &[]);
 			pass.set_bind_group(2, &self.sh.dummy.bind, &[]);
 			pass.draw(0..3, 0..1);
@@ -1948,7 +1972,7 @@ impl Renderer {
 		let frame = self.sh.frame;
 		let recycler = &self.sh.recycler;
 		recycler.age(frame);
-		self.root.end_frame(recycler, frame);
+		self.root.end_frame(&self.sh, frame);
 		self.fragments.end_frame(&self.sh, frame, true);
 		self.scratch.retain_mut(|s| {
 			let keep = frame.saturating_sub(s.used) < SCRATCH_FRAMES;
@@ -2038,7 +2062,7 @@ impl Renderer {
 		let own = scratch.canvas.timings.passes - rendered.passes;
 		self.fragments.submit(&gpu.queue, rendered, encoder, own);
 		self.sh.recycler.age(frame);
-		scratch.canvas.end_frame(&self.sh.recycler, frame);
+		scratch.canvas.end_frame(&self.sh, frame);
 		let t = scratch.canvas.timings;
 		self.timings = t;
 		self.side_renders += 1;

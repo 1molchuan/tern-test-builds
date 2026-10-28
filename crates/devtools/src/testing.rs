@@ -7,7 +7,7 @@ use stencil_ui::{
 	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
 };
 
-use crate::{Clock, Devtools, Inspector, Media, Request, Target};
+use crate::{Clock, Devtools, GpuMemory, Inspector, Media, Request, Target};
 
 /// An inspected app: a bare document with handlers of its own.
 pub struct App {
@@ -40,6 +40,8 @@ pub struct Fake {
 	pub state:    Json,
 	/// The driver's clock ([`Target::now`]), advanced by [`Pair::settle`].
 	pub now:      f64,
+	/// What [`Target::gpu_memory`] answers (its list is not cut to size).
+	pub gpu:      Option<GpuMemory>,
 }
 
 impl Default for Fake {
@@ -55,6 +57,7 @@ impl Default for Fake {
 			copied:   None,
 			state:    json!({ "open": true }),
 			now:      0.0,
+			gpu:      None,
 		}
 	}
 }
@@ -132,6 +135,10 @@ impl Target for Fake {
 
 	fn copy(&mut self, text: &str) {
 		self.copied = Some(text.to_owned());
+	}
+
+	fn gpu_memory(&mut self, _largest: usize) -> Option<GpuMemory> {
+		self.gpu.clone()
 	}
 }
 

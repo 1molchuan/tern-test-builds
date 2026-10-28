@@ -6844,3 +6844,48 @@ fn a_hud_todo_popover_stays_in_the_pane_and_closes_from_outside() {
 	assert!(pane.view.dismiss(&mut pane.app.ui));
 	assert!(!pane.view.dismiss(&mut pane.app.ui), "nothing left open");
 }
+
+#[test]
+fn zz_measure_streaming_diff() {
+	let hunks = |n: usize| {
+		let mut lines: Vec<String> = Vec::new();
+		for i in 0..10 {
+			lines.push(format!(" fn ctx{i}() {{ let a = {i}; }}"));
+		}
+		for i in 0..60 {
+			lines.push(format!("-\tlet old{i} = compute({i}, \"old\");"));
+		}
+		for i in 0..n {
+			lines.push(format!("+\tlet new{i} = compute({i}, \"new\");"));
+		}
+		json!([{"oldStart": 1, "newStart": 1, "lines": lines}])
+	};
+	let mut pane = Pane::new();
+	pane.clip(900.0);
+	pane.main(&[json!({"id": "d", "k": "diff", "p": {"lang": "rust", "hunks": hunks(255)}})]);
+	pane.sync();
+	stencil_kit::highlight::settle();
+	pane.app.ui.update(pane.now);
+	stencil_ui::run_callbacks(&mut pane.app);
+	pane.sync();
+	for n in 256..262 {
+		let _ = std::mem::take(&mut pane.app.ui.flush_times);
+		let t0 = std::time::Instant::now();
+		pane.frame(json!([["set", "d", {"hunks": hunks(n)}]]));
+		pane.sync();
+		let sync_ms = t0.elapsed().as_secs_f64() * 1000.0;
+		let a = std::mem::take(&mut pane.app.ui.flush_times);
+		let t1 = std::time::Instant::now();
+		stencil_kit::highlight::settle();
+		pane.now += 16.0;
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+		pane.app.ui.flush();
+		let land_ms = t1.elapsed().as_secs_f64() * 1000.0;
+		let b = std::mem::take(&mut pane.app.ui.flush_times);
+		println!(
+			"n={n} sync {sync_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} | land {land_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} | nodes {}",
+			a.restyled, a.laid_out, a.style_ms, a.layout_ms, b.restyled, b.laid_out, b.style_ms, b.layout_ms, pane.app.ui.nodes.len()
+		);
+	}
+}

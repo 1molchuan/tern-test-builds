@@ -37,7 +37,10 @@
 //! below in submission. Their frame-data copies (the root's too) go to one
 //! more encoder submitted first ([`Rendered::uploads`]), so they run in one
 //! transfer section rather than each splitting the passes; a fragment
-//! canvas whose plan encodes nothing uploads nothing. Planning jobs own what
+//! canvas whose plan encodes nothing uploads nothing. On unified memory
+//! ([`Shared::direct`]) a plan writes its arrays straight into a mapped
+//! frame buffer instead, one of a few per canvas, mapped again once the
+//! frame was submitted: frames then record no copies at all. Planning jobs own what
 //! they touch: the canvas (moved in and back), the recording (`Arc`), the
 //! shared state and the published fragment targets (`Arc`s they drop
 //! before reporting, so the caller then has the shared state to itself
@@ -58,7 +61,10 @@
 //! handed to another canvas while an operation of its frame may name it.
 
 use std::{
-	sync::{Arc, Weak},
+	sync::{
+		Arc, Weak,
+		atomic::{AtomicBool, Ordering},
+	},
 	time::Duration,
 };
 
@@ -197,11 +203,21 @@ enum Region {
 	Prims,
 }
 
+/// Region capacities of a canvas's first frame buffer, by [`Region`].
+const FIRST_CAPS: [u64; 5] = [
+	16 * SLOT,
+	32 * SLOT,
+	(64 * size_of::<Comp>() as u64).next_power_of_two(),
+	4096 * 16,
+	(1024 * size_of::<Prim>() as u64).next_power_of_two(),
+];
+
 /// One GPU buffer holding a frame's per-frame arrays in fixed regions
-/// ([`Region`]), so a frame uploads them with a single staged copy. Each
-/// region's capacity is a power of two of at least [`SLOT`] bytes (keeping
-/// every region offset aligned for uniform and storage bindings); a region
-/// outgrowing it replaces the buffer.
+/// ([`Region`]), so a frame uploads them with a single staged copy, or
+/// writes them in place ([`Shared::direct`]). Each region's capacity is a
+/// power of two of at least [`SLOT`] bytes (keeping every region offset
+/// aligned for uniform and storage bindings); a region outgrowing it
+/// replaces the buffer.
 ///
 /// On adapters whose drivers misread bindings at nonzero offsets into a
 /// shared buffer ([`crate::renderer::splits_frame_data`]) every region is a
@@ -216,23 +232,38 @@ struct FrameBuf {
 }
 
 impl FrameBuf {
-	fn new(device: &wgpu::Device, caps: [u64; 5], split: bool) -> Self {
+	/// Buffers of `caps` for `sh`'s upload path: copied into, or (direct)
+	/// mapped for writing from the start.
+	fn new(device: &wgpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
+		let usage = if sh.direct {
+			wgpu::BufferUsages::MAP_WRITE
+		} else {
+			wgpu::BufferUsages::COPY_DST
+		};
 		let create = |size| {
 			device.create_buffer(&wgpu::BufferDescriptor {
 				label: Some("stencil frame data"),
 				size,
-				usage: wgpu::BufferUsages::STORAGE
-					| wgpu::BufferUsages::UNIFORM
-					| wgpu::BufferUsages::COPY_DST,
-				mapped_at_creation: false,
+				usage: usage | wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::UNIFORM,
+				mapped_at_creation: sh.direct,
 			})
 		};
-		let raws = if split {
+		let raws = if sh.split {
 			caps.iter().map(|&cap| create(cap)).collect()
 		} else {
 			vec![create(caps.iter().sum())]
 		};
-		Self { raws, caps, split }
+		Self { raws, caps, split: sh.split }
+	}
+
+	/// Whether every region holds `sizes` bytes.
+	fn holds(&self, sizes: [u64; 5]) -> bool {
+		sizes.iter().zip(&self.caps).all(|(s, c)| s <= c)
+	}
+
+	/// Region capacities holding `sizes` bytes, at least `caps`.
+	fn grown(caps: [u64; 5], sizes: [u64; 5]) -> [u64; 5] {
+		std::array::from_fn(|i| caps[i].max(sizes[i].next_power_of_two()))
 	}
 
 	/// Bytes of its buffers.
@@ -252,18 +283,6 @@ impl FrameBuf {
 		} else {
 			self.caps[..region as usize].iter().sum()
 		}
-	}
-
-	/// Grows the regions to hold `sizes` bytes each; true when the buffer
-	/// was replaced (its bind groups must be rebuilt).
-	fn ensure(&mut self, device: &wgpu::Device, sizes: [u64; 5]) -> bool {
-		if sizes.iter().zip(&self.caps).all(|(s, c)| s <= c) {
-			return false;
-		}
-		let caps = std::array::from_fn(|i| self.caps[i].max(sizes[i].next_power_of_two()));
-		tracing::debug!(from = ?self.caps, to = ?caps, "growing the frame buffer");
-		*self = Self::new(device, caps, self.split);
-		true
 	}
 
 	/// `size` bytes of `region` (its whole capacity when `None`).
@@ -302,6 +321,65 @@ fn make_main_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::B
 			},
 		],
 	})
+}
+
+/// A [`FrameBuf`] with the bind groups reading it.
+#[derive(Debug)]
+struct FrameData {
+	buf:    FrameBuf,
+	main:   wgpu::BindGroup,
+	filter: wgpu::BindGroup,
+	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
+	/// glyph views of `main` are of.
+	atlas:  u64,
+	/// Mapped for writing (direct uploads): no submission reads it.
+	mapped: Arc<AtomicBool>,
+	/// Written and unmapped for this frame's passes, to be mapped again once
+	/// they were submitted ([`Canvas::age_pool`]).
+	written: bool,
+}
+
+impl FrameData {
+	fn new(device: &wgpu::Device, sh: &Shared, caps: [u64; 5]) -> Self {
+		let buf = FrameBuf::new(device, sh, caps);
+		Self {
+			main: make_main_bind(device, sh, &buf),
+			filter: make_filter_bind(device, sh, &buf),
+			atlas: sh.atlas.textures(),
+			mapped: Arc::new(AtomicBool::new(sh.direct)),
+			written: false,
+			buf,
+		}
+	}
+
+	/// After the submissions reading what was written: maps it again for the
+	/// next write, which it is free for once the GPU is done with them.
+	fn remap(&mut self) {
+		if !std::mem::take(&mut self.written) {
+			return;
+		}
+		let mapped = Arc::clone(&self.mapped);
+		self.buf.raws[0].slice(..).map_async(wgpu::MapMode::Write, move |done| {
+			// A buffer that failed to map (a lost device) stays taken.
+			if done.is_ok() {
+				mapped.store(true, Ordering::Release);
+			}
+		});
+	}
+
+	/// Points `main` at the glyph atlas's textures again once it grew into
+	/// new ones.
+	fn follow_atlas(&mut self, device: &wgpu::Device, sh: &Shared) {
+		if self.atlas != sh.atlas.textures() {
+			self.main = make_main_bind(device, sh, &self.buf);
+			self.atlas = sh.atlas.textures();
+		}
+	}
+
+	/// Free for a direct write.
+	fn free(&self) -> bool {
+		self.mapped.load(Ordering::Acquire)
+	}
 }
 
 fn make_filter_bind(device: &wgpu::Device, sh: &Shared, buf: &FrameBuf) -> wgpu::BindGroup {
@@ -438,18 +516,20 @@ pub struct Canvas {
 	pub(crate) backdrop_atlases: FxHashMap<u64, BackdropAtlas>,
 	/// Next backdrop atlas id.
 	pub(crate) next_atlas: u64,
+	device: wgpu::Device,
 	/// Reused, mapped staging memory for each plan's buffer uploads, let go
-	/// of [`POOL_FRAMES`] after the last ([`Self::age_pool`]).
+	/// of [`POOL_FRAMES`] after the last ([`Self::age_pool`]). Unused with
+	/// direct uploads ([`Shared::direct`]).
 	belt: Belt,
 	/// Frame of the last upload.
 	uploaded: u64,
-	/// This plan's instances, data and uniforms on the GPU.
-	frame_buf: FrameBuf,
-	main_bind: wgpu::BindGroup,
-	/// The atlas texture count ([`crate::atlas::Atlas::textures`]) the
-	/// glyph views of `main_bind` are of.
-	main_atlas: u64,
-	pub(crate) filter_bind: wgpu::BindGroup,
+	/// Buffers of the plans' instances, data and uniforms on the GPU: one,
+	/// filled through `belt`, or with direct uploads one per plan the GPU
+	/// may still read, each written while mapped. Back to one of the first
+	/// size [`POOL_FRAMES`] after the last upload.
+	bufs: Vec<FrameData>,
+	/// The one of `bufs` the last upload wrote, which its passes read.
+	current: usize,
 	/// Multisampled stand-ins of pass targets (MSAA on).
 	shadows: Vec<Shadow>,
 	/// Per op of `ops`: how an MSAA pass runs (`None` single-sample).
@@ -687,20 +767,6 @@ impl Recycler {
 impl Canvas {
 	/// A canvas with nothing drawn, its buffers on `device`.
 	pub(crate) fn new(device: &wgpu::Device, sh: &Shared) -> Self {
-		let frame_buf = FrameBuf::new(
-			device,
-			[
-				16 * SLOT,
-				32 * SLOT,
-				(64 * size_of::<Comp>() as u64).next_power_of_two(),
-				4096 * 16,
-				(1024 * size_of::<Prim>() as u64).next_power_of_two(),
-			],
-			sh.split,
-		);
-		let main_bind = make_main_bind(device, sh, &frame_buf);
-		let main_atlas = sh.atlas.textures();
-		let filter_bind = make_filter_bind(device, sh, &frame_buf);
 		Self {
 			frame_target: None,
 			retired: Vec::new(),
@@ -729,12 +795,11 @@ impl Canvas {
 			backdrops: FxHashMap::default(),
 			backdrop_atlases: FxHashMap::default(),
 			next_atlas: 0,
+			device: device.clone(),
 			belt: Belt::new(device.clone()),
 			uploaded: 0,
-			frame_buf,
-			main_bind,
-			main_atlas,
-			filter_bind,
+			bufs: vec![FrameData::new(device, sh, FIRST_CAPS)],
+			current: 0,
 			shadows: Vec::new(),
 			msaa_ops: Vec::new(),
 			copy_params: 0,
@@ -1154,12 +1219,15 @@ impl Canvas {
 		i
 	}
 
-	/// Stages this plan's instances, data and uniforms in the reused
-	/// staging belt, records their single copy into the frame buffer in
-	/// `encoder` (growing the buffer as needed) and hands the staging memory
-	/// to `encoder`'s submission (recalled once it completes). The copy must
-	/// precede this plan's passes in submission. (`Queue::write_buffer`
-	/// would allocate a fresh staging buffer per call and frame.)
+	/// Puts this plan's instances, data and uniforms where its passes read
+	/// them. Staged: copies them from the reused staging belt into the frame
+	/// buffer in `encoder` (growing the buffer as needed), which must precede
+	/// this plan's passes in submission, and hands the staging memory to
+	/// `encoder`'s submission (recalled once it completes). (`Queue::write_buffer`
+	/// would allocate a fresh staging buffer per call and frame.) Direct
+	/// ([`Shared::direct`]): writes them into a mapped frame buffer no
+	/// submission reads, mapped again after the frame ([`Self::age_pool`]):
+	/// no copy, so a frame records no transfer work.
 	pub(crate) fn upload(
 		&mut self,
 		sh: &Shared,
@@ -1211,27 +1279,21 @@ impl Canvas {
 		if self.fparams.is_empty() {
 			self.fparams.push(FParams::new(fmode::COPY));
 		}
+		let sizes = [
+			self.globals.len() as u64 * SLOT,
+			size_of_val(self.fparams.as_slice()) as u64,
+			size_of_val(self.comps.as_slice()) as u64,
+			size_of_val(self.data.as_slice()) as u64,
+			size_of_val(self.prims.as_slice()) as u64,
+		];
+		self.current = self.frame_data_for(sh, device, sizes);
 		let fparams: &[u8] = bytemuck::cast_slice(&self.fparams);
 		let comps: &[u8] = bytemuck::cast_slice(&self.comps);
 		let data: &[u8] = bytemuck::cast_slice(&self.data);
 		let prims: &[u8] = bytemuck::cast_slice(&self.prims);
-		let sizes = [
-			self.globals.len() as u64 * SLOT,
-			fparams.len() as u64,
-			comps.len() as u64,
-			data.len() as u64,
-			prims.len() as u64,
-		];
-		let buf = &mut self.frame_buf;
-		if buf.ensure(device, sizes) {
-			self.main_bind = make_main_bind(device, sh, buf);
-			self.main_atlas = sh.atlas.textures();
-			self.filter_bind = make_filter_bind(device, sh, buf);
-		} else if self.main_atlas != sh.atlas.textures() {
-			// The glyph atlas grew into new textures.
-			self.main_bind = make_main_bind(device, sh, buf);
-			self.main_atlas = sh.atlas.textures();
-		}
+		let d = &mut self.bufs[self.current];
+		d.follow_atlas(device, sh);
+		let buf = &d.buf;
 		let globals = &self.globals;
 		// Each pass's globals open a dynamic-offset slot; the rest of the slot
 		// is never bound.
@@ -1255,6 +1317,25 @@ impl Canvas {
 			},
 		};
 		let regions = [Region::Globals, Region::FParams, Region::Comps, Region::Data, Region::Prims];
+		// Up to the end of the primitives: the unused tails of the other
+		// regions ride along and are never read.
+		let end = buf.offset(Region::Prims) + sizes[Region::Prims as usize];
+		if sh.direct {
+			debug_assert!(!buf.split, "direct uploads write one buffer");
+			let raw = buf.buffer(Region::Globals);
+			let mut view = raw
+				.slice(..end)
+				.get_mapped_range_mut()
+				.expect("a free frame buffer is mapped");
+			for region in regions {
+				write(&mut view, region, buf.offset(region) as usize);
+			}
+			drop(view);
+			raw.unmap();
+			d.mapped.store(false, Ordering::Release);
+			d.written = true;
+			return;
+		}
 		if buf.split {
 			for region in regions {
 				let Some(size) = wgpu::BufferSize::new(sizes[region as usize]) else {
@@ -1265,9 +1346,6 @@ impl Canvas {
 			}
 			return;
 		}
-		// One copy up to the end of the primitives: the unused tails of the
-		// other regions ride along and are never read.
-		let end = buf.offset(Region::Prims) + sizes[Region::Prims as usize];
 		let Some(size) = wgpu::BufferSize::new(end) else {
 			return;
 		};
@@ -1275,6 +1353,43 @@ impl Canvas {
 		for region in regions {
 			write(&mut view, region, buf.offset(region) as usize);
 		}
+	}
+
+	/// The one of `bufs` this plan's arrays of `sizes` bytes go into: staged,
+	/// the only one, grown to hold them; direct, a free one holding them,
+	/// else a new one (free ones too small for them are let go).
+	fn frame_data_for(&mut self, sh: &Shared, device: &wgpu::Device, sizes: [u64; 5]) -> usize {
+		let caps = self.bufs.iter().fold(FIRST_CAPS, |c, d| {
+			std::array::from_fn(|i| c[i].max(d.buf.caps[i]))
+		});
+		if !sh.direct {
+			if !self.bufs[0].buf.holds(sizes) {
+				let to = FrameBuf::grown(caps, sizes);
+				tracing::debug!(from = ?caps, ?to, "growing the frame buffer");
+				self.bufs[0] = FrameData::new(device, sh, to);
+			}
+			return 0;
+		}
+		if let Some(i) = self.bufs.iter().position(|d| d.free() && d.buf.holds(sizes)) {
+			return i;
+		}
+		self.bufs.retain(|d| !d.free());
+		self.bufs.push(FrameData::new(device, sh, FrameBuf::grown(caps, sizes)));
+		self.bufs.len() - 1
+	}
+
+	/// Back to one frame buffer of the first size, once no upload came for
+	/// [`POOL_FRAMES`]: the next plan grows it again.
+	fn shrink_frame_data(&mut self, sh: &Shared) {
+		if self.bufs.len() > 1 || self.bufs[0].buf.caps != FIRST_CAPS {
+			self.bufs = vec![FrameData::new(&self.device, sh, FIRST_CAPS)];
+			self.current = 0;
+		}
+	}
+
+	/// The filter bind group of the last upload's frame buffer.
+	pub(crate) fn filter_bind(&self) -> &wgpu::BindGroup {
+		&self.bufs[self.current].filter
 	}
 
 	/// Records every planned operation; the first pass it begins takes
@@ -1352,7 +1467,7 @@ impl Canvas {
 					let rects = partial.unwrap_or(&[]);
 					if clear.is_some() && !whole && !rects.is_empty() {
 						pass.set_pipeline(&raster.filter);
-						pass.set_bind_group(0, &self.filter_bind, &[self.clear_params]);
+						pass.set_bind_group(0, &self.bufs[self.current].filter, &[self.clear_params]);
 						pass.set_bind_group(1, &dummy.bind, &[]);
 						pass.set_bind_group(2, &dummy.bind, &[]);
 						for r in rects {
@@ -1365,7 +1480,7 @@ impl Canvas {
 					}
 					let full = [[0, 0, extent[0], extent[1]]];
 					let rects = if partial.is_some() { rects } else { &full[..] };
-					pass.set_bind_group(0, &self.main_bind, &[*globals]);
+					pass.set_bind_group(0, &self.bufs[self.current].main, &[*globals]);
 					let mut bound = Bound::default();
 					for r in rects {
 						self.draw_list(env, raster, &mut pass, &mut bound, draws, *globals, *r);
@@ -1379,7 +1494,7 @@ impl Canvas {
 					let mut pass = self.begin_cleared(env, encoder, *target, *extent, stamp);
 					passes += 1;
 					pass.set_pipeline(&base.filter);
-					pass.set_bind_group(0, &self.filter_bind, &[*params]);
+					pass.set_bind_group(0, &self.bufs[self.current].filter, &[*params]);
 					pass.set_bind_group(1, self.bind_of(env, *src), &[]);
 					pass.set_bind_group(2, self.bind_of(env, *aux), &[]);
 					pass.draw(0..3, 0..1);
@@ -1394,7 +1509,7 @@ impl Canvas {
 					let mut bound = Bound::default();
 					for slot in slots {
 						let r = slot.rect;
-						pass.set_bind_group(0, &self.main_bind, &[slot.globals]);
+						pass.set_bind_group(0, &self.bufs[self.current].main, &[slot.globals]);
 						self.draw_list(env, base, &mut pass, &mut bound, &slot.draws, slot.globals, r);
 					}
 				},
@@ -1410,7 +1525,7 @@ impl Canvas {
 					pass.set_bind_group(2, &dummy.bind, &[]);
 					for &(params, r) in slots {
 						pass.set_scissor_rect(r[0], r[1], r[2], r[3]);
-						pass.set_bind_group(0, &self.filter_bind, &[params]);
+						pass.set_bind_group(0, &self.bufs[self.current].filter, &[params]);
 						pass.draw(0..3, 0..1);
 					}
 				},
@@ -1465,7 +1580,7 @@ impl Canvas {
 			..Default::default()
 		});
 		pass.set_pipeline(&raster.filter);
-		pass.set_bind_group(0, &self.filter_bind, &[self.copy_params]);
+		pass.set_bind_group(0, &self.bufs[self.current].filter, &[self.copy_params]);
 		pass.set_bind_group(1, self.bind_of(env, target), &[]);
 		pass.set_bind_group(2, &env.sh.dummy.bind, &[]);
 		pass.draw(0..3, 0..1);
@@ -1576,9 +1691,9 @@ impl Canvas {
 
 	/// Ends a plan made in `frame`, once its work was submitted: returns
 	/// targets to the pool, evicts stale cache entries and textures, and
-	/// hands long idle pool targets and replaced frame targets to
-	/// `recycler` ([`Self::age_pool`]).
-	pub(crate) fn end_frame(&mut self, recycler: &Recycler, frame: u64) {
+	/// hands long idle pool targets and replaced frame targets to the
+	/// recycler ([`Self::age_pool`]).
+	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64) {
 		let stale: Vec<u64> = self
 			.cache
 			.iter()
@@ -1607,7 +1722,7 @@ impl Canvas {
 		for t in self.pool.iter_mut().flatten() {
 			t.busy = false;
 		}
-		self.age_pool(recycler, frame);
+		self.age_pool(sh, frame);
 		self
 			.shadows
 			.retain(|s| frame.saturating_sub(s.used) < POOL_FRAMES);
@@ -1616,13 +1731,20 @@ impl Canvas {
 	/// Between frames (for a canvas that did not plan in `frame`, or from
 	/// [`Self::end_frame`]): hands the free pool targets idle for
 	/// [`POOL_FRAMES`] or more and the frame targets replaced this frame to
-	/// `recycler`, where any canvas can take them, and lets go of the
-	/// staging memory once [`POOL_FRAMES`] passed without an upload. Caches
-	/// and the frame target stay.
-	pub(crate) fn age_pool(&mut self, recycler: &Recycler, frame: u64) {
+	/// the recycler, where any canvas can take them, maps again the frame
+	/// buffers this frame wrote in place (every submission reading them was
+	/// made), and once [`POOL_FRAMES`] passed without an upload lets go of
+	/// the staging memory and the frame buffers past one of the first size.
+	/// Caches and the frame target stay.
+	pub(crate) fn age_pool(&mut self, sh: &Shared, frame: u64) {
+		for d in &mut self.bufs {
+			d.remap();
+		}
 		if frame.saturating_sub(self.uploaded) >= POOL_FRAMES {
 			self.belt.trim();
+			self.shrink_frame_data(sh);
 		}
+		let recycler = &sh.recycler;
 		let idle = |t: &Target| !t.busy && frame.saturating_sub(t.used) >= POOL_FRAMES;
 		recycler.put(
 			self
@@ -1678,7 +1800,7 @@ impl Canvas {
 			cache:      sum(self.cache.values().map(|e| &e.target)),
 			backdrops:  sum(self.backdrop_atlases.values().map(|a| &a.target)),
 			msaa:       self.shadows.iter().map(|s| s.bytes).sum(),
-			frame_data: self.frame_buf.bytes(),
+			frame_data: self.bufs.iter().map(|d| d.buf.bytes()).sum(),
 			staging:    self.belt.bytes(),
 		}
 	}
@@ -1822,7 +1944,8 @@ impl Rendered {
 
 	/// [`Canvas::upload`] of the frame's own canvas, which records into
 	/// `encoder` ([`Self::take_encoder`]): into [`Self::uploads`] when a
-	/// fragment canvas opened it, else at the start of `encoder`.
+	/// fragment canvas opened it, else at the start of `encoder` (direct
+	/// uploads, which copy nothing, always with `encoder`).
 	pub(crate) fn upload(
 		&mut self,
 		canvas: &mut Canvas,
@@ -1830,7 +1953,11 @@ impl Rendered {
 		device: &wgpu::Device,
 		encoder: &mut wgpu::CommandEncoder,
 	) {
-		canvas.upload(sh, device, self.uploads.as_mut().unwrap_or(encoder));
+		let to = match &mut self.uploads {
+			Some(open) if !sh.direct => open,
+			_ => encoder,
+		};
+		canvas.upload(sh, device, to);
 	}
 }
 
@@ -2066,9 +2193,10 @@ impl FragCanvas {
 			})
 		});
 		if !canvas.encodes_nothing() {
+			// Direct uploads copy nothing: they go with the passes.
 			let to = match uploads {
-				Some(open) => open.get_or_insert_with(|| uploads_encoder(device)),
-				None => &mut *encoder,
+				Some(open) if !sh.direct => open.get_or_insert_with(|| uploads_encoder(device)),
+				_ => &mut *encoder,
 			};
 			canvas.upload(sh, device, to);
 		}
@@ -2698,9 +2826,9 @@ impl Fragments {
 	pub(crate) fn end_frame(&mut self, sh: &Shared, frame: u64, evict: bool) {
 		for f in self.map.values_mut() {
 			if f.planned == frame {
-				f.canvas.end_frame(&sh.recycler, frame);
+				f.canvas.end_frame(sh, frame);
 			} else {
-				f.canvas.age_pool(&sh.recycler, frame);
+				f.canvas.age_pool(sh, frame);
 			}
 			if evict {
 				f.on_screen = f.used == frame;
@@ -3143,8 +3271,8 @@ mod tests {
 
 	/// Cheap fragment canvases, over two dependency levels, render in turn
 	/// on the caller's thread into one encoder left open for the root
-	/// canvas, their uploads into one more: the frame finishes one command
-	/// buffer of passes.
+	/// canvas, their uploads into one more (none when they write their
+	/// frame data in place): the frame finishes one command buffer of passes.
 	#[test]
 	fn serial_fragment_canvases_share_the_frame_command_buffer() {
 		let gpu = Gpu::new().unwrap();
@@ -3166,7 +3294,11 @@ mod tests {
 		assert_eq!(rendered.planned.len(), 3, "both levels rendered");
 		assert!(rendered.buffers.is_empty(), "nothing finished before the root canvas");
 		assert!(rendered.encoder.is_some(), "the root canvas records into their encoder");
-		assert!(rendered.uploads.is_some(), "their copies precede all of their passes");
+		assert_eq!(
+			rendered.uploads.is_some(),
+			!renderer.sh.direct,
+			"their copies precede all of their passes; written in place, nothing is copied"
+		);
 	}
 
 	/// A lone canvas, canvases cheaper than the handoff, or no worker keep
@@ -3474,10 +3606,10 @@ mod tests {
 		assert_eq!(a.timings.created, 1);
 		b.acquire(sh, device, 100, 70);
 		assert_eq!(b.timings.created, 1, "a target freed mid-frame stays with its canvas");
-		a.end_frame(&sh.recycler, 1);
+		a.end_frame(&sh, 1);
 		assert_eq!(sh.recycler.len(), 0, "a target just used stays in its pool");
 		let late = 1 + POOL_FRAMES;
-		a.age_pool(&sh.recycler, late);
+		a.age_pool(&sh, late);
 		assert_eq!(a.pool.iter().flatten().count(), 0, "idle long, it leaves its pool");
 		assert_eq!(sh.recycler.len(), 1);
 		sh.frame = late + 1;
@@ -3531,10 +3663,10 @@ mod tests {
 			if let Some(e) = c.cache.get_mut(&7) {
 				e.used = frame;
 			}
-			c.end_frame(&sh.recycler, frame);
+			c.end_frame(&sh, frame);
 		}
 		assert_eq!(c.cache.len(), 1, "sampled every frame, it stays cached");
-		c.end_frame(&sh.recycler, last + 1);
+		c.end_frame(&sh, last + 1);
 		assert!(c.cache.is_empty(), "unsampled, it returns to the pool");
 		assert_eq!(c.pool.iter().flatten().count(), 1, "alive, not expired at once");
 		assert_eq!(sh.recycler.len(), 0);

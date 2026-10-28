@@ -2,7 +2,7 @@
 //! by each driver (`stencil-window`'s window and headless session).
 
 use serde_json::Value as Json;
-use stencil_ui::{Document, EventKind, InputEvent, NodeId};
+use stencil_ui::{Document, EventKind, InputEvent, NodeId, gfx};
 
 /// The inspected document and the app around it, as the driver lends them
 /// to [`Inspector::serve`](crate::Inspector::serve) and
@@ -76,6 +76,21 @@ pub trait Target {
 
 	/// Writes `text` to the clipboard (the headless clipboard in a session).
 	fn copy(&mut self, text: &str);
+
+	/// The GPU memory the renderer drawing the document holds, with its
+	/// `largest` fragment canvases; `None` when no renderer draws it.
+	fn gpu_memory(&mut self, largest: usize) -> Option<GpuMemory>;
+}
+
+/// What [`Target::gpu_memory`] reports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuMemory {
+	/// The renderer's own count, by what holds it
+	/// ([`gfx::Renderer::memory`]).
+	pub renderer: gfx::Memory,
+	/// What the device holds for the whole process, driver padding and
+	/// drawables included ([`gfx::Gpu::allocated`]); `None` off Metal.
+	pub device:   Option<u64>,
 }
 
 /// Media features the Rendering drawer emulates for the inspected document;

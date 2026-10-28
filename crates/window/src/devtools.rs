@@ -438,6 +438,13 @@ impl<D: Doc> Target for WindowTarget<'_, D> {
 	fn copy(&mut self, text: &str) {
 		self.host.set_clipboard_text(text);
 	}
+
+	fn gpu_memory(&mut self, largest: usize) -> Option<stencil_devtools::GpuMemory> {
+		Some(stencil_devtools::GpuMemory {
+			renderer: self.window.renderer.memory(largest),
+			device:   self.window.gpu.allocated(),
+		})
+	}
 }
 
 #[cfg(test)]

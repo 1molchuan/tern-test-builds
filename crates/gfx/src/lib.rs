@@ -874,9 +874,12 @@ impl Gpu {
 				label: Some("stencil-gfx"),
 				// Timestamp queries back the opt-in GPU frame timer; the
 				// adapter's own format features allow MSAA counts beyond 4.
+				// Mappable storage buffers let canvases write per-frame data in
+				// place on unified memory (`renderer::writes_frame_data`).
 				required_features: adapter.features()
 					& (wgpu::Features::TIMESTAMP_QUERY
-						| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES),
+						| wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+						| wgpu::Features::MAPPABLE_PRIMARY_BUFFERS),
 				required_limits: adapter.limits(),
 				// A UI renderer's working set is small; `Performance` sizes
 				// 128-256 MB blocks for games (Vulkan/DX12 read it, Metal not).
@@ -986,6 +989,26 @@ impl Gpu {
 	#[must_use]
 	pub const fn allocated(&self) -> Option<u64> {
 		None
+	}
+
+	/// Whether the GPU reads the CPU's memory as its own (Metal's
+	/// `hasUnifiedMemory`: Apple silicon), so buffers the CPU writes cost
+	/// the GPU nothing extra to read.
+	#[cfg(target_os = "macos")]
+	#[must_use]
+	pub fn unified_memory(&self) -> bool {
+		use objc2_metal::MTLDevice as _;
+		// SAFETY: the Metal device is only read, and the guard drops before
+		// returning.
+		unsafe { self.device.as_hal::<wgpu::hal::api::Metal>() }
+			.is_some_and(|hal| hal.raw_device().hasUnifiedMemory())
+	}
+
+	/// Whether the GPU shares the CPU's memory: only Metal says.
+	#[cfg(not(target_os = "macos"))]
+	#[must_use]
+	pub const fn unified_memory(&self) -> bool {
+		false
 	}
 
 	/// Blocks until the GPU has finished all submitted work (and runs its

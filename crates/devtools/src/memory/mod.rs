@@ -6,17 +6,21 @@
 //! images, stylesheets and `@keyframes`, and the roots of detached subtrees
 //! (nodes still in the arena but cut off from the document: leaks when they
 //! pile up). The devtools' own overlay is left out. Each snapshot is
-//! compared with the one before it.
+//! compared with the one before it. It also holds what the renderer drawing
+//! the document held on the GPU then ([`GpuSnapshot`]): its canvases by
+//! kind and the largest by the element each draws.
 
 pub mod view;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use stencil_ui::{Document, NodeId, NodeKind};
+use stencil_ui::{Document, NodeId, NodeKind, gfx::CanvasMemory};
 
 use crate::{agent::Cx, node};
 
 /// Detached roots a snapshot lists (largest first).
 const ROOTS: usize = 200;
+/// Fragment canvases a snapshot lists (largest first).
+const CANVASES: usize = 40;
 
 /// One tag's count in a [`Snapshot`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +44,92 @@ pub struct Detached {
 	pub description: String,
 	/// Its text content, shortened.
 	pub text:        String,
+}
+
+/// A fragment canvas in a [`GpuSnapshot`]: the GPU memory one element's
+/// retained recording holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GpuCanvas {
+	/// The element it draws (`None`: a recording no element of the
+	/// document records, such as a tab's still).
+	pub node:        Option<NodeId>,
+	/// `div.tv-block` (see [`node::describe`]), or what draws it.
+	pub description: String,
+	/// Its frame target, device px.
+	pub px:          [u32; 2],
+	/// The last window frame drew it.
+	pub on_screen:   bool,
+	/// It records only a window of its element around what shows
+	/// ([`stencil_ui::Document::set_windowed_fragment`]).
+	pub windowed:    bool,
+	/// What it holds.
+	pub bytes:       CanvasMemory,
+}
+
+/// The GPU memory the renderer drawing the document held at a snapshot
+/// ([`stencil_ui::gfx::Renderer::memory`]), in bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuSnapshot {
+	/// What the device holds for the whole process, driver padding and
+	/// drawables included (`None` off Metal).
+	pub device:      Option<u64>,
+	/// The window's own canvas.
+	pub root:        CanvasMemory,
+	/// Side renders' canvases.
+	pub scratch:     CanvasMemory,
+	/// Fragment canvases the last frame drew.
+	pub shown:       CanvasMemory,
+	/// Fragment canvases kept warm for when they show again.
+	pub hidden:      CanvasMemory,
+	/// Free targets kept for any canvas to take.
+	pub recycler:    u64,
+	/// The glyph atlas.
+	pub glyphs:      u64,
+	/// Uploaded images.
+	pub images:      u64,
+	/// Freed image textures kept for reuse.
+	pub free_images: u64,
+	/// Fragment canvases holding the most, largest first.
+	pub largest:     Vec<GpuCanvas>,
+}
+
+impl GpuSnapshot {
+	/// Every canvas's memory together.
+	pub fn canvases(&self) -> CanvasMemory {
+		let mut all = self.root;
+		for group in [&self.scratch, &self.shown, &self.hidden] {
+			all.add(group);
+		}
+		all
+	}
+
+	/// Everything the renderer counts.
+	pub fn counted(&self) -> u64 {
+		self.canvases().total() + self.recycler + self.glyphs + self.images + self.free_images
+	}
+
+	/// What holds the counted bytes, by kind.
+	pub fn kinds(&self) -> [(&'static str, u64); 10] {
+		let c = self.canvases();
+		[
+			("Frame targets", c.frames),
+			("Layer caches", c.cache),
+			("Pool targets", c.pool),
+			("Free targets", self.recycler),
+			("Glyph atlas", self.glyphs),
+			("Images", self.images + self.free_images),
+			("Frame data", c.frame_data),
+			("Backdrops", c.backdrops),
+			("Staging", c.staging),
+			("MSAA", c.msaa),
+		]
+	}
+
+	/// What the device holds beyond the renderer's count: drawables, models,
+	/// the driver's own (`None` off Metal).
+	pub fn uncounted(&self) -> Option<u64> {
+		self.device.map(|d| d.saturating_sub(self.counted()))
+	}
 }
 
 /// What the inspected document held at one moment.
@@ -82,6 +172,8 @@ pub struct Snapshot {
 	pub roots:        Vec<Detached>,
 	/// Detached roots in all (the list may be shortened).
 	pub root_count:   usize,
+	/// The GPU memory of the renderer drawing it (`None` without one).
+	pub gpu:          Option<GpuSnapshot>,
 }
 
 impl Snapshot {
@@ -235,7 +327,49 @@ fn take(cx: &mut Cx<'_>) -> Snapshot {
 			out.listening += 1;
 		}
 	}
+	out.gpu = cx.target.gpu_memory(CANVASES).map(|m| {
+		let doc = cx.target.document();
+		gpu(doc, m)
+	});
 	out
+}
+
+/// `memory` as a snapshot shows it: each listed canvas named by the element
+/// that records it.
+fn gpu(doc: &Document, memory: crate::GpuMemory) -> GpuSnapshot {
+	let roots = doc.fragment_roots();
+	let m = memory.renderer;
+	let largest = m
+		.largest
+		.iter()
+		.take(CANVASES)
+		.map(|f| {
+			let root = roots
+				.iter()
+				.find(|(_, id, _)| *id == f.id)
+				.filter(|(node, ..)| doc.contains(*node));
+			GpuCanvas {
+				node:        root.map(|r| r.0),
+				description: root.map_or_else(|| "(no element)".to_owned(), |r| node::describe(doc, r.0)),
+				px:          f.px,
+				on_screen:   f.on_screen,
+				windowed:    root.is_some_and(|r| r.2),
+				bytes:       f.bytes,
+			}
+		})
+		.collect();
+	GpuSnapshot {
+		device: memory.device,
+		root: m.root,
+		scratch: m.scratch,
+		shown: m.shown,
+		hidden: m.hidden,
+		recycler: m.recycler,
+		glyphs: m.glyphs,
+		images: m.images,
+		free_images: m.free_images,
+		largest,
+	}
 }
 
 /// `root` and every node under it.
@@ -352,5 +486,53 @@ mod tests {
 		);
 		assert_eq!(now.tag("div") - before.tag("div"), 1);
 		assert_eq!(now.nodes - before.nodes, 4);
+	}
+
+	/// A snapshot names each listed canvas by the element recording it
+	/// (a recording no element records, by none) and counts what the device
+	/// holds beyond the renderer's count as not counted.
+	#[test]
+	fn gpu_canvases_are_named_by_their_elements() {
+		use stencil_ui::gfx::{CanvasMemory, FragmentId, FragmentMemory, Memory};
+
+		use crate::GpuMemory;
+		let mut p = Pair::default();
+		let doc = p.target.document();
+		let pane = doc.create(Tag::Section);
+		doc.add_class(pane, "pane");
+		let body = doc.body();
+		doc.append(body, pane);
+		doc.set_windowed_fragment(pane, true);
+		let id = doc.fragment_roots()[0].1;
+		let canvas = |id, frames| FragmentMemory {
+			id,
+			px: [800, 600],
+			scale: 1.0,
+			on_screen: true,
+			bytes: CanvasMemory { count: 1, frames, ..CanvasMemory::default() },
+		};
+		let shown = CanvasMemory { count: 2, frames: 3_000, ..CanvasMemory::default() };
+		p.target.gpu = Some(GpuMemory {
+			renderer: Memory {
+				shown,
+				glyphs: 500,
+				largest: vec![canvas(id, 2_000), canvas(FragmentId::next(), 1_000)],
+				..Memory::default()
+			},
+			device:   Some(10_000),
+		});
+		p.send(Top::Memory(Request::Snapshot));
+		p.settle();
+		let model = p.front.model();
+		let gpu = model.memory.current.as_ref().unwrap().gpu.as_ref().expect("gpu memory");
+		let [named, still] = [&gpu.largest[0], &gpu.largest[1]];
+		assert_eq!((named.node, named.description.as_str()), (Some(pane), "section.pane"));
+		assert!(named.windowed);
+		assert_eq!((still.node, still.description.as_str()), (None, "(no element)"));
+		assert_eq!(gpu.counted(), 3_500);
+		let kinds = gpu.kinds();
+		let of = |kind: &str| kinds.iter().find(|(k, _)| *k == kind).unwrap().1;
+		assert_eq!(of("Frame targets"), 3_000);
+		assert_eq!(gpu.uncounted(), Some(6_500));
 	}
 }

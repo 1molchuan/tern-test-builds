@@ -39,7 +39,8 @@ impl CanvasMemory {
 			+ self.staging
 	}
 
-	pub(crate) const fn add(&mut self, other: &Self) {
+	/// Adds `other`'s canvases and bytes to these.
+	pub const fn add(&mut self, other: &Self) {
 		self.count += other.count;
 		self.frames += other.frames;
 		self.pool += other.pool;

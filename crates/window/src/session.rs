@@ -1971,6 +1971,13 @@ impl<A: App> Target for SessionTarget<'_, A> {
 		self.session.clipboard =
 			ClipboardData { text: Some(text.to_owned()), ..ClipboardData::default() };
 	}
+
+	fn gpu_memory(&mut self, largest: usize) -> Option<stencil_devtools::GpuMemory> {
+		Some(stencil_devtools::GpuMemory {
+			renderer: self.session.slots[0].renderer.memory(largest),
+			device:   self.session.gpu.allocated(),
+		})
+	}
 }
 
 /// A headless context menu of `pane` closed: releases the button it would

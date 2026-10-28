@@ -1,12 +1,13 @@
 //! The Memory panel: a snapshot's totals as cards (with the change since
-//! the previous snapshot), the per-tag table (sortable by any column) and
-//! the detached subtrees.
+//! the previous snapshot), the renderer's GPU memory (cards, bytes by kind
+//! and the largest canvases by element), the per-tag table (sortable by any
+//! column) and the detached subtrees.
 
 use stencil_ui::{EventKind, NodeId, Tag, Ui, ui};
 
-use super::{Request, Snapshot};
+use super::{GpuSnapshot, Request, Snapshot};
 use crate::{
-	link::{Request as Top, Tab},
+	link::{Highlight, Request as Top, Tab},
 	perf::{
 		count,
 		view::{bytes, el, set_hidden, text},
@@ -76,6 +77,24 @@ struct RootRow {
 	cells: [NodeId; 3],
 }
 
+/// One GPU memory kind's row.
+struct KindRow {
+	/// The row.
+	row:   NodeId,
+	/// Kind, bytes bar, bytes, change.
+	cells: [NodeId; 4],
+}
+
+/// One fragment canvas's row.
+struct CanvasRow {
+	/// The row.
+	row:   NodeId,
+	/// Element, details, bytes.
+	cells: [NodeId; 3],
+	/// The element it shows, which hovering highlights and clicking reveals.
+	node:  Option<NodeId>,
+}
+
 /// The mounted Memory panel.
 pub struct Panel {
 	/// Its root element.
@@ -88,6 +107,22 @@ pub struct Panel {
 	body:       NodeId,
 	/// Summary cards, in [`totals`] order.
 	cards:      Vec<Card>,
+	/// The GPU memory section (hidden without a renderer).
+	gpu:        NodeId,
+	/// Its heading.
+	gpu_head:   NodeId,
+	/// Its cards, in [`gpu_totals`] order.
+	gpu_cards:  Vec<Card>,
+	/// Bytes by kind.
+	kind_list:  NodeId,
+	/// Pooled kind rows.
+	kind_rows:  Vec<KindRow>,
+	/// The largest canvases' heading.
+	canvas_head: NodeId,
+	/// The largest canvases.
+	canvas_list: NodeId,
+	/// Pooled canvas rows.
+	canvas_rows: Vec<CanvasRow>,
 	/// The per-tag table's headers.
 	heads:      Vec<NodeId>,
 	/// The per-tag table's row container.
@@ -123,13 +158,27 @@ impl Panel {
 				<div ref=empty class="dt-empty mem-empty">
 					<div class="mem-empty-in">
 						<p class="mem-empty-t">"No snapshot yet"</p>
-						<p class="mem-empty-d">"A snapshot counts the document's nodes, listeners, images and stylesheets, and finds detached subtrees still held in memory."</p>
+						<p class="mem-empty-d">"A snapshot counts the document's nodes, listeners, images and stylesheets, finds detached subtrees still held in memory, and breaks down what the renderer holds on the GPU."</p>
 						<button class="mem-take" title="Take snapshot  ⌘S"
 							on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Snapshot))}>"Take snapshot"</button>
 					</div>
 				</div>
 				<div ref=body class="mem-body" hidden="true">
 					<section ref=cards class="mem-cards" aria-label="Totals"/>
+					<section ref=gpu class="mem-gpu" aria-label="GPU memory">
+						<h3 ref=gpu_head class="mem-h">"GPU memory"</h3>
+						<div ref=gpu_cards class="mem-cards"/>
+						<div class="mem-cols">
+							<section class="mem-kinds" aria-label="GPU memory by kind">
+								<h3 class="mem-h">"By kind"</h3>
+								<div ref=kind_list class="mem-list" role="list"/>
+							</section>
+							<section class="mem-roots" aria-label="Largest canvases">
+								<h3 ref=canvas_head class="mem-h">"Largest canvases"</h3>
+								<div ref=canvas_list class="mem-list" role="list"/>
+							</section>
+						</div>
+					</section>
 					<div class="mem-cols">
 						<section class="mem-tags" aria-label="Elements by tag">
 							<div ref=head class="mem-row head" role="row"/>
@@ -155,17 +204,12 @@ impl Panel {
 				ev.stop();
 			}
 		});
-		let cards = totals(&Snapshot::default())
-			.iter()
-			.map(|(label, ..)| {
-				let card = el(ui, r.cards, Tag::Div, "mem-card");
-				text(ui, card, "mem-cl", label);
-				let line = el(ui, card, Tag::Div, "mem-cv");
-				let value = text(ui, line, "mem-v", "0");
-				let delta = text(ui, line, "mem-d", "");
-				Card { value, delta }
-			})
-			.collect();
+		let cards = card_row(ui, r.cards, totals(&Snapshot::default()).map(|(label, ..)| label));
+		let gpu_cards =
+			card_row(ui, r.gpu_cards, gpu_totals(&GpuSnapshot::default()).map(|(label, ..)| label));
+		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+			dt.send(Top::Highlight(None));
+		});
 		let heads = Col::ALL
 			.iter()
 			.map(|&col| {
@@ -185,6 +229,14 @@ impl Panel {
 			empty: r.empty,
 			body: r.body,
 			cards,
+			gpu: r.gpu,
+			gpu_head: r.gpu_head,
+			gpu_cards,
+			kind_list: r.kind_list,
+			kind_rows: Vec::new(),
+			canvas_head: r.canvas_head,
+			canvas_list: r.canvas_list,
+			canvas_rows: Vec::new(),
 			heads,
 			tag_list: r.tag_list,
 			tag_rows: Vec::new(),
@@ -227,19 +279,155 @@ impl Panel {
 			None => format!("Snapshot {}", now.id),
 		};
 		ui.set_text(self.status, &status);
-		let previous = before.map(totals);
-		for (i, (card, (_, value, shown))) in self.cards.iter().zip(totals(now)).enumerate() {
-			ui.set_text(card.value, &shown);
-			let delta = previous
-				.as_ref()
-				.map(|p| i128::from(value) - i128::from(p[i].1));
-			ui.set_text(card.delta, &delta.map_or_else(String::new, signed));
-			ui.toggle_class(card.delta, "up", delta.is_some_and(|d| d > 0));
-			ui.toggle_class(card.delta, "down", delta.is_some_and(|d| d < 0));
-		}
+		fill_cards(ui, &self.cards, &totals(now), before.map(totals).as_ref());
 		ui.toggle_class(self.cards[5].value, "warn", now.detached > 0);
+		self.gpu(ui, now.gpu.as_ref(), before.and_then(|b| b.gpu.as_ref()));
 		self.tags(ui, now, before);
 		self.roots(ui, now);
+	}
+
+	/// The GPU memory section: `now` compared with `before`.
+	fn gpu(&mut self, ui: &mut Ui<Devtools>, now: Option<&GpuSnapshot>, before: Option<&GpuSnapshot>) {
+		set_hidden(ui, self.gpu, now.is_none());
+		let Some(now) = now else {
+			return;
+		};
+		let head = match now.device {
+			Some(device) => format!(
+				"GPU memory · {} on the device, {} counted by the renderer",
+				bytes(device),
+				bytes(now.counted())
+			),
+			None => format!("GPU memory · {} counted by the renderer", bytes(now.counted())),
+		};
+		ui.set_text(self.gpu_head, &head);
+		fill_cards(ui, &self.gpu_cards, &gpu_totals(now), before.map(gpu_totals).as_ref());
+		self.kinds(ui, now, before);
+		self.canvases(ui, now);
+	}
+
+	/// Bytes by kind, most first.
+	fn kinds(&mut self, ui: &mut Ui<Devtools>, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
+		let was = before.map(GpuSnapshot::kinds);
+		let mut rows: Vec<(&str, u64, Option<i128>)> = now
+			.kinds()
+			.iter()
+			.enumerate()
+			.filter(|(_, (_, b))| *b > 0)
+			.map(|(i, &(kind, b))| {
+				(kind, b, was.as_ref().map(|w| i128::from(b) - i128::from(w[i].1)))
+			})
+			.collect();
+		rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+		// Last whatever its size: what the device holds beyond the count.
+		let uncounted = rows.len();
+		if let Some(rest) = now.uncounted().filter(|&b| b > 0) {
+			let was = before.and_then(GpuSnapshot::uncounted);
+			rows.push(("Not counted", rest, was.map(|w| i128::from(rest) - i128::from(w))));
+		}
+		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
+		while self.kind_rows.len() < rows.len() {
+			let row = el(ui, self.kind_list, Tag::Div, "mem-row");
+			ui.add_class(row, "kind");
+			ui.set_attr(row, "role", "listitem");
+			let cells = std::array::from_fn(|i| {
+				let cell = el(ui, row, Tag::Span, if i == 1 { "mem-meter" } else { "mem-c" });
+				if i == 1 {
+					ui.set_attr(cell, "aria-hidden", "true");
+				}
+				cell
+			});
+			self.kind_rows.push(KindRow { row, cells });
+		}
+		for (i, slot) in self.kind_rows.iter().enumerate() {
+			let Some(&(kind, b, d)) = rows.get(i) else {
+				set_hidden(ui, slot.row, true);
+				continue;
+			};
+			set_hidden(ui, slot.row, false);
+			ui.toggle_class(slot.row, "rest", i == uncounted);
+			ui.set_text(slot.cells[0], kind);
+			let width = b * 100 / most;
+			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
+			ui.set_text(slot.cells[2], &bytes(b));
+			ui.set_text(slot.cells[3], &d.map_or_else(String::new, signed_bytes));
+			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
+			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
+			ui.set_attr(slot.row, "aria-label", format!("{kind}, {}", bytes(b)));
+		}
+	}
+
+	/// The fragment canvases holding the most: each one's element, size,
+	/// whether it shows, and what it holds.
+	fn canvases(&mut self, ui: &mut Ui<Devtools>, now: &GpuSnapshot) {
+		let groups = now.shown.count + now.hidden.count;
+		ui.set_text(
+			self.canvas_head,
+			&format!("Largest canvases · {} of {}", now.largest.len(), count(groups)),
+		);
+		while self.canvas_rows.len() < now.largest.len() {
+			let i = self.canvas_rows.len();
+			let row = el(ui, self.canvas_list, Tag::Div, "mem-root");
+			ui.add_class(row, "canvas");
+			ui.set_attr(row, "role", "listitem");
+			let cells = [
+				el(ui, row, Tag::Span, "mem-rd"),
+				el(ui, row, Tag::Span, "mem-rt"),
+				el(ui, row, Tag::Span, "mem-rs"),
+			];
+			ui.on(row, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+				let node = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node);
+				dt.send(Top::Highlight(node.map(Highlight::Node)));
+			});
+			ui.on(row, EventKind::Click, move |dt: &mut Devtools, _| {
+				if let Some(node) = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node) {
+					dt.reveal_node(node);
+				}
+			});
+			self.canvas_rows.push(CanvasRow { row, cells, node: None });
+		}
+		for (i, slot) in self.canvas_rows.iter_mut().enumerate() {
+			let Some(c) = now.largest.get(i) else {
+				set_hidden(ui, slot.row, true);
+				slot.node = None;
+				continue;
+			};
+			set_hidden(ui, slot.row, false);
+			slot.node = c.node;
+			let b = &c.bytes;
+			let mut parts = vec![format!("{}×{}", c.px[0], c.px[1])];
+			if c.windowed {
+				parts.push("windowed".to_owned());
+			}
+			if !c.on_screen {
+				parts.push("hidden".to_owned());
+			}
+			for (kind, n) in [
+				("frame", b.frames),
+				("cache", b.cache),
+				("pool", b.pool),
+				("backdrops", b.backdrops),
+				("data", b.frame_data),
+				("staging", b.staging),
+				("msaa", b.msaa),
+			] {
+				if n > 0 {
+					parts.push(format!("{kind} {}", bytes(n)));
+				}
+			}
+			let details = parts.join(" · ");
+			ui.set_text(slot.cells[0], &c.description);
+			ui.set_text(slot.cells[1], &details);
+			ui.set_text(slot.cells[2], &bytes(b.total()));
+			ui.toggle_class(slot.row, "off", !c.on_screen);
+			ui.toggle_class(slot.row, "link", c.node.is_some());
+			ui.set_attr(slot.row, "title", details.clone());
+			ui.set_attr(
+				slot.row,
+				"aria-label",
+				format!("{}, {}, {details}", c.description, bytes(b.total())),
+			);
+		}
 	}
 
 	/// The per-tag table, sorted.
@@ -386,6 +574,59 @@ fn sort_by(dt: &mut Devtools, col: Col) {
 	Panel::render(dt);
 }
 
+/// A summary card per label in `labels`, appended to `parent`.
+fn card_row<const N: usize>(
+	ui: &mut Ui<Devtools>,
+	parent: NodeId,
+	labels: [&'static str; N],
+) -> Vec<Card> {
+	labels
+		.iter()
+		.map(|label| {
+			let card = el(ui, parent, Tag::Div, "mem-card");
+			text(ui, card, "mem-cl", label);
+			let line = el(ui, card, Tag::Div, "mem-cv");
+			let value = text(ui, line, "mem-v", "0");
+			let delta = text(ui, line, "mem-d", "");
+			Card { value, delta }
+		})
+		.collect()
+}
+
+/// Shows `now`'s values in `cards`, each with its change since `before`.
+fn fill_cards<const N: usize>(
+	ui: &mut Ui<Devtools>,
+	cards: &[Card],
+	now: &[(&'static str, u64, String); N],
+	before: Option<&[(&'static str, u64, String); N]>,
+) {
+	for (i, (card, (_, value, shown))) in cards.iter().zip(now).enumerate() {
+		ui.set_text(card.value, shown);
+		let delta = before.map(|p| i128::from(*value) - i128::from(p[i].1));
+		ui.set_text(card.delta, &delta.map_or_else(String::new, signed));
+		ui.toggle_class(card.delta, "up", delta.is_some_and(|d| d > 0));
+		ui.toggle_class(card.delta, "down", delta.is_some_and(|d| d < 0));
+	}
+}
+
+/// The GPU cards: label, value in bytes (for the change) and how it shows.
+fn gpu_totals(g: &GpuSnapshot) -> [(&'static str, u64, String); 7] {
+	let b = |v: u64| (v, bytes(v));
+	let canvases = |c: &stencil_ui::gfx::CanvasMemory| {
+		(c.total(), format!("{} in {}", bytes(c.total()), count(c.count)))
+	};
+	let rows = [
+		("Device", g.device.map_or((0, "—".to_owned()), b)),
+		("Counted", b(g.counted())),
+		("On-screen canvases", canvases(&g.shown)),
+		("Hidden canvases", canvases(&g.hidden)),
+		("Window canvas", b(g.root.total() + g.scratch.total())),
+		("Free targets", b(g.recycler)),
+		("Glyphs and images", b(g.glyphs + g.images + g.free_images)),
+	];
+	rows.map(|(label, (value, shown))| (label, value, shown))
+}
+
 /// The summary cards: label, value (for the change) and how it shows.
 fn totals(s: &Snapshot) -> [(&'static str, u64, String); 13] {
 	let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
@@ -409,11 +650,22 @@ fn totals(s: &Snapshot) -> [(&'static str, u64, String); 13] {
 	rows.map(|(label, (value, shown))| (label, value, shown))
 }
 
+/// A change in bytes with its sign (`+1.2 MB`, `−512 B`, `±0`).
+fn signed_bytes(d: i128) -> String {
+	signed_as(d, bytes)
+}
+
 /// A change with its sign (`+12`, `−3`, `0`).
 fn signed(d: i128) -> String {
+	signed_as(d, |n| count(n))
+}
+
+/// A change with its sign, its size shown by `show`.
+fn signed_as(d: i128, show: fn(u64) -> String) -> String {
+	let size = show(u64::try_from(d.unsigned_abs()).unwrap_or(u64::MAX));
 	match d {
 		0 => "±0".to_owned(),
-		d if d > 0 => format!("+{}", count(u64::try_from(d).unwrap_or(u64::MAX))),
-		d => format!("−{}", count(u64::try_from(-d).unwrap_or(u64::MAX))),
+		d if d > 0 => format!("+{size}"),
+		_ => format!("−{size}"),
 	}
 }
