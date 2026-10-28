@@ -11,7 +11,8 @@
 //! gets a new viewer), [`unmount`] drops the viewer, and a closed pane's
 //! viewers go with it ([`keep_panes`]). Each slot holds a bar naming the
 //! file (and its `rev`) with the viewer's controls (zoom menu, `ⓘ`) and,
-//! while a picture shows, Expand (opening it in the [`lightbox`]), and the
+//! while a picture shows, Expand (opening it in the [`lightbox`], as a
+//! double-click or smart magnify on the picture does: [`expand`]), and the
 //! viewer under it.
 //!
 //! Which file: `path` resolves as an `open` action's does from that pane:
@@ -405,7 +406,7 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 			<span ref=tools class="tn-smedia-tools"/>
 			<button ref=full class="icon-btn tn-smedia-full off" title="Expand" aria-label="Expand image"
 				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
-				on:click={move |app: &mut Tern, _| expand(app, id)}><i:expand/></button>
+				on:click={move |app: &mut Tern, _| { expand(app, id); }}><i:expand/></button>
 		</div>
 	);
 	let link = shared(&surface_media.hosted, pane, key, asked.link.as_deref());
@@ -681,13 +682,15 @@ fn show(app: &mut Tern, id: u64, media: Media<'_>) {
 	ui.toggle_class(h.full, "off", h.view.picture().is_none());
 }
 
-/// Opens viewer `id`'s picture in the lightbox (its Expand button).
-fn expand(app: &mut Tern, id: u64) {
+/// Opens viewer `id`'s picture in the lightbox (its Expand button, and
+/// `EditorHost::view_image` for a double-click on it); whether one showed
+/// to open.
+pub fn expand(app: &mut Tern, id: u64) -> bool {
 	let Some(h) = app.surface_media.hosted.iter().find(|h| h.id == id) else {
-		return;
+		return false;
 	};
 	let Some(bytes) = h.view.picture() else {
-		return;
+		return false;
 	};
 	let shot = Shot {
 		bytes: Arc::clone(bytes),
@@ -698,6 +701,7 @@ fn expand(app: &mut Tern, id: u64) {
 		href:  None,
 	};
 	lightbox::open(app, vec![shot], 0);
+	true
 }
 
 /// Shows a card in viewer `id`.

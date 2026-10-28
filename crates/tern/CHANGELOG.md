@@ -17,9 +17,12 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
 - Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
 
 ### Fixed
+
+- A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 
 #### omp & agent chats
 
@@ -28,6 +31,10 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due
+
+#### iOS & Android
+
+- Pinching an image in the image viewer or a file block zooms it instead of leaving it at its fitted size
 
 ## 0.9.7
 

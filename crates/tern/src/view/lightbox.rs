@@ -4,7 +4,8 @@
 //! Images come from omp's attachments and tools' screenshots
 //! (`stencil_surface::Output::Zoom`), from figures' drawings in its
 //! replies (`Output::Figure`, `Output::Diagram`), and from the Expand button
-//! of a surface `media` node showing a picture (`super::surface_media`).
+//! of (or a double-click on) a surface `media` node's picture
+//! (`super::surface_media`).
 //!
 //! The image is the editor's [`ImageView`], hosted under [`BLOCK`]: it
 //! opens fitted, pinches and scrolls to zoom about the pointer, drags to pan

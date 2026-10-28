@@ -87,6 +87,14 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// [`EditorHost::VIEWS_DIAGRAMS`].
 	fn view_diagram(&mut self, _id: u64, _source: &str) {}
 
+	/// Shows image view `id`'s picture large, as a double-click or smart
+	/// magnify on it asks (Tern opens an inline media slot's picture in its
+	/// lightbox); false when the host has nowhere larger to show it, and the
+	/// gesture toggles fit ↔ 100% in place.
+	fn view_image(&mut self, _id: u64) -> bool {
+		false
+	}
+
 	/// Opens the context menu of `id` at viewport (`x`, `y`).
 	fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
 

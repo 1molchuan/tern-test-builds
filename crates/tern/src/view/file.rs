@@ -4246,6 +4246,10 @@ impl EditorHost for Tern {
 		super::lightbox::open_diagram(self, source);
 	}
 
+	fn view_image(&mut self, id: u64) -> bool {
+		super::surface_media::owns(id) && super::surface_media::expand(self, id)
+	}
+
 	fn paste_image(&mut self, id: u64) -> bool {
 		let Some(image) = self.files.pasted.take() else {
 			return false;

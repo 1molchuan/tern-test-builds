@@ -24,11 +24,13 @@
 //! | Esc | close the popover |
 //!
 //! Pointer: pinch zooms about the fingers (past the range with resistance,
-//! settling back), smart magnify and double-click toggle fit ↔ 100% at the
-//! point on a spring, two-finger scroll pans (rubber band, settling after
-//! the fingers rest), dragging pans with a fling; a touch pinches and pans
-//! the same, and a tap shows the animation strip. Secondary click asks the
-//! host for the context menu with the pixel under the pointer.
+//! settling back), smart magnify and double-click show the picture large
+//! where the host has a larger view ([`EditorHost::view_image`]), else
+//! toggle fit ↔ 100% at the point on a spring, two-finger scroll pans
+//! (rubber band, settling after the fingers rest), dragging pans with a
+//! fling; a touch pinches and pans the same, and a tap shows the animation
+//! strip. Secondary click asks the host for the context menu with the pixel
+//! under the pointer.
 
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
@@ -1380,13 +1382,17 @@ fn hover<A: EditorHost>(app: &mut A, id: u64, inside: bool) {
 	}
 }
 
-/// Smart magnify or double-click: fit ↔ 100% at the point.
+/// Smart magnify or double-click: the host's larger view, else fit ↔ 100%
+/// at the point.
 fn toggle_at<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if ev.kind == EventKind::DblClick && ev.button != PointerButton::Primary {
 		return;
 	}
 	let (x, y) = (ev.x, ev.y);
 	ev.prevent();
+	if with(app, id, |_, v| v.glance) == Some(false) && app.view_image(id) {
+		return;
+	}
 	with(app, id, |ui, v| {
 		let instant = ui.reduced_motion;
 		let Some(at) = v.local(ui, x, y) else {

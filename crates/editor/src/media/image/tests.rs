@@ -27,6 +27,10 @@ struct App {
 	picks:  u32,
 	/// Activate calls.
 	active: u32,
+	/// The host has a larger view for images ([`EditorHost::view_image`]).
+	larger: bool,
+	/// Pictures it was asked to show large.
+	large:  u32,
 }
 
 impl HasUi for App {
@@ -65,6 +69,11 @@ impl EditorHost for App {
 	fn copy_image(&mut self, _id: u64, image: &Bitmap) {
 		self.copied = Some((image.width, image.height));
 	}
+
+	fn view_image(&mut self, _id: u64) -> bool {
+		self.large += u32::from(self.larger);
+		self.larger
+	}
 }
 
 /// A mounted image block, 800 × 600 at 2× (the view's stage is smaller:
@@ -81,7 +90,7 @@ fn app(kind: Kind, reduced: bool) -> App {
 	ui.append(body, host);
 	let mut view = FileView::mount(&mut ui, host, 1, kind, Mode::Image, false, Wake::Noop);
 	view.ensure_image(&mut ui);
-	App { ui, view: Some(view), copied: None, picks: 0, active: 0 }
+	App { ui, view: Some(view), copied: None, picks: 0, active: 0, larger: false, large: 0 }
 }
 
 impl App {
@@ -264,6 +273,35 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	assert_eq!(app.copied, Some((300, 200)));
 	app.key(Key::Char('c'), SHIFT_META);
 	assert_eq!(app.ui.input.copied.as_deref(), Some("#251507C8"));
+}
+
+#[test]
+fn a_double_click_shows_the_picture_large_where_the_host_can_else_zooms_in_place() {
+	let mut app = app(Kind::Image, false);
+	app.load(png(1600, 1200), "big.png");
+	let now = app.until(0.0, "the cover", |a| a.image().timings().visible.is_some());
+	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
+	let [x, y] = app.stage_at();
+	let dblclick = |app: &mut App| {
+		for clicks in 1..=2 {
+			let (x, y, pointer, mods) = (x + 100.0, y + 100.0, Pointer::default(), NONE);
+			let button = PointerButton::Primary;
+			app.send(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+			app.send(InputEvent::PointerUp { x, y, button, pointer, mods });
+		}
+	};
+	let settled = |a: &mut App| !a.image().camera.as_ref().is_some_and(Camera::moving);
+	// The host's larger view takes it: the picture here stays fitted.
+	app.larger = true;
+	dblclick(&mut app);
+	assert_eq!(app.large, 1);
+	let now = app.until(now, "the view to settle", settled);
+	assert!(app.image().camera.as_ref().is_some_and(Camera::is_fit));
+	// Without one, it zooms to 100% in place.
+	app.larger = false;
+	dblclick(&mut app);
+	app.until(now, "the zoom flight", settled);
+	assert!((app.image().facts().zoom - 100.0).abs() < 0.01);
 }
 
 #[test]

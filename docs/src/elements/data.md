@@ -790,7 +790,8 @@ program's memory.
 **What shows.** Tern classifies the file by its content, not its extension, and draws it with its media viewer:
 raster images and SVG (zoom and pan, an ⓘ with the picture's facts), 3D models, and PDF, video and audio in the
 platform's reader or player. A bar above the viewer names the file (and its `rev`) and holds the viewer's zoom
-menu and ⓘ. A 3D model's material and texture files load from the model's directory (from the same revision with
+menu, ⓘ and, for a picture, Expand, which opens it in Tern's image viewer, as a double-click on the picture does.
+A 3D model's material and texture files load from the model's directory (from the same revision with
 `rev`). Anything else shows a card in place of a preview: "No preview" (naming the file's kind), "Too large" (over
 64 MB; a PDF, video or audio file on disk has no limit), "Not found" (naming the path, or the revision), "LFS object
 not fetched", "Not in a git repository", or "Can't read the file" (with the reason).

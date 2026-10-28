@@ -15,7 +15,9 @@
 	position: absolute;
 	inset: 0;
 	outline: none;
-	touch-action: none;
+	/* a finger pans the image, not the page; two pinch it (`none` would hand
+	   them over raw, which zooms nothing) */
+	touch-action: pinch-zoom;
 	&.pan,
 	&.space {
 		cursor: grab;
@@ -487,15 +489,19 @@
 .ed-mcard.ed-off {
 	display: none;
 }
-/* its card (binary, too large, missing): the file view's metadata card look */
+/* its card (binary, too large, missing): the file view's metadata card look, centered by
+   its auto margins so a card taller than a short slot scrolls instead of spilling over the
+   bar above */
 .ed-mcard {
 	flex: 1;
 	min-width: 0;
 	min-height: 0;
 	display: flex;
-	align-items: center;
-	justify-content: center;
+	overflow: auto;
 	padding: 16px;
+	> .ed-meta {
+		margin: auto;
+	}
 }
 
 /* ---------- picture in picture: a glance is fitted (a model home) and untouchable */
