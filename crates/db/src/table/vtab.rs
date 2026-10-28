@@ -216,7 +216,7 @@ impl Cmp {
 }
 
 /// One thing `xFilter` gets from `xBestIndex`, in `idxStr` order; all but
-/// [`Step::Null`] and [`Step::Sort`] take the next argument.
+/// [`Step::Null`], [`Step::Sort`] and [`Step::Used`] take the next argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
 	/// `rowid <cmp> argument`: `r<code>`.
@@ -233,6 +233,9 @@ enum Step {
 	Offset,
 	/// `ORDER BY column` served from the file: `s<column>a` or `s<column>d`.
 	Sort(Key),
+	/// The columns the statement reads (SQLite's `colUsed`, bit 63 for all
+	/// from 63 on), which a served sort gathers together: `U<hex>`.
+	Used(u64),
 }
 
 /// The steps of one `xBestIndex` choice.
@@ -250,6 +253,7 @@ impl Plan {
 			Step::Limit => String::from("L"),
 			Step::Offset => String::from("O"),
 			Step::Sort(key) => format!("s{}{}", key.column, if key.descending { 'd' } else { 'a' }),
+			Step::Used(mask) => format!("U{mask:x}"),
 		});
 		tokens.collect::<Vec<_>>().join(" ")
 	}
@@ -273,6 +277,7 @@ impl Plan {
 				"L" => Step::Limit,
 				"O" => Step::Offset,
 				"s" => Step::Sort(Key { column: number(rest)?, descending: last? == 'd' }),
+				"U" => Step::Used(u64::from_str_radix(rest, 16).ok()?),
 				_ => return None,
 			})
 		};
@@ -379,6 +384,7 @@ fn best_index(source: &Source, info: &mut IndexInfo) {
 			.collect::<Option<Vec<_>>>();
 		if bounded && let Some(keys) = keys.filter(|keys| sort::servable(source, keys)) {
 			plan.0.extend(keys.into_iter().map(Step::Sort));
+			plan.0.push(Step::Used(info.col_used()));
 			ordered = true;
 			info.set_order_by_consumed(true);
 		}
@@ -423,6 +429,7 @@ fn walk(
 	let mut rows = 0..source.rows();
 	let mut terms = Vec::new();
 	let mut keys = Vec::new();
+	let mut used = Vec::new();
 	let (mut limit, mut offset) = (None, 0_u64);
 	let mut next = 0;
 	let mut arg = || {
@@ -466,6 +473,11 @@ fn walk(
 				offset = args.get::<i64>(arg()).ok().map_or(0, |n| n.max(0) as u64);
 			},
 			Step::Sort(key) => keys.push(key),
+			Step::Used(mask) => {
+				used = (0..source.columns.len())
+					.filter(|&c| mask & (1 << c.min(63)) != 0)
+					.collect();
+			},
 		}
 	}
 	if !keys.is_empty() {
@@ -473,7 +485,7 @@ fn walk(
 		let needed = usize::try_from(needed).unwrap_or(usize::MAX);
 		let order = sort::order(source, &keys, needed, interrupted)?;
 		let span = (offset as usize).min(order.len())..needed.min(order.len());
-		return Ok(Walk::Sorted { order, span });
+		return Ok(Walk::Sorted { order, span, used });
 	}
 	let mut ranges = prune::ranges(source, rows, &terms);
 	prune::window(&mut ranges, offset, limit);
@@ -594,6 +606,7 @@ mod tests {
 			Step::Limit,
 			Step::Offset,
 			Step::Sort(Key { column: 7, descending: true }),
+			Step::Used(u64::MAX),
 		]);
 		assert_eq!(Plan::parse(&plan.render()), plan);
 	}

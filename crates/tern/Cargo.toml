@@ -60,7 +60,7 @@ stencil-prompt.workspace = true
 # target); the daemon hosts sessions where the platform can capture.
 stencil-screen.workspace = true
 # SQLite blocks: the engine's data types and settings on every target; the
-# engine itself (bundled SQLite on a worker thread, Parquet tables) on
+# engine itself (bundled SQLite on a worker thread, data files as tables) on
 # process targets.
 stencil-db.workspace = true
 # Carly, the assistant: her window types everywhere; her omp agent, memory and

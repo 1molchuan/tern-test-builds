@@ -77,6 +77,59 @@ pub trait Table: Send + Sync + fmt::Debug {
 	///
 	/// The file can't be read, or no longer holds what it was opened with.
 	fn read(&self, column: usize, rows: &[Range<u64>], batch: usize) -> Result<Batches, Error>;
+
+	/// Every value of each of `columns` over `rows`, one array a column. A
+	/// served sort gathers its page with it: a format that decodes whole
+	/// rows (CSV) reads each once for all columns; by default each column
+	/// reads on its own.
+	///
+	/// # Errors
+	///
+	/// As [`Table::read`].
+	fn read_columns(&self, columns: &[usize], rows: &[Range<u64>]) -> Result<Vec<ArrayRef>, Error> {
+		let count = rows.iter().map(|r| r.end - r.start).sum::<u64>() as usize;
+		columns
+			.iter()
+			.map(|&column| {
+				let arrays = self
+					.read(column, rows, count.max(1))?
+					.collect::<Result<Vec<_>, Error>>()?;
+				concat(self, column, &arrays)
+			})
+			.collect()
+	}
+}
+
+/// `values` with string and binary views copied into buffers of their own,
+/// so a few rows kept don't hold on to the chunk they were decoded from.
+pub fn compact(values: ArrayRef) -> ArrayRef {
+	use arrow_array::cast::AsArray as _;
+	match values.data_type() {
+		arrow_schema::DataType::Utf8View => Arc::new(values.as_string_view().gc()),
+		arrow_schema::DataType::BinaryView => Arc::new(values.as_binary_view().gc()),
+		_ => values,
+	}
+}
+
+/// `arrays`, column `column`'s values in parts, as one array.
+///
+/// # Errors
+///
+/// The parts don't fit together (a corrupt file).
+pub fn concat(
+	table: &(impl Table + ?Sized),
+	column: usize,
+	arrays: &[ArrayRef],
+) -> Result<ArrayRef, Error> {
+	match arrays {
+		[one] => Ok(Arc::clone(one)),
+		[] => Ok(arrow_array::new_empty_array(table.fields()[column].data_type())),
+		_ => {
+			let parts = arrays.iter().map(AsRef::as_ref).collect::<Vec<_>>();
+			arrow_select::concat::concat(&parts)
+				.map_err(|source| Error::Arrow { path: table.path().to_owned(), source })
+		},
+	}
 }
 
 /// A column's statistics: one entry per chunk (or page), as the column's

@@ -6,8 +6,9 @@
 //! reader at the cursor when it falls far behind (a column SQLite asks for
 //! only on rows that pass a filter on another), skipping what lies between
 //! as the format can (Parquet pages through its offset index). In a served
-//! sort a lane gathers the next [`GATHER`] rows of the order from the file
-//! at once, each chunk read once, and puts them in order.
+//! sort the lanes of every column the statement uses gather the next
+//! [`GATHER`] rows of the order from the file at once, in one read
+//! ([`super::Table::read_columns`]), and put them in order.
 
 use std::{cell::RefCell, ops::Range, sync::Arc};
 
@@ -28,8 +29,8 @@ const GATHER: usize = 1 << 16;
 pub enum Walk {
 	/// The rows of these ranges, ascending (sorted, disjoint).
 	Ranges(Vec<Range<u64>>),
-	/// The rows `order[span]`, in that order.
-	Sorted { order: Arc<UInt32Array>, span: Range<usize> },
+	/// The rows `order[span]`, in that order, reading the `used` columns.
+	Sorted { order: Arc<UInt32Array>, span: Range<usize>, used: Vec<usize> },
 }
 
 /// A cursor's position in its [`Walk`] and the columns it decoded.
@@ -87,7 +88,7 @@ impl Scan {
 				Some(first) => self.row = first.start,
 				None => self.done = true,
 			},
-			Walk::Sorted { order, span } => match order.values().get(span.start) {
+			Walk::Sorted { order, span, .. } => match order.values().get(span.start) {
 				Some(&row) if !span.is_empty() => self.row = u64::from(row),
 				_ => self.done = true,
 			},
@@ -121,7 +122,7 @@ impl Scan {
 					}
 				}
 			},
-			Walk::Sorted { order, span } => {
+			Walk::Sorted { order, span, .. } => {
 				let at = span.start + self.ordinal as usize;
 				if at < span.end {
 					self.row = u64::from(order.value(at));
@@ -175,11 +176,26 @@ impl Lane {
 		}
 		match &scan.walk {
 			Walk::Ranges(_) => self.stream(scan, source, column),
-			Walk::Sorted { order, span } => {
+			Walk::Sorted { order, span, used } => {
 				let start = span.start + ordinal as usize;
 				let end = span.end.min(start + GATHER);
-				self.values = Some(gather(source, column, &order.values()[start..end])?);
+				// This column first, then the others the statement uses: they
+				// all reach this window together.
+				let mut columns = vec![column];
+				columns.extend(
+					used
+						.iter()
+						.filter(|&&c| c != column && c < scan.lanes.len()),
+				);
+				let mut values = gather(source, &columns, &order.values()[start..end])?.into_iter();
+				self.values = values.next();
 				self.first = ordinal;
+				for (&c, values) in columns[1..].iter().zip(values) {
+					if let Ok(mut lane) = scan.lanes[c].try_borrow_mut() {
+						lane.values = Some(values);
+						lane.first = ordinal;
+					}
+				}
 				Ok(())
 			},
 		}
@@ -211,8 +227,10 @@ impl Lane {
 	}
 }
 
-/// Column `column`'s values for `rows`, in that order.
-fn gather(source: &Source, column: usize, rows: &[u32]) -> Result<ArrayRef, Error> {
+/// Each of `columns`' values for `rows`, in that order. String and binary
+/// views are compacted, so the rows kept don't hold on to every chunk they
+/// came from.
+fn gather(source: &Source, columns: &[usize], rows: &[u32]) -> Result<Vec<ArrayRef>, Error> {
 	// Read each row once in file order, then put them in the asked order.
 	let mut ascending = rows.to_vec();
 	ascending.sort_unstable();
@@ -224,10 +242,18 @@ fn gather(source: &Source, column: usize, rows: &[u32]) -> Result<ArrayRef, Erro
 			_ => ranges.push(row..row + 1),
 		}
 	}
-	let values = source.read(column, &ranges)?;
 	let positions = rows
 		.iter()
 		.map(|row| ascending.binary_search(row).map_or(0, |i| i as u32))
 		.collect::<UInt32Array>();
-	arrow_select::take::take(values.as_ref(), &positions, None).map_err(|e| source.arrow(e))
+	source
+		.table
+		.read_columns(columns, &ranges)?
+		.into_iter()
+		.map(|values| {
+			let taken = arrow_select::take::take(values.as_ref(), &positions, None)
+				.map_err(|e| source.arrow(e))?;
+			Ok(super::compact(taken))
+		})
+		.collect()
 }

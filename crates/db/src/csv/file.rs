@@ -23,7 +23,8 @@
 //!    or repeated field.
 //!
 //! The statistics let filters skip chunks as they skip Parquet row groups.
-//! Reading a chunk parses it again; the last [`CACHED`] stay decoded.
+//! Reading parses chunks again, as many in parallel as the pool has threads
+//! ahead of where SQLite reads; the last [`CACHED`] stay decoded.
 
 use std::{
 	collections::{HashSet, VecDeque},
@@ -43,13 +44,14 @@ use rayon::prelude::*;
 use stencil_thread::Qos;
 
 use super::{ParseOptions, Row, parse};
-use crate::table::{Batches, Error, Statistics, Table, compare, input::Input};
+use crate::table::{self, Batches, Error, Statistics, Table, compare, input::Input};
 
 /// About how many bytes a chunk holds.
 const CHUNK: u64 = 1 << 20;
 
-/// How many decoded chunks a table keeps.
-const CACHED: usize = 16;
+/// How many decoded chunks a table keeps: enough for a reader's read-ahead
+/// and the other columns' readers that follow it.
+const CACHED: usize = 32;
 
 /// How much of the start the separator and first row are read from.
 const HEAD: usize = 1 << 20;
@@ -122,7 +124,7 @@ struct Inner {
 	/// Per column: about how many bytes it decodes to.
 	sizes:   Vec<u64>,
 	/// The chunks decoded last, newest last.
-	cache:   Mutex<VecDeque<(usize, Arc<[ArrayRef]>)>>,
+	cache:   Mutex<VecDeque<(usize, Decoded)>>,
 }
 
 impl fmt::Debug for File {
@@ -244,7 +246,7 @@ impl File {
 
 impl Inner {
 	/// Every column of chunk `chunk`, decoded.
-	fn decode(&self, chunk: usize) -> Result<Arc<[ArrayRef]>, Error> {
+	fn decode(&self, chunk: usize) -> Result<Decoded, Error> {
 		if let Some((_, arrays)) = self.cache.lock().iter().find(|(c, _)| *c == chunk) {
 			return Ok(Arc::clone(arrays));
 		}
@@ -277,7 +279,7 @@ impl Inner {
 		let arrays = columns
 			.into_iter()
 			.map(Builder::finish)
-			.collect::<Arc<[ArrayRef]>>();
+			.collect::<Decoded>();
 		let mut cache = self.cache.lock();
 		cache.push_back((chunk, Arc::clone(&arrays)));
 		if cache.len() > CACHED {
@@ -314,25 +316,126 @@ impl Table for File {
 	}
 
 	fn read(&self, column: usize, rows: &[Range<u64>], _batch: usize) -> Result<Batches, Error> {
-		let inner = Arc::clone(&self.0);
-		let mut pieces = Vec::new();
+		let pieces = self.0.pieces(rows)?;
+		Ok(Box::new(Reader { inner: Arc::clone(&self.0), column, pieces, ready: VecDeque::new() }))
+	}
+
+	/// Decodes each chunk once for all `columns`, and copies the rows out a
+	/// batch of chunks at a time, so a scattered gather never holds every
+	/// chunk decoded.
+	fn read_columns(&self, columns: &[usize], rows: &[Range<u64>]) -> Result<Vec<ArrayRef>, Error> {
+		let mut pieces = self.0.pieces(rows)?;
+		let mut parts = vec![Vec::new(); columns.len()];
+		while !pieces.is_empty() {
+			let batch = self.0.next_batch(&mut pieces)?;
+			for (&column, parts) in columns.iter().zip(&mut parts) {
+				let slices = batch
+					.iter()
+					.map(|(piece, decoded)| decoded[column].slice(piece.offset, piece.len))
+					.collect::<Vec<_>>();
+				parts.push(table::compact(table::concat(self, column, &slices)?));
+			}
+		}
+		columns
+			.iter()
+			.zip(parts)
+			.map(|(&column, parts)| table::concat(self, column, &parts))
+			.collect()
+	}
+}
+
+/// Every column of one chunk, decoded.
+type Decoded = Arc<[ArrayRef]>;
+
+/// Rows `offset..offset + len` of chunk `chunk`.
+#[derive(Clone, Copy)]
+struct Piece {
+	chunk:  usize,
+	offset: usize,
+	len:    usize,
+}
+
+impl Inner {
+	/// `rows` (sorted, disjoint) as pieces of chunks, in order.
+	fn pieces(&self, rows: &[Range<u64>]) -> Result<VecDeque<Piece>, Error> {
+		let mut pieces = VecDeque::new();
 		for range in rows {
 			let mut start = range.start;
 			while start < range.end {
-				let chunk = inner.rows.partition_point(|r| r.end <= start);
-				let Some(span) = inner.rows.get(chunk) else {
-					return Err(Error::Changed(inner.path.clone()));
-				};
+				let chunk = self.rows.partition_point(|r| r.end <= start);
+				let span = self
+					.rows
+					.get(chunk)
+					.ok_or_else(|| Error::Changed(self.path.clone()))?;
 				let end = range.end.min(span.end);
-				pieces.push((chunk, (start - span.start) as usize, (end - start) as usize));
+				let offset = (start - span.start) as usize;
+				pieces.push_back(Piece { chunk, offset, len: (end - start) as usize });
 				start = end;
 			}
 		}
-		Ok(Box::new(pieces.into_iter().map(move |(chunk, offset, len)| {
-			inner
-				.decode(chunk)
-				.map(|columns| columns[column].slice(offset, len))
-		})))
+		Ok(pieces)
+	}
+
+	/// Takes the next pieces, as many as the chunks behind them fit one per
+	/// pool thread, with those chunks decoded in parallel.
+	fn next_batch(&self, pieces: &mut VecDeque<Piece>) -> Result<Vec<(Piece, Decoded)>, Error> {
+		let pool = stencil_thread::pool(Qos::User);
+		let mut chunks = Vec::new();
+		let mut batch = Vec::new();
+		while let Some(&piece) = pieces.front() {
+			if !chunks.contains(&piece.chunk) {
+				if chunks.len() == pool.current_num_threads().max(1) {
+					break;
+				}
+				chunks.push(piece.chunk);
+			}
+			batch.push(piece);
+			pieces.pop_front();
+		}
+		let decoded = pool.install(|| {
+			chunks
+				.par_iter()
+				.map(|&chunk| self.decode(chunk).map(|columns| (chunk, columns)))
+				.collect::<Result<Vec<_>, Error>>()
+		})?;
+		Ok(batch
+			.into_iter()
+			.filter_map(|piece| {
+				let (_, columns) = decoded.iter().find(|(chunk, _)| *chunk == piece.chunk)?;
+				Some((piece, Arc::clone(columns)))
+			})
+			.collect())
+	}
+}
+
+/// One column's values over some pieces, the chunks behind the next ones
+/// decoded in parallel ([`Inner::next_batch`]).
+struct Reader {
+	inner:  Arc<Inner>,
+	column: usize,
+	pieces: VecDeque<Piece>,
+	ready:  VecDeque<Result<ArrayRef, Error>>,
+}
+
+impl Iterator for Reader {
+	type Item = Result<ArrayRef, Error>;
+
+	fn next(&mut self) -> Option<Self::Item> {
+		if self.ready.is_empty() && !self.pieces.is_empty() {
+			match self.inner.next_batch(&mut self.pieces) {
+				Ok(batch) => self.ready.extend(
+					batch
+						.into_iter()
+						.map(|(piece, columns)| Ok(columns[self.column].slice(piece.offset, piece.len))),
+				),
+				// Report the failure once; nothing after it reads.
+				Err(error) => {
+					self.pieces.clear();
+					self.ready.push_back(Err(error));
+				},
+			}
+		}
+		self.ready.pop_front()
 	}
 }
 

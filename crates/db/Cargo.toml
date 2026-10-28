@@ -1,6 +1,6 @@
 [package]
 name = "stencil-db"
-description = "UI-free engines behind Tern's database block: SQLite (schema model and CREATE parser, table rebuilds, savepoint editing, pragmas, script execution, filtered and sorted paged queries, display and conditional formats, CSV/JSON/SQL import and export, project files, on a worker thread) and Apache Parquet files as SQLite virtual tables read in place (lazy columns, statistics pruning, sorts served from the file)."
+description = "UI-free engine behind Tern's database block and the formats it opens: SQLite (schema model and CREATE parser, table rebuilds, savepoint editing, pragmas, script execution, filtered and sorted paged queries, display and conditional formats, CSV/JSON/SQL import and export, project files, on a worker thread), a format registry, and data files (Parquet, CSV) as SQLite virtual tables read in place (lazy columns, statistics pruning, sorts served from the file)."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -18,8 +18,8 @@ thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 
-# The engines proper (SQLite, the `REGEXP` dialect, Parquet tables, the
-# worker thread): a browser tab only names the SQLite engine's data types.
+# The engine proper (SQLite, the `REGEXP` dialect, data files as tables, the
+# worker thread): a browser tab only names its data types and the formats.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arrow-array.workspace = true
 arrow-buffer.workspace = true

@@ -18,7 +18,7 @@ versions (`src/changelog.rs`).
 - **CSV files**: open `.csv` and `.tsv` files to browse, filter and query them with SQL in a SQLite block, with automatic separator detection
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
 - **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
-- **Parquet files**: open a `.parquet` file (Finder, the Files pane, Open database… or `tern open`) to browse, filter, sort and query it with SQL in a SQLite block, read in place without importing; pages, filters and sorts stay quick on files of millions of rows, and `parquet_schema('file.parquet')`, `parquet_metadata('file.parquet')` and `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` work in any database's Execute SQL
+- **Parquet and CSV files as tables**: open a `.parquet` file like a database, or a CSV or TSV file with Open as Table (the Files pane's menu or the file's More menu), to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
 

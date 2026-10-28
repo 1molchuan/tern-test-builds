@@ -139,14 +139,7 @@ impl Source {
 		let arrays = self
 			.reader(column, rows, count)?
 			.collect::<Result<Vec<_>, Error>>()?;
-		match arrays.as_slice() {
-			[one] => Ok(Arc::clone(one)),
-			[] => Ok(arrow_array::new_empty_array(self.columns[column].field.data_type())),
-			_ => {
-				let parts = arrays.iter().map(AsRef::as_ref).collect::<Vec<_>>();
-				arrow_select::concat::concat(&parts).map_err(|e| self.arrow(e))
-			},
-		}
+		super::concat(self.table.as_ref(), column, &arrays)
 	}
 
 	/// Column `column`'s page bounds in chunk `chunk`; empty without a page
