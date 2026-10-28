@@ -305,28 +305,49 @@ mark.sf-mark {
 		opacity: 0.45;
 	}
 }
-/* 50 ms steps on the 50 ms per-character delays: every character changes on the shared 20 Hz beat */
-.sf-sh {
-	animation: sf-sh 2.5s steps(7) infinite;
-	animation-delay: calc(var(--i) * 50ms);
-	color: var(--sh-lo, var(--t3));
+/* shimmer (a `shimmer` label, an `fx: shimmer` span), Codex's sweep: one band (`--sh-band`, about
+   ten characters) crosses the text in 2 s whatever its length, from a band's width (`--sh-pad`)
+   before its start to as far past its end, then starts over (`.kitt`: bounces between the ends).
+   Across the band the color follows a raised cosine: `--sh-lo` at its edges, `--sh-mid` halfway
+   in, `--sh-hi` at its middle, the color-mix stops on the curve's quarter points. The gradient is
+   twice the text plus both pads wide with the band at its middle, so `background-position`
+   100% → 0% carries the band across, stepping on the shared 20 Hz beat. Text clipped to a
+   background paints with the gradient alone: token colors inside need no override and show again
+   under `background: none`. */
+.sf-fx-shimmer {
+	--sh-edge: var(--sh-lo, var(--t3));
+	--sh-half: var(--sh-mid, var(--t2));
+	--sh-peak: var(--sh-hi, var(--t1));
+	--sh-w: var(--sh-band, 5em);
+	background-image: linear-gradient(
+		90deg,
+		var(--sh-edge) calc(50% - 0.5 * var(--sh-w)),
+		color-mix(in srgb, var(--sh-half) 29%, var(--sh-edge)) calc(50% - 0.375 * var(--sh-w)),
+		var(--sh-half) calc(50% - 0.25 * var(--sh-w)),
+		color-mix(in srgb, var(--sh-peak) 71%, var(--sh-half)) calc(50% - 0.125 * var(--sh-w)),
+		var(--sh-peak) 50%,
+		color-mix(in srgb, var(--sh-peak) 71%, var(--sh-half)) calc(50% + 0.125 * var(--sh-w)),
+		var(--sh-half) calc(50% + 0.25 * var(--sh-w)),
+		color-mix(in srgb, var(--sh-half) 29%, var(--sh-edge)) calc(50% + 0.375 * var(--sh-w)),
+		var(--sh-edge) calc(50% + 0.5 * var(--sh-w))
+	);
+	background-size: calc(200% + 2 * var(--sh-pad, var(--sh-w))) 100%;
+	-webkit-background-clip: text;
+	background-clip: text;
+	animation: sf-sh 2s steps(40) infinite;
 }
-.sf-shimmer.kitt .sf-sh {
+.sf-shimmer.kitt {
+	--sh-pad: 0em;
+}
+.sf-shimmer.kitt .sf-fx-shimmer {
 	animation-direction: alternate;
 }
 @keyframes sf-sh {
-	0%,
-	100% {
-		color: var(--sh-lo, var(--t3));
+	from {
+		background-position: 100% 0;
 	}
-	14% {
-		color: var(--sh-hi, var(--t1));
-	}
-	28% {
-		color: var(--sh-mid, var(--t2));
-	}
-	42% {
-		color: var(--sh-lo, var(--t3));
+	to {
+		background-position: 0% 0;
 	}
 }
 
@@ -1037,7 +1058,7 @@ mark.sf-mark {
 .sf-still .sf-spin .strip,
 .sf-still .sf-dots > i,
 .sf-still .sf-orbit,
-.sf-still .sf-sh,
+.sf-still .sf-fx-shimmer,
 .sf-still .sf-fx-pulse,
 .sf-still .sf-chip .dot,
 .sf-still .sf-eff * {
@@ -1072,8 +1093,8 @@ mark.sf-mark {
 .sf-still .sf-eff * {
 	transition: none;
 }
-.sf-still .sf-sh {
-	color: inherit;
+.sf-still .sf-fx-shimmer {
+	background: none;
 }
 .sf-still .sf-progress.indeterminate .fill {
 	animation: none;
@@ -1084,7 +1105,7 @@ mark.sf-mark {
 	.sf-spin .strip,
 	.sf-dots > i,
 	.sf-orbit,
-	.sf-sh,
+	.sf-fx-shimmer,
 	.sf-fx-pulse,
 	.sf-chip .dot,
 	.sf-eff * {
@@ -1093,8 +1114,8 @@ mark.sf-mark {
 	.sf-spindle {
 		--sf-spindle: still;
 	}
-	.sf-sh {
-		color: inherit;
+	.sf-fx-shimmer {
+		background: none;
 	}
 	.sf-progress.indeterminate .fill {
 		animation: none !important;

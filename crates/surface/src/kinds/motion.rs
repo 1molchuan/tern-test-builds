@@ -18,14 +18,15 @@
 //!   repaints at 40 Hz on the document's beat, so it paints into a fragment of
 //!   its own (`Document::set_fragment`, its ink within its box): a frame
 //!   records it alone, not the pane around it.
-//! - `span.sf-shimmer[.kitt]`: one `span.sf-sh` per character (inside
-//!   token-styled spans), each delayed by its index. Where its CSS sets
+//! - `span.sf-shimmer[.kitt] > span.sf-fx-shimmer > span.sf-t-*`: the
+//!   token-styled spans inside one sweep ([`text::effect`]), so a single band
+//!   crosses the whole label whatever its length. Where its CSS sets
 //!   `--sf-swap` (a time), a new label keeps the old one's spans in a
 //!   `span.sf-was` laid over it for that long and flips
 //!   `.sf-swap-a`/`.sf-swap-b`, so the CSS plays the old text out and the new
 //!   one in (`view::swap_text`). In omp's working row, whose CSS clips it
 //!   (`overflow: hidden`), it paints into a fragment of its own, as the Spindle
-//!   mark does: its characters' steps record it alone.
+//!   mark does: its sweep's steps record it alone.
 //! - `span.sf-elapsed[.sf-fast]`, `span.sf-rate`: the formatted number;
 //!   `.sf-fast` while the timer shows tenths (its text changes ten times a
 //!   second), which per-change motion leaves alone.
@@ -529,9 +530,9 @@ fn draw_spindle(
 	}
 }
 
-/// Draws a shimmer label: per-character spans inside each token span, the
-/// palette as `--sh-lo`/`--sh-mid`/`--sh-hi`; in omp's working row, into a
-/// fragment of its own (see the module docs).
+/// Draws a shimmer label: its token spans inside one sweep, the palette as
+/// `--sh-lo`/`--sh-mid`/`--sh-hi`; in omp's working row, into a fragment of
+/// its own (see the module docs).
 fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Mounted) {
 	let spans = p.spans_or_text();
 	let mode = if p.str("mode") == Some("kitt") {
@@ -570,15 +571,17 @@ fn shimmer<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 		Some((was, ms)) => cx.st.linger(ui, was, ms),
 		None => ui.clear_children(el),
 	}
-	let mut i = 0;
+	let sweep = ui.create(Tag::Span);
+	text::effect(ui, sweep, "shimmer");
 	for span in &spans {
 		let holder = ui.create(Tag::Span);
 		for class in tokens::span_classes(&span.s) {
 			ui.add_class(holder, &format!("sf-t-{class}"));
 		}
-		i = text::shimmer_chars(ui, holder, &span.t, i);
-		ui.append(el, holder);
+		ui.append_text(holder, &span.t);
+		ui.append(sweep, holder);
 	}
+	ui.append(el, sweep);
 	ui.set_attr(el, "aria-label", text::plain(&spans));
 	d.spans = spans;
 	mode.clone_into(&mut d.style);

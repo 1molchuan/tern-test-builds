@@ -24,6 +24,7 @@
 use serde_json::Value;
 use stencil_ui::{
 	NodeId, Tag, Ui,
+	anim::beat_floor,
 	css::{Property as P, Value as CssValue},
 };
 
@@ -207,15 +208,7 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 			ui.set_attr(el, "aria-hidden", "true");
 		}
 		if fx {
-			ui.add_class(el, &format!("sf-fx-{}", span.fx));
-			// Redraws recreate the span (an editor rebuilds its runs on every
-			// keystroke): start its loop that far back so it keeps the
-			// document clock's phase instead of restarting.
-			// A negative delay: `Duration` cannot say it, so the seconds go in
-			// as-is.
-			#[expect(clippy::cast_possible_truncation, reason = "CSS times are f32 seconds")]
-			let delay = CssValue::Times([(-ui.now / 1000.0) as f32].into());
-			ui.style(el).set(P::AnimationDelay, delay);
+			effect(ui, el, &span.fx);
 		}
 		if let Some(href) = &span.href {
 			ui.add_class(el, "sf-link");
@@ -225,9 +218,7 @@ pub fn append<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]) {
 		if let Some(color) = &theme {
 			ui.style(el).text(P::Color, color);
 		}
-		if span.fx == "shimmer" {
-			shimmer_chars(ui, el, &span.t, 0);
-		} else if classes.contains(&"key") && is_key_id(&span.t) {
+		if classes.contains(&"key") && is_key_id(&span.t) {
 			// A key id (`ctrl+r`, `shift+enter`) reads as its platform keycap
 			// (`⌃R`).
 			let cap: String = span.t.split('+').map(crate::kinds::chips::keycap).collect();
@@ -294,21 +285,18 @@ fn is_key_id(text: &str) -> bool {
 		&& text.split('+').all(|part| !part.is_empty())
 }
 
-/// Fills `el` with one `span` per character, each delayed by its index
-/// counted from `start` (`--i`), so the shimmer keyframes sweep across the
-/// text. Returns the index after the last character.
-pub fn shimmer_chars<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, start: usize) -> usize {
-	let mut i = start;
-	for ch in text.chars() {
-		let c = ui.create(Tag::Span);
-		ui.add_class(c, "sf-sh");
-		ui.style(c).var("--i", i);
-		let mut buf = [0; 4];
-		ui.append_text(c, ch.encode_utf8(&mut buf));
-		ui.append(el, c);
-		i += 1;
-	}
-	i
+/// Puts span effect `fx` (`shimmer`, `pulse`) on `el`, over all the text
+/// inside it: a shimmer is one band crossing the whole element.
+///
+/// Redraws recreate effect elements (an editor rebuilds its runs on every
+/// keystroke, a working label on every new text), so the loop starts on the
+/// document clock's phase, on the beat, and carries on instead of restarting.
+pub fn effect<A: 'static>(ui: &mut Ui<A>, el: NodeId, fx: &str) {
+	ui.add_class(el, &format!("sf-fx-{fx}"));
+	// A negative delay: `Duration` cannot say it, so the seconds go in as-is.
+	#[expect(clippy::cast_possible_truncation, reason = "CSS times are f32 seconds")]
+	let delay = CssValue::Times([(-beat_floor(ui.now) / 1000.0) as f32].into());
+	ui.style(el).set(P::AnimationDelay, delay);
 }
 
 /// `spans` cut to at most `max` cells by `mode`, an ellipsis where text went.

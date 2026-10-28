@@ -505,7 +505,7 @@ so you can read them in a rule for that kind. All are **internal**.
 | `--sf-mt-gap` | `meter` (read) | Gap around marks on the track (fallback `14px`). You can set it. |
 | `--d` | `tree` rows | Row depth (indent `calc(var(--d) * 14px)`). |
 | `--sh-lo`, `--sh-mid`, `--sh-hi` | `shimmer` with a `palette` | The low, mid and high colors, as `var(--sf-c-<token>)`. Fallbacks `--t3`, `--t2`, `--t1`. |
-| `--i` | `shimmer` characters | The character's index; it staggers the animation. |
+| `--sh-band` | `shimmer`, `fx = "shimmer"` (read) | Width of the sweeping band (fallback `5em`, about ten characters). You can set it. |
 | `--chart-c` | `chart` | The series color from its `token` (default `var(--accent)`). |
 | `--v`, `--x`, `--at` | `chart` bars and heatmap cells | A bar's height (0–1), a bar's or column's index, a month label's column. |
 | `--pf-room` | `prefs` menus | Room for an open menu, in px. |

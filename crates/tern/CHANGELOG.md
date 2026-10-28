@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### omp & agent chats
+
+- A long intent on the working line no longer shimmers in several separate places at once: one band of light sweeps the whole line, faster
+
 #### Carly
 
 - Tern windows no longer each use a full CPU core while another window has a Carly scheduled task due

@@ -43,7 +43,7 @@ Tern puts state classes on each region (`.sf-main`, `.sf-dock`, `.sf-layer`):
 
 | Class | When | Effect on motion kinds |
 | --- | --- | --- |
-| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes stop (`animation: none`; shimmer text holds its low color); the Spindle mark holds its rest frame |
+| `.sf-paused` | The surface isn't visible | Spinner, shimmer and effort keyframes hold where they are; the Spindle mark holds its rest frame |
 | `.sf-still` | Tern's Reduce Motion setting is on (it follows the system's by default; you can force it on or off) | As `.sf-paused`, and more: see the table below |
 | `@media (prefers-reduced-motion: reduce)` | The system setting is on | The same as `.sf-still` (Tern's base sheet also zeroes every animation and transition duration) |
 
@@ -55,7 +55,7 @@ What each kind shows under reduced motion:
 | Kind | Reduced motion |
 | --- | --- |
 | `spinner` | The indicator's first frame stays still; the label stays |
-| `shimmer` | Plain text in the inherited color (`color: inherit`), no sweep |
+| `shimmer` | Plain text in its own color, no sweep |
 | `elapsed` | Keeps ticking (it is text, not motion) |
 | `rate` | Keeps updating, and still eases: the ease runs on the view's tick, not in CSS |
 | `progress` | Determinate: the fill moves at once under the system setting (it zeroes the transition); under `.sf-still` alone it still eases over 0.3 s. Indeterminate: a full-width fill at 35% opacity |
@@ -154,10 +154,9 @@ return ui.col({
 
 ## `shimmer`
 
-A label with a highlight that sweeps across it, character by character. Use it for a "working" message. Tern
-splits the text into one `span.sf-sh` per character. Each character's animation starts `--i × 50ms` after the
-first, so the highlight travels left to right. The text keeps its whitespace (`white-space: pre`). The node's
-`aria-label` is the plain text, so screen readers read the words and not the letters.
+A label with one band of light sweeping across it, left to right. Use it for a "working" message. The band
+crosses the whole label in 2 s, however long it is, then starts over. The text keeps its whitespace
+(`white-space: pre`). The node's `aria-label` is the plain text.
 
 The same effect is available on any span as `fx = "shimmer"` (see [Text](text.md)).
 
@@ -170,9 +169,9 @@ The same effect is available on any span as `fx = "shimmer"` (see [Text](text.md
 | `mode` | `"classic"` \| `"kitt"` | `"classic"` | `classic` sweeps left to right and restarts. `kitt` bounces back and forth (`animation-direction: alternate`, class `.kitt`) |
 | `palette` | `{ low?, mid?, high? }` of span tokens | theme text colors | The three sweep colors. Each value's first span token sets `--sh-lo` / `--sh-mid` / `--sh-hi` to `var(--sf-c-<token>)`. Use a color token (`muted`, `dim`, `accent`, `info`, `success`, …); omp theme tokens map to theirs (`toolDiffAdded` → `ins`). A missing key, an unknown token or a token that names no color (`strong`) falls back to the default |
 
-Each span's style tokens become `sf-t-<token>` classes on a wrapper around that span's characters. The sweep sets
-`color` on each character, so a color token on a span is overridden while the sweep runs. Other tokens, such as
-`strong`, still apply.
+Each span's style tokens become `sf-t-<token>` classes on a wrapper around that span's text. The sweep paints
+the text, so a color token on a span doesn't show while it runs (it does under reduced motion). Other tokens,
+such as `strong`, still apply.
 
 **Children:** none (ignored).
 
@@ -182,8 +181,8 @@ Each span's style tokens become `sf-t-<token>` classes on a wrapper around that 
 
 ```html
 <span class="sf sf-shimmer kitt" data-id="…" aria-label="Thinking…">
-	<span class="sf-t-strong">
-		<span class="sf-sh" style="--i: 0">T</span><span class="sf-sh" style="--i: 1">h</span>…
+	<span class="sf-fx-shimmer">
+		<span class="sf-t-strong">Thinking…</span>
 	</span>
 </span>
 ```
@@ -192,12 +191,14 @@ Each span's style tokens become `sf-t-<token>` classes on a wrapper around that 
 | --- | --- |
 | The node | `.sf-shimmer` |
 | Bouncing mode | `.sf-shimmer.kitt` |
-| One character | `.sf-shimmer .sf-sh` (inner, may change) |
+| The sweep | `.sf-shimmer .sf-fx-shimmer` (inner, may change) |
 
-The keyframe is `sf-sh`: 2.5 s, `steps(7)`, infinite. It runs from `--sh-lo` to `--sh-hi` at 14%, `--sh-mid` at
-28%, and back to `--sh-lo` from 42% on. The defaults are `--t3`, `--t1` and `--t2` (see
-[Variables](../styles/variables.md)). You can set `--sh-lo`, `--sh-mid` and `--sh-hi` from your sheet instead of
-using `palette`:
+The sweep is a `background-clip: text` gradient moved by the keyframe `sf-sh` (2 s, `steps(40)`, infinite), the
+same sweep as OpenAI Codex's: a band about ten characters wide (`--sh-band`, default `5em`) whose color rises on
+a cosine from `--sh-lo` at its edges through `--sh-mid` to `--sh-hi` at its middle, starting a band's width
+before the text and ending as far past it. The colors default to `--t3`, `--t2` and `--t1` (see
+[Variables](../styles/variables.md)). You can set `--sh-lo`, `--sh-mid`, `--sh-hi` and `--sh-band` from your
+sheet instead of using `palette`:
 
 ```css
 [data-role='plugin.deploy.status'] .sf-shimmer {

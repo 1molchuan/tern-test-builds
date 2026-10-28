@@ -197,11 +197,11 @@ plain click opens it too, unless ⇧ is held or the click ended a text selection
 
 ### Effects
 
-`fx = "shimmer"` draws each character as `span.sf-sh` with `--i` set to its index, so a highlight sweeps across
+`fx = "shimmer"` sweeps one band of light across the span, as the [`shimmer`](motion.md#shimmer) kind does
 (`--sh-lo`, `--sh-hi`, `--sh-mid` set the three colors, defaulting to `--t3`, `--t1`, `--t2`). `fx = "pulse"`
 adds `.sf-fx-pulse` (opacity 1 → 0.45 → 1 over 1.6s). Both carry `.sf-fx-<fx>` and keep the document clock's
 phase across redraws. Under reduced motion (`.sf-still`) and while the pane is hidden (`.sf-paused`) they stop;
-a still shimmer shows its text in the inherited color.
+a still shimmer shows its text in its own color.
 
 **Children:** none (ignored).
 
@@ -219,7 +219,7 @@ your `event`.
 	</span>
 	<span class="sf-t-icon gap" aria-hidden="true"></span>
 	<span class="sf-t-key" title="ctrl+r">⌃R</span>
-	<span class="sf-fx-shimmer"><span class="sf-sh" style="--i:0">W</span>…</span>
+	<span class="sf-fx-shimmer">Working…</span>
 </div>
 ```
 
@@ -235,7 +235,7 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 | A link span | `.sf-link`, `[data-href]`, `[data-href^="http"]` |
 | A path's directory, its position (`:12`, `#L3`) | `.sf-t-path .dir`, `.sf-t-path .ln` (inner, may change) |
 | An icon followed by text | `.sf-t-icon.gap` |
-| Effects | `.sf-fx-shimmer`, `.sf-fx-pulse`, `.sf-sh` (one per shimmering character, inner) |
+| Effects | `.sf-fx-shimmer`, `.sf-fx-pulse` |
 
 Variables: `--sf-c-<token>` for each colored token (`muted`, `dim`, `accent`, `success`, `warning`, `error`,
 `info`, `code`, `path`, `key`, `link`, `num`, `ins`, `del`), `--sf-mark-bg`, `--spelling-error-color`,

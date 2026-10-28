@@ -892,16 +892,9 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		let intent = t.text("intent");
 		if !intent.is_empty() {
 			let i = el(ui, line2, Tag::Span, "intent");
-			let shimmer: Vec<Span> = intent
-				.into_iter()
-				.map(|mut s| {
-					if s.fx.is_empty() {
-						"shimmer".clone_into(&mut s.fx);
-					}
-					s
-				})
-				.collect();
-			text::append(ui, i, &shimmer);
+			// One band across the whole intent, not one per span.
+			text::effect(ui, i, "shimmer");
+			text::append(ui, i, &intent);
 		}
 		if let Some(age) = t.num("age") {
 			let tt = el(ui, line2, Tag::Span, "time");

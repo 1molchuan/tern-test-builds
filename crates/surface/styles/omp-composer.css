@@ -454,10 +454,6 @@
 	);
 	animation: omp-rainbow 2.6s steps(52) infinite;
 }
-.sf-editor .sf-fx-shimmer .sf-sh {
-	color: transparent;
-	animation: none;
-}
 @keyframes omp-rainbow {
 	from {
 		background-position: 0% 0;
