@@ -26,10 +26,12 @@ versions (`src/changelog.rs`).
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead
 
 ### Fixed
+- Faster output with less CPU, most of all for Chinese, Japanese and Korean text and in full-screen programs
 
 - Menus and popovers close when you click, scroll or pinch anywhere outside them, and clicking the button that opened a menu closes it
 
 ## 0.9.6
+- Accents and other combining marks printed right after a tab in full-screen programs no longer disappear
 
 ### Added
 

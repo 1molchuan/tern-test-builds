@@ -70,7 +70,7 @@ impl Handler for Sink {
 		black_box(text);
 	}
 
-	fn print_ascii(&mut self, text: &[u8]) {
+	fn print_ascii(&mut self, text: &str) {
 		black_box(text);
 	}
 

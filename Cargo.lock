@@ -10465,9 +10465,9 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xutf"
-version = "2.1.0"
+version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "741277dd33422c9c51a23b3a79a6ec41b53fd13f8d9042b70332986ac40e2774"
+checksum = "561cc9b85c2c67500315ee982a878e3957e30b81d6e95ec3682cdf2c434cb662"
 
 [[package]]
 name = "xxhash-rust"

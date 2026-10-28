@@ -11,7 +11,7 @@ use xutf::is_emoji_presentation_base;
 use super::{Charset, Screen};
 use crate::{
 	cell::{Cell, Multicell, Width},
-	parser::{Osc, printable_ascii_prefix},
+	parser::Osc,
 	width::{MAX_CLUSTER_CHARS, Segmenter, char_width, cluster_width, simple_width},
 };
 
@@ -24,11 +24,12 @@ const SHORT_RUN: usize = 4;
 const REP_MAX: usize = 65_535;
 
 impl Screen {
-	/// Prints a run of text at the cursor: `bytes` is UTF-8 without controls
-	/// (what [`crate::parser::Handler::print`] and
-	/// [`crate::parser::Handler::print_ascii`] receive), all printable ASCII
-	/// when `ascii` says so.
-	pub(super) fn print_text(&mut self, bytes: &[u8], ascii: bool) {
+	/// Prints a run of text at the cursor: `text` has no controls (what
+	/// [`crate::parser::Handler::print`] and
+	/// [`crate::parser::Handler::print_ascii`] receive), and is all printable
+	/// ASCII when `ascii` says so.
+	pub(super) fn print_text(&mut self, text: &str, ascii: bool) {
+		let bytes = text.as_bytes();
 		self.clear_selection_on_line(self.cursor.row);
 		let mut state = TextLoop::new(self);
 		let mut i = 0;
@@ -37,7 +38,7 @@ impl Screen {
 			// setting up the batch.
 			if (ascii
 				|| is_printable_ascii(bytes[i])
-					&& printable_ascii_prefix(&bytes[i..bytes.len().min(i + SHORT_RUN)]) == SHORT_RUN)
+					&& xutf::plain_prefix(&bytes[i..bytes.len().min(i + SHORT_RUN)]) == SHORT_RUN)
 				&& self.can_batch(&state)
 			{
 				// Two printable ASCII characters never share a cell, so the
@@ -58,7 +59,7 @@ impl Screen {
 				let run = if ascii {
 					run
 				} else {
-					&run[..printable_ascii_prefix(run)]
+					&run[..xutf::plain_prefix(run)]
 				};
 				let written = self.batch_ascii(run, &mut state);
 				if written == 0 {
@@ -80,7 +81,7 @@ impl Screen {
 					continue;
 				}
 			} else if !self.blocks && is_plain_mark(c) {
-				let taken = self.attach_marks(&bytes[i..], &mut state);
+				let taken = self.attach_marks(&text[i..], &mut state);
 				if taken > 0 {
 					i += taken;
 					continue;
@@ -193,7 +194,9 @@ impl Screen {
 		let ascii = is_printable_ascii(unit[0]) && unit.len() == 1;
 		while n > 0 {
 			let count = n.min(per_call);
-			self.print_text(&buf[..count * unit.len()], ascii);
+			// SAFETY: whole copies of the UTF-8 of `c`, as filled above.
+			let text = unsafe { std::str::from_utf8_unchecked(&buf[..count * unit.len()]) };
+			self.print_text(text, ascii);
 			n -= count;
 		}
 	}
@@ -227,23 +230,22 @@ impl Screen {
 		let (style, link) = (self.cursor.style, self.active_link);
 		let run = &run[..run.len().min(self.cols - col)];
 		let last = col + run.len() - 1;
-		let cells = self.grid[row].cells();
-		let tail_wide = cells[last].width() == Width::Wide;
+		let line = &self.grid[row];
+		let tail_wide = line.cell(last).width() == Width::Wide;
 		// Without blocks, and unless the last cell's state depends on what
 		// writing the one before it clears, the edges settle everything.
-		let edges =
-			!(self.blocks || (tail_wide && last > col && cells[last - 1].width() != Width::Narrow));
+		let edges = !(self.blocks
+			|| (tail_wide && last > col && line.cell(last - 1).width() != Width::Narrow));
 		let written = if edges {
-			if cells[col].is_occupied() {
+			if line.cell(col).is_occupied() {
 				self.clear_under(row, col);
 			}
 			let line = &mut self.grid[row];
 			line.write_ascii(col, run, style, link);
 			if tail_wide
-				&& let Some(&next) = line.cells().get(last + 1)
+				&& let Some(mut next) = line.get_cell(last + 1)
 				&& next.width() != Width::Narrow
 			{
-				let mut next = next;
 				next.clear_char();
 				line.set(last + 1, next);
 			}
@@ -306,7 +308,7 @@ impl Screen {
 			if x + width > cols {
 				if !self.modes.autowrap
 					|| width > cols
-					|| (x < cols && self.grid[self.cursor.row].cells()[x].is_occupied())
+					|| (x < cols && self.grid[self.cursor.row].cell(x).is_occupied())
 				{
 					break;
 				}
@@ -342,19 +344,20 @@ impl Screen {
 		at
 	}
 
-	/// Appends the [plain marks](is_plain_mark) leading `bytes` to the
+	/// Appends the [plain marks](is_plain_mark) leading `text` to the
 	/// cluster of the cell before the cursor and returns how many bytes they
 	/// took: what [`Self::print_char`] does with each (a zero-width character
 	/// joins that cell whether or not the segmenter breaks before it),
 	/// without its setup per character. Leaves a block's cell, an empty
 	/// cell and a cluster near kitty's length cap to the scalar path, and
 	/// like the other batches is not used once OSC 66 was seen.
-	fn attach_marks(&mut self, bytes: &[u8], state: &mut TextLoop) -> usize {
+	fn attach_marks(&mut self, text: &str, state: &mut TextLoop) -> usize {
+		let bytes = text.as_bytes();
 		let Some((row, col)) = state.prev else {
 			return 0;
 		};
 		let line = &self.grid[row];
-		let cell = line.cells()[col];
+		let cell = line.cell(col);
 		if cell.multicell().is_some() {
 			return 0;
 		}
@@ -363,16 +366,16 @@ impl Screen {
 		} else {
 			col
 		};
-		if line.cells()[origin].ch() == '\0' {
+		if line.cell(origin).ch() == '\0' {
 			return 0;
 		}
 		// Each character takes at least a byte, so a continuation this short
 		// is under the cap without counting its characters.
-		let mut text = line.extra(origin).map_or(0, str::len);
+		let mut joined = line.extra(origin).map_or(0, str::len);
 		let mut at = 0;
 		while let Some(&lead) = bytes.get(at)
 			&& lead >= 0x80
-			&& text + 1 < MAX_CLUSTER_CHARS
+			&& joined + 1 < MAX_CLUSTER_CHARS
 		{
 			let (c, len) = next_char(&bytes[at..]);
 			if !is_plain_mark(c) {
@@ -381,11 +384,11 @@ impl Screen {
 			if !state.segmenter(self).step(c) {
 				state.start_cell(c);
 			}
-			self.grid[row].push_extra(origin, c);
-			text += len;
+			joined += len;
 			at += len;
 		}
 		if at > 0 {
+			self.grid[row].push_extra(origin, &text[..at]);
 			state.ascii = false;
 		}
 		at
@@ -433,13 +436,13 @@ impl Screen {
 		let x = self.cursor_x();
 		if x < self.cols {
 			let row = self.cursor.row;
-			let block = self.grid[row].cells()[x].multicell();
+			let block = self.grid[row].cell(x).multicell();
 			if block.is_some_and(|block| block.y() > 0) {
 				// A block that started on an earlier row is stepped over
 				// instead of overwritten.
 				self.move_cursor_past(1);
 				state.restart(self, c);
-			} else if self.grid[row].cells()[x].is_occupied() {
+			} else if self.grid[row].cell(x).is_occupied() {
 				self.clear_under(row, x);
 			}
 		}
@@ -454,11 +457,11 @@ impl Screen {
 				self.cursor.wrap_pending = false;
 			}
 			let (row, col) = (self.cursor.row, self.cursor.col);
-			let block = self.grid[row].cells()[col].multicell();
+			let block = self.grid[row].cell(col).multicell();
 			if block.is_some_and(|block| block.y() > 0) {
 				self.move_cursor_past(width);
 				state.restart(self, c);
-			} else if self.grid[row].cells()[col].is_occupied() {
+			} else if self.grid[row].cell(col).is_occupied() {
 				self.clear_under(row, col);
 			}
 		}
@@ -467,7 +470,7 @@ impl Screen {
 		}
 		let (row, col) = (self.cursor.row, self.cursor.col);
 		if width == 2 {
-			if let Some(block) = self.grid[row].cells()[col + 1].multicell()
+			if let Some(block) = self.grid[row].cell(col + 1).multicell()
 				&& block.y() > 0
 			{
 				// The second cell belongs to a block from an earlier row:
@@ -523,7 +526,7 @@ impl Screen {
 		let Some((row, col)) = state.prev else {
 			return;
 		};
-		let cell = self.grid[row].cells()[col];
+		let cell = self.grid[row].cell(col);
 		let origin = match cell.multicell() {
 			// Only the first row of a block can take combining characters.
 			Some(block) if block.y() > 0 => return,
@@ -532,7 +535,7 @@ impl Screen {
 			None => col,
 		};
 		let line = &self.grid[row];
-		let cell = line.cells()[origin];
+		let cell = line.cell(origin);
 		if cell.ch() == '\0' {
 			return; // an empty cell cannot take a mark, as in kitty
 		}
@@ -553,7 +556,7 @@ impl Screen {
 			&& (width == Width::Wide || block.is_some_and(|block| block.width() == 2))
 			&& emoji();
 		let widens = c == VS16 && width == Width::Narrow && block.is_none() && emoji();
-		self.grid[row].push_extra(origin, c);
+		self.grid[row].push_extra(origin, c.encode_utf8(&mut [0; 4]));
 		if widens {
 			self.widen(row, origin, state);
 		} else if narrows {
@@ -567,7 +570,7 @@ impl Screen {
 			self.move_widened(row, col, state);
 			return;
 		}
-		let second = self.grid[row].cells()[col + 1];
+		let second = self.grid[row].cell(col + 1);
 		if second.multicell().is_some_and(|block| block.y() > 0) {
 			self.move_widened(row, col, state);
 			return;
@@ -575,7 +578,7 @@ impl Screen {
 		if second.is_occupied() {
 			self.clear_second_cell_spaces(row, col + 1);
 		}
-		let mut cell = self.grid[row].cells()[col];
+		let mut cell = self.grid[row].cell(col);
 		let spacer = spacer_for(cell);
 		cell.set_width(Width::Wide);
 		self.grid[row].set(col, cell);
@@ -595,7 +598,7 @@ impl Screen {
 	/// whether or not a new home was found.
 	fn move_widened(&mut self, row: usize, col: usize, state: &mut TextLoop) {
 		let (cell_row, cell_col) = (self.cursor.row, self.cursor.col);
-		let mut cell = self.grid[row].cells()[col];
+		let mut cell = self.grid[row].cell(col);
 		let extra = self.grid[row].extra(col).map(str::to_owned);
 		let spacer = spacer_for(cell);
 		cell.drop_extra();
@@ -632,9 +635,9 @@ impl Screen {
 	/// kitty subtracts the half width unconditionally (kitty's loop also
 	/// rewrites rows above the block, which we do not).
 	fn narrow(&mut self, row: usize, col: usize, state: &mut TextLoop) {
-		if self.grid[row].cells()[col].multicell().is_none() {
+		if self.grid[row].cell(col).multicell().is_none() {
 			let next = col + 1;
-			if next < self.cols && self.grid[row].cells()[next].multicell().is_none() {
+			if next < self.cols && self.grid[row].cell(next).multicell().is_none() {
 				self.grid[row].cells_mut()[next].clear_text();
 			}
 			self.grid[row].cells_mut()[col].set_width(Width::Narrow);
@@ -646,9 +649,7 @@ impl Screen {
 			state.ascii = false;
 			return;
 		}
-		let block = self.grid[row].cells()[col]
-			.multicell()
-			.expect("just checked");
+		let block = self.grid[row].cell(col).multicell().expect("just checked");
 		let high = usize::from(block.cells_high());
 		let wide = usize::from(block.cells_wide());
 		let half = wide / 2;
@@ -747,13 +748,13 @@ impl Screen {
 	/// character's second column and a block's non-origin cells point at the
 	/// cell that holds the cluster.
 	fn text_origin(&self, row: usize, col: usize) -> Option<(usize, usize)> {
-		let cell = self.grid[row].cells()[col];
+		let cell = self.grid[row].cell(col);
 		let col = match cell.multicell() {
 			Some(block) => col.checked_sub(usize::from(block.x()))?,
 			None if cell.width() == Width::Spacer => col.checked_sub(1)?,
 			None => col,
 		};
-		(self.grid[row].cells()[col].ch() != '\0').then_some((row, col))
+		(self.grid[row].cell(col).ch() != '\0').then_some((row, col))
 	}
 
 	/// Clears the character under (`row`, `col`) before it is overwritten:
@@ -762,11 +763,11 @@ impl Screen {
 		if col >= self.cols {
 			return;
 		}
-		if let Some(block) = self.grid[row].cells()[col].multicell() {
+		if let Some(block) = self.grid[row].cell(col).multicell() {
 			self.nuke_block(row, col, !block.is_origin());
 			return;
 		}
-		let spaces = self.grid[row].cells()[col].width() == Width::Spacer;
+		let spaces = self.grid[row].cell(col).width() == Width::Spacer;
 		self.clear_wide(row, col, spaces);
 	}
 
@@ -776,7 +777,7 @@ impl Screen {
 		if col >= self.cols {
 			return;
 		}
-		if self.grid[row].cells()[col].multicell().is_some() {
+		if self.grid[row].cell(col).multicell().is_some() {
 			self.nuke_block(row, col, true);
 			return;
 		}
@@ -787,7 +788,7 @@ impl Screen {
 		if col >= self.cols {
 			return;
 		}
-		if self.grid[row].cells()[col].multicell().is_some() {
+		if self.grid[row].cell(col).multicell().is_some() {
 			self.nuke_block(row, col, false);
 			return;
 		}
@@ -802,7 +803,7 @@ impl Screen {
 		if col >= self.cols {
 			return;
 		}
-		let start = match self.grid[row].cells()[col].width() {
+		let start = match self.grid[row].cell(col).width() {
 			Width::Narrow => return,
 			Width::Spacer => col.saturating_sub(1),
 			Width::Wide => col,
@@ -811,7 +812,7 @@ impl Screen {
 		// change nothing.
 		let line = &mut self.grid[row];
 		for x in start..(start + 2).min(self.cols) {
-			let mut cell = line.cells()[x];
+			let mut cell = line.cell(x);
 			if cell.multicell().is_none() && cell.width() != Width::Narrow {
 				cell.clear_char();
 				if spaces {
@@ -824,7 +825,7 @@ impl Screen {
 
 	/// row it spans; the cells keep their attributes.
 	pub(super) fn nuke_block(&mut self, row: usize, col: usize, spaces: bool) {
-		let Some(block) = self.grid[row].cells()[col].multicell() else {
+		let Some(block) = self.grid[row].cell(col).multicell() else {
 			return;
 		};
 		let (wide, high) = (usize::from(block.cells_wide()), usize::from(block.cells_high()));
@@ -890,7 +891,8 @@ impl Screen {
 	fn has_block_from_above(&self, row: usize, start: usize, count: usize) -> bool {
 		(start..start + count).any(|x| {
 			x < self.cols
-				&& self.grid[row].cells()[x]
+				&& self.grid[row]
+					.cell(x)
 					.multicell()
 					.is_some_and(|block| block.y() > 0)
 		})
@@ -974,7 +976,7 @@ impl Screen {
 		// stale one).
 		for y in row..(row + height).min(self.rows) {
 			for x in col..(col + width).min(self.cols) {
-				if self.grid[y].cells()[x].multicell().is_some() {
+				if self.grid[y].cell(x).multicell().is_some() {
 					self.clear_under(y, x);
 				}
 			}
@@ -1050,7 +1052,7 @@ impl TextLoop {
 			let last = line
 				.extra(col)
 				.and_then(|extra| extra.chars().next_back())
-				.unwrap_or_else(|| line.cells()[col].ch());
+				.unwrap_or_else(|| line.cell(col).ch());
 			self.seed = Seed::Cell { row, col, last };
 			self.anchor_ok = true;
 			// What the cluster ends with decides whether ASCII may join it: a
@@ -1077,7 +1079,7 @@ impl TextLoop {
 			Seed::Cell { row, col, .. } => {
 				self.seg.reset();
 				let line = &screen.grid[row];
-				self.seg.step(line.cells()[col].ch());
+				self.seg.step(line.cell(col).ch());
 				for c in line.extra(col).unwrap_or_default().chars() {
 					self.seg.step(c);
 				}
@@ -1349,7 +1351,10 @@ const DOS_HIGH: [char; 128] = [
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::CaptureFormat;
+	use crate::{
+		CaptureFormat,
+		cell::{Line, Pen},
+	};
 
 	fn screen(cols: u16, rows: u16) -> Screen {
 		Screen::new(cols, rows)
@@ -1424,7 +1429,7 @@ mod tests {
 	fn count_blocks(screen: &Screen) -> usize {
 		(0..screen.rows)
 			.flat_map(|row| (0..screen.cols).map(move |col| (row, col)))
-			.filter(|&(row, col)| screen.grid[row].cells()[col].multicell().is_some())
+			.filter(|&(row, col)| screen.grid[row].cell(col).multicell().is_some())
 			.count()
 	}
 
@@ -1434,7 +1439,7 @@ mod tests {
 	}
 
 	fn block_at(screen: &Screen, row: usize, col: usize) -> Option<Multicell> {
-		screen.grid[row].cells()[col].multicell()
+		screen.grid[row].cell(col).multicell()
 	}
 
 	#[test]
@@ -1754,7 +1759,7 @@ mod tests {
 		let widths: Vec<u8> = (0..5)
 			.map(|col| match block_at(&s, 0, col) {
 				Some(block) => block.cells_wide(),
-				None => match s.grid[0].cells()[col].width() {
+				None => match s.grid[0].cell(col).width() {
 					Width::Wide | Width::Spacer => 2,
 					Width::Narrow => 1,
 				},
@@ -1856,7 +1861,7 @@ mod tests {
 	fn osc66_places_a_one_row_block() {
 		let mut s = screen(6, 6);
 		block_cmd(&mut s, "a", 0, 1, 0, 0, 0, 0);
-		let cell = &s.grid[0].cells()[0];
+		let cell = &s.grid[0].cell(0);
 		let block = cell.multicell().expect("a block");
 		assert_eq!((block.width(), block.scale(), block.x(), block.y()), (1, 1, 0, 0));
 		assert!(block.natural_width());
@@ -2310,6 +2315,21 @@ mod tests {
 		assert_same_as_scalar(6, 2, &[
 			"中\x1b[31mé\x1b]8;;http://x\x1b\\字\x1b]8;;\x1b\\\x1b[mz".as_bytes()
 		]);
+		// Runs of three-byte characters long enough to be written many at a
+		// time into blank rows: from even and odd columns, across row ends,
+		// with kana outside the ideographs, narrow characters and a mark
+		// among them, and over rows written before.
+		let ideographs =
+			"旦海司有幼雞讀松鼻種比門真目怪少：扒裝虎怕您跑綠蝶黃，位香法士錯乙音".repeat(3);
+		let mixed =
+			"ひらがなカタカナ가나다라마바사아자차카타파하거너더러머버서어…—中\u{302a}字".repeat(3);
+		assert_same_as_scalar(80, 4, &[
+			ideographs.as_bytes(),
+			format!("x{ideographs}").as_bytes(),
+			mixed.as_bytes(),
+			b"\x1b[H",
+			ideographs.as_bytes(),
+		]);
 	}
 
 	#[test]
@@ -2376,6 +2396,85 @@ mod tests {
 			}
 			let cols = 3 + (round % 11) as u16;
 			assert_same_as_scalar(cols, 4, &chunks);
+		}
+	}
+
+	#[test]
+	fn rows_scrolled_through_the_alternate_screen_read_like_fresh_ones() {
+		// The alternate screen leaves the rows output scrolls out to be
+		// blanked when next read or written (`Line::reset`); the main screen
+		// takes freshly blanked ones. Both must read the same, cell by cell
+		// after every piece (without blanking anything) and whole now and
+		// then, whatever writes, moves and erases follow.
+		const PIECES: [&str; 25] = [
+			"abc",
+			"Hello, world ",
+			"中文字中文字中文字中文字中文字中文字中文字中文字中文字中文字中文字",
+			"é",
+			"\u{301}",
+			"🙂",
+			"\t",
+			"\n",
+			"\r\n",
+			"\r",
+			"\x1b[31m",
+			"\x1b[42m",
+			"\x1b[m",
+			"\x1b[K",
+			"\x1b[1K",
+			"\x1b[2K",
+			"\x1b[3X",
+			"\x1b[2@",
+			"\x1b[2P",
+			"\x1b[5G",
+			"\x1b[3A",
+			"\x1b[2B",
+			"\x1b[3b",
+			"\x1b[J",
+			"\x1b[4h\x1b[4l",
+		];
+		let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+		let mut next = |bound: usize| {
+			seed ^= seed << 13;
+			seed ^= seed >> 7;
+			seed ^= seed << 17;
+			(seed % bound as u64) as usize
+		};
+		for round in 0..40u16 {
+			let (cols, rows) = (9 + round % 5 * 13, 4);
+			let mut main = screen(cols, rows);
+			let mut alt = screen(cols, rows);
+			alt.feed(b"\x1b[?1049h");
+			for step in 0..400 {
+				let piece = PIECES[next(PIECES.len())].as_bytes();
+				main.feed(piece);
+				alt.feed(piece);
+				/// What cell `col` reads as, its continuation text included.
+				fn reads(line: &Line, col: usize) -> (char, Width, Pen, u32, Option<&str>) {
+					let cell = line.cell(col);
+					(cell.ch(), cell.width(), cell.pen(), cell.link(), line.extra(col))
+				}
+				for row in 0..usize::from(rows) {
+					let (line, fresh) = (&alt.grid[row], &main.grid[row]);
+					for col in 0..usize::from(cols) {
+						assert_eq!(
+							reads(line, col),
+							reads(fresh, col),
+							"round {round} step {step} row {row} col {col}"
+						);
+					}
+				}
+				if step % 50 != 49 {
+					continue;
+				}
+				for row in 0..usize::from(rows) {
+					let line = &alt.grid[row];
+					let read: Vec<Cell> = (0..).map_while(|col| line.get_cell(col)).collect();
+					assert_eq!(read, line.cells(), "round {round} step {step} row {row}");
+					assert!(line.blank_bounds_hold(), "round {round} step {step} row {row}");
+					assert_eq!(*line, main.grid[row], "round {round} step {step} row {row}");
+				}
+			}
 		}
 	}
 

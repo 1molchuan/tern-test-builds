@@ -181,11 +181,12 @@ impl Segmenter {
 	}
 
 	/// Whether a [`simple_width`] character steps as the start of a new cell:
-	/// the last character stepped was simple too. False for a segmenter
-	/// nothing was stepped into, which takes any character as its cell's
-	/// first.
+	/// no simple character can join the cluster
+	/// ([`xutf::Cluster::joins_simple`]), as after another simple character
+	/// or a base and its combining marks. False for a segmenter nothing was
+	/// stepped into, which takes any character as its cell's first.
 	pub(crate) fn breaks_before_simple(&self) -> bool {
-		self.prev.is_some_and(|prev| simple_width(prev) != 0)
+		self.cluster.is_some_and(|cluster| !cluster.joins_simple())
 	}
 
 	/// Whether `c` would continue the cell being built, without adding it.

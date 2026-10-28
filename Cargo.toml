@@ -522,7 +522,7 @@ unicode-linebreak = "0.1.5"
 # Unicode text: grapheme clusters, kitty's terminal cell widths, normalization,
 # general categories and char / UTF-16 index lookups (`unicode-linebreak` stays
 # for UAX #14, `encoding_rs` for legacy encodings).
-xutf = "2.1.0"
+xutf = "2.2.0"
 # Tern: the theme omp's `config.yml` chooses (already in the tree through syntect).
 yaml-rust = "0.4.5"
 # Blocking HTTP/1.1 client: Reel's local AI endpoint and stencil-git's

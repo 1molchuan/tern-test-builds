@@ -27,6 +27,8 @@
 
 use std::fmt;
 
+use xutf::{Utf8Decoder, Utf8Step};
+
 /// Maximum number of CSI parameter values (parameters plus sub-parameters)
 /// is abandoned.
 const MAX_CSI_PARAMS: usize = 256;
@@ -62,7 +64,7 @@ pub(crate) trait Handler {
 	fn print(&mut self, text: &str);
 	/// A run of printable ASCII (0x20..=0x7e) borrowed straight from the input:
 	/// the common case of [`Handler::print`], without copying or decoding.
-	fn print_ascii(&mut self, text: &[u8]);
+	fn print_ascii(&mut self, text: &str);
 	/// A C0 control byte (0x00..=0x1f except ESC; DEL 0x7f is ignored, never
 	/// passed). The handler decides which of them it acts on: the parser
 	/// applies no semantics of its own.
@@ -358,106 +360,13 @@ enum State {
 	Str(StrKind),
 }
 
-/// What one input byte did to the UTF-8 decoder.
-enum Step {
-	/// The byte completed a character.
-	Char(char),
-	/// The byte continued a sequence that is not complete yet.
-	Pending,
-	/// The byte was invalid here; whatever was pending is replaced by U+FFFD
-	/// and, if it was mid-sequence, the byte must be offered again as the
-	/// start of a new sequence (kitty's maximal subpart substitution).
-	Reject,
-}
-
-/// A character that is only partly decoded, kept across `advance` calls.
-#[derive(Clone, Copy)]
-struct Partial {
-	/// Continuation bytes still needed.
-	remaining: u8,
-	/// Inclusive range the next byte must fall in.
-	lo:        u8,
-	hi:        u8,
-	/// The code point accumulated so far.
-	codep:     u32,
-}
-
-/// Incremental UTF-8 decoder.
-///
-/// Accepts exactly the well-formed byte sequences of RFC 3629 (no overlongs,
-/// no surrogates, nothing above U+10FFFF, no 8-bit C1 controls: they are
-/// UTF-8 continuation bytes here and so become U+FFFD).
-#[derive(Clone, Copy, Default)]
-struct Utf8 {
-	/// The character being decoded, if any.
-	partial: Option<Partial>,
-}
-
-impl Utf8 {
-	/// Whether a character is partly decoded.
-	const fn is_pending(&self) -> bool {
-		self.partial.is_some()
-	}
-
-	/// Consumes one byte, starting a new sequence when not mid-character.
-	fn step(&mut self, byte: u8) -> Step {
-		let Some(part) = self.partial else {
-			return match byte {
-				0x00..=0x7f => Step::Char(char::from(byte)),
-				0xc2..=0xdf => {
-					self.partial = Some(Partial {
-						remaining: 1,
-						lo:        0x80,
-						hi:        0xbf,
-						codep:     u32::from(byte & 0x1f),
-					});
-					Step::Pending
-				},
-				0xe0..=0xef => {
-					// The first continuation byte is restricted for E0
-					// (overlongs) and ED (surrogates).
-					let (lo, hi) = match byte {
-						0xe0 => (0xa0, 0xbf),
-						0xed => (0x80, 0x9f),
-						_ => (0x80, 0xbf),
-					};
-					self.partial = Some(Partial { remaining: 2, lo, hi, codep: u32::from(byte & 0x0f) });
-					Step::Pending
-				},
-				0xf0..=0xf4 => {
-					// Likewise for F0 (overlongs) and F4 (above U+10FFFF).
-					let (lo, hi) = match byte {
-						0xf0 => (0x90, 0xbf),
-						0xf4 => (0x80, 0x8f),
-						_ => (0x80, 0xbf),
-					};
-					self.partial = Some(Partial { remaining: 3, lo, hi, codep: u32::from(byte & 0x07) });
-					Step::Pending
-				},
-				_ => Step::Reject,
-			};
-		};
-		if byte < part.lo || byte > part.hi {
-			self.partial = None;
-			return Step::Reject;
-		}
-		let codep = (part.codep << 6) | u32::from(byte & 0x3f);
-		if part.remaining > 1 {
-			self.partial = Some(Partial { remaining: part.remaining - 1, lo: 0x80, hi: 0xbf, codep });
-			return Step::Pending;
-		}
-		self.partial = None;
-		Step::Char(char::from_u32(codep).unwrap_or(REPLACEMENT))
-	}
-}
-
 /// The VT parser. Owns all the state needed to resume mid-sequence, so callers
 /// may feed arbitrary byte slices; one instance belongs to one screen.
 pub(crate) struct Parser {
 	/// Where in the grammar the next byte is.
 	state:                State,
 	/// Partial UTF-8 character.
-	utf8:                 Utf8,
+	utf8:                 Utf8Decoder,
 	/// CSI sequence being accumulated.
 	csi:                  CsiBuilder,
 	/// `ESC` intermediates collected so far.
@@ -774,7 +683,7 @@ impl Parser {
 	pub(crate) fn new() -> Self {
 		let mut parser = Self {
 			state:                State::Normal,
-			utf8:                 Utf8::default(),
+			utf8:                 Utf8Decoder::new(),
 			csi:                  CsiBuilder::default(),
 			esc_intermediates:    [0; MAX_INTERMEDIATES],
 			n_esc_intermediates:  0,
@@ -900,15 +809,17 @@ impl Parser {
 				// control or the chunk's end) goes out borrowed; one that runs
 				// into other characters joins them.
 				let start = at;
-				let ascii_end = at + printable_ascii_prefix(&bytes[at..]);
+				let ascii_end = at + xutf::plain_prefix(&bytes[at..]);
 				let next = bytes.get(ascii_end);
 				if ascii_end > start && next.is_none_or(|&next| next < 0x80) {
 					at = ascii_end;
-					let run = &bytes[start..at];
+					// SAFETY: `plain_prefix` measured printable ASCII, which is
+					// UTF-8.
+					let run = unsafe { std::str::from_utf8_unchecked(&bytes[start..at]) };
 					if self.print.is_empty() {
 						handler.print_ascii(run);
 					} else {
-						self.print.extend(run.iter().map(|&byte| char::from(byte)));
+						self.print.push_str(run);
 					}
 					continue;
 				}
@@ -917,8 +828,7 @@ impl Parser {
 				// the same rule; the decoder below handles what is invalid or
 				// incomplete.
 				if next.is_some_and(|&next| next >= 0x80) {
-					let valid =
-						valid_utf8_prefix(&bytes[start..ascii_end + text_prefix(&bytes[ascii_end..])]);
+					let valid = xutf::valid_text_prefix(&bytes[start..]);
 					if !valid.is_empty() {
 						at += valid.len();
 						if self.print.is_empty() && bytes.get(at).is_none_or(|&next| next < 0x80) {
@@ -934,8 +844,8 @@ impl Parser {
 			at += 1;
 			loop {
 				let was_pending = self.utf8.is_pending();
-				match self.utf8.step(byte) {
-					Step::Char(character) => {
+				match self.utf8.push(byte) {
+					Utf8Step::Char(character) => {
 						if character == DEL {
 							// Dropped: neither text nor a control.
 						} else if (character as u32) < 0x20 {
@@ -945,8 +855,8 @@ impl Parser {
 						}
 						break;
 					},
-					Step::Pending => break,
-					Step::Reject => {
+					Utf8Step::Pending => break,
+					Utf8Step::Reject => {
 						self.print.push(REPLACEMENT);
 						if !was_pending {
 							break;
@@ -1194,7 +1104,7 @@ impl Parser {
 			if self.string_ends_with_esc && bytes[at] == b'\\' {
 				// ST: the ESC that introduced it is not part of the payload.
 				self.string.pop();
-				self.dispatch_string(handler, kind, false, at + 1);
+				self.dispatch_held_string(handler, kind, false, at + 1);
 				return at + 1;
 			}
 			// Only BEL and ESC mean anything inside a string: the run before
@@ -1206,11 +1116,19 @@ impl Parser {
 				self.string_ends_with_esc = false;
 				return bytes.len();
 			};
+			// A payload that starts and ends in this input, as most do, goes
+			// to the handler borrowed from it, not copied.
+			let bell = rest[stop] == 0x07;
+			if self.string.is_empty() && (bell || rest.get(stop + 1) == Some(&b'\\')) {
+				let end = at + stop + 1 + usize::from(!bell);
+				self.dispatch_string(handler, kind, &rest[..stop], bell, end);
+				return end;
+			}
 			self.string.extend_from_slice(&rest[..stop]);
 			at += stop + 1;
 			if rest[stop] == 0x07 {
 				// BEL terminates any string sequence, as in kitty.
-				self.dispatch_string(handler, kind, true, at);
+				self.dispatch_held_string(handler, kind, true, at);
 				return at;
 			}
 			self.string.push(0x1b);
@@ -1260,17 +1178,32 @@ impl Parser {
 		self.state = State::Str(kind);
 	}
 
-	/// Hands the accumulated string, whose terminator ends before index `end`
-	/// of the call's input, to the handler and returns to normal mode.
-	fn dispatch_string<H: Handler>(
+	/// [`Parser::dispatch_string`] with the payload accumulated in
+	/// [`Parser::string`], which is cleared and kept for the next one.
+	fn dispatch_held_string<H: Handler>(
 		&mut self,
 		handler: &mut H,
 		kind: StrKind,
 		bell: bool,
 		end: usize,
 	) {
+		let string = std::mem::take(&mut self.string);
+		self.dispatch_string(handler, kind, &string, bell, end);
+		self.string = string;
+		self.string.clear();
+	}
+
+	/// Hands string payload `data`, whose terminator ends before index `end`
+	/// of the call's input, to the handler and returns to normal mode.
+	fn dispatch_string<H: Handler>(
+		&mut self,
+		handler: &mut H,
+		kind: StrKind,
+		data: &[u8],
+		bell: bool,
+		end: usize,
+	) {
 		self.flush_print(handler);
-		let data: &[u8] = &self.string;
 		match kind {
 			StrKind::Osc => handler.osc(&Osc { data, bell, more: false }),
 			StrKind::Dcs => handler.dcs(data),
@@ -1285,7 +1218,6 @@ impl Parser {
 			StrKind::Pm => handler.pm(data),
 			StrKind::Sos => handler.sos(data),
 		}
-		self.string.clear();
 		self.string_ends_with_esc = false;
 		self.state = State::Normal;
 	}
@@ -1341,9 +1273,8 @@ impl Parser {
 
 	/// Replaces an incomplete UTF-8 sequence with U+FFFD.
 	fn flush_pending_utf8(&mut self) {
-		if self.utf8.is_pending() {
+		if self.utf8.abandon() {
 			self.print.push(REPLACEMENT);
-			self.utf8.partial = None;
 		}
 	}
 
@@ -1356,196 +1287,6 @@ impl Parser {
 		self.print.clear();
 	}
 }
-
-/// How many of `bytes` lead with printable ASCII (0x20..=0x7e), sixteen at a
-/// time with NEON, the rest eight at a time.
-#[cfg(target_arch = "aarch64")]
-pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
-	use std::arch::aarch64::{
-		vcltq_u8, vdupq_n_u8, vget_lane_u64, vld1q_u8, vreinterpret_u64_u8, vreinterpretq_u16_u8,
-		vshrn_n_u16, vsubq_u8,
-	};
-	let (chunks, _) = bytes.as_chunks::<16>();
-	for (i, chunk) in chunks.iter().enumerate() {
-		// SAFETY: NEON is part of the aarch64 baseline, and the load reads
-		// the 16 bytes of `chunk`.
-		let printable = unsafe {
-			let v = vld1q_u8(chunk.as_ptr());
-			// Printable is `byte - 0x20 < 0x5f`, wrapping; each lane becomes
-			// all ones or zeros, narrowed to four bits a byte.
-			let ok = vcltq_u8(vsubq_u8(v, vdupq_n_u8(0x20)), vdupq_n_u8(0x5f));
-			vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(ok))))
-		};
-		if printable != u64::MAX {
-			return i * 16 + (!printable).trailing_zeros() as usize / 4;
-		}
-	}
-	let at = chunks.len() * 16;
-	at + printable_ascii_prefix_words(&bytes[at..])
-}
-
-/// [`printable_ascii_prefix`] without NEON.
-#[cfg(not(target_arch = "aarch64"))]
-pub(crate) fn printable_ascii_prefix(bytes: &[u8]) -> usize {
-	printable_ascii_prefix_words(bytes)
-}
-
-/// How many of `bytes` lead with printable ASCII (0x20..=0x7e), eight at a
-/// time.
-fn printable_ascii_prefix_words(bytes: &[u8]) -> usize {
-	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
-	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-	let (chunks, remainder) = bytes.as_chunks::<8>();
-	let mut at = 0;
-	for chunk in chunks {
-		let x = u64::from_le_bytes(*chunk);
-		// A byte below 0x20 borrows into its high bit; one at 0x7f or above
-		// has it set after adding one. The lowest flagged byte is exact.
-		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (x.wrapping_add(ONES) | x)) & HIGH;
-		if flagged != 0 {
-			return at + (flagged.trailing_zeros() / 8) as usize;
-		}
-		at += 8;
-	}
-	at + remainder
-		.iter()
-		.take_while(|&&byte| matches!(byte, 0x20..=0x7e))
-		.count()
-}
-
-/// How many of `bytes` come before the first C0 control or DEL, eight at a
-/// time.
-fn text_prefix(bytes: &[u8]) -> usize {
-	const ONES: u64 = u64::from_ne_bytes([0x01; 8]);
-	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-	let (chunks, remainder) = bytes.as_chunks::<8>();
-	let mut at = 0;
-	for chunk in chunks {
-		let x = u64::from_le_bytes(*chunk);
-		// Bytes below 0x20, and DEL as the zero byte of `x ^ 0x7f…`.
-		let del = x ^ (ONES * 0x7f);
-		let flagged = ((x.wrapping_sub(ONES * 0x20) & !x) | (del.wrapping_sub(ONES) & !del)) & HIGH;
-		if flagged != 0 {
-			return at + (flagged.trailing_zeros() / 8) as usize;
-		}
-		at += 8;
-	}
-	at + remainder
-		.iter()
-		.take_while(|&&byte| byte >= 0x20 && byte != 0x7f)
-		.count()
-}
-
-/// The longest prefix of `bytes` that is well-formed UTF-8, what
-/// [`std::str::from_utf8`] calls the valid part, found with [`UTF8_DFA`]:
-/// mixed-length text costs the standard library a mispredicted branch every
-/// few characters, the automaton one shift per byte and none.
-fn valid_utf8_prefix(bytes: &[u8]) -> &str {
-	const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
-	// The state is a bit offset into the rows of `UTF8_DFA`; a shift only
-	// reads its low six bits, so the bits above them are never cleared.
-	let mut state = 0u64;
-	let (chunks, remainder) = bytes.as_chunks::<8>();
-	let mut rejected = false;
-	for chunk in chunks {
-		if state & 63 == UTF8_ACCEPT && u64::from_ne_bytes(*chunk) & HIGH == 0 {
-			continue;
-		}
-		for &byte in chunk {
-			state = UTF8_DFA[usize::from(byte)].wrapping_shr(state as u32);
-		}
-		if state & 63 == UTF8_REJECT {
-			rejected = true;
-			break;
-		}
-	}
-	if !rejected {
-		for &byte in remainder {
-			state = UTF8_DFA[usize::from(byte)].wrapping_shr(state as u32);
-		}
-	}
-	let valid = match state & 63 {
-		UTF8_ACCEPT => bytes.len(),
-		// The standard library finds where the error is.
-		UTF8_REJECT => std::str::from_utf8(bytes).map_or_else(|error| error.valid_up_to(), str::len),
-		// Valid but for a character the bytes end in the middle of: it starts
-		// at the last byte that is not a continuation byte.
-		_ => bytes
-			.iter()
-			.rposition(|&byte| byte & 0xc0 != 0x80)
-			.unwrap_or_default(),
-	};
-	// SAFETY: the automaton accepts exactly the well-formed UTF-8 of RFC 3629,
-	// as the standard library does (the tests compare the two): `bytes` up
-	// to `valid` ends in its accepting state, having never rejected, or the
-	// standard library measured it.
-	unsafe { std::str::from_utf8_unchecked(&bytes[..valid]) }
-}
-
-/// [`UTF8_DFA`]'s accepting state: between characters.
-const UTF8_ACCEPT: u64 = 0;
-/// [`UTF8_DFA`]'s rejecting state, which it never leaves.
-const UTF8_REJECT: u64 = 6;
-
-/// A UTF-8 validating automaton as one row per byte value: the next state
-/// from state `s` (a multiple of six) is bits `s..s + 6` of the byte's row.
-/// Nine states: accept, reject, and seven mid-character ones that say which
-/// continuation bytes may follow (RFC 3629's table: no overlongs, no
-/// surrogates, nothing above U+10FFFF).
-const UTF8_DFA: [u64; 256] = {
-	/// One more continuation byte, any.
-	const ONE: u64 = 2;
-	/// Two more, any.
-	const TWO: u64 = 3;
-	/// After E0: A0..=BF, then one more.
-	const E0: u64 = 4;
-	/// After ED: 80..=9F, then one more.
-	const ED: u64 = 5;
-	/// After F0: 90..=BF, then two more.
-	const F0: u64 = 6;
-	/// Three more, any.
-	const THREE: u64 = 7;
-	/// After F4: 80..=8F, then two more.
-	const F4: u64 = 8;
-	const ACCEPT: u64 = UTF8_ACCEPT / 6;
-	const REJECT: u64 = UTF8_REJECT / 6;
-	let mut table = [0u64; 256];
-	let mut byte = 0;
-	while byte < 256 {
-		let b = byte as u8;
-		let any = matches!(b, 0x80..=0xbf);
-		let mut row = 0;
-		let mut state = 0;
-		while state < 9 {
-			let next = match state {
-				ACCEPT => match b {
-					0x00..=0x7f => ACCEPT,
-					0xc2..=0xdf => ONE,
-					0xe0 => E0,
-					0xed => ED,
-					0xe1..=0xef => TWO,
-					0xf0 => F0,
-					0xf1..=0xf3 => THREE,
-					0xf4 => F4,
-					_ => REJECT,
-				},
-				ONE if any => ACCEPT,
-				TWO if any => ONE,
-				E0 if matches!(b, 0xa0..=0xbf) => ONE,
-				ED if matches!(b, 0x80..=0x9f) => ONE,
-				F0 if matches!(b, 0x90..=0xbf) => TWO,
-				THREE if any => TWO,
-				F4 if matches!(b, 0x80..=0x8f) => TWO,
-				_ => REJECT,
-			};
-			row |= (next * 6) << (state * 6);
-			state += 1;
-		}
-		table[byte] = row;
-		byte += 1;
-	}
-	table
-};
 
 /// Whether `byte` is a CSI final byte: 0x40..=0x7e except `[` `\` `]` `^` `_`,
 const fn is_csi_trailer(byte: u8) -> bool {
@@ -1643,8 +1384,8 @@ mod tests {
 			}
 		}
 
-		fn print_ascii(&mut self, text: &[u8]) {
-			self.print(&String::from_utf8_lossy(text));
+		fn print_ascii(&mut self, text: &str) {
+			self.print(text);
 		}
 
 		fn execute(&mut self, byte: u8) {
@@ -1714,73 +1455,6 @@ mod tests {
 	/// Feeds one buffer to a fresh parser and returns its merged log.
 	fn parse_one(input: &[u8]) -> Vec<Event> {
 		parse(&[input])
-	}
-
-	#[test]
-	fn printable_ascii_prefix_stops_at_the_first_other_byte() {
-		for len in 0..48 {
-			for at in 0..=len {
-				for byte in 0..=255u8 {
-					let mut buffer = vec![b'a'; len];
-					if at < len {
-						buffer[at] = byte;
-					}
-					let expected = buffer
-						.iter()
-						.take_while(|&&byte| matches!(byte, 0x20..=0x7e))
-						.count();
-					assert_eq!(printable_ascii_prefix(&buffer), expected, "{len} {at} {byte:#x}");
-				}
-			}
-		}
-	}
-
-	/// The standard library's valid prefix of `bytes`.
-	fn std_valid(bytes: &[u8]) -> usize {
-		std::str::from_utf8(bytes).map_or_else(|error| error.valid_up_to(), str::len)
-	}
-
-	#[test]
-	fn utf8_automaton_agrees_with_the_standard_library() {
-		for a in 0..=255u8 {
-			for b in 0..=255u8 {
-				assert_eq!(valid_utf8_prefix(&[a, b]).len(), std_valid(&[a, b]), "{a:02x} {b:02x}");
-			}
-		}
-		// Every boundary byte, in sequences up to four long, at every offset
-		// of an ASCII buffer (the automaton skips eight ASCII bytes at a time)
-		// and followed by more text.
-		let edges = [
-			0x00, 0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc1, 0xc2, 0xdf, 0xe0, 0xe1,
-			0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf3, 0xf4, 0xf5, 0xff,
-		];
-		let mut buffer = Vec::new();
-		for &a in &edges {
-			for &b in &edges {
-				for &c in &edges {
-					for &d in &edges {
-						for (offset, tail) in [(0, ""), (5, "é"), (8, "x"), (13, "中🙂")] {
-							buffer.clear();
-							buffer.resize(offset, b'a');
-							buffer.extend_from_slice(&[a, b, c, d]);
-							buffer.extend_from_slice(tail.as_bytes());
-							assert_eq!(
-								valid_utf8_prefix(&buffer).len(),
-								std_valid(&buffer),
-								"{buffer:02x?}"
-							);
-							let cut = &buffer[..offset + 3];
-							assert_eq!(valid_utf8_prefix(cut).len(), std_valid(cut), "{cut:02x?}");
-						}
-					}
-				}
-			}
-		}
-		let text = "plain ascii, then 中文, émoji 🙂 and \u{10ffff} \u{e000}".repeat(5);
-		for end in 0..=text.len() {
-			let bytes = &text.as_bytes()[..end];
-			assert_eq!(valid_utf8_prefix(bytes).len(), std_valid(bytes));
-		}
 	}
 
 	/// The `print` text of a log, with control and escape events dropped.
@@ -2484,7 +2158,7 @@ mod tests {
 		impl Handler for ParamsProbe {
 			fn print(&mut self, _text: &str) {}
 
-			fn print_ascii(&mut self, _text: &[u8]) {}
+			fn print_ascii(&mut self, _text: &str) {}
 
 			fn execute(&mut self, _byte: u8) {}
 
