@@ -818,7 +818,7 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 	// An edge splits; an editor block's center shows the first file itself.
 	let opens = edge
 		.map(|dir| Where::Split(pane, dir))
-		.or(editor.then_some(Where::Replace(pane)));
+		.or_else(|| editor.then_some(Where::Replace(pane)));
 	if let Some(first) = opens {
 		// Relative paths read from the pane's directory, as its shell would
 		// read them typed.
