@@ -16,7 +16,7 @@
 //! stencil_kit::add_sheets(ui, stencil_surface::SHEETS);
 //! let mut view = View::mount(ui, Hosts { main, dock, layer });
 //! // every frame:
-//! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion, program_colors: false,
+//! let env = Env { surfaces: screen.surfaces(), dark, reduce_motion,
 //!     font: 13.0, ui_font: 13.0, cell: (7.8, 17.0), now: ui.now, visible: true,
 //!     sized_headings: false, split_diffs: false, tab_width: 3, fold_work: false,
 //!     expand_thoughts: false, chat: Chat::Reader, focused: true, window_focused: true,
@@ -50,10 +50,9 @@
 //!
 //! Module map: [`view`] (sync, events, virtualization of `main`), [`kinds`]
 //! (one module per family of kinds), [`text`] (spans and the fitting
-//! rules), [`tokens`] (tones, span tokens, omp theme tokens), [`palette`]
-//! (the program palette as CSS variables), [`icons`] (the role/name icon
-//! table), [`clock`] (timers and rates), [`hovercard`] (the floating cards
-//! of nodes' `hovercard` trees).
+//! rules), [`tokens`] (tones, span tokens, omp theme tokens), [`icons`] (the
+//! role/name icon table), [`clock`] (timers and rates), [`hovercard`] (the
+//! floating cards of nodes' `hovercard` trees).
 //!
 //! Chat transcripts come in three skins ([`Chat`]): the regions carry
 //! `sf-chat-reader`, `sf-chat-spine` or `sf-chat-console`, and the matching
@@ -74,7 +73,6 @@ pub mod fold;
 pub mod hovercard;
 pub mod icons;
 pub mod kinds;
-pub mod palette;
 pub mod props;
 pub mod text;
 pub mod thoughts;

@@ -423,7 +423,7 @@ don't grow; they change color over 0.3 s. Under reduced motion it draws the valu
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `value` | number | The part's share of the whole. Parts are clamped in order so they never sum past 1: a part that would overflow is cut, and later parts get 0 |
-| `token` | string | Color: a span token (`success`, `error`, `muted`, …) or a program palette token (`toolDiffAdded`, …). The fill takes the color text in that token draws in. `"track"` is a gap: the part keeps its place but draws as empty track |
+| `token` | string | Color: a span token (`success`, `error`, `muted`, …) or an omp theme token (`toolDiffAdded`, …), which maps to its semantic token. The fill takes the color text in that token draws in. `"track"` is a gap: the part keeps its place but draws as empty track |
 | `label` | string | The part's tooltip, also used in the meter's default `title` |
 | `hatch` | boolean | Diagonal hatching over the fill, for reserved or estimated parts |
 
@@ -532,7 +532,7 @@ under the chart.
 | --- | --- | --- | --- |
 | `kind` | `"heatmap"` \| `"bars"` \| `"spark"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
 | `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. Any other value draws as `md` |
-| `token` | span or palette token | `accent` | Fill color, set as `--chart-c` (`accent` uses the program palette's accent if it has one) |
+| `token` | span token | `accent` | Fill color, set as `--chart-c` |
 | `summary` | Spans | none | A line under the chart and its accessible name |
 | `series` | `{ { value, label?, title?, tone? } }` | none | `bars`/`spark`: one bar per entry, in order. Heights are relative to the value domain (`min`..`max`); a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label`. A `tone` fills that bar instead of `token` |
 | `min`, `max` | number | `0`, the largest series or mark value | `bars`/`spark`: a fixed value domain. Values are clamped into it. A degenerate domain (`max ≤ min`, or not finite) draws every bar empty. On `chart` nodes these are numbers, not the common `{ w, h }` size extents |
@@ -644,7 +644,7 @@ return ui.node("chart", {
 ## `effort`
 
 The thinking-effort glyph of omp's composer chip. It is built for omp, but any plugin can show it. It draws a
-14 px ring that fills clockwise one sixth per level, in that level's palette color. At `max` the ring closes and
+14 px ring that fills clockwise one sixth per level, in that level's color. At `max` the ring closes and
 "catches fire": a crown of flames rises off it with an ember inside, both flickering. Any other level (for example
 `auto` before it resolves) draws a dashed empty ring and sets class `unknown`.
 
@@ -659,18 +659,17 @@ Under reduced motion there is also no sweep.
 | `level` | `"off"` \| `"minimal"` \| `"low"` \| `"medium"` \| `"high"` \| `"xhigh"` \| `"max"` | none | The rung: 0/6 through 6/6. Anything else is unresolved |
 | `aria` | string | `"Thinking effort"` | Accessible name |
 
-| Level | Fill | Arc color | Without a program palette |
-| --- | --- | --- | --- |
-| `off` | empty | `thinkingOff` | (no arc) |
-| `minimal` | 1/6 | `thinkingMinimal` | `muted` |
-| `low` | 2/6 | `thinkingLow` | `info` |
-| `medium` | 3/6 | `thinkingMedium` | `accent` |
-| `high` | 4/6 | `thinkingHigh` | `warning` |
-| `xhigh` | 5/6 | `thinkingXhigh` | `error` |
-| `max` | full, on fire | `thinkingMax` | `error` (mixed into the fire) |
+| Level | Fill | Arc color |
+| --- | --- | --- |
+| `off` | empty | (no arc) |
+| `minimal` | 1/6 | `muted` |
+| `low` | 2/6 | `info` |
+| `medium` | 3/6 | `accent` |
+| `high` | 4/6 | `warning` |
+| `xhigh` | 5/6 | `error` |
+| `max` | full, on fire | `error` (mixed into the fire) |
 
-The colors are program palette tokens (`var(--sf-p-thinking<Level>, …)`), falling back to the span token color
-in the last column (`--sf-c-<token>`). At `max` the track and arc fade out and a ring stroked with the fire
+The colors are the span token colors (`--sf-c-<token>`). At `max` the track and arc fade out and a ring stroked with the fire
 gradient takes their place. The node has `role="meter"`, `aria-valuemin` 0, `aria-valuemax` 6, `aria-valuenow`
 the rung (0 when unresolved) and `aria-valuetext` the level.
 
@@ -703,7 +702,7 @@ the rung (0 when unresolved) and `aria-valuetext` the level.
 | Fire: blazing ring, flames, ember | `.sf-eff .blaze`, `.sf-eff .crown`, `.sf-eff .ember` (inner, may change) |
 | Fire gradient stops | `.sf-eff .lo`, `.sf-eff .hi` (inner, may change) |
 
-Variables: `--fire` (the gradient's low stop, mixed from `--sf-p-thinkingMax` or `--bad`) and `--fire-hi` (the high
+Variables: `--fire` (the gradient's low stop, mixed from `--bad`) and `--fire-hi` (the high
 stop, `#ffc24a`). The track is `--l3`. Keyframes: `sf-flame` (the crown, 1.4 s, `steps(4)`) and `sf-ember` (0.9 s,
 `steps(9)`, alternate), both starting 0.5 s after the level reaches `max`.
 

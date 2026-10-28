@@ -419,7 +419,7 @@ builder.
 | `mono` | `boolean` | Monospace label |
 | `facts` | `{ [column id]: number \| Spans }` | Column values. Numbers show compact (`272k`, `1.6M`); in a `bar` column a number 0–1 is a meter; in an `elapsed` column a number is milliseconds so far, a timer the terminal runs on from the item's arrival (`12.3s`, `2m12s`, `1h5m`, `3d2h`) |
 | `badges` | `{ {text, tone?, title?} }` | Up to 3 badges after the label, then a `+N` badge whose tooltip lists the rest |
-| `chips` | `{ {text, on?, auto?, dot?} }` | Role chips after the badges; `dot` is a palette name drawn with `--sf-p-<dot>` |
+| `chips` | `{ {text, on?, auto?, dot?} }` | Role chips after the badges; `dot` is a span token naming the dot's color |
 | `tone` | tone name | `data-tone` on the row |
 | `disabled` | `true` \| `string` | Dims the row (`.off`); a string is its tooltip reason. A disabled row still selects but never activates |
 | `hits` | `{ {from, to} }` | Match ranges in the label: positional pairs (JSON `[[0, 2]]`), UTF-16 `[from, to)` offsets, marked with `mark.sf-mark` |
@@ -548,8 +548,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 Every `pk-*` class is Tern's structure for omp's sheet; only `.sf-picker`
 and its state classes on the root are worth relying on. The sheet uses the
 theme's `--pop-bg`, `--glass-hi`, `--dim`, `--l1`–`--l3`, `--t1`–`--t4`,
-`--accent` and `--grad`, and chip dots read `--sf-p-<name>` (see
-[Variables](../styles/variables.md)).
+`--accent` and `--grad` (see [Variables](../styles/variables.md)).
 
 ```lua
 local ui = tern.ui

@@ -155,13 +155,9 @@ and editors, so a Nerd glyph never overlaps the text after it.
 
 ### Program (theme) tokens
 
-The omp theme token names also work as span tokens. Each maps to a semantic token so Tern's theme colors it,
-and the span also gets an inline `color: var(--sf-p-<token>, <fallback>)`, where the fallback is the mapped
-token's `--sf-c-<token>` when it names a color and `inherit` otherwise (`toolTitle` keeps the `strong` weight
-and inherits its color). When the user turns on "Use program colors" and the program sent a palette, the
-palette's color wins. A plugin sends no palette, so in a plugin view these tokens read as their mapped
-semantic token. omp's `accent`, `dim`, `muted`, `error`, `success` and `warning` are semantic tokens already
-and get no inline color.
+The omp theme token names also work as span tokens. Each maps to a semantic token, so Tern's theme colors it
+with that token's `--sf-c-<token>` color. omp's `accent`, `dim`, `muted`, `error`, `success` and `warning` are
+semantic tokens already.
 
 | Tokens | Map to |
 | --- | --- |
@@ -182,10 +178,7 @@ and get no inline color.
 | `toolDiffAdded` | `ins` |
 | `customMessageBg`, `selectedBg`, `statusLineBg`, `toolErrorBg`, `toolPendingBg`, `toolSuccessBg`, `userMessageBg` | nothing: fills never color text |
 
-The inline color goes to the first token of `s` that is not a semantic token, does not end in `Bg`, and is made
-of letters, digits, `_` and `-`. That includes tokens Tern does not know: `s = "myTone"` gets
-`color: var(--sf-p-myTone, inherit)` and no class. So you can color a span from your own sheet by setting
-`--sf-p-myTone` on an ancestor. There are no raw colors in spans.
+A token Tern does not know (`s = "myTone"`) gets no class and no color. There are no raw colors in spans.
 
 ### Links
 
@@ -245,7 +238,7 @@ An unstyled span with no `href` and no effect is a bare text node, not a `span`.
 
 Variables: `--sf-c-<token>` for each colored token (`muted`, `dim`, `accent`, `success`, `warning`, `error`,
 `info`, `code`, `path`, `key`, `link`, `num`, `ins`, `del`), `--sf-mark-bg`, `--spelling-error-color`,
-`--sh-lo`/`--sh-mid`/`--sh-hi`, `--sf-p-<token>`. See [CSS variables](../styles/variables.md).
+`--sh-lo`/`--sh-mid`/`--sh-hi`. See [CSS variables](../styles/variables.md).
 
 ```lua
 local ui = tern.ui
@@ -371,7 +364,7 @@ running command ends then too).
 | Inline code, swatches | `code`, `.chip`, `.swatch` |
 
 All the inner selectors are kit's Markdown DOM (inner, may change). Blocks sit `0.5 × --sf-lh` apart (`gap` on
-`.sf-md`). Variables: `--code-bg`, `--chip-bg`, `--t1`…`--t4`, `--accent`, `--warn`, `--sf-p-mdHeading`, the
+`.sf-md`). Variables: `--code-bg`, `--chip-bg`, `--t1`…`--t4`, `--accent`, `--warn`, the
 `--tk-*` colors.
 
 ````lua

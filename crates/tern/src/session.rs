@@ -275,8 +275,6 @@ pub struct Pane {
 	/// The exited program's screen, its surfaces closed (kept to draw the
 	/// transcript it left without its live parts).
 	pub ended:               Option<Terminal>,
-	/// The last theme palette its program sent (omp's `t`).
-	pub palette:             crate::themes::Heard,
 	/// What it shows.
 	pub body:                Body,
 	/// The note attached to it (`note:<id>`, [`Session::pane_note`]):
@@ -319,7 +317,6 @@ impl Pane {
 			progress: None,
 			reports: false,
 			ended: None,
-			palette: crate::themes::Heard::new(),
 			body: Body::Program,
 			note: None,
 			plugin: None,
@@ -3273,12 +3270,6 @@ impl Session {
 		self.set_surface_view(dark, reduce_motion);
 	}
 
-	/// Turns program colors on surfaces on or off and saves it.
-	pub fn toggle_program_colors(&mut self) {
-		self.settings.program_colors = !self.settings.program_colors;
-		self.save_settings();
-	}
-
 	/// Sets surface Markdown headings (`None`: the chat style's) and saves it.
 	pub fn set_surface_headings(&mut self, headings: Option<Headings>) {
 		self.settings.surface_headings = headings;
@@ -3640,12 +3631,6 @@ impl Session {
 			#[cfg(not(target_arch = "wasm32"))]
 			let local = hosts::on_this_machine(hosts::host_of(pane.id));
 			for event in events {
-				// omp names the theme it shows in its surfaces' palette.
-				if let Event::SurfaceChanged(key) = &event
-					&& let Some(palette) = term.screen().surfaces().get(*key).and_then(|s| s.palette())
-				{
-					changed |= self.themes.hear(&mut pane.palette, palette);
-				}
 				match event {
 					Event::Bell => {
 						pane.bells += 1;

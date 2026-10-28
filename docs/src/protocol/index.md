@@ -24,7 +24,7 @@ with the program's other output.
 | Animation | Tern | Motion kinds (`spinner`, `shimmer`, `elapsed`, …) are clocked by Tern, which honors Reduce Motion. The program sends no per-frame updates. |
 | State and input | The program | Keys reach the program as pty input. Its editors, selection lists and modes stay its own state machines, drawn from the state it sends. Pointer actions come back as events. |
 | View-only state | Tern | Hover and scroll position are Tern's alone and never reported. Folding and a click on an `el` checkbox or radio change at once in the window and are reported (`toggle`, `change`), so the program can mirror them. |
-| Theme | The program, by default | The program sends its palette; a user setting switches back to Tern's theme. Tern's theme always owns the window around the pane. |
+| Theme | Tern | Tern's theme colors the surface; a program can add its own stylesheets. |
 | History | The program | Every node stays addressable by id while its surface is open, in the viewport or deep in scrollback, unless Tern drops it under its retention budget (a `gone` event). There are no "final" rows: a card that scrolled away can still change. A closed surface stays on screen with `keep` but takes no more frames. |
 
 A terminal that doesn't speak TSP never answers the [handshake](handshake.md),
@@ -106,7 +106,7 @@ A fuller form is in [HTML Elements](../elements/el.md#recipe-a-styled-form).
 | [Surfaces](surfaces.md) | Opening and closing surfaces, the inline, screen and flow modes, anchoring, regions |
 | [Documents and Frames](documents.md) | The document model, frame ops, time |
 | [Input and Events](input.md) | Keys, native editing, pointer actions, every event Tern sends |
-| [Palette, Stylesheets and Icons](theme.md) | The program palette, program stylesheets, icon glyphs |
+| [Stylesheets and Icons](theme.md) | Program stylesheets, icon glyphs |
 | [Flow Control, Persistence and Security](operations.md) | Credits, retention, snapshots, debugging, limits |
 | [SDKs](sdks.md) | Libraries for Rust, Python, Go and TypeScript that speak all of the above |
 

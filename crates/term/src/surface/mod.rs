@@ -8,7 +8,7 @@
 //! carrying its [`SurfaceId`] and scrolls into history with it; everything in
 //! it stays editable by id wherever it sits. Renderers read the documents
 //! through [`crate::Screen::surfaces`] and diff by the nodes' stamps; a
-//! surface's program palette (`t`) and stylesheets (`s`) ride along with it.
+//! surface's stylesheets (`s`) ride along with it.
 //!
 //! The screen side (dispatch, anchoring, crash-close, snapshots) lives in
 //! `screen/surface.rs`; this module holds the model. Command lens blocks
@@ -22,7 +22,7 @@ mod tests;
 pub(crate) mod wire;
 
 use std::{
-	collections::{BTreeMap, HashMap, HashSet},
+	collections::{HashMap, HashSet},
 	num::NonZeroU32,
 	sync::Arc,
 };
@@ -118,8 +118,6 @@ pub struct Surface {
 	pub(crate) seq:            u64,
 	/// The highest `s` acknowledged to the program.
 	pub(crate) acked:          u64,
-	/// The program palette its `t` messages sent.
-	pub(crate) palette:        Option<ProgramPalette>,
 	/// The stylesheets its `s` messages sent, in cascade order.
 	pub(crate) sheets:         Vec<ProgramSheet>,
 	/// [`Surfaces::sheets`] when `sheets` last changed (0: never).
@@ -166,7 +164,6 @@ impl Surface {
 			doc: Document::new(id),
 			seq: 0,
 			acked: 0,
-			palette: None,
 			sheets: Vec::new(),
 			sheets_version: 0,
 			quiet: false,
@@ -175,8 +172,8 @@ impl Surface {
 		}
 	}
 
-	/// The program stylesheets (`s`) of this surface in cascade order. Like
-	/// the palette they stay after close, so its scrollback keeps its look.
+	/// The program stylesheets (`s`) of this surface in cascade order. They
+	/// stay after close, so its scrollback keeps its look.
 	#[must_use]
 	pub fn sheets(&self) -> &[ProgramSheet] {
 		&self.sheets
@@ -194,14 +191,6 @@ impl Surface {
 	#[must_use]
 	pub const fn listens(&self) -> bool {
 		self.is_open() && !self.quiet
-	}
-
-	/// The program palette (`t`) that colors this surface, if one arrived.
-	/// It stays with the surface after close, so its scrollback keeps its
-	/// colors.
-	#[must_use]
-	pub const fn palette(&self) -> Option<&ProgramPalette> {
-		self.palette.as_ref()
 	}
 
 	/// The screen-local handle anchor rows carry.
@@ -385,26 +374,6 @@ pub(crate) const MAX_BLOB: usize = 16 << 20;
 /// first beyond it (`docs/src/protocol/operations.md`, limits).
 pub(crate) const MAX_BLOBS: usize = 256 << 20;
 
-/// A surface's program palette (`t` verb, `docs/src/protocol/theme.md`).
-///
-/// The program's whole resolved theme as color strings (`#rrggbb`) keyed by
-/// its token names, one map per appearance. Each `t` replaces it wholesale.
-/// The renderer decides what to honor and how (tints, contrast correction).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProgramPalette {
-	/// Colors for dark appearances.
-	pub dark:       BTreeMap<String, String>,
-	/// Colors for light appearances.
-	pub light:      BTreeMap<String, String>,
-	/// The program's name for its dark theme (`name.dark`).
-	pub dark_name:  Option<String>,
-	/// The program's name for its light theme (`name.light`).
-	pub light_name: Option<String>,
-	/// Increases with every `t` message on the screen, whichever surface it
-	/// colors, so a renderer compares it instead of the maps.
-	pub version:    u64,
-}
-
 /// One program stylesheet (`s` verb): CSS the renderer confines to the
 /// surface it came with, replaced wholesale per name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -520,8 +489,6 @@ pub struct Surfaces {
 	/// cache held when looked for, each reported once
 	/// ([`crate::Screen::take_missing_blobs`]); storing one forgets it.
 	pub(crate) sought:    HashSet<String>,
-	/// Palette messages received (the next [`ProgramPalette::version`]).
-	pub(crate) palettes:  u64,
 	/// Stylesheet messages accepted (the next [`Surface::sheets_version`]).
 	pub(crate) sheets:    u64,
 	/// Chunk reassembly.

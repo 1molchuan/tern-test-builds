@@ -8,7 +8,7 @@ attribute you can target, and recipes for common restyles.
 
 Related pages:
 
-- [CSS Variables](variables.md): the theme, surface and palette variables to
+- [CSS Variables](variables.md): the theme and surface variables to
   color with, and how light and dark work.
 - [Supported CSS](css.md): the properties, values, selectors and at-rules
   Tern understands.
@@ -205,7 +205,6 @@ Sheets can read them; don't set them.
 | `.sf-h-annotated` | Markdown headings stay body size with a dim `#` marker (Tern's Markdown headings setting off, the default). |
 | `.sf-thoughts-open` | Tern's Expand thoughts setting is on: omp's thoughts never fold; a finished one drops its head and sits flush with the answer. |
 | `.sf-covered` | On `main` and `dock` while a picker, modal or full overlay sits in `layer`: their animations pause under the dim. |
-| `.sf-pal` | The program's palette is active ("Use program colors"): `--sf-p-<token>` variables are set on the region. |
 | `data-scope="sf<N>"` | The view's scope token for program sheets. |
 | `data-surface` | The surface role. |
 | `data-role` | The region root node's `role`. |
@@ -213,8 +212,7 @@ Sheets can read them; don't set them.
 The view also sets inline variables on each region: `--sf-fs`, `--sf-lh`,
 `--sf-cw` (the terminal font size, line height and cell width), `--sf-tab`
 (columns per tab stop), `--sf-zoom` and the CSS `zoom` that scales a 13px
-design to the UI font size, plus the program palette's variables while
-`.sf-pal` is on. See [CSS Variables](variables.md).
+design to the UI font size. See [CSS Variables](variables.md).
 
 ### On node elements
 
@@ -264,7 +262,7 @@ Any other `tone` value is dropped (no `data-tone`). With no tone, a node
 inherits `--tc` from its parent, and the region sets it to `--sf-neutral`;
 a `card` without a tone resets it to `--sf-neutral` instead of inheriting.
 Kinds tint with it as `rgb(from var(--tc) r g b/10%)`; a `card` also takes a
-program palette fill `--sf-tint-<tone>` when one is set. The values of
+fill `--sf-tint-<tone>` when one is set. The values of
 `--sf-ok`, `--sf-info` and the rest are on [CSS Variables](variables.md).
 
 ## Span token classes
@@ -298,8 +296,7 @@ Unknown tokens are dropped.
 | `hide` | `.sf-t-hide` | Hidden |
 
 omp's theme tokens (`toolTitle`, `statusLineModel`, `syntaxString`, …) also
-work in `s`: each maps to the nearest semantic token's class, and with
-program colors on, its color comes from `--sf-p-<token>`. The full mapping is
+work in `s`: each maps to the nearest semantic token's class. The full mapping is
 in [Text](../elements/text.md), which also covers spans.
 
 ## Chat skins
@@ -432,7 +429,7 @@ non-zero exit or a run longer than a second.
   `--accent-fill` (for white text on accent), `--ok`, `--warn`, `--bad`,
   `--sf-c-<token>`. They follow light, dark and the user's theme.
 - **Prefer `tone` and span tokens over CSS** when they say what you mean.
-  They carry meaning the theme and the program palette can recolor.
+  They carry meaning the theme can recolor.
 - **Avoid inner classes.** `.sf-card-head`, `.sf-tbl-c`, `.sf-ck-item` and
   the like are Tern's structure and can change. When you must use one, anchor
   it to a stable hook and expect to revisit it.

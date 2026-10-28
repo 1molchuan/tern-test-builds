@@ -37,7 +37,7 @@ A surface's anchor is one grid row, so the scrollback's length alone can't
 bound it. Tern gives each pane a surface budget: 64 MiB of document state by
 default, an estimate of each node's id and props plus a fixed per-node
 overhead, summed over every surface and command block of the pane. Each
-frame, palette, stylesheet or close that leaves the pane over budget evicts,
+frame, stylesheet or close that leaves the pane over budget evicts,
 in this order:
 
 1. Closed surfaces and finished command blocks, whole, oldest first.
@@ -64,7 +64,7 @@ applies without laying out anything between it and the viewport.
 - A window attaching to a running pane gets a snapshot that replays, through
   the normal parser, a `hello` with your program's `app` and `features`, then
   each surface (closed ones first) as a synthetic `o` (with its mode,
-  `listen`, `title` and `role`), its palette (`t`) and stylesheets (`s`), and
+  `listen`, `title` and `role`), its stylesheets (`s`), and
   one frame with your last `s` adding the whole document followed by
   `settle`s for settled nodes, the focus and `suspend` when suspended. Closed
   surfaces get their `x` (`keep:true`) after it. Every age Tern clocks

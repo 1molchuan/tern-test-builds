@@ -3,7 +3,7 @@
 //!
 //! DOM:
 //! - `div.sf-chart[data-kind][data-size](role=figure)`, the fill color in
-//!   `--chart-c` (the `token` prop through the program palette).
+//!   `--chart-c` (the `token` prop as a span of it draws).
 //! - heatmap: `div.hm > [div.mls > span.ml (month labels, placed by `--at` =
 //!   column index), div.grid > [div.rls > span.rl (row labels), div.wk (one per
 //!   column, `--x` = its index for the column-staggered fade-in) >
@@ -50,7 +50,7 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	ui.set_attr(el, "data-size", p.str("size").unwrap_or("md").to_owned());
 	ui.set_attr(el, "role", "figure");
 	let color = match p.str("token") {
-		None | Some("accent") => "var(--sf-p-accent, var(--accent))".to_owned(),
+		None | Some("accent") => "var(--accent)".to_owned(),
 		Some(token) => tokens::fill_color(token).unwrap_or_else(|| "var(--accent)".to_owned()),
 	};
 	ui.style(el).var("--chart-c", &color);

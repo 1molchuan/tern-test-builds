@@ -1179,8 +1179,10 @@ fn draw_entry<A: 'static>(
 			ui.toggle_class(c, "auto", chip.auto);
 			if let Some(dot) = &chip.dot {
 				let d = el(ui, c, Tag::I, "pk-cdot");
-				ui.style(d)
-					.text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
+				ui.style(d).text(
+					P::Background,
+					&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
+				);
 			}
 			ui.append_text(c, &chip.text);
 		}
@@ -2043,8 +2045,10 @@ fn draw_strip<A: 'static>(ui: &mut Ui<A>, dom: Dom, strip: Option<Props<'_>>) {
 		ui.set_attr(b, "data-v", id.to_owned());
 		if let Some(dot) = c.str("dot") {
 			let d = el(ui, b, Tag::I, "pk-cdot");
-			ui.style(d)
-				.text(P::Background, &format!("var(--sf-p-{dot},var(--t3))"));
+			ui.style(d).text(
+				P::Background,
+				&crate::tokens::fill_color(dot).unwrap_or_else(|| "var(--t3)".to_owned()),
+			);
 		}
 		let l = el(ui, b, Tag::Span, "lbl");
 		text::append(ui, l, &c.text("label"));

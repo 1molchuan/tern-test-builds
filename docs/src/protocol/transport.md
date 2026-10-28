@@ -43,8 +43,8 @@ The parameters Tern reads:
 | `o` | program → terminal | Open a surface ([Surfaces](surfaces.md)) |
 | `f` | program → terminal | A frame: an atomic batch of document ops ([Documents and Frames](documents.md)) |
 | `b` | program → terminal | A blob (below) |
-| `t` | program → terminal | The program palette ([Palette, Stylesheets and Icons](theme.md#program-palette)) |
-| `s` | program → terminal | A stylesheet ([Palette, Stylesheets and Icons](theme.md#stylesheets)) |
+| `t` | program → terminal | Obsolete; ignored ([Stylesheets and Icons](theme.md)) |
+| `s` | program → terminal | A stylesheet ([Stylesheets and Icons](theme.md#stylesheets)) |
 | `x` | program → terminal | Close a surface ([Surfaces](surfaces.md)) |
 | `r` | terminal → program | The reply to a `q` |
 | `e` | terminal → program | An event ([Input and Events](input.md)) |

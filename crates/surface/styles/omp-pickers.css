@@ -1088,7 +1088,7 @@
 .pk-node.n-user {
 	width: 8px;
 	height: 8px;
-	background: var(--sf-p-userMessageBg, var(--accent));
+	background: var(--accent);
 	box-shadow:
 		0 0 0 1.5px var(--accent),
 		0 0 0 4px var(--pop-bg);

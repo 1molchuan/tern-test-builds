@@ -53,8 +53,8 @@ HTML input:
                                         region root's props. Top-level nodes go
                                         to main.
   <script type="text/tsp">…</script>    one message per line, fed after the
-                                        first frame: patches, palettes, blobs
-                                        (t;{…} bare, or tsp;t;… as in a .tsp)
+                                        first frame: patches, sheets, blobs
+                                        (f;{…} bare, or tsp;f;… as in a .tsp)
 
   Attributes are string props. :name='<json>' is a JSON prop
   (:value="0.4", :spans='[{"t":"ok","s":"success"}]'); a bare attribute is
@@ -355,7 +355,6 @@ fn draw(
 		surfaces,
 		dark: theme == Theme::Dark,
 		reduce_motion: false,
-		program_colors: true,
 		font: FONT,
 		ui_font: FONT,
 		cell: CELL,

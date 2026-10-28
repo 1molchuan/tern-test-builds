@@ -1301,10 +1301,6 @@ pub struct Settings {
 	/// (`view::composer`); off, and while the program edits in Vim mode,
 	/// every key is the program's.
 	pub native_editing:          bool,
-	/// Surfaces use the palette the program sends with its surface (omp's
-	/// theme: text tokens, tones and card tints); off, Tern's theme colors
-	/// them.
-	pub program_colors:          bool,
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
 	pub surface_headings:        Option<Headings>,
@@ -1678,7 +1674,6 @@ impl Default for Settings {
 			plugins_disabled: Vec::new(),
 			native_completion: true,
 			native_editing: true,
-			program_colors: true,
 			surface_headings: None,
 			surface_diffs: DiffLayout::default(),
 			surface_tab_width: TAB_WIDTH,

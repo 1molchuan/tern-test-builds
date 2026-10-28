@@ -10,9 +10,7 @@
 //! omp's directory is the one omp itself would use ([`Source::find`]: its
 //! profile and agent directory environment). What omp shows follows it
 //! live: a worker watches `config.yml` and `themes/*.json` there
-//! ([`Themes::watch`], [`Themes::poll`]), and an omp running in a pane
-//! names its themes in the palette it sends its surfaces ([`Themes::hear`]),
-//! which wins until `config.yml` chooses again.
+//! ([`Themes::watch`], [`Themes::poll`]).
 //!
 //! An omp theme names text tokens (`accent`, `border*`, `success`, `error`,
 //! `warning`, `muted`, `dim`, `syntax*`, `thinking*`, …) and export surfaces
@@ -48,7 +46,6 @@ use std::{
 use serde::Deserialize;
 use serde_json::Value;
 use stencil_color::{ColorSpace, Lab, Oklab, Oklch, Rgb8, Rgba8};
-use stencil_term::ProgramPalette;
 use stencil_termview::contrast::correct;
 use stencil_thread::Wake;
 
@@ -138,8 +135,7 @@ pub struct Theme {
 	pub dark:    bool,
 	/// Its colors.
 	pub variant: Variant,
-	/// The file of a user theme; `None` for a built-in one or one only an
-	/// omp palette described ([`Themes::hear`]).
+	/// The file of a user theme; `None` for a built-in one.
 	pub path:    Option<PathBuf>,
 }
 
@@ -159,15 +155,6 @@ impl Choice {
 			self.dark.as_deref()
 		} else {
 			self.light.as_deref()
-		}
-	}
-
-	/// The slot for appearance `dark`.
-	const fn slot(&mut self, dark: bool) -> &mut Option<String> {
-		if dark {
-			&mut self.dark
-		} else {
-			&mut self.light
 		}
 	}
 }
@@ -241,23 +228,6 @@ fn profile_name(raw: &std::ffi::OsStr) -> Option<String> {
 	(valid && name != "default").then(|| name.to_owned())
 }
 
-/// The last palette a pane's program sent ([`Themes::hear`]): its version
-/// and theme names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Heard {
-	/// [`ProgramPalette::version`].
-	version: u64,
-	/// The dark and light theme names.
-	names:   [Option<String>; 2],
-}
-
-impl Heard {
-	/// Nothing heard yet.
-	pub const fn new() -> Self {
-		Self { version: 0, names: [None, None] }
-	}
-}
-
 /// Each watched file's path, modification time and length (missing: `None`
 /// and 0).
 type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
@@ -267,12 +237,8 @@ type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
 pub struct Themes {
 	/// Built-in and user themes by name.
 	list:       Vec<Theme>,
-	/// What omp shows: `config.yml`'s choice, or what a palette named since.
+	/// What omp shows: `config.yml`'s choice when last read.
 	omp:        Choice,
-	/// What `config.yml` chose when last read.
-	config:     Choice,
-	/// [`Self::omp`] is what a program's palette named, not `config.yml`.
-	heard:      bool,
 	/// Where omp's configuration is read from; `None`: built-ins only.
 	source:     Option<Source>,
 	/// omp's files as last read, where the worker starts comparing.
@@ -290,8 +256,6 @@ impl Themes {
 		Self {
 			list:       BUILTIN.clone(),
 			omp:        Choice::default(),
-			config:     Choice::default(),
-			heard:      false,
 			source:     None,
 			stamp:      Stamp::new(),
 			changed:    None,
@@ -309,12 +273,9 @@ impl Themes {
 	pub fn load_from(source: Source) -> Self {
 		let stamp = stamp(&source.dir);
 		let (list, config) = read(&source.dir);
-		let config = config.unwrap_or_default();
 		Self {
 			list,
-			omp: config.clone(),
-			config,
-			heard: false,
+			omp: config.unwrap_or_default(),
 			source: Some(source),
 			stamp,
 			changed: None,
@@ -323,7 +284,7 @@ impl Themes {
 	}
 
 	/// Counts changes to the catalog (its indices may have moved) or
-	/// omp's choice since launch ([`Self::poll`], [`Self::hear`]).
+	/// omp's choice since launch ([`Self::poll`]).
 	pub const fn generation(&self) -> u64 {
 		self.generation
 	}
@@ -332,12 +293,6 @@ impl Themes {
 	/// only).
 	pub const fn source(&self) -> Option<&Source> {
 		self.source.as_ref()
-	}
-
-	/// Whether omp's choice is what a program's palette named rather than
-	/// `config.yml`'s.
-	pub const fn heard(&self) -> bool {
-		self.heard
 	}
 
 	/// Starts the worker watching omp's `config.yml` and `themes/*.json`
@@ -395,87 +350,21 @@ impl Themes {
 		self.reload(&dir)
 	}
 
-	/// Reads the catalog from `dir` again, keeping the themes only a
-	/// palette described, and takes `config.yml`'s choice when it differs
-	/// from the last one read (an unparsable file chooses nothing new).
+	/// Reads the catalog from `dir` again and takes `config.yml`'s choice
+	/// (an unparsable file chooses nothing new).
 	fn reload(&mut self, dir: &Path) -> bool {
 		self.stamp = stamp(dir);
-		let (mut list, config) = read(dir);
-		let old = std::mem::take(&mut self.list);
-		let described: Vec<Theme> = old
-			.iter()
-			.filter(|t| t.path.is_none() && !list.iter().any(|n| n.name == t.name))
-			.cloned()
-			.collect();
-		if !described.is_empty() {
-			list.extend(described);
-			list.sort_by(|a, b| a.name.cmp(&b.name));
-		}
-		let mut changed = list != old;
+		let (list, config) = read(dir);
+		let mut changed = list != self.list;
 		self.list = list;
 		if let Some(config) = config
-			&& config != self.config
+			&& config != self.omp
 		{
-			self.omp = config.clone();
-			self.config = config;
-			self.heard = false;
+			self.omp = config;
 			changed = true;
 		}
 		self.generation += u64::from(changed);
 		changed
-	}
-
-	/// A pane's program sent `palette` (omp's `t`, naming the themes it
-	/// shows); `heard` is the last one that pane sent. Its names become
-	/// omp's choice for their appearances (one it names nothing for goes
-	/// back to `config.yml`'s), and a name the catalog lacks joins it,
-	/// grown from the palette's colors. True when omp's choice
-	/// or the catalog changed. The built-ins alone (headless sessions)
-	/// keep omp's defaults.
-	pub fn hear(&mut self, heard: &mut Heard, palette: &ProgramPalette) -> bool {
-		let names = [&palette.dark_name, &palette.light_name];
-		if self.source.is_none() || (heard.version == palette.version && heard.names.iter().eq(names))
-		{
-			return false;
-		}
-		*heard = Heard { version: palette.version, names: names.map(Option::clone) };
-		let (len, before) = (self.list.len(), self.omp.clone());
-		let sides =
-			[(true, &palette.dark_name, &palette.dark), (false, &palette.light_name, &palette.light)];
-		for (dark, name, colors) in sides {
-			let Some(name) = name else {
-				// omp names one theme when it shows it whatever the
-				// appearance, or previews it: the other slot is config.yml's.
-				*self.omp.slot(dark) = self.config.get(dark).map(str::to_owned);
-				continue;
-			};
-			if self.position(name).is_none() {
-				if colors.is_empty() {
-					continue;
-				}
-				self.describe(name, colors);
-			}
-			*self.omp.slot(dark) = Some(name.clone());
-		}
-		let changed = self.list.len() != len || self.omp != before;
-		self.heard = self.omp != self.config;
-		self.generation += u64::from(changed);
-		changed
-	}
-
-	/// Adds theme `name` grown from a palette's resolved `colors` (export
-	/// surfaces among them).
-	fn describe(&mut self, name: &str, colors: &BTreeMap<String, String>) {
-		let (export, colors): (BTreeMap<_, _>, BTreeMap<_, _>) = colors
-			.iter()
-			.map(|(k, v)| (k.clone(), Value::String(v.clone())))
-			.partition(|(k, _)| matches!(k.as_str(), "pageBg" | "cardBg" | "infoBg"));
-		let json = Json { vars: BTreeMap::new(), colors, export, terminal: Terminal::default() };
-		let (dark, variant) = derive(&json);
-		self
-			.list
-			.push(Theme { name: name.to_owned(), dark, variant, path: None });
-		self.list.sort_by(|a, b| a.name.cmp(&b.name));
 	}
 
 	/// Theme `index`.
@@ -1256,60 +1145,6 @@ mod tests {
 			std::thread::sleep(Duration::from_millis(20));
 		}
 		assert!(themes.position("mine").is_some());
-	}
-
-	#[test]
-	fn a_palette_names_omps_theme_until_config_yml_chooses_again() {
-		let dir = tempfile::tempdir().expect("tempdir");
-		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: dark-nord\n").expect("write");
-		let mut themes = Themes::load_from(source(dir.path()));
-		let mut heard = Heard::new();
-		let colors: BTreeMap<String, String> = [("pageBg", "#0a0a0a"), ("accent", "#ff5fd7")]
-			.map(|(k, v)| (k.to_owned(), v.to_owned()))
-			.into();
-		let palette = ProgramPalette {
-			dark: colors,
-			dark_name: Some(String::from("elsewhere")),
-			version: 1,
-			..ProgramPalette::default()
-		};
-		let headless = Themes::builtin().hear(&mut Heard::new(), &palette);
-		assert!(!headless, "headless sessions keep omp's defaults");
-		assert!(themes.hear(&mut heard, &palette));
-		assert!(themes.heard());
-		// A name the catalog lacks joins it, grown from the palette.
-		let elsewhere = themes.get(themes.chosen(true, None)).expect("a theme");
-		assert_eq!((elsewhere.name.as_str(), elsewhere.dark), ("elsewhere", true));
-		assert_eq!(elsewhere.variant.background, Rgb8::from_u32(0x0a_0a_0a));
-		// The same palette again (another surface change) is no news; the
-		// light slot, not named, keeps its default.
-		assert!(!themes.hear(&mut heard, &palette));
-		assert_eq!(chosen(&themes, false), DEFAULT_LIGHT);
-		// A palette naming one theme (omp previewing it) leaves the other
-		// appearance to config.yml.
-		let preview = ProgramPalette {
-			light_name: Some(String::from("light-arctic")),
-			version: 2,
-			..ProgramPalette::default()
-		};
-		assert!(themes.hear(&mut heard, &preview));
-		assert_eq!([chosen(&themes, true), chosen(&themes, false)], ["dark-nord", "light-arctic"]);
-		assert!(themes.hear(&mut heard, &palette));
-		assert_eq!([chosen(&themes, true), chosen(&themes, false)], ["elsewhere", DEFAULT_LIGHT]);
-		// A settings write that leaves the theme alone keeps what was heard;
-		// one that changes it wins, and the described theme stays.
-		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: dark-nord\nx: 1\n")
-			.expect("write");
-		themes.reload(dir.path());
-		assert_eq!(chosen(&themes, true), "elsewhere");
-		std::fs::write(dir.path().join("config.yml"), "theme:\n  dark: amethyst\n").expect("write");
-		assert!(themes.reload(dir.path()));
-		assert_eq!(chosen(&themes, true), "amethyst");
-		assert!(!themes.heard() && themes.position("elsewhere").is_some());
-		// A half-written file chooses nothing new.
-		std::fs::write(dir.path().join("config.yml"), "theme: [").expect("write");
-		themes.reload(dir.path());
-		assert_eq!(chosen(&themes, true), "amethyst");
 	}
 
 	#[test]

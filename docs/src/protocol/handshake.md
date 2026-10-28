@@ -64,7 +64,7 @@ session option `@tern-tsp` while it does. Inside tmux (`TMUX` set):
   "image","media","kv","table","tree","badge","kbd","icon","spinner","shimmer","elapsed","progress","rate",
   "list","item","tabs","editor","input","status","seg","overlay","toast","rows","picker","prefs",
   "tool","checklist","agent","chart","meter","block","effort","el"],
- "features":["blobs","settle","adopt","dock","program-palette","reduce-motion","aside","scroll","styles","flow"],
+ "features":["blobs","settle","adopt","dock","reduce-motion","aside","scroll","styles","flow"],
  "apc":65536,"credits":2,
  "cols":120,"cell":{"w":8,"h":17},"dark":true,"reduceMotion":false,"hour12":false}
 ```
@@ -90,7 +90,6 @@ Terminal features:
 | `settle` | The `settle` op is a useful hint ([Frame ops](documents.md#frame-ops)). |
 | `adopt` | `o` with `adopt:true` reopens a closed surface ([Surfaces](surfaces.md#open-and-close)). |
 | `dock` | The `dock` region sticks to the pane's bottom ([Regions](surfaces.md#regions)). |
-| `program-palette` | The `t` verb colors your surface ([Program palette](theme.md#program-palette)). |
 | `reduce-motion` | `reduceMotion` and `motion` events are reported. |
 | `aside` | A `prefs` node in an inline surface's `layer` docks beside the pane ([Regions](surfaces.md#regions)). |
 | `scroll` | The `scroll` op ([Frame ops](documents.md#frame-ops)). |

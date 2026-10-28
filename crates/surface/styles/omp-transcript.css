@@ -181,10 +181,7 @@
 /* ---------- user message: a head-less frame, the fill says "you" */
 .sf-card[data-role='omp.user'] {
 	border-radius: 12px;
-	background: var(
-		--sf-tint-user,
-		light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%))
-	);
+	background: light-dark(rgb(from var(--sf-user) r g b/5%), rgb(from var(--sf-user) r g b/6%));
 	box-shadow: none;
 }
 [data-theme='light'] .sf-card[data-role='omp.user'] {
@@ -195,7 +192,7 @@
 	padding: 10px 14px;
 }
 .sf-card[data-role='omp.user'] .sf-md .md {
-	color: var(--sf-p-userMessageText, var(--t1));
+	color: var(--t1);
 }
 /* attached images over the prompt: thumbnails at most 160px tall, a click zooms them (the lightbox) */
 [data-role='omp.user.images'] {
@@ -271,7 +268,7 @@
 	margin: 4px 0 0 3px;
 	padding: 0 0 0 10px;
 	box-shadow: inset 1px 0 0 var(--l2);
-	color: var(--sf-p-thinkingText, var(--t3));
+	color: var(--t3);
 	font-style: italic;
 	line-height: var(--sf-lh);
 }
@@ -280,7 +277,7 @@
 }
 /* live: starburst in the level color, ticking timer, rate; the thought streams in whole */
 [data-role='omp.thinking.spin'] {
-	color: var(--sf-p-thinkingMedium, var(--accent));
+	color: var(--accent);
 }
 .sf-section[data-role='omp.thinking.live'] > .sf-section-head :is(.sf-elapsed, .sf-rate) {
 	font-variant-numeric: tabular-nums;
@@ -325,7 +322,7 @@
 /* ---------- idle recap: a thought's face (italic, thinkingText) behind a history icon */
 .sf-row[data-role='omp.recap'] {
 	gap: 8px;
-	color: var(--sf-p-thinkingText, var(--t3));
+	color: var(--t3);
 	font-style: italic;
 	line-height: var(--sf-lh);
 }
@@ -358,7 +355,7 @@
 /* ---------- error frame: one frame, a 2px leading bar, the message once, actions */
 .sf-card[data-role='omp.error'] {
 	overflow: hidden;
-	background: var(--sf-tint-error, rgb(from var(--sf-bad) r g b/6%));
+	background: rgb(from var(--sf-bad) r g b/6%);
 	box-shadow: inset 0 0 0 1px rgb(from var(--sf-bad) r g b/14%);
 }
 .sf-card[data-role='omp.error']::before {
@@ -517,12 +514,12 @@
 
 /* ---------- custom, hook and skill messages: one frame in customMessageBg */
 .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) {
-	background: var(--sf-tint-custom, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 	box-shadow: inset 0 0 0 1px var(--l1);
 }
 .sf-card:is([data-role='omp.custom'], [data-role='omp.hook']) > .sf-card-head .sf-head {
 	font: 550 12px/1.3 var(--sans);
-	color: var(--sf-p-customMessageLabel, var(--t2));
+	color: var(--t2);
 }
 
 /* ---------- advisor notes: a callout tinted by its worst note (the card's tone). omp's head
@@ -534,7 +531,7 @@
 	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/30%);
 }
 .sf-card[data-role='omp.advisor'][data-tone='neutral'] {
-	background: var(--sf-tint-neutral, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 	box-shadow: inset 0 0 0 1px var(--l2);
 }
 .sf-row[data-role='omp.advisor.head'] {

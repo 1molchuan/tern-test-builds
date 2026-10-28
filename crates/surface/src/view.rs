@@ -97,7 +97,6 @@ use stencil_ui::{
 	EditCommand, Event, EventKind, HasUi, InlineStyle, ItemsRevision, Modifiers, NodeId, NodeKind,
 	PointerButton, SCOPE_ATTR, ScrollBehavior, ScrollBlock, Tag, Ui,
 	anim::{AnimId, Fill},
-	color::Rgb8,
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
 	input::Preedit,
@@ -114,7 +113,6 @@ use crate::{
 		editor::{Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
-	palette,
 	props::{Extent, Props},
 	text, thoughts,
 };
@@ -196,9 +194,6 @@ pub struct Env<'a> {
 	/// Reduce Motion (Tern's setting or the system's): static spinners and
 	/// no shimmer; timers still tick.
 	pub reduce_motion:     bool,
-	/// "Use program colors" (on by default): the surface's program palette
-	/// colors its text, tones and tints ([`crate::palette`]).
-	pub program_colors:    bool,
 	/// The terminal's font size (px): the text at `--sf-fs`, on the
 	/// terminal's cell.
 	pub font:              f32,
@@ -866,9 +861,6 @@ pub struct State {
 	pub(crate) hit:     Option<find::Found>,
 	/// Font, interface font and cell (1/100 px) the DOM was drawn with.
 	look:               (u32, u32, u32, u32),
-	/// Program palette applied to the regions: on, palette version, dark
-	/// variant (`None`: not applied).
-	palette:            Option<(u64, bool)>,
 	/// Whether the next pass re-renders every node (look changed).
 	force:              bool,
 	/// [`Env::split_diffs`] the DOM was drawn with.
@@ -927,7 +919,7 @@ struct ComposerIds {
 }
 
 /// What a full [`View::sync`] drew from besides the inputs [`State`] diffs
-/// itself (look, palette, the redrawing settings).
+/// itself (look, the redrawing settings).
 struct Drawn {
 	/// The document's version ([`Document::version`]): any node, the focus
 	/// and the `reveal` and `scroll` requests.
@@ -1084,24 +1076,17 @@ impl State {
 		Some((top, (e.px - e.after).max(0.0)))
 	}
 
-	/// Whether a sync with `surface`, `env` and their `look` and `palette`
+	/// Whether a sync with `surface`, `env` and their `look`
 	/// ([`View::sync`]) has nothing to draw: what the last one drew from
 	/// holds, and nothing local (a toggle, an action, an unfolding
 	/// composer) waits. Refits, windows to pick again and overlays
 	/// following their anchors are [`View::fit`]'s.
-	fn idle(
-		&self,
-		surface: &Surface,
-		env: &Env<'_>,
-		look: (u32, u32, u32, u32),
-		palette: Option<(u64, bool)>,
-	) -> bool {
+	fn idle(&self, surface: &Surface, env: &Env<'_>, look: (u32, u32, u32, u32)) -> bool {
 		!self.dirty
 			&& !self.force
 			&& self.acts.is_empty()
 			&& self.unfold_end.is_none()
 			&& self.look == look
-			&& self.palette == palette
 			&& self.split_diffs == env.split_diffs
 			&& self.tab_width == env.tab_width
 			&& self.fold_work == env.fold_work
@@ -1493,7 +1478,6 @@ impl View {
 			native_output: false,
 			hit: None,
 			look: (0, 0, 0, 0),
-			palette: None,
 			force: true,
 			split_diffs: false,
 			tab_width: 0,
@@ -1564,12 +1548,7 @@ impl View {
 			let px = |v: f32| (v * 100.0) as u32;
 			(px(env.font), px(env.ui_font), px(env.cell.0), px(env.cell.1))
 		};
-		let palette = env
-			.program_colors
-			.then(|| surface.palette())
-			.flatten()
-			.map(|p| (p.version, env.dark));
-		if st.idle(surface, env, look, palette) {
+		if st.idle(surface, env, look) {
 			return false;
 		}
 		let mut changed = std::mem::take(&mut st.dirty);
@@ -1602,31 +1581,24 @@ impl View {
 		}
 		// The program's stylesheets restyle the regions.
 		changed |= sync_sheets(ui, st, surface);
-		if st.look != look || st.palette != palette || st.tab_width != env.tab_width {
+		if st.look != look || st.tab_width != env.tab_width {
 			// Diffs draw their indent guides by the tab width.
-			st.force |= st.look != look || st.tab_width != env.tab_width;
+			st.force = true;
 			st.look = look;
 			st.tab_width = env.tab_width;
-			st.palette = palette;
 			st.line = env.cell.1.max(1.0);
 			st.zoom = env.zoom();
-			let vars =
-				palette.map_or_else(Vec::new, |_| program_vars(ui, st.regions[0], surface, env.dark));
 			// The grid metrics in the regions' own (zoomed) px, so they come
 			// out exact; `--sf-zoom` unzooms the host's px (`--tv-aside`).
-			let mut style = InlineStyle::new()
+			let style = InlineStyle::new()
 				.with(Property::Zoom, st.zoom)
 				.with_var("--sf-zoom", st.zoom)
 				.with_var("--sf-fs", Length::Px(st.css(env.font)))
 				.with_var("--sf-lh", Length::Px(st.css(env.cell.1)))
 				.with_var("--sf-cw", Length::Px(st.css(env.cell.0)))
 				.with_var("--sf-tab", f32::from(env.tab_width));
-			for (name, value) in &vars {
-				style = style.with_var(name, value);
-			}
 			for &el in &st.regions {
 				ui.set_style(el, style.clone());
-				ui.toggle_class(el, "sf-pal", palette.is_some());
 			}
 			changed = true;
 		}
@@ -2448,34 +2420,6 @@ fn prompt_label(doc: &Document, node: &Node) -> String {
 		chars += len;
 	}
 	label
-}
-
-/// The program palette of `surface` as custom properties for the `dark`
-/// variant, contrast-corrected against the surface background the regions
-/// show (`--tv-bg` on `region`) and the theme's ANSI colors.
-fn program_vars<A: 'static>(
-	ui: &mut Ui<A>,
-	region: NodeId,
-	surface: &Surface,
-	dark: bool,
-) -> Vec<(String, String)> {
-	let Some(p) = surface.palette() else {
-		return Vec::new();
-	};
-	ui.resolve_styles(region);
-	let style = Rc::clone(&ui.node(region).style.computed);
-	let color = |name: &str| style.var_color(name).map(|c| c.to_rgba8().rgb());
-	let fallback = if dark {
-		Rgb8([11, 11, 12])
-	} else {
-		Rgb8([252, 252, 251])
-	};
-	let bg = color("--tv-bg").unwrap_or(fallback);
-	let anchors: Vec<Rgb8> = (1..=6)
-		.chain(9..=14)
-		.filter_map(|i| color(&format!("--ansi{i}")))
-		.collect();
-	palette::resolve(palette::variant(&p.dark, &p.light, dark), bg, &anchors)
 }
 
 /// Resolves queued pointer actions against the document.

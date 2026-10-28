@@ -204,8 +204,6 @@ pub enum Command {
 	Contrast,
 	/// Let programs (omp) draw native surfaces, or keep them to cells.
 	NativeSurfaces,
-	/// Surfaces use the program's palette, or the theme's.
-	ProgramColors,
 	/// Surface Markdown headings: annotated, sized, or (`None`) the chat
 	/// style's.
 	SurfaceHeadings(Option<Headings>),
@@ -442,7 +440,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 211] = [
+	pub const ALL: [Self; 210] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
@@ -534,7 +532,6 @@ impl Command {
 		Self::CopyOnSelect,
 		Self::Contrast,
 		Self::NativeSurfaces,
-		Self::ProgramColors,
 		Self::SurfaceHeadings(None),
 		Self::SurfaceHeadings(Some(Headings::Annotated)),
 		Self::SurfaceHeadings(Some(Headings::Sized)),
@@ -736,7 +733,6 @@ impl Command {
 			Self::CopyOnSelect => "Copy on select",
 			Self::Contrast => "Automatic contrast correction",
 			Self::NativeSurfaces => "Native program surfaces",
-			Self::ProgramColors => "Use program colors",
 			Self::SurfaceHeadings(None) => "Markdown headings: Automatic",
 			Self::SurfaceHeadings(Some(Headings::Annotated)) => "Markdown headings: Annotated",
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "Markdown headings: Sized",
@@ -983,7 +979,6 @@ impl Command {
 			Self::CopyOnSelect => "copy_on_select",
 			Self::Contrast => "contrast",
 			Self::NativeSurfaces => "native_surfaces",
-			Self::ProgramColors => "program_colors",
 			Self::SurfaceHeadings(None) => "surface_headings:auto",
 			Self::SurfaceHeadings(Some(Headings::Annotated)) => "surface_headings:annotated",
 			Self::SurfaceHeadings(Some(Headings::Sized)) => "surface_headings:sized",
@@ -1259,7 +1254,6 @@ impl Command {
 			Self::CopyOnSelect => Icon::Copy,
 			Self::Contrast => Icon::Sliders,
 			Self::NativeSurfaces => Icon::AppOmp,
-			Self::ProgramColors => Icon::Ink,
 			Self::SurfaceHeadings(_) => Icon::Type,
 			Self::SurfaceDiffs => Icon::Diff,
 			Self::SurfaceFold => Icon::Wrench,
@@ -1826,7 +1820,6 @@ impl Command {
 			Self::CopyOnSelect => s.toggle_copy_on_select(),
 			Self::Contrast => s.cycle_contrast(),
 			Self::NativeSurfaces => s.toggle_native_surfaces(),
-			Self::ProgramColors => s.toggle_program_colors(),
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),
 			Self::SurfaceFold => s.toggle_surface_fold(),

@@ -190,7 +190,6 @@ impl Pane {
 			surfaces:          self.screen.surfaces(),
 			dark:              false,
 			reduce_motion:     self.still,
-			program_colors:    false,
 			// The sheets' own size: no zoom, so their px are window px.
 			font:              DESIGN_FONT,
 			ui_font:           DESIGN_FONT,
@@ -3503,7 +3502,6 @@ fn sync_data_cold(pane: &mut Pane) {
 		surfaces:          pane.screen.surfaces(),
 		dark:              false,
 		reduce_motion:     true,
-		program_colors:    false,
 		font:              DESIGN_FONT,
 		ui_font:           DESIGN_FONT,
 		cell:              pane.cell,

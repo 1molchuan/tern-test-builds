@@ -3,9 +3,7 @@
 //!
 //! Semantic tokens (`muted`, `path`, `ins`, …) become `sf-t-<token>`
 //! classes. omp theme tokens (`toolTitle`, `statusLineModel`, …) map to the
-//! nearest semantic token, so Tern's theme colors them; with "Use program
-//! colors" on, the program palette's variable for the token wins
-//! ([`program_color`], [`crate::palette`]).
+//! nearest semantic token, so Tern's theme colors them.
 
 /// The tones a node's chrome can take (the common `tone` prop).
 pub const TONES: &[&str] =
@@ -118,56 +116,17 @@ pub fn span_classes(style: &str) -> Vec<&'static str> {
 	out
 }
 
-/// The inline `color` that lets the program palette color a span.
-///
-/// It names the first program token of `style` (any token that is not a
-/// semantic one and not a fill): `var(--sf-p-<token>, <Tern's color for it>)`,
-/// so switching program colors on or off swaps variables instead of redrawing
-/// ([`crate::palette`]). `None` when the style has no such token.
-pub fn program_color(style: &str) -> Option<String> {
-	let token = program_token(style)?;
-	Some(program_var(token, "inherit"))
-}
-
 /// The color a span styled `style` draws its text in, as a fill value.
 ///
 /// For `background-color`, `stroke`, a chart's `--chart-c`: a meter part or a
-/// chart then reads as the legend swatch that names it. A program token wins
-/// as it does for text ([`program_color`], the text color behind it when
-/// Tern maps it to none), then a semantic color token's `--sf-c-<token>`.
-/// `None` when `style` names no color.
+/// chart then reads as the legend swatch that names it. The first token
+/// that is or maps to a semantic color token ([`span_classes`]) gives its
+/// `--sf-c-<token>`; `None` when `style` names no color.
 pub fn fill_color(style: &str) -> Option<String> {
-	if let Some(token) = program_token(style) {
-		return Some(program_var(token, "currentColor"));
-	}
-	let token = style
-		.split_ascii_whitespace()
+	let token = span_classes(style)
+		.into_iter()
 		.find(|t| COLORED.contains(t))?;
 	Some(format!("var(--sf-c-{token})"))
-}
-
-/// The first program token of `style`: not semantic, not a fill, and safe
-/// to splice into a custom property name.
-fn program_token(style: &str) -> Option<&str> {
-	style.split_ascii_whitespace().find(|t| {
-		!TOKENS.contains(t)
-			&& !crate::palette::is_fill(t)
-			&& t
-				.bytes()
-				.all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-	})
-}
-
-/// Palette variable of program token `token`, over Tern's color for it or
-/// `none` when Tern maps it to no color.
-fn program_var(token: &str, none: &str) -> String {
-	let fallback = OMP_TOKENS
-		.iter()
-		.find(|(omp, _)| *omp == token)
-		.map(|(_, s)| *s)
-		.filter(|s| COLORED.contains(s))
-		.map_or_else(|| none.to_owned(), |s| format!("var(--sf-c-{s})"));
-	format!("var(--sf-p-{token}, {fallback})")
 }
 
 #[cfg(test)]
@@ -182,43 +141,11 @@ mod tests {
 	}
 
 	#[test]
-	fn program_tokens_read_the_palette_variable_with_terns_color_behind_it() {
-		assert_eq!(
-			program_color("toolDiffAdded").as_deref(),
-			Some("var(--sf-p-toolDiffAdded, var(--sf-c-ins))")
-		);
-		assert_eq!(
-			program_color("mono toolTitle").as_deref(),
-			Some("var(--sf-p-toolTitle, inherit)")
-		);
-		assert_eq!(program_color("mdCode").as_deref(), Some("var(--sf-p-mdCode, var(--sf-c-code))"));
-		assert_eq!(
-			program_color("statusLineModel icon").as_deref(),
-			Some("var(--sf-p-statusLineModel, var(--sf-c-accent))")
-		);
-		assert_eq!(program_color("muted path"), None, "semantic tokens are colored by their classes");
-		assert_eq!(program_color("userMessageBg"), None, "fills never color text");
-		assert_eq!(program_color("x;color:red"), None);
-	}
-
-	#[test]
 	fn fills_take_the_color_the_same_span_would() {
 		assert_eq!(fill_color("warning").as_deref(), Some("var(--sf-c-warning)"));
-		assert_eq!(
-			fill_color("customMessageLabel").as_deref(),
-			Some("var(--sf-p-customMessageLabel, var(--sf-c-accent))")
-		);
-		assert_eq!(
-			fill_color("userMessageText").as_deref(),
-			Some("var(--sf-p-userMessageText, currentColor)"),
-			"a token Tern maps to no color falls back to the text color, never `inherit`"
-		);
-		assert_eq!(
-			fill_color("muted toolDiffAdded").as_deref(),
-			Some("var(--sf-p-toolDiffAdded, var(--sf-c-ins))"),
-			"the program token wins, as on text"
-		);
+		assert_eq!(fill_color("customMessageLabel").as_deref(), Some("var(--sf-c-accent)"));
+		assert_eq!(fill_color("strong toolDiffAdded muted").as_deref(), Some("var(--sf-c-ins)"));
 		assert_eq!(fill_color("strong"), None);
-		assert_eq!(fill_color("userMessageBg"), None);
+		assert_eq!(fill_color("userMessageText"), None);
 	}
 }

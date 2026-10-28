@@ -40,15 +40,6 @@
 	display: grid;
 }
 
-/* program accent under "Use program colors": switches, eyebrows, dots take omp's accent;
-   fills under white glyphs (checked boxes, primary buttons) take it darkened to fill
-   strength (white ≥ 4.5:1 for accents up to OKLab L ≈ .8) */
-.sf-pal .sf-prefs {
-	--accent: var(--sf-c-accent, var(--accent));
-	--accent-ink: var(--sf-c-accent, var(--accent-ink));
-	--accent-fill: color-mix(in oklab, var(--sf-c-accent) 70%, black);
-}
-
 /* nav: the changed count per page */
 .sf-prefs .nav-row .meta.pf-changed {
 	color: var(--accent-ink);

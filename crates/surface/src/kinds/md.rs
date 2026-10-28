@@ -15,7 +15,7 @@
 //! ([`MarkdownView::streaming`]) and becomes a diagram once it closes or the
 //! stream ends, so no half-written diagram is laid out per append. An SVG
 //! fence instead draws as it arrives ([`stencil_kit::figure`]), in the
-//! program palette (`--fig-*` from `--sf-p-*`, `content.css`).
+//! surface's colors (`--fig-*`, `content.css`).
 //!
 //! Prose draws through [`crate::text::append`], so Nerd codepoints are icon
 //! spans, and each literal run of a `marks` span (`[{t, s}]`, omp's chip,

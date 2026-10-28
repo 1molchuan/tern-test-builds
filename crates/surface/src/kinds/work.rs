@@ -752,8 +752,10 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		let mc = el(ui, stats_el, Tag::Span, "model");
 		if let Some(tok) = p.str("thinking") {
 			let dot = el(ui, mc, Tag::I, "dot");
-			ui.style(dot)
-				.text(P::Background, &format!("var(--sf-p-{tok},var(--t4))"));
+			ui.style(dot).text(
+				P::Background,
+				&crate::tokens::fill_color(tok).unwrap_or_else(|| "var(--t4)".to_owned()),
+			);
 		}
 		ui.append_text(mc, model.rsplit('/').next().unwrap_or(model));
 		ui.set_attr(mc, "title", model.to_owned());

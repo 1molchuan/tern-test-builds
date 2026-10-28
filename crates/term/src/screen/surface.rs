@@ -1,6 +1,6 @@
 //! The Tern Surface Protocol on the screen: routing `tsp;` APC messages
-//! (`q` queries, `o` open, `f` frames, `t` palettes, `s` stylesheets, `x`
-//! close, `b` blobs), the handshake, opening, closing and adopting surfaces,
+//! (`q` queries, `o` open, `f` frames, `s` stylesheets, `x` close, `b`
+//! blobs), the handshake, opening, closing and adopting surfaces,
 //! anchor rows, crash-close, retention, events to the program and snapshots.
 //!
 //! An inline surface is a program's session and owns the pane while live; a
@@ -37,9 +37,8 @@ use crate::{
 	cell::Line,
 	events::Event,
 	surface::{
-		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramPalette,
-		ProgramSheet, RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState,
-		Surfaces, blob_cache,
+		Buffer, Document, Kind, MAX_BLOB, MAX_SHEETS, NamedMedia, ProgramFeatures, ProgramSheet,
+		RelayedBlob, Surface, SurfaceEnv, SurfaceId, SurfaceMode, SurfaceState, Surfaces, blob_cache,
 		wire::{self, APC_LIMIT, Joined, Message},
 	},
 };
@@ -49,18 +48,8 @@ const VERSION: u64 = 1;
 /// Unacknowledged frames a sender may have in flight.
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists.
-const FEATURES: [&str; 10] = [
-	"blobs",
-	"settle",
-	"adopt",
-	"dock",
-	"program-palette",
-	"reduce-motion",
-	"aside",
-	"scroll",
-	"styles",
-	"flow",
-];
+const FEATURES: [&str; 9] =
+	["blobs", "settle", "adopt", "dock", "reduce-motion", "aside", "scroll", "styles", "flow"];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
 
@@ -440,7 +429,9 @@ impl Screen {
 			self.surface_blob(message);
 			return;
 		}
-		if !matches!(verb, "q" | "o" | "f" | "t" | "s" | "x") {
+		// Unknown verbs are ignored, `t` among them: the program palette
+		// older programs still send.
+		if !matches!(verb, "q" | "o" | "f" | "s" | "x") {
 			return;
 		}
 		// A program that asks or opens a surface reads the answers: a new
@@ -464,7 +455,6 @@ impl Screen {
 			"q" => self.surface_query(&body),
 			"o" => self.surface_open(message, &body),
 			"f" => self.surface_frame(&body),
-			"t" => self.surface_palette(&body),
 			"s" => self.surface_sheet(&body),
 			_ => self.surface_close(&body),
 		}
@@ -760,54 +750,6 @@ impl Screen {
 		}
 		self.take_in_blob(id, mime, bytes);
 		self.open_surfaces_changed();
-	}
-
-	/// `t`: the program palette of the open surface `sf` names (the active
-	/// buffer's open surface when it names none), replacing any earlier one.
-	fn surface_palette(&mut self, body: &Value) {
-		let sf = body.get("sf").and_then(Value::as_str);
-		let target = match sf {
-			Some(sf) => self.surfaces.open_by_id(sf),
-			None => self.surfaces.live_id(),
-		};
-		let Some(key) = target else {
-			let msg = sf.map_or_else(
-				|| "palette without an open surface".into(),
-				|sf| format!("unknown surface {sf}"),
-			);
-			self.surface_error(sf, None, msg);
-			return;
-		};
-		let side = |key: &str| {
-			body
-				.get(key)
-				.and_then(Value::as_object)
-				.map_or_default(|colors| {
-					colors
-						.iter()
-						.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-						.collect()
-				})
-		};
-		let name = |key: &str| {
-			body
-				.get("name")
-				.and_then(|n| n.get(key))
-				.and_then(Value::as_str)
-				.map(str::to_owned)
-		};
-		self.surfaces.palettes += 1;
-		let palette = ProgramPalette {
-			dark:       side("dark"),
-			light:      side("light"),
-			dark_name:  name("dark"),
-			light_name: name("light"),
-			version:    self.surfaces.palettes,
-		};
-		if let Some(surface) = self.surfaces.get_mut(key) {
-			surface.palette = Some(palette);
-		}
-		self.surface_changed(key);
 	}
 
 	/// `s`: one stylesheet of the open surface `sf` names (the active
@@ -1264,8 +1206,8 @@ impl Screen {
 	}
 
 	/// Every surface as TSP messages that rebuild it through the parser: a
-	/// synthetic `o` binding its anchor row (`key=`), its palette (`t`) and
-	/// stylesheets (`s`), one `f` adding the document with its settle hints,
+	/// synthetic `o` binding its anchor row (`key=`), its stylesheets (`s`),
+	/// one `f` adding the document with its settle hints,
 	/// focus and suspension, and `x` for closed ones. Closed surfaces come
 	/// first so the open ones end up open.
 	/// Clocked ages are advanced to the current clock (a stopped `elapsed`
@@ -1376,28 +1318,6 @@ impl Screen {
 			let seeded = if surface.seeded { ";seeded=1" } else { "" };
 			let params = format!("key={};buf={buf}{seeded}", surface.key.get());
 			out.extend_from_slice(&wire::encode_with("o", &params, &Value::Object(open)));
-			if let Some(palette) = &surface.palette {
-				let mut body = Map::new();
-				body.insert("sf".into(), surface.id.clone().into());
-				body.insert("dark".into(), json!(palette.dark));
-				body.insert("light".into(), json!(palette.light));
-				let mut name = Map::new();
-				if let Some(dark) = &palette.dark_name {
-					name.insert("dark".into(), dark.clone().into());
-				}
-				if let Some(light) = &palette.light_name {
-					name.insert("light".into(), light.clone().into());
-				}
-				if !name.is_empty() {
-					body.insert("name".into(), Value::Object(name));
-				}
-				chunked(
-					&mut out,
-					"t",
-					&format!("c=pal{n}"),
-					Value::Object(body).to_string().as_bytes(),
-				);
-			}
 			for (i, sheet) in surface.sheets.iter().enumerate() {
 				let body = json!({"sf": surface.id, "name": sheet.name, "css": sheet.css});
 				chunked(&mut out, "s", &format!("c=css{n}-{i}"), body.to_string().as_bytes());

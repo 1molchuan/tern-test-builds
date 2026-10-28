@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 175 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 174 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -215,7 +215,6 @@ Every command can be overridden. The override is consulted at the top of the com
 | `copy_on_select` | Copy on select |  |
 | `contrast` | Automatic contrast correction |  |
 | `native_surfaces` | Native program surfaces |  |
-| `program_colors` | Use program colors |  |
 | `surface_headings:auto` | Markdown headings: Automatic |  |
 | `surface_headings:annotated` | Markdown headings: Annotated |  |
 | `surface_headings:sized` | Markdown headings: Sized |  |

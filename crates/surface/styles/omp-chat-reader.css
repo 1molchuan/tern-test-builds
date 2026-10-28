@@ -288,7 +288,7 @@
 	padding: 0 0 0 16px;
 	box-shadow: none;
 	font: italic 13px/20px var(--sans);
-	color: var(--sf-p-thinkingText, var(--t3));
+	color: var(--t3);
 }
 .sf-chat-reader .sf-section[data-role^='omp.thinking'] > .sf-section-body .md p {
 	margin: 0 0 8px;
@@ -1642,7 +1642,7 @@
 .sf-chat-reader .sf-prefs .pf-reset {
 	border-radius: 999px;
 }
-/* controls: pills with a hairline ring; the accent stays on switches (program colors) */
+/* controls: pills with a hairline ring; the accent stays on switches */
 .sf-chat-reader .sf-prefs .btn {
 	border-radius: 999px;
 	background: none;

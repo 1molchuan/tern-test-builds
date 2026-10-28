@@ -814,11 +814,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			} else {
 				"Off"
 			}),
-			Command::ProgramColors => String::from(if s.settings.program_colors {
-				"On"
-			} else {
-				"Off"
-			}),
 			Command::SurfaceHeadings(None) if s.settings.surface_headings.is_none() => {
 				format!("Current · {}", s.settings.headings().label())
 			},

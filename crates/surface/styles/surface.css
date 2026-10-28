@@ -9,8 +9,7 @@
      as var(--tc) / rgb(from var(--tc) r g b/10%);
    - --sf-c-<token>: span token colors (both themes);
    - --sf-ok / --sf-warn / --sf-bad / --sf-info / --sf-muted / --sf-neutral /
-     --sf-user: the tone colors (kit's where kit has them; the program
-     palette overrides them, palette.rs);
+     --sf-user: the tone colors (kit's where kit has them);
    - --sf-block-gap / --sf-inner-gap: the transcript's vertical rhythm, between
      blocks in main (messages, tool cards, notices) and between the parts
      inside one (a message's sections, a card's body rows). Spacing is the
@@ -56,7 +55,7 @@
 	--tc: var(--sf-neutral);
 	position: relative;
 	min-width: 0;
-	color: var(--sf-p-text, var(--tv-fg, var(--t1)));
+	color: var(--tv-fg, var(--t1));
 	font-family: var(--tv-font, var(--mono)), 'Berkeley Mono', monospace;
 	font-size: var(--sf-fs, 12px);
 	line-height: var(--sf-lh, 17px);
@@ -255,7 +254,7 @@
 .sf-t-mark,
 mark.sf-mark {
 	color: inherit;
-	background: var(--sf-mark-bg, rgb(from var(--accent) r g b/16%));
+	background: rgb(from var(--accent) r g b/16%);
 	border-radius: 3px;
 	box-shadow: 0 0 0 1px rgb(from var(--accent) r g b/10%);
 }
@@ -454,25 +453,25 @@ mark.sf-mark {
 [data-theme='dark'] .sf-card {
 	box-shadow: inset 0 0 0 1px rgb(from var(--tc) r g b/20%);
 }
-/* program palette (palette.rs): ThemeBg fills tint cards over the surface */
+/* every tone keeps the card fill */
 .sf-card[data-tone='success'] {
-	background: var(--sf-tint-success, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card[data-tone='error'] {
-	background: var(--sf-tint-error, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card[data-tone='pending'] {
-	background: var(--sf-tint-pending, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card[data-tone='user'] {
-	background: var(--sf-tint-user, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card[data-tone='info'] {
-	background: var(--sf-tint-info, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card[data-tone='neutral'],
 .sf-card:not([data-tone]) {
-	background: var(--sf-tint-neutral, var(--sf-card-bg));
+	background: var(--sf-card-bg);
 }
 .sf-card:not([data-tone]) {
 	--tc: var(--sf-neutral);
@@ -925,7 +924,7 @@ mark.sf-mark {
 	flex: none;
 	width: 14px;
 	height: 14px;
-	--fire: color-mix(in srgb, var(--sf-p-thinkingMax, var(--bad)) 45%, #ff5a1f);
+	--fire: color-mix(in srgb, var(--bad) 45%, #ff5a1f);
 	--fire-hi: #ffc24a;
 }
 .sf-eff {
@@ -1097,88 +1096,4 @@ mark.sf-mark {
 		width: 100%;
 		opacity: 0.35;
 	}
-}
-
-/* program palette (palette.rs, .sf-pal on the regions): syntax* tokens color
-   highlighted code and markdown fences, md* tokens the prose; categories an
-   omp theme has no token for take the nearest one it has (tags as keywords,
-   properties as variables, escapes as operators) */
-.sf-pal .tk-comment {
-	color: var(--sf-p-syntaxComment, inherit);
-}
-.sf-pal .tk-doc {
-	color: var(--sf-p-syntaxComment, inherit);
-}
-.sf-pal .tk-macro {
-	color: var(--sf-p-syntaxFunction, inherit);
-}
-.sf-pal .tk-property {
-	color: var(--sf-p-syntaxVariable, inherit);
-}
-.sf-pal .tk-escape {
-	color: var(--sf-p-syntaxOperator, inherit);
-}
-.sf-pal .tk-constant {
-	color: var(--sf-p-syntaxNumber, inherit);
-}
-.sf-pal .tk-tag {
-	color: var(--sf-p-syntaxKeyword, inherit);
-}
-.sf-pal .tk-heading {
-	color: var(--sf-p-mdHeading, inherit);
-}
-.sf-pal .tk-link {
-	color: var(--sf-p-mdLink, inherit);
-}
-.sf-pal .tk-keyword {
-	color: var(--sf-p-syntaxKeyword, inherit);
-}
-.sf-pal .tk-function {
-	color: var(--sf-p-syntaxFunction, inherit);
-}
-.sf-pal .tk-variable {
-	color: var(--sf-p-syntaxVariable, inherit);
-}
-.sf-pal .tk-string {
-	color: var(--sf-p-syntaxString, inherit);
-}
-.sf-pal .tk-number {
-	color: var(--sf-p-syntaxNumber, inherit);
-}
-.sf-pal .tk-type {
-	color: var(--sf-p-syntaxType, inherit);
-}
-.sf-pal .tk-operator {
-	color: var(--sf-p-syntaxOperator, inherit);
-}
-.sf-pal .tk-punct {
-	color: var(--sf-p-syntaxPunctuation, inherit);
-}
-.sf-pal .tk-inserted {
-	color: var(--sf-c-ins);
-}
-.sf-pal .tk-deleted {
-	color: var(--sf-c-error);
-}
-.sf-pal .md h1,
-.sf-pal .md h2,
-.sf-pal .md h3,
-.sf-pal .md h4 {
-	color: var(--sf-p-mdHeading, inherit);
-}
-.sf-pal .md a {
-	color: var(--sf-p-mdLink, var(--sf-c-link));
-}
-.sf-pal .md :not(pre) > code {
-	color: var(--sf-p-mdCode, inherit);
-}
-.sf-pal .md blockquote {
-	color: var(--sf-p-mdQuote, inherit);
-	border-color: var(--sf-p-mdQuoteBorder, var(--l3));
-}
-.sf-pal .md li::marker {
-	color: var(--sf-p-mdListBullet, inherit);
-}
-.sf-pal .md hr {
-	background: var(--sf-p-mdHr, var(--l2));
 }

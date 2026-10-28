@@ -1,7 +1,0 @@
-# "Use program colors" turned off live: the finished tool turn (compare omp-tools) switches from omp's palette to Tern's theme without a resend.
-ready
-surface-play "goldens/fixtures/omp-tools.jsonl" until 39
-palette "Use program colors"
-key Enter
-wait 300
-shot omp-tern-colors

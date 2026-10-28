@@ -1,97 +1,11 @@
-# Palette, Stylesheets and Icons
+# Stylesheets and Icons
 
-A program can bring its own colors (`t`), its own CSS (`s`) and its own icon
-glyphs. Each is optional: without them, Tern draws the surface in its own
-theme.
+A program can bring its own CSS (`s`) and icon glyphs. Each is optional:
+without them, Tern draws the surface in its own theme.
 
-## Program palette
-
-Right after `o` and before the surface's first `f`, send your whole resolved
-theme with the `t` verb (feature `program-palette`):
-
-```json
-{"sf":"s1","dark":{"accent":"#00b4ff","muted":"#9ca3b0","toolSuccessBg":"#0f2a1c"},"light":{…},
- "name":{"dark":"titanium","light":"light"}}
-```
-
-- Each variant maps every token you style with to a `#rrggbb` color. Tern
-  also reads `#rgb` and the alpha forms (alpha is ignored) and skips any
-  other value. Leave out a token you keep at the terminal's default.
-- A token ending in `Bg` is a fill; every other token is a text color. Tern
-  reads text tokens by name (omp's `toolTitle`, `mdHeading`,
-  `statusLineModel`, `syntax*`, `toolDiff*`, `text` for the surface's body
-  text, …). Of the fills it uses `toolSuccessBg`, `toolErrorBg`,
-  `toolPendingBg`, `userMessageBg`, `customMessageBg`, `cardBg`, `infoBg`,
-  `selectedBg` and `statusLineBg`; others, like `pageBg`, are ignored,
-  since Tern owns the pane.
-- `sf` names the surface; without it the palette goes to the live surface.
-  An unknown `sf`, or no live surface, gets an `error` event. A `t` replaces
-  the previous palette whole. Resend it whenever your theme or chosen
-  variant changes; Tern applies it at once, with no frame needed.
-- `name` is optional: your names for the two variants.
-- The palette stays with the surface after close, so its scrollback keeps its
-  colors.
-
-With "Use program colors" on (the default):
-
-- a span whose style names a palette token (`"statusLineModel"`) takes that
-  token's color, as do the role colors;
-- the semantic tokens and the tones resolve through it, the first token
-  present winning:
-
-  | Semantic token or tone | Palette tokens |
-  | --- | --- |
-  | `accent`, `success`, `warning`, `error`, `muted`, `dim` | the same name |
-  | `ins` | `toolDiffAdded`, `success` |
-  | `del` | `toolDiffRemoved`, `error` |
-  | `link` | `mdLink`, `accent` |
-  | `path` | `statusLinePath`, `mdLinkUrl` |
-  | `code` | `mdCode` |
-  | `num` | `syntaxNumber` |
-  | `info` | `syntaxType` |
-  | `mark` (its background) | `selectedBg` |
-  | tones `accent`, `success`, `warning`, `error`, `muted` | the same name |
-
-  The `info`, `pending`, `user` and `neutral` tones keep Tern's colors;
-- fills become tints at 60% over Tern's surface, so its glass and hairlines
-  survive: cards of tone `success`, `error`, `pending`, `user` and `info`
-  take `toolSuccessBg`, `toolErrorBg`, `toolPendingBg`, `userMessageBg` and
-  `infoBg`, other cards `cardBg`, omp's custom-message cards
-  `customMessageBg`; `selectedBg` tints a list's selected `item` and
-  `mark`, `statusLineBg` the `status` strip;
-- `syntax*` and `md*` tokens color code highlighting, Markdown and its
-  fences.
-
-Tern still owns the pane around the surface, typography, layout and motion.
-It corrects every text color for contrast against the surface and against
-each tint it can land on: 4.5:1 for body text, 3:1 for quiet tokens
-(`muted`, `dim`, `syntaxComment`, `mdHr`, borders and separators). With the
-setting off, Tern resolves tones, tokens and roles through its own theme,
-mapping your token names to the nearest semantic token; the palette is kept,
-so switching back needs no resend.
-
-Tern picks the variant matching its own appearance, reports the appearance
-as `dark` in the `hello` reply and sends `{"ev":"theme","dark":bool}` when it
-changes; a program with one variant gets that one either way.
-
-The same document drawn in Tern's theme, then with omp's palette (60 tokens
-per variant, sent as one `t` after the first frame):
-
-<figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/protocol-theme-tern.light.png" srcset="../figures/protocol-theme-tern.light.png 2x" alt="A success card holding a path, a diff count, a model name and Rust code, and an error card with a warning, in Tern's own colors">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/protocol-theme-tern.dark.png" srcset="../figures/protocol-theme-tern.dark.png 2x" alt="A success card holding a path, a diff count, a model name and Rust code, and an error card with a warning, in Tern's own colors">
-<figcaption>No palette: Tern's theme.</figcaption>
-</figure>
-
-<figure class="tn-figure">
-<img class="tn-light" loading="lazy" decoding="async" src="../figures/protocol-theme-palette.light.png" srcset="../figures/protocol-theme-palette.light.png 2x" alt="The same two cards with omp's palette: accent, path, model, syntax colors and the card tints change">
-<img class="tn-dark" loading="lazy" decoding="async" src="../figures/protocol-theme-palette.dark.png" srcset="../figures/protocol-theme-palette.dark.png 2x" alt="The same two cards with omp's palette: accent, path, model, syntax colors and the card tints change">
-<figcaption>With omp's palette: <code>accent</code>, <code>path</code> (<code>statusLinePath</code>), <code>statusLineModel</code>, <code>code</code> (<code>mdCode</code>), the <code>syntax*</code> colors and the card tints change.</figcaption>
-</figure>
-
-The palette reaches style sheets as CSS variables (`--sf-p-<token>`, the
-`--sf-c-*` and `--sf-tint-*` families): see
-[CSS Variables](../styles/variables.md).
+Tern reports its appearance as `dark` in the `hello` reply and sends
+`{"ev":"theme","dark":bool}` when it changes. The `t` verb (the former
+program palette) is accepted and ignored.
 
 ## Stylesheets
 

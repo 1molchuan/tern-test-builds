@@ -1,8 +1,7 @@
 //! Appearance: the theme gallery, appearance, text (fonts, line height,
 //! snapping text to pixels), the cursor's motion,
 //! interface style, panes (headers and the status line: what a pane says
-//! about itself, the same in every layout), program colors and the chat
-//! style.
+//! about itself, the same in every layout) and the chat style.
 //!
 //! The gallery shows every omp theme (the current appearance's first) as a
 //! tile: its background, text and swatch colors. Hovering or arrowing onto
@@ -297,14 +296,6 @@ pub fn build(app: &mut Tern) {
 	);
 
 	let sec = section(app, "Programs");
-	switch(
-		app,
-		sec,
-		"Use program colors",
-		"Native surfaces take the palette the program sends (omp's theme) instead of Tern's.",
-		|s| s.program_colors,
-		|s, v| s.program_colors = v,
-	);
 	let chats: Vec<(Chat, &str)> = Chat::ALL.iter().map(|&c| (c, c.label())).collect();
 	segmented(
 		app,
@@ -781,9 +772,7 @@ fn follow(app: &mut Tern, sec: NodeId) {
 				.get(app.session.theme(dark))
 				.map_or_else(String::new, |t| t.name.clone())
 		};
-		let lead = if themes.heard() {
-			"The themes omp shows"
-		} else if omp.dark.is_some() || omp.light.is_some() {
+		let lead = if omp.dark.is_some() || omp.light.is_some() {
 			"The themes omp's config.yml chooses"
 		} else {
 			"omp's default themes"

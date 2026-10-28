@@ -66,7 +66,7 @@
 	margin: 14px 0 6px;
 	font-size: 1em;
 	font-weight: 600;
-	color: var(--sf-p-mdHeading, var(--t1));
+	color: var(--t1);
 }
 .sf-h-annotated .sf-md .md > :is(h1, h2, h3, h4):first-child {
 	margin-top: 0;
@@ -98,7 +98,7 @@
 	font-family: var(--sans);
 	letter-spacing: -0.012em;
 	line-height: 1.3;
-	color: var(--sf-p-mdHeading, var(--t1));
+	color: var(--t1);
 }
 .sf-region:not(.sf-h-annotated) .sf-md .md h1 {
 	font-size: 20px;
@@ -142,7 +142,7 @@
 	padding-left: 2px;
 }
 .sf-md .md li::marker {
-	color: var(--sf-p-mdListBullet, var(--t3));
+	color: var(--t3);
 }
 .sf-md .md ol li::marker {
 	font: inherit;
@@ -158,8 +158,8 @@
 .sf-md .md blockquote {
 	margin: 0 0 10px;
 	padding: 0 0 0 calc(1.5 * var(--sf-cw));
-	border-left: 2px solid var(--sf-p-mdQuoteBorder, var(--l3));
-	color: var(--sf-p-mdQuote, var(--t2));
+	border-left: 2px solid var(--l3);
+	color: var(--t2);
 }
 .sf-md .md hr {
 	margin: calc(0.5 * var(--sf-lh)) 0;
@@ -381,22 +381,22 @@
 	background: none;
 	scrollbar-width: thin;
 }
-/* SVG figures color through the program palette (palette.rs), Tern's own tokens where it has none */
+/* SVG figures color through Tern's tokens */
 .sf-md .md .sfig {
-	--fig-fg: var(--sf-p-text, var(--tv-fg, var(--t1)));
-	--fig-muted: var(--sf-p-muted, var(--sf-c-muted));
-	--fig-surface: var(--sf-sel, var(--raise));
-	--fig-border: var(--sf-p-borderMuted, var(--l3));
-	--fig-accent: var(--sf-p-accent, var(--sf-c-accent));
-	--fig-success: var(--sf-p-success, var(--sf-c-success));
-	--fig-warning: var(--sf-p-warning, var(--sf-c-warning));
-	--fig-error: var(--sf-p-error, var(--sf-c-error));
-	--fig-c1: var(--sf-p-syntaxKeyword, var(--tk-keyword));
-	--fig-c2: var(--sf-p-syntaxString, var(--tk-string));
-	--fig-c3: var(--sf-p-syntaxFunction, var(--tk-function));
-	--fig-c4: var(--sf-p-syntaxType, var(--tk-type));
-	--fig-c5: var(--sf-p-syntaxNumber, var(--tk-number));
-	--fig-c6: var(--sf-p-syntaxVariable, var(--tk-variable));
+	--fig-fg: var(--tv-fg, var(--t1));
+	--fig-muted: var(--sf-c-muted);
+	--fig-surface: var(--raise);
+	--fig-border: var(--l3);
+	--fig-accent: var(--sf-c-accent);
+	--fig-success: var(--sf-c-success);
+	--fig-warning: var(--sf-c-warning);
+	--fig-error: var(--sf-c-error);
+	--fig-c1: var(--tk-keyword);
+	--fig-c2: var(--tk-string);
+	--fig-c3: var(--tk-function);
+	--fig-c4: var(--tk-type);
+	--fig-c5: var(--tk-number);
+	--fig-c6: var(--tk-variable);
 }
 .sf-md .md .mfig-body .mmd-fallback {
 	padding: 0;
@@ -404,14 +404,14 @@
 	background: none;
 	font: inherit;
 	line-height: var(--sf-lh);
-	color: var(--sf-p-mdCodeBlock, var(--t2));
+	color: var(--t2);
 }
 /* a figure's source (its Source toggle) set like the fences around it, in the figure's body room */
 .sf-md .md .mfig-src {
 	padding: 4px 12px 12px;
 	font: inherit;
 	line-height: var(--sf-lh);
-	color: var(--sf-p-mdCodeBlock, var(--t2));
+	color: var(--t2);
 	scrollbar-width: thin;
 }
 /* the tail of a streaming document is provisional */

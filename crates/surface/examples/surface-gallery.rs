@@ -1,11 +1,8 @@
 //! Headless gallery of every TSP kind: one surface document, fed to a
-//! `stencil-term` screen as real protocol bytes (open, program palette,
-//! stylesheet, blob, frame), drawn twice side by side — Tern's theme on the
-//! left, omp's default palette (`omp-palette.json`, "Use program colors") on
-//! the right — and rendered offscreen in the light and then the dark theme →
+//! `stencil-term` screen as real protocol bytes (open, stylesheet, blob,
+//! frame), and rendered offscreen in the light and then the dark theme →
 //! `target/surface-gallery-light.png` and `target/surface-gallery-dark.png`.
-//! The pointer rests on the jobs pill of the left pane, so its hover card
-//! shows too.
+//! The pointer rests on the jobs pill, so its hover card shows too.
 //!
 //! `cargo run -p stencil-surface --example surface-gallery`.
 
@@ -28,7 +25,7 @@ use stencil_ui::{
 };
 
 /// Page width in CSS px.
-const WIDTH: u32 = 1960;
+const WIDTH: u32 = 980;
 /// Device pixels per CSS px.
 const SCALE: f32 = 2.0;
 /// Terminal font size and cell (Berkeley Mono advances 0.6 em).
@@ -78,10 +75,9 @@ fn main() {
 	// A full-content capture: every block laid out, wherever it falls.
 	ui.set_lazy(false);
 	let body = ui.body();
-	// Left: Tern's theme; right: the program palette.
 	let mut views = Vec::new();
 	let mut panes = Vec::new();
-	for program_colors in [false, true] {
+	{
 		let pane = ui.create(Tag::Div);
 		ui.add_class(pane, "gal");
 		ui.append(body, pane);
@@ -96,7 +92,7 @@ fn main() {
 			dock:  host(ui, "gal-dock"),
 			layer: host(ui, "gal-layer"),
 		};
-		views.push((View::mount(ui, hosts), program_colors));
+		views.push(View::mount(ui, hosts));
 		panes.push(pane);
 	}
 	for (theme, now) in [(Theme::Light, 0.0), (Theme::Dark, 10_000.0)] {
@@ -106,12 +102,11 @@ fn main() {
 			.live()
 			.expect("the gallery surface is live");
 		let mut height = 0.0_f32;
-		for (view, program_colors) in &mut views {
+		for view in &mut views {
 			let env = Env {
 				surfaces: screen.surfaces(),
 				dark: theme == Theme::Dark,
 				reduce_motion: false,
-				program_colors: *program_colors,
 				font: FONT,
 				ui_font: FONT,
 				cell: CELL,
@@ -137,9 +132,9 @@ fn main() {
 			view.sync(&mut app.ui, surface, &env);
 			app.ui.update(now);
 			view.fit(&mut app.ui, surface, &env);
-			// The pointer rests on the left pane's jobs pill until its hover
-			// card opens ([`stencil_surface::hovercard::DELAY_MS`]).
-			if !*program_colors && let Some(pill) = element(&app.ui, "jobs", panes[0]) {
+			// The pointer rests on the jobs pill until its hover card opens
+			// ([`stencil_surface::hovercard::DELAY_MS`]).
+			if let Some(pill) = element(&app.ui, "jobs", panes[0]) {
 				let r = client_rect(&app.ui, pill);
 				Ui::handle_input(&mut app, App::ui, InputEvent::PointerMove {
 					x:       r.x + r.w / 2.0,
@@ -278,7 +273,6 @@ fn feed(screen: &mut Screen) {
 		"",
 		&json!({"id": "s1", "mode": "inline", "role": "omp.session"}).to_string(),
 	));
-	screen.feed(&apc("t", "", include_str!("omp-palette.json")));
 	screen.feed(&apc("s", "", &json!({"sf": "s1", "name": "ask", "css": ASK_CSS}).to_string()));
 	let png = picture();
 	let id = hex::encode(&sha2::Sha256::digest(&png));

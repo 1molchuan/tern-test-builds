@@ -20,7 +20,7 @@
 //! gallery with live preview, appearance, fonts, font size, line height,
 //! snapping text to pixels, contrast correction,
 //! reduce motion,
-//! interface style, program colors;
+//! interface style;
 //! [`appearance`]), Terminal (native program surfaces, the native prompt,
 //! its style and shape pickers with rendered samples ([`prompt`]) and its
 //! segment designer ([`segments`]), the built-in profile),

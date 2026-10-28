@@ -257,7 +257,7 @@ return { main = ui.node("row", { gap = "sm", wrap = true }, cards) }
 <figure class="tn-figure">
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-layout-card-tones.light.png" srcset="../figures/elements-layout-card-tones.light.png 2x" alt="Ten cards in two columns, one per tone, each ring tinted by its tone; five carry Running, Done, Failed, Pending and Canceled chips">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-layout-card-tones.dark.png" srcset="../figures/elements-layout-card-tones.dark.png 2x" alt="Ten cards in two columns, one per tone, each ring tinted by its tone; five carry Running, Done, Failed, Pending and Canceled chips">
-<figcaption>Without a program palette the fill stays <code>--sf-card-bg</code>; the tone shows in the ring.</figcaption>
+<figcaption>The fill stays <code>--sf-card-bg</code>; the tone shows in the ring.</figcaption>
 </figure>
 
 **Folding.** With `collapsible = true` the head becomes a button (`role="button"`, `tabindex="0"`,
@@ -397,7 +397,7 @@ Tone and color:
 - The ring is `rgb(from var(--tc) r g b / 16%)` (20% in dark), where `--tc` is the tone color set by
   `[data-tone]`. Untoned cards use `--sf-neutral`; `tone = "neutral"` uses the plain `--l2` hairline.
 - The fill is `--sf-card-bg`, replaced for `success`, `error`, `pending`, `user`, `info` and `neutral`/untoned cards
-  by `--sf-tint-<tone>` when the program palette defines it (see [Variables](../styles/variables.md)).
+  by `--sf-tint-<tone>` when it is defined (see [Variables](../styles/variables.md#context-fills)).
 - The body gap is `--sf-inner-gap`; the corner radius is `--r-card`; the clamp height is `--sf-clamp`, set inline
   while clamped.
 - The status chip colors from `--cc`: `--sf-muted` (pending, cancelled), `--live` (running), `--sf-ok` (done),

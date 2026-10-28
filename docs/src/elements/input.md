@@ -168,8 +168,7 @@ tern.ui.node("editor", {
 `topline` is zero-based; convert a one-based buffer line number before
 sending it. Omitting `topline` with `followCursor = false` preserves the
 existing scroll without pinning a particular line. Colors in `decor`,
-`gutter` and `virt` use the same span tokens and
-[program palette](../protocol/theme.md#program-palette) as ordinary text.
+`gutter` and `virt` use the same span tokens as ordinary text.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |

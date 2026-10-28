@@ -659,7 +659,6 @@ fn hello_is_answered_only_when_enabled_and_for_version_one() {
 			"settle",
 			"adopt",
 			"dock",
-			"program-palette",
 			"reduce-motion",
 			"aside",
 			"scroll",
@@ -1135,62 +1134,22 @@ fn mirrors_fed_blobless_output_and_relayed_blobs_match_the_screen() {
 }
 
 #[test]
-fn program_palette_colors_its_surface_and_survives_close_and_snapshot() {
+fn a_former_program_palette_is_ignored_without_an_error() {
 	let mut s = screen(20, 4, 100, crate::SURFACE_BUDGET);
-	let palette = json!({
-		"sf": "s1",
-		"dark": {"accent": "#7aa2f7", "bad": 3},
-		"light": {"accent": "#2e7de9"},
-		"name": {"dark": "tokyo-night", "light": "tokyo-day"},
-	});
+	let palette = json!({"sf": "s1", "dark": {"accent": "#7aa2f7"}, "name": {"dark": "titanium"}});
+	// Neither before its surface opens nor after.
 	s.feed(&msg("t", &palette));
-	let errors = messages(&s.take_replies());
-	assert_eq!(errors[0].1, json!({"ev": "error", "sf": "s1", "msg": "unknown surface s1"}));
 	s.feed(&msg("o", &json!({"id": "s1"})));
 	s.feed(&msg("t", &palette));
-	let surface = s.surfaces().get(key_of(&s)).expect("s1");
-	let got = surface.palette().expect("a palette");
-	assert_eq!(got.dark.get("accent").map(String::as_str), Some("#7aa2f7"));
-	assert!(!got.dark.contains_key("bad"));
-	assert_eq!(
-		(got.dark_name.as_deref(), got.light_name.as_deref()),
-		(Some("tokyo-night"), Some("tokyo-day"))
+	assert!(
+		messages(&s.take_replies())
+			.iter()
+			.all(|(_, m)| m.get("ev") != Some(&json!("error")))
 	);
-	let first = got.version;
-	// A resend replaces the palette wholesale.
-	s.feed(&msg("t", &json!({"sf": "s1", "dark": {"muted": "#565f89"}})));
-	let got = s
-		.surfaces()
-		.get(key_of(&s))
-		.and_then(crate::Surface::palette)
-		.cloned()
-		.expect("a palette");
-	assert!(got.version > first);
-	assert!(got.light.is_empty() && got.dark_name.is_none());
-	assert_eq!(got.dark.len(), 1);
-	// A closed surface keeps its colors in scrollback, and so does a copy.
-	s.feed(&msg("x", &json!({"id": "s1", "keep": true})));
-	let saved = s.save();
-	let copy = Screen::restore(&saved, Config::default()).expect("restores");
-	let copied = copy.surfaces().get(key_of(&copy)).expect("s1");
-	assert_eq!(copied.state(), SurfaceState::Closed);
-	assert_eq!(copied.palette().map(|p| &p.dark), Some(&got.dark));
-	assert_eq!(copy.save(), saved);
-	// Another surface's palette doesn't touch it.
-	s.feed(&msg("o", &json!({"id": "s2"})));
-	s.feed(&msg("t", &json!({"dark": {"accent": "#ff0000"}})));
-	let old = s
-		.surfaces()
-		.get(key_of(&s))
-		.and_then(crate::Surface::palette)
-		.expect("kept");
-	assert_eq!(old.dark.get("muted").map(String::as_str), Some("#565f89"));
 	assert!(
 		s.surfaces()
-			.live()
-			.and_then(crate::Surface::palette)
-			.is_some(),
-		"no sf: the live surface"
+			.get(key_of(&s))
+			.is_some_and(crate::Surface::is_open)
 	);
 }
 

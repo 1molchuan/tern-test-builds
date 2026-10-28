@@ -60,10 +60,7 @@
 }
 .sf-item.sel,
 .sf-list .sf-item.sel:hover {
-	background-color: var(
-		--sf-sel,
-		light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%))
-	);
+	background-color: light-dark(rgb(from var(--accent) r g b/10%), rgb(from var(--accent) r g b/16%));
 	box-shadow: inset 2px 0 0 var(--accent);
 }
 .sf-item.off {

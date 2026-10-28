@@ -253,12 +253,10 @@ common `actions` on the node.
 | Show all button | `.sf-tool-more` with `.n`, `.dot`, `.kbd` (inner, may change) |
 
 Variables: the clamp height is set inline as `--sf-clamp` on the node while
-`.clamped`. The tints read `--sf-tint-pending` and `--sf-tint-error` when the
-program defines them, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
-alpha (0.04 dark, 0.05 light). Colors follow omp's palette first:
-`--sf-p-toolTitle`, `--sf-p-toolDiffAdded`, `--sf-p-toolDiffRemoved`,
-`--sf-p-syntaxFunction`/`Keyword`/`String`/`Variable`/`Operator`, falling back to
-Tern's (see [CSS Variables](../styles/variables.md)). The spinner, bar and head
+`.clamped`. The tints read `--sf-tint-pending` and `--sf-tint-error` when
+defined, else `--live` / `--sf-bad`; `--sf-run-a` is the running tint's
+alpha (0.04 dark, 0.05 light). Colors are Tern's semantic token colors
+(see [CSS Variables](../styles/variables.md)). The spinner, bar and head
 motion stop under reduced motion and in still views (`.sf-still`).
 
 ```lua
@@ -307,7 +305,7 @@ pool: CI runners, crawlers, sync workers.
 
 | Field | Drawn as |
 | --- | --- |
-| `model` (node prop) | `.model` chip with the last `/` segment of the name; the full name as tooltip. With `thinking` (a palette token such as `thinkingLow`), a dot colored `var(--sf-p-<thinking>, var(--t4))`. |
+| `model` (node prop) | `.model` chip with the last `/` segment of the name; the full name as tooltip. With `thinking` (a token such as `thinkingLow`), a dot in that token's semantic color. |
 | `stats.tools` | `.tools`: wrench icon and the count (when above 0) |
 | `stats.requests` | `.req`: `N req` (when above 0) |
 | `stats.done` | `.done`: a small ring and `N%` (0–1, rounded), only while `running` |
@@ -356,7 +354,7 @@ ui.node("col", { gap = "xs" }, {
 <figure class="tn-figure">
 <img class="tn-light" loading="lazy" decoding="async" src="../figures/elements-work-agent.light.png" srcset="../figures/elements-work-agent.light.png 2x" alt="Five agent rows: a running runner with a pulse, model chip, tool count, 40% ring, an amber context meter, cost and timer over a line naming the bash step it runs; a done runner with a check, tokens and cost; a failed runner with an x and a flaky badge; an indented crawler counting down a retry; an idle runner with a hollow ring">
 <img class="tn-dark" loading="lazy" decoding="async" src="../figures/elements-work-agent.dark.png" srcset="../figures/elements-work-agent.dark.png 2x" alt="Five agent rows: a running runner with a pulse, model chip, tool count, 40% ring, an amber context meter, cost and timer over a line naming the bash step it runs; a done runner with a check, tokens and cost; a failed runner with an x and a flaky badge; an indented crawler counting down a retry; an idle runner with a hollow ring">
-<figcaption>The context meter turns amber at 75%. The model dot is gray here: this palette defines no <code>thinkingHigh</code>.</figcaption>
+<figcaption>The context meter turns amber at 75%.</figcaption>
 </figure>
 
 **Build it:** `tern.ui.node("agent", { … }, { …content })`.
@@ -369,7 +367,7 @@ ui.node("col", { gap = "xs" }, {
 | `task` | text | none | One-line task; ellipsized, full text as tooltip. |
 | `status` | see above | `"pending"` | Class `st-<status>`, glyph, timer mode. |
 | `model` | string | none | Model chip. |
-| `thinking` | string | none | Palette token for the model chip's dot. |
+| `thinking` | string | none | Span token for the model chip's dot. |
 | `stats` | `{ tools?, requests?, done?, context?, contextLabel?, tokens?, cost?, age?, took? }` | none | The stats above. Without `stats` there is no timer. |
 | `tool` | `{ name, intent?, age? }` | none | The tool running now (line 2, `running` only). |
 | `retry` | `{ attempt?, max?, delay?, age?, error? }` | none | Retry countdown on line 2 (wins over `tool`); `attempt`/`max` default to 1. |
@@ -826,8 +824,7 @@ plugin block's `event`.
 
 Variables: `--tv-aside` (sheet width), `--sf-zoom`, `--pf-room` (set inline on an
 open menu: its width budget, so long options wrap inside the row), and the kit's
-`--accent`, `--accent-ink`, `--accent-fill`, which follow the program's accent
-under "Use program colors" (`.sf-pal`). The page sets its own height to its host.
+`--accent`, `--accent-ink`, `--accent-fill`. The page sets its own height to its host.
 
 ```lua
 local ui = tern.ui

@@ -150,8 +150,6 @@ pub struct Cx {
 	pub dark:              bool,
 	/// Reduce Motion.
 	pub reduce_motion:     bool,
-	/// Surfaces take the program's palette.
-	pub program_colors:    bool,
 	/// Markdown headings scale by level (else annotated).
 	pub sized_headings:    bool,
 	/// Diffs without a program `mode` go side by side when wide.
@@ -193,7 +191,6 @@ impl Cx {
 		Self {
 			dark: env.dark,
 			reduce_motion: env.reduce_motion,
-			program_colors: app.session.settings.program_colors,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
@@ -397,7 +394,6 @@ fn env<'a>(
 		surfaces,
 		dark: cx.dark,
 		reduce_motion: cx.reduce_motion,
-		program_colors: cx.program_colors,
 		font: cx.font,
 		ui_font: cx.ui_font,
 		cell,
@@ -1015,7 +1011,11 @@ pub fn plan<A: stencil_ui::HasUi>(
 	let _span = tracing::trace_span!("pane_plan").entered();
 	views.reserve(ui, grid, term, cx);
 	let size = (term.screen().cols(), term.screen().rows());
-	let fit = if live { grid.fit(ui, term) } else { Fit::default() };
+	let fit = if live {
+		grid.fit(ui, term)
+	} else {
+		Fit::default()
+	};
 	Planned { size, fit }
 }
 
