@@ -810,25 +810,26 @@ fn pane_drop(app: &mut Tern, pane: u64, body: NodeId, ev: &mut Event) {
 		return;
 	}
 	let (host, paths) = dropped(app, ev);
+	let edge = pane_edge(app, pane, body, ev);
 	let Some(p) = app.session.pane(pane) else {
 		return;
 	};
-	// Relative paths read from the pane's directory, as its shell would
-	// read them typed.
-	let files: Vec<PathBuf> = paths.iter().map(|path| p.cwd.join(path)).collect();
 	let editor = p.file().is_some();
-	if let Some(dir) = pane_edge(app, pane, body, ev)
-		&& open_files(app, host, &files, |last| Where::Split(last.unwrap_or(pane), dir))
-	{
-		keys_to_pane(app);
-		return;
+	// An edge splits; an editor block's center shows the first file itself.
+	let opens = edge
+		.map(|dir| Where::Split(pane, dir))
+		.or(editor.then_some(Where::Replace(pane)));
+	if let Some(first) = opens {
+		// Relative paths read from the pane's directory, as its shell would
+		// read them typed.
+		let files: Vec<PathBuf> = paths.iter().map(|path| p.cwd.join(path)).collect();
+		let dir = edge.unwrap_or(Dir::Right);
+		if open_files(app, host, &files, |last| last.map_or(first, |l| Where::Split(l, dir))) {
+			keys_to_pane(app);
+			return;
+		}
 	}
 	if editor {
-		let how =
-			|last: Option<u64>| last.map_or(Where::Replace(pane), |l| Where::Split(l, Dir::Right));
-		if open_files(app, host, &files, how) {
-			keys_to_pane(app);
-		}
 		return;
 	}
 	let Some(first) = paths.first() else { return };
