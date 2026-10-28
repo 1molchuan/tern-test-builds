@@ -21,6 +21,12 @@
 //! the old side, stream 1 the new, restarting at every hunk); spans are kept
 //! per line, so switching modes repaints without re-highlighting.
 //!
+//! A new `text` or `hunks` (a diff streaming in) redraws only what changed:
+//! each side's lines the old and new diff share (their common head and tail,
+//! by text) keep their spans and cells, renumbered and re-emphasized in
+//! place, and the rows drawing only such lines stay ([`DiffState::renew`]),
+//! so a streamed line restyles and lays out its own row, not the whole diff.
+//!
 //! DOM: `div.sf-diff[.split] > div.sf-diff-body > rows`. Rows: `div.sf-dsep`
 //! (between hunks: `⋯ N unchanged lines`, then `span.fn` with the enclosing
 //! function the `@@` header names) and, unified,
@@ -34,6 +40,7 @@
 
 use std::{ops::Range, rc::Rc};
 
+use rustc_hash::FxHashMap;
 use serde_json::Value;
 use stencil_kit::highlight::{Grammar, Spans};
 use stencil_term::Node;
@@ -297,8 +304,47 @@ struct SideLine {
 	emph:  Vec<Range<usize>>,
 	/// Highlighted spans, once landed.
 	spans: Option<Spans>,
-	/// The element showing it (`span.sf-dt`), when drawn.
-	el:    Option<NodeId>,
+	/// The cells showing it, when drawn.
+	cells: Option<Cells>,
+}
+
+/// A drawn line's number and text elements.
+#[derive(Clone, Copy)]
+struct Cells {
+	/// `span.sf-dg`.
+	num:  NodeId,
+	/// `span.sf-dt`.
+	text: NodeId,
+}
+
+/// Where each of `old`'s lines is in `new`: the lines of their longest
+/// common head and tail (by text; a streamed change edits one stretch),
+/// `None` for those between.
+fn carried(old: &[SideLine], new: &[SideLine]) -> Vec<Option<usize>> {
+	let head = old
+		.iter()
+		.zip(new)
+		.take_while(|(a, b)| a.text == b.text)
+		.count();
+	let room = old.len().min(new.len()) - head;
+	let tail = old
+		.iter()
+		.rev()
+		.zip(new.iter().rev())
+		.take(room)
+		.take_while(|(a, b)| a.text == b.text)
+		.count();
+	(0..old.len())
+		.map(|i| {
+			if i < head {
+				Some(i)
+			} else if i >= old.len() - tail {
+				Some(i + new.len() - old.len())
+			} else {
+				None
+			}
+		})
+		.collect()
 }
 
 /// A diff row, by side-line index.
@@ -338,7 +384,7 @@ impl Model {
 			num,
 			emph: Vec::new(),
 			spans: None,
-			el: None,
+			cells: None,
 		});
 		self.sides[side].len() - 1
 	}
@@ -465,8 +511,86 @@ struct DiffState {
 	/// A row's estimated height (CSS px: one line) for lazy group
 	/// estimates, kept for redraws from [`fit`].
 	line:    f32,
-	/// The rows must be redrawn (new model or lost spans).
+	/// The rows must be drawn again ([`draw`]): a new model, a new layout or
+	/// rows discarded.
 	stale:   bool,
+	/// The rows drawn, in order: what each shows (in the model's line
+	/// indices) and its element.
+	rows:    Vec<(Line, NodeId)>,
+	/// The lazy row groups drawn, in order (none when ungrouped).
+	groups:  Vec<NodeId>,
+}
+
+impl DiffState {
+	/// Takes `model` for the drawn one ([`Self::model`]): each side's lines
+	/// both share ([`carried`]) keep their spans and cells (their number and
+	/// emphasis repainted where those changed), and the rows drawing only such
+	/// lines are kept for [`draw`] in the new model's indices; the others are
+	/// removed.
+	fn renew<A: 'static>(&mut self, ui: &mut Ui<A>, model: Model) {
+		let old = std::mem::replace(&mut self.model, model);
+		let new = &mut self.model;
+		let maps = [0, 1].map(|side| carried(&old.sides[side], &new.sides[side]));
+		for (side, lines) in old.sides.into_iter().enumerate() {
+			for (line, &at) in lines.into_iter().zip(&maps[side]) {
+				let Some(n) = at else {
+					continue;
+				};
+				let to = &mut new.sides[side][n];
+				to.spans = line.spans;
+				let Some(cells) = line.cells else {
+					continue;
+				};
+				if to.num != line.num {
+					ui.set_text(cells.num, &to.num.to_string());
+				}
+				if to.emph != line.emph {
+					code::paint_line(ui, cells.text, &to.text, to.spans.as_ref(), &to.emph);
+				}
+				to.cells = Some(cells);
+			}
+		}
+		let map = |side: usize, i: usize| maps[side][i];
+		for (line, el) in std::mem::take(&mut self.rows) {
+			let moved = match line {
+				Line::Empty => Some(line),
+				Line::Sep(k) => {
+					let same = new.gaps.get(k) == old.gaps.get(k) && new.heads.get(k) == old.heads.get(k);
+					same.then_some(line)
+				},
+				Line::One(class, side, i) => map(side, i).map(|n| Line::One(class, side, n)),
+				Line::Pair(change, o, n) => match (o.map(|o| map(0, o)), n.map(|n| map(1, n))) {
+					(Some(None), _) | (_, Some(None)) => None,
+					(o, n) => Some(Line::Pair(change, o.flatten(), n.flatten())),
+				},
+			};
+			if let Some(line) = moved {
+				self.rows.push((line, el));
+				continue;
+			}
+			// Lines it drew that carried over point into it: it goes.
+			for (side, i) in line.lines().into_iter().flatten() {
+				if let Some(n) = map(side, i) {
+					new.sides[side][n].cells = None;
+				}
+			}
+			ui.remove(el);
+		}
+	}
+
+	/// Removes every drawn row: the next [`draw`] builds them all, for what
+	/// changed every row's look (the tab width, the grammar).
+	fn discard<A: 'static>(&mut self, ui: &mut Ui<A>) {
+		if let Some(dom) = self.dom {
+			ui.clear_children(dom.body);
+		}
+		self.rows.clear();
+		self.groups.clear();
+		for l in self.model.sides.iter_mut().flatten() {
+			l.cells = None;
+		}
+		self.stale = true;
+	}
 }
 
 impl Lit for DiffState {
@@ -487,8 +611,8 @@ impl Lit for DiffState {
 			return;
 		}
 		l.spans = Some(spans);
-		if let Some(el) = l.el {
-			code::paint_line(ui, el, &l.text, l.spans.as_ref(), &l.emph);
+		if let Some(cells) = l.cells {
+			code::paint_line(ui, cells.text, &l.text, l.spans.as_ref(), &l.emph);
 		}
 	}
 }
@@ -508,14 +632,14 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Dom {
 }
 
 /// Draws a line's number, marker and text into `row`, tab stops every `tab`
-/// columns; returns the text element.
+/// columns; returns the number and text elements.
 fn cells<A: 'static>(
 	ui: &mut Ui<A>,
 	row: NodeId,
 	marker: &str,
 	line: &SideLine,
 	tab: usize,
-) -> NodeId {
+) -> Cells {
 	let g = el(ui, row, Tag::Span, "sf-dg");
 	ui.set_attr(g, "aria-hidden", "true");
 	ui.append_text(g, &line.num.to_string());
@@ -534,7 +658,7 @@ fn cells<A: 'static>(
 			.var("--ind", &format!("calc({width} * var(--sf-cw))"))
 			.var("--ind-unit", &format!("calc({unit} * var(--sf-cw))"));
 	}
-	t
+	Cells { num: g, text: t }
 }
 
 /// The leading whitespace of `text` in cells (a tab advances to the next
@@ -564,8 +688,9 @@ fn indent(text: &str, tab: usize) -> Option<(usize, usize)> {
 
 /// The fold row between two hunks: `⋯ N unchanged lines` (just `⋯` when the
 /// gap is unknown or empty), and the enclosing function on the right.
-fn sep<A: 'static>(ui: &mut Ui<A>, parent: NodeId, gap: usize, head: &str) {
-	let row = el(ui, parent, Tag::Div, "sf-dsep");
+fn sep<A: 'static>(ui: &mut Ui<A>, gap: usize, head: &str) -> NodeId {
+	let row = ui.create(Tag::Div);
+	ui.add_class(row, "sf-dsep");
 	ui.set_attr(row, "aria-hidden", "true");
 	let label = match gap {
 		0 => String::from("⋯"),
@@ -577,6 +702,7 @@ fn sep<A: 'static>(ui: &mut Ui<A>, parent: NodeId, gap: usize, head: &str) {
 		let f = el(ui, row, Tag::Span, "fn");
 		ui.append_text(f, head);
 	}
+	row
 }
 
 /// One side of a split row: `(side, line)` or the hatched empty side.
@@ -596,8 +722,8 @@ fn half<A: 'static>(
 		return;
 	};
 	ui.add_class(h, class);
-	let t = cells(ui, h, marker(class), &model.sides[side][i], tab);
-	model.sides[side][i].el = Some(t);
+	let c = cells(ui, h, marker(class), &model.sides[side][i], tab);
+	model.sides[side][i].cells = Some(c);
 }
 
 /// The marker cell of a line of class `class` (`add`, `del`, `ctx`).
@@ -610,8 +736,10 @@ fn marker(class: &str) -> &'static str {
 }
 
 /// One DOM row of a layout.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Line {
+	/// "No changes", for a diff without rows.
+	Empty,
 	/// Hunk `n`'s fold row.
 	Sep(usize),
 	/// Unified: line `.2` of side `.1`, class `.0` (`ctx`, `del`, `add`).
@@ -619,6 +747,17 @@ enum Line {
 	/// Split: the old and new halves (`None`: the blank side), a change
 	/// (`del` | `add`) or context.
 	Pair(bool, Option<usize>, Option<usize>),
+}
+
+impl Line {
+	/// The `(side, index)` of the lines the row draws.
+	fn lines(self) -> [Option<(usize, usize)>; 2] {
+		match self {
+			Self::Empty | Self::Sep(_) => [None, None],
+			Self::One(_, side, i) => [Some((side, i)), None],
+			Self::Pair(_, o, n) => [o.map(|o| (0, o)), n.map(|n| (1, n))],
+		}
+	}
 }
 
 /// The DOM rows of `rows` in the unified or split layout, in order: split
@@ -661,29 +800,81 @@ fn lines(rows: &[Row], split: bool) -> Vec<Line> {
 	out
 }
 
-/// Redraws every row in the unified or split layout: more than [`GROUP`]
-/// rows go in lazy `div.sf-dgrp` groups of [`GROUP`] (see the module docs).
+/// Builds the row drawing `line` (detached: [`draw`] places it), recording
+/// its cells on the lines it draws.
+fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, tab: usize) -> NodeId {
+	let row = |ui: &mut Ui<A>, class: &str| {
+		let r = ui.create(Tag::Div);
+		ui.add_class(r, class);
+		r
+	};
+	match line {
+		Line::Empty => {
+			let r = row(ui, "sf-diff-empty");
+			ui.append_text(r, "No changes");
+			r
+		},
+		Line::Sep(h) => sep(ui, m.gaps[h], &m.heads[h]),
+		Line::One(class, side, i) => {
+			let r = row(ui, "sf-dl");
+			ui.add_class(r, class);
+			let c = cells(ui, r, marker(class), &m.sides[side][i], tab);
+			m.sides[side][i].cells = Some(c);
+			r
+		},
+		Line::Pair(change, o, n) => {
+			let (old, new) = if change {
+				("del", "add")
+			} else {
+				("ctx", "ctx")
+			};
+			let r = row(ui, "sf-dr");
+			half(ui, r, m, o.map(|o| (0, o)), old, tab);
+			half(ui, r, m, n.map(|n| (1, n)), new, tab);
+			r
+		},
+	}
+}
+
+/// Draws the rows of the unified or split layout: rows still showing what
+/// they should ([`DiffState::renew`]) stay, the rest are built, and more
+/// than [`GROUP`] rows go in lazy `div.sf-dgrp` groups of [`GROUP`] (see the
+/// module docs), moving only the rows a change shifted across a group's
+/// edge.
 fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
-	ui.clear_children(dom.body);
 	let (tab, line) = (s.tab, s.line);
 	let m = &mut s.model;
-	for side in &mut m.sides {
-		for l in side.iter_mut() {
-			l.el = None;
+	let mut wanted = lines(&m.rows, split);
+	if wanted.is_empty() {
+		wanted.push(Line::Empty);
+	}
+	let mut kept: FxHashMap<Line, NodeId> = std::mem::take(&mut s.rows).into_iter().collect();
+	let reused: Vec<Option<NodeId>> = wanted.iter().map(|l| kept.remove(l)).collect();
+	// Gone before any row is built: a line a new row draws may have been
+	// drawn by one of these.
+	for (gone, el) in kept {
+		for (side, i) in gone.lines().into_iter().flatten() {
+			m.sides[side][i].cells = None;
 		}
+		ui.remove(el);
 	}
-	if m.rows.is_empty() {
-		let empty = el(ui, dom.body, Tag::Div, "sf-diff-empty");
-		ui.append_text(empty, "No changes");
-	}
-	let drawn = lines(&m.rows, split);
-	let grouped = drawn.len() > GROUP;
-	let mut parent = dom.body;
-	for (k, &row) in drawn.iter().enumerate() {
-		if grouped && k % GROUP == 0 {
+	let els: Vec<NodeId> = wanted
+		.iter()
+		.zip(reused)
+		.map(|(&l, el)| el.unwrap_or_else(|| build_row(ui, m, l, tab)))
+		.collect();
+	if wanted.len() > GROUP {
+		let mut groups = Vec::with_capacity(wanted.len().div_ceil(GROUP));
+		for (k, (rows, els)) in wanted.chunks(GROUP).zip(els.chunks(GROUP)).enumerate() {
+			let group = s.groups.get(k).copied().unwrap_or_else(|| {
+				let g = ui.create(Tag::Div);
+				ui.add_class(g, "sf-dgrp");
+				ui.style(g).set(Property::ContentVisibility, Keyword::Auto);
+				g
+			});
 			// Stands in at one line per row (a fold row with its margins)
 			// until laid out; then at its measured height.
-			let px: f32 = drawn[k..drawn.len().min(k + GROUP)]
+			let px: f32 = rows
 				.iter()
 				.map(|r| {
 					if matches!(r, Line::Sep(_)) {
@@ -693,31 +884,24 @@ fn draw<A: 'static>(ui: &mut Ui<A>, s: &mut DiffState, dom: Dom, split: bool) {
 					}
 				})
 				.sum();
-			parent = el(ui, dom.body, Tag::Div, "sf-dgrp");
-			ui.style(parent)
-				.set(Property::ContentVisibility, Keyword::Auto)
+			ui.style(group)
 				.text(Property::ContainIntrinsicHeight, &format!("auto {px}px"));
+			code::place(ui, group, els);
+			groups.push(group);
 		}
-		match row {
-			Line::Sep(h) => sep(ui, parent, m.gaps[h], &m.heads[h]),
-			Line::One(class, side, i) => {
-				let r = el(ui, parent, Tag::Div, "sf-dl");
-				ui.add_class(r, class);
-				let t = cells(ui, r, marker(class), &m.sides[side][i], tab);
-				m.sides[side][i].el = Some(t);
-			},
-			Line::Pair(change, o, n) => {
-				let (old, new) = if change {
-					("del", "add")
-				} else {
-					("ctx", "ctx")
-				};
-				let r = el(ui, parent, Tag::Div, "sf-dr");
-				half(ui, r, m, o.map(|o| (0, o)), old, tab);
-				half(ui, r, m, n.map(|n| (1, n)), new, tab);
-			},
+		// Emptied: their rows moved to the groups before them or went.
+		for &g in s.groups.get(groups.len()..).unwrap_or_default() {
+			ui.remove(g);
+		}
+		code::place(ui, dom.body, &groups);
+		s.groups = groups;
+	} else {
+		code::place(ui, dom.body, &els);
+		for g in s.groups.drain(..) {
+			ui.remove(g);
 		}
 	}
+	s.rows = wanted.into_iter().zip(els).collect();
 	s.split = Some(split);
 	s.stale = false;
 }
@@ -786,7 +970,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 				(patch.path, patch.hunks)
 			},
 		};
-		s.model = Model::of(&hunks);
+		s.renew(ui, Model::of(&hunks));
 		s.parsed = parsed;
 		s.source = source;
 		s.stale = true;
@@ -794,7 +978,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let tab = usize::from(cx.env.tab_width.max(1));
 	if s.tab != tab {
 		s.tab = tab;
-		s.stale = true;
+		s.discard(ui);
 	}
 	s.line = cx.st.css(cx.st.line);
 	// The path only picks the grammar: the enclosing card's head names it.
@@ -811,12 +995,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let mut started = None;
 	if changed || grammar != s.grammar {
 		s.hl = None;
-		if !changed {
-			// Same lines, another grammar: their spans are stale.
+		if grammar != s.grammar {
+			// Another grammar: the spans carried and the rows showing them are
+			// stale.
 			for l in s.model.sides.iter_mut().flatten() {
 				l.spans = None;
 			}
-			s.stale = true;
+			s.discard(ui);
 		}
 		// Scrolled back in, or shown again: the spans a block of these lines
 		// left as it unmounted.

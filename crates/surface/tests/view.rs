@@ -6858,34 +6858,42 @@ fn zz_measure_streaming_diff() {
 		for i in 0..n {
 			lines.push(format!("+\tlet new{i} = compute({i}, \"new\");"));
 		}
+		for i in 0..20 {
+			lines.push(format!(" fn tail{i}() {{ let a = {i}; }}"));
+		}
 		json!([{"oldStart": 1, "newStart": 1, "lines": lines}])
 	};
-	let mut pane = Pane::new();
-	pane.clip(900.0);
-	pane.main(&[json!({"id": "d", "k": "diff", "p": {"lang": "rust", "hunks": hunks(255)}})]);
-	pane.sync();
-	stencil_kit::highlight::settle();
-	pane.app.ui.update(pane.now);
-	stencil_ui::run_callbacks(&mut pane.app);
-	pane.sync();
-	for n in 256..262 {
-		let _ = std::mem::take(&mut pane.app.ui.flush_times);
-		let t0 = std::time::Instant::now();
-		pane.frame(json!([["set", "d", {"hunks": hunks(n)}]]));
+	for (start, clip) in [(255, 900.0), (3, 2000.0)] {
+		let mut pane = Pane::new();
+		pane.clip(clip);
+		pane.main(&[json!({"id": "d", "k": "diff", "p": {"lang": "rust", "hunks": hunks(start)}})]);
 		pane.sync();
-		let sync_ms = t0.elapsed().as_secs_f64() * 1000.0;
-		let a = std::mem::take(&mut pane.app.ui.flush_times);
-		let t1 = std::time::Instant::now();
 		stencil_kit::highlight::settle();
-		pane.now += 16.0;
 		pane.app.ui.update(pane.now);
 		stencil_ui::run_callbacks(&mut pane.app);
-		pane.app.ui.flush();
-		let land_ms = t1.elapsed().as_secs_f64() * 1000.0;
-		let b = std::mem::take(&mut pane.app.ui.flush_times);
-		println!(
-			"n={n} sync {sync_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} | land {land_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} | nodes {}",
-			a.restyled, a.laid_out, a.style_ms, a.layout_ms, b.restyled, b.laid_out, b.style_ms, b.layout_ms, pane.app.ui.nodes.len()
-		);
+		pane.sync();
+		for n in start + 1..start + 5 {
+			let _ = std::mem::take(&mut pane.app.ui.flush_times);
+			let t0 = std::time::Instant::now();
+			pane.frame(json!([["set", "d", {"hunks": hunks(n)}]]));
+			pane.sync();
+			let sync_ms = t0.elapsed().as_secs_f64() * 1000.0;
+			let a = std::mem::take(&mut pane.app.ui.flush_times);
+			let kw = with_class(&pane, "tk-keyword").len();
+			let t1 = std::time::Instant::now();
+			stencil_kit::highlight::settle();
+			let settle_ms = t1.elapsed().as_secs_f64() * 1000.0;
+			let t2 = std::time::Instant::now();
+			pane.now += 16.0;
+			pane.app.ui.update(pane.now);
+			stencil_ui::run_callbacks(&mut pane.app);
+			pane.app.ui.flush();
+			let land_ms = t2.elapsed().as_secs_f64() * 1000.0;
+			let b = std::mem::take(&mut pane.app.ui.flush_times);
+			println!(
+				"n={n} sync {sync_ms:.2}ms restyled {} laid {} style {:.2} layout {:.2} kw {kw} | settle {settle_ms:.2} land {land_ms:.2}ms restyled {} laid {} kw {} | nodes {}",
+				a.restyled, a.laid_out, a.style_ms, a.layout_ms, b.restyled, b.laid_out, with_class(&pane, "tk-keyword").len(), pane.app.ui.nodes.len()
+			);
+		}
 	}
 }
