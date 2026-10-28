@@ -888,6 +888,17 @@ pub fn advanced(app: &mut Tern) {
 		);
 	}
 
+	if let Some(dir) = crate::themes::folder() {
+		value(
+			app,
+			sec,
+			"Themes folder",
+			"Theme files in omp's JSON format here join the built-in ones and change as you edit \
+			 them. Make the folder if it is missing.",
+			&dir.display().to_string(),
+		);
+	}
+
 	if let Some(source) = crate::themes::Source::find() {
 		let profile = source
 			.profile

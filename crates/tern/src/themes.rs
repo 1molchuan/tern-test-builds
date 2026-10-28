@@ -1,16 +1,19 @@
 //! Tern's themes are omp's.
 //!
 //! The built-in ones are vendored in `themes/omp.json` (`just
-//! tern-omp-themes` re-syncs them from the pi checkout), the user's own come
-//! from omp's `themes/` directory. Like omp, each theme is one appearance,
-//! and a dark and a light theme are chosen
-//! separately: Tern's own choice when the user made one in Tern, else the
-//! one omp shows, else omp's defaults ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
+//! tern-omp-themes` re-syncs them from the pi checkout). The user's own are
+//! files in omp's format in Tern's theme folder ([`folder`]) and in omp's
+//! `themes/` directory; a built-in's name stays the built-in's, and Tern's
+//! folder beats omp's. Like omp, each theme is one appearance, and a dark
+//! and a light theme are chosen separately: Tern's own choice when the user
+//! made one in Tern, else the one omp shows, else omp's defaults
+//! ([`DEFAULT_DARK`], [`DEFAULT_LIGHT`]).
 //!
 //! omp's directory is the one omp itself would use ([`Source::find`]: its
-//! profile and agent directory environment). What omp shows follows it
-//! live: a worker watches `config.yml` and `themes/*.json` there
-//! ([`Themes::watch`], [`Themes::poll`]).
+//! profile and agent directory environment). The catalog and what omp shows
+//! follow both folders live: a worker watches Tern's `themes/*.json`, and
+//! `config.yml` and `themes/*.json` in omp's directory ([`Themes::watch`],
+//! [`Themes::poll`]).
 //!
 //! An omp theme names text tokens (`accent`, `border*`, `success`, `error`,
 //! `warning`, `muted`, `dim`, `syntax*`, `thinking*`, …) and export surfaces
@@ -62,7 +65,7 @@ const BUNDLE: &str = include_str!("../themes/omp.json");
 /// (`MAIN_CONFIG_FILENAMES`).
 const CONFIGS: [&str; 2] = ["config.yml", "config.yaml"];
 
-/// How often the worker looks at omp's files.
+/// How often the worker looks at the theme files.
 const WATCH: Duration = Duration::from_millis(400);
 
 /// One theme, every color resolved.
@@ -137,6 +140,29 @@ pub struct Theme {
 	pub variant: Variant,
 	/// The file of a user theme; `None` for a built-in one.
 	pub path:    Option<PathBuf>,
+}
+
+/// Tern's own theme folder, `themes/` beside `settings.json`; `None`
+/// without a configuration directory.
+pub fn folder() -> Option<PathBuf> {
+	crate::settings::config_dir().map(|dir| dir.join("themes"))
+}
+
+/// Where the user's themes and omp's choice are read from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Dirs {
+	/// Tern's own theme folder ([`folder`]).
+	pub tern: Option<PathBuf>,
+	/// omp's configuration: its `config.yml` and `themes/`.
+	pub omp:  Option<Source>,
+}
+
+impl Dirs {
+	/// The folders whose `*.json` files are themes, Tern's first.
+	fn themes(&self) -> impl Iterator<Item = PathBuf> {
+		let omp = self.omp.as_ref().map(|s| s.dir.join("themes"));
+		self.tern.clone().into_iter().chain(omp)
+	}
 }
 
 /// The dark and light theme names omp chooses.
@@ -239,11 +265,13 @@ pub struct Themes {
 	list:       Vec<Theme>,
 	/// What omp shows: `config.yml`'s choice when last read.
 	omp:        Choice,
-	/// Where omp's configuration is read from; `None`: built-ins only.
-	source:     Option<Source>,
-	/// omp's files as last read, where the worker starts comparing.
+	/// Where user themes and omp's choice are read from; neither: built-ins
+	/// only.
+	dirs:       Dirs,
+	/// The theme and settings files as last read, where the worker starts
+	/// comparing.
 	stamp:      Stamp,
-	/// Raised by the worker when omp's files changed; `None` until it runs.
+	/// Raised by the worker when the files changed; `None` until it runs.
 	changed:    Option<Arc<AtomicBool>>,
 	/// Counts changes to the catalog or omp's choice while Tern runs.
 	generation: u64,
@@ -256,31 +284,25 @@ impl Themes {
 		Self {
 			list:       BUILTIN.clone(),
 			omp:        Choice::default(),
-			source:     None,
+			dirs:       Dirs::default(),
 			stamp:      Stamp::new(),
 			changed:    None,
 			generation: 0,
 		}
 	}
 
-	/// The built-in themes, the user's from omp's `themes/` directory, and
-	/// omp's choice from its `config.yml` ([`Source::find`]).
+	/// The built-in themes, the user's from Tern's theme folder ([`folder`])
+	/// and omp's `themes/` directory, and omp's choice from its `config.yml`
+	/// ([`Source::find`]).
 	pub fn load() -> Self {
-		Source::find().map_or_else(Self::builtin, Self::load_from)
+		Self::load_from(Dirs { tern: folder(), omp: Source::find() })
 	}
 
-	/// [`Self::load`] from `source`.
-	pub fn load_from(source: Source) -> Self {
-		let stamp = stamp(&source.dir);
-		let (list, config) = read(&source.dir);
-		Self {
-			list,
-			omp: config.unwrap_or_default(),
-			source: Some(source),
-			stamp,
-			changed: None,
-			generation: 0,
-		}
+	/// [`Self::load`] from `dirs`.
+	pub fn load_from(dirs: Dirs) -> Self {
+		let stamp = stamp(&dirs);
+		let (list, config) = read(&dirs);
+		Self { list, omp: config.unwrap_or_default(), dirs, stamp, changed: None, generation: 0 }
 	}
 
 	/// Counts changes to the catalog (its indices may have moved) or
@@ -292,50 +314,45 @@ impl Themes {
 	/// Where omp's configuration is read from (`None`: nowhere, built-ins
 	/// only).
 	pub const fn source(&self) -> Option<&Source> {
-		self.source.as_ref()
+		self.dirs.omp.as_ref()
 	}
 
-	/// Starts the worker watching omp's `config.yml` and `themes/*.json`
-	/// (once, and only with a [`Source`]); `wake` wakes the window after a
-	/// change, which [`Self::poll`] then reads. A change counts once the
-	/// files have been still for one look, so a half-written file is not
-	/// read.
+	/// Starts the worker watching Tern's `themes/*.json`, and omp's
+	/// `config.yml` and `themes/*.json` (once, and only with a folder to
+	/// watch); `wake` wakes the window after a change, which [`Self::poll`]
+	/// then reads. A change counts once the files have been still for one
+	/// look, so a half-written file is not read.
 	pub fn watch(&mut self, wake: Wake) {
-		let Some(source) = &self.source else {
-			return;
-		};
-		if self.changed.is_some() {
+		if self.dirs == Dirs::default() || self.changed.is_some() {
 			return;
 		}
-		let (dir, mut last) = (source.dir.clone(), self.stamp.clone());
+		let (dirs, mut last) = (self.dirs.clone(), self.stamp.clone());
 		let changed = Arc::new(AtomicBool::new(false));
 		let flag = Arc::clone(&changed);
-		let spawned =
-			stencil_thread::Builder::new("tern-omp-themes", stencil_thread::Qos::Background).spawn(
-				move || {
-					let mut moving = false;
-					// Until the catalog goes.
-					while Arc::strong_count(&flag) > 1 {
-						std::thread::sleep(WATCH);
-						let now = stamp(&dir);
-						if now != last {
-							last = now;
-							moving = true;
-						} else if std::mem::take(&mut moving) {
-							flag.store(true, Ordering::Relaxed);
-							wake.wake();
-						}
+		let spawned = stencil_thread::Builder::new("tern-themes", stencil_thread::Qos::Background)
+			.spawn(move || {
+				let mut moving = false;
+				// Until the catalog goes.
+				while Arc::strong_count(&flag) > 1 {
+					std::thread::sleep(WATCH);
+					let now = stamp(&dirs);
+					if now != last {
+						last = now;
+						moving = true;
+					} else if std::mem::take(&mut moving) {
+						flag.store(true, Ordering::Relaxed);
+						wake.wake();
 					}
-				},
-			);
+				}
+			});
 		match spawned {
 			Ok(_) => self.changed = Some(changed),
 			Err(error) => tracing::error!(error = %error, "cannot start theme watcher"),
 		}
 	}
 
-	/// Reads omp's files again when the worker saw them change; true when
-	/// the catalog or omp's choice changed.
+	/// Reads the theme and settings files again when the worker saw them
+	/// change; true when the catalog or omp's choice changed.
 	pub fn poll(&mut self) -> bool {
 		if !self
 			.changed
@@ -344,17 +361,14 @@ impl Themes {
 		{
 			return false;
 		}
-		let Some(dir) = self.source.as_ref().map(|s| s.dir.clone()) else {
-			return false;
-		};
-		self.reload(&dir)
+		self.reload()
 	}
 
-	/// Reads the catalog from `dir` again and takes `config.yml`'s choice
-	/// (an unparsable file chooses nothing new).
-	fn reload(&mut self, dir: &Path) -> bool {
-		self.stamp = stamp(dir);
-		let (list, config) = read(dir);
+	/// Reads the catalog again and takes `config.yml`'s choice (an
+	/// unparsable file chooses nothing new).
+	fn reload(&mut self) -> bool {
+		self.stamp = stamp(&self.dirs);
+		let (list, config) = read(&self.dirs);
 		let mut changed = list != self.list;
 		self.list = list;
 		if let Some(config) = config
@@ -414,15 +428,17 @@ impl<'a> IntoIterator for &'a Themes {
 	}
 }
 
-/// The built-in themes plus the user's from agent directory `dir`'s
-/// `themes/`, and the choice of its settings file: `None` when that is
-/// present but unparsable, default when absent. User themes that share a
-/// built-in's name are skipped, as omp does; unreadable ones are left out.
-fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
-	let _span = tracing::debug_span!("themes_load", path = %dir.display()).entered();
+/// The built-in themes plus the user's from `dirs`, and the choice of omp's
+/// settings file: `None` when that is present but unparsable, default when
+/// absent. A user theme that shares a built-in's name is skipped, as omp
+/// does, and so is one of omp's that shares a name with one of Tern's;
+/// unreadable ones are left out.
+fn read(dirs: &Dirs) -> (Vec<Theme>, Option<Choice>) {
+	let _span = tracing::debug_span!("themes_load", dirs = ?dirs).entered();
 	let mut list = BUILTIN.clone();
-	let files = std::fs::read_dir(dir.join("themes"))
-		.into_iter()
+	let files = dirs
+		.themes()
+		.flat_map(std::fs::read_dir)
 		.flatten()
 		.flatten();
 	for path in files.map(|e| e.path()) {
@@ -461,25 +477,30 @@ fn read(dir: &Path) -> (Vec<Theme>, Option<Choice>) {
 		list.push(Theme { name: name.to_owned(), dark, variant, path: Some(path) });
 	}
 	list.sort_by(|a, b| a.name.cmp(&b.name));
-	let config = CONFIGS
+	let config = dirs
+		.omp
 		.iter()
-		.find_map(|name| std::fs::read_to_string(dir.join(name)).ok())
+		.flat_map(|source| CONFIGS.iter().map(|name| source.dir.join(name)))
+		.find_map(|path| std::fs::read_to_string(path).ok())
 		.map_or_else(|| Some(Choice::default()), |text| choice(&text, &list));
 	(list, config)
 }
 
-/// omp's files under agent directory `dir` as they are now: its settings
-/// files and `themes/*.json`.
-fn stamp(dir: &Path) -> Stamp {
-	let themes = std::fs::read_dir(dir.join("themes"))
-		.into_iter()
+/// The files under `dirs` as they are now: omp's settings files and every
+/// theme folder's `*.json`.
+fn stamp(dirs: &Dirs) -> Stamp {
+	let themes = dirs
+		.themes()
+		.flat_map(std::fs::read_dir)
 		.flatten()
 		.flatten()
 		.map(|e| e.path())
 		.filter(|p| p.extension().is_some_and(|e| e == "json"));
-	let mut files: Stamp = CONFIGS
+	let configs = dirs
+		.omp
 		.iter()
-		.map(|name| dir.join(name))
+		.flat_map(|source| CONFIGS.iter().map(|name| source.dir.join(name)));
+	let mut files: Stamp = configs
 		.chain(themes)
 		.map(|path| {
 			let meta = std::fs::metadata(&path).ok();
@@ -542,7 +563,8 @@ struct Json {
 	/// Named colors the tokens may refer to.
 	#[serde(default)]
 	vars:     BTreeMap<String, Value>,
-	/// Text and fill tokens.
+	/// Text and fill tokens (omp requires them; Tern grows what is missing).
+	#[serde(default)]
 	colors:   BTreeMap<String, Value>,
 	/// The HTML export's surfaces (`pageBg`, `cardBg`, `infoBg`).
 	#[serde(default)]
@@ -1062,9 +1084,18 @@ mod tests {
 		serde_json::from_str(text).expect("theme json")
 	}
 
-	/// omp's default profile in `dir`.
-	fn source(dir: &Path) -> Source {
-		Source { dir: dir.to_path_buf(), profile: None }
+	/// omp's default profile in `dir`, and no theme folder of Tern's.
+	fn omp(dir: &Path) -> Dirs {
+		Dirs { tern: None, omp: Some(Source { dir: dir.to_path_buf(), profile: None }) }
+	}
+
+	/// Waits until `themes` sees its files change.
+	fn settle(themes: &mut Themes, what: &str) {
+		let deadline = std::time::Instant::now() + Duration::from_secs(10);
+		while !themes.poll() {
+			assert!(std::time::Instant::now() < deadline, "{what} was never seen");
+			std::thread::sleep(Duration::from_millis(20));
+		}
 	}
 
 	/// The name of the theme chosen for appearance `dark` (nothing pinned).
@@ -1125,26 +1156,39 @@ mod tests {
 		let dir = tempfile::tempdir().expect("tempdir");
 		let config = dir.path().join("config.yml");
 		std::fs::write(&config, "theme:\n  dark: dark-nord\n").expect("write");
-		let mut themes = Themes::load_from(source(dir.path()));
+		let mut themes = Themes::load_from(omp(dir.path()));
 		assert_eq!(chosen(&themes, true), "dark-nord");
 		themes.watch(Wake::Noop);
 		std::fs::write(&config, "theme:\n  dark: amethyst\n").expect("write");
-		let deadline = std::time::Instant::now() + Duration::from_secs(10);
-		while !themes.poll() {
-			assert!(std::time::Instant::now() < deadline, "the change was never seen");
-			std::thread::sleep(Duration::from_millis(20));
-		}
+		settle(&mut themes, "the change");
 		assert_eq!(chosen(&themes, true), "amethyst");
 		// A new theme file joins the catalog the same way.
 		std::fs::create_dir(dir.path().join("themes")).expect("themes dir");
 		let theme = r##"{"colors":{"accent":"#ff8800"},"export":{"pageBg":"#101010"}}"##;
 		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
-		let deadline = std::time::Instant::now() + Duration::from_secs(10);
-		while !themes.poll() {
-			assert!(std::time::Instant::now() < deadline, "the new theme was never seen");
-			std::thread::sleep(Duration::from_millis(20));
-		}
+		settle(&mut themes, "the new theme");
 		assert!(themes.position("mine").is_some());
+	}
+
+	#[test]
+	fn terns_theme_folder_is_watched_without_omp() {
+		let dir = tempfile::tempdir().expect("tempdir");
+		let folder = dir.path().join("themes");
+		let mut themes = Themes::load_from(Dirs { tern: Some(folder.clone()), omp: None });
+		themes.watch(Wake::Noop);
+		// The folder may not exist until the user makes it.
+		std::fs::create_dir(&folder).expect("themes dir");
+		let theme = r##"{"terminal":{"background":"#fdf6e3","foreground":"#586e75"}}"##;
+		std::fs::write(folder.join("paper.json"), theme).expect("write");
+		settle(&mut themes, "the new theme");
+		let paper = themes
+			.get(themes.position("paper").expect("paper"))
+			.expect("theme");
+		assert!(!paper.dark);
+		assert_eq!(paper.variant.background, Rgb8::from_u32(0xfd_f6_e3));
+		std::fs::remove_file(folder.join("paper.json")).expect("remove");
+		settle(&mut themes, "the removal");
+		assert_eq!(themes.position("paper"), None);
 	}
 
 	#[test]
@@ -1269,14 +1313,25 @@ mod tests {
 		std::fs::write(dir.path().join("themes/mine.json"), theme).expect("write");
 		std::fs::write(dir.path().join("themes/titanium.json"), theme).expect("write");
 		std::fs::write(dir.path().join("config.yml"), "theme:\n  light: mine\n").expect("write");
-		let themes = Themes::load_from(source(dir.path()));
-		let mine = themes.get(themes.chosen(false, None)).expect("mine");
-		assert_eq!((mine.name.as_str(), mine.dark), ("mine", false));
-		assert!(mine.path.is_some());
-		let titanium = themes
-			.get(themes.position("titanium").expect("titanium"))
-			.expect("t");
-		assert!(titanium.path.is_none());
+		// Tern's folder: a theme of its own and one omp also has.
+		let tern = dir.path().join("tern");
+		std::fs::create_dir(&tern).expect("tern dir");
+		std::fs::write(tern.join("titanium.json"), theme).expect("write");
+		let paper = r##"{"export":{"pageBg":"#f4f1ea"}}"##;
+		std::fs::write(tern.join("mine.json"), paper).expect("write");
+		std::fs::write(tern.join("night.json"), r##"{"export":{"pageBg":"#0b0b10"}}"##)
+			.expect("write");
+		let themes = Themes::load_from(Dirs { tern: Some(tern.clone()), ..omp(dir.path()) });
+		let path = |name: &str| {
+			let theme = themes.get(themes.position(name).expect(name)).expect(name);
+			theme.path.clone()
+		};
+		assert_eq!(path("titanium"), None);
+		assert_eq!(path("night"), Some(tern.join("night.json")));
+		// Tern's own `mine` beats omp's, and config.yml's choice names it.
+		assert_eq!(path("mine"), Some(tern.join("mine.json")));
+		assert_eq!(themes.iter().filter(|t| t.name == "mine").count(), 1);
+		assert_eq!(chosen(&themes, false), "mine");
 	}
 
 	#[test]
