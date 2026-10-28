@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.6
+
 ### Added
 
 - Padding setting (Settings › Appearance › Padding) for the space around a terminal's text
