@@ -150,9 +150,13 @@ pub struct Theme {
 	pub path:    Option<PathBuf>,
 }
 
-/// Tern's own theme folder, `themes/` beside `settings.json`; `None`
-/// without a configuration directory.
+/// Tern's own theme folder: `themes/` beside `settings.json`, on iOS and
+/// Android `<home>/Documents/Themes` (the Files app's "On My iPhone › Tern ›
+/// Themes", beside Plugins); `None` without either directory.
 pub fn folder() -> Option<PathBuf> {
+	if cfg!(any(target_os = "ios", target_os = "android")) {
+		return stencil_platform::user::home().map(|home| home.join("Documents").join("Themes"));
+	}
 	crate::settings::config_dir().map(|dir| dir.join("themes"))
 }
 

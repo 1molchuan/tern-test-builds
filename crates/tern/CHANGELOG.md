@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - **Host sessions on Windows**: Connect from mobile, `tern remote serve` and Add remote host now take a Windows PC as the host; Tern's remote service there starts when you sign in
 
+#### iOS & Android
+
+- Custom themes on a phone or tablet: put theme files in Tern's `Themes` folder (on iOS, in the Files app beside `Plugins`)
+
 ### Changed
 
 - Side tabs keep sessions in place: switching no longer moves the current one to the top, and the list scrolls to it instead

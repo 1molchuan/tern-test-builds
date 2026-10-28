@@ -27,12 +27,17 @@ Save this as `<config>/themes/campfire.json` and a dark theme called
 | Folder | Read when |
 | --- | --- |
 | `<config>/themes/` (Tern's own, beside `settings.json`) | Always. |
+| `Documents/Themes` in Tern's app storage, beside `Plugins` (on iOS, the Files app's On My iPhone or iPad › Tern › Themes) | On iOS and Android, in place of `<config>/themes/`. |
 | omp's `themes/`: `~/.omp/agent/themes/`, or `~/.omp/profiles/<name>/agent/themes/` for a named omp profile | omp is set up on this machine. |
 
 `<config>` is Tern's configuration directory
 ([Directories](../concepts/packages.md#directories)); Settings › Advanced
 shows both folders. Tern doesn't create its `themes` folder, so make it
 before you add the first theme.
+
+A phone or tablet connected to a host reads themes from its own folder, not
+the host's. To use a theme there that lives on your computer, copy its file
+into the `Themes` folder in the Files app.
 
 - **Names.** A file's name without `.json` is the theme's name. A file
   named after a built-in theme (`titanium.json`) is skipped, as it is in
