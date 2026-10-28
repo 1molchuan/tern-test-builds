@@ -9,7 +9,8 @@
 // read 64 KiB chunks. Ghostty rounds retention to whole pages; Tern evicts exact rows
 // and clamps retention to at least the viewport height. Parser semantics differ, so
 // parser results are diagnostic only and have no cross-engine ratio.
-// GHOSTTY_SRC defaults to /work/ghostty. Missing tools are built there. The corpora are
+// GHOSTTY_SRC defaults to /work/ghostty. Missing tools are built there, with
+// tools/tern/ghostty-bench-scrollback.patch applied for `--scrollback`. The corpora are
 // tools/tern/corpora.ts's; existing ones are regenerated only with explicit --fresh,
 // otherwise a size mismatch is an error. Keep --fresh out of revision comparisons. Never
 // run two benchmarks at once.
@@ -140,7 +141,14 @@ function command(side: Side, action: Action, data?: string) {
    return parts.map(quote).join(' ');
 }
 
-/** Preserve complete hyperfine records, including fields added by newer versions. */
+/** One command in hyperfine 2's `--export-json` (`schema_version` 2). */
+type Hyperfine = {
+   command: string;
+   summary: Record<'time_wall_clock' | 'time_user' | 'time_system', { mean: number; stddev: number; median: number }>;
+   measurements: { time_wall_clock: { value: number }; memory_peak_resident?: { value: number }; exit_code: number }[];
+};
+
+/** Times each command in its own hyperfine run, as wall, CPU and RSS samples per run. */
 async function time(commands: string[], options: { runs: number; warmup: number }): Promise<Record<Side, Timing>> {
    const json = join(OUT, 'hyperfine.json');
    // On macOS hyperfine's child RSS high-water mark spans commands in one
@@ -148,9 +156,23 @@ async function time(commands: string[], options: { runs: number; warmup: number 
    const results: Timing[] = [];
    for (const cmd of commands) {
       await $`hyperfine -N --style none --warmup ${options.warmup} --runs ${options.runs} --export-json ${json} ${cmd}`.quiet();
-      const payload: { results: Timing[] } = JSON.parse(readFileSync(json, 'utf8'));
+      const payload: { schema_version: number; results: Hyperfine[] } = JSON.parse(readFileSync(json, 'utf8'));
+      if (payload.schema_version !== 2) throw new Error(`hyperfine: expected JSON schema 2, got ${payload.schema_version}`);
       if (!Array.isArray(payload.results) || payload.results.length !== 1) throw new Error('hyperfine: missing timing result');
-      results.push(payload.results[0]);
+      const { command, summary, measurements } = payload.results[0];
+      const memory = measurements.map(m => m.memory_peak_resident?.value);
+      const wall = summary.time_wall_clock;
+      results.push({
+         command,
+         mean: wall.mean,
+         stddev: wall.stddev,
+         median: wall.median,
+         user: summary.time_user.mean,
+         system: summary.time_system.mean,
+         times: measurements.map(m => m.time_wall_clock.value),
+         exit_codes: measurements.map(m => m.exit_code),
+         ...(memory.every((bytes): bytes is number => bytes !== undefined) && { memory_usage_byte: memory }),
+      });
    }
    if (!Array.isArray(results) || results.length !== commands.length) throw new Error('hyperfine: missing timing results');
    for (const [i, result] of results.entries()) {

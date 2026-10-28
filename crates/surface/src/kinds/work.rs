@@ -459,11 +459,7 @@ fn light_dismiss<A: HasUi>(
 	id: &str,
 ) {
 	let seen: &Ui<A> = ui;
-	if st
-		.nodes
-		.get(id)
-		.is_none_or(|m| open_pop(seen, m).is_none())
-	{
+	if st.nodes.get(id).is_none_or(|m| open_pop(seen, m).is_none()) {
 		return;
 	}
 	let (rc, id) = (std::rc::Rc::clone(rc), id.to_owned());
