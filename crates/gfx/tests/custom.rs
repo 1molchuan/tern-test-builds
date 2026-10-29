@@ -85,8 +85,14 @@ fn an_inverting_filter_matches_the_cpu_reference() {
 	let mut covered = 0;
 	for y in 0..SIZE {
 		for x in 0..SIZE {
+			// Readbacks are straight alpha: the premultiplied inverse `a - a
+			// * c` is the straight color `1 - c` at the same alpha.
 			let Rgba8([r, g, b, a]) = plain.pixel(x, y);
-			let want = Rgba8([a.saturating_sub(r), a.saturating_sub(g), a.saturating_sub(b), a]);
+			let want = if a == 0 {
+				Rgba8::TRANSPARENT
+			} else {
+				Rgba8([255 - r, 255 - g, 255 - b, a])
+			};
 			let got = filtered.pixel(x, y);
 			assert!(close(got, want), "at {x},{y}: {got:?}, want {want:?} (from {r} {g} {b} {a})");
 			covered += u32::from(a > 0);
@@ -136,7 +142,7 @@ fn a_registered_paint_kind_draws_its_shader_with_its_data() {
 		wgsl:   SPLIT.into(),
 		encode: None,
 	});
-	// Premultiplied: red, and half-transparent blue.
+	// Premultiplied: red, and half-transparent blue (read back straight).
 	let data: Arc<[f32]> =
 		Arc::from([10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.5].as_slice());
 	let split = Paint::Custom { kind, data, tile: None, offset: [0.0; 2] };
@@ -146,7 +152,7 @@ fn a_registered_paint_kind_draws_its_shader_with_its_data() {
 	scene.fill(Rect::new(8.0, 20.0, 20.0, 8.0), Radii::ZERO, &split);
 	let img = render(&mut renderer, &gpu, &scene);
 	let red = Rgba8([255, 0, 0, 255]);
-	let blue = Rgba8([0, 0, 128, 128]);
+	let blue = Rgba8([0, 0, 255, 128]);
 	for (x, y, want) in [
 		(5, 8, red),
 		(13, 8, red),

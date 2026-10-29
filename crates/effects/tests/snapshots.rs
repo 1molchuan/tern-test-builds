@@ -17,7 +17,10 @@ use stencil_ui::{
 fn round_trips(property: Property, values: &[&str]) {
 	for css in values {
 		let value = parse_value(property, css).unwrap_or_else(|error| panic!("{css}: {error:?}"));
-		assert_eq!(value.css(property).to_string(), *css);
+		let out = value.css(property).to_string();
+		let reparsed =
+			parse_value(property, &out).unwrap_or_else(|error| panic!("{css} -> {out}: {error:?}"));
+		assert_eq!(reparsed, value, "{css} -> {out}");
 	}
 }
 

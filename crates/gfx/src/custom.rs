@@ -52,8 +52,10 @@ pub struct FilterDesc {
 	/// in `v[0..14]`, `v[14]` = used extent in device px `xy`, device px per
 	/// logical px `z`, pass count `w`), `src` (the previous pass's result;
 	/// the filter's input for pass 0), `aux` (the filter's image, else its
-	/// input), `lin` (a linear clamping sampler) and `data`. A spatial
-	/// kind's params land elsewhere ([`Self::spatial`]).
+	/// input), `lin` (a linear clamping sampler) and `data`. Texels of `src`
+	/// and of `aux` (unless A8) are premultiplied, like the built-in passes'
+	/// input and output. A spatial kind's params land elsewhere
+	/// ([`Self::spatial`]).
 	pub wgsl:    Cow<'static, str>,
 	/// How far (logical px) the filter's output reaches past its input,
 	/// given its params: grows layer bounds and damage. Includes the reach

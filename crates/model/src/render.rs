@@ -61,7 +61,8 @@ const MATERIAL_SLOT: u64 = (size_of::<MaterialUniform>() as u64).next_multiple_o
 /// Frames a model's GPU data survives without being drawn while its `Arc`
 /// lives (a model scrolled away, a layer reusing its raster).
 const IDLE_FRAMES: u64 = 600;
-/// Frames an unused pair of render attachments is kept.
+/// Frames a pair of render attachments is kept once no render of its size
+/// is drawn.
 const ATTACHMENT_FRAMES: u64 = 120;
 /// Frames a shared model texture survives with no model sampling it (its
 /// image still alive), so a model rebuilt after the last one went reuses
@@ -1018,6 +1019,7 @@ struct ModelTarget {
 	/// None without MSAA: renders draw into their image directly.
 	color: Option<wgpu::TextureView>,
 	depth: wgpu::TextureView,
+	/// Last frame a render of its size was drawn.
 	used:  u64,
 }
 
@@ -1525,8 +1527,10 @@ impl ModelCache {
 impl NodeState for ModelCache {
 	/// Releases the resources of renders gfx let go, models whose `Arc`
 	/// died or that went undrawn for [`IDLE_FRAMES`], textures no model
-	/// holds and idle attachments.
+	/// holds and attachments of a size no render was drawn at for
+	/// [`ATTACHMENT_FRAMES`].
 	fn begin_frame(&mut self, frame: u64, drawn: &dyn Fn(u64) -> Option<u64>) {
+		let targets = &mut self.targets;
 		self.models.retain(|_, data| {
 			data.renders.retain_mut(|r| {
 				let Some(used) = drawn(r.render) else {
@@ -1534,14 +1538,15 @@ impl NodeState for ModelCache {
 				};
 				r.used = r.used.max(used);
 				data.used = data.used.max(r.used);
+				if let Some(t) = targets.iter_mut().find(|t| t.size == r.size) {
+					t.used = t.used.max(r.used);
+				}
 				true
 			});
 			data.source.strong_count() > 0 && frame.saturating_sub(data.used) < IDLE_FRAMES
 		});
 		self.textures.retain(|_, t| t.keep());
-		self
-			.targets
-			.retain(|t| frame.saturating_sub(t.used) < ATTACHMENT_FRAMES);
+		targets.retain(|t| frame.saturating_sub(t.used) < ATTACHMENT_FRAMES);
 	}
 
 	/// Drops every model's GPU data, textures and attachments.

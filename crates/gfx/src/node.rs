@@ -173,7 +173,10 @@ struct NodeRender {
 /// A render [`Canvas::encode_nodes`] draws this frame.
 #[derive(Debug)]
 pub(crate) struct NodePass {
-	node:  NodeRef,
+	/// The node, which the frame's scene holds: the canvas keeps its passes
+	/// until its next plan, past the scene, so they keep neither the node
+	/// nor what it draws alive.
+	node:  Weak<dyn RenderNode>,
 	image: u64,
 	px:    [u32; 2],
 }
@@ -265,7 +268,7 @@ impl Canvas {
 		});
 		self
 			.node_passes
-			.push(NodePass { node: node.clone(), image, px: size });
+			.push(NodePass { node: Arc::downgrade(&node.0), image, px: size });
 		Some(image)
 	}
 
@@ -279,6 +282,9 @@ impl Canvas {
 	) -> u32 {
 		let mut encoded = 0;
 		for pass in &self.node_passes {
+			let Some(node) = pass.node.upgrade() else {
+				continue;
+			};
 			let Some(image) = sh.images.get(&pass.image) else {
 				continue;
 			};
@@ -289,7 +295,7 @@ impl Canvas {
 				render: pass.image,
 				states: &sh.node_states,
 			};
-			pass.node.0.encode(&mut cx, &image.view, pass.px);
+			node.encode(&mut cx, &image.view, pass.px);
 			encoded += 1;
 		}
 		encoded
