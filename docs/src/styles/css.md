@@ -27,7 +27,7 @@ The parser never fails a whole sheet. It drops what it cannot use and keeps the 
 | Known property, invalid value | Declaration dropped, error |
 | Ignored property (see below) | Declaration dropped silently |
 | Unsupported selector, pseudo-class or pseudo-element | Whole rule dropped (all its selectors), error |
-| Unsupported at-rule (`@import`, `@layer`, `@supports`, `@container`, …) | At-rule dropped, error `unsupported at-rule` |
+| Unsupported at-rule (`@import`, `@supports`, `@container`, …) | At-rule dropped, error `unsupported at-rule` |
 | Unsupported media feature or value | The `@media` block dropped, error |
 | `var()` that resolves to nothing, without fallback | Property treated as `unset` for that element (no error) |
 | `var()` that resolves to an invalid value | Property treated as `unset` for that element (no error) |
@@ -48,7 +48,7 @@ These properties are accepted and dropped with no error, for compatibility with 
 
 ### Rules and nesting
 
-Style rules, `@media`, `@keyframes` (also `@-webkit-keyframes`) and `@font-face` are the only rules. CSS Nesting works
+Style rules, `@media`, `@layer`, `@keyframes` (also `@-webkit-keyframes`) and `@font-face` are the only rules. CSS Nesting works
 and flattens into plain rules at parse time:
 
 ```css
@@ -83,10 +83,15 @@ all `!important` ones, so an important declaration beats any normal one.
 For one element, declarations win in this order (later wins):
 
 1. Tern's user-agent sheet.
-2. Author rules (Tern's built-in sheets, then plugin sheets), by specificity, then by sheet order, then by position in
-   the sheet. Because plugin sheets register after Tern's, your rule beats Tern's rule of equal specificity.
+2. Author rules (Tern's built-in sheets, then plugin sheets), by cascade layer (see [`@layer`](#layer)), then by
+   specificity, then by sheet order, then by position in the sheet. Because plugin sheets register after Tern's, your
+   rule beats Tern's rule of equal layer and specificity.
 3. The element's inline style.
-4. Then the same order again for `!important` declarations.
+4. Then `!important` declarations: author rules with the layers in reverse (unlayered lowest, the first layer
+   highest), then the CSS theme, then inline `!important`.
+
+A CSS theme ([Themes](../guides/themes.md)) counts every declaration as `!important`: it beats every author rule and inline
+style, and only inline `!important` beats it.
 
 Running transitions, then CSS animations, then script animations paint over the cascaded value. See
 [Styling views](index.md) for how this plays with Tern's own classes.
@@ -510,6 +515,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `list-style-image` | `<image>` | `none` | yes | no |
 | `content` | `normal` `none` \| sequence of `<string>` and `attr(<name>)` | `normal` | no | no |
 | `caret-color` | `auto` \| `<color>` | `auto` | yes | yes |
+| `accent-color` | `auto` \| `<color>` | `auto` | yes | yes |
 
 ### Interaction and scrolling
 
@@ -608,8 +614,9 @@ Longhands you leave out reset to their initial value.
 ### Stencil extensions
 
 Properties prefixed `-stencil-` drive native effects that CSS has no word for. They are Tern's engine features, not
-web standards; Tern's own sheets use only `-stencil-time`, `-stencil-particles` and
-`-stencil-descendant-animation-delay` today.
+web standards; Tern's own sheets use only `-stencil-time` and `-stencil-particles` today. All but
+`-stencil-caret-animation` come from the `stencil-effects` crate: an app calls `stencil_effects::install()` at boot,
+before its first stylesheet parses, and without it sheets drop them as unknown properties.
 
 | Property | Values | Initial | Inherited | Animates | Effect |
 | --- | --- | --- | --- | --- | --- |
@@ -631,7 +638,6 @@ web standards; Tern's own sheets use only `-stencil-time`, `-stencil-particles` 
 | `-stencil-follow` | `none` \| `follow(<frequency> <damping> <response>)` | `none` | no | yes | Spring-follows `-stencil-follow-target` instead of jumping to it. |
 | `-stencil-follow-target` | `<length> <length>` | `0 0` | no | yes | Translation the follower moves toward (x y). |
 | `-stencil-squash` | `<number>` 0–0.15 | `0` | no | yes | Squash and stretch from the follower's acceleration. |
-| `-stencil-descendant-animation-delay` | `none` \| `<time>` | `none` | no | no | Runs the CSS animations of every descendant element (not pseudo-elements) as if each entry of their `animation-delay` were this time, as `animation-delay: <time> !important` on `X *` would, without restyling the descendants: changing it updates only those with CSS animations. The nearest ancestor setting it wins; their computed `animation-delay` stays their own. |
 
 ```css
 .my-answer {
@@ -643,6 +649,54 @@ web standards; Tern's own sheets use only `-stencil-time`, `-stencil-particles` 
 }
 @keyframes my-resolve { from { -stencil-progress: 0 } to { -stencil-progress: 1 } }
 ```
+
+### Registered properties
+
+A Rust app or effect crate adds typed longhands of its own with `stencil_css::register_property` at boot, before any
+stylesheet parses or document exists (registering later panics, as does a taken name). Each gets a name, a syntax
+(`<number>`, `<length>`, `<length-percentage>`, `<time>`, `<angle>`, `<color>`, one identifier of a list, a pair of
+numbers or lengths, a comma-separated list of times or identifiers, or a native grammar), an initial value, and whether
+it inherits and animates. Sheets then use it like a built-in: the cascade, CSS-wide keywords, `var()`, transitions,
+`@keyframes` and computed values all work.
+
+```rust
+let level = stencil_css::register_property(stencil_css::PropertyDesc {
+	name: "-myapp-level",
+	syntax: stencil_css::Syntax::Number,
+	initial: "0",
+	inherited: false,
+	animatable: true,
+	invalidation: stencil_css::Invalidation::Paint,
+});
+```
+
+### Registered functions
+
+An app adds CSS functions the same way, at boot, before a stylesheet uses them (registering later panics, as does a
+taken or built-in name): a filter function with `stencil_ui::register_filter_fn(FilterFnDesc { name, parse, to_gfx,
+active, spatial, reach, escapes })`, an image function with `stencil_ui::register_image_fn(name, parse, to_gfx)` and a
+paint source with `stencil_ui::register_paint_source(name, paint)`. `parse` reads the function's arguments into values
+(they print back space-separated, `name(a b c)`; a `css::Native` value prints as its own type does). A filter's
+`to_gfx` pushes the `gfx::Filter`s an element's layer applies, given a `FilterCx` (the element, its size, layer bounds
+and scale, its layer shape, and textures kept for it across paints); `active` says whether it changes anything (an
+inactive one takes no layer), `spatial` whether it works in border-box space, `reach` how far its output grows the
+element's ink and `escapes` whether it can land anywhere. An image function's `to_gfx` gives the `gfx::Paint` each
+background tile fills with. `stencil_ui::register_layer_shape` adds the analytic shape an element's content and
+backdrop clip to (`-stencil-shape` in `stencil-effects`). A paint source draws `background-image: paint(name[,
+<arg>]*)` itself, its arguments numbers, lengths, colors, strings or URLs: it runs only for boxes that use it, given
+the image's tile in `PaintCx::content`, clipped to the layer's painting area. A registered function interpolates
+argument by argument when both ends are the same function with as many arguments, else discretely.
+
+An element extension (`stencil_ui::register_extension`, also at boot) is a native feature module that owns registered
+longhands: the document calls it when an element's style declares one of them (or while it tracks the element), every
+frame and flush, on `seek_animations`, and when a tracked element is removed; it paints content for elements whose style
+it claims (`ExtensionDesc::paints`) and may add a transform before the authored one (`ExtensionDesc::transforms`).
+Elements that declare none of its longhands cost a pointer compare per restyle. `stencil-effects` builds glyph motion,
+particles and follow this way.
+
+Tern registers `monochrome([<color>] [<knockout>] [<stroke>])`: the content in one ink (default `currentColor`), its
+light parts losing `<knockout>` (0–1, default 1) of it, a band `<stroke>` wide (default 0) inside its silhouette's
+edge kept in full ink, so a color emoji reads like line art.
 
 ### Layout
 
@@ -733,6 +787,8 @@ The arguments of `:not()`, `:is()`, `:where()` and `of S` are compound selectors
 | `::marker` | List markers of `display: list-item` with a `list-style-type` other than `none` |
 | `::placeholder` | Text field placeholder |
 | `::selection` | Selected text; only its colors apply |
+| `::spelling-error` | A text field's misspelled words; only `text-decoration-color` applies (the dots' color, red by default) |
+| `::highlight(name)` | A text field's atoms of custom highlight `name` (chat attachment tokens); `color` and `background-color` apply |
 | `::-webkit-scrollbar` | Only `display: none` (hides the scrollbar) |
 
 A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()`/`:where()`.
@@ -757,6 +813,20 @@ with their parents. Anything else is an error that drops the block: `min-width`,
 (`width < 600px`), `prefers-color-scheme`, `orientation`, `hover`, `not`, `or`, comma lists and media types such as
 `print`. For light and dark, use `light-dark()` or the theme variables ([CSS variables](variables.md)).
 
+### `@layer`
+
+```css
+@layer base, theme;              /* declares the order */
+@layer theme { .row { color: var(--t2); } }
+@layer theme.dark { … }          /* a sublayer of theme */
+@layer { … }                     /* an anonymous layer */
+```
+
+Layers rank in the order their names first appear across all sheets (a later sheet's `@layer base` joins the same
+layer); a layer's sublayers rank before its own rules, and unlayered rules rank above every layer, whatever their
+specificity. For `!important` declarations the order reverses. `@layer` nests in `@media` and `@media` in `@layer`; it
+cannot nest inside a style rule. `revert-layer` is not supported.
+
 ### `@keyframes`
 
 `@keyframes name { from {…} 50%, 70% {…} to {…} }`. Offsets are `from`, `to` and percentages 0–100%. A keyframe may set
@@ -770,7 +840,7 @@ Parsed for errors and then ignored: plugins cannot load fonts. It needs `font-fa
 
 ### Everything else
 
-`@import`, `@layer`, `@supports`, `@container`, `@property`, `@namespace`, `@page`, `@scope`, `@starting-style` and
+`@import`, `@supports`, `@container`, `@property`, `@namespace`, `@page`, `@scope`, `@starting-style` and
 `@counter-style` are rejected with `unsupported at-rule`.
 
 ## Transitions and animations

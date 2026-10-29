@@ -35,7 +35,7 @@ There is no separate completion or pending-wait field.
 | `zoom` | Toggles zoom on the focused pane. |
 | `equalize` | Evens out the active tab's splits. |
 | `focus left\|right\|up\|down\|next\|prev` | Focuses a neighboring pane or cycles through panes. |
-| `resize left\|right\|up\|down` | Moves a split boundary to resize the focused pane. |
+| `resize-pane left\|right\|up\|down` | Moves a split boundary to resize the focused pane. |
 | `tab new\|next\|prev\|close\|<n>` | Creates, cycles, closes or selects a tab; `<n>` is a positive, one-based number. |
 | `rename "<name>"` | Renames the active tab. |
 | `palette [<query>...]` | Opens the command palette, filtered by the rest of the line when given (`palette reload settings`). |
