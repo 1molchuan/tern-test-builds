@@ -23,7 +23,7 @@ use stencil_ui::{
 };
 
 /// Resize callback: the first pane's new fraction.
-type OnResize<A> = Rc<dyn Fn(&mut A, f32)>;
+type OnResize<A> = Rc<dyn Fn(&mut A, &f32)>;
 
 /// How a [`Split`] divides its box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,7 +104,7 @@ impl<A: 'static> Split<A> {
 	/// Sets the callback run with the new fraction after a drag, a reset or
 	/// a key (for the app to persist).
 	#[must_use]
-	pub fn on_resize(mut self, f: impl Fn(&mut A, f32) + 'static) -> Self {
+	pub fn on_resize(mut self, f: impl Fn(&mut A, &f32) + 'static) -> Self {
 		self.on_resize = Some(Rc::new(f));
 		self
 	}
@@ -229,7 +229,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 		let report = move |app: &mut A, f: f32, cb: &Option<OnResize<A>>| {
 			handle.set_fraction(app.ui(), f);
 			if let Some(cb) = cb {
-				cb(app, f);
+				cb(app, &f);
 			}
 		};
 

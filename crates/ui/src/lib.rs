@@ -56,6 +56,11 @@
 //! ([`Document::native_slots`]), where it shows in paint order
 //! ([`Document::native_layers`]), and what a view reports arrives at its
 //! element as [`EventKind::Native`] ([`Ui::native_event`]).
+//!
+//! Stateful components keep what their DOM does not show in typed per-node
+//! state ([`Document::set_state`], [`Document::state`],
+//! [`Document::state_mut`]): read by their handlers per event, freed with the
+//! node, never touched by style, layout or paint.
 
 extern crate self as stencil_ui;
 
@@ -82,6 +87,7 @@ pub mod retention;
 pub mod screenshot;
 pub mod settle;
 pub mod snapshot;
+mod state;
 pub mod style;
 mod tree;
 mod visibility;
@@ -98,7 +104,7 @@ pub use extension::{
 pub use extents::{Extents, Slice};
 #[cfg(feature = "inspect")]
 pub use frame::WorkTrace;
-pub use frame::{FlushTimes, finish_layout};
+pub use frame::{FlushTimes, Preferences, finish_layout};
 pub use host::{HostConfig, HostRequest};
 pub use input::{
 	AccessibleText, BeforeInput, Blob, CaretAnimation, Code, Cursor, DragData, DragKinds, DragOps,
@@ -125,7 +131,7 @@ pub use stencil_color as color;
 pub use stencil_css as css;
 pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use stencil_gfx as gfx;
-pub use stencil_macros::ui;
+pub use stencil_macros::{Props, ui};
 pub use stencil_text as text;
 #[cfg(feature = "inspect")]
 pub use style::{Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule};

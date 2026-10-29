@@ -8,15 +8,16 @@
 //! it (pointer capture). Clicks stop at the slider, so using one inside a
 //! menu leaves the menu open.
 
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, IntoChild, Key, NodeId, PointerButton, Tag, Ui,
+	Component, Event, EventKind, Handle, HasUi, IntoChild, Key, NodeId, PointerButton, Props, Tag,
+	Ui,
 	css::{Length, Property as P},
 };
 
 /// Step callback, with the step's index.
-type OnStep<A> = Rc<dyn Fn(&mut A, usize)>;
+type OnStep<A> = Rc<dyn Fn(&mut A, &usize)>;
 
 /// A discrete slider over a fixed list of steps.
 ///
@@ -25,73 +26,35 @@ type OnStep<A> = Rc<dyn Fn(&mut A, usize)>;
 /// class="sld-bar"><span class="sld-fill"></span><span
 /// class="sld-thumb"></span></span></span><span class="sld-v"
 /// aria-hidden="true">…</span></span>`.
+#[derive(Props)]
 pub struct Slider<A: 'static> {
 	/// Accessible name.
+	#[prop(skip)]
 	label:     String,
 	/// Each step's text, low to high (shown beside the track and spoken as
 	/// `aria-valuetext`).
+	#[prop(skip)]
 	steps:     Vec<String>,
-	/// The current step.
+	/// Sets the current step (clamped to the last).
 	value:     usize,
-	/// Tooltip.
+	/// Sets the tooltip (`title`).
+	#[prop(into)]
 	title:     Option<String>,
-	/// Dimmed, out of the Tab order, ignoring the pointer and the keys.
+	/// Disables the slider (`.dis`, `aria-disabled`): dimmed, out of the Tab
+	/// order, ignoring the pointer and the keys.
 	disabled:  bool,
-	/// Called with each new step while it changes.
-	on_input:  Option<OnStep<A>>,
-	/// Called with the step a change ended on (a release, a key).
-	on_commit: Option<OnStep<A>>,
+	/// Sets the callback run with each new step while the slider moves.
+	on_input:  Option<Rc<dyn Fn(&mut A, &usize)>>,
+	/// Sets the callback run with the step a change ended on: on release
+	/// after a press or drag, at once for a key.
+	on_commit: Option<Rc<dyn Fn(&mut A, &usize)>>,
 }
 
 impl<A: 'static> Slider<A> {
 	/// A slider named `label` over `steps` (each step's text, low to high),
 	/// on the first step.
 	pub fn new(label: impl Into<String>, steps: Vec<String>) -> Self {
-		Self {
-			label: label.into(),
-			steps,
-			value: 0,
-			title: None,
-			disabled: false,
-			on_input: None,
-			on_commit: None,
-		}
-	}
-
-	/// Sets the current step (clamped to the last).
-	#[must_use]
-	pub const fn value(mut self, value: usize) -> Self {
-		self.value = value;
-		self
-	}
-
-	/// Sets the tooltip (`title`).
-	#[must_use]
-	pub fn title(mut self, title: impl Into<String>) -> Self {
-		self.title = Some(title.into());
-		self
-	}
-
-	/// Disables the slider (`.dis`, `aria-disabled`).
-	#[must_use]
-	pub const fn disabled(mut self, disabled: bool) -> Self {
-		self.disabled = disabled;
-		self
-	}
-
-	/// Sets the callback run with each new step while the slider moves.
-	#[must_use]
-	pub fn on_input(mut self, f: impl Fn(&mut A, usize) + 'static) -> Self {
-		self.on_input = Some(Rc::new(f));
-		self
-	}
-
-	/// Sets the callback run with the step a change ended on: on release
-	/// after a press or drag, at once for a key.
-	#[must_use]
-	pub fn on_commit(mut self, f: impl Fn(&mut A, usize) + 'static) -> Self {
-		self.on_commit = Some(Rc::new(f));
-		self
+		Self { label: label.into(), steps, ..Self::default() }
 	}
 }
 
@@ -120,10 +83,10 @@ impl SliderHandle {
 	}
 }
 
-/// What the handlers of one mounted slider share.
-struct State<A: 'static> {
-	/// Its parts.
-	handle:    SliderHandle,
+/// A mounted slider's live state, on its `.sld`.
+struct SliderState<A: 'static> {
+	/// The `.sld-track`.
+	track:     NodeId,
 	/// `.sld-bar`, which steps are measured along.
 	bar:       NodeId,
 	/// `.sld-fill`.
@@ -135,67 +98,87 @@ struct State<A: 'static> {
 	/// Each step's text.
 	steps:     Vec<String>,
 	/// The current step.
-	value:     Cell<usize>,
+	value:     usize,
 	/// A press is being dragged.
-	dragging:  Cell<bool>,
+	dragging:  bool,
 	/// See [`Slider::on_input`].
 	on_input:  Option<OnStep<A>>,
 	/// See [`Slider::on_commit`].
 	on_commit: Option<OnStep<A>>,
 }
 
-impl<A: HasUi> State<A> {
+impl<A: 'static> SliderState<A> {
 	/// The last step's index.
 	const fn max(&self) -> usize {
 		self.steps.len().saturating_sub(1)
 	}
+}
 
-	/// Shows step `i`: the fill and knob, the text, `aria-valuenow` and
-	/// `aria-valuetext`, `.min` on the first step.
-	fn show(&self, ui: &mut Ui<A>, i: usize) {
-		self.value.set(i);
-		let text = self.steps.get(i).map_or_default(String::as_str);
-		let max = self.max();
-		let pct = if max == 0 {
-			0.0
-		} else {
-			fraction(i, max) * 100.0
-		};
-		ui.style(self.fill).set(P::Width, Length::Percent(pct));
-		ui.style(self.thumb).set(P::Left, Length::Percent(pct));
-		ui.set_text(self.text, text);
-		ui.set_attr(self.handle.track, "aria-valuenow", i.to_string());
-		ui.set_attr(self.handle.track, "aria-valuetext", text.to_owned());
-		ui.toggle_class(self.handle.root, "min", i == 0);
-	}
+/// Shows step `i` on the slider at `root`: the fill and knob, the text,
+/// `aria-valuenow` and `aria-valuetext`, `.min` on the first step.
+fn show<A: 'static>(ui: &mut Ui<A>, root: NodeId, i: usize) {
+	let Some(s) = ui.state_mut::<SliderState<A>>(root) else {
+		return;
+	};
+	s.value = i;
+	let text = s.steps.get(i).cloned().unwrap_or_default();
+	let max = s.max();
+	let (track, fill, thumb, label) = (s.track, s.fill, s.thumb, s.text);
+	let pct = if max == 0 {
+		0.0
+	} else {
+		fraction(i, max) * 100.0
+	};
+	ui.style(fill).set(P::Width, Length::Percent(pct));
+	ui.style(thumb).set(P::Left, Length::Percent(pct));
+	ui.set_text(label, &text);
+	ui.set_attr(track, "aria-valuenow", i.to_string());
+	ui.set_attr(track, "aria-valuetext", text);
+	ui.toggle_class(root, "min", i == 0);
+}
 
-	/// Moves to step `i` (clamped), telling `on_input` when it changed;
-	/// returns whether it did.
-	fn input(&self, app: &mut A, i: usize) -> bool {
-		let i = i.min(self.max());
-		if i == self.value.get() {
-			return false;
-		}
-		self.show(app.ui(), i);
-		if let Some(f) = &self.on_input {
-			f(app, i);
-		}
-		true
+/// Moves the slider at `root` to step `i` (clamped), telling `on_input`
+/// when it changed; returns whether it did.
+fn input<A: HasUi>(app: &mut A, root: NodeId, i: usize) -> bool {
+	let ui = app.ui();
+	let Some(s) = ui.state::<SliderState<A>>(root) else {
+		return false;
+	};
+	let i = i.min(s.max());
+	if i == s.value {
+		return false;
 	}
+	let on_input = s.on_input.clone();
+	show(ui, root, i);
+	if let Some(f) = on_input {
+		f(app, &i);
+	}
+	true
+}
 
-	/// Tells `on_commit` the current step.
-	fn commit(&self, app: &mut A) {
-		if let Some(f) = &self.on_commit {
-			f(app, self.value.get());
-		}
-	}
+/// Tells the `on_commit` of the slider at `root` its current step.
+fn commit<A: HasUi>(app: &mut A, root: NodeId) {
+	let Some((Some(f), value)) = app
+		.ui()
+		.state::<SliderState<A>>(root)
+		.map(|s| (s.on_commit.clone(), s.value))
+	else {
+		return;
+	};
+	f(app, &value);
+}
 
-	/// The step nearest window x `x` along the bar.
-	fn at(&self, ui: &mut Ui<A>, x: f32) -> usize {
-		let r = ui.rect(self.bar);
-		let t = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
-		nearest(t, self.max())
-	}
+/// The step of the slider at `root` nearest window x `x` along its bar.
+fn at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32) -> usize {
+	let Some((bar, max)) = ui
+		.state::<SliderState<A>>(root)
+		.map(|s| (s.bar, s.max()))
+	else {
+		return 0;
+	};
+	let r = ui.rect(bar);
+	let t = ((x - r.x) / r.w.max(1.0)).clamp(0.0, 1.0);
+	nearest(t, max)
 }
 
 /// Step `i` of `0..=max` as a fraction of the bar (`max` > 0).
@@ -252,27 +235,26 @@ impl<A: HasUi> Component<A> for Slider<A> {
 		ui.append(root, text);
 		ui.append(parent, root);
 		let handle = SliderHandle { root, track };
-		let state = Rc::new(State {
-			handle,
+		let start = self.value.min(self.steps.len().saturating_sub(1));
+		ui.set_state(root, SliderState {
+			track,
 			bar,
 			fill,
 			thumb,
 			text,
-			value: Cell::new(0),
-			dragging: Cell::new(false),
+			steps: self.steps,
+			value: 0,
+			dragging: false,
 			on_input: self.on_input,
 			on_commit: self.on_commit,
-			steps: self.steps,
 		});
-		let start = self.value.min(state.max());
-		state.show(ui, start);
+		show(ui, root, start);
 		// A click anywhere on it (the track, its text) stays here: a menu
 		// around it closes on any click that reaches it.
 		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
 		if self.disabled {
 			return handle;
 		}
-		let s = Rc::clone(&state);
 		ui.on(track, EventKind::PointerDown, move |app: &mut A, ev: &mut Event| {
 			if ev.button != PointerButton::Primary {
 				return;
@@ -283,44 +265,57 @@ impl<A: HasUi> Component<A> for Slider<A> {
 			ui.focus(track);
 			ui.set_pointer_capture(track);
 			ui.add_class(root, "drag");
-			s.dragging.set(true);
-			let i = s.at(ui, ev.x);
-			s.input(app, i);
+			if let Some(s) = ui.state_mut::<SliderState<A>>(root) {
+				s.dragging = true;
+			}
+			let i = at(ui, root, ev.x);
+			input(app, root, i);
 		});
-		let s = Rc::clone(&state);
 		ui.on(track, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
-			if s.dragging.get() {
-				let i = s.at(app.ui(), ev.x);
-				s.input(app, i);
+			let ui = app.ui();
+			if ui
+				.state::<SliderState<A>>(root)
+				.is_some_and(|s| s.dragging)
+			{
+				let i = at(ui, root, ev.x);
+				input(app, root, i);
 			}
 		});
-		let s = Rc::clone(&state);
 		let end = move |app: &mut A, _: &mut Event| {
-			if s.dragging.replace(false) {
-				app.ui().remove_class(root, "drag");
-				s.commit(app);
+			let ui = app.ui();
+			let dragged = ui
+				.state_mut::<SliderState<A>>(root)
+				.is_some_and(|s| std::mem::take(&mut s.dragging));
+			if dragged {
+				ui.remove_class(root, "drag");
+				commit(app, root);
 			}
 		};
-		ui.on(track, EventKind::PointerUp, end.clone());
-		ui.on(track, EventKind::PointerCancel, end.clone());
+		ui.on(track, EventKind::PointerUp, end);
+		ui.on(track, EventKind::PointerCancel, end);
 		ui.on(track, EventKind::LostPointerCapture, end);
-		let s = state;
 		ui.on(track, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
 				return;
 			}
-			let now = s.value.get();
+			let Some((now, max)) = app
+				.ui()
+				.state::<SliderState<A>>(root)
+				.map(|s| (s.value, s.max()))
+			else {
+				return;
+			};
 			let to = match ev.key {
 				Some(Key::Left) => now.saturating_sub(1),
 				Some(Key::Right) => now + 1,
 				Some(Key::Home) => 0,
-				Some(Key::End) => s.max(),
+				Some(Key::End) => max,
 				_ => return,
 			};
 			ev.prevent();
 			ev.stop();
-			if s.input(app, to) {
-				s.commit(app);
+			if input(app, root, to) {
+				commit(app, root);
 			}
 		});
 		handle

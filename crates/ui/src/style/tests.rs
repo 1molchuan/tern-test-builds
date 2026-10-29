@@ -579,6 +579,28 @@ fn accessibility_media_preferences_recascade_in_both_directions() {
 }
 
 #[test]
+fn color_scheme_media_follows_the_document_preferences() {
+	let mut doc = doc_with(
+		".a{width:10px}
+		 @media (prefers-color-scheme:dark){.a{width:20px}}
+		 @media (prefers-color-scheme:light){.a{height:14px}}",
+	);
+	let body = doc.body();
+	let node = el(&mut doc, body, Tag::Div, "a");
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 10.0);
+	assert_eq!(px(&current, Property::Height), 14.0);
+	doc.set_preferences(crate::Preferences { dark: true, ..doc.preferences() });
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 20.0);
+	assert_eq!(current.get(Property::Height), &Value::Keyword(Keyword::Auto));
+	doc.set_color_scheme(crate::css::Scheme::Light);
+	let current = style(&mut doc, node);
+	assert_eq!(px(&current, Property::Width), 10.0);
+	assert_eq!(px(&current, Property::Height), 14.0);
+}
+
+#[test]
 fn resize_recascades_only_viewport_readers() {
 	let mut doc = doc_with(
 		".w{width:50vw} .v{--g:10vh} .u{margin-left:var(--g)} .f{width:10px}

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use stencil_icons::Icon;
-use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{Component, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui};
 
 /// A checkbox's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,9 +44,6 @@ impl From<bool> for CheckState {
 	}
 }
 
-/// Change callback: the new checked state (never mixed).
-type OnChange<A> = Rc<dyn Fn(&mut A, bool)>;
-
 /// `<button class="cbx" role="checkbox" aria-checked="…"><span class="cbx-box"
 /// aria-hidden="true"><svg check/><i class="cbx-dash"/></span><span
 /// class="lbl">Label</span></button>`.
@@ -54,42 +51,28 @@ type OnChange<A> = Rc<dyn Fn(&mut A, bool)>;
 /// Space (and a click) toggles it; ⏎ is left to the form (a dialog's
 /// primary action). A checkbox without a label is named by
 /// [`Checkbox::aria_label`].
+#[derive(Props)]
 pub struct Checkbox<A: 'static> {
-	/// Label text.
+	/// Sets the label shown beside the box.
+	#[prop(into)]
 	label:     String,
 	/// Accessible name when there is no visible label.
+	#[prop(skip)]
 	aria:      Option<String>,
-	/// Initial state.
+	/// Sets the initial state, mixed included.
+	#[prop(default = CheckState::Off)]
 	state:     CheckState,
-	/// Disabled.
+	/// Disables it (dimmed, not focusable, clicks ignored).
 	disabled:  bool,
-	/// Tooltip.
+	/// Sets the tooltip.
+	#[prop(into)]
 	title:     Option<String>,
-	/// Called with the new state after a click or Space changed it.
-	on_change: Option<OnChange<A>>,
-}
-
-impl<A: 'static> Default for Checkbox<A> {
-	fn default() -> Self {
-		Self {
-			label:     String::new(),
-			aria:      None,
-			state:     CheckState::Off,
-			disabled:  false,
-			title:     None,
-			on_change: None,
-		}
-	}
+	/// Sets the callback run with the new checked state (never mixed) after
+	/// a click or Space changed it.
+	on_change: Option<Rc<dyn Fn(&mut A, &bool)>>,
 }
 
 impl<A: 'static> Checkbox<A> {
-	/// Sets the label shown beside the box.
-	#[must_use]
-	pub fn label(mut self, label: impl Into<String>) -> Self {
-		self.label = label.into();
-		self
-	}
-
 	/// Names a checkbox without a visible label (a grid's row checkbox).
 	#[must_use]
 	pub fn aria_label(mut self, label: impl Into<String>) -> Self {
@@ -101,34 +84,6 @@ impl<A: 'static> Checkbox<A> {
 	#[must_use]
 	pub const fn checked(mut self, on: bool) -> Self {
 		self.state = if on { CheckState::On } else { CheckState::Off };
-		self
-	}
-
-	/// Sets the initial state, mixed included.
-	#[must_use]
-	pub const fn state(mut self, state: CheckState) -> Self {
-		self.state = state;
-		self
-	}
-
-	/// Disables it (dimmed, not focusable, clicks ignored).
-	#[must_use]
-	pub const fn disabled(mut self, disabled: bool) -> Self {
-		self.disabled = disabled;
-		self
-	}
-
-	/// Sets the tooltip.
-	#[must_use]
-	pub fn title(mut self, title: impl Into<String>) -> Self {
-		self.title = Some(title.into());
-		self
-	}
-
-	/// Sets the change callback.
-	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, bool) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
 		self
 	}
 }
@@ -230,7 +185,7 @@ impl<A: HasUi> Component<A> for Checkbox<A> {
 			let next = handle.state(ui).toggled();
 			handle.set_state(ui, next);
 			if let Some(f) = &on_change {
-				f(app, next == CheckState::On);
+				f(app, &(next == CheckState::On));
 			}
 		});
 		// ⏎ does not toggle the box (a button's default action would).
@@ -281,7 +236,7 @@ mod tests {
 		let cb = Checkbox::default()
 			.label("Not null")
 			.state(CheckState::Mixed)
-			.on_change(|app: &mut App, on| app.got.push(on));
+			.on_change(|app: &mut App, on| app.got.push(*on));
 		let cb = Component::mount(cb, &mut app.ui, body);
 		assert_eq!(cb.state(&app.ui), CheckState::Mixed);
 		app.ui.focus(cb.root);

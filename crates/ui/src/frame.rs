@@ -2,7 +2,24 @@
 
 use web_time::Instant;
 
-use crate::{Document, HasUi, NodeId, anim, gfx, input, layout, paint, style, text};
+use crate::{Document, HasUi, NodeId, anim, css, gfx, input, layout, paint, style, text};
+
+/// The appearance and accessibility preferences a document follows
+/// ([`Document::set_preferences`]): the system's, unless the app keeps
+/// settings of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Preferences {
+	/// Dark appearance (`prefers-color-scheme: dark`).
+	pub dark:                        bool,
+	/// Reduce Motion (`prefers-reduced-motion: reduce`).
+	pub reduce_motion:               bool,
+	/// Reduce Transparency (`prefers-reduced-transparency: reduce`).
+	pub reduce_transparency:         bool,
+	/// Increase Contrast (`prefers-contrast: more`).
+	pub increase_contrast:           bool,
+	/// Differentiate Without Color.
+	pub differentiate_without_color: bool,
+}
 
 /// Finishes a host's open layout batch and refits committed measurements.
 ///
@@ -119,6 +136,52 @@ impl Document {
 	/// ([`crate::Ui::after`]) and [`Self::wake_at`] requests are unaffected.
 	pub const fn set_occluded(&mut self, on: bool) {
 		self.occluded = on;
+	}
+
+	/// Sets `prefers-color-scheme`.
+	pub fn set_color_scheme(&mut self, scheme: css::Scheme) {
+		if self.color_scheme != scheme {
+			self.color_scheme = scheme;
+			style::environment_changed(self);
+		}
+	}
+
+	/// The appearance and accessibility preferences the document follows.
+	pub const fn preferences(&self) -> Preferences {
+		Preferences {
+			dark: matches!(self.color_scheme, css::Scheme::Dark),
+			reduce_motion: self.reduced_motion,
+			reduce_transparency: self.reduced_transparency,
+			increase_contrast: self.increased_contrast,
+			differentiate_without_color: self.differentiate_without_color,
+		}
+	}
+
+	/// Follows `preferences` (`prefers-color-scheme`, `prefers-reduced-motion`,
+	/// …), re-evaluating `@media` once when any changed.
+	pub fn set_preferences(&mut self, preferences: Preferences) {
+		if self.preferences() == preferences {
+			return;
+		}
+		self.color_scheme = if preferences.dark { css::Scheme::Dark } else { css::Scheme::Light };
+		self.reduced_motion = preferences.reduce_motion;
+		self.reduced_transparency = preferences.reduce_transparency;
+		self.increased_contrast = preferences.increase_contrast;
+		self.differentiate_without_color = preferences.differentiate_without_color;
+		style::environment_changed(self);
+	}
+
+	/// What `@media` conditions match against now: the viewport and the
+	/// preferences.
+	pub const fn media_env(&self) -> css::MediaEnv {
+		css::MediaEnv {
+			width:                self.viewport[0],
+			height:               self.viewport[1],
+			reduced_motion:       self.reduced_motion,
+			reduced_transparency: self.reduced_transparency,
+			increased_contrast:   self.increased_contrast,
+			color_scheme:         self.color_scheme,
+		}
 	}
 
 	/// Sets `prefers-reduced-motion`.

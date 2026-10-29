@@ -24,8 +24,11 @@ impl Handle for NodeId {
 }
 
 /// A reusable piece of UI. Props are builder setters on the implementing type
-/// (which is `Default`); `ui!` calls `Name::default().prop(v)…` and then
-/// [`Component::mount`].
+/// (which is `Default`; [`Props`](crate::Props) derives both); `ui!` calls
+/// `Name::default().prop(v)…` and then [`Component::mount`]. A component that
+/// keeps state between events stores it on its root node
+/// ([`Document::set_state`](crate::Document::set_state)), so its handle stays
+/// a `Copy` of node ids.
 pub trait Component<A: 'static> {
 	/// What `mount` returns (refs into the mounted subtree plus behavior
 	/// methods).

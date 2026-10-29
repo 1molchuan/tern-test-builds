@@ -3,7 +3,7 @@
 //! ([`ThemePack`], installed by [`crate::install`]).
 
 use stencil_ui::{
-	Atom, Document, Sheet, Ui,
+	Atom, Document, Preferences, Sheet, Ui,
 	text::{Error, Family, FontSystem},
 };
 
@@ -39,6 +39,16 @@ impl Theme {
 	pub fn apply<A: 'static>(self, ui: &mut Ui<A>) {
 		let root = ui.root();
 		ui.set_attr(root, "data-theme", self.name());
+	}
+
+	/// Applies the theme of the appearance `system` asks for and returns
+	/// `system`: the `Doc::preferences` of a document that follows the
+	/// system appearance instead of pinning a theme of its own. The driver
+	/// calls it at start and on every change of the system's preferences,
+	/// never per frame.
+	pub fn follow<A: 'static>(ui: &mut Ui<A>, system: Preferences) -> Preferences {
+		if system.dark { Self::Dark } else { Self::Light }.apply(ui);
+		system
 	}
 
 	/// The theme currently set on the root (light when unset).

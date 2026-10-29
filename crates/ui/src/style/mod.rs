@@ -3428,18 +3428,17 @@ pub(crate) fn environment_changed(doc: &mut Document) {
 /// overlay alone read it re-apply it. A window resize restyles those
 /// elements (and whatever their changes reach) instead of the document.
 pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
-	let [w, h] = doc.viewport;
-	let reduced = doc.reduced_motion;
+	let now = doc.media_env();
+	let before = css::MediaEnv { width: old[0], height: old[1], ..now };
 	let flipped: Vec<Rc<sheet::Rule>> = doc
 		.styles
 		.sheets
 		.iter()
 		.flat_map(|s| &s.rules)
 		.filter(|r| {
-			r.media.as_ref().is_some_and(|m| {
-				m.matches(old[0], old[1], reduced, doc.reduced_transparency, doc.increased_contrast)
-					!= m.matches(w, h, reduced, doc.reduced_transparency, doc.increased_contrast)
-			})
+			r.media
+				.as_ref()
+				.is_some_and(|m| m.matches(&before) != m.matches(&now))
 		})
 		.cloned()
 		.collect();

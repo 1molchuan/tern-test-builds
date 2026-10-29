@@ -11,7 +11,7 @@ type Action = (AnyIcon, String, String);
 /// A shared action callback.
 type OnAction<A> = Rc<dyn Fn(&mut A)>;
 /// A shared collapse callback (`true`: now collapsed).
-type OnToggle<A> = Rc<dyn Fn(&mut A, bool)>;
+type OnToggle<A> = Rc<dyn Fn(&mut A, &bool)>;
 
 /// A collapsible sidebar group: head (label, chevron, count, optional action)
 /// over `div.nav-items > div` (L3565-3578). The page CSS animates collapse via
@@ -75,7 +75,7 @@ impl<A: 'static> NavGroup<A> {
 	/// Sets the handler called after a click on the head collapsed
 	/// (`true`) or expanded the group, e.g. to persist it.
 	#[must_use]
-	pub fn on_toggle(mut self, f: impl Fn(&mut A, bool) + 'static) -> Self {
+	pub fn on_toggle(mut self, f: impl Fn(&mut A, &bool) + 'static) -> Self {
 		self.on_toggle = Some(Rc::new(f));
 		self
 	}
@@ -163,7 +163,7 @@ impl<A: HasUi> Component<A> for NavGroup<A> {
 			let collapsed = !ui.has_class(root, "collapsed");
 			set_collapsed(ui, root, head, collapsed);
 			if let Some(f) = &on_toggle {
-				f(app, collapsed);
+				f(app, &collapsed);
 			}
 		});
 		NavGroupHandle { root: r.root, head: r.head, items: r.items, count: r.count }

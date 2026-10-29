@@ -944,6 +944,7 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 	if n.tag().is_none() {
 		return;
 	}
+	let env = doc.media_env();
 	let mut consider = |entries: &[Entry]| {
 		for entry in entries {
 			if !entry.filter.admits(bloom) {
@@ -951,13 +952,8 @@ pub(super) fn match_rules(doc: &Document, node: NodeId, bloom: &Bloom, out: &mut
 			}
 			let rule = &entry.rule;
 			if let Some(media) = &rule.media
-				&& !media.matches(
-					doc.viewport[0],
-					doc.viewport[1],
-					doc.reduced_motion,
-					doc.reduced_transparency,
-					doc.increased_contrast,
-				) {
+				&& !media.matches(&env)
+			{
 				continue;
 			}
 			let selector = &rule.selectors[usize::from(entry.selector)];

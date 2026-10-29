@@ -775,6 +775,8 @@ pub struct Document {
 	pub increased_contrast: bool,
 	/// State must remain distinguishable without semantic color alone.
 	pub differentiate_without_color: bool,
+	/// `prefers-color-scheme`: the appearance the document follows.
+	pub color_scheme: css::Scheme,
 	/// The host's settings and capabilities ([`Document::set_host_config`]).
 	pub(crate) host: crate::HostConfig,
 	/// Document timeline time in ms (set by [`Document::set_time`] and
@@ -835,6 +837,8 @@ pub struct Document {
 	pub(crate) anchors: FxHashMap<NodeId, crate::anchor::Anchor>,
 	/// What virtualized items' elements left behind ([`crate::memo`]).
 	pub(crate) memos: crate::memo::Memos,
+	/// Components' typed per-node state ([`crate::state`]).
+	pub(crate) states: crate::state::NodeStates,
 	/// Elements inserted since the last layout: where they were laid out
 	/// last (elsewhere, or never) is not where they are, so no scroll anchor
 	/// is chosen on them ([`crate::anchor`]).
@@ -872,6 +876,7 @@ impl Document {
 			reduced_transparency: false,
 			increased_contrast: false,
 			differentiate_without_color: false,
+			color_scheme: css::Scheme::Light,
 			host: crate::HostConfig::default(),
 			now: 0.0,
 			wake: None,
@@ -900,6 +905,7 @@ impl Document {
 			item_measurements: FxHashSet::default(),
 			anchors: FxHashMap::default(),
 			memos: crate::memo::Memos::default(),
+			states: crate::state::NodeStates::default(),
 			unplaced: FxHashSet::default(),
 			generation: 0,
 			structure: 0,
@@ -1203,6 +1209,7 @@ impl Document {
 			self.item_measurements.remove(&node);
 			self.anchors.remove(&node);
 			self.a11y.freed(node);
+			self.states.freed(node);
 			self.nodes.remove(node);
 		}
 		self.prune_native_views();

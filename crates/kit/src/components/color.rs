@@ -3,20 +3,17 @@
 //! field; and [`ColorWell`], the button showing a color that opens it.
 //! Colors are `#rrggbb` (or `#rrggbbaa`) strings; none is `None`.
 
-use std::{
-	cell::{Cell, RefCell},
-	rc::Rc,
-};
+use std::{marker::PhantomData, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, Ui, css::Property as P,
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, Props, Tag, Ui, css::Property as P,
 };
 
 use crate::Theme;
 
 /// Pick callback: the chosen color, `None` for none / default.
-type OnPick<A> = Rc<dyn Fn(&mut A, Option<String>)>;
+type OnPick<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
 /// Close callback.
 type OnClose<A> = Rc<dyn Fn(&mut A)>;
 
@@ -120,72 +117,26 @@ pub const RECENT_MAX: usize = COLUMNS;
 /// choose, Tab reaches the hex field (⏎ there applies a valid color), Esc
 /// closes. Input outside it and its anchor ([`Ui::light_dismiss`]) or focus
 /// leaving it closes it.
+#[derive(Props)]
 pub struct ColorPicker<A: 'static> {
-	/// The current color.
-	value:    Option<String>,
-	/// Label of the none swatch (`None`: no such swatch).
-	none:     Option<String>,
-	/// Recent colors, newest first.
-	recent:   Vec<String>,
-	/// Called with the choice; the picker has closed.
-	on_pick:  Option<OnPick<A>>,
-	/// Called when it closed without a choice.
-	on_close: Option<OnClose<A>>,
-	/// The control it opened under ([`ColorPicker::open_below`]), whose
-	/// own toggle closes it.
-	invoker:  Option<NodeId>,
-}
-
-impl<A: 'static> Default for ColorPicker<A> {
-	fn default() -> Self {
-		Self {
-			value:    None,
-			none:     None,
-			recent:   Vec::new(),
-			on_pick:  None,
-			on_close: None,
-			invoker:  None,
-		}
-	}
-}
-
-impl<A: 'static> ColorPicker<A> {
 	/// Sets the current color (marked in the palette, filled in the field).
-	#[must_use]
-	pub fn value(mut self, value: Option<String>) -> Self {
-		self.value = value;
-		self
-	}
-
-	/// Offers a "none" swatch labeled `label` (`"Default"`, `"No color"`)
+	#[prop(option)]
+	value:    Option<String>,
+	/// Offers a "none" swatch labeled with this (`"Default"`, `"No color"`)
 	/// that picks `None`.
-	#[must_use]
-	pub fn none(mut self, label: impl Into<String>) -> Self {
-		self.none = Some(label.into());
-		self
-	}
-
+	#[prop(into)]
+	none:     Option<String>,
 	/// Sets the recent colors (newest first; the app keeps them).
-	#[must_use]
-	pub fn recent(mut self, recent: Vec<String>) -> Self {
-		self.recent = recent;
-		self
-	}
-
-	/// Sets the pick callback.
-	#[must_use]
-	pub fn on_pick(mut self, f: impl Fn(&mut A, Option<String>) + 'static) -> Self {
-		self.on_pick = Some(Rc::new(f));
-		self
-	}
-
+	recent:   Vec<String>,
+	/// Sets the callback run with the choice; the picker has closed.
+	on_pick:  Option<Rc<dyn Fn(&mut A, &Option<String>)>>,
 	/// Sets the callback run when it closed without a pick (Esc, input or
 	/// focus elsewhere).
-	#[must_use]
-	pub fn on_close(mut self, f: impl Fn(&mut A) + 'static) -> Self {
-		self.on_close = Some(Rc::new(f));
-		self
-	}
+	on_close: Option<Rc<dyn Fn(&mut A)>>,
+	/// The control it opened under ([`ColorPicker::open_below`]), whose
+	/// own toggle closes it.
+	#[prop(skip)]
+	invoker:  Option<NodeId>,
 }
 
 /// A mounted [`ColorPicker`].
@@ -224,8 +175,8 @@ impl ColorPickerHandle {
 	}
 }
 
-/// What the picker's handlers share.
-struct Shared<A: 'static> {
+/// An open picker's live state, on its popover.
+struct PickerState<A: 'static> {
 	/// The popover.
 	handle:   ColorPickerHandle,
 	/// Swatch rows for arrow keys.
@@ -235,23 +186,28 @@ struct Shared<A: 'static> {
 	/// Close callback.
 	on_close: Option<OnClose<A>>,
 	/// Set once a pick closed it (focus-out after that is not a cancel).
-	done:     Cell<bool>,
+	done:     bool,
 }
 
-/// Closes the picker with `pick`.
-fn finish<A: HasUi>(app: &mut A, s: &Shared<A>, pick: Outcome) {
-	if s.done.replace(true) {
+/// Closes the picker on popover `root` with `pick`.
+fn finish<A: HasUi>(app: &mut A, root: NodeId, pick: Outcome) {
+	let ui = app.ui();
+	let Some(s) = ui.state_mut::<PickerState<A>>(root) else {
+		return;
+	};
+	if std::mem::replace(&mut s.done, true) {
 		return;
 	}
-	s.handle.close(app.ui());
+	let (handle, on_pick, on_close) = (s.handle, s.on_pick.clone(), s.on_close.clone());
+	handle.close(ui);
 	match pick {
 		Outcome::Picked(color) => {
-			if let Some(f) = &s.on_pick {
-				f(app, color);
+			if let Some(f) = on_pick {
+				f(app, &color);
 			}
 		},
 		Outcome::Cancelled => {
-			if let Some(f) = &s.on_close {
+			if let Some(f) = on_close {
 				f(app);
 			}
 		},
@@ -359,18 +315,18 @@ impl<A: HasUi> ColorPicker<A> {
 		);
 		set_preview(ui, prev, current.as_deref());
 
-		let shared = Rc::new(Shared {
+		let first = rows.first().and_then(|r| r.first().copied());
+		ui.set_state(root, PickerState {
 			handle,
 			rows,
 			on_pick: self.on_pick,
 			on_close: self.on_close,
-			done: Cell::new(false),
+			done: false,
 		});
 		for (node, color) in picks {
-			let s = Rc::clone(&shared);
 			ui.on(node, EventKind::Click, move |app: &mut A, ev: &mut Event| {
 				ev.stop();
-				finish(app, &s, Outcome::Picked(color.clone()));
+				finish(app, root, Outcome::Picked(color.clone()));
 			});
 		}
 		let input = field.input;
@@ -383,7 +339,6 @@ impl<A: HasUi> ColorPicker<A> {
 				set_preview(ui, prev, Some(&c));
 			}
 		});
-		let s = Rc::clone(&shared);
 		ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			if ev.key != Some(Key::Enter) {
 				return;
@@ -392,11 +347,10 @@ impl<A: HasUi> ColorPicker<A> {
 			ev.stop();
 			let ui = app.ui();
 			match parse_hex(&field.value(ui)) {
-				Some(c) => finish(app, &s, Outcome::Picked(Some(c))),
+				Some(c) => finish(app, root, Outcome::Picked(Some(c))),
 				None => field.set_invalid(ui, true),
 			}
 		});
-		let s = Rc::clone(&shared);
 		ui.on(root, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 			if ev.mods.meta || ev.mods.ctrl || ev.mods.alt {
 				return;
@@ -407,25 +361,27 @@ impl<A: HasUi> ColorPicker<A> {
 			if key == Key::Escape {
 				ev.prevent();
 				ev.stop();
-				finish(app, &s, Outcome::Cancelled);
+				finish(app, root, Outcome::Cancelled);
 				return;
 			}
 			let ui = app.ui();
+			let Some(s) = ui.state::<PickerState<A>>(root) else {
+				return;
+			};
 			let Some(at) = ui.focused().and_then(|f| locate(&s.rows, f)) else {
 				return;
 			};
 			if let Some(next) = arrow(&s.rows, at, &key) {
+				let to = s.rows[next.0][next.1];
 				ev.prevent();
 				ev.stop();
-				ui.focus(s.rows[next.0][next.1]);
+				ui.focus(to);
 			}
 		});
-		let s = Rc::clone(&shared);
-		ui.light_dismiss(root, invoker, move |app: &mut A| finish(app, &s, Outcome::Cancelled));
+		ui.light_dismiss(root, invoker, move |app: &mut A| finish(app, root, Outcome::Cancelled));
 		// Focus moving elsewhere without a press (Tab out) closes it too;
 		// focus going back where it was or to the anchor is its own closing
 		// or the anchor's toggle.
-		let s = Rc::clone(&shared);
 		ui.on(root, EventKind::FocusOut, move |app: &mut A, _| {
 			let ui = app.ui();
 			if !ui.contains(root) {
@@ -438,17 +394,11 @@ impl<A: HasUi> ColorPicker<A> {
 						.any(|a| a == root || Some(a) == invoker)
 			});
 			if !stays {
-				finish(app, &s, Outcome::Cancelled);
+				finish(app, root, Outcome::Cancelled);
 			}
 		});
 		ui.on(root, EventKind::Click, |_: &mut A, ev: &mut Event| ev.stop());
-		ui.focus(focus.unwrap_or_else(|| {
-			shared
-				.rows
-				.first()
-				.and_then(|r| r.first().copied())
-				.unwrap_or(root)
-		}));
+		ui.focus(focus.or(first).unwrap_or(root));
 		handle
 	}
 
@@ -530,148 +480,123 @@ fn arrow(rows: &[Vec<NodeId>], at: (usize, usize), key: &Key) -> Option<(usize, 
 }
 
 /// Pick-or-clear callback of a [`ColorWell`].
-type OnChange<A> = Rc<dyn Fn(&mut A, Option<String>)>;
+type OnChange<A> = Rc<dyn Fn(&mut A, &Option<String>)>;
 
 /// A button showing a color (swatch + mono hex, or the none label) that
 /// opens a [`ColorPicker`] under itself; picks update it and the recent
 /// colors it keeps.
+#[derive(Props)]
 pub struct ColorWell<A: 'static> {
-	/// The color.
-	value:     Option<String>,
-	/// Label of the none choice (`None`: a color is required).
-	none:      Option<String>,
-	/// Accessible name (`"Text color"`).
-	label:     Option<String>,
-	/// Recent colors, shared by the app's wells if it passes the same list.
-	recent:    Vec<String>,
-	/// Called after the user picked.
-	on_change: Option<OnChange<A>>,
-}
-
-impl<A: 'static> Default for ColorWell<A> {
-	fn default() -> Self {
-		Self {
-			value:     None,
-			none:      None,
-			label:     None,
-			recent:    Vec::new(),
-			on_change: None,
-		}
-	}
-}
-
-impl<A: 'static> ColorWell<A> {
 	/// Sets the color.
-	#[must_use]
-	pub fn value(mut self, value: Option<String>) -> Self {
-		self.value = value;
-		self
-	}
-
-	/// Allows no color, shown and offered as `label`.
-	#[must_use]
-	pub fn none(mut self, label: impl Into<String>) -> Self {
-		self.none = Some(label.into());
-		self
-	}
-
-	/// Names the well.
-	#[must_use]
-	pub fn label(mut self, label: impl Into<String>) -> Self {
-		self.label = Some(label.into());
-		self
-	}
-
-	/// Sets the recent colors.
-	#[must_use]
-	pub fn recent(mut self, recent: Vec<String>) -> Self {
-		self.recent = recent;
-		self
-	}
-
+	#[prop(option)]
+	value:     Option<String>,
+	/// Allows no color, shown and offered as this label (`None`: a color is
+	/// required).
+	#[prop(into)]
+	none:      Option<String>,
+	/// Names the well (`"Text color"`).
+	#[prop(into)]
+	label:     Option<String>,
+	/// Sets the recent colors, shared by the app's wells if it passes the
+	/// same list.
+	recent:    Vec<String>,
 	/// Sets the callback run with the picked color.
-	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, Option<String>) + 'static) -> Self {
-		self.on_change = Some(Rc::new(f));
-		self
-	}
+	on_change: Option<Rc<dyn Fn(&mut A, &Option<String>)>>,
 }
 
-/// A [`ColorWell`]'s live state.
+/// A [`ColorWell`]'s live state, on its `.cw` button.
 struct WellState<A: 'static> {
-	/// The `.cw` button.
-	root:      NodeId,
 	/// Its swatch.
 	chip:      NodeId,
 	/// Its text node.
 	text:      NodeId,
 	/// The color.
-	value:     RefCell<Option<String>>,
+	value:     Option<String>,
 	/// The none label.
 	none:      Option<String>,
 	/// Recent colors.
-	recent:    RefCell<Vec<String>>,
+	recent:    Vec<String>,
 	/// The open picker.
-	open:      Cell<Option<ColorPickerHandle>>,
+	open:      Option<ColorPickerHandle>,
 	/// A press on the well closed the picker: the click must not reopen it.
-	toggled:   Cell<bool>,
+	toggled:   bool,
 	/// Change callback.
 	on_change: Option<OnChange<A>>,
 }
 
-/// A mounted [`ColorWell`]; cheap to clone.
+/// A mounted [`ColorWell`]: its `.cw` button, whose state it reads.
 pub struct ColorWellHandle<A: 'static> {
-	/// Shared state.
-	state: Rc<WellState<A>>,
+	/// The `.cw` button.
+	root:   NodeId,
+	/// The state's type.
+	marker: PhantomData<fn() -> A>,
 }
 
 impl<A: 'static> Clone for ColorWellHandle<A> {
 	fn clone(&self) -> Self {
-		Self { state: Rc::clone(&self.state) }
+		*self
 	}
 }
 
+impl<A: 'static> Copy for ColorWellHandle<A> {}
+
 impl<A: 'static> Handle for ColorWellHandle<A> {
 	fn root(&self) -> NodeId {
-		self.state.root
+		self.root
 	}
 }
 
 impl<A: HasUi> ColorWellHandle<A> {
 	/// The color.
-	pub fn value(&self) -> Option<String> {
-		self.state.value.borrow().clone()
+	pub fn value(self, ui: &Ui<A>) -> Option<String> {
+		ui.state::<WellState<A>>(self.root)
+			.and_then(|s| s.value.clone())
 	}
 
 	/// Shows `value` (no callback runs).
-	pub fn set_value(&self, ui: &mut Ui<A>, value: Option<String>) {
-		*self.state.value.borrow_mut() = value;
-		render_well(ui, &self.state);
+	pub fn set_value(self, ui: &mut Ui<A>, value: Option<String>) {
+		if let Some(s) = ui.state_mut::<WellState<A>>(self.root) {
+			s.value = value;
+		}
+		render_well(ui, self.root);
 	}
 
 	/// The recent colors (newest first), to persist.
-	pub fn recent(&self) -> Vec<String> {
-		self.state.recent.borrow().clone()
+	pub fn recent(self, ui: &Ui<A>) -> Vec<String> {
+		ui.state::<WellState<A>>(self.root)
+			.map(|s| s.recent.clone())
+			.unwrap_or_default()
 	}
 
 	/// Replaces the recent colors.
-	pub fn set_recent(&self, recent: Vec<String>) {
-		*self.state.recent.borrow_mut() = recent;
+	pub fn set_recent(self, ui: &mut Ui<A>, recent: Vec<String>) {
+		if let Some(s) = ui.state_mut::<WellState<A>>(self.root) {
+			s.recent = recent;
+		}
 	}
 }
 
-/// Shows the well's color.
-fn render_well<A: 'static>(ui: &mut Ui<A>, s: &WellState<A>) {
-	let value = s.value.borrow();
-	if let Some(c) = value.as_deref() {
-		ui.style(s.chip).var("--c", c);
-		ui.remove_class(s.chip, "none");
-		ui.set_text(s.text, c);
+/// Shows the color of the well `root`.
+fn render_well<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+	let Some(s) = ui.state::<WellState<A>>(root) else {
+		return;
+	};
+	let (chip, text) = (s.chip, s.text);
+	let empty = s.value.is_none();
+	let label = s
+		.value
+		.as_deref()
+		.or(s.none.as_deref())
+		.unwrap_or("")
+		.to_owned();
+	if empty {
+		ui.add_class(chip, "none");
 	} else {
-		ui.add_class(s.chip, "none");
-		ui.set_text(s.text, s.none.as_deref().unwrap_or(""));
+		ui.style(chip).var("--c", &label);
+		ui.remove_class(chip, "none");
 	}
-	ui.toggle_class(s.root, "empty", value.is_none());
+	ui.set_text(text, &label);
+	ui.toggle_class(root, "empty", empty);
 }
 
 impl<A: HasUi> Component<A> for ColorWell<A> {
@@ -695,57 +620,72 @@ impl<A: HasUi> Component<A> for ColorWell<A> {
 		ui.append(root, t);
 		super::decorative_icon(ui, Icon::Chev, root);
 		ui.append(parent, root);
-		let state = Rc::new(WellState {
-			root,
+		ui.set_state(root, WellState {
 			chip,
 			text,
-			value: RefCell::new(self.value.as_deref().and_then(parse_hex)),
+			value: self.value.as_deref().and_then(parse_hex),
 			none: self.none,
-			recent: RefCell::new(self.recent),
-			open: Cell::new(None),
-			toggled: Cell::new(false),
+			recent: self.recent,
+			open: None,
+			toggled: false,
 			on_change: self.on_change,
 		});
-		render_well(ui, &state);
-		let s = Rc::clone(&state);
+		render_well(ui, root);
 		ui.on(root, EventKind::PointerDown, move |app: &mut A, _| {
 			let ui = app.ui();
-			let open = s.open.take().filter(|p| p.is_open(ui));
-			s.toggled.set(open.is_some());
+			let open = ui
+				.state_mut::<WellState<A>>(root)
+				.and_then(|s| s.open.take());
+			let open = open.filter(|p| p.is_open(ui));
+			if let Some(s) = ui.state_mut::<WellState<A>>(root) {
+				s.toggled = open.is_some();
+			}
 			if let Some(p) = open {
 				p.close(ui);
 			}
 		});
-		let s = Rc::clone(&state);
 		ui.on(root, EventKind::Click, move |app: &mut A, ev: &mut Event| {
 			ev.stop();
-			if s.toggled.replace(false) {
+			let ui = app.ui();
+			let Some(s) = ui.state_mut::<WellState<A>>(root) else {
+				return;
+			};
+			if std::mem::take(&mut s.toggled) {
 				return;
 			}
 			let mut picker = ColorPicker::default()
-				.value(s.value.borrow().clone())
-				.recent(s.recent.borrow().clone());
+				.value(s.value.clone())
+				.recent(s.recent.clone());
 			if let Some(n) = &s.none {
 				picker = picker.none(n.clone());
 			}
-			let st = Rc::clone(&s);
-			picker = picker.on_pick(move |app: &mut A, color| {
-				st.open.set(None);
-				if let Some(c) = &color {
-					push_recent(&mut st.recent.borrow_mut(), c, RECENT_MAX);
+			picker = picker.on_pick(move |app: &mut A, color: &Option<String>| {
+				let ui = app.ui();
+				let Some(s) = ui.state_mut::<WellState<A>>(root) else {
+					return;
+				};
+				s.open = None;
+				if let Some(c) = color {
+					push_recent(&mut s.recent, c, RECENT_MAX);
 				}
-				st.value.borrow_mut().clone_from(&color);
-				render_well(app.ui(), &st);
-				if let Some(f) = &st.on_change {
+				s.value.clone_from(color);
+				let on_change = s.on_change.clone();
+				render_well(ui, root);
+				if let Some(f) = on_change {
 					f(app, color);
 				}
 			});
-			let st = Rc::clone(&s);
-			picker = picker.on_close(move |_: &mut A| st.open.set(None));
-			let handle = picker.open_below(app.ui(), s.root);
-			s.open.set(Some(handle));
+			picker = picker.on_close(move |app: &mut A| {
+				if let Some(s) = app.ui().state_mut::<WellState<A>>(root) {
+					s.open = None;
+				}
+			});
+			let handle = picker.open_below(ui, root);
+			if let Some(s) = ui.state_mut::<WellState<A>>(root) {
+				s.open = Some(handle);
+			}
 		});
-		ColorWellHandle { state }
+		ColorWellHandle { root, marker: PhantomData }
 	}
 }
 

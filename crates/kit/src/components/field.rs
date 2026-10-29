@@ -16,7 +16,7 @@ use stencil_ui::{Component, Event, EventKind, Handle, HasUi, Key, NodeId, Tag, U
 /// Text callback.
 type OnText<A> = Rc<dyn Fn(&mut A, &str)>;
 /// Number callback.
-type OnNumber<A> = Rc<dyn Fn(&mut A, i64)>;
+type OnNumber<A> = Rc<dyn Fn(&mut A, &i64)>;
 /// Plain callback.
 type OnEvent<A> = Rc<dyn Fn(&mut A)>;
 
@@ -593,7 +593,7 @@ impl<A: 'static> NumberField<A> {
 
 	/// Sets the callback run with each new valid value (typed or stepped).
 	#[must_use]
-	pub fn on_change(mut self, f: impl Fn(&mut A, i64) + 'static) -> Self {
+	pub fn on_change(mut self, f: impl Fn(&mut A, &i64) + 'static) -> Self {
 		self.on_change = Some(Rc::new(f));
 		self
 	}
@@ -666,7 +666,7 @@ impl<A: HasUi> Component<A> for NumberField<A> {
 				.field
 				.set_invalid(ui, value.is_none() && !text.trim().is_empty());
 			if let (Some(v), Some(f)) = (value, &f) {
-				f(app, v);
+				f(app, &v);
 			}
 		});
 		let f = self.on_change;
@@ -702,7 +702,7 @@ fn nudge<A: HasUi>(app: &mut A, handle: NumberHandle, times: i64, f: Option<&OnN
 	let to = range.nudge(from, times);
 	handle.set_number(ui, to);
 	if let Some(f) = f {
-		f(app, to);
+		f(app, &to);
 	}
 }
 
