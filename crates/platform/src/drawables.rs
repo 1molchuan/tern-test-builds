@@ -29,7 +29,7 @@ use std::{
 
 use block2::RcBlock;
 use objc2::{
-	ClassType, DefinedClass, define_class, msg_send,
+	DefinedClass, define_class, msg_send,
 	rc::{Allocated, Retained},
 	runtime::{AnyObject, NSObjectProtocol},
 	sel,
@@ -170,6 +170,7 @@ impl MetalLayer {
 	/// `layerClass` instead).
 	#[cfg(target_os = "macos")]
 	pub fn new() -> Retained<Self> {
+		use objc2::ClassType as _;
 		// SAFETY: `new` is `alloc` + `init`, which `MetalLayer` overrides to
 		// set its ivars.
 		unsafe { msg_send![Self::class(), new] }

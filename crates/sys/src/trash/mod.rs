@@ -123,7 +123,7 @@ fn occupied(path: &Path) -> io::Error {
 
 /// `path` made absolute and checked to exist (without following a final
 /// symbolic link, which is trashed itself).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux", windows))]
 fn existing(path: &Path) -> io::Result<PathBuf> {
 	let path = std::path::absolute(path)?;
 	fs::symlink_metadata(&path)

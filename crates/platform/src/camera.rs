@@ -122,6 +122,8 @@ pub const fn access() -> bool {
 	imp::access()
 }
 
+/// Whether the app may use the camera (never prompts): the system's
+/// camera permission.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn access() -> bool {
 	imp::access()
