@@ -13,12 +13,9 @@
 # the matches and answers with `cmp;pick;<id>;{"w":…}` (the pick is inserted
 # the way zsh inserts a match) or `cmp;none;<id>;{"q":…}` (the word before the
 # cursor becomes `q`, the prefix plus what was typed while the list was open).
-# Before that, `cmp;sel;<id>;{"w":…}` shows a match in the line as a pick
-# would insert it while the list stays open (the user tabbed to it); the
-# answer replaces it, and `none` puts the line back as it was. A request
-# carries at most 2000 matches (`"more":true` when there are others) and
-# `"find":true`: for one cut short, `cmp;find;<id>;{"f":…}` asks for those of
-# all the matches that the filter `f` finds, answered with
+# A request carries at most 2000 matches (`"more":true` when there are
+# others) and `"find":true`: for one cut short, `cmp;find;<id>;{"f":…}` asks
+# for those of all the matches that the filter `f` finds, answered with
 # `ESC _ cmp;found;<json> ESC \` while the wait goes on. Other input ends the
 # wait, the line kept as it is, and `ESC _ cmp;end;<id> ESC \` tells the
 # terminal no answer is read any more.
@@ -54,11 +51,8 @@
 'builtin' 'typeset' -gA _tern_cmp_seen
 # Terminal input read while waiting that was not for us; given back to zle.
 'builtin' 'typeset' -g _tern_cmp_typed=''
-# The word the request completes as it stands on the line, the line (left and
-# right of the cursor) before a match was shown in it, and whether one is.
+# The word the request completes as it stands on the line.
 'builtin' 'typeset' -g _tern_cmp_prefix=''
-'builtin' 'typeset' -ga _tern_cmp_line
-'builtin' 'typeset' -gi _tern_cmp_shown=0
 
 # The kind of a match (`$REPLY`) from the completion tag `$1`, whether it is a
 # file (`$2`), the path to test for a file (`$3`) and the word (`$4`).
@@ -344,7 +338,7 @@ _tern_cmp_request() {
 	_tern_cmp_json "$BUFFER"
 	jline=$REPLY
 	REPLY="{\"v\":1,\"id\":$_tern_cmp_id,\"prefix\":$jprefix,\"line\":$jline,\"cursor\":${#LBUFFER}"
-	REPLY+=",$members,\"inline\":true,\"find\":true}"
+	REPLY+=",$members,\"find\":true}"
 }
 
 # Answers the terminal's `find` (its JSON in `$1`) with `cmp;found`: the
@@ -399,7 +393,7 @@ _tern_cmp_recv() {
 			body+=$c
 		done
 		# Anything else, or an answer to an earlier request, is dropped.
-		if [[ $body == cmp\;(ok|sel|pick|none|find)\;$_tern_cmp_id(|\;*) ]]; then
+		if [[ $body == cmp\;(ok|pick|none|find)\;$_tern_cmp_id(|\;*) ]]; then
 			REPLY=${body#cmp;}
 			'builtin' 'return' 0
 		fi
@@ -455,16 +449,12 @@ _tern_cmp_ask() {
 	_tern_cmp_request "$_tern_cmp_prefix"
 	{ 'builtin' 'print' -rn -- $'\e_cmp;q;'"$REPLY"$'\e\\' >/dev/tty } 2>/dev/null || 'builtin' 'return' 1
 	_tern_cmp_recv 0.3 && [[ $REPLY == ok\;* ]] || 'builtin' 'return' 1
-	_tern_cmp_line=("$LBUFFER" "$RBUFFER")
-	_tern_cmp_shown=0
 }
 
-# Waits for the terminal's next answer, answering its `find`s on the way.
-# Status 0: insert match `_tern_cmp_pick`, picked, or shown in the line while
-# the list stays open when `_tern_cmp_shown` is 1 (`sel`); 1: done. A match
-# shown goes back out of the line first. Keys typed meanwhile end the wait
-# and keep the line as it is, the match shown included; the terminal hears
-# that no answer is read any more (`cmp;end`).
+# Waits for the terminal's answer, answering its `find`s on the way. Status 0:
+# insert match `_tern_cmp_pick`, picked; 1: done. Keys typed meanwhile end the
+# wait and keep the line as it is; the terminal hears that no answer is read
+# any more (`cmp;end`).
 _tern_cmp_answer() {
 	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
 	'builtin' 'local' kind json prefix=$_tern_cmp_prefix
@@ -479,24 +469,13 @@ _tern_cmp_answer() {
 			_tern_cmp_found "$json"
 			'builtin' 'continue'
 		fi
-		if (( _tern_cmp_shown )); then
-			# Forgets the shown match's removable suffix and any menu
-			# completion it started, then puts the line back.
-			'builtin' 'zle' .auto-suffix-retain
-			LBUFFER=$_tern_cmp_line[1] RBUFFER=$_tern_cmp_line[2]
-			_tern_cmp_shown=0
-		fi
 		case $kind in
-			(sel|pick)
+			(pick)
 				if _tern_cmp_field "$json" w; then
 					_tern_cmp_pick=${_tern_cmp_w[(ie)$REPLY]}
-					if (( _tern_cmp_pick <= $#_tern_cmp_w )); then
-						[[ $kind == sel ]] && _tern_cmp_shown=1
-						'builtin' 'return' 0
-					fi
+					(( _tern_cmp_pick <= $#_tern_cmp_w )) && 'builtin' 'return' 0
 				fi
-				# A match not recorded shows nothing; picked, it goes in as is.
-				[[ $kind == sel ]] && 'builtin' 'continue'
+				# A match not recorded goes in as is.
 				[[ -n $REPLY ]] && LBUFFER=${LBUFFER%$prefix}${(q)REPLY}
 				;;
 			(none)
@@ -520,14 +499,10 @@ _tern_complete() {
 	'builtin' 'zle' -R
 	if _tern_cmp_ask; then
 		ret=0
-		# Each match the user tabs to goes in the line as it comes, until
-		# the pick (or nothing).
-		while _tern_cmp_answer; do
+		if _tern_cmp_answer; then
 			'builtin' 'zle' _tern_cmp_apply
 			ret=$?
-			(( _tern_cmp_shown )) || 'builtin' 'break'
-			'builtin' 'zle' -R
-		done
+		fi
 	else
 		'builtin' 'zle' "${_tern_cmp_orig:-expand-or-complete}"
 		ret=$?

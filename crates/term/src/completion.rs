@@ -2,10 +2,8 @@
 //!
 //! The shell's Tab widget sends a [`Request`] with its candidates, the
 //! terminal shows them and answers with [`ack`], then [`pick`] or
-//! [`dismiss`] on the pty's input; a widget that can ([`Request::inline`])
-//! shows the candidates the user tabs to in its line meanwhile ([`show`]).
-//! A widget that stops waiting on its own says so (`cmp;end;<id>`,
-//! [`crate::Event::CompletionEnded`]).
+//! [`dismiss`] on the pty's input. A widget that stops waiting on its own
+//! says so (`cmp;end;<id>`, [`crate::Event::CompletionEnded`]).
 //!
 //! A request carries at most 2000 candidates ([`Request::more`] when the
 //! shell had more). Typing into the filter then asks a widget that can
@@ -36,9 +34,6 @@ pub struct Request {
 	pub items:  Vec<Item>,
 	/// The shell left some candidates out ([`find`] asks for them).
 	pub more:   bool,
-	/// Whether the widget shows a candidate in its line while the list is
-	/// open ([`show`], `inline`).
-	pub inline: bool,
 	/// Whether the widget answers [`find`] (`find`).
 	pub finds:  bool,
 }
@@ -186,7 +181,6 @@ impl Request {
 			groups,
 			items,
 			more,
-			inline: root.get("inline").and_then(Value::as_bool).unwrap_or(false),
 			finds: root.get("find").and_then(Value::as_bool).unwrap_or(false),
 		})
 	}
@@ -286,14 +280,6 @@ pub fn ack(id: u64) -> Vec<u8> {
 	apc(&format!("ok;{id}"))
 }
 
-/// `ESC _ cmp;sel;<id>;{"w":…} ESC \`: the user moved to `word` with Tab;
-/// the widget shows it in the line as [`pick`] would insert it and keeps
-/// waiting for the answer.
-#[must_use]
-pub fn show(id: u64, word: &str) -> Vec<u8> {
-	apc(&format!("sel;{id};{{\"w\":{}}}", Value::from(word)))
-}
-
 /// `ESC _ cmp;pick;<id>;{"w":…,"q":…} ESC \`: the user accepted `word`
 /// having typed `query` into the filter.
 #[must_use]
@@ -327,7 +313,7 @@ mod tests {
 		"groups":[{"name":"local branch","o":false},{"name":"files"}],
 		"items":[{"w":"feature/lens","d":"Lens \"core\" ✓","g":0,"k":"branch"},
 			{"w":"fé dir","g":1,"k":"dir","s":"/"},
-			{"w":"x","k":"wat"}],"more":true,"inline":true,"find":true}"#;
+			{"w":"x","k":"wat"}],"more":true,"find":true}"#;
 
 	#[test]
 	fn parses_a_zsh_request() {
@@ -336,7 +322,6 @@ mod tests {
 		assert_eq!(request.prefix, "fe");
 		assert_eq!(request.cursor, 15);
 		assert!(request.more);
-		assert!(request.inline);
 		assert!(request.finds);
 		assert_eq!(request.groups, vec![
 			Group { name: "local branch".into(), sorted: false },
@@ -407,7 +392,6 @@ mod tests {
 			b"\x1b_cmp;pick;3;{\"w\":\"a\\\"b\\u001b\",\"q\":\"q\"}\x1b\\".to_vec()
 		);
 		assert_eq!(dismiss(4, "f\x07"), b"\x1b_cmp;none;4;{\"q\":\"f\\u0007\"}\x1b\\".to_vec());
-		assert_eq!(show(5, "a b"), b"\x1b_cmp;sel;5;{\"w\":\"a b\"}\x1b\\".to_vec());
 		assert_eq!(find(6, "z\"q"), b"\x1b_cmp;find;6;{\"f\":\"z\\\"q\"}\x1b\\".to_vec());
 	}
 
