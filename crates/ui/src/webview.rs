@@ -23,8 +23,8 @@
 //! The native view mirrors its element's CSS ([`Document::web_layers`]):
 //! the per-corner `border-radius`, the ancestors' `overflow` clip, the
 //! opacity it composites with (animations included), `pointer-events`
-//! (`none`: clicks reach the document under it; the attribute
-//! `data-web-wheel` keeps the wheel with the page even then), the paint
+//! (`none`: clicks reach the document under it; `-stencil-wheel` keeps
+//! the wheel with the page and lets the rest through), the paint
 //! order (views stack like their elements paint), and elements with the
 //! attribute `data-web-hole` painting above it, which the view does not
 //! cover (a terminal floating over a page).
@@ -157,11 +157,11 @@ pub struct WebLayer {
 	/// The product of the element's and its ancestors' `opacity`
 	/// (animations included).
 	pub alpha:       f32,
-	/// `pointer-events` is not `none`: the page takes clicks and moves;
-	/// else they reach the document under it.
+	/// `pointer-events` is neither `none` nor `-stencil-wheel`: the page
+	/// takes clicks and moves; else they reach the document under it.
 	pub interactive: bool,
-	/// The page takes the wheel: it is `interactive`, or the element has
-	/// the attribute `data-web-wheel`.
+	/// The page takes the wheel: it is `interactive`, or the element's
+	/// `pointer-events` is `-stencil-wheel`.
 	pub wheel:       bool,
 	/// The page shows its scrollbars: the element's `scrollbar-width` is not
 	/// `none` (hosts hide them without changing the page's layout).
@@ -665,8 +665,13 @@ mod tests {
 		assert_eq!(layer.clip, Some([300.0, 200.0, 100.0, 100.0]), "the stage clips it");
 		assert!((layer.alpha - 0.25).abs() < 1e-6, "own and ancestors' opacity multiply");
 		assert!(!layer.interactive && !layer.wheel);
-		doc.set_attr(page, "data-web-wheel", true);
-		assert!(derive(&mut doc).0[0].wheel, "the wheel can stay with the page");
+		doc.set_style(
+			stage,
+			"position:relative;width:400px;height:300px;pointer-events:-stencil-wheel",
+		);
+		doc.set_style(page, "position:absolute;width:100px;height:100px");
+		let layer = derive(&mut doc).0.remove(0);
+		assert!(!layer.interactive && layer.wheel, "the wheel alone stays with the page");
 		doc.set_style(stage, "position:relative;width:400px;height:300px;pointer-events:none");
 		doc.set_style(page, "position:absolute;width:100px;height:100px;pointer-events:auto");
 		let layer = derive(&mut doc).0.remove(0);

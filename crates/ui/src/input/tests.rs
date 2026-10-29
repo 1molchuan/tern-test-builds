@@ -39,7 +39,7 @@ fn log(app: &mut App, node: NodeId, kind: EventKind, label: &'static str) {
 
 /// Sends `event` with every point hitting `hit`.
 fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
-	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| hit)
+	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
 }
 
 fn down(clicks: u32) -> InputEvent {
@@ -372,7 +372,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 			});
 	}
 	log(&mut app, b, EventKind::PointerMove, "move b");
-	let at_b = |_: &Document, _: f32, _: f32| Some(b);
+	let at_b = |_: &Document, _: f32, _: f32| Hits::both(Some(b));
 	send(&mut app, move_to(), Some(a));
 	app.log.clear();
 
@@ -389,7 +389,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	send(&mut app, down(1), Some(b));
 	app.ui.input.moved(b);
 	assert!(
-		!update_hover(&mut app, ui_of, &|_: &Document, _: f32, _: f32| Some(a)),
+		!update_hover(&mut app, ui_of, &|_: &Document, _: f32, _: f32| Hits::both(Some(a))),
 		"not while pressed"
 	);
 	send(&mut app, up(), Some(b));
@@ -423,7 +423,7 @@ fn wheel_scrolling_holds_hover_until_it_pauses() {
 	send(&mut app, tick.clone(), Some(a));
 	send(&mut app, tick, Some(b));
 	assert!(state(&app, a, ElementState::HOVER), "a tick while scrolling keeps hover");
-	let at_b = |_: &Document, _: f32, _: f32| Some(b);
+	let at_b = |_: &Document, _: f32, _: f32| Hits::both(Some(b));
 	app.ui.input.moved(b);
 	app.ui.update(16.0);
 	assert!(!update_hover(&mut app, ui_of, &at_b), "held while scrolling");
@@ -471,7 +471,7 @@ fn hover_hit_tests_only_where_content_moved() {
 	let hits = std::cell::Cell::new(0);
 	let counting = |_: &Document, _: f32, _: f32| {
 		hits.set(hits.get() + 1);
-		Some(a)
+		Hits::both(Some(a))
 	};
 	let frame = |app: &mut App, now: f64| {
 		app.ui.update(now);
@@ -525,7 +525,7 @@ fn scroll_extent_changes_keep_hover_invalidation_inside_the_port() {
 	let hits = std::cell::Cell::new(0);
 	let counting = |doc: &Document, x: f32, y: f32| {
 		hits.set(hits.get() + 1);
-		crate::paint::hit_test(doc, x, y)
+		crate::paint::hits(doc, x, y)
 	};
 	let frame = |app: &mut App, now: f64| {
 		app.ui.update(now);
@@ -2443,6 +2443,55 @@ fn a_vertical_wheel_scrolls_the_page_past_a_wide_box() {
 	assert_eq!(scrolls(&app), ([50.0, 0.0], 60.0), "sideways travel scrolls the box");
 }
 
+/// A passive card whose body keeps only the wheel (`pointer-events:
+/// -stencil-wheel`, inherited): the wheel reaches the content's handlers and
+/// scrolls it, past an overlay in the body that lets everything through
+/// (`none`), while hover stays with the card; `none` on the body gives the
+/// wheel back to the card.
+#[test]
+fn the_wheel_reaches_passive_content_that_keeps_it() {
+	let mut app = app();
+	let errors = app.ui.add_sheet(
+		"t.css",
+		".card{position:absolute;left:0;top:0;width:200px;height:100px}
+		.passive{position:relative;pointer-events:-stencil-wheel}
+		.content{height:100px;overflow-y:auto}
+		.i{height:100px}
+		.rim{position:absolute;inset:0;pointer-events:none}",
+	);
+	assert!(errors.is_empty(), "{errors:?}");
+	let body = app.ui.body();
+	let card = el(&mut app, body, Tag::Div);
+	app.ui.add_class(card, "card");
+	let passive = el(&mut app, card, Tag::Div);
+	app.ui.add_class(passive, "passive");
+	let content = el(&mut app, passive, Tag::Div);
+	app.ui.add_class(content, "content");
+	let item = el(&mut app, content, Tag::Div);
+	app.ui.add_class(item, "i");
+	let below = el(&mut app, content, Tag::Div);
+	app.ui.add_class(below, "i");
+	let rim = el(&mut app, passive, Tag::Div);
+	app.ui.add_class(rim, "rim");
+	log(&mut app, item, EventKind::Wheel, "item");
+	app.ui.smooth_scroll = false;
+	app.ui.update(0.0);
+	let tick = wheel(40.0, ScrollPhase::None, ScrollPhase::None);
+
+	send_real(&mut app, move_to());
+	assert_eq!(app.ui.input.hovered, Some(card), "the pointer passes to the card");
+	send_real(&mut app, tick.clone());
+	assert_eq!(app.log, ["item"]);
+	assert_eq!(scroll_top(&app, content), 40.0);
+	assert_eq!(app.ui.input.hovered, Some(card), "hover stays with the card");
+
+	app.ui.set_style(passive, "pointer-events:none");
+	app.ui.update(1000.0);
+	send_real(&mut app, tick);
+	assert_eq!(app.log, ["item"], "the card takes the wheel");
+	assert_eq!(scroll_top(&app, content), 40.0);
+}
+
 /// Mouse-wheel ticks form a transaction: while the pointer rests and ticks
 /// keep coming, they go to the element the first one hit, without hit
 /// testing, though content slid another under the pointer; a pointer move
@@ -2456,8 +2505,7 @@ fn mouse_wheel_ticks_stay_with_the_element_their_transaction_began_on() {
 	let tick = wheel(10.0, ScrollPhase::None, ScrollPhase::None);
 	send(&mut app, tick.clone(), Some(a));
 	send(&mut app, tick.clone(), Some(b));
-	let no_hit =
-		|_: &Document, _: f32, _: f32| -> Option<NodeId> { panic!("a latched tick hit-tests") };
+	let no_hit = |_: &Document, _: f32, _: f32| -> Hits { panic!("a latched tick hit-tests") };
 	handle(&mut app, ui_of, tick.clone(), &no_hit);
 	assert_eq!(app.log, ["a", "a", "a"], "the first tick's element keeps the ticks");
 
@@ -2855,7 +2903,7 @@ fn grip_app(css: &str) -> (App, NodeId) {
 
 /// Sends `event` hit tested against the laid-out document.
 fn send_real(app: &mut App, event: InputEvent) -> bool {
-	handle(app, ui_of, event, &crate::paint::hit_test)
+	handle(app, ui_of, event, &crate::paint::hits)
 }
 
 fn move_at(x: f32, y: f32) -> InputEvent {
@@ -2926,7 +2974,7 @@ fn a_restyled_cursor_shows_under_a_still_pointer() {
 	assert_eq!(app.ui.input.cursor, Cursor::Text);
 	app.ui.add_class(grip, "link");
 	app.ui.update(0.0);
-	update_hover(&mut app, ui_of, &crate::paint::hit_test);
+	update_hover(&mut app, ui_of, &crate::paint::hits);
 	assert_eq!(app.ui.input.cursor, Cursor::Pointer);
 }
 
@@ -4137,7 +4185,7 @@ fn two_fingers_pinch_and_rotate_about_their_centroid() {
 		});
 	let send = |app: &mut App, event: InputEvent| {
 		handle(app, ui_of, event, &move |_: &Document, x: f32, _: f32| {
-			Some(if x < 150.0 { a } else { b })
+			Hits::both(Some(if x < 150.0 { a } else { b }))
 		})
 	};
 	send(&mut app, touch_down(1, 100.0, 100.0));

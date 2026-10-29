@@ -136,11 +136,17 @@ html.dense-islands .tn-stage .tn-pane.pip::before {
 	display: none;
 }
 
-/* glance: the content ignores the pointer (presses land on the card) */
+/* glance: the content ignores the pointer (presses land on the card) but
+   keeps the wheel, so it scrolls; not behind a deck's front card, see-through
+   (⌥, typing) or as an agent's page from another tab. Overlays declaring
+   `pointer-events: none` let the wheel through to it. */
 .tn-stage .tn-pane {
 	&.pip-glance {
 		.tn-body {
 			pointer-events: none;
+		}
+		&:not(.pip-peek, .pip-see, .pip-dodge, .pip-guest) .tn-body {
+			pointer-events: -stencil-wheel;
 		}
 		.kit-web-bar {
 			display: none;

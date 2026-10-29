@@ -32,7 +32,7 @@ fn field(app: &mut App, tag: Tag) -> NodeId {
 
 /// Sends `event` hit tested against the laid-out document.
 fn send(app: &mut App, event: InputEvent) -> bool {
-	handle(app, ui_of, event, &crate::paint::hit_test)
+	handle(app, ui_of, event, &crate::paint::hits)
 }
 
 fn select(anchor: usize, focus: usize) -> InputEvent {

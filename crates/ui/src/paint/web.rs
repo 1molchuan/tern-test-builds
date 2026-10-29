@@ -84,8 +84,6 @@ impl super::PaintState {
 /// The attribute marking an element as a hole in the web views it paints
 /// above.
 pub const HOLE: &str = "data-web-hole";
-/// The attribute keeping the wheel with a page that takes no pointer input.
-const WHEEL: &str = "data-web-wheel";
 
 /// Fills `layers` (every web view slot: the ones that do not show first in
 /// slot order, then the shown ones in paint order, back to front) and
@@ -112,7 +110,6 @@ fn fill(
 	let plan = &*plan(doc);
 	scratch.mark(doc, plan);
 	let Scratch { marks, holes: boxes, .. } = scratch;
-	let wheel = Atom::new(WHEEL);
 	boxes.clear();
 	for &(at, node, is_hole) in &*marks {
 		if is_hole
@@ -175,7 +172,7 @@ fn fill(
 			clip: cut.map(xywh),
 			alpha: alpha(doc, node),
 			interactive,
-			wheel: interactive || doc.node(node).attr(wheel).is_some(),
+			wheel: interactive || convert::wheel_only(style),
 			scrollbars: !style.is(Property::ScrollbarWidth, Keyword::None),
 			isolated: slot.isolated,
 			frozen,

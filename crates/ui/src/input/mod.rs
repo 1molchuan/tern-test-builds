@@ -1,6 +1,8 @@
 //! Input: platform-agnostic input events in, DOM-style dispatch out.
 //!
-//! Hit testing ([`crate::paint::hit_test`]) finds the target; handlers run
+//! Hit testing ([`crate::paint::hits`]) finds the target (the wheel's also
+//! stops at `pointer-events: -stencil-wheel` content, which passes the rest
+//! of the pointer's input through); handlers run
 //! target → ancestors (bubbling) until one calls [`Event::stop`]. Default
 //! actions run unless [`Event::prevent`] is called: wheel scrolls the nearest
 //! scroll container (chaining, `overscroll-behavior`, then settling onto a
@@ -126,7 +128,7 @@ pub use swipe::{SWIPE_COMMIT, SWIPE_DECIDE, SWIPE_DISTANCE, SWIPE_FLICK, SWIPE_F
 pub use tooltip::{TOOLTIP_DELAY_MS, TOOLTIP_WARM_MS, Tooltip};
 pub use touch::{LONG_PRESS_MS, TOUCH_SLOP};
 
-use crate::{Document, ElementState, NodeId, Ui, css::Keyword, gfx};
+use crate::{Document, ElementState, NodeId, Ui, css::Keyword, gfx, paint::Hits};
 
 /// How input code reaches the UI inside the app between handler calls.
 type UiOf<A> = fn(&mut A) -> &mut Ui<A>;
@@ -1581,7 +1583,7 @@ pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: [f32; 2]) {
 /// scrolls; Focus/Blur from document calls). Returns whether a handler ran.
 /// Called by [`crate::run_callbacks`].
 pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
-	let mut ran = kinetic::run(app, ui_of, &crate::paint::hit_test);
+	let mut ran = kinetic::run(app, ui_of, &crate::paint::hits);
 	let doc: &mut Document = ui_of(app);
 	if doc
 		.input
@@ -1594,8 +1596,9 @@ pub(crate) fn run_due<A: 'static>(app: &mut A, ui_of: UiOf<A>) -> bool {
 	dispatch::flush_pending(app, ui_of) || ran
 }
 
-/// Hit testing used by [`handle`]: viewport point → topmost node.
-type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Option<NodeId>;
+/// Hit testing used by [`handle`]: viewport point → the topmost nodes taking
+/// the pointer and the wheel there.
+type HitTest<'a> = &'a dyn Fn(&Document, f32, f32) -> Hits;
 
 /// Moved nodes [`InputState::moved`] keeps; beyond, the next hover update
 /// hit-tests wherever the pointer is.
@@ -1696,7 +1699,7 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	if !stale {
 		return false;
 	}
-	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]));
+	let hit = pointer::target(doc, hit_test(doc, pos[0], pos[1]).pointer);
 	let before = doc.input.hovered;
 	pointer::hover(app, ui_of, hit, &pointer::PointerInput::at(pos, Modifiers::default()));
 	dispatch::flush_pending(app, ui_of);
@@ -1737,7 +1740,7 @@ fn handle<A: 'static>(
 	}
 	let hit = |app: &mut A, x: f32, y: f32| {
 		let doc: &mut Document = ui_of(app);
-		pointer::target(doc, hit_test(doc, x, y))
+		pointer::target(doc, hit_test(doc, x, y).pointer)
 	};
 	// Input starting at a point first dismisses the popups it falls outside
 	// of ([`Ui::light_dismiss`]); their closing changed the DOM, so it hits
@@ -1870,8 +1873,7 @@ fn handle<A: 'static>(
 			let delta = [dx * scale, dy * scale];
 			let wheel = scroll::Wheel { pos: [x, y], delta, precise, phase, momentum, mods };
 			// Latched events skip the hit test (see `scroll::wheel`).
-			let hit = |doc: &mut Document| pointer::target(doc, hit_test(doc, x, y));
-			let ran = scroll::wheel(app, ui_of, hit, wheel);
+			let ran = scroll::wheel(app, ui_of, |doc| hit_test(doc, x, y), wheel);
 			kinetic::track(ui_of(app), &wheel);
 			ran
 		},
@@ -1933,7 +1935,7 @@ impl<A: 'static> Ui<A> {
 	/// field or an edit context is focused; editing commands when the field
 	/// applied them or the edit context's handler prevented them.
 	pub fn handle_input(app: &mut A, ui_of: fn(&mut A) -> &mut Self, event: InputEvent) -> bool {
-		handle(app, ui_of, event, &crate::paint::hit_test)
+		handle(app, ui_of, event, &crate::paint::hits)
 	}
 
 	/// Re-hit-tests the last pointer position after content moved under a
@@ -1951,7 +1953,7 @@ impl<A: 'static> Ui<A> {
 	/// changed (style is flushed again then; the caller should request another
 	/// frame).
 	pub fn update_hover(app: &mut A, ui_of: fn(&mut A) -> &mut Self) -> bool {
-		update_hover(app, ui_of, &crate::paint::hit_test)
+		update_hover(app, ui_of, &crate::paint::hits)
 	}
 
 	/// Delivers events queued outside [`Ui::handle_input`] (Focus/Blur from

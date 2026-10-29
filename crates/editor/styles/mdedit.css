@@ -579,11 +579,11 @@
 	}
 }
 
-/* ---------- PiP: a glance shows the document, nothing to touch. */
+/* ---------- PiP: a glance shows the document without chrome (the host decides
+   what of the pointer reaches it: the wheel still scrolls it, barless) */
 .pip-glance {
 	.mde {
-		pointer-events: none;
-		overflow: hidden;
+		scrollbar-width: none;
 	}
 	.mde-over {
 		display: none;

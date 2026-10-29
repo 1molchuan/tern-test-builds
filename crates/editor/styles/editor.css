@@ -441,11 +441,9 @@
 	}
 }
 
-/* ---------- PiP: a glance shows code without chrome */
+/* ---------- PiP: a glance shows code without chrome (the host decides what of
+   the pointer reaches it) */
 .pip-glance {
-	.ed-code {
-		pointer-events: none;
-	}
 	.ed-sbar,
 	.ed-find,
 	.ed-hunk {

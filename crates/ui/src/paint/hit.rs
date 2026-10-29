@@ -80,15 +80,48 @@ fn inert(doc: &Document, node: NodeId, name: Atom) -> bool {
 		.any(|el| doc.node(el).attr(name).is_some())
 }
 
+/// What one viewport point hits ([`hits`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hits {
+	/// The topmost element taking the pointer ([`hit_test`]).
+	pub pointer: Option<NodeId>,
+	/// The topmost element taking the wheel: `pointer`, or one painted above
+	/// it whose `pointer-events: -stencil-wheel` passes the rest of the
+	/// pointer's input through (a passive card's content still scrolls).
+	pub wheel:   Option<NodeId>,
+}
+
+impl Hits {
+	/// The pointer hitting `node`, under `wheel` when a box only the wheel
+	/// stops at was painted above it.
+	fn at(node: NodeId, wheel: Option<NodeId>) -> Self {
+		Self { pointer: Some(node), wheel: wheel.or(Some(node)) }
+	}
+
+	/// A point where the pointer and the wheel both hit `hit` (injected hit
+	/// tests).
+	#[cfg(test)]
+	pub(crate) const fn both(hit: Option<NodeId>) -> Self {
+		Self { pointer: hit, wheel: hit }
+	}
+}
+
 /// Topmost element at viewport `(x, y)`.
 pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
+	hits(doc, x, y).pointer
+}
+
+/// What viewport point `(x, y)` hits, for the pointer and for the wheel.
+pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 	let _span = tracing::trace_span!("hit_test").entered();
 	hit_in(doc, &plan(doc), x, y)
 }
 
-/// [`hit_test`] over paint order `plan`.
-pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<NodeId> {
+/// [`hits`] over paint order `plan`.
+pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Hits {
 	let name = Atom::new("inert");
+	// The topmost box only the wheel stops at, above the pointer's.
+	let mut wheel = None;
 	// Boxes share few spaces and clip chains, mostly in runs: the point in
 	// the last space met and the verdict of every chain met are kept, and a
 	// box outside its clips is passed over without reading its node.
@@ -139,7 +172,7 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<Node
 				&& let Some(shape) = super::svg::hit(doc, node, &g, p)
 				&& !inert(doc, shape, name)
 			{
-				return Some(shape);
+				return Hits::at(shape, wheel);
 			}
 		}
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) && n.layout.inline.is_none() {
@@ -157,18 +190,28 @@ pub(super) fn hit_in(doc: &Document, plan: &Plan, x: f32, y: f32) -> Option<Node
 			&& t != node
 			&& !inert(doc, t, name)
 		{
-			return Some(t);
+			return Hits::at(t, wheel);
 		}
 		if !geometry::contains_rounded(&g.border, &g.radii, p.x, p.y) {
 			continue;
 		}
 		let style = &n.style.computed;
-		if convert::no_pointer(style) || convert::hidden(style) || inert(doc, node, name) {
+		if convert::hidden(style) {
 			continue;
 		}
-		return Some(node);
+		let pointer = !convert::no_pointer(style);
+		if !pointer && (wheel.is_some() || !convert::wheel_only(style)) {
+			continue;
+		}
+		if inert(doc, node, name) {
+			continue;
+		}
+		if pointer {
+			return Hits::at(node, wheel);
+		}
+		wheel = Some(node);
 	}
-	None
+	Hits { pointer: None, wheel }
 }
 
 /// Whether viewport point `pos` may show any of the changes `moved`: to the
@@ -312,7 +355,7 @@ mod tests {
 		let mut fresh = Plan::default();
 		fresh.build(doc);
 		let hit = hit_test(doc, x, y);
-		assert_eq!(hit, hit_in(doc, &fresh, x, y), "hit at ({x}, {y}) went stale");
+		assert_eq!(hit, hit_in(doc, &fresh, x, y).pointer, "hit at ({x}, {y}) went stale");
 		hit
 	}
 

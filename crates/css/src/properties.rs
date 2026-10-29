@@ -1182,7 +1182,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::ListStylePosition => kw(input, &[K::Inside, K::Outside]),
 		P::ListStyleImage => list_style_image(input),
 		P::Cursor => kw(input, CURSOR),
-		P::PointerEvents => kw(input, &[K::Auto, K::None, K::All, K::Visible]),
+		P::PointerEvents => kw(input, &[K::Auto, K::None, K::All, K::Visible, K::StencilWheel]),
 		P::UserSelect => kw(input, &[K::Auto, K::None, K::Text, K::All, K::Contain]),
 		P::Visibility => kw(input, &[K::Visible, K::Hidden, K::Collapse]),
 		P::TransitionProperty => transition_properties(input),

@@ -39,7 +39,8 @@ pub struct FieldLine {
 impl Document {
 	/// Whether text field `node` takes handwriting: an `<input>` or
 	/// `<textarea>` that is editable (not `disabled` or `readonly`), not a
-	/// password, and can be hit (not `pointer-events: none` or hidden).
+	/// password, and can be hit (not `pointer-events: none | -stencil-wheel`
+	/// or hidden).
 	pub fn takes_handwriting(&self, node: NodeId) -> bool {
 		if !field::is_field(self, node) {
 			return false;
@@ -51,7 +52,10 @@ impl Document {
 		n.attr(Atom::new("disabled")).is_none()
 			&& n.attr(Atom::new("readonly")).is_none()
 			&& !password
-			&& !style.is(Property::PointerEvents, Keyword::None)
+			&& !matches!(
+				style.keyword(Property::PointerEvents),
+				Some(Keyword::None | Keyword::StencilWheel)
+			)
 			&& !matches!(
 				style.keyword(Property::Visibility),
 				Some(Keyword::Hidden | Keyword::Collapse)

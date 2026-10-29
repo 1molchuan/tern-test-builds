@@ -7,7 +7,7 @@ use accesskit::{Action, ActionData, ActionRequest, Role, TextPosition, TextSelec
 use super::super::handle;
 use crate::{
 	AccessibleText, BeforeInput, Document, EditCommand, EditContext, ElementState, Event, EventKind,
-	InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, TextPos, Ui, gfx,
+	InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Tag, TextPos, Ui, gfx, paint::Hits,
 };
 
 struct App {
@@ -54,7 +54,7 @@ fn editor(context: EditContext) -> (App, NodeId, NodeId) {
 }
 
 fn send(app: &mut App, event: InputEvent, hit: Option<NodeId>) -> bool {
-	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| hit)
+	handle(app, ui_of, event, &move |_: &Document, _: f32, _: f32| Hits::both(hit))
 }
 
 fn key_with(key: Key, mods: Modifiers) -> InputEvent {

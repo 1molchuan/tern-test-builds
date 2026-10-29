@@ -475,9 +475,6 @@
 .ed[data-mode='card'] .ed-ext {
 	display: none;
 }
-.pip-glance .ed-ext-page {
-	pointer-events: none;
-}
 
 /* ---------- the media viewer (`MediaView`): hidden views keep their state
    wherever it is hosted (file views, git compares, surface media nodes) */
@@ -504,7 +501,8 @@
 	}
 }
 
-/* ---------- picture in picture: a glance is fitted (a model home) and untouchable */
+/* ---------- picture in picture: a glance is fitted (a model home) and untouchable, even
+   by the wheel a host lets reach the rest of a glance */
 .pip-glance {
 	.ed-img-stage,
 	.ed-mdl-stage {

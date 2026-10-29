@@ -19,7 +19,7 @@
 //! taking focus itself (a click into it, which the native view keeps from
 //! the document) activates the block ([`EditorHost::activate`]). Motion the
 //! native view cannot follow (a picture-in-picture morph) is stood in for by
-//! the window's stills; `.pip-glance` makes the page ignore the pointer.
+//! the window's stills.
 
 use std::path::Path;
 

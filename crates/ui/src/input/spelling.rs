@@ -526,6 +526,7 @@ mod tests {
 	use crate::{
 		AttrValue, Document, Event, EventKind, InputEvent, NodeId, Tag, Ui,
 		input::{EditCommand, handle},
+		paint::Hits,
 	};
 
 	/// Marks the words of its list.
@@ -569,7 +570,7 @@ mod tests {
 	}
 
 	fn send(app: &mut App, event: InputEvent) {
-		handle(app, ui_of, event, &|_: &Document, _: f32, _: f32| None);
+		handle(app, ui_of, event, &|_: &Document, _: f32, _: f32| Hits::default());
 	}
 
 	fn command(app: &mut App, command: EditCommand) {

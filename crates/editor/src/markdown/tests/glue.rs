@@ -173,13 +173,6 @@ fn a_glance_shows_no_caret_and_needs_no_frames() {
 	app.ui.update(now);
 	let r = stencil_ui::paint::client_rect(&app.ui, over);
 	assert!(r.w == 0.0 && r.h == 0.0, "the overlay is hidden: {r:?}");
-	// The pointer goes through: a click places no caret.
-	goto(&mut app, 0);
-	let end = app.md().editor.root();
-	let r = stencil_ui::paint::client_rect(&app.ui, end);
-	app.click(r.x + r.w - 2.0, r.y + 4.0);
-	after(&mut app, 16.0);
-	assert_eq!(app.head(), 0, "a glance takes no clicks");
 }
 
 #[test]

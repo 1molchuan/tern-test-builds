@@ -47,9 +47,10 @@
 //! **`PiP`.** While an ancestor has `.pip-moving` (the picture-in-picture
 //! morph) the editor reads no outside changes, lands no images or
 //! highlights and measures nothing: the pane lays out once at its final
-//! size and the editor catches up then. Under `.pip-glance` the overlay is
-//! hidden and the pointer ignored (`mdedit.css`), and the caret neither
-//! blinks nor glides (no frames).
+//! size and the editor catches up then. Under `.pip-glance` the overlay and
+//! the scrollbar are hidden (`mdedit.css`; the host decides what of the
+//! pointer reaches the editor), and the caret neither blinks nor glides (no
+//! frames).
 //!
 //! Keys: see [`keys`].
 

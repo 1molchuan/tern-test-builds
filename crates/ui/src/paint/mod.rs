@@ -77,7 +77,7 @@ pub(crate) use self::{
 	hit::shows_moves,
 };
 pub use self::{
-	hit::{client_rect, hit_test, to_local},
+	hit::{Hits, client_rect, hit_test, hits, to_local},
 	masks::MaskCache,
 	scrollbar::GRAB as SCROLLBAR_REACH,
 };

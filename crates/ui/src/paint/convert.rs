@@ -328,9 +328,16 @@ pub fn hidden(style: &ComputedStyle) -> bool {
 	matches!(style.keyword(Property::Visibility), Some(Keyword::Hidden | Keyword::Collapse))
 }
 
-/// `pointer-events: none`.
+/// `pointer-events: none | -stencil-wheel`: presses, moves and hover pass
+/// through.
 pub fn no_pointer(style: &ComputedStyle) -> bool {
-	style.is(Property::PointerEvents, Keyword::None)
+	matches!(style.keyword(Property::PointerEvents), Some(Keyword::None | Keyword::StencilWheel))
+}
+
+/// `pointer-events: -stencil-wheel`: of the pointer's input, only the wheel
+/// stops here (a passive card's content still scrolls).
+pub fn wheel_only(style: &ComputedStyle) -> bool {
+	style.is(Property::PointerEvents, Keyword::StencilWheel)
 }
 
 /// `display: none`.

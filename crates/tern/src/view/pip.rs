@@ -4,9 +4,10 @@
 //!
 //! **No remount.** A `PiP` is its block's own `.tn-pane`, kept in `.tn-stage`
 //! and restyled by classes: `.pip` with `.pip-glance` (passive: the whole
-//! card is a handle, its content ignores the pointer), `.pip-focus` (the
-//! focused block: keys and pointer go to its content, the head strip is the
-//! handle) or `.pip-expanded` (focused and filling its frame), plus
+//! card is a handle, its content ignores the pointer but the wheel,
+//! `pointer-events: -stencil-wheel` in pip.css, so it scrolls), `.pip-focus`
+//! (the focused block: keys and pointer go to its content, the head strip is
+//! the handle) or `.pip-expanded` (focused and filling its frame), plus
 //! `.pip-moving` while it travels. Grids keep their scrollback, pages their
 //! history, file views their caret.
 //!
@@ -131,8 +132,6 @@ const PERSPECTIVE: f32 = 1800.0;
 const STRIP: f32 = 24.0;
 /// The tab strip's spring (critically damped): neighbors making room.
 const STACK: SpringParams = SpringParams { k: 529.0, c: 46.0 };
-/// Wheel travel per scrolled line over a glance terminal (px).
-const WHEEL_LINE: f32 = 18.0;
 /// A browser `PiP`'s page size when it was born floating (CSS px).
 const NATURAL: (f32, f32) = (1280.0, 800.0);
 /// The kit browser toolbar's height (`.kit-web-bar`, kit `browser.css`; the
@@ -445,8 +444,6 @@ pub struct Pips {
 	commits:       u64,
 	/// Nothing laid out yet (boot): `PiPs` show without arriving.
 	booted:        bool,
-	/// Wheel travel not yet a whole line (glance terminal scrolling).
-	wheel:         f32,
 	/// Cards leaning toward the pointer, or easing back.
 	leans:         Vec<Lean>,
 	/// ⌃⌥⌘P hid the guests ([`guests`]) with the tab's own `PiPs`.
@@ -1188,7 +1185,6 @@ pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 		}
 	});
 	ui.on(root, EventKind::Magnify, move |app: &mut Tern, ev: &mut Event| pinch(app, id, ev));
-	ui.on(root, EventKind::Wheel, move |app: &mut Tern, ev: &mut Event| wheel(app, id, ev));
 	for (axis, axes, label) in [
 		("c", (true, true), "Resize picture in picture"),
 		("x", (true, false), "Resize picture in picture width"),
@@ -1451,16 +1447,6 @@ fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	// is not cut). Faded to see through (⌥ or typing), it leaves the page
 	// under it whole.
 	app.ui.set_attr(root, "data-web-hole", !see && !dodge);
-	// A glance page keeps the wheel (Q11) while clicks fall to the card; a
-	// guest's page is the agent's to scroll.
-	if let Some(page) = app
-		.stage
-		.web(p.pane)
-		.map(stencil_kit::browser::BrowserView::page)
-	{
-		app.ui
-			.set_attr(page, "data-web-wheel", p.mode == Mode::Glance && p.guest.is_none());
-	}
 	let name = app.session.pane(p.pane).map_or_default(|x| x.label());
 	let owner = app
 		.session
@@ -2152,33 +2138,6 @@ fn freeze(app: &mut Tern, pane: u64, on: bool) {
 	}
 }
 
-/// The wheel over a glance `PiP` (whose content ignores the pointer) scrolls
-/// its content: a terminal's scrollback (a page keeps its own wheel through
-/// `data-web-wheel`).
-fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.session.is_pip(id) || mode_of(app, id) != Mode::Glance {
-		return;
-	}
-	let Tern { ui, session, stage, pip, .. } = app;
-	let Some(grid) = stage.grid_mut(id) else {
-		return;
-	};
-	let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) else {
-		return;
-	};
-	ev.stop();
-	ev.prevent();
-	// Whole lines, the remainder carried to the next event.
-	pip.wheel += -ev.delta[1] / WHEEL_LINE;
-	let lines = pip.wheel.trunc();
-	pip.wheel -= lines;
-	#[expect(clippy::cast_possible_truncation, reason = "a few lines per event")]
-	let lines = lines as i32;
-	if lines != 0 {
-		grid.scroll_by(ui, term, lines);
-	}
-}
-
 /// Positions the stash tabs (pooled buttons).
 fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 	while app.pip.tab_pool.len() < tabs.len() {
@@ -2795,13 +2754,8 @@ fn note_moved(app: &mut Tern, id: u64, docked: Option<(u64, Dir)>) {
 	};
 	let tab = app.session.tabs[at].id;
 	let event = match (docked, app.session.tabs[at].pip(id)) {
-		(Some((over, dir)), _) => Event::FloatMoved {
-			pane: id,
-			tab,
-			over,
-			corner: None,
-			stashed: None,
-			docked: Some(dir),
+		(Some((over, dir)), _) => {
+			Event::FloatMoved { pane: id, tab, over, corner: None, stashed: None, docked: Some(dir) }
 		},
 		(None, Some(p)) => Event::FloatMoved {
 			pane: id,
@@ -3273,11 +3227,7 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 /// it does not float, the window has not laid out yet (a share), or no
 /// terminal has measured its cell yet (cells).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn requested_size(
-	app: &Tern,
-	pane: u64,
-	want: (f32, f32),
-) -> Result<(f32, f32), &'static str> {
+pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f32), &'static str> {
 	let tab = app
 		.session
 		.tab_of(pane)
@@ -3312,10 +3262,12 @@ fn sized(
 ) -> Result<(f32, f32), &'static str> {
 	let axis = |v: f32, span: Option<f32>, unit: Option<f32>, pad: f32| {
 		if v <= 1.0 {
-			span.map(|f| (v * f).round())
+			span
+				.map(|f| (v * f).round())
 				.ok_or("size not applied: the window has not laid out yet")
 		} else {
-			unit.map(|c| v.mul_add(c, pad).round())
+			unit
+				.map(|c| v.mul_add(c, pad).round())
 				.ok_or("size not applied: no terminal has measured its cell yet")
 		}
 	};

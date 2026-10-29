@@ -14,7 +14,7 @@
 //! (`Canceled`).
 
 use super::{
-	FLING_DECAY, FLING_MIN, FLING_STOP, HitTest, Modifiers, ScrollPhase, UiOf, momentum, pointer,
+	FLING_DECAY, FLING_MIN, FLING_STOP, HitTest, Modifiers, ScrollPhase, UiOf, momentum,
 	scroll::{self, Wheel},
 };
 use crate::Document;
@@ -185,10 +185,9 @@ fn emit<A: 'static>(
 	// Hit testing reads laid-out spans (see `handle`).
 	doc.flush();
 	let pos = doc.input.pointer.unwrap_or(fling.pos);
-	let hit = |doc: &mut Document| pointer::target(doc, hit_test(doc, pos[0], pos[1]));
 	let wheel =
 		Wheel { pos, delta, precise: true, phase: ScrollPhase::None, momentum, mods: fling.mods };
-	scroll::wheel(app, ui_of, hit, wheel)
+	scroll::wheel(app, ui_of, |doc| hit_test(doc, pos[0], pos[1]), wheel)
 }
 
 #[cfg(test)]

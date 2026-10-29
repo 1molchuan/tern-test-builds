@@ -516,7 +516,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | Property | Values | Initial | Inherited | Animates |
 | --- | --- | --- | --- | --- |
 | `cursor` | CSS UI keywords: `auto` `default` `none` `pointer` `text` `grab` `grabbing` `zoom-in` `zoom-out` `crosshair` `move` `not-allowed` `wait` `progress` `help` `context-menu` `cell` `vertical-text` `alias` `copy` `no-drop` `all-scroll` `col-resize` `row-resize` `n-resize` `e-resize` `s-resize` `w-resize` `ne-resize` `nw-resize` `se-resize` `sw-resize` `ew-resize` `ns-resize` `nesw-resize` `nwse-resize` (no `url()`) | `auto` | yes | no |
-| `pointer-events` | `auto` `none` `all` `visible` | `auto` | yes | no |
+| `pointer-events` | `auto` `none` `all` `visible` `-stencil-wheel` (only the wheel stops at the element: it scrolls, while presses, moves and hover pass through as with `none`; an element inside declaring `none` lets the wheel through too) | `auto` | yes | no |
 | `user-select` | `auto` `none` `text` `all` `contain` | `auto` | no | no |
 | `touch-action` | `auto` `none` `manipulation` \| any of `pan-x` `pan-y` `pinch-zoom` | `auto` | no | no |
 | `scrollbar-width` | `auto` `thin` `none` | `auto` | no | no |

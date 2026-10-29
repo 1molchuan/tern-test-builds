@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 
 use super::{
 	EventKind, Modifiers, ScrollPhase, UiOf,
-	dispatch::{dispatch, queue},
+	dispatch::{dispatch, element_of, queue},
 	pointer::{self, PointerInput},
 	smooth::{self, Curve},
 	snap::{self, Strategy},
@@ -17,6 +17,7 @@ use crate::{
 	Document, Event, NodeId,
 	css::{Keyword, Property, Value},
 	layout,
+	paint::Hits,
 };
 
 /// Block-axis alignment for [`Document::scroll_into_view`] (the `block`
@@ -641,19 +642,19 @@ fn wheel_target(
 	}
 }
 
-/// Wheel at the point `hit` tests: updates hover (unless the scroll goes on
-/// under a still pointer, see [`HOVER_HOLD_MS`]), dispatches Wheel
-/// (bubbling) at the scroll's element ([`wheel_target`]), then scrolls
-/// unless a handler prevented it: by the event's delta as the handlers left
-/// it. A redirected step keeps its gesture from becoming a navigation swipe,
-/// as a prevented one does. `hit` runs at most once, and not at all for a
-/// latched event under held hover.
+/// Wheel at the point `hit` tests: updates hover with its pointer hit
+/// (unless the scroll goes on under a still pointer, see [`HOVER_HOLD_MS`]),
+/// dispatches Wheel (bubbling) at the scroll's element ([`wheel_target`],
+/// from its wheel hit), then scrolls unless a handler prevented it: by the
+/// event's delta as the handlers left it. A redirected step keeps its
+/// gesture from becoming a navigation swipe, as a prevented one does. `hit`
+/// runs at most once, and not at all for a latched event under held hover.
 ///
 /// [`HOVER_HOLD_MS`]: super::HOVER_HOLD_MS
 pub(super) fn wheel<A: 'static>(
 	app: &mut A,
 	ui_of: UiOf<A>,
-	hit: impl Fn(&mut Document) -> Option<NodeId>,
+	hit: impl Fn(&Document) -> Hits,
 	wheel: Wheel,
 ) -> bool {
 	let doc: &mut Document = ui_of(app);
@@ -662,17 +663,22 @@ pub(super) fn wheel<A: 'static>(
 	doc.input.pointer = Some(wheel.pos);
 	doc.input.wheel_at = Some(doc.now);
 	let mut found = None;
-	let mut hit_once = |doc: &mut Document| *found.get_or_insert_with(|| hit(doc));
+	let mut hit_once = |doc: &Document| *found.get_or_insert_with(|| hit(doc));
 	let mut ran = false;
 	if !held {
 		let p = PointerInput::at(wheel.pos, wheel.mods);
 		let doc: &mut Document = ui_of(app);
-		let under = hit_once(doc);
+		let under = hit_once(doc).pointer;
+		let under = pointer::target(doc, under);
 		ran = pointer::hover(app, ui_of, under, &p);
 		pointer::update_cursor(ui_of(app), wheel.pos);
 	}
 	let doc: &mut Document = ui_of(app);
-	let target = wheel_target(doc, &wheel, |doc| hit_once(doc).unwrap_or_else(|| doc.root()));
+	let target = wheel_target(doc, &wheel, |doc| {
+		let hit = hit_once(doc).wheel;
+		hit.and_then(|node| element_of(doc, node))
+			.unwrap_or_else(|| doc.root())
+	});
 	if wheel.precise {
 		wheel_smooth::cancel_path(doc, target);
 	}
