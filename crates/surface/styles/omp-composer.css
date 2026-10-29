@@ -409,15 +409,18 @@
 .sf-col[data-role^='omp.editor'] .sf-ed-ph {
 	color: var(--t4);
 }
-/* vim: NORMAL in accent, VISUAL in warning, INSERT hidden; block caret outside insert */
+/* vim: NORMAL in accent, VISUAL in warning, INSERT invisible but keeping its room; block caret outside insert */
 .sf-col[data-role^='omp.editor'] .sf-ed-mode {
 	height: 20px;
 	margin-top: max(0px, calc((var(--sf-lh) - 20px) / 2));
 	font: 550 10.5px/1 var(--mono);
 	letter-spacing: 0.02em;
+	/* one width for every mode: switching mode must not reflow the text */
+	min-width: 6.6ch;
+	justify-content: center;
 }
 .sf-col[data-role^='omp.editor'] .sf-ed-mode[data-mode='insert'] {
-	display: none;
+	visibility: hidden;
 }
 .sf-col[data-role^='omp.editor'] .sf-ed-mode[data-mode='normal'] {
 	color: var(--accent-ink);
