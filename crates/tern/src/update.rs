@@ -12,8 +12,10 @@
 //! beside the archive with the platform's own tool (`ditto`, `tar`). On
 //! macOS a Developer ID–signed Tern takes only a bundle signed by the same
 //! team ([`Install::trusts`]). It is then [`Status::Ready`]: [`install`]
-//! swaps it in with renames, when the window quits or on Restart to Update
-//! ([`relaunch`] then starts it). Meanwhile it is [`Status::Downloading`],
+//! swaps it in with renames on Restart to Update ([`relaunch`] then starts
+//! it), or when the window quits with automatic updates on
+//! ([`install_on_quit`]; off, it stays ready for Restart to Update).
+//! Meanwhile it is [`Status::Downloading`],
 //! then [`Status::Preparing`]; the thread does that work in the utility
 //! class rather than its background one, which macOS holds back on a busy
 //! machine.
@@ -1147,8 +1149,8 @@ pub enum Status {
 	/// A newer build waits for its patch from the build service: it
 	/// downloads within [`PATCH_WAIT`], whole if the patch doesn't come.
 	Waiting,
-	/// Downloaded and verified: installs when the window quits, or on
-	/// Restart to Update.
+	/// Downloaded and verified: installs on Restart to Update, or when the
+	/// window quits with automatic updates on ([`install_on_quit`]).
 	Ready(Release),
 	/// Installed on disk (by this window or another): restarting runs it.
 	Installed(Release),
@@ -1566,8 +1568,8 @@ pub(crate) fn download(
 
 // ---------------------------------------------------------------- installs
 
-/// Installs the build that is ready, if any (the window is quitting or
-/// restarting); the release installed.
+/// Installs the build that is ready, if any (Restart to Update, or a quit
+/// with automatic updates on: [`install_on_quit`]); the release installed.
 ///
 /// # Errors
 /// The install failed and was rolled back (the build stays ready).
@@ -1578,6 +1580,39 @@ pub fn install() -> Result<Option<Release>, String> {
 	install_ready(install, &Store::open()?).inspect_err(|error| {
 		tracing::error!(error = %error, "cannot install update");
 	})
+}
+
+/// The last window quits: installs the build that is ready when Update
+/// automatically (`auto`) is on, as [`install`]; off, it stays ready (no
+/// download again) and only Restart to Update installs it.
+///
+/// # Errors
+/// As [`install`].
+pub fn install_on_quit(auto: bool) -> Result<Option<Release>, String> {
+	let Ok(install) = &*INSTALLATION else {
+		return Ok(None);
+	};
+	install_quitting(install, &Store::open()?, auto).inspect_err(|error| {
+		tracing::error!(error = %error, "cannot install update");
+	})
+}
+
+/// [`install_on_quit`] into `install` from `store`.
+fn install_quitting(
+	install: &Install,
+	store: &Store,
+	auto: bool,
+) -> Result<Option<Release>, String> {
+	if auto {
+		return install_ready(install, store);
+	}
+	if let Some(release) = store.load().ready {
+		tracing::info!(
+			release = %release.id,
+			"automatic updates off: the ready build waits for Restart to Update"
+		);
+	}
+	Ok(None)
 }
 
 /// [`install`] into `install` from `store`.
@@ -2197,6 +2232,36 @@ pub(crate) mod tests {
 			fs::read_dir(&install.dir).expect("dir").count(),
 			if install.bundle.is_some() { 1 } else { 2 }
 		);
+	}
+
+	/// With Update automatically off a quit leaves the downloaded build
+	/// ready, for Restart to Update to install without downloading it
+	/// again; on, the quit installs it.
+	#[cfg(unix)]
+	#[test]
+	fn a_quit_installs_the_ready_build_only_with_automatic_updates_on() {
+		use std::sync::atomic::Ordering;
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (name, bytes, install) = package(tmp.path(), "new");
+		let sha = hex::encode(&Sha256::digest(&bytes));
+		let (base, downloads) = serve(&name, bytes, &sha);
+		let store = Store { dir: tmp.path().join("updates") };
+		fs::create_dir_all(&store.dir).expect("mkdir");
+		let release = release("20260930-120000-abcdef0", "abcdef0123456789");
+		let status = check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(status, Status::Ready(release.clone()));
+
+		assert_eq!(install_quitting(&install, &store, false).expect("off"), None);
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "old", "off");
+		assert_eq!(store.load().ready, Some(release.clone()), "still ready");
+		assert_eq!(settled(&store, &install, &store.load()), Status::Ready(release.clone()));
+		// Ready already: a check after the quit downloads nothing.
+		check(&base, &Access::fixed("good"), &install, &store, &mut drop);
+		assert_eq!(downloads.load(Ordering::SeqCst), 1);
+
+		assert_eq!(install_quitting(&install, &store, true).expect("on"), Some(release));
+		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new", "on");
+		assert_eq!(store.load().ready, None);
 	}
 
 	#[cfg(unix)]

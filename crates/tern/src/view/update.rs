@@ -17,7 +17,8 @@
 //!
 //! [`restart`] installs the ready build, starts it and quits (the session
 //! daemon keeps every program, so the new window reattaches to them);
-//! quitting installs it too (`window`). Preferences › General › Updates
+//! with "Update automatically" on quitting installs it too (`window`), off
+//! it stays ready for Restart. Preferences › General › Updates
 //! ([`section`]) shows this build, where the update stands, the Check or
 //! Restart button and "Update automatically".
 
@@ -173,7 +174,11 @@ fn announce(app: &mut Tern, release: &Release) {
 		&mut app.ui,
 		ToastLevel::Info,
 		"Update ready",
-		&format!("Tern {} installs when you quit", release.label()),
+		&if app.session.settings.auto_update {
+			format!("Tern {} installs when you quit", release.label())
+		} else {
+			format!("Tern {} installs when you restart to update", release.label())
+		},
 		"Restart",
 		"",
 		restart,
@@ -266,10 +271,12 @@ pub fn relaunch(app: &mut Tern) {
 }
 
 /// The window quits, its unsaved text journaled: a build downloaded
-/// meanwhile installs, and after Restart Tern or Restart to Update Tern
-/// starts again (only now, so it finds everything this window kept).
+/// meanwhile installs when Update automatically is on (off, it stays ready:
+/// only Restart to Update installs it, [`restart`] before it quits), and
+/// after Restart Tern or Restart to Update Tern starts again (only now, so
+/// it finds everything this window kept).
 pub fn quitting(app: &Tern) {
-	if let Err(message) = update::install() {
+	if let Err(message) = update::install_on_quit(app.session.settings.auto_update) {
 		tracing::error!(error = %message, "cannot install update");
 	}
 	let Some(why) = app.update.relaunch else {
@@ -445,7 +452,7 @@ pub fn section(app: &mut Tern) {
 		app,
 		sec,
 		&format!("Tern {}", this_build()),
-		"New builds come from build.stencil.so and install when you quit.",
+		"New builds come from build.stencil.so. Restart to Update installs one at once.",
 	);
 	let ui = &mut app.ui;
 	let button =
@@ -454,8 +461,9 @@ pub fn section(app: &mut Tern) {
 		app,
 		sec,
 		"Update automatically",
-		"Check every hour and download new builds in the background. Off, only Check for Updates \
-		 asks.",
+		"Check every hour, download new builds in the background and install them when you quit. \
+		 Off, Tern checks only when you choose Check for Updates, and a downloaded build installs \
+		 only when you choose Restart to Update.",
 		|s| s.auto_update,
 		|s, v| s.auto_update = v,
 	);

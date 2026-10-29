@@ -1346,8 +1346,10 @@ pub struct Settings {
 	pub share_sessions:          bool,
 	/// Reconnect to the remote hosts the last window used when Tern starts.
 	pub reconnect_hosts:         bool,
-	/// Tern checks for new builds on its own and downloads them in the
-	/// background (`crate::update`); off, only Check for Updates asks.
+	/// Tern checks for new builds on its own, downloads them in the
+	/// background and installs a downloaded one when it quits
+	/// (`crate::update`); off, only Check for Updates asks and only Restart
+	/// to Update installs.
 	pub auto_update:             bool,
 	/// macOS: a Tern started from a disk image, App Translocation or
 	/// Downloads offers to move itself to Applications (`view::relocate`);
