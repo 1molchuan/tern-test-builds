@@ -57,6 +57,7 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 	let mut server = tls::server_config(key, opts)?;
 	let mut transport = tls::transport(opts.idle, opts.bidi, opts.uni, opts.max_udp_payload);
 	transport.keep_alive_interval(None);
+	tls::for_nodes(&mut transport);
 	server.transport_config(Arc::new(transport));
 	Ok(server)
 }

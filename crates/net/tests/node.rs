@@ -20,8 +20,8 @@ use std::{
 use parking_lot::Mutex;
 use stencil_net::{
 	Admission, Admit, ConnectionError, LinkState, ListenError, Listener, Net, NetError, NodeId,
-	NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, PeerInfo, ProtocolOpts, VarInt, Way,
-	close, limit,
+	NodeKey, PathStats, PeerBook, PeerConn, PeerEvent, PeerEventKind, PeerInfo, ProtocolOpts,
+	VarInt, Way, close, limit,
 	testing::{
 		self, AllowAll, AllowSet, StaticBook,
 		shim::{Fault, Shim},
@@ -114,6 +114,137 @@ async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
 		client.shutdown().await;
 		server.shutdown().await;
 	}
+}
+
+/// Nodes ask each other for an ACK per [`stencil_net::tls::ACK_EVERY`]
+/// packets rather than QUIC's two: downloading 16 MiB, the client hears
+/// the server's request and sends back at most one datagram per four it
+/// takes in (at QUIC's default it would be one per two). Each of those
+/// datagrams is a system call on both ends, and without UDP receive offload
+/// (macOS) the receiver already spends one per datagram it reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_is_acknowledged_once_per_several_packets() {
+	let mut nodes = testing::mesh(2, &[support::BENCH]).await;
+	let client = nodes.pop().expect("two nodes");
+	let server = nodes.pop().expect("two nodes");
+	support::serve(
+		server
+			.listen(support::BENCH, ProtocolOpts::default())
+			.expect("listen"),
+	);
+	let conn = timeout(WAIT, client.connect(server.id(), support::BENCH))
+		.await
+		.expect("the connect ends")
+		.expect("connect");
+	let before = conn.path_stats().expect("the handshake's path");
+	let stream = conn.open_stream().await.expect("a stream");
+	timeout(WAIT, support::download(stream.send, stream.recv, 16 << 20))
+		.await
+		.expect("the download ends");
+	let after = conn.path_stats().expect("the handshake's path");
+	let came = after.udp_rx.datagrams - before.udp_rx.datagrams;
+	let went = after.udp_tx.datagrams - before.udp_tx.datagrams;
+	measure("download.datagrams_per_reply", came as f64 / went.max(1) as f64);
+	assert!(after.frame_rx.ack_frequency >= 1, "the server asks for its ACK frequency");
+	assert!(went * 4 <= came, "{went} datagrams sent back for {came} received");
+	drop(conn);
+	client.shutdown().await;
+	server.shutdown().await;
+}
+
+/// A server node and a client node that reaches it through a shim with
+/// `latency` each way (so round trips outweigh a loaded host's scheduling
+/// noise), connected on the bench protocol.
+async fn through_shim(latency: Duration) -> (Net, Net, Shim, PeerConn) {
+	let book = Arc::new(StaticBook::default());
+	let server =
+		support::node(vec![support::BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll))
+			.await;
+	let client = support::node(
+		vec![support::BENCH],
+		Arc::clone(&book) as Arc<dyn PeerBook>,
+		Arc::new(AllowAll),
+	)
+	.await;
+	let shim = Shim::start(server.local_addr().expect("the server's address"))
+		.await
+		.expect("the shim");
+	shim.set_latency(latency);
+	book.insert(server.id(), vec![Way::from(shim.addr())]);
+	support::serve(
+		server
+			.listen(support::BENCH, ProtocolOpts::default())
+			.expect("listen"),
+	);
+	let conn = timeout(WAIT, client.connect(server.id(), support::BENCH))
+		.await
+		.expect("the connect ends")
+		.expect("connect");
+	(server, client, shim, conn)
+}
+
+/// Packets `conn` declared lost between `before` and `after`, data and
+/// MTU probes alike.
+const fn lost_between(before: &PathStats, after: &PathStats) -> u64 {
+	after.lost_packets - before.lost_packets
+}
+
+/// A path that reorders costs a node no resent data: over a 40 ms round
+/// trip, every fifth datagram arrives 10 ms after the rest (as when a
+/// sender's transmit queues interleave, several later packets overtaking
+/// it), and fewer than 2 % of a megabyte's packets are declared lost. At
+/// QUIC's packet threshold of three, about every fifth one would be.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reordering_path_costs_no_resent_packets() {
+	let (server, client, shim, conn) = through_shim(Duration::from_millis(20)).await;
+	shim.set(Fault::Reorder { every: 5, late: Duration::from_millis(10) });
+	let before = conn.path_stats().expect("the handshake's path");
+	let stream = conn.open_stream().await.expect("a stream");
+	timeout(WAIT, support::sink(stream.send, stream.recv, 1 << 20, None))
+		.await
+		.expect("the upload ends");
+	let after = conn.path_stats().expect("the handshake's path");
+	let sent = after.sent_packets - before.sent_packets;
+	let lost = lost_between(&before, &after);
+	let spurious = after.spurious_congestion_events - before.spurious_congestion_events;
+	measure("reorder.sent_packets", sent as f64);
+	measure("reorder.lost_packets", lost as f64);
+	measure("reorder.spurious_congestion_events", spurious as f64);
+	assert!(lost * 50 <= sent, "{lost} of {sent} packets declared lost");
+	drop(conn);
+	client.shutdown().await;
+	server.shutdown().await;
+}
+
+/// Tolerating reordering does not slow down finding real loss: over a
+/// 20 ms round trip that drops 2 % of datagrams either way, a quarter
+/// megabyte arrives within two seconds, and the packets declared lost are
+/// the ones the shim dropped (give or take two: an ACK-only packet the
+/// shim dropped is never declared, a loss found after the last ACK is not
+/// yet).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn real_loss_is_found_and_resent_promptly() {
+	let (server, client, shim, conn) = through_shim(Duration::from_millis(10)).await;
+	shim.set(Fault::Drop(2));
+	let before = conn.path_stats().expect("the handshake's path");
+	let (dropped_before, _) = shim.dropped();
+	let start = Instant::now();
+	let stream = conn.open_stream().await.expect("a stream");
+	timeout(WAIT, support::sink(stream.send, stream.recv, 1 << 18, None))
+		.await
+		.expect("the upload ends");
+	let took = start.elapsed();
+	let after = conn.path_stats().expect("the handshake's path");
+	let dropped = shim.dropped().0 - dropped_before;
+	let lost = lost_between(&before, &after);
+	measure("loss.upload_ms", ms(took));
+	measure("loss.dropped", dropped as f64);
+	measure("loss.lost_packets", lost as f64);
+	assert!(took <= Duration::from_secs(2), "a quarter megabyte took {took:?}");
+	assert!(lost.abs_diff(dropped) <= 2, "{lost} declared lost for {dropped} dropped");
+	drop(conn);
+	client.shutdown().await;
+	server.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

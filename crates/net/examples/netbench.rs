@@ -29,7 +29,10 @@
 //! The client prints `MEASURE lan.<name>=<value>` lines (the QUIC round
 //! trip, echo times, cold connect p50/p99, throughput, and
 //! `download_throughput_mbit` when asked) and a `CHECK` line per budget,
-//! and exits 1 when one fails.
+//! and exits 1 when one fails. With a download, the client also
+//! measures the path MTU, the mean datagram size and the datagrams it took
+//! in per one it sent back, and the server prints an `INFO` line per bulk
+//! connection with what sending cost it (losses, congestion events, window).
 
 #[path = "../tests/support/mod.rs"]
 mod support;
@@ -46,7 +49,7 @@ use std::{
 
 use stencil_net::{
 	ConnectionError, DEFAULT_MESH_PORT, KeyFiles, ListenError, Net, NetError, NodeId, NodeKey,
-	PeerBook, ProtocolOpts, Way,
+	PathStats, PeerBook, ProtocolOpts, Way,
 	testing::{AllowAll, StaticBook},
 };
 
@@ -236,7 +239,7 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 	let net = Net::bind(support::config(key, vec![BENCH], book, Arc::new(AllowAll), listen))
 		.await
 		.map_err(Error::Bind)?;
-	let listener = net
+	let mut listener = net
 		.listen(BENCH, ProtocolOpts::default())
 		.map_err(Error::Listen)?;
 	let bound = net.local_addr().map_err(Error::Bind)?;
@@ -245,7 +248,16 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 	for way in net.local_ways() {
 		println!("way {way}");
 	}
-	let serving = support::serve(listener);
+	let serving = tokio::spawn(async move {
+		while let Some(conn) = listener.accept().await {
+			tokio::spawn(async move {
+				support::answer_streams(conn.clone()).await;
+				if let Some(stats) = conn.path_stats().filter(|stats| stats.sent_bytes >= BULK) {
+					sending(&stats);
+				}
+			});
+		}
+	});
 	let _ = tokio::signal::ctrl_c().await;
 	serving.abort();
 	net.shutdown().await;
@@ -257,6 +269,49 @@ async fn client(book: &Arc<dyn PeerBook>, local: SocketAddr) -> Result<Net, Erro
 	let key = NodeKey::generate_ephemeral().map_err(Error::Key)?;
 	let config = support::config(key, vec![BENCH], Arc::clone(book), Arc::new(AllowAll), local);
 	Net::bind(config).await.map_err(Error::Bind)
+}
+
+/// How much a connection must have sent for the server to report it
+/// ([`sending`]): a download's, not a cold connect's or the echoes'.
+const BULK: u64 = 1 << 20;
+
+/// What sending cost a finished connection's path, from the server's
+/// counters: losses and congestion events (a receiver that drops datagrams
+/// shows here, not on its own side), the congestion window and the MTU.
+fn sending(stats: &PathStats) {
+	let lost = stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes);
+	println!(
+		"INFO sent {} bytes in {} packets: {lost} lost ({:.3} %), {} congestion events ({} \
+		 spurious), cwnd {} bytes, mtu {}, rtt {:.3} ms",
+		stats.sent_bytes,
+		stats.sent_packets,
+		lost as f64 * 100.0 / stats.sent_packets.max(1) as f64,
+		stats.congestion_events,
+		stats.spurious_congestion_events,
+		stats.cwnd,
+		stats.current_mtu,
+		ms(stats.rtt),
+	);
+}
+
+/// What receiving the download cost the path, from the client's counters
+/// `before` and `after` it: the path MTU, the datagrams' mean size, and
+/// how many datagrams came in per one sent back (nearly all ACKs), with
+/// whether the server asked for its ACK frequency.
+fn receiving(before: &PathStats, after: &PathStats) {
+	let came = after.udp_rx.datagrams - before.udp_rx.datagrams;
+	let bytes = after.udp_rx.bytes - before.udp_rx.bytes;
+	let went = after.udp_tx.datagrams - before.udp_tx.datagrams;
+	let acks = (after.frame_tx.acks + after.frame_tx.path_acks)
+		- (before.frame_tx.acks + before.frame_tx.path_acks);
+	println!(
+		"INFO download: {came} datagrams in, {went} out, {acks} ACK frames sent; {} ACK frequency \
+		 requests heard",
+		after.frame_rx.ack_frequency
+	);
+	measure("lan.download.path_mtu", f64::from(after.current_mtu));
+	measure("lan.download.datagram_bytes", bytes as f64 / came.max(1) as f64);
+	measure("lan.download.datagrams_per_reply", came as f64 / went.max(1) as f64);
 }
 
 /// Times `samples` cold connects (each from a fresh node) and echoes, then
@@ -303,8 +358,13 @@ async fn connect(
 	let downloaded = match download {
 		Some(bytes) => {
 			println!("{bytes} bytes back from the server over one stream");
+			let before = conn.path_stats();
 			let stream = conn.open_stream().await.map_err(Error::Stream)?;
-			Some(support::download(stream.send, stream.recv, bytes).await)
+			let downloaded = support::download(stream.send, stream.recv, bytes).await;
+			if let (Some(before), Some(after)) = (before, conn.path_stats()) {
+				receiving(&before, &after);
+			}
+			Some(downloaded)
 		},
 		None => None,
 	};

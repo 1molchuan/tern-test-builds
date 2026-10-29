@@ -542,11 +542,8 @@ impl Inner {
 	) -> Result<Result<Shaken, NetError>, WayError> {
 		let presented = Arc::new(Mutex::new(None));
 		let opts = self.opts(vec![alpn]);
-		let mut config = tls::node_client_config(&self.key, expect, Arc::clone(&presented), &opts)
+		let config = tls::node_client_config(&self.key, expect, Arc::clone(&presented), &opts, rtt)
 			.map_err(|error| WayError::Tls(Arc::new(error)))?;
-		if rtt.is_some() {
-			config.transport_config(tls::client_transport(self.idle, rtt, opts.max_udp_payload));
-		}
 		let connecting = self.endpoint.connect_with(config, addr, SERVER_NAME)?;
 		match connecting.await {
 			Ok(conn) => Ok(Ok(Shaken { conn: Conn::Direct(conn), network })),

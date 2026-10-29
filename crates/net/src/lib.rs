@@ -69,7 +69,7 @@ pub use network::{Interfaces, Network};
 pub use node::{DEFAULT_MESH_PORT, ListenError, NetError, ProtocolOpts, WayError, close};
 #[cfg(feature = "server")]
 pub use node::{Link, Listener, Net, NetConfig, PeerConn};
-pub use noq::{ConnectionError, RecvStream, SendStream, VarInt};
+pub use noq::{ConnectionError, PathStats, RecvStream, SendStream, VarInt};
 pub use peer::{
 	Admission, Admit, ConnInfo, LinkState, PeerBook, PeerEvent, PeerEventKind, PeerInfo,
 };

@@ -12,6 +12,8 @@
 use std::{io, sync::Arc, time::Duration};
 
 #[cfg(feature = "server")]
+use noq::AckFrequencyConfig;
+#[cfg(feature = "server")]
 use noq::crypto::rustls::QuicServerConfig;
 use noq::{
 	IdleTimeout, MtuDiscoveryConfig, TransportConfig, VarInt, crypto::rustls::QuicClientConfig,
@@ -87,6 +89,44 @@ const _: () = assert!(
 	GSO_SEGMENTS * JUMBO_UDP_PAYLOAD as usize <= MAX_UDP_SEND,
 	"a full GSO batch of jumbo datagrams must fit one UDP send"
 );
+/// How many ack-eliciting packets a node asks its peer to take per ACK it
+/// sends back; QUIC's default is two.
+///
+/// Every ACK is a datagram the receiver sends and the sender takes in: at a
+/// gigabit and a 1452-byte MTU (about 80,000 datagrams a second) one ACK per
+/// two packets costs a receiver without UDP receive offload (macOS reads one
+/// datagram per system call) one send per two receives, and the sender as many
+/// receives. Fewer ACKs leave both more time for the data.
+pub const ACK_EVERY: u32 = 10;
+/// The longest a node's peer holds an ACK back.
+///
+/// It applies while fewer than [`ACK_EVERY`] packets came in: noq's timer
+/// granularity, the shortest noq peers accept, so the tail of a burst is
+/// acknowledged within a millisecond.
+pub const ACK_DELAY: Duration = Duration::from_millis(1);
+/// How many later packets a node's packet may fall behind before it is
+/// called lost; QUIC's default is three.
+///
+/// Far above what
+/// reordering causes, so [`REORDER_TIME`] alone decides, as with Linux
+/// TCP's RACK. A Linux sender with a transmit queue per CPU (XPS) and an
+/// unconnected UDP socket puts consecutive sends on whichever queue its
+/// thread's CPU owns, so they overtake each other by up to a queue's
+/// backlog: from such a host to a Mac over a routed gigabit LAN, at QUIC's
+/// default of three, 12–13 % of packets were declared lost, two thirds of the
+/// congestion events turned out spurious, and every "lost" packet was
+/// sent again, capping the transfer near 800 Mbit/s.
+pub const REORDER_PACKETS: u32 = 1000;
+/// How long, in round trips since it was sent, a node's packet may stay
+/// unacknowledged behind acknowledged later ones before it is called lost;
+/// QUIC's default is 9/8.
+///
+/// Two tolerates
+/// reordering by up to a round trip, which covers a queue's backlog (its
+/// delay is part of the round trip), and is Linux RACK's widest window. A
+/// packet really lost is resent at most two round trips after it left.
+pub const REORDER_TIME: f32 = 2.0;
+
 /// The QUIC and TLS settings an application fixes for its connections.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsOpts {
@@ -182,11 +222,38 @@ pub fn client_transport(
 	rtt: Option<Duration>,
 	max_udp_payload: u16,
 ) -> Arc<TransportConfig> {
+	Arc::new(client_settings(idle, rtt, max_udp_payload))
+}
+
+/// [`client_transport`]'s settings, before they are shared: for the node
+/// dialer, which tunes them [`for_nodes`].
+fn client_settings(idle: Duration, rtt: Option<Duration>, max_udp_payload: u16) -> TransportConfig {
 	let mut config = transport(idle, 0, 1 << 16, max_udp_payload);
 	if let Some(rtt) = rtt {
 		config.initial_rtt(rtt.clamp(*INITIAL_RTT.start(), *INITIAL_RTT.end()));
 	}
-	Arc::new(config)
+	config
+}
+
+/// `config` as node transports have it, server and dialer alike.
+///
+/// Loss is
+/// detected by time, tolerant of reordering ([`REORDER_PACKETS`],
+/// [`REORDER_TIME`]), and the peer is asked (QUIC ACK frequency extension,
+/// which noq peers support) for an ACK per [`ACK_EVERY`] packets or after
+/// [`ACK_DELAY`], and for no immediate ACK on a packet out of order short
+/// of what the loss detection counts (the extension's reordering threshold
+/// is the packet threshold less one), so reordering does not multiply
+/// ACKs either.
+#[cfg(feature = "server")]
+pub(crate) fn for_nodes(config: &mut TransportConfig) {
+	config.packet_threshold(REORDER_PACKETS);
+	config.time_threshold(REORDER_TIME);
+	let mut acks = AckFrequencyConfig::default();
+	acks.ack_eliciting_threshold(VarInt::from_u32(ACK_EVERY - 1));
+	acks.max_ack_delay(Some(ACK_DELAY));
+	acks.reordering_threshold(VarInt::from_u32(REORDER_PACKETS - 1));
+	config.ack_frequency_config(Some(acks));
 }
 
 /// Cubic (QUIC's default) starting at [`INITIAL_WINDOW`].
@@ -312,8 +379,10 @@ impl ClientCertVerifier for NodeCertVerifier {
 /// accepts exactly `expect`'s key (`None`: any Ed25519 key, for an explicit
 /// dial without an expectation); the Ed25519 key the server presented is
 /// left in `seen`. ALPNs, 0-RTT and the idle timeout come from `opts`; the
-/// transport is [`client_transport`]'s (the server may open uni streams,
-/// such as the runtime's ready stream; keep-alive every [`KEEP_ALIVE`]).
+/// transport is [`client_transport`]'s for `rtt` (the server may open uni
+/// streams, such as the runtime's ready stream; keep-alive every
+/// [`KEEP_ALIVE`]) tuned for nodes ([`ACK_EVERY`], [`REORDER_PACKETS`],
+/// [`REORDER_TIME`]).
 ///
 /// # Errors
 /// When rustls rejects the key or cannot build the configuration.
@@ -323,6 +392,7 @@ pub fn node_client_config(
 	expect: Option<NodeId>,
 	seen: Arc<Mutex<Option<NodeId>>>,
 	opts: &TlsOpts,
+	rtt: Option<Duration>,
 ) -> io::Result<noq::ClientConfig> {
 	let tls_error = |e: rustls::Error| io::Error::other(e.to_string());
 	let provider = provider();
@@ -341,7 +411,9 @@ pub fn node_client_config(
 		.with_custom_certificate_verifier(Arc::new(verifier))
 		.with_client_auth_cert(vec![key.cert().clone()], der)
 		.map_err(tls_error)?;
-	finish_client(tls, opts)
+	let mut transport = client_settings(opts.idle, rtt, opts.max_udp_payload);
+	for_nodes(&mut transport);
+	finish_client(tls, opts, Arc::new(transport))
 }
 
 /// The client's QUIC settings.
@@ -405,17 +477,21 @@ fn quic_client(
 		.dangerous()
 		.with_custom_certificate_verifier(Arc::new(verifier))
 		.with_no_client_auth();
-	finish_client(tls, opts)
+	finish_client(tls, opts, client_transport(opts.idle, None, opts.max_udp_payload))
 }
 
 /// `tls` with `opts`'s ALPNs and 0-RTT, as QUIC client settings over
-/// [`client_transport`].
-fn finish_client(mut tls: rustls::ClientConfig, opts: &TlsOpts) -> io::Result<noq::ClientConfig> {
+/// `transport`.
+fn finish_client(
+	mut tls: rustls::ClientConfig,
+	opts: &TlsOpts,
+	transport: Arc<TransportConfig>,
+) -> io::Result<noq::ClientConfig> {
 	tls.alpn_protocols = alpns(opts);
 	tls.enable_early_data = opts.early_data;
 	let quic = QuicClientConfig::try_from(tls).map_err(|e| io::Error::other(e.to_string()))?;
 	let mut config = noq::ClientConfig::new(Arc::new(quic));
-	config.transport_config(client_transport(opts.idle, None, opts.max_udp_payload));
+	config.transport_config(transport);
 	Ok(config)
 }
 
@@ -625,9 +701,14 @@ mod tests {
 		let server = serve(&server_key);
 		let client = client();
 		let seen = Arc::new(Mutex::new(None));
-		let config =
-			node_client_config(&client_key, Some(server_key.id()), Arc::clone(&seen), &node_opts())
-				.expect("client config");
+		let config = node_client_config(
+			&client_key,
+			Some(server_key.id()),
+			Arc::clone(&seen),
+			&node_opts(),
+			None,
+		)
+		.expect("client config");
 		let dialing = client
 			.connect_with(config, server.local_addr().expect("addr"), "node")
 			.expect("dial");
@@ -693,7 +774,9 @@ mod tests {
 			.dangerous()
 			.with_custom_certificate_verifier(Arc::new(verifier))
 			.with_client_cert_resolver(Arc::new(Spoof(Arc::new(spoof))));
-		let config = finish_client(tls, &node_opts()).expect("client config");
+		let opts = node_opts();
+		let transport = client_transport(opts.idle, None, opts.max_udp_payload);
+		let config = finish_client(tls, &opts, transport).expect("client config");
 		let client = client();
 		let dialing = client
 			.connect_with(config, server.local_addr().expect("addr"), "node")
@@ -739,7 +822,7 @@ mod tests {
 			conns
 		});
 		let expect = Some(server_key.id());
-		let config = node_client_config(&client_key, expect, Arc::default(), &node_opts())
+		let config = node_client_config(&client_key, expect, Arc::default(), &node_opts(), None)
 			.expect("client config");
 		let client = client();
 		let addr = server.local_addr().expect("addr");

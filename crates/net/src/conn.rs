@@ -11,7 +11,7 @@ use std::{
 	time::Duration,
 };
 
-use noq::{ConnectionError, PathId, RecvStream, SendStream, VarInt};
+use noq::{ConnectionError, PathId, PathStats, RecvStream, SendStream, VarInt};
 use rustls::{pki_types::CertificateDer, server::ParsedCertificate};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -85,6 +85,20 @@ impl Conn {
 				.iter()
 				.find(|p| p.is_selected())
 				.map(|p| p.rtt()),
+		}
+	}
+
+	/// The counters of the path in use (as [`Self::rtt`] picks it): its
+	/// MTU, datagrams and bytes each way, congestion window, losses; for
+	/// diagnosing a slow or lossy path.
+	pub fn path_stats(&self) -> Option<PathStats> {
+		match self {
+			Self::Direct(conn) => conn.path_stats(PathId::ZERO),
+			Self::Iroh(conn) => conn
+				.paths()
+				.iter()
+				.find(|p| p.is_selected())
+				.map(|p| p.stats()),
 		}
 	}
 
