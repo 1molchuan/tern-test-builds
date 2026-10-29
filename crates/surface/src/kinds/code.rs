@@ -4,12 +4,13 @@
 //! Props: `text`, `lang` (a language name) or `path` (its grammar by file
 //! name), `numbers` (a gutter counting from `start`, default 1), `marks`
 //! (`[{line, tone, ranges}]`: `line` in the gutter's numbering; the row gets
-//! a tone bar and tint, and the optional byte `ranges` (`[[start, end]…]`,
-//! e.g. search matches) a stronger tint), `wrap` (soft-wrap instead of
-//! scrolling sideways), `preview` (`{lines:N}`: clamp to the first N drawn
-//! lines).
+//! a tone bar and its number in the tone, any tone but `accent` a row tint,
+//! and the optional byte `ranges` (`[[start, end]…]`, e.g. search matches) a
+//! stronger tint; `accent` marks, search matches, make the block `.matches`,
+//! which dims its unmarked lines), `wrap` (soft-wrap instead of scrolling
+//! sideways), `preview` (`{lines:N}`: clamp to the first N drawn lines).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap][.clamped] > div.sf-code-head (file
+//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches] > div.sf-code-head (file
 //! icon + dim directory + file name; hidden without `path`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
 //! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt[> span.sf-elided])…,
@@ -851,6 +852,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	s.numbers = p.flag("numbers");
 	s.start = p.count("start").unwrap_or(1);
 	s.marks = marks(p, s.start);
+	ui.toggle_class(el, "matches", s.marks.values().any(|(tone, _)| tone == "accent"));
 	let changed = s.set_text(p.str("text").unwrap_or_default());
 	let grammar = p
 		.str("lang")

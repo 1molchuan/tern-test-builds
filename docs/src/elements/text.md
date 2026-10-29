@@ -435,7 +435,7 @@ disclosure (the `toggle` event, as a head click) rather than expanding only the 
 | `path` | string | none | A file path: picks the grammar by file name when `lang` is absent, and shows a header with a file icon, the dim directory and the file name (tooltip: the path). Without `path` there is no header |
 | `numbers` | bool | `false` | Show the line number gutter |
 | `start` | integer | `1` | The first line's number |
-| `marks` | list of `{line, tone?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
+| `marks` | list of `{line, tone?, ranges?}` | none | Marked lines. `line` counts in the gutter's numbering (from `start`); lines before `start` are ignored. `tone` is one of the [tones](index.md) (default `accent`; unknown tones read as `accent`); the row gets a tone bar and its number in the tone, and any tone but `accent` also tints the row. `accent` marks (search matches) stay muted whatever the theme's accent, so a run of them never reads as a diff, and the block's unmarked lines fade to half opacity instead. `ranges` is `{{start, end}, …}` byte ranges in that line (end exclusive) drawn with a stronger tint, e.g. search matches |
 | `wrap` | bool | `false` | Soft-wrap long lines instead of scrolling sideways |
 | `preview` | `{lines = N}` | none | Clamp to the first N drawn lines under a fade, with a "K more lines" button (see Preview). A fractional `lines` is truncated; anything below 1 or of another shape means no preview |
 
@@ -491,6 +491,7 @@ everything at once.
 | --- | --- |
 | The node | `.sf-code` |
 | With numbers, wrapping | `.sf-code.numbers`, `.sf-code.wrap` |
+| With `accent` marks (its unmarked lines faded) | `.sf-code.matches` |
 | Header (hidden without `path`) | `.sf-code-head`, `.sf-code-head.sf-hidden` (inner, may change) |
 | Path in the header | `.sf-code-path`, `.sf-code-path .dir`, `.sf-code-path .name` (inner) |
 | Scroll body, lines | `.sf-code-body`, `.sf-code-lines` (inner) |

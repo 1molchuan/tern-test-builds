@@ -573,6 +573,10 @@
 .sf-ln.mk:not([data-tone='accent']) {
 	background: light-dark(rgb(from var(--tc) r g b/8%), rgb(from var(--tc) r g b/11%));
 }
+/* with no tint of their own, search matches stand out by fading the lines around them */
+.sf-code.matches .sf-ln:not(.mk) {
+	opacity: 0.5;
+}
 .sf-ln.mk .sf-gut {
 	color: var(--mk);
 }
