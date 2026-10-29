@@ -6,9 +6,9 @@ use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_sp
 /// Restores the session's visible focus and private focus-event bookkeeping.
 pub use crate::session::Shown;
 use crate::{
-	layout::{Corner, Place},
+	layout::{Corner, Dir, Place},
 	plugins::ops::layout::{begin, corner_name, grouping, parse_color},
-	session::{Arrange, Arranged, Arrangement, Rest, Session, TabGroup, TabTree},
+	session::{Arrange, Arranged, Arrangement, Rest, Session, TabGroup, TabTree, file::Where},
 	view::Tern,
 };
 
@@ -19,6 +19,86 @@ pub(super) fn reveal(opts: Option<&Table>) -> mlua::Result<bool> {
 		.transpose()?
 		.flatten()
 		.unwrap_or(true))
+}
+
+/// Where a new block opens and how much of its split it takes: the
+/// `target`, `dir` and `ratio` fields of a `cx.canvas:open` spec or
+/// `cx:new_block` options, so a sidebar opens straight at its saved width.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Placement {
+	/// The pane to split (default: the focused pane, when `dir` is given).
+	target: Option<u64>,
+	/// The side of `target` the block takes (default: right).
+	side:   Option<Dir>,
+	/// The block's share of the split it opens in.
+	ratio:  Option<f32>,
+}
+
+impl Placement {
+	/// Reads `target`, `dir` and `ratio` from `opts`; an unknown side or a
+	/// ratio not strictly between 0 and 1 raises.
+	pub(super) fn parse(opts: Option<&Table>) -> mlua::Result<Self> {
+		let Some(opts) = opts else {
+			return Ok(Self::default());
+		};
+		let ratio = opts.get::<Option<f64>>("ratio")?;
+		if ratio.is_some_and(|r| r.is_nan() || r <= 0.0 || r >= 1.0) {
+			return Err(mlua::Error::runtime("ratio must be between 0 and 1"));
+		}
+		Ok(Self {
+			target: opts.get::<Option<i64>>("target")?.map(app_id),
+			side:   opts
+				.get::<Option<String>>("dir")?
+				.as_deref()
+				.map(dir)
+				.transpose()?,
+			ratio:  ratio.map(|r| r as f32),
+		})
+	}
+
+	/// Placement `how` (already resolved against the focused pane) as
+	/// `target` and `dir` refine it: a split on that side of that pane, or
+	/// `over` that pane. A target in no tab, or a split asked of `tab` or
+	/// `below`, raises.
+	pub(super) fn place(&self, session: &Session, how: Where) -> mlua::Result<Where> {
+		if self.target.is_none() && self.side.is_none() {
+			return Ok(how);
+		}
+		let target = match self.target {
+			Some(target) => target,
+			None => session
+				.focus_id()
+				.ok_or_else(|| mlua::Error::runtime("no focused pane to open beside"))?,
+		};
+		if session.tab_of(target).is_none() {
+			return Err(mlua::Error::runtime(format!("no pane {} in any tab", lua_id(target))));
+		}
+		match how {
+			Where::Over(_) if self.side.is_none() => Ok(Where::Over(target)),
+			Where::Tab | Where::Below | Where::Pip | Where::Over(_) => Err(mlua::Error::runtime(
+				"target and dir open a split beside a pane: use them with how beside (or target \
+				 alone with over)",
+			)),
+			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) | Where::Split(..) => {
+				Ok(Where::Split(target, self.side.unwrap_or(Dir::Right)))
+			},
+		}
+	}
+
+	/// Gives `pane`, just opened at `how`, its ratio of the split it opened
+	/// in, as far as the panes' minimum size allows; nothing without a
+	/// ratio, or when `how` made no split (a tab of its own, a float, over a
+	/// pane).
+	pub(super) fn size(&self, app: &mut Tern, pane: u64, how: Where) {
+		let Some(ratio) = self.ratio else {
+			return;
+		};
+		if matches!(how, Where::Tab | Where::Pip | Where::Over(_)) {
+			return;
+		}
+		let floor = crate::view::stage::floor(app);
+		app.session.set_share(pane, ratio, floor);
+	}
 }
 
 /// Finishes a pane edit, either explicitly revealing it or restoring shown

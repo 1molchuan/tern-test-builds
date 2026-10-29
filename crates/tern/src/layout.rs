@@ -468,6 +468,32 @@ impl Node {
 		s.a.set_ratio_in(a, split, ratio, floor) || s.b.set_ratio_in(b, split, ratio, floor)
 	}
 
+	/// Gives pane `pane` `share` (a fraction, 0 to 1) of the split it is a
+	/// direct child of, clamped as [`Self::set_ratio`] clamps; false when no
+	/// split holds it directly (it is missing or the only pane).
+	pub fn set_share(&mut self, pane: u64, share: f32, floor: Floor) -> bool {
+		self.set_share_in(Rect::FULL, pane, share, floor)
+	}
+
+	/// [`Self::set_share`] for this node laid out over `area`.
+	fn set_share_in(&mut self, area: Rect, pane: u64, share: f32, floor: Floor) -> bool {
+		let Self::Split(s) = self else {
+			return false;
+		};
+		let ratio = if *s.a == Self::Leaf(pane) {
+			share
+		} else if *s.b == Self::Leaf(pane) {
+			1.0 - share
+		} else {
+			let (a, b) = area.cut(s.axis, s.ratio);
+			return s.a.set_share_in(a, pane, share, floor)
+				|| s.b.set_share_in(b, pane, share, floor);
+		};
+		s.ratio = ratio;
+		s.fit(area, floor);
+		true
+	}
+
 	/// Clamps every split's ratio so each pane keeps `floor` (after the
 	/// tab shrank or the floor grew); true when any ratio changed.
 	pub fn fit(&mut self, floor: Floor) -> bool {
@@ -822,6 +848,23 @@ mod tests {
 		assert!(root.resize(1, Dir::Left, 5.0, Floor::NONE));
 		assert_eq!(root.ratio(10), Some(MIN_RATIO));
 		assert!(!Node::Leaf(1).resize(1, Dir::Left, 0.1, Floor::NONE));
+	}
+
+	#[test]
+	fn a_share_sizes_the_pane_on_either_side_of_its_own_split() {
+		let mut root = tree();
+		let near = |r: Option<f32>, want: f32| r.is_some_and(|r| (r - want).abs() < EPS);
+		// Pane 1 is split 10's first child, pane 3 split 11's second.
+		assert!(root.set_share(1, 0.25, Floor::NONE));
+		assert!(near(root.ratio(10), 0.25));
+		assert!(root.set_share(3, 0.3, Floor::NONE));
+		assert!(near(root.ratio(11), 0.7));
+		assert!(near(root.ratio(10), 0.25), "only the pane's own split moves");
+		// Held to the floor like a dragged divider.
+		assert!(root.set_share(1, 0.01, Floor { w: 0.2, h: 0.1 }));
+		assert!(near(root.ratio(10), 0.2));
+		assert!(!root.set_share(9, 0.5, Floor::NONE));
+		assert!(!Node::Leaf(1).set_share(1, 0.5, Floor::NONE));
 	}
 
 	/// 1 / (2 / (3 / 4)): four panes stacked by three nested splits.

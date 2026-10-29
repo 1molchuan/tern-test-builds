@@ -323,6 +323,7 @@ impl UserData for Cx<'_> {
 			|_, cx, (kind, args, how, opts):
 				(String, Option<Vec<String>>, Option<String>, Option<Table>)| {
 				let reveal = layout_ext::reveal(opts.as_ref())?;
+				let placement = layout_ext::Placement::parse(opts.as_ref())?;
 				let mut app = borrow(&cx.app)?;
 				let shown = layout_ext::Shown::capture(&app.session);
 				let focus = app.session.focus_id();
@@ -331,9 +332,13 @@ impl UserData for Cx<'_> {
 					Some(name) => super::how(name, focus)
 						.ok_or_else(|| mlua::Error::runtime(format!("unknown how `{name}`")))?,
 				};
+				let how = placement.place(&app.session, how)?;
 				let host = app.session.current_host();
 				let pane = app.session
 					.new_plugin_block(host, &kind, args.unwrap_or_default(), None, how);
+				if let Some(pane) = pane {
+					placement.size(&mut app, pane, how);
+				}
 				if !reveal { shown.restore(&mut app.session); }
 				Ok(pane.map(lua_id))
 			},

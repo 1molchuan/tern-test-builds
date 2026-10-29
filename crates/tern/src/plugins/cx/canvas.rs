@@ -31,7 +31,8 @@ fn owner(caller: &Caller) -> &str {
 }
 
 /// Fields `cx.canvas:open` accepts.
-const OPEN_FIELDS: &[&str] = &["title", "about", "view", "md", "dock", "how", "focus"];
+const OPEN_FIELDS: &[&str] =
+	&["title", "about", "view", "md", "dock", "how", "focus", "target", "dir", "ratio"];
 /// Fields `cx.canvas:set` accepts.
 const SET_FIELDS: &[&str] = &["title", "about", "view", "md", "dock", "set"];
 
@@ -59,6 +60,7 @@ impl UserData for CanvasCx<'_> {
 		methods.add_method("open", |lua, cx, spec: Table| {
 			let focus = spec.get::<Option<bool>>("focus")?.unwrap_or(true);
 			let how = spec.get::<Option<String>>("how")?;
+			let placement = super::layout_ext::Placement::parse(Some(&spec))?;
 			let update = change(lua, spec, &cx.caller, OPEN_FIELDS)?;
 			let envelope = canvas::envelope(&update);
 			Canvas::default()
@@ -70,6 +72,7 @@ impl UserData for CanvasCx<'_> {
 			let shown = super::layout_ext::Shown::capture(&app.session);
 			let how = super::super::how(how.as_deref().unwrap_or("beside"), before)
 				.ok_or_else(|| mlua::Error::runtime("unknown canvas placement"))?;
+			let how = placement.place(&app.session, how)?;
 			let host = app.session.current_host();
 
 			let Some(pane) = app
@@ -78,6 +81,7 @@ impl UserData for CanvasCx<'_> {
 			else {
 				return Ok((None, Some(String::from("this host's Tern has no canvas blocks"))));
 			};
+			placement.size(&mut app, pane, how);
 			if !focus {
 				shown.restore(&mut app.session);
 			}
@@ -478,6 +482,59 @@ mod tests {
 			",
 		);
 		heard(&mut app, "retry from main.1.retry: Retry now");
+	}
+
+	#[test]
+	fn a_ratio_opens_the_block_at_its_share_from_the_first_layout() {
+		use crate::layout::Rect;
+
+		let s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
+		let mut app = crate::view::Tern::new(s);
+		let terminal = app.session.focus_id().unwrap();
+		let lua = Lua::new();
+		let caller = Caller::Carly {
+			origin: stencil_carly::Origin::Task(stencil_carly::schedule::TaskId(0)),
+			turn:   1,
+		};
+		let (sidebar, below) = super::super::scoped(&lua, &mut app, &caller, |cx| {
+			lua.globals().set("cx", cx)?;
+			lua.load(
+				"
+				local function raises(spec, want)
+					local ok, err = pcall(function() cx.canvas:open(spec) end)
+					assert(not ok and tostring(err):find(want, 1, true), tostring(err))
+				end
+				raises({title = 'T', ratio = 0}, 'ratio')
+				raises({title = 'T', ratio = 1}, 'ratio')
+				raises({title = 'T', dir = 'sideways'}, 'direction')
+				raises({title = 'T', how = 'tab', dir = 'left'}, 'target and dir')
+				raises({title = 'T', target = 999999}, 'no pane')
+				local terminal = cx.session:focused()
+				local sidebar = assert(cx.canvas:open({
+					title = 'Outline', md = 'x', focus = false,
+					target = terminal, dir = 'left', ratio = 0.25,
+				}))
+				assert(cx.session:focused() == terminal)
+				local below = assert(cx:new_block('tern.canvas', nil, 'below',
+					{focus = false, ratio = 0.3}))
+				return sidebar, below
+			",
+			)
+			.eval::<(i64, i64)>()
+		})
+		.expect("placed canvases");
+		let (sidebar, below) = (app_id(sidebar), app_id(below));
+		assert_eq!(app.session.focus_id(), Some(terminal), "focus stays put");
+		let at = app.session.tab_of(sidebar).unwrap();
+		let (rects, _) = app.session.tabs[at].root.layout(Rect::FULL);
+		let rect = |id: u64| rects.iter().find(|(p, _)| *p == id).unwrap().1;
+		let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+		// The sidebar takes the left quarter, the terminal and the block
+		// below it share the rest: the block 30% of the terminal's column.
+		let (s, t, b) = (rect(sidebar), rect(terminal), rect(below));
+		assert!(near(s.x, 0.0) && near(s.w, 0.25), "{s:?}");
+		assert!(near(t.x, 0.25) && near(t.w, 0.75), "{t:?}");
+		assert!(near(b.h, 0.3) && near(b.y, 0.7) && near(b.x, 0.25), "{b:?}");
 	}
 
 	#[test]

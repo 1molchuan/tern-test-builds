@@ -648,7 +648,7 @@ declare extern type WindowCx with
 	screen: ScreenCx
 	function run(self, pane: number, text: string): ()
 	function open(self, target: string, how: How?, reveal: Reveal?): ()
-	function new_block(self, kind: string, args: { string }?, how: How?, reveal: Reveal?): number?
+	function new_block(self, kind: string, args: { string }?, how: How?, opts: BlockOpts?): number?
 	function command(self, id: string): ()
 	function action(self, name: string): ()
 	function ask_carly(self, text: string): ()
@@ -660,6 +660,7 @@ declare extern type WindowCx with
 end
 
 type ToastLevel = "success" | "info" | "error"
+type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 ```
 
 Window handlers that act get a `cx`: commands, binds, overrides, routes,
@@ -689,7 +690,7 @@ running raises `cx is already in use`.
 | `cx.docs` | [Documents cx](#documents-cx) (desktop) | |
 | `cx:run(pane, text)` | Writes `text` to the pane's program as typed; end with `"\r"` to run a shell command | `no program runs in that pane` |
 | `cx:open(target, how?)` | Tern's own open (routes don't run). With `how`, a path (absolute, `file://`, or relative to the focused pane's directory) opens in a file block placed by `how`. Without `how`, or for a non-path, `target` opens as a link clicked in the focused pane: files in a file block, folders in the Files pane, web links in a browser block or the browser, anything else through the system | ``unknown how `<how>` `` |
-| `cx:new_block(kind, args?, how?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the window's current host, placed by `how` (default `default`), and focuses it; returns its pane, or `nil` (no toast: the caller decides) when no Ready plugin there defines `kind` | ``unknown how `<how>` `` |
+| `cx:new_block(kind, args?, how?, opts?)` | Opens a plugin block of `kind` (`"<plugin>.<id>"`) with `args` on the window's current host, placed by `how` (default `default`), and focuses it (`opts.focus = false` keeps the shown focus). `opts.target`, `opts.dir` and `opts.ratio` [place and size it](#opening-at-a-saved-size) as for `cx.canvas:open`. Returns its pane, or `nil` (no toast: the caller decides) when no Ready plugin there defines `kind` | ``unknown how `<how>` ``; a bad `target`, `dir` or `ratio` |
 | `cx:command(id)` | Runs built-in command `id`; overrides don't run | ``unknown command `<id>` `` |
 | `cx:action(name)` | Runs any keymap action, including `plugin.<id>.<command>`, with ordinary window-plugin capabilities for Carly too | Unknown action or plugin handler |
 | `cx:ask_carly(text)` | Opens Carly and asks a shown question from any window-plugin context, including callbacks, exports and Carly itself | Empty question |
@@ -845,7 +846,7 @@ end
 
 type CanvasSpec = {
 	title: string, about: string?, view: Node?, md: string?, dock: Node?,
-	how: How?, focus: boolean?,
+	how: How?, focus: boolean?, target: number?, dir: Dir?, ratio: number?,
 }
 type CanvasChange = {
 	title: string?, about: string?, view: Node?, md: string?, dock: Node?,
@@ -863,7 +864,8 @@ type CanvasAction = {
 ```
 
 `open` accepts either a `view` tree built with `tern.ui`, or Markdown `md`,
-not both. It defaults to `"beside"`, focusing the new pane for plugins and Carly.
+not both. It defaults to `"beside"`, focusing the new pane for plugins and Carly;
+`target`, `dir` and `ratio` [open it at a saved size](#opening-at-a-saved-size).
 A host without canvas support returns
 `nil, err`. The view's root is drawn; `dock` is pinned at the bottom.
 The view root key `__canvas` is reserved for hidden metadata and raises
@@ -923,6 +925,35 @@ For headless inspection, `carly last` displays the last tool result or
 queued canvas Action prompt; `carly last "<contains>"` also asserts that
 the answer includes the given text. The same text is
 `state.carly.last_tool.text`.
+
+#### Opening at a saved size
+
+`target`, `dir` and `ratio` (on a `CanvasSpec`, or in `cx:new_block`'s
+`opts`) place a new block and size it in the same call, so its first frame
+already has its final width: no frame at the default half, then a resize.
+
+- `target` is the pane to split (default: the focused pane) and `dir` the
+  side of it the block takes: `right` (the default), `down`, `left` or
+  `up`. Either one makes the placement a split of that pane, so they go
+  with `how` `default`, `beside` or `split`; with `tab` or `below` they
+  raise, as does a `target` in no tab.
+- `ratio` is the new block's share of the split it opens in, between 0 and
+  1 (exclusive), kept above the minimum pane size as a dragged divider is.
+  Without `target` or `dir` it sizes the split `how` made; it is ignored
+  when the block opens in a tab of its own.
+
+To reopen a sidebar at the width the user left it, read its share before
+closing it from `cx.session:layout(tab)`: a `TabTree` split's `ratio` is
+its first child's share, so a left sidebar's share is its split's `ratio`
+and a right one's `1 - ratio`. The pane beside still gives way with the
+usual split motion, which `reduce_motion` turns off.
+
+```lua
+local pane, err = cx.canvas:open({
+	title = "Outline", md = outline, focus = false,
+	target = terminal, dir = "left", ratio = saved_share or 0.25,
+})
+```
 
 ### Whiteboard cx
 

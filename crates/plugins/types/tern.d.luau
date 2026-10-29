@@ -1266,6 +1266,13 @@ export type CanvasSpec = {
 	how: How?,
 	--- Focuses the new pane by default; false preserves shown focus.
 	focus: boolean?,
+	--- Pane to split (default the focused pane when dir is given); needs how beside or default.
+	target: number?,
+	--- Side of target the canvas takes (default right when target is given).
+	dir: Dir?,
+	--- The canvas's share (0 to 1, exclusive) of the split it opens in, set before it shows: a sidebar opens
+	--- straight at its saved width. Kept above the minimum pane size; ignored when it opens in a tab of its own.
+	ratio: number?,
 }
 
 --- An owner-only canvas update; paths refer to keys within the supplied view.
@@ -1684,7 +1691,7 @@ declare extern type WindowCx with
 	function open(self, target: string, how: How?, reveal: Reveal?): ()
 	--- Opens a plugin block of `kind` (`"plugin.kind"`) on the window's current host; returns its pane (nil, with no
 	--- toast, when no Ready plugin there defines it).
-	function new_block(self, kind: string, args: { string }?, how: How?, reveal: Reveal?): number?
+	function new_block(self, kind: string, args: { string }?, how: How?, opts: BlockOpts?): number?
 	--- Runs a built-in command by id (`"new_tab"`; built-in ids only, else ``unknown command `<id>` ``); overrides don't re-run.
 	function command(self, id: string): ()
 	--- Runs any action name, including plugin.<id>.<command> and keymap/view actions.

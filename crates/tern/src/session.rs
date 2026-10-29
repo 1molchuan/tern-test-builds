@@ -1961,6 +1961,19 @@ impl Session {
 		moved
 	}
 
+	/// Gives pane `pane` `share` (0 to 1) of the split it is a direct child
+	/// of, every pane keeping `floor`; false when no split holds it directly.
+	pub fn set_share(&mut self, pane: u64, share: f32, floor: Floor) -> bool {
+		let Some(at) = self.tab_of(pane) else {
+			return false;
+		};
+		let set = self.tabs[at].root.set_share(pane, share, floor);
+		if set {
+			self.touch();
+		}
+		set
+	}
+
 	/// The pane `spec` names, as `tern` scripts name blocks: an id,
 	/// `@focused`, an exact title, a title in any case, then a program
 	/// name, parked panes included; among several, one in the active tab
