@@ -1147,6 +1147,7 @@ fn plan_into(
 		device: scale,
 		clear,
 		clip: None,
+		window: None,
 	});
 	let (created, backdrops) = fragments.counts(&rendered.planned);
 	let t = &mut canvas.timings;

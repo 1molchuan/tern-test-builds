@@ -158,6 +158,7 @@ versions (`src/changelog.rs`).
 - Switch host (⌃⌘H) connects again to a host whose first connection failed
 - Running out of GPU memory while opening windows, as when a relaunch restores many, no longer crashes Tern: that window stays closed and the others say so
 - Restoring a saved workspace leaves out a block that fails to restore instead of stopping Tern, and a notice names what was left out
+- Scrolling long output and tall blocks takes far less GPU time, so it stays smooth on integrated graphics at high resolutions
 - `tern remote setup` run over SSH while the keychain is locked says to run it in a Tern pane or on the machine itself, instead of that the device's key is unavailable
 - Programs built on the Tern SDKs no longer get an unknown id error when they focus a field that was removed while Tern was catching up
 

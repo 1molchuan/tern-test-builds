@@ -59,6 +59,25 @@
 //! [`POOL_FRAMES`], frame targets a canvas outgrew and every target of a
 //! dropped canvas. So free textures move between canvases, and none is
 //! handed to another canvas while an operation of its frame may name it.
+//!
+//! Windows. A fragment canvas rasters only the part of its recording that
+//! shows ([`window_of`]), never its full extent: the frame target holds a
+//! window of the full raster, on whole damage tiles from its top-left and
+//! [`WINDOW_MARGIN`] past what the frame's references show of it (their
+//! clips' bounds, mapped into the fragment, [`crate::plan::fragment_refs`]),
+//! and the canvas plans its recording with the window's top-left as its
+//! root surface's origin, so everything outside is culled. The window stays
+//! while it holds what shows and is not far larger, so a reference scrolled
+//! by less than the margin plans nothing; a window that moves (or shrinks)
+//! at the same raster scale keeps what it still holds (scroll reuse,
+//! [`Canvas::ensure_frame`]): a target of the same size class is cleared,
+//! the shared texels are copied over and the tile hashes carried along
+//! ([`moved_tiles`]), so only the newly shown tiles redraw. The texture is
+//! sized for the window the references' clips allow ([`Window::cap`]), so a
+//! moving window allocates nothing. Parents composite the window where it
+//! lies ([`Published::at`]). Side renders (captures, thumbnails) share the
+//! canvases and plan them for what they show: a reference wholly inside a
+//! capture gets the whole fragment.
 
 use std::{
 	sync::{
@@ -161,6 +180,10 @@ pub struct Published {
 	pub(crate) size:       [f32; 2],
 	/// Texels per local px of the target.
 	pub(crate) scale:      f32,
+	/// Texel of the recording's full raster (at `scale`) at the target's
+	/// top-left: the target holds the window `px` texels from it
+	/// ([`window_of`]), so local px `at / scale` is its texel 0.
+	pub(crate) at:         [u32; 2],
 	/// Used extent of the target (what the plan drew), device px.
 	pub(crate) px:         [u32; 2],
 	/// Texture size of the target (its capacity, at least `px`): sampling
@@ -447,6 +470,24 @@ pub struct View {
 	pub clear:  Rgba,
 	/// Logical rect the recording is clipped to (a fragment's `[0, 0, size]`).
 	pub clip:   Option<Rect>,
+	/// The window of its recording's full raster a fragment canvas's frame
+	/// target holds (`px` texels of it); `None` for a frame whose target
+	/// starts at logical `(0, 0)` (the window's, a side render's).
+	pub window: Option<Window>,
+}
+
+/// Where a fragment canvas's frame target lies in its recording's full
+/// raster ([`window_of`]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Window {
+	/// Texel of the full raster at the target's top-left: whole damage
+	/// tiles ([`crate::damage::TILE`]) from the raster's, so windows of one
+	/// raster share their tile grid.
+	pub at:  [u32; 2],
+	/// Least texture size of the target: the largest window the
+	/// references' clips allow, so a window moving under them keeps its
+	/// texture's size class.
+	pub cap: [u32; 2],
 }
 
 /// Shared state a canvas reads while encoding: images, the dummy target and
@@ -468,6 +509,12 @@ pub struct Canvas {
 	/// through what this canvas published before, so they reach the
 	/// recycler only once the frame ends ([`Self::end_frame`]).
 	retired: Vec<Target>,
+	/// Texel of the full raster at the frame target's top-left ([`Window`];
+	/// `[0, 0]` without one).
+	frame_at: [u32; 2],
+	/// This plan's copy of what a moved window still holds
+	/// ([`Self::ensure_frame`]), encoded before its passes.
+	shift: Option<Shift>,
 	/// Per damage tile of the persistent frame: hash of what it shows.
 	pub(crate) tiles: Vec<u64>,
 	/// The next plan must redraw the frame in full (caches reset, resize, ...).
@@ -557,6 +604,18 @@ pub struct Canvas {
 	/// What the last prepass derived from a fragment recording, reused
 	/// while the same recording plans again ([`Self::prepare_recording`]).
 	prepared: Option<Prepared>,
+}
+
+/// What a fragment canvas's moved window keeps of the one before
+/// ([`Canvas::ensure_frame`]): the texels both hold, `extent` of them,
+/// copied from `src` in the retired target (`Canvas::retired[from]`) to
+/// `dst` in the new one, which is first cleared to transparent.
+#[derive(Copy, Clone, Debug)]
+struct Shift {
+	from:   usize,
+	src:    [u32; 2],
+	dst:    [u32; 2],
+	extent: [u32; 2],
 }
 
 /// What a prepass derived from a fragment recording, which the next
@@ -772,6 +831,8 @@ impl Canvas {
 		Self {
 			frame_target:      None,
 			retired:           Vec::new(),
+			frame_at:          [0; 2],
+			shift:             None,
 			tiles:             Vec::new(),
 			full_redraw:       true,
 			redraw:            None,
@@ -920,6 +981,17 @@ impl Canvas {
 	/// ends. Everything reading the frame keeps to the used `size` (damage
 	/// tiles, passes, the present blit, captures; [`Published::dims`] for
 	/// parents).
+	///
+	/// A fragment canvas's frame holds a `window` of its full raster: its
+	/// texture is sized for at least [`Window::cap`], and a window that
+	/// moves or resizes at the same scale and clear color, with the last
+	/// plan's tiles intact, keeps the pixels it still holds instead of
+	/// redrawing in full. Grown in place (same origin and texture), texels
+	/// past the old extent are transparent already; otherwise it takes a
+	/// new target, cleared and given the shared texels when encoded
+	/// ([`Shift`]; the old target is retired). Either way the tile hashes
+	/// carry over where the old window held all of a tile ([`moved_tiles`]),
+	/// so the damage that follows redraws only the rest.
 	pub(crate) fn ensure_frame(
 		&mut self,
 		sh: &Shared,
@@ -927,24 +999,57 @@ impl Canvas {
 		[w, h]: [u32; 2],
 		scale: f32,
 		clear: Rgba,
+		window: Option<Window>,
 	) {
+		self.shift = None;
 		let key = [w, h, scale.to_bits(), crate::damage::hash_of(&clear) as u32];
-		let (bw, bh) = (bucket(sh.max_dim, w), bucket(sh.max_dim, h));
-		if let Some((t, k)) = &mut self.frame_target
-			&& fits(t, bw, bh)
-		{
-			if *k != key {
+		let (at, cap) = window.map_or(([0; 2], [w, h]), |v| (v.at, v.cap));
+		let (bw, bh) = (bucket(sh.max_dim, w.max(cap[0])), bucket(sh.max_dim, h.max(cap[1])));
+		let moved = at != self.frame_at;
+		let fit = self
+			.frame_target
+			.as_ref()
+			.is_some_and(|(t, _)| fits(t, bw, bh));
+		// The window the frame holds, when the new one can keep its pixels.
+		let from = self
+			.frame_target
+			.as_ref()
+			.filter(|(_, k)| window.is_some() && !self.full_redraw && k[2..] == key[2..])
+			.map(|(_, k)| [self.frame_at[0], self.frame_at[1], k[0], k[1]]);
+		let to = [at[0], at[1], w, h];
+		// Redrawn in full, a moved window keeps a texture that fits too.
+		if fit && (!moved || from.is_none()) {
+			if !moved && self.frame_target.as_ref().is_some_and(|(_, k)| *k == key) {
+				return;
+			}
+			let grown = from.filter(|f| !moved && w >= f[2] && h >= f[3]);
+			match grown.and_then(|f| moved_tiles(&self.tiles, f, to)) {
+				Some(tiles) => self.tiles = tiles,
+				None => self.full_redraw = true,
+			}
+			self.frame_at = at;
+			if let Some((_, k)) = &mut self.frame_target {
 				*k = key;
-				self.full_redraw = true;
 			}
 			return;
 		}
-		let t = self.take_target(sh, device, w, h);
-		tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], "frame target replaced");
-		if let Some((old, _)) = self.frame_target.replace((t, key)) {
-			self.retired.push(old);
+		let t = self.take_target(sh, device, bw, bh);
+		tracing::debug!(width = w, height = h, texture = ?[t.w, t.h], ?at, "frame target replaced");
+		self.frame_at = at;
+		let Some((old, _)) = self.frame_target.replace((t, key)) else {
+			self.full_redraw = true;
+			return;
+		};
+		let kept = from.and_then(|f| Some((moved_tiles(&self.tiles, f, to)?, overlap(f, to)?)));
+		if let Some((tiles, (src, dst, extent))) = kept {
+			self.tiles = tiles;
+			self.shift = Some(Shift { from: self.retired.len(), src, dst, extent });
+			// A multisampled shadow still holds the old window's pixels.
+			self.forget(Tex::Frame);
+		} else {
+			self.full_redraw = true;
 		}
-		self.full_redraw = true;
+		self.retired.push(old);
 	}
 
 	/// The persistent frame's texture, once planned.
@@ -1416,7 +1521,8 @@ impl Canvas {
 		encoder: &mut wgpu::CommandEncoder,
 		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
 	) -> u32 {
-		let mut passes = self.encode_models(env.sh, encoder, stamp)
+		let mut passes = self.encode_shift(env, encoder, stamp);
+		passes += self.encode_models(env.sh, encoder, stamp)
 			+ self.encode_turbulence(env.sh, encoder, stamp);
 		let base = &env.sh.pipes.base;
 		let dummy = &env.sh.dummy;
@@ -1560,6 +1666,42 @@ impl Canvas {
 			}
 		}
 		passes
+	}
+
+	/// Records this plan's [`Shift`], if any: clears the new frame target to
+	/// transparent (texels past the window's extent stay so, for bilinear
+	/// taps at its edge) and copies over what the old window still holds.
+	/// The clear takes the frame timer's `stamp`. Returns the render passes
+	/// begun.
+	fn encode_shift(
+		&self,
+		env: Env<'_>,
+		encoder: &mut wgpu::CommandEncoder,
+		stamp: &mut Option<wgpu::RenderPassTimestampWrites<'_>>,
+	) -> u32 {
+		fn at(texture: &wgpu::Texture, [x, y]: [u32; 2]) -> wgpu::TexelCopyTextureInfo<'_> {
+			wgpu::TexelCopyTextureInfo {
+				origin: wgpu::Origin3d { x, y, z: 0 },
+				..texture.as_image_copy()
+			}
+		}
+		let Some(shift) = self.shift else {
+			return 0;
+		};
+		let (Some(old), Some((new, _))) = (self.retired.get(shift.from), &self.frame_target) else {
+			return 0;
+		};
+		drop(self.begin_cleared(env, encoder, Tex::Frame, [new.w, new.h], stamp));
+		encoder.copy_texture_to_texture(
+			at(&old.texture, shift.src),
+			at(&new.texture, shift.dst),
+			wgpu::Extent3d {
+				width:                 shift.extent[0],
+				height:                shift.extent[1],
+				depth_or_array_layers: 1,
+			},
+		);
+		1
 	}
 
 	/// Fills the multisampled `shadow` with `target`'s pixels (every sample
@@ -1762,6 +1904,7 @@ impl Canvas {
 				.flatten(),
 		);
 		recycler.put(self.retired.drain(..));
+		self.shift = None;
 	}
 
 	/// Hands every target of this canvas (frame, pool, layer cache,
@@ -1781,6 +1924,7 @@ impl Canvas {
 		self.shadows.clear();
 		self.belt.trim();
 		self.tiles.clear();
+		self.shift = None;
 		self.full_redraw = true;
 	}
 
@@ -1827,8 +1971,11 @@ pub struct FragCanvas {
 	scale:             f32,
 	/// Raster scale the references wanted at the last plan (settle tracking).
 	ideal:             f32,
-	/// Size of the canvas target, device px.
+	/// Size of the canvas target, device px: its window of the full raster.
 	px:                [u32; 2],
+	/// Where the window lies in the full raster and the texture size it
+	/// asks for ([`window_of`]).
+	window:            Window,
 	/// Hash of the image contents the recording draws ([`Self::image_deps`]).
 	deps:              u64,
 	/// The recording [`Self::image_deps`] last listed the images of, and
@@ -1892,6 +2039,7 @@ struct Shown {
 	generation: u64,
 	size:       [f32; 2],
 	scale:      f32,
+	at:         [u32; 2],
 	px:         [u32; 2],
 }
 
@@ -1902,6 +2050,7 @@ impl Shown {
 			generation: p.generation,
 			size:       p.size,
 			scale:      p.scale,
+			at:         p.at,
 			px:         p.px,
 		})
 	}
@@ -2127,6 +2276,7 @@ impl FragCanvas {
 			scale:      0.0,
 			ideal:      0.0,
 			px:         [0; 2],
+			window:     Window { at: [0; 2], cap: [0; 2] },
 			deps:       0,
 			images:     None,
 			complete:   true,
@@ -2182,11 +2332,13 @@ impl FragCanvas {
 			device: self.scale,
 			clear:  Rgba::TRANSPARENT,
 			clip:   Some(Rect::new(0.0, 0.0, self.size[0], self.size[1])),
+			window: Some(self.window),
 		});
 		let canvas = &mut self.canvas;
 		canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
 		self.complete = canvas.missing == 0;
-		if canvas.redraw.as_ref().is_none_or(|r| !r.is_empty()) {
+		// A moved window's new target is new pixels too, whatever it redraws.
+		if canvas.redraw.as_ref().is_none_or(|r| !r.is_empty()) || canvas.shift.is_some() {
 			self.generation += 1;
 		}
 		self.planned = sh.frame;
@@ -2194,6 +2346,7 @@ impl FragCanvas {
 			Arc::new(Published {
 				size:       self.size,
 				scale:      self.scale,
+				at:         self.window.at,
 				px:         self.px,
 				dims:       [t.w, t.h],
 				generation: self.generation,
@@ -2299,7 +2452,8 @@ fn lanes() -> usize {
 /// every pane and its glyphs again at a new scale on the way in and out.
 const NEAR_DEVICE: f32 = 0.8;
 
-/// Raster scale and target size of a fragment canvas whose references want
+/// Raster scale and full raster size (the target holds a window of it,
+/// [`window_of`]) of a fragment canvas whose references want
 /// `wanted` texels per local px this frame, at most the frame's `device`
 /// scale, and device scale from [`NEAR_DEVICE`] up. While the wanted scale
 /// moves the canvas keeps its raster through a mild shrink or a smaller
@@ -2339,6 +2493,146 @@ fn raster_of(
 	Some((ideal, scale, px))
 }
 
+/// Texels a fragment canvas's window reaches past what shows of it on each
+/// side ([`window_of`]): a reference scrolled by less keeps the window and
+/// plans nothing.
+const WINDOW_MARGIN: u32 = 2 * crate::damage::TILE;
+
+/// A hash no damage tile shows: the tiles a moved window must redraw get it
+/// ([`moved_tiles`]).
+const STALE_TILE: u64 = u64::MAX;
+
+/// What a frame's references show of a fragment ([`Fragments::schedule`]),
+/// local px.
+#[derive(Copy, Clone, Debug, Default)]
+struct Seen {
+	/// Union of what each shows: the visible rect around it (its clips'
+	/// bounds) within the fragment.
+	shown: Option<Rect>,
+	/// Size of the largest visible rect around one, unclipped: what the
+	/// clips could show of the fragment scrolled under them.
+	reach: [f32; 2],
+}
+
+impl Seen {
+	/// Adds a reference to a fragment of `size` whose visible rect, mapped
+	/// into the fragment, is `visible`.
+	fn add(&mut self, visible: Rect, size: [f32; 2]) {
+		self.reach = [self.reach[0].max(visible.w), self.reach[1].max(visible.h)];
+		let shown = visible.intersect(&Rect::new(0.0, 0.0, size[0], size[1]));
+		if !shown.is_empty() {
+			self.shown = Some(self.shown.map_or(shown, |s| s.union(&shown)));
+		}
+	}
+}
+
+/// The window of a fragment canvas rastering `full` texels at `scale`
+/// texels per local px, whose references show `seen`, with its extent: on
+/// each axis what shows (and a texel around it, for anti-aliased clip
+/// edges) grown by [`WINDOW_MARGIN`] onto whole damage tiles, within the
+/// raster. `prev`, the window last planned at this scale with its extent,
+/// stays on an axis while it holds what shows and reaches at most twice
+/// the margin past it: a reference scrolled within the margin keeps it, and
+/// a window grown for a reference showing more (a capture of the whole
+/// fragment) shrinks back once only the smaller part shows. The texture
+/// asked for holds the window the largest visible rect allows, so a window
+/// moving under the same clips keeps its size class. Without anything
+/// shown (no visible rect recorded) the window is the whole raster.
+fn window_of(
+	prev: Option<(Window, [u32; 2])>,
+	seen: Seen,
+	scale: f32,
+	full: [u32; 2],
+) -> (Window, [u32; 2]) {
+	let t = crate::damage::TILE;
+	let (mut at, mut px, mut cap) = ([0; 2], [0; 2], [0; 2]);
+	for axis in 0..2 {
+		let f = full[axis].max(1);
+		let (lo, hi) = match seen.shown {
+			Some(r) if axis == 0 => (r.x, r.right()),
+			Some(r) => (r.y, r.bottom()),
+			None => (0.0, f32::INFINITY),
+		};
+		// Float to int casts saturate (NaN to 0).
+		let n0 = ((lo * scale).floor() as u32)
+			.saturating_sub(1)
+			.min(f - 1);
+		let n1 = ((hi * scale).ceil() as u32)
+			.saturating_add(1)
+			.clamp(n0 + 1, f);
+		let grown = |m: u32| {
+			let a = n0.saturating_sub(m) / t * t;
+			let b = n1.saturating_add(m).div_ceil(t).saturating_mul(t).min(f);
+			(a, b)
+		};
+		let (lo2, hi2) = grown(2 * WINDOW_MARGIN);
+		let kept = prev
+			.map(|(w, e)| (w.at[axis], w.at[axis].saturating_add(e[axis])))
+			.filter(|&(a, b)| a <= n0 && n1 <= b && lo2 <= a && b <= hi2);
+		let (a, b) = kept.unwrap_or_else(|| grown(WINDOW_MARGIN));
+		at[axis] = a;
+		px[axis] = b - a;
+		let reach = ((seen.reach[axis] * scale).ceil() as u32).saturating_add(2);
+		cap[axis] = reach
+			.saturating_add(2 * (WINDOW_MARGIN + t))
+			.min(f)
+			.next_multiple_of(2 * WINDOW_MARGIN)
+			.min(f)
+			.max(b - a);
+	}
+	(Window { at, cap }, px)
+}
+
+/// The tile hashes a frame target holding window `to` (`[x, y, w, h]`
+/// texels of its full raster) starts from, its pixels drawn for window
+/// `from` with tile hashes `prev`: a tile of `to` all of whose texels in
+/// `to` lay in `from` keeps its hash, the others get [`STALE_TILE`], so the
+/// damage that follows redraws them. `None` when the windows' origins are
+/// not a whole number of tiles apart (their tiles cover other texels) or
+/// `prev` is not of `from`'s tiles.
+fn moved_tiles(prev: &[u64], from: [u32; 4], to: [u32; 4]) -> Option<Vec<u64>> {
+	let t = crate::damage::TILE;
+	let [fx, fy, fw, fh] = from;
+	let [tx, ty, tw, th] = to;
+	if fx.abs_diff(tx) % t != 0 || fy.abs_diff(ty) % t != 0 {
+		return None;
+	}
+	let fnx = fw.div_ceil(t) as usize;
+	if prev.len() != fnx * fh.div_ceil(t) as usize {
+		return None;
+	}
+	let (nx, ny) = (tw.div_ceil(t), th.div_ceil(t));
+	let mut out = Vec::with_capacity(nx as usize * ny as usize);
+	for j in 0..ny {
+		let y0 = ty + j * t;
+		let y1 = (y0 + t).min(ty + th);
+		for i in 0..nx {
+			let x0 = tx + i * t;
+			let x1 = (x0 + t).min(tx + tw);
+			let held = x0 >= fx && y0 >= fy && x1 <= fx + fw && y1 <= fy + fh;
+			out.push(if held {
+				prev[((y0 - fy) / t) as usize * fnx + ((x0 - fx) / t) as usize]
+			} else {
+				STALE_TILE
+			});
+		}
+	}
+	Some(out)
+}
+
+/// The texels windows `a` and `b` (`[x, y, w, h]` of one full raster)
+/// share: where they start in `a`, in `b`, and their extent; `None` when
+/// they share none.
+fn overlap(a: [u32; 4], b: [u32; 4]) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
+	let x0 = a[0].max(b[0]);
+	let y0 = a[1].max(b[1]);
+	let x1 = (a[0] + a[2]).min(b[0] + b[2]);
+	let y1 = (a[1] + a[3]).min(b[1] + b[3]);
+	(x1 > x0 && y1 > y0).then(|| {
+		([x0 - a[0], y0 - a[1]], [x0 - b[0], y0 - b[1]], [x1 - x0, y1 - y0])
+	})
+}
+
 impl Fragments {
 	/// The canvas of fragment `id`, if it has one.
 	#[cfg(test)]
@@ -2367,9 +2661,13 @@ impl Fragments {
 	/// outside transparent layers; nested ones included) plan this frame,
 	/// and orders them by dependency. Only references that can show count
 	/// toward a canvas's raster scale and keep it alive ([`Self::end_frame`]).
-	/// A canvas plans when its recording (version, size), raster scale or
-	/// drawn image contents changed, its last plan missed glyphs or its
-	/// caches were dropped; it then redraws only its damaged tiles. A
+	/// Each canvas rasters only the window of its fragment the references
+	/// show, with a margin ([`window_of`]; what a reference shows is its
+	/// clips' bounds, and a canvas's own references show only what lies in
+	/// its window). A canvas plans when its recording (version, size),
+	/// raster scale, window or drawn image contents changed, its last plan
+	/// missed glyphs or its caches were dropped; it then redraws only its
+	/// damaged tiles (and a moved window only what it did not hold). A
 	/// canvas whose only reason is that fragments it draws plan is
 	/// scheduled too, but plans only when one of them then shows something
 	/// new ([`Self::settle`]). When one frame references several versions
@@ -2396,37 +2694,50 @@ impl Fragments {
 		let max = sh.max_dim as f32;
 		let frame = sh.frame;
 		let now = Instant::now();
-		let mut wanted: FxHashMap<FragmentId, f32> = FxHashMap::default();
-		let want = |wanted: &mut FxHashMap<FragmentId, f32>, id: FragmentId, s: f32| {
-			let w = wanted.entry(id).or_insert(0.0);
+		// The scale each fragment's references want and what they show of it.
+		let mut wanted: FxHashMap<FragmentId, (f32, Seen)> = FxHashMap::default();
+		let want = |wanted: &mut FxHashMap<FragmentId, (f32, Seen)>,
+		            f: &Arc<Fragment>,
+		            s: f32,
+		            visible: Rect| {
+			let (w, seen) = wanted.entry(f.id).or_default();
 			*w = w.max(s);
+			seen.add(visible, f.size);
 		};
-		crate::plan::fragment_refs(scene, bounds, scale, scale, max, &mut |f, s| {
-			want(&mut wanted, f.id, s);
+		crate::plan::fragment_refs(scene, bounds, scale, scale, max, &mut |f, s, visible| {
+			want(&mut wanted, f, s, visible);
 		});
-		let mut views: FxHashMap<FragmentId, (f32, f32, [u32; 2])> = FxHashMap::default();
+		let mut views: FxHashMap<FragmentId, (f32, f32, Window, [u32; 2])> = FxHashMap::default();
 		let mut kids: FxHashMap<FragmentId, Vec<FragmentId>> = FxHashMap::default();
 		let mut done: FxHashSet<FragmentId> = FxHashSet::default();
 		for &id in order.iter().rev() {
 			done.insert(id);
 			let frag = &latest[&id];
-			let Some(view) = raster_of(
-				self.map.get(&id),
-				wanted.get(&id).copied().unwrap_or(0.0),
-				scale,
-				frag.size,
-				max,
-			) else {
+			let (s, seen) = wanted.get(&id).copied().unwrap_or_default();
+			let prev = self.map.get(&id);
+			let Some((ideal, raster, full)) = raster_of(prev, s, scale, frag.size, max) else {
 				continue;
 			};
-			views.insert(id, view);
+			// Only what shows of its full raster, the last window while it
+			// holds that (same scale, a target to keep).
+			let last = prev
+				.filter(|p| p.scale == raster && p.published.is_some())
+				.map(|p| (p.window, p.px));
+			let (window, px) = window_of(last, seen, raster, full);
+			views.insert(id, (ideal, raster, window, px));
 			let mine = kids.entry(id).or_default();
-			let local = Rect::new(0.0, 0.0, frag.size[0], frag.size[1]);
-			crate::plan::fragment_refs(&frag.scene, local, view.1, scale, max, &mut |f, s| {
+			// Its references show only what lies in its window.
+			let local = Rect::new(
+				window.at[0] as f32 / raster,
+				window.at[1] as f32 / raster,
+				px[0] as f32 / raster,
+				px[1] as f32 / raster,
+			);
+			crate::plan::fragment_refs(&frag.scene, local, raster, scale, max, &mut |f, s, v| {
 				if done.contains(&f.id) {
 					return;
 				}
-				want(&mut wanted, f.id, s);
+				want(&mut wanted, f, s, v);
 				if !mine.contains(&f.id) {
 					mine.push(f.id);
 				}
@@ -2442,7 +2753,7 @@ impl Fragments {
 		for &id in &order {
 			// A fragment no reference shows does not plan (a canvas it has
 			// stays hidden, within the budget of [`Self::end_frame`]).
-			let Some(&(ideal, raster, px)) = views.get(&id) else {
+			let Some(&(ideal, raster, window, px)) = views.get(&id) else {
 				continue;
 			};
 			let frag = &latest[&id];
@@ -2467,6 +2778,7 @@ impl Fragments {
 				|| f.size != frag.size
 				|| f.scale != raster
 				|| f.px != px
+				|| f.window.at != window.at
 				|| !f.complete
 				|| f.deps != deps;
 			if !own && below.is_none() {
@@ -2485,6 +2797,7 @@ impl Fragments {
 			f.size = frag.size;
 			f.scale = raster;
 			f.px = px;
+			f.window = window;
 			f.deps = deps;
 			f.cmds = frag.scene.cmds.len();
 			f.next = Some(View {
@@ -2493,6 +2806,7 @@ impl Fragments {
 				device: scale,
 				clear: Rgba::TRANSPARENT,
 				clip: Some(Rect::new(0.0, 0.0, frag.size[0], frag.size[1])),
+				window: Some(window),
 			});
 			let level = below.map_or(0, |l| l + 1);
 			level_of.insert(id, level);
@@ -2527,7 +2841,7 @@ impl Fragments {
 	/// The canvases of `level` (of `schedule`) that plan, once the levels
 	/// below it rendered: a canvas scheduled only because canvases it draws
 	/// plan ([`Schedule::waits`]) plans only when one of them now shows
-	/// something new ([`Shown`]: pixels, size, raster scale, target size;
+	/// something new ([`Shown`]: pixels, size, raster scale, window;
 	/// one dropped mid-frame counts as new). The others keep their last
 	/// plan and drop the view scheduled for them. Called by
 	/// [`Self::render`] before each level.
@@ -3631,11 +3945,11 @@ mod tests {
 		assert_eq!(b.timings.created, 0, "another canvas's miss of its size class takes it");
 		assert_eq!(sh.recycler.len(), 0);
 		let mut c = Canvas::new(device, sh);
-		c.ensure_frame(sh, device, [200, 100], 1.0, Rgba::TRANSPARENT);
+		c.ensure_frame(sh, device, [200, 100], 1.0, Rgba::TRANSPARENT, None);
 		assert_eq!(c.timings.created, 1);
 		c.recycle_into(&sh.recycler);
 		assert!(c.frame_target.is_none() && c.full_redraw, "a recycled canvas starts over");
-		b.ensure_frame(sh, device, [250, 90], 1.0, Rgba::TRANSPARENT);
+		b.ensure_frame(sh, device, [250, 90], 1.0, Rgba::TRANSPARENT, None);
 		assert_eq!(b.timings.created, 0, "a dropped canvas's frame serves another frame");
 		assert_eq!(b.frame_target.as_ref().map(|(t, _)| [t.w, t.h]), Some([256, 128]));
 	}
@@ -3705,5 +4019,136 @@ mod tests {
 			assert_eq!(t.created, 0, "{w}x{h} keeps the target");
 		}
 		assert_eq!(draw(65, 64).created, 1, "beyond its bucket it takes another");
+	}
+
+	/// What a fragment's references see of it, `shown` within it.
+	fn seen(shown: Rect, reach: [f32; 2]) -> Seen {
+		Seen { shown: Some(shown), reach }
+	}
+
+	/// A window holds what shows and the margin around it on whole tiles,
+	/// stays while a scroll keeps within it, moves past it, and shrinks
+	/// back after showing the whole fragment once.
+	#[test]
+	fn windows_hold_what_shows_and_move_only_past_their_margin() {
+		let t = crate::damage::TILE;
+		let full = [400, 20000];
+		let reach = [400.0, 600.0];
+		let at = |y: f32| seen(Rect::new(0.0, y, 400.0, 600.0), reach);
+		let (w, px) = window_of(None, at(5000.0), 1.0, full);
+		assert_eq!((w.at, px), ([0, 4736], [400, 1152]), "what shows, a texel and the margin");
+		assert_eq!(w.cap, [400, 1536], "the texture holds what the clips allow, in steps");
+		assert!(px[1] <= 600 + 2 * (WINDOW_MARGIN + t) + 2);
+		let kept = window_of(Some((w, px)), at(5100.0), 1.0, full);
+		assert_eq!(kept, (w, px), "a scroll within the margin keeps the window");
+		let (moved, mpx) = window_of(Some((w, px)), at(5300.0), 1.0, full);
+		assert_eq!(moved.at[1] % t, 0, "on whole tiles");
+		assert!(moved.at[1] < 5299 && moved.at[1] + mpx[1] > 5901, "holding what shows");
+		assert!(mpx[1] <= moved.cap[1]);
+		let whole = seen(Rect::new(0.0, 0.0, 400.0, 20000.0), [400.0, 20000.0]);
+		let (big, bpx) = window_of(Some((moved, mpx)), whole, 1.0, full);
+		assert_eq!((big.at, bpx), ([0, 0], full), "a capture of all of it gets all of it");
+		let back = window_of(Some((big, bpx)), at(5300.0), 1.0, full);
+		assert_eq!(back, (moved, mpx), "and the window shrinks back once less shows");
+		let (none, npx) = window_of(None, Seen::default(), 1.0, full);
+		assert_eq!((none.at, npx), ([0, 0], full), "nothing recorded as shown: the whole raster");
+	}
+
+	/// A moved window keeps the hashes of the tiles it held in full; the
+	/// rest redraw. Origins off the tile grid keep nothing.
+	#[test]
+	fn moved_windows_keep_the_tiles_they_held() {
+		let prev: Vec<u64> = (0..12).collect();
+		let s = STALE_TILE;
+		let from = [0, 0, 300, 512];
+		assert_eq!(
+			moved_tiles(&prev, from, [0, 128, 300, 512]),
+			Some(vec![3, 4, 5, 6, 7, 8, 9, 10, 11, s, s, s]),
+			"scrolled down a tile: the bottom row is new",
+		);
+		assert_eq!(
+			moved_tiles(&prev, from, [128, 0, 172, 256]),
+			Some(vec![1, 2, 4, 5]),
+			"a window within the old one keeps everything, edge tiles included",
+		);
+		assert_eq!(
+			moved_tiles(&prev, from, [0, 0, 400, 128]),
+			Some(vec![0, 1, s, s]),
+			"a tile reaching past the old extent redraws",
+		);
+		assert_eq!(moved_tiles(&prev, from, [0, 100, 300, 512]), None, "off the tile grid");
+		assert_eq!(moved_tiles(&prev[..6], from, [0, 128, 300, 512]), None, "other tiles");
+		assert_eq!(overlap(from, [0, 128, 300, 512]), Some(([0, 128], [0, 0], [300, 384])));
+		assert_eq!(overlap(from, [0, 512, 300, 512]), None);
+	}
+
+	/// A fragment far taller than the frame rasters only a window around
+	/// what shows: scrolled within the margin it plans nothing; scrolled
+	/// past it, its window moves keeping the tiles it still holds (no full
+	/// redraw, and the second move allocates nothing); and it draws like
+	/// its content inlined throughout.
+	#[test]
+	fn tall_fragments_raster_only_a_window_around_what_shows() {
+		let gpu = Gpu::new().unwrap();
+		let size = [40.0, 4000.0];
+		let stripes = |scene: &mut Scene, o: [f32; 2]| {
+			for i in 0..400 {
+				let k = i as f32;
+				let color = Rgba::new((k % 7.0) / 7.0, (k % 5.0) / 5.0, (k % 3.0) / 3.0, 1.0);
+				fill(scene, Rect::new(o[0], o[1] + k * 10.0, size[0], 10.0), color);
+			}
+		};
+		let id = FragmentId::next();
+		let mut recording = Scene::new();
+		stripes(&mut recording, [0.0; 2]);
+		let frag = Arc::new(Fragment { id, version: 1, size, scene: recording });
+		let rect = |y: f32| Rect::new(10.0, -y, size[0], size[1]);
+		let referenced = |y: f32| {
+			let mut scene = Scene::new();
+			scene.fragment(rect(y), &frag);
+			scene
+		};
+		let check = |renderer: &mut Renderer, y: f32| {
+			let mut inline = Scene::new();
+			inline.push_clip(rect(y), Radii::ZERO);
+			stripes(&mut inline, [10.0, -y]);
+			inline.pop_clip();
+			let draw = |r: &mut Renderer, s: &Scene| {
+				r.render_to_image(&gpu, s, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK)
+			};
+			let a = draw(renderer, &referenced(y));
+			let b = draw(&mut Renderer::new(&gpu), &inline);
+			for (i, (p, q)) in a.pixels.iter().zip(&b.pixels).enumerate() {
+				let off = p.0.iter().zip(q.0).map(|(x, y)| x.abs_diff(y)).max();
+				assert!(off <= Some(1), "scrolled {y}, pixel {} {}: {p:?} vs {q:?}", i % 64, i / 64);
+			}
+		};
+		let mut renderer = Renderer::new(&gpu);
+		assert_eq!(frame(&mut renderer, &gpu, &referenced(1000.0)).canvases, 1);
+		let f = renderer.fragments.get(id).unwrap();
+		let (window, px) = (f.window, f.px);
+		assert!(px[1] <= 64 + 2 * (WINDOW_MARGIN + crate::damage::TILE) + 2, "{px:?}");
+		let texture = f.canvas.frame_target.as_ref().map_or(0, |(t, _)| t.h);
+		assert!(texture <= window.cap[1].next_multiple_of(64), "the target holds the window");
+		assert!(texture < 2048, "not the fragment's 4000 px");
+		check(&mut renderer, 1000.0);
+		let t = frame(&mut renderer, &gpu, &referenced(1100.0));
+		assert_eq!(t.canvases, 0, "scrolled within the margin it plans nothing");
+		assert_eq!(renderer.fragments.get(id).unwrap().window, window);
+		check(&mut renderer, 1100.0);
+		for (y, created) in [(1600.0, None), (2200.0, Some(0))] {
+			let t = frame(&mut renderer, &gpu, &referenced(y));
+			assert_eq!(t.canvases, 1, "scrolled to {y}, past the margin, the window moves");
+			if let Some(created) = created {
+				assert_eq!(t.created, created, "into a target of its size class, recycled");
+			}
+			let f = renderer.fragments.get(id).unwrap();
+			assert_ne!(f.window.at, window.at);
+			let area = |r: &[u32; 4]| u64::from(r[2]) * u64::from(r[3]);
+			let redrawn = f.canvas.redraw.as_ref().map(|r| r.iter().map(area).sum::<u64>());
+			let whole = u64::from(f.px[0]) * u64::from(f.px[1]);
+			assert!(redrawn.is_some_and(|a| a < whole), "only what it did not hold: {redrawn:?}");
+			check(&mut renderer, y);
+		}
 	}
 }

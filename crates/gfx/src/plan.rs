@@ -840,14 +840,17 @@ fn layer_geom(
 	})
 }
 
-/// Calls `f` with every fragment reference of `scene` that can show and the
-/// device scale it draws at, walking layers like planning does: the top
+/// Calls `f` with every fragment reference of `scene` that can show, the
+/// device scale it draws at and the visible rect around it (its clips'
+/// bounds) in the fragment's local px, unclipped to the fragment (what its
+/// canvas's window must hold), walking layers like planning does: the top
 /// level is `bounds` (logical px) at `base` texels per logical px, layers
-/// take their raster densities ([`layer_scale`]), transparent layers and
-/// those outside what their parent shows are skipped, and a reference
-/// counts when its rect meets the visible rect around it. Layer surfaces are
-/// taken at their cached extent (a superset of what planning sees), so
-/// every reference planning composites is reported. `device` is the
+/// take their raster densities ([`layer_scale`]),
+/// transparent layers and those outside what their parent shows are
+/// skipped, and a reference counts when its rect meets the visible rect
+/// around it. Layer surfaces are taken at their cached extent (a superset
+/// of what planning sees), so every reference planning composites is
+/// reported, with every part of it planning can composite. `device` is the
 /// frame's device scale, `max` the texture size limit.
 pub fn fragment_refs(
 	scene: &Scene,
@@ -855,7 +858,7 @@ pub fn fragment_refs(
 	base: f32,
 	device: f32,
 	max: f32,
-	f: &mut dyn FnMut(&Arc<Fragment>, f32),
+	f: &mut dyn FnMut(&Arc<Fragment>, f32, Rect),
 ) {
 	/// A surface of the walk: its density and clip stack (visible rects).
 	struct Level {
@@ -919,7 +922,7 @@ pub fn fragment_refs(
 				let [w, h] = fragment.size;
 				let k = (rect.w / w).abs().max((rect.h / h).abs());
 				if k.is_finite() && k > 0.0 && fragment_shows(rect, &visible) {
-					f(fragment, level.scale * k);
+					f(fragment, level.scale * k, local_visible(rect, fragment.size, &visible));
 				}
 			},
 			_ => {},
@@ -930,6 +933,15 @@ pub fn fragment_refs(
 /// Whether a fragment drawn over `rect` meets the `visible` rect around it.
 fn fragment_shows(rect: &Rect, visible: &Rect) -> bool {
 	!rect.is_empty() && rect.intersects(visible)
+}
+
+/// The `visible` rect around a fragment of `size` drawn over `rect` (not
+/// empty), in the fragment's local px.
+fn local_visible(rect: &Rect, size: [f32; 2], visible: &Rect) -> Rect {
+	let (sx, sy) = (size[0] / rect.w, size[1] / rect.h);
+	let x = [(visible.x - rect.x) * sx, (visible.right() - rect.x) * sx];
+	let y = [(visible.y - rect.y) * sy, (visible.bottom() - rect.y) * sy];
+	Rect::new(x[0].min(x[1]), y[0].min(y[1]), (x[1] - x[0]).abs(), (y[1] - y[0]).abs())
 }
 
 /// Points the last op at `to` when it is a filter pass writing `from` (so a
@@ -1105,7 +1117,7 @@ impl Canvas {
 		scene: &Scene,
 		view: View,
 	) -> Tex {
-		let View { px: [w, h], scale, device: device_scale, clear, clip } = view;
+		let View { px: [w, h], scale, device: device_scale, clear, clip, window } = view;
 		self.timings.created = 0;
 		self.timings.backdrops = 0;
 		self.missing = 0;
@@ -1124,11 +1136,14 @@ impl Canvas {
 		self.ops.clear();
 		let root = Tex::Frame;
 		let c = clear.clamp().premultiply().0.map(f64::from);
-		self.ensure_frame(sh, device, [w, h], scale, clear);
+		self.ensure_frame(sh, device, [w, h], scale, clear, window);
 		let mut fill = FParams::new(fmode::FILL);
 		fill.v[0] = clear.clamp().premultiply().0;
 		self.clear_params = self.push_fparams(fill);
-		let mut surf = self.new_surf(sh, root, [0.0, 0.0], [w, h], scale, c, 0);
+		// A fragment canvas's frame holds its window: the root surface starts
+		// there, and everything outside it is culled.
+		let origin = window.map_or([0.0; 2], |v| v.at.map(|t| t as f32 / scale));
+		let mut surf = self.new_surf(sh, root, origin, [w, h], scale, c, 0);
 		// Glyph keys and bearings are baked at the frame's device density
 		// (a fragment's canvas may raster below it, like a scaled layer).
 		surf.glyph_scale = device_scale;
@@ -1147,7 +1162,7 @@ impl Canvas {
 		self.chain.clear();
 		self.chain.push(ChainSurf {
 			target: root,
-			origin: [0.0, 0.0],
+			origin,
 			extent: [w, h],
 			scale,
 			to_parent: Mat4::IDENTITY,
@@ -1165,7 +1180,7 @@ impl Canvas {
 		self.emit(surf);
 		drop(span);
 		let span = tracing::trace_span!("damage").entered();
-		self.damage([w, h], scale);
+		self.damage([w, h], origin, scale);
 		drop(span);
 		self.plan_msaa(sh, device);
 		root
@@ -1173,17 +1188,19 @@ impl Canvas {
 
 	/// Decides this frame's redraw of the persistent frame: tiles whose drawn
 	/// items changed, plus every root region a recomputed backdrop filter
-	/// reads (it must see this frame's pixels there).
-	fn damage(&mut self, [w, h]: [u32; 2], scale: f32) {
+	/// reads (it must see this frame's pixels there). `origin` is the
+	/// logical px at the frame's top-left.
+	fn damage(&mut self, [w, h]: [u32; 2], origin: [f32; 2], scale: f32) {
 		let mut tiles = std::mem::take(&mut self.tiles);
 		let prev = std::mem::take(&mut tiles);
-		crate::damage::tile_hashes(&self.items[0], [0.0, 0.0], scale, [w, h], 0, &mut tiles);
+		crate::damage::tile_hashes(&self.items[0], origin, scale, [w, h], 0, &mut tiles);
 		if std::mem::take(&mut self.full_redraw) {
 			self.redraw = None;
 		} else {
 			let mut rects = Vec::new();
 			crate::damage::damaged_tiles(&prev, &tiles, [w, h], &mut rects);
 			for r in &self.root_reads {
+				let r = r.translate(-origin[0], -origin[1]);
 				let x0 = (r.x * scale - 1.0).floor().clamp(0.0, w as f32) as u32;
 				let y0 = (r.y * scale - 1.0).floor().clamp(0.0, h as f32) as u32;
 				let x1 = (r.right() * scale + 1.0).ceil().clamp(0.0, w as f32) as u32;
@@ -2925,8 +2942,11 @@ impl Canvas {
 		if f.scale <= 0.0 || !(sx.is_finite() && sy.is_finite() && sx != 0.0 && sy != 0.0) {
 			return;
 		}
+		// The canvas holds a window of the fragment, `px` texels from `at`
+		// (whole tiles: its texel grid is the fragment's).
 		let (rs, px) = (f.scale, f.px);
-		let src = Rect::new(0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs);
+		let origin = f.at.map(|t| t as f32 / rs);
+		let src = Rect::new(origin[0], origin[1], px[0] as f32 / rs, px[1] as f32 / rs);
 		let placed = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0))
 			* Mat4::from_scale(Vec3::new(sx, sy, 1.0));
 		let m = snap_transform(&placed, [0.0; 2], rs, surf);
@@ -2951,7 +2971,8 @@ impl Canvas {
 			// A key already sampled this frame keeps its raster (see
 			// `plan_layer`).
 			let out = if self.cache.get(&key).is_none_or(|e| e.used < frame) {
-				let texels = [0, 0, i64::from(px[0]), i64::from(px[1])];
+				let [x, y] = f.at.map(i64::from);
+				let texels = [x, y, i64::from(px[0]), i64::from(px[1])];
 				self.insert_cache(sh, device, key, texels, rs, [0.0; 2], factor, ext);
 				if !retarget_last(&mut ops, small, Tex::Cache(key)) {
 					ops.push(Op::Copy { src: small, dst: Tex::Cache(key), extent: ext });
@@ -2975,7 +2996,7 @@ impl Canvas {
 		} else {
 			self.dims_of(out)
 		};
-		let used = Rect::new(0.0, 0.0, uw as f32 * factor / rs, uh as f32 * factor / rs);
+		let used = Rect::new(origin[0], origin[1], uw as f32 * factor / rs, uh as f32 * factor / rs);
 		let comp = Comp {
 			m:      m.to_cols_array(),
 			quad:   r4(&src.outset(1.5 / rs)),
@@ -3002,7 +3023,7 @@ impl Canvas {
 		let t = tile as f32 / rs;
 		for (i, hash) in f.tiles.iter().enumerate() {
 			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
-			let local = Rect::new(tx * t, ty * t, t, t)
+			let local = Rect::new(origin[0] + tx * t, origin[1] + ty * t, t, t)
 				.outset(spread)
 				.intersect(&src);
 			if local.is_empty() {
@@ -3060,8 +3081,10 @@ impl Canvas {
 		if rs <= 0.0 || (rect.w - f.size[0]).abs() > 1e-3 || (rect.h - f.size[1]).abs() > 1e-3 {
 			return false;
 		}
-		// Canvas-local px: the layer's local px less the reference's origin.
-		let src = Rect::new(0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs);
+		// Canvas-local px: the layer's local px less the reference's origin;
+		// the canvas holds its window from `origin`.
+		let origin = f.at.map(|t| t as f32 / rs);
+		let src = Rect::new(origin[0], origin[1], px[0] as f32 / rs, px[1] as f32 / rs);
 		let placed = *to_parent * Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
 		let m = snap_transform(&placed, [0.0; 2], rs, parent);
 		if minify_factor(rs / (parent.scale * transform_scale(&m, &src))) > 1.0 {
@@ -3149,7 +3172,7 @@ impl Canvas {
 		let t = tile as f32 / rs;
 		for (i, hash) in f.tiles.iter().enumerate() {
 			let (tx, ty) = ((i as u32 % nx) as f32, (i as u32 / nx) as f32);
-			let local = Rect::new(tx * t, ty * t, t, t).intersect(&above);
+			let local = Rect::new(origin[0] + tx * t, origin[1] + ty * t, t, t).intersect(&above);
 			if !local.is_empty() {
 				items.push((project_bounds(&m, &local).unwrap_or(parent.bounds), mix(*hash, how)));
 			}
@@ -3182,11 +3205,14 @@ impl Canvas {
 			let t = v * rs;
 			(if up { t.ceil() } else { t.floor() }) as i64
 		};
+		// Texels of the fragment's full raster, within the canvas's window
+		// (`px` of them from `at`).
+		let [ax, ay] = f.at.map(i64::from);
 		let read = band.outset(reach);
-		let x0 = texel(read.x, false).max(0);
-		let y0 = texel(read.y, false).max(0);
-		let x1 = texel(read.right(), true).min(i64::from(px[0]));
-		let y1 = texel(read.bottom(), true).min(i64::from(px[1]));
+		let x0 = texel(read.x, false).max(ax);
+		let y0 = texel(read.y, false).max(ay);
+		let x1 = texel(read.right(), true).min(ax + i64::from(px[0]));
+		let y1 = texel(read.bottom(), true).min(ay + i64::from(px[1]));
 		let ext = [(x1 - x0).max(1) as u32, (y1 - y0).max(1) as u32];
 		let origin = [x0 as f32 / rs, y0 as f32 / rs];
 		let read = Rect::new(origin[0], origin[1], ext[0] as f32 / rs, ext[1] as f32 / rs);
@@ -3203,8 +3229,8 @@ impl Canvas {
 		let tile = i64::from(crate::damage::TILE);
 		let nx = i64::from(px[0].div_ceil(crate::damage::TILE).max(1));
 		let mut h = rustc_hash::FxHasher::default();
-		for ty in y0.div_euclid(tile)..=(y1 - 1).div_euclid(tile) {
-			for tx in x0.div_euclid(tile)..=(x1 - 1).div_euclid(tile) {
+		for ty in (y0 - ay).div_euclid(tile)..=(y1 - 1 - ay).div_euclid(tile) {
+			for tx in (x0 - ax).div_euclid(tile)..=(x1 - 1 - ax).div_euclid(tile) {
 				let i = usize::try_from(ty * nx + tx).unwrap_or(usize::MAX);
 				h.write_u64(f.tiles.get(i).copied().unwrap_or(0));
 			}
@@ -3229,7 +3255,7 @@ impl Canvas {
 		// The first blur pass reads the band's texels straight from the
 		// canvas (every filter here is a variable blur, see
 		// `plan_fragment_layer`), so no copy of them is made first.
-		space.src_at = [x0 as f32, y0 as f32];
+		space.src_at = [(x0 - ax) as f32, (y0 - ay) as f32];
 		let canvas = Tex::Fragment(id);
 		let mut filtered = self.apply_filters(
 			device,
@@ -3251,7 +3277,7 @@ impl Canvas {
 			let copy = Comp {
 				m:      Mat4::IDENTITY.to_cols_array(),
 				quad:   r4(&read),
-				src:    [0.0, 0.0, px[0] as f32 / rs, px[1] as f32 / rs],
+				src:    [ax as f32 / rs, ay as f32 / rs, px[0] as f32 / rs, px[1] as f32 / rs],
 				shape:  [0.0; 4],
 				sr0:    [0.0; 4],
 				sr1:    [0.0; 4],
