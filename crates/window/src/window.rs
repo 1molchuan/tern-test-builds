@@ -1608,7 +1608,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				self.refuse(host, &error);
 				return;
 			},
-			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
 		}
 		self.told = Some(Told::new(host.proxy()));
 		self.start = host.now();
