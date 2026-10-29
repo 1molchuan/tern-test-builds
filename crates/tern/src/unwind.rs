@@ -18,10 +18,10 @@ thread_local! {
 	static ISOLATING: Cell<u32> = const { Cell::new(0) };
 }
 
-/// The restore step and pane whose [`isolate`] panics on this thread
-/// (tests only: [`trip`]).
 #[cfg(test)]
 thread_local! {
+	/// The restore step and pane whose [`isolate`] panics on this thread
+	/// (tests only: [`trip`]).
 	static TRIP: Cell<Option<(&'static str, u64)>> = const { Cell::new(None) };
 }
 
