@@ -646,8 +646,9 @@ fi
 # quote them as it does file names.
 if [[ -n ${TERN_EXE-} ]] && ! builtin complete -p tern > /dev/null 2>&1; then
 	_ksi_tern() {
-		builtin local cur=${COMP_WORDS[COMP_CWORD]} rec word paths='' at='' w
-		builtin local -a words=()
+		builtin local cur="${COMP_WORDS[COMP_CWORD]}" rec word paths='' at='' w
+		builtin local -a words
+		words=()
 		COMPREPLY=()
 		for w in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
 			w=${w#[\"\']}
