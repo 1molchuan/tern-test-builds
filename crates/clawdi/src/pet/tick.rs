@@ -404,7 +404,7 @@ impl Pet {
 
 	/// Plays a reaction's sound, animation and bubble.
 	pub fn apply_reaction(&mut self, reaction: AgentReaction) {
-		let volume = self.shared.settings().task_complete_sound_volume;
+		let volume = self.shared.borrow().settings().task_complete_sound_volume;
 		match reaction.sound {
 			ReactionSound::Completion => SoundPlayer::play_completion(&mut self.system, volume),
 			ReactionSound::Alert => {
@@ -573,7 +573,7 @@ impl Pet {
 
 	/// Resting height and sky room for the current pet size.
 	pub(super) fn apply_resting_layout(&mut self) {
-		let size = place::pet_size_points(self.shared.settings().pet_size);
+		let size = place::pet_size_points(self.shared.borrow().settings().pet_size);
 		self.resting_height = WindowGeometry::resting_height(size);
 		self.sky_room = WindowGeometry::sky_room(size);
 	}

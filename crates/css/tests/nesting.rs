@@ -3,8 +3,8 @@
 #![allow(clippy::literal_string_with_formatting_args, reason = "test CSS contains braces")]
 
 use stencil_css::{
-	MediaQuery, ParseError, Property, StyleRule, Stylesheet, pack_specificity, parse_selectors,
-	parse_stylesheet,
+	MediaEnv, MediaQuery, ParseError, Property, Scheme, StyleRule, Stylesheet, pack_specificity,
+	parse_selectors, parse_stylesheet,
 };
 
 /// Parses `src`, failing on any error.
@@ -173,9 +173,13 @@ fn accessibility_media_preferences_match_both_states_and_contradictions() {
 			.rules
 			.iter()
 			.map(|r| {
-				r.media
-					.unwrap()
-					.matches(width, 900.0, false, transparency, contrast)
+				r.media.unwrap().matches(&MediaEnv {
+					width,
+					height: 900.0,
+					reduced_transparency: transparency,
+					increased_contrast: contrast,
+					..MediaEnv::default()
+				})
 			})
 			.collect::<Vec<_>>()
 	};
@@ -183,6 +187,27 @@ fn accessibility_media_preferences_match_both_states_and_contradictions() {
 	assert_eq!(matches(500.0, true, true), [true, false, true, false, false, false, true]);
 	assert_eq!(matches(800.0, true, true), [true, false, true, false, false, false, false]);
 	assert_eq!(matches(500.0, true, false), [true, false, false, true, false, false, false]);
+}
+
+#[test]
+fn color_scheme_media_matches_its_scheme_and_contradictions_never() {
+	let sheet = parse(
+		"@media (prefers-color-scheme:dark){.a{color:red}}
+		 @media (prefers-color-scheme:light){.b{color:red}}
+		 @media (prefers-color-scheme:dark){
+		   @media (prefers-color-scheme:light){.c{color:red}}
+		 }",
+	);
+	let matches = |color_scheme| {
+		let env = MediaEnv { color_scheme, ..MediaEnv::default() };
+		sheet
+			.rules
+			.iter()
+			.map(|r| r.media.unwrap().matches(&env))
+			.collect::<Vec<_>>()
+	};
+	assert_eq!(matches(Scheme::Dark), [true, false, false]);
+	assert_eq!(matches(Scheme::Light), [false, true, false]);
 }
 
 #[test]

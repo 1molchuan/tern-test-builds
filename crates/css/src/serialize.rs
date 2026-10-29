@@ -21,10 +21,10 @@
 //! What cannot round-trip: [`TransformFn::Interpolated`] (a computed
 //! mid-animation state with no CSS syntax; it prints as the pseudo-function
 //! `-stencil-interpolate(<from>, <to>, <progress>)`), a never-matching
-//! [`MediaQuery`] without a `prefers-contrast` or
-//! `prefers-reduced-transparency` feature (the parser only produces
-//! contradictions through one of those, so the reparsed query also carries
-//! it), and floats outside what decimal text reaches (`NaN`, infinities other
+//! [`MediaQuery`] without a `prefers-contrast`,
+//! `prefers-reduced-transparency` or `prefers-color-scheme` feature (the
+//! parser only produces contradictions through one of those, so the reparsed
+//! query also carries it), and floats outside what decimal text reaches (`NaN`, infinities other
 //! than `animation-iteration-count: infinite`).
 
 use std::fmt::{self, Display, Formatter};
@@ -37,7 +37,7 @@ use crate::{
 	DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily, GenericFamily, GridLine,
 	Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient, MediaQuery, Nth, Position,
 	Property, PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle,
-	Selector, Shadow, StepPosition, Syntax, TextFit, TimingFunction, TrackSize, TransformFn,
+	Scheme, Selector, Shadow, StepPosition, Syntax, TextFit, TimingFunction, TrackSize, TransformFn,
 	TransitionTarget, Value,
 };
 
@@ -1078,13 +1078,21 @@ impl Display for MediaQuery {
 		if let Some(c) = self.increased_contrast {
 			feature(f, format_args!("(prefers-contrast: {})", contrast(c)))?;
 		}
+		let scheme = |dark: bool| if dark { "dark" } else { "light" };
+		if let Some(s) = self.color_scheme {
+			feature(f, format_args!("(prefers-color-scheme: {})", scheme(s == Scheme::Dark)))?;
+		}
 		if self.never_matches {
-			match (self.increased_contrast, self.reduced_transparency) {
-				(Some(c), _) => feature(f, format_args!("(prefers-contrast: {})", contrast(!c))),
-				(None, Some(t)) => {
+			match (self.increased_contrast, self.reduced_transparency, self.color_scheme) {
+				(Some(c), ..) => feature(f, format_args!("(prefers-contrast: {})", contrast(!c))),
+				(None, Some(t), _) => {
 					feature(f, format_args!("(prefers-reduced-transparency: {})", transparency(!t)))
 				},
-				(None, None) => feature(
+				(None, None, Some(s)) => feature(
+					f,
+					format_args!("(prefers-color-scheme: {})", scheme(s != Scheme::Dark)),
+				),
+				(None, None, None) => feature(
 					f,
 					format_args!("(prefers-contrast: more) and (prefers-contrast: no-preference)"),
 				),
@@ -1588,6 +1596,8 @@ mod tests {
 			"(prefers-reduced-transparency: no-preference)",
 			"(prefers-contrast: more)",
 			"(prefers-contrast: no-preference) and (max-width: 10px)",
+			"(prefers-color-scheme: dark)",
+			"(max-width: 600px) and (prefers-color-scheme: light)",
 			"(prefers-contrast: more) and (prefers-contrast: no-preference)",
 			"(prefers-reduced-transparency: no-preference) and (prefers-reduced-transparency: reduce)",
 		] {
@@ -1601,6 +1611,11 @@ mod tests {
 			 red } } }",
 		);
 		assert!(nested.never_matches);
+		let schemes = media_of(
+			"a { @media (prefers-color-scheme: dark) { @media (prefers-color-scheme: light) { \
+			 color: red } } }",
+		);
+		assert!(schemes.never_matches);
 		let out = nested.to_string();
 		assert_eq!(media_of(&format!("@media {out} {{ a {{ color: red }} }}")), nested, "{out}");
 		// No contrast or transparency feature to contradict: still never matches.

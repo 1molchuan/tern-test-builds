@@ -807,6 +807,7 @@ A pseudo-element must end the selector, and cannot appear inside `:is()`/`:not()
 | `prefers-reduced-motion` | `reduce` |
 | `prefers-reduced-transparency` | `reduce`, `no-preference` |
 | `prefers-contrast` | `more`, `no-preference` |
+| `prefers-color-scheme` | `light`, `dark`; the window's appearance (or the app's own pick, `Doc::preferences`) |
 
 Features join with `and`; the words `screen`, `all` and `only` are allowed and ignored. Nested `@media` blocks combine
 with their parents. Anything else is an error that drops the block: `min-width`, `min-height`, range syntax
@@ -875,8 +876,8 @@ scoped sheet:
 - No `~` combinator and no `:has()`. Selector arguments are compound selectors only.
 - `:checked` and `:disabled` test attributes; there is no `:enabled`, `:link`, `:visited`, `:target` or form-state
   pseudo-class beyond those two.
-- `@media` knows only `max-width`, `max-height` (px) and three preference features. No `min-width`, no
-  `prefers-color-scheme`: use `light-dark()`.
+- `@media` knows only `max-width`, `max-height` (px) and four preference features. No `min-width`. Colors that switch
+  with the scheme read better as `light-dark()` than as `prefers-color-scheme` blocks.
 - No `@import`, `@layer`, `@supports`, `@container`, `@property`, `@scope` or `@starting-style`. `@font-face` is ignored.
 - No `revert`/`revert-layer`; `all` takes only `inherit`, `initial`, `unset`.
 - Missing properties include `text-shadow`, `text-indent`, `word-spacing`, `aspect-ratio`, `object-position`,

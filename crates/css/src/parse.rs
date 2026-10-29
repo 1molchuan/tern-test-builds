@@ -530,6 +530,13 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 				other => return invalid(format!("unsupported prefers-contrast value `{other}`")),
 			});
 		},
+		"prefers-color-scheme" => {
+			query.color_scheme = Some(match values::ident_lower(input)?.as_str() {
+				"light" => Scheme::Light,
+				"dark" => Scheme::Dark,
+				other => return invalid(format!("unsupported prefers-color-scheme value `{other}`")),
+			});
+		},
 		_ => return invalid(format!("unsupported media feature `{name}`")),
 	}
 	Ok(())

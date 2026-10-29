@@ -17,6 +17,7 @@ serde_json.workspace = true
 stencil-chrome.workspace = true
 stencil-color.workspace = true
 stencil-devtools.workspace = true
+stencil-harness.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-spelling.workspace = true

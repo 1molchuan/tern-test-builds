@@ -1,17 +1,16 @@
-//! [`Shared`]: the state every Clawdi window reads and edits on the main
+//! [`Data`]: the state every Clawdi window reads and edits on the main
 //! thread: settings, the coat pattern and the preset store, persisted in the
 //! data directory ([`AppPaths`]).
 //!
-//! The pet, the pattern editor and the reminders window each hold an
-//! `Rc<Shared>`. Every change bumps [`Shared::revision`], which the pet
-//! compares on its next tick to pick the change up (it ticks continuously
-//! while visible). Headless sessions keep everything in memory, starting
-//! from the defaults, so goldens never read or write the user's files.
+//! The pet, the pattern editor and the reminders window each hold a
+//! [`Shared<Data>`](stencil_window::Shared). Every change goes through
+//! [`Shared::update`](stencil_window::Shared::update), which bumps
+//! [`Shared::revision`](stencil_window::Shared::revision); the pet compares
+//! it on its next tick to pick the change up (it ticks continuously while
+//! visible). Headless sessions keep everything in memory, starting from the
+//! defaults, so goldens never read or write the user's files.
 
-use std::{
-	cell::{Cell, Ref, RefCell},
-	fs,
-};
+use std::fs;
 
 use crate::{
 	features::{
@@ -21,7 +20,7 @@ use crate::{
 	pattern::{PatternModel, presets::PresetStore},
 };
 
-/// The files [`Shared`] persists to.
+/// The files [`Data`] persists to.
 struct Files {
 	/// Where everything lives.
 	paths:    AppPaths,
@@ -32,22 +31,20 @@ struct Files {
 }
 
 /// Settings, pattern and presets shared by every window.
-pub struct Shared {
+pub struct Data {
 	/// `None` headless: nothing is read or written.
 	files:            Option<Files>,
 	/// The user's settings.
-	settings:         RefCell<Settings>,
+	settings:         Settings,
 	/// The cat's coat.
-	pattern:          RefCell<PatternModel>,
+	pattern:          PatternModel,
 	/// Built-in and custom presets.
-	presets:          RefCell<PresetStore>,
-	/// Bumped by every change.
-	revision:         Cell<u64>,
+	presets:          PresetStore,
 	/// Bumped by every preset change.
-	presets_revision: Cell<u64>,
+	presets_revision: u64,
 }
 
-impl Shared {
+impl Data {
 	/// Loads settings, pattern and custom presets from `paths` (each missing
 	/// or unreadable file falls back to its default: a fresh install gets the
 	/// brown tabby coat).
@@ -59,12 +56,11 @@ impl Shared {
 		let loaded_settings = settings.load(Settings::default);
 		let loaded_pattern = pattern.load(|| presets.default_pattern());
 		Self {
-			settings:         RefCell::new(loaded_settings),
-			pattern:          RefCell::new(loaded_pattern),
-			presets:          RefCell::new(presets),
-			files:            Some(Files { paths, settings, pattern }),
-			revision:         Cell::new(0),
-			presets_revision: Cell::new(0),
+			settings: loaded_settings,
+			pattern: loaded_pattern,
+			presets,
+			files: Some(Files { paths, settings, pattern }),
+			presets_revision: 0,
 		}
 	}
 
@@ -72,12 +68,11 @@ impl Shared {
 	pub fn ephemeral() -> Self {
 		let presets = PresetStore::new();
 		Self {
-			settings:         RefCell::new(Settings::default()),
-			pattern:          RefCell::new(presets.default_pattern()),
-			presets:          RefCell::new(presets),
-			files:            None,
-			revision:         Cell::new(0),
-			presets_revision: Cell::new(0),
+			settings: Settings::default(),
+			pattern: presets.default_pattern(),
+			presets,
+			files: None,
+			presets_revision: 0,
 		}
 	}
 
@@ -86,68 +81,57 @@ impl Shared {
 		self.files.as_ref().map(|files| &files.paths)
 	}
 
-	/// Bumped by every change made through this value.
-	pub const fn revision(&self) -> u64 {
-		self.revision.get()
-	}
-
 	/// The current settings.
-	pub fn settings(&self) -> Ref<'_, Settings> {
-		self.settings.borrow()
+	pub const fn settings(&self) -> &Settings {
+		&self.settings
 	}
 
 	/// Edits the settings, sanitizes and saves them.
 	///
 	/// # Errors
 	/// Writing `settings.json` failed; the in-memory change stays.
-	pub fn update_settings(&self, edit: impl FnOnce(&mut Settings)) -> Result<(), StoreError> {
-		let sanitized = {
-			let mut settings = self.settings.borrow_mut();
-			edit(&mut settings);
-			*settings = settings.sanitized();
-			settings.clone()
-		};
-		self.bump();
+	pub fn update_settings(&mut self, edit: impl FnOnce(&mut Settings)) -> Result<(), StoreError> {
+		edit(&mut self.settings);
+		self.settings = self.settings.sanitized();
 		self
 			.files
 			.as_ref()
-			.map_or(Ok(()), |files| files.settings.save(&sanitized))
+			.map_or(Ok(()), |files| files.settings.save(&self.settings))
 	}
 
 	/// The cat's coat.
-	pub fn pattern(&self) -> Ref<'_, PatternModel> {
-		self.pattern.borrow()
+	pub const fn pattern(&self) -> &PatternModel {
+		&self.pattern
 	}
 
 	/// Shows `pattern` without saving it (live painting in the editor; end
-	/// the stroke with [`Shared::save_pattern`]).
-	pub fn preview_pattern(&self, pattern: PatternModel) {
-		*self.pattern.borrow_mut() = pattern.sanitized();
-		self.bump();
+	/// the stroke with [`Data::save_pattern`]).
+	pub fn preview_pattern(&mut self, pattern: PatternModel) {
+		self.pattern = pattern.sanitized();
 	}
 
 	/// Shows and saves `pattern`.
 	///
 	/// # Errors
 	/// Writing `pattern.json` failed; the in-memory change stays.
-	pub fn save_pattern(&self, pattern: PatternModel) -> Result<(), StoreError> {
+	pub fn save_pattern(&mut self, pattern: PatternModel) -> Result<(), StoreError> {
 		self.preview_pattern(pattern);
-		let pattern = self.pattern.borrow();
 		self
 			.files
 			.as_ref()
-			.map_or(Ok(()), |files| files.pattern.save(&pattern))
+			.map_or(Ok(()), |files| files.pattern.save(&self.pattern))
 	}
 
 	/// Bumped by every change to the presets (a cheaper cache key than
-	/// [`Shared::revision`], which pattern previews also move).
+	/// [`Shared::revision`](stencil_window::Shared::revision), which pattern
+	/// previews also move).
 	pub const fn presets_revision(&self) -> u64 {
-		self.presets_revision.get()
+		self.presets_revision
 	}
 
 	/// The preset store.
-	pub fn presets(&self) -> Ref<'_, PresetStore> {
-		self.presets.borrow()
+	pub const fn presets(&self) -> &PresetStore {
+		&self.presets
 	}
 
 	/// Edits the preset store and saves the custom presets.
@@ -155,26 +139,15 @@ impl Shared {
 	/// # Errors
 	/// Writing `custom-presets.json` failed; the in-memory change stays.
 	pub fn update_presets<R>(
-		&self,
+		&mut self,
 		edit: impl FnOnce(&mut PresetStore) -> R,
 	) -> Result<R, StoreError> {
-		let (result, json) = {
-			let mut presets = self.presets.borrow_mut();
-			let result = edit(&mut presets);
-			(result, presets.custom_file_json())
-		};
-		self.bump();
-		self
-			.presets_revision
-			.update(|revision| revision.wrapping_add(1));
+		let result = edit(&mut self.presets);
+		let json = self.presets.custom_file_json();
+		self.presets_revision = self.presets_revision.wrapping_add(1);
 		if let Some(files) = &self.files {
 			write_atomic(&files.paths.custom_presets, json.as_bytes())?;
 		}
 		Ok(result)
-	}
-
-	/// Marks a change.
-	fn bump(&self) {
-		self.revision.update(|revision| revision.wrapping_add(1));
 	}
 }

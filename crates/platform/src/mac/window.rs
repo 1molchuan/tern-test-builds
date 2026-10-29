@@ -477,13 +477,16 @@ fn forget_window(delegate: usize) {
 pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn App>) -> Window {
 	let content = NSRect::new(NSPoint::ZERO, NSSize::new(options.size.width, options.size.height));
 	let bare = options.chrome == Chrome::Bare;
+	let system = options.chrome == Chrome::System;
 	let mut style = if bare {
 		NSWindowStyleMask::Borderless
 	} else {
 		let mut style = NSWindowStyleMask::Titled
 			| NSWindowStyleMask::Closable
-			| NSWindowStyleMask::Miniaturizable
-			| NSWindowStyleMask::FullSizeContentView;
+			| NSWindowStyleMask::Miniaturizable;
+		if !system {
+			style |= NSWindowStyleMask::FullSizeContentView;
+		}
 		if options.resizable {
 			style |= NSWindowStyleMask::Resizable;
 		}
@@ -497,8 +500,10 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	// window on close.
 	unsafe { window.setReleasedWhenClosed(false) };
 	window.setTitle(&NSString::from_str(&options.title));
-	window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-	window.setTitlebarAppearsTransparent(true);
+	if !system {
+		window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+		window.setTitlebarAppearsTransparent(true);
+	}
 	// A bare window shows only the app's pixels: no vibrancy behind them.
 	let material = options.material.filter(|_| !bare);
 	if options.translucent() {
@@ -558,7 +563,7 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	let delegate = WindowDelegate::new(mtm, view.clone());
 	window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
-	if !options.chrome.is_frameless() {
+	if options.chrome.is_switchable() {
 		view.layout_traffic_lights();
 		view.observe_titlebar_frames(&titlebar_views(&window));
 	}

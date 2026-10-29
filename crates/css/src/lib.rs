@@ -262,32 +262,45 @@ pub struct MediaQuery {
 	pub reduced_transparency: Option<bool>,
 	/// `prefers-contrast`: `more` is true, `no-preference` false.
 	pub increased_contrast:   Option<bool>,
+	/// `prefers-color-scheme`: `light` or `dark`.
+	pub color_scheme:         Option<Scheme>,
 	/// Contradictory features (including nested conditions) never match.
 	pub never_matches:        bool,
 }
 
+/// What `@media` features match against: the viewport and the user's
+/// appearance and accessibility preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MediaEnv {
+	/// Viewport width in CSS px.
+	pub width:                f32,
+	/// Viewport height in CSS px.
+	pub height:               f32,
+	/// `prefers-reduced-motion: reduce`.
+	pub reduced_motion:       bool,
+	/// `prefers-reduced-transparency: reduce`.
+	pub reduced_transparency: bool,
+	/// `prefers-contrast: more`.
+	pub increased_contrast:   bool,
+	/// `prefers-color-scheme`.
+	pub color_scheme:         Scheme,
+}
+
 impl MediaQuery {
-	/// Whether the query matches a viewport and the user's accessibility
-	/// preferences.
+	/// Whether the query matches `env`.
 	#[must_use]
-	pub fn matches(
-		&self,
-		viewport_width: f32,
-		viewport_height: f32,
-		reduced_motion: bool,
-		reduced_transparency: bool,
-		increased_contrast: bool,
-	) -> bool {
+	pub fn matches(&self, env: &MediaEnv) -> bool {
 		!self.never_matches
-			&& self.max_width.is_none_or(|w| viewport_width <= w)
-			&& self.max_height.is_none_or(|h| viewport_height <= h)
-			&& (!self.reduced_motion || reduced_motion)
+			&& self.max_width.is_none_or(|w| env.width <= w)
+			&& self.max_height.is_none_or(|h| env.height <= h)
+			&& (!self.reduced_motion || env.reduced_motion)
 			&& self
 				.reduced_transparency
-				.is_none_or(|v| v == reduced_transparency)
+				.is_none_or(|v| v == env.reduced_transparency)
 			&& self
 				.increased_contrast
-				.is_none_or(|v| v == increased_contrast)
+				.is_none_or(|v| v == env.increased_contrast)
+			&& self.color_scheme.is_none_or(|s| s == env.color_scheme)
 	}
 
 	/// Both conditions at once (an `@media` nested in another).
@@ -303,10 +316,12 @@ impl MediaQuery {
 			reduced_motion:       self.reduced_motion || other.reduced_motion,
 			reduced_transparency: self.reduced_transparency.or(other.reduced_transparency),
 			increased_contrast:   self.increased_contrast.or(other.increased_contrast),
+			color_scheme:         self.color_scheme.or(other.color_scheme),
 			never_matches:        self.never_matches
 				|| other.never_matches
 				|| matches!((self.reduced_transparency, other.reduced_transparency), (Some(a), Some(b)) if a != b)
-				|| matches!((self.increased_contrast, other.increased_contrast), (Some(a), Some(b)) if a != b),
+				|| matches!((self.increased_contrast, other.increased_contrast), (Some(a), Some(b)) if a != b)
+				|| matches!((self.color_scheme, other.color_scheme), (Some(a), Some(b)) if a != b),
 		}
 	}
 }

@@ -240,6 +240,9 @@ pub struct Toplevel {
 	decoration:  Option<ZxdgToplevelDecorationV1>,
 	/// The decorations last asked of the compositor.
 	asked:       Cell<Decorations>,
+	/// `Host::request_decorations` changes what is asked
+	/// ([`Chrome::is_switchable`]).
+	switchable:  bool,
 	/// The compositor draws the title bar and borders.
 	decorated:   Cell<bool>,
 	/// The shadow and outer resize handles while decorations are the
@@ -314,10 +317,11 @@ impl Toplevel {
 			}
 			Role::Xdg { surface: xdg, toplevel }
 		};
-		// Integrated chrome asks for server-side decorations, client chrome for
-		// client-side ones (`Host::request_decorations` changes it later); the
-		// compositor decides (sway keeps tiled windows server-side).
-		let asked = if options.chrome == Chrome::Integrated {
+		// System and integrated chrome ask for server-side decorations, client
+		// chrome for client-side ones (`Host::request_decorations` changes it
+		// later); the compositor decides (sway keeps tiled windows
+		// server-side).
+		let asked = if matches!(options.chrome, Chrome::System | Chrome::Integrated) {
 			Decorations::Server
 		} else {
 			Decorations::Client
@@ -367,6 +371,7 @@ impl Toplevel {
 			input: RefCell::new(input),
 			decoration,
 			asked: Cell::new(asked),
+			switchable: options.chrome.is_switchable(),
 			decorated: Cell::new(false),
 			frame,
 			strip: Cell::new(None),
@@ -587,9 +592,11 @@ impl Toplevel {
 
 	/// Asks the compositor for `decorations` unless they were the last
 	/// asked for; its choice arrives as a decoration configure
-	/// ([`Self::set_decorated`]).
+	/// ([`Self::set_decorated`]). [`Chrome::System`] windows keep asking for
+	/// server-side ones.
 	pub fn request_decorations(&self, win: &Win, decorations: Decorations) {
-		if let Some(decoration) = &self.decoration
+		if self.switchable
+			&& let Some(decoration) = &self.decoration
 			&& self.asked.replace(decorations) != decorations
 		{
 			tracing::debug!(id = win.id, ?decorations, "decorations requested");

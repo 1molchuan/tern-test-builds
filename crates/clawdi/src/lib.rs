@@ -11,9 +11,10 @@
 //! and tests (`cargo run -p stencil-clawdi --example goldens -- shot`); it
 //! opens no window.
 
-use std::{path::Path, rc::Rc};
+use std::path::Path;
 
-use stencil_window::{Companion, Json, Mode};
+use stencil_harness::Companion;
+use stencil_window::{Json, Mode, Shared};
 
 pub mod agents;
 pub mod assets;
@@ -29,7 +30,7 @@ pub mod windows;
 use crate::{
 	features::store::{AppPaths, StoreError},
 	pet::{Pet, World},
-	shared::Shared,
+	shared::Data,
 	windows::editor::PatternEditor,
 };
 
@@ -38,8 +39,8 @@ use crate::{
 ///
 /// # Errors
 /// `dir` cannot be created.
-pub fn open_data(dir: &Path) -> Result<Rc<Shared>, StoreError> {
-	Ok(Rc::new(Shared::load(AppPaths::at(dir.to_path_buf())?)))
+pub fn open_data(dir: &Path) -> Result<Shared<Data>, StoreError> {
+	Ok(Shared::new(Data::load(AppPaths::at(dir.to_path_buf())?)))
 }
 
 /// Boots the pet headless (`shot`, `serve`) over in-memory defaults with no
@@ -67,7 +68,7 @@ pub fn boot(_args: &[String], mode: Mode) -> Result<Pet, String> {
 	if mode == Mode::Window {
 		return Err("Clawdi opens in Tern: run the palette's Desktop pet command".to_owned());
 	}
-	Ok(Pet::new(Rc::new(Shared::ephemeral()), mode))
+	Ok(Pet::new(Shared::new(Data::ephemeral()), mode))
 }
 
 /// The pattern editor (`target editor`) of headless sessions, over the pet's

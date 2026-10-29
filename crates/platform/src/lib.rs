@@ -3,7 +3,8 @@
 //! and accessibility/appearance signals, behind one API on every target.
 //!
 //! - macOS: [`run`] owns the AppKit event loop, opens the first window (by
-//!   default with the native traffic lights integrated into the app's topbar;
+//!   default a standard titled window, [`Chrome::System`]; with
+//!   [`Chrome::Integrated`] the native traffic lights sit in the app's topbar,
 //!   with [`Chrome::Client`] the app draws its own in their place until
 //!   `Host::request_decorations` brings the native ones back; optionally
 //!   frameless, vibrancy-backed and floating) with a `CAMetalLayer`-backed
@@ -471,8 +472,9 @@ pub struct Rect {
 /// iOS's one scene window takes none of the macOS window behaviors either.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowOptions {
-	/// Window title (hidden in the titlebar, shown in Mission Control and the
-	/// Window menu).
+	/// Window title (shown in the system title bar with [`Chrome::System`],
+	/// hidden behind the app's topbar otherwise; Mission Control and the
+	/// Window menu show it either way).
 	pub title:            String,
 	/// Initial content size in points.
 	pub size:             Size,
@@ -481,12 +483,15 @@ pub struct WindowOptions {
 	/// Window background (straight-alpha sRGB), shown before the first frame
 	/// and behind the titlebar.
 	pub background:       stencil_color::Rgba,
-	/// Height of the app's topbar; the traffic lights are centered in it.
+	/// Height of the app's topbar; the traffic lights are centered in it
+	/// ([`Chrome::Integrated`] and [`Chrome::Client`]).
 	pub titlebar_height:  f64,
-	/// Left edge of the close button in points from the window's left edge.
+	/// Left edge of the close button in points from the window's left edge
+	/// ([`Chrome::Integrated`] and [`Chrome::Client`]).
 	pub traffic_lights_x: f64,
-	/// Window chrome: the system's controls in or above the app's topbar,
-	/// the app's own controls, none at all, or only the app's pixels.
+	/// Window chrome: the system's title bar, the system's controls in or
+	/// above the app's topbar, the app's own controls, none at all, or only
+	/// the app's pixels.
 	pub chrome:           Chrome,
 	/// Whether the user can resize the window.
 	pub resizable:        bool,
@@ -582,12 +587,21 @@ pub enum Decorations {
 /// Window chrome.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Chrome {
+	/// The system's own title bar showing the window title, with the app's
+	/// content below it: a standard titled window on macOS, the native
+	/// caption on Windows, server-side decorations on Linux (the
+	/// compositor's or the X window manager's frame; client-side where the
+	/// compositor offers no `xdg-decoration`). `titlebar_height` and
+	/// `traffic_lights_x` do not apply and `Host::request_decorations`
+	/// leaves it alone. iOS, Android and the web treat it as any other
+	/// chrome.
+	#[default]
+	System,
 	/// The native traffic lights sit inside the app's topbar
 	/// (`titlebar_height`, `traffic_lights_x`); the app draws everything
 	/// else. Linux asks the compositor (or X window manager) for server-side
 	/// decorations, and Windows keeps its native caption, above the app's
 	/// topbar.
-	#[default]
 	Integrated,
 	/// The app's topbar is the title bar on every platform, and the app
 	/// draws its own minimize, maximize and close controls while
@@ -637,6 +651,13 @@ impl Chrome {
 	/// the app's and `Host::request_decorations` leaves it alone.
 	pub const fn is_frameless(self) -> bool {
 		matches!(self, Self::None | Self::Bare)
+	}
+
+	/// Whether `Host::request_decorations` switches the window between the
+	/// system's controls and the app's ([`Chrome::Integrated`] and
+	/// [`Chrome::Client`]).
+	pub const fn is_switchable(self) -> bool {
+		matches!(self, Self::Integrated | Self::Client)
 	}
 }
 
@@ -714,13 +735,13 @@ impl WindowOptions {
 impl Default for WindowOptions {
 	fn default() -> Self {
 		Self {
-			title:            String::from("Stencil"),
+			title:            String::new(),
 			size:             Size { width: 1440.0, height: 900.0 },
 			min_size:         Size { width: 720.0, height: 480.0 },
 			background:       stencil_color::Rgba::WHITE,
-			titlebar_height:  56.0,
-			traffic_lights_x: 18.0,
-			chrome:           Chrome::Integrated,
+			titlebar_height:  0.0,
+			traffic_lights_x: 0.0,
+			chrome:           Chrome::System,
 			resizable:        true,
 			material:         None,
 			level:            Level::Normal,

@@ -25,6 +25,7 @@ use stencil_canvas::{
 	},
 	view::{self, CanvasEvent, CanvasHost, CanvasView, Export, ImageFormat, Options},
 };
+use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::Theme;
 use stencil_platform::Host;
 use stencil_system::{
@@ -32,12 +33,11 @@ use stencil_system::{
 };
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
-	PointerType, ScrollPhase, Ui,
+	PointerType, Preferences, ScrollPhase, Ui,
 };
 use stencil_window::{
-	Clipboard, ClipboardData, CommandError, Doc, Mode, Settle, WindowOptions,
+	Clipboard, ClipboardData, Doc, Mode, WindowOptions,
 	grammar::{Arg, Grammar},
-	scenario::World as WorldCommand,
 };
 
 /// The one canvas's key.
@@ -184,10 +184,11 @@ impl CanvasHost for App {
 impl Doc for App {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
 
-	fn appearance(&mut self, dark: bool) {
-		let theme = if dark { Theme::Dark } else { Theme::Light };
+	fn preferences(&mut self, system: Preferences) -> Preferences {
+		let theme = if system.dark { Theme::Dark } else { Theme::Light };
 		theme.apply(&mut self.ui);
 		CanvasView::refresh(self, KEY);
+		system
 	}
 
 	fn fit(&mut self) {
@@ -339,6 +340,9 @@ fn options() -> WindowOptions {
 		title: "Canvas".into(),
 		size: stencil_platform::Size { width: 1440.0, height: 900.0 },
 		min_size: stencil_platform::Size { width: 640.0, height: 480.0 },
+		titlebar_height: 56.0,
+		traffic_lights_x: 18.0,
+		chrome: stencil_platform::Chrome::Integrated,
 		..Default::default()
 	}
 }

@@ -4,8 +4,8 @@
 
 #[test]
 fn goldens_name_every_control() {
-	stencil_window::audit::check_goldens::<stencil_clawdi::pet::Pet>(
-		stencil_window::audit::Shard::ALL,
+	stencil_harness::audit::check_goldens::<stencil_clawdi::pet::Pet>(
+		stencil_harness::audit::Shard::ALL,
 		&[],
 	);
 }

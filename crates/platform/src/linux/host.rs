@@ -182,7 +182,8 @@ impl Host {
 
 	/// Who draws the window's decorations: [`Decorations::Server`] once the
 	/// compositor chose server-side ones (`zxdg_decoration_manager_v1`),
-	/// which [`Chrome::Integrated`](crate::Chrome::Integrated) asks for (and
+	/// which [`Chrome::System`](crate::Chrome::System) and
+	/// [`Chrome::Integrated`](crate::Chrome::Integrated) ask for (and
 	/// a compositor may impose on `Chrome::Client` windows: sway's tiled
 	/// ones); else [`Decorations::Client`]: the client-side ones
 	/// [`Chrome::Client`](crate::Chrome::Client) asks for, every window of
@@ -206,8 +207,9 @@ impl Host {
 	/// client-side ones (the app's). A Wayland compositor decides;
 	/// [`decorations`](Self::decorations) reports its choice once its
 	/// configure arrives. On X11 the window's `_MOTIF_WM_HINTS` change at
-	/// once. Frameless [`Chrome::None`](crate::Chrome::None) windows and
-	/// compositors without `xdg-decoration` (always client-side) ignore it,
+	/// once. [`Chrome::System`](crate::Chrome::System) windows, frameless
+	/// [`Chrome::None`](crate::Chrome::None) windows and compositors
+	/// without `xdg-decoration` (always client-side) ignore it,
 	/// as every window does a repeat of the last request.
 	pub fn request_decorations(&mut self, decorations: Decorations) {
 		self.win.request_decorations(decorations);

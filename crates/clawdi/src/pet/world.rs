@@ -4,8 +4,9 @@
 //! ctl --control SOCK '…'`) do to the pet beyond the runtime's own input
 //! (`move`, `click`, `global-input key|scroll`, …).
 
+use stencil_harness::{CommandError, Settle, scenario::World as WorldCmd};
 use stencil_platform::Point;
-use stencil_window::{CommandError, Settle, grammar::Grammar, scenario::World as WorldCmd};
+use stencil_window::grammar::Grammar;
 
 use super::Pet;
 use crate::{
@@ -181,8 +182,9 @@ impl WorldCmd for World {
 			Self::PetSize(size) => pet.set_pet_size(*size),
 			Self::Preset(id) => {
 				let pattern = {
-					let presets = pet.shared.presets();
-					let preset = presets
+					let data = pet.shared.borrow();
+					let preset = data
+						.presets()
 						.get(id)
 						.ok_or_else(|| failed(format!("no preset `{id}`")))?;
 					let mut pattern = preset.pattern.clone();
@@ -190,7 +192,7 @@ impl WorldCmd for World {
 					pattern
 				};
 				pet.shared
-					.save_pattern(pattern)
+					.update(|data| data.save_pattern(pattern))
 					.map_err(|err| failed(err.to_string()))?;
 			},
 			Self::Speak(text) => pet.speak(text.clone(), 4.0, SpeechKind::Notice),

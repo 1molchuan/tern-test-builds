@@ -86,7 +86,8 @@ pub struct ViewConfig {
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
 	pub background:       stencil_color::Rgba,
-	/// Native traffic lights in the topbar, the app's own, or none.
+	/// The system title bar, native traffic lights in the topbar, the app's
+	/// own, or none.
 	pub chrome:           Chrome,
 	/// A vibrancy material or the desktop ([`Chrome::Bare`]) shows through:
 	/// the view and its layer are non-opaque over a clear background.
@@ -323,7 +324,7 @@ enum Fingers {
 impl ViewIvars {
 	/// Fresh state for a view that is not attached yet.
 	fn new(config: ViewConfig) -> Self {
-		let decorations = if config.chrome == Chrome::Integrated {
+		let decorations = if matches!(config.chrome, Chrome::System | Chrome::Integrated) {
 			Decorations::Server
 		} else {
 			Decorations::Client
@@ -1192,10 +1193,11 @@ impl StencilView {
 	/// Shows the native traffic lights unless the app draws its own
 	/// ([`Decorations::Client`]; full screen shows them in AppKit's
 	/// titlebar regardless) and re-positions them in the topbar. No-op
-	/// without chrome or while a layout is already in progress.
+	/// without a topbar of the app's or while a layout is already in
+	/// progress.
 	pub(crate) fn layout_traffic_lights(&self) {
 		let iv = self.ivars();
-		if iv.config.chrome.is_frameless() || iv.laying_out_titlebar.replace(true) {
+		if !iv.config.chrome.is_switchable() || iv.laying_out_titlebar.replace(true) {
 			return;
 		}
 		if let Some(window) = self.window() {
@@ -1243,10 +1245,10 @@ impl StencilView {
 
 	/// Leading width the topbar reserves for the native traffic lights,
 	/// derived from the configured placement (0 in full screen, without
-	/// chrome, or while the app draws its own).
+	/// chrome, under the system title bar, or while the app draws its own).
 	pub(crate) fn traffic_lights_inset(&self) -> f64 {
 		let iv = self.ivars();
-		if iv.config.chrome.is_frameless()
+		if !iv.config.chrome.is_switchable()
 			|| iv.fullscreen.get()
 			|| iv.decorations.get() == Decorations::Client
 		{
@@ -1260,12 +1262,13 @@ impl StencilView {
 
 	/// Who draws the window's controls: AppKit in full screen; otherwise
 	/// the native traffic lights or the app, as asked
-	/// ([`Self::request_decorations`]); always the app without chrome.
+	/// ([`Self::request_decorations`]); always the app without chrome and
+	/// always AppKit under the system title bar.
 	pub(crate) fn decorations(&self) -> Decorations {
 		let iv = self.ivars();
 		if iv.config.chrome.is_frameless() {
 			Decorations::Client
-		} else if iv.fullscreen.get() {
+		} else if iv.fullscreen.get() || iv.config.chrome == Chrome::System {
 			Decorations::Server
 		} else {
 			iv.decorations.get()
@@ -1273,10 +1276,12 @@ impl StencilView {
 	}
 
 	/// Shows the native traffic lights ([`Decorations::Server`]) or hides
-	/// them for the app's own; windows without chrome ignore it.
+	/// them for the app's own; windows without chrome or under the system
+	/// title bar ignore it.
 	pub(crate) fn request_decorations(&self, decorations: Decorations) {
 		let iv = self.ivars();
-		if iv.config.chrome.is_frameless() || iv.decorations.replace(decorations) == decorations {
+		if !iv.config.chrome.is_switchable() || iv.decorations.replace(decorations) == decorations
+		{
 			return;
 		}
 		tracing::debug!(?decorations, "decorations requested");

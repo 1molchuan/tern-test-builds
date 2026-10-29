@@ -842,13 +842,14 @@ impl Shared {
 	/// Trades the custom frame ([`Decorations::Client`]) for the native
 	/// caption ([`Decorations::Server`]) or back (see
 	/// [`Host::request_decorations`]); a window not shown yet keeps its
-	/// content size. A [`Chrome::None`] window keeps its caption.
+	/// content size. [`Chrome::System`] and [`Chrome::None`] windows keep
+	/// their caption.
 	pub fn request_decorations(&self, decorations: Decorations) {
 		let chrome = match decorations {
 			Decorations::Client => Chrome::Client,
 			Decorations::Server => Chrome::Integrated,
 		};
-		if self.chrome.get().is_frameless() || self.chrome.replace(chrome) == chrome {
+		if !self.chrome.get().is_switchable() || self.chrome.replace(chrome) == chrome {
 			return;
 		}
 		let hwnd = self.hwnd();

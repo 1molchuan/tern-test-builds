@@ -11,21 +11,21 @@
 //! swatches.
 //!
 //! The pet follows along: a stroke previews through
-//! [`Shared::preview_pattern`] at most every 16 ms and saves when it ends;
-//! every other change saves at once ([`Shared::save_pattern`]). Headless
-//! sessions (an ephemeral [`Shared`]) stamp new presets with a pinned clock
+//! [`Data::preview_pattern`] at most every 16 ms and saves when it ends;
+//! every other change saves at once ([`Data::save_pattern`]). Headless
+//! sessions (an ephemeral [`Data`]) stamp new presets with a pinned clock
 //! and a seeded id sequence so goldens stay deterministic.
 
 mod grid;
 mod model;
 mod thumbs;
 
-use std::{fs, rc::Rc, sync::Arc};
+use std::{fs, sync::Arc};
 
 use jiff::Timestamp;
 use stencil_kit::{
 	Button, ButtonHandle, Checkbox, CheckboxHandle, ColorWell, ColorWellHandle, FieldHandle,
-	Segmented, SegmentedHandle, TextField, Theme,
+	Segmented, SegmentedHandle, TextField,
 };
 use stencil_platform::{Chrome, Size, WindowOptions};
 use stencil_system::{
@@ -36,7 +36,7 @@ use stencil_ui::{
 	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
 	Ui, css::Property as P, sheet,
 };
-use stencil_window::Doc;
+use stencil_window::{Doc, Shared};
 
 use self::{
 	grid::GridLook,
@@ -45,7 +45,7 @@ use self::{
 };
 use crate::{
 	pattern::{PatternPart, PresetStore, presets::export_filename},
-	shared::Shared,
+	shared::Data,
 };
 
 /// The editor's stylesheet.
@@ -196,7 +196,7 @@ pub struct PatternEditor {
 	/// The document.
 	pub ui:     Ui<Self>,
 	/// Pattern and presets, shared with the pet.
-	shared:     Rc<Shared>,
+	shared:     Shared<Data>,
 	/// What is being edited.
 	model:      EditorModel,
 	/// Dialogs.
@@ -209,7 +209,7 @@ pub struct PatternEditor {
 	refs:       Refs,
 	/// The preset buttons, in list order.
 	rows:       Vec<PresetRow>,
-	/// The [`Shared::presets_revision`] the preset list shows.
+	/// The [`Data::presets_revision`] the preset list shows.
 	shown_list: Option<u64>,
 	/// What the grid shows.
 	shown_grid: Option<GridLook>,
@@ -251,9 +251,12 @@ impl PatternEditor {
 	}
 
 	/// An editor over `shared`'s pattern and presets.
-	pub fn new(shared: Rc<Shared>) -> Self {
-		let model = EditorModel::new(&shared.pattern(), &shared.presets());
-		let clock = if shared.paths().is_some() {
+	pub fn new(shared: Shared<Data>) -> Self {
+		let (model, persisted) = {
+			let data = shared.borrow();
+			(EditorModel::new(data.pattern(), data.presets()), data.paths().is_some())
+		};
+		let clock = if persisted {
 			Clock::System
 		} else {
 			Clock::Pinned { seed: 0x00c1_a3d1 }
@@ -287,9 +290,9 @@ impl PatternEditor {
 
 	/// Brings every control in line with the model.
 	fn render(&mut self) {
-		let shared = Rc::clone(&self.shared);
-		let presets = shared.presets();
-		self.render_list(&presets, shared.presets_revision());
+		let shared = self.shared.clone();
+		let data = shared.borrow();
+		self.render_list(data.presets(), data.presets_revision());
 		if self.shown_pick != self.model.selected_preset_id {
 			self.shown_pick.clone_from(&self.model.selected_preset_id);
 			self.reveal = self.shown_pick.is_some();
@@ -302,9 +305,9 @@ impl PatternEditor {
 				.ui
 				.set_attr(row.button, "aria-pressed", if on { "true" } else { "false" });
 		}
-		let custom = self.model.custom_selected(&presets);
-		let exportable = self.model.export_target(&presets).is_some();
-		drop(presets);
+		let custom = self.model.custom_selected(data.presets());
+		let exportable = self.model.export_target(data.presets()).is_some();
+		drop(data);
 		set_enabled(&mut self.ui, self.refs.rename.root, custom);
 		set_enabled(&mut self.ui, self.refs.delete.root, custom);
 		set_enabled(&mut self.ui, self.refs.export.root, exportable);
@@ -344,7 +347,7 @@ impl PatternEditor {
 	}
 
 	/// Rebuilds the preset buttons when the presets changed (`revision` is
-	/// [`Shared::presets_revision`]).
+	/// [`Data::presets_revision`]).
 	fn render_list(&mut self, presets: &PresetStore, revision: u64) {
 		if self.shown_list == Some(revision) {
 			return;
@@ -426,8 +429,8 @@ impl PatternEditor {
 	/// The pet shows and saves the pattern now.
 	fn commit(&mut self) {
 		self.preview_at = None;
-		let pattern = self.model.published(&self.shared.presets());
-		if let Err(error) = self.shared.save_pattern(pattern) {
+		let pattern = self.model.published(self.shared.borrow().presets());
+		if let Err(error) = self.shared.update(|data| data.save_pattern(pattern)) {
 			tracing::warn!(%error, "could not save the pattern");
 		}
 	}
@@ -443,7 +446,7 @@ impl PatternEditor {
 
 	/// Selects and applies preset `id`.
 	fn apply_preset(&mut self, id: &str) {
-		let Some(preset) = self.shared.presets().get(id).cloned() else {
+		let Some(preset) = self.shared.borrow().presets().get(id).cloned() else {
 			return;
 		};
 		self.model.apply_preset(&preset);
@@ -482,9 +485,9 @@ impl PatternEditor {
 	}
 
 	/// Applies a coat color picked in a well.
-	fn set_color(&mut self, slot: ColorSlot, color: Option<String>) {
+	fn set_color(&mut self, slot: ColorSlot, color: Option<&str>) {
 		if let Some(color) = color {
-			self.model.set_color(slot, &color);
+			self.model.set_color(slot, color);
 			self.commit();
 		}
 		self.render();
@@ -537,7 +540,7 @@ impl PatternEditor {
 		let pattern = self.model.pattern.clone();
 		match self
 			.shared
-			.update_presets(|presets| presets.add(name, &pattern, now, random))
+			.update(|data| data.update_presets(|presets| presets.add(name, &pattern, now, random)))
 		{
 			Ok(preset) => {
 				self.model.apply_preset(&preset);
@@ -556,7 +559,7 @@ impl PatternEditor {
 		let now = self.clock.now();
 		match self
 			.shared
-			.update_presets(|presets| presets.rename(id, name, now))
+			.update(|data| data.update_presets(|presets| presets.rename(id, name, now)))
 		{
 			Ok(true) => {
 				self.model.selected_preset_id = Some(id.to_owned());
@@ -572,23 +575,23 @@ impl PatternEditor {
 
 	/// Asks to delete the selected custom preset.
 	fn ask_delete(&mut self) {
-		let presets = self.shared.presets();
+		let data = self.shared.borrow();
 		let Some(preset) = self
 			.model
-			.selected_preset(&presets)
+			.selected_preset(data.presets())
 			.filter(|preset| !preset.built_in)
 		else {
 			return;
 		};
 		let confirm = Confirm::Delete { id: preset.id.clone(), name: preset.name.clone() };
 		let message = format!("Delete “{}”?", preset.name);
-		drop(presets);
+		drop(data);
 		self.confirm(message, confirm);
 	}
 
 	/// Deletes custom preset `id` (called `name`).
 	fn delete(&mut self, id: &str, name: &str) {
-		match self.shared.update_presets(|presets| presets.delete(id)) {
+		match self.shared.update(|data| data.update_presets(|presets| presets.delete(id))) {
 			Ok(()) => {
 				self.model.deselect();
 				self.model.status = format!("Deleted {name}");
@@ -623,15 +626,15 @@ impl PatternEditor {
 		};
 		let now = self.clock.now();
 		let clock = &mut self.clock;
-		let imported = self
-			.shared
-			.update_presets(|presets| presets.import(&bytes, now, || clock.random()));
+		let imported = self.shared.update(|data| {
+			data.update_presets(|presets| presets.import(&bytes, now, || clock.random()))
+		});
 		match imported {
 			Ok(Ok(imported)) => {
 				let preset = imported
 					.first()
 					.cloned()
-					.or_else(|| self.shared.presets().custom().last().cloned());
+					.or_else(|| self.shared.borrow().presets().custom().last().cloned());
 				if let Some(preset) = preset {
 					self.model.apply_preset(&preset);
 				}
@@ -657,15 +660,16 @@ impl PatternEditor {
 	/// export file; the system writes it.
 	fn ask_export(&mut self) {
 		let now = self.clock.now();
-		let presets = self.shared.presets();
-		let Some(preset) = self.model.export_target(&presets) else {
+		let data = self.shared.borrow();
+		let presets = data.presets();
+		let Some(preset) = self.model.export_target(presets) else {
 			return;
 		};
 		let Some(json) = presets.export(&preset.id, now) else {
 			return;
 		};
 		let name = preset.name.clone();
-		drop(presets);
+		drop(data);
 		let contents: Arc<[u8]> = Arc::from(json.into_bytes());
 		let id = self.system.save_file(
 			SaveDialog {
@@ -802,7 +806,7 @@ fn well(
 	ui: &mut Ui<PatternEditor>,
 	parent: NodeId,
 	label: &str,
-	on_change: impl Fn(&mut PatternEditor, Option<String>) + 'static,
+	on_change: impl Fn(&mut PatternEditor, &Option<String>) + 'static,
 ) -> ColorWellHandle<PatternEditor> {
 	let field = div(ui, parent, "ed-color");
 	let caption = text(ui, field, "ed-lbl", label);
@@ -831,22 +835,22 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let acts = div(ui, side, "ed-acts");
 	let row = div(ui, acts, "ed-act-row");
 	button(ui, row, "ed-save", "Save custom", |app| {
-		let name = app.model.save_name(&app.shared.presets());
+		let name = app.model.save_name(app.shared.borrow().presets());
 		app.open_naming(Naming::Save, &name);
 	});
 	button(ui, row, "ed-import", "Import", PatternEditor::ask_import);
 	let row = div(ui, acts, "ed-act-row");
 	let rename = button(ui, row, "ed-rename", "Rename", |app| {
-		let presets = app.shared.presets();
+		let data = app.shared.borrow();
 		let Some(preset) = app
 			.model
-			.selected_preset(&presets)
+			.selected_preset(data.presets())
 			.filter(|preset| !preset.built_in)
 		else {
 			return;
 		};
 		let (id, name) = (preset.id.clone(), preset.name.clone());
-		drop(presets);
+		drop(data);
 		app.open_naming(Naming::Rename(id), &name);
 	});
 	let delete = button(ui, row, "ed-delete", "Delete", PatternEditor::ask_delete);
@@ -905,12 +909,14 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let colors = div(ui, main, "ed-row");
 	let mut wells = Vec::new();
 	for slot in [ColorSlot::Base, ColorSlot::Eyes, ColorSlot::EyeBg, ColorSlot::Outline] {
-		wells.push(well(ui, colors, slot.label(), move |app, color| app.set_color(slot, color)));
+		wells.push(well(ui, colors, slot.label(), move |app, color| {
+			app.set_color(slot, color.as_deref());
+		}));
 	}
 	let odd_eye = Component::mount(
 		Checkbox::default()
 			.label("Odd-eye")
-			.on_change(|app: &mut PatternEditor, on| {
+			.on_change(|app: &mut PatternEditor, &on| {
 				app.model.set_odd_eye(on);
 				app.commit();
 				app.render();
@@ -921,7 +927,9 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	ui.set_attr(odd_eye.root, "id", "ed-odd-eye");
 	let odd_row = div(ui, main, "ed-row");
 	for slot in [ColorSlot::EyeLeft, ColorSlot::EyeRight] {
-		wells.push(well(ui, odd_row, slot.label(), move |app, color| app.set_color(slot, color)));
+		wells.push(well(ui, odd_row, slot.label(), move |app, color| {
+			app.set_color(slot, color.as_deref());
+		}));
 	}
 
 	let brushes = div(ui, main, "ed-row");
@@ -950,7 +958,7 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let erase = Component::mount(
 		Checkbox::default()
 			.label("Erase")
-			.on_change(|app: &mut PatternEditor, on| {
+			.on_change(|app: &mut PatternEditor, &on| {
 				app.model.erasing = on;
 				app.render();
 			}),
@@ -1045,8 +1053,8 @@ impl Doc for PatternEditor {
 		if let Some(due) = self.preview_at {
 			if self.ui.now >= due {
 				self.preview_at = None;
-				let pattern = self.model.published(&self.shared.presets());
-				self.shared.preview_pattern(pattern);
+				let pattern = self.model.published(self.shared.borrow().presets());
+				self.shared.update(|data| data.preview_pattern(pattern));
 			} else {
 				self.ui.wake_at(due);
 			}
@@ -1069,8 +1077,9 @@ impl Doc for PatternEditor {
 		}
 	}
 
-	fn appearance(&mut self, dark: bool) {
-		if dark { Theme::Dark } else { Theme::Light }.apply(&mut self.ui);
+	/// Follows the system appearance.
+	fn preferences(&mut self, system: stencil_ui::Preferences) -> stencil_ui::Preferences {
+		stencil_kit::Theme::follow(&mut self.ui, system)
 	}
 }
 
@@ -1103,9 +1112,9 @@ mod tests {
 
 	#[test]
 	fn dropping_mid_stroke_saves_the_stroke() {
-		let shared = Rc::new(Shared::ephemeral());
-		let before = shared.pattern().signature();
-		let mut editor = PatternEditor::new(Rc::clone(&shared));
+		let shared = Shared::new(Data::ephemeral());
+		let before = shared.borrow().pattern().signature();
+		let mut editor = PatternEditor::new(shared.clone());
 		editor.model.erasing = false;
 		editor.model.brush_color = "#123456".into();
 		let (columns, rows) = crate::pattern::silhouettes::dimensions(editor.model.part);
@@ -1114,15 +1123,14 @@ mod tests {
 			.any(|(x, y)| editor.model.paint(x, y));
 		assert!(painted);
 		editor.stroke = Some(Stroke { changed: true, ..Stroke::default() });
-		assert_eq!(shared.pattern().signature(), before, "nothing saved mid-stroke");
+		assert_eq!(shared.borrow().pattern().signature(), before, "nothing saved mid-stroke");
 		drop(editor);
-		assert_ne!(shared.pattern().signature(), before, "closing saves the stroke");
+		assert_ne!(shared.borrow().pattern().signature(), before, "closing saves the stroke");
 	}
 
 	#[test]
 	fn grid_label_follows_identical_looking_parts() {
-		let shared = Rc::new(Shared::ephemeral());
-		let mut editor = PatternEditor::new(shared);
+		let mut editor = PatternEditor::new(Shared::new(Data::ephemeral()));
 		let label = |editor: &PatternEditor| editor.ui.attr(editor.refs.grid, "aria-label").cloned();
 		for part in [PatternPart::LegRl, PatternPart::LegRr] {
 			editor.model.part = part;
@@ -1134,12 +1142,12 @@ mod tests {
 
 	#[test]
 	fn preset_list_rebuilds_only_when_presets_change() {
-		let shared = Rc::new(Shared::ephemeral());
-		let mut editor = PatternEditor::new(Rc::clone(&shared));
+		let shared = Shared::new(Data::ephemeral());
+		let mut editor = PatternEditor::new(shared.clone());
 		let first = editor.rows.first().map(|row| row.button);
 		editor.render();
 		assert_eq!(editor.rows.first().map(|row| row.button), first, "unchanged presets: kept");
-		shared.update_presets(|_| ()).unwrap();
+		shared.update(|data| data.update_presets(|_| ())).unwrap();
 		editor.render();
 		assert_ne!(editor.rows.first().map(|row| row.button), first, "a preset change rebuilds");
 	}

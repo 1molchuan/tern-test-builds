@@ -298,7 +298,7 @@ impl Toplevel {
 		}
 		x.input.select(xcb, window);
 		x.data.register(x, window);
-		let decorated = options.chrome == Chrome::Integrated;
+		let decorated = matches!(options.chrome, Chrome::System | Chrome::Integrated);
 		let toplevel = Self {
 			x: Rc::clone(x),
 			window,
@@ -533,9 +533,9 @@ impl Toplevel {
 	}
 
 	/// Asks the window manager to frame the window (`Server`) or not.
-	/// Frameless windows keep none.
+	/// Frameless windows keep none, [`Chrome::System`] ones their frame.
 	pub fn request_decorations(&self, win: &Win, decorations: Decorations) {
-		if self.chrome.is_frameless() {
+		if !self.chrome.is_switchable() {
 			return;
 		}
 		let server = decorations == Decorations::Server;

@@ -21,7 +21,7 @@ impl Pet {
 	/// Restarts the stretch interval from now when the setting changed (and
 	/// at launch); 0 minutes turns it off.
 	pub(super) fn schedule_stretch(&mut self) {
-		let minutes = self.shared.settings().stretch_interval_min.max(0) as u64;
+		let minutes = self.shared.borrow().settings().stretch_interval_min.max(0) as u64;
 		self.stretch_interval = minutes;
 		self.stretch_due = (minutes > 0).then_some(self.now + minutes as f64 * 60.0);
 	}

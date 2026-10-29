@@ -186,7 +186,7 @@ pub fn context_menu(settings: &Settings) -> Menu {
 impl Pet {
 	/// The context menu for the current state.
 	pub fn context_menu(&self) -> Menu {
-		context_menu(&self.shared.settings())
+		context_menu(self.shared.borrow().settings())
 	}
 
 	/// Opens the context menu at view point `x`, `y`.
@@ -207,7 +207,7 @@ impl Pet {
 			},
 			MenuAction::PatternEditor => self.request_pattern_editor(),
 			MenuAction::Skin(skin) => {
-				if self.shared.settings().skin != skin {
+				if self.shared.borrow().settings().skin != skin {
 					self.edit_settings(|s| s.skin = skin);
 				}
 			},
@@ -215,11 +215,11 @@ impl Pet {
 				self.edit_settings(|s| s.task_complete_sound_volume = f64::from(tenths) / 10.0);
 			},
 			MenuAction::Smaller => {
-				let size = self.shared.settings().pet_size;
+				let size = self.shared.borrow().settings().pet_size;
 				self.set_pet_size((size - SIZE_STEP).max(SIZE_RANGE.0));
 			},
 			MenuAction::Larger => {
-				let size = self.shared.settings().pet_size;
+				let size = self.shared.borrow().settings().pet_size;
 				self.set_pet_size((size + SIZE_STEP).min(SIZE_RANGE.1));
 			},
 			MenuAction::ResetSize => self.set_pet_size(i64::from(WindowGeometry::DEFAULT_SIZE)),

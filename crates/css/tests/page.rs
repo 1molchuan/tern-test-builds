@@ -3,10 +3,10 @@
 use std::collections::HashMap;
 
 use stencil_css::{
-	BgSize, DeclValue, Declaration, FilterFn, Length, MediaQuery, Property, PseudoClass, Scheme,
-	StyleRule, Stylesheet, TimingFunction, TransitionTarget, Value, for_each_var, interpolate,
-	pack_specificity, parse_selectors, parse_stylesheet, parse_value, resolve_unresolved,
-	substitute_vars,
+	BgSize, DeclValue, Declaration, FilterFn, Length, MediaEnv, MediaQuery, Property, PseudoClass,
+	Scheme, StyleRule, Stylesheet, TimingFunction, TransitionTarget, Value, for_each_var,
+	interpolate, pack_specificity, parse_selectors, parse_stylesheet, parse_value,
+	resolve_unresolved, substitute_vars,
 };
 
 /// The page's stylesheet, verbatim.
@@ -122,8 +122,9 @@ fn media_queries() {
 	assert_eq!(narrow.len(), 2);
 	assert_eq!(media.iter().filter(|m| m.max_height == Some(860.0)).count(), 1);
 	assert_eq!(media.iter().filter(|m| m.reduced_motion).count(), 1);
-	assert!(narrow[0].matches(1360.0, 900.0, false, false, false));
-	assert!(!narrow[0].matches(1440.0, 900.0, false, false, false));
+	let at = |width| MediaEnv { width, height: 900.0, ..MediaEnv::default() };
+	assert!(narrow[0].matches(&at(1360.0)));
+	assert!(!narrow[0].matches(&at(1440.0)));
 }
 
 #[test]

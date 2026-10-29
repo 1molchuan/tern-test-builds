@@ -41,7 +41,7 @@ use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
 use stencil_platform::{Display, Host};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
 use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
-use stencil_window::{Doc, Menus, Mode, WindowOptions};
+use stencil_window::{Doc, Menus, Mode, Shared, WindowOptions};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
 use self::{
@@ -52,7 +52,7 @@ use self::{
 use crate::{
 	motion::{FrameRateTier, layout::CatLayout},
 	render::Compositor,
-	shared::Shared,
+	shared::Data,
 	state::{PetPose, RenderState},
 };
 
@@ -105,7 +105,7 @@ pub struct Pet {
 	/// The document.
 	pub ui:             Ui<Self>,
 	/// Settings, pattern and presets shared with the other windows.
-	pub shared:         Rc<Shared>,
+	pub shared:         Shared<Data>,
 	/// The driver.
 	pub mode:           Mode,
 	/// Sounds, the input monitor and other system calls.
@@ -189,7 +189,7 @@ pub struct Pet {
 
 impl Pet {
 	/// The pet over `shared`'s settings and coat, for `mode`.
-	pub fn new(shared: Rc<Shared>, mode: Mode) -> Self {
+	pub fn new(shared: Shared<Data>, mode: Mode) -> Self {
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
@@ -201,21 +201,24 @@ impl Pet {
 
 		// The coat names its preset when it matches one (Swift's launch).
 		let matching = {
-			let pattern = shared.pattern();
-			shared
-				.presets()
-				.matching_preset(&pattern)
+			let data = shared.borrow();
+			let pattern = data.pattern();
+			data.presets()
+				.matching_preset(pattern)
 				.filter(|preset| pattern.selected_preset_id.as_deref() != Some(preset.id.as_str()))
 				.map(|preset| preset.id.clone())
 		};
 		if let Some(id) = matching {
-			let mut pattern = shared.pattern().clone();
+			let mut pattern = shared.borrow().pattern().clone();
 			pattern.selected_preset_id = Some(id);
-			shared.preview_pattern(pattern);
+			shared.update(|data| data.preview_pattern(pattern));
 		}
 
-		let settings = shared.settings().clone();
-		let state = RenderState { pattern: shared.pattern().clone(), ..RenderState::default() };
+		let (settings, pattern) = {
+			let data = shared.borrow();
+			(data.settings().clone(), data.pattern().clone())
+		};
+		let state = RenderState { pattern, ..RenderState::default() };
 		let seed = match mode {
 			Mode::Headless => HEADLESS_SEED,
 			Mode::Window => {
@@ -321,7 +324,7 @@ impl Pet {
 
 	/// Edits and saves the settings; the pet applies them on its next frame.
 	pub fn edit_settings(&mut self, edit: impl FnOnce(&mut crate::features::settings::Settings)) {
-		if let Err(err) = self.shared.update_settings(edit) {
+		if let Err(err) = self.shared.update(|data| data.update_settings(edit)) {
 			tracing::warn!(%err, "settings not saved");
 		}
 	}
@@ -336,16 +339,17 @@ impl Pet {
 		}
 		self.applied.revision = revision;
 		let (skin, pet_size, stretch_min) = {
-			let settings = self.shared.settings();
+			let data = self.shared.borrow();
+			let settings = data.settings();
 			(settings.skin, settings.pet_size, settings.stretch_interval_min.max(0) as u64)
 		};
 		if stretch_min != self.stretch_interval {
 			self.schedule_stretch();
 		}
 		{
-			let pattern = self.shared.pattern();
-			if self.state.pattern != *pattern {
-				self.state.pattern = pattern.clone();
+			let data = self.shared.borrow();
+			if self.state.pattern != *data.pattern() {
+				self.state.pattern = data.pattern().clone();
 			}
 		}
 		if skin != self.compositor.skin() {
@@ -591,7 +595,7 @@ impl Doc for Pet {
 	fn attached(&mut self, host: &mut Host) {
 		self.windowed = true;
 		let displays = host.displays();
-		let frame = place::initial_frame(&self.shared.settings(), &displays);
+		let frame = place::initial_frame(self.shared.borrow().settings(), &displays);
 		let window = host.window();
 		window.set_frame(frame);
 		window.show(false);
@@ -638,13 +642,9 @@ impl Doc for Pet {
 		self.poll_agents();
 	}
 
-	fn appearance(&mut self, dark: bool) {
-		let theme = if dark {
-			stencil_kit::Theme::Dark
-		} else {
-			stencil_kit::Theme::Light
-		};
-		theme.apply(&mut self.ui);
+	/// Follows the system appearance.
+	fn preferences(&mut self, system: stencil_ui::Preferences) -> stencil_ui::Preferences {
+		stencil_kit::Theme::follow(&mut self.ui, system)
 	}
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]

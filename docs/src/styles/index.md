@@ -345,8 +345,7 @@ for the shown theme. Two ways to follow it:
   (`--sf-info: light-dark(#0e89a8, #35c7e6)`).
 - `[data-theme='dark'] <selector>` for anything that isn't a color.
 
-`@media (prefers-color-scheme: …)` is **not** supported: the parser rejects
-the feature and drops the rule. Better still,
+`@media (prefers-color-scheme: …)` matches the shown theme too. Better still,
 color with Tern's variables (`--t1`…`--t4`, `--accent`, `--ok`, `--sf-c-*`,
 `--tc`), which already switch. See [CSS Variables](variables.md).
 

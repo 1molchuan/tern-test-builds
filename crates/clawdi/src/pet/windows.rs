@@ -4,13 +4,11 @@
 //! Menu handlers have no host, so they queue a request that
 //! [`Pet::open_pattern_editor`] runs in
 //! [`Doc::sync`](stencil_window::Doc::sync): a window still open comes to the
-//! front, else a new one opens over the pet's [`Shared`] state (the pet picks
-//! up its edits through [`Shared::revision`]).
+//! front, else a new one opens over the pet's [`Data`] (the pet picks up its
+//! edits through [`Shared::revision`]).
 //!
-//! [`Shared`]: crate::shared::Shared
-//! [`Shared::revision`]: crate::shared::Shared::revision
-
-use std::rc::Rc;
+//! [`Data`]: crate::shared::Data
+//! [`Shared::revision`]: stencil_window::Shared::revision
 
 use super::Pet;
 use crate::windows::editor::PatternEditor;
@@ -26,12 +24,12 @@ pub struct Windows {
 }
 
 impl Pet {
-	/// A pattern editor over the pet's [`Shared`] state, its fonts set up
-	/// as the pet's ([`Pet::with_fonts`]).
+	/// A pattern editor over the pet's [`Data`], its fonts set up as the
+	/// pet's ([`Pet::with_fonts`]).
 	///
-	/// [`Shared`]: crate::shared::Shared
+	/// [`Data`]: crate::shared::Data
 	pub fn pattern_editor(&self) -> PatternEditor {
-		let mut editor = PatternEditor::new(Rc::clone(&self.shared));
+		let mut editor = PatternEditor::new(self.shared.clone());
 		if let Some(fonts) = self.fonts {
 			fonts(&mut editor.ui.fonts);
 		}

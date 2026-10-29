@@ -238,6 +238,7 @@ fn main() {
 		background: Rgba::from_u32(0x00ef_efec),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
+		chrome: stencil_platform::Chrome::Integrated,
 		..WindowOptions::default()
 	};
 	stencil_platform::run(options, Smoke {
