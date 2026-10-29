@@ -45,9 +45,17 @@ fn layers_are_declared_in_first_appearance_order_with_dotted_sublayers() {
 
 #[test]
 fn layers_reach_into_media_and_nested_rules() {
-	let sheet = parse("@layer ui { @media (max-width: 600px) { .a { color: red; .b { opacity: 0 } } } }");
+	let sheet =
+		parse("@layer ui { @media (max-width: 600px) { .a { color: red; .b { opacity: 0 } } } }");
 	assert_eq!(sheet.layers, [named(None, "ui")]);
-	assert!(sheet.rules.iter().all(|r| r.layer == Some(0) && r.media.is_some()), "{:#?}", sheet.rules);
+	assert!(
+		sheet
+			.rules
+			.iter()
+			.all(|r| r.layer == Some(0) && r.media.is_some()),
+		"{:#?}",
+		sheet.rules
+	);
 	assert_eq!(sheet.rules.len(), 2);
 }
 
@@ -61,7 +69,10 @@ fn malformed_layer_rules_are_rejected() {
 
 #[test]
 fn spelling_error_and_highlight_pseudo_elements_parse_and_print() {
-	let [spelling] = parse_selectors("textarea::spelling-error").expect("parses").try_into().unwrap();
+	let [spelling] = parse_selectors("textarea::spelling-error")
+		.expect("parses")
+		.try_into()
+		.unwrap();
 	assert_eq!(spelling.pseudo_element, Some(PseudoElement::SpellingError));
 	assert_eq!(spelling.to_string(), "textarea::spelling-error");
 	let [highlight] = parse_selectors(".field::highlight(attachment)")

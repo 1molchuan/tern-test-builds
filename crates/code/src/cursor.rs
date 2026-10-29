@@ -1,5 +1,5 @@
-//! What the host's [`CursorStyle`] (stencil-editor's `Prefs::cursor`) makes of the
-//! editors' painted carets, shared by the code view and the Markdown
+//! What the host's [`CursorStyle`] (stencil-editor's `Prefs::cursor`) makes of
+//! the editors' painted carets, shared by the code view and the Markdown
 //! editor: the box a shape takes of a caret's cell ([`shaped`]), its
 //! corners ([`radii`]), how opaque it fills it ([`fill_alpha`]) and how far
 //! its blink has hidden it ([`blink`]). Glides, trails and pulses are

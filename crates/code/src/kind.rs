@@ -50,8 +50,8 @@ pub enum Mode {
 	Card,
 	/// Delimited text (CSV) as a table: the host's own view, which a file
 	/// block's mode control offers when the host says it has one
-	/// (stencil-editor's `FileView::set_table`) but never shows itself (Tern puts a
-	/// SQLite block in its place).
+	/// (stencil-editor's `FileView::set_table`) but never shows itself (Tern
+	/// puts a SQLite block in its place).
 	Table,
 }
 

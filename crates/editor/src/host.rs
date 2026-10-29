@@ -278,12 +278,12 @@ impl MenuEntry {
 	/// A row running `action`.
 	pub fn new(label: impl Into<String>, action: FileAction) -> Self {
 		Self {
-			label: label.into(),
-			action: Some(action),
+			label:   label.into(),
+			action:  Some(action),
 			checked: false,
-			radio: false,
+			radio:   false,
 			enabled: true,
-			sub: Vec::new(),
+			sub:     Vec::new(),
 		}
 	}
 

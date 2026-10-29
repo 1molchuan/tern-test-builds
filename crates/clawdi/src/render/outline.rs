@@ -15,8 +15,8 @@ use stencil_ui::gfx;
 pub fn filter() -> gfx::FilterKind {
 	static KIND: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
 		gfx::register_filter(gfx::FilterDesc {
-			label:  "clawdi outline",
-			wgsl:   include_str!("outline.wgsl").into(),
+			label: "clawdi outline",
+			wgsl: include_str!("outline.wgsl").into(),
 			margin,
 			passes: 2,
 			spatial: None,

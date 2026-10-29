@@ -105,7 +105,9 @@ impl FilterCache {
 		key: Rc<dyn Any>,
 		lease: gfx::ImageLease,
 	) {
-		self.textures.push(Kept { property, index, function, key, lease });
+		self
+			.textures
+			.push(Kept { property, index, function, key, lease });
 	}
 }
 

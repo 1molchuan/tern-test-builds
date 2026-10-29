@@ -76,8 +76,8 @@ mod turbulence_render;
 pub use atlas::AtlasGeometry;
 pub use bins::BinDisc;
 pub use custom::{
-	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode, PaintFill,
-	PaintKind, PaintRecord, Spatial, register_filter, register_paint,
+	FilterDesc, FilterKind, MAX_FILTER_PARAMS, MAX_SPATIAL_PARAMS, PaintDesc, PaintEncode,
+	PaintFill, PaintKind, PaintRecord, Spatial, register_filter, register_paint,
 };
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
@@ -89,10 +89,9 @@ pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, transform_scale};
 pub use renderer::Renderer;
 pub use scene::{
-	BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage, GlyphInstance,
-	GlyphKey, GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh,
-	MeshVertex, Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop,
-	Tile,
+	BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage, GlyphInstance, GlyphKey,
+	GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh, MeshVertex,
+	Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
 };
 pub use scope::ErrorScope;
 pub use surface::{Presented, Surface};

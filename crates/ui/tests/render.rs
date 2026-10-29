@@ -552,7 +552,11 @@ fn image_updates_repaint_in_order_without_layout() {
 	assert!(doc.needs_paint(), "an update asks for a paint");
 	doc.take_flush_times();
 	let img = image_frame(&mut doc, &gpu, &mut renderer, 16.0);
-	assert_eq!((doc.flush_times().restyled, doc.flush_times().laid_out), (0, 0), "no restyle or layout");
+	assert_eq!(
+		(doc.flush_times().restyled, doc.flush_times().laid_out),
+		(0, 0),
+		"no restyle or layout"
+	);
 	assert_shows(&img, &model, "updated");
 }
 

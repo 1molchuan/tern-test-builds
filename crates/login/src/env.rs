@@ -742,8 +742,7 @@ fn login_vars(shell: &str, env: &[(String, String)], timeout: Duration) -> Optio
 		None => Err("no output"),
 	};
 	// The child leads its own session's process group until reaped below.
-	let _ =
-		stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
+	let _ = stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
 	let _ = child.wait();
 	tracing::debug!(
 		elapsed = ?started.elapsed(),

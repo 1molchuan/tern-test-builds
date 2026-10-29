@@ -19,12 +19,12 @@
 
 use std::time::Duration;
 
+use stencil_code::Diagnostic;
 use stencil_db::sqlite::{
 	conn::Source as LogSource,
 	ops::{Op, Paused, Reply, Ticket},
 	run::{self, Outcome, Scope, Statement, Step},
 };
-use stencil_code::Diagnostic;
 use stencil_system::{MessageBox, MessageKind};
 
 use super::{Asked, results};

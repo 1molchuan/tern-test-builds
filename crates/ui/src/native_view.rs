@@ -127,13 +127,13 @@ pub struct NativeHole {
 #[derive(Default)]
 pub(crate) struct NativeViews {
 	/// The slots, in the order they were embedded.
-	pub(crate) slots:   Vec<NativeSlot>,
+	pub(crate) slots: Vec<NativeSlot>,
 	/// The elements marked as holes ([`Document::set_native_hole`]).
-	pub(crate) holes:   Vec<NodeId>,
+	pub(crate) holes: Vec<NodeId>,
 	/// Bumped whenever `holes` changes.
-	pub(crate) holed:   u64,
+	pub(crate) holed: u64,
 	/// What the extensions keep per document ([`Document::native_state`]).
-	state:              Vec<Box<dyn Any>>,
+	state:            Vec<Box<dyn Any>>,
 }
 
 impl Document {
@@ -219,9 +219,7 @@ impl Document {
 			state.push(Box::new(T::default()));
 			state.len() - 1
 		};
-		state[at]
-			.downcast_mut()
-			.expect("the state found is a T")
+		state[at].downcast_mut().expect("the state found is a T")
 	}
 
 	/// Whether a native view has the keyboard ([`NativeSlot::keyboard`]):
@@ -260,9 +258,9 @@ impl Document {
 }
 
 impl<A: 'static> Ui<A> {
-	/// Delivers what element `node`'s native view reported: [`EventKind::Native`]
-	/// with `payload` ([`Event::native`]) runs at `node` and bubbles. Returns
-	/// whether a handler ran.
+	/// Delivers what element `node`'s native view reported:
+	/// [`EventKind::Native`] with `payload` ([`Event::native`]) runs at `node`
+	/// and bubbles. Returns whether a handler ran.
 	pub fn native_event(
 		app: &mut A,
 		ui_of: fn(&mut A) -> &mut Self,
@@ -311,7 +309,10 @@ mod tests {
 		doc.native_slot_or_embed(page, || Box::new(Pane));
 		doc.native_slot_or_embed(page, || unreachable!("it has one"));
 		assert_eq!(doc.native_slots().len(), 1);
-		assert!(doc.native_slot(page).is_some_and(|s| s.view.downcast_ref::<Pane>().is_some()));
+		assert!(
+			doc.native_slot(page)
+				.is_some_and(|s| s.view.downcast_ref::<Pane>().is_some())
+		);
 		doc.remove(page);
 		assert!(doc.native_slots().is_empty());
 	}

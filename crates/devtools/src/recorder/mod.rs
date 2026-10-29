@@ -493,10 +493,9 @@ fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> S
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{EventKind, InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, Tag};
-
-	use super::{Request as R, Status};
 	use stencil_window::Driver as _;
 
+	use super::{Request as R, Status};
 	use crate::{Request, testing::Pair};
 
 	/// A pair whose app has a button `#save` (with a click handler) holding

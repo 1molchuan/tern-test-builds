@@ -27,8 +27,8 @@
 //! - Lowercase tags are `stencil_ui::Tag` variants (`h1` → `Tag::H1`);
 //!   uppercase (or path) tags are `stencil_ui::Component`s built with `Default`
 //!   plus one setter per attribute (`is-open={x}` → `.is_open(x)`), whose
-//!   markup children mount into `Handle::slot`; `<i:name/>` is the
-//!   `Icon::Name` component of whichever `Icon` set the caller has in scope.
+//!   markup children mount into `Handle::slot`; `<i:name/>` is the `Icon::Name`
+//!   component of whichever `Icon` set the caller has in scope.
 //! - `class`, `class:name={bool}`, `style`, and `on:event={handler}` apply to
 //!   the node (a component's `Handle::root`); other element attributes become
 //!   `set_attr` calls.

@@ -20,8 +20,8 @@ use std::borrow::Cow;
 use stencil_board::Board;
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
-use stencil_textbuf::{ChangeSet, Rope, Side};
 use stencil_system::FileFilter;
+use stencil_textbuf::{ChangeSet, Rope, Side};
 
 use super::{BoardView, Phase};
 use crate::{

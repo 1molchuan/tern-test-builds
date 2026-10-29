@@ -153,7 +153,8 @@ fn is_rtl(c: char) -> bool {
 		| 0x06e5..=0x06e6
 		| 0x06ee..=0x06ef => true,
 		0x06fa..=0x06ff => true,
-		// Syriac, Arabic Supplement, Thaana, NKo, Samaritan, Mandaic, Arabic Extended.
+		// Syriac, Arabic Supplement, Thaana, NKo, Samaritan, Mandaic, Arabic
+		// Extended.
 		0x0700..=0x070d | 0x0710 | 0x0712..=0x072f | 0x074d..=0x07a5 | 0x07b1 => true,
 		0x07c0..=0x07ea | 0x07f4..=0x07f5 | 0x07fa | 0x0800..=0x0815 | 0x081a | 0x0824 | 0x0828 => {
 			true

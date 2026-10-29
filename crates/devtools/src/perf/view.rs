@@ -29,7 +29,7 @@ use crate::{
 	FrameStats,
 	link::{Request as Top, Tab},
 	rows::Rows,
-	view::{Front, Effect, Hosts},
+	view::{Effect, Front, Hosts},
 };
 
 /// Height of a frames-table row, in px.

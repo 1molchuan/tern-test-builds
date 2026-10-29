@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_platform::{
-	Action, App, Decorations, Event, FrameTime, Host, Image, Menu, PointerButton, Role, Size, Submenu,
-	SubmenuKind, Tray, WindowOptions,
+	Action, App, Decorations, Event, FrameTime, Host, Image, Menu, PointerButton, Role, Size,
+	Submenu, SubmenuKind, Tray, WindowOptions,
 };
 
 /// Counts frames, logs everything the host delivers and keeps the menu

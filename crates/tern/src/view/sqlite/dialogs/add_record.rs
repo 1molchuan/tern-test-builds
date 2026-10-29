@@ -28,11 +28,11 @@ use stencil_db::sqlite::{
 	schema::{Affinity, Relation},
 };
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem, Side, ToastLevel};
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, NodeId, PointerButton, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::Grammar;
-use stencil_system::{DialogResult, MessageBox, MessageKind};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

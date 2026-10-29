@@ -30,8 +30,8 @@ use stencil_notebook::{
 	},
 	python::Interpreter,
 };
-use stencil_ui::{Event, NodeId};
 use stencil_system::{FileFilter, MessageBox, MessageKind};
+use stencil_ui::{Event, NodeId};
 use web_time::Instant;
 
 use super::{

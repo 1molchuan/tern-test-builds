@@ -12,13 +12,13 @@
 //! document and scroll into view, a switch of source or a Clear starts it
 //! over.
 
-use stencil_db::sqlite::{
-	conn::{Entry, Source},
-	ops::Engine,
-};
 use stencil_code::{
 	CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, MenuContext, WrapMode,
 	keys::Chord as CodeChord,
+};
+use stencil_db::sqlite::{
+	conn::{Entry, Source},
+	ops::Engine,
 };
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle};
 use stencil_tern_icons::Icon;

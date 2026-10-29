@@ -109,8 +109,8 @@ mod wrap;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use smallvec::SmallVec;
-use stencil_icons::Icon;
 use stencil_highlight::{Exact, Grammar, Lines, Run, Tracker};
+use stencil_icons::Icon;
 use stencil_kit::caret::{self, CursorStyle};
 use stencil_textbuf::{
 	ChangeSet, EditKind, Rope, Selection, Selections, Transaction,

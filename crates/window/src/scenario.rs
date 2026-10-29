@@ -2009,5 +2009,4 @@ mod tests {
 		assert!(line("record start a fps").starts_with("record: expected number for fps"));
 		assert!(line("record start a loop 1").starts_with("record: unknown option \"loop\""));
 	}
-
 }

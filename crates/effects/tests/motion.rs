@@ -141,8 +141,7 @@ fn repeated_seek_uses_retained_state_not_accumulated_time() {
 	doc.flush();
 	// CSS numbers are f32; compare against those exact authored parameters,
 	// not the nearby f64 defaults.
-	let tuning =
-		FollowParams::new(f64::from(3.0_f32), f64::from(0.85_f32), f64::from(-0.2_f32));
+	let tuning = FollowParams::new(f64::from(3.0_f32), f64::from(0.85_f32), f64::from(-0.2_f32));
 	for ms in [150.0, 50.0, 150.0] {
 		doc.seek_animations(ms);
 		doc.flush();

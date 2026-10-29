@@ -67,9 +67,7 @@ pub fn detect() -> bool {
 			.as_deref()
 			.is_some_and(|kind| kind == "wayland")
 		|| (session_type.as_deref().is_none_or(|kind| kind != "x11")
-			&& stencil_sys::user::runtime_dir()
-				.join("wayland-0")
-				.exists())
+			&& stencil_sys::user::runtime_dir().join("wayland-0").exists())
 }
 
 /// The one display a portal session offers (the host picks the monitor in

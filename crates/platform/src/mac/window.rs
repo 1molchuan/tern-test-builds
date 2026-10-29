@@ -18,16 +18,16 @@ use objc2::{
 	rc::Retained,
 	runtime::{Bool, ProtocolObject},
 };
+#[cfg(feature = "tray")]
+use objc2_app_kit::NSMenu;
 use objc2_app_kit::{
 	NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSAutoresizingMaskOptions,
-	NSBackingStoreType, NSButton, NSColor, NSFloatingWindowLevel, NSPanel, NSResponder,
-	NSScreen, NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+	NSBackingStoreType, NSButton, NSColor, NSFloatingWindowLevel, NSPanel, NSResponder, NSScreen,
+	NSStatusWindowLevel, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
 	NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
 	NSWindowDelegate, NSWindowOcclusionState, NSWindowStyleMask, NSWindowTabbingMode,
 	NSWindowTitleVisibility,
 };
-#[cfg(feature = "tray")]
-use objc2_app_kit::NSMenu;
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
 	NSString, NSURL, NSUserDefaults, ns_string,

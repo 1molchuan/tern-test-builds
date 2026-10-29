@@ -318,7 +318,8 @@ mod tests {
 			(small.width, small.height, small.luma.as_slice(), small.rgba.len()),
 			(1, 1, &[1][..], 4)
 		);
-		let full = CameraConfig { crop: Crop::Full, max_side: 2, luma: true, rgba: false };
+		let full =
+			CameraConfig { crop: Crop::Full, max_side: 2, luma: true, rgba: false };
 		let halved = frame(&picture(&y), 0, &full);
 		assert_eq!((halved.width, halved.height), (2, 1));
 		assert_eq!(halved.luma, [0, 2]);

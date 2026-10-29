@@ -33,12 +33,12 @@ use cssparser::{serialize_identifier, serialize_string};
 use stencil_color::Rgba;
 
 use crate::{
-	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound,
-	ContentItem, CssWide, DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily,
-	GenericFamily, GridLine, Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient,
-	MediaQuery, Nth, Position, Property, PseudoClass, PseudoElement, RadialGradient, RadialShape,
-	RadialSize, RepeatStyle, Selector, Shadow, StepPosition, Syntax, TextFit,
-	TimingFunction, TrackSize, TransformFn, TransitionTarget, Value,
+	AttrOp, AttrSelector, BgRepeat, BgSize, ColorStop, Combinator, Compound, ContentItem, CssWide,
+	DeclValue, Declaration, FilterFn, FitMode, FitTarget, FontFamily, GenericFamily, GridLine,
+	Image, InsetRect, Keyword, Length, LinearDirection, LinearGradient, MediaQuery, Nth, Position,
+	Property, PseudoClass, PseudoElement, RadialGradient, RadialShape, RadialSize, RepeatStyle,
+	Selector, Shadow, StepPosition, Syntax, TextFit, TimingFunction, TrackSize, TransformFn,
+	TransitionTarget, Value,
 };
 
 // ---------------------------------------------------------------------------

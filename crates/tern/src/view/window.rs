@@ -17,11 +17,11 @@ use stencil_platform::{
 };
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Rect};
+use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_termview::Keyboard;
 use stencil_thread::Wake;
 use stencil_ui::{InputEvent, Modifiers, Ui};
 use stencil_webview::{WebCalls, WebReport};
-use stencil_system::{Call, HasSystem, System, SystemEvent};
 use stencil_window::{Doc, GpuPolicy, Menus, RenderOptions};
 
 use super::{

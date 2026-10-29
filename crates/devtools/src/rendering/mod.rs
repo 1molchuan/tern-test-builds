@@ -7,12 +7,12 @@
 //! in the top-right corner, and emulated media features
 //! ([`Driver::emulate`](stencil_window::Driver::emulate)).
 //!
-//! Flashes come from the document's [`WorkTrace`](stencil_ui::WorkTrace), which the domain turns
-//! on while a flashing option is on (and off again unless something else
-//! had it on). A flash is drawn over the deepest changed elements only —
-//! an edit restyles its ancestor chain too, which would otherwise cover
-//! the window — and fades out over [`FLASH_MS`]. Everything is drawn as
-//! overlay marks; [`detach`] removes them and restores the media.
+//! Flashes come from the document's [`WorkTrace`](stencil_ui::WorkTrace), which
+//! the domain turns on while a flashing option is on (and off again unless
+//! something else had it on). A flash is drawn over the deepest changed
+//! elements only — an edit restyles its ancestor chain too, which would
+//! otherwise cover the window — and fades out over [`FLASH_MS`]. Everything is
+//! drawn as overlay marks; [`detach`] removes them and restores the media.
 
 pub mod view;
 
@@ -456,10 +456,9 @@ pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::Tag;
-
-	use super::{Flag, Request};
 	use stencil_window::{Driver as _, Emulation};
 
+	use super::{Flag, Request};
 	use crate::{FrameStats, Request as Top, testing::Pair};
 
 	/// Marks drawn in the inspected document's overlay (nothing else draws
@@ -529,8 +528,7 @@ mod tests {
 	#[test]
 	fn emulated_media_reaches_the_target_and_detach_restores_it() {
 		let mut p = Pair::default();
-		let media =
-			Emulation { dark: Some(true), reduce_motion: Some(true), ..Emulation::default() };
+		let media = Emulation { dark: Some(true), reduce_motion: Some(true), ..Emulation::default() };
 		p.send(Top::Rendering(Request::Emulate(media)));
 		p.send(Top::Rendering(Request::Set(Flag::LayoutFlashing, true)));
 		p.settle();

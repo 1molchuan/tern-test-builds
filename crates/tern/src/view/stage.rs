@@ -1193,10 +1193,10 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	// Its own retained fragment: output in one pane re-records that pane
 	// alone, and previews draw its recordings. Retained tabs need no
 	// descendant style work until they are shown.
-	ui.set_retention(
-		r.root,
-		Retention { recording: Recording::Fragment, styling: Styling::Deferred },
-	);
+	ui.set_retention(r.root, Retention {
+		recording: Recording::Fragment,
+		styling:   Styling::Deferred,
+	});
 	// The grid (or page, or file) first: the card and the veil stack over
 	// it.
 	let body = if let Some(page) = page {

@@ -37,12 +37,12 @@ use stencil_kit::{
 	ToastLevel, form,
 	grid::{Cell, CellKind, EditMode, Grid, GridCtx, GridEvent, GridModel, Header},
 };
+use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::OnOff;
-use stencil_system::{DialogResult, FileFilter, OpenDialog, Pick};
-use stencil_window::grammar::Grammar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

@@ -993,7 +993,9 @@ impl Document {
 		let start = end - atom.len();
 		let at = input.atoms.partition_point(|a| a.range.end <= start);
 		let highlight = HighlightName::new(highlight);
-		input.atoms.insert(at, InputAtom { range: start..end, highlight });
+		input
+			.atoms
+			.insert(at, InputAtom { range: start..end, highlight });
 	}
 
 	/// The atoms of text field `node` ([`Self::insert_input_atom`]), in

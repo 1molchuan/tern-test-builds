@@ -1063,8 +1063,8 @@ fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
 		.stdin(Stdio::null())
 		.stdout(output)
 		.stderr(stderr);
-	let mut child = stencil_sys::process::spawn_detached(&mut command)
-		.map_err(|e| format!("{program}: {e}"))?;
+	let mut child =
+		stencil_sys::process::spawn_detached(&mut command).map_err(|e| format!("{program}: {e}"))?;
 	tracing::info!(pid = child.id(), "remote service started detached");
 	let deadline = Instant::now() + DETACHED_GRACE;
 	while Instant::now() < deadline {

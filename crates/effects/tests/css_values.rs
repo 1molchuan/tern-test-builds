@@ -3,8 +3,15 @@
 //! properties and functions.
 
 use stencil_effects::{
-	field::ColorField, lens::AnalyticLens, matrix::ColorMatrix, mesh::MeshGradient,
-	perimeter::PerimeterGradient, props, ripple::Ripple, shape, shape::ShapeUnion,
+	field::ColorField,
+	lens::AnalyticLens,
+	matrix::ColorMatrix,
+	mesh::MeshGradient,
+	perimeter::PerimeterGradient,
+	props,
+	ripple::Ripple,
+	shape,
+	shape::ShapeUnion,
 	warp::{Dissolve, SnapshotWarp},
 };
 use stencil_ui::css::{
@@ -178,7 +185,14 @@ fn variables_and_calc_preserve_reference_geometry() {
 		.collect::<Vec<_>>()
 		.join(",");
 	let many = value(shape::property(), &format!("shape-union(4px,{shapes})"));
-	assert_eq!(many.native::<ShapeUnion>().expect("a shape union").shapes.len(), 12);
+	assert_eq!(
+		many
+			.native::<ShapeUnion>()
+			.expect("a shape union")
+			.shapes
+			.len(),
+		12
+	);
 }
 
 #[test]

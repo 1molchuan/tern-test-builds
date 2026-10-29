@@ -94,7 +94,8 @@ fn lens(args: &[Value]) -> Option<&AnalyticLens> {
 
 /// Whether the lens refracts or blurs anything.
 fn active(_: &ComputedStyle, args: &[Value]) -> bool {
-	lens(args).is_some_and(|lens| lens.strength.iter().any(|s| !s.is_zero()) || !lens.pre_blur.is_zero())
+	lens(args)
+		.is_some_and(|lens| lens.strength.iter().any(|s| !s.is_zero()) || !lens.pre_blur.is_zero())
 }
 
 /// `bounds` grown by the farthest displacement and the pre-blur's reach.

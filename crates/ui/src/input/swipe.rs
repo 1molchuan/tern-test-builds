@@ -459,7 +459,9 @@ pub(super) fn discrete<A: 'static>(
 		doc.input.fingers = Fingers::Idle;
 		return true;
 	}
-	if !doc.host.finger_swipes || doc.input.two_fingers || matches!(doc.input.fingers, Fingers::Scrolled)
+	if !doc.host.finger_swipes
+		|| doc.input.two_fingers
+		|| matches!(doc.input.fingers, Fingers::Scrolled)
 	{
 		return false;
 	}

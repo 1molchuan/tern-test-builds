@@ -2,9 +2,9 @@
 //!
 //! Each side that has something to show opens in a
 //! [`MediaView`](stencil_editor::MediaView), the media viewer file blocks use:
-//! its bytes are classified by content ([`stencil_editor::sniff`]) and drawn as what
-//! they are (PNG, JPEG, GIF, WebP, animations and SVG at any zoom, 3D models,
-//! PDF, video and audio; LFS objects resolved from the store where the
+//! its bytes are classified by content ([`stencil_editor::sniff`]) and drawn as
+//! what they are (PNG, JPEG, GIF, WebP, animations and SVG at any zoom, 3D
+//! models, PDF, video and audio; LFS objects resolved from the store where the
 //! repository is). Empty sides, text beside media, files over the size
 //! guard and LFS objects that are not fetched show as cards; a worktree PDF,
 //! video or audio file over the guard on this machine still plays from its

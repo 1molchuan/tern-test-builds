@@ -817,7 +817,8 @@ impl Inner {
 			.collect::<Vec<_>>()
 			.join(",");
 		let routed = format!(
-			// The id as text: call ids pass 2^53, past JavaScript's exact integers.
+			// The id as text: call ids pass 2^53, past JavaScript's exact
+			// integers.
 			"[[{path_json}],{{\"id\":\"{call}\",\"body\":{},\"args\":{},\"world\":\"{world_name}\"}}]",
 			json_string(&body),
 			json_string(args),

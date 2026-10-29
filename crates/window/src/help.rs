@@ -463,8 +463,8 @@ mod tests {
 	impl App for Bare {
 		type World = crate::scenario::NoWorld<Self>;
 
-		const NAME: &'static str = "bare";
 		const ID: &'static str = "com.example.bare";
+		const NAME: &'static str = "bare";
 
 		fn window() -> stencil_platform::WindowOptions {
 			stencil_platform::WindowOptions::default()

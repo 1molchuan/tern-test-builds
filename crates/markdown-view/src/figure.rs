@@ -12,8 +12,9 @@
 //! SVG does not parse shows as an `svg` code block. A mapped render (an
 //! editor) shows every SVG fence as the code block it edits as.
 
-use super::*;
 use stencil_diagram_view::figure::{self, Fence};
+
+use super::*;
 
 impl<A: HasUi> Builder<'_, A> {
 	/// Draws SVG fence `source` (`closed` once its fence ended), the source

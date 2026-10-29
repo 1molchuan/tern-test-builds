@@ -392,14 +392,14 @@ pub use menu::Tray;
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist};
-pub use stencil_input::{
-	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
-	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
-};
 #[cfg(feature = "share")]
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]
 pub use sound::Sound;
+pub use stencil_input::{
+	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
+	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
+};
 #[cfg(feature = "notifications")]
 pub use system::Notification;
 pub use system::{

@@ -70,6 +70,11 @@ use wayland_client::{
 		wl_touch::WlTouch,
 	},
 };
+#[cfg(feature = "webview")]
+use wayland_protocols::wp::{
+	alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
+	linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+};
 use wayland_protocols::{
 	ext::background_effect::v1::client::ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1,
 	wp::{
@@ -105,11 +110,6 @@ use wayland_protocols::{
 	},
 };
 use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::ZwlrLayerShellV1;
-#[cfg(feature = "webview")]
-use wayland_protocols::wp::{
-	alpha_modifier::v1::client::wp_alpha_modifier_v1::WpAlphaModifierV1,
-	linux_dmabuf::zv1::client::zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-};
 
 use self::{cursor::Cursors, data::Data, dispatch::State};
 use super::{
@@ -272,33 +272,33 @@ impl Conn {
 	) -> Result<Self, String> {
 		let required = |what: &str, err| format!("the compositor lacks {what}: {err}");
 		let globals = Globals {
-			compositor:        list
+			compositor: list
 				.bind(&qh, 4..=6, ())
 				.map_err(|err| required("wl_compositor", err))?,
-			subcompositor:     list.bind(&qh, 1..=1, ()).ok(),
-			wm_base:           list
+			subcompositor: list.bind(&qh, 1..=1, ()).ok(),
+			wm_base: list
 				.bind(&qh, 2..=6, ())
 				.map_err(|err| required("xdg_wm_base", err))?,
-			shm:               list.bind(&qh, 1..=1, ()).ok(),
-			seat:              list.bind(&qh, 5..=9, ()).ok(),
-			data:              list.bind(&qh, 3..=3, ()).ok(),
-			primary:           list.bind(&qh, 1..=1, ()).ok(),
-			decorations:       list.bind(&qh, 1..=1, ()).ok(),
-			fractional:        list.bind(&qh, 1..=1, ()).ok(),
-			viewporter:        list.bind(&qh, 1..=1, ()).ok(),
-			cursor_shape:      list.bind(&qh, 1..=1, ()).ok(),
-			text_input:        list.bind(&qh, 1..=1, ()).ok(),
-			idle_inhibit:      list.bind(&qh, 1..=1, ()).ok(),
-			activation:        list.bind(&qh, 1..=1, ()).ok(),
-			gestures:          list.bind(&qh, 1..=1, ()).ok(),
-			bell:              list.bind(&qh, 1..=1, ()).ok(),
-			icons:             list.bind(&qh, 1..=1, ()).ok(),
+			shm: list.bind(&qh, 1..=1, ()).ok(),
+			seat: list.bind(&qh, 5..=9, ()).ok(),
+			data: list.bind(&qh, 3..=3, ()).ok(),
+			primary: list.bind(&qh, 1..=1, ()).ok(),
+			decorations: list.bind(&qh, 1..=1, ()).ok(),
+			fractional: list.bind(&qh, 1..=1, ()).ok(),
+			viewporter: list.bind(&qh, 1..=1, ()).ok(),
+			cursor_shape: list.bind(&qh, 1..=1, ()).ok(),
+			text_input: list.bind(&qh, 1..=1, ()).ok(),
+			idle_inhibit: list.bind(&qh, 1..=1, ()).ok(),
+			activation: list.bind(&qh, 1..=1, ()).ok(),
+			gestures: list.bind(&qh, 1..=1, ()).ok(),
+			bell: list.bind(&qh, 1..=1, ()).ok(),
+			icons: list.bind(&qh, 1..=1, ()).ok(),
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),
 			#[cfg(feature = "webview")]
-			dmabuf:            list.bind(&qh, 3..=3, ()).ok(),
+			dmabuf: list.bind(&qh, 3..=3, ()).ok(),
 			#[cfg(feature = "webview")]
-			alpha_modifier:    list.bind(&qh, 1..=1, ()).ok(),
-			layer_shell:       list.bind(&qh, 1..=4, ()).ok(),
+			alpha_modifier: list.bind(&qh, 1..=1, ()).ok(),
+			layer_shell: list.bind(&qh, 1..=4, ()).ok(),
 		};
 		let cursors = Cursors::new(&connection, globals.shm.clone());
 		let wl = Self {

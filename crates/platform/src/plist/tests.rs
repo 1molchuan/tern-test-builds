@@ -185,10 +185,10 @@ fn the_apps_mac_policy_and_own_keys_are_declared() {
 	let app = AppIdentity {
 		bundle: crate::BundleConfig {
 			mac: crate::MacBundle {
-				min_version:                      "14.0",
-				web_content_arbitrary_loads:      true,
+				min_version: "14.0",
+				web_content_arbitrary_loads: true,
 				one_time_codes_need_content_type: true,
-				plist:                            &[
+				plist: &[
 					("LSUIElement", PlistValue::Bool(true)),
 					("ExampleLevel", PlistValue::Integer(3)),
 					("ExampleNames", PlistValue::Array(&[PlistValue::String("a & b")])),

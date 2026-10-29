@@ -35,10 +35,10 @@ pub mod net;
 pub mod open_files;
 pub mod path;
 pub mod process;
-#[cfg(unix)]
-pub mod signal;
 #[cfg(windows)]
 pub mod sid;
+#[cfg(unix)]
+pub mod signal;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 pub mod strict;
 pub mod trash;

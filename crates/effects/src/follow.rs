@@ -77,11 +77,7 @@ fn parse_follow(input: &mut Parser<'_>) -> PResult<Value> {
 		if frequency == 0.0 {
 			return invalid("follow frequency must be positive");
 		}
-		Ok(Follow {
-			frequency,
-			damping: grammar::nonnegative(i)?,
-			response: css_grammar::number(i)?,
-		})
+		Ok(Follow { frequency, damping: grammar::nonnegative(i)?, response: css_grammar::number(i)? })
 	})?;
 	Ok(Value::Native(NativeValue::new(follow)))
 }
@@ -169,7 +165,10 @@ pub(crate) fn register() {
 		animatable:   true,
 		invalidation: Invalidation::Composite,
 	});
-	if PROPERTIES.set(Properties { follow, target, squash }).is_err() {
+	if PROPERTIES
+		.set(Properties { follow, target, squash })
+		.is_err()
+	{
 		unreachable!("`install` registers once");
 	}
 	let id = register_extension(ExtensionDesc {
@@ -308,8 +307,7 @@ impl Extension {
 							n.anim()
 								.sample_seek(&n.style().base, now, sample_ms, samples);
 							let target = sample_target(samples);
-							let velocity =
-								std::array::from_fn(|axis| (target[axis] - previous[axis]) / h);
+							let velocity = std::array::from_fn(|axis| (target[axis] - previous[axis]) / h);
 							entry.state.advance(target, velocity, h);
 							previous = target;
 						}
@@ -317,13 +315,12 @@ impl Extension {
 						entry.state.advance(target, [0.0; 2], seconds);
 					}
 				} else {
-					let velocity = if (animated_target.is_some() || entry.animated_target.is_some())
-						&& dt > 0.0
-					{
-						std::array::from_fn(|axis| (target[axis] - entry.target[axis]) / dt)
-					} else {
-						[0.0; 2]
-					};
+					let velocity =
+						if (animated_target.is_some() || entry.animated_target.is_some()) && dt > 0.0 {
+							std::array::from_fn(|axis| (target[axis] - entry.target[axis]) / dt)
+						} else {
+							[0.0; 2]
+						};
 					entry.state.advance(target, velocity, dt);
 				}
 			}
@@ -362,7 +359,12 @@ impl Extension {
 
 impl ElementExtension for Extension {
 	/// Called from style finalization; never forces layout.
-	fn style_changed(&mut self, doc: &mut Document, node: NodeId, style: &ComputedStyle) -> Interest {
+	fn style_changed(
+		&mut self,
+		doc: &mut Document,
+		node: NodeId,
+		style: &ComputedStyle,
+	) -> Interest {
 		let Some(params) = params(style) else {
 			self.remove(node);
 			return Interest::Ignore;

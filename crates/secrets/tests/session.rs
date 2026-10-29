@@ -28,8 +28,8 @@ impl Doc for Keeper {}
 impl App for Keeper {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "keeper";
 	const ID: &'static str = "com.example.keeper";
+	const NAME: &'static str = "keeper";
 
 	fn window() -> platform::WindowOptions {
 		platform::WindowOptions::default()
@@ -64,7 +64,11 @@ fn headless_secrets_stay_in_memory_per_boot() {
 		.open("keep", PathBuf::new(), viewport, false, "")
 		.expect("boots");
 	session.control("click .keep").0.expect("keeps a secret");
-	let accounts = session.control("secrets").0.expect("secrets").expect("json");
+	let accounts = session
+		.control("secrets")
+		.0
+		.expect("secrets")
+		.expect("json");
 	assert_eq!(accounts, json!(["token"]), "account names only");
 	let secrets = session.app().secrets.clone();
 	assert_eq!(secrets.get("token"), Ok(Some(b"s3cret".to_vec())));
@@ -80,7 +84,11 @@ fn headless_secrets_stay_in_memory_per_boot() {
 		.open("again", PathBuf::new(), viewport, false, "")
 		.expect("boots again");
 	assert_eq!(session.app().secrets.get("left"), Ok(None), "every boot starts empty");
-	let accounts = session.control("secrets").0.expect("secrets").expect("json");
+	let accounts = session
+		.control("secrets")
+		.0
+		.expect("secrets")
+		.expect("json");
 	assert_eq!(accounts, json!([]));
 	assert_eq!(
 		session.control("secrets token").0,

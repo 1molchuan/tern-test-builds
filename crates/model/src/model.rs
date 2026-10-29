@@ -23,7 +23,6 @@ use std::{
 
 use glam::{Mat3, Mat4, Vec3};
 use stencil_color::{Rgba, Rgba8};
-
 use stencil_gfx::{ImageData, ImageFormat};
 
 /// Source of [`Model::id`]s, unique per process.

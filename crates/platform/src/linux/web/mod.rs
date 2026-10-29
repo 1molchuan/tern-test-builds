@@ -99,14 +99,14 @@ use super::{
 	shared::{Shared, Touch},
 	window::Win,
 };
-#[cfg(feature = "webview-drive")]
-use crate::{WebAnswer, WebCall};
 use crate::{
 	ClipboardData, Cursor, EditCommand, Event, Point, PointerButton, Rect, WebInspector, WebNav,
 	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
 };
+#[cfg(feature = "webview-drive")]
+use crate::{WebAnswer, WebCall};
 
 /// GTK's default double-click time and distance.
 const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };

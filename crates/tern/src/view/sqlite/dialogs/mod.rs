@@ -32,16 +32,16 @@ use stencil_db::sqlite::{
 	ops::{Dest, Op, Reply, Ticket},
 };
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
+use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, NodeId, Ui,
 	css::{Length, Property as P},
 	ui,
 };
+use stencil_window::grammar::{self, Arg, Grammar};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
-use stencil_window::grammar::{self, Arg, Grammar};
 
 use super::{AreaAsk, SqliteView};
 use crate::{

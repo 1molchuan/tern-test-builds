@@ -21,9 +21,9 @@ pub const COMMANDS: CommandSet = CommandSet::new("webview", &[
 	Form::text(
 		"webview",
 		"SEL EVENT...",
-		"what the element's web view reports, as a page would: title|url|failed|new-window|\
-		 inspector-page|inspector-unavailable|media-blocked \"TEXT\", loading P, history BACK \
-		 FORWARD, focus on|off or security-key",
+		"what the element's web view reports, as a page would: \
+		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
+		 loading P, history BACK FORWARD, focus on|off or security-key",
 	),
 	Form::text(
 		"webcall",
@@ -118,7 +118,8 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 /// What follows the command word of `line`, trimmed.
 fn rest(line: &str) -> &str {
 	let line = line.trim();
-	line.split_once(char::is_whitespace)
+	line
+		.split_once(char::is_whitespace)
 		.map_or("", |(_, rest)| rest.trim())
 }
 
@@ -312,7 +313,10 @@ mod tests {
 			error("webview .page history yes no"),
 			"webview history: expected true|false, got \"yes\""
 		);
-		assert_eq!(error("webview .page focus maybe"), "webview focus: expected on|off, got \"maybe\"");
+		assert_eq!(
+			error("webview .page focus maybe"),
+			"webview focus: expected on|off, got \"maybe\""
+		);
 	}
 
 	#[test]

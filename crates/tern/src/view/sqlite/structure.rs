@@ -42,14 +42,14 @@ use stencil_db::sqlite::{
 	schema::{Objects, Schema},
 };
 use stencil_kit::{MenuItem, ToastLevel};
+use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, DragData, DragOps, DropOp, Event, Key, NodeId, PointerButton, Ui, css::Length, ui,
 };
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_system::{MessageBox, MessageKind};
-use stencil_window::grammar::Grammar;
 
 use super::{Inbox, Reload, SqliteView, browse, dialogs, execute, tools};
 use crate::{

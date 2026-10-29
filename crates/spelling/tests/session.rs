@@ -41,8 +41,8 @@ impl Doc for Memo {
 impl App for Memo {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "memo";
 	const ID: &'static str = "com.example.memo";
+	const NAME: &'static str = "memo";
 
 	fn window() -> WindowOptions {
 		WindowOptions::default()
@@ -85,8 +85,7 @@ fn headless_dictionary_marks_words_and_the_menu_replaces_them() {
 
 	// Right-click the first word: its top-left is inside the border and
 	// padding (3 px) at the first line.
-	let [x, y] =
-		[area["rect"][0].as_f64().unwrap() + 8.0, area["rect"][1].as_f64().unwrap() + 8.0];
+	let [x, y] = [area["rect"][0].as_f64().unwrap() + 8.0, area["rect"][1].as_f64().unwrap() + 8.0];
 	run(&format!("click {x} {y} right"));
 	let popup = run("menus").expect("json")["popup"]["items"].clone();
 	let ids: Vec<&str> = popup

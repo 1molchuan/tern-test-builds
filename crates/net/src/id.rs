@@ -319,7 +319,9 @@ impl NodeKey {
 				};
 				// Private whatever the umask: the directory may be one an
 				// application keeps its sockets in.
-				stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
+				stencil_sys::fs::private_dirs()
+					.recursive(true)
+					.create(dir)?;
 				write_private(&key_path, &key.serialize_der())?;
 				let _ = std::fs::remove_file(&cert_path);
 				key

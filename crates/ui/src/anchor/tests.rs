@@ -318,7 +318,11 @@ fn item_decorations_do_not_move_a_held_line_when_the_window_unmounts() {
 	d.clear_children(list);
 	d.set_mounted_items(list, 0, &[]);
 	d.flush();
-	assert_eq!(d.scroll_anchor(root), Some(740.0), "the item's slot includes its preceding decoration");
+	assert_eq!(
+		d.scroll_anchor(root),
+		Some(740.0),
+		"the item's slot includes its preceding decoration"
+	);
 }
 
 #[test]

@@ -39,8 +39,8 @@
 //! retained [`gfx::Fragment`] recorded again only when something inside
 //! changed, short of what nested roots record alone (see `emit`); the paint
 //! order makes each one a stacking context in
-//! its own border-box space (like spatial CSS filters), so its part of the order
-//! is its layer's. Moving a root therefore replays one transform, not its
+//! its own border-box space (like spatial CSS filters), so its part of the
+//! order is its layer's. Moving a root therefore replays one transform, not its
 //! subtree's geometry, and keeps its recording; boxes inside it that move
 //! without a repaint (sticky ones against a scrollport outside) make it
 //! stale. A windowed root ([`Recording::Windowed`]) records
@@ -72,16 +72,16 @@ use std::{
 use rustc_hash::FxHashMap;
 use stencil_color::Rgba;
 
-pub(crate) use self::{
-	geometry::{has_transform, map_rect, to_parent, to_parent_content},
-	hit::shows_moves,
-};
 pub use self::{
 	background::stops as gradient_stops,
 	geometry::to_viewport,
 	hit::{Hits, client_rect, hit_test, hits, to_local},
 	masks::MaskCache,
 	scrollbar::GRAB as SCROLLBAR_REACH,
+};
+pub(crate) use self::{
+	geometry::{has_transform, map_rect, to_parent, to_parent_content},
+	hit::shows_moves,
 };
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
@@ -378,8 +378,8 @@ pub struct NodePaint {
 
 impl NodePaint {
 	/// Drops the caches of a node `content-visibility` skips (its shaped
-	/// and baked text, shape and filter textures): it paints nothing until revealed,
-	/// rebuilt then.
+	/// and baked text, shape and filter textures): it paints nothing until
+	/// revealed, rebuilt then.
 	pub(crate) fn shed(&mut self) {
 		self.native = RefCell::default();
 		self.inline = RefCell::default();

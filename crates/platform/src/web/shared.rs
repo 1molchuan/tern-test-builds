@@ -14,6 +14,8 @@ use web_sys::{
 	HtmlElement, HtmlTextAreaElement, MediaQueryList, Performance, ResizeObserver, Window,
 };
 
+#[cfg(feature = "notifications")]
+use super::notify::{self, Notifications};
 use super::{
 	a11y::{FocusMove, Mirror},
 	clipboard::Clipboard,
@@ -25,8 +27,6 @@ use super::{
 	system::{self, System},
 	webview::WebViews,
 };
-#[cfg(feature = "notifications")]
-use super::notify::{self, Notifications};
 use crate::{
 	App, Cursor, Event, FrameTime, Point, Rect, Size,
 	conventions::{Keymap, Press},
@@ -872,10 +872,7 @@ fn css_cursor(cursor: Cursor) -> Cow<'static, str> {
 		.replace('%', "%25")
 		.replace('#', "%23");
 	let hotspot = crate::rotate_cursor::HOTSPOT;
-	Cow::Owned(format!(
-		"url(\"data:image/svg+xml,{svg}\") {hotspot} {hotspot}, {}",
-		cursor.name()
-	))
+	Cow::Owned(format!("url(\"data:image/svg+xml,{svg}\") {hotspot} {hotspot}, {}", cursor.name()))
 }
 
 /// Focuses `element` without scrolling the page.

@@ -15,8 +15,8 @@
 //!
 //! A fence's state outlives the DOM rebuilt on each append: it is kept per
 //! markdown view root and fence position, like an SVG figure's
-//! ([`stencil_diagram_view::figure`]), and owns the [`ModelStage`] each rebuild mounts on its
-//! new element, so the camera stays where the user left it.
+//! ([`stencil_diagram_view::figure`]), and owns the [`ModelStage`] each rebuild
+//! mounts on its new element, so the camera stays where the user left it.
 //!
 //! - Streaming: a fence still being written parses ([`Input::Partial`]) and
 //!   builds its GPU model in a job of the user pool, at most one job in flight

@@ -66,8 +66,7 @@ pub fn stroke(key: &str, code: Option<&str>, text: Option<&str>) -> Result<Strok
 		.or_else(|| single(key).map(character))
 		.ok_or_else(|| format!("unknown key {key:?}"))?;
 	if let Some(code) = code {
-		stroke.code =
-			evdev_from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
+		stroke.code = evdev_from_dom(code).ok_or_else(|| format!("unknown key code {code:?}"))?;
 		if let Some(keypad) = keypad(code) {
 			stroke.sym = keypad;
 		}

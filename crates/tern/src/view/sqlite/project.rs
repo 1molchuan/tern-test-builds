@@ -22,8 +22,8 @@ use stencil_db::sqlite::{
 };
 use stencil_editor::Load;
 use stencil_kit::{MenuItem, ToastLevel};
-use stencil_tern_icons::Icon;
 use stencil_system::{FileFilter, MessageBox, MessageKind};
+use stencil_tern_icons::Icon;
 
 use super::{Reload, SqliteView, execute, structure, tools};
 use crate::{

@@ -258,8 +258,7 @@ fn main() -> ExitCode {
 #[cfg(not(target_arch = "wasm32"))]
 fn trace(command: Option<&str>) {
 	use stencil_trace::init;
-	let config =
-		|role: &'static str| stencil_tern::trace(stencil_trace::Config::new("Tern", role));
+	let config = |role: &'static str| stencil_tern::trace(stencil_trace::Config::new("Tern", role));
 	match command {
 		Some("daemon") => init(config("tern-daemon")),
 		// The servers print their operator's lines themselves.

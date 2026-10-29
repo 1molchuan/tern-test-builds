@@ -1,11 +1,11 @@
 //! [`ExternalView`]: PDFs, video and audio shown by the platform's own
 //! reader and players: the page area is a web view slot
-//! ([`stencil_webview::WebDocument::embed_web`]) pointed at the file's `file:` URL.
-//! macOS and iOS load it with `WebKit`'s `loadFileURL:allowingReadAccessToURL:`
-//! scoped to that one file (nothing beside it is readable to the page), and
-//! `WebView2` on Windows serves the file from a private origin that answers
-//! for that one file only; the engines' built-in PDF viewer and media
-//! controls do the rest.
+//! ([`stencil_webview::WebDocument::embed_web`]) pointed at the file's `file:`
+//! URL. macOS and iOS load it with `WebKit`'s
+//! `loadFileURL:allowingReadAccessToURL:` scoped to that one file (nothing
+//! beside it is readable to the page), and `WebView2` on Windows serves the
+//! file from a private origin that answers for that one file only; the engines'
+//! built-in PDF viewer and media controls do the rest.
 //!
 //! Where there is no web view (Linux reports a failure, the web client and
 //! headless runs have no local file to hand over) or the engine cannot open
@@ -14,12 +14,12 @@
 //!
 //! Policy stays with the app, as for browser blocks: a web view draws above
 //! everything, so the app hides [`ExternalView::page`] while its overlays
-//! cover it ([`stencil_webview::WebDocument::set_web_hidden`]) and says when the page
-//! takes keyboard focus ([`stencil_webview::WebDocument::web_focus`]). The page
-//! taking focus itself (a click into it, which the native view keeps from
-//! the document) activates the block ([`EditorHost::activate`]). Motion the
-//! native view cannot follow (a picture-in-picture morph) is stood in for by
-//! the window's stills.
+//! cover it ([`stencil_webview::WebDocument::set_web_hidden`]) and says when
+//! the page takes keyboard focus ([`stencil_webview::WebDocument::web_focus`]).
+//! The page taking focus itself (a click into it, which the native view keeps
+//! from the document) activates the block ([`EditorHost::activate`]). Motion
+//! the native view cannot follow (a picture-in-picture morph) is stood in for
+//! by the window's stills.
 
 use std::path::Path;
 

@@ -7,11 +7,11 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_platform::WebAnswer;
 #[cfg(target_os = "linux")]
 use stencil_platform::menu::Command;
 use stencil_platform::{Event, Host, WebViewEvent, WebViewId};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_platform::WebAnswer;
 use stencil_ui::{
 	Document, NodeId,
 	gfx::{ImageData, ImageFormat},
@@ -316,7 +316,9 @@ impl WebViews {
 				if self.reports.len() == WEB_REPORTS {
 					self.reports.pop_front();
 				}
-				self.reports.push_back((node, crate::call::page_json(&event)));
+				self
+					.reports
+					.push_back((node, crate::call::page_json(&event)));
 				WebReport::Page(event)
 			},
 			report => report,

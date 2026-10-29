@@ -294,9 +294,7 @@ impl Utf8Sink {
 
 /// Creates `dir` (only this user may enter it) when missing.
 fn create_dir(dir: &Path) -> io::Result<()> {
-	stencil_sys::fs::private_dirs()
-		.recursive(true)
-		.create(dir)
+	stencil_sys::fs::private_dirs().recursive(true).create(dir)
 }
 
 #[cfg(test)]

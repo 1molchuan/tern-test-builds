@@ -1,9 +1,9 @@
 //! Syntax highlighting for code views.
 //!
 //! Syntect grammars (bat's curated set of 220 through `two-face`, plus the
-//! `syntaxes/` this crate patches or writes itself, such as Rust, TypeScript, Astro,
-//! Gleam, LLVM IR, PTX and x86 and ARM64 assembly; one there overrides bat's
-//! of the same name) run on the Oniguruma regex engine, with every scope
+//! `syntaxes/` this crate patches or writes itself, such as Rust, TypeScript,
+//! Astro, Gleam, LLVM IR, PTX and x86 and ARM64 assembly; one there overrides
+//! bat's of the same name) run on the Oniguruma regex engine, with every scope
 //! folded into one of nineteen [`Token`] categories styled by the `.tk-*`
 //! classes of kit's `highlight.css` (loaded by `stencil_kit::install`).
 //! Oniguruma does not build for wasm32: there the engine is absent, [`fill`]
@@ -26,8 +26,8 @@
 //!   background thread at startup.
 //! - [`settle`] blocks until every job of this thread is done and
 //!   [`settle_trackers`] until every [`Tracker`]'s viewport is exact, so
-//!   offscreen captures show highlighted code; [`install`] registers both
-//!   with [`stencil_ui::settle`].
+//!   offscreen captures show highlighted code; [`install`] registers both with
+//!   [`stencil_ui::settle`].
 
 use std::sync::Once;
 

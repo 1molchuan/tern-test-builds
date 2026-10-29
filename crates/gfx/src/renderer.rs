@@ -782,7 +782,11 @@ impl Pipelines {
 		let filter_module = shader(
 			device,
 			"stencil filter",
-			concat!(include_str!("shaders/filter_common.wgsl"), "\n", include_str!("shaders/filter.wgsl")),
+			concat!(
+				include_str!("shaders/filter_common.wgsl"),
+				"\n",
+				include_str!("shaders/filter.wgsl")
+			),
 		);
 		let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
 			label: Some("stencil linear"),
@@ -815,7 +819,11 @@ impl Pipelines {
 	pub(crate) fn sync_custom(&mut self, device: &wgpu::Device) {
 		for (label, wgsl, spatial) in crate::custom::filters_from(self.filters.len()) {
 			let _span = tracing::debug_span!("custom_filter", label).entered();
-			let head = if spatial { SPATIAL_FILTER_SOURCE } else { FILTER_SOURCE };
+			let head = if spatial {
+				SPATIAL_FILTER_SOURCE
+			} else {
+				FILTER_SOURCE
+			};
 			let module = shader(
 				device,
 				label,

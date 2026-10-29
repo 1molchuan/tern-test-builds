@@ -143,8 +143,7 @@ const fn io(what: &'static str) -> impl FnOnce(io::Error) -> Error {
 /// Runs `args` as a session in its tab's VM, made (or remade) first.
 pub(super) fn run(args: Args) -> Result<ExitCode, Error> {
 	let path = std::env::var_os("PATH").unwrap_or_default();
-	let container =
-		stencil_sys::path::which("container", &path, None).ok_or(Error::NoContainer)?;
+	let container = stencil_sys::path::which("container", &path, None).ok_or(Error::NoContainer)?;
 	signal::catch(&CAUGHT).map_err(io("can't watch for signals"))?;
 	let home = stencil_sys::user::home().ok_or(Error::NoHome)?;
 	let state = super::state_dir(&args.name).ok_or(Error::NoCache)?;

@@ -61,8 +61,8 @@ use serde_json::{Value, json};
 use stencil_platform as platform;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, EventKind, HasUi, HostRequest, InputEvent, Modifiers, NodeId, Pointer,
-	PointerButton, Ui,
+	Document, EventKind, HasUi, HostRequest, InputEvent, Modifiers, NodeId, Pointer, PointerButton,
+	Ui,
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
@@ -912,7 +912,11 @@ impl<A: App> Session<A> {
 	/// extension's [`Extension::synced`](crate::Extension::synced) gets
 	/// them.
 	fn synced(&mut self, i: usize) -> Synced<'_> {
-		let doc = if i == 0 { Lent::new(&mut self.app) } else { self.companions[i - 1].lent() };
+		let doc = if i == 0 {
+			Lent::new(&mut self.app)
+		} else {
+			self.companions[i - 1].lent()
+		};
 		Synced {
 			host: None,
 			doc,
@@ -961,7 +965,11 @@ impl<A: App> Session<A> {
 			return;
 		};
 		self.opened.remove(at);
-		if let Some(p) = self.parked.iter().position(|(_, slot, _)| slot.name == name) {
+		if let Some(p) = self
+			.parked
+			.iter()
+			.position(|(_, slot, _)| slot.name == name)
+		{
 			let (_, mut slot, mut pane) = self.parked.remove(p);
 			release_images(pane.doc(), &mut slot.renderer);
 		} else if let Some(i) = self.slots.iter().position(|s| s.name == name) {
@@ -2140,8 +2148,8 @@ mod tests {
 	impl App for Notes {
 		type World = NoWorld<Self>;
 
-		const NAME: &'static str = "notes";
 		const ID: &'static str = "com.example.notes";
+		const NAME: &'static str = "notes";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2248,8 +2256,8 @@ mod tests {
 	impl App for Relay {
 		type World = NoWorld<Self>;
 
-		const NAME: &'static str = "relay";
 		const ID: &'static str = "com.example.relay";
+		const NAME: &'static str = "relay";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2343,8 +2351,8 @@ mod tests {
 	impl App for Board {
 		type World = NoWorld<Self>;
 
-		const NAME: &'static str = "board";
 		const ID: &'static str = "com.example.board";
+		const NAME: &'static str = "board";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2445,8 +2453,8 @@ mod tests {
 	impl App for Pad {
 		type World = NoWorld<Self>;
 
-		const NAME: &'static str = "pad";
 		const ID: &'static str = "com.example.pad";
+		const NAME: &'static str = "pad";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2580,9 +2588,12 @@ mod tests {
 	impl Doc for Panel {}
 
 	/// The `probe` words.
-	const PROBE: crate::commands::CommandSet = crate::commands::CommandSet::new("probe", &[
-		Form::text("probe", "open|close|grab|served", "a test extension"),
-	]);
+	const PROBE: crate::commands::CommandSet =
+		crate::commands::CommandSet::new("probe", &[Form::text(
+			"probe",
+			"open|close|grab|served",
+			"a test extension",
+		)]);
 
 	/// A test extension: `probe open` and `probe close` open and close the
 	/// companion `probe`, `probe grab` takes the next press from the
@@ -2644,8 +2655,8 @@ mod tests {
 	impl App for Lab {
 		type World = LabWorld;
 
-		const NAME: &'static str = "lab";
 		const ID: &'static str = "com.example.lab";
+		const NAME: &'static str = "lab";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2726,7 +2737,10 @@ mod tests {
 		assert_eq!(session.control("resize-pane left").0, Ok(None));
 		assert_eq!(session.control("resize-pane right").0, Ok(None));
 		assert_eq!(session.app.resized, [Side::Left, Side::Right]);
-		let error = session.control("resize-pane up").0.expect_err("no such side");
+		let error = session
+			.control("resize-pane up")
+			.0
+			.expect_err("no such side");
 		assert!(error.contains("resize-pane"), "the world's own error: {error}");
 		assert_eq!(session.control("resize 320 200").0, Ok(None));
 		assert_eq!(session.slots[0].viewport.width, 320.0);

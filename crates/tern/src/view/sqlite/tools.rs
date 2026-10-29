@@ -25,12 +25,12 @@ use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem, TextField,
 	ToastLevel, form,
 };
+use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, ui};
+use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
-use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{AreaAsk, Reload, SqliteView, execute, project, structure};
 use crate::{

@@ -589,10 +589,7 @@ mod tests {
 			thread::sleep(REAP_POLL);
 		}
 		conn.shutdown();
-		assert!(
-			!stencil_sys::process::alive(pid),
-			"shutdown returned while the agent still ran"
-		);
+		assert!(!stencil_sys::process::alive(pid), "shutdown returned while the agent still ran");
 	}
 
 	#[test]

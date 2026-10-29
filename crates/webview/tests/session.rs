@@ -28,8 +28,8 @@ impl Doc for Page {}
 impl App for Page {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "page";
 	const ID: &'static str = "com.example.page";
+	const NAME: &'static str = "page";
 
 	fn window() -> stencil_window::WindowOptions {
 		stencil_window::WindowOptions::default()

@@ -74,7 +74,11 @@ fn registered_properties_cascade_inherit_and_transition() {
 	assert_eq!(computed(&doc, var, level), Value::Number(7.0));
 	// Undeclared registered values are shared like built-ins.
 	assert!(
-		doc.node(plain).style().computed.iter().any(|(p, v)| p == level && *v == Value::Number(0.0)),
+		doc.node(plain)
+			.style()
+			.computed
+			.iter()
+			.any(|(p, v)| p == level && *v == Value::Number(0.0)),
 		"iteration covers registered longhands"
 	);
 

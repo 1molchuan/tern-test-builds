@@ -41,9 +41,9 @@ use stencil_editor::{
 	SaveRequest, Status,
 };
 use stencil_kit::{MenuHandle, MenuItem};
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
 use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::Tern;
 pub use crate::session::file::{FileRef, Open, Where};
@@ -2755,9 +2755,7 @@ pub(super) fn read_content(app: &Tern, id: u64, caps: &super::read::Caps) -> ser
 			.and_then(stencil_editor::FileView::text_tab_width)
 			.map_or_else(
 				|| prefix.chars().count(),
-				|tab| {
-					stencil_code::cells::col_from(&prefix, (0, 0), prefix.len(), tab) as usize
-				},
+				|tab| stencil_code::cells::col_from(&prefix, (0, 0), prefix.len(), tab) as usize,
 			);
 		value["caret"] = json!({ "line": line + 1, "col": col + 1 });
 		value["selections"] = json!(count);
@@ -3488,7 +3486,11 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				stencil_editor::context_command(app, id, what);
 				app.render();
 			});
-		if keys.is_empty() { row } else { row.sub(chord_label(keys)) }
+		if keys.is_empty() {
+			row
+		} else {
+			row.sub(chord_label(keys))
+		}
 	};
 	let (mut items, invoker) = match at {
 		MenuContext::More { invoker } => {
@@ -3520,7 +3522,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::Encoding { invoker } => {
 			(entry_items(id, encoding_entries(stored.map(|m| m.encoding))), *invoker)
 		},
-		MenuContext::LineEndings => (entry_items(id, line_ending_entries(stored.map(|m| m.eol))), None),
+		MenuContext::LineEndings => {
+			(entry_items(id, line_ending_entries(stored.map(|m| m.eol))), None)
+		},
 		MenuContext::Text { selection, target, read_only, block, diagram } => {
 			let mut items = Vec::new();
 			if *selection && !*read_only {
@@ -3548,10 +3552,14 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				} else {
 					("Open", Icon::Open)
 				};
-				items.push(MenuItem::new(label).lead(icon).on_click(move |app: &mut Tern| {
-					CodeHost::open(app, id, &target, Modifiers::default());
-					app.render();
-				}));
+				items.push(
+					MenuItem::new(label)
+						.lead(icon)
+						.on_click(move |app: &mut Tern| {
+							CodeHost::open(app, id, &target, Modifiers::default());
+							app.render();
+						}),
+				);
 			}
 			(items, None)
 		},
@@ -4654,10 +4662,8 @@ mod tests {
 		// `me` is this machine; any other name is a server.
 		let open = |url: &str| file_url_text(url, true, |server| server != "me");
 		let path = |p: &str| {
-			let url = stencil_sys::path::file_url_of(
-				p.as_bytes(),
-				stencil_sys::path::PathStyle::Windows,
-			)?;
+			let url =
+				stencil_sys::path::file_url_of(p.as_bytes(), stencil_sys::path::PathStyle::Windows)?;
 			open(&url).map(|(path, ..)| path)
 		};
 		let memo = "C:/Users/山田/メモ #1.txt";

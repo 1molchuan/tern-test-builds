@@ -62,8 +62,8 @@ use std::{
 };
 
 use stencil_diagram_view::figure;
-use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_markdown::{Block, Definitions, Options};
+use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Kind, Node};
 use stencil_termview::pathlink::{self, Found};
 use stencil_ui::{

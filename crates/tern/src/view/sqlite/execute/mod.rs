@@ -29,13 +29,13 @@ mod run;
 mod script;
 mod tabs;
 
-use stencil_db::sqlite::run::Scope;
 use stencil_code::{CodeMut, MenuContext, keys::Chord as CodeChord};
+use stencil_db::sqlite::run::Scope;
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
+use stencil_system::DialogResult;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::Transaction;
 use stencil_ui::{Component, Event, Key, KeyPress, NodeId, Ui, css::Length, ui};
-use stencil_system::DialogResult;
 
 pub use self::{
 	close::{guard_close, project_saved, project_unsaved},

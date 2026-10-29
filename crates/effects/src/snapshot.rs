@@ -21,8 +21,8 @@ use std::{
 use stencil_ui::{
 	Document, ElementExtension, ExtensionDesc, ExtensionId, NodeId, Ui,
 	css::{
-		self, Absolutize, Invalidation, Length, NativeValue, PResult, Parser, Property,
-		PropertyDesc, Syntax, Value,
+		self, Absolutize, Invalidation, Length, NativeValue, PResult, Parser, Property, PropertyDesc,
+		Syntax, Value,
 	},
 	gfx, register_extension,
 	snapshot::{Snapshot, SnapshotError, SnapshotStatus, WeakSnapshot},

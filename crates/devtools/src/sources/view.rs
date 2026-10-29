@@ -37,7 +37,7 @@ use super::{
 use crate::{
 	console,
 	link::{DrawerTab, Request as LinkRequest, Tab},
-	view::{Front, Effect, Hosts},
+	view::{Effect, Front, Hosts},
 };
 
 /// Typing pause before an edit applies to the inspected document.
@@ -120,7 +120,11 @@ pub struct Panel {
 impl Panel {
 	/// Mounts the panel into its host and the Changes drawer into its pane.
 	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
-		if !ui.sheets().iter().any(|s| s.name == stencil_code::SHEET.name) {
+		if !ui
+			.sheets()
+			.iter()
+			.any(|s| s.name == stencil_code::SHEET.name)
+		{
 			stencil_kit::add_sheets(ui, &[stencil_code::SHEET]);
 		}
 		let root = ui.create(Tag::Div);

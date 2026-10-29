@@ -33,13 +33,13 @@ use crate::Notification;
 use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
-#[cfg(feature = "webview")]
-use crate::{WebNav, WebViewId};
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
 	Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions,
 };
+#[cfg(feature = "webview")]
+use crate::{WebNav, WebViewId};
 
 /// Handle passed to every [`App`](crate::App) callback: the window and host
 /// services (frame scheduling, cursor, text input, clipboard, window

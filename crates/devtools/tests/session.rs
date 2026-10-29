@@ -35,8 +35,8 @@ impl Doc for Lab {}
 impl App for Lab {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "lab";
 	const ID: &'static str = "com.example.lab";
+	const NAME: &'static str = "lab";
 
 	fn window() -> WindowOptions {
 		WindowOptions::default()

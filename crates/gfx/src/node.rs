@@ -103,7 +103,8 @@ impl NodeUpload<'_> {
 			.entry(TypeId::of::<T>())
 			.or_insert_with(|| Box::new(T::default()));
 		let any: &mut dyn Any = &mut **state;
-		any.downcast_mut::<T>().expect("states are keyed by their type")
+		any.downcast_mut::<T>()
+			.expect("states are keyed by their type")
 	}
 }
 
@@ -230,11 +231,7 @@ impl Canvas {
 			render.used = frame;
 			return Some(render.image);
 		}
-		let image = match data
-			.renders
-			.iter_mut()
-			.find(|r| fits(r) && r.used < frame)
-		{
+		let image = match data.renders.iter_mut().find(|r| fits(r) && r.used < frame) {
 			Some(render) => {
 				render.version = version;
 				render.used = frame;

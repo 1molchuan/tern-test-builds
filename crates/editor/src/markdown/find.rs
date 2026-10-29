@@ -1,5 +1,5 @@
-//! Find in rendered Markdown: the find bar ([`stencil_code::find::FindBar`], the
-//! code view's, with its keys) searches the text the view draws, not the
+//! Find in rendered Markdown: the find bar ([`stencil_code::find::FindBar`],
+//! the code view's, with its keys) searches the text the view draws, not the
 //! Markdown. Hidden syntax (`**`, link targets, fences) never matches, a
 //! soft line break reads as the space it draws, each block is a line and an
 //! atom (image, math, HTML) one object character: the text assistive

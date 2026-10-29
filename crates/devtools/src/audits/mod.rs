@@ -603,10 +603,9 @@ fn matches_any(doc: &Document, text: &str, els: &[NodeId]) -> bool {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{Tag, color::Rgba};
-
-	use super::{Category, Request, Target, contrast_ratio};
 	use stencil_window::Driver as _;
 
+	use super::{Category, Request, Target, contrast_ratio};
 	use crate::{Request as Top, testing::Pair};
 
 	fn run(p: &mut Pair) -> Vec<Category> {

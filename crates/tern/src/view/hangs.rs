@@ -16,8 +16,8 @@ use std::{
 	sync::atomic::{AtomicBool, Ordering},
 };
 
-use stencil_ui::gfx::GpuInfo;
 use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
+use stencil_ui::gfx::GpuInfo;
 
 use super::{Tern, commands::Command};
 use crate::settings::Renderer;

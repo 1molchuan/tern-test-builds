@@ -10,7 +10,6 @@
 use std::{io, path::Path};
 
 use stencil_secrets::Secrets;
-
 use stencil_sshkey::{self as sshkey, PrivateKey};
 
 /// The secure-store account holding the key.

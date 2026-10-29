@@ -72,29 +72,29 @@ impl Default for BundleConfig {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MacBundle {
 	/// `LSMinimumSystemVersion` (`13.0`).
-	pub min_version:                      &'static str,
+	pub min_version: &'static str,
 	/// Whether App Transport Security lets web views load plain `http://`
 	/// from anywhere, as a browser does
 	/// (`NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent`); the
 	/// app's own `URLSession` connections keep its restrictions.
-	pub web_content_arbitrary_loads:      bool,
+	pub web_content_arbitrary_loads: bool,
 	/// Whether one-time-code `AutoFill` reaches only explicitly marked
 	/// code-entry fields
 	/// (`NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac`).
 	pub one_time_codes_need_content_type: bool,
 	/// Further `Info.plist` keys, written after the others; none may repeat
 	/// a key the bundle already declares.
-	pub plist:                            &'static [(&'static str, PlistValue)],
+	pub plist: &'static [(&'static str, PlistValue)],
 }
 
 impl MacBundle {
 	/// macOS 13, App Transport Security's and `AutoFill`'s defaults, no
 	/// further keys.
 	pub const DEFAULT: Self = Self {
-		min_version:                      "13.0",
-		web_content_arbitrary_loads:      false,
+		min_version: "13.0",
+		web_content_arbitrary_loads: false,
 		one_time_codes_need_content_type: false,
-		plist:                            &[],
+		plist: &[],
 	};
 }
 

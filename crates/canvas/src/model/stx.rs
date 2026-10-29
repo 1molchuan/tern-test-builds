@@ -521,7 +521,8 @@ impl<'a> Import<'a> {
 						_ => Easing::Pen,
 					},
 					nib: None,
-					// tldraw's `isClosed` draw strokes; its highlighter's never close.
+					// tldraw's `isClosed` draw strokes; its highlighter's never
+					// close.
 					closed: !highlight && flag(p, &["isClosed"]),
 					fill,
 					fill_style,

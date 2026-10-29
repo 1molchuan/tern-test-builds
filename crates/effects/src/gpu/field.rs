@@ -111,7 +111,8 @@ fn encode(record: &mut gfx::PaintRecord<'_>) -> gfx::PaintFill {
 		if !(x.is_finite() && y.is_finite() && r > 0.0 && r.is_finite()) {
 			continue;
 		}
-		let row = record.push(&[[x, y, r, 0.0], Rgba([a[3], a[4], a[5], a[6]]).clamp().premultiply().0]);
+		let row =
+			record.push(&[[x, y, r, 0.0], Rgba([a[3], a[4], a[5], a[6]]).clamp().premultiply().0]);
 		discs.push(gfx::BinDisc { center: [x, y], radius: r, row });
 	}
 	let Some(bins) = record.push_disc_bins(&discs, MAX_FIELD_ANCHORS) else {

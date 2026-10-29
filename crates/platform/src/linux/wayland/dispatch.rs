@@ -5,6 +5,8 @@
 
 use std::rc::Rc;
 
+#[cfg(feature = "webview")]
+use wayland_client::protocol::wl_buffer;
 use wayland_client::{
 	Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop,
 	globals::GlobalListContents,
@@ -24,6 +26,17 @@ use wayland_client::{
 		wl_subsurface::WlSubsurface,
 		wl_surface::{self, WlSurface},
 		wl_touch::{self, WlTouch},
+	},
+};
+#[cfg(feature = "webview")]
+use wayland_protocols::wp::{
+	alpha_modifier::v1::client::{
+		wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+		wp_alpha_modifier_v1::WpAlphaModifierV1,
+	},
+	linux_dmabuf::zv1::client::{
+		zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
+		zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 	},
 };
 use wayland_protocols::{
@@ -80,21 +93,13 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 	zwlr_layer_shell_v1::ZwlrLayerShellV1,
 	zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
-#[cfg(feature = "webview")]
-use wayland_client::protocol::wl_buffer;
-#[cfg(feature = "webview")]
-use wayland_protocols::wp::{
-	alpha_modifier::v1::client::{
-		wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
-		wp_alpha_modifier_v1::WpAlphaModifierV1,
-	},
-	linux_dmabuf::zv1::client::{
-		zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
-		zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
-	},
-};
 
 use super::{Conn, frame::StripOf};
+#[cfg(feature = "webview")]
+use crate::linux::{
+	shared::Touch,
+	web::{self, BufferData, WebFrame, WebSurface},
+};
 use crate::{
 	Point, ScrollPhase,
 	linux::{
@@ -103,11 +108,6 @@ use crate::{
 		web::engine::TouchPhase,
 		window::Win,
 	},
-};
-#[cfg(feature = "webview")]
-use crate::linux::{
-	shared::Touch,
-	web::{self, BufferData, WebFrame, WebSurface},
 };
 
 /// What the event queue dispatches to.

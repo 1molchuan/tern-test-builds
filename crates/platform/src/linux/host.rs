@@ -10,17 +10,17 @@ use super::{
 	shared::{Message, Waker},
 	window::Win,
 };
-use crate::{
-	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
-	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
-	Point, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions, menu,
-};
 #[cfg(feature = "notifications")]
 use crate::Notification;
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
+use crate::{
+	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
+	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
+	Point, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions, menu,
+};
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
 

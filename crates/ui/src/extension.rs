@@ -336,10 +336,7 @@ pub fn register_extension(desc: ExtensionDesc) -> ExtensionId {
 		!state.frozen,
 		"`register_extension` for `{name}` after the first Document: register extensions at boot"
 	);
-	assert!(
-		!state.added.iter().any(|d| d.name == name),
-		"extension `{name}` is already registered"
-	);
+	assert!(!state.added.iter().any(|d| d.name == name), "extension `{name}` is already registered");
 	assert!(
 		state.added.len() < MAX_EXTENSIONS,
 		"cannot register `{name}`: all {MAX_EXTENSIONS} extension ids are taken"
@@ -477,7 +474,10 @@ pub(crate) fn style_changed(doc: &mut Document, node: NodeId, style: &ComputedSt
 	for (i, entry) in extensions.table.iter().enumerate() {
 		if entry.groups != 0
 			&& style.departs(undeclared, entry.groups)
-			&& entry.properties.iter().any(|&p| style.get(p) != undeclared.get(p))
+			&& entry
+				.properties
+				.iter()
+				.any(|&p| style.get(p) != undeclared.get(p))
 		{
 			call |= 1 << i;
 		}
@@ -541,7 +541,10 @@ pub(crate) fn seek(doc: &mut Document, ms: f64) {
 
 /// Whether some extension needs a frame on every refresh.
 pub(crate) fn active(doc: &Document) -> bool {
-	doc.extensions.slots.iter().any(|extension| extension.active(doc))
+	doc.extensions
+		.slots
+		.iter()
+		.any(|extension| extension.active(doc))
 }
 
 /// Paints the content of the extensions in `set` for `cx.node`.

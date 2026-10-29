@@ -32,7 +32,11 @@ enum Target {
 /// (`alt+cmd+enter`; empty: none), running `run`.
 fn row(label: &str, icon: Icon, keys: &str, run: impl Fn(&mut Tern) + 'static) -> MenuItem<Tern> {
 	let row = MenuItem::new(label).lead(icon).on_click(run);
-	if keys.is_empty() { row } else { row.sub(chord_label(keys)) }
+	if keys.is_empty() {
+		row
+	} else {
+		row.sub(chord_label(keys))
+	}
 }
 
 /// Copy Path and Copy Relative Path (`Paths` for several entries).
@@ -225,7 +229,8 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 		"Pin This Folder"
 	};
 	let mut items = vec![
-		row("New File", Icon::FilePlus, "cmd+n", |app| ops::new_entry(app, false)).disabled(!has_root),
+		row("New File", Icon::FilePlus, "cmd+n", |app| ops::new_entry(app, false))
+			.disabled(!has_root),
 		row("New Folder", Icon::FolderPlus, "shift+cmd+n", |app| ops::new_entry(app, true))
 			.disabled(!has_root),
 		row("Paste", Command::Paste.icon(), "cmd+v", ops::paste).disabled(!can_paste(app)),

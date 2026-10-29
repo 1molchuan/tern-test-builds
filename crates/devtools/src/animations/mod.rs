@@ -655,10 +655,9 @@ fn round_to(x: f64, step: f64) -> f64 {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{NodeId, Tag};
-
-	use super::{Play, Request as Anim, Speed};
 	use stencil_window::{Driver as _, Timeline};
 
+	use super::{Play, Request as Anim, Speed};
 	use crate::{DrawerTab, Request, testing::Pair};
 
 	const SHEET: &str = ".a{opacity:0;transition:opacity 200ms linear}.a.on{opacity:1}

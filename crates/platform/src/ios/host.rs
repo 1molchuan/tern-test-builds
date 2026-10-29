@@ -27,6 +27,8 @@ use super::{
 };
 #[cfg(feature = "notifications")]
 use crate::Notification;
+#[cfg(any(feature = "share", feature = "webview"))]
+use crate::Rect;
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
@@ -36,8 +38,6 @@ use crate::{
 	KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, SaveDialog, Size, TextFieldFrame,
 	TextInput,
 };
-#[cfg(any(feature = "share", feature = "webview"))]
-use crate::Rect;
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
 

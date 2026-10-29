@@ -167,7 +167,11 @@ impl Look {
 			decorated: extensions != 0 || decorated(style),
 			outline,
 			rounded: rounded(style),
-			spill: if extensions != 0 { u32::MAX } else { spill(style) },
+			spill: if extensions != 0 {
+				u32::MAX
+			} else {
+				spill(style)
+			},
 		}
 	}
 

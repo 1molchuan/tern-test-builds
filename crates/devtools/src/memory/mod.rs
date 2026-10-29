@@ -406,10 +406,9 @@ fn short(text: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{EventKind, Tag};
-
-	use super::Request;
 	use stencil_window::Driver as _;
 
+	use super::Request;
 	use crate::{Request as Top, link::Highlight, testing::Pair};
 
 	#[test]
@@ -497,7 +496,6 @@ mod tests {
 	#[test]
 	fn gpu_canvases_are_named_by_their_elements() {
 		use stencil_ui::gfx::{CanvasMemory, FragmentId, FragmentMemory, Memory};
-
 		use stencil_window::GpuMemory;
 		let mut p = Pair::default();
 		let doc = p.target.document();

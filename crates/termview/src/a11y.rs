@@ -72,7 +72,9 @@ impl AccessibleContent for Text {
 			if r > 0 {
 				text.push('\n');
 			}
-			let col = caret.filter(|&(cr, _)| usize::from(cr) == r).map(|(_, c)| c);
+			let col = caret
+				.filter(|&(cr, _)| usize::from(cr) == r)
+				.map(|(_, c)| c);
 			let caret_at = line(row.runs.as_deref().unwrap_or_default(), col, &mut text);
 			chars += text[start..].chars().count() + 1;
 			if chars > MAX_ACCESSIBLE_TEXT {

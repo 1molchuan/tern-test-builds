@@ -62,9 +62,7 @@ pub fn install(config: Config<'_>) {
 		Some(Err(why)) => (None, Some(why)),
 		None => (None, None),
 	};
-	let log_filter = directives_set
-		.clone()
-		.unwrap_or_else(|| log_default(&ours));
+	let log_filter = directives_set.clone().unwrap_or_else(|| log_default(&ours));
 	let stderr_filter =
 		directives_set.unwrap_or_else(|| Targets::new().with_default(STDERR_DEFAULT));
 	let ring_filter = log_filter.clone();

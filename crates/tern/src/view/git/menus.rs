@@ -930,7 +930,8 @@ mod tests {
 				branch("feature/ui/here", None, false, true),
 				branch("feature/ui/linked", None, true, false),
 				branch("feature/uix", None, false, false),
-				// Remote `feature`'s `ui/c`: remote-tracking names carry the remote.
+				// Remote `feature`'s `ui/c`: remote-tracking names carry the
+				// remote.
 				branch("feature/ui/c", Some("feature"), false, false),
 			],
 			worktrees: vec![Worktree {

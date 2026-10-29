@@ -170,8 +170,8 @@ fn modifier_key(code: Code) -> Option<(Modifiers, &'static str, Code, Code, &'st
 /// A character (the layout's
 /// character, case-folded: [`Key::Char`]), a named key, or a physical key
 /// ([`Key::F`] for function keys, else [`Key::Other`] with its [`Code`]:
-/// the main block's `digit_1`, `key_a`, `bracket_left`, …). A modifier named alone
-/// (`cmd`, `shift`) is a tap of its key ([`Shortcut::tap`]): pressed and
+/// the main block's `digit_1`, `key_a`, `bracket_left`, …). A modifier named
+/// alone (`cmd`, `shift`) is a tap of its key ([`Shortcut::tap`]): pressed and
 /// released with nothing else, which keymaps put in sequences of taps
 /// (`cmd>cmd`, ⌘ twice).
 ///
@@ -445,7 +445,10 @@ fn snake(code: Code) -> impl Iterator<Item = char> {
 			c.is_ascii_uppercase() || (c.is_ascii_digit() && !p.is_ascii_digit())
 		});
 		prev = Some(c);
-		split.then_some('_').into_iter().chain([c.to_ascii_lowercase()])
+		split
+			.then_some('_')
+			.into_iter()
+			.chain([c.to_ascii_lowercase()])
 	})
 }
 
@@ -734,10 +737,7 @@ mod tests {
 			record(Key::Char('Е'), cs, Code::KeyT, Some('е')).as_deref(),
 			Some("ctrl+shift+t")
 		);
-		assert_eq!(
-			record(Key::Left, cs, Code::ArrowLeft, None).as_deref(),
-			Some("ctrl+shift+left")
-		);
+		assert_eq!(record(Key::Left, cs, Code::ArrowLeft, None).as_deref(), Some("ctrl+shift+left"));
 		// ⌘ held alone (MetaLeft) names no key; released alone it taps.
 		let meta = mods(false, false, false, true);
 		assert_eq!(record(Key::Other(Code::MetaLeft), meta, Code::MetaLeft, None), None);

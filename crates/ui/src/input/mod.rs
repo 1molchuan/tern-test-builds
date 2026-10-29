@@ -755,150 +755,150 @@ pub struct EditMenu {
 #[derive(Default)]
 pub struct InputState {
 	/// Cursor the host should show.
-	pub(crate) cursor:         Cursor,
+	pub(crate) cursor: Cursor,
 	/// The tooltip to draw now: shown once the pointer rested
 	/// [`TOOLTIP_DELAY_MS`] on an element with a `title` (see [`Tooltip`]).
-	pub(crate) tooltip:        Option<Tooltip>,
+	pub(crate) tooltip: Option<Tooltip>,
 	/// Rest timer, warm and dismissed state behind `tooltip`.
-	tip:                tooltip::TooltipTimer,
+	tip: tooltip::TooltipTimer,
 	/// Press, key, scroll, blur and drag dismissals of hover UI so far
 	/// ([`InputState::dismissals`]).
-	dismissals:         u64,
+	dismissals: u64,
 	/// Caret rect `[x, y, w, h]` in viewport CSS px of the focused text field
 	/// (for IME).
-	pub(crate) caret:          Option<[f32; 4]>,
+	pub(crate) caret: Option<[f32; 4]>,
 	/// The focused element.
-	pub(crate) focused:        Option<NodeId>,
+	pub(crate) focused: Option<NodeId>,
 	/// Current document text selection.
-	pub(crate) selection:      Option<Selection>,
+	pub(crate) selection: Option<Selection>,
 	/// The painted selection standing in for `selection`
 	/// ([`Document::claim_selection`]).
-	painted:            Option<Rc<dyn PaintedSelection>>,
+	painted: Option<Rc<dyn PaintedSelection>>,
 	/// Text for the host to put on the clipboard (set by copy/cut;
 	/// [`HostRequest::Clipboard`]).
-	pub(crate) copied:         Option<String>,
+	pub(crate) copied: Option<String>,
 	/// The HTML flavor of `copied`, set with it by a rich copy (rendered
 	/// Markdown, a table); the host takes both, and drops this one alone.
-	pub(crate) copied_html:    Option<String>,
+	pub(crate) copied_html: Option<String>,
 	/// A view's selected text for the system primary selection
 	/// ([`HostRequest::PrimarySelection`]).
-	pub(crate) primary:        Option<String>,
+	pub(crate) primary: Option<String>,
 	/// A middle-click paste request ([`HostRequest::PastePrimary`]).
-	pub(crate) paste_primary:  bool,
+	pub(crate) paste_primary: bool,
 	/// A view took typing ([`HostRequest::HidePointer`]).
-	pub(crate) hide_pointer:   bool,
+	pub(crate) hide_pointer: bool,
 	/// A finger or pen tapped (its press clicked; [`HostRequest::Tapped`]).
-	pub(crate) tapped:         Option<PointerType>,
+	pub(crate) tapped: Option<PointerType>,
 	/// The edit menu to show ([`Document::show_edit_menu`];
 	/// [`HostRequest::EditMenu`]).
-	pub(crate) edit_menu:      Option<EditMenu>,
+	pub(crate) edit_menu: Option<EditMenu>,
 	/// The text field whose edit menu was asked for last, until a press, key
 	/// or the next command: Select All from it shows the menu again
 	/// ([`assist::field_menu`]).
-	menu_field:         Option<NodeId>,
+	menu_field: Option<NodeId>,
 	/// The drag out of the window requested with [`Document::start_drag`],
 	/// until its `DragEnd`.
-	drag_out:           Option<DragOut>,
+	drag_out: Option<DragOut>,
 	/// The system drag over the document.
-	dropping:           Option<drag::Dropping>,
+	dropping: Option<drag::Dropping>,
 	/// Deepest hovered element.
-	hovered:            Option<NodeId>,
+	hovered: Option<NodeId>,
 	/// The generated `::before`/`::after` box of `hovered` under the pointer
 	/// (its own `cursor` applies).
-	hovered_pseudo:     Option<NodeId>,
+	hovered_pseudo: Option<NodeId>,
 	/// Elements with `:hover`, deepest first.
-	hover_chain:        Vec<NodeId>,
+	hover_chain: Vec<NodeId>,
 	/// Elements with `:active`, deepest first.
-	active_chain:       Vec<NodeId>,
+	active_chain: Vec<NodeId>,
 	/// Elements with `:focus-within`, deepest first.
-	focus_chain:        Vec<NodeId>,
+	focus_chain: Vec<NodeId>,
 	/// The pressed button, while down.
-	press:              Option<Press>,
+	press: Option<Press>,
 	/// The selection or scrollbar drag in progress, while the primary
 	/// button is down.
-	drag:               Option<Drag>,
+	drag: Option<Drag>,
 	/// Document time of the last selection drag autoscroll step, while the
 	/// pointer is past a scrollable edge ([`autoscroll`]).
-	autoscroll_at:      Option<f64>,
+	autoscroll_at: Option<f64>,
 	/// The scroll container whose overlay scrollbar the pointer is over or
 	/// drags ([`scrollbar`]).
-	bar:                Option<NodeId>,
+	bar: Option<NodeId>,
 	/// Last pointer position in the window.
-	pointer:            Option<[f32; 2]>,
+	pointer: Option<[f32; 2]>,
 	/// Nodes whose box or subtree moved or restyled (`false`), or whose
 	/// content scrolled or children changed (`true`), since hover was last
 	/// hit-tested ([`InputState::moved`], [`InputState::moved_inside`]).
-	moved:              Vec<(NodeId, bool)>,
+	moved: Vec<(NodeId, bool)>,
 	/// More nodes moved than `moved` keeps: anything under the pointer may
 	/// have.
-	moved_all:          bool,
+	moved_all: bool,
 	/// Scratch of [`crate::paint::shows_moves`].
-	moved_seen:         rustc_hash::FxHashSet<NodeId>,
+	moved_seen: rustc_hash::FxHashSet<NodeId>,
 	/// The last user focus change was a click (Blink `LastFocusType() ==
 	/// kMouse`).
-	last_focus_mouse:   bool,
+	last_focus_mouse: bool,
 	/// A key without Control/Option/Command went down since the last click
 	/// focus change (Blink `HadKeyboardEvent`).
 	had_keyboard_event: bool,
 	/// The window is not key (no caret blinking).
-	window_blurred:     bool,
+	window_blurred: bool,
 	/// A text field's caret moved or its value changed: bring it into view
 	/// after layout.
-	reveal:             bool,
+	reveal: bool,
 	/// Caret opacity last painted.
-	caret_alpha:        f32,
+	caret_alpha: f32,
 	/// Caret cycle shared by painting and scheduling.
-	caret_animation:    CaretAnimation,
+	caret_animation: CaretAnimation,
 	/// The key press an open IME composition kept from handlers
 	/// (`keys::down`), until the next input other than the IME's commit and
 	/// commands: handed to them if the IME passes it back as a command.
-	ime_key:            Option<KeyPress>,
+	ime_key: Option<KeyPress>,
 	/// The host's timestamp of the input being handled (document time ms),
 	/// until [`Ui::handle_input`] returns.
-	time:               Option<f64>,
+	time: Option<f64>,
 	/// The host's predicted samples of the pointer move being handled
 	/// ([`Document::set_predicted`]), until [`Ui::handle_input`] returns.
-	predicted:          Vec<PointerSample>,
+	predicted: Vec<PointerSample>,
 	/// Events raised by default actions and document calls, awaiting delivery.
-	pending:            VecDeque<Event>,
+	pending: VecDeque<Event>,
 	/// Recently scrolled boxes whose overlay scrollbars are fading.
-	scrolling:          SmallVec<[NodeId; 4]>,
+	scrolling: SmallVec<[NodeId; 4]>,
 	/// The box a trackpad scroll gesture latched onto.
-	latch:              Option<NodeId>,
+	latch: Option<NodeId>,
 	/// The element the Wheel events of the trackpad scroll gesture go to.
-	wheel_target:       Option<NodeId>,
+	wheel_target: Option<NodeId>,
 	/// The mouse-wheel transaction under way (see `scroll::wheel_target`).
-	wheel_ticks:        Option<scroll::Ticks>,
+	wheel_ticks: Option<scroll::Ticks>,
 	/// Document time (ms) of the last Wheel event: hover holds still while
 	/// the scroll goes on ([`HOVER_HOLD_MS`]).
-	wheel_at:           Option<f64>,
+	wheel_at: Option<f64>,
 	/// Running smooth scrolls.
-	smooth:             SmallVec<[smooth::Animation; 2]>,
+	smooth: SmallVec<[smooth::Animation; 2]>,
 	/// Critically damped discrete mouse-wheel glides.
-	wheels:             SmallVec<[wheel_smooth::Animation; 2]>,
+	wheels: SmallVec<[wheel_smooth::Animation; 2]>,
 	/// User scrolls of scroll-snap containers awaiting their end.
-	snaps:              SmallVec<[snap::Pending; 2]>,
+	snaps: SmallVec<[snap::Pending; 2]>,
 	/// Engine-driven momentum and overscroll springs of touch pans.
-	motions:            SmallVec<[momentum::Motion; 1]>,
+	motions: SmallVec<[momentum::Motion; 1]>,
 	/// Engine-driven momentum of trackpad scrolls.
-	kinetic:            kinetic::Kinetic,
+	kinetic: kinetic::Kinetic,
 	/// The elements holding the phased magnify and rotate gestures.
-	gestures:           gesture::Latches,
+	gestures: gesture::Latches,
 	/// The navigation swipe the trackpad scroll gesture may turn into.
-	swipe:              swipe::Track,
+	swipe: swipe::Track,
 	/// The navigation swipe three fingers on the trackpad are making.
-	fingers:            swipe::Fingers,
+	fingers: swipe::Fingers,
 	/// Two fingers scroll on the trackpad: a phased precise scroll gesture
 	/// moved and has not ended (three touches meanwhile are no swipe).
-	two_fingers:        bool,
+	two_fingers: bool,
 	/// Touch contacts and what they are doing.
-	touch:              touch::TouchState,
+	touch: touch::TouchState,
 	/// The selection's endpoints in tree order.
-	ordered:            Option<(TextPos, TextPos)>,
+	ordered: Option<(TextPos, TextPos)>,
 	/// The text caret is not painted (screenshots).
-	caret_hidden:       bool,
+	caret_hidden: bool,
 	/// The spelling checker and the fields awaiting a check.
-	spelling:           spelling::SpellState,
+	spelling: spelling::SpellState,
 }
 
 impl InputState {

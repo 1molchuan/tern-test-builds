@@ -103,7 +103,8 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 				["test" | "t" | "bench", ..] | ["nextest", "run" | "r", ..] => {
 					Some(collect("rust.test", test_view, ctx))
 				},
-				// `--prefix none|depth` drop the rails and the dependency-kind headers.
+				// `--prefix none|depth` drop the rails and the dependency-kind
+				// headers.
 				["tree", ..] if !matches!(cmd.value(&["--prefix"]), Some("none" | "depth")) => {
 					Some(collect("rust.tree", tree_view, ctx))
 				},

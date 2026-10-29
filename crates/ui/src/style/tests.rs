@@ -26,7 +26,8 @@ use crate::{
 /// Hidden descendants resolve during ordinary flushes.
 const EAGER: Retention = Retention::NONE;
 /// Hidden descendants keep their snapshots until shown.
-const DEFERRED: Retention = Retention { recording: Recording::Inline, styling: Styling::Deferred };
+const DEFERRED: Retention =
+	Retention { recording: Recording::Inline, styling: Styling::Deferred };
 
 /// A document with one author sheet (asserting it parses cleanly).
 fn doc_with(css: &str) -> Document {
@@ -236,11 +237,21 @@ fn text_fields_get_spelling_error_and_custom_highlight_styles() {
 
 	doc.add_class(plain, "red");
 	restyle(&mut doc);
-	let spelling = doc.node(plain).style.spelling_error.clone().expect("a ::spelling-error style");
+	let spelling = doc
+		.node(plain)
+		.style
+		.spelling_error
+		.clone()
+		.expect("a ::spelling-error style");
 	assert_eq!(rgba(spelling.color(Property::TextDecorationColor))[2], 3);
 	doc.add_sheet("other.css", "textarea::spelling-error{color:blue}");
 	restyle(&mut doc);
-	let spelling = doc.node(field).style.spelling_error.clone().expect("a ::spelling-error style");
+	let spelling = doc
+		.node(field)
+		.style
+		.spelling_error
+		.clone()
+		.expect("a ::spelling-error style");
 	assert_eq!(
 		spelling.color(Property::TextDecorationColor),
 		crate::input::spelling::MARK_COLOR,

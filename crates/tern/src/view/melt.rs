@@ -93,10 +93,10 @@ pub fn effect() -> Effect {
 pub fn filter() -> gfx::FilterKind {
 	static KIND: LazyLock<gfx::FilterKind> = LazyLock::new(|| {
 		gfx::register_filter(gfx::FilterDesc {
-			label:  "tern melt",
-			wgsl:   include_str!("melt.wgsl").into(),
-			margin: |_| 0.0,
-			passes: 1,
+			label:   "tern melt",
+			wgsl:    include_str!("melt.wgsl").into(),
+			margin:  |_| 0.0,
+			passes:  1,
 			spatial: None,
 		})
 	});

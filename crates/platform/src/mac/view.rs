@@ -50,13 +50,13 @@ use super::{
 	menu::{self, Built, Mode},
 	window,
 };
+#[cfg(feature = "tray")]
+use crate::Tray;
 use crate::{
 	App, Chrome, Cursor, Decorations, DragData, DragOps, DropOp, EditCommand, Event, FrameTime,
 	Image, Key, Menu, Point, Pointer, PointerButton, Rect, Size, drawables::MetalLayer,
 	input::utf16_to_byte,
 };
-#[cfg(feature = "tray")]
-use crate::Tray;
 
 /// `NSNotFound` (`NSIntegerMax`) as an `NSUInteger` range location.
 const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;

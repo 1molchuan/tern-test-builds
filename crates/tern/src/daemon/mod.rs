@@ -411,8 +411,8 @@ pub(crate) use server::carly_for_tests;
 pub use server::serve;
 #[cfg(not(target_arch = "wasm32"))]
 pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
-use stencil_sys::user::Env;
 use stencil_platform::Agent;
+use stencil_sys::user::Env;
 #[cfg(not(target_arch = "wasm32"))]
 pub use whoami::main as whoami;
 

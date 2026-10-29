@@ -375,7 +375,9 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
 	use stencil_sys::fs::{open_no_follow, private_files};
-	stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
+	stencil_sys::fs::private_dirs()
+		.recursive(true)
+		.create(dir)?;
 	let lock = open_no_follow(
 		&dir.join(format!(".{OFFERS}.lock")),
 		private_files()
@@ -547,7 +549,9 @@ pub(super) fn authorize(path: &Path, key: &PublicKey, today: &str) -> io::Result
 		return Ok(false);
 	}
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
+		stencil_sys::fs::private_dirs()
+			.recursive(true)
+			.create(dir)?;
 	}
 	let mut line = String::new();
 	if !existing.is_empty() && !existing.ends_with('\n') {

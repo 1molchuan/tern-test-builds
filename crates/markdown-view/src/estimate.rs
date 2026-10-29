@@ -51,7 +51,9 @@ pub(super) fn block_height<A: 'static>(block: &Block<'_>, streaming: bool) -> f3
 		Block::Code { text, .. } => code_height(text),
 		Block::Mermaid { source, .. } => code_height(source),
 		Block::Svg { source, .. } => {
-			CODE_HEAD + stencil_diagram_view::figure::root_size(source).map_or_default(|[_, h]| h) + 24.0
+			CODE_HEAD
+				+ stencil_diagram_view::figure::root_size(source).map_or_default(|[_, h]| h)
+				+ 24.0
 		},
 		Block::Model { lang, source, closed } => {
 			let fence = EmbedFence { index: None, lang, source, partial: streaming && !closed };

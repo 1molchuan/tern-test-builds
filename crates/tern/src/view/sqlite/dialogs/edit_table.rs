@@ -36,12 +36,12 @@ use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, Select, SelectHandle,
 	SelectOption, TextField, ToastLevel, form,
 };
+use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Tag, Ui, ui};
+use stencil_window::grammar::Grammar;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Arg, OnOff};
-use stencil_system::{DialogResult, MessageBox, MessageKind};
-use stencil_window::grammar::Grammar;
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::Words;

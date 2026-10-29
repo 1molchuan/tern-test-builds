@@ -361,10 +361,9 @@ fn actions(node: &Node) -> Vec<String> {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{Tag, a11y};
-
-	use super::Request;
 	use stencil_window::Driver as _;
 
+	use super::Request;
 	use crate::{Request as Top, SideTab, Tab, testing::Pair};
 
 	#[test]

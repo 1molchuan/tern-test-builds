@@ -893,7 +893,9 @@ fn write_all(path: &Path, rx: &Receiver<State>) {
 /// When the directory or the file cannot be written.
 pub(super) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 	if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
-		stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
+		stencil_sys::fs::private_dirs()
+			.recursive(true)
+			.create(dir)?;
 	}
 	let tmp = path.with_added_extension("tmp");
 	// A dead writer's leftover may have other permissions.

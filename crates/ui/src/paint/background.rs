@@ -111,10 +111,7 @@ fn geometry<'a>(
 				&g.stops[..],
 			))
 		},
-		Image::None
-		| Image::Url(_)
-		| Image::Registered { .. }
-		| Image::Paint { .. } => None,
+		Image::None | Image::Url(_) | Image::Registered { .. } | Image::Paint { .. } => None,
 	}
 }
 

@@ -687,8 +687,7 @@ impl Nvm {
 			v = format!("v{v}");
 		}
 		if v.starts_with('v') && v[1..].matches('.').count() >= 2 {
-			let node =
-				|dir: PathBuf| stencil_sys::path::executable(&dir.join(&v).join("bin/node"));
+			let node = |dir: PathBuf| stencil_sys::path::executable(&dir.join(&v).join("bin/node"));
 			if node(nvm_dir.join("versions/node")) || node(nvm_dir.to_path_buf()) {
 				return Some(v);
 			}

@@ -4,10 +4,9 @@ use stencil_ui::{
 	Document, HasUi, InputEvent, Key, Modifiers, NodeId, Physical, Tag, Ui,
 	css::{self, Property, Value},
 };
-
-use super::{BlockRef, INSPECTOR_SHEET, Request, Section, Status};
 use stencil_window::Driver as _;
 
+use super::{BlockRef, INSPECTOR_SHEET, Request, Section, Status};
 use crate::{Front, Request as Top, SideTab, testing::Pair};
 
 /// A pair inspecting `<body><div class="card">` under `css` (as

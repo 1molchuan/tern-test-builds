@@ -24,13 +24,13 @@
 //! `~/Library/Application Support/<app id>/previous-url-handlers`;
 //! unregistering gives the schemes back to them and removes the launcher.
 
-#[cfg(feature = "associations")]
-use std::{ffi::c_void, fs, io, path::Path};
 use std::{
 	cell::{Cell, RefCell},
 	path::PathBuf,
 	time::{Duration, Instant},
 };
+#[cfg(feature = "associations")]
+use std::{ffi::c_void, fs, io, path::Path};
 
 #[cfg(feature = "associations")]
 use block2::RcBlock;
@@ -51,9 +51,9 @@ use objc2_foundation::{
 #[cfg(feature = "associations")]
 use objc2_foundation::{NSError, NSHomeDirectory, NSRunLoop, NSString};
 
-use crate::{OPEN_FILE_FLAG, OPEN_URL_FLAG};
 #[cfg(feature = "associations")]
 use crate::{AppIdentity, Associations, FileType, HostError, plist::FOLDER_UTI};
+use crate::{OPEN_FILE_FLAG, OPEN_URL_FLAG};
 
 /// Version written into a launcher's `Info.plist`.
 #[cfg(feature = "associations")]

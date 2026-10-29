@@ -46,8 +46,7 @@ use std::any::Any;
 pub use call::{WebCalls, WebReport};
 pub use extension::WebViews;
 pub use slot::{
-	WebDocument, WebEvent, WebInspector, WebLayer, WebNav, WebProfile, WebRequests, WebSlot,
-	deliver,
+	WebDocument, WebEvent, WebInspector, WebLayer, WebNav, WebProfile, WebRequests, WebSlot, deliver,
 };
 use stencil_ui::NodeId;
 
@@ -82,7 +81,8 @@ impl<T: HasWebViews + 'static> Cast<T> {
 
 /// `doc` as a `T`'s [`HasWebViews`], when it is a `T`.
 fn cast<T: HasWebViews + 'static>(doc: &mut dyn Any) -> Option<&mut dyn HasWebViews> {
-	doc.downcast_mut::<T>().map(|doc| doc as &mut dyn HasWebViews)
+	doc.downcast_mut::<T>()
+		.map(|doc| doc as &mut dyn HasWebViews)
 }
 
 /// The entry a document of type `T` lists in its `Doc::SERVICES` so the

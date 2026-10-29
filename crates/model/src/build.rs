@@ -14,8 +14,8 @@ use stencil_mesh::{
 
 use crate::model::{
 	Model, ModelAlpha, ModelBackground, ModelChannel, ModelFog, ModelLight, ModelLightKind,
-	ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot, ModelState,
-	ModelVertex, ModelWrap, Topology,
+	ModelLighting, ModelMap, ModelMaterial, ModelPart, ModelPbr, ModelSlot, ModelState, ModelVertex,
+	ModelWrap, Topology,
 };
 
 /// Colors of undefined materials (a `usemtl` whose library is missing or

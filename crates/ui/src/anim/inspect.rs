@@ -8,12 +8,12 @@
 
 use rustc_hash::FxHashMap;
 
-#[cfg(feature = "inspect")]
-use super::{AnimPlayState, Timing};
 use super::{
 	AnimId,
 	effect::{Effect, Kind},
 };
+#[cfg(feature = "inspect")]
+use super::{AnimPlayState, Timing};
 #[cfg(feature = "inspect")]
 use crate::css::{Property, TimingFunction};
 use crate::{Document, NodeId};

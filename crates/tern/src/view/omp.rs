@@ -24,9 +24,9 @@ use stencil_kit::{
 	ToastLevel,
 	prefs::{actions, section as prefs_section},
 };
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, ui};
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, git::pathpick::tilde};
 use crate::omp::{Busy, Manager, OfferKind, Origin, Other, Report, Source, Theirs, Via};

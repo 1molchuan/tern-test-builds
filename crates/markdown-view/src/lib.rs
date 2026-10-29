@@ -84,10 +84,11 @@ mod embed;
 mod estimate;
 mod figure;
 
-pub use self::embed::{Embed, EmbedFence, register_embed};
-
 use stencil_color::Rgba8;
+use stencil_diagram_view::{DiagramFit, DiagramHandle, DiagramView};
+use stencil_highlight::{self as highlight, Grammar};
 use stencil_icons::{Icon, IconSet};
+use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, Inline, ListItem, Options, RunKind,
 	SourceMap, mermaid_kind,
@@ -99,9 +100,7 @@ use stencil_ui::{
 	gfx,
 };
 
-use stencil_diagram_view::{DiagramFit, DiagramHandle, DiagramView};
-use stencil_highlight::{self as highlight, Grammar};
-use stencil_kit::{Button, ButtonHandle, decorative_icon, lazy_box};
+pub use self::embed::{Embed, EmbedFence, register_embed};
 
 /// Registers the capture settlers of the content markdown draws: code
 /// highlighting ([`stencil_highlight::install`]) then diagrams and figures
@@ -600,8 +599,8 @@ impl<A: 'static> MarkdownView<A> {
 		self
 	}
 
-	/// Gives complete SVG, embed (3D) and mermaid figures a Source toggle and a Copy
-	/// button ([`Hooks::sources`]).
+	/// Gives complete SVG, embed (3D) and mermaid figures a Source toggle and a
+	/// Copy button ([`Hooks::sources`]).
 	#[must_use]
 	pub const fn sources(mut self, sources: bool) -> Self {
 		self.hooks.sources = sources;

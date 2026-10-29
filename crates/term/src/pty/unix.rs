@@ -78,8 +78,7 @@ impl Local {
 	) -> Result<Self, TermError> {
 		let io = |e: std::io::Error| TermError::Io(e.to_string());
 		let pid = libc::pid_t::try_from(pid).map_err(|e| TermError::Io(e.to_string()))?;
-		stencil_sys::fd::set_on_exec(&master, stencil_sys::fd::OnExec::Close)
-			.map_err(io)?;
+		stencil_sys::fd::set_on_exec(&master, stencil_sys::fd::OnExec::Close).map_err(io)?;
 		let local = Self::on(File::from(master), pid, status, queue, wake)?;
 		tracing::debug!(pid, "pty program adopted");
 		Ok(local)

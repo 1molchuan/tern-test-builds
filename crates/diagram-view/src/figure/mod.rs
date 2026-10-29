@@ -44,13 +44,13 @@ use std::{
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_diagram::Fonts;
+use stencil_theme_geist::font_files;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::Qos;
 use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
 use usvg::fontdb;
 
 pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
-use stencil_theme_geist::font_files;
 
 /// Least time between two drawings of a figure still being written, in ms.
 pub const STREAM_MS: f64 = 200.0;

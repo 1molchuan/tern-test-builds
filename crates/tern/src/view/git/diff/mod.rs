@@ -8,10 +8,10 @@
 //! - [`body`]: the virtualized rows (unified, split, or the provisional file
 //!   view of a diff still streaming in; the whole file is the read-only code
 //!   view, [`super::editor`]) with background syntax highlighting
-//!   ([`stencil_highlight::Job`]), intraline marks, find hits, line
-//!   picking, the unchanged lines folded into gap rows around the hunks (and
-//!   revealed on demand) and the load / binary / error states; [`model`] maps
-//!   visual rows to diff rows.
+//!   ([`stencil_highlight::Job`]), intraline marks, find hits, line picking,
+//!   the unchanged lines folded into gap rows around the hunks (and revealed on
+//!   demand) and the load / binary / error states; [`model`] maps visual rows
+//!   to diff rows.
 //! - [`media`]: old / new sides of media changes in two linked media viewers
 //!   (pictures, 3D models, PDF, video, audio) and the text, too-large and
 //!   missing-LFS cards.

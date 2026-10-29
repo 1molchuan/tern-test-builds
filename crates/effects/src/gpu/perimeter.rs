@@ -46,7 +46,8 @@ pub fn perimeter(perimeter: &Perimeter) -> gfx::Paint {
 	let r = &perimeter.radii;
 	let mut data = Vec::with_capacity(HEAD + perimeter.stops.len() * STOP);
 	data.extend_from_slice(&r4(&perimeter.rect));
-	data.extend_from_slice(&[r.tl[0], r.tl[1], r.tr[0], r.tr[1], r.br[0], r.br[1], r.bl[0], r.bl[1]]);
+	data
+		.extend_from_slice(&[r.tl[0], r.tl[1], r.tr[0], r.tr[1], r.br[0], r.br[1], r.bl[0], r.bl[1]]);
 	data.push(perimeter.phase);
 	for stop in &perimeter.stops {
 		data.push(stop.offset);

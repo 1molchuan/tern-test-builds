@@ -3,11 +3,11 @@
 //!
 //! A settler is a plain [`Settler`] function. Content crates whose components
 //! hand work to worker threads (code highlighting, diagram and figure
-//! drawings in `stencil-kit`, streamed models in `stencil-model`) register theirs once per
-//! process with [`register`], naming the [`Phase`] of the capture it belongs
-//! to. Called, a settler blocks until the work its component requested on the
-//! calling thread has landed, pulls it in and returns whether the document
-//! needs another update or paint to show it.
+//! drawings in `stencil-kit`, streamed models in `stencil-model`) register
+//! theirs once per process with [`register`], naming the [`Phase`] of the
+//! capture it belongs to. Called, a settler blocks until the work its component
+//! requested on the calling thread has landed, pulls it in and returns whether
+//! the document needs another update or paint to show it.
 //!
 //! Only headless capture runs settlers (`stencil-window`'s shots, recordings
 //! and serve loop, through [`settle`]); windows showing a document never do,

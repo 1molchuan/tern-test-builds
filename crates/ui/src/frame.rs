@@ -57,8 +57,8 @@ pub struct FlushTimes {
 }
 
 /// The elements behind [`FlushTimes`]' counts, recorded while
-/// [`Document::set_work_trace`] turned recording on (a diagnostic: which elements a change
-/// restyled and laid out). Anonymous text boxes are left out.
+/// [`Document::set_work_trace`] turned recording on (a diagnostic: which
+/// elements a change restyled and laid out). Anonymous text boxes are left out.
 #[cfg(feature = "inspect")]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorkTrace {

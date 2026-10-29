@@ -145,8 +145,7 @@ pub fn session(agent: &str, session: &str) -> Vec<u8> {
 /// OSC 7: the working directory as a `file://` URL, so Tern shows the
 /// folder and splits start there; nothing for a relative `dir`.
 pub fn place(dir: &Path) -> Vec<u8> {
-	stencil_sys::path::file_url(dir)
-		.map_or_default(|url| format!("\x1b]7;{url}\x07").into_bytes())
+	stencil_sys::path::file_url(dir).map_or_default(|url| format!("\x1b]7;{url}\x07").into_bytes())
 }
 
 /// OSC 52: `text` onto the system clipboard.

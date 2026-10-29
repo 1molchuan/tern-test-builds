@@ -14,9 +14,9 @@
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
+use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
 use stencil_webview::{WebDocument as _, WebProfile};
-use stencil_system::{DialogId, DialogResult, MessageBox, MessageKind};
 
 use super::{Tern, guard};
 use crate::{

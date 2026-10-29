@@ -327,8 +327,7 @@ pub fn filters_hash(filters: &[Filter], images: &FxHashMap<u64, ImageEntry>) -> 
 	let mut h = FxHasher::default();
 	filters.feed(&mut h);
 	for f in filters {
-		if let Filter::Displacement { map, .. } | Filter::Custom { aux: Some(map), .. } = f
-		{
+		if let Filter::Displacement { map, .. } | Filter::Custom { aux: Some(map), .. } = f {
 			h.write_u64(image_hash(images, *map));
 		}
 	}

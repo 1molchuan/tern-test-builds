@@ -59,10 +59,10 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 	let mut renderer = gfx::Renderer::new(&gpu);
 	assert_eq!(play(&mut app(false), Effect::Fade, &gpu, &mut renderer), Effect::Fade);
 	let kind = renderer.register_filter(&gpu, gfx::FilterDesc {
-		label:  "effect test copy",
-		wgsl:   COPY.into(),
-		margin: |_| 0.0,
-		passes: 1,
+		label:   "effect test copy",
+		wgsl:    COPY.into(),
+		margin:  |_| 0.0,
+		passes:  1,
 		spatial: None,
 	});
 	let wipe = Effect::Filter(FilterEffect {
@@ -75,4 +75,5 @@ fn effects_capture_before_the_change_and_fade_under_reduced_motion() {
 }
 
 /// A filter that leaves its input as it is.
-const COPY: &str = "fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }";
+const COPY: &str =
+	"fn filter_main(q: vec2i, pos: vec4f) -> vec4f { return textureLoad(src, q, 0); }";

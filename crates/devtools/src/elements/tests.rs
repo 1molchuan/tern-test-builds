@@ -1,8 +1,7 @@
 use stencil_ui::{ElementState, InputEvent, Modifiers, NodeId, Pointer, Tag};
-
-use super::{Copy, Request as R, Row, RowKind};
 use stencil_window::Driver as _;
 
+use super::{Copy, Request as R, Row, RowKind};
 use crate::{Request, testing::Pair};
 
 /// `body > main#app > (h1 "Conversation", ul.list > li.item × 2 "a" "b")`.

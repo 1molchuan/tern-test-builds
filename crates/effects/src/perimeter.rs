@@ -52,7 +52,8 @@ impl Native for PerimeterGradient {
 
 	fn absolutize(&mut self, cx: &mut dyn Absolutize) {
 		cx.length(&mut self.radius);
-		self.stops
+		self
+			.stops
 			.iter_mut()
 			.filter_map(|s| s.position.as_mut())
 			.for_each(|l| cx.length(l));

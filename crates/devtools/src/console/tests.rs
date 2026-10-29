@@ -1,10 +1,9 @@
 //! Console behavior through the real agent and front-end.
 
 use stencil_ui::{NodeId, Tag};
-
-use super::{Entry, Kind, Request, ValueKind};
 use stencil_window::Driver as _;
 
+use super::{Entry, Kind, Request, ValueKind};
 use crate::{Level, Request as R, Tab, testing::Pair};
 
 /// `body > div#app.card > ul > (li.a "one", li.b "two")`; returns `#app`

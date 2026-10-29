@@ -332,7 +332,11 @@ mod tests {
 
 	/// A key event: `key` with `mods`, down or up, maybe repeating.
 	fn press(key: Key, unshifted: Option<char>, mods: Modifiers, down: bool, repeat: bool) -> Event {
-		let code = if matches!(key, Key::F(_)) { Code::F12 } else { Code::Unidentified };
+		let code = if matches!(key, Key::F(_)) {
+			Code::F12
+		} else {
+			Code::Unidentified
+		};
 		Event::Key { key, code, unshifted, chars: String::new(), mods, repeat, down }
 	}
 

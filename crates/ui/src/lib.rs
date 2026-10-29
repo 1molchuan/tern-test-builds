@@ -119,11 +119,11 @@ pub use paint::{
 		register_paint_source,
 	},
 };
-pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use painter_animation::PainterTimeline;
 pub use retention::Retention;
 pub use stencil_color as color;
 pub use stencil_css as css;
+pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use stencil_gfx as gfx;
 pub use stencil_macros::ui;
 pub use stencil_text as text;

@@ -82,7 +82,8 @@ fn copy_figure(app: &mut Tern, source: &str, palette: &stencil_diagram_view::fig
 		.computed
 		.var_color("--page")
 		.map_or(stencil_ui::color::Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
-	let Some(raster) = stencil_diagram_view::figure::raster(source, palette, app.ui.scale.max(2.0), page)
+	let Some(raster) =
+		stencil_diagram_view::figure::raster(source, palette, app.ui.scale.max(2.0), page)
 	else {
 		return;
 	};

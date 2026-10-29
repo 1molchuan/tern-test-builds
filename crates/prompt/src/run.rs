@@ -137,8 +137,7 @@ pub(crate) fn run(
 fn kill(child: &mut Child) {
 	// The child leads its group (`process_group(0)`).
 	#[cfg(unix)]
-	let _ =
-		stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
+	let _ = stencil_sys::process::signal_group(child.id(), stencil_sys::process::Signal::Kill);
 	let _ = child.kill();
 	let _ = child.wait();
 }

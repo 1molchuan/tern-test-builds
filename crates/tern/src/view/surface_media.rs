@@ -22,8 +22,8 @@
 //! - without `rev`, the file's hub says what it is ([`file::stat`]); a PDF,
 //!   video or audio file on this machine shows from disk, one on another host
 //!   is streamed to a [`LocalCopy`] first; anything else up to
-//!   [`stencil_code::limits::FULL`] is read whole and classified by its
-//!   content ([`stencil_editor::sniff`]);
+//!   [`stencil_code::limits::FULL`] is read whole and classified by its content
+//!   ([`stencil_editor::sniff`]);
 //! - with `rev`, the repository holding the file's directory reads git object
 //!   `<rev>:<path in the repository>` where it runs
 //!   ([`RepoSession::read_blob`](stencil_git::repo::RepoSession::read_blob),

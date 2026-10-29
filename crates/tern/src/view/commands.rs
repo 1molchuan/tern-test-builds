@@ -1450,8 +1450,8 @@ impl Command {
 			Self::ConnectMobile => {
 				cfg!(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))
 			},
-			// A local tab with a pane in a git checkout, while no send runs (signed in for Stencil
-			// Cloud).
+			// A local tab with a pane in a git checkout, while no send runs
+			// (signed in for Stencil Cloud).
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			Self::SendToCloud => cfg!(cloud) && super::cloud::available(app),
 			#[cfg(any(target_arch = "wasm32", target_os = "ios", target_os = "android"))]

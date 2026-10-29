@@ -14,7 +14,6 @@ use stencil_thread::Wake;
 use stencil_ui::Document;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_ui::SpellChecker;
-use stencil_window::{Extension, Synced};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
 	Driver, Lent,
@@ -22,6 +21,7 @@ use stencil_window::{
 	grammar::{Form, Token},
 	scenario::Args,
 };
+use stencil_window::{Extension, Synced};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{dictionary::Dictionary, worker::Worker};
@@ -31,8 +31,8 @@ use crate::{dictionary::Dictionary, worker::Worker};
 const COMMANDS: CommandSet = CommandSet::new("spelling", &[Form::text(
 	"spelling",
 	"[WORD[=GUESS,…]…] | off",
-	"spell-check the target document's text fields against a dictionary in which exactly the \
-	 WORDs are misspelled (GUESSes: their suggestions; off: no spell checking)",
+	"spell-check the target document's text fields against a dictionary in which exactly the WORDs \
+	 are misspelled (GUESSes: their suggestions; off: no spell checking)",
 )]);
 
 /// Spell checking of every document a driver shows, as an extension the app

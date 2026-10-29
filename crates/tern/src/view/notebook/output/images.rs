@@ -31,13 +31,13 @@ use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{OnImage, Picture};
 use stencil_notebook::MimeBundle;
+use stencil_system::DialogId;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{
 	ImageKey, Ui,
 	gfx::{self, ImageData, ImageFormat},
 };
-use stencil_system::DialogId;
 
 use crate::{
 	session::hosts::{self, HostId},

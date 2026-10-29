@@ -429,7 +429,8 @@ fn kitty(f: &[Vec<u32>]) -> Option<Key> {
 			Some(Key::named(name).with_mods(mods))
 		},
 		57399..=57427 => keypad(code).map(|name| Key::named(name).with_mods(mods)),
-		// Unmapped functional keys, media keys and lone modifiers are not delivered.
+		// Unmapped functional keys, media keys and lone modifiers are not
+		// delivered.
 		57344..=63743 => None,
 		_ => {
 			let ch = char::from_u32(code)?;

@@ -414,7 +414,9 @@ fn lock_path(socket: &Path) -> PathBuf {
 /// When it cannot be created or is not safe.
 #[cfg(unix)]
 pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
-	stencil_sys::fs::private_dirs().recursive(true).create(dir)?;
+	stencil_sys::fs::private_dirs()
+		.recursive(true)
+		.create(dir)?;
 	let meta = std::fs::metadata(dir)?;
 	let me = stencil_sys::user::uid();
 	// `S_ISVTX`, which libc types `u16` on macOS and `u32` on Linux.

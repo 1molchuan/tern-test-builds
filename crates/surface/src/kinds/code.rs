@@ -10,8 +10,8 @@
 //! which dims its unmarked lines), `wrap` (soft-wrap instead of scrolling
 //! sideways), `preview` (`{lines:N}`: clamp to the first N drawn lines).
 //!
-//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches] > div.sf-code-head (file
-//! icon + dim directory + file name; hidden without `path`) +
+//! DOM: `div.sf-code[.numbers][.wrap][.clamped][.matches] > div.sf-code-head
+//! (file icon + dim directory + file name; hidden without `path`) +
 //! div.sf-code-body (scrolls sideways unless wrapping) > div.sf-code-lines >
 //! div.sf-ln[.mk][data-tone] > (span.sf-gut + span.sf-lt[> span.sf-elided])…,
 //! then button.sf-code-more[.open][.sf-hidden]`.

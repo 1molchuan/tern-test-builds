@@ -83,9 +83,9 @@ use stencil_db::sqlite::{
 	schema::Schema,
 };
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
+use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, Ui, css::Length, ui};
-use stencil_system::{DialogId, DialogResult, FileFilter, MessageBox, MessageKind};
 
 use super::{
 	Tern, guard,

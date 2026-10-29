@@ -18,12 +18,12 @@ pub struct Retention {
 }
 
 impl Retention {
-	/// Nothing retained: the subtree paints inline, hidden descendants
-	/// resolve eagerly.
-	pub const NONE: Self = Self { recording: Recording::Inline, styling: Styling::Eager };
 	/// The subtree paints into its own retained fragment
 	/// ([`Recording::Fragment`]).
 	pub const FRAGMENT: Self = Self { recording: Recording::Fragment, styling: Styling::Eager };
+	/// Nothing retained: the subtree paints inline, hidden descendants
+	/// resolve eagerly.
+	pub const NONE: Self = Self { recording: Recording::Inline, styling: Styling::Eager };
 	/// The subtree paints into a windowed fragment ([`Recording::Windowed`]).
 	pub const WINDOWED: Self = Self { recording: Recording::Windowed, styling: Styling::Eager };
 }
@@ -110,7 +110,10 @@ mod tests {
 	#[test]
 	fn retention_sets_recording_and_hidden_styling() {
 		let mut doc = Document::new();
-		assert!(doc.add_sheet("t.css", ".off{display:none}.leaf{width:var(--w)}").is_empty());
+		assert!(
+			doc.add_sheet("t.css", ".off{display:none}.leaf{width:var(--w)}")
+				.is_empty()
+		);
 		let body = doc.body();
 		let pane = doc.create(Tag::Div);
 		let leaf = doc.create(Tag::Div);
@@ -123,13 +126,16 @@ mod tests {
 		let width = |doc: &Document| doc.node(leaf).style.computed.get(Property::Width).clone();
 		let px = |v: f32| Value::Length(Length::Px(v));
 		let roots = |doc: &Document| -> Vec<_> {
-			doc.fragment_roots().into_iter().map(|(node, _, windowed)| (node, windowed)).collect()
+			doc.fragment_roots()
+				.into_iter()
+				.map(|(node, _, windowed)| (node, windowed))
+				.collect()
 		};
 		assert_eq!(width(&doc), px(10.0));
-		doc.set_retention(
-			pane,
-			Retention { recording: Recording::Fragment, styling: Styling::Deferred },
-		);
+		doc.set_retention(pane, Retention {
+			recording: Recording::Fragment,
+			styling:   Styling::Deferred,
+		});
 		assert_eq!(roots(&doc), [(pane, false)]);
 		doc.set_style(pane, "--w:20px");
 		doc.flush();

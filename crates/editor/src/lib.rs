@@ -15,9 +15,8 @@ pub use file::{
 };
 pub use hex::{ByteSource, DiskBytes, HexView};
 pub use host::{
-	ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut,
-	MenuEntry, SaveRequest, apply_edit, context_command, encoding_entries, file_code,
-	line_ending_entries,
+	ContextCommand, Crumb, EditorHost, EditorMut, FileAction, HexMut, ImageMut, MediaMut, MenuEntry,
+	SaveRequest, apply_edit, context_command, encoding_entries, file_code, line_ending_entries,
 };
 pub use media::{ImageFacts, ImageView, Media, MediaFacts, MediaView, ModelFacts, ModelView, Zoom};
 pub use sniff::{SNIFF_LEN, sniff};

@@ -133,7 +133,11 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	md.goto(ui, doc, text.len() - 400);
 	published(&mut app);
 	let (code, lines, focus) = window(&mut app);
-	assert!(code.chars().count() <= stencil_code::limits::A11Y_CHARS, "{} chars", code.chars().count());
+	assert!(
+		code.chars().count() <= stencil_code::limits::A11Y_CHARS,
+		"{} chars",
+		code.chars().count()
+	);
 	assert!(lines.len() > 20 && code.contains("line 1990"), "{} lines: {code}", lines.len());
 	assert!(!code.contains("line 1000 "), "only the lines on screen");
 	assert!(focus.is_some(), "the caret is in the window");

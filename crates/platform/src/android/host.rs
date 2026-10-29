@@ -18,18 +18,18 @@ use jni::{
 };
 
 use super::{State, now};
-use crate::{
-	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
-	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, SaveDialog,
-	Size, TextFieldFrame, TextInput,
-	menu::{self, Target},
-};
 #[cfg(feature = "notifications")]
 use crate::Notification;
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
 use crate::Tray;
+use crate::{
+	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
+	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, SaveDialog,
+	Size, TextFieldFrame, TextInput,
+	menu::{self, Target},
+};
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId};
 

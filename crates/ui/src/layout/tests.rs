@@ -1610,8 +1610,8 @@ fn a_measured_leaf_takes_the_height_its_column_width_gives_it() {
 		[width, 20.0 * (400.0 / width).ceil()]
 	}
 	let mut d = doc(
-		".col{display:flex;flex-direction:column;width:200px}.col.narrow{width:100px}.m{padding:10px}\
-		 .after{height:5px}",
+		".col{display:flex;flex-direction:column;width:200px}.col.narrow{width:100px}.m{padding:\
+		 10px}.after{height:5px}",
 	);
 	let body = d.body();
 	let col = el(&mut d, body, Tag::Div, "col");

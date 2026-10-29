@@ -51,9 +51,8 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_code::work;
-use stencil_icons::Icon;
 use stencil_highlight::{Fill, Grammar, Job, Token};
-use stencil_markdown_view::{Builder, Hooks, Picture};
+use stencil_icons::Icon;
 use stencil_markdown::{
 	edit::{
 		Attrs, Image, Node, NodeType,
@@ -61,6 +60,7 @@ use stencil_markdown::{
 	},
 	is_model_fence,
 };
+use stencil_markdown_view::{Builder, Hooks, Picture};
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
 

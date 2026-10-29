@@ -733,11 +733,7 @@ mod tests {
 		);
 		for input in [quote!(<i:log-in/>), quote!(<i:log-in></i:log-in>)] {
 			let expanded = expand(input).expect("dashed icon shorthand should expand");
-			assert!(
-				expanded
-					.to_string()
-					.contains("Icon :: LogIn")
-			);
+			assert!(expanded.to_string().contains("Icon :: LogIn"));
 		}
 	}
 

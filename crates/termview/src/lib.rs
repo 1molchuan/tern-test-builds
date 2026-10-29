@@ -106,8 +106,8 @@
 //! cursor, the scrollbar, the wheel) goes through the segmented layout;
 //! blocks always scroll by pixels, cells too when smooth scrolling is on.
 //! Inside a block the viewport's top is a line the engine anchors on what
-//! lies there ([`stencil_ui::Document::set_scroll_anchor`]: the box at it, or the
-//! item of the view's virtual list standing there), so content settling
+//! lies there ([`stencil_ui::Document::set_scroll_anchor`]: the box at it, or
+//! the item of the view's virtual list standing there), so content settling
 //! above it, a reflow or the view remounting its window never move what it
 //! shows, and at the end the view stays tail-locked above the dock. That
 //! hold is the reading position: only the user's scrolling moves it; a draw
@@ -2177,8 +2177,10 @@ impl Grid {
 				// Its text shrinks into the cell as the cells' glyphs do.
 				let (font, pixel) = (f32::from(m.font), 1.0 / ui.scale);
 				self.cursor_font = covered.filter(|_| sprite.is_none()).and_then(|ch| {
-					let style =
-						text::TextStyle { size: font, ..text_style(&ui.node(self.root).style().computed) };
+					let style = text::TextStyle {
+						size: font,
+						..text_style(&ui.node(self.root).style().computed)
+					};
 					let pitch = f32::from(caret.cols) * m.room();
 					paint::cell_fit(&mut ui.fonts, style, ch, pitch, pixel).map(|f| font * f)
 				});
@@ -3287,7 +3289,9 @@ impl Grid {
 		} else {
 			self.motion.clear();
 			if recomposed {
-				self.preedit.clone_from(&ui.node(self.input).input().preedit);
+				self
+					.preedit
+					.clone_from(&ui.node(self.input).input().preedit);
 				self.place_input(ui);
 			}
 		}

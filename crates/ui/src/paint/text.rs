@@ -701,7 +701,11 @@ impl<'a> FieldAtoms<'a> {
 		let looks: SmallVec<[(Option<gfx::Paint>, Rgba); 2]> = atoms
 			.iter()
 			.map(|atom| {
-				let Some((_, style)) = n.style.highlights.iter().find(|(h, _)| *h == atom.highlight)
+				let Some((_, style)) = n
+					.style
+					.highlights
+					.iter()
+					.find(|(h, _)| *h == atom.highlight)
 				else {
 					return (None, Rgba::TRANSPARENT);
 				};
@@ -712,7 +716,10 @@ impl<'a> FieldAtoms<'a> {
 				(color, style.color(Property::BackgroundColor))
 			})
 			.collect();
-		if looks.iter().all(|(paint, back)| paint.is_none() && back.a() <= 0.0) {
+		if looks
+			.iter()
+			.all(|(paint, back)| paint.is_none() && back.a() <= 0.0)
+		{
 			return None;
 		}
 		Some(Self {
@@ -853,22 +860,20 @@ pub(crate) fn capture_glyphs(doc: &mut Document, target: NodeId) -> GlyphSnapsho
 							});
 							ci
 						};
-						snapshot.clusters[ci]
-							.glyphs
-							.push(CapturedGlyph {
-								glyph:        *glyph,
-								font:         run.font,
-								size:         run.size,
-								at:           [
-									relative[0] + inline.origin[0] + glyph.x,
-									relative[1] + inline.origin[1] + line.baseline + glyph.y,
-								],
-								mask:         info.mask,
-								text_snap:    info.text_snap,
-								paint:        Rc::clone(&paint),
-								paint_offset: [0.0; 2],
-								effect:       gfx::GlyphEffect::default(),
-							});
+						snapshot.clusters[ci].glyphs.push(CapturedGlyph {
+							glyph:        *glyph,
+							font:         run.font,
+							size:         run.size,
+							at:           [
+								relative[0] + inline.origin[0] + glyph.x,
+								relative[1] + inline.origin[1] + line.baseline + glyph.y,
+							],
+							mask:         info.mask,
+							text_snap:    info.text_snap,
+							paint:        Rc::clone(&paint),
+							paint_offset: [0.0; 2],
+							effect:       gfx::GlyphEffect::default(),
+						});
 						snapshot.len += 1;
 					}
 				}

@@ -23,19 +23,19 @@ use stencil_ui::{Document, InputEvent, Modifiers};
 #[derive(Debug, Default)]
 pub struct Menus {
 	/// The window's menu bar.
-	bar:                   Option<Menu>,
+	bar:     Option<Menu>,
 	/// The Dock icon's menu.
-	dock:                  Option<Menu>,
+	dock:    Option<Menu>,
 	/// The tray icon.
-	tray:                  Option<Tray>,
+	tray:    Option<Tray>,
 	/// What changed since the last push.
-	dirty:                 Dirty,
+	dirty:   Dirty,
 	/// A context menu to show at the next push.
-	pending:               Option<Popup>,
+	pending: Option<Popup>,
 	/// Close the open context menu at the next push.
-	close:                 bool,
+	close:   bool,
 	/// The context menu shown, until the host reports it closed.
-	open:                  Option<Popup>,
+	open:    Option<Popup>,
 }
 
 /// Which of a [`Menus`]'s installed menus changed since the last push.

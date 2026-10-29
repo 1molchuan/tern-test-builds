@@ -4,11 +4,11 @@
 //!
 //! - the tooltip overlay: after each update of the document it brings a
 //!   [`TooltipLayer`] in line with the hovered element's `title`
-//!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)): a
-//!   glass overlay styled by kit's `tooltip.css`, shortcuts as keycaps;
+//!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)): a glass
+//!   overlay styled by kit's `tooltip.css`, shortcuts as keycaps;
 //! - context menus where the host has no native ones (Linux, Android): the
-//!   document's [`Menus::popup`](stencil_window::Menus::popup) request as a
-//!   kit popover, kept modal by the window.
+//!   document's [`Menus::popup`](stencil_window::Menus::popup) request as a kit
+//!   popover, kept modal by the window.
 
 mod drawn_menu;
 

@@ -1177,7 +1177,12 @@ fn field_atoms_are_spaced_stepped_over_and_deleted_whole() {
 	app.ui.insert_input_atom(input, "@#2", "file");
 	assert_eq!(app.ui.input_value(input), "we see @#1 ok @#2 ");
 	assert_eq!(atoms(&app), [(7, 10), (14, 17)]);
-	let highlights: Vec<_> = app.ui.input_atoms(input).iter().map(|a| a.highlight).collect();
+	let highlights: Vec<_> = app
+		.ui
+		.input_atoms(input)
+		.iter()
+		.map(|a| a.highlight)
+		.collect();
 	let named = crate::css::HighlightName::new;
 	assert_eq!(highlights, [named("ref"), named("file")], "each atom keeps its highlight");
 	app.ui.set_input_value(input, "plain");
@@ -1318,7 +1323,9 @@ fn keys_go_on_to_a_focused_page_unless_prevented() {
 			"page"
 		}
 	}
-	app.ui.native_slot_or_embed(second, || Box::new(Page)).keyboard = true;
+	app.ui
+		.native_slot_or_embed(second, || Box::new(Page))
+		.keyboard = true;
 	assert!(!send(&mut app, cmd('c'), None), "⌘C goes on to the page");
 	assert_eq!(app.ui.input.copied, None, "the document's selection stays uncopied");
 	assert!(!send(&mut app, cmd('a'), None), "an unprevented chord goes on to the page");

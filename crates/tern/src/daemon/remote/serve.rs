@@ -56,10 +56,10 @@ use stencil_net::{
 	policy::{self, Origin, Policy, Privilege},
 	proof, tailscale, tls,
 };
+use stencil_sshkey::PublicKey;
 #[cfg(unix)]
 use stencil_sys::strict;
 use stencil_sys::user::Account;
-use stencil_sshkey::PublicKey;
 #[cfg(unix)]
 use tokio::net::UnixStream;
 use tokio::{
@@ -2450,8 +2450,8 @@ mod tests {
 		assert!(owned_authorized_keys(&home, me).is_err(), "a world-writable home");
 		chmod(&home, 0o755);
 		// Group write access counts only for a group of the user's alone
-		// (stencil_sys::strict tests the rule; which group a temporary folder gets
-		// depends on the system).
+		// (stencil_sys::strict tests the rule; which group a temporary folder
+		// gets depends on the system).
 		// A symlinked .ssh or authorized_keys is never followed, whoever
 		// owns the target.
 		let elsewhere = dir.path().join("elsewhere");

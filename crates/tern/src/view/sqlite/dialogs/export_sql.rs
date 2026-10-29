@@ -38,11 +38,11 @@ use stencil_kit::{
 	form::{self, FormRow},
 	toast_level,
 };
+use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::grammar::{Grammar, OnOff};
-use stencil_system::{DialogResult, FileFilter, SaveDialog};
 
 use super::{
 	Open,

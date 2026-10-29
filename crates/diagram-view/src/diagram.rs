@@ -24,12 +24,11 @@ use std::{
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use stencil_diagram::{Diagram, Fonts, Parsed};
+use stencil_kit::Theme;
+use stencil_theme_geist::font_files;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
 use stencil_ui::{Component, Handle, NodeId, PaintCx, Tag, Ui, gfx};
-
-use stencil_kit::Theme;
-use stencil_theme_geist::font_files;
 
 /// How the diagram sits in the `<svg>` box (the SVG's `preserveAspectRatio`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

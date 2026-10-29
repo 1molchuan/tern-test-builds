@@ -28,7 +28,9 @@ const INK: Rgba = Rgba::new(0.0, 1.0, 0.0, 1.0);
 fn bars(gpu: &Gpu, renderer: &mut Renderer, knockout: f32, stroke: f32) -> Image {
 	let mut scene = Scene::new();
 	let mut layer = Layer::new(Rect::new(0.0, 0.0, 96.0, 64.0));
-	layer.filters.push(monochrome::filter(INK, knockout, stroke));
+	layer
+		.filters
+		.push(monochrome::filter(INK, knockout, stroke));
 	scene.push_layer(layer);
 	let fills = [
 		Rgba::BLACK,

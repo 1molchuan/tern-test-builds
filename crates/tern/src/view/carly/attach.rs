@@ -238,7 +238,8 @@ fn add(app: &mut Tern, input: NodeId, body: Attachment) {
 		.unwrap_or(0)
 		+ 1;
 	let attached = Attached { input, n, body };
-	app.ui.insert_input_atom(input, &attached.token(), HIGHLIGHT);
+	app.ui
+		.insert_input_atom(input, &attached.token(), HIGHLIGHT);
 	app.carly.attached.push(attached);
 }
 

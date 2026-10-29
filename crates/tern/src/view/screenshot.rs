@@ -67,7 +67,8 @@ const LIGHT: Looks = Looks {
 /// Takes the screenshot at the next paint, then copies and saves it.
 pub fn take(app: &mut Tern) {
 	let framing = framing(app);
-	app.ui.screenshot(move |capture| framing.compose(capture), taken);
+	app.ui
+		.screenshot(move |capture| framing.compose(capture), taken);
 }
 
 /// The frame for the shown theme: a margin scaled to the window, the theme's

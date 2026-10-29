@@ -330,7 +330,8 @@ fn gl_block(internal: u32) -> Result<Block, Error> {
 /// size of `ty` (the unit a big-endian file swaps).
 fn gl_plain(format: u32, ty: u32) -> Result<(Layout, usize), Error> {
 	let (count, order, shape) = match format {
-		// RED, RED_INTEGER, LUMINANCE, DEPTH_COMPONENT, STENCIL_INDEX, DEPTH_STENCIL
+		// RED, RED_INTEGER, LUMINANCE, DEPTH_COMPONENT, STENCIL_INDEX,
+		// DEPTH_STENCIL
 		0x1903 | 0x8d94 | 0x1909 | 0x1902 | 0x1901 | 0x84f9 => (1, RGBA, Shape::Gray),
 		0x1906 => (1, [3, 0, 0, 0], Shape::Alpha),
 		0x190a => (2, [0, 3, 0, 0], Shape::Gray),

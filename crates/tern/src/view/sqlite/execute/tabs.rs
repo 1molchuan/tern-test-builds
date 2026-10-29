@@ -16,14 +16,14 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_code::{CodeView, Document, FileMeta, Kind, Layout};
+use stencil_db::sqlite::project::{SqlSource, SqlTab};
 use stencil_editor::Load;
 use stencil_kit::ToastLevel;
+use stencil_system::{FileFilter, MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Rope, Selections, Transaction, encoding};
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
-use stencil_system::{FileFilter, MessageBox, MessageKind};
 
 use super::{Applied, Asked, complete, results};
 use crate::{

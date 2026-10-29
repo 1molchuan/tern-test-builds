@@ -1087,7 +1087,8 @@ fn vrml_lighting_works_on_colors_as_written() {
 	let gray = |v: f32| Rgba::new(v, v, v, 1.0);
 	let toward = |intensity| sun(intensity, [0.0, 0.0, -1.0]);
 	let cases = [
-		// 0.8 × 0.5 at normal incidence: 0.40, 102/255 (not 0.59 in linear light).
+		// 0.8 × 0.5 at normal incidence: 0.40, 102/255 (not 0.59 in linear
+		// light).
 		(lit(material(gray(0.8), 1.0), vec![toward(0.5)]), value(0.4), "diffuse"),
 		// Ambient only: 1 × 0.8 × 0.2.
 		(

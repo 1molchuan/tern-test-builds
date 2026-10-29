@@ -16,8 +16,8 @@
 //! - `files-op` runs file operations one at a time (their undo records must
 //!   apply in order) and the folders they touched are re-listed at once,
 //!   without waiting for the watcher.
-//! - The platform watcher ([`stencil_sys::watch::tree`]) reports folders;
-//!   a change in a folder the front end hasn't listed is dropped at once, a
+//! - The platform watcher ([`stencil_sys::watch::tree`]) reports folders; a
+//!   change in a folder the front end hasn't listed is dropped at once, a
 //!   listed one is re-read at most four times a second. Without a live watcher,
 //!   listed folders are re-read every 5 s while shown. Hidden for 10 s, the
 //!   watcher and status stop; shown again, listed folders are re-read (as
