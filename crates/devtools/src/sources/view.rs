@@ -20,7 +20,7 @@
 
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
-use stencil_editor::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
+use stencil_code::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
 use stencil_icons::Icon;
 use stencil_kit::{Split, Tree, TreeItem, TreePane, TreePaneHandle};
 use stencil_textbuf::{Rope, encoding};
@@ -37,7 +37,7 @@ use super::{
 use crate::{
 	console,
 	link::{DrawerTab, Request as LinkRequest, Tab},
-	view::{Devtools, Effect, Hosts},
+	view::{Front, Effect, Hosts},
 };
 
 /// Typing pause before an edit applies to the inspected document.
@@ -119,20 +119,15 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host and the Changes drawer into its pane.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
-		if !ui.sheets().iter().any(|s| s.name == "editor.css") {
-			let editor: Vec<_> = stencil_editor::SHEETS
-				.iter()
-				.copied()
-				.filter(|sheet| sheet.name == "editor.css")
-				.collect();
-			stencil_kit::add_sheets(ui, &editor);
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+		if !ui.sheets().iter().any(|s| s.name == stencil_code::SHEET.name) {
+			stencil_kit::add_sheets(ui, &[stencil_code::SHEET]);
 		}
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "dt-sources");
 		ui.append(hosts.panel(Tab::Sources), root);
 		let split = Component::mount(
-			Split::<Devtools>::default()
+			Split::<Front>::default()
 				.fraction(0.22)
 				.min(160.0, 320.0)
 				.label("Resize navigator"),
@@ -140,13 +135,13 @@ impl Panel {
 			root,
 		);
 		let tree = Component::mount(
-			TreePane::<Devtools>::default()
+			TreePane::<Front>::default()
 				.placeholder("Filter sources")
 				.tree(
 					Tree::default()
 						.label("Sources")
-						.on_select(|dt: &mut Devtools, id: &str| select(dt, id))
-						.on_activate(|dt: &mut Devtools, id: &str| {
+						.on_select(|dt: &mut Front, id: &str| select(dt, id))
+						.on_activate(|dt: &mut Front, id: &str| {
 							select(dt, id);
 							focus_active(dt);
 						}),
@@ -156,7 +151,7 @@ impl Panel {
 		);
 		ui!(ui, tree.foot =>
 			<button class="dt-src-new" title="New snippet" aria-label="New snippet"
-				on:click={|dt: &mut Devtools, _| new_snippet(dt)}><i:plus/><span>"New snippet"</span></button>
+				on:click={|dt: &mut Front, _| new_snippet(dt)}><i:plus/><span>"New snippet"</span></button>
 		);
 		let r = ui!(ui, split.second =>
 			<div class="dt-src-main">
@@ -167,15 +162,15 @@ impl Panel {
 					<span ref=status class="dt-src-status" role="status"/>
 					<span class="dt-fill"/>
 					<button class="dt-tool sm dt-src-run" title="Run snippet  ⌘⏎" aria-label="Run snippet"
-						on:click={|dt: &mut Devtools, _| run(dt)}><i:play/></button>
+						on:click={|dt: &mut Front, _| run(dt)}><i:play/></button>
 					<button class="dt-tool sm dt-src-ren" title="Rename snippet" aria-label="Rename snippet"
-						on:click={|dt: &mut Devtools, _| start_rename(dt)}><i:type/></button>
+						on:click={|dt: &mut Front, _| start_rename(dt)}><i:type/></button>
 					<button class="dt-tool sm dt-src-del" title="Delete snippet" aria-label="Delete snippet"
-						on:click={|dt: &mut Devtools, _| delete_snippet(dt)}><i:trash/></button>
+						on:click={|dt: &mut Front, _| delete_snippet(dt)}><i:trash/></button>
 					<button class="dt-tool sm dt-src-reveal" title="Reveal in Finder" aria-label="Reveal in Finder"
-						on:click={|dt: &mut Devtools, _| reveal_in_finder(dt)}><i:folder-open/></button>
+						on:click={|dt: &mut Front, _| reveal_in_finder(dt)}><i:folder-open/></button>
 					<button class="dt-tool sm dt-src-save" title="Save  ⌘S" aria-label="Save"
-						on:click={|dt: &mut Devtools, _| save(dt)}><i:save/></button>
+						on:click={|dt: &mut Front, _| save(dt)}><i:save/></button>
 				</div>
 				<div ref=body class="dt-src-body"/>
 				<div ref=empty class="dt-src-empty">
@@ -184,9 +179,9 @@ impl Panel {
 				</div>
 			</div>
 		);
-		ui.on(r.rename, EventKind::KeyDown, |dt: &mut Devtools, ev| rename_key(dt, ev));
-		ui.on(r.rename, EventKind::Blur, |dt: &mut Devtools, _| finish_rename(dt, true));
-		ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| key(dt, ev));
+		ui.on(r.rename, EventKind::KeyDown, |dt: &mut Front, ev| rename_key(dt, ev));
+		ui.on(r.rename, EventKind::Blur, |dt: &mut Front, _| finish_rename(dt, true));
+		ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 		let changes = changes::Drawer::mount(ui, hosts.drawer(DrawerTab::Changes));
 		let wake = Later::default();
 		let waker = Wake::Later(wake.clone());
@@ -220,7 +215,7 @@ impl Panel {
 
 	/// Renders what the agent published: open editors follow their sheets,
 	/// the navigator (while shown), source-file answers, the Changes drawer.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		dt.panels
 			.sources
 			.wake
@@ -254,11 +249,11 @@ impl Panel {
 
 /// Advances the active editor (caret blink, highlighting, layout, a pending
 /// go-to). Returns whether it needs a frame on every refresh.
-pub(crate) fn tick(dt: &mut Devtools, now: f64) -> bool {
+pub(crate) fn tick(dt: &mut Front, now: f64) -> bool {
 	if dt.view().tab != Tab::Sources {
 		return false;
 	}
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	let Some(file) = p.active.and_then(|i| p.files.get_mut(i)) else {
 		return false;
@@ -274,12 +269,12 @@ pub(crate) fn tick(dt: &mut Devtools, now: f64) -> bool {
 
 /// Opens sheet `sheet` at `line` and `column` (1-based) with a brief line
 /// flash; waits for the sheet when the agent has not published it yet.
-pub fn reveal(dt: &mut Devtools, sheet: &str, line: u32, column: u32) {
+pub fn reveal(dt: &mut Front, sheet: &str, line: u32, column: u32) {
 	let Some(i) = open(dt, Key::Sheet(sheet.to_owned())) else {
 		dt.panels.sources.pending = Some((sheet.to_owned(), line, column));
 		return;
 	};
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let file = &mut panels.sources.files[i];
 	if file.view.laid_out() {
 		file.view.goto(ui, &file.doc, line as usize, Some(column));
@@ -290,7 +285,7 @@ pub fn reveal(dt: &mut Devtools, sheet: &str, line: u32, column: u32) {
 }
 
 /// The navigator selected item `id`: opens a sheet or snippet.
-fn select(dt: &mut Devtools, id: &str) {
+fn select(dt: &mut Front, id: &str) {
 	if let Some(key) = Key::from_item(id) {
 		open(dt, key);
 	}
@@ -298,7 +293,7 @@ fn select(dt: &mut Devtools, id: &str) {
 
 /// Opens (or switches to) `key`'s tab; returns its index, `None` when the
 /// sheet or snippet does not exist.
-fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
+fn open(dt: &mut Front, key: Key) -> Option<usize> {
 	if let Some(i) = dt.panels.sources.files.iter().position(|f| f.key == key) {
 		activate(dt, i);
 		return Some(i);
@@ -314,7 +309,7 @@ fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
 			(Rc::from(snippet.text.as_str()), false, snippet.name.clone(), "lua")
 		},
 	};
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	let size = u64::try_from(text.len()).unwrap_or(u64::MAX);
 	let mut meta = FileMeta::new(label.clone(), Kind::Code, size, encoding::Meta::default(), false);
@@ -348,12 +343,12 @@ fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
 	);
 	ui.set_attr(r.root, "aria-label", label.clone());
 	ui.set_attr(r.close, "aria-label", format!("Close {label}"));
-	ui.on(r.root, EventKind::Click, move |dt: &mut Devtools, _| {
+	ui.on(r.root, EventKind::Click, move |dt: &mut Front, _| {
 		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
 			activate(dt, i);
 		}
 	});
-	ui.on(r.close, EventKind::Click, move |dt: &mut Devtools, ev| {
+	ui.on(r.close, EventKind::Click, move |dt: &mut Front, ev| {
 		ev.stop();
 		if let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) {
 			close(dt, i);
@@ -383,8 +378,8 @@ fn open(dt: &mut Devtools, key: Key) -> Option<usize> {
 }
 
 /// Makes tab `i` the active one.
-fn activate(dt: &mut Devtools, i: usize) {
-	let Devtools { ui, panels, .. } = dt;
+fn activate(dt: &mut Front, i: usize) {
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	p.active = Some(i);
 	for (j, f) in p.files.iter().enumerate() {
@@ -423,8 +418,8 @@ fn activate(dt: &mut Devtools, i: usize) {
 }
 
 /// Focuses the active editor.
-fn focus_active(dt: &mut Devtools) {
-	let Devtools { ui, panels, .. } = dt;
+fn focus_active(dt: &mut Front) {
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	if let Some(file) = p.active.and_then(|i| p.files.get_mut(i)) {
 		file.view.focus(ui);
@@ -432,9 +427,9 @@ fn focus_active(dt: &mut Devtools) {
 }
 
 /// Closes tab `i`, applying its pending edit (a snippet keeps its text).
-fn close(dt: &mut Devtools, i: usize) {
+fn close(dt: &mut Front, i: usize) {
 	apply_pending(dt);
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	let file = p.files.remove(i);
 	if let Key::Snippet(n) = file.key
@@ -461,14 +456,14 @@ fn close(dt: &mut Devtools, i: usize) {
 }
 
 /// Closes the active tab (⌘W).
-pub(super) fn close_active(dt: &mut Devtools) {
+pub(super) fn close_active(dt: &mut Front) {
 	if let Some(i) = dt.panels.sources.active {
 		close(dt, i);
 	}
 }
 
 /// A view's document changed: schedule the live apply, mark the tab.
-pub(super) fn edited(dt: &mut Devtools, id: u64) {
+pub(super) fn edited(dt: &mut Front, id: u64) {
 	let Some(i) = dt.panels.sources.files.iter().position(|f| f.id == id) else {
 		return;
 	};
@@ -476,7 +471,7 @@ pub(super) fn edited(dt: &mut Devtools, id: u64) {
 		if let Some(timer) = dt.panels.sources.timer.take() {
 			dt.ui.cancel_timer(timer);
 		}
-		let timer = dt.ui.after(APPLY_MS, |dt: &mut Devtools| {
+		let timer = dt.ui.after(APPLY_MS, |dt: &mut Front| {
 			dt.panels.sources.timer = None;
 			apply_pending(dt);
 		});
@@ -486,7 +481,7 @@ pub(super) fn edited(dt: &mut Devtools, id: u64) {
 }
 
 /// Sends every sheet edit not yet applied to the agent.
-pub(super) fn apply_pending(dt: &mut Devtools) {
+pub(super) fn apply_pending(dt: &mut Front) {
 	if let Some(timer) = dt.panels.sources.timer.take() {
 		dt.ui.cancel_timer(timer);
 	}
@@ -508,7 +503,7 @@ pub(super) fn apply_pending(dt: &mut Devtools) {
 /// Follows the published sheets: an open sheet without local edits takes
 /// the agent's text (a revert, a Styles edit); parse errors become
 /// diagnostics.
-fn sync_files(dt: &mut Devtools) {
+fn sync_files(dt: &mut Front) {
 	for i in 0..dt.panels.sources.files.len() {
 		let Key::Sheet(name) = dt.panels.sources.files[i].key.clone() else {
 			continue;
@@ -521,7 +516,7 @@ fn sync_files(dt: &mut Devtools) {
 		let Some((source, unedited)) = sheet else {
 			continue;
 		};
-		let Devtools { ui, panels, .. } = dt;
+		let Front { ui, panels, .. } = dt;
 		let file = &mut panels.sources.files[i];
 		if file.shown.as_ref().is_none_or(|s| !Rc::ptr_eq(s, &source)) {
 			let idle = file.doc.version == file.applied;
@@ -541,7 +536,7 @@ fn sync_files(dt: &mut Devtools) {
 }
 
 /// Shows the published parse errors of tab `i`'s sheet as diagnostics.
-fn sync_errors(dt: &mut Devtools, i: usize) {
+fn sync_errors(dt: &mut Front, i: usize) {
 	let Key::Sheet(name) = &dt.panels.sources.files[i].key else {
 		return;
 	};
@@ -553,7 +548,7 @@ fn sync_errors(dt: &mut Devtools, i: usize) {
 		.filter(|e| &e.sheet == name)
 		.cloned()
 		.collect();
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let file = &mut panels.sources.files[i];
 	if file.errors == errors {
 		return;
@@ -576,8 +571,8 @@ fn sync_errors(dt: &mut Devtools, i: usize) {
 }
 
 /// Updates tab `i`'s unsaved marker.
-fn mark_tab(dt: &mut Devtools, i: usize) {
-	let Devtools { ui, panels, .. } = dt;
+fn mark_tab(dt: &mut Front, i: usize) {
+	let Front { ui, panels, .. } = dt;
 	let file = &panels.sources.files[i];
 	let dirty = file.dirty();
 	ui.toggle_class(file.tab, "dirty", dirty);
@@ -592,7 +587,7 @@ fn mark_tab(dt: &mut Devtools, i: usize) {
 
 /// Applies the active sheet now and writes it to its source file; a
 /// snippet keeps its text for the session (⌘S).
-pub(super) fn save(dt: &mut Devtools) {
+pub(super) fn save(dt: &mut Front) {
 	apply_pending(dt);
 	let Some(i) = dt.panels.sources.active else {
 		return;
@@ -629,7 +624,7 @@ pub(super) fn save(dt: &mut Devtools) {
 }
 
 /// Shows the active sheet's source file in Finder.
-pub(super) fn reveal_in_finder(dt: &mut Devtools) {
+pub(super) fn reveal_in_finder(dt: &mut Front) {
 	let p = &dt.panels.sources;
 	let Some(Key::Sheet(name)) = p.active.map(|i| &p.files[i].key) else {
 		return;
@@ -641,8 +636,8 @@ pub(super) fn reveal_in_finder(dt: &mut Devtools) {
 }
 
 /// Header: what the active tab is, where it lives, which actions apply.
-fn render_head(dt: &mut Devtools) {
-	let Devtools { ui, panels, .. } = dt;
+fn render_head(dt: &mut Front) {
+	let Front { ui, panels, .. } = dt;
 	let p = &panels.sources;
 	let key = p.active.map(|i| p.files[i].key.clone());
 	let read_only = p.active.is_some_and(|i| p.files[i].doc.read_only());
@@ -671,7 +666,7 @@ fn render_head(dt: &mut Devtools) {
 }
 
 /// The navigator's items: Page ▸ groups ▸ sheets, Snippets ▸ snippets.
-fn render_tree(dt: &mut Devtools) {
+fn render_tree(dt: &mut Front) {
 	let version = dt.model().sources.version;
 	let items = {
 		let model = dt.model();
@@ -728,12 +723,12 @@ const fn group_key(group: Group) -> &'static str {
 		Group::UserAgent => "ua",
 		Group::Kit => "kit",
 		Group::App => "app",
-		Group::Devtools => "devtools",
+		Group::Front => "devtools",
 	}
 }
 
 /// Creates a snippet and opens it.
-pub(super) fn new_snippet(dt: &mut Devtools) {
+pub(super) fn new_snippet(dt: &mut Front) {
 	let p = &mut dt.panels.sources;
 	let n = p.next_snippet;
 	p.next_snippet += 1;
@@ -750,7 +745,7 @@ pub(super) fn new_snippet(dt: &mut Devtools) {
 }
 
 /// The active snippet's number.
-fn active_snippet(dt: &Devtools) -> Option<(usize, u32)> {
+fn active_snippet(dt: &Front) -> Option<(usize, u32)> {
 	let p = &dt.panels.sources;
 	let i = p.active?;
 	match p.files[i].key {
@@ -761,7 +756,7 @@ fn active_snippet(dt: &Devtools) -> Option<(usize, u32)> {
 
 /// Runs the active snippet in the console and opens the console drawer
 /// (⌘⏎).
-pub(super) fn run(dt: &mut Devtools) {
+pub(super) fn run(dt: &mut Front) {
 	let Some((i, _)) = active_snippet(dt) else {
 		return;
 	};
@@ -771,7 +766,7 @@ pub(super) fn run(dt: &mut Devtools) {
 }
 
 /// Shows the name field over the active snippet's path.
-fn start_rename(dt: &mut Devtools) {
+fn start_rename(dt: &mut Front) {
 	let Some((_, n)) = active_snippet(dt) else {
 		return;
 	};
@@ -786,7 +781,7 @@ fn start_rename(dt: &mut Devtools) {
 }
 
 /// ⏎ commits the name, Esc cancels.
-fn rename_key(dt: &mut Devtools, ev: &mut Event) {
+fn rename_key(dt: &mut Front, ev: &mut Event) {
 	let commit = match ev.key {
 		Some(UiKey::Enter) => true,
 		Some(UiKey::Escape) => false,
@@ -799,7 +794,7 @@ fn rename_key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Hides the name field, renaming the active snippet when `commit`.
-fn finish_rename(dt: &mut Devtools, commit: bool) {
+fn finish_rename(dt: &mut Front, commit: bool) {
 	let (head, rename) = (dt.panels.sources.head, dt.panels.sources.rename);
 	if !dt.ui.has_class(head, "renaming") {
 		return;
@@ -813,11 +808,11 @@ fn finish_rename(dt: &mut Devtools, commit: bool) {
 }
 
 /// Renames the active snippet to `name`.
-pub(super) fn rename_snippet(dt: &mut Devtools, name: &str) {
+pub(super) fn rename_snippet(dt: &mut Front, name: &str) {
 	let Some((i, n)) = active_snippet(dt) else {
 		return;
 	};
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let p = &mut panels.sources;
 	if let Some(snippet) = p.snippets.iter_mut().find(|s| s.n == n) {
 		name.clone_into(&mut snippet.name);
@@ -832,7 +827,7 @@ pub(super) fn rename_snippet(dt: &mut Devtools, name: &str) {
 }
 
 /// Deletes the active snippet.
-pub(super) fn delete_snippet(dt: &mut Devtools) {
+pub(super) fn delete_snippet(dt: &mut Front) {
 	let Some((i, n)) = active_snippet(dt) else {
 		return;
 	};
@@ -844,7 +839,7 @@ pub(super) fn delete_snippet(dt: &mut Devtools) {
 }
 
 /// The panel's keys: ⌘S save, ⌘W close, ⌘⏎ run.
-fn key(dt: &mut Devtools, ev: &mut Event) {
+fn key(dt: &mut Front, ev: &mut Event) {
 	let Some(press) = ev.key_press() else {
 		return;
 	};

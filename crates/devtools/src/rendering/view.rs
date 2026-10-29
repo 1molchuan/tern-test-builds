@@ -4,13 +4,13 @@
 
 use stencil_kit::{Checkbox, CheckboxHandle, Select, SelectHandle};
 use stencil_ui::{Component, NodeId, Tag, Ui, ui};
+use stencil_window::Emulation;
 
 use super::{Flag, Request};
 use crate::{
-	Media,
 	link::{DrawerTab, Request as Top},
 	perf::view::{el, text},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// An emulated media feature.
@@ -65,7 +65,7 @@ impl Feature {
 	}
 
 	/// The field of `media` it sets.
-	const fn field(self, media: &mut Media) -> &mut Option<bool> {
+	const fn field(self, media: &mut Emulation) -> &mut Option<bool> {
 		match self {
 			Self::ColorScheme => &mut media.dark,
 			Self::ReducedMotion => &mut media.reduce_motion,
@@ -84,14 +84,14 @@ pub struct Panel {
 	/// One checkbox per [`Flag`].
 	flags:    Vec<CheckboxHandle>,
 	/// One dropdown per [`Feature`].
-	features: Vec<SelectHandle<Devtools, Option<bool>>>,
+	features: Vec<SelectHandle<Front, Option<bool>>>,
 	/// The model version last rendered.
 	seen:     u64,
 }
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.drawer(DrawerTab::Rendering);
 		let r = ui!(ui, host =>
 			<div class="dt-rendering">
@@ -102,8 +102,8 @@ impl Panel {
 					<div class="rnd-hrow">
 						<h3 class="rnd-h">"Emulate media features"</h3>
 						<button class="rnd-reset" title="Follow the system again"
-							on:click={|dt: &mut Devtools, _| {
-								dt.send(Top::Rendering(Request::Emulate(Media::default())));
+							on:click={|dt: &mut Front, _| {
+								dt.send(Top::Rendering(Request::Emulate(Emulation::default())));
 							}}>"Reset"</button>
 					</div>
 				</section>
@@ -114,9 +114,9 @@ impl Panel {
 			.map(|&flag| {
 				let item = el(ui, r.options, Tag::Div, "rnd-opt");
 				let check = Component::mount(
-					Checkbox::<Devtools>::default()
+					Checkbox::<Front>::default()
 						.label(flag.label())
-						.on_change(move |dt: &mut Devtools, on| {
+						.on_change(move |dt: &mut Front, on| {
 							dt.send(Top::Rendering(Request::Set(flag, on)));
 						}),
 					ui,
@@ -133,14 +133,14 @@ impl Panel {
 				text(ui, row, "rnd-label", feature.label());
 				let [on, off] = feature.choices();
 				Component::mount(
-					Select::<Devtools, Option<bool>>::default()
+					Select::<Front, Option<bool>>::default()
 						.option(None, "No emulation")
 						.option(Some(true), on)
 						.option(Some(false), off)
 						.value(None)
 						.label(format!("Emulate {}", feature.label()))
 						.sm(true)
-						.on_change(move |dt: &mut Devtools, value: &Option<bool>| {
+						.on_change(move |dt: &mut Front, value: &Option<bool>| {
 							let mut media = dt.model().rendering.media;
 							*feature.field(&mut media) = *value;
 							dt.send(Top::Rendering(Request::Emulate(media)));
@@ -154,7 +154,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if !dt.view().drawer_shows(DrawerTab::Rendering) {
 			return;
 		}

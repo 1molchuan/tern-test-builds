@@ -16,6 +16,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painter, Tag, Ui, VarColor,
 	color::Rgba,
@@ -28,7 +29,7 @@ use crate::{
 	FrameStats,
 	link::{Request as Top, Tab},
 	rows::Rows,
-	view::{Devtools, Effect, Hosts},
+	view::{Front, Effect, Hosts},
 };
 
 /// Height of a frames-table row, in px.
@@ -93,12 +94,12 @@ pub struct Cells {
 }
 
 /// The frames table's rows.
-const fn list(dt: &mut Devtools) -> &mut Rows<Cells> {
+const fn list(dt: &mut Front) -> &mut Rows<Cells> {
 	&mut dt.panels.perf.frames.list
 }
 
 /// Builds a row's cells.
-fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Cells {
+fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Cells {
 	ui.add_class(node, "perf-row");
 	ui.set_attr(node, "role", "row");
 	let cells = std::array::from_fn(|_| {
@@ -110,8 +111,8 @@ fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Cells {
 }
 
 /// Shows recorded frame `row` in `node`.
-fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Cells, row: usize) {
-	let Devtools { ui, panels, link, .. } = dt;
+fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Cells, row: usize) {
+	let Front { ui, panels, link, .. } = dt;
 	let link = link.borrow();
 	let frames = &panels.perf.frames;
 	let (recorded, take): (&[FrameStats], u64) = (&link.model.perf.recorded, frames.take);
@@ -226,20 +227,20 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Performance);
 		let r = ui!(ui, host =>
 			<div class="dt-perf">
 				<div class="dt-toolbar perf-bar" role="toolbar" aria-label="Performance">
 					<button ref=record class="dt-tool perf-rec" title="Record  ⌘E" aria-label="Record"
 						aria-pressed="false"
-						on:click={|dt: &mut Devtools, _| toggle_recording(dt)}><i:record/></button>
+						on:click={|dt: &mut Front, _| toggle_recording(dt)}><i:record/></button>
 					<button class="dt-tool" title="Clear  ⇧⌘E" aria-label="Clear"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Perf(Request::Clear))}><i:trash/></button>
+						on:click={|dt: &mut Front, _| dt.send(Top::Perf(Request::Clear))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<button ref=trace class="perf-trace" aria-pressed="false"
 						title="Record a Perfetto trace of every thread of the process"
-						on:click={|dt: &mut Devtools, _| {
+						on:click={|dt: &mut Front, _| {
 							let on = dt.model().perf.trace.recording.is_none();
 							dt.send(Top::Perf(Request::Trace(on)));
 						}}><i:activity/><span ref=trace_label>"Start trace"</span></button>
@@ -247,9 +248,9 @@ impl Panel {
 						<span ref=saved_path class="perf-path"/>
 						<span ref=saved_size class="perf-size"/>
 						<button class="dt-tool sm" title="Reveal trace in Finder" aria-label="Reveal trace in Finder"
-							on:click={|dt: &mut Devtools, _| reveal(dt)}><i:folder-open/></button>
+							on:click={|dt: &mut Front, _| reveal(dt)}><i:folder-open/></button>
 						<button class="dt-tool sm" title="Open ui.perfetto.dev" aria-label="Open ui.perfetto.dev"
-							on:click={|dt: &mut Devtools, _| dt.effect(Effect::Open(PERFETTO.to_owned()))}><i:globe/></button>
+							on:click={|dt: &mut Front, _| dt.effect(Effect::Open(PERFETTO.to_owned()))}><i:globe/></button>
 					</span>
 					<span ref=error class="perf-error" hidden="true"/>
 					<span class="dt-fill"/>
@@ -312,7 +313,7 @@ impl Panel {
 			</div>
 		);
 		let root = r.root;
-		ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| key(dt, ev));
+		ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 
 		let chart_data = Rc::new(RefCell::new(Chart { scale: 33.4, ..Chart::default() }));
 		ui.set_painter(r.chart, Some(chart_painter(Rc::clone(&chart_data))));
@@ -370,7 +371,7 @@ impl Panel {
 			text(ui, chip, "perf-chip-n", "0")
 		});
 		let list = Rows::mount(ui, r.scroller, ROW, list, create_row, fill_row);
-		ui.on(r.scroller, EventKind::Click, |dt: &mut Devtools, ev| {
+		ui.on(r.scroller, EventKind::Click, |dt: &mut Front, ev| {
 			let row = dt.panels.perf.frames.list.row_at(&dt.ui, ev.target);
 			if let Some(row) = row {
 				select_frame(dt, row, false);
@@ -401,7 +402,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Performance {
 			return;
 		}
@@ -410,7 +411,7 @@ impl Panel {
 			return;
 		}
 		dt.panels.perf.seen = version;
-		let Devtools { ui, panels, link, .. } = dt;
+		let Front { ui, panels, link, .. } = dt;
 		let link = link.borrow();
 		let model = &link.model.perf;
 		let p = &mut panels.perf;
@@ -427,7 +428,7 @@ impl Panel {
 	}
 
 	/// The toolbar: recording and trace state.
-	fn toolbar(&mut self, ui: &mut Ui<Devtools>, model: &super::Model) {
+	fn toolbar(&mut self, ui: &mut Ui<Front>, model: &super::Model) {
 		let recording = model.recording.is_some();
 		ui.toggle_class(self.record, "on", recording);
 		ui.set_attr(self.record, "aria-pressed", if recording { "true" } else { "false" });
@@ -461,7 +462,7 @@ impl Panel {
 	}
 
 	/// The headline numbers, the chart and the legend.
-	fn live(&self, ui: &mut Ui<Devtools>, model: &super::Model) {
+	fn live(&self, ui: &mut Ui<Front>, model: &super::Model) {
 		ui.set_text(self.head[0], &format!("{:.0}", model.fps));
 		ui.set_text(self.head[1], &ms(model.frame_ms));
 		ui.set_text(self.head[2], &count(model.dropped));
@@ -495,7 +496,7 @@ impl Panel {
 	}
 
 	/// The performance monitor's cards.
-	fn monitor(&self, ui: &mut Ui<Devtools>, model: &super::Model) {
+	fn monitor(&self, ui: &mut Ui<Front>, model: &super::Model) {
 		for ((card, metric), series) in self.cards.iter().zip(Metric::ALL).zip(&model.monitor) {
 			let value = series
 				.last()
@@ -513,7 +514,7 @@ impl Panel {
 	}
 
 	/// The recording's summary and the frames table's length.
-	fn summary(&mut self, ui: &mut Ui<Devtools>, model: &super::Model) {
+	fn summary(&mut self, ui: &mut Ui<Front>, model: &super::Model) {
 		let s = &self.summary;
 		let Some(summary) = model.summary.as_ref() else {
 			set_hidden(ui, s.root, true);
@@ -586,7 +587,7 @@ impl Panel {
 				let width = (super::cost(f) / summary.total.max.max(0.001) * 100.0).clamp(2.0, 100.0);
 				ui.set_style(bar, format!("width:{width:.1}%").as_str());
 				text(ui, item, "perf-wv", &format!("{} ms", ms(super::cost(f))));
-				ui.on(item, EventKind::Click, move |dt: &mut Devtools, _| select_frame(dt, i, true));
+				ui.on(item, EventKind::Click, move |dt: &mut Front, _| select_frame(dt, i, true));
 			}
 			self.frames.take += 1;
 			self.frames.len = model.recorded.len();
@@ -597,13 +598,13 @@ impl Panel {
 }
 
 /// Starts or stops the recording (the record button, ⌘E).
-fn toggle_recording(dt: &mut Devtools) {
+fn toggle_recording(dt: &mut Front) {
 	let on = dt.model().perf.recording.is_none();
 	dt.send(Top::Perf(Request::Record(on)));
 }
 
 /// Reveals the saved trace in Finder / Explorer.
-fn reveal(dt: &mut Devtools) {
+fn reveal(dt: &mut Front) {
 	let path = dt.model().perf.trace.saved.as_ref().map(|s| s.path.clone());
 	if let Some(path) = path {
 		dt.effect(Effect::Reveal(path));
@@ -611,7 +612,7 @@ fn reveal(dt: &mut Devtools) {
 }
 
 /// The panel's keys: ⌘E records, ⇧⌘E clears, ↑↓ move through frames.
-fn key(dt: &mut Devtools, ev: &mut Event) {
+fn key(dt: &mut Front, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
@@ -651,10 +652,10 @@ fn key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Selects recorded frame `row`, scrolling it into view when `scroll`.
-fn select_frame(dt: &mut Devtools, row: usize, scroll: bool) {
+fn select_frame(dt: &mut Front, row: usize, scroll: bool) {
 	dt.panels.perf.frames.selected = Some(row);
 	if scroll {
-		let Devtools { ui, panels, .. } = dt;
+		let Front { ui, panels, .. } = dt;
 		panels.perf.frames.list.reveal(ui, row, true);
 	}
 	Rows::refill(dt, list, fill_row);
@@ -742,7 +743,7 @@ fn spark_painter(data: Rc<RefCell<Spark>>) -> Painter {
 }
 
 /// A `tag.class` element appended to `parent`.
-pub(crate) fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+pub(crate) fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let node = ui.create(tag);
 	if !class.is_empty() {
 		ui.add_class(node, class);
@@ -752,14 +753,14 @@ pub(crate) fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -
 }
 
 /// A `span.class` holding `text`, appended to `parent`.
-pub(crate) fn text(ui: &mut Ui<Devtools>, parent: NodeId, class: &str, text: &str) -> NodeId {
+pub(crate) fn text(ui: &mut Ui<Front>, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let node = el(ui, parent, Tag::Span, class);
 	ui.append_text(node, text);
 	node
 }
 
 /// Sets or removes `hidden`.
-pub(crate) fn set_hidden(ui: &mut Ui<Devtools>, node: NodeId, hidden: bool) {
+pub(crate) fn set_hidden(ui: &mut Ui<Front>, node: NodeId, hidden: bool) {
 	if hidden {
 		ui.set_attr(node, "hidden", true);
 	} else {

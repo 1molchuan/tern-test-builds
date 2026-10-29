@@ -19,13 +19,14 @@
 
 use std::{path::PathBuf, rc::Rc};
 
+use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{Request as R, Speed, Status, Step};
 use crate::{
 	link::{Request, Tab},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// The mounted Recorder panel.
@@ -82,7 +83,7 @@ struct Row {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Recorder);
 		let name = "recording";
 		let path = default_path(name).to_string_lossy().into_owned();
@@ -91,26 +92,26 @@ impl Panel {
 				<div class="dt-toolbar dt-rec-bar" role="toolbar" aria-label="Recorder">
 					<button ref=record class="dt-rec-btn rec" title="Start recording  ⌘E"
 						aria-label="Start recording" aria-pressed="false"
-						on:click={|dt: &mut Devtools, _| toggle_recording(dt)}>
+						on:click={|dt: &mut Front, _| toggle_recording(dt)}>
 						<span class="dt-rec-dot" aria-hidden="true"/>
 						<span ref=record_text>"Start recording"</span>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<button ref=replay class="dt-rec-btn dt-rec-replay" title="Replay the steps  ⌘⏎"
 						aria-label="Replay"
-						on:click={|dt: &mut Devtools, _| toggle_replay(dt)}>
+						on:click={|dt: &mut Front, _| toggle_replay(dt)}>
 						<i:play/><i:stop/><span ref=replay_text>"Replay"</span>
 					</button>
 					<button ref=speed class="dt-rec-btn" title="Replay speed"
 						aria-label="Replay speed" aria-haspopup="menu"
-						on:click={|dt: &mut Devtools, _| speed_menu(dt)}>
+						on:click={|dt: &mut Front, _| speed_menu(dt)}>
 						<span ref=speed_text>"Normal"</span><i:chev/>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<button class="dt-tool" title="Copy as scenario" aria-label="Copy as scenario"
-						on:click={|dt: &mut Devtools, _| dt.send(Request::Recorder(R::Copy))}><i:copy/></button>
+						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Copy))}><i:copy/></button>
 					<button class="dt-tool" title="Clear steps" aria-label="Clear steps"
-						on:click={|dt: &mut Devtools, _| dt.send(Request::Recorder(R::Clear))}><i:trash/></button>
+						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Clear))}><i:trash/></button>
 					<span class="dt-fill"/>
 					<span ref=count class="dt-rec-count"/>
 				</div>
@@ -134,13 +135,13 @@ impl Panel {
 							spellcheck="false" autocomplete="off"/>
 					</label>
 					<button class="dt-rec-btn" title="Save the scenario" aria-label="Save"
-						on:click={|dt: &mut Devtools, _| save(dt)}><i:save/>"Save"</button>
+						on:click={|dt: &mut Front, _| save(dt)}><i:save/>"Save"</button>
 					<span ref=note class="dt-rec-note" role="status"/>
 				</div>
 			</div>
 		);
 		let add = r.add;
-		ui.on(add, EventKind::KeyDown, move |dt: &mut Devtools, ev: &mut Event| {
+		ui.on(add, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
 			if ev.key != Some(Key::Enter) || ev.mods.meta || ev.mods.ctrl {
 				return;
 			}
@@ -157,25 +158,25 @@ impl Panel {
 		let (name_in, path_in) = (r.name, r.path);
 		ui.set_input_value(name_in, name);
 		ui.set_input_value(path_in, &path);
-		ui.on(name_in, EventKind::Input, move |dt: &mut Devtools, _| {
+		ui.on(name_in, EventKind::Input, move |dt: &mut Front, _| {
 			if !dt.panels.recorder.path_edited {
 				let name = dt.ui.input_value(name_in).trim().to_owned();
 				dt.ui
 					.set_input_value(path_in, &default_path(&name).to_string_lossy());
 			}
 		});
-		ui.on(path_in, EventKind::Input, |dt: &mut Devtools, _| {
+		ui.on(path_in, EventKind::Input, |dt: &mut Front, _| {
 			dt.panels.recorder.path_edited = true;
 		});
 		for field in [name_in, path_in] {
-			ui.on(field, EventKind::KeyDown, |dt: &mut Devtools, ev: &mut Event| {
+			ui.on(field, EventKind::KeyDown, |dt: &mut Front, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) && !ev.mods.meta && !ev.mods.ctrl {
 					ev.prevent();
 					save(dt);
 				}
 			});
 		}
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Devtools, ev: &mut Event| keys(dt, ev));
+		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev: &mut Event| keys(dt, ev));
 		Self {
 			root:        r.root,
 			record:      r.record,
@@ -198,7 +199,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published, while the panel shows.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Recorder {
 			return;
 		}
@@ -259,7 +260,7 @@ impl Panel {
 }
 
 /// Shows the outcome of the last copy or save.
-fn render_note(ui: &mut Ui<Devtools>, note: NodeId, model: &super::Model) {
+fn render_note(ui: &mut Ui<Front>, note: NodeId, model: &super::Model) {
 	let (text, class) = match (&model.saved, model.copied) {
 		(_, true) => ("Copied as scenario".to_owned(), "ok"),
 		(Some(Ok(path)), _) => (format!("Saved {}", path.display()), "ok"),
@@ -272,7 +273,7 @@ fn render_note(ui: &mut Ui<Devtools>, note: NodeId, model: &super::Model) {
 }
 
 /// Mounts step `i`'s row before the add row.
-fn mount_row(ui: &mut Ui<Devtools>, list: NodeId, before: NodeId, i: usize) -> Row {
+fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row {
 	let r = ui!(ui, list =>
 		<div class="dt-rec-step" role="listitem">
 			<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>
@@ -281,23 +282,23 @@ fn mount_row(ui: &mut Ui<Devtools>, list: NodeId, before: NodeId, i: usize) -> R
 				aria-label={format!("Step {}", i + 1)}/>
 			<span class="dt-rec-tools">
 				<button class="dt-tool sm" title="Add a wait after" aria-label="Add a wait after"
-					on:click={move |dt: &mut Devtools, _| {
+					on:click={move |dt: &mut Front, _| {
 						dt.send(Request::Recorder(R::Insert { index: i + 1, line: "wait 500".to_owned() }));
 					}}><i:timer/></button>
 				<button class="dt-tool sm" title="Add a shot after" aria-label="Add a shot after"
-					on:click={move |dt: &mut Devtools, _| {
+					on:click={move |dt: &mut Front, _| {
 						let line = format!("shot {}-{}", shot_stem(dt), i + 2);
 						dt.send(Request::Recorder(R::Insert { index: i + 1, line }));
 					}}><i:image/></button>
 				<button class="dt-tool sm" title="Delete step" aria-label="Delete step"
-					on:click={move |dt: &mut Devtools, _| dt.send(Request::Recorder(R::Delete(i)))}><i:x/></button>
+					on:click={move |dt: &mut Front, _| dt.send(Request::Recorder(R::Delete(i)))}><i:x/></button>
 			</span>
 			<span ref=msg class="dt-rec-msg" role="alert"/>
 		</div>
 	);
 	ui.insert_before(list, r.root, Some(before));
 	let line = r.line;
-	ui.on(line, EventKind::KeyDown, move |dt: &mut Devtools, ev: &mut Event| match ev.key {
+	ui.on(line, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| match ev.key {
 		Some(Key::Enter) if !ev.mods.meta && !ev.mods.ctrl => {
 			ev.prevent();
 			ev.stop();
@@ -311,12 +312,12 @@ fn mount_row(ui: &mut Ui<Devtools>, list: NodeId, before: NodeId, i: usize) -> R
 		},
 		_ => {},
 	});
-	ui.on(line, EventKind::Blur, move |dt: &mut Devtools, _| commit(dt, i, line));
+	ui.on(line, EventKind::Blur, move |dt: &mut Front, _| commit(dt, i, line));
 	Row { root: r.root, line, msg: r.msg, shown: String::new(), status: Status::Idle }
 }
 
 /// Brings row `i` in line with `step` (leaving a line being edited alone).
-fn sync_row(ui: &mut Ui<Devtools>, row: &mut Row, step: &Step, focused: Option<NodeId>) {
+fn sync_row(ui: &mut Ui<Front>, row: &mut Row, step: &Step, focused: Option<NodeId>) {
 	if row.shown != step.line {
 		row.shown.clone_from(&step.line);
 		if focused != Some(row.line) {
@@ -346,7 +347,7 @@ fn sync_row(ui: &mut Ui<Devtools>, row: &mut Row, step: &Step, focused: Option<N
 }
 
 /// Sends row `i`'s edited line, when it changed.
-fn commit(dt: &mut Devtools, i: usize, field: NodeId) {
+fn commit(dt: &mut Front, i: usize, field: NodeId) {
 	let line = dt.ui.input_value(field).trim().to_owned();
 	let Some(row) = dt.panels.recorder.rows.get_mut(i) else {
 		return;
@@ -363,13 +364,13 @@ fn commit(dt: &mut Devtools, i: usize, field: NodeId) {
 }
 
 /// Starts or stops recording.
-fn toggle_recording(dt: &mut Devtools) {
+fn toggle_recording(dt: &mut Front) {
 	let on = !dt.model().recorder.recording;
 	dt.send(Request::Recorder(R::Record(on)));
 }
 
 /// Starts or stops the replay.
-fn toggle_replay(dt: &mut Devtools) {
+fn toggle_replay(dt: &mut Front) {
 	let (replaying, empty) = {
 		let model = dt.model();
 		(model.recorder.replaying, model.recorder.steps.is_empty())
@@ -382,14 +383,14 @@ fn toggle_replay(dt: &mut Devtools) {
 }
 
 /// The replay speed menu.
-fn speed_menu(dt: &mut Devtools) {
+fn speed_menu(dt: &mut Front) {
 	let current = dt.model().recorder.speed;
 	let items = Speed::ALL.iter().map(|&speed| {
 		MenuItem::new(speed.label())
 			.radio(speed == current)
-			.on_click(move |dt: &mut Devtools| dt.send(Request::Recorder(R::Speed(speed))))
+			.on_click(move |dt: &mut Front| dt.send(Request::Recorder(R::Speed(speed))))
 	});
-	let menu = Menu::<Devtools>::default()
+	let menu = Menu::<Front>::default()
 		.label("Replay speed")
 		.item(MenuItem::section("Replay speed"))
 		.items(items);
@@ -398,13 +399,13 @@ fn speed_menu(dt: &mut Devtools) {
 }
 
 /// Saves the script to the path field's file.
-fn save(dt: &mut Devtools) {
+fn save(dt: &mut Front) {
 	let path = dt.ui.input_value(dt.panels.recorder.path).trim().to_owned();
 	dt.send(Request::Recorder(R::Save(PathBuf::from(path))));
 }
 
 /// The panel's keys: ⌘E records, ⌘⏎ replays, ⇧⌘C copies.
-fn keys(dt: &mut Devtools, ev: &mut Event) {
+fn keys(dt: &mut Front, ev: &mut Event) {
 	let cmd = if cfg!(target_os = "macos") {
 		ev.mods.meta
 	} else {
@@ -423,7 +424,7 @@ fn keys(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// The stem of the save file, naming shots added to the steps.
-fn shot_stem(dt: &Devtools) -> String {
+fn shot_stem(dt: &Front) -> String {
 	let panel = &dt.panels.recorder;
 	let name = dt.ui.input_value(panel.name).trim();
 	if name.is_empty() {

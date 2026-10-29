@@ -1,10 +1,12 @@
 //! Chrome-style developer tools for [`stencil_ui`] documents.
 //!
-//! Every app on `stencil-window` gets them: ⌥⌘I (Ctrl+Shift+I off macOS) or
-//! F12 opens a devtools window beside the inspected one (apps with their own
-//! keymap bind the toggle there), `devtools` does it in a
-//! scenario. The window is itself a stencil-ui document ([`Devtools`]) with
-//! Chrome's panels carried over to the engine:
+//! An app on `stencil-window` gets them by registering the [`Devtools`]
+//! extension (`#[app(extensions = [..., stencil_devtools::Devtools])]`):
+//! ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens a devtools window beside the
+//! inspected one (apps with their own keymap bind the toggle there,
+//! [`toggle`]), `devtools` does it in a scenario. The window is itself a
+//! stencil-ui document ([`Front`]) with Chrome's panels carried over to the
+//! engine:
 //!
 //! | panel | shows | edits |
 //! |---|---|---|
@@ -25,30 +27,37 @@
 //!
 //! # Architecture
 //!
-//! The inspected document's driver owns an [`Inspector`] (the agent, like
-//! Chrome's renderer-side `DevTools` agent); the devtools window owns a
-//! [`Devtools`] (the front-end). Both run on the UI thread and share one
-//! [`Link`]:
+//! The inspected document's [`Devtools`] extension owns an [`Inspector`]
+//! (the agent, like Chrome's renderer-side `DevTools` agent); the devtools
+//! window owns a [`Front`] (the front-end). Both run on the UI thread and
+//! share one [`Link`]:
 //!
 //! ```text
 //!  devtools window                         inspected window
 //!  ───────────────                         ────────────────
-//!  Devtools (handlers) ──Request──▶ Link ──▶ Inspector::serve(&mut dyn Target)
+//!  Front (handlers) ──Request──▶ Link ──▶ Inspector::serve(&mut dyn Driver)
 //!         ▲                         │                  │ applies requests to the
 //!         │                         │                  │ document, publishes
-//!  Devtools::refresh ◀──wake── Model ◀─────────────────┘ what the panels show
+//!  Front::refresh ◀──wake── Model ◀────────────────────┘ what the panels show
 //! ```
 //!
 //! Handlers queue a [`Request`] and wake the inspected driver; after its next
-//! update the driver calls [`Inspector::serve`], which applies the requests
-//! through [`Target`] (the driver's view of the document and the app) and
-//! republishes the [`Model`] parts the visible panels need, then wakes the
-//! devtools window, whose [`Devtools::refresh`] renders them. The agent's own
-//! writes (the highlight [`overlay`]) do not count as document changes, and
-//! busy documents republish at most every few frames.
+//! update the driver serves its extensions, and [`Devtools`] calls
+//! [`Inspector::serve`], which applies the requests through the
+//! [`Driver`](stencil_window::Driver) (the driver's view of the document and
+//! the app) and republishes the [`Model`] parts the visible panels need,
+//! then wakes the devtools window, whose [`Front::refresh`] renders them.
+//! The agent's own writes (the highlight [`overlay`]) do not count as
+//! document changes, and busy documents republish at most every few frames.
 //!
 //! Each domain module holds both sides: its `Model`, `Request` and agent
 //! `State` (`serve`, `publish`) next to its `view` (the panel).
+//!
+//! # Features
+//!
+//! Both on by default: `sources` builds the Sources panel and its Changes
+//! drawer (code views from `stencil-code`); `console-luau` builds the
+//! Console's Luau REPL (mlua), without which the Console shows the log only.
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -61,6 +70,7 @@ pub mod console;
 pub mod device;
 pub mod edits;
 pub mod elements;
+pub mod extension;
 pub mod layers;
 pub mod link;
 pub mod memory;
@@ -70,6 +80,7 @@ pub mod perf;
 pub mod recorder;
 pub mod rendering;
 pub(crate) mod rows;
+#[cfg(feature = "sources")]
 pub mod sources;
 pub mod styles;
 pub mod target;
@@ -78,6 +89,7 @@ pub(crate) mod testing;
 pub mod view;
 
 pub use agent::{Core, Cx, Inspector, Level, Log};
+pub use extension::{Devtools, NAME, toggle};
 pub use link::{DrawerTab, Link, Model, Request, SideTab, Tab, View};
-pub use target::{Clock, FrameStats, GpuMemory, Media, Target};
-pub use view::{Devtools, Effect};
+pub use target::FrameStats;
+pub use view::{Effect, Front};

@@ -1,38 +1,38 @@
-//! The document's web views ([`Document::embed_web`]) as the window's native
-//! ones ([`Host::create_webview`]), and how each shows.
+//! The document's web views ([`WebDocument::embed_web`]) as the window's
+//! native ones ([`Host::create_webview`]), and how each shows.
 //!
-//! Two paths keep them in step. [`WebViews::sync`], after every event,
+//! Two paths keep them in step. [`Views::sync`], after every event,
 //! wake and frame, carries the document's requests: it creates and destroys
 //! views (making a view again in its slot's store when that changes),
 //! loads addresses, passes on history, focus, snapshot and Web Inspector
 //! requests and website data erasures, and (on hosts whose views do not
 //! move with the frame) hides views the app hid right away. Geometry is
-//! the frame's: [`WebViews::stage`] works out every view's [`WebLook`] from
-//! the paint order and computed style ([`Document::web_layers`]) and
-//! [`WebViews::push`] hands the host what changed (rectangles, looks,
+//! the frame's: [`Views::stage`] works out every view's [`WebLook`] from
+//! the paint order and computed style ([`WebDocument::web_layers`]) and
+//! [`Views::push`] hands the host what changed (rectangles, looks,
 //! visibility, stacking order), inside the
 //! transaction the window presents that frame in, so a page never moves a
 //! frame ahead of the chrome drawn around it.
 //!
-//! Frozen views ([`Document::set_web_frozen`]) stay where they were,
+//! Frozen views ([`WebDocument::set_web_frozen`]) stay where they were,
 //! invisible and taking no input, while the document draws a still. On hosts
 //! that cannot show a web view transformed or translucent ([`Caps`]), such
 //! a page shows as a still the driver refreshes every
 //! [`STAND_IN_REFRESH_MS`] while it lasts
-//! ([`WebSlot::stand_in`](stencil_ui::WebSlot)).
+//! ([`WebSlot::stand_in`](crate::WebSlot::stand_in)).
 //!
 //! A page the app keeps live while its element does not show
-//! ([`Document::set_web_offstage`]) lays out at its size at the window's
+//! ([`WebDocument::set_web_offstage`]) lays out at its size at the window's
 //! origin, invisible and taking no input, behind the shown ones, where the
 //! host can show pages translucent; elsewhere it hides as any other.
 
 use stencil_platform::{Host, Rect, Size, WebInspector, WebViewHole, WebViewId, WebViewLook};
 use stencil_ui::{
-	Document, NodeId, WebHole, WebLayer, WebProfile,
+	Document, NativeHole, NodeId,
 	css::{Keyword, Property},
 };
 
-use crate::convert;
+use crate::{WebDocument, WebLayer, WebProfile, convert, slot};
 
 /// How often a stand-in still is refreshed while a page shows as one (ms):
 /// a transformed or translucent page on a host that cannot show it so. A
@@ -91,12 +91,12 @@ pub struct WebLook {
 	/// The page is isolated (a sandboxed frame on the web platform).
 	pub isolated:    bool,
 	/// What floats above it.
-	pub holes:       Vec<WebHole>,
+	pub holes:       Vec<NativeHole>,
 }
 
 impl WebLook {
 	/// Whether it looks like `layer` with `holes` (without allocating).
-	fn matches(&self, layer: &WebLayer, rect: [f32; 4], holes: &[WebHole]) -> bool {
+	fn matches(&self, layer: &WebLayer, rect: [f32; 4], holes: &[NativeHole]) -> bool {
 		self.rect == rect
 			&& self.size == layer.size
 			&& self.transform == layer.transform
@@ -113,7 +113,7 @@ impl WebLook {
 	}
 
 	/// Takes `layer`'s look, reusing the holes' buffer.
-	fn assign(&mut self, layer: &WebLayer, rect: [f32; 4], holes: &[WebHole]) {
+	fn assign(&mut self, layer: &WebLayer, rect: [f32; 4], holes: &[NativeHole]) {
 		self.rect = rect;
 		self.size = layer.size;
 		self.transform = layer.transform;
@@ -191,7 +191,7 @@ pub struct Evidence {
 
 /// A window's native web views, one per web view slot with an address.
 #[derive(Default)]
-pub struct WebViews {
+pub struct Views {
 	/// The views, in slot order.
 	live:       Vec<Live>,
 	/// Elements whose view was made since [`Self::take_opened`].
@@ -205,10 +205,10 @@ pub struct WebViews {
 	/// Web Inspectors that opened elsewhere than a window of their own,
 	/// since [`Self::take_inspectors`]: the element and where it is.
 	inspectors: Vec<(NodeId, WebInspector)>,
-	/// This frame's layers ([`Document::web_layers`]).
+	/// This frame's layers ([`WebDocument::web_layers`]).
 	layers:     Vec<WebLayer>,
 	/// Their holes.
-	holes:      Vec<WebHole>,
+	holes:      Vec<NativeHole>,
 	/// The stacking order as pushed, back to front.
 	order:      Vec<WebViewId>,
 	/// The stacking order for the next push.
@@ -221,7 +221,7 @@ pub struct WebViews {
 	frame:      u64,
 }
 
-impl WebViews {
+impl Views {
 	/// Brings the host's web views in step with `doc`'s slots, geometry
 	/// aside ([`Self::stage`]): creates views once a slot has an address
 	/// (hidden until the next frame places them), loads re-pointed
@@ -230,17 +230,17 @@ impl WebViews {
 	/// that went and makes a view again, at its slot's address, when its
 	/// slot's store changed (calls awaited from the old one go unanswered:
 	/// [`Self::take_orphans`]), then asks the host to erase the stores the
-	/// document asked to ([`Document::take_web_clears`]). On hosts whose
+	/// document asked to ([`WebDocument::clear_web_data`]). On hosts whose
 	/// views do not move with the frame, views the app hid hide now.
 	/// Returns whether a frame is needed to place new views.
 	pub fn sync(&mut self, host: &mut Host, doc: &mut Document) -> bool {
-		let slots = doc.web_slots();
+		let slots: &Document = doc;
 		let (awaited, orphans) = (&mut self.awaited, &mut self.orphans);
 		// Elements whose page showed as a still when its view went to be
 		// made again: the new view starts showing itself.
 		let mut stood_in = Vec::new();
 		self.live.retain(|live| {
-			let slot = slots.iter().find(|s| s.node == live.node);
+			let slot = slots.web_slot(live.node);
 			let kept = slot.is_some_and(|s| s.profile == live.profile);
 			if !kept {
 				if slot.is_some() {
@@ -266,10 +266,15 @@ impl WebViews {
 			doc.set_web_stand_in(node, false);
 		}
 		let mut placing = false;
-		for at in 0..doc.web_slots().len() {
-			let node = doc.web_slots()[at].node;
+		for at in 0..doc.native_slots().len() {
+			let node = doc.native_slots()[at].node;
+			if doc.web_slot(node).is_none() {
+				continue;
+			}
 			let requests = doc.take_web_requests(node);
-			let slot = &doc.web_slots()[at];
+			let Some(slot) = doc.web_slot(node) else {
+				continue;
+			};
 			match self.live.iter_mut().find(|l| l.node == node) {
 				Some(live) => {
 					if requests.load {
@@ -304,7 +309,9 @@ impl WebViews {
 					let rect = place(doc, node)
 						.or_else(|| offstage(doc, node))
 						.unwrap_or_default();
-					let slot = &doc.web_slots()[at];
+					let Some(slot) = doc.web_slot(node) else {
+						continue;
+					};
 					let store = convert::host_web_store(&slot.profile);
 					let id = host.create_webview(&slot.url, host_rect(rect), store);
 					tracing::debug!(id = id.0, store = store.kind(), "created a web view");
@@ -354,7 +361,7 @@ impl WebViews {
 				},
 			}
 		}
-		for profile in doc.take_web_clears() {
+		for profile in slot::take_clears(doc) {
 			let store = convert::host_web_store(&profile);
 			tracing::debug!(store = store.kind(), "erasing website data");
 			host.clear_web_data(store);
@@ -477,13 +484,14 @@ impl WebViews {
 		self.live.iter().filter_map(|l| l.stand_in).reduce(f64::min)
 	}
 
-	/// The transactional geometry evidence so far.
+	/// The transactional geometry evidence so far; `None` before a frame
+	/// staged any (a headless session stages none).
 	#[cfg_attr(
 		target_arch = "wasm32",
-		expect(dead_code, reason = "read by the live control channel, which the web has not")
+		expect(dead_code, reason = "read by the control channel, which the web has not")
 	)]
-	pub const fn evidence(&self) -> Evidence {
-		self.evidence
+	pub fn evidence(&self) -> Option<Evidence> {
+		(self.frame > 0).then_some(self.evidence)
 	}
 
 	/// The element host web view `id` fills.
@@ -560,7 +568,7 @@ pub fn place(doc: &mut Document, node: NodeId) -> Option<[f32; 4]> {
 		return None;
 	}
 	let r = doc.rect(node);
-	let style = &doc.node(node).style.computed;
+	let style = &doc.node(node).style().computed;
 	let invisible = style.is(Property::Visibility, Keyword::Hidden)
 		|| style.is(Property::Visibility, Keyword::Collapse);
 	(!invisible && r.w > 0.0 && r.h > 0.0).then_some([r.x, r.y, r.w, r.h])

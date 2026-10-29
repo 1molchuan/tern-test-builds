@@ -84,10 +84,10 @@ pub fn write(
 	fs::write(&plist, text).map_err(at(&plist))?;
 	let pkg_info = contents.join("PkgInfo");
 	fs::write(&pkg_info, "APPL????").map_err(at(&pkg_info))?;
-	if !app.agents.is_empty() {
+	if !app.bundle.agents.is_empty() {
 		let agents = contents.join("Library/LaunchAgents");
 		fs::create_dir_all(&agents).map_err(at(&agents))?;
-		for agent in app.agents {
+		for agent in app.bundle.agents {
 			let path = agents.join(format!("{}.plist", agent.label(&app.id)));
 			let text = stencil_platform::agent_plist(app, agent, &exe_name);
 			fs::write(&path, text).map_err(at(&path))?;

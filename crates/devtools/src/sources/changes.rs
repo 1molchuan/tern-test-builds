@@ -7,12 +7,13 @@
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_diff::{Hunk, structured_patch_hunks};
+use stencil_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 
 use super::Request;
 use crate::{
 	link::{DrawerTab, Request as LinkRequest},
-	view::Devtools,
+	view::Front,
 };
 
 /// Context lines around each change.
@@ -48,7 +49,7 @@ pub(super) struct Drawer {
 
 impl Drawer {
 	/// Mounts the drawer into `host`.
-	pub(super) fn mount(ui: &mut Ui<Devtools>, host: NodeId) -> Self {
+	pub(super) fn mount(ui: &mut Ui<Front>, host: NodeId) -> Self {
 		let r = ui!(ui, host =>
 			<div class="dt-changes">
 				<div class="dt-chg-bar">
@@ -56,7 +57,7 @@ impl Drawer {
 					<span class="dt-fill"/>
 					<button ref=copy class="dt-chg-btn" title="Copy all changes as a unified diff"
 						aria-label="Copy all changes"
-						on:click={|dt: &mut Devtools, _| copy_all(dt)}><i:copy/><span>"Copy all changes"</span></button>
+						on:click={|dt: &mut Front, _| copy_all(dt)}><i:copy/><span>"Copy all changes"</span></button>
 				</div>
 				<div ref=list class="dt-chg-list" role="list" aria-label="Changed stylesheets"/>
 				<div ref=empty class="dt-chg-empty">
@@ -77,7 +78,7 @@ impl Drawer {
 }
 
 /// The edited sheets: name, original and current text, in model order.
-fn edited(dt: &Devtools) -> Vec<(String, Rc<str>, Rc<str>)> {
+fn edited(dt: &Front) -> Vec<(String, Rc<str>, Rc<str>)> {
 	dt.model()
 		.sources
 		.sheets
@@ -90,7 +91,7 @@ fn edited(dt: &Devtools) -> Vec<(String, Rc<str>, Rc<str>)> {
 }
 
 /// Renders the drawer while it shows and the model changed.
-pub(super) fn render(dt: &mut Devtools) {
+pub(super) fn render(dt: &mut Front) {
 	if !dt.view().drawer_shows(DrawerTab::Changes) {
 		return;
 	}
@@ -100,7 +101,7 @@ pub(super) fn render(dt: &mut Devtools) {
 	}
 	dt.panels.sources.changes.seen = Some(version);
 	let sheets = edited(dt);
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let d = &mut panels.sources.changes;
 	let mut kept = Vec::with_capacity(sheets.len());
 	let mut old = std::mem::take(&mut d.sections);
@@ -151,7 +152,7 @@ fn stats(original: &str, source: &str) -> (usize, usize) {
 }
 
 /// One sheet's section: head (name, counts, Revert) and its diff.
-fn section(ui: &mut Ui<Devtools>, name: &str, original: &str, source: &str) -> NodeId {
+fn section(ui: &mut Ui<Front>, name: &str, original: &str, source: &str) -> NodeId {
 	let hunks = structured_patch_hunks(original, source, Some(CONTEXT));
 	let (added, removed) = stats(original, source);
 	let first = hunks.first().map_or(1, |h| h.new_start.max(1));
@@ -162,11 +163,11 @@ fn section(ui: &mut Ui<Devtools>, name: &str, original: &str, source: &str) -> N
 		<section class="dt-chg-file" role="listitem" aria-label={name.to_owned()}>
 			<div class="dt-chg-head">
 				<button class="dt-chg-name" title="Open in Sources"
-					on:click={move |dt: &mut Devtools, _| dt.reveal_source(&open_name, first, 1)}>{name}</button>
+					on:click={move |dt: &mut Front, _| dt.reveal_source(&open_name, first, 1)}>{name}</button>
 				<span class="dt-chg-stat"><span class="add">{format!("+{added}")}</span>" "<span class="del">{format!("−{removed}")}</span></span>
 				<span class="dt-fill"/>
 				<button class="dt-chg-btn" title="Revert changes to this stylesheet"
-					on:click={move |dt: &mut Devtools, _| {
+					on:click={move |dt: &mut Front, _| {
 						dt.send(LinkRequest::Sources(Request::Revert(revert_name.clone())));
 					}}><i:revert/><span>"Revert"</span></button>
 			</div>
@@ -184,7 +185,7 @@ fn section(ui: &mut Ui<Devtools>, name: &str, original: &str, source: &str) -> N
 }
 
 /// A hunk's header row and its line rows under `parent`.
-fn diff_rows(ui: &mut Ui<Devtools>, parent: NodeId, hunk: &Hunk) {
+fn diff_rows(ui: &mut Ui<Front>, parent: NodeId, hunk: &Hunk) {
 	let header = format!(
 		"@@ -{},{} +{},{} @@",
 		hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
@@ -227,7 +228,7 @@ fn diff_rows(ui: &mut Ui<Devtools>, parent: NodeId, hunk: &Hunk) {
 }
 
 /// Every edited sheet's changes as one unified diff.
-pub(super) fn unified(dt: &Devtools) -> String {
+pub(super) fn unified(dt: &Front) -> String {
 	let mut out = String::new();
 	for (name, original, source) in edited(dt) {
 		let hunks = structured_patch_hunks(&original, &source, Some(CONTEXT));
@@ -251,7 +252,7 @@ pub(super) fn unified(dt: &Devtools) -> String {
 }
 
 /// Copies every change to the clipboard.
-fn copy_all(dt: &mut Devtools) {
+fn copy_all(dt: &mut Front) {
 	let text = unified(dt);
 	if !text.is_empty() {
 		dt.copy(text);

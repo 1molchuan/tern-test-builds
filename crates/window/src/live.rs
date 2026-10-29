@@ -2,16 +2,18 @@
 //! driving real windows (`<app> --control EP`).
 //!
 //! One process-wide hub (on the UI thread) queues requests from the
-//! endpoint's client threads and routes each to a window: scenario input
-//! and inspection commands to the `target` window (`main` until `target
-//! <name>` switches), world commands and `state` to the main window. A
-//! window runs its requests in [`DocWindow::pump`]; commands that take time
-//! (`wait`, typing delays, settles) reply when it has passed, without
-//! blocking the UI thread, and later requests queue behind them. The hub
-//! runs without an endpoint too: a document hands its window lines of its
-//! own ([`Doc::control`](crate::Doc::control): Tern's `tern ctl` in one of
-//! its panes), which run on that window, whatever `target` names, before
-//! the endpoint's next.
+//! endpoint's client threads and routes each to a window by its first word
+//! ([`Commands::owner`]): scenario input and inspection commands to the
+//! `target` window (`main` until `target <name>` switches), world commands,
+//! the extensions' commands and `state` to the main window. A window runs
+//! its requests in [`DocWindow::pump`]; commands that take time (`wait`,
+//! typing delays, settles) reply when it has passed, without blocking the
+//! UI thread, and later requests queue behind them. The hub runs without an
+//! endpoint too: control sources a document adds as it attaches
+//! ([`control::add_source`]: Tern's `tern ctl` in one of its panes) hand
+//! their lines to that window, which takes them when their sender wakes it
+//! and runs them on itself, whatever `target` names, before the endpoint's
+//! next.
 //!
 //! Input commands synthesize the platform events AppKit would deliver and
 //! feed them through the window's `App::event`, the path real `NSEvent`s take,
@@ -31,63 +33,45 @@
 //! `DragEnter`, `DragOver` and (when accepted) `Drop` a system drag from
 //! another app would, or `DragLeave` when the document rejects it. A drag
 //! out requested by injected input is not handed to the system (it can only
-//! drag from a real press); `drag-end` delivers its `DragEnded`. `webview`
-//! delivers a report to the element as if its page had made it (the real
-//! page is not told).
-//! `notification-click`, `global-shortcut`, `global-input`, `open-files`,
-//! `open-url`, `second-instance` and `power` deliver the platform's system
-//! event (the first three only for a posted notification, a registered
-//! shortcut and the input monitor on). `dialog` answers a native sheet on
-//! macOS or a COM picker/task dialog on Windows, newest first unless an ID
-//! is given, replying after its result reaches the document. Other native
-//! dialog backends return an explicit unsupported error. `share-finish` and
-//! `permission` fail: share UI and permissions remain the system's. `system`
-//! shows the document's
-//! [`System`](crate::System) state (`secrets` is `null`: the system's store
-//! is never listed). `css NAME PATH` restyles the window from a file on
+//! drag from a real press); `drag-end` delivers its `DragEnded`.
+//! `stencil-system`'s words (`dialog`, `notification-click`, `system`, …)
+//! and `stencil-spelling`'s `spelling` are their extensions' own.
+//! `css NAME PATH` restyles the window from a file on
 //! disk (replacing the sheet named `NAME`) and `css reload` from every
 //! sheet's edited file, bringing it up to date at once, so styles can be
-//! iterated on without a rebuild. `webcall SELECTOR JSON`
-//! runs a web call on an element's native page under a driver call id
-//! ([`DRIVER_CALLS`] up), replying with the answer once it arrives (or after
-//! the channel's timeout); `webreports SELECTOR` lists what the element's
-//! driven page reported lately (the window keeps [`WEB_REPORTS`] of its
-//! pages' reports). `devtools [open|close]` opens the devtools on the main
-//! window (whichever window is targeted) as the window `devtools`, which
-//! `target devtools` then drives, or closes them ([`crate::devtools`]; not
-//! on hosts without a devtools window).
+//! iterated on without a rebuild. An extension's words (`devtools
+//! [open|close]`, `stencil-webview`'s `webcall`) run on the main window,
+//! whichever window is targeted
+//! ([`Extension::command`](crate::Extension::command)), replying at once or,
+//! when the extension says so, once its reply is ready (or after the
+//! channel's timeout; [`Extension::reply`](crate::Extension::reply)).
 
 use std::{cell::RefCell, collections::VecDeque, path::PathBuf, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, EditCommand, Event, Host, MouseButton, Point, Pointer, Proxy, Size, WebAnswer,
+	self as platform, EditCommand, Event, Host, Point, Pointer, PointerButton, Proxy, Size,
 	WindowOptions,
 };
 use stencil_thread::{Builder, Later, Qos, Wake};
-use stencil_ui::{
-	NodeId, Ui,
-	gfx::{Gpu, GpuChoice},
-};
+use stencil_ui::gfx::{Gpu, GpuChoice};
 
 use crate::{
 	App, DocWindow, MAIN, Settle,
+	commands::{Commands, Owner},
 	control::{self, Control, Listener, PerfCmd, Request},
 	dump,
+	grammar::{Grammar as _, Token, tokenize},
 	menus::no_menus_json,
 	pane::{Caret, capture},
-	scenario::{self, ClickButton, ClickTarget, Command, Op, World as _},
+	scenario::{self, ClickButton, ClickTarget, Op, World as _},
 	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
 	synth::{self, Script},
-	system::no_system_json,
-	webcall::{self, DRIVER_CALLS, WebReport},
 };
 
 /// Delay between the `quit` reply and quitting, so it reaches the client
 /// (s).
 const QUIT_S: f64 = 0.1;
-/// How many page reports a window keeps for `webreports`.
-const WEB_REPORTS: usize = 500;
 /// How often a pending wait is re-checked (s).
 const POLL_S: f64 = 0.05;
 
@@ -112,16 +96,28 @@ struct Hub {
 	held:    Option<&'static str>,
 	/// Where `shot` writes.
 	out:     PathBuf,
+	/// The app's command sets: which window a line goes to.
+	commands: Commands,
 }
 
 thread_local! {
 	/// The control hub of a process running windows ([`run`]).
 	static HUB: RefCell<Option<Hub>> = const { RefCell::new(None) };
+	/// The control sources documents added ([`control::add_source`]) that
+	/// no window took yet ([`Live::adopt_sources`]).
+	static SOURCES: RefCell<Vec<(&'static str, flume::Receiver<Request>)>> =
+		const { RefCell::new(Vec::new()) };
+}
+
+/// Hands `requests` to the window attaching now ([`control::add_source`]).
+pub(crate) fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
+	SOURCES.with_borrow_mut(|sources| sources.push((name, requests)));
 }
 
 /// Starts the hub of this process's windows (call before the platform
-/// runs), serving `listener` when there is one; shots go to `out`.
-pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
+/// runs), serving `listener` when there is one, routing by `commands`; shots
+/// go to `out`.
+pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf, commands: Commands) {
 	let main = Later::default();
 	// No listener: a channel whose sender is gone, so never a request.
 	let rx = listener
@@ -136,6 +132,7 @@ pub fn install(listener: Option<Listener>, page: &'static str, out: PathBuf) {
 		target: MAIN.to_owned(),
 		held: None,
 		out,
+		commands,
 	};
 	HUB.with_borrow_mut(|h| *h = Some(hub));
 }
@@ -186,19 +183,17 @@ pub fn register(name: &'static str, proxy: Proxy) -> Option<Registration> {
 	})
 }
 
-/// Which window runs `line`: `None` for the hub itself (`target`).
-fn route(line: &str, target: &str) -> Option<String> {
-	match Control::parse(line) {
-		Some(Ok(Control::State | Control::Quit)) => return Some(MAIN.to_owned()),
-		Some(_) => return Some(target.to_owned()),
-		None => {},
-	}
-	match scenario::parse_op(line) {
-		Ok(Some(Op::Target(_))) => None,
-		// The devtools inspect the main window, whichever one is targeted.
-		Ok(Some(Op::Devtools(_))) => Some(MAIN.to_owned()),
-		Ok(Some(_)) | Err(_) => Some(target.to_owned()),
-		Ok(None) => Some(MAIN.to_owned()),
+/// Which window runs `line`, by the set its first word belongs to: `None`
+/// for the hub itself (`target`).
+fn route(commands: &Commands, line: &str, target: &str) -> Option<String> {
+	let head = line.split_whitespace().next().unwrap_or("");
+	match commands.owner(head) {
+		Some(Owner::Control) if matches!(head, "state" | "quit") => Some(MAIN.to_owned()),
+		Some(Owner::Scenario) if head == "target" => None,
+		Some(Owner::Control | Owner::Scenario) => Some(target.to_owned()),
+		// The app's and its extensions' words (the devtools inspect the main
+		// window) run on the main window, whichever one is targeted.
+		Some(Owner::Extension(_) | Owner::World) | None => Some(MAIN.to_owned()),
 	}
 }
 
@@ -216,7 +211,7 @@ fn next(me: &'static str) -> Option<Request> {
 				return None;
 			}
 			let front = hub.queue.front()?;
-			let Some(window) = route(&front.line, &hub.target) else {
+			let Some(window) = route(&hub.commands, &front.line, &hub.target) else {
 				let request = hub.queue.pop_front()?;
 				let result = match scenario::parse_op(&request.line) {
 					Ok(Some(Op::Target(name))) if hub.windows.iter().any(|(n, ..)| *n == name) => {
@@ -268,9 +263,8 @@ fn shot_target() -> Option<(PathBuf, &'static str)> {
 	HUB.with_borrow(|hub| hub.as_ref().map(|h| (h.out.clone(), h.page)))
 }
 
-/// A world command run on window `D`'s document: `None` when the line is
-/// not one.
-type WorldFn<D> = fn(&mut D, &str) -> Option<Result<Settle<D>, String>>;
+/// Reads and runs a line of window `D`'s world commands on its document.
+type WorldFn<D> = fn(&mut D, &[Token]) -> Result<Settle<D>, String>;
 
 /// What a request is waiting for before its reply goes out.
 enum Wait<D> {
@@ -280,10 +274,9 @@ enum Wait<D> {
 	Done(fn(&D) -> bool, f64),
 	/// A condition on the document, then the request runs again.
 	Retry(fn(&D) -> bool, String),
-	/// The answer to the driver's web call with this id.
-	Answer(u64),
-	/// A native dialog's result has reached the document.
-	Dialog(platform::DialogId),
+	/// The reply the extension whose command set is named so leaves for
+	/// later ([`Extension::reply`](crate::Extension::reply)).
+	Reply(&'static str),
 	/// A gesture's remaining events, the first due at host time `at` (s).
 	Play {
 		/// The events and the frames each waits after the previous one.
@@ -307,8 +300,11 @@ struct Busy<D> {
 
 /// A window's control-channel state.
 pub struct Live<D> {
-	/// Runs world commands (the app's main window only).
+	/// Runs world commands (the app's windows only).
 	world:                   Option<WorldFn<D>>,
+	/// The command sets the window runs: the app's on its windows, the
+	/// runtime's alone on others.
+	commands:                Commands,
 	/// The app's `state` (the main window only).
 	state:                   Option<fn(&mut D) -> Value>,
 	/// The request waiting on time or a condition.
@@ -323,16 +319,10 @@ pub struct Live<D> {
 	quit_at:                 Option<f64>,
 	/// The longest a request waits for a condition (s; [`App::TIMEOUT`]).
 	timeout:                 f64,
-	/// The last web call id the driver gave out.
-	calls:                   u64,
-	/// The answer to the driver's web call that arrived last.
-	answer:                  Option<(u64, Result<WebAnswer, String>)>,
-	/// The latest reports of the window's driven pages, oldest first.
-	reports:                 VecDeque<(NodeId, Value)>,
-	/// Lines the document handed its window ([`Doc::control`]), not run
-	/// yet.
-	///
-	/// [`Doc::control`]: crate::Doc::control
+	/// The control sources the document added as it attached
+	/// ([`control::add_source`]).
+	sources:                 Vec<(&'static str, flume::Receiver<Request>)>,
+	/// Lines its control sources brought, not run yet.
 	own:                     VecDeque<Request>,
 	/// The window among those requests reach, until it closes (drops this).
 	pub(crate) registration: Option<Registration>,
@@ -342,6 +332,7 @@ impl<D> Default for Live<D> {
 	fn default() -> Self {
 		Self {
 			world:        None,
+			commands:     Commands::runtime(),
 			state:        None,
 			busy:         None,
 			pointer:      [0.0; 2],
@@ -349,9 +340,7 @@ impl<D> Default for Live<D> {
 			touches:      synth::Touches::default(),
 			quit_at:      None,
 			timeout:      20.0,
-			calls:        DRIVER_CALLS,
-			answer:       None,
-			reports:      VecDeque::new(),
+			sources:      Vec::new(),
 			own:          VecDeque::new(),
 			registration: None,
 		}
@@ -359,43 +348,48 @@ impl<D> Default for Live<D> {
 }
 
 impl<D> Live<D> {
-	/// Takes in `report` from element `node`'s page: the answer to a driver
-	/// call is kept for its request (`None`: the document never sees it);
-	/// a page's own report is remembered for `webreports` and goes on.
-	pub(crate) fn web_report(&mut self, node: NodeId, report: WebReport) -> Option<WebReport> {
-		match report {
-			WebReport::Answer { call, result } if call >= DRIVER_CALLS => {
-				self.answer = Some((call, result));
-				None
-			},
-			WebReport::Page(event) => {
-				if self.reports.len() == WEB_REPORTS {
-					self.reports.pop_front();
-				}
-				self.reports.push_back((node, webcall::page_json(&event)));
-				Some(WebReport::Page(event))
-			},
-			report => Some(report),
-		}
+	/// Takes the control sources the document added as it attached
+	/// ([`control::add_source`]).
+	pub(crate) fn adopt_sources(&mut self) {
+		self.sources.extend(SOURCES.with_borrow_mut(std::mem::take));
+	}
+
+	/// Queues the lines the control sources brought (their senders wake the
+	/// window), forgetting sources whose sender is gone.
+	pub(crate) fn drain_sources(&mut self) {
+		let own = &mut self.own;
+		self.sources.retain(|(name, requests)| {
+			let before = own.len();
+			own.extend(requests.try_iter());
+			if own.len() > before {
+				tracing::debug!(source = name, lines = own.len() - before, "control source lines");
+			}
+			!requests.is_disconnected()
+		});
 	}
 }
 
-/// Parses and runs `line` as a world command of `A`.
-fn run_world<A: App>(app: &mut A, line: &str) -> Option<Result<Settle<A>, String>> {
-	match scenario::parse_line::<A::World>(line) {
-		Ok(Some(Command::World(world))) => Some(world.run(app).map_err(|e| e.to_string())),
-		Ok(_) => None,
-		Err(message) => Some(Err(message)),
+/// Reads `line` as a world command of `A` and runs it.
+fn run_world<A: App>(app: &mut A, line: &[Token]) -> Result<Settle<A>, String> {
+	match A::World::from_tokens(line) {
+		Some(Ok(world)) => world.run(app).map_err(|e| e.to_string()),
+		Some(Err(message)) => Err(message),
+		None => {
+			let head = line.first().map_or("", |t| t.text.as_str());
+			Err(format!("unknown command {head:?}"))
+		},
 	}
 }
 
 impl<A: App> DocWindow<A> {
 	/// The app's main window, opened with `options` ([`App::window`]'s, as
-	/// [`run`] adapts them), with its world commands and `state` on the
-	/// control channel.
+	/// [`run`] adapts them), with its extensions ([`App::extensions`]) and
+	/// its command sets ([`Commands::of`]), world commands and `state` on
+	/// the control channel.
 	pub fn app(gpu: Rc<Gpu>, app: A, options: &WindowOptions) -> Self {
-		let mut window = Self::new(gpu, app, options);
+		let mut window = Self::new(gpu, app, A::extensions(), options);
 		window.live.world = Some(run_world::<A>);
+		window.live.commands = Commands::of::<A>();
 		window.live.state = Some(A::state);
 		window.live.timeout = A::TIMEOUT.as_secs_f64();
 		window
@@ -412,17 +406,19 @@ impl<D: crate::Doc> DocWindow<D> {
 			.map_or(Value::Null, |state| state(&mut self.doc))
 	}
 
-	/// Runs `line` for the devtools' agent ([`stencil_devtools::Target::run`])
+	/// Runs `line` for an extension ([`Driver::run`](crate::Driver::run))
 	/// as the control channel would, replying at once: what the command
 	/// waits for (a gesture's later events, a settle) still runs, holding
 	/// the channel's queue meanwhile as a client's command would.
 	///
 	/// # Errors
-	/// The line does not parse or fails, or it would open, close or retarget
-	/// windows (the agent drives its own window only).
-	pub(crate) fn run_for_devtools(&mut self, host: &mut Host, line: &str) -> Result<Value, String> {
-		if let Ok(Some(op @ (Op::Devtools(_) | Op::Target(_)))) = scenario::parse_op(line) {
-			return Err(format!("{}: not from the devtools", op.name()));
+	/// The line does not parse or fails, or it would retarget windows or is
+	/// the asking extension's own (it is out of place meanwhile: `no
+	/// extension runs …`); other extensions' words run.
+	pub(crate) fn run_for_extension(&mut self, host: &mut Host, line: &str) -> Result<Value, String> {
+		let head = line.split_whitespace().next().unwrap_or("");
+		if head == "target" {
+			return Err(format!("{head}: not from an extension"));
 		}
 		let (result, wait) = self.run(host, line);
 		if let Some(wait) = wait
@@ -446,10 +442,9 @@ type Done<D> = (Result<Option<Value>, String>, Option<Wait<D>>);
 
 impl<D: crate::Doc> DocWindow<D> {
 	/// Runs this window's queued control requests until one has to wait (it
-	/// then schedules a frame to check again) or none are left: the
-	/// document's own first ([`crate::Doc::control`]), then the endpoint's.
+	/// then schedules a frame to check again) or none are left: its control
+	/// sources' first ([`control::add_source`]), then the endpoint's.
 	pub(crate) fn pump(&mut self, host: &mut Host) {
-		self.live.own.extend(self.doc.control());
 		if let Some(at) = self.live.quit_at {
 			if host.now() >= at {
 				host.quit();
@@ -539,22 +534,18 @@ impl<D: crate::Doc> DocWindow<D> {
 				Wait::Done(done, then) if done(&self.doc) => {
 					busy.wait = Wait::Until(now + then / 1000.0);
 				},
-				Wait::Answer(call) if self.live.answer.as_ref().is_some_and(|(id, _)| *id == call) => {
-					if let Some((_, result)) = self.live.answer.take() {
-						let _ = busy
-							.reply
-							.send(control::reply(result.map(|a| Some(webcall::answer_json(a)))));
+				Wait::Reply(set) => {
+					if let Some(result) = self.reply_extension(host, set) {
+						let _ = busy.reply.send(control::reply(result));
+						return None;
 					}
-					return None;
-				},
-				Wait::Dialog(id)
-					if !self
-						.doc
-						.system()
-						.is_some_and(|system| system.dialog_pending(id)) =>
-				{
-					let _ = busy.reply.send(control::reply(busy.result));
-					return None;
+					if now > busy.deadline {
+						let error = format!("timed out after {}s", self.live.timeout);
+						let _ = busy.reply.send(control::reply(Err(error)));
+						return None;
+					}
+					host.request_frame_after(POLL_S);
+					return Some(busy);
 				},
 				Wait::Retry(ready, ref line) if ready(&self.doc) => {
 					let line = line.clone();
@@ -580,30 +571,51 @@ impl<D: crate::Doc> DocWindow<D> {
 		}
 	}
 
-	/// Runs one request line.
+	/// Runs one request line: the set its first word belongs to reads it
+	/// ([`Commands::owner`]).
 	fn run(&mut self, host: &mut Host, line: &str) -> Done<D> {
 		let _span = tracing::trace_span!("control", head = line.split_whitespace().next()).entered();
-		if let Some(control) = Control::parse(line) {
-			return match control {
-				Ok(control) => self.control(host, control),
-				Err(message) => (Err(message), None),
-			};
-		}
-		match scenario::parse_op(line) {
-			Ok(Some(op)) => return self.op(host, &op),
+		let tokens = match tokenize(line) {
+			Ok(tokens) => tokens,
 			Err(message) => return (Err(message), None),
-			Ok(None) => {},
-		}
-		let Some(world) = self.live.world else {
-			return (Err(format!("{line:?}: not a command this window runs")), None);
 		};
-		match world(&mut self.doc, line) {
-			None => (
-				Err(format!("unknown command {:?}", line.split_whitespace().next().unwrap_or(""))),
-				None,
-			),
-			Some(Err(message)) => (Err(message), None),
-			Some(Ok(settle)) => {
+		let Some(head) = tokens.first().map(|t| t.text.as_str()) else {
+			return (Ok(None), None);
+		};
+		let owner = self.live.commands.owner(head);
+		let world = match owner {
+			// Bare `a11y` inspects; with arguments it is the scenario command.
+			Some(Owner::Control | Owner::Scenario) => {
+				if let Some(control) = Control::parse(line) {
+					return match control {
+						Ok(control) => self.control(host, control),
+						Err(message) => (Err(message), None),
+					};
+				}
+				return match scenario::parse_op(line) {
+					Ok(Some(op)) => self.op(host, &op),
+					Ok(None) => (Err(format!("unknown command {head:?}")), None),
+					Err(message) => (Err(message), None),
+				};
+			},
+			Some(Owner::Extension(set)) => {
+				let result = self.command_extension(host, set, line, &tokens);
+				let later = matches!(result, Ok(None)) && self.extension_awaits(set);
+				return (result, later.then_some(Wait::Reply(set)));
+			},
+			Some(Owner::World) => self.live.world,
+			None => None,
+		};
+		let Some(world) = world else {
+			return if self.live.world.is_some() {
+				(Err(format!("unknown command {head:?}")), None)
+			} else {
+				(Err(format!("{line:?}: not a command this window runs")), None)
+			};
+		};
+		match world(&mut self.doc, &tokens) {
+			Err(message) => (Err(message), None),
+			Ok(settle) => {
 				host.request_frame();
 				let now = host.now();
 				let wait = match settle {
@@ -647,14 +659,6 @@ impl<D: crate::Doc> DocWindow<D> {
 					.menus()
 					.map_or_else(no_menus_json, |menus| menus.json()),
 			))),
-			Control::System => {
-				let mut system = self
-					.doc
-					.system()
-					.map_or_else(no_system_json, |system| system.json());
-				system["secrets"] = crate::secrets::secrets().json();
-				now(Ok(Some(system)))
-			},
 			Control::Css(cmd) => {
 				let result = control::css_json(self.doc.ui(), &cmd);
 				if result.is_ok() {
@@ -686,36 +690,6 @@ impl<D: crate::Doc> DocWindow<D> {
 				host.request_frame_after(QUIT_S);
 				now(Ok(None))
 			},
-			Control::WebCall { selector, call } => {
-				let node = match dump::web_target(self.doc.ui(), &selector) {
-					Ok(node) => node,
-					Err(message) => return now(Err(message)),
-				};
-				let Some(id) = self.webviews.id_of(node) else {
-					return now(Err(format!("webcall: {selector:?} shows no page (yet)")));
-				};
-				self.live.calls += 1;
-				let number = self.live.calls;
-				if let Some(result) = host.webview_call(id, number, call) {
-					return now(result.map(|a| Some(webcall::answer_json(a))));
-				}
-				self.webviews.await_answer(id, node, number);
-				(Ok(None), Some(Wait::Answer(number)))
-			},
-			Control::WebReports(selector) => {
-				let node = match dump::web_target(self.doc.ui(), &selector) {
-					Ok(node) => node,
-					Err(message) => return now(Err(message)),
-				};
-				let reports: Vec<&Value> = self
-					.live
-					.reports
-					.iter()
-					.filter(|(of, _)| *of == node)
-					.map(|(_, report)| report)
-					.collect();
-				now(Ok(Some(json!({ "reports": reports }))))
-			},
 		}
 	}
 
@@ -737,7 +711,7 @@ impl<D: crate::Doc> DocWindow<D> {
 					self.move_to(host, *at, 1, platform::Modifiers::default());
 				}
 				let down = matches!(op, Op::Down(_));
-				self.button(host, down, 1, MouseButton::Left, platform::Modifiers::default());
+				self.button(host, down, 1, PointerButton::Primary, platform::Modifiers::default());
 				done(Ok(None))
 			},
 			Op::Click { target, clicks, opts } => {
@@ -750,9 +724,9 @@ impl<D: crate::Doc> DocWindow<D> {
 				};
 				self.move_to(host, at, 1, opts.mods);
 				let button = match opts.button {
-					ClickButton::Left => MouseButton::Left,
-					ClickButton::Right => MouseButton::Right,
-					ClickButton::Middle => MouseButton::Middle,
+					ClickButton::Left => PointerButton::Primary,
+					ClickButton::Right => PointerButton::Secondary,
+					ClickButton::Middle => PointerButton::Auxiliary,
 				};
 				for n in 1..=*clicks {
 					self.button(host, true, n, button, opts.mods);
@@ -948,8 +922,8 @@ impl<D: crate::Doc> DocWindow<D> {
 				for event in synth::drag_in(pos, data, *op) {
 					self.inject(host, event);
 				}
-				let answer = self.doc.ui().input.drop_operation();
-				let Some(op) = answer.map(crate::convert::host_drop_op) else {
+				let answer = self.doc.ui().input().drop_operation();
+				let Some(op) = answer else {
 					self.inject(host, Event::DragLeave);
 					return done(Err(synth::drop_rejected(pos)));
 				};
@@ -962,7 +936,7 @@ impl<D: crate::Doc> DocWindow<D> {
 				done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
 			},
 			Op::DragEnd(op) => {
-				if self.doc.ui().input.drag_out().is_none() {
+				if self.doc.ui().input().drag_out().is_none() {
 					return done(Err("drag-end: no drag out of the window in progress".to_owned()));
 				}
 				// The window releases the button the drag loop swallowed.
@@ -970,29 +944,10 @@ impl<D: crate::Doc> DocWindow<D> {
 				self.live.pressed = false;
 				done(Ok(None))
 			},
-			Op::WebView { selector, event } => {
-				let node = match dump::web_target(self.doc.ui(), selector) {
-					Ok(node) => node,
-					Err(message) => return done(Err(message)),
-				};
-				Ui::web_event(&mut self.doc, D::ui, node, event.clone());
-				host.request_frame();
-				done(Ok(None))
-			},
-			Op::Spelling(words) => {
-				crate::spelling::command(self.doc.ui(), words.as_deref());
-				host.request_frame();
-				done(Ok(None))
-			},
 			Op::Clipboard(fill) => done(fill.data().map(|data| {
 				host.set_clipboard(&data);
 				None
 			})),
-			Op::Devtools(true) => done(self.open_devtools(host).map(|()| None)),
-			Op::Devtools(false) => {
-				self.close_devtools(host);
-				done(Ok(None))
-			},
 			Op::Shot(name) => done(self.shot(name)),
 			Op::Record(_) => done(Err(
 				"record: headless only (`shot` and `serve` film on their virtual clock); film a \
@@ -1001,118 +956,6 @@ impl<D: crate::Doc> DocWindow<D> {
 			)),
 			// Routed to the hub, never here.
 			Op::Target(_) => done(Ok(None)),
-			Op::HapticReply { .. } => done(Err(
-				"haptic-reply: simulated responses are headless only; live requests use the native \
-				 backend"
-					.to_owned(),
-			)),
-			Op::Dialog { id, answer } => {
-				let selected = self
-					.doc
-					.system()
-					.ok_or_else(|| "dialog: no dialog is showing".to_owned())
-					.and_then(|system| {
-						system.live_dialog(*id, answer, |shown| {
-							#[cfg(any(target_os = "macos", windows))]
-							{
-								host.dialog_showing(shown)
-							}
-							#[cfg(not(any(target_os = "macos", windows)))]
-							{
-								let _ = shown;
-								true
-							}
-						})
-					});
-				let (id, shown) = match selected {
-					Ok(selected) => selected,
-					Err(error) => return done(Err(error)),
-				};
-				let response = match answer {
-					scenario::DialogAnswer::Open(paths) => platform::DialogResponse::Open(paths),
-					scenario::DialogAnswer::Save(path) => platform::DialogResponse::Save(path),
-					scenario::DialogAnswer::Cancel => platform::DialogResponse::Cancel,
-					scenario::DialogAnswer::Button { index, checked } => {
-						platform::DialogResponse::Button { index: *index, checked: *checked }
-					},
-				};
-				#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-				let answered = host.answer_dialog(shown, response);
-				#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
-				let answered = {
-					let _ = (shown, response);
-					Err(platform::HostError::Unsupported)
-				};
-				match answered {
-					Ok(()) => (Ok(Some(json!({ "id": id.0 }))), Some(Wait::Dialog(id))),
-					Err(platform::HostError::Unsupported) => done(Err(
-						"dialog: answering native dialogs isn't supported on this platform yet"
-							.to_owned(),
-					)),
-					Err(error) => done(Err(format!("dialog: {error}"))),
-				}
-			},
-			Op::NotificationClick { id, action } => {
-				let clicked = match self.doc.system() {
-					Some(system) => system.clicked(id, action.as_deref()).map(|_| ()),
-					None => Err(format!("notification-click: no notification `{id}`")),
-				};
-				if let Err(message) = clicked {
-					return done(Err(message));
-				}
-				let event = Event::NotificationClicked { id: id.clone(), action: action.clone() };
-				self.inject(host, event);
-				done(Ok(None))
-			},
-			Op::GlobalShortcut(accelerator) => {
-				if !self
-					.doc
-					.system()
-					.is_some_and(|system| system.registered(*accelerator))
-				{
-					return done(Err(format!("global-shortcut: `{accelerator}` is not registered")));
-				}
-				self.inject(host, Event::GlobalShortcut(*accelerator));
-				done(Ok(None))
-			},
-			Op::GlobalInput(input) => {
-				if !self
-					.doc
-					.system()
-					.is_some_and(|system| system.input_monitor())
-				{
-					return done(Err("global-input: the input monitor is off".to_owned()));
-				}
-				self.inject(host, Event::GlobalInput(*input));
-				done(Ok(None))
-			},
-			Op::Permission { .. } => done(Err(
-				"permission: a window reads the system's permissions: grant them in System Settings \
-				 (headless `serve` and `shot` set them)"
-					.to_owned(),
-			)),
-			Op::OpenFiles(paths) => {
-				self.inject(host, Event::OpenFiles(paths.clone()));
-				done(Ok(None))
-			},
-			Op::OpenUrl(url) => {
-				self.inject(host, Event::OpenUrl(url.clone()));
-				done(Ok(None))
-			},
-			Op::SecondInstance(args) => {
-				let cwd = std::env::current_dir().unwrap_or_default();
-				self.inject(host, Event::SecondInstance { args: args.clone(), cwd });
-				done(Ok(None))
-			},
-			Op::Power(power) => {
-				self.inject(host, Event::Power(*power));
-				done(Ok(None))
-			},
-			Op::ShareFinish(_) => done(Err(
-				"share-finish: a window's share UI is native: finish it on screen (headless `serve` \
-				 and `shot` answer it)"
-					.to_owned(),
-			)),
 		}
 	}
 
@@ -1156,11 +999,11 @@ impl<D: crate::Doc> DocWindow<D> {
 		host: &mut Host,
 		down: bool,
 		clicks: u32,
-		button: MouseButton,
+		button: PointerButton,
 		mods: platform::Modifiers,
 	) {
 		let (pos, pointer) = (point(self.live.pointer), Pointer::MOUSE);
-		if button == MouseButton::Left {
+		if button == PointerButton::Primary {
 			self.live.pressed = down;
 		}
 		self.inject(
@@ -1189,13 +1032,13 @@ impl<D: crate::Doc> DocWindow<D> {
 			.map(String::from)
 			.or_else(|| synth::key_text(key, mods))
 			.unwrap_or_default();
-		let (code, unshifted) = platform::us_physical(key);
+		let (code, unshifted) = key.us_physical();
 		let down =
 			Event::Key { key, code, unshifted, chars: chars.clone(), mods, repeat: false, down: true };
 		let handled = self.inject(host, down);
-		let field = self.doc.ui().input.caret.is_some();
+		let field = self.doc.ui().input().caret().is_some();
 		let command = synth::edit_command(key, mods);
-		let menu = mods.cmd
+		let menu = mods.meta
 			&& matches!(
 				command,
 				Some(
@@ -1248,16 +1091,16 @@ impl<D: crate::Doc> DocWindow<D> {
 	}
 
 	/// `stats`: clocks, frames, document size, viewport, pointer, cursor,
-	/// what keeps frames coming, the drag out of the window, the web views
-	/// and the renderer's GPU memory.
+	/// what keeps frames coming, the drag out of the window, the renderer's
+	/// GPU memory and what the extensions add (`stencil-webview`'s web
+	/// views, [`Extension::stats`](crate::Extension::stats)).
 	fn stats(&mut self) -> Value {
 		let (now, doc_now, frozen, frames) =
 			(self.now, self.doc_now(), self.timeline.frozen(), self.perf.frames());
 		let (name, pointer) = (self.name, self.live.pointer);
 		let next = self.doc.ui().next_timer_due();
-		let e = self.webviews.evidence();
 		let doc = self.doc.ui();
-		json!({
+		let mut stats = json!({
 			"target": name,
 			"now": now,
 			"docNow": doc_now,
@@ -1267,21 +1110,15 @@ impl<D: crate::Doc> DocWindow<D> {
 			"images": doc.images.len(),
 			"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
 			"pointer": pointer,
-			"cursor": doc.input.cursor.to_string(),
+			"cursor": doc.input().cursor().to_string(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
-			"webviews": dump::webviews_json(doc),
-			// Frames that committed web view geometry, how many presented in
-			// the same transaction, and the frame ids of the last commit and
-			// of the present it went out with (equal when in step).
-			"webGeometry": {
-				"commits": e.commits,
-				"inStep": e.in_step,
-				"commitFrame": e.commit_at,
-				"presentFrame": e.present_at,
-			},
 			"gpu": control::gpu_json(&self.gpu, &self.renderer, doc),
-		})
+		});
+		if let Value::Object(map) = &mut stats {
+			self.extensions.stats(self.doc.ui(), map);
+		}
+		stats
 	}
 }
 
@@ -1333,12 +1170,12 @@ pub fn run<A: App>(
 	gpu: GpuOpening,
 	listener: Option<Listener>,
 	out: PathBuf,
-	opens: Vec<crate::SystemEvent>,
+	opens: Vec<Event>,
 ) -> ! {
 	if let Some(listener) = &listener {
 		listener.announce(A::NAME);
 	}
-	install(listener, A::NAME, out);
+	install(listener, A::NAME, out, Commands::of::<A>());
 	let options = A::window();
 	#[cfg(windows)]
 	let (gpu, options) = {
@@ -1369,7 +1206,7 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
 			tracing::error!(app = A::NAME, error = %err, "no GPU");
-			stencil_platform::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
+			stencil_sys::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
 			std::process::exit(1);
 		},
 		Err(panic) => std::panic::resume_unwind(panic),
@@ -1385,7 +1222,7 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 /// platform drops events and resizes before attaching).
 struct Launch<A: App> {
 	/// What the window is built from once it attaches.
-	pending: Option<(A, Device, WindowOptions, Vec<crate::SystemEvent>)>,
+	pending: Option<(A, Device, WindowOptions, Vec<Event>)>,
 	/// The window, once attached.
 	window:  Option<DocWindow<A>>,
 }

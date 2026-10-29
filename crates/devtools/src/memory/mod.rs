@@ -60,7 +60,7 @@ pub struct GpuCanvas {
 	/// The last window frame drew it.
 	pub on_screen:   bool,
 	/// It records only a window of its element around what shows
-	/// ([`stencil_ui::Document::set_windowed_fragment`]).
+	/// ([`stencil_ui::retention::Recording::Windowed`]).
 	pub windowed:    bool,
 	/// What it holds.
 	pub bytes:       CanvasMemory,
@@ -303,7 +303,7 @@ fn take(cx: &mut Cx<'_>) -> Snapshot {
 		out.rules += sheet.rules;
 		out.source_bytes += sheet.source.len();
 	}
-	out.keyframes = doc.styles.keyframes_len();
+	out.keyframes = doc.styles().keyframes_len();
 	let mut sized: Vec<(NodeId, usize)> = roots
 		.into_iter()
 		.map(|root| (root, subtree(doc, root).len()))
@@ -336,7 +336,7 @@ fn take(cx: &mut Cx<'_>) -> Snapshot {
 
 /// `memory` as a snapshot shows it: each listed canvas named by the element
 /// that records it.
-fn gpu(doc: &Document, memory: crate::GpuMemory) -> GpuSnapshot {
+fn gpu(doc: &Document, memory: stencil_window::GpuMemory) -> GpuSnapshot {
 	let roots = doc.fragment_roots();
 	let m = memory.renderer;
 	let largest = m
@@ -408,7 +408,9 @@ mod tests {
 	use stencil_ui::{EventKind, Tag};
 
 	use super::Request;
-	use crate::{Request as Top, Target, link::Highlight, testing::Pair};
+	use stencil_window::Driver as _;
+
+	use crate::{Request as Top, link::Highlight, testing::Pair};
 
 	#[test]
 	fn a_snapshot_counts_nodes_tags_and_listeners_without_the_overlay() {
@@ -496,14 +498,14 @@ mod tests {
 	fn gpu_canvases_are_named_by_their_elements() {
 		use stencil_ui::gfx::{CanvasMemory, FragmentId, FragmentMemory, Memory};
 
-		use crate::GpuMemory;
+		use stencil_window::GpuMemory;
 		let mut p = Pair::default();
 		let doc = p.target.document();
 		let pane = doc.create(Tag::Section);
 		doc.add_class(pane, "pane");
 		let body = doc.body();
 		doc.append(body, pane);
-		doc.set_windowed_fragment(pane, true);
+		doc.set_retention(pane, stencil_ui::Retention::WINDOWED);
 		let id = doc.fragment_roots()[0].1;
 		let canvas = |id, frames| FragmentMemory {
 			id,

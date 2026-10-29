@@ -363,7 +363,9 @@ mod tests {
 	use stencil_ui::{Tag, a11y};
 
 	use super::Request;
-	use crate::{Request as Top, SideTab, Tab, Target, testing::Pair};
+	use stencil_window::Driver as _;
+
+	use crate::{Request as Top, SideTab, Tab, testing::Pair};
 
 	#[test]
 	fn rows_map_to_elements_and_selecting_either_side_reaches_the_other() {

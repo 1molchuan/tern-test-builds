@@ -1,9 +1,10 @@
 //! [`PageMenu`]: the context menu a web page asks for on Linux
 //! ([`WebViewEvent::ContextMenu`](stencil_platform::WebViewEvent::ContextMenu)),
 //! where neither engine shows one: the window draws it like its document's
-//! own ([`crate::drawn_menu`]), with the rows WebKit's would have for what is
-//! under the pointer (a link, an image, a text field, a selection, else the
-//! page's history), and carries the chosen row out on the page
+//! own ([`Extension::menu`](stencil_window::Extension::menu)), with the rows
+//! WebKit's would have for
+//! what is under the pointer (a link, an image, a text field, a selection,
+//! else the page's history), and carries the chosen row out on the page
 //! ([`PageAction`]).
 
 use stencil_platform::{

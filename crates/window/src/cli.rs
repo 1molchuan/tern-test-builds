@@ -18,9 +18,9 @@
 //!
 //! `EP` is a Unix-domain socket path or a loopback TCP port (0: any free
 //! port, printed as `{"control":{"host":…,"port":…}}`); `serve` defaults
-//! to `/tmp/<app>.sock`, and so does `ctl` unless the app routes it
-//! elsewhere ([`App::ctl_channel`]: Tern's, in one of its panes, to the window
-//! showing it). Shots go to `target/shots/<app>` by
+//! to `/tmp/<app>.sock`, and so does `ctl` unless one of the app's control
+//! sources routes it elsewhere ([`App::CONTROL_SOURCES`]: Tern's, in one of
+//! its panes, to the window showing it). Shots go to `target/shots/<app>` by
 //! default: `<out>/<scenario>/<shot>.png` plus `<shot>.layout.json`
 //! (`--flat`: straight into `<out>`; `--theme both` runs each scenario light,
 //! then dark with `-dark` shot names). Arguments the runtime does not take
@@ -29,31 +29,31 @@
 //! another instance runs hands the launch to it and exits 0.
 //!
 //! Before anything else the runtime sets the app's identity
-//! ([`App::identity`]) and associations ([`App::ASSOCIATIONS`]). The window
-//! (and `serve` / `shot`) take `--open-url URL` and `--open-file PATH` (how
+//! ([`App::identity`]), associations (its [`App::BUNDLE`]'s) and web view
+//! policy ([`App::WEB_VIEWS`]). The window (and `serve` / `shot`) take
+//! `--open-url URL` and `--open-file PATH` (how
 //! registered links and files launch the app) out of the arguments and
 //! deliver them as `SystemEvent::OpenUrl` / `OpenFiles` once the document is
-//! attached; the window's [`Secrets`](crate::Secrets) are the system's.
+//! attached.
 //! `register` / `unregister` register the associations for the current
 //! user (the app becomes its schemes' default handler) or undo it, printing
 //! what they did; `bundle` writes `<DIR>/<DISPLAY_NAME>.app` (default
 //! `target/bundle`) with this executable, an `Info.plist` declaring the
-//! identity and associations at version `V` (default: the workspace
-//! version), the app's launch agents ([`App::AGENTS`]), the app icon and the
-//! document icons. Off macOS it packages a
+//! identity, associations and `Info.plist` policy at version `V` (default:
+//! the workspace version), the app's launch agents (its [`App::BUNDLE`]'s),
+//! the app icon and the document icons. Off macOS it packages a
 //! macOS build of the app instead (`--exe PATH`, required there), whose icon
 //! it reads from `--icns FILE`: only macOS builds embed the `.icns`.
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
-use stencil_platform::Associations;
+use stencil_platform::{Associations, DesktopEntry};
 
 use crate::{
 	App, Mode,
 	control::{self, Endpoint, Listener},
-	live,
+	launch, live,
 	session::{self, Session, SizeOverride},
-	system,
 };
 
 /// How often an idle `serve` applies background results (pane output,
@@ -206,10 +206,10 @@ fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
 
 /// [`fail`] for a window launch: Explorer or the Start menu start the app
 /// with no standard error to print to, so the message also shows in a
-/// message box then ([`stencil_platform::console::alert`]).
+/// message box then ([`stencil_sys::console::alert`]).
 fn fail_window<A: App>(err: impl std::fmt::Display) -> ExitCode {
 	let message = err.to_string();
-	stencil_platform::console::alert(A::DISPLAY_NAME, &message);
+	stencil_sys::console::alert(A::DISPLAY_NAME, &message);
 	fail::<A>(message)
 }
 
@@ -229,7 +229,7 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		return Ok(ExitCode::SUCCESS);
 	}
 	let cwd = std::env::current_dir().unwrap_or_default();
-	let opens = system::opens(launch.urls, launch.files, &cwd);
+	let opens = launch::opens(launch.urls, launch.files, &cwd);
 	let mut app_args = opts.positional;
 	app_args.extend(opts.app);
 	// The device the app picks opens while the app boots and the platform
@@ -238,10 +238,9 @@ fn window<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		Ok(gpu) => gpu,
 		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
 	};
-	crate::secrets::use_window_store();
 	let boot = tracing::debug_span!("app_boot").entered();
 	let app = A::boot(&app_args, Mode::Window).map_err(|message| {
-		stencil_platform::console::alert(A::DISPLAY_NAME, &message);
+		stencil_sys::console::alert(A::DISPLAY_NAME, &message);
 		Usage(message)
 	})?;
 	drop(boot);
@@ -277,8 +276,9 @@ fn joined_opens(args: Vec<String>) -> Vec<String> {
 }
 
 /// The associations as indented lines: `scheme://` rows, file types with
-/// their extensions, then folders and the terminal role.
-fn describe(associations: &Associations) -> String {
+/// their extensions, then folders and, for an app whose desktop entry makes
+/// it one (`desktop`), the terminal emulator role.
+fn describe(associations: &Associations, desktop: &DesktopEntry) -> String {
 	let mut lines = Vec::new();
 	for scheme in &associations.schemes {
 		lines.push(format!("  {}:// ({})", scheme.scheme, scheme.name));
@@ -294,7 +294,7 @@ fn describe(associations: &Associations) -> String {
 	if associations.folders {
 		lines.push(String::from("  folders"));
 	}
-	if associations.terminal {
+	if desktop.command_flag.is_some() {
 		lines.push(String::from("  terminal emulator"));
 	}
 	lines.join("\n")
@@ -308,7 +308,7 @@ fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage>
 		return Err(Usage(format!("{verb} takes no arguments")));
 	}
 	let app = stencil_platform::app_identity();
-	let associations = system::associations();
+	let associations = launch::associations();
 	if associations == &Associations::default() {
 		println!("{}: nothing to {verb}", A::NAME);
 		return Ok(ExitCode::SUCCESS);
@@ -331,7 +331,7 @@ fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage>
 		A::NAME,
 		app.name,
 		app.id,
-		describe(associations)
+		describe(associations, &app.bundle.desktop)
 	);
 	for scheme in &associations.schemes {
 		let default = stencil_platform::is_default_for_scheme(app, &scheme.scheme);
@@ -395,7 +395,7 @@ fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		},
 		(None, None) => None,
 	};
-	match crate::bundle::write(app, system::associations(), &exe, icns, &out, &version) {
+	match crate::bundle::write(app, launch::associations(), &exe, icns, &out, &version) {
 		Ok(path) => {
 			println!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
 			Ok(ExitCode::SUCCESS)
@@ -506,7 +506,8 @@ fn serve<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 }
 
 /// `ctl`: commands to a running `serve` or window: `--control`'s, else
-/// where the app routes it ([`App::ctl_channel`]), else the default socket.
+/// along the first control source whose route applies
+/// ([`App::CONTROL_SOURCES`]), else the default socket.
 fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let mut endpoint: Option<Endpoint> = None;
 	let mut file: Option<PathBuf> = None;
@@ -540,7 +541,9 @@ fn ctl<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		(None, true) => return Err(Usage("ctl: missing command".to_owned())),
 	};
 	let routed = if endpoint.is_none() {
-		A::ctl_channel()
+		A::CONTROL_SOURCES
+			.iter()
+			.find_map(|source| (source.route)())
 	} else {
 		None
 	};
@@ -580,7 +583,8 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 	Ok(ExitCode::SUCCESS)
 }
 
-/// Starts `A`'s diagnostics ([`stencil_trace`]) for `command`.
+/// Starts `A`'s diagnostics ([`stencil_trace`]) for `command`, as
+/// [`App::trace`] adjusts them.
 ///
 /// The window logs to `<NAME>.log`, `serve` and `shot` to `<NAME>-serve.log`
 /// and `<NAME>-shot.log`, and the short commands to standard error only.
@@ -589,11 +593,11 @@ fn trace<A: App>(command: Option<&str>) {
 		Some(command @ ("shot" | "serve")) => format!("{}-{command}", A::NAME),
 		Some("ctl" | "register" | "unregister" | "bundle" | "help" | "-h" | "--help") => {
 			let config = stencil_trace::Config::new(A::DISPLAY_NAME, A::NAME);
-			return stencil_trace::init(config.without_file());
+			return stencil_trace::init(A::trace(config).without_file());
 		},
 		_ => A::NAME.to_owned(),
 	};
-	stencil_trace::init(stencil_trace::Config::new(A::DISPLAY_NAME, &role));
+	stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, &role)));
 }
 
 /// Runs app `A`'s command line from `std::env::args`.
@@ -601,7 +605,8 @@ pub fn run<A: App>() -> ExitCode {
 	crate::perf::launch_mark("main");
 	stencil_platform::set_launch_marker(crate::perf::launch_mark);
 	stencil_platform::set_app_identity(A::identity());
-	system::set_associations((A::ASSOCIATIONS)());
+	stencil_platform::set_webview_policy(A::WEB_VIEWS);
+	launch::set_associations((A::BUNDLE.associations)());
 	let mut args = A::argv(std::env::args().skip(1).collect()).into_iter();
 	let first = args.next();
 	trace::<A>(first.as_deref());

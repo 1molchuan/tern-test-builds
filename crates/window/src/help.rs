@@ -3,9 +3,10 @@
 //!
 //! `help` is for people running the app: its command lines and environment,
 //! plus `register` / `unregister`. `help dev` is the developer tooling every
-//! app shares: the control endpoint, `shot`, `serve`, `ctl`, `bundle`, the
-//! control commands and the app's world commands (its
-//! [`World`](crate::scenario::World)'s forms, [`Grammar::usage`]).
+//! app shares: the control endpoint, `shot`, `serve`, `ctl`, `bundle`, and
+//! the forms of every command set the app's drivers run
+//! ([`Commands::of`]): the runtime's control and scenario commands, its
+//! extensions' and its world commands.
 //!
 //! On a terminal ([`color`]) the pages are styled: titles and headers bold
 //! magenta, command literals bold, flags yellow, placeholders (`DIR`,
@@ -14,7 +15,12 @@
 
 use std::{fmt::Write as _, io::IsTerminal as _};
 
-use crate::{App, control::Endpoint, grammar::Grammar};
+use crate::{
+	App,
+	commands::{Commands, Owner},
+	control::Endpoint,
+	grammar::Form,
+};
 
 /// What an app tells `<app> help` about itself ([`App::HELP`],
 /// `#[app(help = …)]`); [`page`] and [`dev`] add the runtime's commands and
@@ -84,7 +90,7 @@ pub fn page<A: App>(color: bool) -> String {
 	let handler =
 		format!("make {} this user's handler of its URL schemes and file types", A::DISPLAY_NAME);
 	let usage = format!("{name} help [dev]");
-	let associations = (A::ASSOCIATIONS)();
+	let associations = (A::BUNDLE.associations)();
 	let mut rows: Vec<(&str, &str)> = help.commands.to_vec();
 	if !associations.schemes.is_empty() || !associations.file_types.is_empty() {
 		rows.push((&register, &handler));
@@ -103,8 +109,8 @@ pub fn page<A: App>(color: bool) -> String {
 	w.out
 }
 
-/// `<app> help dev`: the runtime's developer tooling and the app's world
-/// commands, styled when `color`.
+/// `<app> help dev`: the runtime's developer tooling and every command set
+/// of the app ([`Commands::of`]), styled when `color`.
 pub fn dev<A: App>(color: bool) -> String {
 	let name = A::NAME;
 	let shots = if A::DEFAULT_SHOTS.is_empty() {
@@ -165,12 +171,10 @@ pub fn dev<A: App>(color: bool) -> String {
 		Endpoint::socket(name)
 	));
 	w.out.push('\n');
-	w.section("control commands (ctl), besides the scenario commands", CONTROL, Ink::Grammar);
-	w.out.push('\n');
 	w.paragraph(
-		"Scenarios hold one command per line (`#` comments, \"quoted\" strings). Every app takes \
-		 the harness's own (size, wait, click, key, type, shot, record, swipe, drop, dialog, … \
-		 documented in crates/window/src/scenario.rs) plus its world commands.",
+		"Scenarios hold one command per line (`#` comments, \"quoted\" strings): the scenario \
+		 commands (documented in crates/window/src/scenario.rs), the extensions' and the app's \
+		 world commands. ctl takes those and the control commands.",
 	);
 	w.out.push('\n');
 	w.paragraph(
@@ -180,90 +184,30 @@ pub fn dev<A: App>(color: bool) -> String {
 		 `record speed X` changes the pace, `record stop` (or the scenario's end) finishes the \
 		 file. A served session leaves its quiet time between commands out.",
 	);
-	w.out.push('\n');
-	w.paragraph(
-		"`devtools [open|close]` opens the devtools on the main window or document (Chrome's: \
-		 elements, styles, console, sources, performance, …) as the window or document `devtools`, \
-		 which `target devtools` then drives, or closes them. In a window, ⌥⌘I (Ctrl+Shift+I off \
-		 macOS) or F12 opens and closes them, unless the app binds the toggle in its own keymap.",
-	);
-	let world: Vec<(String, &str)> = A::World::usage()
-		.map(|form| (form.to_string(), form.help()))
-		.collect();
-	if !world.is_empty() {
-		let rows: Vec<(&str, &str)> = world
+	for (owner, set) in Commands::of::<A>().sets() {
+		let forms: Vec<(String, &str)> = Form::lines(set.forms)
+			.map(|form| (form.to_string(), form.help()))
+			.collect();
+		if forms.is_empty() {
+			continue;
+		}
+		let rows: Vec<(&str, &str)> = forms
 			.iter()
 			.map(|(form, help)| (form.as_str(), *help))
 			.collect();
+		let title = match owner {
+			Owner::Control => String::from("control commands (ctl only)"),
+			Owner::Scenario => String::from("scenario commands"),
+			Owner::Extension(set) => format!("{set} commands"),
+			Owner::World => format!("{name} world commands"),
+		};
 		w.out.push('\n');
-		w.section(&format!("{name} world commands"), &rows, Ink::Grammar);
+		w.section(&title, &rows, Ink::Grammar);
 	}
 	w.out.push('\n');
 	w.section("environment", ENVIRONMENT, Ink::Env);
 	w.out
 }
-
-/// The control commands of every app's endpoint ([`crate::control`]).
-const CONTROL: &[(&str, &str)] = &[
-	("dump [SEL]", "every element's path, box and computed geometry (only SEL's matches with one)"),
-	(
-		"tree [SEL]",
-		"the visible element tree, or SEL's visible matches with their text, values and focus",
-	),
-	("pick X Y", "the element at a viewport point"),
-	("state", "the app's own state JSON"),
-	(
-		"stats",
-		"clocks, frames, document size, viewport, pointer, cursor, what keeps frames coming and the \
-		 renderer's GPU memory (`gpu`, bytes, the largest fragment canvases by element)",
-	),
-	("layers", "the last frame's compositing layers in paint order"),
-	(
-		"a11y",
-		"the accessibility tree (`a11y ACTION SEL [VALUE]`, a scenario command, performs a screen \
-		 reader's action)",
-	),
-	("menus", "the native menus: menu bar, Dock menu, tray and any open context menu"),
-	(
-		"dialog [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]",
-		"answer a dialog: newest showing native dialog in a window, oldest pending dialog headless, \
-		 or ID; macOS sheets and Windows COM pickers/task dialogs support live answers; other \
-		 native backends report unsupported",
-	),
-	(
-		"system",
-		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
-		 window state, associations, input monitor, permissions, sounds, headless secret accounts \
-		 (answered by dialog, haptic-reply, notification-click, global-shortcut, global-input, \
-		 permission, share-finish, …)",
-	),
-	(
-		"css [reload [DIR]|NAME [PATH]]",
-		"restyle without a rebuild: reload reads every sheet's file again (the workspace's CSS, \
-		 found from DIR up, by default the app's cwd) and swaps in those that changed; PATH's CSS \
-		 replaces sheet NAME in place (a new NAME goes last), NAME alone drops it, bare lists the \
-		 sheets and their files",
-	),
-	(
-		"perf [on|off|reset|mark|since]",
-		"frame timing: the summary, start, stop or restart it; since: the frames after `perf mark` \
-		 (`settled`: those up to the first that asked for no other)",
-	),
-	(
-		"trace [start [DIRECTIVES]|stop]",
-		"a Chrome trace of the process's spans and events, for ui.perfetto.dev: start one (default \
-		 every stencil_* span), stop it (its path, entries and size), bare: the one recording",
-	),
-	("resize W H", "the viewport or window content, without a settle"),
-	("thaw", "undo `freeze-anims`"),
-	("quit", "stop `serve` or close the app"),
-	(
-		"webcall SEL JSON",
-		"a web call on the element's native page, e.g. webcall .page \
-		 {\"op\":\"eval\",\"function\":\"() => document.title\"}",
-	),
-	("webreports SEL", "what the element's driven page reported lately"),
-];
 
 /// The runtime's environment variables.
 const ENVIRONMENT: &[(&str, &str)] = &[
@@ -500,6 +444,49 @@ mod tests {
 		assert!(lines[1].starts_with("         word"), "{out}");
 		let command = format!("  {wide}");
 		assert_eq!(lines[lines.len() - 2..], [command.as_str(), "         below"]);
+	}
+
+	/// An app without commands of its own.
+	struct Bare {
+		/// The UI.
+		ui: stencil_ui::Ui<Self>,
+	}
+
+	impl stencil_ui::HasUi for Bare {
+		fn ui(&mut self) -> &mut stencil_ui::Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl crate::Doc for Bare {}
+
+	impl App for Bare {
+		type World = crate::scenario::NoWorld<Self>;
+
+		const NAME: &'static str = "bare";
+		const ID: &'static str = "com.example.bare";
+
+		fn window() -> stencil_platform::WindowOptions {
+			stencil_platform::WindowOptions::default()
+		}
+
+		fn boot(_: &[String], _: crate::Mode) -> Result<Self, String> {
+			Ok(Self { ui: stencil_ui::Ui::new() })
+		}
+	}
+
+	#[test]
+	fn help_dev_lists_every_command_sets_forms() {
+		let page = dev::<Bare>(false);
+		for part in [
+			"control commands (ctl only):\n  dump [SEL]",
+			"scenario commands:\n  size W H [SCALE]",
+			"  resize W H",
+			"  clipboard [text",
+		] {
+			assert!(page.contains(part), "{part:?} in {page}");
+		}
+		assert!(!page.contains("world commands"), "an app without its own: {page}");
 	}
 
 	/// `text` without SGR sequences.

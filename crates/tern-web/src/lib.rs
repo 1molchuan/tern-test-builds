@@ -18,8 +18,9 @@
 
 use std::rc::Rc;
 
+use stencil_chrome::Chrome;
 use stencil_ui::gfx::Gpu;
-use stencil_window::DocWindow;
+use stencil_window::{DocWindow, Extensions};
 use wasm_bindgen::prelude::*;
 
 /// A mounted Tern.
@@ -48,7 +49,15 @@ impl Tern {
 #[expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")]
 pub async fn mount(canvas: web_sys::HtmlCanvasElement, url: String) -> Result<Tern, JsError> {
 	console_error_panic_hook::set_once();
-	stencil_trace::init(stencil_trace::Config::new("Tern", "tern-web"));
+	stencil_trace::init(stencil_tern::trace(stencil_trace::Config::new("Tern", "tern-web")));
+	// The web build has no `App` (`#[app]` is native-only): it sets the
+	// app's identity itself, as the native command line does.
+	stencil_platform::set_app_identity(stencil_platform::AppIdentity {
+		id:     String::from("so.stencil.tern"),
+		name:   String::from("Tern"),
+		icon:   None,
+		bundle: stencil_platform::BundleConfig::DEFAULT,
+	});
 	let gpu = Gpu::open()
 		.await
 		.map_err(|err| JsError::new(&err.to_string()))?;
@@ -56,6 +65,13 @@ pub async fn mount(canvas: web_sys::HtmlCanvasElement, url: String) -> Result<Te
 		.await
 		.map_err(|err| JsError::new(&err))?;
 	let options = stencil_tern::view::window::options();
-	let window = DocWindow::new(Rc::new(gpu), app, &options);
+	// The web build has no `App` (`#[app]` is native-only): it registers the
+	// app's extensions itself.
+	let extensions = Extensions::default()
+		.with(Chrome::default())
+		.with(stencil_system::Integration::default())
+		.with(stencil_spelling::Spelling::default())
+		.with(stencil_secrets::Accounts::default());
+	let window = DocWindow::new(Rc::new(gpu), app, extensions, &options);
 	Ok(Tern { mount: stencil_platform::run(canvas, options, window) })
 }

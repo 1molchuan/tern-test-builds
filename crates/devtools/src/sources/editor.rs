@@ -1,18 +1,15 @@
 //! The Sources editors: one [`File`] per open tab (a stylesheet or a
 //! snippet) with its [`CodeView`] over a [`Document`], and the
-//! [`EditorHost`] the views reach them through.
+//! [`CodeHost`] the views reach them through.
 
 use std::rc::Rc;
 
-use stencil_editor::{
-	CodeMut, CodeView, DocMut, Document, EditorHost, EditorMut, FileAction, Mode, SaveRequest,
-};
+use stencil_code::{CodeHost, CodeMut, CodeView, DocMut, Document};
 use stencil_textbuf::Transaction;
-use stencil_thread::Wake;
 use stencil_ui::{Key as UiKey, KeyPress, NodeId};
 
 use super::{SheetError, view};
-use crate::view::Devtools;
+use crate::view::Front;
 
 /// What an open tab edits.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -103,12 +100,7 @@ pub fn panel_chord(press: &KeyPress) -> bool {
 
 /// The Sources editors' host: lookup by id, edits schedule the live apply,
 /// the panel keeps its own chords.
-impl EditorHost for Devtools {
-	/// No file blocks: the views are bare code views ([`Self::code`]).
-	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-		None
-	}
-
+impl CodeHost for Front {
 	/// Open tab `id`'s view.
 	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
 		let Self { ui, panels, .. } = self;
@@ -122,25 +114,6 @@ impl EditorHost for Devtools {
 
 	fn edited(&mut self, id: u64, _tx: &Transaction) {
 		view::edited(self, id);
-	}
-
-	fn save(&mut self, _id: u64, _req: SaveRequest) {
-		view::save(self);
-	}
-
-	fn mode(&mut self, _id: u64, _mode: Mode) {}
-
-	fn action(&mut self, _id: u64, action: FileAction) {
-		match action {
-			FileAction::Save => view::save(self),
-			FileAction::Close => view::close_active(self),
-			FileAction::Reveal => view::reveal_in_finder(self),
-			_ => {},
-		}
-	}
-
-	fn waker(&self) -> Wake {
-		self.panels.sources.waker.clone()
 	}
 
 	/// The panel's text keeps its size.

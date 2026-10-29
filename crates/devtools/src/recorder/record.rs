@@ -22,10 +22,6 @@ const MOVE_EVERY: f64 = 100.0;
 /// Wheel and gesture events closer together than this (ms) are one gesture.
 const GESTURE_GAP: f64 = 400.0;
 
-/// macOS virtual key codes of F1…F12 (`Key::Other`), as hosts report them.
-const FUNCTION_KEYS: [u16; 12] =
-	[0x7a, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0x67, 0x6f];
-
 /// What the recorder learns about a press from the document: the scenario
 /// target of the element under it (a selector or `X Y`).
 pub type Hit<'a> = &'a mut dyn FnMut(f32, f32) -> String;
@@ -456,10 +452,8 @@ pub fn combo(key: &Key, mods: Modifiers) -> Option<String> {
 		Key::PageUp => "PageUp".to_owned(),
 		Key::PageDown => "PageDown".to_owned(),
 		Key::Space => "Space".to_owned(),
-		Key::Other(code) => {
-			let n = FUNCTION_KEYS.iter().position(|c| c == code)?;
-			format!("F{}", n + 1)
-		},
+		Key::F(n @ 1..=12) => format!("F{n}"),
+		Key::F(_) | Key::Other(_) => return None,
 	};
 	let mut out = String::new();
 	for (on, word) in

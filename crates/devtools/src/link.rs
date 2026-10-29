@@ -7,15 +7,17 @@ use std::{cell::RefCell, rc::Rc};
 use stencil_thread::Wake;
 use stencil_ui::NodeId;
 
+#[cfg(feature = "sources")]
+use crate::sources;
 use crate::{
 	a11y, animations, application, audits, console, device, elements, layers, memory, perf,
-	recorder, rendering, sources, styles,
+	recorder, rendering, styles,
 };
 
 /// A [`Link`] as both sides hold it.
 pub type Shared = Rc<RefCell<Link>>;
 
-/// The channel between [`crate::Inspector`] and [`crate::Devtools`].
+/// The channel between [`crate::Inspector`] and [`crate::Front`].
 #[derive(Default)]
 pub struct Link {
 	/// Requests the front-end queued, applied at the inspected driver's
@@ -69,6 +71,7 @@ pub enum Request {
 	/// [`console`].
 	Console(console::Request),
 	/// [`sources`].
+	#[cfg(feature = "sources")]
 	Sources(sources::Request),
 	/// [`perf`].
 	Perf(perf::Request),
@@ -125,6 +128,7 @@ pub struct Model {
 	/// [`console`].
 	pub console:     console::Model,
 	/// [`sources`].
+	#[cfg(feature = "sources")]
 	pub sources:     sources::Model,
 	/// [`perf`].
 	pub perf:        perf::Model,
@@ -185,23 +189,26 @@ impl View {
 	}
 }
 
-/// Defines a tab enum with its labels and `ALL`.
+/// Defines a tab enum with its labels and `ALL`; a tab followed by
+/// `if "feature"` exists only with that cargo feature.
 macro_rules! tabs {
-	($(#[$meta:meta])* $name:ident { $($(#[$vmeta:meta])* $variant:ident => $label:literal),+ $(,)? }) => {
+	($(#[$meta:meta])* $name:ident {
+		$($(#[$vmeta:meta])* $variant:ident => $label:literal $(if $feature:literal)?),+ $(,)?
+	}) => {
 		$(#[$meta])*
 		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 		pub enum $name {
-			$($(#[$vmeta])* $variant),+
+			$($(#[$vmeta])* $(#[cfg(feature = $feature)])? $variant),+
 		}
 
 		impl $name {
 			/// Every tab, in strip order.
-			pub const ALL: &[Self] = &[$(Self::$variant),+];
+			pub const ALL: &[Self] = &[$($(#[cfg(feature = $feature)])? Self::$variant),+];
 
 			/// The tab's label.
 			pub const fn label(self) -> &'static str {
 				match self {
-					$(Self::$variant => $label),+
+					$($(#[cfg(feature = $feature)])? Self::$variant => $label),+
 				}
 			}
 
@@ -221,7 +228,7 @@ tabs! {
 		/// The log and the Luau REPL.
 		Console => "Console",
 		/// Stylesheets and snippets.
-		Sources => "Sources",
+		Sources => "Sources" if "sources",
 		/// Frame timing.
 		Performance => "Performance",
 		/// Document memory.
@@ -267,6 +274,6 @@ tabs! {
 		/// Paint flashing, layer borders, emulated media.
 		Rendering => "Rendering",
 		/// Stylesheet edits as diffs.
-		Changes => "Changes",
+		Changes => "Changes" if "sources",
 	}
 }

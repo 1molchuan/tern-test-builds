@@ -3,15 +3,18 @@
 //! It gathers the app's `tracing` log (the [`stencil_trace::ring`]), the
 //! lines other domains log ([`Cx::log`]: CSS parse errors and the like) and
 //! the Luau REPL's echoes, prints, results and errors ([`lua`]), grouping
-//! consecutive repeats.
+//! consecutive repeats. The REPL is the `console-luau` feature; without it
+//! the prompt's requests log that Luau is not available.
 //!
 //! Values reach the front-end as [`Remote`] previews; an expandable one
 //! carries a handle the agent keeps, and [`Request::Expand`] publishes its
 //! children ([`Model::props`]) only when a tree opens.
 
+#[cfg(feature = "console-luau")]
 mod lua;
+#[cfg(feature = "console-luau")]
 mod syntax;
-#[cfg(test)]
+#[cfg(all(test, feature = "console-luau"))]
 mod tests;
 pub mod view;
 
@@ -20,6 +23,7 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashMap;
 use stencil_ui::NodeId;
 
+#[cfg(feature = "console-luau")]
 use self::lua::{Out, Repl};
 use crate::agent::{Cx, Level};
 
@@ -173,6 +177,7 @@ pub enum Request {
 #[derive(Default)]
 pub struct State {
 	/// The Luau VM, started at the first request that needs it.
+	#[cfg(feature = "console-luau")]
 	repl:   Option<Repl>,
 	/// The REPL could not start: why (logged once).
 	failed: bool,
@@ -185,6 +190,7 @@ pub struct State {
 impl State {
 	/// The REPL, started on first use; `None` (logged) when the VM cannot
 	/// start.
+	#[cfg(feature = "console-luau")]
 	fn repl(&mut self, model: &mut Model) -> Option<&mut Repl> {
 		if self.repl.is_none() && !self.failed {
 			match Repl::new() {
@@ -230,12 +236,55 @@ impl State {
 		model.errors = 0;
 		model.props.clear();
 		model.epoch += 1;
+		#[cfg(feature = "console-luau")]
+		self.forget();
+	}
+
+	/// Drops the values the REPL keeps for expansion.
+	#[cfg(feature = "console-luau")]
+	fn forget(&mut self) {
 		if let Some(repl) = &mut self.repl {
 			repl.forget();
 		}
 	}
 
+	/// Drops the published children of values the REPL no longer keeps.
+	#[cfg(feature = "console-luau")]
+	fn prune(&self, model: &mut Model) {
+		if let Some(repl) = &self.repl {
+			let oldest = repl.oldest();
+			model.props.retain(|id, _| *id >= oldest);
+		}
+	}
+
+	/// Evaluates `code` in the REPL and logs what it produced.
+	#[cfg(feature = "console-luau")]
+	fn eval(&mut self, cx: &mut Cx<'_>, model: &mut Model, code: &str) {
+		if let Some(repl) = self.repl(model) {
+			let outs = repl.eval(cx, code);
+			self.output(model, outs);
+		}
+	}
+
+	/// Without the `console-luau` feature there is no REPL: logs so once,
+	/// as a VM that cannot start does.
+	#[cfg(not(feature = "console-luau"))]
+	fn eval(&mut self, _cx: &mut Cx<'_>, model: &mut Model, _code: &str) {
+		self.unavailable(model);
+	}
+
+	/// Logs once that this build has no Luau.
+	#[cfg(not(feature = "console-luau"))]
+	fn unavailable(&mut self, model: &mut Model) {
+		if !self.failed {
+			self.failed = true;
+			let text = "cannot start Luau: built without the `console-luau` feature".to_owned();
+			self.push(model, log_entry(Level::Error, "console", text));
+		}
+	}
+
 	/// Logs what an evaluation produced.
+	#[cfg(feature = "console-luau")]
 	fn output(&mut self, model: &mut Model, outs: Vec<Out>) {
 		for out in outs {
 			match out {
@@ -343,11 +392,9 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 			let mut echo = log_entry(Level::Info, "", code.to_owned());
 			echo.kind = Kind::Input;
 			state.push(model, echo);
-			if let Some(repl) = state.repl(model) {
-				let outs = repl.eval(cx, code);
-				state.output(model, outs);
-			}
+			state.eval(cx, model, code);
 		},
+		#[cfg(feature = "console-luau")]
 		Request::Store(node) => {
 			if !cx.doc().contains(node) {
 				return;
@@ -365,18 +412,22 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 				Err(why) => state.output(model, vec![Out::Error { message: why, trace: Vec::new() }]),
 			}
 		},
+		#[cfg(feature = "console-luau")]
 		Request::Complete(input) => {
 			let Some(repl) = state.repl(model) else {
 				return;
 			};
 			model.completion = repl.complete(cx, &input);
 		},
+		#[cfg(feature = "console-luau")]
 		Request::Expand(id) => {
 			if let Some(repl) = state.repl(model) {
 				let props = repl.expand(cx, id);
 				model.props.insert(id, props);
 			}
 		},
+		#[cfg(not(feature = "console-luau"))]
+		Request::Store(_) | Request::Complete(_) | Request::Expand(_) => state.unavailable(model),
 		Request::Clear => state.clear(model),
 		Request::Preserve(on) => model.preserve = on,
 	}
@@ -405,10 +456,8 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 			state.push(model, entry);
 		}
 	}
-	if let Some(repl) = &state.repl {
-		let oldest = repl.oldest();
-		model.props.retain(|id, _| *id >= oldest);
-	}
+	#[cfg(feature = "console-luau")]
+	state.prune(model);
 	if (state.next, model.entries.back().map(|e| e.count)) != before {
 		cx.bump(&mut model.version);
 	}

@@ -9,16 +9,16 @@
 
 use stencil_ui::{InlineStyle, Items, NodeId, ScrollBlock, Tag, Ui, css::Property};
 
-use crate::view::Devtools;
+use crate::view::Front;
 
 /// The panel's [`Rows`], from the window.
-pub type Get<S> = fn(&mut Devtools) -> &mut Rows<S>;
+pub type Get<S> = fn(&mut Front) -> &mut Rows<S>;
 
 /// Builds a new row's children (`node`: the `div.tree-row`); returns its cache.
-pub type Create<S> = fn(&mut Ui<Devtools>, NodeId) -> S;
+pub type Create<S> = fn(&mut Ui<Front>, NodeId) -> S;
 
 /// Shows item `i` in row `node`, writing only what differs from the cache.
-pub type Fill<S> = fn(&mut Devtools, NodeId, &mut S, usize);
+pub type Fill<S> = fn(&mut Front, NodeId, &mut S, usize);
 
 /// A virtualized list of uniform rows.
 pub struct Rows<S> {
@@ -34,7 +34,7 @@ impl<S: 'static> Rows<S> {
 	/// Appends the container to `scroller`; rows are built by `create` and
 	/// `fill`, `get` finding this list again in the window.
 	pub fn mount(
-		ui: &mut Ui<Devtools>,
+		ui: &mut Ui<Front>,
 		scroller: NodeId,
 		stride: f32,
 		get: Get<S>,
@@ -47,7 +47,7 @@ impl<S: 'static> Rows<S> {
 		ui.append(scroller, el);
 		ui.set_uniform_items(el, 0, stride);
 		ui.set_items(el, Items {
-			mount:   Box::new(move |dt: &mut Devtools, i| {
+			mount:   Box::new(move |dt: &mut Front, i| {
 				let node = dt.ui.create(Tag::Div);
 				dt.ui.add_class(node, "tree-row");
 				dt.ui
@@ -57,7 +57,7 @@ impl<S: 'static> Rows<S> {
 				get(dt).slots.push((node, slot));
 				node
 			}),
-			unmount: Box::new(move |dt: &mut Devtools, _, node| {
+			unmount: Box::new(move |dt: &mut Front, _, node| {
 				get(dt).slots.retain(|(n, _)| *n != node);
 				dt.ui.remove(node);
 			}),
@@ -66,23 +66,23 @@ impl<S: 'static> Rows<S> {
 	}
 
 	/// Sets the item count (rows follow at the next settle).
-	pub fn set_len(&self, ui: &mut Ui<Devtools>, len: usize) {
+	pub fn set_len(&self, ui: &mut Ui<Front>, len: usize) {
 		ui.set_uniform_items(self.el, len, self.stride);
 	}
 
 	/// The item `node` (a row or inside one) shows.
-	pub fn row_at(&self, ui: &Ui<Devtools>, node: NodeId) -> Option<usize> {
+	pub fn row_at(&self, ui: &Ui<Front>, node: NodeId) -> Option<usize> {
 		ui.item_index(self.el, node)
 	}
 
 	/// Item `i`'s row while mounted.
-	pub fn node(&self, ui: &Ui<Devtools>, i: usize) -> Option<NodeId> {
+	pub fn node(&self, ui: &Ui<Front>, i: usize) -> Option<NodeId> {
 		ui.item_element(self.el, i)
 	}
 
 	/// Scrolls the nearest scroller so item `i` shows (`center`: centered,
 	/// else as little as needed).
-	pub fn reveal(&self, ui: &mut Ui<Devtools>, i: usize, center: bool) {
+	pub fn reveal(&self, ui: &mut Ui<Front>, i: usize, center: bool) {
 		let block = if center {
 			ScrollBlock::Center
 		} else {
@@ -92,17 +92,17 @@ impl<S: 'static> Rows<S> {
 	}
 
 	/// Keeps item `i` mounted wherever the window is.
-	pub fn pin(&self, ui: &mut Ui<Devtools>, i: Option<usize>) {
+	pub fn pin(&self, ui: &mut Ui<Front>, i: Option<usize>) {
 		ui.pin_item(self.el, i);
 	}
 
 	/// Rows `scroller` shows at once.
-	pub fn page(&self, ui: &Ui<Devtools>, scroller: NodeId) -> usize {
+	pub fn page(&self, ui: &Ui<Front>, scroller: NodeId) -> usize {
 		(ui.client_size(scroller)[1] / self.stride).ceil() as usize
 	}
 
 	/// Re-runs `fill` on every mounted row.
-	pub fn refill(dt: &mut Devtools, get: Get<S>, fill: Fill<S>) {
+	pub fn refill(dt: &mut Front, get: Get<S>, fill: Fill<S>) {
 		let list = get(dt);
 		let el = list.el;
 		let mut slots = std::mem::take(&mut list.slots);

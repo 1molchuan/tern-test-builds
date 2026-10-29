@@ -8,8 +8,8 @@
 //! events of a scenario `drop`.
 
 use stencil_platform::{
-	DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, MouseButton, Point,
-	Pointer, PointerKind, ScrollPhase, SwipeDirection,
+	Code, DragData, DragKinds, DragOps, DropOp, EditCommand, Event, Key, Modifiers, Point, Pointer,
+	PointerButton, PointerType, ScrollPhase, SwipeDirection,
 };
 
 use crate::scenario::{SWIPE_TRAVEL, TouchAction};
@@ -103,7 +103,7 @@ pub fn finger_swipe(pos: Point, direction: SwipeDirection, to: f32, hold: bool) 
 /// A Force Touch click at `pos`: press, pressure stage 1, stage 2, back to
 /// stage 1, release (the scenario's `force-click`).
 pub fn force_click(pos: Point) -> Script {
-	let (button, pointer, mods) = (MouseButton::Left, Pointer::MOUSE, Modifiers::default());
+	let (button, pointer, mods) = (PointerButton::Primary, Pointer::MOUSE, Modifiers::default());
 	let pressure = |stage| Event::Pressure { pos, stage, pressure: 0.5 };
 	vec![
 		(0, Event::PointerDown { pos, button, clicks: 1, pointer, mods }),
@@ -131,7 +131,7 @@ impl Touches {
 	/// not.
 	pub fn run(&mut self, id: u32, action: TouchAction) -> Result<Script, String> {
 		let at = |[x, y]: [f32; 2]| Point { x: f64::from(x), y: f64::from(y) };
-		let (button, mods) = (MouseButton::Left, Modifiers::default());
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let held = self.down.iter().position(|(i, _)| *i == id);
 		let index = || held.ok_or_else(|| format!("touch: {id} is not down"));
 		Ok(match action {
@@ -177,7 +177,7 @@ impl Touches {
 	/// Finger `id` as a pointer with `pressure`.
 	fn pointer(&self, id: u32, pressure: f32) -> Pointer {
 		Pointer {
-			kind: PointerKind::Touch,
+			kind: PointerType::Touch,
 			id,
 			pressure,
 			tilt: [0.0, 0.0],
@@ -215,35 +215,19 @@ pub fn drop_rejected(pos: Point) -> String {
 	format!("drop: rejected at {} {} (no DragOver handler accepted the drag)", pos.x, pos.y)
 }
 
-/// macOS virtual key codes (`kVK_F1` … `kVK_F12`) of the function keys, as
-/// hosts report them in [`Key::Other`].
-const FUNCTION_KEYS: [u16; 12] =
-	[0x7a, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6d, 0x67, 0x6f];
-
-/// macOS virtual key code of Shift (`kVK_Shift`): hosts report a modifier
-/// key itself as [`Key::Other`] (`flagsChanged:`).
-const SHIFT: u16 = 0x38;
-/// `kVK_Control`; see [`SHIFT`].
-const CONTROL: u16 = 0x3b;
-/// `kVK_Option`; see [`SHIFT`].
-const OPTION: u16 = 0x3a;
-/// `kVK_RightOption`; see [`SHIFT`].
-const RIGHT_OPTION: u16 = 0x3d;
-/// `kVK_Command`; see [`SHIFT`].
-const COMMAND: u16 = 0x37;
-
 /// Sets the flags modifier key `code` holds in `mods` (`on`: it is down);
-/// other keys change nothing.
-const fn hold(mods: &mut Modifiers, code: u16, on: bool) {
+/// other keys change nothing. Hosts report a modifier key itself as
+/// [`Key::Other`] (`flagsChanged:`).
+const fn hold(mods: &mut Modifiers, code: Code, on: bool) {
 	match code {
-		SHIFT => mods.shift = on,
-		CONTROL => mods.ctrl = on,
-		OPTION => mods.alt = on,
-		RIGHT_OPTION => {
+		Code::ShiftLeft => mods.shift = on,
+		Code::ControlLeft => mods.ctrl = on,
+		Code::AltLeft => mods.alt = on,
+		Code::AltRight => {
 			mods.alt = on;
 			mods.right_alt = on;
 		},
-		COMMAND => mods.cmd = on,
+		Code::MetaLeft => mods.meta = on,
 		_ => {},
 	}
 }
@@ -261,7 +245,7 @@ pub fn key_event(combo: &str, down: bool) -> Result<Event, String> {
 		hold(&mut mods, code, down);
 	}
 	let chars = key_text(key, mods).unwrap_or_default();
-	let (code, unshifted) = stencil_platform::us_physical(key);
+	let (code, unshifted) = key.us_physical();
 	Ok(Event::Key { key, code, unshifted, chars, mods, repeat: false, down })
 }
 
@@ -293,7 +277,7 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 	let mut mods = Modifiers::default();
 	for part in mods_part.split('+').filter(|p| !p.is_empty()) {
 		match part.to_ascii_lowercase().as_str() {
-			"meta" | "cmd" | "command" | "controlormeta" => mods.cmd = true,
+			"meta" | "cmd" | "command" | "controlormeta" => mods.meta = true,
 			"ctrl" | "control" => mods.ctrl = true,
 			"alt" | "option" | "opt" => mods.alt = true,
 			"altright" | "ralt" | "rightoption" => {
@@ -319,16 +303,16 @@ pub fn parse_combo(combo: &str) -> Option<(Key, Modifiers)> {
 		"pageup" => Key::PageUp,
 		"pagedown" => Key::PageDown,
 		"space" | " " => Key::Space,
-		"shift" => Key::Other(SHIFT),
-		"control" | "ctrl" => Key::Other(CONTROL),
-		"alt" | "option" | "opt" => Key::Other(OPTION),
-		"altright" | "ralt" | "rightoption" => Key::Other(RIGHT_OPTION),
-		"meta" | "cmd" | "command" => Key::Other(COMMAND),
+		"shift" => Key::Other(Code::ShiftLeft),
+		"control" | "ctrl" => Key::Other(Code::ControlLeft),
+		"alt" | "option" | "opt" => Key::Other(Code::AltLeft),
+		"altright" | "ralt" | "rightoption" => Key::Other(Code::AltRight),
+		"meta" | "cmd" | "command" => Key::Other(Code::MetaLeft),
 		f if f.len() > 1
-			&& let Some(n) = f.strip_prefix('f').and_then(|n| n.parse::<usize>().ok())
+			&& let Some(n) = f.strip_prefix('f').and_then(|n| n.parse::<u8>().ok())
 			&& (1..=12).contains(&n) =>
 		{
-			Key::Other(FUNCTION_KEYS[n - 1])
+			Key::F(n)
 		},
 		_ => {
 			let mut chars = key_name.chars();
@@ -374,17 +358,17 @@ fn shifted(ch: char, mods: Modifiers) -> Key {
 pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 	let extend = mods.shift;
 	Some(match key {
-		Key::Backspace if mods.cmd => EditCommand::DeleteToLineStart,
+		Key::Backspace if mods.meta => EditCommand::DeleteToLineStart,
 		Key::Backspace if mods.alt => EditCommand::DeleteWordBackward,
 		Key::Backspace => EditCommand::DeleteBackward,
 		// AppKit sends `noop:` for ⌘⌦; the macOS host reads it as this.
-		Key::Delete if mods.cmd => EditCommand::DeleteToLineEnd,
+		Key::Delete if mods.meta => EditCommand::DeleteToLineEnd,
 		Key::Delete if mods.alt => EditCommand::DeleteWordForward,
 		Key::Delete => EditCommand::DeleteForward,
-		Key::Left if mods.cmd => EditCommand::MoveLineStart { extend },
+		Key::Left if mods.meta => EditCommand::MoveLineStart { extend },
 		Key::Left if mods.alt => EditCommand::MoveWordLeft { extend },
 		Key::Left => EditCommand::MoveLeft { extend },
-		Key::Right if mods.cmd => EditCommand::MoveLineEnd { extend },
+		Key::Right if mods.meta => EditCommand::MoveLineEnd { extend },
 		Key::Right if mods.alt => EditCommand::MoveWordRight { extend },
 		Key::Right => EditCommand::MoveRight { extend },
 		Key::Up => EditCommand::MoveUp { extend },
@@ -398,12 +382,12 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 		Key::Enter => EditCommand::InsertNewline,
 		Key::Tab => EditCommand::InsertTab,
 		Key::Escape => EditCommand::Cancel,
-		Key::Char('a' | 'A') if mods.cmd => EditCommand::SelectAll,
-		Key::Char('c' | 'C') if mods.cmd => EditCommand::Copy,
-		Key::Char('x' | 'X') if mods.cmd => EditCommand::Cut,
-		Key::Char('v' | 'V') if mods.cmd => EditCommand::Paste,
-		Key::Char('z' | 'Z') if mods.cmd && mods.shift => EditCommand::Redo,
-		Key::Char('z' | 'Z') if mods.cmd => EditCommand::Undo,
+		Key::Char('a' | 'A') if mods.meta => EditCommand::SelectAll,
+		Key::Char('c' | 'C') if mods.meta => EditCommand::Copy,
+		Key::Char('x' | 'X') if mods.meta => EditCommand::Cut,
+		Key::Char('v' | 'V') if mods.meta => EditCommand::Paste,
+		Key::Char('z' | 'Z') if mods.meta && mods.shift => EditCommand::Redo,
+		Key::Char('z' | 'Z') if mods.meta => EditCommand::Undo,
 		_ => return None,
 	})
 }
@@ -411,7 +395,7 @@ pub const fn edit_command(key: Key, mods: Modifiers) -> Option<EditCommand> {
 /// The text a printable key inserts (none with ⌘ or ⌃ held):
 /// `NSEvent.characters`.
 pub fn key_text(key: Key, mods: Modifiers) -> Option<String> {
-	if mods.cmd || mods.ctrl {
+	if mods.meta || mods.ctrl {
 		return None;
 	}
 	match key {
@@ -428,7 +412,7 @@ mod tests {
 
 	#[test]
 	fn combos_parse_like_playwright() {
-		let cmd = Modifiers { cmd: true, ..Modifiers::default() };
+		let cmd = Modifiers { meta: true, ..Modifiers::default() };
 		assert_eq!(parse_combo("Meta+k"), Some((Key::Char('k'), cmd)));
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
 		assert_eq!(parse_combo("Shift++"), Some((Key::Char('+'), shift)));
@@ -455,12 +439,12 @@ mod tests {
 	#[test]
 	fn a_bare_modifier_holds_its_flag_until_released() {
 		let alt = Modifiers { alt: true, ..Modifiers::default() };
-		assert_eq!(parse_combo("Alt"), Some((Key::Other(OPTION), alt)));
+		assert_eq!(parse_combo("Alt"), Some((Key::Other(Code::AltLeft), alt)));
 		let shift_alt = Modifiers { shift: true, ..alt };
-		assert_eq!(parse_combo("Alt+Shift"), Some((Key::Other(SHIFT), shift_alt)));
+		assert_eq!(parse_combo("Alt+Shift"), Some((Key::Other(Code::ShiftLeft), shift_alt)));
 		let release = |mods| Event::Key {
-			key: Key::Other(OPTION),
-			code: Some(OPTION),
+			key: Key::Other(Code::AltLeft),
+			code: Code::AltLeft,
 			unshifted: None,
 			chars: String::new(),
 			mods,
@@ -487,7 +471,7 @@ mod tests {
 		let mut touches = Touches::default();
 		let first = touches.run(4, TouchAction::Down([1.0, 1.0])).unwrap();
 		assert!(touch_pointer(&first).primary);
-		assert_eq!(touch_pointer(&first).kind, PointerKind::Touch);
+		assert_eq!(touch_pointer(&first).kind, PointerType::Touch);
 		let second = touches.run(9, TouchAction::Down([5.0, 5.0])).unwrap();
 		assert!(!touch_pointer(&second).primary);
 		// The primary lifting does not promote the other finger.

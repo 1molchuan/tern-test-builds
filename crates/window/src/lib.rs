@@ -14,26 +14,32 @@
 //!   `register` / `unregister` of its URL schemes and file types for the
 //!   current user, `bundle` into a macOS `.app`); [`#[app]`](app) on an app's
 //!   boot function implements [`App`] and emits the `main` calling it. The
-//!   runtime sets the app's identity ([`App::identity`]: id and display name)
-//!   and associations ([`App::ASSOCIATIONS`]) before anything else, and takes
+//!   runtime sets the app's identity ([`App::identity`]: id, display name and
+//!   packaging metadata), associations (its [`App::BUNDLE`]'s) and web view
+//!   policy ([`App::WEB_VIEWS`]) before anything else, and takes
 //!   `--open-url` / `--open-file` out of the launch's arguments (and of a
 //!   single-instance app's forwarded second launches), delivering them as
-//!   [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`] once the document is
-//!   attached.
+//!   `stencil-system`'s `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once
+//!   the document is attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
-//!   the window (on Linux, where neither Wayland nor X11 has native menus, it
-//!   draws context menus in the document as kit popovers, modal like native
+//!   the window (on Linux and Android, which have no native context menus,
+//!   the app's [`Extension`]s draw them in the document, modal like native
 //!   ones), and chosen items arrive at [`Doc::menu_action`] on every driver
 //!   (headless through the scenario `menu` command).
 //! - Tooltips are in-app: the document decides when the hovered element's
 //!   `title` shows
 //!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)), and
-//!   every driver draws it with a [`stencil_kit::TooltipLayer`] per document
-//!   after each update (a glass overlay styled by kit's `tooltip.css`,
-//!   shortcuts as keycaps); timing is the document's, so headless `hover SEL` +
-//!   `wait 700` shows it.
+//!   every driver runs the app's [`Extension`]s per document after each
+//!   update ([`Extension::updated`]), one of which draws it (`stencil-chrome`'s
+//!   `Chrome`: a glass overlay, shortcuts as keycaps); timing is the
+//!   document's, so headless `hover SEL` + `wait 700` shows it.
+//! - [`Extension`]s are the runtime behaviour an app adds around each
+//!   document (`#[app(extensions = [...])]`, [`App::extensions`]): every
+//!   driver builds a fresh [`Extensions`] per document and calls them where
+//!   it updates the document, shows a context menu in it and routes input
+//!   while one holds it.
 //! - Touch, pen and trackpad gestures: every pointer event carries its pointer
 //!   (mouse, pen or finger, id, pressure, tilt), and trackpad pinches,
 //!   rotations, smart magnify, swipes and Force Touch pressure arrive as their
@@ -63,60 +69,54 @@
 //!   TARGET …` plays a drag from another app and fails when the target rejects
 //!   it, `drag-end [OP]` ends the document's drag out, and `ctl stats` shows it
 //!   (`drag`).
-//! - Web views (Electron's `WebContentsView`): an element given a web view slot
-//!   with [`Document::embed_web`](stencil_ui::Document::embed_web) shows a page
-//!   drawn by the system's browser engine; [`DocWindow`] keeps one native web
-//!   view per slot over the element's box (hidden while it is out of sight or
-//!   the app hides it for its overlays), loads, navigates, focuses and destroys
-//!   it, and delivers what the page reports to the element as `WebView`. On
-//!   Linux, where the engines show none, it draws the context menu a page asks
-//!   for like the document's own and carries its rows out on the page. Headless
-//!   there is no page: `ctl stats` lists the slots (`webviews`: element,
-//!   address, title, box), `tree` marks their elements (`web`), and the
-//!   scenario's `webview SELECTOR title|url|…` plays a page's reports.
-//!   `stencil_kit::browser::BrowserView` is the browser component on top.
-//! - [`System`] is a document's system integration (Electron's `dialog`,
-//!   `shell`, `Notification`, clipboard writes, Dock / taskbar and window
-//!   state, recent documents, `globalShortcut`, `powerSaveBlocker`, accent
-//!   color and displays): handlers call it without a [`Host`], [`DocWindow`]
-//!   pushes the requests (state only when it changed), and the answers (dialog
-//!   results under the id the call returned, notification clicks, files and
-//!   URLs to open, second launches, global shortcuts, power and accent changes,
-//!   failed calls) arrive at [`Doc::system_event`] on every driver. It also
-//!   shows the system share UI ([`System::share`], Electron's `ShareMenu`;
-//!   [`MenuItem::Share`] rows do it from menus) and registers the app's URL
-//!   schemes and file types ([`System::register_associations`], answered from a
-//!   worker thread). It runs the global input monitor (key downs and scrolls
-//!   anywhere, [`System::set_input_monitor`]), keeps the privacy permissions'
-//!   answers and asks for them ([`System::permission`],
-//!   [`System::request_permission`]) and plays sounds ([`System::play_sound`]).
-//!   Headless sessions record every request (`ctl system`) and answer them
-//!   deterministically through scenario commands (`dialog open /a`, `dialog
-//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
-//!   `global-input key`, `permission accessibility on`, `open-files`, `power
-//!   lock`, `share-finish SERVICE`, …); registration there only flips the
-//!   recorded state.
-//! - [`Secrets`] ([`secrets()`]) is the app's secure storage (Electron's
+//! - Native views (`stencil-webview`'s web views, Electron's
+//!   `WebContentsView`) are the extensions': the document keeps a slot per
+//!   element showing one, and the extension owning it keeps its native views
+//!   in step after every event, wake and frame
+//!   ([`Extension::synced`](crate::Extension::synced)), stages their
+//!   geometry with each frame so it goes out in the transaction the frame
+//!   presents in ([`Extension::stage`](crate::Extension::stage)), takes the
+//!   host events that are theirs
+//!   ([`Extension::host_event`](crate::Extension::host_event)) and, on Linux,
+//!   has the window draw a view's own context menu
+//!   ([`Extension::menu`](crate::Extension::menu)). `tree` marks their
+//!   elements with what the view shows (`web`).
+//! - Optional services are extensions that find what they serve among the
+//!   document's [`Doc::SERVICES`]. `stencil-system` is a document's system
+//!   integration (Electron's `dialog`, `shell`, `Notification`, clipboard
+//!   writes, Dock / taskbar and window state, recent documents,
+//!   `globalShortcut`, `powerSaveBlocker`, accent color and displays, share
+//!   UI, URL-scheme / file-type registration, the global input monitor,
+//!   privacy permissions and sounds): handlers call its `System` without a
+//!   [`Host`], its `Integration` extension pushes the requests after every
+//!   event, wake and frame, and the answers arrive at its
+//!   `HasSystem::system_event` on every driver. Headless sessions record
+//!   every request (`ctl system`) and answer them deterministically through
+//!   its words (`dialog open /a`, `dialog button 1 checked`,
+//!   `notification-click ID`, `global-shortcut ACCEL`, `global-input key`,
+//!   `permission accessibility on`, `open-files`, `power lock`, `share-finish
+//!   SERVICE`, …); registration there only flips the recorded state.
+//! - `stencil-secrets` is the app's secure storage (Electron's
 //!   `safeStorage` and keychain secrets), for handlers and workers: the
 //!   system's store under the app id in a window (owner-only files under the
 //!   app's state directory instead in an ad-hoc signed or unsigned macOS build,
 //!   which the keychain would re-ask about after every rebuild), a fresh
-//!   in-memory store per boot headless (`ctl system` lists the account names of
-//!   both, never values).
-//! - Spell checking (Chromium's spellcheck in Electron text fields): windows
-//!   install the platform checker ([`stencil_platform::spelling`]) and check
-//!   the fields [`stencil_ui`] queues on a worker thread (debounced, latest
-//!   text per field, stale results dropped); headless sessions check
-//!   synchronously against a deterministic dictionary the scenario's `spelling
-//!   WORD[=GUESS,…]…` / `spelling off` sets, and `ctl tree` lists a field's
-//!   `misspelled` words. [`text_field_menu`] opens the Electron-style
-//!   text-field context menu (guesses, `Learn Spelling`, `Ignore Spelling`,
-//!   edit roles) and [`text_field_action`] handles its rows from
-//!   [`Doc::menu_action`].
+//!   in-memory store per boot headless (its extension's `secrets` word lists
+//!   the account names of both, never values).
+//! - Spell checking (Chromium's spellcheck in Electron text fields) is
+//!   `stencil-spelling`'s `Spelling` extension: windows check the fields
+//!   [`stencil_ui`] queues with the platform checker on a worker thread
+//!   (debounced, latest text per field, stale results dropped); headless
+//!   sessions check synchronously against a deterministic dictionary its
+//!   `spelling WORD[=GUESS,…]…` / `spelling off` word sets, and `ctl tree`
+//!   lists a field's `misspelled` words. Its `text_field_menu` opens the
+//!   Electron-style text-field context menu (guesses, `Learn Spelling`,
+//!   `Ignore Spelling`, edit roles) and `text_field_action` handles its rows
+//!   from [`Doc::menu_action`].
 //!
 //! ```ignore
 //! // The app crate:
-//! #[stencil_window::app(name = "example", world = World, window = options)]
+//! #[stencil_window::app(name = "example", id = "com.example.app", world = World, window = options)]
 //! pub fn boot(args: &[String], mode: Mode) -> Result<Example, String> { … }
 //!
 //! // Its src/main.rs:
@@ -149,7 +149,7 @@
 //! notes.menus.popup(menu, event.x, event.y);
 //! ```
 //!
-//! So do dialogs and other system calls, answered by id:
+//! So do dialogs and other system calls (`stencil-system`), answered by id:
 //!
 //! ```ignore
 //! // In a click handler:
@@ -158,8 +158,12 @@
 //! notes.system.set_badge(Some("3"));
 //!
 //! impl Doc for Notes {
-//! 	fn system(&mut self) -> Option<&mut System> {
-//! 		Some(&mut self.system)
+//! 	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+//! }
+//!
+//! impl HasSystem for Notes {
+//! 	fn system(&mut self) -> &mut System {
+//! 		&mut self.system
 //! 	}
 //!
 //! 	fn system_event(&mut self, event: &SystemEvent) {
@@ -180,12 +184,11 @@
 //!
 //! The control protocol (the same on a headless `serve` and a live window,
 //! on a Unix-domain socket or a loopback TCP port) takes one command per
-//! line: any scenario command (harness input, the app's world commands),
-//! plus `dump`, `tree`, `pick`, `state`, `stats`, `layers`, `a11y`, `menus`,
-//! `system`, `css`, `perf`, `resize`, `thaw`, `quit`, `webcall` (a
-//! [`webcall`] call on an element's native page, answered to the channel)
-//! and `webreports` (what the element's driven page reported lately)
-//! ([`control::Control`]).
+//! line: any scenario command (harness input, the app's extensions' and
+//! world commands), plus `dump`, `tree`, `pick`, `state`, `stats`,
+//! `layers`, `a11y`, `menus`, `system`, `css`, `perf`, `resize` and `quit`
+//! ([`control::Control`]). Each line's first word names the
+//! command set that runs it ([`commands`]).
 //! Each gets one JSON line back: `{"ok":true,…}` or `{"ok":false,"error":…}`.
 // Unix-domain control sockets on Windows.
 #![cfg_attr(windows, feature(windows_unix_domain_sockets))]
@@ -204,21 +207,23 @@ mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod commands;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod control;
 mod convert;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod devtools;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-mod drawn_menu;
+mod driver;
 pub mod dump;
+mod extension;
 pub mod grammar;
 #[cfg(not(target_arch = "wasm32"))]
 mod help;
+mod launch;
+#[cfg(not(target_arch = "wasm32"))]
+mod hooks;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 mod menus;
-#[cfg(target_os = "linux")]
-mod page_menu;
 #[cfg(not(target_arch = "wasm32"))]
 mod pane;
 pub mod perf;
@@ -227,48 +232,43 @@ mod record;
 mod resample;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario;
-mod secrets;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
-mod spelling;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod synth;
-mod system;
-pub mod webcall;
-mod webviews;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use app::{App, CommandError, Companion, Mode, Settle, SourceCrate, fixture_root};
-pub use convert::{cursor, edit_command, key, modifiers, scroll_phase, translate};
+pub use convert::translate;
+#[cfg(not(target_arch = "wasm32"))]
+pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
+pub use extension::{Extension, Extensions, Lent, PopupEnded, Route, Service, Synced};
 #[cfg(not(target_arch = "wasm32"))]
 pub use help::Help;
-pub use menus::{Menus, icon_image};
+pub use launch::{associations, opens, second_instance, set_associations};
+pub use menus::Menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
-#[cfg(not(target_arch = "wasm32"))]
-pub use secrets::use_window_store;
-pub use secrets::{Secrets, secrets};
 pub use serde_json::Value as Json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use session::{Session, Viewport};
-pub use spelling::{text_field_action, text_field_menu};
 #[cfg(not(target_arch = "wasm32"))]
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, Check, ClipboardData,
-	Contents, DialogId, DialogResult, Display, FileFilter, FileRole, FileType, GlobalInput,
-	HapticCapability, HapticFeedback, HapticOutcome, HostError, Image, KeepAwake, Menu, MenuItem,
-	MessageBox, MessageKind, Notification, OpenDialog, Permission, Pick, PowerEvent, Progress, Rect,
-	Role, RoleItem, SaveDialog, ShareData, ShareMenu, Sound, Submenu, SubmenuKind, Tray, UrlScheme,
-	WindowOptions,
+	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, BundleConfig, Check,
+	ClipboardData, DesktopEntry, FileRole, FileType, HostError, Image, MacBundle, Menu, MenuItem,
+	PlistValue, Rect, Role, RoleItem, ShareData, ShareMenu, Submenu, SubmenuKind, Tray, UrlScheme,
+	UserAgent, WebViewPolicy, WindowOptions,
 };
 use stencil_thread::Wake;
+/// An app's diagnostics configuration, which [`App::trace`] adjusts
+/// (named here for `#[app(trace = …)]`).
+#[cfg(not(target_arch = "wasm32"))]
+pub use stencil_trace::Config as TraceConfig;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
-use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
-pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
-pub use webcall::{WebCalls, WebReport};
+use stencil_ui::{Document, HasUi, HostRequest, Ui, color::Rgba, paint};
 pub use window::{DocWindow, Refusal};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::{open, open_app};
@@ -283,32 +283,17 @@ pub const MAIN: &str = "main";
 /// effects (show another window, quit) that [`Doc::sync`] applies. Hooks
 /// without a [`Host`] run on every driver, headless ones included.
 pub trait Doc: HasUi + 'static {
-	/// The GPU adapter the driver renders with (a settings page shows it,
-	/// [`GpuInfo::software`](stencil_ui::gfx::GpuInfo::software) warns of
-	/// CPU rendering). Called once, right before [`Doc::waker`].
-	fn gpu(&mut self, _info: &stencil_ui::gfx::GpuInfo) {}
+	/// The services the document implements for the app's extensions
+	/// (`stencil_system::service::<Self>()`, …), which find theirs here
+	/// ([`Lent::service`]); none by default, so service extensions leave the
+	/// document alone.
+	const SERVICES: &'static [Service] = &[];
 
-	/// The device `info` names hung on command buffers since the window's
-	/// last frame (the GPU's watchdog reset it): `hangs` is the process's
-	/// count so far ([`Gpu::hangs`](stencil_ui::gfx::Gpu::hangs)). Checked
-	/// after every frame a window renders; never headless.
-	fn gpu_hung(&mut self, _info: &stencil_ui::gfx::GpuInfo, _hangs: u64) {}
-
-	/// The device `info` names was lost
-	/// ([`Gpu::lost`](stencil_ui::gfx::Gpu::lost): its driver removed or
-	/// reset it), so the window draws nothing more until the process opens
-	/// another device. `reason` is the system's, where it gives one
-	/// ([`Gpu::lost_reason`](stencil_ui::gfx::Gpu::lost_reason)). Called
-	/// once per window, before the frame that would have drawn; never
-	/// headless.
-	fn gpu_lost(&mut self, _info: &stencil_ui::gfx::GpuInfo, _reason: Option<&str>) {}
-
-	/// The GPU refused another of the process's windows: setting it up
-	/// failed (`refusal`; running out of GPU memory with many windows
-	/// opening at once), so it closed as it opened instead of taking the
-	/// app down. Called on each window attached by then, once per refused
-	/// window, `info` naming the device; never headless.
-	fn window_refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, _refusal: Refusal) {}
+	/// How the document takes its GPU (the adapter, hangs, loss, refused
+	/// windows, rendering settings), when it cares: none by default.
+	fn gpu(&mut self) -> Option<&mut dyn GpuPolicy> {
+		None
+	}
 
 	/// How to wake the driver from worker threads or other windows. Called
 	/// once, before the first frame. Calling the wake from any thread schedules
@@ -348,16 +333,6 @@ pub trait Doc: HasUi + 'static {
 	/// other documents.
 	fn refresh(&mut self) {}
 
-	/// Control lines the document took for its own window (Tern's `tern ctl`
-	/// in one of its panes, relayed by its session daemon): the window runs
-	/// each as a `--control` client's line, on itself whatever `target`
-	/// names, and sends the reply line on the request's channel. Taken after
-	/// every [`Doc::refresh`] and frame (windows only).
-	#[cfg(not(target_arch = "wasm32"))]
-	fn control(&mut self) -> Vec<control::Request> {
-		Vec::new()
-	}
-
 	/// The system appearance is (now) dark or light; called at start and on
 	/// every change (the `appearance` scenario command headless).
 	fn appearance(&mut self, _dark: bool) {}
@@ -395,28 +370,11 @@ pub trait Doc: HasUi + 'static {
 		paint::canvas_color(self.ui())
 	}
 
-	/// How the document is drawn (anti-aliasing, MSAA) and, in a window,
-	/// presented (vsync, frame latency): the user's rendering settings.
-	/// Read before every frame; a change applies to that frame (headless
-	/// drivers apply the drawing part to their shots and timed frames).
-	fn render_options(&mut self) -> RenderOptions {
-		RenderOptions::default()
-	}
-
 	/// A window or environment event, before it reaches the document
 	/// (`WindowMoved`, `Fullscreen`, …). Return `true` to consume it
 	/// (windows only).
 	fn host_event(&mut self, _host: &mut Host, _event: &Event) -> bool {
 		false
-	}
-
-	/// Whether the runtime's devtools shortcut (⌥⌘I, Ctrl+Shift+I off
-	/// macOS, F12) opens the devtools on this document's window. An app
-	/// whose own keymap binds the toggle, so people can rebind or unbind it,
-	/// returns `false` and calls
-	/// [`System::toggle_devtools`](crate::System::toggle_devtools) instead.
-	fn devtools_shortcut(&mut self) -> bool {
-		true
 	}
 
 	/// Edit ▸ Paste (the paste shortcut or Edit menu command, a host paste
@@ -455,35 +413,49 @@ pub trait Doc: HasUi + 'static {
 
 	/// The tray icon (without a menu; on Windows, a left click) was clicked.
 	fn tray_clicked(&mut self) {}
+}
 
-	/// The document's system integration (dialogs, shell calls,
-	/// notifications, Dock and window state, global shortcuts, …), when it
-	/// uses any: drivers push its requests after every event, wake and
-	/// frame, the scenario's `dialog`, `notification-click` and
-	/// `global-shortcut` commands answer them headless, and the `system`
-	/// control command reads them.
-	fn system(&mut self) -> Option<&mut System> {
-		None
+/// A document's handling of its GPU ([`Doc::gpu`]): every method defaults.
+pub trait GpuPolicy {
+	/// The GPU adapter the driver renders with (a settings page shows it,
+	/// [`GpuInfo::software`](stencil_ui::gfx::GpuInfo::software) warns of
+	/// CPU rendering). Called once, right before [`Doc::waker`].
+	fn opened(&mut self, _info: &stencil_ui::gfx::GpuInfo) {}
+
+	/// The device `info` names hung on command buffers since the window's
+	/// last frame (the GPU's watchdog reset it): `hangs` is the process's
+	/// count so far ([`Gpu::hangs`](stencil_ui::gfx::Gpu::hangs)). Checked
+	/// after every frame a window renders; never headless.
+	fn hung(&mut self, _info: &stencil_ui::gfx::GpuInfo, _hangs: u64) {}
+
+	/// The device `info` names was lost
+	/// ([`Gpu::lost`](stencil_ui::gfx::Gpu::lost): its driver removed or
+	/// reset it), so the window draws nothing more until the process opens
+	/// another device. `reason` is the system's, where it gives one
+	/// ([`Gpu::lost_reason`](stencil_ui::gfx::Gpu::lost_reason)). Called
+	/// once per window, before the frame that would have drawn; never
+	/// headless.
+	fn lost(&mut self, _info: &stencil_ui::gfx::GpuInfo, _reason: Option<&str>) {}
+
+	/// The GPU refused another of the process's windows: setting it up
+	/// failed (`refusal`; running out of GPU memory with many windows
+	/// opening at once), so it closed as it opened instead of taking the
+	/// app down. Called on each window attached by then, once per refused
+	/// window, `info` naming the device; never headless.
+	fn refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, _refusal: Refusal) {}
+
+	/// How the document is drawn (anti-aliasing, MSAA) and, in a window,
+	/// presented (vsync, frame latency): the user's rendering settings.
+	/// Read before every frame; a change applies to that frame (headless
+	/// drivers apply the drawing part to their shots and timed frames).
+	fn render_options(&mut self) -> RenderOptions {
+		RenderOptions::default()
 	}
+}
 
-	/// A system event: a dialog's answer, a notification click, files or a
-	/// URL to open, a second launch, a global shortcut, a power or accent
-	/// color change, changed displays, or a failed [`System`] call (every
-	/// driver; headless through scenario commands).
-	fn system_event(&mut self, _event: &SystemEvent) {}
-
-	/// The calls the app queued on its web views' pages, when it drives
-	/// any: drivers hand them to the pages after every event, wake and
-	/// frame. Headless drivers, which show no pages, answer each with an
-	/// error.
-	fn web_calls(&mut self) -> Option<&mut WebCalls> {
-		None
-	}
-
-	/// Element `node`'s web view told the app something: its native view
-	/// opened, a call's answer, or what its driven page reported on its own
-	/// (every driver).
-	fn web_report(&mut self, _node: stencil_ui::NodeId, _report: WebReport) {}
+/// [`GpuPolicy::render_options`] of `doc`, the defaults without a policy.
+pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
+	doc.gpu().map_or_else(RenderOptions::default, |gpu| gpu.render_options())
 }
 
 /// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
@@ -577,28 +549,48 @@ pub struct HostSync {
 	ime:        Option<bool>,
 	/// The focused text input as last pushed.
 	text_input: Option<platform::TextInput>,
+	/// The document's host requests drained so far this turn (reused).
+	requests:   Vec<HostRequest>,
 }
 
 impl HostSync {
+	/// Takes the document's middle-click paste request, if it made one
+	/// ([`HostRequest::PastePrimary`]); its other requests wait for
+	/// [`HostSync::push`].
+	pub fn take_paste_primary(&mut self, doc: &mut Document) -> bool {
+		doc.drain_host_requests(&mut self.requests);
+		let before = self.requests.len();
+		self.requests.retain(|r| *r != HostRequest::PastePrimary);
+		self.requests.len() != before
+	}
+
+	/// Drops the document's drag out request, if it made one
+	/// ([`HostRequest::StartDrag`]): the host can only drag from a real press.
+	/// Its other requests wait for [`HostSync::push`].
+	pub fn drop_drag(&mut self, doc: &mut Document) {
+		doc.drain_host_requests(&mut self.requests);
+		self.requests.retain(|r| !matches!(r, HostRequest::StartDrag(_)));
+	}
+
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
 	/// injected pointer events), whether the focused text input takes the
 	/// input method ([`Document::set_ime`]), its caret (with the focused
-	/// field's text and glyphs for a host that reads fields), a finger's or
-	/// pen's tap (iOS, Android and phone browsers bring the software keyboard
-	/// up on it), the edit menu a long press asks for (iOS shows it), copied
-	/// text, the
-	/// primary selection (Linux; dropped elsewhere), a hide of the pointer
-	/// while typing and requested drag out of the window
+	/// field's text and glyphs for a host that reads fields), then carries
+	/// out its [`HostRequest`]s: a finger's or pen's tap (iOS, Android and
+	/// phone browsers bring the software keyboard up on it), the edit menu a
+	/// long press asks for (iOS shows it), copied text, the primary
+	/// selection (Linux; dropped elsewhere), a hide of the pointer while
+	/// typing and requested drag out of the window
 	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
 	/// Android drag nothing out: the window carries it inside, see
-	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)) to the host.
-	/// Tooltips are not native: drivers draw them into the document
-	/// ([`stencil_kit::TooltipLayer`]).
+	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)). A middle-click
+	/// paste is the window's ([`HostSync::take_paste_primary`]), dropped
+	/// here. Tooltips are not native: the app's extensions draw them into
+	/// the document ([`Extension::updated`]).
 	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
 		let ime = doc.focused().is_none_or(|n| doc.ime(n));
 		let text_input = convert::text_input(doc, host.reads_text_fields());
-		let input = &mut doc.input;
-		let shape = convert::cursor(input.cursor);
+		let shape = doc.input().cursor();
 		if cursor && self.cursor != Some(shape) {
 			self.cursor = Some(shape);
 			host.set_cursor(shape);
@@ -613,54 +605,58 @@ impl HostSync {
 			host.set_text_input(text_input.as_ref());
 			self.text_input = text_input;
 		}
-		// After the text input: a tap that focused a field brings its
-		// keyboard up (phone browsers' too).
-		#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
-		if let Some(kind) = input.tapped.take() {
-			host.tapped(convert::host_pointer_kind(kind));
-		}
-		// Elsewhere no software keyboard waits for one.
-		#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
-		{
-			input.tapped = None;
-		}
-		// After the text input: the menu edits the field a long press
-		// focused. Only iOS shows one.
-		#[cfg(target_os = "ios")]
-		if let Some(menu) = input.edit_menu.take() {
-			host.show_edit_menu(&convert::host_edit_menu(menu));
-		}
-		#[cfg(not(target_os = "ios"))]
-		{
-			input.edit_menu = None;
-		}
-		let html = input.copied_html.take();
-		if let Some(text) = input.copied.take() {
-			match html {
-				Some(html) => host.set_clipboard(&ClipboardData {
-					text: Some(text),
-					html: Some(html),
-					..ClipboardData::default()
-				}),
-				None => host.set_clipboard_text(&text),
+		// After the text input: a tap and an edit menu act on the field it
+		// focused.
+		doc.drain_host_requests(&mut self.requests);
+		for request in self.requests.drain(..) {
+			match request {
+				HostRequest::PastePrimary => {},
+				HostRequest::Tapped(kind) => {
+					// A tap that focused a field brings its keyboard up (phone
+					// browsers' too); elsewhere no software keyboard waits for
+					// one.
+					#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
+					host.tapped(kind);
+					#[cfg(not(any(
+						target_os = "ios",
+						target_os = "android",
+						target_arch = "wasm32"
+					)))]
+					let _ = kind;
+				},
+				HostRequest::EditMenu(menu) => {
+					// Only iOS shows one.
+					#[cfg(target_os = "ios")]
+					host.show_edit_menu(&convert::host_edit_menu(menu));
+					#[cfg(not(target_os = "ios"))]
+					let _ = menu;
+				},
+				HostRequest::Clipboard { text, html } => match html {
+					Some(html) => host.set_clipboard(&ClipboardData {
+						text: Some(text),
+						html: Some(html),
+						..ClipboardData::default()
+					}),
+					None => host.set_clipboard_text(&text),
+				},
+				HostRequest::PrimarySelection(text) => {
+					#[cfg(target_os = "linux")]
+					host.set_primary(text);
+					#[cfg(not(target_os = "linux"))]
+					drop(text);
+				},
+				HostRequest::HidePointer => host.hide_pointer(),
+				HostRequest::StartDrag(out) => {
+					#[cfg(not(any(target_os = "ios", target_os = "android")))]
+					{
+						let image = out.image.as_ref().map(convert::host_drag_image);
+						let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
+						host.start_drag(&out.data, image, out.allowed);
+					}
+					#[cfg(any(target_os = "ios", target_os = "android"))]
+					drop(out);
+				},
 			}
-		}
-		let primary = input.primary.take();
-		#[cfg(target_os = "linux")]
-		if let Some(text) = primary {
-			host.set_primary(text);
-		}
-		#[cfg(not(target_os = "linux"))]
-		drop(primary);
-		if std::mem::take(&mut input.hide_pointer) {
-			host.hide_pointer();
-		}
-		#[cfg(not(any(target_os = "ios", target_os = "android")))]
-		if let Some(out) = input.start_drag_request() {
-			let data = convert::host_drag_data(&out.data);
-			let image = out.image.as_ref().map(convert::host_drag_image);
-			let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
-			host.start_drag(&data, image, convert::host_drag_ops(out.allowed));
 		}
 	}
 }

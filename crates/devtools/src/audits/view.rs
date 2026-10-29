@@ -6,12 +6,13 @@
 //! (elements highlight on hover and reveal in Elements on click; stylesheet
 //! places open in Sources).
 
+use stencil_icons::Icon;
 use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{Category, Request, Target};
 use crate::{
 	link::{Highlight, Request as Top, Tab},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// The mounted Audits panel.
@@ -30,20 +31,20 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Audits);
 		let r = ui!(ui, host =>
 			<div class="dt-au">
 				<div class="dt-toolbar">
 					<button class="dt-au-run" title="Analyze the document  ⌘⏎"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Audits(Request::Run))}>
+						on:click={|dt: &mut Front, _| dt.send(Top::Audits(Request::Run))}>
 						<i:play/>"Run audits"</button>
 					<span ref=status class="dt-au-status"/>
 				</div>
 				<div ref=body class="dt-au-body"/>
 			</div>
 		);
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
 			let cmd = if cfg!(target_os = "macos") {
 				ev.mods.meta
 			} else {
@@ -55,7 +56,7 @@ impl Panel {
 				ev.stop();
 			}
 		});
-		ui.on(r.body, EventKind::Click, |dt: &mut Devtools, ev| {
+		ui.on(r.body, EventKind::Click, |dt: &mut Front, ev| {
 			let Some(at) = target_at(dt, ev.target) else {
 				return;
 			};
@@ -67,7 +68,7 @@ impl Panel {
 				_ => {},
 			}
 		});
-		ui.on(r.body, EventKind::PointerMove, |dt: &mut Devtools, ev| {
+		ui.on(r.body, EventKind::PointerMove, |dt: &mut Front, ev| {
 			let node =
 				target_at(dt, ev.target).and_then(|at| match dt.panels.audits.targets.get(at) {
 					Some(Target::Node { node, .. }) => Some(*node),
@@ -75,7 +76,7 @@ impl Panel {
 				});
 			dt.send(Top::Highlight(node.map(Highlight::Node)));
 		});
-		ui.on(r.body, EventKind::PointerLeave, |dt: &mut Devtools, _| dt.send(Top::Highlight(None)));
+		ui.on(r.body, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Top::Highlight(None)));
 		let panel = Self {
 			root:    r.root,
 			body:    r.body,
@@ -88,7 +89,7 @@ impl Panel {
 	}
 
 	/// The state before the first run.
-	fn empty(&self, ui: &mut Ui<Devtools>) {
+	fn empty(&self, ui: &mut Ui<Front>) {
 		ui.clear_children(self.body);
 		let empty = ui.create(Tag::Div);
 		ui.add_class(empty, "dt-empty");
@@ -101,7 +102,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published (after each run).
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Audits {
 			return;
 		}
@@ -131,7 +132,7 @@ impl Panel {
 }
 
 /// The `data-at` index of the link under `target`.
-fn target_at(dt: &Devtools, target: NodeId) -> Option<usize> {
+fn target_at(dt: &Front, target: NodeId) -> Option<usize> {
 	let link = dt.ui.closest(target, "[data-at]")?;
 	dt.ui
 		.attr(link, "data-at")
@@ -151,7 +152,7 @@ const fn grade(score: u8) -> &'static str {
 
 /// Appends a `tag` with the space-separated `classes` and `text` to
 /// `parent`.
-fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, classes: &str, text: &str) -> NodeId {
+fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, classes: &str, text: &str) -> NodeId {
 	let n = ui.create(tag);
 	for class in classes.split_whitespace() {
 		ui.add_class(n, class);
@@ -165,7 +166,7 @@ fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, classes: &str, text: &str
 
 /// Rebuilds the gauges and the categories.
 fn render_body(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	body: NodeId,
 	categories: &[Category],
 	targets: &mut Vec<Target>,

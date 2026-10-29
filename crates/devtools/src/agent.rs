@@ -3,15 +3,18 @@
 //! [`Model`](crate::Model) through the [`Link`].
 //!
 //! Domains get a [`Cx`] in their `serve` (one request) and `publish` (bring
-//! the model up to date) functions: the [`Target`], the shared [`Core`]
-//! (selection, highlight, picking, the overlay, log lines for the console)
-//! and the front-end's [`View`].
+//! the model up to date) functions: the inspected document's [`Driver`],
+//! the shared [`Core`] (selection, highlight, picking, the overlay, log
+//! lines for the console) and the front-end's [`View`].
 
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_thread::Wake;
 use stencil_ui::{Document, InputEvent, Key, NodeId, paint};
+use stencil_window::Driver;
 
+#[cfg(feature = "sources")]
+use crate::sources;
 use crate::{
 	a11y, animations, application, audits, console, device,
 	edits::Edits,
@@ -19,9 +22,9 @@ use crate::{
 	link::{Highlight, Link, Request, Shared, View},
 	memory,
 	overlay::Overlay,
-	perf, recorder, rendering, sources, styles,
-	target::{FrameStats, Target},
-	view::Devtools,
+	perf, recorder, rendering, styles,
+	target::FrameStats,
+	view::Front,
 };
 
 /// Elements `$0`…`$4` remember.
@@ -46,10 +49,10 @@ pub struct Inspector {
 impl Inspector {
 	/// An agent and the devtools front-end it serves, for a window titled
 	/// `title`.
-	pub fn open(title: &str) -> (Self, Devtools) {
+	pub fn open(title: &str) -> (Self, Front) {
 		let link: Shared = Rc::new(RefCell::new(Link::default()));
 		title.clone_into(&mut link.borrow_mut().model.title);
-		let front = Devtools::new(Rc::clone(&link));
+		let front = Front::new(Rc::clone(&link));
 		let inspector = Self { link, core: Core::default(), agent: Agent::default() };
 		(inspector, front)
 	}
@@ -77,7 +80,7 @@ impl Inspector {
 	/// changed. Returns in how many ms to serve again when a throttled
 	/// refresh is pending (the document changed faster than panels
 	/// republish).
-	pub fn serve(&mut self, target: &mut dyn Target) -> Option<f64> {
+	pub fn serve(&mut self, target: &mut dyn Driver) -> Option<f64> {
 		let link = Rc::clone(&self.link);
 		let mut link = link.borrow_mut();
 		if link.closed {
@@ -116,7 +119,7 @@ impl Inspector {
 	/// ends picking, Esc cancels, and none of those reach the document; the
 	/// recorder sees the rest. Returns whether the input was swallowed. The
 	/// driver serves at its next frame, which shows the change.
-	pub fn intercept(&mut self, target: &mut dyn Target, event: &InputEvent) -> bool {
+	pub fn intercept(&mut self, target: &mut dyn Driver, event: &InputEvent) -> bool {
 		let core = &mut self.core;
 		if !core.picking {
 			if core.swallow_up && matches!(event, InputEvent::PointerUp { .. }) {
@@ -167,7 +170,7 @@ impl Inspector {
 	/// Undoes what the agent changed in `target` that should not outlive the
 	/// devtools: the overlay, forced element states, emulated media, the
 	/// slowed or frozen clock, the emulated viewport.
-	pub fn detach(&mut self, target: &mut dyn Target) {
+	pub fn detach(&mut self, target: &mut dyn Driver) {
 		let mut cx = Cx::new(target, &mut self.core, View::default(), false);
 		elements::detach(&mut self.agent.elements, &mut cx);
 		styles::detach(&mut self.agent.styles, &mut cx);
@@ -194,6 +197,7 @@ struct Agent {
 	/// [`console`].
 	console:     console::State,
 	/// [`sources`].
+	#[cfg(feature = "sources")]
 	sources:     sources::State,
 	/// [`perf`].
 	perf:        perf::State,
@@ -230,6 +234,7 @@ impl Agent {
 			Request::Elements(r) => elements::serve(&mut self.elements, cx, &mut model.elements, r),
 			Request::Styles(r) => styles::serve(&mut self.styles, cx, &mut model.styles, r),
 			Request::Console(r) => console::serve(&mut self.console, cx, &mut model.console, r),
+			#[cfg(feature = "sources")]
 			Request::Sources(r) => sources::serve(&mut self.sources, cx, &mut model.sources, r),
 			Request::Perf(r) => perf::serve(&mut self.perf, cx, &mut model.perf, r),
 			Request::Memory(r) => memory::serve(&mut self.memory, cx, &mut model.memory, r),
@@ -255,6 +260,7 @@ impl Agent {
 		elements::publish(&mut self.elements, cx, &mut model.elements);
 		styles::publish(&mut self.styles, cx, &mut model.styles);
 		console::publish(&mut self.console, cx, &mut model.console);
+		#[cfg(feature = "sources")]
 		sources::publish(&mut self.sources, cx, &mut model.sources);
 		perf::publish(&mut self.perf, cx, &mut model.perf);
 		memory::publish(&mut self.memory, cx, &mut model.memory);
@@ -353,12 +359,12 @@ impl Core {
 /// What a domain's `serve` and `publish` work with.
 pub struct Cx<'a> {
 	/// The inspected window.
-	pub target:  &'a mut dyn Target,
+	pub target:  &'a mut dyn Driver,
 	/// Shared agent state.
 	pub core:    &'a mut Core,
 	/// What the front-end shows.
 	pub view:    View,
-	/// The driver's clock in ms ([`Target::now`]): throttles and timings.
+	/// The driver's clock in ms ([`Driver::now`]): throttles and timings.
 	pub now:     f64,
 	/// The document changed since the last serve (by the app, or by a
 	/// request applied in this serve).
@@ -371,7 +377,7 @@ pub struct Cx<'a> {
 
 impl<'a> Cx<'a> {
 	/// A context over `target` and `core` at the driver's current time.
-	fn new(target: &'a mut dyn Target, core: &'a mut Core, view: View, changed: bool) -> Self {
+	fn new(target: &'a mut dyn Driver, core: &'a mut Core, view: View, changed: bool) -> Self {
 		let now = target.now();
 		Self { target, core, view, now, changed, published: false, again: None }
 	}
@@ -444,8 +450,9 @@ impl<'a> Cx<'a> {
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, Tag};
+	use stencil_window::Driver as _;
 
-	use crate::{Request, Target, testing::Pair};
+	use crate::{Request, testing::Pair};
 
 	#[test]
 	fn picking_selects_the_element_under_the_press_and_keeps_it_from_the_app() {

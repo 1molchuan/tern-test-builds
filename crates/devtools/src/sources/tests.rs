@@ -1,11 +1,12 @@
 use std::fs;
 
-use stencil_editor::{CodeMut, EditorHost};
+use stencil_code::{CodeHost, CodeMut};
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
+use stencil_window::Driver as _;
 
 use super::{Group, Request, disk, view};
 use crate::{
-	Target, console,
+	console,
 	link::{DrawerTab, Request as LinkRequest, Tab},
 	testing::Pair,
 };
@@ -44,7 +45,7 @@ fn navigator_groups_sheets_by_origin() {
 	let group = |name: &str| model.sources.sheet(name).map(|s| s.group);
 	assert_eq!(group(kit), Some(Group::Kit));
 	assert_eq!(group("app.css"), Some(Group::App));
-	assert_eq!(group("inspector.css"), Some(Group::Devtools));
+	assert_eq!(group("inspector.css"), Some(Group::Front));
 	assert!(
 		model
 			.sources

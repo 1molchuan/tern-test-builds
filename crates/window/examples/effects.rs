@@ -10,13 +10,20 @@
 use std::fmt;
 
 use serde_json::{Value, json};
+use stencil_effects::{
+	follow::DocumentFollow,
+	glyph::DocumentGlyphEffects,
+	mirror::DocumentMirrors,
+	particles::DocumentParticles,
+	snapshot::{DocumentTransitions, SnapshotPlayback, UiTransitions},
+};
 use stencil_kit::{
 	Theme,
 	motion::{self, FlipRect, Spring, SpringAnimation, SpringCallbacks, SpringRun},
 };
 use stencil_ui::{
 	AttrValue, CaretAnimation, EventKind, HasUi, Key, NodeId, Tag, Ui,
-	snapshot::{Snapshot, SnapshotPlayback, SnapshotStatus},
+	snapshot::{Snapshot, SnapshotStatus},
 };
 use stencil_window::{
 	CommandError, Doc, Mode, Settle,
@@ -130,8 +137,9 @@ fn options() -> stencil_platform::WindowOptions {
 
 /// Mounts exactly the same CSS effects in a native window and headless
 /// scenario.
-#[stencil_window::app(name="effects",world=World,window=options,goldens="goldens/effects",default_shots=["overview","css-authoring","motion","snapshots","lifecycle","accessibility","caret"],appearances=[false,true],state=Gallery::state)]
+#[stencil_window::app(name="effects",id="so.stencil.effects",world=World,window=options,goldens="goldens/effects",default_shots=["overview","css-authoring","motion","snapshots","lifecycle","accessibility","caret"],appearances=[false,true],extensions=[stencil_chrome::Chrome,stencil_devtools::Devtools,stencil_spelling::Spelling],state=Gallery::state)]
 pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
+	stencil_effects::install();
 	let mut ui = Ui::new();
 	stencil_kit::install(&mut ui);
 	ui.add_sheet("effects.css", include_str!("effects/effects.css"));
@@ -452,7 +460,7 @@ impl Gallery {
 	fn flip_rect(&mut self) -> FlipRect {
 		use stencil_ui::css::{Property as P, Value};
 		let rect = self.ui.rect(self.flip_node);
-		let style = &self.ui.node(self.flip_node).style.computed;
+		let style = &self.ui.node(self.flip_node).style().computed;
 		let cx = style.length_context(rect.w);
 		let radii = [
 			P::BorderTopLeftRadius,
@@ -650,7 +658,7 @@ impl Gallery {
 				}
 				app.ui.remove(source);
 				app.source = None;
-				app.playback = snapshot.playback();
+				app.playback = app.ui.snapshot_playback(&snapshot);
 				app.note("Source removed · CSS-described snapshot playback");
 			},
 		));

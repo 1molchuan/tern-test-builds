@@ -4,6 +4,7 @@
 //! Web views) beside the chosen one; JSON sections show in a [`JsonTree`].
 //! The toolbar refreshes now (⌘R) and turns auto refresh on and off.
 
+use stencil_icons::Icon;
 use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{
@@ -12,7 +13,7 @@ use super::{
 };
 use crate::{
 	link::{Highlight, Request as Top, Tab},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// The sidebar's sections.
@@ -49,7 +50,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Application);
 		let r = ui!(ui, host =>
 			<div class="dt-app">
@@ -61,12 +62,12 @@ impl Panel {
 						<span class="dt-fill"/>
 						<button ref=auto class="dt-tool sm on" aria-pressed="true"
 							title="Auto refresh every second" aria-label="Auto refresh"
-							on:click={|dt: &mut Devtools, _| {
+							on:click={|dt: &mut Front, _| {
 								let on = !dt.model().application.auto;
 								dt.send(Top::Application(Request::Auto(on)));
 							}}><i:repeat/></button>
 						<button class="dt-tool sm" title="Refresh  ⌘R" aria-label="Refresh"
-							on:click={|dt: &mut Devtools, _| dt.send(Top::Application(Request::Refresh))}>
+							on:click={|dt: &mut Front, _| dt.send(Top::Application(Request::Refresh))}>
 							<i:refresh/></button>
 					</div>
 					<div ref=body class="dt-app-body"/>
@@ -83,7 +84,7 @@ impl Panel {
 			ui.set_attr(row, "aria-selected", "false");
 			ui.append_text(row, label);
 			ui.append(r.side, row);
-			ui.on(row, EventKind::Click, move |dt: &mut Devtools, _| show(dt, i));
+			ui.on(row, EventKind::Click, move |dt: &mut Front, _| show(dt, i));
 			nav.push(row);
 			let body = ui.create(Tag::Div);
 			ui.add_class(body, "dt-app-sec");
@@ -101,15 +102,15 @@ impl Panel {
 		ui.add_class(webviews, "dt-app-web");
 		ui.set_attr(webviews, "role", "list");
 		ui.append(bodies[3], webviews);
-		ui.on(r.body, EventKind::Click, |dt: &mut Devtools, ev| click(dt, ev.target));
-		ui.on(r.body, EventKind::PointerMove, |dt: &mut Devtools, ev| {
+		ui.on(r.body, EventKind::Click, |dt: &mut Front, ev| click(dt, ev.target));
+		ui.on(r.body, EventKind::PointerMove, |dt: &mut Front, ev| {
 			let node = web_link(dt, ev.target).map(Highlight::Node);
 			dt.send(Top::Highlight(node));
 		});
-		ui.on(r.body, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+		ui.on(r.body, EventKind::PointerLeave, |dt: &mut Front, _| {
 			dt.send(Top::Highlight(None));
 		});
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
 			let cmd = if cfg!(target_os = "macos") {
 				ev.mods.meta
 			} else {
@@ -154,7 +155,7 @@ impl Panel {
 	}
 
 	/// Shows section `at`.
-	fn select(&mut self, ui: &mut Ui<Devtools>, at: usize) {
+	fn select(&mut self, ui: &mut Ui<Front>, at: usize) {
 		if self.at == at {
 			return;
 		}
@@ -169,7 +170,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Application {
 			return;
 		}
@@ -198,14 +199,14 @@ impl Panel {
 }
 
 /// Shows section `at` and focuses its nav row.
-fn show(dt: &mut Devtools, at: usize) {
+fn show(dt: &mut Front, at: usize) {
 	let p = &mut dt.panels.application;
 	p.select(&mut dt.ui, at);
 	dt.ui.focus(p.nav[at]);
 }
 
 /// A click in the section bodies: JSON trees and web view links.
-fn click(dt: &mut Devtools, target: NodeId) {
+fn click(dt: &mut Front, target: NodeId) {
 	if let Some(node) = web_link(dt, target) {
 		dt.reveal_node(node);
 		return;
@@ -226,7 +227,7 @@ fn click(dt: &mut Devtools, target: NodeId) {
 }
 
 /// The web view element a link under `target` points at.
-fn web_link(dt: &Devtools, target: NodeId) -> Option<NodeId> {
+fn web_link(dt: &Front, target: NodeId) -> Option<NodeId> {
 	let link = dt.ui.closest(target, "[data-wv]")?;
 	let at: usize = dt
 		.ui
@@ -238,7 +239,7 @@ fn web_link(dt: &Devtools, target: NodeId) -> Option<NodeId> {
 }
 
 /// Rebuilds the web views list.
-fn render_webviews(ui: &mut Ui<Devtools>, list: NodeId, webviews: &[WebView]) {
+fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 	ui.clear_children(list);
 	if webviews.is_empty() {
 		let empty = ui.create(Tag::Div);

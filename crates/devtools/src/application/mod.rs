@@ -12,6 +12,7 @@ pub mod view;
 
 use serde_json::Value as Json;
 use stencil_ui::{NodeId, paint};
+use stencil_webview::WebDocument as _;
 
 use crate::{agent::Cx, link::Tab};
 
@@ -119,12 +120,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 	let app = cx.target.state();
 	let menus = cx.target.menus();
-	let system = cx.target.system();
+	let system = cx.target.run("system").unwrap_or(Json::Null);
 	let doc = cx.doc();
 	doc.flush();
 	let webviews: Vec<WebView> = doc
 		.web_slots()
-		.iter()
 		.filter(|s| doc.contains(s.node))
 		.map(|s| {
 			let r = paint::client_rect(doc, s.node);

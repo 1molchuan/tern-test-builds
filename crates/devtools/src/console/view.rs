@@ -13,17 +13,16 @@
 
 use std::{collections::VecDeque, fmt::NumBuffer, rc::Rc};
 
-use stencil_kit::{
-	Menu, MenuItem,
-	highlight::{self, Grammar},
-};
+use stencil_icons::Icon;
+use stencil_highlight::{self as highlight, Grammar};
+use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{Event, EventKind, Key, NodeId, Tag, Ui, ui};
 
 use super::{Entry, Kind, Model, Remote, Request, ValueKind};
 use crate::{
 	agent::Level,
 	link::{DrawerTab, Highlight, Tab},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// Lines the prompt grows to before it scrolls.
@@ -174,7 +173,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let tab_host = hosts.panel(Tab::Console);
 		let drawer_host = hosts.drawer(DrawerTab::Console);
 		let away = ui.create(Tag::Div);
@@ -184,39 +183,39 @@ impl Panel {
 		ui.append(drawer_host, away);
 		let r = ui!(ui, tab_host =>
 			<div class="dt-console" role="region" aria-label="Console"
-				on:keydown={|dt: &mut Devtools, ev| key(dt, ev)}>
+				on:keydown={|dt: &mut Front, ev| key(dt, ev)}>
 				<div class="dt-toolbar dc-bar" role="toolbar" aria-label="Console">
 					<button class="dt-tool" title="Clear console  ⌘K" aria-label="Clear console"
-						on:click={|dt: &mut Devtools, _| dt.send(Request::Clear.into())}><i:slash-circle/></button>
+						on:click={|dt: &mut Front, _| dt.send(Request::Clear.into())}><i:slash-circle/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span class="dc-search"><i:funnel/>
 						<input ref=filter class="dc-filter" type="text" placeholder="Filter"
 							spellcheck="false" autocomplete="off" aria-label="Filter messages"
-							on:input={|dt: &mut Devtools, _| filtered(dt)}/>
+							on:input={|dt: &mut Front, _| filtered(dt)}/>
 					</span>
 					<button ref=levels_btn class="dc-levels" title="Log levels" aria-haspopup="menu"
-						on:click={|dt: &mut Devtools, _| levels_menu(dt)}>
+						on:click={|dt: &mut Front, _| levels_menu(dt)}>
 						<span class="dc-levels-l">"Default levels"</span><i:chev/></button>
 					<span class="dt-fill"/>
 					<span ref=hidden class="dc-hidden"/>
 					<button ref=time_btn class="dt-tool" title="Show timestamps"
 						aria-label="Show timestamps" aria-pressed="false"
-						on:click={|dt: &mut Devtools, _| toggle_time(dt)}><i:clock/></button>
+						on:click={|dt: &mut Front, _| toggle_time(dt)}><i:clock/></button>
 					<button ref=keep_btn class="dt-tool" title="Preserve log: clear() from code is refused"
 						aria-label="Preserve log" aria-pressed="false"
-						on:click={|dt: &mut Devtools, _| toggle_preserve(dt)}><i:pin/></button>
+						on:click={|dt: &mut Front, _| toggle_preserve(dt)}><i:pin/></button>
 				</div>
 				<div ref=list class="dc-list" role="log" aria-label="Console messages"
-					on:scroll={|dt: &mut Devtools, _| scrolled(dt)}
-					on:click={|dt: &mut Devtools, ev| list_click(dt, ev)}>
+					on:scroll={|dt: &mut Front, _| scrolled(dt)}
+					on:click={|dt: &mut Front, ev| list_click(dt, ev)}>
 					<div ref=elided class="dc-elided"/>
 				</div>
 				<div class="dc-prompt">
 					<span class="dc-chev" aria-hidden="true"><i:chev-r/></span>
 					<textarea ref=prompt class="dc-input" spellcheck="false" autocomplete="off"
 						aria-label="Console prompt" placeholder="Luau — help() lists the API"
-						on:keydown={|dt: &mut Devtools, ev| prompt_key(dt, ev)}
-						on:input={|dt: &mut Devtools, _| typed(dt)}/>
+						on:keydown={|dt: &mut Front, ev| prompt_key(dt, ev)}
+						on:input={|dt: &mut Front, _| typed(dt)}/>
 					<div ref=suggest class="dc-suggest" role="listbox" aria-label="Completions"/>
 				</div>
 			</div>
@@ -257,7 +256,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		let view = dt.view();
 		place(dt, view.tab == Tab::Console, view.drawer_shows(DrawerTab::Console));
 		let link = Rc::clone(&dt.link);
@@ -293,7 +292,7 @@ impl From<Request> for crate::Request {
 }
 
 /// Moves the root into the Console tab or the drawer, whichever shows it.
-fn place(dt: &mut Devtools, main: bool, drawer: bool) {
+fn place(dt: &mut Front, main: bool, drawer: bool) {
 	let p = &mut dt.panels.console;
 	let host = if main {
 		p.tab_host
@@ -318,16 +317,16 @@ fn place(dt: &mut Devtools, main: bool, drawer: bool) {
 }
 
 /// The toolbar's warning and error counters, in `host`.
-fn mount_issues(ui: &mut Ui<Devtools>, host: NodeId) -> ((NodeId, NodeId), (NodeId, NodeId)) {
+fn mount_issues(ui: &mut Ui<Front>, host: NodeId) -> ((NodeId, NodeId), (NodeId, NodeId)) {
 	let r = ui!(ui, host =>
 		<span class="dc-issues">
 			<button ref=warn class="dc-issue warn" title="Warnings · show in the Console"
 				aria-label="Warnings"
-				on:click={|dt: &mut Devtools, _| show_only(dt, Level::Warn)}>
+				on:click={|dt: &mut Front, _| show_only(dt, Level::Warn)}>
 				<i:warn/><span ref=warn_n class="dc-issue-n"/></button>
 			<button ref=error class="dc-issue error" title="Errors · show in the Console"
 				aria-label="Errors"
-				on:click={|dt: &mut Devtools, _| show_only(dt, Level::Error)}>
+				on:click={|dt: &mut Front, _| show_only(dt, Level::Error)}>
 				<i:x-circle/><span ref=error_n class="dc-issue-n"/></button>
 		</span>
 	);
@@ -335,7 +334,7 @@ fn mount_issues(ui: &mut Ui<Devtools>, host: NodeId) -> ((NodeId, NodeId), (Node
 }
 
 /// Updates the toolbar's counters.
-fn counters(ui: &mut Ui<Devtools>, p: &Panel, model: &Model) {
+fn counters(ui: &mut Ui<Front>, p: &Panel, model: &Model) {
 	for ((button, number), count, what) in
 		[(p.warn_issue, model.warnings, "warning"), (p.error_issue, model.errors, "error")]
 	{
@@ -348,7 +347,7 @@ fn counters(ui: &mut Ui<Devtools>, p: &Panel, model: &Model) {
 }
 
 /// Opens the Console showing only `level`.
-fn show_only(dt: &mut Devtools, level: Level) {
+fn show_only(dt: &mut Front, level: Level) {
 	let mut levels = [false; 4];
 	levels[index(level)] = true;
 	dt.panels.console.levels = Levels(levels);
@@ -357,7 +356,7 @@ fn show_only(dt: &mut Devtools, level: Level) {
 }
 
 /// Brings the rows in line with `model`.
-fn sync(ui: &mut Ui<Devtools>, p: &mut Panel, model: &Model) {
+fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 	if p.epoch != model.epoch {
 		p.epoch = model.epoch;
 		for row in p.rows.drain(..) {
@@ -431,7 +430,7 @@ fn sync(ui: &mut Ui<Devtools>, p: &mut Panel, model: &Model) {
 /// Builds the row of `entry` at the end of `list`; code lines to highlight
 /// go to `code`.
 fn row(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	list: NodeId,
 	entry: &Entry,
 	code: &mut Vec<(NodeId, String)>,
@@ -535,8 +534,8 @@ fn row(
 
 /// Appends the widget of value `v` to `parent`: a link for an element, a
 /// disclosure tree for a value with children, a colored token otherwise.
-fn value(ui: &mut Ui<Devtools>, parent: NodeId, v: &Remote) {
-	let label = |ui: &mut Ui<Devtools>, at: NodeId| {
+fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
+	let label = |ui: &mut Ui<Front>, at: NodeId| {
 		if v.kind == ValueKind::Element {
 			element_label(ui, at, &v.text);
 		} else {
@@ -572,7 +571,7 @@ fn value(ui: &mut Ui<Devtools>, parent: NodeId, v: &Remote) {
 	label(ui, token);
 	ui.append(r.head, token);
 	let (tree, kids) = (r.root, r.kids);
-	ui.on(r.head, EventKind::Click, move |dt: &mut Devtools, ev| {
+	ui.on(r.head, EventKind::Click, move |dt: &mut Front, ev| {
 		ev.stop();
 		toggle(dt, tree, kids, id);
 	});
@@ -583,7 +582,7 @@ fn value(ui: &mut Ui<Devtools>, parent: NodeId, v: &Remote) {
 }
 
 /// `<div#app.card>` with the tag in the tag color.
-fn element_label(ui: &mut Ui<Devtools>, at: NodeId, text: &str) {
+fn element_label(ui: &mut Ui<Front>, at: NodeId, text: &str) {
 	let split = text.find(['#', '.']).unwrap_or(text.len());
 	let (tag, rest) = text.split_at(split);
 	for (class, part) in [("dt-tag", "<"), ("dt-tag", tag), ("dt-attr", rest), ("dt-tag", ">")] {
@@ -599,14 +598,14 @@ fn element_label(ui: &mut Ui<Devtools>, at: NodeId, text: &str) {
 
 /// Hover highlights element `node` in the inspected window; a click (a
 /// double-click on a disclosure) reveals it in Elements.
-fn element_events(ui: &mut Ui<Devtools>, at: NodeId, node: NodeId) {
-	ui.on(at, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+fn element_events(ui: &mut Ui<Front>, at: NodeId, node: NodeId) {
+	ui.on(at, EventKind::PointerEnter, move |dt: &mut Front, _| {
 		dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
 	});
-	ui.on(at, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+	ui.on(at, EventKind::PointerLeave, |dt: &mut Front, _| {
 		dt.send(crate::Request::Highlight(None));
 	});
-	let reveal = move |dt: &mut Devtools, ev: &mut Event| {
+	let reveal = move |dt: &mut Front, ev: &mut Event| {
 		ev.stop();
 		dt.send(crate::Request::Highlight(None));
 		dt.reveal_node(node);
@@ -635,7 +634,7 @@ const fn kind_class(kind: ValueKind) -> &'static str {
 
 /// Opens or closes a value tree, asking the agent for its children the
 /// first time.
-fn toggle(dt: &mut Devtools, tree: NodeId, kids: NodeId, id: u32) {
+fn toggle(dt: &mut Front, tree: NodeId, kids: NodeId, id: u32) {
 	let open = !dt.ui.has_class(tree, "open");
 	dt.ui.toggle_class(tree, "open", open);
 	if let Some(head) = dt.ui.children(tree).first().copied() {
@@ -660,7 +659,7 @@ fn visible(p: &Panel, row: &Row) -> bool {
 }
 
 /// Applies the filters to every row.
-fn refilter(dt: &mut Devtools) {
+fn refilter(dt: &mut Front) {
 	let p = &dt.panels.console;
 	for row in &p.rows {
 		dt.ui.toggle_class(row.node, "off", !visible(p, row));
@@ -671,7 +670,7 @@ fn refilter(dt: &mut Devtools) {
 }
 
 /// Updates the "N hidden" note.
-fn hidden_note(ui: &mut Ui<Devtools>, p: &Panel) {
+fn hidden_note(ui: &mut Ui<Front>, p: &Panel) {
 	let hidden = p.rows.iter().filter(|r| !visible(p, r)).count();
 	ui.toggle_class(p.hidden, "on", hidden > 0);
 	if hidden > 0 {
@@ -680,24 +679,24 @@ fn hidden_note(ui: &mut Ui<Devtools>, p: &Panel) {
 }
 
 /// The first child of `node` (the label span of a button).
-fn first_child(ui: &Ui<Devtools>, node: NodeId) -> NodeId {
+fn first_child(ui: &Ui<Front>, node: NodeId) -> NodeId {
 	ui.children(node).first().copied().unwrap_or(node)
 }
 
 /// The filter field changed.
-fn filtered(dt: &mut Devtools) {
+fn filtered(dt: &mut Front) {
 	let filter = dt.panels.console.filter;
 	dt.panels.console.query = dt.ui.input_value(filter).trim().to_lowercase();
 	refilter(dt);
 }
 
 /// The levels menu.
-fn levels_menu(dt: &mut Devtools) {
+fn levels_menu(dt: &mut Front) {
 	let levels = dt.panels.console.levels;
-	let mut menu = Menu::<Devtools>::default().label("Log levels");
+	let mut menu = Menu::<Front>::default().label("Log levels");
 	for (i, name) in Levels::NAMES.iter().enumerate() {
 		menu = menu.item(MenuItem::new(*name).checked(levels.0[i]).on_click(
-			move |dt: &mut Devtools| {
+			move |dt: &mut Front| {
 				let p = &mut dt.panels.console;
 				p.levels.0[i] = !p.levels.0[i];
 				refilter(dt);
@@ -706,7 +705,7 @@ fn levels_menu(dt: &mut Devtools) {
 	}
 	menu = menu
 		.item(MenuItem::separator())
-		.item(MenuItem::new("Default levels").on_click(|dt: &mut Devtools| {
+		.item(MenuItem::new("Default levels").on_click(|dt: &mut Front| {
 			dt.panels.console.levels = Levels::default();
 			refilter(dt);
 		}));
@@ -715,7 +714,7 @@ fn levels_menu(dt: &mut Devtools) {
 }
 
 /// Shows or hides the timestamps.
-fn toggle_time(dt: &mut Devtools) {
+fn toggle_time(dt: &mut Front) {
 	let p = &dt.panels.console;
 	let on = !dt.ui.has_class(p.root, "stamps");
 	let (root, button) = (p.root, p.time_btn);
@@ -726,7 +725,7 @@ fn toggle_time(dt: &mut Devtools) {
 }
 
 /// Turns Preserve log on or off.
-fn toggle_preserve(dt: &mut Devtools) {
+fn toggle_preserve(dt: &mut Front) {
 	let button = dt.panels.console.keep_btn;
 	let on = !dt.ui.has_class(button, "on");
 	dt.ui.toggle_class(button, "on", on);
@@ -736,7 +735,7 @@ fn toggle_preserve(dt: &mut Devtools) {
 }
 
 /// The list scrolled: it follows new messages while at the bottom.
-fn scrolled(dt: &mut Devtools) {
+fn scrolled(dt: &mut Front) {
 	let list = dt.panels.console.list;
 	let top = dt.ui.node(list).scroll[1];
 	let max = dt.ui.max_scroll(list)[1];
@@ -744,7 +743,7 @@ fn scrolled(dt: &mut Devtools) {
 }
 
 /// A click on the list's empty space focuses the prompt.
-fn list_click(dt: &mut Devtools, ev: &Event) {
+fn list_click(dt: &mut Front, ev: &Event) {
 	let p = &dt.panels.console;
 	if ev.target == p.list && dt.ui.focused() != Some(p.prompt) {
 		let prompt = p.prompt;
@@ -753,7 +752,7 @@ fn list_click(dt: &mut Devtools, ev: &Event) {
 }
 
 /// The panel's own keys: ⌘K / Ctrl+L clear.
-fn key(dt: &mut Devtools, ev: &mut Event) {
+fn key(dt: &mut Front, ev: &mut Event) {
 	let Some(Key::Char(c)) = ev.key.clone() else {
 		return;
 	};
@@ -773,12 +772,12 @@ fn key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// The prompt's keys.
-fn prompt_key(dt: &mut Devtools, ev: &mut Event) {
+fn prompt_key(dt: &mut Front, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else { return };
 	let mods = ev.mods;
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input.caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret.min(value.len());
 	let listing = dt.panels.console.open.is_some();
 	let handled = match key {
 		Key::Enter if listing && !mods.shift => {
@@ -822,7 +821,7 @@ fn prompt_key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Runs the prompt's code.
-fn run(dt: &mut Devtools, code: &str) {
+fn run(dt: &mut Front, code: &str) {
 	if code.trim().is_empty() {
 		return;
 	}
@@ -841,7 +840,7 @@ fn run(dt: &mut Devtools, code: &str) {
 }
 
 /// Steps through the history; returns whether it moved.
-fn walk(dt: &mut Devtools, value: &str, forward: bool) -> bool {
+fn walk(dt: &mut Front, value: &str, forward: bool) -> bool {
 	let p = &mut dt.panels.console;
 	let next = match (p.walking, forward) {
 		(None, false) if !p.history.is_empty() => {
@@ -862,21 +861,21 @@ fn walk(dt: &mut Devtools, value: &str, forward: bool) -> bool {
 }
 
 /// The prompt changed: refines an open completion list.
-fn typed(dt: &mut Devtools) {
+fn typed(dt: &mut Front) {
 	fit_prompt(dt);
 	if dt.panels.console.open.is_none() {
 		return;
 	}
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt);
-	let caret = dt.ui.node(prompt).input.caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret.min(value.len());
 	let before = value[..caret].to_owned();
 	dt.panels.console.asked = Some(before.clone());
 	dt.send(Request::Complete(before).into());
 }
 
 /// Sizes the prompt to its lines.
-fn fit_prompt(dt: &mut Devtools) {
+fn fit_prompt(dt: &mut Front) {
 	let prompt = dt.panels.console.prompt;
 	let lines = dt
 		.ui
@@ -890,7 +889,7 @@ fn fit_prompt(dt: &mut Devtools) {
 }
 
 /// Shows completions that answer the last Tab.
-fn complete(dt: &mut Devtools) {
+fn complete(dt: &mut Front) {
 	let (input, start, items) = {
 		let link = dt.link.borrow();
 		let completion = &link.model.console.completion;
@@ -920,7 +919,7 @@ fn complete(dt: &mut Devtools) {
 			draw_list(dt);
 			let (list, prompt) = (dt.panels.console.suggest, dt.panels.console.prompt);
 			dt.ui
-				.light_dismiss(list, Some(prompt), |dt: &mut Devtools| {
+				.light_dismiss(list, Some(prompt), |dt: &mut Front| {
 					if dt.panels.console.open.is_some() {
 						close_list(dt);
 					}
@@ -930,7 +929,7 @@ fn complete(dt: &mut Devtools) {
 }
 
 /// Draws the open completion list.
-fn draw_list(dt: &mut Devtools) {
+fn draw_list(dt: &mut Front) {
 	let p = &dt.panels.console;
 	let list = p.suggest;
 	dt.ui.clear_children(list);
@@ -948,7 +947,7 @@ fn draw_list(dt: &mut Devtools) {
 		dt.ui.toggle_class(option, "on", i == at);
 		dt.ui.append_text(option, item);
 		dt.ui
-			.on(option, EventKind::PointerDown, move |dt: &mut Devtools, ev| {
+			.on(option, EventKind::PointerDown, move |dt: &mut Front, ev| {
 				ev.prevent();
 				if let Some(open) = &mut dt.panels.console.open {
 					open.at = i;
@@ -965,7 +964,7 @@ fn draw_list(dt: &mut Devtools) {
 }
 
 /// Moves the highlighted completion.
-fn pick(dt: &mut Devtools, down: bool) {
+fn pick(dt: &mut Front, down: bool) {
 	if let Some(open) = &mut dt.panels.console.open {
 		let n = open.items.len();
 		open.at = if down {
@@ -978,7 +977,7 @@ fn pick(dt: &mut Devtools, down: bool) {
 }
 
 /// Takes the highlighted completion.
-fn accept(dt: &mut Devtools) {
+fn accept(dt: &mut Front) {
 	let Some(open) = dt.panels.console.open.take() else {
 		return;
 	};
@@ -988,7 +987,7 @@ fn accept(dt: &mut Devtools) {
 }
 
 /// Closes the completion list.
-fn close_list(dt: &mut Devtools) {
+fn close_list(dt: &mut Front) {
 	dt.panels.console.open = None;
 	dt.panels.console.asked = None;
 	draw_list(dt);
@@ -996,10 +995,10 @@ fn close_list(dt: &mut Devtools) {
 
 /// Replaces the word starting at `start` of the prompt text `input`
 /// (before the caret) with `item`, keeping the text after the caret.
-fn apply(dt: &mut Devtools, input: &str, start: usize, item: &str) {
+fn apply(dt: &mut Front, input: &str, start: usize, item: &str) {
 	let prompt = dt.panels.console.prompt;
 	let value = dt.ui.input_value(prompt).to_owned();
-	let caret = dt.ui.node(prompt).input.caret.min(value.len());
+	let caret = dt.ui.node(prompt).input().caret.min(value.len());
 	let tail = if value.starts_with(input) {
 		&value[input.len().max(caret)..]
 	} else {

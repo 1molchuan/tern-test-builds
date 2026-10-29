@@ -1,0 +1,1302 @@
+//! The code painter: one painted element draws the visible rows of a
+//! [`Frame`] — row fills (current line, find marks, the selection's
+//! other occurrences, selections, bracket
+//! boxes, indent guides, the goto flash, fold placeholder chips), glyphs
+//! pinned to the cell grid (a bracket fold's closer text after its chip
+//! too), underlines, the primary caret's trails and
+//! pulses, carets in the host's shape (the primary's box mid-glide), the
+//! drop caret of dragged text — and the gutter (line numbers at a fixed x,
+//! the git lane, fold chevrons).
+//!
+//! Glyphs never go through per-row shaping. Each distinct grapheme cluster
+//! is laid out once at the current font ([`Clusters`]'s arena, ASCII by
+//! table) and a row's glyphs are those clusters placed at their cells, so
+//! code needs no ligatures and a row costs a table lookup per cluster. A
+//! row keeps its placed glyphs (atlas key, device-pixel pen, ink) until its
+//! text, the device scale, the sub-pixel phase of its origin, the pen
+//! snapping (`-stencil-text-snap`) or the theme changes; scrolling
+//! vertically reuses them, and a keystroke re-places one row. Every scratch
+//! buffer lives in the frame and is cleared, not reallocated: steady-state
+//! painting allocates nothing.
+//!
+//! Colors come from custom properties at paint time (`--ed-*`, `--tk-*`,
+//! `--tv-m1`/`--tv-m2`), re-parsed only when their text changes, so themes
+//! and stylesheet hot-patches restyle the view with no rebuild.
+
+use std::{cell::RefCell, rc::Rc};
+
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use stencil_highlight::Token;
+use stencil_kit::caret::{self, CaretShape};
+use stencil_ui::{
+	ComputedStyle, PaintCx, Painter, VarColor,
+	color::Rgba,
+	css::{Property, Value},
+	gfx,
+	style::{font_smoothing, text_snap, text_style},
+	text::{
+		self, GlyphMask, GlyphRun, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap,
+		TextStyle, WhiteSpace,
+	},
+};
+
+use super::cells::{Clusters, advance, control_picture, is_blank};
+
+/// The mono cell at the current font size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+	/// Font size as painted (window px: the view's size times its zoom).
+	pub font: f32,
+	/// Cell width (px).
+	pub w:    f32,
+	/// Row height (px).
+	pub h:    f32,
+}
+
+/// Ink slots: plain text, the nineteen tokens, then the view's own.
+pub mod ink {
+	/// Plain text (`--ed-fg`).
+	pub const FG: u8 = 0;
+	/// Control pictures and selected trailing whitespace (`--ed-dim`).
+	pub const DIM: u8 = 20;
+	/// Line numbers (`--ed-num`).
+	pub const NUM: u8 = 21;
+	/// The current line's number (`--ed-num-cur`).
+	pub const NUM_CUR: u8 = 22;
+	/// Invalid-byte underlines (`--ed-bad`).
+	pub const BAD: u8 = 23;
+	/// Deleted lines shown inline (`--ed-ghost`).
+	pub const GHOST: u8 = 24;
+	/// Number of ink slots.
+	pub const COUNT: usize = 25;
+}
+
+/// The ink of a highlight token.
+pub const fn token_ink(token: Token) -> u8 {
+	match token {
+		Token::Comment => 1,
+		Token::Keyword => 2,
+		Token::Function => 3,
+		Token::Variable => 4,
+		Token::String => 5,
+		Token::Number => 6,
+		Token::Type => 7,
+		Token::Operator => 8,
+		Token::Punctuation => 9,
+		Token::Inserted => 10,
+		Token::Deleted => 11,
+		Token::DocComment => 12,
+		Token::Macro => 13,
+		Token::Property => 14,
+		Token::Escape => 15,
+		Token::Constant => 16,
+		Token::Tag => 17,
+		Token::Heading => 18,
+		Token::Link => 19,
+	}
+}
+
+/// Custom properties of the inks, by slot.
+const INK_VARS: [&str; ink::COUNT] = [
+	"--ed-fg",
+	"--tk-comment",
+	"--tk-keyword",
+	"--tk-function",
+	"--tk-variable",
+	"--tk-string",
+	"--tk-number",
+	"--tk-type",
+	"--tk-operator",
+	"--tk-punct",
+	"--tk-inserted",
+	"--tk-deleted",
+	"--tk-doc",
+	"--tk-macro",
+	"--tk-property",
+	"--tk-escape",
+	"--tk-constant",
+	"--tk-tag",
+	"--tk-heading",
+	"--tk-link",
+	"--ed-dim",
+	"--ed-num",
+	"--ed-num-cur",
+	"--ed-bad",
+	"--ed-ghost",
+];
+
+/// Fill slots.
+mod fill {
+	/// The current line.
+	pub const LINE: usize = 0;
+	/// Selections.
+	pub const SEL: usize = 1;
+	/// Find marks.
+	pub const MARK: usize = 2;
+	/// The current find match.
+	pub const HIT: usize = 3;
+	/// Bracket boxes.
+	pub const BRACKET: usize = 4;
+	/// Indent guides.
+	pub const GUIDE: usize = 5;
+	/// The goto flash.
+	pub const FLASH: usize = 6;
+	/// Carets.
+	pub const CARET: usize = 7;
+	/// The copy flash over selections.
+	pub const COPIED: usize = 8;
+	/// Git: added lines.
+	pub const GIT_ADD: usize = 9;
+	/// Git: modified lines.
+	pub const GIT_MOD: usize = 10;
+	/// Git: deleted lines.
+	pub const GIT_DEL: usize = 11;
+	/// Inline diff: an added line's tint.
+	pub const TINT_ADD: usize = 12;
+	/// Inline diff: a modified line's tint.
+	pub const TINT_MOD: usize = 13;
+	/// Inline diff: a deleted line's tint.
+	pub const TINT_DEL: usize = 14;
+	/// Inline diff: changed words of a modified line.
+	pub const WORD_MOD: usize = 15;
+	/// Inline diff: changed words of a deleted line.
+	pub const WORD_DEL: usize = 16;
+	/// Diagnostics: error squiggles (then warning, info: by severity code).
+	pub const DIAG: usize = 17;
+	/// The ⌘-hovered link's underline.
+	pub const LINK: usize = 20;
+	/// The drop caret of dragged text.
+	pub const DROP: usize = 21;
+	/// Fold chevrons and the placeholder's dots.
+	pub const FOLD: usize = 22;
+	/// The fold placeholder chip.
+	pub const FOLD_BG: usize = 23;
+	/// The selection's other occurrences.
+	pub const OCCUR: usize = 24;
+	/// Number of fill slots.
+	pub const COUNT: usize = 25;
+}
+
+/// Custom properties of the fills, by slot.
+const FILL_VARS: [&str; fill::COUNT] = [
+	"--ed-line",
+	"--ed-sel",
+	"--ed-mark",
+	"--ed-hit",
+	"--ed-bracket",
+	"--ed-guide",
+	"--ed-flash",
+	"--ed-caret",
+	"--ed-copied",
+	"--ed-git-add",
+	"--ed-git-mod",
+	"--ed-git-del",
+	"--ed-git-add-bg",
+	"--ed-git-mod-bg",
+	"--ed-git-del-bg",
+	"--ed-git-mod-word",
+	"--ed-git-del-word",
+	"--ed-diag-error",
+	"--ed-diag-warn",
+	"--ed-diag-info",
+	"--ed-link",
+	"--ed-drop",
+	"--ed-fold",
+	"--ed-fold-bg",
+	"--ed-occur",
+];
+
+/// Git marker: added lines.
+pub const GIT_ADD: u8 = 1;
+/// Git marker: modified lines.
+pub const GIT_MOD: u8 = 2;
+/// Git marker: lines deleted above the row.
+pub const GIT_DEL: u8 = 3;
+/// Git marker: a deleted line shown inline (a phantom row).
+pub const GIT_PHANTOM: u8 = 4;
+/// Inline diff tint: an added line.
+pub const TINT_ADD: u8 = 1;
+/// Inline diff tint: a modified line.
+pub const TINT_MOD: u8 = 2;
+/// Inline diff tint: a deleted line (a phantom row).
+pub const TINT_DEL: u8 = 3;
+/// Width of the git lane (px).
+pub const GIT_LANE: f32 = 3.0;
+/// Fold lane: a foldable line's ▾ (shown while the pointer is over the
+/// gutter).
+pub const FOLD_OPEN: u8 = 1;
+/// Fold lane: a folded line's ▸.
+pub const FOLD_SHUT: u8 = 2;
+/// Cells between a folded line's end and its placeholder chip.
+pub const CHIP_GAP: f32 = 0.5;
+/// Width of the placeholder chip (cells).
+pub const CHIP_COLS: f32 = 2.0;
+/// Display columns from a folded line's end to the closer text after its
+/// chip: the chip's gap, the chip, and a gap again.
+pub const CLOSER_COL: u32 = 3;
+/// Corner radius of find marks (px).
+const MARK_RADIUS: f32 = 2.0;
+/// How long the goto flash lasts (ms).
+pub const FLASH_MS: f64 = 600.0;
+/// How long the copy flash lasts (ms).
+pub const COPIED_MS: f64 = 950.0;
+/// Space before the line numbers, at the block's edge (cells).
+pub const GUTTER_LEAD: u32 = 2;
+/// Space between the line numbers and the text (cells): half a cell of air,
+/// the git lane, the fold lane (one cell), a cell before the text.
+pub const GUTTER_PAD: u32 = 3;
+/// Fewest digit cells the numbers column takes, so short files keep a
+/// stable column and the text does not shift at line 10 or 100.
+pub const GUTTER_MIN_DIGITS: u32 = 3;
+
+/// The gutter's width in cells for a document of `lines` lines: the lead,
+/// the numbers column sized to the digit count, the marker gap.
+pub const fn gutter_cols(lines: usize) -> u32 {
+	let mut digits = 1;
+	let mut n = if lines == 0 { 1 } else { lines };
+	while n >= 10 {
+		n /= 10;
+		digits += 1;
+	}
+	let digits = if digits < GUTTER_MIN_DIGITS {
+		GUTTER_MIN_DIGITS
+	} else {
+		digits
+	};
+	GUTTER_LEAD + digits + GUTTER_PAD
+}
+
+/// The git lane's left edge from the gutter's left edge (px), for a gutter
+/// of `gutter` cells of width `cell`: half a cell right of the numbers (a
+/// view without a gutter has none: 0 cells).
+pub fn git_lane_x(gutter: u32, cell: f32) -> f32 {
+	gutter.saturating_sub(GUTTER_PAD) as f32 * cell + (cell * 0.5).round()
+}
+
+/// The fold lane's left edge from the gutter's left edge (px): the cell
+/// after the numbers' half cell of air and the git lane, one cell wide.
+pub fn fold_lane_x(gutter: u32, cell: f32) -> f32 {
+	gutter.saturating_sub(GUTTER_PAD - 1) as f32 * cell
+}
+
+/// A placed glyph of a row.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+	/// Atlas key.
+	key: u64,
+	/// Integer device-pixel pen from the row origin's device pixel.
+	pen: f32,
+	/// Offset from the baseline.
+	y:   f32,
+	/// Ink slot.
+	ink: u8,
+}
+
+/// One visible (or overscanned) row: its text and what the view computed
+/// for it; the painter places its glyphs.
+#[derive(Debug, Default)]
+pub struct Row {
+	/// Document line.
+	pub line:         usize,
+	/// Row within the line (wrap).
+	pub sub:          u32,
+	/// First byte of `text` in the line.
+	pub byte0:        usize,
+	/// Logical column of `byte0` (tab stops count from the line's start).
+	pub col0:         u32,
+	/// Display column `text` starts at (continuation indent, or the
+	/// window's start for long lines).
+	pub x0:           u32,
+	/// The row's text (a window of it for long lines), IME composition
+	/// spliced in.
+	pub text:         String,
+	/// Token spans `(ink, start, end)` in `text`, in order.
+	pub spans:        SmallVec<[(u8, u32, u32); 16]>,
+	/// Bytes of `text` from which the line's trailing whitespace starts.
+	pub trailing:     u32,
+	/// An IME composition in `text`: its byte range (underlined).
+	pub preedit:      Option<(u32, u32)>,
+	/// U+FFFD in `text` marks invalid bytes (underlined).
+	pub lossy:        bool,
+	/// Indent guide levels to draw.
+	pub guides:       u16,
+	/// The text is a window of a long line around the horizontal scroll
+	/// (refilled when the scroll leaves it).
+	pub window:       bool,
+	/// Git marker: 0 none, [`GIT_ADD`], [`GIT_MOD`], [`GIT_DEL`] (lines
+	/// were deleted above this row) or [`GIT_PHANTOM`].
+	pub git:          u8,
+	/// A phantom row: deleted line `k` shown above `line` (an inline diff),
+	/// not part of the text; `None`: the line's text.
+	pub ghost:        Option<u32>,
+	/// Fold lane: 0 none, [`FOLD_OPEN`] or [`FOLD_SHUT`] (a line's first
+	/// row).
+	pub fold:         u8,
+	/// The fold placeholder chip after a folded line's end: the display
+	/// column of the end (the line's last row).
+	pub chip:         Option<u32>,
+	/// A bracket fold's closer line, trimmed, painted after the chip (from
+	/// [`CLOSER_COL`] past the end); empty for none.
+	pub closer:       String,
+	/// Token spans `(ink, start, end)` in `closer`, in order.
+	pub closer_spans: SmallVec<[(u8, u32, u32); 4]>,
+	/// Inline diff tint: 0 none, [`TINT_ADD`], [`TINT_MOD`], [`TINT_DEL`].
+	pub tint:         u8,
+	/// Changed words (inline diff): display-column ranges.
+	pub words:        SmallVec<[(u32, u32); 2]>,
+	/// Selected display-column ranges; `true`: runs past the line's end.
+	pub sel:          SmallVec<[(u32, u32, bool); 2]>,
+	/// Find marks: display-column ranges; `true`: the current match.
+	pub marks:        SmallVec<[(u32, u32, bool); 4]>,
+	/// The selection's other occurrences: display-column ranges.
+	pub occur:        SmallVec<[(u32, u32); 2]>,
+	/// Diagnostic squiggles: display-column ranges and the severity code
+	/// ([`super::Severity`]).
+	pub diags:        SmallVec<[(u32, u32, u8); 1]>,
+	/// Whether the text changed since the glyphs were placed.
+	pub dirty:        bool,
+	/// Placed glyphs.
+	glyphs:           Vec<Placed>,
+	/// What the glyphs were placed for: (scale, origin phase, epoch, pen
+	/// snapping).
+	placed:           Option<(u32, u32, u64, TextSnap)>,
+}
+
+/// Text bytes a new row reserves: rows are pooled and refilled with
+/// whichever line scrolls in, so each would otherwise grow (allocate) the
+/// first few times a longer line lands in it, well into steady scrolling.
+const ROW_TEXT: usize = 256;
+/// Token spans a new row reserves (see [`ROW_TEXT`]).
+const ROW_SPANS: usize = 64;
+
+impl Row {
+	/// An empty row sized for typical code lines (see [`ROW_TEXT`]); unlike
+	/// `Row::default()`, refilling it rarely allocates.
+	pub fn sized() -> Self {
+		let mut spans = SmallVec::new();
+		spans.reserve_exact(ROW_SPANS);
+		Self { text: String::with_capacity(ROW_TEXT), spans, ..Self::default() }
+	}
+
+	/// Resets the row for new content, keeping its buffers' capacity.
+	pub fn clear(&mut self) {
+		self.text.clear();
+		self.spans.clear();
+		self.sel.clear();
+		self.marks.clear();
+		self.occur.clear();
+		self.diags.clear();
+		self.preedit = None;
+		self.lossy = false;
+		self.trailing = 0;
+		self.guides = 0;
+		self.window = false;
+		self.git = 0;
+		self.ghost = None;
+		self.fold = 0;
+		self.chip = None;
+		self.closer.clear();
+		self.closer_spans.clear();
+		self.tint = 0;
+		self.words.clear();
+		self.dirty = true;
+		self.placed = None;
+	}
+}
+
+/// The ink of byte `at` of a text with token spans `spans` (in order),
+/// advancing `span` through them.
+fn ink_in(spans: &[(u8, u32, u32)], at: u32, span: &mut usize) -> u8 {
+	while let Some(&(_, _, end)) = spans.get(*span) {
+		if end > at {
+			break;
+		}
+		*span += 1;
+	}
+	match spans.get(*span) {
+		Some(&(ink, start, _)) if start <= at => ink,
+		_ => ink::FG,
+	}
+}
+
+/// A caret: visual row and display column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caret {
+	/// Visual row.
+	pub row: u64,
+	/// Display column.
+	pub col: u32,
+}
+
+/// What the painter draws, shared between the view (which updates it) and
+/// its painter.
+#[derive(Default)]
+pub struct Frame {
+	/// The cell; nothing paints before it is measured.
+	pub metrics:       Option<Metrics>,
+	/// Rows in visual order, starting at visual row `first`.
+	pub rows:          Vec<Row>,
+	/// Visual row of `rows[0]`.
+	pub first:         u64,
+	/// y of visual row `first` from the content box's top (px; negative
+	/// when it is above the viewport).
+	pub top:           f64,
+	/// Horizontal scroll (px, on device pixels).
+	pub scroll_x:      f32,
+	/// Tab stops every this many cells.
+	pub tab:           u32,
+	/// Gutter width in cells (0: no gutter; see [`gutter_cols`]): the
+	/// numbers end [`GUTTER_PAD`] cells before the text.
+	pub gutter:        u32,
+	/// Added to every line number (0: document line `n` shows `n + 1`; an
+	/// inline view numbering its lines from a host's first number).
+	pub number_offset: isize,
+	/// Document lines showing a caret (numbers in the current ink).
+	pub current:       SmallVec<[usize; 4]>,
+	/// Visual rows filled as the current line (focused, nothing selected).
+	pub lines:         SmallVec<[u64; 4]>,
+	/// Carets; the first is the primary.
+	pub carets:        Vec<Caret>,
+	/// The carets' shape (`None`: the editor's bar).
+	pub shape:         Option<CaretShape>,
+	/// How far the blink has hidden the carets (0 shown, 1 hidden; between
+	/// while a smooth blink fades).
+	pub blink:         f32,
+	/// The primary caret mid-glide: the caret it glides to and the box it
+	/// shows now, in text px from the top of visual row `fx_row` (x from
+	/// column 0, before horizontal scroll).
+	pub glide:         Option<(Caret, gfx::Rect)>,
+	/// The primary caret's trails and pulses this frame, in the same px.
+	pub fx:            Vec<caret::Shape>,
+	/// The visual row `glide` and `fx` count y from.
+	pub fx_row:        u64,
+	/// The view has keyboard focus in a focused window (else carets are
+	/// hollow and no line is current).
+	pub focused:       bool,
+	/// Bracket boxes: (visual row, display column, columns).
+	pub brackets:      SmallVec<[(u64, u32, u32); 2]>,
+	/// The link under the pointer with ⌘ held, underlined: (visual row,
+	/// display column, end column) per row it spans.
+	pub link:          SmallVec<[(u64, u32, u32); 2]>,
+	/// Where dragged text would drop (a steady bar in `--ed-drop`).
+	pub drop:          Option<Caret>,
+	/// Cells per indent level (indent guides).
+	pub unit:          u32,
+	/// The goto flash: document line and start time (ms).
+	pub flash:         Option<(usize, f64)>,
+	/// The copy flash's end time (ms).
+	pub copied:        f64,
+	/// The find marks fade out until this time (ms; 0: not fading).
+	pub marks_fade:    f64,
+	/// Bumped when every row must re-place its glyphs (font, theme).
+	pub epoch:         u64,
+	/// Paint-side caches.
+	cache:             Cache,
+}
+
+impl Frame {
+	/// Forgets every placed glyph and cached cluster (new font or size).
+	pub fn invalidate(&mut self) {
+		self.epoch += 1;
+		self.cache.clusters.clear();
+		self.cache.style = None;
+	}
+
+	/// The index in `rows` of visual row `row`.
+	pub fn index(&self, row: u64) -> Option<usize> {
+		let i = row.checked_sub(self.first)? as usize;
+		(i < self.rows.len()).then_some(i)
+	}
+}
+
+/// Clusters laid out once at the current font.
+struct ClusterCache {
+	/// Laid-out clusters.
+	arena: Vec<SmallVec<[GlyphRun; 1]>>,
+	/// ASCII clusters: arena index + 1 (0: not yet laid out).
+	ascii: [u32; 128],
+	/// Other clusters by text.
+	other: FxHashMap<Box<str>, u32>,
+}
+
+impl Default for ClusterCache {
+	fn default() -> Self {
+		Self { arena: Vec::new(), ascii: [0; 128], other: FxHashMap::default() }
+	}
+}
+
+impl ClusterCache {
+	/// Forgets everything.
+	fn clear(&mut self) {
+		self.arena.clear();
+		self.ascii = [0; 128];
+		self.other.clear();
+	}
+
+	/// The arena index of `cluster` laid out in `style`.
+	fn get(&mut self, fonts: &mut text::FontSystem, style: &TextStyle, cluster: &str) -> usize {
+		let bytes = cluster.as_bytes();
+		if bytes.len() == 1 && bytes[0] < 0x80 {
+			let slot = self.ascii[bytes[0] as usize];
+			if slot > 0 {
+				return slot as usize - 1;
+			}
+			let i = self.lay_out(fonts, style, cluster);
+			self.ascii[bytes[0] as usize] = i as u32 + 1;
+			return i;
+		}
+		if let Some(&i) = self.other.get(cluster) {
+			return i as usize;
+		}
+		let i = self.lay_out(fonts, style, cluster);
+		self.other.insert(cluster.into(), i as u32);
+		i
+	}
+
+	/// Lays `cluster` out and stores its glyph runs.
+	fn lay_out(&mut self, fonts: &mut text::FontSystem, style: &TextStyle, cluster: &str) -> usize {
+		let item = InlineItem::Text { text: cluster.to_owned(), style: style.clone(), span: 0 };
+		let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
+		let laid = text::layout(fonts, &[item], None, &para);
+		let runs = laid
+			.lines
+			.into_iter()
+			.next()
+			.map_or_default(|line| line.runs.into_iter().collect());
+		self.arena.push(runs);
+		self.arena.len() - 1
+	}
+}
+
+/// Colors read from custom properties, re-parsed when they change.
+#[derive(Default)]
+struct Inks {
+	/// The properties, ink slots then fill slots.
+	vars:  Vec<VarColor>,
+	/// Text colors by ink slot.
+	ink:   [Rgba; ink::COUNT],
+	/// Glyph masks by ink slot.
+	masks: [GlyphMask; ink::COUNT],
+	/// Fill colors by fill slot.
+	fill:  [Rgba; fill::COUNT],
+}
+
+impl Inks {
+	/// Brings the colors up to date with `style`; true when any changed.
+	fn update(&mut self, style: &ComputedStyle) -> bool {
+		let names = INK_VARS.iter().chain(FILL_VARS.iter());
+		if self.vars.len() != INK_VARS.len() + FILL_VARS.len() {
+			self.vars = vec![VarColor::default(); INK_VARS.len() + FILL_VARS.len()];
+		}
+		let mut changed = false;
+		for (i, name) in names.enumerate() {
+			changed |= self.vars[i].sync(style, name);
+		}
+		if changed {
+			// Tokens without their property fall back to the plain ink.
+			self.ink[0] = self.vars[0].get(Rgba::new(0.5, 0.5, 0.5, 1.0));
+			for i in 1..ink::COUNT {
+				self.ink[i] = self.vars[i].get(self.ink[0]);
+			}
+			for i in 0..fill::COUNT {
+				self.fill[i] = self.vars[ink::COUNT + i].get(Rgba::new(0.0, 0.0, 0.0, 0.0));
+			}
+			let smoothing = font_smoothing(style);
+			for i in 0..ink::COUNT {
+				self.masks[i] = GlyphMask::new(smoothing, self.ink[i].to_rgba8().rgb());
+			}
+		}
+		changed
+	}
+}
+
+/// Paint-side caches of a frame.
+#[derive(Default)]
+struct Cache {
+	/// Laid-out clusters.
+	clusters: ClusterCache,
+	/// Colors.
+	inks:     Inks,
+	/// The base text style and the `font-family` value it was built from.
+	style:    Option<(TextStyle, Value, f32)>,
+	/// The baseline within a row.
+	baseline: f32,
+	/// A paragraph to call `glyph_key` on.
+	para:     Paragraph,
+	/// Glyphs to emit, by ink slot.
+	buckets:  [Vec<gfx::GlyphInstance>; ink::COUNT],
+}
+
+/// A painter drawing `frame`.
+pub fn painter(frame: Rc<RefCell<Frame>>) -> Painter {
+	Rc::new(move |cx: &mut PaintCx<'_>| paint(&mut frame.borrow_mut(), cx))
+}
+
+/// Brings the base text style up to date (font family or size changed):
+/// true when it changed.
+fn update_style(cache: &mut Cache, cx: &mut PaintCx<'_>, m: Metrics) -> bool {
+	let family = cx.style.get(Property::FontFamily);
+	if let Some((_, f, size)) = &cache.style
+		&& f == family
+		&& *size == m.font
+	{
+		return false;
+	}
+	let mut style = text_style(cx.style);
+	style.size = m.font;
+	style.line_height = LineHeight::Px(m.h);
+	style.letter_spacing = 0.0;
+	style.weight = 400.0;
+	style.italic = false;
+	let probe = InlineItem::Text { text: "0".to_owned(), style: style.clone(), span: 0 };
+	let para = ParagraphStyle { white_space: WhiteSpace::Pre, ..ParagraphStyle::default() };
+	cache.baseline = text::layout(cx.fonts, &[probe], None, &para)
+		.lines
+		.first()
+		.map_or(m.h * 0.75, |l| l.baseline);
+	cache.style = Some((style, family.clone(), m.font));
+	cache.clusters.clear();
+	true
+}
+
+/// Paints `frame` into the content box of `cx`.
+fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
+	let Some(m) = frame.metrics else {
+		return;
+	};
+	let _span = tracing::trace_span!("code_paint", rows = frame.rows.len()).entered();
+	if update_style(&mut frame.cache, cx, m) | frame.cache.inks.update(cx.style) {
+		frame.epoch += 1;
+	}
+	let scale = cx.scale;
+	let snap = |v: f32| (v * scale).round() / scale;
+	let snapping = text_snap(cx.style);
+	let content = cx.content;
+	let text_x = frame.gutter as f32 * m.w;
+	let clip =
+		gfx::Rect::new(content.x + text_x, content.y, (content.w - text_x).max(0.0), content.h);
+	// The row origin in device px: its integer part moves glyphs, its
+	// fraction selects their sub-pixel bins (part of the placement key).
+	let origin_dev = (content.x + text_x - frame.scroll_x) * scale;
+	let origin_floor = origin_dev.floor();
+	let phase = ((origin_dev - origin_floor) * 64.0).round() as u32;
+	let origin_x = content.x + text_x - frame.scroll_x;
+	let now = cx.now;
+	let marks_a = if frame.marks_fade > 0.0 {
+		((frame.marks_fade - now) / crate::find::FADE_MS).clamp(0.0, 1.0) as f32
+	} else {
+		1.0
+	};
+	let number_offset = frame.number_offset;
+	let Frame {
+		rows,
+		first,
+		top,
+		tab,
+		gutter,
+		current,
+		lines,
+		carets,
+		shape,
+		blink,
+		glide,
+		fx,
+		fx_row,
+		focused,
+		brackets,
+		link,
+		drop,
+		unit,
+		flash,
+		copied,
+		epoch,
+		cache,
+		..
+	} = frame;
+	let (first, top, tab) = (*first, *top, *tab);
+	let inks = &cache.inks;
+	let row_top = |row: u64| -> Option<f32> {
+		let dy = (row as f64 - first as f64).mul_add(f64::from(m.h), top);
+		(dy > -f64::from(m.h) && dy < f64::from(content.h)).then(|| snap(content.y + dy as f32))
+	};
+	let x_of = |col: u32| origin_x + col as f32 * m.w;
+	cx.scene.push_clip(clip, gfx::Radii::ZERO);
+	// Current lines, the goto flash, marks, selections, brackets, guides.
+	let solid = |i: usize| gfx::Paint::Solid(inks.fill[i]);
+	// Inline diff tints under everything, across the text's width.
+	for (i, row) in rows.iter().enumerate() {
+		let slot = match row.tint {
+			TINT_ADD => fill::TINT_ADD,
+			TINT_MOD => fill::TINT_MOD,
+			TINT_DEL => fill::TINT_DEL,
+			_ => continue,
+		};
+		if let Some(y) = row_top(first + i as u64) {
+			cx.scene
+				.fill(gfx::Rect::new(clip.x, y, clip.w, m.h), gfx::Radii::ZERO, &solid(slot));
+		}
+	}
+	if *focused {
+		for &row in lines.iter() {
+			if let Some(y) = row_top(row) {
+				cx.scene.fill(
+					gfx::Rect::new(clip.x, y, clip.w, m.h),
+					gfx::Radii::ZERO,
+					&solid(fill::LINE),
+				);
+			}
+		}
+	}
+	let flash_a =
+		flash.map(|(line, start)| (line, 1.0 - ((now - start) / FLASH_MS).clamp(0.0, 1.0)));
+	let copied_a = if *copied > now {
+		((*copied - now) / COPIED_MS).clamp(0.0, 1.0)
+	} else {
+		0.0
+	};
+	for (i, row) in rows.iter().enumerate() {
+		let Some(y) = row_top(first + i as u64) else {
+			continue;
+		};
+		if let Some((line, a)) = flash_a
+			&& line == row.line
+			&& row.ghost.is_none()
+			&& a > 0.0
+		{
+			let c = inks.fill[fill::FLASH];
+			cx.scene.fill(
+				gfx::Rect::new(clip.x, y, clip.w, m.h),
+				gfx::Radii::ZERO,
+				&gfx::Paint::Solid(c.with_alpha(c.a() * a as f32)),
+			);
+		}
+		for level in 1..=row.guides {
+			let x = snap(x_of(u32::from(level - 1) * *unit));
+			if x > clip.x {
+				cx.scene.fill(
+					gfx::Rect::new(x, y, 1.0 / scale.max(1.0), m.h),
+					gfx::Radii::ZERO,
+					&solid(fill::GUIDE),
+				);
+			}
+		}
+		let word = if row.ghost.is_some() {
+			fill::WORD_DEL
+		} else {
+			fill::WORD_MOD
+		};
+		let words = row.words.iter().map(|&(a, b)| (a, b, word));
+		let occur = row.occur.iter().map(|&(a, b)| (a, b, fill::OCCUR));
+		for (a, b, slot) in words.chain(occur) {
+			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
+			cx.scene
+				.fill(rect, gfx::Radii::all(MARK_RADIUS), &solid(slot));
+		}
+		for &(a, b, current) in &row.marks {
+			let rect = gfx::Rect::new(snap(x_of(a)), y, snap(x_of(b)) - snap(x_of(a)), m.h);
+			let slot = if current { fill::HIT } else { fill::MARK };
+			let c = inks.fill[slot];
+			cx.scene.fill(
+				rect,
+				gfx::Radii::all(MARK_RADIUS),
+				&gfx::Paint::Solid(c.with_alpha(c.a() * marks_a)),
+			);
+		}
+		for &(a, b, eol) in &row.sel {
+			let right = if eol {
+				snap(x_of(b) + m.w * 0.5)
+			} else {
+				snap(x_of(b))
+			};
+			let rect = gfx::Rect::new(snap(x_of(a)), y, right - snap(x_of(a)), m.h);
+			cx.scene.fill(rect, gfx::Radii::ZERO, &solid(fill::SEL));
+			if copied_a > 0.0 {
+				let c = inks.fill[fill::COPIED];
+				cx.scene.fill(
+					rect,
+					gfx::Radii::ZERO,
+					&gfx::Paint::Solid(c.with_alpha(c.a() * copied_a as f32)),
+				);
+			}
+		}
+	}
+	for &(row, col, cols) in brackets.iter() {
+		if let Some(y) = row_top(row) {
+			let rect = gfx::Rect::new(snap(x_of(col)), y, snap(cols as f32 * m.w), m.h);
+			let t = 1.0 / scale.max(1.0);
+			let paint = solid(fill::BRACKET);
+			cx.scene
+				.fill(gfx::Rect::new(rect.x, rect.y, rect.w, t), gfx::Radii::ZERO, &paint);
+			cx.scene.fill(
+				gfx::Rect::new(rect.x, rect.y + rect.h - t, rect.w, t),
+				gfx::Radii::ZERO,
+				&paint,
+			);
+			cx.scene
+				.fill(gfx::Rect::new(rect.x, rect.y, t, rect.h), gfx::Radii::ZERO, &paint);
+			cx.scene.fill(
+				gfx::Rect::new(rect.x + rect.w - t, rect.y, t, rect.h),
+				gfx::Radii::ZERO,
+				&paint,
+			);
+		}
+	}
+	// Fold placeholders: a chip of three dots after a folded line's end.
+	for (i, row) in rows.iter().enumerate() {
+		let (Some(col), Some(y)) = (row.chip, row_top(first + i as u64)) else {
+			continue;
+		};
+		let x = snap(x_of(col) + CHIP_GAP * m.w);
+		let w = snap(CHIP_COLS * m.w);
+		let inset = (m.h * 0.18).round().max(2.0);
+		let chip = gfx::Rect::new(x, y + inset, w, m.h - 2.0 * inset);
+		cx.scene
+			.fill(chip, gfx::Radii::all((chip.h * 0.35).min(4.0)), &solid(fill::FOLD_BG));
+		let r = (m.h * 0.07).clamp(1.0, 1.6);
+		let mid = chip.y + chip.h * 0.5;
+		for k in 1..=3 {
+			let dx = chip.x + chip.w * k as f32 / 4.0;
+			cx.scene.fill(
+				gfx::Rect::new(dx - r, mid - r, 2.0 * r, 2.0 * r),
+				gfx::Radii::all(r),
+				&solid(fill::FOLD),
+			);
+		}
+	}
+	// Glyphs, bucketed by ink.
+	let Some((style, ..)) = &cache.style else {
+		cx.scene.pop_clip();
+		return;
+	};
+	let key = (scale.to_bits(), phase, *epoch, snapping);
+	for bucket in &mut cache.buckets {
+		bucket.clear();
+	}
+	let baseline = cache.baseline;
+	for (i, row) in rows.iter_mut().enumerate() {
+		let Some(y) = row_top(first + i as u64) else {
+			continue;
+		};
+		if row.dirty || row.placed != Some(key) {
+			place(
+				row,
+				m,
+				tab,
+				scale,
+				origin_dev - origin_floor,
+				style,
+				&mut cache.clusters,
+				&cache.inks.masks,
+				snapping,
+				&cache.para,
+				cx.fonts,
+			);
+			row.placed = Some(key);
+			row.dirty = false;
+		}
+		let base = snap(y + baseline);
+		for g in &row.glyphs {
+			cache.buckets[g.ink as usize].push(gfx::GlyphInstance {
+				key: gfx::GlyphKey(g.key),
+				x:   (origin_floor + g.pen) / scale,
+				y:   snap(base + g.y),
+			});
+		}
+		let pen = Pen {
+			style,
+			para: &cache.para,
+			masks: &cache.inks.masks,
+			snap: snapping,
+			scale,
+			origin: (origin_floor, origin_dev - origin_floor),
+			cell: m.w,
+			base,
+		};
+		// Selected trailing whitespace shows as `·` and `→`.
+		if !row.sel.is_empty() && (row.trailing as usize) < row.text.len() {
+			let mut col = row.col0;
+			for (at, cluster) in Clusters::from(&row.text, 0) {
+				let w = advance(cluster, col, tab);
+				let dcol = col - row.col0 + row.x0;
+				if at >= row.trailing as usize && row.sel.iter().any(|&(a, b, _)| dcol >= a && dcol < b)
+				{
+					let mark = if cluster == "\t" { "→" } else { "·" };
+					stamp(&pen, &mut cache.clusters, &mut cache.buckets, cx.fonts, mark, ink::DIM, dcol);
+				}
+				col += w;
+			}
+		}
+		// A bracket fold's closer after its chip, in its tokens' inks.
+		if let Some(end) = row.chip {
+			let (mut col, mut span) = (0, 0);
+			for (at, cluster) in Clusters::from(&row.closer, 0) {
+				let w = advance(cluster, col, tab);
+				if !is_blank(cluster) {
+					let ink = ink_in(&row.closer_spans, at as u32, &mut span);
+					let dcol = end + CLOSER_COL + col;
+					stamp(&pen, &mut cache.clusters, &mut cache.buckets, cx.fonts, cluster, ink, dcol);
+				}
+				col += w;
+			}
+		}
+	}
+	for (i, bucket) in cache.buckets.iter().enumerate() {
+		if !bucket.is_empty() {
+			cx.scene.glyphs(bucket, &gfx::Paint::Solid(inks.ink[i]));
+		}
+	}
+	// Underlines: invalid bytes and the IME composition.
+	let t = (1.0 / scale).max(1.0);
+	for (i, row) in rows.iter().enumerate() {
+		let Some(y) = row_top(first + i as u64) else {
+			continue;
+		};
+		let uy = snap(y + baseline + 2.0);
+		if row.lossy || row.preedit.is_some() {
+			let mut col = row.col0;
+			for (at, cluster) in Clusters::from(&row.text, 0) {
+				let w = advance(cluster, col, tab);
+				let dcol = col - row.col0 + row.x0;
+				let in_pre = row
+					.preedit
+					.is_some_and(|(a, b)| at as u32 >= a && (at as u32) < b);
+				let bad = row.lossy && cluster == "\u{fffd}";
+				if in_pre || bad {
+					let color = if bad {
+						inks.ink[ink::BAD as usize]
+					} else {
+						inks.ink[ink::FG as usize]
+					};
+					cx.scene.fill(
+						gfx::Rect::new(x_of(dcol), uy, w as f32 * m.w, t),
+						gfx::Radii::ZERO,
+						&gfx::Paint::Solid(color),
+					);
+				}
+				col += w;
+			}
+		}
+	}
+	// The ⌘-hovered link.
+	for &(row, a, b) in link.iter() {
+		if let Some(y) = row_top(row) {
+			let x = snap(x_of(a));
+			cx.scene.fill(
+				gfx::Rect::new(x, snap(y + baseline + 2.0), snap(x_of(b)) - x, t),
+				gfx::Radii::ZERO,
+				&solid(fill::LINK),
+			);
+		}
+	}
+	// Diagnostic squiggles: a zigzag under the marked cells.
+	for (i, row) in rows.iter().enumerate() {
+		if row.diags.is_empty() {
+			continue;
+		}
+		let Some(y) = row_top(first + i as u64) else {
+			continue;
+		};
+		let base = y + m.h - 2.5;
+		for &(a, b, severity) in &row.diags {
+			let paint = solid(fill::DIAG + usize::from(severity.min(2)));
+			let (x0, x1) = (x_of(a), x_of(b));
+			let mut points: SmallVec<[[f32; 2]; 64]> = SmallVec::new();
+			let steps = ((x1 - x0) / 2.0).ceil().max(0.0) as usize;
+			for k in 0..steps {
+				let x = x0 + 2.0 * k as f32;
+				points.push([x, if k % 2 == 1 { base - 1.5 } else { base + 0.5 }]);
+			}
+			let up = steps % 2 == 1;
+			points.push([x1, if up { base - 1.5 } else { base + 0.5 }]);
+			cx.scene.stroke(&points, 1.0, &paint, None, true);
+		}
+	}
+	// The primary caret's trails and pulses, then the carets over them.
+	let caret = inks.fill[fill::CARET];
+	// Where the glide's and effects' px start.
+	let fx_y = content.y + (*fx_row as f64 - first as f64).mul_add(f64::from(m.h), top) as f32;
+	if !fx.is_empty() {
+		caret::draw(cx.scene, fx, caret, [origin_x, fx_y]);
+	}
+	let fill_a = (1.0 - *blink) * crate::cursor::fill_alpha(*shape);
+	for (k, c) in carets.iter().enumerate() {
+		let gliding = glide.filter(|(to, _)| k == 0 && to == c);
+		let b = if let Some((_, at)) = gliding {
+			let at = at.translate(origin_x, fx_y);
+			gfx::Rect::new(snap(at.x), snap(at.y), at.w, at.h)
+		} else {
+			let Some(y) = row_top(c.row) else {
+				continue;
+			};
+			let b = crate::cursor::shaped(*shape, gfx::Rect::new(x_of(c.col), y, m.w, m.h));
+			gfx::Rect::new(snap(b.x), snap(b.y), b.w, b.h)
+		};
+		if *focused {
+			if fill_a > 0.0 {
+				let ink = if fill_a < 1.0 {
+					caret.with_alpha(caret.a() * fill_a)
+				} else {
+					caret
+				};
+				let radii = crate::cursor::radii(*shape, b);
+				cx.scene.fill(b, radii, &gfx::Paint::Solid(ink));
+			}
+		} else {
+			// Hollow: a hairline ring around the caret's box.
+			let ring = gfx::Paint::Solid(caret.with_alpha(caret.a() * 0.7));
+			let t = 1.0 / scale.max(1.0);
+			cx.scene
+				.fill(gfx::Rect::new(b.x - t, b.y, b.w + 2.0 * t, t), gfx::Radii::ZERO, &ring);
+			cx.scene.fill(
+				gfx::Rect::new(b.x - t, b.y + b.h - t, b.w + 2.0 * t, t),
+				gfx::Radii::ZERO,
+				&ring,
+			);
+			cx.scene
+				.fill(gfx::Rect::new(b.x - t, b.y, t, b.h), gfx::Radii::ZERO, &ring);
+			cx.scene
+				.fill(gfx::Rect::new(b.x + b.w, b.y, t, b.h), gfx::Radii::ZERO, &ring);
+		}
+	}
+	// The drop caret: steady, in its own ink, so it never reads as a caret.
+	if let Some(c) = drop
+		&& let Some(y) = row_top(c.row)
+	{
+		cx.scene.fill(
+			gfx::Rect::new(snap(x_of(c.col) - 1.0), y, 2.0, m.h),
+			gfx::Radii::all(1.0),
+			&solid(fill::DROP),
+		);
+	}
+	cx.scene.pop_clip();
+	if flash_a.is_some_and(|(_, a)| a > 0.0) || copied_a > 0.0 || marks_a < 1.0 {
+		cx.request_frame();
+	}
+	// The git lane in the gap right of the numbers.
+	if *gutter > GUTTER_PAD {
+		let x = snap(content.x + git_lane_x(*gutter, m.w));
+		for (i, row) in rows.iter().enumerate() {
+			if row.git == 0 {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			match row.git {
+				GIT_PHANTOM => {
+					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
+					cx.scene
+						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
+				},
+				GIT_DEL => {
+					// A wedge pointing into the text, on the row's top edge.
+					let c = gfx::Paint::Solid(cache.inks.fill[fill::GIT_DEL]);
+					let (w, h) = (GIT_LANE + 2.0, 6.0);
+					let r = [h * 0.5; 2];
+					let radii = gfx::Radii { tl: [0.0; 2], tr: r, br: r, bl: [0.0; 2] };
+					cx.scene
+						.fill(gfx::Rect::new(x, y - h * 0.5, w, h), radii, &c);
+				},
+				kind => {
+					let slot = if kind == GIT_ADD {
+						fill::GIT_ADD
+					} else {
+						fill::GIT_MOD
+					};
+					let c = gfx::Paint::Solid(cache.inks.fill[slot]);
+					cx.scene
+						.fill(gfx::Rect::new(x, y, GIT_LANE, m.h), gfx::Radii::ZERO, &c);
+				},
+			}
+		}
+	}
+	// Fold chevrons centered in the fold lane: ▸ folded, ▾ foldable.
+	if *gutter > GUTTER_PAD {
+		let ink = gfx::Paint::Solid(cache.inks.fill[fill::FOLD]);
+		let mid_x = snap(content.x + fold_lane_x(*gutter, m.w) + m.w * 0.5);
+		let s = (m.h * 0.15).clamp(2.0, 3.5);
+		for (i, row) in rows.iter().enumerate() {
+			if row.fold == 0 {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			let mid_y = y + m.h * 0.5;
+			let points = if row.fold == FOLD_SHUT {
+				[[mid_x - s * 0.5, mid_y - s], [mid_x + s * 0.5, mid_y], [mid_x - s * 0.5, mid_y + s]]
+			} else {
+				[[mid_x - s, mid_y - s * 0.5], [mid_x, mid_y + s * 0.5], [mid_x + s, mid_y - s * 0.5]]
+			};
+			cx.scene.stroke(&points, 1.3, &ink, None, true);
+		}
+	}
+	// The gutter: line numbers right-aligned after the lead, before the gap.
+	if *gutter > GUTTER_PAD {
+		for bucket in &mut cache.buckets[ink::NUM as usize..=ink::NUM_CUR as usize] {
+			bucket.clear();
+		}
+		let digits_end = content.x + (*gutter - GUTTER_PAD) as f32 * m.w;
+		for (i, row) in rows.iter().enumerate() {
+			if row.sub != 0 || row.ghost.is_some() {
+				continue;
+			}
+			let Some(y) = row_top(first + i as u64) else {
+				continue;
+			};
+			let slot = if current.contains(&row.line) {
+				ink::NUM_CUR
+			} else {
+				ink::NUM
+			};
+			let base = snap(y + baseline);
+			let mut n = (row.line as isize + 1 + number_offset).max(0) as usize;
+			let mut k = 0u32;
+			while n > 0 || k == 0 {
+				let d = (n % 10) as u8;
+				n /= 10;
+				k += 1;
+				let digit = [b'0' + d];
+				let digit = std::str::from_utf8(&digit).unwrap_or("0");
+				let idx = cache.clusters.get(cx.fonts, style, digit);
+				let cell_x = digits_end - k as f32 * m.w;
+				for run in &cache.clusters.arena[idx] {
+					let run_glyphs = cache.para.run_glyphs(
+						cx.fonts,
+						run,
+						cache.inks.masks[slot as usize],
+						snapping,
+						scale,
+					);
+					for g in &run.glyphs {
+						let dev = (cell_x + g.x) * scale;
+						let (key, pen) = run_glyphs.key(g, dev);
+						cache.buckets[slot as usize].push(gfx::GlyphInstance {
+							key: gfx::GlyphKey(key.0),
+							x:   pen / scale,
+							y:   snap(base + g.y),
+						});
+					}
+				}
+			}
+		}
+		for slot in [ink::NUM, ink::NUM_CUR] {
+			let bucket = &cache.buckets[slot as usize];
+			if !bucket.is_empty() {
+				cx.scene
+					.glyphs(bucket, &gfx::Paint::Solid(cache.inks.ink[slot as usize]));
+			}
+		}
+	}
+}
+
+/// Where and how [`stamp`] draws on a row.
+struct Pen<'a> {
+	/// The base text style.
+	style:  &'a TextStyle,
+	/// A paragraph to call `glyph_key` on.
+	para:   &'a Paragraph,
+	/// Glyph masks by ink slot.
+	masks:  &'a [GlyphMask; ink::COUNT],
+	/// Pen snapping.
+	snap:   TextSnap,
+	/// Device scale.
+	scale:  f32,
+	/// The row origin in device px: its integer part and its fraction.
+	origin: (f32, f32),
+	/// Cell width (px).
+	cell:   f32,
+	/// The row's baseline (px, snapped).
+	base:   f32,
+}
+
+/// Queues `cluster`'s glyphs in ink `ink` at display column `col` of
+/// `pen`'s row: what the row's placed glyphs don't hold (selected blanks'
+/// marks, a fold's closer).
+fn stamp(
+	pen: &Pen<'_>,
+	clusters: &mut ClusterCache,
+	buckets: &mut [Vec<gfx::GlyphInstance>; ink::COUNT],
+	fonts: &mut text::FontSystem,
+	cluster: &str,
+	ink: u8,
+	col: u32,
+) {
+	let idx = clusters.get(fonts, pen.style, cluster);
+	for run in &clusters.arena[idx] {
+		let run_glyphs =
+			pen.para
+				.run_glyphs(fonts, run, pen.masks[ink as usize], pen.snap, pen.scale);
+		for g in &run.glyphs {
+			let dx = (col as f32).mul_add(pen.cell, g.x) * pen.scale;
+			let (key, x) = run_glyphs.key(g, pen.origin.1 + dx);
+			buckets[ink as usize].push(gfx::GlyphInstance {
+				key: gfx::GlyphKey(key.0),
+				x:   (pen.origin.0 + x) / pen.scale,
+				y:   ((pen.base + g.y) * pen.scale).round() / pen.scale,
+			});
+		}
+	}
+}
+
+/// Places `row`'s glyphs on its cells (see the module docs).
+fn place(
+	row: &mut Row,
+	m: Metrics,
+	tab: u32,
+	scale: f32,
+	frac: f32,
+	style: &TextStyle,
+	clusters: &mut ClusterCache,
+	masks: &[GlyphMask; ink::COUNT],
+	snap: TextSnap,
+	para: &Paragraph,
+	fonts: &mut text::FontSystem,
+) {
+	let mut glyphs = std::mem::take(&mut row.glyphs);
+	glyphs.clear();
+	let mut col = row.col0;
+	let mut span = 0;
+	let mut picture = [0u8; char::MAX_LEN_UTF8];
+	for (at, cluster) in Clusters::from(&row.text, 0) {
+		let w = advance(cluster, col, tab);
+		let dcol = col - row.col0 + row.x0;
+		col += w;
+		if is_blank(cluster) {
+			continue;
+		}
+		let first = cluster.chars().next().unwrap_or(' ');
+		let (draw, ink) = match control_picture(first) {
+			Some(p) => (&*p.encode_utf8(&mut picture), ink::DIM),
+			None if row.ghost.is_some() => (cluster, ink::GHOST),
+			None => (cluster, ink_in(&row.spans, at as u32, &mut span)),
+		};
+		let idx = clusters.get(fonts, style, draw);
+		for run in &clusters.arena[idx] {
+			let run_glyphs = para.run_glyphs(fonts, run, masks[ink as usize], snap, scale);
+			for g in &run.glyphs {
+				let dev = frac + (dcol as f32).mul_add(m.w, g.x) * scale;
+				let (key, pen) = run_glyphs.key(g, dev);
+				glyphs.push(Placed { key: key.0, pen, y: g.y, ink });
+			}
+		}
+	}
+	row.glyphs = glyphs;
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn gutter_grows_only_past_the_minimum_digits() {
+		let fixed = GUTTER_LEAD + GUTTER_PAD;
+		assert_eq!(gutter_cols(0), fixed + GUTTER_MIN_DIGITS);
+		assert_eq!(gutter_cols(9), fixed + 3);
+		assert_eq!(gutter_cols(999), fixed + 3);
+		assert_eq!(gutter_cols(1000), fixed + 4);
+		assert_eq!(gutter_cols(99_999), fixed + 5);
+		assert_eq!(gutter_cols(100_000), fixed + 6);
+	}
+}

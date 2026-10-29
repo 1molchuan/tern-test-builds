@@ -25,33 +25,31 @@
 //! document's selected text replaces it, and a paste request (a code view's
 //! middle click, `click X Y middle`) pastes it at the focused caret.
 //!
-//! A document's [`System`](crate::System) requests are recorded, not
-//! performed (`system` shows them): every call succeeds, clipboard writes
-//! fill the headless clipboard, and dialogs stay pending until the scenario's
-//! `dialog` command answers them. `notification-click`, `global-shortcut`,
-//! `global-input`, `open-files`, `open-url`, `second-instance` and `power`
-//! deliver the system events a window would get, `share-finish` closes the
-//! share UI the document showed, and `permission` sets every document's
-//! permission answer. Registration calls and the login item only flip the
-//! recorded state (registration results arrive like a window's), sounds are
-//! only logged, and the app's
-//! [`Secrets`](crate::Secrets) are a fresh in-memory store per boot
-//! (`system` lists its account names under `secrets`). Like a window, a
-//! session splits `--open-url` / `--open-file` out of its arguments and
-//! delivers them as `OpenUrl` / `OpenFiles` when each scenario opens.
+//! After every frame's settle the session lends each document to the app's
+//! extensions with the headless clipboard
+//! ([`Extension::synced`](crate::Extension::synced); `stencil-system`
+//! records the document's system requests there). Like a window, a session
+//! splits `--open-url` / `--open-file` out of its arguments and hands them
+//! to the main document's extensions as `OpenUrl` / `OpenFiles` host events
+//! when each scenario opens
+//! ([`Extension::host_event`](crate::Extension::host_event)).
 //!
 //! With frame timing on ([`Session::set_perf`]), every frame the window would
 //! draw is also painted and rendered offscreen exactly like a window frame,
 //! and its phases are recorded ([`crate::perf`]).
 //!
-//! `devtools` opens the devtools ([`stencil_devtools`]) on the main document
-//! as the companion `devtools`: the session serves their agent after every
-//! frame's update of the main document and lets it see input to the main
-//! document first (picking swallows what it takes). Their clock runs,
-//! pauses and seeks the main document's timeline alone, and their media
+//! The session lends itself to the main document's extensions as their
+//! [`Driver`] ([`SessionDriver`]; `stencil-devtools`' `Devtools`, whose
+//! `devtools` opens the companion `devtools`): it serves them after every
+//! frame's update of the main document and lets them see input to the main
+//! document first (the devtools' picking swallows what it takes), and they
+//! run their own command words
+//! ([`Extension::command`](crate::Extension::command)). Their timeline
+//! runs, pauses and seeks the main document's alone, and their media
 //! emulation overrides the settings `appearance`, `reduce-motion`, … and
 //! `window-focus` give the main document until released, when the latest
-//! of those apply again.
+//! of those apply again. The documents they open ([`Driver::open`]) are
+//! companions that sit out while their extensions are served.
 
 use std::{
 	fs,
@@ -60,21 +58,22 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use stencil_devtools::{Clock, Inspector, Media, Target};
-use stencil_kit::TooltipLayer;
 use stencil_platform as platform;
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
+	Document, EventKind, HasUi, HostRequest, InputEvent, Modifiers, NodeId, Pointer,
+	PointerButton, Ui,
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
 
 use crate::{
-	App, ClipboardData, CommandError, MAIN, Menus, Mode, Pane, Settle, SystemEvent, WebCalls,
-	WebReport,
+	App, ClipboardData, CommandError, Driver, Emulation, Extensions, FrameTiming, GpuMemory, Lent,
+	MAIN, Menus, Mode, Opening, Pane, Settle, Synced, Timeline,
+	commands::{Commands, Owner},
 	control::{self, Control, PerfCmd},
-	devtools, dump,
+	dump,
+	grammar::tokenize,
 	menus::{no_menus_json, swallowed_release},
 	pane::{Caret, capture, release_images},
 	perf::{self, Perf},
@@ -82,10 +81,8 @@ use crate::{
 	scenario::{
 		self, ClickButton, ClickTarget, Command, Op, Record, ScenarioError, Step, World as _,
 	},
-	secrets::Secrets,
 	synth::{self, Script},
-	system::{self, no_system_json},
-	window::{SystemMedia, Timeline},
+	window::{DocClock, SystemMedia},
 };
 
 /// One display frame at 120 Hz, in ms.
@@ -137,7 +134,7 @@ fn ms_since(start: Instant) -> f64 {
 }
 
 /// Per-document driver state.
-struct Slot {
+struct Slot<A: 'static> {
 	/// `target` name.
 	name:        &'static str,
 	/// Its window's title: the accessibility tree's root name.
@@ -154,8 +151,10 @@ struct Slot {
 	pointer:     [f32; 2],
 	/// Fingers the scenario holds on its touch screen.
 	touches:     synth::Touches,
-	/// The document's tooltip overlay.
-	tooltip:     TooltipLayer,
+	/// The app's extensions around the document
+	/// ([`App::extensions`]; headless, only their
+	/// [`Extension::updated`](crate::Extension::updated) runs).
+	extensions:  Extensions<A>,
 }
 
 /// A headless app instance with its GPU, renderers and virtual clocks.
@@ -165,18 +164,27 @@ pub struct Session<A: App> {
 	/// Arguments the app boots from (without the launch's open requests).
 	args:       Vec<String>,
 	/// The launch's open requests, delivered when a scenario opens.
-	opens:      Vec<SystemEvent>,
-	/// The app's secure storage since its last boot.
-	secrets:    Secrets,
+	opens:      Vec<platform::Event>,
 	/// The app (the main document).
 	app:        A,
 	/// Its companion documents.
 	companions: Vec<Box<dyn Pane>>,
-	/// The agent of the devtools open on the main document (their document
-	/// is the companion named [`devtools::NAME`]).
-	devtools:   Option<Inspector>,
+	/// The app's command sets: which one reads a line.
+	commands:   Commands,
+	/// The companions the main document's extensions opened
+	/// ([`Driver::open`]), by name.
+	opened:     Vec<&'static str>,
+	/// Those companions while their extensions are served: their slot
+	/// index, driver state and document.
+	parked:     Vec<(usize, Slot<A>, Box<dyn Pane>)>,
+	/// The main document's extensions are being served
+	/// ([`Session::serve_extensions`]).
+	serving:    bool,
+	/// The running extension command changed documents
+	/// ([`Driver::changed`]): a frame follows it.
+	changed:    bool,
 	/// Driver state per document, main first.
-	slots:      Vec<Slot>,
+	slots:      Vec<Slot<A>>,
 	/// Index of the document input commands go to.
 	target:     usize,
 	/// Wakes from worker threads.
@@ -188,8 +196,9 @@ pub struct Session<A: App> {
 	media:      SystemMedia,
 	/// What the main document was last told of them.
 	applied:    Option<SystemMedia>,
-	/// The devtools' overrides of [`Session::media`] for the main document.
-	emulated:   Media,
+	/// The extensions' overrides of [`Session::media`] for the main
+	/// document ([`Driver::emulate`]).
+	emulated:   Emulation,
 	/// Scenario name (layout dump header).
 	scenario:   String,
 	/// Where shots go.
@@ -203,14 +212,16 @@ pub struct Session<A: App> {
 	/// `freeze-anims` is in effect.
 	frozen:     bool,
 	/// The main document's timeline over [`Session::doc_now`]: the
-	/// devtools' playback rate and pause.
-	main_clock: Timeline,
+	/// extensions' playback rate and pause ([`Driver::timeline`]).
+	main_clock: DocClock,
 	/// What the app copied, every flavor (the headless clipboard), or what
 	/// the scenario's `clipboard` command put there.
 	clipboard:  ClipboardData,
 	/// The primary selection a document set (the headless one), which a
 	/// middle click pastes.
 	primary:    Option<String>,
+	/// The target's host requests, drained after each input (reused).
+	requests:   Vec<HostRequest>,
 	/// Frames run since the documents were created.
 	frames:     u64,
 	/// Phase timings of the last frame / shot.
@@ -320,9 +331,8 @@ impl<A: App> Session<A> {
 		let gpu = Gpu::new().map_err(|e| e.to_string())?;
 		let launch = platform::split_launch(args);
 		let cwd = std::env::current_dir().unwrap_or_default();
-		let opens = system::opens(launch.urls, launch.files, &cwd);
+		let opens = crate::opens(launch.urls, launch.files, &cwd);
 		let args = launch.args;
-		let secrets = crate::secrets::headless();
 		let app = A::boot(&args, Mode::Headless)?;
 		let (wake, wakes) = flume::bounded(1);
 		let window = A::window();
@@ -335,32 +345,36 @@ impl<A: App> Session<A> {
 			viewport,
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
-			tooltip: TooltipLayer::default(),
+			extensions: A::extensions(),
 		};
 		let mut session = Self {
 			gpu,
 			args,
 			opens,
-			secrets,
 			app,
 			companions: Vec::new(),
-			devtools: None,
+			commands: Commands::of::<A>(),
+			opened: Vec::new(),
+			parked: Vec::new(),
+			serving: false,
+			changed: false,
 			slots: vec![slot],
 			target: 0,
 			wakes,
 			wake,
 			media: SystemMedia::default(),
 			applied: None,
-			emulated: Media::default(),
+			emulated: Emulation::default(),
 			scenario: String::new(),
 			out_dir: PathBuf::new(),
 			suffix: "",
 			now: 0.0,
 			doc_now: 0.0,
 			frozen: false,
-			main_clock: Timeline::default(),
+			main_clock: DocClock::default(),
 			clipboard: ClipboardData::default(),
 			primary: None,
+			requests: Vec::new(),
 			frames: 0,
 			timings: Timings::default(),
 			perf: None,
@@ -379,17 +393,17 @@ impl<A: App> Session<A> {
 	/// companions (keeping renderers of documents that already had one).
 	fn attach(&mut self) {
 		let wake = Wake::Channel(self.wake.clone());
-		Pane::gpu(&mut self.app, &self.gpu.info);
+		Pane::gpu_opened(&mut self.app, &self.gpu.info);
 		Pane::waker(&mut self.app, wake.clone());
 		self.companions.clear();
 		self.slots.truncate(1);
-		// The devtools inspected the old document.
-		self.devtools = None;
+		// What the extensions opened went with the old document.
+		self.opened.clear();
 		// A rebooted app has a new document.
-		self.slots[0].tooltip = TooltipLayer::default();
+		self.slots[0].extensions = A::extensions();
 		for c in self.app.companions() {
 			let mut doc = c.doc;
-			doc.gpu(&self.gpu.info);
+			doc.gpu_opened(&self.gpu.info);
 			doc.waker(wake.clone());
 			let viewport = Viewport::of(&c.options, self.slots[0].viewport.scale);
 			self.slots.push(Slot {
@@ -400,19 +414,15 @@ impl<A: App> Session<A> {
 				viewport,
 				pointer: [viewport.width / 2.0, viewport.height / 2.0],
 				touches: synth::Touches::default(),
-				tooltip: TooltipLayer::default(),
+				extensions: A::extensions(),
 			});
 			self.companions.push(doc);
 		}
-		// Every word is spelled right until a `spelling` command says not.
-		for i in 0..self.slots.len() {
-			crate::spelling::command(self.pane(i).doc(), Some(&[]));
-		}
 	}
 
-	/// [`Pane::update`] of document `i` to `now`, its spell checks (against
-	/// the deterministic dictionary, synchronously), then its tooltip
-	/// overlay. A requested screen transition or screenshot captures its
+	/// [`Pane::update`] of document `i` to `now`, then its extensions
+	/// ([`Extension::updated`](crate::Extension::updated)). A requested
+	/// screen transition or screenshot captures its
 	/// frame here, as the window's next paint would (headless frames do not
 	/// paint otherwise), and so do requested fragment recordings unless
 	/// `drawn`: a timed frame drawing the document right after records them
@@ -424,8 +434,7 @@ impl<A: App> Session<A> {
 		if doc.capture_pending() || (!drawn && doc.fragment_record_pending()) {
 			doc.scene(gpu, &mut slot.renderer);
 		}
-		pane.doc().check_spelling_now();
-		slot.tooltip.sync(pane.doc()) || more
+		slot.extensions.updated(pane.doc()) || more
 	}
 
 	/// Document `i` (0: the app).
@@ -446,7 +455,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// Document `i`, its driver state and the GPU, borrowed side by side.
-	fn parts(&mut self, i: usize) -> (&mut dyn Pane, &mut Slot, &Gpu) {
+	fn parts(&mut self, i: usize) -> (&mut dyn Pane, &mut Slot<A>, &Gpu) {
 		let pane: &mut dyn Pane = if i == 0 {
 			&mut self.app
 		} else {
@@ -471,12 +480,10 @@ impl<A: App> Session<A> {
 	pub fn set_perf(&mut self, on: bool) {
 		self.slots[0].renderer.set_gpu_timing(&self.gpu, on);
 		self.perf = on.then(Perf::from_env);
-		self.app.doc().flush_times = stencil_ui::FlushTimes::default();
-		self.app.doc().work_trace = self
-			.perf
-			.as_ref()
-			.filter(|p| p.traces_nodes())
-			.map(|_| stencil_ui::WorkTrace::default());
+		let traces = self.perf.as_ref().is_some_and(Perf::traces_nodes);
+		let doc = self.app.doc();
+		doc.take_flush_times();
+		doc.set_work_trace(traces);
 		self.wants = true;
 	}
 
@@ -505,7 +512,6 @@ impl<A: App> Session<A> {
 				// layer cache keys the old one minted.
 				slot.renderer.reset_caches();
 			}
-			self.secrets = crate::secrets::headless();
 			self.app = A::boot(&self.args, Mode::Headless)?;
 			self.attach();
 		}
@@ -515,13 +521,13 @@ impl<A: App> Session<A> {
 		self.now = 0.0;
 		self.doc_now = 0.0;
 		self.frozen = false;
-		self.main_clock = Timeline::default();
+		self.main_clock = DocClock::default();
 		self.clipboard = ClipboardData::default();
 		self.primary = None;
 		self.frames = 0;
 		self.target = 0;
 		self.media = SystemMedia { dark, ..SystemMedia::default() };
-		self.emulated = Media::default();
+		self.emulated = Emulation::default();
 		self.applied = None;
 		self.push_media();
 		let scale = viewport.scale;
@@ -536,7 +542,11 @@ impl<A: App> Session<A> {
 			}
 		}
 		for open in self.opens.clone() {
-			self.system_event(0, &open);
+			let doc = Lent::new(&mut self.app);
+			if self.slots[0].extensions.host_event(None, doc, open).is_ok() {
+				self.wants = true;
+				self.frame();
+			}
 		}
 		self.advance(LOAD_MS + BOOT_MS);
 		Ok(())
@@ -559,6 +569,9 @@ impl<A: App> Session<A> {
 	pub fn exec(&mut self, cmd: &Command<A::World>) -> Result<Option<Value>, ExecError> {
 		let result = match cmd {
 			Command::Op(op) => self.op(op).map_err(ExecError::Failed),
+			Command::Extension { set, line } => {
+				self.extension_command(set, line).map_err(ExecError::Failed)
+			},
 			Command::World(world) => self.world(world).map(|()| None),
 		};
 		// A recording that failed during the command fails it.
@@ -604,7 +617,7 @@ impl<A: App> Session<A> {
 					ClickTarget::At(at) => *at,
 					ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 				};
-				let mods = crate::modifiers(opts.mods);
+				let mods = opts.mods;
 				self.move_to(at, 1, mods);
 				let [x, y] = at;
 				let button = match opts.button {
@@ -625,7 +638,7 @@ impl<A: App> Session<A> {
 			},
 			Op::Wheel { dx, dy, opts } => {
 				let [x, y] = self.slots[self.target].pointer;
-				let mods = crate::modifiers(opts.mods);
+				let mods = opts.mods;
 				self.input(InputEvent::PointerMove { x, y, pointer: Pointer::MOUSE, mods });
 				self.input(InputEvent::Wheel {
 					x,
@@ -633,8 +646,8 @@ impl<A: App> Session<A> {
 					dx: *dx,
 					dy: *dy,
 					precise: !opts.lines,
-					phase: crate::scroll_phase(opts.phase),
-					momentum: crate::scroll_phase(opts.momentum),
+					phase: opts.phase,
+					momentum: opts.momentum,
 					mods,
 				});
 				self.frame();
@@ -715,7 +728,7 @@ impl<A: App> Session<A> {
 				if self.target == 0 {
 					self.media.focused = *on;
 				}
-				// The devtools hold the main document's focus where they set it.
+				// An extension holds the main document's focus where it set it.
 				if self.target != 0 || self.emulated.focused.is_none() {
 					self.platform(platform::Event::WindowFocus(*on));
 				}
@@ -767,8 +780,6 @@ impl<A: App> Session<A> {
 				self.wants = true;
 				self.frame();
 			},
-			Op::Devtools(true) => self.open_devtools(),
-			Op::Devtools(false) => self.close_devtools(),
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Record(cmd) => return self.record(cmd),
 			Op::Target(name) => {
@@ -815,7 +826,7 @@ impl<A: App> Session<A> {
 				return self.drop_at(target, data, *op, *hold).map(Some);
 			},
 			Op::DragEnd(op) => {
-				if self.target().doc().input.drag_out().is_none() {
+				if self.target().doc().input().drag_out().is_none() {
 					return Err("drag-end: no drag out of the window in progress".to_owned());
 				}
 				// The release the system's drag loop swallowed, as the hosts
@@ -827,120 +838,9 @@ impl<A: App> Session<A> {
 				self.platform(platform::Event::DragEnded(*op));
 				self.frame();
 			},
-			Op::WebView { selector, event } => {
-				let pane = self.target();
-				let node = dump::web_target(pane.doc(), selector)?;
-				pane.web_event(node, event.clone());
-				self.wants = true;
-				self.frame();
-			},
-			Op::HapticReply { id, result } => {
-				let event = self
-					.target()
-					.system()
-					.ok_or_else(|| String::from("haptic-reply: no pending haptic"))?
-					.answer_haptic(*id, result.clone())?;
-				self.system_event(self.target, &event);
-			},
-			Op::Dialog { id, answer } => {
-				let (id, result) = self
-					.target()
-					.system()
-					.ok_or_else(|| "dialog: no pending dialog".to_owned())
-					.and_then(|system| system.answer(*id, answer))?;
-				self.system_event(self.target, &SystemEvent::Dialog { id, result });
-				return Ok(Some(json!({ "id": id.0 })));
-			},
-			Op::NotificationClick { id, action } => {
-				let event = match self.target().system() {
-					Some(system) => system.clicked(id, action.as_deref())?,
-					None => return Err(format!("notification-click: no notification `{id}`")),
-				};
-				self.system_event(self.target, &event);
-			},
-			Op::GlobalShortcut(accelerator) => {
-				if !self
-					.target()
-					.system()
-					.is_some_and(|system| system.registered(*accelerator))
-				{
-					return Err(format!("global-shortcut: `{accelerator}` is not registered"));
-				}
-				self.system_event(self.target, &SystemEvent::GlobalShortcut(*accelerator));
-			},
-			Op::GlobalInput(input) => {
-				let monitoring: Vec<usize> = (0..self.slots.len())
-					.filter(|&i| {
-						self
-							.pane(i)
-							.system()
-							.is_some_and(|system| system.input_monitor())
-					})
-					.collect();
-				if monitoring.is_empty() {
-					return Err("global-input: no document has the input monitor on".to_owned());
-				}
-				for i in monitoring {
-					self.system_event(i, &SystemEvent::GlobalInput(*input));
-				}
-			},
-			// Permissions are the process's: every document's answer changes.
-			Op::Permission { permission, granted } => {
-				for i in 0..self.slots.len() {
-					if let Some(system) = self.pane(i).system() {
-						system.answer_permission(*permission, *granted);
-					}
-				}
-				self.wants = true;
-				self.frame();
-			},
-			Op::OpenFiles(paths) => {
-				self.system_event(self.target, &SystemEvent::OpenFiles(paths.clone()));
-			},
-			Op::OpenUrl(url) => self.system_event(self.target, &SystemEvent::OpenUrl(url.clone())),
-			Op::SecondInstance(args) => {
-				let cwd = std::env::current_dir().unwrap_or_default();
-				for event in system::second_instance(args.clone(), cwd) {
-					self.system_event(self.target, &event);
-				}
-			},
-			Op::ShareFinish(service) => {
-				if !self
-					.target()
-					.system()
-					.is_some_and(|system| system.sharing())
-				{
-					return Err("share-finish: no share UI is shown".to_owned());
-				}
-				self.system_event(self.target, &SystemEvent::ShareFinished(service.clone()));
-			},
-			Op::Power(power) => {
-				for i in 0..self.slots.len() {
-					self.system_event(i, &SystemEvent::Power(*power));
-				}
-			},
-			Op::Spelling(words) => {
-				crate::spelling::command(self.target().doc(), words.as_deref());
-				self.frame();
-			},
 			Op::Clipboard(fill) => self.clipboard = fill.data()?,
 		}
 		Ok(None)
-	}
-
-	/// Delivers a system event to document `i` (through its
-	/// [`System`](crate::System)), timed as input, then updates.
-	fn system_event(&mut self, i: usize, event: &SystemEvent) {
-		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
-		let pane = self.pane(i);
-		if let Some(system) = pane.system() {
-			system.observe(event);
-		}
-		pane.system_event(event);
-		self.wants = true;
-		self.input_ms += ms_since(start);
-		self.input_cpu += perf::thread_cpu_ms() - cpu;
-		self.frame();
 	}
 
 	/// `drop`: a system drag carrying `data` enters the target document at
@@ -962,8 +862,8 @@ impl<A: App> Session<A> {
 		for event in synth::drag_in(pos, data, only) {
 			self.platform(event);
 		}
-		let answer = self.target().doc().input.drop_operation();
-		let Some(op) = answer.map(crate::convert::host_drop_op) else {
+		let answer = self.target().doc().input().drop_operation();
+		let Some(op) = answer else {
 			self.platform(platform::Event::DragLeave);
 			self.frame();
 			return Err(synth::drop_rejected(pos));
@@ -990,108 +890,81 @@ impl<A: App> Session<A> {
 		true
 	}
 
-	/// Opens and closes the documents' requested context menus, and applies
-	/// their system requests (clipboard writes fill the headless clipboard;
-	/// titles name their accessibility trees; registration results reach the
-	/// documents; the main document's devtools toggle opens or closes them).
+	/// Opens and closes the documents' requested context menus, then lends
+	/// each document to its extensions with the headless clipboard
+	/// ([`Extension::synced`](crate::Extension::synced)).
 	fn settle_menus(&mut self) {
-		let mut devtools = false;
 		for i in 0..self.slots.len() {
 			let pane = self.pane(i);
 			if pane.menus().is_some_and(Menus::settle) {
 				popup_closed(pane);
 				self.wants = true;
 			}
-			// No page shows headless: every web call fails at once.
-			let calls = self.pane(i).web_calls().map_or_default(WebCalls::take);
-			for (node, call, _) in calls {
-				let result = Err(String::from("a headless session shows no pages"));
-				self
-					.pane(i)
-					.web_report(node, WebReport::Answer { call, result });
+			let mut extensions = std::mem::take(&mut self.slots[i].extensions);
+			if extensions.synced(&mut self.synced(i)) {
 				self.wants = true;
 			}
-			let pane = self.pane(i);
-			let doc = pane.doc();
-			let (focused, password) = (doc.window_focused(), doc.password_focused());
-			let Some(system) = pane.system() else {
-				continue;
-			};
-			system.sync_secure_input(focused, password);
-			devtools |= i == 0 && system.take_devtools();
-			let copied = system.settle();
-			let title = system.title().map(str::to_owned);
-			let events = system.take_events();
-			if let Some(data) = copied {
-				self.clipboard = data;
-			}
-			if let Some(title) = title {
-				self.slots[i].title = title;
-			}
-			// Results of registration calls, as a window's worker threads
-			// deliver them (their own requests settle next frame).
-			for event in &events {
-				let pane = self.pane(i);
-				if let Some(system) = pane.system() {
-					system.observe(event);
-				}
-				pane.system_event(event);
-				self.wants = true;
-			}
-		}
-		if devtools {
-			if self.devtools.is_some() {
-				self.close_devtools();
-			} else {
-				self.open_devtools();
-			}
+			self.slots[i].extensions = extensions;
 		}
 	}
 
-	/// Opens the devtools on the main document as the companion
-	/// [`devtools::NAME`] (once).
-	fn open_devtools(&mut self) {
-		if self.devtools.is_some() {
-			return;
+	/// Document `i` with its title and the headless clipboard, as an
+	/// extension's [`Extension::synced`](crate::Extension::synced) gets
+	/// them.
+	fn synced(&mut self, i: usize) -> Synced<'_> {
+		let doc = if i == 0 { Lent::new(&mut self.app) } else { self.companions[i - 1].lent() };
+		Synced {
+			host: None,
+			doc,
+			title: &mut self.slots[i].title,
+			clipboard: Some(&mut self.clipboard),
 		}
-		let (mut inspector, front) = Inspector::open(&self.slots[0].title);
-		let wake = Wake::Channel(self.wake.clone());
-		inspector.set_waker(wake.clone());
-		let options = devtools::options(front.title());
+	}
+
+	/// Opens `opening` (an extension's document) as a companion of the main
+	/// document.
+	fn open_companion(&mut self, opening: Opening) {
+		let Opening { name, options, doc } = opening;
 		let viewport = Viewport::of(&options, self.slots[0].viewport.scale);
-		let mut doc: Box<dyn Pane> = Box::new(front);
-		doc.gpu(&self.gpu.info);
-		doc.waker(wake);
+		let mut doc = doc.pane();
+		doc.gpu_opened(&self.gpu.info);
+		doc.waker(Wake::Channel(self.wake.clone()));
 		doc.appearance(self.media.dark);
 		doc.reduce_motion(self.media.reduce_motion);
 		doc.reduce_transparency(self.media.reduce_transparency);
 		doc.increase_contrast(self.media.increase_contrast);
 		doc.differentiate_without_color(self.media.differentiate_without_color);
-		crate::spelling::command(doc.doc(), Some(&[]));
 		self.slots.push(Slot {
-			name: devtools::NAME,
+			name,
 			title: options.title,
 			renderer: Renderer::new(&self.gpu),
 			viewport,
 			transparent: false,
 			pointer: [viewport.width / 2.0, viewport.height / 2.0],
 			touches: synth::Touches::default(),
-			tooltip: TooltipLayer::default(),
+			extensions: A::extensions(),
 		});
 		self.companions.push(doc);
-		self.devtools = Some(inspector);
+		self.opened.push(name);
 		self.wants = true;
-		self.frame();
-		self.frame();
+		// Its first frames show it; while the extensions are served, the
+		// frame serving them goes on to update it.
+		if !self.serving {
+			self.frame();
+			self.frame();
+		}
 	}
 
-	/// Closes the devtools: their agent leaves the main document as it was.
-	fn close_devtools(&mut self) {
-		let Some(mut inspector) = self.devtools.take() else {
+	/// Closes the companion `name` an extension opened, parked or not.
+	fn close_companion(&mut self, name: &'static str) {
+		let Some(at) = self.opened.iter().position(|n| *n == name) else {
 			return;
 		};
-		inspector.detach(&mut SessionTarget { session: self });
-		if let Some(i) = self.slots.iter().position(|s| s.name == devtools::NAME) {
+		self.opened.remove(at);
+		if let Some(p) = self.parked.iter().position(|(_, slot, _)| slot.name == name) {
+			let (_, mut slot, mut pane) = self.parked.remove(p);
+			release_images(pane.doc(), &mut slot.renderer);
+		} else if let Some(i) = self.slots.iter().position(|s| s.name == name) {
 			let (pane, slot, _) = self.parts(i);
 			release_images(pane.doc(), &mut slot.renderer);
 			self.slots.remove(i);
@@ -1101,45 +974,100 @@ impl<A: App> Session<A> {
 			}
 		}
 		self.wants = true;
-		self.frame();
+		if !self.serving {
+			self.frame();
+		}
 	}
 
-	/// Lets the devtools' agent apply its requests to the main document and
-	/// publish (after the main document's update), or closes them when
-	/// their window asked to. Returns whether the main document changed
-	/// meanwhile (the frame then updates it again).
-	fn serve_devtools(&mut self) -> bool {
-		let Some(mut inspector) = self.devtools.take() else {
+	/// Lends the session to `hook` of each of the main document's
+	/// extensions in turn, until one returns `true` (when `first`) or
+	/// through all of them: whether any returned `true`.
+	fn lend(
+		&mut self,
+		first: bool,
+		mut hook: impl FnMut(&mut dyn crate::Extension<A>, &mut dyn Driver) -> bool,
+	) -> bool {
+		let mut any = false;
+		for i in 0..self.slots[0].extensions.len() {
+			let mut extension = self.slots[0].extensions.take(i);
+			any |= hook(&mut *extension, &mut SessionDriver { session: self });
+			self.slots[0].extensions.put(i, extension);
+			if any && first {
+				break;
+			}
+		}
+		any
+	}
+
+	/// Serves the main document's extensions ([`Extension::serve`], after
+	/// its update). Returns whether one changed the main document (the
+	/// frame then updates it again).
+	///
+	/// Commands they run advance the session while they hold their state
+	/// (the devtools' agent, its link): the companions they opened sit out
+	/// meanwhile.
+	///
+	/// [`Extension::serve`]: crate::Extension::serve
+	fn serve_extensions(&mut self) -> bool {
+		// The frames commands they run take serve none of them again.
+		if self.serving || self.slots[0].extensions.is_empty() {
 			return false;
-		};
-		if inspector.closed() {
-			self.devtools = Some(inspector);
-			self.close_devtools();
-			return true;
 		}
-		// The agent holds the link while it serves, and commands it runs
-		// advance the session: the devtools' document sits out meanwhile.
+		self.serving = true;
 		let target = self.target;
-		let parked = self
-			.slots
-			.iter()
-			.position(|s| s.name == devtools::NAME)
-			.map(|i| {
-				let front = self.companions.remove(i - 1);
-				(i, self.slots.remove(i), front)
-			});
-		let generation = self.app.doc().generation();
-		inspector.serve(&mut SessionTarget { session: self });
-		if let Some((i, slot, front)) = parked {
-			self.slots.insert(i, slot);
-			self.companions.insert(i - 1, front);
+		for name in self.opened.clone() {
+			if let Some(i) = self.slots.iter().position(|s| s.name == name) {
+				let pane = self.companions.remove(i - 1);
+				let slot = self.slots.remove(i);
+				self.parked.push((i, slot, pane));
+			}
 		}
-		self.target = target;
-		self.devtools = Some(inspector);
-		self.app.doc().generation() != generation
+		let changed = self.lend(false, |extension, driver| extension.serve(driver));
+		// Back in their places, the last one out first in.
+		while let Some((i, slot, pane)) = self.parked.pop() {
+			let i = i.min(self.slots.len());
+			self.slots.insert(i, slot);
+			self.companions.insert(i - 1, pane);
+		}
+		self.target = target.min(self.slots.len() - 1);
+		self.serving = false;
+		changed
 	}
 
-	/// Tells the main document the system settings, with the devtools'
+	/// Shows `event`, about to reach the main document, to its extensions
+	/// first ([`Extension::intercept`](crate::Extension::intercept)):
+	/// whether one took it.
+	fn intercept_extensions(&mut self, event: &InputEvent) -> bool {
+		self.lend(true, |extension, driver| extension.intercept(driver, event))
+	}
+
+	/// Runs `line`, a command of the main document's extension whose set is
+	/// `set` ([`Extension::command`](crate::Extension::command)).
+	fn extension_command(&mut self, set: &str, line: &str) -> Result<Option<Value>, String> {
+		let tokens = tokenize(line)?;
+		let Some(i) = self.slots[0].extensions.find(set) else {
+			return Err(format!("no extension runs `{set}` here"));
+		};
+		let mut extension = self.slots[0].extensions.take(i);
+		self.changed = false;
+		let result = extension.command(&mut SessionDriver { session: self }, line, &tokens);
+		if !matches!(result, Ok(None)) || !extension.awaits() {
+			self.slots[0].extensions.put(i, extension);
+			// What it handed the documents shows, its own hooks back in place.
+			if std::mem::take(&mut self.changed) {
+				self.frame();
+			}
+			return result;
+		}
+		// Its reply comes later: once the command's frame went by.
+		self.frame();
+		let reply = extension.reply(&mut SessionDriver { session: self });
+		self.slots[0].extensions.put(i, extension);
+		let head = tokens.first().map_or("", |t| t.text.as_str());
+		reply.unwrap_or_else(|| Err(format!("{head}: no reply")))
+	}
+
+	/// Tells the main document the system settings, with the extensions'
 	/// overrides, that changed since it last heard, and draws a frame.
 	fn push_media(&mut self) {
 		let media = self.media.emulated(self.emulated);
@@ -1149,7 +1077,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// Document `i`'s timeline time (ms): the main document's runs on the
-	/// devtools' clock.
+	/// extensions' timeline.
 	fn time_of(&self, i: usize) -> f64 {
 		if i == 0 {
 			self.main_clock.at(self.doc_now)
@@ -1158,13 +1086,12 @@ impl<A: App> Session<A> {
 		}
 	}
 
-	/// Hands the frame `sample` to the devtools' agent (Performance).
-	fn devtools_frame(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
-		if let Some(inspector) = &mut self.devtools {
-			let pending = self.perf.as_ref().map_or_default(Perf::pending);
-			let stats = devtools::frame_stats(sample, gpu, pending, self.now);
-			inspector.frame(&stats);
-		}
+	/// Hands the frame `sample` to the main document's extensions
+	/// ([`Extension::frame`](crate::Extension::frame)).
+	fn frame_extensions(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
+		let (events, wakes) = self.perf.as_ref().map_or_default(Perf::pending);
+		let timing = FrameTiming { sample, gpu, events, wakes, at: self.now };
+		self.slots[0].extensions.frame(&timing);
 	}
 
 	/// The documents' names, comma-separated.
@@ -1334,14 +1261,14 @@ impl<A: App> Session<A> {
 				}
 				let start = Instant::now();
 				let more = self.frame() || ticking;
-				// Untimed: the devtools see each frame's update alone.
-				if self.devtools.is_some() {
+				// Untimed: the extensions see each frame's update alone.
+				if !self.slots[0].extensions.is_empty() {
 					let sample = perf::Sample {
 						update: ms_since(start),
 						why: perf::Why::of(self.app.doc(), ticking, more),
 						..perf::Sample::default()
 					};
-					self.devtools_frame(&sample, None);
+					self.frame_extensions(&sample, None);
 				}
 				more
 			};
@@ -1427,13 +1354,14 @@ impl<A: App> Session<A> {
 		self.settle_menus();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let mut more = false;
-		// Serving may close the devtools, and their document with them.
+		// Serving may close what the extensions opened, or open more.
 		let mut i = 0;
 		while i < self.slots.len() {
 			let now = self.time_of(i);
 			more |= self.update_pane(i, now, false);
-			// The agent's requests and overlay apply before the frame shows.
-			if i == 0 && self.serve_devtools() {
+			// What the extensions serve (the devtools agent's requests and
+			// overlay) applies before the frame shows.
+			if i == 0 && self.serve_extensions() {
 				more |= self.update_pane(0, now, false);
 			}
 			i += 1;
@@ -1482,19 +1410,20 @@ impl<A: App> Session<A> {
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
 		let more = self.update_pane(0, main_now, true) || ticking;
-		let more = (self.serve_devtools() && self.update_pane(0, main_now, true)) || more;
+		let more = (self.serve_extensions() && self.update_pane(0, main_now, true)) || more;
 		drop(span);
 		self.frames += 1;
 		sample.update = ms_since(start);
-		sample.flushed(std::mem::take(&mut self.app.doc().flush_times));
+		sample.flushed(self.app.doc().take_flush_times());
 		// The elements behind the counts (`STENCIL_PERF_NODES`), from here
 		// on for the next frame too.
 		let trace = if self.perf.as_ref().is_some_and(Perf::traces_nodes) {
-			self
-				.app
-				.doc()
-				.work_trace
-				.replace(stencil_ui::WorkTrace::default())
+			let doc = self.app.doc();
+			let trace = doc.take_work_trace();
+			if trace.is_none() {
+				doc.set_work_trace(true);
+			}
+			trace
 		} else {
 			None
 		};
@@ -1527,7 +1456,7 @@ impl<A: App> Session<A> {
 			.renderer
 			.render_offscreen(&self.gpu, scene, &mut glyphs, w, h, scale, clear);
 		drop(span);
-		sample.painted(std::mem::take(&mut self.app.doc().paint_counts));
+		sample.painted(self.app.doc().take_paint_counts());
 		sample.gfx = slot.renderer.frame_timings();
 		sample.thread = perf::thread_cpu_ms() - cpu;
 		sample.why = perf::Why::of(self.app.doc(), ticking, more);
@@ -1536,7 +1465,7 @@ impl<A: App> Session<A> {
 		self.gpu.wait_idle();
 		slot.renderer.poll_gpu_timing(&self.gpu);
 		let gpu = slot.renderer.take_gpu_times();
-		self.devtools_frame(&sample, gpu.last().copied());
+		self.frame_extensions(&sample, gpu.last().copied());
 		if let Some(perf) = &mut self.perf {
 			if let Some(trace) = trace {
 				perf.nodes(self.app.doc(), trace);
@@ -1556,31 +1485,32 @@ impl<A: App> Session<A> {
 		self.poll_wakes();
 		let (start, cpu) = (Instant::now(), perf::thread_cpu_ms());
 		let _input = tracing::trace_span!("input").entered();
-		if self.target == 0
-			&& let Some(mut inspector) = self.devtools.take()
-		{
-			let swallowed = inspector.intercept(&mut SessionTarget { session: self }, &event);
-			self.devtools = Some(inspector);
-			if swallowed {
-				self.wants = true;
-				return true;
-			}
+		if self.target == 0 && self.intercept_extensions(&event) {
+			self.wants = true;
+			return true;
 		}
+		let mut requests = std::mem::take(&mut self.requests);
 		let target = self.target();
 		let handled = target.input(event);
-		let input = &mut target.doc().input;
-		let html = input.copied_html.take();
-		let copied = input.copied.take();
-		let primary = input.primary.take();
-		let paste_primary = std::mem::take(&mut input.paste_primary);
-		// No system pointer to hide.
-		input.hide_pointer = false;
-		if let Some(text) = copied {
-			self.clipboard = ClipboardData { text: Some(text), html, ..ClipboardData::default() };
+		target.doc().drain_host_requests(&mut requests);
+		let mut paste_primary = false;
+		for request in requests.drain(..) {
+			match request {
+				HostRequest::Clipboard { text, html } => {
+					self.clipboard =
+						ClipboardData { text: Some(text), html, ..ClipboardData::default() };
+				},
+				HostRequest::PrimarySelection(text) => self.primary = Some(text),
+				HostRequest::PastePrimary => paste_primary = true,
+				// No system pointer to hide, software keyboard, edit menu or
+				// drag out of the window: `drag-end` ends a drag.
+				HostRequest::HidePointer
+				| HostRequest::Tapped(_)
+				| HostRequest::EditMenu(_)
+				| HostRequest::StartDrag(_) => {},
+			}
 		}
-		if primary.is_some() {
-			self.primary = primary;
-		}
+		self.requests = requests;
 		self.wants = true;
 		self.input_ms += ms_since(start);
 		self.input_cpu += perf::thread_cpu_ms() - cpu;
@@ -1665,13 +1595,12 @@ impl<A: App> Session<A> {
 		typed: Option<char>,
 		commit: Option<&str>,
 	) {
-		let (ui_key, ui_mods) = (crate::key(key), crate::modifiers(mods));
-		let (code, unshifted) = platform::us_physical(key);
+		let (ui_key, ui_mods) = (key.lowercase(), mods);
+		let (code, unshifted) = key.us_physical();
 		let physical = stencil_ui::Physical { code, unshifted };
-		let down =
-			InputEvent::KeyDown { key: ui_key.clone(), mods: ui_mods, repeat: false, physical };
+		let down = InputEvent::KeyDown { key: ui_key, mods: ui_mods, repeat: false, physical };
 		let handled = self.input(down);
-		let caret = self.target().doc().input.caret.is_some();
+		let caret = self.target().doc().input().caret().is_some();
 		if !handled {
 			if caret && let Some(text) = commit {
 				self.input(InputEvent::Text(text.to_owned()));
@@ -1681,7 +1610,7 @@ impl<A: App> Session<A> {
 					self.paste(caret);
 				},
 				Some(command) if caret => {
-					self.input(InputEvent::Command(crate::edit_command(command)));
+					self.input(InputEvent::Command(command));
 				},
 				None if caret => {
 					if let Some(text) = typed
@@ -1716,15 +1645,22 @@ impl<A: App> Session<A> {
 		Ok(shot)
 	}
 
-	/// Runs one control-protocol line (a [`Control`] command or a scenario
-	/// line). Returns the reply result and whether it was `quit`.
+	/// Runs one control-protocol line (a [`Control`] command or a scenario,
+	/// extension or world line: the set its first word belongs to reads
+	/// it). Returns the reply result and whether it was `quit`.
 	pub fn control(&mut self, line: &str) -> (Result<Option<Value>, String>, bool) {
-		let _span = tracing::trace_span!("control", head = line.split_whitespace().next()).entered();
+		let head = line.split_whitespace().next().unwrap_or("");
+		let _span = tracing::trace_span!("control", head).entered();
 		// The command keeps its own time; animations it starts run on after.
 		self.idle_at = None;
 		self.idle_more = true;
-		let Some(control) = Control::parse(line) else {
-			let result = match scenario::parse_line::<A::World>(line) {
+		// Bare `a11y` inspects; with arguments it is the scenario command.
+		let control = match self.commands.owner(head) {
+			Some(Owner::Control | Owner::Scenario) => Control::parse(line),
+			_ => None,
+		};
+		let Some(control) = control else {
+			let result = match scenario::parse_line::<A::World>(&self.commands, line) {
 				Ok(None) => Ok(None),
 				Ok(Some(cmd)) => self.exec(&cmd).map_err(|e| e.to_string()),
 				Err(msg) => Err(msg),
@@ -1772,16 +1708,6 @@ impl<A: App> Session<A> {
 				}
 				result.map(Some)
 			},
-			Control::System => {
-				self.settle_menus();
-				self.deliver_queued();
-				let mut system = self
-					.target()
-					.system()
-					.map_or_else(no_system_json, |system| system.json());
-				system["secrets"] = self.secrets.json();
-				Ok(Some(system))
-			},
 			Control::Perf(PerfCmd::Summary) => self
 				.perf
 				.as_ref()
@@ -1820,16 +1746,15 @@ impl<A: App> Session<A> {
 			},
 			Control::Trace(cmd) => control::trace_json(&cmd),
 			Control::Quit => return (Ok(None), true),
-			Control::WebCall { .. } | Control::WebReports(_) => {
-				Err(String::from("a headless session shows no pages"))
-			},
 		};
 		(result, false)
 	}
 
 	/// `stats`: clocks, frame count, the target document's size, viewport,
 	/// pointer, cursor, what keeps frames coming, its drag out of the window,
-	/// its web views, phase timings, its renderer's GPU memory.
+	/// phase timings, its renderer's GPU memory and what its extensions add
+	/// (`stencil-webview`'s web views,
+	/// [`Extension::stats`](crate::Extension::stats)).
 	fn stats(&mut self) -> Value {
 		let gpu = {
 			let (pane, slot, gpu) = self.parts(self.target);
@@ -1843,7 +1768,7 @@ impl<A: App> Session<A> {
 		let target = self.target();
 		let next = target.next_timer_due();
 		let doc = target.doc();
-		json!({
+		let mut stats = json!({
 			"target": name,
 			"now": now,
 			"docNow": doc_now,
@@ -1853,23 +1778,28 @@ impl<A: App> Session<A> {
 			"images": doc.images.len(),
 			"viewport": [viewport.width, viewport.height, viewport.scale],
 			"pointer": pointer,
-			"cursor": doc.input.cursor.to_string(),
+			"cursor": doc.input().cursor().to_string(),
 			"animating": control::animating_json(doc, next, doc_now),
 			"drag": control::drag_json(doc),
-			"webviews": dump::webviews_json(doc),
 			"ms": { "update": timings.update, "render": timings.render },
 			"gpu": gpu,
-		})
+		});
+		if let Value::Object(map) = &mut stats {
+			let (pane, slot, _) = self.parts(self.target);
+			slot.extensions.stats(pane.doc(), map);
+		}
+		stats
 	}
 }
 
-/// The main document as the devtools' agent reaches it.
-struct SessionTarget<'a, A: App> {
-	/// The session (its devtools taken out while this lives).
+/// The main document and the session around it as one of its extensions'
+/// hooks reaches them.
+struct SessionDriver<'a, A: App> {
+	/// The session (the extension taken out while this lives).
 	session: &'a mut Session<A>,
 }
 
-impl<A: App> Target for SessionTarget<'_, A> {
+impl<A: App> Driver for SessionDriver<'_, A> {
 	fn document(&mut self) -> &mut Document {
 		Pane::doc(&mut self.session.app)
 	}
@@ -1908,19 +1838,31 @@ impl<A: App> Target for SessionTarget<'_, A> {
 		Pane::menus(&mut self.session.app).map_or_else(no_menus_json, |m| m.json())
 	}
 
-	fn system(&mut self) -> Value {
-		Pane::system(&mut self.session.app).map_or_else(no_system_json, |s| s.json())
+	fn synced(&mut self) -> Synced<'_> {
+		let target = self.session.target;
+		self.session.synced(target)
 	}
 
-	fn emulate(&mut self, media: &Media) {
+	fn synced_all(&mut self, each: &mut dyn FnMut(Synced<'_>)) {
+		for i in 0..self.session.slots.len() {
+			each(self.session.synced(i));
+		}
+	}
+
+	fn changed(&mut self) {
+		self.session.wants = true;
+		self.session.changed = true;
+	}
+
+	fn emulate(&mut self, emulation: &Emulation) {
 		let session = &mut *self.session;
-		let was = std::mem::replace(&mut session.emulated, *media);
+		let was = std::mem::replace(&mut session.emulated, *emulation);
 		session
 			.media
-			.emulated(*media)
+			.emulated(*emulation)
 			.apply(&mut session.app, &mut session.applied);
-		if was.focused != media.focused {
-			let focused = media.focused.unwrap_or(session.media.focused);
+		if was.focused != emulation.focused {
+			let focused = emulation.focused.unwrap_or(session.media.focused);
 			Pane::input(&mut session.app, InputEvent::WindowFocus(focused));
 		}
 		session.wants = true;
@@ -1939,17 +1881,17 @@ impl<A: App> Target for SessionTarget<'_, A> {
 		self.session.wants = true;
 	}
 
-	fn clock(&mut self, clock: Clock) {
+	fn timeline(&mut self, timeline: Timeline) {
 		let session = &mut *self.session;
 		let now = session.doc_now;
-		match clock {
-			Clock::Run { rate } => {
+		match timeline {
+			Timeline::Run { rate } => {
 				session.thaw();
 				session.main_clock.thaw(now);
 				session.main_clock.set_rate(now, rate);
 			},
-			Clock::Freeze => session.main_clock.freeze(now),
-			Clock::MotionAt(ms) => {
+			Timeline::Freeze => session.main_clock.freeze(now),
+			Timeline::MotionAt(ms) => {
 				session.main_clock.freeze(now);
 				Pane::doc(&mut session.app).seek_animations(ms);
 			},
@@ -1958,8 +1900,11 @@ impl<A: App> Target for SessionTarget<'_, A> {
 	}
 
 	fn run(&mut self, command: &str) -> Result<Value, String> {
-		if let Ok(Some(op @ (Op::Devtools(_) | Op::Target(_)))) = scenario::parse_op(command) {
-			return Err(format!("{}: not from the devtools", op.name()));
+		// The lent extension's own words find it out of place (`no
+		// extension runs …`); other extensions' run.
+		let head = command.split_whitespace().next().unwrap_or("");
+		if head == "target" {
+			return Err(format!("{head}: not from an extension"));
 		}
 		let target = std::mem::replace(&mut self.session.target, 0);
 		let (result, _) = self.session.control(command);
@@ -1972,11 +1917,31 @@ impl<A: App> Target for SessionTarget<'_, A> {
 			ClipboardData { text: Some(text.to_owned()), ..ClipboardData::default() };
 	}
 
-	fn gpu_memory(&mut self, largest: usize) -> Option<stencil_devtools::GpuMemory> {
-		Some(stencil_devtools::GpuMemory {
+	fn gpu_memory(&mut self, largest: usize) -> Option<GpuMemory> {
+		Some(GpuMemory {
 			renderer: self.session.slots[0].renderer.memory(largest),
 			device:   self.session.gpu.allocated(),
 		})
+	}
+
+	fn waker(&self) -> Wake {
+		Wake::Channel(self.session.wake.clone())
+	}
+
+	/// Headless frames follow the commands' virtual time: nothing to ask.
+	fn request_frame_after(&mut self, _ms: f64) {}
+
+	fn open(&mut self, opening: Opening) -> Result<(), String> {
+		self.session.open_companion(opening);
+		Ok(())
+	}
+
+	fn raise(&mut self, name: &'static str) -> bool {
+		self.session.opened.contains(&name)
+	}
+
+	fn close(&mut self, name: &'static str) {
+		self.session.close_companion(name);
 	}
 }
 
@@ -2058,7 +2023,7 @@ pub fn run_file_observed<A: App>(
 	let _span = tracing::debug_span!("scenario", file = %file).entered();
 	let source = fs::read_to_string(path)
 		.map_err(|source| RunError::Read { path: path.to_owned(), source })?;
-	let steps = scenario::parse::<A::World>(&source, &file)?;
+	let steps = scenario::parse::<A::World>(&session.commands, &source, &file)?;
 	tracing::debug!(steps = steps.len(), "running a scenario");
 	let name = path
 		.file_stem()
@@ -2132,17 +2097,13 @@ pub fn run_file_observed<A: App>(
 
 #[cfg(test)]
 mod tests {
-	use std::fmt;
-
-	use stencil_ui::{
-		DragData, DragOps, DropOp, EventKind, HasUi, InlineStyle, Ui, css::Property as P,
-	};
+	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
 
 	use super::*;
 	use crate::{
 		Action, Doc, Menu,
 		grammar::{Form, Grammar, Token},
-		scenario::World,
+		scenario::{NoWorld, World},
 	};
 
 	/// A document with a menu bar whose right clicks open a context menu,
@@ -2176,35 +2137,11 @@ mod tests {
 		}
 	}
 
-	/// No world commands (never parsed).
-	struct NoWorld<A>(std::marker::PhantomData<A>);
-
-	impl<A> fmt::Display for NoWorld<A> {
-		fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
-			Ok(())
-		}
-	}
-
-	impl<A> Grammar for NoWorld<A> {
-		const FORMS: &'static [Form] = &[];
-
-		fn claim(_: &[Token]) -> Option<Result<Self, String>> {
-			None
-		}
-	}
-
-	impl<A> World for NoWorld<A> {
-		type App = A;
-
-		fn run(&self, _: &mut A) -> Result<Settle<A>, CommandError> {
-			Ok(Settle::NONE)
-		}
-	}
-
 	impl App for Notes {
 		type World = NoWorld<Self>;
 
 		const NAME: &'static str = "notes";
+		const ID: &'static str = "com.example.notes";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2312,6 +2249,7 @@ mod tests {
 		type World = NoWorld<Self>;
 
 		const NAME: &'static str = "relay";
+		const ID: &'static str = "com.example.relay";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2406,6 +2344,7 @@ mod tests {
 		type World = NoWorld<Self>;
 
 		const NAME: &'static str = "board";
+		const ID: &'static str = "com.example.board";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2483,105 +2422,7 @@ mod tests {
 			"up",
 			"end Some(Copy)"
 		]);
-		assert_eq!(session.app().ui.input.pressed(), None, "the swallowed release was delivered");
-	}
-
-	/// A document with a web view on `.page` in `.frame`, logging the reports
-	/// `.frame` hears.
-	struct Page {
-		/// The UI.
-		ui:  Ui<Self>,
-		/// Reports as `.frame` hears them.
-		log: Vec<stencil_ui::WebEvent>,
-	}
-
-	impl HasUi for Page {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Page {}
-
-	impl App for Page {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "page";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			#[expect(
-				clippy::literal_string_with_formatting_args,
-				reason = "test CSS contains braces"
-			)]
-			ui.add_sheet("page.css", "body{margin:0}.page{height:80px}");
-			let body = ui.body();
-			let mut div = |parent, class: &str| {
-				let node = ui.create(stencil_ui::Tag::Div);
-				ui.append(parent, node);
-				ui.add_class(node, class);
-				node
-			};
-			let frame = div(body, "frame");
-			let (page, _plain) = (div(frame, "page"), div(frame, "plain"));
-			ui.embed_web(page, "https://example.com/");
-			ui.on(frame, EventKind::WebView, |page: &mut Self, event| {
-				page.log.extend(event.web.clone());
-			});
-			Ok(Self { ui, log: Vec::new() })
-		}
-	}
-
-	#[test]
-	fn webview_command_reports_to_the_element_with_the_web_view() {
-		let mut session = Session::<Page>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("webview", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let mut run = |line: &str| session.control(line).0;
-
-		assert_eq!(
-			run("webview .plain title x"),
-			Err("no element matching `.plain` has a web view".to_owned())
-		);
-		run("webview \".frame div\" title \"Example Domain\"").expect("the page's title");
-		run("webview .page loading 1").expect("loaded");
-		let views = run("stats").expect("stats").expect("json")["webviews"].clone();
-		assert_eq!(
-			views,
-			json!([{
-				"element": "div.frame>div.page",
-				"url": "https://example.com/",
-				"title": "Example Domain",
-				"hidden": false,
-				"focused": false,
-				"box": [0.0, 0.0, 400.0, 80.0],
-				"order": 0,
-				"radius": [0.0, 0.0, 0.0, 0.0],
-				"clip": null,
-				"alpha": 1.0,
-				"interactive": true,
-				"wheel": true,
-				"scrollbars": true,
-				"transform": null,
-				"zoom": 1.0,
-				"pageZoom": 1.0,
-				"tilted": false,
-				"holes": [],
-				"frozen": false,
-				"standIn": false,
-			}])
-		);
-		drop(run);
-		assert_eq!(session.app().log, [
-			stencil_ui::WebEvent::Title("Example Domain".to_owned()),
-			stencil_ui::WebEvent::Progress(1.0),
-		]);
+		assert_eq!(session.app().ui.input().pressed(), None, "the swallowed release was delivered");
 	}
 
 	/// A document whose body holds a focused edit context, logging the text
@@ -2605,6 +2446,7 @@ mod tests {
 		type World = NoWorld<Self>;
 
 		const NAME: &'static str = "pad";
+		const ID: &'static str = "com.example.pad";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -2625,7 +2467,7 @@ mod tests {
 			ui.on(pad, EventKind::BeforeInput, |pad: &mut Self, event| {
 				if let Some(input) = event.before_input.clone() {
 					if input == stencil_ui::BeforeInput::Command(stencil_ui::EditCommand::Copy) {
-						pad.ui.input.copied = Some("sel".to_owned());
+						pad.ui.copy("sel".to_owned());
 					}
 					pad.log.push(input);
 				}
@@ -2669,702 +2511,20 @@ mod tests {
 		]);
 	}
 
-	/// A document whose buttons open a file dialog and a message box and
-	/// set Dock and window state, logging its system events.
-	struct Desk {
-		/// The UI.
-		ui:     Ui<Self>,
-		/// Its system integration.
-		system: crate::System,
-		/// Dialog ids its calls returned.
-		opened: Vec<platform::DialogId>,
-		/// System events as they arrive.
-		events: Vec<SystemEvent>,
-	}
-
-	impl HasUi for Desk {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Desk {
-		fn system(&mut self) -> Option<&mut crate::System> {
-			Some(&mut self.system)
-		}
-
-		fn system_event(&mut self, event: &SystemEvent) {
-			self.events.push(event.clone());
-		}
-	}
-
-	impl App for Desk {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "desk";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			ui.add_sheet("desk.css", "div{height:50px}");
-			let body = ui.body();
-			let mut div = |class: &str| {
-				let node = ui.create(stencil_ui::Tag::Div);
-				ui.append(body, node);
-				ui.add_class(node, class);
-				node
-			};
-			let (open, ask, status) = (div("open"), div("ask"), div("status"));
-			ui.on(open, EventKind::Click, |desk: &mut Self, _| {
-				let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
-				let id = desk.system.open_dialog(dialog);
-				desk.opened.push(id);
-			});
-			ui.on(ask, EventKind::Click, |desk: &mut Self, _| {
-				let id = desk.system.message_box(platform::MessageBox {
-					message: "Discard changes?".to_owned(),
-					buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
-					cancel: Some(0),
-					checkbox: Some(("Don't ask again".to_owned(), false)),
-					..Default::default()
-				});
-				desk.opened.push(id);
-			});
-			ui.on(status, EventKind::Click, |desk: &mut Self, _| {
-				desk.system.set_badge(Some("3"));
-				desk.system.set_title("Desk — a.txt");
-				desk.system.set_progress(platform::Progress::Normal(0.5));
-				desk
-					.system
-					.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
-			});
-			Ok(Self { ui, system: crate::System::default(), opened: Vec::new(), events: Vec::new() })
-		}
-	}
-
-	#[test]
-	fn accessibility_preferences_and_haptic_replies_reach_document() {
-		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("preferences", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		for (word, on) in [("on", true), ("off", false)] {
-			for preference in [
-				"reduce-motion",
-				"reduce-transparency",
-				"increase-contrast",
-				"differentiate-without-color",
-			] {
-				session
-					.control(&format!("{preference} {word}"))
-					.0
-					.expect("sets preference");
-			}
-			let ui = &session.app().ui;
-			assert_eq!(ui.reduced_motion, on);
-			assert_eq!(ui.reduced_transparency, on);
-			assert_eq!(ui.increased_contrast, on);
-			assert_eq!(ui.differentiate_without_color, on);
-		}
-		let id = session
-			.app()
-			.system
-			.haptic(platform::HapticFeedback::Alignment);
-		session.control("wait 1").0.expect("flushes request");
-		assert!(session.app().events.is_empty());
-		session
-			.control("haptic-reply unsupported")
-			.0
-			.expect("answers request");
-		assert_eq!(session.app().events, [SystemEvent::Haptic {
-			id,
-			feedback: platform::HapticFeedback::Alignment,
-			result: Err(platform::HostError::Unsupported),
-		}]);
-		assert!(session.control("haptic-reply submitted").0.is_err());
-	}
-
-	#[test]
-	fn system_commands_answer_dialogs_and_show_state() {
-		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("system", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let mut run = |line: &str| session.control(line).0;
-
-		assert_eq!(
-			run("global-shortcut CmdOrCtrl+Shift+D"),
-			Err("global-shortcut: `CmdOrCtrl+Shift+D` is not registered".to_owned())
-		);
-		run("click .open").expect("opens a dialog");
-		run("click .ask").expect("opens a message box");
-		let system = run("system").expect("system").expect("json");
-		assert_eq!(system["dialogs"][0]["kind"], json!("open"));
-		assert_eq!(system["dialogs"][0]["multiple"], json!(true));
-		assert_eq!(system["dialogs"][1]["kind"], json!("message"));
-		assert_eq!(system["dialogs"][1]["buttons"], json!(["Keep", "Discard"]));
-		assert_eq!(
-			run("dialog 2 open /x"),
-			Err(
-				"dialog: dialog 2 is a message dialog (answer it with `dialog button N` or `dialog \
-				 cancel`)"
-					.to_owned()
-			)
-		);
-
-		assert_eq!(run("dialog open /a /b"), Ok(Some(json!({ "id": 1 }))));
-		assert_eq!(run("dialog button 1 checked"), Ok(Some(json!({ "id": 2 }))));
-		assert_eq!(run("dialog cancel"), Err("dialog: no pending dialog".to_owned()));
-		assert_eq!(run("system").expect("system").expect("json")["dialogs"], json!([]));
-
-		run("click .status").expect("sets state");
-		let system = run("system").expect("system").expect("json");
-		assert_eq!(system["badge"], json!("3"));
-		assert_eq!(system["title"], json!("Desk — a.txt"));
-		assert_eq!(system["progress"], json!({ "state": "normal", "value": 0.5 }));
-		assert_eq!(system["shortcuts"], json!(["CmdOrCtrl+Shift+D"]));
-		run("global-shortcut CmdOrCtrl+Shift+D").expect("registered now");
-		drop(run);
-
-		let desk = session.app();
-		let shortcut = "CmdOrCtrl+Shift+D".parse().expect("accelerator");
-		assert_eq!(desk.events, [
-			SystemEvent::Dialog {
-				id:     desk.opened[0],
-				result: platform::DialogResult::Open {
-					files: vec!["/a".into(), "/b".into()],
-					blobs: Vec::new(),
-				},
-			},
-			SystemEvent::Dialog {
-				id:     desk.opened[1],
-				result: platform::DialogResult::Message { button: 1, checked: true },
-			},
-			SystemEvent::GlobalShortcut(shortcut),
-		]);
-	}
-
-	#[test]
-	fn global_input_permissions_and_sounds_headless() {
-		static MEOW: &[u8] = b"not really audio";
-		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("monitor", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		assert_eq!(
-			session.control("global-input key").0,
-			Err("global-input: no document has the input monitor on".to_owned())
-		);
-		session.app().system.set_input_monitor(true);
-		session.control("global-input key").0.expect("delivers");
-		session
-			.control("global-input scroll 0 -12.5")
-			.0
-			.expect("delivers");
-		assert_eq!(session.app().events, [
-			SystemEvent::GlobalInput(platform::GlobalInput::KeyDown),
-			SystemEvent::GlobalInput(platform::GlobalInput::Scroll { dx: 0.0, dy: -12.5 }),
-		]);
-
-		let system = &mut session.app().system;
-		assert_eq!(system.permission(platform::Permission::Accessibility), None);
-		system.request_permission(platform::Permission::Accessibility);
-		system.play_sound("meow", platform::Sound { data: MEOW, volume: 1.5, looped: false });
-		system.stop_sound("purring");
-		session
-			.control("permission accessibility on")
-			.0
-			.expect("grants");
-		session
-			.control("permission input-monitoring off")
-			.0
-			.expect("revokes");
-		let system = &session.app().system;
-		assert_eq!(system.permission(platform::Permission::Accessibility), Some(true));
-		assert_eq!(system.permission(platform::Permission::InputMonitoring), Some(false));
-
-		let state = session.control("system").0.expect("system").expect("json");
-		assert_eq!(state["inputMonitor"], json!(true));
-		assert_eq!(
-			state["permissions"],
-			json!({
-				"accessibility": true, "input-monitoring": false,
-			})
-		);
-		assert_eq!(
-			state["log"],
-			json!([
-				{ "op": "request-permission", "permission": "accessibility" },
-				{ "op": "play-sound", "key": "meow", "bytes": MEOW.len(), "volume": 1.0, "looped": false },
-				{ "op": "stop-sound", "key": "purring" },
-			])
-		);
-	}
-
-	#[test]
-	fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
-		let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("secure", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let secure = |session: &mut Session<Desk>| {
-			session.control("system").0.expect("system").expect("json")["secure_input"].clone()
-		};
-		assert_eq!(secure(&mut session), json!(false));
-
-		let ui = &mut session.app().ui;
-		let field = ui.create(stencil_ui::Tag::Input);
-		ui.set_attr(field, "type", "password");
-		let body = ui.body();
-		ui.append(body, field);
-		ui.focus(field);
-		assert_eq!(secure(&mut session), json!(true), "focused password field");
-		session
-			.control("window-focus off")
-			.0
-			.expect("blurs the window");
-		assert_eq!(secure(&mut session), json!(false), "window not focused");
-		session
-			.control("window-focus on")
-			.0
-			.expect("focuses the window");
-		assert_eq!(secure(&mut session), json!(true));
-
-		session.app().ui.blur();
-		assert_eq!(secure(&mut session), json!(false), "no password field focused");
-		session.app().system.set_secure_input(true);
-		assert_eq!(secure(&mut session), json!(true), "the app asks");
-		session
-			.control("window-focus off")
-			.0
-			.expect("blurs the window");
-		assert_eq!(secure(&mut session), json!(false), "the app's wish waits for focus");
-	}
-
-	/// A document that shares, registers its associations and keeps a
-	/// secret from buttons, logging its boot arguments and system events.
-	struct Launcher {
-		/// The UI.
-		ui:      Ui<Self>,
-		/// Its system integration.
-		system:  crate::System,
-		/// Its secure storage, taken at boot.
-		secrets: crate::Secrets,
-		/// The arguments it booted from.
-		args:    Vec<String>,
-		/// System events as they arrive.
-		events:  Vec<SystemEvent>,
-	}
-
-	impl HasUi for Launcher {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Launcher {
-		fn system(&mut self) -> Option<&mut crate::System> {
-			Some(&mut self.system)
-		}
-
-		fn system_event(&mut self, event: &SystemEvent) {
-			self.events.push(event.clone());
-		}
-	}
-
-	impl App for Launcher {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "launcher";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(args: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			ui.add_sheet("launcher.css", "div{height:50px}");
-			let body = ui.body();
-			let mut div = |class: &str| {
-				let node = ui.create(stencil_ui::Tag::Div);
-				ui.append(body, node);
-				ui.add_class(node, class);
-				node
-			};
-			let (share, register, keep) = (div("share"), div("register"), div("keep"));
-			ui.on(share, EventKind::Click, |app: &mut Self, _| {
-				let data = platform::ShareData {
-					text: Some("hello".to_owned()),
-					urls: vec!["https://stencil.so".to_owned()],
-					..Default::default()
-				};
-				let anchor = platform::Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
-				app.system.share(data, anchor);
-			});
-			ui.on(register, EventKind::Click, |app: &mut Self, _| {
-				app.system.register_associations();
-				app.system.is_default_for_scheme("launcher");
-			});
-			ui.on(keep, EventKind::Click, |app: &mut Self, _| {
-				app.secrets
-					.set("token", b"s3cret")
-					.expect("the headless store takes it");
-			});
-			Ok(Self {
-				ui,
-				system: crate::System::default(),
-				secrets: crate::secrets(),
-				args: args.to_vec(),
-				events: Vec::new(),
-			})
-		}
-	}
-
-	/// A [`Launcher`] session started from `args`, its first scenario open.
-	fn launcher(args: &[&str]) -> Session<Launcher> {
-		let args = args.iter().map(|arg| (*arg).to_owned()).collect();
-		let mut session = Session::<Launcher>::new(args).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("launch", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		session
-	}
-
-	#[test]
-	fn launch_opens_arrive_after_boot_and_second_launches_split_theirs() {
-		let mut session =
-			launcher(&["--open-url", "launcher://a", "--flag", "--open-file=/tmp/x.txt", "rest"]);
-		assert_eq!(session.app().args, ["--flag", "rest"]);
-		assert_eq!(session.app().events, [
-			SystemEvent::OpenUrl("launcher://a".to_owned()),
-			SystemEvent::OpenFiles(vec!["/tmp/x.txt".into()]),
-		]);
-
-		session.app().events.clear();
-		session
-			.control("second-instance --open-url launcher://b tail")
-			.0
-			.expect("delivered");
-		let cwd = std::env::current_dir().unwrap_or_default();
-		assert_eq!(session.app().events, [
-			SystemEvent::SecondInstance { args: vec!["tail".to_owned()], cwd },
-			SystemEvent::OpenUrl("launcher://b".to_owned()),
-		]);
-	}
-
-	#[test]
-	fn share_finish_answers_the_shown_share() {
-		let mut session = launcher(&[]);
-		let mut run = |line: &str| session.control(line).0;
-		assert_eq!(run("share-finish"), Err("share-finish: no share UI is shown".to_owned()));
-		run("click .share").expect("shares");
-		let system = run("system").expect("system").expect("json");
-		assert_eq!(system["share"]["text"], json!("hello"));
-		assert_eq!(system["share"]["urls"], json!(["https://stencil.so"]));
-		assert_eq!(system["share"]["anchor"], json!([1.0, 2.0, 3.0, 4.0]));
-		run("share-finish com.apple.share.Mail.compose").expect("finishes");
-		assert_eq!(run("system").expect("system").expect("json")["share"], Value::Null);
-		assert_eq!(run("share-finish cancel"), Err("share-finish: no share UI is shown".to_owned()));
-		drop(run);
-		assert_eq!(session.app().events, [SystemEvent::ShareFinished(Some(
-			"com.apple.share.Mail.compose".to_owned()
-		))]);
-	}
-
-	#[test]
-	fn headless_secrets_stay_in_memory_per_boot() {
-		let mut session = launcher(&[]);
-		session.control("click .keep").0.expect("keeps a secret");
-		let system = session.control("system").0.expect("system").expect("json");
-		assert_eq!(system["secrets"], json!(["token"]), "account names only");
-		let secrets = session.app().secrets.clone();
-		assert_eq!(secrets.get("token"), Ok(Some(b"s3cret".to_vec())));
-		let cipher = secrets.encrypt(b"plain").expect("encrypts");
-		assert_ne!(cipher, b"plain");
-		assert_eq!(secrets.decrypt(&cipher), Ok(b"plain".to_vec()));
-		assert!(secrets.decrypt(b"plain").is_err(), "foreign ciphertext is refused");
-		assert_eq!(secrets.delete("token"), Ok(true));
-		assert_eq!(secrets.get("token"), Ok(None));
-
-		secrets.set("left", b"over").expect("stores");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("again", PathBuf::new(), viewport, false, "")
-			.expect("boots again");
-		assert_eq!(session.app().secrets.get("left"), Ok(None), "every boot starts empty");
-		let system = session.control("system").0.expect("system").expect("json");
-		assert_eq!(system["secrets"], json!([]));
-	}
-
-	#[test]
-	fn headless_registration_only_flips_the_recorded_state() {
-		let _ = crate::set_associations(platform::Associations {
-			schemes:    vec![platform::UrlScheme {
-				scheme: "launcher".to_owned(),
-				name:   "Launcher link".to_owned(),
-			}],
-			file_types: Vec::new(),
-			folders:    false,
-			terminal:   false,
-		});
-		let mut session = launcher(&[]);
-		session.control("click .register").0.expect("registers");
-		let system = session.control("system").0.expect("system").expect("json");
-		assert_eq!(system["associations"]["registered"], json!(true));
-		assert_eq!(session.app().events, [
-			SystemEvent::Associations { registered: true },
-			SystemEvent::DefaultForScheme { scheme: "launcher".to_owned(), default: true },
-		]);
-	}
-
-	/// Two titled toolbar buttons on the kit.
-	struct Tools {
-		/// The UI.
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for Tools {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Tools {}
-
-	impl App for Tools {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "tools";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			stencil_kit::install(&mut ui);
-			let body = ui.body();
-			for (class, title, left) in [("a", "New branch  ⌘B", 40), ("b", "Undo  ⌘Z", 80)] {
-				let button = ui.create(stencil_ui::Tag::Button);
-				ui.add_class(button, class);
-				ui.set_attr(button, "title", title);
-				let style = InlineStyle::from("position:absolute;top:20px;width:28px;height:28px");
-				ui.set_style(button, style.with(P::Left, left));
-				ui.append(body, button);
-			}
-			Ok(Self { ui })
-		}
-	}
-
-	/// The tooltip overlay's keycaps (`None` while none shows).
-	fn shown_keys(session: &mut Session<Tools>) -> Option<Vec<String>> {
-		let doc: &mut stencil_ui::Document = session.app().ui();
-		let body = doc.body();
-		let tip = doc
-			.children(body)
-			.iter()
-			.copied()
-			.find(|&n| doc.has_class(n, "tooltip"))?;
-		let caps = dump::query(doc, ".tooltip .kbd").expect("selector");
-		assert!(caps.iter().all(|&c| doc.ancestors(c).any(|a| a == tip)));
-		Some(caps.iter().map(|&c| doc.text_content(c)).collect())
-	}
-
-	/// A kit chrome label over a kit content region (`.xp-scroll`).
-	struct Copyable {
-		/// The UI.
-		ui: Ui<Self>,
-	}
-
-	impl HasUi for Copyable {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Copyable {}
-
-	impl App for Copyable {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "copyable";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			stencil_kit::install(&mut ui);
-			let body = ui.body();
-			for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {
-				let el = ui.create(stencil_ui::Tag::Div);
-				ui.add_class(el, class);
-				let style = InlineStyle::from("position:absolute;left:20px;width:300px;height:30px");
-				ui.set_style(el, style.with(P::Top, top));
-				ui.append_text(el, "Some words to copy");
-				ui.append(body, el);
-			}
-			Ok(Self { ui })
-		}
-	}
-
-	#[test]
-	fn chrome_text_does_not_select_but_content_regions_do() {
-		let mut session = Session::<Copyable>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 200.0, scale: 1.0 };
-		session
-			.open("copy", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let drag = |session: &mut Session<Copyable>, y: u32| {
-			for line in [format!("down 24 {y}"), format!("move 200 {y}"), format!("up 200 {y}")] {
-				session.control(&line).0.expect(&line);
-			}
-			let doc: &stencil_ui::Document = session.app().ui();
-			stencil_ui::input::selection_text(doc)
-		};
-		assert_eq!(drag(&mut session, 34), "", "a label drag selects nothing");
-		assert!(!drag(&mut session, 94).is_empty(), "a content drag selects its text");
-	}
-
-	#[test]
-	fn tooltips_show_after_a_rest_switch_warm_and_hide_on_press() {
-		let mut session = Session::<Tools>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("tips", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let run = |session: &mut Session<Tools>, line: &str| {
-			session.control(line).0.expect(line);
-		};
-
-		run(&mut session, "hover .a");
-		run(&mut session, "wait 400");
-		assert_eq!(shown_keys(&mut session), None, "still resting");
-		run(&mut session, "wait 200");
-		assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "B".to_owned()]));
-
-		run(&mut session, "hover .b");
-		run(&mut session, "wait 16");
-		assert_eq!(shown_keys(&mut session), Some(vec!["⌘".to_owned(), "Z".to_owned()]), "warm");
-
-		run(&mut session, "click .b");
-		run(&mut session, "wait 1000");
-		assert_eq!(shown_keys(&mut session), None, "a press dismisses it");
-	}
-
-	/// A document that copies its own clipboard flavor beside text and pastes
-	/// raw flavors itself, logging what each paste read.
-	struct Clipper {
-		/// The UI.
-		ui:     Ui<Self>,
-		/// Its system integration.
-		system: crate::System,
-		/// One line per paste: the types present, then each flavor read.
-		log:    Vec<String>,
-	}
-
-	impl HasUi for Clipper {
-		fn ui(&mut self) -> &mut Ui<Self> {
-			&mut self.ui
-		}
-	}
-
-	impl Doc for Clipper {
-		fn system(&mut self) -> Option<&mut crate::System> {
-			Some(&mut self.system)
-		}
-
-		fn paste(&mut self, clipboard: &dyn crate::Clipboard) -> bool {
-			let read = clipboard.flavors(&["com.example.board", "com.apple.drawing"]);
-			let flavors: Vec<String> = read
-				.iter()
-				.map(|(kind, bytes)| format!("{kind}={}", String::from_utf8_lossy(bytes)))
-				.collect();
-			let text = clipboard.data().text.unwrap_or_default();
-			self
-				.log
-				.push(format!("{:?} {} text={text}", clipboard.types(), flavors.join(" ")));
-			!read.is_empty()
-		}
-	}
-
-	impl App for Clipper {
-		type World = NoWorld<Self>;
-
-		const NAME: &'static str = "clipper";
-
-		fn window() -> platform::WindowOptions {
-			platform::WindowOptions::default()
-		}
-
-		fn boot(_: &[String], _: Mode) -> Result<Self, String> {
-			let mut ui = Ui::new();
-			ui.add_sheet("clipper.css", "div{height:50px}");
-			let body = ui.body();
-			let copy = ui.create(stencil_ui::Tag::Div);
-			ui.append(body, copy);
-			ui.add_class(copy, "copy");
-			ui.on(copy, EventKind::Click, |doc: &mut Self, _| {
-				doc.system.set_clipboard(ClipboardData {
-					text: Some("2 shapes".to_owned()),
-					custom: vec![("com.example.board".to_owned(), b"{\"shapes\":2}".to_vec())],
-					..ClipboardData::default()
-				});
-			});
-			Ok(Self { ui, system: crate::System::default(), log: Vec::new() })
-		}
-	}
-
-	#[test]
-	fn the_headless_clipboard_keeps_raw_flavors_for_the_documents_paste() {
-		let mut session = Session::<Clipper>::new(Vec::new()).expect("a GPU");
-		let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
-		session
-			.open("clipboard", PathBuf::new(), viewport, false, "")
-			.expect("boots");
-		let run = |session: &mut Session<Clipper>, line: &str| session.control(line).0.expect(line);
-		run(&mut session, "click .copy");
-		run(&mut session, "wait 1");
-		run(&mut session, "key Meta+v");
-		let drawing =
-			std::env::temp_dir().join(format!("stencil-drawing-{}.bin", std::process::id()));
-		fs::write(&drawing, b"pk").expect("writes the fixture");
-		let line = format!("clipboard text hi flavor com.apple.drawing {}", drawing.display());
-		run(&mut session, &line);
-		run(&mut session, "key Meta+v");
-		run(&mut session, "clipboard clear");
-		run(&mut session, "key Meta+v");
-		fs::remove_file(&drawing).expect("removes the fixture");
-		assert_eq!(session.app().log, [
-			r#"["com.example.board"] com.example.board={"shapes":2} text=2 shapes"#,
-			r#"["com.apple.drawing"] com.apple.drawing=pk text=hi"#,
-			"[]  text=",
-		]);
-	}
-
-	/// A button counting its clicks, a box whose opacity transitions over a
-	/// second once the button is clicked, and a button toggling the
-	/// devtools as an app's own key binding would.
+	/// A button counting its clicks and a box whose opacity transitions over
+	/// a second once the button is clicked, with a world command and the
+	/// [`Probe`] extension.
 	struct Lab {
 		/// The UI.
-		ui:     Ui<Self>,
-		/// Its system integration.
-		system: crate::System,
+		ui:      Ui<Self>,
 		/// Clicks the button heard.
-		clicks: u32,
+		clicks:  u32,
 		/// The button.
-		go:     NodeId,
+		go:      NodeId,
 		/// The fading box.
-		fade:   NodeId,
+		fade:    NodeId,
+		/// The sides `resize-pane` was given.
+		resized: Vec<Side>,
 	}
 
 	impl HasUi for Lab {
@@ -3373,16 +2533,119 @@ mod tests {
 		}
 	}
 
-	impl Doc for Lab {
-		fn system(&mut self) -> Option<&mut crate::System> {
-			Some(&mut self.system)
+	impl Doc for Lab {}
+
+	/// [`Lab`]'s world commands.
+	#[derive(Clone, Debug, PartialEq, Grammar)]
+	enum LabWorld {
+		/// Resizes the pane towards a side (Tern's word, beside the
+		/// runtime's `resize W H`).
+		#[op("resize-pane {side}")]
+		ResizePane(Side),
+	}
+
+	/// A side.
+	#[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
+	enum Side {
+		/// The left.
+		#[op("left")]
+		Left,
+		/// The right.
+		#[op("right")]
+		Right,
+	}
+
+	impl World for LabWorld {
+		type App = Lab;
+
+		fn run(&self, lab: &mut Lab) -> Result<Settle<Lab>, CommandError> {
+			let Self::ResizePane(side) = self;
+			lab.resized.push(*side);
+			Ok(Settle::NONE)
+		}
+	}
+
+	/// A companion an extension opens.
+	struct Panel {
+		/// The UI.
+		ui: Ui<Self>,
+	}
+
+	impl HasUi for Panel {
+		fn ui(&mut self) -> &mut Ui<Self> {
+			&mut self.ui
+		}
+	}
+
+	impl Doc for Panel {}
+
+	/// The `probe` words.
+	const PROBE: crate::commands::CommandSet = crate::commands::CommandSet::new("probe", &[
+		Form::text("probe", "open|close|grab|served", "a test extension"),
+	]);
+
+	/// A test extension: `probe open` and `probe close` open and close the
+	/// companion `probe`, `probe grab` takes the next press from the
+	/// document, `probe served` counts its serves.
+	#[derive(Default)]
+	struct Probe {
+		/// The next press is its own.
+		grab:   bool,
+		/// Serves so far.
+		served: u32,
+	}
+
+	impl<D: Doc> crate::Extension<D> for Probe {
+		fn commands(&self) -> Option<crate::commands::CommandSet> {
+			Some(PROBE)
+		}
+
+		fn command(
+			&mut self,
+			driver: &mut dyn Driver,
+			_line: &str,
+			line: &[Token],
+		) -> Result<Option<Value>, String> {
+			match line.get(1).map(|t| t.text.as_str()) {
+				Some("open") => {
+					let panel = Panel { ui: Ui::new() };
+					let options = platform::WindowOptions::default();
+					let opening = Opening::new("probe", options, panel, Extensions::default());
+					driver.open(opening).map(|()| None)
+				},
+				Some("close") => {
+					driver.close("probe");
+					Ok(None)
+				},
+				Some("grab") => {
+					self.grab = true;
+					Ok(None)
+				},
+				Some("served") => Ok(Some(json!(self.served))),
+				_ => Err("probe: expected open|close|grab|served".to_owned()),
+			}
+		}
+
+		fn serve(&mut self, _: &mut dyn Driver) -> bool {
+			self.served += 1;
+			false
+		}
+
+		fn intercept(&mut self, _: &mut dyn Driver, event: &InputEvent) -> bool {
+			let press = matches!(event, InputEvent::PointerDown { .. } | InputEvent::PointerUp { .. });
+			let took = self.grab && press;
+			if matches!(event, InputEvent::PointerUp { .. }) {
+				self.grab = false;
+			}
+			took
 		}
 	}
 
 	impl App for Lab {
-		type World = NoWorld<Self>;
+		type World = LabWorld;
 
 		const NAME: &'static str = "lab";
+		const ID: &'static str = "com.example.lab";
 
 		fn window() -> platform::WindowOptions {
 			platform::WindowOptions::default()
@@ -3408,12 +2671,11 @@ mod tests {
 				let fade = lab.fade;
 				lab.ui.add_class(fade, "on");
 			});
-			let tools = ui.create(stencil_ui::Tag::Div);
-			ui.add_class(tools, "tools");
-			ui.set_style(tools, "position:absolute;left:10px;top:150px;width:40px;height:20px");
-			ui.append(body, tools);
-			ui.on(tools, EventKind::Click, |lab: &mut Self, _| lab.system.toggle_devtools());
-			Ok(Self { ui, system: crate::System::default(), clicks: 0, go, fade })
+			Ok(Self { ui, clicks: 0, go, fade, resized: Vec::new() })
+		}
+
+		fn extensions<D: Doc>() -> Extensions<D> {
+			Extensions::default().with(Probe::default())
 		}
 	}
 
@@ -3427,79 +2689,62 @@ mod tests {
 		session
 	}
 
-	/// Presses the devtools' picker button.
-	const PICK: &str = "click \"[aria-label='Select an element to inspect']\"";
-
-	/// Elements of the devtools' overlay in the main document.
-	fn overlay(session: &mut Session<Lab>) -> usize {
-		let doc = session.app.doc();
-		doc.query_all("[data-devtools]").expect("selector").len()
-	}
-
 	#[test]
-	fn devtools_open_as_a_document_and_close_leaving_the_app_as_it_was() {
+	fn an_extensions_words_open_and_close_its_companion_and_it_sees_input_first() {
 		let out = tempfile::tempdir().expect("a temp dir");
 		let mut session = lab(out.path());
 		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
 
-		run(&mut session, "devtools");
-		assert_eq!(session.names(), "main, devtools");
-		run(&mut session, "target devtools");
-		let shot = run(&mut session, "shot devtools").expect("shot json");
-		let png = PathBuf::from(shot["png"].as_str().expect("png path"));
-		assert!(png.is_file(), "the devtools document renders");
-		// Picking highlights the element under the pointer in the app.
-		run(&mut session, PICK);
+		run(&mut session, "probe open");
+		assert_eq!(session.names(), "main, probe");
+		run(&mut session, "target probe");
 		run(&mut session, "target main");
-		run(&mut session, "hover .go");
-		run(&mut session, "wait 50");
-		assert!(overlay(&mut session) > 0, "the hovered element is highlighted");
+		run(&mut session, "probe grab");
+		run(&mut session, "click .go");
+		assert_eq!(session.app.clicks, 0, "the extension took the press");
+		run(&mut session, "click .go");
+		assert_eq!(session.app.clicks, 1, "then input reaches the app again");
+		let served = run(&mut session, "probe served").expect("a count");
+		assert!(served.as_u64().is_some_and(|n| n > 0), "served after the frames: {served}");
+		assert_eq!(
+			session.control("probe nope").0,
+			Err("probe: expected open|close|grab|served".to_owned())
+		);
 
-		run(&mut session, "devtools close");
+		run(&mut session, "probe close");
 		assert_eq!(session.names(), "main");
-		assert_eq!(overlay(&mut session), 0, "the overlay left with the devtools");
-		assert!(session.control("target devtools").0.is_err());
+		assert!(session.control("target probe").0.is_err());
 	}
 
 	#[test]
-	fn an_apps_own_devtools_binding_opens_and_closes_them() {
+	fn a_world_word_runs_over_the_control_path_beside_the_runtimes_resize() {
 		let out = tempfile::tempdir().expect("a temp dir");
 		let mut session = lab(out.path());
-		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
-
-		run(&mut session, "click .tools");
-		assert_eq!(session.names(), "main, devtools");
-		run(&mut session, "click .tools");
-		assert_eq!(session.names(), "main");
-		assert_eq!(overlay(&mut session), 0);
+		// Control lines once tried the control commands first, so a control
+		// word's argument error came back for a world line (`resize left`).
+		// Each word has one owner now: the world's lines reach the world.
+		assert_eq!(session.control("resize-pane left").0, Ok(None));
+		assert_eq!(session.control("resize-pane right").0, Ok(None));
+		assert_eq!(session.app.resized, [Side::Left, Side::Right]);
+		let error = session.control("resize-pane up").0.expect_err("no such side");
+		assert!(error.contains("resize-pane"), "the world's own error: {error}");
+		assert_eq!(session.control("resize 320 200").0, Ok(None));
+		assert_eq!(session.slots[0].viewport.width, 320.0);
+		assert_eq!(
+			session.control("resize left").0,
+			Err("resize: expected W H (positive)".to_owned())
+		);
+		let tern = crate::commands::CommandSet::new("tern", &[Form::text("resize", "<dir>", "")]);
+		let collision = Commands::new(std::iter::empty(), tern).expect_err("`resize` is taken");
+		assert_eq!((collision.first, collision.second), ("control", "tern"));
 	}
 
 	#[test]
-	fn a_click_while_picking_selects_the_element_instead_of_reaching_the_app() {
-		let out = tempfile::tempdir().expect("a temp dir");
-		let mut session = lab(out.path());
-		let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
-
-		run(&mut session, "devtools");
-		run(&mut session, "target devtools");
-		run(&mut session, PICK);
-		run(&mut session, "target main");
-		run(&mut session, "click .go");
-		let go = session.app.go;
-		assert_eq!(session.app.clicks, 0, "the app never saw the picking click");
-		let selected = session.devtools.as_ref().and_then(Inspector::selected);
-		assert_eq!(selected, Some(go));
-
-		run(&mut session, "click .go");
-		assert_eq!(session.app.clicks, 1, "picking ended with the pick");
-	}
-
-	#[test]
-	fn the_devtools_clock_rate_slows_transitions() {
+	fn the_timeline_rate_slows_transitions() {
 		let opacity_after = |rate: f64| {
 			let out = tempfile::tempdir().expect("a temp dir");
 			let mut session = lab(out.path());
-			SessionTarget { session: &mut session }.clock(Clock::Run { rate });
+			SessionDriver { session: &mut session }.timeline(Timeline::Run { rate });
 			let run = |session: &mut Session<Lab>, line: &str| session.control(line).0.expect(line);
 			run(&mut session, "click .go");
 			run(&mut session, "wait 400");
@@ -3528,15 +2773,15 @@ mod tests {
 			.0
 			.expect("reduce-motion");
 		assert!(reduced(&mut session));
-		let off = Media { reduce_motion: Some(false), ..Media::default() };
-		SessionTarget { session: &mut session }.emulate(&off);
+		let off = Emulation { reduce_motion: Some(false), ..Emulation::default() };
+		SessionDriver { session: &mut session }.emulate(&off);
 		assert!(!reduced(&mut session), "the override wins");
 		session
 			.control("reduce-motion on")
 			.0
 			.expect("reduce-motion");
 		assert!(!reduced(&mut session), "and outlives system changes");
-		SessionTarget { session: &mut session }.emulate(&Media::default());
+		SessionDriver { session: &mut session }.emulate(&Emulation::default());
 		assert!(reduced(&mut session), "the system's setting is back");
 	}
 }

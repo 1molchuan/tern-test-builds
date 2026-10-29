@@ -577,7 +577,7 @@ fn sample(state: &mut State, cx: &mut Cx<'_>) {
 		restyles as f32,
 		layouts as f32,
 		doc.nodes.len() as f32,
-		doc.anim.running().len() as f32,
+		doc.anim().running().len() as f32,
 	];
 	for (series, value) in state.monitor.iter_mut().zip(values) {
 		if series.len() == MONITOR {

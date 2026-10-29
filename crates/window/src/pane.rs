@@ -4,12 +4,14 @@
 
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, InputEvent, NodeId, Ui, WebEvent, a11y::accesskit::ActionRequest, color::Rgba, gfx,
+	Document, InputEvent, Ui,
+	a11y::accesskit::ActionRequest,
+	color::Rgba,
+	gfx,
+	settle::{Phase, settle},
 };
 
-use crate::{
-	Clipboard, Doc, Menus, RenderOptions, System, SystemEvent, WebCalls, WebReport, clear_color,
-};
+use crate::{Clipboard, Doc, Lent, Menus, RenderOptions, clear_color};
 
 /// A document as drivers see it (implemented for every [`Doc`]).
 pub trait Pane {
@@ -20,11 +22,8 @@ pub trait Pane {
 	/// Performs an assistive-technology action
 	/// ([`Ui::accessibility_action`]); returns whether it was performed.
 	fn accessibility_action(&mut self, request: &ActionRequest) -> bool;
-	/// Delivers what element `node`'s web view reported
-	/// ([`Ui::web_event`]); returns whether a handler ran.
-	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool;
-	/// [`Doc::gpu`].
-	fn gpu(&mut self, info: &gfx::GpuInfo);
+	/// [`GpuPolicy::opened`](crate::GpuPolicy::opened).
+	fn gpu_opened(&mut self, info: &gfx::GpuInfo);
 	/// [`Doc::waker`].
 	fn waker(&mut self, wake: Wake);
 	/// [`Doc::tick`].
@@ -48,7 +47,7 @@ pub trait Pane {
 	fn differentiate_without_color(&mut self, on: bool);
 	/// [`Doc::background`].
 	fn background(&mut self) -> Rgba;
-	/// [`Doc::render_options`].
+	/// [`GpuPolicy::render_options`](crate::GpuPolicy::render_options).
 	fn render_options(&mut self) -> RenderOptions;
 	/// Document time (ms) of the earliest pending timer.
 	fn next_timer_due(&mut self) -> Option<f64>;
@@ -60,14 +59,8 @@ pub trait Pane {
 	fn menu_closed(&mut self);
 	/// [`Doc::paste`].
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool;
-	/// [`Doc::system`].
-	fn system(&mut self) -> Option<&mut System>;
-	/// [`Doc::system_event`].
-	fn system_event(&mut self, event: &SystemEvent);
-	/// [`Doc::web_calls`].
-	fn web_calls(&mut self) -> Option<&mut WebCalls>;
-	/// [`Doc::web_report`].
-	fn web_report(&mut self, node: NodeId, report: WebReport);
+	/// It lent to an extension's hook.
+	fn lent(&mut self) -> Lent<'_>;
 }
 
 impl<D: Doc> Pane for D {
@@ -84,12 +77,10 @@ impl<D: Doc> Pane for D {
 		Ui::accessibility_action(self, D::ui, request)
 	}
 
-	fn web_event(&mut self, node: NodeId, event: WebEvent) -> bool {
-		Ui::web_event(self, D::ui, node, event)
-	}
-
-	fn gpu(&mut self, info: &gfx::GpuInfo) {
-		Doc::gpu(self, info);
+	fn gpu_opened(&mut self, info: &gfx::GpuInfo) {
+		if let Some(gpu) = Doc::gpu(self) {
+			gpu.opened(info);
+		}
 	}
 
 	fn waker(&mut self, wake: Wake) {
@@ -137,7 +128,7 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn render_options(&mut self) -> RenderOptions {
-		Doc::render_options(self)
+		crate::render_options(self)
 	}
 
 	fn next_timer_due(&mut self) -> Option<f64> {
@@ -160,20 +151,8 @@ impl<D: Doc> Pane for D {
 		Doc::paste(self, clipboard)
 	}
 
-	fn system(&mut self) -> Option<&mut System> {
-		Doc::system(self)
-	}
-
-	fn system_event(&mut self, event: &SystemEvent) {
-		Doc::system_event(self, event);
-	}
-
-	fn web_calls(&mut self) -> Option<&mut WebCalls> {
-		Doc::web_calls(self)
-	}
-
-	fn web_report(&mut self, node: NodeId, report: WebReport) {
-		Doc::web_report(self, node, report);
+	fn lent(&mut self) -> Lent<'_> {
+		Lent::new(self)
 	}
 }
 
@@ -188,11 +167,11 @@ pub enum Caret {
 }
 
 /// Renders `pane` offscreen at its viewport's device size as a window
-/// showing it idle would: waits for the code highlighting, diagram rasters
-/// and streamed models worker threads are producing (ticking the app at
-/// `now_ms`, app time, while editable views have highlighting to pull), paints
-/// again while layers settle, renders again when the glyph atlas ran out of
-/// room.
+/// showing it idle would: waits for what worker threads are producing by
+/// running the registered settlers ([`stencil_ui::settle`]) phase by phase
+/// (ticking the app at `now_ms`, app time, while [`Phase::Tick`] settlers
+/// have work to pull), paints again while layers settle, renders again when
+/// the glyph atlas ran out of room.
 pub fn capture(
 	pane: &mut dyn Pane,
 	gpu: &gfx::Gpu,
@@ -206,20 +185,20 @@ pub fn capture(
 	// Each round pulls what landed; a pull can ask for more (lines lexed
 	// while the viewport moved). A round that brings nothing new ends it.
 	for _ in 0..TRACKER_ROUNDS {
-		if !stencil_kit::highlight::settle_trackers() {
+		if !settle(Phase::Tick) {
 			break;
 		}
 		pane.tick(now_ms);
 		let now = pane.doc().now;
 		pane.update(now);
 	}
-	if stencil_kit::highlight::settle() {
+	if settle(Phase::Update) {
 		let now = pane.doc().now;
 		pane.update(now);
 	}
-	// Streamed model fences show what their worker built when the app's
-	// callbacks run; a round that brings nothing ends it.
-	while stencil_kit::model::settle_models() {
+	// Updates show what workers built when the app's callbacks run; a round
+	// that brings nothing ends it.
+	while settle(Phase::Updates) {
 		let now = pane.doc().now;
 		pane.update(now);
 	}
@@ -230,10 +209,10 @@ pub fn capture(
 		doc.set_caret_hidden(true);
 	}
 	doc.scene(gpu, renderer);
-	while stencil_kit::settle_diagrams() | stencil_kit::figure::settle_figures() {
+	while settle(Phase::Scene) {
 		doc.scene(gpu, renderer);
 	}
-	if doc.paint.animating {
+	if doc.paint().animating {
 		doc.scene(gpu, renderer);
 	}
 	let (scale, [w, h]) = (doc.scale, doc.viewport);
@@ -253,8 +232,9 @@ pub fn capture(
 	image
 }
 
-/// Most tick rounds [`capture`] spends pulling tracked highlighting (one
-/// normally does; a viewport lexed while it moved takes a second).
+/// Most tick rounds [`capture`] spends on [`Phase::Tick`] settlers (tracked
+/// highlighting: one normally does; a viewport lexed while it moved takes a
+/// second).
 const TRACKER_ROUNDS: usize = 4;
 
 /// Frees `renderer`'s copies of `doc`'s images (before the document goes

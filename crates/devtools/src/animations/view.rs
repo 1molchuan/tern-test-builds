@@ -19,6 +19,7 @@
 
 use std::rc::Rc;
 
+use stencil_icons::Icon;
 use stencil_kit::{Segmented, SegmentedHandle};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Tag, Ui, css::Length, ui};
 
@@ -26,7 +27,7 @@ use super::{Effect, Group, Model, Play, Request, Speed, ms_text};
 use crate::{
 	link::{DrawerTab, Highlight},
 	rows::Rows,
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// Row pitch in CSS px.
@@ -107,16 +108,16 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.drawer(DrawerTab::Animations);
 		let r = ui!(ui, host =>
 			<div class="dt-animations an">
 				<div ref=bar class="dt-toolbar an-bar" role="toolbar" aria-label="Animations">
 					<button class="dt-tool sm" title="Clear all" aria-label="Clear all"
-						on:click={|dt: &mut Devtools, _| send(dt, Request::Clear)}><i:slash-circle/></button>
+						on:click={|dt: &mut Front, _| send(dt, Request::Clear)}><i:slash-circle/></button>
 					<button ref=pause class="dt-tool sm an-pause-all" title="Pause all"
 						aria-label="Pause all" aria-pressed="false"
-						on:click={|dt: &mut Devtools, _| {
+						on:click={|dt: &mut Front, _| {
 							let on = !dt.model().animations.paused;
 							send(dt, Request::PauseAll(on));
 						}}><i:pause/><i:play/></button>
@@ -136,9 +137,9 @@ impl Panel {
 						<div class="an-who">
 							<button ref=play class="dt-tool sm an-play" title="Pause group"
 								aria-label="Pause group"
-								on:click={|dt: &mut Devtools, _| toggle_group(dt)}><i:pause/><i:play/></button>
+								on:click={|dt: &mut Front, _| toggle_group(dt)}><i:pause/><i:play/></button>
 							<button class="dt-tool sm" title="Replay group" aria-label="Replay group"
-								on:click={|dt: &mut Devtools, _| {
+								on:click={|dt: &mut Front, _| {
 									let selected = dt.model().animations.selected;
 									if let Some(group) = selected {
 										send(dt, Request::Replay(group));
@@ -158,9 +159,9 @@ impl Panel {
 		let speed = Component::mount(
 			Speed::ALL
 				.iter()
-				.fold(Segmented::<Devtools>::default(), |seg, s| seg.option(s.label(), s.label()))
+				.fold(Segmented::<Front>::default(), |seg, s| seg.option(s.label(), s.label()))
 				.value(Speed::Normal.label())
-				.on_change(|dt: &mut Devtools, value: &str| {
+				.on_change(|dt: &mut Front, value: &str| {
 					if let Some(speed) = Speed::ALL.into_iter().find(|s| s.label() == value) {
 						dt.panels.animations.speed_set = speed;
 						send(dt, Request::Speed(speed));
@@ -178,8 +179,8 @@ impl Panel {
 		ui.add_class(count, "an-count");
 		ui.append(r.bar, count);
 
-		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Devtools, ev| step_group(dt, ev));
-		ui.on(r.ruler, EventKind::PointerDown, |dt: &mut Devtools, ev| {
+		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Front, ev| step_group(dt, ev));
+		ui.on(r.ruler, EventKind::PointerDown, |dt: &mut Front, ev| {
 			if ev.button != stencil_ui::PointerButton::Primary {
 				return;
 			}
@@ -190,12 +191,12 @@ impl Panel {
 			scrub_to(dt, ev.x);
 			ev.prevent();
 		});
-		ui.on(r.ruler, EventKind::PointerMove, |dt: &mut Devtools, ev| {
+		ui.on(r.ruler, EventKind::PointerMove, |dt: &mut Front, ev| {
 			if dt.panels.animations.dragging {
 				scrub_to(dt, ev.x);
 			}
 		});
-		let end = |dt: &mut Devtools, _: &mut Event| {
+		let end = |dt: &mut Front, _: &mut Event| {
 			let panel = &mut dt.panels.animations;
 			if std::mem::take(&mut panel.dragging) {
 				dt.ui.remove_class(panel.ruler, "dragging");
@@ -203,7 +204,7 @@ impl Panel {
 		};
 		ui.on(r.ruler, EventKind::PointerUp, end);
 		ui.on(r.ruler, EventKind::PointerCancel, end);
-		ui.on(r.ruler, EventKind::KeyDown, |dt: &mut Devtools, ev| scrub_key(dt, ev));
+		ui.on(r.ruler, EventKind::KeyDown, |dt: &mut Front, ev| scrub_key(dt, ev));
 		let list = Rows::mount(ui, r.rows, ROW, list, create_row, fill_row);
 		Self {
 			root: r.root,
@@ -229,7 +230,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if !dt.view().drawer_shows(DrawerTab::Animations) {
 			return;
 		}
@@ -250,7 +251,7 @@ impl Panel {
 	}
 
 	/// The toolbar: pause all, speed, group count.
-	fn render_bar(&mut self, ui: &mut Ui<Devtools>, model: &Model) {
+	fn render_bar(&mut self, ui: &mut Ui<Front>, model: &Model) {
 		let paused = model.paused;
 		ui.toggle_class(self.pause, "on", paused);
 		ui.set_attr(self.pause, "aria-pressed", if paused { "true" } else { "false" });
@@ -274,7 +275,7 @@ impl Panel {
 
 	/// The group previews: drops forgotten groups' cards, adds new ones in
 	/// front, redraws those whose content changed.
-	fn render_strip(&mut self, ui: &mut Ui<Devtools>, model: &Model) {
+	fn render_strip(&mut self, ui: &mut Ui<Front>, model: &Model) {
 		self.cards.retain(|card| {
 			let keep = model.group(card.id).is_some();
 			if !keep {
@@ -296,7 +297,7 @@ impl Panel {
 	}
 
 	/// The selected group's head, ruler, rows and playhead.
-	fn render_timeline(&mut self, ui: &mut Ui<Devtools>, model: &Model) {
+	fn render_timeline(&mut self, ui: &mut Ui<Front>, model: &Model) {
 		let Some(group) = model.shown() else {
 			ui.set_attr(self.timeline, "hidden", true);
 			self.shown = None;
@@ -335,7 +336,7 @@ impl Panel {
 	}
 
 	/// Places the ruler's ticks for a timeline spanning `span` ms.
-	fn mark_ruler(&mut self, ui: &mut Ui<Devtools>, span: f64) {
+	fn mark_ruler(&mut self, ui: &mut Ui<Front>, span: f64) {
 		let step = tick_step(span);
 		let n = ((span / step).floor() as usize + 1).min(RULER_TICKS);
 		while self.marks.len() < n {
@@ -360,13 +361,13 @@ impl Panel {
 }
 
 /// Queues an Animations request.
-fn send(dt: &mut Devtools, request: Request) {
+fn send(dt: &mut Front, request: Request) {
 	dt.send(crate::Request::Animations(request));
 }
 
 /// The group play / pause button: pauses a running group, else plays it
 /// on (from the start once it ended).
-fn toggle_group(dt: &mut Devtools) {
+fn toggle_group(dt: &mut Front) {
 	let (group, on) = {
 		let model = dt.model();
 		let Some(group) = model.animations.shown() else {
@@ -379,7 +380,7 @@ fn toggle_group(dt: &mut Devtools) {
 
 /// ←/→ in the strip select the previous or next group (strip order:
 /// newest first).
-fn step_group(dt: &mut Devtools, ev: &mut Event) {
+fn step_group(dt: &mut Front, ev: &mut Event) {
 	let by: isize = match ev.key {
 		Some(Key::Left) => 1,
 		Some(Key::Right) => -1,
@@ -407,7 +408,7 @@ fn step_group(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Scrubs the shown group to the ruler position under viewport `x`.
-fn scrub_to(dt: &mut Devtools, x: f32) {
+fn scrub_to(dt: &mut Front, x: f32) {
 	let Some((group, span)) = dt.model().animations.shown().map(|g| (g.id, g.span)) else {
 		return;
 	};
@@ -418,7 +419,7 @@ fn scrub_to(dt: &mut Devtools, x: f32) {
 
 /// The ruler's keys: ←/→ step the playhead by 1% of the span (⇧ 10%),
 /// Home/End jump to the ends.
-fn scrub_key(dt: &mut Devtools, ev: &mut Event) {
+fn scrub_key(dt: &mut Front, ev: &mut Event) {
 	let Some((group, span, time)) = dt
 		.model()
 		.animations
@@ -441,19 +442,19 @@ fn scrub_key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// The timeline's rows.
-const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+const fn list(dt: &mut Front) -> &mut Rows<Slot> {
 	&mut dt.panels.animations.list
 }
 
 /// The effect a row element shows, for its handlers.
-fn row_effect(dt: &Devtools, node: NodeId) -> Option<NodeId> {
+fn row_effect(dt: &Front, node: NodeId) -> Option<NodeId> {
 	let row = dt.panels.animations.list.row_at(&dt.ui, node)?;
 	let model = dt.model();
 	model.animations.shown()?.effects.get(row).map(|e| e.node)
 }
 
 /// A new preview for group `id`, in front of the strip.
-fn card(ui: &mut Ui<Devtools>, strip: NodeId, id: u64) -> Card {
+fn card(ui: &mut Ui<Front>, strip: NodeId, id: u64) -> Card {
 	let node = ui.create(Tag::Button);
 	ui.add_class(node, "an-card");
 	ui.set_attr(node, "role", "option");
@@ -466,7 +467,7 @@ fn card(ui: &mut Ui<Devtools>, strip: NodeId, id: u64) -> Card {
 	let cap = ui.create(Tag::Span);
 	ui.add_class(cap, "an-cap");
 	ui.append(node, cap);
-	ui.on(node, EventKind::Click, move |dt: &mut Devtools, _| {
+	ui.on(node, EventKind::Click, move |dt: &mut Front, _| {
 		send(dt, Request::Select(Some(id)));
 	});
 	let bars = (0..PREVIEW_BARS)
@@ -483,7 +484,7 @@ fn card(ui: &mut Ui<Devtools>, strip: NodeId, id: u64) -> Card {
 }
 
 /// Redraws `card` for `group` when what it shows changed.
-fn paint_card(ui: &mut Ui<Devtools>, card: &mut Card, group: &Group, selected: bool) {
+fn paint_card(ui: &mut Ui<Front>, card: &mut Card, group: &Group, selected: bool) {
 	let key = (group.effects.len(), group.span.to_bits(), selected, group.running);
 	if card.key == key {
 		return;
@@ -566,7 +567,7 @@ pub struct Slot {
 }
 
 /// Builds a row's children.
-fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
 	ui.add_class(node, "an-row");
 	ui.set_attr(node, "role", "listitem");
 	let who = ui!(ui, node =>
@@ -585,15 +586,15 @@ fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
 		</div>
 	);
 	let label = who.label;
-	ui.on(label, EventKind::PointerEnter, |dt: &mut Devtools, ev| {
+	ui.on(label, EventKind::PointerEnter, |dt: &mut Front, ev| {
 		if let Some(node) = row_effect(dt, ev.current) {
 			dt.send(crate::Request::Highlight(Some(Highlight::Node(node))));
 		}
 	});
-	ui.on(label, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+	ui.on(label, EventKind::PointerLeave, |dt: &mut Front, _| {
 		dt.send(crate::Request::Highlight(None));
 	});
-	ui.on(label, EventKind::Click, |dt: &mut Devtools, ev| {
+	ui.on(label, EventKind::Click, |dt: &mut Front, ev| {
 		if let Some(node) = row_effect(dt, ev.current) {
 			dt.send(crate::Request::Highlight(None));
 			dt.reveal_node(node);
@@ -612,7 +613,7 @@ fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
 }
 
 /// Shows effect `row` of the shown group in `node`.
-fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
+fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	let link = Rc::clone(&dt.link);
 	let link = link.borrow();
 	let ui = &mut dt.ui;

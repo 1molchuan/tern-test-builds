@@ -1,16 +1,12 @@
 //! [`Menus`]: the native menus a document shows through its window (menu
 //! bar, Dock menu, tray icon, context menus), kept by the app and pushed to
-//! the host by the drivers; plus [`icon_image`] for menu and tray icons and
-//! the `menus` control command's JSON.
-
-use std::sync::Arc;
+//! the host by the drivers; plus the `menus` control command's JSON.
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
-use stencil_icons::Icon;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::{Action, Check, MenuItem, Role, Submenu, SubmenuKind};
-use stencil_platform::{Host, Image, Menu, Point, Tray};
+use stencil_platform::{Host, Menu, Point, Tray};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
 /// The menus a document shows through its window: its menu bar, Dock menu
@@ -40,9 +36,6 @@ pub struct Menus {
 	close:                 bool,
 	/// The context menu shown, until the host reports it closed.
 	open:                  Option<Popup>,
-	/// The misspelled word the last [`crate::text_field_menu`] was opened
-	/// over, until one of its rows is chosen.
-	pub(crate) text_field: Option<crate::spelling::FieldMenu>,
 }
 
 /// Which of a [`Menus`]'s installed menus changed since the last push.
@@ -241,8 +234,8 @@ pub fn no_menus_json() -> Value {
 /// other button (or finger) `doc` still thinks is down, released by the
 /// pointer that pressed it at its last position.
 pub fn swallowed_release(doc: &Document) -> Option<InputEvent> {
-	let button = doc.input.pressed()?;
-	let (pointer, [x, y]) = doc.input.pressed_pointer()?;
+	let button = doc.input().pressed()?;
+	let (pointer, [x, y]) = doc.input().pressed_pointer()?;
 	Some(InputEvent::PointerUp { x, y, button, pointer, mods: Modifiers::default() })
 }
 
@@ -272,11 +265,13 @@ fn item_json(item: &MenuItem) -> Value {
 		},
 		MenuItem::Separator => json!({ "separator": true }),
 		MenuItem::Header(label) => json!({ "header": label }),
-		MenuItem::Share(share) => {
-			let mut row = crate::system::share_json(&share.data);
-			row["share"] = json!(share.label);
-			row
-		},
+		MenuItem::Share(share) => json!({
+			"title": share.data.title,
+			"text": share.data.text,
+			"urls": share.data.urls,
+			"files": share.data.files.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+			"share": share.label,
+		}),
 	}
 }
 
@@ -336,28 +331,6 @@ const fn role_name(role: Role) -> &'static str {
 		Role::Close => "close",
 		Role::BringAllToFront => "bringAllToFront",
 		Role::ToggleFullScreen => "toggleFullScreen",
-	}
-}
-
-/// `icon` as a template [`Image`] `points` tall (its width follows the
-/// icon's aspect), rendered at 2× for menu items and tray icons: black
-/// strokes at the kit's `.ico` weight, tinted by the host like text.
-pub fn icon_image(icon: Icon, points: f32) -> Image {
-	const SCALE: f32 = 2.0;
-	let [w, h] = icon.size();
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "positive, small pixel sizes"
-	)]
-	let px = |v: f32| (v * SCALE).round().max(1.0) as u32;
-	let size = [px(points * w / h), px(points)];
-	Image {
-		width:    size[0],
-		height:   size[1],
-		scale:    f64::from(SCALE),
-		pixels:   Arc::from(icon.mask(size)),
-		template: true,
 	}
 }
 

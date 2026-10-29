@@ -1,7 +1,9 @@
 use stencil_ui::{ElementState, InputEvent, Modifiers, NodeId, Pointer, Tag};
 
 use super::{Copy, Request as R, Row, RowKind};
-use crate::{Request, Target, testing::Pair};
+use stencil_window::Driver as _;
+
+use crate::{Request, testing::Pair};
 
 /// `body > main#app > (h1 "Conversation", ul.list > li.item × 2 "a" "b")`.
 fn page(p: &mut Pair) -> [NodeId; 5] {

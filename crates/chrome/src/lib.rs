@@ -1,0 +1,54 @@
+//! [`Chrome`]: the document chrome every Stencil app registers with the
+//! runtime (`#[app(extensions = [stencil_chrome::Chrome])]`), a
+//! [`stencil_window::Extension`] that draws
+//!
+//! - the tooltip overlay: after each update of the document it brings a
+//!   [`TooltipLayer`] in line with the hovered element's `title`
+//!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)): a
+//!   glass overlay styled by kit's `tooltip.css`, shortcuts as keycaps;
+//! - context menus where the host has no native ones (Linux, Android): the
+//!   document's [`Menus::popup`](stencil_window::Menus::popup) request as a
+//!   kit popover, kept modal by the window.
+
+mod drawn_menu;
+
+use stencil_kit::TooltipLayer;
+use stencil_platform::{Event, menu::Entry};
+use stencil_ui::{Document, HasUi, Ui};
+use stencil_window::{Extension, PopupEnded, Route};
+
+use crate::drawn_menu::DrawnMenu;
+
+/// The runtime's default document chrome (see the crate docs): the tooltip
+/// overlay and drawn context menus of one document. Registered by every
+/// app (Tern, stencil-app, Reel, Clawdi, the examples, the web builds).
+#[derive(Debug, Default)]
+pub struct Chrome {
+	/// The document's tooltip overlay.
+	tooltip: TooltipLayer,
+	/// The context menu drawn in the document.
+	menu:    DrawnMenu,
+}
+
+impl<A: HasUi> Extension<A> for Chrome {
+	fn updated(&mut self, doc: &mut Document) -> bool {
+		self.tooltip.sync(doc)
+	}
+
+	fn popup(&mut self, ui: &mut Ui<A>, rows: Vec<Entry>, at: [f32; 2]) -> Result<(), Vec<Entry>> {
+		self.menu.open(ui, rows, at);
+		Ok(())
+	}
+
+	fn close_popup(&mut self, ui: &mut Ui<A>) -> bool {
+		self.menu.close(ui)
+	}
+
+	fn popup_ended(&mut self, ui: &mut Ui<A>) -> Option<PopupEnded> {
+		self.menu.ended(ui)
+	}
+
+	fn route(&mut self, ui: &Ui<A>, event: &Event) -> Route {
+		self.menu.route(ui, event)
+	}
+}

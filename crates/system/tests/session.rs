@@ -1,0 +1,533 @@
+//! The [`Integration`] extension in headless sessions: dialogs, state,
+//! global input, permissions, launches, shares, registration and clipboard
+//! writes, answered by the extension's words.
+
+use std::{fs, path::PathBuf};
+
+use serde_json::{Value, json};
+use stencil_platform as platform;
+use stencil_system::{HasSystem, Integration, System, SystemEvent};
+use stencil_ui::{EventKind, HasUi, Ui};
+use stencil_window::{
+	App, ClipboardData, Doc, Extensions, Mode, Service, Session, Viewport, scenario::NoWorld,
+};
+
+/// A document whose buttons open a file dialog and a message box and
+/// set Dock and window state, logging its system events.
+struct Desk {
+	/// The UI.
+	ui:     Ui<Self>,
+	/// Its system integration.
+	system: System,
+	/// Dialog ids its calls returned.
+	opened: Vec<platform::DialogId>,
+	/// System events as they arrive.
+	events: Vec<SystemEvent>,
+}
+
+impl HasUi for Desk {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl Doc for Desk {
+	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+}
+
+impl HasSystem for Desk {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
+	}
+
+	fn system_event(&mut self, event: &SystemEvent) {
+		self.events.push(event.clone());
+	}
+}
+
+impl App for Desk {
+	type World = NoWorld<Self>;
+
+	const NAME: &'static str = "desk";
+	const ID: &'static str = "com.example.desk";
+
+	fn window() -> platform::WindowOptions {
+		platform::WindowOptions::default()
+	}
+
+	fn extensions<D: Doc>() -> Extensions<D> {
+		Extensions::default().with(Integration::default())
+	}
+
+	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+		let mut ui = Ui::new();
+		ui.add_sheet("desk.css", "div{height:50px}");
+		let body = ui.body();
+		let mut div = |class: &str| {
+			let node = ui.create(stencil_ui::Tag::Div);
+			ui.append(body, node);
+			ui.add_class(node, class);
+			node
+		};
+		let (open, ask, status) = (div("open"), div("ask"), div("status"));
+		ui.on(open, EventKind::Click, |desk: &mut Self, _| {
+			let dialog = platform::OpenDialog { multiple: true, ..Default::default() };
+			let id = desk.system.open_dialog(dialog);
+			desk.opened.push(id);
+		});
+		ui.on(ask, EventKind::Click, |desk: &mut Self, _| {
+			let id = desk.system.message_box(platform::MessageBox {
+				message: "Discard changes?".to_owned(),
+				buttons: vec!["Keep".to_owned(), "Discard".to_owned()],
+				cancel: Some(0),
+				checkbox: Some(("Don't ask again".to_owned(), false)),
+				..Default::default()
+			});
+			desk.opened.push(id);
+		});
+		ui.on(status, EventKind::Click, |desk: &mut Self, _| {
+			desk.system.set_badge(Some("3"));
+			desk.system.set_title("Desk — a.txt");
+			desk.system.set_progress(platform::Progress::Normal(0.5));
+			desk
+				.system
+				.register_global_shortcut("CmdOrCtrl+Shift+D".parse().expect("accelerator"));
+		});
+		Ok(Self { ui, system: System::default(), opened: Vec::new(), events: Vec::new() })
+	}
+}
+
+#[test]
+fn haptic_replies_reach_the_document() {
+	let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("haptics", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	let id = session
+		.app()
+		.system
+		.haptic(platform::HapticFeedback::Alignment);
+	session.control("wait 1").0.expect("flushes request");
+	assert!(session.app().events.is_empty());
+	session
+		.control("haptic-reply unsupported")
+		.0
+		.expect("answers request");
+	assert_eq!(session.app().events, [SystemEvent::Haptic {
+		id,
+		feedback: platform::HapticFeedback::Alignment,
+		result: Err(platform::HostError::Unsupported),
+	}]);
+	assert!(session.control("haptic-reply submitted").0.is_err());
+}
+
+#[test]
+fn system_commands_answer_dialogs_and_show_state() {
+	let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("system", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	let mut run = |line: &str| session.control(line).0;
+
+	assert_eq!(
+		run("global-shortcut CmdOrCtrl+Shift+D"),
+		Err("global-shortcut: `CmdOrCtrl+Shift+D` is not registered".to_owned())
+	);
+	run("click .open").expect("opens a dialog");
+	run("click .ask").expect("opens a message box");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(system["dialogs"][0]["kind"], json!("open"));
+	assert_eq!(system["dialogs"][0]["multiple"], json!(true));
+	assert_eq!(system["dialogs"][1]["kind"], json!("message"));
+	assert_eq!(system["dialogs"][1]["buttons"], json!(["Keep", "Discard"]));
+	assert_eq!(
+		run("dialog 2 open /x"),
+		Err(
+			"dialog: dialog 2 is a message dialog (answer it with `dialog button N` or `dialog \
+			 cancel`)"
+				.to_owned()
+		)
+	);
+
+	assert_eq!(run("dialog open /a /b"), Ok(Some(json!({ "id": 1 }))));
+	assert_eq!(run("dialog button 1 checked"), Ok(Some(json!({ "id": 2 }))));
+	assert_eq!(run("dialog cancel"), Err("dialog: no pending dialog".to_owned()));
+	assert_eq!(run("system").expect("system").expect("json")["dialogs"], json!([]));
+
+	run("click .status").expect("sets state");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(system["badge"], json!("3"));
+	assert_eq!(system["title"], json!("Desk — a.txt"));
+	assert_eq!(system["progress"], json!({ "state": "normal", "value": 0.5 }));
+	assert_eq!(system["shortcuts"], json!(["CmdOrCtrl+Shift+D"]));
+	run("global-shortcut CmdOrCtrl+Shift+D").expect("registered now");
+	drop(run);
+
+	let desk = session.app();
+	let shortcut = "CmdOrCtrl+Shift+D".parse().expect("accelerator");
+	assert_eq!(desk.events, [
+		SystemEvent::Dialog {
+			id:     desk.opened[0],
+			result: platform::DialogResult::Open {
+				files: vec!["/a".into(), "/b".into()],
+				blobs: Vec::new(),
+			},
+		},
+		SystemEvent::Dialog {
+			id:     desk.opened[1],
+			result: platform::DialogResult::Message { button: 1, checked: true },
+		},
+		SystemEvent::GlobalShortcut(shortcut),
+	]);
+}
+
+#[test]
+fn global_input_permissions_and_sounds_headless() {
+	static MEOW: &[u8] = b"not really audio";
+	let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("monitor", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	assert_eq!(
+		session.control("global-input key").0,
+		Err("global-input: no document has the input monitor on".to_owned())
+	);
+	session.app().system.set_input_monitor(true);
+	session.control("global-input key").0.expect("delivers");
+	session
+		.control("global-input scroll 0 -12.5")
+		.0
+		.expect("delivers");
+	assert_eq!(session.app().events, [
+		SystemEvent::GlobalInput(platform::GlobalInput::KeyDown),
+		SystemEvent::GlobalInput(platform::GlobalInput::Scroll { dx: 0.0, dy: -12.5 }),
+	]);
+
+	let system = &mut session.app().system;
+	assert_eq!(system.permission(platform::Permission::Accessibility), None);
+	system.request_permission(platform::Permission::Accessibility);
+	system.play_sound("meow", platform::Sound { data: MEOW, volume: 1.5, looped: false });
+	system.stop_sound("purring");
+	session
+		.control("permission accessibility on")
+		.0
+		.expect("grants");
+	session
+		.control("permission input-monitoring off")
+		.0
+		.expect("revokes");
+	let system = &session.app().system;
+	assert_eq!(system.permission(platform::Permission::Accessibility), Some(true));
+	assert_eq!(system.permission(platform::Permission::InputMonitoring), Some(false));
+
+	let state = session.control("system").0.expect("system").expect("json");
+	assert_eq!(state["inputMonitor"], json!(true));
+	assert_eq!(
+		state["permissions"],
+		json!({
+			"accessibility": true, "input-monitoring": false,
+		})
+	);
+	assert_eq!(
+		state["log"],
+		json!([
+			{ "op": "request-permission", "permission": "accessibility" },
+			{ "op": "play-sound", "key": "meow", "bytes": MEOW.len(), "volume": 1.0, "looped": false },
+			{ "op": "stop-sound", "key": "purring" },
+		])
+	);
+}
+
+#[test]
+fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
+	let mut session = Session::<Desk>::new(Vec::new()).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("secure", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	let secure = |session: &mut Session<Desk>| {
+		session.control("system").0.expect("system").expect("json")["secure_input"].clone()
+	};
+	assert_eq!(secure(&mut session), json!(false));
+
+	let ui = &mut session.app().ui;
+	let field = ui.create(stencil_ui::Tag::Input);
+	ui.set_attr(field, "type", "password");
+	let body = ui.body();
+	ui.append(body, field);
+	ui.focus(field);
+	assert_eq!(secure(&mut session), json!(true), "focused password field");
+	session
+		.control("window-focus off")
+		.0
+		.expect("blurs the window");
+	assert_eq!(secure(&mut session), json!(false), "window not focused");
+	session
+		.control("window-focus on")
+		.0
+		.expect("focuses the window");
+	assert_eq!(secure(&mut session), json!(true));
+
+	session.app().ui.blur();
+	assert_eq!(secure(&mut session), json!(false), "no password field focused");
+	session.app().system.set_secure_input(true);
+	assert_eq!(secure(&mut session), json!(true), "the app asks");
+	session
+		.control("window-focus off")
+		.0
+		.expect("blurs the window");
+	assert_eq!(secure(&mut session), json!(false), "the app's wish waits for focus");
+}
+
+/// A document that shares and registers its associations from buttons, logging its boot arguments and system events.
+struct Launcher {
+	/// The UI.
+	ui:      Ui<Self>,
+	/// Its system integration.
+	system:  System,
+	/// The arguments it booted from.
+	args:    Vec<String>,
+	/// System events as they arrive.
+	events:  Vec<SystemEvent>,
+}
+
+impl HasUi for Launcher {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl Doc for Launcher {
+	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+}
+
+impl HasSystem for Launcher {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
+	}
+
+	fn system_event(&mut self, event: &SystemEvent) {
+		self.events.push(event.clone());
+	}
+}
+
+impl App for Launcher {
+	type World = NoWorld<Self>;
+
+	const NAME: &'static str = "launcher";
+	const ID: &'static str = "com.example.launcher";
+
+	fn window() -> platform::WindowOptions {
+		platform::WindowOptions::default()
+	}
+
+	fn extensions<D: Doc>() -> Extensions<D> {
+		Extensions::default().with(Integration::default())
+	}
+
+	fn boot(args: &[String], _: Mode) -> Result<Self, String> {
+		let mut ui = Ui::new();
+		ui.add_sheet("launcher.css", "div{height:50px}");
+		let body = ui.body();
+		let mut div = |class: &str| {
+			let node = ui.create(stencil_ui::Tag::Div);
+			ui.append(body, node);
+			ui.add_class(node, class);
+			node
+		};
+		let (share, register) = (div("share"), div("register"));
+		ui.on(share, EventKind::Click, |app: &mut Self, _| {
+			let data = platform::ShareData {
+				text: Some("hello".to_owned()),
+				urls: vec!["https://stencil.so".to_owned()],
+				..Default::default()
+			};
+			let anchor = platform::Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
+			app.system.share(data, anchor);
+		});
+		ui.on(register, EventKind::Click, |app: &mut Self, _| {
+			app.system.register_associations();
+			app.system.is_default_for_scheme("launcher");
+		});
+		Ok(Self {
+			ui,
+			system: System::default(),
+			args: args.to_vec(),
+			events: Vec::new(),
+		})
+	}
+}
+
+/// A [`Launcher`] session started from `args`, its first scenario open.
+fn launcher(args: &[&str]) -> Session<Launcher> {
+	let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+	let mut session = Session::<Launcher>::new(args).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("launch", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	session
+}
+
+#[test]
+fn launch_opens_arrive_after_boot_and_second_launches_split_theirs() {
+	let mut session =
+		launcher(&["--open-url", "launcher://a", "--flag", "--open-file=/tmp/x.txt", "rest"]);
+	assert_eq!(session.app().args, ["--flag", "rest"]);
+	assert_eq!(session.app().events, [
+		SystemEvent::OpenUrl("launcher://a".to_owned()),
+		SystemEvent::OpenFiles(vec!["/tmp/x.txt".into()]),
+	]);
+
+	session.app().events.clear();
+	session
+		.control("second-instance --open-url launcher://b tail")
+		.0
+		.expect("delivered");
+	let cwd = std::env::current_dir().unwrap_or_default();
+	assert_eq!(session.app().events, [
+		SystemEvent::SecondInstance { args: vec!["tail".to_owned()], cwd },
+		SystemEvent::OpenUrl("launcher://b".to_owned()),
+	]);
+}
+
+#[test]
+fn share_finish_answers_the_shown_share() {
+	let mut session = launcher(&[]);
+	let mut run = |line: &str| session.control(line).0;
+	assert_eq!(run("share-finish"), Err("share-finish: no share UI is shown".to_owned()));
+	run("click .share").expect("shares");
+	let system = run("system").expect("system").expect("json");
+	assert_eq!(system["share"]["text"], json!("hello"));
+	assert_eq!(system["share"]["urls"], json!(["https://stencil.so"]));
+	assert_eq!(system["share"]["anchor"], json!([1.0, 2.0, 3.0, 4.0]));
+	run("share-finish com.apple.share.Mail.compose").expect("finishes");
+	assert_eq!(run("system").expect("system").expect("json")["share"], Value::Null);
+	assert_eq!(run("share-finish cancel"), Err("share-finish: no share UI is shown".to_owned()));
+	drop(run);
+	assert_eq!(session.app().events, [SystemEvent::ShareFinished(Some(
+		"com.apple.share.Mail.compose".to_owned()
+	))]);
+}
+
+#[test]
+fn headless_registration_only_flips_the_recorded_state() {
+	let _ = stencil_window::set_associations(platform::Associations {
+		schemes:    vec![platform::UrlScheme {
+			scheme: "launcher".to_owned(),
+			name:   "Launcher link".to_owned(),
+		}],
+		file_types: Vec::new(),
+		folders:    false,
+	});
+	let mut session = launcher(&[]);
+	session.control("click .register").0.expect("registers");
+	let system = session.control("system").0.expect("system").expect("json");
+	assert_eq!(system["associations"]["registered"], json!(true));
+	assert_eq!(session.app().events, [
+		SystemEvent::Associations { registered: true },
+		SystemEvent::DefaultForScheme { scheme: "launcher".to_owned(), default: true },
+	]);
+}
+
+/// A document that copies its own clipboard flavor beside text and pastes
+/// raw flavors itself, logging what each paste read.
+struct Clipper {
+	/// The UI.
+	ui:     Ui<Self>,
+	/// Its system integration.
+	system: System,
+	/// One line per paste: the types present, then each flavor read.
+	log:    Vec<String>,
+}
+
+impl HasUi for Clipper {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl HasSystem for Clipper {
+	fn system(&mut self) -> &mut System {
+		&mut self.system
+	}
+}
+
+impl Doc for Clipper {
+	const SERVICES: &'static [Service] = &[stencil_system::service::<Self>()];
+
+	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
+		let read = clipboard.flavors(&["com.example.board", "com.apple.drawing"]);
+		let flavors: Vec<String> = read
+			.iter()
+			.map(|(kind, bytes)| format!("{kind}={}", String::from_utf8_lossy(bytes)))
+			.collect();
+		let text = clipboard.data().text.unwrap_or_default();
+		self
+			.log
+			.push(format!("{:?} {} text={text}", clipboard.types(), flavors.join(" ")));
+		!read.is_empty()
+	}
+}
+
+impl App for Clipper {
+	type World = NoWorld<Self>;
+
+	const NAME: &'static str = "clipper";
+	const ID: &'static str = "com.example.clipper";
+
+	fn window() -> platform::WindowOptions {
+		platform::WindowOptions::default()
+	}
+
+	fn extensions<D: Doc>() -> Extensions<D> {
+		Extensions::default().with(Integration::default())
+	}
+
+	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
+		let mut ui = Ui::new();
+		ui.add_sheet("clipper.css", "div{height:50px}");
+		let body = ui.body();
+		let copy = ui.create(stencil_ui::Tag::Div);
+		ui.append(body, copy);
+		ui.add_class(copy, "copy");
+		ui.on(copy, EventKind::Click, |doc: &mut Self, _| {
+			doc.system.set_clipboard(ClipboardData {
+				text: Some("2 shapes".to_owned()),
+				custom: vec![("com.example.board".to_owned(), b"{\"shapes\":2}".to_vec())],
+				..ClipboardData::default()
+			});
+		});
+		Ok(Self { ui, system: System::default(), log: Vec::new() })
+	}
+}
+
+#[test]
+fn the_headless_clipboard_keeps_raw_flavors_for_the_documents_paste() {
+	let mut session = Session::<Clipper>::new(Vec::new()).expect("a GPU");
+	let viewport = Viewport { width: 400.0, height: 300.0, scale: 1.0 };
+	session
+		.open("clipboard", PathBuf::new(), viewport, false, "")
+		.expect("boots");
+	let run = |session: &mut Session<Clipper>, line: &str| session.control(line).0.expect(line);
+	run(&mut session, "click .copy");
+	run(&mut session, "wait 1");
+	run(&mut session, "key Meta+v");
+	let drawing =
+		std::env::temp_dir().join(format!("stencil-drawing-{}.bin", std::process::id()));
+	fs::write(&drawing, b"pk").expect("writes the fixture");
+	let line = format!("clipboard text hi flavor com.apple.drawing {}", drawing.display());
+	run(&mut session, &line);
+	run(&mut session, "key Meta+v");
+	run(&mut session, "clipboard clear");
+	run(&mut session, "key Meta+v");
+	fs::remove_file(&drawing).expect("removes the fixture");
+	assert_eq!(session.app().log, [
+		r#"["com.example.board"] com.example.board={"shapes":2} text=2 shapes"#,
+		r#"["com.apple.drawing"] com.apple.drawing=pk text=hi"#,
+		"[]  text=",
+	]);
+}

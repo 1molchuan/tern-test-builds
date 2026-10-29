@@ -1,0 +1,377 @@
+//! [`Devtools`]: the devtools as a `stencil-window` extension every app
+//! registers (`#[app(extensions = [stencil_chrome::Chrome,
+//! stencil_devtools::Devtools])]`), and the devtools window ([`Front`]) as a
+//! document of the runtime.
+//!
+//! The extension holds the agent ([`Inspector`]) of the devtools open on its
+//! document and lends it the document's driver ([`Driver`]): it serves the
+//! agent after every update of the document and on every wake, lets it see
+//! input before the document does, and feeds it every drawn frame's timing.
+//! A window opens its devtools with ⌥⌘I (Ctrl+Shift+I off macOS) or F12,
+//! unless its app binds the toggle itself (`Devtools::new().shortcut(false)`
+//! and [`toggle`]: Tern's keymap, so it can be rebound or unbound), and with
+//! the `devtools [open|close]` command, as a second window named [`NAME`]
+//! (so `target devtools` drives it). The devtools close with the same keys,
+//! their own close button, or the inspected window: the agent first undoes
+//! what it changed in the document, then the devtools window closes.
+//!
+//! The devtools open on macOS, Linux and Windows. The iOS host cannot open
+//! a second window, so there they do not open (the shortcut logs why,
+//! `devtools` fails with it). Headless sessions open them as the companion
+//! document [`NAME`] everywhere.
+
+use std::cell::Cell;
+
+use serde_json::Value as Json;
+use stencil_chrome::Chrome;
+use stencil_platform::{Event, Host, Key, Size, WindowOptions};
+use stencil_thread::Wake;
+use stencil_ui::{Document, InputEvent};
+use stencil_window::{
+	Doc, Driver, Extension, Extensions, FrameTiming, Opening,
+	commands::CommandSet,
+	grammar::{Form, Token},
+};
+
+use crate::{Effect, FrameStats, Front, Inspector};
+
+/// The `target` name of a devtools document.
+pub const NAME: &str = "devtools";
+
+/// The command words the devtools own.
+const COMMANDS: CommandSet = CommandSet::new(NAME, &[Form::text(
+	"devtools",
+	"[open|close]",
+	"open the devtools on the main window or document (Chrome's: elements, styles, console, \
+	 sources, performance, …) as the window or document `devtools`, which `target devtools` then \
+	 drives, or close them; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and closes them, \
+	 unless the app binds the toggle in its own keymap",
+)]);
+
+/// The devtools of one document (see the [module docs](self)), registered
+/// by every app (`#[app(extensions = [..., stencil_devtools::Devtools])]`).
+pub struct Devtools {
+	/// ⌥⌘I / F12 toggle them ([`Devtools::shortcut`]).
+	shortcut:  bool,
+	/// The agent of the devtools open on the document.
+	inspector: Option<Inspector>,
+}
+
+impl Default for Devtools {
+	fn default() -> Self {
+		Self::new()
+	}
+}
+
+impl Devtools {
+	/// The devtools, toggled by ⌥⌘I (Ctrl+Shift+I off macOS) and F12.
+	pub const fn new() -> Self {
+		Self { shortcut: true, inspector: None }
+	}
+
+	/// Whether ⌥⌘I and F12 toggle them: `false` for an app whose own keymap
+	/// binds the toggle ([`toggle`]; Tern's), so people can rebind or unbind
+	/// it and F12 reaches the app.
+	#[must_use]
+	pub const fn shortcut(mut self, on: bool) -> Self {
+		self.shortcut = on;
+		self
+	}
+
+	/// Opens the devtools on `driver`'s document as the window or companion
+	/// [`NAME`], or brings them to the front.
+	fn open(&mut self, driver: &mut dyn Driver) -> Result<(), String> {
+		if self.inspector.is_some() {
+			driver.raise(NAME);
+			return Ok(());
+		}
+		let (mut inspector, front) = Inspector::open(&driver.title());
+		inspector.set_waker(driver.waker());
+		let options = options(front.title());
+		let extensions = Extensions::default().with(Chrome::default());
+		driver
+			.open(Opening::new(NAME, options, front, extensions))
+			.map_err(|why| format!("devtools: {why}"))?;
+		self.inspector = Some(inspector);
+		Ok(())
+	}
+
+	/// Closes the devtools, the agent first undoing what it changed in the
+	/// document.
+	fn close(&mut self, driver: &mut dyn Driver) {
+		if let Some(mut inspector) = self.inspector.take() {
+			inspector.detach(driver);
+			inspector.close();
+			driver.close(NAME);
+		}
+	}
+
+	/// Opens the devtools, or closes them.
+	fn toggle(&mut self, driver: &mut dyn Driver) {
+		if self.inspector.is_some() {
+			self.close(driver);
+		} else if let Err(error) = self.open(driver) {
+			tracing::warn!(%error, "devtools");
+		}
+	}
+}
+
+impl Drop for Devtools {
+	/// The inspected document went away: the devtools window closes too.
+	fn drop(&mut self) {
+		if let Some(inspector) = &mut self.inspector {
+			inspector.close();
+		}
+	}
+}
+
+thread_local! {
+	/// The document whose devtools [`toggle`] asked to open or close (its
+	/// address; 0: none).
+	static TOGGLE: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Opens the devtools on `doc`'s window, or closes them: what ⌥⌘I / F12
+/// do, for an app whose own keymap binds the toggle
+/// ([`Devtools::shortcut`]). They toggle as the document is next served
+/// (its next frame). Headless, they open as the companion [`NAME`]; windows
+/// that open no other (iOS) log why.
+pub fn toggle(doc: &Document) {
+	TOGGLE.with(|t| t.set(std::ptr::from_ref(doc).addr()));
+}
+
+/// Whether [`toggle`] asked for `doc`'s devtools (then the request is
+/// taken).
+fn take_toggle(doc: &Document) -> bool {
+	TOGGLE.with(|t| {
+		let asked = t.get() == std::ptr::from_ref(doc).addr();
+		if asked {
+			t.set(0);
+		}
+		asked
+	})
+}
+
+impl<D: Doc> Extension<D> for Devtools {
+	fn commands(&self) -> Option<CommandSet> {
+		Some(COMMANDS)
+	}
+
+	fn command(
+		&mut self,
+		driver: &mut dyn Driver,
+		_line: &str,
+		line: &[Token],
+	) -> Result<Option<Json>, String> {
+		match line {
+			[_] => self.open(driver).map(|()| None),
+			[_, open] if open.text == "open" => self.open(driver).map(|()| None),
+			[_, close] if close.text == "close" => {
+				self.close(driver);
+				Ok(None)
+			},
+			[_, other] => Err(format!("devtools: expected open|close, got {:?}", other.text)),
+			_ => {
+				let n = line.len().saturating_sub(1);
+				Err(format!("devtools: expected at most 1 argument, got {n}"))
+			},
+		}
+	}
+
+	fn key(&mut self, driver: &mut dyn Driver, event: &Event) -> bool {
+		if !self.shortcut {
+			return false;
+		}
+		let Some(toggle) = toggle_key(event) else {
+			return false;
+		};
+		if toggle {
+			self.toggle(driver);
+		}
+		true
+	}
+
+	fn serve(&mut self, driver: &mut dyn Driver) -> bool {
+		if take_toggle(driver.document()) {
+			self.toggle(driver);
+			return true;
+		}
+		let Some(inspector) = &mut self.inspector else {
+			return false;
+		};
+		if inspector.closed() {
+			self.close(driver);
+			return true;
+		}
+		let generation = driver.document().generation();
+		if let Some(ms) = inspector.serve(driver) {
+			driver.request_frame_after(ms);
+		}
+		driver.document().generation() != generation
+	}
+
+	fn intercept(&mut self, driver: &mut dyn Driver, event: &InputEvent) -> bool {
+		self
+			.inspector
+			.as_mut()
+			.is_some_and(|inspector| inspector.intercept(driver, event))
+	}
+
+	fn frame(&mut self, timing: &FrameTiming<'_>) {
+		if let Some(inspector) = &mut self.inspector {
+			inspector.frame(&FrameStats::from(timing));
+		}
+	}
+}
+
+/// The devtools window: `title`, beside the inspected window, its traffic
+/// lights in the toolbar.
+fn options(title: String) -> WindowOptions {
+	WindowOptions {
+		title,
+		size: Size { width: 1180.0, height: 780.0 },
+		min_size: Size { width: 640.0, height: 360.0 },
+		titlebar_height: 32.0,
+		traffic_lights_x: 10.0,
+		..WindowOptions::default()
+	}
+}
+
+/// The root attribute remembering the title last pushed to the devtools
+/// window (the host has no getter, and setting an unchanged title still
+/// costs a window server round trip).
+const TITLE_ATTR: &str = "data-window-title";
+
+impl Doc for Front {
+	fn waker(&mut self, wake: Wake) {
+		self.set_waker(wake);
+	}
+
+	fn refresh(&mut self) {
+		Self::refresh(self);
+	}
+
+	fn tick(&mut self, now_ms: f64) -> bool {
+		Self::tick(self, now_ms)
+	}
+
+	fn appearance(&mut self, dark: bool) {
+		Self::appearance(self, dark);
+	}
+
+	/// The close button closes the devtools through the link: the
+	/// inspected window detaches the agent, and [`Doc::sync`] closes this
+	/// window.
+	fn host_event(&mut self, _host: &mut Host, event: &Event) -> bool {
+		if matches!(event, Event::CloseRequested) {
+			self.close();
+			return true;
+		}
+		false
+	}
+
+	fn sync(&mut self, host: &mut Host) {
+		for effect in self.take_effects() {
+			let failed = match &effect {
+				Effect::Reveal(path) => host.reveal_path(path),
+				Effect::Open(url) => host.open_url(url),
+			};
+			if let Err(err) = failed {
+				tracing::warn!(?effect, %err, "devtools request failed");
+			}
+		}
+		if self.closed() {
+			host.close();
+			return;
+		}
+		let title = self.title();
+		let ui = &mut self.ui;
+		let root = ui.root();
+		let pushed = ui
+			.attr(root, TITLE_ATTR)
+			.and_then(|v| v.text())
+			.is_some_and(|v| v == title);
+		if !pushed {
+			host.set_title(&title);
+			ui.set_attr(root, TITLE_ATTR, title);
+		}
+	}
+}
+
+/// Whether `event` is the devtools shortcut, ⌥⌘I (Ctrl+Shift+I off
+/// macOS) or F12: `Some(true)` for a press that toggles them, `Some(false)`
+/// for its repeats and its release (swallowed too), `None` for anything
+/// else.
+fn toggle_key(event: &Event) -> Option<bool> {
+	let Event::Key { key, code, unshifted, mods, repeat, down, .. } = event else {
+		return None;
+	};
+	// The I key by what the layout types, or by position where it types no
+	// Latin letter.
+	let letter_i = match unshifted {
+		Some(c) if c.is_ascii() => c.eq_ignore_ascii_case(&'i'),
+		_ => *code == stencil_platform::Code::KeyI,
+	};
+	#[cfg(target_os = "macos")]
+	let chord = mods.meta && mods.alt && !mods.shift && !mods.ctrl;
+	// `meta` is Ctrl off macOS.
+	#[cfg(not(target_os = "macos"))]
+	let chord = mods.meta && mods.shift && !mods.alt && !mods.ctrl;
+	let bare = !(mods.meta || mods.alt || mods.shift || mods.ctrl);
+	let f12 = bare && (*key == Key::F(12) || *code == stencil_platform::Code::F12);
+	((chord && letter_i) || f12).then_some(*down && !*repeat)
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_platform::{Code, Event, Key, Modifiers};
+	use stencil_window::Extension;
+
+	use super::{Devtools, NAME, toggle_key};
+	use crate::testing::{App, Fake};
+
+	/// A key event: `key` with `mods`, down or up, maybe repeating.
+	fn press(key: Key, unshifted: Option<char>, mods: Modifiers, down: bool, repeat: bool) -> Event {
+		let code = if matches!(key, Key::F(_)) { Code::F12 } else { Code::Unidentified };
+		Event::Key { key, code, unshifted, chars: String::new(), mods, repeat, down }
+	}
+
+	#[test]
+	fn f12_and_the_chord_toggle_once_per_press_and_nothing_else_does() {
+		let none = Modifiers::default();
+		let f12 = Key::F(12);
+		assert_eq!(toggle_key(&press(f12, None, none, true, false)), Some(true));
+		assert_eq!(toggle_key(&press(f12, None, none, true, true)), Some(false), "a repeat");
+		assert_eq!(toggle_key(&press(f12, None, none, false, false)), Some(false), "the release");
+		let shift = Modifiers { shift: true, ..none };
+		assert_eq!(toggle_key(&press(f12, None, shift, true, false)), None, "⇧F12 is the app's");
+		#[cfg(target_os = "macos")]
+		let chord = Modifiers { meta: true, alt: true, ..none };
+		#[cfg(not(target_os = "macos"))]
+		let chord = Modifiers { meta: true, shift: true, ..none };
+		let i = Key::Char('i');
+		assert_eq!(toggle_key(&press(i, Some('i'), chord, true, false)), Some(true));
+		let cmd = Modifiers { meta: true, ..none };
+		assert_eq!(toggle_key(&press(i, Some('i'), cmd, true, false)), None, "⌘I is the app's");
+	}
+
+	#[test]
+	fn the_shortcut_opens_and_closes_them_unless_the_app_binds_it() {
+		let f12 = |down| press(Key::F(12), None, Modifiers::default(), down, false);
+		let mut driver = Fake::default();
+		let mut devtools = Devtools::new();
+		assert!(Extension::<App>::key(&mut devtools, &mut driver, &f12(true)));
+		assert_eq!(driver.opened, [NAME]);
+		assert!(Extension::<App>::key(&mut devtools, &mut driver, &f12(false)), "the release");
+		assert!(Extension::<App>::key(&mut devtools, &mut driver, &f12(true)));
+		assert!(driver.opened.is_empty());
+
+		let mut bound = Devtools::new().shortcut(false);
+		assert!(!Extension::<App>::key(&mut bound, &mut driver, &f12(true)), "F12 is the app's");
+		super::toggle(&driver.app.ui);
+		assert!(Extension::<App>::serve(&mut bound, &mut driver));
+		assert_eq!(driver.opened, [NAME], "the app's binding opened them");
+		Extension::<App>::serve(&mut bound, &mut driver);
+		assert_eq!(driver.opened, [NAME], "one toggle toggles once");
+	}
+}

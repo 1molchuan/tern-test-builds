@@ -7,9 +7,13 @@
 //! fails the same way on both sides.
 //!
 //! [`Op`]s are the harness's own commands (viewport, time, input, shots);
-//! every app runs them the same way. [`World`] commands are the app's hooks
-//! (the harness's `window.__demo`): each app's are a [`Grammar`] (usually
-//! `#[derive(Grammar)]`, see [`crate::grammar`]) that runs them.
+//! every app runs them the same way. The app's extensions add words of
+//! their own ([`Extension::commands`](crate::Extension::commands): the
+//! devtools' `devtools [open|close]`). [`World`] commands are the app's
+//! hooks (the harness's `window.__demo`): each app's are a [`Grammar`]
+//! (usually `#[derive(Grammar)]`, see [`crate::grammar`]) that runs them. A
+//! line's first word says which of them reads it ([`Commands`]); no two
+//! claim one word.
 //!
 //! Extensions the harness does not know (native drivers only):
 //! - `size W H [scale]`: the optional third argument sets the device scale of
@@ -79,9 +83,6 @@
 //!   ([`Doc::menus`](crate::Doc::menus)): from its open context menu (which
 //!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
 //!   the open context menu.
-//! - `devtools [open|close]`: opens the devtools window ([`stencil_devtools`])
-//!   on the main document as the document `devtools` (so `target devtools`
-//!   drives it and `shot` captures it), or closes it.
 //! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
 //!   [`Action`], [`A11Y_ACTIONS`]) on the first element matching `SELECTOR`
 //!   (one token: quote selectors with spaces), as a screen reader requests it:
@@ -101,80 +102,27 @@
 //!   drag out of the window
 //!   ([`Document::start_drag`](stencil_ui::Document::start_drag)) with that
 //!   operation (default `none`: canceled); fails when none is in progress.
-//! - System integration of the target document ([`System`](crate::System),
-//!   [`Doc::system_event`](crate::Doc::system_event)):
-//!   - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID]
-//!     cancel`, `dialog [ID] button N [checked|unchecked]`: the user answers
-//!     the oldest pending dialog headless or newest showing native dialog live
-//!     (or dialog `ID`, the id its call returned); live answers are supported
-//!     for macOS sheets and Windows COM pickers/task dialogs; fails when none
-//!     is pending or the answer does not fit it (`open` on a message box, a
-//!     button it lacks, several paths for a single pick). A `save` of
-//!     `save_file` writes the file. Headless only: a live window's dialogs are
-//!     native.
-//!   - `haptic-reply [ID] submitted|unsupported`, `haptic-reply [ID] failed
-//!     "MESSAGE"`: answers the oldest pending haptic request (or `ID`).
-//!     Headless only, with no physical feedback. Submitted acknowledges a
-//!     request, not hardware delivery.
-//!   - `notification-click ID [ACTION]`: the user clicks the posted
-//!     notification `ID` (or its action button); fails for unknown ones.
-//!   - `global-shortcut ACCEL`: the user presses a registered global shortcut
-//!     (`CmdOrCtrl+Shift+K`); fails when it is not registered.
-//!   - `global-input key`, `global-input scroll DX DY`: the user types or
-//!     scrolls (points, positive `DY` toward the end) anywhere on the system;
-//!     every document with the global input monitor on gets it
-//!     ([`System::set_input_monitor`](crate::System::set_input_monitor)); fails
-//!     when none has it on.
-//!   - `permission accessibility|input-monitoring on|off`: the user granted (or
-//!     revoked) the privacy permission: every document's
-//!     [`System::permission`](crate::System::permission) answers it from then
-//!     on. Headless only: a live window reads the system's.
-//!   - `open-files PATH...`, `open-url URL`, `second-instance [ARG...]`: the
-//!     system asks the app to open files or a URL, or a second launch hands
-//!     over its arguments (from this process's working directory; its
-//!     `--open-url` / `--open-file` requests arrive as their own events).
-//!   - `power suspend|resume|lock|unlock`: a power or session change.
-//!   - `share-finish [SERVICE|cancel]`: the share UI
-//!     ([`System::share`](crate::System::share)) closes having shared through
-//!     `SERVICE` (default `cancel`: nothing shared); fails when none is shown.
-//!     Headless only: a live window's share UI is native.
-//! - `webview SELECTOR title "T" | url "U" | loading P | failed "MESSAGE" |
-//!   history BACK FORWARD | focus on|off | new-window "U" | inspector-page "U"
-//!   | inspector-unavailable "MESSAGE" | security-key | media-blocked "HINT"`:
-//!   what the web view of the first element matching `SELECTOR` (one token:
-//!   quote selectors with spaces) reports, as a page would
-//!   ([`Ui::web_event`](stencil_ui::Ui::web_event)): its title, the address it
-//!   shows, load progress `0..=1` (`1`: done), a failure, whether history goes
-//!   back and forward (`true`/`false`), keyboard focus, a new window it asks
-//!   for, where its Web Inspector is when it did not open in a window of its
-//!   own (a page to show, or a message for the user), a security key (WebAuthn)
-//!   request the engine could not serve, audio or video the engine cannot load
-//!   (with what the user can do about it). Fails when no match has a web view
-//!   ([`Document::embed_web`](stencil_ui::Document::embed_web)). Headless there
-//!   are no pages, so this is how scripts show one.
 //! - `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`,
 //!   `clipboard clear`: the clipboard (headless: the session's, live: the
 //!   system's) holds exactly those flavors; a raw flavor `TYPE` (a UTI such as
 //!   `com.apple.drawing`, a MIME type) holds the bytes of the file at `PATH`,
 //!   read when the command runs. Paste it with the paste key (`key Meta+v`),
 //!   which runs [`Doc::paste`](crate::Doc::paste) before a text field's paste.
-//! - `spelling [WORD[=GUESS,…]…]`: the target document's text fields are
-//!   spell-checked against a deterministic dictionary in which exactly the
-//!   `WORD`s are misspelled (case-insensitively; `GUESS`es are the replacement
-//!   suggestions its text-field menu offers); `spelling` alone marks nothing,
-//!   `spelling off` turns spell checking off. Headless sessions start with the
-//!   empty dictionary; a live window swaps its platform checker for the
-//!   dictionary.
+//!
+//! The app's extensions bring words of their own (`stencil-system`'s
+//! `dialog`, `notification-click`, …; `stencil-spelling`'s `spelling`),
+//! which scenario files use like these ([`Command::Extension`]).
 
 use std::{fmt, path::PathBuf};
 
 use stencil_platform::{
-	Accelerator, ClipboardData, DragData, DropOp, GlobalInput, HapticOutcome, HostError, Modifiers,
-	Permission, PowerEvent, ScrollPhase, SwipeDirection, accesskit::Action,
+	ClipboardData, DragData, DropOp, Modifiers, ScrollPhase, SwipeDirection, accesskit::Action,
 };
-use stencil_ui::{WebEvent, WebInspector};
 
-use crate::grammar::{Grammar, Token, quoted, tokenize, word};
+use crate::{
+	commands::{Commands, Owner},
+	grammar::{Form, Grammar, Token, quoted, tokenize, word},
+};
 
 /// A point in viewport CSS px.
 pub type Point = [f32; 2];
@@ -288,25 +236,6 @@ pub enum A11yData {
 	/// `set-text-selection ANCHOR,FOCUS`: character indices in the field's
 	/// value.
 	Selection(usize, usize),
-}
-
-/// How the `dialog` command answers a dialog.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DialogAnswer {
-	/// `open PATH...`: an open dialog picks these.
-	Open(Vec<PathBuf>),
-	/// `save PATH`: a save dialog chooses this file.
-	Save(PathBuf),
-	/// `cancel`: the dialog is canceled (a message box's cancel button).
-	Cancel,
-	/// `button N [checked|unchecked]`: a message box's button `N` (from 0),
-	/// with its checkbox set (`None`: left as it was).
-	Button {
-		/// The button's index.
-		index:   usize,
-		/// The checkbox state.
-		checked: Option<bool>,
-	},
 }
 
 /// A harness command: the same in every app.
@@ -472,9 +401,6 @@ pub enum Op {
 	Menu(String),
 	/// `menu-close`: dismiss the target document's context menu.
 	MenuClose,
-	/// `devtools [open|close]`: open the devtools on the main document (the
-	/// document `devtools`), or close them.
-	Devtools(bool),
 	/// `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action on the
 	/// first element matching a CSS selector.
 	A11y {
@@ -500,67 +426,6 @@ pub enum Op {
 	/// `drag-end [copy|move|link|none]`: the system ends the drag out of the
 	/// window with the operation the target performed.
 	DragEnd(Option<DropOp>),
-	/// `webview SELECTOR
-	/// title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked
-	/// "TEXT" | loading P | history BACK FORWARD | focus on|off | security-key`:
-	/// the web view of the first matching element reports `event`.
-	WebView {
-		/// The element (one of whose matches has a web view).
-		selector: String,
-		/// What its page reports.
-		event:    WebEvent,
-	},
-	/// `dialog [ID] open PATH... | save PATH | cancel | button N
-	/// [checked|unchecked]`: answers a pending dialog.
-	Dialog {
-		/// The dialog; `None`: the oldest pending one.
-		id:     Option<u64>,
-		/// The answer.
-		answer: DialogAnswer,
-	},
-	/// `haptic-reply [ID] submitted|unsupported` or `haptic-reply [ID] failed
-	/// "MESSAGE"`: supplies a deterministic headless haptic response.
-	HapticReply {
-		/// The request; `None`: the oldest pending one.
-		id:     Option<u64>,
-		/// Simulated acknowledgement or failure.
-		result: Result<HapticOutcome, HostError>,
-	},
-	/// `notification-click ID [ACTION]`: clicks a posted notification.
-	NotificationClick {
-		/// The notification's id.
-		id:     String,
-		/// Its action button; `None`: the notification itself.
-		action: Option<String>,
-	},
-	/// `global-shortcut ACCEL`: presses a registered global shortcut.
-	GlobalShortcut(Accelerator),
-	/// `global-input key|scroll DX DY`: the user types or scrolls anywhere.
-	GlobalInput(GlobalInput),
-	/// `permission NAME on|off`: the user grants or revokes a privacy
-	/// permission.
-	Permission {
-		/// The permission.
-		permission: Permission,
-		/// Whether it is granted now.
-		granted:    bool,
-	},
-	/// `open-files PATH...`: the system asks the app to open files.
-	OpenFiles(Vec<PathBuf>),
-	/// `open-url URL`: the system asks the app to open a URL.
-	OpenUrl(String),
-	/// `second-instance [ARG...]`: a second launch hands over its arguments.
-	SecondInstance(Vec<String>),
-	/// `power suspend|resume|lock|unlock`: a power or session change.
-	Power(PowerEvent),
-	/// `share-finish [SERVICE|cancel]`: the shown share UI closes, shared
-	/// through the service (`None`: canceled).
-	ShareFinish(Option<String>),
-	/// `spelling [WORD[=GUESS,…]…]` / `spelling off`: spell checks against a
-	/// deterministic dictionary in which exactly the listed words are
-	/// misspelled (with their replacement guesses), or turns spell checking
-	/// off (`None`).
-	Spelling(Option<Vec<String>>),
 	/// `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE PATH]...`
 	/// / `clipboard clear`: the clipboard holds exactly these flavors.
 	Clipboard(ClipboardFill),
@@ -668,23 +533,9 @@ impl Op {
 			Self::Target(_) => "target",
 			Self::Menu(_) => "menu",
 			Self::MenuClose => "menu-close",
-			Self::Devtools(_) => "devtools",
 			Self::A11y { .. } => "a11y",
 			Self::Drop { .. } => "drop",
 			Self::DragEnd(_) => "drag-end",
-			Self::WebView { .. } => "webview",
-			Self::Dialog { .. } => "dialog",
-			Self::HapticReply { .. } => "haptic-reply",
-			Self::NotificationClick { .. } => "notification-click",
-			Self::GlobalShortcut(_) => "global-shortcut",
-			Self::GlobalInput(_) => "global-input",
-			Self::Permission { .. } => "permission",
-			Self::OpenFiles(_) => "open-files",
-			Self::OpenUrl(_) => "open-url",
-			Self::SecondInstance(_) => "second-instance",
-			Self::Power(_) => "power",
-			Self::ShareFinish(_) => "share-finish",
-			Self::Spelling(_) => "spelling",
 			Self::Clipboard(_) => "clipboard",
 		}
 	}
@@ -720,7 +571,7 @@ impl Op {
 	}
 
 	/// Parses a harness command; `Ok(None)` when `a`'s word is not one.
-	fn parse(a: &Args<'_>) -> Result<Option<Self>, String> {
+	pub(crate) fn parse(a: &Args<'_>) -> Result<Option<Self>, String> {
 		Ok(Some(match a.head {
 			"size" => {
 				if a.len() != 2 && a.len() != 3 {
@@ -853,15 +704,6 @@ impl Op {
 				a.arity(0)?;
 				Self::MenuClose
 			},
-			"devtools" => match a.len() {
-				0 => Self::Devtools(true),
-				1 => match a.args[0].text.as_str() {
-					"open" => Self::Devtools(true),
-					"close" => Self::Devtools(false),
-					v => return Err(format!("devtools: expected open|close, got {v:?}")),
-				},
-				n => return Err(format!("devtools: expected at most 1 argument, got {n}")),
-			},
 			"a11y" => a11y(a)?,
 			"drop" => parse_drop(a)?,
 			"drag-end" => match a.len() {
@@ -877,87 +719,6 @@ impl Op {
 						"drag-end: expected [copy|move|link|none], got {n} argument(s)"
 					));
 				},
-			},
-			"webview" => parse_webview(a)?,
-			"dialog" => parse_dialog(a)?,
-			"haptic-reply" => parse_haptic_reply(a)?,
-			"notification-click" => match a.args {
-				[id] => Self::NotificationClick { id: id.text.clone(), action: None },
-				[id, action] => Self::NotificationClick {
-					id:     id.text.clone(),
-					action: Some(action.text.clone()),
-				},
-				_ => {
-					return Err(format!(
-						"notification-click: expected ID [ACTION], got {} argument(s)",
-						a.len()
-					));
-				},
-			},
-			"global-shortcut" => {
-				let text = a.text()?;
-				let accelerator = text
-					.parse()
-					.map_err(|e| format!("global-shortcut: {e} in {text:?}"))?;
-				Self::GlobalShortcut(accelerator)
-			},
-			"global-input" => Self::GlobalInput(match a.args {
-				[kind] if kind.text == "key" => GlobalInput::KeyDown,
-				[kind, ..] if kind.text == "scroll" && a.len() == 3 => {
-					GlobalInput::Scroll { dx: a.num(1, "dx")?, dy: a.num(2, "dy")? }
-				},
-				_ => return Err("global-input: expected key | scroll DX DY".to_owned()),
-			}),
-			"permission" => match a.args {
-				[name, state] => Self::Permission {
-					permission: Permission::from_name(&name.text).ok_or_else(|| {
-						format!(
-							"permission: expected accessibility|input-monitoring, got {:?}",
-							name.text
-						)
-					})?,
-					granted:    match state.text.as_str() {
-						"on" => true,
-						"off" => false,
-						other => return Err(format!("permission: expected on|off, got {other:?}")),
-					},
-				},
-				_ => return Err("permission: expected NAME on|off".to_owned()),
-			},
-			"open-files" => {
-				if a.is_empty() {
-					return Err("open-files: expected PATH...".to_owned());
-				}
-				Self::OpenFiles(a.args.iter().map(|t| PathBuf::from(&t.text)).collect())
-			},
-			"open-url" => Self::OpenUrl(a.text()?),
-			"second-instance" => Self::SecondInstance(a.args.iter().map(|t| t.text.clone()).collect()),
-			"power" => {
-				let word = a.text()?;
-				Self::Power(
-					POWER_EVENTS
-						.iter()
-						.find(|(name, _)| *name == word)
-						.map(|(_, event)| *event)
-						.ok_or_else(|| {
-							format!("power: expected suspend|resume|lock|unlock, got {word:?}")
-						})?,
-				)
-			},
-			"share-finish" => match a.args {
-				[] => Self::ShareFinish(None),
-				[token] if token.text == "cancel" => Self::ShareFinish(None),
-				[service] => Self::ShareFinish(Some(service.text.clone())),
-				_ => {
-					return Err(format!(
-						"share-finish: expected [SERVICE|cancel], got {} argument(s)",
-						a.len()
-					));
-				},
-			},
-			"spelling" => match a.args {
-				[token] if token.text == "off" => Self::Spelling(None),
-				words => Self::Spelling(Some(words.iter().map(|t| t.text.clone()).collect())),
 			},
 			"clipboard" => parse_clipboard(a)?,
 			_ => return Ok(None),
@@ -977,8 +738,7 @@ impl fmt::Display for Op {
 				}
 				Ok(())
 			},
-			Self::FreezeAnims | Self::Thaw | Self::MenuClose | Self::Devtools(true) => Ok(()),
-			Self::Devtools(false) => f.write_str(" close"),
+			Self::FreezeAnims | Self::Thaw | Self::MenuClose => Ok(()),
 			Self::Wait(ms) | Self::MotionAt(ms) => write!(f, " {ms}"),
 			Self::Record(Record::Start { name, fps, speed }) => {
 				write!(f, " start {name}")?;
@@ -1140,129 +900,6 @@ impl fmt::Display for Op {
 				Ok(())
 			},
 			Self::DragEnd(op) => write!(f, " {}", op.map_or("none", drop_op_name)),
-			Self::WebView { selector, event } => {
-				f.write_str(" ")?;
-				word(f, selector)?;
-				let (kind, text) = match event {
-					WebEvent::Title(text) => ("title", text),
-					WebEvent::Url(text) => ("url", text),
-					WebEvent::Failed(text) => ("failed", text),
-					WebEvent::NewWindow(text) => ("new-window", text),
-					WebEvent::MediaBlocked(text) => ("media-blocked", text),
-					WebEvent::Inspector(WebInspector::Page(text)) => ("inspector-page", text),
-					WebEvent::Inspector(WebInspector::Unavailable(text)) => {
-						("inspector-unavailable", text)
-					},
-					WebEvent::Progress(p) => return write!(f, " loading {p}"),
-					WebEvent::History { back, forward } => {
-						return write!(f, " history {back} {forward}");
-					},
-					WebEvent::Focus(on) => {
-						return write!(f, " focus {}", if *on { "on" } else { "off" });
-					},
-					WebEvent::SecurityKey => return f.write_str(" security-key"),
-					// Stills come from native pages only; no scenario line plays one.
-					WebEvent::Snapshot { size: [w, h], .. } => {
-						return write!(f, " snapshot {w}x{h}");
-					},
-				};
-				write!(f, " {kind} ")?;
-				quoted(f, text)
-			},
-			Self::HapticReply { id, result } => {
-				if let Some(id) = id {
-					write!(f, " {id}")?;
-				}
-				match result {
-					Ok(HapticOutcome::Submitted) => f.write_str(" submitted"),
-					Err(HostError::Unsupported) => f.write_str(" unsupported"),
-					Err(HostError::Failed(message) | HostError::Locked(message)) => {
-						f.write_str(" failed ")?;
-						quoted(f, message)
-					},
-				}
-			},
-			Self::Dialog { id, answer } => {
-				if let Some(id) = id {
-					write!(f, " {id}")?;
-				}
-				match answer {
-					DialogAnswer::Open(paths) => {
-						f.write_str(" open")?;
-						for path in paths {
-							f.write_str(" ")?;
-							word(f, &path.to_string_lossy())?;
-						}
-						Ok(())
-					},
-					DialogAnswer::Save(path) => {
-						f.write_str(" save ")?;
-						word(f, &path.to_string_lossy())
-					},
-					DialogAnswer::Cancel => f.write_str(" cancel"),
-					DialogAnswer::Button { index, checked } => {
-						write!(f, " button {index}")?;
-						match checked {
-							Some(true) => f.write_str(" checked"),
-							Some(false) => f.write_str(" unchecked"),
-							None => Ok(()),
-						}
-					},
-				}
-			},
-			Self::NotificationClick { id, action } => {
-				f.write_str(" ")?;
-				word(f, id)?;
-				if let Some(action) = action {
-					f.write_str(" ")?;
-					word(f, action)?;
-				}
-				Ok(())
-			},
-			Self::GlobalShortcut(accelerator) => write!(f, " {accelerator}"),
-			Self::GlobalInput(GlobalInput::KeyDown) => f.write_str(" key"),
-			Self::GlobalInput(GlobalInput::Scroll { dx, dy }) => write!(f, " scroll {dx} {dy}"),
-			Self::Permission { permission, granted } => {
-				write!(f, " {} {}", permission.name(), if *granted { "on" } else { "off" })
-			},
-			Self::OpenFiles(paths) => {
-				for path in paths {
-					f.write_str(" ")?;
-					word(f, &path.to_string_lossy())?;
-				}
-				Ok(())
-			},
-			Self::OpenUrl(url) => {
-				f.write_str(" ")?;
-				word(f, url)
-			},
-			Self::SecondInstance(args) => {
-				for arg in args {
-					f.write_str(" ")?;
-					word(f, arg)?;
-				}
-				Ok(())
-			},
-			Self::Power(event) => {
-				let name = POWER_EVENTS
-					.iter()
-					.find(|(_, e)| e == event)
-					.map_or("?", |(name, _)| name);
-				write!(f, " {name}")
-			},
-			Self::ShareFinish(Some(service)) => {
-				f.write_str(" ")?;
-				word(f, service)
-			},
-			Self::ShareFinish(None) => f.write_str(" cancel"),
-			Self::Spelling(None) => f.write_str(" off"),
-			Self::Spelling(Some(words)) => {
-				for w in words {
-					f.write_str(" ")?;
-					word(f, w)?;
-				}
-				Ok(())
-			},
 			Self::Clipboard(fill) if *fill == ClipboardFill::default() => f.write_str(" clear"),
 			Self::Clipboard(fill) => {
 				if let Some(text) = &fill.text {
@@ -1506,81 +1143,6 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 	Ok(Op::Touch { id: id as u32, action })
 }
 
-/// Parses a haptic response using the same optional leading id as dialogs.
-fn parse_haptic_reply(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"haptic-reply: expected [ID] submitted|unsupported or [ID] failed \"MESSAGE\"";
-	let mut args = a.args;
-	let id = args
-		.first()
-		.and_then(|token| token.text.parse::<u64>().ok());
-	if id.is_some() {
-		args = &args[1..];
-	}
-	let result = match args {
-		[status] if status.text == "submitted" => Ok(HapticOutcome::Submitted),
-		[status] if status.text == "unsupported" => Err(HostError::Unsupported),
-		[status, message] if status.text == "failed" => Err(HostError::Failed(message.text.clone())),
-		_ => return Err(USAGE.to_owned()),
-	};
-	Ok(Op::HapticReply { id, result })
-}
-
-/// The `power` command's events by DSL name.
-const POWER_EVENTS: [(&str, PowerEvent); 4] = [
-	("suspend", PowerEvent::Suspend),
-	("resume", PowerEvent::Resume),
-	("lock", PowerEvent::Lock),
-	("unlock", PowerEvent::Unlock),
-];
-
-/// Parses `dialog [ID] open PATH... | save PATH | cancel | button N
-/// [checked|unchecked]`.
-fn parse_dialog(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"dialog: expected [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]";
-	let (id, rest) = if a.is_num(0) {
-		let n = &a.args[0].text;
-		let id = n
-			.parse()
-			.map_err(|_| format!("dialog: bad dialog id {n:?}"))?;
-		(Some(id), &a.args[1..])
-	} else {
-		(None, a.args)
-	};
-	let Some((verb, rest)) = rest.split_first() else {
-		return Err(USAGE.to_owned());
-	};
-	let answer = match (verb.text.as_str(), rest) {
-		("open", []) => {
-			return Err("dialog open: expected PATH... (`dialog cancel` picks none)".to_owned());
-		},
-		("open", paths) => DialogAnswer::Open(paths.iter().map(|t| PathBuf::from(&t.text)).collect()),
-		("save", [path]) => DialogAnswer::Save(PathBuf::from(&path.text)),
-		("save", _) => return Err("dialog save: expected one PATH".to_owned()),
-		("cancel", []) => DialogAnswer::Cancel,
-		("cancel", _) => return Err("dialog cancel: takes no arguments".to_owned()),
-		("button", [n, state @ ..]) => {
-			let index = n
-				.text
-				.parse()
-				.ok()
-				.filter(|_| !n.quoted)
-				.ok_or_else(|| format!("dialog button: bad button index {:?}", n.text))?;
-			let checked = match state {
-				[] => None,
-				[s] if s.text == "checked" => Some(true),
-				[s] if s.text == "unchecked" => Some(false),
-				_ => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
-			};
-			DialogAnswer::Button { index, checked }
-		},
-		("button", []) => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
-		_ => return Err(USAGE.to_owned()),
-	};
-	Ok(Op::Dialog { id, answer })
-}
-
 /// The DSL name of a drop operation.
 pub const fn drop_op_name(op: DropOp) -> &'static str {
 	match op {
@@ -1647,65 +1209,6 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 	Ok(Op::Drop { target, data, op, hold })
 }
 
-/// Parses `webview SELECTOR
-/// title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked
-/// "TEXT"`, `webview SELECTOR loading P`, `webview SELECTOR history BACK
-/// FORWARD`, `webview SELECTOR focus on|off` and `webview SELECTOR
-/// security-key`.
-fn parse_webview(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"webview: expected SELECTOR \
-		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
-		 loading P, history BACK FORWARD, focus on|off or security-key";
-	let [selector, kind, value @ ..] = a.args else {
-		return Err(USAGE.to_owned());
-	};
-	let text = || match value {
-		[text] => Ok(text.text.clone()),
-		_ => Err(format!("webview {}: expected one \"TEXT\"", kind.text)),
-	};
-	let flag = |t: &Token, yes: &str, no: &str| match t.text.as_str() {
-		w if w == yes => Ok(true),
-		w if w == no => Ok(false),
-		w => Err(format!("webview {}: expected {yes}|{no}, got {w:?}", kind.text)),
-	};
-	let event = match kind.text.as_str() {
-		"title" => WebEvent::Title(text()?),
-		"url" => WebEvent::Url(text()?),
-		"failed" => WebEvent::Failed(text()?),
-		"new-window" => WebEvent::NewWindow(text()?),
-		"inspector-page" => WebEvent::Inspector(WebInspector::Page(text()?)),
-		"inspector-unavailable" => WebEvent::Inspector(WebInspector::Unavailable(text()?)),
-		"media-blocked" => WebEvent::MediaBlocked(text()?),
-		"loading" => {
-			let args = Args { head: "webview loading", args: value };
-			args.arity(1)?;
-			let p = args.num(0, "P")?;
-			if !(0.0..=1.0).contains(&p) {
-				return Err(format!("webview loading: P must be in [0, 1], got {p}"));
-			}
-			WebEvent::Progress(p)
-		},
-		"history" => match value {
-			[back, forward] => WebEvent::History {
-				back:    flag(back, "true", "false")?,
-				forward: flag(forward, "true", "false")?,
-			},
-			_ => return Err("webview history: expected BACK FORWARD (true|false)".to_owned()),
-		},
-		"focus" => match value {
-			[on] => WebEvent::Focus(flag(on, "on", "off")?),
-			_ => return Err("webview focus: expected on|off".to_owned()),
-		},
-		"security-key" => {
-			Args { head: "webview security-key", args: value }.arity(0)?;
-			WebEvent::SecurityKey
-		},
-		_ => return Err(USAGE.to_owned()),
-	};
-	Ok(Op::WebView { selector: selector.text.clone(), event })
-}
-
 /// Parses `a11y ACTION SELECTOR [VALUE]`.
 fn a11y(a: &Args<'_>) -> Result<Op, String> {
 	let [name, selector, value @ ..] = a.args else {
@@ -1763,8 +1266,8 @@ fn a11y_pair<T: std::str::FromStr>(
 }
 
 /// An app's own scenario commands (the harness's `window.__demo` hooks): a
-/// [`Grammar`] reads them (after the harness's [`Op`]s, so a world command
-/// never shadows one) and `help dev` lists its forms.
+/// [`Grammar`] reads the lines starting with its words, which no other
+/// command set may claim ([`Commands`]), and `help dev` lists its forms.
 pub trait World: Grammar {
 	/// The app they drive.
 	type App;
@@ -1777,11 +1280,45 @@ pub trait World: Grammar {
 	fn run(&self, app: &mut Self::App) -> Result<crate::Settle<Self::App>, crate::CommandError>;
 }
 
-/// One scenario command: the harness's or the app's.
+/// The world of an app without commands of its own (`#[app]` without
+/// `world`): it reads no line.
+pub struct NoWorld<A>(std::marker::PhantomData<A>);
+
+impl<A> fmt::Display for NoWorld<A> {
+	fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+		Ok(())
+	}
+}
+
+impl<A> Grammar for NoWorld<A> {
+	const FORMS: &'static [Form] = &[];
+
+	fn claim(_: &[Token]) -> Option<Result<Self, String>> {
+		None
+	}
+}
+
+impl<A> World for NoWorld<A> {
+	type App = A;
+
+	fn run(&self, _: &mut A) -> Result<crate::Settle<A>, crate::CommandError> {
+		Ok(crate::Settle::NONE)
+	}
+}
+
+/// One scenario command: the harness's, an extension's or the app's.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command<W> {
 	/// A harness command.
 	Op(Op),
+	/// A command of the app's extension whose set is named `set`
+	/// ([`Extension::command`](crate::Extension::command)).
+	Extension {
+		/// The extension's command set.
+		set:  &'static str,
+		/// The line as written.
+		line: String,
+	},
 	/// An app command.
 	World(W),
 }
@@ -1790,6 +1327,7 @@ impl<W: fmt::Display> fmt::Display for Command<W> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Op(op) => op.fmt(f),
+			Self::Extension { line, .. } => f.write_str(line),
 			Self::World(world) => world.fmt(f),
 		}
 	}
@@ -1797,7 +1335,7 @@ impl<W: fmt::Display> fmt::Display for Command<W> {
 
 /// Writes held modifiers as option words (` ctrl meta alt shift`).
 fn mod_words(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
-	for (on, name) in [(m.ctrl, "ctrl"), (m.cmd, "meta"), (m.alt, "alt"), (m.shift, "shift")] {
+	for (on, name) in [(m.ctrl, "ctrl"), (m.meta, "meta"), (m.alt, "alt"), (m.shift, "shift")] {
 		if on {
 			write!(f, " {name}")?;
 		}
@@ -1809,7 +1347,7 @@ fn mod_words(f: &mut fmt::Formatter<'_>, m: Modifiers) -> fmt::Result {
 fn modifier(word: &str, mods: &mut Modifiers) -> bool {
 	match word {
 		"ctrl" | "control" => mods.ctrl = true,
-		"meta" | "cmd" => mods.cmd = true,
+		"meta" | "cmd" => mods.meta = true,
 		"alt" | "option" => mods.alt = true,
 		"shift" => mods.shift = true,
 		_ => return false,
@@ -1844,7 +1382,6 @@ const fn phase_name(p: ScrollPhase) -> &'static str {
 		ScrollPhase::Changed => "changed",
 		ScrollPhase::Ended => "ended",
 		ScrollPhase::Canceled => "canceled",
-		ScrollPhase::MayBegin => "maybegin",
 	}
 }
 
@@ -1862,11 +1399,10 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 				let name = it.next().map_or_default(|t| t.text.as_str());
 				let phase = match name {
 					"none" => ScrollPhase::None,
-					"began" => ScrollPhase::Began,
+					"began" | "maybegin" => ScrollPhase::Began,
 					"changed" => ScrollPhase::Changed,
 					"ended" => ScrollPhase::Ended,
 					"canceled" => ScrollPhase::Canceled,
-					"maybegin" => ScrollPhase::MayBegin,
 					v => return Err(format!("wheel: bad {which} {v:?}")),
 				};
 				if which == "phase" {
@@ -2020,17 +1556,33 @@ impl<'a> Args<'a> {
 	}
 }
 
-/// Parses one line; `Ok(None)` for blank and comment-only lines.
-pub fn parse_line<W: World>(raw: &str) -> Result<Option<Command<W>>, String> {
+/// Parses one line of the app whose command sets are `commands` (and whose
+/// world commands are `W`): the set its first word belongs to reads it.
+/// `Ok(None)` for blank and comment-only lines.
+///
+/// # Errors
+/// The line does not read, its word is no set's, or it is a control
+/// command (`dump`, `stats`: control lines only).
+pub fn parse_line<W: World>(commands: &Commands, raw: &str) -> Result<Option<Command<W>>, String> {
 	let tokens = tokenize(raw)?;
 	let Some(a) = Args::new(&tokens) else {
 		return Ok(None);
 	};
-	if let Some(op) = Op::parse(&a)? {
-		return Ok(Some(Command::Op(op)));
-	}
-	match W::from_tokens(&tokens) {
-		Some(world) => world.map(|w| Some(Command::World(w))),
+	match commands.owner(a.head) {
+		Some(Owner::Scenario) => match Op::parse(&a)? {
+			Some(op) => Ok(Some(Command::Op(op))),
+			None => Err(format!("unknown command {:?}", a.head)),
+		},
+		Some(Owner::Extension(set)) => {
+			Ok(Some(Command::Extension { set, line: raw.trim().to_owned() }))
+		},
+		Some(Owner::World) => match W::from_tokens(&tokens) {
+			Some(world) => world.map(|w| Some(Command::World(w))),
+			None => Err(format!("unknown command {:?}", a.head)),
+		},
+		Some(Owner::Control) => {
+			Err(format!("{}: a control command (ctl), not a scenario one", a.head))
+		},
 		None => Err(format!("unknown command {:?}", a.head)),
 	}
 }
@@ -2048,13 +1600,21 @@ pub fn is_blank(raw: &str) -> bool {
 	tokenize(raw).is_ok_and(|tokens| tokens.is_empty())
 }
 
-/// Parses scenario source into steps; fails on the first bad line.
-pub fn parse<W: World>(source: &str, file: &str) -> Result<Vec<Step<W>>, ScenarioError> {
+/// Parses scenario source into steps ([`parse_line`]); fails on the first
+/// bad line.
+///
+/// # Errors
+/// A line does not read: its file and line number and why.
+pub fn parse<W: World>(
+	commands: &Commands,
+	source: &str,
+	file: &str,
+) -> Result<Vec<Step<W>>, ScenarioError> {
 	let mut steps = Vec::new();
 	for (idx, raw) in source.split('\n').enumerate() {
 		let raw = raw.strip_suffix('\r').unwrap_or(raw);
 		let line = idx + 1;
-		match parse_line(raw) {
+		match parse_line(commands, raw) {
 			Ok(Some(cmd)) => steps.push(Step { line, src: raw.trim().to_owned(), cmd }),
 			Ok(None) => {},
 			Err(message) => return Err(ScenarioError { file: file.to_owned(), line, message }),
@@ -2083,7 +1643,8 @@ mod tests {
 	}
 
 	impl Grammar for Run {
-		const FORMS: &'static [crate::grammar::Form] = &[];
+		const FORMS: &'static [crate::grammar::Form] =
+			&[crate::grammar::Form::text("run", "\"<prompt>\" [x y]", "runs a prompt")];
 
 		fn claim(tokens: &[Token]) -> Option<Result<Self, String>> {
 			let a = Args::new(tokens)?;
@@ -2106,6 +1667,16 @@ mod tests {
 		}
 	}
 
+	/// `line` read with [`Run`]'s command sets.
+	fn read_line(line: &str) -> Result<Option<Command<Run>>, String> {
+		parse_line::<Run>(&Commands::world::<Run>(), line)
+	}
+
+	/// `source` read with [`Run`]'s command sets.
+	fn read_all(source: &str, file: &str) -> Result<Vec<Step<Run>>, ScenarioError> {
+		parse::<Run>(&Commands::world::<Run>(), source, file)
+	}
+
 	#[test]
 	fn parses_harness_grammar() {
 		let src = "size 1440 900 # boot\n\nrun \"audit \\\"auth\\\"\" 10 -2.5\nclick \
@@ -2113,7 +1684,7 @@ mod tests {
 		           -3 ctrl phase began lines\ndblclick .icon-btn.wide middle\nappearance \
 		           dark\nreduce-motion on\ntarget popup\nmenu view.wrap\nmenu \"open \
 		           #2\"\nmenu-close\n";
-		let steps = parse::<Run>(src, "t.txt").unwrap();
+		let steps = read_all(src, "t.txt").unwrap();
 		let cmds: Vec<_> = steps.iter().map(|s| s.cmd.clone()).collect();
 		assert_eq!(cmds, [
 			Command::Op(Op::Size { w: 1440.0, h: 900.0, scale: None }),
@@ -2159,41 +1730,36 @@ mod tests {
 		]);
 		assert_eq!(steps[1].line, 3);
 		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
-		}
-	}
-
-	#[test]
-	fn haptic_reply_preserves_failure_message_and_rejects_ambiguous_answers() {
-		for line in [
-			"haptic-reply submitted",
-			"haptic-reply 12 unsupported",
-			"haptic-reply 3 failed \"feedback disabled\"",
-		] {
-			let command = parse_line::<Run>(line).unwrap().unwrap();
-			assert_eq!(parse_line::<Run>(&command.to_string()).unwrap(), Some(command));
-		}
-		for line in [
-			"haptic-reply",
-			"haptic-reply delivered",
-			"haptic-reply failed",
-			"haptic-reply -1 submitted",
-		] {
-			assert!(parse_line::<Run>(line).is_err(), "{line}");
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
 	}
 
 	#[test]
 	fn errors_carry_file_and_line() {
-		let err = parse::<Run>("move 1 2\nwait soon\n", "g.txt").unwrap_err();
+		let err = read_all("move 1 2\nwait soon\n", "g.txt").unwrap_err();
 		assert_eq!(err.to_string(), "g.txt:2: wait: expected number for ms, got \"soon\"");
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		assert_eq!(line("shot a/b"), "shot: name must match [A-Za-z0-9_.-]+, got \"a/b\"");
 		assert_eq!(line("type \"open"), "unterminated string");
 		assert_eq!(line("wait \"5\""), "wait: expected number for ms, got \"5\"");
 		assert_eq!(line("frob"), "unknown command \"frob\"");
 		assert_eq!(line("menu"), "menu: expected 1 argument(s), got 0");
 		assert_eq!(line("menu-close now"), "menu-close: expected 0 argument(s), got 1");
+		assert_eq!(line("stats"), "stats: a control command (ctl), not a scenario one");
+	}
+
+	#[test]
+	fn an_extensions_words_read_as_its_commands() {
+		use crate::commands::CommandSet;
+		let devtools =
+			CommandSet::new("devtools", &[Form::text("devtools", "[open|close]", "the devtools")]);
+		let world = CommandSet::new("world", Run::FORMS);
+		let commands = Commands::new([devtools], world).expect("disjoint");
+		let read = |line| parse_line::<Run>(&commands, line);
+		let extension = Command::Extension { set: "devtools", line: "devtools close".to_owned() };
+		assert_eq!(read("  devtools close "), Ok(Some(extension)));
+		assert!(matches!(read("run \"x\""), Ok(Some(Command::World(_)))));
+		assert_eq!(read("devtools close").unwrap().unwrap().to_string(), "devtools close");
 	}
 
 	#[test]
@@ -2205,7 +1771,7 @@ mod tests {
 		           world\na11y replace-selected-text \"#f\" \"a \\\"b\\\"\"\na11y set-scroll-offset \
 		           .list 0,-12.5\na11y set-scroll-offset .list 3 4\na11y set-text-selection \"#f \
 		           input\" 2,5\na11y expand \"[role=tree] > .row\"\n";
-		let cmds: Vec<_> = parse::<Run>(src, "a.txt")
+		let cmds: Vec<_> = read_all(src, "a.txt")
 			.unwrap()
 			.into_iter()
 			.map(|s| s.cmd)
@@ -2221,9 +1787,9 @@ mod tests {
 			a11y(Action::Expand, "[role=tree] > .row", A11yData::None),
 		]);
 		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		assert_eq!(line("a11y click"), "a11y: expected ACTION SELECTOR [VALUE]");
 		assert_eq!(line("a11y press .x"), "a11y: unknown action \"press\"");
 		assert_eq!(line("a11y set-value .x"), "a11y set-value: missing value");
@@ -2244,7 +1810,7 @@ mod tests {
 			"drop .zone file /tmp/a.png file \"/tmp/b c.txt\" text \"hi \\\"x\\\"\" url \
 			 https://x.dev copy\ndrop 10 20.5 text move\ndrop \"#list .row\" url u hold\ndrag-end \
 			 link\ndrag-end\n";
-		let cmds: Vec<_> = parse::<Run>(src, "d.txt")
+		let cmds: Vec<_> = read_all(src, "d.txt")
 			.unwrap()
 			.into_iter()
 			.map(|s| s.cmd)
@@ -2278,9 +1844,9 @@ mod tests {
 			Command::Op(Op::DragEnd(None)),
 		]);
 		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		assert_eq!(line("drop .zone"), "drop: the drag carries nothing (file, text or url)");
 		assert_eq!(line("drop .zone file"), "drop: file needs a value");
 		assert_eq!(line("drop .zone text a copy move"), "drop: more than one operation");
@@ -2296,7 +1862,7 @@ mod tests {
 		           fingers to 0.4 hold\nswipe right fingers\nforce-click 3 4\nforce-click \".card \
 		           .title\"\ntouch down 1 10 20\ntouch move 1 30 40 steps 5\ntouch move 2 1 \
 		           2\ntouch up 1 30 40\ntouch cancel 2\n";
-		let cmds: Vec<_> = parse::<Run>(src, "g.txt")
+		let cmds: Vec<_> = read_all(src, "g.txt")
 			.unwrap()
 			.into_iter()
 			.map(|s| s.cmd)
@@ -2348,9 +1914,9 @@ mod tests {
 		]);
 		for cmd in cmds {
 			assert!(matches!(&cmd, Command::Op(op) if op.is_input()), "`{cmd}` dismisses menus");
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		assert_eq!(line("pinch 0.1"), "pinch: expected X Y SCALE [steps N]");
 		assert_eq!(line("pinch 1 2 0"), "pinch: SCALE must be positive, got 0");
 		assert_eq!(line("rotate 1 2 3 steps 0"), "rotate: steps must be a whole number ≥ 1, got 0");
@@ -2359,7 +1925,7 @@ mod tests {
 		assert_eq!(line("swipe down to 0"), "swipe: to must be in (0, 1], got 0");
 		assert_eq!(line("swipe back"), "swipe: expected left|right|up|down, got \"back\"");
 		for bad in ["swipe left 1", "swipe left hold", "swipe left fingers discrete"] {
-			assert!(parse_line::<Run>(bad).is_err(), "`{bad}` parsed");
+			assert!(read_line(bad).is_err(), "`{bad}` parsed");
 		}
 		assert_eq!(line("force-click"), "force-click: missing argument");
 		assert_eq!(line("touch down 1 2"), "touch: expected down ID X Y");
@@ -2376,89 +1942,10 @@ mod tests {
 	}
 
 	#[test]
-	fn webview_reports_parse_and_print_back() {
-		let src = "webview \".tn-pane.on .kit-web-page\" title \"Example Domain\"\nwebview .page url \
-		           https://example.com/\nwebview .page loading 0.5\nwebview .page loading 1\nwebview \
-		           .page failed \"Not \\\"found\\\"\"\nwebview .page history true false\nwebview \
-		           .page focus on\nwebview .page new-window \"https://x.dev/a b\"\nwebview .page \
-		           title \"\"\nwebview .page inspector-page http://127.0.0.1:9222/\nwebview .page \
-		           inspector-unavailable \"Use Safari\"\nwebview .page security-key\nwebview \
-		           .page media-blocked \"Install WPE WebKit\"\n";
-		let cmds: Vec<_> = parse::<Run>(src, "w.txt")
-			.unwrap()
-			.into_iter()
-			.map(|s| s.cmd)
-			.collect();
-		let web =
-			|selector: &str, event| Command::Op(Op::WebView { selector: selector.to_owned(), event });
-		assert_eq!(cmds, [
-			web(".tn-pane.on .kit-web-page", WebEvent::Title("Example Domain".to_owned())),
-			web(".page", WebEvent::Url("https://example.com/".to_owned())),
-			web(".page", WebEvent::Progress(0.5)),
-			web(".page", WebEvent::Progress(1.0)),
-			web(".page", WebEvent::Failed("Not \"found\"".to_owned())),
-			web(".page", WebEvent::History { back: true, forward: false }),
-			web(".page", WebEvent::Focus(true)),
-			web(".page", WebEvent::NewWindow("https://x.dev/a b".to_owned())),
-			web(".page", WebEvent::Title(String::new())),
-			web(".page", WebEvent::Inspector(WebInspector::Page("http://127.0.0.1:9222/".to_owned()))),
-			web(".page", WebEvent::Inspector(WebInspector::Unavailable("Use Safari".to_owned()))),
-			web(".page", WebEvent::SecurityKey),
-			web(".page", WebEvent::MediaBlocked("Install WPE WebKit".to_owned())),
-		]);
-		for cmd in cmds {
-			assert!(matches!(&cmd, Command::Op(op) if !op.is_input()), "`{cmd}` is no input");
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
-		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
-		let usage = "webview: expected SELECTOR \
-		             title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \
-		             \"TEXT\", loading P, history BACK FORWARD, focus on|off or security-key";
-		assert_eq!(line("webview .page"), usage);
-		assert_eq!(line("webview .page reload"), usage);
-		assert_eq!(line("webview .page title a b"), "webview title: expected one \"TEXT\"");
-		assert_eq!(line("webview .page loading 2"), "webview loading: P must be in [0, 1], got 2");
-		assert_eq!(
-			line("webview .page loading soon"),
-			"webview loading: expected number for P, got \"soon\""
-		);
-		assert_eq!(
-			line("webview .page history true"),
-			"webview history: expected BACK FORWARD (true|false)"
-		);
-		assert_eq!(
-			line("webview .page history yes no"),
-			"webview history: expected true|false, got \"yes\""
-		);
-		assert_eq!(
-			line("webview .page focus maybe"),
-			"webview focus: expected on|off, got \"maybe\""
-		);
-	}
-
-	#[test]
-	fn spelling_commands_parse_and_print_back() {
-		let src = "spelling helo=hello,halo \"wrld\"\nspelling\nspelling off\n";
-		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
-			.unwrap()
-			.into_iter()
-			.map(|s| s.cmd)
-			.collect();
-		assert_eq!(cmds, [
-			Command::Op(Op::Spelling(Some(vec!["helo=hello,halo".to_owned(), "wrld".to_owned()]))),
-			Command::Op(Op::Spelling(Some(Vec::new()))),
-			Command::Op(Op::Spelling(None)),
-		]);
-		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
-		}
-	}
-
-	#[test]
 	fn clipboard_commands_parse_and_print_back() {
 		let src = "clipboard text \"hi there\" flavor com.apple.drawing /tmp/d.bin flavor \"x y\" \
 		           /a\nclipboard clear\nclipboard html \"<b>b</b>\" file /f.png\n";
-		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
+		let cmds: Vec<_> = read_all(src, "s.txt")
 			.unwrap()
 			.into_iter()
 			.map(|s| s.cmd)
@@ -2480,9 +1967,9 @@ mod tests {
 			})),
 		]);
 		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		assert!(line("clipboard").starts_with("clipboard: expected clear"));
 		assert_eq!(line("clipboard flavor a"), "clipboard: flavor a needs a PATH");
 		assert_eq!(line("clipboard text a text b"), "clipboard: more than one text");
@@ -2492,7 +1979,7 @@ mod tests {
 	fn record_commands_parse_and_print_back() {
 		let src = "record start demo\nrecord start lapse fps 30 speed 20\nrecord start slow speed \
 		           0.25\nrecord speed 4\nrecord stop\n";
-		let cmds: Vec<_> = parse::<Run>(src, "r.txt")
+		let cmds: Vec<_> = read_all(src, "r.txt")
 			.unwrap()
 			.into_iter()
 			.map(|s| s.cmd)
@@ -2508,9 +1995,9 @@ mod tests {
 			Command::Op(Op::Record(Record::Stop)),
 		]);
 		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
+			assert_eq!(read_line(&cmd.to_string()).unwrap(), Some(cmd));
 		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
+		let line = |src| read_line(src).unwrap_err();
 		for bad in ["record", "record start", "record stop now", "record pause"] {
 			assert!(line(bad).starts_with("record: expected start NAME"), "{bad}");
 		}
@@ -2523,83 +2010,4 @@ mod tests {
 		assert!(line("record start a loop 1").starts_with("record: unknown option \"loop\""));
 	}
 
-	#[test]
-	fn system_commands_parse_with_their_answers() {
-		let src = "dialog open /a \"/b c\"\ndialog 3 save /tmp/x.txt\ndialog cancel\ndialog button \
-		           1 checked\ndialog 2 button 0\nnotification-click build done\nnotification-click \
-		           \"id 2\"\nglobal-shortcut CmdOrCtrl+Shift+K\nopen-files /a.txt /b.txt\nopen-url \
-		           example://open?repo=x\nsecond-instance --repo \"\" /tmp\nsecond-instance\npower \
-		           lock\nshare-finish com.apple.share.Mail.compose\nshare-finish \
-		           cancel\nshare-finish\nglobal-input key\nglobal-input scroll -1.5 40\npermission \
-		           input-monitoring on\npermission accessibility off\n";
-		let cmds: Vec<_> = parse::<Run>(src, "s.txt")
-			.unwrap()
-			.into_iter()
-			.map(|s| s.cmd)
-			.collect();
-		let op = Command::Op;
-		assert_eq!(cmds, [
-			op(Op::Dialog {
-				id:     None,
-				answer: DialogAnswer::Open(vec!["/a".into(), "/b c".into()]),
-			}),
-			op(Op::Dialog { id: Some(3), answer: DialogAnswer::Save("/tmp/x.txt".into()) }),
-			op(Op::Dialog { id: None, answer: DialogAnswer::Cancel }),
-			op(Op::Dialog {
-				id:     None,
-				answer: DialogAnswer::Button { index: 1, checked: Some(true) },
-			}),
-			op(Op::Dialog {
-				id:     Some(2),
-				answer: DialogAnswer::Button { index: 0, checked: None },
-			}),
-			op(Op::NotificationClick { id: "build".to_owned(), action: Some("done".to_owned()) }),
-			op(Op::NotificationClick { id: "id 2".to_owned(), action: None }),
-			op(Op::GlobalShortcut("CmdOrCtrl+Shift+K".parse().unwrap())),
-			op(Op::OpenFiles(vec!["/a.txt".into(), "/b.txt".into()])),
-			op(Op::OpenUrl("example://open?repo=x".to_owned())),
-			op(Op::SecondInstance(vec!["--repo".to_owned(), String::new(), "/tmp".to_owned()])),
-			op(Op::SecondInstance(Vec::new())),
-			op(Op::Power(PowerEvent::Lock)),
-			op(Op::ShareFinish(Some("com.apple.share.Mail.compose".to_owned()))),
-			op(Op::ShareFinish(None)),
-			op(Op::ShareFinish(None)),
-			op(Op::GlobalInput(GlobalInput::KeyDown)),
-			op(Op::GlobalInput(GlobalInput::Scroll { dx: -1.5, dy: 40.0 })),
-			op(Op::Permission { permission: Permission::InputMonitoring, granted: true }),
-			op(Op::Permission { permission: Permission::Accessibility, granted: false }),
-		]);
-		for cmd in cmds {
-			assert_eq!(parse_line::<Run>(&cmd.to_string()).unwrap(), Some(cmd));
-		}
-		let line = |src| parse_line::<Run>(src).unwrap_err();
-		assert_eq!(
-			line("dialog"),
-			"dialog: expected [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]"
-		);
-		assert_eq!(line("dialog open"), "dialog open: expected PATH... (`dialog cancel` picks none)");
-		assert_eq!(line("dialog save /a /b"), "dialog save: expected one PATH");
-		assert_eq!(line("dialog button x"), "dialog button: bad button index \"x\"");
-		assert_eq!(line("dialog button 1 maybe"), "dialog button: expected N [checked|unchecked]");
-		assert_eq!(
-			line("global-shortcut Hyper+K"),
-			"global-shortcut: unknown accelerator modifier `Hyper` in \"Hyper+K\""
-		);
-		assert_eq!(line("power nap"), "power: expected suspend|resume|lock|unlock, got \"nap\"");
-		assert_eq!(line("open-files"), "open-files: expected PATH...");
-		assert_eq!(
-			line("share-finish a b"),
-			"share-finish: expected [SERVICE|cancel], got 2 argument(s)"
-		);
-		assert_eq!(line("global-input scroll 1"), "global-input: expected key | scroll DX DY");
-		assert_eq!(
-			line("global-input scroll x 1"),
-			"global-input: expected number for dx, got \"x\""
-		);
-		assert_eq!(
-			line("permission camera on"),
-			"permission: expected accessibility|input-monitoring, got \"camera\""
-		);
-		assert_eq!(line("permission accessibility yes"), "permission: expected on|off, got \"yes\"");
-	}
 }

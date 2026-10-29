@@ -1,12 +1,15 @@
-//! [`DrawnMenu`]: the context menu a window draws in its document where the
-//! host has no native ones (Linux: neither Wayland nor X11 has them): the
-//! document's [`Menus::popup`](crate::Menus::popup) request as a kit popover
-//! ([`Popover`], the `.pop` every app styles) of the rows [`menu::resolve`]
-//! gives for Linux, with their check marks, shortcuts (`Ctrl+Shift+N`),
+//! [`DrawnMenu`]: the context menu [`Chrome`](crate::Chrome) draws in a
+//! window's document where the host has no native ones (Linux: neither
+//! Wayland nor X11 has them; Android): the document's
+//! [`Menus::popup`](stencil_window::Menus::popup) request as a kit popover
+//! ([`Popover`], the `.pop` every app styles) of the rows
+//! [`menu::resolve`](stencil_platform::menu::resolve) gives for Linux, with
+//! their check marks, shortcuts (`Ctrl+Shift+N`),
 //! icons, section titles, separators and submenus. Sublabels and hover help
 //! are left out, as on Windows.
 //!
-//! [`DocWindow`](crate::DocWindow) keeps it modal like a native menu: pointer
+//! [`DocWindow`](stencil_window::DocWindow) keeps it modal like a native
+//! menu ([`DrawnMenu::route`]): pointer
 //! input outside it never reaches the document (a press there closes it, and
 //! that button's release goes no further either), the window losing focus
 //! closes it, and while it holds the focus the keys are its own (arrows,
@@ -24,10 +27,11 @@ use std::{
 
 use stencil_kit::{Menu as Popover, MenuHandle, MenuItem};
 use stencil_platform::{
-	Check, Event, Image, Keymap, MouseButton, Point,
+	Check, Event, Image, Keymap, Point, PointerButton,
 	menu::{Command, Entry, Item},
 };
 use stencil_ui::{HasUi, ImageKey, NodeId, PaintCx, Tag, Ui, css::Property, gfx, paint::hit_test};
+use stencil_window::{PopupEnded, Route};
 
 /// Largest icon edge in CSS px: the kit's `.ico`.
 const ICON: f32 = 16.0;
@@ -52,35 +56,13 @@ struct Shown {
 	icons:  Vec<ImageKey>,
 }
 
-/// How a shown menu ended ([`DrawnMenu::ended`]).
-#[derive(Debug, PartialEq, Eq)]
-pub struct Ended {
-	/// The row chosen; `None` when dismissed.
-	pub chosen: Option<Command>,
-}
-
-/// What a window does with an event while a [`DrawnMenu`] shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Route {
-	/// To the document as usual.
-	Pass,
-	/// Nowhere.
-	Swallow,
-	/// Ends the menu without a choice, then goes to the document when
-	/// `deliver`.
-	Dismiss {
-		/// The event still reaches the document.
-		deliver: bool,
-	},
-}
-
 /// The context menu a window draws in its document (see the module docs).
 #[derive(Debug, Default)]
 pub struct DrawnMenu {
 	/// The menu on screen.
 	shown:     Option<Shown>,
 	/// The button whose press outside closed the menu, until its release.
-	swallowed: Option<MouseButton>,
+	swallowed: Option<PointerButton>,
 }
 
 impl DrawnMenu {
@@ -114,14 +96,14 @@ impl DrawnMenu {
 
 	/// How the shown menu ended, once it closed itself or left the
 	/// document; `None` while it shows (or none does).
-	pub fn ended<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<Ended> {
+	pub fn ended<A: 'static>(&mut self, ui: &mut Ui<A>) -> Option<PopupEnded> {
 		let shown = self.shown.as_ref()?;
 		if !shown.ending.closed.get() && shown.handle.is_open(ui) {
 			return None;
 		}
 		let chosen = shown.ending.chosen.take();
 		self.close(ui);
-		Some(Ended { chosen })
+		Some(PopupEnded { chosen })
 	}
 
 	/// Where `event` goes while a menu shows, as under a native menu: pointer
@@ -276,9 +258,9 @@ mod tests {
 		menu::{Target, resolve},
 	};
 	use stencil_ui::{InputEvent, Key, Modifiers, PointerButton};
+	use stencil_window::dump::query;
 
 	use super::*;
-	use crate::dump::query;
 
 	/// A document with the kit's sheets.
 	struct Page {
@@ -373,7 +355,7 @@ mod tests {
 		let at = row(&mut doc, "Wrap");
 		click(&mut doc, at);
 		let chosen = Some(Command::Id("wrap".into()));
-		assert_eq!(drawn.ended(&mut doc.ui), Some(Ended { chosen }));
+		assert_eq!(drawn.ended(&mut doc.ui), Some(PopupEnded { chosen }));
 		assert_eq!(drawn.ended(&mut doc.ui), None);
 		assert!(rows(&mut doc).is_empty());
 	}
@@ -390,7 +372,7 @@ mod tests {
 	fn escape_ends_the_menu_without_a_choice() {
 		let (mut doc, mut drawn) = shown();
 		key(&mut doc, Key::Escape);
-		assert_eq!(drawn.ended(&mut doc.ui), Some(Ended { chosen: None }));
+		assert_eq!(drawn.ended(&mut doc.ui), Some(PopupEnded { chosen: None }));
 	}
 
 	#[test]
@@ -398,7 +380,7 @@ mod tests {
 		let (mut doc, mut drawn) = shown();
 		let pointer = stencil_platform::Pointer::MOUSE;
 		let mods = stencil_platform::Modifiers::default();
-		let button = MouseButton::Right;
+		let button = PointerButton::Secondary;
 		let inside = row(&mut doc, "Cut");
 		let outside = Point { x: 700.0, y: 500.0 };
 		let moved = |pos| Event::PointerMove { pos, pressed: false, pointer, mods };

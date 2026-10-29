@@ -23,6 +23,7 @@
 use std::{ops::Range, sync::LazyLock};
 
 use rustc_hash::FxHashSet;
+use stencil_icons::Icon;
 use stencil_kit::{Checkbox, CheckboxHandle, ColorPicker};
 use stencil_ui::{
 	Component, ElementState, Event, EventKind, Key, NodeId, Tag, Ui,
@@ -38,8 +39,7 @@ use super::{
 use crate::{
 	elements,
 	link::{Highlight, Request as Top, SideTab},
-	node::pseudo_name,
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// The forced states `:hov` offers.
@@ -248,7 +248,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the Styles and Computed panes into their hosts.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.side(SideTab::Styles);
 		let r = ui!(ui, host =>
 			<div class="dt-st dt-styles">
@@ -257,14 +257,14 @@ impl Panel {
 						<i:search/>
 						<input ref=filter class="dt-st-filter" placeholder="Filter" aria-label="Filter styles"
 							spellcheck="false" autocomplete="off"
-							on:input={|dt: &mut Devtools, _| filter_changed(dt)}/>
+							on:input={|dt: &mut Front, _| filter_changed(dt)}/>
 					</div>
 					<button ref=hov class="dt-st-btn" title="Toggle element state" aria-label="Toggle element state"
-						aria-pressed="false" on:click={|dt: &mut Devtools, _| toggle_pane(dt, true)}>":hov"</button>
+						aria-pressed="false" on:click={|dt: &mut Front, _| toggle_pane(dt, true)}>":hov"</button>
 					<button ref=cls class="dt-st-btn" title="Element classes" aria-label="Element classes"
-						aria-pressed="false" on:click={|dt: &mut Devtools, _| toggle_pane(dt, false)}>".cls"</button>
+						aria-pressed="false" on:click={|dt: &mut Front, _| toggle_pane(dt, false)}>".cls"</button>
 					<button class="dt-tool sm" title="New style rule" aria-label="New style rule"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Styles(Request::NewRule))}><i:plus/></button>
+						on:click={|dt: &mut Front, _| dt.send(Top::Styles(Request::NewRule))}><i:plus/></button>
 				</div>
 				<div ref=hov_pane class="dt-st-pane" hidden>
 					<div class="dt-st-pane-title">"Force element state"</div>
@@ -273,7 +273,7 @@ impl Panel {
 				<div ref=cls_pane class="dt-st-pane" hidden>
 					<input ref=class_input class="dt-st-addcls" placeholder="Add new class" aria-label="Add new class"
 						spellcheck="false" autocomplete="off"
-						on:keydown={|dt: &mut Devtools, ev| add_class_key(dt, ev)}/>
+						on:keydown={|dt: &mut Front, ev| add_class_key(dt, ev)}/>
 					<div ref=class_list class="dt-st-classes"/>
 				</div>
 				<div class="dt-st-body">
@@ -285,7 +285,7 @@ impl Panel {
 		let mut states = Vec::new();
 		for (flag, label) in STATES {
 			let handle = Component::mount(
-				Checkbox::<Devtools>::default()
+				Checkbox::<Front>::default()
 					.label(label)
 					.on_change(move |dt, on| {
 						let node = dt.model().styles.node;
@@ -308,7 +308,7 @@ impl Panel {
 							<i:search/>
 							<input ref=cfilter class="dt-st-filter" placeholder="Filter" aria-label="Filter computed properties"
 								spellcheck="false" autocomplete="off"
-								on:input={|dt: &mut Devtools, _| computed_filter_changed(dt)}/>
+								on:input={|dt: &mut Front, _| computed_filter_changed(dt)}/>
 						</div>
 					</div>
 					<div ref=cempty class="dt-empty">"Select an element to see its computed styles"</div>
@@ -317,7 +317,7 @@ impl Panel {
 			</div>
 		);
 		let c_all = Component::mount(
-			Checkbox::<Devtools>::default()
+			Checkbox::<Front>::default()
 				.label("Show all")
 				.title("Show every property, set or not")
 				.on_change(|dt, on| {
@@ -365,7 +365,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published into the pane that shows.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		let view = dt.view();
 		if view.side_shows(SideTab::Styles) {
 			render_styles(dt);
@@ -381,7 +381,7 @@ impl Panel {
 // ---------------------------------------------------------------------------
 
 /// Renders the Styles pane (deferred while an editor is open).
-fn render_styles(dt: &mut Devtools) {
+fn render_styles(dt: &mut Front) {
 	let key = {
 		let model = dt.model();
 		(model.styles.version, model.elements.version)
@@ -413,7 +413,7 @@ fn render_styles(dt: &mut Devtools) {
 			s.fresh_block.clone(),
 		)
 	};
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let panel = &mut panels.styles;
 	ui.toggle_class(panel.empty, "hid", node.is_some());
 	for (flag, handle) in &panel.states {
@@ -424,7 +424,7 @@ fn render_styles(dt: &mut Devtools) {
 		for (class, on) in &classes {
 			let name = class.clone();
 			Component::mount(
-				Checkbox::<Devtools>::default()
+				Checkbox::<Front>::default()
 					.label(class.as_str())
 					.checked(*on)
 					.on_change(move |dt, on| {
@@ -550,7 +550,7 @@ fn matches_filter(d: &Decl, filter: &str) -> bool {
 }
 
 /// Creates `tag.class` under `parent`.
-fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
+fn el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 	let node = ui.create(tag);
 	for c in class.split_whitespace() {
 		ui.add_class(node, c);
@@ -560,7 +560,7 @@ fn el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 }
 
 /// Makes `class` (space-separated) exactly `node`'s classes.
-fn set_classes(ui: &mut Ui<Devtools>, node: NodeId, class: &str) {
+fn set_classes(ui: &mut Ui<Front>, node: NodeId, class: &str) {
 	let old: Vec<String> = ui
 		.node(node)
 		.classes
@@ -578,14 +578,14 @@ fn set_classes(ui: &mut Ui<Devtools>, node: NodeId, class: &str) {
 }
 
 /// Creates `tag.class` holding `text` under `parent`.
-fn text_el(ui: &mut Ui<Devtools>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
+fn text_el(ui: &mut Ui<Front>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {
 	let node = el(ui, parent, tag, class);
 	ui.append_text(node, text);
 	node
 }
 
 /// Builds entry `entry` into the empty `host`.
-fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
+fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 	let Entry::Section { sec, section, header, filter, open } = &entry else {
 		let Entry::Animating(values) = &entry else {
 			unreachable!("two kinds")
@@ -625,11 +625,11 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 			let node = *node;
 			let link = text_el(ui, line, Tag::Button, "dt-link dt-st-node", label);
 			ui.set_attr(link, "title", format!("Reveal {label} in Elements"));
-			ui.on(link, EventKind::Click, move |dt: &mut Devtools, _| dt.reveal_node(node));
-			ui.on(link, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+			ui.on(link, EventKind::Click, move |dt: &mut Front, _| dt.reveal_node(node));
+			ui.on(link, EventKind::PointerEnter, move |dt: &mut Front, _| {
 				dt.send(Top::Highlight(Some(Highlight::Node(node))));
 			});
-			ui.on(link, EventKind::PointerLeave, |dt: &mut Devtools, _| dt.send(Top::Highlight(None)));
+			ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Top::Highlight(None)));
 		},
 		Header::Pseudo(pseudo) => {
 			text_el(
@@ -637,7 +637,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 				host,
 				Tag::Div,
 				"dt-st-inhead",
-				&format!("Pseudo {} element", pseudo_name(*pseudo)),
+				&format!("Pseudo {pseudo} element"),
 			);
 		},
 	}
@@ -661,7 +661,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 				format!("Open {}:{}:{} in Sources", section.sheet, section.line, section.column),
 			);
 			let (sheet, line, column) = (section.sheet.clone(), section.line, section.column);
-			ui.on(link, EventKind::Click, move |dt: &mut Devtools, _| {
+			ui.on(link, EventKind::Click, move |dt: &mut Front, _| {
 				dt.reveal_source(&sheet, line, column);
 			});
 		},
@@ -705,7 +705,7 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 	if editable {
 		ui.add_class(host, "edit");
 		for target in [decls, close, line] {
-			ui.on(target, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ui.on(target, EventKind::Click, move |dt: &mut Front, ev| {
 				if ev.target == ev.current || ev.target == close {
 					begin_add(dt, sec);
 				}
@@ -716,9 +716,9 @@ fn build_entry(ui: &mut Ui<Devtools>, host: NodeId, entry: Entry) -> Shown {
 }
 
 /// Runs `action` on a click of `node`, or ⏎ / Space while it has focus.
-fn on_press(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) + Clone + 'static) {
+fn on_press(ui: &mut Ui<Front>, node: NodeId, action: impl Fn(&mut Front) + Clone + 'static) {
 	let click = action.clone();
-	ui.on(node, EventKind::Click, move |dt: &mut Devtools, ev| {
+	ui.on(node, EventKind::Click, move |dt: &mut Front, ev| {
 		ev.stop();
 		click(dt);
 	});
@@ -726,9 +726,9 @@ fn on_press(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) 
 }
 
 /// Makes `node` focusable; ⏎ and Space on it run `action`.
-fn keyable(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) + 'static) {
+fn keyable(ui: &mut Ui<Front>, node: NodeId, action: impl Fn(&mut Front) + 'static) {
 	ui.set_attr(node, "tabindex", "0");
-	ui.on(node, EventKind::KeyDown, move |dt: &mut Devtools, ev| {
+	ui.on(node, EventKind::KeyDown, move |dt: &mut Front, ev| {
 		if ev.target == ev.current && matches!(ev.key, Some(Key::Enter | Key::Space)) {
 			ev.prevent();
 			ev.stop();
@@ -738,7 +738,7 @@ fn keyable(ui: &mut Ui<Devtools>, node: NodeId, action: impl Fn(&mut Devtools) +
 }
 
 /// A section's head line container.
-fn el_head(ui: &mut Ui<Devtools>, parent: NodeId) -> NodeId {
+fn el_head(ui: &mut Ui<Front>, parent: NodeId) -> NodeId {
 	el(ui, parent, Tag::Div, "dt-st-head")
 }
 
@@ -755,7 +755,7 @@ const fn status_class(status: Status) -> &'static str {
 
 /// A declaration row (and its longhands when `open`).
 fn build_row(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	parent: NodeId,
 	sec: usize,
 	index: usize,
@@ -840,7 +840,7 @@ fn build_row(
 
 /// Fills a value element: its text, with a swatch before each color (that
 /// edits declaration `edit` when given).
-fn fill_value(ui: &mut Ui<Devtools>, node: NodeId, value: &str, edit: Option<(usize, usize)>) {
+fn fill_value(ui: &mut Ui<Front>, node: NodeId, value: &str, edit: Option<(usize, usize)>) {
 	let mut at = 0;
 	for (range, color) in colors(value) {
 		if range.start > at {
@@ -855,7 +855,7 @@ fn fill_value(ui: &mut Ui<Devtools>, node: NodeId, value: &str, edit: Option<(us
 			ui.set_attr(sw, "role", "button");
 			ui.set_attr(sw, "title", "Open color picker  ·  ⇧-click to change format");
 			let at = range.clone();
-			ui.on(sw, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ui.on(sw, EventKind::Click, move |dt: &mut Front, ev| {
 				ev.stop();
 				swatch(dt, sec, index, at.clone(), color, ev.mods.shift, ev.current);
 			});
@@ -993,7 +993,7 @@ fn trim_f64(v: f64, places: usize) -> String {
 /// A swatch press: ⇧ cycles the color's format, else the color picker
 /// opens under the swatch.
 fn swatch(
-	dt: &mut Devtools,
+	dt: &mut Front,
 	sec: usize,
 	index: usize,
 	range: Range<usize>,
@@ -1018,7 +1018,7 @@ fn swatch(
 		dt.send(Top::Styles(Request::Set { block, index, text }));
 		return;
 	}
-	ColorPicker::<Devtools>::default()
+	ColorPicker::<Front>::default()
 		.value(Some(hex(color)))
 		.on_pick(move |dt, picked| {
 			let Some(picked) = picked else { return };
@@ -1036,7 +1036,7 @@ fn swatch(
 }
 
 /// Section `sec`'s block and declaration `index`, as rendered.
-fn decl(dt: &Devtools, sec: usize, index: usize) -> Option<(BlockRef, Decl)> {
+fn decl(dt: &Front, sec: usize, index: usize) -> Option<(BlockRef, Decl)> {
 	let section = section(&dt.panels.styles, sec)?;
 	Some((section.block.clone()?, section.decls.get(index)?.clone()))
 }
@@ -1058,7 +1058,7 @@ fn shown(panel: &Panel, sec: usize) -> Option<&Shown> {
 }
 
 /// The filter changed.
-fn filter_changed(dt: &mut Devtools) {
+fn filter_changed(dt: &mut Front) {
 	let text = dt
 		.ui
 		.input_value(dt.panels.styles.filter)
@@ -1070,7 +1070,7 @@ fn filter_changed(dt: &mut Devtools) {
 }
 
 /// Opens or closes the `:hov` (`hov`) or `.cls` panel (one at a time).
-fn toggle_pane(dt: &mut Devtools, hov: bool) {
+fn toggle_pane(dt: &mut Front, hov: bool) {
 	let panel = &dt.panels.styles;
 	let (pane, other, button, other_button) = if hov {
 		(panel.hov, panel.cls, panel.hov_button, panel.cls_button)
@@ -1096,7 +1096,7 @@ fn toggle_pane(dt: &mut Devtools, hov: bool) {
 }
 
 /// ⏎ in the add-class field adds its classes to the element.
-fn add_class_key(dt: &mut Devtools, ev: &mut Event) {
+fn add_class_key(dt: &mut Front, ev: &mut Event) {
 	if ev.key != Some(Key::Enter) {
 		return;
 	}
@@ -1121,7 +1121,7 @@ fn add_class_key(dt: &mut Devtools, ev: &mut Event) {
 
 /// Every property name, sorted, for completion.
 static PROPERTY_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
-	let mut names: Vec<&'static str> = Property::LONGHANDS
+	let mut names: Vec<&'static str> = Property::all_longhands()
 		.iter()
 		.chain(Property::SHORTHANDS)
 		.map(|p| p.name())
@@ -1134,7 +1134,7 @@ static PROPERTY_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 
 /// Opens an editor on `field` of declaration `index` of section `sec`
 /// (the selector: any index), committing an open one first.
-fn begin(dt: &mut Devtools, sec: usize, index: usize, field: Field) {
+fn begin(dt: &mut Front, sec: usize, index: usize, field: Field) {
 	if dt.panels.styles.editing.is_some() {
 		finish(dt, Move::Close);
 	}
@@ -1195,7 +1195,7 @@ fn begin(dt: &mut Devtools, sec: usize, index: usize, field: Field) {
 }
 
 /// Opens an editor for a new declaration at the end of section `sec`.
-fn begin_add(dt: &mut Devtools, sec: usize) {
+fn begin_add(dt: &mut Front, sec: usize) {
 	if dt.panels.styles.editing.is_some() {
 		finish(dt, Move::Close);
 	}
@@ -1235,7 +1235,7 @@ fn begin_add(dt: &mut Devtools, sec: usize) {
 
 /// A text field over `span` (hidden meanwhile) holding `text`, focused and
 /// selected.
-fn open_input(ui: &mut Ui<Devtools>, span: NodeId, text: &str, field: Field) -> NodeId {
+fn open_input(ui: &mut Ui<Front>, span: NodeId, text: &str, field: Field) -> NodeId {
 	let input = ui.create(Tag::Input);
 	let class = match field {
 		Field::Name => "dt-st-in name",
@@ -1257,9 +1257,9 @@ fn open_input(ui: &mut Ui<Devtools>, span: NodeId, text: &str, field: Field) -> 
 	}
 	ui.add_class(span, "hid");
 	ui.set_input_value(input, text);
-	ui.on(input, EventKind::KeyDown, |dt: &mut Devtools, ev| editor_key(dt, ev));
-	ui.on(input, EventKind::Input, |dt: &mut Devtools, ev| editor_input(dt, ev.target));
-	ui.on(input, EventKind::Blur, |dt: &mut Devtools, ev| {
+	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| editor_key(dt, ev));
+	ui.on(input, EventKind::Input, |dt: &mut Front, ev| editor_input(dt, ev.target));
+	ui.on(input, EventKind::Blur, |dt: &mut Front, ev| {
 		if dt
 			.panels
 			.styles
@@ -1276,7 +1276,7 @@ fn open_input(ui: &mut Ui<Devtools>, span: NodeId, text: &str, field: Field) -> 
 }
 
 /// Keys in an editor.
-fn editor_key(dt: &mut Devtools, ev: &mut Event) {
+fn editor_key(dt: &mut Front, ev: &mut Event) {
 	let Some(e) = &dt.panels.styles.editing else {
 		return;
 	};
@@ -1326,7 +1326,7 @@ fn editor_key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Text typed into an editor: name fields complete.
-fn editor_input(dt: &mut Devtools, input: NodeId) {
+fn editor_input(dt: &mut Front, input: NodeId) {
 	let Some(e) = &dt.panels.styles.editing else {
 		return;
 	};
@@ -1379,7 +1379,7 @@ fn editor_input(dt: &mut Devtools, input: NodeId) {
 			text_el(ui, root, Tag::Div, if i == 0 { "dt-st-opt on" } else { "dt-st-opt" }, item);
 		ui.set_attr(opt, "role", "option");
 		ui.set_attr(opt, "aria-selected", if i == 0 { "true" } else { "false" });
-		ui.on(opt, EventKind::PointerDown, move |dt: &mut Devtools, ev| {
+		ui.on(opt, EventKind::PointerDown, move |dt: &mut Front, ev| {
 			ev.prevent();
 			if let Some(s) = dt
 				.panels
@@ -1398,7 +1398,7 @@ fn editor_input(dt: &mut Devtools, input: NodeId) {
 }
 
 /// Moves the highlighted completion.
-fn move_suggestion(dt: &mut Devtools, down: bool) {
+fn move_suggestion(dt: &mut Front, down: bool) {
 	let ui = &mut dt.ui;
 	let Some(s) = dt
 		.panels
@@ -1422,7 +1422,7 @@ fn move_suggestion(dt: &mut Devtools, down: bool) {
 }
 
 /// Puts the highlighted completion into the name field.
-fn accept_suggestion(dt: &mut Devtools) {
+fn accept_suggestion(dt: &mut Front) {
 	let ui = &mut dt.ui;
 	let Some(e) = dt.panels.styles.editing.as_mut() else {
 		return;
@@ -1436,13 +1436,13 @@ fn accept_suggestion(dt: &mut Devtools) {
 
 /// ↑↓ in a value: steps the number at the caret (else the first) and
 /// previews the declaration live.
-fn step_number(dt: &mut Devtools, by: f64) {
+fn step_number(dt: &mut Front, by: f64) {
 	let Some(e) = &dt.panels.styles.editing else {
 		return;
 	};
 	let input = e.input;
 	let text = dt.ui.input_value(input).to_owned();
-	let caret = dt.ui.node(input).input.caret;
+	let caret = dt.ui.node(input).input().caret;
 	let Some((range, number)) = number_at(&text, caret) else {
 		return;
 	};
@@ -1515,7 +1515,7 @@ fn number_at(text: &str, caret: usize) -> Option<(Range<usize>, f64)> {
 }
 
 /// Commits the open editor and moves as `mv` says.
-fn finish(dt: &mut Devtools, mv: Move) {
+fn finish(dt: &mut Front, mv: Move) {
 	let Some(e) = dt.panels.styles.editing.take() else {
 		return;
 	};
@@ -1586,7 +1586,7 @@ fn finish(dt: &mut Devtools, mv: Move) {
 
 /// Commits a new declaration's editor: its name moves on to its value, its
 /// value adds the declaration.
-fn finish_new(dt: &mut Devtools, e: Editing, text: String, mv: Move) {
+fn finish_new(dt: &mut Front, e: Editing, text: String, mv: Move) {
 	let row = e.row.expect("a new declaration's row");
 	if e.field == Field::Name {
 		if let Some((name, value)) = text.split_once(':') {
@@ -1628,7 +1628,7 @@ fn finish_new(dt: &mut Devtools, e: Editing, text: String, mv: Move) {
 }
 
 /// The first child of `row` with `class`.
-fn row_child(ui: &Ui<Devtools>, row: NodeId, class: &str) -> Option<NodeId> {
+fn row_child(ui: &Ui<Front>, row: NodeId, class: &str) -> Option<NodeId> {
 	ui.children(row)
 		.iter()
 		.copied()
@@ -1636,7 +1636,7 @@ fn row_child(ui: &Ui<Devtools>, row: NodeId, class: &str) -> Option<NodeId> {
 }
 
 /// Removes an editor's field (and completions), showing what it hid.
-fn close_input(dt: &mut Devtools, e: &Editing) {
+fn close_input(dt: &mut Front, e: &Editing) {
 	let ui = &mut dt.ui;
 	if let Some(s) = &e.suggest {
 		ui.remove(s.root);
@@ -1648,7 +1648,7 @@ fn close_input(dt: &mut Devtools, e: &Editing) {
 }
 
 /// Esc: closes the editor without committing, undoing a live preview.
-fn cancel(dt: &mut Devtools) {
+fn cancel(dt: &mut Front) {
 	let Some(e) = dt.panels.styles.editing.take() else {
 		return;
 	};
@@ -1670,7 +1670,7 @@ fn cancel(dt: &mut Devtools) {
 // ---------------------------------------------------------------------------
 
 /// The Computed filter changed.
-fn computed_filter_changed(dt: &mut Devtools) {
+fn computed_filter_changed(dt: &mut Front) {
 	let text = dt
 		.ui
 		.input_value(dt.panels.styles.c_filter)
@@ -1682,7 +1682,7 @@ fn computed_filter_changed(dt: &mut Devtools) {
 }
 
 /// Renders the Computed pane.
-fn render_computed(dt: &mut Devtools) {
+fn render_computed(dt: &mut Front) {
 	let version = dt.model().styles.version;
 	if dt.panels.styles.c_seen == Some(version) {
 		return;
@@ -1692,7 +1692,7 @@ fn render_computed(dt: &mut Devtools) {
 		let model = dt.model();
 		(model.styles.node, model.styles.computed.clone(), model.styles.boxes.clone())
 	};
-	let Devtools { ui, panels, .. } = dt;
+	let Front { ui, panels, .. } = dt;
 	let panel = &mut panels.styles;
 	ui.toggle_class(panel.c_empty, "hid", node.is_some());
 	panel.c_all.set_state(ui, panel.show_all);
@@ -1745,7 +1745,7 @@ fn render_computed(dt: &mut Devtools) {
 }
 
 /// Fills a Computed row.
-fn build_computed_row(ui: &mut Ui<Devtools>, row: NodeId, c: &Computed, open: bool) {
+fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool) {
 	let class = match (c.declared, open) {
 		(true, true) => "dt-cp-row open",
 		(true, false) => "dt-cp-row",
@@ -1773,7 +1773,7 @@ fn build_computed_row(ui: &mut Ui<Devtools>, row: NodeId, c: &Computed, open: bo
 		ui.set_attr(tw, "title", format!("Declarations setting {name}"));
 		ui!(ui, tw => <i:chev-r/>);
 		let property = c.property;
-		ui.on(line, EventKind::Click, move |dt: &mut Devtools, _| {
+		ui.on(line, EventKind::Click, move |dt: &mut Front, _| {
 			let panel = &mut dt.panels.styles;
 			if !panel.c_open.remove(&property) {
 				panel.c_open.insert(property);
@@ -1817,7 +1817,7 @@ fn build_computed_row(ui: &mut Ui<Devtools>, row: NodeId, c: &Computed, open: bo
 				text_el(ui, line, Tag::Button, "dt-st-src dt-link", &format!("{file}:{}", t.line));
 			ui.set_attr(link, "title", format!("Open {}:{} in Sources", t.sheet, t.line));
 			let (sheet, l, col) = (t.sheet.clone(), t.line, t.column);
-			ui.on(link, EventKind::Click, move |dt: &mut Devtools, ev| {
+			ui.on(link, EventKind::Click, move |dt: &mut Front, ev| {
 				ev.stop();
 				dt.reveal_source(&sheet, l, col);
 			});
@@ -1835,7 +1835,7 @@ fn side(v: f32) -> String {
 }
 
 /// Builds Chrome's box-model diagram into `host`.
-fn build_box(ui: &mut Ui<Devtools>, host: NodeId, b: &BoxModel) {
+fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
 	let mut slot = host;
 	if let Some((position, offsets)) = &b.position {
 		let text = offsets
@@ -1863,7 +1863,7 @@ fn build_box(ui: &mut Ui<Devtools>, host: NodeId, b: &BoxModel) {
 /// One ring of the box-model diagram (`[top, right, bottom, left]`);
 /// returns its middle slot.
 fn ring(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	parent: NodeId,
 	class: &str,
 	label: &str,

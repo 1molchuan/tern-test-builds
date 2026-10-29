@@ -66,7 +66,7 @@ pub fn launch_mark(name: &'static str) {
 			.duration_since(web_time::UNIX_EPOCH)
 			.map_or_default(|d| d.as_secs_f64() * 1000.0);
 		#[cfg(windows)]
-		let before = stencil_platform::process::age().map(|age| age.as_secs_f64() * 1000.0);
+		let before = stencil_sys::process::age().map(|age| age.as_secs_f64() * 1000.0);
 		#[cfg(not(windows))]
 		let before = None;
 		(Instant::now(), epoch, before, Vec::new())
@@ -196,7 +196,7 @@ impl Why {
 	/// tick asked (`tick`).
 	pub fn of(doc: &stencil_ui::Document, tick: bool, more: bool) -> Self {
 		let anim = doc.animating();
-		let paint = doc.paint.animating;
+		let paint = doc.paint().animating;
 		Self { tick, anim, paint, other: more && !anim && !paint, ..Self::default() }
 	}
 }
@@ -256,7 +256,7 @@ pub fn thread_cpu_ms() -> f64 {
 
 impl Sample {
 	/// Takes the style and layout time and work of a document's flushes
-	/// (`Document::flush_times`, taken for the frame).
+	/// (`Document::take_flush_times`, taken for the frame).
 	pub fn flushed(&mut self, f: FlushTimes) {
 		let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
 		self.style = f.style_ms;
@@ -268,7 +268,7 @@ impl Sample {
 	}
 
 	/// Takes the fragment recording counts of a document's paints
-	/// (`Document::paint_counts`, taken for the frame).
+	/// (`Document::take_paint_counts`, taken for the frame).
 	pub const fn painted(&mut self, p: PaintCounts) {
 		self.recorded = p.recorded;
 		self.reused = p.reused;
@@ -504,7 +504,7 @@ impl Perf {
 
 	/// Whether frames name the elements they restyled, laid out and wrote
 	/// (`STENCIL_PERF_NODES=1`): the driver then keeps
-	/// `Document::work_trace` on and hands it over with [`Perf::nodes`].
+	/// `Document::set_work_trace` on and hands it over with [`Perf::nodes`].
 	pub const fn traces_nodes(&self) -> bool {
 		self.trace
 	}

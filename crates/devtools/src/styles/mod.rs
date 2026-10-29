@@ -445,7 +445,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 			return;
 		}
 		if let Some(node) = node
-			&& !cx.doc().node(node).anim.overlay().is_empty()
+			&& !cx.doc().node(node).anim().overlay().is_empty()
 			&& cx.due(&mut state.last_anim, ANIMATING_MS)
 		{
 			animate(cx, model, node, computed);
@@ -687,9 +687,9 @@ fn animate(cx: &mut Cx<'_>, model: &mut Model, node: NodeId, computed: bool) {
 	let mut changed = model.animating != animating;
 	if computed {
 		for row in &mut model.computed {
-			if n.anim.animates(row.property) {
+			if n.anim().animates(row.property) {
 				let value = n
-					.style
+					.style()
 					.computed
 					.get(row.property)
 					.css(row.property)
@@ -710,7 +710,7 @@ fn animate(cx: &mut Cx<'_>, model: &mut Model, node: NodeId, computed: bool) {
 /// The values animations override on `node` now.
 fn animated(doc: &Document, node: NodeId) -> Vec<Longhand> {
 	doc.node(node)
-		.anim
+		.anim()
 		.overlay()
 		.iter()
 		.map(|(p, v)| Longhand {
@@ -772,7 +772,7 @@ fn build(
 		},
 	};
 	let mut vars: Vec<String> = n
-		.style
+		.style()
 		.computed
 		.vars
 		.keys()
@@ -1097,7 +1097,7 @@ fn merge_ghosts(
 /// Every computed longhand of `node` with the declarations that set it.
 fn computed_list(doc: &Document, node: NodeId, cascade: &Cascade) -> Vec<Computed> {
 	let n = doc.node(node);
-	let style = &n.style.computed;
+	let style = &n.style().computed;
 	style
 		.iter()
 		.map(|(property, value)| {
@@ -1128,7 +1128,7 @@ fn computed_list(doc: &Document, node: NodeId, cascade: &Cascade) -> Vec<Compute
 					}
 				}
 			}
-			let animated = n.anim.animates(property);
+			let animated = n.anim().animates(property);
 			Computed {
 				property,
 				value: value.css(property).to_string(),
@@ -1187,18 +1187,18 @@ fn box_model(doc: &Document, node: NodeId) -> Option<BoxModel> {
 		return None;
 	}
 	let n = doc.node(node);
-	if !n.layout.has_box {
+	if !n.layout().has_box {
 		return None;
 	}
-	let style = &n.style.computed;
+	let style = &n.style().computed;
 	let base = doc
 		.parent(node)
-		.map_or(doc.viewport[0], |p| doc.node(p).layout.width);
+		.map_or(doc.viewport[0], |p| doc.node(p).layout().width);
 	let margin =
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
 			.map(|p| style.px(p, base));
 	let r = paint::client_rect(doc, node);
-	let (border, padding) = (n.layout.border, n.layout.padding);
+	let (border, padding) = (n.layout().border, n.layout().padding);
 	let content = [
 		(r.w - border[1] - border[3] - padding[1] - padding[3]).max(0.0),
 		(r.h - border[0] - border[2] - padding[0] - padding[2]).max(0.0),

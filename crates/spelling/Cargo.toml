@@ -1,0 +1,19 @@
+[package]
+name = "stencil-spelling"
+description = "Spell checking of Stencil documents' text fields as a `stencil-window` extension: the platform checker on a worker thread in a window, a deterministic dictionary headless, and the Electron-style text-field context menu."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+parking_lot.workspace = true
+serde_json.workspace = true
+stencil-platform = { workspace = true, features = ["spelling"] }
+stencil-thread.workspace = true
+stencil-ui.workspace = true
+stencil-window.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,4 +1,4 @@
-//! [`Devtools`]: the devtools window's document.
+//! [`Front`]: the devtools window's document.
 //!
 //! The shell (toolbar with the picker, the device toggle, the panel tabs,
 //! issue counts and settings; the panels; the Elements sidebar; the Esc
@@ -19,16 +19,19 @@
 
 use std::{cell::Ref, path::PathBuf};
 
+use stencil_icons::Icon;
 use stencil_kit::{Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Theme};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Sheet, Tag, Ui, sheet, ui,
 };
 
+#[cfg(feature = "sources")]
+use crate::sources;
 use crate::{
 	a11y, animations, application, audits, console, device, elements, layers,
 	link::{DrawerTab, Model, Request, Shared, SideTab, Tab, View},
-	memory, perf, recorder, rendering, sources, styles,
+	memory, perf, recorder, rendering, styles,
 };
 
 /// Every devtools stylesheet, in cascade order after kit's: the shell's,
@@ -46,8 +49,8 @@ const SHEETS: &[Sheet] = &[
 ];
 
 /// Something the devtools window asks of its host (applied by the window
-/// driver after each event, through `Devtools::take_effects`). Copies go
-/// through the document's own clipboard request ([`Devtools::copy`]).
+/// driver after each event, through `Front::take_effects`). Copies go
+/// through the document's own clipboard request ([`Front::copy`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
 	/// Shows a file in Finder / Explorer.
@@ -97,6 +100,7 @@ pub struct Panels {
 	/// [`console`].
 	pub console:     console::view::Panel,
 	/// [`sources`].
+	#[cfg(feature = "sources")]
 	pub sources:     sources::view::Panel,
 	/// [`perf`].
 	pub perf:        perf::view::Panel,
@@ -149,7 +153,7 @@ struct Shell {
 }
 
 /// The devtools window's document and front-end state.
-pub struct Devtools {
+pub struct Front {
 	/// The document.
 	pub ui:          Ui<Self>,
 	/// Shared with the inspected window's [`crate::Inspector`].
@@ -171,7 +175,7 @@ pub struct Devtools {
 	menu:            Option<OpenMenu>,
 }
 
-/// A menu [`Devtools`] opened.
+/// A menu [`Front`] opened.
 #[derive(Clone, Copy, Debug)]
 struct OpenMenu {
 	/// The mounted menu.
@@ -180,23 +184,25 @@ struct OpenMenu {
 	anchor: Option<NodeId>,
 }
 
-impl HasUi for Devtools {
+impl HasUi for Front {
 	fn ui(&mut self) -> &mut Ui<Self> {
 		&mut self.ui
 	}
 }
 
-impl Devtools {
+impl Front {
 	/// Mounts the devtools document over `link`.
 	pub(crate) fn new(link: Shared) -> Self {
 		let mut ui = Ui::<Self>::new();
 		stencil_kit::install(&mut ui);
+		stencil_highlight::install();
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		let (shell, hosts) = mount_shell(&mut ui);
 		let panels = Panels {
 			elements:    elements::view::Panel::mount(&mut ui, &hosts),
 			styles:      styles::view::Panel::mount(&mut ui, &hosts),
 			console:     console::view::Panel::mount(&mut ui, &hosts),
+			#[cfg(feature = "sources")]
 			sources:     sources::view::Panel::mount(&mut ui, &hosts),
 			perf:        perf::view::Panel::mount(&mut ui, &hosts),
 			memory:      memory::view::Panel::mount(&mut ui, &hosts),
@@ -261,6 +267,7 @@ impl Devtools {
 		elements::view::Panel::render(self);
 		styles::view::Panel::render(self);
 		console::view::Panel::render(self);
+		#[cfg(feature = "sources")]
 		sources::view::Panel::render(self);
 		perf::view::Panel::render(self);
 		memory::view::Panel::render(self);
@@ -277,8 +284,16 @@ impl Devtools {
 	/// Advances frame-driven front-end work to `now_ms` (the Sources
 	/// editor's caret, highlighting and layout). Returns whether a frame is
 	/// needed on every refresh.
+	#[cfg(feature = "sources")]
 	pub fn tick(&mut self, now_ms: f64) -> bool {
 		sources::view::tick(self, now_ms)
+	}
+
+	/// Advances frame-driven front-end work to `now_ms`: none without the
+	/// Sources panel, so no frame is needed.
+	#[cfg(not(feature = "sources"))]
+	pub const fn tick(&mut self, _now_ms: f64) -> bool {
+		false
 	}
 
 	/// Host requests queued since the last call.
@@ -323,7 +338,7 @@ impl Devtools {
 	/// takes the document's copy request after the event (a window's
 	/// pasteboard, a session's headless clipboard).
 	pub fn copy(&mut self, text: String) {
-		self.ui.input.copied = Some(text);
+		self.ui.copy(text);
 	}
 
 	/// Shows panel `tab`.
@@ -361,10 +376,16 @@ impl Devtools {
 
 	/// Opens stylesheet `sheet` in the Sources panel at `line` and `column`
 	/// (1-based; a Styles rule's source link).
+	#[cfg(feature = "sources")]
 	pub fn reveal_source(&mut self, sheet: &str, line: u32, column: u32) {
 		self.show(Tab::Sources);
 		sources::view::reveal(self, sheet, line, column);
 	}
+
+	/// A Styles rule's or audit's source link: without the Sources panel
+	/// there is nowhere to open it, so nothing happens.
+	#[cfg(not(feature = "sources"))]
+	pub const fn reveal_source(&mut self, _sheet: &str, _line: u32, _column: u32) {}
 
 	/// Changes the view, tells the agent (it computes what shows) and
 	/// renders the shell.
@@ -585,17 +606,18 @@ const fn drawer_key(tab: DrawerTab) -> &'static str {
 		DrawerTab::Console => "console",
 		DrawerTab::Animations => "animations",
 		DrawerTab::Rendering => "rendering",
+		#[cfg(feature = "sources")]
 		DrawerTab::Changes => "changes",
 	}
 }
 
 /// A `role=tab` button labeled `label` in `strip`, running `select` on click.
 fn tab_button(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	strip: NodeId,
 	class: &str,
 	label: &str,
-	select: impl Fn(&mut Devtools) + 'static,
+	select: impl Fn(&mut Front) + 'static,
 ) -> NodeId {
 	let tab = ui.create(Tag::Button);
 	ui.add_class(tab, class);
@@ -603,12 +625,12 @@ fn tab_button(
 	ui.set_attr(tab, "aria-selected", "false");
 	ui.append_text(tab, label);
 	ui.append(strip, tab);
-	ui.on(tab, EventKind::Click, move |dt: &mut Devtools, _| select(dt));
+	ui.on(tab, EventKind::Click, move |dt: &mut Front, _| select(dt));
 	tab
 }
 
 /// A section (`div.<class>`) under `parent`.
-fn section(ui: &mut Ui<Devtools>, parent: NodeId, class: &str) -> NodeId {
+fn section(ui: &mut Ui<Front>, parent: NodeId, class: &str) -> NodeId {
 	let node = ui.create(Tag::Div);
 	ui.add_class(node, class);
 	ui.append(parent, node);
@@ -616,38 +638,38 @@ fn section(ui: &mut Ui<Devtools>, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Mounts the shell; returns it and the panels' hosts.
-fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
+fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 	let body = ui.body();
 	let r = ui!(ui, body =>
 		<div id="dt" class="dt" role="application">
 			<header class="dt-bar" role="toolbar" aria-label="DevTools">
 				<button ref=pick class="dt-tool" title="Select an element to inspect  ⇧⌘C"
 					aria-label="Select an element to inspect" aria-pressed="false"
-					on:click={|dt: &mut Devtools, _| {
+					on:click={|dt: &mut Front, _| {
 						let picking = dt.model().picking;
 						dt.send(Request::Pick(!picking));
 					}}><i:cursor/></button>
 				<button ref=device class="dt-tool" title="Toggle device toolbar  ⇧⌘M"
 					aria-label="Toggle device toolbar"
-					on:click={|dt: &mut Devtools, _| {
+					on:click={|dt: &mut Front, _| {
 						let on = !dt.view().device;
 						dt.show_device(on);
 					}}><i:monitor/></button>
 				<span class="dt-sep" aria-hidden="true"/>
 				<nav ref=tabs class="dt-tabs" role="tablist" aria-label="Panels"/>
 				<button ref=more class="dt-tool" title="More panels" aria-label="More panels"
-					on:click={|dt: &mut Devtools, _| dt.more()}><i:more/></button>
+					on:click={|dt: &mut Front, _| dt.more()}><i:more/></button>
 				<span class="dt-fill"/>
 				<span ref=issues class="dt-issues"/>
 				<button ref=gear class="dt-tool" title="Settings" aria-label="Settings"
-					on:click={|dt: &mut Devtools, _| dt.settings()}><i:gear/></button>
+					on:click={|dt: &mut Front, _| dt.settings()}><i:gear/></button>
 			</header>
 			<div ref=device_bar class="dt-device"/>
 			<div ref=main class="dt-main"/>
 		</div>
 	);
 	let split = Component::mount(
-		Split::<Devtools>::default()
+		Split::<Front>::default()
 			.axis(Axis::Column)
 			.fraction(0.64)
 			.min(120.0, 96.0)
@@ -668,7 +690,7 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 		sections.push(sec);
 		if tab == Tab::Elements {
 			let split = Component::mount(
-				Split::<Devtools>::default()
+				Split::<Front>::default()
 					.fraction(0.6)
 					.min(240.0, 220.0)
 					.label("Resize sidebar"),
@@ -711,12 +733,12 @@ fn mount_shell(ui: &mut Ui<Devtools>) -> (Shell, Hosts) {
 	section(ui, strip, "dt-fill");
 	ui!(ui, strip =>
 		<button class="dt-tool sm" title="Close drawer  Esc" aria-label="Close drawer"
-			on:click={|dt: &mut Devtools, _| dt.show_drawer(None)}><i:x/></button>
+			on:click={|dt: &mut Front, _| dt.show_drawer(None)}><i:x/></button>
 	);
 	// On the document root: with nothing focused (a fresh window) keys
 	// target the body, outside the shell.
 	let root = ui.root();
-	ui.on(root, EventKind::KeyDown, |dt: &mut Devtools, ev| dt.key(ev));
+	ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| dt.key(ev));
 	let shell = Shell {
 		root: r.root,
 		pick: r.pick,

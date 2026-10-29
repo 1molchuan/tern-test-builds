@@ -6,7 +6,9 @@ use stencil_ui::{
 };
 
 use super::{BlockRef, INSPECTOR_SHEET, Request, Section, Status};
-use crate::{Devtools, Request as Top, SideTab, Target, testing::Pair};
+use stencil_window::Driver as _;
+
+use crate::{Front, Request as Top, SideTab, testing::Pair};
 
 /// A pair inspecting `<body><div class="card">` under `css` (as
 /// `app.css`), with the card selected.
@@ -63,7 +65,7 @@ fn computed(p: &mut Pair, node: NodeId, property: Property) -> Value {
 	p.target
 		.document()
 		.node(node)
-		.style
+		.style()
 		.computed
 		.get(property)
 		.clone()
@@ -292,7 +294,7 @@ fn the_declaration_checkbox_disables_it() {
 		.query_all(".dt-styles .dt-st-chk")
 		.expect("selector");
 	let first = *boxes.first().expect("a checkbox");
-	Ui::click(&mut p.front, <Devtools as HasUi>::ui, first);
+	Ui::click(&mut p.front, <Front as HasUi>::ui, first);
 	p.settle();
 	p.settle();
 	assert_ne!(computed(&mut p, card, Property::Color), color("red"));
@@ -308,7 +310,7 @@ fn the_declaration_checkbox_disables_it() {
 fn press(p: &mut Pair, key: Key, shift: bool) {
 	let mods = Modifiers { shift, ..Modifiers::default() };
 	let event = InputEvent::KeyDown { key, mods, repeat: false, physical: Physical::default() };
-	Ui::handle_input(&mut p.front, <Devtools as HasUi>::ui, event);
+	Ui::handle_input(&mut p.front, <Front as HasUi>::ui, event);
 }
 
 #[test]
@@ -319,7 +321,7 @@ fn values_edit_in_place_with_live_arrow_steps() {
 		.ui
 		.query_all(".dt-styles .dt-st-val.edit")
 		.expect("selector");
-	Ui::click(&mut p.front, <Devtools as HasUi>::ui, values[0]);
+	Ui::click(&mut p.front, <Front as HasUi>::ui, values[0]);
 	let input = p.front.ui.query_all(".dt-st-in").expect("selector")[0];
 	assert_eq!(p.front.ui.input_value(input), "10px");
 	press(&mut p, Key::Up, true);
@@ -338,7 +340,7 @@ fn values_edit_in_place_with_live_arrow_steps() {
 		.ui
 		.query_all(".dt-styles .dt-st-val.edit")
 		.expect("selector");
-	Ui::click(&mut p.front, <Devtools as HasUi>::ui, values[0]);
+	Ui::click(&mut p.front, <Front as HasUi>::ui, values[0]);
 	let input = p.front.ui.query_all(".dt-st-in").expect("selector")[0];
 	p.front.ui.set_input_value(input, "3em");
 	press(&mut p, Key::Enter, false);
@@ -390,7 +392,7 @@ fn a_click_in_a_rule_adds_a_declaration_name_then_value() {
 		.query_all(".dt-styles .dt-st-sec.edit .dt-st-close")
 		.expect("selector");
 	// `.card` is the second editable section, after `element.style`.
-	Ui::click(&mut p.front, <Devtools as HasUi>::ui, close[1]);
+	Ui::click(&mut p.front, <Front as HasUi>::ui, close[1]);
 	let name = p.front.ui.query_all(".dt-st-in.name").expect("selector")[0];
 	p.front.ui.set_input_value(name, "margin-left");
 	press(&mut p, Key::Tab, false);

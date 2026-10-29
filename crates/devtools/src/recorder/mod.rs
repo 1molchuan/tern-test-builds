@@ -4,9 +4,9 @@
 //! by [`crate::Inspector::intercept`]) becomes scenario steps
 //! ([`record::Recording`]); viewport changes become `size` steps. The
 //! steps can be edited, deleted and added to (`shot NAME`, `wait N`),
-//! replayed through [`crate::Target::run`] at a chosen [`Speed`] with the
-//! running step highlighted and failures shown on their step, copied as a
-//! scenario or saved as a golden.
+//! replayed through [`Driver::run`](stencil_window::Driver::run) at a
+//! chosen [`Speed`] with the running step highlighted and failures shown on
+//! their step, copied as a scenario or saved as a golden.
 
 pub mod record;
 pub mod view;
@@ -15,8 +15,9 @@ use std::path::PathBuf;
 
 use record::{Change, Recording};
 use stencil_ui::{EventKind, InputEvent, NodeId, paint};
+use stencil_window::Driver;
 
-use crate::{agent::Cx, elements::selector, overlay::Overlay, target::Target};
+use crate::{agent::Cx, elements::selector, overlay::Overlay};
 
 /// How often (ms) a step that keeps absorbing input (a drag, typing, a
 /// scroll) republishes.
@@ -446,7 +447,7 @@ fn save(path: &std::path::Path, text: &str) -> Result<(), String> {
 /// handler, else the element under it), or the point itself when there is
 /// none, a replay's click at the selector's center would land elsewhere,
 /// or the element is a large surface pressed away from its center.
-fn press_target(target: &mut dyn Target, overlay: &Overlay, x: f32, y: f32) -> String {
+fn press_target(target: &mut dyn Driver, overlay: &Overlay, x: f32, y: f32) -> String {
 	let point = || format!("{} {}", record::num(x), record::num(y));
 	let doc = target.document();
 	let Some(hit) = paint::hit_test(doc, x, y).filter(|n| !overlay.contains(doc, *n)) else {
@@ -494,7 +495,9 @@ mod tests {
 	use stencil_ui::{EventKind, InputEvent, Key, Modifiers, Physical, Pointer, PointerButton, Tag};
 
 	use super::{Request as R, Status};
-	use crate::{Request, Target, testing::Pair};
+	use stencil_window::Driver as _;
+
+	use crate::{Request, testing::Pair};
 
 	/// A pair whose app has a button `#save` (with a click handler) holding
 	/// a label, and a field `.name`.

@@ -13,7 +13,7 @@ use super::{Detail, Request, Row};
 use crate::{
 	link::{Highlight, Request as Top, SideTab, Tab},
 	rows::Rows,
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// Row pitch in CSS px.
@@ -37,15 +37,15 @@ pub struct Slot {
 }
 
 /// The tree's rows.
-const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+const fn list(dt: &mut Front) -> &mut Rows<Slot> {
 	&mut dt.panels.a11y.list
 }
 
 /// Builds a row's children.
-fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
 	ui.add_class(node, "dt-ax-row");
 	ui.set_attr(node, "role", "treeitem");
-	let span = |ui: &mut Ui<Devtools>, class: &str| {
+	let span = |ui: &mut Ui<Front>, class: &str| {
 		let s = ui.create(Tag::Span);
 		ui.add_class(s, class);
 		ui.append(node, s);
@@ -60,8 +60,8 @@ fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
 }
 
 /// Shows published row `row` in `node`.
-fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
-	let Devtools { ui, panels, .. } = dt;
+fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
+	let Front { ui, panels, .. } = dt;
 	let p = &panels.a11y;
 	let Some(r) = p.rows.get(row) else { return };
 	let sel = p.selected == Some(row);
@@ -117,7 +117,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel and the Elements sidebar pane into their hosts.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Accessibility);
 		let r = ui!(ui, host =>
 			<div class="dt-ax">
@@ -131,7 +131,7 @@ impl Panel {
 			</div>
 		);
 		let list = Rows::mount(ui, r.tree, STRIDE, list, create_row, fill_row);
-		ui.on(r.tree, EventKind::Click, |dt: &mut Devtools, ev| {
+		ui.on(r.tree, EventKind::Click, |dt: &mut Front, ev| {
 			let p = &dt.panels.a11y;
 			let Some(row) = p.list.row_at(&dt.ui, ev.target) else {
 				return;
@@ -146,7 +146,7 @@ impl Panel {
 				dt.send(Top::A11y(Request::Select(key)));
 			}
 		});
-		ui.on(r.tree, EventKind::DblClick, |dt: &mut Devtools, ev| {
+		ui.on(r.tree, EventKind::DblClick, |dt: &mut Front, ev| {
 			let p = &dt.panels.a11y;
 			let Some(row) = p.list.row_at(&dt.ui, ev.target) else {
 				return;
@@ -155,7 +155,7 @@ impl Panel {
 				dt.reveal_node(node);
 			}
 		});
-		ui.on(r.tree, EventKind::PointerMove, |dt: &mut Devtools, ev| {
+		ui.on(r.tree, EventKind::PointerMove, |dt: &mut Front, ev| {
 			let p = &dt.panels.a11y;
 			let row = p.list.row_at(&dt.ui, ev.target);
 			if row == p.hover {
@@ -165,11 +165,11 @@ impl Panel {
 			dt.panels.a11y.hover = row;
 			dt.send(Top::Highlight(node.map(Highlight::Node)));
 		});
-		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Front, _| {
 			dt.panels.a11y.hover = None;
 			dt.send(Top::Highlight(None));
 		});
-		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| {
 			if let Some(key) = ev.key.clone()
 				&& step(dt, &key)
 			{
@@ -181,7 +181,7 @@ impl Panel {
 		let pane = ui.create(Tag::Div);
 		ui.add_class(pane, "dt-ax-pane");
 		ui.append(side, pane);
-		ui.on(pane, EventKind::Click, |dt: &mut Devtools, ev| {
+		ui.on(pane, EventKind::Click, |dt: &mut Front, ev| {
 			let Some(link) = dt.ui.closest(ev.target, "[data-crumb]") else {
 				return;
 			};
@@ -218,7 +218,7 @@ impl Panel {
 
 	/// Renders what the agent published (the tree while the panel shows,
 	/// the pane while it shows).
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		let view = dt.view();
 		let tree = view.tab == Tab::Accessibility;
 		let side = view.side_shows(SideTab::Accessibility);
@@ -256,7 +256,7 @@ impl Panel {
 }
 
 /// The tree's keys; returns whether `key` was one.
-fn step(dt: &mut Devtools, key: &Key) -> bool {
+fn step(dt: &mut Front, key: &Key) -> bool {
 	let p = &dt.panels.a11y;
 	let len = p.rows.len();
 	if len == 0 {
@@ -300,7 +300,7 @@ fn step(dt: &mut Devtools, key: &Key) -> bool {
 }
 
 /// Rebuilds the pane for `detail`.
-fn render_pane(ui: &mut Ui<Devtools>, pane: NodeId, detail: Option<&Detail>) {
+fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 	ui.clear_children(pane);
 	let Some(d) = detail else {
 		let empty = ui.create(Tag::Div);
@@ -359,7 +359,7 @@ fn render_pane(ui: &mut Ui<Devtools>, pane: NodeId, detail: Option<&Detail>) {
 	let list = ui.create(Tag::Dl);
 	ui.add_class(list, "dt-ax-props");
 	ui.append(props, list);
-	let prop = |ui: &mut Ui<Devtools>, key: &str, value: &str, dim: bool| {
+	let prop = |ui: &mut Ui<Front>, key: &str, value: &str, dim: bool| {
 		let dt = ui.create(Tag::Dt);
 		ui.append_text(dt, key);
 		ui.append(list, dt);
@@ -401,7 +401,7 @@ fn render_pane(ui: &mut Ui<Devtools>, pane: NodeId, detail: Option<&Detail>) {
 }
 
 /// A titled pane section under `pane`; returns its body.
-fn section(ui: &mut Ui<Devtools>, pane: NodeId, title: &str) -> NodeId {
+fn section(ui: &mut Ui<Front>, pane: NodeId, title: &str) -> NodeId {
 	let sec = ui.create(Tag::Section);
 	ui.add_class(sec, "dt-ax-sec");
 	ui.set_attr(sec, "aria-label", title.to_owned());

@@ -1,49 +1,21 @@
-//! Platform → document conversions: input events, keys, modifiers, editing
-//! commands, drag and drop, system events, web view reports; and document →
-//! platform cursors, text input, drags and web view commands.
+//! Platform → document conversions: input events and system events; and
+//! document → platform text input and drag images.
 
 use stencil_platform::{self as platform, Event};
 // iOS and Android drag nothing out of the window.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 use stencil_ui::input::DragImage;
 use stencil_ui::{
-	Document, InputEvent, Key, Modifiers, NodeId, Physical, Pointer, PointerButton, PointerType,
-	SwipeDirection, WebEvent, WebInspector, WebNav, WebProfile,
+	Document, InputEvent, NodeId, Physical,
 	a11y::{self, accesskit},
 	gfx,
-	input::{
-		Blob, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Pencil, PencilAction,
-		PencilGesture, ScrollPhase,
-	},
+	input::Pencil,
 	paint,
 };
-
-use crate::{SystemEvent, WebReport};
-
-/// The three drop operations.
-const DROP_OPS: [DropOp; 3] = [DropOp::Copy, DropOp::Move, DropOp::Link];
 
 /// Smallest pinch step factor handed to the document: a magnification at or
 /// below -1 would flip or zero the scale, so it clamps to a tiny positive one.
 const MIN_SCALE: f64 = 1e-3;
-
-/// Platform → document drop operation.
-pub const fn drop_op(op: platform::DropOp) -> DropOp {
-	match op {
-		platform::DropOp::Copy => DropOp::Copy,
-		platform::DropOp::Move => DropOp::Move,
-		platform::DropOp::Link => DropOp::Link,
-	}
-}
-
-/// Document → platform drop operation.
-pub const fn host_drop_op(op: DropOp) -> platform::DropOp {
-	match op {
-		DropOp::Copy => platform::DropOp::Copy,
-		DropOp::Move => platform::DropOp::Move,
-		DropOp::Link => platform::DropOp::Link,
-	}
-}
 
 /// Document → platform rect (CSS px are view points).
 fn host_rect(rect: gfx::Rect) -> platform::Rect {
@@ -61,7 +33,7 @@ fn host_rect(rect: gfx::Rect) -> platform::Rect {
 /// fields (`fields`), the focused text field when it takes handwriting
 /// ([`Document::takes_handwriting`]).
 pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
-	let [x, y, w, h] = doc.input.caret?;
+	let [x, y, w, h] = doc.input().caret()?;
 	let focused = doc.focused();
 	let field = focused
 		.filter(|&node| fields && doc.takes_handwriting(node))
@@ -75,7 +47,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 }
 
 /// Document → platform edit menu
-/// ([`stencil_ui::input::InputState::edit_menu`]).
+/// ([`stencil_ui::HostRequest::EditMenu`]).
 #[cfg(target_os = "ios")]
 pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 	let [x, y, w, h] = menu.rect;
@@ -91,7 +63,7 @@ pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 /// Text field `node` as the host's text system reads it, named by its
 /// accessibility id ([`text_field_node`] reads it back).
 fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
-	let input = &doc.node(node).input;
+	let input = doc.node(node).input();
 	let lines = doc
 		.field_lines(node)
 		.into_iter()
@@ -130,120 +102,6 @@ pub fn text_field_node(doc: &Document, id: u64) -> Option<NodeId> {
 	a11y::element(doc, accesskit::NodeId(id))
 }
 
-/// A platform web view report as a driver delivers it.
-pub enum WebIn {
-	/// To the element, as a document event.
-	Event(WebEvent),
-	/// A still, for the driver to register with the document first.
-	Still(platform::WebViewSnapshot),
-	/// To the app ([`Doc::web_report`](crate::Doc::web_report)).
-	Report(WebReport),
-	/// The page's context menu, for the window to draw (Linux).
-	Menu(
-		#[cfg_attr(
-			not(target_os = "linux"),
-			expect(dead_code, reason = "only Linux pages ask the app for their menu")
-		)]
-		platform::WebContextMenu,
-	),
-}
-
-/// Platform → document web view report.
-pub fn web_event(event: platform::WebViewEvent) -> WebIn {
-	use platform::WebViewEvent as E;
-	WebIn::Event(match event {
-		E::Title(title) => WebEvent::Title(title),
-		E::Url(url) => WebEvent::Url(url),
-		E::Progress(p) => WebEvent::Progress(p),
-		E::Failed(error) => WebEvent::Failed(error),
-		E::History { back, forward } => WebEvent::History { back, forward },
-		E::Focus(focused) => WebEvent::Focus(focused),
-		E::NewWindow(url) => WebEvent::NewWindow(url),
-		E::SecurityKey => WebEvent::SecurityKey,
-		E::MediaBlocked(hint) => WebEvent::MediaBlocked(hint),
-		E::Snapshot(still) => return WebIn::Still(still),
-		E::Answer { call, result } => return WebIn::Report(WebReport::Answer { call, result }),
-		E::Page(event) => return WebIn::Report(WebReport::Page(event)),
-		E::ContextMenu(menu) => return WebIn::Menu(menu),
-	})
-}
-
-/// Platform → document Web Inspector location.
-pub fn web_inspector(inspector: platform::WebInspector) -> WebInspector {
-	match inspector {
-		platform::WebInspector::Page(url) => WebInspector::Page(url),
-		platform::WebInspector::Unavailable(why) => WebInspector::Unavailable(why),
-	}
-}
-
-/// Document → platform web view command.
-pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
-	match nav {
-		WebNav::Back => platform::WebNav::Back,
-		WebNav::Forward => platform::WebNav::Forward,
-		WebNav::Reload => platform::WebNav::Reload,
-		WebNav::Stop => platform::WebNav::Stop,
-	}
-}
-
-/// Document → platform website data store.
-pub const fn host_web_store(profile: &WebProfile) -> platform::WebStore<'_> {
-	match profile {
-		WebProfile::Default => platform::WebStore::Default,
-		WebProfile::Named(name) => platform::WebStore::Named(name.as_str()),
-		WebProfile::Private => platform::WebStore::Private,
-	}
-}
-
-/// Platform → document allowed operations.
-pub fn drag_ops(ops: platform::DragOps) -> DragOps {
-	DROP_OPS
-		.into_iter()
-		.filter(|&op| ops.contains(host_drop_op(op)))
-		.fold(DragOps::NONE, DragOps::with)
-}
-
-/// Document → platform allowed operations.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn host_drag_ops(ops: DragOps) -> platform::DragOps {
-	DROP_OPS
-		.into_iter()
-		.filter(|&op| ops.contains(op))
-		.fold(platform::DragOps::NONE, |set, op| set.with(host_drop_op(op)))
-}
-
-/// Platform → document drag contents summary.
-pub const fn drag_kinds(k: platform::DragKinds) -> DragKinds {
-	DragKinds { files: k.files, text: k.text, urls: k.urls }
-}
-
-/// Platform → document drag data (moved, blob bytes shared).
-pub fn drag_data(data: platform::DragData) -> DragData {
-	let blob = |b: platform::Blob| Blob { name: b.name, mime: b.mime, bytes: b.bytes };
-	DragData {
-		files: data.files,
-		blobs: data.blobs.into_iter().map(blob).collect(),
-		text:  data.text,
-		urls:  data.urls,
-	}
-}
-
-/// Document → platform drag data (blob bytes shared).
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub fn host_drag_data(data: &DragData) -> platform::DragData {
-	let blob = |b: &Blob| platform::Blob {
-		name:  b.name.clone(),
-		mime:  b.mime.clone(),
-		bytes: b.bytes.clone(),
-	};
-	platform::DragData {
-		files: data.files.clone(),
-		blobs: data.blobs.iter().map(blob).collect(),
-		text:  data.text.clone(),
-		urls:  data.urls.clone(),
-	}
-}
-
 /// Document → platform drag image and the point holding it (view points =
 /// CSS px from its top-left; pixels shared).
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -259,250 +117,22 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 	(bitmap, platform::Point { x: f64::from(x), y: f64::from(y) })
 }
 
-/// Platform → document modifiers.
-pub const fn modifiers(m: platform::Modifiers) -> Modifiers {
-	Modifiers {
-		shift:     m.shift,
-		ctrl:      m.ctrl,
-		alt:       m.alt,
-		meta:      m.cmd,
-		right_alt: m.right_alt,
-	}
-}
-
-/// Platform → document mouse button.
-const fn pointer_button(b: platform::MouseButton) -> PointerButton {
-	match b {
-		platform::MouseButton::Left => PointerButton::Primary,
-		platform::MouseButton::Right => PointerButton::Secondary,
-		platform::MouseButton::Middle => PointerButton::Auxiliary,
-		platform::MouseButton::Back => PointerButton::Back,
-		platform::MouseButton::Forward => PointerButton::Forward,
-	}
-}
-
-/// Document → platform pointer kind (a tap the host hears of,
-/// [`stencil_ui::input::InputState::tapped`]).
-#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
-pub const fn host_pointer_kind(kind: PointerType) -> platform::PointerKind {
-	match kind {
-		PointerType::Mouse => platform::PointerKind::Mouse,
-		PointerType::Pen => platform::PointerKind::Pen,
-		PointerType::Touch => platform::PointerKind::Touch,
-	}
-}
-
-/// Platform → document pointer identity and contact details.
-pub const fn pointer(p: platform::Pointer) -> Pointer {
-	let kind = match p.kind {
-		platform::PointerKind::Mouse => PointerType::Mouse,
-		platform::PointerKind::Pen => PointerType::Pen,
-		platform::PointerKind::Touch => PointerType::Touch,
-	};
-	Pointer {
-		kind,
-		id: p.id,
-		pressure: p.pressure,
-		tilt: p.tilt,
-		primary: p.primary,
-		eraser: p.eraser,
-	}
-}
-
-/// Platform → document Pencil gesture.
-pub const fn pencil_gesture(g: platform::PencilGesture) -> PencilGesture {
-	match g {
-		platform::PencilGesture::DoubleTap => PencilGesture::DoubleTap,
-		platform::PencilGesture::Squeeze => PencilGesture::Squeeze,
-	}
-}
-
-/// Platform → document Pencil action.
-pub const fn pencil_action(a: platform::PencilAction) -> PencilAction {
-	match a {
-		platform::PencilAction::Ignore => PencilAction::Ignore,
-		platform::PencilAction::SwitchEraser => PencilAction::SwitchEraser,
-		platform::PencilAction::SwitchPrevious => PencilAction::SwitchPrevious,
-		platform::PencilAction::ShowColorPalette => PencilAction::ShowColorPalette,
-		platform::PencilAction::ShowInkAttributes => PencilAction::ShowInkAttributes,
-		platform::PencilAction::ShowContextualPalette => PencilAction::ShowContextualPalette,
-		platform::PencilAction::RunSystemShortcut => PencilAction::RunSystemShortcut,
-	}
-}
-
-/// Platform → document swipe direction.
-pub const fn swipe_direction(d: platform::SwipeDirection) -> SwipeDirection {
-	match d {
-		platform::SwipeDirection::Left => SwipeDirection::Left,
-		platform::SwipeDirection::Right => SwipeDirection::Right,
-		platform::SwipeDirection::Up => SwipeDirection::Up,
-		platform::SwipeDirection::Down => SwipeDirection::Down,
-	}
-}
-
-/// Platform → document scroll phase (`MayBegin`, fingers down, is the
-/// document's `Began`).
-pub const fn scroll_phase(p: platform::ScrollPhase) -> ScrollPhase {
-	match p {
-		platform::ScrollPhase::None => ScrollPhase::None,
-		platform::ScrollPhase::Began | platform::ScrollPhase::MayBegin => ScrollPhase::Began,
-		platform::ScrollPhase::Changed => ScrollPhase::Changed,
-		platform::ScrollPhase::Ended => ScrollPhase::Ended,
-		platform::ScrollPhase::Canceled => ScrollPhase::Canceled,
-	}
-}
-
-/// Platform → document key (letters lowercase; Shift is in the modifiers).
-pub fn key(k: platform::Key) -> Key {
-	match k {
-		platform::Key::Char(c) if c.is_uppercase() => Key::Char(c.to_lowercase().next().unwrap_or(c)),
-		platform::Key::Char(c) => Key::Char(c),
-		platform::Key::Enter => Key::Enter,
-		platform::Key::Escape => Key::Escape,
-		platform::Key::Tab => Key::Tab,
-		platform::Key::Backspace => Key::Backspace,
-		platform::Key::Delete => Key::Delete,
-		platform::Key::Left => Key::Left,
-		platform::Key::Right => Key::Right,
-		platform::Key::Up => Key::Up,
-		platform::Key::Down => Key::Down,
-		platform::Key::Home => Key::Home,
-		platform::Key::End => Key::End,
-		platform::Key::PageUp => Key::PageUp,
-		platform::Key::PageDown => Key::PageDown,
-		platform::Key::Space => Key::Space,
-		platform::Key::Other(code) => Key::Other(code),
-	}
-}
-
-/// Platform → document editing command (single-line fields treat vertical
-/// and document-wide moves as line start / end themselves).
-pub const fn edit_command(c: platform::EditCommand) -> EditCommand {
-	use platform::EditCommand as P;
-	match c {
-		P::MoveLeft { extend } => EditCommand::MoveLeft { extend },
-		P::MoveRight { extend } => EditCommand::MoveRight { extend },
-		P::MoveWordLeft { extend } => EditCommand::MoveWordLeft { extend },
-		P::MoveWordRight { extend } => EditCommand::MoveWordRight { extend },
-		P::MoveUp { extend } => EditCommand::MoveUp { extend },
-		P::MoveDown { extend } => EditCommand::MoveDown { extend },
-		P::MoveLineStart { extend } => EditCommand::MoveLineStart { extend },
-		P::MoveLineEnd { extend } => EditCommand::MoveLineEnd { extend },
-		P::MoveDocStart { extend } => EditCommand::MoveDocStart { extend },
-		P::MoveDocEnd { extend } => EditCommand::MoveDocEnd { extend },
-		P::PageUp { extend } => EditCommand::PageUp { extend },
-		P::PageDown { extend } => EditCommand::PageDown { extend },
-		P::ScrollToStart => EditCommand::ScrollToStart,
-		P::ScrollToEnd => EditCommand::ScrollToEnd,
-		P::DeleteBackward => EditCommand::DeleteBackward,
-		P::DeleteForward => EditCommand::DeleteForward,
-		P::DeleteWordBackward => EditCommand::DeleteWordBackward,
-		P::DeleteWordForward => EditCommand::DeleteWordForward,
-		P::DeleteToLineStart => EditCommand::DeleteToLineStart,
-		P::DeleteToLineEnd => EditCommand::DeleteToLineEnd,
-		P::InsertNewline => EditCommand::InsertNewline,
-		P::InsertTab => EditCommand::InsertTab,
-		P::Cancel => EditCommand::Cancel,
-		P::SelectAll => EditCommand::SelectAll,
-		P::Copy => EditCommand::Copy,
-		P::Cut => EditCommand::Cut,
-		P::Paste => EditCommand::Paste,
-		P::Yank => EditCommand::Yank,
-		P::Undo => EditCommand::Undo,
-		P::Redo => EditCommand::Redo,
-	}
-}
-
-/// Document → platform cursor.
-pub const fn cursor(c: Cursor) -> platform::Cursor {
-	use platform::Cursor as P;
-	match c {
-		Cursor::Default => P::Arrow,
-		Cursor::None => P::Hidden,
-		Cursor::ContextMenu => P::ContextMenu,
-		Cursor::Help => P::Help,
-		Cursor::Pointer => P::Pointer,
-		Cursor::Progress => P::Progress,
-		Cursor::Wait => P::Wait,
-		Cursor::Cell => P::Cell,
-		Cursor::Crosshair => P::Crosshair,
-		Cursor::Text => P::Text,
-		Cursor::VerticalText => P::VerticalText,
-		Cursor::Alias => P::Alias,
-		Cursor::Copy => P::Copy,
-		Cursor::Move => P::Move,
-		Cursor::NoDrop => P::NoDrop,
-		Cursor::NotAllowed => P::NotAllowed,
-		Cursor::Grab => P::Grab,
-		Cursor::Grabbing => P::Grabbing,
-		Cursor::AllScroll => P::AllScroll,
-		Cursor::ColResize => P::ColResize,
-		Cursor::RowResize => P::RowResize,
-		Cursor::NResize => P::NResize,
-		Cursor::EResize => P::EResize,
-		Cursor::SResize => P::SResize,
-		Cursor::WResize => P::WResize,
-		Cursor::NeResize => P::NeResize,
-		Cursor::NwResize => P::NwResize,
-		Cursor::SeResize => P::SeResize,
-		Cursor::SwResize => P::SwResize,
-		Cursor::EwResize => P::EwResize,
-		Cursor::NsResize => P::NsResize,
-		Cursor::NeswResize => P::NeswResize,
-		Cursor::NwseResize => P::NwseResize,
-		Cursor::ZoomIn => P::ZoomIn,
-		Cursor::ZoomOut => P::ZoomOut,
-		Cursor::Rotate(degrees) => P::Rotate(degrees),
-	}
-}
-
-/// The [`SystemEvent`] a platform event is, or the event back when it is
-/// none. A dialog's id is still the host's.
-pub fn system_event(event: Event) -> Result<SystemEvent, Event> {
-	Ok(match event {
-		Event::Dialog { id, result } => SystemEvent::Dialog { id, result },
-		Event::NotificationClicked { id, action } => SystemEvent::NotificationClicked { id, action },
-		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
-		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
-		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
-		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
-		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
-		Event::Power(power) => SystemEvent::Power(power),
-		Event::AccentColor(color) => SystemEvent::AccentColor(color),
-		Event::DisplaysChanged => SystemEvent::DisplaysChanged,
-		Event::ShareFinished(service) => SystemEvent::ShareFinished(service),
-		other => return Err(other),
-	})
-}
-
 /// Translates a platform event into a document input event; `None` for
 /// window, menu, system and environment events the document has no input
 /// for. Positions are view points, which are CSS px.
 ///
-/// System events go to [`Doc::system_event`](crate::Doc::system_event)
-/// instead.
+/// System events go to the extensions instead
+/// ([`Extension::host_event`](crate::Extension::host_event)).
 pub fn translate(event: Event) -> Option<InputEvent> {
 	Some(match event {
-		Event::PointerDown { pos, button, clicks, pointer: p, mods } => InputEvent::PointerDown {
-			x: pos.x as f32,
-			y: pos.y as f32,
-			button: pointer_button(button),
-			clicks,
-			pointer: pointer(p),
-			mods: modifiers(mods),
+		Event::PointerDown { pos, button, clicks, pointer, mods } => {
+			InputEvent::PointerDown { x: pos.x as f32, y: pos.y as f32, button, clicks, pointer, mods }
 		},
-		Event::PointerUp { pos, button, pointer: p, mods } => InputEvent::PointerUp {
-			x:       pos.x as f32,
-			y:       pos.y as f32,
-			button:  pointer_button(button),
-			pointer: pointer(p),
-			mods:    modifiers(mods),
+		Event::PointerUp { pos, button, pointer, mods } => {
+			InputEvent::PointerUp { x: pos.x as f32, y: pos.y as f32, button, pointer, mods }
 		},
-		Event::PointerMove { pos, pointer: p, mods, .. } => InputEvent::PointerMove {
-			x:       pos.x as f32,
-			y:       pos.y as f32,
-			pointer: pointer(p),
-			mods:    modifiers(mods),
+		Event::PointerMove { pos, pointer, mods, .. } => {
+			InputEvent::PointerMove { x: pos.x as f32, y: pos.y as f32, pointer, mods }
 		},
 		Event::PointerCancel { id } => InputEvent::PointerCancel { id },
 		Event::PointerLeave => InputEvent::PointerLeave,
@@ -512,83 +142,69 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			dx: dx as f32,
 			dy: dy as f32,
 			precise,
-			phase: scroll_phase(phase),
-			momentum: scroll_phase(momentum),
-			mods: modifiers(mods),
+			phase,
+			momentum,
+			mods,
 		},
 		Event::Magnify { pos, delta, phase } => InputEvent::Magnify {
 			x:     pos.x as f32,
 			y:     pos.y as f32,
 			scale: (1.0 + delta).max(MIN_SCALE) as f32,
-			phase: scroll_phase(phase),
+			phase,
 		},
 		Event::Rotate { pos, degrees, phase } => InputEvent::Rotate {
 			x:       pos.x as f32,
 			y:       pos.y as f32,
 			degrees: degrees as f32,
-			phase:   scroll_phase(phase),
+			phase,
 		},
 		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x as f32, y: pos.y as f32 },
-		Event::Swipe { pos, direction } => InputEvent::Swipe {
-			x:         pos.x as f32,
-			y:         pos.y as f32,
-			direction: swipe_direction(direction),
+		Event::Swipe { pos, direction } => {
+			InputEvent::Swipe { x: pos.x as f32, y: pos.y as f32, direction }
 		},
 		Event::FingerSwipe { pos, dx, dy, phase } => InputEvent::FingerSwipe {
 			x:     pos.x as f32,
 			y:     pos.y as f32,
 			dx:    dx as f32,
 			dy:    dy as f32,
-			phase: scroll_phase(phase),
+			phase,
 		},
 		Event::Pressure { pos, stage, pressure } => {
 			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
 		},
 		Event::Pencil { gesture, phase, preferred, pos } => {
-			let pencil = Pencil {
-				gesture:   pencil_gesture(gesture),
-				preferred: pencil_action(preferred),
-				hover:     pos.map(|p| [p.x as f32, p.y as f32]),
-			};
-			InputEvent::Pencil { pencil, phase: scroll_phase(phase) }
+			let pencil = Pencil { gesture, preferred, hover: pos.map(|p| [p.x as f32, p.y as f32]) };
+			InputEvent::Pencil { pencil, phase }
 		},
-		Event::Key { key: k, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
-			key: key(k),
-			mods: modifiers(mods),
+		Event::Key { key, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
+			key: key.lowercase(),
+			mods,
 			repeat,
 			physical: Physical { code, unshifted },
 		},
-		Event::Key { key: k, code, unshifted, mods, down: false, .. } => InputEvent::KeyUp {
-			key:      key(k),
-			mods:     modifiers(mods),
+		Event::Key { key, code, unshifted, mods, down: false, .. } => InputEvent::KeyUp {
+			key: key.lowercase(),
+			mods,
 			physical: Physical { code, unshifted },
 		},
 		Event::Text(text) => InputEvent::Text(text),
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
-		Event::Command(command) => InputEvent::Command(edit_command(command)),
+		Event::Command(command) => InputEvent::Command(command),
 		Event::SelectText { anchor, focus } => InputEvent::Select { anchor, focus },
 		Event::WindowFocus(focused) => InputEvent::WindowFocus(focused),
 		Event::DragEnter { pos, kinds, allowed, mods } => InputEvent::DragEnter {
 			x:       pos.x as f32,
 			y:       pos.y as f32,
-			kinds:   drag_kinds(kinds),
-			allowed: drag_ops(allowed),
-			mods:    modifiers(mods),
+			kinds,
+			allowed,
+			mods,
 		},
-		Event::DragOver { pos, allowed, mods } => InputEvent::DragOver {
-			x:       pos.x as f32,
-			y:       pos.y as f32,
-			allowed: drag_ops(allowed),
-			mods:    modifiers(mods),
+		Event::DragOver { pos, allowed, mods } => {
+			InputEvent::DragOver { x: pos.x as f32, y: pos.y as f32, allowed, mods }
 		},
 		Event::DragLeave => InputEvent::DragLeave,
-		Event::Drop { pos, data, op } => InputEvent::Drop {
-			x:    pos.x as f32,
-			y:    pos.y as f32,
-			data: drag_data(data),
-			op:   drop_op(op),
-		},
-		Event::DragEnded(op) => InputEvent::DragEnd(op.map(drop_op)),
+		Event::Drop { pos, data, op } => InputEvent::Drop { x: pos.x as f32, y: pos.y as f32, data, op },
+		Event::DragEnded(op) => InputEvent::DragEnd(op),
 		Event::Fullscreen(_)
 		| Event::Back
 		| Event::Appearance { .. }
@@ -604,40 +220,35 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		| Event::AccessibilityActive(_)
 		| Event::AccessibilityAction(_)
 		| Event::Dialog { .. }
-		| Event::NotificationClicked { .. }
 		| Event::OpenFiles(_)
 		| Event::OpenUrl(_)
 		| Event::SecondInstance { .. }
 		| Event::GlobalShortcut(_)
-		| Event::GlobalInput(_)
 		| Event::Power(_)
 		| Event::AccentColor(_)
 		| Event::DisplaysChanged
 		| Event::ShareFinished(_)
 		| Event::FindTextFields { .. }
-		| Event::FocusTextField { .. }
-		| Event::WebView { .. } => return None,
+		| Event::FocusTextField { .. } => return None,
+		_ => return None,
 	})
 }
 
 #[cfg(test)]
 mod tests {
-	use std::collections::HashSet;
+	use stencil_ui::{
+		Pointer, PointerButton, PointerType, SwipeDirection,
+		input::{PencilAction, PencilGesture, ScrollPhase},
+	};
 
 	use super::*;
-
-	#[test]
-	fn every_document_cursor_has_its_own_platform_shape() {
-		let shapes: HashSet<platform::Cursor> = Cursor::ALL.iter().map(|&c| cursor(c)).collect();
-		assert_eq!(shapes.len(), Cursor::ALL.len(), "two CSS cursors share a platform shape");
-	}
 
 	const AT: platform::Point = platform::Point { x: 12.5, y: 40.0 };
 
 	#[test]
 	fn pointer_events_carry_the_pointer() {
 		let pen = platform::Pointer {
-			kind:     platform::PointerKind::Pen,
+			kind:     PointerType::Pen,
 			id:       7,
 			pressure: 0.25,
 			tilt:     [10.0, -20.0],
@@ -646,7 +257,7 @@ mod tests {
 		};
 		let down = translate(Event::PointerDown {
 			pos:     AT,
-			button:  platform::MouseButton::Left,
+			button:  PointerButton::Primary,
 			clicks:  1,
 			pointer: pen,
 			mods:    platform::Modifiers::default(),
@@ -665,7 +276,7 @@ mod tests {
 				if pointer == want
 		));
 		let touch = platform::Pointer {
-			kind: platform::PointerKind::Touch,
+			kind: PointerType::Touch,
 			id: 3,
 			..platform::Pointer::MOUSE
 		};
@@ -684,7 +295,7 @@ mod tests {
 		));
 		let up = translate(Event::PointerUp {
 			pos:     AT,
-			button:  platform::MouseButton::Left,
+			button:  PointerButton::Primary,
 			pointer: platform::Pointer::MOUSE,
 			mods:    platform::Modifiers::default(),
 		});
@@ -709,11 +320,7 @@ mod tests {
 				phase: ScrollPhase::Changed,
 			})
 		);
-		// Fingers down is the gesture's start; Ctrl+wheel pinches stay phaseless.
-		assert!(matches!(
-			magnify(0.0, platform::ScrollPhase::MayBegin),
-			Some(InputEvent::Magnify { scale: 1.0, phase: ScrollPhase::Began, .. })
-		));
+		// Ctrl+wheel pinches stay phaseless.
 		assert!(matches!(
 			magnify(-0.5, platform::ScrollPhase::None),
 			Some(InputEvent::Magnify { scale: 0.5, phase: ScrollPhase::None, .. })
@@ -756,17 +363,10 @@ mod tests {
 			translate(Event::SmartMagnify { pos: AT }),
 			Some(InputEvent::SmartMagnify { x: 12.5, y: 40.0 })
 		);
-		for (from, to) in [
-			(platform::SwipeDirection::Left, SwipeDirection::Left),
-			(platform::SwipeDirection::Right, SwipeDirection::Right),
-			(platform::SwipeDirection::Up, SwipeDirection::Up),
-			(platform::SwipeDirection::Down, SwipeDirection::Down),
-		] {
-			assert_eq!(
-				translate(Event::Swipe { pos: AT, direction: from }),
-				Some(InputEvent::Swipe { x: 12.5, y: 40.0, direction: to })
-			);
-		}
+		assert_eq!(
+			translate(Event::Swipe { pos: AT, direction: SwipeDirection::Up }),
+			Some(InputEvent::Swipe { x: 12.5, y: 40.0, direction: SwipeDirection::Up })
+		);
 		assert_eq!(
 			translate(Event::Pressure { pos: AT, stage: 2, pressure: 0.5 }),
 			Some(InputEvent::Pressure { x: 12.5, y: 40.0, stage: 2, pressure: 0.5 })
@@ -776,9 +376,9 @@ mod tests {
 	#[test]
 	fn pencil_gestures_translate() {
 		let tap = translate(Event::Pencil {
-			gesture:   platform::PencilGesture::DoubleTap,
-			phase:     platform::ScrollPhase::None,
-			preferred: platform::PencilAction::SwitchEraser,
+			gesture:   PencilGesture::DoubleTap,
+			phase:     ScrollPhase::None,
+			preferred: PencilAction::SwitchEraser,
 			pos:       Some(AT),
 		});
 		assert_eq!(

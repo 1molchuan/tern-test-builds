@@ -1,7 +1,8 @@
 //! Device toolbar: Chrome's device mode for the inspected viewport.
 //!
 //! Presets and width × height (and, headless, the device pixel ratio) resize
-//! the inspected window's content through [`crate::Target::set_viewport`];
+//! the inspected window's content through
+//! [`Driver::set_viewport`](stencil_window::Driver::set_viewport);
 //! rotate swaps the sides, reset and [`detach`] restore the window's own
 //! size.
 

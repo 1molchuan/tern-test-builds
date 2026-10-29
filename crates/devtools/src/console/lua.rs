@@ -784,7 +784,7 @@ impl UserData for El {
 /// shorthand's longhands joined) on element `node`.
 fn computed(doc: &mut Document, node: NodeId, property: &str) -> mlua::Result<Option<String>> {
 	doc.flush();
-	let style = &doc.node(node).style.computed;
+	let style = &doc.node(node).style().computed;
 	if property.starts_with("--") {
 		return Ok(style.vars.get(property).map(|v| v.to_string()));
 	}

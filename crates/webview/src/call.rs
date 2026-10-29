@@ -3,7 +3,8 @@
 //!
 //! The drivers hand them to the element's native view and deliver the
 //! answers, and what driven pages report on their own, to
-//! [`Doc::web_report`](crate::Doc::web_report) as [`WebReport`]s.
+//! [`HasWebViews::web_report`](crate::HasWebViews::web_report) as
+//! [`WebReport`]s.
 //!
 //! The JSON form of calls, answers and page reports ([`parse_call`],
 //! [`answer_json`], [`page_json`]) is what the `webcall` control command and
@@ -69,7 +70,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value as Json, json};
 use stencil_encoding::base64::{Engine as _, STANDARD};
 pub use stencil_platform::{
-	DialogKind, DownloadState, ImageEncoding, Modifiers, MouseButton, PointerAction, WebAnswer,
+	DialogKind, DownloadState, ImageEncoding, Modifiers, PointerAction, PointerButton, WebAnswer,
 	WebCall, WebCookie, WebEdit, WebInput, WebPageEvent, WebScript, WebWorld,
 };
 use stencil_ui::NodeId;
@@ -79,8 +80,8 @@ use stencil_ui::NodeId;
 pub const DRIVER_CALLS: u64 = 1 << 63;
 
 /// Operations the app queued on its web views' pages, by element: kept by
-/// the app ([`Doc::web_calls`](crate::Doc::web_calls)) and handed to the
-/// element's native view by the drivers after every event, wake and frame.
+/// the app ([`HasWebViews::web_calls`](crate::HasWebViews::web_calls)) and
+/// handed to the element's native view after every event, wake and frame.
 #[derive(Debug, Default)]
 pub struct WebCalls {
 	/// Calls not handed over yet: the element, the call's id, the call.
@@ -91,8 +92,9 @@ pub struct WebCalls {
 
 impl WebCalls {
 	/// Queues `op` on element `node`'s page; its answer reaches
-	/// [`Doc::web_report`](crate::Doc::web_report) as [`WebReport::Answer`]
-	/// under the returned id (an error when the element shows no page).
+	/// [`HasWebViews::web_report`](crate::HasWebViews::web_report) as
+	/// [`WebReport::Answer`] under the returned id (an error when the element
+	/// shows no page).
 	pub fn call(&mut self, node: NodeId, op: WebCall) -> u64 {
 		self.last += 1;
 		self.queued.push((node, self.last, op));
@@ -106,7 +108,7 @@ impl WebCalls {
 }
 
 /// What an element's web view tells the app
-/// ([`Doc::web_report`](crate::Doc::web_report)).
+/// ([`HasWebViews::web_report`](crate::HasWebViews::web_report)).
 #[derive(Clone, Debug, PartialEq)]
 pub enum WebReport {
 	/// A native view now shows the element's page (first made, or made
@@ -398,9 +400,9 @@ fn input(value: &Json) -> Result<WebInput, String> {
 				other => return Err(format!("input: unknown mouse action {other:?} (move, down, up)")),
 			};
 			let button = match opt_str(value, "button")?.unwrap_or("left") {
-				"left" => MouseButton::Left,
-				"right" => MouseButton::Right,
-				"middle" => MouseButton::Middle,
+				"left" => PointerButton::Primary,
+				"right" => PointerButton::Secondary,
+				"middle" => PointerButton::Auxiliary,
 				other => return Err(format!("input: unknown button {other:?} (left, right, middle)")),
 			};
 			let clicks = opt_f64(value, "clicks")?.map_or_else(
@@ -453,7 +455,7 @@ fn mods(value: &Json) -> Result<Modifiers, String> {
 			"shift" => mods.shift = true,
 			"ctrl" | "control" => mods.ctrl = true,
 			"alt" | "option" => mods.alt = true,
-			"meta" | "cmd" | "command" => mods.cmd = true,
+			"meta" | "cmd" | "command" => mods.meta = true,
 			other => {
 				return Err(format!("input: unknown modifier {other:?} (shift, ctrl, alt, meta)"));
 			},
@@ -567,8 +569,8 @@ mod tests {
 			panic!("a mouse step")
 		};
 		assert_eq!(
-			(*clicks, *button, mods.shift, mods.cmd, mods.ctrl),
-			(1, MouseButton::Left, true, true, false)
+			(*clicks, *button, mods.shift, mods.meta, mods.ctrl),
+			(1, PointerButton::Primary, true, true, false)
 		);
 		assert!(parse_call(&json!({ "op": "eval" })).is_err(), "eval needs a function");
 		assert!(parse_call(&json!({ "op": "capture", "format": "gif" })).is_err());

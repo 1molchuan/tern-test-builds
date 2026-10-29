@@ -8,13 +8,14 @@
 //! ┌──── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [⟲] [↺] ───── window 1440 × 900 @2 ┐
 //! ```
 
+use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{Event, EventKind, Key, NodeId, Ui, ui};
 
 use super::{PRESETS, Request as R};
 use crate::{
 	link::Request,
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// The mounted Device toolbar panel.
@@ -39,12 +40,12 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let r = ui!(ui, hosts.device =>
 			<div class="dt-dev" role="toolbar" aria-label="Device toolbar">
 				<span class="dt-fill"/>
 				<button ref=preset class="dt-dev-preset" title="Dimensions" aria-label="Dimensions"
-					aria-haspopup="menu" on:click={|dt: &mut Devtools, _| presets(dt)}>
+					aria-haspopup="menu" on:click={|dt: &mut Front, _| presets(dt)}>
 					<span ref=preset_text>"Responsive"</span><i:chev/>
 				</button>
 				<input ref=width class="dt-dev-num" title="Width  ↑↓" aria-label="Width"
@@ -59,18 +60,18 @@ impl Panel {
 				</label>
 				<span class="dt-sep" aria-hidden="true"/>
 				<button class="dt-tool" title="Rotate" aria-label="Rotate"
-					on:click={|dt: &mut Devtools, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
+					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
 				<button class="dt-tool" title="Reset to the window's size" aria-label="Reset to the window's size"
-					on:click={|dt: &mut Devtools, _| dt.send(Request::Device(R::Reset))}><i:revert/></button>
+					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Reset))}><i:revert/></button>
 				<span class="dt-fill"/>
 				<span ref=note class="dt-dev-note"/>
 			</div>
 		);
 		for field in [r.width, r.height, r.scale] {
-			ui.on(field, EventKind::KeyDown, move |dt: &mut Devtools, ev: &mut Event| {
+			ui.on(field, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
 				key(dt, ev, field);
 			});
-			ui.on(field, EventKind::Blur, |dt: &mut Devtools, _| apply(dt));
+			ui.on(field, EventKind::Blur, |dt: &mut Front, _| apply(dt));
 		}
 		ui.set_attr(r.dpr, "title", dpr_title(1.0));
 		Self {
@@ -86,7 +87,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published, while the toolbar shows.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if !dt.view().device {
 			return;
 		}
@@ -137,7 +138,7 @@ fn number(v: f32) -> String {
 }
 
 /// Sends the fields' size and ratio, when they differ from the viewport.
-fn apply(dt: &mut Devtools) {
+fn apply(dt: &mut Front) {
 	let panel = &dt.panels.device;
 	let read = |node| dt.ui.input_value(node).trim().parse::<f32>().ok();
 	let (width, height, scale) = (read(panel.width), read(panel.height), read(panel.scale));
@@ -155,7 +156,7 @@ fn apply(dt: &mut Devtools) {
 
 /// A field's keys: ⏎ applies, Esc reverts, ↑↓ step by 1 (⇧ 10; the
 /// ratio by .1).
-fn key(dt: &mut Devtools, ev: &mut Event, field: NodeId) {
+fn key(dt: &mut Front, ev: &mut Event, field: NodeId) {
 	let step = if field == dt.panels.device.scale {
 		0.1
 	} else {
@@ -197,15 +198,15 @@ fn key(dt: &mut Devtools, ev: &mut Event, field: NodeId) {
 
 /// The dimensions menu: Responsive (the window's own size), then the
 /// presets.
-fn presets(dt: &mut Devtools) {
+fn presets(dt: &mut Front) {
 	let current = dt.model().device.preset;
-	let mut menu = Menu::<Devtools>::default()
+	let mut menu = Menu::<Front>::default()
 		.label("Dimensions")
 		.item(
 			MenuItem::new("Responsive")
 				.radio(current.is_none())
 				.sub("window")
-				.on_click(|dt: &mut Devtools| dt.send(Request::Device(R::Reset))),
+				.on_click(|dt: &mut Front| dt.send(Request::Device(R::Reset))),
 		)
 		.item(MenuItem::separator());
 	for (i, p) in PRESETS.iter().enumerate() {
@@ -217,7 +218,7 @@ fn presets(dt: &mut Devtools) {
 			MenuItem::new(p.name)
 				.radio(current == Some(i))
 				.sub(size)
-				.on_click(move |dt: &mut Devtools| dt.send(Request::Device(R::Preset(i)))),
+				.on_click(move |dt: &mut Front| dt.send(Request::Device(R::Preset(i)))),
 		);
 	}
 	let anchor = dt.panels.device.preset;

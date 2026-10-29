@@ -167,7 +167,7 @@ pub fn layers(doc: &Document) -> Vec<Layer> {
 	let mut out = Vec::new();
 	// Per depth: the layer's index and its px → viewport transform.
 	let mut stack: Vec<(usize, Mat4)> = Vec::new();
-	for (depth, l) in doc.paint.scene.layers() {
+	for (depth, l) in doc.paint().scene.layers() {
 		stack.truncate(depth);
 		let (parent, outer) = stack
 			.last()

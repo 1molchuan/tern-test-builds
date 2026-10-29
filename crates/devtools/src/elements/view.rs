@@ -23,7 +23,7 @@ use crate::{
 	console,
 	link::{Highlight, Request, SideTab, Tab},
 	rows::Rows,
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// Row pitch in CSS px.
@@ -45,19 +45,19 @@ pub struct Slot {
 }
 
 /// The tree's rows.
-const fn list(dt: &mut Devtools) -> &mut Rows<Slot> {
+const fn list(dt: &mut Front) -> &mut Rows<Slot> {
 	&mut dt.panels.elements.list
 }
 
 /// Builds a row's children.
-fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
+fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
 	ui.add_class(node, "dt-el-row");
 	ui.set_attr(node, "role", "treeitem");
 	let tw = ui.create(Tag::Span);
 	ui.add_class(tw, "dt-el-tw");
 	ui.set_attr(tw, "aria-hidden", "true");
 	ui.append(node, tw);
-	Component::<Devtools>::mount(Icon::ChevR, ui, tw);
+	Component::<Front>::mount(Icon::ChevR, ui, tw);
 	let line = ui.create(Tag::Span);
 	ui.add_class(line, "dt-el-line");
 	ui.append(node, line);
@@ -73,7 +73,7 @@ fn create_row(ui: &mut Ui<Devtools>, node: NodeId) -> Slot {
 }
 
 /// Shows published row `row` in `node`.
-fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
+fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	let link = Rc::clone(&dt.link);
 	let link = link.borrow();
 	let m = &link.model;
@@ -132,7 +132,7 @@ fn fill_row(dt: &mut Devtools, node: NodeId, slot: &mut Slot, row: usize) {
 }
 
 /// Appends a span with `class` and `text` to `parent`.
-fn span(ui: &mut Ui<Devtools>, parent: NodeId, class: &str, text: &str) -> NodeId {
+fn span(ui: &mut Ui<Front>, parent: NodeId, class: &str, text: &str) -> NodeId {
 	let s = ui.create(Tag::Span);
 	if !class.is_empty() {
 		ui.add_class(s, class);
@@ -143,7 +143,7 @@ fn span(ui: &mut Ui<Devtools>, parent: NodeId, class: &str, text: &str) -> NodeI
 }
 
 /// Writes row `r`'s markup into `line`.
-fn markup(ui: &mut Ui<Devtools>, line: NodeId, r: &Row) {
+fn markup(ui: &mut Ui<Front>, line: NodeId, r: &Row) {
 	match r.kind {
 		RowKind::Text => {
 			let t = span(ui, line, "dt-el-text", &format!("\"{}\"", r.text));
@@ -256,7 +256,7 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Elements);
 		let root = ui.create(Tag::Div);
 		ui.add_class(root, "dt-el");
@@ -280,7 +280,7 @@ impl Panel {
 		ui.on(tree, EventKind::DblClick, tree_dblclick);
 		ui.on(tree, EventKind::PointerDown, tree_press);
 		ui.on(tree, EventKind::PointerMove, tree_hover);
-		ui.on(tree, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+		ui.on(tree, EventKind::PointerLeave, |dt: &mut Front, _| {
 			if dt.panels.elements.hover.take().is_some() {
 				dt.send(Request::Highlight(None));
 			}
@@ -288,7 +288,7 @@ impl Panel {
 		ui.on(tree, EventKind::KeyDown, tree_key);
 		ui.on(root, EventKind::KeyDown, panel_key);
 
-		let pane = |ui: &mut Ui<Devtools>, side: SideTab, class: &str| {
+		let pane = |ui: &mut Ui<Front>, side: SideTab, class: &str| {
 			let node = ui.create(Tag::Div);
 			ui.add_class(node, class);
 			ui.append(hosts.side(side), node);
@@ -315,7 +315,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		let view = dt.view();
 		if view.tab != Tab::Elements {
 			return;
@@ -343,7 +343,7 @@ impl Panel {
 }
 
 /// Mounts the search bar (hidden until ⌘F).
-fn mount_find(ui: &mut Ui<Devtools>, root: NodeId) -> Find {
+fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 	let bar = ui.create(Tag::Div);
 	ui.add_class(bar, "dt-el-find");
 	ui.add_class(bar, "dt-toolbar");
@@ -357,31 +357,31 @@ fn mount_find(ui: &mut Ui<Devtools>, root: NodeId) -> Find {
 	ui.set_attr(input, "aria-label", "Find in DOM tree");
 	ui.append(bar, input);
 	let count = span(ui, bar, "dt-el-count", "");
-	let button = |ui: &mut Ui<Devtools>, icon: Icon, label: &str, keys: &str| {
+	let button = |ui: &mut Ui<Front>, icon: Icon, label: &str, keys: &str| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "dt-tool");
 		ui.add_class(b, "sm");
 		ui.set_attr(b, "title", format!("{label}  {keys}"));
 		ui.set_attr(b, "aria-label", label.to_owned());
-		Component::<Devtools>::mount(icon, ui, b);
+		Component::<Front>::mount(icon, ui, b);
 		ui.append(bar, b);
 		b
 	};
 	let prev = button(ui, Icon::ChevUp, "Previous match", "⇧⏎");
 	let next = button(ui, Icon::Chev, "Next match", "⏎");
 	let close = button(ui, Icon::X, "Close search", "Esc");
-	ui.on(prev, EventKind::Click, |dt: &mut Devtools, _| {
+	ui.on(prev, EventKind::Click, |dt: &mut Front, _| {
 		dt.send(Request::Elements(R::SearchStep(false)));
 	});
-	ui.on(next, EventKind::Click, |dt: &mut Devtools, _| {
+	ui.on(next, EventKind::Click, |dt: &mut Front, _| {
 		dt.send(Request::Elements(R::SearchStep(true)));
 	});
-	ui.on(close, EventKind::Click, |dt: &mut Devtools, _| close_find(dt));
-	ui.on(input, EventKind::Input, move |dt: &mut Devtools, _| {
+	ui.on(close, EventKind::Click, |dt: &mut Front, _| close_find(dt));
+	ui.on(input, EventKind::Input, move |dt: &mut Front, _| {
 		let q = dt.ui.input_value(input).to_owned();
 		dt.send(Request::Elements(R::Search(q)));
 	});
-	ui.on(input, EventKind::KeyDown, |dt: &mut Devtools, ev| match ev.key {
+	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| match ev.key {
 		Some(Key::Enter) => {
 			dt.send(Request::Elements(R::SearchStep(!ev.mods.shift)));
 			ev.prevent();
@@ -398,7 +398,7 @@ fn mount_find(ui: &mut Ui<Devtools>, root: NodeId) -> Find {
 }
 
 /// Shows the search bar and focuses its field.
-fn open_find(dt: &mut Devtools) {
+fn open_find(dt: &mut Front) {
 	let f = &dt.panels.elements.find;
 	let (bar, input) = (f.bar, f.input);
 	dt.ui.remove_attr(bar, "hidden");
@@ -406,7 +406,7 @@ fn open_find(dt: &mut Devtools) {
 }
 
 /// Hides the search bar, clears the search and returns to the tree.
-fn close_find(dt: &mut Devtools) {
+fn close_find(dt: &mut Front) {
 	let (bar, input, tree) = {
 		let p = &dt.panels.elements;
 		(p.find.bar, p.find.input, p.tree)
@@ -419,7 +419,7 @@ fn close_find(dt: &mut Devtools) {
 
 /// Renders the tree, the breadcrumbs, the search count and reveals the
 /// selection when asked.
-fn render_tree(dt: &mut Devtools) {
+fn render_tree(dt: &mut Front) {
 	let (len, reveal, target, crumbs, search) = {
 		let m = dt.model();
 		let e = &m.elements;
@@ -454,7 +454,7 @@ fn render_tree(dt: &mut Devtools) {
 }
 
 /// Rebuilds the breadcrumbs.
-fn render_crumbs(dt: &mut Devtools, crumbs: &[Crumb]) {
+fn render_crumbs(dt: &mut Front, crumbs: &[Crumb]) {
 	let strip = dt.panels.elements.crumbs;
 	let ui = &mut dt.ui;
 	ui.clear_children(strip);
@@ -482,12 +482,12 @@ fn render_crumbs(dt: &mut Devtools, crumbs: &[Crumb]) {
 
 /// Hovering `link` highlights `node` in the inspected window; a click
 /// selects it (`select`) or reveals it in the tree.
-fn node_link(ui: &mut Ui<Devtools>, link: NodeId, node: NodeId, select: bool) {
-	ui.on(link, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+fn node_link(ui: &mut Ui<Front>, link: NodeId, node: NodeId, select: bool) {
+	ui.on(link, EventKind::PointerEnter, move |dt: &mut Front, _| {
 		dt.send(Request::Highlight(Some(Highlight::Node(node))));
 	});
-	ui.on(link, EventKind::PointerLeave, |dt: &mut Devtools, _| dt.send(Request::Highlight(None)));
-	ui.on(link, EventKind::Click, move |dt: &mut Devtools, ev| {
+	ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Request::Highlight(None)));
+	ui.on(link, EventKind::Click, move |dt: &mut Front, ev| {
 		if select {
 			dt.send(Request::Select(Some(node)));
 		} else {
@@ -498,18 +498,18 @@ fn node_link(ui: &mut Ui<Devtools>, link: NodeId, node: NodeId, select: bool) {
 }
 
 /// The published row `i`.
-fn row(dt: &Devtools, i: usize) -> Option<Row> {
+fn row(dt: &Front, i: usize) -> Option<Row> {
 	dt.model().elements.rows.get(i).cloned()
 }
 
 /// The row under event target `target`.
-fn row_at(dt: &Devtools, target: NodeId) -> Option<(usize, Row)> {
+fn row_at(dt: &Front, target: NodeId) -> Option<(usize, Row)> {
 	let i = dt.panels.elements.list.row_at(&dt.ui, target)?;
 	Some((i, row(dt, i)?))
 }
 
 /// A click on the tree: disclosure, `…`, a flex/grid badge, or the row.
-fn tree_click(dt: &mut Devtools, ev: &mut Event) {
+fn tree_click(dt: &mut Front, ev: &mut Event) {
 	let Some((_, r)) = row_at(dt, ev.target) else {
 		return;
 	};
@@ -538,7 +538,7 @@ fn tree_click(dt: &mut Devtools, ev: &mut Event) {
 
 /// A double click: edits the attribute name or value, or the text, under
 /// the pointer; else toggles the row open.
-fn tree_dblclick(dt: &mut Devtools, ev: &mut Event) {
+fn tree_dblclick(dt: &mut Front, ev: &mut Event) {
 	let Some((i, r)) = row_at(dt, ev.target) else {
 		return;
 	};
@@ -567,7 +567,7 @@ fn tree_dblclick(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// A secondary press opens the context menu for the row.
-fn tree_press(dt: &mut Devtools, ev: &mut Event) {
+fn tree_press(dt: &mut Front, ev: &mut Event) {
 	if ev.button != PointerButton::Secondary {
 		return;
 	}
@@ -580,7 +580,7 @@ fn tree_press(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// The pointer rests on a row: highlight its node.
-fn tree_hover(dt: &mut Devtools, ev: &mut Event) {
+fn tree_hover(dt: &mut Front, ev: &mut Event) {
 	let node = row_at(dt, ev.target).map(|(_, r)| r.node);
 	if dt.panels.elements.hover != node {
 		dt.panels.elements.hover = node;
@@ -598,7 +598,7 @@ const fn cmd(ev: &Event) -> bool {
 }
 
 /// Keys anywhere in the panel: ⌘F, ⌘Z, ⇧⌘Z.
-fn panel_key(dt: &mut Devtools, ev: &mut Event) {
+fn panel_key(dt: &mut Front, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
@@ -630,7 +630,7 @@ fn navigable(r: &Row) -> bool {
 }
 
 /// The tree's keys.
-fn tree_key(dt: &mut Devtools, ev: &mut Event) {
+fn tree_key(dt: &mut Front, ev: &mut Event) {
 	let Some(key) = ev.key.clone() else {
 		return;
 	};
@@ -657,7 +657,7 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 			}
 		}
 	};
-	let select = |dt: &mut Devtools, i: Option<usize>| {
+	let select = |dt: &mut Front, i: Option<usize>| {
 		if let Some(r) = i.and_then(|i| rows.get(i)) {
 			dt.send(Request::Select(Some(r.node)));
 		}
@@ -729,14 +729,14 @@ fn tree_key(dt: &mut Devtools, ev: &mut Event) {
 }
 
 /// Sends `make(node)` for row `r`'s node, when there is one.
-fn send_on(dt: &mut Devtools, r: Option<&Row>, make: impl FnOnce(NodeId) -> R) {
+fn send_on(dt: &mut Front, r: Option<&Row>, make: impl FnOnce(NodeId) -> R) {
 	if let Some(r) = r {
 		dt.send(Request::Elements(make(r.node)));
 	}
 }
 
 /// The span of row `i` showing `field`, while the row is mounted.
-fn part_span(dt: &Devtools, i: usize, field: &Field) -> Option<NodeId> {
+fn part_span(dt: &Front, i: usize, field: &Field) -> Option<NodeId> {
 	let slot = dt.panels.elements.list.node(&dt.ui, i)?;
 	let line = dt.ui.children(slot).get(1).copied()?;
 	let want = match field {
@@ -753,7 +753,7 @@ fn part_span(dt: &Devtools, i: usize, field: &Field) -> Option<NodeId> {
 }
 
 /// Opens an inline editor for `field` on row `i`.
-fn edit(dt: &mut Devtools, i: usize, field: Field) {
+fn edit(dt: &mut Front, i: usize, field: Field) {
 	close_editor(dt, false);
 	let Some(r) = row(dt, i) else {
 		return;
@@ -795,7 +795,7 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 	ui.append(rows, input);
 	ui.set_input_value(input, &value);
 	ui.focus(input);
-	ui.on(input, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+	ui.on(input, EventKind::KeyDown, |dt: &mut Front, ev| {
 		match ev.key {
 			Some(Key::Enter) => close_editor(dt, true),
 			Some(Key::Escape) => close_editor(dt, false),
@@ -805,12 +805,12 @@ fn edit(dt: &mut Devtools, i: usize, field: Field) {
 		ev.prevent();
 		ev.stop();
 	});
-	ui.on(input, EventKind::Blur, |dt: &mut Devtools, _| close_editor(dt, true));
+	ui.on(input, EventKind::Blur, |dt: &mut Front, _| close_editor(dt, true));
 	dt.panels.elements.editor = Some(Editor { input, node: r.node, row: i, field });
 }
 
 /// Closes the inline editor, committing its value when `commit`.
-fn close_editor(dt: &mut Devtools, commit: bool) {
+fn close_editor(dt: &mut Front, commit: bool) {
 	let Some(e) = dt.panels.elements.editor.take() else {
 		return;
 	};
@@ -842,7 +842,7 @@ fn close_editor(dt: &mut Devtools, commit: bool) {
 }
 
 /// Commits the editor and opens the next (or previous) attribute field.
-fn tab_editor(dt: &mut Devtools, back: bool) {
+fn tab_editor(dt: &mut Front, back: bool) {
 	let Some((i, field)) = dt
 		.panels
 		.elements
@@ -907,7 +907,7 @@ fn parse_attrs(text: &str) -> Vec<(String, String)> {
 }
 
 /// The row's context menu.
-fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
+fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 	let node = r.node;
 	let element = r.kind == RowKind::Open;
 	let forced = dt
@@ -920,14 +920,14 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 	let checked = r.attrs.iter().any(|(k, _)| k == "checked");
 	let first = r.attrs.first().map(|(k, _)| k.clone());
 	let send =
-		move |req: fn(NodeId) -> R| move |dt: &mut Devtools| dt.send(Request::Elements(req(node)));
-	let mut states: Vec<MenuItem<Devtools>> = STATES
+		move |req: fn(NodeId) -> R| move |dt: &mut Front| dt.send(Request::Elements(req(node)));
+	let mut states: Vec<MenuItem<Front>> = STATES
 		.iter()
 		.map(|&(flag, name)| {
 			let on = forced.contains(flag);
 			MenuItem::new(name)
 				.checked(on)
-				.on_click(move |dt: &mut Devtools| {
+				.on_click(move |dt: &mut Front| {
 					dt.send(Request::Elements(R::ForceState { node, flag, on: !on }));
 				})
 		})
@@ -936,7 +936,7 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 	states.push(
 		MenuItem::new("checked")
 			.checked(checked)
-			.on_click(move |dt: &mut Devtools| {
+			.on_click(move |dt: &mut Front| {
 				let name = "checked".to_owned();
 				let req = if checked {
 					R::RemoveAttr { node, name }
@@ -948,20 +948,20 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 	);
 	let copy = |label: &str, what: Copy| {
 		MenuItem::new(label)
-			.on_click(move |dt: &mut Devtools| dt.send(Request::Elements(R::Copy(node, what))))
+			.on_click(move |dt: &mut Front| dt.send(Request::Elements(R::Copy(node, what))))
 	};
-	let menu = Menu::<Devtools>::default()
+	let menu = Menu::<Front>::default()
 		.label("Element")
 		.item(
 			MenuItem::new("Add attribute")
 				.disabled(!element)
-				.on_click(move |dt: &mut Devtools| edit(dt, i, Field::Add)),
+				.on_click(move |dt: &mut Front| edit(dt, i, Field::Add)),
 		)
 		.item(
 			MenuItem::new("Edit attribute")
 				.sub("⏎")
 				.disabled(first.is_none())
-				.on_click(move |dt: &mut Devtools| {
+				.on_click(move |dt: &mut Front| {
 					if let Some(n) = first.clone() {
 						edit(dt, i, Field::Value(n));
 					}
@@ -970,7 +970,7 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 		.item(
 			MenuItem::new("Edit text")
 				.disabled(r.kind != RowKind::Text && (r.has_children || !element))
-				.on_click(move |dt: &mut Devtools| edit(dt, i, Field::Text)),
+				.on_click(move |dt: &mut Front| edit(dt, i, Field::Text)),
 		)
 		.item(
 			MenuItem::new("Duplicate element")
@@ -1015,10 +1015,10 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 			copy("Copy selector", Copy::Selector),
 			copy("Copy Lua path", Copy::LuaPath),
 		]))
-		.item(MenuItem::new("Store as global variable").on_click(move |dt: &mut Devtools| {
+		.item(MenuItem::new("Store as global variable").on_click(move |dt: &mut Front| {
 			dt.send(Request::Console(console::Request::Store(node)));
 		}))
-		.item(MenuItem::new("Reveal in Accessibility panel").on_click(move |dt: &mut Devtools| {
+		.item(MenuItem::new("Reveal in Accessibility panel").on_click(move |dt: &mut Front| {
 			dt.send(Request::Select(Some(node)));
 			dt.show(Tab::Accessibility);
 		}));
@@ -1026,12 +1026,12 @@ fn context_menu(dt: &mut Devtools, i: usize, r: &Row, x: f32, y: f32) {
 }
 
 /// Appends an empty-state line to `pane`.
-fn empty(ui: &mut Ui<Devtools>, pane: NodeId, text: &str) {
+fn empty(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
 	span(ui, pane, "dt-empty", text);
 }
 
 /// Appends a section title to `pane`.
-fn heading(ui: &mut Ui<Devtools>, pane: NodeId, text: &str) {
+fn heading(ui: &mut Ui<Front>, pane: NodeId, text: &str) {
 	let h = ui.create(Tag::H4);
 	ui.add_class(h, "dt-pane-head");
 	ui.append_text(h, text);
@@ -1039,7 +1039,7 @@ fn heading(ui: &mut Ui<Devtools>, pane: NodeId, text: &str) {
 }
 
 /// Appends a `name  value` row to `pane`; `copy` adds a copy button.
-fn kv(ui: &mut Ui<Devtools>, pane: NodeId, name: &str, value: &str, copy: bool) {
+fn kv(ui: &mut Ui<Front>, pane: NodeId, name: &str, value: &str, copy: bool) {
 	let row = ui.create(Tag::Div);
 	ui.add_class(row, "dt-kv");
 	ui.append(pane, row);
@@ -1054,15 +1054,15 @@ fn kv(ui: &mut Ui<Devtools>, pane: NodeId, name: &str, value: &str, copy: bool) 
 		ui.add_class(b, "dt-kv-copy");
 		ui.set_attr(b, "title", format!("Copy {name}"));
 		ui.set_attr(b, "aria-label", format!("Copy {name}"));
-		Component::<Devtools>::mount(Icon::Copy, ui, b);
+		Component::<Front>::mount(Icon::Copy, ui, b);
 		ui.append(row, b);
 		let value = value.to_owned();
-		ui.on(b, EventKind::Click, move |dt: &mut Devtools, _| dt.copy(value.clone()));
+		ui.on(b, EventKind::Click, move |dt: &mut Front, _| dt.copy(value.clone()));
 	}
 }
 
 /// Renders the Layout pane.
-fn render_layout(dt: &mut Devtools) {
+fn render_layout(dt: &mut Front) {
 	let layout = dt.model().elements.layout.clone();
 	let has_selection = dt.model().selected.is_some();
 	let pane = dt.panels.elements.layout;
@@ -1111,7 +1111,7 @@ fn render_layout(dt: &mut Devtools) {
 			}
 			ui.append(row, check);
 			let (node, on) = (c.node, c.color.is_none());
-			ui.on(check, EventKind::Click, move |dt: &mut Devtools, _| {
+			ui.on(check, EventKind::Click, move |dt: &mut Front, _| {
 				dt.send(Request::Elements(R::LayoutOverlay(node, on)));
 			});
 			let link = span(ui, row, "dt-link", &c.label);
@@ -1122,7 +1122,7 @@ fn render_layout(dt: &mut Devtools) {
 }
 
 /// Renders the Event Listeners pane.
-fn render_listeners(dt: &mut Devtools) {
+fn render_listeners(dt: &mut Front) {
 	let ls = dt.model().elements.listeners.clone();
 	let has_selection = dt.model().selected.is_some();
 	let pane = dt.panels.elements.listeners;
@@ -1140,7 +1140,7 @@ fn render_listeners(dt: &mut Devtools) {
 	ui.append_text(check, "Ancestors");
 	ui.append(bar, check);
 	let on = !ls.ancestors;
-	ui.on(check, EventKind::Click, move |dt: &mut Devtools, _| {
+	ui.on(check, EventKind::Click, move |dt: &mut Front, _| {
 		dt.send(Request::Elements(R::ListenerAncestors(on)));
 	});
 	if !has_selection {
@@ -1173,10 +1173,10 @@ fn render_listeners(dt: &mut Devtools) {
 			let label = format!("Remove {} listeners from {}", g.name, l.label);
 			ui.set_attr(b, "title", label.clone());
 			ui.set_attr(b, "aria-label", label);
-			Component::<Devtools>::mount(Icon::Trash, ui, b);
+			Component::<Front>::mount(Icon::Trash, ui, b);
 			ui.append(row, b);
 			let (node, kind) = (l.node, g.kind);
-			ui.on(b, EventKind::Click, move |dt: &mut Devtools, _| {
+			ui.on(b, EventKind::Click, move |dt: &mut Front, _| {
 				dt.send(Request::Elements(R::RemoveListeners(node, kind)));
 			});
 		}
@@ -1184,7 +1184,7 @@ fn render_listeners(dt: &mut Devtools) {
 }
 
 /// Renders the Properties pane.
-fn render_properties(dt: &mut Devtools) {
+fn render_properties(dt: &mut Front) {
 	let sections = dt.model().elements.properties.clone();
 	let pane = dt.panels.elements.properties;
 	let ui = &mut dt.ui;

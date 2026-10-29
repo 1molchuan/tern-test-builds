@@ -14,16 +14,21 @@
 //! action. `css` ([`Control::Css`]) injects or replaces a stylesheet from a
 //! file on disk, or reloads every sheet whose file changed, so a running app
 //! (or a headless session) can be restyled and shot without a rebuild.
-//! `webcall` ([`Control::WebCall`]) drives an element's page and
-//! `webreports` ([`Control::WebReports`]) shows what driven pages reported.
 //! `trace` ([`Control::Trace`]) records a profile of the process
 //! ([`stencil_trace::profile`]) between `trace start` and `trace stop`.
 //!
 //! `ctl` ([`ctl`], [`ctl_file`]) sends lines over a [`Channel`]: an
-//! endpoint's connection ([`connect`]), or the route an app takes without
-//! `--control` ([`App::ctl_channel`](crate::App::ctl_channel)). It anchors the
+//! endpoint's connection ([`connect`]), or without `--control` the route of
+//! one of the app's control sources ([`Source`],
+//! [`App::CONTROL_SOURCES`](crate::App::CONTROL_SOURCES)). It anchors the
 //! paths a `css` line names to its own working directory first, so a command
 //! means what it says where it was typed, wherever the app runs.
+//!
+//! A control source is a way lines reach a window besides its endpoint
+//! (Tern's `tern ctl` in one of its panes, relayed by its daemon to the
+//! window showing the pane): `ctl` sends along its [`Source::route`], and
+//! the window's document hands the receiving end to its window as it
+//! attaches ([`add_source`]).
 
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -270,6 +275,32 @@ pub struct Request {
 	pub reply: flume::Sender<String>,
 }
 
+/// A way control lines reach an app's windows besides their endpoint
+/// (Tern's `tern ctl` in one of its panes, relayed by its daemon to the
+/// window showing the pane), declared by the app
+/// ([`App::CONTROL_SOURCES`](crate::App::CONTROL_SOURCES)).
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+	/// What logs call it (`pane`); the name its windows add its lines
+	/// under ([`add_source`]).
+	pub name:  &'static str,
+	/// Where a bare `<app> ctl` sends lines along it: `None` where it does
+	/// not apply (outside a pane), else the connected channel or why it
+	/// could not connect.
+	pub route: fn() -> Option<io::Result<Box<dyn Channel>>>,
+}
+
+/// Hands the lines `requests` brings to the window attaching now, from a
+/// [`Doc::attached`](crate::Doc::attached) hook (Tern's relayed `tern ctl`
+/// lines): the window runs each as an endpoint client's line, on itself
+/// whatever `target` names, and sends the reply on the request's channel.
+/// It takes the lines when it wakes, so the sender wakes the window after
+/// each one (the document's [`Doc::waker`](crate::Doc::waker)); the source
+/// ends once the sender is dropped.
+pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
+	crate::live::add_source(name, requests);
+}
+
 /// Forwards one client's lines, writing each reply before reading on.
 fn client(conn: Conn, tx: &flume::Sender<Request>, wake: &Wake) {
 	let read = match conn.try_clone() {
@@ -334,9 +365,9 @@ fn is_ok(reply: &str) -> bool {
 
 /// Where `ctl` sends command lines, one reply line back for each.
 ///
-/// An [`Endpoint`]'s connection ([`connect`]), or the route an app takes
-/// without `--control` ([`App::ctl_channel`](crate::App::ctl_channel)).
-/// Displays as what it reaches, for error messages.
+/// An [`Endpoint`]'s connection ([`connect`]), or without `--control` a
+/// control source's route ([`Source::route`]). Displays as what it
+/// reaches, for error messages.
 pub trait Channel: fmt::Display {
 	/// Sends `line`, one command, and waits for its reply line.
 	///
@@ -487,7 +518,7 @@ pub enum TraceCmd {
 	/// The file the recording profile writes to, if one records.
 	Status,
 	/// Starts a profile of what the directives allow
-	/// ([`stencil_trace::profile::DEFAULT`] without any).
+	/// (the app's default, [`stencil_trace::profile::start`], without any).
 	Start(Option<String>),
 	/// Stops the profile and finishes its file.
 	Stop,
@@ -510,8 +541,9 @@ pub enum Control {
 	/// `cursor` (the CSS keyword the host is asked to show, or
 	/// `rotate(<degrees>deg)` for a turned rotate cursor), what keeps
 	/// frames coming, the drag out of the window in progress (`drag`,
-	/// [`drag_json`]) and the web views (`webviews`,
-	/// [`webviews_json`](crate::dump::webviews_json)).
+	/// [`drag_json`]) and what the extensions add
+	/// ([`Extension::stats`](crate::Extension::stats): `stencil-webview`'s
+	/// `webviews`).
 	Stats,
 	/// `layers`: the last frame's compositing layers.
 	Layers,
@@ -525,15 +557,6 @@ pub enum Control {
 	/// `sublabel`; submenus with nested `items`; `{"role":…}`,
 	/// `{"separator":true}`, `{"header":…}`).
 	Menus,
-	/// `system`: the document's system integration
-	/// ([`Doc::system`](crate::Doc::system)): pending `dialogs` (id, kind and
-	/// spec), posted `notifications`, `badge`, `progress`, `title`, `edited`,
-	/// `represented`, `recent` documents, global `shortcuts`, `sleep`,
-	/// `secure_input` (keystrokes hidden from other processes: the window is
-	/// focused and the app or a focused password field asks), the `accent`
-	/// and `displays` snapshots, and a `log` of the latest one-shot
-	/// requests (dialogs, shell calls, notifications, clipboard writes, …).
-	System,
 	/// `css [reload [DIR]|NAME [PATH]]`: restyles a running app without
 	/// rebuilding. `reload` reads every sheet's file again (a compiled
 	/// sheet's source in the workspace, found from `DIR` or a parent, by
@@ -556,23 +579,6 @@ pub enum Control {
 	Resize(f32, f32),
 	/// `quit`: stop the server or close the app.
 	Quit,
-	/// `webcall SELECTOR JSON`: runs a web call (the JSON form of
-	/// [`crate::webcall`]) on the page of the first element matching
-	/// `SELECTOR` that embeds one, replying with its answer
-	/// ([`answer_json`](crate::webcall::answer_json)) once it arrives. The
-	/// answer goes to the control channel only, never to the document. A
-	/// headless session shows no pages and fails it.
-	WebCall {
-		/// The element.
-		selector: String,
-		/// The call.
-		call:     crate::webcall::WebCall,
-	},
-	/// `webreports SELECTOR`: what the page of the first element matching
-	/// `SELECTOR` that embeds one reported lately while driven, oldest first
-	/// ([`page_json`](crate::webcall::page_json); the window keeps the last
-	/// few hundred of its pages' reports).
-	WebReports(String),
 }
 
 impl Control {
@@ -608,7 +614,6 @@ impl Control {
 			"layers" => bare(Self::Layers),
 			"a11y" if rest.is_empty() => Ok(Self::A11y),
 			"menus" => bare(Self::Menus),
-			"system" => bare(Self::System),
 			// The path is the rest of the line: it may hold spaces.
 			"css" => Ok(Self::Css(
 				match rest
@@ -623,19 +628,6 @@ impl Control {
 				},
 			)),
 			"quit" => bare(Self::Quit),
-			"webcall" => match rest.find('{') {
-				Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Value>(&rest[at..])
-					.map_err(|e| format!("webcall: bad JSON: {e}"))
-					.and_then(|call| {
-						crate::webcall::parse_call(&call).map_err(|e| format!("webcall: {e}"))
-					})
-					.map(|call| Self::WebCall { selector: rest[..at].trim().to_owned(), call }),
-				_ => Err("webcall: expected SELECTOR JSON".to_owned()),
-			},
-			"webreports" => match selector() {
-				Some(selector) => Ok(Self::WebReports(selector)),
-				None => Err("webreports: expected SELECTOR".to_owned()),
-			},
 			"perf" => match rest {
 				"" => Ok(Self::Perf(PerfCmd::Summary)),
 				"on" => Ok(Self::Perf(PerfCmd::On)),
@@ -852,7 +844,7 @@ pub fn animating_json(doc: &stencil_ui::Document, next_timer: Option<f64>, now: 
 		.collect();
 	json!({
 		"elements": running,
-		"caret": doc.input.caret.is_some(),
+		"caret": doc.input().caret().is_some(),
 		"nextTimer": next_timer.map(|t| t - now),
 	})
 }
@@ -928,13 +920,13 @@ pub fn gpu_json(
 /// scenario's `drag-end` ends it.
 pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	use stencil_ui::input::DropOp;
-	let Some(out) = doc.input.drag_out() else {
+	let Some(out) = doc.input().drag_out() else {
 		return Value::Null;
 	};
 	let allowed: Vec<&str> = [DropOp::Copy, DropOp::Move, DropOp::Link]
 		.into_iter()
 		.filter(|&op| out.allowed.contains(op))
-		.map(|op| scenario::drop_op_name(crate::convert::host_drop_op(op)))
+		.map(scenario::drop_op_name)
 		.collect();
 	let source = doc
 		.contains(out.source)
@@ -1108,18 +1100,6 @@ mod tests {
 		assert_eq!(Control::parse("click .x"), None);
 		// Bare `a11y` inspects; with arguments it is the scenario command.
 		assert_eq!(Control::parse(" a11y "), Some(Ok(Control::A11y)));
-		assert_eq!(
-			Control::parse(r#"webcall .page iframe {"op":"agent","value":"x"}"#),
-			Some(Ok(Control::WebCall {
-				selector: ".page iframe".to_owned(),
-				call:     crate::webcall::WebCall::Agent(Some("x".to_owned())),
-			}))
-		);
-		assert!(
-			matches!(Control::parse(r#"webcall {"op":"pdf"}"#), Some(Err(_))),
-			"a selector is needed"
-		);
-		assert!(matches!(Control::parse(r#"webcall .p {"op":"fly"}"#), Some(Err(_))));
 		assert_eq!(Control::parse("a11y click .x"), None);
 	}
 

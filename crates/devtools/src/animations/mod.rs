@@ -13,8 +13,8 @@
 //!
 //! Requests pause or play everything, a group, scrub a group (which pauses
 //! it), replay it, and slow the inspected timeline to 25% or 10%
-//! ([`crate::Target::clock`]). [`detach`] puts the speed back and resumes
-//! what the agent paused.
+//! ([`Driver::timeline`](stencil_window::Driver::timeline)). [`detach`]
+//! puts the speed back and resumes what the agent paused.
 
 pub mod view;
 
@@ -24,8 +24,9 @@ use stencil_ui::{
 	anim::{AnimControl, AnimId, AnimInfo, AnimKind, AnimPlayState, Direction, Fill},
 	css::TimingFunction,
 };
+use stencil_window::Timeline;
 
-use crate::{agent::Cx, link::DrawerTab, node, target::Clock};
+use crate::{agent::Cx, link::DrawerTab, node};
 
 /// An effect starting at most this many ms after the previous one joins
 /// its group.
@@ -412,7 +413,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 			doc.anim_control_all(&controls);
 		},
 		Request::Speed(speed) => {
-			cx.target.clock(Clock::Run { rate: speed.rate() });
+			cx.target.timeline(Timeline::Run { rate: speed.rate() });
 			model.speed = speed;
 			state.speed = speed;
 		},
@@ -495,7 +496,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	}
 	// Effects starting or ending republish at once, times at most every
 	// LIVE_MS.
-	let anim = &cx.doc().anim;
+	let anim = cx.doc().anim();
 	let shape = (anim.issued(), anim.running().len());
 	let reshaped = std::mem::replace(&mut state.shape, shape) != shape;
 	let forced = std::mem::take(&mut state.dirty) || reshaped;
@@ -617,7 +618,7 @@ fn record(state: &mut State, doc: &Document, model: &mut Model, info: &AnimInfo,
 /// transitions are no longer kept.
 pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 	if state.speed != Speed::Normal {
-		cx.target.clock(Clock::Run { rate: 1.0 });
+		cx.target.timeline(Timeline::Run { rate: 1.0 });
 	}
 	let doc = cx.doc();
 	let mut controls = Vec::new();
@@ -656,7 +657,9 @@ mod tests {
 	use stencil_ui::{NodeId, Tag};
 
 	use super::{Play, Request as Anim, Speed};
-	use crate::{Clock, DrawerTab, Request, Target, testing::Pair};
+	use stencil_window::{Driver as _, Timeline};
+
+	use crate::{DrawerTab, Request, testing::Pair};
 
 	const SHEET: &str = ".a{opacity:0;transition:opacity 200ms linear}.a.on{opacity:1}
 		@keyframes spin{to{transform:rotate(1turn)}}.k.on{animation:spin 400ms ease-out 2}";
@@ -685,7 +688,7 @@ mod tests {
 	fn opacity(p: &mut Pair, node: NodeId) -> f32 {
 		let doc = p.target.document();
 		doc.node(node)
-			.style
+			.style()
 			.computed
 			.number(stencil_ui::css::Property::Opacity)
 			.unwrap()
@@ -780,14 +783,14 @@ mod tests {
 		p.send(Request::Animations(Anim::PauseAll(true)));
 		p.send(Request::Animations(Anim::Speed(Speed::Tenth)));
 		p.settle();
-		assert_eq!(p.target.clock, Some(Clock::Run { rate: 0.1 }));
+		assert_eq!(p.target.clock, Some(Timeline::Run { rate: 0.1 }));
 		p.target.document().add_class(nodes[0], "on");
 		p.settle();
 		p.settle();
 		assert_eq!(p.front.model().animations.groups[0].effects[0].play, Play::Paused);
 
 		p.inspector.detach(&mut p.target);
-		assert_eq!(p.target.clock, Some(Clock::Run { rate: 1.0 }));
+		assert_eq!(p.target.clock, Some(Timeline::Run { rate: 1.0 }));
 		let doc = p.target.document();
 		let list = doc.animations();
 		assert_eq!(list[0].state, stencil_ui::anim::AnimPlayState::Running);

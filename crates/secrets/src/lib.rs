@@ -21,13 +21,24 @@
 //! - a headless session (`shot`, `serve`, tests): a fresh in-memory store per
 //!   boot that never touches the system.
 //!
-//! The `system` control command lists the account names (never values) of
-//! the latter two under `secrets`.
+//! The app picks the store for its driver with [`boot`] first thing in its
+//! own `boot`, and registers the [`Accounts`] extension
+//! (`#[app(extensions = [..., stencil_secrets::Accounts])]`), whose
+//! `secrets` command word lists the account names (never values) of the
+//! latter two (`null` for the system's).
 //!
 //! Take the handle on the UI thread (in `boot` or a handler) and clone it
 //! into workers: a headless session's store belongs to the session's thread,
 //! and [`secrets`] called elsewhere gets the process's store (a window's,
 //! else an in-memory one).
+//!
+//! ```ignore
+//! pub fn boot(args: &[String], mode: Mode) -> Result<Notes, String> {
+//! 	stencil_secrets::boot(mode);
+//! 	let secrets = stencil_secrets::secrets();
+//! 	…
+//! }
+//! ```
 
 use std::cell::RefCell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,6 +56,12 @@ use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_encoding::hex;
 use stencil_platform::HostError;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_window::Mode;
+
+mod extension;
+
+pub use extension::Accounts;
 
 /// Marks what an unprotected store's [`Secrets::encrypt`] produced.
 #[cfg(not(target_arch = "wasm32"))]
@@ -234,7 +251,7 @@ impl Secrets {
 		}
 	}
 
-	/// The `system` control command's `secrets`: the account names of a
+	/// The `secrets` command word's answer: the account names of a
 	/// development or in-memory store, `null` for a window's.
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) fn json(&self) -> Value {
@@ -316,11 +333,11 @@ impl Files {
 		let dir = &self.0;
 		let path = dir.join(name);
 		let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-		stencil_platform::fs::private_dirs()
+		stencil_sys::fs::private_dirs()
 			.recursive(true)
 			.create(dir)
 			.map_err(|e| file_failure(dir, &e))?;
-		let mut file = stencil_platform::fs::private_files()
+		let mut file = stencil_sys::fs::private_files()
 			.write(true)
 			.create(true)
 			.truncate(true)
@@ -477,6 +494,18 @@ pub fn secrets() -> Secrets {
 	})
 }
 
+/// Picks the store [`secrets`] hands out for a boot in `mode`: a window's
+/// ([`use_window_store`]), or a fresh in-memory one for the headless
+/// session on this thread. Call it first thing in the app's `boot`, on the
+/// thread that boots (the web has only the system's store).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn boot(mode: Mode) {
+	match mode {
+		Mode::Window => use_window_store(),
+		Mode::Headless => headless(),
+	}
+}
+
 /// Switches the process's secret store to window mode.
 ///
 /// The process's store becomes the system's backed by files
@@ -484,12 +513,13 @@ pub fn secrets() -> Secrets {
 /// this build after a rebuild
 /// ([`stencil_platform::secrets::stable_identity`]), the development files
 /// there alone. Without a home directory: the system's alone, or memory.
-/// Called by the command line before the app boots.
+/// [`boot`] calls it for a window; a process without one (a daemon) calls it
+/// to share the window's store.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn use_window_store() {
 	WINDOW.get_or_init(|| {
 		let state =
-			stencil_platform::user::Env::current().state_dir(&stencil_platform::app_identity().name);
+			stencil_sys::user::Env::current().state_dir(&stencil_platform::app_identity().name);
 		match (stencil_platform::secrets::stable_identity(), state) {
 			(true, Some(dir)) => Secrets(Store::Fallback(Files(dir.join("secrets").into()))),
 			(true, None) => Secrets::platform(),
@@ -499,13 +529,10 @@ pub fn use_window_store() {
 	});
 }
 
-/// A headless boot: a fresh in-memory store for this thread's session,
-/// returned for inspection.
+/// A headless boot: a fresh in-memory store for this thread's session.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn headless() -> Secrets {
-	let store = Secrets::memory();
-	SESSION.set(Some(store.clone()));
-	store
+fn headless() {
+	SESSION.set(Some(Secrets::memory()));
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

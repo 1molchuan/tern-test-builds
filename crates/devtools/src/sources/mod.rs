@@ -33,12 +33,12 @@ pub enum Group {
 	/// The app's own sheets.
 	App,
 	/// The devtools' own sheet in the inspected document (`inspector.css`).
-	Devtools,
+	Front,
 }
 
 impl Group {
 	/// Every group, in navigator order.
-	pub const ALL: &[Self] = &[Self::UserAgent, Self::Kit, Self::App, Self::Devtools];
+	pub const ALL: &[Self] = &[Self::UserAgent, Self::Kit, Self::App, Self::Front];
 
 	/// The navigator's label.
 	pub const fn label(self) -> &'static str {
@@ -46,7 +46,7 @@ impl Group {
 			Self::UserAgent => "user agent",
 			Self::Kit => "Kit",
 			Self::App => "App",
-			Self::Devtools => "DevTools",
+			Self::Front => "DevTools",
 		}
 	}
 
@@ -55,7 +55,7 @@ impl Group {
 		if user_agent {
 			Self::UserAgent
 		} else if name == "inspector.css" {
-			Self::Devtools
+			Self::Front
 		} else if stencil_kit::SHEETS.iter().any(|kit| kit.name == name) {
 			Self::Kit
 		} else {

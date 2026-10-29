@@ -7,10 +7,10 @@ use std::{
 	time::Duration,
 };
 
-use stencil_platform::{Agent, AppIcon, AppIdentity, Associations, WindowOptions};
+use stencil_platform::{AppIcon, AppIdentity, BundleConfig, WebViewPolicy, WindowOptions};
 use stencil_ui::gfx::GpuChoice;
 
-use crate::{Doc, Help, Pane, scenario::World};
+use crate::{Doc, Extensions, Help, Pane, scenario::World};
 
 /// Resolves the app crate directory used by named scenarios and fixtures.
 ///
@@ -162,11 +162,11 @@ pub trait App: Doc + Sized {
 	/// Binary name: usage, error prefix, default socket
 	/// (`/tmp/<NAME>.sock`) and shot directory (`target/shots/<NAME>`).
 	const NAME: &'static str;
-	/// Reverse-DNS app id (`so.stencil.example`; see [`App::identity`]):
+	/// Reverse-DNS app id (`com.example.app`; see [`App::identity`]):
 	/// generated bundles, the Windows `AppUserModelID` and registry keys,
-	/// the keychain service of [`Secrets`](crate::Secrets), the
-	/// single-instance lock. `None`: `so.stencil.<NAME>`.
-	const ID: Option<&'static str> = None;
+	/// the keychain service of `stencil-secrets`' store, the
+	/// single-instance lock, the Linux desktop entries and window class.
+	const ID: &'static str;
 	/// The name shown to people (`Example`): bundle and registry names.
 	const DISPLAY_NAME: &'static str = Self::NAME;
 	/// The app icon (`#[app(icon = "…")]`): packaged by `<app> bundle`, the
@@ -174,26 +174,31 @@ pub trait App: Doc + Sized {
 	/// file-type icon, the Linux window and desktop-entry icon. `None`: the
 	/// system's generic one.
 	const ICON: Option<&'static AppIcon> = None;
-	/// Privacy usage descriptions (`#[app(usage =
-	/// [("NSMicrophoneUsageDescription", "…")])]`): `(Info.plist key, reason)`
-	/// pairs `<app> bundle` writes so macOS can prompt for the resource on
-	/// behalf of the app and its child processes. None by default.
-	const USAGE: &'static [(&'static str, &'static str)] = &[];
-	/// Helpers the system runs for the app from its bundle (`#[app(agents =
-	/// [DAEMON])]`): `<app> bundle` writes their macOS launch agents, and
-	/// [`stencil_platform::start_agent`] starts one. None by default.
-	const AGENTS: &'static [Agent] = &[];
-	/// The URL schemes and file types the app handles: registered by
-	/// `<app> register` and
-	/// [`System::register_associations`](crate::System::register_associations),
-	/// packaged by `<app> bundle`; opening one reaches the app as
-	/// [`SystemEvent::OpenUrl`](crate::SystemEvent::OpenUrl) /
-	/// [`SystemEvent::OpenFiles`](crate::SystemEvent::OpenFiles). None by
-	/// default.
-	const ASSOCIATIONS: fn() -> Associations = Associations::default;
+	/// The app's packaging metadata (`#[app(bundle = BUNDLE)]`): privacy
+	/// usage descriptions and launch agents `<app> bundle` writes
+	/// ([`stencil_platform::start_agent`] starts an agent), the URL schemes
+	/// and file types `<app> register` and
+	/// `stencil-system`'s `System::register_associations` register (opening
+	/// one reaches the app as its `SystemEvent::OpenUrl` / `OpenFiles`), its
+	/// `Info.plist` policy and its Linux desktop entry.
+	/// [`BundleConfig::DEFAULT`] by default.
+	const BUNDLE: BundleConfig = BundleConfig::DEFAULT;
+	/// What the app's web views let their pages do (`#[app(web_views =
+	/// POLICY)]`), set before anything else
+	/// ([`stencil_platform::set_webview_policy`]).
+	/// [`WebViewPolicy::DEFAULT`] by default.
+	const WEB_VIEWS: WebViewPolicy = WebViewPolicy::DEFAULT;
 	/// What `<app> help` says about the app's own commands and environment;
-	/// the runtime adds its own, and `help dev` the [`App::World`] forms.
+	/// the runtime adds its own, and `help dev` every command set's forms
+	/// ([`Commands::of`](crate::commands::Commands::of)).
 	const HELP: Help = Help::NONE;
+	/// The ways control lines reach the app's windows besides their
+	/// endpoint (`#[app(control_sources = [SOURCE])]`; Tern's `tern ctl` in
+	/// one of its panes): a bare `<app> ctl` sends along the first whose
+	/// route applies, else to the `serve` socket
+	/// ([`Endpoint::socket`](crate::control::Endpoint::socket)). None by
+	/// default.
+	const CONTROL_SOURCES: &'static [crate::control::Source] = &[];
 	/// App flags that take a value (`--repo DIR`), passed to [`App::boot`]
 	/// with it.
 	const VALUE_FLAGS: &'static [&'static str] = &[];
@@ -210,13 +215,15 @@ pub trait App: Doc + Sized {
 	/// app id before booting ([`stencil_platform::single_instance`]), and a
 	/// launch while another instance runs hands its arguments and working
 	/// directory to that one (arriving as
-	/// [`SystemEvent::SecondInstance`](crate::SystemEvent::SecondInstance),
+	/// `stencil-system`'s `SystemEvent::SecondInstance`,
 	/// its open requests as `OpenUrl` / `OpenFiles`) and exits 0. `shot`,
 	/// `serve` and `ctl` never claim it. `false`: every launch opens its own
 	/// window.
 	const SINGLE_INSTANCE: bool = false;
 
-	/// The app's world commands.
+	/// The app's world commands: its own words, which no other command set
+	/// may claim ([`crate::commands`]); `#[app]` without `world` gives
+	/// [`NoWorld`](crate::scenario::NoWorld).
 	type World: World<App = Self>;
 
 	/// The main window.
@@ -228,34 +235,15 @@ pub trait App: Doc + Sized {
 	/// Bad arguments or unavailable resources; printed with the usage.
 	fn boot(args: &[String], mode: Mode) -> Result<Self, String>;
 
-	/// The app's identity: [`App::ID`] (else `so.stencil.<NAME>` with
-	/// characters other than ASCII letters, digits and `-` as `-`) and
-	/// [`App::DISPLAY_NAME`], [`App::ICON`], [`App::USAGE`] and [`App::AGENTS`].
-	/// The command line sets it ([`stencil_platform::set_app_identity`])
-	/// before anything else.
+	/// The app's identity: [`App::ID`], [`App::DISPLAY_NAME`], [`App::ICON`]
+	/// and [`App::BUNDLE`]. The command line sets it
+	/// ([`stencil_platform::set_app_identity`]) before anything else.
 	fn identity() -> AppIdentity {
-		let id = Self::ID.map_or_else(
-			|| {
-				let name: String = Self::NAME
-					.chars()
-					.map(|ch| {
-						if ch.is_ascii_alphanumeric() || ch == '-' {
-							ch
-						} else {
-							'-'
-						}
-					})
-					.collect();
-				format!("so.stencil.{name}")
-			},
-			str::to_owned,
-		);
 		AppIdentity {
-			id,
-			name: Self::DISPLAY_NAME.to_owned(),
-			icon: Self::ICON,
-			usage: Self::USAGE,
-			agents: Self::AGENTS,
+			id:     Self::ID.to_owned(),
+			name:   Self::DISPLAY_NAME.to_owned(),
+			icon:   Self::ICON,
+			bundle: Self::BUNDLE,
 		}
 	}
 
@@ -281,22 +269,29 @@ pub trait App: Doc + Sized {
 		GpuChoice::default()
 	}
 
+	/// The app's diagnostics identity (`#[app(trace = …)]`) on top of the
+	/// [`TraceConfig`](crate::TraceConfig) [`cli::run`](crate::cli::run)
+	/// starts from ([`App::DISPLAY_NAME`] names the log directory, the
+	/// command the role): its own log targets, the variables' prefix, its log
+	/// directory and its profiles' default directives. Unchanged by default:
+	/// the framework's `stencil` targets and `STENCIL_*` variables.
+	fn trace(config: crate::TraceConfig<'_>) -> crate::TraceConfig<'_> {
+		config
+	}
+
 	/// Rewrites the command line (without the program name) before parsing:
 	/// legacy spellings such as Reel's `SHOT_DIR`.
 	fn argv(args: Vec<String>) -> Vec<String> {
 		args
 	}
 
-	/// Where `<app> ctl` sends commands without `--control`
-	/// (`#[app(ctl_channel = …)]`): `None` for the `serve` socket
-	/// ([`Endpoint::socket`]), else the connected channel or why it could
-	/// not connect. Tern's, in one of its panes, reaches the window showing
-	/// that pane.
-	///
-	/// [`Endpoint::socket`]: crate::control::Endpoint::socket
-	#[cfg(not(target_arch = "wasm32"))]
-	fn ctl_channel() -> Option<std::io::Result<Box<dyn crate::control::Channel>>> {
-		None
+	/// The app's runtime extensions (`#[app(extensions = [...])]`), fresh
+	/// for a document of type `D`: every driver builds them for each
+	/// document it shows (the main window, [`open`](crate::open)ed ones,
+	/// headless documents). None by default: no tooltip overlay, no drawn
+	/// context menus, no devtools.
+	fn extensions<D: Doc>() -> Extensions<D> {
+		Extensions::default()
 	}
 
 	/// Documents headless sessions run next to this one.

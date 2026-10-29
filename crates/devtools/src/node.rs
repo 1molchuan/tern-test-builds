@@ -37,7 +37,8 @@ pub fn describe(doc: &Document, node: NodeId) -> String {
 	out
 }
 
-/// `::before`, `::after`, … as CSS spells the pseudo-element.
+/// `::before`, `::after`, … as CSS spells the pseudo-element (a custom
+/// highlight without its name; its `Display` spells that too).
 pub const fn pseudo_name(pseudo: PseudoElement) -> &'static str {
 	match pseudo {
 		PseudoElement::Before => "::before",
@@ -46,5 +47,7 @@ pub const fn pseudo_name(pseudo: PseudoElement) -> &'static str {
 		PseudoElement::Selection => "::selection",
 		PseudoElement::Marker => "::marker",
 		PseudoElement::WebkitScrollbar => "::-webkit-scrollbar",
+		PseudoElement::SpellingError => "::spelling-error",
+		PseudoElement::Highlight(_) => "::highlight()",
 	}
 }

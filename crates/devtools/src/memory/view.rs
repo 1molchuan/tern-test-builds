@@ -3,6 +3,7 @@
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
 
+use stencil_icons::Icon;
 use stencil_ui::{EventKind, NodeId, Tag, Ui, ui};
 
 use super::{GpuSnapshot, Request, Snapshot};
@@ -12,7 +13,7 @@ use crate::{
 		count,
 		view::{bytes, el, set_hidden, text},
 	},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// A per-tag table column.
@@ -143,15 +144,15 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Memory);
 		let r = ui!(ui, host =>
 			<div class="dt-memory">
 				<div class="dt-toolbar mem-bar" role="toolbar" aria-label="Memory">
 					<button class="dt-tool" title="Take snapshot  ⌘S" aria-label="Take snapshot"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Snapshot))}><i:database/></button>
+						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}><i:database/></button>
 					<button class="dt-tool" title="Clear snapshots" aria-label="Clear snapshots"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Clear))}><i:trash/></button>
+						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Clear))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=status class="mem-status" role="status"/>
 				</div>
@@ -160,7 +161,7 @@ impl Panel {
 						<p class="mem-empty-t">"No snapshot yet"</p>
 						<p class="mem-empty-d">"A snapshot counts the document's nodes, listeners, images and stylesheets, finds detached subtrees still held in memory, and breaks down what the renderer holds on the GPU."</p>
 						<button class="mem-take" title="Take snapshot  ⌘S"
-							on:click={|dt: &mut Devtools, _| dt.send(Top::Memory(Request::Snapshot))}>"Take snapshot"</button>
+							on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}>"Take snapshot"</button>
 					</div>
 				</div>
 				<div ref=body class="mem-body" hidden="true">
@@ -192,7 +193,7 @@ impl Panel {
 				</div>
 			</div>
 		);
-		ui.on(r.root, EventKind::KeyDown, |dt: &mut Devtools, ev| {
+		ui.on(r.root, EventKind::KeyDown, |dt: &mut Front, ev| {
 			let cmd = if cfg!(target_os = "macos") {
 				ev.mods.meta
 			} else {
@@ -207,7 +208,7 @@ impl Panel {
 		let cards = card_row(ui, r.cards, totals(&Snapshot::default()).map(|(label, ..)| label));
 		let gpu_cards =
 			card_row(ui, r.gpu_cards, gpu_totals(&GpuSnapshot::default()).map(|(label, ..)| label));
-		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Devtools, _| {
+		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Front, _| {
 			dt.send(Top::Highlight(None));
 		});
 		let heads = Col::ALL
@@ -219,7 +220,7 @@ impl Panel {
 				ui.set_attr(head, "title", format!("Sort by {}", col.name().to_lowercase()));
 				ui.set_attr(head, "data-col", col.label());
 				ui.append_text(head, col.label());
-				ui.on(head, EventKind::Click, move |dt: &mut Devtools, _| sort_by(dt, col));
+				ui.on(head, EventKind::Click, move |dt: &mut Front, _| sort_by(dt, col));
 				head
 			})
 			.collect();
@@ -249,7 +250,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Memory {
 			return;
 		}
@@ -258,7 +259,7 @@ impl Panel {
 			return;
 		}
 		dt.panels.memory.seen = version;
-		let Devtools { ui, panels, link, .. } = dt;
+		let Front { ui, panels, link, .. } = dt;
 		let link = link.borrow();
 		let model = &link.model.memory;
 		panels
@@ -267,7 +268,7 @@ impl Panel {
 	}
 
 	/// Shows `now` compared with `before`.
-	fn show(&mut self, ui: &mut Ui<Devtools>, now: Option<&Snapshot>, before: Option<&Snapshot>) {
+	fn show(&mut self, ui: &mut Ui<Front>, now: Option<&Snapshot>, before: Option<&Snapshot>) {
 		set_hidden(ui, self.empty, now.is_some());
 		set_hidden(ui, self.body, now.is_none());
 		let Some(now) = now else {
@@ -289,7 +290,7 @@ impl Panel {
 	/// The GPU memory section: `now` compared with `before`.
 	fn gpu(
 		&mut self,
-		ui: &mut Ui<Devtools>,
+		ui: &mut Ui<Front>,
 		now: Option<&GpuSnapshot>,
 		before: Option<&GpuSnapshot>,
 	) {
@@ -312,7 +313,7 @@ impl Panel {
 	}
 
 	/// Bytes by kind, most first.
-	fn kinds(&mut self, ui: &mut Ui<Devtools>, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
+	fn kinds(&mut self, ui: &mut Ui<Front>, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
 		let was = before.map(GpuSnapshot::kinds);
 		let mut rows: Vec<(&str, u64, Option<i128>)> = now
 			.kinds()
@@ -362,7 +363,7 @@ impl Panel {
 
 	/// The fragment canvases holding the most: each one's element, size,
 	/// whether it shows, and what it holds.
-	fn canvases(&mut self, ui: &mut Ui<Devtools>, now: &GpuSnapshot) {
+	fn canvases(&mut self, ui: &mut Ui<Front>, now: &GpuSnapshot) {
 		let groups = now.shown.count + now.hidden.count;
 		ui.set_text(
 			self.canvas_head,
@@ -378,11 +379,11 @@ impl Panel {
 				el(ui, row, Tag::Span, "mem-rt"),
 				el(ui, row, Tag::Span, "mem-rs"),
 			];
-			ui.on(row, EventKind::PointerEnter, move |dt: &mut Devtools, _| {
+			ui.on(row, EventKind::PointerEnter, move |dt: &mut Front, _| {
 				let node = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node);
 				dt.send(Top::Highlight(node.map(Highlight::Node)));
 			});
-			ui.on(row, EventKind::Click, move |dt: &mut Devtools, _| {
+			ui.on(row, EventKind::Click, move |dt: &mut Front, _| {
 				if let Some(node) = dt.panels.memory.canvas_rows.get(i).and_then(|r| r.node) {
 					dt.reveal_node(node);
 				}
@@ -434,7 +435,7 @@ impl Panel {
 	}
 
 	/// The per-tag table, sorted.
-	fn tags(&mut self, ui: &mut Ui<Devtools>, now: &Snapshot, before: Option<&Snapshot>) {
+	fn tags(&mut self, ui: &mut Ui<Front>, now: &Snapshot, before: Option<&Snapshot>) {
 		let delta = |tag: &str| {
 			before.map(|b| {
 				let n = i128::try_from(now.tag(tag)).unwrap_or(0);
@@ -515,7 +516,7 @@ impl Panel {
 	}
 
 	/// The detached subtrees' list.
-	fn roots(&mut self, ui: &mut Ui<Devtools>, now: &Snapshot) {
+	fn roots(&mut self, ui: &mut Ui<Front>, now: &Snapshot) {
 		let head = if now.root_count > now.roots.len() {
 			format!(
 				"Detached subtrees · {} (largest {} shown)",
@@ -566,7 +567,7 @@ impl Panel {
 }
 
 /// Sorts the per-tag table by `col` (again: flips the direction).
-fn sort_by(dt: &mut Devtools, col: Col) {
+fn sort_by(dt: &mut Front, col: Col) {
 	let p = &mut dt.panels.memory;
 	p.sort = if p.sort.0 == col {
 		(col, !p.sort.1)
@@ -579,7 +580,7 @@ fn sort_by(dt: &mut Devtools, col: Col) {
 
 /// A summary card per label in `labels`, appended to `parent`.
 fn card_row<const N: usize>(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	parent: NodeId,
 	labels: [&'static str; N],
 ) -> Vec<Card> {
@@ -598,7 +599,7 @@ fn card_row<const N: usize>(
 
 /// Shows `now`'s values in `cards`, each with its change since `before`.
 fn fill_cards<const N: usize>(
-	ui: &mut Ui<Devtools>,
+	ui: &mut Ui<Front>,
 	cards: &[Card],
 	now: &[(&'static str, u64, String); N],
 	before: Option<&[(&'static str, u64, String); N]>,

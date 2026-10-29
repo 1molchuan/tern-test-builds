@@ -3,11 +3,13 @@
 //! through the real agent and front-end.
 
 use serde_json::{Value as Json, json};
+use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
 };
+use stencil_window::{Driver, Emulation, GpuMemory, Lent, Opening, Synced, Timeline};
 
-use crate::{Clock, Devtools, GpuMemory, Inspector, Media, Request, Target};
+use crate::{Front, Inspector, Request};
 
 /// An inspected app: a bare document with handlers of its own.
 pub struct App {
@@ -21,27 +23,32 @@ impl HasUi for App {
 	}
 }
 
-/// A [`Target`] over an [`App`], recording what the agent asked of the
-/// driver.
+impl stencil_window::Doc for App {}
+
+/// A [`Driver`] over an [`App`], recording what the agent asked of it.
 pub struct Fake {
 	/// The inspected app.
 	pub app:      App,
 	/// The viewport (`[width, height, scale]`).
 	pub viewport: [f32; 3],
 	/// The media last emulated.
-	pub media:    Media,
-	/// The clock last set.
-	pub clock:    Option<Clock>,
-	/// Commands [`Target::run`] received.
+	pub media:    Emulation,
+	/// The timeline last set.
+	pub clock:    Option<Timeline>,
+	/// Commands [`Driver::run`] received.
 	pub ran:      Vec<String>,
 	/// The clipboard.
 	pub copied:   Option<String>,
-	/// What [`Target::state`] answers.
+	/// What [`Driver::state`] answers.
 	pub state:    Json,
-	/// The driver's clock ([`Target::now`]), advanced by [`Pair::settle`].
+	/// The driver's clock ([`Driver::now`]), advanced by [`Pair::settle`].
 	pub now:      f64,
-	/// What [`Target::gpu_memory`] answers (its list is not cut to size).
+	/// What [`Driver::gpu_memory`] answers (its list is not cut to size).
 	pub gpu:      Option<GpuMemory>,
+	/// The documents [`Driver::open`] opened, by name.
+	pub opened:   Vec<&'static str>,
+	/// The window title ([`Driver::title`]).
+	pub title:    String,
 }
 
 impl Default for Fake {
@@ -51,13 +58,15 @@ impl Default for Fake {
 		Self {
 			app:      App { ui },
 			viewport: [1024.0, 768.0, 1.0],
-			media:    Media::default(),
+			media:    Emulation::default(),
 			clock:    None,
 			ran:      Vec::new(),
 			copied:   None,
 			state:    json!({ "open": true }),
 			now:      0.0,
 			gpu:      None,
+			opened:   Vec::new(),
+			title:    String::from("Fake"),
 		}
 	}
 }
@@ -70,13 +79,13 @@ impl Fake {
 	}
 }
 
-impl Target for Fake {
+impl Driver for Fake {
 	fn document(&mut self) -> &mut Document {
 		&mut self.app.ui
 	}
 
 	fn title(&self) -> String {
-		String::from("Fake")
+		self.title.clone()
 	}
 
 	fn now(&self) -> f64 {
@@ -107,12 +116,18 @@ impl Target for Fake {
 		Json::Null
 	}
 
-	fn system(&mut self) -> Json {
-		Json::Null
+	fn synced(&mut self) -> Synced<'_> {
+		Synced { host: None, doc: Lent::new(&mut self.app), title: &mut self.title, clipboard: None }
 	}
 
-	fn emulate(&mut self, media: &Media) {
-		self.media = *media;
+	fn synced_all(&mut self, each: &mut dyn FnMut(Synced<'_>)) {
+		each(self.synced());
+	}
+
+	fn changed(&mut self) {}
+
+	fn emulate(&mut self, emulation: &Emulation) {
+		self.media = *emulation;
 	}
 
 	fn viewport(&self) -> [f32; 3] {
@@ -124,8 +139,8 @@ impl Target for Fake {
 		self.app.ui.set_viewport(width, height, self.viewport[2]);
 	}
 
-	fn clock(&mut self, clock: Clock) {
-		self.clock = Some(clock);
+	fn timeline(&mut self, timeline: Timeline) {
+		self.clock = Some(timeline);
 	}
 
 	fn run(&mut self, command: &str) -> Result<Json, String> {
@@ -140,6 +155,25 @@ impl Target for Fake {
 	fn gpu_memory(&mut self, _largest: usize) -> Option<GpuMemory> {
 		self.gpu.clone()
 	}
+
+	fn waker(&self) -> Wake {
+		Wake::Noop
+	}
+
+	fn request_frame_after(&mut self, _ms: f64) {}
+
+	fn open(&mut self, opening: Opening) -> Result<(), String> {
+		self.opened.push(opening.name());
+		Ok(())
+	}
+
+	fn raise(&mut self, name: &'static str) -> bool {
+		self.opened.contains(&name)
+	}
+
+	fn close(&mut self, name: &'static str) {
+		self.opened.retain(|n| *n != name);
+	}
 }
 
 /// An inspected [`Fake`] with its devtools open.
@@ -149,7 +183,7 @@ pub struct Pair {
 	/// The agent.
 	pub inspector: Inspector,
 	/// The devtools document.
-	pub front:     Devtools,
+	pub front:     Front,
 	/// Document time of the next update (ms).
 	now:           f64,
 }
@@ -183,7 +217,7 @@ impl Pair {
 			InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods },
 			InputEvent::PointerUp { x, y, button, pointer, mods },
 		] {
-			Ui::handle_input(&mut self.front, <Devtools as HasUi>::ui, event);
+			Ui::handle_input(&mut self.front, <Front as HasUi>::ui, event);
 		}
 		self.settle();
 	}

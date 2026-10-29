@@ -7,6 +7,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painter, ScrollBlock, Tag, Ui, VarColor,
 	color::Rgba,
@@ -18,7 +19,7 @@ use super::{Layer, Request};
 use crate::{
 	link::{Highlight, Request as Top, Tab},
 	perf::view::{el, set_hidden, text},
-	view::{Devtools, Hosts},
+	view::{Front, Hosts},
 };
 
 /// What the minimap painter draws.
@@ -76,13 +77,13 @@ pub struct Panel {
 
 impl Panel {
 	/// Mounts the panel into its host.
-	pub fn mount(ui: &mut Ui<Devtools>, hosts: &Hosts) -> Self {
+	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Layers);
 		let r = ui!(ui, host =>
 			<div class="dt-layers">
 				<div class="dt-toolbar lyr-bar" role="toolbar" aria-label="Layers">
 					<button class="dt-tool" title="Refresh layers" aria-label="Refresh layers"
-						on:click={|dt: &mut Devtools, _| dt.send(Top::Layers(Request::Refresh))}><i:repeat/></button>
+						on:click={|dt: &mut Front, _| dt.send(Top::Layers(Request::Refresh))}><i:repeat/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=count class="lyr-count" role="status"/>
 				</div>
@@ -99,8 +100,8 @@ impl Panel {
 		);
 		let map_data = Rc::new(RefCell::new(Map::default()));
 		ui.set_painter(r.map, Some(map_painter(Rc::clone(&map_data))));
-		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Devtools, _| hover(dt, None));
-		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Devtools, ev| key(dt, ev));
+		ui.on(r.tree, EventKind::PointerLeave, |dt: &mut Front, _| hover(dt, None));
+		ui.on(r.tree, EventKind::KeyDown, |dt: &mut Front, ev| key(dt, ev));
 		Self {
 			root: r.root,
 			count: r.count,
@@ -119,7 +120,7 @@ impl Panel {
 	}
 
 	/// Renders what the agent published.
-	pub fn render(dt: &mut Devtools) {
+	pub fn render(dt: &mut Front) {
 		if dt.view().tab != Tab::Layers {
 			return;
 		}
@@ -128,7 +129,7 @@ impl Panel {
 			return;
 		}
 		dt.panels.layers.seen = version;
-		let Devtools { ui, panels, link, .. } = dt;
+		let Front { ui, panels, link, .. } = dt;
 		let link = link.borrow();
 		let model = &link.model.layers;
 		let p = &mut panels.layers;
@@ -151,8 +152,8 @@ impl Panel {
 				el(ui, row, Tag::Span, "lyr-why"),
 				el(ui, row, Tag::Span, "lyr-size"),
 			];
-			ui.on(row, EventKind::PointerEnter, move |dt: &mut Devtools, _| hover(dt, Some(i)));
-			ui.on(row, EventKind::Click, move |dt: &mut Devtools, _| select(dt, i));
+			ui.on(row, EventKind::PointerEnter, move |dt: &mut Front, _| hover(dt, Some(i)));
+			ui.on(row, EventKind::Click, move |dt: &mut Front, _| select(dt, i));
 			p.rows.push(Row { row, cells });
 		}
 		for (i, row) in p.rows.iter().enumerate() {
@@ -183,7 +184,7 @@ impl Panel {
 	}
 
 	/// Marks the selected row and fills the detail pane.
-	fn show_selection(&self, ui: &mut Ui<Devtools>, layers: &[Layer]) {
+	fn show_selection(&self, ui: &mut Ui<Front>, layers: &[Layer]) {
 		for (i, row) in self.rows.iter().enumerate() {
 			let on = self.selected == Some(i);
 			ui.toggle_class(row.row, "on", on);
@@ -246,7 +247,7 @@ impl Panel {
 }
 
 /// Highlights layer `i` in the inspected window (or nothing).
-fn hover(dt: &mut Devtools, i: Option<usize>) {
+fn hover(dt: &mut Front, i: Option<usize>) {
 	if dt.panels.layers.hovered == i {
 		return;
 	}
@@ -266,20 +267,20 @@ fn hover(dt: &mut Devtools, i: Option<usize>) {
 }
 
 /// Selects layer `i`.
-fn select(dt: &mut Devtools, i: usize) {
+fn select(dt: &mut Front, i: usize) {
 	dt.panels.layers.selected = Some(i);
 	refresh_selection(dt);
 }
 
 /// Shows the selection and the hover after they changed.
-fn refresh_selection(dt: &mut Devtools) {
-	let Devtools { ui, panels, link, .. } = dt;
+fn refresh_selection(dt: &mut Front) {
+	let Front { ui, panels, link, .. } = dt;
 	let link = link.borrow();
 	panels.layers.show_selection(ui, &link.model.layers.layers);
 }
 
 /// ↑↓ move the selection, Home/End jump, Esc clears it.
-fn key(dt: &mut Devtools, ev: &mut Event) {
+fn key(dt: &mut Front, ev: &mut Event) {
 	let n = dt.model().layers.layers.len();
 	if n == 0 {
 		return;

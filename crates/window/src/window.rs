@@ -4,12 +4,10 @@
 
 use std::rc::Rc;
 
-use stencil_kit::TooltipLayer;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use stencil_platform::menu::{self, Target};
 use stencil_platform::{
-	App as PlatformApp, EditCommand, Event, FrameTime, Host, MouseButton, Size, WebViewEvent,
-	WebViewId, WindowOptions,
+	App as PlatformApp, EditCommand, Event, FrameTime, Host, Size, WindowOptions,
 };
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -22,27 +20,24 @@ use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::drawn_menu::{DrawnMenu, Route};
+use crate::extension::Route;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::live::Live;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
-#[cfg(target_os = "linux")]
-use crate::page_menu::{PageAction, PageMenu};
 use crate::{
-	Doc, HostSync, SystemEvent, WebReport, clear_color,
-	convert::{self, host_drop_op},
+	Doc, Extensions, HostSync, Lent, Synced, clear_color,
+	convert,
 	menus::swallowed_release,
-	modifiers, perf,
+	perf,
 	resample::{Report, Resampler},
 	translate,
-	webviews::{self, WebViews},
 };
 
 /// A platform window showing a [`Doc`].
 ///
 /// It owns the GPU surface, input, host sync, `-webkit-app-region` dragging,
-/// the document's tooltip overlay ([`TooltipLayer`]), frame timing
+/// the app's [`Extensions`] (a tooltip overlay, say), frame timing
 /// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
 /// endpoint, the live control channel ([`crate::control`]).
 ///
@@ -51,9 +46,11 @@ use crate::{
 /// frame's presentation time ([`crate::resample`]) so a steady swipe moves
 /// evenly; any other event sends them first.
 ///
-/// On Linux, where neither Wayland nor X11 has native menus, it draws the
-/// document's context menus in the document (`crate::drawn_menu`) and keeps
-/// them modal as the native ones are elsewhere.
+/// On Linux and Android, which have no native context menus, its
+/// extensions draw the document's context menus in the document
+/// ([`Extension::popup`](crate::Extension::popup)), and it keeps them modal
+/// as the native ones are elsewhere
+/// ([`Extension::route`](crate::Extension::route)).
 ///
 /// While an assistive technology reads the window, every frame that changed
 /// the document sends the host its AccessKit tree (complete on activation;
@@ -68,28 +65,28 @@ use crate::{
 /// the host after the event that requested them, and their end reaches the
 /// source element as `DragEnd`.
 ///
-/// ⌥⌘I (Ctrl+Shift+I off macOS) and F12 open and close the devtools on the
-/// window ([`crate::devtools`]; an app that binds the toggle itself asks
-/// through [`crate::System::toggle_devtools`]): a second window whose agent
-/// the window serves after every update and wake, shows input first and feeds
-/// frame timing, and which may override the document's media features and drive
-/// its timeline.
+/// Off the web, the window lends itself to its extensions as their
+/// [`Driver`](crate::Driver) (`stencil-devtools`' `Inspect`, opening the
+/// devtools on ⌥⌘I or F12): it serves them after every update and wake,
+/// shows them keys and input first and feeds them frame timing; they may
+/// override the document's media features, drive its timeline and open
+/// windows of their own beside it, which close with it.
 ///
-/// The document's web views
-/// ([`Document::embed_web`](stencil_ui::Document::embed_web)) are native
-/// ones kept in step with their elements after every event, wake and frame
-/// (after [`Doc::sync`], so its policy applies first): placed over the
-/// element's box, hidden while it is out of sight or the app hides it,
-/// navigated, focused and destroyed with the slot; what a page reports
-/// reaches its element as `WebView` ([`Ui::web_event`]).
+/// Its extensions keep the native views they own (`stencil-webview`'s web
+/// views) in step with the document after every event, wake and frame
+/// ([`Extension::synced`](crate::Extension::synced), after [`Doc::sync`] so
+/// its policy applies first), and stage their geometry with each frame
+/// ([`Extension::stage`](crate::Extension::stage)), which goes out in the
+/// transaction the frame presents in.
 ///
-/// The document's [`System`](crate::System) requests go to the host after
-/// every event, wake and frame; the system events the host delivers
-/// (dialog answers under the runtime's dialog ids, notification clicks,
-/// files and URLs to open, …) and the failures of its calls reach
-/// [`Doc::system_event`]. A second launch's `--open-url` / `--open-file`
-/// requests arrive as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`]
-/// after its [`SystemEvent::SecondInstance`].
+/// After every event, wake and frame the window lends the document and its
+/// host to the extensions ([`Extension::synced`](crate::Extension::synced);
+/// `stencil-system` pushes the document's system requests), and host
+/// events go to them before the window handles them
+/// ([`Extension::host_event`](crate::Extension::host_event)). A second
+/// launch's `--open-url` / `--open-file` requests arrive as
+/// [`Event::OpenUrl`] / [`Event::OpenFiles`] after its
+/// [`Event::SecondInstance`] ([`crate::second_instance`]).
 pub struct DocWindow<D: Doc> {
 	/// GPU device, shared by every window of the process.
 	pub(crate) gpu:         Rc<Gpu>,
@@ -104,10 +101,11 @@ pub struct DocWindow<D: Doc> {
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
-	/// frame rendered: more after a frame reach [`Doc::gpu_hung`].
+	/// frame rendered: more after a frame reach [`GpuPolicy::hung`](crate::GpuPolicy::hung).
 	hangs:                  u64,
 	/// The device was lost ([`Gpu::lost`]) and the app told
-	/// ([`Doc::gpu_lost`]): frames render no more, as each would fail.
+	/// ([`GpuPolicy::lost`](crate::GpuPolicy::lost)): frames render no more,
+	/// as each would fail.
 	lost:                   bool,
 	/// Where the window's GPU setup stands: an error in it refuses the
 	/// window ([`Self::refuse`]).
@@ -146,26 +144,27 @@ pub struct DocWindow<D: Doc> {
 	start:                  f64,
 	/// App time (ms) of the last frame, kept monotonic.
 	pub(crate) now:         f64,
-	/// The document timeline over app time (`freeze-anims`, the devtools'
+	/// The document timeline over app time (`freeze-anims`, an extension's
 	/// playback rate).
-	pub(crate) timeline:    Timeline,
+	pub(crate) timeline:    DocClock,
 	/// The system's appearance and accessibility settings as the host last
 	/// reported them.
 	pub(crate) settings:    SystemMedia,
 	/// What the document was last told of them.
 	applied:                Option<SystemMedia>,
-	/// The devtools' overrides of [`DocWindow::settings`].
+	/// The extensions' overrides of [`DocWindow::settings`]
+	/// ([`Driver::emulate`](crate::Driver::emulate)).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) emulated:    stencil_devtools::Media,
-	/// The devtools open on this window.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) devtools:    crate::devtools::State,
+	pub(crate) emulated:    crate::Emulation,
+	/// The windows the extensions opened beside this one
+	/// ([`Driver::open`](crate::Driver::open)), by name: they close with it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	pub(crate) opened:      Vec<(&'static str, stencil_platform::Window)>,
 	/// Host state last pushed.
 	synced:                 HostSync,
-	/// The document's native web views.
-	pub(crate) webviews:    WebViews,
-	/// The document's tooltip overlay.
-	tooltip:                TooltipLayer,
+	/// The app's extensions around the document (tooltip overlay, drawn
+	/// context menus, devtools).
+	pub(crate) extensions:  Extensions<D>,
 	/// Traffic-light inset (pt) last written to `--tl-inset`.
 	inset:                  Option<f64>,
 	/// Frame timing.
@@ -190,20 +189,12 @@ pub struct DocWindow<D: Doc> {
 	#[cfg(not(target_arch = "wasm32"))]
 	pub(crate) live:        Live<D>,
 	/// The launch's open requests, delivered once the window attached.
-	opens:                  Vec<SystemEvent>,
-	/// Spell checking of the document's text fields.
-	spelling:               crate::spelling::WindowSpelling,
-	/// The context menu drawn in the document (Linux has no native ones).
-	#[cfg(any(target_os = "linux", target_os = "android"))]
-	drawn:                  DrawnMenu,
-	/// The context menu a page asked for, until [`Self::sync_drawn_menu`]
-	/// shows it (Linux).
+	opens:                  Vec<Event>,
+	/// The extension whose own context menu the extensions draw, when they
+	/// draw one rather than the document's
+	/// ([`Extension::menu`](crate::Extension::menu)): its row goes to it.
 	#[cfg(target_os = "linux")]
-	page_menu_asked:        Option<PageMenu>,
-	/// The page's context menu [`Self::drawn`] shows, when it shows one
-	/// rather than the document's: its row goes to the page.
-	#[cfg(target_os = "linux")]
-	page_menu:              Option<PageMenu>,
+	extension_menu:         Option<usize>,
 }
 
 thread_local! {
@@ -217,7 +208,8 @@ thread_local! {
 	};
 }
 
-/// Why the GPU refused a window ([`Doc::window_refused`]): it closed as it
+/// Why the GPU refused a window
+/// ([`GpuPolicy::refused`](crate::GpuPolicy::refused)): it closed as it
 /// opened, and the app runs on in its other windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -265,7 +257,8 @@ struct Refused {
 }
 
 /// A window's place among the windows told of refused ones
-/// ([`Doc::window_refused`]); dropping it (the window closed) forgets it.
+/// ([`GpuPolicy::refused`](crate::GpuPolicy::refused)); dropping it (the
+/// window closed) forgets it.
 struct Told {
 	/// Its number.
 	id:   u64,
@@ -301,9 +294,10 @@ impl Drop for Told {
 	}
 }
 
-/// Opens another window showing `doc`, named `name` for the control
-/// protocol's `target`, on the GPU device of the process's windows; call
-/// from a [`Doc`] hook that has the [`Host`] (macOS, Linux, Windows).
+/// Opens another window showing `doc` with the app's `extensions`
+/// ([`App::extensions`](crate::App::extensions)), named `name` for the
+/// control protocol's `target`, on the GPU device of the process's windows;
+/// call from a [`Doc`] hook that has the [`Host`] (macOS, Linux, Windows).
 ///
 /// On Windows a `material` applies only where that device presents through
 /// `DirectComposition`, as for the first window.
@@ -311,11 +305,12 @@ impl Drop for Told {
 pub fn open<D: Doc>(
 	host: &mut Host,
 	doc: D,
+	extensions: Extensions<D>,
 	options: &WindowOptions,
 	name: &'static str,
 ) -> stencil_platform::Window {
 	let (gpu, options) = shared_gpu(options);
-	let window = DocWindow::new(gpu, doc, &options).named(name);
+	let window = DocWindow::new(gpu, doc, extensions, &options).named(name);
 	host.open_window(options, window)
 }
 
@@ -352,11 +347,11 @@ fn shared_gpu(options: &WindowOptions) -> (Rc<Gpu>, WindowOptions) {
 	(gpu, options)
 }
 
-/// The document timeline over app time (ms): `freeze-anims` stops it, the
-/// devtools' Animations drawer runs it slower or faster
-/// ([`stencil_devtools::Clock`]); it stays continuous across both.
+/// The document timeline over app time (ms): `freeze-anims` stops it, an
+/// extension runs it slower or faster ([`crate::Timeline`]); it stays
+/// continuous across both.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Timeline {
+pub struct DocClock {
 	/// App time (ms) the current rate runs from.
 	from:   f64,
 	/// Document time (ms) at `from`.
@@ -367,13 +362,13 @@ pub struct Timeline {
 	frozen: bool,
 }
 
-impl Default for Timeline {
+impl Default for DocClock {
 	fn default() -> Self {
 		Self { from: 0.0, at: 0.0, rate: 1.0, frozen: false }
 	}
 }
 
-impl Timeline {
+impl DocClock {
 	/// Document time at app time `now` (not before the last change).
 	pub(crate) fn at(&self, now: f64) -> f64 {
 		if self.frozen {
@@ -425,8 +420,8 @@ impl Timeline {
 }
 
 /// The system's appearance and accessibility settings as a driver last
-/// heard of them: the document follows them, except where the devtools'
-/// Rendering drawer overrides one ([`SystemMedia::emulated`]).
+/// heard of them: the document follows them, except where an extension
+/// overrides one ([`SystemMedia::emulated`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemMedia {
 	/// Dark appearance.
@@ -479,9 +474,9 @@ impl SystemMedia {
 		}
 	}
 
-	/// These settings with the devtools' overrides `media`.
+	/// These settings with an extension's overrides `media`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn emulated(self, media: stencil_devtools::Media) -> Self {
+	pub(crate) fn emulated(self, media: crate::Emulation) -> Self {
 		Self {
 			dark: media.dark.unwrap_or(self.dark),
 			reduce_motion: media.reduce_motion.unwrap_or(self.reduce_motion),
@@ -557,8 +552,9 @@ impl<D: Doc> DocWindow<D> {
 	/// Wraps `doc` for a window opened with `options` (a `material`, and on
 	/// macOS, Linux and Windows
 	/// [`Chrome::Bare`](stencil_platform::Chrome::Bare), makes the swapchain
-	/// transparent).
-	pub fn new(gpu: Rc<Gpu>, doc: D, options: &WindowOptions) -> Self {
+	/// transparent), running the app's `extensions` around it
+	/// ([`App::extensions`](crate::App::extensions)).
+	pub fn new(gpu: Rc<Gpu>, doc: D, extensions: Extensions<D>, options: &WindowOptions) -> Self {
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
 				*shared = Rc::downgrade(&gpu);
@@ -607,16 +603,15 @@ impl<D: Doc> DocWindow<D> {
 			rounded: 0.0,
 			start: 0.0,
 			now: 0.0,
-			timeline: Timeline::default(),
+			timeline: DocClock::default(),
 			settings: SystemMedia::default(),
 			applied: None,
 			#[cfg(not(target_arch = "wasm32"))]
-			emulated: stencil_devtools::Media::default(),
-			#[cfg(not(target_arch = "wasm32"))]
-			devtools: crate::devtools::State::Closed,
+			emulated: crate::Emulation::default(),
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			opened: Vec::new(),
 			synced: HostSync::default(),
-			webviews: WebViews::default(),
-			tooltip: TooltipLayer::default(),
+			extensions,
 			inset: None,
 			perf,
 			input_ms: 0.0,
@@ -628,21 +623,16 @@ impl<D: Doc> DocWindow<D> {
 			#[cfg(not(target_arch = "wasm32"))]
 			live: Live::default(),
 			opens: Vec::new(),
-			spelling: crate::spelling::WindowSpelling::default(),
-			#[cfg(any(target_os = "linux", target_os = "android"))]
-			drawn: DrawnMenu::default(),
 			#[cfg(target_os = "linux")]
-			page_menu_asked: None,
-			#[cfg(target_os = "linux")]
-			page_menu: None,
+			extension_menu: None,
 		}
 	}
 
-	/// Delivers `opens` (the launch's [`SystemEvent::OpenUrl`] /
-	/// [`SystemEvent::OpenFiles`]) to the document right after
+	/// Handles `opens` (the launch's [`Event::OpenUrl`] /
+	/// [`Event::OpenFiles`], [`crate::opens`]) as host events right after
 	/// [`Doc::attached`].
 	#[must_use]
-	pub fn opening(mut self, opens: Vec<SystemEvent>) -> Self {
+	pub fn opening(mut self, opens: Vec<Event>) -> Self {
 		self.opens = opens;
 		self
 	}
@@ -681,8 +671,8 @@ impl<D: Doc> DocWindow<D> {
 	/// The GPU failed setting the window up (`error`, out of memory with
 	/// many windows opening at once): it closes, dropping its app, and does
 	/// nothing more meanwhile; the app runs on in its other windows, which
-	/// are told ([`Doc::window_refused`]). A window that can't close (iOS,
-	/// Android, the web) stays, drawing nothing.
+	/// are told ([`GpuPolicy::refused`](crate::GpuPolicy::refused)). A window
+	/// that can't close (iOS, Android, the web) stays, drawing nothing.
 	#[cfg_attr(
 		not(any(target_os = "macos", target_os = "linux", windows)),
 		expect(clippy::needless_pass_by_ref_mut, reason = "only a desktop window closes")
@@ -715,11 +705,13 @@ impl<D: Doc> DocWindow<D> {
 	/// Tells the app of the windows the GPU refused since it last heard.
 	fn tell_refused(&mut self) {
 		while let Some(refusal) = self.told.as_mut().and_then(Told::unheard) {
-			self.doc.window_refused(&self.gpu.info, refusal);
+			if let Some(gpu) = self.doc.gpu() {
+				gpu.refused(&self.gpu.info, refusal);
+			}
 		}
 	}
 
-	/// Tells the document the system settings, with the devtools'
+	/// Tells the document the system settings, with the extensions'
 	/// overrides, that changed since it last heard.
 	pub(crate) fn sync_media(&mut self) {
 		#[cfg(not(target_arch = "wasm32"))]
@@ -729,11 +721,12 @@ impl<D: Doc> DocWindow<D> {
 		media.apply(&mut self.doc, &mut self.applied);
 	}
 
-	/// [`Doc::update`] to `now`, then the tooltip overlay. Returns whether
+	/// [`Doc::update`] to `now`, then the extensions
+	/// ([`Extension::updated`](crate::Extension::updated)). Returns whether
 	/// another frame is needed.
 	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
 		let more = self.doc.update(now);
-		self.tooltip.sync(self.doc.ui()) || more
+		self.extensions.updated(self.doc.ui()) || more
 	}
 
 	/// Brings the app clock to the host's current time before handlers run,
@@ -828,16 +821,13 @@ impl<D: Doc> DocWindow<D> {
 	/// `drag-end`; on iOS and Android, which drag nothing out of the window,
 	/// the document carries a real press's drag itself ([`Ui::drag_inside`]).
 	fn sync(&mut self, host: &mut Host) {
+		// Elsewhere there is no primary selection to paste: `push` drops the
+		// request.
 		#[cfg(target_os = "linux")]
 		self.paste_primary(host);
-		// Elsewhere there is no primary selection to paste.
-		#[cfg(not(target_os = "linux"))]
-		{
-			self.doc.ui().input.paste_primary = false;
-		}
 		let cursor = !self.synthetic_pointer;
 		if self.injecting {
-			self.doc.ui().input.start_drag_request();
+			self.synced.drop_drag(self.doc.ui());
 		}
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if Ui::drag_inside(&mut self.doc, D::ui) {
@@ -854,25 +844,28 @@ impl<D: Doc> DocWindow<D> {
 		self.doc.sync(host);
 		// The document may have traded the native traffic lights for its own.
 		self.sync_inset(host);
-		if self.webviews.sync(host, self.doc.ui()) {
-			host.request_frame();
-		}
-		self.deliver_inspectors(host);
-		self.push_web_calls(host);
 		#[cfg(any(target_os = "linux", target_os = "android"))]
 		self.sync_drawn_menu(host);
 		if let Some(menus) = self.doc.menus() {
 			menus.push(host);
 		}
-		self.push_system(host);
+		let mut cx = Synced {
+			host:      Some(&mut *host),
+			doc:       Lent::new(&mut self.doc),
+			title:     &mut self.title,
+			clipboard: None,
+		};
+		if self.extensions.synced(&mut cx) {
+			host.request_frame();
+		}
 	}
 
 	/// Pastes the primary selection where the document asked for it
-	/// ([`InputState::paste_primary`](stencil_ui::input::InputState::paste_primary),
+	/// ([`HostRequest::PastePrimary`](stencil_ui::HostRequest::PastePrimary),
 	/// a middle click): its text goes to the focused element like a paste.
 	#[cfg(target_os = "linux")]
 	fn paste_primary(&mut self, host: &mut Host) {
-		if std::mem::take(&mut self.doc.ui().input.paste_primary)
+		if self.synced.take_paste_primary(self.doc.ui())
 			&& let Some(text) = host.primary_text()
 			&& self.dispatch(InputEvent::Paste(text))
 		{
@@ -881,25 +874,28 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Ends the drawn context menu that closed itself
-	/// ([`Self::drawn_menu_ended`]), shows the one a page asked for (Linux),
-	/// then shows or closes the one the document asks for, taking the
-	/// request from [`crate::Menus::push`].
+	/// ([`Self::drawn_menu_ended`]), shows the one an extension asked for
+	/// (Linux: a page's, [`Extension::menu`](crate::Extension::menu)), then
+	/// shows or closes the one the document asks for, taking the
+	/// request from [`crate::Menus::push`]. The extensions draw them
+	/// ([`Extension::popup`](crate::Extension::popup)); with none drawing
+	/// it, a menu ends at once without a choice.
 	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn sync_drawn_menu(&mut self, host: &mut Host) {
-		if let Some(ended) = self.drawn.ended(self.doc.ui()) {
+		if let Some(ended) = self.extensions.popup_ended(self.doc.ui()) {
 			#[cfg(target_os = "linux")]
 			self.drawn_menu_ended(host, ended.chosen);
 			#[cfg(target_os = "android")]
 			host.end_drawn_menu(ended.chosen);
 		}
 		#[cfg(target_os = "linux")]
-		if let Some(page) = self.page_menu_asked.take() {
-			let rows = menu::resolve(&page.menu(), Target::Linux, &self.title);
-			let at = [page.what.at.x as f32, page.what.at.y as f32];
+		if let Some((owner, asked, at)) = self.extensions.menu() {
+			let rows = menu::resolve(&asked, Target::Linux, &self.title);
 			self.end_drawn_menu(host);
-			self.drawn.open(self.doc.ui(), rows, at);
-			self.page_menu = Some(page);
-			host.set_drawn_menu(true);
+			if self.extensions.popup(self.doc.ui(), rows, at) {
+				self.extension_menu = Some(owner);
+				host.set_drawn_menu(true);
+			}
 			host.request_frame();
 		}
 		let Some(menus) = self.doc.menus() else {
@@ -909,7 +905,7 @@ impl<D: Doc> DocWindow<D> {
 			None => return,
 			// The document's menu is not the one showing.
 			#[cfg(target_os = "linux")]
-			Some(Request::Close) if self.page_menu.is_some() => return,
+			Some(Request::Close) if self.extension_menu.is_some() => return,
 			Some(Request::Close) => None,
 			Some(Request::Open(popup)) => {
 				Some((menu::resolve(&popup.menu, Target::Linux, &self.title), popup.at))
@@ -917,9 +913,12 @@ impl<D: Doc> DocWindow<D> {
 		};
 		self.end_drawn_menu(host);
 		if let Some((rows, at)) = open {
-			self.drawn.open(self.doc.ui(), rows, at);
-			#[cfg(target_os = "linux")]
-			host.set_drawn_menu(true);
+			if self.extensions.popup(self.doc.ui(), rows, at) {
+				#[cfg(target_os = "linux")]
+				host.set_drawn_menu(true);
+			} else {
+				host.end_drawn_menu(None);
+			}
 		}
 		host.request_frame();
 	}
@@ -929,7 +928,7 @@ impl<D: Doc> DocWindow<D> {
 	/// document's menu: [`Self::drawn_menu_ended`]).
 	#[cfg(any(target_os = "linux", target_os = "android"))]
 	fn end_drawn_menu(&mut self, host: &mut Host) {
-		if self.drawn.close(self.doc.ui()) {
+		if self.extensions.close_popup(self.doc.ui()) {
 			#[cfg(target_os = "linux")]
 			self.drawn_menu_ended(host, None);
 			#[cfg(target_os = "android")]
@@ -937,53 +936,20 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
-	/// The drawn context menu ended, with row `chosen` or none: the pages
-	/// take input again, and a page's row is carried out on the page
-	/// ([`Self::run_page_menu`]); the document's menu ends through the
-	/// host, whose `MenuClosed` (and the row's action) follows.
+	/// The drawn context menu ended, with row `chosen` or none: the native
+	/// views take input again, and an extension's menu ends with it
+	/// ([`Extension::menu_ended`](crate::Extension::menu_ended)); the
+	/// document's menu ends through the host, whose `MenuClosed` (and the
+	/// row's action) follows.
 	#[cfg(target_os = "linux")]
 	fn drawn_menu_ended(&mut self, host: &mut Host, chosen: Option<menu::Command>) {
 		host.set_drawn_menu(false);
-		if let Some(page) = self.page_menu.take() {
-			if let Some(chosen) = chosen {
-				self.run_page_menu(host, &page, &chosen);
-			}
+		if let Some(owner) = self.extension_menu.take() {
+			let doc = crate::Lent::new(&mut self.doc);
+			self.extensions.menu_ended(owner, host, doc, chosen.as_ref());
 			return;
 		}
 		host.end_drawn_menu(chosen);
-	}
-
-	/// Carries row `chosen` of the context menu `page` asked for out on its
-	/// page: an Edit command as its key would, history, loading the link,
-	/// opening it as the page's new window would (to the element, like a
-	/// `target="_blank"` link), the clipboard or the Web Inspector.
-	#[cfg(target_os = "linux")]
-	fn run_page_menu(&mut self, host: &mut Host, page: &PageMenu, chosen: &menu::Command) {
-		let Some(action) = page.action(chosen) else {
-			return;
-		};
-		let id = page.view;
-		tracing::debug!(id = id.0, "page context menu row chosen");
-		match action {
-			PageAction::Edit(command) => host.webview_edit(id, command),
-			PageAction::Go(nav) => host.webview_go(id, nav),
-			PageAction::Load(url) => host.webview_navigate(id, &url),
-			PageAction::Copy(url) => host.set_clipboard_text(&url),
-			PageAction::NewWindow(url) => {
-				if let Some(node) = self.webviews.node(id) {
-					let event = stencil_ui::WebEvent::NewWindow(url);
-					Ui::web_event(&mut self.doc, D::ui, node, event);
-				}
-			},
-			PageAction::Inspect => {
-				if let Some(node) = self.webviews.node(id)
-					&& let Some(inspector) = host.inspect_webview(id)
-				{
-					let event = stencil_ui::WebEvent::Inspector(convert::web_inspector(inspector));
-					Ui::web_event(&mut self.doc, D::ui, node, event);
-				}
-			},
-		}
 	}
 
 	/// Closes the shown context menu (the host's, or on Linux and Android
@@ -1004,179 +970,15 @@ impl<D: Doc> DocWindow<D> {
 		host.close_popup_menu();
 	}
 
-	/// Tells each element whose Web Inspector opened somewhere other than a
-	/// window of its own where it is ([`stencil_ui::WebEvent::Inspector`]).
-	fn deliver_inspectors(&mut self, host: &mut Host) {
-		for (node, inspector) in self.webviews.take_inspectors() {
-			let event = stencil_ui::WebEvent::Inspector(convert::web_inspector(inspector));
-			if Ui::web_event(&mut self.doc, D::ui, node, event) {
-				host.request_frame();
-			}
-		}
-	}
-
-	/// Tells the document which elements' web views just opened, then hands
-	/// its queued web calls to their pages, answering at once the ones the
-	/// host answers without the page (an element showing no page among
-	/// them). Calls queued in answer go out in the same round; ones left
-	/// after a few rounds wait for the next frame.
-	fn push_web_calls(&mut self, host: &mut Host) {
-		/// Rounds of calls queued in answer to answers before the rest waits.
-		const ROUNDS: usize = 8;
-		for node in self.webviews.take_opened() {
-			self.doc.web_report(node, WebReport::Opened);
-		}
-		for (node, call) in self.webviews.take_orphans() {
-			let result = Err(String::from("the page closed"));
-			self.web_report(node, WebReport::Answer { call, result });
-		}
-		for _ in 0..ROUNDS {
-			let Some(calls) = self.doc.web_calls() else {
-				return;
-			};
-			let queued = calls.take();
-			if queued.is_empty() {
-				return;
-			}
-			for (node, call, op) in queued {
-				let answered = match self.webviews.id_of(node) {
-					Some(id) => {
-						let answer = host.webview_call(id, call, op);
-						if answer.is_none() {
-							self.webviews.await_answer(id, node, call);
-						}
-						answer
-					},
-					None => Some(Err(String::from("the element shows no page"))),
-				};
-				if let Some(result) = answered {
-					self
-						.doc
-						.web_report(node, WebReport::Answer { call, result });
-				}
-			}
-		}
-		host.request_frame();
-	}
-
-	/// Pushes the document's [`System`](crate::System) requests (secure input
-	/// following window focus and a focused password field), keeps the
-	/// accessibility root's name on its title, and reports failed calls and
-	/// worker-thread results to the document (pushing what it requests in
-	/// answer).
-	fn push_system(&mut self, host: &mut Host) {
-		loop {
-			let ui = self.doc.ui();
-			let (focused, password) = (ui.window_focused(), ui.password_focused());
-			let Some(system) = self.doc.system() else {
-				return;
-			};
-			system.sync_secure_input(focused, password);
-			system.push(host);
-			if let Some(title) = system.title()
-				&& self.title != title
-			{
-				title.clone_into(&mut self.title);
-			}
-			#[cfg(not(target_arch = "wasm32"))]
-			let devtools = system.take_devtools();
-			let events = system.take_events();
-			#[cfg(not(target_arch = "wasm32"))]
-			if devtools {
-				self.toggle_devtools(host);
-			}
-			if events.is_empty() {
-				return;
-			}
-			for event in &events {
-				self.doc.system_event(event);
-			}
-		}
-	}
-
-	/// A system event from the host: to [`Doc::system_event`] through the
-	/// document's [`System`](crate::System) (dialog answers under their
-	/// runtime ids). Answers to dialogs it did not open go to
-	/// [`Doc::host_event`] as the platform sent them.
-	fn system_event(&mut self, host: &mut Host, event: SystemEvent) -> bool {
-		let event = match self.doc.system() {
-			Some(system) => system.received(host, event),
-			None if matches!(event, SystemEvent::Dialog { .. }) => Err(event),
-			None => Ok(event),
-		};
-		match event {
-			Ok(event) => {
-				self.doc.system_event(&event);
-				true
-			},
-			Err(SystemEvent::Dialog { id, result }) => {
-				self.doc.host_event(host, &Event::Dialog { id, result })
-			},
-			Err(_) => false,
-		}
-	}
-
-	/// Web view `id` reported `event`: to the element it fills. A still
-	/// becomes an image of the document the element owns (dropped again
-	/// when the element is gone).
-	fn web_event(&mut self, id: WebViewId, event: WebViewEvent) -> bool {
-		let Some(node) = self.webviews.node(id) else {
-			return false;
-		};
-		let event = match convert::web_event(event) {
-			convert::WebIn::Event(event) => event,
-			convert::WebIn::Report(report) => {
-				if let WebReport::Answer { call, .. } = &report {
-					self.webviews.answered(id, *call);
-				}
-				self.web_report(node, report);
-				return true;
-			},
-			// Shown by the sync that follows ([`Self::sync_drawn_menu`]).
-			#[cfg(target_os = "linux")]
-			convert::WebIn::Menu(what) => {
-				self.page_menu_asked = Some(PageMenu { view: id, what });
-				return true;
-			},
-			// Only Linux pages ask: the other hosts show the engine's menu.
-			#[cfg(not(target_os = "linux"))]
-			convert::WebIn::Menu(_) => return false,
-			convert::WebIn::Still(still) => {
-				let size = [still.width, still.height];
-				let key = self.doc.ui().add_image(stencil_ui::gfx::ImageData {
-					width:  still.width,
-					height: still.height,
-					format: stencil_ui::gfx::ImageFormat::Rgba8Premul,
-					bytes:  still.rgba,
-				});
-				let delivered =
-					Ui::web_event(&mut self.doc, D::ui, node, stencil_ui::WebEvent::Snapshot {
-						key,
-						size,
-					});
-				// The slot owns it from here; without one nothing does.
-				let ui = self.doc.ui();
-				if ui
-					.web_slot(node)
-					.and_then(|s| s.still)
-					.is_none_or(|(kept, _)| kept != key)
-				{
-					ui.remove_image(key);
-				}
-				return delivered;
-			},
-		};
-		Ui::web_event(&mut self.doc, D::ui, node, event)
-	}
-
-	/// Element `node`'s page reported `report`: to the document, except the
-	/// answers to the control channel's own calls, which go to it alone.
-	fn web_report(&mut self, node: stencil_ui::NodeId, report: WebReport) {
-		#[cfg(not(target_arch = "wasm32"))]
-		let Some(report) = self.live.web_report(node, report) else {
-			return;
-		};
-		self.doc.web_report(node, report);
+	/// Offers host `event` to the extensions
+	/// ([`Extension::host_event`](crate::Extension::host_event)): `Ok` with
+	/// whether a handler took it once one consumed it.
+	///
+	/// # Errors
+	/// No extension consumed `event`.
+	fn extension_event(&mut self, host: &mut Host, event: Event) -> Result<bool, Event> {
+		let doc = Lent::new(&mut self.doc);
+		self.extensions.host_event(Some(host), doc, event)
 	}
 
 	/// The context menu closed: forgets it, releases the pointer button the
@@ -1218,7 +1020,7 @@ impl<D: Doc> DocWindow<D> {
 	/// like a titlebar). `time` is the event's host time, when known.
 	fn input(&mut self, host: &mut Host, event: Event, time: Option<f64>) -> bool {
 		#[cfg(any(target_os = "linux", target_os = "android"))]
-		match self.drawn.route(self.doc.ui(), &event) {
+		match self.extensions.route(self.doc.ui(), &event) {
 			Route::Pass => {},
 			Route::Swallow => return true,
 			Route::Dismiss { deliver } => {
@@ -1231,13 +1033,13 @@ impl<D: Doc> DocWindow<D> {
 		// Linux title bars drawn by the app: a right-click opens the
 		// compositor's window menu.
 		#[cfg(target_os = "linux")]
-		if let Event::PointerDown { pos, button: MouseButton::Right, .. } = event
+		if let Event::PointerDown { pos, button: PointerButton::Secondary, .. } = event
 			&& self.doc.ui().drag_region_at(pos.x as f32, pos.y as f32)
 		{
 			host.show_window_menu(pos);
 			return true;
 		}
-		if let Event::PointerDown { pos, button: MouseButton::Left, mods, clicks, pointer } = event {
+		if let Event::PointerDown { pos, button: PointerButton::Primary, mods, clicks, pointer } = event {
 			let (x, y) = (pos.x as f32, pos.y as f32);
 			if self.doc.ui().drag_region_at(x, y) {
 				if clicks == 2 {
@@ -1246,8 +1048,7 @@ impl<D: Doc> DocWindow<D> {
 					host.begin_window_drag();
 				}
 				// The native drag loop swallows the mouse-up.
-				let (button, pointer, mods) =
-					(PointerButton::Primary, convert::pointer(pointer), modifiers(mods));
+				let button = PointerButton::Primary;
 				self.dispatch(InputEvent::PointerUp { x, y, button, pointer, mods });
 				return true;
 			}
@@ -1263,12 +1064,12 @@ impl<D: Doc> DocWindow<D> {
 			};
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		let touch_down = matches!(event, Event::PointerDown {
-			pointer: stencil_platform::Pointer { kind: stencil_platform::PointerKind::Touch, .. },
+			pointer: stencil_platform::Pointer { kind: stencil_platform::PointerType::Touch, .. },
 			..
 		});
 		let handled = translate(event).is_some_and(|input| {
 			#[cfg(not(target_arch = "wasm32"))]
-			if self.intercept_devtools(host, &input) {
+			if self.intercept_extensions(host, &input) {
 				return true;
 			}
 			if let Some(secs) = time {
@@ -1294,7 +1095,7 @@ impl<D: Doc> DocWindow<D> {
 		// where the document asks for them (`touch-action`).
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		if touch_down {
-			host.set_raw_touches(self.doc.ui().input.raw_touches());
+			host.set_raw_touches(self.doc.ui().input().raw_touches());
 		}
 		handled
 	}
@@ -1305,11 +1106,13 @@ impl<D: Doc> DocWindow<D> {
 		self.timeline.at((secs - self.start) * 1000.0)
 	}
 
-	/// Presents the frame the renderer drew, sending web view geometry staged
-	/// with it (`web`) in the Core Animation transaction it presents in,
-	/// where the host has one, so a page never moves a frame ahead of its
-	/// chrome. Keeps [`Self::stale`] and the next frame's request in step
-	/// with what became of it. `now`: its document time (ms).
+	/// Presents the frame the renderer drew, sending the native view geometry
+	/// the extensions staged with it (`web`,
+	/// [`Extension::present`](crate::Extension::present)) in the Core
+	/// Animation transaction it presents in, where the host has one, so a
+	/// page never moves a frame ahead of its chrome. Keeps [`Self::stale`]
+	/// and the next frame's request in step with what became of it. `now`:
+	/// its document time (ms).
 	fn present(&mut self, host: &mut Host, web: bool, now: f64) {
 		let Some(surface) = self.surface.as_mut() else {
 			return;
@@ -1320,10 +1123,7 @@ impl<D: Doc> DocWindow<D> {
 			host.begin_geometry();
 		}
 		if web {
-			self.webviews.push(host);
-			if let Some(due) = self.webviews.still_due() {
-				host.request_frame_after(((due - now) / 1000.0).max(0.0));
-			}
+			self.extensions.present(host, now);
 		}
 		let presented = self
 			.renderer
@@ -1356,8 +1156,7 @@ impl<D: Doc> DocWindow<D> {
 				host.commit_geometry();
 				surface.set_present_with_transaction(host.live_resizing());
 			}
-			let in_step = presented == Presented::Shown && host.webviews_in_step();
-			self.webviews.committed(in_step);
+			self.extensions.presented(host, presented == Presented::Shown);
 		}
 	}
 
@@ -1384,12 +1183,12 @@ impl<D: Doc> DocWindow<D> {
 	}
 
 	/// Records a presented frame's `sample` for the perf summary and the
-	/// devtools: `at` is the host time (s) of the refresh it was drawn in,
+	/// extensions: `at` is the host time (s) of the refresh it was drawn in,
 	/// `more` whether it asked for the next.
 	fn record(&mut self, sample: perf::Sample, at: f64, more: bool) {
 		let gpu = self.renderer.take_gpu_times();
 		#[cfg(not(target_arch = "wasm32"))]
-		self.devtools_frame(&sample, gpu.last().copied());
+		self.frame_extensions(&sample, gpu.last().copied());
 		self.perf.record(sample, &gpu, Some(at), more);
 	}
 
@@ -1444,33 +1243,29 @@ impl<D: Doc> DocWindow<D> {
 		if matches!(event, Event::CloseRequested) {
 			tracing::info!(window = self.name, "window close requested");
 		}
-		let event = match convert::system_event(event) {
-			Ok(SystemEvent::SecondInstance { args, cwd }) => {
+		// A forwarded launch: its arguments, then its open requests.
+		let event = match event {
+			Event::SecondInstance { args, cwd } => {
 				let mut handled = false;
-				for event in crate::system::second_instance(args, cwd) {
-					handled |= self.system_event(host, event);
+				for event in crate::second_instance(args, cwd) {
+					handled |= match self.extension_event(host, event) {
+						Ok(handled) => handled,
+						Err(event) => self.doc.host_event(host, &event),
+					};
 				}
 				return handled;
 			},
-			Ok(system) => return self.system_event(host, system),
-			Err(event) => event,
+			event => match self.extension_event(host, event) {
+				Ok(handled) => return handled,
+				Err(event) => event,
+			},
 		};
 		#[cfg(not(target_arch = "wasm32"))]
-		if self.name != crate::devtools::NAME
-			&& let Some(toggle) = crate::devtools::toggle_key(&event)
-			&& self.doc.devtools_shortcut()
-		{
-			if toggle {
-				self.toggle_devtools(host);
-			}
+		if matches!(event, Event::Key { .. }) && self.key_extensions(host, &event) {
 			return true;
 		}
 		if let Event::WindowFocus(on) = event {
 			self.settings.focused = on;
-			// The user may have just granted a permission in System Settings.
-			if on && let Some(system) = self.doc.system() {
-				system.refresh();
-			}
 		}
 		match event {
 			Event::ReduceMotion(on) => {
@@ -1498,7 +1293,7 @@ impl<D: Doc> DocWindow<D> {
 				self.sync_media();
 				true
 			},
-			// The devtools hold the document's focus where they set it.
+			// An extension holds the document's focus where it set it.
 			#[cfg(not(target_arch = "wasm32"))]
 			Event::WindowFocus(_) if self.emulated.focused.is_some() => true,
 			Event::Fullscreen(_) => {
@@ -1526,7 +1321,6 @@ impl<D: Doc> DocWindow<D> {
 			Event::AccessibilityAction(request) => {
 				Ui::accessibility_action(&mut self.doc, D::ui, &request)
 			},
-			Event::WebView { id, event } => self.web_event(id, event),
 			ref other if self.doc.host_event(host, other) => true,
 			Event::Command(EditCommand::Paste) => {
 				if self.doc.paste(&*host) {
@@ -1538,8 +1332,8 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::DragEnter { .. } | Event::DragOver { .. } => {
 				let handled = self.input(host, event, time);
-				let op = self.doc.ui().input.drop_operation();
-				host.set_drop_operation(op.map(host_drop_op));
+				let op = self.doc.ui().input().drop_operation();
+				host.set_drop_operation(op);
 				handled
 			},
 			Event::DragEnded(op) => self.drag_ended(op),
@@ -1619,34 +1413,43 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			differentiate_without_color: host.differentiate_without_color(),
 			focused: self.doc.ui().window_focused(),
 		};
-		// Wayland ends touchpad scrolls at `axis_stop` without momentum, and
-		// UIKit an iPad trackpad's when the fingers lift: the document coasts
-		// them on.
-		self.doc.ui().kinetic_wheel = cfg!(any(target_os = "linux", target_os = "ios"));
-		// Apple Pencil and Android styluses draw right on the screen: they
-		// scroll and tap as fingers do.
-		self.doc.ui().direct_pens = cfg!(any(target_os = "ios", target_os = "android"));
-		// UIKit shows the edit menu a long press on text offers Copy in.
-		self.doc.ui().edit_menus = cfg!(target_os = "ios");
+		let ui: &mut stencil_ui::Document = self.doc.ui();
+		let config = stencil_ui::HostConfig {
+			// Wayland ends touchpad scrolls at `axis_stop` without momentum,
+			// and UIKit an iPad trackpad's when the fingers lift: the document
+			// coasts them on.
+			kinetic_wheel: cfg!(any(target_os = "linux", target_os = "ios")),
+			// Apple Pencil and Android styluses draw right on the screen: they
+			// scroll and tap as fingers do.
+			direct_pens: cfg!(any(target_os = "ios", target_os = "android")),
+			// UIKit shows the edit menu a long press on text offers Copy in.
+			edit_menus: cfg!(target_os = "ios"),
+			..*ui.host_config()
+		};
+		ui.set_host_config(config);
 		self.sync_inset(host);
-		self.doc.gpu(&self.gpu.info);
+		if let Some(gpu) = self.doc.gpu() {
+			gpu.opened(&self.gpu.info);
+		}
 		#[cfg(not(target_arch = "wasm32"))]
 		{
 			let proxy = host.proxy();
 			let wake = Wake::new(move || proxy.wake());
-			self.spelling.attach(self.doc.ui(), wake.clone());
 			self.doc.waker(wake);
 			self.live.registration = crate::live::register(self.name, host.proxy());
 		}
 		#[cfg(target_arch = "wasm32")]
 		self.doc.waker(page_wake(host.proxy()));
 		self.sync_media();
-		if let Some(system) = self.doc.system() {
-			system.attach(host);
-		}
+		self.extensions.attached(host, Lent::new(&mut self.doc));
 		self.doc.attached(host);
+		// The control sources the document added as it attached.
+		#[cfg(not(target_arch = "wasm32"))]
+		self.live.adopt_sources();
 		for open in std::mem::take(&mut self.opens) {
-			self.system_event(host, open);
+			if let Err(open) = self.extension_event(host, open) {
+				self.doc.host_event(host, &open);
+			}
 		}
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
@@ -1771,17 +1574,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let start = Instant::now();
 		let span = tracing::trace_span!("update").entered();
 		let more = self.update_doc(now) || ticking;
-		// The agent's requests and overlay apply before this frame paints.
+		// What the extensions serve (the devtools agent's requests and
+		// overlay) applies before this frame paints.
 		#[cfg(not(target_arch = "wasm32"))]
-		let more = (self.serve_devtools(host) && self.update_doc(now)) || more;
-		self.spelling.pump(self.doc.ui());
+		let more = (self.serve_extensions(host) && self.update_doc(now)) || more;
 		drop(span);
 		sample.update = ms(start);
-		sample.flushed(std::mem::take(&mut self.doc.ui().flush_times));
+		sample.flushed(self.doc.ui().take_flush_times());
 		let clear = clear_color(self.doc.background(), self.transparent);
 		#[cfg(target_os = "linux")]
 		let clear = self.round_corners(host, clear);
-		let options = self.doc.render_options();
+		let options = crate::render_options(&mut self.doc);
 		// Around the view (status bar, home indicator) shows the page's color.
 		#[cfg(any(target_os = "ios", target_os = "android"))]
 		host.set_background(clear);
@@ -1793,7 +1596,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				reason = reason.as_deref().unwrap_or("not given"),
 				"the gpu device is lost; the window stops drawing"
 			);
-			self.doc.gpu_lost(&self.gpu.info, reason.as_deref());
+			if let Some(gpu) = self.doc.gpu() {
+				gpu.lost(&self.gpu.info, reason.as_deref());
+			}
 		}
 		let lost = self.lost;
 		// Whether this frame paints and renders: when nothing changed, the
@@ -1818,10 +1623,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				let _paint = tracing::trace_span!("paint").entered();
 				ui.scene(&self.gpu, &mut self.renderer);
 				sample.paint = ms(start);
-				sample.painted(std::mem::take(&mut ui.paint_counts));
+				sample.painted(ui.take_paint_counts());
 			}
-			// Web view geometry goes out with this frame as it presents.
-			let web = self.webviews.stage(ui, webviews::Caps::of(host), now);
+			// Native view geometry goes out with this frame as it presents.
+			let web = self.extensions.stage(host, ui, now);
 			// Moved web views present with a frame (the last one again when
 			// the document is unchanged), in the transaction they commit in.
 			drawn = stale || web;
@@ -1860,7 +1665,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let hangs = self.gpu.hangs();
 			if hangs > self.hangs {
 				self.hangs = hangs;
-				self.doc.gpu_hung(&self.gpu.info, hangs);
+				if let Some(gpu) = self.doc.gpu() {
+					gpu.hung(&self.gpu.info, hangs);
+				}
 			}
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;
@@ -1968,8 +1775,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.tell_refused();
 		self.doc.refresh();
 		#[cfg(not(target_arch = "wasm32"))]
-		self.serve_devtools(host);
-		self.spelling.pump(self.doc.ui());
+		self.serve_extensions(host);
+		#[cfg(not(target_arch = "wasm32"))]
+		self.live.drain_sources();
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
 		self.sync(host);

@@ -122,7 +122,7 @@ impl Overlay {
 			return;
 		};
 		let root = self.ensure_root(doc);
-		let zoom = doc.node(root).style.computed.zoom();
+		let zoom = doc.node(root).style().computed.zoom();
 		let boxes = match self.boxes {
 			Some(boxes) if doc.contains(boxes.margin) => boxes,
 			_ => {
@@ -156,7 +156,7 @@ impl Overlay {
 			return;
 		}
 		let root = self.ensure_root(doc);
-		let zoom = doc.node(root).style.computed.zoom();
+		let zoom = doc.node(root).style().computed.zoom();
 		let at = self
 			.layers
 			.iter()
@@ -321,8 +321,8 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 	let n = doc.node(node);
 	let base = doc
 		.parent(node)
-		.map_or(doc.viewport[0], |p| doc.node(p).layout.width);
-	let style = &n.style.computed;
+		.map_or(doc.viewport[0], |p| doc.node(p).layout().width);
+	let style = &n.style().computed;
 	let margins =
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
 			.map(|p| style.px(p, base).max(0.0));
@@ -337,8 +337,8 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 		margin: Some(margin),
 		margins,
 		border,
-		borders: n.layout.border,
-		padding: n.layout.padding,
+		borders: n.layout().border,
+		padding: n.layout().padding,
 		plain: false,
 		name: node::describe(doc, node),
 		size: format!("  {} × {}", round(r.w), round(r.h)),

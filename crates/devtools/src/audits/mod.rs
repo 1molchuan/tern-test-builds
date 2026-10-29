@@ -477,7 +477,7 @@ fn over(top: Rgba, under: Rgba) -> Rgba {
 pub fn effective_background(doc: &Document, node: NodeId) -> Option<Rgba> {
 	let mut chain = Vec::new();
 	for n in doc.inclusive_ancestors(node) {
-		let style = &doc.node(n).style.computed;
+		let style = &doc.node(n).style().computed;
 		let c = style.color(Property::BackgroundColor);
 		let image = matches!(
 			style.get(Property::BackgroundImage),
@@ -513,12 +513,12 @@ fn contrast(doc: &Document, els: &[NodeId]) -> (usize, Vec<Target>) {
 		if !has_text {
 			continue;
 		}
-		let style = &doc.node(el).style.computed;
+		let style = &doc.node(el).style().computed;
 		if style.is(Property::Display, Keyword::None)
 			|| style.is(Property::Visibility, Keyword::Hidden)
 			|| doc.ancestors(el).any(|a| {
 				doc.node(a)
-					.style
+					.style()
 					.computed
 					.is(Property::Display, Keyword::None)
 			}) {
@@ -528,7 +528,7 @@ fn contrast(doc: &Document, els: &[NodeId]) -> (usize, Vec<Target>) {
 			.inclusive_ancestors(el)
 			.map(|a| {
 				doc.node(a)
-					.style
+					.style()
 					.computed
 					.number(Property::Opacity)
 					.unwrap_or(1.0)
@@ -605,7 +605,9 @@ mod tests {
 	use stencil_ui::{Tag, color::Rgba};
 
 	use super::{Category, Request, Target, contrast_ratio};
-	use crate::{Request as Top, Target as _, testing::Pair};
+	use stencil_window::Driver as _;
+
+	use crate::{Request as Top, testing::Pair};
 
 	fn run(p: &mut Pair) -> Vec<Category> {
 		p.send(Top::Audits(Request::Run));

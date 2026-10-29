@@ -21,6 +21,7 @@ use stencil_ui::{
 	css::{self, Keyword, Property},
 	paint,
 };
+use stencil_webview::WebDocument as _;
 
 use crate::{
 	agent::{Cx, Level},
@@ -1095,7 +1096,7 @@ fn flatten(doc: &Document, skip: Option<NodeId>, expanded: &FxHashSet<NodeId>, o
 			},
 			NodeKind::Element(tag) => *tag,
 		};
-		let display = n.style.computed.keyword(Property::Display);
+		let display = n.style().computed.keyword(Property::Display);
 		let hidden = display == Some(Keyword::None);
 		if let Some(pseudo) = n.pseudo {
 			if !shows_pseudo(pseudo) {
@@ -1204,7 +1205,7 @@ fn row_attrs(doc: &Document, node: NodeId) -> Vec<(String, String)> {
 /// An element's badges.
 fn badges(doc: &Document, node: NodeId) -> Badges {
 	let n = doc.node(node);
-	let style = &n.style.computed;
+	let style = &n.style().computed;
 	let mut b = Badges::default();
 	match style.keyword(Property::Display) {
 		Some(Keyword::Flex | Keyword::InlineFlex) => b.insert(Badges::FLEX),
@@ -1212,7 +1213,7 @@ fn badges(doc: &Document, node: NodeId) -> Badges {
 		_ => {},
 	}
 	let scrolls = |p| matches!(style.keyword(p), Some(Keyword::Auto | Keyword::Scroll));
-	if n.layout.has_box && (scrolls(Property::OverflowX) || scrolls(Property::OverflowY)) {
+	if n.layout().has_box && (scrolls(Property::OverflowX) || scrolls(Property::OverflowY)) {
 		b.insert(Badges::SCROLL);
 	}
 	if doc.web_slot(node).is_some() {
@@ -1221,7 +1222,7 @@ fn badges(doc: &Document, node: NodeId) -> Badges {
 	if n.painter.is_some() {
 		b.insert(Badges::PAINTER);
 	}
-	if !n.anim.overlay().is_empty() {
+	if !n.anim().overlay().is_empty() {
 		b.insert(Badges::ANIM);
 	}
 	b
@@ -1374,7 +1375,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 		});
 		for &kid in doc.children(node) {
 			let k = doc.node(kid);
-			if k.is_text() || !k.layout.has_box {
+			if k.is_text() || !k.layout().has_box {
 				continue;
 			}
 			let r = paint::client_rect(doc, kid);
@@ -1403,7 +1404,7 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 		if n.is_text() || n.pseudo.is_some() {
 			continue;
 		}
-		let grid = match n.style.computed.keyword(Property::Display) {
+		let grid = match n.style().computed.keyword(Property::Display) {
 			Some(Keyword::Flex | Keyword::InlineFlex) => Some(false),
 			Some(Keyword::Grid | Keyword::InlineGrid) => Some(true),
 			_ => None,
@@ -1421,7 +1422,7 @@ fn layout(state: &State, doc: &Document, skip: Option<NodeId>, selected: Option<
 	let facts = selected
 		.filter(|n| !doc.node(*n).is_text())
 		.map_or_default(|node| {
-			let style = &doc.node(node).style.computed;
+			let style = &doc.node(node).style().computed;
 			let display = style.keyword(Property::Display);
 			let mut props = vec![Property::Display];
 			match display {
@@ -1575,10 +1576,10 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 		row("focused", (doc.focused() == Some(node)).to_string()),
 	];
 	if n.tag().is_some_and(stencil_ui::Tag::is_text_field) {
-		st.push(row("value", n.input.value.clone()));
+		st.push(row("value", n.input().value.clone()));
 	}
 	out.push(Section { title: "State", rows: st });
-	let l = &n.layout;
+	let l = n.layout();
 	let r = paint::client_rect(doc, node);
 	let mut lay = vec![
 		row("hasBox", l.has_box.to_string()),

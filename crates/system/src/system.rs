@@ -4,34 +4,32 @@
 //! `powerSaveBlocker`, `screen`, the accent color, `ShareMenu`,
 //! `app.setAsDefaultProtocolClient`, `systemPreferences`' privacy access
 //! checks and `app.setLoginItemSettings`, plus a global input monitor and
-//! sound playback), kept by the app and pushed to the host by the drivers;
-//! [`SystemEvent`]s are what comes back
-//! ([`Doc::system_event`](crate::Doc::system_event)).
+//! sound playback), kept by the app and pushed to the host by the
+//! [`Integration`](crate::Integration) extension; [`SystemEvent`]s are what
+//! comes back ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{collections::VecDeque, fs, sync::Arc};
-use std::{
-	path::{Path, PathBuf},
-	sync::OnceLock,
-};
+use std::path::{Path, PathBuf};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 use stencil_platform::{
-	self as platform, Accelerator, Associations, ClipboardData, Contents, DialogId, DialogResult,
-	Display, GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError,
-	KeepAwake, MessageBox, Notification, OpenDialog, Permission, PowerEvent, Progress, Rect,
-	SaveDialog, ShareData, Sound,
+	self as platform, Accelerator, ClipboardData, Contents, DialogId, DialogResult, Display, Event,
+	GlobalInput, HapticCapability, HapticFeedback, HapticOutcome, Host, HostError, KeepAwake,
+	MessageBox, Notification, OpenDialog, Permission, PowerEvent, Progress, Rect, SaveDialog,
+	ShareData, Sound,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Builder, Qos};
+use stencil_window::associations;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::scenario::DialogAnswer;
+use crate::commands::DialogAnswer;
 
-/// How many requests the `system` control command's `log` keeps.
+/// How many requests the `system` command's `log` keeps.
 #[cfg(not(target_arch = "wasm32"))]
 const LOG_LEN: usize = 256;
 
@@ -39,59 +37,26 @@ const LOG_LEN: usize = 256;
 /// granted yet.
 const PERMISSION_POLL: f64 = 2.0;
 
-/// The URL schemes and file types [`System::register_associations`]
-/// registers.
-static ASSOCIATIONS: OnceLock<Associations> = OnceLock::new();
-
-/// Sets the URL schemes and file types the app handles.
+/// The [`SystemEvent`] a host event is, or the event back when it is none.
+/// A dialog's id is still the host's.
 ///
-/// They are what [`System::register_associations`] and the `register` /
-/// `unregister` commands register; the command line sets
-/// [`App::ASSOCIATIONS`](crate::App::ASSOCIATIONS) before the app boots
-/// (web builds call it themselves). Later calls are ignored (returns
-/// `false`).
-pub fn set_associations(associations: Associations) -> bool {
-	ASSOCIATIONS.set(associations).is_ok()
-}
-
-/// The URL schemes and file types from [`set_associations`] (none before).
-pub fn associations() -> &'static Associations {
-	/// What an app without associations handles.
-	static NONE: Associations = Associations {
-		schemes:    Vec::new(),
-		file_types: Vec::new(),
-		folders:    false,
-		terminal:   false,
-	};
-	ASSOCIATIONS.get().unwrap_or(&NONE)
-}
-
-/// The system events of a launch's open requests: each URL, then the files
-/// (relative paths resolved against `cwd`, `.` components and trailing
-/// separators dropped: Windows' folder verb passes `C:\dir\.`) as one
-/// [`SystemEvent::OpenFiles`].
-pub fn opens(urls: Vec<String>, files: Vec<PathBuf>, cwd: &Path) -> Vec<SystemEvent> {
-	let mut events: Vec<SystemEvent> = urls.into_iter().map(SystemEvent::OpenUrl).collect();
-	if !files.is_empty() {
-		let files = files
-			.into_iter()
-			.map(|file| cwd.join(file).components().collect())
-			.collect();
-		events.push(SystemEvent::OpenFiles(files));
-	}
-	events
-}
-
-/// A forwarded second launch as system events: its
-/// [`SystemEvent::SecondInstance`] with the arguments left after
-/// [`split_launch`](stencil_platform::split_launch), then its open requests
-/// ([`opens`]).
-pub fn second_instance(args: Vec<String>, cwd: PathBuf) -> Vec<SystemEvent> {
-	let launch = platform::split_launch(args);
-	let opens = opens(launch.urls, launch.files, &cwd);
-	let mut events = vec![SystemEvent::SecondInstance { args: launch.args, cwd }];
-	events.extend(opens);
-	events
+/// # Errors
+/// `event` is not a system event.
+pub(crate) fn system_event(event: Event) -> Result<SystemEvent, Event> {
+	Ok(match event {
+		Event::Dialog { id, result } => SystemEvent::Dialog { id, result },
+		Event::NotificationClicked { id, action } => SystemEvent::NotificationClicked { id, action },
+		Event::OpenFiles(paths) => SystemEvent::OpenFiles(paths),
+		Event::OpenUrl(url) => SystemEvent::OpenUrl(url),
+		Event::SecondInstance { args, cwd } => SystemEvent::SecondInstance { args, cwd },
+		Event::GlobalShortcut(accelerator) => SystemEvent::GlobalShortcut(accelerator),
+		Event::GlobalInput(input) => SystemEvent::GlobalInput(input),
+		Event::Power(power) => SystemEvent::Power(power),
+		Event::AccentColor(color) => SystemEvent::AccentColor(color),
+		Event::DisplaysChanged => SystemEvent::DisplaysChanged,
+		Event::ShareFinished(service) => SystemEvent::ShareFinished(service),
+		other => return Err(other),
+	})
 }
 
 /// A semantic haptic request, unique within its [`System`].
@@ -126,7 +91,7 @@ pub enum Call {
 }
 
 /// What the system tells a document
-/// ([`Doc::system_event`](crate::Doc::system_event)).
+/// ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 ///
 /// Delivered on every driver: headless through the scenario's `dialog`,
 /// `notification-click`, `open-files`, `open-url`, `second-instance`,
@@ -167,7 +132,7 @@ pub enum SystemEvent {
 	/// (also `--open-url` on the launch's or a second launch's command line).
 	OpenUrl(String),
 	/// Another launch handed over its command line (`single_instance` in
-	/// [`#[app]`](crate::app)); its `--open-url` / `--open-file` requests
+	/// [`#[app]`](stencil_window::app)); its `--open-url` / `--open-file` requests
 	/// follow as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`].
 	SecondInstance {
 		/// Its arguments, without the program name and open requests.
@@ -363,11 +328,11 @@ struct State {
 /// answers, prompts, their settings panes), sounds and launching at login,
 /// plus cached accent color and display snapshots.
 ///
-/// The app owns one (returned by [`Doc::system`](crate::Doc::system)) and
+/// The app owns one (returned by [`HasSystem::system`](crate::HasSystem::system)) and
 /// calls it from any handler, without a [`Host`]: drivers push requests to
 /// the host after every event, wake and frame (set-state calls such as
 /// [`System::set_badge`] only when the state changed), and the answers
-/// arrive at [`Doc::system_event`](crate::Doc::system_event): dialog results
+/// arrive at [`HasSystem::system_event`](crate::HasSystem::system_event): dialog results
 /// under the id the call returned, share outcomes, registration results,
 /// global input, and the failures of shell calls, notifications, shares,
 /// registrations, global shortcuts, sounds, permission settings and the
@@ -430,9 +395,6 @@ pub struct System {
 	registered:        bool,
 	/// Failures and results of the last pushes, for the document.
 	events:            Vec<SystemEvent>,
-	/// The document asked to open or close its devtools
-	/// ([`System::toggle_devtools`]).
-	devtools:          bool,
 	/// The privacy permissions' answers ([`System::permission`]), in
 	/// [`Permission::ALL`] order.
 	permissions:       [Option<bool>; 2],
@@ -500,27 +462,6 @@ impl System {
 	/// [`SystemEvent::Dialog`] with the returned id.
 	pub fn message_box(&mut self, message: MessageBox) -> DialogId {
 		self.dialog(Dialog::Message(message))
-	}
-
-	/// Opens the devtools on the document's window, or closes them: what the
-	/// runtime's ⌥⌘I / F12 does, for an app whose own keymap binds the
-	/// toggle ([`Doc::devtools_shortcut`](crate::Doc::devtools_shortcut)).
-	/// Headless, it opens the companion `devtools` as the scenario's
-	/// `devtools` does; windows without a devtools window (iOS) log why.
-	#[cfg_attr(
-		target_arch = "wasm32",
-		expect(clippy::missing_const_for_fn, reason = "native windows record the request")
-	)]
-	pub fn toggle_devtools(&mut self) {
-		#[cfg(not(target_arch = "wasm32"))]
-		self.record(json!({ "op": "devtools" }));
-		self.devtools = true;
-	}
-
-	/// Whether [`System::toggle_devtools`] was called since the last take.
-	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) const fn take_devtools(&mut self) -> bool {
-		std::mem::replace(&mut self.devtools, false)
 	}
 
 	/// Opens `url` in its default app (the browser for web URLs).
@@ -1395,7 +1336,6 @@ impl System {
 					"extensions": t.extensions,
 				})).collect::<Vec<_>>(),
 				"folders": associations.folders,
-				"terminal": associations.terminal,
 			},
 			"log": self.log,
 		})
@@ -1425,7 +1365,7 @@ const fn slot(permission: Permission) -> usize {
 
 /// The `system` JSON of a document without [`System`].
 #[cfg(not(target_arch = "wasm32"))]
-pub fn no_system_json() -> Value {
+pub(crate) fn no_system_json() -> Value {
 	System::default().json()
 }
 
@@ -1631,7 +1571,7 @@ fn call_json(call: &Call) -> Value {
 
 /// What a share carries, as JSON.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn share_json(data: &ShareData) -> Value {
+pub(crate) fn share_json(data: &ShareData) -> Value {
 	json!({
 		"title": data.title,
 		"text": data.text,
@@ -1885,31 +1825,5 @@ mod tests {
 				result: Ok(HapticOutcome::Submitted),
 			}
 		);
-	}
-
-	#[test]
-	fn opened_folders_lose_the_dot_a_folder_verb_appends() {
-		let files = |paths: &[&str], cwd: &str| match opens(
-			Vec::new(),
-			paths.iter().map(PathBuf::from).collect(),
-			Path::new(cwd),
-		)
-		.as_slice()
-		{
-			[SystemEvent::OpenFiles(files)] => files.clone(),
-			other => panic!("{other:?}"),
-		};
-		if cfg!(windows) {
-			assert_eq!(files(&[r"C:\Users\me\.", r"C:\\."], r"D:\"), [
-				PathBuf::from(r"C:\Users\me"),
-				PathBuf::from(r"C:\")
-			]);
-		} else {
-			assert_eq!(files(&["/home/me/.", "src/./a.rs", "../x/"], "/work"), [
-				PathBuf::from("/home/me"),
-				PathBuf::from("/work/src/a.rs"),
-				PathBuf::from("/work/../x"),
-			]);
-		}
 	}
 }

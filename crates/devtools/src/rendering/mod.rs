@@ -5,9 +5,9 @@
 //! last serve), layout flashing (blue over boxes whose layout
 //! ran), layer borders (every compositing layer outlined), a frame-rate HUD
 //! in the top-right corner, and emulated media features
-//! ([`Target::emulate`](crate::Target::emulate)).
+//! ([`Driver::emulate`](stencil_window::Driver::emulate)).
 //!
-//! Flashes come from the document's [`WorkTrace`], which the domain turns
+//! Flashes come from the document's [`WorkTrace`](stencil_ui::WorkTrace), which the domain turns
 //! on while a flashing option is on (and off again unless something else
 //! had it on). A flash is drawn over the deepest changed elements only —
 //! an edit restyles its ancestor chain too, which would otherwise cover
@@ -19,13 +19,14 @@ pub mod view;
 use std::{borrow::Cow, collections::VecDeque};
 
 use rustc_hash::FxHashSet;
-use stencil_ui::{Document, NodeId, WorkTrace, paint};
+use stencil_ui::{Document, NodeId, paint};
+use stencil_window::Emulation;
 
 use crate::{
 	agent::Cx,
 	overlay::{Mark, Overlay},
 	perf,
-	target::{FrameStats, Media},
+	target::FrameStats,
 };
 
 /// How long a flash takes to fade out, in ms.
@@ -134,7 +135,7 @@ pub struct Model {
 	/// The options that are on.
 	pub flags:   Flags,
 	/// The emulated media features.
-	pub media:   Media,
+	pub media:   Emulation,
 }
 
 /// What the Rendering tab asks of the agent.
@@ -143,7 +144,7 @@ pub enum Request {
 	/// Turns an option on or off.
 	Set(Flag, bool),
 	/// Emulates media features (`None` fields follow the system).
-	Emulate(Media),
+	Emulate(Emulation),
 }
 
 /// A fading flash.
@@ -161,7 +162,7 @@ pub struct State {
 	/// The options that are on.
 	flags:      Flags,
 	/// The emulated media.
-	media:      Media,
+	media:      Emulation,
 	/// The domain turned the document's work trace on (and turns it off).
 	owns_trace: bool,
 	/// Paint flashes fading out.
@@ -220,11 +221,11 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 /// Turns the document's work trace on while a flashing option is on.
 fn trace(state: &mut State, doc: &mut Document) {
 	let want = state.flags.paint || state.flags.layout;
-	if want && doc.work_trace.is_none() {
-		doc.work_trace = Some(WorkTrace::default());
+	if want && doc.work_trace().is_none() {
+		doc.set_work_trace(true);
 		state.owns_trace = true;
 	} else if !want && state.owns_trace {
-		doc.work_trace = None;
+		doc.set_work_trace(false);
 		state.owns_trace = false;
 	}
 }
@@ -306,7 +307,7 @@ fn hud(state: &mut State, now: f64) -> [f64; 2] {
 fn flash(state: &mut State, cx: &mut Cx<'_>) {
 	let now = cx.now;
 	let doc = cx.target.document();
-	let traced = doc.work_trace.as_mut().map_or_default(std::mem::take);
+	let traced = doc.take_work_trace().unwrap_or_default();
 	let overlay = &cx.core.overlay;
 	if state.flags.paint {
 		let mut changed = traced.restyled;
@@ -446,8 +447,8 @@ pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 	}
 	state.flags = Flags::default();
 	trace(state, doc);
-	if state.media != Media::default() {
-		cx.target.emulate(&Media::default());
+	if state.media != Emulation::default() {
+		cx.target.emulate(&Emulation::default());
 	}
 	*state = State::default();
 }
@@ -457,7 +458,9 @@ mod tests {
 	use stencil_ui::Tag;
 
 	use super::{Flag, Request};
-	use crate::{FrameStats, Media, Request as Top, Target, testing::Pair};
+	use stencil_window::{Driver as _, Emulation};
+
+	use crate::{FrameStats, Request as Top, testing::Pair};
 
 	/// Marks drawn in the inspected document's overlay (nothing else draws
 	/// there in these tests).
@@ -480,7 +483,7 @@ mod tests {
 		p.settle();
 		p.send(Top::Rendering(Request::Set(Flag::PaintFlashing, true)));
 		p.settle();
-		assert!(p.target.document().work_trace.is_some(), "the work trace records changes");
+		assert!(p.target.document().work_trace().is_some(), "the work trace records changes");
 		p.target
 			.document()
 			.set_style(card, "width:120px;height:40px");
@@ -489,7 +492,7 @@ mod tests {
 		p.send(Top::Rendering(Request::Set(Flag::PaintFlashing, false)));
 		p.settle();
 		assert_eq!(marks(&mut p), 0);
-		assert!(p.target.document().work_trace.is_none(), "the trace is off again");
+		assert!(p.target.document().work_trace().is_none(), "the trace is off again");
 	}
 
 	#[test]
@@ -526,7 +529,8 @@ mod tests {
 	#[test]
 	fn emulated_media_reaches_the_target_and_detach_restores_it() {
 		let mut p = Pair::default();
-		let media = Media { dark: Some(true), reduce_motion: Some(true), ..Media::default() };
+		let media =
+			Emulation { dark: Some(true), reduce_motion: Some(true), ..Emulation::default() };
 		p.send(Top::Rendering(Request::Emulate(media)));
 		p.send(Top::Rendering(Request::Set(Flag::LayoutFlashing, true)));
 		p.settle();
@@ -534,7 +538,7 @@ mod tests {
 		assert_eq!(p.front.model().rendering.media, media);
 		assert!(p.front.model().rendering.flags.layout);
 		p.inspector.detach(&mut p.target);
-		assert_eq!(p.target.media, Media::default());
-		assert!(p.target.document().work_trace.is_none());
+		assert_eq!(p.target.media, Emulation::default());
+		assert!(p.target.document().work_trace().is_none());
 	}
 }
