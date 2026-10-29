@@ -287,7 +287,7 @@ impl Panel {
 			let handle = Component::mount(
 				Checkbox::<Front>::default()
 					.label(label)
-					.on_change(move |dt, on| {
+					.on_change(move |dt, &on| {
 						let node = dt.model().styles.node;
 						if let Some(node) = node {
 							dt.send(Top::Elements(elements::Request::ForceState { node, flag, on }));
@@ -320,7 +320,7 @@ impl Panel {
 			Checkbox::<Front>::default()
 				.label("Show all")
 				.title("Show every property, set or not")
-				.on_change(|dt, on| {
+				.on_change(|dt, &on| {
 					dt.panels.styles.show_all = on;
 					dt.panels.styles.c_seen = None;
 					render_computed(dt);
@@ -427,7 +427,7 @@ fn render_styles(dt: &mut Front) {
 				Checkbox::<Front>::default()
 					.label(class.as_str())
 					.checked(*on)
-					.on_change(move |dt, on| {
+					.on_change(move |dt, &on| {
 						let node = dt.model().styles.node;
 						if let Some(node) = node {
 							let class = name.clone();

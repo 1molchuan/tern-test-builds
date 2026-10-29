@@ -504,25 +504,17 @@ impl Perf {
 
 	/// Whether frames name the elements they restyled, laid out and wrote
 	/// (`STENCIL_PERF_NODES=1`): the driver then keeps
-	/// `Document::set_work_trace` on and hands it over with [`Perf::nodes`].
+	/// `Document::set_work_trace` on and hands their paths over with
+	/// [`Perf::nodes`].
 	pub const fn traces_nodes(&self) -> bool {
 		self.trace
 	}
 
-	/// The elements the frame about to be recorded worked on, by path;
-	/// `perf since` lists them per frame up to the settled one.
-	pub fn nodes(&mut self, doc: &stencil_ui::Document, trace: stencil_ui::WorkTrace) {
-		let paths = |ids: &[stencil_ui::NodeId]| -> Vec<String> {
-			ids.iter()
-				.filter(|&&n| doc.contains(n))
-				.map(|&n| crate::dump::paths(doc, n).0)
-				.collect()
-		};
-		self.nodes = Some(json!({
-			"restyled": paths(&trace.restyled),
-			"laidOut": paths(&trace.laid_out),
-			"emitted": paths(&trace.emitted),
-		}));
+	/// The elements the frame about to be recorded worked on, by path
+	/// (`{"restyled": […], "laidOut": […], "emitted": […]}`); `perf since`
+	/// lists them per frame up to the settled one.
+	pub fn nodes(&mut self, nodes: serde_json::Value) {
+		self.nodes = Some(nodes);
 	}
 
 	/// Whether reports are printed (and GPU timing is on).

@@ -1,5 +1,5 @@
 //! [`Extension`]: runtime behaviour an app adds around every document a
-//! driver ([`DocWindow`](crate::DocWindow), [`Session`](crate::Session))
+//! driver ([`DocWindow`](crate::DocWindow), `stencil-harness`'s `Session`)
 //! shows, such as a tooltip overlay and context menus drawn in the document
 //! (`stencil-chrome`'s `Chrome`).
 //!
@@ -41,7 +41,10 @@ use stencil_platform::{
 use stencil_ui::{Document, HasUi, NodeId, Ui};
 #[cfg(not(target_arch = "wasm32"))]
 use {
-	crate::{Driver, FrameTiming, commands::CommandSet, grammar::Token},
+	crate::{
+		Driver, FrameTiming,
+		grammar::{CommandSet, Token},
+	},
 	serde_json::Value as Json,
 	stencil_ui::InputEvent,
 };
@@ -280,7 +283,7 @@ pub trait Extension<A: 'static>: 'static {
 
 	/// The command words it runs ([`Extension::command`]; the devtools'
 	/// `devtools`), which no other set may claim
-	/// ([`Commands`](crate::commands::Commands)); `None` for none.
+	/// (`stencil-harness`'s `Commands`); `None` for none.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn commands(&self) -> Option<CommandSet> {
 		None
@@ -392,13 +395,13 @@ impl<A: 'static> Extensions<A> {
 
 	/// How many there are.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn len(&self) -> usize {
+	pub fn len(&self) -> usize {
 		self.list.len()
 	}
 
 	/// Whether there are none.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn is_empty(&self) -> bool {
+	pub fn is_empty(&self) -> bool {
 		self.list.is_empty()
 	}
 
@@ -406,25 +409,25 @@ impl<A: 'static> Extensions<A> {
 	/// that does nothing until [`Extensions::put`] puts it back (a
 	/// zero-sized box: no allocation).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn take(&mut self, i: usize) -> Box<dyn Extension<A>> {
+	pub fn take(&mut self, i: usize) -> Box<dyn Extension<A>> {
 		std::mem::replace(&mut self.list[i], Box::new(Vacant))
 	}
 
 	/// Puts extension `i` back after [`Extensions::take`].
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn put(&mut self, i: usize, extension: Box<dyn Extension<A>>) {
+	pub fn put(&mut self, i: usize, extension: Box<dyn Extension<A>>) {
 		self.list[i] = extension;
 	}
 
 	/// Their command sets ([`Extension::commands`]), in registration order.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn commands(&self) -> Vec<CommandSet> {
+	pub fn commands(&self) -> Vec<CommandSet> {
 		self.list.iter().filter_map(|e| e.commands()).collect()
 	}
 
 	/// The extension whose command set is named `set`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn find(&self, set: &str) -> Option<usize> {
+	pub fn find(&self, set: &str) -> Option<usize> {
 		self
 			.list
 			.iter()
@@ -433,7 +436,7 @@ impl<A: 'static> Extensions<A> {
 
 	/// [`Extension::frame`] of every extension.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn frame(&mut self, timing: &FrameTiming<'_>) {
+	pub fn frame(&mut self, timing: &FrameTiming<'_>) {
 		for extension in &mut self.list {
 			extension.frame(timing);
 		}
@@ -441,7 +444,7 @@ impl<A: 'static> Extensions<A> {
 
 	/// [`Extension::updated`] of every extension: whether any changed the
 	/// document.
-	pub(crate) fn updated(&mut self, doc: &mut Document) -> bool {
+	pub fn updated(&mut self, doc: &mut Document) -> bool {
 		let mut changed = false;
 		for extension in &mut self.list {
 			changed |= extension.updated(doc);
@@ -458,7 +461,7 @@ impl<A: 'static> Extensions<A> {
 
 	/// [`Extension::synced`] of every extension: whether any changed the
 	/// document.
-	pub(crate) fn synced(&mut self, cx: &mut Synced<'_>) -> bool {
+	pub fn synced(&mut self, cx: &mut Synced<'_>) -> bool {
 		let mut changed = false;
 		for extension in &mut self.list {
 			changed |= extension.synced(&mut cx.reborrow());
@@ -471,7 +474,7 @@ impl<A: 'static> Extensions<A> {
 	///
 	/// # Errors
 	/// No extension consumed `event`.
-	pub(crate) fn host_event(
+	pub fn host_event(
 		&mut self,
 		mut host: Option<&mut Host>,
 		mut doc: Lent<'_>,
@@ -538,13 +541,13 @@ impl<A: 'static> Extensions<A> {
 	/// Whether extension `i`'s last command replies later
 	/// ([`Extension::awaits`]).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn awaits(&self, i: usize) -> bool {
+	pub fn awaits(&self, i: usize) -> bool {
 		self.list[i].awaits()
 	}
 
 	/// [`Extension::stats`] of every extension.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn stats(&mut self, doc: &mut Document, stats: &mut serde_json::Map<String, Json>) {
+	pub fn stats(&mut self, doc: &mut Document, stats: &mut serde_json::Map<String, Json>) {
 		for extension in &mut self.list {
 			extension.stats(doc, stats);
 		}

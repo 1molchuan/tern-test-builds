@@ -1,5 +1,6 @@
 //! Proc macros for the retained UI (`ui!` markup that mounts element trees and
-//! binds refs), apps (`#[app]`) and command grammars (`#[derive(Grammar)]`).
+//! binds refs), apps (`#[app]`), command grammars (`#[derive(Grammar)]`) and
+//! widget props (`#[derive(Props)]`).
 //!
 //! [`ui!`] lowers HTML-like markup into calls on `stencil_ui::Ui` (the
 //! contract is `plan/ui-contract.md`):
@@ -43,6 +44,7 @@ use proc_macro::TokenStream;
 mod app;
 mod grammar;
 mod markup;
+mod props;
 mod ui;
 
 /// Makes an app binary out of its boot function (re-exported as
@@ -50,20 +52,27 @@ mod ui;
 ///
 /// Implements `stencil_window::App` for the app type the function returns
 /// and emits a `main` next to it that the binary's `main.rs` imports
-/// (`use my_app::main;`).
+/// (`use my_app::main;`): the runtime's command line
+/// (`stencil_window::cli::run`), or on the harness `stencil_harness`'s
+/// (`stencil_harness::cli::run`: `shot`, `serve`, `ctl`, `--control`), for
+/// which it also implements `stencil_harness::Harness`. An app is on the
+/// harness with the bare `harness` flag or any of the harness's keys
+/// (`world`, `help`, `default_shots`, `appearances`, `timeout`, `goldens`,
+/// `companions`, `control_sources`); its crate then depends on
+/// `stencil-harness`.
 ///
 /// Keys: `name` (binary name) and `window` (`fn() -> WindowOptions`) are
-/// required; `world` (its `stencil_window::scenario::World` commands,
-/// default `stencil_window::scenario::NoWorld`), `help` (a
-/// `stencil_window::Help`: what `<app> help` says about the app),
-/// `value_flags`, `default_shots`, `appearances`, `timeout` (seconds),
-/// `goldens` (directory under the crate), `argv`, `companions`, `state`,
-/// `gpu_choice` (functions; `gpu_choice` a `fn() -> GpuChoice` picking the
-/// window's device), `trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`:
-/// the app's diagnostics identity, `App::trace`) and `control_sources` (a
-/// list of `stencil_window::control::Source`s: where else control lines come
-/// from and a bare `ctl` goes, `App::CONTROL_SOURCES`) override the `App`
-/// defaults.
+/// required; `value_flags`, `argv`, `state`, `gpu_choice` (functions;
+/// `gpu_choice` a `fn() -> GpuChoice` picking the window's device) and
+/// `trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`: the app's
+/// diagnostics identity, `App::trace`) override the `App` defaults; `world`
+/// (its `stencil_harness::scenario::World` commands, default
+/// `stencil_harness::scenario::NoWorld`), `help` (a `stencil_harness::Help`:
+/// what `<app> help` says about the app), `default_shots`, `appearances`,
+/// `timeout` (seconds), `goldens` (directory under the crate), `companions`
+/// and `control_sources` (a list of `stencil_harness::control::Source`s:
+/// where else control lines come from and a bare `ctl` goes,
+/// `Harness::CONTROL_SOURCES`) override the `Harness` defaults.
 /// `extensions = [stencil_chrome::Chrome, stencil_devtools::Devtools::new()]`
 /// lists the `stencil_window::Extension`s of every document
 /// (`App::extensions`), each a `Default` type (a path) or an expression
@@ -139,6 +148,42 @@ pub fn app(attr: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_derive(Grammar, attributes(op))]
 pub fn grammar(input: TokenStream) -> TokenStream {
 	match grammar::expand(input.into()) {
+		Ok(tokens) => tokens.into(),
+		Err(error) => error.into_compile_error().into(),
+	}
+}
+
+/// Gives a widget's prop struct `Default` and one `#[must_use]` builder
+/// setter per field (re-exported as `stencil_ui::Props`), each documented
+/// by its field's doc comment.
+///
+/// A setter is named after its field and takes its type; an `Option<T>`
+/// field's takes `T` (stored as `Some`), a callback field
+/// (`Option<Rc<dyn Fn(…)>>`) takes `impl Fn(…) + 'static`, and scalar
+/// fields (`bool`, integers, floats, `char`) get `const` setters. Field
+/// attributes: `#[prop(into)]` takes `impl Into<T>`, `#[prop(option)]` makes
+/// an `Option` field's setter take the `Option`, `#[prop(skip)]` leaves the
+/// field without a setter (the widget writes its own), and
+/// `#[prop(default = expr)]` sets its `Default` value (else
+/// `Default::default()`, with no bounds added to the struct's generics).
+///
+/// ```ignore
+/// #[derive(Props)]
+/// pub struct Select<A: 'static, T: 'static> {
+/// 	/// Sets the current value.
+/// 	value:     Option<T>,
+/// 	/// Names the control (`aria-label`) when no form label does.
+/// 	#[prop(into)]
+/// 	label:     Option<String>,
+/// 	/// Compact (26px) variant for toolbars.
+/// 	sm:        bool,
+/// 	/// Sets the change callback.
+/// 	on_change: Option<Rc<dyn Fn(&mut A, &T)>>,
+/// }
+/// ```
+#[proc_macro_derive(Props, attributes(prop))]
+pub fn props(input: TokenStream) -> TokenStream {
+	match props::expand(input.into()) {
 		Ok(tokens) => tokens.into(),
 		Err(error) => error.into_compile_error().into(),
 	}

@@ -7,9 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use stencil_devtools::Devtools;
+use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform::WindowOptions;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
-use stencil_window::{App, Doc, Extensions, Mode, Session, Viewport, scenario::NoWorld};
+use stencil_window::{App, Doc, Extensions, Mode};
 
 /// A button counting its clicks, with the devtools registered as an app
 /// whose own keymap binds F12 to their toggle.
@@ -32,9 +33,11 @@ impl HasUi for Lab {
 
 impl Doc for Lab {}
 
-impl App for Lab {
+impl Harness for Lab {
 	type World = NoWorld<Self>;
+}
 
+impl App for Lab {
 	const ID: &'static str = "com.example.lab";
 	const NAME: &'static str = "lab";
 

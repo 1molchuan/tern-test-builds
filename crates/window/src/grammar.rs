@@ -1,6 +1,7 @@
 //! Command grammars: how a line of words reads as a command and how the
-//! command spells back, for scenario scripts ([`crate::scenario`]) and any
-//! other word-based command line.
+//! command spells back, for scenario scripts (`stencil-harness`), the
+//! command sets extensions own ([`CommandSet`]) and any other word-based
+//! command line.
 //!
 //! A line is [`Token`]s ([`tokenize`]): bare words and `"quoted"` strings, up
 //! to a `#` comment. A [`Grammar`] reads tokens into a command, spells it back
@@ -139,8 +140,8 @@ pub fn word(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
 
 /// A command grammar: reads a line's tokens into a command, spells it back
 /// (`Display`) and lists its forms. `#[derive(Grammar)]` makes one (see the
-/// module docs); an app's scenario commands are one
-/// ([`World`](crate::scenario::World)).
+/// module docs); an app's scenario commands are one (`stencil-harness`'s
+/// `World`).
 pub trait Grammar: fmt::Display + Sized {
 	/// Its forms, in the order [`Grammar::claim`] tries them.
 	const FORMS: &'static [Form];
@@ -751,6 +752,152 @@ impl<'a, 'f> Spell<'a, 'f> {
 		} else {
 			self.f.write_str(" ")
 		}
+	}
+}
+
+/// A family of command words and the help `help dev` shows for them (an
+/// extension's, [`Extension::commands`](crate::Extension::commands)).
+#[derive(Clone, Copy, Debug)]
+pub struct CommandSet {
+	/// What help and collision errors call it (`control`, `devtools`, the
+	/// app's name for its world commands).
+	pub name:  &'static str,
+	/// Its forms, as help lists them: every word one starts with is the
+	/// set's.
+	pub forms: &'static [Form],
+}
+
+impl CommandSet {
+	/// The set `name` of `forms`.
+	pub const fn new(name: &'static str, forms: &'static [Form]) -> Self {
+		Self { name, forms }
+	}
+
+	/// The words its forms start with, each once, in order.
+	pub fn heads(&self) -> Vec<&'static str> {
+		let mut heads: Vec<&'static str> = Vec::new();
+		for head in Form::lines(self.forms).filter_map(Form::head) {
+			if !heads.contains(&head) {
+				heads.push(head);
+			}
+		}
+		heads
+	}
+}
+
+/// `^-?(\d+\.?\d*|\.\d+)$` on an unquoted token.
+fn is_num(token: Option<&Token>) -> bool {
+	let Some(token) = token.filter(|t| !t.quoted) else {
+		return false;
+	};
+	let s = token.text.strip_prefix('-').unwrap_or(&token.text);
+	let (int, frac) = match s.split_once('.') {
+		Some((int, frac)) => (int, Some(frac)),
+		None => (s, None),
+	};
+	let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+	match frac {
+		None => !int.is_empty() && digits(int),
+		Some(frac) => digits(int) && digits(frac) && (!int.is_empty() || !frac.is_empty()),
+	}
+}
+
+/// One command's word and arguments, with accessors producing the harness's
+/// error messages.
+pub struct Args<'a> {
+	/// The command word.
+	pub head: &'a str,
+	/// Tokens after the command word.
+	pub args: &'a [Token],
+}
+
+impl<'a> Args<'a> {
+	/// A line's first word and the tokens after it; `None` for an empty
+	/// line.
+	pub fn new(tokens: &'a [Token]) -> Option<Self> {
+		let (head, args) = tokens.split_first()?;
+		Some(Self { head: &head.text, args })
+	}
+
+	/// Argument count.
+	pub const fn len(&self) -> usize {
+		self.args.len()
+	}
+
+	/// Whether there are no arguments.
+	pub const fn is_empty(&self) -> bool {
+		self.args.is_empty()
+	}
+
+	/// Whether argument `i` is an unquoted number.
+	pub fn is_num(&self, i: usize) -> bool {
+		is_num(self.args.get(i))
+	}
+
+	/// Argument `i` as a number.
+	pub fn num(&self, i: usize, what: &str) -> Result<f64, String> {
+		match self.args.get(i) {
+			Some(a) if is_num(Some(a)) => a
+				.text
+				.parse()
+				.map_err(|_| format!("{}: bad number {:?}", self.head, a.text)),
+			arg => {
+				let got = arg.map_or_else(|| "nothing".to_owned(), |a| format!("{:?}", a.text));
+				Err(format!("{}: expected number for {what}, got {got}", self.head))
+			},
+		}
+	}
+
+	/// Argument `i` as an `f32`.
+	pub fn num32(&self, i: usize, what: &str) -> Result<f32, String> {
+		self.num(i, what).map(|v| v as f32)
+	}
+
+	/// Requires exactly `n` arguments.
+	pub fn arity(&self, n: usize) -> Result<(), String> {
+		if self.args.len() == n {
+			Ok(())
+		} else {
+			Err(format!("{}: expected {n} argument(s), got {}", self.head, self.args.len()))
+		}
+	}
+
+	/// A single `on|off` argument.
+	pub fn on_off(&self) -> Result<bool, String> {
+		self.arity(1)?;
+		match self.args[0].text.as_str() {
+			"on" => Ok(true),
+			"off" => Ok(false),
+			v => Err(format!("{}: expected on|off, got {v:?}", self.head)),
+		}
+	}
+
+	/// Arguments from `from` on, joined by spaces (non-empty).
+	pub fn rest(&self, from: usize) -> Result<String, String> {
+		let s = self
+			.args
+			.get(from..)
+			.unwrap_or_default()
+			.iter()
+			.map(|a| a.text.as_str())
+			.collect::<Vec<_>>()
+			.join(" ");
+		let s = s.trim();
+		if s.is_empty() {
+			return Err(format!("{}: missing argument", self.head));
+		}
+		Ok(s.to_owned())
+	}
+
+	/// A single argument's text.
+	pub fn text(&self) -> Result<String, String> {
+		self.arity(1)?;
+		Ok(self.args[0].text.clone())
+	}
+
+	/// Two numeric arguments starting at `i` as a point.
+	pub fn point(&self, i: usize) -> Result<[f32; 2], String> {
+		Ok([self.num32(i, "x")?, self.num32(i + 1, "y")?])
 	}
 }
 

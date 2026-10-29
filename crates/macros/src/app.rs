@@ -1,5 +1,8 @@
-//! `#[app(…)]` on an app's boot function: the `stencil_window::App` impl
-//! and the binary's `main`.
+//! `#[app(…)]` on an app's boot function: the `stencil_window::App` impl,
+//! for an app on the harness (the `harness` flag, or any of its keys such as
+//! `world`) the `stencil_harness::Harness` impl, and the binary's `main`
+//! (`stencil_harness::cli::run` on the harness, else
+//! `stencil_window::cli::run`).
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -13,11 +16,11 @@ use syn::{
 struct Args {
 	/// `name = "example"`.
 	name:          Option<LitStr>,
-	/// `world = World` (default: `stencil_window::scenario::NoWorld`).
+	/// `world = World` (default: `stencil_harness::scenario::NoWorld`).
 	world:         Option<Path>,
 	/// `window = options` (a `fn() -> WindowOptions`).
 	window:        Option<Path>,
-	/// `help = HELP` (a `stencil_window::Help`).
+	/// `help = HELP` (a `stencil_harness::Help`).
 	help:          Option<Expr>,
 	/// `value_flags = ["--repo"]`.
 	value_flags:   Option<Expr>,
@@ -58,6 +61,8 @@ struct Args {
 	icon:          Option<LitStr>,
 	/// The bare `single_instance` flag.
 	single:        bool,
+	/// The bare `harness` flag.
+	harness:       bool,
 }
 
 /// Pixel sizes of the PNG renders an `icon` provides.
@@ -133,6 +138,10 @@ impl Args {
 					args.single = true;
 					continue;
 				},
+				Meta::Path(flag) if flag.is_ident("harness") => {
+					args.harness = true;
+					continue;
+				},
 				Meta::NameValue(nv) if nv.path.is_ident("single_instance") => {
 					return Err(syn::Error::new(
 						nv.span(),
@@ -143,7 +152,7 @@ impl Args {
 				other => {
 					return Err(syn::Error::new(
 						other.span(),
-						"expected `key = value` or the `single_instance` flag",
+						"expected `key = value` or the `single_instance` or `harness` flag",
 					));
 				},
 			};
@@ -186,13 +195,27 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, bundle, web_views, world, \
 						 window, help, value_flags, default_shots, appearances, timeout, goldens, argv, \
-						 companions, extensions, state, gpu_choice, trace, control_sources or \
-						 single_instance",
+						 companions, extensions, state, gpu_choice, trace, control_sources, \
+						 single_instance or harness",
 					));
 				},
 			}
 		}
 		Ok(args)
+	}
+
+	/// Whether the app runs on the harness: the `harness` flag, or any of
+	/// the harness's keys.
+	const fn on_harness(&self) -> bool {
+		self.harness
+			|| self.world.is_some()
+			|| self.help.is_some()
+			|| self.default_shots.is_some()
+			|| self.appearances.is_some()
+			|| self.timeout.is_some()
+			|| self.goldens.is_some()
+			|| self.companions.is_some()
+			|| self.sources.is_some()
 	}
 }
 
@@ -225,14 +248,16 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let boot = &item.sig.ident;
 	let missing =
 		|what: &str| syn::Error::new(item.sig.ident.span(), format!("#[app] needs `{what} = …`"));
+	let on_harness = args.on_harness();
 	let name = args.name.ok_or_else(|| missing("name"))?;
 	let id = args.id.ok_or_else(|| missing("id"))?;
 	let window = args.window.ok_or_else(|| missing("window"))?;
 	let rt = quote!(::stencil_window);
+	let hx = quote!(::stencil_harness);
 	let world = args
 		.world
-		.map_or_else(|| quote!(#rt::scenario::NoWorld<Self>), |world| quote!(#world));
-	let help = args.help.map(|v| quote!(const HELP: #rt::Help = #v;));
+		.map_or_else(|| quote!(#hx::scenario::NoWorld<Self>), |world| quote!(#world));
+	let help = args.help.map(|v| quote!(const HELP: #hx::Help = #v;));
 	let value_flags = args
 		.value_flags
 		.map(|v| quote!(const VALUE_FLAGS: &'static [&'static str] = &#v;));
@@ -296,7 +321,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		quote! {
 			fn goldens() -> ::std::io::Result<::std::option::Option<::std::path::PathBuf>> {
 				::std::result::Result::Ok(::std::option::Option::Some(
-					::stencil_window::fixture_root!()?.join(#dir),
+					#hx::fixture_root!()?.join(#dir),
 				))
 			}
 		}
@@ -310,7 +335,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let companions = args.companions.map(|f| {
 		quote! {
-			fn companions(&mut self) -> ::std::vec::Vec<#rt::Companion> {
+			fn companions(&mut self) -> ::std::vec::Vec<#hx::Companion> {
 				#f(self)
 			}
 		}
@@ -329,7 +354,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		}
 	});
 	let control_sources = args.sources.map(
-		|sources| quote!(const CONTROL_SOURCES: &'static [#rt::control::Source] = &[#(#sources),*];),
+		|sources| quote!(const CONTROL_SOURCES: &'static [#hx::control::Source] = &[#(#sources),*];),
 	);
 	let state = args.state.map(|f| {
 		quote! {
@@ -354,6 +379,25 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let vis = &item.vis;
 	let main = format_ident!("main");
+	let (harness, cli) = if on_harness {
+		let harness = quote! {
+			impl #hx::Harness for #app {
+				#help
+				#default_shots
+				#appearances
+				#timeout
+				#control_sources
+
+				type World = #world;
+
+				#goldens
+				#companions
+			}
+		};
+		(harness, quote!(#hx::cli))
+	} else {
+		(TokenStream::new(), quote!(#rt::cli))
+	};
 	Ok(quote! {
 		#item
 
@@ -364,15 +408,8 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#icon
 			#bundle
 			#web_views
-			#help
 			#value_flags
-			#default_shots
-			#appearances
-			#timeout
 			#single
-			#control_sources
-
-			type World = #world;
 
 			fn window() -> #rt::WindowOptions {
 				#window()
@@ -385,19 +422,20 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 				#boot(args, mode)
 			}
 
-			#goldens
 			#argv
-			#companions
 			#extensions
 			#state
 			#gpu_choice
 			#trace
 		}
 
-		/// The app binary's entry point: the runtime's command line
-		/// (`stencil_window::cli`); the binary's `main.rs` imports it.
+		#harness
+
+		/// The app binary's entry point: its command line
+		/// (`stencil_window::cli`, or `stencil_harness::cli` on the harness);
+		/// the binary's `main.rs` imports it.
 		#vis fn #main() -> ::std::process::ExitCode {
-			#rt::cli::run::<#app>()
+			#cli::run::<#app>()
 		}
 	})
 }
@@ -470,15 +508,46 @@ mod tests {
 			.expect("the app should expand")
 			.to_string();
 		for part in [
+			quote!(impl ::stencil_harness::Harness for Example),
 			quote!(
-				type World = ::stencil_window::scenario::NoWorld<Self>;
+				type World = ::stencil_harness::scenario::NoWorld<Self>;
 			),
 			quote!(.with(<stencil_chrome::Chrome as ::std::default::Default>::default())),
 			quote!(.with(stencil_devtools::Devtools::new().shortcut(false))),
 			quote!(
-				const CONTROL_SOURCES: &'static [::stencil_window::control::Source] =
+				const CONTROL_SOURCES: &'static [::stencil_harness::control::Source] =
 					&[crate::ctl::PANE];
 			),
+			quote!(::stencil_harness::cli::run::<Example>()),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
+	}
+
+	#[test]
+	fn an_app_off_the_harness_gets_the_runtimes_command_line_alone() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let plain = quote!(name = "example", id = "com.example.app", window = options);
+		let out = expand(plain, item.clone())
+			.expect("the app should expand")
+			.to_string();
+		let harness = quote!(::stencil_harness).to_string();
+		assert!(!out.contains(&harness), "no harness in {out}");
+		let run = quote!(::stencil_window::cli::run::<Example>()).to_string();
+		assert!(out.contains(&run), "{run} in {out}");
+
+		let flagged = quote!(name = "example", id = "com.example.app", window = options, harness);
+		let out = expand(flagged, item)
+			.expect("the app should expand")
+			.to_string();
+		for part in [
+			quote!(impl ::stencil_harness::Harness for Example),
+			quote!(::stencil_harness::cli::run::<Example>()),
 		] {
 			let part = part.to_string();
 			assert!(out.contains(&part), "{part} in {out}");
@@ -493,7 +562,7 @@ mod tests {
 		);
 		assert_eq!(
 			parse_error(quote!(headless)),
-			"expected `key = value` or the `single_instance` flag"
+			"expected `key = value` or the `single_instance` or `harness` flag"
 		);
 		assert_eq!(parse_error(quote!(id = so::stencil)), "expected a string literal");
 		assert!(parse_error(quote!(bundle_id = "x")).starts_with("unknown key"));

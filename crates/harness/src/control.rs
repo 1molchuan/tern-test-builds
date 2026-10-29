@@ -20,7 +20,7 @@
 //! `ctl` ([`ctl`], [`ctl_file`]) sends lines over a [`Channel`]: an
 //! endpoint's connection ([`connect`]), or without `--control` the route of
 //! one of the app's control sources ([`Source`],
-//! [`App::CONTROL_SOURCES`](crate::App::CONTROL_SOURCES)). It anchors the
+//! [`Harness::CONTROL_SOURCES`](crate::Harness::CONTROL_SOURCES)). It anchors the
 //! paths a `css` line names to its own working directory first, so a command
 //! means what it says where it was typed, wherever the app runs.
 //!
@@ -278,7 +278,7 @@ pub struct Request {
 /// A way control lines reach an app's windows besides their endpoint
 /// (Tern's `tern ctl` in one of its panes, relayed by its daemon to the
 /// window showing the pane), declared by the app
-/// ([`App::CONTROL_SOURCES`](crate::App::CONTROL_SOURCES)).
+/// ([`Harness::CONTROL_SOURCES`](crate::Harness::CONTROL_SOURCES)).
 #[derive(Clone, Copy, Debug)]
 pub struct Source {
 	/// What logs call it (`pane`); the name its windows add its lines
@@ -291,11 +291,11 @@ pub struct Source {
 }
 
 /// Hands the lines `requests` brings to the window attaching now, from a
-/// [`Doc::attached`](crate::Doc::attached) hook (Tern's relayed `tern ctl`
+/// [`Doc::attached`](stencil_window::Doc::attached) hook (Tern's relayed `tern ctl`
 /// lines): the window runs each as an endpoint client's line, on itself
 /// whatever `target` names, and sends the reply on the request's channel.
 /// It takes the lines when it wakes, so the sender wakes the window after
-/// each one (the document's [`Doc::waker`](crate::Doc::waker)); the source
+/// each one (the document's [`Doc::waker`](stencil_window::Doc::waker)); the source
 /// ends once the sender is dropped.
 pub fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
 	crate::live::add_source(name, requests);
@@ -535,14 +535,14 @@ pub enum Control {
 	Tree(Option<String>),
 	/// `pick x y`: the element at a viewport point.
 	Pick(f32, f32),
-	/// `state`: the app's own state ([`App::state`](crate::App::state)).
+	/// `state`: the app's own state ([`App::state`](stencil_window::App::state)).
 	State,
 	/// `stats`: clocks, frames, document size, pointer, the resolved
 	/// `cursor` (the CSS keyword the host is asked to show, or
 	/// `rotate(<degrees>deg)` for a turned rotate cursor), what keeps
 	/// frames coming, the drag out of the window in progress (`drag`,
 	/// [`drag_json`]) and what the extensions add
-	/// ([`Extension::stats`](crate::Extension::stats): `stencil-webview`'s
+	/// ([`Extension::stats`](stencil_window::Extension::stats): `stencil-webview`'s
 	/// `webviews`).
 	Stats,
 	/// `layers`: the last frame's compositing layers.
@@ -551,7 +551,7 @@ pub enum Control {
 	/// document's accessibility tree as assistive technologies get it
 	/// ([`a11y_json`]).
 	A11y,
-	/// `menus`: the document's native menus ([`Doc::menus`](crate::Doc::menus)):
+	/// `menus`: the document's native menus ([`Doc::menus`](stencil_window::Doc::menus)):
 	/// menu bar, Dock menu, tray and open context menu, as JSON rows (actions
 	/// with `id`, `label`, `enabled`, `checked`/`radio`, `accelerator`,
 	/// `sublabel`; submenus with nested `items`; `{"role":…}`,

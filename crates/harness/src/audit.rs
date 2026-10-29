@@ -12,7 +12,7 @@
 //! from the developer's checkout, say):
 //!
 //! ```ignore
-//! use stencil_window::audit::{Shard, check_goldens};
+//! use stencil_harness::audit::{Shard, check_goldens};
 //!
 //! #[test]
 //! fn goldens_name_every_control() {
@@ -29,9 +29,10 @@ use std::{fmt, fs, path::PathBuf};
 
 pub use stencil_ui::a11y::audit::Problem;
 use stencil_ui::{Document, a11y};
+use stencil_window::MAIN;
 
 use crate::{
-	App, Session, dump,
+	Harness, Session, dump,
 	session::{SizeOverride, run_file_observed},
 };
 
@@ -88,7 +89,7 @@ impl Shard {
 /// Audits the app's goldens in `shard`; returns sorted
 /// `scenario[/doc]: finding` lines.
 ///
-/// Each `*.txt` in [`App::goldens`] plays headlessly in the light theme on
+/// Each `*.txt` in [`Harness::goldens`] plays headlessly in the light theme on
 /// an app booted with `args` (shots to `$TMPDIR/stencil-audit/<app>`);
 /// every document is audited at each `shot` and at the end, and findings
 /// are deduplicated per scenario.
@@ -97,7 +98,7 @@ impl Shard {
 ///
 /// # Errors
 /// No GPU, no goldens directory, or `shard.index` not below `shard.count`.
-pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String>, String> {
+pub fn audit_goldens<A: Harness>(shard: Shard, args: &[String]) -> Result<Vec<String>, String> {
 	if shard.index >= shard.count {
 		return Err(format!("shard {} of {} does not exist", shard.index, shard.count));
 	}
@@ -126,7 +127,7 @@ pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String
 		let mut seen = |session: &mut Session<A>, _: &str| {
 			for (name, doc) in session.documents() {
 				for finding in audit(doc) {
-					let at = if name == crate::MAIN {
+					let at = if name == MAIN {
 						scenario.clone()
 					} else {
 						format!("{scenario}/{name}")
@@ -155,7 +156,7 @@ pub fn audit_goldens<A: App>(shard: Shard, args: &[String]) -> Result<Vec<String
 ///
 /// # Panics
 /// A golden did not run or a control is unnamed or untitled.
-pub fn check_goldens<A: App>(shard: Shard, args: &[String]) {
+pub fn check_goldens<A: Harness>(shard: Shard, args: &[String]) {
 	let findings = audit_goldens::<A>(shard, args).unwrap_or_else(|e| panic!("{}: {e}", A::NAME));
 	assert!(
 		findings.is_empty(),

@@ -5,7 +5,8 @@
 //! [`init`] once, first thing in `main`, with a [`Config`] naming the app,
 //! the process's role, the app's own log targets, the prefix of the
 //! variables below and its profiles' defaults (`stencil_window::cli::run`
-//! does for every app's window, `serve` and `shot`; an app's helper
+//! and `stencil_harness::cli::run` do for every app's window, `serve` and
+//! `shot`; an app's helper
 //! processes, such as a daemon, do for theirs; the WebAssembly modules in
 //! `mount`). Without it, in tests and libraries' examples, nothing listens
 //! and every callsite costs one relaxed load.
@@ -43,7 +44,7 @@
 //!
 //! CI shipping builds omit automatic tracing file/line/module metadata and
 //! location-derived event names. Default targets become crate names, so use
-//! `stencil_window=trace`, not `stencil_window::control=trace`, in their
+//! `stencil_harness=trace`, not `stencil_harness::control=trace`, in their
 //! filters.
 //! Explicit semantic targets, span names, messages and fields remain intact;
 //! private debug-symbol sidecars still resolve crash addresses. Developer
@@ -58,7 +59,7 @@
 //!   error: comma-separated `target=level` (a target prefix: `stencil` is every
 //!   workspace crate, `stencil_term::vt` one module) and a bare level for the
 //!   rest. `STENCIL_LOG=debug`,
-//!   `STENCIL_LOG=warn,stencil_window::control=trace`.
+//!   `STENCIL_LOG=warn,stencil_harness::control=trace`.
 //! - `STENCIL_TRACE=1` records a profile from launch with the default
 //!   directives ([`profile::start`]); `STENCIL_TRACE=DIRECTIVES` chooses what.
 //! - `STENCIL_LOG_DIR=DIR` moves the log files and profiles.

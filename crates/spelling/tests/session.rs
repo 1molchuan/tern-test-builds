@@ -4,10 +4,11 @@
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform::WindowOptions;
 use stencil_spelling::{Spelling, text_field_action, text_field_menu};
 use stencil_ui::{EventKind, HasUi, PointerButton, Tag, Ui};
-use stencil_window::{App, Doc, Extensions, Menus, Mode, Session, Viewport, scenario::NoWorld};
+use stencil_window::{App, Doc, Extensions, Menus, Mode};
 
 /// A document with one textarea whose secondary presses open the
 /// text-field menu, logging the other menu actions.
@@ -38,9 +39,11 @@ impl Doc for Memo {
 	}
 }
 
-impl App for Memo {
+impl Harness for Memo {
 	type World = NoWorld<Self>;
+}
 
+impl App for Memo {
 	const ID: &'static str = "com.example.memo";
 	const NAME: &'static str = "memo";
 

@@ -1,4 +1,4 @@
-//! The scenario DSL every [`App`](crate::App) speaks, shared with the Chrome
+//! The scenario DSL every [`Harness`](crate::Harness) app speaks, shared with the Chrome
 //! reference harness (`tools/ref/scenario.ts`).
 //!
 //! One command per line, `#` starts a comment, double-quoted strings may
@@ -8,10 +8,10 @@
 //!
 //! [`Op`]s are the harness's own commands (viewport, time, input, shots);
 //! every app runs them the same way. The app's extensions add words of
-//! their own ([`Extension::commands`](crate::Extension::commands): the
+//! their own ([`Extension::commands`](stencil_window::Extension::commands): the
 //! devtools' `devtools [open|close]`). [`World`] commands are the app's
 //! hooks (the harness's `window.__demo`): each app's are a [`Grammar`]
-//! (usually `#[derive(Grammar)]`, see [`crate::grammar`]) that runs them. A
+//! (usually `#[derive(Grammar)]`, see [`stencil_window::grammar`]) that runs them. A
 //! line's first word says which of them reads it ([`Commands`]); no two
 //! claim one word.
 //!
@@ -71,7 +71,7 @@
 //!   stop` finishes the file (so does the scenario's end). Stretches a served
 //!   session passes without frames (quiet time between commands) are left out.
 //! - `appearance light|dark`: the system appearance every document follows
-//!   ([`Doc::appearance`](crate::Doc::appearance)).
+//!   ([`Doc::preferences`](stencil_window::Doc::preferences)).
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
 //! - `reduce-transparency on|off`, `increase-contrast on|off`,
@@ -80,7 +80,7 @@
 //! - `target <name>`: later input and inspection commands go to another of the
 //!   app's documents (Reel's `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
-//!   ([`Doc::menus`](crate::Doc::menus)): from its open context menu (which
+//!   ([`Doc::menus`](stencil_window::Doc::menus)): from its open context menu (which
 //!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
 //!   the open context menu.
 //! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
@@ -107,7 +107,7 @@
 //!   system's) holds exactly those flavors; a raw flavor `TYPE` (a UTI such as
 //!   `com.apple.drawing`, a MIME type) holds the bytes of the file at `PATH`,
 //!   read when the command runs. Paste it with the paste key (`key Meta+v`),
-//!   which runs [`Doc::paste`](crate::Doc::paste) before a text field's paste.
+//!   which runs [`Doc::paste`](stencil_window::Doc::paste) before a text field's paste.
 //!
 //! The app's extensions bring words of their own (`stencil-system`'s
 //! `dialog`, `notification-click`, …; `stencil-spelling`'s `spelling`),
@@ -118,11 +118,9 @@ use std::{fmt, path::PathBuf};
 use stencil_platform::{
 	ClipboardData, DragData, DropOp, Modifiers, ScrollPhase, SwipeDirection, accesskit::Action,
 };
+use stencil_window::grammar::{Args, Form, Grammar, Token, quoted, tokenize, word};
 
-use crate::{
-	commands::{Commands, Owner},
-	grammar::{Form, Grammar, Token, quoted, tokenize, word},
-};
+use crate::commands::{Commands, Owner};
 
 /// A point in viewport CSS px.
 pub type Point = [f32; 2];
@@ -1312,7 +1310,7 @@ pub enum Command<W> {
 	/// A harness command.
 	Op(Op),
 	/// A command of the app's extension whose set is named `set`
-	/// ([`Extension::command`](crate::Extension::command)).
+	/// ([`Extension::command`](stencil_window::Extension::command)).
 	Extension {
 		/// The extension's command set.
 		set:  &'static str,
@@ -1440,122 +1438,6 @@ pub struct ScenarioError {
 	pub message: String,
 }
 
-/// `^-?(\d+\.?\d*|\.\d+)$` on an unquoted token.
-fn is_num(token: Option<&Token>) -> bool {
-	let Some(token) = token.filter(|t| !t.quoted) else {
-		return false;
-	};
-	let s = token.text.strip_prefix('-').unwrap_or(&token.text);
-	let (int, frac) = match s.split_once('.') {
-		Some((int, frac)) => (int, Some(frac)),
-		None => (s, None),
-	};
-	let digits = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
-	match frac {
-		None => !int.is_empty() && digits(int),
-		Some(frac) => digits(int) && digits(frac) && (!int.is_empty() || !frac.is_empty()),
-	}
-}
-
-/// One command's word and arguments, with accessors producing the harness's
-/// error messages.
-pub struct Args<'a> {
-	/// The command word.
-	pub head: &'a str,
-	/// Tokens after the command word.
-	pub args: &'a [Token],
-}
-
-impl<'a> Args<'a> {
-	/// A line's first word and the tokens after it; `None` for an empty
-	/// line.
-	pub fn new(tokens: &'a [Token]) -> Option<Self> {
-		let (head, args) = tokens.split_first()?;
-		Some(Self { head: &head.text, args })
-	}
-
-	/// Argument count.
-	pub const fn len(&self) -> usize {
-		self.args.len()
-	}
-
-	/// Whether there are no arguments.
-	pub const fn is_empty(&self) -> bool {
-		self.args.is_empty()
-	}
-
-	/// Whether argument `i` is an unquoted number.
-	pub fn is_num(&self, i: usize) -> bool {
-		is_num(self.args.get(i))
-	}
-
-	/// Argument `i` as a number.
-	pub fn num(&self, i: usize, what: &str) -> Result<f64, String> {
-		match self.args.get(i) {
-			Some(a) if is_num(Some(a)) => a
-				.text
-				.parse()
-				.map_err(|_| format!("{}: bad number {:?}", self.head, a.text)),
-			arg => {
-				let got = arg.map_or_else(|| "nothing".to_owned(), |a| format!("{:?}", a.text));
-				Err(format!("{}: expected number for {what}, got {got}", self.head))
-			},
-		}
-	}
-
-	/// Argument `i` as an `f32`.
-	pub fn num32(&self, i: usize, what: &str) -> Result<f32, String> {
-		self.num(i, what).map(|v| v as f32)
-	}
-
-	/// Requires exactly `n` arguments.
-	pub fn arity(&self, n: usize) -> Result<(), String> {
-		if self.args.len() == n {
-			Ok(())
-		} else {
-			Err(format!("{}: expected {n} argument(s), got {}", self.head, self.args.len()))
-		}
-	}
-
-	/// A single `on|off` argument.
-	pub fn on_off(&self) -> Result<bool, String> {
-		self.arity(1)?;
-		match self.args[0].text.as_str() {
-			"on" => Ok(true),
-			"off" => Ok(false),
-			v => Err(format!("{}: expected on|off, got {v:?}", self.head)),
-		}
-	}
-
-	/// Arguments from `from` on, joined by spaces (non-empty).
-	pub fn rest(&self, from: usize) -> Result<String, String> {
-		let s = self
-			.args
-			.get(from..)
-			.unwrap_or_default()
-			.iter()
-			.map(|a| a.text.as_str())
-			.collect::<Vec<_>>()
-			.join(" ");
-		let s = s.trim();
-		if s.is_empty() {
-			return Err(format!("{}: missing argument", self.head));
-		}
-		Ok(s.to_owned())
-	}
-
-	/// A single argument's text.
-	pub fn text(&self) -> Result<String, String> {
-		self.arity(1)?;
-		Ok(self.args[0].text.clone())
-	}
-
-	/// Two numeric arguments starting at `i` as a point.
-	pub fn point(&self, i: usize) -> Result<Point, String> {
-		Ok([self.num32(i, "x")?, self.num32(i + 1, "y")?])
-	}
-}
-
 /// Parses one line of the app whose command sets are `commands` (and whose
 /// world commands are `W`): the set its first word belongs to reads it.
 /// `Ok(None)` for blank and comment-only lines.
@@ -1643,8 +1525,7 @@ mod tests {
 	}
 
 	impl Grammar for Run {
-		const FORMS: &'static [crate::grammar::Form] =
-			&[crate::grammar::Form::text("run", "\"<prompt>\" [x y]", "runs a prompt")];
+		const FORMS: &'static [Form] = &[Form::text("run", "\"<prompt>\" [x y]", "runs a prompt")];
 
 		fn claim(tokens: &[Token]) -> Option<Result<Self, String>> {
 			let a = Args::new(tokens)?;
@@ -1750,7 +1631,7 @@ mod tests {
 
 	#[test]
 	fn an_extensions_words_read_as_its_commands() {
-		use crate::commands::CommandSet;
+		use stencil_window::grammar::CommandSet;
 		let devtools = CommandSet::new(
 			"devtools",
 			Vec::leak(vec![Form::text("devtools", "[open|close]", "the devtools")]),

@@ -1004,7 +1004,7 @@ fn merge_ghosts(
 	sheets: &[(&str, &str)],
 	own: &mut Vec<Section>,
 ) {
-	let viewport = doc.viewport;
+	let env = doc.media_env();
 	let mut kept = Vec::with_capacity(state.ghosts.len());
 	for ghost in std::mem::take(&mut state.ghosts) {
 		let Some((order, src)) = sheets
@@ -1022,15 +1022,7 @@ fn merge_ghosts(
 			continue;
 		}
 		let (line, column) = source::position(src, ghost.offset);
-		let matches_media = ghost.media.is_none_or(|m| {
-			m.matches(
-				viewport[0],
-				viewport[1],
-				doc.reduced_motion,
-				doc.reduced_transparency,
-				doc.increased_contrast,
-			)
-		});
+		let matches_media = ghost.media.is_none_or(|m| m.matches(&env));
 		let list = css::parse_selectors(&ghost.selectors).unwrap_or_default();
 		let selectors: Vec<(String, bool)> = list
 			.iter()

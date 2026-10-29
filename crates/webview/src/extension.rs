@@ -20,7 +20,10 @@ use stencil_window::{Doc, Extension, Lent, Synced};
 #[cfg(not(target_arch = "wasm32"))]
 use {
 	serde_json::{Map, Value as Json},
-	stencil_window::{Driver, commands::CommandSet, grammar::Token},
+	stencil_window::{
+		Driver,
+		grammar::{CommandSet, Token},
+	},
 };
 
 #[cfg(target_os = "linux")]

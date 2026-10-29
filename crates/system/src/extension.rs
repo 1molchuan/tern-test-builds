@@ -10,7 +10,10 @@ use stencil_platform::DialogId;
 use stencil_platform::{Event, Host};
 use stencil_window::{Doc, Extension, Lent, Synced};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_window::{Driver, commands::CommandSet, grammar::Token};
+use stencil_window::{
+	Driver,
+	grammar::{CommandSet, Token},
+};
 
 use crate::{HasSystem, SystemEvent, SystemService, system::system_event};
 #[cfg(not(target_arch = "wasm32"))]

@@ -13,6 +13,7 @@ stencil-ui.workspace = true
 stencil-window.workspace = true
 
 [dev-dependencies]
+stencil-harness.workspace = true
 stencil-theme-geist.workspace = true
 
 [lints]

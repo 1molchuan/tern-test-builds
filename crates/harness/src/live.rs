@@ -1,0 +1,1191 @@
+//! The live control channel: the control protocol ([`crate::control`])
+//! driving real windows (`<app> --control EP`), through each window's
+//! control channel ([`stencil_window::set_channels`]).
+//!
+//! One process-wide hub (on the UI thread) queues requests from the
+//! endpoint's client threads and routes each to a window by its first word
+//! ([`Commands::owner`]): scenario input and inspection commands to the
+//! `target` window (`main` until `target <name>` switches), world commands,
+//! the extensions' commands and `state` to the main window. A window runs
+//! its requests when it pumps its channel ([`ChannelHooks::pump`]); commands
+//! that take time (`wait`, typing delays, settles) reply when it has passed,
+//! without blocking the UI thread, and later requests queue behind them. The
+//! hub runs without an endpoint too: control sources a document adds as it
+//! attaches ([`control::add_source`]: Tern's `tern ctl` in one of its panes)
+//! hand their lines to that window, which takes them when their sender wakes
+//! it and runs them on itself, whatever `target` names, before the
+//! endpoint's next.
+//!
+//! Input commands synthesize the platform events AppKit would deliver and
+//! feed them through the window's `App::event`, the path real `NSEvent`s take,
+//! with the same coordinates (view points = CSS px); the OS cursor and
+//! keyboard are never touched, and an injected pointer's cursor shape is not
+//! pushed to the OS. Gestures (`pinch`, `rotate`, `swipe`, `force-click`,
+//! `touch move`) play their events one display frame apart, replying after
+//! the last. `size W H` resizes the window's content (then settles
+//! 300 ms like the harness), `shot <name>` renders the window's current
+//! frame at its pixel size to `<out>/<name>.png` plus its layout dump.
+//! `menu <id>` delivers the `Event::Menu` choosing the item would (closing
+//! the open context menu first when the item is in it; the platform's
+//! `MenuClosed` follows), `menu-close` closes the context menu. `a11y ACTION
+//! SELECTOR` delivers the `Event::AccessibilityAction` a screen reader's
+//! request would; `a11y` alone snapshots the window's accessibility tree
+//! without touching the updates it sends the platform. `drop` delivers the
+//! `DragEnter`, `DragOver` and (when accepted) `Drop` a system drag from
+//! another app would, or `DragLeave` when the document rejects it. A drag
+//! out requested by injected input is not handed to the system (it can only
+//! drag from a real press); `drag-end` delivers its `DragEnded`.
+//! `stencil-system`'s words (`dialog`, `notification-click`, `system`, …)
+//! and `stencil-spelling`'s `spelling` are their extensions' own.
+//! `css NAME PATH` restyles the window from a file on
+//! disk (replacing the sheet named `NAME`) and `css reload` from every
+//! sheet's edited file, bringing it up to date at once, so styles can be
+//! iterated on without a rebuild. An extension's words (`devtools
+//! [open|close]`, `stencil-webview`'s `webcall`) run on the main window,
+//! whichever window is targeted
+//! ([`Extension::command`](stencil_window::Extension::command)), replying
+//! at once or, when the extension says so, once its reply is ready (or after
+//! the channel's timeout; [`Extension::reply`](stencil_window::Extension::reply)).
+
+use std::{any::Any, cell::RefCell, collections::VecDeque, path::PathBuf};
+
+use serde_json::{Value, json};
+use stencil_platform::{
+	self as platform, EditCommand, Event, Host, Point, Pointer, PointerButton, Proxy, Size,
+};
+use stencil_thread::{Later, Wake};
+use stencil_window::{
+	Channel, ChannelHooks, ChannelWindow, MAIN,
+	grammar::{Grammar as _, Token, tokenize},
+	no_menus_json, set_channels,
+};
+
+use crate::{
+	Harness, Settle,
+	capture::{Caret, capture},
+	commands::{Commands, Owner},
+	control::{self, Control, Listener, PerfCmd, Request},
+	dump,
+	scenario::{self, ClickButton, ClickTarget, Op, World as _},
+	session::{FRAME_MS, MOVE_STEPS, RESIZE_MS, TYPE_DELAY_MS, write_shot},
+	synth::{self, Script},
+};
+
+/// Delay between the `quit` reply and quitting, so it reaches the client
+/// (s).
+const QUIT_S: f64 = 0.1;
+/// How often a pending wait is re-checked (s).
+const POLL_S: f64 = 0.05;
+
+/// The process's control hub.
+struct Hub {
+	/// App name (layout dump `page`).
+	page:     &'static str,
+	/// Requests from client threads.
+	rx:       flume::Receiver<Request>,
+	/// Requests not yet run, in arrival order.
+	queue:    VecDeque<Request>,
+	/// Registered windows in attach order: name, [`Registration`] number,
+	/// wake.
+	windows:  Vec<(&'static str, u64, Proxy)>,
+	/// The last [`Registration`] number given.
+	issued:   u64,
+	/// Where client threads' wakes go (the main window, once it registers).
+	main:     Later,
+	/// The window scenario input goes to.
+	target:   String,
+	/// The window whose request is waiting on time; later ones queue.
+	held:     Option<&'static str>,
+	/// Where `shot` writes.
+	out:      PathBuf,
+	/// The app's command sets: which window a line goes to.
+	commands: Commands,
+}
+
+thread_local! {
+	/// The control hub of a process running windows ([`install`]).
+	static HUB: RefCell<Option<Hub>> = const { RefCell::new(None) };
+	/// The control sources documents added ([`control::add_source`]) that
+	/// no window took yet ([`adopt`]).
+	static SOURCES: RefCell<Vec<(&'static str, flume::Receiver<Request>)>> =
+		const { RefCell::new(Vec::new()) };
+}
+
+/// Hands `requests` to the window attaching now ([`control::add_source`]).
+pub(crate) fn add_source(name: &'static str, requests: flume::Receiver<Request>) {
+	SOURCES.with_borrow_mut(|sources| sources.push((name, requests)));
+}
+
+/// Starts the hub of this process's windows for app `A` (call before the
+/// platform runs), serving `listener` when there is one and routing by
+/// `A`'s command sets ([`Commands::of`]); shots go to `out`. Every window
+/// opened from now on gets its control channel: the app's own windows run
+/// `A`'s world commands too.
+pub fn install<A: Harness>(listener: Option<Listener>, out: PathBuf) {
+	let main = Later::default();
+	// No listener: a channel whose sender is gone, so never a request.
+	let rx = listener
+		.map_or_else(|| flume::bounded(0).1, |listener| listener.spawn(Wake::Later(main.clone())));
+	let hub = Hub {
+		page: A::NAME,
+		rx,
+		queue: VecDeque::new(),
+		windows: Vec::new(),
+		issued: 0,
+		main,
+		target: MAIN.to_owned(),
+		held: None,
+		out,
+		commands: Commands::of::<A>(),
+	};
+	HUB.with_borrow_mut(|h| *h = Some(hub));
+	set_channels(channel::<A>);
+}
+
+/// What a window calls on its channel.
+static HOOKS: ChannelHooks =
+	ChannelHooks { attach, adopt, woke, pump, run: run_for_extension };
+
+/// The control channel of a window of app `A`: one of the app's own
+/// (`app`: its command sets, world commands and timeout) or another (the
+/// runtime's commands alone).
+fn channel<A: Harness>(app: bool) -> Channel {
+	let live = if app {
+		Live {
+			world: Some(run_world::<A>),
+			commands: Commands::of::<A>(),
+			timeout: A::TIMEOUT.as_secs_f64(),
+			..Live::default()
+		}
+	} else {
+		Live::default()
+	};
+	Channel { state: Box::new(live), hooks: &HOOKS }
+}
+
+/// A window's place among the windows requests reach, held by the window's
+/// channel ([`register`]); dropping it (the window closed) forgets the
+/// window.
+#[must_use]
+struct Registration(u64);
+
+impl Drop for Registration {
+	/// Requests for the window's name go to the earliest other window of
+	/// that name still open, else fail; the `target` falls back to the main
+	/// window when none is left, and requests left waiting for it are
+	/// answered.
+	fn drop(&mut self) {
+		let wake = HUB
+			.try_with(|hub| {
+				let mut hub = hub.try_borrow_mut().ok()?;
+				let hub = hub.as_mut()?;
+				let at = hub.windows.iter().position(|(_, n, _)| *n == self.0)?;
+				let (name, ..) = hub.windows.remove(at);
+				if hub.target == name && !hub.windows.iter().any(|(n, ..)| *n == name) {
+					MAIN.clone_into(&mut hub.target);
+				}
+				(!hub.queue.is_empty()).then(|| Wake::Later(hub.main.clone()))
+			})
+			.ok()
+			.flatten();
+		if let Some(main) = wake {
+			main.wake();
+		}
+	}
+}
+
+/// Registers the window `name` (at attach): requests for `name` reach it
+/// while it holds the registration (the earliest open window of a shared
+/// name), `None` without a hub.
+fn register(name: &'static str, proxy: Proxy) -> Option<Registration> {
+	HUB.with_borrow_mut(|hub| {
+		let hub = hub.as_mut()?;
+		if name == MAIN {
+			let proxy = proxy.clone();
+			hub.main.set(Wake::new(move || proxy.wake()));
+		}
+		hub.issued += 1;
+		hub.windows.push((name, hub.issued, proxy));
+		Some(Registration(hub.issued))
+	})
+}
+
+/// Which window runs `line`, by the set its first word belongs to: `None`
+/// for the hub itself (`target`).
+fn route(commands: &Commands, line: &str, target: &str) -> Option<String> {
+	let head = line.split_whitespace().next().unwrap_or("");
+	match commands.owner(head) {
+		Some(Owner::Control) if matches!(head, "state" | "quit") => Some(MAIN.to_owned()),
+		Some(Owner::Scenario) if head == "target" => None,
+		Some(Owner::Control | Owner::Scenario) => Some(target.to_owned()),
+		// The app's and its extensions' words (the devtools inspect the main
+		// window) run on the main window, whichever one is targeted.
+		Some(Owner::Extension(_) | Owner::World) | None => Some(MAIN.to_owned()),
+	}
+}
+
+/// The next request for window `me`, if it is at the front of the queue and
+/// no other window holds it; wakes the window it is for otherwise. Runs
+/// `target` commands itself.
+fn next(me: &'static str) -> Option<Request> {
+	HUB.with_borrow_mut(|hub| {
+		let hub = hub.as_mut()?;
+		loop {
+			while let Ok(request) = hub.rx.try_recv() {
+				hub.queue.push_back(request);
+			}
+			if hub.held.is_some_and(|h| h != me) {
+				return None;
+			}
+			let front = hub.queue.front()?;
+			let Some(window) = route(&hub.commands, &front.line, &hub.target) else {
+				let request = hub.queue.pop_front()?;
+				let result = match scenario::parse_op(&request.line) {
+					Ok(Some(Op::Target(name))) if hub.windows.iter().any(|(n, ..)| *n == name) => {
+						hub.target = name;
+						Ok(None)
+					},
+					Ok(Some(Op::Target(name))) => {
+						Err(format!("no window `{name}` (have {})", names(hub)))
+					},
+					_ => Ok(None),
+				};
+				let _ = request.reply.send(control::reply(result));
+				continue;
+			};
+			if window == me {
+				return hub.queue.pop_front();
+			}
+			if let Some((.., proxy)) = hub.windows.iter().find(|(n, ..)| *n == window) {
+				proxy.wake();
+				return None;
+			}
+			let request = hub.queue.pop_front()?;
+			let error = format!("no window `{window}` (have {})", names(hub));
+			let _ = request.reply.send(control::reply(Err(error)));
+		}
+	})
+}
+
+/// The registered windows' names, comma-separated.
+fn names(hub: &Hub) -> String {
+	hub.windows
+		.iter()
+		.map(|(n, ..)| *n)
+		.collect::<Vec<_>>()
+		.join(", ")
+}
+
+/// Holds the queue for window `me` (`Some`) or releases it (`None`).
+fn hold(me: Option<&'static str>) {
+	HUB.with_borrow_mut(|hub| {
+		if let Some(hub) = hub {
+			hub.held = me;
+		}
+	});
+}
+
+/// Where `shot` writes, and the app name for its layout dump.
+fn shot_target() -> Option<(PathBuf, &'static str)> {
+	HUB.with_borrow(|hub| hub.as_ref().map(|h| (h.out.clone(), h.page)))
+}
+
+/// A condition on the app (a world command's [`Settle`]), over its value.
+type Cond = Box<dyn Fn(&dyn Any) -> bool>;
+
+/// A world command's [`Settle`] over the app's value.
+enum Settled {
+	/// [`Settle::After`].
+	After(f64),
+	/// [`Settle::Until`].
+	Until(Cond, f64),
+	/// [`Settle::Retry`].
+	Retry(Cond),
+}
+
+/// Reads and runs a line of the app's world commands on its value.
+type WorldFn = fn(&mut dyn Any, &[Token]) -> Result<Settled, String>;
+
+/// `done` over the value of app `A`.
+fn erase<A: 'static>(done: fn(&A) -> bool) -> Cond {
+	Box::new(move |app| app.downcast_ref::<A>().is_some_and(done))
+}
+
+/// Reads `line` as a world command of `A` and runs it on `app`.
+fn run_world<A: Harness>(app: &mut dyn Any, line: &[Token]) -> Result<Settled, String> {
+	let app = app
+		.downcast_mut::<A>()
+		.ok_or("world commands run on the app's own windows")?;
+	let settle = match A::World::from_tokens(line) {
+		Some(Ok(world)) => world.run(app).map_err(|e| e.to_string())?,
+		Some(Err(message)) => return Err(message),
+		None => {
+			let head = line.first().map_or("", |t| t.text.as_str());
+			return Err(format!("unknown command {head:?}"));
+		},
+	};
+	Ok(match settle {
+		Settle::After(ms) => Settled::After(ms),
+		Settle::Until { done, then } => Settled::Until(erase(done), then),
+		Settle::Retry(ready) => Settled::Retry(erase(ready)),
+	})
+}
+
+/// What a request is waiting for before its reply goes out.
+enum Wait {
+	/// Host time (s).
+	Until(f64),
+	/// A condition on the app, then `then` ms.
+	Done(Cond, f64),
+	/// A condition on the app, then the request runs again.
+	Retry(Cond, String),
+	/// The reply the extension whose command set is named so leaves for
+	/// later ([`Extension::reply`](stencil_window::Extension::reply)).
+	Reply(&'static str),
+	/// A gesture's remaining events, the first due at host time `at` (s).
+	Play {
+		/// The events and the frames each waits after the previous one.
+		script: VecDeque<(u32, Event)>,
+		/// When the first is due (s).
+		at:     f64,
+	},
+}
+
+/// A request whose reply waits.
+struct Busy {
+	/// The client's reply channel.
+	reply:    flume::Sender<String>,
+	/// The reply.
+	result:   Result<Option<Value>, String>,
+	/// What it waits for.
+	wait:     Wait,
+	/// Host time (s) after which a condition wait fails.
+	deadline: f64,
+}
+
+/// A window's control-channel state ([`Channel::state`]).
+struct Live {
+	/// Runs world commands (the app's windows only).
+	world:        Option<WorldFn>,
+	/// The command sets the window runs: the app's on its windows, the
+	/// runtime's alone on others.
+	commands:     Commands,
+	/// The request waiting on time or a condition.
+	busy:         Option<Busy>,
+	/// Injected pointer position (view points).
+	pointer:      [f32; 2],
+	/// The injected primary button is down.
+	pressed:      bool,
+	/// Injected fingers on the touch screen.
+	touches:      synth::Touches,
+	/// Host time (s) to quit at after a `quit` reply.
+	quit_at:      Option<f64>,
+	/// The longest a request waits for a condition (s;
+	/// [`Harness::TIMEOUT`]).
+	timeout:      f64,
+	/// The control sources the document added as it attached
+	/// ([`control::add_source`]).
+	sources:      Vec<(&'static str, flume::Receiver<Request>)>,
+	/// Lines its control sources brought, not run yet.
+	own:          VecDeque<Request>,
+	/// The window among those requests reach, until it closes (drops this).
+	registration: Option<Registration>,
+}
+
+impl Default for Live {
+	fn default() -> Self {
+		Self {
+			world:        None,
+			commands:     Commands::runtime(),
+			busy:         None,
+			pointer:      [0.0; 2],
+			pressed:      false,
+			touches:      synth::Touches::default(),
+			quit_at:      None,
+			timeout:      20.0,
+			sources:      Vec::new(),
+			own:          VecDeque::new(),
+			registration: None,
+		}
+	}
+}
+
+/// The channel state of `window`, which only this hub's hooks reach.
+fn live(window: &mut dyn ChannelWindow) -> &mut Live {
+	window
+		.channel()
+		.and_then(|state| state.downcast_mut())
+		.expect("the hub's hooks run on the hub's channels")
+}
+
+/// Whether `cond` holds for `window`'s app.
+fn holds(window: &mut dyn ChannelWindow, cond: &Cond) -> bool {
+	cond(window.pane().lent().any())
+}
+
+/// [`ChannelHooks::attach`]: registers the window with the hub.
+fn attach(window: &mut dyn ChannelWindow, host: &mut Host) {
+	let registration = register(window.name(), host.proxy());
+	live(window).registration = registration;
+}
+
+/// [`ChannelHooks::adopt`]: takes the control sources the document added as
+/// it attached ([`control::add_source`]).
+fn adopt(window: &mut dyn ChannelWindow) {
+	live(window)
+		.sources
+		.extend(SOURCES.with_borrow_mut(std::mem::take));
+}
+
+/// [`ChannelHooks::woke`]: queues the lines the control sources brought
+/// (their senders wake the window), forgetting sources whose sender is gone.
+fn woke(window: &mut dyn ChannelWindow) {
+	let live = live(window);
+	let own = &mut live.own;
+	live.sources.retain(|(name, requests)| {
+		let before = own.len();
+		own.extend(requests.try_iter());
+		if own.len() > before {
+			tracing::debug!(source = name, lines = own.len() - before, "control source lines");
+		}
+		!requests.is_disconnected()
+	});
+}
+
+/// [`ChannelHooks::run`]: runs `line` for an extension
+/// ([`Driver::run`](stencil_window::Driver::run)) as the control channel
+/// would, replying at once: what the command waits for (a gesture's later
+/// events, a settle) still runs, holding the channel's queue meanwhile as a
+/// client's command would.
+///
+/// # Errors
+/// The line does not parse or fails, or it would retarget windows or is
+/// the asking extension's own (it is out of place meanwhile: `no
+/// extension runs …`); other extensions' words run.
+fn run_for_extension(
+	window: &mut dyn ChannelWindow,
+	host: &mut Host,
+	line: &str,
+) -> Result<Value, String> {
+	let head = line.split_whitespace().next().unwrap_or("");
+	if head == "target" {
+		return Err(format!("{head}: not from an extension"));
+	}
+	let (result, wait) = run(window, host, line);
+	if let Some(wait) = wait
+		&& live(window).busy.is_none()
+	{
+		// Nobody reads this reply.
+		let (unread, _) = flume::unbounded();
+		reply(window, host, unread, result.clone(), Some(wait));
+	}
+	result.map(Option::unwrap_or_default)
+}
+
+/// A view point from CSS px.
+fn point([x, y]: [f32; 2]) -> Point {
+	Point { x: f64::from(x), y: f64::from(y) }
+}
+
+/// A command's outcome: its result and what the reply waits for.
+type Done = (Result<Option<Value>, String>, Option<Wait>);
+
+/// [`ChannelHooks::pump`]: runs the window's queued control requests until
+/// one has to wait (it then schedules a frame to check again) or none are
+/// left: its control sources' first ([`control::add_source`]), then the
+/// endpoint's.
+fn pump(window: &mut dyn ChannelWindow, host: &mut Host) {
+	if let Some(at) = live(window).quit_at {
+		if host.now() >= at {
+			host.quit();
+		} else {
+			host.request_frame_after(at - host.now());
+		}
+		return;
+	}
+	loop {
+		if let Some(busy) = live(window).busy.take() {
+			match settle(window, host, busy) {
+				Some(busy) => {
+					live(window).busy = Some(busy);
+					return;
+				},
+				None => hold(None),
+			}
+		}
+		let name = window.name();
+		let Some(request) = live(window).own.pop_front().or_else(|| next(name)) else {
+			return;
+		};
+		let (result, wait) = run(window, host, &request.line);
+		if let Err(error) = &result {
+			tracing::debug!(%error, "control command failed");
+		}
+		reply(window, host, request.reply, result, wait);
+	}
+}
+
+/// Sends a reply now, or parks it until `wait` is over.
+fn reply(
+	window: &mut dyn ChannelWindow,
+	host: &Host,
+	reply: flume::Sender<String>,
+	result: Result<Option<Value>, String>,
+	wait: Option<Wait>,
+) {
+	match wait {
+		None => {
+			let _ = reply.send(control::reply(result));
+		},
+		Some(wait) => {
+			hold(Some(window.name()));
+			let live = live(window);
+			let deadline = host.now() + live.timeout;
+			live.busy = Some(Busy { reply, result, wait, deadline });
+		},
+	}
+}
+
+/// Advances a waiting request: `None` once its reply went out.
+fn settle(window: &mut dyn ChannelWindow, host: &mut Host, mut busy: Busy) -> Option<Busy> {
+	let now = host.now();
+	loop {
+		match busy.wait {
+			Wait::Play { ref mut script, ref mut at } => {
+				if now < *at {
+					host.request_frame_after(*at - now);
+					return Some(busy);
+				}
+				// This frame's event and those that go with it.
+				while let Some((_, event)) = script.pop_front() {
+					window.inject(host, event);
+					match script.front() {
+						Some((0, _)) => {},
+						Some((frames, _)) => {
+							*at = now + f64::from(*frames) * FRAME_MS / 1000.0;
+							break;
+						},
+						None => break,
+					}
+				}
+				if script.is_empty() {
+					let _ = busy.reply.send(control::reply(busy.result));
+					return None;
+				}
+				host.request_frame_after(*at - now);
+				return Some(busy);
+			},
+			Wait::Until(at) if now >= at => {
+				let _ = busy.reply.send(control::reply(busy.result));
+				return None;
+			},
+			Wait::Until(at) => {
+				host.request_frame_after(at - now);
+				return Some(busy);
+			},
+			Wait::Done(ref done, then) if holds(window, done) => {
+				busy.wait = Wait::Until(now + then / 1000.0);
+			},
+			Wait::Reply(set) => {
+				if let Some(result) = window.reply(host, set) {
+					let _ = busy.reply.send(control::reply(result));
+					return None;
+				}
+				if now > busy.deadline {
+					let error = format!("timed out after {}s", live(window).timeout);
+					let _ = busy.reply.send(control::reply(Err(error)));
+					return None;
+				}
+				host.request_frame_after(POLL_S);
+				return Some(busy);
+			},
+			Wait::Retry(ref ready, ref line) if holds(window, ready) => {
+				let line = line.clone();
+				let (result, wait) = run(window, host, &line);
+				match wait {
+					None => {
+						let _ = busy.reply.send(control::reply(result));
+						return None;
+					},
+					Some(wait) => (busy.result, busy.wait) = (result, wait),
+				}
+			},
+			_ if now > busy.deadline => {
+				let error = format!("timed out after {}s", live(window).timeout);
+				let _ = busy.reply.send(control::reply(Err(error)));
+				return None;
+			},
+			_ => {
+				host.request_frame_after(POLL_S);
+				return Some(busy);
+			},
+		}
+	}
+}
+
+/// Runs one request line: the set its first word belongs to reads it
+/// ([`Commands::owner`]).
+fn run(window: &mut dyn ChannelWindow, host: &mut Host, line: &str) -> Done {
+	let _span = tracing::trace_span!("control", head = line.split_whitespace().next()).entered();
+	let tokens = match tokenize(line) {
+		Ok(tokens) => tokens,
+		Err(message) => return (Err(message), None),
+	};
+	let Some(head) = tokens.first().map(|t| t.text.as_str()) else {
+		return (Ok(None), None);
+	};
+	let owner = live(window).commands.owner(head);
+	let world = match owner {
+		// Bare `a11y` inspects; with arguments it is the scenario command.
+		Some(Owner::Control | Owner::Scenario) => {
+			if let Some(control) = Control::parse(line) {
+				return match control {
+					Ok(control) => inspect(window, host, control),
+					Err(message) => (Err(message), None),
+				};
+			}
+			return match scenario::parse_op(line) {
+				Ok(Some(op)) => self::op(window, host, &op),
+				Ok(None) => (Err(format!("unknown command {head:?}")), None),
+				Err(message) => (Err(message), None),
+			};
+		},
+		Some(Owner::Extension(set)) => {
+			let result = window.command(host, set, line, &tokens);
+			let later = matches!(result, Ok(None)) && window.awaits(set);
+			return (result, later.then_some(Wait::Reply(set)));
+		},
+		Some(Owner::World) => live(window).world,
+		None => None,
+	};
+	let Some(world) = world else {
+		return if live(window).world.is_some() {
+			(Err(format!("unknown command {head:?}")), None)
+		} else {
+			(Err(format!("{line:?}: not a command this window runs")), None)
+		};
+	};
+	match world(window.pane().lent().any(), &tokens) {
+		Err(message) => (Err(message), None),
+		Ok(settle) => {
+			host.request_frame();
+			let now = host.now();
+			let wait = match settle {
+				Settled::After(ms) if ms <= 0.0 => None,
+				Settled::After(ms) => Some(Wait::Until(now + ms / 1000.0)),
+				Settled::Until(done, then) => Some(Wait::Done(done, then)),
+				Settled::Retry(ready) => Some(Wait::Retry(ready, line.to_owned())),
+			};
+			(Ok(None), wait)
+		},
+	}
+}
+
+/// Replies after `ms` of real time.
+fn after(host: &Host, ms: f64) -> Option<Wait> {
+	(ms > 0.0).then(|| Wait::Until(host.now() + ms / 1000.0))
+}
+
+/// Runs an inspection or driver command.
+fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) -> Done {
+	let now = |result| (result, None);
+	match control {
+		Control::Dump(selector) => {
+			let page = shot_target().map_or("app", |(_, page)| page);
+			now(dump::dump_json(window.pane().doc(), page, "live", selector.as_deref()).map(Some))
+		},
+		Control::Tree(selector) => {
+			now(dump::tree_json(window.pane().doc(), selector.as_deref()).map(Some))
+		},
+		Control::Pick(x, y) => now(Ok(Some(dump::pick_json(window.pane().doc(), x, y)))),
+		Control::State => now(Ok(Some(window.state()))),
+		Control::Stats => now(Ok(Some(stats(window)))),
+		Control::Layers => now(Ok(Some(control::layers_json(window.pane().doc())))),
+		Control::A11y => {
+			let title = window.title().to_owned();
+			now(Ok(Some(control::a11y_json(window.pane().doc(), Some(&title)))))
+		},
+		Control::Menus => now(Ok(Some(
+			window
+				.pane()
+				.menus()
+				.map_or_else(no_menus_json, |menus| menus.json()),
+		))),
+		Control::Css(cmd) => {
+			let result = control::css_json(window.pane().doc(), &cmd);
+			if result.is_ok() {
+				window.update();
+				host.request_frame();
+			}
+			now(result.map(Some))
+		},
+		Control::Perf(PerfCmd::Summary) => now(Ok(Some(window.perf().summary()))),
+		Control::Perf(PerfCmd::Mark) => {
+			window.perf().mark();
+			now(Ok(None))
+		},
+		Control::Perf(PerfCmd::Since) => now(window.perf().since().map(Some)),
+		Control::Perf(cmd) => {
+			window.perf().reset();
+			let on = cmd != PerfCmd::Off;
+			let (gpu, renderer, _) = window.gpu();
+			let gpu = renderer.set_gpu_timing(gpu, on);
+			now(Ok(Some(json!({ "gpuTiming": gpu }))))
+		},
+		Control::Resize(w, h) => {
+			host.set_content_size(Size { width: f64::from(w), height: f64::from(h) });
+			now(Ok(None))
+		},
+		Control::Trace(cmd) => now(control::trace_json(&cmd)),
+		Control::Quit => {
+			tracing::info!(window = window.name(), "quit requested over the control channel");
+			live(window).quit_at = Some(host.now() + QUIT_S);
+			host.request_frame_after(QUIT_S);
+			now(Ok(None))
+		},
+	}
+}
+
+/// The center of the first element matching `target`'s selector, or its
+/// point.
+fn aim(window: &mut dyn ChannelWindow, target: &ClickTarget) -> Result<[f32; 2], String> {
+	match target {
+		ClickTarget::At(at) => Ok(*at),
+		ClickTarget::Selector(selector) => dump::center_of(window.pane().doc(), selector),
+	}
+}
+
+/// Runs one harness command against the window.
+fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
+	let done = |result: Result<Option<Value>, String>| (result, None);
+	match op {
+		Op::Size { w, h, .. } => {
+			host.set_content_size(Size { width: f64::from(*w), height: f64::from(*h) });
+			(Ok(None), after(host, RESIZE_MS))
+		},
+		Op::Wait(ms) => (Ok(None), after(host, *ms)),
+		Op::Move { x, y } => {
+			move_to(window, host, [*x, *y], MOVE_STEPS, platform::Modifiers::default());
+			done(Ok(None))
+		},
+		Op::Down(at) | Op::Up(at) => {
+			if let Some(at) = at {
+				move_to(window, host, *at, 1, platform::Modifiers::default());
+			}
+			let down = matches!(op, Op::Down(_));
+			button(window, host, down, 1, PointerButton::Primary, platform::Modifiers::default());
+			done(Ok(None))
+		},
+		Op::Click { target, clicks, opts } => {
+			let at = match aim(window, target) {
+				Ok(at) => at,
+				Err(message) => return done(Err(message)),
+			};
+			move_to(window, host, at, 1, opts.mods);
+			let which = match opts.button {
+				ClickButton::Left => PointerButton::Primary,
+				ClickButton::Right => PointerButton::Secondary,
+				ClickButton::Middle => PointerButton::Auxiliary,
+			};
+			for n in 1..=*clicks {
+				button(window, host, true, n, which, opts.mods);
+				button(window, host, false, n, which, opts.mods);
+			}
+			let focused = dump::focused_json(window.pane().doc());
+			done(Ok(Some(json!({ "at": at, "focused": focused }))))
+		},
+		Op::Hover(selector) => match dump::center_of(window.pane().doc(), selector) {
+			Ok(at) => {
+				move_to(window, host, at, 1, platform::Modifiers::default());
+				done(Ok(Some(json!({ "at": at }))))
+			},
+			Err(message) => done(Err(message)),
+		},
+		Op::Wheel { dx, dy, opts } => {
+			let live = live(window);
+			let pos = point(live.pointer);
+			let (pressed, pointer, mods) = (live.pressed, Pointer::MOUSE, opts.mods);
+			window.inject(host, Event::PointerMove { pos, pressed, pointer, mods });
+			window.inject(host, Event::Scroll {
+				pos,
+				dx: f64::from(*dx),
+				dy: f64::from(*dy),
+				precise: !opts.lines,
+				phase: opts.phase,
+				momentum: opts.momentum,
+				mods,
+			});
+			done(Ok(None))
+		},
+		Op::Pinch { at, scale, steps } => {
+			let pos = move_to_point(window, host, *at);
+			(Ok(None), play(window, host, synth::pinch(pos, f64::from(*scale), *steps)))
+		},
+		Op::Rotate { at, degrees, steps } => {
+			let pos = move_to_point(window, host, *at);
+			(Ok(None), play(window, host, synth::rotate(pos, f64::from(*degrees), *steps)))
+		},
+		Op::SmartMagnify(at) => {
+			let pos = move_to_point(window, host, *at);
+			window.inject(host, Event::SmartMagnify { pos });
+			done(Ok(None))
+		},
+		Op::Swipe { direction, at, discrete } => {
+			let from = at.unwrap_or(live(window).pointer);
+			let pos = move_to_point(window, host, from);
+			let script = if *discrete {
+				vec![(0, Event::Swipe { pos, direction: *direction })]
+			} else {
+				synth::swipe(pos, *direction, f64::from(window.pane().doc().viewport[0]))
+			};
+			(Ok(None), play(window, host, script))
+		},
+		Op::FingerSwipe { direction, at, to, hold } => {
+			let from = at.unwrap_or(live(window).pointer);
+			let pos = move_to_point(window, host, from);
+			(Ok(None), play(window, host, synth::finger_swipe(pos, *direction, *to, *hold)))
+		},
+		Op::ForceClick(target) => {
+			let at = match aim(window, target) {
+				Ok(at) => at,
+				Err(message) => return done(Err(message)),
+			};
+			let pos = move_to_point(window, host, at);
+			(Ok(Some(json!({ "at": at }))), play(window, host, synth::force_click(pos)))
+		},
+		Op::Touch { id, action } => match live(window).touches.run(*id, *action) {
+			Ok(script) => (Ok(None), play(window, host, script)),
+			Err(message) => done(Err(message)),
+		},
+		Op::Key(combo) => match synth::combo(combo) {
+			Ok((key, mods)) => {
+				press(window, host, key, mods, None, None);
+				done(Ok(Some(json!({ "focused": dump::focused_json(window.pane().doc()) }))))
+			},
+			Err(message) => done(Err(message)),
+		},
+		Op::KeyDown(combo) | Op::KeyUp(combo) => {
+			match synth::key_event(combo, matches!(op, Op::KeyDown(_))) {
+				Ok(event) => {
+					window.inject(host, event);
+					done(Ok(None))
+				},
+				Err(message) => done(Err(message)),
+			}
+		},
+		Op::Type(text) => {
+			for ch in text.chars() {
+				let (key, mods) = synth::typed_key(ch);
+				press(window, host, key, mods, Some(ch), None);
+			}
+			let delay = TYPE_DELAY_MS * text.chars().count() as f64;
+			(
+				Ok(Some(json!({ "focused": dump::focused_json(window.pane().doc()) }))),
+				after(host, delay),
+			)
+		},
+		Op::Preedit(text) => {
+			let end = text.len();
+			window.inject(host, Event::Preedit { text: text.clone(), cursor: Some((end, end)) });
+			done(Ok(None))
+		},
+		Op::Commit { text, key: None } => {
+			window.inject(host, Event::Text(text.clone()));
+			done(Ok(None))
+		},
+		Op::Commit { text, key: Some(combo) } => match synth::combo(combo) {
+			Ok((key, mods)) => {
+				press(window, host, key, mods, None, Some(text));
+				done(Ok(None))
+			},
+			Err(message) => done(Err(message)),
+		},
+		Op::WindowFocus(on) => {
+			window.inject(host, Event::WindowFocus(*on));
+			done(Ok(None))
+		},
+		Op::Appearance(dark) => {
+			window.inject(host, Event::Appearance { dark: *dark });
+			done(Ok(None))
+		},
+		Op::ReduceMotion(on) => {
+			window.inject(host, Event::ReduceMotion(*on));
+			done(Ok(None))
+		},
+		Op::ReduceTransparency(on) => {
+			window.inject(host, Event::ReduceTransparency(*on));
+			done(Ok(None))
+		},
+		Op::IncreaseContrast(on) => {
+			window.inject(host, Event::IncreaseContrast(*on));
+			done(Ok(None))
+		},
+		Op::DifferentiateWithoutColor(on) => {
+			window.inject(host, Event::DifferentiateWithoutColor(*on));
+			done(Ok(None))
+		},
+		Op::FreezeAnims => {
+			let now = window.now();
+			window.clock().freeze(now);
+			done(Ok(None))
+		},
+		Op::Thaw => {
+			let now = window.now();
+			window.clock().thaw(now);
+			host.request_frame();
+			done(Ok(None))
+		},
+		Op::MotionAt(ms) => {
+			let now = window.now();
+			window.clock().freeze(now);
+			window.pane().doc().seek_animations(*ms);
+			host.request_frame();
+			done(Ok(None))
+		},
+		Op::Menu(id) => match window.pane().menus().and_then(|menus| menus.find(id)) {
+			Some(in_popup) => {
+				if in_popup {
+					// `MenuClosed` follows.
+					window.close_popup(host);
+				}
+				window.inject(host, Event::Menu(id.clone()));
+				done(Ok(None))
+			},
+			None => done(Err(format!("no enabled menu item `{id}`"))),
+		},
+		Op::MenuClose => {
+			if window.pane().menus().is_some_and(|menus| menus.popup_open()) {
+				window.close_popup(host);
+				done(Ok(None))
+			} else {
+				done(Err("menu-close: no open context menu".to_owned()))
+			}
+		},
+		Op::A11y { action, selector, data } => {
+			let request = match dump::a11y_request(window.pane().doc(), selector, *action, data) {
+				Ok(request) => request,
+				Err(message) => return done(Err(message)),
+			};
+			if window.inject(host, Event::AccessibilityAction(request)) {
+				done(Ok(Some(json!({ "focused": dump::focused_json(window.pane().doc()) }))))
+			} else {
+				done(Err(format!("{op}: not performed (not exposed, or no such action)")))
+			}
+		},
+		Op::Drop { target, data, op, hold } => {
+			let at = match aim(window, target) {
+				Ok(at) => at,
+				Err(message) => return done(Err(message)),
+			};
+			let pos = point(at);
+			for event in synth::drag_in(pos, data, *op) {
+				window.inject(host, event);
+			}
+			let answer = window.pane().doc().input().drop_operation();
+			let Some(op) = answer else {
+				window.inject(host, Event::DragLeave);
+				return done(Err(synth::drop_rejected(pos)));
+			};
+			if *hold {
+				return done(Ok(Some(
+					json!({ "at": at, "op": scenario::drop_op_name(op), "held": true }),
+				)));
+			}
+			window.inject(host, Event::Drop { pos, data: data.clone(), op });
+			done(Ok(Some(json!({ "at": at, "op": scenario::drop_op_name(op) }))))
+		},
+		Op::DragEnd(op) => {
+			if window.pane().doc().input().drag_out().is_none() {
+				return done(Err("drag-end: no drag out of the window in progress".to_owned()));
+			}
+			// The window releases the button the drag loop swallowed.
+			window.inject(host, Event::DragEnded(*op));
+			live(window).pressed = false;
+			done(Ok(None))
+		},
+		Op::Clipboard(fill) => done(fill.data().map(|data| {
+			host.set_clipboard(&data);
+			None
+		})),
+		Op::Shot(name) => done(shot(window, name)),
+		Op::Record(_) => done(Err(
+			"record: headless only (`shot` and `serve` film on their virtual clock); film a \
+			 window with the system's screen recording"
+				.to_owned(),
+		)),
+		// Routed to the hub, never here.
+		Op::Target(_) => done(Ok(None)),
+	}
+}
+
+/// Moves the injected pointer to `to` in `steps` interpolated moves
+/// (Playwright `mouse.move`).
+fn move_to(
+	window: &mut dyn ChannelWindow,
+	host: &mut Host,
+	to: [f32; 2],
+	steps: u32,
+	mods: platform::Modifiers,
+) {
+	let from = live(window).pointer;
+	let steps = steps.max(1);
+	for i in 1..=steps {
+		let t = i as f32 / steps as f32;
+		let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
+		let (pressed, pointer) = (live(window).pressed, Pointer::MOUSE);
+		window.inject(host, Event::PointerMove { pos: point(at), pressed, pointer, mods });
+	}
+	live(window).pointer = to;
+}
+
+/// Moves the injected pointer to `to` in one move (the cursor sits where
+/// a trackpad gesture happens); returns it as a view point.
+fn move_to_point(window: &mut dyn ChannelWindow, host: &mut Host, to: [f32; 2]) -> Point {
+	move_to(window, host, to, 1, platform::Modifiers::default());
+	point(to)
+}
+
+/// Injects a gesture's leading events now and schedules the rest one
+/// display frame (or more) apart: what the reply waits for, if any.
+fn play(window: &mut dyn ChannelWindow, host: &mut Host, mut script: Script) -> Option<Wait> {
+	let lead = script.iter().take_while(|(frames, _)| *frames == 0).count();
+	for (_, event) in script.drain(..lead) {
+		window.inject(host, event);
+	}
+	let delay = f64::from(script.first()?.0) * FRAME_MS / 1000.0;
+	host.request_frame_after(delay);
+	Some(Wait::Play { script: script.into(), at: host.now() + delay })
+}
+
+/// Presses or releases an injected button at the pointer; `clicks` is the
+/// AppKit click count.
+fn button(
+	window: &mut dyn ChannelWindow,
+	host: &mut Host,
+	down: bool,
+	clicks: u32,
+	button: PointerButton,
+	mods: platform::Modifiers,
+) {
+	let live = live(window);
+	let (pos, pointer) = (point(live.pointer), Pointer::MOUSE);
+	if button == PointerButton::Primary {
+		live.pressed = down;
+	}
+	window.inject(
+		host,
+		if down {
+			Event::PointerDown { pos, button, clicks, pointer, mods }
+		} else {
+			Event::PointerUp { pos, button, pointer, mods }
+		},
+	);
+}
+
+/// One key press as AppKit delivers it: key down; unconsumed, a focused
+/// field gets the IME's `commit`, if it commits on the key, then the key
+/// binding's command or the typed text (and ⌘ menu equivalents reach the
+/// Edit menu's actions without one); key up.
+fn press(
+	window: &mut dyn ChannelWindow,
+	host: &mut Host,
+	key: platform::Key,
+	mods: platform::Modifiers,
+	typed: Option<char>,
+	commit: Option<&str>,
+) {
+	let chars = typed
+		.map(String::from)
+		.or_else(|| synth::key_text(key, mods))
+		.unwrap_or_default();
+	let (code, unshifted) = key.us_physical();
+	let down =
+		Event::Key { key, code, unshifted, chars: chars.clone(), mods, repeat: false, down: true };
+	let handled = window.inject(host, down);
+	let field = window.pane().doc().input().caret().is_some();
+	let command = synth::edit_command(key, mods);
+	let menu = mods.meta
+		&& matches!(
+			command,
+			Some(
+				EditCommand::SelectAll
+					| EditCommand::Copy
+					| EditCommand::Cut
+					| EditCommand::Paste
+					| EditCommand::Undo
+					| EditCommand::Redo
+			)
+		);
+	if !handled
+		&& field
+		&& let Some(text) = commit
+	{
+		window.inject(host, Event::Text(text.to_owned()));
+	}
+	if !handled && (field || menu) {
+		match command {
+			Some(command) => {
+				window.inject(host, Event::Command(command));
+			},
+			None if !chars.is_empty() => {
+				window.inject(host, Event::Text(chars.clone()));
+			},
+			None => {},
+		}
+	}
+	window.inject(host, Event::Key {
+		key,
+		code,
+		unshifted,
+		chars,
+		mods,
+		repeat: false,
+		down: false,
+	});
+}
+
+/// `shot <name>`: brings the document up to date and renders it at the
+/// window's pixel size to `<out>/<name>.png` plus its layout dump.
+fn shot(window: &mut dyn ChannelWindow, name: &str) -> Result<Option<Value>, String> {
+	let (out, page) = shot_target().ok_or("no control hub")?;
+	window.update();
+	let (transparent, now) = (window.transparent(), window.now());
+	let (gpu, renderer, pane) = window.gpu();
+	let image = capture(pane, gpu, renderer, transparent, now, Caret::Hidden);
+	window.redraw();
+	write_shot(window.pane().doc(), &image, &out, page, "live", name).map(Some)
+}
+
+/// `stats`: clocks, frames, document size, viewport, pointer, cursor,
+/// what keeps frames coming, the drag out of the window, the renderer's
+/// GPU memory and what the extensions add (`stencil-webview`'s web
+/// views, [`Extension::stats`](stencil_window::Extension::stats)).
+fn stats(window: &mut dyn ChannelWindow) -> Value {
+	let now = window.now();
+	let clock = window.clock();
+	let (doc_now, frozen) = (clock.at(now), clock.frozen());
+	let frames = window.perf().frames();
+	let (name, pointer) = (window.name(), live(window).pointer);
+	let (gpu, renderer, pane) = window.gpu();
+	let next = pane.next_timer_due();
+	let doc = pane.doc();
+	let mut stats = json!({
+		"target": name,
+		"now": now,
+		"docNow": doc_now,
+		"frozen": frozen,
+		"frames": frames,
+		"nodes": doc.nodes.len(),
+		"images": doc.images.len(),
+		"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
+		"pointer": pointer,
+		"cursor": doc.input().cursor().to_string(),
+		"animating": control::animating_json(doc, next, doc_now),
+		"drag": control::drag_json(doc),
+		"gpu": control::gpu_json(gpu, renderer, doc),
+	});
+	if let Value::Object(map) = &mut stats {
+		window.stats(map);
+	}
+	stats
+}

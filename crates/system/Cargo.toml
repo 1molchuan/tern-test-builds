@@ -22,6 +22,7 @@ stencil-window.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+stencil-harness.workspace = true
 stencil-ui.workspace = true
 
 [lints]

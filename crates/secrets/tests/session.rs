@@ -4,10 +4,11 @@
 use std::path::PathBuf;
 
 use serde_json::json;
+use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform as platform;
 use stencil_secrets::{Accounts, Secrets};
 use stencil_ui::{EventKind, HasUi, Ui};
-use stencil_window::{App, Doc, Extensions, Mode, Session, Viewport, scenario::NoWorld};
+use stencil_window::{App, Doc, Extensions, Mode};
 
 /// A document that keeps a secret from a button.
 struct Keeper {
@@ -25,9 +26,11 @@ impl HasUi for Keeper {
 
 impl Doc for Keeper {}
 
-impl App for Keeper {
+impl Harness for Keeper {
 	type World = NoWorld<Self>;
+}
 
+impl App for Keeper {
 	const ID: &'static str = "com.example.keeper";
 	const NAME: &'static str = "keeper";
 

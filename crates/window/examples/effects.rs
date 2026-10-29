@@ -17,18 +17,18 @@ use stencil_effects::{
 	particles::DocumentParticles,
 	snapshot::{DocumentTransitions, SnapshotPlayback, UiTransitions},
 };
+use stencil_harness::{CommandError, Settle, scenario::World as WorldCommand};
 use stencil_kit::{
 	Theme,
 	motion::{self, FlipRect, Spring, SpringAnimation, SpringCallbacks, SpringRun},
 };
 use stencil_ui::{
-	AttrValue, CaretAnimation, EventKind, HasUi, Key, NodeId, Tag, Ui,
+	AttrValue, CaretAnimation, EventKind, HasUi, Key, NodeId, Preferences, Tag, Ui,
 	snapshot::{Snapshot, SnapshotStatus},
 };
 use stencil_window::{
-	CommandError, Doc, Mode, Settle,
+	Doc, Mode,
 	grammar::{Arg, Grammar},
-	scenario::World as WorldCommand,
 };
 
 const SAMPLE: &str = "Resolve cafe\u{301} · 👩🏽‍💻 · שלום";
@@ -39,6 +39,7 @@ const MORPHED: &str = "Resolved cafe\u{301} · 👩🏽‍💻 · مرحبا";
 pub struct Gallery {
 	ui:                 Ui<Self>,
 	theme:              Theme,
+	system_dark:        Option<bool>,
 	reduce_button:      NodeId,
 	shapes:             [NodeId; 2],
 	separated:          bool,
@@ -77,9 +78,11 @@ impl HasUi for Gallery {
 	}
 }
 impl Doc for Gallery {
-	fn appearance(&mut self, dark: bool) {
-		self.theme = if dark { Theme::Dark } else { Theme::Light };
-		self.theme.apply(&mut self.ui);
+	fn preferences(&mut self, system: Preferences) -> Preferences {
+		if self.system_dark.replace(system.dark) != Some(system.dark) {
+			self.set_theme(if system.dark { Theme::Dark } else { Theme::Light });
+		}
+		system
 	}
 
 	fn fit(&mut self) {
@@ -131,6 +134,8 @@ fn options() -> stencil_platform::WindowOptions {
 		size: stencil_platform::Size { width: 1440.0, height: 900.0 },
 		min_size: stencil_platform::Size { width: 1000.0, height: 720.0 },
 		titlebar_height: 56.0,
+		traffic_lights_x: 18.0,
+		chrome: stencil_platform::Chrome::Integrated,
 		..Default::default()
 	}
 }
@@ -153,7 +158,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	button(&mut ui, tools, "cancel", "Cancel · Esc", Gallery::cancel);
 	button(&mut ui, tools, "seek", "Seek 300 ms", |a| a.seek(300.0));
 	button(&mut ui, tools, "reset", "Reset", Gallery::reset);
-	button(&mut ui, tools, "theme", "Light / dark", |a| a.appearance(a.theme == Theme::Light));
+	button(&mut ui, tools, "theme", "Light / dark", |a| a.set_theme(a.theme.toggled()));
 	let reduce_button = button(&mut ui, tools, "reduced", "Reduce motion", |a| {
 		let on = !a.ui.reduced_motion;
 		a.ui.set_reduced_motion(on);
@@ -312,6 +317,7 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	let mut app = Gallery {
 		ui,
 		theme: Theme::Light,
+		system_dark: None,
 		reduce_button,
 		shapes: [shape, lens],
 		separated: false,
@@ -348,6 +354,11 @@ pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	Ok(app)
 }
 impl Gallery {
+	fn set_theme(&mut self, theme: Theme) {
+		self.theme = theme;
+		self.theme.apply(&mut self.ui);
+	}
+
 	fn note(&mut self, text: &str) {
 		self.ui.set_text(self.status, text);
 	}

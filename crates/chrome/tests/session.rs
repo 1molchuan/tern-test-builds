@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use stencil_chrome::Chrome;
+use stencil_harness::{Harness, Session, Viewport, dump, scenario::NoWorld};
 use stencil_platform::WindowOptions;
 use stencil_ui::{HasUi, InlineStyle, Tag, Ui, css::Property as P};
-use stencil_window::{App, Doc, Extensions, Mode, Session, Viewport, dump, scenario::NoWorld};
+use stencil_window::{App, Doc, Extensions, Mode};
 
 /// Two titled toolbar buttons on the kit, with the chrome.
 struct Tools {
@@ -23,9 +24,11 @@ impl HasUi for Tools {
 
 impl Doc for Tools {}
 
-impl App for Tools {
+impl Harness for Tools {
 	type World = NoWorld<Self>;
+}
 
+impl App for Tools {
 	const ID: &'static str = "com.example.tools";
 	const NAME: &'static str = "tools";
 
@@ -81,9 +84,11 @@ impl HasUi for Copyable {
 
 impl Doc for Copyable {}
 
-impl App for Copyable {
+impl Harness for Copyable {
 	type World = NoWorld<Self>;
+}
 
+impl App for Copyable {
 	const ID: &'static str = "com.example.copyable";
 	const NAME: &'static str = "copyable";
 

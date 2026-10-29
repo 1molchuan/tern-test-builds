@@ -4,8 +4,9 @@
 //! runtime's control commands ([`CONTROL`]: inspection and driver commands,
 //! control lines only) and scenario commands ([`SCENARIO`]), the sets the
 //! app's extensions contribute
-//! ([`Extension::commands`](crate::Extension::commands): the devtools' own
-//! `devtools`), and the app's world commands ([`App::World`]). [`Commands`]
+//! ([`Extension::commands`](stencil_window::Extension::commands): the
+//! devtools' own `devtools`), and the app's world commands
+//! ([`Harness::World`]). [`Commands`]
 //! maps each word to its set once, so scenario files and control lines
 //! dispatch the same way: one lookup of the head word, then that set alone
 //! reads the line, its errors never shadowing another set's words. Two sets
@@ -14,39 +15,9 @@
 
 use std::collections::HashMap;
 
-use crate::{
-	App,
-	grammar::{Form, Grammar},
-};
+use stencil_window::grammar::{CommandSet, Form, Grammar};
 
-/// A family of command words and the help `help dev` shows for them.
-#[derive(Clone, Copy, Debug)]
-pub struct CommandSet {
-	/// What help and collision errors call it (`control`, `devtools`, the
-	/// app's name for its world commands).
-	pub name:  &'static str,
-	/// Its forms, as help lists them: every word one starts with is the
-	/// set's.
-	pub forms: &'static [Form],
-}
-
-impl CommandSet {
-	/// The set `name` of `forms`.
-	pub const fn new(name: &'static str, forms: &'static [Form]) -> Self {
-		Self { name, forms }
-	}
-
-	/// The words its forms start with, each once, in order.
-	pub fn heads(&self) -> Vec<&'static str> {
-		let mut heads: Vec<&'static str> = Vec::new();
-		for head in Form::lines(self.forms).filter_map(Form::head) {
-			if !heads.contains(&head) {
-				heads.push(head);
-			}
-		}
-		heads
-	}
-}
+use crate::Harness;
 
 /// The runtime's inspection and driver commands: control lines (`ctl`,
 /// `serve`, a window's `--control`) run them; scenario files do not.
@@ -180,9 +151,9 @@ pub enum Owner {
 	/// The runtime's scenario commands ([`SCENARIO`]).
 	Scenario,
 	/// The extension whose set has this name
-	/// ([`Extension::commands`](crate::Extension::commands)).
+	/// ([`Extension::commands`](stencil_window::Extension::commands)).
 	Extension(&'static str),
-	/// The app's world commands ([`App::World`]).
+	/// The app's world commands ([`Harness::World`]).
 	World,
 }
 
@@ -256,12 +227,13 @@ impl Commands {
 			.unwrap_or_else(|collision| panic!("{collision}"))
 	}
 
-	/// App `A`'s: its extensions' sets ([`App::extensions`]) and its world
-	/// commands ([`App::World`]), named after the app.
+	/// App `A`'s: its extensions' sets
+	/// ([`App::extensions`](stencil_window::App::extensions)) and its world
+	/// commands ([`Harness::World`]), named after the app.
 	///
 	/// # Panics
 	/// Two sets claim one word: the message names the word and both sets.
-	pub fn of<A: App>() -> Self {
+	pub fn of<A: Harness>() -> Self {
 		let extensions = A::extensions::<A>().commands();
 		let world = CommandSet::new(A::NAME, <A::World as Grammar>::FORMS);
 		Self::new(extensions, world).unwrap_or_else(|collision| panic!("{collision}"))
@@ -280,12 +252,10 @@ impl Commands {
 
 #[cfg(test)]
 mod tests {
+	use stencil_window::grammar::{Args, tokenize};
+
 	use super::*;
-	use crate::{
-		control::Control,
-		grammar::tokenize,
-		scenario::{Args, Op},
-	};
+	use crate::{control::Control, scenario::Op};
 
 	/// The devtools' set as an extension contributes it.
 	const DEVTOOLS: CommandSet =

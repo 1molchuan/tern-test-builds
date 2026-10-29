@@ -258,7 +258,7 @@ mod tests {
 		menu::{Target, resolve},
 	};
 	use stencil_ui::{InputEvent, Key, Modifiers, PointerButton};
-	use stencil_window::dump::query;
+	use stencil_harness::dump::query;
 
 	use super::*;
 

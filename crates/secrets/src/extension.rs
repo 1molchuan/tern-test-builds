@@ -7,9 +7,7 @@ use stencil_window::Extension;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
 	Driver,
-	commands::CommandSet,
-	grammar::{Form, Token},
-	scenario::Args,
+	grammar::{Args, CommandSet, Form, Token},
 };
 
 /// The extension's command word.

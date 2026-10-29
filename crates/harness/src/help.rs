@@ -15,14 +15,15 @@
 
 use std::{fmt::Write as _, io::IsTerminal as _};
 
+use stencil_window::grammar::Form;
+
 use crate::{
-	App,
+	Harness,
 	commands::{Commands, Owner},
 	control::Endpoint,
-	grammar::Form,
 };
 
-/// What an app tells `<app> help` about itself ([`App::HELP`],
+/// What an app tells `<app> help` about itself ([`Harness::HELP`],
 /// `#[app(help = …)]`); [`page`] and [`dev`] add the runtime's commands and
 /// lay the rows out.
 #[derive(Clone, Copy, Debug)]
@@ -76,7 +77,7 @@ pub fn color() -> bool {
 }
 
 /// `<app> help`: what the app's users run, styled when `color`.
-pub fn page<A: App>(color: bool) -> String {
+pub fn page<A: Harness>(color: bool) -> String {
 	let (name, help) = (A::NAME, A::HELP);
 	let mut w = Writer { out: String::new(), color };
 	if !help.about.is_empty() {
@@ -111,7 +112,7 @@ pub fn page<A: App>(color: bool) -> String {
 
 /// `<app> help dev`: the runtime's developer tooling and every command set
 /// of the app ([`Commands::of`]), styled when `color`.
-pub fn dev<A: App>(color: bool) -> String {
+pub fn dev<A: Harness>(color: bool) -> String {
 	let name = A::NAME;
 	let shots = if A::DEFAULT_SHOTS.is_empty() {
 		String::from("every golden")
@@ -173,7 +174,7 @@ pub fn dev<A: App>(color: bool) -> String {
 	w.out.push('\n');
 	w.paragraph(
 		"Scenarios hold one command per line (`#` comments, \"quoted\" strings): the scenario \
-		 commands (documented in crates/window/src/scenario.rs), the extensions' and the app's \
+		 commands (documented in crates/harness/src/scenario.rs), the extensions' and the app's \
 		 world commands. ctl takes those and the control commands.",
 	);
 	w.out.push('\n');
@@ -458,11 +459,9 @@ mod tests {
 		}
 	}
 
-	impl crate::Doc for Bare {}
+	impl stencil_window::Doc for Bare {}
 
-	impl App for Bare {
-		type World = crate::scenario::NoWorld<Self>;
-
+	impl stencil_window::App for Bare {
 		const ID: &'static str = "com.example.bare";
 		const NAME: &'static str = "bare";
 
@@ -470,9 +469,13 @@ mod tests {
 			stencil_platform::WindowOptions::default()
 		}
 
-		fn boot(_: &[String], _: crate::Mode) -> Result<Self, String> {
+		fn boot(_: &[String], _: stencil_window::Mode) -> Result<Self, String> {
 			Ok(Self { ui: stencil_ui::Ui::new() })
 		}
+	}
+
+	impl Harness for Bare {
+		type World = crate::scenario::NoWorld<Self>;
 	}
 
 	#[test]

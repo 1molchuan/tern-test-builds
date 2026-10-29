@@ -11,7 +11,7 @@ use stencil_platform::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{
-	InputEvent, PointerButton, PointerSample, Ui, a11y,
+	InputEvent, PointerButton, PointerSample, Preferences, Ui, a11y,
 	css::Length,
 	gfx::{ErrorScope, Gpu, Presented, Renderer, Surface},
 };
@@ -19,10 +19,10 @@ use stencil_ui::{
 use stencil_ui::{WindowCorners, color::Rgba};
 use web_time::Instant;
 
+#[cfg(not(target_arch = "wasm32"))]
+use crate::channel::Channel;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::extension::Route;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::live::Live;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
 use crate::{
@@ -38,7 +38,8 @@ use crate::{
 /// It owns the GPU surface, input, host sync, `-webkit-app-region` dragging,
 /// the app's [`Extensions`] (a tooltip overlay, say), frame timing
 /// (`STENCIL_PERF`), the `freeze-anims` timeline and, with a control
-/// endpoint, the live control channel ([`crate::control`]).
+/// channel ([`set_channels`](crate::set_channels): `stencil-harness`'s live
+/// control hub), control lines.
 ///
 /// Host hover moves wait for the next frame, and host precise scrolls
 /// (trackpads) go out with the frames that show them, resampled to each
@@ -185,9 +186,13 @@ pub struct DocWindow<D: Doc> {
 	/// Host precise scrolls waiting for the frames that show them
 	/// ([`crate::resample`]).
 	scrolls:                Resampler,
-	/// The control channel's per-window state.
+	/// The window's control channel, if the process has any
+	/// ([`set_channels`](crate::set_channels)).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) live:        Live<D>,
+	pub(crate) channel:     Option<Channel>,
+	/// The app's `state` (the app's own windows only, [`DocWindow::app`]).
+	#[cfg(not(target_arch = "wasm32"))]
+	pub(crate) state:       Option<fn(&mut D) -> serde_json::Value>,
 	/// The launch's open requests, delivered once the window attached.
 	opens:                  Vec<Event>,
 	/// The extension whose own context menu the extensions draw, when they
@@ -370,7 +375,7 @@ impl Default for DocClock {
 
 impl DocClock {
 	/// Document time at app time `now` (not before the last change).
-	pub(crate) fn at(&self, now: f64) -> f64 {
+	pub fn at(&self, now: f64) -> f64 {
 		if self.frozen {
 			self.at
 		} else {
@@ -380,7 +385,7 @@ impl DocClock {
 
 	/// Whether it stands still (`freeze-anims`).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) const fn frozen(&self) -> bool {
+	pub const fn frozen(&self) -> bool {
 		self.frozen
 	}
 
@@ -393,28 +398,28 @@ impl DocClock {
 
 	/// Stops it at app time `now`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn freeze(&mut self, now: f64) {
+	pub fn freeze(&mut self, now: f64) {
 		self.rebase(now);
 		self.frozen = true;
 	}
 
 	/// Runs it again from app time `now`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn thaw(&mut self, now: f64) {
+	pub fn thaw(&mut self, now: f64) {
 		self.rebase(now);
 		self.frozen = false;
 	}
 
 	/// Runs it at `rate` × app time from app time `now` (negative: 0).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn set_rate(&mut self, now: f64, rate: f64) {
+	pub fn set_rate(&mut self, now: f64, rate: f64) {
 		self.rebase(now);
 		self.rate = rate.max(0.0);
 	}
 
 	/// App ms until document time advances by `ms`: `None` while it stands
 	/// still.
-	pub(crate) fn app_ms(&self, ms: f64) -> Option<f64> {
+	pub fn app_ms(&self, ms: f64) -> Option<f64> {
 		(!self.frozen && self.rate > 0.0).then(|| ms / self.rate)
 	}
 }
@@ -425,17 +430,17 @@ impl DocClock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemMedia {
 	/// Dark appearance.
-	pub(crate) dark: bool,
+	pub dark: bool,
 	/// Reduce Motion.
-	pub(crate) reduce_motion: bool,
+	pub reduce_motion: bool,
 	/// Reduce Transparency.
-	pub(crate) reduce_transparency: bool,
+	pub reduce_transparency: bool,
 	/// Increase Contrast.
-	pub(crate) increase_contrast: bool,
+	pub increase_contrast: bool,
 	/// Differentiate Without Color.
-	pub(crate) differentiate_without_color: bool,
+	pub differentiate_without_color: bool,
 	/// The window has key focus (input, never [`SystemMedia::apply`]'d).
-	pub(crate) focused: bool,
+	pub focused: bool,
 }
 
 impl Default for SystemMedia {
@@ -452,31 +457,28 @@ impl Default for SystemMedia {
 }
 
 impl SystemMedia {
-	/// Tells `doc` the settings that differ from `applied` (every one when
-	/// `None`), then remembers them there.
-	pub(crate) fn apply<D: Doc>(self, doc: &mut D, applied: &mut Option<Self>) {
+	/// The appearance and accessibility part (all but `focused`).
+	pub const fn preferences(self) -> Preferences {
+		Preferences {
+			dark: self.dark,
+			reduce_motion: self.reduce_motion,
+			reduce_transparency: self.reduce_transparency,
+			increase_contrast: self.increase_contrast,
+			differentiate_without_color: self.differentiate_without_color,
+		}
+	}
+
+	/// Has `doc` follow these settings where they differ from `applied`
+	/// (every one when `None`; see [`Doc::preferences`]), then remembers them
+	/// there.
+	pub fn apply<D: Doc>(self, doc: &mut D, applied: &mut Option<Self>) {
 		let old = applied.replace(self);
-		let changed = |get: fn(&Self) -> bool| old.is_none_or(|old| get(&old) != get(&self));
-		if changed(|m| m.dark) {
-			Doc::appearance(doc, self.dark);
-		}
-		if changed(|m| m.reduce_motion) {
-			Doc::reduce_motion(doc, self.reduce_motion);
-		}
-		if changed(|m| m.reduce_transparency) {
-			Doc::reduce_transparency(doc, self.reduce_transparency);
-		}
-		if changed(|m| m.increase_contrast) {
-			Doc::increase_contrast(doc, self.increase_contrast);
-		}
-		if changed(|m| m.differentiate_without_color) {
-			Doc::differentiate_without_color(doc, self.differentiate_without_color);
-		}
+		follow_preferences(doc, self.preferences(), old.map(Self::preferences));
 	}
 
 	/// These settings with an extension's overrides `media`.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn emulated(self, media: crate::Emulation) -> Self {
+	pub fn emulated(self, media: crate::Emulation) -> Self {
 		Self {
 			dark: media.dark.unwrap_or(self.dark),
 			reduce_motion: media.reduce_motion.unwrap_or(self.reduce_motion),
@@ -490,6 +492,40 @@ impl SystemMedia {
 			focused: media.focused.unwrap_or(self.focused),
 		}
 	}
+}
+
+/// Asks `doc` for the preferences it follows under the system's `system`
+/// ([`Doc::preferences`]) when they differ from `before` (the system's
+/// last; `None` at start), and applies those whose system value changed:
+/// the document's own changes to the others stand.
+pub(crate) fn follow_preferences<D: Doc>(
+	doc: &mut D,
+	system: Preferences,
+	before: Option<Preferences>,
+) {
+	if before == Some(system) {
+		return;
+	}
+	let wanted = Doc::preferences(doc, system);
+	let changed = |get: fn(&Preferences) -> bool| before.is_none_or(|b| get(&b) != get(&system));
+	let ui = doc.ui();
+	let mut now = ui.preferences();
+	if changed(|p| p.dark) {
+		now.dark = wanted.dark;
+	}
+	if changed(|p| p.reduce_motion) {
+		now.reduce_motion = wanted.reduce_motion;
+	}
+	if changed(|p| p.reduce_transparency) {
+		now.reduce_transparency = wanted.reduce_transparency;
+	}
+	if changed(|p| p.increase_contrast) {
+		now.increase_contrast = wanted.increase_contrast;
+	}
+	if changed(|p| p.differentiate_without_color) {
+		now.differentiate_without_color = wanted.differentiate_without_color;
+	}
+	ui.set_preferences(now);
 }
 
 /// A frame drawn while the surface held every drawable, waiting for one
@@ -555,6 +591,20 @@ impl<D: Doc> DocWindow<D> {
 	/// transparent), running the app's `extensions` around it
 	/// ([`App::extensions`](crate::App::extensions)).
 	pub fn new(gpu: Rc<Gpu>, doc: D, extensions: Extensions<D>, options: &WindowOptions) -> Self {
+		Self::with_channel(gpu, doc, extensions, options, false)
+	}
+
+	/// [`DocWindow::new`] with the control channel of the app's own windows
+	/// (`app`) or of others ([`set_channels`](crate::set_channels)).
+	pub(crate) fn with_channel(
+		gpu: Rc<Gpu>,
+		doc: D,
+		extensions: Extensions<D>,
+		options: &WindowOptions,
+		app: bool,
+	) -> Self {
+		#[cfg(target_arch = "wasm32")]
+		let _ = app;
 		GPU.with_borrow_mut(|shared| {
 			if shared.strong_count() == 0 {
 				*shared = Rc::downgrade(&gpu);
@@ -596,7 +646,7 @@ impl<D: Doc> DocWindow<D> {
 			} else {
 				options.material.is_some()
 			},
-			integrated: !options.chrome.is_frameless(),
+			integrated: options.chrome.is_switchable(),
 			#[cfg(target_os = "linux")]
 			corners: 0.0,
 			#[cfg(target_os = "linux")]
@@ -621,7 +671,9 @@ impl<D: Doc> DocWindow<D> {
 			pending_move: None,
 			scrolls: Resampler::default(),
 			#[cfg(not(target_arch = "wasm32"))]
-			live: Live::default(),
+			channel: crate::channel::channel(app),
+			#[cfg(not(target_arch = "wasm32"))]
+			state: None,
 			opens: Vec::new(),
 			#[cfg(target_os = "linux")]
 			extension_menu: None,
@@ -1442,7 +1494,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let proxy = host.proxy();
 			let wake = Wake::new(move || proxy.wake());
 			self.doc.waker(wake);
-			self.live.registration = crate::live::register(self.name, host.proxy());
+			self.channel_attach(host);
 		}
 		#[cfg(target_arch = "wasm32")]
 		self.doc.waker(page_wake(host.proxy()));
@@ -1451,7 +1503,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.doc.attached(host);
 		// The control sources the document added as it attached.
 		#[cfg(not(target_arch = "wasm32"))]
-		self.live.adopt_sources();
+		self.channel_adopt();
 		for open in std::mem::take(&mut self.opens) {
 			if let Err(open) = self.extension_event(host, open) {
 				self.doc.host_event(host, &open);
@@ -1783,7 +1835,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		#[cfg(not(target_arch = "wasm32"))]
 		self.serve_extensions(host);
 		#[cfg(not(target_arch = "wasm32"))]
-		self.live.drain_sources();
+		self.channel_woke();
 		#[cfg(not(target_arch = "wasm32"))]
 		self.pump(host);
 		self.sync(host);

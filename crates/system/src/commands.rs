@@ -41,11 +41,7 @@ use std::path::PathBuf;
 use stencil_platform::{
 	Accelerator, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent,
 };
-use stencil_window::{
-	commands::CommandSet,
-	grammar::{Form, Token},
-	scenario::Args,
-};
+use stencil_window::grammar::{Args, CommandSet, Form, Token};
 
 /// The extension's command words.
 pub const COMMANDS: CommandSet = CommandSet::new("system", &[

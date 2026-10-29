@@ -1,4 +1,4 @@
-//! Offscreen session: an [`App`] and its companion documents on a GPU
+//! Offscreen session: a [`Harness`] app and its companion documents on a GPU
 //! without a window, driven by scenario and control commands on a virtual
 //! clock.
 //!
@@ -27,16 +27,16 @@
 //!
 //! After every frame's settle the session lends each document to the app's
 //! extensions with the headless clipboard
-//! ([`Extension::synced`](crate::Extension::synced); `stencil-system`
+//! ([`Extension::synced`](stencil_window::Extension::synced); `stencil-system`
 //! records the document's system requests there). Like a window, a session
 //! splits `--open-url` / `--open-file` out of its arguments and hands them
 //! to the main document's extensions as `OpenUrl` / `OpenFiles` host events
 //! when each scenario opens
-//! ([`Extension::host_event`](crate::Extension::host_event)).
+//! ([`Extension::host_event`](stencil_window::Extension::host_event)).
 //!
 //! With frame timing on ([`Session::set_perf`]), every frame the window would
 //! draw is also painted and rendered offscreen exactly like a window frame,
-//! and its phases are recorded ([`crate::perf`]).
+//! and its phases are recorded ([`stencil_window::perf`]).
 //!
 //! The session lends itself to the main document's extensions as their
 //! [`Driver`] ([`SessionDriver`]; `stencil-devtools`' `Devtools`, whose
@@ -44,7 +44,7 @@
 //! frame's update of the main document and lets them see input to the main
 //! document first (the devtools' picking swallows what it takes), and they
 //! run their own command words
-//! ([`Extension::command`](crate::Extension::command)). Their timeline
+//! ([`Extension::command`](stencil_window::Extension::command)). Their timeline
 //! runs, pauses and seeks the main document's alone, and their media
 //! emulation overrides the settings `appearance`, `reduce-motion`, … and
 //! `window-focus` give the main document until released, when the latest
@@ -66,23 +66,26 @@ use stencil_ui::{
 	a11y::accesskit::ActionRequest,
 	gfx::{self, Gpu, Renderer},
 };
+use stencil_window::{
+	ClipboardData, DocClock, Driver, Emulation, Extensions, FrameTiming, GpuMemory, Lent, MAIN,
+	Menus, Mode, Opening, Pane, Synced, SystemMedia, Timeline,
+	grammar::tokenize,
+	no_menus_json,
+	perf::{self, Perf},
+	swallowed_release,
+};
 
 use crate::{
-	App, ClipboardData, CommandError, Driver, Emulation, Extensions, FrameTiming, GpuMemory, Lent,
-	MAIN, Menus, Mode, Opening, Pane, Settle, Synced, Timeline,
+	CommandError, Harness, Settle,
+	capture::{Caret, capture, release_images},
 	commands::{Commands, Owner},
 	control::{self, Control, PerfCmd},
 	dump,
-	grammar::tokenize,
-	menus::{no_menus_json, swallowed_release},
-	pane::{Caret, capture, release_images},
-	perf::{self, Perf},
 	record::Recording,
 	scenario::{
 		self, ClickButton, ClickTarget, Command, Op, Record, ScenarioError, Step, World as _,
 	},
 	synth::{self, Script},
-	window::{DocClock, SystemMedia},
 };
 
 /// One display frame at 120 Hz, in ms.
@@ -152,13 +155,13 @@ struct Slot<A: 'static> {
 	/// Fingers the scenario holds on its touch screen.
 	touches:     synth::Touches,
 	/// The app's extensions around the document
-	/// ([`App::extensions`]; headless, only their
-	/// [`Extension::updated`](crate::Extension::updated) runs).
+	/// ([`App::extensions`](stencil_window::App::extensions); headless, only their
+	/// [`Extension::updated`](stencil_window::Extension::updated) runs).
 	extensions:  Extensions<A>,
 }
 
 /// A headless app instance with its GPU, renderers and virtual clocks.
-pub struct Session<A: App> {
+pub struct Session<A: Harness> {
 	/// GPU device.
 	gpu:        Gpu,
 	/// Arguments the app boots from (without the launch's open requests).
@@ -321,7 +324,7 @@ impl std::fmt::Display for ExecError {
 	}
 }
 
-impl<A: App> Session<A> {
+impl<A: Harness> Session<A> {
 	/// Opens the GPU and boots the app from `args` (not laid out yet; call
 	/// [`Session::open`] before running commands).
 	///
@@ -331,7 +334,7 @@ impl<A: App> Session<A> {
 		let gpu = Gpu::new().map_err(|e| e.to_string())?;
 		let launch = platform::split_launch(args);
 		let cwd = std::env::current_dir().unwrap_or_default();
-		let opens = crate::opens(launch.urls, launch.files, &cwd);
+		let opens = stencil_window::opens(launch.urls, launch.files, &cwd);
 		let args = launch.args;
 		let app = A::boot(&args, Mode::Headless)?;
 		let (wake, wakes) = flume::bounded(1);
@@ -421,7 +424,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// [`Pane::update`] of document `i` to `now`, then its extensions
-	/// ([`Extension::updated`](crate::Extension::updated)). A requested
+	/// ([`Extension::updated`](stencil_window::Extension::updated)). A requested
 	/// screen transition or screenshot captures its
 	/// frame here, as the window's next paint would (headless frames do not
 	/// paint otherwise), and so do requested fragment recordings unless
@@ -538,7 +541,8 @@ impl<A: App> Session<A> {
 			self.slots[i].pointer = [v.width / 2.0, v.height / 2.0];
 			self.slots[i].touches = synth::Touches::default();
 			if i > 0 {
-				self.pane(i).appearance(dark);
+				let system = self.media.preferences();
+				self.pane(i).preferences(system, None);
 			}
 		}
 		for open in self.opens.clone() {
@@ -734,40 +738,12 @@ impl<A: App> Session<A> {
 				}
 				self.frame();
 			},
-			Op::Appearance(dark) => {
-				self.media.dark = *dark;
-				for i in 1..self.slots.len() {
-					self.pane(i).appearance(*dark);
-				}
-				self.push_media();
-			},
-			Op::ReduceMotion(on) => {
-				self.media.reduce_motion = *on;
-				for i in 1..self.slots.len() {
-					self.pane(i).reduce_motion(*on);
-				}
-				self.push_media();
-			},
-			Op::ReduceTransparency(on) => {
-				self.media.reduce_transparency = *on;
-				for i in 1..self.slots.len() {
-					self.pane(i).reduce_transparency(*on);
-				}
-				self.push_media();
-			},
-			Op::IncreaseContrast(on) => {
-				self.media.increase_contrast = *on;
-				for i in 1..self.slots.len() {
-					self.pane(i).increase_contrast(*on);
-				}
-				self.push_media();
-			},
+			Op::Appearance(dark) => self.set_media(|m| m.dark = *dark),
+			Op::ReduceMotion(on) => self.set_media(|m| m.reduce_motion = *on),
+			Op::ReduceTransparency(on) => self.set_media(|m| m.reduce_transparency = *on),
+			Op::IncreaseContrast(on) => self.set_media(|m| m.increase_contrast = *on),
 			Op::DifferentiateWithoutColor(on) => {
-				self.media.differentiate_without_color = *on;
-				for i in 1..self.slots.len() {
-					self.pane(i).differentiate_without_color(*on);
-				}
-				self.push_media();
+				self.set_media(|m| m.differentiate_without_color = *on);
 			},
 			Op::FreezeAnims => self.frozen = true,
 			Op::Thaw => self.thaw(),
@@ -892,7 +868,7 @@ impl<A: App> Session<A> {
 
 	/// Opens and closes the documents' requested context menus, then lends
 	/// each document to its extensions with the headless clipboard
-	/// ([`Extension::synced`](crate::Extension::synced)).
+	/// ([`Extension::synced`](stencil_window::Extension::synced)).
 	fn settle_menus(&mut self) {
 		for i in 0..self.slots.len() {
 			let pane = self.pane(i);
@@ -909,7 +885,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// Document `i` with its title and the headless clipboard, as an
-	/// extension's [`Extension::synced`](crate::Extension::synced) gets
+	/// extension's [`Extension::synced`](stencil_window::Extension::synced) gets
 	/// them.
 	fn synced(&mut self, i: usize) -> Synced<'_> {
 		let doc = if i == 0 {
@@ -928,16 +904,11 @@ impl<A: App> Session<A> {
 	/// Opens `opening` (an extension's document) as a companion of the main
 	/// document.
 	fn open_companion(&mut self, opening: Opening) {
-		let Opening { name, options, doc } = opening;
+		let (name, options, mut doc) = opening.into_pane();
 		let viewport = Viewport::of(&options, self.slots[0].viewport.scale);
-		let mut doc = doc.pane();
 		doc.gpu_opened(&self.gpu.info);
 		doc.waker(Wake::Channel(self.wake.clone()));
-		doc.appearance(self.media.dark);
-		doc.reduce_motion(self.media.reduce_motion);
-		doc.reduce_transparency(self.media.reduce_transparency);
-		doc.increase_contrast(self.media.increase_contrast);
-		doc.differentiate_without_color(self.media.differentiate_without_color);
+		doc.preferences(self.media.preferences(), None);
 		self.slots.push(Slot {
 			name,
 			title: options.title,
@@ -993,7 +964,7 @@ impl<A: App> Session<A> {
 	fn lend(
 		&mut self,
 		first: bool,
-		mut hook: impl FnMut(&mut dyn crate::Extension<A>, &mut dyn Driver) -> bool,
+		mut hook: impl FnMut(&mut dyn stencil_window::Extension<A>, &mut dyn Driver) -> bool,
 	) -> bool {
 		let mut any = false;
 		for i in 0..self.slots[0].extensions.len() {
@@ -1015,7 +986,7 @@ impl<A: App> Session<A> {
 	/// (the devtools' agent, its link): the companions they opened sit out
 	/// meanwhile.
 	///
-	/// [`Extension::serve`]: crate::Extension::serve
+	/// [`Extension::serve`]: stencil_window::Extension::serve
 	fn serve_extensions(&mut self) -> bool {
 		// The frames commands they run take serve none of them again.
 		if self.serving || self.slots[0].extensions.is_empty() {
@@ -1043,14 +1014,14 @@ impl<A: App> Session<A> {
 	}
 
 	/// Shows `event`, about to reach the main document, to its extensions
-	/// first ([`Extension::intercept`](crate::Extension::intercept)):
+	/// first ([`Extension::intercept`](stencil_window::Extension::intercept)):
 	/// whether one took it.
 	fn intercept_extensions(&mut self, event: &InputEvent) -> bool {
 		self.lend(true, |extension, driver| extension.intercept(driver, event))
 	}
 
 	/// Runs `line`, a command of the main document's extension whose set is
-	/// `set` ([`Extension::command`](crate::Extension::command)).
+	/// `set` ([`Extension::command`](stencil_window::Extension::command)).
 	fn extension_command(&mut self, set: &str, line: &str) -> Result<Option<Value>, String> {
 		let tokens = tokenize(line)?;
 		let Some(i) = self.slots[0].extensions.find(set) else {
@@ -1075,6 +1046,18 @@ impl<A: App> Session<A> {
 		reply.unwrap_or_else(|| Err(format!("{head}: no reply")))
 	}
 
+	/// Changes the system settings by `change`: the companions follow the
+	/// change, the main document too ([`Self::push_media`]).
+	fn set_media(&mut self, change: impl FnOnce(&mut SystemMedia)) {
+		let before = self.media.preferences();
+		change(&mut self.media);
+		let system = self.media.preferences();
+		for i in 1..self.slots.len() {
+			self.pane(i).preferences(system, Some(before));
+		}
+		self.push_media();
+	}
+
 	/// Tells the main document the system settings, with the extensions'
 	/// overrides, that changed since it last heard, and draws a frame.
 	fn push_media(&mut self) {
@@ -1095,7 +1078,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// Hands the frame `sample` to the main document's extensions
-	/// ([`Extension::frame`](crate::Extension::frame)).
+	/// ([`Extension::frame`](stencil_window::Extension::frame)).
 	fn frame_extensions(&mut self, sample: &perf::Sample, gpu: Option<f64>) {
 		let (events, wakes) = self.perf.as_ref().map_or_default(Perf::pending);
 		let timing = FrameTiming { sample, gpu, events, wakes, at: self.now };
@@ -1449,7 +1432,7 @@ impl<A: App> Session<A> {
 		let slot = &mut self.slots[0];
 		let Viewport { width, height, scale } = slot.viewport;
 		let (w, h) = ((width * scale).round() as u32, (height * scale).round() as u32);
-		let clear = crate::clear_color(Pane::background(&mut self.app), slot.transparent);
+		let clear = stencil_window::clear_color(Pane::background(&mut self.app), slot.transparent);
 		slot
 			.renderer
 			.set_options(&self.gpu, &Pane::render_options(&mut self.app));
@@ -1476,7 +1459,7 @@ impl<A: App> Session<A> {
 		self.frame_extensions(&sample, gpu.last().copied());
 		if let Some(perf) = &mut self.perf {
 			if let Some(trace) = trace {
-				perf.nodes(self.app.doc(), trace);
+				perf.nodes(work_json(self.app.doc(), &trace));
 			}
 			perf.record(sample, &gpu, None, more);
 		}
@@ -1485,7 +1468,7 @@ impl<A: App> Session<A> {
 	/// Feeds one platform event to the target through the window driver's
 	/// translation.
 	fn platform(&mut self, event: platform::Event) -> bool {
-		crate::translate(event).is_some_and(|input| self.input(input))
+		stencil_window::translate(event).is_some_and(|input| self.input(input))
 	}
 
 	/// Feeds one input event to the target; returns whether it was handled.
@@ -1531,7 +1514,7 @@ impl<A: App> Session<A> {
 	}
 
 	/// Edit ▸ Paste from the headless clipboard: the target's
-	/// [`Doc::paste`](crate::Doc::paste) first, else its text into the
+	/// [`Doc::paste`](stencil_window::Doc::paste) first, else its text into the
 	/// focused field (`caret`). Returns whether anything took it.
 	fn paste(&mut self, caret: bool) -> bool {
 		self.poll_wakes();
@@ -1762,7 +1745,7 @@ impl<A: App> Session<A> {
 	/// pointer, cursor, what keeps frames coming, its drag out of the window,
 	/// phase timings, its renderer's GPU memory and what its extensions add
 	/// (`stencil-webview`'s web views,
-	/// [`Extension::stats`](crate::Extension::stats)).
+	/// [`Extension::stats`](stencil_window::Extension::stats)).
 	fn stats(&mut self) -> Value {
 		let gpu = {
 			let (pane, slot, gpu) = self.parts(self.target);
@@ -1802,12 +1785,12 @@ impl<A: App> Session<A> {
 
 /// The main document and the session around it as one of its extensions'
 /// hooks reaches them.
-struct SessionDriver<'a, A: App> {
+struct SessionDriver<'a, A: Harness> {
 	/// The session (the extension taken out while this lives).
 	session: &'a mut Session<A>,
 }
 
-impl<A: App> Driver for SessionDriver<'_, A> {
+impl<A: Harness> Driver for SessionDriver<'_, A> {
 	fn document(&mut self) -> &mut Document {
 		Pane::doc(&mut self.session.app)
 	}
@@ -1962,6 +1945,22 @@ fn popup_closed(pane: &mut dyn Pane) {
 	pane.menu_closed();
 }
 
+/// The class paths of the elements a frame restyled, laid out and wrote
+/// (`trace`), as [`Perf::nodes`] takes them.
+fn work_json(doc: &Document, trace: &stencil_ui::WorkTrace) -> Value {
+	let paths = |ids: &[NodeId]| -> Vec<String> {
+		ids.iter()
+			.filter(|&&n| doc.contains(n))
+			.map(|&n| dump::paths(doc, n).0)
+			.collect()
+	};
+	json!({
+		"restyled": paths(&trace.restyled),
+		"laidOut": paths(&trace.laid_out),
+		"emitted": paths(&trace.emitted),
+	})
+}
+
 /// Writes a rendered frame to `<out_dir>/<name>.png` plus its layout dump
 /// `<name>.layout.json`; returns the paths and sizes.
 ///
@@ -2005,7 +2004,7 @@ pub fn write_shot(
 /// # Errors
 /// The file cannot be read or parsed, the app does not boot, or a step
 /// failed.
-pub fn run_file<A: App>(
+pub fn run_file<A: Harness>(
 	session: &mut Session<A>,
 	path: &Path,
 	out_dir: PathBuf,
@@ -2018,7 +2017,7 @@ pub fn run_file<A: App>(
 
 /// [`run_file`], calling `seen` with the session and the shot name after
 /// every `shot` step and once more (with `"end"`) when the scenario is over.
-pub fn run_file_observed<A: App>(
+pub fn run_file_observed<A: Harness>(
 	session: &mut Session<A>,
 	path: &Path,
 	out_dir: PathBuf,
@@ -2107,12 +2106,13 @@ pub fn run_file_observed<A: App>(
 mod tests {
 	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
 
-	use super::*;
-	use crate::{
-		Action, Doc, Menu,
+	use stencil_window::{
+		Action, App, Doc, Menu,
 		grammar::{Form, Grammar, Token},
-		scenario::{NoWorld, World},
 	};
+
+	use super::*;
+	use crate::scenario::{NoWorld, World};
 
 	/// A document with a menu bar whose right clicks open a context menu,
 	/// logging what its menu hooks see.
@@ -2145,9 +2145,11 @@ mod tests {
 		}
 	}
 
-	impl App for Notes {
+	impl Harness for Notes {
 		type World = NoWorld<Self>;
+	}
 
+	impl App for Notes {
 		const ID: &'static str = "com.example.notes";
 		const NAME: &'static str = "notes";
 
@@ -2239,7 +2241,7 @@ mod tests {
 
 	impl Doc for Relay {
 		fn update(&mut self, now_ms: f64) -> bool {
-			let more = crate::update(self, now_ms);
+			let more = stencil_window::update(self, now_ms);
 			if let Some(node) = self.on_update.take() {
 				self.ui.focus(node);
 			}
@@ -2253,9 +2255,11 @@ mod tests {
 		}
 	}
 
-	impl App for Relay {
+	impl Harness for Relay {
 		type World = NoWorld<Self>;
+	}
 
+	impl App for Relay {
 		const ID: &'static str = "com.example.relay";
 		const NAME: &'static str = "relay";
 
@@ -2348,9 +2352,11 @@ mod tests {
 
 	impl Doc for Board {}
 
-	impl App for Board {
+	impl Harness for Board {
 		type World = NoWorld<Self>;
+	}
 
+	impl App for Board {
 		const ID: &'static str = "com.example.board";
 		const NAME: &'static str = "board";
 
@@ -2450,9 +2456,11 @@ mod tests {
 
 	impl Doc for Pad {}
 
-	impl App for Pad {
+	impl Harness for Pad {
 		type World = NoWorld<Self>;
+	}
 
+	impl App for Pad {
 		const ID: &'static str = "com.example.pad";
 		const NAME: &'static str = "pad";
 
@@ -2588,8 +2596,8 @@ mod tests {
 	impl Doc for Panel {}
 
 	/// The `probe` words.
-	const PROBE: crate::commands::CommandSet =
-		crate::commands::CommandSet::new("probe", &[Form::text(
+	const PROBE: stencil_window::grammar::CommandSet =
+		stencil_window::grammar::CommandSet::new("probe", &[Form::text(
 			"probe",
 			"open|close|grab|served",
 			"a test extension",
@@ -2606,8 +2614,8 @@ mod tests {
 		served: u32,
 	}
 
-	impl<D: Doc> crate::Extension<D> for Probe {
-		fn commands(&self) -> Option<crate::commands::CommandSet> {
+	impl<D: Doc> stencil_window::Extension<D> for Probe {
+		fn commands(&self) -> Option<stencil_window::grammar::CommandSet> {
 			Some(PROBE)
 		}
 
@@ -2652,9 +2660,11 @@ mod tests {
 		}
 	}
 
-	impl App for Lab {
+	impl Harness for Lab {
 		type World = LabWorld;
+	}
 
+	impl App for Lab {
 		const ID: &'static str = "com.example.lab";
 		const NAME: &'static str = "lab";
 
@@ -2748,7 +2758,7 @@ mod tests {
 			session.control("resize left").0,
 			Err("resize: expected W H (positive)".to_owned())
 		);
-		let tern = crate::commands::CommandSet::new(
+		let tern = stencil_window::grammar::CommandSet::new(
 			"tern",
 			Vec::leak(vec![Form::text("resize", "<dir>", "")]),
 		);

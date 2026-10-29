@@ -1,6 +1,6 @@
 //! Turns the input reaching the inspected document into scenario lines.
 //!
-//! The lines are the DSL of `stencil_window::scenario`; as Chrome's Recorder
+//! The lines are the DSL of `stencil_harness::scenario`; as Chrome's Recorder
 //! turns input into steps, presses become `click SELECTOR` (`dblclick`,
 //! `right`, modifier words), drags `down` / `move` / `up`, committed text one
 //! coalesced `type "…"`, other keys `key COMBO`, scrolling one `wheel` per

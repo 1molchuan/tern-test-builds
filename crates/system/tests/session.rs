@@ -5,12 +5,11 @@
 use std::{fs, path::PathBuf};
 
 use serde_json::{Value, json};
+use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_platform as platform;
 use stencil_system::{HasSystem, Integration, System, SystemEvent};
 use stencil_ui::{EventKind, HasUi, Ui};
-use stencil_window::{
-	App, ClipboardData, Doc, Extensions, Mode, Service, Session, Viewport, scenario::NoWorld,
-};
+use stencil_window::{App, ClipboardData, Doc, Extensions, Mode, Service};
 
 /// A document whose buttons open a file dialog and a message box and
 /// set Dock and window state, logging its system events.
@@ -45,9 +44,11 @@ impl HasSystem for Desk {
 	}
 }
 
-impl App for Desk {
+impl Harness for Desk {
 	type World = NoWorld<Self>;
+}
 
+impl App for Desk {
 	const ID: &'static str = "com.example.desk";
 	const NAME: &'static str = "desk";
 
@@ -315,9 +316,11 @@ impl HasSystem for Launcher {
 	}
 }
 
-impl App for Launcher {
+impl Harness for Launcher {
 	type World = NoWorld<Self>;
+}
 
+impl App for Launcher {
 	const ID: &'static str = "com.example.launcher";
 	const NAME: &'static str = "launcher";
 
@@ -469,9 +472,11 @@ impl Doc for Clipper {
 	}
 }
 
-impl App for Clipper {
+impl Harness for Clipper {
 	type World = NoWorld<Self>;
+}
 
+impl App for Clipper {
 	const ID: &'static str = "com.example.clipper";
 	const NAME: &'static str = "clipper";
 

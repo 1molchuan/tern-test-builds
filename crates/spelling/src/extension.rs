@@ -17,9 +17,7 @@ use stencil_ui::SpellChecker;
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{
 	Driver, Lent,
-	commands::CommandSet,
-	grammar::{Form, Token},
-	scenario::Args,
+	grammar::{Args, CommandSet, Form, Token},
 };
 use stencil_window::{Extension, Synced};
 

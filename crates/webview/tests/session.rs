@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 
 use serde_json::json;
+use stencil_harness::{Harness, Session, Viewport, scenario::NoWorld};
 use stencil_ui::{EventKind, HasUi, Tag, Ui};
 use stencil_webview::{WebDocument as _, WebEvent, WebViews};
-use stencil_window::{App, Doc, Extensions, Mode, Session, Viewport, scenario::NoWorld};
+use stencil_window::{App, Doc, Extensions, Mode};
 
 /// A document with a web view on `.page` in `.frame`, logging the reports
 /// `.frame` hears.
@@ -25,9 +26,11 @@ impl HasUi for Page {
 
 impl Doc for Page {}
 
-impl App for Page {
+impl Harness for Page {
 	type World = NoWorld<Self>;
+}
 
+impl App for Page {
 	const ID: &'static str = "com.example.page";
 	const NAME: &'static str = "page";
 

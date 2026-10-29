@@ -26,11 +26,10 @@ use serde_json::Value as Json;
 use stencil_chrome::Chrome;
 use stencil_platform::{Event, Host, Key, Size, WindowOptions};
 use stencil_thread::Wake;
-use stencil_ui::{Document, InputEvent};
+use stencil_ui::{Document, InputEvent, Preferences};
 use stencil_window::{
 	Doc, Driver, Extension, Extensions, FrameTiming, Opening,
-	commands::CommandSet,
-	grammar::{Form, Token},
+	grammar::{CommandSet, Form, Token},
 };
 
 use crate::{Effect, FrameStats, Front, Inspector};
@@ -233,6 +232,7 @@ fn options(title: String) -> WindowOptions {
 		min_size: Size { width: 640.0, height: 360.0 },
 		titlebar_height: 32.0,
 		traffic_lights_x: 10.0,
+		chrome: stencil_platform::Chrome::Integrated,
 		..WindowOptions::default()
 	}
 }
@@ -255,8 +255,9 @@ impl Doc for Front {
 		Self::tick(self, now_ms)
 	}
 
-	fn appearance(&mut self, dark: bool) {
-		Self::appearance(self, dark);
+	fn preferences(&mut self, system: Preferences) -> Preferences {
+		Self::appearance(self, system.dark);
+		system
 	}
 
 	/// The close button closes the devtools through the link: the

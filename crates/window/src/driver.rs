@@ -1,5 +1,5 @@
 //! [`Driver`]: a document's driver ([`DocWindow`](crate::DocWindow), a
-//! headless [`Session`](crate::Session)) as the app's extensions reach it
+//! headless `stencil-harness` `Session`) as the app's extensions reach it
 //! from their hooks ([`Extension::serve`](crate::Extension::serve),
 //! [`Extension::command`](crate::Extension::command), …): the document and
 //! the app around it, the media features, viewport and timeline the driver
@@ -131,7 +131,8 @@ pub trait Driver {
 /// Rendering drawer); `None` follows the system.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Emulation {
-	/// `prefers-color-scheme: dark` (the app's appearance hook).
+	/// `prefers-color-scheme: dark` (the system appearance
+	/// [`Doc::preferences`](crate::Doc::preferences) gets).
 	pub dark: Option<bool>,
 	/// `prefers-reduced-motion: reduce`.
 	pub reduce_motion: Option<bool>,
@@ -215,6 +216,13 @@ impl Opening {
 	/// Its `target` name.
 	pub const fn name(&self) -> &'static str {
 		self.name
+	}
+
+	/// Its name, window options and document, as a headless driver runs it
+	/// beside the one it extends (its extensions stay behind: a session runs
+	/// the app's around every document).
+	pub fn into_pane(self) -> (&'static str, WindowOptions, Box<dyn Pane>) {
+		(self.name, self.options, self.doc.pane())
 	}
 }
 

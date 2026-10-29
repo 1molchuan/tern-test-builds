@@ -1,18 +1,18 @@
 //! The generic Stencil app runtime: every app (`stencil-app`, `tern`,
 //! `reel`) is a [`Doc`] plus an [`App`] impl, and gets the same window
-//! driver, headless session, command line and control protocol.
+//! driver and command line. `stencil-harness` adds the headless session,
+//! scenarios, the control protocol and the `shot`, `serve` and `ctl`
+//! commands on top.
 //!
 //! - [`DocWindow`] runs a document in a `stencil-platform` window: GPU surface
 //!   and renderer, input translation ([`translate`]), `-webkit-app-region`
 //!   dragging, host sync ([`HostSync`]), frame pacing, frame timing
-//!   (`STENCIL_PERF`), frozen timelines and, with a control endpoint, the live
-//!   control channel.
-//! - [`Session`] runs the same app offscreen on a virtual clock, driven by
-//!   [`scenario`] commands (`shot`, `serve`); between commands `serve` still
-//!   applies background results as they arrive, a frame each.
-//! - [`cli::run`] is every app's command line (window, `shot`, `serve`, `ctl`,
-//!   `register` / `unregister` of its URL schemes and file types for the
-//!   current user, `bundle` into a macOS `.app`); [`#[app]`](app) on an app's
+//!   (`STENCIL_PERF`), frozen timelines and, with a control channel
+//!   ([`set_channels`]: the harness's live control hub), control lines.
+//! - [`cli::run`] is every app's command line (window, `register` /
+//!   `unregister` of its URL schemes and file types for the current user,
+//!   `bundle` into a macOS `.app`; the harness's command line adds `shot`,
+//!   `serve`, `ctl` and `--control`); [`#[app]`](app) on an app's
 //!   boot function implements [`App`] and emits the `main` calling it. The
 //!   runtime sets the app's identity ([`App::identity`]: id, display name and
 //!   packaging metadata), associations (its [`App::BUNDLE`]'s) and web view
@@ -180,17 +180,13 @@
 //! // Headless: `click .import`, then `dialog open /tmp/a.md /tmp/b.md`.
 //! ```
 //!
-//! The control protocol (the same on a headless `serve` and a live window,
-//! on a Unix-domain socket or a loopback TCP port) takes one command per
-//! line: any scenario command (harness input, the app's extensions' and
-//! world commands), plus `dump`, `tree`, `pick`, `state`, `stats`,
-//! `layers`, `a11y`, `menus`, `system`, `css`, `perf`, `resize` and `quit`
-//! ([`control::Control`]). Each line's first word names the
-//! command set that runs it ([`commands`]).
-//! Each gets one JSON line back: `{"ok":true,…}` or `{"ok":false,"error":…}`.
-// Unix-domain control sockets on Windows.
-#![cfg_attr(windows, feature(windows_unix_domain_sockets))]
-// Proving the GPU device `Send` (it opens on a worker thread, `live::open_gpu`)
+//! The control protocol (`stencil-harness`'s, the same on a headless `serve`
+//! and a live window) takes one command per line: scenario commands, the
+//! app's extensions' words ([`Extension::commands`], written in a
+//! [`grammar`]) and the app's world commands, plus inspection commands. A
+//! window takes them through its control channel ([`set_channels`]), its
+//! extensions through [`Driver::run`].
+// Proving the GPU device `Send` (it opens on a worker thread, `boot::open_gpu`)
 // walks wgpu's nested hub types deeper than the default limit.
 #![recursion_limit = "256"]
 // `#[derive(Grammar)]` names this crate `::stencil_window`, here too.
@@ -199,58 +195,45 @@ extern crate self as stencil_window;
 #[cfg(not(target_arch = "wasm32"))]
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod audit;
+mod boot;
 #[cfg(not(target_arch = "wasm32"))]
 mod bundle;
 #[cfg(not(target_arch = "wasm32"))]
+mod channel;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod commands;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod control;
 mod convert;
 #[cfg(not(target_arch = "wasm32"))]
 mod driver;
-pub mod dump;
 mod extension;
 pub mod grammar;
 #[cfg(not(target_arch = "wasm32"))]
-mod help;
-#[cfg(not(target_arch = "wasm32"))]
 mod hooks;
 mod launch;
-#[cfg(not(target_arch = "wasm32"))]
-mod live;
 mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 mod pane;
 pub mod perf;
-#[cfg(not(target_arch = "wasm32"))]
-mod record;
 mod resample;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod scenario;
-#[cfg(not(target_arch = "wasm32"))]
-mod session;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod synth;
+mod shared;
 mod window;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use app::{App, CommandError, Companion, Mode, Settle, SourceCrate, fixture_root};
+pub use app::{App, Mode};
+#[cfg(not(target_arch = "wasm32"))]
+pub use channel::{Channel, ChannelHooks, ChannelWindow, set_channels};
 pub use convert::translate;
 #[cfg(not(target_arch = "wasm32"))]
 pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
 pub use extension::{Extension, Extensions, Lent, PopupEnded, Route, Service, Synced};
-#[cfg(not(target_arch = "wasm32"))]
-pub use help::Help;
 pub use launch::{associations, opens, second_instance, set_associations};
-pub use menus::Menus;
+pub use menus::{Menus, swallowed_release};
+#[cfg(not(target_arch = "wasm32"))]
+pub use menus::no_menus_json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
 pub use serde_json::Value as Json;
-#[cfg(not(target_arch = "wasm32"))]
-pub use session::{Session, Viewport};
+pub use shared::Shared;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
@@ -266,8 +249,8 @@ use stencil_thread::Wake;
 #[cfg(not(target_arch = "wasm32"))]
 pub use stencil_trace::Config as TraceConfig;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
-use stencil_ui::{Document, HasUi, HostRequest, Ui, color::Rgba, paint};
-pub use window::{DocWindow, Refusal};
+use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba, paint};
+pub use window::{DocClock, DocWindow, Refusal, SystemMedia};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::{open, open_app};
 
@@ -275,7 +258,7 @@ pub use window::{open, open_app};
 pub const MAIN: &str = "main";
 
 /// A document and its app-side behavior, run by [`DocWindow`] and
-/// [`Session`].
+/// `stencil-harness`'s headless session.
 ///
 /// Every hook has a default; handlers mutate the app and queue host
 /// effects (show another window, quit) that [`Doc::sync`] applies. Hooks
@@ -331,35 +314,16 @@ pub trait Doc: HasUi + 'static {
 	/// other documents.
 	fn refresh(&mut self) {}
 
-	/// The system appearance is (now) dark or light; called at start and on
-	/// every change (the `appearance` scenario command headless).
-	fn appearance(&mut self, _dark: bool) {}
-
-	/// The system Reduce Motion setting is (now) on or off; called at start
-	/// and on every change (the `reduce-motion` scenario command headless).
-	/// By default the document follows it (`prefers-reduced-motion`); a
-	/// document with its own motion setting overrides this and sets
-	/// [`Document::set_reduced_motion`](stencil_ui::Document::set_reduced_motion)
-	/// itself.
-	fn reduce_motion(&mut self, on: bool) {
-		self.ui().set_reduced_motion(on);
-	}
-
-	/// The system Reduce Transparency preference, at startup and on changes.
-	/// Override only when the document supplies its own material preference.
-	fn reduce_transparency(&mut self, on: bool) {
-		self.ui().set_reduced_transparency(on);
-	}
-
-	/// The system Increase Contrast preference, at startup and on changes.
-	fn increase_contrast(&mut self, on: bool) {
-		self.ui().set_increased_contrast(on);
-	}
-
-	/// The system Differentiate Without Color preference, at startup and on
-	/// changes.
-	fn differentiate_without_color(&mut self, on: bool) {
-		self.ui().set_differentiate_without_color(on);
+	/// The appearance and accessibility preferences the document follows,
+	/// given the system's: called at start and whenever one of the
+	/// system's changes (the `appearance`, `reduce-motion`, … scenario
+	/// commands headless). The driver applies the result to the document
+	/// ([`Document::set_preferences`](stencil_ui::Document::set_preferences):
+	/// `prefers-color-scheme`, `prefers-reduced-motion`, …). By default the
+	/// document follows the system; a document with settings of its own (a
+	/// pinned theme, its own motion setting) returns those instead.
+	fn preferences(&mut self, system: Preferences) -> Preferences {
+		system
 	}
 
 	/// The color behind the document: its canvas background (CSS root
@@ -458,7 +422,7 @@ pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
 }
 
 /// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
-/// window, the headless one ([`ClipboardData`]) in a [`Session`].
+/// window, the headless one ([`ClipboardData`]) in a headless session.
 pub trait Clipboard {
 	/// The plain text alone, for a paste that takes nothing else.
 	fn text(&self) -> Option<String>;

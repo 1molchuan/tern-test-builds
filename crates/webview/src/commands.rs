@@ -5,13 +5,11 @@
 //! reported; plus the `webviews` entry of `stats` ([`webviews_json`]).
 
 use serde_json::{Value as Json, json};
+use stencil_harness::dump;
 use stencil_ui::{Document, NativeHole, NodeId};
 use stencil_window::{
 	Driver,
-	commands::CommandSet,
-	dump,
-	grammar::{Form, Token},
-	scenario::Args,
+	grammar::{Args, CommandSet, Form, Token},
 };
 
 use crate::{WebDocument, WebEvent, WebInspector, WebLayer, call::WebCall, extension::deliver};

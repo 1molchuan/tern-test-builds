@@ -2,11 +2,13 @@
 //! bar, Dock menu, tray icon, context menus), kept by the app and pushed to
 //! the host by the drivers; plus the `menus` control command's JSON.
 
+use std::any::Any;
+
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_platform::{Action, Check, MenuItem, Role, Submenu, SubmenuKind};
-use stencil_platform::{Host, Menu, Point, Tray};
+use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
+use stencil_platform::{Action, Host, Menu, Point, Tray};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
 /// The menus a document shows through its window: its menu bar, Dock menu
@@ -19,7 +21,8 @@ use stencil_ui::{Document, InputEvent, Modifiers};
 /// [`Doc::menu_closed`](crate::Doc::menu_closed) and tray clicks at
 /// [`Doc::tray_clicked`](crate::Doc::tray_clicked). Menus are data: to
 /// check or disable an item, set the menu again (unchanged menus are not
-/// pushed).
+/// pushed). A context menu's rows may carry typed values instead of
+/// app-chosen ids ([`Menus::popup_action`], [`Menus::chosen`]).
 #[derive(Debug, Default)]
 pub struct Menus {
 	/// The window's menu bar.
@@ -36,7 +39,15 @@ pub struct Menus {
 	close:   bool,
 	/// The context menu shown, until the host reports it closed.
 	open:    Option<Popup>,
+	/// The values of the actions built for the next context menu
+	/// ([`Menus::popup_action`]), by id index.
+	staged:  Vec<Box<dyn Any>>,
+	/// The values of the last context menu's actions ([`Menus::chosen`]).
+	chosen:  Vec<Box<dyn Any>>,
 }
+
+/// The id prefix of [`Menus::popup_action`]s.
+const POPUP_ACTION: &str = "popup-action.";
 
 /// Which of a [`Menus`]'s installed menus changed since the last push.
 #[derive(Clone, Copy, Debug, Default)]
@@ -103,6 +114,24 @@ impl Menus {
 		tracing::debug!(x, y, items = menu.items.len(), "context menu requested");
 		self.pending = Some(Popup { menu, at: [x, y] });
 		self.close = false;
+		self.chosen = std::mem::take(&mut self.staged);
+	}
+
+	/// A context-menu row labeled `label` carrying `value`, for the menu the
+	/// next [`Menus::popup`] opens: when it is chosen,
+	/// [`Doc::menu_action`](crate::Doc::menu_action) gets its id, which
+	/// [`Menus::chosen`] turns back into `value` until the popup after that.
+	pub fn popup_action<T: 'static>(&mut self, value: T, label: impl Into<String>) -> Action {
+		let id = format!("{POPUP_ACTION}{}", self.staged.len());
+		self.staged.push(Box::new(value));
+		Action::new(id, label)
+	}
+
+	/// The value of the last context menu's [`Menus::popup_action`] `id`,
+	/// when it is one of type `T`.
+	pub fn chosen<T: 'static>(&self, id: &str) -> Option<&T> {
+		let index: usize = id.strip_prefix(POPUP_ACTION)?.parse().ok()?;
+		self.chosen.get(index)?.downcast_ref()
 	}
 
 	/// Closes the open (or requested) context menu; its
@@ -165,7 +194,7 @@ impl Menus {
 	/// request closes the open menu, a new one replaces it). Returns whether
 	/// an open menu closed.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn settle(&mut self) -> bool {
+	pub fn settle(&mut self) -> bool {
 		let closed = std::mem::take(&mut self.close) && self.open.take().is_some();
 		match self.pending.take() {
 			Some(popup) => self.open.replace(popup).is_some() || closed,
@@ -175,13 +204,13 @@ impl Menus {
 
 	/// The context menu closed (the host reported it, or a headless driver
 	/// dismissed it); returns whether one was open.
-	pub(crate) fn forget_popup(&mut self) -> bool {
+	pub fn forget_popup(&mut self) -> bool {
 		self.open.take().is_some()
 	}
 
 	/// Whether a context menu is shown.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) const fn popup_open(&self) -> bool {
+	pub const fn popup_open(&self) -> bool {
 		self.open.is_some()
 	}
 
@@ -189,7 +218,7 @@ impl Menus {
 	/// (`Some(true)`), the menu bar, Dock menu or tray menu (`Some(false)`),
 	/// or nowhere (`None`).
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn find(&self, id: &str) -> Option<bool> {
+	pub fn find(&self, id: &str) -> Option<bool> {
 		if self
 			.open
 			.as_ref()
@@ -209,7 +238,7 @@ impl Menus {
 	/// The `menus` control command's JSON: the menu bar, Dock menu, tray and
 	/// open context menu.
 	#[cfg(not(target_arch = "wasm32"))]
-	pub(crate) fn json(&self) -> Value {
+	pub fn json(&self) -> Value {
 		json!({
 			"bar": self.bar.as_ref().map(menu_json),
 			"dock": self.dock.as_ref().map(menu_json),
