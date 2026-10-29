@@ -7,7 +7,10 @@ use std::{ops::Range, rc::Rc};
 
 use stencil_ui::{NodeId, Tag, Ui};
 
-use crate::edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType};
+use crate::{
+	edit::model::{Attrs, Mark, MarkAttrs, MarkType, Node, NodeType},
+	html_tokens,
+};
 
 /// A node drawn by the host ([`NodeViews::render`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +169,7 @@ pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Opti
 		},
 		NodeType::HtmlBlock => {
 			let dom = el(ui, Tag::Div, &["md-html"]);
-			ui.append_text(dom, source(attrs));
+			html(ui, dom, source(attrs));
 			(dom, None)
 		},
 		NodeType::HorizontalRule => (el(ui, Tag::Hr, &[]), None),
@@ -232,7 +235,7 @@ pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Opti
 		},
 		NodeType::InlineHtml => {
 			let dom = el(ui, Tag::Span, &["md-ihtml"]);
-			ui.append_text(dom, source(attrs));
+			html(ui, dom, source(attrs));
 			(dom, None)
 		},
 		NodeType::Text => {
@@ -253,6 +256,20 @@ fn source(attrs: &Attrs) -> &str {
 		Attrs::Tex(s) | Attrs::Html(s) => s,
 		_ => "",
 	}
+}
+
+/// Appends raw HTML's source to `dom` as the read-only renderer draws it: a
+/// `span.tk-*` per piece of markup ([`html_tokens`]), text nodes between.
+fn html<A: 'static>(ui: &mut Ui<A>, dom: NodeId, raw: &str) {
+	html_tokens(raw, |token, text| match token.class() {
+		Some(class) => {
+			let span = child(ui, dom, Tag::Span, &[class]);
+			ui.append_text(span, text);
+		},
+		None => {
+			ui.append_text(dom, text);
+		},
+	});
 }
 
 /// The last path segment of `src`.

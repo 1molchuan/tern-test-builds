@@ -2,7 +2,9 @@
 //! extensions (tables, task lists, strikethrough, autolinks), TeX math, the
 //! Stencil docs' callouts, severity pills, mermaid and SVG figures, and the
 //! agent-transcript conveniences of omp (hex color swatches, extra rule
-//! glyphs, orphan closing-fence repair).
+//! glyphs, orphan closing-fence repair, prompt tags like
+//! `<rules_for_every_agent>` that wrap Markdown instead of turning it into
+//! literal HTML).
 //!
 //! [`parse`] runs two hand-written state machines: the block machine splits
 //! lines into container and leaf blocks (collecting link reference
@@ -36,6 +38,9 @@
 //! Copying: [`html::render`] turns Markdown into the semantic HTML a rich
 //! clipboard carries; [`tsv::table`] a table into tab-separated values.
 //!
+//! Raw HTML is never interpreted: views show its source, colored by the
+//! pieces [`html_tokens`] splits it into.
+//!
 //! Editing (feature `editor`): `edit` is the rich Markdown editor — an
 //! immutable document tree of blocks and marked inline content over this
 //! parser's vocabulary, transactions with position mapping, commands,
@@ -63,6 +68,7 @@ use stencil_color::Rgba8;
 pub use self::{
 	chunk::{ChunkIter, Definitions, chunk_iter, chunks, definitions},
 	map::{AtomKind, BlockKind, BlockSpan, Marks, Pair, Pos, Run, RunKind, SourceMap},
+	tag::{HtmlToken, html_tokens},
 };
 
 /// Open containers ([`Block::Quote`], lists, their items) inside which a

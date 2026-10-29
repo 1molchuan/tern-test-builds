@@ -102,9 +102,7 @@ fn a_mapped_build_records_every_block_and_drawn_run() {
 			let (node, first, _) = runs[k];
 			let run = &map.runs[first as usize];
 			if !run.is_text() {
-				// Raw inline HTML is literal text: its atom is that text node.
-				let text_atom = run.kind == RunKind::Atom(stencil_markdown::AtomKind::Html);
-				assert_eq!(app.ui.node(node).tag().is_none(), text_atom, "{name}: run {first}'s node");
+				assert!(app.ui.node(node).tag().is_some(), "{name}: run {first}'s node is an element");
 				k += 1;
 				continue;
 			}

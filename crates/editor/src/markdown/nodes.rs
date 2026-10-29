@@ -23,8 +23,8 @@
 //!   warn, the others inform); a task's box gets kit's check when done, its
 //!   item's text as its name and the toggle look (`.toggle`): the controller
 //!   toggles it on a click (`DocView::node_from_dom`).
-//! - Raw HTML keeps the view's own DOM, which is kit's (`div.md-html`; inline
-//!   HTML as its source text).
+//! - Raw HTML keeps the view's own DOM, which is kit's (`div.md-html`, inline
+//!   `span.md-ihtml`; the source with its markup colored).
 //!
 //! **Images** come from the host. A source seen for the first time is a
 //! request ([`KitViews::take_requests`], answered with

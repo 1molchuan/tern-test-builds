@@ -78,17 +78,29 @@ pub fn comment_len(s: &str) -> Option<usize> {
 }
 
 /// Length of the tag name after `<` or `</` at `s[at..]`: an ASCII letter,
-/// then letters, digits and `-`.
+/// then letters, digits, `-` and `_` (CommonMark has no `_`; agent prompts
+/// name their tags `<rules_for_every_agent>`).
 fn name_len(s: &[u8], at: usize) -> usize {
 	match s.get(at) {
 		Some(c) if c.is_ascii_alphabetic() => {
 			1 + s[at + 1..]
 				.iter()
-				.take_while(|c| c.is_ascii_alphanumeric() || **c == b'-')
+				.take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 				.count()
 		},
 		_ => 0,
 	}
+}
+
+/// Whether `line` (the text after its indentation) starts with markup: a
+/// tag or closing tag (possibly continuing on later lines), a comment, a
+/// declaration or a processing instruction.
+fn starts_markup(line: &str) -> bool {
+	let b = line.as_bytes();
+	b.first() == Some(&b'<')
+		&& b
+			.get(1)
+			.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, b'/' | b'!' | b'?'))
 }
 
 /// Length of the open or closing tag at the start of `s`: `<` or `</`, a tag
@@ -154,8 +166,8 @@ pub enum HtmlBlock {
 	Cdata,
 	/// A block-level tag (condition 6): ends at a blank line.
 	Block,
-	/// A lone complete tag (condition 7): ends at a blank line; cannot
-	/// interrupt a paragraph.
+	/// A lone complete tag (condition 7): ends at a blank line or before
+	/// Markdown ([`Self::ends_before`]); cannot interrupt a paragraph.
 	Tag,
 }
 
@@ -223,4 +235,141 @@ impl HtmlBlock {
 	pub const fn ends_at_blank(self) -> bool {
 		matches!(self, Self::Block | Self::Tag)
 	}
+
+	/// Whether the non-blank `line` (the text after `indent` columns), coming
+	/// after the block's line `last`, is Markdown again and ends the block
+	/// before it.
+	///
+	/// A lone tag that is no HTML block element (`<instructions>`, `<done>`)
+	/// wraps Markdown, as agent prompts write it: the block ends at the first
+	/// line after a finished tag (`last` ends in `>`) that is neither markup
+	/// nor indented 4+ columns. CommonMark keeps that Markdown in the block
+	/// as literal HTML up to the next blank line; HTML block elements
+	/// (`<div>`, `<details>`) still do.
+	pub fn ends_before(self, last: &str, line: &str, indent: usize) -> bool {
+		self == Self::Tag && indent < 4 && last.trim_end().ends_with('>') && !starts_markup(line)
+	}
+}
+
+/// What a piece of raw HTML is, as the views color it ([`html_tokens`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HtmlToken {
+	/// Text between tags, and the spaces between a tag's attributes.
+	Text,
+	/// `<`, `</`, `>`, `/>` and an attribute's `=`.
+	Punct,
+	/// A tag name.
+	Name,
+	/// An attribute name.
+	Attr,
+	/// An attribute value, quotes included.
+	Value,
+	/// A comment, declaration, processing instruction or CDATA section.
+	Comment,
+}
+
+impl HtmlToken {
+	/// The `.tk-*` class of kit's `highlight.css` the views color it with;
+	/// `None` for text, which keeps the prose color.
+	pub const fn class(self) -> Option<&'static str> {
+		match self {
+			Self::Text => None,
+			Self::Punct => Some("tk-punct"),
+			Self::Name => Some("tk-tag"),
+			Self::Attr => Some("tk-property"),
+			Self::Value => Some("tk-string"),
+			Self::Comment => Some("tk-comment"),
+		}
+	}
+}
+
+/// Splits raw HTML ([`crate::Block::Html`], [`crate::Inline::Html`]) into
+/// the pieces the views color.
+///
+/// Each piece goes to `emit` in order; together they are all of `raw`. Tags
+/// split into punctuation, name, attributes and values; comments,
+/// declarations, processing instructions and CDATA stay whole (to the end
+/// of `raw` when unterminated); the rest is text.
+pub fn html_tokens<'s>(raw: &'s str, mut emit: impl FnMut(HtmlToken, &'s str)) {
+	let b = raw.as_bytes();
+	let (mut text, mut at) = (0, 0);
+	while let Some(i) = memchr::memchr(b'<', &b[at..]) {
+		let lt = at + i;
+		let rest = &raw[lt..];
+		let special = special_len(rest);
+		let Some(len) = special.or_else(|| tag_len(rest)) else {
+			at = lt + 1;
+			continue;
+		};
+		if text < lt {
+			emit(HtmlToken::Text, &raw[text..lt]);
+		}
+		if special.is_some() {
+			emit(HtmlToken::Comment, &rest[..len]);
+		} else {
+			tag_tokens(&rest[..len], &mut emit);
+		}
+		at = lt + len;
+		text = at;
+	}
+	if text < raw.len() {
+		emit(HtmlToken::Text, &raw[text..]);
+	}
+}
+
+/// Length of the comment, CDATA section, processing instruction or
+/// declaration at the start of `s`: to its terminator, or all of `s`.
+fn special_len(s: &str) -> Option<usize> {
+	let (open, close) = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+		.into_iter()
+		.find(|(open, _)| s.starts_with(open))
+		.or_else(|| {
+			s.as_bytes()
+				.get(2)
+				.filter(|c| s.starts_with("<!") && c.is_ascii_alphabetic())
+				.map(|_| ("<!", ">"))
+		})?;
+	Some(
+		s[open.len()..]
+			.find(close)
+			.map_or(s.len(), |end| open.len() + end + close.len()),
+	)
+}
+
+/// [`html_tokens`] of a tag [`tag_len`] accepted.
+fn tag_tokens<'s>(tag: &'s str, emit: &mut impl FnMut(HtmlToken, &'s str)) {
+	let open = if is_closing(tag) { 2 } else { 1 };
+	let name = open + name_len(tag.as_bytes(), open);
+	let close = if is_self_closing(tag) {
+		tag[..tag.len() - 1].trim_end().len() - 1
+	} else {
+		tag.len() - 1
+	}
+	.max(name);
+	emit(HtmlToken::Punct, &tag[..open]);
+	emit(HtmlToken::Name, &tag[open..name]);
+	let attrs = &tag[name..close];
+	let b = attrs.as_bytes();
+	let mut at = 0;
+	let mut value = false;
+	while at < b.len() {
+		let c = b[at];
+		let until = |stop: fn(&u8) -> bool| b[at..].iter().position(stop).map_or(b.len(), |n| at + n);
+		let (token, end) = match c {
+			_ if c.is_ascii_whitespace() => (HtmlToken::Text, until(|c| !c.is_ascii_whitespace())),
+			b'=' => (HtmlToken::Punct, at + 1),
+			b'"' | b'\'' => {
+				let end = memchr::memchr(c, &b[at + 1..]).map_or(b.len(), |n| at + n + 2);
+				(HtmlToken::Value, end)
+			},
+			_ if value => (HtmlToken::Value, until(u8::is_ascii_whitespace)),
+			_ => (HtmlToken::Attr, until(|c| c.is_ascii_whitespace() || *c == b'=')),
+		};
+		emit(token, &attrs[at..end]);
+		if token != HtmlToken::Text {
+			value = c == b'=';
+		}
+		at = end;
+	}
+	emit(HtmlToken::Punct, &tag[close..]);
 }

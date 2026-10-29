@@ -107,6 +107,7 @@ versions (`src/changelog.rs`).
 - In the image viewer the mouse wheel zooms in and out at the pointer instead of panning; drag to move around a zoomed picture
 - Tab in the completion list puts the selected candidate in the line and closes the list, as ↵ does, instead of leaving the list open over the line with Esc taking the candidate back out; ↑ and ↓ choose
 - Imported powerlevel10k prompts with gitstatus off (`POWERLEVEL9K_DISABLE_GITSTATUS=true`) show git as with it on: how many files are staged, changed and untracked instead of an icon per kind, in your own git formatter's look; your custom VCS hooks no longer run
+- HTML tags in rendered Markdown, chats included, are colored as in code (names, attributes, values, comments), and raw HTML blocks read as colored lines instead of a code box; tags with underscores such as `<rules_for_every_agent>` count too
 
 #### omp & agent chats
 
@@ -150,6 +151,7 @@ versions (`src/changelog.rs`).
 - A file's “Not found” or “Can't read” card no longer spills its long path past its edges or over the file's name above it
 - When an agent or another program changes a board or a rendered Markdown file you're reading, what you were looking at stays put instead of sliding down as cards or paragraphs are added above it
 - Rendered Markdown spaces its blocks evenly: the gap above a heading or paragraph no longer shrinks every few blocks
+- Rendered Markdown no longer turns the lists and text after a tag on its own line, such as an agent prompt's `<done>`, into a code box up to the next blank line
 - Typing to narrow a Tab completion list finds every match in a folder of more than 2000 entries, such as /tmp, instead of No matches for those past the first 2000
 - `dust`'s output keeps its folder tree, each folder's contents under it largest first, instead of flattening into one list of names where every `target` and `debug` looks alike
 - zsh no longer prints “shift count must be <= $#” after `sudo -v`, a bare `env` or another prefix command with nothing after it

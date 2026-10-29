@@ -1147,13 +1147,16 @@ impl<'s, 'a, 'd> Machine<'s, 'a, 'd> {
 					Continues::No
 				}
 			},
-			Kind::Html { kind, .. } => {
+			Kind::Html { kind, lines } => {
 				cur.find_nonspace();
-				if cur.blank && kind.ends_at_blank() {
-					Continues::No
+				let ends = if cur.blank {
+					kind.ends_at_blank()
 				} else {
-					Continues::Yes
-				}
+					lines.last().is_some_and(|last| {
+						kind.ends_before(last.text, &cur.line[cur.nonspace..], cur.indent)
+					})
+				};
+				if ends { Continues::No } else { Continues::Yes }
 			},
 			Kind::Paragraph(_) | Kind::Table { .. } => {
 				cur.find_nonspace();

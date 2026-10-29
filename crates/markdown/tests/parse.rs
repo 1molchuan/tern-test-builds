@@ -5,7 +5,9 @@
 use std::{borrow::Cow, fmt::Write as _};
 
 use stencil_color::Rgba8;
-use stencil_markdown::{Block, CalloutKind, Cell, Inline, ListItem, Options, parse};
+use stencil_markdown::{
+	Block, CalloutKind, Cell, HtmlToken, Inline, ListItem, Options, html_tokens, parse,
+};
 
 /// The blocks of `src`.
 fn blocks(src: &str) -> Vec<Block<'_>> {
@@ -488,6 +490,74 @@ fn inline_html_normalizations() {
 	assert!(
 		matches!(&blocks("<div>\n*x*\n</div>")[..], [Block::Html(raw)] if raw == "<div>\n*x*\n</div>")
 	);
+}
+
+#[test]
+fn a_lone_tag_line_wraps_markdown_instead_of_swallowing_it() {
+	// Agent prompts wrap Markdown in their own tags, no blank line after them.
+	let src = "<done>\nIt holds:\n- one\n- two\n</done>\n\n<rules_for_every_agent>\n- three";
+	let doc = blocks(src);
+	let [
+		Block::Html(done),
+		Block::Paragraph(_),
+		Block::List { items, .. },
+		Block::Html(rules),
+		Block::List { .. },
+	] = &doc[..]
+	else {
+		panic!("{doc:?}");
+	};
+	assert_eq!((&**done, &**rules), ("<done>", "<rules_for_every_agent>"));
+	// A closing tag ending the item's text cannot interrupt it: inline HTML.
+	assert!(
+		matches!(&items[1].blocks[..], [Block::Paragraph(c)] if flat(c) == "two\n<html></done></html>")
+	);
+	// Markup lines, a tag still open across lines and lines indented 4+
+	// columns stay in the block.
+	let html = "<picture>\n  <source srcset=\"a\">\n<img\n  src=\"b\">\n    text\n</picture>";
+	assert!(matches!(&blocks(html)[..], [Block::Html(raw)] if raw == html));
+	assert_eq!(render("a <file_path> b"), "a <html><file_path></html> b");
+}
+
+#[test]
+fn html_tokens_split_raw_html_into_colored_pieces() {
+	use HtmlToken::{Attr, Comment, Name, Punct, Text, Value};
+	let pieces = |raw| {
+		let mut out = Vec::new();
+		html_tokens(raw, |token, text| out.push((token, text)));
+		out
+	};
+	assert_eq!(pieces(r#"<img src="a>b" alt=x hidden/>"#), [
+		(Punct, "<"),
+		(Name, "img"),
+		(Text, " "),
+		(Attr, "src"),
+		(Punct, "="),
+		(Value, r#""a>b""#),
+		(Text, " "),
+		(Attr, "alt"),
+		(Punct, "="),
+		(Value, "x"),
+		(Text, " "),
+		(Attr, "hidden"),
+		(Punct, "/>"),
+	]);
+	// Text keeps a `<` that opens no tag; an unterminated comment runs on.
+	assert_eq!(pieces("a < b <!-- c --> <br />\n</rules_for_every_agent> <!x"), [
+		(Text, "a < b "),
+		(Comment, "<!-- c -->"),
+		(Text, " "),
+		(Punct, "<"),
+		(Name, "br"),
+		(Text, " "),
+		(Punct, "/>"),
+		(Text, "\n"),
+		(Punct, "</"),
+		(Name, "rules_for_every_agent"),
+		(Punct, ">"),
+		(Text, " "),
+		(Comment, "<!x"),
+	]);
 }
 
 #[test]

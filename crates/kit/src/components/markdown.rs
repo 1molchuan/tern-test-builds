@@ -40,7 +40,9 @@
 //!   unknown size or failing shows a chip: an image icon and the alt text.
 //!   [`Images::refresh`] fills in what arrived later, in place. Raster images
 //!   use the host's uploads; SVGs retain vector commands at every scale.
-//! - Raw HTML stays literal text; blocks are `div.md-html`.
+//! - Raw HTML stays literal source text, its markup colored by the `.tk-*`
+//!   classes ([`stencil_markdown::html_tokens`]): blocks are `div.md-html`,
+//!   inline tags and comments `span.md-ihtml`.
 //! - Prose text is a text node unless [`MarkdownView::on_prose`] draws it.
 //! - Math: `span.math` (`.display` for display spans) or `div.math-display`
 //!   around an `svg` typeset by [`stencil_math::render`], painted in
@@ -954,6 +956,20 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 	}
 
+	/// Appends raw HTML's source: a `span.tk-*` per piece of markup, text
+	/// nodes between.
+	fn html(&mut self, parent: NodeId, raw: &str) {
+		stencil_markdown::html_tokens(raw, |token, text| match token.class() {
+			Some(class) => {
+				let span = self.el(parent, Tag::Span, &[class]);
+				self.ui.append_text(span, text);
+			},
+			None => {
+				self.ui.append_text(parent, text);
+			},
+		});
+	}
+
 	/// Records borrowed source bytes without allocating a source-map tree.
 	fn visible_text(&mut self, text: &str) {
 		if text.is_empty() {
@@ -1159,7 +1175,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 			},
 			Block::Html(html) => {
 				let div = self.el(parent, Tag::Div, &["md-html"]);
-				self.text(div, html);
+				self.html(div, html);
 				self.unit(div);
 				div
 			},
@@ -1715,8 +1731,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				},
 				Inline::Html(t) => {
 					if !t.is_empty() {
-						let node = self.ui.append_text(parent, t);
-						self.unit(node);
+						let span = self.el(parent, Tag::Span, &["md-ihtml"]);
+						self.html(span, t);
+						self.unit(span);
 					}
 				},
 				Inline::SoftBreak => self.source_text(parent, " "),
