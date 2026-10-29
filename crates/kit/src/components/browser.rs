@@ -6,7 +6,10 @@
 //! failure note. A page whose security key or passkey request (WebAuthn)
 //! the engine refused ([`WebEvent::SecurityKey`]; macOS `WebKit` serves
 //! them only to entitled browsers) gets a note under the toolbar offering
-//! the default browser, until its next navigation or the note is closed.
+//! the default browser, until its next navigation or the note is closed. A
+//! page that tried to play audio or video the engine cannot load
+//! ([`WebEvent::MediaBlocked`]; WebKitGTK on Linux) gets a note there too,
+//! saying what the user can do about it, on the same terms.
 //!
 //! The page keeps its cookies, storage and caches in the website data
 //! store its [`Page::profile`] names. Hosts with stores to offer label the
@@ -147,6 +150,10 @@ pub struct Page {
 	/// refused ([`WebEvent::SecurityKey`]) since its navigation started: the
 	/// view offers to open it in the default browser.
 	pub security_key: bool,
+	/// The page tried to play audio or video the engine cannot load
+	/// ([`WebEvent::MediaBlocked`]) since its navigation started: what the
+	/// user can do about it, which the view shows.
+	pub media_hint:   Option<String>,
 	/// The website data store the page keeps its cookies, storage and
 	/// caches in ([`Document::set_web_profile`](stencil_ui::Document::set_web_profile)):
 	/// another one makes the web view again there, loading the address
@@ -175,6 +182,7 @@ impl Default for Page {
 			error:        None,
 			profile:      WebProfile::Default,
 			security_key: false,
+			media_hint:   None,
 			zoom:         1.0,
 			sent:         0,
 		}
@@ -241,6 +249,7 @@ impl Page {
 				if self.loading.is_none() {
 					self.error = None;
 					self.security_key = false;
+					self.media_hint = None;
 				}
 				self.loading = Some(*p as f32);
 			},
@@ -253,6 +262,7 @@ impl Page {
 				self.forward = *forward;
 			},
 			WebEvent::SecurityKey => self.security_key = true,
+			WebEvent::MediaBlocked(hint) => self.media_hint = Some(hint.clone()),
 			WebEvent::Focus(_)
 			| WebEvent::NewWindow(_)
 			| WebEvent::Snapshot { .. }
@@ -491,6 +501,13 @@ pub struct BrowserView {
 	key:       NodeId,
 	/// The user closed that note for the page shown.
 	key_shut:  bool,
+	/// `.kit-web-media`: the note saying what to do about audio or video
+	/// the engine cannot load.
+	media:     NodeId,
+	/// Its text: the page's [`Page::media_hint`].
+	hint:      NodeId,
+	/// The user closed that note for the page shown.
+	hint_shut: bool,
 	/// `.kit-web-sugg`: the predicted searches under the address field.
 	list:      NodeId,
 	/// What the user typed into the address field, which the predictions
@@ -530,6 +547,10 @@ impl BrowserView {
 	/// `hidden` unless [`Page::security_key`]) says the page asked for a
 	/// security key the engine refused, with `button.kit-web-key-open`
 	/// (open in the default browser) and `button.kit-web-key-x` (close).
+	/// Under it, `.kit-web-media` (`role="status"`, `hidden` unless
+	/// [`Page::media_hint`]) says what to do about audio or video the
+	/// engine cannot load (`.kit-web-media-t`), with
+	/// `button.kit-web-media-open` and `button.kit-web-media-x` alike.
 	pub fn mount<A: BrowserHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, page: Page) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="kit-web">
@@ -579,6 +600,18 @@ impl BrowserView {
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| shut_key(app, id)}><i:x/></button>
 				</div>
+				<div ref=media class="kit-web-media" role="status" hidden>
+					<span class="kit-web-media-ic" aria-hidden="true"><i:play/></span>
+					<span ref=hint class="kit-web-media-t"/>
+					<button class="kit-web-media-open"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| open_outside(app, id)}>
+						"Open in default browser"
+					</button>
+					<button class="icon-btn kit-web-btn kit-web-media-x" title="Close" aria-label="Close"
+						on:pointerdown={|_app: &mut A, ev| ev.stop()}
+						on:click={move |app: &mut A, _| shut_media(app, id)}><i:x/></button>
+				</div>
 				<div ref=page_el class="kit-web-page"
 					on:webview={move |app: &mut A, ev| reported(app, id, ev)}>
 					<div class="kit-web-card">
@@ -611,6 +644,9 @@ impl BrowserView {
 			snap: r.snap,
 			key: r.key,
 			key_shut: false,
+			media: r.media,
+			hint: r.hint,
+			hint_shut: false,
 			list: r.list,
 			typed: String::new(),
 			predicted: Vec::new(),
@@ -859,6 +895,11 @@ impl BrowserView {
 			self.key_shut = false;
 		}
 		ui.set_attr(self.key, "hidden", !page.security_key || self.key_shut);
+		if page.media_hint.is_none() {
+			self.hint_shut = false;
+		}
+		set_text(ui, self.hint, page.media_hint.as_deref().unwrap_or_default());
+		ui.set_attr(self.media, "hidden", page.media_hint.is_none() || self.hint_shut);
 		ui.toggle_class(self.root, "failed", page.error.is_some());
 		ui.toggle_class(self.loading, "on", page.loading.is_some());
 		let width = page.loading.map_or(0.0, |p| (p * 100.0).clamp(8.0, 100.0));
@@ -986,6 +1027,15 @@ fn shut_key<A: BrowserHost>(app: &mut A, id: u64) {
 	if let Some(BrowserMut { ui, view }) = app.browser(id) {
 		view.key_shut = true;
 		ui.set_attr(view.key, "hidden", true);
+	}
+}
+
+/// The media note's close button: hidden until the page tries again after
+/// its next navigation.
+fn shut_media<A: BrowserHost>(app: &mut A, id: u64) {
+	if let Some(BrowserMut { ui, view }) = app.browser(id) {
+		view.hint_shut = true;
+		ui.set_attr(view.media, "hidden", true);
 	}
 }
 
@@ -1429,6 +1479,38 @@ mod tests {
 		assert!(!shown(&app), "a new load forgets the request");
 		report(&mut app, WebEvent::SecurityKey);
 		assert!(shown(&app), "and a new request shows the note again");
+	}
+
+	#[test]
+	fn media_the_engine_cannot_load_says_what_to_do_until_the_next_load() {
+		let mut app = app("https://video.example.com");
+		let (media, hint, page) = {
+			let view = app.view.as_ref().expect("the view");
+			(view.media, view.hint, view.page_el)
+		};
+		let shown = |app: &App| app.ui.attr(media, "hidden").is_none();
+		let report = |app: &mut App, event| {
+			Ui::web_event(app, |a| &mut a.ui, page, event);
+			app.ui.update(0.0);
+		};
+		let blocked = || WebEvent::MediaBlocked(String::from("Install WPE WebKit"));
+		report(&mut app, WebEvent::Progress(1.0));
+		assert!(!shown(&app), "hidden until the page plays something");
+		report(&mut app, blocked());
+		assert!(shown(&app));
+		assert_eq!(app.ui.text_content(hint), "Install WPE WebKit");
+		let buttons = app.ui.children(media).to_vec();
+		press(&mut app, buttons[2], PointerButton::Primary);
+		assert_eq!(app.opened, ["https://video.example.com"]);
+		press(&mut app, buttons[3], PointerButton::Primary);
+		assert!(!shown(&app), "closed");
+		report(&mut app, blocked());
+		assert!(!shown(&app), "stays closed on the same page");
+		report(&mut app, WebEvent::Progress(0.2));
+		report(&mut app, WebEvent::Progress(1.0));
+		assert!(!shown(&app), "a new load forgets it");
+		report(&mut app, blocked());
+		assert!(shown(&app), "and the next page's blocked media shows it again");
 	}
 
 	#[test]

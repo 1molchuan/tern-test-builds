@@ -34,8 +34,11 @@
 //!
 //! Audio and video never load: WebKitGTK counts a view in an offscreen
 //! window as in no window, and WebKit lets a page load media only once its
-//! view is in one (its `<video>` waits at `readyState` 0). WPE WebKit plays
-//! them; [`Engine::load`] says so in the log.
+//! view is in one (its `<video>` waits at `readyState` 0). Only a mapped
+//! (shown) `GtkWindow` would do: an unmapped one counts as a window, but
+//! the view in it is not visible, so WebKit stops painting it. WPE WebKit
+//! plays them; [`Engine::load`] says so in the log, and a page that plays
+//! media reports it ([`View::watch_media`]) for the app to tell the user.
 //!
 //! GDK renders the offscreen window at the first monitor's integer scale
 //! (2 on a monitor at 1.5), under WebKit's own zoom: the view is sized and
@@ -705,6 +708,10 @@ impl Engine {
 		};
 		// SAFETY: a new view of this engine, whose reference is handed over.
 		let view = unsafe { View::new(&self.webkit, &self.glib, raw, report, true) };
+		let world = glib::c_string(SCRIPT_WORLD);
+		let manager = view.content_manager();
+		self.register_handler(manager, webkit::MEDIA_HANDLER, Some(world.as_c_str()));
+		view.watch_media();
 		// SAFETY: plain GTK calls on a new toplevel and the live view; the
 		// window keeps a reference to the view, the view one to its
 		// inspector; the handlers match their signals and use no data but

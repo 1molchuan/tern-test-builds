@@ -100,6 +100,9 @@ pub enum WebEvent {
 	/// engine refused it: the app is not entitled to serve them to any site
 	/// (macOS `WebKit`), so the user may want the page in another browser.
 	SecurityKey,
+	/// The page tried to play audio or video the engine cannot load (WebKitGTK
+	/// on Linux): what the user can do about it.
+	MediaBlocked(String),
 }
 
 /// Where a page's Web Inspector is when it does not open in a window of its

@@ -17,7 +17,7 @@ use super::{
 	dl::api,
 	glib::{self, AsyncReady, GError, GList, Glib},
 };
-use crate::{WebContextMenu, WebNav, WebViewEvent};
+use crate::{WebContextMenu, WebNav, WebViewEvent, webview::SCRIPT_WORLD};
 
 api! {
 	/// The `WebKitWebView` functions both engines export.
@@ -178,6 +178,47 @@ const HIT_IMAGE: c_uint = 1 << 3;
 const HIT_EDITABLE: c_uint = 1 << 5;
 /// `WEBKIT_HIT_TEST_RESULT_CONTEXT_SELECTION`.
 const HIT_SELECTION: c_uint = 1 << 7;
+/// `WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES`.
+const ALL_FRAMES: c_uint = 0;
+/// `WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START`.
+const AT_START: c_uint = 0;
+
+/// The script message handler [`MEDIA_WATCH`] posts through, in the app's
+/// script world ([`SCRIPT_WORLD`]), out of the page's reach.
+pub const MEDIA_HANDLER: &CStr = c"stencilMedia";
+/// [`MEDIA_HANDLER`]'s messages.
+const MEDIA_MESSAGE: &CStr = c"script-message-received::stencilMedia";
+
+/// Posts to [`MEDIA_HANDLER`] once a document's audio or video, having
+/// started to play, still has nothing loaded (`readyState` 0, a source
+/// given) [`MEDIA_WAIT_MS`] later and was not paused meanwhile: WebKitGTK
+/// never loads media in its offscreen windows ([`View::watch_media`]).
+/// `play` does not bubble, so it is caught on its way down.
+const MEDIA_WATCH: &str = r"(() => {
+const handlers = globalThis.webkit && webkit.messageHandlers;
+const handler = handlers && handlers.stencilMedia;
+if (!handler) return;
+let told = false;
+addEventListener('play', (event) => {
+	const media = event.target;
+	if (told || !(media instanceof HTMLMediaElement)) return;
+	setTimeout(() => {
+		if (told || media.paused || media.readyState !== HTMLMediaElement.HAVE_NOTHING) return;
+		if (!media.src && !media.srcObject && !media.querySelector('source[src]')) return;
+		told = true;
+		handler.postMessage('');
+	}, __WAIT__);
+}, true);
+})();";
+
+/// How long [`MEDIA_WATCH`] gives media to start loading (ms).
+const MEDIA_WAIT_MS: u32 = 2000;
+
+/// What the user can do about media that never loads
+/// ([`WebViewEvent::MediaBlocked`]): WPE WebKit plays it.
+const MEDIA_HINT: &str = "Audio and video can't play with WebKitGTK. Install WPE WebKit \
+                          (Debian, Ubuntu: libwpewebkit-2.0-1 and libwpebackend-fdo-1.0-1; \
+                          elsewhere: wpewebkit and wpebackend-fdo), then restart the app.";
 
 /// Answers, within [`COPY_WAIT_MS`], the plain text the page's next copy
 /// or cut puts on its clipboard: what a handler that took it over set, else
@@ -394,6 +435,55 @@ impl View {
 		});
 	}
 
+	/// The view's user content manager (its own, made with it).
+	pub fn content_manager(&self) -> *mut c_void {
+		// SAFETY: a live view.
+		unsafe { (self.api.webkit_web_view_get_user_content_manager)(self.raw) }
+	}
+
+	/// Reports [`WebViewEvent::MediaBlocked`] when a document of the page
+	/// plays audio or video that never loads ([`MEDIA_WATCH`], run at the
+	/// start of every frame's documents in the app's script world). Only
+	/// WebKitGTK's pages watch: WebKit loads media only for a view in a
+	/// window on screen, and theirs sit in offscreen windows (WPE WebKit's
+	/// play it). The caller registers [`MEDIA_HANDLER`] in [`SCRIPT_WORLD`]
+	/// on [`Self::content_manager`], as each engine registers handlers its
+	/// own way.
+	pub fn watch_media(&self) {
+		let manager = self.content_manager();
+		if manager.is_null() {
+			return;
+		}
+		let source = glib::c_string(&MEDIA_WATCH.replace("__WAIT__", &MEDIA_WAIT_MS.to_string()));
+		let world = glib::c_string(SCRIPT_WORLD);
+		let none = std::ptr::null();
+		// SAFETY: a live manager (the view's, alive as long as it), a
+		// NUL-terminated source and world name, no allow or block lists; the
+		// manager keeps the script itself, so ours is released; the handler
+		// matches `script-message-received` and `hooks` lives until `Drop`
+		// disconnects it.
+		unsafe {
+			let script = (self.api.webkit_user_script_new_for_world)(
+				source.as_ptr(),
+				ALL_FRAMES,
+				AT_START,
+				world.as_ptr(),
+				none,
+				none,
+			);
+			if script.is_null() {
+				return;
+			}
+			(self.api.webkit_user_content_manager_add_script)(manager, script);
+			(self.api.webkit_user_script_unref)(script);
+			let media: glib::Callback =
+				std::mem::transmute(on_media as unsafe extern "C" fn(_, _, _));
+			self
+				.glib
+				.connect(manager, MEDIA_MESSAGE, media, self.hooks.cast(), None);
+		}
+	}
+
 	/// Calls `then` with the plain text the page's next copy or cut (within
 	/// a second) puts on the engine's clipboard, `None` without one
 	/// ([`WATCH_COPY`]). Ask before the key that copies goes in.
@@ -483,6 +573,10 @@ impl Drop for View {
 		unsafe {
 			if !self.list.is_null() {
 				self.glib.disconnect_data(self.list, self.hooks.cast());
+			}
+			let manager = self.content_manager();
+			if !manager.is_null() {
+				self.glib.disconnect_data(manager, self.hooks.cast());
 			}
 			self.glib.disconnect_data(self.raw, self.hooks.cast());
 			drop(Box::from_raw(self.hooks));
@@ -633,6 +727,15 @@ unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mu
 	// SAFETY: GObject passes the data connected with the handler.
 	let hooks = unsafe { &*data.cast::<Hooks>() };
 	(hooks.report)(WebViewEvent::Failed(String::from(message)));
+}
+
+/// `script-message-received::stencilMedia` ([`MEDIA_WATCH`]): a document's
+/// audio or video never loaded.
+unsafe extern "C" fn on_media(_manager: *mut c_void, _message: *mut c_void, data: *mut c_void) {
+	tracing::debug!("a page's media never loaded (WebKitGTK)");
+	// SAFETY: GObject passes the data connected with the handler.
+	let hooks = unsafe { &*data.cast::<Hooks>() };
+	(hooks.report)(WebViewEvent::MediaBlocked(String::from(MEDIA_HINT)));
 }
 
 /// `context-menu` (WPE WebKit 2.0): the page asked for its context menu.

@@ -206,6 +206,7 @@ versions (`src/changelog.rs`).
 - Pasting with Ctrl+V in a browser block gives the page a real paste, so editors and image uploads that handle pasting themselves get the copied text, formatting or image, and Ctrl+Shift+V pastes plain text instead of nothing
 - Right-clicking a page in a browser block opens its context menu: Cut, Copy, Paste and Select All in text fields, Copy for selected text, Open or Copy Link, Back, Forward, Reload and Inspect Element
 - Drop-down lists in browser blocks on WebKitGTK open and show their choices, to pick with a click or the keyboard
+- Browser blocks on WebKitGTK say when a page's audio or video can't play there, and which WPE WebKit packages make it play
 - X11: input methods such as fcitx5 come back when you switch back to Tern after one stopped answering, instead of staying off until Tern restarts
 
 #### Plugins

@@ -113,6 +113,10 @@ pub enum WebViewEvent {
 	/// engine refused it: on macOS `WebKit` serves them only to apps holding
 	/// Apple's browser public-key-credential entitlement.
 	SecurityKey,
+	/// The page tried to play audio or video the engine cannot load here
+	/// (WebKitGTK on Linux, whose pages sit in an offscreen window, where
+	/// WebKit never starts media): what the user can do about it.
+	MediaBlocked(String),
 	/// The still [`Host::webview_snapshot`](crate::Host::webview_snapshot)
 	/// asked for.
 	Snapshot(WebViewSnapshot),
