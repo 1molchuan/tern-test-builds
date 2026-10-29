@@ -2503,11 +2503,11 @@ pub fn drive_path(path: &str) -> &str {
 	}
 }
 
-/// The `⋯` button: the host shows [`FileView::more_entries`] as a native
-/// menu under it (the platform places, clamps and dismisses it).
+/// The `⋯` button: the host shows [`FileView::more_entries`] under it, and
+/// the button toggles it.
 fn more_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let rect = app.ui().rect(ev.current);
-	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More);
+	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::More { invoker: Some(ev.current) });
 }
 
 impl FileView {
@@ -2519,30 +2519,30 @@ impl FileView {
 		if let Some(spec) = self.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
 				rows.push(
-					MenuEntry::new(mode_label(mode), "", FileAction::Show(mode))
+					MenuEntry::new(mode_label(mode), FileAction::Show(mode))
 						.radio(mode == spec.mode),
 				);
 			}
 			rows.push(MenuEntry::separator());
 		}
 		if self.shown.as_ref().is_some_and(|s| s.note) {
-			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));
-			rows.push(MenuEntry::new("Copy as Markdown", "", FileAction::CopyAsMarkdown));
+			rows.push(MenuEntry::new("Save As…", FileAction::SaveAs));
+			rows.push(MenuEntry::new("Copy as Markdown", FileAction::CopyAsMarkdown));
 			return rows;
 		}
 		// A text model's source is a buffer like any text.
 		let text = (self.kind.is_text() && self.mode != Mode::Hex)
 			|| (self.kind == Kind::Model && self.mode == Mode::Text);
 		if text {
-			rows.push(MenuEntry::new("Save", "CmdOrCtrl+S", FileAction::Save));
-			rows.push(MenuEntry::new("Save As…", "Alt+Shift+CmdOrCtrl+S", FileAction::SaveAs));
+			rows.push(MenuEntry::new("Save", FileAction::Save));
+			rows.push(MenuEntry::new("Save As…", FileAction::SaveAs));
 			// Only when there is something to revert: unsaved edits, or a
 			// file that changed or went on disk.
 			let diverged = self
 				.shown
 				.as_ref()
 				.is_some_and(|s| s.dirty || s.bar != Bar::None);
-			rows.push(MenuEntry::new("Revert to Saved", "", FileAction::Revert).enabled(diverged));
+			rows.push(MenuEntry::new("Revert to Saved", FileAction::Revert).enabled(diverged));
 			rows.push(MenuEntry::separator());
 			let stored = doc.map(|d| d.meta.stored);
 			rows.push(MenuEntry::submenu(
@@ -2551,21 +2551,21 @@ impl FileView {
 			));
 			rows.push(MenuEntry::submenu("Line Endings", line_ending_entries(stored.map(|m| m.eol))));
 			let wraps = self.code.as_ref().is_some_and(CodeView::wraps);
-			rows.push(MenuEntry::new("Wrap Lines", "Alt+Z", FileAction::ToggleWrap).checked(wraps));
+			rows.push(MenuEntry::new("Wrap Lines", FileAction::ToggleWrap).checked(wraps));
 		}
 		rows.push(if self.mode == Mode::Hex {
-			MenuEntry::new("Open as Text Anyway", "", FileAction::ViewAsText)
+			MenuEntry::new("Open as Text Anyway", FileAction::ViewAsText)
 		} else {
-			MenuEntry::new("View as Hex", "", FileAction::ViewAsHex)
+			MenuEntry::new("View as Hex", FileAction::ViewAsHex)
 		});
 		rows.push(MenuEntry::separator());
-		rows.push(MenuEntry::new(REVEAL, "", FileAction::Reveal));
-		rows.push(MenuEntry::new("Open in Default App", "", FileAction::OpenOutside));
-		rows.push(MenuEntry::new("Copy Path", "", FileAction::CopyPath));
-		rows.push(MenuEntry::new("Copy Relative Path", "", FileAction::CopyRelativePath));
+		rows.push(MenuEntry::new(REVEAL, FileAction::Reveal));
+		rows.push(MenuEntry::new("Open in Default App", FileAction::OpenOutside));
+		rows.push(MenuEntry::new("Copy Path", FileAction::CopyPath));
+		rows.push(MenuEntry::new("Copy Relative Path", FileAction::CopyRelativePath));
 		if self.shown.as_ref().is_some_and(|s| s.restored) {
 			rows.push(MenuEntry::separator());
-			rows.push(MenuEntry::new("Discard Restored Changes", "", FileAction::Discard));
+			rows.push(MenuEntry::new("Discard Restored Changes", FileAction::Discard));
 		}
 		rows
 	}
@@ -2677,10 +2677,13 @@ pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::en
 	app.edited(id, &tx);
 }
 
-/// The encoding chip: the host's native reopen menu under it.
+/// The encoding chip: the host's reopen menu under it, which the chip
+/// toggles.
 fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let rect = app.ui().rect(ev.current);
-	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding);
+	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding {
+		invoker: Some(ev.current),
+	});
 }
 
 #[cfg(test)]

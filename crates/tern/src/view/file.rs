@@ -87,8 +87,6 @@ pub struct Files {
 	/// Files opened lately, newest first (the Files scope lists them on
 	/// top).
 	recent:      Vec<FileRef>,
-	/// What the open context menu's Open row opens.
-	menu_target: Option<OpenTarget>,
 	/// Notes closed whose Undo has not run out: deleted when it does.
 	closing:     Vec<ClosedNote>,
 	/// New notes waiting for their (empty) text to load, and what they
@@ -3463,158 +3461,196 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 	app.render();
 }
 
-/// Block `id`'s native menu at viewport (`x`, `y`) for what was under the
-/// pointer (`at`).
+/// Block `id`'s menu at viewport (`x`, `y`) for what was under the pointer
+/// (`at`), as the house popover ([`super::menus`]).
 ///
-/// The `⋯` menu, the encoding and line-ending menus, or the context menu (the
-/// edit actions that apply there, then the file's). The platform places, clamps
-/// and dismisses it (Esc, a click outside, a choice, the window losing focus);
-/// a choice comes back through [`menu_action`].
+/// The `⋯` menu, the encoding and line-ending menus (the `⋯` button and the
+/// encoding chip toggle theirs), or the context menu: the edit actions that
+/// apply there, then the file's.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
-	use stencil_editor::{ContextCommand as C, MenuEntry, encoding_entries, line_ending_entries};
-	use stencil_window::{Action, Menu};
+	use stencil_editor::{ContextCommand as C, encoding_entries, line_ending_entries};
+	use stencil_icons::Icon;
+
+	use super::{commands::Command, keymap::chord_label, menus::item};
 	if app.session.focus_id() != Some(id) {
 		app.session.focus(id);
 		app.render();
 	}
 	let text = app.files.doc_of_block(id).and_then(|d| d.text.clone());
 	let stored = text.as_ref().map(|t| t.borrow().meta.stored);
-	/// Native rows from the editor's entries.
-	fn rows(id: u64, entries: Vec<MenuEntry>) -> Menu {
-		entries.into_iter().fold(Menu::new(), |menu, e| {
-			if e.is_separator() {
-				menu.separator()
-			} else if let Some(action) = e.action {
-				let mut a = Action::new(format!("file.{id}.act.{}", action.menu_id()), e.label)
-					.enabled(e.enabled);
-				if !e.keys.is_empty() {
-					a = a.keys(e.keys);
-				}
-				menu.item(if e.radio {
-					a.radio(e.checked)
-				} else if e.checked {
-					a.checked(true)
-				} else {
-					a
-				})
-			} else {
-				menu.submenu(e.label, rows(id, e.sub))
-			}
-		})
-	}
-	let edit = |label: &str, keys: &str, what: C| {
-		Action::new(format!("file.{id}.ctx.{}", context_id(what)), label).keys(keys)
+	// Edit action `what` on the view, with the chord `keys` spelled as
+	// keybinds spell it (empty: none).
+	let edit = |label: &str, icon: Icon, keys: &str, what: C| {
+		let row = MenuItem::new(label)
+			.lead(icon)
+			.on_click(move |app: &mut Tern| {
+				stencil_editor::context_command(app, id, what);
+				app.render();
+			});
+		if keys.is_empty() { row } else { row.sub(chord_label(keys)) }
 	};
-	let cmd = |c: super::commands::Command| {
-		let at = super::commands::Command::ALL
-			.iter()
-			.position(|&x| x == c)
-			.unwrap_or(0);
-		Action::new(format!("file.{id}.cmd.{at}"), c.label())
-	};
-	use super::commands::Command;
-	app.files.menu_target = None;
-	let menu = match at {
-		MenuContext::More => {
+	let (mut items, invoker) = match at {
+		MenuContext::More { invoker } => {
 			let entries = app
 				.stage
 				.file(id)
 				.map(|v| v.more_entries(text.as_ref().map(|t| t.borrow()).as_deref()));
-			let menu = rows(id, entries.unwrap_or_default());
+			let mut items = entry_items(id, entries.unwrap_or_default());
 			let file = app
 				.session
 				.pane(id)
 				.and_then(Pane::file)
 				.map(|b| b.file.clone());
-			let openers = file.map_or_default(|f| openers(app, &f));
-			if openers.is_empty() {
-				menu
-			} else {
-				openers
-					.into_iter()
-					.enumerate()
-					.fold(menu.separator(), |m, (i, (_, title))| {
-						m.item(Action::new(
-							format!("file.{id}.open_with.{i}"),
-							format!("Open with {title}"),
-						))
-					})
+			if let Some(file) = file {
+				let openers = openers(app, &file);
+				if !openers.is_empty() {
+					items.push(MenuItem::separator());
+				}
+				for (i, (_, title)) in openers.into_iter().enumerate() {
+					let file = file.clone();
+					items.push(
+						MenuItem::new(format!("Open with {title}"))
+							.on_click(move |app: &mut Tern| open_with(app, &file, i)),
+					);
+				}
 			}
+			(items, *invoker)
 		},
-		MenuContext::Encoding => rows(id, encoding_entries(stored.map(|m| m.encoding))),
-		MenuContext::LineEndings => rows(id, line_ending_entries(stored.map(|m| m.eol))),
+		MenuContext::Encoding { invoker } => {
+			(entry_items(id, encoding_entries(stored.map(|m| m.encoding))), *invoker)
+		},
+		MenuContext::LineEndings => (entry_items(id, line_ending_entries(stored.map(|m| m.eol))), None),
 		MenuContext::Text { selection, target, read_only, block, diagram } => {
-			let mut m = Menu::new();
+			let mut items = Vec::new();
 			if *selection && !*read_only {
-				m = m.item(edit("Cut", "CmdOrCtrl+X", C::Cut));
+				items.push(edit("Cut", Icon::Scissors, "cmd+x", C::Cut));
 			}
 			if *selection || *block {
-				m = m.item(edit("Copy", "CmdOrCtrl+C", C::Copy));
+				items.push(edit("Copy", Command::Copy.icon(), "cmd+c", C::Copy));
 			}
 			if *diagram {
-				let item = |label: &str, what: C| {
-					Action::new(format!("file.{id}.ctx.{}", context_id(what)), label)
-				};
-				m = m
-					.item(item("Copy Image", C::CopyImage))
-					.item(item("Copy Mermaid Source", C::CopySource));
+				items.push(edit("Copy Image", Icon::Image, "", C::CopyImage));
+				items.push(edit("Copy Mermaid Source", Icon::Copy, "", C::CopySource));
 			}
 			if !*read_only {
-				m = m.item(edit("Paste", "CmdOrCtrl+V", C::Paste));
+				items.push(edit("Paste", Command::Paste.icon(), "cmd+v", C::Paste));
 			}
-			m = m
-				.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll))
-				.separator();
+			items.push(edit("Select All", Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(MenuItem::separator());
 			if *selection {
-				m = m.item(edit("Use Selection for Find", "CmdOrCtrl+E", C::FindSelection));
+				items.push(edit("Use Selection for Find", Icon::Search, "cmd+e", C::FindSelection));
 			}
-			m = m.item(cmd(Command::GoToLine));
+			items.push(item(Command::GoToLine));
 			if let Some(target) = target.clone() {
-				let label = if matches!(target, OpenTarget::Url(_)) {
-					"Open Link"
+				let (label, icon) = if matches!(target, OpenTarget::Url(_)) {
+					("Open Link", Icon::Link)
 				} else {
-					"Open"
+					("Open", Icon::Open)
 				};
-				app.files.menu_target = Some(target);
-				m = m.item(Action::new(format!("file.{id}.open"), label));
+				items.push(MenuItem::new(label).lead(icon).on_click(move |app: &mut Tern| {
+					EditorHost::open(app, id, &target, Modifiers::default());
+					app.render();
+				}));
 			}
-			m
+			(items, None)
 		},
 		MenuContext::Hex { selection } => {
-			let mut m = Menu::new();
+			let mut items = Vec::new();
 			if *selection {
-				m = m.item(edit("Copy", "CmdOrCtrl+C", C::Copy));
+				items.push(edit("Copy", Command::Copy.icon(), "cmd+c", C::Copy));
 			}
-			m.item(edit("Select All", "CmdOrCtrl+A", C::SelectAll))
-				.item(cmd(Command::GoToLine))
+			items.push(edit("Select All", Icon::Selection, "cmd+a", C::SelectAll));
+			items.push(item(Command::GoToLine));
+			(items, None)
 		},
 		MenuContext::Image { pixel } => {
-			let mut m = Menu::new().item(edit("Copy Image", "CmdOrCtrl+C", C::CopyImage));
+			let mut items = vec![edit("Copy Image", Icon::Copy, "cmd+c", C::CopyImage)];
 			if pixel.is_some() {
-				m = m.item(edit("Copy Color", "Shift+CmdOrCtrl+C", C::CopyColor));
+				items.push(edit("Copy Color", Icon::Image, "shift+cmd+c", C::CopyColor));
 			}
-			m.item(cmd(Command::SaveAs))
+			items.push(item(Command::SaveAs));
+			(items, None)
 		},
-		MenuContext::Block => Menu::new()
-			.item(cmd(Command::Save))
-			.item(cmd(Command::SaveAs))
-			.item(cmd(Command::SplitDown))
-			.item(cmd(Command::MovePaneToTab))
-			.item(cmd(Command::ParkPane)),
+		MenuContext::Block => {
+			let items = [
+				Command::Save,
+				Command::SaveAs,
+				Command::SplitDown,
+				Command::MovePaneToTab,
+				Command::ParkPane,
+			];
+			(items.into_iter().map(item).collect(), None)
+		},
 	};
-	let menu = if matches!(at, MenuContext::More | MenuContext::Encoding | MenuContext::LineEndings)
-	{
-		menu
-	} else {
-		menu
-			.separator()
-			.item(cmd(Command::CopyFilePath))
-			.item(cmd(Command::RevealFile))
-			.item(cmd(Command::OpenFileOutside))
-			.separator()
-			.item(cmd(Command::ClosePane))
-	};
-	app.bar.popup(menu, x, y);
+	let context = !matches!(
+		at,
+		MenuContext::More { .. } | MenuContext::Encoding { .. } | MenuContext::LineEndings
+	);
+	if context {
+		items.extend([
+			MenuItem::separator(),
+			item(Command::CopyFilePath),
+			item(Command::RevealFile),
+			item(Command::OpenFileOutside),
+			MenuItem::separator(),
+			item(Command::ClosePane),
+		]);
+	}
+	match invoker {
+		Some(invoker) => {
+			super::menus::toggle_at(app, invoker, x, y, items);
+		},
+		None => {
+			super::menus::open_at(app, x, y, items);
+		},
+	}
+}
+
+/// The rows of the editor's menu `entries` for block `id`: each runs its
+/// [`FileAction`] and shows the keys of the command doing the same
+/// ([`command_of`]).
+fn entry_items(id: u64, entries: Vec<stencil_editor::MenuEntry>) -> Vec<MenuItem<Tern>> {
+	entries
+		.into_iter()
+		.map(|e| {
+			let Some(what) = e.action else {
+				return if e.is_separator() {
+					MenuItem::separator()
+				} else {
+					MenuItem::submenu(e.label, entry_items(id, e.sub))
+				};
+			};
+			let mut row = MenuItem::new(e.label)
+				.disabled(!e.enabled)
+				.on_click(move |app: &mut Tern| action(app, id, what));
+			if let Some(command) = command_of(what) {
+				row = row.sub(command.shortcut());
+			}
+			if e.radio {
+				row.radio(e.checked)
+			} else if e.checked {
+				row.checked(true)
+			} else {
+				row
+			}
+		})
+		.collect()
+}
+
+/// The command doing what `⋯` menu action `what` does, whose keys its row
+/// shows.
+const fn command_of(what: FileAction) -> Option<super::commands::Command> {
+	use super::commands::Command;
+	Some(match what {
+		FileAction::Save => Command::Save,
+		FileAction::SaveAs => Command::SaveAs,
+		FileAction::Revert => Command::Revert,
+		FileAction::ToggleWrap => Command::ToggleWrap,
+		FileAction::Reveal => Command::RevealFile,
+		FileAction::OpenOutside => Command::OpenFileOutside,
+		FileAction::CopyPath => Command::CopyFilePath,
+		_ => return None,
+	})
 }
 
 /// The plugin block types that open `file` ("Open with <title>"), as
@@ -3648,89 +3684,6 @@ pub(super) fn open_with(app: &mut Tern, file: &FileRef, i: usize) {
 	app.session
 		.new_plugin_block(file.host, &kind, vec![path], dir, Where::Beside);
 	app.render();
-}
-
-/// A context command's menu id.
-const fn context_id(what: stencil_editor::ContextCommand) -> &'static str {
-	use stencil_editor::ContextCommand as C;
-	match what {
-		C::Cut => "cut",
-		C::Copy => "copy",
-		C::Paste => "paste",
-		C::SelectAll => "select-all",
-		C::FindSelection => "find-selection",
-		C::CopyImage => "copy-image",
-		C::CopySource => "copy-source",
-		C::CopyColor => "copy-color",
-	}
-}
-
-/// Runs native menu action `id` of a file block's menu; whether it was
-/// one ([`menu`]).
-pub fn menu_action(app: &mut Tern, id: &str) -> bool {
-	use stencil_editor::ContextCommand as C;
-	let Some(rest) = id.strip_prefix("file.") else {
-		return false;
-	};
-	let Some((block, rest)) = rest.split_once('.') else {
-		return false;
-	};
-	let Ok(block) = block.parse::<u64>() else {
-		return false;
-	};
-	let (kind, arg) = rest.split_once('.').unwrap_or((rest, ""));
-	match kind {
-		"act" => {
-			if let Some(what) = FileAction::from_menu_id(arg) {
-				action(app, block, what);
-			}
-		},
-		"ctx" => {
-			let what = [
-				C::Cut,
-				C::Copy,
-				C::Paste,
-				C::SelectAll,
-				C::FindSelection,
-				C::CopyImage,
-				C::CopySource,
-				C::CopyColor,
-			]
-			.into_iter()
-			.find(|&c| context_id(c) == arg);
-			if let Some(what) = what {
-				stencil_editor::context_command(app, block, what);
-			}
-		},
-		"cmd" => {
-			if let Some(&c) = arg
-				.parse::<usize>()
-				.ok()
-				.and_then(|i| super::commands::Command::ALL.get(i))
-			{
-				app.session.focus(block);
-				c.run(app);
-			}
-		},
-		"open" => {
-			if let Some(target) = app.files.menu_target.take() {
-				EditorHost::open(app, block, &target, Modifiers::default());
-			}
-		},
-		"open_with" => {
-			let file = app
-				.session
-				.pane(block)
-				.and_then(Pane::file)
-				.map(|b| b.file.clone());
-			if let (Some(file), Ok(i)) = (file, arg.parse::<usize>()) {
-				open_with(app, &file, i);
-			}
-		},
-		_ => return false,
-	}
-	app.render();
-	true
 }
 
 /// Runs a file-block command on the focused file block.
@@ -3789,7 +3742,7 @@ pub fn command(app: &mut Tern, command: super::commands::Command) {
 				let at = if command == Command::LineEndings {
 					MenuContext::LineEndings
 				} else {
-					MenuContext::Encoding
+					MenuContext::Encoding { invoker: None }
 				};
 				menu(app, id, r.x + r.w - 8.0, r.y + r.h, &at);
 			}

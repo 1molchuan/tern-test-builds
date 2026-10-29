@@ -4,7 +4,7 @@ file open sample.rs split
 file menu more
 wait 300
 shot file-more-menu
-menu-close
+key Escape
 file choose wrap
 wait 300
 shot file-more-menu-wrapped

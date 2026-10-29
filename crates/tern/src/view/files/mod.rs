@@ -36,7 +36,7 @@
 //! ```
 //!
 //! Keys, pointer and type-ahead live in [`input`], the rows in [`rows`],
-//! the native context menus in [`menu`], file operations and the inline
+//! the context menus in [`menu`], file operations and the inline
 //! rename field in [`ops`], drag and drop in [`drag`].
 //!
 //! A folder the tree can't show (deleted, no permission) shows no error:
@@ -378,7 +378,7 @@ fn mount(app: &mut Tern) {
 						on:click={|app: &mut Tern, _| collapse_all(app)}><i:folder-minus/></button>
 					<span ref=plugins class="ft-plugins"/>
 					<button class="icon-btn ft-hb ft-rv" title="More" aria-label="More"
-						on:click={|app: &mut Tern, ev| menu::more(app, ev.x, ev.y)}><i:more/></button>
+						on:click={|app: &mut Tern, ev| menu::more(app, ev.current)}><i:more/></button>
 					<button class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label="Hide Files"
 						on:click={|app: &mut Tern, _| toggle(app)}><i:sidebar/></button>
 				</div>

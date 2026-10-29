@@ -506,11 +506,6 @@ impl Doc for Tern {
 		self.session.settings.render_options()
 	}
 
-	fn menu_closed(&mut self) {
-		// A context menu took the keys: they return to the focused block.
-		super::stage::focus_grid(self);
-	}
-
 	fn menu_action(&mut self, id: &str) {
 		// The closed-beta gate keeps the window's commands out of reach.
 		if super::gate::is_shown(self) {
@@ -540,16 +535,10 @@ impl Doc for Tern {
 			Command::Carly.run(self);
 		} else if id == HELP_ITEM {
 			Command::Help.run(self);
-		} else if id.starts_with("files.") {
-			super::files::menu::action(self, id);
-		} else if id.starts_with("canvas.") {
-			super::canvas::menu_action(self, id);
 		} else if id.starts_with("sqlite.") {
 			super::sqlite::menu_action(self, id);
 		} else if id.starts_with("notebook.") {
 			super::notebook::menu_action(self, id);
-		} else {
-			super::file::menu_action(self, id);
 		}
 	}
 

@@ -270,7 +270,7 @@ pub const fn editing(app: &Tern) -> bool {
 }
 
 /// A menu item running `command`, with its icon and shortcut.
-fn item(command: Command) -> MenuItem<Tern> {
+pub(super) fn item(command: Command) -> MenuItem<Tern> {
 	MenuItem::new(command.label())
 		.lead(command.icon())
 		.sub(command.shortcut())

@@ -498,23 +498,23 @@ impl fmt::Display for ZoomLevel {
 
 impl Arg for ZoomLevel {}
 
-/// A `⋯` menu action's id (`wrap`, `view-hex`, `eol:lf`, …).
+/// A `⋯` menu action, named by its id (`wrap`, `view-hex`, `eol:lf`, …).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuAction(pub String);
+pub struct MenuAction(pub stencil_editor::FileAction);
 
 impl FromStr for MenuAction {
 	type Err = String;
 
 	fn from_str(id: &str) -> Result<Self, String> {
 		stencil_editor::FileAction::from_menu_id(id)
-			.map(|_| Self(id.to_owned()))
+			.map(Self)
 			.ok_or_else(|| String::from("not a file menu action"))
 	}
 }
 
 impl fmt::Display for MenuAction {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(&self.0)
+		f.write_str(&self.0.menu_id())
 	}
 }
 
@@ -650,13 +650,9 @@ impl File {
 				let bar = app.stage.file(id).map(stencil_editor::FileView::toolbar);
 				let bar = bar.ok_or_else(|| fail(String::from("no file view")))?;
 				let r = app.ui.rect(bar);
-				file::menu(app, id, r.x + r.w - 8.0, r.y + r.h, &MenuContext::More);
+				file::menu(app, id, r.x + r.w - 8.0, r.y + r.h, &MenuContext::More { invoker: None });
 			},
-			Self::Choose(MenuAction(action)) => {
-				if !file::menu_action(app, &format!("file.{id}.act.{action}")) {
-					return Err(fail(format!("no file menu action {action:?}")));
-				}
-			},
+			Self::Choose(MenuAction(action)) => file::action(app, id, *action),
 			Self::Change(n, act) => {
 				let no = || fail(format!("no git change {n}"));
 				match act {

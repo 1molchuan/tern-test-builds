@@ -26,11 +26,10 @@
 //! its text and a PNG (on the web the flavor rides in the HTML); ⌘V (and
 //! Edit › Paste) takes the canvas's own shapes, Apple Freeform's, image
 //! files, an image or text, ⇧⌘V the canvas's own shapes exactly where they
-//! were copied. A secondary press opens the object
-//! menu (a native popup); the pane menu exports PNG, SVG or a portable
-//! canvas file. Closing a canvas keeps it while its Undo toast is up (⌘Z
-//! reopens it, as a closed note), then deletes it; an empty one goes at
-//! once.
+//! were copied. A secondary press opens the object menu; the pane menu
+//! exports PNG, SVG or a portable canvas file. Closing a canvas keeps it
+//! while its Undo toast is up (⌘Z reopens it, as a closed note), then
+//! deletes it; an empty one goes at once.
 
 pub mod script;
 #[cfg(not(target_arch = "wasm32"))]
@@ -235,8 +234,8 @@ impl CanvasHost for Tern {
 		match event {
 			CanvasEvent::Changed(changes) => push(self, key, changes),
 			CanvasEvent::Menu { x, y, facts } => {
-				let menu = native_menu(key, &stencil_canvas::view::menu_items(&facts));
-				self.bar.popup(menu, x, y);
+				let items = object_menu(key, stencil_canvas::view::menu_items(&facts));
+				super::menus::open_at(self, x, y, items);
 			},
 			CanvasEvent::Copied(clip) => put_clip(self, key, clip, None),
 			CanvasEvent::CopyAs(ImageFormat::Png) => copy_png(self, key),
@@ -885,91 +884,60 @@ pub fn paste(app: &mut Tern, clipboard: &dyn Clipboard) -> bool {
 	CanvasView::paste_board(app, id, &Board(clipboard), at, in_place)
 }
 
-/// The object menu's rows as a native context menu: actions named
-/// `canvas.<block>.<command>`. The web client saves no files, so it leaves
-/// Export As out.
-fn native_menu(key: u64, entries: &[MenuEntry]) -> Menu {
+/// The object menu `entries` of block `key` as the house popover's rows.
+/// The web client saves no files, so it leaves Export As out.
+fn object_menu(key: u64, entries: Vec<MenuEntry>) -> Vec<MenuItem<Tern>> {
 	let exports = |e: &MenuEntry| matches!(e.command, Some(MenuCommand::ExportAs(_)));
-	let mut menu = Menu::new();
+	let mut items = Vec::new();
 	for entry in entries {
-		if cfg!(target_arch = "wasm32") && (exports(entry) || entry.submenu.iter().any(exports)) {
+		if cfg!(target_arch = "wasm32") && (exports(&entry) || entry.submenu.iter().any(exports)) {
 			continue;
 		}
 		if entry.separator {
-			menu = menu.separator();
+			items.push(MenuItem::separator());
 		}
-		if !entry.submenu.is_empty() {
-			let sub =
-				Submenu::new(entry.label, native_menu(key, &entry.submenu)).enabled(entry.enabled);
-			menu = menu.item(sub);
+		let row = if !entry.submenu.is_empty() {
+			MenuItem::submenu(entry.label, object_menu(key, entry.submenu))
 		} else if let Some(command) = entry.command {
-			let mut action = Action::new(format!("canvas.{key}.{}", command.id()), entry.label)
-				.enabled(entry.enabled);
-			if let Some(accelerator) = accelerator(command) {
-				action = action.accelerator(accelerator);
-			}
-			menu = menu.item(action);
-		}
+			MenuItem::new(entry.label)
+				.sub(shortcut(command))
+				.on_click(move |app: &mut Tern| menu_command(app, key, command))
+		} else {
+			continue;
+		};
+		items.push(row.disabled(!entry.enabled));
 	}
-	menu
+	items
 }
 
-/// The shortcut a menu row shows for `command`: its first default keys on
-/// this keyboard in the menus' syntax (`CmdOrCtrl+Shift+G`).
-fn accelerator(command: MenuCommand) -> Option<Accelerator> {
-	let keys: &[&str] = match command {
-		MenuCommand::Cut => &["cmd+x"],
-		MenuCommand::Copy => &["cmd+c"],
-		MenuCommand::Paste => &["cmd+v"],
-		MenuCommand::CopyAs(ImageFormat::Png) => CanvasChord::COPY_AS_PNG,
-		MenuCommand::CopyAs(ImageFormat::Svg) | MenuCommand::ExportAs(_) => &[],
-		MenuCommand::Run(c) => c.keys(),
+/// The keys the object menu shows for `command`: the first the keymap runs
+/// its chord by, if any.
+fn shortcut(command: MenuCommand) -> String {
+	let chord = match command {
+		MenuCommand::Cut => CanvasChord::Cut,
+		MenuCommand::Copy => CanvasChord::Copy,
+		MenuCommand::Paste => CanvasChord::Paste,
+		MenuCommand::CopyAs(ImageFormat::Png) => CanvasChord::CopyAsPng,
+		MenuCommand::CopyAs(ImageFormat::Svg) | MenuCommand::ExportAs(_) => return String::new(),
+		MenuCommand::Run(c) => CanvasChord::Run(c),
 	};
-	let pc = super::keymap::keyboard().is_pc();
-	let row =
-		keys
-			.iter()
-			.find_map(|row| match (row.strip_prefix("apple:"), row.strip_prefix("pc:")) {
-				(Some(keys), _) => (!pc).then_some(keys),
-				(_, Some(keys)) => pc.then_some(keys),
-				_ => Some(*row),
-			})?;
-	let spelled: Vec<String> = row
-		.split('+')
-		.map(|part| match part {
-			"cmd" => String::from("CmdOrCtrl"),
-			"ctrl" => String::from("Ctrl"),
-			"alt" => String::from("Alt"),
-			"shift" => String::from("Shift"),
-			key => key.to_uppercase(),
-		})
-		.collect();
-	spelled.join("+").parse().ok()
+	super::keymap::shown_label(&super::keymap::Action::Canvas(chord))
 }
 
-/// Runs native menu action `id` (`canvas.<block>.<command>`).
-pub fn menu_action(app: &mut Tern, id: &str) {
-	let Some((block, command)) = id
-		.strip_prefix("canvas.")
-		.and_then(|rest| rest.split_once('.'))
-	else {
-		return;
-	};
-	let (Ok(block), Some(command)) = (block.parse::<u64>(), MenuCommand::from_id(command)) else {
-		return;
-	};
+/// Runs object menu command `command` on block `key`.
+fn menu_command(app: &mut Tern, key: u64, command: MenuCommand) {
 	match command {
 		// The picture renders before the shapes go.
 		MenuCommand::Cut => {
-			cut(app, block);
+			cut(app, key);
 		},
 		MenuCommand::Copy => {
-			if let Some(clip) = CanvasView::copy(app, block) {
-				put_clip(app, block, clip, None);
+			if let Some(clip) = CanvasView::copy(app, key) {
+				put_clip(app, key, clip, None);
 			}
 		},
 		command => {
-			CanvasView::menu_command(app, block, command);
+			CanvasView::menu_command(app, key, command);
 		},
 	}
 }

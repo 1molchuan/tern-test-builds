@@ -101,6 +101,7 @@ versions (`src/changelog.rs`).
 - The Settings shortcut (⌘, / Ctrl+,) closes Settings when pressed again and focuses it when it's open but focus is elsewhere; the palette shortcuts close the palette when pressed again
 - A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
 - In a browser block ⌘[ and ⌘] go back and forward in the page, as in Safari, so mouse buttons set to send them navigate instead of switching blocks (PCs: Alt+← and Alt+→)
+- The Files pane's, file blocks' and canvas blocks' menus look like every other Tern menu instead of the system's, with icons and the shortcuts your keybindings set
 - A database holding a single table opens on its rows (Browse) rather than its structure
 - Closing the session you're looking at takes you back to the session you came from, not the next one in the list
 - Code in file blocks has the terminal's row height, so Settings › Appearance › Line height applies to it too

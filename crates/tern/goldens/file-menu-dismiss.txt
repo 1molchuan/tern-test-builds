@@ -4,7 +4,7 @@ file scratch sample.rs split
 file select 0 0
 file menu more
 wait 300
-menu-close
+key Escape
 wait 200
 type "Z"
 wait 200

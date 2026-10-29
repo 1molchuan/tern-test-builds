@@ -422,26 +422,31 @@ pub enum MenuContext {
 	/// The block itself (its header or toolbar), not its content.
 	Block,
 	/// The toolbar's `⋯` button: [`FileView::more_entries`].
-	More,
+	More {
+		/// The button, which toggles the menu; `None` when something else
+		/// asked for it.
+		invoker: Option<stencil_ui::NodeId>,
+	},
 	/// The encoding chip or Reopen with Encoding…: [`encoding_entries`].
-	Encoding,
+	Encoding {
+		/// The chip, which toggles the menu; `None` for Reopen with
+		/// Encoding….
+		invoker: Option<stencil_ui::NodeId>,
+	},
 	/// Line endings…: [`line_ending_entries`].
 	LineEndings,
 }
 
-/// One row of a file menu the host shows natively.
+/// One row of a file menu the host shows: the `⋯` menu and the encoding and
+/// line-ending menus.
 ///
-/// Those are the `⋯` menu and the encoding and line-ending menus: the host
-/// builds its platform menu from these and hands a chosen row's [`FileAction`]
-/// back to [`EditorHost::action`] (native menus identify rows by
-/// [`FileAction::menu_id`]).
+/// The host builds its menu from these, with the keys its keymap gives the
+/// rows' actions, and hands a chosen row's [`FileAction`] back to
+/// [`EditorHost::action`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuEntry {
 	/// The label.
 	pub label:   String,
-	/// Its shortcut in Electron's accelerator syntax (`CmdOrCtrl+S`), or
-	/// empty.
-	pub keys:    &'static str,
 	/// What choosing it does; `None` for a separator.
 	pub action:  Option<FileAction>,
 	/// A check mark (the current encoding or line ending).
@@ -457,10 +462,9 @@ pub struct MenuEntry {
 
 impl MenuEntry {
 	/// A row running `action`.
-	pub fn new(label: impl Into<String>, keys: &'static str, action: FileAction) -> Self {
+	pub fn new(label: impl Into<String>, action: FileAction) -> Self {
 		Self {
 			label: label.into(),
-			keys,
 			action: Some(action),
 			checked: false,
 			radio: false,
@@ -473,7 +477,6 @@ impl MenuEntry {
 	pub fn submenu(label: impl Into<String>, rows: Vec<Self>) -> Self {
 		Self {
 			label:   label.into(),
-			keys:    "",
 			action:  None,
 			checked: false,
 			radio:   false,
@@ -486,7 +489,6 @@ impl MenuEntry {
 	pub const fn separator() -> Self {
 		Self {
 			label:   String::new(),
-			keys:    "",
 			action:  None,
 			checked: false,
 			radio:   false,
@@ -531,7 +533,7 @@ pub fn encoding_entries(
 		.iter()
 		.map(|&(label, name)| {
 			let on = current.is_some_and(|c| c.name().eq_ignore_ascii_case(label));
-			MenuEntry::new(name, "", FileAction::ReopenWith(label)).checked(on)
+			MenuEntry::new(name, FileAction::ReopenWith(label)).checked(on)
 		})
 		.collect()
 }
@@ -542,7 +544,7 @@ pub fn line_ending_entries(current: Option<stencil_textbuf::encoding::Eol>) -> V
 	[(Eol::Lf, "LF (macOS, Linux)"), (Eol::CrLf, "CRLF (Windows)")]
 		.into_iter()
 		.map(|(eol, label)| {
-			MenuEntry::new(label, "", FileAction::LineEndings(eol)).checked(current == Some(eol))
+			MenuEntry::new(label, FileAction::LineEndings(eol)).checked(current == Some(eol))
 		})
 		.collect()
 }
@@ -684,7 +686,8 @@ pub enum FileAction {
 }
 
 impl FileAction {
-	/// The action's id in a native menu (stable, host-agnostic).
+	/// The `⋯` menu action's stable id (`wrap`, `view-hex`, `eol:lf`), as
+	/// scenarios name it.
 	pub fn menu_id(self) -> String {
 		use stencil_textbuf::encoding::Eol;
 		let id = match self {
