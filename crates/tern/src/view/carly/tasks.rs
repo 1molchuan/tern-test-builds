@@ -1066,6 +1066,8 @@ pub fn events(app: &mut Tern, events: &[Event]) {
 			Event::AgentState { pane, old, new } => {
 				json!({"pane":lua_id(*pane),"old":old,"new":new})
 			},
+			// Not an event task watches can name (`stencil_carly::schedule`).
+			Event::FloatMoved { .. } | Event::SessionEnded { .. } => continue,
 		};
 		payload["ev"] = json!(event.name());
 		let tasks: Vec<_> = store(app)

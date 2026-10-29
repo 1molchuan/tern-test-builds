@@ -560,6 +560,8 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
 | `agent_finished` | `({pane, result}, cx)`: an agent's turn ended (`result` is `done` or `failed` as it reported) or the agent did (`exited`, or `closed` with its block) |
+| `float_moved` | `({pane, tab, over, corner?, stashed?, docked?}, cx)`: the user let go of a float they dragged or threw; it snapped to `corner` of `over`, slid off the `stashed` edge, or docked on the `docked` side of `over` |
+| `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 
@@ -1490,7 +1492,7 @@ declare extern type LayoutCx with
 	function tab(self, spec: TabSpec, reveal: Reveal?): (number?, string?)
 	function move_to_tab(self, pane: number, tab: number, reveal: Reveal?): (boolean, string?)
 	function move_to_new_tab(self, pane: number, session: number?, reveal: Reveal?): (number?, string?)
-	function float(self, pane: number, over: number?, corner: Corner?, reveal: Reveal?): (boolean, string?)
+	function float(self, pane: number, over: number?, corner: Corner?, opts: FloatOpts?): (boolean, string?)
 	function dock(self, pane: number, target: number?, dir: Dir?, reveal: Reveal?): (boolean, string?)
 	function park(self, pane: number): (boolean, string?)
 	function unpark(self, pane: number, reveal: Reveal?): (boolean, string?)
@@ -1508,6 +1510,7 @@ type Dir = "right" | "down" | "left" | "up"
 type Corner = "tl" | "tr" | "bl" | "br"
 type TabColor = "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"
 type Reveal = { focus: boolean? }
+type FloatOpts = { focus: boolean?, size: { number }? }
 ```
 
 | Method | Behavior | Returns |
@@ -1534,6 +1537,21 @@ Explicit true reveals the result; false preserves shown focus.
 Cross-host moves refuse. `float` defaults to the leaf taking over the old
 area and its nearest corner; an existing float may be re-placed. `dock`
 defaults to the original split when still valid, else beside the owner.
+
+`float`'s options are `Reveal` plus `size = {w, h}`, the float's size while it
+glances (focusing it still grows it, as for any float). Each value up to 1 is
+that share of the frame it floats over (`{0.4, 0.3}`); above 1 it is about
+that many terminal cells (`{80, 24}`: columns wide, rows tall under the
+float's head strip). The two may mix. The size is worked out against the
+window as it is at the call, kept like a size the user dragged, and clamped
+by the layout: at least 240 × 150 px, at most a share of the frame. Floats
+still snap to a corner; there is no free position. A size that isn't two
+positive numbers raises ``size must be {w, h}: …``. When the float lands but
+its size can't be worked out yet (the window has not laid out, or no terminal
+has measured its cell), `float` returns `true` and why the size was not
+applied. Calling `float(pane, nil, nil, {size = …})` on a float resizes it in
+place. The [`float_moved`](events.md#float_moved) event says where the user
+drops a float they drag.
 
 `park` takes a block out of its tab into its session's deck of parked panes,
 as **Park pane** (⌃⇧↓) does, with its program still running: its split

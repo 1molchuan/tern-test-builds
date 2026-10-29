@@ -926,6 +926,14 @@ export type Corner = "tl" | "tr" | "bl" | "br"
 export type TabColor = "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"
 --- Reveal a result (default true); plugins and Carly share the same defaults.
 export type Reveal = { focus: boolean? }
+--- Window only: `cx.layout:float` options. `size = {w, h}` sets its glance size (focusing still grows it): each
+--- value up to 1 is that share of the frame it floats over, above 1 about that many terminal cells (columns wide,
+--- rows tall); the layout clamps it to the frame.
+export type FloatOpts = { focus: boolean?, size: { number }? }
+--- Window only: where `cx:new_block` opens its block. `target`/`dir` split that pane on that side (target default
+--- the focused pane, dir default right; with how beside or default); `ratio` (0 to 1, exclusive) is the block's
+--- share of the split it opens in, set before it shows, so it appears at that width with no resize.
+export type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 --- Window only: a named session and its ordered tabs.
 export type SessionInfo = { id: number, name: string, current: boolean, locked: boolean, tabs: { number } }
 --- A split tree: pane at a leaf; [1] left/top and [2] right/bottom at a split.
@@ -1148,6 +1156,34 @@ export type AgentStateEvent = {
 	old: ("working" | "waiting_input" | "idle" | "exited")?,
 	--- Its state now.
 	new: "working" | "waiting_input" | "idle" | "exited",
+}
+
+--- Window only: `float_moved` payload: a drag or throw let a floating block go. Keyboard moves and plugin calls
+--- don't fire it.
+export type FloatMovedEvent = {
+	--- The floating block.
+	pane: number,
+	--- Its tab id.
+	tab: number,
+	--- The block it floats over, or docked beside.
+	over: number,
+	--- The corner of `over` it snapped to; nil when it docked.
+	corner: Corner?,
+	--- The edge it slid off, leaving an edge tab (it keeps `corner` to come back to).
+	stashed: ("left" | "right")?,
+	--- Docked into the split tree on that side of `over`: it no longer floats.
+	docked: Dir?,
+}
+
+--- Window only: `session_ended` payload: a session went away (closed here or elsewhere, `tern kill session`, or
+--- an `--end-on-success` block that exited 0). A shown one's window already shows the session it showed before.
+export type SessionEndedEvent = {
+	--- Session id, as `cx.session:sessions()` gave it.
+	session: number,
+	--- Its name.
+	name: string,
+	--- This window showed it when it ended.
+	shown: boolean,
 }
 
 --- Window only: `budget` payload: one of this plugin's own hooks paused for running over its budget, or resumed.
@@ -1532,7 +1568,7 @@ declare extern type LayoutCx with
 	--- Moves pane to a new last tab (default its own session), returning the tab.
 	function move_to_new_tab(self, pane: number, session: number?, reveal: Reveal?): (number?, string?)
 	--- Floats pane over a leaf; defaults to its old-area owner and nearest corner.
-	function float(self, pane: number, over: number?, corner: Corner?, reveal: Reveal?): (boolean, string?)
+	function float(self, pane: number, over: number?, corner: Corner?, opts: FloatOpts?): (boolean, string?)
 	--- Docks a floating block; defaults to its original split, else beside its owner.
 	function dock(self, pane: number, target: number?, dir: Dir?, reveal: Reveal?): (boolean, string?)
 	--- Parks pane in its session's deck, its program still running; its split collapses, or its tab
@@ -2011,8 +2047,9 @@ declare tern: {
 	--- Host: `spawn(spec: SpawnSpec) -> SpawnSpec?` (sync filter) and `(ev, cx: EffectCx)` for `command_started`,
 	--- `command_finished`, `cwd`, `title`, `pane_exited`. Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed`, `tab_created`, `tab_closed`, `command_started`, `command_finished`, `cwd`,
-	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `budget` (BudgetEvent) and
-	--- `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click).
+	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `session_ended`
+	--- (SessionEndedEvent), `budget` (BudgetEvent) and `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy
+	--- consumes the owner's click).
 	--- `window_start` runs once per plugin per window. The `spawn` wait (50 ms) counts from when the request is queued.
 	on: (name: string, fn: (...any) -> ...any) -> (),
 

@@ -2256,13 +2256,7 @@ fn sync_dividers(
 /// any grid's) plus the tallest header the active tab's panes show; none
 /// before a grid measured its cell or the stage was laid out.
 pub fn floor(app: &Tern) -> Floor {
-	let cell = app
-		.session
-		.focus_id()
-		.and_then(|id| app.stage.grid(id))
-		.and_then(Grid::cell)
-		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()));
-	let Some((cw, ch)) = cell.map(stencil_termview::Cell::size) else {
+	let Some((cw, ch)) = cell(app) else {
 		return Floor::NONE;
 	};
 	let tab = app.session.tab();
@@ -2275,6 +2269,18 @@ pub fn floor(app: &Tern) -> Floor {
 		.fold(0.0, f32::max);
 	let [w, h] = app.ui.box_size(app.stage.root);
 	Floor::new((MIN_COLS * cw, MIN_ROWS.mul_add(ch, head)), (w, h))
+}
+
+/// The terminal cell (width, height px) of the focused grid's measure, else
+/// any grid's; none before a grid measured its cell.
+pub fn cell(app: &Tern) -> Option<(f32, f32)> {
+	app
+		.session
+		.focus_id()
+		.and_then(|id| app.stage.grid(id))
+		.and_then(Grid::cell)
+		.or_else(|| app.stage.panes.iter().find_map(|v| v.body.grid()?.cell()))
+		.map(stencil_termview::Cell::size)
 }
 
 /// Starts dragging split `split`'s divider.

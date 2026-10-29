@@ -374,6 +374,32 @@ pub enum Event {
 		/// The state now.
 		new:  &'static str,
 	},
+	/// A drag (or throw) let a floating block go (`float_moved`).
+	FloatMoved {
+		/// The block.
+		pane:    u64,
+		/// Its tab.
+		tab:     u64,
+		/// The block it floats over, or docked beside.
+		over:    u64,
+		/// The corner of `over` it snapped to (`None`: docked).
+		corner:  Option<crate::layout::Corner>,
+		/// The edge of `over` it slid off, leaving an edge tab.
+		stashed: Option<crate::layout::Side>,
+		/// Docked into the tree on this side of `over` (no longer floating).
+		docked:  Option<crate::layout::Dir>,
+	},
+	/// A session went away: closed here or by another window or `tern`
+	/// command, or ended by a block that succeeded (`session_ended`).
+	SessionEnded {
+		/// The session.
+		session: u64,
+		/// Its name.
+		name:    String,
+		/// This window showed it: the window went back to the session it
+		/// showed before.
+		shown:   bool,
+	},
 }
 
 /// How an agent's turn ended ([`Event::AgentFinished`]).
@@ -416,6 +442,8 @@ impl Event {
 			Self::Title { .. } => "title",
 			Self::AgentFinished { .. } => "agent_finished",
 			Self::AgentState { .. } => "agent_state",
+			Self::FloatMoved { .. } => "float_moved",
+			Self::SessionEnded { .. } => "session_ended",
 		}
 	}
 }

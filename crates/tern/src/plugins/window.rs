@@ -49,7 +49,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 14] = [
+const EVENTS: [&str; 16] = [
 	"window_start",
 	"canvas_action",
 	"budget",
@@ -64,6 +64,8 @@ const EVENTS: [&str; 14] = [
 	"cwd",
 	"title",
 	"agent_finished",
+	"float_moved",
+	"session_ended",
 ];
 
 /// The window half of this machine's plugins (`Tern.plugins`). The default
@@ -747,6 +749,19 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("pane", lua_id(*pane))?;
 			t.set("old", *old)?;
 			t.set("new", *new)?;
+		},
+		Event::FloatMoved { pane, tab, over, corner, stashed, docked } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("tab", lua_id(*tab))?;
+			t.set("over", lua_id(*over))?;
+			t.set("corner", corner.map(super::ops::layout::corner_name))?;
+			t.set("stashed", stashed.map(super::ops::layout::side_name))?;
+			t.set("docked", docked.map(super::ops::layout::dir_name))?;
+		},
+		Event::SessionEnded { session, name, shown } => {
+			t.set("session", lua_id(*session))?;
+			t.set("name", name.as_str())?;
+			t.set("shown", *shown)?;
 		},
 	}
 	Ok(t)

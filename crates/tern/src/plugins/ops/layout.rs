@@ -7,7 +7,7 @@ use stencil_termview::TermHost as _;
 
 use super::Caller;
 use crate::{
-	layout::Corner,
+	layout::{Corner, Dir, Side},
 	session::{Grouping, TabColor, file, hosts},
 	view::Tern,
 };
@@ -112,6 +112,24 @@ pub const fn corner_name(corner: Corner) -> &'static str {
 		Corner::TopRight => "tr",
 		Corner::BottomLeft => "bl",
 		Corner::BottomRight => "br",
+	}
+}
+
+/// The plugin API's name for the side of its frame a `PiP` stashed against.
+pub const fn side_name(side: Side) -> &'static str {
+	match side {
+		Side::Left => "left",
+		Side::Right => "right",
+	}
+}
+
+/// The plugin API's name for a direction (`Dir` in `tern.d.luau`).
+pub const fn dir_name(dir: Dir) -> &'static str {
+	match dir {
+		Dir::Right => "right",
+		Dir::Down => "down",
+		Dir::Left => "left",
+		Dir::Up => "up",
 	}
 }
 

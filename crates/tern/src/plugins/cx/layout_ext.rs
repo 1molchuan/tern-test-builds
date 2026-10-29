@@ -81,6 +81,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		"float",
 		|_, cx, (pane, over, corner, opts): (i64, Option<i64>, Option<String>, Option<Table>)| {
 			let reveal = reveal(opts.as_ref())?;
+			let size = float_size(opts.as_ref())?;
 			let corner = corner.as_deref().map(parse_corner).transpose()?;
 			let mut app = borrow(&cx.app)?;
 			let pane = app_id(pane);
@@ -99,9 +100,24 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			} else {
 				app.session.float(pane, None, corner)
 			};
+			if !ok {
+				finish(&mut app, shown, None);
+				let why = "picture in picture needs another tiled block on the same host";
+				return Ok((false, Some(why)));
+			}
+			// Its glance size; focusing still grows it.
+			let px = size.map(|want| crate::view::pip::requested_size(&app, pane, want));
+			let unsized = match px {
+				Some(Ok(px)) => {
+					app.session.resize_pip(pane, px, false);
+					None
+				},
+				Some(Err(why)) => Some(why),
+				None => None,
+			};
 			let focus = app.session.pip(pane).map(|p| p.owner);
-			finish(&mut app, shown, (ok && reveal).then_some(focus).flatten());
-			Ok((ok, (!ok).then_some("picture in picture needs another tiled block on the same host")))
+			finish(&mut app, shown, focus.filter(|_| reveal));
+			Ok((true, unsized))
 		},
 	);
 	methods.add_method(
@@ -283,6 +299,28 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 			.tab_of(app_id(pane))
 			.map(|at| lua_id(app.session.tabs[at].id)))
 	});
+}
+
+/// `float`'s `size = {w, h}` option: each a share of the owner's frame (up
+/// to 1) or terminal cells (above 1).
+fn float_size(opts: Option<&Table>) -> mlua::Result<Option<(f32, f32)>> {
+	let Some(size) = opts
+		.map(|t| t.get::<Option<Table>>("size"))
+		.transpose()?
+		.flatten()
+	else {
+		return Ok(None);
+	};
+	let axis = |i: i64| -> mlua::Result<f32> {
+		size.get::<Option<f32>>(i)?
+			.filter(|v| v.is_finite() && *v > 0.0)
+			.ok_or_else(|| {
+				mlua::Error::runtime(
+					"size must be {w, h}: shares of the frame (up to 1) or terminal cells",
+				)
+			})
+	};
+	Ok(Some((axis(1)?, axis(2)?)))
 }
 
 fn parse_corner(name: &str) -> mlua::Result<Corner> {
@@ -608,5 +646,59 @@ mod tests {
 				.exec()
 		})
 		.expect("browser awaitable");
+	}
+
+	/// A window of one tab split in two, laid out: its left and right leaves.
+	fn laid_out() -> (Tern, u64, u64) {
+		use crate::view::commands::Command;
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::SplitRight.run(&mut app);
+		app.render();
+		app.ui.update(1000.0);
+		let leaves = app.session.tab().expect("a tab").root.leaves();
+		let [left, right] = leaves[..] else {
+			panic!("two leaves: {leaves:?}");
+		};
+		(app, left, right)
+	}
+
+	#[test]
+	fn float_sizes_a_float_by_its_frame_share_or_in_cells() {
+		let (mut app, left, right) = laid_out();
+		let plugin = Caller::Plugin(String::from("test"));
+		let float = |app: &mut Tern, corner: &str, size: &str| {
+			run(
+				app,
+				&plugin,
+				&format!(
+					"local ok, why = cx.layout:float({}, nil, {corner}, {{size = {size}}})
+					assert(ok and why == nil, why)",
+					lua_id(right)
+				),
+			)
+		};
+		float(&mut app, "'tl'", "{0.4, 0.3}").expect("a share of the frame");
+		// The owner is the tab's only leaf now: its frame is the stage's width.
+		let [sw, _] = app.ui.box_size(app.stage.root());
+		let pip = app.session.pip(right).expect("it floats").clone();
+		assert_eq!((pip.owner, pip.corner), (left, Corner::TopLeft));
+		assert_eq!(pip.size.0, (0.4 * sw).round());
+
+		// Moving it again: the size alone changes, its corner stays.
+		app.render();
+		let (cw, _) = crate::view::stage::cell(&app).expect("a measured cell");
+		float(&mut app, "nil", "{60, 12}").expect("terminal cells");
+		let pip = app.session.pip(right).expect("still floats");
+		assert_eq!(pip.corner, Corner::TopLeft);
+		assert_eq!(pip.size.0, (60.0 * cw).round().max(crate::layout::MIN_SIZE.0));
+
+		for bad in ["{0, 1}", "{0.5}", "{-2, 10}"] {
+			float(&mut app, "nil", bad).expect_err(bad);
+		}
 	}
 }

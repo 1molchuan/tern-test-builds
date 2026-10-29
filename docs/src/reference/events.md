@@ -191,6 +191,8 @@ See [Host Hooks and the Spawn Filter](../guides/hooks.md).
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
+| `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
+| `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, value?, mods?, text?, title?, about?}` |
 
@@ -288,6 +290,46 @@ prompt waits for the agent is not reported.
 | --- | --- |
 | `pane` | The agent's pane |
 | `result` | `"done"` or `"failed"` as the agent reported it, `"exited"` when its program exited, `"closed"` when its block closed while the program ran |
+
+### `float_moved`
+
+The user let go of a floating block (a picture in picture) they dragged or
+threw, whether or not it moved: once per release, after Tern snapped it into
+place. Floats always land in a corner of the block they float over, slide off
+an edge as an edge tab, or dock into the split tree. Moving a float with the
+keyboard, the menu or `cx.layout:float` doesn't fire it, and neither does
+resizing one with its grips.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The floating block |
+| `tab` | Its tab |
+| `over` | The block it floats over now, or the block it docked beside |
+| `corner` | The corner of `over` it snapped to: `"tl"`, `"tr"`, `"bl"` or `"br"`; `nil` when it docked |
+| `stashed` | `"left"` or `"right"` when it slid off that edge (it keeps `corner` to come back to); else `nil` |
+| `docked` | `"left"`, `"right"`, `"up"` or `"down"` when it docked into the tree on that side of `over` and no longer floats; else `nil` |
+
+### `session_ended`
+
+A session of this window went away: closed in this window (Close session,
+`cx.sessions:close`), ended by a block started with `--end-on-success`
+whose program exited with status 0, or closed by another window on the
+same sessions or by `tern kill session`. It fires after the `tab_closed`
+and `pane_closed` of what it held, when this window closed it. Closing a
+session's last tab leaves the session there, empty, and fires nothing; so
+does closing a window's only session, and a host disconnecting doesn't end
+its sessions either.
+
+When the session ended was the one the window showed, the window shows the
+session it showed before it (the most recent one still there), else the
+next one in the list; `cx.sessions:current()` already names it when the
+handler runs.
+
+| Field | Meaning |
+| --- | --- |
+| `session` | The session's id, as `cx.session:sessions()` gave it |
+| `name` | Its name |
+| `shown` | The window showed it when it ended |
 
 ### `budget`
 

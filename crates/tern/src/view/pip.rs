@@ -2761,20 +2761,59 @@ fn decide(app: &Tern, d: &Drag, at: gfx::Rect, v: (f64, f64), local: (f32, f32))
 fn commit(app: &mut Tern, id: u64, target: Target, at: gfx::Rect, v: (f64, f64)) {
 	app.pip.commits += 1;
 	app.pip.landing = Some(Landing { pane: id, from: at, v });
-	match target {
+	let docked = match target {
 		Target::Corner(owner, corner) => {
 			if !app.session.place_pip(id, owner, corner) {
 				// Nothing changed (it lands where it was): still fly home.
 				app.session.raise_pip(id);
 			}
+			None
 		},
-		Target::Stash(side) => app.session.stash_pip(id, Some(side)),
+		Target::Stash(side) => {
+			app.session.stash_pip(id, Some(side));
+			None
+		},
 		Target::Dock(pane, dir, share) => {
 			app.pip.landing = None;
-			app.session.dock_pip(id, Some(pane), Some(dir), Some(share));
+			app.session
+				.dock_pip(id, Some(pane), Some(dir), Some(share))
+				.then_some((pane, dir))
 		},
-	}
+	};
+	note_moved(app, id, docked);
 	app.render();
+}
+
+/// Tells the plugins where `PiP` `id` went once a drag let it go
+/// (`float_moved`): the corner it snapped to and the edge it stashed
+/// against, or (`docked`: beside that block, on that side) into the tree.
+fn note_moved(app: &mut Tern, id: u64, docked: Option<(u64, Dir)>) {
+	use crate::plugins::Event;
+
+	let Some(at) = app.session.tab_of(id) else {
+		return;
+	};
+	let tab = app.session.tabs[at].id;
+	let event = match (docked, app.session.tabs[at].pip(id)) {
+		(Some((over, dir)), _) => Event::FloatMoved {
+			pane: id,
+			tab,
+			over,
+			corner: None,
+			stashed: None,
+			docked: Some(dir),
+		},
+		(None, Some(p)) => Event::FloatMoved {
+			pane: id,
+			tab,
+			over: p.owner,
+			corner: Some(p.corner),
+			stashed: p.stashed,
+			docked: None,
+		},
+		(None, None) => return,
+	};
+	app.session.plugin_events.push(event);
 }
 
 /// The press ended without a release (canceled, capture lost): the card
@@ -3225,6 +3264,65 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 		w: p.bx.w / sw,
 		h: p.bx.h / sh,
 	})
+}
+
+/// A plugin's glance size for `PiP` `pane` (`cx.layout:float`'s `size`) in
+/// outer CSS px: each axis up to 1 is that share of its owner's frame, above
+/// 1 about that many terminal cells (columns wide; rows tall under the head
+/// strip). The layout still clamps it ([`clamp_size`]). `Err` says why not:
+/// it does not float, the window has not laid out yet (a share), or no
+/// terminal has measured its cell yet (cells).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn requested_size(
+	app: &Tern,
+	pane: u64,
+	want: (f32, f32),
+) -> Result<(f32, f32), &'static str> {
+	let tab = app
+		.session
+		.tab_of(pane)
+		.map(|at| &app.session.tabs[at])
+		.ok_or("size not applied: block is not floating")?;
+	let owner = tab
+		.pip(pane)
+		.ok_or("size not applied: block is not floating")?
+		.owner;
+	let [sw, sh] = app.ui.box_size(app.stage.root());
+	let frame = (sw > 0.0 && sh > 0.0).then(|| {
+		let rects = laid_rects(tab);
+		let o = rects
+			.iter()
+			.find(|(id, _)| *id == owner)
+			.map_or(Rect::FULL, |&(_, r)| r);
+		let f = framing(o, [sw, sh], looks(app), heads(app, rects.len() > 1));
+		(f.px.w, f.px.h)
+	});
+	let strip = STRIP * super::zoom::factor(app);
+	sized(want, frame, super::stage::cell(app), strip)
+}
+
+/// [`requested_size`] against an owner frame of `frame` px and a terminal
+/// cell of `cell` px, under a head strip `strip` px tall.
+#[cfg(not(target_arch = "wasm32"))]
+fn sized(
+	(w, h): (f32, f32),
+	frame: Option<(f32, f32)>,
+	cell: Option<(f32, f32)>,
+	strip: f32,
+) -> Result<(f32, f32), &'static str> {
+	let axis = |v: f32, span: Option<f32>, unit: Option<f32>, pad: f32| {
+		if v <= 1.0 {
+			span.map(|f| (v * f).round())
+				.ok_or("size not applied: the window has not laid out yet")
+		} else {
+			unit.map(|c| v.mul_add(c, pad).round())
+				.ok_or("size not applied: no terminal has measured its cell yet")
+		}
+	};
+	Ok((
+		axis(w, frame.map(|f| f.0), cell.map(|c| c.0), 0.0)?,
+		axis(h, frame.map(|f| f.1), cell.map(|c| c.1), strip)?,
+	))
 }
 
 /// Whether the focused block floats (keys that act on `PiPs` apply).
@@ -3769,4 +3867,70 @@ fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_window::CommandError> {
 	app.ui.add_class(root, "pip-lift");
 	lifted(app, root);
 	Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+	use super::*;
+	use crate::plugins::Event;
+
+	#[test]
+	fn a_plugin_size_is_a_share_of_the_frame_or_terminal_cells() {
+		let (frame, cell) = (Some((1000.0, 600.0)), Some((8.0, 16.0)));
+		assert_eq!(sized((0.5, 0.25), frame, cell, 24.0), Ok((500.0, 150.0)));
+		// Cells are columns wide and rows tall under the strip; axes mix.
+		assert_eq!(sized((80.0, 0.5), frame, cell, 24.0), Ok((640.0, 300.0)));
+		assert_eq!(sized((0.5, 10.0), frame, cell, 24.0), Ok((500.0, 184.0)));
+		// 1 is the whole frame, not one cell.
+		assert_eq!(sized((1.0, 1.0), frame, cell, 24.0), Ok((1000.0, 600.0)));
+		assert_eq!(sized((0.5, 0.5), frame, None, 24.0), Ok((500.0, 300.0)), "shares need no cell");
+		assert!(sized((0.5, 0.5), None, cell, 24.0).is_err(), "no layout yet");
+		assert!(sized((80.0, 24.0), frame, None, 24.0).is_err(), "no measured cell");
+	}
+
+	/// A dragged float let go tells the plugins where it snapped; a keyboard
+	/// move is no drag.
+	#[test]
+	fn letting_a_dragged_float_go_tells_plugins_its_corner() {
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::SplitRight.run(&mut app);
+		app.render();
+		let leaves = app.session.tab().expect("a tab").root.leaves();
+		let [left, right] = leaves[..] else {
+			panic!("two leaves: {leaves:?}");
+		};
+		assert!(app.session.float(right, None, Some(Corner::BottomLeft)));
+		app.render();
+		app.ui.update(1000.0);
+		let tab = app.session.tab().expect("a tab").id;
+		let moved = |app: &mut Tern| -> Vec<Event> {
+			app.session
+				.plugin_events
+				.drain(..)
+				.filter(|e| matches!(e, Event::FloatMoved { .. }))
+				.collect()
+		};
+		moved(&mut app);
+
+		// Let go at rest: it snaps back into its own corner.
+		assert!(Script::Fling(None, 0, 0).run(&mut app).is_ok(), "thrown");
+		assert_eq!(moved(&mut app), [Event::FloatMoved {
+			pane: right,
+			tab,
+			over: left,
+			corner: Some(Corner::BottomLeft),
+			stashed: None,
+			docked: None,
+		}]);
+
+		assert!(Script::Corner(None, Corner::TopRight).run(&mut app).is_ok(), "moved");
+		assert_eq!(app.session.pip(right).map(|p| p.corner), Some(Corner::TopRight));
+		assert!(moved(&mut app).is_empty(), "a keyboard move is no drag");
+	}
 }
