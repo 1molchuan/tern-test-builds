@@ -337,7 +337,8 @@ start=$SECONDS
 {p.wasm_pack_cmd}
 echo "web: $((SECONDS - start))s"; start=$SECONDS
 export TERN_WEB_PKG={WORKSPACE}/target/tern-web/pkg
-tools/build/package-tern.sh windows-x86_64 0.0.0-template /tmp/stencil-dist
+# LLVM 20 first, as tern.yml's Windows legs put it.
+PATH=/usr/lib/llvm-20/bin:$PATH tools/build/package-tern.sh windows-x86_64 0.0.0-template /tmp/stencil-dist
 rm -rf /tmp/stencil-dist
 unset TERN_WEB_PKG
 echo "windows-x86_64: $((SECONDS - start))s"; start=$SECONDS
