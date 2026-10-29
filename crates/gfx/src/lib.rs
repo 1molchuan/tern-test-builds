@@ -458,13 +458,12 @@ async fn pick(
 	let backends = forced.unwrap_or(BACKENDS);
 	let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..descriptor });
 	if fallback_cpu {
-		let mut found = instance.request_adapter(&options).await;
+		let found = instance.request_adapter(&options).await;
 		#[cfg(target_os = "linux")]
-		if found.is_err()
-			&& let Some(adapter) = named_software(&instance).await
-		{
-			found = Ok(adapter);
-		}
+		let found = match found {
+			Err(err) => named_software(&instance).await.ok_or(err),
+			found => found,
+		};
 		match found {
 			Ok(adapter) => {
 				return Ok(Picked {
