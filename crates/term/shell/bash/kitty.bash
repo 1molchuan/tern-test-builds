@@ -27,7 +27,8 @@
 # preset's prompt in TERN_PROMPT_COLUMNS, the variables to report in
 # TERN_PROMPT_ENV and the file that tells the style later in
 # TERN_PROMPT_FILE) has the terminal draw the prompt: see native-prompt.bash,
-# next to this file.
+# next to this file. `wsl` says Tern on Windows started the shell in WSL: the
+# directory goes as Windows names it (_ksi_wsl_url).
 #
 # TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
 # first on PATH: they go first once the startup files, which may rebuild PATH,
@@ -139,6 +140,8 @@ _ksi_title=1
 _ksi_cursor=1
 _ksi_ssh=1
 _ksi_native_prompt=
+# The WSL distribution the shell runs in, under the `wsl` flag.
+_ksi_wsl=
 for _ksi_flag in $_ksi_value; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
@@ -147,6 +150,7 @@ for _ksi_flag in $_ksi_value; do
 		no-cursor) _ksi_cursor=0 ;;
 		no-ssh) _ksi_ssh=0 ;;
 		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
+		wsl) _ksi_wsl=${WSL_DISTRO_NAME-} ;;
 	esac
 done
 builtin unset _ksi_value _ksi_flag _ksi_inject
@@ -200,10 +204,33 @@ _ksi_set_title() {
 # The directory last reported, which `_ksi_preexec` compares with.
 _ksi_pwd=''
 
+# A directory in WSL as Windows names it, in a file URL with no host, percent-
+# encoded: a drive's mount as the drive (/mnt/c/x is /C:/x), anything else in
+# the distribution's share (//wsl.localhost/<distribution>/home/me).
+_ksi_wsl_url() {
+	if [[ $1 == /mnt/[a-zA-Z] || $1 == /mnt/[a-zA-Z]/* ]]; then
+		builtin local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ
+		builtin local drive=${1:5:1} rest=${1:6}
+		if [[ $lower == *"$drive"* ]]; then
+			lower=${lower%%"$drive"*}
+			drive=${upper:${#lower}:1}
+		fi
+		builtin printf '/%s:' "$drive"
+		_ksi_url "${rest:-/}"
+	else
+		builtin printf '//wsl.localhost/'
+		_ksi_url "$_ksi_wsl$1"
+	fi
+}
+
 _ksi_report_cwd() {
 	_ksi_pwd=$PWD
 	(( _ksi_cwd )) || return 0
-	_ksi_osc "7;file://${HOSTNAME:-localhost}$(\_ksi_url "$PWD")"
+	if [[ -n $_ksi_wsl ]]; then
+		_ksi_osc "7;file://$(\_ksi_wsl_url "$PWD")"
+	else
+		_ksi_osc "7;file://${HOSTNAME:-localhost}$(\_ksi_url "$PWD")"
+	fi
 }
 
 # Pager and progress variables exported for the command that is running, each

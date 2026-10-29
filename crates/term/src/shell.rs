@@ -8,7 +8,8 @@
 //! them: zsh through `ZDOTDIR`, bash through `ENV` plus `--posix`, fish through
 //! `XDG_DATA_DIRS`, PowerShell through `-NoExit -Command` after its profiles,
 //! xonsh through `--rc` (the integration reads the user's own run control
-//! files first).
+//! files first). wsl.exe starts the user's login shell in WSL through
+//! [`WSL_START`], which integrates a bash or a zsh as on Linux.
 //! Every script puts the user's own startup files back in charge and clears the
 //! variables it was started with, so integration applies to the shell the
 //! terminal started and to no other. Once those files have run, each puts the
@@ -75,6 +76,68 @@ const XONSH_OPTIONS: &[&str] = &[
 /// (`--shell-type=readline`; `-D` also as `-DNAME=VALUE`).
 const XONSH_VALUED: &[&str] = &["-D", "-st", "--shell-type"];
 
+/// The wsl.exe options a spawn may carry and still be integrated, each with
+/// its value as the next argument: the distribution, the user and the start
+/// directory. Anything else runs a command (`--`, `--exec`, `--shell-type`)
+/// or manages WSL. A leading `~` (start at home) is taken too.
+const WSL_VALUED: &[&str] = &["-d", "--distribution", "-u", "--user", "--cd"];
+
+/// The variable handing the integration's directory to [`WSL_START`]:
+/// written as Windows names it, it reaches WSL as the Linux path to it
+/// (`/mnt/c/…`) through [`WSL_SHARED`]'s `p`.
+const WSL_DIR: &str = "TERN_WSL_INTEGRATION";
+
+/// The flag a WSL shell's integration runs with besides the caller's: Tern
+/// runs on Windows, so the bash and zsh scripts report the directory as
+/// Windows names it (OSC 7 `file:///C:/x` for `/mnt/c/x`, else
+/// `file:////wsl.localhost/<distribution>/home/me`).
+const WSL_FLAG: &str = "wsl";
+
+/// The variables WSL hands a shell from Windows (`WSLENV`): `u` only into
+/// WSL, `p` a path, translated. Absent ones are skipped.
+const WSL_SHARED: &[&str] = &[
+	"KITTY_SHELL_INTEGRATION/u",
+	"TERN_WSL_INTEGRATION/up",
+	"TERN_PROMPT_COLUMNS/u",
+	"TERN_PROMPT_ENV/u",
+	"TERN_PROMPT_FILE/up",
+];
+
+/// What wsl.exe runs (`--exec /bin/sh -c`) in place of the user's login
+/// shell: a POSIX `sh` script that starts that shell (its `/etc/passwd`
+/// entry, else `$SHELL`) as [`inject`] would on Linux. A bash reads the
+/// integration through `ENV` and `--posix` as a login shell, a zsh through
+/// `ZDOTDIR` when it has startup files. Any other shell, and a bash or zsh
+/// whose integration is unreadable (WSL may not mount the drive), starts
+/// as wsl.exe starts it: a login shell (`-l` where the shell takes it),
+/// without the integration's variables.
+///
+/// It runs with no field splitting and no globbing (`IFS=`, `set -f`), so it
+/// needs no quotes: it holds no `"`, `\` or line break, which wsl.exe's
+/// command line could change.
+const WSL_START: &str = concat!(
+	"IFS=; set -f; ",
+	"d=${TERN_WSL_INTEGRATION-}; unset TERN_WSL_INTEGRATION; ",
+	"s=$(getent passwd $(id -un) 2>/dev/null); s=${s##*:}; ",
+	"case $s in /*) ;; *) s=${SHELL:-/bin/sh} ;; esac; ",
+	"[ -x $s ] || s=/bin/sh; ",
+	"n=${s##*/}; ",
+	"case $n in ",
+	"bash) if [ -r $d/bash/kitty.bash ]; then export ENV=$d/bash/kitty.bash; ",
+	"case ${HISTFILE+x} in x) ;; ",
+	"*) export HISTFILE=$HOME/.bash_history KITTY_BASH_UNEXPORT_HISTFILE=1 ;; esac; ",
+	"exec $s --posix --login; fi ;; ",
+	"zsh) h=; for f in .zshrc .zshenv .zprofile .zlogin; ",
+	"do [ -e ${ZDOTDIR:-$HOME}/$f ] && h=1; done; ",
+	"case $h in 1) if [ -r $d/zsh/.zshenv ]; then ",
+	"case ${ZDOTDIR+x} in x) export KITTY_ORIG_ZDOTDIR=$ZDOTDIR ;; esac; ",
+	"export ZDOTDIR=$d/zsh; exec $s --login; fi ;; esac ;; ",
+	"esac; ",
+	"unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE; ",
+	"case $n in sh|bash|zsh|dash|ksh|mksh|ash|yash|fish|nu|xonsh|csh|tcsh) exec $s -l ;; esac; ",
+	"exec $s",
+);
+
 /// What an integrated cmd's `PROMPT` starts with: its directory as OSC 9;9
 /// (`$e` is ESC, `$P` the current drive and path), which cmd has no other
 /// way to report.
@@ -139,6 +202,8 @@ enum Shell {
 	Xonsh,
 	/// `cmd`, through `PROMPT`: its directory only.
 	Cmd,
+	/// `wsl.exe`, through [`WSL_START`]: the bash or zsh it starts.
+	Wsl,
 }
 
 /// The environment of a spawn, as the caller passes it in.
@@ -184,8 +249,9 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// when the shell would not source the integration (a shell reading a script or
 /// a command string, a PowerShell with options other than
 /// [`POWERSHELL_OPTIONS`], a xonsh with options other than [`XONSH_OPTIONS`]
-/// and [`XONSH_VALUED`], a cmd with any argument or `no-cwd`, or a zsh whose
-/// startup files do not exist, which would lose `zsh-newuser-install`).
+/// and [`XONSH_VALUED`], a cmd with any argument or `no-cwd`, a wsl.exe with
+/// options other than [`WSL_VALUED`], or a zsh whose startup files do not
+/// exist, which would lose `zsh-newuser-install`).
 ///
 /// The flags in `KITTY_SHELL_INTEGRATION` are the caller's to choose: when the
 /// variable is absent it is set to `enabled`. `invalid` means the caller meant
@@ -194,11 +260,12 @@ pub(crate) fn installed(dir: &Path) -> bool {
 /// a preset (with `TERN_PROMPT_COLUMNS`) makes every shell's prompt native
 /// but xonsh's; `imported` does so only in a zsh running powerlevel10k. xonsh
 /// keeps its own title; cmd only reports its directory ([`CMD_PROMPT_CWD`]).
+/// A wsl.exe's shell gets [`WSL_FLAG`] too.
 pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
 	let Some(shell) = shell_name(program) else {
 		return false;
 	};
-	let Some(flags) = effective_flags(env) else {
+	let Some(mut flags) = effective_flags(env) else {
 		return false;
 	};
 	let applied = match shell {
@@ -208,6 +275,11 @@ pub(crate) fn inject(program: &str, args: &mut Vec<String>, env: &mut Env, dir: 
 		Shell::Pwsh => inject_powershell(args, env, dir),
 		Shell::Xonsh => inject_xonsh(args, dir),
 		Shell::Cmd => inject_cmd(args, env, &flags),
+		Shell::Wsl => {
+			flags.push(' ');
+			flags.push_str(WSL_FLAG);
+			inject_wsl(args, env, dir)
+		},
 	};
 	if applied {
 		set_env(env, FLAGS, &flags);
@@ -231,6 +303,7 @@ fn shell_name(program: &str) -> Option<Shell> {
 		"pwsh" | "powershell" => Some(Shell::Pwsh),
 		"xonsh" => Some(Shell::Xonsh),
 		"cmd" => Some(Shell::Cmd),
+		"wsl" => Some(Shell::Wsl),
 		_ => None,
 	}
 }
@@ -495,6 +568,41 @@ fn inject_cmd(args: &[String], env: &mut Env, flags: &str) -> bool {
 		.unwrap_or(CMD_PROMPT);
 	let prompt = format!("{CMD_PROMPT_CWD}{prompt}");
 	set_env(env, "PROMPT", &prompt);
+	true
+}
+
+/// Has wsl.exe run [`WSL_START`] in place of the user's login shell, which
+/// then starts that shell integrated, and hands it the integration's
+/// variables and directory through `WSLENV` ([`WSL_SHARED`], after any the
+/// environment lists). Only a spawn whose options are all [`WSL_VALUED`],
+/// after a leading `~`, is touched: any other runs a command or manages WSL.
+fn inject_wsl(args: &mut Vec<String>, env: &mut Env, dir: &Path) -> bool {
+	let mut given = args.iter().peekable();
+	let mut options: Vec<String> = Vec::with_capacity(args.len() + 5);
+	// `~` (start at home) must come first, and goes with no `--exec`.
+	if given.next_if(|arg| *arg == "~").is_some() {
+		options.extend(["--cd".to_owned(), "~".to_owned()]);
+	}
+	while let Some(option) = given.next() {
+		if !WSL_VALUED.contains(&option.as_str()) {
+			return false;
+		}
+		let Some(value) = given.next() else {
+			return false;
+		};
+		options.extend([option.clone(), value.clone()]);
+	}
+	let dir = dir.to_string_lossy();
+	let dir = stencil_platform::path::legacy_windows(&dir).unwrap_or_else(|| dir.into_owned());
+	set_env(env, WSL_DIR, &dir);
+	let shared = WSL_SHARED.join(":");
+	let listed = match env_value(env, "WSLENV").filter(|listed| !listed.is_empty()) {
+		Some(listed) => format!("{listed}:{shared}"),
+		None => shared,
+	};
+	set_env(env, "WSLENV", &listed);
+	options.extend(["--exec", "/bin/sh", "-c", WSL_START].map(str::to_owned));
+	*args = options;
 	true
 }
 
@@ -796,11 +904,17 @@ mod tests {
 	/// got from the system, not the name it was started under, which may go
 	/// through a symbolic link.
 	fn osc7(dir: &Path) -> String {
-		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
 		let host = std::process::Command::new("hostname")
 			.output()
 			.map_or_default(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
-		let encoded = dir
+		format!("\x1b]7;file://{host}{}\x07", url_path(dir))
+	}
+
+	/// `dir` as a shell writes it in its OSC 7 URL: the directory it got from
+	/// the system, percent-encoded.
+	fn url_path(dir: &Path) -> String {
+		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+		dir
 			.display()
 			.to_string()
 			.bytes()
@@ -811,8 +925,7 @@ mod tests {
 					format!("%{byte:02X}")
 				}
 			})
-			.collect::<String>();
-		format!("\x1b]7;file://{host}{encoded}\x07")
+			.collect::<String>()
 	}
 
 	/// Asserts the shell wrote the whole mark vocabulary and reported `cwd`.
@@ -853,6 +966,8 @@ mod tests {
 			"-pwsh",
 			"/usr/local/bin/xonsh",
 			"XONSH.EXE",
+			"wsl.exe",
+			"WSL",
 		] {
 			let mut env = base_env(&home);
 			let mut args = Vec::new();
@@ -866,7 +981,7 @@ mod tests {
 			"zshenv",
 			"pwsh-preview",
 			"powershell_ise",
-			"wsl.exe",
+			"wslhost.exe",
 			"xonsh-cat",
 		] {
 			let mut env = base_env(&home);
@@ -896,6 +1011,140 @@ mod tests {
 		let mut args = vec!["-i".to_owned(), "/tmp/script.sh".to_owned()];
 		assert!(inject("/bin/bash", &mut args, &mut env, &dir));
 		let _ = fs::remove_dir_all(&home);
+	}
+
+	#[test]
+	fn a_wsl_spawn_starts_the_login_shell_through_the_integration() {
+		let dir = scratch("wsl");
+		let start = ["--exec", "/bin/sh", "-c", WSL_START].map(str::to_owned);
+		let shared = WSL_SHARED.join(":");
+		assert_eq!(
+			shared,
+			concat!(
+				"KITTY_SHELL_INTEGRATION/u:TERN_WSL_INTEGRATION/up:",
+				"TERN_PROMPT_COLUMNS/u:TERN_PROMPT_ENV/u:TERN_PROMPT_FILE/up",
+			),
+			"the flags and prompt variables go into WSL, the paths translated",
+		);
+		// wsl.exe's command line carries the script unchanged.
+		assert!(!WSL_START.contains(['"', '\\', '\n']), "{WSL_START}");
+
+		// A plain wsl.exe: the script, the caller's flags and `wsl`, and the
+		// integration's directory, as Windows names it.
+		let mut env = vec![(FLAGS.to_owned(), "no-title".to_owned())];
+		let mut args = Vec::new();
+		assert!(inject("wsl.exe", &mut args, &mut env, &dir));
+		assert_eq!(args, start);
+		assert_eq!(env_value(&env, FLAGS), Some("no-title wsl"));
+		let written = dir.display().to_string();
+		assert_eq!(env_value(&env, WSL_DIR), Some(written.as_str()));
+		assert_eq!(env_value(&env, "WSLENV"), Some(shared.as_str()));
+
+		// The distribution, user and start directory stay, `~` as `--cd ~`;
+		// the variables WSLENV already lists come first.
+		let mut env = vec![("WSLENV".to_owned(), "GOPATH/l".to_owned())];
+		let mut args: Vec<String> = ["~", "-d", "Debian", "--user", "root"]
+			.map(str::to_owned)
+			.to_vec();
+		assert!(inject("C:/Windows/System32/WSL.EXE", &mut args, &mut env, &dir));
+		let want: Vec<String> = ["--cd", "~", "-d", "Debian", "--user", "root"]
+			.into_iter()
+			.map(str::to_owned)
+			.chain(start.iter().cloned())
+			.collect();
+		assert_eq!(args, want);
+		assert_eq!(env_value(&env, FLAGS), Some("enabled wsl"));
+		let listed = format!("GOPATH/l:{shared}");
+		assert_eq!(env_value(&env, "WSLENV"), Some(listed.as_str()));
+
+		// A command (an agent block's `--shell-type login --`), WSL's own
+		// management, a missing value or a late `~`: left alone.
+		for given in [
+			vec!["--shell-type", "login", "--", "claude", "--yolo"],
+			vec!["--", "ls"],
+			vec!["-e", "bash"],
+			vec!["--exec", "bash"],
+			vec!["--list"],
+			vec!["-d"],
+			vec!["--cd", "~", "~"],
+			vec!["~", "~"],
+		] {
+			let given: Vec<String> = given.into_iter().map(str::to_owned).collect();
+			let env0 = vec![("WSLENV".to_owned(), "GOPATH/l".to_owned())];
+			let (mut args, mut env) = (given.clone(), env0.clone());
+			assert!(!inject("wsl.exe", &mut args, &mut env, &dir), "{given:?}");
+			assert_eq!((args, env), (given, env0));
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_shell_in_wsl_reports_its_directory_as_windows_names_it() {
+		let bash = ["/opt/homebrew/bin/bash", "/usr/local/bin/bash", "/bin/bash", "/usr/bin/bash"]
+			.into_iter()
+			.find(|path| Path::new(path).exists() && bash_is_new_enough(path));
+		let zsh = ["/bin/zsh", "/usr/bin/zsh"]
+			.into_iter()
+			.find(|path| Path::new(path).exists());
+		// What each shell's `_ksi_wsl_url` makes of a few directories, and
+		// whether the variables that started it reached what it runs.
+		let paths = "for P in '/mnt/d/a b' /mnt/C /home/me; do";
+		let left = "echo \"[${TERN_WSL_INTEGRATION-gone}${KITTY_SHELL_INTEGRATION-gone}]\"";
+		let cases = [
+			(bash, ".bash_profile", format!("{paths} echo \"<$(_ksi_wsl_url \"$P\")>\"; done")),
+			(zsh, ".zshrc", format!("{paths} _ksi_wsl_url \"$P\"; echo \"<$REPLY>\"; done")),
+		];
+		for (shell, rc, probe) in cases {
+			let Some(shell) = shell else {
+				continue;
+			};
+			let name = shell.rsplit('/').next().unwrap_or(shell);
+			let integration = scratch(&format!("wsl-{name}"));
+			install(&integration).expect("install");
+			let home = home(&format!("wsl-{name}-home"), rc);
+			let cwd = scratch(&format!("wsl-{name}-cwd"));
+			fs::create_dir_all(&cwd).expect("create cwd");
+			let input = format!("{probe}\n{left}\nexit\n");
+			let output = run_in_wsl(shell, &home, &cwd, &integration, &input);
+			assert!(output.contains("MARKER_FROM_RC"), "{shell} did not read {rc}:\n{output:?}");
+			assert!(output.contains("\x1b]133;A\x07"), "{shell} did not mark:\n{output:?}");
+			let share = format!("\x1b]7;file:////wsl.localhost/Tern-Test{}\x07", url_path(&cwd));
+			assert!(output.contains(&share), "{shell} did not report {share:?}:\n{output:?}");
+			for want in ["</D:/a%20b>", "</C:/>", "<//wsl.localhost/Tern-Test/home/me>", "[gonegone]"]
+			{
+				assert!(output.contains(want), "{shell} did not print {want}:\n{output:?}");
+			}
+
+			// With its integration out of reach (no drive mounted) it starts
+			// as wsl.exe starts it, a login shell, without the integration.
+			let missing = scratch(&format!("wsl-{name}-missing"));
+			let output = run_in_wsl(shell, &home, &cwd, &missing, &format!("{left}\nexit\n"));
+			assert!(output.contains("MARKER_FROM_RC"), "{shell} did not read {rc}:\n{output:?}");
+			assert!(!output.contains("\x1b]133;A"), "{shell} was integrated:\n{output:?}");
+			assert!(output.contains("[gonegone]"), "{shell} kept the variables:\n{output:?}");
+
+			let _ = fs::remove_dir_all(&home);
+			let _ = fs::remove_dir_all(&cwd);
+			let _ = fs::remove_dir_all(&integration);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_wsl_login_shell_that_is_neither_bash_nor_zsh_starts_plain() {
+		let integration = scratch("wsl-sh");
+		install(&integration).expect("install");
+		let home = home("wsl-sh-home", ".profile");
+		let cwd = scratch("wsl-sh-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let left = "echo \"[${TERN_WSL_INTEGRATION-gone}${KITTY_SHELL_INTEGRATION-gone}]\"";
+		let output = run_in_wsl("/bin/sh", &home, &cwd, &integration, &format!("{left}\nexit\n"));
+		assert!(output.contains("[gonegone]"), "sh kept the variables:\n{output:?}");
+		assert!(!output.contains("\x1b]133;A"), "sh was integrated:\n{output:?}");
+		assert!(!output.contains("\x1b]7;"), "sh reported a directory:\n{output:?}");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
 	#[test]
@@ -1798,6 +2047,81 @@ mod tests {
 			return false;
 		};
 		major > 4 || (major == 4 && minor >= 4)
+	}
+
+	/// Runs a plain `wsl.exe` spawn as WSL would after [`inject`]: [`WSL_START`]
+	/// through `/bin/sh -c` on a pseudoterminal, in `cwd`, with the variables
+	/// `WSLENV` hands over (a path here needs no translating) and the
+	/// distribution's name (`Tern-Test`). A stand-in `getent`, first on
+	/// `PATH`, names `shell` as the user's login shell. Types `input` and
+	/// returns everything written.
+	#[cfg(unix)]
+	fn run_in_wsl(
+		shell: &str,
+		home: &Path,
+		cwd: &Path,
+		integration: &Path,
+		input: &str,
+	) -> String {
+		use std::os::unix::fs::PermissionsExt as _;
+
+		use crate::pty::spawn;
+
+		let name = shell.rsplit('/').next().unwrap_or(shell);
+		let bin = scratch(&format!("wsl-bin-{name}"));
+		fs::create_dir_all(&bin).expect("create bin");
+		let getent = bin.join("getent");
+		let entry = format!("#!/bin/sh\necho me:x:1:1::/home/me:{shell}\n");
+		fs::write(&getent, entry).expect("write getent");
+		fs::set_permissions(&getent, fs::Permissions::from_mode(0o755)).expect("chmod");
+
+		let mut args = Vec::new();
+		let mut env = base_env(home);
+		env.push((FLAGS.to_owned(), "enabled".to_owned()));
+		assert!(inject("wsl.exe", &mut args, &mut env, integration), "wsl.exe is integrated");
+		assert_eq!(args[..2], ["--exec", "/bin/sh"]);
+		let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+		let mut linux: Vec<(std::ffi::OsString, std::ffi::OsString)> = vec![
+			("PATH".into(), path.into()),
+			("HOME".into(), home.as_os_str().to_owned()),
+			("TERM".into(), "xterm-256color".into()),
+			("WSL_DISTRO_NAME".into(), "Tern-Test".into()),
+		];
+		for key in [FLAGS, WSL_DIR] {
+			if let Some(value) = env_value(&env, key) {
+				linux.push((key.into(), value.into()));
+			}
+		}
+		let command = spawn::Command {
+			program: "/bin/sh",
+			args: &args[2..],
+			cwd,
+			env: &linux,
+			cols: 120,
+			rows: 40,
+		};
+		let started = spawn::start(&command).expect("spawn /bin/sh");
+		let mut reader = started.master.try_clone().expect("reader");
+		let mut child = Shell(started.pid);
+		let mut writer = Eof(started.master);
+		writer.write_all(input.as_bytes()).expect("write input");
+		drop(writer);
+
+		let (send, receive) = flume::unbounded();
+		Builder::new("shell-test-read", Qos::User)
+			.spawn(move || {
+				let mut out = Vec::new();
+				let _ = reader.read_to_end(&mut out);
+				let _ = send.send(out);
+			})
+			.expect("start the reader");
+		let Ok(out) = receive.recv_timeout(Duration::from_secs(30)) else {
+			let _ = child.kill();
+			panic!("{shell} in WSL did not exit");
+		};
+		let _ = child.wait();
+		let _ = fs::remove_dir_all(&bin);
+		String::from_utf8_lossy(&out).into_owned()
 	}
 
 	/// The path to a fish, if one is installed.

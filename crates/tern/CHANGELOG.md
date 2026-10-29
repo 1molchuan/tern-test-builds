@@ -226,6 +226,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Agent blocks start when WSL is your shell instead of ending at once with “Shell exited with -1”
+- WSL panes follow the folder you're in, so the omp folder chip, New tab in current folder and tab titles no longer show `~` (bash or zsh as the WSL shell)
 
 #### Web client
 

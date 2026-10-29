@@ -963,6 +963,23 @@ mod tests {
 	}
 
 	#[test]
+	fn osc7_from_a_wsl_shell_names_a_windows_directory_on_this_machine() {
+		// The integration in WSL writes the directory as Windows names it
+		// (`wsl` flag): the distribution's share, or a mounted drive.
+		let mut screen = Screen::new(10, 2);
+		osc(&mut screen, "\x1b]7;file:////wsl.localhost/Ubuntu/home/me/a%20b\x07");
+		let share = if cfg!(windows) {
+			r"\\wsl.localhost\Ubuntu\home\me\a b"
+		} else {
+			"//wsl.localhost/Ubuntu/home/me/a b"
+		};
+		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(share)), None));
+		osc(&mut screen, "\x1b]7;file:///C:/Users/me\x07");
+		let drive = if cfg!(windows) { r"C:\Users\me" } else { "/C:/Users/me" };
+		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(drive)), None));
+	}
+
+	#[test]
 	fn osc9_9_reports_the_working_directory_not_a_notification() {
 		let mut screen = Screen::new(10, 2);
 		osc(&mut screen, "\x1b]9;9;\"C:\\Users\\me\\My Project\"\x1b\\");

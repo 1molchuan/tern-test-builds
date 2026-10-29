@@ -31,6 +31,8 @@
 # configuration), switching style whenever the file TERN_PROMPT_FILE names
 # says so: see native-prompt. TERN_PROMPT_COLUMNS, TERN_PROMPT_ENV and
 # TERN_PROMPT_FILE are for this shell only and never reach its children.
+# `wsl` says Tern on Windows started the shell in WSL: the directory goes as
+# Windows names it (_ksi_wsl_url).
 #
 # TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
 # first on PATH. The startup files read after this one may rebuild PATH
@@ -55,6 +57,8 @@ fi
 'builtin' 'typeset' -g _ksi_loaded=1
 
 'builtin' 'typeset' -g _ksi_marks=1 _ksi_cwd=1 _ksi_title=1 _ksi_cursor=1 _ksi_ssh=1 _ksi_native_prompt=
+# The WSL distribution the shell runs in, under the `wsl` flag.
+'builtin' 'typeset' -g _ksi_wsl=
 for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 	case $_ksi_flag in
 		no-prompt-mark) _ksi_marks=0 ;;
@@ -63,6 +67,7 @@ for _ksi_flag in ${(s: :)KITTY_SHELL_INTEGRATION}; do
 		no-cursor) _ksi_cursor=0 ;;
 		no-ssh) _ksi_ssh=0 ;;
 		native-prompt=*) _ksi_native_prompt=${_ksi_flag#*=} ;;
+		wsl) _ksi_wsl=${WSL_DISTRO_NAME-} ;;
 	esac
 done
 'builtin' 'unset' 'KITTY_SHELL_INTEGRATION' '_ksi_flag'
@@ -125,9 +130,28 @@ _ksi_set_title() {
 	_ksi_osc "2;$REPLY"
 }
 
+# REPLY = a directory in WSL as Windows names it, in a file URL with no host,
+# percent-encoded: a drive's mount as the drive (/mnt/c/x is /C:/x), anything
+# else in the distribution's share (//wsl.localhost/<distribution>/home/me).
+_ksi_wsl_url() {
+	if [[ $1 == /mnt/[a-zA-Z] || $1 == /mnt/[a-zA-Z]/* ]]; then
+		'builtin' 'local' drive=${(U)1[6]} rest=${1[7,-1]}
+		_ksi_url "${rest:-/}"
+		REPLY="/${drive}:$REPLY"
+	else
+		_ksi_url "$_ksi_wsl$1"
+		REPLY="//wsl.localhost/$REPLY"
+	fi
+}
+
 _ksi_report_cwd() {
 	(( _ksi_cwd )) || 'builtin' 'return' 0
 	'builtin' 'local' REPLY
+	if [[ -n $_ksi_wsl ]]; then
+		_ksi_wsl_url "$PWD"
+		_ksi_osc "7;file://$REPLY"
+		'builtin' 'return' 0
+	fi
 	_ksi_url "$PWD"
 	_ksi_osc "7;file://${HOST:-localhost}$REPLY"
 }
