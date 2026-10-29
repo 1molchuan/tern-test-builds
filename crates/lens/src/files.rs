@@ -15,6 +15,8 @@ use crate::{
 	parse,
 };
 
+mod long;
+
 /// A view builder handed to [`collect`].
 type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
@@ -73,43 +75,50 @@ const FIND_ACTIONS: &[&str] = &[
 	"-ok", "-okdir", "-delete",
 ];
 
-/// The lens an `ls`-like invocation gets, or `None` for layouts it can't read
-/// (`-m` commas, inode/block/context columns, `lsd -l`).
+/// The lens an `ls`-like invocation gets: a tree for `eza -T` and `lsd
+/// --tree`, else a listing. `None` when the output isn't a listing (eza
+/// `--code`'s summary, `ls --zero`'s NULs) or lsd's blocks don't end with the
+/// name.
 fn ls_kind(cmd: &Command<'_>) -> Option<(&'static str, View)> {
 	let a = cmd.args.as_slice();
-	match cmd.program.as_str() {
-		"eza" | "exa" => {
-			if has(a, "T", &["tree"]) {
-				return Some(("files.tree", tree_view));
-			}
-			let odd = has(a, "iSHo@OZ", &[
-				"inode",
-				"blocksize",
-				"links",
-				"octal-permissions",
-				"extended",
-				"flags",
-				"context",
-				"git",
-				"git-repos",
-				"no-filesize",
-				"no-permissions",
-			]);
-			(!odd).then_some(("files.ls", ls_view))
-		},
-		"lsd" => {
-			if has(a, "", &["tree"]) {
-				return Some(("files.tree", tree_view));
-			}
-			(!has(a, "l", &["long", "blocks", "inode"])).then_some(("files.ls", ls_view))
-		},
+	let (tree, listing) = match cmd.program.as_str() {
+		"eza" | "exa" => (has(a, "T", &["tree"]), !has(a, "", &["code"])),
+		"lsd" => (
+			has(a, "", &["tree"]),
+			!has(a, "l", &["long"]) || long::Layout::of(&Ctx::of(cmd)).is_some(),
+		),
 		_ => {
-			let format_ok = value(a, "format").is_none_or(|f| {
-				matches!(f, "long" | "verbose" | "single-column" | "vertical" | "across" | "horizontal")
+			let format = value(a, "format").is_none_or(|f| {
+				matches!(
+					f,
+					"long"
+						| "verbose"
+						| "commas"
+						| "single-column"
+						| "vertical"
+						| "across"
+						| "horizontal"
+				)
 			});
-			let odd = has(a, "misDZe@", &["inode", "size", "dired", "zero", "context", "author"]);
-			(format_ok && !odd).then_some(("files.ls", ls_view))
+			(false, format && !has(a, "", &["zero"]))
 		},
+	};
+	let view: (&'static str, View) = if tree {
+		("files.tree", tree_view)
+	} else {
+		("files.ls", ls_view)
+	};
+	listing.then_some(view)
+}
+
+/// Whether the `ls`-like command prints a long listing, so its rows must read
+/// as one (`-l`, `ls -n`/`-o`, `--format=long`, an unexpanded `ll`).
+fn long_only(ctx: &Ctx) -> bool {
+	let a = ctx.args.as_slice();
+	match ctx.program.as_str() {
+		"eza" | "exa" | "lsd" => has(a, "l", &["long"]),
+		"ll" => true,
+		_ => has(a, "lno", &[]) || matches!(value(a, "format"), Some("long" | "verbose")),
 	}
 }
 
@@ -140,13 +149,16 @@ fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 /// Non-option arguments; short options among `valued` take the next word
-/// (or the rest of their bundle) as their value.
-fn positional<'a>(args: &'a [String], valued: &str) -> Vec<&'a str> {
+/// (or the rest of their bundle) as their value, long ones among `longs` the
+/// next word unless written `--name=value`.
+fn positional<'a>(args: &'a [String], valued: &str, longs: &[&str]) -> Vec<&'a str> {
 	let mut out = Vec::new();
 	let mut words = args.iter();
 	while let Some(a) = words.next() {
 		if a == "--" {
 			out.extend(words.by_ref().map(String::as_str));
+		} else if a.strip_prefix("--").is_some_and(|l| longs.contains(&l)) {
+			words.next();
 		} else if let Some(short) = a
 			.strip_prefix('-')
 			.filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -277,23 +289,7 @@ struct Entry {
 	/// Symlink target from ` -> target`.
 	target: Option<String>,
 	/// Long-listing columns.
-	meta:   Option<Meta>,
-}
-
-/// The columns of a long listing.
-struct Meta {
-	/// Mode string.
-	mode:  String,
-	/// Owner.
-	owner: Option<String>,
-	/// Group.
-	group: Option<String>,
-	/// Size as printed (`4.0K`, `1, 3` for devices, `-` for eza dirs).
-	size:  String,
-	/// Size in bytes, when it is one.
-	bytes: Option<u64>,
-	/// Modification date as printed.
-	date:  String,
+	meta:   Option<long::Meta>,
 }
 
 /// `name` without a leading Nerd Font icon (eza/lsd `--icons`).
@@ -313,6 +309,14 @@ const fn is_pua(c: char) -> bool {
 /// `"it's"`, `$'tab\there'` and backslash escapes (`my\ notes.txt`). A name
 /// whose quotes don't close is returned as printed.
 fn unquote(name: &str) -> String {
+	// GNU `--quoting-style=locale`/`clocale`: ‘my notes.txt’, “my notes.txt”
+	let curly = name
+		.strip_prefix('‘')
+		.and_then(|n| n.strip_suffix('’'))
+		.or_else(|| name.strip_prefix('“').and_then(|n| n.strip_suffix('”')));
+	if let Some(inner) = curly {
+		return inner.to_owned();
+	}
 	if name.starts_with(['\'', '"']) || name.starts_with("$'") {
 		shell_word(name).unwrap_or_else(|| name.to_owned())
 	} else if name.contains('\\') {
@@ -405,7 +409,7 @@ fn c_escape(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<char> {
 /// An entry from a listed `raw` name: icon, quotes and (with `classify`) the
 /// `-F` indicator removed; kind from the indicator, else `pen`, else a file.
 fn entry(raw: &str, pen: Option<Kind>, classify: bool) -> Entry {
-	let (name, target) = match raw.split_once(" -> ") {
+	let (name, target) = match raw.split_once(" -> ").or_else(|| raw.split_once(" ⇒ ")) {
 		Some((n, t)) => (n, Some(unquote(t))),
 		None => (raw, None),
 	};
@@ -445,102 +449,37 @@ fn words(text: &str) -> Vec<(usize, &str)> {
 	out
 }
 
-/// How many words of `w` form a listing date: `Sep 30 00:53`, `30 Sep 2025`,
-/// BSD `-T` `Sep 30 00:53:56 2026`, ISO `2026-09-30 00:53[:56.123 +0200]`.
-fn date_len(w: &[(usize, &str)]) -> Option<usize> {
-	let at = |i: usize| w.get(i).map(|w| w.1);
-	let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
-	let year = |t: &str| t.len() == 4 && digits(t);
-	let clock = |t: &str| {
-		let mut parts = t.split(':');
-		parts.next().is_some_and(digits)
-			&& parts
-				.next()
-				.is_some_and(|m| digits(m.split('.').next().unwrap_or(m)))
-	};
-	let first = at(0)?;
-	let iso = first.len() == 10 && first.split('-').count() == 3 && first.split('-').all(digits);
-	if iso {
-		let mut n = 1;
-		while at(n).is_some_and(|t| {
-			clock(t) || (t.len() == 5 && t.starts_with(['+', '-']) && digits(&t[1..]))
-		}) {
-			n += 1;
-		}
-		return Some(n);
+/// The entry a long-listing row names: kind from its mode, else its color.
+fn long_entry(row: long::Row<'_>, classify: bool) -> Entry {
+	let text = &row.line.text[row.at..row.end];
+	let name = text.trim_start();
+	let mut e = entry(name, pen_kind(row.line, row.at + text.len() - name.len()), classify);
+	if let Some(kind) = row.kind {
+		e.kind = kind;
 	}
-	let month =
-		|t: &str| t.chars().next().is_some_and(char::is_alphabetic) && t.chars().count() <= 6;
-	let day = |t: &str| {
-		let t = t.trim_end_matches('.');
-		(1..=2).contains(&t.len()) && digits(t)
-	};
-	let (a, b, c) = (first, at(1)?, at(2)?);
-	if !((month(a) && day(b)) || (day(a) && month(b))) || !(clock(c) || year(c)) {
-		return None;
-	}
-	Some(if c.matches(':').count() == 2 && at(3).is_some_and(year) {
-		4
-	} else {
-		3
-	})
-}
-
-/// A long-listing line (`ls -l`, `eza -l`), or `None` when `text` isn't one.
-fn long_entry(line: &OutputLine, eza: bool, classify: bool) -> Option<Entry> {
-	let text = line.text.as_str();
-	let w = words(text);
-	let kind = mode_kind(w.first()?.1)?;
-	let (d, n) = (2..w.len()).find_map(|i| date_len(&w[i..]).map(|n| (i, n)))?;
-	let fields: Vec<&str> = w[1..d].iter().map(|w| w.1).collect();
-	let (size, names): (String, &[&str]) = if eza {
-		(fields[0].to_owned(), &fields[1..])
-	} else {
-		let k = fields.len();
-		if k < 2 || !fields[0].bytes().all(|b| b.is_ascii_digit()) {
-			return None;
-		}
-		if k >= 3 && fields[k - 2].ends_with(',') {
-			(format!("{} {}", fields[k - 2], fields[k - 1]), &fields[1..k - 2])
-		} else {
-			(fields[k - 1].to_owned(), &fields[1..k - 1])
-		}
-	};
-	let (last_at, last) = w[d + n - 1];
-	let rest = &text[last_at + last.len()..];
-	let name = rest.trim_start();
-	if name.is_empty() {
-		return None;
-	}
-	let mut e = entry(name, None, classify);
-	e.kind = kind;
-	e.meta = Some(Meta {
-		mode: w[0].1.to_owned(),
-		owner: names.first().map(|s| (*s).to_owned()),
-		group: names.get(1).map(|s| (*s).to_owned()),
-		bytes: if size.contains(',') {
-			None
-		} else {
-			bytes(&size)
-		},
-		size,
-		date: w[d..d + n]
-			.iter()
-			.map(|w| w.1)
-			.collect::<Vec<_>>()
-			.join(" "),
-	});
-	Some(e)
+	e.meta = Some(row.meta);
+	e
 }
 
 /// Bytes of a printed size: plain counts, `4.0K`, eza's `307k`, dust's `4.0Ki`,
-/// `4,0K`.
+/// `4,0K`, lsd's `300 KB`, thousands grouped (`307,200`).
 fn bytes(s: &str) -> Option<u64> {
+	let mut groups = s.split(',');
+	let grouped = groups.next().is_some_and(|g| (1..=3).contains(&g.len()))
+		&& s.contains(',')
+		&& groups.all(|g| g.len() == 3)
+		&& s.bytes().all(|b| b.is_ascii_digit() || b == b',');
+	if grouped {
+		return s.replace(',', "").parse().ok();
+	}
 	parse::size(s).or_else(|| s.parse().ok()).or_else(|| {
 		let t = s
 			.strip_suffix("iB")
 			.or_else(|| s.strip_suffix('i'))
 			.unwrap_or(s);
+		if !t.ends_with(char::is_alphabetic) {
+			return None;
+		}
 		parse::size(&t.replace(',', ".").to_ascii_uppercase())
 	})
 }
@@ -561,8 +500,9 @@ struct Glyph {
 /// Grapheme clusters of `text` that take cells (each read by its first
 /// character), grouped into shell words: a word starting with a quote
 /// (`'my notes.txt'`, `"it's"`, `$'a\tb'`) runs over spaces until its quotes
-/// close, and `\ ` escapes a space. A row whose quotes don't close is read
-/// with quotes as plain characters.
+/// close, and `\ ` escapes a space; an icon (eza and lsd `--icons`) heads the
+/// name one space after it. A row whose quotes don't close is read with
+/// quotes as plain characters.
 fn layout(text: &str) -> Vec<Glyph> {
 	let mut col = 0;
 	let mut out = Vec::with_capacity(text.len());
@@ -575,7 +515,15 @@ fn layout(text: &str) -> Vec<Glyph> {
 			col += w;
 		}
 	}
-	words_of(&out, true).unwrap_or_else(|| words_of(&out, false).unwrap_or_default())
+	let mut glyphs =
+		words_of(&out, true).unwrap_or_else(|| words_of(&out, false).unwrap_or_default());
+	for k in 2..glyphs.len() {
+		if glyphs[k - 2].start && is_pua(out[k - 2].2) && glyphs[k - 1].blank && glyphs[k].start {
+			glyphs[k - 1].blank = false;
+			glyphs[k].start = false;
+		}
+	}
+	glyphs
 }
 
 /// `chars` (`(column, byte, char)`) as glyphs, honoring shell quoting when
@@ -873,9 +821,52 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 	if sections[0].1.is_empty() && sections.len() > 1 {
 		sections.remove(0);
 	}
-	let eza = matches!(ctx.program.as_str(), "eza" | "exa");
-	let valued = if eza { "LsItX" } else { "IwT" };
-	let args = positional(a, valued);
+	// Options whose value is the next word, not a listed path.
+	let args = match ctx.program.as_str() {
+		"eza" | "exa" => positional(a, "LsItwX", &[
+			"sort",
+			"time",
+			"time-style",
+			"level",
+			"ignore-glob",
+			"width",
+			"color-scale-mode",
+		]),
+		"lsd" => positional(a, "I", &[
+			"color",
+			"icon",
+			"icon-theme",
+			"size",
+			"date",
+			"sort",
+			"group-dirs",
+			"blocks",
+			"permission",
+			"depth",
+			"ignore-glob",
+			"hyperlink",
+			"truncate-owner-after",
+			"truncate-owner-marker",
+			"config-file",
+		]),
+		_ => {
+			// BSD `-D FORMAT` (GNU's `-D` takes no value).
+			let bsd_d = long::short_value(a, 'D').is_some_and(|f| f.contains('%'));
+			positional(a, if bsd_d { "IwTD" } else { "IwT" }, &[
+				"block-size",
+				"format",
+				"hide",
+				"ignore",
+				"indicator-style",
+				"quoting-style",
+				"sort",
+				"tabsize",
+				"time",
+				"time-style",
+				"width",
+			])
+		},
+	};
 	let single = sections.len() == 1 && args.len() == 1;
 	let mut body: Vec<Node> = Vec::new();
 	let titled = sections.len() > 1;
@@ -932,7 +923,8 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 /// follow the user's `LSCOLORS`/`LS_COLORS` (bold cyan directories read as
 /// links), so a directory or link that exists there wins over the color.
 fn stat_kinds(entries: &mut [Entry], dir: &Path) {
-	for e in entries.iter_mut().filter(|e| e.meta.is_none()) {
+	let unmoded = |e: &&mut Entry| e.meta.as_ref().is_none_or(|m| m.mode.is_none());
+	for e in entries.iter_mut().filter(unmoded) {
 		let Ok(meta) = std::fs::symlink_metadata(dir.join(&e.name)) else {
 			continue;
 		};
@@ -949,33 +941,141 @@ fn stat_kinds(entries: &mut [Entry], dir: &Path) {
 /// The entries of one listing section, or `None` when a line can't be read.
 fn ls_entries(rows: &[&OutputLine], ctx: &Ctx) -> Option<Vec<Entry>> {
 	let a = &ctx.args;
-	let eza = matches!(ctx.program.as_str(), "eza" | "exa");
 	let classify = has(a, "Fp", &["classify", "indicator-style", "file-type"]);
+	if let Some(layout) = long::Layout::of(ctx) {
+		if let Some(rows) = long::rows(rows, &layout) {
+			return Some(rows.into_iter().map(|r| long_entry(r, classify)).collect());
+		}
+		if long_only(ctx) {
+			return None;
+		}
+	}
 	let rows: Vec<&OutputLine> = rows
 		.iter()
 		.copied()
-		.filter(|l| !(l.text.starts_with("total ") || l.text.starts_with("Permissions ")))
+		.filter(|l| !l.text.starts_with("total "))
 		.collect();
-	let Some(first) = rows.first() else {
+	if rows.is_empty() {
 		return Some(Vec::new());
-	};
-	if long_entry(first, eza, classify).is_some() {
-		return rows.iter().map(|l| long_entry(l, eza, classify)).collect();
 	}
-	let one = has(a, "1", &["oneline"]) || value(a, "format") == Some("single-column");
-	let cells: Vec<(&OutputLine, Range<usize>)> = if one {
-		rows.iter().map(|l| (*l, 0..l.text.len())).collect()
+	let ls = !matches!(ctx.program.as_str(), "eza" | "exa" | "lsd");
+	// GNU and BSD print inode, blocks and (GNU) context before short-listed
+	// names too.
+	let prefix = if ls {
+		[has(a, "i", &["inode"]), has(a, "s", &["size"]), has(a, "Z", &["context"])]
+			.iter()
+			.filter(|on| **on)
+			.count()
 	} else {
-		let across =
-			has(a, "x", &["across"]) || matches!(value(a, "format"), Some("across" | "horizontal"));
-		grid(&rows, across)?
+		0
 	};
+	let one = has(a, "1", &["oneline"]) || value(a, "format") == Some("single-column");
+	let across =
+		has(a, "x", &["across"]) || matches!(value(a, "format"), Some("across" | "horizontal"));
+	let cells: Vec<(&OutputLine, Range<usize>)> =
+		if ls && (has(a, "m", &[]) || value(a, "format") == Some("commas")) {
+			commas(&rows, prefix)?
+		} else if prefix > 0 {
+			prefixed(&rows, prefix, across || one)?
+		} else if one {
+			rows.iter().map(|l| (*l, 0..l.text.len())).collect()
+		} else {
+			grid(&rows, across)?
+		};
 	Some(
 		cells
 			.into_iter()
 			.map(|(l, r)| entry(&l.text[r.clone()], pen_kind(l, r.start), classify))
 			.collect(),
 	)
+}
+
+/// Shell words of `text` (quotes and escapes kept whole) as byte ranges.
+fn shell_words(text: &str) -> Vec<Range<usize>> {
+	let glyphs = layout(text);
+	glyphs
+		.iter()
+		.enumerate()
+		.filter(|(_, g)| g.start)
+		.map(|(k, g)| {
+			let end = glyphs[k..]
+				.iter()
+				.find(|x| x.blank)
+				.map_or(text.len(), |x| x.byte);
+			g.byte..end
+		})
+		.collect()
+}
+
+/// Whether `t` is what `ls -i`/`-s`/`-Z` print before a name: an inode, a
+/// block count (`4.0K` with `-h`), a security context (`?`, `u:r:t:s0`).
+fn is_prefix(t: &str) -> bool {
+	t == "?" || t.matches(':').count() >= 2 || bytes(t).is_some()
+}
+
+/// The names of `ls -m`'s comma-separated listing (wrapped over lines), each
+/// after `prefix` inode, block or context words.
+fn commas<'l>(
+	rows: &[&'l OutputLine],
+	prefix: usize,
+) -> Option<Vec<(&'l OutputLine, Range<usize>)>> {
+	let mut out = Vec::new();
+	for line in rows {
+		let mut item: Vec<Range<usize>> = Vec::new();
+		let words = shell_words(&line.text);
+		for (k, w) in words.iter().enumerate() {
+			let last = k + 1 == words.len();
+			let comma = line.text[w.clone()].ends_with(',');
+			item.push(w.start..w.end - usize::from(comma));
+			if comma || last {
+				let name = item.get(prefix..)?;
+				if !item[..prefix]
+					.iter()
+					.all(|p| is_prefix(&line.text[p.clone()]))
+				{
+					return None;
+				}
+				out.push((*line, name.first()?.start..name.last()?.end));
+				item.clear();
+			}
+		}
+	}
+	Some(out)
+}
+
+/// The names of a short listing with `prefix` inode, block or context words
+/// before each, in listing order: down the columns unless `across` (or one
+/// name a line). A name runs over spaces (BSD doesn't quote them) up to the
+/// next entry's prefix.
+fn prefixed<'l>(
+	rows: &[&'l OutputLine],
+	prefix: usize,
+	across: bool,
+) -> Option<Vec<(&'l OutputLine, Range<usize>)>> {
+	let mut table: Table = Vec::with_capacity(rows.len());
+	for line in rows {
+		let text = line.text.as_str();
+		let words = shell_words(text);
+		let mut cells = Vec::new();
+		let mut k = 0;
+		while k < words.len() {
+			let lead = words.get(k..k + prefix)?;
+			if !lead.iter().all(|w| is_prefix(&text[w.clone()])) {
+				return None;
+			}
+			k += prefix;
+			let start = words.get(k)?.start;
+			let mut end = words[k].end;
+			k += 1;
+			while k < words.len() && !is_prefix(&text[words[k].clone()]) {
+				end = words[k].end;
+				k += 1;
+			}
+			cells.push(Some(start..end));
+		}
+		table.push(cells);
+	}
+	Some(in_order(rows, &table, across))
 }
 
 /// Short listing: a wrapping row of icon + name chips.
@@ -997,9 +1097,9 @@ fn chips(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>) -> Node {
 const MONTHS: [&str; 12] =
 	["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// The local time a listing date ([`date_len`]'s forms) names. A date without
-/// a year (`Sep 30 00:53`, the last six months) is in `now`'s year unless that
-/// is more than a day ahead, then in the year before.
+/// The local time a listing date ([`long::date_len`]'s forms) names. A date
+/// without a year (`Sep 30 00:53`, `09-30 00:53`, the last six months) is in
+/// `now`'s year unless that is more than a day ahead, then in the year before.
 fn listing_time(date: &str, now: DateTime) -> Option<DateTime> {
 	let clock = |t: &str| -> Option<(i8, i8, i8)> {
 		let mut p = t.split(':');
@@ -1010,7 +1110,14 @@ fn listing_time(date: &str, now: DateTime) -> Option<DateTime> {
 			.map_or(Some(0), |s| s.split('.').next()?.parse().ok())?;
 		Some((h, m, s))
 	};
-	let w: Vec<&str> = date.split_whitespace().collect();
+	let mut w: Vec<&str> = date.split_whitespace().collect();
+	// lsd's `Thu Oct 29 00:18:41 2026`
+	if long::WEEKDAYS
+		.iter()
+		.any(|d| w.first().is_some_and(|f| f.eq_ignore_ascii_case(d)))
+	{
+		w.remove(0);
+	}
 	let first = *w.first()?;
 	if first.len() == 10 && first.as_bytes()[4] == b'-' {
 		let mut ymd = first.split('-').map(str::parse::<i16>);
@@ -1023,14 +1130,16 @@ fn listing_time(date: &str, now: DateTime) -> Option<DateTime> {
 			.iter()
 			.position(|m| t.get(..3).is_some_and(|p| p.eq_ignore_ascii_case(m)))
 	};
-	let (mon, day) = match (month(first), month(w.get(1)?)) {
-		(Some(m), _) => (m, w[1]),
-		(None, Some(m)) => (m, first),
+	let (mon, day, rest) = match (first.split_once('-'), month(first), month(w.get(1)?)) {
+		// `iso`'s `09-30 00:53`
+		(Some((m, d)), ..) => (m.parse::<usize>().ok()?.checked_sub(1)?, d, &w[1..]),
+		(None, Some(m), _) => (m, w[1], &w[2..]),
+		(None, None, Some(m)) => (m, first, &w[2..]),
 		_ => return None,
 	};
 	let mon = i8::try_from(mon + 1).ok()?;
 	let day: i8 = day.trim_end_matches('.').parse().ok()?;
-	let ((h, mi, s), year) = match w[2..] {
+	let ((h, mi, s), year) = match rest {
 		[c] if c.contains(':') => (clock(c)?, None),
 		[y] => ((0, 0, 0), Some(y.parse::<i16>().ok()?)),
 		[c, y] => (clock(c)?, Some(y.parse::<i16>().ok()?)),
@@ -1071,7 +1180,8 @@ fn modified(date: &str, now: DateTime) -> String {
 }
 
 /// Long listing: name (icon, link target), size with a meter relative to the
-/// largest file, when it changed relative to `now`, mode and owner.
+/// largest file, git status, when it changed relative to `now`, mode and
+/// owner; each column only when some entry has it.
 fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: DateTime) -> Node {
 	let max = entries
 		.iter()
@@ -1079,14 +1189,30 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 		.filter_map(|e| e.meta.as_ref()?.bytes)
 		.max()
 		.unwrap_or(0);
-	let cols = vec![
-		Col { grow: 1.0, priority: 5, ..Col::new("name", "Name") },
-		Col { align: Align::End, priority: 4, ..Col::new("size", "Size") },
-		Col { priority: 1, ..Col::new("bar", "") },
-		Col { priority: 3, ..Col::new("modified", "Modified") },
-		Col { priority: 0, ..Col::new("mode", "Mode") },
-		Col { priority: -1, ..Col::new("owner", "Owner") },
-	];
+	let any = |f: fn(&long::Meta) -> bool| entries.iter().filter_map(|e| e.meta.as_ref()).any(f);
+	let sized = any(|m| m.size.is_some());
+	let git = any(|m| m.git.is_some() || m.repo.is_some());
+	let dated = any(|m| m.date.is_some());
+	let moded = any(|m| m.mode.is_some());
+	let owned = any(|m| m.owner.is_some() || m.group.is_some());
+	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("name", "Name") }];
+	if sized {
+		cols.push(Col { align: Align::End, priority: 4, ..Col::new("size", "Size") });
+		cols.push(Col { priority: 1, ..Col::new("bar", "") });
+	}
+	if git {
+		cols.push(Col { priority: 2, ..Col::new("git", "Git") });
+	}
+	if dated {
+		cols.push(Col { priority: 3, ..Col::new("modified", "Modified") });
+	}
+	if moded {
+		cols.push(Col { priority: 0, ..Col::new("mode", "Mode") });
+	}
+	if owned {
+		cols.push(Col { priority: -1, ..Col::new("owner", "Owner") });
+	}
+	let width = cols.len();
 	let rows = entries
 		.iter()
 		.map(|e| {
@@ -1099,30 +1225,82 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 				name.push(span(" → ", "muted"));
 				name.push(build::path(join(dir, t), cwd));
 			}
+			let mut row = vec![Cell::from(name)];
 			let Some(m) = &e.meta else {
-				let mut row = vec![Cell::from(name)];
-				row.resize(6, Cell::from(Vec::new()));
+				row.resize(width, Cell::from(Vec::new()));
 				return row;
 			};
-			let fill = match m.bytes {
-				Some(b) if max > 0 && e.kind != Kind::Dir => {
-					build::meter_cell(b as f64 / max as f64, None)
-				},
-				_ => Vec::new().into(),
-			};
-			let mut owner: Vec<Span> = m.owner.iter().map(|o| span(o.as_str(), "")).collect();
-			owner.extend(m.group.iter().map(|g| span(format!(" {g}"), "muted")));
-			vec![
-				name.into(),
-				vec![span(m.size.as_str(), "num")].into(),
-				fill,
-				vec![span(modified(&m.date, now), "muted")].into(),
-				vec![span(m.mode.as_str(), "mono muted")].into(),
-				owner.into(),
-			]
+			if sized {
+				row.push(
+					m.size
+						.iter()
+						.map(|s| span(s.as_str(), "num"))
+						.collect::<Vec<_>>()
+						.into(),
+				);
+				row.push(match m.bytes {
+					Some(b) if max > 0 && e.kind != Kind::Dir => {
+						build::meter_cell(b as f64 / max as f64, None)
+					},
+					_ => Vec::new().into(),
+				});
+			}
+			if git {
+				row.push(git_spans(m).into());
+			}
+			if dated {
+				let date = m.date.iter().map(|d| span(modified(d, now), "muted"));
+				row.push(date.collect::<Vec<_>>().into());
+			}
+			if moded {
+				row.push(
+					m.mode
+						.iter()
+						.map(|d| span(d.as_str(), "mono muted"))
+						.collect::<Vec<_>>()
+						.into(),
+				);
+			}
+			if owned {
+				let mut owner: Vec<Span> = m.owner.iter().map(|o| span(o.as_str(), "")).collect();
+				owner.extend(m.group.iter().map(|g| span(format!(" {g}"), "muted")));
+				row.push(owner.into());
+			}
+			row
 		})
 		.collect::<Vec<Vec<Cell>>>();
 	build::table(cols, rows)
+}
+
+/// A long-listing row's git columns: status letters toned as `git status`
+/// tones them (new green, modified yellow, deleted red), then a repository's
+/// branch toned by its state (`+` dirty, `|` clean).
+fn git_spans(m: &long::Meta) -> Vec<Span> {
+	let tone = |c: char| match c {
+		'N' | 'A' | '?' => "mono success",
+		'M' | 'R' | 'T' => "mono warning",
+		'D' | 'U' | '!' => "mono error",
+		_ => "mono muted",
+	};
+	let mut out: Vec<Span> = m
+		.git
+		.iter()
+		.flat_map(|g| g.chars())
+		.map(|c| span(c.to_string(), tone(c)))
+		.collect();
+	if let Some(repo) = &m.repo {
+		let (state, branch) = repo.split_once(' ').unwrap_or(("", repo));
+		if !out.is_empty() {
+			out.push(span(" ", ""));
+		}
+		let style = match state {
+			"+" | "!" => "warning",
+			"|" => "success",
+			_ => "muted",
+		};
+		out.push(span(branch, style));
+	}
+	out
 }
 
 /// One line of a `tree` drawing.
@@ -1172,17 +1350,33 @@ fn tree_summary(text: &str) -> Option<Vec<&str>> {
 }
 
 /// `tree`/`eza -T`/`lsd --tree`: a disclosure tree (open to depth 2) with icons
-/// and the directory/file counts.
+/// and the directory/file counts; long trees (`eza -lT`) add git status.
 fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let classify = has(&ctx.args, "F", &["classify"]);
+	// Each line from where its guides start, with a long tree's columns.
+	let drawn: Vec<(&OutputLine, Range<usize>, Option<long::Row<'_>>)> = match long::Layout::of(ctx)
+	{
+		Some(layout) => {
+			let rows: Vec<&OutputLine> = lines.iter().filter(|l| !l.text.trim().is_empty()).collect();
+			let rows = long::rows(&rows, &layout)?;
+			rows
+				.into_iter()
+				.map(|r| (r.line, r.at..r.end, Some(r)))
+				.collect()
+		},
+		None => lines.iter().map(|l| (l, 0..l.text.len(), None)).collect(),
+	};
 	let mut flat: Vec<Flat> = Vec::new();
 	let mut summary = None;
-	for line in lines {
-		let t = line.text.as_str();
+	for (line, range, row) in drawn {
+		let from = range.start;
+		let t = &line.text[range];
 		if t.trim().is_empty() {
 			continue;
 		}
-		if let Some(s) = tree_summary(t) {
+		if row.is_none()
+			&& let Some(s) = tree_summary(t)
+		{
 			summary = Some(s);
 			continue;
 		}
@@ -1195,7 +1389,11 @@ fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 			Some((_, name)) if !name.trim().is_empty() => name.trim_start(),
 			_ => raw,
 		};
-		let mut e = entry(&raw.replace("\\ ", " "), pen_kind(line, at), classify);
+		let mut e = entry(&raw.replace("\\ ", " "), pen_kind(line, from + at), classify);
+		if let Some(row) = row {
+			e.kind = row.kind.unwrap_or(e.kind);
+			e.meta = Some(row.meta);
+		}
 		if depth == 0 && e.name == "." {
 			e.kind = Kind::Dir;
 		}
@@ -1269,6 +1467,12 @@ fn nest(
 		if let Some(t) = &f.entry.target {
 			label.push(span(" → ", "muted"));
 			label.push(span(t.as_str(), "path"));
+		}
+		if let Some(m) = &f.entry.meta
+			&& (m.git.is_some() || m.repo.is_some())
+		{
+			label.push(span("  ", ""));
+			label.extend(git_spans(m));
 		}
 		out.push(TreeNode {
 			label,
@@ -2227,6 +2431,160 @@ mod tests {
 		assert!(names.iter().any(|n| n.ends_with("readme-link → README.md")));
 	}
 
+	/// The name of each table row, chip and tree node (its first path span),
+	/// with the row or label it heads.
+	fn listed(node: &Node) -> Vec<(String, Value)> {
+		fn named(spans: &Value) -> Option<String> {
+			let path = spans
+				.as_array()?
+				.iter()
+				.find(|s| s["s"].as_str().is_some_and(|s| s.starts_with("path")))?;
+			path["t"].as_str().map(str::to_owned)
+		}
+		fn walk(nodes: &Value, out: &mut Vec<(String, Value)>) {
+			for n in nodes.as_array().into_iter().flatten() {
+				out.extend(named(&n["label"]).map(|name| (name, n["label"].clone())));
+				walk(&n["children"], out);
+			}
+		}
+		let mut out = Vec::new();
+		for table in find(node, "table") {
+			for row in table["p"]["rows"].as_array().into_iter().flatten() {
+				out.extend(named(&row["cells"]["name"]).map(|name| (name, row["cells"].clone())));
+			}
+		}
+		for tree in find(node, "tree") {
+			walk(&tree["p"]["nodes"], &mut out);
+		}
+		for text in find(node, "text") {
+			out.extend(named(&text["p"]["spans"]).map(|name| (name, text.clone())));
+		}
+		out
+	}
+
+	/// Every case `listings.sh` captured in `listings.txt` (`$ TAGS COMMAND`
+	/// and what it printed): recognized, every entry listed once, and, in long
+	/// listings, kinds from the mode (unless `nomode`), sizes (unless
+	/// `nosize`), dates (unless `nodate`) and git status (with `git`) read.
+	/// TAGS also name the entries: `base` (the directory), `all` (with dot
+	/// files), `dots` (with `.` and `..`), `dirs`, `pair` (two listed
+	/// directories), `rec` and `tree` (with the subdirectories' entries).
+	#[test]
+	fn listing_corpus() {
+		const BASE: [&str; 11] = [
+			"app.log",
+			"big.bin",
+			"docs",
+			"my notes.txt",
+			"new.txt",
+			"readme-link",
+			"README.md",
+			"run.sh",
+			"src",
+			"staged.txt",
+			"sub",
+		];
+		let corpus = include_str!("../tests/fixtures/files/listings.txt");
+		let mut cases: Vec<(&str, String)> = Vec::new();
+		for l in corpus.lines() {
+			match (l.strip_prefix("$ "), cases.last_mut()) {
+				(Some(head), _) => cases.push((head, String::new())),
+				(None, Some((_, out))) => {
+					out.push_str(l);
+					out.push('\n');
+				},
+				(None, None) => panic!("output before the first case"),
+			}
+		}
+		assert!(cases.len() > 100, "{} cases", cases.len());
+		let check = |tags: &[&str], line: &str, output: &str| -> Result<(), String> {
+			let on = |t: &str| tags.contains(&t);
+			let lens = lens(line).ok_or("not recognized")?;
+			let want_id = if on("tree") { "files.tree" } else { "files.ls" };
+			if lens.id() != want_id {
+				return Err(format!("lens {}", lens.id()));
+			}
+			let node = view(lens, output, 0).ok_or("no view")?;
+			let rows = listed(&node);
+			let mut names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
+			names.sort_unstable();
+			let mut want: Vec<&str> = match () {
+				() if on("dirs") => vec!["docs", "src", "sub"],
+				() if on("pair") => vec!["docs", "src"],
+				() if on("tree") => [&BASE[..], &[".", "main.rs", "deep"]].concat(),
+				() if on("rec") => [&BASE[..], &["main.rs", "deep"]].concat(),
+				() if on("all") => [&BASE[..], &[".git", ".gitignore"]].concat(),
+				() if on("dots") => [&BASE[..], &[".git", ".gitignore", ".", ".."]].concat(),
+				() => BASE.to_vec(),
+			};
+			want.sort_unstable();
+			if names != want {
+				return Err(format!("names {names:?}"));
+			}
+			let row = |name: &str| {
+				let found = rows.iter().find(|(n, _)| n == name).map(|r| r.1.clone());
+				found.ok_or_else(|| format!("no {name} row"))
+			};
+			let text = |v: &Value| plain(v);
+			if on("git") {
+				let (readme, staged) = if on("tree") {
+					(text(&row("README.md")?), text(&row("staged.txt")?))
+				} else {
+					(text(&row("README.md")?["git"]), text(&row("staged.txt")?["git"]))
+				};
+				let read = if line.contains("git-repos") {
+					!readme.is_empty()
+				} else {
+					readme.contains('M') && staged.contains('N')
+				};
+				if !read {
+					return Err(format!("git column {readme:?} {staged:?}"));
+				}
+			}
+			if find(&node, "table").is_empty() {
+				return Ok(());
+			}
+			let cell = |name: &str, col: &str| row(name).map(|r| r[col].clone());
+			if !on("nomode") {
+				let docs = cell("docs", "name")?;
+				let dir = docs
+					.as_array()
+					.into_iter()
+					.flatten()
+					.any(|s| s["s"] == "path strong");
+				if !dir {
+					return Err("docs isn't a directory".into());
+				}
+			}
+			if names.contains(&"run.sh") && !on("nomode") {
+				let exec = cell("run.sh", "name")?[0]["t"] == "\u{f120}";
+				let link = cell("readme-link", "name")?[0]["t"] == "\u{f0c1}";
+				if !(exec && link) {
+					return Err(format!("kinds: exec {exec}, link {link}"));
+				}
+			}
+			let fullest = json!({ "meter": { "value": 1.0 } });
+			if names.contains(&"big.bin") && !on("nosize") && cell("big.bin", "bar")? != fullest {
+				return Err(format!("size {:?}", text(&cell("big.bin", "size")?)));
+			}
+			if !on("nodate") && text(&cell("docs", "modified")?) != "Jan 2024" {
+				return Err(format!("date {:?}", text(&cell("docs", "modified")?)));
+			}
+			Ok(())
+		};
+		let failures: Vec<String> = cases
+			.iter()
+			.filter_map(|(head, output)| {
+				let (tags, line) = head.split_once(' ').expect("tags and command");
+				let tags: Vec<&str> = tags.split(',').collect();
+				check(&tags, line, output)
+					.err()
+					.map(|e| format!("{line}: {e}"))
+			})
+			.collect();
+		assert!(failures.is_empty(), "{} failing:\n{}", failures.len(), failures.join("\n"));
+	}
+
 	#[test]
 	fn human_sizes_and_eza_long_layout_parse() {
 		let node = run("ls -lah", include_str!("../tests/fixtures/files/ls_lah.txt")).expect("view");
@@ -2275,10 +2633,10 @@ mod tests {
 	#[test]
 	fn format_changing_flags_decline() {
 		for line in [
-			"ls -m",
-			"ls --format=commas",
-			"ls -i",
-			"lsd -l",
+			"ls --zero",
+			"gls -l --format=commas --zero",
+			"eza --code",
+			"lsd -l --blocks name,size",
 			"find . -print0",
 			"find . -name x -exec rm {} \\;",
 			"fd -0 x",
