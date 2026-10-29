@@ -351,9 +351,12 @@ jobs:
    windows-installer:
       name: Windows installers
       needs: [version, build]
-      runs-on: vmon-small
+      # stencil-ci carries the amake/innosetup image and the checkout.
+      runs-on: vmon-large/from=stencil-ci
       steps:
          - uses: actions/checkout@v4
+           with:
+              clean: false
 
          # The installer's icon.
          - name: Fetch LFS assets
