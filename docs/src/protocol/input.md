@@ -70,6 +70,14 @@ editable field can still be `sendable:false` while the program starts. Send a
 frame setting `sendable:true` when ready, even if nothing else changed; Tern
 holds its prompts until then.
 
+**Replying.** While your focused `editor` sits in `dock` (a chat's composer),
+the context menu over a selection in the pane offers Reply with Selection. It
+pastes the selected text as a Markdown quote (`> ` before each line, `>` alone
+on a blank one, then a blank line) the way any paste reaches you: bracketed,
+or as a paste event with mode 5522. Nothing is sent; the quote is your draft
+to edit and undo, and the pane takes the keys so the user can type the reply
+under it.
+
 ## Typeahead
 
 A program that cannot read input yet (it is still starting, its event loop

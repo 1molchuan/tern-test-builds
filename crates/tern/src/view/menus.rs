@@ -279,7 +279,8 @@ fn item(command: Command) -> MenuItem<Tern> {
 
 /// The pane menu: spelling guesses for a misspelled word under the press (in a
 /// program's composer), the link under it, copy (a rendered table as TSV with
-/// its HTML, a formula's TeX) and paste.
+/// its HTML, a formula's TeX), a reply quoting the selection into a program's
+/// docked composer ([`super::composer::reply_quote`]) and paste.
 ///
 /// Also splits, zoom, moving and parking the pane, find, clear, restart and
 /// close. It acts on pane `id`, which the press focused.
@@ -364,6 +365,15 @@ fn open_pane_menu(
 	}
 	if selected {
 		items.push(item(Command::Copy));
+	}
+	// A program's docked composer (omp's, an ACP chat's) takes the selection
+	// as a quote to reply under.
+	if selected && let Some(quoted) = super::composer::reply_quote(app, id) {
+		items.push(
+			MenuItem::new("Reply with Selection")
+				.lead(Icon::TextQuote)
+				.on_click(move |app: &mut Tern| super::composer::reply(app, id, &quoted)),
+		);
 	}
 	if let Some(block) = block {
 		if !selected {

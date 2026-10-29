@@ -153,6 +153,50 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 	Some(value)
 }
 
+/// The text selected in pane `id`: its terminal's cell selection, else the
+/// window's document selection when it starts inside the pane (a surface's
+/// transcript, a chat, block UI), as copying takes it. `None` when nothing
+/// there is selected; a file block's selections are in its [`read`].
+pub fn selection(app: &Tern, id: u64) -> Option<String> {
+	let pane = app.session.pane(id)?;
+	let cells = pane
+		.term
+		.as_ref()
+		.or(pane.ended.as_ref())
+		.and_then(|term| term.screen().selection_text())
+		.filter(|text| !text.is_empty());
+	if cells.is_some() {
+		return cells;
+	}
+	let anchor = app.ui.input.selection?.anchor.node;
+	let root = app.stage.pane_root(id)?;
+	(anchor == root || app.ui.ancestors(anchor).any(|a| a == root))
+		.then(|| stencil_ui::input::selection_text(&app.ui))
+		.filter(|text| !text.is_empty())
+}
+
+/// The pane holding the user's selection ([`selection`]) and its text: the
+/// focused pane's first, then the first other pane's with one.
+pub fn selected(app: &Tern) -> Option<(u64, String)> {
+	let focused = app.session.focus_id();
+	focused
+		.into_iter()
+		.chain(app.session.panes.iter().map(|p| p.id).filter(|&id| Some(id) != focused))
+		.find_map(|id| selection(app, id).map(|text| (id, text)))
+}
+
+/// The selection read plugins and Carly get (`cx.session:selection`): the
+/// pane, its [`kind`] and the text, clipped to `chars` characters.
+pub fn selection_value(app: &Tern, id: u64, text: &str, chars: usize) -> Option<Value> {
+	let pane = app.session.pane(id)?;
+	let shown = prefix(text, chars);
+	let mut value = json!({ "pane": id, "kind": kind(pane), "text": shown });
+	if shown.len() < text.len() {
+		value["chars_clipped"] = true.into();
+	}
+	Some(value)
+}
+
 fn surface_text(doc: &Document, chars: usize) -> String {
 	fn append(out: &mut String, text: &str, left: &mut usize) {
 		for c in text.chars().take(*left) {

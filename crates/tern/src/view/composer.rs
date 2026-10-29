@@ -267,6 +267,71 @@ pub fn send_kept(app: &mut Tern, id: u64) {
 	}
 }
 
+/// Pane `id`'s selected transcript text ([`super::read::selection`]) quoted
+/// for a reply ([`quote`]), when its program has a docked composer (its
+/// focused editor sits in the dock, [`stencil_termview::Grid::set_caret`])
+/// and the selection lies outside the dock; `None` otherwise.
+pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
+	let term = app.session.pane(id)?.term.as_ref()?;
+	let dock = app.stage.grid(id)?.dock();
+	let caret = app.stage.surfaces(id)?.live(term)?.caret(&app.ui)?;
+	if !app.ui.ancestors(caret).any(|a| a == dock) {
+		return None;
+	}
+	// Text selected in the dock is the composer's own or its chips'.
+	let in_dock = app
+		.ui
+		.input
+		.selection
+		.is_some_and(|s| app.ui.ancestors(s.anchor.node).any(|a| a == dock));
+	if in_dock {
+		return None;
+	}
+	Some(quote(&super::read::selection(app, id)?)).filter(|q| !q.is_empty())
+}
+
+/// The pane menu's Reply with Selection: pastes `quoted` ([`reply_quote`])
+/// into pane `id`'s composer, where the program keeps it as its draft (with
+/// its own undo) without sending it, and gives the pane's grid the keys.
+pub fn reply(app: &mut Tern, id: u64, quoted: &str) {
+	if app.session.focus_id() != Some(id) {
+		app.session.focus(id);
+	}
+	app.paste_into(id, quoted, Vec::new());
+	let Tern { ui, stage, .. } = app;
+	if let Some(grid) = stage.grid_mut(id) {
+		grid.focus(ui);
+	}
+	app.render();
+}
+
+/// `text` as a Markdown quote to reply under: `> ` before each line, `>`
+/// alone for a blank one, then a blank line; trailing spaces and the blank
+/// lines around the text dropped. Empty for blank text.
+fn quote(text: &str) -> String {
+	let mut out = String::with_capacity(text.len() + text.len() / 8 + 4);
+	let mut blanks = 0;
+	for line in text.lines().map(str::trim_end) {
+		if line.is_empty() {
+			blanks += 1;
+			continue;
+		}
+		if !out.is_empty() {
+			for _ in 0..blanks {
+				out.push_str(">\n");
+			}
+		}
+		blanks = 0;
+		out.push_str("> ");
+		out.push_str(line);
+		out.push('\n');
+	}
+	if !out.is_empty() {
+		out.push('\n');
+	}
+	out
+}
+
 /// Applies `op` to the focused composer: sends its `edit` event, fills
 /// the clipboard, redraws.
 fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
@@ -299,6 +364,18 @@ mod tests {
 
 	const fn mods(shift: bool, alt: bool, meta: bool) -> Modifiers {
 		Modifiers { shift, ctrl: false, alt, meta, right_alt: false }
+	}
+
+	#[test]
+	fn a_reply_quotes_every_line_and_leaves_a_blank_line_to_type_on() {
+		assert_eq!(
+			quote("First line  \r\n\n    indented code\nlast"),
+			"> First line\n>\n>     indented code\n> last\n\n"
+		);
+		// The blank lines around a selection are not part of the quote.
+		assert_eq!(quote("\n \n- item\n\n\n"), "> - item\n\n");
+		assert_eq!(quote("> already quoted"), "> > already quoted\n\n");
+		assert_eq!(quote(" \n\t\n"), "", "nothing to reply to");
 	}
 
 	#[test]

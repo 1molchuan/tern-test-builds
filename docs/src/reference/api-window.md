@@ -1146,6 +1146,7 @@ declare extern type SessionCx with
 	function tab_of(self, pane: number): number?
 	function pane(self, pane: number | string): PaneInfo?
 	function read(self, pane: number | string, opts: ReadOpts?): (BlockRead | string)?
+	function selection(self, pane: (number | string)?, opts: { max_chars: number? }?): BlockSelection?
 	function surface(self, pane: number | string, opts: SurfaceOpts?): (SurfaceTree | string)?
 	function view(self, pane: number | string, opts: SurfaceOpts?): (ViewNode | string)?
 	function event(self, pane: number | string, ev: { [string]: any }): ()
@@ -1228,6 +1229,24 @@ omission markers. Per-kind fields that are unavailable on this build are absent.
 SQL NULL cells and uncached whole-row slots are `tern.json.null`; a loaded row is
 always a table, even if all its cells are NULL. Empty arrays stay array-tagged.
 
+
+`selection(pane?, {max_chars?})` returns the text the user has selected in a
+block as `{pane, kind, text, chars_clipped?}`, or `nil` when nothing there is
+selected. The text is what copying takes: a terminal's selected cells, else
+the window's selection when it starts inside the block (a TSP surface such as
+omp's transcript, Carly, block UI), with Markdown list markers and paragraph
+breaks kept. `kind` is the block's `read` kind. Without `pane` it reads the
+focused pane, then the first other pane holding a selection. `max_chars`
+defaults to 8000 (maximum 64000); `chars_clipped = true` marks a cut. File
+blocks report their selections as `read` ranges instead. It never focuses or
+scrolls anything.
+
+```lua
+local sel = cx.session:selection()
+if sel then
+	return ("%s %d:\n> %s"):format(sel.kind, sel.pane, (sel.text:gsub("\n", "\n> ")))
+end
+```
 
 `surface` returns `{surface = {id, title?, role?, mode}, main?, dock?, layer?, more?}`.
 It chooses the live surface, else the newest retained inline one. Whole omitted

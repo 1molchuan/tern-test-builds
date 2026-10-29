@@ -446,6 +446,13 @@ export type SurfaceTree = {
 	more: number?,
 }
 
+--- The user's selected text in a block, as copying takes it: a terminal's cells, else
+--- the window selection inside the block (a surface's transcript, a chat, block UI).
+--- kind is the block's BlockRead kind; chars_clipped marks text cut at max_chars.
+export type BlockSelection = {
+	pane: number, kind: string, text: string, chars_clipped: boolean?,
+}
+
 --- Tern's exposed block UI subtree, without ids, bounds or actions.
 export type ViewNode = {
 	role: string, name: string?, value: (string | number)?, states: { string }?,
@@ -1558,6 +1565,9 @@ declare extern type SessionCx with
 	function pane(self, pane: number | string): PaneInfo?
 	--- What a pane shows, by kind; surfaces included. No focus or browser eval.
 	function read(self, pane: number | string, opts: ReadOpts?): (BlockRead | string)?
+	--- The selected text in pane (nil: the focused pane's, else any block's); nil when none.
+	--- max_chars defaults to 8000, maximum 64000. File selections are in read's selection.
+	function selection(self, pane: (number | string)?, opts: { max_chars: number? }?): BlockSelection?
 	--- A capped TSP tree for the live surface or newest retained surface.
 	function surface(self, pane: number | string, opts: SurfaceOpts?): (SurfaceTree | string)?
 	--- Tern's block UI accessibility subtree; nil when hidden or not mounted.

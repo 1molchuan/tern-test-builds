@@ -36,6 +36,31 @@ versions (`src/changelog.rs`).
 - Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
 - Tabs and the task manager show icons for many more programs, such as Emacs, tmux, Gemini CLI, Copilot, opencode, kubectl, Terraform, Nix, brew and apt, Lua, PHP, Elixir, Haskell, Swift and Zig
 
+#### omp & agent chats
+
+- **Agent notifications**: while Tern is in the background, an agent waiting for you posts a system notification that takes you to its pane; Settings › Agents › Notifications can also post one when a turn finishes
+- **Reply with Selection**: right-click selected text in an omp or ACP chat to quote it into the composer, ready for your reply
+- Settings › Programs › Keep composer open keeps omp's composer open when its pane loses focus instead of folding it to one row
+
+#### Plugins
+
+- **Program icons**: choose the icon a program's tabs show in Settings › Appearance › Program icons or with `tern.chrome.program_icon` (say, the OpenAI mark for Codex), and style a program's tab icons by their `data-program` attribute
+- **Blocks over a pane**: `how = "over"` opens a block in a pane's place, and the pane comes back to the same spot when the block closes
+- `tern.files.button` adds buttons to the Files pane's header; a click runs the plugin with the folder shown and the selected files
+- `cx.canvas:open` and `cx:new_block` take `target`, `dir` and `ratio`, so a sidebar opens straight at its saved width
+- `cx.layout:float` takes a `size`, and the `float_moved` event says where a dragged float landed
+- `cx.session:selection()` reads the text selected in a block
+- `session_ended` event when a session closes
+- Plugin stylesheets accept the `ch` unit (half the font size)
+
+#### macOS
+
+- Browser blocks: when a page's security key or passkey sign-in is refused, a note under the toolbar offers to open the page in your default browser
+
+#### Windows
+
+- **Browser automation on Windows**: `tern browser`, agents' browser tools and plugins' `cx.browser` drive browser blocks (open, read, click and type into pages, capture them, handle dialogs, downloads and cookies) as on macOS and Linux
+
 #### iOS & Android
 
 - **Extra keys on Android**: while you type in a terminal, two rows over the keyboard, as in Termux, add ESC, TAB, CTRL, ALT, arrows, HOME, END, PGUP, PGDN and / - | ~; tap CTRL or ALT, then any key (CTRL, then C interrupts). A hardware keyboard's Ctrl and Alt reach terminals too, with the PC shortcuts (Ctrl+Shift+T for a new tab)
