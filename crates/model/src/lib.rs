@@ -22,6 +22,9 @@
 //! &Files::default())?; let built = build(&mesh, &Textures::default());
 //! stage.show(ui, Some(built), mesh.viewpoint);
 //! ```
+// Proving `ModelCache` `Send + Sync` for render node state walks wgpu-core's
+// whole type graph (as gfx's `Gpu::open`).
+#![recursion_limit = "256"]
 
 mod build;
 mod fence;

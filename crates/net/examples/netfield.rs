@@ -1266,7 +1266,8 @@ async fn measure_outage(args: Outage) -> Result<ExitCode, Error> {
 	})
 }
 
-/// Runs an HTTP CONNECT proxy on `listen` (until `duration`, when given).
+/// Runs an HTTP CONNECT proxy on `listen` (until `duration`, when given);
+/// plain-HTTP requests in absolute form are forwarded.
 async fn run_proxy(args: ProxyArgs) -> Result<ExitCode, Error> {
 	let listener = TcpListener::bind(args.listen)
 		.await
@@ -1314,6 +1315,12 @@ async fn proxied(mut client: TcpStream, from: SocketAddr, inspect: bool) -> Resu
 	let mut words = line.split_whitespace();
 	let target = match (words.next(), words.next()) {
 		(Some(method), Some(target)) if method.eq_ignore_ascii_case("CONNECT") => target,
+		// A plain-HTTP request in absolute form (iroh's captive-portal
+		// check, `GET http://<relay>/generate_204`): forwarded, as real
+		// proxies (inspecting ones too) forward it.
+		(Some(_), Some(target)) if target.starts_with("http://") => {
+			return forward_plain(client, from, &head, early).await;
+		},
 		_ => {
 			let refusal = b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n";
 			let _ = client.write_all(refusal).await;
@@ -1343,6 +1350,68 @@ async fn proxied(mut client: TcpStream, from: SocketAddr, inspect: bool) -> Resu
 	};
 	client
 		.write_all(ESTABLISHED)
+		.await
+		.map_err(ProxyError::Io)?;
+	upstream.write_all(&early).await.map_err(ProxyError::Io)?;
+	let (up, down) = tokio::io::copy_bidirectional(&mut client, &mut upstream)
+		.await
+		.map_err(ProxyError::Io)?;
+	println!("INFO proxy.closed from={from} target={target} up={up} down={down}");
+	Ok(())
+}
+
+/// Forwards a plain-HTTP request whose `head` names an absolute
+/// `http://` URL: the request line rewritten to the origin form, the
+/// `Proxy-*` headers dropped, then bytes both ways until either side
+/// closes.
+async fn forward_plain(
+	mut client: TcpStream,
+	from: SocketAddr,
+	head: &str,
+	early: Vec<u8>,
+) -> Result<(), ProxyError> {
+	let mut lines = head.split("\r\n");
+	let line = lines.next().unwrap_or_default();
+	let mut words = line.split_whitespace();
+	let (Some(method), Some(url), Some(version)) = (words.next(), words.next(), words.next()) else {
+		return Err(ProxyError::Request(format!("malformed request line: {line}")));
+	};
+	let rest = url.strip_prefix("http://").unwrap_or(url);
+	let (authority, path) = rest.find('/').map_or((rest, "/"), |at| rest.split_at(at));
+	let target = if authority
+		.rsplit_once(':')
+		.is_some_and(|(_, port)| port.parse::<u16>().is_ok())
+		&& !authority.ends_with(']')
+	{
+		authority.to_owned()
+	} else {
+		format!("{authority}:80")
+	};
+	println!("INFO proxy.forward from={from} method={method} url={url}");
+	let mut upstream = match tokio::time::timeout(PROXY_WAIT, TcpStream::connect(&target)).await {
+		Ok(Ok(upstream)) => upstream,
+		Ok(Err(error)) => {
+			let refusal = b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n";
+			let _ = client.write_all(refusal).await;
+			return Err(ProxyError::Upstream { target, error });
+		},
+		Err(_) => {
+			let refusal = b"HTTP/1.1 504 Gateway Timeout\r\nContent-Length: 0\r\n\r\n";
+			let _ = client.write_all(refusal).await;
+			return Err(ProxyError::UpstreamTimeout(target));
+		},
+	};
+	let mut request = format!("{method} {path} {version}\r\n");
+	for header in lines.filter(|header| !header.is_empty()) {
+		let name = header.split(':').next().unwrap_or_default();
+		if !name.trim().to_ascii_lowercase().starts_with("proxy-") {
+			request.push_str(header);
+			request.push_str("\r\n");
+		}
+	}
+	request.push_str("\r\n");
+	upstream
+		.write_all(request.as_bytes())
 		.await
 		.map_err(ProxyError::Io)?;
 	upstream.write_all(&early).await.map_err(ProxyError::Io)?;

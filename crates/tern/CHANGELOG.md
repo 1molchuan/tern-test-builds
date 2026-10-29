@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Added diagnostic relay TLS checking through proxies for network field testing
+- Added absolute-URL forwarding support to the network field testing proxy
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in
 - **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
 - **Parquet and CSV files as tables**: open a `.parquet`, `.csv` or `.tsv` file like a database (a CSV file's separator, header and column types found for you) to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows; the Table / Text switch in a CSV file's toolbar shows its raw text in its place and back, as an SVG's Image / Source switch does. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL

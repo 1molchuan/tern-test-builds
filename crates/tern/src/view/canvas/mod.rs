@@ -54,7 +54,7 @@ use stencil_kit::{MenuItem, Theme, ToastLevel};
 use stencil_system::{DialogId, DialogResult, FileFilter, OpenDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
-use stencil_window::{Accelerator, Action, Clipboard, ClipboardData, Menu, Submenu};
+use stencil_window::{Clipboard, ClipboardData};
 
 use super::{Tern, keymap::CanvasChord};
 use crate::{

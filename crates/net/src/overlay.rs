@@ -876,9 +876,16 @@ async fn lookup(
 /// Diagnostics: whether the relay and the pkarr server answer, what the
 /// pkarr server holds for a node, and what to tell someone when they fail.
 pub mod diag {
-	use std::time::Duration;
+	use std::{
+		io::{Read as _, Write as _},
+		net::{TcpStream, ToSocketAddrs as _},
+		sync::Arc,
+		time::Duration,
+	};
 
 	use iroh::{EndpointId, RelayUrl, Watcher as _};
+	use rustls::{ClientConnection, pki_types::ServerName};
+	use url::Url;
 
 	use super::{Infra, lookup, relay_error, shown};
 
@@ -924,11 +931,14 @@ pub mod diag {
 	/// it binds an endpoint of its own.
 	///
 	/// # Errors
-	/// Why it did not: iroh's last error with the relay, and the proxy used.
+	/// Why it did not, with the proxy used: the relay's TLS failure when a
+	/// direct check of it fails (a certificate the trust store does not
+	/// vouch for, through a TLS-inspecting proxy, reads as [`untrusted`]),
+	/// else iroh's last error with the relay.
 	pub async fn probe_relay(infra: &Infra, timeout: Duration) -> Result<(), String> {
-		if infra.relay.is_none() {
+		let Some(relay) = infra.relay.clone() else {
 			return Err(String::from("no relay configured"));
-		}
+		};
 		let proxy = infra.relay_proxy();
 		let endpoint = infra
 			.builder(proxy.clone(), Vec::new())
@@ -938,12 +948,196 @@ pub mod diag {
 		let reached = tokio::time::timeout(timeout, endpoint.online()).await;
 		let status = endpoint.home_relay_status().get();
 		endpoint.close().await;
-		match (reached, proxy) {
-			(Ok(()), _) => Ok(()),
-			(Err(_), None) => Err(relay_error(&status)),
-			(Err(_), Some(proxy)) => {
-				Err(format!("{} (through proxy {})", relay_error(&status), shown(&proxy)))
+		if reached.is_ok() {
+			return Ok(());
+		}
+		// iroh tells the relay's error only once it chose the relay as its
+		// home, which takes a net report that reached it: through a proxy
+		// that breaks TLS, none does, and the status says nothing. The
+		// relay's own TLS, checked here with the endpoint's trust, says why.
+		let checking = proxy.clone();
+		let tls = tokio::task::spawn_blocking(move || tls_check(&relay, checking.as_ref(), timeout))
+			.await
+			.unwrap_or(Ok(()));
+		let error = match tls {
+			Err(error) => error,
+			Ok(()) => relay_error(&status),
+		};
+		match proxy {
+			None => Err(error),
+			Some(proxy) => Err(format!("{error} (through proxy {})", shown(&proxy))),
+		}
+	}
+
+	/// The relay's TLS handshake over TCP, through `proxy`'s `CONNECT` when
+	/// given, checked against what the endpoint trusts ([`super::ca_tls`]):
+	/// `Err` with rustls's error (a certificate the trust store does not
+	/// vouch for reads `invalid peer certificate: …`, see [`untrusted`]) or
+	/// why the relay or the proxy could not be reached. A plain `http` relay
+	/// (a test's) has no TLS to check.
+	fn tls_check(relay: &RelayUrl, proxy: Option<&Url>, timeout: Duration) -> Result<(), String> {
+		if relay.scheme() != "https" {
+			return Ok(());
+		}
+		let host = relay.host_str().ok_or("the relay URL names no host")?;
+		let port = relay.port_or_known_default().unwrap_or(443);
+		let mut socket = match proxy {
+			Some(proxy) => {
+				let at = proxy.host_str().ok_or("the proxy URL names no host")?;
+				let at_port = proxy.port_or_known_default().unwrap_or(80);
+				let mut socket = tcp(at, at_port, timeout)?;
+				connect_through(&mut socket, host, port)?;
+				socket
 			},
+			None => tcp(host, port, timeout)?,
+		};
+		let provider = Arc::new(rustls::crypto::ring::default_provider());
+		let config = super::ca_tls()
+			.client_config(provider)
+			.map_err(|e| e.to_string())?;
+		let name = ServerName::try_from(host.to_owned()).map_err(|e| e.to_string())?;
+		let mut tls = ClientConnection::new(Arc::new(config), name).map_err(|e| e.to_string())?;
+		while tls.is_handshaking() {
+			tls.complete_io(&mut socket).map_err(|e| e.to_string())?;
+		}
+		Ok(())
+	}
+
+	/// A TCP connection to `host:port` within `timeout`, its reads and
+	/// writes bounded by it too.
+	fn tcp(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
+		let addr = (host, port)
+			.to_socket_addrs()
+			.map_err(|e| format!("{host}: {e}"))?
+			.next()
+			.ok_or_else(|| format!("{host}: no address"))?;
+		let socket =
+			TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{addr}: {e}"))?;
+		socket
+			.set_read_timeout(Some(timeout))
+			.and_then(|()| socket.set_write_timeout(Some(timeout)))
+			.map_err(|e| e.to_string())?;
+		Ok(socket)
+	}
+
+	/// Asks the proxy on `socket` for a tunnel to `host:port`; `Err` with its
+	/// status line when it refuses.
+	fn connect_through(socket: &mut TcpStream, host: &str, port: u16) -> Result<(), String> {
+		/// The most of a proxy's answer read.
+		const MAX_ANSWER: usize = 8 << 10;
+		write!(socket, "CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n")
+			.map_err(|e| format!("the proxy: {e}"))?;
+		let mut answer = Vec::new();
+		let mut byte = [0; 1];
+		while !answer.ends_with(b"\r\n\r\n") {
+			if answer.len() >= MAX_ANSWER {
+				return Err(String::from("the proxy's answer has no end"));
+			}
+			match socket.read(&mut byte) {
+				Ok(0) => return Err(String::from("the proxy hung up")),
+				Ok(_) => answer.push(byte[0]),
+				Err(error) => return Err(format!("the proxy: {error}")),
+			}
+		}
+		let status = answer.split(|&b| b == b'\r').next().unwrap_or_default();
+		let status = String::from_utf8_lossy(status);
+		if status.split_whitespace().nth(1) == Some("200") {
+			Ok(())
+		} else {
+			Err(format!("the proxy refused the tunnel: {}", status.trim()))
+		}
+	}
+
+	#[cfg(all(test, feature = "server"))]
+	mod tests {
+		use std::{
+			io::{Read as _, Write as _},
+			net::{Ipv4Addr, SocketAddr, TcpListener},
+		};
+
+		use rustls::{
+			ServerConfig, ServerConnection,
+			pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
+		};
+
+		use super::*;
+
+		/// A TLS-inspecting proxy without a trusted root: takes one
+		/// `CONNECT`, answers 200, then completes TLS itself with a
+		/// certificate it minted for the target (as Zscaler and the like do).
+		fn inspecting_proxy(listener: TcpListener) {
+			let (mut socket, _) = listener.accept().expect("a client");
+			let mut request = Vec::new();
+			let mut byte = [0; 1];
+			while !request.ends_with(b"\r\n\r\n") {
+				socket.read_exact(&mut byte).expect("the request");
+				request.push(byte[0]);
+			}
+			assert!(request.starts_with(b"CONNECT relay.example:443 "), "a CONNECT for the relay");
+			socket
+				.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+				.expect("the answer");
+			let minted = rcgen::generate_simple_self_signed(vec![String::from("relay.example")])
+				.expect("a certificate");
+			let key =
+				PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(minted.signing_key.serialize_der()));
+			let cert: CertificateDer<'static> = minted.cert.der().clone();
+			let provider = Arc::new(rustls::crypto::ring::default_provider());
+			let config = ServerConfig::builder_with_provider(provider)
+				.with_safe_default_protocol_versions()
+				.expect("TLS versions")
+				.with_no_client_auth()
+				.with_single_cert(vec![cert], key)
+				.expect("a server config");
+			let mut tls = ServerConnection::new(Arc::new(config)).expect("a server connection");
+			while tls.is_handshaking() {
+				if tls.complete_io(&mut socket).is_err() {
+					break;
+				}
+			}
+		}
+
+		/// The field matrix's TLS-inspecting-proxy row: through a proxy that
+		/// presents its own certificate, the relay check fails with a
+		/// certificate error, which [`untrusted`] names (so the hint shows).
+		#[test]
+		fn a_relay_behind_an_inspecting_proxy_reads_as_untrusted() {
+			let listener =
+				TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).expect("a listener");
+			let port = listener.local_addr().expect("bound").port();
+			let proxying =
+				stencil_thread::Builder::new("test-inspecting-proxy", stencil_thread::Qos::User)
+					.spawn(move || inspecting_proxy(listener))
+					.expect("the proxy thread");
+			let relay: RelayUrl = "https://relay.example".parse().expect("a relay URL");
+			let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).expect("a proxy URL");
+			let error = tls_check(&relay, Some(&proxy), Duration::from_secs(10))
+				.expect_err("the minted certificate is refused");
+			proxying.join().expect("the proxy ends");
+			assert!(untrusted(&error), "{error}");
+		}
+
+		#[test]
+		fn a_proxy_that_refuses_the_tunnel_says_so() {
+			let listener =
+				TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).expect("a listener");
+			let port = listener.local_addr().expect("bound").port();
+			let proxying =
+				stencil_thread::Builder::new("test-refusing-proxy", stencil_thread::Qos::User)
+					.spawn(move || {
+						let (mut socket, _) = listener.accept().expect("a client");
+						let mut request = [0; 256];
+						let _ = socket.read(&mut request);
+						let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n");
+					})
+					.expect("the proxy thread");
+			let relay: RelayUrl = "https://relay.example".parse().expect("a relay URL");
+			let proxy = Url::parse(&format!("http://127.0.0.1:{port}")).expect("a proxy URL");
+			let error =
+				tls_check(&relay, Some(&proxy), Duration::from_secs(10)).expect_err("no tunnel");
+			proxying.join().expect("the proxy ends");
+			assert_eq!(error, "the proxy refused the tunnel: HTTP/1.1 403 Forbidden");
+			assert!(!untrusted(&error));
 		}
 	}
 }

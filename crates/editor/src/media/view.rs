@@ -24,7 +24,7 @@ use std::{
 };
 
 use stencil_code::Kind;
-use stencil_icons::{AnyIcon, Icon, IconSet};
+use stencil_icons::{AnyIcon, Icon};
 use stencil_thread::Wake;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
