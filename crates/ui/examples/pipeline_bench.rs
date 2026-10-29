@@ -128,11 +128,9 @@ fn measure(name: &str, args: &Args, mut frame: impl FnMut(usize)) {
 		times[n / 2]
 	};
 	let p90 = times[(n * 9).div_ceil(10) - 1];
-	println!(
-		"{{\"name\":\"{name}\",\"iters\":{n},\"median_ms\":{median:.4},\"p90_ms\":{p90:.4},\"min_ms\\
-		 ":{:.4}}}",
-		times[0]
-	);
+	let min = times[0];
+	print!("{{\"name\":\"{name}\",\"iters\":{n},");
+	println!("\"median_ms\":{median:.4},\"p90_ms\":{p90:.4},\"min_ms\":{min:.4}}}");
 }
 
 /// Document time of frame `k`, ms.

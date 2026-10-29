@@ -46,10 +46,14 @@ CORE = [
 	"stencil-platform",
 	"stencil-sys",
 	"stencil-window",
+	"stencil-input",
+	"stencil-geom",
 ]
 
 OPTIONAL = [
 	"stencil-icons",
+	"stencil-icons-build",
+	"stencil-chrome",
 	"stencil-kit",
 	"stencil-devtools",
 	"stencil-code",
