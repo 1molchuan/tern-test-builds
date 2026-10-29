@@ -601,6 +601,16 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 	kit::focus_search(app);
 }
 
+/// Settings' shortcut (⌘, / Ctrl+,): open with focus, it closes the sheet;
+/// open without focus, it focuses the sheet; closed, it opens it.
+pub fn toggle(app: &mut Tern) {
+	if is_open(app) && has_focus(app) {
+		close(app);
+	} else {
+		open(app, None);
+	}
+}
+
 /// Opens Carly's scheduled task management and reveals its section.
 pub fn open_carly_tasks(app: &mut Tern) {
 	open(app, Some(Page::Carly));

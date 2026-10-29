@@ -345,6 +345,29 @@ pub fn open_commands(app: &mut Tern) {
 	open_scope(app, Scope::Commands);
 }
 
+/// Whether the palette shows `scope` with keyboard focus inside it.
+fn focused_in(app: &Tern, scope: Scope) -> bool {
+	let root = app.palette.root;
+	app.palette.open
+		&& app.palette.scope == scope
+		&& app.ui.focused().is_some_and(|f| {
+			app.ui.contains(f) && (f == root || app.ui.ancestors(f).any(|a| a == root))
+		})
+}
+
+/// A shortcut for `scope` (⌘K's All, ⌃⌘K's Sessions, ⇧⌘P's Commands):
+/// pressed again while the palette shows that scope with focus, it closes
+/// the palette; otherwise it opens the palette there (focusing it).
+pub fn toggle_scope(app: &mut Tern, scope: Scope) {
+	if focused_in(app, scope) {
+		close(app);
+	} else if scope == Scope::All {
+		open(app);
+	} else {
+		open_scope(app, scope);
+	}
+}
+
 /// Lists `scope` (the query stays).
 pub fn set_scope(app: &mut Tern, scope: Scope) {
 	if scope == Scope::Files && app.palette.scope != Scope::Files {

@@ -42,7 +42,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | --- | --- | --- | --- | --- |
 | `new_tab` | New tab | ⌘T | Ctrl+Shift+T | |
 | `new_window` | New window | ⌘N | Ctrl+Shift+N | |
-| `switch_session` | Switch session… | ⌃⌘K | Ctrl+Shift+Space | |
+| `switch_session` | Switch session… | ⌃⌘K | Ctrl+Shift+Space | Pressed again while the switcher has focus, closes it |
 | `new_session` | New session | | | |
 | `rename_session` | Rename session… | | | |
 | `lock_session` | Lock session | | | Shows as current while the session is locked |
@@ -277,7 +277,7 @@ Every command can be overridden. The override is consulted at the top of the com
 
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
-| `preferences` | Settings… | ⌘, | Ctrl+, | |
+| `preferences` | Settings… | ⌘, | Ctrl+, | Pressed again while Settings has focus, closes it; while Settings is open without focus, focuses it |
 | `secure_keyboard_entry` | Toggle Secure Keyboard Entry | | | macOS only |
 | `open_config` | Open settings.json | | Ctrl+Shift+F2 | |
 | `reload_config` | Reload settings | | Ctrl+Shift+F5 | |
@@ -289,7 +289,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `fps` | Debug: Show FPS | | | |
 | `devtools` | Toggle developer tools | ⌥⌘I, F12 | F12 | In a browser block these keys inspect its page instead (`inspect_page`) |
 | `screenshot` | Screenshot | | | |
-| `show_commands` | Show all commands | ⇧⌘P | Ctrl+Shift+F1 | |
+| `show_commands` | Show all commands | ⇧⌘P | Ctrl+Shift+F1 | Pressed again while the palette lists commands with focus, closes it |
 | `sign_out` | Sign out of Stencil | | | |
 | `check_for_updates` | Check for updates | | | |
 | `release_notes` | What's new: release notes | | | |
@@ -316,7 +316,7 @@ While any plugin handler runs, the window's plugins are taken out of the window,
 
 | Action | What it does | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
-| `palette` | Opens the command palette | ⌘K | Ctrl+Shift+P | |
+| `palette` | Opens the command palette | ⌘K | Ctrl+Shift+P | Pressed again while the palette shows All with focus, closes it |
 | `goto_tab:N` | Activates the session's tab `N` | ⌘1 … ⌘9, ⌥1 … ⌥9 | Ctrl+Shift+1 … Ctrl+Shift+9, Ctrl+Shift+0 (tab 10), Alt+1 … Alt+9 | 1-based; `goto_tab:0` and non-numbers don't parse |
 | `last_tab` | Activates the session's last tab | | | |
 | `focus_pane:DIR` | Focuses the pane in direction `DIR` | ⌥⌘ and an arrow | Ctrl+Alt+Shift and an arrow | `left`, `right`, `up`, `down` |

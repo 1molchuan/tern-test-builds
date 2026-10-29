@@ -863,7 +863,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 	let _span = tracing::trace_span!("keymap_action").entered();
 	match action {
 		Action::Run(command) => command.run(app),
-		Action::Palette => palette::open(app),
+		Action::Palette => palette::toggle_scope(app, palette::Scope::All),
 		Action::Tab(n) => {
 			app.session.select_space_tab(n);
 			app.render();

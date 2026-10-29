@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Terminal rows are as tall as their font's own line height instead of 1.2 × the font size: taller in fonts such as JetBrains Mono, while SF Mono's barely change; Settings › Appearance › Line height still adjusts them
 - With Settings › General › Updates › Update automatically off, quitting Tern no longer installs a downloaded update; it waits for Restart to Update
 - Files dropped onto a block land where a dragged block would: toward an edge they open in a split on that side, and the center inserts their paths, opens them in a file or browser block, or attaches them in an omp chat (as omp's composer does wherever it sits)
+- The Settings shortcut (⌘, / Ctrl+,) closes Settings when pressed again and focuses it when it's open but focus is elsewhere; the palette shortcuts close the palette when pressed again
 - A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
 - In a browser block ⌘[ and ⌘] go back and forward in the page, as in Safari, so mouse buttons set to send them navigate instead of switching blocks (PCs: Alt+← and Alt+→)
 - A database holding a single table opens on its rows (Browse) rather than its structure

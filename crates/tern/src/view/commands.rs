@@ -1606,7 +1606,7 @@ impl Command {
 				super::windows::request(app);
 			},
 			Self::SwitchSession => {
-				palette::open_scope(app, palette::Scope::Sessions);
+				palette::toggle_scope(app, palette::Scope::Sessions);
 				return;
 			},
 			Self::NewSession => {
@@ -2108,7 +2108,7 @@ impl Command {
 				return;
 			},
 			Self::Preferences => {
-				prefs::open(app, None);
+				prefs::toggle(app);
 				return;
 			},
 			Self::SecureKeyboardEntry => s.toggle_secure_keyboard_entry(),
@@ -2126,7 +2126,7 @@ impl Command {
 				return;
 			},
 			Self::ShowCommands => {
-				palette::open_commands(app);
+				palette::toggle_scope(app, palette::Scope::Commands);
 				return;
 			},
 			Self::OpenFile => {
