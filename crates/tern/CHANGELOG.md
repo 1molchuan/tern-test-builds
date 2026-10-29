@@ -105,6 +105,7 @@ versions (`src/changelog.rs`).
 - Scrolling over a picture in picture scrolls what it shows without focusing it: files, notes and other blocks too, and programs like vim, less or htop in a terminal
 - In the image viewer the mouse wheel zooms in and out at the pointer instead of panning; drag to move around a zoomed picture
 - Tab in the completion list puts the selected candidate in the line and closes the list, as ↵ does, instead of leaving the list open over the line with Esc taking the candidate back out; ↑ and ↓ choose
+- Imported powerlevel10k prompts with gitstatus off (`POWERLEVEL9K_DISABLE_GITSTATUS=true`) show git as with it on: how many files are staged, changed and untracked instead of an icon per kind, in your own git formatter's look; your custom VCS hooks no longer run
 
 #### omp & agent chats
 

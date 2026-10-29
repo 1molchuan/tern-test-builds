@@ -1458,14 +1458,13 @@ fn a_git_status_answer_redraws_the_bar_without_running_the_users_own_segments_ag
 }
 
 #[test]
-fn an_imported_p10k_config_without_gitstatus_draws_vcs_info_with_the_users_hooks() {
-	// With DISABLE_GITSTATUS p10k draws its vcs segment from zsh's vcs_info,
-	// running POWERLEVEL9K_VCS_GIT_HOOKS, the user's own among them: the bar
-	// takes over and draws the same.
+fn an_imported_p10k_config_without_gitstatus_still_counts_changes() {
+	// With DISABLE_GITSTATUS p10k falls back to vcs_info, which only knows
+	// whether there are changes; the bar asks git itself and counts them.
 	if !Path::new("/bin/zsh").exists() {
 		return;
 	}
-	let fixture = p10k_fixture("vcs-info", "");
+	let fixture = p10k_fixture("no-gitstatus", "");
 	if !fixture.join(".git").is_dir() {
 		let _ = std::fs::remove_dir_all(&fixture);
 		return;
@@ -1474,21 +1473,20 @@ fn an_imported_p10k_config_without_gitstatus_draws_vcs_info_with_the_users_hooks
 	let mut text = std::fs::read_to_string(&config).unwrap();
 	text.push_str(concat!(
 		"typeset -g POWERLEVEL9K_DISABLE_GITSTATUS=true\n",
-		"typeset -g POWERLEVEL9K_VCS_GIT_HOOKS=(vcs-detect-changes git-untracked mine)\n",
-		"+vi-mine() { hook_com[misc]+=' MINE' }\n",
+		"typeset -g POWERLEVEL9K_VCS_STAGED_MAX_NUM=-1\n",
+		"typeset -g POWERLEVEL9K_VCS_STAGED_ICON=+\n",
 	));
 	std::fs::write(&config, text).unwrap();
+	let staged = std::process::Command::new("git")
+		.args(["add", ".p10k.zsh", ".zshrc"])
+		.current_dir(&fixture)
+		.status();
+	assert!(staged.is_ok_and(|s| s.success()));
 	let mut term = spawn_native_prompt_zsh(&fixture, crate::PromptStyle::Imported, 100);
-	settle(&mut term, |term| find_bar(term).is_some_and(|bar| styled_left(&bar).contains("MINE")))
+	settle(&mut term, |term| find_bar(term).is_some_and(|bar| styled_left(&bar).contains("trunk")))
 		.unwrap();
-	// vcs_info's `%b%c%u%m`: the branch (no icon: git-remotebranch adds it),
-	// the untracked files' icon git-untracked adds, the user's hook's text.
 	let left = styled_left(&find_bar(&term).unwrap());
-	let untracked = left
-		.split_once("trunk")
-		.and_then(|(_, rest)| rest.split_once("MINE"))
-		.map(|(between, _)| between.trim());
-	assert!(untracked.is_some_and(|icon| !icon.is_empty()), "{left:?}");
+	assert!(left.contains("+2"), "{left:?}");
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 
