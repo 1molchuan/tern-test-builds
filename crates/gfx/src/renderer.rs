@@ -499,6 +499,7 @@ const fn uniform_entry(
 /// three storage buffers ([`storage_entry`]) are read in the vertex and
 /// fragment stages, which GL offers from 4.3 (ES 3.1), and not on every
 /// driver in the vertex stage.
+#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
 pub fn runs_on(adapter: &wgpu::Adapter) -> bool {
 	adapter
 		.get_downlevel_capabilities()

@@ -272,6 +272,11 @@ const ENVIRONMENT: &[(&str, &str)] = &[
 		"adapter preference (default: the system's pick); cpu draws without the GPU (not on macOS; \
 		 on Linux with Mesa's lavapipe or llvmpipe)",
 	),
+	(
+		"WGPU_BACKEND=vulkan|gl|dx12",
+		"the graphics API, with no fallback (default: a hardware adapter on any backend; on Linux \
+		 OpenGL for Intel integrated GPUs, else Vulkan; Direct3D 12 on Windows)",
+	),
 	("STENCIL_PERF=1|N", "the GPU adapter, then frame timing reports every 120 (N) frames"),
 	(
 		"STENCIL_PERF_NODES=1",
