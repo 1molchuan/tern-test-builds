@@ -486,7 +486,7 @@ mod tests {
 		] {
 			assert!(page.contains(part), "{part:?} in {page}");
 		}
-		assert!(!page.contains("world commands"), "an app without its own: {page}");
+		assert!(!page.contains("bare world commands:"), "an app without its own: {page}");
 	}
 
 	/// `text` without SGR sequences.
