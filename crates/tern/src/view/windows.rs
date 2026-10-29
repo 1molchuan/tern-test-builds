@@ -270,11 +270,7 @@ pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
 	if app.windows.hotkey != Some(accelerator) {
 		return false;
 	}
-	let front = match app.windows.slot {
-		Some(_) => REGISTRY.with_borrow(|r| r.focused.is_some()),
-		None => app.session.window_focused,
-	};
-	if front {
+	if any_focused(app) {
 		app.system.hide_app();
 	} else {
 		app.system.activate_app();
@@ -284,8 +280,7 @@ pub fn hotkey_pressed(app: &mut Tern, accelerator: Accelerator) -> bool {
 }
 
 /// Whether one of the process's windows has focus (window `app` alone in
-/// its process: whether it has).
-#[cfg(target_os = "linux")]
+/// its process: whether it has): whether Tern is the active app.
 pub fn any_focused(app: &Tern) -> bool {
 	match app.windows.slot {
 		Some(_) => REGISTRY.with_borrow(|r| r.focused.is_some()),

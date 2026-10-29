@@ -2,7 +2,8 @@
 //!
 //! Whether typing an agent CLI opens it as an ACP chat in Tern
 //! (`auto_acp`), which built-in agents keep their own interface, the user's
-//! own agents and the MCP servers Tern hands agents' sessions.
+//! own agents, the MCP servers Tern hands agents' sessions, and which agent
+//! events post a system notification while Tern is in the background.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -38,6 +39,15 @@ pub struct AgentSettings {
 	/// Agent ids that use their own file and terminal tools instead of
 	/// Tern's.
 	pub own_tools:            Vec<String>,
+	/// While Tern is not the active app, a program in a pane starting to
+	/// wait on you (an agent blocked or asking, OSC 7501 `blocked`, or a
+	/// program that doesn't report its status sending a notification)
+	/// posts a system notification; clicking it brings Tern forward on that
+	/// pane.
+	pub notify_needs_attention: bool,
+	/// While Tern is not the active app, a program in a pane saying its
+	/// turn ended (OSC 7501 `done` or `error`) posts a system notification.
+	pub notify_turn_finished: bool,
 }
 
 impl Default for AgentSettings {
@@ -49,6 +59,8 @@ impl Default for AgentSettings {
 			mcp:                  Vec::new(),
 			show_claude_thinking: true,
 			own_tools:            Vec::new(),
+			notify_needs_attention: true,
+			notify_turn_finished: false,
 		}
 	}
 }
@@ -541,6 +553,8 @@ mod tests {
 		let empty: AgentSettings = serde_json::from_str("{}").unwrap();
 		assert!(empty.show_claude_thinking);
 		assert!(empty.own_tools.is_empty());
+		assert!(empty.notify_needs_attention);
+		assert!(!empty.notify_turn_finished);
 		assert_eq!(empty, AgentSettings::default());
 
 		let settings: AgentSettings = serde_json::from_str(

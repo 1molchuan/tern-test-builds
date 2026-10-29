@@ -154,6 +154,13 @@ waits for the cards' images to be captured. `melt 0` still closes the
 session; the argument controls only the effect's timeline. Progress is rounded
 to thousandths, and reduced motion uses a fade instead of a melt.
 
+While the window lacks focus (`window-focus off`), an `alert waiting` entry
+also posts a system notification with id `pane:<id>`, and so do
+`alert finished` and `alert failed` once `agents.notify_turn_finished` is on
+(Settings › Agents › Notifications); `system` lists it under
+`notifications`. `notification-click pane:<id>` brings Tern forward on that
+pane: `system`'s log shows `activate-app` and `focused` is the pane.
+
 State: `inbox` gives entries and selection, `tabs[].alert` gives tab attention,
 `peek` describes overview level and cards, `park` lists the parked cards
 with their stacks and states, the pile's place, its size (`size`, times its own,

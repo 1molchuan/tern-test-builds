@@ -1,4 +1,6 @@
-//! The Agents page: Default (what agent blocks run, where they open);
+//! The Agents page: Default (what agent blocks run, where they open),
+//! Notifications (which agent events post a system notification while Tern
+//! is in the background);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking, each built-in agent's CLI and adapter, whether it opens as one
 //! and uses its own file and terminal tools), Custom agents (the user's own
@@ -16,10 +18,10 @@ use std::{collections::BTreeMap, rc::Rc};
 use stencil_acp::catalog::{Agent, Launch, Source};
 use stencil_icons::Icon;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
-use stencil_kit::prefs::{actions, switch};
+use stencil_kit::prefs::actions;
 use stencil_kit::{
 	MenuItem,
-	prefs::{self as kit, row, section, segmented, text},
+	prefs::{self as kit, row, section, segmented, switch, text},
 };
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 use stencil_ui::{Event, NodeId, Ui};
@@ -39,6 +41,7 @@ use crate::{
 /// Builds the page.
 pub fn build(app: &mut Tern) {
 	default(app);
+	notifications(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 	acp_chats(app);
 	#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -205,6 +208,30 @@ fn default(app: &mut Tern) {
 		],
 		|s| s.agent_placement,
 		|s, v| s.agent_placement = v,
+	);
+}
+
+/// Notifications: which agent events post a system notification while Tern
+/// is not the active app ([`crate::view::notices`]).
+fn notifications(app: &mut Tern) {
+	let sec = section(app, "Notifications");
+	switch(
+		app,
+		sec,
+		"Needs attention",
+		"While Tern is in the background, an agent waiting for you (blocked or asking) posts a \
+		 system notification. Clicking it goes to the agent's pane.",
+		|s| s.agents.notify_needs_attention,
+		|s, v| s.agents.notify_needs_attention = v,
+	);
+	switch(
+		app,
+		sec,
+		"Turn finished",
+		"While Tern is in the background, an agent finishing or failing its turn posts a system \
+		 notification.",
+		|s| s.agents.notify_turn_finished,
+		|s, v| s.agents.notify_turn_finished = v,
 	);
 }
 

@@ -854,6 +854,10 @@ impl Doc for Tern {
 				super::carly::open(self);
 				return;
 			},
+			// An agent's notification: Tern comes forward on its pane.
+			SystemEvent::NotificationClicked { id, .. } if super::notices::clicked(self, id) => {
+				return;
+			},
 			SystemEvent::GlobalShortcut(accelerator)
 				if super::windows::hotkey_pressed(self, *accelerator) =>
 			{
@@ -1001,6 +1005,15 @@ impl Tern {
 			super::browser::sync(self);
 			super::automation::sync(self, host);
 			super::windows::sync(self, host);
+			// A click on an agent's notification brings this window, the one
+			// holding its pane, in front of Tern's others.
+			let raise = super::notices::take_raise(self);
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			if raise {
+				host.window().show(true);
+			}
+			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+			let _ = raise;
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			super::clawdi::sync(self, host);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]

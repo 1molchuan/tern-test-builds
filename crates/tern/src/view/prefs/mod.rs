@@ -96,7 +96,7 @@ pub enum Page {
 	/// Shell, tabs, selection.
 	#[op("general")]
 	General,
-	/// The default agent, ACP chats, ACP agents.
+	/// The default agent, agent notifications, ACP chats, ACP agents.
 	#[op("agents")]
 	Agents,
 	/// Themes, appearance, interface style.
@@ -219,8 +219,8 @@ impl kit::Page for Page {
 		match self {
 			Self::General => "What new blocks run, where new tabs start, and what a selection does.",
 			Self::Agents => {
-				"What agent blocks run and where they open, and the ACP agents Tern opens in its own \
-				 chat."
+				"What agent blocks run and where they open, when agents notify you while Tern is in \
+				 the background, and the ACP agents Tern opens in its own chat."
 			},
 			Self::Appearance => {
 				"Hover a theme to try it on the whole window; click to keep it. Layout, material and \

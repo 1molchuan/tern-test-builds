@@ -93,6 +93,7 @@ pub mod menus;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod navworld;
 pub mod notebook;
+pub mod notices;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub mod omp;
 #[cfg(not(target_arch = "wasm32"))]
@@ -364,6 +365,9 @@ pub struct Tern {
 	pub inbox:          inbox::Inbox,
 	/// The notification banners announcing new inbox entries.
 	pub banners:        banners::Banners,
+	/// The system notifications new inbox entries post while Tern is in
+	/// the background.
+	pub notices:        notices::Notices,
 	/// Tab peek and Mission Control.
 	pub peek:           peek::Peek,
 	/// Parked panes: the pile and the hand.
@@ -566,6 +570,7 @@ impl Tern {
 			overlay: None,
 			inbox: inbox::Inbox::default(),
 			banners: banners::Banners::default(),
+			notices: notices::Notices::default(),
 			peek: peek::Peek::default(),
 			park: park::View::default(),
 			thumbs: thumbs::Thumbs::default(),
@@ -663,6 +668,7 @@ impl Tern {
 		fps::mount(&mut app);
 		inbox::mount(&mut app);
 		banners::mount(&mut app);
+		notices::mount(&mut app);
 		peek::mount(&mut app);
 		park::mount(&mut app);
 		tabswipe::mount(&mut app);
@@ -740,6 +746,7 @@ impl Tern {
 		// Before the badge counts what the banners still hold.
 		banners::sync(self);
 		inbox::sync(self);
+		notices::sync(self);
 		complete::sync(self);
 		crumbs::sync(self);
 		gate::sync(self);
