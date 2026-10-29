@@ -30,7 +30,8 @@ use tokio::{
 
 use super::{NetError, PeerConn, net::Net, pool::Key};
 use crate::{
-	Conn, ConnInfo, ConnectionError, LinkState, NodeId, PeerEvent, PeerEventKind, PeerInfo,
+	Conn, ConnInfo, ConnectionError, LinkState, NodeId, PathKind, PeerEvent, PeerEventKind,
+	PeerInfo,
 	live::{self, Liveness, Watchdog},
 };
 
@@ -44,28 +45,17 @@ const EVENTS: usize = 1024;
 /// hold, so that a connection everyone else dropped closes (noq closes a
 /// connection whose last handle is gone).
 #[derive(Clone, Debug)]
-pub(super) enum WeakConn {
-	/// A direct connection's.
-	Direct(noq::WeakConnectionHandle),
-	/// An iroh connection's.
-	Iroh(iroh::endpoint::WeakConnectionHandle),
-}
+pub(super) struct WeakConn(noq::WeakConnectionHandle);
 
 impl WeakConn {
 	/// A weak handle to `conn`.
 	pub(super) fn of(conn: &Conn) -> Self {
-		match conn {
-			Conn::Direct(conn) => Self::Direct(conn.weak_handle()),
-			Conn::Iroh(conn) => Self::Iroh(conn.weak_handle()),
-		}
+		Self(conn.quic().weak_handle())
 	}
 
 	/// The connection, while someone holds it.
 	pub(super) fn upgrade(&self) -> Option<Conn> {
-		match self {
-			Self::Direct(weak) => weak.upgrade().map(Conn::Direct),
-			Self::Iroh(weak) => weak.upgrade().map(Conn::Iroh),
-		}
+		self.0.upgrade().map(Conn::from)
 	}
 }
 
@@ -148,16 +138,8 @@ impl Hub {
 		let connected = PeerEventKind::Connected { way: conn.peer.way.clone(), path: conn.path() };
 		self.send(node, alpn, connected);
 		let hub = Arc::clone(self);
-		match &conn.conn {
-			Conn::Direct(direct) => {
-				let closed = direct.on_closed();
-				tokio::spawn(async move { hub.lost(key, Some(closed.await.reason)) });
-			},
-			Conn::Iroh(iroh) => {
-				let closed = iroh.weak_handle().closed();
-				tokio::spawn(async move { hub.lost(key, closed.await.map(|c| c.reason)) });
-			},
-		}
+		let closed = conn.conn.quic().on_closed();
+		tokio::spawn(async move { hub.lost(key, Some(closed.await.reason)) });
 	}
 
 	/// Whether `conn` is stalled, as the watchdog sees it, while it is
@@ -415,10 +397,16 @@ async fn hold(net: &Net, conn: &PeerConn, state: &watch::Sender<LinkState>) -> O
 				rtt = conn.rtt().or(rtt);
 				if *stalled.borrow_and_update() {
 					set(state, LinkState::Stalled);
-					// The node's one direct endpoint also serves: a fresh
-					// socket would move its port, so its paths recover in
-					// place (iroh follows network changes by itself).
-					if let Conn::Direct(_) = conn.conn() {
+					// The node's one endpoint also serves: a fresh socket
+					// would move its port, so its paths recover in place. A
+					// relayed path recovers with the relay link, which is
+					// asked to prove itself (and is redialed when it
+					// cannot).
+					if conn.path() == PathKind::Relayed {
+						if let Some(relay) = &net.0.relay {
+							relay.check();
+						}
+					} else {
 						net.0.endpoint.handle_network_change(None);
 					}
 				} else {

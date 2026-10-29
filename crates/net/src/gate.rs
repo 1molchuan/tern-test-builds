@@ -1,11 +1,11 @@
 //! The pre-authentication gate in front of every connection a server
-//! accepts, on its direct endpoint and its iroh one.
+//! accepts, directly or through the relay.
 //!
 //! Before a connection proves who is behind it, it costs the server a
 //! handshake and some memory, so the gate bounds what it can cost:
 //! - a source the failed-authentication [`Limiter`] blocks is refused before
-//!   its handshake ([`Gate::accept_direct`], [`Gate::accept_iroh`]; an iroh
-//!   peer arriving directly is checked once its handshake proves its id);
+//!   its handshake ([`Gate::accept`]; a relayed peer counts by its synthetic
+//!   address, which stands for one node);
 //! - at most [`GateOpts::max_pending`] connections are between their first
 //!   packet and the end of their pre-authentication at once, the others are
 //!   refused;
@@ -33,6 +33,7 @@ use tokio::sync::Semaphore;
 use crate::{
 	Conn, close,
 	limit::{Limiter, Source},
+	relay,
 };
 
 /// How long a stopping server waits for its closes to go out: what the
@@ -68,103 +69,76 @@ impl Default for GateOpts {
 	}
 }
 
-/// A connection before its handshake, on either endpoint: what the accept
-/// loops hand the embedding application, which passes it to
-/// [`Gate::preauth`].
-pub enum Arriving {
-	/// On the direct endpoint.
-	Direct(noq::Incoming),
-	/// On the iroh endpoint.
-	Iroh(iroh::endpoint::Incoming),
+/// A connection before its handshake: what the accept loop hands the
+/// embedding application, which passes it to [`Gate::preauth`].
+pub struct Arriving(noq::Incoming);
+
+impl From<noq::Incoming> for Arriving {
+	/// A connection an endpoint accepted outside [`Gate::accept`] (a test's
+	/// own accept loop).
+	fn from(incoming: noq::Incoming) -> Self {
+		Self(incoming)
+	}
 }
 
 impl Arriving {
 	/// Turns it away without a handshake.
 	pub fn refuse(self) {
-		match self {
-			Self::Direct(incoming) => incoming.refuse(),
-			Self::Iroh(incoming) => incoming.refuse(),
-		}
+		self.0.refuse();
 	}
 
 	/// Who it is from, as far as known before the handshake.
 	pub fn peer(&self) -> PeerAddr {
-		match self {
-			Self::Direct(incoming) => {
-				PeerAddr::Ip { remote: incoming.remote_address(), local: incoming.local_ip() }
-			},
-			Self::Iroh(incoming) => PeerAddr::Arriving(match incoming.remote_addr() {
-				iroh::endpoint::IncomingAddr::Ip(addr) => format!("{addr} via iroh"),
-				iroh::endpoint::IncomingAddr::Relay { endpoint_id, .. } => {
-					format!("{endpoint_id} via iroh (relay)")
-				},
-				other => format!("{other:?} via iroh"),
-			}),
-		}
+		PeerAddr { remote: self.0.remote_address(), local: self.0.local_ip() }
 	}
 }
 
 /// Who a connection is from: for the log, the limiter and the embedding
 /// application's records of who connected from where.
-#[derive(Clone)]
-pub enum PeerAddr {
-	/// A direct connection: its address and the local address it reached.
-	Ip {
-		/// The client's address.
-		remote: SocketAddr,
-		/// This host's address it reached, when the platform says.
-		local:  Option<IpAddr>,
-	},
-	/// An iroh connection past its handshake (its endpoint id is proven).
-	Iroh(iroh::endpoint::Connection),
-	/// An iroh connection still in its handshake, as the log names it.
-	Arriving(String),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerAddr {
+	/// The client's address (a relayed client's synthetic one,
+	/// [`relay::is_relayed`]).
+	pub remote: SocketAddr,
+	/// This host's address it reached, when the platform says.
+	pub local:  Option<IpAddr>,
 }
 
 impl PeerAddr {
-	/// How it reached this host, for the log.
-	pub const fn transport(&self) -> &'static str {
-		match self {
-			Self::Ip { .. } => "UDP",
-			Self::Iroh(_) | Self::Arriving(_) => "iroh",
-		}
+	/// Whether it came through the relay.
+	pub fn relayed(&self) -> bool {
+		relay::is_relayed(self.remote)
 	}
 
-	/// What its failures count against (`None`: nothing known yet).
-	pub fn source(&self) -> Option<Source> {
-		match self {
-			Self::Ip { remote, .. } => Some(Source::Ip(remote.ip())),
-			Self::Iroh(conn) => Some(Source::Endpoint(*conn.remote_id().as_bytes())),
-			Self::Arriving(_) => None,
-		}
+	/// How it reached this host, for the log: `UDP` or `relay`.
+	pub fn transport(&self) -> &'static str {
+		if self.relayed() { "relay" } else { "UDP" }
+	}
+
+	/// What its failures count against: its address (a relayed peer's
+	/// synthetic address stands for its node, [`crate::limit::network`]).
+	pub const fn source(&self) -> Source {
+		Source::Ip(self.remote.ip())
 	}
 
 	/// Where it came from, for an identity hop or login record: the
-	/// address, or `iroh:` and the endpoint id's first ten digits (a
-	/// client's id is thrown away with its process; the log names it whole).
+	/// address, or `relay` (a relayed client's address is the relay's
+	/// business, not this host's).
 	pub fn origin(&self) -> String {
-		match self {
-			Self::Ip { remote, .. } => remote.ip().to_canonical().to_string(),
-			Self::Iroh(conn) => format!("iroh:{}", conn.remote_id().fmt_short()),
-			Self::Arriving(what) => what.clone(),
+		if self.relayed() {
+			String::from("relay")
+		} else {
+			self.remote.ip().to_canonical().to_string()
 		}
 	}
 }
 
 impl fmt::Display for PeerAddr {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Ip { remote, .. } => write!(f, "{remote}"),
-			Self::Iroh(conn) => {
-				let relayed = conn
-					.paths()
-					.iter()
-					.find(|p| p.is_selected())
-					.is_none_or(|p| p.is_relay());
-				let path = if relayed { "relay" } else { "direct" };
-				write!(f, "{} via iroh ({path})", conn.remote_id())
-			},
-			Self::Arriving(what) => f.write_str(what),
+		if self.relayed() {
+			write!(f, "{} (through the relay)", self.remote)
+		} else {
+			write!(f, "{}", self.remote)
 		}
 	}
 }
@@ -195,12 +169,6 @@ pub enum PreAuthError<E> {
 		peer:  PeerAddr,
 		/// Why it failed.
 		error: String,
-	},
-	/// An iroh peer whose handshake proved an id the limiter blocks: closed
-	/// `1 denied`.
-	Blocked {
-		/// Whom it is from.
-		peer: PeerAddr,
 	},
 	/// The application's authentication failed.
 	Auth(E),
@@ -253,7 +221,7 @@ impl Gate {
 	/// rate-limited sources, until the endpoint closes. `on` runs on the
 	/// loop: it spawns the connection's task (under the application's own
 	/// tracing span), which calls [`Gate::preauth`].
-	pub async fn accept_direct(&self, endpoint: &noq::Endpoint, on: impl Fn(Arriving)) {
+	pub async fn accept(&self, endpoint: &noq::Endpoint, on: impl Fn(Arriving)) {
 		while let Some(incoming) = endpoint.accept().await {
 			let peer = incoming.remote_address();
 			if self
@@ -264,37 +232,14 @@ impl Gate {
 				incoming.refuse();
 				continue;
 			}
-			on(Arriving::Direct(incoming));
-		}
-	}
-
-	/// Hands each connection the iroh `endpoint` accepts to `on` (as
-	/// [`Gate::accept_direct`] does), refusing everyone while the global
-	/// failure budget is spent (and relayed peers whose endpoint id is
-	/// blocked; the others are checked once their handshake says who they
-	/// are).
-	pub async fn accept_iroh(&self, endpoint: &iroh::Endpoint, on: impl Fn(Arriving)) {
-		while let Some(incoming) = endpoint.accept().await {
-			let now = Instant::now();
-			let blocked = match incoming.remote_addr() {
-				iroh::endpoint::IncomingAddr::Relay { endpoint_id, .. } => self
-					.limiter
-					.lock()
-					.blocked(Source::Endpoint(*endpoint_id.as_bytes()), now),
-				_ => self.limiter.lock().exhausted(now),
-			};
-			if blocked {
-				incoming.refuse();
-				continue;
-			}
-			on(Arriving::Iroh(incoming));
+			on(Arriving(incoming));
 		}
 	}
 
 	/// Takes `arriving` through pre-authentication: a pending slot (none
-	/// free: refused), the handshake, the limiter for an iroh peer's proven
-	/// id, then `auth` (the application's authentication on the
-	/// connection), all under [`GateOpts::pre_auth`]. The slot is freed when
+	/// free: refused), the handshake, then `auth` (the application's
+	/// authentication on the connection), all under
+	/// [`GateOpts::pre_auth`]. The slot is freed when
 	/// this returns, before the connection is served. A failed `auth` is
 	/// the application's to count ([`Gate::failed`]) and to answer; a
 	/// successful one, to forget ([`Gate::succeeded`]).
@@ -312,16 +257,15 @@ impl Gate {
 			return Err(PreAuthError::Refused);
 		};
 		let mut held = None;
-		let first = arriving.peer();
+		let peer = arriving.peer();
 		let admitted =
 			tokio::time::timeout(self.pre_auth, self.admit(arriving, &mut held, auth)).await;
 		drop(permit);
 		if let Ok(admitted) = admitted {
 			admitted
 		} else {
-			let peer = held.as_ref().map_or(first, |(_, peer)| peer.clone());
 			self.failed(&peer);
-			if let Some((conn, _)) = held {
+			if let Some(conn) = held {
 				conn.close(close::DENIED, b"too slow");
 			}
 			Err(PreAuthError::TimedOut { peer })
@@ -334,40 +278,23 @@ impl Gate {
 	async fn admit<T, E, F, Fut>(
 		&self,
 		arriving: Arriving,
-		held: &mut Option<(Conn, PeerAddr)>,
+		held: &mut Option<Conn>,
 		auth: F,
 	) -> Result<Admitted<T>, PreAuthError<E>>
 	where
 		F: FnOnce(Conn, PeerAddr) -> Fut,
 		Fut: Future<Output = Result<T, E>>,
 	{
-		let first = arriving.peer();
-		let handshake = match arriving {
-			Arriving::Direct(incoming) => incoming
-				.await
-				.map(|conn| (Conn::Direct(conn), first.clone()))
-				.map_err(|e| e.to_string()),
-			Arriving::Iroh(incoming) => incoming
-				.await
-				.map(|conn| (Conn::Iroh(conn.clone()), PeerAddr::Iroh(conn)))
-				.map_err(|e| e.to_string()),
+		let peer = arriving.peer();
+		let conn = match arriving.0.await {
+			Ok(conn) => Conn::from(conn),
+			Err(error) => return Err(PreAuthError::Handshake { peer, error: error.to_string() }),
 		};
-		let (conn, peer) = match handshake {
-			Ok(connected) => connected,
-			Err(error) => return Err(PreAuthError::Handshake { peer: first, error }),
-		};
-		// Neither an address nor a proven endpoint id is the client's to
-		// choose: the line needs no sanitizing.
+		// An address is not the client's to choose: the line needs no
+		// sanitizing.
 		tracing::debug!(peer = %peer, "remote connection accepted");
-		*held = Some((conn.clone(), peer.clone()));
-		// An iroh peer's endpoint id is known only now.
-		if let (PeerAddr::Iroh(_), Some(source)) = (&peer, peer.source())
-			&& self.limiter.lock().blocked(source, Instant::now())
-		{
-			conn.close(close::DENIED, b"denied");
-			return Err(PreAuthError::Blocked { peer });
-		}
-		match auth(conn.clone(), peer.clone()).await {
+		*held = Some(conn.clone());
+		match auth(conn.clone(), peer).await {
 			Ok(value) => Ok(Admitted { conn, peer, value }),
 			Err(error) => Err(PreAuthError::Auth(error)),
 		}
@@ -375,19 +302,12 @@ impl Gate {
 
 	/// Counts a failed attempt from `peer`.
 	pub fn failed(&self, peer: &PeerAddr) {
-		let now = Instant::now();
-		let mut limiter = self.limiter.lock();
-		match peer.source() {
-			Some(source) => limiter.fail(source, now),
-			None => limiter.fail_anonymous(now),
-		}
+		self.limiter.lock().fail(peer.source(), Instant::now());
 	}
 
 	/// Forgets the failures of `peer`'s source: it authenticated.
 	pub fn succeeded(&self, peer: &PeerAddr) {
-		if let Some(source) = peer.source() {
-			self.limiter.lock().succeed(source);
-		}
+		self.limiter.lock().succeed(peer.source());
 	}
 
 	/// Counts a failed attempt against `source` itself rather than the
@@ -418,30 +338,16 @@ impl Gate {
 		Tracked { gate: Arc::clone(self), key }
 	}
 
-	/// Closes every live connection, and the `direct` endpoint, saying
-	/// [`close::RESTARTING`] (clients reconnect at once), closes `overlay`,
-	/// and waits up to `grace` for the closes to go out: a stopping
-	/// server's last act.
-	pub async fn stop(
-		&self,
-		direct: &noq::Endpoint,
-		overlay: Option<&iroh::Endpoint>,
-		grace: Duration,
-	) {
+	/// Closes every live connection, and `endpoint`, saying
+	/// [`close::RESTARTING`] (clients reconnect at once), and waits up to
+	/// `grace` for the closes to go out: a stopping server's last act.
+	pub async fn stop(&self, endpoint: &noq::Endpoint, grace: Duration) {
 		let live: Vec<Conn> = self.live.lock().drain().map(|(_, conn)| conn).collect();
 		for conn in live {
 			conn.close(close::RESTARTING, b"restarting");
 		}
-		direct.close(close::RESTARTING.into(), b"restarting");
-		let drained = async {
-			let iroh = async {
-				if let Some(overlay) = overlay {
-					overlay.close().await;
-				}
-			};
-			tokio::join!(direct.wait_idle(), iroh);
-		};
-		let _ = tokio::time::timeout(grace, drained).await;
+		endpoint.close(close::RESTARTING.into(), b"restarting");
+		let _ = tokio::time::timeout(grace, endpoint.wait_idle()).await;
 	}
 }
 
@@ -459,21 +365,41 @@ impl Drop for Tracked {
 	}
 }
 
-/// The server endpoint on `listen`, else on `default_port` of every
-/// address (IPv6 dual-stack, IPv4 when that fails).
+/// The server endpoint, and its link to the relay with `relaying`.
+///
+/// On `listen`, else on `default_port` of every address (IPv6 dual-stack,
+/// IPv4 when that fails); the relay link reaches the server for clients no
+/// direct way reaches ([`relay::bind`]).
 ///
 /// # Errors
-/// The address cannot be bound (in use, not this host's).
+/// The address cannot be bound (in use, not this host's), or the relay's
+/// URL or certificate is unusable.
 pub fn bind_dual_stack(
 	config: noq::ServerConfig,
 	listen: Option<SocketAddr>,
 	default_port: u16,
-) -> io::Result<noq::Endpoint> {
-	if let Some(addr) = listen {
-		return noq::Endpoint::server(config, addr);
+	relaying: Option<relay::Relaying>,
+) -> io::Result<(noq::Endpoint, Option<relay::RelayLink>)> {
+	let socket = match listen {
+		Some(addr) => server_socket(addr)?,
+		None => server_socket(SocketAddr::from(([0u16; 8], default_port)))
+			.or_else(|_| server_socket(SocketAddr::from(([0u8; 4], default_port))))?,
+	};
+	relay::bind(socket, noq::EndpointConfig::default(), Some(config), relaying)
+}
+
+/// A UDP socket bound to `addr`, an IPv6 one dual-stack where the system
+/// allows (as `noq::Endpoint::server` binds).
+fn server_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
+	use socket2::{Domain, Protocol, Socket, Type};
+	let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
+	if addr.is_ipv6()
+		&& let Err(error) = socket.set_only_v6(false)
+	{
+		tracing::debug!(%error, "the server's socket is IPv6 only");
 	}
-	noq::Endpoint::server(config.clone(), SocketAddr::from(([0u16; 8], default_port)))
-		.or_else(|_| noq::Endpoint::server(config, SocketAddr::from(([0u8; 4], default_port))))
+	socket.bind(&addr.into())?;
+	Ok(socket.into())
 }
 
 #[cfg(test)]
@@ -541,8 +467,8 @@ mod tests {
 		/// How long from the accept loop handing it over until
 		/// [`Gate::preauth`] returned.
 		took: Duration,
-		/// How it ended: `admitted`, `refused`, `handshake`, `blocked`,
-		/// `auth` or `timed out`.
+		/// How it ended: `admitted`, `refused`, `handshake`, `auth` or
+		/// `timed out`.
 		how:  &'static str,
 	}
 
@@ -555,7 +481,7 @@ mod tests {
 		let gate = Arc::clone(gate);
 		tokio::spawn(async move {
 			gate
-				.accept_direct(&endpoint, |arriving| {
+				.accept(&endpoint, |arriving| {
 					let arrived = Instant::now();
 					let (gate, tx) = (Arc::clone(&gate), tx.clone());
 					tokio::spawn(async move {
@@ -566,7 +492,6 @@ mod tests {
 							Ok(_) => "admitted",
 							Err(PreAuthError::Refused) => "refused",
 							Err(PreAuthError::Handshake { .. }) => "handshake",
-							Err(PreAuthError::Blocked { .. }) => "blocked",
 							Err(PreAuthError::Auth(_)) => "auth",
 							Err(PreAuthError::TimedOut { .. }) => "timed out",
 						};

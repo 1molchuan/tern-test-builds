@@ -1,9 +1,10 @@
 //! `tern remote serve`: the network service (see the [module docs](super)
 //! for the design and threat model).
 //!
-//! Two endpoints take connections: the direct one on UDP [`DEFAULT_PORT`]
-//! and, unless `--no-iroh`, an iroh endpoint with the host key as its
-//! identity ([`stencil_net::overlay`]). Both feed one pipeline: rate limit →
+//! One endpoint on UDP [`DEFAULT_PORT`] takes connections: directly, and,
+//! unless `--relay none`, through the relay its link (with the host key as
+//! its identity, [`stencil_net::relay`]) reaches for clients no direct way
+//! reaches. Every connection takes one pipeline: rate limit →
 //! QUIC/TLS handshake → authentication on the control stream ([`authenticate`])
 //! → the user's session daemon ([`attach`]: in system mode through a real
 //! login) → [`proxy`] until either side leaves. Everything before
@@ -48,13 +49,16 @@ use std::{
 use bytes::Bytes;
 use noq::{Endpoint, RecvStream, SendStream};
 use parking_lot::Mutex;
+use rustls::pki_types::{CertificateDer, pem::PemObject as _};
 use stencil_net::{
 	Conn, Interfaces, KeyFiles, Network, NodeKey,
 	frame::{read_frame, write_frame},
 	gate::{self, Arriving, Gate, GateOpts, PeerAddr, PreAuthError},
-	overlay::{self, Infra},
+	infra::Infra,
 	policy::{self, Origin, Policy, Privilege},
-	proof, tailscale, tls,
+	proof,
+	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
+	tailscale, tls,
 };
 use stencil_sshkey::PublicKey;
 #[cfg(unix)]
@@ -97,6 +101,9 @@ const MAX_WHOIS: usize = 4;
 /// The largest `authorized_keys` read (system mode).
 #[cfg(unix)]
 const MAX_AUTHORIZED_KEYS: u64 = 1 << 20;
+/// How long the service gives its relay link to come up before it says
+/// why not (startup does not wait for it).
+const RELAY_UP: Duration = Duration::from_secs(10);
 /// How long a silent connection lives (clients keep alive every second).
 const IDLE: Duration = Duration::from_secs(30);
 /// Keys a client may offer.
@@ -208,8 +215,9 @@ struct Args {
 	authorized_keys: Option<PathBuf>,
 	/// `--state-dir`.
 	state_dir:       Option<PathBuf>,
-	/// `--relay`, `--pkarr`; `None` with `--no-iroh`.
-	iroh:            Option<Infra>,
+	/// `--relay`, `--relay-ca`: the relay clients with no direct way reach
+	/// the service through (none with `--relay none`).
+	relay:           Infra,
 }
 
 /// The variable naming the service's state directory when `--state-dir`
@@ -383,19 +391,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 		access:          None,
 		authorized_keys: None,
 		state_dir:       None,
-		iroh:            None,
+		relay:           Infra::stencil(),
 	};
-	let mut infra = Infra::stencil();
-	let mut no_iroh = false;
-	let url = |flag: &str, value: &str| {
-		if value == "none" {
-			return Ok(None);
-		}
-		value
-			.parse()
-			.map(Some)
-			.map_err(|e| format!("{flag}: {value:?}: {e}"))
-	};
+	let mut ca = None;
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
 		let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -406,19 +404,26 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),
 			"--state-dir" => out.state_dir = Some(PathBuf::from(value()?)),
 			"--relay" => {
-				// A relay of one's own may serve QUIC address discovery (an
-				// iroh-relay with `enable_quic_addr_discovery` and TLS, UDP
-				// 7842 open; off by default): probe it there, which one
-				// without it does not answer.
-				infra.relay = url(arg, value()?)?;
-				infra.qad = true;
+				let value = value()?;
+				out.relay.relay = if value == "none" {
+					None
+				} else {
+					let url = value
+						.parse::<url::Url>()
+						.map_err(|e| format!("{arg}: {value:?}: {e}"))?;
+					Some(RelayTarget::new(url))
+				};
 			},
-			"--pkarr" => infra.pkarr = url(arg, value()?)?,
-			"--no-iroh" => no_iroh = true,
+			"--relay-ca" => ca = Some(relay_ca(Path::new(value()?))?),
 			other => return Err(format!("unknown argument {other}")),
 		}
 	}
-	out.iroh = (!no_iroh).then_some(infra);
+	if let Some(ca) = ca {
+		let Some(target) = &mut out.relay.relay else {
+			return Err(String::from("--relay-ca is for a relay; --relay none has none"));
+		};
+		target.ca = Some(ca);
+	}
 	if out.authorized_keys.is_some() && !out.user {
 		return Err(String::from(
 			"--authorized-keys is for --user; the system service reads each user's own",
@@ -427,7 +432,28 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
-/// `tern remote host-key [--user | --state-dir DIR]`: the service's iroh
+/// The certificate in `path` (`--relay-ca`), DER or PEM, that the service
+/// trusts for its relay in place of the OS trust store (a private or test
+/// relay's own).
+///
+/// # Errors
+/// What to print: the file cannot be read, or holds no certificate.
+fn relay_ca(path: &Path) -> Result<CertificateDer<'static>, String> {
+	let why = |error: String| format!("--relay-ca: {}: {error}", path.display());
+	let bytes = std::fs::read(path).map_err(|e| why(e.to_string()))?;
+	let cert = if bytes.starts_with(b"-----BEGIN") {
+		CertificateDer::from_pem_slice(&bytes).map_err(|e| why(e.to_string()))?
+	} else {
+		CertificateDer::from(bytes)
+	};
+	// Checked as the relay link will take it, so a bad file fails here.
+	rustls::RootCertStore::empty()
+		.add(cert.clone())
+		.map_err(|e| why(e.to_string()))?;
+	Ok(cert)
+}
+
+/// `tern remote host-key [--user | --state-dir DIR]`: the service's
 /// endpoint id and fingerprint as one JSON line, making the host key first
 /// if there is none (what a cloud machine's bootstrap reports back). The
 /// service is the one in `DIR`; with `--user` this user's own `tern remote
@@ -475,7 +501,7 @@ pub(super) fn host_key_main(args: &[String]) -> ExitCode {
 	println!(
 		"{}",
 		serde_json::json!({
-			"endpoint_id": key.secret_key().public().to_string(),
+			"endpoint_id": key.id().to_string(),
 			"fingerprint": key.fingerprint(),
 		})
 	);
@@ -517,8 +543,8 @@ fn key_service(
 }
 
 /// `tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR]
-/// [--access FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr
-/// URL|none] [--no-iroh]`.
+/// [--access FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca
+/// FILE]`.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "remote server startup failed");
@@ -615,62 +641,51 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			Ok(config) => config,
 			Err(error) => return Err(fail(&error.to_string())),
 		};
-		let endpoint = match gate::bind_dual_stack(config, args.listen, DEFAULT_PORT) {
-			Ok(endpoint) => endpoint,
-			Err(error) => return Err(fail(&listen_failure(args.listen, &error))),
-		};
-		let overlay = match &args.iroh {
-			Some(infra) => match overlay::server(&host, infra, &profile::tls(IDLE)).await {
-				Ok(overlay) => Some(overlay),
-				Err(error) => return Err(fail(&format!("iroh: {error}"))),
-			},
-			None => None,
-		};
+		let relay_url = args.relay.relay.as_ref().map(|target| target.url.clone());
+		let relaying = args.relay.relay.clone().map(|target| Relaying {
+			identity: RelayIdentity::of(&host),
+			target,
+			proxy: args.relay.proxy.clone(),
+		});
+		// The link lives as long as the endpoint: until the service stops.
+		let (endpoint, link) =
+			match gate::bind_dual_stack(config, args.listen, DEFAULT_PORT, relaying) {
+				Ok(bound) => bound,
+				Err(error) => {
+					let unusable = error
+						.get_ref()
+						.and_then(|inner| inner.downcast_ref::<RelayError>());
+					return Err(match (unusable, &relay_url) {
+						(Some(why), Some(url)) => fail(&format!("relay {url}: {why}")),
+						_ => fail(&listen_failure(args.listen, &error)),
+					});
+				},
+			};
 		let bound = endpoint.local_addr().ok();
 		let local = bound.map_or_default(|a| a.to_string());
 		let port = bound.map_or(DEFAULT_PORT, |a| a.port());
-		let id = host.secret_key().public();
-		let name = |url: &Option<iroh::RelayUrl>| url.as_ref().map(ToString::to_string);
-		let iroh = overlay
-			.as_ref()
-			.zip(args.iroh.as_ref())
-			.map(|(overlay, infra)| {
-				serde_json::json!({
-					"relay": name(&infra.relay),
-					"pkarr": name(&infra.pkarr),
-					"sockets": overlay.bound_sockets().iter().map(ToString::to_string).collect::<Vec<_>>(),
-				})
-			});
+		let id = host.id();
 		println!(
 			"{}",
 			serde_json::json!({
 				"listening": local,
 				"fingerprint": host.fingerprint(),
 				"endpoint_id": id.to_string(),
-				"iroh": iroh,
+				"relay": relay_url.as_ref().map(ToString::to_string),
 			})
 		);
-		let via = match &args.iroh {
-			Some(infra) => {
-				let or_none =
-					|url: &Option<iroh::RelayUrl>| name(url).unwrap_or_else(|| String::from("none"));
-				format!("relay {}, pkarr {}", or_none(&infra.relay), or_none(&infra.pkarr))
-			},
-			None => String::from("iroh off"),
-		};
+		let via = relay_url
+			.as_ref()
+			.map_or_else(|| String::from("no relay"), |url| format!("relay {url}"));
 		eprintln!(
 			"tern remote serve: listening on {local}, host key {}, endpoint id {id} ({via})",
 			host.fingerprint()
 		);
-		if args
-			.iroh
-			.as_ref()
-			.is_some_and(|infra| infra.relay.is_some())
-		{
+		if let Some(url) = &relay_url {
 			eprintln!(
 				"tern remote serve: clients connect to UDP {port} here (the LAN, a public address, a \
-				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to endpoint id \
-				 {id} over the relay"
+				 tailnet; SSH and TCP tunnels don't carry it) or, with no inbound UDP, to \
+				 [user@]{id} through the relay {url}"
 			);
 		} else {
 			eprintln!(
@@ -679,36 +694,35 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			);
 		}
 		tracing::info!(address = %local, "remote server started");
-		let direct = tokio::spawn(tracing::Instrument::instrument(
+		if let (Some(link), Some(url)) = (&link, relay_url) {
+			tokio::spawn(watch_relay(link.clone(), url));
+		}
+		let accepting = tokio::spawn(tracing::Instrument::instrument(
 			accept_loop(Arc::clone(&server), endpoint.clone()),
 			tracing::debug_span!("remote_accept"),
 		));
-		if let Some(overlay) = &overlay {
-			tokio::spawn(tracing::Instrument::instrument(
-				accept_iroh(Arc::clone(&server), overlay.clone()),
-				tracing::debug_span!("remote_iroh_accept"),
-			));
-		}
 		tokio::select! {
 			() = asked => {},
 			() = server.restart.now.notified() => {},
-			_ = direct => return Err(ExitCode::FAILURE),
+			_ = accepting => return Err(ExitCode::FAILURE),
 		}
 		tracing::info!("remote server stopping");
 		eprintln!("tern remote serve: stopping");
 		tracing::Instrument::instrument(
-			server
-				.gate
-				.stop(&endpoint, overlay.as_ref(), gate::STOP_GRACE),
+			server.gate.stop(&endpoint, gate::STOP_GRACE),
 			tracing::debug_span!("remote_stop"),
 		)
 		.await;
+		// After the closes, relayed clients' among them, went out.
+		if let Some(link) = &link {
+			link.stop();
+		}
 		let again = server.restart.exe.lock().take();
 		Ok(again)
 	});
-	// The endpoints, the connections and every task go with the runtime
+	// The endpoint, the connections and every task go with the runtime
 	// (and on Windows the control pipe after them): what starts next finds
-	// the port, the sockets and the pipe free.
+	// the port, the socket and the pipe free.
 	runtime.shutdown_timeout(gate::STOP_GRACE);
 	#[cfg(windows)]
 	drop(held);
@@ -871,38 +885,45 @@ fn start_again(exe: &Path) -> ExitCode {
 	}
 }
 
-/// Hands each connection `endpoint` accepts to [`handle`], refusing
-/// rate-limited sources ([`Gate::accept_direct`]).
+/// Says once whether the service's link to the relay at `url` came up
+/// within [`RELAY_UP`]: `relay link up`, else why not and what to do
+/// ([`relay::diag::hint`]). The link keeps redialing either way.
+async fn watch_relay(link: RelayLink, url: url::Url) {
+	let deadline = tokio::time::Instant::now() + RELAY_UP;
+	while !link.is_up() && tokio::time::Instant::now() < deadline {
+		tokio::time::sleep(Duration::from_millis(100)).await;
+	}
+	if link.is_up() {
+		tracing::info!(relay = %url, "relay link up");
+		eprintln!("tern remote serve: relay link up ({url})");
+	} else {
+		let error = link.last_error().unwrap_or(RelayError::Timeout(RELAY_UP));
+		let hint = relay::diag::hint(&error);
+		tracing::warn!(relay = %url, error = %error, "relay link not up: {hint}");
+		eprintln!(
+			"tern remote serve: relay {url}: {error}; {hint} (clients by endpoint id cannot reach \
+			 this host until the link is up)"
+		);
+	}
+}
+
+/// Hands each connection `endpoint` accepts, directly or through the
+/// relay, to [`handle`], refusing rate-limited sources ([`Gate::accept`]).
 async fn accept_loop(server: Arc<Server>, endpoint: Endpoint) {
 	server
 		.gate
-		.accept_direct(&endpoint, |arriving| session(&server, arriving))
-		.await;
-}
-
-/// Hands each connection the iroh endpoint accepts to [`handle`], refusing
-/// everyone while the global failure budget is spent, and relayed peers
-/// whose endpoint id is blocked ([`Gate::accept_iroh`]).
-async fn accept_iroh(server: Arc<Server>, endpoint: iroh::Endpoint) {
-	server
-		.gate
-		.accept_iroh(&endpoint, |arriving| session(&server, arriving))
+		.accept(&endpoint, |arriving| session(&server, arriving))
 		.await;
 }
 
 /// Serves `arriving` ([`handle`]) on a task of its own, in its
 /// `remote_session` span.
 fn session(server: &Arc<Server>, arriving: Arriving) {
-	let span = match &arriving {
-		Arriving::Direct(incoming) => {
-			tracing::debug_span!("remote_session", peer = %incoming.remote_address())
-		},
-		Arriving::Iroh(_) => tracing::debug_span!("remote_session", kind = "iroh"),
-	};
+	let span = tracing::debug_span!("remote_session", peer = %arriving.peer());
 	tokio::spawn(tracing::Instrument::instrument(handle(Arc::clone(server), arriving), span));
 }
 
-/// What [`gate::bind_dual_stack`] failing on `listen` (`None`:
+/// What [`gate::bind_dual_stack`] failing to bind `listen` (`None`:
 /// [`DEFAULT_PORT`] of every address) with `error` says: the UDP port it
 /// tried, and for one in use what to do.
 fn listen_failure(listen: Option<SocketAddr>, error: &io::Error) -> String {
@@ -1142,7 +1163,7 @@ async fn preauth(
 		Ok(gate::Admitted { conn, peer, value: (send, recv, authed) }) => {
 			Ok(Admitted { conn, peer, send, recv, authed })
 		},
-		Err(PreAuthError::Refused | PreAuthError::Blocked { .. }) => Err(None),
+		Err(PreAuthError::Refused) => Err(None),
 		Err(PreAuthError::Handshake { peer, error }) => {
 			span.in_scope(|| log(&peer, &format!("handshake failed: {error}")));
 			Err(None)
@@ -1242,11 +1263,12 @@ async fn authenticate(
 	let from = peer.origin();
 	// Tailscale only when the policy turns it on and the connection came in
 	// directly over the Tailscale interface (a tailnet source address alone
-	// can be spoofed from anywhere, Cloudflare Mesh included; iroh peers
+	// can be spoofed from anywhere, Cloudflare Mesh included; relayed peers
 	// never count).
 	let tailnet = match *peer {
-		PeerAddr::Ip { remote, local }
+		PeerAddr { remote, local }
 			if tailscale
+				&& !peer.relayed()
 				&& policy.tailscale()
 				&& tailscale::is_tailnet(remote.ip())
 				&& local.and_then(|local| Interfaces::current().carrying(local))
@@ -1474,7 +1496,7 @@ enum Cause {
 /// transport, the user asked for, the policy read and every key looked at.
 #[derive(Debug)]
 struct Denial {
-	/// How the peer came (`UDP`, `iroh`).
+	/// How the peer came (`UDP`, `relay`).
 	transport: &'static str,
 	/// What the attempt said and what became of it.
 	attempt:   Attempt,
@@ -2397,19 +2419,67 @@ mod tests {
 		assert_eq!(bare.is_ok(), cfg!(windows));
 		assert!(parse(&args(&["--listen", "nowhere"])).is_err());
 		assert!(parse(&args(&["--bogus"])).is_err());
-		// iroh is on with Stencil's infrastructure unless told otherwise.
-		let infra = parsed.iroh.expect("iroh on");
-		assert_eq!(infra.relay.map(|u| u.to_string()).as_deref(), Some("https://iroh.stencil.so/"));
-		// Stencil's relay (behind an HTTP proxy) is not probed for the public
-		// address; a relay of one's own is.
-		assert!(!infra.qad);
-		let own = parse(&args(&["--relay", "https://relay.example/"])).expect("parses");
-		assert!(own.iroh.expect("iroh on").qad);
-		let direct = parse(&args(&["--relay", "none", "--pkarr", "none"])).expect("parses");
-		let infra = direct.iroh.expect("iroh on");
-		assert!(infra.relay.is_none() && infra.pkarr.is_none());
-		assert!(parse(&args(&["--no-iroh"])).expect("parses").iroh.is_none());
+		// Stencil's relay, through the environment's proxy, unless told
+		// otherwise.
+		let stencil = parsed.relay.relay.expect("a relay");
+		assert_eq!(stencil.url.as_str(), "https://relay.stencil.so/");
+		assert!(stencil.ca.is_none());
+		assert_eq!(parsed.relay.proxy, stencil_net::infra::ProxyMode::Environment);
+		let own = parse(&args(&["--relay", "https://relay.example:8443"])).expect("parses");
+		let own = own.relay.relay.expect("a relay");
+		assert_eq!(own.url.as_str(), "https://relay.example:8443/");
+		assert!(own.ca.is_none());
+		assert!(
+			parse(&args(&["--relay", "none"]))
+				.expect("parses")
+				.relay
+				.relay
+				.is_none()
+		);
 		assert!(parse(&args(&["--relay", "not a url"])).is_err());
+		// The flags of the transport the relay replaced are unknown now.
+		for gone in ["--pkarr", "--no-iroh"] {
+			assert_eq!(
+				parse(&args(&[gone, "none"])).err(),
+				Some(format!("unknown argument {gone}"))
+			);
+		}
+		// `--relay-ca` pins a certificate, DER or PEM, for the relay.
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+		let dir = tempfile::tempdir().expect("tempdir");
+		NodeKey::load_or_create(dir.path(), KeyFiles::TERN).expect("a key and its certificate");
+		let der_path = dir.path().join(KeyFiles::TERN.cert);
+		let der = std::fs::read(&der_path).expect("the certificate");
+		let body = STANDARD.encode(&der);
+		let lines: Vec<&str> = body
+			.as_bytes()
+			.chunks(64)
+			.map(|line| std::str::from_utf8(line).expect("base64"))
+			.collect();
+		let pem_path = dir.path().join("relay.pem");
+		let pem = format!(
+			"-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+			lines.join("\n")
+		);
+		std::fs::write(&pem_path, pem).expect("write the PEM");
+		let junk_path = dir.path().join("junk.der");
+		std::fs::write(&junk_path, [0x30, 0x03, 0x02, 0x01, 0x00]).expect("write the junk");
+		let with = |relay: &str, file: &Path| {
+			parse(&args(&["--relay", relay, "--relay-ca", file.to_str().expect("UTF-8")]))
+		};
+		for file in [&der_path, &pem_path] {
+			let target = with("https://127.0.0.1:4443", file)
+				.expect("parses")
+				.relay
+				.relay
+				.expect("a relay");
+			assert_eq!(target.url.as_str(), "https://127.0.0.1:4443/");
+			assert_eq!(target.ca.as_deref(), Some(der.as_slice()));
+		}
+		assert!(with("https://127.0.0.1:4443", &junk_path).is_err());
+		assert!(with("https://127.0.0.1:4443", &dir.path().join("missing")).is_err());
+		// A certificate for no relay is a mistake.
+		assert!(with("none", &der_path).is_err());
 	}
 
 	#[test]
@@ -2707,7 +2777,7 @@ mod tests {
 						.expect("client config");
 				let serve = async {
 					let incoming = endpoint.accept().await.expect("a connection");
-					preauth(&server, Arriving::Direct(incoming)).await
+					preauth(&server, Arriving::from(incoming)).await
 				};
 				let ask = async {
 					let conn = client

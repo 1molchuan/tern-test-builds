@@ -23,10 +23,11 @@
 //! keeps its host key across runs, and its policy lets the allowed user's
 //! keys in and nobody else's.
 //!
-//! Over iroh (no relay or pkarr server: the client is told the service's
-//! address), a host named by its endpoint id logs in without a trust
-//! prompt, pins its key for the host's direct address too, and a restart
-//! of the service (`SIGTERM`) tells the client so as it reconnects.
+//! Through a Stencil relay on loopback (one for the whole run, its
+//! certificate pinned), a host named by its endpoint id logs in without a
+//! trust prompt, pins its key for the host's direct address too, and a
+//! restart of the service (`SIGTERM`) tells the client so as it
+//! reconnects; a host behind an HTTP proxy links to the relay through it.
 //!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
@@ -42,7 +43,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
 	sync::{
-		Arc,
+		Arc, LazyLock,
 		atomic::{AtomicBool, AtomicUsize, Ordering},
 	},
 	thread,
@@ -55,7 +56,7 @@ use stencil_files::{
 	ops::{Op, UndoRecord},
 	proto::{Change, Event as FsEvent, Opts, Prio, Request as FsRequest},
 };
-use stencil_net::pins::KnownHosts;
+use stencil_net::{pins::KnownHosts, testing::relay::LoopbackRelay};
 use stencil_screen::{
 	Button, Buttons, Mods as ScreenMods,
 	proto::{Event as ScreenEvent, Open, Request as ScreenRequest},
@@ -69,7 +70,7 @@ use stencil_tern::{
 		identity::Method,
 		remote::{
 			Auth, ConnectError, Denial, DenialStage, HostSpec, Options, Unreachable, Way,
-			connect_with, iroh_hint, iroh_use_infra,
+			connect_with, use_relay,
 		},
 		wire::Spawn,
 	},
@@ -88,7 +89,7 @@ use stencil_window::{ClipboardData, Doc, Image};
 /// How long a wait for something a test expects gives it before failing.
 ///
 /// These tests run real hosts (a service, its daemon, shells, Python
-/// kernels, iroh endpoints), and a full workspace run loads the machine
+/// kernels, relay links), and a full workspace run loads the machine
 /// enough to slow them several times over: a short wait failed them on load
 /// alone. A missing event still fails, after this.
 const WAIT: Duration = Duration::from_secs(60);
@@ -106,10 +107,8 @@ struct Server {
 	port:        u16,
 	/// Its host key.
 	fingerprint: String,
-	/// Its iroh endpoint id (the host key).
+	/// Its endpoint id (the host key).
 	endpoint_id: String,
-	/// Where its iroh endpoint listens on IPv4, when it has one.
-	iroh:        Option<std::net::SocketAddr>,
 	/// Connections it logged in so far (its log says so for each).
 	logins:      Arc<AtomicUsize>,
 	/// Every line of its log so far.
@@ -185,13 +184,6 @@ fn launch(command: &mut Command) -> Server {
 		.expect("address")
 		.parse()
 		.expect("socket address");
-	let iroh = said["iroh"]["sockets"]
-		.as_array()
-		.into_iter()
-		.flatten()
-		.filter_map(|s| s.as_str()?.parse::<std::net::SocketAddr>().ok())
-		.find(std::net::SocketAddr::is_ipv4)
-		.map(|a| std::net::SocketAddr::from(([127, 0, 0, 1], a.port())));
 	Server {
 		child,
 		port: addr.port(),
@@ -203,16 +195,15 @@ fn launch(command: &mut Command) -> Server {
 			.as_str()
 			.expect("endpoint id")
 			.to_owned(),
-		iroh,
 		logins,
 		log,
 	}
 }
 
 /// Starts the user service for `dir`'s keys and daemon on `port` (0: any),
-/// without iroh.
+/// without the relay.
 fn serve(dir: &Path, port: u16) -> Server {
-	serve_with(dir, port, &["--no-iroh"])
+	serve_with(dir, port, &["--relay", "none"])
 }
 
 /// Starts the user service for `dir`'s keys and daemon on `port` (0: any)
@@ -515,28 +506,72 @@ fn spawn(pane: u64, cwd: &Path, program: &str, args: &[&str]) -> Spawn {
 	}
 }
 
+/// The Stencil relay on loopback every relay test here shares: the
+/// client's relay ([`use_relay`]) and the one client it makes are the
+/// process's, so the whole run dials through one relay.
+struct SharedRelay {
+	/// Its URL (`https://127.0.0.1:PORT/`).
+	url:  String,
+	/// Its port.
+	port: u16,
+	/// Its self-signed certificate (DER), which its hosts and the client
+	/// pin.
+	cert: Vec<u8>,
+}
+
+/// The [`SharedRelay`]: started on first use, on a thread and runtime of
+/// its own for the rest of the run, and the client told to dial through
+/// it.
+static RELAY: LazyLock<SharedRelay> = LazyLock::new(|| {
+	let (tx, rx) = std::sync::mpsc::channel();
+	stencil_thread::Builder::new("loopback-relay", stencil_thread::Qos::User)
+		.spawn(move || {
+			let runtime = tokio::runtime::Runtime::new().expect("runtime");
+			runtime.block_on(async move {
+				let relay = LoopbackRelay::start().await.expect("the relay starts");
+				let _ = tx.send(SharedRelay {
+					url:  relay.url().to_string(),
+					port: relay.addr().port(),
+					cert: relay.cert().to_vec(),
+				});
+				std::future::pending::<()>().await;
+			});
+		})
+		.expect("spawn");
+	let relay = rx.recv().expect("the relay starts");
+	use_relay(&relay.url, Some(relay.cert.as_slice())).expect("the client dials through the relay");
+	relay
+});
+
+/// Starts the user service for `dir`'s keys and daemon on `port` (0: any)
+/// linked to the [`SharedRelay`] (its certificate pinned from
+/// `dir/relay_cert.der`), the service's environment having `env` too;
+/// returns once its link is up.
+fn serve_relayed(dir: &Path, port: u16, env: &[(&str, &str)]) -> Server {
+	let relay = &*RELAY;
+	let ca = dir.join("relay_cert.der");
+	std::fs::write(&ca, &relay.cert).expect("the relay's certificate");
+	let ca_path = ca.to_str().expect("a UTF-8 path");
+	let server = serve_env(dir, port, &["--relay", &relay.url, "--relay-ca", ca_path], env);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	server
+}
+
 #[test]
-fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart() {
+fn a_host_reached_by_endpoint_id_logs_in_through_the_relay_and_hears_a_restart() {
 	let (_tmp, dir) = scratch();
 	let me = key(&dir.join("id_me"));
 	authorize(&dir, &[&me]);
-	let offline = ["--relay", "none", "--pkarr", "none"];
-	let server = serve_with(&dir, 0, &offline);
-	iroh_hint(&server.endpoint_id, server.iroh.expect("an iroh endpoint")).expect("hint");
+	let server = serve_relayed(&dir, 0, &[]);
 	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
 	let opts = options(&dir, &dir.join("id_me"));
 
 	// The endpoint id is the host key: no trust prompt, and the pin is
 	// recorded — for the host's direct address too.
-	let (client, welcome) = connect_with(&spec, &opts).expect("logs in over iroh");
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
 	let hop = welcome.identity.acting();
 	assert_eq!(hop.method, Method::SshKey);
-	assert!(
-		hop.from
-			.strip_prefix("iroh:")
-			.is_some_and(|client| client.len() == 10),
-		"the hop names the client's endpoint: {hop:?}"
-	);
+	assert_eq!(hop.from, "relay", "the hop says the client came through the relay: {hop:?}");
 	let known = KnownHosts::at(dir.join("known_hosts"));
 	assert_eq!(known.pinned(&server.endpoint_id), Some(server.fingerprint.clone()));
 	let direct = HostSpec { host: String::from("127.0.0.1"), port: server.port, user: None };
@@ -544,11 +579,11 @@ fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart() {
 	by_address.detach();
 	assert_eq!(known.pinned(&direct.authority()), Some(server.fingerprint.clone()));
 
-	// A pane's output arrives over the iroh connection.
+	// A pane's output arrives over the relayed connection.
 	let pane = welcome.ids + 1;
-	let script = "echo \"over $((6*7)) iroh\"; exec sleep 600";
+	let script = "echo \"over $((6*7)) relayed\"; exec sleep 600";
 	let mut term = client.spawn(spawn(pane, &dir, "/bin/sh", &["-c", script]), Config::default());
-	wait_for(&mut term, "the pane's output", |t| t.contains("over 42 iroh"));
+	wait_for(&mut term, "the pane's output", |t| t.contains("over 42 relayed"));
 
 	// A restart closes the connection saying so: the client reconnects
 	// knowing why rather than after its idle timeout.
@@ -567,8 +602,7 @@ fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart() {
 	);
 	let port = server.port;
 	drop(server);
-	let server = serve_with(&dir, port, &offline);
-	iroh_hint(&server.endpoint_id, server.iroh.expect("an iroh endpoint")).expect("hint");
+	let server = serve_relayed(&dir, port, &[]);
 	// Back with the pane's screen resent: it arrived whatever the order
 	// of its stream and the welcome.
 	let updates =
@@ -576,104 +610,6 @@ fn a_host_reached_by_endpoint_id_logs_in_over_iroh_and_hears_a_restart() {
 	assert!(updates.contains(&Update::Resync { pane }), "{updates:?}");
 	assert_eq!(server.logged_in(1), 1, "one attempt was enough");
 	client.detach();
-}
-
-/// An iroh relay on loopback (plain HTTP, no QUIC), stopped when dropped.
-struct Relay {
-	/// Its URL (`http://127.0.0.1:PORT`).
-	url:      String,
-	/// Its port.
-	port:     u16,
-	/// The server.
-	_server:  iroh_relay::server::Server,
-	/// The runtime it runs on.
-	_runtime: tokio::runtime::Runtime,
-}
-
-/// Starts a [`Relay`].
-fn relay() -> Relay {
-	let runtime = tokio::runtime::Runtime::new().expect("runtime");
-	let server = runtime
-		.block_on(async {
-			let mut config = iroh_relay::server::ServerConfig::default();
-			config.relay =
-				Some(iroh_relay::server::RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
-			iroh_relay::server::Server::spawn(config).await
-		})
-		.expect("the relay starts");
-	let addr = server.http_addr().expect("an HTTP address");
-	Relay {
-		url:      format!("http://{addr}"),
-		port:     addr.port(),
-		_server:  server,
-		_runtime: runtime,
-	}
-}
-
-/// A pkarr server on loopback that has no records and takes none: every
-/// lookup is answered `404`, every publish `503`.
-struct EmptyPkarr {
-	/// Its URL (`http://127.0.0.1:PORT/pkarr`).
-	url:       String,
-	/// Publishes tried so far.
-	publishes: Arc<AtomicUsize>,
-}
-
-/// Starts an [`EmptyPkarr`].
-fn empty_pkarr() -> EmptyPkarr {
-	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("pkarr");
-	let url = format!("http://{}/pkarr", listener.local_addr().expect("address"));
-	let publishes = Arc::new(AtomicUsize::new(0));
-	let counted = Arc::clone(&publishes);
-	stencil_thread::Builder::new("fake-pkarr", stencil_thread::Qos::User)
-		.spawn(move || {
-			for stream in listener.incoming().map_while(Result::ok) {
-				let counted = Arc::clone(&counted);
-				stencil_thread::Builder::new("fake-pkarr-conn", stencil_thread::Qos::User)
-					.spawn(move || {
-						let _ = answer_pkarr(stream, &counted);
-					})
-					.expect("spawn");
-			}
-		})
-		.expect("spawn");
-	EmptyPkarr { url, publishes }
-}
-
-/// Answers the requests on `stream` as an [`EmptyPkarr`].
-fn answer_pkarr(stream: std::net::TcpStream, publishes: &AtomicUsize) -> std::io::Result<()> {
-	use std::io::{Read as _, Write as _};
-	let mut reader = BufReader::new(stream.try_clone()?);
-	let mut out = stream;
-	loop {
-		let mut request = String::new();
-		if reader.read_line(&mut request)? == 0 {
-			return Ok(());
-		}
-		let mut length = 0;
-		loop {
-			let mut line = String::new();
-			if reader.read_line(&mut line)? == 0 {
-				return Ok(());
-			}
-			if line == "\r\n" {
-				break;
-			}
-			if let Some((name, value)) = line.split_once(':')
-				&& name.eq_ignore_ascii_case("content-length")
-			{
-				length = value.trim().parse().unwrap_or(0);
-			}
-		}
-		std::io::copy(&mut (&mut reader).take(length), &mut std::io::sink())?;
-		let status = if request.starts_with("PUT") {
-			publishes.fetch_add(1, Ordering::SeqCst);
-			"503 Service Unavailable"
-		} else {
-			"404 Not Found"
-		};
-		write!(out, "HTTP/1.1 {status}\r\ncontent-length: 0\r\n\r\n")?;
-	}
 }
 
 /// An HTTP proxy on loopback: `CONNECT` tunnels and requests in absolute
@@ -774,49 +710,26 @@ fn tunnel(
 }
 
 #[test]
-fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_proxy() {
+fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 	let (_tmp, dir) = scratch();
 	let me = key(&dir.join("id_me"));
 	authorize(&dir, &[&me]);
-	let relay = relay();
-	let pkarr = empty_pkarr();
+	let relay = &*RELAY;
 	let proxy = proxy();
-	// The service has the relay and the pkarr server only through its
-	// proxy, as on a corporate network.
-	let server = serve_env(&dir, 0, &["--relay", &relay.url, "--pkarr", &pkarr.url], &[
-		("HTTP_PROXY", &proxy.url),
-		("NO_PROXY", ""),
-	]);
+	// The service has the relay only through its proxy, as on a corporate
+	// network.
+	let server = serve_relayed(&dir, 0, &[("HTTPS_PROXY", &proxy.url), ("NO_PROXY", "")]);
 	proxy.saw(&format!("CONNECT 127.0.0.1:{}", relay.port));
-	proxy.saw(&format!("PUT {}/", pkarr.url));
 
-	// The pkarr server takes no record: said once, however often the
-	// service tries again.
-	server.logged("the publish failing", |l| l.contains("cannot publish this host to pkarr"));
-	let deadline = Instant::now() + WAIT;
-	while pkarr.publishes.load(Ordering::SeqCst) < 3 {
-		assert!(Instant::now() < deadline, "the service gave up publishing");
-		thread::sleep(Duration::from_millis(50));
-	}
-	let warned = server
-		.log
-		.lock()
-		.iter()
-		.filter(|l| l.contains("cannot publish this host to pkarr"))
-		.count();
-	assert_eq!(warned, 1, "one warning for a run of failures");
-
-	// A client that knows the relay reaches the host by its endpoint id
-	// though the pkarr server has no record of it.
-	iroh_use_infra(&relay.url, &pkarr.url).expect("infra");
+	// A client on the same relay reaches the host by its endpoint id.
 	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
 	let mut opts = options(&dir, &dir.join("id_me"));
 	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
 	assert_eq!(welcome.identity.acting().method, Method::SshKey);
 	client.detach();
 
-	// An endpoint id nothing answers for: the error says the pkarr server
-	// has no record and the relay got no answer.
+	// An endpoint id no host is linked to the relay as: the error names the
+	// relay and says so.
 	let nobody = PrivateKey::ed25519("").expect("key");
 	let Key::Ed25519(point) = nobody.public().key() else {
 		panic!("an Ed25519 key");
@@ -829,8 +742,8 @@ fn a_host_on_a_known_relay_is_reached_by_endpoint_id_without_pkarr_through_its_p
 		.expect_err("nobody answers")
 		.to_string();
 	assert!(
-		error.contains(&format!("not found at pkarr {}", pkarr.url))
-			&& error.contains(&format!("no answer through relay {}", relay.url)),
+		error.contains(&format!("node {nobody} has no link to the relay"))
+			&& error.contains(&format!("through the relay {} to endpoint {nobody}", relay.url)),
 		"{error}"
 	);
 }
@@ -1322,7 +1235,7 @@ fn serve_home(dir: &Path) -> (Server, PathBuf) {
 	let home = dir.join("home");
 	std::fs::create_dir_all(&home).expect("home");
 	let server =
-		serve_env(dir, 0, &["--no-iroh"], &[("HOME", home.to_str().expect("a UTF-8 path"))]);
+		serve_env(dir, 0, &["--relay", "none"], &[("HOME", home.to_str().expect("a UTF-8 path"))]);
 	(server, home)
 }
 
@@ -1618,7 +1531,10 @@ fn a_notebook_block_in_a_remote_window_runs_cells_on_the_hosts_python() {
 	drop(server);
 	thread::sleep(Duration::from_secs(1));
 	let server =
-		serve_env(&dir, port, &["--no-iroh"], &[("HOME", home.to_str().expect("a UTF-8 path"))]);
+		serve_env(&dir, port, &["--relay", "none"], &[(
+			"HOME",
+			home.to_str().expect("a UTF-8 path"),
+		)]);
 	let slept = view_until(&mut app, "the cell finishing after the reconnect", |app| {
 		cell_text(app, block, 1).filter(|t| t.contains("slept"))
 	});
@@ -1781,7 +1697,7 @@ fn an_installed_state_directory_keeps_the_host_key_and_its_policy_lets_the_allow
 	let access = state.join("access.toml");
 	let with_state = |access: &Path| {
 		let (state, access) = (state.to_string_lossy(), access.to_string_lossy());
-		serve_with(&dir, 0, &["--no-iroh", "--state-dir", &state, "--access", &access])
+		serve_with(&dir, 0, &["--relay", "none", "--state-dir", &state, "--access", &access])
 	};
 
 	// The service uses the key install made, run after run.
@@ -2083,8 +1999,6 @@ mod system {
 					"--listen",
 					"127.0.0.1:0",
 					"--relay",
-					"none",
-					"--pkarr",
 					"none",
 					"--state-dir",
 				])

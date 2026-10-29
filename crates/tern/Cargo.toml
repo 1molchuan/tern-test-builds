@@ -106,7 +106,6 @@ yaml-rust.workspace = true
 # panes live in the daemon `tern web serve` fronts).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 getrandom.workspace = true
-iroh.workspace = true
 libc.workspace = true
 # The environment panes start from (a fresh login's) and the user's omp
 # (Carly, git AI help).
@@ -174,10 +173,9 @@ embed-resource.workspace = true
 # schema in pure Rust (no `protoc`), prost-build writes the Rust.
 prost-build.workspace = true
 protox.workspace = true
-# The web client's Subresource Integrity (`TERN_WEB_PKG`): sha384 in
-# standard base64. data-encoding is here anyway (its runtime features, so
-# iroh's proc-macro dependency builds once: "One build", workspace manifest);
-# sha2 is the runtime's build of it.
+# The web client's Subresource Integrity (`TERN_WEB_PKG`): sha384 (sha2, the
+# runtime's build of it: "One build", workspace manifest) in standard base64
+# (data-encoding).
 data-encoding.workspace = true
 sha2.workspace = true
 
@@ -196,9 +194,10 @@ luau-jit = ["stencil-plugins/luau-jit"]
 [dev-dependencies]
 tempfile.workspace = true
 
-# A relay on loopback for the remoting tests.
+# A Stencil relay on loopback for the remoting tests
+# (`stencil_net::testing::relay::LoopbackRelay`).
 [target.'cfg(unix)'.dev-dependencies]
-iroh-relay.workspace = true
+stencil-net = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

@@ -17,6 +17,8 @@
 //! assert_eq!(allow.admit(&peer_b, b"omp-state/1"), Admit::Refuse);
 //! ```
 
+#[cfg(all(feature = "relay-server", feature = "server"))]
+pub mod relay;
 pub mod shim;
 
 use std::collections::{HashMap, HashSet};
@@ -30,12 +32,12 @@ use parking_lot::RwLock;
 
 use crate::{Admission, Admit, NodeId, PeerBook, PeerInfo, Way};
 #[cfg(feature = "server")]
-use crate::{Net, NetConfig, NodeKey, overlay::Infra};
+use crate::{Net, NetConfig, NodeKey, infra::Infra};
 
 /// `n` nodes on loopback that know each other.
 ///
 /// Each binds
-/// `127.0.0.1:0` without iroh or relay ([`Infra::none`]), declares `alpns`
+/// `127.0.0.1:0` without a relay ([`Infra::none`]), declares `alpns`
 /// (nothing is claimed: a test listens where it serves), admits every node
 /// ([`AllowAll`]), and finds every other node in its [`StaticBook`] at its
 /// direct way (`udp:127.0.0.1:<port>`). Tests that need other seams or
@@ -44,7 +46,7 @@ use crate::{Net, NetConfig, NodeKey, overlay::Infra};
 /// # Panics
 /// When a key cannot be made or a node cannot bind.
 #[cfg(feature = "server")]
-pub async fn mesh(n: usize, alpns: &[&'static [u8]]) -> Vec<Net> {
+pub fn mesh(n: usize, alpns: &[&'static [u8]]) -> Vec<Net> {
 	let books: Vec<Arc<StaticBook>> = (0..n).map(|_| Arc::default()).collect();
 	let mut nets = Vec::with_capacity(n);
 	for book in &books {
@@ -53,8 +55,7 @@ pub async fn mesh(n: usize, alpns: &[&'static [u8]]) -> Vec<Net> {
 			NetConfig::new(key, alpns.to_vec(), Arc::<StaticBook>::clone(book), Arc::new(AllowAll));
 		cfg.infra = Infra::none();
 		cfg.direct = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
-		cfg.iroh = false;
-		nets.push(Net::bind(cfg).await.expect("a node binds on loopback"));
+		nets.push(Net::bind(cfg).expect("a node binds on loopback"));
 	}
 	let ways: Vec<(NodeId, Way)> = nets
 		.iter()

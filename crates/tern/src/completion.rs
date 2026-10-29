@@ -513,9 +513,12 @@ const REMOTE: &[Cmd] = &[
 			valued("--access", "the access policy file", Arg::Path),
 			valued("--authorized-keys", "the authorized keys file (with --user)", Arg::Path),
 			valued("--state-dir", "keep its state here", Arg::Dir),
-			valued("--relay", "this relay", Arg::Words(&[("none", "no relay")])),
-			valued("--pkarr", "this pkarr server", Arg::Words(&[("none", "no pkarr")])),
-			flag("--no-iroh", "direct connections only"),
+			valued(
+				"--relay",
+				"this relay (URL)",
+				Arg::Words(&[("none", "no relay: direct connections only")]),
+			),
+			valued("--relay-ca", "trust this certificate for the relay", Arg::Path),
 		],
 		..cmd("serve", "the network service in front of session daemons")
 	},

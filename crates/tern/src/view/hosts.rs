@@ -19,8 +19,8 @@
 //!   row of its own, where the account's name follows its picture. A press
 //!   opens the host popover, which leads with the account (Go to Stencil,
 //!   Settings…, Sign out) while signed in.
-//! - **Add remote host** (⌃⌘N): a dialog taking an address, an iroh endpoint id
-//!   or a peer found on the tailnet
+//! - **Add remote host** (⌃⌘N): a dialog taking an address, an endpoint id
+//!   (reached through the relay) or a peer found on the tailnet
 //!   ([`remote::discover`](crate::daemon::remote::discover)), and the user to
 //!   act as. The first connection stops on the host key's fingerprint for the
 //!   user to compare and trust (the pin is kept; a changed key later is

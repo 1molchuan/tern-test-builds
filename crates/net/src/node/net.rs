@@ -1,4 +1,4 @@
-//! A node: [`Net::bind`] binds its direct endpoint (and its iroh one)
+//! A node: [`Net::bind`] binds its endpoint (direct UDP and its relay link)
 //! behind one pre-authentication gate; every connection that arrives is
 //! proven (its peer's key), admitted ([`Admission`], the failure limiter)
 //! and handed to the listener of its protocol.
@@ -10,7 +10,6 @@ use std::{
 	time::Duration,
 };
 
-use iroh::{EndpointAddr, address_lookup::memory::MemoryLookup};
 use parking_lot::Mutex;
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::{
@@ -31,8 +30,9 @@ use crate::{
 	Admission, Admit, Conn, ConnInfo, Interfaces, NodeId, NodeKey, PeerBook, PeerEvent, PeerInfo,
 	Way,
 	gate::{self, Arriving, Gate, GateOpts, PeerAddr, PreAuthError},
+	infra::Infra,
 	limit::Source,
-	overlay::{self, Infra},
+	relay::{self, RelayIdentity, RelayLink, Relaying},
 	tls::{self, ClientAuth, TlsOpts},
 };
 
@@ -62,19 +62,21 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 	Ok(server)
 }
 
-/// The node's direct endpoint, serving `server`: on `direct`, else on
+/// The node's endpoint, serving `server`: on `direct`, else on
 /// [`DEFAULT_MESH_PORT`] of every address (IPv6 dual-stack, IPv4 when
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
 /// datagrams allowed up to [`tls::JUMBO_UDP_PAYLOAD`] (a bound that keeps
-/// noq's GSO batches within one UDP send).
+/// noq's GSO batches within one UDP send); with its link to the relay
+/// `relaying` names ([`relay::bind`]).
 ///
 /// # Errors
-/// The address cannot be bound (in use, not this host's), or no tokio
-/// runtime runs the call.
+/// The address cannot be bound (in use, not this host's), the relay's URL
+/// or certificate is unusable, or no tokio runtime runs the call.
 fn bind_endpoint(
 	server: noq::ServerConfig,
 	direct: Option<SocketAddr>,
-) -> io::Result<noq::Endpoint> {
+	relaying: Option<Relaying>,
+) -> io::Result<(noq::Endpoint, Option<RelayLink>)> {
 	let socket = match direct {
 		Some(addr) => udp_socket(addr)?,
 		None => udp_socket(SocketAddr::from(([0u16; 8], DEFAULT_MESH_PORT)))
@@ -84,7 +86,7 @@ fn bind_endpoint(
 	config
 		.max_udp_payload_size(tls::JUMBO_UDP_PAYLOAD)
 		.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-	noq::Endpoint::new(config, Some(server), socket, Arc::new(noq::TokioRuntime))
+	relay::bind(socket, config, Some(server), relaying)
 }
 
 /// A UDP socket bound to `addr` (an IPv6 one dual-stack), with
@@ -111,19 +113,19 @@ fn udp_socket(addr: SocketAddr) -> io::Result<std::net::UdpSocket> {
 /// declares, the seams it consults and its timeouts. [`NetConfig::new`]
 /// fills in the defaults.
 pub struct NetConfig {
-	/// The node's key: its id, its iroh identity and the certificate its
+	/// The node's key: its id, what proves it to its relay, and the certificate its
 	/// direct connections present (both ways).
 	pub key:             NodeKey,
-	/// The iroh relay and pkarr server ([`Infra::stencil`] by default).
+	/// The relay the node links to, through which peers no direct way
+	/// reaches are reached ([`Way::Relay`], raced last) and which reaches
+	/// the node for them, and the proxy it is reached through
+	/// ([`Infra::stencil`] by default).
 	pub infra:           Infra,
 	/// The direct endpoint's address. `None`: every address on
 	/// [`DEFAULT_MESH_PORT`] (IPv6 dual-stack, else IPv4); tests bind
 	/// `127.0.0.1:0`.
 	pub direct:          Option<SocketAddr>,
-	/// Whether the node binds an iroh endpoint too (reached by id,
-	/// hole-punched or relayed). Default `true`.
-	pub iroh:            bool,
-	/// The protocols (ALPNs) TLS offers on both endpoints, fixed at bind
+	/// The protocols (ALPNs) TLS offers, fixed at bind
 	/// (beyond [`Net::declare`]): every protocol a role of the node may
 	/// ever serve. Declared is not served: a protocol no listener claims is
 	/// refused [`close::NOT_SERVING`].
@@ -141,8 +143,7 @@ pub struct NetConfig {
 	pub admission:       Arc<dyn Admission>,
 	/// The pre-authentication gate's bounds ([`GateOpts::default`]).
 	pub gate:            GateOpts,
-	/// How long a silent connection lives (and an iroh one at least its
-	/// relay path's 30 s). Default 30 s.
+	/// How long a silent connection lives. Default 30 s.
 	pub idle:            Duration,
 	/// How long a pooled connection no link keeps up may go unused before
 	/// it is closed. Default 60 s.
@@ -151,8 +152,8 @@ pub struct NetConfig {
 
 impl NetConfig {
 	/// The defaults for everything but the key, the protocols and the seams:
-	/// Stencil's relay and pkarr server, every address on
-	/// [`DEFAULT_MESH_PORT`], iroh on, no 0-RTT, a backlog of 128, the
+	/// Stencil's relay, every address on
+	/// [`DEFAULT_MESH_PORT`], no 0-RTT, a backlog of 128, the
 	/// default gate, a 30 s idle timeout and a 60 s pool idle close.
 	pub fn new(
 		key: NodeKey,
@@ -164,7 +165,6 @@ impl NetConfig {
 			key,
 			infra: Infra::stencil(),
 			direct: None,
-			iroh: true,
 			alpns,
 			early_data: false,
 			listen_backlog: 128,
@@ -184,10 +184,10 @@ impl NetConfig {
 /// dials or serves (clones share the node). It stores no membership: its
 /// [`PeerBook`] says where peers are, its [`Admission`] who may connect.
 /// Every connection it hands out names a peer the TLS handshake proved:
-/// an iroh endpoint id, or on a direct path the key of the certificate
-/// the peer presented (a direct client without one is refused).
+/// the key of the certificate the peer presented, directly or through the
+/// relay (a client without one is refused).
 ///
-/// The last clone dropped closes the endpoints; [`Net::shutdown`] says
+/// The last clone dropped closes the endpoint; [`Net::shutdown`] says
 /// goodbye first.
 #[derive(Clone)]
 pub struct Net(pub(super) Arc<Inner>);
@@ -201,23 +201,17 @@ pub(super) struct Inner {
 	/// The TLS settings it serves with (no streams before admission; a
 	/// client certificate asked for).
 	pub(super) tls:       TlsOpts,
-	/// Its relay and pkarr server.
-	pub(super) infra:     Infra,
-	/// [`NetConfig::idle`].
-	pub(super) idle:      Duration,
 	/// [`NetConfig::listen_backlog`].
 	pub(super) backlog:   usize,
 	/// Where to dial a node.
 	pub(super) peer_book: Arc<dyn PeerBook>,
 	/// Who may connect.
 	admission:            Arc<dyn Admission>,
-	/// The direct endpoint, which also dials.
+	/// The direct endpoint, which also dials (and carries relayed paths).
 	pub(super) endpoint:  noq::Endpoint,
-	/// The iroh endpoint, when the node uses iroh.
-	pub(super) iroh:      Option<iroh::Endpoint>,
-	/// The iroh endpoint's addresses learned from hints.
-	lookup:               Option<MemoryLookup>,
-	/// The gate in front of both endpoints.
+	/// The link to the relay, when the node has one.
+	pub(super) relay:     Option<RelayLink>,
+	/// The gate in front of the endpoint.
 	gate:                 Arc<Gate>,
 	/// The declared protocols and their claims.
 	pub(super) claims:    Arc<Mutex<Claims>>,
@@ -249,16 +243,19 @@ pub(super) enum Turned {
 }
 
 impl Net {
-	/// Binds the node as `cfg` says: the direct endpoint (TLS offering
-	/// `cfg.alpns`, asking for client certificates), the iroh endpoint with
-	/// the node's key when `cfg.iroh`, and the gate in front of both. It
+	/// Binds the node as `cfg` says: the endpoint (TLS offering
+	/// `cfg.alpns`, asking for client certificates), its link to the relay
+	/// `cfg.infra` names, and the gate in front of it. It
 	/// serves at once; no protocol is served until [`Net::listen`] claims
 	/// it. Runs on the current tokio runtime, which must outlive the node.
 	///
 	/// # Errors
-	/// When the address cannot be bound or the key makes no TLS
-	/// configuration.
-	pub async fn bind(cfg: NetConfig) -> io::Result<Self> {
+	/// When the address cannot be bound, the key makes no TLS
+	/// configuration, or the relay's URL or certificate is unusable.
+	///
+	/// # Panics
+	/// Outside a tokio runtime (its tasks and socket are the runtime's).
+	pub fn bind(cfg: NetConfig) -> io::Result<Self> {
 		let tls = TlsOpts {
 			alpns:           cfg.alpns.clone(),
 			idle:            cfg.idle,
@@ -269,32 +266,20 @@ impl Net {
 			max_udp_payload: tls::JUMBO_UDP_PAYLOAD,
 		};
 		let server = server_config(&cfg.key, &tls)?;
-		let endpoint = bind_endpoint(server, cfg.direct)?;
-		let (iroh, lookup) = if cfg.iroh {
-			let iroh = overlay::server(&cfg.key, &cfg.infra, &tls)
-				.await
-				.map_err(io::Error::other)?;
-			let lookup = MemoryLookup::new();
-			iroh
-				.address_lookup()
-				.map_err(|error| io::Error::other(error.to_string()))?
-				.add(lookup.clone());
-			(Some(iroh), Some(lookup))
-		} else {
-			(None, None)
-		};
+		let key = cfg.key;
+		let Infra { relay: target, proxy } = cfg.infra;
+		let relaying =
+			target.map(|target| Relaying { identity: RelayIdentity::of(&key), target, proxy });
+		let (endpoint, relay) = bind_endpoint(server, cfg.direct, relaying)?;
 		let inner = Arc::new(Inner {
-			id: cfg.key.id(),
-			key: cfg.key,
+			id: key.id(),
+			key,
 			tls,
-			infra: cfg.infra,
-			idle: cfg.idle,
 			backlog: cfg.listen_backlog,
 			peer_book: cfg.peer_book,
 			admission: cfg.admission,
 			endpoint,
-			iroh,
-			lookup,
+			relay,
 			gate: Gate::new(cfg.gate),
 			claims: Arc::new(Mutex::new(Claims::new(cfg.alpns))),
 			pool: Mutex::default(),
@@ -320,7 +305,7 @@ impl Net {
 		self.0.endpoint.local_addr()
 	}
 
-	/// Declares `alpn` after bind, on both endpoints, so that it may be
+	/// Declares `alpn` after bind, so that it may be
 	/// claimed: TLS offers it to connections from now on. Optional: the
 	/// protocols declared at bind are what peers rely on.
 	///
@@ -348,9 +333,6 @@ impl Net {
 			},
 		};
 		inner.endpoint.set_server_config(Some(server));
-		if let Some(iroh) = &inner.iroh {
-			iroh.set_alpns(opts.alpns.iter().map(|alpn| alpn.to_vec()).collect());
-		}
 		claims.declared = opts.alpns;
 		Ok(())
 	}
@@ -366,7 +348,7 @@ impl Net {
 	/// network (Tailscale, then Cloudflare Mesh), then every other address
 	/// of an interface that is up (no loopback or link-local, IPv6 only on a
 	/// dual-stack endpoint), with the bound port; for one on a single
-	/// address, that one; then its iroh id and home relay when it uses iroh.
+	/// address, that one; then [`Way::Relay`] when it has a relay.
 	pub fn local_ways(&self) -> Vec<Way> {
 		let mut ways = Vec::new();
 		if let Ok(bound) = self.0.endpoint.local_addr() {
@@ -381,19 +363,21 @@ impl Net {
 				ways.push(Way::from(bound));
 			}
 		}
-		if let Some(iroh) = &self.0.iroh {
-			let relay = iroh.addr().relay_urls().next().cloned();
-			ways.push(Way::Iroh { id: self.0.id, relay });
+		if self.0.relay.is_some() {
+			ways.push(Way::Relay);
 		}
 		ways
 	}
 
-	/// `node` is at `addr`: the next dial to it tries `addr` first, and the
-	/// iroh endpoint dials its id there too.
+	/// The node's link to its relay, when it has one: whether it is up,
+	/// the address the relay sees, why it last failed (status and
+	/// `doctor`).
+	pub fn relay(&self) -> Option<&RelayLink> {
+		self.0.relay.as_ref()
+	}
+
+	/// `node` is at `addr`: the next dial to it tries `addr` first.
 	pub fn add_hint(&self, node: NodeId, addr: SocketAddr) {
-		if let (Some(lookup), Ok(id)) = (&self.0.lookup, node.to_endpoint_id()) {
-			lookup.add_endpoint_info(EndpointAddr::new(id).with_ip_addr(addr));
-		}
 		self.0.pool.lock().hint(node, Way::from(addr));
 	}
 
@@ -423,29 +407,27 @@ impl Net {
 		inner.hub.close_all(close::RESTARTING, b"restarting");
 		inner
 			.gate
-			.stop(&inner.endpoint, inner.iroh.as_ref(), gate::STOP_GRACE)
+			.stop(&inner.endpoint, gate::STOP_GRACE)
 			.await;
 		let tasks = std::mem::take(&mut *inner.tasks.lock());
 		for task in tasks {
 			task.abort();
 		}
+		if let Some(relay) = &inner.relay {
+			relay.stop();
+		}
 	}
 }
 
 impl Inner {
-	/// Starts the accept loops and the pool's sweeper (closing connections
+	/// Starts the accept loop and the pool's sweeper (closing connections
 	/// idle for `pool_idle_close`); they end with the node.
 	fn start(self: &Arc<Self>, pool_idle_close: Duration) {
 		let mut tasks = Vec::new();
 		let (gate, endpoint) = (Arc::clone(&self.gate), self.endpoint.clone());
 		let arrive = arrivals(Arc::downgrade(self));
-		let direct = tokio::spawn(async move { gate.accept_direct(&endpoint, arrive).await });
-		tasks.push(direct.abort_handle());
-		if let Some(iroh) = self.iroh.clone() {
-			let (gate, arrive) = (Arc::clone(&self.gate), arrivals(Arc::downgrade(self)));
-			let overlay = tokio::spawn(async move { gate.accept_iroh(&iroh, arrive).await });
-			tasks.push(overlay.abort_handle());
-		}
+		let accepting = tokio::spawn(async move { gate.accept(&endpoint, arrive).await });
+		tasks.push(accepting.abort_handle());
 		let sweeper = tokio::spawn(pool::sweep(Arc::downgrade(self), pool_idle_close));
 		tasks.push(sweeper.abort_handle());
 		tasks.push(self.hub.start());
@@ -465,7 +447,7 @@ impl Inner {
 			self.gate.failed(from);
 			return Err(Turned::NoCertificate);
 		};
-		let source = Source::Endpoint(node.0);
+		let source = Source::Node(node.0);
 		if self.gate.blocked_source(source) {
 			conn.close(close::DENIED, b"denied");
 			return Err(Turned::Blocked);
@@ -535,16 +517,16 @@ async fn arrive(inner: Arc<Inner>, arriving: Arriving) {
 
 /// Who `conn`, accepted from `from`, is: `node`, reached back over the
 /// address it came from (direct, with the private network this host's
-/// address it reached is on) or by its id (iroh).
+/// address it reached is on), or through the relay it came through.
 fn accepted(node: NodeId, conn: &Conn, from: &PeerAddr) -> PeerInfo {
-	let (way, network) = match (conn, from) {
-		(Conn::Direct(_), &PeerAddr::Ip { remote, local }) => {
-			let network = local
-				.filter(|ip| !ip.is_loopback())
-				.and_then(|ip| Interfaces::current().carrying(ip));
-			(Way::from(remote), network)
-		},
-		_ => (Way::Iroh { id: node, relay: None }, None),
+	let (way, network) = if from.relayed() {
+		(Way::Relay, None)
+	} else {
+		let PeerAddr { remote, local } = *from;
+		let network = local
+			.filter(|ip| !ip.is_loopback())
+			.and_then(|ip| Interfaces::current().carrying(ip));
+		(Way::from(remote), network)
 	};
 	PeerInfo { node, way, path: conn.path(), addr: conn.remote_addr(), network }
 }

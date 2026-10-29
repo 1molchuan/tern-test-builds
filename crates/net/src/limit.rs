@@ -10,9 +10,9 @@
 //! networks is slowed as a whole, at the price of locking everyone out
 //! while it lasts.
 //!
-//! Peers over iroh have no address worth counting (a relayed one is the
-//! relay's), so they count per endpoint id. Ids cost nothing to make, so
-//! for them the global budget is the real bound.
+//! A node runtime also counts a refused node by its id ([`Source::Node`]):
+//! peers behind one NAT share an address. Ids cost nothing to make, so for
+//! them the global budget is the real bound.
 
 use std::{
 	collections::HashMap,
@@ -34,8 +34,8 @@ pub const MAX_TRACKED: usize = 4096;
 pub enum Source {
 	/// A direct connection's address.
 	Ip(IpAddr),
-	/// An iroh peer's endpoint id.
-	Endpoint([u8; 32]),
+	/// A node's id, proven by its handshake.
+	Node([u8; 32]),
 }
 
 impl From<IpAddr> for Source {
@@ -44,15 +44,20 @@ impl From<IpAddr> for Source {
 	}
 }
 
-/// What failures from `source` count against: the IPv4 address, the IPv6
-/// `/64`, or the endpoint id.
+/// What failures from `source` count against.
+///
+/// The IPv4 address, the IPv6
+/// `/64`, or the node's id. A relayed peer's synthetic address
+/// ([`crate::relay::is_relayed_ip`]) counts as itself: it stands for one
+/// node, and every relayed peer shares its `/64`.
 pub fn network(source: Source) -> Source {
 	match source {
+		Source::Ip(ip) if crate::relay::is_relayed_ip(ip) => Source::Ip(ip.to_canonical()),
 		Source::Ip(ip) => Source::Ip(match ip.to_canonical() {
 			IpAddr::V4(v4) => IpAddr::V4(v4),
 			IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
 		}),
-		Source::Endpoint(id) => Source::Endpoint(id),
+		Source::Node(id) => Source::Node(id),
 	}
 }
 
@@ -94,10 +99,8 @@ impl Limiter {
 		}
 	}
 
-	/// Counts a failure from a source not known yet (an iroh peer that
-	/// never finished its handshake) at `now`: against the global budget
-	/// only.
-	pub fn fail_anonymous(&mut self, now: Instant) {
+	/// Counts a failure at `now` against the global budget.
+	fn fail_globally(&mut self, now: Instant) {
 		let global = self.global.get_or_insert((0, now));
 		if now.duration_since(global.1) >= WINDOW {
 			*global = (0, now);
@@ -107,7 +110,7 @@ impl Limiter {
 
 	/// Counts a failure from `source` at `now`.
 	pub fn fail(&mut self, source: Source, now: Instant) {
-		self.fail_anonymous(now);
+		self.fail_globally(now);
 		let net = network(source);
 		if self.failures.len() >= MAX_TRACKED && !self.failures.contains_key(&net) {
 			self
@@ -191,7 +194,7 @@ mod tests {
 		}
 		let stranger = ip("203.0.113.1");
 		assert!(limiter.blocked(stranger, t0), "the budget is spent for everyone");
-		assert!(limiter.blocked(Source::Endpoint([7; 32]), t0), "iroh peers too");
+		assert!(limiter.blocked(Source::Node([7; 32]), t0), "nodes counted by id too");
 		assert!(!limiter.blocked(stranger, t0 + WINDOW), "until the window passes");
 	}
 }

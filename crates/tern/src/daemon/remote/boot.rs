@@ -300,7 +300,7 @@ mod runtime {
 		let host = NodeKey::load_or_create_seeded(&dir, KeyFiles::TERN, &seed.0)?;
 		json_file(
 			&dir.join("host-key.json"),
-			&serde_json::json!({"endpoint_id": host.secret_key().public().to_string(), "fingerprint": host.fingerprint()}),
+			&serde_json::json!({"endpoint_id": host.id().to_string(), "fingerprint": host.fingerprint()}),
 			false,
 		)
 	}
@@ -575,7 +575,7 @@ mod runtime {
 				serde_json::from_slice(&fs::read(dir.join("host-key.json")).unwrap()).unwrap();
 			assert_eq!(
 				value,
-				serde_json::json!({"endpoint_id": host.secret_key().public().to_string(), "fingerprint": host.fingerprint()})
+				serde_json::json!({"endpoint_id": host.id().to_string(), "fingerprint": host.fingerprint()})
 			);
 			send_files(home.path(), &seed, &authorized_key, None).unwrap();
 			assert!(!dir.join("machine.json").exists());

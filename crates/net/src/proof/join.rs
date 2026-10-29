@@ -279,7 +279,8 @@ pub enum NotTailnet {
 	/// The policy takes no Tailscale identities.
 	#[error("the policy takes no Tailscale identities")]
 	Off,
-	/// The connection is not a direct one with known addresses (iroh).
+	/// The connection is not a direct one with known addresses (it came
+	/// through the relay).
 	#[error("not a direct connection")]
 	NotDirect,
 	/// The connection did not arrive on this host's Tailscale interface.
@@ -437,11 +438,9 @@ async fn admit(
 /// The Tailscale identity of `conn`'s peer, when `server` takes one
 /// ([`tailnet_identity`], `whois` off the async threads).
 async fn tailnet_of(conn: &Conn, server: &JoinServer) -> Result<String, NotTailnet> {
-	let Conn::Direct(direct) = conn else {
-		return Err(NotTailnet::NotDirect);
-	};
-	// The handshake's path: a direct connection opens no others.
-	let local = direct
+	// The handshake's path: a connection opens no others.
+	let local = conn
+		.quic()
 		.path(noq::PathId::ZERO)
 		.and_then(|path| path.local_ip().ok().flatten());
 	let (Some(remote), local) = (conn.remote_addr(), local) else {
@@ -603,7 +602,7 @@ mod tests {
 			async { serving.accept().await.expect("an incoming").await },
 		);
 		let (dialed, accepted) = (dialed.expect("dialed"), accepted.expect("accepted"));
-		(Conn::Direct(dialed), Conn::Direct(accepted), dialing, serving)
+		(Conn::from(dialed), Conn::from(accepted), dialing, serving)
 	}
 
 	/// Joins over (`joiner`, `target`) with `creds`, the target serving
@@ -727,56 +726,63 @@ mod tests {
 		println!("MEASURE join.replay_rejected=1");
 	}
 
-	/// The plan's iroh case, through a relay on loopback (no internet).
-	#[cfg(unix)]
+	/// The plan's relayed case: two nodes that only the relay on loopback
+	/// connects (no internet), the device's key proven end to end.
+	#[cfg(all(feature = "server", feature = "relay-server"))]
 	#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-	async fn a_device_with_an_authorized_key_joins_over_iroh() {
-		use iroh::{
-			Endpoint, EndpointAddr, RelayConfig, RelayMap, RelayMode, RelayUrl, endpoint::presets,
+	async fn a_device_with_an_authorized_key_joins_through_the_relay() {
+		use crate::{
+			Net, NetConfig, PathKind, ProtocolOpts,
+			infra::{Infra, ProxyMode},
+			relay::RelayTarget,
+			testing::{AllowAll, StaticBook, relay::LoopbackRelay},
 		};
 
-		let mut config = iroh_relay::server::ServerConfig::default();
-		config.relay = Some(iroh_relay::server::RelayConfig::new((std::net::Ipv4Addr::LOCALHOST, 0)));
-		let relay = iroh_relay::server::Server::spawn(config)
-			.await
-			.expect("the relay starts");
-		let url: RelayUrl = format!("http://{}", relay.http_addr().expect("an HTTP address"))
-			.parse()
-			.expect("a relay URL");
-		let relay_only = |url: RelayUrl| async move {
-			Endpoint::builder(presets::Minimal)
-				.secret_key(NodeKey::generate_ephemeral().expect("a key").secret_key())
-				.alpns(vec![ALPN.to_vec()])
-				.relay_mode(RelayMode::Custom(RelayMap::from(RelayConfig::new(url, None))))
-				.clear_ip_transports()
-				.bind()
-				.await
-				.expect("a relay-only endpoint")
+		let relay = LoopbackRelay::start().await.expect("the relay starts");
+		let target_of = |relay: &LoopbackRelay| RelayTarget {
+			url: relay.url(),
+			ca:  Some(relay.cert().clone()),
 		};
-		let serving = relay_only(url.clone()).await;
-		tokio::time::timeout(WAIT, serving.online())
-			.await
-			.expect("the target reaches its relay");
-		let dialing = relay_only(url.clone()).await;
-		let to = EndpointAddr::new(serving.id()).with_relay_url(url);
+		let mut nodes = Vec::new();
+		for _ in 0..2 {
+			let key = NodeKey::generate_ephemeral().expect("a key");
+			let book = Arc::new(StaticBook::default());
+			let mut config = NetConfig::new(key, vec![ALPN], book, Arc::new(AllowAll));
+			config.direct = Some(SocketAddr::from(([127, 0, 0, 1], 0)));
+			config.infra = Infra { relay: Some(target_of(&relay)), proxy: ProxyMode::Off };
+			nodes.push(Net::bind(config).expect("a node binds"));
+		}
+		let (dialing, serving) = (&nodes[0], &nodes[1]);
+		let mut listener = serving.listen(ALPN, ProtocolOpts::default()).expect("listen");
+		tokio::time::timeout(WAIT, async {
+			while relay.relay().metrics().links < 2 {
+				tokio::time::sleep(Duration::from_millis(10)).await;
+			}
+		})
+		.await
+		.expect("both nodes link to the relay");
 		let (dialed, accepted) = tokio::join!(
-			async { tokio::time::timeout(WAIT, dialing.connect(to, ALPN)).await },
-			async { serving.accept().await.expect("an incoming").await },
+			tokio::time::timeout(WAIT, dialing.connect(serving.id(), ALPN)),
+			listener.accept(),
 		);
-		let joiner = Conn::Iroh(
-			dialed
-				.expect("the connect ends")
-				.expect("connected via the relay"),
-		);
-		let target = Conn::Iroh(accepted.expect("accepted"));
+		let dialed = dialed
+			.expect("the connect ends")
+			.expect("connected through the relay");
+		assert_eq!(dialed.path(), PathKind::Relayed);
+		let joiner = dialed.conn().clone();
+		let target = accepted.expect("accepted").conn().clone();
 		let device = key("phone");
 		let server = target_with(&[&device]);
 		let (accepted, admitted) =
 			join(&joiner, &target, &server, &[Credential::from_key(device.clone())]).await;
-		assert_eq!(accepted.expect("joined over iroh").principal, ssh::principal(device.public()));
-		admitted.expect("admitted over iroh");
-		dialing.close().await;
-		serving.close().await;
+		assert_eq!(
+			accepted.expect("joined through the relay").principal,
+			ssh::principal(device.public())
+		);
+		admitted.expect("admitted through the relay");
+		for node in &nodes {
+			node.shutdown().await;
+		}
 	}
 
 	/// A target authorizing `keys`' public halves.

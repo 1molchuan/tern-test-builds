@@ -75,7 +75,7 @@ const MAX_OFFERS_FILE: u64 = 16 << 10;
 /// (query values form-encoded; the id in base32).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Link {
-	/// The host's iroh endpoint id (its host key).
+	/// The host's endpoint id (its host key).
 	pub id:          [u8; 32],
 	/// The host key's `SHA256:` fingerprint (the id's, checked).
 	pub fingerprint: String,
@@ -583,15 +583,14 @@ pub fn service_dir() -> Option<PathBuf> {
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub fn host_key(dir: &Path) -> io::Result<([u8; 32], String)> {
 	let key = NodeKey::load_or_create(dir, KeyFiles::TERN)?;
-	Ok((*key.secret_key().public().as_bytes(), key.fingerprint().to_owned()))
+	Ok((key.id().0, key.fingerprint().to_owned()))
 }
 
 /// The link fields a fixed seed gives: an endpoint id and its
 /// fingerprint for screenshots, which must not depend on the machine.
 pub fn sample_host() -> ([u8; 32], String) {
-	let id = *iroh::SecretKey::from_bytes(&[7; 32]).public().as_bytes();
-	let fingerprint = NodeId(id).fingerprint();
-	(id, fingerprint)
+	let id = NodeId::from_seed(&[7; 32]);
+	(id.0, id.fingerprint())
 }
 
 /// This host's address on each private network it is on (Tailscale, then

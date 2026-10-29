@@ -42,9 +42,9 @@
 //!    proxy's) and on the host's own addresses, those this machine reaches over
 //!    Tailscale or Cloudflare Mesh first, then private ones; the first, in that
 //!    order, that answers with that key is the way there and pinned too, else
-//!    the endpoint id over iroh is. No trust prompt follows. A system service's
-//!    key is root's: then the first address that answers is taken, nothing is
-//!    pinned, and the first connection asks as usual.
+//!    the endpoint id through the relay is. No trust prompt follows. A system
+//!    service's key is root's: then the first address that answers is taken,
+//!    nothing is pinned, and the first connection asks as usual.
 //!
 //! Remote scripts are POSIX `sh` fed to `/bin/sh -s` (whatever the login
 //! shell), their values quoted into the script; they answer in `@key=value`
@@ -772,8 +772,8 @@ pub enum SetupEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SetupDone {
 	/// How Tern reaches it: `user@host` over UDP, else `user@<endpoint id>`
-	/// over iroh. Its key is pinned already, unless only root may read it
-	/// (a system service's): then the first connection asks.
+	/// through the relay. Its key is pinned already, unless only root may
+	/// read it (a system service's): then the first connection asks.
 	pub spec: HostSpec,
 	/// The destination as the user named it, to name the host by.
 	pub name: String,
@@ -921,7 +921,7 @@ fn work(
 		Ok(done) => {
 			tracing::info!(
 				elapsed_ms = started.elapsed().as_millis(),
-				iroh = done.spec.endpoint_id().is_some(),
+				relay = done.spec.endpoint_id().is_some(),
 				"remote setup done"
 			);
 			emit(SetupEvent::Done(done));
@@ -1336,7 +1336,7 @@ impl Start {
 /// `tern remote host-key`'s answer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 struct HostKey {
-	/// The iroh endpoint id.
+	/// The endpoint id.
 	endpoint_id: String,
 	/// The `SHA256:` fingerprint.
 	fingerprint: String,
@@ -1874,7 +1874,8 @@ impl<'a> Ssh<'a> {
 			),
 			Start::Windows => format!(
 				"Started Tern's service on {host}; it starts again when you sign in to Windows there, \
-				 whose firewall may keep UDP {DEFAULT_PORT} closed (Tern then reaches it over iroh)"
+				 whose firewall may keep UDP {DEFAULT_PORT} closed (Tern then reaches it through \
+				 the relay)"
 			),
 		}));
 		if let Some(json) = ran.get("hostkey") {
@@ -1893,8 +1894,8 @@ impl<'a> Ssh<'a> {
 
 	/// Picks the way there and pins `key` (when known) for it: the first of
 	/// `candidates` whose UDP port answers with that key, else (pinned too)
-	/// the key's endpoint id, as `user`, over iroh. Without a key the first
-	/// that answers at all, pinning nothing.
+	/// the key's endpoint id, as `user`, through the relay. Without a key the
+	/// first that answers at all, pinning nothing.
 	fn route(
 		&self,
 		candidates: Vec<HostSpec>,
@@ -1919,8 +1920,8 @@ impl<'a> Ssh<'a> {
 					step,
 					format!(
 						"Tern's service on {host} doesn't answer on UDP {DEFAULT_PORT} (tried {tried}); \
-						 `sudo tern remote host-key` there shows the endpoint id to reach it by over \
-						 iroh"
+						 `sudo tern remote host-key` there shows the endpoint id that reaches it \
+						 through the relay"
 					),
 				)),
 			};
@@ -1963,11 +1964,11 @@ impl<'a> Ssh<'a> {
 			return Ok(direct);
 		}
 		emit(SetupEvent::Note(if tried.is_empty() {
-			format!("Tern reaches {host} over iroh")
+			format!("Tern reaches {host} through the relay")
 		} else {
 			format!(
 				"UDP {DEFAULT_PORT} doesn't reach Tern's service on {host} (tried {tried}); Tern \
-				 reaches it over iroh"
+				 reaches it through the relay"
 			)
 		}));
 		Ok(by_id)

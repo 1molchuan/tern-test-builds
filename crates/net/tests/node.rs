@@ -79,7 +79,7 @@ const BURST: u64 = 262_159;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
 	for round in 0..5 {
-		let mut nodes = testing::mesh(2, &[support::BENCH]).await;
+		let mut nodes = testing::mesh(2, &[support::BENCH]);
 		let client = nodes.pop().expect("two nodes");
 		let server = nodes.pop().expect("two nodes");
 		support::serve(
@@ -95,12 +95,7 @@ async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
 		timeout(WAIT, support::sink(stream.send, stream.recv, BURST, None))
 			.await
 			.expect("the burst ends");
-		let stencil_net::Conn::Direct(direct) = conn.conn() else {
-			panic!("a direct connection on loopback");
-		};
-		let stats = direct
-			.path_stats(noq::PathId::ZERO)
-			.expect("the handshake's path");
+		let stats = conn.path_stats().expect("the handshake's path");
 		let lost = stats.lost_packets.saturating_sub(stats.lost_plpmtud_probes);
 		measure(&format!("burst.round{round}.lost_packets"), lost as f64);
 		measure(&format!("burst.round{round}.mtu"), f64::from(stats.current_mtu));
@@ -124,7 +119,7 @@ async fn a_quarter_megabyte_on_fresh_loopback_connections_loses_no_packet() {
 /// (macOS) the receiver already spends one per datagram it reads.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_download_is_acknowledged_once_per_several_packets() {
-	let mut nodes = testing::mesh(2, &[support::BENCH]).await;
+	let mut nodes = testing::mesh(2, &[support::BENCH]);
 	let client = nodes.pop().expect("two nodes");
 	let server = nodes.pop().expect("two nodes");
 	support::serve(
@@ -158,14 +153,10 @@ async fn a_download_is_acknowledged_once_per_several_packets() {
 async fn through_shim(latency: Duration) -> (Net, Net, Shim, PeerConn) {
 	let book = Arc::new(StaticBook::default());
 	let server =
-		support::node(vec![support::BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll))
-			.await;
-	let client = support::node(
-		vec![support::BENCH],
+		support::node(vec![support::BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
+	let client = support::node(vec![support::BENCH],
 		Arc::clone(&book) as Arc<dyn PeerBook>,
-		Arc::new(AllowAll),
-	)
-	.await;
+		Arc::new(AllowAll),);
 	let shim = Shim::start(server.local_addr().expect("the server's address"))
 		.await
 		.expect("the shim");
@@ -250,7 +241,7 @@ async fn real_loss_is_found_and_resent_promptly() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_nodes_serve_three_protocols_and_name_each_other() {
 	let alpns = [P, Q, R];
-	let nodes = testing::mesh(3, &alpns).await;
+	let nodes = testing::mesh(3, &alpns);
 	let accepted = Arc::new(Mutex::new(Vec::new()));
 	let mut serving = Vec::new();
 	for net in &nodes {
@@ -333,12 +324,9 @@ async fn a_node_outside_the_allow_set_is_refused_before_any_listener_and_then_bl
 	let insider_id = inside.id();
 	let admission =
 		Arc::new(Counting { allow: AllowSet::new([insider_id]), calls: AtomicUsize::new(0) });
-	let target = support::node(
-		vec![P],
+	let target = support::node(vec![P],
 		Arc::new(StaticBook::default()),
-		Arc::clone(&admission) as Arc<dyn Admission>,
-	)
-	.await;
+		Arc::clone(&admission) as Arc<dyn Admission>,);
 	let way = Way::from(target.local_addr().expect("the target's address"));
 	let outsider = Net::bind(support::config(
 		outside,
@@ -347,7 +335,6 @@ async fn a_node_outside_the_allow_set_is_refused_before_any_listener_and_then_bl
 		Arc::new(AllowAll),
 		LOOPBACK,
 	))
-	.await
 	.expect("the outsider binds");
 	let insider = Net::bind(support::config(
 		inside,
@@ -356,7 +343,6 @@ async fn a_node_outside_the_allow_set_is_refused_before_any_listener_and_then_bl
 		Arc::new(AllowAll),
 		LOOPBACK,
 	))
-	.await
 	.expect("the insider binds");
 	let mut listener = target.listen(P, ProtocolOpts::default()).expect("listen");
 	let calls = || admission.calls.load(Ordering::SeqCst);
@@ -422,10 +408,10 @@ struct Pair {
 
 impl Pair {
 	/// Two fresh nodes.
-	async fn new() -> Self {
+	fn new() -> Self {
 		let book = || Arc::new(StaticBook::default()) as Arc<dyn PeerBook>;
-		let server = support::node(vec![P, Q], book(), Arc::new(AllowAll)).await;
-		let dialer = support::node(vec![P, Q, U], book(), Arc::new(AllowAll)).await;
+		let server = support::node(vec![P, Q], book(), Arc::new(AllowAll));
+		let dialer = support::node(vec![P, Q, U], book(), Arc::new(AllowAll));
 		let way = Way::from(server.local_addr().expect("the server's address"));
 		Self { server, dialer, way }
 	}
@@ -680,7 +666,7 @@ async fn listener_lifecycle_holds_over_ten_thousand_random_sequences() {
 	let mut rng = Rng(seed);
 	let mut tally = Tally::default();
 	let started = Instant::now();
-	let mut pair = Pair::new().await;
+	let mut pair = Pair::new();
 	for sequence in 0..SEQUENCES {
 		let mut slots = HashMap::new();
 		let mut orphans = Vec::new();
@@ -693,7 +679,7 @@ async fn listener_lifecycle_holds_over_ten_thousand_random_sequences() {
 		if rng.below(SHUTDOWN_ONE_IN) == 0 {
 			tally.shutdowns += 1;
 			shut_down(&pair, slots, orphans, (sequence, steps)).await;
-			pair = Pair::new().await;
+			pair = Pair::new();
 			continue;
 		}
 		// What a dropped listener delivered outlives the whole sequence.
@@ -759,7 +745,7 @@ async fn listener_lifecycle_holds_over_ten_thousand_random_sequences() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hundred_concurrent_connects_make_one_handshake() {
 	const CALLERS: usize = 100;
-	let nodes = testing::mesh(2, &[P]).await;
+	let nodes = testing::mesh(2, &[P]);
 	let (a, b) = (&nodes[0], &nodes[1]);
 	let mut listener = b.listen(P, ProtocolOpts::default()).expect("listen");
 	let mut connects = JoinSet::new();
@@ -819,8 +805,8 @@ async fn a_blacked_out_peer_stalls_then_is_lost_and_its_link_comes_back() {
 		config.idle = IDLE;
 		Net::bind(config)
 	};
-	let b = bind(&book_b).await.expect("b binds");
-	let a = bind(&book_a).await.expect("a binds");
+	let b = bind(&book_b).expect("b binds");
+	let a = bind(&book_a).expect("a binds");
 	let shim_b = Shim::start(b.local_addr().expect("b's address"))
 		.await
 		.expect("b's shim");

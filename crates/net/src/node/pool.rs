@@ -15,10 +15,6 @@ use std::{
 	time::Duration,
 };
 
-use iroh::{
-	EndpointAddr, RelayUrl,
-	endpoint::{ConnectOptions, ConnectingError},
-};
 use parking_lot::Mutex;
 use tokio::{sync::watch, task::AbortHandle, time::Instant};
 
@@ -28,8 +24,8 @@ use super::{
 };
 use crate::{
 	BiStream, Conn, ConnectionError, Interfaces, KeyFiles, Network, NodeId, PeerInfo, VarInt, Way,
-	overlay,
 	race::{self, Resolved},
+	relay::RelayError,
 	tls::{self, TlsOpts},
 };
 
@@ -41,6 +37,9 @@ pub(super) const READY: u8 = 1;
 const NO_APPLICATION_PROTOCOL: u8 = 120;
 /// The name a direct dial asks for (the pinned key is what is checked).
 const SERVER_NAME: &str = KeyFiles::NODE.cert_name;
+/// How long a relay way waits for the relay's link and its route to the
+/// node before it fails.
+const REACH: Duration = Duration::from_secs(5);
 /// How many streams the peer may open toward this node at once on a
 /// connection this node dialed: QUIC's usual 100 of each, as
 /// [`ProtocolOpts::default`], so either side opens streams.
@@ -369,7 +368,7 @@ impl Net {
 
 	/// A connection to whoever answers at `way` on `alpn`, expecting
 	/// `expect`'s key (`None`: any node's, as a setup or join dial before
-	/// the peer is known; an iroh way names its node anyway). Always a new
+	/// the peer is known; a relay way needs it). Always a new
 	/// handshake, ended as [`Net::connect`]'s; the pool keeps the
 	/// connection only when `expect` names the node and it has none for
 	/// it.
@@ -425,7 +424,7 @@ async fn fly(
 	outcome.send_replace(Some(dialed));
 }
 
-/// A direct or iroh handshake that completed, before the ready signal.
+/// A handshake that completed, before the ready signal.
 struct Shaken {
 	/// The connection.
 	conn:    Conn,
@@ -453,6 +452,9 @@ impl Inner {
 			if !ways.contains(&way) {
 				ways.push(way);
 			}
+		}
+		if self.relay.is_some() && !ways.contains(&Way::Relay) {
+			ways.push(Way::Relay);
 		}
 		if ways.is_empty() {
 			return Err(NetError::NoWays);
@@ -526,8 +528,26 @@ impl Inner {
 				};
 				self.direct(addr, network, expect, alpn, rtt).await
 			},
-			Way::Iroh { id, relay } => self.by_id(*id, relay.as_ref(), expect, alpn).await,
+			Way::Relay => self.by_relay(expect, alpn, rtt).await,
 		}
+	}
+
+	/// The handshake with node `expect` through the node's relay: the
+	/// relay's route to it, then the handshake from the node's endpoint to
+	/// the peer's synthetic address, as on a direct way.
+	async fn by_relay(
+		&self,
+		expect: Option<NodeId>,
+		alpn: &'static [u8],
+		rtt: Option<Duration>,
+	) -> Result<Result<Shaken, NetError>, WayError> {
+		let relay = self
+			.relay
+			.as_ref()
+			.ok_or(WayError::Relay(RelayError::NoRelay))?;
+		let peer = expect.ok_or(WayError::Relay(RelayError::NoId))?;
+		let addr = relay.reach(peer, REACH).await.map_err(WayError::Relay)?;
+		self.direct(addr, None, expect, alpn, rtt).await
 	}
 
 	/// The handshake with `addr` from the node's endpoint, presenting the
@@ -546,7 +566,7 @@ impl Inner {
 			.map_err(|error| WayError::Tls(Arc::new(error)))?;
 		let connecting = self.endpoint.connect_with(config, addr, SERVER_NAME)?;
 		match connecting.await {
-			Ok(conn) => Ok(Ok(Shaken { conn: Conn::Direct(conn), network })),
+			Ok(conn) => Ok(Ok(Shaken { conn: Conn::from(conn), network })),
 			Err(error) => {
 				if let Some(answer) = answer(&error, alpn) {
 					return Ok(Err(answer));
@@ -558,50 +578,6 @@ impl Inner {
 					},
 					_ => Err(WayError::Connection(error)),
 				}
-			},
-		}
-	}
-
-	/// The handshake with node `id` over iroh (through `relay`, else this
-	/// node's relay, while its address lookup looks for the node).
-	async fn by_id(
-		&self,
-		id: NodeId,
-		relay: Option<&RelayUrl>,
-		expect: Option<NodeId>,
-		alpn: &'static [u8],
-	) -> Result<Result<Shaken, NetError>, WayError> {
-		let Some(endpoint) = &self.iroh else {
-			return Err(WayError::NoIroh);
-		};
-		if let Some(expected) = expect
-			&& expected != id
-		{
-			return Err(WayError::WrongKey { expected, seen: id.fingerprint() });
-		}
-		let Ok(endpoint_id) = id.to_endpoint_id() else {
-			let seen = String::from("no Ed25519 key");
-			return Err(WayError::WrongKey { expected: id, seen });
-		};
-		let mut addr = EndpointAddr::new(endpoint_id);
-		if let Some(relay) = relay.or(self.infra.relay.as_ref()) {
-			addr = addr.with_relay_url(relay.clone());
-		}
-		let transport = overlay::transport(self.idle, DIALED.bidi, DIALED.uni);
-		let options = ConnectOptions::new().with_transport_config(transport);
-		let connecting = endpoint
-			.connect_with_opts(addr, alpn, options)
-			.await
-			.map_err(|error| WayError::Iroh(Arc::new(error.into())))?;
-		match connecting.await {
-			Ok(conn) => Ok(Ok(Shaken { conn: Conn::Iroh(conn), network: None })),
-			Err(error) => {
-				if let ConnectingError::ConnectionError { source, .. } = &error
-					&& let Some(answer) = answer(source, alpn)
-				{
-					return Ok(Err(answer));
-				}
-				Err(WayError::Iroh(Arc::new(error.into())))
 			},
 		}
 	}

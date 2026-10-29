@@ -55,8 +55,7 @@ pub fn stall_after(rtt: Option<Duration>) -> Duration {
 /// Moves `endpoint` to a fresh UDP socket of its address family.
 ///
 /// The old one may be bound to a network that is gone, and QUIC migrates
-/// its connection, if any, to the new one (iroh follows network changes by
-/// itself).
+/// its connection, if any, to the new one.
 pub fn rebind(endpoint: &noq::Endpoint) {
 	let local = endpoint
 		.local_addr()

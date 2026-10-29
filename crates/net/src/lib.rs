@@ -1,13 +1,13 @@
 //! The mesh transport: QUIC between nodes that know each other by key.
 //!
-//! A node is its Ed25519 key ([`NodeId`]), which is also its iroh endpoint
-//! id. A node reaches another over any of its [`Way`]s: UDP to a LAN or
-//! public address, to its address on Tailscale or Cloudflare Mesh
-//! ([`Network`], [`Interfaces`]), or iroh by id, hole-punched or through a
-//! relay. Whichever way answers, the TLS handshake proves the key, so a
-//! connection always names a proven peer ([`PeerInfo`]).
+//! A node is its Ed25519 key ([`NodeId`]). A node reaches another over any
+//! of its [`Way`]s: UDP to a LAN or public address, to its address on
+//! Tailscale or Cloudflare Mesh ([`Network`], [`Interfaces`]), or, when no
+//! way answers, through the Stencil relay by id ([`relay`]). Whichever way
+//! answers, the TLS handshake proves the key, end to end, so a connection
+//! always names a proven peer ([`PeerInfo`]).
 //!
-//! The node runtime (`Net`, feature `server`) binds a node's endpoints,
+//! The node runtime (`Net`, feature `server`) binds a node's endpoint,
 //! serves the protocols its `Listener`s claim and keeps a pool of
 //! connections to peers (`PeerConn`), which `Link`s keep up. It stores no
 //! membership. Two seams, implemented by the embedding daemon, decide where
@@ -19,9 +19,12 @@
 //! The primitives the runtime is built from serve applications with their
 //! own process model too (Tern's remoting):
 //! - [`tls`]: node keys' certificates, QUIC/TLS configurations, pinning and the
-//!   exporter a proof binds to; [`Conn`] over noq or iroh.
-//! - [`overlay`]: iroh endpoints, the relay and pkarr behind an HTTP proxy, and
-//!   their diagnostics.
+//!   exporter a proof binds to; [`Conn`], one QUIC connection.
+//! - [`infra`]: where the relay is and the HTTP(S) proxy it is reached
+//!   through.
+//! - [`relay`]: the node's link to the Stencil relay, its diagnostics and,
+//!   feature `relay-server`, the relay's core that the `stencil-relay`
+//!   binary serves.
 //! - [`pins`]: `known_hosts`-style pinned keys for people's tools.
 //! - [`proof`]: SSH-key proofs of a person over the TLS exporter.
 //! - [`policy`]: `access.toml`, who may log in as whom.
@@ -37,7 +40,7 @@
 //! - [`close`]: the application close codes on a node's connections.
 //!
 //! Feature `server`: what serves (host certificates and key files, policy
-//! files, iroh servers that publish); off for a client-only build (a phone).
+//! files, the node runtime); off for a client-only build (a phone).
 //!
 //! Native targets only: there are no UDP sockets in a browser.
 
@@ -46,11 +49,11 @@ pub mod frame;
 #[cfg(feature = "server")]
 pub mod gate;
 mod id;
+pub mod infra;
 pub mod limit;
 pub mod live;
 mod network;
 mod node;
-pub mod overlay;
 mod peer;
 pub mod pins;
 #[cfg(feature = "server")]
@@ -58,6 +61,7 @@ pub mod policy;
 pub mod probe;
 pub mod proof;
 pub mod race;
+pub mod relay;
 pub mod tailscale;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

@@ -1,0 +1,311 @@
+//! The relay: how two nodes reach each other when no direct way answers.
+//!
+//! Each node
+//! keeps one link to its relay ([`RelayLink`]): a WebSocket over TLS on TCP
+//! 443, through an HTTP proxy when the network has one. The relay knows
+//! nodes only by the id they proved on their link; it forwards opaque QUIC
+//! datagrams between two nodes that asked for a route, and the nodes' own
+//! TLS (mutual, by node key) runs end to end over it. What the two say:
+//! `proto`.
+//!
+//! The node's QUIC endpoint sends relayed datagrams like any other: a
+//! relayed peer has a synthetic socket address ([`is_relayed`]) that the
+//! endpoint's socket hands to the link instead of the network.
+//!
+//! The relay's core (`server`, feature `relay-server`) is what the
+//! `stencil-relay` binary serves and what `testing::relay` runs on
+//! loopback.
+
+pub mod diag;
+mod link;
+mod mux;
+pub(crate) mod proto;
+#[cfg(feature = "relay-server")]
+pub mod server;
+pub(crate) mod ws;
+
+use std::{
+	fmt, io,
+	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+	sync::Arc,
+	time::Duration,
+};
+
+pub use link::RelayLink;
+use mux::Mux;
+use rustls::pki_types::CertificateDer;
+pub use proto::ProtoError;
+use url::Url;
+
+use crate::{
+	NodeId, NodeKey,
+	infra::{ProxyError, ProxyMode},
+};
+
+/// Who a node is to its relay: its id, and the Ed25519 key that proves
+/// it on every link.
+///
+/// A node runtime's identity is its node key's ([`RelayIdentity::of`]); a
+/// client process that only dials (Tern's client) registers a throwaway
+/// one ([`RelayIdentity::ephemeral`]), as the relay routes to whatever id
+/// a link proved.
+#[derive(Clone)]
+pub struct RelayIdentity {
+	/// The key that signs the proofs.
+	signing: ed25519_dalek::SigningKey,
+	/// The node it proves.
+	id:      NodeId,
+}
+
+impl RelayIdentity {
+	/// The identity of the node `key` is.
+	pub fn of(key: &NodeKey) -> Self {
+		Self::from_seed(key.seed())
+	}
+
+	/// A fresh identity of a node nobody knows: for a process that only
+	/// dials through the relay.
+	///
+	/// # Errors
+	/// When the system has no randomness to give.
+	pub fn ephemeral() -> Result<Self, getrandom::Error> {
+		let mut seed = [0u8; 32];
+		getrandom::fill(&mut seed)?;
+		Ok(Self::from_seed(&seed))
+	}
+
+	/// The identity of the Ed25519 `seed`.
+	fn from_seed(seed: &[u8; 32]) -> Self {
+		Self { signing: ed25519_dalek::SigningKey::from_bytes(seed), id: NodeId::from_seed(seed) }
+	}
+
+	/// The node it proves.
+	pub const fn id(&self) -> NodeId {
+		self.id
+	}
+
+	/// The Ed25519 signature of `message` (`proto`'s proofs).
+	pub(crate) fn sign(&self, message: &[u8]) -> [u8; 64] {
+		use ed25519_dalek::Signer as _;
+		self.signing.sign(message).to_bytes()
+	}
+}
+
+impl fmt::Debug for RelayIdentity {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.debug_struct("RelayIdentity")
+			.field("id", &self.id)
+			.finish_non_exhaustive()
+	}
+}
+
+/// What an endpoint needs to be reachable through a relay: who it is, the
+/// relay, and the proxy to reach it through ([`bind`]).
+#[derive(Clone, Debug)]
+pub struct Relaying {
+	/// Who the endpoint's node is to the relay.
+	pub identity: RelayIdentity,
+	/// The relay.
+	pub target:   RelayTarget,
+	/// The proxy the relay is reached through.
+	pub proxy:    ProxyMode,
+}
+
+/// A noq endpoint on `socket`, and its link to the relay with `relaying`.
+///
+/// The socket is bound, not yet registered with tokio; the endpoint takes
+/// `config` and serves `server` when given. Its socket sends relayed
+/// peers' datagrams through the link, whose [`RelayLink::reach`] routes
+/// dials.
+///
+/// What the node runtime binds, and what an application with its own
+/// process model binds (Tern's host and client). Relayed peers'
+/// synthetic addresses take the socket's address family.
+///
+/// # Errors
+/// When noq cannot set the socket's options, tokio cannot register it, or
+/// the relay's URL or certificate is unusable.
+///
+/// # Panics
+/// Outside a tokio runtime.
+pub fn bind(
+	socket: std::net::UdpSocket,
+	config: noq::EndpointConfig,
+	server: Option<noq::ServerConfig>,
+	relaying: Option<Relaying>,
+) -> io::Result<(noq::Endpoint, Option<RelayLink>)> {
+	let v6 = socket.local_addr()?.is_ipv6();
+	let link = relaying
+		.map(|Relaying { identity, target, proxy }| RelayLink::start(identity, target, proxy, v6))
+		.transpose()
+		.map_err(io::Error::other)?;
+	let mux = Mux::new(socket, link.clone())?;
+	let endpoint = noq::Endpoint::new_with_abstract_socket(
+		config,
+		server,
+		Box::new(mux),
+		Arc::new(noq::TokioRuntime),
+	)?;
+	Ok((endpoint, link))
+}
+
+/// The first three groups of the IPv6 ULA prefix relayed peers' synthetic
+/// addresses take (`fd5e:7e1c:a1a7::/48`).
+const SYNTHETIC_V6: [u16; 3] = [0xfd5e, 0x7e1c, 0xa1a7];
+/// The first octet of the IPv4 range (`240.0.0.0/8`, in the reserved
+/// `240.0.0.0/4`) an IPv4-only endpoint's relayed peers take.
+const SYNTHETIC_V4: u8 = 240;
+/// The port of every synthetic address.
+const SYNTHETIC_PORT: u16 = 1;
+
+/// Where a node's relay is, and what certificate it must present.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayTarget {
+	/// The relay's URL: `https://host[:port]` (443 by default).
+	pub url: Url,
+	/// A certificate to trust for it instead of the system's roots (a test
+	/// relay's self-signed one); `None`: the OS trust store, which also
+	/// holds a TLS-inspecting proxy's root where one is installed.
+	pub ca:  Option<CertificateDer<'static>>,
+}
+
+impl RelayTarget {
+	/// The relay at `url`, trusted through the OS trust store.
+	pub const fn new(url: Url) -> Self {
+		Self { url, ca: None }
+	}
+}
+
+/// Why a node could not reach a peer through its relay, or its relay at
+/// all.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum RelayError {
+	/// The node has no relay.
+	#[error("this node has no relay")]
+	NoRelay,
+	/// A way through the relay was dialed without the node it is to.
+	#[error("a relay way needs the id of the node to reach")]
+	NoId,
+	/// The relay URL is not `https://host[:port]`.
+	#[error("the relay URL {0} is not https://host[:port]")]
+	BadUrl(Url),
+	/// The proxy the environment names cannot carry the link.
+	#[error("the proxy setting cannot be used")]
+	ProxySetting(#[from] ProxyError),
+	/// The proxy is an `https://` one: TLS to the proxy itself is not
+	/// supported.
+	#[error("the proxy {proxy} is https://; only an http:// proxy can carry the relay link")]
+	HttpsProxy {
+		/// The proxy, without its credentials.
+		proxy: String,
+	},
+	/// TCP to the relay (or its proxy) failed.
+	#[error("cannot reach {at}")]
+	Unreachable {
+		/// The host and port dialed.
+		at:    String,
+		/// Why.
+		#[source]
+		error: Arc<io::Error>,
+	},
+	/// The proxy refused the tunnel, or answered something else.
+	#[error("the proxy refused the tunnel: {status}")]
+	Proxy {
+		/// Its status line (or what came instead).
+		status: String,
+	},
+	/// The relay's certificate is not trusted: often a TLS-inspecting
+	/// proxy whose root is not installed in the OS trust store.
+	#[error("the relay's certificate is not trusted (a TLS-inspecting proxy without its root installed?)")]
+	Untrusted(#[source] Arc<io::Error>),
+	/// The TLS handshake failed otherwise.
+	#[error("the TLS handshake with the relay failed")]
+	Tls(#[source] Arc<io::Error>),
+	/// The WebSocket upgrade failed.
+	#[error("the relay refused the WebSocket upgrade")]
+	Upgrade(#[source] Arc<tokio_websockets::Error>),
+	/// The relay ended the link, and asked to wait `retry_after`.
+	#[error("the relay closed the link ({reason})")]
+	Closed {
+		/// Why ([`proto::Reason`]'s name).
+		reason:      &'static str,
+		/// How long it asked the node to wait.
+		retry_after: Duration,
+	},
+	/// The link broke (the TCP stream or the WebSocket failed).
+	#[error("the link to the relay broke")]
+	Broken(#[source] Arc<tokio_websockets::Error>),
+	/// The relay ended the link without saying why.
+	#[error("the relay ended the link")]
+	Ended,
+	/// The relay sent something the protocol does not allow.
+	#[error("the relay broke the protocol")]
+	Protocol(#[from] ProtoError),
+	/// The peer has no link to the relay.
+	#[error("node {0} has no link to the relay")]
+	NoPeer(NodeId),
+	/// No answer in time.
+	#[error("the relay did not answer within {0:?}")]
+	Timeout(Duration),
+}
+
+/// Whether `addr` is a relayed peer's synthetic address (of an IPv6
+/// endpoint, an IPv4 one, or IPv4-mapped): what tells a relayed
+/// connection from a direct one.
+pub fn is_relayed(addr: SocketAddr) -> bool {
+	is_relayed_ip(addr.ip())
+}
+
+/// [`is_relayed`] for the address alone (the failure limiter counts a
+/// relayed peer by its own address, not by its synthetic `/64`).
+pub fn is_relayed_ip(ip: IpAddr) -> bool {
+	match ip.to_canonical() {
+		IpAddr::V6(ip) => ip.segments()[..3] == SYNTHETIC_V6,
+		IpAddr::V4(ip) => ip.octets()[0] == SYNTHETIC_V4,
+	}
+}
+
+/// The `n`th synthetic address (`n` from 1) for an endpoint of the IPv6
+/// family when `v6`, else of IPv4 (24 bits of `n`).
+fn synthetic(v6: bool, n: u64) -> SocketAddr {
+	let ip = if v6 {
+		let [a, b, c] = SYNTHETIC_V6;
+		let n = n.to_be_bytes();
+		let group = |at: usize| u16::from_be_bytes([n[at], n[at + 1]]);
+		IpAddr::V6(Ipv6Addr::new(a, b, c, 0, group(0), group(2), group(4), group(6)))
+	} else {
+		let [_, _, _, _, _, x, y, z] = n.to_be_bytes();
+		IpAddr::V4(Ipv4Addr::new(SYNTHETIC_V4, x, y, z))
+	};
+	SocketAddr::new(ip, SYNTHETIC_PORT)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Synthetic addresses of either family read as relayed (IPv4 ones also
+	/// mapped into IPv6, as an IPv6 endpoint would show them); real ones,
+	/// the ULA next door and the broadcast address do not.
+	#[test]
+	fn synthetic_addresses_and_only_they_read_as_relayed() {
+		for n in [1, 2, 0xffff, 0x00ff_ffff] {
+			let v6 = synthetic(true, n);
+			let v4 = synthetic(false, n);
+			assert!(is_relayed(v6), "{v6}");
+			assert!(is_relayed(v4), "{v4}");
+			let mapped = match v4.ip() {
+				IpAddr::V4(ip) => SocketAddr::new(IpAddr::V6(ip.to_ipv6_mapped()), 1),
+				IpAddr::V6(_) => unreachable!("an IPv4 endpoint's address"),
+			};
+			assert!(is_relayed(mapped), "{mapped}");
+		}
+		assert_ne!(synthetic(true, 1), synthetic(true, 2));
+		assert_ne!(synthetic(false, 1), synthetic(false, 2));
+		for real in ["192.168.1.69:8377", "[fd7a:115c:a1e0::5]:1", "[fd5e:7e1c:a1a8::1]:1", "[::1]:1"] {
+			let real: SocketAddr = real.parse().expect("address");
+			assert!(!is_relayed(real), "{real}");
+		}
+		assert!(!is_relayed_ip(IpAddr::V4(Ipv4Addr::BROADCAST)));
+	}
+}

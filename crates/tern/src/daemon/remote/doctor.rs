@@ -5,8 +5,9 @@
 //! - `tern remote doctor [user@]HOST` (the client): the host spec and its
 //!   address; the keys this machine would offer (the agent, each key's
 //!   algorithm and fingerprint, unsupported and skipped ones flagged); UDP to
-//!   the host's port; the iroh relay and the host's pkarr record; the host key
-//!   against `known_hosts`; then a real authentication
+//!   the host's port; the relay (through the proxy the environment names)
+//!   and whether the host is linked to it; the host key against
+//!   `known_hosts`; then a real authentication
 //!   ([`client::probe`](super::client::probe)), which names the stage the host
 //!   refused at and the keys offered. A host whose key is not pinned yet gets
 //!   no hello (it would learn the offered keys): pin it first, as on first
@@ -15,16 +16,15 @@
 //!   files): the policy the service reads, one key's way through it and
 //!   `authorized_keys` (`--key SHA256:… --user NAME`), the host key and
 //!   endpoint id, the service unit, who holds the UDP port (a stale process by
-//!   pid), the PAM profile, the relay and this host's own pkarr record. A
-//!   Windows host has the user service alone: its sign-in entry and control
-//!   pipe stand for the unit, and the port check says whether the port is
-//!   taken, not by whom.
+//!   pid), the PAM profile, and the relay. A Windows host has the user
+//!   service alone: its sign-in entry and control pipe stand for the unit,
+//!   and the port check says whether the port is taken, not by whom.
 //!
 //! The checks run one after another with short timeouts; the exit status is
 //! nonzero when any fails.
 
 use std::{
-	fmt,
+	fmt::{self, Write as _},
 	net::{SocketAddr, ToSocketAddrs as _},
 	process::ExitCode,
 	sync::Arc,
@@ -34,9 +34,10 @@ use std::{
 use parking_lot::Mutex;
 use stencil_net::{
 	Interfaces, Network, NodeId,
-	overlay::{self, Infra, diag},
+	infra::Infra,
 	pins::KnownHosts,
 	proof::{self, agent, ssh::KeySource, ssh_config},
+	relay::{RelayError, diag},
 	tls,
 };
 
@@ -44,8 +45,8 @@ use super::{ConnectError, DenialStage, HostSpec, Options, client, profile, spec}
 
 /// How long UDP gets to answer.
 const UDP_TIMEOUT: Duration = Duration::from_secs(3);
-/// How long the relay and pkarr server each get.
-const IROH_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the relay gets to answer, and to route to the host.
+const RELAY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the authentication probe gets.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -202,11 +203,11 @@ fn client_main(target: &str) -> ExitCode {
 	};
 	identities(&spec, network, &mut report);
 	let known = KnownHosts::at(Options::default().known_hosts);
-	let over_iroh = spec.endpoint_id();
-	// What the host presents: over iroh the endpoint id is the key.
-	let seen = match (over_iroh, addr) {
+	let by_id = spec.endpoint_id();
+	// What the host presents: reached by endpoint id, the id is the key.
+	let seen = match (by_id, addr) {
 		(Some(id), _) => {
-			report.add(Check::skip("udp", "reached by endpoint id: over iroh, not UDP"));
+			report.add(Check::skip("udp", "reached by endpoint id: through the relay, not UDP"));
 			Some(NodeId(id).fingerprint())
 		},
 		(None, Some(addr)) => {
@@ -231,11 +232,11 @@ fn client_main(target: &str) -> ExitCode {
 			None
 		},
 	};
-	let id = match over_iroh {
+	let id = match by_id {
 		Some(_) => Some(spec.host.clone()),
 		None => known_id(&known, &spec, seen.as_deref()),
 	};
-	iroh_checks(&runtime, id.as_deref(), over_iroh.is_some(), &mut report);
+	relay_checks(&runtime, id.as_deref(), by_id.is_some(), &mut report);
 	let trusted = report.add(host_key_check(&spec, &known, seen.as_deref())) == Status::Ok;
 	report.add(if trusted {
 		auth_check(&spec)
@@ -271,7 +272,10 @@ fn resolve(
 		},
 	};
 	if spec.endpoint_id().is_some() {
-		report.add(Check::ok("spec", format!("{spec}{via}: endpoint id, reached over iroh")));
+		report.add(Check::ok(
+			"spec",
+			format!("{spec}{via}: endpoint id, reached through the relay"),
+		));
 		return Some((spec, None, None));
 	}
 	let first = (spec.host.as_str(), spec.port)
@@ -420,12 +424,12 @@ fn udp_check(
 	let port = addr.port();
 	let instead = match id {
 		Some(id) => format!(
-			"reach it by endpoint id over iroh instead: tern remote doctor {}{id}",
+			"reach it by endpoint id through the relay instead (`tern remote doctor {}{id}`)",
 			spec.user.as_deref().map_or_default(|u| format!("{u}@"))
 		),
 		None => String::from(
-			"reach it by endpoint id over iroh instead (`tern remote host-key` on the host prints \
-			 it, with sudo for the system service)",
+			"reach it by endpoint id through the relay instead (`tern remote host-key` on the host \
+			 prints it, with sudo for the system service)",
 		),
 	};
 	match answer {
@@ -469,85 +473,130 @@ fn known_id(known: &KnownHosts, spec: &HostSpec, seen: Option<&str>) -> Option<S
 	})
 }
 
-/// The relay, and the pkarr record of endpoint id `id` (when known). The
-/// relay failing fails the run when the host is reached over iroh
-/// (`needed`); the pkarr record never does ([`pkarr_check`]).
-fn iroh_checks(
+/// The relay, and whether the host with endpoint id `id` (when known) is
+/// linked to it. Either failing fails the run when the host is reached by
+/// endpoint id (`needed`), through the relay; else they warn.
+fn relay_checks(
 	runtime: &tokio::runtime::Runtime,
 	id: Option<&str>,
 	needed: bool,
 	report: &mut Report,
 ) {
-	let infra = Infra::stencil();
-	let bad = |name, detail: String| {
-		if needed {
-			Check::fail(name, detail)
-		} else {
-			Check::warn(name, detail)
-		}
-	};
-	let relay = runtime.block_on(diag::probe_relay(&infra, IROH_TIMEOUT));
-	report.add(match relay {
-		Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
-		Err(why) => {
-			let fix = if diag::untrusted(&why) {
-				diag::TRUST_HINT
-			} else {
-				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY to the proxy that does)"
-			};
-			bad("relay", format!("{}: {why}", overlay::RELAY)).fix(fix)
-		},
-	});
-	let Some(id) = id else {
+	let infra = super::relay::infra();
+	let probed = runtime.block_on(diag::probe_relay(&infra, RELAY_TIMEOUT));
+	report.add(relay_check(&infra, &probed, needed));
+	let Some((id, peer)) = id.and_then(|id| Some((id, NodeId(spec::endpoint_id(id)?)))) else {
 		report.add(Check::skip(
-			"pkarr",
+			"linked",
 			"no endpoint id known for this host (connect once by endpoint id to pin it)",
 		));
 		return;
 	};
-	report.add(pkarr_check(id, runtime.block_on(resolve_id(&infra, id))));
+	let client = match super::relay::client() {
+		Ok(client) => client,
+		Err(error) => {
+			report.add(Check::warn("linked", format!("no relay client: {error}")));
+			return;
+		},
+	};
+	let url = client
+		.url()
+		.map_or_else(|| relay_name(&infra), ToString::to_string);
+	let link = client.link.clone();
+	let reach = client
+		.runtime
+		.spawn(async move { link.reach(peer, RELAY_TIMEOUT).await });
+	report.add(match runtime.block_on(reach) {
+		Ok(reached) => linked_check(id, &url, &reached, needed),
+		Err(error) => Check::warn("linked", format!("{url}: {error}")),
+	});
 }
 
-/// The line for what the pkarr server said of endpoint id `id`. A host on
-/// the client's relay is dialed through it without the record, so neither
-/// a missing record nor an unreachable server fails the run: when the dial
-/// did need it, the authentication check fails, saying so.
-fn pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
-	match found {
-		Ok(Some(at)) => Check::ok("pkarr", format!("endpoint id {id} is published: {at}")),
-		Ok(None) => Check::warn(
-			"pkarr",
-			format!(
-				"no record for endpoint id {id}: only a host on {} is reached (through it)",
-				overlay::RELAY
-			),
-		)
-		.fix(
-			"the host's service is not running with iroh, or its publishing fails (its log says \
-			 \"cannot publish this host to pkarr\"): run `tern remote doctor --host` there",
-		),
-		Err(why) => {
-			let fix = if diag::untrusted(&why) {
-				diag::TRUST_HINT
-			} else {
-				"let HTTPS to iroh.stencil.so through (or set HTTPS_PROXY)"
+/// A check that failed when it is `needed`, else a warning.
+fn bad(needed: bool, name: &'static str, detail: String) -> Check {
+	if needed {
+		Check::fail(name, detail)
+	} else {
+		Check::warn(name, detail)
+	}
+}
+
+/// The relay `infra` names, for the lines: its URL, or that there is none.
+fn relay_name(infra: &Infra) -> String {
+	infra
+		.relay
+		.as_ref()
+		.map_or_else(|| String::from("no relay"), |target| target.url.to_string())
+}
+
+/// `error` with its causes: the relay's errors name the step that failed,
+/// their sources why.
+fn explain(error: &RelayError) -> String {
+	let mut text = error.to_string();
+	let mut source = std::error::Error::source(error);
+	while let Some(cause) = source {
+		let _ = write!(text, ": {cause}");
+		source = std::error::Error::source(cause);
+	}
+	text
+}
+
+/// The relay check's line: `probed` is what [`diag::probe_relay`] found
+/// of `infra`'s relay. Unreachable, it fails the run when `needed`, else
+/// warns, with [`diag::hint`] as the fix.
+fn relay_check(infra: &Infra, probed: &Result<(), RelayError>, needed: bool) -> Check {
+	let name = relay_name(infra);
+	match probed {
+		Ok(()) => {
+			let way = match infra
+				.relay
+				.as_ref()
+				.map(|target| infra.proxy.for_target(&target.url))
+			{
+				Some(Ok(Some(mut proxy))) => {
+					// Credentials stay out of the output.
+					let _ = proxy.set_username("");
+					let _ = proxy.set_password(None);
+					format!("through proxy {proxy}")
+				},
+				_ => String::from("directly"),
 			};
-			Check::warn("pkarr", format!("{}: {why}", overlay::PKARR)).fix(fix)
+			Check::ok("relay", format!("{name} reachable over HTTPS ({way})"))
+		},
+		Err(error) => {
+			bad(needed, "relay", format!("{name}: {}", explain(error))).fix(diag::hint(error))
 		},
 	}
 }
 
-/// Where the pkarr server of `infra` says endpoint id `id` is: its relay,
-/// else its direct addresses (`None`: no record).
-async fn resolve_id(infra: &Infra, id: &str) -> Result<Option<String>, String> {
-	let id: iroh::EndpointId = id.parse().map_err(|e| format!("{e}"))?;
-	let pkarr = infra
-		.pkarr
-		.as_ref()
-		.ok_or_else(|| String::from("no pkarr server"))?;
-	tokio::time::timeout(IROH_TIMEOUT, diag::resolve(pkarr, id))
-		.await
-		.map_err(|_| String::from("timeout"))?
+/// The line for whether the relay at `url` routes to endpoint id `id`
+/// (`reached`, the relay link's answer). The host not linked fails the
+/// run when it is reached by endpoint id (`needed`); a relay that did not
+/// answer only warns, since the relay check says why.
+fn linked_check(
+	id: &str,
+	url: &str,
+	reached: &Result<SocketAddr, RelayError>,
+	needed: bool,
+) -> Check {
+	match reached {
+		Ok(_) => Check::ok("linked", format!("endpoint id {id} is linked to {url}")),
+		Err(RelayError::NoPeer(_)) => bad(
+			needed,
+			"linked",
+			format!(
+				"the host is not linked to {url} (is `tern remote serve` running there with a \
+				 relay?)"
+			),
+		)
+		.fix(
+			"run `tern remote doctor --host` there: its relay check says whether it reaches the \
+			 relay",
+		),
+		Err(error) => {
+			Check::warn("linked", format!("{url}: {}", explain(error))).fix(diag::hint(error))
+		},
+	}
 }
 
 /// The host key check: what the host presented (`seen`) against the pin.
@@ -642,7 +691,7 @@ mod host {
 	};
 	use stencil_sys::user::Account;
 
-	use super::{Check, IROH_TIMEOUT, Infra, Report, diag, overlay};
+	use super::{Check, Infra, RELAY_TIMEOUT, Report, diag, relay_check};
 	#[cfg(windows)]
 	use crate::daemon::remote::control::{self, Found};
 	use crate::daemon::remote::{DEFAULT_PORT, access, install, serve};
@@ -807,14 +856,10 @@ mod host {
 		if let Some(policy) = &policy {
 			report.add(key_check(policy, &layout, args.key.as_deref(), args.target.as_deref()));
 		}
-		let id = if let Some(dir) = &layout.state {
-			let (check, id) = host_key_check(dir);
-			report.add(check);
-			id
-		} else {
-			report.add(Check::fail("host key", "no state directory (no config directory)"));
-			None
-		};
+		report.add(match &layout.state {
+			Some(dir) => host_key_check(dir),
+			None => Check::fail("host key", "no state directory (no config directory)"),
+		});
 		let port = args.port.unwrap_or(DEFAULT_PORT);
 		#[cfg(unix)]
 		{
@@ -831,7 +876,7 @@ mod host {
 			report.add(service_check(&service));
 			report.add(port_check(port, &service));
 		}
-		host_iroh(id.as_deref(), &mut report);
+		host_relay(&mut report);
 		report.exit()
 	}
 
@@ -1023,48 +1068,34 @@ mod host {
 		}
 	}
 
-	/// The host key in `dir`, without making one; its endpoint id.
-	fn host_key_check(dir: &Path) -> (Check, Option<String>) {
+	/// The host key in `dir`, without making one, and its endpoint id.
+	fn host_key_check(dir: &Path) -> Check {
 		let key = dir.join("host_key");
 		let cert = dir.join("host_cert.der");
 		match (std::fs::File::open(&key), cert.exists()) {
 			(Ok(_), true) => {},
 			(Ok(_), false) => {
-				return (
-					Check::fail("host key", format!("{} is missing", cert.display()))
-						.fix("restart the service: it rewrites the certificate over the same key"),
-					None,
-				);
+				return Check::fail("host key", format!("{} is missing", cert.display()))
+					.fix("restart the service: it rewrites the certificate over the same key");
 			},
 			(Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => {
-				return (
-					Check::fail("host key", format!("no host key in {}", dir.display())).fix(
-						"start the service once to make one; if there was one, this directory did not \
-						 survive (keep it on a disk that does, --state-dir) and clients will see a \
-						 changed key",
-					),
-					None,
+				return Check::fail("host key", format!("no host key in {}", dir.display())).fix(
+					"start the service once to make one; if there was one, this directory did not \
+					 survive (keep it on a disk that does, --state-dir) and clients will see a \
+					 changed key",
 				);
 			},
 			(Err(error), _) => {
-				return (
-					Check::fail("host key", format!("{}: {error}", key.display())).fix(UNREADABLE_FIX),
-					None,
-				);
+				return Check::fail("host key", format!("{}: {error}", key.display()))
+					.fix(UNREADABLE_FIX);
 			},
 		}
 		match NodeKey::load_or_create(dir, KeyFiles::TERN) {
-			Ok(host) => {
-				let id = host.secret_key().public().to_string();
-				(
-					Check::ok(
-						"host key",
-						format!("{}, endpoint id {id} (in {})", host.fingerprint(), dir.display()),
-					),
-					Some(id),
-				)
-			},
-			Err(error) => (Check::fail("host key", format!("{}: {error}", dir.display())), None),
+			Ok(host) => Check::ok(
+				"host key",
+				format!("{}, endpoint id {} (in {})", host.fingerprint(), host.id(), dir.display()),
+			),
+			Err(error) => Check::fail("host key", format!("{}: {error}", dir.display())),
 		}
 	}
 
@@ -1422,8 +1453,9 @@ mod host {
 		}
 	}
 
-	/// The relay, and this host's own pkarr record (endpoint `id`).
-	fn host_iroh(id: Option<&str>, report: &mut Report) {
+	/// Stencil's relay, which clients reach this host by endpoint id
+	/// through: unreachable from here, it fails the run.
+	fn host_relay(report: &mut Report) {
 		let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
 			.enable_all()
 			.build()
@@ -1432,55 +1464,16 @@ mod host {
 			return;
 		};
 		let infra = Infra::stencil();
-		report.add(match runtime.block_on(diag::probe_relay(&infra, IROH_TIMEOUT)) {
-			Ok(()) => Check::ok("relay", format!("{} reachable over HTTPS", overlay::RELAY)),
-			Err(why) => {
-				let fix = if diag::untrusted(&why) {
-					diag::TRUST_HINT
-				} else {
-					"let outbound HTTPS to iroh.stencil.so through (or set HTTPS_PROXY for the service)"
-				};
-				Check::fail("relay", format!("{}: {why}", overlay::RELAY)).fix(fix)
-			},
-		});
-		let Some(id) = id else {
-			report.add(Check::skip("pkarr", "no host key, no endpoint id"));
-			return;
-		};
-		report.add(host_pkarr_check(id, runtime.block_on(super::resolve_id(&infra, id))));
-	}
-
-	/// The line for what the pkarr server said of this host's endpoint id
-	/// `id`. Clients dial an endpoint id through Stencil's relay without
-	/// the record (the relay check above is the one they need), so its
-	/// trouble does not fail the run.
-	fn host_pkarr_check(id: &str, found: Result<Option<String>, String>) -> Check {
-		match found {
-			Ok(Some(at)) => Check::ok("pkarr", format!("this host is published: {at}")),
-			Ok(None) => Check::warn(
-				"pkarr",
-				format!(
-					"no record for this host's endpoint id {id}: clients reach it through {} only",
-					overlay::RELAY
-				),
-			)
-			.fix(
-				"the service publishes on start: is it running, with iroh (no --no-iroh)? Its log \
-				 says why publishing fails (\"cannot publish this host to pkarr\")",
-			),
-			Err(why) => {
-				let fix = if diag::untrusted(&why) {
-					diag::TRUST_HINT
-				} else {
-					"let outbound HTTPS to iroh.stencil.so through"
-				};
-				Check::warn("pkarr", format!("{}: {why}", overlay::PKARR)).fix(fix)
-			},
-		}
+		let probed = runtime.block_on(diag::probe_relay(&infra, RELAY_TIMEOUT));
+		report.add(relay_check(&infra, &probed, true));
 	}
 
 	#[cfg(test)]
 	mod tests {
+		use std::{io, sync::Arc};
+
+		use stencil_net::relay::RelayError;
+
 		use super::*;
 
 		#[test]
@@ -1549,20 +1542,28 @@ mod host {
 		}
 
 		#[test]
-		fn this_hosts_missing_pkarr_record_warns_since_clients_dial_through_the_relay() {
-			let id = "b".repeat(64);
-			for found in [Ok(None), Err(String::from("timeout"))] {
-				let check = host_pkarr_check(&id, found);
-				assert_eq!(check.status, super::super::Status::Warn, "{check}");
-			}
-			let ok = host_pkarr_check(&id, Ok(Some(String::from("https://iroh.stencil.so/"))));
-			assert_eq!(ok.status, super::super::Status::Ok);
+		fn a_relay_this_host_cannot_reach_fails_with_the_fix_for_why() {
+			let infra = Infra::stencil();
+			let untrusted = RelayError::Untrusted(Arc::new(io::Error::other("unknown issuer")));
+			let check = relay_check(&infra, &Err(untrusted), true);
+			assert_eq!(check.status, super::super::Status::Fail, "{check}");
+			assert!(check.detail.contains("unknown issuer"), "{check}");
+			assert_eq!(check.fix.as_deref(), Some(diag::TRUST_HINT));
+			let unreachable = RelayError::Unreachable {
+				at:    String::from("relay.stencil.so:443"),
+				error: Arc::new(io::Error::from(io::ErrorKind::ConnectionRefused)),
+			};
+			let check = relay_check(&infra, &Err(unreachable), true);
+			assert_eq!(check.status, super::super::Status::Fail, "{check}");
+			assert_eq!(check.fix.as_deref(), Some(diag::PROXY_HINT));
 		}
 	}
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_net::{infra::ProxyMode, relay::RelayTarget};
+
 	use super::{super::DEFAULT_PORT, *};
 
 	#[test]
@@ -1570,7 +1571,7 @@ mod tests {
 		let mut report = Report::default();
 		report.add(Check::ok("spec", "fine"));
 		report.add(Check::warn("agent", "no agent"));
-		report.add(Check::skip("udp", "over iroh"));
+		report.add(Check::skip("udp", "through the relay"));
 		assert!(report.passed());
 		assert_eq!(report.exit(), ExitCode::SUCCESS);
 		report.add(Check::fail("auth", "refused").fix("add the key"));
@@ -1582,27 +1583,60 @@ mod tests {
 	fn no_ssh_keys_fail_only_where_keys_are_the_way_in() {
 		// A tailnet host takes this machine's Tailscale identity.
 		assert_eq!(no_keys(Some(Network::Tailscale)).status, Status::Warn);
-		// Over Mesh, elsewhere, and over iroh, SSH keys are all there is.
+		// Over Mesh, elsewhere, and through the relay, SSH keys are all there is.
 		assert_eq!(no_keys(Some(Network::Mesh)).status, Status::Fail);
 		assert_eq!(no_keys(None).status, Status::Fail);
 	}
 
 	#[test]
-	fn a_missing_or_unreachable_pkarr_record_does_not_fail_the_run() {
+	fn a_host_not_linked_to_the_relay_fails_only_when_reached_by_endpoint_id() {
 		let id = "a".repeat(64);
-		let published = pkarr_check(&id, Ok(Some(String::from("https://iroh.stencil.so/"))));
-		assert_eq!(published.status, Status::Ok);
-		// The dial goes through the relay without the record: the auth check
-		// fails when it did need it.
-		for found in [Ok(None), Err(String::from("timeout"))] {
-			let check = pkarr_check(&id, found);
+		let url = "https://relay.example/";
+		let routed = Ok(SocketAddr::from(([240, 0, 0, 1], 1)));
+		for needed in [true, false] {
+			let linked = linked_check(&id, url, &routed, needed);
+			assert_eq!(linked.status, Status::Ok, "{linked}");
+			assert!(linked.detail.contains(&id), "{linked}");
+		}
+		let absent = Err(RelayError::NoPeer(NodeId([0xaa; 32])));
+		let check = linked_check(&id, url, &absent, true);
+		assert_eq!(check.status, Status::Fail, "{check}");
+		assert!(check.detail.contains("tern remote serve"), "{check}");
+		assert_eq!(linked_check(&id, url, &absent, false).status, Status::Warn);
+		// A relay that did not answer: the relay check says why.
+		let silent = Err(RelayError::Timeout(RELAY_TIMEOUT));
+		for needed in [true, false] {
+			let check = linked_check(&id, url, &silent, needed);
 			assert_eq!(check.status, Status::Warn, "{check}");
 			assert!(check.fix.is_some(), "{check}");
 		}
 	}
 
 	#[test]
-	fn a_silent_udp_port_says_firewall_and_points_at_iroh() {
+	fn the_relay_check_names_the_proxy_without_credentials_and_fails_only_when_needed() {
+		let target = RelayTarget::new("https://relay.example".parse().expect("url"));
+		let proxied = Infra {
+			relay: Some(target.clone()),
+			proxy: ProxyMode::Url("http://me:secret@proxy.example:3128".parse().expect("url")),
+		};
+		let check = relay_check(&proxied, &Ok(()), true);
+		assert_eq!(check.status, Status::Ok, "{check}");
+		assert!(check.detail.contains("through proxy http://proxy.example:3128/"), "{check}");
+		assert!(!check.detail.contains("secret"), "{check}");
+		let direct = Infra { relay: Some(target), proxy: ProxyMode::Off };
+		let check = relay_check(&direct, &Ok(()), false);
+		assert!(check.detail.contains("https://relay.example/ reachable over HTTPS (directly)"));
+		let refused = Err(RelayError::Proxy { status: String::from("HTTP/1.1 403 Forbidden") });
+		let check = relay_check(&direct, &refused, true);
+		assert_eq!(check.status, Status::Fail, "{check}");
+		assert_eq!(check.fix.as_deref(), Some(diag::PROXY_HINT));
+		assert_eq!(relay_check(&direct, &refused, false).status, Status::Warn);
+		let none = relay_check(&Infra::none(), &Err(RelayError::NoRelay), false);
+		assert_eq!(none.status, Status::Warn, "{none}");
+	}
+
+	#[test]
+	fn a_silent_udp_port_says_firewall_and_points_at_the_relay() {
 		let spec: HostSpec = "me@arca".parse().expect("spec");
 		let addr = SocketAddr::from(([10, 0, 0, 5], DEFAULT_PORT));
 		let id = "a".repeat(64);

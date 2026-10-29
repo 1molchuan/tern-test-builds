@@ -1,8 +1,8 @@
 //! `tern remote install [--user] [--prefix DIR] [--state-dir DIR] [--allow
 //! USER]…`: sets a machine up for `tern remote serve` and prints how to
-//! start it, the fingerprint clients will be asked to trust and the iroh
+//! start it, the fingerprint clients will be asked to trust and the
 //! endpoint id clients can reach it by from anywhere (no inbound UDP
-//! needed: over iroh's relay).
+//! needed: through the relay).
 //!
 //! Two kinds of service:
 //! - **System** (the default, as root): the launchd daemon (macOS) or systemd
@@ -35,9 +35,9 @@
 //! service's pipe (`control`) says whether it runs, and stops it.
 //!
 //! The service carries the proxy variables (`HTTPS_PROXY`, `NO_PROXY`, …)
-//! set when it is installed, which iroh's relay may need: a service manager
-//! does not pass the installing shell's environment on (`sudo` drops them
-//! too unless told to keep them).
+//! set when it is installed, which its link to the relay may need: a
+//! service manager does not pass the installing shell's environment on
+//! (`sudo` drops them too unless told to keep them).
 //!
 //! Existing files are left alone (a policy is never overwritten; `--allow`
 //! then only says what the kept policy lacks). With `--prefix` everything
@@ -654,9 +654,9 @@ fn show_host_key(keys: &Path) -> Result<(), String> {
 		NodeKey::load_or_create(keys, KeyFiles::TERN).map_err(|e| format!("host key: {e}"))?;
 	println!("host key {} ({})", host.fingerprint(), keys.join("host_key").display());
 	println!(
-		"endpoint id {} (clients reach [user@]<endpoint id> over iroh from anywhere, no inbound UDP \
-		 needed)",
-		host.secret_key().public()
+		"endpoint id {} (clients reach [user@]<endpoint id> through the relay from anywhere, no \
+		 inbound UDP needed)",
+		host.id()
 	);
 	Ok(())
 }
@@ -740,7 +740,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	}
 	if !env.is_empty() {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
-		println!("The service gets this shell's {} (for iroh's relay).", names.join(", "));
+		println!("The service gets this shell's {} (for the relay).", names.join(", "));
 	}
 	if let Some(account) = &account {
 		user_next(account);
@@ -800,7 +800,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
 		println!(
 			"It runs now with this shell's {}; started at sign-in, it gets your account's \
-			 environment variables (set them there for iroh's relay).",
+			 environment variables (set them there for the relay).",
 			names.join(", ")
 		);
 	}
@@ -1311,8 +1311,9 @@ fn user_next(account: &Account) {
 		 `tern remote doctor --host` checks it."
 	);
 	println!(
-		"Windows Firewall may block inbound UDP {port}: clients then reach it over iroh by its \
-		 endpoint id. To let them in directly, allow the port from an administrator's terminal:\n  \
+		"Windows Firewall may block inbound UDP {port}: clients then reach it through the relay by \
+		 its endpoint id. To let them in directly, allow the port from an administrator's \
+		 terminal:\n  \
 		 netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow protocol=UDP \
 		 localport={port}",
 		port = super::DEFAULT_PORT

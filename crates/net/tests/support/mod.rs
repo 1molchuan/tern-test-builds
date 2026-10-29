@@ -13,7 +13,7 @@ use std::{
 
 use stencil_net::{
 	Admission, Conn, Listener, Net, NetConfig, NodeKey, PeerBook, PeerConn, RecvStream, SendStream,
-	overlay::Infra,
+	infra::Infra,
 };
 use tokio::task::JoinHandle;
 
@@ -36,7 +36,7 @@ pub const LOOPBACK: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST)
 /// What the sink sends per write.
 const CHUNK: usize = 1 << 20;
 
-/// A node configuration bound at `direct`, without iroh or a relay: what
+/// A node configuration bound at `direct`, without a relay: what
 /// every test node and the bench binary run.
 pub fn config(
 	key: NodeKey,
@@ -47,20 +47,18 @@ pub fn config(
 ) -> NetConfig {
 	let mut config = NetConfig::new(key, alpns, book, admission);
 	config.direct = Some(direct);
-	config.iroh = false;
 	config.infra = Infra::none();
 	config
 }
 
 /// A node on loopback with a fresh key.
-pub async fn node(
+pub fn node(
 	alpns: Vec<&'static [u8]>,
 	book: Arc<dyn PeerBook>,
 	admission: Arc<dyn Admission>,
 ) -> Net {
 	let key = NodeKey::generate_ephemeral().expect("a node key");
 	Net::bind(config(key, alpns, book, admission, LOOPBACK))
-		.await
 		.expect("the node binds")
 }
 
@@ -224,9 +222,6 @@ pub fn mbit(bytes: u64, took: Duration) -> f64 {
 
 /// UDP payload bytes `conn` has sent and received so far.
 pub fn udp_bytes(conn: &Conn) -> u64 {
-	let stats = match conn {
-		Conn::Direct(conn) => conn.stats(),
-		Conn::Iroh(conn) => conn.stats(),
-	};
+	let stats = conn.quic().stats();
 	stats.udp_tx.bytes + stats.udp_rx.bytes
 }

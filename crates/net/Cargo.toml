@@ -1,21 +1,25 @@
 [package]
 name = "stencil-net"
-description = "The mesh transport: Ed25519 node identities that are also iroh endpoint ids, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, iroh), the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
+description = "The mesh transport: Ed25519 node identities, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, the Stencil relay), the relay's link, protocol and core, the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+bytes.workspace = true
+ed25519-dalek.workspace = true
 flume.workspace = true
+futures-core.workspace = true
+futures-sink.workspace = true
 getrandom.workspace = true
-iroh.workspace = true
-n0-error.workspace = true
+http.workspace = true
 noq.workspace = true
 parking_lot.workspace = true
 postcard = { workspace = true, optional = true }
 rcgen = { workspace = true, optional = true }
 rustls.workspace = true
+rustls-platform-verifier.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -27,6 +31,8 @@ stencil-thread.workspace = true
 strum.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-websockets.workspace = true
 toml = { workspace = true, optional = true }
 tracing.workspace = true
 url.workspace = true
@@ -48,10 +54,8 @@ tempfile.workspace = true
 # (`#[tokio::test(flavor = "multi_thread")]`, `Builder::new_multi_thread`).
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
-# The relay-path throughput test's relay on loopback; the idle mesh's
-# process CPU time (`getrusage`).
+# The idle mesh's process CPU time (`getrusage`).
 [target.'cfg(unix)'.dev-dependencies]
-iroh-relay.workspace = true
 libc.workspace = true
 
 [[test]]
@@ -60,6 +64,10 @@ required-features = ["testing"]
 
 [[test]]
 name = "perf"
+required-features = ["testing"]
+
+[[test]]
+name = "relay"
 required-features = ["testing"]
 
 [[bench]]
@@ -78,14 +86,17 @@ required-features = ["testing"]
 
 [features]
 # The serving side: host certificates and key files, `access.toml`
-# policies, iroh servers that publish. Off for client-only builds (iOS,
+# policies, the node runtime. Off for client-only builds (iOS,
 # Android). Dependencies only it uses are optional and listed here.
 server = ["dep:libc", "dep:postcard", "dep:rcgen", "dep:socket2", "dep:toml"]
 # Static implementations of the seams (`testing::{StaticBook, AllowAll,
 # AllowSet}`) and a loopback mesh of nodes (`testing::mesh`, hence the
 # runtime of `server`) for consumers' tests and a dev mesh without a
 # membership store.
-testing = ["server"]
+testing = ["relay-server", "server"]
+# The relay's core (`relay::server`): what the `stencil-relay` binary serves
+# and `testing::relay` runs on loopback.
+relay-server = []
 
 [lints]
 workspace = true

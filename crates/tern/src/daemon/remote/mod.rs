@@ -2,7 +2,7 @@
 //! logins.
 //!
 //! `tern remote serve` ([`serve`]) listens on UDP port [`DEFAULT_PORT`] and
-//! on iroh ([`stencil_net::overlay`]), authenticates each client, maps it
+//! through Stencil's relay ([`stencil_net::relay`]), authenticates each client, maps it
 //! to a local user through the access policy ([`access`]), finds or starts that
 //! user's session daemon
 //! ([`super`]) and proxies the client to it. A window connects with
@@ -60,27 +60,25 @@
 //! - **Directly**: `host[:port]` ([`HostSpec`]) over UDP — the LAN, a public
 //!   address, a private network ([`stencil_net::Network`]: a tailnet,
 //!   Cloudflare Mesh).
-//! - **Over iroh**: `<endpoint id>` — the host key's public half — from
-//!   anywhere, without Tailscale. iroh punches through NATs where it can and
-//!   otherwise relays through `https://iroh.stencil.so`; the service
-//!   publishes, signed with its key, which relay it sits behind to the pkarr
-//!   server at `https://iroh.stencil.so/pkarr`, where clients look it up.
-//!   A client dials through Stencil's relay at once while it looks, so a
-//!   host there is reached even without a pkarr record. Both sides reach the
-//!   relay and the pkarr server through the proxy `HTTPS_PROXY`/`ALL_PROXY`
-//!   name (minus `NO_PROXY`). One client endpoint (a throwaway key) serves
-//!   every link of a process.
+//! - **Through the relay**: `<endpoint id>` — the host key's public half —
+//!   from anywhere, without Tailscale. The service keeps a link to Stencil's
+//!   relay (`https://relay.stencil.so`, a WebSocket over TLS on TCP 443) and
+//!   proves its key there; a client asks the relay for a route to the
+//!   endpoint id and runs its QUIC connection, end to end, through it. Both
+//!   sides reach the relay through the proxy `HTTPS_PROXY`/`ALL_PROXY` name
+//!   (minus `NO_PROXY`). One relay client (a throwaway identity) serves every
+//!   link of a process.
 //!
 //! A host is its key, so every authority `known_hosts` pins to that key is
 //! a way to it: setup pins the endpoint id beside the address it found, a
 //! "Connect from mobile" code the id beside the host's address on each
 //! private network. A client tries a host's ways together, its saved one
 //! first, those on a private network this device is on next, then the
-//! endpoint id, then the rest, each started 250 ms after the one before (at
-//! once when one fails); the first QUIC handshake to finish carries the
-//! login, alone.
+//! rest, then the endpoint id through the relay, each started 250 ms after
+//! the one before (at once when one fails); the first QUIC handshake to
+//! finish carries the login, alone.
 //!
-//! Over both the ALPN is `tern` and everything below is the same. The
+//! Both ways the ALPN is `tern` and everything below is the same. The
 //! client opens one bidirectional **control stream**: the authentication
 //! handshake ([`proto`]), then the daemon's
 //! [`wire`](super::wire) frames both ways — requests up, and replies that
@@ -144,8 +142,8 @@
 //!   generated on first run. Clients pin its fingerprint trust-on-first-use in
 //!   `known_hosts` in Tern's config directory ([`stencil_net::pins`]): first
 //!   contact asks ([`ConnectError::UnknownHost`]), a changed key is a hard
-//!   error. Over iroh the address *is* the key: iroh's TLS accepts only the
-//!   endpoint id named, so nothing is asked; the id's fingerprint is pinned
+//!   error. By endpoint id the address *is* the key: the client's TLS accepts
+//!   only the key the id names, so nothing is asked; the id's fingerprint is pinned
 //!   (under the id), and a host later reached by name that presents a key some
 //!   pinned id names is trusted and pinned under its name too.
 //! - **The client** proves who it is one of two ways
@@ -160,7 +158,7 @@
 //!     whose connection arrived directly on this host's Tailscale interface
 //!     ([`stencil_net::Interfaces`]) is identified by Tailscale's `LocalAPI`
 //!     `whois` ([`stencil_net::tailscale`]), e.g. `alice@github`. Never
-//!     over iroh, whatever path it took, and never over Cloudflare Mesh, which
+//!     through the relay, and never over Cloudflare Mesh, which
 //!     says nothing of who connects.
 //!
 //!   The policy then decides which local user that identity may act as.
@@ -184,21 +182,20 @@
 //!   authentication and the denial's delivery included, so a peer that stalls
 //!   any of them (withholding flow-control credit, say) loses its slot.
 //!   Tailscale lookups are few at once and each killed after 3 s. Failed
-//!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (over iroh
-//!   per endpoint id), and in total ([`limit`](stencil_net::limit)), and
+//!   attempts are rate-limited per IPv4 address and per IPv6 `/64` (through
+//!   the relay per client), and in total ([`limit`](stencil_net::limit)), and
 //!   answered after a delay with one undifferentiated "permission denied" (the
 //!   client can tell only what the protocol shows it: whether a key was
 //!   challenged). Which check failed — every offered key's fingerprint, whether
 //!   the user's `authorized_keys` lists it, whether an `[[allow]]` rule of
 //!   which policy file lets it act as the user, or the proof — goes to the
-//!   service's log alone. iroh connections share the same handshake slots and
-//!   deadline.
-//! - **The relay and the pkarr server**: the relay forwards QUIC packets it
-//!   cannot read (TLS 1.3 end to end, the host's key checked by the client) and
-//!   learns only which endpoint ids talk, when and how much; pkarr records are
-//!   signed by the host key, so the server can withhold or serve a stale record
-//!   (the connection then fails or goes elsewhere), never redirect a client to
-//!   another key. Either one down leaves hosts reachable directly.
+//!   service's log alone. Relayed connections share the same handshake slots
+//!   and deadline.
+//! - **The relay**: it forwards QUIC packets it cannot read (TLS 1.3 end to
+//!   end, the host's key checked by the client) and learns only which endpoint
+//!   ids talk, when and how much; a host proves its key to the relay, so the
+//!   relay can withhold a host's traffic, never redirect a client to another
+//!   key. The relay down leaves hosts reachable directly.
 //! - **Over-broad access**: the policy denies by default; `root` (and any user)
 //!   needs an explicit line naming it — `users = ["*"]` never matches an
 //!   account with uid 0, whatever its name (rules see the resolved account, and
@@ -256,7 +253,7 @@
 //! - First contact: trust-on-first-use pins whatever answers the first time;
 //!   compare the fingerprint `tern remote serve` prints. An endpoint id is as
 //!   good as where it was copied from (it is the key).
-//! - The relay's availability: iroh without it reaches a host only where a
+//! - The relay's availability: without it a host is reached only where a
 //!   direct path exists; its operator sees connection metadata.
 //! - Denial of service by a flood of handshakes: bounded by the limiter and
 //!   QUIC's address validation, not prevented — and the global failure budget,
@@ -310,8 +307,6 @@ mod install;
 // What a Windows user service has for launchd and systemd.
 #[cfg(windows)]
 mod control;
-#[cfg(not(target_arch = "wasm32"))]
-mod endpoint;
 #[cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))]
 mod login;
 // "Connect from mobile": the link every client reads; offers on the
@@ -324,6 +319,9 @@ mod pam;
 mod profile;
 #[cfg(not(target_arch = "wasm32"))]
 mod proto;
+// The client's way through the relay, to a host by its endpoint id.
+#[cfg(not(target_arch = "wasm32"))]
+mod relay;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 mod serve;
 // Setting a host up runs the system's `ssh`; an iOS app has none.
@@ -354,7 +352,7 @@ pub use client::{
 pub use discover::{Peer, PeerSource, discover};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use endpoint::{hint as iroh_hint, use_infra as iroh_use_infra};
+pub use relay::use_relay;
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
@@ -420,7 +418,7 @@ pub fn main() -> ExitCode {
 			#[cfg(windows)]
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       \
 				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust HOST \
 				 FINGERPRINT\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern remote \
@@ -430,7 +428,7 @@ pub fn main() -> ExitCode {
 			#[cfg(not(windows))]
 			eprintln!(
 				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--pkarr URL|none] [--no-iroh]\n       \
+				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       \
 				 tern remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
 				 [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote update \
 				 [HOST]\n       tern remote trust HOST FINGERPRINT\n       tern remote setup \

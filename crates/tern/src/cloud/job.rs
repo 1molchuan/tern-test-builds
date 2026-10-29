@@ -100,7 +100,7 @@ const START_LIMIT: Duration = Duration::from_mins(10);
 /// How long one connection attempt may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long a fresh machine may stay unreachable while its relay advertises it.
+/// How long a fresh machine may stay unreachable while its relay link comes up.
 const CONNECT_LIMIT: Duration = Duration::from_secs(90);
 
 /// The apply pane's columns.

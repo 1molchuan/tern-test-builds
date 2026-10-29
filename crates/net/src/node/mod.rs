@@ -1,8 +1,8 @@
 //! The node runtime and its vocabulary.
 //!
 //! The runtime (feature `server`, as it binds a serving endpoint with the
-//! node's key): `Net` binds a node's endpoints (direct UDP, and iroh by id)
-//! behind one pre-authentication gate, hands the connections it admits to
+//! node's key): `Net` binds a node's endpoint (direct UDP, and the relay
+//! link) behind one pre-authentication gate, hands the connections it admits to
 //! the `Listener` that claims their protocol, and dials peers through a pool
 //! of connections (`PeerConn`) that `Link`s keep up.
 //!
@@ -162,13 +162,10 @@ pub enum WayError {
 	/// The handshake or the connection failed (no answer, refused, TLS).
 	#[error("the connection failed")]
 	Connection(#[from] noq::ConnectionError),
-	/// iroh could not connect (no address found for the id, the relay
-	/// unreachable).
-	#[error("iroh could not connect")]
-	Iroh(#[source] Arc<iroh::endpoint::ConnectError>),
-	/// The node runs without iroh, so iroh ways are skipped.
-	#[error("this node does not use iroh")]
-	NoIroh,
+	/// The relay could not route to the node (no relay, the relay
+	/// unreachable, the node not linked to it).
+	#[error("the relay could not reach the node")]
+	Relay(#[source] crate::relay::RelayError),
 	/// Whoever answered holds another key.
 	#[error("the key there is {seen}, not node {expected}'s")]
 	WrongKey {

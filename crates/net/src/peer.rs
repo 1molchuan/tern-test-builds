@@ -17,22 +17,20 @@ use crate::{Network, NodeId, PathKind, Way};
 /// it and the path shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerInfo {
-	/// The peer, proven by the handshake: iroh's remote endpoint id, or on a
-	/// direct path the Ed25519 key of the certificate it presented.
+	/// The peer, proven by the handshake: the Ed25519 key of the
+	/// certificate it presented.
 	pub node:    NodeId,
 	/// The way the connection took. Dialed: the way that won the race.
-	/// Accepted: [`Way::Direct`] to the peer's address, or [`Way::Iroh`] to
-	/// its id (no relay).
+	/// Accepted: [`Way::Direct`] to the peer's address, or [`Way::Relay`]
+	/// when it came through the relay.
 	pub way:     Way,
-	/// How its packets travel now (an iroh path changes as hole punching
-	/// succeeds or a network changes; this is the path at handshake).
+	/// How its packets travel.
 	pub path:    PathKind,
-	/// The peer's UDP address on a direct path or a hole-punched iroh path;
-	/// `None` through a relay.
+	/// The peer's UDP address on a direct path; `None` through the relay.
 	pub addr:    Option<SocketAddr>,
 	/// The private network the direct path runs over (Tailscale, Cloudflare
 	/// Mesh), as this host's interfaces show it; `None` on the LAN, the
-	/// Internet and iroh.
+	/// Internet and through the relay.
 	pub network: Option<Network>,
 }
 

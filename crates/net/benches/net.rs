@@ -39,7 +39,7 @@ fn cold_connect(c: &mut Criterion) {
 	let runtime = runtime();
 	let (server, way) = runtime.block_on(async {
 		let server =
-			support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll)).await;
+			support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
 		support::serve(
 			server
 				.listen(BENCH, ProtocolOpts::default())
@@ -57,7 +57,7 @@ fn cold_connect(c: &mut Criterion) {
 				for _ in 0..iters {
 					let book: Arc<dyn PeerBook> =
 						Arc::new(StaticBook::new([(target, vec![way.clone()])]));
-					let client = support::node(vec![BENCH], book, Arc::new(AllowAll)).await;
+					let client = support::node(vec![BENCH], book, Arc::new(AllowAll));
 					let start = Instant::now();
 					let conn = client.connect(target, BENCH).await.expect("connect");
 					total += start.elapsed();
@@ -76,7 +76,7 @@ fn cold_connect(c: &mut Criterion) {
 fn warm(c: &mut Criterion) {
 	let runtime = runtime();
 	let (nodes, conn) = runtime.block_on(async {
-		let nodes = testing::mesh(2, &[BENCH]).await;
+		let nodes = testing::mesh(2, &[BENCH]);
 		support::serve(
 			nodes[0]
 				.listen(BENCH, ProtocolOpts::default())

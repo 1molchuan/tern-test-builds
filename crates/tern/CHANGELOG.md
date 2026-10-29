@@ -13,6 +13,22 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- A line under a tool's card says when omp's Spotlight shortened its result and by how many tokens; click it to compare the original and shortened output side by side, the original's lines shaded by how much each mattered
+
+#### Plugins
+
+- Lines of a `code` element can be shaded by a score from 0 to 1 (`heat` on its marks; all four SDKs)
+
+### Changed
+
+#### Remote
+
+- A host reached by its endpoint id now goes through Stencil's own relay (`relay.stencil.so`, over HTTPS, through your proxy) instead of iroh. Hosts and clients both need this version for it; older versions still connect directly over UDP. `tern remote serve` drops `--pkarr` and `--no-iroh` (use `--relay none`) and takes `--relay-ca FILE` for a private relay
+
 ## 0.9.8
 
 ### Added

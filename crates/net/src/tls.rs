@@ -194,8 +194,7 @@ fn provider() -> Arc<CryptoProvider> {
 
 /// Transport settings: keep-alives, the idle timeout that declares a path
 /// dead, the [`INITIAL_WINDOW`], and stream limits (`uni`: how many streams
-/// the peer may open toward us at once). iroh connections get the same
-/// through [`crate::overlay::transport`].
+/// the peer may open toward us at once).
 pub(crate) fn transport(
 	idle: Duration,
 	bidi: u32,
@@ -500,7 +499,7 @@ fn finish_client(
 /// nothing here.
 #[derive(Debug)]
 struct Pinned {
-	/// The pinned fingerprint, or those vouched for by endpoint ids; `None`
+	/// The pinned fingerprint, or those vouched for by node ids; `None`
 	/// takes any key.
 	trusted:      Option<Vec<String>>,
 	/// What the server presented.
@@ -654,10 +653,8 @@ mod tests {
 		// The certificate carries the fingerprinted key.
 		let cert = ParsedCertificate::try_from(remade.cert()).expect("parses");
 		assert_eq!(fingerprint(cert.subject_public_key_info().as_ref()), first.fingerprint());
-		// The iroh identity is the same key: its endpoint id pins what a
-		// direct connection presents.
-		let id = remade.secret_key().public();
-		assert_eq!(NodeId::from(id).fingerprint(), first.fingerprint());
+		// The node's id is the same key: it pins what a connection presents.
+		assert_eq!(remade.id().fingerprint(), first.fingerprint());
 	}
 
 	/// Settings of a node that asks its clients for their certificate.
@@ -691,7 +688,7 @@ mod tests {
 			.await
 			.expect("incoming")
 			.await
-			.map(Conn::Direct)
+			.map(Conn::from)
 	}
 
 	#[tokio::test]
@@ -713,7 +710,7 @@ mod tests {
 			.connect_with(config, server.local_addr().expect("addr"), "node")
 			.expect("dial");
 		let (dialed, accepted) = tokio::join!(dialing, accept(&server));
-		let dialed = Conn::Direct(dialed.expect("dialed"));
+		let dialed = Conn::from(dialed.expect("dialed"));
 		let accepted = accepted.expect("accepted");
 		assert_eq!(accepted.peer_node(), Some(client_key.id()));
 		assert_eq!(dialed.peer_node(), Some(server_key.id()));
@@ -754,7 +751,7 @@ mod tests {
 				.await?
 				.await
 				.ok()
-				.map(|conn| Conn::Direct(conn).peer_node())
+				.map(|conn| Conn::from(conn).peer_node())
 		});
 		let signer = rustls::crypto::ring::sign::any_supported_type(&PrivateKeyDer::Pkcs8(
 			PrivatePkcs8KeyDer::from(holder.key_der().to_vec()),
@@ -811,10 +808,7 @@ mod tests {
 			let mut conns = Vec::new();
 			for _ in 0..2 {
 				let conn = accept(&accepting).await.expect("accepted");
-				let Conn::Direct(direct) = &conn else {
-					unreachable!("noq accepts direct")
-				};
-				let mut ready = direct.open_uni().await.expect("uni");
+				let mut ready = conn.open_uni().await.expect("uni");
 				ready.write_all(&[1]).await.expect("write");
 				ready.finish().expect("finish");
 				conns.push(conn);

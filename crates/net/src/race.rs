@@ -4,13 +4,12 @@
 //! A peer book lists a node's ways in order of preference; a dial races
 //! them, each expecting the node's key, so any way that answers proves the
 //! node. The first way starts at once, the others [`STAGGER`] apart in
-//! [`order`]: over a private network, over iroh, then any other.
+//! [`order`]: over a private network, any other, then through the relay.
 
 use std::{
 	fmt, io, net::SocketAddr, num::ParseIntError, pin::Pin, str::FromStr, task::Poll, time::Duration,
 };
 
-use iroh::{RelayUrl, RelayUrlParseError};
 use parking_lot::Mutex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use tokio::time::Instant;
@@ -23,7 +22,9 @@ use crate::{Network, NodeId, ParseNodeIdError, live};
 /// form in every format:
 /// - `udp:<host>:<port>`: [`Way::Direct`]; an IPv6 host in brackets
 ///   (`udp:[fd7a:115c:a1e0::5]:8377`);
-/// - `iroh:<node id hex>` or `iroh:<node id hex>@<relay URL>`: [`Way::Iroh`].
+/// - `relay`: [`Way::Relay`]; the retired `iroh:<node id>[@<relay URL>]`
+///   (old tickets and books) reads as it too, the id checked and the URL
+///   ignored: the dialer's own relay is the one it links to.
 ///
 /// # Example
 /// ```
@@ -45,14 +46,9 @@ pub enum Way {
 		/// UDP port.
 		port: u16,
 	},
-	/// iroh to the node's endpoint id: hole-punched, else through a relay.
-	Iroh {
-		/// The node, which is its endpoint id.
-		id:    NodeId,
-		/// The node's home relay, when known (a presence record, a join
-		/// ticket); without it the dialer's address lookup finds the node.
-		relay: Option<RelayUrl>,
-	},
+	/// Through the dialing node's relay, to the node dialed (by its id):
+	/// what a dial falls back to when no direct way answers.
+	Relay,
 }
 
 impl From<SocketAddr> for Way {
@@ -67,8 +63,7 @@ impl fmt::Display for Way {
 		match self {
 			Self::Direct { host, port } if host.contains(':') => write!(f, "udp:[{host}]:{port}"),
 			Self::Direct { host, port } => write!(f, "udp:{host}:{port}"),
-			Self::Iroh { id, relay: None } => write!(f, "iroh:{id}"),
-			Self::Iroh { id, relay: Some(relay) } => write!(f, "iroh:{id}@{relay}"),
+			Self::Relay => f.write_str("relay"),
 		}
 	}
 }
@@ -100,12 +95,13 @@ impl FromStr for Way {
 			};
 			return Ok(Self::Direct { host: host.to_owned(), port });
 		}
+		if text == "relay" {
+			return Ok(Self::Relay);
+		}
 		if let Some(rest) = text.strip_prefix("iroh:") {
-			let (id, relay) = match rest.split_once('@') {
-				Some((id, relay)) => (id, Some(relay.parse::<RelayUrl>()?)),
-				None => (rest, None),
-			};
-			return Ok(Self::Iroh { id: id.parse()?, relay });
+			let id = rest.split_once('@').map_or(rest, |(id, _)| id);
+			NodeId::parse(id)?;
+			return Ok(Self::Relay);
 		}
 		Err(ParseWayError::Scheme)
 	}
@@ -130,7 +126,7 @@ impl de::Visitor<'_> for WayVisitor {
 	type Value = Way;
 
 	fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str("a way: `udp:<host>:<port>` or `iroh:<node id>[@<relay>]`")
+		f.write_str("a way: `udp:<host>:<port>` or `relay`")
 	}
 
 	fn visit_str<E: de::Error>(self, text: &str) -> Result<Way, E> {
@@ -141,8 +137,8 @@ impl de::Visitor<'_> for WayVisitor {
 /// Why text is not a [`Way`].
 #[derive(Debug, thiserror::Error)]
 pub enum ParseWayError {
-	/// Neither `udp:` nor `iroh:`.
-	#[error("a way starts with `udp:` or `iroh:`")]
+	/// Neither `udp:` nor `relay` (nor the retired `iroh:`).
+	#[error("a way is `udp:<host>:<port>` or `relay`")]
 	Scheme,
 	/// `udp:` without a host.
 	#[error("no host before the port")]
@@ -160,12 +156,9 @@ pub enum ParseWayError {
 	/// Port 0, which nothing listens on.
 	#[error("port 0 is no port to dial")]
 	PortZero,
-	/// The id after `iroh:` is no node id.
+	/// The id after the retired `iroh:` is no node id.
 	#[error("not a node id after `iroh:`")]
 	Node(#[from] ParseNodeIdError),
-	/// The text after `@` is no URL.
-	#[error("not a relay URL after `@`")]
-	Relay(#[from] RelayUrlParseError),
 }
 
 /// How long a race gives each way before the next one starts too (at once
@@ -179,10 +172,10 @@ pub enum Class {
 	/// Directly, over a private network
 	/// ([`Interfaces::toward`](crate::Interfaces::toward)).
 	Network,
-	/// Over iroh.
-	Iroh,
 	/// Directly, any other way (or not at all: its name did not resolve).
 	Direct,
+	/// Through the relay: the last resort.
+	Relay,
 }
 
 /// A direct way's address and the private network the system routes it
@@ -191,29 +184,25 @@ pub type Resolved = io::Result<(SocketAddr, Option<Network>)>;
 
 /// What a process dials from, kept across its dials and races.
 ///
-/// A noq client endpoint per address family for direct ways, and the iroh side
-/// `I` (the embedding application's iroh client, the node runtime's iroh
-/// endpoint), each made when a way first needs it. Its owner moves the
-/// direct endpoints to fresh sockets when the network may have changed
-/// ([`Self::rebind`]).
-pub struct Dialer<I> {
+/// A noq client endpoint per address family for direct ways, each made
+/// when a way of its family first needs it. Its owner moves the endpoints
+/// to fresh sockets when the network may have changed ([`Self::rebind`]).
+pub struct Dialer {
 	/// The endpoints direct ways dial from, the IPv4 one and the IPv6 one,
 	/// each made when a way of its family first needs it.
 	endpoints: [Mutex<Option<noq::Endpoint>>; 2],
-	/// The iroh side, once an iroh way needed it.
-	iroh:      Mutex<Option<I>>,
 }
 
-impl<I> Default for Dialer<I> {
+impl Default for Dialer {
 	fn default() -> Self {
 		Self::new()
 	}
 }
 
-impl<I> Dialer<I> {
+impl Dialer {
 	/// A dialer that made nothing yet.
 	pub const fn new() -> Self {
-		Self { endpoints: [Mutex::new(None), Mutex::new(None)], iroh: Mutex::new(None) }
+		Self { endpoints: [Mutex::new(None), Mutex::new(None)] }
 	}
 
 	/// The endpoint direct ways of an address family (`v6`) dial from,
@@ -255,28 +244,6 @@ impl<I> Dialer<I> {
 	}
 }
 
-impl<I: Clone> Dialer<I> {
-	/// The iroh side, made by `make` on first use and kept once made. Two
-	/// first uses at once may both make it; the later one is kept, and each
-	/// returns its own.
-	///
-	/// # Errors
-	/// What making it failed with (the next use tries again).
-	pub async fn iroh<E, M, Fut>(&self, make: M) -> Result<I, E>
-	where
-		M: FnOnce() -> Fut,
-		Fut: Future<Output = Result<I, E>>,
-	{
-		let made = self.iroh.lock().clone();
-		if let Some(made) = made {
-			return Ok(made);
-		}
-		let made = make().await?;
-		*self.iroh.lock() = Some(made.clone());
-		Ok(made)
-	}
-}
-
 /// The first address the system resolves `host` (a name, or an IP address,
 /// IPv6 without brackets) to, with `port`.
 ///
@@ -305,7 +272,7 @@ pub async fn ordered(
 			Way::Direct { host, port } => {
 				Some(Box::pin(async move { (at, resolve(host, *port).await) }))
 			},
-			Way::Iroh { .. } => None,
+			Way::Relay => None,
 		})
 		.collect();
 	let mut resolved: Vec<Option<Resolved>> =
@@ -318,7 +285,7 @@ pub async fn ordered(
 		.iter()
 		.zip(&resolved)
 		.map(|(way, resolved)| match (way, resolved) {
-			(Way::Iroh { .. }, _) => Class::Iroh,
+			(Way::Relay, _) => Class::Relay,
 			(Way::Direct { .. }, Some(Ok((_, Some(_))))) => Class::Network,
 			(Way::Direct { .. }, _) => Class::Direct,
 		})
@@ -331,8 +298,8 @@ pub async fn ordered(
 }
 
 /// The order a race tries ways of `classes` in: the first (the caller's
-/// own pick) first, then those over a private network, over iroh, and any
-/// other, each kind in the order given.
+/// own pick) first, then those over a private network, any other, and
+/// through the relay, each kind in the order given.
 pub fn order(classes: &[Class]) -> Vec<usize> {
 	let mut order: Vec<usize> = (0..classes.len()).collect();
 	if let Some(rest) = order.get_mut(1..) {
@@ -348,7 +315,7 @@ pub fn order(classes: &[Class]) -> Vec<usize> {
 /// ([`STAGGER`]) after the one before, or at once when a running one
 /// fails. `start(i, resolved)` dials way `i` as far as the node's key;
 /// `resolved` is `None` for way 0, which resolves its own name so that it
-/// waits for no other lookup, and for iroh ways, else the address of a
+/// waits for no other lookup, and for the relay way, else the address of a
 /// direct way and the network `toward` says the system routes it over, or
 /// why its name did not resolve. `toward` is asked only once a later direct
 /// way resolved, so what it consults (the interfaces) can be listed only
@@ -470,11 +437,7 @@ mod tests {
 				host: "fd7a:115c:a1e0::5".into(),
 				port: 65535,
 			}),
-			(&*format!("iroh:{id}"), Way::Iroh { id, relay: None }),
-			(&*format!("iroh:{id}@https://relay.example/"), Way::Iroh {
-				id,
-				relay: Some("https://relay.example/".parse().expect("url")),
-			}),
+			("relay", Way::Relay),
 		] {
 			assert_eq!(text.parse::<Way>().expect(text), way, "{text}");
 			assert_eq!(way.to_string(), text);
@@ -483,6 +446,10 @@ mod tests {
 			assert_eq!(serde_json::from_str::<Way>(&json).expect("back"), way);
 			let binary = postcard::to_allocvec(&way).expect("postcard");
 			assert_eq!(postcard::from_bytes::<Way>(&binary).expect("back"), way);
+		}
+		// Old tickets and books name iroh ways: they read as the relay.
+		for old in [format!("iroh:{id}"), format!("iroh:{id}@https://relay.example/")] {
+			assert_eq!(old.parse::<Way>().expect(&old), Way::Relay, "{old}");
 		}
 	}
 
@@ -509,17 +476,18 @@ mod tests {
 		assert!(matches!(parse("udp:host:65536"), ParseWayError::BadPort(_)));
 		assert!(matches!(parse("udp:host:"), ParseWayError::BadPort(_)));
 		assert!(matches!(parse("iroh:server"), ParseWayError::Node(_)));
-		assert!(matches!(parse(&format!("iroh:{}@not a url", node())), ParseWayError::Relay(_)));
+		assert!(matches!(parse("iroh:server@https://relay.example"), ParseWayError::Node(_)));
+		assert!(matches!(parse("relays"), ParseWayError::Scheme));
 	}
 
 	/// A race tries the spec's own way first whatever it is, then the ways
-	/// over a private network, the iroh way and the rest, each kind in
+	/// over a private network, the rest, and the relay last, each kind in
 	/// `known_hosts` order.
 	#[test]
-	fn a_race_tries_the_spec_then_private_networks_then_iroh_then_the_rest() {
-		use Class::{Direct, Iroh, Network};
-		assert_eq!(order(&[Direct, Direct, Iroh, Network, Direct, Network]), [0, 3, 5, 2, 1, 4]);
-		assert_eq!(order(&[Iroh, Direct, Network]), [0, 2, 1]);
+	fn a_race_tries_the_spec_then_private_networks_then_the_rest_then_the_relay() {
+		use Class::{Direct, Network, Relay};
+		assert_eq!(order(&[Direct, Direct, Relay, Network, Direct, Network]), [0, 3, 5, 1, 4, 2]);
+		assert_eq!(order(&[Relay, Direct, Network]), [0, 2, 1]);
 		assert_eq!(order(&[Direct]), [0]);
 	}
 
@@ -530,7 +498,7 @@ mod tests {
 	async fn a_race_hands_each_way_its_address_and_reports_losses_in_start_order() {
 		let direct =
 			|last: u8| Way::Direct { host: format!("127.0.0.{last}"), port: u16::from(last) };
-		let ways = [direct(1), Way::Iroh { id: node(), relay: None }, direct(2), direct(3)];
+		let ways = [direct(1), Way::Relay, direct(2), direct(3)];
 		let tailnet = |addr: SocketAddr| (addr.port() == 3).then_some(Network::Tailscale);
 		let given = Mutex::new(Vec::new());
 		let start = |at: usize, resolved: Option<Resolved>| {
@@ -544,18 +512,19 @@ mod tests {
 			.await
 			.expect_err("every way fails");
 		assert!(began.elapsed() < STAGGER, "each way started as the one before failed");
-		assert_eq!(lost, [0, 3, 1, 2]);
+		assert_eq!(lost, [0, 3, 2, 1]);
 		let addr = |last: u8| SocketAddr::from(([127, 0, 0, last], u16::from(last)));
 		assert_eq!(*given.lock(), [
 			(0, None),
 			(3, Some((addr(3), Some(Network::Tailscale)))),
-			(1, None),
 			(2, Some((addr(2), None))),
+			(1, None),
 		]);
-		let iroh_wins =
-			|at: usize, _: Option<Resolved>| async move { if at == 1 { Ok("iroh") } else { Err(at) } };
-		assert_eq!(race(&ways, tailnet, STAGGER, iroh_wins).await, Ok((1, "iroh")));
-		assert_eq!(race(&[], tailnet, STAGGER, iroh_wins).await, Err(Vec::new()), "no ways");
+		let relay_wins = |at: usize, _: Option<Resolved>| async move {
+			if at == 1 { Ok("relay") } else { Err(at) }
+		};
+		assert_eq!(race(&ways, tailnet, STAGGER, relay_wins).await, Ok((1, "relay")));
+		assert_eq!(race(&[], tailnet, STAGGER, relay_wins).await, Err(Vec::new()), "no ways");
 	}
 }
 
@@ -618,13 +587,13 @@ mod handover {
 		match (resolved, way) {
 			(Some(resolved), _) => resolved.map(|(addr, _)| addr),
 			(None, Way::Direct { host, port }) => resolve(host, *port).await,
-			(None, Way::Iroh { .. }) => unreachable!("these races go direct"),
+			(None, Way::Relay) => unreachable!("these races go direct"),
 		}
 	}
 
 	/// The handshake to `addr` from `dialer`'s endpoint with `config`.
 	async fn dial(
-		dialer: &Dialer<()>,
+		dialer: &Dialer,
 		config: noq::ClientConfig,
 		addr: SocketAddr,
 	) -> Result<noq::Connection, String> {
@@ -652,7 +621,7 @@ mod handover {
 		let shim = Shim::start(target).await.expect("shim");
 		shim.set(Fault::Blackhole);
 		let ways = [Way::from(shim.addr()), Way::from(target)];
-		let dialer = Dialer::<()>::new();
+		let dialer = Dialer::new();
 		let config = expecting(&key);
 		let started = Mutex::new([None::<Instant>; 2]);
 		let start = |at: usize, resolved: Option<Resolved>| {
@@ -694,7 +663,7 @@ mod handover {
 			Way::from(refusing.local_addr().expect("refusing node address")),
 			Way::from(answering.local_addr().expect("answering node address")),
 		];
-		let dialer = Dialer::<()>::new();
+		let dialer = Dialer::new();
 		let config = expecting(&key);
 		let started = Mutex::new([None::<Instant>; 2]);
 		let refused = Mutex::new(None::<Instant>);

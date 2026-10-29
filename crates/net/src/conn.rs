@@ -1,7 +1,6 @@
-//! One QUIC connection over either transport: direct UDP ([`noq`]) or iroh
-//! ([`Conn`]). Both are noq underneath, so streams are the same types;
-//! [`BiStream`] makes one bidirectional stream a byte stream. How a
-//! connection's packets travel: [`PathKind`].
+//! One QUIC connection ([`Conn`]), straight to a peer's UDP address or
+//! through the relay ([`PathKind`]); [`BiStream`] makes one bidirectional
+//! stream a byte stream.
 
 use std::{
 	io,
@@ -15,207 +14,143 @@ use noq::{ConnectionError, PathId, PathStats, RecvStream, SendStream, VarInt};
 use rustls::{pki_types::CertificateDer, server::ParsedCertificate};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-use crate::{NodeId, tls::ed25519_key};
+use crate::{NodeId, relay, tls::ed25519_key};
 
-/// A connection, direct or over iroh.
+/// A QUIC connection: direct, or relayed when its peer's address is a
+/// relayed peer's synthetic one ([`relay::is_relayed`]).
+///
+/// Connections open one path (the handshake's) and keep it: a relayed
+/// connection's synthetic address never changes while its relay routes
+/// come and go, a direct one's moves only with the peer's NAT.
 #[derive(Clone, Debug)]
-pub enum Conn {
-	/// Straight to the host's UDP port.
-	Direct(noq::Connection),
-	/// Through iroh: hole-punched or relayed, to an endpoint id.
-	Iroh(iroh::endpoint::Connection),
+pub struct Conn(noq::Connection);
+
+impl From<noq::Connection> for Conn {
+	fn from(conn: noq::Connection) -> Self {
+		Self(conn)
+	}
 }
 
 impl Conn {
+	/// The noq connection, for what this type does not wrap.
+	pub const fn quic(&self) -> &noq::Connection {
+		&self.0
+	}
+
 	/// Opens a bidirectional stream.
 	pub async fn open_bi(&self) -> Result<(SendStream, RecvStream), ConnectionError> {
-		match self {
-			Self::Direct(conn) => conn.open_bi().await,
-			Self::Iroh(conn) => conn.open_bi().await,
-		}
+		self.0.open_bi().await
 	}
 
 	/// Opens a unidirectional stream.
 	pub async fn open_uni(&self) -> Result<SendStream, ConnectionError> {
-		match self {
-			Self::Direct(conn) => conn.open_uni().await,
-			Self::Iroh(conn) => conn.open_uni().await,
-		}
+		self.0.open_uni().await
 	}
 
 	/// The next bidirectional stream the peer opens.
 	pub async fn accept_bi(&self) -> Result<(SendStream, RecvStream), ConnectionError> {
-		match self {
-			Self::Direct(conn) => conn.accept_bi().await,
-			Self::Iroh(conn) => conn.accept_bi().await,
-		}
+		self.0.accept_bi().await
 	}
 
 	/// The next unidirectional stream the peer opens.
 	pub async fn accept_uni(&self) -> Result<RecvStream, ConnectionError> {
-		match self {
-			Self::Direct(conn) => conn.accept_uni().await,
-			Self::Iroh(conn) => conn.accept_uni().await,
-		}
+		self.0.accept_uni().await
 	}
 
 	/// Closes the connection with an application `code` and `reason`.
 	pub fn close(&self, code: u32, reason: &[u8]) {
-		match self {
-			Self::Direct(conn) => conn.close(VarInt::from_u32(code), reason),
-			Self::Iroh(conn) => conn.close(VarInt::from_u32(code), reason),
-		}
+		self.0.close(VarInt::from_u32(code), reason);
 	}
 
 	/// Why the connection closed, once it has.
 	pub fn close_reason(&self) -> Option<ConnectionError> {
-		match self {
-			Self::Direct(conn) => conn.close_reason(),
-			Self::Iroh(conn) => conn.close_reason(),
-		}
+		self.0.close_reason()
 	}
 
-	/// The round-trip time of the path in use (direct: the one path; iroh:
-	/// the selected one, relayed or direct).
+	/// The round-trip time of the connection's path.
 	pub fn rtt(&self) -> Option<Duration> {
-		match self {
-			Self::Direct(conn) => conn.rtt(PathId::ZERO),
-			Self::Iroh(conn) => conn
-				.paths()
-				.iter()
-				.find(|p| p.is_selected())
-				.map(|p| p.rtt()),
-		}
+		self.0.rtt(PathId::ZERO)
 	}
 
-	/// The counters of the path in use (as [`Self::rtt`] picks it): its
-	/// MTU, datagrams and bytes each way, congestion window, losses; for
-	/// diagnosing a slow or lossy path.
+	/// The counters of the connection's path: its MTU, datagrams and bytes
+	/// each way, congestion window, losses; for diagnosing a slow or lossy
+	/// path.
 	pub fn path_stats(&self) -> Option<PathStats> {
-		match self {
-			Self::Direct(conn) => conn.path_stats(PathId::ZERO),
-			Self::Iroh(conn) => conn
-				.paths()
-				.iter()
-				.find(|p| p.is_selected())
-				.map(|p| p.stats()),
-		}
+		self.0.path_stats(PathId::ZERO)
 	}
 
 	/// An id that stays the connection's for its life (addresses and
 	/// connection ids change): to tell connections apart.
 	pub fn stable_id(&self) -> usize {
-		match self {
-			Self::Direct(conn) => conn.stable_id(),
-			Self::Iroh(conn) => conn.stable_id(),
-		}
+		self.0.stable_id()
 	}
 
-	/// How many UDP datagrams the connection has received, over every path
-	/// it had: a count that stands still while the host is not heard.
+	/// How many datagrams the connection has received: a count that stands
+	/// still while the peer is not heard.
 	pub fn received(&self) -> u64 {
-		match self {
-			Self::Direct(conn) => conn.stats().udp_rx.datagrams,
-			Self::Iroh(conn) => conn.stats().udp_rx.datagrams,
-		}
+		self.0.stats().udp_rx.datagrams
 	}
 
 	/// How many stream frames the connection has received: a count that
-	/// moves only while the host sends data, not keep-alives.
+	/// moves only while the peer sends data, not keep-alives.
 	pub fn streamed(&self) -> u64 {
-		match self {
-			Self::Direct(conn) => conn.stats().frame_rx.stream,
-			Self::Iroh(conn) => conn.stats().frame_rx.stream,
-		}
+		self.0.stats().frame_rx.stream
 	}
 
 	/// Fills `output` with TLS keying material for `label` (RFC 5705);
 	/// false before the handshake completed.
 	pub fn export_keying_material(&self, output: &mut [u8], label: &[u8], context: &[u8]) -> bool {
-		match self {
-			Self::Direct(conn) => conn.export_keying_material(output, label, context).is_ok(),
-			Self::Iroh(conn) => conn.export_keying_material(output, label, context).is_ok(),
-		}
+		self.0.export_keying_material(output, label, context).is_ok()
 	}
 
 	/// Resolves once the connection is closed, with why.
 	pub async fn closed(&self) -> ConnectionError {
-		match self {
-			Self::Direct(conn) => conn.closed().await,
-			Self::Iroh(conn) => conn.closed().await,
-		}
+		self.0.closed().await
 	}
 
 	/// The ALPN protocol the handshake agreed on (`None` before it did, or
 	/// without one).
 	pub fn alpn(&self) -> Option<Vec<u8>> {
-		match self {
-			Self::Direct(conn) => {
-				conn
-					.handshake_data()?
-					.downcast::<noq::crypto::rustls::HandshakeData>()
-					.ok()?
-					.protocol
-			},
-			Self::Iroh(conn) => Some(conn.alpn().to_vec()),
-		}
+		self.0
+			.handshake_data()?
+			.downcast::<noq::crypto::rustls::HandshakeData>()
+			.ok()?
+			.protocol
 	}
 
-	/// The peer's UDP address: a direct connection's (its one path, the
-	/// handshake's: direct connections open no others), or an iroh
-	/// connection's while it is hole-punched. `None` through the relay or
-	/// once the path is closed.
+	/// The peer's UDP address (its one path, the handshake's); `None`
+	/// through the relay (a relayed peer's synthetic address means nothing
+	/// outside this process) or once the path is closed.
 	pub fn remote_addr(&self) -> Option<SocketAddr> {
-		match self {
-			Self::Direct(conn) => conn.path(noq::PathId::ZERO)?.remote_address().ok(),
-			Self::Iroh(conn) => {
-				conn
-					.paths()
-					.iter()
-					.find(|p| p.is_selected())
-					.and_then(|p| match p.remote_addr() {
-						iroh::TransportAddr::Ip(addr) => Some(*addr),
-						_ => None,
-					})
-			},
-		}
+		self.path_addr().filter(|addr| !relay::is_relayed(*addr))
 	}
 
-	/// The path the connection's packets take now: an iroh connection is
-	/// relayed until a selected path is a direct one.
+	/// The path the connection's packets take: through the relay when its
+	/// peer's address is a synthetic one, else direct.
 	pub fn path(&self) -> PathKind {
-		match self {
-			Self::Direct(_) => PathKind::Direct,
-			Self::Iroh(conn) => {
-				let relayed = conn
-					.paths()
-					.iter()
-					.find(|p| p.is_selected())
-					.is_none_or(|p| p.is_relay());
-				if relayed {
-					PathKind::IrohRelay
-				} else {
-					PathKind::IrohDirect
-				}
-			},
+		if self.path_addr().is_some_and(relay::is_relayed) {
+			PathKind::Relayed
+		} else {
+			PathKind::Direct
 		}
 	}
 
-	/// The peer node the handshake proved: an iroh connection's endpoint
-	/// id, or the Ed25519 key of the certificate a direct peer presented
-	/// (`None` without one, or for another kind of key).
+	/// The peer's address on the connection's path, synthetic or not.
+	fn path_addr(&self) -> Option<SocketAddr> {
+		self.0.path(PathId::ZERO)?.remote_address().ok()
+	}
+
+	/// The peer node the handshake proved: the Ed25519 key of the
+	/// certificate the peer presented (`None` without one, or for another
+	/// kind of key).
 	pub fn peer_node(&self) -> Option<NodeId> {
-		match self {
-			Self::Direct(conn) => {
-				let certs = conn
-					.peer_identity()?
-					.downcast::<Vec<CertificateDer<'static>>>()
-					.ok()?;
-				let cert = ParsedCertificate::try_from(certs.first()?).ok()?;
-				ed25519_key(cert.subject_public_key_info().as_ref())
-			},
-			Self::Iroh(conn) => Some(NodeId::from(conn.remote_id())),
-		}
+		let certs = self
+			.0
+			.peer_identity()?
+			.downcast::<Vec<CertificateDer<'static>>>()
+			.ok()?;
+		let cert = ParsedCertificate::try_from(certs.first()?).ok()?;
+		ed25519_key(cert.subject_public_key_info().as_ref())
 	}
 }
 
@@ -260,24 +195,18 @@ impl AsyncWrite for BiStream {
 	}
 }
 
-/// The path a QUIC connection's packets take now: what `doctor` and status
+/// The path a QUIC connection's packets take: what `doctor` and status
 /// output show per connection, and what a peer event reports on connect.
 ///
-/// An iroh connection moves between [`IrohDirect`](Self::IrohDirect) and
-/// [`IrohRelay`](Self::IrohRelay) as hole punching succeeds or a network
-/// changes; a direct connection stays [`Direct`](Self::Direct).
-///
-/// Text (`Display`, `<&str>::from`): `direct`, `iroh-direct`, `iroh-relay`.
+/// Text (`Display`, `<&str>::from`): `direct`, `relayed`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, strum::Display, strum::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub enum PathKind {
 	/// UDP straight to an address the dialer named: LAN, public, Tailscale
 	/// or Cloudflare Mesh.
 	Direct,
-	/// iroh, hole-punched to the peer's address.
-	IrohDirect,
-	/// iroh, through the relay server.
-	IrohRelay,
+	/// Through the Stencil relay (the node's relay link).
+	Relayed,
 }
 
 #[cfg(test)]
@@ -286,11 +215,11 @@ mod tests {
 
 	#[test]
 	fn paths_are_named_in_kebab_case() {
-		let names: Vec<&str> = [PathKind::Direct, PathKind::IrohDirect, PathKind::IrohRelay]
+		let names: Vec<&str> = [PathKind::Direct, PathKind::Relayed]
 			.into_iter()
 			.map(<&str>::from)
 			.collect();
-		assert_eq!(names, ["direct", "iroh-direct", "iroh-relay"]);
-		assert_eq!(PathKind::IrohRelay.to_string(), "iroh-relay");
+		assert_eq!(names, ["direct", "relayed"]);
+		assert_eq!(PathKind::Relayed.to_string(), "relayed");
 	}
 }

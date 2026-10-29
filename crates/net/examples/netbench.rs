@@ -5,7 +5,7 @@
 //!
 //! One host serves the bench protocol (`netbench/1`: a stream echoes,
 //! sinks or sources, by its first byte); the other connects to it by its
-//! node id and direct way. Both run without iroh, admit every node and
+//! node id and direct way. Both run without a relay, admit every node and
 //! know their peer from the command line. A download measures the
 //! server-to-client direction from the side that dials, so it works from a
 //! host whose firewall turns away inbound UDP (it cannot serve).
@@ -237,7 +237,6 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 	.map_err(Error::Key)?;
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::default());
 	let net = Net::bind(support::config(key, vec![BENCH], book, Arc::new(AllowAll), listen))
-		.await
 		.map_err(Error::Bind)?;
 	let mut listener = net
 		.listen(BENCH, ProtocolOpts::default())
@@ -265,10 +264,10 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 }
 
 /// A fresh client node bound at `local` that knows the server from `book`.
-async fn client(book: &Arc<dyn PeerBook>, local: SocketAddr) -> Result<Net, Error> {
+fn client(book: &Arc<dyn PeerBook>, local: SocketAddr) -> Result<Net, Error> {
 	let key = NodeKey::generate_ephemeral().map_err(Error::Key)?;
 	let config = support::config(key, vec![BENCH], Arc::clone(book), Arc::new(AllowAll), local);
-	Net::bind(config).await.map_err(Error::Bind)
+	Net::bind(config).map_err(Error::Bind)
 }
 
 /// How much a connection must have sent for the server to report it
@@ -329,14 +328,16 @@ async fn connect(
 			SocketAddr::from((Ipv6Addr::UNSPECIFIED, 0))
 		},
 		Way::Direct { .. } => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
-		Way::Iroh { .. } => return Err(Error::Usage("--to must be a udp: way".into())),
+		Way::Relay => {
+			return Err(Error::Usage("--to must be a udp: way".into()));
+		},
 	};
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(id, vec![to.clone()])]));
 
 	println!("{samples} cold connects to {id} over {to}");
 	let mut cold = Vec::with_capacity(samples);
 	for _ in 0..samples {
-		let net = client(&book, local).await?;
+		let net = client(&book, local)?;
 		let start = Instant::now();
 		let conn = net.connect(id, BENCH).await.map_err(Error::Connect)?;
 		cold.push(start.elapsed());
@@ -344,7 +345,7 @@ async fn connect(
 		tokio::spawn(async move { net.shutdown().await });
 	}
 
-	let net = client(&book, local).await?;
+	let net = client(&book, local)?;
 	let conn = net.connect(id, BENCH).await.map_err(Error::Connect)?;
 	println!("{samples} echoes on one connection");
 	let mut echoes = Vec::with_capacity(samples);

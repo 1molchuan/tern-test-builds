@@ -1,9 +1,9 @@
-//! Who a node is: [`NodeId`], its Ed25519 public key, which is also its iroh
-//! endpoint id and what its TLS certificate carries.
+//! Who a node is: [`NodeId`], its Ed25519 public key, which is what its TLS
+//! certificate carries and what it proves to its relay.
 //!
-//! One key names a node on every way to it: iroh dials the id itself, and a
-//! direct (UDP) dial expects a certificate whose public key is the id, so
-//! the [`NodeId::fingerprint`] a dialer pins is fixed by the id alone.
+//! One key names a node on every way to it: a dial, direct or through the
+//! relay, expects a certificate whose public key is the id, so the
+//! [`NodeId::fingerprint`] a dialer pins is fixed by the id alone.
 
 use std::{fmt, str::FromStr};
 #[cfg(feature = "server")]
@@ -22,15 +22,14 @@ use stencil_encoding::{
 pub const ED25519_SPKI: [u8; 12] =
 	[0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00];
 
-/// A node: its Ed25519 public key, the same 32 bytes as its iroh
-/// `EndpointId`.
+/// A node: its Ed25519 public key.
 ///
 /// Every connection a node runtime hands out names its peer by a `NodeId`
 /// the TLS handshake proved. Membership, grants and pins are sets of ids.
 ///
 /// Text: [`Display`](fmt::Display) writes 64 lowercase hex digits;
 /// [`FromStr`] (and [`NodeId::parse`]) also reads them in upper case and
-/// reads iroh's 52-character base32 form ([`NodeId::to_base32`]).
+/// reads the 52-character base32 form ([`NodeId::to_base32`]).
 ///
 /// Serde: the hex text in human-readable formats (JSON, TOML), the 32 bytes
 /// as a byte string in binary ones (postcard, CBOR, bincode). Text is
@@ -39,7 +38,7 @@ pub const ED25519_SPKI: [u8; 12] =
 ///
 /// The bytes are public so that ids can be made and compared freely (a
 /// simulation's `NodeId([1; 32])`); such an id need not be a curve point,
-/// which [`NodeId::to_endpoint_id`] checks before dialing it.
+/// and no handshake ever proves it.
 ///
 /// # Example
 /// ```
@@ -68,7 +67,7 @@ impl NodeId {
 		let bytes = hex::decode_array(text.as_bytes())
 			.or_else(|| base32::decode_array(text.as_bytes()))
 			.ok_or(ParseNodeIdError::Malformed)?;
-		iroh::PublicKey::from_bytes(&bytes).map_err(ParseNodeIdError::NotAKey)?;
+		ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(ParseNodeIdError::NotAKey)?;
 		Ok(Self(bytes))
 	}
 
@@ -96,19 +95,21 @@ impl NodeId {
 		base32::encode(&self.0)
 	}
 
-	/// The id as the iroh endpoint id to dial.
-	///
-	/// # Errors
-	/// When the bytes are no Ed25519 public key (an id made from arbitrary
-	/// bytes, never one a handshake proved).
-	pub fn to_endpoint_id(&self) -> Result<iroh::EndpointId, iroh::KeyParsingError> {
-		iroh::PublicKey::from_bytes(&self.0)
+	/// Whether the 32 bytes are an Ed25519 public key (a point on the
+	/// curve): what [`NodeId::parse`] checks, for ids that arrive as bytes
+	/// (a host spec's, a pairing link's).
+	pub fn is_key(&self) -> bool {
+		ed25519_dalek::VerifyingKey::from_bytes(&self.0).is_ok()
 	}
-}
 
-impl From<iroh::EndpointId> for NodeId {
-	fn from(id: iroh::EndpointId) -> Self {
-		Self(*id.as_bytes())
+	/// The node an Ed25519 `seed` is (its public key): for fixtures and
+	/// screenshots that need a fixed, valid id without a key file.
+	pub fn from_seed(seed: &[u8; 32]) -> Self {
+		Self(
+			ed25519_dalek::SigningKey::from_bytes(seed)
+				.verifying_key()
+				.to_bytes(),
+		)
 	}
 }
 
@@ -197,7 +198,7 @@ pub enum ParseNodeIdError {
 	Malformed,
 	/// 32 bytes that are no Ed25519 public key.
 	#[error("not a node id (no Ed25519 public key)")]
-	NotAKey(#[source] iroh::KeyParsingError),
+	NotAKey(#[source] ed25519_dalek::SignatureError),
 }
 
 /// The DER of an Ed25519 PKCS#8 key from its algorithm to its seed: the
@@ -239,10 +240,9 @@ impl KeyFiles {
 /// `SubjectPublicKeyInfo`, shown as `SHA256:<base64>`, so a regenerated
 /// certificate over the same key keeps the pin.
 ///
-/// The same key is the node's iroh identity: its 32-byte seed is the iroh
-/// `SecretKey`, its public key the `EndpointId` ([`NodeKey::id`]), so a
-/// fingerprint follows from an endpoint id ([`NodeId::fingerprint`]) and
-/// pinning one pins the other.
+/// The same key proves the node's id to its relay ([`NodeKey::id`] is its
+/// public key), and a fingerprint follows from an id
+/// ([`NodeId::fingerprint`]), so pinning one pins the other.
 pub struct NodeKey {
 	/// PKCS#8 DER of the Ed25519 key.
 	#[cfg(feature = "server")]
@@ -252,8 +252,10 @@ pub struct NodeKey {
 	cert:        rustls::pki_types::CertificateDer<'static>,
 	/// `SHA256:…` of the public key.
 	fingerprint: String,
-	/// The Ed25519 seed (the iroh secret key).
+	/// The Ed25519 seed.
 	seed:        [u8; 32],
+	/// The node it is (the seed's public key).
+	id:          NodeId,
 }
 
 #[cfg(feature = "server")]
@@ -358,13 +360,11 @@ impl NodeKey {
 		let spki = key.subject_public_key_info();
 		let fingerprint = crate::tls::fingerprint(&spki);
 		let der = key.serialize_der();
-		let seed = seed(&der)
-			.filter(|seed| {
-				let public = iroh::SecretKey::from_bytes(seed).public();
-				spki.strip_prefix(&ED25519_SPKI[..]) == Some(public.as_bytes().as_slice())
-			})
+		let (seed, id) = seed(&der)
+			.map(|seed| (seed, NodeId::from_seed(&seed)))
+			.filter(|(_, id)| spki.strip_prefix(&ED25519_SPKI[..]) == Some(id.0.as_slice()))
 			.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not an Ed25519 key"))?;
-		Ok(Self { key: der, cert, fingerprint, seed })
+		Ok(Self { key: der, cert, fingerprint, seed, id })
 	}
 
 	/// PKCS#8 DER of the key, for the TLS server configuration.
@@ -380,8 +380,8 @@ impl NodeKey {
 
 impl NodeKey {
 	/// The node this key is.
-	pub fn id(&self) -> NodeId {
-		NodeId(*self.secret_key().public().as_bytes())
+	pub const fn id(&self) -> NodeId {
+		self.id
 	}
 
 	/// `SHA256:…` of the public key: what peers pin.
@@ -389,9 +389,23 @@ impl NodeKey {
 		&self.fingerprint
 	}
 
-	/// The key as the iroh endpoint's secret key.
-	pub fn secret_key(&self) -> iroh::SecretKey {
-		iroh::SecretKey::from_bytes(&self.seed)
+	/// The Ed25519 seed, from which the node's relay identity signs
+	/// (`relay::RelayIdentity::of`).
+	pub(crate) const fn seed(&self) -> &[u8; 32] {
+		&self.seed
+	}
+}
+
+impl NodeId {
+	/// Whether `signature` is this node's Ed25519 signature of `message`
+	/// (strict: no small-order points, canonical encodings): how the relay
+	/// checks a registration.
+	#[cfg(any(test, feature = "relay-server"))]
+	pub(crate) fn verifies(&self, message: &[u8], signature: &[u8; 64]) -> bool {
+		ed25519_dalek::VerifyingKey::from_bytes(&self.0).is_ok_and(|key| {
+			key.verify_strict(message, &ed25519_dalek::Signature::from_bytes(signature))
+				.is_ok()
+		})
 	}
 }
 
@@ -511,12 +525,5 @@ mod tests {
 		let binary = postcard::to_allocvec(&off_curve()).expect("postcard");
 		assert_eq!(postcard::from_bytes::<NodeId>(&binary).expect("bytes as they are"), off_curve());
 		assert!(postcard::from_bytes::<NodeId>(&[31; 32]).is_err(), "31 bytes are no id");
-	}
-
-	#[test]
-	fn endpoint_ids_convert_both_ways_for_keys_only() {
-		let endpoint = base_point().to_endpoint_id().expect("a key");
-		assert_eq!(NodeId::from(endpoint), base_point());
-		assert!(off_curve().to_endpoint_id().is_err());
 	}
 }

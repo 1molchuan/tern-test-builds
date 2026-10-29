@@ -1,5 +1,5 @@
 //! The node runtime in the field: the matrix of networks a mesh node meets
-//! (LAN, Tailscale only, iroh, UDP blocked but for an HTTPS proxy, a
+//! (LAN, Tailscale only, the relay, UDP blocked but for an HTTPS proxy, a
 //! TLS-inspecting proxy, roaming) and the 24 h soak. `field/run.sh` runs
 //! every row from this Mac over ssh; `TESTING.md` has the matrix, how each
 //! row is induced and its results.
@@ -8,12 +8,13 @@
 //! - `id`: the node id of a key directory (made on first use), so a runbook
 //!   knows a server's id before it starts it.
 //! - `serve`: a node serving the bench protocol (`netbench/1`, the echo and
-//!   sink of `tests/support`) on a direct way, and by iroh with `--iroh`;
-//!   prints its id and ways, runs until killed.
+//!   sink of `tests/support`) on a direct way, and through a relay with
+//!   `--relay`; prints its id, whether its relay link is up, and its ways;
+//!   runs until killed.
 //! - `connect`: cold connects from fresh client nodes, echoes and one stream's
-//!   throughput against a server over any way (`udp:` or `iroh:`; iroh honours
-//!   `HTTPS_PROXY`/`ALL_PROXY`), the path and network it took, and `CHECK`s of
-//!   what a row expects of them.
+//!   throughput against a server over any way (`udp:` or `relay`; the relay
+//!   link honours `HTTPS_PROXY`/`ALL_PROXY`), the path and network it took,
+//!   and `CHECK`s of what a row expects of them.
 //! - `relay`: a pausable UDP relay between clients and a server, to cut a path
 //!   without root (both directions dropped for a while).
 //! - `outage`: the LAN outage measured on the client, with that relay in
@@ -21,6 +22,9 @@
 //! - `proxy`: an HTTP CONNECT proxy, passing through, or inspecting TLS with
 //!   certificates of an issuer nobody trusts (Zscaler without its root
 //!   installed), in place of mitmproxy.
+//! - `serve-relay`: the relay core (`relay::server`) on a TCP port behind a
+//!   self-signed certificate it writes out for clients to pin, until killed
+//!   or `--duration`; its metrics at the end.
 //! - `probe-relay`: whether the relay answers (through the proxy the
 //!   environment names), and whether its certificate is trusted.
 //! - `roam`: a maintained link echoing every 50 ms while a command switches the
@@ -55,14 +59,18 @@ use std::{
 	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use iroh::RelayUrl;
 use parking_lot::Mutex;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject as _};
 use serde_json::{Map, Value, json};
 use stencil_net::{
 	BiStream, ConnectionError, KeyFiles, Link, LinkState, ListenError, Listener, Net, NetConfig,
 	NetError, Network, NodeId, NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, ProtocolOpts,
 	Way, frame,
-	overlay::{self, Infra, diag},
+	infra::Infra,
+	relay::{
+		RelayError, RelayTarget, diag,
+		server::{Relay as RelayCore, RelayConfig, RelayLimits, server_tls},
+	},
 	testing::{AllowAll, AllowSet, StaticBook},
 	tls::KEEP_ALIVE,
 };
@@ -73,40 +81,54 @@ use tokio::{
 	task::{JoinHandle, JoinSet},
 	time::{Instant, MissedTickBehavior},
 };
+use url::Url;
 
 use crate::support::{BENCH, ECHO, mbit, measure, ms, percentile};
 
 /// How to call it.
 const USAGE: &str = "usage:
   netfield id --key-dir DIR
-  netfield serve --key-dir DIR --listen ADDR [--iroh] [--relay URL] [--idle SECS] [--name MARK]
-  netfield connect --to WAY --id HEX [--samples N] [--bytes N]
-      [--expect-path direct|iroh-direct|iroh-relay] [--expect-network tailscale|none] [--name ROW]
+  netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca FILE]] [--idle SECS]
+      [--name MARK]
+  netfield connect --to WAY --id HEX [--relay URL [--relay-ca FILE]] [--samples N] [--bytes N]
+      [--expect-path direct|relayed] [--expect-network tailscale|mesh|none] [--name ROW]
   netfield relay --listen ADDR --to ADDR [--pause-at SECS] [--pause-for SECS] [--duration SECS]
       [--name MARK]
   netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
-  netfield probe-relay [--relay URL] [--timeout SECS] [--name MARK]
-  netfield roam --to WAY[,WAY...] --id HEX --switch-after SECS --switch-cmd CMD --duration SECS
-      [--name ROW]
+  netfield serve-relay --listen ADDR --cert-dir DIR [--cert-names NAME[,NAME...]]
+      [--duration SECS] [--name MARK]
+  netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
+  netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
+      --switch-cmd CMD --duration SECS [--name ROW]
   netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics FILE
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]
+A WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
+`relay` without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
+place of the OS trust store (`serve-relay` writes one to DIR/relay_cert.der).
 `--name` marks a process for the runbook (which kills by it) and names a row's output lines.";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
-const PATHS: [&str; 3] = ["direct", "iroh-direct", "iroh-relay"];
+const PATHS: [&str; 2] = ["direct", "relayed"];
 /// The networks `--expect-network` takes.
 const NETWORKS: [&str; 3] = ["tailscale", "mesh", "none"];
 /// Flags that take no value.
-const SWITCHES: [&str; 2] = ["--iroh", "--inspect"];
+const SWITCHES: [&str; 1] = ["--inspect"];
 /// How long `connect` streams to the sink at most, so a slow path ends a
 /// row in bounded time.
 const THROUGHPUT_LIMIT: Duration = Duration::from_secs(20);
 /// How long a link may take to come up.
 const UP_WAIT: Duration = Duration::from_secs(30);
-/// How long a serving node waits for its home relay before it prints its
+/// How long a serving node waits for its relay link before it prints its
 /// ways.
 const RELAY_WAIT: Duration = Duration::from_secs(10);
+/// The file in `serve-relay`'s `--cert-dir` its certificate (DER) goes to.
+const RELAY_CERT: &str = "relay_cert.der";
+/// Registrations one network may make a minute on `serve-relay`'s relay:
+/// each of `connect`'s cold samples is a fresh node, so a registration.
+const FIELD_REGISTRATIONS: u32 = 600;
+/// How long `serve-relay` waits for its links to close when it stops.
+const RELAY_GRACE: Duration = Duration::from_secs(3);
 /// How long the outage waits after its link came up, so keep-alives flow
 /// and the round trip is known.
 const SETTLE: Duration = Duration::from_millis(1500);
@@ -165,6 +187,8 @@ enum Command {
 	Outage(Outage),
 	/// Run an HTTP CONNECT proxy.
 	Proxy(ProxyArgs),
+	/// Serve the relay core.
+	ServeRelay(ServeRelay),
 	/// Probe the relay.
 	ProbeRelay(ProbeRelay),
 	/// Echo on a link while the network switches.
@@ -179,12 +203,18 @@ struct Serve {
 	key_dir: PathBuf,
 	/// The UDP address to bind.
 	listen:  SocketAddr,
-	/// Whether to serve by iroh too.
-	iroh:    bool,
-	/// A relay in place of Stencil's (pkarr off then).
-	relay:   Option<RelayUrl>,
+	/// The relay to serve through too (`None`: direct ways only).
+	relay:   Option<RelayFlags>,
 	/// The node's idle timeout, when not the default.
 	idle:    Option<Duration>,
+}
+
+/// `--relay URL [--relay-ca FILE]`: the relay a node uses.
+struct RelayFlags {
+	/// The relay's URL.
+	url: Url,
+	/// A certificate (DER or PEM) to pin for it (`None`: the OS trust store).
+	ca:  Option<PathBuf>,
 }
 
 /// `connect`'s flags.
@@ -193,6 +223,8 @@ struct Connect {
 	to:             Way,
 	/// The server's node id.
 	id:             NodeId,
+	/// The client nodes' relay (`None`: Stencil's when `to` is `relay`).
+	relay:          Option<RelayFlags>,
 	/// Cold connects and echoes to time.
 	samples:        usize,
 	/// Bytes to send for the throughput.
@@ -243,10 +275,23 @@ struct ProxyArgs {
 	duration: Option<Duration>,
 }
 
+/// `serve-relay`'s flags.
+struct ServeRelay {
+	/// The TCP address to listen on.
+	listen:   SocketAddr,
+	/// Where the certificate goes ([`RELAY_CERT`]).
+	cert_dir: PathBuf,
+	/// The names (host names, IP addresses) clients dial it by, beyond the
+	/// listen address and `localhost`.
+	names:    Vec<String>,
+	/// When to stop (`None`: at Ctrl-C).
+	duration: Option<Duration>,
+}
+
 /// `probe-relay`'s flags.
 struct ProbeRelay {
 	/// A relay in place of Stencil's.
-	relay:   Option<RelayUrl>,
+	relay:   Option<RelayFlags>,
 	/// How long the relay has to answer.
 	timeout: Duration,
 }
@@ -257,6 +302,8 @@ struct Roam {
 	to:           Vec<Way>,
 	/// The server's node id.
 	id:           NodeId,
+	/// The client node's relay (`None`: Stencil's when a way is `relay`).
+	relay:        Option<RelayFlags>,
 	/// When to switch the network, from the start.
 	switch_after: Duration,
 	/// What switches it (`sh -c`).
@@ -319,8 +366,35 @@ enum Error {
 	#[error("cannot resolve {0}")]
 	Resolve(String, #[source] io::Error),
 	/// The UDP relay cannot bind.
-	#[error("cannot start the relay")]
+	#[error("cannot start the UDP relay")]
 	Relay(#[source] io::Error),
+	/// A certificate file cannot be read or written.
+	#[error("cannot read or write the certificate {}", .path.display())]
+	CertFile {
+		/// The file (or its directory).
+		path:  PathBuf,
+		/// Why.
+		#[source]
+		error: io::Error,
+	},
+	/// A PEM certificate file holds no certificate.
+	#[error("no certificate in {}", .path.display())]
+	CertPem {
+		/// The file.
+		path:  PathBuf,
+		/// Why.
+		#[source]
+		error: rustls::pki_types::pem::Error,
+	},
+	/// The relay's certificate cannot be minted.
+	#[error("cannot mint the relay's certificate")]
+	Mint(#[source] rcgen::Error),
+	/// rustls refused the relay's certificate or settings.
+	#[error("cannot make the relay's TLS configuration")]
+	RelayTls(#[source] rustls::Error),
+	/// The relay cannot bind its TCP port.
+	#[error("cannot bind the relay")]
+	RelayBind(#[source] io::Error),
 	/// The proxy cannot bind.
 	#[error("cannot bind the proxy")]
 	ProxyBind(#[source] io::Error),
@@ -461,6 +535,17 @@ impl<'a> Flags<'a> {
 			.ok_or_else(|| Error::Usage(format!("{command} needs {flag}")))
 	}
 
+	/// `--relay` and `--relay-ca`, if given.
+	fn relay(&mut self) -> Result<Option<RelayFlags>, Error> {
+		let url = self.take::<Url>("--relay")?;
+		let ca = self.take::<PathBuf>("--relay-ca")?;
+		match (url, ca) {
+			(Some(url), ca) => Ok(Some(RelayFlags { url, ca })),
+			(None, Some(_)) => Err(Error::Usage("--relay-ca needs --relay".into())),
+			(None, None) => Ok(None),
+		}
+	}
+
 	/// Whether the switch `flag` is given.
 	fn switch(&mut self, flag: &str) -> bool {
 		self.0.remove(flag).is_some()
@@ -494,20 +579,17 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			let serve = Serve {
 				key_dir: flags.need("--key-dir", "serve")?,
 				listen:  flags.need("--listen", "serve")?,
-				iroh:    flags.switch("--iroh"),
-				relay:   flags.take("--relay")?,
+				relay:   flags.relay()?,
 				idle:    flags.secs("--idle")?,
 			};
 			flags.row("serve")?;
-			if serve.relay.is_some() && !serve.iroh {
-				return Err(Error::Usage("--relay needs --iroh".into()));
-			}
 			Command::Serve(serve)
 		},
 		"connect" => {
 			let connect = Connect {
 				to:             flags.need("--to", "connect")?,
 				id:             flags.need("--id", "connect")?,
+				relay:          flags.relay()?,
 				samples:        flags.take("--samples")?.unwrap_or(50),
 				bytes:          flags.take("--bytes")?.unwrap_or(256 << 20),
 				expect_path:    flags.take("--expect-path")?,
@@ -564,9 +646,27 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			flags.row("proxy")?;
 			Command::Proxy(proxy)
 		},
+		"serve-relay" => {
+			let serve = ServeRelay {
+				listen:   flags.need("--listen", "serve-relay")?,
+				cert_dir: flags.need("--cert-dir", "serve-relay")?,
+				names:    flags
+					.take::<String>("--cert-names")?
+					.map_or_default(|names| {
+						names
+							.split(',')
+							.filter(|name| !name.is_empty())
+							.map(str::to_owned)
+							.collect()
+					}),
+				duration: flags.secs("--duration")?,
+			};
+			flags.row("relay")?;
+			Command::ServeRelay(serve)
+		},
 		"probe-relay" => {
 			let probe = ProbeRelay {
-				relay:   flags.take("--relay")?,
+				relay:   flags.relay()?,
 				timeout: flags.secs("--timeout")?.unwrap_or(Duration::from_secs(10)),
 			};
 			flags.row("relay")?;
@@ -584,6 +684,7 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			Command::Roam(Roam {
 				to,
 				id: flags.need("--id", "roam")?,
+				relay: flags.relay()?,
 				switch_after: flags.need_secs("--switch-after", "roam")?,
 				switch_cmd: flags.need("--switch-cmd", "roam")?,
 				duration: flags.need_secs("--duration", "roam")?,
@@ -649,6 +750,7 @@ fn main() -> ExitCode {
 			Command::Relay(relay) => run_relay(relay).await,
 			Command::Outage(outage) => measure_outage(outage).await,
 			Command::Proxy(proxy) => run_proxy(proxy).await,
+			Command::ServeRelay(serve) => serve_relay(serve).await,
 			Command::ProbeRelay(probe) => probe_relay(probe).await,
 			Command::Roam(roam) => measure_roam(roam).await,
 			Command::Soak(soak) => run_soak(soak).await,
@@ -772,36 +874,48 @@ fn local_for(ways: &[Way]) -> SocketAddr {
 	}
 }
 
-/// The relay and pkarr server a node uses: Stencil's, or `relay` without
-/// pkarr.
-fn infra(relay: Option<RelayUrl>) -> Infra {
-	let mut infra = Infra::stencil();
-	if let Some(relay) = relay {
-		infra.relay = Some(relay);
-		infra.pkarr = None;
+/// The certificate in the file at `path`: DER, or the first of a PEM file.
+fn read_cert(path: &Path) -> Result<CertificateDer<'static>, Error> {
+	let bytes = std::fs::read(path)
+		.map_err(|error| Error::CertFile { path: path.to_owned(), error })?;
+	if bytes.starts_with(b"-----BEGIN") {
+		return CertificateDer::from_pem_slice(&bytes)
+			.map_err(|error| Error::CertPem { path: path.to_owned(), error });
 	}
-	infra
+	Ok(CertificateDer::from(bytes))
+}
+
+/// The relay a node uses, through the environment's proxy: `relay` (its
+/// certificate pinned when `--relay-ca` names one); else Stencil's when
+/// `stencil`, else none.
+fn infra(relay: Option<&RelayFlags>, stencil: bool) -> Result<Infra, Error> {
+	let Some(relay) = relay else {
+		return Ok(if stencil {
+			Infra::stencil()
+		} else {
+			Infra::none()
+		});
+	};
+	let ca = relay.ca.as_deref().map(read_cert).transpose()?;
+	Ok(Infra { relay: Some(RelayTarget { url: relay.url.clone(), ca }), ..Infra::none() })
 }
 
 /// A fresh client node bound at `local` that knows the server from `book`,
-/// with iroh (Stencil's relay, the environment's proxy) when `iroh`, and
-/// `idle` as its idle timeout when given.
-async fn client(
+/// reaching its relay (if any) as `infra` says, and `idle` as its idle
+/// timeout when given.
+fn client(
 	book: &Arc<dyn PeerBook>,
 	local: SocketAddr,
-	iroh: bool,
+	infra: &Infra,
 	idle: Option<Duration>,
 ) -> Result<Net, Error> {
 	let key = NodeKey::generate_ephemeral().map_err(Error::Key)?;
 	let mut config = support::config(key, vec![BENCH], Arc::clone(book), Arc::new(AllowAll), local);
-	if iroh {
-		config.iroh = true;
-		config.infra = Infra::stencil();
-	}
+	config.infra = infra.clone();
 	if let Some(idle) = idle {
 		config.idle = idle;
 	}
-	Net::bind(config).await.map_err(Error::Bind)
+	Net::bind(config).map_err(Error::Bind)
 }
 
 /// Waits until `link` is connected.
@@ -826,23 +940,18 @@ async fn serve_bench(args: Serve) -> Result<ExitCode, Error> {
 	let key = NodeKey::load_or_create(&args.key_dir, KeyFiles::NODE).map_err(Error::Key)?;
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::default());
 	let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), args.listen);
-	if args.iroh {
-		config.iroh = true;
-		config.infra = infra(args.relay);
-	}
+	config.infra = infra(args.relay.as_ref(), false)?;
 	if let Some(idle) = args.idle {
 		config.idle = idle;
 	}
-	let net = Net::bind(config).await.map_err(Error::Bind)?;
+	let net = Net::bind(config).map_err(Error::Bind)?;
 	let listener = net
 		.listen(BENCH, ProtocolOpts::default())
 		.map_err(Error::Listen)?;
 	let serving = support::serve(listener);
 	println!("node {}", net.id());
 	io::stdout().flush().map_err(Error::Stdout)?;
-	if args.iroh {
-		wait_relay(&net).await;
-	}
+	wait_relay(&net).await;
 	println!("ways {}", joined(&net.local_ways()));
 	io::stdout().flush().map_err(Error::Stdout)?;
 	let _ = tokio::signal::ctrl_c().await;
@@ -851,21 +960,28 @@ async fn serve_bench(args: Serve) -> Result<ExitCode, Error> {
 	Ok(ExitCode::SUCCESS)
 }
 
-/// Waits (at most [`RELAY_WAIT`]) until `net`'s iroh way names its home
-/// relay.
+/// Waits (at most [`RELAY_WAIT`]) until `net`'s relay link is up, then
+/// prints whether it is, with the address the relay saw or why not.
+/// Nothing for a node without a relay.
 async fn wait_relay(net: &Net) {
+	let Some(link) = net.relay() else {
+		return;
+	};
 	let deadline = Instant::now() + RELAY_WAIT;
-	while Instant::now() < deadline {
-		let relayed = net
-			.local_ways()
-			.iter()
-			.any(|way| matches!(way, Way::Iroh { relay: Some(_), .. }));
-		if relayed {
-			return;
-		}
+	while !link.is_up() && Instant::now() < deadline {
 		tokio::time::sleep(Duration::from_millis(100)).await;
 	}
-	println!("WARN no home relay within {RELAY_WAIT:?}: the iroh way names none");
+	if link.is_up() {
+		let observed = link
+			.observed()
+			.map_or_else(|| "none".into(), |addr| addr.to_string());
+		println!("INFO relay.up=true observed={observed}");
+	} else {
+		let error = link
+			.last_error()
+			.map_or_else(|| "none".into(), |error| chain(&error));
+		println!("WARN relay.up=false error={error}");
+	}
 }
 
 /// Times cold connects (each from a fresh node) and echoes, then the
@@ -873,14 +989,14 @@ async fn wait_relay(net: &Net) {
 /// network and checks them against the expectations.
 async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	let row = args.row.as_str();
-	let iroh = matches!(args.to, Way::Iroh { .. });
+	let infra = infra(args.relay.as_ref(), args.to == Way::Relay)?;
 	let local = local_for(std::slice::from_ref(&args.to));
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(args.id, vec![args.to.clone()])]));
 
 	println!("{} cold connects to {} over {}", args.samples, args.id, args.to);
 	let mut cold = Vec::with_capacity(args.samples);
 	for _ in 0..args.samples {
-		let net = client(&book, local, iroh, None).await?;
+		let net = client(&book, local, &infra, None)?;
 		let start = Instant::now();
 		let conn = net.connect(args.id, BENCH).await.map_err(Error::Connect)?;
 		cold.push(start.elapsed());
@@ -888,7 +1004,7 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		tokio::spawn(async move { net.shutdown().await });
 	}
 
-	let net = client(&book, local, iroh, None).await?;
+	let net = client(&book, local, &infra, None)?;
 	let conn = net.connect(args.id, BENCH).await.map_err(Error::Connect)?;
 	println!("{} echoes on one connection", args.samples);
 	let mut echoes = Vec::with_capacity(args.samples);
@@ -1129,7 +1245,7 @@ async fn measure_outage(args: Outage) -> Result<ExitCode, Error> {
 	}
 	let book: Arc<dyn PeerBook> =
 		Arc::new(StaticBook::new([(args.id, vec![Way::from(relay.addr())])]));
-	let net = client(&book, SocketAddr::new(loopback, 0), false, Some(args.idle)).await?;
+	let net = client(&book, SocketAddr::new(loopback, 0), &Infra::none(), Some(args.idle))?;
 	let mut events = net.events();
 	let link = net.maintain(args.id, BENCH);
 	let mut state = link.watch();
@@ -1315,9 +1431,9 @@ async fn proxied(mut client: TcpStream, from: SocketAddr, inspect: bool) -> Resu
 	let mut words = line.split_whitespace();
 	let target = match (words.next(), words.next()) {
 		(Some(method), Some(target)) if method.eq_ignore_ascii_case("CONNECT") => target,
-		// A plain-HTTP request in absolute form (iroh's captive-portal
-		// check, `GET http://<relay>/generate_204`): forwarded, as real
-		// proxies (inspecting ones too) forward it.
+		// A plain-HTTP request in absolute form (`GET http://host/path`,
+		// which the relay link never sends): forwarded, as real proxies
+		// (inspecting ones too) forward it.
 		(Some(_), Some(target)) if target.starts_with("http://") => {
 			return forward_plain(client, from, &head, early).await;
 		},
@@ -1501,7 +1617,7 @@ fn minted(host: &str) -> Result<Arc<rustls::ServerConfig>, ProxyError> {
 	let minted =
 		rcgen::generate_simple_self_signed(vec![host.to_owned()]).map_err(ProxyError::Mint)?;
 	let cert = minted.cert.der().clone();
-	let key = rustls::pki_types::PrivateKeyDer::from(minted.signing_key);
+	let key = PrivateKeyDer::from(minted.signing_key);
 	let provider = Arc::new(rustls::crypto::ring::default_provider());
 	let config = rustls::ServerConfig::builder_with_provider(provider)
 		.with_safe_default_protocol_versions()
@@ -1527,17 +1643,90 @@ async fn send_tls(
 	Ok(())
 }
 
+/// The relay core on `--listen` behind a self-signed certificate (for the
+/// listen address, `localhost` and `--cert-names`) written to
+/// `--cert-dir` as DER for clients to pin, until Ctrl-C or `--duration`;
+/// then it asks its nodes back and prints its metrics.
+async fn serve_relay(args: ServeRelay) -> Result<ExitCode, Error> {
+	let ServeRelay { listen, cert_dir, names: extra, duration } = args;
+	let mut names = Vec::new();
+	let ip = listen.ip();
+	if ip.is_unspecified() {
+		names.push(Ipv4Addr::LOCALHOST.to_string());
+		if ip.is_ipv6() {
+			names.push(Ipv6Addr::LOCALHOST.to_string());
+		}
+	} else {
+		names.push(ip.to_string());
+	}
+	names.push("localhost".to_owned());
+	for name in extra {
+		if !names.contains(&name) {
+			names.push(name);
+		}
+	}
+	let minted = rcgen::generate_simple_self_signed(names.clone()).map_err(Error::Mint)?;
+	let cert = minted.cert.der().clone();
+	let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(minted.signing_key.serialize_der()));
+	std::fs::create_dir_all(&cert_dir)
+		.map_err(|error| Error::CertFile { path: cert_dir.clone(), error })?;
+	let path = cert_dir.join(RELAY_CERT);
+	std::fs::write(&path, &cert)
+		.map_err(|error| Error::CertFile { path: path.clone(), error })?;
+	let tls = server_tls(vec![cert], key).map_err(Error::RelayTls)?;
+	let listener = TcpListener::bind(listen).await.map_err(Error::RelayBind)?;
+	let bound = listener.local_addr().map_err(Error::RelayBind)?;
+	let limits = RelayLimits {
+		registrations_per_minute: FIELD_REGISTRATIONS,
+		..RelayLimits::default()
+	};
+	let relay = RelayCore::new(RelayConfig { limits, ..RelayConfig::default() });
+	println!("INFO relay.listen={bound}");
+	for name in &names {
+		match name.parse::<Ipv6Addr>() {
+			Ok(v6) => println!("INFO relay.url=https://[{v6}]:{}", bound.port()),
+			Err(_) => println!("INFO relay.url=https://{name}:{}", bound.port()),
+		}
+	}
+	println!("INFO relay.cert={}", path.display());
+	io::stdout().flush().map_err(Error::Stdout)?;
+	let stop = async {
+		match duration {
+			Some(duration) => {
+				let _ = tokio::time::timeout(duration, tokio::signal::ctrl_c()).await;
+			},
+			None => {
+				let _ = tokio::signal::ctrl_c().await;
+			},
+		}
+	};
+	tokio::select! {
+		() = relay.serve(&listener, tls) => {},
+		() = stop => {},
+	}
+	relay.shutdown(RELAY_GRACE).await;
+	for line in relay.metrics().prometheus().lines() {
+		if let Some((name, value)) = line
+			.strip_prefix("stencil_relay_")
+			.and_then(|line| line.split_once(' '))
+		{
+			println!("MEASURE relay.{name}={value}");
+		}
+	}
+	Ok(ExitCode::SUCCESS)
+}
+
 /// Whether the relay answers within the timeout (through the proxy the
-/// environment names), and if not, whether a certificate it does not trust
-/// is why.
+/// environment names), and if not, why, and whether a certificate it does
+/// not trust is why.
 async fn probe_relay(args: ProbeRelay) -> Result<ExitCode, Error> {
-	let infra = infra(args.relay);
+	let infra = infra(args.relay.as_ref(), true)?;
 	if let Some(relay) = &infra.relay {
-		println!("INFO relay.url={relay}");
-		match overlay::proxy_for(relay) {
+		println!("INFO relay.url={}", relay.url);
+		match infra.proxy.for_target(&relay.url) {
 			Ok(Some(proxy)) => println!("INFO relay.proxy={proxy}"),
 			Ok(None) => println!("INFO relay.proxy=none"),
-			Err(error) => println!("INFO relay.proxy_error={error}"),
+			Err(error) => println!("INFO relay.proxy_error={}", chain(&error)),
 		}
 	}
 	match diag::probe_relay(&infra, args.timeout).await {
@@ -1547,13 +1736,11 @@ async fn probe_relay(args: ProbeRelay) -> Result<ExitCode, Error> {
 			Ok(ExitCode::SUCCESS)
 		},
 		Err(error) => {
-			let untrusted = diag::untrusted(&error);
+			let untrusted = matches!(error, RelayError::Untrusted(_));
 			println!("INFO relay.ok=false");
-			println!("INFO relay.error={error}");
+			println!("INFO relay.error={}", chain(&error));
 			println!("INFO relay.untrusted={untrusted}");
-			if untrusted {
-				println!("INFO relay.hint={}", diag::TRUST_HINT);
-			}
+			println!("INFO relay.hint={}", diag::hint(&error));
 			Ok(ExitCode::FAILURE)
 		},
 	}
@@ -1637,9 +1824,9 @@ async fn run_switch(cmd: &str) -> io::Result<ExitStatus> {
 /// no stall longer than 3.5 s.
 async fn measure_roam(args: Roam) -> Result<ExitCode, Error> {
 	let row = args.row.as_str();
-	let iroh = args.to.iter().any(|way| matches!(way, Way::Iroh { .. }));
+	let infra = infra(args.relay.as_ref(), args.to.contains(&Way::Relay))?;
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(args.id, args.to.clone())]));
-	let net = client(&book, local_for(&args.to), iroh, None).await?;
+	let net = client(&book, local_for(&args.to), &infra, None)?;
 	let mut events = net.events();
 	let link = Arc::new(net.maintain(args.id, BENCH));
 	let mut state = link.watch();
@@ -2081,21 +2268,16 @@ async fn run_soak(args: Soak) -> Result<ExitCode, Error> {
 	let me = key.id();
 	let peers: Vec<(NodeId, Vec<Way>)> = peers.into_iter().filter(|(id, _)| *id != me).collect();
 	let alpns: Vec<&'static [u8]> = SOAK_ALPNS[..args.alpns].to_vec();
-	let iroh = peers
+	let relayed = peers
 		.iter()
 		.flat_map(|(_, ways)| ways)
-		.any(|way| matches!(way, Way::Iroh { .. }));
+		.any(|way| *way == Way::Relay);
 	let admission = Arc::new(AllowSet::new(peers.iter().map(|(id, _)| *id)));
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new(peers.clone()));
 	let mut config = NetConfig::new(key, alpns.clone(), book, admission);
 	config.direct = Some(args.listen);
-	config.iroh = iroh;
-	config.infra = if iroh {
-		Infra::stencil()
-	} else {
-		Infra::none()
-	};
-	let net = Net::bind(config).await.map_err(Error::Bind)?;
+	config.infra = infra(None, relayed)?;
+	let net = Net::bind(config).map_err(Error::Bind)?;
 
 	let mut tasks = JoinSet::new();
 	for &alpn in &alpns {

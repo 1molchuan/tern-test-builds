@@ -141,8 +141,8 @@ console_error_panic_hook = "0.1.7"
 crc32fast = "1.5.3"
 criterion = { version = "0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 cssparser = "0.38.0"
-# One build: runtime enables the defaults; iroh's data-encoding-macro
-# (proc-macro) leaves them off.
+# stencil-tern's build script: the web bundle's subresource integrity
+# (base64).
 data-encoding = "2.11.1"
 dispatch2 = "0.3.1"
 # stencil-mesh: glTF `KHR_draco_mesh_compression` geometry (pure-Rust decoder).
@@ -155,7 +155,7 @@ dunce = "1.0.5"
 # `eventual-fairness`: `Selector` stays biased to its first ready arm.
 flume = { version = "0.12.0", default-features = false, features = ["select", "async"] }
 # Tern remoting: `ssh-ed25519` keys (the device key; key files sign, hosts
-# verify); the version iroh already builds.
+# verify); stencil-net: node ids' key check and the relay's proofs.
 ed25519-dalek = "3.0.0"
 # stencil-db: the value lists SQLite hands a virtual table for `IN` (rusqlite's
 # version).
@@ -188,6 +188,9 @@ foldhash = "0.2.0"
 # stencil-platform, stencil-screen (Linux): the `Stream` trait, to take the
 # next message of a zbus `MessageStream` (already in the tree through zbus).
 futures-core = "0.3.34"
+# stencil-net's relay link: the `Sink` side of its WebSocket (already in the
+# tree through tokio-websockets).
+futures-sink = "0.3.34"
 # stencil-image: first-frame GIF decoding (already in the tree through resvg).
 gif = "0.14.2"
 # stencil-vcs: in-process git reads, diffs and patch application. No
@@ -217,19 +220,11 @@ harfrust = "0.12.0"
 # One build: runtime enables the defaults; prost-build's indexmap (petgraph)
 # and proc-macro-crate's (toml_edit) leave them off.
 hashbrown = "0.17.1"
+# stencil-net's relay: the WebSocket upgrade's request and headers (already in
+# the tree through tokio-websockets).
+http = { version = "1.5.0", default-features = false, features = ["std"] }
 # stencil-image: WebP decoding (already in the tree through resvg).
 image-webp = "0.2.4"
-# Tern remoting: reaching hosts without Tailscale (hole punching, a relay and
-# pkarr discovery, self-hosted at iroh.stencil.so). `portmapper`: routers'
-# NAT-PMP/PCP/UPnP mappings are advertised as direct addresses (the only
-# public address an endpoint learns behind Stencil's relay, which has no QUIC
-# address discovery). `platform-verifier`: the relay and the pkarr server are
-# checked against the OS trust store (a TLS-inspecting proxy's root installed
-# there is trusted, as by ureq's `platform-verifier`). No metrics.
-iroh = { version = "1.4.1", default-features = false, features = ["platform-verifier", "portmapper", "tls-ring"] }
-# Tern remoting tests: a relay on loopback (plain HTTP), so a host is reached
-# by endpoint id through a relay without the internet.
-iroh-relay = { version = "1.4.1", default-features = false, features = ["server", "tls-ring"] }
 # One build: runtime enables `serde`; prost-build (petgraph) and
 # proc-macro-crate (toml_edit) leave it off.
 indexmap = { version = "2.14.2", features = ["serde"] }
@@ -243,10 +238,8 @@ jni = "0.22.4"
 js-sys = "0.3"
 # stencil-term: POSIX shared memory for kitty graphics (`t=s`).
 # `extra_traits`, one build: runtime enables it; cc, jobserver and rustix
-# (build scripts) leave it off. Held at 0.2.189: 0.2.190 limits `in6_ifreq` to
-# macOS, and netdev (iroh's netwatch) still uses it on iOS, which breaks the
-# TestFlight build; move on once a netdev release gates it.
-libc = { version = "=0.2.189", features = ["extra_traits"] }
+# (build scripts) leave it off.
+libc = { version = "0.2.189", features = ["extra_traits"] }
 # stencil-canvas: Apple Freeform pasteboard flavors decoded for paste.
 libfreeform = "1.0.0"
 # stencil-screen (Linux): libpipewire for Wayland screen capture, loaded at
@@ -277,9 +270,6 @@ mlua = { version = "0.12", default-features = false, features = ["luau", "serde"
 # stencil-term: zlib payloads of the kitty graphics and file transfer
 # protocols; stencil-image: Deflate-compressed TIFF strips.
 miniz_oxide = "0.9.1"
-# Tern remoting: telling a pkarr server's "not found" from its being out of
-# reach (iroh's errors box it; already in the tree through iroh).
-n0-error = "1.0.1"
 # stencil-gfx's tests: its shaders translated as wgpu's GL backend does (wgpu's
 # own naga).
 naga = { version = "30.0.1", default-features = false, features = ["glsl-out", "wgsl-in"] }
@@ -430,7 +420,7 @@ pollster = "1.0.1"
 # stencil-term: the shell on a ConPTY pseudoconsole (Windows; Unix
 # pseudoterminals are its own).
 portable-pty = "0.9.0"
-# stencil-net: node ID serialization tests; match iroh-relay's features.
+# stencil-net: node ID serialization tests.
 postcard = { version = "1.1.3", default-features = false, features = ["alloc", "use-std", "experimental-derive"] }
 proc-macro2 = "1.0.107"
 # stencil-tern: the daemon protocol (`crates/tern/proto/*.proto`) as
@@ -447,8 +437,7 @@ quote = "1.0.47"
 # validation and formatting).
 quick-xml = "0.42.0"
 # Tern remoting: QUIC transport (TLS 1.3 on ring, tokio runtime), no platform
-# verifier: hosts are pinned trust-on-first-use. noq is n0's quinn fork that
-# iroh is built on, so both transports share one stream type.
+# verifier: hosts are pinned trust-on-first-use. noq is n0's quinn fork.
 noq = { version = "1.4.0", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 # stencil-image: AV1 still decoding for AVIF. rav1d (dav1d's Rust port) as of
 # upstream main, which adds the Rust API (panics unwind to the caller instead of
@@ -496,8 +485,9 @@ rusqlite = { version = "0.41.1", default-features = false, features = [
 # Tern remoting: TLS 1.3 for QUIC on ring.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
 # stencil-platform (Android): hands the platform certificate verifier the
-# activity before iroh or any other HTTPS client uses Android's JVM-backed
-# trust manager (iroh's and ureq's version).
+# activity before the relay link or any other HTTPS client uses Android's
+# JVM-backed trust manager (ureq's version); stencil-net: the relay's
+# certificate checked against the OS trust store.
 rustls-platform-verifier = "0.7.1"
 # `alloc` and `rc` (and serde_json's features), one build: runtime enables
 # them; syntect's dump (stencil-kit build script) and htmlize's entity table
@@ -566,6 +556,11 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 # pipes and exits: `process`) and Tern remoting's QUIC service and client
 # tasks (`signal`: the service closes its connections on SIGTERM).
 tokio = { version = "1.54.1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
+# stencil-net's relay link and stencil-relay: TLS on the relay's TCP stream.
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+# stencil-net's relay link and stencil-relay: the WebSocket the relay protocol
+# rides on (SHA-1 for the upgrade from ring, the client's mask from getrandom).
+tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "getrandom", "ring", "server"] }
 # Tern remoting: the access policy file. Defaults (`display` on top of what
 # Tern reads with), one build: embed-resource (stencil-tern build script)
 # takes them.
@@ -591,8 +586,8 @@ yaml-rust = "0.4.5"
 # `RootCerts::PlatformVerifier`); no compression. The `rustls` feature is what
 # selects the ring provider in 3.4 (its bundled webpki roots stay unused).
 ureq = { version = "3.5.0", default-features = false, features = ["rustls", "platform-verifier"] }
-# Tern remoting: the HTTP(S) proxy iroh reaches its relay through (already in
-# the tree through iroh).
+# Tern remoting and stencil-net: the relay's URL and the HTTP(S) proxy it is
+# reached through.
 url = "2.5.8"
 usvg = "0.49.0"
 # `just web` builds through wasm-pack, which fetches the bindgen CLI matching

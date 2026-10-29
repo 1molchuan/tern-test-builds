@@ -1,5 +1,5 @@
-//! A window's link to a remote session daemon: connect (directly, or over
-//! iroh to an endpoint id), authenticate, then pump the daemon protocol
+//! A window's link to a remote session daemon: connect (directly, or
+//! through the relay to an endpoint id), authenticate, then pump the daemon protocol
 //! over QUIC on a thread of its own, reconnecting with backoff when the
 //! network goes (or the service restarts) and resyncing from fresh
 //! snapshots.
@@ -40,8 +40,9 @@ use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
 
 use super::{
-	HostSpec, endpoint, profile,
+	HostSpec, profile,
 	proto::{self, Build, ClientMsg, ServerMsg},
+	relay,
 	service::Service,
 	spec,
 };
@@ -203,12 +204,11 @@ pub struct Unreachable {
 pub enum Way {
 	/// QUIC over UDP straight to this address.
 	Udp(SocketAddr),
-	/// QUIC over iroh to this endpoint id.
-	Iroh {
+	/// QUIC through the relay to this endpoint id.
+	Relay {
 		/// The host's endpoint id.
 		id:    String,
-		/// The relay this client's endpoint uses (`None`: direct paths
-		/// only).
+		/// The relay this client dials through (`None`: none configured).
 		relay: Option<String>,
 	},
 }
@@ -324,7 +324,7 @@ impl fmt::Display for Unreachable {
 			match way {
 				Way::Udp(addr) if !ports.contains(&addr.port()) => ports.push(addr.port()),
 				Way::Udp(_) => {},
-				Way::Iroh { .. } => return Ok(()),
+				Way::Relay { .. } => return Ok(()),
 			}
 		}
 		if self.timeout.is_none() || ports.is_empty() {
@@ -339,8 +339,8 @@ impl fmt::Display for Unreachable {
 		write!(
 			f,
 			" (UDP {noun} {ports} must reach the host and its replies come back; SSH and TCP tunnels \
-			 don't carry it. A host that only SSH reaches can be reached by its endpoint id over \
-			 iroh instead)"
+			 don't carry it. A host that only SSH reaches can be reached by its endpoint id through \
+			 the relay instead)"
 		)
 	}
 }
@@ -349,11 +349,11 @@ impl fmt::Display for Way {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Udp(addr) => write!(f, "over UDP to {addr}"),
-			Self::Iroh { id, relay: Some(relay) } => {
-				write!(f, "over iroh to endpoint {id} via relay {relay}")
+			Self::Relay { id, relay: Some(relay) } => {
+				write!(f, "through the relay {relay} to endpoint {id}")
 			},
-			Self::Iroh { id, relay: None } => {
-				write!(f, "over iroh to endpoint {id} (no relay: direct paths only)")
+			Self::Relay { id, relay: None } => {
+				write!(f, "to endpoint {id} (no relay configured)")
 			},
 		}
 	}
@@ -812,7 +812,7 @@ struct Link {
 	/// `known_hosts` pins to its key, each with the spec's user.
 	ways:    Vec<HostSpec>,
 	/// The key the host presented on the connection last logged in over
-	/// (`None`: a resumed session, or iroh, which checks the key itself).
+	/// (`None`: a resumed session).
 	seen:    Arc<Mutex<Option<String>>>,
 	/// Where the smoothed RTT goes.
 	rtt:     Arc<AtomicU64>,
@@ -834,10 +834,12 @@ struct Dialer {
 	lanes:     Vec<Lane>,
 	/// The lanes' ways as a race takes them ([`race::race`]), in order.
 	ways:      Vec<stencil_net::Way>,
-	/// What the lanes dial from: the endpoints direct ways dial from, the
-	/// IPv4 one and the IPv6 one, and the process's shared iroh endpoint,
+	/// What direct lanes dial from: the IPv4 endpoint and the IPv6 one,
 	/// each made when a way first needs it.
-	endpoints: race::Dialer<endpoint::Client>,
+	endpoints: race::Dialer,
+	/// What relay lanes dial through: the process's shared relay client,
+	/// once a lane needed it.
+	relay:     Mutex<Option<relay::Client>>,
 }
 
 /// A way to the host, and what dialing it keeps between attempts.
@@ -856,8 +858,9 @@ enum Leg {
 	/// (they keep the session tickets that make reconnects quick, and leave
 	/// what the host presented in the lane's `seen`).
 	Direct(noq::ClientConfig),
-	/// Over iroh to the host's endpoint id, which iroh checks is its key.
-	Iroh(iroh::EndpointId),
+	/// Through the relay to the host's endpoint id, with TLS settings that
+	/// pin the key the id is.
+	Relay(NodeId, noq::ClientConfig),
 }
 
 /// What the lanes of one connection attempt share.
@@ -985,18 +988,18 @@ impl Watch {
 }
 
 impl Dialer {
-	/// The process's iroh endpoint, made on first use (off the loop: making
+	/// The process's relay client, made on first use (off the loop: making
 	/// it blocks until it is bound).
-	async fn iroh(&self) -> Result<endpoint::Client, ConnectError> {
-		self
-			.endpoints
-			.iroh(|| async {
-				match tokio::task::spawn_blocking(endpoint::client).await {
-					Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("iroh: {e}"))),
-					Err(e) => Err(ConnectError::unreachable(e)),
-				}
-			})
-			.await
+	async fn relay(&self) -> Result<relay::Client, ConnectError> {
+		if let Some(client) = self.relay.lock().clone() {
+			return Ok(client);
+		}
+		let made = match tokio::task::spawn_blocking(relay::client).await {
+			Ok(made) => made.map_err(|e| ConnectError::unreachable(format!("relay: {e}")))?,
+			Err(e) => return Err(ConnectError::unreachable(e)),
+		};
+		*self.relay.lock() = Some(made.clone());
+		Ok(made)
 	}
 }
 
@@ -1109,7 +1112,7 @@ impl Link {
 				Pumped::Done => {
 					tracing::info!("remote client disconnected");
 					session.conn.close(0, b"bye");
-					// The shared iroh endpoint sends the close on its own.
+					// The shared relay client sends the close on its own.
 					dialer.endpoints.wait_idle().await;
 					return;
 				},
@@ -1129,8 +1132,8 @@ impl Link {
 		}
 	}
 
-	/// How to reach the host: a lane per way, an endpoint id's over the
-	/// process's iroh endpoint, any other straight to its address, trusting
+	/// How to reach the host: a lane per way, an endpoint id's through the
+	/// process's relay client, any other straight to its address, trusting
 	/// the host's key (or, nothing pinned, those vouched for). An endpoint
 	/// id that is no key fails the spec's way, and leaves out another.
 	#[tracing::instrument(level = "debug", skip_all, name = "remote_dialer")]
@@ -1139,23 +1142,20 @@ impl Link {
 		let mut lanes = Vec::with_capacity(self.ways.len());
 		for (at, spec) in self.ways.iter().enumerate() {
 			let seen = Arc::new(Mutex::new(None));
-			let leg = match spec
-				.endpoint_id()
-				.map(|id| iroh::EndpointId::from_bytes(&id))
-			{
-				Some(Ok(id)) => Leg::Iroh(id),
-				Some(Err(e)) if at == 0 => {
-					return Err(ConnectError::Protocol(format!("{}: {e}", spec.host)));
+			let config = |trusted: Vec<String>| {
+				tls::client_config(trusted, Arc::clone(&seen), &profile::tls(self.options.timeout))
+					.map_err(|e| ConnectError::Protocol(e.to_string()))
+			};
+			let leg = match spec.endpoint_id().map(NodeId) {
+				Some(id) if id.is_key() => Leg::Relay(id, config(vec![id.fingerprint()])?),
+				Some(_) if at == 0 => {
+					return Err(ConnectError::Protocol(format!(
+						"{}: no Ed25519 public key",
+						spec.host
+					)));
 				},
-				Some(Err(_)) => continue,
-				None => Leg::Direct(
-					tls::client_config(
-						trusted.clone(),
-						Arc::clone(&seen),
-						&profile::tls(self.options.timeout),
-					)
-					.map_err(|e| ConnectError::Protocol(e.to_string()))?,
-				),
+				Some(_) => continue,
+				None => Leg::Direct(config(trusted.clone())?),
 			};
 			lanes.push(Lane { spec: spec.clone(), leg, seen });
 		}
@@ -1165,11 +1165,11 @@ impl Link {
 				Leg::Direct(_) => {
 					stencil_net::Way::Direct { host: lane.spec.host.clone(), port: lane.spec.port }
 				},
-				Leg::Iroh(id) => stencil_net::Way::Iroh { id: NodeId::from(*id), relay: None },
+				Leg::Relay(..) => stencil_net::Way::Relay,
 			})
 			.collect();
 		tracing::debug!(ways = lanes.len(), "remote dialer ready");
-		Ok(Dialer { lanes, ways, endpoints: race::Dialer::new() })
+		Ok(Dialer { lanes, ways, endpoints: race::Dialer::new(), relay: Mutex::new(None) })
 	}
 
 	/// Applies replies and sends requests until the connection drops
@@ -1192,8 +1192,7 @@ impl Link {
 	/// host may have hung up in. A direct one moves to a fresh socket at
 	/// once; then, silent for [`WAKE_STALL`], it is stalled, and silent
 	/// for [`live::stall_after`] its round trip, it reconnects without
-	/// waiting out the idle timeout (up to [`Options::timeout`], or the 30 s
-	/// iroh keeps a relayed path).
+	/// waiting out the idle timeout ([`Options::timeout`]).
 	async fn pump(
 		&self,
 		dialer: &Dialer,
@@ -1293,6 +1292,12 @@ impl Link {
 							state.push(Update::Link(LinkState::Stalled));
 							state.wake();
 							dialer.endpoints.rebind();
+							// A relayed path recovers with the relay link,
+							// which is asked to prove itself (and redialed
+							// when it cannot).
+							if let Some(client) = &*dialer.relay.lock() {
+								client.link.check();
+							}
 						},
 						None => {},
 					}
@@ -1567,15 +1572,15 @@ impl Link {
 				};
 				(Way::Udp(addr), Some(addr), offers && network == Some(Network::Tailscale))
 			},
-			// Tailscale identities never reach a host over iroh.
-			Leg::Iroh(_) if self.options.auth == Auth::Tailscale => {
+			// Tailscale identities never reach a host through the relay.
+			Leg::Relay(..) if self.options.auth == Auth::Tailscale => {
 				return Err(ConnectError::NoCredentials(String::from(
 					"a host reached by endpoint id takes SSH keys, not Tailscale identities",
 				)));
 			},
-			Leg::Iroh(_) => {
-				let relay = dialer.iroh().await?.relay().map(|u| u.to_string());
-				(Way::Iroh { id: lane.spec.host.clone(), relay }, None, false)
+			Leg::Relay(..) => {
+				let relay = relay::infra().relay.map(|target| target.url.to_string());
+				(Way::Relay { id: lane.spec.host.clone(), relay }, None, false)
 			},
 		};
 		attempt.tried.lock().push(way.clone());
@@ -1599,12 +1604,13 @@ impl Link {
 		Ok(Reached { lane: index, conn, early, way, tailscale })
 	}
 
-	/// The QUIC handshake over `lane` (to `addr` directly, else over iroh),
+	/// The QUIC handshake over `lane` (to `addr` directly, else through
+	/// the relay),
 	/// with the settings the lane keeps, a direct one's first round trip
 	/// guessed at `rtt` when given. With `early`, a resumed session returns
 	/// at once with its 0-RTT acceptance to come, so the hello can go as
 	/// early data; otherwise it completes, the host's key checked (over
-	/// iroh the endpoint id is the key, which iroh checks).
+	/// the relay the endpoint id is the key the lane's TLS pins).
 	async fn dial(
 		&self,
 		dialer: &Dialer,
@@ -1634,7 +1640,7 @@ impl Link {
 					.map_err(|e| unreachable(&e))?;
 				if early {
 					match connecting.into_0rtt() {
-						Ok((conn, accepted)) => return Ok((Conn::Direct(conn), Some(accepted))),
+						Ok((conn, accepted)) => return Ok((Conn::from(conn), Some(accepted))),
 						Err(full) => connecting = full,
 					}
 				}
@@ -1648,14 +1654,14 @@ impl Link {
 					}),
 					e => unreachable(&e),
 				})?;
-				Ok((Conn::Direct(conn), None))
+				Ok((Conn::from(conn), None))
 			},
-			Leg::Iroh(id) => {
-				let client = dialer.iroh().await?;
-				let conn = endpoint::connect(&client, *id, self.options.timeout)
+			Leg::Relay(id, config) => {
+				let client = dialer.relay().await?;
+				let conn = relay::connect(&client, *id, config.clone(), self.options.timeout)
 					.await
 					.map_err(|e| unreachable(&e))?;
-				Ok((Conn::Iroh(conn), None))
+				Ok((Conn::from(conn), None))
 			},
 		}
 	}
@@ -2248,7 +2254,7 @@ mod tests {
 	#[test]
 	fn a_race_lost_on_every_way_names_the_wrong_key_or_every_silent_way() {
 		let udp = |port: u16| Way::Udp(SocketAddr::from(([100u8, 96, 0, 7], port)));
-		let iroh = Way::Iroh { id: String::from("ab12"), relay: None };
+		let relayed = Way::Relay { id: String::from("ab12"), relay: None };
 		let silent = |way: &Way| {
 			ConnectError::Unreachable(Unreachable {
 				ways:    vec![way.clone()],
@@ -2257,11 +2263,11 @@ mod tests {
 			})
 		};
 		let none = ConnectError::NoCredentials(String::from("no keys"));
-		let both = failed(vec![silent(&udp(8376)), none.clone(), silent(&iroh)]);
+		let both = failed(vec![silent(&udp(8376)), none.clone(), silent(&relayed)]);
 		assert_eq!(
 			both.to_string(),
-			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor over iroh \
-			 to endpoint ab12 (no relay: direct paths only)"
+			"The host did not answer: no answer within 4 s over UDP to 100.96.0.7:8376 nor to \
+			 endpoint ab12 (no relay configured)"
 		);
 		let mismatch = ConnectError::HostKeyMismatch {
 			expected: String::from("SHA256:a"),

@@ -1,12 +1,13 @@
 //! Naming a remote host (`user@host:port`, or `user@<endpoint id>` for a
-//! host reached over iroh) and the hosts a user added (`hosts` in Tern's
-//! config directory, one per line).
+//! host reached through the relay) and the hosts a user added (`hosts` in
+//! Tern's config directory, one per line).
 //!
-//! An endpoint id is the host key's Ed25519 public key in iroh's text forms:
-//! 64 hex digits (what `tern remote serve` prints) or 52 base32 characters.
-//! Either parses to the hex form, so one host has one spec. It cannot be a
-//! host name: 64 characters are more than a DNS label holds, and a base32
-//! form counts only when it decodes to 32 bytes.
+//! An endpoint id is the host key's Ed25519 public key in either text form
+//! of a node id (`stencil_net::NodeId`): 64 hex digits (what `tern remote
+//! serve` prints) or 52 base32 characters. Either parses to the hex form,
+//! so one host has one spec. It cannot be a host name: 64 characters are
+//! more than a DNS label holds, and a base32 form counts only when it
+//! decodes to 32 bytes.
 
 use std::{
 	fmt, io,
@@ -53,8 +54,8 @@ impl HostSpec {
 		}
 	}
 
-	/// The host's iroh endpoint id (its host key) when it is reached over
-	/// iroh rather than by name or address.
+	/// The host's endpoint id (its host key) when it is reached through the
+	/// relay rather than by name or address.
 	pub fn endpoint_id(&self) -> Option<[u8; 32]> {
 		endpoint_id(&self.host)
 	}
@@ -80,10 +81,10 @@ pub(super) fn endpoint_id(text: &str) -> Option<[u8; 32]> {
 /// endpoint id must be.
 #[cfg(not(target_arch = "wasm32"))]
 fn valid_key(bytes: &[u8; 32]) -> bool {
-	iroh::PublicKey::from_bytes(bytes).is_ok()
+	stencil_net::NodeId(*bytes).is_key()
 }
 
-/// Any key: a browser tab has no iroh to check one with.
+/// Any key: a browser tab has no stencil-net to check one with.
 #[cfg(target_arch = "wasm32")]
 const fn valid_key(_bytes: &[u8; 32]) -> bool {
 	true
@@ -102,7 +103,7 @@ pub enum ParseError {
 	BadChar,
 	/// 64 hex digits that are no Ed25519 public key.
 	BadEndpointId,
-	/// A port after an endpoint id (iroh finds the host's addresses).
+	/// A port after an endpoint id (the relay reaches the host).
 	EndpointIdPort,
 }
 

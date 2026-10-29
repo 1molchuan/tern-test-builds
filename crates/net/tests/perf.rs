@@ -1,5 +1,5 @@
 //! The node runtime's timing budgets on loopback: cold and warm connects,
-//! a stream echo, bulk throughput (direct and through an iroh relay), and
+//! a stream echo, bulk throughput (direct and through the relay), and
 //! what an idle mesh costs in CPU and keep-alive traffic.
 //!
 //! Meaningful in a release build only. The full runs are ignored; run them
@@ -42,7 +42,7 @@ struct Warm {
 /// Two mesh nodes, the first serving the bench protocol, the second
 /// connected to it.
 async fn warm() -> Warm {
-	let mut nodes = testing::mesh(2, &[BENCH]).await;
+	let mut nodes = testing::mesh(2, &[BENCH]);
 	let client = nodes.pop().expect("two nodes");
 	let server = nodes.pop().expect("two nodes");
 	support::serve(
@@ -61,7 +61,7 @@ async fn warm() -> Warm {
 /// pool, no session ticket): p50 and p99.
 async fn cold_connect(samples: usize) -> (Duration, Duration) {
 	let server =
-		support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll)).await;
+		support::node(vec![BENCH], Arc::new(StaticBook::default()), Arc::new(AllowAll));
 	support::serve(
 		server
 			.listen(BENCH, ProtocolOpts::default())
@@ -71,7 +71,7 @@ async fn cold_connect(samples: usize) -> (Duration, Duration) {
 	let mut took = Vec::with_capacity(samples);
 	for _ in 0..samples {
 		let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(server.id(), vec![way.clone()])]));
-		let client = support::node(vec![BENCH], book, Arc::new(AllowAll)).await;
+		let client = support::node(vec![BENCH], book, Arc::new(AllowAll));
 		let start = Instant::now();
 		let conn = timeout(WAIT, client.connect(server.id(), BENCH))
 			.await
@@ -193,82 +193,61 @@ async fn smoke_loopback_throughput() {
 	assert!(rate >= 100.0, "{rate:.0} Mbit/s");
 }
 
-/// iroh through a relay on loopback, with every direct path off so the
-/// bytes take the relay: an `iroh-relay` server and two relay-only
-/// endpoints, one serving the bench protocol.
-#[cfg(unix)]
+/// Two nodes that know no direct way to each other, through the relay core
+/// on loopback (`testing::relay`, TLS and the WebSocket included), one
+/// serving the bench protocol.
 mod relay {
-	use std::{net::Ipv4Addr, time::Duration};
+	use std::{sync::Arc, time::Duration};
 
-	use iroh::{
-		Endpoint, EndpointAddr, RelayConfig, RelayMap, RelayMode, RelayUrl, endpoint::presets,
+	use stencil_net::{
+		Net, NodeKey, PathKind, ProtocolOpts,
+		infra::{Infra, ProxyMode},
+		relay::RelayTarget,
+		testing::{AllowAll, StaticBook, relay::LoopbackRelay},
 	};
-	use stencil_net::{Conn, NodeKey, PathKind};
 	use tokio::time::timeout;
 
-	use crate::support::{self, BENCH, WAIT};
+	use crate::support::{self, BENCH, LOOPBACK, WAIT};
 
-	/// An endpoint that reaches others through `relay` alone.
-	async fn relay_only(relay: &RelayUrl) -> Endpoint {
-		let key = NodeKey::generate_ephemeral().expect("a key").secret_key();
-		let relays = RelayMap::from(RelayConfig::new(relay.clone(), None));
-		Endpoint::builder(presets::Minimal)
-			.secret_key(key)
-			.alpns(vec![BENCH.to_vec()])
-			.relay_mode(RelayMode::Custom(relays))
-			.clear_ip_transports()
-			.bind()
-			.await
-			.expect("a relay-only endpoint")
+	/// A node on loopback linked to `relay`, with no ways in its book.
+	fn node(relay: &LoopbackRelay) -> Net {
+		let key = NodeKey::generate_ephemeral().expect("a key");
+		let book = Arc::new(StaticBook::default());
+		let mut config = support::config(key, vec![BENCH], book, Arc::new(AllowAll), LOOPBACK);
+		config.infra = Infra {
+			relay: Some(RelayTarget { url: relay.url(), ca: Some(relay.cert().clone()) }),
+			proxy: ProxyMode::Off,
+		};
+		Net::bind(config).expect("a node binds")
 	}
 
 	/// Up to `bytes` (or `limit`'s worth) through the relay over one
 	/// stream: Mbit/s.
 	pub async fn throughput(bytes: u64, limit: Duration) -> f64 {
-		let mut config = iroh_relay::server::ServerConfig::default();
-		config.relay = Some(iroh_relay::server::RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
-		let server = iroh_relay::server::Server::spawn(config)
-			.await
-			.expect("the relay starts");
-		let addr = server.http_addr().expect("an HTTP address");
-		let url: RelayUrl = format!("http://{addr}").parse().expect("a relay URL");
-
-		let serving = relay_only(&url).await;
-		timeout(WAIT, serving.online())
-			.await
-			.expect("the server reaches its relay");
-		let accepting = serving.clone();
-		tokio::spawn(async move {
-			while let Some(incoming) = accepting.accept().await {
-				let Ok(conn) = incoming.await else {
-					continue;
-				};
-				tokio::spawn(async move {
-					while let Ok((send, recv)) = conn.accept_bi().await {
-						tokio::spawn(support::answer(send, recv));
-					}
-				});
+		let relay = LoopbackRelay::start().await.expect("the relay starts");
+		let serving = node(&relay);
+		support::serve(serving.listen(BENCH, ProtocolOpts::default()).expect("listen"));
+		let dialing = node(&relay);
+		timeout(WAIT, async {
+			while relay.relay().metrics().links < 2 {
+				tokio::time::sleep(Duration::from_millis(10)).await;
 			}
-		});
-
-		let dialing = relay_only(&url).await;
-		let to = EndpointAddr::new(serving.id()).with_relay_url(url);
-		let conn = timeout(WAIT, dialing.connect(to, BENCH))
+		})
+		.await
+		.expect("both nodes link to the relay");
+		let conn = timeout(WAIT, dialing.connect(serving.id(), BENCH))
 			.await
 			.expect("the connect ends")
 			.expect("a connection through the relay");
-		let (send, recv) = conn.open_bi().await.expect("a stream");
-		let (sent, took) = support::sink(send, recv, bytes, Some(limit)).await;
-		let path = Conn::Iroh(conn).path();
-		assert_eq!(path, PathKind::IrohRelay, "the bytes went through the relay");
-		dialing.close().await;
-		serving.close().await;
-		drop(server);
+		assert_eq!(conn.path(), PathKind::Relayed, "the bytes go through the relay");
+		let stream = conn.open_stream().await.expect("a stream");
+		let (sent, took) = support::sink(stream.send, stream.recv, bytes, Some(limit)).await;
+		dialing.shutdown().await;
+		serving.shutdown().await;
 		support::mbit(sent, took)
 	}
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "perf: cargo test --release -p stencil-net --features testing --test perf -- --ignored \
             --nocapture --test-threads=1"]
@@ -278,7 +257,6 @@ async fn a_relayed_stream_moves_at_fifty_megabits() {
 	assert!(rate >= 50.0, "{rate:.1} Mbit/s");
 }
 
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn smoke_relay_throughput() {
 	let rate = relay::throughput(4 << 20, Duration::from_secs(10)).await;
@@ -336,7 +314,7 @@ mod idle {
 	pub async fn mesh(watch: Duration) -> Idle {
 		const NODES: usize = 5;
 		const ALPNS: [&[u8]; 6] = [b"idle/1", b"idle/2", b"idle/3", b"idle/4", b"idle/5", b"idle/6"];
-		let nodes = testing::mesh(NODES, &ALPNS).await;
+		let nodes = testing::mesh(NODES, &ALPNS);
 		let accepted: Vec<Arc<Mutex<Vec<PeerConn>>>> = (0..NODES).map(|_| Arc::default()).collect();
 		for (net, accepted) in nodes.iter().zip(&accepted) {
 			for alpn in ALPNS {

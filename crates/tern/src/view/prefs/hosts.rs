@@ -136,7 +136,7 @@ pub fn build(app: &mut Tern) {
 		"Add a host",
 		"Set it up with tern remote install --allow you (your key in its authorized_keys and a rule \
 		 in its access.toml), then add it by hostname, IP[:port] or tailnet name over UDP 8376, or \
-		 from anywhere by the endpoint id it prints: no inbound UDP needed.",
+		 from anywhere through the relay by the endpoint id it prints: no inbound UDP needed.",
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>

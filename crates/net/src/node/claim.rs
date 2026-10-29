@@ -99,17 +99,8 @@ impl Claims {
 
 /// Sets how many streams the peer may open on `conn` at once.
 pub(super) fn limit(conn: &Conn, opts: ProtocolOpts) {
-	let (bidi, uni) = (VarInt::from_u32(opts.bidi), VarInt::from_u32(opts.uni));
-	match conn {
-		Conn::Direct(conn) => {
-			conn.set_max_concurrent_bi_streams(bidi);
-			conn.set_max_concurrent_uni_streams(uni);
-		},
-		Conn::Iroh(conn) => {
-			conn.set_max_concurrent_bi_streams(bidi);
-			conn.set_max_concurrent_uni_streams(uni);
-		},
-	}
+	conn.quic().set_max_concurrent_bi_streams(VarInt::from_u32(opts.bidi));
+	conn.quic().set_max_concurrent_uni_streams(VarInt::from_u32(opts.uni));
 }
 
 /// A node serving one protocol ([`Net::listen`]): the connections admitted
@@ -301,7 +292,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		ConnectionError, NetConfig, NetError, NodeKey, Way,
-		overlay::Infra,
+		infra::Infra,
 		testing::{AllowAll, StaticBook, mesh},
 	};
 
@@ -322,15 +313,14 @@ mod tests {
 	}
 
 	/// A node on loopback declaring `alpns`, with a backlog of `backlog`.
-	async fn node(alpns: &[&'static [u8]], backlog: usize) -> Net {
+	fn node(alpns: &[&'static [u8]], backlog: usize) -> Net {
 		let key = NodeKey::generate_ephemeral().expect("key");
 		let book = Arc::new(StaticBook::default());
 		let mut cfg = NetConfig::new(key, alpns.to_vec(), book, Arc::new(AllowAll));
 		cfg.infra = Infra::none();
 		cfg.direct = Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)));
-		cfg.iroh = false;
 		cfg.listen_backlog = backlog;
-		Net::bind(cfg).await.expect("bind")
+		Net::bind(cfg).expect("bind")
 	}
 
 	/// A byte from `from`'s side of a fresh stream reaches `to`.
@@ -356,7 +346,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_protocol_has_one_claim_until_its_listener_drops() {
-		let nets = mesh(1, &[A, B]).await;
+		let nets = mesh(1, &[A, B]);
 		let net = &nets[0];
 		let held = net.listen(A, ProtocolOpts::default()).expect("first claim");
 		assert_eq!(held.alpn(), A);
@@ -379,7 +369,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn only_a_declared_protocol_of_a_running_node_is_claimed() {
-		let nets = mesh(2, &[A]).await;
+		let nets = mesh(2, &[A]);
 		let (a, b) = (&nets[0], &nets[1]);
 		let refused = b.listen(UNDECLARED, ProtocolOpts::default()).err();
 		assert_eq!(refused, Some(ListenError::NotDeclared));
@@ -398,7 +388,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_dial_to_an_unclaimed_protocol_is_not_served_and_to_an_undeclared_one_not_spoken() {
-		let nets = mesh(2, &[A]).await;
+		let nets = mesh(2, &[A]);
 		let (a, b) = (&nets[0], &nets[1]);
 		let unclaimed = within(a.connect(b.id(), A))
 			.await
@@ -420,7 +410,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_taken_connection_outlives_its_listener_and_close_ends_its_own() {
-		let nets = mesh(2, &[A]).await;
+		let nets = mesh(2, &[A]);
 		let (a, b) = (&nets[0], &nets[1]);
 		let mut first = b.listen(A, ProtocolOpts::default()).expect("claim");
 		let (dialed, taken) = tokio::join!(a.connect(b.id(), A), first.accept());
@@ -445,8 +435,8 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_full_backlog_turns_the_next_dial_away_busy() {
-		let a = node(&[A], 128).await;
-		let b = node(&[A], 1).await;
+		let a = node(&[A], 128);
+		let b = node(&[A], 1);
 		let mut listener = b.listen(A, ProtocolOpts::default()).expect("claim");
 		let way = Way::from(b.local_addr().expect("address"));
 		let dial = || {
@@ -479,8 +469,8 @@ mod tests {
 
 	#[tokio::test]
 	async fn dropping_a_listener_closes_what_it_never_took_as_not_serving() {
-		let a = node(&[A], 128).await;
-		let b = node(&[A], 128).await;
+		let a = node(&[A], 128);
+		let b = node(&[A], 128);
 		let listener = b.listen(A, ProtocolOpts::default()).expect("claim");
 		let way = Way::from(b.local_addr().expect("address"));
 		let (a2, way2, id) = (a.clone(), way.clone(), b.id());
@@ -509,7 +499,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn a_protocol_declared_after_bind_is_offered_and_served() {
-		let nets = mesh(2, &[A]).await;
+		let nets = mesh(2, &[A]);
 		let (a, b) = (&nets[0], &nets[1]);
 		assert_eq!(b.listen(B, ProtocolOpts::default()).err(), Some(ListenError::NotDeclared));
 		b.declare(B).expect("declare");
@@ -524,7 +514,7 @@ mod tests {
 
 	#[tokio::test]
 	async fn the_pool_hands_out_one_connection_per_peer_and_protocol() {
-		let nets = mesh(2, &[A]).await;
+		let nets = mesh(2, &[A]);
 		let (a, b) = (&nets[0], &nets[1]);
 		let mut listener = b.listen(A, ProtocolOpts::default()).expect("claim");
 		let (first, taken) = tokio::join!(a.connect(b.id(), A), listener.accept());
