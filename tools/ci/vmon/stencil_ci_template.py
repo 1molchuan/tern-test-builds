@@ -243,11 +243,13 @@ du -sh "$HOME/.cache/cargo-xwin"
 """
 
 
-def unpack(sha: str, parents: list[str]) -> str:
+def unpack(sha: str) -> str:
     """User: the pinned commit as a shallow clone, its build's LFS files in
     place and the index refreshed, so actions/checkout leaves unchanged files
-    (and their mtimes) alone."""
-    shallow = "\n".join(f"echo {p} >> .git/shallow" for p in parents)
+    (and their mtimes) alone. `.git/shallow` names the commit itself, as
+    `clone --depth=1` does: naming its parents instead makes git look for
+    their objects, and actions/checkout's fetch and `checkout -B` over a moved
+    branch fail with "Could not read <parent>"."""
     return f"""set -eux
 rm -rf {WORKSPACE}
 mkdir -p {WORKSPACE}
@@ -255,7 +257,7 @@ cd {WORKSPACE}
 git init -q
 git remote add origin {REPO_URL}
 git index-pack --stdin < /tmp/stencil-src/src.pack
-{shallow}
+echo {sha} > .git/shallow
 git update-ref refs/remotes/origin/main {sha}
 # As actions/checkout without `lfs: true`; the build's LFS files come from
 # the uploaded objects below (`ci` has git-lfs's filters configured).
@@ -383,7 +385,6 @@ def make_template(sha: str, ctx: Path):
     from e2b import Template
 
     p = Pins(sha)
-    parents = git("rev-list", "--parents", "-n1", sha).split()[1:]
     return (
         Template(file_context_path=str(ctx))
         .from_template("ci")
@@ -392,7 +393,7 @@ def make_template(sha: str, ctx: Path):
         .run_cmd(pull_images(p), user="root")
         .run_cmd(xwin_download(p), user="user")
         .copy(["src.pack", "lfs.tar"], "/tmp/stencil-src/", user="user")
-        .run_cmd(unpack(sha, parents), user="user")
+        .run_cmd(unpack(sha), user="user")
         .run_cmd(install_rust(), user="user")
         .run_cmd(cross_tools(p), user="user")
         .run_cmd(prebuild(p, sha), user="user")
