@@ -541,6 +541,22 @@ fn hover_state_restyles_descendants() {
 }
 
 #[test]
+fn hover_state_restyles_the_next_sibling() {
+	let mut doc = doc_with(".p:hover + .x{opacity:.5}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "");
+	let p = el(&mut doc, row, Tag::Div, "p");
+	let x = el(&mut doc, row, Tag::Div, "x");
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
+	doc.node_mut(p).state.set(ElementState::HOVER, true);
+	doc.mark_style(p);
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(0.5));
+	doc.node_mut(p).state.set(ElementState::HOVER, false);
+	doc.mark_style(p);
+	assert_eq!(style(&mut doc, x).number(Property::Opacity), Some(1.0));
+}
+
+#[test]
 fn media_query_follows_viewport() {
 	let mut doc = doc_with("#s{width:244px} @media (max-width:1360px){#s{width:224px}}");
 	let body = doc.body();

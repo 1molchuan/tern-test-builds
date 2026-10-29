@@ -354,6 +354,11 @@ impl ElementState {
 		self.0 & flags.0 == flags.0
 	}
 
+	/// The flags set in both `self` and `other`.
+	pub(crate) const fn intersection(self, other: Self) -> Self {
+		Self(self.0 & other.0)
+	}
+
 	/// Sets or clears `flags`.
 	pub const fn set(&mut self, flags: Self, on: bool) {
 		if on {

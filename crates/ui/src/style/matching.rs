@@ -348,6 +348,9 @@ pub(super) struct AncestorDeps {
 	/// Attribute names tested on siblings (`id` included), as
 	/// [`AncestorDeps::sibling_classes`].
 	pub sibling_attrs:   FxHashSet<Atom>,
+	/// State flags tested on siblings (`.a:hover + .b`), as
+	/// [`AncestorDeps::sibling_classes`].
+	pub sibling_states:  ElementState,
 }
 
 impl AncestorDeps {
@@ -839,6 +842,7 @@ impl CompiledCompound {
 		}
 		for pseudo in &self.pseudo {
 			match pseudo {
+				CompiledPseudo::State(state) => deps.sibling_states.set(*state, true),
 				CompiledPseudo::Not(list)
 				| CompiledPseudo::Is(list)
 				| CompiledPseudo::NthChild { of: Some(list), .. } => {

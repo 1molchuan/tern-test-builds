@@ -2289,9 +2289,9 @@ pub(crate) fn child_marked(nodes: &mut Nodes, node: NodeId) {
 
 /// Hash of `parent`'s element children in order with the features structural
 /// selectors test on siblings: identity and tag (`:nth-*`, `:*-of-type`),
-/// and only the classes and attributes a `+` step's sibling or an `of S`
-/// filter tests ([`matching::AncestorDeps::sibling_classes`]), so a class
-/// no such selector names (a pane shown or hidden) changes nothing.
+/// and only the classes, attributes and state flags a `+` step's sibling or
+/// an `of S` filter tests ([`matching::AncestorDeps::sibling_classes`]), so
+/// a class no such selector names (a pane shown or hidden) changes nothing.
 fn sibling_signature(doc: &Document, parent: NodeId) -> u64 {
 	let mut hasher = FxHasher::default();
 	for &c in &doc.nodes[parent].children {
@@ -2305,12 +2305,13 @@ fn sibling_signature(doc: &Document, parent: NodeId) -> u64 {
 }
 
 /// Hashes element `c` as selectors testing it as a sibling see it: its
-/// identity and tag and the classes and attributes they test.
+/// identity and tag and the classes, attributes and state flags they test.
 fn hash_sibling(doc: &Document, c: NodeId, hasher: &mut FxHasher) {
 	let deps = &doc.styles.deps;
 	let n = &doc.nodes[c];
 	c.hash(hasher);
 	n.tag().hash(hasher);
+	n.state.intersection(deps.sibling_states).hash(hasher);
 	for class in n
 		.classes
 		.iter()
