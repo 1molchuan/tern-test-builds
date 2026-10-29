@@ -2888,8 +2888,9 @@ pub fn focus_grid(app: &mut Tern) {
 }
 
 /// The fits of a frame, once it is laid out ([`stencil_window::Doc::fit`]):
-/// every visible pane's views and grid ([`super::surface::fit`]); the tab
-/// bar shows a grid size that changed in the same frame.
+/// every visible pane's views and grid ([`super::surface::fit`]) and file
+/// block ([`super::file::fit`]); the tab bar shows a grid size that changed
+/// in the same frame.
 ///
 /// Every grid finds its size first ([`super::surface::plan`]) and the
 /// terminals take theirs together ([`resize`]) before any pane draws: each
@@ -2963,6 +2964,7 @@ pub fn fit(app: &mut Tern) {
 	if resized {
 		super::tabbar::sync(app);
 	}
+	super::file::fit(app, &visible);
 	super::carly::block::fit(app);
 }
 

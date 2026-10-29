@@ -37,11 +37,11 @@ use std::{
 
 use stencil_editor::{
 	Bar, Crumb, DocMut, Document, EditorHost, EditorMut, Failure, FailureKind, FileAction, FileMeta,
-	Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status,
+	FileView, Kind, Load, MenuContext, Mode, OpenTarget, SaveFailed, SaveRequest, Status,
 };
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{ChangeSet, Rope, Transaction};
-use stencil_ui::{KeyPress, Modifiers, NodeId};
+use stencil_ui::{KeyPress, Modifiers, NodeId, Ui};
 use stencil_window::{DialogId, DialogResult, MessageBox, MessageKind, SaveDialog};
 
 use super::Tern;
@@ -1030,8 +1030,33 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 	let _span = tracing::trace_span!("file_tick", count = visible.len()).entered();
 	let now = app.ui.now;
-	let Tern { ui, stage, files, .. } = app;
 	let mut frames = false;
+	each_view(app, visible, |ui, view, doc| {
+		frames |= view.tick(ui, doc, now, window);
+	});
+	frames |= super::quicklook::tick(app, window);
+	frames |= super::lightbox::tick(app);
+	stencil_editor::work::drive(&mut app.ui);
+	frames
+}
+
+/// Fits the visible file blocks' views and the peek's to the frame's
+/// layout ([`stencil_window::Doc::fit`]): a rendered Markdown caret and
+/// selection move with text a resize reflowed in this frame.
+pub fn fit(app: &mut Tern, visible: &[u64]) {
+	let _span = tracing::trace_span!("file_fit", count = visible.len()).entered();
+	each_view(app, visible, |ui, view, doc| view.fit(ui, doc.as_deref()));
+	super::quicklook::fit(app);
+}
+
+/// Runs `f` on the view of each file block in `visible`, with its document
+/// (`None` until its text loaded).
+fn each_view(
+	app: &mut Tern,
+	visible: &[u64],
+	mut f: impl FnMut(&mut Ui<Tern>, &mut FileView, Option<&mut Document>),
+) {
+	let Tern { ui, stage, files, .. } = app;
 	for shown in &files.blocks {
 		if !visible.contains(&shown.id) {
 			continue;
@@ -1045,12 +1070,8 @@ pub fn tick(app: &mut Tern, visible: &[u64], window: bool) -> bool {
 			.find(|d| d.id == shown.doc)
 			.and_then(|d| d.text.as_ref());
 		let mut doc = text.map(|t| t.borrow_mut());
-		frames |= view.tick(ui, doc.as_deref_mut(), now, window);
+		f(ui, view, doc.as_deref_mut());
 	}
-	frames |= super::quicklook::tick(app, window);
-	frames |= super::lightbox::tick(app);
-	stencil_editor::work::drive(&mut app.ui);
-	frames
 }
 
 /// Records where the file views stand [`RECORD_MS`] from now (once, however

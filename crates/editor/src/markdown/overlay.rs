@@ -218,6 +218,10 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 /// (after layout, scroll, a change or a selection move), reports the caret
 /// to the IME and repaints.
 pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
+	// The column and every rect in it from one layout: the rects flush what
+	// is pending, so a column read first could predate a resize that moved
+	// it.
+	ui.flush();
 	let col = paint::client_rect(ui, ed.col);
 	let to_col = |r: gfx::Rect| gfx::Rect::new(r.x - col.x, r.y - col.y, r.w, r.h);
 	let editable = ed.editor.editable();

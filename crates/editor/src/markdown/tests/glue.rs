@@ -197,6 +197,31 @@ fn an_ime_composition_shows_marked_text_then_commits_once() {
 }
 
 #[test]
+fn the_caret_moves_with_text_a_resize_reflows_in_the_same_frame() {
+	let text = format!("Intro\n\n{}\n", "word ".repeat(400));
+	let mut app = app(&text);
+	goto(&mut app, 1007);
+	after(&mut app, 16.0);
+	let host = app.ui.children(app.ui.body())[0];
+	// A window drag: the pane narrows every frame, moving the centered
+	// column, then rewrapping the caret's line.
+	for w in [1100, 900, 700, 650, 600] {
+		let style = format!("position:absolute;left:0;top:0;width:{w}px;height:800px;display:flex");
+		app.ui.set_style(host, &style);
+		after(&mut app, 16.0);
+		let over = app.md().over;
+		let cell = app.md().overlay.borrow().caret.expect("a caret");
+		let o = stencil_ui::paint::client_rect(&app.ui, over);
+		let drawn = cell.translate(o.x, o.y);
+		let text = app.caret().expect("a caret");
+		assert!(
+			(drawn.x - text.x).abs() < 0.5 && (drawn.y - text.y).abs() < 0.5,
+			"{w} px wide: the caret draws at {drawn:?}, its text is at {text:?}"
+		);
+	}
+}
+
+#[test]
 fn the_host_caret_style_shapes_the_caret() {
 	let mut app = app("Wide text\n");
 	goto(&mut app, 0);

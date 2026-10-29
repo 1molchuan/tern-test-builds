@@ -225,15 +225,15 @@ pub(super) fn app(text: &str) -> App {
 	app
 }
 
-/// One frame: layout, the view's tick, layout again.
+/// One frame as the window runs it: the view's tick, layout, the view's
+/// fit.
 pub(super) fn frame(app: &mut App, now: f64) {
-	app.ui.update(now);
 	let App { ui, view, doc, .. } = app;
-	view
-		.as_mut()
-		.expect("mounted")
-		.tick(ui, Some(doc), now, true);
-	app.ui.update(now);
+	let view = view.as_mut().expect("mounted");
+	ui.set_time(now);
+	view.tick(ui, Some(&mut *doc), now, true);
+	ui.update(now);
+	view.fit(ui, Some(&*doc));
 }
 
 /// How many nodes are under `node`.

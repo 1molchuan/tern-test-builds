@@ -154,6 +154,7 @@ versions (`src/changelog.rs`).
 - PDFs that begin with a long metadata block open in the PDF viewer instead of as text
 - Text you're composing with an input method in notes and Markdown files shows on the caret's line instead of further down
 - File blocks' Back and Forward buttons no longer list ⌃⌘← and ⌃⌘→ as their shortcuts; those keys move the split divider
+- The caret in notes and rendered Markdown files stays with its text while you resize the window or a split, instead of trailing behind and catching up
 - Also attached here lists another machine once, with how many of its windows are attached, instead of one row per window
 - Switch host (⌃⌘H) connects again to a host whose first connection failed
 - Running out of GPU memory while opening windows, as when a relaunch restores many, no longer crashes Tern: that window stays closed and the others say so

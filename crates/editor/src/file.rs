@@ -1717,6 +1717,19 @@ impl FileView {
 		more
 	}
 
+	/// Once the frame is laid out (the host's post-layout pass, `Doc::fit`):
+	/// the rendered Markdown view lays its caret, selection and change
+	/// marks over the text as this frame draws it
+	/// ([`crate::markdown::MarkdownEditor::fit`]). Hosts that can show
+	/// rendered Markdown call it every frame they call [`Self::tick`].
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: Option<&Document>) {
+		if let (Some(md), Some(doc)) =
+			(self.markdown.as_mut().filter(|_| self.mode == Mode::Rendered), doc)
+		{
+			md.fit(ui, doc);
+		}
+	}
+
 	/// Relabels the mode control's tooltips from the host's current
 	/// [`EditorHost::mode_keys`]. The app calls this after its keymap
 	/// changes, so a rebind shows at once instead of at the next mount.

@@ -136,8 +136,11 @@ pub struct MarkdownEditor {
 	preedit_el:  Option<NodeId>,
 	/// The scroller's size, as last laid out.
 	size:        [f32; 2],
-	/// The overlay needs recomputing on the next tick.
+	/// The overlay needs recomputing at the next [`Self::fit`].
 	dirty:       bool,
+	/// New git hunks landed: the change marks are laid out anew at the
+	/// next [`Self::fit`].
+	marks_due:   bool,
 	/// The mode toggle's cross-fade started here.
 	fade:        Option<f64>,
 	/// The last pointer point of a drag (sent again every frame while the
@@ -214,6 +217,7 @@ impl MarkdownEditor {
 			preedit_el: None,
 			size: [0.0, 0.0],
 			dirty: true,
+			marks_due: false,
 			fade: None,
 			drag_at: None,
 			git: crate::code::git::Changes::default(),
@@ -298,8 +302,8 @@ impl MarkdownEditor {
 		}
 		self.cursor = style;
 		self.overlay.borrow_mut().shape = style.shape;
-		// The caret's cell (a character's width) is measured anew on the
-		// next tick.
+		// The caret's cell (a character's width) is measured anew at the
+		// next fit.
 		self.dirty = true;
 		ui.mark_paint(self.over);
 		let now = ui.now;
@@ -767,10 +771,10 @@ impl MarkdownEditor {
 		true
 	}
 
-	/// Per frame: replays the document's changes, lands decoded images and
-	/// highlights, keeps a drag's autoscroll going, blinks and glides the
-	/// caret, repaints the overlay and the change marks. Returns whether
-	/// more frames are needed.
+	/// Per frame, before layout: replays the document's changes, lands
+	/// decoded images, highlights and git hunks, keeps a drag's autoscroll
+	/// going and blinks the caret. The overlay follows once the frame is
+	/// laid out ([`Self::fit`]). Returns whether more frames are needed.
 	pub fn tick<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &mut Document, now: f64) -> bool {
 		let _span = tracing::trace_span!("md_tick").entered();
 		let mut more = false;
@@ -826,32 +830,51 @@ impl MarkdownEditor {
 			ui.after(0.0, move |app: &mut A| input::report(app, id, dids));
 		}
 		more |= chrome::tick(self, ui, now);
+		let pull = self.git.pull(doc, now);
+		if let Some(at) = pull.wake_at {
+			ui.wake_at(at);
+		}
+		self.marks_due |= pull.landed;
+		self.schedule_a11y(ui, doc, now);
+		// A glance hides the overlay: nothing to blink.
+		if !crate::code::within(ui, self.root, "pip-glance") {
+			more |= overlay::blink(self, ui, now);
+		}
+		self.note_summary(doc);
+		more
+	}
+
+	/// Once the frame is laid out (the host's post-layout pass, `Doc::fit`):
+	/// lays the caret, selection, find marks and change marks over the text
+	/// where this frame draws it, and steps the caret's glide. Measured in
+	/// [`Self::tick`], before layout, they would trail text that a resize
+	/// or an animated split reflows by a frame.
+	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
+		let _span = tracing::trace_span!("md_fit").entered();
+		// The morph lays the pane out at its final size once it lands.
+		if crate::code::within(ui, self.root, "pip-moving") {
+			return;
+		}
 		let size = ui.box_size(self.root);
 		if size != self.size {
 			self.size = size;
 			self.dirty = true;
 		}
-		let pull = self.git.pull(doc, now);
-		if let Some(at) = pull.wake_at {
-			ui.wake_at(at);
-		}
 		if self.dirty {
 			self.dirty = false;
+			self.marks_due = false;
 			overlay::update(self, ui);
 			// Hunks below an edit shift with it until the next diff lands.
 			self.git.follow(doc);
 			overlay::update_marks(self, ui, &doc.text);
-		} else if pull.landed {
+		} else if std::mem::take(&mut self.marks_due) {
 			overlay::update_marks(self, ui, &doc.text);
 		}
-		self.schedule_a11y(ui, doc, now);
-		// A glance hides the overlay: nothing to blink or glide.
-		if !crate::code::within(ui, self.root, "pip-glance") {
-			more |= overlay::blink(self, ui, now);
-			more |= overlay::step_caret(self, ui, now);
+		// A glance hides the overlay: nothing to glide.
+		if !crate::code::within(ui, self.root, "pip-glance") && overlay::step_caret(self, ui, ui.now) {
+			let now = ui.now;
+			ui.wake_at(now);
 		}
-		self.note_summary(doc);
-		more
 	}
 
 	/// Publishes the accessibility window once the selection, the text,
