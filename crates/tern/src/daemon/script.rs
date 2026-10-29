@@ -1279,10 +1279,13 @@ impl Script {
 		let mut blocks = Vec::with_capacity(files.len());
 		let mut last: Option<u64> = None;
 		for target in files {
-			// Databases and DB4S projects open in SQLite blocks, as a
-			// window's own open does (`view::file::open`).
-			if settings.sqlite.opens(Path::new(&target.path)) {
-				let block = database_block(Path::new(&target.path), false, Startup::default())?;
+			let path = Path::new(&target.path);
+			// Databases, data files and DB4S projects open in SQLite blocks,
+			// as a window's own open does (`view::file::open`); a line of a
+			// CSV file is in its text.
+			let line = target.goto().is_some() && crate::settings::sqlite::is_text_table(path);
+			if !line && settings.sqlite.opens(path) {
+				let block = database_block(path, false, Startup::default())?;
 				let (id, reused) = self.place_database(block, place, anchor, last);
 				if !reused {
 					last = Some(id);
@@ -1292,7 +1295,7 @@ impl Script {
 			}
 			// Notebooks open in notebook blocks, as a window's own open does
 			// (`view::notebook::opens`).
-			if is_notebook(Path::new(&target.path)) {
+			if is_notebook(path) {
 				let block = NotebookBlock::new(PathBuf::from(&target.path));
 				let (id, reused) = self.place_notebook(block, place, anchor, last);
 				if !reused {

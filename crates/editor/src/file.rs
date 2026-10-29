@@ -297,6 +297,8 @@ pub struct FileView {
 	updated:        Option<(f64, NodeId)>,
 	/// Markdown opens rendered (the mode control lists that first).
 	rendered:       bool,
+	/// The host shows the file as a table too ([`Self::set_table`]).
+	table:          bool,
 	/// The media viewer: the image view (images; SVG in Image mode, and its
 	/// live preview beside the source in Source mode), the 3D model viewer
 	/// (Model mode) and the platform reader/player of PDFs, video and audio
@@ -445,6 +447,7 @@ impl FileView {
 			opening: None,
 			updated: None,
 			rendered,
+			table: false,
 			media: MediaView::new(r.body, r.tools, id).without_external_card(),
 			code: None,
 			markdown: None,
@@ -875,7 +878,7 @@ impl FileView {
 			Mode::Image => self.media.image().map(ImageView::summary),
 			Mode::Model => self.media.model().map(ModelView::summary),
 			Mode::Hex => self.hex.as_ref().map(HexView::summary),
-			Mode::External | Mode::Card => None,
+			Mode::External | Mode::Card | Mode::Table => None,
 		}
 		.unwrap_or_default()
 	}
@@ -905,6 +908,26 @@ impl FileView {
 			self.media.image().and_then(ImageView::intrinsic)
 		} else {
 			None
+		}
+	}
+
+	/// Says whether the host shows the file as a table too (CSV): its text
+	/// then offers Table before Text in the mode control, which the host
+	/// carries out itself ([`Mode::Table`] through [`EditorHost::mode`]).
+	pub fn set_table<A: EditorHost>(&mut self, ui: &mut Ui<A>, table: bool) {
+		if self.table == table {
+			return;
+		}
+		self.table = table;
+		self.chrome = None;
+		self.apply_chrome(ui);
+	}
+
+	/// Puts the mode control back on the mode shown, after a choice the
+	/// host did not carry out (yet): Table asks about unsaved text first.
+	pub fn reset_mode_control<A: 'static>(&self, ui: &mut Ui<A>) {
+		if let Some(seg) = self.seg {
+			seg.set_value(ui, self.mode.name());
 		}
 	}
 
@@ -1142,7 +1165,9 @@ impl FileView {
 			Mode::Source if self.kind == Kind::Vector => Shown::Picture,
 			Mode::Model => Shown::Model,
 			Mode::External => Shown::External,
-			Mode::Text | Mode::Source | Mode::Rendered | Mode::Hex | Mode::Card => Shown::None,
+			Mode::Text | Mode::Source | Mode::Rendered | Mode::Hex | Mode::Card | Mode::Table => {
+				Shown::None
+			},
 		}
 	}
 
@@ -1304,7 +1329,7 @@ impl FileView {
 			Mode::Image => self.media.image().map(ImageView::root),
 			Mode::Model => self.media.model().map(ModelView::root),
 			Mode::Hex => self.hex.as_ref().map(HexView::root),
-			Mode::External | Mode::Card => Some(self.root),
+			Mode::External | Mode::Card | Mode::Table => Some(self.root),
 		};
 		shown.is_some_and(within) || self.compare.as_ref().is_some_and(|c| within(c.root()))
 	}
@@ -1337,7 +1362,7 @@ impl FileView {
 					hex.focus(ui);
 				}
 			},
-			Mode::External | Mode::Card => ui.focus(self.root),
+			Mode::External | Mode::Card | Mode::Table => ui.focus(self.root),
 		}
 	}
 
@@ -1710,7 +1735,16 @@ impl FileView {
 			// A binary model has no text to show.
 			spec.modes = &[];
 		}
-		let keys = A::mode_keys();
+		if self.table && self.kind == Kind::Code && self.mode == Mode::Text {
+			// The table leads: the view the file opens in.
+			spec.modes = &[Mode::Table, Mode::Text];
+		}
+		// The host's mode keys switch the view's own modes, not to its table.
+		let keys = if spec.modes.contains(&Mode::Table) {
+			String::new()
+		} else {
+			A::mode_keys()
+		};
 		let old = self.chrome.replace(spec);
 		let keys_old = std::mem::replace(&mut self.mode_keys, keys.clone());
 		if old == Some(spec) && keys_old == keys {
@@ -2149,6 +2183,7 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 		Mode::Rendered => stencil_icons::Icon::Eye,
 		Mode::Image => stencil_icons::Icon::Image,
 		Mode::Model => stencil_icons::Icon::Cube,
+		Mode::Table => stencil_icons::Icon::Table,
 		_ => stencil_icons::Icon::Code,
 	}
 }
@@ -2164,6 +2199,7 @@ const fn mode_label(mode: Mode) -> &'static str {
 		Mode::Hex => "Hex",
 		Mode::External => "Preview",
 		Mode::Card => "Info",
+		Mode::Table => "Table",
 	}
 }
 

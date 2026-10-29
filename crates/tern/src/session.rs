@@ -52,7 +52,7 @@ use stencil_thread::Wake;
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use crate::{
-	layout::{Axis, Dir, Floor, Node, Place},
+	layout::{self, Axis, Dir, Floor, Node, Place},
 	limits::{Limits, Room, TabLimits},
 	plugins::TurnEnd,
 	profile, program,
@@ -2208,6 +2208,40 @@ impl Session {
 		}
 		self.end(&[id]);
 		self.touch();
+	}
+
+	/// Puts new block `new` (added, placed nowhere yet) where pane `old`
+	/// is — its slot in a tab's split tree, its `PiPs` following, or its
+	/// `PiP` — and ends `old`: a CSV file's table and text taking each
+	/// other's place. `new` takes focus, and gives back the pane `old` was
+	/// opened over when it closes ([`Self::uncover`]). A pane in no tab
+	/// (parked, closed) just closes, `new` going beside the focused pane.
+	pub(super) fn swap_pane(&mut self, old: u64, new: u64) {
+		let Some(at) = self.tab_of(old) else {
+			self.close_pane(old);
+			let focus = self.focus_id();
+			self.open_beside(focus, new);
+			return;
+		};
+		tracing::debug!(old, new, "block swapped in place");
+		let tab = &mut self.tabs[at];
+		match tab.pip_mut(old) {
+			Some(pip) => pip.pane = new,
+			None => {
+				tab.root.replace(old, new);
+			},
+		}
+		layout::rebind(&mut tab.pips, old, new);
+		if tab.focus == old {
+			tab.focus = new;
+		}
+		for (block, _) in &mut self.covers {
+			if *block == old {
+				*block = new;
+			}
+		}
+		self.end(&[old]);
+		self.focus(new);
 	}
 
 	/// Notes whether the window has focus; the daemon hands the programs'

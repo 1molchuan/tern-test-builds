@@ -530,8 +530,8 @@ impl SqliteSettings {
 	}
 
 	/// Whether `path`'s extension makes it a file a SQLite block opens: one
-	/// of a format that claims plain opens ([`format::Format::claims`]:
-	/// SQLite, Parquet) or one the configured file types name.
+	/// of a [`format`]'s (SQLite, Parquet, CSV) or one the configured file
+	/// types name.
 	pub fn is_database_name(&self, path: &Path) -> bool {
 		let configured = || {
 			path
@@ -545,20 +545,21 @@ impl SqliteSettings {
 						.any(|e| e.eq_ignore_ascii_case(ext))
 				})
 		};
-		format::by_name(path).is_some_and(|f| f.claims) || configured()
+		format::by_name(path).is_some() || configured()
 	}
 
-	/// Whether `path` (a local file) is a database or project Tern opens in
-	/// a SQLite block: a `.sqbpro`, a name [`Self::is_database_name`] takes,
-	/// or a file starting like a format that claims plain opens (SQLite's
-	/// header, Parquet's `PAR1`) whatever its name. The window's opens
-	/// (Finder, the Files pane, a drop) and the daemon's (`tern open`) ask
-	/// the same; CSV files open in a block only when asked to.
+	/// Whether `path` (a local file) is a database, data file or project
+	/// Tern opens in a SQLite block: a `.sqbpro`, a name
+	/// [`Self::is_database_name`] takes, or a file starting like a format
+	/// (SQLite's header, Parquet's `PAR1`) whatever its name. A CSV file not
+	/// written yet is a new text file instead. The window's opens (Finder,
+	/// the Files pane, a drop) and the daemon's (`tern open`) ask the same.
 	pub fn opens(&self, path: &Path) -> bool {
+		if is_text_table(path) {
+			return path.is_file();
+		}
 		!path.is_dir()
-			&& (is_project(path)
-				|| self.is_database_name(path)
-				|| format::detect(path).is_some_and(|f| f.claims))
+			&& (is_project(path) || self.is_database_name(path) || format::detect(path).is_some())
 	}
 
 	/// Clamps values a hand-edited file may have put out of range.
@@ -577,6 +578,16 @@ pub fn is_project(path: &Path) -> bool {
 	path
 		.extension()
 		.is_some_and(|e| e.eq_ignore_ascii_case(PROJECT_EXTENSION))
+}
+
+/// Whether `path` names a text format a SQLite block opens as a table
+/// (CSV, TSV; [`format::Format::text`]).
+///
+/// Its SQLite block and a file block on it show it as Table and Text, each
+/// switching to the other in its place; a link to one of its lines opens
+/// the text.
+pub fn is_text_table(path: &Path) -> bool {
+	format::by_name(path).is_some_and(|f| f.text)
 }
 
 #[cfg(test)]
@@ -659,7 +670,10 @@ mod tests {
 		assert!(!s.opens(&text));
 		assert!(s.opens(&dir.path().join("app.SQLITE3")), "databases open by name");
 		assert!(s.opens(&dir.path().join("part-0.snappy.Parquet")));
-		assert!(!s.opens(&dir.path().join("table.csv")), "CSV opens as text unless asked");
+		let csv = dir.path().join("table.csv");
+		assert!(!s.opens(&csv), "a CSV file not written yet is new text");
+		std::fs::write(&csv, b"a,b\n1,2\n").expect("write");
+		assert!(s.opens(&csv), "one on disk opens as its table");
 		assert!(s.opens(&dir.path().join("shop.SQBPRO")), "projects open by name");
 		assert!(!s.opens(dir.path()), "a folder never does");
 	}

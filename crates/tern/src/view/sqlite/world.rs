@@ -93,6 +93,10 @@ pub enum Script {
 	/// Closes the focused block through the close guard.
 	#[op("sqlite close")]
 	Close,
+	/// Shows the focused block's CSV file as text, in a file block in its
+	/// place (the Table / Text switch).
+	#[op("sqlite text")]
+	Text,
 	/// Database Structure commands.
 	#[op(flatten)]
 	Structure(structure::Script),
@@ -191,6 +195,7 @@ impl Script {
 			Self::Close => {
 				guard::close(app, guard::Target::Pane(id));
 			},
+			Self::Text => super::show_text(app, id),
 			Self::Structure(s) => return s.run(app, id),
 			Self::Browse(s) => return s.run(app, id),
 			Self::Execute(s) => return s.run(app, id),

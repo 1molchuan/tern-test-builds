@@ -53,6 +53,11 @@ pub enum Mode {
 	External,
 	/// The metadata card.
 	Card,
+	/// Delimited text (CSV) as a table: the host's own view, which a file
+	/// block's mode control offers when the host says it has one
+	/// ([`crate::FileView::set_table`]) but never shows itself (Tern puts a
+	/// SQLite block in its place).
+	Table,
 }
 
 impl Mode {
@@ -67,6 +72,7 @@ impl Mode {
 			Self::Hex => "hex",
 			Self::External => "external",
 			Self::Card => "card",
+			Self::Table => "table",
 		}
 	}
 
@@ -81,6 +87,7 @@ impl Mode {
 			"hex" => Self::Hex,
 			"external" => Self::External,
 			"card" => Self::Card,
+			"table" => Self::Table,
 			_ => return None,
 		})
 	}

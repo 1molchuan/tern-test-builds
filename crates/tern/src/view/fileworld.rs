@@ -275,6 +275,9 @@ pub enum ViewMode {
 	/// The code view.
 	#[op("text")]
 	Text,
+	/// A CSV file's table, in a SQLite block in the file block's place.
+	#[op("table")]
+	Table,
 }
 
 impl ViewMode {
@@ -287,6 +290,7 @@ impl ViewMode {
 			Self::Image => Mode::Image,
 			Self::Model => Mode::Model,
 			Self::Text => Mode::Text,
+			Self::Table => Mode::Table,
 		}
 	}
 }

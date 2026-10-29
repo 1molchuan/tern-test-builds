@@ -54,7 +54,7 @@ use crate::{
 	},
 	plugins::{self, Decision, OpenRequest},
 	session::{Pane, hosts::HostId},
-	settings::AutoSave,
+	settings::{AutoSave, sqlite::is_text_table},
 };
 
 /// How long a save may run before the dirty dot turns into a ring (ms).
@@ -403,8 +403,21 @@ enum Ask {
 	SaveAs(u64),
 	/// Save, don't save or cancel closing dirty block `id`.
 	Close(u64),
+	/// Save, don't save or cancel showing dirty block `id`'s file as a
+	/// table ([`show_table`]).
+	Table(u64),
 	/// Overwrite a file that changed on disk (its hash now).
 	Overwrite(u64, u64),
+}
+
+/// How a block leaves once its text is written (Save in a question about
+/// it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leave {
+	/// It closes.
+	Close,
+	/// Its file's table takes its place ([`show_table`]).
+	Table,
 }
 
 /// One open file.
@@ -445,8 +458,8 @@ struct Doc {
 	saving:      Option<f64>,
 	/// The last save failed (the block shows why, with the fix).
 	save_failed: Option<SaveFailed>,
-	/// A close waits for this save to finish.
-	close:       Vec<u64>,
+	/// Blocks leaving once this save finishes.
+	leaving:     Vec<(u64, Leave)>,
 	/// The user kept their text over this disk version (its hash): the next
 	/// save overwrites it without asking.
 	over:        Option<u64>,
@@ -500,7 +513,7 @@ impl Doc {
 			updated: None,
 			saving: None,
 			save_failed: None,
-			close: Vec::new(),
+			leaving: Vec::new(),
 			over: None,
 			size: 0,
 			mtime: None,
@@ -628,10 +641,11 @@ const fn how_name(how: Where) -> &'static str {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
-	// Databases and DB4S projects open in a SQLite block on the file's host
-	// (every route lands here: Finder, `tern open`, the Files pane, drops,
-	// the palette).
-	if super::sqlite::opens_on(app, &open.file) {
+	// Databases, data files and DB4S projects open in a SQLite block on the
+	// file's host (every route lands here: Finder, `tern open`, the Files
+	// pane, drops, the palette); a line of a CSV file is in its text.
+	let line = open.line.is_some() && is_text_table(&open.file.path);
+	if !line && super::sqlite::opens_on(app, &open.file) {
 		let how = match open.how {
 			// A preview never takes over a database.
 			Where::Preview | Where::Replace(_) => Where::Default,
@@ -708,20 +722,15 @@ pub fn associations() -> stencil_window::Associations {
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
 		]
 		.into_iter()
-		// What database blocks claim: databases to edit, data files to view.
-		.chain(
-			stencil_db::format::FORMATS
-				.into_iter()
-				.filter(|f| f.claims)
-				.map(|f| {
-					let role = if f.table().is_some() {
-						FileRole::Viewer
-					} else {
-						FileRole::Editor
-					};
-					kind(f.name, role, f.extensions, f.mime)
-				}),
-		)
+		// What database blocks open: databases to edit, data files to view.
+		.chain(stencil_db::format::FORMATS.into_iter().map(|f| {
+			let role = if f.table().is_some() {
+				FileRole::Viewer
+			} else {
+				FileRole::Editor
+			};
+			kind(f.name, role, f.extensions, f.mime)
+		}))
 		.collect(),
 		folders:    true,
 		terminal:   true,
@@ -855,6 +864,7 @@ pub fn sync(app: &mut Tern) {
 		} else if view.mode() != block.mode {
 			view.set_mode(ui, doc.text.as_ref().map(|t| t.borrow()).as_deref(), block.mode);
 		}
+		view.set_table(ui, is_text_table(&block.file.path));
 		let trail = if block.is_note() {
 			Vec::new()
 		} else {
@@ -1381,10 +1391,13 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			// Typed while it saved: that text is still this window's to write.
 			d.edited &= !clean;
 			let later = d.edited && d.auto_at.is_none();
-			let closing = std::mem::take(&mut d.close);
+			let leaving = std::mem::take(&mut d.leaving);
 			mark_dirty(app, doc, !clean);
-			for id in closing {
-				app.session.close_pane(id);
+			for (id, leave) in leaving {
+				match leave {
+					Leave::Close => app.session.close_pane(id),
+					Leave::Table => swap_to_table(app, id),
+				}
 			}
 			if later && let AutoSave::AfterDelay(ms) = app.session.settings.files.auto_save {
 				auto_save_later(app, doc, ms);
@@ -1418,7 +1431,7 @@ fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return true;
 			}
 			d.saving = None;
-			d.close.clear();
+			d.leaving.clear();
 			let auto = std::mem::take(&mut d.auto);
 			let name = d.file.name().to_owned();
 			match failure {
@@ -2328,17 +2341,7 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 		close_note(app, id);
 		return true;
 	}
-	let dirty = app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.is_some_and(|b| b.dirty);
-	// Another block on the same file keeps its text: no question.
-	let shared = app
-		.files
-		.doc_of_block(id)
-		.is_some_and(|d| app.files.blocks.iter().filter(|s| s.doc == d.id).count() > 1);
-	if !dirty || shared {
+	if !loses_text(app, id) {
 		app.session.close_pane(id);
 		app.render();
 		return true;
@@ -2360,6 +2363,76 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 	});
 	app.files.dialogs.push((dialog, Ask::Close(id)));
 	false
+}
+
+/// Whether file block `id` going loses text: it has unsaved changes no
+/// other block on the same file keeps.
+fn loses_text(app: &Tern, id: u64) -> bool {
+	let dirty = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(|b| b.dirty);
+	let shared = app
+		.files
+		.doc_of_block(id)
+		.is_some_and(|d| app.files.blocks.iter().filter(|s| s.doc == d.id).count() > 1);
+	dirty && !shared
+}
+
+/// Table (a CSV file's Table / Text switch): file block `id`'s file as a
+/// table, in a SQLite block in its place. Unsaved text asks first (Save /
+/// Don't Save / Cancel), the table reading the file as saved.
+pub fn show_table(app: &mut Tern, id: u64) {
+	let Some(name) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.map(|b| b.file.name().to_owned())
+	else {
+		return;
+	};
+	if !loses_text(app, id) {
+		swap_to_table(app, id);
+		return;
+	}
+	// Text shows until the answer.
+	if let Some(view) = app.stage.file(id) {
+		view.reset_mode_control(&mut app.ui);
+	}
+	let dialog = app.system.message_box(MessageBox {
+		kind:     MessageKind::Warning,
+		title:    Some(String::from("Show as Table")),
+		message:  format!("Save changes to {name}?"),
+		detail:   Some(String::from("The table shows the file as saved.")),
+		buttons:  vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		default:  0,
+		cancel:   Some(2),
+		checkbox: None,
+	});
+	app.files.dialogs.push((dialog, Ask::Table(id)));
+}
+
+/// Puts file block `id`'s file's table in its place now.
+fn swap_to_table(app: &mut Tern, id: u64) {
+	if let Some(table) = app.session.swap_to_table(id) {
+		tracing::debug!(id, table, "file shown as a table");
+	}
+	app.render();
+}
+
+/// Writes block `block`'s text; once written, the block leaves as `leave`
+/// says.
+fn save_then(app: &mut Tern, block: u64, leave: Leave) {
+	let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) else {
+		return;
+	};
+	app.files.client.save(doc, None, None);
+	if let Some(d) = app.files.doc_mut(doc) {
+		d.saving = Some(app.ui.now);
+		d.savers.push_back(None);
+		d.leaving.push((block, leave));
+	}
 }
 
 /// A dialog this module opened answered; whether it was one of ours.
@@ -2403,12 +2476,7 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 					}) {
 					app.session.close_pane(block);
 				} else {
-					app.files.client.save(doc, None, None);
-					if let Some(d) = app.files.doc_mut(doc) {
-						d.saving = Some(app.ui.now);
-						d.savers.push_back(None);
-						d.close.push(block);
-					}
+					save_then(app, block, Leave::Close);
 				}
 			}
 		},
@@ -2418,6 +2486,16 @@ pub fn dialog(app: &mut Tern, id: DialogId, result: &DialogResult) -> bool {
 				app.files.client.revert(doc);
 			}
 			app.session.close_pane(block);
+		},
+		// Save, then the table once it is written.
+		(Ask::Table(block), DialogResult::Message { button: 0, .. }) => {
+			save_then(app, block, Leave::Table);
+		},
+		(Ask::Table(block), DialogResult::Message { button: 1, .. }) => {
+			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
+				app.files.client.revert(doc);
+			}
+			swap_to_table(app, block);
 		},
 		(Ask::Overwrite(block, hash), DialogResult::Message { button: 0, .. }) => {
 			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
@@ -2561,7 +2639,7 @@ fn auto_save(app: &mut Tern, doc: u64) {
 		.map(|s| s.id)
 		.collect();
 	let asking = files.dialogs.iter().any(|(_, ask)| {
-		let (Ask::SaveAs(id) | Ask::Close(id) | Ask::Overwrite(id, _)) = ask;
+		let (Ask::SaveAs(id) | Ask::Close(id) | Ask::Table(id) | Ask::Overwrite(id, _)) = ask;
 		blocks.contains(id)
 	});
 	let safe = d.edited
@@ -2573,7 +2651,7 @@ fn auto_save(app: &mut Tern, doc: u64) {
 		&& d.bar == Bar::None
 		&& d.save_failed.is_none()
 		&& d.saving.is_none()
-		&& d.close.is_empty()
+		&& d.leaving.is_empty()
 		&& !asking
 		&& files.client.dirty(doc);
 	let Some(&block) = blocks.first().filter(|_| safe) else {
@@ -3332,7 +3410,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			}
 		},
 		FileAction::ViewAsHex => app.session.set_file_mode(id, Mode::Hex),
-		FileAction::Show(mode) => app.session.set_file_mode(id, mode),
+		FileAction::Show(mode) => EditorHost::mode(app, id, mode),
 		FileAction::ViewAsText => {
 			app.session.set_file_kind(id, Kind::Code);
 			app.session.set_file_mode(id, Mode::Text);
@@ -3429,23 +3507,14 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				.pane(id)
 				.and_then(Pane::file)
 				.map(|b| b.file.clone());
-			let table = file
-				.as_ref()
-				.is_some_and(|f| super::sqlite::opens_as_table(&f.path));
 			let openers = file.map_or_default(|f| openers(app, &f));
-			if openers.is_empty() && !table {
+			if openers.is_empty() {
 				menu
 			} else {
-				let menu = menu.separator();
-				let menu = if table {
-					menu.item(Action::new(format!("file.{id}.open_table"), "Open as Table"))
-				} else {
-					menu
-				};
 				openers
 					.into_iter()
 					.enumerate()
-					.fold(menu, |m, (i, (_, title))| {
+					.fold(menu.separator(), |m, (i, (_, title))| {
 						m.item(Action::new(
 							format!("file.{id}.open_with.{i}"),
 							format!("Open with {title}"),
@@ -3637,16 +3706,6 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 				.map(|b| b.file.clone());
 			if let (Some(file), Ok(i)) = (file, arg.parse::<usize>()) {
 				open_with(app, &file, i);
-			}
-		},
-		"open_table" => {
-			let file = app
-				.session
-				.pane(block)
-				.and_then(Pane::file)
-				.map(|b| b.file.clone());
-			if let Some(file) = file {
-				super::sqlite::open_as_table(app, &file);
 			}
 		},
 		_ => return false,
@@ -4169,6 +4228,10 @@ impl EditorHost for Tern {
 	}
 
 	fn mode(&mut self, id: u64, mode: Mode) {
+		if mode == Mode::Table {
+			show_table(self, id);
+			return;
+		}
 		self.session.set_file_mode(id, mode);
 		self.render();
 	}

@@ -15,7 +15,7 @@
 //!
 //! ```text
 //! .tn-pane.sqlite
-//!   .tn-head  [db] dir/name ● read-only  [Structure|Browse|Execute|Pragmas]  ⟲ ↶ Write ⌘S │ ✎ ▦ ⧉ ≡ ⋯
+//!   .tn-head  [db] dir/name ● read-only  [Structure|Browse|Execute|Pragmas]  ⟲ ↶ Write ⌘S │ ✎ ▦ ⧉ ≡ [▦|<>] ⋯
 //!   .tn-body
 //!     .tn-sql
 //!       .sq-main
@@ -37,11 +37,15 @@
 //!
 //! Opening: the palette's New database…, New in-memory database, Open
 //! database…, Open database read-only… and Open recent database (also in
-//! the File menu); database files (`.db .sqlite .sqlite3 .db3`, the
-//! configured file types, or anything starting with SQLite's header)
-//! opened from Finder, `tern open`, the Files pane or a drop open in a
-//! SQLite block ([`opens`], called by `view::file::open`), and DB4S
-//! project files (`.sqbpro`) open their database with the project applied.
+//! the File menu); database and data files (`.db .sqlite .sqlite3 .db3`,
+//! Parquet, CSV and TSV, the configured file types, or anything starting
+//! with SQLite's or Parquet's header) opened from Finder, `tern open`, the
+//! Files pane or a drop open in a SQLite block ([`opens`], called by
+//! `view::file::open`), and DB4S project files (`.sqbpro`) open their
+//! database with the project applied. A CSV file's block offers its text:
+//! the bar's Table / Text switch puts a file block on it in the block's
+//! place ([`show_text`]), whose own switch brings the table back
+//! (`view::file::show_table`).
 //!
 //! Keyboard: the area switch and the sheet switch are one Tab stop each
 //! (←→ choose); switching areas with focus in one moves it to the shown
@@ -230,6 +234,8 @@ enum Then {
 	Close(guard::Target),
 	/// Quitting Tern.
 	Quit,
+	/// Showing this block's file as text in its place ([`show_text`]).
+	Text(u64),
 }
 
 /// Where a block's database stands.
@@ -354,6 +360,8 @@ pub struct SqliteView {
 	mem_chip:         NodeId,
 	/// The area switch.
 	modes:            SegmentedHandle,
+	/// The Table / Text switch (a block on a CSV file).
+	view_switch:      Option<SegmentedHandle>,
 	/// Undo, Revert, Write Changes.
 	undo:             NodeId,
 	/// Revert.
@@ -646,9 +654,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 			<span ref=modes class="sq-modes" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 			<span class="sq-sp"/>
 			<span class="sq-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
-				<button ref=undo class="icon-btn sq-hb" aria-label="Undo last change"
+				<button ref=undo class="icon-btn sq-hb sq-undo" aria-label="Undo last change"
 					on:click={move |app: &mut Tern, _| undo(app, id)}><i:undo/></button>
-				<button ref=revert class="icon-btn sq-hb" aria-label="Revert changes…"
+				<button ref=revert class="icon-btn sq-hb sq-revert" aria-label="Revert changes…"
 					on:click={move |app: &mut Tern, _| ask_revert(app, id)}><i:revert/></button>
 				<button ref=write class="btn sm sq-write"
 					on:click={move |app: &mut Tern, _| write(app, id)}>
@@ -663,6 +671,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Schema)}><i:tree/></button>
 				<button ref=log class="icon-btn sq-hb sq-tg" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| toggle_log(app, id)}><i:history/></button>
+				<span ref=view class="sq-view"/>
 				<button class="icon-btn sq-hb" aria-label="Database menu" title="Database"
 					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
 			</span>
@@ -683,6 +692,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		}
 	}
 	let modes = mount_modes(ui, bar.modes, id, &Area::ALL, block.area);
+	let view_switch = block
+		.target
+		.path()
+		.is_some_and(prefs::is_text_table)
+		.then(|| mount_view_switch(ui, bar.view, id));
 	let r = ui!(ui, body =>
 		<div class="tn-sql" role="region" aria-label="SQLite database" tabindex="-1"
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
@@ -749,6 +763,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &SqliteBlock) -> S
 		ro_chip: bar.ro,
 		mem_chip: bar.mem,
 		modes,
+		view_switch,
 		undo: bar.undo,
 		revert: bar.revert,
 		write: bar.write,
@@ -1397,6 +1412,31 @@ fn mount_modes(
 	modes
 }
 
+/// The Table / Text switch of a block on a CSV file, as a file block's
+/// mode control shows it: Text puts the file's text in the block's place
+/// ([`show_text`]).
+fn mount_view_switch(ui: &mut Ui<Tern>, host: NodeId, id: u64) -> SegmentedHandle {
+	let switch = Segmented::default()
+		.icon_option("table", Icon::Table, "Table")
+		.icon_option("text", Icon::Code, "Text")
+		.value("table")
+		.on_change(move |app: &mut Tern, value| {
+			if value != "text" {
+				return;
+			}
+			show_text(app, id);
+			// Still here: a question waits (or was cancelled) and the table
+			// shows meanwhile.
+			if let Some(switch) = app.stage.sqlite(id).and_then(|v| v.view_switch) {
+				switch.set_value(&mut app.ui, "table");
+			}
+		})
+		.mount(ui, host);
+	ui.add_class(switch.root, "mode-seg");
+	ui.set_attr(switch.root, "aria-label", "View");
+	switch
+}
+
 /// Where block `id` stands once a database opened, unless a project chose
 /// its tab: a block opened just now on a database whose main schema holds
 /// one table (as a data file's does) shows that table's rows; one on an
@@ -1752,6 +1792,8 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &SqliteView, block: &SqliteBlock, shown:
 	can(ui, view.revert, open && status.dirty && !shown.busy);
 	can(ui, view.undo, open && status.can_undo && !shown.busy);
 	ui.toggle_class(view.write, "busy", shown.busy && status.dirty);
+	// A data file is its read-only table: nothing to undo or write.
+	ui.toggle_class(view.bar, "data", status.data_file);
 	for (node, sheet) in view.sheet_toggles.iter().zip(Sheet::ALL) {
 		let on = block.sheet == Some(sheet);
 		ui.toggle_class(*node, "on", on);
@@ -2600,6 +2642,7 @@ fn continue_close(app: &mut Tern, then: Then) {
 			guard::close(app, target);
 		},
 		Then::Quit => super::commands::Command::Quit.run(app),
+		Then::Text(id) => swap_to_text(app, id),
 	}
 	// A guard that returned before reaching the sequence (a locked
 	// session) leaves no flag behind.
@@ -2949,18 +2992,22 @@ pub fn opens(settings: &SqliteSettings, path: &Path) -> bool {
 	settings.opens(path)
 }
 
-/// Whether `path` names a data file a SQLite block opens only when asked
-/// (Open as Table): a table format that leaves plain opens to the file
-/// block, such as CSV.
-pub fn opens_as_table(path: &Path) -> bool {
-	stencil_db::format::by_name(path).is_some_and(|f| !f.claims && f.table().is_some())
+/// Text (a CSV file's Table / Text switch): a file block in SQLite block
+/// `id`'s place.
+///
+/// The block's close steps come first (the Edit Cell sheet's edit, unsaved
+/// SQL tabs), as when it closes.
+pub fn show_text(app: &mut Tern, id: u64) {
+	if !sequence(app, &[id], Then::Text(id)) {
+		swap_to_text(app, id);
+	}
 }
 
-/// Open as Table: `file` read-only as a table, in a SQLite block beside
-/// the focused pane on its host.
-pub fn open_as_table(app: &mut Tern, file: &FileRef) {
-	app.session.switch_host(file.host);
-	open_path(app, &file.path, false, Where::Beside);
+/// Puts SQLite block `id`'s file's text in its place now.
+fn swap_to_text(app: &mut Tern, id: u64) {
+	if let Some(text) = app.session.swap_to_text(id) {
+		tracing::debug!(id, text, "table shown as text");
+	}
 	app.render();
 }
 

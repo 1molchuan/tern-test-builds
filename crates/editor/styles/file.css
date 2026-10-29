@@ -260,8 +260,9 @@
 	}
 }
 /* the mode control: the kit's sliding-thumb segmented pill at bar scale,
-   one icon a mode (Rendered, Source, Image, Model; a scene's navigation);
-   the pressed segment sits on a lifted card in --t1, the others in --t3 */
+   one icon a mode (Rendered, Source, Image, Model, Table; a scene's
+   navigation); the pressed segment sits on a lifted card in --t1, the
+   others in --t3 */
 :is(.ed-modes, .ed-mdl-nav) .seg {
 	&.mode-seg {
 		height: 24px;

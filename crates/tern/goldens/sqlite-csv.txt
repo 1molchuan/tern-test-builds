@@ -1,0 +1,13 @@
+# A CSV file opens as its table (separator and header found), Browse on its
+# rows. Text in the bar's view switch puts the file's text in the block's
+# place; Table in the file block's mode control brings the table back.
+ready
+file open goldens/fixtures/sqlite/people.csv
+sqlite area browse
+shot sqlite-csv
+sqlite text
+file wait
+shot sqlite-csv-text
+file mode table
+sqlite area browse
+shot sqlite-csv-table

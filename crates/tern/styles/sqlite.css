@@ -128,7 +128,8 @@
 }
 .sq-modes .seg.mode-seg,
 .sq-sheet-modes .seg.mode-seg,
-.sq-log-head .seg.mode-seg {
+.sq-log-head .seg.mode-seg,
+.sq-view .seg.mode-seg {
 	height: 24px;
 	margin: 0;
 	padding: 2px;
@@ -136,7 +137,8 @@
 }
 .sq-modes .seg button,
 .sq-sheet-modes .seg button,
-.sq-log-head .seg button {
+.sq-log-head .seg button,
+.sq-view .seg button {
 	height: 20px;
 	padding: 0 9px;
 	border-radius: 5px;
@@ -194,6 +196,32 @@
 	height: 16px;
 	margin: 0 4px;
 	background: var(--l2);
+}
+/* a data file (Parquet, CSV) opens read-only as its table: Undo, Revert and
+   Write Changes never apply */
+.sq-bar.data :is(.sq-undo, .sq-revert, .sq-write, .sq-div) {
+	display: none;
+}
+/* a CSV file's Table / Text switch, drawn as a file block's mode control
+   (editor file.css .ed-modes): one icon a view, where the file block has
+   its own */
+.sq-view {
+	display: flex;
+	flex: none;
+	margin: 0 2px;
+	&:empty {
+		display: none;
+	}
+	.seg button.ico-seg {
+		padding: 0 7px;
+		.ico {
+			width: 14px;
+			height: 14px;
+		}
+	}
+	.mthumb {
+		border-radius: 5px;
+	}
 }
 .sq-bar.narrow {
 	.sq-dir,

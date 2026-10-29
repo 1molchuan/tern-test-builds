@@ -90,12 +90,6 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				m = m.item(act("files.open_default", "Open with Default App", "", true));
 			}
 			let file = rows.first().and_then(|&i| super::row_path(app, i));
-			if file
-				.as_ref()
-				.is_some_and(|(_, path, dir)| !dir && crate::view::sqlite::opens_as_table(path))
-			{
-				m = m.item(act("files.open_table", "Open as Table", "", true));
-			}
 			let openers = file.map_or_else(Vec::new, |(host, path, _)| {
 				super::file::openers(app, &FileRef { host, path })
 			});
@@ -247,11 +241,6 @@ pub fn action(app: &mut Tern, id: &str) -> bool {
 		"open" => input::open_selection(app, Where::Default, true),
 		"open_beside" => input::open_selection(app, Where::Beside, true),
 		"open_tab" => input::open_selection(app, Where::Tab, true),
-		"open_table" => {
-			if let Some((host, path, false)) = cursor.and_then(|i| super::row_path(app, i)) {
-				crate::view::sqlite::open_as_table(app, &FileRef { host, path });
-			}
-		},
 		"open_default" => {
 			if let Some((hosts::LOCAL, path, _)) = cursor.and_then(|i| super::row_path(app, i)) {
 				app.system.open_path(path);

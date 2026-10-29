@@ -1179,6 +1179,18 @@ impl Session {
 		}
 	}
 
+	/// Text (a CSV file's Table / Text switch): a new file block on SQLite
+	/// block `id`'s file takes the SQLite block's place, which closes
+	/// ([`Session::swap_pane`]). Returns the file block; `None` when `id` is
+	/// no SQLite block on a file.
+	pub fn swap_to_text(&mut self, id: u64) -> Option<u64> {
+		let path = self.pane(id)?.sqlite()?.target.path()?.to_path_buf();
+		let file = FileRef { host: hosts::host_of(id), path };
+		let new = self.add_file_block(file, self.settings.files.markdown_rendered, false);
+		self.swap_pane(id, new);
+		Some(new)
+	}
+
 	/// Adds a file block showing `file` on its host (not yet in a tab). A
 	/// note, which has no directory, works in the focused pane's.
 	fn add_file_block(&mut self, file: FileRef, rendered: bool, preview: bool) -> u64 {
@@ -1440,6 +1452,40 @@ mod tests {
 		let a = open(&mut s, "/tmp/a.rs", Where::Split(shell, Dir::Left));
 		assert_eq!(s.tab().expect("tab").root.leaves(), [a.id, shell, other.id]);
 		assert_eq!(s.focus_id(), Some(a.id));
+	}
+
+	#[test]
+	fn a_csv_files_table_and_text_take_each_others_place() {
+		use crate::{layout::Corner, session::sqlite::Target};
+		let mut s = session();
+		let shell = s.focus_id().expect("a shell pane");
+		let text = open(&mut s, "/tmp/people.csv", Where::Beside).id;
+		let pip = open(&mut s, "/tmp/notes.rs", Where::Beside).id;
+		assert!(s.float(pip, Some(text), Some(Corner::TopLeft)));
+		s.focus(text);
+		let table = s.swap_to_table(text).expect("a file block");
+		assert!(s.pane(text).is_none(), "the text block closed");
+		assert_eq!(s.tab().expect("tab").root.leaves(), [shell, table]);
+		assert_eq!(s.focus_id(), Some(table));
+		assert_eq!(s.pip(pip).map(|p| p.owner), Some(table), "PiPs follow the slot");
+		let target = s
+			.pane(table)
+			.and_then(Pane::sqlite)
+			.map(|b| b.target.clone());
+		assert_eq!(
+			target,
+			Some(Target::File { path: PathBuf::from("/tmp/people.csv"), read_only: false })
+		);
+		let back = s.swap_to_text(table).expect("a SQLite block on a file");
+		assert!(s.pane(table).is_none(), "the table closed");
+		assert_eq!(s.tab().expect("tab").root.leaves(), [shell, back]);
+		assert_eq!(s.blocks_showing(&FileRef::local("/tmp/people.csv")), [back]);
+		assert_eq!(s.pip(pip).map(|p| p.owner), Some(back));
+		// A floating one keeps floating.
+		assert!(s.float(back, Some(shell), Some(Corner::TopLeft)));
+		let floating = s.swap_to_table(back).expect("a file block");
+		assert_eq!(s.pip(floating).map(|p| p.owner), Some(shell));
+		assert_eq!(s.focus_id(), Some(floating));
 	}
 
 	#[test]

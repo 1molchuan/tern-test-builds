@@ -324,6 +324,20 @@ impl Session {
 		id
 	}
 
+	/// Table (a CSV file's Table / Text switch): a new SQLite block on file
+	/// block `id`'s file takes the file block's place, which closes
+	/// ([`Session::swap_pane`]). Returns the SQLite block; `None` when `id`
+	/// is no file block.
+	pub fn swap_to_table(&mut self, id: u64) -> Option<u64> {
+		let file = self.pane(id)?.file()?.file.clone();
+		let cwd = file.dir();
+		let new = self.id_on(file.host);
+		let target = Target::File { path: file.path, read_only: false };
+		self.push_pane(Pane::sqlite_block(new, cwd, SqliteBlock::new(target, Start::Open)));
+		self.swap_pane(id, new);
+		Some(new)
+	}
+
 	/// The current host's SQLite block in a tab holding `target`'s file
 	/// opened the same way (read-only or writable), if any.
 	fn sqlite_showing(&self, target: &Target) -> Option<u64> {

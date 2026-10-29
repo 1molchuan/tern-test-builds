@@ -20,10 +20,10 @@ pub struct Format {
 	pub mime:       &'static [&'static str],
 	/// The bytes its files start with; empty when they have none.
 	magic:          &'static [u8],
-	/// Whether opening a file of it anywhere (Finder, the Files pane,
-	/// `tern open`) opens a database block. Text formats people also edit
-	/// as text open in a block only when asked to.
-	pub claims:     bool,
+	/// Whether its files are text people also read and edit as such: a
+	/// block on one offers that text in its place (Tern's Table / Text
+	/// switch), and a link to one of its lines opens the text.
+	pub text:       bool,
 	/// How a block opens it.
 	pub opens:      Opens,
 }
@@ -56,7 +56,7 @@ pub const SQLITE: Format = Format {
 	extensions: &["db", "sqlite", "sqlite3", "db3"],
 	mime:       &["application/vnd.sqlite3", "application/x-sqlite3"],
 	magic:      b"SQLite format 3\0",
-	claims:     true,
+	text:       false,
 	opens:      Opens::Database,
 };
 
@@ -66,7 +66,7 @@ pub const PARQUET: Format = Format {
 	extensions: &["parquet"],
 	mime:       &["application/vnd.apache.parquet"],
 	magic:      b"PAR1",
-	claims:     true,
+	text:       false,
 	opens:      Opens::Table(TableFormat {
 		module: "parquet",
 		#[cfg(not(target_arch = "wasm32"))]
@@ -82,7 +82,7 @@ pub const CSV: Format = Format {
 	extensions: &["csv", "tsv", "tab"],
 	mime:       &["text/csv", "text/tab-separated-values"],
 	magic:      b"",
-	claims:     false,
+	text:       true,
 	opens:      Opens::Table(TableFormat {
 		module: "csv",
 		#[cfg(not(target_arch = "wasm32"))]
