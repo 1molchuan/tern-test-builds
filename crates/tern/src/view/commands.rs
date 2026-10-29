@@ -455,7 +455,7 @@ pub enum Command {
 
 impl Command {
 	/// Palette order.
-	pub const ALL: [Self; 213] = [
+	pub const ALL: [Self; 215] = [
 		Self::NewTab,
 		Self::NewWindow,
 		Self::Carly,
