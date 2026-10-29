@@ -125,7 +125,7 @@ hook name.
 | `spawn must return a spec table or nil, got <type>` | `spawn` | The filter returned a string, number or boolean; its result is ignored |
 | `a route returns a decision table or nil` | `route.open`, `route.link` | |
 | `a route decision sets block, url, path or handled = true` | `route.open`, `route.link` | A table with none of the decision keys |
-| ``a route decision has an unknown how `<how>` `` | `route.open`, `route.link` | `how` is not `default`, `beside`, `below`, `split`, `tab`, `replace` or `preview` |
+| ``a route decision has an unknown how `<how>` `` | `route.open`, `route.link` | `how` is not `default`, `beside`, `below`, `split`, `tab`, `replace`, `over` or `preview` |
 | `a title formatter returns a string or nil` | `tab_title`, `window_title` | |
 | `a status formatter returns a list of segments or nil` | `status` | |
 

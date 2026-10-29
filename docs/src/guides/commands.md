@@ -217,9 +217,11 @@ Every window handler receives a `cx` that is valid only for that call (see
 | `cx.session` | The window's panes and tabs ([Layout and Workspaces](layout.md#reading-the-session)). |
 | `cx.layout` | Splits, tabs, focus and workspaces ([Layout and Workspaces](layout.md#arranging-panes)). |
 
-`how` is one of `default`, `beside`, `below`, `split`, `tab`, `replace` or
-`preview`; anything else raises `unknown how`. See [Routing Opens and
-Links](routing.md#open-requests).
+`how` is one of `default`, `beside`, `below`, `split`, `tab`, `replace`,
+`over` or `preview`; anything else raises `unknown how`. `over` puts the new
+block in the focused pane's slot and that pane back when the block closes
+([how values](../reference/api-window.md#window-cx)). See [Routing Opens
+and Links](routing.md#open-requests).
 
 ## Worked examples
 

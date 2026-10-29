@@ -464,7 +464,7 @@ pub enum Decision {
 	Path {
 		/// The rewritten path.
 		path: String,
-		/// Where it opens (`default|beside|below|split|tab|replace|preview`).
+		/// Where it opens (`default|beside|below|split|tab|replace|over|preview`).
 		how:  Option<String>,
 	},
 	/// The plugin handled it: nothing else runs.
@@ -516,7 +516,7 @@ pub struct OpenRequest {
 	pub col:    Option<u32>,
 	/// The host the file lives on (its name).
 	pub host:   String,
-	/// Where it opens (`default|beside|below|split|tab|replace|preview`).
+	/// Where it opens (`default|beside|below|split|tab|replace|over|preview`).
 	pub how:    String,
 	/// What asked for it.
 	pub origin: Origin,
@@ -782,9 +782,9 @@ impl PaneInput {
 	}
 }
 
-/// Where a `how` name (`default|beside|below|split|tab|replace|preview`)
-/// opens a file, `focus` being the focused pane (`replace`); `None` for an
-/// unknown name.
+/// Where a `how` name (`default|beside|below|split|tab|replace|over|preview`)
+/// opens a file, `focus` being the focused pane (`replace`, `over`); `None`
+/// for an unknown name.
 pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
 	Some(match name {
 		"default" => Where::Default,
@@ -792,6 +792,7 @@ pub fn how(name: &str, focus: Option<u64>) -> Option<Where> {
 		"below" => Where::Below,
 		"tab" => Where::Tab,
 		"replace" => focus.map_or(Where::Default, Where::Replace),
+		"over" => focus.map_or(Where::Default, Where::Over),
 		"preview" => Where::Preview,
 		_ => return None,
 	})

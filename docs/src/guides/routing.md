@@ -54,6 +54,7 @@ as `nil`; the next handler runs.
 | `split` | A split the gesture picked (a drop onto a pane's edge). In a decision, `split` means `beside`. |
 | `tab` | A new tab. |
 | `replace` | In place of the block it came from (a link in a file block, a peek). |
+| `over` | A new block in the focused pane's slot, that pane parked until the block closes and then put back there. Tern's own opens never ask for it; a `path` decision's `how` may. |
 | `preview` | The tab's preview block. |
 
 `origin` names the path through the UI:

@@ -303,6 +303,65 @@ impl Session {
 		true
 	}
 
+	/// Puts new block `id` in pane `target`'s slot of its tab's split tree
+	/// (`target`'s `PiPs` follow it) and parks `target`, its program still
+	/// running, until `id` closes: then `target` goes back into that slot
+	/// ([`Self::uncover`]). `id` takes focus. A target that is no leaf of a
+	/// tab on `id`'s host (a `PiP`, a parked or closed pane) gets `id`
+	/// beside the focused pane instead.
+	pub(super) fn open_over(&mut self, target: u64, id: u64) {
+		let at = self.tab_of(target).filter(|&at| {
+			hosts::host_of(target) == hosts::host_of(id) && self.tabs[at].root.contains(target)
+		});
+		let Some(at) = at else {
+			let focus = self.focus_id();
+			self.open_beside(focus, id);
+			return;
+		};
+		tracing::debug!(id, target, "block opened over a pane");
+		let calling = self.calling(target);
+		let tab = &mut self.tabs[at];
+		tab.root.replace(target, id);
+		layout::rebind(&mut tab.pips, target, id);
+		tab.focus = id;
+		let space = tab.space;
+		if let Some(park) = self.park_mut(space) {
+			park.push(target, calling);
+		}
+		self.covers.push((id, target));
+		self.focus(id);
+	}
+
+	/// Block `id` was opened over a pane ([`Self::open_over`]) and still
+	/// sits in a tab's split tree: puts that pane back into its slot, out
+	/// of its deck, with `id`'s `PiPs` and the tab's focus when `id` had it;
+	/// true then. False, the cover forgotten and nothing else changed, when
+	/// that pane left the deck (dealt or closed) or `id` left the split tree
+	/// (parked or floating): `id` then closes as any block does.
+	pub(super) fn uncover(&mut self, id: u64) -> bool {
+		let Some(at) = self.covers.iter().position(|&(block, _)| block == id) else {
+			return false;
+		};
+		let (_, under) = self.covers.remove(at);
+		let Some(at) = self
+			.tab_of(id)
+			.filter(|&at| self.tabs[at].root.contains(id))
+		else {
+			return false;
+		};
+		if !self.unpark(under) {
+			return false;
+		}
+		tracing::debug!(id, pane = under, "covered pane back in its slot");
+		let tab = &mut self.tabs[at];
+		tab.root.replace(id, under);
+		layout::rebind(&mut tab.pips, id, under);
+		if tab.focus == id {
+			tab.focus = under;
+		}
+		true
+	}
+
 	/// Moves parked pane `pane` from stack 1 to the tail of its deck's
 	/// stack 2 when `alert` calls for attention (anything but a bell); a
 	/// card already in stack 2 keeps its place.

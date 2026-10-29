@@ -218,6 +218,10 @@ pub enum Where {
 	/// Block `id` shows it (when it is clean or a preview; a dirty block is
 	/// split instead).
 	Replace(u64),
+	/// A new block in pane `id`'s place, `id` parked (its program keeps
+	/// running) until the new block closes, when it goes back into that
+	/// slot ([`Session::open_over`]).
+	Over(u64),
 }
 
 /// What to open, where, and where to put the caret.
@@ -792,6 +796,11 @@ impl Session {
 				self.open_beside(None, id);
 				Opened { id, fresh: true }
 			},
+			Where::Over(target) => {
+				let id = self.add_file_block(file.clone(), rendered, false);
+				self.open_over(target, id);
+				Opened { id, fresh: true }
+			},
 			Where::Replace(target) => {
 				let clean = self
 					.pane(target)
@@ -1205,12 +1214,14 @@ impl Session {
 	/// Puts new block `id` where `how` says and focuses it, `focus` being
 	/// the pane focused before it was added: a tab of its own, a split below
 	/// `focus` or on a side of a pane, floating over the focused leaf (a tab
-	/// of its own when none can take it), else beside `focus`. Only file
-	/// blocks reuse a block ([`Self::open_file`]): for every other kind
-	/// `Default`, `Preview` and `Replace` place it beside.
+	/// of its own when none can take it), in a pane's place until it closes
+	/// ([`Self::open_over`]), else beside `focus`. Only file blocks reuse a
+	/// block ([`Self::open_file`]): for every other kind `Default`, `Preview`
+	/// and `Replace` place it beside.
 	pub(super) fn put(&mut self, focus: Option<u64>, id: u64, how: Where) {
 		match how {
 			Where::Tab => self.open_beside(None, id),
+			Where::Over(target) => self.open_over(target, id),
 			Where::Below => self.open_split(focus, id, super::Axis::Column),
 			Where::Pip => {
 				if self.open_pip(id).is_none() {

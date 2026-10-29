@@ -115,6 +115,23 @@ tern.command({
 	end,
 })
 
+tern.command({
+	id = "canvas_over",
+	title = "Hello canvas over this pane",
+	icon = "sparkle",
+	run = function(cx)
+		local pane, err = cx.canvas:open({
+			title = "Hello over",
+			about = "Opened over the focused pane; closing it puts that pane back.",
+			view = canvas_view("over"),
+			how = "over",
+		})
+		if not pane then
+			cx:toast("error", "Canvas not opened", err)
+		end
+	end,
+})
+
 tern.on("canvas_action", function(ev, cx)
 	if ev.act ~= "retry" then
 		return false

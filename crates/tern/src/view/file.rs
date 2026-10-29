@@ -618,6 +618,7 @@ const fn how_name(how: Where) -> &'static str {
 		Where::Split(..) => "split",
 		Where::Tab => "tab",
 		Where::Replace(_) => "replace",
+		Where::Over(_) => "over",
 	}
 }
 

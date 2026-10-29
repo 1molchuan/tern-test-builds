@@ -243,7 +243,7 @@ type OpenRequest = {
 	origin: Origin,
 }
 
-type How = "default" | "beside" | "below" | "split" | "tab" | "replace" | "preview"
+type How = "default" | "beside" | "below" | "split" | "tab" | "replace" | "over" | "preview"
 type Origin = "palette" | "files" | "drop" | "link" | "system" | "cli" | "carly"
 ```
 
@@ -256,7 +256,7 @@ Hook name `route.open`.
 | `path` | Absolute path; canonical (symlinks and `..` resolved) when it exists |
 | `line`, `col` | Position to reveal, 1-based, when the request names one |
 | `host` | Name of the host the file lives on |
-| `how` | Where it would open: `default`, `beside`, `below`, `split`, `tab`, `replace` (in place of the focused block), `preview` |
+| `how` | Where it would open: `default`, `beside`, `below`, `split`, `tab`, `replace` (in place of the focused block), `over` (in the focused pane's slot until it closes), `preview` |
 | `origin` | What asked: `palette`, `files` (the Files pane), `drop`, `link` (a file link in a pane or file block), `system` (Finder's Open With, the Dock), `cli` (`tern open`), `carly` (Carly's window context) |
 
 `tern open` in a daemon pane is relayed to a window that takes opens, where
@@ -702,9 +702,23 @@ running raises `cx is already in use`.
 
 `how` values: `default`, `beside`, `split` (same as `beside`), `below`,
 `tab`, `replace` (in place of the focused block; `default` when nothing has
-focus), `preview`. `replace` and `preview` place files: `cx:new_block` opens
-its plugin block beside the focused block for every value but `below` and
-`tab`, and never takes another block's place.
+focus), `over` (see below), `preview`. `replace` and `preview` place files:
+`cx:new_block` opens its plugin block beside the focused block for every
+value but `below`, `tab` and `over`, and only `over` takes another block's
+place.
+
+`over` opens a new block, of any kind, in the focused pane's slot (in
+`target`'s slot when `cx:new_block`'s `opts` or `cx.canvas:open`'s spec
+gives one), as a program run in that pane would take it over. The pane
+leaves sight, parked in its session's deck with its program still running.
+When the new block closes (`cx:exit`, ⌘W, its program exiting), the pane
+goes back into that same slot, under its own id, and takes focus. With
+nothing focused, `over` is `default`; over a floating pane it opens beside
+the pane that one floats over. A pane dealt out of the deck meanwhile stays
+where it was dealt, and the block just closes; so does a block parked or
+floated since. Only the window that opened the block puts the pane back:
+after that window restarts, or when the block closes in another window of
+the session, the pane stays in the deck.
 
 Layout and session changes replicate to the other windows of the session;
 focus stays this window's own.

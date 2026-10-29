@@ -1047,6 +1047,10 @@ pub struct Session {
 	/// Files `media` nodes named since the last [`Self::take_named_media`],
 	/// with their pane, oldest first.
 	named_media:           Vec<(u64, stencil_term::NamedMedia)>,
+	/// Blocks opened over a pane ([`file::Where::Over`]), each with the
+	/// parked pane that goes back into its slot when it closes
+	/// ([`Self::open_over`]).
+	covers:                Vec<(u64, u64)>,
 	/// Where a new block that would split the focused pane lands instead:
 	/// the New tab button's block strip runs a block's command with it set
 	/// (`view::addstrip::open_block`), for a tab of its own or a pane's side
@@ -1190,6 +1194,7 @@ impl Session {
 			plugin_effects: Vec::new(),
 			window_reload: None,
 			named_media: Vec::new(),
+			covers: Vec::new(),
 			landing: Landing::Beside,
 			#[cfg(not(any(target_arch = "wasm32", target_os = "ios", target_os = "android")))]
 			plugins: None,
@@ -2091,8 +2096,16 @@ impl Session {
 	/// order takes focus (a closed `PiP` gives it to its owner); its `PiPs`
 	/// follow the pane taking its area over. The last pane closes its tab,
 	/// unless a `PiP` floats over it: then that lands as the tab's pane. A
-	/// parked pane just ends, its card gone from its deck.
+	/// parked pane just ends, its card gone from its deck. A block opened
+	/// over a pane ([`file::Where::Over`]) gives its slot back to that pane
+	/// instead ([`Self::uncover`]).
 	pub fn close_pane(&mut self, id: u64) {
+		if self.uncover(id) {
+			tracing::debug!(id, "pane closed, the pane it covered back");
+			self.end(&[id]);
+			self.touch();
+			return;
+		}
 		let Some(at) = self.tab_of(id) else {
 			if self.parked(id) {
 				tracing::debug!(id, "parked pane closed");
@@ -2316,6 +2329,26 @@ impl Session {
 		for space in &mut self.spaces {
 			space.park.retain(|id| !ids.contains(&id));
 		}
+		self
+			.covers
+			.retain(|(block, under)| !ids.contains(block) && !ids.contains(under));
+	}
+
+	/// Pane `id`'s program exited with `status`: a success of a pane that
+	/// ends its session on success ([`Pane::end_on_success`]) ends that
+	/// session ([`Self::close_space`]: the window goes back to the session
+	/// it showed before), kept open or not, unless the session is locked.
+	/// True when it did; otherwise the exit goes on as any other.
+	fn end_session_on_success(&mut self, id: u64, status: i32) -> bool {
+		if status != 0 || !self.pane(id).is_some_and(|p| p.end_on_success) {
+			return false;
+		}
+		let Some(space) = self.pane_space(id).filter(|&s| !self.is_locked(s)) else {
+			return false;
+		};
+		tracing::debug!(id, space, "block succeeded: its session ends");
+		self.close_space(space);
+		true
 	}
 
 	/// Whether pane `id`'s daemon keeps it after its program exits.

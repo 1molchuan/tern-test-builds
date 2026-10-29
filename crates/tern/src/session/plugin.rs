@@ -135,8 +135,8 @@ impl Session {
 
 	/// Opens a block of plugin type `kind` with `args` on host `host`, in
 	/// `cwd` (`None`: where a new pane starts there), placed where `how`
-	/// says; it takes focus in that host's last session. A split target on
-	/// another host falls back beside that session's focus. `None` when no
+	/// says; it takes focus in that host's last session. A split or `over`
+	/// target on another host falls back beside that session's focus. `None` when no
 	/// Ready plugin there defines `kind`.
 	pub fn new_plugin_block(
 		&mut self,
@@ -168,6 +168,7 @@ impl Session {
 				self.split_file(target, id, dir);
 			},
 			Where::Split(..) => self.open_beside(focus, id),
+			Where::Over(target) => self.open_over(target, id),
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) => {
 				self.open_beside(focus, id);
 			},
@@ -1046,6 +1047,53 @@ mod tests {
 		assert_ne!(s.tab().unwrap().id, tab);
 		assert_eq!(s.tab().unwrap().root.leaves(), vec![id]);
 		assert_host_layouts(&s);
+	}
+
+	#[test]
+	fn a_block_over_a_pane_gives_that_pane_its_slot_back_when_it_closes() {
+		use crate::{layout::Axis, session::file::Where};
+		let (mut s, _, local, _) = routing_session();
+		s.switch_host(super::LOCAL);
+		s.split(Axis::Row);
+		let beside = s.focus_id().unwrap();
+		s.focus(local);
+		let tab = s.tab().unwrap().id;
+		let before = s.tab().unwrap().root.clone();
+		let id = s
+			.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, Where::Over(local))
+			.unwrap();
+		assert_eq!(s.tab().unwrap().id, tab);
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![id, beside], "in the pane's slot");
+		assert_eq!(s.focus_id(), Some(id));
+		assert!(s.parked(local), "the covered pane is out of sight");
+		assert!(s.pane(local).is_some(), "and keeps running");
+		assert_host_layouts(&s);
+		s.close_pane(id);
+		assert!(s.pane(id).is_none());
+		assert_eq!(s.tab().unwrap().id, tab);
+		assert_eq!(s.tab().unwrap().root, before, "back in the same split, under its own id");
+		assert_eq!(s.focus_id(), Some(local));
+		assert!(!s.parked(local));
+		assert_host_layouts(&s);
+		// A tab's only pane: the block takes the whole tab, then gives it back.
+		s.close_pane(beside);
+		let id = s
+			.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, Where::Over(local))
+			.unwrap();
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![id]);
+		s.close_pane(id);
+		assert_eq!(s.tab().unwrap().id, tab, "the tab stays");
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![local]);
+		assert_eq!(s.focus_id(), Some(local));
+		// Dealt back while covered, it stays where it was dealt: the block
+		// just closes.
+		let id = s
+			.new_plugin_block(super::LOCAL, "hello.counter", Vec::new(), None, Where::Over(local))
+			.unwrap();
+		assert!(s.deal(local));
+		s.close_pane(id);
+		assert_eq!(s.tab().unwrap().root.leaves(), vec![local]);
+		assert!(!s.parked(local));
 	}
 
 	#[test]
