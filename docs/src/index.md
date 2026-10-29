@@ -27,7 +27,7 @@ Every plugin has up to two halves, each running in its own Luau VM:
 | Half | Entry | Runs in | Can do |
 | --- | --- | --- | --- |
 | **Host** | `host = "host.luau"` | The session daemon, or a window that runs panes without one | Blocks, command lenses, pane hooks, the spawn filter, writing to panes |
-| **Window** | `window = "window.luau"` | Each Tern window, on its UI thread | Commands, key binds, overrides, routes, chrome formatters, CSS, layout, window events |
+| **Window** | `window = "window.luau"` | Each Tern window, on its UI thread | Commands, key binds, overrides, routes, chrome formatters, Files pane buttons, CSS, layout, window events |
 
 The host half runs where the panes run, so a block it defines is an ordinary
 pane: every window attached to the session shows it, and it survives a window

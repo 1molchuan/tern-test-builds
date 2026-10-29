@@ -1,5 +1,6 @@
 -- The window half of the hello fixture: a command, a key bind, an override,
--- routes, chrome formatters, CSS, a workspace and questions to the user.
+-- routes, chrome formatters, a Files pane button, CSS, a workspace and
+-- questions to the user.
 
 local tern = require("tern")
 
@@ -178,6 +179,17 @@ tern.chrome.status(function(_pane)
 		{ text = "hello", icon = "sparkle", tone = "accent", command = "plugin.hello.say_hi" },
 	}
 end)
+
+tern.files.button({
+	id = "greet",
+	title = "Hello files",
+	icon = "sparkle",
+	run = function(files, cx)
+		local picked = #files.selection == 1 and files.selection[1]
+			or string.format("%d selected", #files.selection)
+		cx:toast("info", "Hello " .. (files.root or "no folder"), picked)
+	end,
+})
 
 tern.css("chrome", [[
 #statusline .sl-plugin[data-plugin="hello"] {

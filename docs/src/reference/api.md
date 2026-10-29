@@ -84,7 +84,7 @@ The handler context `cx` differs by what called the handler:
 | --- | --- | --- | --- |
 | Effect cx | Lens `open` and `event`, host event handlers | `toast`, `open`, `copy` | [Host](api-host.md#effect-cx) |
 | Block cx | Every block handler | Effect cx plus `pane`, `cwd`, `cols`, `rows`, `render`, `save`, `exit`, `frame`, `blob` | [Host](api-host.md#block-cx) |
-| Window cx | Commands, binds, overrides, routes, window events, window timers, process and fetch callbacks | `session`, `layout`, `run`, `open`, `new_block`, `command`, `toast`, `copy` | [Window](api-window.md#window-cx) |
+| Window cx | Commands, binds, overrides, routes, Files pane buttons, window events, window timers, process and fetch callbacks | `session`, `layout`, `run`, `open`, `new_block`, `command`, `toast`, `copy` | [Window](api-window.md#window-cx) |
 
 Chrome formatters receive no `cx`. Host timer, process and fetch callbacks
 receive none either.

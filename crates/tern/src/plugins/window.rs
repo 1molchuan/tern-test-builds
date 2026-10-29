@@ -34,8 +34,8 @@ use stencil_plugins::{
 use stencil_ui::Ui;
 
 use super::{
-	Command, Decision, Event, Formatters, LinkRequest, OpenRequest, PaneInput, Segment, TabInput,
-	WinInput, cx, ops::lua_id,
+	Command, Decision, Event, FilesButton, FilesInput, Formatters, LinkRequest, OpenRequest,
+	PaneInput, Segment, TabInput, WinInput, cx, ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
@@ -86,6 +86,8 @@ pub struct Window {
 	binds:        Vec<(String, String)>,
 	/// The plugins' palette rows.
 	commands:     Vec<Command>,
+	/// The plugins' Files pane header buttons.
+	files:        Vec<FilesButton>,
 	/// Which chrome formatters exist.
 	formatters:   Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
@@ -203,6 +205,18 @@ struct Def {
 	run:       Function,
 }
 
+/// A `tern.files.button` button.
+struct ButtonDef {
+	/// Its id within the plugin.
+	id:    String,
+	/// Its tooltip.
+	title: String,
+	/// Its icon's name.
+	icon:  String,
+	/// What a click runs.
+	run:   Function,
+}
+
 impl Window {
 	/// Bumps on every (re)load and whenever a plugin registers anew: the
 	/// keymap, palette, CSS and chrome caches compare it.
@@ -218,6 +232,11 @@ impl Window {
 	/// The plugins' palette rows (before their `available` checks).
 	pub fn commands(&self) -> &[Command] {
 		&self.commands
+	}
+
+	/// The plugins' Files pane header buttons, in plugin order.
+	pub fn files_buttons(&self) -> &[FilesButton] {
+		&self.files
 	}
 
 	/// This window's local plugins with their status and the window hooks
@@ -342,6 +361,7 @@ impl Window {
 	fn rebuild(&mut self) {
 		self.binds.clear();
 		self.commands.clear();
+		self.files.clear();
 		self.formatters = Formatters::default();
 		self.program_icons.clear();
 		for p in &self.plugins {
@@ -351,6 +371,12 @@ impl Window {
 			self
 				.commands
 				.extend(h.commands.iter().map(|d| d.command(p.vm.id())));
+			self.files.extend(h.files.iter().map(|b| FilesButton {
+				plugin: p.vm.id().to_owned(),
+				id:     b.id.clone(),
+				title:  b.title.clone(),
+				icon:   b.icon.clone(),
+			}));
 			self.formatters.tab |= h.tab_title.is_some();
 			self.formatters.window |= h.window_title.is_some();
 			self.formatters.status |= h.status.is_some();
@@ -581,6 +607,34 @@ fn install(
 		})?,
 	)?;
 	tern.set("chrome", chrome)?;
+
+	let files = lua.create_table()?;
+	let h = Rc::clone(handlers);
+	files.set(
+		"button",
+		lua.create_function(move |_, def: Table| {
+			let id: String = def.get("id")?;
+			if !valid_name(&id) {
+				return Err(mlua::Error::runtime(format!(
+					"tern.files.button: bad id `{id}` (letters, digits, `_` and `-`)"
+				)));
+			}
+			let icon = def
+				.get::<Option<String>>("icon")?
+				.and_then(|i| stencil_surface::icons::named(&i))
+				.map_or("puzzle", |i| i.name())
+				.to_owned();
+			let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
+			let mut h = h.borrow_mut();
+			match h.files.iter_mut().find(|b| b.id == button.id) {
+				Some(old) => *old = button,
+				None => h.files.push(button),
+			}
+			h.changed = true;
+			Ok(())
+		})?,
+	)?;
+	tern.set("files", files)?;
 
 	let h = Rc::clone(handlers);
 	tern.set(
@@ -1239,6 +1293,43 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 		invoke(p, app, &hook, CALL, &func, |_| Ok(MultiValue::new()), |_| Ok(()));
 		true
 	})
+}
+
+/// Runs plugin `plugin`'s Files pane button `id` (`tern.files.button`)
+/// with the pane as `files` and a fresh `cx`. False when no loaded plugin
+/// has it.
+pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) -> bool {
+	with(app, true, |w, app| {
+		let Some(p) = w.plugins.iter().find(|p| p.vm.id() == plugin) else {
+			return false;
+		};
+		let func = p
+			.handlers
+			.borrow()
+			.files
+			.iter()
+			.find(|b| b.id == id)
+			.map(|b| b.run.clone());
+		let Some(func) = func else {
+			return false;
+		};
+		let hook = format!("files button {id}");
+		let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+			Ok(MultiValue::from_vec(vec![Value::Table(files_table(lua, files)?)]))
+		};
+		invoke(p, app, &hook, CALL, &func, args, |_| Ok(()));
+		true
+	})
+}
+
+/// The Files pane as a `tern.files.button` handler sees it.
+fn files_table(lua: &Lua, files: &FilesInput) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("root", files.root.as_deref())?;
+	t.set("host", files.host.as_str())?;
+	t.set("selection", lua.create_sequence_from(files.selection.iter().map(String::as_str))?)?;
+	t.set("tab", files.tab)?;
+	Ok(t)
 }
 
 /// Runs the plugins' overrides of built-in command `id` (top of

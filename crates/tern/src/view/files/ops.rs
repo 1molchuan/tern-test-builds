@@ -467,7 +467,7 @@ fn commit_open(app: &mut Tern) {
 }
 
 /// The normalized selection's paths and host.
-fn selection(app: &Tern) -> Option<(hosts::HostId, Vec<PathBuf>)> {
+pub(super) fn selection(app: &Tern) -> Option<(hosts::HostId, Vec<PathBuf>)> {
 	let root = app.session.files.root()?;
 	let rows = filetree::top_most(root);
 	let paths = if rows.is_empty() {

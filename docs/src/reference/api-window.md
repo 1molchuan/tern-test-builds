@@ -92,11 +92,12 @@ have ordinary plugin API capabilities.
 ## Registration
 
 Every registering member (`tern.command`, `tern.bind`, `tern.override`,
-`tern.route.*`, `tern.chrome.*`, `tern.css`, `tern.on`, `tern.carly.export`,
-`tern.carly.context`) may be called while
+`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.css`, `tern.on`,
+`tern.carly.export`, `tern.carly.context`) may be called while
 the entry loads or later, from any handler. Registrations made during a call
 take effect when the call returns: the palette rows, the keymap's plugin
-layer and the formatters are read again, and new sheets are installed. A
+layer, the Files pane's buttons and the formatters are read again, and new
+sheets are installed. A
 reload drops them all with the VM and runs the entry again.
 
 Plugins are ordered by id. "Plugin order" below means that order, and within
@@ -534,6 +535,70 @@ tern.chrome.status(function(pane)
 	end
 	return { { text = string.format("%ds", (tern.now() - since) // 1000), icon = "clock" } }
 end)
+```
+
+## `tern.files.button`
+
+```lua
+tern.files.button: (def: FilesButtonDef) -> ()
+
+type FilesButtonDef = {
+	id: string,
+	title: string,
+	icon: string?,
+	run: (files: FilesInfo, cx: WindowCx) -> (),
+}
+
+type FilesInfo = {
+	root: string?,
+	host: string,
+	selection: { string },
+	tab: "files" | "changes" | "refs",
+}
+```
+
+Adds a button to the Files pane's header, before More
+([Chrome and Styling](../guides/chrome.md#files-pane-buttons)).
+Every plugin's buttons show, in plugin order. Like the header's own tools,
+they fade in while the pointer is over the pane, and one shows while it has
+keyboard focus. Unlike those tools, they stay on the Changes and Refs tabs
+and in a narrow pane.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | ASCII letters, digits, `_` and `-` |
+| `title` | yes | Tooltip and accessible name |
+| `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
+| `run` | yes | Runs on click with the pane and a fresh `cx`, hook `files button <id>`, 50 ms |
+
+| `files` field | Meaning |
+| --- | --- |
+| `root` | The folder the pane shows, absolute on its host; `nil` when it shows none |
+| `host` | That folder's host name; `""` without a folder |
+| `selection` | Absolute paths of the selected rows, where a selected folder stands for its selected descendants; without a selection, the cursor row's path; may be empty |
+| `tab` | The tab the pane shows |
+
+Raises ``tern.files.button: bad id `<id>` (letters, digits, `_` and `-`)``,
+and a conversion error when `title` is not a string or `run` is not a
+function. Registering an `id` again replaces that button in place. A
+handler error is toasted like any other hook's.
+
+Buttons render as `<button class="icon-btn ft-hb ft-rv ft-plugin"
+data-plugin="<plugin>" data-id="<id>">` inside `.ft-plugins` in the header's
+`.ft-tools`, so `tern.css` can style one.
+
+```lua
+tern.files.button({
+	id = "butler",
+	title = "Open in Butler",
+	icon = "sparkle",
+	run = function(files, cx)
+		local target = files.selection[1] or files.root
+		if target then
+			cx:open(target, "beside")
+		end
+	end,
+})
 ```
 
 ## `tern.css`

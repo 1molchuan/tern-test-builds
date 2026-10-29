@@ -63,7 +63,7 @@ use stencil_kit::{
 	motion::{OUT, flip, timing},
 };
 use stencil_ui::{
-	Event, Items, NodeId, PointerButton, ScrollBlock, TimerId,
+	Event, EventKind, Items, NodeId, PointerButton, ScrollBlock, TimerId,
 	anim::{AnimId, Fill},
 	css::{Length, Property as P},
 	ui,
@@ -160,6 +160,10 @@ pub struct TreeView {
 	meta:         NodeId,
 	/// The pin button.
 	pin:          NodeId,
+	/// The plugins' header buttons' host (`.ft-plugins`, before More).
+	plugins:      NodeId,
+	/// The plugins' header buttons as last drawn.
+	plugin_btns:  Vec<crate::plugins::FilesButton>,
 	/// The filter row.
 	filter:       NodeId,
 	/// Its input.
@@ -372,6 +376,7 @@ fn mount(app: &mut Tern) {
 						on:click={|app: &mut Tern, _| ops::new_entry(app, false)}><i:file-plus/></button>
 					<button class="icon-btn ft-hb ft-rv ft-opt" title="Collapse all  ⌘←" aria-label="Collapse all"
 						on:click={|app: &mut Tern, _| collapse_all(app)}><i:folder-minus/></button>
+					<span ref=plugins class="ft-plugins"/>
 					<button class="icon-btn ft-hb ft-rv" title="More" aria-label="More"
 						on:click={|app: &mut Tern, ev| menu::more(app, ev.x, ev.y)}><i:more/></button>
 					<button class="icon-btn ft-hb ft-hide" title={toggle_title(true)} aria-label="Hide Files"
@@ -429,6 +434,7 @@ fn mount(app: &mut Tern) {
 	t.git = place::GitPart::mount(&mut app.ui, r.git);
 	t.meta = r.meta;
 	t.pin = r.pin;
+	t.plugins = r.plugins;
 	t.filter = r.filter;
 	t.input = r.input;
 	t.count = r.count;
@@ -608,6 +614,7 @@ pub fn sync(app: &mut Tern) {
 	auto_reveal(app);
 	remember_scroll(app);
 	sync_head(app);
+	sync_plugin_buttons(app);
 	sync_tabs(app);
 	sync_filter(app);
 	// A pending scroll (a filter's best match, a reveal) goes first, over
@@ -913,6 +920,60 @@ fn sync_head(app: &mut Tern) {
 	ui.set_attr(pin, "title", pin_title);
 	ui.toggle_class(root, "offline", key.offline);
 	app.tree.head = Some(key);
+}
+
+/// Rebuilds the plugins' header buttons (`tern.files.button`) when they
+/// changed: `.ft-plugin` buttons before More, shown with the other tools,
+/// a click running the plugin's handler with the pane ([`plugin_input`]).
+/// `--ft-pb` on the header counts them, for the name's fade.
+fn sync_plugin_buttons(app: &mut Tern) {
+	if app.tree.plugin_btns.as_slice() == app.plugins.files_buttons() {
+		return;
+	}
+	let buttons = app.plugins.files_buttons().to_vec();
+	let (host, header) = (app.tree.plugins, app.tree.header);
+	let ui = &mut app.ui;
+	ui.clear_children(host);
+	for b in &buttons {
+		let icon = stencil_surface::icons::named(&b.icon).unwrap_or(stencil_icons::Icon::Puzzle);
+		let button = ui!(ui, host =>
+			<button class="icon-btn ft-hb ft-rv ft-plugin" data-plugin={b.plugin.clone()}
+				data-id={b.id.clone()} title={b.title.clone()}
+				aria-label={b.title.clone()}>{icon}</button>
+		)
+		.root;
+		let (plugin, id) = (b.plugin.clone(), b.id.clone());
+		ui.on(button, EventKind::Click, move |app: &mut Tern, _| {
+			let files = plugin_input(app);
+			crate::plugins::files_button(app, &plugin, &id, &files);
+		});
+	}
+	ui.toggle_class(host, "on", !buttons.is_empty());
+	ui.style(header).var("--ft-pb", buttons.len());
+	app.tree.plugin_btns = buttons;
+}
+
+/// The pane as a plugin's header button sees it: the folder shown and its
+/// host, the selection (else the cursor row) and the tab.
+fn plugin_input(app: &Tern) -> crate::plugins::FilesInput {
+	let root = app.session.files.root();
+	crate::plugins::FilesInput {
+		root:      root.map(|r| r.key.path.to_string_lossy().into_owned()),
+		host:      root
+			.and_then(|r| app.session.host(r.key.host))
+			.map_or_default(|h| h.name.clone()),
+		selection: ops::selection(app).map_or_default(|(_, paths)| {
+			paths
+				.iter()
+				.map(|p| p.to_string_lossy().into_owned())
+				.collect()
+		}),
+		tab:       match tab(app) {
+			FilesTab::Files => "files",
+			FilesTab::Changes => "changes",
+			FilesTab::Refs => "refs",
+		},
+	}
 }
 
 /// The filter row: shown while typed in or focused; the count on its

@@ -16,7 +16,7 @@ cross it.
 | Runs in | The session daemon, or a window that runs its panes without one | Every Tern window on the machine |
 | Thread | One worker thread per plugin | The window's UI thread |
 | VMs | One per plugin per host | One per plugin per window |
-| Owns | Block types, command lenses, pane hooks, the `spawn` filter, `tern.pane` | Commands, key binds, overrides, routes, chrome formatters, `tern.css`, window events, `cx.layout` |
+| Owns | Block types, command lenses, pane hooks, the `spawn` filter, `tern.pane` | Commands, key binds, overrides, routes, chrome formatters, Files pane buttons, `tern.css`, window events, `cx.layout` |
 | Budget per call | 2 s | 4 ms for chrome formatters and `available`, 50 ms for everything else |
 
 A manifest names at least one entry; a plugin with only one half is

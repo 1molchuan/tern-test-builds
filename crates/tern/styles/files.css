@@ -96,7 +96,8 @@
 /* the tools overlay the header's right end (.ft-tools): at rest the name keeps all but the Hide button's room (and a
    pressed pin's, .pinned); on hover the rest fade in over the name's tail with opacity alone, so nothing reflows.
    The name's tail fades out under them with a mask (a painted fade would show as a patch on glass): --ft-tl is how
-   far before the title's end the tools start (their 18px lead-in, then the first button) */
+   far before the title's end the tools start (their 18px lead-in, then the first button); each plugin button
+   (--ft-pb counts them, .ft-plugins) adds its 26px and a 7px gap */
 .ft-head {
 	position: relative;
 	height: 40px;
@@ -107,13 +108,13 @@
 	padding: 0 39px 0 12px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 	min-width: 0;
-	--ft-tl: 143px;
+	--ft-tl: calc(143px + var(--ft-pb, 0) * 33px);
 	&.pinned {
 		padding-right: 72px;
-		--ft-tl: 110px;
+		--ft-tl: calc(110px + var(--ft-pb, 0) * 33px);
 	}
 	.ft.narrow & {
-		--ft-tl: 44px;
+		--ft-tl: calc(44px + var(--ft-pb, 0) * 33px);
 	}
 }
 .ft-gl {
@@ -224,6 +225,17 @@
 .ft-hide {
 	order: 2;
 }
+/* the plugins' buttons (tern.files.button), before More; they stay on every tab and in a narrow pane (More doesn't
+   hold them) */
+.ft-plugins {
+	display: none;
+	flex: none;
+	align-items: center;
+	gap: 7px;
+	&.on {
+		display: flex;
+	}
+}
 /* a narrow pane (.narrow, set with --ft-w) keeps only More and Hide (and a pressed pin); More holds the rest */
 .ft {
 	&.narrow .ft-opt {
@@ -315,8 +327,8 @@
 	}
 	&.t-changes .ft-filter,
 	&.t-refs .ft-filter,
-	&.t-changes .ft-rv,
-	&.t-refs .ft-rv {
+	&.t-changes .ft-rv:not(.ft-plugin),
+	&.t-refs .ft-rv:not(.ft-plugin) {
 		display: none;
 	}
 }

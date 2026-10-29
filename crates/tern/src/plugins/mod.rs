@@ -130,8 +130,8 @@ pub fn lens_seed(
 pub(crate) use window::carly::install_tasks as install_carly_tasks;
 #[cfg(not(target_arch = "wasm32"))]
 pub use window::{
-	Window, load, override_command, palette_commands, poll, reload, reload_one, route_link,
-	route_open, run_action, set_wake, window_start,
+	Window, files_button, load, override_command, palette_commands, poll, reload, reload_one,
+	route_link, route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -574,6 +574,34 @@ pub struct Segment {
 	pub command: Option<String>,
 }
 
+/// A button a plugin added to the Files pane's header
+/// (`tern.files.button`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilesButton {
+	/// The plugin's id (`data-plugin` on the button).
+	pub plugin: String,
+	/// Its id within the plugin (`data-id`).
+	pub id:     String,
+	/// Its tooltip and accessible name.
+	pub title:  String,
+	/// Its icon's name (`stencil_surface::icons::named`).
+	pub icon:   String,
+}
+
+/// The Files pane as a header button's handler sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilesInput {
+	/// The folder it shows, absolute on its host (none: no folder).
+	pub root:      Option<String>,
+	/// That folder's host (its name; empty without a folder).
+	pub host:      String,
+	/// The selected rows' paths (folders stand for their selected
+	/// descendants), else the cursor row's; may be empty.
+	pub selection: Vec<String>,
+	/// The tab shown: `files`, `changes` or `refs`.
+	pub tab:       &'static str,
+}
+
 /// Which chrome formatters the plugins registered, so the chrome builds
 /// their inputs only when one will read them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -850,6 +878,11 @@ impl Window {
 	pub const fn status(&self, _: &PaneInput) -> Vec<Segment> {
 		Vec::new()
 	}
+
+	/// The Files pane's plugin buttons: none.
+	pub const fn files_buttons(&self) -> &[FilesButton] {
+		&[]
+	}
 }
 
 /// Loads nothing: the web client runs no Lua.
@@ -867,6 +900,12 @@ pub const fn reload_one(_: &mut Tern, _: &str) {}
 /// No plugin action runs here.
 #[cfg(target_arch = "wasm32")]
 pub const fn run_action(_: &mut Tern, _: &str) -> bool {
+	false
+}
+
+/// No Files pane button runs here.
+#[cfg(target_arch = "wasm32")]
+pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> bool {
 	false
 }
 

@@ -106,6 +106,7 @@ plugin) or from a handler.
 | `tern.bind: the action is a name or a function` | The second argument is neither |
 | ``tern.override: unknown command `<id>` `` | Not a built-in command id ([Built-in Actions](actions.md#commands)) |
 | ``tern.css: bad name `<name>` (letters, digits, `_` and `-`; not `styles`)`` | |
+| ``tern.files.button: bad id `<id>` (letters, digits, `_` and `-`)`` | |
 | ``attempt to index nil with 'define'``, `attempt to call a nil value` | A member of the other context: `tern.block.define` in `window.luau`, `tern.command` in `host.luau` ([Contexts](api.md#contexts)) |
 
 `tern.bind` checks nothing else at the call. When the keymap is rebuilt, a

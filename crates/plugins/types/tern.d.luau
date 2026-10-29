@@ -997,6 +997,31 @@ export type StatusSegment = {
 	command: string?,
 }
 
+--- Window only: the Files pane as a `tern.files.button` handler sees it.
+export type FilesInfo = {
+	--- The folder the pane shows, absolute on its host; nil when it shows none.
+	root: string?,
+	--- That folder's host name (`""` without a folder).
+	host: string,
+	--- Absolute paths of the selected rows (a selected folder stands for its selected descendants), else the
+	--- cursor row's; may be empty.
+	selection: { string },
+	--- The tab the pane shows.
+	tab: "files" | "changes" | "refs",
+}
+
+--- Window only: a Files pane header button for `tern.files.button`.
+export type FilesButtonDef = {
+	--- Id within the plugin (`data-id` on the button).
+	id: string,
+	--- Tooltip and accessible name.
+	title: string,
+	--- Named icon (default and unknown: `puzzle`).
+	icon: string?,
+	--- Runs on click.
+	run: (files: FilesInfo, cx: WindowCx) -> (),
+}
+
 --- Window only: a palette command for `tern.command`.
 export type CommandDef = {
 	--- Id; the action name is `plugin.<plugin>.<id>`.
@@ -2098,6 +2123,14 @@ declare tern: {
 		--- the next frame, so answers that depend on more than their input (a clock, a file, a process result) show.
 		--- Call it from a timer, event or command, not from a formatter (that raises an error).
 		refresh: () -> (),
+	},
+
+	--- Window only: the Files pane.
+	files: {
+		--- Window only: adds a button to the Files pane's header, before More (`.ft-plugin[data-plugin][data-id]`);
+		--- a click runs `run` with the pane's folder and selection (hook `files button <id>`, 50 ms). Registering an
+		--- `id` again replaces that button in place. Raises ``tern.files.button: bad id `<id>` ``.
+		button: (def: FilesButtonDef) -> (),
 	},
 
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.
