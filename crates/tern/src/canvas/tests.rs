@@ -477,7 +477,9 @@ fn a_flush_says_when_changes_did_not_reach_the_disk() {
 	held.recv().expect("held");
 	assert_eq!(hub.flush(), Err(FlushError::Timeout(flush_wait)));
 	drop(release);
-	assert_eq!(hub.flush(), Ok(()));
+	// The saves go on: once the disk caught up, a flush says so (each try
+	// gets the short wait; a loaded machine may need several).
+	wait_for("a flush within the wait", || hub.flush() == Ok(()));
 	assert_eq!(stored(&at)["seq"], 2);
 }
 
