@@ -33,12 +33,12 @@
 	--ok: light-dark(#2fae74, #3ecf8e);
 	--warn: light-dark(#d98a0b, #f5a524);
 	--bad: light-dark(#e5484d, #ff6166);
-	/* attention pills (`.badge.rv-count`) */
-	--attention: light-dark(#e8552d, #ff7040);
+	--ink-pen: light-dark(#e8552d, #ff7040);
 	/* Filled controls carrying white ink use a separate, contrast-safe tone. */
 	--ok-fill: light-dark(#167a4d, #137348);
 	--bad-fill: light-dark(#bf3038, #b52c35);
 	--live-fill: light-dark(#7540bd, #6d37b5);
+	--ink-pen-fill: light-dark(#b43f1e, #a9391b);
 	--r-chip: 6px;
 	--r-ctl: 8px;
 	--r-card: 12px;
@@ -112,6 +112,19 @@
 	--modal-filter: none;
 	/* depth in the dark comes from lighter surfaces and hairlines: no colored glow behind the canvas */
 	--cv-glow: none;
+}
+/* without a pinned data-theme the page follows the system appearance: each
+   [data-theme='dark'] rule has a :root:where(:not([data-theme])) twin under
+   prefers-color-scheme (same specificity, right after it) */
+@media (prefers-color-scheme: dark) {
+	:root:where(:not([data-theme])) {
+		color-scheme: dark;
+		--sheet-rim: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09));
+		--sheet-in: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+		--sheet-drop: 0 1px 2px rgba(0, 0, 0, 0.5), 0 16px 40px -18px rgba(0, 0, 0, 0.7);
+		--modal-filter: none;
+		--cv-glow: none;
+	}
 }
 /* glass: windows opened over vibrancy (`WindowOptions::material`) add
    html.glass so the page tints the blurred desktop; each app sets how much
