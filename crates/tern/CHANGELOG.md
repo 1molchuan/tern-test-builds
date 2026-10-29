@@ -93,6 +93,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Palette groups 'Recent' and 'Open' are prioritized over other groups in search results
 - **Long output stays whole**: a command's output folds only past 100,000 lines instead of two screens, so a long log or listing reads straight through; set the length, or Never, in Settings › Terminal › Fold output longer than (it replaces the Fold long output switch: if you had turned that off, choose Never again)
 - Updated unreachable host error message to single-line format
 - **New built-in monospace font**: Ioskeley Mono Term, an open-source font in the spirit of Berkeley Mono, draws code, editors, labels and the terminal where SF Mono isn't installed, with icons from Nerd Fonts 3.5.1; a Font or Code font setting naming Berkeley Mono needs it installed
@@ -172,6 +173,7 @@ versions (`src/changelog.rs`).
 - Scrolling long output and tall blocks takes far less GPU time, so it stays smooth on integrated graphics at high resolutions
 - `tern remote setup` run over SSH while the keychain is locked says to run it in a Tern pane or on the machine itself, instead of that the device's key is unavailable
 - Programs built on the Tern SDKs no longer get an unknown id error when they focus a field that was removed while Tern was catching up
+- The palette no longer lists a pane whose title only has your search's letters scattered through it, and a command that matches better, such as Change theme… for “theme”, goes ahead of the panes
 
 #### omp & agent chats
 

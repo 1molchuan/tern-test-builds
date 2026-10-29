@@ -28,7 +28,7 @@ use stencil_git::{
 	repo::{OpenMode, RepoSession, RowAction, Selection, Travel},
 	repos::Place,
 };
-use stencil_kit::fuzzy::fuzzy;
+use stencil_kit::fuzzy::{fuzzy, long_match};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Shortcut, ui};
 
@@ -50,11 +50,6 @@ const COMMIT_SCAN: usize = 20_000;
 const SCOPED_CAP: usize = 300;
 /// Score of a commit whose id starts with the typed hex prefix.
 const SHA_SCORE: f64 = 60.0;
-/// Least fuzzy score per query char a commit subject or file path needs
-/// without containing the query: long texts hold most queries as a
-/// scattered subsequence, which is noise (`fetch` in `feat: bound cached
-/// …`); word-start runs (`mrs` → `src/main.rs`) stay.
-const TIGHT: f64 = 4.5;
 
 /// A palette section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,41 +498,20 @@ pub fn search(ctx: &Context<'_>, scope: Scope, query: &str) -> Vec<Section> {
 		.collect()
 }
 
-/// `c` lowercased to one char (indices stay aligned with the text).
-fn lower(c: char) -> char {
-	c.to_lowercase().next().unwrap_or(c)
+/// [`long_match`] of `query` in a commit subject or a path, a little under
+/// a short label with the same hits so commands stay first.
+fn long_hit(query: &str, text: &str) -> Option<(f64, Vec<usize>)> {
+	long_match(query, text).map(|m| (m.score - 0.5, m.hits))
 }
 
-/// Matches `query` against a long text (a commit subject, a path): a
-/// case-insensitive substring scores like a fuzzy run of consecutive hits
-/// (a little under a short label with the same run, so commands stay
-/// first; higher at a word start, earlier better); otherwise only a tight
-/// fuzzy match counts.
-fn long_match(query: &str, text: &str) -> Option<(f64, Vec<usize>)> {
-	let q: Vec<char> = query.chars().map(lower).collect();
-	if q.is_empty() {
-		return Some((0.0, Vec::new()));
-	}
-	let t: Vec<char> = text.chars().map(lower).collect();
-	if let Some(at) = t.windows(q.len()).position(|w| w == q.as_slice()) {
-		let start = at == 0 || !t[at - 1].is_alphanumeric();
-		let score = 6.0 * q.len() as f64 - if start { 1.5 } else { 5.5 } - at as f64 * 0.01;
-		return Some((score, (at..at + q.len()).collect()));
-	}
-	let chars = q.iter().filter(|c| !c.is_whitespace()).count() as f64;
-	fuzzy(query, text)
-		.filter(|m| m.score >= TIGHT * chars)
-		.map(|m| (m.score, m.hits))
-}
-
-/// [`rank`] for items with long labels: [`long_match`] on the label, else
+/// [`rank`] for items with long labels: [`long_hit`] on the label, else
 /// the sub line.
 fn rank_long(items: Vec<Item>, query: &str) -> Vec<Hit> {
 	let mut hits: Vec<Hit> = items
 		.into_iter()
 		.filter_map(|item| {
-			let (score, marks) = long_match(query, &item.label).or_else(|| {
-				let (score, _) = long_match(query, item.sub.as_deref()?)?;
+			let (score, marks) = long_hit(query, &item.label).or_else(|| {
+				let (score, _) = long_hit(query, item.sub.as_deref()?)?;
 				Some((score - 3.0, Vec::new()))
 			})?;
 			Some(Hit { item, score, marks })
@@ -1126,9 +1100,9 @@ fn commits(ctx: &Context<'_>, query: &str) -> Vec<Hit> {
 	for (i, c) in scan.enumerate() {
 		if hex && c.id.starts_with(&prefix) {
 			found.push((SHA_SCORE, i, Vec::new()));
-		} else if let Some((score, marks)) = long_match(query, &c.subject) {
+		} else if let Some((score, marks)) = long_hit(query, &c.subject) {
 			found.push((score, i, marks));
-		} else if let Some((score, _)) = long_match(query, &c.author) {
+		} else if let Some((score, _)) = long_hit(query, &c.author) {
 			found.push((score - 3.0, i, Vec::new()));
 		}
 	}

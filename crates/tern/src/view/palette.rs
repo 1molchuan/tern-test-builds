@@ -54,7 +54,11 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_kit::{Kbd, Kbds, browser::address, fuzzy::fuzzy};
+use stencil_kit::{
+	Kbd, Kbds,
+	browser::address,
+	fuzzy::{fuzzy, long_match},
+};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, Key, NodeId, ScrollBlock, Shortcut, Tag, Ui, ui};
 
@@ -1081,6 +1085,12 @@ fn render(app: &mut Tern) {
 					.map_or_default(|h| (h.score, h.marks.clone()));
 				return Some((item, marks, score, i));
 			}
+			// Pane titles run long (an agent's task, a command line): a
+			// scattered subsequence of one is noise.
+			if let Action::Pane(_) = item.action {
+				let m = long_match(&query, &item.label)?;
+				return Some((item, m.hits, m.score, i));
+			}
 			if let Some(m) = fuzzy(&query, &item.label) {
 				return Some((item, m.hits, m.score, i));
 			}
@@ -1096,9 +1106,15 @@ fn render(app: &mut Tern) {
 			Some((item, Vec::new(), score, i))
 		})
 		.collect();
+	// Recent files and the rows standing for the query itself lead; the
+	// rest go best group first, these breaking ties (and ordering them
+	// without a query).
+	let pinned = |g: &str| match g {
+		"Recent" => 0,
+		"Open" => 1,
+		_ => 2,
+	};
 	let group_rank = |g: &str| match g {
-		"Recent" => -2,
-		"Open" => -1,
 		"Panes" => 0,
 		"Sessions" => 1,
 		"Create" => 2,
@@ -1129,9 +1145,10 @@ fn render(app: &mut Tern) {
 			.map_or_default(|(_, s)| *s)
 	};
 	hits.sort_by(|a, b| {
-		group_rank(&a.0.group)
-			.cmp(&group_rank(&b.0.group))
+		pinned(&a.0.group)
+			.cmp(&pinned(&b.0.group))
 			.then(best_of(&b.0.group).total_cmp(&best_of(&a.0.group)))
+			.then(group_rank(&a.0.group).cmp(&group_rank(&b.0.group)))
 			.then(group_order(&a.0.group).cmp(&group_order(&b.0.group)))
 			.then(b.2.total_cmp(&a.2))
 			.then(a.3.cmp(&b.3))
@@ -1720,6 +1737,27 @@ mod tests {
 				app.palette.actions
 			);
 		}
+	}
+
+	/// A pane title lists the pane when it holds the query, not a scattered
+	/// subsequence of it, and the pane goes ahead of a command only by
+	/// matching as well.
+	#[test]
+	fn panes_list_and_rank_by_how_well_their_titles_match() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let id = app.session.focus_id().expect("a pane");
+		let order = |app: &mut Tern, title: &str| {
+			app.session.pane_mut(id).expect("the pane").title = title.to_owned();
+			super::set_query(app, "theme");
+			let at = |action| app.palette.actions.iter().position(|a| *a == action);
+			(at(Action::Pane(id)), at(Action::Run(Command::Theme)).expect("Change theme…"))
+		};
+		super::open(&mut app);
+		let (pane, theme) = order(&mut app, "CACHE: Secure natives cache with minimal changes");
+		assert_eq!((pane, theme), (None, 0));
+		let (pane, theme) = order(&mut app, "Retheme the docs");
+		assert!(pane.is_some_and(|p| p > theme), "inside a word: {pane:?} {theme}");
+		assert_eq!(order(&mut app, "theme picker"), (Some(0), 1));
 	}
 
 	/// ⌫ in the empty query of the palette ⇧⌘P opened stays in Commands:
