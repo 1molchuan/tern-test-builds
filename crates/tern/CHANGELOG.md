@@ -23,6 +23,7 @@ versions (`src/changelog.rs`).
 - The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Files dropped on the New tab button (+) open each in a tab of its own
+- Settings › Terminal › Scrolling › Scrollbar: Automatic, Always or Never; Always keeps the draggable scrollbar in view whenever there's scrollback
 - Tabs show a × to close them while the pointer is on them, and on the active tab, in the tab bar and the vertical tab list
 - h/j/k/l move the selection in Mission Control and the tab peek, like the arrow keys
 - Select several tabs to close them together: Shift-click picks every tab from the active one to the one clicked, ⌘-click (Ctrl-click on PCs) adds or removes one, and Close tab (its shortcut, the tab menu, a tab's ×) closes them all

@@ -487,10 +487,14 @@
 		visibility: visible;
 	}
 	&.on,
+	&.always,
 	&:hover,
 	&.drag {
 		opacity: 1;
 		transition: opacity 0.12s var(--ease);
+	}
+	&.never {
+		display: none;
 	}
 	&:hover::before,
 	&.drag::before {

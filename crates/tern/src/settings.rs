@@ -23,6 +23,7 @@ use stencil_platform::user::Env;
 use stencil_surface::{Chat, view::TAB_WIDTH};
 use stencil_term::{ClipboardPolicy, PromptConfig, PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{CellAdjust, FONT_RANGE, Keyboard, OptionAsAlt, Pointer};
+use stencil_termview::Scrollbar as GridScrollbar;
 use stencil_window::{RenderOptions, grammar::Grammar};
 
 /// The settings file name inside [`config_dir`].
@@ -911,6 +912,30 @@ impl PointerShape {
 	}
 }
 
+/// When terminals show their overlay scrollbar ([`Settings::scrollbar`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scrollbar {
+	/// While scrolling or when the pointer nears the right edge, then fades.
+	#[default]
+	Auto,
+	/// Whenever there is scrollback to scroll.
+	Always,
+	/// Never.
+	Never,
+}
+
+impl Scrollbar {
+	/// The grid's scrollbar.
+	pub const fn scrollbar(self) -> GridScrollbar {
+		match self {
+			Self::Auto => GridScrollbar::Auto,
+			Self::Always => GridScrollbar::Always,
+			Self::Never => GridScrollbar::Never,
+		}
+	}
+}
+
 /// Whether programs in panes may use a capability, kitty's `yes`/`ask`/`no`
 /// option values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1063,6 +1088,8 @@ pub struct Settings {
 	pub cursor:                  CursorSettings,
 	/// The mouse pointer over terminals: the I-beam or the arrow.
 	pub pointer_shape:           PointerShape,
+	/// When terminals show their scrollbar: while scrolling, always or never.
+	pub scrollbar:               Scrollbar,
 	/// Whether motion is reduced: following the system, always, or never.
 	pub reduce_motion:           ReduceMotion,
 	/// Which click opens a link.
@@ -1571,6 +1598,7 @@ impl Default for Settings {
 			scroll_speed: 100,
 			cursor: CursorSettings::default(),
 			pointer_shape: PointerShape::default(),
+			scrollbar: Scrollbar::default(),
 			reduce_motion: ReduceMotion::System,
 			link_click: LinkClick::default(),
 			link_target: LinkTarget::default(),
@@ -2350,6 +2378,7 @@ mod tests {
 			agent_placement: AgentPlacement::ReplaceIfAlone,
 			reduce_motion: ReduceMotion::On,
 			pointer_shape: PointerShape::Arrow,
+			scrollbar: Scrollbar::Always,
 			..Settings::default()
 		};
 		let changes = settings.changes().expect("json");
@@ -2364,6 +2393,7 @@ mod tests {
 		assert!(saved.contains(r#""agent_placement": "replace_if_alone""#), "{saved}");
 		assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
 		assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
+		assert!(saved.contains(r#""scrollbar": "always""#), "{saved}");
 		assert_eq!(settings.prompt(), None);
 		assert_eq!(settings.render_options().msaa, 4);
 		std::fs::write(

@@ -1616,6 +1616,7 @@ pub fn sync(app: &mut Tern) {
 		cursor: settings.cursor.style(settings.cursor.terminals),
 		composer: settings.cursor.style(settings.cursor.composer),
 		pointer: settings.pointer_shape.pointer(),
+		scrollbar: settings.scrollbar.scrollbar(),
 		..profile::GRID
 	};
 	let studio = super::shell::layout(app) == Some(crate::settings::Layout::Studio);

@@ -507,6 +507,20 @@ pub fn terminal(app: &mut Tern) {
 		|s| s.overscroll,
 		|s, v| s.overscroll = v,
 	);
+	segmented(
+		app,
+		sec,
+		"Scrollbar",
+		"When terminals show their draggable scrollbar. Automatic shows it while scrolling or when \
+		 the pointer nears the right edge.",
+		&[
+			(settings::Scrollbar::Auto, "Automatic"),
+			(settings::Scrollbar::Always, "Always"),
+			(settings::Scrollbar::Never, "Never"),
+		],
+		|s| s.scrollbar,
+		|s, v| s.scrollbar = v,
+	);
 	// Only macOS and Linux trackpads report three fingers moving.
 	if cfg!(any(target_os = "macos", target_os = "linux")) {
 		switch(

@@ -458,6 +458,20 @@ pub struct Options {
 	/// The mouse pointer over the cells; a link a click opens shows the
 	/// hand either way.
 	pub pointer:        Pointer,
+	/// When the overlay scrollbar shows ([`Scrollbar`]).
+	pub scrollbar:      Scrollbar,
+}
+
+/// When a grid's overlay scrollbar shows ([`Options::scrollbar`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scrollbar {
+	/// While scrolling or when the pointer nears the right edge, then fades.
+	#[default]
+	Auto,
+	/// Whenever there is scrollback to scroll (`.tv-bar.always`).
+	Always,
+	/// Never; the wheel, keys and Find still scroll (`.tv-bar.never`).
+	Never,
 }
 
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
@@ -486,6 +500,7 @@ impl Default for Options {
 			cursor:         CursorStyle::PLAIN,
 			composer:       CursorStyle::PLAIN,
 			pointer:        Pointer::Text,
+			scrollbar:      Scrollbar::Auto,
 		}
 	}
 }
@@ -1242,6 +1257,8 @@ impl Grid {
 		ui.set_ime(self.input, options.ime);
 		ui.toggle_class(self.root, "smooth-blink", options.cursor.smooth_blink);
 		ui.toggle_class(self.root, "arrow", options.pointer == Pointer::Arrow);
+		ui.toggle_class(self.bar, "always", options.scrollbar == Scrollbar::Always);
+		ui.toggle_class(self.bar, "never", options.scrollbar == Scrollbar::Never);
 		let (old, new) = (self.options.cursor, options.cursor);
 		self.restyled |= (old.shape, old.programs, old.blink) != (new.shape, new.programs, new.blink);
 		self.options = options;
