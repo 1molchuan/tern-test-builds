@@ -18,6 +18,11 @@ name: Tern
 # build's `web` file, which build.stencil.so serves to `tern web serve`'s
 # pages. Every job but `testflight` runs on Linux: macOS, Windows and
 # Android builds are cross-compiled, signed, notarized and packaged there.
+# x86_64 Linux jobs run on vmon runners (`vmon-small`: the base `ci` image;
+# `vmon-large/from=stencil-ci`: tools/ci/vmon/stencil_ci_template.py, which
+# bakes the toolchains, SDKs, Docker images and a pre-built checkout at the
+# workspace path, hence `clean: false`); linux-arm64 and testflight stay on
+# Blacksmith, which has the arm64 and macOS hosts vmon lacks.
 # The binaries ship stripped; each target's debug symbols (.dSYM, .debug,
 # .pdb, the unstripped libtern.so) are a -symbols archive beside its
 # packages, kept as a run artifact and, when publishing, on build.stencil.so
@@ -43,12 +48,12 @@ defaults:
 
 jobs:
    version:
-      runs-on: blacksmith-2vcpu-ubuntu-2404
+      runs-on: vmon-small
       outputs:
          version: ${{ steps.version.outputs.version }}
          publish: ${{ steps.version.outputs.publish }}
       steps:
-         - uses: useblacksmith/checkout@v1
+         - uses: actions/checkout@v4
          # A release tag names the version and publishes; any other ref
          # builds the workspace version for testing.
          - id: version
@@ -69,9 +74,11 @@ jobs:
    web:
       name: Build the web client
       needs: version
-      runs-on: blacksmith-8vcpu-ubuntu-2404
+      runs-on: vmon-large/from=stencil-ci
       steps:
-         - uses: useblacksmith/checkout@v1
+         - uses: actions/checkout@v4
+           with:
+              clean: false
 
          - name: Fetch LFS assets
            run: git lfs pull --include "assets/**,crates/**"
@@ -86,6 +93,7 @@ jobs:
          - name: Install wasm-pack
            run: |
               version=v0.15.0
+              [[ $(wasm-pack --version 2>/dev/null) == "wasm-pack ${version#v}" ]] && exit 0
               archive=wasm-pack-$version-x86_64-unknown-linux-musl
               curl -fsSL --retry 3 -o "$RUNNER_TEMP/wasm-pack.tar.gz" \
                  "https://github.com/rustwasm/wasm-pack/releases/download/$version/$archive.tar.gz"
@@ -96,10 +104,12 @@ jobs:
          # wasm-pack's own wasm-opt is binaryen version_117, a static musl
          # build whose allocator stalls its threads: -O3 on this wasm took 21
          # minutes. version_123 and later link mimalloc instead
-         # (WebAssembly/binaryen#5561).
+         # (WebAssembly/binaryen#5561). Both come with stencil-ci at these
+         # pins.
          - name: Install binaryen
            run: |
               version=version_133
+              [[ $(wasm-opt --version 2>/dev/null) == *"($version)"* ]] && exit 0
               curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
                  "https://github.com/WebAssembly/binaryen/releases/download/$version/binaryen-$version-x86_64-linux.tar.gz"
               echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c -
@@ -156,22 +166,30 @@ jobs:
          matrix:
             include:
                # Cross-compiled (package-tern.sh), either arch from either:
-               # on x64, whose Blacksmith runners outpace its ARM ones.
-               - { target: macos-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: macos-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: windows-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: windows-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: linux-musl-x86_64, os: blacksmith-8vcpu-ubuntu-2404 }
-               - { target: linux-musl-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
+               # on x64, the only arch vmon runs.
+               - { target: macos-arm64, os: vmon-large/from=stencil-ci }
+               - { target: macos-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: windows-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: windows-arm64, os: vmon-large/from=stencil-ci }
+               - { target: linux-musl-x86_64, os: vmon-large/from=stencil-ci }
+               - { target: linux-musl-arm64, os: vmon-large/from=stencil-ci }
                # Built in an almalinux:8 container of the runner's arch: its
-               # glibc 2.28 keeps the binaries running on older distros.
-               - { target: linux-x86_64, os: blacksmith-8vcpu-ubuntu-2204 }
+               # glibc 2.28 keeps the binaries running on older distros. An
+               # arm64 one needs an arm64 host, which only Blacksmith has.
+               - { target: linux-x86_64, os: vmon-large/from=stencil-ci }
                - { target: linux-arm64, os: blacksmith-8vcpu-ubuntu-2204-arm }
                # The NDK's Linux toolchain is x86_64 only.
-               - { target: android-arm64, os: blacksmith-8vcpu-ubuntu-2404 }
+               - { target: android-arm64, os: vmon-large/from=stencil-ci }
       runs-on: ${{ matrix.os }}
       steps:
          - uses: useblacksmith/checkout@v1
+           if: startsWith(matrix.os, 'blacksmith-')
+
+         # Over stencil-ci's pre-built checkout, keeping its target/.
+         - uses: actions/checkout@v4
+           if: ${{ !startsWith(matrix.os, 'blacksmith-') }}
+           with:
+              clean: false
 
          # Blacksmith's Ubuntu 22.04 ARM image ships without git-lfs.
          - name: Install git-lfs
@@ -184,33 +202,15 @@ jobs:
          - name: Fetch LFS assets
            run: git lfs pull --include "assets/**,crates/**"
 
-         # LLVM (clang, lld, ld64.lld, lld-link, llvm-rc, llvm-objcopy) for
-         # all (Android uses only zip and unzip of these: the NDK brings its
-         # own); the macOS disk image's tools. Windows legs put LLVM 20 first
-         # on PATH: the MSVC STL cargo-xwin fetches, which Luau (mlua-sys)
-         # compiles against, rejects the Clang 18 Ubuntu 24.04 ships as
-         # `clang`.
-         - name: Install the cross toolchains
-           if: ${{ !startsWith(matrix.target, 'linux-') || startsWith(matrix.target, 'linux-musl-') }}
-           run: |
-              sudo apt-get update
-              sudo apt-get install -y clang lld llvm zip unzip
-              case ${{ matrix.target }} in
-              macos-*) sudo apt-get install -y cmake zlib1g-dev libbz2-dev hfsprogs ;;
-              windows-*)
-                 sudo apt-get install -y clang-20 lld-20 llvm-20
-                 echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
-                 ;;
-              esac
-
-         # The JDK the Android SDK's tools run on (package-tern.sh installs
-         # the SDK itself).
-         - name: Install a JDK
-           if: startsWith(matrix.target, 'android-')
-           uses: actions/setup-java@v4
-           with:
-              distribution: temurin
-              java-version: 17
+         # stencil-ci carries the cross toolchains: LLVM (clang, lld,
+         # ld64.lld, lld-link, llvm-rc, llvm-objcopy), the macOS disk image's
+         # tools, LLVM 20, and the JDK 17 the Android SDK's tools run on
+         # (JAVA_HOME). Windows legs put LLVM 20 first on PATH: the MSVC STL
+         # cargo-xwin fetches, which Luau (mlua-sys) compiles against,
+         # rejects the Clang 18 Ubuntu 24.04 ships as `clang`.
+         - name: Put LLVM 20 first
+           if: startsWith(matrix.target, 'windows-')
+           run: echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
 
          # The pinned nightly, components and targets of rust-toolchain.toml
          # (glibc legs install it inside their container).
@@ -351,9 +351,9 @@ jobs:
    windows-installer:
       name: Windows installers
       needs: [version, build]
-      runs-on: blacksmith-2vcpu-ubuntu-2404
+      runs-on: vmon-small
       steps:
-         - uses: useblacksmith/checkout@v1
+         - uses: actions/checkout@v4
 
          # The installer's icon.
          - name: Fetch LFS assets
@@ -383,13 +383,13 @@ jobs:
       name: Publish to build.stencil.so
       if: needs.version.outputs.publish == 'true'
       needs: [version, build, windows-installer]
-      runs-on: blacksmith-2vcpu-ubuntu-2404
+      runs-on: vmon-small
       permissions:
          contents: read
          # The OIDC token build.stencil.so authenticates publishes with.
          id-token: write
       steps:
-         - uses: useblacksmith/checkout@v1
+         - uses: actions/checkout@v4
 
          # The packages and the web client's files; only Tern-<version>-*
          # are packages.

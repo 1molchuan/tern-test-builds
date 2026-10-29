@@ -52,13 +52,18 @@ defaults:
 
 jobs:
    publish:
-      runs-on: blacksmith-2vcpu-ubuntu-2404
+      # stencil-ci (tools/ci/vmon/stencil_ci_template.py) carries the pinned
+      # toolchain and a checkout with tern-sdk's tests pre-built; checked
+      # out over with `clean: false` to keep them.
+      runs-on: vmon-large/from=stencil-ci
       permissions:
          contents: read
          # Trusted Publishing to crates.io and PyPI.
          id-token: write
       steps:
-         - uses: useblacksmith/checkout@v1
+         - uses: actions/checkout@v4
+           with:
+              clean: false
 
          # Binary files under sdk/, should any arrive, go out as their bytes
          # rather than LFS pointers.

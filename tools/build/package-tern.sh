@@ -308,11 +308,19 @@ packages=(-p stencil-tern)
 case $target in
 macos-*)
 	# Xcode 16.4's SDK, what the macOS runners linked against before.
+	# A runner image may carry it unpacked as $TERN_MACOS_SDK (the vmon
+	# `stencil-ci` template, tools/ci/vmon/stencil_ci_template.py), taken
+	# only when it is this version.
 	sdk_version=15.5
-	fetch "https://github.com/joseluisq/macosx-sdks/releases/download/$sdk_version/MacOSX$sdk_version.sdk.tar.xz" \
-		"$stage/sdk.tar.xz" c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd
-	tar -xJf "$stage/sdk.tar.xz" -C "$stage"
-	rm "$stage/sdk.tar.xz"
+	sdk=$stage/MacOSX$sdk_version.sdk
+	if [[ ${TERN_MACOS_SDK:-} == */MacOSX$sdk_version.sdk && -d $TERN_MACOS_SDK ]]; then
+		sdk=$TERN_MACOS_SDK
+	else
+		fetch "https://github.com/joseluisq/macosx-sdks/releases/download/$sdk_version/MacOSX$sdk_version.sdk.tar.xz" \
+			"$stage/sdk.tar.xz" c15cf0f3f17d714d1aa5a642da8e118db53d79429eb015771ba816aa7c6c1cbd
+		tar -xJf "$stage/sdk.tar.xz" -C "$stage"
+		rm "$stage/sdk.tar.xz"
+	fi
 	# Clang drives LLVM's ld64.lld: the target names the platform and the
 	# linker version makes clang pass the `-platform_version` ld64.lld
 	# requires. The C compiler (ring) and the linker find the SDK through
@@ -326,7 +334,7 @@ macos-*)
 	env=${triple//-/_}
 	declare -x "CARGO_TARGET_${env^^}_LINKER=clang" "CC_$env=clang" "CXX_$env=clang++" "AR_$env=llvm-ar"
 	linker=(--target="$triple" -mlinker-version=907 --ld-path="$(command -v ld64.lld)")
-	cross=(env SDKROOT="$stage/MacOSX$sdk_version.sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
+	cross=(env SDKROOT="$sdk" RUSTFLAGS="${linker[*]/#/-Clink-arg=}"
 		TERN_NO_EXPORTS=1 CARGO_PROFILE_CI_SPLIT_DEBUGINFO=packed CARGO_PROFILE_CI_STRIP=symbols)
 	build=(cargo build)
 	;;
