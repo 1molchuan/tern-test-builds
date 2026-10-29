@@ -63,7 +63,9 @@
 //! while the app keeps others open, unless another window mirrors it),
 //! whose programs end. Quitting keeps every window's. Panes learn their
 //! key (`TERN_WINDOW_KEY`), as do the processes window plugins start, so
-//! scripts run in them work on their window; inspections name each
+//! scripts run in them work on their window (a script in a pane follows
+//! it to the key whose structure names it now,
+//! [`script::Script::connect_here_in`]); inspections name each
 //! client's key, and a script asking for a key no window shows and no
 //! structure holds hears which keys windows show
 //! ([`script::Script::check_window`]).

@@ -13,6 +13,7 @@ up a workspace or give an agent block a predictable command in a script.
 | `session rename <name>` | Renames the current session. |
 | `session close` | Requests closure of the current session and its tabs' programs. |
 | `session lock` | Toggles the current session's lock. |
+| `session end-on-success` | Makes the focused block end its session once its program exits with status 0, as `tern new … --end-on-success` starts one. |
 | `sessions [<query>]` | Opens the palette's Sessions scope with the query filled in. |
 
 Quote names and queries containing spaces. An omitted or blank new-session
@@ -20,12 +21,17 @@ name produces a unique random two-word name. New sessions start unlocked;
 their first tab uses the new-tab directory and the `new-blocks` setting.
 Explicit names need not be unique. Switching to an unknown name fails with
 `no session named …`; switching and renaming require a nonempty name.
-Unknown `session` subcommands fail. `session close` and `session lock` do
-not take arguments, though the parser ignores trailing words for them.
+Unknown `session` subcommands fail. `session close`, `session lock` and
+`session end-on-success` do not take arguments, though the parser ignores
+trailing words for them. `session end-on-success` fails with `no focused
+block` when the current session has no tab. A block marked so that exits
+with any other status stays, its status shown, as any other; in a locked
+session a success closes only the block.
 
-Closing a session normally selects the next session, or the previous one
-if there is no next session. Closing the only session leaves it present
-with no tabs. A lock refuses closure of the session, its tabs and its
+Closing the current session goes back to the session the window showed
+before it; when none of those is left, it selects the next session, or the
+previous one if there is no next session. Closing the only session leaves
+it present with no tabs. A lock refuses closure of the session, its tabs and its
 blocks, showing a toast rather than failing the script. Toggle the lock
 again to unlock it. Confirmation and unsaved-data questions can leave the
 session open; a successful command reply does not mean it was closed.

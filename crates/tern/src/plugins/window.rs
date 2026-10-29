@@ -389,6 +389,11 @@ impl WindowPlugin {
 			wake:    wake.clone(),
 		})?;
 		Vm::set_process_env(vm.lua(), crate::daemon::identity::WINDOW_KEY_ENV, key);
+		// No pane runs them: a pane this window's process was started from
+		// must not take `tern` commands to that pane's window
+		// (`crate::daemon::script::pane_here`).
+		Vm::set_process_env(vm.lua(), crate::daemon::identity::PANE_ENV, "");
+		Vm::set_process_env(vm.lua(), crate::daemon::identity::PANE_SOCKET_ENV, "");
 		let handlers = Rc::new(RefCell::new(Handlers::default()));
 		install(&vm, &handlers, wake).map_err(|e| e.to_string())?;
 		vm.run(&package.path(entry))?;

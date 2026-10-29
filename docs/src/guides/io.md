@@ -128,6 +128,8 @@ Every process also gets `TERN_PLUGIN_DATA`, the plugin's data directory. A
 window half's processes also get `TERN_WINDOW_KEY`, the key of the plugin's
 window (`cx:window_key()`), so `tern ls`, `tern split` and the other
 `tern …` commands they run work on that window instead of the first one.
+Their `TERN_PANE` and `TERN_PANE_SOCKET` are empty: a pane Tern itself was
+started from doesn't take those commands to that pane's window.
 
 The result:
 

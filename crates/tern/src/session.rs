@@ -286,6 +286,9 @@ pub struct Pane {
 	/// What the tmux client running in it shows, as its daemon reports
 	/// ([`tmux`]); `None` while none runs there.
 	pub tmux:                Option<tmux::Tmux>,
+	/// Its program exiting with status 0 ends its whole session (`tern new
+	/// … --end-on-success`); the structure keeps it.
+	pub end_on_success:      bool,
 }
 
 impl Pane {
@@ -321,6 +324,7 @@ impl Pane {
 			note: None,
 			plugin: None,
 			tmux: None,
+			end_on_success: false,
 		}
 	}
 
@@ -955,6 +959,10 @@ pub struct Session {
 	launch:                Vec<(PathBuf, Option<String>)>,
 	/// The tab each space showed last (space id → tab id).
 	recent:                HashMap<u64, u64>,
+	/// The spaces this window showed, least recently first, each once: the
+	/// window goes back to the last of them when the space it shows ends
+	/// ([`Self::came_from`]).
+	visited:               Vec<u64>,
 	/// State of the random space-name generator (fixed for ephemeral
 	/// sessions, so headless runs name spaces alike).
 	names:                 u64,
@@ -1148,6 +1156,7 @@ impl Session {
 			fresh: None,
 			launch: Vec::new(),
 			recent: HashMap::new(),
+			visited: Vec::new(),
 			names,
 			#[cfg(not(target_arch = "wasm32"))]
 			daemon_starting: false,
@@ -1336,6 +1345,13 @@ impl Session {
 				self.previous_tab = self.shown_tab;
 			}
 			self.shown_tab = shown;
+		}
+		let spaces = &self.spaces;
+		self.visited.retain(|id| spaces.iter().any(|s| s.id == *id));
+		if self.visited.last() != Some(&self.space) {
+			let space = self.space;
+			self.visited.retain(|&id| id != space);
+			self.visited.push(space);
 		}
 		let focus = self.tab().map(|t| (t.focus, t.id));
 		if focus.map(|(pane, _)| pane) != self.plugin_focus {
@@ -2920,10 +2936,12 @@ impl Session {
 	}
 
 	/// Closes space `id` and ends its tabs' and parked panes' programs.
-	/// Closing the current space melts the window ([`Self::melt`]) and moves
-	/// to the next one (else the previous); closing the only space leaves it
-	/// open and empty. Another space goes without a melt: the window shows
-	/// the same.
+	/// Closing the current space melts the window ([`Self::melt`]) and goes
+	/// back to the space the window showed before it ([`Self::came_from`]),
+	/// else to the next one in the list (else the previous); closing the
+	/// only space leaves it open and empty. Another space goes without a
+	/// melt: the window shows the same. A space that goes tells the
+	/// window's plugins (`session_ended`).
 	pub fn close_space(&mut self, id: u64) {
 		let Some(at) = self.spaces.iter().position(|s| s.id == id) else {
 			return;
@@ -2939,13 +2957,32 @@ impl Session {
 			self.touch();
 			return;
 		}
-		self.spaces.remove(at);
-		if self.space == id {
-			let next = self.spaces[at.min(self.spaces.len() - 1)].id;
+		let gone = self.spaces.remove(at);
+		let shown = self.space == id;
+		if shown {
+			let next = self
+				.came_from(id)
+				.unwrap_or_else(|| self.spaces[at.min(self.spaces.len() - 1)].id);
 			self.space = next;
 			self.switch_space(next);
 		}
+		self.plugin_events.push(crate::plugins::Event::SessionEnded {
+			session: id,
+			name: gone.name,
+			shown,
+		});
 		self.touch();
+	}
+
+	/// The space to show once space `gone` ends: the one this window showed
+	/// most recently before it that is still there.
+	fn came_from(&self, gone: u64) -> Option<u64> {
+		self
+			.visited
+			.iter()
+			.rev()
+			.copied()
+			.find(|&id| id != gone && self.space_of(id).is_some())
 	}
 
 	/// A fresh two-word name no space has yet ("drifting cedar").
@@ -4121,6 +4158,9 @@ impl Session {
 				self
 					.plugin_events
 					.push(crate::plugins::Event::AgentFinished { pane: id, end: TurnEnd::Exited });
+			}
+			if self.end_session_on_success(id, status) {
+				continue;
 			}
 			let kept = self.keeps_open(id);
 			if status == 0 && !kept {
@@ -5304,6 +5344,75 @@ mod tests {
 		assert_eq!(s.space, shown);
 		s.close_space(shown);
 		assert!(s.melt);
+	}
+
+	/// The `session_ended` events since the last look: (session, shown).
+	fn ended(s: &mut Session) -> Vec<(u64, bool)> {
+		s.plugin_events
+			.drain(..)
+			.filter_map(|e| match e {
+				crate::plugins::Event::SessionEnded { session, shown, .. } => Some((session, shown)),
+				_ => None,
+			})
+			.collect()
+	}
+
+	#[test]
+	fn closing_the_shown_space_goes_back_to_the_one_shown_before_it() {
+		let mut s = session();
+		let first = s.space;
+		let a = s.new_space(Some(String::from("a")));
+		let b = s.new_space(Some(String::from("b")));
+		let c = s.new_space(Some(String::from("c")));
+		s.switch_space(a);
+		s.switch_space(c);
+		ended(&mut s);
+		s.close_space(c);
+		assert_eq!(s.space, a, "back where the user came from, not c's neighbour b");
+		assert!(s.tab().is_some_and(|t| t.space == a));
+		assert_eq!(ended(&mut s), [(c, true)]);
+		s.switch_space(first);
+		s.switch_space(b);
+		s.close_space(first);
+		assert_eq!(s.space, b, "a space out of sight goes without a switch");
+		assert_eq!(ended(&mut s), [(first, false)]);
+		// The space shown before b is gone: the one before that.
+		s.close_space(b);
+		assert_eq!(s.space, a);
+		assert_eq!(ended(&mut s), [(b, true)]);
+		// The only space stays, empty: it did not end.
+		s.close_space(a);
+		assert_eq!(s.spaces.len(), 1);
+		assert!(ended(&mut s).is_empty());
+	}
+
+	#[test]
+	fn a_block_ending_on_success_ends_its_session_only_when_it_succeeds() {
+		let mut s = session();
+		let home = s.space;
+		let other = s.new_space(Some(String::from("other")));
+		let work = s.new_space(Some(String::from("work")));
+		let run = s.focus_id().expect("work's first block");
+		s.pane_mut(run).expect("the block").end_on_success = true;
+		s.split(Axis::Row);
+		let beside = s.focus_id().expect("the split");
+		s.switch_space(home);
+		s.switch_space(work);
+		ended(&mut s);
+		assert!(!s.end_session_on_success(run, 1), "a failure leaves the session");
+		assert!(!s.end_session_on_success(run, 130), "so does a signal");
+		assert!(!s.end_session_on_success(beside, 0), "only the marked block ends it");
+		s.set_locked(work, true);
+		assert!(!s.end_session_on_success(run, 0), "a locked session stays");
+		s.set_locked(work, false);
+		assert!(s.space_of(work).is_some() && s.pane(run).is_some());
+		assert!(ended(&mut s).is_empty());
+		assert!(s.end_session_on_success(run, 0));
+		assert!(s.space_of(work).is_none());
+		assert!(s.pane(run).is_none() && s.pane(beside).is_none(), "its blocks end with it");
+		assert_eq!(s.space, home, "back to the session shown before, not its neighbour");
+		assert!(s.space_of(other).is_some());
+		assert_eq!(ended(&mut s), [(work, true)]);
 	}
 
 	#[test]

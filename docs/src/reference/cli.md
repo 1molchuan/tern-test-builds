@@ -24,7 +24,7 @@ tern plugin --help
 | Flag | Meaning |
 | --- | --- |
 | `--json` | Print the result as pretty-printed JSON instead of text |
-| `--window KEY` | Accepted as by every `tern` command (the window whose daemon connection is used: `--window`, else `$TERN_WINDOW_KEY`, else the first window). There is one daemon per user, so it doesn't change which plugins a verb sees |
+| `--window KEY` | Accepted as by every `tern` command (the window whose daemon connection is used: `--window`, else the window of the pane the command runs in, else the first window). There is one daemon per user, so it doesn't change which plugins a verb sees |
 | `--help`, `-h` | Print the usage below and exit 0 |
 
 Flags may come before or after the words, and `--name=value` works for

@@ -19,14 +19,15 @@
 //! it. Edits leave what windows show alone, and each tab's focus unless a
 //! window's same edit moves it (floating a block focuses its owner,
 //! docking one focuses it); [`Script::focus`] moves the focus, and every
-//! window shows that block.
+//! window of the script's key shows that block.
 //!
 //! Every operation has taken effect in the daemon when it returns, so the
 //! next script (or the next command line) sees it.
 //!
 //! A script works on one window's structure and blocks: the window key it
-//! connects with ([`window`]: the window of the pane it runs in, else the
-//! first window), each window having its own.
+//! connects with ([`Script::connect_here_in`]: the window whose sessions
+//! hold the pane it runs in now, else the key that pane started under,
+//! else the first window), each window having its own.
 
 use std::{
 	io,
@@ -39,7 +40,7 @@ use stencil_term::{CaptureFormat, Mods, MouseAction, MouseButton};
 
 use super::{
 	client::{Client, EventFeed, Update},
-	identity::{PANE_SOCKET_ENV, WINDOW_KEY_ENV},
+	identity::{PANE_ENV, PANE_SOCKET_ENV, WINDOW_KEY_ENV},
 	open::{self, Target, Watch},
 	wire::{self, ClientInfo, ClientKind, Events, PaneInfo, ProcessInfo, Spawn, Until},
 };
@@ -84,9 +85,20 @@ pub fn socket() -> Option<PathBuf> {
 }
 
 /// The window key scripts work on by default: the window of the pane this
-/// runs in (`$TERN_WINDOW_KEY`), else the first window's (empty).
+/// runs in as it started (`$TERN_WINDOW_KEY`), else the first window's
+/// (empty). [`Script::connect_here_in`] follows the pane to the window
+/// that holds it now.
 pub fn window() -> String {
 	std::env::var(WINDOW_KEY_ENV).unwrap_or_default()
+}
+
+/// The pane this process runs in (`$TERN_PANE`), when daemon `socket` runs
+/// it (`$TERN_PANE_SOCKET` names it): another daemon's pane ids are not
+/// that daemon's.
+pub fn pane_here(socket: &Path) -> Option<u64> {
+	std::env::var_os(PANE_SOCKET_ENV)
+		.filter(|s| Path::new(s) == socket)
+		.and_then(|_| std::env::var(PANE_ENV).ok()?.parse().ok())
 }
 
 /// Window key `key` as `--window` takes it on a command line and `tern
@@ -154,6 +166,10 @@ pub struct Launch {
 	/// It stays after its program exits ([`Script::keep_open`]); otherwise
 	/// windows close it once its program succeeds, as their own blocks.
 	pub keep_open: bool,
+	/// Its program exiting with status 0 ends its whole session (windows
+	/// then show the session they showed before); a failure leaves it as
+	/// any other block.
+	pub end_on_success: bool,
 }
 
 /// Where [`Script::move_block`] puts a block.
@@ -236,6 +252,10 @@ pub struct Block {
 	pub exited:    Option<i32>,
 	/// It stays after its program exits.
 	pub keep_open: bool,
+	/// Its program exiting with status 0 ends its session
+	/// ([`Launch::end_on_success`]).
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub end_on_success: bool,
 	/// Its tab's focused block.
 	pub focused:   bool,
 	/// The daemon has its terminal (false: a browser, file or process
@@ -403,13 +423,66 @@ impl Script {
 		Self::connect_in(&socket, window)
 	}
 
-	/// Connects to the daemon on `socket` for the [`window`] key and loads
-	/// what runs.
+	/// Connects to the daemon on `socket` for the window of the pane this
+	/// runs in ([`Self::connect_here_in`]) and loads what runs.
 	///
 	/// # Errors
 	/// When no daemon answers there.
 	pub fn connect_to(socket: &Path) -> io::Result<Self> {
-		Self::connect_in(socket, &window())
+		Self::connect_here_in(socket)
+	}
+
+	/// Connects to the daemon [`socket`] names for the window of the pane
+	/// this runs in ([`Self::connect_here_in`]).
+	///
+	/// # Errors
+	/// When no daemon answers there.
+	pub fn connect_here() -> io::Result<Self> {
+		let socket = socket().ok_or_else(|| {
+			io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		})?;
+		Self::connect_here_in(&socket)
+	}
+
+	/// Connects to the daemon on `socket` for the window of the pane this
+	/// runs in and loads what runs there: the [`window`] key the pane
+	/// started under, unless that daemon holds the pane ([`pane_here`])
+	/// under another window's key now (dragged to another window, or its
+	/// key given to another window since): then that key, found among
+	/// the keys of the clients connected. Outside a pane of this daemon,
+	/// or with the pane in no window's sessions, the [`window`] key.
+	///
+	/// # Errors
+	/// When no daemon answers there.
+	pub fn connect_here_in(socket: &Path) -> io::Result<Self> {
+		let key = window();
+		let script = Self::connect_in(socket, &key)?;
+		let Some(pane) = pane_here(socket).filter(|&pane| !script.runs(pane)) else {
+			return Ok(script);
+		};
+		let mut keys: Vec<&str> = script
+			.clients
+			.iter()
+			.filter_map(|c| c.window.as_deref())
+			.filter(|k| *k != key)
+			.collect();
+		keys.sort_unstable();
+		keys.dedup();
+		for other in keys {
+			if let Ok(found) = Self::connect_in(socket, other)
+				&& found.runs(pane)
+			{
+				tracing::debug!(pane, from = %key, to = %other, "script follows its pane's window");
+				return Ok(found);
+			}
+		}
+		Ok(script)
+	}
+
+	/// Whether this script's window holds pane `pane` (the daemon lists
+	/// only the panes of the key it connected with).
+	fn runs(&self, pane: u64) -> bool {
+		self.panes.iter().any(|p| p.pane == pane)
 	}
 
 	/// Connects to the daemon on `socket` for window key `window` (empty:
@@ -612,6 +685,7 @@ impl Script {
 			rows: info.map_or(0, |p| p.rows),
 			exited: info.and_then(|p| p.exited),
 			keep_open: info.is_some_and(|p| p.keep_open),
+			end_on_success: saved.is_some_and(|p| p.end_on_success),
 			focused: focus == Some(id),
 			live: info.is_some(),
 			pip: pip.map(Floating::from),
@@ -803,6 +877,7 @@ impl Script {
 			restored: false,
 			note: None,
 			plugin: None,
+			end_on_success: launch.end_on_success,
 		}
 	}
 
@@ -1290,6 +1365,7 @@ impl Script {
 				restored: false,
 				note: None,
 				plugin: None,
+				end_on_success: false,
 			};
 			self.place_pane(pane, place, anchor, last);
 			last = Some(id);
@@ -1385,6 +1461,7 @@ impl Script {
 			restored: false,
 			note: None,
 			plugin: None,
+			end_on_success: false,
 		};
 		// A database has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
@@ -1440,6 +1517,7 @@ impl Script {
 			restored: false,
 			note: None,
 			plugin: None,
+			end_on_success: false,
 		};
 		// A notebook has no preview block: it opens beside.
 		let place = if place == open::Place::Preview {
@@ -2335,6 +2413,7 @@ mod tests {
 			restored: false,
 			note: None,
 			plugin: None,
+			end_on_success: false,
 		}
 	}
 

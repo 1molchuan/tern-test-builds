@@ -53,7 +53,7 @@ use stencil_thread::Wake;
 
 use super::{
 	client::Client,
-	identity::{PANE_ENV, PANE_SOCKET_ENV},
+	identity::PANE_SOCKET_ENV,
 	script::{self, Script},
 	transport::{self, Claim},
 };
@@ -500,7 +500,12 @@ impl Drop for Listener {
 ///
 /// # Errors
 /// When no Tern answers and none can be started, or it cannot open them.
-pub fn open(files: &[Target], place: Place, wait: bool, window: &str) -> io::Result<Opened> {
+pub fn open(
+	files: &[Target],
+	place: Place,
+	wait: bool,
+	window: Option<&str>,
+) -> io::Result<Opened> {
 	let _span = tracing::debug_span!("open_files", count = files.len(), wait).entered();
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
@@ -549,7 +554,7 @@ fn relayed(script: &Script, request: &Request) -> io::Result<Option<Opened>> {
 /// # Errors
 /// When no Tern answers and none can be started, or `db` can't open (a
 /// project that doesn't read).
-pub fn open_database(db: &Database, place: Place, window: &str) -> io::Result<Opened> {
+pub fn open_database(db: &Database, place: Place, window: Option<&str>) -> io::Result<Opened> {
 	let _span = tracing::debug_span!("open_database", read_only = db.read_only).entered();
 	let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty());
 	if let Some(socket) = set(WINDOW_SOCKET_ENV) {
@@ -570,14 +575,19 @@ pub fn open_database(db: &Database, place: Place, window: &str) -> io::Result<Op
 	Ok(Opened { blocks: vec![block], discarded: false })
 }
 
-/// The session daemon for window key `window` (started when the user's
+/// The session daemon for window key `window` (`None`: the window of the
+/// pane this runs in, [`Script::connect_here_in`]; started when the user's
 /// isn't running), and the pane this process runs in when it is one of
 /// that daemon's (what opens goes beside it).
-fn daemon(window: &str) -> io::Result<(Script, Option<u64>)> {
+fn daemon(window: Option<&str>) -> io::Result<(Script, Option<u64>)> {
 	let socket = script::socket().ok_or_else(|| {
 		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
 	})?;
-	let script = match Script::connect_in(&socket, window) {
+	let connected = match window {
+		Some(key) => Script::connect_in(&socket, key),
+		None => Script::connect_here_in(&socket),
+	};
+	let script = match connected {
 		Ok(script) => script,
 		// The user's daemon is not running: start it (a pane's daemon, or
 		// one named on purpose, is not ours to start).
@@ -586,14 +596,12 @@ fn daemon(window: &str) -> io::Result<(Script, Option<u64>)> {
 				&& std::env::var_os(super::SOCKET_ENV).is_none_or(|v| v.is_empty())
 				&& std::env::var_os(PANE_SOCKET_ENV).is_none_or(|v| v.is_empty()) =>
 		{
-			start_daemon(&socket, window)?
+			// A daemon just started runs no pane: no window to follow.
+			start_daemon(&socket, &window.map_or_else(script::window, str::to_owned))?
 		},
 		Err(error) => return Err(error),
 	};
-	let near = std::env::var_os(PANE_SOCKET_ENV)
-		.filter(|s| Path::new(s) == socket)
-		.and_then(|_| std::env::var(PANE_ENV).ok()?.parse().ok());
-	Ok((script, near))
+	Ok((script, script::pane_here(&socket)))
 }
 
 /// Asks the window listening on `socket`.

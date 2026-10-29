@@ -339,6 +339,10 @@ pub struct SavedPane {
 	/// structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) plugin:   Option<super::PluginPane>,
+	/// Its program exiting with status 0 ends its session
+	/// ([`super::Pane::end_on_success`]; older structures have none).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) end_on_success: bool,
 }
 
 /// Whether a count is zero (serde skips writing it).
@@ -1129,6 +1133,7 @@ impl Session {
 					restored: false,
 					note:     p.note.clone(),
 					plugin:   p.plugin.clone(),
+					end_on_success: p.end_on_success,
 				})
 				.collect(),
 			recent,
@@ -1351,6 +1356,7 @@ impl Session {
 				pane.command = None;
 			}
 			pane.note = saved.note;
+			pane.end_on_success = saved.end_on_success;
 			if saved.plugin.is_some() {
 				pane.plugin = saved.plugin;
 			}
@@ -1381,6 +1387,18 @@ impl Session {
 			.filter(|x| host_of(x.id) == host && !x.key.is_empty())
 			.map(|x| (x.id, x.key.clone()))
 			.collect();
+		// Another window or a script ending sessions: this window's plugins
+		// hear of each (`session_ended`).
+		let before: Vec<(u64, String)> = if mode == Adopt::Update {
+			self
+				.spaces
+				.iter()
+				.filter(|x| host_of(x.id) == host)
+				.map(|x| (x.id, x.name.clone()))
+				.collect()
+		} else {
+			Vec::new()
+		};
 		self.spaces.retain(|x| host_of(x.id) != host);
 		let at = at.min(self.spaces.len());
 		let spaces: Vec<Space> = s
@@ -1443,8 +1461,16 @@ impl Session {
 			Adopt::Show(Show::At(space, tab)) => (tag(space), tab.map(tag)),
 			Adopt::Join | Adopt::Update => (self.space, shown),
 		};
+		let was = self.space;
+		// The session this window showed ended elsewhere: back to the one it
+		// showed before, as when it ends here.
+		let back = (mode == Adopt::Update && self.space_of(space).is_none())
+			.then(|| self.came_from(space))
+			.flatten();
 		let space = if self.space_of(space).is_some() {
 			space
+		} else if let Some(back) = back {
+			back
 		} else if host_of(self.space) == host {
 			self
 				.host_spaces(host)
@@ -1462,6 +1488,15 @@ impl Session {
 		}) {
 			Some(index) => self.active = index,
 			None => self.switch_space(space),
+		}
+		for (id, name) in before {
+			if self.space_of(id).is_none() {
+				self.plugin_events.push(crate::plugins::Event::SessionEnded {
+					session: id,
+					name,
+					shown: id == was,
+				});
+			}
 		}
 		self.touch();
 	}

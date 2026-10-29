@@ -138,10 +138,12 @@ const WINDOW: Flag =
 const CWD: Flag = valued("--cwd", "start it in this directory", Arg::Dir);
 /// A new block that stays.
 const KEEP_OPEN: Flag = flag("--keep-open", "keep it once its program exits");
+/// A new block whose success ends its session.
+const END_ON_SUCCESS: Flag = flag("--end-on-success", "end its session once it exits 0");
 /// How long a command waits.
 const TIMEOUT: Flag = valued("--timeout", "give up after this many seconds", Arg::Text);
 /// The scripting commands' flags, with a block's launch.
-const LAUNCH: &[Flag] = &[JSON, WINDOW, CWD, KEEP_OPEN];
+const LAUNCH: &[Flag] = &[JSON, WINDOW, CWD, KEEP_OPEN, END_ON_SUCCESS];
 /// The scripting commands' flags.
 const SCRIPT: &[Flag] = &[JSON, WINDOW];
 
@@ -808,9 +810,12 @@ fn offer(answer: &mut Answer, arg: Arg, current: &str, window: Option<&str>) {
 		},
 		Arg::Events => events(answer, current),
 		Arg::Block | Arg::Session | Arg::Target | Arg::Window => {
-			let window = window.map_or_else(script::window, str::to_owned);
+			let connected = match window {
+				Some(key) => Script::connect(key),
+				None => Script::connect_here(),
+			};
 			// No daemon, no blocks.
-			let Ok(script) = Script::connect(&window) else {
+			let Ok(script) = connected else {
 				return;
 			};
 			let tree = script.tree();

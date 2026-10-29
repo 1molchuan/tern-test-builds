@@ -33,7 +33,8 @@
 //! | `process` | `block` | the program and the job in front |
 //! | `events` | `filter`? (event names) | `null`, then `{"event":…}` messages |
 //!
-//! A launch is `command`? (a shell command line), `cwd`? and `keep_open`?.
+//! A launch is `command`? (a shell command line), `cwd`?, `keep_open`? and
+//! `end_on_success`? (its program exiting with status 0 ends its session).
 //! `wait` answers on a connection of its own, so requests after it are not
 //! held up; `events` replaces the connection's earlier subscription. Socket
 //! reads, writes and event delivery share the user I/O runtime; synchronous
@@ -219,6 +220,9 @@ struct NewSessionParams {
 	/// The block stays after its program exits.
 	#[serde(default)]
 	keep_open: bool,
+	/// Its program exiting with status 0 ends its session.
+	#[serde(default)]
+	end_on_success: bool,
 }
 
 /// `new_tab`.
@@ -234,6 +238,9 @@ struct NewTabParams {
 	/// The block stays after its program exits.
 	#[serde(default)]
 	keep_open: bool,
+	/// Its program exiting with status 0 ends its session.
+	#[serde(default)]
+	end_on_success: bool,
 }
 
 /// `split`.
@@ -251,6 +258,9 @@ struct SplitParams {
 	/// The block stays after its program exits.
 	#[serde(default)]
 	keep_open: bool,
+	/// Its program exiting with status 0 ends its session.
+	#[serde(default)]
+	end_on_success: bool,
 }
 
 /// `run`.
@@ -439,7 +449,12 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 		},
 		"new_session" => {
 			let p: NewSessionParams = params(raw)?;
-			let launch = Launch { command: p.command, cwd: p.cwd, keep_open: p.keep_open };
+			let launch = Launch {
+				command:        p.command,
+				cwd:            p.cwd,
+				keep_open:      p.keep_open,
+				end_on_success: p.end_on_success,
+			};
 			to_json(&script.new_session(&p.name, &launch)?)
 		},
 		"new_tab" => {
@@ -448,7 +463,12 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 				Some(session) => script.session(&session.spec())?,
 				None => script.shown_session()?,
 			};
-			let launch = Launch { command: p.command, cwd: p.cwd, keep_open: p.keep_open };
+			let launch = Launch {
+				command:        p.command,
+				cwd:            p.cwd,
+				keep_open:      p.keep_open,
+				end_on_success: p.end_on_success,
+			};
 			to_json(&script.new_tab(session, &launch)?)
 		},
 		"split" => {
@@ -459,7 +479,12 @@ fn run(script: &mut Script, method: &str, raw: Value, writer: &Arc<Writer>) -> R
 				dir => return Err(Fail::Params(format!("a split goes right or down, not {dir}"))),
 			};
 			let block = script.resolve(&p.block.spec())?;
-			let launch = Launch { command: p.command, cwd: p.cwd, keep_open: p.keep_open };
+			let launch = Launch {
+				command:        p.command,
+				cwd:            p.cwd,
+				keep_open:      p.keep_open,
+				end_on_success: p.end_on_success,
+			};
 			to_json(&script.split(block, axis, &launch)?)
 		},
 		"run" => {

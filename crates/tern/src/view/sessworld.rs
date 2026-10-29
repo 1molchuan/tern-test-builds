@@ -31,6 +31,13 @@ pub enum Sess {
 	/// Locks or unlocks the current session.
 	#[op("session lock")]
 	Lock,
+	/// Makes the focused block end its session once its program exits with
+	/// status 0.
+	///
+	/// As `tern new … --end-on-success` starts one; the window then shows
+	/// the session it showed before.
+	#[op("session end-on-success")]
+	EndOnSuccess,
 	/// Sets Confirm before closing.
 	#[op("confirm-close {policy}")]
 	ConfirmClose(ConfirmClose),
@@ -82,6 +89,13 @@ impl Sess {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Lock => super::guard::toggle_lock(app),
+			Self::EndOnSuccess => {
+				let pane = s
+					.focus_id()
+					.and_then(|id| s.pane_mut(id))
+					.ok_or_else(|| CommandError::Failed(String::from("no focused block")))?;
+				pane.end_on_success = true;
+			},
 			Self::ConfirmClose(policy) => s.settings.confirm_close = *policy,
 			Self::Switcher(query) => {
 				palette::open_scope(app, palette::Scope::Sessions);

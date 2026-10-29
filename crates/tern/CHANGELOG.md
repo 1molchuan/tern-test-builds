@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - **Cloudflare Mesh**: reach remote hosts at their Mesh IP, pair a phone running the Cloudflare One Client with Connect from mobile over Mesh, and `tern remote doctor` says what Mesh needs to let Tern through (Gateway's UDP proxy, UDP 8376 allowed, the Windows Firewall rule)
 - **Parquet and CSV files as tables**: open a `.parquet` file like a database, or a CSV or TSV file with Open as Table (the Files pane's menu or the file's More menu; its separator, header and column types found for you), to browse, filter, sort and query it with SQL in a SQLite block without importing it, quick on millions of rows. `CREATE VIRTUAL TABLE t USING parquet('file.parquet')` (or `csv('file.csv')`) and `parquet_schema('file.parquet')` work in any database's Execute SQL
 - **Grid tuning**: Settings › Appearance › Cell width narrows or widens terminal columns while letters keep their size, and Thicken text thickens letters at a strength you pick (macOS)
+- **Blocks that end their session**: `tern new session NAME --end-on-success -- COMMAND` (also `tern new tab` and `tern split`) closes the session once the command succeeds and keeps it open when it fails
 - Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
 - `tern browser` and plugins can let you point at an element on a page (`pick`): elements light up under the pointer, and the one you click comes back with a ref `act` can use
 - The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
@@ -49,6 +50,7 @@ versions (`src/changelog.rs`).
 - A remote host Tern knows several ways to reach (its endpoint id, a tailnet or Mesh address) connects over whichever answers first, each time, so a phone paired over Tailscale or Mesh keeps reconnecting where iroh doesn't get through
 - In a browser block ⌘[ and ⌘] go back and forward in the page, as in Safari, so mouse buttons set to send them navigate instead of switching blocks (PCs: Alt+← and Alt+→)
 - A database holding a single table opens on its rows (Browse) rather than its structure
+- Closing the session you're looking at takes you back to the session you came from, not the next one in the list
 - Code in file blocks has the terminal's row height, so Settings › Appearance › Line height applies to it too
 
 #### omp & agent chats
@@ -71,6 +73,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Corrected internal task scheduling to prevent excessive CPU usage during Carly background tasks
+- `tern` commands run in a pane that was moved to another window act on that window
 - Fixed window state synchronization to ensure correct initialization behavior
 - Tern windows no longer reopen on another display after Restart to Update or quitting and relaunching: each comes back where it was
 - An update no longer sits at “Downloading · 100%” for up to an hour on a busy Mac: Settings › General › Updates shows it being prepared, and checks no longer fail with “Invalid argument (os error 22)”

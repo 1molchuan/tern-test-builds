@@ -121,6 +121,8 @@ impl Daemon {
 			},
 			restored: false,
 			note: None,
+			// A fork's success is its own: it ends no session.
+			end_on_success: false,
 			..shown
 		};
 		let in_tab = structure.tab_of(block).is_some();

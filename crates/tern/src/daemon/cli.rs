@@ -105,14 +105,18 @@ pub(crate) const SYNTAX: [(&str, &str); 33] = [
 /// Which window's sessions a command works on.
 const WINDOW_NOTE: &str = "\
 Every command works on one window's sessions: --window KEY's, else the
-window of the pane it runs in (its key is $TERN_WINDOW_KEY there), else
-the first window. `tern inspect` shows each window's key after its kind
-(window 2); the first window's key is empty: --window \"\".";
+window of the pane it runs in (the window whose sessions hold $TERN_PANE
+now, else $TERN_WINDOW_KEY's), else the first window. `tern inspect`
+shows each window's key after its kind (window 2); the first window's key
+is empty: --window \"\".";
 
 /// What LAUNCH means, for commands that start a block.
 const LAUNCH_NOTE: &str = "\
-LAUNCH is [--cwd DIR] [--keep-open] [-- COMMAND...]; as in a window, a
-block whose program succeeds closes unless kept open.";
+LAUNCH is [--cwd DIR] [--keep-open] [--end-on-success] [-- COMMAND...]; as
+in a window, a block whose program succeeds closes unless kept open. With
+--end-on-success its program exiting with status 0 ends its whole session,
+and windows showing it go back to the session they showed before; another
+status leaves the block to read.";
 
 /// What BLOCK means, for commands that name one.
 const BLOCK_NOTE: &str = "\
@@ -266,7 +270,7 @@ const VALUED: [&str; 14] = [
 	"--project",
 ];
 /// The flags of a block's launch.
-const LAUNCH: [&str; 2] = ["--cwd", "--keep-open"];
+const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
 
 /// Whether `tern <name>` is one of these commands.
 pub fn handles(name: &str) -> bool {
@@ -372,14 +376,16 @@ impl Args {
 			.map_or_else(script::window, str::to_owned)
 	}
 
-	/// A script connected for the window key to work on ([`Self::window`]);
-	/// a key `--window` names that has no window fails, naming the keys
-	/// that do ([`Script::check_window`]).
+	/// A script connected for the window key to work on: `--window`'s (a
+	/// key that has no window fails, naming the keys that do,
+	/// [`Script::check_window`]), else the window of the pane this runs in
+	/// ([`Script::connect_here`]).
 	fn script(&self) -> Result<Script, Fail> {
-		let script = Script::connect(&self.window())?;
-		if let Some(key) = self.value("--window") {
-			script.check_window(key)?;
-		}
+		let Some(key) = self.value("--window") else {
+			return Ok(Script::connect_here()?);
+		};
+		let script = Script::connect(key)?;
+		script.check_window(key)?;
 		Ok(script)
 	}
 
@@ -420,7 +426,8 @@ impl Args {
 	}
 
 	/// The block to start: the command after `--`, `--cwd` (else, with
-	/// `here`, this process's directory) and `--keep-open`.
+	/// `here`, this process's directory), `--keep-open` and
+	/// `--end-on-success`.
 	fn launch(&self, here: bool) -> Launch {
 		let cwd = self.value("--cwd").map(str::to_owned).or_else(|| {
 			here
@@ -437,6 +444,7 @@ impl Args {
 			},
 			cwd,
 			keep_open: self.has("--keep-open"),
+			end_on_success: self.has("--end-on-success"),
 		}
 	}
 
@@ -747,7 +755,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				return Err(Fail::Usage(String::from("open takes a file")));
 			}
 			args.check_window()?;
-			let opened = open::open(&files, place, args.has("--wait"), &args.window())?;
+			let opened = open::open(&files, place, args.has("--wait"), args.value("--window"))?;
 			if json {
 				print_json(&opened)?;
 			}
@@ -805,7 +813,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				},
 			};
 			args.check_window()?;
-			let opened = open::open_database(&db, place, &args.window())?;
+			let opened = open::open_database(&db, place, args.value("--window"))?;
 			if json {
 				print_json(&opened)?;
 			}
@@ -1168,6 +1176,9 @@ fn block_line(block: &Block, detail: bool) -> String {
 	}
 	if block.keep_open {
 		line.push_str("  keep-open");
+	}
+	if block.end_on_success {
+		line.push_str("  end-on-success");
 	}
 	if !block.live
 		&& block.browser.is_none()
