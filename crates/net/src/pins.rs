@@ -356,7 +356,27 @@ mod tests {
 		chmod(known.path(), 0o666);
 		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a world-writable file");
 		chmod(known.path(), 0o620);
-		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a group-writable file");
+		// The group may write: no pin, unless that group's only member is
+		// this user (a private group under `umask 002`, or root's own `root`
+		// group when the tests run as root), which sshd's StrictModes as
+		// Debian ships it lets in too (`stencil_sys::strict`). Which one the
+		// file's group is depends on who runs the test.
+		let meta = std::fs::metadata(known.path()).expect("stat");
+		#[cfg(not(any(target_os = "ios", target_os = "android")))]
+		let shared = stencil_sys::strict::foreign_writers(&meta, meta.uid()).is_some();
+		#[cfg(any(target_os = "ios", target_os = "android"))]
+		let shared = true;
+		let want = if shared {
+			Check::Unknown
+		} else {
+			Check::Trusted
+		};
+		assert_eq!(
+			known.check("a:1", "SHA256:x"),
+			want,
+			"a group-writable file, group {} (members besides this user: {shared})",
+			meta.gid()
+		);
 		chmod(known.path(), 0o600);
 		chmod(&store, 0o777);
 		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a directory others can write");

@@ -1995,7 +1995,7 @@ fn resident() -> Option<u64> {
 
 /// The process's resident memory: unknown here.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn resident() -> Option<u64> {
+const fn resident() -> Option<u64> {
 	None
 }
 
