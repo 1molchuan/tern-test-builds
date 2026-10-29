@@ -793,7 +793,6 @@ impl Daemon {
 mod tests {
 	use std::{
 		path::Path,
-		sync::Arc,
 		time::{Duration, Instant},
 	};
 

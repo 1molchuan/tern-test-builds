@@ -423,7 +423,7 @@ pub const LINE_PIXELS: f64 = 40.0;
 /// any other key as is. Apps read their shortcuts the same way
 /// (`stencil_ui::KeyPress::latin_key`). The web and Windows hosts read
 /// chords through it; the others get the US key from the OS.
-#[cfg(any(target_arch = "wasm32", windows))]
+#[cfg(any(target_arch = "wasm32", windows, test))]
 pub fn latin_key(key: Key, code: Code) -> Key {
 	let Key::Char(c) = key else {
 		return key;

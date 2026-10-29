@@ -3128,8 +3128,6 @@ pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
-
 	use stencil_kit::Select;
 	use stencil_ui::{Component, InputEvent, Modifiers, Pointer, PointerButton, Ui};
 

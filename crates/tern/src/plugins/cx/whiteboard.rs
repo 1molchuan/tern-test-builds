@@ -102,7 +102,6 @@ fn target(app: &Tern, pane: Value) -> mlua::Result<u64> {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
 
 	use stencil_carly::{Answer, Call, Origin};
 

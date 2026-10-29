@@ -797,8 +797,6 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Arc;
-
 	use stencil_notebook::{CellKind, Notebook};
 
 	use super::{Model, heading_level, split_text, with_heading};

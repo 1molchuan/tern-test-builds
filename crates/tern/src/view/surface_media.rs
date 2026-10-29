@@ -76,7 +76,6 @@ use stencil_git::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
-use stencil_icons::IconSet;
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
 use stencil_tern_icons::Icon;

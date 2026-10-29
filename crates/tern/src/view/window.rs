@@ -1073,7 +1073,6 @@ impl Tern {
 #[cfg(test)]
 mod tests {
 	use std::{
-		sync::Arc,
 		thread,
 		time::{Duration, Instant},
 	};

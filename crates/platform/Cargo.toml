@@ -49,8 +49,6 @@ stencil-color.workspace = true
 stencil-encoding.workspace = true
 stencil-geom.workspace = true
 stencil-input.workspace = true
-stencil-sys.workspace = true
-stencil-thread.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -61,6 +59,8 @@ tempfile.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 parking_lot.workspace = true
+stencil-sys.workspace = true
+stencil-thread.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accesskit_macos.workspace = true

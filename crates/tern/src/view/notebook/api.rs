@@ -219,7 +219,7 @@ pub fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> 
 
 #[cfg(test)]
 mod tests {
-	use std::{collections::BTreeMap, sync::Arc};
+	use std::collections::BTreeMap;
 
 	use stencil_notebook::{MimeBundle, Notebook, Stream};
 

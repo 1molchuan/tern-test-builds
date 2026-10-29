@@ -3929,8 +3929,6 @@ mod host_tests {
 	/// back through it: the file on the host holds what the block wrote.
 	#[test]
 	fn a_project_on_another_host_round_trips_through_block_documents() {
-		use std::sync::Arc;
-
 		use stencil_db::sqlite::{
 			conn::{OpenOptions, Target},
 			ident::Quotes,

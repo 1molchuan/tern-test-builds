@@ -2534,8 +2534,6 @@ mod tests {
 		ui:      Ui<Self>,
 		/// Clicks the button heard.
 		clicks:  u32,
-		/// The button.
-		go:      NodeId,
 		/// The fading box.
 		fade:    NodeId,
 		/// The sides `resize-pane` was given.
@@ -2689,7 +2687,7 @@ mod tests {
 				let fade = lab.fade;
 				lab.ui.add_class(fade, "on");
 			});
-			Ok(Self { ui, clicks: 0, go, fade, resized: Vec::new() })
+			Ok(Self { ui, clicks: 0, fade, resized: Vec::new() })
 		}
 
 		fn extensions<D: Doc>() -> Extensions<D> {

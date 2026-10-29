@@ -410,7 +410,7 @@ fn read(dir: &Path) -> Result<Option<Checkout>, ()> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-	use std::{process::Command, sync::Arc};
+	use std::process::Command;
 
 	use super::*;
 

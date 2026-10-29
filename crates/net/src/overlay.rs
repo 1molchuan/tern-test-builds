@@ -1050,10 +1050,7 @@ pub mod diag {
 
 	#[cfg(all(test, feature = "server"))]
 	mod tests {
-		use std::{
-			io::{Read as _, Write as _},
-			net::{Ipv4Addr, SocketAddr, TcpListener},
-		};
+		use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 
 		use rustls::{
 			ServerConfig, ServerConnection,

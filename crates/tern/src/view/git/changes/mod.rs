@@ -252,7 +252,6 @@ mod tests {
 	use std::{
 		path::{Path, PathBuf},
 		process::Command,
-		sync::Arc,
 		time::{Duration, Instant},
 	};
 
