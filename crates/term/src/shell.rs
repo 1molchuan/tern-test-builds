@@ -914,8 +914,7 @@ mod tests {
 	/// the system, percent-encoded.
 	fn url_path(dir: &Path) -> String {
 		let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
-		dir
-			.display()
+		dir.display()
 			.to_string()
 			.bytes()
 			.map(|byte| {
@@ -2056,13 +2055,7 @@ mod tests {
 	/// `PATH`, names `shell` as the user's login shell. Types `input` and
 	/// returns everything written.
 	#[cfg(unix)]
-	fn run_in_wsl(
-		shell: &str,
-		home: &Path,
-		cwd: &Path,
-		integration: &Path,
-		input: &str,
-	) -> String {
+	fn run_in_wsl(shell: &str, home: &Path, cwd: &Path, integration: &Path, input: &str) -> String {
 		use std::os::unix::fs::PermissionsExt as _;
 
 		use crate::pty::spawn;

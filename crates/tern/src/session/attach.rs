@@ -28,9 +28,9 @@
 //! who else is attached there ([`Session::peers`]); tabs another client
 //! changed are counted ([`Session::peer_changes`]) for the tab bar to flash.
 
-use std::{collections::HashMap, panic::AssertUnwindSafe};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{cmp::Ordering, sync::Arc, thread, time::Duration};
+use std::{collections::HashMap, panic::AssertUnwindSafe};
 
 use flume::Receiver;
 #[cfg(not(target_arch = "wasm32"))]
@@ -2173,19 +2173,7 @@ fn restore_pane(
 		saved.profiler,
 		saved.canvas,
 	) {
-		(
-			Some(at),
-			browser,
-			file,
-			procs,
-			git,
-			sqlite,
-			notebook,
-			board,
-			screen,
-			profiler,
-			canvas,
-		) => {
+		(Some(at), browser, file, procs, git, sqlite, notebook, board, screen, profiler, canvas) => {
 			let mut pane = old.swap_remove(at);
 			// Another window sent its browser block elsewhere (an
 			// address, another website data store): this one follows.
@@ -2256,9 +2244,7 @@ fn restore_pane(
 		},
 		(None, None, None, Some(procs), ..) => Pane::procs_block(id, saved.cwd, procs),
 		(None, None, None, None, Some(git), ..) => Pane::git_block(id, git),
-		(None, None, None, None, None, Some(sqlite), ..) => {
-			Pane::sqlite_block(id, saved.cwd, sqlite)
-		},
+		(None, None, None, None, None, Some(sqlite), ..) => Pane::sqlite_block(id, saved.cwd, sqlite),
 		(None, None, None, None, None, None, Some(notebook), ..) => {
 			Pane::notebook_block(id, saved.cwd, notebook)
 		},

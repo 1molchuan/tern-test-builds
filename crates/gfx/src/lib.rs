@@ -496,7 +496,9 @@ async fn pick(
 	let (first, rest, cpu) = {
 		let adapter = instance.request_adapter(&options).await?;
 		#[cfg(target_os = "macos")]
-		let adapter = choose_metal(&instance, &adapter, &choice).await.unwrap_or(adapter);
+		let adapter = choose_metal(&instance, &adapter, &choice)
+			.await
+			.unwrap_or(adapter);
 		(Candidate { instance, adapter, reason: Reason::System }, Vec::new(), false)
 	};
 	#[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
@@ -567,8 +569,10 @@ async fn ranked(
 		}
 		found.extend(more);
 	}
-	let infos: Vec<wgpu::AdapterInfo> =
-		found.iter().map(|(_, adapter)| adapter.get_info()).collect();
+	let infos: Vec<wgpu::AdapterInfo> = found
+		.iter()
+		.map(|(_, adapter)| adapter.get_info())
+		.collect();
 	let mut found: Vec<Option<(wgpu::Instance, wgpu::Adapter)>> =
 		found.into_iter().map(Some).collect();
 	rank(&infos, policy)
@@ -664,20 +668,18 @@ fn rank(adapters: &[wgpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> 
 			info.backend == wgpu::Backend::Gl && hardware(info) && (!intel || info.vendor == INTEL)
 		})
 	};
-	let (swap, reason) = if vulkan
-		&& top.vendor == INTEL
-		&& top.device_type == wgpu::DeviceType::IntegratedGpu
-	{
-		gl(true).map_or((None, Reason::IntelNoGl), |at| (Some(at), Reason::IntelGl))
-	} else if vulkan && is_nvk_kepler(top.backend, &top.name) {
-		gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
-	} else if policy.forced.is_some() {
-		(None, Reason::Forced)
-	} else if hardware(top) {
-		(None, Reason::Hardware)
-	} else {
-		(None, Reason::Software)
-	};
+	let (swap, reason) =
+		if vulkan && top.vendor == INTEL && top.device_type == wgpu::DeviceType::IntegratedGpu {
+			gl(true).map_or((None, Reason::IntelNoGl), |at| (Some(at), Reason::IntelGl))
+		} else if vulkan && is_nvk_kepler(top.backend, &top.name) {
+			gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
+		} else if policy.forced.is_some() {
+			(None, Reason::Forced)
+		} else if hardware(top) {
+			(None, Reason::Hardware)
+		} else {
+			(None, Reason::Software)
+		};
 	if let Some(at) = swap {
 		let gl = order.remove(at);
 		order.insert(0, gl);
@@ -1297,12 +1299,13 @@ impl Gpu {
 
 #[cfg(test)]
 mod tests {
-	use super::{Error, GpuChoice, INTEL, Policy, Reason, is_nvk_kepler, is_software, rank};
 	use wgpu::{
 		Backend::{Dx12, Gl, Vulkan},
 		Backends,
 		DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other},
 	};
+
+	use super::{Error, GpuChoice, INTEL, Policy, Reason, is_nvk_kepler, is_software, rank};
 
 	/// Linux's defaults with no `WGPU_BACKEND`, asking for high performance.
 	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
@@ -1347,13 +1350,15 @@ mod tests {
 		// Elsewhere Vulkan keeps its place.
 		let elsewhere = Policy { linux: false, ..LINUX };
 		assert_eq!(rank(&adapters, elsewhere)[0], (0, Reason::Hardware));
-		// Intel's discrete GPUs keep Vulkan (GL calls every Intel GPU integrated).
+		// Intel's discrete GPUs keep Vulkan (GL calls every Intel GPU
+		// integrated).
 		let arc = [
 			adapter(Vulkan, DiscreteGpu, INTEL, "Intel(R) Arc(tm) A770 Graphics (DG2)"),
 			adapter(Gl, IntegratedGpu, INTEL, "Mesa Intel(R) Arc(tm) A770 Graphics (DG2)"),
 		];
 		assert_eq!(rank(&arc, LINUX)[0], (0, Reason::Hardware));
-		// Beside a discrete GPU, the Intel one draws only when low power is asked.
+		// Beside a discrete GPU, the Intel one draws only when low power is
+		// asked.
 		let nvidia = adapter(Vulkan, DiscreteGpu, 0x10de, "NVIDIA GeForce RTX 3050 Laptop GPU");
 		let hybrid = [vk, gl, nvidia];
 		assert_eq!(rank(&hybrid, LINUX)[0], (2, Reason::Hardware));

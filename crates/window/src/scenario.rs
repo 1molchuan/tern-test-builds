@@ -1653,10 +1653,10 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 /// FORWARD`, `webview SELECTOR focus on|off` and `webview SELECTOR
 /// security-key`.
 fn parse_webview(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "webview: expected SELECTOR \
-	                     title|url|failed|new-window|inspector-page|inspector-unavailable|\
-	                     media-blocked \"TEXT\", loading P, history BACK FORWARD, focus on|off \
-	                     or security-key";
+	const USAGE: &str =
+		"webview: expected SELECTOR \
+		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
+		 loading P, history BACK FORWARD, focus on|off or security-key";
 	let [selector, kind, value @ ..] = a.args else {
 		return Err(USAGE.to_owned());
 	};
@@ -2412,9 +2412,8 @@ mod tests {
 		}
 		let line = |src| parse_line::<Run>(src).unwrap_err();
 		let usage = "webview: expected SELECTOR \
-		             title|url|failed|new-window|inspector-page|inspector-unavailable|\
-		             media-blocked \"TEXT\", loading P, history BACK FORWARD, focus on|off or \
-		             security-key";
+		             title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \
+		             \"TEXT\", loading P, history BACK FORWARD, focus on|off or security-key";
 		assert_eq!(line("webview .page"), usage);
 		assert_eq!(line("webview .page reload"), usage);
 		assert_eq!(line("webview .page title a b"), "webview title: expected one \"TEXT\"");

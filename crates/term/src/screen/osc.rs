@@ -975,7 +975,11 @@ mod tests {
 		};
 		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(share)), None));
 		osc(&mut screen, "\x1b]7;file:///C:/Users/me\x07");
-		let drive = if cfg!(windows) { r"C:\Users\me" } else { "/C:/Users/me" };
+		let drive = if cfg!(windows) {
+			r"C:\Users\me"
+		} else {
+			"/C:/Users/me"
+		};
 		assert_eq!((screen.cwd(), screen.cwd_host()), (Some(Path::new(drive)), None));
 	}
 

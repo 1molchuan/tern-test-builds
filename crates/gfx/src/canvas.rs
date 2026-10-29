@@ -2554,9 +2554,7 @@ fn window_of(
 			None => (0.0, f32::INFINITY),
 		};
 		// Float to int casts saturate (NaN to 0).
-		let n0 = ((lo * scale).floor() as u32)
-			.saturating_sub(1)
-			.min(f - 1);
+		let n0 = ((lo * scale).floor() as u32).saturating_sub(1).min(f - 1);
 		let n1 = ((hi * scale).ceil() as u32)
 			.saturating_add(1)
 			.clamp(n0 + 1, f);
@@ -2628,9 +2626,8 @@ fn overlap(a: [u32; 4], b: [u32; 4]) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
 	let y0 = a[1].max(b[1]);
 	let x1 = (a[0] + a[2]).min(b[0] + b[2]);
 	let y1 = (a[1] + a[3]).min(b[1] + b[3]);
-	(x1 > x0 && y1 > y0).then(|| {
-		([x0 - a[0], y0 - a[1]], [x0 - b[0], y0 - b[1]], [x1 - x0, y1 - y0])
-	})
+	(x1 > x0 && y1 > y0)
+		.then(|| ([x0 - a[0], y0 - a[1]], [x0 - b[0], y0 - b[1]], [x1 - x0, y1 - y0]))
 }
 
 impl Fragments {
@@ -4145,7 +4142,11 @@ mod tests {
 			let f = renderer.fragments.get(id).unwrap();
 			assert_ne!(f.window.at, window.at);
 			let area = |r: &[u32; 4]| u64::from(r[2]) * u64::from(r[3]);
-			let redrawn = f.canvas.redraw.as_ref().map(|r| r.iter().map(area).sum::<u64>());
+			let redrawn = f
+				.canvas
+				.redraw
+				.as_ref()
+				.map(|r| r.iter().map(area).sum::<u64>());
 			let whole = u64::from(f.px[0]) * u64::from(f.px[1]);
 			assert!(redrawn.is_some_and(|a| a < whole), "only what it did not hold: {redrawn:?}");
 			check(&mut renderer, y);

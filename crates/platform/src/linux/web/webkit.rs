@@ -216,9 +216,9 @@ const MEDIA_WAIT_MS: u32 = 2000;
 
 /// What the user can do about media that never loads
 /// ([`WebViewEvent::MediaBlocked`]): WPE WebKit plays it.
-const MEDIA_HINT: &str = "Audio and video can't play with WebKitGTK. Install WPE WebKit \
-                          (Debian, Ubuntu: libwpewebkit-2.0-1 and libwpebackend-fdo-1.0-1; \
-                          elsewhere: wpewebkit and wpebackend-fdo), then restart the app.";
+const MEDIA_HINT: &str = "Audio and video can't play with WebKitGTK. Install WPE WebKit (Debian, \
+                          Ubuntu: libwpewebkit-2.0-1 and libwpebackend-fdo-1.0-1; elsewhere: \
+                          wpewebkit and wpebackend-fdo), then restart the app.";
 
 /// Answers, within [`COPY_WAIT_MS`], the plain text the page's next copy
 /// or cut puts on its clipboard: what a handler that took it over set, else
@@ -476,8 +476,7 @@ impl View {
 			}
 			(self.api.webkit_user_content_manager_add_script)(manager, script);
 			(self.api.webkit_user_script_unref)(script);
-			let media: glib::Callback =
-				std::mem::transmute(on_media as unsafe extern "C" fn(_, _, _));
+			let media: glib::Callback = std::mem::transmute(on_media as unsafe extern "C" fn(_, _, _));
 			self
 				.glib
 				.connect(manager, MEDIA_MESSAGE, media, self.hooks.cast(), None);
