@@ -274,7 +274,7 @@ sleep 1
 git update-index -q --refresh
 git diff-files --quiet
 test -z "$(git status --porcelain --untracked-files=no)"
-rm -rf /tmp/stencil-src
+sudo rm -rf /tmp/stencil-src
 """
 
 
@@ -332,12 +332,14 @@ def prebuild(p: Pins, sha: str) -> str:
     return f"""set -eux
 {ENV}
 cd {WORKSPACE}
-export GITHUB_SHA={sha} TERN_WEB_PKG={WORKSPACE}/target/tern-web/pkg
+export GITHUB_SHA={sha}
 start=$SECONDS
 {p.wasm_pack_cmd}
 echo "web: $((SECONDS - start))s"; start=$SECONDS
+export TERN_WEB_PKG={WORKSPACE}/target/tern-web/pkg
 tools/build/package-tern.sh windows-x86_64 0.0.0-template /tmp/stencil-dist
 rm -rf /tmp/stencil-dist
+unset TERN_WEB_PKG
 echo "windows-x86_64: $((SECONDS - start))s"; start=$SECONDS
 cargo check --workspace --locked
 echo "check: $((SECONDS - start))s"; start=$SECONDS
