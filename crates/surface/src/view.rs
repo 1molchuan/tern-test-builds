@@ -997,7 +997,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 5],
+			flags:   [false; 6],
 			caption: String::new(),
 			place:   Placed::default(),
 		});
