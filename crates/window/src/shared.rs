@@ -40,7 +40,8 @@ impl<T> Shared<T> {
 		}
 	}
 
-	/// Calls `wake` on every change (typically in [`Doc::waker`](crate::Doc::waker)).
+	/// Calls `wake` on every change (typically in
+	/// [`Doc::waker`](crate::Doc::waker)).
 	pub fn watch(&self, wake: Wake) {
 		self.inner.watchers.borrow_mut().push(wake);
 	}
@@ -76,7 +77,10 @@ impl<T> Shared<T> {
 	/// Marks a change: bumps [`Self::revision`] and wakes every watching
 	/// document.
 	pub fn notify(&self) {
-		self.inner.revision.update(|revision| revision.wrapping_add(1));
+		self
+			.inner
+			.revision
+			.update(|revision| revision.wrapping_add(1));
 		for wake in self.inner.watchers.borrow().iter() {
 			wake.wake();
 		}

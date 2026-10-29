@@ -350,11 +350,7 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 				frames(&mut d, c, &mut rows, "t", 1);
 				d.end_layout_batch();
 				assert_eq!(d.items_total(c), 16_000.0, "nested batch must not commit");
-				assert_eq!(
-					d.scroll_size(s).h,
-					16_000.0,
-					"natural rows must not size the scroll range"
-				);
+				assert_eq!(d.scroll_size(s).h, 16_000.0, "natural rows must not size the scroll range");
 				fit(&mut d, &rows);
 				d.end_layout_batch();
 				assert_eq!(d.scroll_size(s).h, 16_000.0, "pass {pass}, step {step}");

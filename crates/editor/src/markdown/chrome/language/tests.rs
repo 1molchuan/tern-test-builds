@@ -1,7 +1,7 @@
 //! The language chip in a mounted editor: the menu opens on the chip,
 //! inside the pane, and choosing rewrites only the fence's info.
 
-use stencil_ui::{Key};
+use stencil_ui::Key;
 
 use super::{LANGS, choose};
 use crate::markdown::tests::{App, app, frame};

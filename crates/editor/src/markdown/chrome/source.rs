@@ -25,9 +25,7 @@ use stencil_markdown::{
 	},
 	is_model_fence,
 };
-use stencil_ui::{
-	Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui,
-};
+use stencil_ui::{Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui};
 
 use super::place::{Placement, Side, place};
 use crate::{

@@ -49,6 +49,8 @@ use stencil_db::sqlite::{
 	project::{LineStyle, PlotSeries, PlotSettings, PointShape},
 	rows::RowCache,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
 };
@@ -56,8 +58,6 @@ use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};

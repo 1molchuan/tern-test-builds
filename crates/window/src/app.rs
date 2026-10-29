@@ -106,12 +106,12 @@ pub trait App: Doc + Sized {
 	/// anything else.
 	fn identity() -> AppIdentity {
 		AppIdentity {
-			id:     Self::ID.to_owned(),
-			name:   Self::DISPLAY_NAME.to_owned(),
+			id: Self::ID.to_owned(),
+			name: Self::DISPLAY_NAME.to_owned(),
 			#[cfg(not(target_arch = "wasm32"))]
-			icon:   Self::ICON,
+			icon: Self::ICON,
 			#[cfg(target_arch = "wasm32")]
-			icon:   None,
+			icon: None,
 			#[cfg(not(target_arch = "wasm32"))]
 			bundle: Self::BUNDLE,
 			#[cfg(target_arch = "wasm32")]

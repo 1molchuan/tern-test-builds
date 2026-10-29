@@ -97,7 +97,7 @@ use stencil_thread::Qos;
 use web_time::Instant;
 
 use crate::{
-	Gpu,
+	Gpu, Rect,
 	atlas::PageSet,
 	belt::Belt,
 	gpu_types::{Comp, FParams, Globals, Prim, fmode},
@@ -106,7 +106,6 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
 		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
 	},
-	Rect,
 	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Scene},
 	timing::Stamp,
 };

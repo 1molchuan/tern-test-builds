@@ -21,8 +21,8 @@ use super::{
 	x11,
 };
 use crate::{
-	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, Point64,
-	Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase, Size64, WindowOptions,
+	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
+	Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase, Size64, WindowOptions,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -1244,7 +1244,7 @@ impl Win {
 				(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH);
 			if held.ctrl && !held.alt && dx == 0.0 && dy != 0.0 {
 				self.dispatch(Event::Magnify {
-					pos: pos.into(),
+					pos:   pos.into(),
 					delta: conventions::wheel_magnification(dy),
 					phase: ScrollPhase::None,
 				});

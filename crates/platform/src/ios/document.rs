@@ -86,13 +86,18 @@ impl Document {
 	/// The caret the app reported (at least a point wide), where the IME
 	/// places its candidates; empty while text input is off.
 	pub fn caret(&self) -> Rect64 {
-		let caret = self.input.as_ref().map_or_default(|input| Rect64::from(input.caret));
+		let caret = self
+			.input
+			.as_ref()
+			.map_or_default(|input| Rect64::from(input.caret));
 		Rect64 { width: caret.width.max(1.0), ..caret }
 	}
 
 	/// Whether writing that starts at `at` goes to the focused field.
 	pub fn writes_at(&self, at: Point64) -> bool {
-		self.field().is_some_and(|field| contains(field.frame.into(), at))
+		self
+			.field()
+			.is_some_and(|field| contains(field.frame.into(), at))
 	}
 
 	/// What taking the app's text input `input` changes.
@@ -297,12 +302,7 @@ impl Document {
 		let byte = utf16_to_byte(&field.text, at);
 		let line = line_of(lines, byte);
 		let rect = Rect64::from(line.rect);
-		Rect64 {
-			x:      x_at(line, byte),
-			y:      rect.y,
-			width:  caret.width,
-			height: rect.height,
-		}
+		Rect64 { x: x_at(line, byte), y: rect.y, width: caret.width, height: rect.height }
 	}
 
 	/// The rect of UTF-16 `start..end` on the line where it starts.
@@ -533,7 +533,10 @@ mod tests {
 					.collect();
 				stops.push((end, x(end)));
 				let y = 50.0 + 20.0 * row as f64;
-				TextLine { rect: Rect64 { x: 100.0, y, width: x(end) - 100.0, height: 20.0 }.into(), stops }
+				TextLine {
+					rect: Rect64 { x: 100.0, y, width: x(end) - 100.0, height: 20.0 }.into(),
+					stops,
+				}
 			})
 			.collect();
 		TextInput {

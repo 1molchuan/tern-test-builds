@@ -5,8 +5,8 @@
 mod hermetic;
 
 use serde_json::{Value, json};
-use stencil_tern::view::Tern;
 use stencil_harness::{Session, Viewport};
+use stencil_tern::view::Tern;
 
 fn run(window: &mut Session<Tern>, command: &str) -> Option<Value> {
 	let (result, _) = window.control(command);

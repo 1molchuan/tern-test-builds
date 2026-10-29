@@ -78,10 +78,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 pub fn text_fields(doc: &Document, rect: platform::Rect) -> Vec<platform::TextFieldFrame> {
 	doc.handwriting_fields(rect)
 		.into_iter()
-		.map(|(node, frame)| platform::TextFieldFrame {
-			id:    a11y::node_id(node).0,
-			frame,
-		})
+		.map(|(node, frame)| platform::TextFieldFrame { id: a11y::node_id(node).0, frame })
 		.collect()
 }
 
@@ -144,15 +141,9 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			InputEvent::Rotate { x: pos.x, y: pos.y, degrees: degrees as f32, phase }
 		},
 		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x, y: pos.y },
-		Event::Swipe { pos, direction } => {
-			InputEvent::Swipe { x: pos.x, y: pos.y, direction }
-		},
-		Event::FingerSwipe { pos, dx, dy, phase } => InputEvent::FingerSwipe {
-			x: pos.x,
-			y: pos.y,
-			dx: dx as f32,
-			dy: dy as f32,
-			phase,
+		Event::Swipe { pos, direction } => InputEvent::Swipe { x: pos.x, y: pos.y, direction },
+		Event::FingerSwipe { pos, dx, dy, phase } => {
+			InputEvent::FingerSwipe { x: pos.x, y: pos.y, dx: dx as f32, dy: dy as f32, phase }
 		},
 		Event::Pressure { pos, stage, pressure } => {
 			InputEvent::Pressure { x: pos.x, y: pos.y, stage, pressure }
@@ -182,9 +173,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			InputEvent::DragOver { x: pos.x, y: pos.y, allowed, mods }
 		},
 		Event::DragLeave => InputEvent::DragLeave,
-		Event::Drop { pos, data, op } => {
-			InputEvent::Drop { x: pos.x, y: pos.y, data, op }
-		},
+		Event::Drop { pos, data, op } => InputEvent::Drop { x: pos.x, y: pos.y, data, op },
 		Event::DragEnded(op) => InputEvent::DragEnd(op),
 		Event::Fullscreen(_)
 		| Event::Back

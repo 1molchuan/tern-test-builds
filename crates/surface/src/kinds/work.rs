@@ -44,7 +44,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
 	css::{Length, Property as P, Value as CssValue},
-	};
+};
 
 use crate::{
 	clock::{Format, Timer},

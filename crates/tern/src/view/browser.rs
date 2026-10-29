@@ -38,6 +38,8 @@ use std::time::Duration;
 #[cfg(not(target_arch = "wasm32"))]
 use flume::{Receiver, Sender};
 #[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
+#[cfg(not(target_arch = "wasm32"))]
 use stencil_kit::browser::predictions;
 use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserPolicy, BrowserView, Page, address};
 #[cfg(not(target_arch = "wasm32"))]
@@ -45,8 +47,6 @@ use stencil_thread::{Qos, Wake};
 use stencil_ui::{Event, EventKind, NodeId, Ui};
 use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile};
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{Tern, commands::Command, keymap::BrowserKey};
 use crate::{

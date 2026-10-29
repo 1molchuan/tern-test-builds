@@ -47,6 +47,8 @@ use stencil_db::sqlite::{
 	query::Query,
 	schema::{Relation, Schema},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	MenuItem, Select, SelectHandle, SelectOption, TextField, ToastLevel,
 	grid::{
@@ -57,8 +59,6 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component as _, EventKind, NodeId, Ui, css::Length, ui};
 use stencil_window::grammar::{Arg, Grammar};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use self::model::{Display, QueryModel, RowCount, Source};
 use super::{

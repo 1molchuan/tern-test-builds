@@ -77,8 +77,7 @@ pub fn origin_from_stored(stored: StoredPoint, size: Size, primary_height: f64) 
 pub fn initial_frame(settings: &Settings, displays: &[Display]) -> Rect {
 	let size = window_size(settings.pet_size);
 	let primary_display = primary(displays);
-	let primary_height =
-		primary_display.map_or(FALLBACK_WORK_AREA.height, |d| f64::from(d.frame.h));
+	let primary_height = primary_display.map_or(FALLBACK_WORK_AREA.height, |d| f64::from(d.frame.h));
 	let work_areas: Vec<Rect> = displays
 		.iter()
 		.map(|display| display.work_area.into())

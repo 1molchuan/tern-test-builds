@@ -28,6 +28,8 @@ use stencil_db::sqlite::{
 	project::BrowseSettings,
 	query::{self, Additive, Direction, Query},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, Dialog, DialogHandle, DialogSize, FieldHandle, MenuItem,
 	SearchField, TextField, form,
@@ -36,8 +38,6 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, EventKind, Key, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{
 	super::{Inbox, SqliteView, dialogs},

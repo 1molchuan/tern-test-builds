@@ -3788,8 +3788,9 @@ impl Script {
 /// Lifts `PiP` `id` as a press on its center would (scripts).
 #[cfg(not(target_arch = "wasm32"))]
 fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::CommandError> {
-	let fail =
-		|| stencil_harness::CommandError::Failed(String::from("that picture in picture is not shown"));
+	let fail = || {
+		stencil_harness::CommandError::Failed(String::from("that picture in picture is not shown"))
+	};
 	let root = app.stage.pane_root(id).ok_or_else(fail)?;
 	let base = app
 		.pip

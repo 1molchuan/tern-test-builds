@@ -81,7 +81,7 @@ use stencil_ui::{
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
-	};
+};
 use xutf::Text as _;
 
 use self::markdown::{Look, Preview};

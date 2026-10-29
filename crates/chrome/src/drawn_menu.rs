@@ -149,8 +149,7 @@ impl DrawnMenu {
 /// Whether viewport point `pos` is over popover `root` or one of its open
 /// submenus (which hang outside its box).
 fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Point) -> bool {
-	hit_test(ui, pos.x, pos.y)
-		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
+	hit_test(ui, pos.x, pos.y).is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
 }
 
 /// The popover rows of `rows`; choosing one records its command in
@@ -253,12 +252,12 @@ fn icon_node<A: 'static>(ui: &mut Ui<A>, image: &Image, icons: &mut Vec<ImageKey
 
 #[cfg(test)]
 mod tests {
+	use stencil_harness::dump::query;
 	use stencil_platform::{
 		Action, Menu, Role, Submenu,
 		menu::{Target, resolve},
 	};
 	use stencil_ui::{InputEvent, Key, Modifiers, PointerButton};
-	use stencil_harness::dump::query;
 
 	use super::*;
 

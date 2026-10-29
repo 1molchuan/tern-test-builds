@@ -43,8 +43,7 @@ use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog, Point,
-	Progress, Rect, Rect64, SaveDialog, Size, Size64, TextFieldFrame, TextInput,
-	WindowOptions,
+	Progress, Rect, Rect64, SaveDialog, Size, Size64, TextFieldFrame, TextInput, WindowOptions,
 };
 #[cfg(feature = "webview")]
 use crate::{WebNav, WebViewId, WebViewLook};
@@ -398,7 +397,9 @@ impl Host {
 	/// [`Event::Command`](crate::Event::Command); the caret places the IME
 	/// candidate window.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.view.set_text_input(input.map(|input| input.caret.into()));
+		self
+			.view
+			.set_text_input(input.map(|input| input.caret.into()));
 	}
 
 	/// Always `false`: the input system reads no field
@@ -759,7 +760,9 @@ impl Host {
 	/// `DragEnded`. Dropping back onto this app's windows delivers their
 	/// drag events as for any other source.
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
-		self.view.start_drag(data, image.map(|(image, at)| (image, at.into())), allowed);
+		self
+			.view
+			.start_drag(data, image.map(|(image, at)| (image, at.into())), allowed);
 	}
 
 	/// Terminates the application after the current callback returns.

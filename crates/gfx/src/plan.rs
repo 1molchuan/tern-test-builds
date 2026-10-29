@@ -14,6 +14,7 @@ use glam::{Affine2, Mat2, Mat3, Mat4, Vec2, Vec3, Vec4};
 use stencil_color::{PremulRgba, Rgba};
 
 use crate::{
+	Rect,
 	atlas::Lookup,
 	bins,
 	canvas::{Access, Canvas, FragViews, Published, View},
@@ -26,7 +27,6 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, SLOT, Shared, Slot, SvgRasterCache,
 		SvgRasterEntry, Tex,
 	},
-	Rect,
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
 		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,

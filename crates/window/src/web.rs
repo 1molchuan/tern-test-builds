@@ -19,12 +19,12 @@
 
 use std::rc::Rc;
 
-use stencil_ui::gfx::Gpu;
 #[doc(hidden)]
 pub use ::wasm_bindgen;
 use ::wasm_bindgen::prelude::*;
 #[doc(hidden)]
 pub use ::wasm_bindgen_futures;
+use stencil_ui::gfx::Gpu;
 pub use web_sys::HtmlCanvasElement;
 
 use crate::{App, DocWindow};
@@ -55,7 +55,10 @@ impl Mounted {
 /// The browser offers no WebGPU adapter or device, or the app does not boot
 /// (the message says which).
 #[expect(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")]
-pub async fn mount<A: App>(canvas: HtmlCanvasElement, args: Vec<String>) -> Result<Mounted, JsError> {
+pub async fn mount<A: App>(
+	canvas: HtmlCanvasElement,
+	args: Vec<String>,
+) -> Result<Mounted, JsError> {
 	console_error_panic_hook::set_once();
 	let role = format!("{}-web", A::NAME);
 	stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, &role)));
@@ -63,9 +66,7 @@ pub async fn mount<A: App>(canvas: HtmlCanvasElement, args: Vec<String>) -> Resu
 	let gpu = Gpu::open()
 		.await
 		.map_err(|err| JsError::new(&err.to_string()))?;
-	let app = A::web_boot(args)
-		.await
-		.map_err(|err| JsError::new(&err))?;
+	let app = A::web_boot(args).await.map_err(|err| JsError::new(&err))?;
 	let options = A::window();
 	let window = DocWindow::new(Rc::new(gpu), app, A::extensions(), &options);
 	Ok(Mounted { mount: stencil_platform::run(canvas, options, window) })

@@ -407,7 +407,9 @@ fn mount(
 			.label("Unique")
 			.title("No two rows may have the same values in the index's columns")
 			.checked(draft.unique)
-			.on_change(move |app: &mut Tern, &on: &bool| update(app, id, move |d| d.index.unique = on)),
+			.on_change(move |app: &mut Tern, &on: &bool| {
+				update(app, id, move |d| d.index.unique = on)
+			}),
 		ui,
 		name_row.control,
 	);

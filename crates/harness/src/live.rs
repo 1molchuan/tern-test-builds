@@ -45,7 +45,8 @@
 //! whichever window is targeted
 //! ([`Extension::command`](stencil_window::Extension::command)), replying
 //! at once or, when the extension says so, once its reply is ready (or after
-//! the channel's timeout; [`Extension::reply`](stencil_window::Extension::reply)).
+//! the channel's timeout;
+//! [`Extension::reply`](stencil_window::Extension::reply)).
 
 use std::{any::Any, cell::RefCell, collections::VecDeque, path::PathBuf};
 
@@ -143,8 +144,7 @@ pub fn install<A: Harness>(listener: Option<Listener>, out: PathBuf) {
 }
 
 /// What a window calls on its channel.
-static HOOKS: ChannelHooks =
-	ChannelHooks { attach, adopt, woke, pump, run: run_for_extension };
+static HOOKS: ChannelHooks = ChannelHooks { attach, adopt, woke, pump, run: run_for_extension };
 
 /// The control channel of a window of app `A`: one of the app's own
 /// (`app`: its command sets, world commands and timeout) or another (the
@@ -954,7 +954,11 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			None => done(Err(format!("no enabled menu item `{id}`"))),
 		},
 		Op::MenuClose => {
-			if window.pane().menus().is_some_and(|menus| menus.popup_open()) {
+			if window
+				.pane()
+				.menus()
+				.is_some_and(|menus| menus.popup_open())
+			{
 				window.close_popup(host);
 				done(Ok(None))
 			} else {
@@ -1009,8 +1013,8 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		})),
 		Op::Shot(name) => done(shot(window, name)),
 		Op::Record(_) => done(Err(
-			"record: headless only (`shot` and `serve` film on their virtual clock); film a \
-			 window with the system's screen recording"
+			"record: headless only (`shot` and `serve` film on their virtual clock); film a window \
+			 with the system's screen recording"
 				.to_owned(),
 		)),
 		// Routed to the hub, never here.

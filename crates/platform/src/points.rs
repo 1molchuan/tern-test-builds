@@ -67,6 +67,11 @@ impl From<Rect64> for Rect {
 
 impl From<Rect> for Rect64 {
 	fn from(r: Rect) -> Self {
-		Self { x: f64::from(r.x), y: f64::from(r.y), width: f64::from(r.w), height: f64::from(r.h) }
+		Self {
+			x:      f64::from(r.x),
+			y:      f64::from(r.y),
+			width:  f64::from(r.w),
+			height: f64::from(r.h),
+		}
 	}
 }

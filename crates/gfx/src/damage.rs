@@ -15,8 +15,8 @@ use rustc_hash::{FxHashMap, FxHasher};
 use stencil_color::Rgba;
 
 use crate::{
-	renderer::ImageEntry,
 	Rect,
+	renderer::ImageEntry,
 	scene::{
 		BlendMode, Cmd, Dash, Filter, GlyphEffect, GlyphInstance, ImageId, Layer, Mask, Paint, Radii,
 		Scene, Shadow, ShapeSet, Stop, Tile,

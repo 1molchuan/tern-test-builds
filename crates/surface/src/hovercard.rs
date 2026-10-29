@@ -34,8 +34,7 @@
 
 use rustc_hash::FxHashMap;
 use stencil_term::Kind;
-use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx, };
+use stencil_ui::{HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx};
 
 use crate::{
 	kinds::overlay::{self, Side},

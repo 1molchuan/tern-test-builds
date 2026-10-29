@@ -127,14 +127,10 @@ impl<'a> Lent<'a> {
 	/// The service of type `T` it lists in
 	/// [`Doc::SERVICES`](crate::Doc::SERVICES), if any.
 	pub fn service<T: 'static>(&self) -> Option<&'static T> {
-		self
-			.doc
-			.services()
-			.iter()
-			.find_map(|&service| {
-				let service: &'static dyn Any = service;
-				service.downcast_ref::<T>()
-			})
+		self.doc.services().iter().find_map(|&service| {
+			let service: &'static dyn Any = service;
+			service.downcast_ref::<T>()
+		})
 	}
 
 	/// Delivers `payload` to element `node`'s native-view handlers

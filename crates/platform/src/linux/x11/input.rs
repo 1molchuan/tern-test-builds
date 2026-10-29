@@ -387,7 +387,13 @@ pub fn keyboard(x: &Conn) -> Keyboard {
 }
 
 /// The window an event to `window` is for, and its position in points.
-fn target(x: &Conn, shared: &Shared, window: Window, ex: i32, ey: i32) -> Option<(Rc<Win>, Point64)> {
+fn target(
+	x: &Conn,
+	shared: &Shared,
+	window: Window,
+	ex: i32,
+	ey: i32,
+) -> Option<(Rc<Win>, Point64)> {
 	let win = Conn::window_of(shared, window)?;
 	let scale = x.scale.get();
 	Some((win, Point64 { x: fixed16(ex) / scale, y: fixed16(ey) / scale }))

@@ -5,9 +5,7 @@
 use std::fmt::Write as _;
 
 use stencil_markdown::edit::commands::core::set_node_selection;
-use stencil_ui::{
-	EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton, gfx::Rect,
-};
+use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton, gfx::Rect};
 
 use super::{MARGIN, place_over, run};
 use crate::markdown::tests::{App, app, frame};

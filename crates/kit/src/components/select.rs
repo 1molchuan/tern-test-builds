@@ -271,9 +271,7 @@ fn open<A: HasUi, T: Clone + PartialEq + 'static>(ui: &mut Ui<A>, root: NodeId) 
 	}
 	menu = menu.on_close(move |app: &mut A| {
 		let ui = app.ui();
-		let menu = ui
-			.state::<SelectState<A, T>>(root)
-			.and_then(|s| s.menu);
+		let menu = ui.state::<SelectState<A, T>>(root).and_then(|s| s.menu);
 		if menu.is_some_and(|m| !m.is_open(ui)) {
 			if let Some(s) = ui.state_mut::<SelectState<A, T>>(root) {
 				s.menu = None;

@@ -196,7 +196,8 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	let tall = asked.detail > 0;
 	ui.toggle_class(r.root, "more", tall);
 	let z = ui.current_zoom(r.root);
-	let style = place([ui.viewport.w, ui.viewport.h], caret_box, if tall { TALL } else { HEIGHT }, z);
+	let style =
+		place([ui.viewport.w, ui.viewport.h], caret_box, if tall { TALL } else { HEIGHT }, z);
 	ui.set_style(r.root, style);
 	if let Some(view) = app.stage.notebook_mut(id) {
 		view.tip.open = Some(Open { root: r.root, at: asked.at, detail: asked.detail });

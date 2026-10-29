@@ -10,9 +10,9 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
-use stencil_window::grammar::{Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::{CommandError, Settle};
+use stencil_window::grammar::{Grammar, OnOff};
 
 use super::{browse, cell, dialogs, execute, plot, pragmas, structure, tools};
 use crate::session::sqlite::{Area, Sheet};

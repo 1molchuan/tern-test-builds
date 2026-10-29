@@ -53,7 +53,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},
-	};
+};
 
 use super::{
 	chips::{append_icon, keycap},

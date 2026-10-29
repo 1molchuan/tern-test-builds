@@ -264,14 +264,8 @@ impl Document {
 			let x = offset[0] - border[3] - current[0];
 			let y = offset[1] - border[0] - current[1];
 			let max = max_scroll(self, scroller);
-			let left = align_axis(
-				x,
-				x + size.w,
-				pad[3],
-				client.w - pad[1],
-				current[0],
-				ScrollBlock::Nearest,
-			);
+			let left =
+				align_axis(x, x + size.w, pad[3], client.w - pad[1], current[0], ScrollBlock::Nearest);
 			let top = align_axis(y, y + size.h, pad[0], client.h - pad[2], current[1], block);
 			let clamped = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
 			let snapped =

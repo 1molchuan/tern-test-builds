@@ -30,9 +30,9 @@
 use std::{fmt, str::FromStr, sync::LazyLock};
 
 use smallvec::{SmallVec, smallvec};
-use stencil_ui::{Effect, FilterEffect, gfx};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_harness::Settle;
+use stencil_ui::{Effect, FilterEffect, gfx};
 use stencil_window::grammar::Arg;
 
 use super::Tern;

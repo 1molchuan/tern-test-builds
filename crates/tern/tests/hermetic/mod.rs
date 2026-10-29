@@ -1,8 +1,8 @@
 //! A hermetic headless Tern for timing tests: nothing may arrive on its own
 //! while a test measures.
 
-use stencil_tern::view::Tern;
 use stencil_harness::Session;
+use stencil_tern::view::Tern;
 
 /// The directory [`session`] `name`'s panes start in (its work directory):
 /// files a test has a pane name relatively go here.

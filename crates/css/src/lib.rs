@@ -69,8 +69,7 @@ pub use crate::{
 		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ContentItem, CssWide, FilterFn, FitMode, FitTarget,
 		FontFamily, GenericFamily, GridLine, Image, InsetRect, Length, LengthContext,
 		LinearDirection, LinearGradient, PResult, Position, RadialGradient, RadialShape, RadialSize,
-		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Unit, Value,
-		invalid,
+		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Unit, Value, invalid,
 	},
 };
 

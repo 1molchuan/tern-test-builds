@@ -31,6 +31,8 @@ use stencil_db::sqlite::{
 	import::Source,
 	ops::{Dest, Op, Reply, Ticket},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Dialog, DialogHandle, DialogSize, MenuItem};
 use stencil_system::{DialogResult, MessageBox, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
@@ -40,8 +42,6 @@ use stencil_ui::{
 	ui,
 };
 use stencil_window::grammar::{self, Arg, Grammar};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{AreaAsk, SqliteView};
 use crate::{

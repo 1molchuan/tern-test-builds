@@ -43,8 +43,8 @@ use stencil_git::{
 	model::{LfsOp, short},
 	ops::Op,
 };
-use stencil_kit::MenuItem;
 use stencil_icons::IconSet;
+use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
 

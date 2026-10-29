@@ -262,7 +262,9 @@ impl Host {
 	/// text (through the locale's compose sequences) and
 	/// [`Event::Command`](crate::Event::Command)s.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.win.set_text_input(input.map(|input| input.caret.into()));
+		self
+			.win
+			.set_text_input(input.map(|input| input.caret.into()));
 	}
 
 	/// Always `false`: the input method reads no field

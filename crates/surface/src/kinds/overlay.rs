@@ -30,7 +30,7 @@ use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, css::Property as P, gfx,
-	};
+};
 
 use crate::{
 	icons,

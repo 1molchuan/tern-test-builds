@@ -247,7 +247,9 @@ impl Host {
 	/// [`Event::Command`](crate::Event::Command); the caret places the IME
 	/// candidate window.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.shared.set_text_input(input.map(|input| Rect64::from(input.caret)));
+		self
+			.shared
+			.set_text_input(input.map(|input| Rect64::from(input.caret)));
 	}
 
 	/// Always `false`: the IME reads no field ([`TextInput::field`] stays
@@ -429,7 +431,9 @@ impl Host {
 	/// meanwhile arrive as drag events like any other. Only mouse presses
 	/// start drags: the call is ignored during a pen or touch press.
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
-		self.shared.start_drag(data, image.map(|(image, at)| (image, Point64::from(at))), allowed);
+		self
+			.shared
+			.start_drag(data, image.map(|(image, at)| (image, Point64::from(at))), allowed);
 	}
 
 	/// Shows an open-file (or folder) dialog: the shell's `IFileOpenDialog`,
@@ -867,7 +871,10 @@ impl Host {
 	/// [`webview_alpha`](Self::webview_alpha)).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self.shared.webviews.update(&self.shared, id, rect.into(), look);
+		self
+			.shared
+			.webviews
+			.update(&self.shared, id, rect.into(), look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`SetWindowPos`);

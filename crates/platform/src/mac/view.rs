@@ -1280,8 +1280,7 @@ impl StencilView {
 	/// title bar ignore it.
 	pub(crate) fn request_decorations(&self, decorations: Decorations) {
 		let iv = self.ivars();
-		if !iv.config.chrome.is_switchable() || iv.decorations.replace(decorations) == decorations
-		{
+		if !iv.config.chrome.is_switchable() || iv.decorations.replace(decorations) == decorations {
 			return;
 		}
 		tracing::debug!(?decorations, "decorations requested");

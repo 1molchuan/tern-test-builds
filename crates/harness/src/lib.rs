@@ -5,13 +5,13 @@
 //!   [`scenario`] commands (`shot`, `serve`); between commands `serve` still
 //!   applies background results as they arrive, a frame each.
 //! - [`cli::run`] is a harness app's command line: the runtime's
-//!   ([`stencil_window::cli`]: window, `register`, `unregister`, `bundle`)
-//!   plus `shot`, `serve`, `ctl`, `help dev` and the window's `--control`
-//!   endpoint; [`#[app]`](stencil_window::app) emits the `main` calling it
-//!   for an app with a world (or the `harness` flag).
+//!   ([`stencil_window::cli`]: window, `register`, `unregister`, `bundle`) plus
+//!   `shot`, `serve`, `ctl`, `help dev` and the window's `--control` endpoint;
+//!   [`#[app]`](stencil_window::app) emits the `main` calling it for an app
+//!   with a world (or the `harness` flag).
 //! - The live control hub drives real windows by control lines through their
-//!   control channels ([`stencil_window::set_channels`]), from the
-//!   `--control` endpoint and from the control sources a document adds
+//!   control channels ([`stencil_window::set_channels`]), from the `--control`
+//!   endpoint and from the control sources a document adds
 //!   ([`control::add_source`]).
 //! - [`dump`] writes the layout dump next to every shot, [`audit`] checks
 //!   goldens' accessibility, and recordings film the target document.

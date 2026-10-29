@@ -15,7 +15,7 @@ use stencil_ui::{
 	TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
 	gfx,
-	};
+};
 
 struct App {
 	ui: Ui<Self>,
@@ -1992,10 +1992,7 @@ fn a_clamped_code_preview_mounts_only_its_rows_and_still_scrolls_sideways() {
 	assert!((6..30).contains(&clamped), "the clamp's rows (and overscan) mount: {clamped}");
 	let body = pane.child(pane.el("c").expect("code"), "sf-code-body");
 	let ui = &pane.app.ui;
-	assert!(
-		ui.scroll_size(body).w > ui.client_size(body).w + 100.0,
-		"a long line scrolls sideways"
-	);
+	assert!(ui.scroll_size(body).w > ui.client_size(body).w + 100.0, "a long line scrolls sideways");
 	pane.click(pane.child(pane.el("c").expect("code"), "sf-code-more"));
 	pane.sync();
 	pane.sync();

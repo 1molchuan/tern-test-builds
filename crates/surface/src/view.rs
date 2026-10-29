@@ -101,7 +101,7 @@ use stencil_ui::{
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
 	input::Preedit,
-	};
+};
 
 use crate::{
 	clock::{Rate, Timer},

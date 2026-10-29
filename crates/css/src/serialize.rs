@@ -24,8 +24,8 @@
 //! [`MediaQuery`] without a `prefers-contrast`,
 //! `prefers-reduced-transparency` or `prefers-color-scheme` feature (the
 //! parser only produces contradictions through one of those, so the reparsed
-//! query also carries it), and floats outside what decimal text reaches (`NaN`, infinities other
-//! than `animation-iteration-count: infinite`).
+//! query also carries it), and floats outside what decimal text reaches (`NaN`,
+//! infinities other than `animation-iteration-count: infinite`).
 
 use std::fmt::{self, Display, Formatter};
 
@@ -1088,10 +1088,9 @@ impl Display for MediaQuery {
 				(None, Some(t), _) => {
 					feature(f, format_args!("(prefers-reduced-transparency: {})", transparency(!t)))
 				},
-				(None, None, Some(s)) => feature(
-					f,
-					format_args!("(prefers-color-scheme: {})", scheme(s != Scheme::Dark)),
-				),
+				(None, None, Some(s)) => {
+					feature(f, format_args!("(prefers-color-scheme: {})", scheme(s != Scheme::Dark)))
+				},
 				(None, None, None) => feature(
 					f,
 					format_args!("(prefers-contrast: more) and (prefers-contrast: no-preference)"),
@@ -1612,8 +1611,8 @@ mod tests {
 		);
 		assert!(nested.never_matches);
 		let schemes = media_of(
-			"a { @media (prefers-color-scheme: dark) { @media (prefers-color-scheme: light) { \
-			 color: red } } }",
+			"a { @media (prefers-color-scheme: dark) { @media (prefers-color-scheme: light) { color: \
+			 red } } }",
 		);
 		assert!(schemes.never_matches);
 		let out = nested.to_string();

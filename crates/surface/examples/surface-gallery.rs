@@ -20,8 +20,7 @@ use stencil_encoding::{
 use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
-use stencil_ui::{
-	HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx, };
+use stencil_ui::{HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx};
 
 /// Page width in CSS px.
 const WIDTH: u32 = 980;

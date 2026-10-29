@@ -394,6 +394,7 @@ pub use menu::Tray;
 pub use menu::{Action, Check, Image, Menu, MenuItem, Role, RoleItem, Submenu, SubmenuKind};
 pub use permission::{Permission, permission, request_permission};
 pub use plist::{PlistValue, agent_plist};
+pub(crate) use points::{Point64, Rect64, Size64};
 #[cfg(feature = "share")]
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]
@@ -424,8 +425,6 @@ pub use webview::{
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};
-
-pub(crate) use points::{Point64, Rect64, Size64};
 
 /// Configuration of a window: the first one, opened by [`run`], and on
 /// macOS, Linux and Windows the ones opened through `Host::open_window`.

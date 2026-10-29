@@ -93,8 +93,8 @@ pub use scene::{
 	GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh, MeshVertex,
 	Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
 };
-pub use stencil_geom::{Point, Rect, Size};
 pub use scope::ErrorScope;
+pub use stencil_geom::{Point, Rect, Size};
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient};
 pub use timing::FrameTimings;

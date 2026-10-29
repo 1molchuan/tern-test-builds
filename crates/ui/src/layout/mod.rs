@@ -68,11 +68,7 @@ pub use taffy::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
-use crate::{
-	ComputedStyle, Document, NodeId,
-	gfx::Size,
-	text,
-};
+use crate::{ComputedStyle, Document, NodeId, gfx::Size, text};
 
 /// Content measure of a leaf box whose size the layout cannot know, such as
 /// a painter-backed element whose height follows its width (apps register it

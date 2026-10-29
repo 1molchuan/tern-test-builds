@@ -21,6 +21,8 @@ use stencil_db::sqlite::{
 	conn::{JOURNAL_MODES, LOCKING_MODES},
 	ops::{Op, Reply, Ticket},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
 	SelectHandle, SelectOption,
@@ -29,8 +31,6 @@ use stencil_system::{MessageBox, MessageKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{Inbox, Reload, SqliteView, tools};
 use crate::{

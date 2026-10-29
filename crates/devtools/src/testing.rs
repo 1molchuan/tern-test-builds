@@ -5,8 +5,7 @@
 use serde_json::{Value as Json, json};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
-	gfx::Size,
+	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Size,
 };
 use stencil_window::{Driver, Emulation, GpuMemory, Lent, Opening, Synced, Timeline};
 

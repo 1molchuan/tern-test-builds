@@ -211,7 +211,8 @@ pub fn displays(shared: &Shared) -> Vec<Display> {
 			.and_then(|value| value.as_f64())
 			.unwrap_or(0.0)
 	};
-	let frame = Rect64 { x: 0.0, y: 0.0, width: number("width"), height: number("height") };
+	let frame =
+		Rect64 { x: 0.0, y: 0.0, width: number("width"), height: number("height") };
 	let work_area = Rect64 {
 		x:      number("availLeft"),
 		y:      number("availTop"),

@@ -108,9 +108,10 @@ fn setter(ident: &Ident, ty: &Type, attrs: &[syn::Attribute], opts: &Opts) -> To
 		};
 	}
 	let (param, value) = match inner.filter(|_| !opts.option) {
-		Some(inner) if opts.into => {
-			(quote!(impl ::core::convert::Into<#inner>), quote!(::core::option::Option::Some(#ident.into())))
-		},
+		Some(inner) if opts.into => (
+			quote!(impl ::core::convert::Into<#inner>),
+			quote!(::core::option::Option::Some(#ident.into())),
+		),
 		Some(inner) => (inner.to_token_stream(), quote!(::core::option::Option::Some(#ident))),
 		None if opts.into => (quote!(impl ::core::convert::Into<#ty>), quote!(#ident.into())),
 		None => (ty.to_token_stream(), quote!(#ident)),

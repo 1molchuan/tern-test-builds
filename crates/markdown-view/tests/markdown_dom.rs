@@ -605,7 +605,11 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	handle.set_source(&mut app.ui, &partial);
 	app.ui.update(0.0);
 	let svg = drawing(&app.ui, handle.root).expect("the partial figure draws");
-	assert_eq!(app.ui.box_size(svg), stencil_ui::gfx::Size::new(300.0, 100.0), "sized by the root tag, as written");
+	assert_eq!(
+		app.ui.box_size(svg),
+		stencil_ui::gfx::Size::new(300.0, 100.0),
+		"sized by the root tag, as written"
+	);
 
 	// A finished source that does not parse shows as its code.
 	handle.set_streaming(false);

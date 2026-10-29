@@ -80,7 +80,11 @@ impl HasUi for Gallery {
 impl Doc for Gallery {
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		if self.system_dark.replace(system.dark) != Some(system.dark) {
-			self.set_theme(if system.dark { Theme::Dark } else { Theme::Light });
+			self.set_theme(if system.dark {
+				Theme::Dark
+			} else {
+				Theme::Light
+			});
 		}
 		system
 	}

@@ -390,13 +390,7 @@ pub enum Fence {
 /// view rooted at `root` draws, `partial` while the fence is still being
 /// written. A finished source is checked (parsed) here, once per source:
 /// one that does not parse is code.
-pub fn fence<A: 'static>(
-	ui: &Ui<A>,
-	root: NodeId,
-	at: usize,
-	text: &str,
-	partial: bool,
-) -> Fence {
+pub fn fence<A: 'static>(ui: &Ui<A>, root: NodeId, at: usize, text: &str, partial: bool) -> Fence {
 	let (source, size) = if partial {
 		let repaired = repair(text);
 		let size = repaired.as_deref().and_then(root_size);
@@ -456,12 +450,7 @@ fn fresh() -> State {
 }
 
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
-pub fn attach<A: 'static>(
-	ui: &mut Ui<A>,
-	svg: NodeId,
-	state: Rc<RefCell<State>>,
-	size: [f32; 2],
-) {
+pub fn attach<A: 'static>(ui: &mut Ui<A>, svg: NodeId, state: Rc<RefCell<State>>, size: [f32; 2]) {
 	ui.set_intrinsic(svg, Some(size));
 	ui.set_painter(svg, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&state, cx))));
 }

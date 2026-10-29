@@ -124,9 +124,9 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	model.viewport = viewport;
 	model.original = state.original;
 	let (size, scale) = viewport;
-	model.preset = PRESETS.iter().position(|p| {
-		p.width == size.w && p.height == size.h && p.scale.is_none_or(|s| s == scale)
-	});
+	model.preset = PRESETS
+		.iter()
+		.position(|p| p.width == size.w && p.height == size.h && p.scale.is_none_or(|s| s == scale));
 	cx.bump(&mut model.version);
 }
 

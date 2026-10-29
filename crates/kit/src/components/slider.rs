@@ -170,10 +170,7 @@ fn commit<A: HasUi>(app: &mut A, root: NodeId) {
 
 /// The step of the slider at `root` nearest window x `x` along its bar.
 fn at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32) -> usize {
-	let Some((bar, max)) = ui
-		.state::<SliderState<A>>(root)
-		.map(|s| (s.bar, s.max()))
-	else {
+	let Some((bar, max)) = ui.state::<SliderState<A>>(root).map(|s| (s.bar, s.max())) else {
 		return 0;
 	};
 	let r = ui.rect(bar);
@@ -273,10 +270,7 @@ impl<A: HasUi> Component<A> for Slider<A> {
 		});
 		ui.on(track, EventKind::PointerMove, move |app: &mut A, ev: &mut Event| {
 			let ui = app.ui();
-			if ui
-				.state::<SliderState<A>>(root)
-				.is_some_and(|s| s.dragging)
-			{
+			if ui.state::<SliderState<A>>(root).is_some_and(|s| s.dragging) {
 				let i = at(ui, root, ev.x);
 				input(app, root, i);
 			}

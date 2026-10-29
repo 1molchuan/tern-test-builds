@@ -6,9 +6,9 @@ use std::any::Any;
 
 #[cfg(not(target_arch = "wasm32"))]
 use serde_json::{Value, json};
+use stencil_platform::{Action, Host, Menu, Point, Tray};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_platform::{Check, MenuItem, Role, Submenu, SubmenuKind};
-use stencil_platform::{Action, Host, Menu, Point, Tray};
 use stencil_ui::{Document, InputEvent, Modifiers};
 
 /// The menus a document shows through its window: its menu bar, Dock menu

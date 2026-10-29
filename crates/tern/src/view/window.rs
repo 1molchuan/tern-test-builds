@@ -150,13 +150,10 @@ fn reopen(app: &mut Tern, host: &mut Host) {
 fn keep_place(app: &mut Tern, host: &Host) {
 	let size = host.size();
 	let frame = host.window().frame();
-	if app
-		.session
-		.set_window_place(
-			(f64::from(size.w), f64::from(size.h)),
-			Some((f64::from(frame.x), f64::from(frame.y))),
-		)
-	{
+	if app.session.set_window_place(
+		(f64::from(size.w), f64::from(size.h)),
+		Some((f64::from(frame.x), f64::from(frame.y))),
+	) {
 		app.session.publish();
 	}
 }
@@ -613,7 +610,11 @@ impl Doc for Tern {
 		self.render();
 		Preferences {
 			dark: self.dark_slot(),
-			reduce_motion: self.session.settings.reduce_motion.applies(system.reduce_motion),
+			reduce_motion: self
+				.session
+				.settings
+				.reduce_motion
+				.applies(system.reduce_motion),
 			..system
 		}
 	}

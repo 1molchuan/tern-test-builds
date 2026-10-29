@@ -10,13 +10,13 @@ use crate::{Document, HasUi, NodeId, anim, css, gfx, input, layout, paint, style
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Preferences {
 	/// Dark appearance (`prefers-color-scheme: dark`).
-	pub dark:                        bool,
+	pub dark: bool,
 	/// Reduce Motion (`prefers-reduced-motion: reduce`).
-	pub reduce_motion:               bool,
+	pub reduce_motion: bool,
 	/// Reduce Transparency (`prefers-reduced-transparency: reduce`).
-	pub reduce_transparency:         bool,
+	pub reduce_transparency: bool,
 	/// Increase Contrast (`prefers-contrast: more`).
-	pub increase_contrast:           bool,
+	pub increase_contrast: bool,
 	/// Differentiate Without Color.
 	pub differentiate_without_color: bool,
 }
@@ -164,7 +164,11 @@ impl Document {
 		if self.preferences() == preferences {
 			return;
 		}
-		self.color_scheme = if preferences.dark { css::Scheme::Dark } else { css::Scheme::Light };
+		self.color_scheme = if preferences.dark {
+			css::Scheme::Dark
+		} else {
+			css::Scheme::Light
+		};
 		self.reduced_motion = preferences.reduce_motion;
 		self.reduced_transparency = preferences.reduce_transparency;
 		self.increased_contrast = preferences.increase_contrast;

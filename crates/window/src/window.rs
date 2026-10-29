@@ -1409,9 +1409,7 @@ impl<D: Doc> DocWindow<D> {
 				!fields.is_empty()
 			},
 			Event::FocusTextField { id, at } => convert::text_field_node(self.doc.ui(), id)
-				.is_some_and(|node| {
-					self.dispatch(InputEvent::FocusField { node, x: at.x, y: at.y })
-				}),
+				.is_some_and(|node| self.dispatch(InputEvent::FocusField { node, x: at.x, y: at.y })),
 			other => self.input(host, other, time),
 		}
 	}
@@ -1551,10 +1549,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
-		self
-			.doc
-			.ui()
-			.set_viewport(size.w, size.h, scale as f32);
+		self.doc.ui().set_viewport(size.w, size.h, scale as f32);
 		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
 			#[cfg(not(target_os = "android"))]

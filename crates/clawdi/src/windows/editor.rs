@@ -591,7 +591,10 @@ impl PatternEditor {
 
 	/// Deletes custom preset `id` (called `name`).
 	fn delete(&mut self, id: &str, name: &str) {
-		match self.shared.update(|data| data.update_presets(|presets| presets.delete(id))) {
+		match self
+			.shared
+			.update(|data| data.update_presets(|presets| presets.delete(id)))
+		{
 			Ok(()) => {
 				self.model.deselect();
 				self.model.status = format!("Deleted {name}");

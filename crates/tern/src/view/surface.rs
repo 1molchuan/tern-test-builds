@@ -71,6 +71,8 @@ use std::collections::VecDeque;
 use std::{fmt, path::PathBuf, str::FromStr};
 
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_surface::{
 	Chat, Env, Hosts, Output, Ran, RunId, Shell, View,
 	find::{Hit, Query},
@@ -79,8 +81,6 @@ use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal};
 use stencil_termview::{Align, Fit, Grid, Target, TermHost};
 use stencil_ui::{Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{Tern, fixture::Fixture, lightbox, menus, runs, surface_media};
 #[cfg(not(target_arch = "wasm32"))]

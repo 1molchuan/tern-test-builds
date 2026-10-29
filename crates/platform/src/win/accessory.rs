@@ -156,9 +156,7 @@ pub fn to_pixels(frame: Rect64, displays: &[Display]) -> [i32; 4] {
 	};
 	let scale = displays
 		.iter()
-		.min_by(|a, b| {
-			distance(&Rect64::from(a.frame)).total_cmp(&distance(&Rect64::from(b.frame)))
-		})
+		.min_by(|a, b| distance(&Rect64::from(a.frame)).total_cmp(&distance(&Rect64::from(b.frame))))
 		.map_or(1.0, |display| display.scale);
 	[frame.x, frame.y, frame.width, frame.height].map(|value| (value * scale).round() as i32)
 }

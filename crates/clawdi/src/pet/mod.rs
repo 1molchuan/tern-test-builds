@@ -204,7 +204,8 @@ impl Pet {
 		let matching = {
 			let data = shared.borrow();
 			let pattern = data.pattern();
-			data.presets()
+			data
+				.presets()
 				.matching_preset(pattern)
 				.filter(|preset| pattern.selected_preset_id.as_deref() != Some(preset.id.as_str()))
 				.map(|preset| preset.id.clone())

@@ -133,7 +133,8 @@ impl Host {
 	/// [`Event::Command`](crate::Event::Command), and the caret places the
 	/// IME candidate window.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.shared
+		self
+			.shared
 			.set_text_input(input.map(|input| Rect64::from(input.caret)));
 	}
 

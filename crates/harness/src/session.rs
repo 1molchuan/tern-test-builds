@@ -155,8 +155,9 @@ struct Slot<A: 'static> {
 	/// Fingers the scenario holds on its touch screen.
 	touches:     synth::Touches,
 	/// The app's extensions around the document
-	/// ([`App::extensions`](stencil_window::App::extensions); headless, only their
-	/// [`Extension::updated`](stencil_window::Extension::updated) runs).
+	/// ([`App::extensions`](stencil_window::App::extensions); headless, only
+	/// their [`Extension::updated`](stencil_window::Extension::updated)
+	/// runs).
 	extensions:  Extensions<A>,
 }
 
@@ -2105,7 +2106,6 @@ pub fn run_file_observed<A: Harness>(
 #[cfg(test)]
 mod tests {
 	use stencil_ui::{DragData, DragOps, DropOp, EventKind, HasUi, Ui, css::Property as P};
-
 	use stencil_window::{
 		Action, App, Doc, Menu,
 		grammar::{Form, Grammar, Token},
@@ -2595,12 +2595,10 @@ mod tests {
 	impl Doc for Panel {}
 
 	/// The `probe` words.
-	const PROBE: stencil_window::grammar::CommandSet =
-		stencil_window::grammar::CommandSet::new("probe", &[Form::text(
-			"probe",
-			"open|close|grab|served",
-			"a test extension",
-		)]);
+	const PROBE: stencil_window::grammar::CommandSet = stencil_window::grammar::CommandSet::new(
+		"probe",
+		&[Form::text("probe", "open|close|grab|served", "a test extension")],
+	);
 
 	/// A test extension: `probe open` and `probe close` open and close the
 	/// companion `probe`, `probe grab` takes the next press from the

@@ -50,6 +50,8 @@
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
 
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{DotState, StatusDot};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -58,8 +60,6 @@ use stencil_ui::{
 	ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{
 	Tern,

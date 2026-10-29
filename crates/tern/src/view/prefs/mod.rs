@@ -73,14 +73,14 @@ mod segments;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::prefs::{self as kit, Form, Group, PrefsApp};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, Key, Modifiers, NodeId, PointerButton, ScrollBehavior, ScrollBlock, css::Length, ui,
 };
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 pub use self::databases::dialog;
 use super::{Tern, fixture::Fixture, menus, palette, stage, zoom};

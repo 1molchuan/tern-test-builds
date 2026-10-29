@@ -48,6 +48,8 @@ use std::{
 	time::Duration,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
 use stencil_kit::{Kbds, MenuItem, Segmented, SegmentedHandle, ToastLevel};
 use stencil_procs::{Proc, Snapshot};
 use stencil_sys::process::Signal;
@@ -58,8 +60,6 @@ use stencil_ui::{
 	ui,
 };
 use stencil_window::grammar::{Grammar, OnOff};
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use self::table::{Cells, Fill, Row};
 use super::{Tern, menus, vrows};

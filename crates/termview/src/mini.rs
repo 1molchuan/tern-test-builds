@@ -35,7 +35,7 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	gfx,
 	input::PaintedSelection,
-	};
+};
 
 use crate::{
 	Metrics,

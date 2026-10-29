@@ -73,9 +73,7 @@ fn drop_at(app: &mut App, x: f32, y: f32, data: DragData) {
 /// The drop line's rect when it shows.
 fn drop_line(app: &mut App) -> Option<stencil_ui::gfx::Rect> {
 	let el = app.md().chrome.clipboard.line?;
-	app.ui
-		.has_class(el, "on")
-		.then(|| app.ui.rect_now(el))
+	app.ui.has_class(el, "on").then(|| app.ui.rect_now(el))
 }
 
 #[test]

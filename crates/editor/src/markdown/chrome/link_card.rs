@@ -17,9 +17,7 @@ use stencil_markdown::edit::{
 		core::{extend_mark_range, set_text_selection},
 	},
 };
-use stencil_ui::{
-	Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, ui,
-};
+use stencil_ui::{Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, ui};
 
 use super::{
 	place::Side,

@@ -185,7 +185,11 @@ impl Doc for App {
 	const SERVICES: &'static [stencil_window::Service] = &[stencil_system::service::<Self>()];
 
 	fn preferences(&mut self, system: Preferences) -> Preferences {
-		let theme = if system.dark { Theme::Dark } else { Theme::Light };
+		let theme = if system.dark {
+			Theme::Dark
+		} else {
+			Theme::Light
+		};
 		theme.apply(&mut self.ui);
 		CanvasView::refresh(self, KEY);
 		system

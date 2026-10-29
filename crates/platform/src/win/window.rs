@@ -983,7 +983,9 @@ impl Shared {
 			unsafe { TrackMouseEvent(&mut track) };
 		}
 		self.dispatch(Event::PointerMove {
-			pos:     self.point(input::lparam_point(self.client_lparam(lparam))).into(),
+			pos:     self
+				.point(input::lparam_point(self.client_lparam(lparam)))
+				.into(),
 			pressed: false,
 			pointer: Pointer::MOUSE,
 			mods:    input::held().modifiers(Keymap::Pc),
@@ -1710,7 +1712,12 @@ impl Shared {
 			(16, PointerButton::Forward),
 		] {
 			if buttons & bit != 0 {
-				self.dispatch(Event::PointerUp { pos: pos.into(), button, pointer: Pointer::MOUSE, mods });
+				self.dispatch(Event::PointerUp {
+					pos: pos.into(),
+					button,
+					pointer: Pointer::MOUSE,
+					mods,
+				});
 			}
 		}
 		self.dispatch(Event::DragEnded(op));

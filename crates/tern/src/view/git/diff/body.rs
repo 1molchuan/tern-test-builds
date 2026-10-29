@@ -481,11 +481,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 			&& matches!(open.request.scope, Scope::Staged | Scope::Unstaged)
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
-		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_)))
-			.then(|| {
-				let s = app.ui.client_size(n.scroll);
-				wrap_width([s.w, s.h])
-			}),
+		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_))).then(|| {
+			let s = app.ui.client_size(n.scroll);
+			wrap_width([s.w, s.h])
+		}),
 		one: (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
 		reveal,
 	};

@@ -589,7 +589,8 @@ impl Host {
 	/// and its scale.
 	pub fn displays(&self) -> Vec<Display> {
 		let size = self.state.size.get();
-		let frame = Rect::from(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height });
+		let frame =
+			Rect::from(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height });
 		vec![Display { frame, work_area: frame, scale: self.state.scale.get(), primary: true }]
 	}
 

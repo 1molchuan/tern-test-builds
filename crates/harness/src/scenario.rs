@@ -1,5 +1,5 @@
-//! The scenario DSL every [`Harness`](crate::Harness) app speaks, shared with the Chrome
-//! reference harness (`tools/ref/scenario.ts`).
+//! The scenario DSL every [`Harness`](crate::Harness) app speaks, shared with
+//! the Chrome reference harness (`tools/ref/scenario.ts`).
 //!
 //! One command per line, `#` starts a comment, double-quoted strings may
 //! contain spaces and `\"` / `\\` / `\n` (newline) / `\t` (tab) escapes. The
@@ -11,8 +11,8 @@
 //! their own ([`Extension::commands`](stencil_window::Extension::commands): the
 //! devtools' `devtools [open|close]`). [`World`] commands are the app's
 //! hooks (the harness's `window.__demo`): each app's are a [`Grammar`]
-//! (usually `#[derive(Grammar)]`, see [`stencil_window::grammar`]) that runs them. A
-//! line's first word says which of them reads it ([`Commands`]); no two
+//! (usually `#[derive(Grammar)]`, see [`stencil_window::grammar`]) that runs
+//! them. A line's first word says which of them reads it ([`Commands`]); no two
 //! claim one word.
 //!
 //! Extensions the harness does not know (native drivers only):
@@ -80,9 +80,9 @@
 //! - `target <name>`: later input and inspection commands go to another of the
 //!   app's documents (Reel's `popup`); `main` is the first.
 //! - `menu <id>`: choose the enabled menu action `id` of the target document
-//!   ([`Doc::menus`](stencil_window::Doc::menus)): from its open context menu (which
-//!   then closes), else its menu bar, Dock or tray menu. `menu-close` dismisses
-//!   the open context menu.
+//!   ([`Doc::menus`](stencil_window::Doc::menus)): from its open context menu
+//!   (which then closes), else its menu bar, Dock or tray menu. `menu-close`
+//!   dismisses the open context menu.
 //! - `a11y ACTION SELECTOR [VALUE]`: an assistive-technology action (AccessKit
 //!   [`Action`], [`A11Y_ACTIONS`]) on the first element matching `SELECTOR`
 //!   (one token: quote selectors with spaces), as a screen reader requests it:
@@ -107,7 +107,8 @@
 //!   system's) holds exactly those flavors; a raw flavor `TYPE` (a UTI such as
 //!   `com.apple.drawing`, a MIME type) holds the bytes of the file at `PATH`,
 //!   read when the command runs. Paste it with the paste key (`key Meta+v`),
-//!   which runs [`Doc::paste`](stencil_window::Doc::paste) before a text field's paste.
+//!   which runs [`Doc::paste`](stencil_window::Doc::paste) before a text
+//!   field's paste.
 //!
 //! The app's extensions bring words of their own (`stencil-system`'s
 //! `dialog`, `notification-click`, …; `stencil-spelling`'s `spelling`),

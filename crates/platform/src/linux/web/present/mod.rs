@@ -363,10 +363,8 @@ mod tests {
 	#[test]
 	fn a_page_clipped_away_shows_nothing() {
 		let page = Rect64 { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
-		let look = WebViewLook {
-			clip: Some(Rect::new(100.0, 0.0, 10.0, 10.0)),
-			..WebViewLook::default()
-		};
+		let look =
+			WebViewLook { clip: Some(Rect::new(100.0, 0.0, 10.0, 10.0)), ..WebViewLook::default() };
 		assert!(region(page, &look, true, 1.0).is_empty());
 	}
 }

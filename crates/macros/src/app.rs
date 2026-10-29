@@ -656,7 +656,8 @@ mod tests {
 		let gated_boot = format!("{native} fn boot (_ :");
 		assert!(!out.contains(&gated_boot), "{out}");
 
-		let attr = quote!(name = "example", id = "com.example.app", window = options, web_boot = web::boot);
+		let attr =
+			quote!(name = "example", id = "com.example.app", window = options, web_boot = web::boot);
 		let out = expand(attr, item)
 			.expect("the app should expand")
 			.to_string();

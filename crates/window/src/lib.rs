@@ -12,13 +12,13 @@
 //! - [`cli::run`] is every app's command line (window, `register` /
 //!   `unregister` of its URL schemes and file types for the current user,
 //!   `bundle` into a macOS `.app`; the harness's command line adds `shot`,
-//!   `serve`, `ctl` and `--control`); [`#[app]`](app) on an app's
-//!   boot function implements [`App`] and emits the `main` calling it, and
-//!   on wasm32 the exported `mount` a web page calls instead (`web::mount`:
-//!   the same identity, boot and extensions on a `<canvas>`). The
-//!   runtime sets the app's identity ([`App::identity`]: id, display name and
-//!   packaging metadata), associations (its [`App::BUNDLE`]'s) and web view
-//!   policy ([`App::WEB_VIEWS`]) before anything else, and takes `--open-url` /
+//!   `serve`, `ctl` and `--control`); [`#[app]`](app) on an app's boot function
+//!   implements [`App`] and emits the `main` calling it, and on wasm32 the
+//!   exported `mount` a web page calls instead (`web::mount`: the same
+//!   identity, boot and extensions on a `<canvas>`). The runtime sets the app's
+//!   identity ([`App::identity`]: id, display name and packaging metadata),
+//!   associations (its [`App::BUNDLE`]'s) and web view policy
+//!   ([`App::WEB_VIEWS`]) before anything else, and takes `--open-url` /
 //!   `--open-file` out of the launch's arguments (and of a single-instance
 //!   app's forwarded second launches), delivering them as `stencil-system`'s
 //!   `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once the document is
@@ -229,9 +229,9 @@ pub use convert::translate;
 pub use driver::{Driver, Emulation, FrameTiming, GpuMemory, Opening, Timeline};
 pub use extension::{Extension, Extensions, Lent, PopupEnded, Route, Service, Synced};
 pub use launch::{associations, opens, second_instance, set_associations};
-pub use menus::{Menus, swallowed_release};
 #[cfg(not(target_arch = "wasm32"))]
 pub use menus::no_menus_json;
+pub use menus::{Menus, swallowed_release};
 #[cfg(not(target_arch = "wasm32"))]
 pub use pane::Pane;
 pub use serde_json::Value as Json;

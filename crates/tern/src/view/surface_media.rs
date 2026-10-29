@@ -74,14 +74,14 @@ use stencil_git::{
 	asset::Blob,
 	repos::{Opening, Place},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_harness::{CommandError, Settle};
+use stencil_icons::IconSet;
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
-use stencil_icons::IconSet;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
-#[cfg(not(target_arch = "wasm32"))]
-use stencil_harness::{CommandError, Settle};
 
 use super::{
 	Tern,
