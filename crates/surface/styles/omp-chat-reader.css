@@ -924,7 +924,7 @@
 
 /* folded (omp-composer.css): the glass closes to a 36px pill — the caption
    at the text's left edge, the usage at the right */
-.sf-chat-reader.sf-unfocused .sf-col[data-role^='omp.editor'] {
+.sf-chat-reader.sf-folded .sf-col[data-role^='omp.editor'] {
 	min-height: 36px;
 	padding: 6px 12px 6px 18px;
 	gap: 0;
@@ -934,28 +934,28 @@
 	font-size: 12.5px;
 	letter-spacing: -0.006em;
 }
-.sf-chat-reader.sf-unfocused .sf-row[data-role='omp.composer.bar'] {
+.sf-chat-reader.sf-folded .sf-row[data-role='omp.composer.bar'] {
 	min-height: 24px;
 	margin: 0 -2px 0 -8px;
 }
-.sf-chat-reader.sf-unfocused
+.sf-chat-reader.sf-folded
 	.sf-row[data-role='omp.composer.bar']
 	> :is([data-role='omp.composer.model'], [data-role='omp.composer.effort'])
 	> .sf-text,
-.sf-chat-reader.sf-unfocused
+.sf-chat-reader.sf-folded
 	.sf-row[data-role='omp.composer.bar']
 	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
 	line-height: 24px;
 }
-.sf-chat-reader.sf-unfocused
+.sf-chat-reader.sf-folded
 	:is(
 		[data-role='omp.composer.thinking'],
 		.sf-row[data-role='omp.composer.model'],
 		.sf-row[data-role='omp.composer.effort']
 	),
-.sf-chat-reader.sf-unfocused [data-role='omp.composer.stop'],
-.sf-chat-reader.sf-unfocused [data-role='omp.composer.send'] .kbd,
-.sf-chat-reader.sf-unfocused .sf-status[data-role='omp.composer.extras'] {
+.sf-chat-reader.sf-folded [data-role='omp.composer.stop'],
+.sf-chat-reader.sf-folded [data-role='omp.composer.send'] .kbd,
+.sf-chat-reader.sf-folded .sf-status[data-role='omp.composer.extras'] {
 	height: 24px;
 }
 .sf-chat-reader [data-role='omp.composer.stop'],

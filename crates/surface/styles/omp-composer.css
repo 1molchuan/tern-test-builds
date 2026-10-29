@@ -785,7 +785,8 @@
 	white-space: pre;
 }
 
-/* ---------- folded (.sf-unfocused: the pane isn't the one being typed in):
+/* ---------- folded (.sf-folded: the pane isn't the one being typed in and
+   the host folds unfocused composers, `Env::fold_unfocused`):
    the composer gives its room to the transcript and keeps its bar as one
    row — the host's caption for the session (`.sf-caption`, the view's deco
    first in omp's bar) and the usage. The text rows glide shut on the
@@ -818,12 +819,12 @@
 		opacity 0.18s var(--ease),
 		margin 0.32s var(--ease);
 }
-.sf-unfocused .sf-col[data-role^='omp.editor'] {
+.sf-folded .sf-col[data-role^='omp.editor'] {
 	padding-top: 6px;
 	padding-bottom: 6px;
 	gap: 0;
 }
-.sf-unfocused
+.sf-folded
 	.sf-col[data-role^='omp.editor']
 	> :is(
 		[data-role='omp.composer.focus'],
@@ -843,7 +844,7 @@
 		padding 0.32s var(--ease),
 		box-shadow 0.18s var(--ease);
 }
-.sf-unfocused .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
+.sf-folded .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.focus'] {
 	margin-top: 0;
 	padding-bottom: 0;
 	box-shadow: none;
@@ -913,7 +914,7 @@
 	text-overflow: ellipsis;
 	white-space: pre;
 }
-.sf-unfocused .sf-caption {
+.sf-folded .sf-caption {
 	opacity: 1;
 	transform: none;
 	transition:
@@ -938,7 +939,7 @@
 		background-color 0.15s var(--ease),
 		color 0.15s var(--ease);
 }
-.sf-unfocused
+.sf-folded
 	.sf-row[data-role='omp.composer.bar']
 	> :is(
 		[data-role='omp.composer.model'],
@@ -953,7 +954,7 @@
 	transform: translateY(3px);
 	pointer-events: none;
 }
-.sf-unfocused [data-role='omp.composer.usage'] {
+.sf-folded [data-role='omp.composer.usage'] {
 	color: var(--t3);
 }
 

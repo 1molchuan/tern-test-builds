@@ -345,6 +345,16 @@ pub fn build(app: &mut Tern) {
 		|s| s.context_bar,
 		|s, v| s.context_bar = v,
 	);
+	switch(
+		app,
+		sec,
+		"Keep composer open",
+		"omp's composer stays open in full when you move to another pane. Off, it folds to one \
+		 row — the session's name, any unsent draft and the usage — giving its room to the \
+		 conversation.",
+		|s| s.keep_composer_open,
+		|s, v| s.keep_composer_open = v,
+	);
 	segmented(
 		app,
 		sec,

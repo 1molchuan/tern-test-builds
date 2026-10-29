@@ -168,7 +168,7 @@ html.tn-phone {
 		margin: 0 4px 4px;
 		padding: 14px 14px 8px 18px;
 	}
-	.sf-chat-reader.sf-unfocused .sf-col[data-role^='omp.editor'] {
+	.sf-chat-reader.sf-folded .sf-col[data-role^='omp.editor'] {
 		min-height: 48px;
 		padding: 8px 12px 8px 18px;
 	}

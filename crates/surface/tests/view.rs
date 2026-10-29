@@ -45,6 +45,9 @@ struct Pane {
 	thoughts: bool,
 	/// The host pane is its tab's focus.
 	focused:  bool,
+	/// The composer folds while the pane is unfocused (Tern's "Keep composer
+	/// open" off).
+	fold:     bool,
 	/// The host window has keyboard focus.
 	window:   bool,
 	/// The host's caption for the composer.
@@ -106,6 +109,7 @@ impl Pane {
 			still: false,
 			thoughts: false,
 			focused: true,
+			fold: true,
 			window: true,
 			caption: String::new(),
 			place: (String::new(), String::new()),
@@ -203,6 +207,7 @@ impl Pane {
 			expand_thoughts:   self.thoughts,
 			chat:              self.chat,
 			focused:           self.focused,
+			fold_unfocused:    self.fold,
 			window_focused:    self.window,
 			caption:           &self.caption,
 			place:             Place {
@@ -3112,6 +3117,57 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 }
 
 #[test]
+fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "n.line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+				{"id": "n.ed", "k": "editor", "p": {"text": "draft", "cursor": 5, "maxLines": 8}},
+			]},
+			{"id": "n.bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "n.usage", "k": "text", "p": {"role": "omp.composer.usage", "text": "9%"}},
+			]},
+		]},
+	]}]]));
+	pane.sync();
+	let dock = pane
+		.app
+		.ui
+		.ancestors(pane.el("n").expect("composer drawn"))
+		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
+		.expect("the dock region");
+	let line = pane.el("n.line").expect("line drawn");
+	let open = pane.app.ui.box_size(line)[1];
+	assert!(open > 0.0);
+	// Kept open: unfocused, the composer keeps its height; the caret still
+	// holds steady.
+	pane.fold = false;
+	pane.focused = false;
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
+	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
+	assert_eq!(pane.app.ui.box_size(line)[1], open, "the line stays open");
+	// The default: turning folding back on folds the unfocused composer.
+	pane.fold = true;
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	assert!(pane.app.ui.has_class(dock, "sf-folded"));
+	assert_eq!(pane.app.ui.box_size(line)[1], 0.0, "the line folds to nothing");
+	// And keeping it open again unfolds it while still unfocused.
+	pane.fold = false;
+	pane.sync();
+	pane.now += 400.0;
+	pane.app.ui.update(pane.now);
+	pane.sync();
+	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
+	assert!(pane.app.ui.box_size(line)[1] > 0.0, "the line is back");
+}
+
+#[test]
 fn the_composer_bar_names_the_place_before_omps_facts() {
 	let mut pane = Pane::new();
 	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -3623,6 +3679,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		expand_thoughts:   pane.thoughts,
 		chat:              pane.chat,
 		focused:           true,
+		fold_unfocused:    true,
 		window_focused:    true,
 		caption:           "",
 		place:             Place::default(),

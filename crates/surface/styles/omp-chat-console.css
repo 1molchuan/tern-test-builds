@@ -1543,7 +1543,7 @@
 /* folded (omp-composer.css): the prompt box closes and the strip stays, the
    session's name as its lead segment where the omp mark was, an unsent draft
    after it, the usage at its right end */
-.sf-chat-console.sf-unfocused
+.sf-chat-console.sf-folded
 	.sf-col[data-role^='omp.editor']
 	> :is([data-role='omp.composer.line'], .sf-editor) {
 	min-height: 0;
@@ -1571,7 +1571,7 @@
 .sf-chat-console .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 	transition: opacity 0.16s var(--ease);
 }
-.sf-chat-console.sf-unfocused .sf-row[data-role='omp.composer.bar'] > .sf-brand {
+.sf-chat-console.sf-folded .sf-row[data-role='omp.composer.bar'] > .sf-brand {
 	opacity: 0;
 }
 

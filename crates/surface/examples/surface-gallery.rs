@@ -119,6 +119,7 @@ fn main() {
 				expand_thoughts: false,
 				chat: Chat::Reader,
 				focused: true,
+				fold_unfocused: true,
 				window_focused: true,
 				caption: "",
 				place: Place::default(),

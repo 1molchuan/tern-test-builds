@@ -162,6 +162,9 @@ pub struct Cx {
 	pub expand_thoughts:   bool,
 	/// omp's composer draws its Markdown.
 	pub markdown_composer: bool,
+	/// omp's composer folds while its pane is unfocused (not "Keep composer
+	/// open", [`stencil_surface::Env::fold_unfocused`]).
+	pub fold_unfocused:    bool,
 	/// How chat transcripts read.
 	pub chat:              Chat,
 	/// The grid's font size (px).
@@ -200,6 +203,7 @@ impl Cx {
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold,
 			expand_thoughts: app.session.settings.expand_thoughts,
+			fold_unfocused: !app.session.settings.keep_composer_open,
 			markdown_composer: app.session.settings.composer_text
 				== crate::settings::ComposerText::Markdown,
 			chat: app.session.settings.surface_chat,
@@ -415,6 +419,7 @@ fn env<'a>(
 		expand_thoughts: cx.expand_thoughts,
 		chat: cx.chat,
 		focused: pane.focused,
+		fold_unfocused: cx.fold_unfocused,
 		window_focused: cx.window_focused,
 		caption: pane.caption,
 		place: pane

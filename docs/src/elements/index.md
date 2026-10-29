@@ -200,8 +200,9 @@ own. Their children go into three region elements, one per region:
 ```
 
 - Classes `sf-region` and `sf-main`, `sf-dock` or `sf-layer`, plus
-  state classes of Tern's own (`sf-unfocused` while the window isn't
-  focused, `sf-h-annotated` while markdown headings stay body size).
+  state classes of Tern's own (`sf-unfocused` while the pane isn't the
+  one being typed in, `sf-folded` while it also folds omp's composer,
+  `sf-h-annotated` while markdown headings stay body size).
 - `data-scope` is the view's scope token (`sf<N>`). Tern confines a
   program's style sheets to the regions carrying it.
 - `data-surface` is the surface's role: `plugin.<plugin>.<block>` for a

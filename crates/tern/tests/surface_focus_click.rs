@@ -54,7 +54,7 @@ fn a_press_that_focuses_an_omp_pane_clicks_its_copy() {
 	] {
 		run(&mut session, line);
 	}
-	assert!(!shown(&mut session, ".sf-unfocused").is_empty(), "omp's composer folds");
+	assert!(!shown(&mut session, ".sf-folded").is_empty(), "omp's composer folds");
 	let (width, height) = (f64::from(viewport.width), f64::from(viewport.height));
 	let copies = shown(&mut session, ".code-copy");
 	let [x, y, w, h] = copies
@@ -83,7 +83,7 @@ fn a_press_that_focuses_an_omp_pane_clicks_its_copy() {
 		"the release clicks the Copy it pressed: {copied:?}"
 	);
 	run(&mut session, "wait 700");
-	assert!(shown(&mut session, ".sf-unfocused").is_empty(), "the composer unfolds after the click");
+	assert!(shown(&mut session, ".sf-folded").is_empty(), "the composer unfolds after the click");
 	let moved = shown(&mut session, ".code-copy");
 	assert!(
 		!moved.iter().any(|(_, r)| at_press(r)),

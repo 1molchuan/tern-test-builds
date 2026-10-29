@@ -201,7 +201,8 @@ Sheets can read them; don't set them.
 | `.sf-chat-reader` / `.sf-chat-spine` / `.sf-chat-console` | Tern's Chat style setting. Inline and screen surfaces (omp sessions, plugin blocks); flow output and lens blocks take none. See [Chat skins](#chat-skins). |
 | `.sf-still` | Reduce Motion is on: loops stop, shimmers go plain, indeterminate bars hold still. |
 | `.sf-paused` | The pane is hidden: loops pause and resume where they were. |
-| `.sf-unfocused` | The pane isn't the one being typed in. omp's composer folds to one row. |
+| `.sf-unfocused` | The pane isn't the one being typed in: carets hold steady. |
+| `.sf-folded` | The pane isn't the one being typed in and Tern's Keep composer open setting (`keep_composer_open` in `settings.json`) is off, the default: omp's composer folds to one row. |
 | `.sf-h-annotated` | Markdown headings stay body size with a dim `#` marker (Tern's Markdown headings setting off, the default). |
 | `.sf-thoughts-open` | Tern's Expand thoughts setting is on: omp's thoughts never fold; a finished one drops its head and sits flush with the answer. |
 | `.sf-covered` | On `main` and `dock` while a picker, modal or full overlay sits in `layer`: their animations pause under the dim. |

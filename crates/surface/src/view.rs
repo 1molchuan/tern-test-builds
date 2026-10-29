@@ -236,11 +236,16 @@ pub struct Env<'a, A: 'static> {
 	/// Tern's "Chat style": how a transcript reads (the regions' `sf-chat-*`
 	/// class; `omp-chat-*.css` draw each). Command blocks take none.
 	pub chat:              Chat,
-	/// The host pane is the one being typed in (its tab's focus). Unfocused
-	/// (`.sf-unfocused` on the regions), the dock's composer folds to one
-	/// row — the caption, a preview of any unsent draft, and the usage —
-	/// giving its room to the transcript.
+	/// The host pane is the one being typed in (its tab's focus).
+	/// Unfocused (`.sf-unfocused` on the regions), carets hold steady and,
+	/// with [`Env::fold_unfocused`], the composer folds.
 	pub focused:           bool,
+	/// Tern's "Keep composer open" setting, inverted: unfocused
+	/// ([`Env::focused`] false), the dock's composer folds to one row — the
+	/// caption, a preview of any unsent draft, and the usage — giving its
+	/// room to the transcript (`.sf-folded` on the regions, [`sync_fold`]).
+	/// Off, an unfocused composer stays open.
+	pub fold_unfocused:    bool,
 	/// The host window has keyboard focus. Blurred (`.sf-blurred` on the
 	/// regions), carets hold steady and stop waking frames to blink.
 	pub window_focused:    bool,
@@ -956,8 +961,9 @@ struct Drawn {
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
 	/// [`Env::reduce_motion`], [`Env::visible`], [`Env::focused`],
-	/// [`Env::window_focused`] and [`Env::sized_headings`].
-	flags:   [bool; 5],
+	/// [`Env::window_focused`], [`Env::sized_headings`] and
+	/// [`Env::fold_unfocused`].
+	flags:   [bool; 6],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -966,8 +972,15 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 5] {
-		[env.reduce_motion, env.visible, env.focused, env.window_focused, env.sized_headings]
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 6] {
+		[
+			env.reduce_motion,
+			env.visible,
+			env.focused,
+			env.window_focused,
+			env.sized_headings,
+			env.fold_unfocused,
+		]
 	}
 
 	/// Whether `surface` and `env` are what was drawn.
@@ -1693,6 +1706,7 @@ impl View {
 			ui.toggle_class(el, "sf-still", env.reduce_motion);
 			ui.toggle_class(el, "sf-paused", !env.visible);
 			ui.toggle_class(el, "sf-unfocused", !env.focused);
+			ui.toggle_class(el, "sf-folded", !env.focused && env.fold_unfocused);
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
@@ -2803,7 +2817,7 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 /// Folds from the last frame's geometry; unfolded rows grow freely once motion
 /// lands.
 fn sync_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
-	let folded = !cx.env.focused;
+	let folded = !cx.env.focused && cx.env.fold_unfocused;
 	let flipped = cx.st.folded != folded;
 	cx.st.folded = folded;
 	let rows = composer_rows(cx);
@@ -3688,6 +3702,11 @@ fn sync_node<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 			}
 		},
 	}
+	if props {
+		// After the kind drew: it may keep the card to a part it built.
+		let host = kinds::card_host(&m);
+		cx.st.hover.host(host, id, node.card().is_some());
+	}
 	if let Some(when) = m.fit {
 		cx.st.fitter(id, when);
 		if props || children != Children::None {
@@ -3783,7 +3802,7 @@ fn drop_node<A: 'static>(ui: &mut Ui<A>, st: &mut State, doc: &Document, id: &st
 	st.rates.remove(id);
 	st.fitters.remove(id);
 	st.actions.remove(id);
-	st.hover.forget(m.el);
+	st.hover.forget(kinds::card_host(&m));
 	if inside || taken || st.regions.contains(&m.el) || !ui.contains(m.el) {
 		return;
 	}
@@ -4117,7 +4136,6 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		p.str("title")
 	};
 	set_attr_opt(ui, el, "title", title);
-	cx.st.hover.host(el, node.id(), node.card().is_some());
 	set_attr_opt(ui, el, "aria-label", p.str("aria"));
 	ui.toggle_class(el, "sf-hidden", p.flag("hidden"));
 	let mut style = InlineStyle::new();
