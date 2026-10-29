@@ -1,5 +1,5 @@
 //! Readers for shapes many commands share: whitespace-aligned tables, JSON
-//! documents, `file:line:col` locations and human sizes.
+//! documents, box-drawn trees, `file:line:col` locations and human sizes.
 
 use serde_json::Value;
 
@@ -372,10 +372,240 @@ pub fn size(s: &str) -> Option<u64> {
 	Some((value * base.powi(power)).round() as u64)
 }
 
+/// A line of a box-drawn tree as `cargo tree`, `uv tree`, `npm ls`,
+/// `pnpm ls`/`why`, `bun pm ls`/`why` and `yarn list` print it; [`branch`]
+/// reads one, [`Forest`] nests them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Branch<'a> {
+	/// Text at column 0 with no glyph: a tree's root (`stencil v0.1.0`,
+	/// `demo@1.0.0 /path`).
+	Root(&'a str),
+	/// An entry whose branch glyph (`├`, `└`, `|-`, `` `- ``, `+-`) sits at
+	/// display `column`, whatever the tool's indent width.
+	Node {
+		/// Display column of the glyph.
+		column: usize,
+		/// Text after the glyph.
+		label:  &'a str,
+	},
+	/// A header over the entries after it whose glyphs sit at `column`, until
+	/// a shallower entry or another header there: cargo's
+	/// `[build-dependencies]` (drawn at that column) and pnpm's
+	/// `dependencies:` (a project's top-level entries, wherever it's drawn).
+	Group {
+		/// Display column of the entries it heads.
+		column: usize,
+		/// Its text (`[dev-dependencies]`, `dependencies:`).
+		label:  &'a str,
+	},
+}
+
+impl<'a> Branch<'a> {
+	/// Its text, glyphs and prefix left out.
+	#[must_use]
+	pub const fn label(&self) -> &'a str {
+		match *self {
+			Self::Root(label) | Self::Node { label, .. } | Self::Group { label, .. } => label,
+		}
+	}
+
+	/// Nesting rank: an entry nests under the nearest earlier line of lower
+	/// rank, so a group sits between its parent and the entries at its column.
+	const fn rank(&self) -> usize {
+		match *self {
+			Self::Root(_) => 0,
+			Self::Group { column, .. } => 2 * column + 1,
+			Self::Node { column, .. } => 2 * column + 2,
+		}
+	}
+}
+
+/// Reads one line of a box-drawn tree.
+///
+/// Rails may be Unicode (`├── `, `│   `, `├─┬ `) or ASCII (`|-- `,
+/// `` `-- ``, `|   `, `+-- `) at any indent width. `None` for blank lines
+/// and text under a tree's rails that isn't an entry or a header (a line
+/// starting with `│` is never a root).
+#[must_use]
+pub fn branch(line: &str) -> Option<Branch<'_>> {
+	let mut rest = line.trim_end();
+	let mut column = 0;
+	loop {
+		let mut chars = rest.chars();
+		match (chars.next(), chars.next()) {
+			(Some('├' | '└'), _) | (Some('|' | '`' | '+'), Some('-')) => {
+				let label = rest
+					.trim_start_matches(['├', '└', '─', '┬', '┐', '|', '`', '+', '-'])
+					.trim_start();
+				return (!label.is_empty()).then_some(Branch::Node { column, label });
+			},
+			(Some(c @ ('│' | '|' | ' ')), _) => {
+				rest = &rest[c.len_utf8()..];
+				column += 1;
+			},
+			(Some(_), _) => break,
+			(None, _) => return None,
+		}
+	}
+	if rest.starts_with('[') && rest.ends_with(']') {
+		return Some(Branch::Group { column, label: rest });
+	}
+	let word = rest
+		.strip_suffix(':')
+		.is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_ascii_alphabetic()));
+	if word {
+		return Some(Branch::Group { column: 0, label: rest });
+	}
+	(column == 0).then_some(Branch::Root(rest))
+}
+
+/// Nests [`Branch`]es in document order into a forest of [`TreeNode`]s.
+///
+/// An entry goes under the nearest earlier root, group or shallower entry,
+/// so a group holds exactly the entries listed after it at its column (and
+/// theirs).
+#[derive(Debug, Default)]
+pub struct Forest {
+	/// Nodes still taking children, outermost first, with their ranks.
+	open:  Vec<(usize, TreeNode)>,
+	/// Finished top-level nodes.
+	roots: Vec<TreeNode>,
+}
+
+impl Forest {
+	/// Adds `branch` as the node `make` builds from its depth (0 for a node
+	/// with no parent, 1 under one, …).
+	pub fn push(&mut self, branch: &Branch<'_>, make: impl FnOnce(usize) -> TreeNode) {
+		let rank = branch.rank();
+		while self.open.last().is_some_and(|(r, _)| *r >= rank) {
+			self.close();
+		}
+		let node = make(self.open.len());
+		self.open.push((rank, node));
+	}
+
+	/// The node pushed last, for text that continues it (`npm explain`'s
+	/// locations).
+	pub fn last(&mut self) -> Option<&mut TreeNode> {
+		self.open.last_mut().map(|(_, node)| node)
+	}
+
+	/// Whether nothing was pushed.
+	#[must_use]
+	pub const fn is_empty(&self) -> bool {
+		self.open.is_empty() && self.roots.is_empty()
+	}
+
+	/// The top-level nodes, every child in place.
+	#[must_use]
+	pub fn finish(mut self) -> Vec<TreeNode> {
+		while !self.open.is_empty() {
+			self.close();
+		}
+		self.roots
+	}
+
+	/// Hands the innermost open node to its parent (or the roots).
+	fn close(&mut self) {
+		if let Some((_, node)) = self.open.pop() {
+			match self.open.last_mut() {
+				Some((_, parent)) => parent.children.push(node),
+				None => self.roots.push(node),
+			}
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use crate::testing::find;
+
+	/// Labels of `nodes` and their descendants as `depth:label`, depth-first.
+	fn outline(nodes: &[TreeNode], depth: usize, out: &mut Vec<String>) {
+		for n in nodes {
+			let text: String = n.label.iter().filter_map(|s| s["t"].as_str()).collect();
+			out.push(format!("{depth}:{text}"));
+			outline(&n.children, depth + 1, out);
+		}
+	}
+
+	/// The forest `text` reads to, outlined.
+	fn forest(text: &str) -> Vec<String> {
+		let mut forest = Forest::default();
+		for b in text.lines().filter_map(branch) {
+			forest.push(&b, |_| TreeNode {
+				label: vec![span(b.label(), "")],
+				..TreeNode::default()
+			});
+		}
+		let mut out = Vec::new();
+		outline(&forest.finish(), 0, &mut out);
+		out
+	}
+
+	#[test]
+	fn trees_nest_by_glyph_column_in_any_charset_and_width() {
+		let deep = "a v1\n├── b v1\n│   └── c v1\n│       └── d v1\n└── e v1\n";
+		let ascii = "a v1\n|-- b v1\n|   `-- c v1\n|       `-- d v1\n`-- e v1\n";
+		let npm = "a@1\n├─┬ b@1\n│ └─┬ c@1\n│   └── d@1\n└── e@1\n";
+		let want = ["0:a v1", "1:b v1", "2:c v1", "3:d v1", "1:e v1"];
+		assert_eq!(forest(deep), want);
+		assert_eq!(forest(ascii), want);
+		assert_eq!(forest(npm), want.map(|w| w.replace(" v", "@")));
+		assert_eq!(branch("│   │"), None);
+		assert_eq!(branch("│   node_modules/x"), None, "text under rails is never a root");
+	}
+
+	#[test]
+	fn headers_group_the_entries_after_them_at_their_column() {
+		let cargo = "\
+a v1
+├── b v1
+│   └── c v1
+│   [build-dependencies]
+│   ├── d v1
+│   │   [build-dependencies]
+│   │   └── e v1
+│   └── f v1
+│       └── g v1
+├── h v1
+│   [dev-dependencies]
+└── i v1
+[dev-dependencies]
+└── j v1
+
+k v1
+└── l v1
+";
+		assert_eq!(forest(cargo), [
+			"0:a v1",
+			"1:b v1",
+			"2:c v1",
+			"2:[build-dependencies]",
+			"3:d v1",
+			"4:[build-dependencies]",
+			"5:e v1",
+			"3:f v1",
+			"4:g v1",
+			"1:h v1",
+			"2:[dev-dependencies]",
+			"1:i v1",
+			"1:[dev-dependencies]",
+			"2:j v1",
+			"0:k v1",
+			"1:l v1",
+		]);
+		let pnpm = "p@1 /x\n│\n│   dependencies:\n├─┬ a@1\n│ └── b@1\n│\n│   devDependencies:\n└── c@1\n";
+		assert_eq!(forest(pnpm), [
+			"0:p@1 /x",
+			"1:dependencies:",
+			"2:a@1",
+			"3:b@1",
+			"1:devDependencies:",
+			"2:c@1",
+		]);
+	}
 
 	#[test]
 	fn docker_ps_keeps_multi_word_headers_and_empty_cells() {

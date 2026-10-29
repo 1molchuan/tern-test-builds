@@ -934,72 +934,38 @@ fn install(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<Node
 	Some(build::col(c))
 }
 
-/// Depth and label of a `uv tree` line (`├── name v1.0`, `│   └── dep v2.0`);
-/// roots have depth 0.
-fn tree_line(t: &str) -> Option<(usize, &str)> {
-	if t.trim().is_empty() {
-		return None;
-	}
-	match t.find("── ") {
-		Some(at) => {
-			let prefix = t[..at].chars().count();
-			Some((prefix.saturating_sub(1) / 4 + 1, &t[at + "── ".len()..]))
-		},
-		None => (!t.starts_with(char::is_whitespace)).then_some((0, t)),
-	}
-}
-
-/// Nests `(depth, node)` pairs in document order into a forest.
-fn nest(items: Vec<(usize, TreeNode)>) -> Vec<TreeNode> {
-	fn close(stack: &mut Vec<(usize, TreeNode)>, roots: &mut Vec<TreeNode>) {
-		if let Some((_, node)) = stack.pop() {
-			match stack.last_mut() {
-				Some((_, parent)) => parent.children.push(node),
-				None => roots.push(node),
-			}
-		}
-	}
-	let mut stack: Vec<(usize, TreeNode)> = Vec::new();
-	let mut roots = Vec::new();
-	for (depth, node) in items {
-		while stack.last().is_some_and(|(d, _)| *d >= depth) {
-			close(&mut stack, &mut roots);
-		}
-		stack.push((depth, node));
-	}
-	while !stack.is_empty() {
-		close(&mut stack, &mut roots);
-	}
-	roots
-}
-
 /// `uv tree`: the dependency tree, names strong and versions/markers muted.
 fn uv_tree(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 	let mut stats = Vec::new();
-	let mut items = Vec::new();
+	let mut forest = parse::Forest::default();
 	for t in texts(lines) {
 		if is_stat(t) || t.starts_with("warning:") {
 			stats.push(t);
 			continue;
 		}
-		let Some((depth, label)) = tree_line(t) else {
+		let Some(branch) = parse::branch(t) else {
 			continue;
 		};
+		let label = branch.label();
 		let (name, rest) = label.split_once(' ').unwrap_or((label, ""));
 		let mut spans = vec![span(name, "strong")];
 		if !rest.is_empty() {
 			spans.push(span(format!(" {rest}"), "muted"));
 		}
-		items.push((depth, TreeNode { label: spans, open: depth < 2, ..TreeNode::default() }));
+		forest.push(&branch, |depth| TreeNode {
+			label: spans,
+			open: depth < 2,
+			..TreeNode::default()
+		});
 	}
-	if items.is_empty() {
+	if forest.is_empty() {
 		return None;
 	}
 	let mut c = Vec::new();
 	if !stats.is_empty() {
 		c.push(build::text(vec![span(stats.join(" · "), "muted")]));
 	}
-	c.push(build::tree(nest(items)));
+	c.push(build::tree(forest.finish()));
 	Some(build::col(c))
 }
 
@@ -1836,16 +1802,8 @@ mod tests {
 		let requests = &nodes[0]["children"][0];
 		assert!(spans_text(&requests["label"]).starts_with("requests"));
 		assert_eq!(requests["children"].as_array().unwrap().len(), 4);
-		let deep = "a v1\n├── b v1\n│   └── c v1\n│       └── d v1\n└── e v1\n";
-		let forest = nest(
-			deep
-				.lines()
-				.filter_map(tree_line)
-				.map(|(d, l)| (d, TreeNode { label: vec![span(l, "")], ..TreeNode::default() }))
-				.collect(),
-		);
-		assert_eq!(forest[0].children.len(), 2);
-		assert_eq!(forest[0].children[0].children[0].children.len(), 1);
+		assert_eq!(requests["open"], true, "the root and its dependencies are open");
+		assert!(spans_text(&v).contains("Resolved 6 packages"));
 	}
 
 	#[test]

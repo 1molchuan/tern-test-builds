@@ -1,8 +1,8 @@
 //! JavaScript and TypeScript tooling: `tsc` diagnostics, linters and
 //! formatter checks, test runners, and package managers (installs, outdated
-//! tables, dependency trees, script lists).
+//! tables, dependency and `why` trees, script lists).
 
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use stencil_term::{Lens, OutputLine};
 
@@ -11,7 +11,7 @@ use crate::{
 	build::{self, Col, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
 	collect,
 	command::Command,
-	parse,
+	parse::{self, Branch, Forest},
 };
 
 /// A view builder handed to [`collect`].
@@ -77,7 +77,7 @@ pub(crate) const FAMILY: Family = Family {
 		Builtin {
 			id:       "js.pkg",
 			name:     "Packages and scripts",
-			commands: "npm outdated, npm ls, npm run",
+			commands: "npm outdated, npm ls, npm why, pnpm why, bun why, npm run",
 		},
 	],
 	open,
@@ -133,6 +133,7 @@ fn package_manager(cmd: &Command<'_>) -> Option<(&'static str, Viewer)> {
 	let install: (&'static str, Viewer) = ("js.install", install);
 	let outdated: (&'static str, Viewer) = ("js.pkg", outdated);
 	let tree: (&'static str, Viewer) = ("js.pkg", dependencies);
+	let why: (&'static str, Viewer) = ("js.pkg", why);
 	let scripts: (&'static str, Viewer) = ("js.pkg", scripts);
 	let test: (&'static str, Viewer) = ("js.test", bun_test);
 	match cmd.program.as_str() {
@@ -143,6 +144,9 @@ fn package_manager(cmd: &Command<'_>) -> Option<(&'static str, Viewer)> {
 				"install" | "i" | "add" | "a" | "remove" | "rm" | "update" => Some(install),
 				"outdated" => Some(outdated),
 				"pm" if first_word(rest) == Some("ls") => Some(tree),
+				"pm" if first_word(rest) == Some("why") => Some(why),
+				"list" => Some(tree),
+				"why" => Some(why),
 				"run" if first_word(rest).is_none() => Some(scripts),
 				_ => None,
 			}
@@ -154,6 +158,7 @@ fn package_manager(cmd: &Command<'_>) -> Option<(&'static str, Viewer)> {
 				| "remove" | "rm" | "r" | "update" | "up" | "upgrade" => Some(install),
 				"outdated" => Some(outdated),
 				"ls" | "list" | "ll" | "la" => Some(tree),
+				"explain" | "why" => Some(("js.pkg", explain)),
 				"run" | "run-script" | "rum" | "urn" if first_word(rest).is_none() => Some(scripts),
 				_ => None,
 			}
@@ -165,6 +170,7 @@ fn package_manager(cmd: &Command<'_>) -> Option<(&'static str, Viewer)> {
 				| "upgrade" => Some(install),
 				"outdated" => Some(outdated),
 				"ls" | "list" | "ll" | "la" => Some(tree),
+				"why" => Some(why),
 				"run" if first_word(rest).is_none() => Some(scripts),
 				_ => None,
 			}
@@ -1904,79 +1910,182 @@ fn dep_label(label: &str) -> Vec<Span> {
 	spans
 }
 
-/// `npm ls` / `pnpm ls` / `bun pm ls` / `yarn list`: the dependency tree under
-/// its root line.
-fn dependencies(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
-	let mut title: Option<String> = None;
-	let mut roots: Vec<TreeNode> = Vec::new();
-	let mut stack: Vec<(isize, TreeNode)> = Vec::new();
-	let mut count = 0;
-	let attach = |stack: &mut Vec<(isize, TreeNode)>, roots: &mut Vec<TreeNode>| {
-		if let Some((_, node)) = stack.pop() {
-			match stack.last_mut() {
-				Some((_, parent)) => parent.children.push(node),
-				None => roots.push(node),
-			}
-		}
+/// Package-manager chatter around a dependency tree: legends, version banners,
+/// config warnings, yarn's step lines, Node deprecation notices.
+fn tree_chatter(t: &str) -> bool {
+	["Legend:", "npm ", "yarn ", "warning ", "(node:", "(Use `node", "Done in", "info "]
+		.iter()
+		.any(|p| t.starts_with(p))
+		|| t.starts_with(['[', '✨'])
+}
+
+/// A count the manager prints under its tree (`17 packages`, `7 packages in
+/// 3 projects`, `Found 2 versions of ms`).
+fn tree_count(t: &str) -> bool {
+	t.starts_with("Found ")
+		|| digits(t).is_some_and(|(_, rest)| rest.starts_with(" package"))
+}
+
+/// `name@version` / `name version` of a package label, when the version is
+/// an exact one (not yarn's `^2.0.1` ranges).
+fn package_id(label: &str) -> Option<&str> {
+	let mut words = label.split(' ');
+	let first = words.next()?;
+	let (id, version) = match first.rfind('@') {
+		Some(i) if i > 0 => (first, &first[i + 1..]),
+		_ => {
+			let version = words.next()?;
+			(&label[..first.len() + 1 + version.len()], version)
+		},
 	};
+	version.starts_with(|c: char| c.is_ascii_digit()).then_some(id)
+}
+
+/// A package tree as `npm ls`, `pnpm ls`/`why`, `bun pm ls`/`why` and
+/// `yarn list` draw it: each root (the project, or the package asked about)
+/// open, group headers under it (`dependencies:`) open, every package below
+/// closed, with the manager's counts (or, for `listed`, a count of the
+/// distinct packages) above.
+fn package_tree(lines: &[OutputLine], listed: bool) -> Option<Node> {
+	let mut counts = Vec::new();
+	let mut ids = HashSet::new();
+	let mut installed = false;
+	let mut forest = Forest::default();
+	let mut rows = 0;
+	// pnpm 9 and earlier print a group's packages flush left with their
+	// dependencies drawn under them; nest those one column in.
+	let (mut grouped, mut shift) = (false, 0);
 	for l in lines {
-		let line = l.text.trim_end();
-		let t = line.trim();
-		if t.is_empty()
-			|| t.starts_with("Legend:")
-			|| t.starts_with("npm ")
-			|| t.starts_with(['[', '✨'])
-			|| t.starts_with("Done in")
+		let t = l.text.trim_end();
+		if t.trim().is_empty() {
+			(grouped, shift) = (false, 0);
+			continue;
+		}
+		if tree_chatter(t) {
+			continue;
+		}
+		if tree_count(t) {
+			counts.push(t.to_owned());
+			continue;
+		}
+		let Some(mut branch) = parse::branch(t) else {
+			continue;
+		};
+		match branch {
+			Branch::Group { .. } => (grouped, shift) = (true, 0),
+			Branch::Root(label) if grouped => {
+				branch = Branch::Node { column: 0, label };
+				shift = 1;
+			},
+			Branch::Node { column, label } => branch = Branch::Node { column: column + shift, label },
+			Branch::Root(label) => installed |= label.ends_with(" installed)"),
+		}
+		let label = branch.label();
+		if matches!(branch, Branch::Node { .. })
+			&& let Some(id) = package_id(label)
 		{
+			ids.insert(id);
+		}
+		rows += 1;
+		if rows > MAX_ROWS {
 			continue;
 		}
-		let glyph = line.chars().position(|c| matches!(c, '├' | '└'));
-		let (col, label) = match glyph {
-			Some(i) => (
-				i as isize,
-				line
-					.chars()
-					.skip(i)
-					.skip_while(|c| "├└─┬┐│ ".contains(*c))
-					.collect::<String>(),
-			),
-			None if !line.starts_with(char::is_whitespace) && t.ends_with(':') && !t.contains(' ') => {
-				(-2, t.trim_end_matches(':').to_owned())
+		let (spans, group) = match branch {
+			Branch::Group { label, .. } => (vec![span(label.trim_end_matches(':'), "muted")], true),
+			Branch::Root(label) => {
+				let mut spans = dep_label(label);
+				spans[0]["s"] = "strong".into();
+				(spans, false)
 			},
-			None if title.is_none() && roots.is_empty() && stack.is_empty() => {
-				title = Some(t.to_owned());
-				continue;
-			},
-			None => (-1, t.to_owned()),
+			Branch::Node { label, .. } => (dep_label(label), false),
 		};
-		if count >= MAX_ROWS {
-			count += 1;
-			continue;
-		}
-		count += 1;
-		while stack.last().is_some_and(|(c, _)| *c >= col) {
-			attach(&mut stack, &mut roots);
-		}
-		let spans = if col == -2 {
-			vec![span(label, "strong")]
-		} else {
-			dep_label(&label)
-		};
-		stack.push((col, TreeNode { label: spans, open: col < 0, ..TreeNode::default() }));
+		forest.push(&branch, |depth| TreeNode {
+			label: spans,
+			open: depth == 0 || (group && depth == 1),
+			..TreeNode::default()
+		});
 	}
-	while !stack.is_empty() {
-		attach(&mut stack, &mut roots);
-	}
-	if roots.is_empty() {
+	if forest.is_empty() {
 		return None;
 	}
-	let mut out = Vec::new();
-	if let Some(t) = title {
-		out.push(build::text(vec![span(t, "strong")]));
+	if listed && counts.is_empty() && !installed && !ids.is_empty() {
+		counts.push(plural(ids.len(), "package"));
 	}
-	out.push(build::tree(roots));
-	if count > MAX_ROWS {
-		out.push(build::overflow(count - MAX_ROWS));
+	let mut out = Vec::new();
+	if !counts.is_empty() {
+		out.push(build::text(vec![span(counts.join(" · "), "muted")]));
+	}
+	out.push(build::tree(forest.finish()));
+	if rows > MAX_ROWS {
+		out.push(build::overflow(rows - MAX_ROWS));
+	}
+	Some(build::col(out))
+}
+
+/// `npm ls` / `pnpm ls` / `bun pm ls` / `yarn list`: the dependency tree under
+/// each project.
+fn dependencies(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
+	package_tree(lines, true)
+}
+
+/// `pnpm why` / `bun why`: each version of the package asked about over the
+/// packages that depend on it.
+fn why(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
+	package_tree(lines, false)
+}
+
+/// `npm explain` / `npm why`: each copy of the package (with its location)
+/// over the packages that require it, nested by indent.
+fn explain(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
+	let mut forest = Forest::default();
+	let mut rows = 0;
+	for l in lines {
+		let line = l.text.trim_end();
+		let t = line.trim_start();
+		if t.is_empty() || line.starts_with("npm ") {
+			continue;
+		}
+		let column = indent(line);
+		if !t.contains('@') || t.starts_with("node_modules/") {
+			if let Some(node) = forest.last() {
+				node.label.push(span(format!(" {t}"), "muted"));
+			}
+			continue;
+		}
+		rows += 1;
+		if rows > MAX_ROWS {
+			continue;
+		}
+		let (branch, spans) = if column == 0 {
+			let mut spans = dep_label(t);
+			spans[0]["s"] = "strong".into();
+			(Branch::Root(t), spans)
+		} else {
+			let spans = match t.split_once(" from ") {
+				Some((spec, "the root project")) => {
+					vec![span("root project", ""), span(format!(" requires {spec}"), "muted")]
+				},
+				Some((spec, from)) => {
+					let mut spans = dep_label(from);
+					spans.push(span(format!(" requires {spec}"), "muted"));
+					spans
+				},
+				None => vec![span(t, "muted")],
+			};
+			(Branch::Node { column, label: t }, spans)
+		};
+		forest.push(&branch, |depth| TreeNode {
+			label: spans,
+			open: depth == 0,
+			..TreeNode::default()
+		});
+	}
+	if forest.is_empty() {
+		return None;
+	}
+	let mut out = vec![build::tree(forest.finish())];
+	if rows > MAX_ROWS {
+		out.push(build::overflow(rows - MAX_ROWS));
 	}
 	Some(build::col(out))
 }
@@ -2031,8 +2140,10 @@ fn scripts(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Nod
 
 #[cfg(test)]
 mod tests {
+	use stencil_term::Invocation;
+
 	use super::*;
-	use crate::testing::{find, lines, recognize};
+	use crate::testing::{find, lines, recognize, view};
 
 	/// Fixture `name` from `tests/fixtures/js`.
 	macro_rules! fixture {
@@ -2416,27 +2527,179 @@ mod tests {
 		assert_eq!(bump("1.3.0", "Deprecated"), "warning");
 	}
 
+	/// The final view of `line` (opened as the registry would) over `ansi`.
+	fn ran(line: &str, ansi: &str) -> Node {
+		let cmd = Command::parse(&Invocation { line, typed: line, cwd: None }).expect(line);
+		view(open(&cmd).expect(line), ansi, 0).expect("a view")
+	}
+
+	/// The top-level nodes of `view`'s tree.
+	fn roots(view: &Node) -> Vec<Node> {
+		find(view, "tree")[0]["p"]["nodes"]
+			.as_array()
+			.expect("nodes")
+			.clone()
+	}
+
+	/// Plain text of a tree node's label.
+	fn label(node: &Node) -> String {
+		joined(&node["label"])
+	}
+
+	/// Labels of `node`'s children.
+	fn kids(node: &Node) -> Vec<String> {
+		node["children"]
+			.as_array()
+			.map_or_default(|c| c.iter().map(label).collect())
+	}
+
+	/// The child of `node` whose label starts with `prefix`.
+	fn kid<'a>(node: &'a Node, prefix: &str) -> &'a Node {
+		node["children"]
+			.as_array()
+			.and_then(|c| c.iter().find(|n| label(n).starts_with(prefix)))
+			.unwrap_or_else(|| panic!("no child {prefix} under {}", label(node)))
+	}
+
 	#[test]
-	fn dependency_trees_nest_by_glyph_column() {
-		let view = run(dependencies, fixture!("npm_ls.txt"), 0);
-		assert_eq!(texts(&view)[0], "x@1.0.0 /private/tmp/jsinst");
-		let nodes = find(&view, "tree")[0]["p"]["nodes"]
-			.as_array()
-			.expect("nodes")
-			.clone();
-		let label = |n: &Node| joined(&n["label"]);
-		assert_eq!(label(&nodes[0]), "chalk@4.1.0");
-		assert_eq!(label(&nodes[0]["children"][0]["children"][0]["children"][0]), "color-name@1.1.4");
-		assert_eq!(label(&nodes[1]["children"][0]), "ms@2.1.3");
-		let pnpm = run(dependencies, fixture!("pnpm_ls.txt"), 0);
-		let groups = find(&pnpm, "tree")[0]["p"]["nodes"]
-			.as_array()
-			.expect("nodes")
-			.clone();
-		assert_eq!(groups.iter().map(label).collect::<Vec<_>>(), ["dependencies", "devDependencies"]);
-		assert_eq!(label(&groups[0]["children"][0]["children"][0]), "ms 2.1.3");
+	fn dependency_and_why_commands_are_recognized() {
+		for line in [
+			"npm ls",
+			"npm ls --all",
+			"pnpm ls --depth Infinity",
+			"pnpm -r ls",
+			"bun pm ls --all",
+			"bun list",
+			"yarn list",
+			"npm explain ms",
+			"npm why ms",
+			"pnpm why ms",
+			"pnpm why -r ms",
+			"bun why ms",
+			"bun pm why ms",
+		] {
+			assert_eq!(recognize(line).as_deref(), Some("js.pkg"), "{line}");
+		}
+		assert_eq!(recognize("pnpm why --json ms"), None);
+		assert_eq!(recognize("npm explain --json ms"), None);
+	}
+
+	#[test]
+	fn package_trees_open_each_project_and_close_its_packages() {
+		let npm = ran("npm ls", fixture!("npm_ls.txt"));
+		let root = &roots(&npm)[0];
+		assert_eq!(label(root), "x@1.0.0 /private/tmp/jsinst");
+		assert_eq!(root["label"][0]["s"], "strong");
+		assert_eq!(root["open"], true);
+		let chalk = kid(root, "chalk@4.1.0");
+		assert_eq!(chalk["open"], false);
+		assert_eq!(kids(kid(kid(chalk, "ansi-styles"), "color-convert")), ["color-name@1.1.4"]);
+		assert_eq!(kids(kid(root, "debug")), ["ms@2.1.3"]);
 		assert_eq!(dep_label("form-data@2.3.3 deduped")[2]["s"], "muted");
 		assert_eq!(dep_label("@scope/pkg@1.0.0")[0]["t"], "@scope/pkg");
+
+		let all = ran("npm ls --all", fixture!("npm_ls_all.txt"));
+		assert_eq!(texts(&all)[0], "16 packages", "deduped repeats count once");
+		let roots_all = roots(&all);
+		assert_eq!(roots_all.len(), 1, "npm's config warning is no root");
+		assert_eq!(kids(&roots_all[0]).len(), 6);
+
+		let pnpm9 = ran("pnpm ls", fixture!("pnpm_ls.txt"));
+		let root = &roots(&pnpm9)[0];
+		assert_eq!(label(root), "p@1.0.0 /private/tmp/jsp");
+		assert_eq!(kids(root), ["dependencies", "devDependencies"]);
+		let deps = kid(root, "dependencies");
+		assert_eq!(deps["open"], true, "groups under a project start open");
+		assert_eq!(deps["label"][0]["s"], "muted");
+		assert_eq!(kids(deps), ["debug 3.2.7", "ms 2.0.0"]);
+		assert_eq!(kids(kid(deps, "debug")), ["ms 2.1.3"]);
+		assert_eq!(kids(kid(root, "devDependencies")), ["left-pad 1.3.0"]);
+		assert_eq!(texts(&pnpm9)[0], "4 packages");
+
+		let pnpm = ran("pnpm ls --depth Infinity", fixture!("pnpm_ls_depth.txt"));
+		assert_eq!(texts(&pnpm)[0], "17 packages");
+		let root = &roots(&pnpm)[0];
+		assert_eq!(kids(root), ["dependencies", "devDependencies"]);
+		let chalk = kid(kid(root, "dependencies"), "chalk");
+		assert_eq!(chalk["open"], false);
+		assert_eq!(kids(kid(kid(chalk, "ansi-styles"), "color-convert")), ["color-name@1.1.4"]);
+		assert_eq!(kids(kid(root, "devDependencies")), ["left-pad@1.3.0"]);
+
+		let workspace = ran("pnpm ls -r --depth 1", fixture!("pnpm_ls_r.txt"));
+		assert_eq!(texts(&workspace)[0], "14 packages in 3 projects");
+		let projects = roots(&workspace);
+		assert_eq!(
+			projects.iter().map(label).collect::<Vec<_>>(),
+			[
+				"ws@1.0.0 /private/tmp/jsx/ws (PRIVATE)",
+				"a@0.1.0 /private/tmp/jsx/ws/packages/a",
+				"b@0.2.0 /private/tmp/jsx/ws/packages/b",
+			]
+		);
+		assert!(projects.iter().all(|p| p["open"] == true));
+		let a = kid(&projects[1], "dependencies");
+		assert_eq!(kids(a), ["b@link:../b", "debug@3.2.7"]);
+		assert_eq!(kids(kid(a, "b@link")), ["chalk@4.1.2", "ms@2.0.0"]);
+	}
+
+	#[test]
+	fn bun_and_yarn_lists_keep_every_package() {
+		let bun = ran("bun pm ls", fixture!("bun_pm_ls.txt"));
+		assert!(texts(&bun).is_empty(), "the root line already counts what's installed");
+		assert_eq!(kids(&roots(&bun)[0]).len(), 4);
+		let all = ran("bun pm ls --all", fixture!("bun_pm_ls_all.txt"));
+		assert_eq!(texts(&all)[0], "16 packages");
+		let root = &roots(&all)[0];
+		assert_eq!(label(root), "/private/tmp/jsx/bun node_modules");
+		assert_eq!(kids(root).len(), 15);
+		assert_eq!(kids(kid(root, "debug")), ["ms@2.1.3"]);
+
+		let yarn = ran("yarn list", fixture!("yarn_list.txt"));
+		let top = roots(&yarn);
+		assert_eq!(top.len(), 15, "banners, warnings and Node notices are no packages");
+		assert_eq!(label(&top[0]), "ansi-styles@4.3.0");
+		assert_eq!(kids(&top[6]), ["ms@^2.1.1", "ms@2.1.3"]);
+		assert_eq!(texts(&yarn)[0], "16 packages", "ranges aren't packages");
+	}
+
+	#[test]
+	fn why_trees_put_each_version_over_its_dependents() {
+		let pnpm = ran("pnpm why has-flag", fixture!("pnpm_why.txt"));
+		assert_eq!(texts(&pnpm)[0], "Found 1 version of has-flag");
+		let root = &roots(&pnpm)[0];
+		assert_eq!(label(root), "has-flag@4.0.0");
+		assert_eq!(root["open"], true);
+		assert_eq!(kids(root), ["demo@1.0.0 (dependencies)", "supports-color@7.2.0"]);
+		let via = kid(root, "supports-color");
+		assert_eq!(via["open"], false);
+		assert_eq!(kids(kid(via, "chalk")), ["demo@1.0.0 (dependencies)"]);
+		let versions = ran("pnpm why -r ms", fixture!("pnpm_why_r.txt"));
+		assert_eq!(roots(&versions).iter().map(label).collect::<Vec<_>>(), ["ms@2.0.0", "ms@2.1.3"]);
+		assert_eq!(texts(&versions)[0], "Found 2 versions of ms");
+
+		let bun = ran("bun why has-flag", fixture!("bun_why.txt"));
+		let root = &roots(&bun)[0];
+		assert_eq!(kids(root), ["demo (requires 4.0.0)", "supports-color@7.2.0 (requires ^4.0.0)"]);
+		assert_eq!(kids(kid(kid(root, "supports-color"), "chalk")), ["demo (requires 4.1.2)"]);
+		assert!(texts(&bun).is_empty());
+		let pm = ran("bun pm why ms", fixture!("bun_pm_why.txt"));
+		let roots_pm = roots(&pm);
+		assert_eq!(roots_pm.iter().map(label).collect::<Vec<_>>(), ["ms@2.0.0", "ms@2.1.3"]);
+		assert_eq!(kids(kid(&roots_pm[1], "debug")), ["demo (requires 3.2.7)"]);
+
+		let npm = ran("npm why has-flag", fixture!("npm_why.txt"));
+		let root = &roots(&npm)[0];
+		assert_eq!(label(root), "has-flag@4.0.0 node_modules/has-flag");
+		assert_eq!(kids(root), [
+			"root project requires has-flag@\"4.0.0\"",
+			"supports-color@7.2.0 requires has-flag@\"^4.0.0\" node_modules/supports-color",
+		]);
+		let chalk = kid(kid(root, "supports-color"), "chalk");
+		assert_eq!(kids(chalk), ["root project requires chalk@\"4.1.2\""]);
+		let explain = ran("npm explain ms", fixture!("npm_explain.txt"));
+		let copies = roots(&explain);
+		assert_eq!(copies.len(), 2);
+		assert_eq!(kids(&copies[1]), ["root project requires ms@\"2.0.0\""]);
 	}
 
 	#[test]

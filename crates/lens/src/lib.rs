@@ -238,6 +238,7 @@ mod tests {
 			("search.grep", "rg foo"),
 			("rust.cargo", "cargo build"),
 			("rust.test", "cargo test"),
+			("rust.tree", "cargo tree"),
 			("build.diag", "rustc main.rs"),
 			("build.make", "make"),
 			("build.swift", "swift build"),

@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - **Blocks that end their session**: `tern new session NAME --end-on-success -- COMMAND` (also `tern new tab` and `tern split`) closes the session once the command succeeds and keeps it open when it fails
 - Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
 - `tern browser` and plugins can let you point at an element on a page (`pick`): elements light up under the pointer, and the one you click comes back with a ref `act` can use
+- `cargo tree` shows as a dependency tree you fold open, with how many crates it pulls in and how many come in more than one version; `npm why`, `pnpm why` and `bun why` show theirs as trees too, and `pnpm ls` in a workspace lists every project
 - The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
 - `tern browser` opens a page out of sight with `"show": false`: it starts parked, so it never flashes on screen or takes the focus
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it

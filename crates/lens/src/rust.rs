@@ -1,17 +1,23 @@
 //! Build and test output: cargo progress and rustc diagnostics (`rust.cargo`),
 //! libtest and nextest runs (`rust.test`), C-family and Swift compiler
 //! diagnostics (`build.diag`), make/just/ninja step lists and `just --list`
-//! (`build.make`), and `swift build`/`swift test`/`xcodebuild` (`build.swift`).
+//! (`build.make`), `swift build`/`swift test`/`xcodebuild` (`build.swift`),
+//! and `cargo tree` dependency trees (`rust.tree`).
 
-use std::{collections::HashSet, fmt::Write as _, path::Path};
+use std::{
+	collections::{HashMap, HashSet},
+	fmt::Write as _,
+	path::Path,
+};
 
 use stencil_term::{Lens, OutputLine};
 
 use crate::{
 	Builtin, Ctx, Family,
-	build::{self, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, span},
+	build::{self, Diag, Item, MAX_ROWS, Node, NodeExt, Severity, Span, TreeNode, span},
 	collect,
 	command::Command,
+	parse::{self, Branch, Forest},
 };
 
 /// Cargo options that take a separate value, so `cargo --color always test`
@@ -56,6 +62,11 @@ pub(crate) const FAMILY: Family = Family {
 			commands: "cargo test, cargo bench, cargo nextest run",
 		},
 		Builtin {
+			id:       "rust.tree",
+			name:     "Cargo dependency trees",
+			commands: "cargo tree",
+		},
+		Builtin {
 			id:       "build.diag",
 			name:     "Compiler diagnostics",
 			commands: "rustc, clang, gcc, swiftc",
@@ -95,6 +106,10 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 				["run" | "r", ..] => Some(collect("rust.cargo", run_view, ctx)),
 				["test" | "t" | "bench", ..] | ["nextest", "run" | "r", ..] => {
 					Some(collect("rust.test", test_view, ctx))
+				},
+				// `--prefix none|depth` drop the rails and the dependency-kind headers.
+				["tree", ..] if !matches!(cmd.value(&["--prefix"]), Some("none" | "depth")) => {
+					Some(collect("rust.tree", tree_view, ctx))
 				},
 				_ => None,
 			}
@@ -1418,6 +1433,82 @@ fn test_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 	Some(build::col(c))
 }
 
+/// Name and version of a `cargo tree` entry (`syn v2.0.119 (proc-macro)`);
+/// `None` for feature lines (`serde feature "derive"`) and headers.
+fn crate_id(label: &str) -> Option<(&str, &str)> {
+	let mut words = label.split(' ');
+	let name = words.next()?;
+	let version = words.next()?;
+	let numbered = version
+		.strip_prefix('v')
+		.is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit()));
+	numbered.then_some((name, version))
+}
+
+/// `rust.tree`: `cargo tree` with each tree's root open (the package, or the
+/// crates `-i`/`-d` invert) and every dependency closed under it, crate names
+/// strong, versions/sources/`(*)` muted, `[build-dependencies]`-style
+/// headers as groups; above it, the crate count, how many crates come in
+/// more than one version, and cargo's warnings.
+fn tree_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Option<Node> {
+	let mut warnings = Vec::new();
+	let mut crates: HashSet<(&str, &str)> = HashSet::new();
+	let mut forest = Forest::default();
+	let mut rows = 0;
+	for t in texts(lines) {
+		if t.starts_with("warning:") {
+			warnings.push(t);
+			continue;
+		}
+		if ["error:", "error[", "help:", "note:"].iter().any(|p| t.starts_with(p)) {
+			continue;
+		}
+		let Some(branch) = parse::branch(t) else {
+			continue;
+		};
+		let label = branch.label();
+		let group = matches!(branch, Branch::Group { .. });
+		if !group && let Some(id) = crate_id(label) {
+			crates.insert(id);
+		}
+		rows += 1;
+		if rows > MAX_ROWS {
+			continue;
+		}
+		let spans = match label.split_once(' ') {
+			_ if group => vec![span(label, "muted")],
+			Some((name, rest)) => vec![span(name, "strong"), span(format!(" {rest}"), "muted")],
+			None => vec![span(label, "strong")],
+		};
+		forest.push(&branch, |depth| TreeNode {
+			label: spans,
+			open: depth == 0 || (group && depth == 1),
+			..TreeNode::default()
+		});
+	}
+	if crates.is_empty() {
+		return None;
+	}
+	let mut versions: HashMap<&str, usize> = HashMap::new();
+	for &(name, _) in &crates {
+		*versions.entry(name).or_default() += 1;
+	}
+	let mut summary = vec![count(crates.len(), "crate")];
+	let several = versions.values().filter(|n| **n > 1).count();
+	if several > 0 {
+		summary.push(format!("{several} with more than one version"));
+	}
+	summary.extend(warnings.iter().map(|w| (*w).to_owned()));
+	let mut c = vec![
+		build::text(vec![span(summary.join(" · "), "muted")]),
+		build::tree(forest.finish()),
+	];
+	if rows > MAX_ROWS {
+		c.push(build::overflow(rows - MAX_ROWS));
+	}
+	Some(build::col(c))
+}
+
 /// `rustc`/`clang`/`gcc`/`cc`/`swiftc`: diagnostic cards grouped by file,
 /// under the error/warning counts when there are several groups.
 fn diag_view(lines: &[OutputLine], _exit: Option<i32>, ctx: &Ctx) -> Option<Node> {
@@ -2223,5 +2314,195 @@ mod tests {
 			.filter_map(|b| b["p"]["text"].as_str())
 			.collect();
 		assert_eq!(badges, ["Failed", "2 errors", "2 warnings"]);
+	}
+
+	/// `cargo tree` fixture `name` through `rust.tree`.
+	fn tree(name: &str) -> Node {
+		let ansi = match name {
+			"full" => include_str!("../tests/fixtures/rust/cargo_tree.txt"),
+			"ascii" => include_str!("../tests/fixtures/rust/cargo_tree_ascii.txt"),
+			"multi" => include_str!("../tests/fixtures/rust/cargo_tree_multi.txt"),
+			"duplicates" => include_str!("../tests/fixtures/rust/cargo_tree_duplicates.txt"),
+			"invert" => include_str!("../tests/fixtures/rust/cargo_tree_invert.txt"),
+			"features" => include_str!("../tests/fixtures/rust/cargo_tree_features.txt"),
+			_ => unreachable!("no fixture {name}"),
+		};
+		view(collect("rust.tree", tree_view, ctx()), ansi, 0).expect("a tree")
+	}
+
+	/// Plain text of `spans`.
+	fn plain(spans: &Node) -> String {
+		spans
+			.as_array()
+			.map_or_default(|a| a.iter().filter_map(|s| s["t"].as_str()).collect())
+	}
+
+	/// Plain text of a tree node's label.
+	fn label(node: &Node) -> String {
+		plain(&node["label"])
+	}
+
+	/// The top-level nodes of `view`'s tree.
+	fn roots(view: &Node) -> Vec<Node> {
+		find(view, "tree")[0]["p"]["nodes"]
+			.as_array()
+			.expect("nodes")
+			.clone()
+	}
+
+	/// The child of `node` whose label starts with `prefix`.
+	fn child<'a>(node: &'a Node, prefix: &str) -> &'a Node {
+		node["children"]
+			.as_array()
+			.and_then(|c| c.iter().find(|n| label(n).starts_with(prefix)))
+			.unwrap_or_else(|| panic!("no child {prefix} under {}", label(node)))
+	}
+
+	/// Labels of `node`'s children.
+	fn children(node: &Node) -> Vec<String> {
+		node["children"]
+			.as_array()
+			.map_or_default(|c| c.iter().map(label).collect())
+	}
+
+	/// Plain text of every text line in `view`.
+	fn lines_of(view: &Node) -> Vec<String> {
+		find(view, "text")
+			.iter()
+			.map(|t| plain(&t["p"]["spans"]))
+			.collect()
+	}
+
+	/// The muted summary line above the tree.
+	fn summary(view: &Node) -> String {
+		assert_eq!(find(view, "text")[0]["p"]["spans"][0]["s"], "muted");
+		lines_of(view).remove(0)
+	}
+
+	#[test]
+	fn cargo_tree_is_recognized_unless_the_rails_are_dropped() {
+		assert_eq!(recognize("cargo tree").as_deref(), Some("rust.tree"));
+		assert_eq!(recognize("cango +nightly tree -p stencil-acp").as_deref(), Some("rust.tree"));
+		assert_eq!(
+			recognize("cargo --color always tree -i syn -e features").as_deref(),
+			Some("rust.tree")
+		);
+		assert_eq!(recognize("cargo tree --charset ascii --depth 2").as_deref(), Some("rust.tree"));
+		assert_eq!(recognize("cargo tree --prefix depth").as_deref(), None);
+		assert_eq!(recognize("cargo tree --prefix=none").as_deref(), None);
+		assert_eq!(recognize("cargo tree -h").as_deref(), Some("docs.help"));
+		assert_eq!(recognize("cargo tree -V").as_deref(), None);
+	}
+
+	#[test]
+	fn cargo_tree_opens_the_root_and_groups_dependency_kinds() {
+		let v = tree("full");
+		assert_eq!(summary(&v), "217 crates · 8 with more than one version");
+		let roots = roots(&v);
+		assert_eq!(roots.len(), 1);
+		let root = &roots[0];
+		assert_eq!(root["open"], true);
+		assert_eq!(root["label"][0], serde_json::json!({ "t": "stencil-acp", "s": "strong" }));
+		assert_eq!(root["label"][1]["s"], "muted");
+		let schema = child(root, "agent-client-protocol-schema");
+		assert_eq!(schema["open"], false, "dependencies start closed");
+		let derive = child(child(schema, "derive_more "), "derive_more-impl");
+		assert_eq!(label(derive), "derive_more-impl v2.1.1 (proc-macro)");
+		assert_eq!(derive["label"][1]["t"], " v2.1.1 (proc-macro)");
+		let build = child(derive, "[build-dependencies]");
+		assert_eq!(build["label"][0]["s"], "muted");
+		assert_eq!(build["open"], false, "only groups right under a root start open");
+		assert_eq!(children(build), ["rustc_version v0.4.1"]);
+		assert_eq!(children(child(build, "rustc_version")), ["semver v1.0.28"]);
+		assert_eq!(children(derive).last().map(String::as_str), Some("[build-dependencies]"));
+
+		let platform = child(root, "stencil-platform");
+		let dev = child(platform, "[dev-dependencies]");
+		assert_eq!(children(dev), [
+			"quick-xml v0.42.0",
+			"serde_json v1.0.154 (*)",
+			"stencil-gfx v0.1.0 (/work/stencil/crates/gfx)",
+			"tempfile v3.27.0",
+		]);
+		let gfx = child(dev, "stencil-gfx");
+		let groups = serde_json::to_string(gfx).unwrap().matches("[build-dependencies]").count();
+		assert_eq!(groups, 4, "build groups nest inside the dev group");
+
+		let top = child(root, "[dev-dependencies]");
+		assert_eq!(top["open"], true, "a group under a root starts open");
+		assert_eq!(children(top), ["tempfile v3.27.0 (*)"]);
+		assert!(child(top, "tempfile")["children"].is_null(), "(*) repeats have no children");
+		assert_eq!(children(root).last().map(String::as_str), Some("[dev-dependencies]"));
+	}
+
+	#[test]
+	fn cargo_tree_reads_ascii_features_and_several_roots() {
+		let ascii = roots(&tree("ascii"));
+		assert_eq!(ascii.len(), 1);
+		assert_eq!(children(child(&ascii[0], "agent-client-protocol-schema")).len(), 6);
+		assert_eq!(children(&ascii[0]).last().map(String::as_str), Some("[dev-dependencies]"));
+		assert_eq!(summary(&tree("ascii")), "70 crates");
+
+		let features = tree("features");
+		assert_eq!(summary(&features), "7 crates");
+		let root = &roots(&features)[0];
+		assert_eq!(children(child(root, "flume feature \"async\"")), [
+			"flume v0.12.0",
+			"flume feature \"futures-core\"",
+			"flume feature \"futures-sink\"",
+		]);
+
+		let multi = tree("multi");
+		assert_eq!(summary(&multi), "50 crates · 1 with more than one version");
+		let roots = roots(&multi);
+		assert_eq!(roots.iter().map(label).collect::<Vec<_>>(), [
+			"stencil-color v0.1.0 (/work/stencil/crates/color)",
+			"stencil-thread v0.1.0 (/work/stencil/crates/thread)",
+		]);
+		assert!(roots.iter().all(|r| r["open"] == true));
+	}
+
+	#[test]
+	fn cargo_tree_inverted_and_duplicate_trees_open_each_inverted_crate() {
+		let dupes = tree("duplicates");
+		assert_eq!(summary(&dupes), "30 crates · 2 with more than one version");
+		let inverted = roots(&dupes);
+		assert_eq!(inverted.iter().map(label).collect::<Vec<_>>(), [
+			"getrandom v0.2.17",
+			"getrandom v0.4.3",
+			"miniz_oxide v0.8.9",
+			"miniz_oxide v0.9.1",
+		]);
+		assert!(inverted.iter().all(|r| r["open"] == true));
+		let tempfile = child(&inverted[1], "tempfile");
+		assert_eq!(children(tempfile), ["[dev-dependencies]"]);
+		assert_eq!(child(tempfile, "[dev")["open"], false);
+		assert_eq!(children(child(tempfile, "[dev")).len(), 2);
+
+		let invert = tree("invert");
+		assert_eq!(summary(&invert), "57 crates · 4 with more than one version");
+		let syn = roots(&invert);
+		assert_eq!(syn.len(), 1);
+		assert_eq!(label(&syn[0]), "syn v2.0.119");
+		assert_eq!(children(&syn[0]).len(), 10);
+	}
+
+	#[test]
+	fn cargo_tree_errors_stay_plain_and_long_trees_overflow() {
+		let ctx = Ctx::default();
+		let missing = "error: could not find `Cargo.toml` in `/private/tmp` or any parent directory\n";
+		assert!(tree_view(&lines(missing), Some(101), &ctx).is_none());
+		let spec = "error: package ID specification `nope` did not match any packages\n\n\
+		            help: a package with a similar name exists: `nom`\n";
+		assert!(tree_view(&lines(spec), Some(101), &ctx).is_none());
+
+		let long = (0..MAX_ROWS).fold(
+			String::from("warning: unused manifest key: foo\na v1.0.0\n"),
+			|acc, i| acc + &format!("├── b{i} v1.0.0\n"),
+		);
+		let v = tree_view(&lines(&long), Some(0), &ctx).unwrap();
+		let texts = lines_of(&v);
+		assert_eq!(texts[0], "5001 crates · warning: unused manifest key: foo");
+		assert_eq!(texts[1], "… 1 more (Raw shows everything)");
 	}
 }
