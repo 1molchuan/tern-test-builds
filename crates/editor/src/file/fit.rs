@@ -215,11 +215,11 @@ pub fn measure<A: 'static>(ui: &mut Ui<A>, p: &Parts) -> Option<Widths> {
 /// Reads the widths off the measuring layout, in the bar's CSS px (window
 /// px over its `zoom`, so they hold at any zoom).
 fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
-	let has = |n: NodeId| ui.node(n).layout.has_box;
+	let has = |n: NodeId| ui.node(n).layout().has_box;
 	if !has(p.bar) || !has(p.loc) || !has(p.more) {
 		return None;
 	}
-	let z = ui.node(p.bar).style.computed.zoom();
+	let z = ui.node(p.bar).style().computed.zoom();
 	let x = |n: NodeId| ui.offset_in(n, p.bar)[0] / z;
 	let w = |n: NodeId| if has(n) { ui.box_size(n)[0] / z } else { 0.0 };
 	// A part runs from its left edge to the next shown part's (the gap
@@ -244,7 +244,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
 	let compact = span(p.toggle, &[p.more]);
 	let steps: Vec<f32> = p.steps.iter().map(|&s| w(s)).collect();
 	let gap = w(p.gap);
-	let l = &ui.node(p.bar).layout;
+	let l = ui.node(p.bar).layout();
 	let whole = x(p.more) + w(p.more) + (l.padding[1] + l.border[1]) / z;
 	Some(Widths {
 		rest: whole - nav - facts - modes - compact - steps.iter().sum::<f32>() - gap,

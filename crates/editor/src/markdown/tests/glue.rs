@@ -4,11 +4,11 @@
 
 use std::fmt::Write as _;
 
+use stencil_code::git::{self, Kind};
 use stencil_textbuf::Rope;
 use stencil_ui::{BeforeInput, EditCommand, InputEvent};
 
 use super::{App, app, frame, goto};
-use crate::code::git::{self, Kind};
 
 /// A frame `ms` after the last.
 fn after(app: &mut App, ms: f64) {
@@ -133,7 +133,7 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	md.goto(ui, doc, text.len() - 400);
 	published(&mut app);
 	let (code, lines, focus) = window(&mut app);
-	assert!(code.chars().count() <= crate::limits::A11Y_CHARS, "{} chars", code.chars().count());
+	assert!(code.chars().count() <= stencil_code::limits::A11Y_CHARS, "{} chars", code.chars().count());
 	assert!(lines.len() > 20 && code.contains("line 1990"), "{} lines: {code}", lines.len());
 	assert!(!code.contains("line 1000 "), "only the lines on screen");
 	assert!(focus.is_some(), "the caret is in the window");
@@ -141,7 +141,7 @@ fn the_accessibility_window_follows_the_scroll_and_stays_capped() {
 	let mut long = super::app(&"word ".repeat(6000));
 	after(&mut long, 200.0);
 	let (value, ..) = window(&mut long);
-	assert_eq!(value.chars().count(), crate::limits::A11Y_CHARS);
+	assert_eq!(value.chars().count(), stencil_code::limits::A11Y_CHARS);
 }
 
 #[test]
@@ -157,10 +157,10 @@ fn a_pip_morph_defers_reading_and_measuring_until_it_lands() {
 	let mut now = app.ui.now;
 	for _ in 0..5 {
 		now += 16.0;
-		app.ui.flush_times = stencil_ui::FlushTimes::default();
+		app.ui.take_flush_times();
 		let (md, ui, doc) = app.parts();
 		md.tick(ui, doc, now);
-		assert_eq!(app.ui.flush_times.laid_out, 0, "the morph's frames measure nothing");
+		assert_eq!(app.ui.flush_times().laid_out, 0, "the morph's frames measure nothing");
 	}
 	assert_eq!(app.md().editor.text(), "alpha\n", "the change waits");
 	assert_eq!(app.md().rebuilt(), rebuilt, "nothing redrawn");

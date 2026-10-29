@@ -5,10 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use stencil_kit::{
-	MarkdownView,
-	markdown::{Hooks, Picture},
-};
+use stencil_markdown_view::{Hooks, MarkdownView, Picture};
 use stencil_markdown::edit::{Node, NodeType, source::parse, view::DocView};
 use stencil_thread::Wake;
 use stencil_ui::{Component, HasUi, NodeId, NodeKind, Tag, Ui, gfx};
@@ -92,6 +89,8 @@ fn png() -> Arc<[u8]> {
 fn app() -> App {
 	let mut app = App { ui: Ui::new() };
 	stencil_kit::install(&mut app.ui);
+	stencil_markdown_view::install();
+	stencil_model::install::<App>();
 	stencil_kit::add_sheets(&mut app.ui, crate::SHEETS);
 	app.ui.set_viewport(1280.0, 4000.0, 1.0);
 	app
@@ -122,7 +121,7 @@ fn editor(app: &mut App, src: &str) -> (DocView, KitViews, Node) {
 /// their way.
 fn settle(app: &mut App, view: &mut DocView, views: &mut KitViews) {
 	for _ in 0..2000 {
-		let fills = stencil_kit::highlight::settle();
+		let fills = stencil_highlight::settle();
 		app.ui.update(0.0);
 		stencil_ui::run_callbacks(app);
 		let busy = views.tick(&mut app.ui, view, &hooks());
@@ -237,10 +236,10 @@ fn nodes_draw_as_kits_renderer_draws_them() {
 	let ed = view.root();
 	let ro = kit(&mut app, DOC);
 	{
-		let fills = stencil_kit::highlight::settle();
+		let fills = stencil_highlight::settle();
 		app.ui.update(0.0);
 		stencil_ui::run_callbacks(&mut app);
-		assert!(fills || !stencil_kit::highlight::settle());
+		assert!(fills || !stencil_highlight::settle());
 	}
 	let ui = &app.ui;
 	let same = |class: &str, count: usize| {

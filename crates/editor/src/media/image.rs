@@ -35,7 +35,12 @@
 
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
+use stencil_code::{
+	MenuContext,
+	work::{self, Handle},
+};
 use stencil_color::Rgba8;
+use stencil_icons::Icon;
 use stencil_image::{Bitmap, Format, Info};
 use stencil_kit::{MenuItem, motion::fling::VelocityTracker, toast};
 use stencil_thread::Wake;
@@ -54,9 +59,8 @@ use super::{
 	vector::{self, Vector},
 };
 use crate::{
-	EditorHost, ImageMut, MenuContext,
+	EditorHost, ImageMut,
 	file::{Failure, FailureKind},
-	work::{self, Handle},
 };
 
 /// How long a load may run before its placeholder shows (ms).
@@ -705,7 +709,7 @@ impl ImageView {
 			}
 		}
 		cam.set_view(size);
-		cam.set_elastic(ui.rubber_band);
+		cam.set_elastic(ui.host_config().rubber_band);
 		let reduced = ui.reduced_motion;
 		more |= cam.tick(now, reduced);
 		if let Some(member) = &mut self.link {
@@ -1152,7 +1156,7 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	let ui = app.ui();
 	let theme = stencil_kit::Theme::current(ui.document());
-	let Some(raster) = stencil_kit::diagram_raster(source, theme, ui.scale.max(2.0)) else {
+	let Some(raster) = stencil_diagram_view::diagram_raster(source, theme, ui.scale.max(2.0)) else {
 		return;
 	};
 	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
@@ -1167,7 +1171,7 @@ pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
 		return;
 	};
 	let ui = app.ui();
-	ui.input.copied = Some(hex.clone());
+	ui.copy(hex.clone());
 	toast(ui, "Copied color", &hex);
 }
 

@@ -692,7 +692,7 @@ fn bar_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 		};
 		let buttons = bar.buttons();
 		let at = buttons.iter().position(|&b| inside(ui, target, b));
-		let to = match (press.key.clone(), at) {
+		let to = match (press.key, at) {
 			(Key::Left, Some(i)) => Some(i.saturating_sub(1)),
 			(Key::Right, Some(i)) => Some((i + 1).min(buttons.len() - 1)),
 			(Key::Home, _) => Some(0),

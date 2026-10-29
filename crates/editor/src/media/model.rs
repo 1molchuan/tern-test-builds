@@ -56,7 +56,7 @@
 //! text without a font, lights past the GPU's).
 //!
 //! An activated `Anchor` opens its file through the host
-//! ([`EditorHost::open`], relative to the model's folder, carrying the
+//! ([`stencil_code::CodeHost::open`], relative to the model's folder, carrying the
 //! viewpoint `file.wrl#name` names); [`ModelView::show_viewpoint`] binds
 //! such a viewpoint in the file it opened.
 //!
@@ -67,25 +67,26 @@
 use std::{fmt::Write as _, path::Path, sync::Arc};
 
 use rustc_hash::FxHashSet;
+use stencil_code::{
+	OpenTarget,
+	work::{self, Budget, Handle, Task},
+};
 use stencil_color::Rgba;
 use stencil_icons::Icon;
-use stencil_kit::{
-	Segmented, SegmentedHandle,
-	model::{Built, ModelFonts, ModelStage, Navigate, Texture, Textures, Wheel, build},
-};
+use stencil_kit::{Segmented, SegmentedHandle};
 use stencil_mesh::{
 	Files, Format, Input, Map, MapSource, Mesh, Resource, Slot,
 	vrml::{Action, World},
 };
+use stencil_model::{
+	Built, MAX_MODEL_LIGHTS, ModelFonts, ModelStage, Navigate, Texture, Textures, Wheel, build,
+};
 use stencil_thread::Wake;
 use stencil_ui::{
-	Component, Event, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, gfx, ui,
+	Component, Event, InlineStyle, Key, Modifiers, NodeId, Ui, css::Property as P, ui,
 };
 
-use crate::{
-	EditorHost, MediaMut, OpenTarget, human_size,
-	work::{self, Budget, Handle, Task},
-};
+use crate::{EditorHost, MediaMut, human_size};
 
 /// How long a load may run before its placeholder shows (ms).
 const PLACEHOLDER_MS: f64 = 50.0;
@@ -159,7 +160,7 @@ impl ModelFacts {
 /// `n` with its digits grouped and the noun agreeing: `1 vertex`,
 /// `12,345 vertices`.
 fn count(n: usize, one: &str, many: &str) -> String {
-	format!("{} {}", crate::find::thousands(n), if n == 1 { one } else { many })
+	format!("{} {}", stencil_code::find::thousands(n), if n == 1 { one } else { many })
 }
 
 /// The worker's parse: the format it read, the mesh, the VRML scene it
@@ -1882,7 +1883,7 @@ fn not_shown(mesh: &Mesh, dropped: usize) -> Vec<(String, String)> {
 		out.push((String::from("Text"), String::from("no font has its characters")));
 	}
 	if dropped > 0 {
-		let why = format!("more than {} lights", gfx::MAX_MODEL_LIGHTS);
+		let why = format!("more than {MAX_MODEL_LIGHTS} lights");
 		out.push((count(dropped, "light", "lights"), why));
 	}
 	out
@@ -1952,13 +1953,13 @@ fn fallbacks(candidates: &mut Vec<String>) {
 fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> {
 	let s = mesh.stats;
 	let mut rows =
-		vec![("Format", format.label().to_owned()), ("Vertices", crate::find::thousands(s.vertices))];
+		vec![("Format", format.label().to_owned()), ("Vertices", stencil_code::find::thousands(s.vertices))];
 	if s.faces > 0 {
-		rows.push(("Faces", crate::find::thousands(s.faces)));
+		rows.push(("Faces", stencil_code::find::thousands(s.faces)));
 	}
 	for (label, n) in [("Triangles", s.triangles), ("Lines", s.lines), ("Points", s.points)] {
 		if n > 0 {
-			rows.push((label, crate::find::thousands(n)));
+			rows.push((label, stencil_code::find::thousands(n)));
 		}
 	}
 	if let Some(b) = mesh.bounds() {
@@ -2135,12 +2136,13 @@ fn is_url(url: &str) -> bool {
 mod tests {
 	use std::time::{Duration, Instant};
 
+	use stencil_code::{CodeHost, CodeMut, Mode};
 	use stencil_color::Rgba8;
 	use stencil_textbuf::Transaction;
 	use stencil_ui::{HasUi, Tag};
 
 	use super::*;
-	use crate::{EditorMut, FileAction, Mode, SaveRequest};
+	use crate::{EditorMut, FileAction, SaveRequest};
 
 	#[test]
 	fn facts_count_what_it_draws() {
@@ -2239,12 +2241,24 @@ mod tests {
 		}
 	}
 
-	impl EditorHost for App {
-		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
+	impl CodeHost for App {
+		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
 			None
 		}
 
 		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+
+		fn set_font_size(&mut self, _id: u64, _px: u16) {}
+
+		fn open(&mut self, _id: u64, target: &OpenTarget, mods: Modifiers) {
+			self.opened.push((target.clone(), mods));
+		}
+	}
+
+	impl EditorHost for App {
+		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
+			None
+		}
 
 		fn save(&mut self, _id: u64, _req: SaveRequest) {}
 
@@ -2256,14 +2270,8 @@ mod tests {
 			Wake::Noop
 		}
 
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
 		fn asset(&mut self, _id: u64, path: &str) {
 			self.asked.push(path.to_owned());
-		}
-
-		fn open(&mut self, _id: u64, target: &OpenTarget, mods: Modifiers) {
-			self.opened.push((target.clone(), mods));
 		}
 	}
 
@@ -2329,7 +2337,7 @@ mod tests {
 		}
 
 		/// The model on the stage.
-		fn shown(&self) -> Arc<gfx::Model> {
+		fn shown(&self) -> Arc<stencil_model::Model> {
 			self.model.stage.model().expect("a model")
 		}
 

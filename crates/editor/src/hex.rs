@@ -6,7 +6,7 @@
 //!
 //! — the offset in `--ed-num`, bytes in `--ed-fg` with `00` dimmed, and the
 //! ASCII gutter with non-printables as dim dots. It paints through the code
-//! view's painter ([`crate::code`]'s cell grid, glyph cache and overlay
+//! view's painter ([`stencil_code`]'s cell grid, glyph cache and overlay
 //! scrollbar), so it scrolls a multi-gigabyte-row range with the same
 //! anchor model and zero-allocation frames.
 //!
@@ -17,7 +17,7 @@
 //! offset (`0x1f00`, `1f00h`, `4096`).
 //!
 //! Discrete wheels glide through the shared [`WheelScroll`] spring when
-//! [`stencil_ui::Document::smooth_scroll`] is on and motion is not reduced.
+//! [`stencil_ui::HostConfig::smooth_scroll`] is on and motion is not reduced.
 //! Vertical notches still travel three rows; horizontal travel keeps its
 //! pixel distance. Precise deltas are direct; navigation, replacement and
 //! scrollbar drags cancel pending wheel travel.
@@ -43,6 +43,15 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_code::{
+	MenuContext, Metrics,
+	bar::{self, BarFrame},
+	find::{FindBar, FindTarget, Hits, Mode, parse_offset},
+	keys::Chord,
+	limits,
+	paint::{self, Frame, Row, ink},
+	work::{self, Budget, Handle, Task},
+};
 use stencil_encoding::hex;
 use stencil_thread::Wake;
 use stencil_ui::{
@@ -51,18 +60,7 @@ use stencil_ui::{
 	ui,
 };
 
-use crate::{
-	EditorHost, HexMut, MenuContext,
-	code::{
-		Metrics,
-		bar::{self, BarFrame},
-		paint::{self, Frame, Row, ink},
-	},
-	find::{FindBar, Mode, Target},
-	keys::Chord,
-	limits,
-	work::{self, Budget, Handle, Task},
-};
+use crate::{EditorHost, HexMut};
 
 /// Bytes per row.
 pub const ROW: usize = 16;
@@ -740,7 +738,7 @@ impl HexView {
 		ui.set_painter(r.text, Some(paint::painter(Rc::clone(&frame))));
 		let bar = Rc::new(RefCell::new(BarFrame::default()));
 		ui.set_painter(r.bar, Some(bar::painter(Rc::clone(&bar))));
-		let find = FindBar::mount(ui, r.find, id, Target::Hex);
+		let find = FindBar::mount(ui, r.find, id, HexFind);
 		Self {
 			id,
 			root: r.root,
@@ -929,7 +927,7 @@ impl HexView {
 
 	/// Applies one frame without canceling the wheel's own remaining travel.
 	fn step_wheel<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
-		let animate = ui.smooth_scroll && !ui.reduced_motion;
+		let animate = ui.host_config().smooth_scroll && !ui.reduced_motion;
 		let dx = self.wheel_x.step(now, animate);
 		let dy = self.wheel_y.step(now, animate);
 		if dx != 0.0 || dy != 0.0 {
@@ -950,7 +948,7 @@ impl HexView {
 		let _span = tracing::trace_span!("hex_tick").entered();
 		let mut relayout = false;
 		ui.flush();
-		let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+		let face = ui.node(self.probe).style().computed.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
 		let resized = self.metrics.is_none_or(|m| m.font != f32::from(self.font));
 		if refaced || resized {
@@ -963,7 +961,7 @@ impl HexView {
 			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w > 0.0 {
-				let face = ui.node(self.probe).style.computed.get(Property::FontFamily);
+				let face = ui.node(self.probe).style().computed.get(Property::FontFamily);
 				self.face = Some(face.clone());
 				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
 				let mut frame = self.frame.borrow_mut();
@@ -1252,7 +1250,7 @@ impl HexView {
 			}
 			let _ = write!(s, "{b:02x}");
 		}
-		ui.input.copied = Some(s);
+		ui.copy(s);
 		self.frame.borrow_mut().copied = ui.now + paint::COPIED_MS;
 		ui.mark_paint(self.text_el);
 		true
@@ -1289,7 +1287,7 @@ impl HexView {
 			self.find.set_goto_hint(ui, "Go to offset (0x1f00)");
 			return;
 		}
-		self.find.hits = crate::find::Hits::default();
+		self.find.hits = Hits::default();
 		self.counting = None;
 		self.seek = None;
 		let q = self.find.query(ui).to_owned();
@@ -1379,6 +1377,53 @@ impl HexView {
 	fn show_bar<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		self.bar_until = ui.now + BAR_HOLD_MS;
 		ui.add_class(self.bar_el, "on");
+	}
+}
+
+/// The hex view's find bar ([`FindTarget`]): find, and go to an offset; no
+/// replace.
+#[derive(Clone, Copy, Debug)]
+struct HexFind;
+
+impl<A: EditorHost> FindTarget<A> for HexFind {
+	fn changed(self, app: &mut A, id: u64) {
+		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			view.find_changed(ui);
+		}
+	}
+
+	fn toggle(self, app: &mut A, id: u64, i: usize) {
+		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			view.find_mut().flip(ui, i);
+			view.find_changed(ui);
+		}
+	}
+
+	fn step(self, app: &mut A, id: u64, back: bool) {
+		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			view.find_step(ui, back);
+		}
+	}
+
+	fn close(self, app: &mut A, id: u64) {
+		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			view.close_find(ui);
+		}
+	}
+
+	fn is_goto(self, app: &mut A, id: u64) -> bool {
+		app.hex(id)
+			.is_some_and(|h| h.view.find_mut().mode() == Mode::Goto)
+	}
+
+	fn submit_goto(self, app: &mut A, id: u64) {
+		if let Some(HexMut { ui, view, .. }) = app.hex(id) {
+			let input = view.find_mut().query(ui).to_owned();
+			if let Some(offset) = parse_offset(&input) {
+				view.close_find(ui);
+				view.goto(ui, offset);
+			}
+		}
 	}
 }
 
@@ -1546,7 +1591,7 @@ fn wheel<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 	if ev.precise {
 		view.clear_wheel();
 	}
-	if crate::code::within(ui, ev.target, "ed-find") {
+	if stencil_code::within(ui, ev.target, "ed-find") {
 		return;
 	}
 	ev.prevent();
@@ -1621,6 +1666,7 @@ fn bar_move<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 #[cfg(test)]
 mod tests {
 	use smallvec::SmallVec;
+	use stencil_code::{CodeHost, CodeMut, Mode as FileMode};
 	use stencil_textbuf::Transaction;
 	use stencil_ui::{
 		HasUi, InputEvent, Pointer, ScrollPhase,
@@ -1628,7 +1674,7 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::{EditorMut, FileAction, Mode as FileMode, SaveRequest};
+	use crate::{EditorMut, FileAction, SaveRequest};
 
 	struct App {
 		ui:   Ui<Self>,
@@ -1641,6 +1687,16 @@ mod tests {
 		}
 	}
 
+	impl CodeHost for App {
+		fn code(&mut self, _id: u64, _slot: u32) -> Option<CodeMut<'_, Self>> {
+			None
+		}
+
+		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+
+		fn set_font_size(&mut self, _id: u64, _px: u16) {}
+	}
+
 	impl EditorHost for App {
 		fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
 			None
@@ -1649,8 +1705,6 @@ mod tests {
 		fn hex(&mut self, _id: u64) -> Option<HexMut<'_, Self>> {
 			Some(HexMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
 		}
-
-		fn edited(&mut self, _id: u64, _tx: &Transaction) {}
 
 		fn save(&mut self, _id: u64, _req: SaveRequest) {}
 
@@ -1661,8 +1715,6 @@ mod tests {
 		fn waker(&self) -> Wake {
 			Wake::Noop
 		}
-
-		fn set_font_size(&mut self, _id: u64, _px: u16) {}
 	}
 
 	fn app() -> App {
@@ -1738,10 +1790,10 @@ mod tests {
 	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
 		let mut app = app();
 		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-		app.ui.smooth_scroll = false;
+		app.ui.set_host_config(stencil_ui::HostConfig { smooth_scroll: false, ..*app.ui.host_config() });
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
-		app.ui.smooth_scroll = true;
+		app.ui.set_host_config(stencil_ui::HostConfig { smooth_scroll: true, ..*app.ui.host_config() });
 		app.ui.set_reduced_motion(true);
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - 2.0 * travel).abs() < 1e-9);

@@ -23,12 +23,13 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_code::Kind;
 use stencil_icons::Icon;
 use stencil_thread::Wake;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
 use super::{ExternalView, ImageFacts, ImageView, Link, ModelFacts, ModelView, link};
-use crate::{EditorHost, Kind};
+use crate::EditorHost;
 
 /// Why an external file named by a path that is no local file cannot open.
 const NOT_LOCAL: &str = "No local copy of this file to open";
@@ -56,7 +57,7 @@ pub enum Media<'a> {
 }
 
 impl<'a> Media<'a> {
-	/// The media of a file classified as `kind` ([`Kind::sniff`]):
+	/// The media of a file classified as `kind` ([`crate::sniff`]):
 	/// Image/Vector → Picture, Model → Model, External → External when
 	/// `local` is given (else a Card saying it needs a local copy), anything
 	/// else → a "No preview" Card naming the kind.

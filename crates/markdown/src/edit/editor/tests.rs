@@ -92,7 +92,7 @@ impl T {
 	/// Presses `key` as the platform delivers it: the key first, then (when
 	/// unhandled) the text system's command for it.
 	fn press(&mut self, key: Key, mods: Modifiers) -> bool {
-		let press = KeyPress::new(key.clone(), mods);
+		let press = KeyPress::new(key, mods);
 		if self.ed.key_down(&mut self.ui, &press, &mut PlainViews) {
 			return true;
 		}

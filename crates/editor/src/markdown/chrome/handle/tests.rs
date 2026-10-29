@@ -545,7 +545,7 @@ fn copy_link_to_heading_and_plus() {
 	let r = rect(&mut app, item);
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	clock.run(&mut app, 16.0);
-	assert_eq!(app.ui.input.copied.as_deref(), Some("#my-title"));
+	assert_eq!(app.ui.copied(), Some("#my-title"));
 }
 
 /// The first `button` under `el` whose text is `text`.

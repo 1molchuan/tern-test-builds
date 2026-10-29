@@ -1,4 +1,4 @@
-//! Find in rendered Markdown: the find bar ([`crate::find::FindBar`], the
+//! Find in rendered Markdown: the find bar ([`stencil_code::find::FindBar`], the
 //! code view's, with its keys) searches the text the view draws, not the
 //! Markdown. Hidden syntax (`**`, link targets, fences) never matches, a
 //! soft line break reads as the space it draws, each block is a line and an
@@ -13,6 +13,11 @@
 
 use std::ops::Range;
 
+use stencil_code::{
+	Document, Mode,
+	find::{FindTarget, Mode as FindMode},
+	keys::Chord,
+};
 use stencil_markdown::edit::{Node, Selection as TreeSelection};
 use stencil_textbuf::{Rope, Selection};
 use stencil_ui::{Ui, gfx, paint};
@@ -24,7 +29,30 @@ use super::{
 	input::with,
 	overlay,
 };
-use crate::{Document, EditorHost, EditorMut, Mode, find::Mode as FindMode, keys::Chord};
+use crate::{EditorHost, EditorMut};
+
+/// Rendered Markdown's find bar ([`FindTarget`]): find only, no replace and
+/// no go-to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MarkdownFind;
+
+impl<A: EditorHost> FindTarget<A> for MarkdownFind {
+	fn changed(self, app: &mut A, id: u64) {
+		changed(app, id);
+	}
+
+	fn toggle(self, app: &mut A, id: u64, i: usize) {
+		toggle(app, id, i);
+	}
+
+	fn step(self, app: &mut A, id: u64, back: bool) {
+		step(app, id, back);
+	}
+
+	fn close(self, app: &mut A, id: u64) {
+		close(app, id);
+	}
+}
 
 /// How far past the viewport's first and last positions the marks scan
 /// (bytes of drawn text): a match on the top or bottom line that starts
@@ -78,7 +106,7 @@ impl MarkdownEditor {
 	pub(crate) fn use_selection_for_find<A: EditorHost>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let r = self.drawn_selection();
 		let hay = haystack(&mut self.haystack, &self.editor.state().doc);
-		let word = crate::code::select::word_of(&hay.text, Selection::new(r.start, r.end));
+		let word = stencil_code::select::word_of(&hay.text, Selection::new(r.start, r.end));
 		if word.is_empty() {
 			return;
 		}

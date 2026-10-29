@@ -81,7 +81,7 @@ fn buttons(app: &mut App) -> [stencil_ui::NodeId; 6] {
 /// Presses `key` with `mods`.
 fn press(app: &mut App, key: Key, mods: Modifiers) {
 	let physical = Default::default();
-	app.send(InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical });
+	app.send(InputEvent::KeyDown { key, mods, repeat: false, physical });
 	app.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 }
 

@@ -10,13 +10,14 @@
 //! happened ([`report`]: `edited`, `selection_changed`, `refused`, `open`,
 //! `menu`).
 
+use stencil_code::{Document, MenuContext, OpenTarget};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
 	paint,
 };
 
 use super::{MarkdownEditor, chrome, hooks, keys::Chord, overlay};
-use crate::{Document, EditorHost, EditorMut, MenuContext, OpenTarget};
+use crate::{EditorHost, EditorMut};
 
 /// What a handler did, reported to the host after the borrow.
 pub enum Did {
@@ -200,7 +201,7 @@ impl MarkdownEditor {
 						.editor
 						.before_input(ui, input, &mut self.kit.views(&hooks::<A>(self.id)));
 				if matches!(input, BeforeInput::Command(EditCommand::Copy | EditCommand::Cut))
-					&& let Some(text) = ui.input.copied.take()
+					&& let Some(text) = ui.copied().map(str::to_owned)
 				{
 					chrome::clipboard::put(ui, text);
 				}

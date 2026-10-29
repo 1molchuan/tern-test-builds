@@ -30,6 +30,10 @@
 use std::{cell::Cell, collections::VecDeque, sync::Arc};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use stencil_code::{
+	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
+	work::{Budget, Task},
+};
 use stencil_color::PremulRgba8;
 use stencil_image::{
 	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
@@ -46,11 +50,7 @@ use super::{
 	camera::{self, Camera},
 	paint::Draw,
 };
-use crate::{
-	file::{Failure, FailureKind},
-	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
-	work::{Budget, Task},
-};
+use crate::file::{Failure, FailureKind};
 
 /// The pyramid stops at the first level whose longer side is at most this.
 const MIN_SIDE: u32 = 64;
@@ -510,7 +510,7 @@ pub struct Pyramid {
 	/// Pending uploads.
 	queue:      VecDeque<Upload>,
 	/// Full-resolution tiles being cut.
-	crop:       Option<crate::work::Handle<(u32, u32, PremulBitmap)>>,
+	crop:       Option<stencil_code::work::Handle<(u32, u32, PremulBitmap)>>,
 	/// Tiles the running crop was asked for.
 	asked:      FxHashSet<(u32, u32)>,
 	/// Scratch: the cells needed this frame.
@@ -714,7 +714,7 @@ impl Pyramid {
 			let dist =
 				|&(c, r): &(u32, u32)| (c as f32 + 0.5 - center[0]).hypot(r as f32 + 0.5 - center[1]);
 			want.sort_by(|a, b| dist(b).total_cmp(&dist(a)));
-			self.crop = Some(crate::work::spawn(Crop { full: Arc::clone(full), want }, wake.clone()));
+			self.crop = Some(stencil_code::work::spawn(Crop { full: Arc::clone(full), want }, wake.clone()));
 		}
 		// The placeholder until the cover is up, then gone.
 		let covered = self.resident.contains_key(&(cover, 0, 0));

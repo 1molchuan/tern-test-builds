@@ -19,6 +19,7 @@
 
 use std::{fmt::Write as _, path::Path};
 
+use stencil_code::Document;
 use stencil_markdown::edit::{
 	Cx, Fragment, MarkSet, Node, NodeType, Slice,
 	commands::{
@@ -36,7 +37,7 @@ use stencil_ui::{
 
 use super::source::run;
 use crate::{
-	Document, EditorHost,
+	EditorHost,
 	markdown::{
 		MarkdownEditor,
 		input::{Did, report, with},
@@ -122,8 +123,7 @@ pub fn menu_diagram<A: EditorHost>(app: &mut A, id: u64, source: bool) {
 	};
 	if source {
 		let ui = app.ui();
-		ui.input.copied = Some(diagram);
-		ui.input.copied_html = None;
+		ui.copy(diagram);
 	} else {
 		crate::media::copy_diagram(app, id, &diagram);
 	}
@@ -152,8 +152,8 @@ pub fn menu_command<A: EditorHost>(app: &mut A, id: u64, cmd: EditCommand) {
 
 /// Puts Markdown `text` on the clipboard with its HTML flavor.
 pub(in crate::markdown) fn put<A: 'static>(ui: &mut Ui<A>, text: String) {
-	ui.input.copied_html = Some(stencil_markdown::html::render(&text));
-	ui.input.copied = Some(text);
+	let html = stencil_markdown::html::render(&text);
+	ui.copy_html(text, html);
 }
 
 /// Copy or Cut of picked blocks, before the editor's own: the blocks'

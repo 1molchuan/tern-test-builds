@@ -12,11 +12,11 @@
 //! [`Window::pos_at`]. Find searches the same text over the whole document
 //! ([`document_text`]).
 
+use stencil_code::limits;
 use stencil_markdown::edit::{Node, NodeType};
 use stencil_ui::{AccessibleText, Ui, gfx, paint};
 
 use super::MarkdownEditor;
-use crate::limits;
 
 /// How long the selection, the text and the scroll position must hold
 /// before the window is published again (ms): a burst of caret moves or a

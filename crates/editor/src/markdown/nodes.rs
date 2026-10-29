@@ -50,11 +50,10 @@ use std::{
 };
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use stencil_code::work;
 use stencil_icons::Icon;
-use stencil_kit::{
-	highlight::{Fill, Grammar, Job, Token},
-	markdown::{Builder, Hooks, Picture},
-};
+use stencil_highlight::{Fill, Grammar, Job, Token};
+use stencil_markdown_view::{Builder, Hooks, Picture};
 use stencil_markdown::{
 	edit::{
 		Attrs, Image, Node, NodeType,
@@ -64,8 +63,6 @@ use stencil_markdown::{
 };
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, ImageKey, NodeId, Tag, Ui, gfx};
-
-use crate::work;
 
 /// Raster images wider than this (device px) are scaled down on decode:
 /// the column never shows more. SVGs remain vector images.
@@ -608,7 +605,7 @@ impl<A: HasUi> KitNodeViews<'_, A> {
 		let el = self.build(ui, |b, holder| match figure {
 			Figure::Mermaid => b.mermaid(holder, 0, &text),
 			Figure::Svg => b.svg(holder, None, &text, true),
-			Figure::Model => b.model(holder, None, lang, &text, true),
+			Figure::Model => b.embed(holder, None, lang, &text, true),
 		});
 		let view = if ui.has_class(el, "mfig") {
 			NodeView { dom: el, content_dom: None }

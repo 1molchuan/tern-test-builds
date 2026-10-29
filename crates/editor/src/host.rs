@@ -1,41 +1,33 @@
 //! The app side of a file view: [`EditorHost`], the trait an app implements
 //! so the views' event handlers can reach their document and view by id.
 //!
-//! Ownership follows `stencil-termview`: the app owns documents and views,
-//! the views own nothing but their DOM and caches, and every handler
-//! re-borrows through [`EditorHost::editor`] (or the narrower
-//! [`EditorHost::code`] / [`EditorHost::hex`] / [`EditorHost::media`] /
-//! [`EditorHost::image`]) with
-//! the id it was mounted with. Everything only the app can do — forwarding
-//! edits to its file service, saving, opening links, menus, the shared font
-//! size — comes back through the trait's other methods. Hosts implement
-//! what they need: only
-//! [`EditorHost::editor`], [`EditorHost::edited`], [`EditorHost::save`],
-//! [`EditorHost::mode`], [`EditorHost::action`], [`EditorHost::waker`] and
-//! [`EditorHost::set_font_size`] are required, so a host without a file hub
-//! (Reel showing snippets) stays small.
+//! It extends `stencil-code`'s [`CodeHost`] (the code view's borrow, edits,
+//! links, menus, font size) with the file views': every handler re-borrows
+//! through [`EditorHost::editor`] (or the narrower [`CodeHost::code`] /
+//! [`EditorHost::hex`] / [`EditorHost::media`] / [`EditorHost::image`])
+//! with the id it was mounted with. Everything only the app can do —
+//! saving, mode switches, assets, popovers, history — comes back through
+//! the trait's other methods. Hosts implement what they need: beyond
+//! [`CodeHost`]'s required methods only [`EditorHost::editor`],
+//! [`EditorHost::save`], [`EditorHost::mode`], [`EditorHost::action`] and
+//! [`EditorHost::waker`] are required.
 
-use std::{
-	cell::RefMut,
-	ops::{Deref, DerefMut},
-	path::PathBuf,
-};
+use std::path::PathBuf;
 
+use stencil_code::{CodeHost, CodeMut, DocMut, Mode};
 use stencil_kit::{MenuHandle, MenuItem};
-use stencil_textbuf::Transaction;
+use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_thread::Wake;
-use stencil_ui::{HasUi, KeyPress, Modifiers, Ui};
+use stencil_ui::{KeyPress, Ui};
 
 use crate::{
-	FileView, Mode,
-	code::{CodeView, Exit},
-	document::Document,
+	FileView,
 	hex::HexView,
 	media::{ImageView, MediaView},
 };
 
 /// The app document hosting file views (see the module docs).
-pub trait EditorHost: HasUi + Sized + 'static {
+pub trait EditorHost: CodeHost {
 	/// Whether the host shows mermaid diagrams large
 	/// ([`EditorHost::view_diagram`]): rendered Markdown's figures carry an
 	/// Open button only then.
@@ -44,11 +36,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// The view and document of file block `id`; `None` when the block is
 	/// gone.
 	fn editor(&mut self, id: u64) -> Option<EditorMut<'_, Self>>;
-
-	/// A local edit was applied to `id`'s document: forward it to the file
-	/// service and mark the block dirty. Runs on the typing path, so it must
-	/// not block (queue, don't send).
-	fn edited(&mut self, id: u64, tx: &Transaction);
 
 	/// Saves `id` (the document version to write; `as_path` for Save As).
 	fn save(&mut self, id: u64, req: SaveRequest);
@@ -74,10 +61,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// The window's waker, handed to worker threads.
 	fn waker(&self) -> Wake;
 
-	/// Opens a link or path clicked in `id` (⌘-click, Markdown links, the
-	/// location field). Hosts that open nothing ignore it.
-	fn open(&mut self, _id: u64, _target: &OpenTarget, _mods: Modifiers) {}
-
 	/// Fetches the bytes of an asset `id` references (a Markdown image) and
 	/// answers through the view. Hosts without assets ignore it.
 	fn asset(&mut self, _id: u64, _path: &str) {}
@@ -94,9 +77,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	fn view_image(&mut self, _id: u64) -> bool {
 		false
 	}
-
-	/// Opens the context menu of `id` at viewport (`x`, `y`).
-	fn menu(&mut self, _id: u64, _x: f32, _y: f32, _at: MenuContext) {}
 
 	/// Shows popover menu `items` of `id`, opened from control `invoker`
 	/// (the image view's zoom button), with its top-left corner at viewport
@@ -128,44 +108,12 @@ pub trait EditorHost: HasUi + Sized + 'static {
 		false
 	}
 
-	/// Whether the app keeps key press `press` (its own chords) instead of
-	/// the view.
-	fn keeps(&self, _press: &KeyPress) -> bool {
-		false
-	}
-
-	/// The code or hex view chord `press` presses (asked after
-	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
-	/// from their keymap.
-	fn chord(&self, press: &KeyPress) -> Option<crate::keys::Chord> {
-		crate::keys::chord(press)
-	}
-
 	/// The rendered Markdown chord `press` presses (asked after
-	/// [`EditorHost::keeps`]). Hosts that let users rebind keys answer
+	/// [`CodeHost::keeps`]). Hosts that let users rebind keys answer
 	/// from their keymap.
 	fn markdown_chord(&self, press: &KeyPress) -> Option<crate::markdown::keys::Chord> {
 		crate::markdown::keys::chord(press)
 	}
-
-	/// The user asked for text size `px` in `id` (pinch, ⌘+/−): the app
-	/// changes its shared size and sets it on every text view.
-	fn set_font_size(&mut self, id: u64, px: u16);
-
-	/// Stages a hunk of `id`'s file into the index: `hunk` is its
-	/// unified-diff hunk against the index (`@@ … @@` and lines,
-	/// [`crate::code::git::stage_patch`]) for the host to apply under the
-	/// file's `diff --git` header (the hunk hover bar's Stage, offered when
-	/// the view's git bases say the host stages). Hosts without a
-	/// repository ignore it.
-	fn stage(&mut self, _id: u64, _hunk: String) {}
-
-	/// The carets or selections of `id` changed (the status facts read them
-	/// through the view).
-	fn selection_changed(&mut self, _id: u64) {}
-
-	/// The user tried to edit read-only `id`: flash the lock, tell why once.
-	fn refused(&mut self, _id: u64) {}
 
 	/// A paste into rendered Markdown brought no text: when the clipboard
 	/// holds an image, save it beside the document as `<doc-stem>-<n>.png`
@@ -198,14 +146,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// inside the block): hosts that save on focus change save here.
 	fn focus_left(&mut self, _id: u64) {}
 
-	/// Force click on `target` in `id` (a link or path under the pointer):
-	/// the host shows a Quick-Look-style peek of it anchored at viewport
-	/// rectangle `at` (the token's box); false when it has none, and the
-	/// press goes on as a click.
-	fn peek(&mut self, _id: u64, _target: &OpenTarget, _at: stencil_ui::gfx::Rect) -> bool {
-		false
-	}
-
 	/// The context menu's Paste in `id`: read the clipboard and deliver it
 	/// as a paste to the focused view (it has focus when this is called).
 	/// Hosts without a clipboard ignore it.
@@ -215,24 +155,6 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	/// Copy image): straight-alpha RGBA, as the platform clipboard's
 	/// `ClipboardData.image` takes it. Hosts without a clipboard ignore it.
 	fn copy_image(&mut self, _id: u64, _image: &stencil_image::Bitmap) {}
-
-	/// The caret leaves inline code view `slot` of block `id` (↑ on its
-	/// first row, ↓ on its last, ⌘⏎, Esc): the host's view around it (a
-	/// notebook's cells) takes the caret back. A file block's own view
-	/// (slot 0) never exits.
-	fn code_exit(&mut self, _id: u64, _slot: u32, _exit: Exit) {}
-
-	/// Code view `slot` of block `id` with its document: a file block has
-	/// only its own (slot 0); other slots are the host's (a notebook's
-	/// cells).
-	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
-		if slot != 0 {
-			return None;
-		}
-		let EditorMut { ui, view, doc } = self.editor(id)?;
-		let doc = doc?;
-		Some(CodeMut { ui, view: view.code_mut()?, doc })
-	}
 
 	/// The hex view of block `id` with its document, if any.
 	fn hex(&mut self, id: u64) -> Option<HexMut<'_, Self>> {
@@ -258,14 +180,16 @@ pub trait EditorHost: HasUi + Sized + 'static {
 	}
 }
 
-/// A code view borrowed with its document ([`EditorHost::code`]).
-pub struct CodeMut<'a, A: 'static> {
-	/// The document's UI.
-	pub ui:   &'a mut Ui<A>,
-	/// The code view.
-	pub view: &'a mut CodeView,
-	/// Its document.
-	pub doc:  DocMut<'a>,
+/// The code view of file block `id` with its document: what a host's
+/// [`CodeHost::code`] answers for its file blocks (only slot 0; other slots
+/// are the host's own, a notebook's cells).
+pub fn file_code<A: EditorHost>(app: &mut A, id: u64, slot: u32) -> Option<CodeMut<'_, A>> {
+	if slot != 0 {
+		return None;
+	}
+	let EditorMut { ui, view, doc } = app.editor(id)?;
+	let doc = doc?;
+	Some(CodeMut { ui, view: view.code_mut()?, doc })
 }
 
 /// A hex view borrowed with its document, if any ([`EditorHost::hex`]:
@@ -306,69 +230,6 @@ pub struct EditorMut<'a, A: 'static> {
 	pub doc:  Option<DocMut<'a>>,
 }
 
-/// A mutable document borrow: owned by the host directly, or shared between
-/// blocks on one file through a `RefCell` (Tern keys one document per file).
-pub enum DocMut<'a> {
-	/// A plain borrow.
-	Ref(&'a mut Document),
-	/// A borrow of a shared document.
-	Cell(RefMut<'a, Document>),
-}
-
-impl Deref for DocMut<'_> {
-	type Target = Document;
-
-	fn deref(&self) -> &Document {
-		match self {
-			Self::Ref(doc) => doc,
-			Self::Cell(doc) => doc,
-		}
-	}
-}
-
-impl DerefMut for DocMut<'_> {
-	fn deref_mut(&mut self) -> &mut Document {
-		match self {
-			Self::Ref(doc) => doc,
-			Self::Cell(doc) => doc,
-		}
-	}
-}
-
-impl<'a> From<&'a mut Document> for DocMut<'a> {
-	fn from(doc: &'a mut Document) -> Self {
-		Self::Ref(doc)
-	}
-}
-
-impl<'a> From<RefMut<'a, Document>> for DocMut<'a> {
-	fn from(doc: RefMut<'a, Document>) -> Self {
-		Self::Cell(doc)
-	}
-}
-
-/// What a click or the location field asks the host to open.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OpenTarget {
-	/// A file path (absolute, or relative to the block's file), optionally
-	/// at a 1-based line and column.
-	Path {
-		/// The path as written.
-		path:     String,
-		/// 1-based line.
-		line:     Option<u32>,
-		/// 1-based column.
-		col:      Option<u32>,
-		/// A named place to show it at: the viewpoint of a 3D scene (a VRML
-		/// `Anchor` to `world.wrl#Entry`).
-		fragment: Option<String>,
-	},
-	/// A URL (`https:`, `mailto:`, …).
-	Url(String),
-	/// An anchor in the same document (`#slug`).
-	Anchor(String),
-}
-
 /// A crumb of a file view's location ([`EditorHost::crumb`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Crumb {
@@ -388,53 +249,6 @@ pub struct SaveRequest {
 	/// Save As without a path yet: ask for one (the save dialog, or the
 	/// location field for remote files).
 	pub ask:     bool,
-}
-
-/// What was under the pointer when a context menu was asked for
-/// ([`EditorHost::menu`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MenuContext {
-	/// Text in a code view or rendered Markdown.
-	Text {
-		/// Something is selected (Cut/Copy apply).
-		selection: bool,
-		/// A link or path under the pointer.
-		target:    Option<OpenTarget>,
-		/// The document is read-only (Cut/Paste do not apply).
-		read_only: bool,
-		/// A rendered Markdown block is under the pointer (Copy copies it
-		/// when nothing is selected).
-		block:     bool,
-		/// A rendered diagram is under the pointer (Copy Image, Copy Mermaid
-		/// Source).
-		diagram:   bool,
-	},
-	/// Bytes in the hex view.
-	Hex {
-		/// Bytes are selected.
-		selection: bool,
-	},
-	/// An image, with the image pixel under the pointer when it is over one.
-	Image {
-		/// Image pixel (x, y).
-		pixel: Option<(u32, u32)>,
-	},
-	/// The block itself (its header or toolbar), not its content.
-	Block,
-	/// The toolbar's `⋯` button: [`FileView::more_entries`].
-	More {
-		/// The button, which toggles the menu; `None` when something else
-		/// asked for it.
-		invoker: Option<stencil_ui::NodeId>,
-	},
-	/// The encoding chip or Reopen with Encoding…: [`encoding_entries`].
-	Encoding {
-		/// The chip, which toggles the menu; `None` for Reopen with
-		/// Encoding….
-		invoker: Option<stencil_ui::NodeId>,
-	},
-	/// Line endings…: [`line_ending_entries`].
-	LineEndings,
 }
 
 /// One row of a file menu the host shows: the `⋯` menu and the encoding and
@@ -627,7 +441,7 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			if mode == Mode::Rendered {
 				crate::markdown::menu_command(app, id, cmd);
 			} else {
-				crate::code::command(app, id, 0, cmd);
+				stencil_code::command(app, id, 0, cmd);
 			}
 		},
 	}
@@ -757,4 +571,31 @@ impl FileAction {
 			_ => return None,
 		})
 	}
+}
+
+/// Applies `changes` to block `id`'s document as one undo group.
+///
+/// The changes are made by the host or the file view (line-ending
+/// conversion, trimming at save, "Take disk"): the block's code view's
+/// selections map through it, the views follow, and the host is told.
+pub fn apply_edit<A: EditorHost>(app: &mut A, id: u64, changes: ChangeSet, kind: EditKind) {
+	let tx = {
+		let Some(EditorMut { ui, view, doc: Some(mut doc) }) = app.editor(id) else {
+			return;
+		};
+		let now = ui.now;
+		let before = view
+			.code_mut()
+			.map_or_else(|| Selections::caret(0), |v| v.selections().clone());
+		let after = before.mapped(&changes);
+		let tx = Transaction { changes, before, after, kind, at_ms: now };
+		match view.code_mut() {
+			Some(code) => code.apply(ui, &mut doc, &tx),
+			None => doc.apply(&tx),
+		}
+		drop(doc);
+		tx
+	};
+	app.edited(id, &tx);
+	app.selection_changed(id);
 }

@@ -3,10 +3,10 @@
 //! events) and checked against the Markdown they leave and where the
 //! selection lands (source offsets).
 
+use stencil_code::OpenTarget;
 use stencil_ui::{EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton};
 
 use super::{App, app, frame, goto};
-use crate::OpenTarget;
 
 /// A frame 1.5 s after the last (each step its own undo group).
 fn next(app: &mut App) {
@@ -22,7 +22,7 @@ const fn mods(meta: bool, shift: bool, alt: bool) -> Modifiers {
 /// Presses `key` with `mods`.
 fn chord(app: &mut App, key: Key, mods: Modifiers) {
 	let physical = Default::default();
-	app.send(InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical });
+	app.send(InputEvent::KeyDown { key, mods, repeat: false, physical });
 	app.send(InputEvent::KeyUp { key, mods, physical });
 	next(app);
 }
@@ -133,9 +133,9 @@ fn mark_chords_and_wrapping_characters_format_the_selection() {
 	] {
 		let mut a = app(text);
 		select(&mut a, 4, 7);
-		chord(&mut a, key.clone(), m);
+		chord(&mut a, key, m);
 		assert_eq!(a.text(), made, "{key:?}");
-		chord(&mut a, key.clone(), m);
+		chord(&mut a, key, m);
 		assert_eq!(a.text(), text, "{key:?} again unwraps");
 	}
 	for (ch, made) in [

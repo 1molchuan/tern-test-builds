@@ -34,7 +34,7 @@
 //!   picks the image, model or external view (or a card) for [`Media`] and
 //!   keeps the hidden ones' state.
 //!
-//! [`limits::IMAGE_RING`]: crate::limits::IMAGE_RING
+//! [`limits::IMAGE_RING`]: stencil_code::limits::IMAGE_RING
 
 mod anim;
 mod camera;

@@ -1030,7 +1030,7 @@ impl Editor {
 		let Some(text) = self.copy_text() else {
 			return false;
 		};
-		ui.input.copied = Some(text);
+		ui.copy(text);
 		if cut && self.editable {
 			let mut tr = self.state.tr();
 			tr.delete_selection();

@@ -17,13 +17,11 @@ use stencil_ui::{
 mod glue;
 mod parity;
 
+use stencil_code::{CodeHost, CodeMut, Document, FileMeta, Kind, Mode, OpenTarget};
 use stencil_markdown::edit::NodeType;
 
 use super::MarkdownEditor;
-use crate::{
-	Document, EditorHost, EditorMut, FileAction, FileMeta, FileView, Kind, Mode, OpenTarget,
-	SaveRequest,
-};
+use crate::{EditorHost, EditorMut, FileAction, FileView, SaveRequest};
 
 /// A host with one file view over one document (the chrome's tests use it
 /// too).
@@ -51,13 +49,9 @@ impl HasUi for App {
 	}
 }
 
-impl EditorHost for App {
-	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
-		Some(EditorMut {
-			ui:   &mut self.ui,
-			view: self.view.as_mut()?,
-			doc:  Some((&mut self.doc).into()),
-		})
+impl CodeHost for App {
+	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
+		crate::file_code(self, id, slot)
 	}
 
 	fn edited(&mut self, _id: u64, _tx: &Transaction) {
@@ -66,6 +60,18 @@ impl EditorHost for App {
 
 	fn open(&mut self, _id: u64, target: &OpenTarget, _mods: Modifiers) {
 		self.opened.push(target.clone());
+	}
+
+	fn set_font_size(&mut self, _id: u64, _px: u16) {}
+}
+
+impl EditorHost for App {
+	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
+		Some(EditorMut {
+			ui:   &mut self.ui,
+			view: self.view.as_mut()?,
+			doc:  Some((&mut self.doc).into()),
+		})
 	}
 
 	fn pick_image(&mut self, _id: u64) -> bool {
@@ -95,8 +101,6 @@ impl EditorHost for App {
 	fn waker(&self) -> Wake {
 		Wake::Noop
 	}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
 }
 
 impl App {
@@ -141,7 +145,7 @@ impl App {
 	pub fn key(&mut self, key: Key) {
 		let mods = Modifiers::default();
 		self.send(InputEvent::KeyDown {
-			key: key.clone(),
+			key,
 			mods,
 			repeat: false,
 			physical: Default::default(),
@@ -207,6 +211,7 @@ pub(super) fn app(text: &str) -> App {
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut ui = Ui::<App>::new();
 	stencil_kit::install(&mut ui);
+	stencil_markdown_view::install();
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(1280.0, 800.0, 2.0);
 	let body = ui.body();
@@ -257,7 +262,7 @@ fn a_megabyte_types_redrawing_one_block_per_keystroke() {
 	let text = corpus(1 << 20);
 	let mut app = app(&text);
 	frame(&mut app, 16.0);
-	let laid_out = std::mem::take(&mut app.ui.flush_times).laid_out;
+	let laid_out = app.ui.take_flush_times().laid_out;
 	let root = app.md().editor.root();
 	let sections = app.ui.children(root).len();
 	assert!(sections > 100, "{sections} sections");
@@ -721,7 +726,7 @@ mod find {
 	fn cmd(app: &mut App, key: Key, shift: bool) {
 		let mods = Modifiers { meta: true, shift, ..Modifiers::default() };
 		app.send(InputEvent::KeyDown {
-			key: key.clone(),
+			key,
 			mods,
 			repeat: false,
 			physical: Default::default(),

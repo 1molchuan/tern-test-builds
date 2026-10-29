@@ -25,7 +25,7 @@
 //!
 //! Math is only delimited here ([`Inline::Math`], [`Block::Math`]); the TeX
 //! is typeset by `stencil-math`. Fenced code keeps its text verbatim
-//! ([`Block::Code`]); views highlight it (`stencil_kit::highlight`).
+//! ([`Block::Code`]); views highlight it (`stencil_highlight`).
 //!
 //! Editors and incremental views: [`parse_mapped`] also returns a
 //! [`SourceMap`] (every block's span, every piece of drawn text's source,

@@ -142,7 +142,7 @@ fn the_highlighted_row_stays_inside_the_list_after_every_move() {
 	}
 	assert_eq!(app.ui.node(list).scroll[1], 0.0, "back at the top, its title shows");
 	for key in [Key::PageDown, Key::PageDown, Key::End, Key::PageUp, Key::Home] {
-		press(&mut app, &mut clock, key.clone());
+		press(&mut app, &mut clock, key);
 		assert_row_visible(&mut app, &format!("{key:?}"));
 	}
 }

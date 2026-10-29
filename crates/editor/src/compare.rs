@@ -14,16 +14,15 @@
 
 use std::ops::Range;
 
+use stencil_code::{
+	Document,
+	work::{self, Budget, Handle, Task},
+};
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, ui};
 
-use crate::{
-	FileAction,
-	document::Document,
-	host::EditorHost,
-	work::{self, Budget, Handle, Task},
-};
+use crate::{FileAction, host::EditorHost};
 
 /// Context lines shown around each difference.
 const CONTEXT: usize = 2;

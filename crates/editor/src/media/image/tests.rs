@@ -6,14 +6,16 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_code::{CodeHost, CodeMut, Kind, Mode};
 use stencil_color::Rgba8;
 use stencil_image::encode_png;
 use stencil_textbuf::Transaction;
 use stencil_thread::Wake;
 use stencil_ui::{HasUi, InputEvent, Modifiers, Pointer, ScrollPhase, Ui};
+use stencil_webview::{WebDocument as _, WebEvent};
 
 use super::*;
-use crate::{EditorHost, EditorMut, FileAction, FileView, Kind, Mode, SaveRequest};
+use crate::{EditorHost, EditorMut, FileAction, FileView, SaveRequest};
 
 /// A host holding one file view.
 struct App {
@@ -39,12 +41,24 @@ impl HasUi for App {
 	}
 }
 
+impl CodeHost for App {
+	fn code(&mut self, id: u64, slot: u32) -> Option<CodeMut<'_, Self>> {
+		crate::file_code(self, id, slot)
+	}
+
+	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
+
+	fn set_font_size(&mut self, _id: u64, _px: u16) {}
+
+	fn selection_changed(&mut self, _id: u64) {
+		self.picks += 1;
+	}
+}
+
 impl EditorHost for App {
 	fn editor(&mut self, _id: u64) -> Option<EditorMut<'_, Self>> {
 		Some(EditorMut { ui: &mut self.ui, view: self.view.as_mut()?, doc: None })
 	}
-
-	fn edited(&mut self, _id: u64, _tx: &Transaction) {}
 
 	fn save(&mut self, _id: u64, _req: SaveRequest) {}
 
@@ -54,12 +68,6 @@ impl EditorHost for App {
 
 	fn waker(&self) -> Wake {
 		Wake::Noop
-	}
-
-	fn set_font_size(&mut self, _id: u64, _px: u16) {}
-
-	fn selection_changed(&mut self, _id: u64) {
-		self.picks += 1;
 	}
 
 	fn activate(&mut self, _id: u64) {
@@ -163,7 +171,7 @@ impl App {
 	/// Presses `key` with `mods` on the focused image.
 	fn key(&mut self, key: Key, mods: Modifiers) {
 		self.send(InputEvent::KeyDown {
-			key: key.clone(),
+			key,
 			mods,
 			repeat: false,
 			physical: Default::default(),
@@ -272,7 +280,7 @@ fn a_png_decodes_fits_and_reads_pixels_under_the_pointer() {
 	app.key(Key::Char('c'), META);
 	assert_eq!(app.copied, Some((300, 200)));
 	app.key(Key::Char('c'), SHIFT_META);
-	assert_eq!(app.ui.input.copied.as_deref(), Some("#251507C8"));
+	assert_eq!(app.ui.copied(), Some("#251507C8"));
 }
 
 #[test]
@@ -359,7 +367,7 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 	let start = Instant::now();
 	while seen.len() < 30 {
 		now = app.until(now, "a frame", |_| true) + 4.0;
-		assert!(app.image().resident_frames() <= crate::limits::IMAGE_RING);
+		assert!(app.image().resident_frames() <= stencil_code::limits::IMAGE_RING);
 		if let Some((i, _)) = app.image().facts().frame {
 			seen.insert(i);
 		}
@@ -389,7 +397,7 @@ fn a_gif_plays_within_the_ring_and_steps_frames() {
 		now = app.until(now, "the previous frame", |a| a.image().facts().frame.map(|f| f.0) == want);
 	}
 	assert_eq!(app.image().facts().frame, Some((30, 30)));
-	assert!(app.image().resident_frames() <= crate::limits::IMAGE_RING);
+	assert!(app.image().resident_frames() <= stencil_code::limits::IMAGE_RING);
 }
 
 #[test]
@@ -518,11 +526,11 @@ fn an_external_file_loads_scoped_and_falls_back_to_the_card() {
 	assert_eq!(app.ui.web_slot(page).map(|s| s.url.as_str()), Some("file:///tmp/Q3%20report.pdf"));
 	// The engine cannot open it (none installed, on Linux): unavailable, the
 	// web view gone.
-	Ui::web_event(
+	stencil_webview::deliver(
 		&mut app,
 		|a| &mut a.ui,
 		page,
-		stencil_ui::WebEvent::Failed(String::from("web views are not supported")),
+		WebEvent::Failed(String::from("web views are not supported")),
 	);
 	let ext = app
 		.view
@@ -546,7 +554,7 @@ fn a_click_into_the_external_page_activates_the_block() {
 	// The native view keeps the press from the document: its focus is all
 	// the block hears.
 	let focus = |app: &mut App, on| {
-		Ui::web_event(app, |a| &mut a.ui, page, stencil_ui::WebEvent::Focus(on));
+		stencil_webview::deliver(app, |a| &mut a.ui, page, WebEvent::Focus(on));
 	};
 	focus(&mut app, false);
 	assert_eq!(app.active, 0);
@@ -676,5 +684,5 @@ fn perf() {
 		 {max_ring} frames resident",
 		total / f64::from(shown)
 	);
-	assert!(max_ring <= crate::limits::IMAGE_RING);
+	assert!(max_ring <= stencil_code::limits::IMAGE_RING);
 }

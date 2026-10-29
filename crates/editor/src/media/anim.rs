@@ -16,6 +16,10 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
+use stencil_code::{
+	limits::IMAGE_RING,
+	work::{self, Budget, Handle, Task},
+};
 use stencil_color::PremulRgba8;
 use stencil_image::{
 	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
@@ -27,10 +31,6 @@ use stencil_ui::{
 };
 
 use super::{paint::Draw, pyramid::LIMITS};
-use crate::{
-	limits::IMAGE_RING,
-	work::{self, Budget, Handle, Task},
-};
 
 /// Frames kept before the shown one (for ← steps without re-decoding).
 pub const BEHIND: usize = 2;

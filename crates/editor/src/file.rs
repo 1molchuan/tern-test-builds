@@ -29,12 +29,17 @@
 //! what changed. Buttons the app must carry out come back as
 //! [`FileAction`]s through [`EditorHost::action`]; mode switches through
 //! [`EditorHost::mode`], the crumbs through [`EditorHost::crumb`], the
-//! location field through [`EditorHost::open`].
+//! location field through [`stencil_code::CodeHost::open`].
 
 mod fit;
 
 use std::{path::Path, sync::Arc};
 
+use stencil_code::{
+	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget,
+	WrapMode, git,
+};
+use stencil_icons::Icon;
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
 use stencil_textbuf::Rope;
 use stencil_thread::Wake;
@@ -43,14 +48,13 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	ui,
 };
+use stencil_webview::WebDocument as _;
 
 use crate::{
-	FileAction, Kind, Mode, OpenTarget,
-	code::{Anchor, CodeView, Layout as CodeLayout, WrapMode},
+	FileAction,
 	compare::CompareView,
-	document::Document,
 	hex::HexView,
-	host::{Crumb, EditorHost, MenuContext, MenuEntry, encoding_entries, line_ending_entries},
+	host::{Crumb, EditorHost, MenuEntry, encoding_entries, line_ending_entries},
 	media::{self, ExternalView, ImageView, Media, MediaView, ModelView, Shown},
 };
 
@@ -255,9 +259,9 @@ pub struct FileView {
 	/// `.ed-chip.git`: the git baseline and change count.
 	git_chip:       NodeId,
 	/// The git bases, for the text views (and views mounted later).
-	git:            Option<crate::code::git::Bases>,
+	git:            Option<git::Bases>,
 	/// What the git chip shows: baseline and change count.
-	git_shown:      Option<(crate::code::git::Baseline, usize)>,
+	git_shown:      Option<(git::Baseline, usize)>,
 	/// `.ed-tools`: the shown view's own controls (image zoom).
 	tools:          NodeId,
 	/// `.ed-modes`: the mode control's slot.
@@ -570,7 +574,7 @@ impl FileView {
 		});
 		let fresh = self.media.external().is_none();
 		let external = self.media.ensure_external(ui);
-		let url = local.and_then(stencil_platform::path::file_url);
+		let url = local.and_then(stencil_sys::path::file_url);
 		let same = !fresh
 			&& url
 				.as_deref()
@@ -633,12 +637,12 @@ impl FileView {
 	/// repository (the index and `HEAD`; `None`: not in one, no git
 	/// changes): the code view shows the changes inline and rendered
 	/// Markdown marks changed blocks in its margin, against the baseline
-	/// [`crate::code::git::pick_first`] picks, named by the toolbar's chip.
+	/// [`stencil_code::git::pick_first`] picks, named by the toolbar's chip.
 	pub fn set_git_bases<A: EditorHost>(
 		&mut self,
 		ui: &mut Ui<A>,
 		doc: Option<&Document>,
-		bases: Option<crate::code::git::Bases>,
+		bases: Option<git::Bases>,
 	) {
 		self.git = bases;
 		let Some(doc) = doc else {
@@ -701,7 +705,7 @@ impl FileView {
 
 	/// The shown view's git baseline and change count, as the chip shows
 	/// them (`None`: no changes).
-	pub const fn git_changes(&self) -> Option<(crate::code::git::Baseline, usize)> {
+	pub const fn git_changes(&self) -> Option<(git::Baseline, usize)> {
 		self.git_shown
 	}
 
@@ -730,8 +734,8 @@ impl FileView {
 			return;
 		};
 		let (what, against) = match baseline {
-			crate::code::git::Baseline::Index => ("unstaged", "the index"),
-			crate::code::git::Baseline::Head => ("staged", "HEAD"),
+			git::Baseline::Index => ("unstaged", "the index"),
+			git::Baseline::Head => ("staged", "HEAD"),
 		};
 		let plural = if n == 1 { "change" } else { "changes" };
 		ui.set_attr(
@@ -790,7 +794,7 @@ impl FileView {
 		ui.flush();
 		// Hidden (a PiP strip, another tab), or the location being typed
 		// (the field stands in for the location until it closes).
-		if !ui.node(bar).layout.has_box || ui.has_class(bar, "loc-edit") {
+		if !ui.node(bar).layout().has_box || ui.has_class(bar, "loc-edit") {
 			return;
 		}
 		if f.widths.is_none() {
@@ -803,7 +807,7 @@ impl FileView {
 			return;
 		};
 		// The room in the bar's CSS px, as the widths are.
-		let seen = (ui.box_size(bar)[0] / ui.node(bar).style.computed.zoom(), f.facts);
+		let seen = (ui.box_size(bar)[0] / ui.node(bar).style().computed.zoom(), f.facts);
 		if f.seen == Some(seen) {
 			return;
 		}
@@ -2347,7 +2351,7 @@ fn close_location<A: EditorHost>(app: &mut A, id: u64) {
 /// goes to `:line[:col]`; Esc puts the path back. Either way the text takes
 /// focus again.
 fn location_key<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
-	let key = ev.key.clone();
+	let key = ev.key;
 	let Some(e) = app.editor(id) else {
 		return;
 	};

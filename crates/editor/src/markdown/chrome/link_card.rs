@@ -293,7 +293,7 @@ fn button<A: EditorHost>(app: &mut A, id: u64, act: Act) {
 			},
 			Act::Open => Some(href),
 			Act::Copy => {
-				ui.input.copied = Some(href);
+				ui.copy(href);
 				ed.focus(ui);
 				None
 			},

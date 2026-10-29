@@ -3,13 +3,11 @@
 
 use std::fmt::Write as _;
 
+use stencil_code::OpenTarget;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, paint};
 
 use super::{AWAY_MS, Act, HOVER_MS, button};
-use crate::{
-	OpenTarget,
-	markdown::tests::{App, app, frame},
-};
+use crate::markdown::tests::{App, app, frame};
 
 const DOC: &str = "Read [the docs](https://a.example/x) now.\n\nMore text below.\n";
 
@@ -136,7 +134,7 @@ fn open_asks_the_host_and_copy_copies() {
 	assert!(!card_open(&mut app));
 	show_card(&mut app);
 	button(&mut app, 1, Act::Copy);
-	assert_eq!(app.ui.input.copied.as_deref(), Some("https://a.example/x"));
+	assert_eq!(app.ui.copied(), Some("https://a.example/x"));
 }
 
 #[test]

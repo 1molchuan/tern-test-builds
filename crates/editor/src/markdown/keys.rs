@@ -1,5 +1,5 @@
 //! The rendered Markdown editor's key table (the code view's is
-//! [`crate::keys`]; Tern's `keys.rs` points to both).
+//! [`stencil_code::keys`]; Tern's `keys.rs` points to both).
 //!
 //! Text keys come from the platform's text system as editing commands, as
 //! in the code view: arrows move over *visible* characters (hidden syntax
@@ -10,7 +10,7 @@
 //! (`EditorHost::markdown_chord`, by default [`chord`] over [`DEFAULTS`];
 //! a host that rebinds keys names chords by [`Chord::id`]).
 //! ⌘E (Rendered ↔ Source) and ⌘K (the palette) are the host's. Find takes
-//! the code view's keys (`EditorHost::chord`: [`crate::keys`]' ⌘F, ⌘G /
+//! the code view's keys (`CodeHost::chord`: [`stencil_code::keys`]' ⌘F, ⌘G /
 //! ⇧⌘G, Use Selection for Find) and its bar, over the text the view draws
 //! (`super::find`).
 //!

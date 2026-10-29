@@ -822,7 +822,7 @@ fn a_megabyte_mounts_laying_out_the_viewport_and_types_touching_one_section() {
 	view.update(&mut ui, &doc, &mut PlainViews);
 	ui.update(0.0);
 	ui.update(16.0);
-	let laid_out = std::mem::take(&mut ui.flush_times).laid_out;
+	let laid_out = ui.take_flush_times().laid_out;
 	let sections = ui.children(view.root()).len();
 	assert!(sections > 300, "{sections} sections");
 	assert!(

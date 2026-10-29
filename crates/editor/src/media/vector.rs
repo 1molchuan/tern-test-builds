@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use stencil_code::work::{self, Budget, Handle, Task};
 use stencil_color::Rgba8;
 use stencil_image::{
 	Limits, PixelRect,
@@ -13,8 +14,6 @@ use stencil_image::{
 };
 use stencil_thread::Wake;
 use stencil_ui::gfx;
-
-use crate::work::{self, Budget, Handle, Task};
 
 /// Parses SVG source and retains its drawing on a worker, with the
 /// installed fonts so its text draws.

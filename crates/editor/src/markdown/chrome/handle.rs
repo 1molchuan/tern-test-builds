@@ -38,6 +38,7 @@ mod tests;
 
 use std::sync::Arc;
 
+use stencil_code::Document;
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuHandle, MenuItem};
 use stencil_markdown::{
@@ -61,7 +62,7 @@ use super::{
 	slash, source,
 };
 use crate::{
-	Document, EditorHost,
+	EditorHost,
 	markdown::{
 		MarkdownEditor, heading_slug, hooks,
 		input::{Did, report, with},
@@ -614,7 +615,7 @@ fn col_point<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) ->
 /// `None` while it is not laid out (a section away from the viewport).
 fn geometry<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, col: NodeId) -> Option<(f32, f32)> {
 	let el = el.filter(|&e| ui.contains(e))?;
-	if !ui.node(el).layout.has_box || ui.ancestors(el).any(|a| ui.skips_contents(a)) {
+	if !ui.node(el).layout().has_box || ui.ancestors(el).any(|a| ui.skips_contents(a)) {
 		return None;
 	}
 	Some((ui.offset_in(el, col)[1], ui.box_size(el)[1]))
@@ -1115,7 +1116,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		let slug = heading_slug(&node);
 		items.push(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
 			let ui = app.ui();
-			ui.input.copied = Some(format!("#{slug}"));
+			ui.copy(format!("#{slug}"));
 			stencil_kit::toast(ui, "Copied link to heading", "");
 		}));
 	}

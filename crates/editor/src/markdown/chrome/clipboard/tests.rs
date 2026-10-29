@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use stencil_ui::{
-	BeforeInput, DragData, DragOps, DropOp, EditCommand, InputEvent, Modifiers, Pointer,
-	PointerButton, paint,
+	BeforeInput, DragData, DragOps, DropOp, EditCommand, HostRequest, InputEvent, Modifiers,
+	Pointer, PointerButton, paint,
 };
 
 use crate::markdown::{
@@ -42,9 +42,16 @@ fn paste(app: &mut App, text: &str) {
 	frame(app, 16.0);
 }
 
-/// What the clipboard holds: (Markdown, HTML).
-fn copied(app: &App) -> (Option<String>, Option<String>) {
-	(app.ui.input.copied.clone(), app.ui.input.copied_html.clone())
+/// What the clipboard holds: (Markdown, HTML). Drains the host requests.
+fn copied(app: &mut App) -> (Option<String>, Option<String>) {
+	let text = app.ui.copied().map(str::to_owned);
+	let mut req = Vec::new();
+	app.ui.drain_host_requests(&mut req);
+	let html = req.into_iter().rev().find_map(|r| match r {
+		HostRequest::Clipboard { html, .. } => Some(html),
+		_ => None,
+	});
+	(text, html.flatten())
 }
 
 /// A system drag carrying `data` enters at (`x`, `y`).
@@ -77,7 +84,7 @@ fn copy_puts_the_selections_markdown_and_its_html_on_the_clipboard() {
 	let mut app = app(text);
 	select(&mut app, text.find("**").expect("bold"), text.find(" words").expect("words"));
 	command(&mut app, EditCommand::Copy);
-	let (md, html) = copied(&app);
+	let (md, html) = copied(&mut app);
 	assert_eq!(md.as_deref(), Some("**bold**"));
 	assert!(
 		html
@@ -95,7 +102,7 @@ fn cut_takes_the_selection_out_with_both_flavors() {
 	let from = text.find('*').expect("em");
 	select(&mut app, from, from + "*beta*".len());
 	command(&mut app, EditCommand::Cut);
-	let (md, html) = copied(&app);
+	let (md, html) = copied(&mut app);
 	assert_eq!(md.as_deref(), Some("*beta*"));
 	assert!(html.as_deref().is_some_and(|h| h.contains("<em>beta</em>")), "{html:?}");
 	assert_eq!(app.text(), "Alpha  gamma\n");
@@ -109,8 +116,9 @@ fn picked_items_copy_whole_in_their_list_and_cut_as_blocks() {
 	// The selection spans items two and three whole.
 	select(&mut app, text.find("two").expect("two"), text.find("three").expect("three") + 5);
 	command(&mut app, EditCommand::Copy);
-	assert_eq!(copied(&app).0.as_deref(), Some("1. two\n2. three"));
-	assert!(copied(&app).1.is_some_and(|h| h.contains("<ol>")), "an ordered list in HTML");
+	let (md, html) = copied(&mut app);
+	assert_eq!(md.as_deref(), Some("1. two\n2. three"));
+	assert!(html.is_some_and(|h| h.contains("<ol>")), "an ordered list in HTML");
 	command(&mut app, EditCommand::Cut);
 	assert_eq!(app.text(), "1. one\n\nAfter\n", "the items went, not just their text");
 }
@@ -126,7 +134,7 @@ fn a_selected_block_copies_with_its_syntax() {
 		super::run(md, ui, doc, &mut out, stencil_markdown::edit::commands::blocks::select_block);
 	}
 	command(&mut app, EditCommand::Copy);
-	assert_eq!(copied(&app).0.as_deref(), Some("# Title"));
+	assert_eq!(copied(&mut app).0.as_deref(), Some("# Title"));
 }
 
 /// Opens the context menu at (`x`, `y`).
@@ -146,11 +154,11 @@ fn the_menus_copy_without_a_selection_copies_the_block_under_it() {
 	right_click(&mut app, x, y);
 	assert!(app.md().editor.state().selection.empty());
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&app).0.as_deref(), Some("## Second heading"));
+	assert_eq!(copied(&mut app).0.as_deref(), Some("## Second heading"));
 	let (x, y) = point(&mut app, text.find("task").expect("task"));
 	right_click(&mut app, x, y);
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&app).0.as_deref(), Some("- [ ] a task"), "an item, in its list");
+	assert_eq!(copied(&mut app).0.as_deref(), Some("- [ ] a task"), "an item, in its list");
 	assert_eq!(app.text(), text);
 }
 
@@ -170,12 +178,13 @@ fn copy_mermaid_source_copies_the_diagram_under_the_menu() {
 	right_click(&mut app, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	assert_eq!(app.md().chrome.clipboard.menu.diagram.as_deref(), Some(src), "at {pos}");
 	menu_diagram(&mut app, 1, true);
-	assert_eq!(copied(&app).0.as_deref(), Some(src));
-	assert_eq!(copied(&app).1, None, "source only, no HTML");
+	let (md, html) = copied(&mut app);
+	assert_eq!(md.as_deref(), Some(src));
+	assert_eq!(html, None, "source only, no HTML");
 	// The menu's Copy without a selection takes the whole fence.
 	assert!(app.md().editor.state().selection.empty());
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&app).0, Some(format!("```mermaid\n{src}\n```")));
+	assert_eq!(copied(&mut app).0, Some(format!("```mermaid\n{src}\n```")));
 }
 
 #[test]

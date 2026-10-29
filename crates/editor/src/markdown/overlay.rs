@@ -18,7 +18,7 @@
 //! were deleted ([`update_marks`]).
 //!
 //! It marks find's matches on screen under the selection, the current one
-//! apart, fading for [`crate::find::FADE_MS`] after the bar closes
+//! apart, fading for [`stencil_code::find::FADE_MS`] after the bar closes
 //! ([`super::find::marks`]).
 //!
 //! Colors come from custom properties (`--mde-caret`, `--mde-sel`,
@@ -38,7 +38,7 @@ use stencil_ui::{
 };
 
 use super::MarkdownEditor;
-use crate::code::git::Kind;
+use stencil_code::git::Kind;
 
 /// A block or underline caret's width as a share of its line's height,
 /// where the character after it gives none (a line's end, an image).
@@ -148,7 +148,7 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 		}
 		let fade = if o.fade > 0.0 {
-			((o.fade - cx.now) / crate::find::FADE_MS).clamp(0.0, 1.0) as f32
+			((o.fade - cx.now) / stencil_code::find::FADE_MS).clamp(0.0, 1.0) as f32
 		} else {
 			1.0
 		};
@@ -193,7 +193,7 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 			&& o.blink < 1.0
 		{
 			let rect = o.glide.map_or_else(
-				|| crate::cursor::shaped(o.shape, c.translate(x0, y0)),
+				|| stencil_code::cursor::shaped(o.shape, c.translate(x0, y0)),
 				|g| g.translate(x0, y0),
 			);
 			if o.hollow {
@@ -201,13 +201,13 @@ pub fn painter(overlay: Rc<RefCell<Overlay>>) -> Painter {
 				let one = 1.0 / cx.scale.max(1.0);
 				outline(cx.scene, rect, one, &gfx::Paint::Solid(o.colors[0]));
 			} else {
-				let a = (1.0 - o.blink) * crate::cursor::fill_alpha(o.shape);
+				let a = (1.0 - o.blink) * stencil_code::cursor::fill_alpha(o.shape);
 				let ink = if a < 1.0 {
 					o.colors[0].fade(a)
 				} else {
 					o.colors[0]
 				};
-				let radii = crate::cursor::radii(o.shape, rect);
+				let radii = stencil_code::cursor::radii(o.shape, rect);
 				cx.scene.fill(rect, radii, &gfx::Paint::Solid(ink));
 			}
 		}
@@ -251,7 +251,7 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	super::find::marks(ed, ui, col, &mut found);
 	let caret = sync_preedit(ed, ui, col).or_else(|| ed.editor.caret_rect(ui));
 	if let Some(c) = caret {
-		ui.set_edit_caret(ed.editor.root(), gfx::Rect::new(c.x, c.y, crate::cursor::THIN, c.h));
+		ui.set_edit_caret(ed.editor.root(), gfx::Rect::new(c.x, c.y, stencil_code::cursor::THIN, c.h));
 	}
 	let shape = ed.cursor.shape;
 	let caret = caret.filter(|_| editable).map(|c| {
@@ -307,7 +307,7 @@ fn sync_preedit<A: 'static>(
 		NodeKind::Text(_) => ui.parent(dom).unwrap_or(dom),
 		_ => dom,
 	};
-	let size = ui.node(host).style.computed.font_size();
+	let size = ui.node(host).style().computed.font_size();
 	// Window px (the caret, the column, the computed font size) written
 	// under a zoomed column (Tern's `--tn-zoom`) would be zoomed again.
 	let z = ui.current_zoom(ed.col);
@@ -363,7 +363,7 @@ fn follow_caret<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, caret: Opti
 		ed.travel.hide();
 		return;
 	};
-	let to = crate::cursor::shaped(ed.cursor.shape, cell);
+	let to = stencil_code::cursor::shaped(ed.cursor.shape, cell);
 	if ed.travel.target() == Some(to) {
 		return;
 	}
@@ -417,7 +417,7 @@ pub fn blink<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, now: f64) -> bool 
 		&& (sel.cursor().is_some() || sel.is_gap())
 		&& !ui.reduced_motion
 		&& ed.cursor.blink;
-	let (hidden, _) = crate::cursor::blink(ed.cursor, blinking, ed.epoch, now);
+	let (hidden, _) = stencil_code::cursor::blink(ed.cursor, blinking, ed.epoch, now);
 	let mut o = ed.overlay.borrow_mut();
 	let hollow = !focused;
 	if o.blink != hidden || o.hollow != hollow {

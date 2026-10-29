@@ -1,0 +1,747 @@
+//! SVG figures: the SVG documents an assistant writes in ```` ```svg ````
+//! fences, drawn in place of their source (kit markdown's `figure.sfig`).
+//!
+//! A figure's source is turned into retained vector geometry in a job of the
+//! user pool (parsing lays text out as outlines, too slow for a frame: in the
+//! page fonts, characters they lack such as Chinese in the faces the text
+//! stack falls back to); the element's painter draws the last geometry that
+//! arrived, stretched over its content box, so it stays sharp at every size
+//! and zoom with nothing to redo when the box changes.
+//!
+//! - Colors: the figure's `var(--token)` and `currentColor` take the theme
+//!   palette the element's style holds in `--fig-<token>` ([`TOKENS`]); the
+//!   palette is part of a drawing's identity, so a theme switch draws the
+//!   figure again in its new colors.
+//! - Streaming: a fence still being written draws [`repair`]ed partial sources,
+//!   at most one in preparation per figure, the newest source replacing any
+//!   queued one, and no more often than every [`STREAM_MS`]; the last drawing
+//!   stays until the next lands, and one that does not parse is skipped. Its
+//!   box comes from the root tag ([`root_size`]), complete before any content,
+//!   so the layout holds still.
+//! - A figure's state outlives the DOM rebuilt on each append: it is kept per
+//!   markdown view root and fence position.
+//! - No answer leaves a figure blank for good: a drawing still in preparation
+//!   after [`LOST_MS`] is asked for again, and a failed drawing cached by
+//!   another figure, or before the figure's last build, is asked for once more
+//!   ([`request`]).
+//!
+//! [`settle_figures`] waits for pending drawings (offscreen captures).
+//! wasm32 has no threads: there a drawing is prepared when the painter
+//! collects it, one frame after the request.
+
+mod source;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+	cell::RefCell,
+	collections::VecDeque,
+	hash::{Hash, Hasher},
+	rc::Rc,
+	sync::{Arc, LazyLock},
+};
+
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
+use stencil_color::{PremulRgba8, Rgba8};
+use stencil_diagram::Fonts;
+#[cfg(not(target_arch = "wasm32"))]
+use stencil_thread::Qos;
+use stencil_ui::{ComputedStyle, NodeId, PaintCx, Ui, VarColor, gfx, text::Family};
+use usvg::fontdb;
+
+pub use self::source::{Palette, TOKENS, label, prepare, repair, root_size, size};
+use stencil_theme_geist::font_files;
+
+/// Least time between two drawings of a figure still being written, in ms.
+pub const STREAM_MS: f64 = 200.0;
+
+/// Longest a drawing stays in preparation before its figure asks for it
+/// again, in ms: a job whose answer never came would leave it blank.
+const LOST_MS: f64 = 10_000.0;
+
+/// Finished drawings kept for figures mounted again (a view scrolled back
+/// into its window, a theme switched back).
+const KEEP: usize = 48;
+
+/// Largest raster [`raster`] draws, in pixels.
+const MAX_PIXELS: f32 = 16e6;
+
+/// The page fonts every figure parse draws text with, loaded by the first.
+static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::from_data(font_files()));
+
+/// The draw backend's form of a prepared figure: retained vector geometry.
+pub type Drawing = gfx::Svg;
+
+/// The draw backend seam, worker side: prepared (repaired, themed,
+/// namespaced) `svg` as a [`Drawing`]; `None` when it does not parse.
+fn build(svg: &str) -> Option<Drawing> {
+	let tree = parse(svg)
+		.inspect_err(|e| tracing::debug!(error = %e, bytes = svg.len(), "a figure does not parse"))
+		.ok()?;
+	Some(gfx::Svg::new(Arc::new(tree)))
+}
+
+/// The draw backend seam, paint side: `drawing` stretched over `rect`.
+fn draw(cx: &mut PaintCx<'_>, drawing: &Drawing, rect: gfx::Rect) {
+	drawing.draw(cx.scene, rect, None);
+}
+
+/// Parses prepared `svg` with the page [`FONTS`]: text as outlines in the
+/// faces [`select_font`] picks, characters those lack in the faces the text
+/// stack falls back to, `<image href>` only from `data:` URLs.
+fn parse(svg: &str) -> Result<usvg::Tree, usvg::Error> {
+	let (fontdb, select_fallback) = FONTS.fallback(svg);
+	let options = usvg::Options {
+		font_family: "Geist".to_owned(),
+		fontdb,
+		font_resolver: usvg::FontResolver { select_font: Box::new(select_font), select_fallback },
+		image_href_resolver: source::image_hrefs(),
+		..usvg::Options::default()
+	};
+	usvg::Tree::from_str(svg, &options)
+}
+
+/// The face of figure text in `font`, its families matched as the UI's text
+/// matches them: the CSS generics usvg takes for names (`system-ui`,
+/// `ui-sans-serif`, `ui-monospace`, `-apple-system` …) are the page faces
+/// [`FONTS`] maps their generics to, and a list naming no page face ends in
+/// the sans face, so no text goes undrawn for want of a font.
+fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<fontdb::ID> {
+	let families: Vec<fontdb::Family<'_>> = font
+		.families()
+		.iter()
+		.map(|family| match family {
+			usvg::FontFamily::Serif => fontdb::Family::Serif,
+			usvg::FontFamily::SansSerif => fontdb::Family::SansSerif,
+			usvg::FontFamily::Cursive => fontdb::Family::Cursive,
+			usvg::FontFamily::Fantasy => fontdb::Family::Fantasy,
+			usvg::FontFamily::Monospace => fontdb::Family::Monospace,
+			usvg::FontFamily::Named(name) => match Family::from_name(name) {
+				Family::SystemUi => fontdb::Family::SansSerif,
+				Family::Monospace => fontdb::Family::Monospace,
+				Family::Cursive => fontdb::Family::Cursive,
+				Family::Named(_) => fontdb::Family::Name(name),
+			},
+		})
+		.chain([fontdb::Family::SansSerif])
+		.collect();
+	db.query(&fontdb::Query {
+		families: &families,
+		weight:   fontdb::Weight(font.weight()),
+		stretch:  font.stretch().into(),
+		style:    font.style().into(),
+	})
+}
+
+/// One figure's state, shared by its painter and kept across rebuilds.
+pub(crate) struct State {
+	/// The fence text it was last built from.
+	text:    String,
+	/// What to draw (the repaired partial or the whole source) and its
+	/// hash; `None` until the root tag is complete.
+	source:  Option<(u64, Arc<str>)>,
+	/// The fence is still being written.
+	partial: bool,
+	/// The `figure` element drawing it.
+	fig:     Option<NodeId>,
+	/// `--fig-<token>` as last read.
+	colors:  [VarColor; TOKENS.len()],
+	/// The palette they make; `None` until first read.
+	palette: Option<Palette>,
+	/// The drawing shown and its key.
+	shown:   Option<(u64, Rc<Drawing>)>,
+	/// The drawing in preparation: its key, and whether it is a partial's
+	/// (not kept once shown).
+	flying:  Option<(u64, bool)>,
+	/// When the last drawing was requested (document ms).
+	sent:    f64,
+	/// The key this figure last asked for since its last build: a failure
+	/// cached for it is final only then.
+	tried:   Option<u64>,
+}
+
+impl State {
+	/// The palette `style` holds, read again only when a token changed;
+	/// tokens it does not set take its text color, else black.
+	fn palette(&mut self, style: &ComputedStyle) -> Palette {
+		let mut changed = false;
+		for (color, token) in self.colors.iter_mut().zip(TOKENS) {
+			changed |= color.sync(style, &format!("--fig-{token}"));
+		}
+		match self.palette {
+			Some(palette) if !changed => palette,
+			_ => {
+				let fg = self.colors[0]
+					.color()
+					.map_or(Rgba8([0, 0, 0, 255]), |c| c.to_rgba8());
+				let palette = Palette(std::array::from_fn(|at| {
+					self.colors[at].color().map_or(fg, |c| c.to_rgba8())
+				}));
+				self.palette = Some(palette);
+				palette
+			},
+		}
+	}
+}
+
+/// A request for the worker.
+struct Job {
+	/// The drawing's key.
+	key:     u64,
+	/// The source to draw (not yet themed).
+	source:  Arc<str>,
+	/// The palette to theme it with.
+	palette: Palette,
+}
+
+/// A finished job.
+struct Done {
+	/// The job's key.
+	key:     u64,
+	/// The drawing; `None` when the source did not parse.
+	drawing: Option<Drawing>,
+}
+
+/// Runs a job.
+fn run(job: Job) -> Done {
+	let _span = tracing::trace_span!("figure_prepare", bytes = job.source.len()).entered();
+	let svg = prepare(&job.source, &job.palette);
+	Done { key: job.key, drawing: build(&svg) }
+}
+
+/// Runs jobs in the user pool (the figure on screen waits for its drawing).
+#[cfg(not(target_arch = "wasm32"))]
+struct Worker {
+	/// Cloned into each job to report back.
+	finished: flume::Sender<Done>,
+	/// Finished jobs.
+	done:     flume::Receiver<Done>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Worker {
+	/// No job yet.
+	fn new() -> Self {
+		let (finished, done) = flume::unbounded();
+		Self { finished, done }
+	}
+
+	/// Starts `job` in the pool; always `true` (the wasm32 queue's
+	/// signature).
+	#[expect(clippy::needless_pass_by_ref_mut, reason = "same signature as the wasm32 queue")]
+	fn send(&mut self, job: Job) -> bool {
+		let finished = self.finished.clone();
+		stencil_thread::pool(Qos::User).spawn(move || {
+			let key = job.key;
+			// A job that panics still reports, as a source that did not
+			// parse, so nothing waits for it forever.
+			let done =
+				catch_unwind(AssertUnwindSafe(|| run(job))).unwrap_or(Done { key, drawing: None });
+			let _ = finished.send(done);
+		});
+		true
+	}
+
+	/// The next finished job, waiting for one with `block`.
+	#[expect(clippy::needless_pass_by_ref_mut, reason = "same signature as the wasm32 queue")]
+	fn recv(&mut self, block: bool) -> Option<Done> {
+		if block {
+			self.done.recv().ok()
+		} else {
+			self.done.try_recv().ok()
+		}
+	}
+}
+
+/// Jobs run on the UI thread when collected (wasm32 has no threads).
+#[cfg(target_arch = "wasm32")]
+struct Worker {
+	/// Jobs not run yet.
+	queued: VecDeque<Job>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Worker {
+	/// An empty queue.
+	const fn new() -> Self {
+		Self { queued: VecDeque::new() }
+	}
+
+	/// Queues `job`.
+	fn send(&mut self, job: Job) -> bool {
+		self.queued.push_back(job);
+		true
+	}
+
+	/// Runs the next queued job.
+	fn recv(&mut self, _block: bool) -> Option<Done> {
+		let job = self.queued.pop_front()?;
+		Some(run(job))
+	}
+}
+
+/// The figures of this (UI) thread.
+struct Figures {
+	/// Prepares drawings.
+	worker:  Worker,
+	/// Keys sent and not received yet.
+	pending: FxHashSet<u64>,
+	/// Finished drawings by key, `None` for a source that did not parse.
+	done:    FxHashMap<u64, Option<Rc<Drawing>>>,
+	/// Keys of [`Self::done`], oldest first.
+	order:   VecDeque<u64>,
+	/// Figure states by (markdown root, fence position).
+	states:  FxHashMap<(NodeId, usize), Rc<RefCell<State>>>,
+	/// Whether a finished source parses, by hash, with its intrinsic size.
+	checked: FxHashMap<u64, Option<[f32; 2]>>,
+}
+
+thread_local! {
+	static FIGURES: RefCell<Figures> = RefCell::new(Figures::new());
+}
+
+impl Figures {
+	/// Nothing asked for yet.
+	fn new() -> Self {
+		Self {
+			worker:  Worker::new(),
+			pending: FxHashSet::default(),
+			done:    FxHashMap::default(),
+			order:   VecDeque::new(),
+			states:  FxHashMap::default(),
+			checked: FxHashMap::default(),
+		}
+	}
+
+	/// Takes finished drawings; with `block`, waits for every pending one.
+	/// Returns whether any arrived.
+	fn receive(&mut self, block: bool) -> bool {
+		let mut any = false;
+		loop {
+			let waiting = block && !self.pending.is_empty();
+			let Some(done) = self.worker.recv(waiting) else {
+				if waiting {
+					// The worker is gone: nothing pending will arrive.
+					self.pending.clear();
+				}
+				return any;
+			};
+			self.pending.remove(&done.key);
+			self.done.insert(done.key, done.drawing.map(Rc::new));
+			self.order.push_back(done.key);
+			while self.order.len() > KEEP {
+				if let Some(old) = self.order.pop_front() {
+					self.done.remove(&old);
+				}
+			}
+			any = true;
+		}
+	}
+
+	/// Asks the worker for drawing `key`; `false` when it is gone.
+	fn send(&mut self, key: u64, source: Arc<str>, palette: Palette) -> bool {
+		if !self.pending.insert(key) {
+			return true;
+		}
+		let sent = self.worker.send(Job { key, source, palette });
+		if !sent {
+			self.pending.remove(&key);
+		}
+		sent
+	}
+
+	/// Drops finished drawing `key`: a partial's once shown (never asked
+	/// again), or a failure to ask for again.
+	fn forget(&mut self, key: u64) {
+		self.done.remove(&key);
+		self.order.retain(|k| *k != key);
+	}
+}
+
+/// Blocks until every figure drawing requested so far is prepared. Returns
+/// whether any was pending: painting again then shows them (hosts call this
+/// before capturing a frame so every figure is in it).
+pub fn settle_figures() -> bool {
+	FIGURES.with_borrow_mut(|f| f.receive(true))
+}
+
+/// Hash of `value` (figure keys).
+pub(crate) fn hash(value: impl Hash) -> u64 {
+	let mut hasher = FxHasher::default();
+	value.hash(&mut hasher);
+	hasher.finish()
+}
+
+/// What a fence draws as.
+pub(crate) enum Fence {
+	/// A figure of intrinsic size `size` (CSS px); `None` until a streamed
+	/// root tag is complete.
+	Figure {
+		/// The figure's state, for [`attach`].
+		state: Rc<RefCell<State>>,
+		/// Its intrinsic size.
+		size:  Option<[f32; 2]>,
+	},
+	/// Its source, as code: a finished source that does not parse.
+	Code,
+}
+
+/// The state of the figure fence `text` at position `at` of the markdown
+/// view rooted at `root` draws, `partial` while the fence is still being
+/// written. A finished source is checked (parsed) here, once per source:
+/// one that does not parse is code.
+pub(crate) fn fence<A: 'static>(
+	ui: &Ui<A>,
+	root: NodeId,
+	at: usize,
+	text: &str,
+	partial: bool,
+) -> Fence {
+	let (source, size) = if partial {
+		let repaired = repair(text);
+		let size = repaired.as_deref().and_then(root_size);
+		(repaired.map(Arc::from), size)
+	} else {
+		let key = hash(text);
+		let size = FIGURES.with_borrow_mut(|f| *f.checked.entry(key).or_insert_with(|| size(text)));
+		if size.is_none() {
+			return Fence::Code;
+		}
+		(Some(Arc::from(text)), size)
+	};
+	let source = source.map(|s: Arc<str>| (hash(&*s), s));
+	let state = FIGURES.with_borrow_mut(|f| {
+		f.states.retain(|(r, _), _| ui.contains(*r));
+		let state = f
+			.states
+			.entry((root, at))
+			.or_insert_with(|| Rc::new(RefCell::new(fresh())));
+		// Another figure took this place (the source was replaced, not
+		// appended to): nothing of the old one stands in.
+		if !text.starts_with(state.borrow().text.as_str()) {
+			*state = Rc::new(RefCell::new(fresh()));
+		}
+		Rc::clone(state)
+	});
+	{
+		let mut st = state.borrow_mut();
+		text.clone_into(&mut st.text);
+		st.source = source;
+		st.partial = partial;
+		// Each build asks once more for a drawing that failed.
+		st.tried = None;
+	}
+	Fence::Figure { state, size }
+}
+
+/// Records `fig` as the `figure` element now drawing `state`.
+pub(crate) fn bind(state: &RefCell<State>, fig: NodeId) {
+	state.borrow_mut().fig = Some(fig);
+}
+
+/// A state with nothing drawn.
+fn fresh() -> State {
+	State {
+		text:    String::new(),
+		source:  None,
+		partial: false,
+		fig:     None,
+		colors:  Default::default(),
+		palette: None,
+		shown:   None,
+		flying:  None,
+		sent:    f64::NEG_INFINITY,
+		tried:   None,
+	}
+}
+
+/// Makes `svg` draw the figure of `state`, `size` CSS px large.
+pub(crate) fn attach<A: 'static>(
+	ui: &mut Ui<A>,
+	svg: NodeId,
+	state: Rc<RefCell<State>>,
+	size: [f32; 2],
+) {
+	ui.set_intrinsic(svg, Some(size));
+	ui.set_painter(svg, Some(Rc::new(move |cx: &mut PaintCx<'_>| paint(&state, cx))));
+}
+
+/// The figure painter: requests the drawing of the current source and
+/// palette ([`request`]) and draws the last one prepared over the content
+/// box.
+fn paint(state: &RefCell<State>, cx: &mut PaintCx<'_>) {
+	let mut st = state.borrow_mut();
+	let palette = st.palette(cx.style);
+	let due = FIGURES.with_borrow_mut(|f| {
+		f.receive(false);
+		request(&mut st, f, palette, cx.now)
+	});
+	if let Some(due) = due {
+		cx.request_frame_at(due);
+	}
+	if st.flying.is_some() {
+		cx.request_frame();
+	}
+	if let Some((_, drawing)) = &st.shown {
+		let rect = cx.content;
+		draw(cx, drawing, rect);
+	}
+}
+
+/// Brings figure `st`'s drawing up to date with `palette` at document time
+/// `now`: takes the drawing in preparation once it landed, gives up on one
+/// in preparation past [`LOST_MS`], shows the current source's when it is
+/// ready and else asks for it (no more often than every [`STREAM_MS`] while
+/// streaming). A failed drawing stays failed only once `st` asked for it
+/// itself since its last build. Returns when to ask again, while
+/// throttled.
+fn request(st: &mut State, f: &mut Figures, palette: Palette, now: f64) -> Option<f64> {
+	if let Some((key, partial)) = st.flying {
+		match f.done.get(&key).cloned() {
+			Some(drawing) => {
+				st.flying = None;
+				if let Some(drawing) = drawing {
+					st.shown = Some((key, drawing));
+				}
+				if partial {
+					f.forget(key);
+				}
+			},
+			None if !f.pending.contains(&key) => st.flying = None,
+			None if now - st.sent > LOST_MS => {
+				f.pending.remove(&key);
+				st.flying = None;
+			},
+			None => {},
+		}
+	}
+	let (hash_of, source) = st.source.clone()?;
+	let key = hash((hash_of, palette));
+	if st.flying.is_some() || st.shown.as_ref().is_some_and(|(k, _)| *k == key) {
+		return None;
+	}
+	match f.done.get(&key).cloned() {
+		Some(Some(drawing)) => {
+			st.shown = Some((key, drawing));
+			return None;
+		},
+		// It does not parse: the last drawing stays.
+		Some(None) if st.tried == Some(key) => return None,
+		Some(None) => f.forget(key),
+		None => {},
+	}
+	let due = if st.partial && st.shown.is_some() {
+		st.sent + STREAM_MS
+	} else {
+		now
+	};
+	if now < due {
+		return Some(due);
+	}
+	if f.send(key, source, palette) {
+		st.flying = Some((key, st.partial));
+		st.sent = now;
+		st.tried = Some(key);
+	}
+	None
+}
+
+/// The source of the figure element `el` is in (the whole fence as
+/// written, finished or not), or `None` when it is in none.
+pub fn source_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<String> {
+	FIGURES.with_borrow(|f| {
+		ui.inclusive_ancestors(el).find_map(|n| {
+			f.states
+				.values()
+				.find(|s| s.borrow().fig == Some(n))
+				.map(|s| s.borrow().text.clone())
+		})
+	})
+}
+
+/// The palette the figure element `el` is in draws with (its
+/// `--fig-<token>` properties); `None` when it is in no figure.
+pub fn palette_at<A: 'static>(ui: &Ui<A>, el: NodeId) -> Option<Palette> {
+	FIGURES.with_borrow(|f| {
+		ui.inclusive_ancestors(el).find_map(|n| {
+			f.states
+				.values()
+				.find(|s| s.borrow().fig == Some(n))
+				.and_then(|s| s.borrow().palette)
+		})
+	})
+}
+
+/// A figure drawn standalone: `width`×`height` premultiplied pixels.
+#[derive(Clone, Debug)]
+pub struct Raster {
+	/// Width in pixels.
+	pub width:  u32,
+	/// Height in pixels.
+	pub height: u32,
+	/// Row-major premultiplied pixels.
+	pub pixels: Vec<PremulRgba8>,
+}
+
+/// Figure `source` (repaired when unfinished) parsed for `palette` on this
+/// thread; `None` when it does not parse.
+fn standalone(source: &str, palette: &Palette) -> Option<usvg::Tree> {
+	let svg = prepare(&repair(source).unwrap_or_else(|| source.to_owned()), palette);
+	parse(&svg).ok()
+}
+
+/// Figure `source` drawn for `palette` as a standalone SVG over opaque
+/// `background` (the lightbox's copy).
+///
+/// Text is outlines in the page fonts, so it draws as the figure does
+/// anywhere. `None` when it does not parse.
+pub fn to_svg(source: &str, palette: &Palette, background: Rgba8) -> Option<String> {
+	Some(stencil_diagram::svg_over(&standalone(source, palette)?, background))
+}
+
+/// Figure `source` drawn for `palette` as pixels on this thread (Copy
+/// Image): `scale` device px per CSS px (capped at 16 Mpx), over
+/// `background`. `None` when it does not parse.
+#[expect(
+	clippy::cast_possible_truncation,
+	clippy::cast_sign_loss,
+	clippy::cast_precision_loss,
+	reason = "positive pixel sizes capped far below 2^24 per side"
+)]
+pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) -> Option<Raster> {
+	let tree = standalone(source, palette)?;
+	let (w, h) = (tree.size().width(), tree.size().height());
+	let scale = scale.min((MAX_PIXELS / (w * h).max(1.0)).sqrt());
+	let (width, height) = ((w * scale).ceil().max(1.0) as u32, (h * scale).ceil().max(1.0) as u32);
+	let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+	let Rgba8([r, g, b, a]) = background;
+	pixmap.fill(tiny_skia::Color::from_rgba8(r, g, b, a));
+	let transform = tiny_skia::Transform::from_scale(width as f32 / w, height as f32 / h);
+	resvg::render(&tree, transform, &mut pixmap.as_mut());
+	Some(Raster { width, height, pixels: PremulRgba8::vec_from_bytes(pixmap.take()) })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// `Figure 01` in black, in `font-family` `families`, drawn as a figure.
+	fn pixels(families: &str) -> Vec<PremulRgba8> {
+		line(families, "Figure 01")
+	}
+
+	/// A line of black `text` in `font-family` `families`, drawn as a figure.
+	fn line(families: &str, text: &str) -> Vec<PremulRgba8> {
+		let svg = format!(
+			r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 40" font-family="{families}"><text x="4" y="28" font-size="20" font-weight="700" fill="#000">{text}</text></svg>"##
+		);
+		raster(&svg, &Palette::default(), 1.0, Rgba8([255, 255, 255, 255]))
+			.expect("the figure parses")
+			.pixels
+	}
+
+	#[test]
+	fn css_generics_draw_in_the_page_faces_the_ui_maps_them_to() {
+		let sans = pixels("sans-serif");
+		let mono = pixels("monospace");
+		assert!(sans.iter().any(|&px| px != sans[0]), "the sans face inks");
+		assert!(sans != mono, "the sans and mono faces draw apart");
+		for families in
+			["system-ui", "-apple-system", "BlinkMacSystemFont", "ui-sans-serif, system-ui"]
+		{
+			assert!(pixels(families) == sans, "{families} draws in the sans face");
+		}
+		assert!(pixels("ui-monospace") == mono, "ui-monospace draws in the mono face");
+	}
+
+	/// Chinese text draws in the face the text stack falls back to for it (a
+	/// system CJK font) instead of the page face's `.notdef` boxes. Without an
+	/// installed CJK font resvg can draw there is nothing to fall back to, and
+	/// nothing to check.
+	#[test]
+	fn cjk_text_draws_in_the_fallback_face() {
+		let style = stencil_ui::text::TextStyle::default();
+		if stencil_ui::text::FontSystem::new()
+			.drawable_face_for_char(&style, '中')
+			.is_none()
+		{
+			return;
+		}
+		// Different ideographs: only drawn glyphs differ (tofu boxes all look
+		// alike).
+		for families in ["sans-serif", "monospace", "'Noto Sans SC', sans-serif"] {
+			assert!(line(families, "中文") != line(families, "测试"), "{families} draws tofu");
+		}
+	}
+
+	/// A finished figure state drawing `svg`, and the key of its drawing in
+	/// the default palette.
+	fn finished(svg: &str) -> (State, u64) {
+		let source: Arc<str> = Arc::from(svg);
+		let hash_of = hash(&*source);
+		let mut st = fresh();
+		st.source = Some((hash_of, source));
+		(st, hash((hash_of, Palette::default())))
+	}
+
+	const SQUARE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>"#;
+
+	#[test]
+	fn a_failure_cached_for_another_figure_is_asked_for_again_once_per_build() {
+		let mut f = Figures::new();
+		let (mut st, key) = finished(SQUARE);
+		let palette = Palette::default();
+		f.done.insert(key, None);
+		assert_eq!(request(&mut st, &mut f, palette, 0.0), None);
+		assert_eq!(st.flying, Some((key, false)), "asks again");
+		f.receive(true);
+		request(&mut st, &mut f, palette, 1.0);
+		assert!(st.shown.as_ref().is_some_and(|(k, _)| *k == key), "and shows the drawing");
+
+		// Its own failure stays until its next build.
+		let (mut st, key) = finished(SQUARE);
+		st.tried = Some(key);
+		f.done.insert(key, None);
+		request(&mut st, &mut f, palette, 2.0);
+		assert!(st.flying.is_none() && f.pending.is_empty(), "no retry loop");
+		st.tried = None;
+		request(&mut st, &mut f, palette, 3.0);
+		assert_eq!(st.flying, Some((key, false)), "the next build asks once more");
+	}
+
+	#[test]
+	fn a_drawing_whose_answer_never_came_is_asked_for_again() {
+		let mut f = Figures::new();
+		let (mut st, key) = finished(SQUARE);
+		let palette = Palette::default();
+		// Marked in preparation with no job behind it.
+		f.pending.insert(key);
+		st.flying = Some((key, false));
+		st.sent = 0.0;
+		request(&mut st, &mut f, palette, LOST_MS);
+		assert_eq!(st.flying, Some((key, false)), "waits up to the limit");
+		request(&mut st, &mut f, palette, LOST_MS + 1.0);
+		assert_eq!(st.sent, LOST_MS + 1.0, "then asks again");
+		f.receive(true);
+		request(&mut st, &mut f, palette, LOST_MS + 2.0);
+		assert!(st.shown.as_ref().is_some_and(|(k, _)| *k == key), "and shows the drawing");
+	}
+
+	#[test]
+	fn a_palette_read_before_its_tokens_are_set_is_not_transparent() {
+		let palette = fresh().palette(&ComputedStyle::default());
+		assert!(palette.0.iter().all(|c| c.0[3] == u8::MAX), "{palette:?}");
+	}
+
+	#[test]
+	fn families_without_a_page_face_fall_back_to_the_sans_face() {
+		let sans = pixels("sans-serif");
+		for families in ["Nowhere Sans", "serif", "fantasy", "ui-serif, 'Nowhere Sans'"] {
+			assert!(pixels(families) == sans, "{families} draws in the sans face");
+		}
+		assert!(
+			pixels("Nowhere Sans, monospace") == pixels("monospace"),
+			"a later family still wins"
+		);
+	}
+}

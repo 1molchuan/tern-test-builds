@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use stencil_code::Document;
 use stencil_markdown::{
 	edit::{
 		Attrs, Cx, Fragment, MarkSet, Node, NodeType, Selection, commands::core::set_node_selection,
@@ -30,7 +31,7 @@ use stencil_ui::{
 
 use super::place::{Placement, Side, place};
 use crate::{
-	Document, EditorHost,
+	EditorHost,
 	markdown::{
 		MarkdownEditor, hooks,
 		input::{Did, report, with},

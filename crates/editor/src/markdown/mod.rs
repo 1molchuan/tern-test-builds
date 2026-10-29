@@ -9,7 +9,7 @@
 //! - **Text.** The file is a [`Document`] (a rope with one undo history shared
 //!   with Source mode, other windows and git gutters). Every change the editor
 //!   reports ([`EditorEvent::Changed`]) becomes a [`Transaction`] applied to
-//!   the document and told to the host ([`EditorHost::edited`]); every change
+//!   the document and told to the host ([`stencil_code::CodeHost::edited`]); every change
 //!   from elsewhere (Source mode, undo/redo, another window, a reload) is
 //!   replayed into the editor from [`Document::since`] ([`Editor::read_text`]),
 //!   which re-reads only the blocks it touched.
@@ -69,10 +69,13 @@ use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
 pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
 pub use find::find_chord;
 pub use input::run_chord;
-use stencil_kit::{
-	caret::{self, CursorStyle},
-	markdown::Hooks,
+use stencil_code::{
+	Document,
+	document::{Change, Since},
+	find::FindBar,
 };
+use stencil_kit::caret::{self, CursorStyle};
+use stencil_markdown_view::Hooks;
 use stencil_markdown::edit::{
 	Attrs, Editor, EditorEvent, Image, Node, NodeType, Output, Selection as TreeSelection,
 	commands::blocks, view::input as view_input,
@@ -81,12 +84,8 @@ use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, paint, ui};
 
-use self::{input::Did, nodes::KitViews, overlay::Overlay};
-use crate::{
-	Document, EditorHost,
-	document::{Change, Since},
-	find::{FindBar, Target},
-};
+use self::{find::MarkdownFind, input::Did, nodes::KitViews, overlay::Overlay};
+use crate::EditorHost;
 
 /// Where the rendered and source views line up across the ⌘E toggle.
 ///
@@ -147,7 +146,7 @@ pub struct MarkdownEditor {
 	/// drag lasts, so autoscroll goes on).
 	drag_at:     Option<(f32, f32)>,
 	/// The git changes against the host's bases (margin marks).
-	git:         crate::code::git::Changes,
+	git:         stencil_code::git::Changes,
 	/// The status summary ([`Self::summary`]).
 	summary:     String,
 	/// What the summary was made for: (selection, version).
@@ -175,7 +174,7 @@ fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
 	Hooks {
 		on_open: A::VIEWS_DIAGRAMS.then(|| {
 			Rc::new(move |app: &mut A, _: usize, source: &str, _: NodeId| app.view_diagram(id, source))
-				as stencil_kit::markdown::OnOpen<A>
+				as stencil_markdown_view::OnOpen<A>
 		}),
 		..Hooks::default()
 	}
@@ -199,7 +198,7 @@ impl MarkdownEditor {
 		ui.set_painter(over, Some(overlay::painter(Rc::clone(&overlay))));
 		input::wire(ui, r.root, editor.root(), id);
 		let find_host = ui!(ui, parent => <div class="ed-findhost"/>).root;
-		let find = FindBar::mount(ui, find_host, id, Target::Markdown);
+		let find = FindBar::mount(ui, find_host, id, MarkdownFind);
 		Self {
 			id,
 			root: r.root,
@@ -220,7 +219,7 @@ impl MarkdownEditor {
 			marks_due: false,
 			fade: None,
 			drag_at: None,
-			git: crate::code::git::Changes::default(),
+			git: stencil_code::git::Changes::default(),
 			summary: String::new(),
 			summary_of: None,
 			chrome: chrome::Chrome::default(),
@@ -739,19 +738,19 @@ impl MarkdownEditor {
 	}
 
 	/// Sets the stored versions the margin's change marks compare against
-	/// (see [`crate::CodeView::set_git_bases`]); `None` removes the marks.
+	/// (see [`stencil_code::CodeView::set_git_bases`]); `None` removes the marks.
 	pub fn set_git_bases<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
 		doc: &Document,
-		bases: Option<crate::code::git::Bases>,
+		bases: Option<stencil_code::git::Bases>,
 	) {
 		self.git.set_bases(bases);
 		overlay::update_marks(self, ui, &doc.text);
 	}
 
 	/// The git changes (baseline, hunks).
-	pub const fn changes(&self) -> &crate::code::git::Changes {
+	pub const fn changes(&self) -> &stencil_code::git::Changes {
 		&self.git
 	}
 
@@ -766,7 +765,7 @@ impl MarkdownEditor {
 		let head = self.editor.selection_offsets().1.min(doc.text.len());
 		let line = doc.text.byte_to_line(head);
 		let Some(target) =
-			crate::code::git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back)
+			stencil_code::git::step(self.git.hunks(), line, doc.text.len_lines() - 1, back)
 		else {
 			return false;
 		};
@@ -788,7 +787,7 @@ impl MarkdownEditor {
 			self.fade = None;
 		}
 		more |= self.fade.is_some();
-		if crate::code::within(ui, self.root, "pip-moving") {
+		if stencil_code::within(ui, self.root, "pip-moving") {
 			// The morph lays the pane out once, at its final size: the
 			// text, images, highlights, overlay, marks and the window wait
 			// until it lands (then everything is measured again).
@@ -840,7 +839,7 @@ impl MarkdownEditor {
 		self.marks_due |= pull.landed;
 		self.schedule_a11y(ui, doc, now);
 		// A glance hides the overlay: nothing to blink.
-		if !crate::code::within(ui, self.root, "pip-glance") {
+		if !stencil_code::within(ui, self.root, "pip-glance") {
 			more |= overlay::blink(self, ui, now);
 		}
 		self.note_summary(doc);
@@ -855,7 +854,7 @@ impl MarkdownEditor {
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, doc: &Document) {
 		let _span = tracing::trace_span!("md_fit").entered();
 		// The morph lays the pane out at its final size once it lands.
-		if crate::code::within(ui, self.root, "pip-moving") {
+		if stencil_code::within(ui, self.root, "pip-moving") {
 			return;
 		}
 		let size = ui.box_size(self.root);
@@ -874,7 +873,7 @@ impl MarkdownEditor {
 			overlay::update_marks(self, ui, &doc.text);
 		}
 		// A glance hides the overlay: nothing to glide.
-		if !crate::code::within(ui, self.root, "pip-glance") && overlay::step_caret(self, ui, ui.now)
+		if !stencil_code::within(ui, self.root, "pip-glance") && overlay::step_caret(self, ui, ui.now)
 		{
 			let now = ui.now;
 			ui.wake_at(now);

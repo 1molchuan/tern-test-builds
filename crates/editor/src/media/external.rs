@@ -1,6 +1,6 @@
 //! [`ExternalView`]: PDFs, video and audio shown by the platform's own
 //! reader and players: the page area is a web view slot
-//! ([`stencil_ui::Document::embed_web`]) pointed at the file's `file:` URL.
+//! ([`stencil_webview::WebDocument::embed_web`]) pointed at the file's `file:` URL.
 //! macOS and iOS load it with `WebKit`'s `loadFileURL:allowingReadAccessToURL:`
 //! scoped to that one file (nothing beside it is readable to the page), and
 //! `WebView2` on Windows serves the file from a private origin that answers
@@ -14,8 +14,8 @@
 //!
 //! Policy stays with the app, as for browser blocks: a web view draws above
 //! everything, so the app hides [`ExternalView::page`] while its overlays
-//! cover it ([`stencil_ui::Document::set_web_hidden`]) and says when the page
-//! takes keyboard focus ([`stencil_ui::Document::web_focus`]). The page
+//! cover it ([`stencil_webview::WebDocument::set_web_hidden`]) and says when the page
+//! takes keyboard focus ([`stencil_webview::WebDocument::web_focus`]). The page
 //! taking focus itself (a click into it, which the native view keeps from
 //! the document) activates the block ([`EditorHost::activate`]). Motion the
 //! native view cannot follow (a picture-in-picture morph) is stood in for by
@@ -23,7 +23,8 @@
 
 use std::path::Path;
 
-use stencil_ui::{NodeId, Ui, WebEvent, ui};
+use stencil_ui::{NodeId, Ui, ui};
+use stencil_webview::{WebDocument as _, WebEvent};
 
 use crate::{EditorHost, MediaMut};
 
@@ -58,8 +59,8 @@ impl ExternalView {
 		let r = ui!(ui, parent =>
 			<div class="ed-ext">
 				<div ref=page class="ed-ext-page" role="document" aria-label="File"
-					on:webview={move |app: &mut A, ev| {
-						let Some(event) = ev.web.as_ref() else {
+					on:native={move |app: &mut A, ev| {
+						let Some(event) = WebEvent::of(ev) else {
 							return;
 						};
 						with(app, id, |ui, v| v.report(ui, event));
@@ -102,7 +103,7 @@ impl ExternalView {
 	) {
 		ui.set_attr(self.page, "aria-label", name.to_owned());
 		tracing::trace!(name, local = local.is_some(), "external view shown");
-		if let Some(url) = local.and_then(stencil_platform::path::file_url) {
+		if let Some(url) = local.and_then(stencil_sys::path::file_url) {
 			let same = ui.web_slot(self.page).is_some_and(|s| s.url == url);
 			if !same {
 				self.loaded = false;
