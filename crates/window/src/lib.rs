@@ -269,7 +269,7 @@ pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, Ui, color::Rgba, paint};
 pub use system::{Call, HapticId, System, SystemEvent, associations, set_associations};
 pub use webcall::{WebCalls, WebReport};
-pub use window::DocWindow;
+pub use window::{DocWindow, Refusal};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub use window::{open, open_app};
 
@@ -302,6 +302,13 @@ pub trait Doc: HasUi + 'static {
 	/// once per window, before the frame that would have drawn; never
 	/// headless.
 	fn gpu_lost(&mut self, _info: &stencil_ui::gfx::GpuInfo, _reason: Option<&str>) {}
+
+	/// The GPU refused another of the process's windows: setting it up
+	/// failed (`refusal`; running out of GPU memory with many windows
+	/// opening at once), so it closed as it opened instead of taking the
+	/// app down. Called on each window attached by then, once per refused
+	/// window, `info` naming the device; never headless.
+	fn window_refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, _refusal: Refusal) {}
 
 	/// How to wake the driver from worker threads or other windows. Called
 	/// once, before the first frame. Calling the wake from any thread schedules

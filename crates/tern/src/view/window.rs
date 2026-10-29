@@ -589,6 +589,26 @@ impl Doc for Tern {
 		super::hangs::lost(self, info, reason);
 	}
 
+	// The refused window dropped its daemon connection without closing for
+	// good, so the daemon keeps its sessions and the next launch reopens it.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	fn window_refused(
+		&mut self,
+		_info: &stencil_ui::gfx::GpuInfo,
+		refusal: stencil_window::Refusal,
+	) {
+		let why = match refusal {
+			stencil_window::Refusal::OutOfMemory => "The GPU ran out of memory.",
+			stencil_window::Refusal::Failed => "The GPU couldn't set it up.",
+		};
+		stencil_kit::toast_level(
+			&mut self.ui,
+			stencil_kit::ToastLevel::Error,
+			"A window couldn't open",
+			&format!("{why} Its sessions keep running and reopen at the next launch."),
+		);
+	}
+
 	fn waker(&mut self, wake: Wake) {
 		let woken = Woken::new(wake, self.woken.take());
 		self.session.set_woken(woken.clone());

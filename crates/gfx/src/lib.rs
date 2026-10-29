@@ -36,6 +36,7 @@ mod plan;
 mod raster;
 mod renderer;
 mod scene;
+mod scope;
 mod surface;
 mod svg;
 mod timing;
@@ -60,6 +61,7 @@ pub use scene::{
 	LineStyle, LinearGradient, Mask, Mesh, MeshVertex, Paint, Perimeter, RadialGradient, Radii,
 	Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
 };
+pub use scope::ErrorScope;
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient};
 pub use timing::FrameTimings;
@@ -169,6 +171,14 @@ pub enum Error {
 	/// Acquiring the next surface texture failed validation.
 	#[error("surface texture unavailable: {0}")]
 	SurfaceTexture(&'static str),
+	/// The GPU ran out of memory for work an [`ErrorScope`] covered (where
+	/// it struck).
+	#[error("out of GPU memory: {0}")]
+	OutOfMemory(String),
+	/// Work an [`ErrorScope`] covered failed the GPU's validation or hit an
+	/// internal error (wgpu's description).
+	#[error("GPU error: {0}")]
+	Gpu(String),
 }
 
 /// Which device draws.
@@ -250,6 +260,8 @@ pub struct Gpu {
 	pub info:     GpuInfo,
 	/// Set when the device is lost ([`Self::lost`]), from wgpu's callback.
 	lost:         std::sync::Arc<std::sync::atomic::AtomicBool>,
+	/// The errors no [`ErrorScope`] caught, which wgpu's handler logs.
+	uncaptured:   std::sync::Arc<scope::Uncaptured>,
 }
 
 /// The adapter a [`Gpu`] renders on, as diagnostics and settings pages
@@ -897,7 +909,13 @@ impl Gpu {
 				flag.store(true, std::sync::atomic::Ordering::Relaxed);
 			}
 		});
-		Ok(Self { instance, adapter, device, queue, info, lost })
+		// wgpu panics on an error nothing catches; log it instead.
+		let uncaptured = std::sync::Arc::new(scope::Uncaptured::default());
+		let handler = std::sync::Arc::clone(&uncaptured);
+		device.on_uncaptured_error(std::sync::Arc::new(move |error: wgpu::Error| {
+			handler.log(error);
+		}));
+		Ok(Self { instance, adapter, device, queue, info, lost, uncaptured })
 	}
 
 	/// Whether the device was lost: its driver removed or reset it (a hang

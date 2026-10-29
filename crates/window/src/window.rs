@@ -15,7 +15,7 @@ use stencil_thread::Wake;
 use stencil_ui::{
 	InputEvent, PointerButton, PointerSample, Ui, a11y,
 	css::Length,
-	gfx::{Gpu, Presented, Renderer, Surface},
+	gfx::{ErrorScope, Gpu, Presented, Renderer, Surface},
 };
 #[cfg(target_os = "linux")]
 use stencil_ui::{WindowCorners, color::Rgba};
@@ -109,6 +109,11 @@ pub struct DocWindow<D: Doc> {
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`Doc::gpu_lost`]): frames render no more, as each would fail.
 	lost:                   bool,
+	/// Where the window's GPU setup stands: an error in it refuses the
+	/// window ([`Self::refuse`]).
+	setup:                  Setup,
+	/// Its place among the windows told of refused ones, from attach.
+	told:                   Option<Told>,
 	/// A frame drawn while the surface held every drawable, presented as
 	/// soon as one comes back ([`PlatformApp::frame`]).
 	held:                   Option<Held>,
@@ -206,6 +211,94 @@ thread_local! {
 	/// by them: dropping a device in a thread-local destructor at exit would
 	/// touch other, already destroyed thread-locals.
 	static GPU: std::cell::RefCell<std::rc::Weak<Gpu>> = const { std::cell::RefCell::new(std::rc::Weak::new()) };
+	/// The process's windows the GPU refused, and the windows to tell.
+	static REFUSED: std::cell::RefCell<Refused> = const {
+		std::cell::RefCell::new(Refused { refusals: Vec::new(), windows: Vec::new(), issued: 0 })
+	};
+}
+
+/// Why the GPU refused a window ([`Doc::window_refused`]): it closed as it
+/// opened, and the app runs on in its other windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+	/// The GPU ran out of memory setting it up.
+	OutOfMemory,
+	/// Its surface or GPU setup failed otherwise (the log has the error).
+	Failed,
+}
+
+impl Refusal {
+	/// The refusal `error` makes.
+	const fn of(error: &stencil_ui::gfx::Error) -> Self {
+		if matches!(error, stencil_ui::gfx::Error::OutOfMemory(_)) {
+			Self::OutOfMemory
+		} else {
+			Self::Failed
+		}
+	}
+}
+
+/// Where a window's GPU setup stands.
+enum Setup {
+	/// Under way: building its renderer, surface and swapchain and drawing
+	/// its first frames run under the device's error scopes
+	/// ([`Gpu::error_scope`]) until a frame presents.
+	Pending,
+	/// Building its renderer failed ([`DocWindow::new`], with no host to
+	/// close it): it is refused as it attaches.
+	Failed(stencil_ui::gfx::Error),
+	/// The GPU refused it ([`DocWindow::refuse`]): it closes, doing nothing
+	/// more.
+	Refused,
+	/// A frame presented: GPU errors go to the device's log.
+	Done,
+}
+
+/// What the process's windows know of the ones the GPU refused.
+struct Refused {
+	/// Each refusal so far, in order.
+	refusals: Vec<Refusal>,
+	/// The attached windows' wakes, by [`Told`] number.
+	windows:  Vec<(u64, stencil_platform::Proxy)>,
+	/// The last [`Told`] number given.
+	issued:   u64,
+}
+
+/// A window's place among the windows told of refused ones
+/// ([`Doc::window_refused`]); dropping it (the window closed) forgets it.
+struct Told {
+	/// Its number.
+	id:   u64,
+	/// The refusals it heard of, or that came before it attached.
+	seen: usize,
+}
+
+impl Told {
+	/// Registers a window woken through `proxy`.
+	fn new(proxy: stencil_platform::Proxy) -> Self {
+		REFUSED.with_borrow_mut(|r| {
+			r.issued += 1;
+			r.windows.push((r.issued, proxy));
+			Self { id: r.issued, seen: r.refusals.len() }
+		})
+	}
+
+	/// The next refusal it has not heard of.
+	fn unheard(&mut self) -> Option<Refusal> {
+		let refusal = REFUSED.with_borrow(|r| r.refusals.get(self.seen).copied())?;
+		self.seen += 1;
+		Some(refusal)
+	}
+}
+
+impl Drop for Told {
+	fn drop(&mut self) {
+		let _ = REFUSED.try_with(|r| {
+			if let Ok(mut r) = r.try_borrow_mut() {
+				r.windows.retain(|(id, _)| *id != self.id);
+			}
+		});
+	}
 }
 
 /// Opens another window showing `doc`, named `name` for the control
@@ -471,6 +564,7 @@ impl<D: Doc> DocWindow<D> {
 				*shared = Rc::downgrade(&gpu);
 			}
 		});
+		let scope = gpu.error_scope();
 		let mut renderer = Renderer::new(&gpu);
 		perf::launch_mark("renderer");
 		let hangs = gpu.hangs();
@@ -482,6 +576,7 @@ impl<D: Doc> DocWindow<D> {
 				eprintln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
 			}
 		}
+		let setup = scope.end().map_or_else(Setup::Failed, |()| Setup::Pending);
 		Self {
 			gpu,
 			renderer,
@@ -490,6 +585,8 @@ impl<D: Doc> DocWindow<D> {
 			look: None,
 			hangs,
 			lost: false,
+			setup,
+			told: None,
 			held: None,
 			doc,
 			name: crate::MAIN,
@@ -561,6 +658,65 @@ impl<D: Doc> DocWindow<D> {
 	/// Document timeline time (ms) at the current app time.
 	pub(crate) fn doc_now(&self) -> f64 {
 		self.timeline.at(self.now)
+	}
+
+	/// An error scope over GPU work of the window's setup while it is under
+	/// way ([`Setup::Pending`]).
+	fn setup_scope(&self) -> Option<ErrorScope> {
+		matches!(self.setup, Setup::Pending).then(|| self.gpu.error_scope())
+	}
+
+	/// Ends `scope` ([`Self::setup_scope`]); whether the window goes on, as
+	/// an error refuses it ([`Self::refuse`]).
+	fn setup_ok(&mut self, host: &mut Host, scope: Option<ErrorScope>) -> bool {
+		match scope.map(ErrorScope::end) {
+			Some(Err(error)) => {
+				self.refuse(host, &error);
+				false
+			},
+			_ => true,
+		}
+	}
+
+	/// The GPU failed setting the window up (`error`, out of memory with
+	/// many windows opening at once): it closes, dropping its app, and does
+	/// nothing more meanwhile; the app runs on in its other windows, which
+	/// are told ([`Doc::window_refused`]). A window that can't close (iOS,
+	/// Android, the web) stays, drawing nothing.
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "linux", windows)),
+		expect(clippy::needless_pass_by_ref_mut, reason = "only a desktop window closes")
+	)]
+	fn refuse(&mut self, host: &mut Host, error: &stencil_ui::gfx::Error) {
+		tracing::error!(
+			window = self.name,
+			gpu = %self.gpu.info,
+			%error,
+			"the gpu refused the window; it closes"
+		);
+		self.setup = Setup::Refused;
+		self.surface = None;
+		self.held = None;
+		self.told = None;
+		let refusal = Refusal::of(error);
+		let wakes: Vec<stencil_platform::Proxy> = REFUSED.with_borrow_mut(|r| {
+			r.refusals.push(refusal);
+			r.windows.iter().map(|(_, proxy)| proxy.clone()).collect()
+		});
+		for wake in wakes {
+			wake.wake();
+		}
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		host.close();
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let _ = host;
+	}
+
+	/// Tells the app of the windows the GPU refused since it last heard.
+	fn tell_refused(&mut self) {
+		while let Some(refusal) = self.told.as_mut().and_then(Told::unheard) {
+			self.doc.window_refused(&self.gpu.info, refusal);
+		}
 	}
 
 	/// Tells the document the system settings, with the devtools'
@@ -1178,6 +1334,10 @@ impl<D: Doc> DocWindow<D> {
 			});
 		// Not on screen: the next frame renders again, changed or not.
 		self.stale = presented != Presented::Shown;
+		// The window is up once its first frame shows.
+		if presented == Presented::Shown && matches!(self.setup, Setup::Pending) {
+			self.setup = Setup::Done;
+		}
 		#[cfg(target_os = "android")]
 		host.startup_frame(presented == Presented::Shown);
 		if presented == Presented::Late {
@@ -1206,7 +1366,11 @@ impl<D: Doc> DocWindow<D> {
 	fn present_held(&mut self, host: &mut Host, held: Held) {
 		let _frame = tracing::trace_span!("present_held").entered();
 		let Held { mut sample, at, more, next, web, now } = held;
+		let scope = self.setup_scope();
 		self.present(host, web, now);
+		if !self.setup_ok(host, scope) {
+			return;
+		}
 		sample.web = web;
 		sample.gfx = self.renderer.frame_timings();
 		self.record(sample, at, more);
@@ -1396,6 +1560,13 @@ impl<D: Doc> DocWindow<D> {
 impl<D: Doc> PlatformApp for DocWindow<D> {
 	fn attached(&mut self, host: &mut Host) {
 		crate::perf::launch_mark("attached");
+		if matches!(self.setup, Setup::Failed(_)) {
+			if let Setup::Failed(error) = std::mem::replace(&mut self.setup, Setup::Refused) {
+				self.refuse(host, &error);
+			}
+			return;
+		}
+		let scope = self.setup_scope();
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
 		// SAFETY: the host's CAMetalLayer lives until its window closes, which
 		// ends this app and drops the surface first.
@@ -1422,18 +1593,24 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let surface = unsafe { Surface::from_android_window(&self.gpu, host.native_window()) };
 		#[cfg(target_arch = "wasm32")]
 		let surface = Surface::from_canvas(&self.gpu, host.canvas());
-		match surface {
-			Ok(mut surface) => {
-				// An opaque swapchain ignores alpha: clearing it transparent
-				// would show black, so the background composites over white.
-				if self.transparent && !surface.set_opaque(&self.gpu, false) {
-					tracing::warn!("no transparent swapchain; the window stays opaque");
-					self.transparent = false;
-				}
-				self.surface = Some(surface);
+		let surface = surface.map(|mut surface| {
+			// An opaque swapchain ignores alpha: clearing it transparent
+			// would show black, so the background composites over white.
+			if self.transparent && !surface.set_opaque(&self.gpu, false) {
+				tracing::warn!("no transparent swapchain; the window stays opaque");
+				self.transparent = false;
+			}
+			surface
+		});
+		match scope.map_or(Ok(()), ErrorScope::end).and(surface) {
+			Ok(surface) => self.surface = Some(surface),
+			Err(error) => {
+				self.refuse(host, &error);
+				return;
 			},
 			Err(err) => panic!("stencil-window: cannot create the window surface: {err}"),
 		}
+		self.told = Some(Told::new(host.proxy()));
 		self.start = host.now();
 		self.settings = SystemMedia {
 			dark: host.dark_appearance(),
@@ -1486,6 +1663,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 
 	#[cfg(target_os = "android")]
 	fn surface_created(&mut self, host: &mut Host) {
+		if matches!(self.setup, Setup::Refused) {
+			return;
+		}
 		// SAFETY: as in `attached`.
 		match unsafe { Surface::from_android_window(&self.gpu, host.native_window()) } {
 			Ok(surface) => {
@@ -1497,6 +1677,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
+		if matches!(self.setup, Setup::Refused) {
+			return;
+		}
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
@@ -1504,6 +1687,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			.doc
 			.ui()
 			.set_viewport(size.width as f32, size.height as f32, scale as f32);
+		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
 			#[cfg(not(target_os = "android"))]
 			{
@@ -1521,12 +1705,18 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			#[cfg(target_os = "macos")]
 			surface.set_present_with_transaction(host.live_resizing());
 		}
+		if !self.setup_ok(host, scope) {
+			return;
+		}
 		#[cfg(target_os = "linux")]
 		self.sync_corners(host);
 		self.sync_inset(host);
 	}
 
 	fn frame(&mut self, host: &mut Host, time: FrameTime) {
+		if matches!(self.setup, Setup::Refused) {
+			return;
+		}
 		// The display has not taken the frames already presented: asking for
 		// a drawable would block the main thread, and input with it, until it
 		// does. One comes back as the display shows a frame, which can be
@@ -1613,6 +1803,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// What it drew: whether web view geometry goes out with it, and
 		// whether it waits for a drawable.
 		let mut staged = None;
+		let scope = self.setup_scope();
 		if !visible {
 			self.stale = true;
 		} else if let Some(surface) = self.surface.as_mut().filter(|_| !lost) {
@@ -1661,6 +1852,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			},
 			None => None,
 		};
+		if !self.setup_ok(host, scope) {
+			return;
+		}
 		// Command buffers that hung since the last frame (the GPU was
 		// reset): the app may move off the device.
 		if drawn {
@@ -1729,6 +1923,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn event(&mut self, host: &mut Host, event: Event) -> bool {
+		if matches!(self.setup, Setup::Refused) {
+			return false;
+		}
 		self.perf.turn();
 		self.perf.event();
 		// Host hover moves wait for the next frame (the latest one wins).
@@ -1762,10 +1959,14 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 
 	fn wake(&mut self, host: &mut Host) {
+		if matches!(self.setup, Setup::Refused) {
+			return;
+		}
 		let _wake = tracing::trace_span!("wake").entered();
 		self.perf.turn();
 		self.perf.woke();
 		self.catch_up(host);
+		self.tell_refused();
 		self.doc.refresh();
 		#[cfg(not(target_arch = "wasm32"))]
 		self.serve_devtools(host);
