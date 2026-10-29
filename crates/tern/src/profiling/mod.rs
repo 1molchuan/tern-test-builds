@@ -13,7 +13,10 @@
 //!
 //! Linux and Windows write the stacks as folded text ([`folded`]: one
 //! `thread;outer;…;inner count` line per distinct stack after a `# key: value`
-//! header). [`load`] reads either form back, and [`Parser`] reads it as its
+//! header). Chrome/V8 `.cpuprofile` JSON files are also supported: sample
+//! deltas become microsecond stack weights (sample counts when deltas are
+//! absent or all zero), and source URLs and positions identify frames.
+//! [`load`] reads these formats back, and [`Parser`] reads them as their
 //! text arrives in pieces (a file hub's, a pipe's). Rust symbols are demangled
 //! (legacy and v0, hashes dropped); the platform tools demangle C++ and
 //! Swift themselves.
@@ -41,6 +44,9 @@
 //! # }
 //! ```
 
+mod cpuprofile;
+#[cfg(test)]
+mod cpuprofile_tests;
 pub mod folded;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -137,11 +143,11 @@ impl From<io::Error> for Error {
 	}
 }
 
-/// Reads the profile at `path`: a macOS `sample` report or folded stacks
-/// ([`sample`], [`folded`]).
+/// Reads a macOS `sample` report, folded stacks, or a Chrome/V8
+/// `.cpuprofile` JSON document.
 ///
 /// # Errors
-/// [`Error::Unreadable`] when the file cannot be read or is neither form;
+/// [`Error::Unreadable`] when the file cannot be read or has an invalid format;
 /// [`Error::Empty`] when it holds no stack.
 pub fn load(path: &Path) -> Result<Profile, Error> {
 	let bytes =
@@ -162,9 +168,11 @@ pub fn parse(text: &str) -> Result<Profile, Error> {
 }
 
 /// Reads a profile as its text arrives in pieces of any size (a file hub's,
-/// a pipe's): lines may straddle pieces; each line is read as UTF-8 lossily.
+/// a pipe's): lines may straddle pieces; text formats read UTF-8 lossily,
+/// while JSON must be valid UTF-8.
 ///
-/// The first non-blank line tells a `sample` report from folded stacks.
+/// The first non-blank line distinguishes JSON, a `sample` report and folded
+/// stacks. JSON is buffered until the complete document arrives.
 pub struct Parser {
 	/// What the text is, once its first non-blank line said.
 	form:    Form,
@@ -182,6 +190,8 @@ enum Form {
 	Sample(sample::Reader),
 	/// Folded stacks.
 	Folded(folded::Reader),
+	/// A Chrome/V8 CPU profile JSON document.
+	Json(Vec<u8>),
 }
 
 impl Form {
@@ -200,7 +210,9 @@ impl Form {
 				return Ok(());
 			}
 			let blank = *blank;
-			*self = if sample::is_report(&line) {
+			*self = if line.trim_start().starts_with('{') {
+				Self::Json(Vec::new())
+			} else if sample::is_report(&line) {
 				Self::Sample(sample::Reader::new())
 			} else {
 				Self::Folded(folded::Reader::new(blank, &line))
@@ -213,6 +225,13 @@ impl Form {
 				Ok(())
 			},
 			Self::Folded(reader) => reader.line(&line),
+			Self::Json(json) => {
+				json.extend_from_slice(bytes);
+				if ended {
+					json.push(b'\n');
+				}
+				Ok(())
+			},
 		}
 	}
 }
@@ -279,6 +298,7 @@ impl Parser {
 			Form::Undecided(_) => return Err(Error::Empty),
 			Form::Sample(reader) => reader.finish()?,
 			Form::Folded(reader) => reader.finish(),
+			Form::Json(json) => cpuprofile::parse(&json)?,
 		};
 		if profile.stacks.is_empty() {
 			return Err(Error::Empty);

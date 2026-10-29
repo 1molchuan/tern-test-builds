@@ -9,19 +9,21 @@ use super::symbol;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Meta {
 	/// The process's name.
-	pub process:     String,
+	pub process:       String,
 	/// Its id.
-	pub pid:         u32,
+	pub pid:           u32,
 	/// Its executable, when the tool said.
-	pub path:        Option<String>,
+	pub path:          Option<String>,
 	/// What sampled it: `sample`, `perf`, `dbghelp`.
-	pub tool:        String,
+	pub tool:          String,
 	/// Time between samples in µs (0: unknown).
-	pub interval_us: u64,
+	pub interval_us:   u64,
 	/// How long it was sampled in ms (0: unknown).
-	pub duration_ms: u64,
+	pub duration_ms:   u64,
+	/// Stack weights are elapsed microseconds rather than sample counts.
+	pub time_weighted: bool,
 	/// When sampling started, as the tool wrote it.
-	pub started:     Option<String>,
+	pub started:       Option<String>,
 }
 
 /// A function (or a bare code address) stacks pass through.
@@ -36,14 +38,14 @@ pub struct Frame {
 	pub idle:   bool,
 }
 
-/// Samples that caught a thread in the same call stack.
+/// Samples that caught a thread in the same call stack, or their elapsed time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stack {
 	/// The thread ([`Profile::threads`] index).
 	pub thread: u32,
 	/// Its frames in [`Profile::calls`], outermost first.
 	calls:      Range<u32>,
-	/// How many samples.
+	/// Sample count, or microseconds when [`Meta::time_weighted`] is true.
 	pub weight: u64,
 }
 
@@ -139,7 +141,7 @@ impl Profile {
 		&self.calls[stack.calls.start as usize..stack.calls.end as usize]
 	}
 
-	/// Every sample.
+	/// Total sample count, or microseconds when [`Meta::time_weighted`] is true.
 	pub fn samples(&self) -> u64 {
 		self.stacks.iter().map(|s| s.weight).sum()
 	}

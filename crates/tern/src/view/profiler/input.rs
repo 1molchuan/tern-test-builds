@@ -206,9 +206,16 @@ fn tip(app: &mut Tern, id: u64, node: Option<u32>, vx: f32, vy: f32) {
 		Label::Thread(_) => String::from("thread"),
 		Label::Root => String::new(),
 	};
-	let samples = |s: u64| stencil_code::find::thousands(usize::try_from(s).unwrap_or(usize::MAX));
-	let total = format!("{}  {}", functions::share(n.total, whole), samples(n.total));
-	let own = format!("{}  {}", functions::share(n.own, whole), samples(n.own));
+	let total = format!(
+		"{}  {}",
+		functions::share(n.total, whole),
+		functions::weight(n.total, profile.meta.time_weighted)
+	);
+	let own = format!(
+		"{}  {}",
+		functions::share(n.own, whole),
+		functions::weight(n.own, profile.meta.time_weighted)
+	);
 	let (tname, tfrom, ttotal, town, graph) =
 		(view.tip.name, view.tip.from, view.tip.total, view.tip.own, view.graph);
 	let ui = &mut app.ui;

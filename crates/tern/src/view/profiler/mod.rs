@@ -353,6 +353,8 @@ pub struct ProfilerView {
 	name:      NodeId,
 	/// Its id.
 	pid:       NodeId,
+	/// Profile again button.
+	again:     NodeId,
 	/// Samples, duration, interval.
 	facts:     NodeId,
 	/// The thread picker.
@@ -522,7 +524,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 						on:keydown={move |app: &mut Tern, ev| input::search_key(app, id, ev)}/>
 					<span ref=count class="fl-count"/>
 				</label>
-				<button class="icon-btn fl-again" title="Profile again" aria-label="Profile again"
+				<button ref=again class="icon-btn fl-again" title="Profile again" aria-label="Profile again"
 					on:click={move |app: &mut Tern, _| again(app, id)}><i:repeat/></button>
 				<button class="icon-btn fl-report" title="Open the profiler's report" aria-label="Open the report"
 					on:click={move |app: &mut Tern, _| open_report(app, id)}><i:doc/></button>
@@ -625,6 +627,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ProfileBlock) -> 
 		root: r.root,
 		name: r.name,
 		pid: r.pid,
+		again: r.again,
 		facts: r.facts,
 		threads: r.threads,
 		mode,
@@ -735,6 +738,9 @@ pub fn again(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::profile).cloned() else {
 		return;
 	};
+	if block.pid == 0 {
+		return;
+	}
 	let host = hosts::host_of(id);
 	let since = now_ms();
 	let (path, hosted) = if hosts::on_this_machine(host) {
@@ -828,13 +834,28 @@ fn open_report(app: &mut Tern, id: u64) {
 		return;
 	};
 	let file = FileRef { host: hosts::host_of(id), path };
-	super::file::open_from(app, Open::new(file, Where::Tab), crate::plugins::Origin::System);
+	if opens(&file.path) {
+		super::file::open_source(app, Open::new(file, Where::Tab));
+	} else {
+		super::file::open_from(app, Open::new(file, Where::Tab), crate::plugins::Origin::System);
+	}
 	app.render();
 }
 
-/// Opens the profile `file` (a `sample` report or folded stacks) in a block
-/// on its host, beside the focused pane.
+/// Whether a path is a Chrome/V8 CPU profile.
+pub fn opens(path: &std::path::Path) -> bool {
+	path
+		.extension()
+		.is_some_and(|ext| ext.eq_ignore_ascii_case("cpuprofile"))
+}
+
+/// Opens a profile beside the focused pane on its host.
 pub fn open_path(app: &mut Tern, file: FileRef) -> u64 {
+	open_file(app, file, Where::Beside).expect("profile host is attached")
+}
+
+/// Opens a profile on its host at the requested placement.
+pub fn open_file(app: &mut Tern, file: FileRef, how: Where) -> Option<u64> {
 	let process = file
 		.path
 		.file_name()
@@ -850,9 +871,9 @@ pub fn open_path(app: &mut Tern, file: FileRef) -> u64 {
 		inverted: false,
 		show_idle: false,
 	};
-	let id = app.session.new_profile(file.host, block);
+	let id = app.session.place_profile(file.host, block, how)?;
 	app.render();
-	id
+	Some(id)
 }
 
 /// Whether the focused pane is a profile block.
@@ -1213,6 +1234,7 @@ fn sync_view(
 		.set_value(ui, if block.inverted { "up" } else { "down" });
 	ui.toggle_class(view.idle, "on", block.show_idle);
 	ui.set_attr(view.idle, "aria-checked", if block.show_idle { "true" } else { "false" });
+	ui.set_attr(view.again, "hidden", block.pid == 0);
 	ui.toggle_class(view.side_btn, "on", view.side_open);
 	ui.toggle_class(view.root, "no-side", !view.side_open);
 	if view.show != show {
@@ -1403,8 +1425,12 @@ fn sync_facts(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
 	let (Some(profile), Some(tree)) = (&view.profile, &view.tree) else {
 		return;
 	};
-	let mut facts =
-		vec![format!("{} samples", stencil_code::find::thousands(to_usize(tree.nodes[0].total)))];
+	let weight = functions::weight(tree.nodes[0].total, profile.meta.time_weighted);
+	let mut facts = vec![if profile.meta.time_weighted {
+		format!("{weight} sampled")
+	} else {
+		format!("{weight} samples")
+	}];
 	let ms = match block.take {
 		Take::Recorded { ms } if ms > 0 => ms,
 		_ => profile.meta.duration_ms,
@@ -1539,12 +1565,12 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 		format!(
 			"total {} · {}",
 			functions::share(node.total, whole),
-			stencil_code::find::thousands(to_usize(node.total))
+			functions::weight(node.total, profile.meta.time_weighted)
 		),
 		format!(
 			"self {} · {}",
 			functions::share(node.own, whole),
-			stencil_code::find::thousands(to_usize(node.own))
+			functions::weight(node.own, profile.meta.time_weighted)
 		),
 	];
 	if let Label::Frame(f) = node.label {
@@ -1573,11 +1599,6 @@ fn foot(ui: &mut Ui<Tern>, view: &ProfilerView, selected: Option<u32>) {
 			functions::share(node.total, whole)
 		),
 	);
-}
-
-/// `n` as an index-sized count (saturating).
-fn to_usize(n: u64) -> usize {
-	usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 /// Rebuilds `view`'s state card for what it shows.
@@ -1649,7 +1670,9 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 					<div ref=acts class="fl-card-acts"/>
 				</div>
 			);
-			again_button(ui, r.acts, id);
+			if block.pid != 0 {
+				again_button(ui, r.acts, id);
+			}
 		},
 		Show::Failed(title, detail) => {
 			let r = ui!(ui, view.state =>
@@ -1660,7 +1683,9 @@ fn card(ui: &mut Ui<Tern>, view: &mut ProfilerView, block: &ProfileBlock) {
 					<div ref=acts class="fl-card-acts"/>
 				</div>
 			);
-			again_button(ui, r.acts, id);
+			if block.pid != 0 {
+				again_button(ui, r.acts, id);
+			}
 		},
 	}
 }
@@ -1827,6 +1852,7 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> serde_json::Value 
 		"process": block.map(|b| super::read::prefix(&b.process, caps.chars)),
 		"pid": block.map(|b| b.pid),
 		"take": block.map(|b| &b.take), "samples": v.whole(),
+		"weight_unit": if v.profile.as_ref().is_some_and(|p| p.meta.time_weighted) { "microseconds" } else { "samples" },
 		"show": match &v.show {
 			Show::Blank => "blank", Show::Sampling => "sampling", Show::Reading => "reading",
 			Show::Elsewhere => "elsewhere", Show::Interrupted(_) => "interrupted",
@@ -1874,6 +1900,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"inverted": block.is_some_and(|b| b.inverted),
 				"show_idle": block.is_some_and(|b| b.show_idle),
 				"samples": v.whole(),
+				"weight_unit": if v.profile.as_ref().is_some_and(|p| p.meta.time_weighted) { "microseconds" } else { "samples" },
 				"hidden": v.tree.as_ref().map(|t| t.hidden),
 				"nodes": v.tree.as_ref().map(|t| t.nodes.len()),
 				"depth": v.tree.as_ref().map(|t| t.depth),

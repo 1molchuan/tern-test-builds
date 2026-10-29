@@ -70,6 +70,7 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 		tool: String::from(PERF),
 		interval_us: INTERVAL_US,
 		duration_ms: u64::try_from(sampled.as_millis()).unwrap_or(u64::MAX),
+		time_weighted: false,
 		started,
 	};
 	folder

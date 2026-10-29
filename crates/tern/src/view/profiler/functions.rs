@@ -63,6 +63,20 @@ pub fn share(part: u64, whole: u64) -> String {
 	}
 }
 
+/// A profile weight as elapsed time or a sample count.
+pub fn weight(value: u64, time_weighted: bool) -> String {
+	if !time_weighted {
+		return stencil_code::find::thousands(usize::try_from(value).unwrap_or(usize::MAX));
+	}
+	if value >= 1_000_000 {
+		format!("{}.{:03} s", value / 1_000_000, value % 1_000_000 / 1_000)
+	} else if value >= 1_000 {
+		format!("{}.{:03} ms", value / 1_000, value % 1_000)
+	} else {
+		format!("{value} µs")
+	}
+}
+
 /// One mounted row's elements and what they show.
 pub struct Cells {
 	/// Self share.

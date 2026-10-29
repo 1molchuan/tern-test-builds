@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Chrome and V8 CPU profiles**: open a `.cpuprofile` file locally or on a remote host to explore its call stacks in the profiler's flame graph
 - Added diagnostic relay TLS checking through proxies for network field testing
 - Added absolute-URL forwarding support to the network field testing proxy
 - **`tern` completes with Tab** in Tern's shells (zsh, bash, fish, PowerShell, xonsh): its commands, flags and values, with block ids, sessions, plugins and hosts filled in

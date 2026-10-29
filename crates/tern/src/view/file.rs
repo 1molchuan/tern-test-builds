@@ -638,6 +638,10 @@ const fn how_name(how: Where) -> &'static str {
 pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	let _span = tracing::debug_span!("file_open", path = %open.file.path.display()).entered();
 	open.file.path = resolve(app, &open.file);
+	// Chrome/V8 CPU profiles open in the profiler on their own host.
+	if super::profiler::opens(&open.file.path) {
+		return super::profiler::open_file(app, open.file, open.how);
+	}
 	// Databases, data files and DB4S projects open in a SQLite block on the
 	// file's host (every route lands here: Finder, `tern open`, the Files
 	// pane, drops, the palette); a line of a CSV file is in its text.
@@ -667,6 +671,14 @@ pub fn open(app: &mut Tern, mut open: Open) -> Option<u64> {
 	if let Some((line, col)) = open.line.map(|l| (l, open.col.unwrap_or(1))) {
 		goto(app, opened.id, line.saturating_sub(1), col.saturating_sub(1));
 	}
+	Some(opened.id)
+}
+
+/// Opens a file's source directly, bypassing specialized viewers.
+pub(super) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
+	let opened = app.session.open_file(&open)?;
+	app.files.note_recent(&open.file);
+	app.render();
 	Some(opened.id)
 }
 
@@ -718,6 +730,7 @@ pub fn associations() -> stencil_window::Associations {
 			kind("SVG drawing", FileRole::Editor, &["svg"], &["image/svg+xml"]),
 			kind("SQLite project", FileRole::Editor, &["sqbpro"], &["application/x-sqbpro"]),
 			kind("Jupyter notebook", FileRole::Editor, &["ipynb"], &["application/x-ipynb+json"]),
+			kind("CPU profile", FileRole::Viewer, &["cpuprofile"], &[]),
 		]
 		.into_iter()
 		// What database blocks open: databases to edit, data files to view.
@@ -4617,6 +4630,33 @@ mod tests {
 		session::{Session, hosts::LOCAL},
 		settings::Settings,
 	};
+
+	#[test]
+	fn cpu_profiles_open_as_profiles_and_source_opens_as_a_file() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let path = dir.path().join("capture.CPUPROFILE");
+		let file = FileRef::local(&path);
+		let id = open(&mut app, Open::new(file.clone(), Where::Tab)).expect("profile");
+		assert_eq!(
+			app.session
+				.pane(id)
+				.and_then(Pane::profile)
+				.map(|b| &b.path),
+			Some(&path)
+		);
+		let source = open_source(&mut app, Open::new(file, Where::Tab)).expect("source");
+		assert!(app.session.pane(source).and_then(Pane::file).is_some());
+		assert_ne!(source, id);
+		assert!(
+			associations()
+				.file_types
+				.iter()
+				.any(|f| f.extensions.iter().any(|e| e == "cpuprofile"))
+		);
+	}
 
 	/// A file dropped on a document links relative to the document's folder
 	/// when they share more than the root.

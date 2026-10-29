@@ -10,7 +10,7 @@ process to inspect where it spends its time.
 | Command | Does |
 | --- | --- |
 | `profile fixture <name>` | Opens the committed profile named `<name>` in a new block beside the focused pane. |
-| `profile open <path>` | Opens a sample report or folded stacks file on the current host in a new profile block. |
+| `profile open <path>` | Opens a sample report, folded stacks file or Chrome/V8 `.cpuprofile` on the current host in a new profile block. |
 | `profile record` | Opens a new block recording the focused task-manager block's selected process. |
 | `profile stop` | Ends the focused profile block's recording early and keeps the samples. |
 
@@ -18,6 +18,13 @@ Fixtures live in `crates/tern/goldens/fixtures/profile`. The name omits the
 extension: Tern tries `<name>.sample.txt`, then `<name>.folded`. An unknown
 fixture fails the command. See the [fixture setup](index.md#fixtures) for
 shipped builds. Quote paths or names containing spaces.
+
+Chrome and V8 `.cpuprofile` files also open in the profiler through normal
+file-opening routes, including the Files pane, `tern open`, and the system's
+Open With action. Files on remote hosts are read on their host. The report
+button opens the profile's source; imported profiles cannot be recorded again.
+When time deltas are present, the graph and function shares are weighted by
+elapsed time; without them, they show sample counts.
 
 `record` requires a focused task-manager block with one process selected;
 otherwise it fails. The block opens on that task manager's host. Recording
@@ -99,7 +106,8 @@ Graph commands update `focus` (zoom), `selected`, `picked` and `query`.
 `focus` is null at the root. Display commands update `inverted`,
 `show_idle`, `thread` (null for all threads) and `sort`. The entry also
 reports `samples`, `hidden`, `nodes`, `depth`, `threads`, `span`,
-`functions` and `side`.
+`functions` and `side`. `weight_unit` is `samples` or `microseconds`:
+`samples` and `hidden` hold weights in that unit.
 
 ## Examples
 

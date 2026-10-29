@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Body, Pane, Session, hosts};
+use super::{Body, Pane, Session, file::Where, hosts};
 
 /// What a profile block calls itself before it knows its process.
 pub const TITLE: &str = "Profile";
@@ -128,6 +128,29 @@ impl Session {
 		self.push_pane(Pane::profile_block(id, cwd, block));
 		self.open_beside(focus, id);
 		id
+	}
+
+	/// Opens a profile on its attached host at the requested placement.
+	pub fn place_profile(
+		&mut self,
+		host: hosts::HostId,
+		block: ProfileBlock,
+		how: Where,
+	) -> Option<u64> {
+		self.host(host)?;
+		if self.current_host() != host {
+			self.switch_host(host);
+		}
+		let cwd = block
+			.path
+			.parent()
+			.filter(|p| !p.as_os_str().is_empty())
+			.map_or_else(|| self.start_dir(), std::path::Path::to_path_buf);
+		let focus = self.focus_id();
+		let id = self.id_on(host);
+		self.push_pane(Pane::profile_block(id, cwd, block));
+		self.put(focus, id, how);
+		Some(id)
 	}
 
 	/// Changes block `id` with `change` and publishes it when that changed

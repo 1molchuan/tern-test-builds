@@ -196,6 +196,9 @@
 .fl-side-btn {
 	flex: none;
 }
+.fl-again[hidden] {
+	display: none;
+}
 .fl-side-btn.on {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);

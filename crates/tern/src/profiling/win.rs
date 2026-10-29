@@ -104,6 +104,7 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 		tool: String::from("dbghelp"),
 		interval_us: average_interval_us(sampling.elapsed, sampling.ticks),
 		duration_ms: u64::try_from(sampling.elapsed.as_millis()).unwrap_or(u64::MAX),
+		time_weighted: false,
 		started: Some(started),
 	};
 	folder.write(&job.out, &meta)?;
