@@ -1,0 +1,234 @@
+//! A connection's liveness: stall detection, reconnect timing and endpoint
+//! rebinding.
+//!
+//! How long it may go unheard before it counts as
+//! stalled ([`STALL`], [`stall_after`]), the [`Watchdog`] that tells, how
+//! long a reconnect waits ([`backoff`]) and may take
+//! ([`RECONNECT_DEADLINE`]), and moving an endpoint to a fresh socket when
+//! the network under it may be gone ([`rebind`]).
+//!
+//! Keep-alives ([`tls::KEEP_ALIVE`](crate::tls::KEEP_ALIVE), every second)
+//! give a live connection something to hear, so silence means a stalled
+//! path rather than an idle peer.
+
+use std::{net::SocketAddr, time::Duration};
+
+use tokio::time::Instant;
+
+/// The least silence after which a connection counts as stalled.
+///
+/// Three keep-alive intervals ([`tls::KEEP_ALIVE`](crate::tls::KEEP_ALIVE))
+/// without a packet.
+pub const STALL: Duration = Duration::from_secs(3);
+/// The most a reconnect attempt's login may take.
+///
+/// A network that is gone
+/// gets a fresh attempt (and socket) this often rather than once per
+/// connection timeout. The embedding application caps its own timeout
+/// with it.
+pub const RECONNECT_DEADLINE: Duration = Duration::from_secs(4);
+
+/// Backoff before reconnect attempt `attempt` (from 1).
+///
+/// None for the
+/// first, then 250 ms doubling to 2 s, less up to a fifth at random so
+/// clients that lost the same host do not stampede.
+pub fn backoff(attempt: u32) -> Duration {
+	if attempt <= 1 {
+		return Duration::ZERO;
+	}
+	let base = Duration::from_millis(250)
+		.saturating_mul(1 << (attempt - 2).min(3))
+		.min(Duration::from_secs(2));
+	let mut jitter = [0u8; 1];
+	let _ = getrandom::fill(&mut jitter);
+	base.saturating_sub(base / 5 * u32::from(jitter[0]) / 255)
+}
+
+/// How long a connection whose round trip takes `rtt` may go unheard
+/// before it counts as stalled: [`STALL`], or four round trips on a slow
+/// path.
+pub fn stall_after(rtt: Option<Duration>) -> Duration {
+	rtt.map_or(STALL, |rtt| STALL.max(rtt.saturating_mul(4)))
+}
+
+/// Moves `endpoint` to a fresh UDP socket of its address family.
+///
+/// The old one may be bound to a network that is gone, and QUIC migrates
+/// its connection, if any, to the new one (iroh follows network changes by
+/// itself).
+pub fn rebind(endpoint: &noq::Endpoint) {
+	let local = endpoint
+		.local_addr()
+		.map_or_else(|_| SocketAddr::from(([0u8; 4], 0)), |a| SocketAddr::new(a.ip(), 0));
+	match std::net::UdpSocket::bind(local).and_then(|socket| endpoint.rebind(socket)) {
+		Ok(()) => tracing::debug!("remote client moved to a fresh socket"),
+		Err(error) => tracing::debug!(error = %error, "cannot move remote client to a fresh socket"),
+	}
+}
+
+/// What changed about a connection's liveness ([`Watchdog::heard`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Liveness {
+	/// Unheard for the quiet window: the path may be gone. The connection
+	/// carries on (requests queue in it) until it is heard again or its
+	/// idle timeout ends it.
+	Stalled,
+	/// Heard again after a stall: the same connection, nothing lost.
+	Resumed,
+}
+
+/// Watches a connection's received-datagram count for silence.
+///
+/// For whatever keeps a connection up (the embedding application's link,
+/// the node runtime's maintained connections), reading
+/// [`Conn::received`](crate::Conn::received): unheard for the quiet window
+/// its caller gives (usually [`stall_after`] the round trip), the
+/// connection has stalled; heard after that, it has resumed. The caller
+/// looks every so often (a quarter second, say) and acts on what changed
+/// ([`Liveness`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Watchdog {
+	/// Datagrams received so far.
+	count:   u64,
+	/// When that count last moved, or the watch started over.
+	since:   Instant,
+	/// Whether the connection stalled and has not been heard since.
+	stalled: bool,
+}
+
+impl Watchdog {
+	/// A watch from `now`, the connection having received `received`
+	/// datagrams.
+	pub const fn new(received: u64, now: Instant) -> Self {
+		Self { count: received, since: now, stalled: false }
+	}
+
+	/// Whether the connection was heard since the watch last looked: it
+	/// has now received `received` datagrams, a count that moved. Looks
+	/// without noting anything, for a caller that acts on a silence before
+	/// [`Self::heard`] would note it as a stall.
+	pub const fn moved(&self, received: u64) -> bool {
+		received != self.count
+	}
+
+	/// Notes that the connection has received `received` datagrams by
+	/// `now`: [`Liveness::Resumed`] when it was heard after it stalled,
+	/// [`Liveness::Stalled`] once it went unheard for `quiet` (said once: it
+	/// stays stalled until it is heard).
+	pub fn heard(&mut self, received: u64, now: Instant, quiet: Duration) -> Option<Liveness> {
+		if received != self.count {
+			self.count = received;
+			self.since = now;
+			return std::mem::take(&mut self.stalled).then_some(Liveness::Resumed);
+		}
+		if !self.stalled && self.silent(now) >= quiet {
+			self.stalled = true;
+			return Some(Liveness::Stalled);
+		}
+		None
+	}
+
+	/// How long the connection has gone unheard by `now`.
+	pub fn silent(&self, now: Instant) -> Duration {
+		now.saturating_duration_since(self.since)
+	}
+
+	/// Starts the silence over at `now` from `received` datagrams: after
+	/// the device slept, its clocks stopped, so the silence counted so far
+	/// says nothing of the path. A stall stays until the connection is
+	/// heard.
+	pub const fn reset(&mut self, received: u64, now: Instant) {
+		self.count = received;
+		self.since = now;
+	}
+
+	/// Whether the connection stalled and has not been heard since.
+	pub const fn is_stalled(&self) -> bool {
+		self.stalled
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A watch notes a stall once, at exactly the quiet window and not a
+	/// millisecond before, and the first datagram after it ends the stall;
+	/// datagrams while it is live change nothing.
+	#[test]
+	fn a_watch_stalls_at_the_quiet_window_once_and_resumes_when_heard() {
+		let start = Instant::now();
+		let at = |ms: u64| start + Duration::from_millis(ms);
+		let mut watch = Watchdog::new(5, start);
+		assert_eq!(watch.heard(5, at(2_999), STALL), None);
+		assert_eq!(watch.silent(at(2_999)), Duration::from_millis(2_999));
+		assert_eq!(watch.heard(5, at(3_000), STALL), Some(Liveness::Stalled));
+		assert!(watch.is_stalled());
+		assert_eq!(watch.heard(5, at(9_000), STALL), None, "a stall is said once");
+		assert!(!watch.moved(5));
+		assert!(watch.moved(6));
+		assert_eq!(watch.heard(6, at(9_250), STALL), Some(Liveness::Resumed));
+		assert!(!watch.is_stalled());
+		assert_eq!(watch.silent(at(9_250)), Duration::ZERO);
+		assert_eq!(watch.heard(7, at(9_500), STALL), None, "heard while live");
+		// The silence counts from the last datagram.
+		assert_eq!(watch.heard(7, at(12_499), STALL), None);
+		assert_eq!(watch.heard(7, at(12_500), STALL), Some(Liveness::Stalled));
+	}
+
+	/// Starting over restarts the silence from the count given, keeping a
+	/// stall until the connection is heard; a shorter quiet window (a
+	/// device that just woke) stalls sooner.
+	#[test]
+	fn a_watch_started_over_counts_silence_afresh_and_keeps_its_stall() {
+		let start = Instant::now();
+		let at = |ms: u64| start + Duration::from_millis(ms);
+		let mut watch = Watchdog::new(0, start);
+		watch.reset(4, at(10_000));
+		assert_eq!(watch.silent(at(10_000)), Duration::ZERO);
+		assert!(!watch.moved(4), "the count given is the one heard");
+		let wake = Duration::from_millis(1_500);
+		assert_eq!(watch.heard(4, at(11_499), wake), None);
+		assert_eq!(watch.heard(4, at(11_500), wake), Some(Liveness::Stalled));
+		watch.reset(4, at(20_000));
+		assert!(watch.is_stalled(), "starting over keeps the stall");
+		assert_eq!(watch.heard(4, at(30_000), STALL), None, "and says it once");
+		assert_eq!(watch.heard(5, at(30_250), STALL), Some(Liveness::Resumed));
+	}
+
+	/// No wait before the first attempt, 200 to 250 ms before the second,
+	/// doubling to at most 2 s, each at most a fifth short of its base.
+	#[test]
+	fn reconnects_back_off_from_nothing_to_two_seconds_less_a_fifth_at_most() {
+		assert_eq!(backoff(0), Duration::ZERO);
+		assert_eq!(backoff(1), Duration::ZERO);
+		for _ in 0..64 {
+			let second = backoff(2);
+			assert!(
+				(Duration::from_millis(200)..=Duration::from_millis(250)).contains(&second),
+				"{second:?}"
+			);
+			for (attempt, base) in [(3, 500), (4, 1_000), (5, 2_000), (6, 2_000), (40, 2_000)] {
+				let wait = backoff(attempt);
+				let base = Duration::from_millis(base);
+				assert!(
+					(base.saturating_sub(base / 5)..=base).contains(&wait),
+					"attempt {attempt}: {wait:?}"
+				);
+			}
+			assert!(backoff(u32::MAX) <= Duration::from_secs(2));
+		}
+	}
+
+	/// A connection counts as stalled after 3 s, or four round trips on a
+	/// path slower than 750 ms.
+	#[test]
+	fn a_stall_takes_three_seconds_or_four_slow_round_trips() {
+		assert_eq!(stall_after(None), STALL);
+		assert_eq!(stall_after(Some(Duration::from_millis(20))), STALL);
+		assert_eq!(stall_after(Some(Duration::from_millis(750))), STALL);
+		assert_eq!(stall_after(Some(Duration::from_secs(1))), Duration::from_secs(4));
+		assert_eq!(stall_after(Some(Duration::MAX)), Duration::MAX);
+	}
+}

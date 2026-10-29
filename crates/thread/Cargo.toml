@@ -18,5 +18,12 @@ tokio.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libc.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
+# `bounded`'s tests: whether a killed child is gone.
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+
 [lints]
 workspace = true

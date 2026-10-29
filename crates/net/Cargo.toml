@@ -1,0 +1,86 @@
+[package]
+name = "stencil-net"
+description = "The mesh transport: Ed25519 node identities that are also iroh endpoint ids, ways to a node (direct UDP, Tailscale, Cloudflare Mesh, iroh), the peer book and admission seams a node runtime dials and accepts through, and Tailscale's whois and peers."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[dependencies]
+flume.workspace = true
+getrandom.workspace = true
+iroh.workspace = true
+n0-error.workspace = true
+noq.workspace = true
+parking_lot.workspace = true
+postcard = { workspace = true, optional = true }
+rcgen = { workspace = true, optional = true }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2 = { workspace = true, optional = true }
+stencil-encoding.workspace = true
+stencil-sys.workspace = true
+stencil-sshkey.workspace = true
+stencil-thread.workspace = true
+strum.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml = { workspace = true, optional = true }
+tracing.workspace = true
+url.workspace = true
+
+# `policy::Privilege::of(uid)`.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, optional = true }
+
+# Tailscale's CLI started without a console window; directory handles for pin checks.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+p256.workspace = true
+postcard.workspace = true
+tempfile.workspace = true
+# The tests', benches' and netbench's multi-threaded runtimes
+# (`#[tokio::test(flavor = "multi_thread")]`, `Builder::new_multi_thread`).
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+# The relay-path throughput test's relay on loopback; the idle mesh's
+# process CPU time (`getrusage`).
+[target.'cfg(unix)'.dev-dependencies]
+iroh-relay.workspace = true
+libc.workspace = true
+
+[[test]]
+name = "node"
+required-features = ["testing"]
+
+[[test]]
+name = "perf"
+required-features = ["testing"]
+
+[[bench]]
+name = "net"
+harness = false
+required-features = ["testing"]
+
+[[example]]
+name = "netbench"
+required-features = ["testing"]
+
+[features]
+# The serving side: host certificates and key files, `access.toml`
+# policies, iroh servers that publish. Off for client-only builds (iOS,
+# Android). Dependencies only it uses are optional and listed here.
+server = ["dep:libc", "dep:postcard", "dep:rcgen", "dep:socket2", "dep:toml"]
+# Static implementations of the seams (`testing::{StaticBook, AllowAll,
+# AllowSet}`) and a loopback mesh of nodes (`testing::mesh`, hence the
+# runtime of `server`) for consumers' tests and a dev mesh without a
+# membership store.
+testing = ["server"]
+
+[lints]
+workspace = true

@@ -17,6 +17,8 @@
 //!   and exit, a server's connections, timers).
 //! - [`mod@process`]: shared async child reaping, queued stdin and byte-line
 //!   readers.
+//! - [`bounded`]: a helper program's output, waited for synchronously with a
+//!   deadline and a size cap (late or flooding programs are killed and reaped).
 //!
 //! Whatever runs there hands results to the thread that owns the state (a
 //! window's UI thread) through a channel and a [`Wake`].
@@ -42,6 +44,8 @@ use std::{
 	thread::{self, JoinHandle, Scope, ScopedJoinHandle},
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod bounded;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod process;
 

@@ -1,0 +1,424 @@
+//! Pinned host keys, trust on first use: a `known_hosts` file, one
+//! `host:port SHA256:…` line per authority. Every authority
+//! pinned to the same key is a way to that one host ([`KnownHosts::ways`]).
+//!
+//! A host is pinned only when the user says so ([`KnownHosts::trust`],
+//! after the embedding application reports an unknown host); a pinned host
+//! presenting another key is refused outright.
+//!
+//! A pin is only as good as the file: its directory and the file itself
+//! must be this user's and writable by nobody else, and the file must not
+//! be a symlink — otherwise it pins nothing (anyone who could write it could
+//! have planted a key). On Windows "this user's" is the owner SID (the
+//! administrators and the system, who could write anything of the user's
+//! anyway, count too); the ACL a profile directory hands down keeps others
+//! out. Changes are serialized by a lock file beside it and land
+//! atomically: a private temporary file, then a rename.
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt as _;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt as _;
+use std::{
+	fmt::Write as _,
+	fs::{File, OpenOptions},
+	io::{self, Read as _, Write as _},
+	path::{Path, PathBuf},
+};
+
+use stencil_sys::fs::{open_no_follow, private_dirs, private_files};
+
+/// Why the open `file` cannot be trusted as this user's own, if it cannot:
+/// another user owns it, or (Unix) others may write it.
+///
+/// # Errors
+/// When its owner cannot be read.
+#[cfg(unix)]
+fn untrusted(file: &File) -> io::Result<Option<String>> {
+	let meta = file.metadata()?;
+	let me = stencil_sys::user::uid();
+	if meta.uid() != me {
+		return Ok(Some(format!("owned by uid {}", meta.uid())));
+	}
+	// A group whose one member is this user (`umask 002`) counts as nobody.
+	#[cfg(not(any(target_os = "ios", target_os = "android")))]
+	if stencil_sys::strict::foreign_writers(&meta, me).is_none() {
+		return Ok(None);
+	}
+	Ok((meta.mode() & 0o022 != 0)
+		.then(|| format!("writable by others (mode {:o})", meta.mode() & 0o7777)))
+}
+
+/// Why the open `file` cannot be trusted as this user's own, if it cannot:
+/// another user owns it.
+///
+/// # Errors
+/// When its owner cannot be read.
+#[cfg(windows)]
+fn untrusted(file: &File) -> io::Result<Option<String>> {
+	Ok((!stencil_sys::fs::owned_by_me(file)?).then(|| String::from("owned by another user")))
+}
+
+/// Checks that `dir` exists, is a directory of this user's, writable by
+/// nobody else.
+fn check_dir(dir: &Path) -> io::Result<()> {
+	let mut options = OpenOptions::new();
+	options.read(true);
+	// A directory handle needs backup semantics on Windows.
+	#[cfg(windows)]
+	options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS);
+	let handle = options.open(dir)?;
+	if !handle.metadata()?.is_dir() {
+		return Err(io::Error::other(format!("{} is not a directory", dir.display())));
+	}
+	match untrusted(&handle)? {
+		Some(why) => {
+			Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display())))
+		},
+		None => Ok(()),
+	}
+}
+
+/// What `known_hosts` says about a host presenting a fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Check {
+	/// Pinned, and this is its key.
+	Trusted,
+	/// Never seen.
+	Unknown,
+	/// Pinned to another key.
+	Mismatch {
+		/// The pinned fingerprint.
+		expected: String,
+	},
+}
+
+/// A `known_hosts` file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownHosts {
+	/// Where it lives.
+	path: PathBuf,
+}
+
+impl KnownHosts {
+	/// The file at `path` (it need not exist yet).
+	pub fn at(path: impl Into<PathBuf>) -> Self {
+		Self { path: path.into() }
+	}
+
+	/// Its path.
+	pub fn path(&self) -> &Path {
+		&self.path
+	}
+
+	/// The file's text if it is safe to trust: `Ok("")` when it does not
+	/// exist.
+	///
+	/// # Errors
+	/// When it or its directory is someone else's, writable by others, a
+	/// symlink or not a regular file, or cannot be read.
+	fn read(&self) -> io::Result<String> {
+		let dir = self
+			.path
+			.parent()
+			.filter(|d| !d.is_empty())
+			.unwrap_or_else(|| Path::new("."));
+		let file = match open_no_follow(&self.path, OpenOptions::new().read(true)) {
+			Ok(file) => file,
+			Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(String::new()),
+			Err(error) => return Err(error),
+		};
+		check_dir(dir)?;
+		let meta = file.metadata()?;
+		if !meta.is_file() {
+			return Err(io::Error::other(format!("{} is not a regular file", self.path.display())));
+		}
+		if let Some(why) = untrusted(&file)? {
+			return Err(io::Error::new(
+				io::ErrorKind::PermissionDenied,
+				format!("{}: {why}", self.path.display()),
+			));
+		}
+		let mut text = String::new();
+		(&file).read_to_string(&mut text)?;
+		Ok(text)
+	}
+
+	/// [`read`](Self::read), logging (and pinning nothing from) a file that
+	/// cannot be trusted.
+	fn trusted_text(&self) -> String {
+		self.read().unwrap_or_else(|error| {
+			tracing::warn!(error = %error, "ignoring unreadable known hosts");
+			String::new()
+		})
+	}
+
+	/// The fingerprint pinned for `authority` (`host:port`).
+	pub fn pinned(&self, authority: &str) -> Option<String> {
+		let text = self.trusted_text();
+		text.lines().find_map(|line| {
+			let (host, fingerprint) = line.trim().split_once(char::is_whitespace)?;
+			(host == authority).then(|| fingerprint.trim().to_owned())
+		})
+	}
+
+	/// Whether `authority` presenting `fingerprint` is trusted.
+	pub fn check(&self, authority: &str, fingerprint: &str) -> Check {
+		match self.pinned(authority) {
+			None => Check::Unknown,
+			Some(pinned) if pinned == fingerprint => Check::Trusted,
+			Some(expected) => Check::Mismatch { expected },
+		}
+	}
+
+	/// Every pin as `(authority, fingerprint)`, in file order (Preferences ›
+	/// Hosts lists them); none when the file is missing.
+	pub fn entries(&self) -> Vec<(String, String)> {
+		let text = self.trusted_text();
+		text
+			.lines()
+			.filter_map(|line| {
+				let (host, fingerprint) = line.trim().split_once(char::is_whitespace)?;
+				Some((host.to_owned(), fingerprint.trim().to_owned()))
+			})
+			.collect()
+	}
+
+	/// Every authority pinned to `fingerprint`, in file order: the ways to
+	/// the host whose key it is (none from a file that pins nothing).
+	pub fn ways(&self, fingerprint: &str) -> Vec<String> {
+		self
+			.entries()
+			.into_iter()
+			.filter(|(_, pinned)| pinned == fingerprint)
+			.map(|(authority, _)| authority)
+			.collect()
+	}
+
+	/// Pins `fingerprint` for `authority`, replacing an earlier pin.
+	///
+	/// # Errors
+	/// When the fingerprint is not `SHA256:…` or the file cannot be written.
+	pub fn trust(&self, authority: &str, fingerprint: &str) -> io::Result<()> {
+		if !fingerprint.starts_with("SHA256:") || fingerprint.contains(char::is_whitespace) {
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				format!("{fingerprint:?} is not a SHA256: fingerprint"),
+			));
+		}
+		self.rewrite(authority, Some(fingerprint)).map(|_| ())
+	}
+
+	/// Un-pins `authority`: its next connection asks to verify its key
+	/// again. Returns whether it was pinned.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn forget(&self, authority: &str) -> io::Result<bool> {
+		self.rewrite(authority, None)
+	}
+
+	/// Rewrites the file atomically without `authority`'s line, then with
+	/// `authority fingerprint` appended when given; returns whether a line
+	/// for `authority` was there. Holds the lock throughout, so concurrent
+	/// changes (other windows, other processes) each see the last one's
+	/// result.
+	///
+	/// # Errors
+	/// When the directory is unsafe ([`check_dir`]), or the file cannot be
+	/// written. An existing file that cannot be trusted is replaced (its
+	/// pins were never honored).
+	fn rewrite(&self, authority: &str, fingerprint: Option<&str>) -> io::Result<bool> {
+		let _span = tracing::debug_span!("known_hosts_save", path = %self.path.display()).entered();
+		let dir = self
+			.path
+			.parent()
+			.filter(|d| !d.is_empty())
+			.unwrap_or_else(|| Path::new("."));
+		private_dirs().recursive(true).create(dir)?;
+		check_dir(dir)?;
+		let name = self
+			.path
+			.file_name()
+			.ok_or_else(|| io::Error::other("known hosts path has no file name"))?
+			.to_string_lossy();
+		let lock = open_no_follow(
+			&dir.join(format!(".{name}.lock")),
+			private_files()
+				.read(true)
+				.write(true)
+				.create(true)
+				.truncate(false),
+		)?;
+		lock.lock()?;
+		let old = self.trusted_text();
+		let is_it = |line: &str| line.split_whitespace().next() == Some(authority);
+		let had = old.lines().any(is_it);
+		let mut text: String = old
+			.lines()
+			.filter(|line| !is_it(line))
+			.flat_map(|line| [line, "\n"])
+			.collect();
+		if let Some(fingerprint) = fingerprint {
+			let _ = writeln!(text, "{authority} {fingerprint}");
+		}
+		let mut nonce = [0; 8];
+		getrandom::fill(&mut nonce).map_err(io::Error::other)?;
+		let tmp = dir.join(format!(".{name}.{:016x}.tmp", u64::from_ne_bytes(nonce)));
+		let written = (|| {
+			let mut file = open_no_follow(&tmp, private_files().write(true).create_new(true))?;
+			file.write_all(text.as_bytes())?;
+			file.sync_all()?;
+			std::fs::rename(&tmp, &self.path)
+		})();
+		if written.is_err() {
+			let _ = std::fs::remove_file(&tmp);
+		}
+		drop(lock);
+		written.map(|()| had)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn first_use_pins_and_a_changed_key_mismatches() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("sub/known_hosts"));
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown);
+		known.trust("a:1", "SHA256:x").expect("pin");
+		known.trust("b:1", "SHA256:y").expect("pin");
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Trusted);
+		assert_eq!(known.check("a:2", "SHA256:x"), Check::Unknown, "ports are separate hosts");
+		assert_eq!(known.check("a:1", "SHA256:z"), Check::Mismatch {
+			expected: String::from("SHA256:x"),
+		});
+		// Re-pinning replaces the old line and leaves the others.
+		known.trust("a:1", "SHA256:z").expect("re-pin");
+		assert_eq!(known.check("a:1", "SHA256:z"), Check::Trusted);
+		assert_eq!(known.check("b:1", "SHA256:y"), Check::Trusted);
+		let text = std::fs::read_to_string(known.path()).expect("read");
+		assert_eq!(text.lines().count(), 2);
+		assert!(known.trust("c:1", "MD5:x").is_err());
+		assert!(known.trust("c:1", "SHA256:x y").is_err());
+	}
+
+	#[test]
+	fn forgetting_unpins_one_host_and_keeps_the_rest() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("known_hosts"));
+		assert!(known.entries().is_empty(), "a missing file pins nothing");
+		known.trust("a:1", "SHA256:x").expect("pin");
+		known.trust("b:1", "SHA256:y").expect("pin");
+		assert!(known.forget("a:1").expect("forget"));
+		assert!(!known.forget("a:1").expect("forget again"), "already gone");
+		assert_eq!(known.entries(), [(String::from("b:1"), String::from("SHA256:y"))]);
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown);
+	}
+
+	#[test]
+	fn the_ways_to_a_key_are_the_authorities_pinned_to_it() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("known_hosts"));
+		assert!(known.ways("SHA256:x").is_empty(), "a missing file pins nothing");
+		known.trust("a:1", "SHA256:x").expect("pin");
+		known.trust("b:1", "SHA256:y").expect("pin");
+		known.trust("c:1", "SHA256:x").expect("pin");
+		assert_eq!(known.ways("SHA256:x"), ["a:1", "c:1"], "in file order");
+		assert_eq!(known.ways("SHA256:y"), ["b:1"]);
+		assert!(known.ways("SHA256:z").is_empty());
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt as _;
+			let writable = std::fs::Permissions::from_mode(0o666);
+			std::fs::set_permissions(known.path(), writable).expect("chmod");
+			assert!(known.ways("SHA256:x").is_empty(), "a file others can write pins nothing");
+		}
+	}
+
+	#[test]
+	#[cfg(unix)]
+	fn pins_others_could_have_written_pin_nothing() {
+		use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+		let chmod = |p: &Path, mode: u32| {
+			std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).expect("chmod");
+		};
+		let dir = tempfile::tempdir().expect("tmp");
+		let store = dir.path().join("tern");
+		let known = KnownHosts::at(store.join("known_hosts"));
+		known.trust("a:1", "SHA256:x").expect("pin");
+		let mode = |p: &Path| std::fs::metadata(p).expect("stat").mode() & 0o777;
+		assert_eq!(mode(&store), 0o700, "a new directory is private");
+		assert_eq!(mode(known.path()), 0o600, "the file is private whatever the umask");
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Trusted);
+		chmod(known.path(), 0o666);
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a world-writable file");
+		chmod(known.path(), 0o620);
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a group-writable file");
+		chmod(known.path(), 0o600);
+		chmod(&store, 0o777);
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Unknown, "a directory others can write");
+		assert!(known.trust("b:1", "SHA256:y").is_err(), "nor is anything written there");
+		chmod(&store, 0o700);
+		assert_eq!(known.check("a:1", "SHA256:x"), Check::Trusted);
+		// A symlink to a planted file pins nothing, and trusting replaces
+		// the link with a real file rather than writing through it.
+		let planted = dir.path().join("planted");
+		std::fs::write(&planted, "a:1 SHA256:evil\n").expect("write");
+		chmod(&planted, 0o600);
+		std::fs::remove_file(known.path()).expect("rm");
+		std::os::unix::fs::symlink(&planted, known.path()).expect("symlink");
+		assert_eq!(known.check("a:1", "SHA256:evil"), Check::Unknown);
+		known.trust("c:1", "SHA256:z").expect("pin");
+		assert_eq!(
+			std::fs::read_to_string(&planted).expect("read"),
+			"a:1 SHA256:evil\n",
+			"the target is untouched"
+		);
+		assert_eq!(known.entries(), [(String::from("c:1"), String::from("SHA256:z"))]);
+	}
+
+	#[test]
+	fn concurrent_changes_all_land() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let known = KnownHosts::at(dir.path().join("known_hosts"));
+		known.trust("keep:1", "SHA256:keep").expect("pin");
+		known.trust("gone:1", "SHA256:gone").expect("pin");
+		let barrier = std::sync::Barrier::new(9);
+		std::thread::scope(|scope| {
+			for i in 0..8 {
+				let (known, barrier) = (&known, &barrier);
+				stencil_thread::Builder::new(format!("known-trust-{i}"), stencil_thread::Qos::User)
+					.spawn_scoped(scope, move || {
+						barrier.wait();
+						known
+							.trust(&format!("h{i}:1"), &format!("SHA256:{i}"))
+							.expect("pin");
+					})
+					.expect("spawn");
+			}
+			let (known, barrier) = (&known, &barrier);
+			stencil_thread::Builder::new("known-forget", stencil_thread::Qos::User)
+				.spawn_scoped(scope, move || {
+					barrier.wait();
+					assert!(known.forget("gone:1").expect("forget"));
+				})
+				.expect("spawn");
+		});
+		let entries = known.entries();
+		assert_eq!(entries.len(), 9, "{entries:?}");
+		assert_eq!(known.check("keep:1", "SHA256:keep"), Check::Trusted, "unrelated pins survive");
+		assert_eq!(known.check("gone:1", "SHA256:gone"), Check::Unknown);
+		for i in 0..8 {
+			assert_eq!(known.check(&format!("h{i}:1"), &format!("SHA256:{i}")), Check::Trusted);
+		}
+		let leftovers = std::fs::read_dir(dir.path())
+			.expect("ls")
+			.filter_map(Result::ok)
+			.filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+			.count();
+		assert_eq!(leftovers, 0, "no temporary files are left");
+	}
+}

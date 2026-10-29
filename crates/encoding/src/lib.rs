@@ -4,8 +4,11 @@
 //!
 //! - [`base64`]: SIMD engines per configuration, [`base64::decode_lenient`] and
 //!   [`base64::decode_forgiving`].
+//! - [`base32`]: RFC 4648 lowercase without padding, and a strict fixed-size
+//!   decoder (keys in links and QR codes).
 //! - [`hex`]: SIMD encoders and strict decoders, appending and fixed-size
 //!   variants.
 
+pub mod base32;
 pub mod base64;
 pub mod hex;
