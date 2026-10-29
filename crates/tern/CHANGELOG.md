@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.8
+
 ### Added
 
 - **Chrome and V8 CPU profiles**: open a `.cpuprofile` file locally or on a remote host to explore its call stacks in the profiler's flame graph
