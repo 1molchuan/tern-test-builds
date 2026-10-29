@@ -71,6 +71,11 @@ required-features = ["testing"]
 name = "netbench"
 required-features = ["testing"]
 
+# The field matrix and the soak (`TESTING.md`, `field/run.sh`).
+[[example]]
+name = "netfield"
+required-features = ["testing"]
+
 [features]
 # The serving side: host certificates and key files, `access.toml`
 # policies, iroh servers that publish. Off for client-only builds (iOS,
