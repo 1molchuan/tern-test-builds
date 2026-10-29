@@ -36,6 +36,7 @@ use stencil_files::proto as fs;
 #[cfg(target_os = "macos")]
 use stencil_platform::AgentError;
 use stencil_screen::{Mirror, proto as screen};
+#[cfg(target_os = "macos")]
 use stencil_sys::user::Env;
 use stencil_term::{
 	CaptureFormat, Config, Inbox, Link, Mods, MouseAction, MouseButton, PromptConfig, RelayedBlob,
