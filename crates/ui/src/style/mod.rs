@@ -2467,10 +2467,14 @@ fn finalize(
 			doc.changed(node);
 		} else if matches!(invalidation, Invalidation::Layout | Invalidation::Composite) {
 			doc.moved(node);
-		} else if !vars.is_empty() || !prune.as_ref().is_some_and(registered_paint_only) {
+		} else if !vars.is_empty()
+			|| !prune.as_ref().is_some_and(registered_paint_only)
+			|| crate::paint::filters::reorders(&doc.nodes[node], &computed)
+		{
 			// Registered paint-only longhands do not alter shaped text,
 			// resolved text paint, layout or accessibility. Preserve the
-			// inline bake cache.
+			// inline bake cache unless one changes what the paint order
+			// reads, which it rebuilds only at a new generation.
 			doc.bump();
 		}
 	}

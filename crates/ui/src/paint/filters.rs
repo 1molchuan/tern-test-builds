@@ -15,9 +15,10 @@ use super::{
 	convert,
 	emit::Emitter,
 	functions::{self, FilterCx},
+	look::Look,
 };
 use crate::{
-	ComputedStyle, Document, NodeId,
+	ComputedStyle, Document, Node, NodeId,
 	css::{self, FilterFnId, Property},
 	gfx,
 };
@@ -141,6 +142,15 @@ pub fn local_space(style: &ComputedStyle) -> bool {
 					_ => false,
 				})
 			})
+}
+
+/// Whether restyling `n` to `new` changes what the paint order reads of it
+/// ([`Look::order`]). Registered hooks (a filter's activity, the layer
+/// shape) may read registered paint-only longhands, so animating
+/// `-stencil-time` can turn a spatial filter on and the element's layer
+/// into local space.
+pub(crate) fn reorders(n: &Node, new: &ComputedStyle) -> bool {
+	Look::of_node(n).order() != Look::of(new).order()
 }
 
 /// Whether a filter of `style` can put its output anywhere relative to the
