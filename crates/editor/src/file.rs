@@ -36,8 +36,8 @@ mod fit;
 use std::{path::Path, sync::Arc};
 
 use stencil_code::{
-	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget,
-	WrapMode, git,
+	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget, WrapMode,
+	git,
 };
 use stencil_icons::Icon;
 use stencil_kit::{Kbds, Segmented, SegmentedHandle, caret::CursorStyle};
@@ -2523,8 +2523,7 @@ impl FileView {
 		if let Some(spec) = self.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
 				rows.push(
-					MenuEntry::new(mode_label(mode), FileAction::Show(mode))
-						.radio(mode == spec.mode),
+					MenuEntry::new(mode_label(mode), FileAction::Show(mode)).radio(mode == spec.mode),
 				);
 			}
 			rows.push(MenuEntry::separator());
@@ -2685,9 +2684,7 @@ pub fn convert_eol<A: EditorHost>(app: &mut A, id: u64, eol: stencil_textbuf::en
 /// toggles.
 fn encoding_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	let rect = app.ui().rect(ev.current);
-	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding {
-		invoker: Some(ev.current),
-	});
+	app.menu(id, rect.x, rect.y + rect.h + 4.0, MenuContext::Encoding { invoker: Some(ev.current) });
 }
 
 #[cfg(test)]

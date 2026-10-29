@@ -12,5 +12,8 @@ stencil-platform.workspace = true
 stencil-ui.workspace = true
 stencil-window.workspace = true
 
+[dev-dependencies]
+stencil-theme-geist.workspace = true
+
 [lints]
 workspace = true

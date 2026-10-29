@@ -103,11 +103,13 @@ pub fn extend(svg_dirs: &[&Path], enum_name: &str) {
 	s.push_str("\t\t}\n\t}\n}\n\n");
 	let _ = writeln!(
 		s,
-		"impl Default for {enum_name} {{\n\t/// `stencil_icons::Icon::default()`.\n\tfn default() -> Self {{\n\t\tSelf::from(::stencil_icons::Icon::default())\n\t}}\n}}\n"
+		"impl Default for {enum_name} {{\n\t/// `stencil_icons::Icon::default()`.\n\tfn default() \
+		 -> Self {{\n\t\tSelf::from(::stencil_icons::Icon::default())\n\t}}\n}}\n"
 	);
 	let _ = writeln!(
 		s,
-		"impl From<::stencil_icons::Icon> for {enum_name} {{\n\tfn from(icon: ::stencil_icons::Icon) -> Self {{\n\t\tmatch icon {{"
+		"impl From<::stencil_icons::Icon> for {enum_name} {{\n\tfn from(icon: \
+		 ::stencil_icons::Icon) -> Self {{\n\t\tmatch icon {{"
 	);
 	for b in &base {
 		let _ = writeln!(s, "\t\t\t::stencil_icons::Icon::{v} => Self::{v},", v = b.variant);
@@ -136,7 +138,11 @@ fn header(enum_name: &str, own: &[Entry], base: &[Entry], default: Option<&str>)
 	let _ = writeln!(s, "#[derive({derives})]\npub enum {enum_name} {{");
 	for (e, mine) in &all {
 		if *mine {
-			let file = e.path.file_name().and_then(|f| f.to_str()).unwrap_or_default();
+			let file = e
+				.path
+				.file_name()
+				.and_then(|f| f.to_str())
+				.unwrap_or_default();
 			let _ = writeln!(s, "\t/// `{}` (`{file}`).", e.name);
 		} else {
 			let _ = writeln!(s, "\t/// `{}` (stencil-icons).", e.name);
@@ -146,7 +152,10 @@ fn header(enum_name: &str, own: &[Entry], base: &[Entry], default: Option<&str>)
 		}
 		let _ = writeln!(s, "\t{},", e.variant);
 	}
-	let _ = writeln!(s, "}}\n\nimpl {enum_name} {{\n\t/// Every icon, in name order.\n\tpub const ALL: &[Self] = &[");
+	let _ = writeln!(
+		s,
+		"}}\n\nimpl {enum_name} {{\n\t/// Every icon, in name order.\n\tpub const ALL: &[Self] = &["
+	);
 	for (e, _) in &all {
 		let _ = writeln!(s, "\t\tSelf::{},", e.variant);
 	}
@@ -156,11 +165,16 @@ fn header(enum_name: &str, own: &[Entry], base: &[Entry], default: Option<&str>)
 		("The standalone SVG document.", "source", "&'static str"),
 		("The `viewBox` width and height.", "size", "[f32; 2]"),
 		("How it paints (`stencil_icons::IconStyle`).", "style", "::stencil_icons::IconStyle"),
-		("The icon as a `stencil_icons::AnyIcon`, for widgets taking any set.", "any", "::stencil_icons::AnyIcon"),
+		(
+			"The icon as a `stencil_icons::AnyIcon`, for widgets taking any set.",
+			"any",
+			"::stencil_icons::AnyIcon",
+		),
 	] {
 		let _ = writeln!(
 			s,
-			"\t/// {doc}\n\tpub fn {name}(self) -> {ty} {{\n\t\t::stencil_icons::IconSet::{name}(self)\n\t}}\n"
+			"\t/// {doc}\n\tpub fn {name}(self) -> {ty} \
+			 {{\n\t\t::stencil_icons::IconSet::{name}(self)\n\t}}\n"
 		);
 	}
 	s.push_str("}\n\n");
@@ -173,7 +187,8 @@ fn header(enum_name: &str, own: &[Entry], base: &[Entry], default: Option<&str>)
 fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 	let _ = writeln!(
 		s,
-		"/// The data of `{enum_name}`'s own icons, in name order.\nstatic {}: [::stencil_icons::IconData; {}] = [",
+		"/// The data of `{enum_name}`'s own icons, in name order.\nstatic {}: \
+		 [::stencil_icons::IconData; {}] = [",
 		data_name(enum_name),
 		own.len()
 	);
@@ -181,7 +196,9 @@ fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 		let Read { size: [w, h], style } = read(&e.path);
 		let _ = writeln!(
 			s,
-			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: include_str!({:?}),\n\t\tsize:   [{w:?}, {h:?}],\n\t\tstyle:  ::stencil_icons::IconStyle::{style},\n\t}},",
+			"\t::stencil_icons::IconData {{\n\t\tname:   {:?},\n\t\tsource: \
+			 include_str!({:?}),\n\t\tsize:   [{w:?}, {h:?}],\n\t\tstyle:  \
+			 ::stencil_icons::IconStyle::{style},\n\t}},",
 			e.name,
 			e.path.display().to_string()
 		);
@@ -189,7 +206,8 @@ fn data(s: &mut String, enum_name: &str, own: &[Entry]) {
 	s.push_str("];\n\n");
 	let _ = writeln!(
 		s,
-		"impl ::stencil_icons::IconSet for {enum_name} {{\n\tfn data(self) -> &'static ::stencil_icons::IconData {{"
+		"impl ::stencil_icons::IconSet for {enum_name} {{\n\tfn data(self) -> &'static \
+		 ::stencil_icons::IconData {{"
 	);
 }
 
@@ -200,7 +218,8 @@ fn data_name(enum_name: &str) -> String {
 
 /// Writes the generated source.
 fn write(enum_name: &str, source: &str) {
-	let out = Path::new(&env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(format!("{enum_name}.rs"));
+	let out =
+		Path::new(&env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join(format!("{enum_name}.rs"));
 	fs::write(&out, source).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
 }
 

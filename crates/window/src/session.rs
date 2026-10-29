@@ -2748,7 +2748,10 @@ mod tests {
 			session.control("resize left").0,
 			Err("resize: expected W H (positive)".to_owned())
 		);
-		let tern = crate::commands::CommandSet::new("tern", &[Form::text("resize", "<dir>", "")]);
+		let tern = crate::commands::CommandSet::new(
+			"tern",
+			Vec::leak(vec![Form::text("resize", "<dir>", "")]),
+		);
 		let collision = Commands::new(std::iter::empty(), tern).expect_err("`resize` is taken");
 		assert_eq!((collision.first, collision.second), ("control", "tern"));
 	}
@@ -2767,7 +2770,7 @@ mod tests {
 				.app
 				.doc()
 				.node(fade)
-				.style
+				.style()
 				.computed
 				.number(P::Opacity);
 			opacity.expect("an opacity")

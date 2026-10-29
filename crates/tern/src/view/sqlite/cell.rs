@@ -51,21 +51,23 @@ use std::{
 	sync::Arc,
 };
 
+use stencil_code::{
+	CodeMut, CodeView, Diagnostic, DocMut, Document, FileMeta, Layout, MenuContext,
+};
 use stencil_db::sqlite::{
 	ObjectId, Value,
 	data::{self, Kind, json, xml},
 	ops::{Op, Reply, Ticket},
 };
-use stencil_code::{CodeMut, CodeView, Diagnostic, DocMut, Document, FileMeta, Layout, MenuContext};
 use stencil_editor::{EditorHost, ImageMut, ImageView, Zoom};
 use stencil_kit::{Kbds, MenuItem, Select, SelectHandle, SelectOption, ToastLevel};
+use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_textbuf::{Rope, Transaction};
 use stencil_ui::{Component, Event, Key, NodeId, Ui, css::Length, ui};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_system::{DialogResult, FileFilter, MessageBox, MessageKind, OpenDialog, SaveDialog};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::hex::HexEditor;
 use super::{AreaAsk, SqliteView};

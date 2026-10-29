@@ -566,8 +566,16 @@ fn parse(input: &mut Parser<'_>) -> PResult<Value> {
 		let seed = grammar::unsigned(i)?;
 		i.expect_comma()?;
 		let count = grammar::unsigned(i)?;
-		let lifetime = if grammar::comma(i) { grammar::time(i, true)? } else { 1.0 };
-		let gravity = if grammar::comma(i) { css_grammar::number(i)? } else { 120.0 };
+		let lifetime = if grammar::comma(i) {
+			grammar::time(i, true)?
+		} else {
+			1.0
+		};
+		let gravity = if grammar::comma(i) {
+			css_grammar::number(i)?
+		} else {
+			120.0
+		};
 		Ok(Particles { kind, seed, count, lifetime, gravity })
 	})?;
 	Ok(Value::Native(NativeValue::new(particles)))
@@ -734,7 +742,12 @@ struct Extension {
 }
 
 impl ElementExtension for Extension {
-	fn style_changed(&mut self, _doc: &mut Document, node: NodeId, style: &ComputedStyle) -> Interest {
+	fn style_changed(
+		&mut self,
+		_doc: &mut Document,
+		node: NodeId,
+		style: &ComputedStyle,
+	) -> Interest {
 		if of(style).is_some() {
 			Interest::Track
 		} else {
@@ -763,7 +776,8 @@ impl ElementExtension for Extension {
 		style: &ComputedStyle,
 		content: gfx::Rect,
 	) -> Option<gfx::Rect> {
-		self.runs
+		self
+			.runs
 			.borrow_mut()
 			.system(node, style)
 			.and_then(|system| system.ink_bounds(content, css_time(style), doc.reduced_motion))

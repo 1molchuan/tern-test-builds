@@ -1213,7 +1213,7 @@ impl Grid {
 		let frame = Rc::new(RefCell::new(Frame::default()));
 		ui.set_painter(r.rows, Some(painter(Rc::clone(&frame))));
 		let text = Rc::new(a11y::Text::new(Rc::clone(&frame), r.rows));
-		let content: Rc<dyn stencil_ui::a11y::AccessibleContent> = Rc::clone(&text);
+		let content: Rc<dyn stencil_ui::a11y::AccessibleContent> = text.clone();
 		ui.set_accessible_content(r.rows, Some(content));
 		let fx_shapes = Rc::new(RefCell::new(Vec::new()));
 		ui.set_painter(r.fx, Some(caret::painter(Rc::clone(&fx_shapes))));

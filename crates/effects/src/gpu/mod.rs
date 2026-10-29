@@ -11,7 +11,9 @@ mod filters;
 mod perimeter;
 
 pub use field::{ColorAnchor, ColorField, MAX_FIELD_ANCHORS, color_field};
-pub use filters::{AnalyticLens, Ripple, analytic_lens, dissolve, ripple, snapshot_warp, variable_blur};
+pub use filters::{
+	AnalyticLens, Ripple, analytic_lens, dissolve, ripple, snapshot_warp, variable_blur,
+};
 pub use perimeter::{Perimeter, perimeter};
 use stencil_ui::gfx;
 

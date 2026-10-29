@@ -66,11 +66,11 @@ use std::{
 
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, Select, SelectHandle};
 use stencil_notebook::{CellKind, store::Export};
+use stencil_system::{DialogId, DialogResult};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, Key, NodeId, PointerButton, ScrollBehavior, Ui, css::Length, ui,
 };
-use stencil_system::{DialogId, DialogResult};
 
 pub use self::io::{new_notebook, open_dialog};
 use self::{
@@ -1886,11 +1886,7 @@ pub fn code(app: &mut Tern, id: u64) -> Option<stencil_code::CodeMut<'_, Tern>> 
 		.iter_mut()
 		.find(|c| c.key == key)?;
 	let code = view.views.get_mut(&key)?.code.as_mut()?;
-	Some(stencil_code::CodeMut {
-		ui,
-		view: code,
-		doc: stencil_code::DocMut::from(&mut cell.doc),
-	})
+	Some(stencil_code::CodeMut { ui, view: code, doc: stencil_code::DocMut::from(&mut cell.doc) })
 }
 
 /// An edit in cell editor `id` (`CodeHost::edited`): the notebook turns

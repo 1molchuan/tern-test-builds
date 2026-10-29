@@ -56,8 +56,8 @@
 //! text without a font, lights past the GPU's).
 //!
 //! An activated `Anchor` opens its file through the host
-//! ([`stencil_code::CodeHost::open`], relative to the model's folder, carrying the
-//! viewpoint `file.wrl#name` names); [`ModelView::show_viewpoint`] binds
+//! ([`stencil_code::CodeHost::open`], relative to the model's folder, carrying
+//! the viewpoint `file.wrl#name` names); [`ModelView::show_viewpoint`] binds
 //! such a viewpoint in the file it opened.
 //!
 //! Keys, while the model has focus: the stage's (drag or arrows orbit,
@@ -1952,8 +1952,10 @@ fn fallbacks(candidates: &mut Vec<String>) {
 /// The popover's rows: label and value.
 fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> {
 	let s = mesh.stats;
-	let mut rows =
-		vec![("Format", format.label().to_owned()), ("Vertices", stencil_code::find::thousands(s.vertices))];
+	let mut rows = vec![
+		("Format", format.label().to_owned()),
+		("Vertices", stencil_code::find::thousands(s.vertices)),
+	];
 	if s.faces > 0 {
 		rows.push(("Faces", stencil_code::find::thousands(s.faces)));
 	}

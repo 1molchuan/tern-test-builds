@@ -25,7 +25,8 @@
 //!   selection), the press selects the word there instead of opening the
 //!   context menu; the finger's moves extend the selection by words, and its
 //!   lift offers Copy: the host's edit menu beside the selection where it has
-//!   one ([`crate::HostConfig::edit_menus`]), else the context menu at the lift.
+//!   one ([`crate::HostConfig::edit_menus`]), else the context menu at the
+//!   lift.
 //! - A second finger turns the contact into a pinch: `PointerCancel` of the
 //!   first finger's press (or the end of its pan), then `Magnify` and `Rotate`
 //!   about the two fingers' centroid — `Began` at the element under it, which
@@ -84,7 +85,8 @@ struct Contact {
 	target: NodeId,
 	/// Its events go straight to `target`, outside the press machinery.
 	raw:    bool,
-	/// A pen ([`crate::HostConfig::direct_pens`]): fingers landing beside it are raw.
+	/// A pen ([`crate::HostConfig::direct_pens`]): fingers landing beside it are
+	/// raw.
 	pen:    bool,
 }
 
@@ -323,8 +325,8 @@ fn pan_target(doc: &Document, from: NodeId, delta: [f32; 2]) -> Option<NodeId> {
 }
 
 /// Whether pointer input `p` goes through the touch rules: a finger's, or a
-/// pen's where pens touch the screen ([`crate::HostConfig::direct_pens`]) — its tip
-/// pressing (`down`) while no finger is down, else while it is a contact (a
+/// pen's where pens touch the screen ([`crate::HostConfig::direct_pens`]) — its
+/// tip pressing (`down`) while no finger is down, else while it is a contact (a
 /// hovering pen, or one that landed among fingers, is a pointer of its own).
 pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
 	match p.pointer.kind {
@@ -341,8 +343,8 @@ pub(super) fn takes(doc: &Document, p: &PointerInput, down: bool) -> bool {
 
 impl Document {
 	/// Whether `pointer` touches the screen it points at: a finger, or a pen
-	/// where pens do ([`crate::HostConfig::direct_pens`]). Its presses follow the
-	/// touch rules (a drag pans, a tap clicks, a hold opens the context
+	/// where pens do ([`crate::HostConfig::direct_pens`]). Its presses follow
+	/// the touch rules (a drag pans, a tap clicks, a hold opens the context
 	/// menu or selects text, no selection drag on touching down), so views
 	/// that pan, tap or select by themselves ask this rather than the
 	/// pointer's kind.

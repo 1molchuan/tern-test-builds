@@ -134,7 +134,7 @@ fn select_font(font: &usvg::Font, db: &mut Arc<fontdb::Database>) -> Option<font
 }
 
 /// One figure's state, shared by its painter and kept across rebuilds.
-pub(crate) struct State {
+pub struct State {
 	/// The fence text it was last built from.
 	text:    String,
 	/// What to draw (the repaired partial or the whole source) and its
@@ -373,7 +373,7 @@ pub(crate) fn hash(value: impl Hash) -> u64 {
 }
 
 /// What a fence draws as.
-pub(crate) enum Fence {
+pub enum Fence {
 	/// A figure of intrinsic size `size` (CSS px); `None` until a streamed
 	/// root tag is complete.
 	Figure {
@@ -390,7 +390,7 @@ pub(crate) enum Fence {
 /// view rooted at `root` draws, `partial` while the fence is still being
 /// written. A finished source is checked (parsed) here, once per source:
 /// one that does not parse is code.
-pub(crate) fn fence<A: 'static>(
+pub fn fence<A: 'static>(
 	ui: &Ui<A>,
 	root: NodeId,
 	at: usize,
@@ -435,7 +435,7 @@ pub(crate) fn fence<A: 'static>(
 }
 
 /// Records `fig` as the `figure` element now drawing `state`.
-pub(crate) fn bind(state: &RefCell<State>, fig: NodeId) {
+pub fn bind(state: &RefCell<State>, fig: NodeId) {
 	state.borrow_mut().fig = Some(fig);
 }
 
@@ -456,7 +456,7 @@ fn fresh() -> State {
 }
 
 /// Makes `svg` draw the figure of `state`, `size` CSS px large.
-pub(crate) fn attach<A: 'static>(
+pub fn attach<A: 'static>(
 	ui: &mut Ui<A>,
 	svg: NodeId,
 	state: Rc<RefCell<State>>,

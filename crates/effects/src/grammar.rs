@@ -88,7 +88,12 @@ pub(crate) fn numbers(input: &mut Parser<'_>) -> PResult<[f32; 2]> {
 
 /// Parses `x y width height`, the size nonnegative.
 pub(crate) fn rect(input: &mut Parser<'_>) -> PResult<[Length; 4]> {
-	Ok([length(input)?, length(input)?, positive_length(input, false)?, positive_length(input, false)?])
+	Ok([
+		length(input)?,
+		length(input)?,
+		positive_length(input, false)?,
+		positive_length(input, false)?,
+	])
 }
 
 /// Consumes `none` when it comes next.

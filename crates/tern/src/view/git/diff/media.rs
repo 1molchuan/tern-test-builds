@@ -44,6 +44,7 @@ use stencil_git::{
 	ops::Op,
 };
 use stencil_kit::MenuItem;
+use stencil_icons::IconSet;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, PointerButton, Ui, ui};
 
@@ -464,7 +465,7 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 			};
 			viewer.picture = false;
 			ui.remove_class(viewer.frame, "img");
-			let card = Content::Card { icon: Icon::Warn, title, detail: &detail };
+			let card = Content::Card { icon: Icon::Warn.any(), title, detail: &detail };
 			viewer.view.show(ui, card, &viewer.path, &media.waker);
 		}
 		if viewer.view.take_facts_changed() {

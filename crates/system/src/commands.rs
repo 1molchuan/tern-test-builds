@@ -2,35 +2,34 @@
 //! ([`COMMANDS`]): `system` reads the targeted document's [`System`]
 //! (`crate::System`) state, and the rest answer it as the system would.
 //!
-//! - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID]
-//!   cancel`, `dialog [ID] button N [checked|unchecked]`: the user answers
-//!   the oldest pending dialog headless or newest showing native dialog live
-//!   (or dialog `ID`, the id its call returned); live answers are supported
-//!   for macOS sheets and Windows COM pickers/task dialogs; fails when none
-//!   is pending or the answer does not fit it (`open` on a message box, a
-//!   button it lacks, several paths for a single pick). A `save` of
-//!   `save_file` writes the file.
+//! - `dialog [ID] open PATH...`, `dialog [ID] save PATH`, `dialog [ID] cancel`,
+//!   `dialog [ID] button N [checked|unchecked]`: the user answers the oldest
+//!   pending dialog headless or newest showing native dialog live (or dialog
+//!   `ID`, the id its call returned); live answers are supported for macOS
+//!   sheets and Windows COM pickers/task dialogs; fails when none is pending or
+//!   the answer does not fit it (`open` on a message box, a button it lacks,
+//!   several paths for a single pick). A `save` of `save_file` writes the file.
 //! - `haptic-reply [ID] submitted|unsupported`, `haptic-reply [ID] failed
-//!   "MESSAGE"`: answers the oldest pending haptic request (or `ID`).
-//!   Headless only, with no physical feedback. Submitted acknowledges a
-//!   request, not hardware delivery.
-//! - `notification-click ID [ACTION]`: the user clicks the posted
-//!   notification `ID` (or its action button); fails for unknown ones.
+//!   "MESSAGE"`: answers the oldest pending haptic request (or `ID`). Headless
+//!   only, with no physical feedback. Submitted acknowledges a request, not
+//!   hardware delivery.
+//! - `notification-click ID [ACTION]`: the user clicks the posted notification
+//!   `ID` (or its action button); fails for unknown ones.
 //! - `global-shortcut ACCEL`: the user presses a registered global shortcut
 //!   (`CmdOrCtrl+Shift+K`); fails when it is not registered.
-//! - `global-input key`, `global-input scroll DX DY`: the user types or
-//!   scrolls (points, positive `DY` toward the end) anywhere on the system;
-//!   every document with the global input monitor on gets it
+//! - `global-input key`, `global-input scroll DX DY`: the user types or scrolls
+//!   (points, positive `DY` toward the end) anywhere on the system; every
+//!   document with the global input monitor on gets it
 //!   ([`System::set_input_monitor`](crate::System::set_input_monitor)); fails
 //!   when none has it on.
 //! - `permission accessibility|input-monitoring on|off`: the user granted (or
 //!   revoked) the privacy permission: every document's
-//!   [`System::permission`](crate::System::permission) answers it from then
-//!   on. Headless only: a live window reads the system's.
+//!   [`System::permission`](crate::System::permission) answers it from then on.
+//!   Headless only: a live window reads the system's.
 //! - `open-files PATH...`, `open-url URL`, `second-instance [ARG...]`: the
-//!   system asks the app to open files or a URL, or a second launch hands
-//!   over its arguments (from this process's working directory; its
-//!   `--open-url` / `--open-file` requests arrive as their own events).
+//!   system asks the app to open files or a URL, or a second launch hands over
+//!   its arguments (from this process's working directory; its `--open-url` /
+//!   `--open-file` requests arrive as their own events).
 //! - `power suspend|resume|lock|unlock`: a power or session change.
 //! - `share-finish [SERVICE|cancel]`: the share UI
 //!   ([`System::share`](crate::System::share)) closes having shared through
@@ -39,7 +38,9 @@
 
 use std::path::PathBuf;
 
-use stencil_platform::{Accelerator, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent};
+use stencil_platform::{
+	Accelerator, GlobalInput, HapticOutcome, HostError, Permission, PowerEvent,
+};
 use stencil_window::{
 	commands::CommandSet,
 	grammar::{Form, Token},
@@ -53,8 +54,8 @@ pub const COMMANDS: CommandSet = CommandSet::new("system", &[
 		"",
 		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
 		 window state, associations, input monitor, permissions, sounds (answered by dialog, \
-		 haptic-reply, notification-click, global-shortcut, global-input, permission, \
-		 share-finish, …)",
+		 haptic-reply, notification-click, global-shortcut, global-input, permission, share-finish, \
+		 …)",
 	),
 	Form::text(
 		"dialog",
@@ -344,7 +345,9 @@ mod tests {
 			let words = tokenize(head).expect("a word");
 			let read = Word::parse(&words);
 			assert!(
-				read.as_ref().map_or_else(|e| !e.ends_with("not a system command"), |_| true),
+				read
+					.as_ref()
+					.map_or_else(|e| !e.ends_with("not a system command"), |_| true),
 				"`{head}` is a system command"
 			);
 		}
@@ -376,10 +379,16 @@ mod tests {
 		];
 		let words: Vec<Word> = lines.iter().map(|l| read(l).expect(l)).collect();
 		assert_eq!(words, [
-			Word::Dialog { id: None, answer: DialogAnswer::Open(vec!["/a".into(), "/b c".into()]) },
+			Word::Dialog {
+				id:     None,
+				answer: DialogAnswer::Open(vec!["/a".into(), "/b c".into()]),
+			},
 			Word::Dialog { id: Some(3), answer: DialogAnswer::Save("/tmp/x.txt".into()) },
 			Word::Dialog { id: None, answer: DialogAnswer::Cancel },
-			Word::Dialog { id: None, answer: DialogAnswer::Button { index: 1, checked: Some(true) } },
+			Word::Dialog {
+				id:     None,
+				answer: DialogAnswer::Button { index: 1, checked: Some(true) },
+			},
 			Word::Dialog { id: Some(2), answer: DialogAnswer::Button { index: 0, checked: None } },
 			Word::NotificationClick { id: "build".to_owned(), action: Some("done".to_owned()) },
 			Word::NotificationClick { id: "id 2".to_owned(), action: None },
@@ -430,18 +439,21 @@ mod tests {
 
 	#[test]
 	fn haptic_reply_preserves_failure_message_and_rejects_ambiguous_answers() {
-		assert_eq!(read("haptic-reply submitted"), Ok(Word::HapticReply {
-			id:     None,
-			result: Ok(HapticOutcome::Submitted),
-		}));
-		assert_eq!(read("haptic-reply 12 unsupported"), Ok(Word::HapticReply {
-			id:     Some(12),
-			result: Err(HostError::Unsupported),
-		}));
-		assert_eq!(read("haptic-reply 3 failed \"feedback disabled\""), Ok(Word::HapticReply {
-			id:     Some(3),
-			result: Err(HostError::Failed("feedback disabled".to_owned())),
-		}));
+		assert_eq!(
+			read("haptic-reply submitted"),
+			Ok(Word::HapticReply { id: None, result: Ok(HapticOutcome::Submitted) })
+		);
+		assert_eq!(
+			read("haptic-reply 12 unsupported"),
+			Ok(Word::HapticReply { id: Some(12), result: Err(HostError::Unsupported) })
+		);
+		assert_eq!(
+			read("haptic-reply 3 failed \"feedback disabled\""),
+			Ok(Word::HapticReply {
+				id:     Some(3),
+				result: Err(HostError::Failed("feedback disabled".to_owned())),
+			})
+		);
 		for line in [
 			"haptic-reply",
 			"haptic-reply delivered",

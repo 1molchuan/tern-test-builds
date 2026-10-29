@@ -47,12 +47,7 @@ fn set_source(app: &mut App, text: &str) {
 
 /// Presses `key` with `mods`.
 fn press(app: &mut App, key: Key, mods: Modifiers) {
-	app.send(InputEvent::KeyDown {
-		key,
-		mods,
-		repeat: false,
-		physical: Default::default(),
-	});
+	app.send(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
 	app.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 }
 

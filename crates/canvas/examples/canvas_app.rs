@@ -27,16 +27,17 @@ use stencil_canvas::{
 };
 use stencil_kit::Theme;
 use stencil_platform::Host;
+use stencil_system::{
+	DialogId, DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System, SystemEvent,
+};
 use stencil_ui::{
 	HasUi, InputEvent, Modifiers, Pencil, PencilAction, PencilGesture, Pointer, PointerButton,
 	PointerType, ScrollPhase, Ui,
 };
-use stencil_system::{
-	DialogId, DialogResult, FileFilter, HasSystem, OpenDialog, SaveDialog, System, SystemEvent,
-};
 use stencil_window::{
 	Clipboard, ClipboardData, CommandError, Doc, Mode, Settle, WindowOptions,
-	grammar::{Arg, Grammar}, scenario::World as WorldCommand,
+	grammar::{Arg, Grammar},
+	scenario::World as WorldCommand,
 };
 
 /// The one canvas's key.
@@ -366,7 +367,7 @@ const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Reg
 pub fn boot(_args: &[String], mode: Mode) -> Result<App, String> {
 	stencil_effects::install();
 	let mut ui = Ui::new();
-	stencil_kit::install(&mut ui);
+	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 	ui.fonts.add_private_use_fallback(SYMBOLS);
 	ui.add_compiled(&view::SHEET);
 	ui.add_sheet("canvas_app.css", "body{margin:0;overflow:hidden;background:var(--page)}");

@@ -63,9 +63,8 @@ use super::{
 	},
 };
 use crate::{
-	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction,
-	PencilGesture, Point, Pointer, PointerSample, PointerType, Rect, ScrollPhase, Size,
-	TextFieldFrame, TextInput,
+	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture,
+	Point, Pointer, PointerSample, PointerType, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
 	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
 	menu::{self, Entry},
@@ -1831,11 +1830,7 @@ impl StencilView {
 		{
 			return false;
 		}
-		let stroke = Stroke {
-			key,
-			code,
-			unshifted: keys::unshifted(&unmodified, flags),
-		};
+		let stroke = Stroke { key, code, unshifted: keys::unshifted(&unmodified, flags) };
 		let chars = keys::characters(usage, key, &typed.to_string());
 		let mut mods = held.modifiers(Keymap::Apple);
 		mods.right_alt = held.alt && self.ivars().right_alt.get();

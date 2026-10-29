@@ -13,8 +13,8 @@
 
 use std::{collections::VecDeque, fmt::NumBuffer, rc::Rc};
 
-use stencil_icons::Icon;
 use stencil_highlight::{self as highlight, Grammar};
+use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
 use stencil_ui::{Event, EventKind, Key, NodeId, Tag, Ui, ui};
 
@@ -429,12 +429,7 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 
 /// Builds the row of `entry` at the end of `list`; code lines to highlight
 /// go to `code`.
-fn row(
-	ui: &mut Ui<Front>,
-	list: NodeId,
-	entry: &Entry,
-	code: &mut Vec<(NodeId, String)>,
-) -> Row {
+fn row(ui: &mut Ui<Front>, list: NodeId, entry: &Entry, code: &mut Vec<(NodeId, String)>) -> Row {
 	let kind = match entry.kind {
 		Kind::Input => "dc-in",
 		Kind::Result => "dc-out",
@@ -918,12 +913,11 @@ fn complete(dt: &mut Front) {
 			dt.panels.console.open = Some(Suggest { input, start, items, at });
 			draw_list(dt);
 			let (list, prompt) = (dt.panels.console.suggest, dt.panels.console.prompt);
-			dt.ui
-				.light_dismiss(list, Some(prompt), |dt: &mut Front| {
-					if dt.panels.console.open.is_some() {
-						close_list(dt);
-					}
-				});
+			dt.ui.light_dismiss(list, Some(prompt), |dt: &mut Front| {
+				if dt.panels.console.open.is_some() {
+					close_list(dt);
+				}
+			});
 		},
 	}
 }

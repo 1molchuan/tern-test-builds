@@ -81,8 +81,9 @@ const LIGHT: &[(&str, &str)] = &[
 ];
 
 /// `THEMES.dark` (L1226-1238), minus `fontFamily`/`darkMode`, with the
-/// surfaces lifted onto the kit's dark card (`crates/kit/styles/theme.css`):
-/// nodes a step above it, clusters a step below.
+/// surfaces lifted onto the theme's dark card
+/// (`crates/theme-geist/styles/theme.css`): nodes a step above it, clusters a
+/// step below.
 const DARK: &[(&str, &str)] = &[
 	("fontSize", FONT_SIZE),
 	("background", "#161619"),

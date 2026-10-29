@@ -226,7 +226,7 @@ fn press(app: &mut Tern, key: Key, held: Held) {
 		Key::Space => Some(' '),
 		_ => None,
 	};
-	let key = stencil_window::key(key);
+	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key: key.clone(), mods, repeat: false, physical };
 	let taken = Ui::handle_input(app, ui_of, down);
 	if !taken

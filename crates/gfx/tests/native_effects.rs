@@ -298,14 +298,14 @@ fn mesh_tiles_repeat_in_rectangles_and_glyph_ink() {
 		spacing: [0.0; 2],
 	});
 	let paints = [Paint::Mesh(Mesh {
-			tile,
-			vertices: Arc::from([
-				MeshVertex { position: [0.0, 0.0], color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
-				MeshVertex { position: [16.0, 0.0], color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
-				MeshVertex { position: [0.0, 16.0], color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
-			]),
-			triangles: Arc::from([[0, 1, 2]]),
-		})];
+		tile,
+		vertices: Arc::from([
+			MeshVertex { position: [0.0, 0.0], color: Rgba::new(1.0, 0.0, 0.0, 1.0) },
+			MeshVertex { position: [16.0, 0.0], color: Rgba::new(0.0, 1.0, 0.0, 1.0) },
+			MeshVertex { position: [0.0, 16.0], color: Rgba::new(0.0, 0.0, 1.0, 1.0) },
+		]),
+		triangles: Arc::from([[0, 1, 2]]),
+	})];
 	for paint in paints {
 		let mut scene = Scene::new();
 		scene.fill(Rect::new(-8.0, 0.0, 80.0, 48.0), Radii::ZERO, &paint);
@@ -337,15 +337,13 @@ fn single_stop_gradient_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 		repeat:  [true, false],
 		spacing: [4.0, 0.0],
 	});
-	for paint in [
-		Paint::Linear(LinearGradient {
-			start: [0.0; 2],
-			end: [8.0, 0.0],
-			stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
-			repeating: false,
-			tile,
-		}),
-	] {
+	for paint in [Paint::Linear(LinearGradient {
+		start: [0.0; 2],
+		end: [8.0, 0.0],
+		stops: vec![Stop { offset: 0.0, color: Rgba::WHITE }],
+		repeating: false,
+		tile,
+	})] {
 		let mut scene = Scene::new();
 		scene.fill(Rect::new(0.0, 0.0, 64.0, 48.0), Radii::ZERO, &paint);
 		let image = draw(&gpu, &mut renderer, &scene);

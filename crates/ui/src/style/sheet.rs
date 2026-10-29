@@ -39,7 +39,7 @@ pub struct Sheet {
 
 impl Sheet {
 	/// The CSS file relative to the workspace root, such as
-	/// `crates/kit/styles/shell.css`.
+	/// `crates/theme-geist/styles/shell.css`.
 	#[must_use]
 	pub fn file(&self) -> Option<PathBuf> {
 		let (rust, css) = self.include?;

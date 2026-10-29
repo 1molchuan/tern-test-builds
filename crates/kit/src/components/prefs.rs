@@ -1157,7 +1157,7 @@ fn results<A: PrefsApp>(app: &mut A) {
 		let r = ui!(ui, doc =>
 			<section class="pf-part">
 				<button class="pf-part-h" data-i={i.to_string()} on:click={move |app: &mut A, _| show(app, page)}>
-					{page.icon()}<span class="t">{page.title()}</span><i:chev-r/>
+					{page.icon().any()}<span class="t">{page.title()}</span><i:chev-r/>
 				</button>
 				<div ref=body class="pf-part-b"/>
 			</section>
@@ -2110,7 +2110,7 @@ mod tests {
 				settings: Settings::default(),
 				opened:   false,
 			};
-			crate::install(&mut app.ui);
+			crate::install(&mut app.ui, &crate::testing::GEIST);
 			app.ui.set_viewport(500.0, 700.0, 1.0);
 			let body = app.ui.body();
 			let outside = app.ui.create(stencil_ui::Tag::Button);

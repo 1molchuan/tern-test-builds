@@ -1751,8 +1751,10 @@ mod tests {
 	#[test]
 	fn an_extensions_words_read_as_its_commands() {
 		use crate::commands::CommandSet;
-		let devtools =
-			CommandSet::new("devtools", &[Form::text("devtools", "[open|close]", "the devtools")]);
+		let devtools = CommandSet::new(
+			"devtools",
+			Vec::leak(vec![Form::text("devtools", "[open|close]", "the devtools")]),
+		);
 		let world = CommandSet::new("world", Run::FORMS);
 		let commands = Commands::new([devtools], world).expect("disjoint");
 		let read = |line| parse_line::<Run>(&commands, line);

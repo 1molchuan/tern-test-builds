@@ -12,12 +12,12 @@ use stencil_window::{Doc, Extension, Lent, Synced};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{Driver, commands::CommandSet, grammar::Token};
 
+use crate::{HasSystem, SystemEvent, SystemService, system::system_event};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
 	commands::{COMMANDS, DialogAnswer, Word},
 	system::no_system_json,
 };
-use crate::{HasSystem, SystemEvent, SystemService, system::system_event};
 
 /// The system integration of every document that implements [`HasSystem`]
 /// (and lists [`service`](crate::service) in its `Doc::SERVICES`), as an
@@ -88,14 +88,18 @@ fn sync(cx: &mut Synced<'_>) -> bool {
 	}
 }
 
-/// Hands `event` to `doc` through its [`System`](crate::System) (in a window, dialog
-/// answers under their runtime ids; headless, the snapshots follow it):
+/// Hands `event` to `doc` through its [`System`](crate::System) (in a window,
+/// dialog answers under their runtime ids; headless, the snapshots follow it):
 /// whether it went to the document.
 ///
 /// # Errors
 /// A window's answer to a dialog the document did not open comes back as
 /// the host sent it.
-fn deliver(host: Option<&mut Host>, doc: &mut dyn HasSystem, event: SystemEvent) -> Result<bool, Event> {
+fn deliver(
+	host: Option<&mut Host>,
+	doc: &mut dyn HasSystem,
+	event: SystemEvent,
+) -> Result<bool, Event> {
 	let event = match host {
 		Some(host) => match doc.system().received(host, event) {
 			Ok(event) => event,
@@ -180,7 +184,8 @@ impl<D: Doc> Extension<D> for Integration {
 	}
 }
 
-/// The targeted document's [`System`](crate::System), or `missing` as the error.
+/// The targeted document's [`System`](crate::System), or `missing` as the
+/// error.
 #[cfg(not(target_arch = "wasm32"))]
 fn target<'a>(cx: &'a mut Synced<'_>, missing: &str) -> Result<&'a mut dyn HasSystem, String> {
 	has_system(&mut cx.doc).ok_or_else(|| missing.to_owned())
@@ -320,9 +325,11 @@ impl Integration {
 				return Ok(Some(json));
 			},
 			Word::HapticReply { .. } => {
-				return Err("haptic-reply: simulated responses are headless only; live requests \
-				            use the native backend"
-					.to_owned());
+				return Err(
+					"haptic-reply: simulated responses are headless only; live requests use the native \
+					 backend"
+						.to_owned(),
+				);
 			},
 			Word::Dialog { id, answer } => {
 				self.awaiting = Some(live_dialog(driver, id, &answer)?);
@@ -359,9 +366,11 @@ impl Integration {
 				deliver_target(driver, SystemEvent::GlobalInput(input));
 			},
 			Word::Permission { .. } => {
-				return Err("permission: a window reads the system's permissions: grant them in \
-				            System Settings (headless `serve` and `shot` set them)"
-					.to_owned());
+				return Err(
+					"permission: a window reads the system's permissions: grant them in System \
+					 Settings (headless `serve` and `shot` set them)"
+						.to_owned(),
+				);
 			},
 			Word::OpenFiles(paths) => deliver_target(driver, SystemEvent::OpenFiles(paths)),
 			Word::OpenUrl(url) => deliver_target(driver, SystemEvent::OpenUrl(url)),
@@ -375,9 +384,11 @@ impl Integration {
 			},
 			Word::Power(power) => deliver_target(driver, SystemEvent::Power(power)),
 			Word::ShareFinish(_) => {
-				return Err("share-finish: a window's share UI is native: finish it on screen \
-				            (headless `serve` and `shot` answer it)"
-					.to_owned());
+				return Err(
+					"share-finish: a window's share UI is native: finish it on screen (headless \
+					 `serve` and `shot` answer it)"
+						.to_owned(),
+				);
 			},
 		}
 		Ok(None)

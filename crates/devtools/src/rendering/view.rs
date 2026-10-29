@@ -114,11 +114,11 @@ impl Panel {
 			.map(|&flag| {
 				let item = el(ui, r.options, Tag::Div, "rnd-opt");
 				let check = Component::mount(
-					Checkbox::<Front>::default()
-						.label(flag.label())
-						.on_change(move |dt: &mut Front, on| {
+					Checkbox::<Front>::default().label(flag.label()).on_change(
+						move |dt: &mut Front, on| {
 							dt.send(Top::Rendering(Request::Set(flag, on)));
-						}),
+						},
+					),
 					ui,
 					item,
 				);

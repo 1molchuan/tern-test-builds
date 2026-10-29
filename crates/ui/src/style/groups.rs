@@ -305,12 +305,8 @@ impl Values {
 	/// Values with `value(p)` for every longhand `p`.
 	pub(super) fn from_fn(mut value: impl FnMut(Property) -> Value) -> Self {
 		let groups = std::array::from_fn(|g| GROUPS[g].iter().map(|&p| value(p)).collect());
-		let registered = std::array::from_fn(|g| {
-			REGISTERED.members[g]
-				.iter()
-				.map(|&p| value(p))
-				.collect()
-		});
+		let registered =
+			std::array::from_fn(|g| REGISTERED.members[g].iter().map(|&p| value(p)).collect());
 		Self { groups, registered }
 	}
 
@@ -319,11 +315,7 @@ impl Values {
 	pub(super) fn sharing(inherited: &Self, reset: &Self) -> Self {
 		Self {
 			groups:     std::array::from_fn(|g| {
-				let source = if GROUP_INHERITED[g] {
-					inherited
-				} else {
-					reset
-				};
+				let source = if GROUP_INHERITED[g] { inherited } else { reset };
 				Rc::clone(&source.groups[g])
 			}),
 			registered: [Rc::clone(&reset.registered[0]), Rc::clone(&inherited.registered[1])],

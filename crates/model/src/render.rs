@@ -1841,7 +1841,7 @@ mod tests {
 		for model in models {
 			ModelNode::new().draw(&mut scene, rect, Radii::ZERO, model, &view(0.0), &studio);
 		}
-		renderer.plan_frame(gpu, &scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::TRANSPARENT, None);
+		renderer.render_to_image(gpu, &scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::TRANSPARENT);
 	}
 
 	#[test]
@@ -1852,8 +1852,11 @@ mod tests {
 		// A rebuilt model: the same image, a new model.
 		let (first, second) = (textured(&image), textured(&image));
 		plan(&gpu, &mut renderer, &[&first, &second]);
-		let maps: Vec<&Arc<wgpu::TextureView>> =
-			cache(&renderer).models.values().map(|m| &m.maps[0]).collect();
+		let maps: Vec<&Arc<wgpu::TextureView>> = cache(&renderer)
+			.models
+			.values()
+			.map(|m| &m.maps[0])
+			.collect();
 		assert_eq!(maps.len(), 2);
 		assert!(Arc::ptr_eq(maps[0], maps[1]), "one upload for both");
 		assert_eq!(cache(&renderer).textures.len(), 1);
@@ -1916,13 +1919,25 @@ mod tests {
 		let image = white();
 		let old = textured(&image);
 		plan(&gpu, &mut renderer, &[&old]);
-		let upload = Arc::clone(&cache(&renderer).models.values().next().expect("a model").maps[0]);
+		let upload = Arc::clone(
+			&cache(&renderer)
+				.models
+				.values()
+				.next()
+				.expect("a model")
+				.maps[0],
+		);
 		// The old model is gone before its replacement first plans.
 		drop(old);
 		let new = textured(&image);
 		plan(&gpu, &mut renderer, &[&new]);
 		assert_eq!(cache(&renderer).models.len(), 1);
-		let reused = &cache(&renderer).models.values().next().expect("a model").maps[0];
+		let reused = &cache(&renderer)
+			.models
+			.values()
+			.next()
+			.expect("a model")
+			.maps[0];
 		assert!(Arc::ptr_eq(&upload, reused), "the replacement samples the same upload");
 	}
 
@@ -1942,7 +1957,7 @@ mod tests {
 			if let Some((node, model)) = shown {
 				node.draw(&mut scene, rect, Radii::ZERO, model, &view(spin), &studio);
 			}
-			renderer.plan_frame(&gpu, &scene, &mut NoGlyphs, 32, 32, scale, Rgba::TRANSPARENT, None);
+			renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 32, 32, scale, Rgba::TRANSPARENT);
 		};
 		let renders = |renderer: &Renderer| -> Vec<(u64, [u32; 2])> {
 			let data = cache(renderer).models.values().next().expect("a model");

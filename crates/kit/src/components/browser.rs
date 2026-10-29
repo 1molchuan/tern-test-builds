@@ -1324,7 +1324,7 @@ mod tests {
 			chips:  Vec::new(),
 			opened: Vec::new(),
 		};
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(900.0, 600.0, 1.0);
 		let body = app.ui.body();
 		app.view = Some(BrowserView::mount(&mut app.ui, body, 7, Page::new(url.to_owned())));

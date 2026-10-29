@@ -294,7 +294,7 @@ fn parse_key(name: &str) -> Option<Key> {
 		"pagedown" => Key::PageDown,
 		_ => {
 			if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
-				return Code::function_key(n).map(Key::F);
+				return Code::function_key(n).map(|_| Key::F(n));
 			}
 			return Code::ALL
 				.iter()

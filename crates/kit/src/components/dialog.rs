@@ -594,7 +594,7 @@ mod tests {
 	#[test]
 	fn focus_is_trapped_and_keys_run_the_actions() {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(900.0, 700.0, 1.0);
 		let body = app.ui.body();
 		let outside = app.ui.create(Tag::Button);

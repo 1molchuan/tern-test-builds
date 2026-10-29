@@ -24,7 +24,7 @@ use std::{
 };
 
 use stencil_code::Kind;
-use stencil_icons::Icon;
+use stencil_icons::{AnyIcon, Icon, IconSet};
 use stencil_thread::Wake;
 use stencil_ui::{Component, NodeId, Ui, ui};
 
@@ -47,8 +47,8 @@ pub enum Media<'a> {
 	/// Nothing to draw: a card with `icon`, `title` and `detail` (binary, too
 	/// large, missing, failed).
 	Card {
-		/// The card's icon.
-		icon:   Icon,
+		/// The card's icon, from any app's set.
+		icon:   AnyIcon,
 		/// Its title line.
 		title:  &'a str,
 		/// The line under it.
@@ -61,22 +61,24 @@ impl<'a> Media<'a> {
 	/// Image/Vector → Picture, Model → Model, External → External when
 	/// `local` is given (else a Card saying it needs a local copy), anything
 	/// else → a "No preview" Card naming the kind.
-	pub const fn of(kind: Kind, bytes: &'a Arc<[u8]>, local: Option<&'a Path>) -> Self {
+	pub fn of(kind: Kind, bytes: &'a Arc<[u8]>, local: Option<&'a Path>) -> Self {
 		match kind {
 			Kind::Image | Kind::Vector => Self::Picture(bytes),
 			Kind::Model => Self::Model(bytes),
 			Kind::External => match local {
 				Some(path) => Self::External(path),
-				None => Self::Card { icon: Icon::File, title: "No preview", detail: NOT_LOCAL },
+				None => {
+					Self::Card { icon: Icon::File.any(), title: "No preview", detail: NOT_LOCAL }
+				},
 			},
 			Kind::Code | Kind::Markdown => {
-				Self::Card { icon: kind.icon(), title: "No preview", detail: "Text file" }
+				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Text file" }
 			},
 			Kind::Hex => {
-				Self::Card { icon: kind.icon(), title: "No preview", detail: "Binary file" }
+				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Binary file" }
 			},
 			Kind::Unsupported => Self::Card {
-				icon:   kind.icon(),
+				icon:   kind.icon().any(),
 				title:  "No preview",
 				detail: "No viewer here reads this format",
 			},
@@ -123,7 +125,7 @@ struct Card {
 	/// `.ed-meta-note`.
 	detail: NodeId,
 	/// What it shows.
-	shown:  Option<(Icon, String, String)>,
+	shown:  Option<(AnyIcon, String, String)>,
 }
 
 impl Card {
@@ -149,7 +151,7 @@ impl Card {
 	}
 
 	/// Shows `icon`, `title` and `detail` unless they show already.
-	fn set<A: 'static>(&mut self, ui: &mut Ui<A>, icon: Icon, title: &str, detail: &str) {
+	fn set<A: 'static>(&mut self, ui: &mut Ui<A>, icon: AnyIcon, title: &str, detail: &str) {
 		if self
 			.shown
 			.as_ref()
@@ -453,7 +455,7 @@ impl MediaView {
 			self
 				.card
 				.get_or_insert_with(|| Card::mount(ui, parent))
-				.set(ui, Icon::File, &self.name, reason);
+				.set(ui, Icon::File.any(), &self.name, reason);
 		}
 		self.apply(ui);
 	}

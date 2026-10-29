@@ -364,7 +364,7 @@ mod tests {
 	/// control row after one item, opened from a focused button.
 	fn open() -> (App, SliderHandle) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let body = app.ui.body();
 		let opener = app.ui.create(Tag::Button);

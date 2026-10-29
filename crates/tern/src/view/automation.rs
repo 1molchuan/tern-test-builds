@@ -305,7 +305,8 @@ pub struct Automation {
 }
 
 impl Automation {
-	/// The calls queued on the pages ([`stencil_webview::HasWebViews::web_calls`]).
+	/// The calls queued on the pages
+	/// ([`stencil_webview::HasWebViews::web_calls`]).
 	pub const fn web_calls(&mut self) -> &mut WebCalls {
 		&mut self.web
 	}

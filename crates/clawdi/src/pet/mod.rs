@@ -39,8 +39,8 @@ use stencil_color::Rgba;
 use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Host};
-use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
+use stencil_ui::{HasUi, Sheet, Ui, sheet, text::FontSystem};
 use stencil_window::{Doc, Menus, Mode, WindowOptions};
 
 pub use self::{agents::Agents, chrome::Chrome, sound::SoundPlayer, tick::Motion, world::World};
@@ -191,7 +191,7 @@ impl Pet {
 	/// The pet over `shared`'s settings and coat, for `mode`.
 	pub fn new(shared: Rc<Shared>, mode: Mode) -> Self {
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let chrome = Chrome::mount(&mut ui);
 		let paint: PaintCell = Rc::new(RefCell::new(PaintFrame::default()));

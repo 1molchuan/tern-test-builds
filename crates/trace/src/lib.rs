@@ -12,17 +12,16 @@
 //!
 //! # Outputs
 //!
-//! - **Log file** `<dir>/<role>.log`: our targets (`stencil_*` and the
-//!   app's own, [`Config::with_targets`]) from `info`, dependencies from
-//!   `warn`. `<dir>` is `~/Library/Logs/<App>` on Apple systems,
+//! - **Log file** `<dir>/<role>.log`: our targets (`stencil_*` and the app's
+//!   own, [`Config::with_targets`]) from `info`, dependencies from `warn`.
+//!   `<dir>` is `~/Library/Logs/<App>` on Apple systems,
 //!   `%LOCALAPPDATA%\<App>\Logs` on Windows, `$XDG_STATE_HOME/<app>/logs`
-//!   elsewhere, the app's own ([`Config::with_log_dir`]), or
-//!   `STENCIL_LOG_DIR`. A line is
-//!   formatted on the thread that logs it into memory; a background thread
-//!   writes it (at once for warnings and errors, within a second otherwise),
-//!   and [`flush`] does on demand: the panic hook and process exit call it. The
-//!   file moves to `<role>.1.log` at 16 MiB (`<role>.2.log` is the oldest
-//!   kept). Each line carries local time and the process id.
+//!   elsewhere, the app's own ([`Config::with_log_dir`]), or `STENCIL_LOG_DIR`.
+//!   A line is formatted on the thread that logs it into memory; a background
+//!   thread writes it (at once for warnings and errors, within a second
+//!   otherwise), and [`flush`] does on demand: the panic hook and process exit
+//!   call it. The file moves to `<role>.1.log` at 16 MiB (`<role>.2.log` is the
+//!   oldest kept). Each line carries local time and the process id.
 //! - **Standard error**: warnings and errors. A command's own output for the
 //!   person running it (a server's per-connection lines among them) stays
 //!   `eprintln!`, with an `info!` of the same line for the file.
@@ -58,10 +57,10 @@
 //! - `STENCIL_LOG=DIRECTIVES` replaces the filter of the log file and standard
 //!   error: comma-separated `target=level` (a target prefix: `stencil` is every
 //!   workspace crate, `stencil_term::vt` one module) and a bare level for the
-//!   rest. `STENCIL_LOG=debug`, `STENCIL_LOG=warn,stencil_window::control=trace`.
+//!   rest. `STENCIL_LOG=debug`,
+//!   `STENCIL_LOG=warn,stencil_window::control=trace`.
 //! - `STENCIL_TRACE=1` records a profile from launch with the default
-//!   directives ([`profile::start`]); `STENCIL_TRACE=DIRECTIVES` chooses
-//!   what.
+//!   directives ([`profile::start`]); `STENCIL_TRACE=DIRECTIVES` chooses what.
 //! - `STENCIL_LOG_DIR=DIR` moves the log files and profiles.
 //!
 //! # Conventions

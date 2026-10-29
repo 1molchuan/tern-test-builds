@@ -832,52 +832,52 @@ impl Canvas {
 	/// A canvas with nothing drawn, its buffers on `device`.
 	pub(crate) fn new(device: &wgpu::Device, sh: &Shared) -> Self {
 		Self {
-			frame_target:      None,
-			retired:           Vec::new(),
-			frame_at:          [0; 2],
-			shift:             None,
-			tiles:             Vec::new(),
-			full_redraw:       true,
-			redraw:            None,
-			root_reads:        Vec::new(),
-			items:             Vec::new(),
-			nested:            Vec::new(),
-			hashes:            crate::damage::SceneHashes::default(),
-			chain:             Vec::new(),
-			read_mid:          Vec::new(),
-			hold:              0,
-			prims:             Vec::new(),
-			prev_prims:        Vec::new(),
-			runs:              FxHashMap::default(),
-			prev_runs:         FxHashMap::default(),
-			comps:             Vec::new(),
-			data:              Vec::new(),
-			globals:           Vec::new(),
-			fparams:           Vec::new(),
-			ops:               Vec::new(),
-			path_tiles:        crate::path::TileCache::default(),
-			pool:              Vec::new(),
-			cache:             FxHashMap::default(),
-			backdrops:         FxHashMap::default(),
-			backdrop_atlases:  FxHashMap::default(),
-			next_atlas:        0,
-			device:            device.clone(),
-			belt:              Belt::new(device.clone()),
-			uploaded:          0,
-			bufs:              vec![FrameData::new(device, sh, FIRST_CAPS)],
-			current:           0,
-			shadows:           Vec::new(),
-			msaa_ops:          Vec::new(),
-			copy_params:       0,
-			clear_params:      0,
+			frame_target: None,
+			retired: Vec::new(),
+			frame_at: [0; 2],
+			shift: None,
+			tiles: Vec::new(),
+			full_redraw: true,
+			redraw: None,
+			root_reads: Vec::new(),
+			items: Vec::new(),
+			nested: Vec::new(),
+			hashes: crate::damage::SceneHashes::default(),
+			chain: Vec::new(),
+			read_mid: Vec::new(),
+			hold: 0,
+			prims: Vec::new(),
+			prev_prims: Vec::new(),
+			runs: FxHashMap::default(),
+			prev_runs: FxHashMap::default(),
+			comps: Vec::new(),
+			data: Vec::new(),
+			globals: Vec::new(),
+			fparams: Vec::new(),
+			ops: Vec::new(),
+			path_tiles: crate::path::TileCache::default(),
+			pool: Vec::new(),
+			cache: FxHashMap::default(),
+			backdrops: FxHashMap::default(),
+			backdrop_atlases: FxHashMap::default(),
+			next_atlas: 0,
+			device: device.clone(),
+			belt: Belt::new(device.clone()),
+			uploaded: 0,
+			bufs: vec![FrameData::new(device, sh, FIRST_CAPS)],
+			current: 0,
+			shadows: Vec::new(),
+			msaa_ops: Vec::new(),
+			copy_params: 0,
+			clear_params: 0,
 			turbulence_passes: Vec::new(),
 			#[cfg(feature = "custom-gpu")]
 			node_passes: Vec::new(),
-			timings:           crate::FrameTimings::default(),
-			missing:           0,
-			glyph_cmds:        FxHashMap::default(),
-			glyph_scratch:     FxHashMap::default(),
-			prepared:          None,
+			timings: crate::FrameTimings::default(),
+			missing: 0,
+			glyph_cmds: FxHashMap::default(),
+			glyph_scratch: FxHashMap::default(),
+			prepared: None,
 		}
 	}
 
@@ -2295,28 +2295,28 @@ impl FragCanvas {
 	/// `born << 32`, apart from every earlier canvas's.
 	fn new(device: &wgpu::Device, sh: &Shared, born: u64, now: Instant) -> Self {
 		Self {
-			canvas:     Canvas::new(device, sh),
-			version:    0,
-			size:       [0.0; 2],
-			scale:      0.0,
-			ideal:      0.0,
-			px:         [0; 2],
-			window:     Window { at: [0; 2], cap: [0; 2] },
-			deps:       0,
-			images:     None,
+			canvas: Canvas::new(device, sh),
+			version: 0,
+			size: [0.0; 2],
+			scale: 0.0,
+			ideal: 0.0,
+			px: [0; 2],
+			window: Window { at: [0; 2], cap: [0; 2] },
+			deps: 0,
+			images: None,
 			#[cfg(feature = "custom-gpu")]
-			nodes:      Vec::new(),
-			complete:   true,
+			nodes: Vec::new(),
+			complete: true,
 			generation: born << 32,
-			used:       0,
-			shown:      now,
-			on_screen:  false,
-			planned:    0,
-			published:  None,
-			next:       None,
-			uploads:    false,
-			cmds:       0,
-			cost:       None,
+			used: 0,
+			shown: now,
+			on_screen: false,
+			planned: 0,
+			published: None,
+			next: None,
+			uploads: false,
+			cmds: 0,
+			cost: None,
 		}
 	}
 
@@ -3704,10 +3704,10 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 			p.get(2).map(|r| Rect::new(r[0], r[1], r[2], r[3]))
 		}
 		crate::register_filter(crate::FilterDesc {
-			label:   "canvas test band blur",
-			wgsl:    BAND_BLUR.into(),
+			label: "canvas test band blur",
+			wgsl: BAND_BLUR.into(),
 			margin,
-			passes:  2,
+			passes: 2,
 			spatial: Some(crate::Spatial { area: Some(area), ..crate::Spatial::default() }),
 		})
 	}
@@ -3724,7 +3724,12 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let blur = |area: Rect, bounds: Rect| {
 			let r = [area.x, area.y, area.w, area.h];
 			let rel = [area.x - bounds.x, area.y - bounds.y, area.w, area.h];
-			crate::Filter::Custom { kind, params: vec![rel, [0.0; 4], r].into(), aux: None, shape: None }
+			crate::Filter::Custom {
+				kind,
+				params: vec![rel, [0.0; 4], r].into(),
+				aux: None,
+				shape: None,
+			}
 		};
 		let backdrop = |scene: &mut Scene| {
 			fill(scene, Rect::new(0.0, 0.0, 64.0, 64.0), Rgba::new(0.3, 0.3, 0.3, 1.0));
@@ -3760,7 +3765,9 @@ fn filter_main(q: vec2i, pos: vec4f) -> vec4f {
 		let local = Rect::new(0.0, 0.0, 40.0, 30.0);
 		let mut layer = Layer::new(local);
 		layer.transform = Mat4::from_translation(Vec3::new(rect.x, rect.y, 0.0));
-		layer.filters.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0), local));
+		layer
+			.filters
+			.push(blur(Rect::new(0.0, 12.0, 40.0, 18.0), local));
 		inline.push_layer(layer);
 		inline.push_clip(local, Radii::ZERO);
 		content(&mut inline);

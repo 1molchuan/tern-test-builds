@@ -240,7 +240,8 @@ impl Property {
 		}
 	}
 
-	/// CSS text of the initial value (`None` for shorthands and custom properties).
+	/// CSS text of the initial value (`None` for shorthands and custom
+	/// properties).
 	#[must_use]
 	pub fn initial_css(self) -> Option<&'static str> {
 		self.meta().initial
@@ -284,7 +285,8 @@ impl Property {
 	/// The value grammar of a registered longhand (`None` for built-ins).
 	#[must_use]
 	pub fn syntax(self) -> Option<&'static Syntax> {
-		self.is_registered()
+		self
+			.is_registered()
 			.then(|| &crate::registry::entry(self).syntax)
 	}
 

@@ -54,8 +54,6 @@ mod tests;
 #[cfg(feature = "inspect")]
 mod trace;
 
-pub(crate) use self::{cascade::undeclared_style, groups::group_mask};
-
 use std::{
 	borrow::Cow,
 	hash::{Hash, Hasher},
@@ -66,7 +64,10 @@ use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use smallvec::SmallVec;
 use stencil_color::Rgba;
 
-pub(crate) use self::cascade::zoom_lengths;
+#[cfg(feature = "inspect")]
+pub use self::trace::{
+	Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule,
+};
 use self::{
 	cascade::{CascadeInput, WORDS, cascade},
 	groups::Values,
@@ -75,9 +76,9 @@ use self::{
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
-#[cfg(feature = "inspect")]
-pub use self::trace::{
-	Cascade, DeclStatus, InheritedTrace, TracedBlock, TracedDeclaration, TracedRule,
+pub(crate) use self::{
+	cascade::{undeclared_style, zoom_lengths},
+	groups::group_mask,
 };
 pub use self::{
 	inline::{InlineStyle, Style, VarValue},
@@ -1327,12 +1328,12 @@ pub(crate) fn hiding_changed(doc: &mut Document, out: &mut Vec<NodeId>) {
 }
 
 /// Whether the pending restyle may change the computed style of `node` or an
-/// ancestor (all a text replacement reads, [`Document::resolve_pending_styles`]): one of
-/// them is marked (classes, attributes, state, inline style, animated or
-/// viewport-read values), had its child list or a sibling-tested feature of a
-/// child change ([`child_marked`]; removals mark the parent), or defers hidden
-/// descendants; or everything restyles. Elsewhere a pending change reaches
-/// none of them.
+/// ancestor (all a text replacement reads,
+/// [`Document::resolve_pending_styles`]): one of them is marked (classes,
+/// attributes, state, inline style, animated or viewport-read values), had its
+/// child list or a sibling-tested feature of a child change ([`child_marked`];
+/// removals mark the parent), or defers hidden descendants; or everything
+/// restyles. Elsewhere a pending change reaches none of them.
 pub(crate) fn may_restyle(doc: &Document, node: NodeId) -> bool {
 	doc.styles.full
 		|| doc.inclusive_ancestors(node).any(|id| {

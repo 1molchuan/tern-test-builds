@@ -5,8 +5,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use stencil_markdown_view::{Hooks, MarkdownView, Picture};
 use stencil_markdown::edit::{Node, NodeType, source::parse, view::DocView};
+use stencil_markdown_view::{Hooks, MarkdownView, Picture};
 use stencil_thread::Wake;
 use stencil_ui::{Component, HasUi, NodeId, NodeKind, Tag, Ui, gfx};
 
@@ -88,7 +88,7 @@ fn png() -> Arc<[u8]> {
 /// [`DOC`] laid out).
 fn app() -> App {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	stencil_model::install::<App>();
 	stencil_kit::add_sheets(&mut app.ui, crate::SHEETS);

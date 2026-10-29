@@ -18,6 +18,19 @@ use std::{
 	},
 };
 
+#[cfg(feature = "sound")]
+use windows_sys::Win32::Media::MM_WOM_DONE;
+#[cfg(feature = "webview")]
+use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
+#[cfg(feature = "share")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{WA_INACTIVE, WM_ACTIVATE};
+#[cfg(feature = "tray")]
+use windows_sys::Win32::UI::{
+	Shell::{NIN_SELECT, NINF_KEY},
+	WindowsAndMessaging::{
+		RegisterWindowMessageW, SM_MENUDROPALIGNMENT, TPM_RIGHTALIGN, WM_CONTEXTMENU, WM_NULL,
+	},
+};
 use windows_sys::{
 	Win32::{
 		Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
@@ -56,21 +69,20 @@ use windows_sys::{
 				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_APPSTARTING,
 				IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_HELP, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic, IsWindowVisible,
-				IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO,
-				MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
+				IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic, IsWindowVisible, IsZoomed,
+				KillTimer, LoadCursorW, MA_NOACTIVATE, MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG,
+				MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_INPUT, PM_QS_POSTMESSAGE, PM_REMOVE,
 				PeekMessageW, PostMessageW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED,
-				SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-				SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-				SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-				SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor,
-				SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW, SetWindowPlacement,
-				SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_LEFTALIGN, TPM_TOPALIGN,
-				TranslateMessage, WINDOWPLACEMENT, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
-				WM_COMMAND, WM_DESTROY,
-				WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP,
-				WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-				WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
+				SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
+				SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL,
+				SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+				SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu, SetTimer,
+				SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, SystemParametersInfoW,
+				TPM_LEFTALIGN, TPM_TOPALIGN, TranslateMessage, WINDOWPLACEMENT, WM_APP,
+				WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
+				WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE,
+				WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT,
+				WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_KEYLAST,
 				WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYFIRST, WM_KEYUP,
 				WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
 				WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE,
@@ -85,19 +97,6 @@ use windows_sys::{
 		},
 	},
 	core::{BOOL, PCWSTR, w},
-};
-#[cfg(feature = "sound")]
-use windows_sys::Win32::Media::MM_WOM_DONE;
-#[cfg(feature = "share")]
-use windows_sys::Win32::UI::WindowsAndMessaging::{WA_INACTIVE, WM_ACTIVATE};
-#[cfg(feature = "webview")]
-use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
-#[cfg(feature = "tray")]
-use windows_sys::Win32::UI::{
-	Shell::{NIN_SELECT, NINF_KEY},
-	WindowsAndMessaging::{
-		RegisterWindowMessageW, SM_MENUDROPALIGNMENT, TPM_RIGHTALIGN, WM_CONTEXTMENU, WM_NULL,
-	},
 };
 
 #[cfg(feature = "global-input")]
@@ -2041,8 +2040,13 @@ impl Shared {
 				self.contacts.borrow_mut().push(id);
 				let clicks = if pointer.primary {
 					let limits = self.multi_click().for_taps();
-					let tap =
-						Press::next(self.last_tap.get(), clock::now(), pos, PointerButton::Primary, limits);
+					let tap = Press::next(
+						self.last_tap.get(),
+						clock::now(),
+						pos,
+						PointerButton::Primary,
+						limits,
+					);
 					self.last_tap.set(Some(tap));
 					tap.clicks
 				} else {

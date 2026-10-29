@@ -26,8 +26,8 @@ impl Doc for Tools {}
 impl App for Tools {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "tools";
 	const ID: &'static str = "com.example.tools";
+	const NAME: &'static str = "tools";
 
 	fn window() -> WindowOptions {
 		WindowOptions::default()
@@ -35,7 +35,7 @@ impl App for Tools {
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		let body = ui.body();
 		for (class, title, left) in [("a", "New branch  ⌘B", 40), ("b", "Undo  ⌘Z", 80)] {
 			let button = ui.create(Tag::Button);
@@ -84,8 +84,8 @@ impl Doc for Copyable {}
 impl App for Copyable {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "copyable";
 	const ID: &'static str = "com.example.copyable";
+	const NAME: &'static str = "copyable";
 
 	fn window() -> WindowOptions {
 		WindowOptions::default()
@@ -93,7 +93,7 @@ impl App for Copyable {
 
 	fn boot(_: &[String], _: Mode) -> Result<Self, String> {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		let body = ui.body();
 		for (class, top) in [("nav-row", 20), ("xp-scroll", 80)] {
 			let el = ui.create(Tag::Div);

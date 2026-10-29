@@ -4,7 +4,7 @@ Use these house recipes with the shipping sheets (`crates/kit/styles`, `crates/a
 
 Treat these as Stencil recipes, not recovered Apple constants. In particular, CSS blur/saturation, displacement lenses, chromatic fringes and press timings approximate a look; native Liquid Glass uses a distinct `glassBackground` pipeline whose private input values are not CSS-equivalent lengths. Read appearance §5 and touches §2/§6 for versioned evidence and limits.
 
-Contents: Rim · Glass popover · Liquid glass bar · Contrast and cursors · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes · Dock
+Contents: Rim · Glass popover · Liquid glass bar · Contrast and cursors · Panel · Nav row · Chip / tier badge · Keycap · Segmented thumb · Diff line · Floating action bar · Toast · Skeleton shimmer · Empty-state ring · Arrival animations · Resize grip · Sidebar shapes
 
 ## Rim (edge catches light)
 ```css
@@ -138,36 +138,6 @@ A 7px invisible hit strip on the edge; on hover/drag a 1px `rgb(from var(--accen
 ## Sidebar shapes
 Which shape when: SKILL.md §1 Sidebar shapes. All ship in kit; the snippets are the load-bearing rules.
 
-### Navigator (`Navigator`, `kit/styles/navigator.css`)
-```rust
-let nav = Navigator::<App>::default()
-	.toggle(NavToggle::new("changes", "Changes", Icon::Diff).keys("W"))   // a sheet beside the main surface
-	.toggle(NavToggle::new("terminal", "Terminal", Icon::Terminal).keys("⌃`")) // a drawer
-	.kind(NavKind::new("branches", "Branches", Icon::Branch).keys("1").action(Icon::Plus, "New branch", "New branch  ⌘B"))
-	.kind(NavKind::new("remotes", "Remotes", Icon::Globe).keys("2"))
-	.active(&settings.kind).collapsed(settings.collapsed)
-	.follow(panel)                                   // #panel's left rides the morph
-	.on_toggle(|app: &mut App, key| app.flip(key))   // app calls set_pressed
-	.on_kind(|app: &mut App, key| app.persist_kind(key))
-	.on_filter(|app: &mut App, q| app.filter(q))
-	.on_action(|app: &mut App, kind| app.create(kind))
-	.on_expand(|app: &mut App| app.set_collapsed(false));
-let nav = Component::mount(nav, ui, sidebar);         // #sidebar becomes .nv-host
-// sync: nav.set_pressed(ui, "changes", open); nav.set_toggle_mark(ui, "changes", ToggleMark::Count(3));
-//       nav.set_count(ui, "remotes", 0) (dims, "Remotes · none"); rows into nav.list; foot into nav.foot;
-//       nav.set_foot_mark(ui, Icon::Branch, "main · 1 ahead", "↑1", false);
-//       nav.set_collapsed(ui, collapsed, true)       // morph; instant under reduced motion
-```
-```css
-.nv-tg{flex:1 1 0;height:30px;gap:6px;font-size:12.5px;color:var(--t2)}  .nv-tg .bg{position:absolute;inset:0;border-radius:8px;box-shadow:inset 0 0 0 1px var(--l2)} /* fill is its own layer */
-.nv-tg.on{color:var(--accent-ink)}  .nv-tg.on .bg{background:rgb(from var(--accent) r g b/10%);box-shadow:inset 0 0 0 1px rgb(from var(--accent) r g b/22%)}
-.nv-kind.on{color:var(--accent)}  .nv-kind .bar{left:8px;right:8px;bottom:-2px;height:2px;background:var(--accent)}  .nv-kind.none{color:var(--t4);opacity:.6}
-.nv.rail .nv-tgs{flex-direction:column}  .nv.rail .nv-tg,.nv.rail .nv-kind{width:36px;height:32px}  .nv.rail .nv-tg .lbl{position:absolute;opacity:0}
-.nv.rail .nv-body{position:absolute;width:calc(var(--nv-w) - 24px);opacity:0;visibility:hidden}  /* fixed width: no reflow */
-html.nv-rail{--side:56px}  html.nv-rail #sidebar.nv-host{width:56px}
-```
-Morph rules: measure the shared parts, switch classes, measure again, spring `transform` from old to new center (pips glued to the button center with `left:50%`), hand labels over to pips back to back (never both), move buttons across with the width but vertically on an eased curve, animate size only on tiny childless layers (the toggles' fills) and on `#sidebar` width / `#panel` left with one spring, and never on the list.
-
 ### Docked tree (`Tree`, `TreePane`, `kit/styles/tree.css`)
 ```rust
 // html.side-docked drops #sidebar and sets --side to the 8px gutter; the pane goes first in #panel.
@@ -197,7 +167,7 @@ let pane = Component::mount(TreePane::default().placeholder("Filter").tree(tree)
 ```
 Virtualized: `flatten(&items, &|i| open.contains(&i.id))`, pool `div`s absolutely positioned at `i * TREE_ROW`, `row.sync(ui, node)` paints content, `--d`, `.shut` and the guides as per-row background lines.
 
-### Floating card (`html.side-float`, `kit/styles/sidebar.css`)
+### Floating card (`html.side-float`, `app/styles/side.css`)
 Root class only; the sidebar's markup stays the list's (`.side-filter`, `NavGroup`/`NavRow`, `.side-foot`).
 ```css
 html.side-float{--side:252px}  html.side-float.side-collapsed{--side:0px}
@@ -208,25 +178,3 @@ html.side-float #sidebar .nav-row.on{background:var(--l2);box-shadow:none}      
 html.side-float .nav-head .chev{order:-1;margin-left:-2px;opacity:1;color:var(--t4)}     /* carets first, always */
 ```
 Empty kinds fold into one row (any sidebar): `<button class="nav-fold" title="Remotes, stashes, …"><i:chev/><span class="lbl">Remotes, stashes, worktrees…</span><span class="n">0</span></button>` — 26px, 12px `--t4`, caret turned −90°, mono count right.
-
-## Dock (`Dock`, `kit/styles/dock.css`)
-Which apps: SKILL.md §1 Dock. The app owns the documents; the dock mirrors them by id.
-```rust
-let dock = Dock::<App>::new("Repositories").keys("⌘").add("Add a repository", "")
-	.on_select(|app: &mut App, id| app.switch(id))            // click (⌘1–9 are the app's keys)
-	.on_close(|app: &mut App, id| app.close(id))              // middle-click
-	.on_move(|app: &mut App, id, to| app.reorder(id, to))     // drag / ⌥↑↓: the dock already shows it
-	.on_menu(|app: &mut App, id, x, y| app.mark_menu(id, x, y))
-	.on_add(|app: &mut App, plus| app.open_menu_right_of(plus));
-let dock = Component::mount(dock, ui, body);                  // html.has-dock
-// sync (only when changed): one DockItem per document, status by priority
-dock.set_items(ui, &[DockItem::new("7", "kv-scratch").detail("main · 3 changes").pip(DockPip::Attention("3".into())),
-	DockItem::new("8", "New Tab").icon(Icon::Branch)], Some("7"));
-```
-```css
-html.has-dock{--dock:52px}  html.has-dock #sidebar{left:var(--dock)}  html.has-dock #panel{left:calc(var(--dock) + var(--side))}
-.dk .sq{width:32px;height:32px;border-radius:10px;background:var(--mk);opacity:.62}  .dk.on .sq{opacity:1;border-radius:12px;box-shadow:0 0 0 2px var(--page),0 0 0 3.5px rgb(from var(--accent) r g b/55%)}
-.dk::before{left:-10px;top:8px;bottom:8px;width:4px;border-radius:0 3px 3px 0;background:var(--t1);opacity:0;transform:scaleY(.4)}  .dk.on::before{opacity:1;transform:none}
-.dk-pip{position:absolute;top:-2px;right:-3px;height:15px;min-width:15px;border-radius:999px;font:500 9.5px/15px var(--mono);color:#fff;box-shadow:0 0 0 2px var(--page)}  .dk-pip.att{background:var(--ink-pen)}  .dk-pip.acc{background:var(--accent)}
-.dk-list.dragging .dk{transition:transform .32s var(--out)}  .dk.lifted .sq{transform:scale(1.08)}   /* the held mark: inline translateY, springs home on drop */
-```

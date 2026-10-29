@@ -8,8 +8,8 @@
 use std::{cell::RefCell, fs, path::PathBuf, rc::Rc, sync::Arc};
 
 use serde_json::Value;
-use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_markdown::{Definitions, Options, RunKind, parse_mapped};
+use stencil_markdown_view::{Builder, Hooks, Images, Picture, Sink, TaskToggle};
 use stencil_ui::{
 	Component, HasUi, ImageKey, InputEvent, Key, Modifiers, NodeId, Tag, Ui,
 	gfx::{self, ImageData, ImageFormat},
@@ -32,7 +32,7 @@ impl HasUi for App {
 /// A fresh app with the kit installed and a `div.md` to build into.
 fn app() -> (App, NodeId) {
 	let mut app = App { ui: Ui::new(), log: Vec::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let root = app.ui.create(Tag::Div);

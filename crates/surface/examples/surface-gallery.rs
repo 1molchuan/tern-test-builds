@@ -66,7 +66,7 @@ fn main() {
 	stencil_effects::install();
 	let mut app = App { ui: Ui::new() };
 	let ui = &mut app.ui;
-	stencil_kit::install(ui);
+	stencil_kit::install(ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	stencil_termview::add_symbols(&mut ui.fonts);
 	stencil_kit::add_sheets(ui, &[stencil_termview::SHEET]);

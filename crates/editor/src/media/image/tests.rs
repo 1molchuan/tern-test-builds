@@ -88,6 +88,8 @@ impl EditorHost for App {
 /// the toolbar takes its row).
 fn app(kind: Kind, reduced: bool) -> App {
 	let mut ui = Ui::<App>::new();
+	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.tokens);
+	stencil_kit::add_sheets(&mut ui, stencil_theme_geist::GEIST.skins);
 	stencil_kit::add_sheets(&mut ui, stencil_kit::SHEETS);
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(800.0, 600.0, 2.0);
@@ -170,12 +172,7 @@ impl App {
 
 	/// Presses `key` with `mods` on the focused image.
 	fn key(&mut self, key: Key, mods: Modifiers) {
-		self.send(InputEvent::KeyDown {
-			key,
-			mods,
-			repeat: false,
-			physical: Default::default(),
-		});
+		self.send(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
 		self.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 	}
 }

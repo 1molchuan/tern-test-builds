@@ -12,8 +12,8 @@
 //! `--warmup` untimed and `--iters` timed frames):
 //!
 //! - `restyle`: about 10k nodes of nested lists under a ~50-rule sheet of
-//!   descendant, child and attribute selectors; a frame toggles a class on
-//!   the root.
+//!   descendant, child and attribute selectors; a frame toggles a class on the
+//!   root.
 //! - `restyle_leaf`: the `restyle` tree; a frame toggles a class on one leaf
 //!   (the incremental restyle path).
 //! - `layout`: a 5k-row flex column of short text rows; a frame changes the
@@ -21,9 +21,9 @@
 //! - `text`: 2k paragraphs of mixed Latin, CJK and emoji; a frame changes the
 //!   container width.
 //! - `paint`: 200 custom-painted rows (rects and a glyph run each) in a scroll
-//!   container; a frame toggles a class on the container that changes only
-//!   the rows' background color, then builds the scene, so every row restyles
-//!   and its painter runs again.
+//!   container; a frame toggles a class on the container that changes only the
+//!   rows' background color, then builds the scene, so every row restyles and
+//!   its painter runs again.
 //! - `scene`: the `paint` document; a frame marks every row for repaint
 //!   ([`Document::mark_paint`]) and builds the scene (painters run, no
 //!   restyle).
@@ -122,10 +122,15 @@ fn measure(name: &str, args: &Args, mut frame: impl FnMut(usize)) {
 	}
 	times.sort_by(f64::total_cmp);
 	let n = times.len();
-	let median = if n % 2 == 0 { (times[n / 2 - 1] + times[n / 2]) * 0.5 } else { times[n / 2] };
+	let median = if n % 2 == 0 {
+		(times[n / 2 - 1] + times[n / 2]) * 0.5
+	} else {
+		times[n / 2]
+	};
 	let p90 = times[(n * 9).div_ceil(10) - 1];
 	println!(
-		"{{\"name\":\"{name}\",\"iters\":{n},\"median_ms\":{median:.4},\"p90_ms\":{p90:.4},\"min_ms\":{:.4}}}",
+		"{{\"name\":\"{name}\",\"iters\":{n},\"median_ms\":{median:.4},\"p90_ms\":{p90:.4},\
+		 \"min_ms\":{:.4}}}",
 		times[0]
 	);
 }
@@ -322,7 +327,8 @@ impl PaintedRows {
 	/// rasterizing happens at render time, which no scenario does.
 	fn new(gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> Self {
 		let mut doc = document(
-			"body{margin:0;font:400 13px/18px 'Ioskeley Mono Term',monospace;color:#1b1c20;background:#fff}
+			"body{margin:0;font:400 13px/18px 'Ioskeley Mono \
+			 Term',monospace;color:#1b1c20;background:#fff}
 .scroller{height:400px;overflow:auto}
 .prow{height:24px;background:#fff}
 .scroller.alt .prow{background:#f4f6fb}
@@ -346,21 +352,31 @@ impl PaintedRows {
 	/// Panics unless a painter ran since [`Self::painted`] was last reset.
 	fn assert_painted(&self, name: &str) {
 		let runs = self.painted.get();
-		assert!(runs > 0, "{name}: no painter ran on the last timed frame; the bench measures nothing");
+		assert!(
+			runs > 0,
+			"{name}: no painter ran on the last timed frame; the bench measures nothing"
+		);
 	}
 }
 
 /// Row `i`'s painter: a background bar, four marks and a glyph run, built in
 /// the shared `scratch` buffer, counting its runs in `painted`.
-fn row_painter(i: usize, scratch: Rc<RefCell<Vec<gfx::GlyphInstance>>>, painted: Rc<Cell<u64>>) -> Painter {
+fn row_painter(
+	i: usize,
+	scratch: Rc<RefCell<Vec<gfx::GlyphInstance>>>,
+	painted: Rc<Cell<u64>>,
+) -> Painter {
 	let seed = (i * RUN_GLYPHS) as u64;
 	Rc::new(move |cx| {
 		painted.set(painted.get() + 1);
 		let c = cx.content;
 		let bar = gfx::Paint::Solid(Rgba::new(0.85, 0.87, 0.92, 1.0));
 		let mark = gfx::Paint::Solid(Rgba::new(0.23, 0.42, 1.0, 1.0));
-		cx.scene
-			.fill(gfx::Rect::new(c.x, c.y + 1.0, c.w, PAINT_ROW_H - 2.0), gfx::Radii::all(4.0), &bar);
+		cx.scene.fill(
+			gfx::Rect::new(c.x, c.y + 1.0, c.w, PAINT_ROW_H - 2.0),
+			gfx::Radii::all(4.0),
+			&bar,
+		);
 		for m in 0..4 {
 			let x = c.x + 8.0 + m as f32 * 14.0;
 			cx.scene
@@ -458,7 +474,9 @@ fn scene(args: &Args, gpu: Option<&gfx::Gpu>) {
 /// Times scroll steps through 200 custom-painted rows plus the scene build:
 /// the retained-recording fast path, where painters do not run.
 fn scene_scroll(args: &Args, gpu: Option<&gfx::Gpu>) {
-	let Some(gpu) = gpu else { return skip("scene_scroll") };
+	let Some(gpu) = gpu else {
+		return skip("scene_scroll");
+	};
 	let mut renderer = gfx::Renderer::new(gpu);
 	let mut p = PaintedRows::new(gpu, &mut renderer);
 	measure("scene_scroll", args, |k| {

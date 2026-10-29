@@ -147,7 +147,7 @@ fn a_million_lines_scroll_without_allocating_and_take_keystrokes() {
 	let meta = FileMeta::new("bench.rs", Kind::Code, size, encoding::Meta::default(), false);
 	let doc = Document::new(text, meta, &waker);
 	let mut app = App { ui: Ui::new(), view: None, doc };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_highlight::install();
 	stencil_kit::add_sheets(&mut app.ui, &[stencil_code::SHEET]);
 	app.ui.set_viewport(1440.0, 900.0, 2.0);

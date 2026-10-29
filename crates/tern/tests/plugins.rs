@@ -115,10 +115,8 @@ impl Daemon {
 	/// Stops it as `tern daemon` stops on SIGTERM (its state saved) and
 	/// starts another on the same socket, which restores it.
 	fn stop_and_restart(&mut self) {
-		let _ = stencil_sys::process::signal(
-			self.child.id(),
-			stencil_sys::process::Signal::Terminate,
-		);
+		let _ =
+			stencil_sys::process::signal(self.child.id(), stencil_sys::process::Signal::Terminate);
 		let _ = self.child.wait();
 		assert!(state_of(&self.socket).exists(), "the stopped daemon saved its state");
 		self.child = spawn_daemon(&self.socket, self.config.path());

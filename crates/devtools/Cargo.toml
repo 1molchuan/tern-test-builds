@@ -32,6 +32,7 @@ stencil-highlight.workspace = true
 stencil-kit.workspace = true
 stencil-platform.workspace = true
 stencil-textbuf = { workspace = true, optional = true }
+stencil-theme-geist.workspace = true
 stencil-thread.workspace = true
 stencil-trace.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }

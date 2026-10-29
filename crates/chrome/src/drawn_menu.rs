@@ -292,7 +292,7 @@ mod tests {
 	/// `menu()` drawn at (40, 30) in an 800 × 600 document.
 	fn shown() -> (Page, DrawnMenu) {
 		let mut doc = Page { ui: Ui::new() };
-		stencil_kit::install(&mut doc.ui);
+		stencil_kit::install(&mut doc.ui, &stencil_theme_geist::GEIST);
 		doc.ui.set_viewport(800.0, 600.0, 1.0);
 		let mut drawn = DrawnMenu::default();
 		drawn.open(&mut doc.ui, resolve(&menu(), Target::Linux, "App"), [40.0, 30.0]);

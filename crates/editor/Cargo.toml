@@ -42,6 +42,7 @@ xutf.workspace = true
 [dev-dependencies]
 gif.workspace = true
 serde_json.workspace = true
+stencil-theme-geist.workspace = true
 
 [lints]
 workspace = true

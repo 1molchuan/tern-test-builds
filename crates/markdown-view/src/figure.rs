@@ -12,7 +12,7 @@
 //! SVG does not parse shows as an `svg` code block. A mapped render (an
 //! editor) shows every SVG fence as the code block it edits as.
 
-use stencil_diagram_view::figure::{self, Fence};
+use stencil_diagram_view::figure::{self, Fence as FigureFence};
 
 use super::*;
 
@@ -33,8 +33,8 @@ impl<A: HasUi> Builder<'_, A> {
 		let at = self.fence_at(source, root);
 		let partial = self.streaming && !closed;
 		let (state, size) = match figure::fence(self.ui, root, at, source, partial) {
-			Fence::Figure { state, size } => (state, size),
-			Fence::Code => return self.code(parent, "svg", source, true),
+			FigureFence::Figure { state, size } => (state, size),
+			FigureFence::Code => return self.code(parent, "svg", source, true),
 		};
 		let fig = self.el(parent, Tag::Figure, &["mfig", "sfig"]);
 		figure::bind(&state, fig);

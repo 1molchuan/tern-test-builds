@@ -421,10 +421,7 @@ mod tests {
 
 	impl Drop for Shell {
 		fn drop(&mut self) {
-			let _ = stencil_sys::process::signal_group(
-				self.pid(),
-				stencil_sys::process::Signal::Kill,
-			);
+			let _ = stencil_sys::process::signal_group(self.pid(), stencil_sys::process::Signal::Kill);
 			let _ = self.0.wait();
 		}
 	}

@@ -45,9 +45,9 @@
 //! view mounts the blocks it wants ([`mount_main`]) as it syncs and fits. A
 //! frame streaming into one block restamps only the blocks stamped since
 //! the last sync. The host holds its viewport's top on what shows there
-//! ([`stencil_ui::Document::set_scroll_anchor`]: a box, or a block by its slot), so
-//! blocks measured shorter or taller than estimated move the viewport with
-//! what it shows rather than shift what it shows. Nested columns lay their
+//! ([`stencil_ui::Document::set_scroll_anchor`]: a box, or a block by its
+//! slot), so blocks measured shorter or taller than estimated move the viewport
+//! with what it shows rather than shift what it shows. Nested columns lay their
 //! children out near the viewport after their first measurement
 //! (`content-visibility: auto`, [`crate::flow`]).
 //!
@@ -4492,7 +4492,10 @@ fn respace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 /// `main`'s resolved row gap and content top (px), after layout.
 fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 	let main = ui.node(main);
-	(main.style().computed.px(Property::RowGap, 0.0), main.layout().border[0] + main.layout().padding[0])
+	(
+		main.style().computed.px(Property::RowGap, 0.0),
+		main.layout().border[0] + main.layout().padding[0],
+	)
 }
 
 /// Runs pending fits; true only when they changed the rendered document.

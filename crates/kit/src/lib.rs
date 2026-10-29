@@ -21,6 +21,8 @@ pub mod particles;
 pub mod scroll;
 pub mod scrollbar;
 pub mod sheets;
+#[cfg(test)]
+mod testing;
 mod theme;
 
 pub use components::*;

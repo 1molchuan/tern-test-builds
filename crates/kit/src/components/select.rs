@@ -859,7 +859,7 @@ mod tests {
 
 	fn app() -> App {
 		let mut app = App { ui: Ui::new(), got: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		app
 	}

@@ -141,7 +141,7 @@ fn options() -> stencil_platform::WindowOptions {
 pub fn boot(_: &[String], _: Mode) -> Result<Gallery, String> {
 	stencil_effects::install();
 	let mut ui = Ui::new();
-	stencil_kit::install(&mut ui);
+	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 	ui.add_sheet("effects.css", include_str!("effects/effects.css"));
 	let body = ui.body();
 	let top = node(&mut ui, body, Tag::Header, "fx-top", "");

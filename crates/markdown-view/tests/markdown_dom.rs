@@ -293,7 +293,7 @@ fn markdown_dom_matches_page_html() {
 	assert!(paths.len() > 50, "fixtures found: {}", paths.len());
 
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	let body = app.ui.body();
 	let mut failures = String::new();
@@ -383,7 +383,7 @@ fn attr(ui: &Ui<App>, id: NodeId, name: &str) -> Option<String> {
 /// Mounts `src` in a laid-out 800px viewport; returns the app and the `.md`.
 fn mount(src: &str) -> (App, NodeId) {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let body = app.ui.body();
@@ -554,7 +554,7 @@ fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
 	assert!(with_class(&app.ui, md, "mfig-open").is_empty(), "no handler, no Open button");
 
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	let body = app.ui.body();
 	let view = MarkdownView::default().source(src).streaming(true);
@@ -580,7 +580,7 @@ fn figures_open_only_when_handled_and_wait_for_their_closing_fence() {
 #[test]
 fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let body = app.ui.body();
@@ -648,7 +648,7 @@ fn click(app: &mut App, el: NodeId) {
 #[test]
 fn complete_figures_toggle_copy_and_zoom() {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let body = app.ui.body();
@@ -711,7 +711,7 @@ fn complete_figures_toggle_copy_and_zoom() {
 /// view in.
 fn scrolled_app() -> (App, NodeId) {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	let errors = app
 		.ui
@@ -756,7 +756,7 @@ fn laid_out_lines(ui: &Ui<App>) -> usize {
 #[test]
 fn streaming_code_keeps_its_colors_between_highlight_batches() {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	let body = app.ui.body();
 	let mut source = String::from("```ts\nconst first = 1;\nconst second = 2");
@@ -796,7 +796,7 @@ fn streaming_code_keeps_its_colors_between_highlight_batches() {
 #[test]
 fn streaming_code_updates_context_and_discards_obsolete_highlights() {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	let body = app.ui.body();
 	let mut handle = Component::mount(

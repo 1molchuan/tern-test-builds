@@ -8,9 +8,9 @@
 //! [`Integration`](crate::Integration) extension; [`SystemEvent`]s are what
 //! comes back ([`HasSystem::system_event`](crate::HasSystem::system_event)).
 
+use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{collections::VecDeque, fs, sync::Arc};
-use std::path::{Path, PathBuf};
 
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
@@ -132,8 +132,8 @@ pub enum SystemEvent {
 	/// (also `--open-url` on the launch's or a second launch's command line).
 	OpenUrl(String),
 	/// Another launch handed over its command line (`single_instance` in
-	/// [`#[app]`](stencil_window::app)); its `--open-url` / `--open-file` requests
-	/// follow as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`].
+	/// [`#[app]`](stencil_window::app)); its `--open-url` / `--open-file`
+	/// requests follow as [`SystemEvent::OpenUrl`] / [`SystemEvent::OpenFiles`].
 	SecondInstance {
 		/// Its arguments, without the program name and open requests.
 		args: Vec<String>,
@@ -328,14 +328,15 @@ struct State {
 /// answers, prompts, their settings panes), sounds and launching at login,
 /// plus cached accent color and display snapshots.
 ///
-/// The app owns one (returned by [`HasSystem::system`](crate::HasSystem::system)) and
-/// calls it from any handler, without a [`Host`]: drivers push requests to
-/// the host after every event, wake and frame (set-state calls such as
-/// [`System::set_badge`] only when the state changed), and the answers
-/// arrive at [`HasSystem::system_event`](crate::HasSystem::system_event): dialog results
-/// under the id the call returned, share outcomes, registration results,
-/// global input, and the failures of shell calls, notifications, shares,
-/// registrations, global shortcuts, sounds, permission settings and the
+/// The app owns one (returned by
+/// [`HasSystem::system`](crate::HasSystem::system)) and calls it from any
+/// handler, without a [`Host`]: drivers push requests to the host after every
+/// event, wake and frame (set-state calls such as [`System::set_badge`] only
+/// when the state changed), and the answers
+/// arrive at [`HasSystem::system_event`](crate::HasSystem::system_event):
+/// dialog results under the id the call returned, share outcomes, registration
+/// results, global input, and the failures of shell calls, notifications,
+/// shares, registrations, global shortcuts, sounds, permission settings and the
 /// login item as [`SystemEvent::Failed`]. Windows read the permissions and
 /// the login item when they attach, when they gain focus and, while a
 /// permission asked for is not granted, every 2 s.

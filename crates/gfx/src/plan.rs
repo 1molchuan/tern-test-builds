@@ -3072,10 +3072,9 @@ impl Canvas {
 			&& layer.clip.is_none()
 			&& layer.blend == BlendMode::Normal
 			&& layer.opacity.is_finite()
-			&& layer
-				.filters
-				.iter()
-				.all(|f| matches!(f, Filter::Custom { kind, params, .. } if kind.area(params).is_some()));
+			&& layer.filters.iter().all(
+				|f| matches!(f, Filter::Custom { kind, params, .. } if kind.area(params).is_some()),
+			);
 		if !plain || cx.me == Some(fragment.id) {
 			return false;
 		}
@@ -3445,12 +3444,11 @@ impl Canvas {
 			let cell =
 				[(tw + 2 * guard).div_ceil(align) * align, (th + 2 * guard).div_ceil(align) * align];
 			let area = u64::from(cell[0]) * u64::from(cell[1]);
-			let shares = !layer.backdrop.iter().any(|f| {
-				matches!(
-					f,
-					Filter::Displacement { .. } | Filter::Custom { .. }
-				)
-			}) && cell[0].max(cell[1]) <= sh.max_dim / 2;
+			let shares = !layer
+				.backdrop
+				.iter()
+				.any(|f| matches!(f, Filter::Displacement { .. } | Filter::Custom { .. }))
+				&& cell[0].max(cell[1]) <= sh.max_dim / 2;
 			let sig = shares.then(|| hash_of(&layer.backdrop[..]));
 			// Something drawn since the batch began shows through this region:
 			// its passes must run later than the batch's.
@@ -3820,7 +3818,9 @@ impl Canvas {
 						},
 						None => cur,
 					};
-					let row = shape.as_ref().map_or(NONE, |s| self.push_shape(s, [0.0; 2]));
+					let row = shape
+						.as_ref()
+						.map_or(NONE, |s| self.push_shape(s, [0.0; 2]));
 					let pass = CustomPass {
 						kind,
 						params,
@@ -3928,14 +3928,20 @@ impl Canvas {
 			for (row, column) in p.v[11..14].iter_mut().zip(space.project.to_cols_array_2d()) {
 				*row = [column[0], column[1], column[2], 0.0];
 			}
-			for (at, param) in [4, 7].into_iter().zip(custom.params.iter().take(MAX_SPATIAL_PARAMS)) {
+			for (at, param) in [4, 7]
+				.into_iter()
+				.zip(custom.params.iter().take(MAX_SPATIAL_PARAMS))
+			{
 				p.v[at] = *param;
 			}
 			if in_place {
 				src_at = space.src_at;
 			}
 		} else {
-			for (v, param) in p.v.iter_mut().zip(custom.params.iter().take(MAX_FILTER_PARAMS)) {
+			for (v, param) in
+				p.v.iter_mut()
+					.zip(custom.params.iter().take(MAX_FILTER_PARAMS))
+			{
 				*v = *param;
 			}
 		}

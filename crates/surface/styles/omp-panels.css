@@ -44,7 +44,7 @@
 			margin-bottom: var(--ov-end);
 		}
 	}
-	/* lists: the palette's rows (kit palette.css .ck-item), roomy and rounded, the selection a
+	/* lists: the palette's rows (the theme's palette.css .ck-item), roomy and rounded, the selection a
 	   neutral fill with the brand-gradient edge (list.css draws it) */
 	.sf-list:not(.virtual) {
 		--sf-row: 32px;

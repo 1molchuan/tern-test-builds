@@ -82,7 +82,7 @@ pub use custom::{
 pub use image::{Image, ImageData, ImageFormat, ImageRegion};
 pub use memory::{CanvasMemory, FragmentMemory, Memory};
 #[cfg(feature = "custom-gpu")]
-pub use node::{NodeEncode, NodeUpload, RenderNode};
+pub use node::{NodeEncode, NodeState, NodeUpload, RenderNode};
 pub use options::RenderOptions;
 pub use path::Path;
 pub use plan::filter_margin;

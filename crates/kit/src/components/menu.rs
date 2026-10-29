@@ -1042,7 +1042,7 @@ mod tests {
 	/// An app with a focused button (the menu's opener) and `menu` open.
 	fn open(menu: Menu<App>) -> (App, NodeId, MenuHandle) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		let body = app.ui.body();
 		let opener = app.ui.create(Tag::Button);
@@ -1074,7 +1074,7 @@ mod tests {
 	/// below it.
 	fn open_under(menu: Menu<App>, viewport: [f32; 2], x: f32, y: f32) -> (App, NodeId, NodeId) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(viewport[0], viewport[1], 1.0);
 		let body = app.ui.body();
 		let anchor = app.ui.create(Tag::Button);
@@ -1290,7 +1290,7 @@ mod tests {
 	#[test]
 	fn a_press_on_a_surface_keeping_it_closes_the_menu_opened_from_there() {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui.set_viewport(800.0, 600.0, 1.0);
 		// A canvas: focused when the menu opened, it keeps every press to
 		// itself and takes focus back.
@@ -1330,7 +1330,7 @@ mod tests {
 	/// submenu: the menu's top-left and the submenu's offset from it.
 	fn zoomed(zoom: f32) -> ([f32; 2], [f32; 2]) {
 		let mut app = App { ui: Ui::new(), log: Rc::default() };
-		crate::install(&mut app.ui);
+		crate::install(&mut app.ui, &crate::testing::GEIST);
 		app.ui
 			.add_sheet("zoom", &format!("body>.pop{{zoom:{zoom}}}"));
 		app.ui.set_viewport(1600.0, 1200.0, 1.0);

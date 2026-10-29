@@ -7,11 +7,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use stencil_color::Rgba;
 use stencil_css::{
 	FilterFn, Image, Keyword, Length, PResult, Parser, Property, Value, grammar, interpolate,
 	parse_value, register_filter_fn, register_image_fn, register_paint_name,
 };
-use stencil_color::Rgba;
 
 /// `test-glow([<color>] [<length>])`: always two values, defaulted.
 fn glow(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
@@ -53,8 +53,13 @@ fn registered_functions_parse_serialize_interpolate_and_freeze() {
 	};
 	assert_eq!(*id, glow_id);
 	assert_eq!(id.name(), "test-glow");
-	assert_eq!(&args[..], [Value::Color(Rgba::new(1.0, 0.0, 0.0, 1.0)), Value::Length(Length::Px(4.0))]);
-	let text = Value::Filters(filters.clone()).css(Property::Filter).to_string();
+	assert_eq!(&args[..], [
+		Value::Color(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		Value::Length(Length::Px(4.0))
+	]);
+	let text = Value::Filters(filters.clone())
+		.css(Property::Filter)
+		.to_string();
 	assert!(text.starts_with("blur(2px) test-glow(") && text.ends_with(" 4px)"), "{text}");
 	assert_eq!(value(Property::Filter, &text), Value::Filters(filters));
 	assert!(parse_value(Property::Filter, "test-glow(red 4px 1)").is_err(), "exhaustion checked");
@@ -66,7 +71,9 @@ fn registered_functions_parse_serialize_interpolate_and_freeze() {
 	let Some(Value::Filters(mid)) = interpolate(&a, &b, 0.5) else {
 		panic!("interpolates")
 	};
-	let FilterFn::Registered { args, .. } = &mid[0] else { panic!() };
+	let FilterFn::Registered { args, .. } = &mid[0] else {
+		panic!()
+	};
 	assert_eq!(args[1], Value::Length(Length::Px(5.0)));
 	assert!(matches!(args[0], Value::Color(c) if c.r() > 0.4 && c.b() > 0.4));
 	// currentColor against a color does not interpolate: discrete.
@@ -79,7 +86,9 @@ fn registered_functions_parse_serialize_interpolate_and_freeze() {
 		panic!("images")
 	};
 	assert_eq!(images[0], Image::Registered { id: dots_id, args: [Value::Number(3.0)].into() });
-	let Image::Paint { source, args } = &images[1] else { panic!("{images:?}") };
+	let Image::Paint { source, args } = &images[1] else {
+		panic!("{images:?}")
+	};
 	assert_eq!(*source, rings);
 	assert_eq!(source.name(), "test-rings");
 	assert_eq!(&args[..], [
@@ -97,7 +106,10 @@ fn registered_functions_parse_serialize_interpolate_and_freeze() {
 	let Some(Value::Images(mid)) = interpolate(&a, &b, 0.25) else {
 		panic!("interpolates")
 	};
-	assert_eq!(mid[0], Image::Paint { source: rings, args: [Value::Length(Length::Px(2.0))].into() });
+	assert_eq!(mid[0], Image::Paint {
+		source: rings,
+		args:   [Value::Length(Length::Px(2.0))].into(),
+	});
 
 	let late = catch_unwind(|| {
 		register_filter_fn("test-late", glow);

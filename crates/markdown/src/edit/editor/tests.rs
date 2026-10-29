@@ -25,7 +25,7 @@ struct Host;
 
 /// The read-only renderer's sheets, which style the editor alike.
 const KIT_SHEETS: [(&str, &str); 2] = [
-	("expanded.css", include_str!("../../../../kit/styles/expanded.css")),
+	("doc.css", include_str!("../../../../theme-geist/styles/doc.css")),
 	("markdown.css", include_str!("../../../../kit/styles/markdown.css")),
 ];
 

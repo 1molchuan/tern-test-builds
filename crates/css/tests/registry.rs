@@ -6,11 +6,11 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use stencil_css::{
-	DeclValue, Invalidation, Keyword, Length, PResult, Parser, Property, PropertyDesc, Syntax, Value,
-	interpolate_property, parse_stylesheet, parse_value, register_property,
-};
 use stencil_color::Rgba;
+use stencil_css::{
+	DeclValue, Invalidation, Keyword, Length, PResult, Parser, Property, PropertyDesc, Syntax,
+	Value, interpolate_property, parse_stylesheet, parse_value, register_property,
+};
 
 /// A desc with the common defaults.
 const fn desc(name: &'static str, syntax: Syntax, initial: &'static str) -> PropertyDesc {
@@ -112,15 +112,12 @@ fn registered_properties_parse_interpolate_and_freeze() {
 	assert!(parse_value(level, "inherit").is_ok(), "CSS-wide keywords apply");
 
 	// Serialization round-trips.
-	for (p, text) in [
-		(level, "2.5"),
-		(mode, "hard"),
-		(offset, "4px 1em"),
-		(turn, "45deg"),
-		(delays, "1s, 0.5s"),
-	] {
+	for (p, text) in
+		[(level, "2.5"), (mode, "hard"), (offset, "4px 1em"), (turn, "45deg"), (delays, "1s, 0.5s")]
+	{
 		let v = parse_value(p, text).expect("parses");
-		assert_eq!(parse_value(p, &v.css(p).to_string()), Ok(v), "{text}");
+		let css = v.css(p).to_string();
+		assert_eq!(parse_value(p, &css), Ok(v), "{text}");
 	}
 
 	// Interpolation: by value kind, or the native syntax's own.

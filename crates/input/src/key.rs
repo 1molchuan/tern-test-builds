@@ -5,9 +5,9 @@ use std::fmt;
 
 /// Logical key of a key event.
 ///
-/// Hosts report [`Key::Char`] with Shift applied (`charactersIgnoringModifiers`:
-/// ⇧⌘Z is `'Z'`); documents receive letters lower case, Shift being in the
-/// modifiers ([`Key::lowercase`]).
+/// Hosts report [`Key::Char`] with Shift applied
+/// (`charactersIgnoringModifiers`: ⇧⌘Z is `'Z'`); documents receive letters
+/// lower case, Shift being in the modifiers ([`Key::lowercase`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
 	/// A printable key and the character it types.
@@ -63,7 +63,13 @@ impl Key {
 	/// a PC's Ctrl key is ⌘'s); `None` for every other key, Caps Lock and Fn
 	/// among them.
 	pub const fn modifier(self) -> Option<Modifiers> {
-		let none = Modifiers { shift: false, ctrl: false, alt: false, meta: false, right_alt: false };
+		let none = Modifiers {
+			shift:     false,
+			ctrl:      false,
+			alt:       false,
+			meta:      false,
+			right_alt: false,
+		};
 		Some(match self {
 			Self::Other(Code::ShiftLeft | Code::ShiftRight) => Modifiers { shift: true, ..none },
 			Self::Other(Code::ControlLeft | Code::ControlRight) => Modifiers { ctrl: true, ..none },
@@ -79,9 +85,8 @@ impl Key {
 	pub fn us_physical(self) -> (Code, Option<char>) {
 		let code = match self {
 			Self::Char(ch) => {
-				return Code::us_key(ch).map_or((Code::Unidentified, None), |(code, base)| {
-					(code, Some(base))
-				});
+				return Code::us_key(ch)
+					.map_or((Code::Unidentified, None), |(code, base)| (code, Some(base)));
 			},
 			Self::Space => return (Code::Space, Some(' ')),
 			Self::Enter => Code::Enter,

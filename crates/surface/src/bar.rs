@@ -212,7 +212,9 @@ fn overflow<A: 'static>(ui: &Ui<A>, el: NodeId) -> f32 {
 	ui.children(el)
 		.iter()
 		.map(|&c| ui.node(c))
-		.filter(|n| n.layout().has_box && !n.style().computed.is(Property::Position, Keyword::Absolute))
+		.filter(|n| {
+			n.layout().has_box && !n.style().computed.is(Property::Position, Keyword::Absolute)
+		})
 		.map(|n| n.layout().x + n.layout().width - right)
 		.fold(f32::NEG_INFINITY, f32::max)
 }

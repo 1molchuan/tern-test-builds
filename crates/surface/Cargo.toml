@@ -37,6 +37,7 @@ stencil-effects.workspace = true
 stencil-encoding.workspace = true
 # surface-render: the model fences chat fixtures hold.
 stencil-model.workspace = true
+stencil-theme-geist.workspace = true
 
 [lints]
 workspace = true

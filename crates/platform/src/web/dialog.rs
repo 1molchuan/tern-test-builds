@@ -551,7 +551,7 @@ async fn write_file(handle: &FileHandle, contents: &[u8]) -> Result<(), JsValue>
 }
 
 /// The message of a thrown JS error (`name: message`).
-fn message(error: &JsValue) -> String {
+pub(super) fn message(error: &JsValue) -> String {
 	let field = |name: &str| {
 		Reflect::get(error, &JsValue::from_str(name))
 			.ok()

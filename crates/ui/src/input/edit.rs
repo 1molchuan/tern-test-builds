@@ -21,11 +21,10 @@
 //!   its buffer and calls [`Event::prevent`] (handled). Commands arrive while
 //!   composing too.
 //! - Copy and Cut arrive as [`BeforeInput::Command`]: the handler answers
-//!   synchronously by putting the text on the clipboard with
-//!   [`Document::copy`] (the host takes it after the event) and preventing.
-//!   An unprevented
-//!   Copy copies the document selection, as it would without an edit context.
-//!   Paste is read from the host clipboard by the driver and arrives as
+//!   synchronously by putting the text on the clipboard with [`Document::copy`]
+//!   (the host takes it after the event) and preventing. An unprevented Copy
+//!   copies the document selection, as it would without an edit context. Paste
+//!   is read from the host clipboard by the driver and arrives as
 //!   [`BeforeInput::Paste`].
 //! - Tab moves focus, except in a multi-line editable context, where it is text
 //!   (the platform's `insertTab:` command; ⇧Tab reaches `KeyDown`). Read-only

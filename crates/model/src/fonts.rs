@@ -62,7 +62,8 @@ impl Inner {
 	/// The registry with the page fonts; None when they do not parse.
 	fn load() -> Option<Self> {
 		let mut text = FontSystem::new();
-		stencil_kit::register_fonts(&mut text)
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut text)
 			.inspect_err(|e| tracing::warn!(error = %e, "model text has no fonts"))
 			.ok()?;
 		Some(Self {
@@ -169,13 +170,13 @@ mod tests {
 	use super::*;
 
 	/// The page's Geist.
-	const GEIST: &[u8] = include_bytes!("../../../../assets/fonts/GeistVariable.ttf");
+	const GEIST: &[u8] = include_bytes!("../../../assets/fonts/GeistVariable.ttf");
 	/// The page's regular Ioskeley Mono.
-	const MONO: &[u8] = include_bytes!("../../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf");
+	const MONO: &[u8] = include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Regular.ttf");
 	/// The page's medium Ioskeley Mono (it serves bold).
-	const MONO_BOLD: &[u8] = include_bytes!("../../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf");
+	const MONO_BOLD: &[u8] = include_bytes!("../../../assets/fonts/IoskeleyMonoTerm-Medium.ttf");
 	/// Nerd Fonts' icons, the private-use fallback an app registers.
-	const SYMBOLS: &[u8] = include_bytes!("../../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
+	const SYMBOLS: &[u8] = include_bytes!("../../../assets/fonts/SymbolsNerdFont-Regular.ttf");
 
 	/// The face `fonts` gives `ch` for `families`.
 	fn face(

@@ -264,8 +264,9 @@ fn key(app: &mut Tern, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Whether the lightbox's view gives `key` up to it ([`CodeHost::keeps`](stencil_code::CodeHost::keeps)):
-/// plain ←/→ while there are images to step to.
+/// Whether the lightbox's view gives `key` up to it
+/// ([`CodeHost::keeps`](stencil_code::CodeHost::keeps)): plain ←/→ while there
+/// are images to step to.
 pub fn keeps(app: &Tern, key: &Key, mods: Modifiers) -> bool {
 	let plain = !mods.meta && !mods.ctrl && !mods.alt;
 	plain

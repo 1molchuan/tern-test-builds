@@ -28,6 +28,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_code::git::Kind;
 use stencil_kit::caret::{self, CaretShape, CursorStyle};
 use stencil_markdown::edit::Selection as TreeSelection;
 use stencil_ui::{
@@ -38,7 +39,6 @@ use stencil_ui::{
 };
 
 use super::MarkdownEditor;
-use stencil_code::git::Kind;
 
 /// A block or underline caret's width as a share of its line's height,
 /// where the character after it gives none (a line's end, an image).
@@ -251,7 +251,10 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	super::find::marks(ed, ui, col, &mut found);
 	let caret = sync_preedit(ed, ui, col).or_else(|| ed.editor.caret_rect(ui));
 	if let Some(c) = caret {
-		ui.set_edit_caret(ed.editor.root(), gfx::Rect::new(c.x, c.y, stencil_code::cursor::THIN, c.h));
+		ui.set_edit_caret(
+			ed.editor.root(),
+			gfx::Rect::new(c.x, c.y, stencil_code::cursor::THIN, c.h),
+		);
 	}
 	let shape = ed.cursor.shape;
 	let caret = caret.filter(|_| editable).map(|c| {

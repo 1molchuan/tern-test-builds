@@ -632,13 +632,7 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Top::Highlight(None)));
 		},
 		Header::Pseudo(pseudo) => {
-			text_el(
-				ui,
-				host,
-				Tag::Div,
-				"dt-st-inhead",
-				&format!("Pseudo {pseudo} element"),
-			);
+			text_el(ui, host, Tag::Div, "dt-st-inhead", &format!("Pseudo {pseudo} element"));
 		},
 	}
 	let head = el_head(ui, host);

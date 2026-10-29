@@ -948,7 +948,11 @@ impl HexView {
 		let _span = tracing::trace_span!("hex_tick").entered();
 		let mut relayout = false;
 		ui.flush();
-		let face = ui.node(self.probe).style().computed.get(Property::FontFamily);
+		let face = ui
+			.node(self.probe)
+			.style()
+			.computed
+			.get(Property::FontFamily);
 		let refaced = self.face.as_ref() != Some(face);
 		let resized = self.metrics.is_none_or(|m| m.font != f32::from(self.font));
 		if refaced || resized {
@@ -961,7 +965,11 @@ impl HexView {
 			}
 			let w = ui.box_size(self.probe)[0] / PROBE as f32;
 			if w > 0.0 {
-				let face = ui.node(self.probe).style().computed.get(Property::FontFamily);
+				let face = ui
+					.node(self.probe)
+					.style()
+					.computed
+					.get(Property::FontFamily);
 				self.face = Some(face.clone());
 				self.metrics = Some(Metrics { font: f32::from(self.font), w, h });
 				let mut frame = self.frame.borrow_mut();
@@ -1719,7 +1727,7 @@ mod tests {
 
 	fn app() -> App {
 		let mut ui = Ui::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 		ui.set_viewport(320.0, 200.0, 1.0);
 		let body = ui.body();
@@ -1790,10 +1798,12 @@ mod tests {
 	fn wheel_is_immediate_without_motion_and_cancels_for_precise_goto_and_thumb_drag() {
 		let mut app = app();
 		let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-		app.ui.set_host_config(stencil_ui::HostConfig { smooth_scroll: false, ..*app.ui.host_config() });
+		let host = stencil_ui::HostConfig { smooth_scroll: false, ..*app.ui.host_config() };
+		app.ui.set_host_config(host);
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - travel).abs() < 1e-9);
-		app.ui.set_host_config(stencil_ui::HostConfig { smooth_scroll: true, ..*app.ui.host_config() });
+		let host = stencil_ui::HostConfig { smooth_scroll: true, ..*app.ui.host_config() };
+		app.ui.set_host_config(host);
 		app.ui.set_reduced_motion(true);
 		wheel(&mut app, 20.0, 40.0, false);
 		assert!((app.view.as_ref().expect("mounted").offset - 2.0 * travel).abs() < 1e-9);

@@ -35,6 +35,7 @@ stencil-devtools.workspace = true
 stencil-effects.workspace = true
 stencil-kit.workspace = true
 stencil-spelling.workspace = true
+stencil-theme-geist.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -186,8 +186,13 @@ fn touch(state: &State, contact: &Contact<'_>, time: f64, down: bool) -> Touch {
 		_ => PointerType::Touch,
 	};
 	let clicks = if down {
-		let press =
-			Press::next(state.last_press.get(), time, pos, PointerButton::Primary, MULTI_CLICK.for_taps());
+		let press = Press::next(
+			state.last_press.get(),
+			time,
+			pos,
+			PointerButton::Primary,
+			MULTI_CLICK.for_taps(),
+		);
 		state.last_press.set(Some(press));
 		press.clicks
 	} else {

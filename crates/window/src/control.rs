@@ -671,7 +671,7 @@ pub fn trace_json(cmd: &TraceCmd) -> Result<Option<Value>, String> {
 /// bounds, effects): what renders offscreen each frame.
 pub fn layers_json(doc: &stencil_ui::Document) -> Value {
 	let layers: Vec<Value> = doc
-		.paint
+		.paint()
 		.scene
 		.layers()
 		.map(|(depth, l)| {
@@ -836,7 +836,7 @@ fn a11y_states(node: &Node, focused: bool) -> Vec<String> {
 /// path), a focused caret, the next timer (ms from `now`).
 pub fn animating_json(doc: &stencil_ui::Document, next_timer: Option<f64>, now: f64) -> Value {
 	let running: Vec<String> = doc
-		.anim
+		.anim()
 		.running()
 		.iter()
 		.filter(|n| doc.contains(**n))

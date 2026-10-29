@@ -22,10 +22,11 @@
 //! its own: a pinch over the page zooms it alone, kept with the block's page
 //! ([`super::zoom::magnify_page`]).
 //!
-//! What is typed into an address field goes to Google for the searches it
-//! predicts ([`Predictions`]: one worker, the latest text only), listed
-//! under the field; not in a browser tab, which cannot read Google's
-//! answers across origins.
+//! Text typed into an address field that is no address is searched on Google
+//! ([`POLICY`]), and goes to Google for the searches it predicts
+//! ([`Predictions`]: one worker, the latest text only), listed under the
+//! field; not in a browser tab, which cannot read Google's answers across
+//! origins.
 //!
 //! The `browser` world commands open blocks and focus the address field;
 //! what a web view would report is the scenario's `webview` (`webview
@@ -36,9 +37,9 @@ use std::time::Duration;
 
 #[cfg(not(target_arch = "wasm32"))]
 use flume::{Receiver, Sender};
-use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserView, Page, address};
 #[cfg(not(target_arch = "wasm32"))]
-use stencil_kit::browser::{predict_url, predictions, target};
+use stencil_kit::browser::predictions;
+use stencil_kit::browser::{BrowserHost, BrowserMut, BrowserPolicy, BrowserView, Page, address};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{Event, EventKind, NodeId, Ui};
@@ -51,6 +52,13 @@ use super::{Tern, commands::Command, keymap::BrowserKey};
 use crate::{
 	session::{Pane, file::Where},
 	settings::LinkTarget,
+};
+
+/// Where browser blocks' address fields send what is typed: Google, for
+/// searches and the searches it predicts.
+pub const POLICY: BrowserPolicy = BrowserPolicy {
+	search_url:  Some("https://www.google.com/search?q="),
+	suggest_url: Some("https://www.google.com/complete/search?client=firefox&q="),
 };
 
 /// Settle time after a `browser` world command (ms).
@@ -183,6 +191,11 @@ impl BrowserHost for Tern {
 		super::thumbs::page_still(self, id);
 	}
 
+	/// Google ([`POLICY`]).
+	fn policy(&self) -> BrowserPolicy {
+		POLICY
+	}
+
 	/// Asks the worker ([`Predictions`]), started now the first time.
 	#[cfg(not(target_arch = "wasm32"))]
 	fn predict(&mut self, id: u64, text: &str) {
@@ -254,7 +267,10 @@ fn predict_agent() -> ureq::Agent {
 /// The searches Google predicts for `text`.
 #[cfg(not(target_arch = "wasm32"))]
 fn predict_fetch(agent: &ureq::Agent, text: &str) -> Result<Vec<String>, ureq::Error> {
-	let mut response = agent.get(predict_url(text)).call()?;
+	let Some(url) = POLICY.predict_url(text) else {
+		return Ok(Vec::new());
+	};
+	let mut response = agent.get(url).call()?;
 	let answer = response
 		.body_mut()
 		.with_config()
@@ -526,7 +542,10 @@ impl Script {
 	pub fn run(&self, app: &mut Tern) -> Result<Settle<Tern>, CommandError> {
 		match self {
 			Self::Open(input) => {
-				let url = input.as_deref().and_then(target).unwrap_or_default();
+				let url = input
+					.as_deref()
+					.and_then(|input| POLICY.target(input))
+					.unwrap_or_default();
 				open(app, &url);
 			},
 			Self::Address => {

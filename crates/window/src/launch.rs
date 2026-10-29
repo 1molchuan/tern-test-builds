@@ -27,11 +27,8 @@ pub fn set_associations(associations: Associations) -> bool {
 /// The URL schemes and file types from [`set_associations`] (none before).
 pub fn associations() -> &'static Associations {
 	/// What an app without associations handles.
-	static NONE: Associations = Associations {
-		schemes:    Vec::new(),
-		file_types: Vec::new(),
-		folders:    false,
-	};
+	static NONE: Associations =
+		Associations { schemes: Vec::new(), file_types: Vec::new(), folders: false };
 	ASSOCIATIONS.get().unwrap_or(&NONE)
 }
 

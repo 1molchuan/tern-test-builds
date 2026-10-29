@@ -28,7 +28,8 @@ const REFRESH_MS: f64 = 100.0;
 pub enum Group {
 	/// The engine's built-in `ua.css` (read-only).
 	UserAgent,
-	/// The design system's sheets ([`stencil_kit::SHEETS`]).
+	/// The design system's sheets: the theme's ([`stencil_theme_geist::GEIST`])
+	/// and the widgets' ([`stencil_kit::SHEETS`]).
 	Kit,
 	/// The app's own sheets.
 	App,
@@ -56,7 +57,13 @@ impl Group {
 			Self::UserAgent
 		} else if name == "inspector.css" {
 			Self::Front
-		} else if stencil_kit::SHEETS.iter().any(|kit| kit.name == name) {
+		} else if stencil_theme_geist::GEIST
+			.tokens
+			.iter()
+			.chain(stencil_theme_geist::GEIST.skins)
+			.chain(stencil_kit::SHEETS)
+			.any(|kit| kit.name == name)
+		{
 			Self::Kit
 		} else {
 			Self::App

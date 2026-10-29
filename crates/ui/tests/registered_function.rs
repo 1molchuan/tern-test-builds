@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parking_lot::Mutex;
 use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{
-	ComputedStyle, Document, NodeId, PaintCx, Tag,
+	Document, FilterCx, FilterFnDesc, NodeId, PaintCx, Tag,
 	css::{PResult, Parser, Value, grammar},
 	gfx, register_filter_fn, register_paint_source,
 };
@@ -21,10 +21,9 @@ fn fade(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 }
 
 /// `test-fade(n)` as `opacity(n)`.
-fn fade_filter(_: &ComputedStyle, args: &[Value]) -> Option<gfx::Filter> {
-	match args {
-		[Value::Number(n)] => Some(gfx::Filter::Opacity(*n)),
-		_ => None,
+fn fade_filter(_: &mut FilterCx<'_>, args: &[Value], out: &mut Vec<gfx::Filter>) {
+	if let [Value::Number(n)] = args {
+		out.push(gfx::Filter::Opacity(*n));
 	}
 }
 
@@ -51,7 +50,15 @@ fn element(doc: &mut Document, class: &str) -> NodeId {
 
 #[test]
 fn registered_filters_convert_and_paint_sources_run_only_where_used() {
-	register_filter_fn("test-fade", fade, fade_filter);
+	register_filter_fn(FilterFnDesc {
+		name:    "test-fade",
+		parse:   fade,
+		to_gfx:  fade_filter,
+		active:  None,
+		spatial: false,
+		reach:   None,
+		escapes: false,
+	});
 	register_paint_source("test-red", red);
 	let Ok(gpu) = gfx::Gpu::new() else {
 		return;

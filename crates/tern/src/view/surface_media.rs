@@ -76,6 +76,7 @@ use stencil_git::{
 };
 use stencil_kit::MenuItem;
 use stencil_term::{NamedMedia, SurfaceId, SurfaceMode};
+use stencil_icons::IconSet;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 use stencil_window::grammar::Grammar;
@@ -702,7 +703,7 @@ pub fn expand(app: &mut Tern, id: u64) -> bool {
 
 /// Shows a card in viewer `id`.
 fn card(app: &mut Tern, id: u64, icon: Icon, title: &str, detail: &str) {
-	show(app, id, Media::Card { icon, title, detail });
+	show(app, id, Media::Card { icon: icon.any(), title, detail });
 }
 
 /// The hub said what viewer `id`'s file is (for load `epoch`): an external

@@ -263,7 +263,13 @@ fn contact_down(shared: &Shared, event: &PointerEvent, pointer: Pointer) {
 		1
 	};
 	let mods = Held::of_mouse(event).modifiers(shared.keymap);
-	shared.dispatch(Event::PointerDown { pos, button: PointerButton::Primary, clicks, pointer, mods });
+	shared.dispatch(Event::PointerDown {
+		pos,
+		button: PointerButton::Primary,
+		clicks,
+		pointer,
+		mods,
+	});
 }
 
 /// Movement, or a mouse button chorded onto a held one (pointer events

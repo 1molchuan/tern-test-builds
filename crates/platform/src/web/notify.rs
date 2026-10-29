@@ -14,7 +14,7 @@ use js_sys::Reflect;
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use web_sys::{NotificationOptions, NotificationPermission};
 
-use super::{host::Host, shared::Shared};
+use super::{dialog::message, host::Host, shared::Shared};
 use crate::{Event, HostError, Notification};
 
 /// The JS function handling a notification's `click` and `close` events.

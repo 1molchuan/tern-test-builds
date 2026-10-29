@@ -288,12 +288,7 @@ impl Panel {
 	}
 
 	/// The GPU memory section: `now` compared with `before`.
-	fn gpu(
-		&mut self,
-		ui: &mut Ui<Front>,
-		now: Option<&GpuSnapshot>,
-		before: Option<&GpuSnapshot>,
-	) {
+	fn gpu(&mut self, ui: &mut Ui<Front>, now: Option<&GpuSnapshot>, before: Option<&GpuSnapshot>) {
 		set_hidden(ui, self.gpu, now.is_none());
 		let Some(now) = now else {
 			return;

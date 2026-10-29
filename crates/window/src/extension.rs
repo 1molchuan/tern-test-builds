@@ -128,7 +128,10 @@ impl<'a> Lent<'a> {
 			.doc
 			.services()
 			.iter()
-			.find_map(|service| service.downcast_ref::<T>())
+			.find_map(|&service| {
+				let service: &'static dyn Any = service;
+				service.downcast_ref::<T>()
+			})
 	}
 
 	/// Delivers `payload` to element `node`'s native-view handlers

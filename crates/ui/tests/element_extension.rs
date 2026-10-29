@@ -8,7 +8,8 @@ use std::{cell::Cell, sync::LazyLock};
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_ui::{
-	ComputedStyle, Document, ElementExtension, ExtensionDesc, Interest, NodeId, PaintCx, Tag,
+	ComputedStyle, Document, ElementExtension, ExtensionDesc, ExtensionId, Interest, NodeId,
+	PaintCx, Tag,
 	css::{Invalidation, Property, PropertyDesc, Syntax, Value, register_property},
 	gfx, register_extension,
 };
@@ -44,7 +45,12 @@ struct Probe {
 }
 
 impl ElementExtension for Probe {
-	fn style_changed(&mut self, _doc: &mut Document, node: NodeId, style: &ComputedStyle) -> Interest {
+	fn style_changed(
+		&mut self,
+		_doc: &mut Document,
+		node: NodeId,
+		style: &ComputedStyle,
+	) -> Interest {
 		self.changed.push(node);
 		if glow(style) > 0.0 {
 			Interest::Track
@@ -63,7 +69,11 @@ impl ElementExtension for Probe {
 
 	fn paint(&self, cx: &mut PaintCx<'_>) {
 		self.paints.set(self.paints.get() + 1);
-		cx.scene.fill(cx.content, gfx::Radii::ZERO, &gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)));
+		cx.scene.fill(
+			cx.content,
+			gfx::Radii::ZERO,
+			&gfx::Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		);
 	}
 
 	fn ink(
@@ -114,36 +124,38 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 	let lit = element(&mut doc, body, "glow");
 	let plain = element(&mut doc, body, "plain");
 	doc.update(0.0);
-	let probe = |doc: &Document| doc.extension::<Probe>(id).expect("the probe");
-	let changed = probe(&doc).changed.len();
+	fn probe(doc: &Document, id: ExtensionId) -> &Probe {
+		doc.extension::<Probe>(id).expect("the probe")
+	}
+	let changed = probe(&doc, id).changed.len();
 	assert!(changed > 0, "the declaring element is dispatched");
 	assert!(
-		probe(&doc).changed.iter().all(|&node| node == lit),
+		probe(&doc, id).changed.iter().all(|&node| node == lit),
 		"only the declaring element is dispatched"
 	);
 	assert!(doc.extension_tracks(id, lit));
 	assert!(!doc.extension_tracks(id, plain));
-	assert_eq!(probe(&doc).ticks, 1, "update ticks every extension");
-	assert!(probe(&doc).flushes >= 1, "flush reaches every extension");
+	assert_eq!(probe(&doc, id).ticks, 1, "update ticks every extension");
+	assert!(probe(&doc, id).flushes >= 1, "flush reaches every extension");
 
 	// A restyle that declares none of its longhands does not reach it.
 	doc.add_class(plain, "red");
 	doc.flush();
-	assert_eq!(probe(&doc).changed.len(), changed);
+	assert_eq!(probe(&doc, id).changed.len(), changed);
 	// A tracked element hears every change, also one leaving its longhands
 	// at their initial values, and stops being tracked when the extension
 	// loses interest.
 	doc.add_class(lit, "red");
 	doc.flush();
-	assert_eq!(probe(&doc).changed.len(), changed + 1);
+	assert_eq!(probe(&doc, id).changed.len(), changed + 1);
 	doc.add_class(lit, "off");
 	doc.flush();
-	assert_eq!(probe(&doc).changed.len(), changed + 2);
+	assert_eq!(probe(&doc, id).changed.len(), changed + 2);
 	assert!(!doc.extension_tracks(id, lit));
 	doc.add_class(lit, "red");
 	doc.remove_class(lit, "red");
 	doc.flush();
-	assert_eq!(probe(&doc).changed.len(), changed + 2, "untracked and undeclared again");
+	assert_eq!(probe(&doc, id).changed.len(), changed + 2, "untracked and undeclared again");
 	doc.remove_class(lit, "off");
 	doc.flush();
 	assert!(doc.extension_tracks(id, lit));
@@ -153,9 +165,16 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 		let mut renderer = gfx::Renderer::new(&gpu);
 		doc.flush();
 		let scene = doc.scene(&gpu, &mut renderer).clone();
-		let image =
-			renderer.render_to_image(&gpu, &scene, &mut doc.glyph_source(), 100, 100, 1.0, Rgba::WHITE);
-		assert!(probe(&doc).paints.get() >= 1);
+		let image = renderer.render_to_image(
+			&gpu,
+			&scene,
+			&mut doc.glyph_source(),
+			100,
+			100,
+			1.0,
+			Rgba::WHITE,
+		);
+		assert!(probe(&doc, id).paints.get() >= 1);
 		assert_eq!(image.pixel(10, 10), Rgba8([255, 0, 0, 255]), "the extension painted the box");
 		assert_eq!(image.pixel(10, 30), Rgba8([255, 255, 255, 255]), "not the plain box");
 	}
@@ -163,7 +182,7 @@ fn extensions_hear_only_declaring_or_tracked_elements_and_paint_their_looks() {
 	// Removal reaches only the extensions tracking the element.
 	doc.remove(plain);
 	doc.remove(lit);
-	assert_eq!(probe(&doc).removed, [lit]);
+	assert_eq!(probe(&doc, id).removed, [lit]);
 
 	// The table froze with the first Document.
 	let late = std::panic::catch_unwind(|| {

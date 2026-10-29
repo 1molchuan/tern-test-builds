@@ -599,9 +599,7 @@ fn session_bus() -> String {
 	std::env::var("DBUS_SESSION_BUS_ADDRESS")
 		.ok()
 		.filter(|address| !address.is_empty())
-		.unwrap_or_else(|| {
-			format!("unix:path={}/bus", stencil_sys::user::runtime_dir().display())
-		})
+		.unwrap_or_else(|| format!("unix:path={}/bus", stencil_sys::user::runtime_dir().display()))
 }
 
 /// A fresh `handle_token` / `session_handle_token` (a valid path element,

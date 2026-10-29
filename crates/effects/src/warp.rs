@@ -1,7 +1,7 @@
 //! Snapshot filters (`filter`, `backdrop-filter`):
-//! - `snapshot-warp(<progress>, x y width height [, <curvature>])`: the
-//!   content curving into a target rectangle of the border box (a genie
-//!   effect), gone at progress 1; the curvature (default 0.35) bends it;
+//! - `snapshot-warp(<progress>, x y width height [, <curvature>])`: the content
+//!   curving into a target rectangle of the border box (a genie effect), gone
+//!   at progress 1; the curvature (default 0.35) bends it;
 //! - `dissolve(<progress> [, <seed>])`: seeded two-px grains of coverage
 //!   eroding to transparency at progress 1.
 //!
@@ -62,12 +62,12 @@ impl Native for SnapshotWarp {
 /// `snapshot-warp()`.
 static WARP: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
-		name: "snapshot-warp",
-		parse: parse_warp,
-		to_gfx: warp_to_gfx,
-		active: Some(warp_active),
+		name:    "snapshot-warp",
+		parse:   parse_warp,
+		to_gfx:  warp_to_gfx,
+		active:  Some(warp_active),
 		spatial: true,
-		reach: Some(warp_reach),
+		reach:   Some(warp_reach),
 		escapes: true,
 	})
 });
@@ -75,12 +75,12 @@ static WARP: LazyLock<FilterFnId> = LazyLock::new(|| {
 /// `dissolve()`.
 static DISSOLVE: LazyLock<FilterFnId> = LazyLock::new(|| {
 	stencil_ui::register_filter_fn(FilterFnDesc {
-		name: "dissolve",
-		parse: parse_dissolve,
-		to_gfx: dissolve_to_gfx,
-		active: Some(dissolve_active),
+		name:    "dissolve",
+		parse:   parse_dissolve,
+		to_gfx:  dissolve_to_gfx,
+		active:  Some(dissolve_active),
 		spatial: true,
-		reach: None,
+		reach:   None,
 		escapes: false,
 	})
 });
@@ -115,7 +115,12 @@ fn warp_active(_: &ComputedStyle, args: &[Value]) -> bool {
 }
 
 /// `bounds` and, while the warp runs, its target.
-fn warp_reach(style: &ComputedStyle, args: &[Value], [w, h]: [f32; 2], bounds: gfx::Rect) -> gfx::Rect {
+fn warp_reach(
+	style: &ComputedStyle,
+	args: &[Value],
+	[w, h]: [f32; 2],
+	bounds: gfx::Rect,
+) -> gfx::Rect {
 	match warp(args) {
 		Some(warp) if warp.progress > 0.0 => bounds.union(&rect(style, &warp.target, w, h)),
 		_ => bounds,
@@ -170,7 +175,11 @@ impl Native for Dissolve {
 /// Parses the progress and seed.
 fn parse_dissolve(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	let progress = css_grammar::number(i)?;
-	let seed = if grammar::comma(i) { grammar::unsigned(i)? } else { 0 };
+	let seed = if grammar::comma(i) {
+		grammar::unsigned(i)?
+	} else {
+		0
+	};
 	Ok(vec![Value::Native(NativeValue::new(Dissolve { progress, seed }))])
 }
 

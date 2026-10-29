@@ -194,26 +194,26 @@ impl Front {
 	/// Mounts the devtools document over `link`.
 	pub(crate) fn new(link: Shared) -> Self {
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_highlight::install();
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		let (shell, hosts) = mount_shell(&mut ui);
 		let panels = Panels {
-			elements:    elements::view::Panel::mount(&mut ui, &hosts),
-			styles:      styles::view::Panel::mount(&mut ui, &hosts),
-			console:     console::view::Panel::mount(&mut ui, &hosts),
+			elements: elements::view::Panel::mount(&mut ui, &hosts),
+			styles: styles::view::Panel::mount(&mut ui, &hosts),
+			console: console::view::Panel::mount(&mut ui, &hosts),
 			#[cfg(feature = "sources")]
-			sources:     sources::view::Panel::mount(&mut ui, &hosts),
-			perf:        perf::view::Panel::mount(&mut ui, &hosts),
-			memory:      memory::view::Panel::mount(&mut ui, &hosts),
+			sources: sources::view::Panel::mount(&mut ui, &hosts),
+			perf: perf::view::Panel::mount(&mut ui, &hosts),
+			memory: memory::view::Panel::mount(&mut ui, &hosts),
 			application: application::view::Panel::mount(&mut ui, &hosts),
-			layers:      layers::view::Panel::mount(&mut ui, &hosts),
-			a11y:        a11y::view::Panel::mount(&mut ui, &hosts),
-			audits:      audits::view::Panel::mount(&mut ui, &hosts),
-			recorder:    recorder::view::Panel::mount(&mut ui, &hosts),
-			animations:  animations::view::Panel::mount(&mut ui, &hosts),
-			rendering:   rendering::view::Panel::mount(&mut ui, &hosts),
-			device:      device::view::Panel::mount(&mut ui, &hosts),
+			layers: layers::view::Panel::mount(&mut ui, &hosts),
+			a11y: a11y::view::Panel::mount(&mut ui, &hosts),
+			audits: audits::view::Panel::mount(&mut ui, &hosts),
+			recorder: recorder::view::Panel::mount(&mut ui, &hosts),
+			animations: animations::view::Panel::mount(&mut ui, &hosts),
+			rendering: rendering::view::Panel::mount(&mut ui, &hosts),
+			device: device::view::Panel::mount(&mut ui, &hosts),
 		};
 		let mut dt = Self {
 			ui,

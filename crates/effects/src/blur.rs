@@ -111,7 +111,13 @@ fn luminance(style: &ComputedStyle, index: usize) -> bool {
 /// the box, the rows from the last transparent stop before the first one
 /// with any alpha to the first transparent stop after the last such one.
 /// `None` (anywhere) for any other mask.
-fn blur_area(cx: &FilterCx<'_>, image: &Image, w: f32, h: f32, bounds: gfx::Rect) -> Option<gfx::Rect> {
+fn blur_area(
+	cx: &FilterCx<'_>,
+	image: &Image,
+	w: f32,
+	h: f32,
+	bounds: gfx::Rect,
+) -> Option<gfx::Rect> {
 	if linear_axis(image) != Some(1) {
 		return None;
 	}

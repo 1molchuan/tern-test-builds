@@ -789,7 +789,11 @@ fn mount_row(
 	} else {
 		IconEntry::File { exec: false }
 	};
-	stencil_ui::Component::<Tern>::mount(stencil_icons::Icon::for_entry(&node.name, entry), ui, r.ic);
+	stencil_ui::Component::<Tern>::mount(
+		stencil_icons::Icon::for_entry(&node.name, entry),
+		ui,
+		r.ic,
+	);
 	mark_hits(ui, r.nm, &node.name, hits);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = row_of(app, root) {

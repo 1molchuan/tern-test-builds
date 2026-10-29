@@ -135,7 +135,8 @@ fn procedural_paints_animate_field_and_perimeter() {
 fn procedural_tiles_repeat_in_rectangles_and_glyph_ink() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let tile = Tile { origin: [4.0, 0.0], size: [16.0, 16.0], repeat: [true; 2], spacing: [0.0; 2] };
+	let tile =
+		Tile { origin: [4.0, 0.0], size: [16.0, 16.0], repeat: [true; 2], spacing: [0.0; 2] };
 	let paints = [
 		tiled(
 			gpu::color_field(&gpu::ColorField {
@@ -190,7 +191,12 @@ fn procedural_tiles_repeat_in_rectangles_and_glyph_ink() {
 fn single_stop_perimeter_tiles_keep_no_repeat_boundaries_and_space_gaps() {
 	let gpu = Gpu::new().unwrap();
 	let mut renderer = Renderer::new(&gpu);
-	let tile = Tile { origin: [4.0, 4.0], size: [8.0, 8.0], repeat: [true, false], spacing: [4.0, 0.0] };
+	let tile = Tile {
+		origin:  [4.0, 4.0],
+		size:    [8.0, 8.0],
+		repeat:  [true, false],
+		spacing: [4.0, 0.0],
+	};
 	let paint = tiled(
 		gpu::perimeter(&gpu::Perimeter {
 			rect:  Rect::new(0.0, 0.0, 8.0, 8.0),

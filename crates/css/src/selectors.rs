@@ -624,7 +624,9 @@ fn compound(
 								let name = name.to_ascii_lowercase();
 								match pseudo_element_named(&name) {
 									Some(pe) => pe,
-									None => return invalid(format!("unsupported pseudo-element `::{name}`")),
+									None => {
+										return invalid(format!("unsupported pseudo-element `::{name}`"));
+									},
 								}
 							},
 							Token::Function(name) if name.eq_ignore_ascii_case("highlight") => {

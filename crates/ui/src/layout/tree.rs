@@ -719,12 +719,8 @@ impl Tree<'_> {
 			&doc.nodes[n].layout.data.style,
 			|ptr, basis| convert::resolve_calc(ptr, basis, viewport),
 			|known, available| {
-				let [width, height] = measure(
-					doc,
-					n,
-					[known.width, known.height],
-					[available.width, available.height],
-				);
+				let [width, height] =
+					measure(doc, n, [known.width, known.height], [available.width, available.height]);
 				Size { width, height }
 			},
 		)

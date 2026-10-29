@@ -48,8 +48,8 @@ impl HasSystem for Desk {
 impl App for Desk {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "desk";
 	const ID: &'static str = "com.example.desk";
+	const NAME: &'static str = "desk";
 
 	fn window() -> platform::WindowOptions {
 		platform::WindowOptions::default()
@@ -282,16 +282,17 @@ fn secure_input_needs_window_focus_and_a_password_field_or_the_app() {
 	assert_eq!(secure(&mut session), json!(false), "the app's wish waits for focus");
 }
 
-/// A document that shares and registers its associations from buttons, logging its boot arguments and system events.
+/// A document that shares and registers its associations from buttons, logging
+/// its boot arguments and system events.
 struct Launcher {
 	/// The UI.
-	ui:      Ui<Self>,
+	ui:     Ui<Self>,
 	/// Its system integration.
-	system:  System,
+	system: System,
 	/// The arguments it booted from.
-	args:    Vec<String>,
+	args:   Vec<String>,
 	/// System events as they arrive.
-	events:  Vec<SystemEvent>,
+	events: Vec<SystemEvent>,
 }
 
 impl HasUi for Launcher {
@@ -317,8 +318,8 @@ impl HasSystem for Launcher {
 impl App for Launcher {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "launcher";
 	const ID: &'static str = "com.example.launcher";
+	const NAME: &'static str = "launcher";
 
 	fn window() -> platform::WindowOptions {
 		platform::WindowOptions::default()
@@ -352,12 +353,7 @@ impl App for Launcher {
 			app.system.register_associations();
 			app.system.is_default_for_scheme("launcher");
 		});
-		Ok(Self {
-			ui,
-			system: System::default(),
-			args: args.to_vec(),
-			events: Vec::new(),
-		})
+		Ok(Self { ui, system: System::default(), args: args.to_vec(), events: Vec::new() })
 	}
 }
 
@@ -476,8 +472,8 @@ impl Doc for Clipper {
 impl App for Clipper {
 	type World = NoWorld<Self>;
 
-	const NAME: &'static str = "clipper";
 	const ID: &'static str = "com.example.clipper";
+	const NAME: &'static str = "clipper";
 
 	fn window() -> platform::WindowOptions {
 		platform::WindowOptions::default()
@@ -516,8 +512,7 @@ fn the_headless_clipboard_keeps_raw_flavors_for_the_documents_paste() {
 	run(&mut session, "click .copy");
 	run(&mut session, "wait 1");
 	run(&mut session, "key Meta+v");
-	let drawing =
-		std::env::temp_dir().join(format!("stencil-drawing-{}.bin", std::process::id()));
+	let drawing = std::env::temp_dir().join(format!("stencil-drawing-{}.bin", std::process::id()));
 	fs::write(&drawing, b"pk").expect("writes the fixture");
 	let line = format!("clipboard text hi flavor com.apple.drawing {}", drawing.display());
 	run(&mut session, &line);

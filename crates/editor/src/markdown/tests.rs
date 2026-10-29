@@ -144,12 +144,7 @@ impl App {
 	/// Presses `key` (no modifiers).
 	pub fn key(&mut self, key: Key) {
 		let mods = Modifiers::default();
-		self.send(InputEvent::KeyDown {
-			key,
-			mods,
-			repeat: false,
-			physical: Default::default(),
-		});
+		self.send(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
 		self.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 	}
 
@@ -210,7 +205,7 @@ pub(super) fn app(text: &str) -> App {
 		FileMeta::new("doc.md", Kind::Markdown, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut ui = Ui::<App>::new();
-	stencil_kit::install(&mut ui);
+	stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	stencil_kit::add_sheets(&mut ui, crate::SHEETS);
 	ui.set_viewport(1280.0, 800.0, 2.0);
@@ -725,12 +720,7 @@ mod find {
 	/// Presses `key` with ⌘ (and ⇧).
 	fn cmd(app: &mut App, key: Key, shift: bool) {
 		let mods = Modifiers { meta: true, shift, ..Modifiers::default() };
-		app.send(InputEvent::KeyDown {
-			key,
-			mods,
-			repeat: false,
-			physical: Default::default(),
-		});
+		app.send(InputEvent::KeyDown { key, mods, repeat: false, physical: Default::default() });
 		app.send(InputEvent::KeyUp { key, mods, physical: Default::default() });
 	}
 

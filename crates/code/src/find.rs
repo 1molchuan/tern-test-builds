@@ -577,12 +577,7 @@ impl FindBar {
 
 	/// The next match from `from` in `text` (`back`: the previous one before
 	/// it), wrapping, becomes current.
-	pub fn find_next(
-		&mut self,
-		text: &Rope,
-		from: usize,
-		back: bool,
-	) -> Option<Range<usize>> {
+	pub fn find_next(&mut self, text: &Rope, from: usize, back: bool) -> Option<Range<usize>> {
 		let r = self
 			.matcher
 			.as_ref()?

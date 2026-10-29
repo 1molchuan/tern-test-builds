@@ -28,13 +28,13 @@ use stencil_kit::{
 	Segmented, SegmentedHandle, TextField, Theme,
 };
 use stencil_platform::{Chrome, Size, WindowOptions};
-use stencil_ui::{
-	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
-	Ui, css::Property as P, sheet,
-};
 use stencil_system::{
 	DialogId, DialogResult, FileFilter, HasSystem, MessageBox, MessageKind, OpenDialog, SaveDialog,
 	System, SystemEvent,
+};
+use stencil_ui::{
+	Component, Event, EventKind, Handle, HasUi, Key, NodeId, PointerButton, ScrollBlock, Sheet, Tag,
+	Ui, css::Property as P, sheet,
 };
 use stencil_window::Doc;
 
@@ -259,7 +259,7 @@ impl PatternEditor {
 			Clock::Pinned { seed: 0x00c1_a3d1 }
 		};
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_kit::add_sheets(&mut ui, &[SHEET]);
 		let refs = mount(&mut ui);
 		let mut editor = Self {

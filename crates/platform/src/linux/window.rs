@@ -21,8 +21,8 @@ use super::{
 	x11,
 };
 use crate::{
-	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu,
-	Point, Pointer, PointerButton, PointerType, Rect, Role, ScrollPhase, Size, WindowOptions,
+	App, Backdrop, Cursor, Decorations, EditCommand, Event, FrameTime, KeepAwake, Key, Menu, Point,
+	Pointer, PointerButton, PointerType, Rect, Role, ScrollPhase, Size, WindowOptions,
 	conventions::{self, Binding, Held, Keymap, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -1323,8 +1323,13 @@ impl Win {
 			.borrow_mut()
 			.push(Touch { id, window: self.id, pos, primary, web: None });
 		let clicks = if primary {
-			let tap =
-				Press::next(self.last_tap.get(), now(), pos, PointerButton::Primary, MULTI_CLICK.for_taps());
+			let tap = Press::next(
+				self.last_tap.get(),
+				now(),
+				pos,
+				PointerButton::Primary,
+				MULTI_CLICK.for_taps(),
+			);
 			self.last_tap.set(Some(tap));
 			tap.clicks
 		} else {

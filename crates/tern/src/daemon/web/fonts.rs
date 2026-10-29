@@ -84,7 +84,8 @@ impl Inner {
 	/// parse.
 	fn load() -> Option<Self> {
 		let mut text = FontSystem::new();
-		stencil_kit::register_fonts(&mut text)
+		stencil_theme_geist::GEIST
+			.register_fonts(&mut text)
 			.inspect_err(|error| tracing::warn!(%error, "the web client's fonts cannot load"))
 			.ok()?;
 		stencil_termview::add_symbols(&mut text);

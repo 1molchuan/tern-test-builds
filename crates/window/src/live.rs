@@ -78,24 +78,24 @@ const POLL_S: f64 = 0.05;
 /// The process's control hub.
 struct Hub {
 	/// App name (layout dump `page`).
-	page:    &'static str,
+	page:     &'static str,
 	/// Requests from client threads.
-	rx:      flume::Receiver<Request>,
+	rx:       flume::Receiver<Request>,
 	/// Requests not yet run, in arrival order.
-	queue:   VecDeque<Request>,
+	queue:    VecDeque<Request>,
 	/// Registered windows in attach order: name, [`Registration`] number,
 	/// wake.
-	windows: Vec<(&'static str, u64, Proxy)>,
+	windows:  Vec<(&'static str, u64, Proxy)>,
 	/// The last [`Registration`] number given.
-	issued:  u64,
+	issued:   u64,
 	/// Where client threads' wakes go (the main window, once it registers).
-	main:    Later,
+	main:     Later,
 	/// The window scenario input goes to.
-	target:  String,
+	target:   String,
 	/// The window whose request is waiting on time; later ones queue.
-	held:    Option<&'static str>,
+	held:     Option<&'static str>,
 	/// Where `shot` writes.
-	out:     PathBuf,
+	out:      PathBuf,
 	/// The app's command sets: which window a line goes to.
 	commands: Commands,
 }
@@ -415,7 +415,11 @@ impl<D: crate::Doc> DocWindow<D> {
 	/// The line does not parse or fails, or it would retarget windows or is
 	/// the asking extension's own (it is out of place meanwhile: `no
 	/// extension runs …`); other extensions' words run.
-	pub(crate) fn run_for_extension(&mut self, host: &mut Host, line: &str) -> Result<Value, String> {
+	pub(crate) fn run_for_extension(
+		&mut self,
+		host: &mut Host,
+		line: &str,
+	) -> Result<Value, String> {
 		let head = line.split_whitespace().next().unwrap_or("");
 		if head == "target" {
 			return Err(format!("{head}: not from an extension"));

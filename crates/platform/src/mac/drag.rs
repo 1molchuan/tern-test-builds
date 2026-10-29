@@ -260,9 +260,7 @@ impl Outgoing {
 		allowed: DragOps,
 	) -> Option<Self> {
 		let button = match event.r#type() {
-			NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged => {
-				Some(PointerButton::Primary)
-			},
+			NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged => Some(PointerButton::Primary),
 			NSEventType::RightMouseDown | NSEventType::RightMouseDragged => {
 				Some(PointerButton::Secondary)
 			},

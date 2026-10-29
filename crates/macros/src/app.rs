@@ -184,10 +184,10 @@ impl Args {
 				_ => {
 					return Err(syn::Error::new(
 						nv.path.span(),
-						"unknown key; expected name, id, display_name, icon, bundle, web_views, \
-						 world, window, help, value_flags, default_shots, appearances, timeout, \
-						 goldens, argv, companions, extensions, state, gpu_choice, trace, \
-						 control_sources or single_instance",
+						"unknown key; expected name, id, display_name, icon, bundle, web_views, world, \
+						 window, help, value_flags, default_shots, appearances, timeout, goldens, argv, \
+						 companions, extensions, state, gpu_choice, trace, control_sources or \
+						 single_instance",
 					));
 				},
 			}
@@ -328,9 +328,9 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
-	let control_sources = args.sources.map(|sources| {
-		quote!(const CONTROL_SOURCES: &'static [#rt::control::Source] = &[#(#sources),*];)
-	});
+	let control_sources = args.sources.map(
+		|sources| quote!(const CONTROL_SOURCES: &'static [#rt::control::Source] = &[#(#sources),*];),
+	);
 	let state = args.state.map(|f| {
 		quote! {
 			fn state(&mut self) -> #rt::Json {
@@ -466,9 +466,13 @@ mod tests {
 			extensions = [stencil_chrome::Chrome, stencil_devtools::Devtools::new().shortcut(false)],
 			control_sources = [crate::ctl::PANE]
 		};
-		let out = expand(attr, item).expect("the app should expand").to_string();
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
 		for part in [
-			quote!(type World = ::stencil_window::scenario::NoWorld<Self>;),
+			quote!(
+				type World = ::stencil_window::scenario::NoWorld<Self>;
+			),
 			quote!(.with(<stencil_chrome::Chrome as ::std::default::Default>::default())),
 			quote!(.with(stencil_devtools::Devtools::new().shortcut(false))),
 			quote!(

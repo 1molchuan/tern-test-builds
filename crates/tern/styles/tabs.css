@@ -307,7 +307,7 @@ html.tabs-v:is(.lay-rail, .lay-studio) #tabbar {
    left edge, a short grip on it, and the terminals take its room; resting
    on the strip slides it out over them as a glass drawer, with the bar
    that heads it in rail and studio; leaving slides it back. Reduced
-   motion makes it instant (kit motion.css). */
+   motion makes it instant (the theme's motion.css). */
 html.tabs-v.tabs-auto {
 	#sidebar {
 		transform: translateX(calc(var(--vt-strip) - var(--vt-w)));
@@ -791,7 +791,7 @@ html.lay-studio.tn-themed .tt.on[data-tc] {
 		background: var(--l2);
 		color: var(--t1);
 	}
-	/* the list's rows color and stroke their icons (kit sidebar.css); the
+	/* the list's rows color and stroke their icons (the theme's sidebar.css); the
 	   button's follow the button */
 	.nav-row & .ico,
 	.nav-row:hover & .ico,

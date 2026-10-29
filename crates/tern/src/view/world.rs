@@ -937,10 +937,7 @@ pub const BUNDLE: stencil_window::BundleConfig = stencil_window::BundleConfig {
 			"NSSpeechRecognitionUsageDescription",
 			"A program running in Tern would like to use speech recognition.",
 		),
-		(
-			"NSAppleEventsUsageDescription",
-			"A program running in Tern would like to use AppleScript.",
-		),
+		("NSAppleEventsUsageDescription", "A program running in Tern would like to use AppleScript."),
 		(
 			"NSLocalNetworkUsageDescription",
 			"A program running in Tern would like to access the local network.",

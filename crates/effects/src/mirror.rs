@@ -168,7 +168,12 @@ impl State {
 impl ElementExtension for Mirrors {
 	/// Hosts join and leave with their style; sources stay tracked to hear
 	/// of their removal.
-	fn style_changed(&mut self, _doc: &mut Document, node: NodeId, style: &ComputedStyle) -> Interest {
+	fn style_changed(
+		&mut self,
+		_doc: &mut Document,
+		node: NodeId,
+		style: &ComputedStyle,
+	) -> Interest {
 		let state = self.state.get_mut();
 		if enabled(style) {
 			state.entries.entry(node).or_default();

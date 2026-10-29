@@ -9,10 +9,10 @@
 //! - **Text.** The file is a [`Document`] (a rope with one undo history shared
 //!   with Source mode, other windows and git gutters). Every change the editor
 //!   reports ([`EditorEvent::Changed`]) becomes a [`Transaction`] applied to
-//!   the document and told to the host ([`stencil_code::CodeHost::edited`]); every change
-//!   from elsewhere (Source mode, undo/redo, another window, a reload) is
-//!   replayed into the editor from [`Document::since`] ([`Editor::read_text`]),
-//!   which re-reads only the blocks it touched.
+//!   the document and told to the host ([`stencil_code::CodeHost::edited`]);
+//!   every change from elsewhere (Source mode, undo/redo, another window, a
+//!   reload) is replayed into the editor from [`Document::since`]
+//!   ([`Editor::read_text`]), which re-reads only the blocks it touched.
 //! - **Input.** The scroller's handlers re-borrow the editor through
 //!   [`EditorHost::editor`] ([`input`]): key presses, text input and the
 //!   pointer go to the editor; undo and redo are the document's.
@@ -75,11 +75,11 @@ use stencil_code::{
 	find::FindBar,
 };
 use stencil_kit::caret::{self, CursorStyle};
-use stencil_markdown_view::Hooks;
 use stencil_markdown::edit::{
 	Attrs, Editor, EditorEvent, Image, Node, NodeType, Output, Selection as TreeSelection,
 	commands::blocks, view::input as view_input,
 };
+use stencil_markdown_view::Hooks;
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
 use stencil_thread::Wake;
 use stencil_ui::{NodeId, Ui, paint, ui};
@@ -738,7 +738,8 @@ impl MarkdownEditor {
 	}
 
 	/// Sets the stored versions the margin's change marks compare against
-	/// (see [`stencil_code::CodeView::set_git_bases`]); `None` removes the marks.
+	/// (see [`stencil_code::CodeView::set_git_bases`]); `None` removes the
+	/// marks.
 	pub fn set_git_bases<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,

@@ -9,7 +9,9 @@ authors.workspace = true
 [dependencies]
 bevy_mikktspace.workspace = true
 bytemuck.workspace = true
+flume.workspace = true
 glam.workspace = true
+jiff.workspace = true
 parking_lot.workspace = true
 rustc-hash.workspace = true
 stencil-color.workspace = true
@@ -21,6 +23,7 @@ stencil-diagram-view.workspace = true
 stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
 stencil-mesh.workspace = true
+stencil-theme-geist.workspace = true
 stencil-thread.workspace = true
 stencil-ui.workspace = true
 tracing.workspace = true
@@ -28,6 +31,7 @@ wgpu.workspace = true
 
 [dev-dependencies]
 naga.workspace = true
+png.workspace = true
 stencil-markdown.workspace = true
 
 [lints]

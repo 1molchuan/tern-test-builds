@@ -14,7 +14,9 @@ use parking_lot::Mutex;
 
 use crate::{
 	keywords::Keyword,
-	properties::{ALIASES, BUILTIN_LONGHAND_COUNT, IGNORED_PROPERTIES, Invalidation, Meta, Property},
+	properties::{
+		ALIASES, BUILTIN_LONGHAND_COUNT, IGNORED_PROPERTIES, Invalidation, Meta, Property,
+	},
 	values::{self, Length, PResult, Value, invalid},
 };
 
@@ -73,9 +75,7 @@ impl Syntax {
 			Self::Pair(Self::LengthPercentage) => {
 				Value::LengthPair([values::length(input, false)?, values::length(input, false)?])
 			},
-			Self::List(Self::Time) => {
-				Value::Times(input.parse_comma_separated(values::time)?.into())
-			},
+			Self::List(Self::Time) => Value::Times(input.parse_comma_separated(values::time)?.into()),
 			Self::List(Self::Ident(names)) => {
 				let names: &'static [&'static str] = *names;
 				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)

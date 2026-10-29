@@ -37,6 +37,9 @@ mod uncomment;
 mod urls;
 mod values;
 
+/// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
+pub use cssparser::Parser;
+
 pub use crate::{
 	functions::{
 		FilterFnId, ImageFnId, MAX_REGISTERED_FUNCTIONS, PaintSourceId, ParseArgs,
@@ -66,18 +69,19 @@ pub use crate::{
 		BgRepeat, BgSize, CH_EM, Calc, ColorStop, ContentItem, CssWide, FilterFn, FitMode, FitTarget,
 		FontFamily, GenericFamily, GridLine, Image, InsetRect, Length, LengthContext,
 		LinearDirection, LinearGradient, PResult, Position, RadialGradient, RadialShape, RadialSize,
-		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Value, invalid,
+		RepeatStyle, Shadow, TextFit, TrackSize, TransformFn, TransitionTarget, Unit, Value,
+		invalid,
 	},
 };
-/// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
-pub use cssparser::Parser;
 
 /// Primitive parsers the grammars apps register ([`Syntax::Native`],
 /// [`register_filter_fn`], [`register_image_fn`]) build on.
 pub mod grammar {
 	pub use crate::{
 		native::{length, nonnegative_length},
-		values::{angle, color, color_or_current, color_stops, ident_lower, image, number, time, url},
+		values::{
+			angle, color, color_or_current, color_stops, ident_lower, image, number, time, url,
+		},
 	};
 }
 
@@ -172,7 +176,9 @@ impl Stylesheet {
 				.iter()
 				.position(|l| l.parent == at && l.name.as_deref() == Some(part.as_str()));
 			at = Some(found.unwrap_or_else(|| {
-				self.layers.push(Layer { parent: at, name: Some(part.clone()) });
+				self
+					.layers
+					.push(Layer { parent: at, name: Some(part.clone()) });
 				self.layers.len() - 1
 			}));
 		}

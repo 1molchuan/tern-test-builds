@@ -117,7 +117,12 @@ impl Driver for Fake {
 	}
 
 	fn synced(&mut self) -> Synced<'_> {
-		Synced { host: None, doc: Lent::new(&mut self.app), title: &mut self.title, clipboard: None }
+		Synced {
+			host:      None,
+			doc:       Lent::new(&mut self.app),
+			title:     &mut self.title,
+			clipboard: None,
+		}
 	}
 
 	fn synced_all(&mut self, each: &mut dyn FnMut(Synced<'_>)) {

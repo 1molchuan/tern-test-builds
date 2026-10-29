@@ -82,7 +82,7 @@ fn app(text: &str, layout: Layout, w: f32, h: f32) -> (App, Arc<AtomicU64>) {
 		FileMeta::new("notes.dat", Kind::Code, text.len() as u64, encoding::Meta::default(), false);
 	let doc = Document::new(Rope::from(text), meta, &waker);
 	let mut app = App { ui: Ui::new(), view: None, doc };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_highlight::install();
 	stencil_kit::add_sheets(&mut app.ui, &[crate::SHEET]);
 	app.ui.set_viewport(w, h, 1.0);
@@ -160,10 +160,12 @@ fn wheel_is_immediate_without_motion_and_cancels_for_precise_reveal_and_thumb_dr
 	frame(&mut app, 0.0);
 	frame(&mut app, 16.0);
 	let travel = 3.0 * app.view.as_ref().expect("mounted").row_h();
-	app.ui.set_host_config(HostConfig { smooth_scroll: false, ..*app.ui.host_config() });
+	let host = HostConfig { smooth_scroll: false, ..*app.ui.host_config() };
+	app.ui.set_host_config(host);
 	wheel(&mut app, 20.0, 40.0, false);
 	assert!((app.view.as_ref().expect("mounted").offset() - travel).abs() < 1e-4);
-	app.ui.set_host_config(HostConfig { smooth_scroll: true, ..*app.ui.host_config() });
+	let host = HostConfig { smooth_scroll: true, ..*app.ui.host_config() };
+	app.ui.set_host_config(host);
 	app.ui.set_reduced_motion(true);
 	wheel(&mut app, 20.0, 40.0, false);
 	assert!((app.view.as_ref().expect("mounted").offset() - 2.0 * travel).abs() < 1e-4);

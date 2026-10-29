@@ -800,10 +800,8 @@ impl ElementExtension for Glyphs {
 			effects.clear();
 			let mut paint: Option<&Rc<gfx::Paint>> = None;
 			let mut paint_at = at;
-			let mut run_keys: Option<(
-				(u32, u32, text::GlyphMask, text::TextSnap),
-				text::RunGlyphs,
-			)> = None;
+			let mut run_keys: Option<((u32, u32, text::GlyphMask, text::TextSnap), text::RunGlyphs)> =
+				None;
 			for (ci, cluster) in old.clusters.iter().enumerate() {
 				if used[ci] {
 					continue;
@@ -1398,8 +1396,8 @@ fn change_glyph_text(
 						.get(&(cluster.node, cluster.source.start as u32))
 				{
 					let delta = doc.relative_origin(anchor, entry.snapshot.anchor);
-					glyph.effect =
-						entry.sample(ci, index, doc.now, [glyph.at[0] + delta[0], glyph.at[1] + delta[1]]);
+					glyph.effect = entry
+						.sample(ci, index, doc.now, [glyph.at[0] + delta[0], glyph.at[1] + delta[1]]);
 				}
 			}
 		}
@@ -1959,10 +1957,7 @@ mod tests {
 		assert!(old.clusters.iter().any(|cluster| cluster.text == "!"));
 		doc.morph_text(node, "", GlyphTransition { stagger_ms: 0.0, ..Default::default() });
 		assert!(doc.glyph_effects_active(node));
-		assert!(
-			glyphs(&doc).anchors_inline(&doc, node),
-			"empty final text still paints old exits"
-		);
+		assert!(glyphs(&doc).anchors_inline(&doc, node), "empty final text still paints old exits");
 		assert_eq!(doc.text_content(node), "");
 		doc.clear_glyph_effects(node);
 		assert!(!glyphs(&doc).anchors_inline(&doc, node));
@@ -2152,10 +2147,7 @@ mod tests {
 		assert!(effect.offset[0].abs() > 1.0, "shared characters move rather than fade");
 		doc.remove_class(node, "morph");
 		doc.flush();
-		assert!(
-			!glyphs(&doc).entries.contains_key(&node),
-			"removing CSS releases old glyphs"
-		);
+		assert!(!glyphs(&doc).entries.contains_key(&node), "removing CSS releases old glyphs");
 		doc.set_text(node, "109");
 		doc.flush();
 		doc.add_class(node, "numeric");

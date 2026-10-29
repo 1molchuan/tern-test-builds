@@ -88,6 +88,7 @@ stencil-trace.workspace = true
 stencil-secrets.workspace = true
 stencil-spelling.workspace = true
 stencil-system.workspace = true
+stencil-theme-geist.workspace = true
 stencil-ui.workspace = true
 stencil-vcs.workspace = true
 stencil-webview.workspace = true

@@ -38,7 +38,8 @@
 //! monochrome font would); a full-color tile wears the
 //! mark as a pip on its corner. A mark that changes on a mounted icon
 //! ([`remark`]) eases in; icons mounted again show theirs at rest. Reduced
-//! motion shows every state without the movement (`kit/styles/motion.css`).
+//! motion shows every state without the movement
+//! (`theme-geist/styles/motion.css`).
 
 use stencil_term::status::State;
 use stencil_tern_icons::Icon;

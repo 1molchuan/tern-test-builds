@@ -130,7 +130,8 @@ impl Length {
 	}
 
 	/// Unit and magnitude of a non-calc length.
-	pub(crate) const fn split(&self) -> Option<(Unit, f32)> {
+	#[must_use]
+	pub const fn split(&self) -> Option<(Unit, f32)> {
 		Some(match self {
 			Self::Px(v) => (Unit::Px, *v),
 			Self::Percent(v) => (Unit::Percent, *v),

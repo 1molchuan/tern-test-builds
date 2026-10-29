@@ -72,8 +72,8 @@ impl Display for MeshGradient {
 
 impl Native for MeshGradient {
 	fn interpolate(&self, other: &Self, t: f32) -> Option<Self> {
-		(self.vertices.len() == other.vertices.len() && self.triangles == other.triangles).then(|| {
-			Self {
+		(self.vertices.len() == other.vertices.len() && self.triangles == other.triangles).then(
+			|| Self {
 				vertices:  self
 					.vertices
 					.iter()
@@ -84,8 +84,8 @@ impl Native for MeshGradient {
 					})
 					.collect(),
 				triangles: self.triangles.clone(),
-			}
-		})
+			},
+		)
 	}
 
 	fn absolutize(&mut self, cx: &mut dyn Absolutize) {
@@ -130,7 +130,10 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	if vertices.len() < 3
 		|| triangles.is_empty()
 		|| triangles.iter().any(|t| {
-			t.iter().any(|&n| n as usize >= vertices.len()) || t[0] == t[1] || t[1] == t[2] || t[0] == t[2]
+			t.iter().any(|&n| n as usize >= vertices.len())
+				|| t[0] == t[1]
+				|| t[1] == t[2]
+				|| t[0] == t[2]
 		}) {
 		return invalid("mesh needs >=3 vertices and valid, distinct triangle indices");
 	}

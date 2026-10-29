@@ -1,6 +1,6 @@
 # Appearance — light, dark, materials and contrast
 
-The detail behind SKILL.md §8: framework evidence and Stencil guidance for our tokens (`crates/kit/styles/theme.css`). **[Runtime measurement] below means macOS 27.0 build 26A428 only**, not an Apple-wide constant. **[SDK/public API]** describes a documented contract; **[historical guidance]** and **[community example]** are not current runtime measurements. Unmarked prescriptions are **Stencil policy**, not framework behavior. L\* is CIE lightness (D65 sRGB-derived); contrast is WCAG.
+The detail behind SKILL.md §8: framework evidence and Stencil guidance for our tokens (`crates/theme-geist/styles/theme.css`). **[Runtime measurement] below means macOS 27.0 build 26A428 only**, not an Apple-wide constant. **[SDK/public API]** describes a documented contract; **[historical guidance]** and **[community example]** are not current runtime measurements. Unmarked prescriptions are **Stencil policy**, not framework behavior. L\* is CIE lightness (D65 sRGB-derived); contrast is WCAG.
 
 Contents: 1 Tiers · 2 Elevation in dark · 3 Shadows and rims · 4 Accent and state colors · 5 Materials per mode · 6 Text, icons, images · 7 Accessibility variants · 8 Switching · 9 Current token contracts
 

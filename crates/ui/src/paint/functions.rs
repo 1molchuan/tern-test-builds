@@ -106,21 +106,21 @@ pub struct LayerShape {
 /// layer, and the GPU resources a filter may keep for it.
 pub struct FilterCx<'a> {
 	/// The document.
-	pub doc:      &'a Document,
+	pub doc:             &'a Document,
 	/// The filtered element.
-	pub node:     NodeId,
+	pub node:            NodeId,
 	/// Its computed style.
-	pub style:    &'a ComputedStyle,
+	pub style:           &'a ComputedStyle,
 	/// `filter` or `backdrop-filter`.
-	pub property: Property,
+	pub property:        Property,
 	/// The function's index in that list.
-	pub index:    usize,
+	pub index:           usize,
 	/// The element's border-box size (CSS px).
-	pub size:     [f32; 2],
+	pub size:            [f32; 2],
 	/// The bounds of what the filter takes, in border-box px.
-	pub bounds:   gfx::Rect,
+	pub bounds:          gfx::Rect,
 	/// Texels per CSS px of the layer's raster.
-	pub scale:    f32,
+	pub scale:           f32,
 	pub(super) function: FilterFnId,
 	pub(super) scene:    &'a mut gfx::Scene,
 	pub(super) fonts:    &'a mut txt::FontSystem,
@@ -206,13 +206,13 @@ impl FilterCx<'_> {
 		let lease = self.renderer.retire_image_on_drop(id);
 		let id = lease.id();
 		self.scene.retain_image(&lease);
-		self
-			.doc
-			.node(self.node)
-			.paint
-			.native
-			.borrow_mut()
-			.keep(property, index, function, std::rc::Rc::new(key), lease);
+		self.doc.node(self.node).paint.native.borrow_mut().keep(
+			property,
+			index,
+			function,
+			std::rc::Rc::new(key),
+			lease,
+		);
 		Some(id)
 	}
 }

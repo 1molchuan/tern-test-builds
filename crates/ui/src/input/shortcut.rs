@@ -506,7 +506,7 @@ fn parse_key(name: &str) -> Option<Key> {
 		return Some(Key::Other(code));
 	}
 	if let Some(n) = name.strip_prefix('f').and_then(|n| n.parse().ok()) {
-		return Code::function_key(n).map(Key::F);
+		return Code::function_key(n).map(|_| Key::F(n));
 	}
 	Code::ALL
 		.iter()

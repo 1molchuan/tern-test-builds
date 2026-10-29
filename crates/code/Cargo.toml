@@ -25,5 +25,8 @@ tracing.workspace = true
 web-time.workspace = true
 xutf.workspace = true
 
+[dev-dependencies]
+stencil-theme-geist.workspace = true
+
 [lints]
 workspace = true

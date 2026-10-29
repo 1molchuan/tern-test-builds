@@ -443,7 +443,7 @@ fn attribute_writes_invalidate_minimally() {
 	doc.update(16.0);
 	assert_eq!(
 		doc.node(line)
-			.style
+			.style()
 			.computed
 			.number(Property::StrokeOpacity),
 		Some(0.25)
@@ -462,7 +462,7 @@ fn attribute_writes_invalidate_minimally() {
 	doc.update(32.0);
 	assert_eq!(
 		doc.node(line)
-			.style
+			.style()
 			.computed
 			.number(Property::StrokeOpacity),
 		Some(1.0)

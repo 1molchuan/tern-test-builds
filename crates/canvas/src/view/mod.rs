@@ -12,7 +12,8 @@
 //!
 //! 1. Register the stylesheet once, after kit's sheets:
 //!    `ui.add_compiled(&stencil_canvas::view::SHEET)`. The fonts the looks use
-//!    (Geist, Ioskeley Mono, Excalifont) come with `stencil_kit::install`.
+//!    (Geist, Ioskeley Mono, Excalifont) come with `stencil_kit::install` of
+//!    `stencil_theme_geist::GEIST`.
 //! 2. Implement [`CanvasHost`] on the app (once; route by key): give the
 //!    handlers the [`CanvasView`] mounted under `key`, and take its
 //!    [`CanvasEvent`]s:
@@ -849,8 +850,10 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 	let origin = inner.sync_size(ui);
 	let at = DVec2::new(f64::from(ev.x - origin[0]), f64::from(ev.y - origin[1]));
 	// Scrolling as the user likes it elsewhere in the window.
-	let scrolling =
-		Scrolling { smooth: ui.host_config().smooth_scroll && !ui.reduced_motion, elastic: ui.host_config().rubber_band };
+	let scrolling = Scrolling {
+		smooth:  ui.host_config().smooth_scroll && !ui.reduced_motion,
+		elastic: ui.host_config().rubber_band,
+	};
 	inner.state.borrow_mut().editor.set_scrolling(scrolling);
 	let mut full = true;
 	match ev.kind {

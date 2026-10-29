@@ -79,7 +79,7 @@ impl Pane {
 		stencil_effects::install();
 		let mut app = App { ui: Ui::new() };
 		let ui = &mut app.ui;
-		stencil_kit::install(ui);
+		stencil_kit::install(ui, &stencil_theme_geist::GEIST);
 		stencil_markdown_view::install();
 		stencil_termview::add_symbols(&mut ui.fonts);
 		// As the hosts do: the grid's sheet lays out the mini terminals.
@@ -854,7 +854,8 @@ fn svg_image_text_draws_in_the_figure_font() {
 	})
 	.find(|&node| ui.node(node).tag() == Some(Tag::Text))
 	.expect("mounted text");
-	let css::Value::FontFamilies(families) = ui.node(text).style().computed.get(Property::FontFamily)
+	let css::Value::FontFamilies(families) =
+		ui.node(text).style().computed.get(Property::FontFamily)
 	else {
 		panic!("text has a family list");
 	};
@@ -5636,10 +5637,8 @@ fn vim_mode_looks_belong_to_omps_composer() {
 	let ui = &pane.app.ui;
 	let chip = |id: &str| classed_under(&pane, id, "sf-ed-mode");
 	let shown = |id: &str| {
-		!ui.node(chip(id))
-			.style()
-			.computed
-			.is(Property::Display, Keyword::None)
+		let c = &ui.node(chip(id)).style().computed;
+		!c.is(Property::Display, Keyword::None) && !c.is(Property::Visibility, Keyword::Hidden)
 	};
 	assert!(shown("ins"), "an editor's insert chip shows outside omp's composer");
 	assert!(!shown("omp.ins"), "omp's composer hides its insert chip");
@@ -6818,7 +6817,14 @@ fn a_wrapped_code_block_mounted_again_keeps_its_height() {
 
 /// Custom property `name` of `el` as computed, as a number.
 fn var_num(pane: &Pane, el: NodeId, name: &str) -> f64 {
-	let text = pane.app.ui.node(el).style().computed.var(name).expect("set");
+	let text = pane
+		.app
+		.ui
+		.node(el)
+		.style()
+		.computed
+		.var(name)
+		.expect("set");
 	text.trim().parse().expect("a number")
 }
 

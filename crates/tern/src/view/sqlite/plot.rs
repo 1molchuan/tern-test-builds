@@ -52,12 +52,12 @@ use stencil_db::sqlite::{
 use stencil_kit::{
 	ColorPicker, ColorPickerHandle, MenuItem, Select, SelectHandle, SelectOption, ToastLevel,
 };
+use stencil_system::{DialogResult, FileFilter, SaveDialog};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, NodeId, Tag, Ui, css::Property as P, ui};
+use stencil_window::grammar::{Arg, Grammar, OnOff};
 #[cfg(not(target_arch = "wasm32"))]
 use stencil_window::{CommandError, Settle};
-use stencil_system::{DialogResult, FileFilter, SaveDialog};
-use stencil_window::grammar::{Arg, Grammar, OnOff};
 
 use self::chart::{ColumnType, Data, Options, Scene, Series, YAxis, Zoom};
 use super::{AreaAsk, SqliteView};
@@ -1860,33 +1860,37 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 		shadows:  Vec::new(),
 		rim:      None,
 	};
-	app.ui.screenshot(move |capture| framing.compose(capture), move |app: &mut Tern, image| {
-		let r = app.ui.rect(chart);
-		let vw = app.ui.viewport[0].max(1.0);
-		let scale = image.width as f32 / vw;
-		let x0 = ((r.x * scale).round().max(0.0) as u32).min(image.width);
-		let y0 = ((r.y * scale).round().max(0.0) as u32).min(image.height);
-		let w = ((r.w * scale).round() as u32).min(image.width - x0);
-		let h = ((r.h * scale).round() as u32).min(image.height - y0);
-		if w == 0 || h == 0 {
-			return;
-		}
-		let bg = stencil_kit::parse_hex(&background)
-			.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#').get(..6)?, 16).ok())
-			.unwrap_or(0x00ff_ffff);
-		let [br, bgc, bb] = [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8];
-		let mut pixels = Vec::with_capacity((w * h) as usize);
-		for y in y0..y0 + h {
-			for x in x0..x0 + w {
-				let stencil_color::Rgba8([r, g, b, a]) = image.pixel(x, y);
-				let blend = |c: u8, under: u8| {
-					((u32::from(c) * u32::from(a) + u32::from(under) * (255 - u32::from(a))) / 255) as u8
-				};
-				pixels.push(stencil_color::Rgba8([blend(r, br), blend(g, bgc), blend(b, bb), 255]));
+	app.ui.screenshot(
+		move |capture| framing.compose(capture),
+		move |app: &mut Tern, image| {
+			let r = app.ui.rect(chart);
+			let vw = app.ui.viewport[0].max(1.0);
+			let scale = image.width as f32 / vw;
+			let x0 = ((r.x * scale).round().max(0.0) as u32).min(image.width);
+			let y0 = ((r.y * scale).round().max(0.0) as u32).min(image.height);
+			let w = ((r.w * scale).round() as u32).min(image.width - x0);
+			let h = ((r.h * scale).round() as u32).min(image.height - y0);
+			if w == 0 || h == 0 {
+				return;
 			}
-		}
-		then(app, stencil_image::Bitmap { width: w, height: h, pixels });
-	});
+			let bg = stencil_kit::parse_hex(&background)
+				.and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#').get(..6)?, 16).ok())
+				.unwrap_or(0x00ff_ffff);
+			let [br, bgc, bb] = [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8];
+			let mut pixels = Vec::with_capacity((w * h) as usize);
+			for y in y0..y0 + h {
+				for x in x0..x0 + w {
+					let stencil_color::Rgba8([r, g, b, a]) = image.pixel(x, y);
+					let blend = |c: u8, under: u8| {
+						((u32::from(c) * u32::from(a) + u32::from(under) * (255 - u32::from(a))) / 255)
+							as u8
+					};
+					pixels.push(stencil_color::Rgba8([blend(r, br), blend(g, bgc), blend(b, bb), 255]));
+				}
+			}
+			then(app, stencil_image::Bitmap { width: w, height: h, pixels });
+		},
+	);
 	app.render();
 }
 

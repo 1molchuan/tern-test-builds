@@ -3655,7 +3655,7 @@ impl Script {
 				app.render();
 			},
 			Self::New(corner, url) => {
-				let url = stencil_kit::browser::target(url).unwrap_or_default();
+				let url = super::browser::POLICY.target(url).unwrap_or_default();
 				let id = app.session.new_browser_pip(&url).ok_or_else(missing)?;
 				if let Some(c) = corner
 					&& let Some(owner) = app.session.pip(id).map(|p| p.owner)

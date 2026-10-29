@@ -532,7 +532,7 @@ impl Tern {
 		stencil_effects::install();
 		monochrome::register();
 		let mut ui = Ui::<Self>::new();
-		stencil_kit::install(&mut ui);
+		stencil_kit::install(&mut ui, &stencil_theme_geist::GEIST);
 		stencil_markdown_view::install();
 		stencil_model::install::<Self>();
 		stencil_termview::add_symbols(&mut ui.fonts);

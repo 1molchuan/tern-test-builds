@@ -100,7 +100,8 @@ pub struct Spatial {
 	pub area:     Option<fn(&[[f32; 4]]) -> Option<Rect>>,
 }
 
-/// A registered filter pass, named by [`Filter::Custom`](crate::Filter::Custom).
+/// A registered filter pass, named by
+/// [`Filter::Custom`](crate::Filter::Custom).
 #[derive(Copy, Clone)]
 pub struct FilterKind {
 	index:   NonZeroU16,
@@ -257,7 +258,12 @@ impl<'a> PaintRecord<'a> {
 		let tile = self.tile;
 		[
 			tile.map_or([origin[0], origin[1], 0.0, 0.0], |t| {
-				[origin[0] + t.origin[0], origin[1] + t.origin[1], t.size[0].max(1e-3), t.size[1].max(1e-3)]
+				[
+					origin[0] + t.origin[0],
+					origin[1] + t.origin[1],
+					t.size[0].max(1e-3),
+					t.size[1].max(1e-3),
+				]
 			}),
 			tile.map_or([1.0, 1.0, 0.0, 0.0], |t| {
 				[
@@ -326,7 +332,10 @@ impl PaintKind {
 
 	/// [`PaintDesc::encode`] of the kind.
 	pub(crate) fn encode(self) -> Option<PaintEncode> {
-		PAINTS.read().get(self.slot()).and_then(|(_, encode)| *encode)
+		PAINTS
+			.read()
+			.get(self.slot())
+			.and_then(|(_, encode)| *encode)
 	}
 }
 
@@ -360,7 +369,10 @@ pub fn register_filter(desc: FilterDesc) -> FilterKind {
 			|| kind.passes != desc.passes.max(1)
 			|| kind.spatial.map(|s| s.clamp) != desc.spatial.map(|s| s.clamp)
 		{
-			tracing::warn!(label = desc.label, "filter registered again unlike before: the first stays");
+			tracing::warn!(
+				label = desc.label,
+				"filter registered again unlike before: the first stays"
+			);
 		}
 		return *kind;
 	}
@@ -381,7 +393,10 @@ pub fn register_paint(desc: PaintDesc) -> PaintKind {
 	let mut paints = PAINTS.write();
 	if let Some(at) = paints.iter().position(|(e, _)| e.label == desc.label) {
 		if paints[at].0.wgsl != desc.wgsl || paints[at].1.is_some() != desc.encode.is_some() {
-			tracing::warn!(label = desc.label, "paint registered again unlike before: the first stays");
+			tracing::warn!(
+				label = desc.label,
+				"paint registered again unlike before: the first stays"
+			);
 		}
 		return PaintKind(next_index(at));
 	}

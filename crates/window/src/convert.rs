@@ -147,26 +147,23 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			mods,
 		},
 		Event::Magnify { pos, delta, phase } => InputEvent::Magnify {
-			x:     pos.x as f32,
-			y:     pos.y as f32,
+			x: pos.x as f32,
+			y: pos.y as f32,
 			scale: (1.0 + delta).max(MIN_SCALE) as f32,
 			phase,
 		},
-		Event::Rotate { pos, degrees, phase } => InputEvent::Rotate {
-			x:       pos.x as f32,
-			y:       pos.y as f32,
-			degrees: degrees as f32,
-			phase,
+		Event::Rotate { pos, degrees, phase } => {
+			InputEvent::Rotate { x: pos.x as f32, y: pos.y as f32, degrees: degrees as f32, phase }
 		},
 		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x as f32, y: pos.y as f32 },
 		Event::Swipe { pos, direction } => {
 			InputEvent::Swipe { x: pos.x as f32, y: pos.y as f32, direction }
 		},
 		Event::FingerSwipe { pos, dx, dy, phase } => InputEvent::FingerSwipe {
-			x:     pos.x as f32,
-			y:     pos.y as f32,
-			dx:    dx as f32,
-			dy:    dy as f32,
+			x: pos.x as f32,
+			y: pos.y as f32,
+			dx: dx as f32,
+			dy: dy as f32,
 			phase,
 		},
 		Event::Pressure { pos, stage, pressure } => {
@@ -182,28 +179,24 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			repeat,
 			physical: Physical { code, unshifted },
 		},
-		Event::Key { key, code, unshifted, mods, down: false, .. } => InputEvent::KeyUp {
-			key: key.lowercase(),
-			mods,
-			physical: Physical { code, unshifted },
+		Event::Key { key, code, unshifted, mods, down: false, .. } => {
+			InputEvent::KeyUp { key: key.lowercase(), mods, physical: Physical { code, unshifted } }
 		},
 		Event::Text(text) => InputEvent::Text(text),
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
 		Event::Command(command) => InputEvent::Command(command),
 		Event::SelectText { anchor, focus } => InputEvent::Select { anchor, focus },
 		Event::WindowFocus(focused) => InputEvent::WindowFocus(focused),
-		Event::DragEnter { pos, kinds, allowed, mods } => InputEvent::DragEnter {
-			x:       pos.x as f32,
-			y:       pos.y as f32,
-			kinds,
-			allowed,
-			mods,
+		Event::DragEnter { pos, kinds, allowed, mods } => {
+			InputEvent::DragEnter { x: pos.x as f32, y: pos.y as f32, kinds, allowed, mods }
 		},
 		Event::DragOver { pos, allowed, mods } => {
 			InputEvent::DragOver { x: pos.x as f32, y: pos.y as f32, allowed, mods }
 		},
 		Event::DragLeave => InputEvent::DragLeave,
-		Event::Drop { pos, data, op } => InputEvent::Drop { x: pos.x as f32, y: pos.y as f32, data, op },
+		Event::Drop { pos, data, op } => {
+			InputEvent::Drop { x: pos.x as f32, y: pos.y as f32, data, op }
+		},
 		Event::DragEnded(op) => InputEvent::DragEnd(op),
 		Event::Fullscreen(_)
 		| Event::Back
@@ -275,11 +268,7 @@ mod tests {
 			Some(InputEvent::PointerDown { x: 12.5, y: 40.0, button: PointerButton::Primary, pointer, .. })
 				if pointer == want
 		));
-		let touch = platform::Pointer {
-			kind: PointerType::Touch,
-			id: 3,
-			..platform::Pointer::MOUSE
-		};
+		let touch = platform::Pointer { kind: PointerType::Touch, id: 3, ..platform::Pointer::MOUSE };
 		let moved = translate(Event::PointerMove {
 			pos:     AT,
 			pressed: true,
@@ -365,7 +354,11 @@ mod tests {
 		);
 		assert_eq!(
 			translate(Event::Swipe { pos: AT, direction: SwipeDirection::Up }),
-			Some(InputEvent::Swipe { x: 12.5, y: 40.0, direction: SwipeDirection::Up })
+			Some(InputEvent::Swipe {
+				x:         12.5,
+				y:         40.0,
+				direction: SwipeDirection::Up,
+			})
 		);
 		assert_eq!(
 			translate(Event::Pressure { pos: AT, stage: 2, pressure: 0.5 }),

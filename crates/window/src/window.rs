@@ -26,8 +26,7 @@ use crate::live::Live;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::menus::Request;
 use crate::{
-	Doc, Extensions, HostSync, Lent, Synced, clear_color,
-	convert,
+	Doc, Extensions, HostSync, Lent, Synced, clear_color, convert,
 	menus::swallowed_release,
 	perf,
 	resample::{Report, Resampler},
@@ -101,7 +100,8 @@ pub struct DocWindow<D: Doc> {
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(stencil_ui::gfx::RenderOptions, stencil_ui::color::Rgba)>,
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
-	/// frame rendered: more after a frame reach [`GpuPolicy::hung`](crate::GpuPolicy::hung).
+	/// frame rendered: more after a frame reach
+	/// [`GpuPolicy::hung`](crate::GpuPolicy::hung).
 	hangs:                  u64,
 	/// The device was lost ([`Gpu::lost`]) and the app told
 	/// ([`GpuPolicy::lost`](crate::GpuPolicy::lost)): frames render no more,
@@ -946,7 +946,9 @@ impl<D: Doc> DocWindow<D> {
 		host.set_drawn_menu(false);
 		if let Some(owner) = self.extension_menu.take() {
 			let doc = crate::Lent::new(&mut self.doc);
-			self.extensions.menu_ended(owner, host, doc, chosen.as_ref());
+			self
+				.extensions
+				.menu_ended(owner, host, doc, chosen.as_ref());
 			return;
 		}
 		host.end_drawn_menu(chosen);
@@ -1039,7 +1041,9 @@ impl<D: Doc> DocWindow<D> {
 			host.show_window_menu(pos);
 			return true;
 		}
-		if let Event::PointerDown { pos, button: PointerButton::Primary, mods, clicks, pointer } = event {
+		if let Event::PointerDown { pos, button: PointerButton::Primary, mods, clicks, pointer } =
+			event
+		{
 			let (x, y) = (pos.x as f32, pos.y as f32);
 			if self.doc.ui().drag_region_at(x, y) {
 				if clicks == 2 {
@@ -1156,7 +1160,9 @@ impl<D: Doc> DocWindow<D> {
 				host.commit_geometry();
 				surface.set_present_with_transaction(host.live_resizing());
 			}
-			self.extensions.presented(host, presented == Presented::Shown);
+			self
+				.extensions
+				.presented(host, presented == Presented::Shown);
 		}
 	}
 

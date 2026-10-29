@@ -16,30 +16,29 @@
 //!   boot function implements [`App`] and emits the `main` calling it. The
 //!   runtime sets the app's identity ([`App::identity`]: id, display name and
 //!   packaging metadata), associations (its [`App::BUNDLE`]'s) and web view
-//!   policy ([`App::WEB_VIEWS`]) before anything else, and takes
-//!   `--open-url` / `--open-file` out of the launch's arguments (and of a
-//!   single-instance app's forwarded second launches), delivering them as
-//!   `stencil-system`'s `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once
-//!   the document is attached.
+//!   policy ([`App::WEB_VIEWS`]) before anything else, and takes `--open-url` /
+//!   `--open-file` out of the launch's arguments (and of a single-instance
+//!   app's forwarded second launches), delivering them as `stencil-system`'s
+//!   `SystemEvent::OpenUrl` / `SystemEvent::OpenFiles` once the document is
+//!   attached.
 //! - [`Menus`] are a document's native menus (Electron's application and window
 //!   menus, context menus, Dock menu and tray): the app keeps them in its
 //!   document and changes them from any handler; [`DocWindow`] installs them in
-//!   the window (on Linux and Android, which have no native context menus,
-//!   the app's [`Extension`]s draw them in the document, modal like native
-//!   ones), and chosen items arrive at [`Doc::menu_action`] on every driver
-//!   (headless through the scenario `menu` command).
+//!   the window (on Linux and Android, which have no native context menus, the
+//!   app's [`Extension`]s draw them in the document, modal like native ones),
+//!   and chosen items arrive at [`Doc::menu_action`] on every driver (headless
+//!   through the scenario `menu` command).
 //! - Tooltips are in-app: the document decides when the hovered element's
 //!   `title` shows
 //!   ([`InputState::tooltip`](stencil_ui::input::InputState::tooltip)), and
-//!   every driver runs the app's [`Extension`]s per document after each
-//!   update ([`Extension::updated`]), one of which draws it (`stencil-chrome`'s
+//!   every driver runs the app's [`Extension`]s per document after each update
+//!   ([`Extension::updated`]), one of which draws it (`stencil-chrome`'s
 //!   `Chrome`: a glass overlay, shortcuts as keycaps); timing is the
 //!   document's, so headless `hover SEL` + `wait 700` shows it.
-//! - [`Extension`]s are the runtime behaviour an app adds around each
-//!   document (`#[app(extensions = [...])]`, [`App::extensions`]): every
-//!   driver builds a fresh [`Extensions`] per document and calls them where
-//!   it updates the document, shows a context menu in it and routes input
-//!   while one holds it.
+//! - [`Extension`]s are the runtime behaviour an app adds around each document
+//!   (`#[app(extensions = [...])]`, [`App::extensions`]): every driver builds a
+//!   fresh [`Extensions`] per document and calls them where it updates the
+//!   document, shows a context menu in it and routes input while one holds it.
 //! - Touch, pen and trackpad gestures: every pointer event carries its pointer
 //!   (mouse, pen or finger, id, pressure, tilt), and trackpad pinches,
 //!   rotations, smart magnify, swipes and Force Touch pressure arrive as their
@@ -69,40 +68,39 @@
 //!   TARGET …` plays a drag from another app and fails when the target rejects
 //!   it, `drag-end [OP]` ends the document's drag out, and `ctl stats` shows it
 //!   (`drag`).
-//! - Native views (`stencil-webview`'s web views, Electron's
-//!   `WebContentsView`) are the extensions': the document keeps a slot per
-//!   element showing one, and the extension owning it keeps its native views
-//!   in step after every event, wake and frame
-//!   ([`Extension::synced`](crate::Extension::synced)), stages their
-//!   geometry with each frame so it goes out in the transaction the frame
-//!   presents in ([`Extension::stage`](crate::Extension::stage)), takes the
-//!   host events that are theirs
+//! - Native views (`stencil-webview`'s web views, Electron's `WebContentsView`)
+//!   are the extensions': the document keeps a slot per element showing one,
+//!   and the extension owning it keeps its native views in step after every
+//!   event, wake and frame ([`Extension::synced`](crate::Extension::synced)),
+//!   stages their geometry with each frame so it goes out in the transaction
+//!   the frame presents in ([`Extension::stage`](crate::Extension::stage)),
+//!   takes the host events that are theirs
 //!   ([`Extension::host_event`](crate::Extension::host_event)) and, on Linux,
 //!   has the window draw a view's own context menu
-//!   ([`Extension::menu`](crate::Extension::menu)). `tree` marks their
-//!   elements with what the view shows (`web`).
+//!   ([`Extension::menu`](crate::Extension::menu)). `tree` marks their elements
+//!   with what the view shows (`web`).
 //! - Optional services are extensions that find what they serve among the
 //!   document's [`Doc::SERVICES`]. `stencil-system` is a document's system
 //!   integration (Electron's `dialog`, `shell`, `Notification`, clipboard
 //!   writes, Dock / taskbar and window state, recent documents,
-//!   `globalShortcut`, `powerSaveBlocker`, accent color and displays, share
-//!   UI, URL-scheme / file-type registration, the global input monitor,
-//!   privacy permissions and sounds): handlers call its `System` without a
-//!   [`Host`], its `Integration` extension pushes the requests after every
-//!   event, wake and frame, and the answers arrive at its
-//!   `HasSystem::system_event` on every driver. Headless sessions record
-//!   every request (`ctl system`) and answer them deterministically through
-//!   its words (`dialog open /a`, `dialog button 1 checked`,
-//!   `notification-click ID`, `global-shortcut ACCEL`, `global-input key`,
-//!   `permission accessibility on`, `open-files`, `power lock`, `share-finish
-//!   SERVICE`, …); registration there only flips the recorded state.
-//! - `stencil-secrets` is the app's secure storage (Electron's
-//!   `safeStorage` and keychain secrets), for handlers and workers: the
-//!   system's store under the app id in a window (owner-only files under the
-//!   app's state directory instead in an ad-hoc signed or unsigned macOS build,
-//!   which the keychain would re-ask about after every rebuild), a fresh
-//!   in-memory store per boot headless (its extension's `secrets` word lists
-//!   the account names of both, never values).
+//!   `globalShortcut`, `powerSaveBlocker`, accent color and displays, share UI,
+//!   URL-scheme / file-type registration, the global input monitor, privacy
+//!   permissions and sounds): handlers call its `System` without a [`Host`],
+//!   its `Integration` extension pushes the requests after every event, wake
+//!   and frame, and the answers arrive at its `HasSystem::system_event` on
+//!   every driver. Headless sessions record every request (`ctl system`) and
+//!   answer them deterministically through its words (`dialog open /a`, `dialog
+//!   button 1 checked`, `notification-click ID`, `global-shortcut ACCEL`,
+//!   `global-input key`, `permission accessibility on`, `open-files`, `power
+//!   lock`, `share-finish SERVICE`, …); registration there only flips the
+//!   recorded state.
+//! - `stencil-secrets` is the app's secure storage (Electron's `safeStorage`
+//!   and keychain secrets), for handlers and workers: the system's store under
+//!   the app id in a window (owner-only files under the app's state directory
+//!   instead in an ad-hoc signed or unsigned macOS build, which the keychain
+//!   would re-ask about after every rebuild), a fresh in-memory store per boot
+//!   headless (its extension's `secrets` word lists the account names of both,
+//!   never values).
 //! - Spell checking (Chromium's spellcheck in Electron text fields) is
 //!   `stencil-spelling`'s `Spelling` extension: windows check the fields
 //!   [`stencil_ui`] queues with the platform checker on a worker thread
@@ -110,9 +108,9 @@
 //!   sessions check synchronously against a deterministic dictionary its
 //!   `spelling WORD[=GUESS,…]…` / `spelling off` word sets, and `ctl tree`
 //!   lists a field's `misspelled` words. Its `text_field_menu` opens the
-//!   Electron-style text-field context menu (guesses, `Learn Spelling`,
-//!   `Ignore Spelling`, edit roles) and `text_field_action` handles its rows
-//!   from [`Doc::menu_action`].
+//!   Electron-style text-field context menu (guesses, `Learn Spelling`, `Ignore
+//!   Spelling`, edit roles) and `text_field_action` handles its rows from
+//!   [`Doc::menu_action`].
 //!
 //! ```ignore
 //! // The app crate:
@@ -218,9 +216,9 @@ mod extension;
 pub mod grammar;
 #[cfg(not(target_arch = "wasm32"))]
 mod help;
-mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod hooks;
+mod launch;
 #[cfg(not(target_arch = "wasm32"))]
 mod live;
 mod menus;
@@ -455,7 +453,8 @@ pub trait GpuPolicy {
 
 /// [`GpuPolicy::render_options`] of `doc`, the defaults without a policy.
 pub fn render_options<D: Doc>(doc: &mut D) -> RenderOptions {
-	doc.gpu().map_or_else(RenderOptions::default, |gpu| gpu.render_options())
+	doc.gpu()
+		.map_or_else(RenderOptions::default, |gpu| gpu.render_options())
 }
 
 /// The clipboard a paste reads ([`Doc::paste`]), on demand: the host's in a
@@ -569,7 +568,9 @@ impl HostSync {
 	/// Its other requests wait for [`HostSync::push`].
 	pub fn drop_drag(&mut self, doc: &mut Document) {
 		doc.drain_host_requests(&mut self.requests);
-		self.requests.retain(|r| !matches!(r, HostRequest::StartDrag(_)));
+		self
+			.requests
+			.retain(|r| !matches!(r, HostRequest::StartDrag(_)));
 	}
 
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
@@ -617,11 +618,7 @@ impl HostSync {
 					// one.
 					#[cfg(any(target_os = "ios", target_os = "android", target_arch = "wasm32"))]
 					host.tapped(kind);
-					#[cfg(not(any(
-						target_os = "ios",
-						target_os = "android",
-						target_arch = "wasm32"
-					)))]
+					#[cfg(not(any(target_os = "ios", target_os = "android", target_arch = "wasm32")))]
 					let _ = kind;
 				},
 				HostRequest::EditMenu(menu) => {

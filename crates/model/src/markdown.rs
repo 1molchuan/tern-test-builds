@@ -37,7 +37,11 @@ fn height(fence: &EmbedFence<'_>) -> Option<f32> {
 /// Draws model fence `fence` under `parent`; a complete fence's head gets
 /// the Source toggle and Copy ([`Builder::figure_tools`]) before Reset view.
 /// None: the fence shows as its code block.
-fn render<A: HasUi>(b: &mut Builder<'_, A>, parent: NodeId, fence: &EmbedFence<'_>) -> Option<NodeId> {
+fn render<A: HasUi>(
+	b: &mut Builder<'_, A>,
+	parent: NodeId,
+	fence: &EmbedFence<'_>,
+) -> Option<NodeId> {
 	let &EmbedFence { lang, source, partial, .. } = fence;
 	let format = Format::from_name(lang)?;
 	let root = b.ui().closest(parent, ".md").unwrap_or(parent);

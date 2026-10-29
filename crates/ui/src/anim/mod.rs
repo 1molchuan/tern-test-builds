@@ -801,11 +801,7 @@ fn forget_below(
 /// element (not a generated pseudo-element), the delay (ms) the nearest
 /// ancestor in `delays` gives its CSS animations
 /// ([`Document::retime_subtree`]; meaningful only when no ancestor hides it).
-fn ancestors(
-	nodes: &Nodes,
-	delays: &FxHashMap<NodeId, f64>,
-	node: NodeId,
-) -> (bool, Option<f64>) {
+fn ancestors(nodes: &Nodes, delays: &FxHashMap<NodeId, f64>, node: NodeId) -> (bool, Option<f64>) {
 	let Some(n) = nodes.get(node) else {
 		return (false, None);
 	};

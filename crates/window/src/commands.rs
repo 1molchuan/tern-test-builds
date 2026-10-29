@@ -123,16 +123,8 @@ pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
 		"left|right|up|down [X Y] [discrete|fingers] [to P] [hold]",
 		"a two-finger scroll gesture, a three-finger swipe or fingers moving together",
 	),
-	Form::text(
-		"force-click",
-		"X Y|SEL",
-		"press, Force Touch pressure stages 1, 2, 1, release",
-	),
-	Form::text(
-		"touch",
-		"down|move|up ID X Y [steps N] | cancel ID",
-		"finger ID on a touch screen",
-	),
+	Form::text("force-click", "X Y|SEL", "press, Force Touch pressure stages 1, 2, 1, release"),
+	Form::text("touch", "down|move|up ID X Y [steps N] | cancel ID", "finger ID on a touch screen"),
 	Form::text("key", "COMBO", "press and release a key combo (`Meta+k`, `Escape`)"),
 	Form::text("keydown", "COMBO", "key down only"),
 	Form::text("keyup", "COMBO", "key up only"),
@@ -301,9 +293,13 @@ mod tests {
 
 	#[test]
 	fn every_word_belongs_to_the_set_that_reads_it() {
-		let commands = Commands::new([DEVTOOLS], CommandSet::new("app", &[
-			Form::text("resize-pane", "<dir>", "resizes a pane"),
-		]))
+		let commands = Commands::new(
+			[DEVTOOLS],
+			CommandSet::new(
+				"app",
+				Vec::leak(vec![Form::text("resize-pane", "<dir>", "resizes a pane")]),
+			),
+		)
 		.expect("disjoint sets");
 		assert_eq!(commands.owner("dump"), Some(Owner::Control));
 		assert_eq!(commands.owner("resize"), Some(Owner::Control));
@@ -324,12 +320,15 @@ mod tests {
 
 	#[test]
 	fn a_word_two_sets_claim_is_rejected_naming_both() {
-		let world = CommandSet::new("tern", &[Form::text("resize", "<dir>", "resizes a pane")]);
+		let world = CommandSet::new(
+			"tern",
+			Vec::leak(vec![Form::text("resize", "<dir>", "resizes a pane")]),
+		);
 		assert_eq!(
 			Commands::new([DEVTOOLS], world).map(|_| ()),
 			Err(Collision { head: "resize", first: "control", second: "tern" })
 		);
-		let twice = CommandSet::new("other", &[Form::text("devtools", "", "again")]);
+		let twice = CommandSet::new("other", Vec::leak(vec![Form::text("devtools", "", "again")]));
 		let error = Commands::new([DEVTOOLS, twice], CommandSet::new("app", &[]))
 			.expect_err("two extensions claim `devtools`");
 		assert_eq!(

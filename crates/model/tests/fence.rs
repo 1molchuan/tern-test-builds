@@ -22,7 +22,7 @@ impl HasUi for App {
 /// An app with the design system and model fences, in an 800×600 viewport.
 fn app() -> App {
 	let mut app = App { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	stencil_model::install::<App>();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
@@ -183,7 +183,7 @@ fn model_fences_of_apps_without_the_renderer_are_code() {
 		}
 	}
 	let mut app = Plain { ui: Ui::new() };
-	stencil_kit::install(&mut app.ui);
+	stencil_kit::install(&mut app.ui, &stencil_theme_geist::GEIST);
 	stencil_markdown_view::install();
 	app.ui.set_viewport(800.0, 600.0, 1.0);
 	let body = app.ui.body();
