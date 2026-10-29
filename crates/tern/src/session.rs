@@ -672,6 +672,8 @@ pub struct Space {
 	/// Locked by the user: closing it, its tabs or its blocks is refused
 	/// (`view::guard`), so a stray ⌘W cannot end its programs.
 	pub locked: bool,
+	/// Folded in the vertical tab list: its group shows only its head.
+	pub folded: bool,
 	/// The session's note (`note:<id>`, [`Session::session_note`]): the
 	/// structure names it, so it outlives every block showing it.
 	pub note:   Option<String>,
@@ -1088,6 +1090,7 @@ impl Session {
 				name:   String::from(DEFAULT_SPACE),
 				key:    webdata::space_key(),
 				locked: false,
+				folded: false,
 				note:   None,
 				park:   Park::default(),
 			}],
@@ -1434,6 +1437,30 @@ impl Session {
 	/// Whether space `id` is locked against closing ([`Space::locked`]).
 	pub fn is_locked(&self, id: u64) -> bool {
 		self.spaces.iter().any(|s| s.id == id && s.locked)
+	}
+
+	/// Folds (or unfolds) space `id`'s group in the vertical tab list.
+	pub fn set_folded(&mut self, id: u64, folded: bool) {
+		if let Some(space) = self
+			.spaces
+			.iter_mut()
+			.find(|s| s.id == id && s.folded != folded)
+		{
+			space.folded = folded;
+			self.touch();
+		}
+	}
+
+	/// Folds (or unfolds) every space's group in the vertical tab list.
+	pub fn set_all_folded(&mut self, folded: bool) {
+		let mut changed = false;
+		for space in &mut self.spaces {
+			changed |= space.folded != folded;
+			space.folded = folded;
+		}
+		if changed {
+			self.touch();
+		}
 	}
 
 	/// Locks (or unlocks) space `id` against closing.
@@ -2760,6 +2787,7 @@ impl Session {
 			name,
 			key: webdata::space_key(),
 			locked: false,
+			folded: false,
 			note: None,
 			park: Park::default(),
 		});
@@ -4781,6 +4809,7 @@ mod tests {
 			name:   String::from("far"),
 			key:    webdata::space_key(),
 			locked: false,
+			folded: false,
 			note:   None,
 			park:   Park::default(),
 		});
@@ -4927,6 +4956,7 @@ mod tests {
 			name:   String::from("remote"),
 			key:    webdata::space_key(),
 			locked: false,
+			folded: false,
 			note:   None,
 			park:   Park::default(),
 		});

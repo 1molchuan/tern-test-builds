@@ -217,6 +217,9 @@ pub struct SavedSpace {
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) locked: bool,
+	/// Folded in the vertical tab list ([`Space::folded`]).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub(crate) folded: bool,
 	/// Its note (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) note:   Option<String>,
@@ -855,6 +858,7 @@ impl Session {
 			name,
 			key: super::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note: None,
 			park: Park::default(),
 		});
@@ -1059,6 +1063,7 @@ impl Session {
 					name:   s.name.clone(),
 					key:    s.key.clone(),
 					locked: s.locked,
+					folded: s.folded,
 					note:   s.note.clone(),
 					park:   s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
@@ -1392,6 +1397,7 @@ impl Session {
 					x.key
 				},
 				locked: x.locked,
+				folded: x.folded,
 				note:   x.note,
 				park:   x.park.filter_map(|id| Some(tag(id))),
 			})
@@ -2808,6 +2814,21 @@ mod tests {
 		let old: SavedSpace =
 			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
 		assert!(!old.locked);
+	}
+
+	#[test]
+	fn session_folds_round_trip_and_older_sessions_read_unfolded() {
+		let mut s = Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+		let first = s.space;
+		s.new_space(Some(String::from("open")));
+		s.set_folded(first, true);
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		let folds: Vec<bool> = back.spaces.iter().map(|x| x.folded).collect();
+		assert_eq!(folds, [true, false]);
+		let old: SavedSpace =
+			serde_json::from_str(r#"{"id":1,"name":"work"}"#).expect("an older session parses");
+		assert!(!old.folded);
 	}
 
 	/// Parked panes keep both stacks, in order, through the structure a

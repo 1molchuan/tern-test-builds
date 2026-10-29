@@ -65,6 +65,10 @@ pub enum Command {
 	/// Move the current session down in the switcher (and the vertical tab
 	/// list), among its host's sessions.
 	MoveSessionDown,
+	/// Fold every session's group in the vertical tab list.
+	CollapseAllSessions,
+	/// Unfold every session's group in the vertical tab list.
+	ExpandAllSessions,
 	/// Open a shell block beside the focused one.
 	NewShellBlock,
 	/// Open an agent block beside the focused one.
@@ -465,6 +469,8 @@ impl Command {
 		Self::CloseSession,
 		Self::MoveSessionUp,
 		Self::MoveSessionDown,
+		Self::CollapseAllSessions,
+		Self::ExpandAllSessions,
 		Self::SwitchHost,
 		Self::AddRemoteHost,
 		Self::ConnectMobile,
@@ -683,6 +689,8 @@ impl Command {
 			Self::CloseSession => "Close session",
 			Self::MoveSessionUp => "Move session up",
 			Self::MoveSessionDown => "Move session down",
+			Self::CollapseAllSessions => "Collapse all sessions",
+			Self::ExpandAllSessions => "Expand all sessions",
 			Self::NewShellBlock => "New shell block",
 			Self::NewAgentBlock => "New agent block",
 			Self::NewBrowserBlock => "New browser block…",
@@ -933,6 +941,8 @@ impl Command {
 			Self::CloseSession => "close_session",
 			Self::MoveSessionUp => "move_session_up",
 			Self::MoveSessionDown => "move_session_down",
+			Self::CollapseAllSessions => "collapse_all_sessions",
+			Self::ExpandAllSessions => "expand_all_sessions",
 			Self::NewShellBlock => "new_shell_block",
 			Self::NewAgentBlock => "new_agent_block",
 			Self::NewBrowserBlock => "new_browser_block",
@@ -1202,6 +1212,8 @@ impl Command {
 			Self::CloseSession => Icon::X,
 			Self::MoveSessionUp => Icon::ChevUp,
 			Self::MoveSessionDown => Icon::Chev,
+			Self::CollapseAllSessions => Icon::ChevUp,
+			Self::ExpandAllSessions => Icon::Chev,
 			Self::NewShellBlock => Icon::Terminal,
 			Self::NewAgentBlock => Icon::Sparkle,
 			Self::NewBrowserBlock | Self::FocusAddress => Icon::Globe,
@@ -1397,6 +1409,13 @@ impl Command {
 			Self::MoveSessionUp | Self::MoveSessionDown => {
 				let s = &app.session;
 				s.host_spaces(crate::session::hosts::host_of(s.space)).len() > 1
+			},
+			// The vertical tab list, with a group to fold (or unfold).
+			Self::CollapseAllSessions => {
+				super::vtabs::vertical(app) && app.session.spaces.iter().any(|s| !s.folded)
+			},
+			Self::ExpandAllSessions => {
+				super::vtabs::vertical(app) && app.session.spaces.iter().any(|s| s.folded)
 			},
 			// A gated window with someone signed in.
 			Self::SignOut => super::gate::signed_in(app),
@@ -1780,6 +1799,8 @@ impl Command {
 				let space = s.space;
 				s.move_space(space, 1);
 			},
+			Self::CollapseAllSessions => s.set_all_folded(true),
+			Self::ExpandAllSessions => s.set_all_folded(false),
 			Self::Rename => {
 				palette::close(app);
 				menus::rename(app);

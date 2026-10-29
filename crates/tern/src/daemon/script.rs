@@ -867,6 +867,7 @@ impl Script {
 			name:   name.to_owned(),
 			key:    crate::session::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note:   None,
 			park:   Park::default(),
 		});
@@ -1495,6 +1496,7 @@ impl Script {
 			name: String::from(DEFAULT_SPACE),
 			key: crate::session::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note: None,
 			park: Park::default(),
 		});
@@ -2346,6 +2348,7 @@ mod tests {
 				name:   String::from("work"),
 				key:    String::new(),
 				locked: false,
+				folded: false,
 				note:   None,
 				park:   Park::default(),
 			},
@@ -2354,6 +2357,7 @@ mod tests {
 				name:   String::from("play"),
 				key:    String::new(),
 				locked: false,
+				folded: false,
 				note:   None,
 				park:   Park::default(),
 			},

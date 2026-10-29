@@ -747,6 +747,8 @@ const fn topic(command: Command) -> usize {
 		| Command::CloseSession
 		| Command::MoveSessionUp
 		| Command::MoveSessionDown
+		| Command::CollapseAllSessions
+		| Command::ExpandAllSessions
 		| Command::CloseTab
 		| Command::NextTab
 		| Command::PrevTab

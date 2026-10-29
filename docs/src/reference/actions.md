@@ -49,6 +49,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `close_session` | Close session | | | Destructive |
 | `move_session_up` | Move session up | | | Among its host's sessions, wrapping; ⌥↑ on a session's name in the vertical tab list |
 | `move_session_down` | Move session down | | | Among its host's sessions, wrapping; ⌥↓ on a session's name in the vertical tab list |
+| `collapse_all_sessions` | Collapse all sessions | | | Folds every session in the vertical tab list; folds are saved with the window |
+| `expand_all_sessions` | Expand all sessions | | | Unfolds every session in the vertical tab list |
 | `close_tab` | Close tab | ⌥⌘W | Ctrl+Shift+Q, Ctrl+Alt+Shift+W | Destructive |
 | `next_tab` | Next tab | ⇧⌘] | Ctrl+Shift+→ | |
 | `previous_tab` | Previous tab | ⇧⌘[ | Ctrl+Shift+← | |

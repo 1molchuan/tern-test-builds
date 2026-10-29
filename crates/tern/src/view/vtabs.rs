@@ -190,8 +190,6 @@ pub struct Vtabs {
 	find:      NodeId,
 	/// The filter field.
 	input:     NodeId,
-	/// Folded groups (space ids).
-	collapsed: Vec<u64>,
 	/// Row roots by tab id, for FLIP.
 	rows:      Vec<(u64, NodeId)>,
 	/// Group heads by space id, for FLIP.
@@ -344,6 +342,11 @@ fn groups(s: &Session, query: &str, picked: &[u64]) -> Vec<Group> {
 		.collect()
 }
 
+/// The folded sessions' ids ([`crate::session::Space::folded`]), in order.
+fn folded(s: &Session) -> Vec<u64> {
+	s.spaces.iter().filter(|sp| sp.folded).map(|sp| sp.id).collect()
+}
+
 /// Syncs the orientation classes and, while vertical, the list.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("vertical_tabs").entered();
@@ -356,12 +359,23 @@ pub fn sync(app: &mut Tern) {
 		return;
 	}
 	let query = app.ui.input_value(app.vtabs.input).trim().to_owned();
-	let next = Shown {
+	let mut next = Shown {
 		heads: heads(&app.session),
 		groups: groups(&app.session, &query, &tabbar::picked(app)),
 		query,
-		collapsed: app.vtabs.collapsed.clone(),
+		collapsed: folded(&app.session),
 	};
+	// Another tab became active (keys, the palette, a switch): its session
+	// unfolds, so the tab shows.
+	let was = app.vtabs.shown.as_ref().map(Shown::active);
+	if let Some(was) = was
+		&& was != next.active()
+		&& let Some(current) = next.groups.iter().find(|g| g.current).map(|g| g.space)
+		&& next.collapsed.contains(&current)
+	{
+		app.session.set_folded(current, false);
+		next.collapsed.retain(|&s| s != current);
+	}
 	if app.vtabs.shown.as_ref() == Some(&next) {
 		return;
 	}
@@ -543,12 +557,10 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				app.render();
 			})
 			.on_toggle(move |app: &mut Tern, folded| {
-				app.vtabs.collapsed.retain(|&s| s != space);
-				if folded {
-					app.vtabs.collapsed.push(space);
-				}
+				app.session.set_folded(space, folded);
+				// The group already shows it: no rebuild.
 				if let Some(shown) = &mut app.vtabs.shown {
-					shown.collapsed.clone_from(&app.vtabs.collapsed);
+					shown.collapsed = self::folded(&app.session);
 				}
 			})
 			.mount(ui, list);

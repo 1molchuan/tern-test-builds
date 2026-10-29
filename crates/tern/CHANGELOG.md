@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - h/j/k/l move the selection in Mission Control and the tab peek, like the arrow keys
 - Select several tabs to close them together: Shift-click picks every tab from the active one to the one clicked, ⌘-click (Ctrl-click on PCs) adds or removes one, and Close tab (its shortcut, the tab menu, a tab's ×) closes them all
 - Rearrange sessions in the vertical tab list by dragging a session's name, or with Move session up and Move session down in the palette (or ⌥↑ ⌥↓, Alt+↑ Alt+↓ on PCs, on a focused session name); the new order sticks across restarts
+- Sessions folded in the vertical tab list stay folded after Tern restarts, Collapse all sessions and Expand all sessions are in the palette, and a folded session unfolds when one of its tabs becomes active
 - Settings › Advanced › omp folder can be changed to the omp folder whose themes and theme choice Tern follows; on Android, Tern reads one in shared storage (such as Termux's omp) once you allow all files access there
 - Tabs and the task manager show icons for many more programs, such as Emacs, tmux, Gemini CLI, Copilot, opencode, kubectl, Terraform, Nix, brew and apt, Lua, PHP, Elixir, Haskell, Swift and Zig
 

@@ -761,6 +761,7 @@ impl Session {
 			name,
 			key: super::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note: None,
 			park: Park::default(),
 		});
@@ -806,6 +807,7 @@ impl Session {
 				name:   String::from(DEFAULT_SPACE),
 				key:    super::webdata::space_key(),
 				locked: false,
+				folded: false,
 				note:   None,
 				park:   Park::default(),
 			});

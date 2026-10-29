@@ -849,6 +849,7 @@ mod tests {
 			name:   String::from("other"),
 			key:    crate::session::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note:   None,
 			park:   Park::default(),
 		});
@@ -1063,6 +1064,7 @@ mod tests {
 			name:   String::from("far"),
 			key:    crate::session::webdata::space_key(),
 			locked: false,
+			folded: false,
 			note:   None,
 			park:   Park::default(),
 		});
