@@ -1436,6 +1436,18 @@ them. A driven page stays live at its page size while it is out of sight;
 `release` hands a block back to the user (the settings scripts gave its page
 reset, the block stays).
 
+`open` takes `owner` (the block to float over), optional `url`
+(`about:blank`), `corner = "tl" | "tr" | "bl" | "br"` (`"br"`), `width` and
+`height` (the page size in CSS px, 1280 × 800 by default), `profile` (a
+website data store name, `"agent"` by default, `tern.json.null` for the
+default store)
+and `show` (`true`).
+It answers `{block, url}` once the page takes calls. With `show = false` the
+block opens parked, in the session's deck, instead of floating: it never
+appears on screen or takes the focus, its page runs at `width` × `height`
+and every op works on it as on a shown one (`state` reports that size,
+`viewport` changes it, `shown` stays `false`). Dealing its card shows it.
+
 `snapshot` takes `block`, optional `root` (ref or CSS selector), `depth`, `nodes`
 (400, max 3000), `mode = "outline" | "text"`, and `format = "tree" | "text"`.
 It returns URL/title, tree or text, omitted nodes and iframe metadata. Interactive

@@ -1604,17 +1604,27 @@ impl Session {
 	) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self
-			.panes
-			.push(Pane { plugin, ..Pane::new(id, cwd, command) });
-		self
-			.plugin_events
-			.push(crate::plugins::Event::PaneCreated { pane: id });
+		self.push_pane(Pane { plugin, ..Pane::new(id, cwd, command) });
 		if self.wake_ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits);
 		}
 		id
+	}
+
+	/// Adds new block `pane` (not yet in a tab; the caller puts it there
+	/// next) and tells plugins ([`Self::created`]).
+	fn push_pane(&mut self, pane: Pane) {
+		self.created(pane.id);
+		self.panes.push(pane);
+	}
+
+	/// Tells plugins new block `id` exists (`pane_created`), whatever its
+	/// kind: every block that ends with `pane_closed` starts with this.
+	fn created(&mut self, id: u64) {
+		self
+			.plugin_events
+			.push(crate::plugins::Event::PaneCreated { pane: id });
 	}
 
 	/// The resource ceilings tab `at`'s panes start under, as its host

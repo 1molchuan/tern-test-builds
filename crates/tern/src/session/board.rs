@@ -137,9 +137,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
 		let id = self.id_on(host);
-		self
-			.panes
-			.push(Pane::board_block(id, cwd, BoardBlock::new(path)));
+		self.push_pane(Pane::board_block(id, cwd, BoardBlock::new(path)));
 		self.put(focus, id, how);
 		Some(id)
 	}

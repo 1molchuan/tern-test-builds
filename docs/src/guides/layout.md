@@ -23,7 +23,7 @@ An unknown name raises `tern.on: unknown window event`.
 | --- | --- | --- |
 | `window_start` | `fn(cx)` | Once per window and plugin, after the window's session settled (restored or started fresh). |
 | `focus` | `fn({pane, tab}, cx)` | The focused pane changed. |
-| `pane_created` | `fn({pane}, cx)` | A pane was added. |
+| `pane_created` | `fn({pane}, cx)` | A pane of any kind was added (a browser block too). |
 | `pane_closed` | `fn({pane}, cx)` | A pane went away. |
 | `tab_created` | `fn({tab}, cx)` | A tab was opened. |
 | `tab_closed` | `fn({tab}, cx)` | A tab went away. |

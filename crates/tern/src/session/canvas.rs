@@ -101,7 +101,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
 		let focus = self.focus_id();
 		let id = self.id_on(host);
-		self.panes.push(Pane::canvas_block(id, cwd, block));
+		self.push_pane(Pane::canvas_block(id, cwd, block));
 		self.put(focus, id, how);
 		Some(id)
 	}

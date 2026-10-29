@@ -167,9 +167,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self
-			.panes
-			.push(Pane::procs_block(id, cwd, ProcsBlock::new()));
+		self.push_pane(Pane::procs_block(id, cwd, ProcsBlock::new()));
 		self.open_beside(focus, id);
 		id
 	}

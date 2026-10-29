@@ -196,7 +196,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
 		let id = self.id_on(host);
-		self.panes.push(Pane::notebook_block(id, cwd, block));
+		self.push_pane(Pane::notebook_block(id, cwd, block));
 		self.put(focus, id, how);
 		Some(id)
 	}

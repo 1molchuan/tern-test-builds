@@ -125,7 +125,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::profile_block(id, cwd, block));
+		self.push_pane(Pane::profile_block(id, cwd, block));
 		self.open_beside(focus, id);
 		id
 	}

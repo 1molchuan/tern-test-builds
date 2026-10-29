@@ -822,6 +822,9 @@ fn step(app: &mut Tern, to: To, block: u64, node: NodeId, mut calls: VecDeque<We
 
 /// `open`: a browser block floating over `owner`, answered once its page
 /// takes calls (or after [`OPEN_MS`] without, closed again, as `failed`).
+/// With `show: false` it is parked before it ever mounts: it never shows
+/// or takes the focus, and its page stays live at `width` × `height`
+/// ([`keep_live`]) until the user deals it.
 ///
 /// # Errors
 /// A request that does not read, or an owner in no tab of this window.
@@ -852,6 +855,11 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		Some(Json::String(name)) if !name.is_empty() => WebProfile::Named(name.clone()),
 		Some(_) => return Err(Fail::invalid("open: `profile` must be a name or null")),
 	};
+	let show = match op.get("show") {
+		None | Some(Json::Null) => true,
+		Some(Json::Bool(show)) => *show,
+		Some(_) => return Err(Fail::invalid("open: `show` must be true or false")),
+	};
 	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
 	if hosts::host_of(owner) != LOCAL {
 		return Err(missing());
@@ -863,14 +871,24 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		.session
 		.open_browser_pip(owner, page, corner, natural)
 		.ok_or_else(missing)?;
+	if !show {
+		// Parked before the render that mounts it: nothing flashes.
+		app.session.park_pane(block);
+	}
 	app.render();
 	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
 		app.session.close_pane(block);
 		app.render();
 		return Err(Fail::new("failed", "the browser block did not mount"));
 	};
-	app.automation.blocks.push(Driven::new(block, false));
-	// Driven, it shows wherever the user looks (`super::pip`'s guests).
+	let mut driven = Driven::new(block, false);
+	if !show {
+		// No picture in picture keeps its page size: the block does.
+		driven.size = Some(natural);
+	}
+	app.automation.blocks.push(driven);
+	// Driven, a shown one shows wherever the user looks (`super::pip`'s
+	// guests); a parked one stays in the deck.
 	app.render();
 	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(arm, Waiting::Arm { block });
@@ -1157,10 +1175,19 @@ fn default_setting(name: &str) -> Option<WebCall> {
 
 /// `state`: what block `block`'s page (element `node`) shows.
 fn state(app: &mut Tern, block: u64, node: NodeId) -> Json {
+	// A parked block lays its page out at the size it keeps out of sight
+	// ([`keep_live`]).
+	let parked = || {
+		app.session
+			.parked(block)
+			.then(|| app.automation.blocks.iter().find(|d| d.block == block)?.size)
+			.flatten()
+	};
 	let (w, h) = app
 		.session
 		.pip(block)
 		.and_then(|p| p.natural)
+		.or_else(parked)
 		.unwrap_or_else(|| {
 			let rect = app.ui.rect(node);
 			(rect.w, rect.h)
@@ -1212,16 +1239,24 @@ fn nav(app: &mut Tern, node: NodeId, op: &Json) -> Answer {
 	Ok(json!({}))
 }
 
-/// `viewport`: floating block `block`'s page layout size.
+/// `viewport`: floating or parked driven block `block`'s page layout size.
 fn viewport(app: &mut Tern, block: u64, op: &Json) -> Answer {
 	let (Some(width), Some(height)) = (size_field(op, "width")?, size_field(op, "height")?) else {
 		return Err(Fail::invalid("viewport: `width` and `height` are the page's CSS px"));
 	};
+	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
+	let natural = (width as f32, height as f32);
+	if app.session.parked(block)
+		&& let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block)
+	{
+		// Out of sight, its page lays out at this size ([`keep_live`]).
+		driven.size = Some(natural);
+		app.render();
+		return Ok(json!({}));
+	}
 	if !app.session.is_pip(block) {
 		return Err(Fail::new("failed", "the block is docked: its page takes the block's size"));
 	}
-	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
-	let natural = (width as f32, height as f32);
 	app.session.set_pip_natural(block, natural);
 	app.render();
 	Ok(json!({}))

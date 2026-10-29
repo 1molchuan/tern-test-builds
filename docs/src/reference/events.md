@@ -224,8 +224,11 @@ The window gaining or losing system focus is not a `focus` event.
 
 ### `pane_created`, `pane_closed`
 
-`pane_created` fires when this window adds a pane: a new tab, a split, a
-pane started from the palette, a plugin block, a pane from `cx.layout`.
+`pane_created` fires when this window adds a pane of any kind: a new tab, a
+split, a pane started from the palette, a plugin block, a pane from
+`cx.layout`, and every native block (browser, including the pictures in
+picture `tern browser` opens, file, git, database, notebook, board, canvas,
+processes, screen, profile and Carly blocks).
 `pane_closed` fires for each pane this window closes, including every pane of
 a closed tab. Panes and tabs that arrive from the daemon instead (restored
 when the window attaches, or created by another window on the same session)

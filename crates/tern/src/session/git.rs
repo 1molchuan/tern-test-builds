@@ -130,9 +130,7 @@ impl super::Session {
 		let focus = self.focus_id();
 		let id = self.id_on(root.host);
 		tracing::debug!(id, host = root.host, path = %root.root.display(), "git block opened");
-		self
-			.panes
-			.push(Pane::git_block(id, GitBlock { root: root.root, back: Vec::new() }));
+		self.push_pane(Pane::git_block(id, GitBlock { root: root.root, back: Vec::new() }));
 		self.put(focus, id, how);
 		id
 	}

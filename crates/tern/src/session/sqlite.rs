@@ -319,9 +319,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), Path::to_path_buf);
 		let focus = self.focus_id();
 		let id = self.id();
-		self
-			.panes
-			.push(Pane::sqlite_block(id, cwd, SqliteBlock::new(target, start)));
+		self.push_pane(Pane::sqlite_block(id, cwd, SqliteBlock::new(target, start)));
 		self.put(focus, id, how);
 		id
 	}

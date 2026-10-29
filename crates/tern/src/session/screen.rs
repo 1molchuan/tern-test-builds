@@ -83,9 +83,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self
-			.panes
-			.push(Pane::screen_block(id, cwd, ScreenBlock::new()));
+		self.push_pane(Pane::screen_block(id, cwd, ScreenBlock::new()));
 		self.open_beside(focus, id);
 		id
 	}

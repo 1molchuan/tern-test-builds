@@ -1181,7 +1181,7 @@ impl Session {
 		if note {
 			pane.cwd = self.start_dir();
 		}
-		self.panes.push(pane);
+		self.push_pane(pane);
 		id
 	}
 

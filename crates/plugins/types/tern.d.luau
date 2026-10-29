@@ -1161,7 +1161,7 @@ export type BudgetEvent = {
 	paused_ms: number?,
 }
 
---- Window only: `pane_created` / `pane_closed` payload.
+--- Window only: `pane_created` / `pane_closed` payload; both fire for every pane kind.
 export type PaneEvent = {
 	--- Pane id.
 	pane: number,

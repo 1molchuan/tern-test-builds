@@ -120,7 +120,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::browser(id, cwd, page));
+		self.push_pane(Pane::browser(id, cwd, page));
 		self.put(focus, id, how);
 		id
 	}
@@ -148,6 +148,7 @@ impl Session {
 		let page = Page { profile: self.new_page_profile(&cwd, host), ..Page::new(url.to_owned()) };
 		let id = self.id_on(host);
 		let id = self.new_pip(Pane::browser(id, cwd, page), owner, None)?;
+		self.created(id);
 		self.focus(id);
 		Some(id)
 	}
@@ -169,6 +170,7 @@ impl Session {
 			.map_or_else(|| self.start_dir(), |p| p.cwd.clone());
 		let id = self.id_on(super::hosts::host_of(owner));
 		let id = self.new_pip(Pane::browser(id, cwd, page), owner, Some(corner))?;
+		self.created(id);
 		self.set_pip_natural(id, natural);
 		Some(id)
 	}
@@ -241,5 +243,48 @@ mod tests {
 		assert_eq!(s.tabs.len(), tabs + 1);
 		assert_eq!(s.tab().expect("a tab is active").root.leaves(), [web]);
 		assert!(s.tabs.iter().any(|t| t.root.leaves() == [shell]), "the shell stays unsplit");
+	}
+
+	#[test]
+	fn every_new_browser_block_tells_plugins_it_was_created() {
+		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let shell = s.focus_id().expect("the first tab has a pane");
+		let created = |s: &Session| -> Vec<u64> {
+			s.plugin_events
+				.iter()
+				.filter_map(|event| match event {
+					crate::plugins::Event::PaneCreated { pane } => Some(*pane),
+					_ => None,
+				})
+				.collect()
+		};
+		let before = created(&s).len();
+		let beside = s.new_browser("https://example.com", Where::Beside);
+		let pip = s.new_browser_pip("").expect("a tab is active");
+		let page = Page::new(String::from("about:blank"));
+		let driven = s
+			.open_browser_pip(shell, page, Corner::TopLeft, (800.0, 600.0))
+			.expect("the shell is in a tab");
+		assert_eq!(created(&s)[before..], [beside, pip, driven]);
+	}
+
+	#[test]
+	fn a_page_opened_hidden_goes_to_the_deck_and_leaves_the_tab_and_focus_alone() {
+		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let shell = s.focus_id().expect("the first tab has a pane");
+		let tabs = s.tabs.len();
+		// What `open` with `show: false` does before the block first mounts.
+		let page = Page::new(String::from("https://example.com"));
+		let hidden = s
+			.open_browser_pip(shell, page, Corner::BottomRight, (1280.0, 800.0))
+			.expect("the shell is in a tab");
+		assert!(s.park_pane(hidden));
+		let tab = s.tab().expect("a tab is active");
+		assert_eq!(s.tabs.len(), tabs);
+		assert_eq!(tab.root.leaves(), [shell]);
+		assert!(tab.pips.is_empty(), "nothing floats over the shell");
+		assert_eq!(s.focus_id(), Some(shell));
+		assert!(s.parked(hidden));
+		assert!(s.pane(hidden).and_then(Pane::page).is_some(), "the page lives on");
 	}
 }

@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 - Settings › Lenses has a switch for each built-in command lens (`ls`, `git log`, `docker ps`…): turn one off and its commands print plain text
 - `tern browser` and plugins can let you point at an element on a page (`pick`): elements light up under the pointer, and the one you click comes back with a ref `act` can use
 - The listing lens reads `eza --git` (Git status in a column of its own, and in `eza -lT` trees), `lsd -l`, `ls -m`, and listings with inodes, blocks, headers or custom time styles
+- `tern browser` opens a page out of sight with `"show": false`: it starts parked, so it never flashes on screen or takes the focus
 - Plugins and SDK programs can set `typeahead` on a text field while they cannot read input yet: Tern keeps and shows what is typed into it and sends it once they clear it
 - Surface programs can open with `closable`, so closing their pane skips the running-program prompt (all four SDKs)
 - Files dropped on the New tab button (+) open each in a tab of its own
@@ -55,6 +56,10 @@ versions (`src/changelog.rs`).
 - Double-clicking a picture in a chat opens it large in the image viewer instead of zooming it inside its small frame
 - omp's context line only opens its panel when you click the line itself, not the top of the composer; the panel (and omp's usage, session info, jobs and shortcut panels) closes when you click outside it; turn the line off with Settings › Appearance › Context line
 - Search results mark matching lines with a muted bar and line number instead of tinting the whole line, so they no longer look like a diff in any theme; a file's snippets and the … between them sit in one block
+
+#### Plugins
+
+- Plugins hear `pane_created` for browser, file, git, database and every other kind of block, not only terminals
 
 #### Canvas blocks
 

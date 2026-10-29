@@ -32,7 +32,7 @@ impl Session {
 		let cwd = self.start_dir();
 		let focus = self.focus_id();
 		let id = self.id();
-		self.panes.push(Pane::carly_block(id, cwd));
+		self.push_pane(Pane::carly_block(id, cwd));
 		self.open_beside(focus, id);
 		id
 	}

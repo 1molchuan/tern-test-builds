@@ -158,7 +158,8 @@ already showing the database the same way takes the request instead.",
 `tern browser` hands an op to a Tern window's browser automation and
 prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
 1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
-opens a browser picture in picture over BLOCK and answers its block;
+opens a browser picture in picture over BLOCK and answers its block
+(\"show\":false opens it parked: never on screen, live at its page size);
 {\"op\":\"blocks\"} lists every browser block of the window, the user's
 too ({block,url,title,owner,shown,driven}). state, goto, nav, events,
 close, eval, capture, input … take any of them; release hands one back
