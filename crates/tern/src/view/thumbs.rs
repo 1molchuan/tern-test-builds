@@ -757,6 +757,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 		return;
 	};
 	let size = app.ui.box_size(app.stage.root());
+	let size = [size.w, size.h];
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		return;
 	}

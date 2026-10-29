@@ -65,7 +65,7 @@ pub fn capture(
 	if doc.paint().animating {
 		doc.scene(gpu, renderer);
 	}
-	let (scale, [w, h]) = (doc.scale, doc.viewport);
+	let (scale, gfx::Size { w, h }) = (doc.scale, doc.viewport);
 	let px = |v: f32| (v * scale).round() as u32;
 	let (scene, mut glyphs) = doc.frame(gpu, renderer);
 	let first = renderer.render_to_image(gpu, scene, &mut glyphs, px(w), px(h), scale, clear);

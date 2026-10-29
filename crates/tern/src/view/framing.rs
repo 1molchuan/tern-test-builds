@@ -30,7 +30,7 @@ impl Framing {
 	/// `capture`'s page framed: backdrop, shadows, the opaque canvas color,
 	/// the page and the rim, `2 * padding` larger than the viewport.
 	pub fn compose(self, capture: Capture) -> Composed {
-		let Capture { page, viewport: [w, h], canvas, .. } = capture;
+		let Capture { page, viewport: stencil_ui::gfx::Size { w, h }, canvas, .. } = capture;
 		let pad = self.padding.max(0.0);
 		let (fw, fh) = (w + 2.0 * pad, h + 2.0 * pad);
 		let bounds = gfx::Rect::new(pad, pad, w, h);

@@ -89,8 +89,9 @@ fn place(app: &mut Tern, pop: NodeId, row: NodeId, x: f32) {
 	// opening animation.
 	let anchor = app.ui.rect(row);
 	app.ui.rect(pop);
-	let [w, h] = app.ui.box_size(pop);
-	let [vw, vh] = app.ui.viewport;
+	let size = app.ui.box_size(pop);
+	let (w, h) = (size.w, size.h);
+	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let left = (x - 24.0).min(vw - w - EDGE).max(EDGE);
 	let below = anchor.y + anchor.h + GAP;
 	let top = if below + h > vh - EDGE {

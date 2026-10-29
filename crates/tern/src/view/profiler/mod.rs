@@ -1226,6 +1226,7 @@ fn sync_view(
 			// Zooms and reveals before the first paint scroll against the
 			// laid-out size.
 			let size = ui.client_size(view.canvas);
+			let size = [size.w, size.h];
 			if size[0] > 0.0 && size[1] > 0.0 {
 				view.flame.borrow_mut().size = size;
 			}
@@ -1748,7 +1749,7 @@ pub fn fit(app: &mut Tern) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.profiler_views() {
-		let width = ui.box_size(view.root)[0] / z;
+		let width = ui.box_size(view.root).w / z;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}

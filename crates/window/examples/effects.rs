@@ -132,8 +132,8 @@ fn tile(ui: &mut Ui<Gallery>, grid: NodeId, title: &str, detail: &str) -> (NodeI
 fn options() -> stencil_platform::WindowOptions {
 	stencil_platform::WindowOptions {
 		title: "Stencil · CSS effects laboratory".into(),
-		size: stencil_platform::Size { width: 1440.0, height: 900.0 },
-		min_size: stencil_platform::Size { width: 1000.0, height: 720.0 },
+		size: stencil_platform::Size::new(1440.0, 900.0),
+		min_size: stencil_platform::Size::new(1000.0, 720.0),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
 		chrome: stencil_platform::Chrome::Integrated,

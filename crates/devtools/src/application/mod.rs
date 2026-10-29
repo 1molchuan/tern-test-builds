@@ -11,7 +11,7 @@ pub mod json;
 pub mod view;
 
 use serde_json::Value as Json;
-use stencil_ui::{NodeId, paint};
+use stencil_ui::NodeId;
 use stencil_webview::WebDocument as _;
 
 use crate::{agent::Cx, link::Tab};
@@ -127,7 +127,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 		.web_slots()
 		.filter(|s| doc.contains(s.node))
 		.map(|s| {
-			let r = paint::client_rect(doc, s.node);
+			let r = doc.rect_now(s.node);
 			WebView {
 				node:    s.node,
 				label:   crate::node::describe(doc, s.node),

@@ -1,7 +1,7 @@
 //! The language chip in a mounted editor: the menu opens on the chip,
 //! inside the pane, and choosing rewrites only the fence's info.
 
-use stencil_ui::{Key, paint};
+use stencil_ui::{Key};
 
 use super::{LANGS, choose};
 use crate::markdown::tests::{App, app, frame};
@@ -16,7 +16,7 @@ fn click_chip(app: &mut App, pos: usize) {
 		let head = ui.children(dom).first().copied().expect("head");
 		let chip = ui.children(head).first().copied().expect("label");
 		ui.flush();
-		paint::client_rect(ui, chip)
+		ui.rect_now(chip)
 	};
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	frame(app, 50.0);
@@ -41,7 +41,7 @@ fn choosing_a_language_rewrites_only_the_fence_info() {
 		.as_ref()
 		.expect("the chip opened the menu");
 	assert_eq!(m.langs[m.index], "rust", "the current language is highlighted");
-	let pop = paint::client_rect(ui, m.pop);
+	let pop = ui.rect_now(m.pop);
 	let pane = crate::markdown::chrome::place::pane(ui, md.root);
 	assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
 	let k = LANGS.iter().position(|&l| l == "python").expect("listed");

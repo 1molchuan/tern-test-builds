@@ -12,10 +12,13 @@ use super::{
 	resolve::{Expanded, resolve},
 	sheet::{Matched, SheetOrigin},
 };
-use crate::css::{
-	self, BgSize, Calc, CssWide, DeclValue, Declaration, FilterFn, Image, Keyword, Length,
-	LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow, TrackSize, TransformFn,
-	Value,
+use crate::{
+	css::{
+		self, BgSize, Calc, CssWide, DeclValue, Declaration, FilterFn, Image, Keyword, Length,
+		LengthContext, Property, PseudoElement, RadialSize, Scheme, Shadow, TrackSize, TransformFn,
+		Value,
+	},
+	gfx,
 };
 
 /// Number of built-in longhands.
@@ -39,7 +42,7 @@ pub(super) struct CascadeInput<'a> {
 	/// Every longhand at its initial value.
 	pub initial:     &'a ComputedStyle,
 	/// Viewport size in CSS px.
-	pub viewport:    [f32; 2],
+	pub viewport:    gfx::Size,
 	/// The box is blockified (root, flex/grid item).
 	pub blockify:    bool,
 	/// SVG content (inside an outer `svg`): its lengths are user units the
@@ -565,7 +568,7 @@ pub(crate) fn undeclared_style() -> Rc<ComputedStyle> {
 pub(super) fn apply_overlay(
 	style: &mut ComputedStyle,
 	overlay: &[(Property, Value)],
-	viewport: [f32; 2],
+	viewport: gfx::Size,
 ) {
 	for (property, value) in overlay {
 		style.values.copy(*property, value);
@@ -604,9 +607,14 @@ impl css::Absolutize for Units {
 }
 
 impl Units {
-	const fn new(em: f32, [viewport_width, viewport_height]: [f32; 2], zoom: f32) -> Self {
+	const fn new(em: f32, viewport: gfx::Size, zoom: f32) -> Self {
 		Self {
-			cx: LengthContext { em, percent_base: 0.0, viewport_width, viewport_height },
+			cx: LengthContext {
+				em,
+				percent_base: 0.0,
+				viewport_width: viewport.w,
+				viewport_height: viewport.h,
+			},
 			zoom,
 			relative: true,
 			read_viewport: false,

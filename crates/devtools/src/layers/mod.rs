@@ -96,7 +96,7 @@ pub struct Model {
 	/// The layers in paint order.
 	pub layers:   Vec<Layer>,
 	/// The viewport in CSS px.
-	pub viewport: [f32; 2],
+	pub viewport: gfx::Size,
 	/// Display lists built so far (0: never painted).
 	pub painted:  u64,
 }

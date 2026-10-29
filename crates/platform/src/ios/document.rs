@@ -20,7 +20,7 @@
 
 use std::borrow::Cow;
 
-use crate::{Point, Rect, TextField, TextInput, TextLine, input::utf16_to_byte};
+use crate::{Point64, Rect64, TextField, TextInput, TextLine, input::utf16_to_byte};
 
 /// Without a field, the document's start: the app's own text before the
 /// caret, which the input system cannot read, as one space. With the caret
@@ -59,7 +59,7 @@ pub struct Changes {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Highlight {
 	/// Its box, view points.
-	pub rect:  Rect,
+	pub rect:  Rect64,
 	/// It holds the range's start.
 	pub start: bool,
 	/// It holds the range's end.
@@ -85,14 +85,14 @@ impl Document {
 
 	/// The caret the app reported (at least a point wide), where the IME
 	/// places its candidates; empty while text input is off.
-	pub fn caret(&self) -> Rect {
-		let caret = self.input.as_ref().map_or_default(|input| input.caret);
-		Rect { width: caret.width.max(1.0), ..caret }
+	pub fn caret(&self) -> Rect64 {
+		let caret = self.input.as_ref().map_or_default(|input| Rect64::from(input.caret));
+		Rect64 { width: caret.width.max(1.0), ..caret }
 	}
 
 	/// Whether writing that starts at `at` goes to the focused field.
-	pub fn writes_at(&self, at: Point) -> bool {
-		self.field().is_some_and(|field| contains(field.frame, at))
+	pub fn writes_at(&self, at: Point64) -> bool {
+		self.field().is_some_and(|field| contains(field.frame.into(), at))
 	}
 
 	/// What taking the app's text input `input` changes.
@@ -289,23 +289,24 @@ impl Document {
 	}
 
 	/// The caret's rect at UTF-16 position `at`.
-	pub fn caret_rect(&self, at: usize) -> Rect {
+	pub fn caret_rect(&self, at: usize) -> Rect64 {
 		let caret = self.caret();
 		let Some((field, lines)) = self.geometry() else {
 			return caret;
 		};
 		let byte = utf16_to_byte(&field.text, at);
 		let line = line_of(lines, byte);
-		Rect {
+		let rect = Rect64::from(line.rect);
+		Rect64 {
 			x:      x_at(line, byte),
-			y:      line.rect.y,
+			y:      rect.y,
 			width:  caret.width,
-			height: line.rect.height,
+			height: rect.height,
 		}
 	}
 
 	/// The rect of UTF-16 `start..end` on the line where it starts.
-	pub fn first_rect(&self, start: usize, end: usize) -> Rect {
+	pub fn first_rect(&self, start: usize, end: usize) -> Rect64 {
 		let Some((field, lines)) = self.geometry() else {
 			return self.caret();
 		};
@@ -346,7 +347,7 @@ impl Document {
 
 	/// The UTF-16 position nearest `at`: the character edge nearest it on
 	/// the line nearest it (the selection's end without geometry).
-	pub fn closest(&self, at: Point) -> usize {
+	pub fn closest(&self, at: Point64) -> usize {
 		let Some((field, lines)) = self.geometry() else {
 			return self.selection().1;
 		};
@@ -363,7 +364,7 @@ impl Document {
 	/// The UTF-16 range of the character under `at` on the line nearest it
 	/// (the nearest character beside the line's ends; the selection without
 	/// geometry).
-	pub fn character_at(&self, at: Point) -> (usize, usize) {
+	pub fn character_at(&self, at: Point64) -> (usize, usize) {
 		let Some((field, lines)) = self.geometry() else {
 			return self.selection();
 		};
@@ -433,7 +434,7 @@ fn ordered(field: &TextField) -> (usize, usize) {
 }
 
 /// Whether `rect` contains `at`.
-fn contains(rect: Rect, at: Point) -> bool {
+fn contains(rect: Rect64, at: Point64) -> bool {
 	at.x >= rect.x && at.y >= rect.y && at.x < rect.x + rect.width && at.y < rect.y + rect.height
 }
 
@@ -461,7 +462,8 @@ fn line_of(lines: &[TextLine], at: usize) -> &TextLine {
 /// closest). `lines` is not empty.
 fn nearest_line(lines: &[TextLine], y: f64) -> &TextLine {
 	let distance = |line: &TextLine| {
-		let (top, bottom) = (line.rect.y, line.rect.y + line.rect.height);
+		let rect = Rect64::from(line.rect);
+		let (top, bottom) = (rect.y, rect.y + rect.height);
 		if y < top {
 			top - y
 		} else if y > bottom {
@@ -485,13 +487,14 @@ fn x_at(line: &TextLine, at: usize) -> f64 {
 		.take_while(|stop| stop.0 <= at)
 		.last()
 		.or_else(|| line.stops.first())
-		.map_or(line.rect.x, |stop| stop.1)
+		.map_or(f64::from(line.rect.x), |stop| stop.1)
 }
 
 /// The box of bytes `from..to` on `line`.
-fn span(line: &TextLine, from: usize, to: usize) -> Rect {
+fn span(line: &TextLine, from: usize, to: usize) -> Rect64 {
 	let (a, b) = (x_at(line, from), x_at(line, to));
-	Rect { x: a.min(b), y: line.rect.y, width: (b - a).abs(), height: line.rect.height }
+	let rect = Rect64::from(line.rect);
+	Rect64 { x: a.min(b), y: rect.y, width: (b - a).abs(), height: rect.height }
 }
 
 /// `text`'s length in UTF-16 units.
@@ -530,16 +533,16 @@ mod tests {
 					.collect();
 				stops.push((end, x(end)));
 				let y = 50.0 + 20.0 * row as f64;
-				TextLine { rect: Rect { x: 100.0, y, width: x(end) - 100.0, height: 20.0 }, stops }
+				TextLine { rect: Rect64 { x: 100.0, y, width: x(end) - 100.0, height: 20.0 }.into(), stops }
 			})
 			.collect();
 		TextInput {
-			caret:       Rect { x: 1.0, y: 2.0, width: 0.5, height: 18.0 },
+			caret:       Rect64 { x: 1.0, y: 2.0, width: 0.5, height: 18.0 }.into(),
 			element:     7,
 			autocorrect: true,
 			field:       Some(TextField {
 				id: 7,
-				frame: Rect { x: 90.0, y: 40.0, width: 300.0, height: 60.0 },
+				frame: Rect64 { x: 90.0, y: 40.0, width: 300.0, height: 60.0 }.into(),
 				text: text.to_owned(),
 				selection,
 				lines,
@@ -584,7 +587,7 @@ mod tests {
 		assert_eq!(doc.selection(), (1, 1), "off the start, where UIKit stops a held delete");
 		doc.set_marked("ni".into(), 2, 0);
 		assert_eq!((doc.text_in(1, 3).as_str(), doc.marked_range()), ("ni", Some((1, 3))));
-		assert_eq!(doc.closest(Point { x: 500.0, y: 500.0 }), 3, "the selection's end");
+		assert_eq!(doc.closest(Point64 { x: 500.0, y: 500.0 }), 3, "the selection's end");
 		assert_eq!(doc.caret().width, 1.0, "a caret is at least a point wide");
 	}
 
@@ -684,7 +687,7 @@ mod tests {
 		let caret = doc.caret_rect(6);
 		assert_eq!((caret.x, caret.y), (100.0, 70.0), "a wrap's edge belongs to the next line");
 		assert_eq!(doc.caret_rect(11).x, 150.0, "the end of a line before its break");
-		assert_eq!(doc.first_rect(4, 9), Rect {
+		assert_eq!(doc.first_rect(4, 9), Rect64 {
 			x:      140.0,
 			y:      50.0,
 			width:  20.0,
@@ -693,31 +696,31 @@ mod tests {
 		let rects = doc.highlights(4, 13);
 		assert_eq!(rects.len(), 3);
 		assert_eq!(rects[0], Highlight {
-			rect:  Rect { x: 140.0, y: 50.0, width: 20.0, height: 20.0 },
+			rect:  Rect64 { x: 140.0, y: 50.0, width: 20.0, height: 20.0 },
 			start: true,
 			end:   false,
 		});
-		assert_eq!(rects[1].rect, Rect { x: 100.0, y: 70.0, width: 50.0, height: 20.0 });
+		assert_eq!(rects[1].rect, Rect64 { x: 100.0, y: 70.0, width: 50.0, height: 20.0 });
 		assert_eq!((rects[2].rect.width, rects[2].end), (10.0, true));
 	}
 
 	#[test]
 	fn points_find_the_nearest_edge_and_the_character_under_them() {
 		let doc = doc(field("hello world\nok", (0, 0), &[(0, 6), (6, 11), (12, 14)]));
-		assert_eq!(doc.closest(Point { x: 114.0, y: 55.0 }), 1, "nearer the edge after h");
-		assert_eq!(doc.closest(Point { x: 116.0, y: 55.0 }), 2);
-		assert_eq!(doc.closest(Point { x: 0.0, y: 75.0 }), 6, "left of the second line");
-		assert_eq!(doc.closest(Point { x: 999.0, y: 999.0 }), 14, "below the last line's end");
-		assert_eq!(doc.character_at(Point { x: 125.0, y: 75.0 }), (8, 9), "the r");
-		assert_eq!(doc.character_at(Point { x: 999.0, y: 95.0 }), (13, 14), "the last character");
-		assert_eq!(doc.character_at(Point { x: 0.0, y: 55.0 }), (0, 1));
+		assert_eq!(doc.closest(Point64 { x: 114.0, y: 55.0 }), 1, "nearer the edge after h");
+		assert_eq!(doc.closest(Point64 { x: 116.0, y: 55.0 }), 2);
+		assert_eq!(doc.closest(Point64 { x: 0.0, y: 75.0 }), 6, "left of the second line");
+		assert_eq!(doc.closest(Point64 { x: 999.0, y: 999.0 }), 14, "below the last line's end");
+		assert_eq!(doc.character_at(Point64 { x: 125.0, y: 75.0 }), (8, 9), "the r");
+		assert_eq!(doc.character_at(Point64 { x: 999.0, y: 95.0 }), (13, 14), "the last character");
+		assert_eq!(doc.character_at(Point64 { x: 0.0, y: 55.0 }), (0, 1));
 	}
 
 	#[test]
 	fn writing_goes_to_the_field_only_inside_its_frame() {
 		let doc = doc(field("ab", (0, 0), &[]));
-		assert!(doc.writes_at(Point { x: 90.0, y: 40.0 }));
-		assert!(!doc.writes_at(Point { x: 390.0, y: 60.0 }), "the right edge is outside");
-		assert!(!Document::default().writes_at(Point { x: 95.0, y: 45.0 }), "no field");
+		assert!(doc.writes_at(Point64 { x: 90.0, y: 40.0 }));
+		assert!(!doc.writes_at(Point64 { x: 390.0, y: 60.0 }), "the right edge is outside");
+		assert!(!Document::default().writes_at(Point64 { x: 95.0, y: 45.0 }), "no field");
 	}
 }

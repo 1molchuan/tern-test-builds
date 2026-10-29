@@ -1113,7 +1113,10 @@ fn moved<A: 'static>(ui: &mut Ui<A>, state: &RefCell<State>, ev: &mut Event) {
 			point(ui, &mut st, ev, true, true);
 		},
 		Grip::Pan => {
-			let view = st.node.map_or([1.0; 2], |n| ui.box_size(n));
+			let view = st.node.map_or([1.0; 2], |n| {
+				let s = ui.box_size(n);
+				[s.w, s.h]
+			});
 			st.orbit.pan(delta, view);
 		},
 		Grip::Orbit => st.orbit.rotate(delta),
@@ -1340,7 +1343,10 @@ fn examine_key<A: 'static>(
 	};
 	match (arrow, latin) {
 		(Some([x, y]), _) if shift => {
-			let view = st.node.map_or([1.0; 2], |n| ui.box_size(n));
+			let view = st.node.map_or([1.0; 2], |n| {
+				let s = ui.box_size(n);
+				[s.w, s.h]
+			});
 			st.orbit
 				.pan([x * view[0] * ARROW_PAN, y * view[1] * ARROW_PAN], view);
 		},

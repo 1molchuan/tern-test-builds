@@ -597,7 +597,7 @@ impl Editor {
 			}
 		}
 		ui.focus(root);
-		let column = paint::client_rect(ui, root);
+		let column = ui.rect_now(root);
 		let margin = x < column.x;
 		let Some(at) = self
 			.view
@@ -729,7 +729,7 @@ impl Editor {
 			Selection::Node { from, .. } => {
 				let dom = self.view.node_dom(from)?;
 				ui.flush();
-				Some(paint::client_rect(ui, dom))
+				Some(ui.rect_now(dom))
 			},
 			_ => None,
 		}
@@ -1376,7 +1376,7 @@ impl Editor {
 			Selection::Node { from, .. } => {
 				let dom = self.view.node_dom(from)?;
 				ui.flush();
-				Some(paint::client_rect(ui, dom))
+				Some(ui.rect_now(dom))
 			},
 			sel => self.view.coords_at_pos(ui, sel.head(), self.motion.assoc),
 		}

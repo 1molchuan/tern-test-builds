@@ -4,11 +4,11 @@
 //! [`stencil_system::SystemEvent::GlobalInput`] (see [`Pet::key_down`],
 //! [`Pet::scroll`]).
 
-use stencil_platform::{Point, Rect};
 use stencil_ui::{Event, EventKind, PointerButton, Ui};
 
 use super::{Pet, place};
 use crate::{
+	geom::{Point, Rect},
 	motion::{StretchChain, layout::CatHitTester},
 	state::PetPose,
 };

@@ -1607,7 +1607,7 @@ impl Tern {
 			"decks": s.space_tabs(s.space).iter().map(|&i| super::deck::Deck::of(s, &s.tabs[i]).describe()).collect::<Vec<_>>(),
 			"font": s.settings.font_size,
 			"theme": format!("{:?}", self.theme).to_lowercase(),
-			"viewport": self.ui.viewport,
+			"viewport": [self.ui.viewport.w, self.ui.viewport.h],
 			"csd": self.ui.has_class(self.ui.root(), "csd"),
 			"focused_element": stencil_harness::dump::focused_json(&self.ui),
 			"inbox": super::inbox::state(self),

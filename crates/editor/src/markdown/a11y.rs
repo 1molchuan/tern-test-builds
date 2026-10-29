@@ -14,7 +14,7 @@
 
 use stencil_code::limits;
 use stencil_markdown::edit::{Node, NodeType};
-use stencil_ui::{AccessibleText, Ui, gfx, paint};
+use stencil_ui::{AccessibleText, Ui, gfx};
 
 use super::MarkdownEditor;
 
@@ -279,8 +279,8 @@ pub fn publish<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, text: &stenc
 	let _span = tracing::trace_span!("md_a11y").entered();
 	ui.flush();
 	let root = ed.editor.root();
-	let view = paint::client_rect(ui, ed.root);
-	let column = paint::client_rect(ui, root);
+	let view = ui.rect_now(ed.root);
+	let column = ui.rect_now(root);
 	let doc = ed.editor.state().doc.clone();
 	let size = doc.content().size();
 	let x = column.x + 1.0;
@@ -328,7 +328,7 @@ fn line_rects<A: 'static>(
 			.editor
 			.view()
 			.node_dom(line.block)
-			.map_or_default(|dom| paint::client_rect(ui, dom));
+			.map_or_default(|dom| ui.rect_now(dom));
 		let rect = if line.whole {
 			block
 		} else {

@@ -118,7 +118,7 @@ pub struct Viewport {
 impl Viewport {
 	/// `options`' content size at `scale`.
 	pub const fn of(options: &platform::WindowOptions, scale: f32) -> Self {
-		Self { width: options.size.width as f32, height: options.size.height as f32, scale }
+		Self { width: options.size.w, height: options.size.h, scale }
 	}
 }
 
@@ -834,7 +834,7 @@ impl<A: Harness> Session<A> {
 			ClickTarget::At(at) => *at,
 			ClickTarget::Selector(selector) => dump::center_of(self.target().doc(), selector)?,
 		};
-		let pos = platform::Point { x: f64::from(at[0]), y: f64::from(at[1]) };
+		let pos = platform::Point::new(at[0], at[1]);
 		for event in synth::drag_in(pos, data, only) {
 			self.platform(event);
 		}
@@ -1559,7 +1559,7 @@ impl<A: Harness> Session<A> {
 	/// trackpad gesture happens); returns it as a platform point.
 	fn move_to_point(&mut self, to: [f32; 2]) -> platform::Point {
 		self.move_to(to, 1, Modifiers::default());
-		platform::Point { x: f64::from(to[0]), y: f64::from(to[1]) }
+		platform::Point::new(to[0], to[1])
 	}
 
 	/// Feeds a gesture's events to the target on the virtual clock: each
@@ -1859,9 +1859,9 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 		session.wants = true;
 	}
 
-	fn viewport(&self) -> [f32; 3] {
+	fn viewport(&self) -> (gfx::Size, f32) {
 		let Viewport { width, height, scale } = self.session.slots[0].viewport;
-		[width, height, scale]
+		(gfx::Size::new(width, height), scale)
 	}
 
 	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {

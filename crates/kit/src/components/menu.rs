@@ -501,8 +501,8 @@ impl<A: HasUi> Menu<A> {
 		ui.rect(root);
 		// Its box, not its rect: the rect is still scaled by the opening
 		// animation.
-		let [w, h] = ui.box_size(root);
-		let [vw, vh] = ui.viewport;
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
+		let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 		let left = r.x.min(vw - w - EDGE).max(EDGE);
 		let below = r.y + r.h + 4.0;
 		let (room_below, room_above) = (vh - EDGE - below, r.y - 4.0 - EDGE);
@@ -545,8 +545,8 @@ pub fn place_at<A: 'static>(ui: &mut Ui<A>, root: NodeId, x: f32, y: f32) {
 	// Laid out, measured by its box: its bounding rect is still scaled down
 	// by the opening animation.
 	ui.rect(root);
-	let [w, h] = ui.box_size(root);
-	let [vw, vh] = ui.viewport;
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
+	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let left = x.min(vw - w - EDGE).max(EDGE);
 	let top = if y + h > vh - EDGE {
 		(y - h).max(EDGE)
@@ -959,9 +959,9 @@ fn open_sub<A: 'static>(ui: &mut Ui<A>, level: &Rc<Level<A>>, i: usize, first: b
 fn place_sub<A: 'static>(ui: &mut Ui<A>, parent: NodeId, opener: NodeId, pop: NodeId) {
 	let p = ui.rect(parent);
 	let o = ui.rect(opener);
-	let [pw, _] = ui.box_size(parent);
-	let [w, h] = ui.box_size(pop);
-	let [vw, vh] = ui.viewport;
+	let stencil_ui::gfx::Size { w: pw, h: _ } = ui.box_size(parent);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(pop);
+	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	// The sheet's px (padding, the first item's offset) in window px.
 	let z = ui.current_zoom(pop);
 	// Overlap the parent's padding so the pointer crosses no gap.
@@ -1114,10 +1114,10 @@ mod tests {
 	fn a_menu_near_the_right_edge_keeps_its_width() {
 		let label = "Keep the tool after drawing a shape";
 		let (left, _, root) = open_under(rows(2, label), [800.0, 600.0], 20.0, 20.0);
-		let wide = left.ui.box_size(root)[0];
+		let wide = left.ui.box_size(root).w;
 		let (mut right, _, root) = open_under(rows(2, label), [800.0, 600.0], 740.0, 20.0);
 		let m = right.ui.rect(root);
-		assert!((right.ui.box_size(root)[0] - wide).abs() < 0.5, "not squeezed");
+		assert!((right.ui.box_size(root).w - wide).abs() < 0.5, "not squeezed");
 		assert!(m.x + m.w <= 792.5, "shifted left onto the screen: {m:?}");
 	}
 

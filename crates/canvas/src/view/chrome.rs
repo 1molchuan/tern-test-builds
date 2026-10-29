@@ -963,7 +963,7 @@ pub(super) fn fit<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	if inner.chrome.is_none() {
 		return;
 	}
-	let width = ui.box_size(inner.root)[0];
+	let width = ui.box_size(inner.root).w;
 	if width <= 0.0 || (width - inner.state.borrow().chrome.width).abs() < 1.0 {
 		return;
 	}
@@ -1060,7 +1060,7 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	// Above the whole bar (not just the button), or below the button when
 	// the view has no room above.
 	ui.rect(handle.root);
-	let [_, h] = ui.box_size(handle.root);
+	let stencil_ui::gfx::Size { w: _, h } = ui.box_size(handle.root);
 	let above = bar_top - FLYOUT_GAP - h;
 	let top = if above >= ceiling + FLYOUT_GAP {
 		above

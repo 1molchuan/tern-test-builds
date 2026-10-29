@@ -948,7 +948,7 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, stage, .. } = app;
 	for view in stage.notebook_views() {
 		// The room in the toolbar's own px: it follows the font size.
-		let width = ui.box_size(view.root)[0] / ui.node(view.bar).style().computed.zoom();
+		let width = ui.box_size(view.root).w / ui.node(view.bar).style().computed.zoom();
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -971,7 +971,7 @@ pub fn tick(app: &mut Tern, window: bool) -> bool {
 		let Some(model) = &mut view.model else {
 			continue;
 		};
-		if ui.box_size(view.scroll)[1] <= 0.0 {
+		if ui.box_size(view.scroll).h <= 0.0 {
 			continue;
 		}
 		let port = ui.rect(view.scroll);
@@ -1392,7 +1392,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some((x0, w0)) = view.grip else {
 		return;
 	};
-	let room = (app.ui.box_size(view.root)[0] - 320.0).max(f32::from(MIN_SHEET_WIDTH));
+	let room = (app.ui.box_size(view.root).w - 320.0).max(f32::from(MIN_SHEET_WIDTH));
 	let raw =
 		(w0 + x0 - ev.x).clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(

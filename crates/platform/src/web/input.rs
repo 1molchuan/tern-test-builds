@@ -7,7 +7,7 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use web_sys::{Element, KeyboardEvent, MouseEvent, PointerEvent};
 
 use crate::{
-	Code, Key, Point, Pointer, PointerType,
+	Code, Key, Point64, Pointer, PointerType,
 	conventions::{self, Held, Keymap},
 	keycodes,
 };
@@ -53,15 +53,15 @@ extern "C" {
 
 /// Position of a mouse, pointer or wheel event targeting the canvas, in view
 /// points (CSS px).
-pub fn position(event: &MouseEvent) -> Point {
+pub fn position(event: &MouseEvent) -> Point64 {
 	let event: &PreciseMouseEvent = wasm_bindgen::JsCast::unchecked_ref(event);
-	Point { x: event.offset_x(), y: event.offset_y() }
+	Point64 { x: event.offset_x(), y: event.offset_y() }
 }
 
 /// Center of a Safari gesture event over `canvas`, in view points (CSS px).
-pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point {
+pub fn gesture_position(event: &GestureEvent, canvas: &Element) -> Point64 {
 	let rect = canvas.get_bounding_client_rect();
-	Point { x: event.client_x() - rect.left(), y: event.client_y() - rect.top() }
+	Point64 { x: event.client_x() - rect.left(), y: event.client_y() - rect.top() }
 }
 
 /// The pointer of a pointer event: [`Pointer::MOUSE`] for a mouse (whatever

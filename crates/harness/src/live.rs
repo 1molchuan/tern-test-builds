@@ -483,8 +483,8 @@ fn run_for_extension(
 }
 
 /// A view point from CSS px.
-fn point([x, y]: [f32; 2]) -> Point {
-	Point { x: f64::from(x), y: f64::from(y) }
+const fn point([x, y]: [f32; 2]) -> Point {
+	Point::new(x, y)
 }
 
 /// A command's outcome: its result and what the reply waits for.
@@ -733,7 +733,7 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			now(Ok(Some(json!({ "gpuTiming": gpu }))))
 		},
 		Control::Resize(w, h) => {
-			host.set_content_size(Size { width: f64::from(w), height: f64::from(h) });
+			host.set_content_size(Size::new(w, h));
 			now(Ok(None))
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
@@ -760,7 +760,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 	let done = |result: Result<Option<Value>, String>| (result, None);
 	match op {
 		Op::Size { w, h, .. } => {
-			host.set_content_size(Size { width: f64::from(*w), height: f64::from(*h) });
+			host.set_content_size(Size::new(*w, *h));
 			(Ok(None), after(host, RESIZE_MS))
 		},
 		Op::Wait(ms) => (Ok(None), after(host, *ms)),
@@ -836,7 +836,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			let script = if *discrete {
 				vec![(0, Event::Swipe { pos, direction: *direction })]
 			} else {
-				synth::swipe(pos, *direction, f64::from(window.pane().doc().viewport[0]))
+				synth::swipe(pos, *direction, f64::from(window.pane().doc().viewport.w))
 			};
 			(Ok(None), play(window, host, script))
 		},
@@ -1177,7 +1177,7 @@ fn stats(window: &mut dyn ChannelWindow) -> Value {
 		"frames": frames,
 		"nodes": doc.nodes.len(),
 		"images": doc.images.len(),
-		"viewport": [doc.viewport[0], doc.viewport[1], doc.scale],
+		"viewport": [doc.viewport.w, doc.viewport.h, doc.scale],
 		"pointer": pointer,
 		"cursor": doc.input().cursor().to_string(),
 		"animating": control::animating_json(doc, next, doc_now),

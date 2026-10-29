@@ -25,7 +25,7 @@ use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
 use stencil_color::Rgba8;
 
 use super::{input, menu};
-use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, Point, Pointer, PointerButton};
+use crate::{DragData, DragKinds, DragOps, DropOp, Event, Image, Point64, Pointer, PointerButton};
 
 /// The pasteboard types the view accepts drops of: file URLs, URLs and
 /// plain text.
@@ -256,7 +256,7 @@ impl Outgoing {
 		view: &NSView,
 		event: Retained<NSEvent>,
 		data: &DragData,
-		image: Option<(&Image, Point)>,
+		image: Option<(&Image, Point64)>,
 		allowed: DragOps,
 	) -> Option<Self> {
 		let button = match event.r#type() {
@@ -393,7 +393,7 @@ mod tests {
 		target.answer(Some(DropOp::Copy));
 		assert_eq!(target.accepted(), None, "no query is being handled");
 		let over = Event::DragOver {
-			pos:     Point::default(),
+			pos:     crate::Point::default(),
 			allowed: DragOps::COPY,
 			mods:    crate::Modifiers::default(),
 		};

@@ -13,7 +13,6 @@
 use stencil_code::{Document, MenuContext, OpenTarget};
 use stencil_ui::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, NodeId, PointerButton, Ui,
-	paint,
 };
 
 use super::{MarkdownEditor, chrome, hooks, keys::Chord, overlay};
@@ -368,7 +367,7 @@ fn press<A: EditorHost>(app: &mut A, id: u64, ev: &Event) -> bool {
 		}
 		// Beside the column (its padding, the scroller's sides) a press
 		// lands on the line there; left of the text it selects blocks.
-		let r = paint::client_rect(ui, ed.editor.root());
+		let r = ui.rect_now(ed.editor.root());
 		let x = if x > r.x { x.min(r.x + r.w - 1.0) } else { x };
 		let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
 		let views = &mut ed.kit.views(&hooks::<A>(id));

@@ -80,7 +80,7 @@ fn framing(app: &Tern) -> Framing {
 	} else {
 		&LIGHT
 	};
-	let [w, h] = app.ui.document().viewport;
+	let stencil_ui::gfx::Size { w, h } = app.ui.document().viewport;
 	let padding = (w.min(h) * 0.08).clamp(40.0, 112.0);
 	let size = [w + 2.0 * padding, h + 2.0 * padding];
 	let hues = spread(

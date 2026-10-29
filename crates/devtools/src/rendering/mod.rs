@@ -19,7 +19,7 @@ pub mod view;
 use std::{borrow::Cow, collections::VecDeque};
 
 use rustc_hash::FxHashSet;
-use stencil_ui::{Document, NodeId, paint};
+use stencil_ui::{Document, NodeId};
 use stencil_window::Emulation;
 
 use crate::{
@@ -243,7 +243,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model) {
 	if flags.stats && cx.due(&mut state.hud, SLOW_EVERY) {
 		let [fps, ms] = hud(state, cx.now);
 		let doc = cx.target.document();
-		let x = (doc.viewport[0] - 172.0).max(0.0);
+		let x = (doc.viewport.w - 172.0).max(0.0);
 		let mark = Mark {
 			rect:    [x, 8.0, 164.0, 18.0],
 			fill:    Some(Cow::Borrowed("rgba(16,16,20,.82)")),
@@ -344,9 +344,9 @@ fn flash(state: &mut State, cx: &mut Cx<'_>) {
 /// viewport (restarting one already over the same rect).
 fn add(flashes: &mut Vec<Flash>, doc: &Document, overlay: &Overlay, nodes: &[NodeId], now: f64) {
 	for node in deepest(doc, overlay, nodes) {
-		let r = paint::client_rect(doc, node);
+		let r = doc.rect_now(node);
 		let rect = [r.x, r.y, r.w, r.h];
-		let [vw, vh] = doc.viewport;
+		let stencil_ui::gfx::Size { w: vw, h: vh } = doc.viewport;
 		if r.w <= 0.0 || r.h <= 0.0 || r.x >= vw || r.y >= vh || r.right() <= 0.0 || r.bottom() <= 0.0
 		{
 			continue;

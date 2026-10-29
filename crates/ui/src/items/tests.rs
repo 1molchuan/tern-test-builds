@@ -64,7 +64,7 @@ fn a_virtual_container_mounts_what_its_clip_viewport_reaches() {
 	d.flush();
 	let wanted = d.wanted_items(c);
 	assert!(wanted.contains(&8) && wanted.len() < 30, "overscan is available before painting");
-	assert_eq!(d.scroll_size(s)[1], 40_000.0, "the padding stands in for every item");
+	assert_eq!(d.scroll_size(s).h, 40_000.0, "the padding stands in for every item");
 	mount(&mut d, c, &mut rows, "r");
 
 	d.scroll_to(s, 0.0, 20_000.0, ScrollBehavior::Instant);
@@ -131,8 +131,8 @@ fn a_container_scrolling_itself_keeps_its_own_size() {
 	d.sync_items(c, (0..1000).map(|k| (k, 0)), |_, _| 40.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
-	assert_eq!(d.box_size(c)[1], 300.0, "the stand-in scrolls, it does not size the box");
-	assert_eq!(d.scroll_size(c)[1], 40_000.0);
+	assert_eq!(d.box_size(c).h, 300.0, "the stand-in scrolls, it does not size the box");
+	assert_eq!(d.scroll_size(c).h, 40_000.0);
 	d.scroll_to(c, 0.0, 20_000.0, ScrollBehavior::Instant);
 	d.flush();
 	mount(&mut d, c, &mut rows, "r");
@@ -214,20 +214,20 @@ fn a_growing_item_takes_the_room_the_others_leave_until_they_overflow() {
 		}
 	};
 	settle(&mut d);
-	assert_eq!(d.box_size(body)[1], 250.0, "the body fills what the head leaves");
+	assert_eq!(d.box_size(body).h, 250.0, "the body fills what the head leaves");
 	assert_eq!(d.items_total(c), 300.0);
-	assert_eq!(d.scroll_size(c)[1], 300.0, "nothing to scroll");
+	assert_eq!(d.scroll_size(c).h, 300.0, "nothing to scroll");
 
 	d.add_class(head, "tall");
 	settle(&mut d);
-	assert_eq!(d.box_size(head)[1], 400.0, "overflowing, nothing shrinks");
-	assert_eq!(d.box_size(body)[1], 20.0, "nor grows");
-	assert_eq!(d.scroll_size(c)[1], 430.0);
+	assert_eq!(d.box_size(head).h, 400.0, "overflowing, nothing shrinks");
+	assert_eq!(d.box_size(body).h, 20.0, "nor grows");
+	assert_eq!(d.scroll_size(c).h, 430.0);
 
 	d.remove_class(head, "tall");
 	settle(&mut d);
-	assert_eq!(d.box_size(body)[1], 250.0, "fitting again, the body fills again");
-	assert_eq!(d.scroll_size(c)[1], 300.0);
+	assert_eq!(d.box_size(body).h, 250.0, "fitting again, the body fills again");
+	assert_eq!(d.scroll_size(c).h, 300.0);
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn top_row(d: &Document, s: NodeId, c: NodeId) -> (NodeId, f32) {
 	d.mounted_items(c)
 		.filter_map(|i| d.item_element(c, i))
 		.map(|el| (el, shown_at(d, s, el)))
-		.find(|&(el, at)| at <= 0.0 && at + d.box_size(el)[1] > 0.0)
+		.find(|&(el, at)| at <= 0.0 && at + d.box_size(el).h > 0.0)
 		.expect("a row shows at the top")
 }
 
@@ -331,7 +331,7 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 		d.end_layout_batch();
 	}
 	d.flush();
-	assert_eq!(d.scroll_size(s)[1], 16_000.0);
+	assert_eq!(d.scroll_size(s).h, 16_000.0);
 	for pass in 0..2 {
 		for step in 0..60 {
 			let y = if pass == 0 {
@@ -351,13 +351,13 @@ fn intermediate_item_sizes_are_not_published_by_a_layout_batch() {
 				d.end_layout_batch();
 				assert_eq!(d.items_total(c), 16_000.0, "nested batch must not commit");
 				assert_eq!(
-					d.scroll_size(s)[1],
+					d.scroll_size(s).h,
 					16_000.0,
 					"natural rows must not size the scroll range"
 				);
 				fit(&mut d, &rows);
 				d.end_layout_batch();
-				assert_eq!(d.scroll_size(s)[1], 16_000.0, "pass {pass}, step {step}");
+				assert_eq!(d.scroll_size(s).h, 16_000.0, "pass {pass}, step {step}");
 			}
 			d.flush();
 			if moved.abs() < 300.0 {
@@ -469,7 +469,7 @@ fn uniform_items_past_the_extent_limit_scroll_monotonically() {
 	d.set_uniform_items(c, len, 24.0);
 	d.flush();
 	mount(&mut d, c, &mut rows, "u");
-	assert_eq!(d.scroll_size(s)[1], MAX_EXTENT);
+	assert_eq!(d.scroll_size(s).h, MAX_EXTENT);
 	let max = d.max_scroll(s)[1];
 	let mut last = 0;
 	for step in 0..=8 {
@@ -581,9 +581,9 @@ fn absolute_children_use_the_virtual_containers_final_size() {
 			d.set_mounted_items(c, 0, &[row]);
 			d.flush();
 
-			assert_eq!(d.box_size(c)[1], expected, "{display}, height:{height}");
+			assert_eq!(d.box_size(c).h, expected, "{display}, height:{height}");
 			assert!(
-				(d.box_size(overlay)[1] - expected * 0.25).abs() < 1.0 / 64.0,
+				(d.box_size(overlay).h - expected * 0.25).abs() < 1.0 / 64.0,
 				"{display}, height:{height}: percentage height uses the canonical container"
 			);
 			assert!(

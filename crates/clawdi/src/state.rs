@@ -3,9 +3,7 @@
 //! Scalars are `f64` (Swift's `CGFloat`); offsets are in pose (SVG) units,
 //! y down, so a negative `y` moves a part up.
 
-use stencil_platform::Point;
-
-use crate::pattern::PatternModel;
+use crate::{geom::Point, pattern::PatternModel};
 
 /// The pose the pet is drawn in; the value is the pose's name in the pose
 /// library.

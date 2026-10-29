@@ -868,7 +868,7 @@ fn place_fly<A: 'static>(ui: &mut Ui<A>, inner: &Inner, fly: NodeId, slot: usize
 	let bars = chrome_boxes(ui, inner);
 	// Lays the new flyout out to read its size.
 	ui.rect(fly);
-	let [w, h] = ui.box_size(fly);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(fly);
 	let size = DVec2::new(f64::from(w), f64::from(h));
 	let u = dir(arc.angle(slot));
 	let anchor = arc.center + u * RADIUS * arc.scale;

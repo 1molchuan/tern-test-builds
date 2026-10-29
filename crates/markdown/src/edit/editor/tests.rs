@@ -9,7 +9,6 @@ use std::fmt::Write as _;
 use stencil_textbuf::EditKind;
 use stencil_ui::{
 	BeforeInput, EditCommand, Key, KeyPress, Modifiers, NodeId, PointerButton, Tag, Ui, gfx::Rect,
-	paint,
 };
 
 use super::{Editor, EditorEvent, Output};
@@ -183,7 +182,7 @@ impl T {
 	/// The center of element `id` (viewport px).
 	fn center(&mut self, id: NodeId) -> (f32, f32) {
 		self.ui.update(0.0);
-		let r: Rect = paint::client_rect(&self.ui, id);
+		let r: Rect = self.ui.rect_now(id);
 		(r.x + r.w / 2.0, r.y + r.h / 2.0)
 	}
 }
@@ -491,7 +490,7 @@ fn clicks_place_the_caret_select_words_and_blocks() {
 	let mut t = mount("one two three\n\nnext\n");
 	let p = t.find_tag(Tag::P).expect("a paragraph");
 	t.ui.update(0.0);
-	let r = paint::client_rect(&t.ui, p);
+	let r = t.ui.rect_now(p);
 	let caret = t.ed.coords_at_pos(&mut t.ui, 6, 1).expect("laid out");
 	assert!(t.click(caret.x, caret.y + caret.h / 2.0, 1, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::cursor_at(6));
@@ -699,7 +698,7 @@ fn backspace_deletes_picked_blocks() {
 	let mut t = mount("- a\n- b\n\nc\n\nd\n");
 	// A press left of an item selects that item; ⌫ removes it.
 	t.ui.update(0.0);
-	let left = paint::client_rect(&t.ui, t.ed.root()).x - 10.0;
+	let left = t.ui.rect_now(t.ed.root()).x - 10.0;
 	let at = t.ed.coords_at_pos(&mut t.ui, 8, 1).expect("laid out");
 	assert!(t.click(left, at.y + at.h / 2.0, 1, Modifiers::default()));
 	assert_eq!(t.sel(), Selection::Node { from: 6, to: 11 }, "the second item");

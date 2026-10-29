@@ -188,6 +188,7 @@ fn first_size(app: &mut Tern, pane: u64) -> Option<[f32; 2]> {
 		.and_then(Grid::cell);
 	let Tern { ui, session, stage, .. } = app;
 	let stage_size = ui.box_size(stage.root());
+	let stage_size = [stage_size.w, stage_size.h];
 	let screen = session
 		.pane(pane)
 		.and_then(|p| p.term.as_ref().or(p.ended.as_ref()))
@@ -255,6 +256,7 @@ fn shoot(app: &mut Tern, pane: u64, tries: u8) {
 	crate::view::stage::retime_still(&mut app.ui, root);
 	let settled = !off || draw_hidden(app, pane);
 	let size = app.ui.box_size(root);
+	let size = [size.w, size.h];
 	if size[0] <= 0.0 || size[1] <= 0.0 {
 		restore(app, root, hidden);
 		return;

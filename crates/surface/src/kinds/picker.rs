@@ -625,7 +625,7 @@ fn bar_need<A: 'static>(ui: &Ui<A>, bar: NodeId) -> f32 {
 	let Some(&last) = ui.children(bar).last() else {
 		return 0.0;
 	};
-	ui.offset_in(last, bar)[0] + ui.box_size(last)[0] + ui.node(bar).layout().padding[1]
+	ui.offset_in(last, bar)[0] + ui.box_size(last).w + ui.node(bar).layout().padding[1]
 }
 
 impl PickerState {
@@ -651,7 +651,7 @@ impl PickerState {
 			return false;
 		};
 		let top = Self::rows_scroll(ui, dom);
-		let h = ui.client_size(dom.scroll)[1];
+		let h = ui.client_size(dom.scroll).h;
 		let y = ui.item_top(dom.rows, i);
 		y + self.entry_h(i) * zoom > top && y < top + h
 	}
@@ -2159,7 +2159,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let zoom = cx.st.zoom;
 	ui.flush();
 	// Widths in the region's CSS px, like the constants.
-	let w = ui.box_size(dom.sheet)[0] / zoom;
+	let w = ui.box_size(dom.sheet).w / zoom;
 	let ps = m.state::<PickerState>();
 	let widths = (w < SCOPES_MIN, ps.pv_side && w < PREVIEW_SIDE_MIN, w < PREVIEW_MIN);
 	if widths != ps.widths {
@@ -2171,7 +2171,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 	// Fold the action bar while its buttons overflow; unfold once the width
 	// they needed one level looser is back.
-	let bar_w = ui.box_size(dom.bar)[0] / zoom;
+	let bar_w = ui.box_size(dom.bar).w / zoom;
 	if bar_w > 0.0 {
 		loop {
 			let need = bar_need(ui, dom.bar) / zoom;
@@ -2192,7 +2192,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 	// Text columns take the room the label leaves; the lowest-priority
 	// columns hide while it keeps too little.
-	let list_w = ui.box_size(dom.list)[0] / zoom;
+	let list_w = ui.box_size(dom.list).w / zoom;
 	let (widths, hidden) = fit_columns(&ps.columns, list_w);
 	if widths != ps.fact_w {
 		let mut style = ui.style(dom.sheet);
@@ -2214,9 +2214,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 		ui.flush();
 		// The scroller's own extent is never under its height: measure the
 		// rows' box and the scroller's padding around it instead.
-		let chrome = ui.box_size(dom.sheet)[1] - ui.client_size(dom.scroll)[1];
+		let chrome = ui.box_size(dom.sheet).h - ui.client_size(dom.scroll).h;
 		let rows = ui.offset_in(dom.rows, dom.scroll)[1]
-			+ ui.box_size(dom.rows)[1]
+			+ ui.box_size(dom.rows).h
 			+ ui.node(dom.scroll).layout().padding[2];
 		let fit = ((chrome + rows) / zoom).ceil();
 		let fit = if ps.filtering { fit.max(ps.fit_h) } else { fit };
@@ -2232,7 +2232,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
 			let h = ps.entry_h(i) * zoom;
 			let [left, current] = ui.node(dom.scroll).scroll;
-			let view_h = ui.client_size(dom.scroll)[1];
+			let view_h = ui.client_size(dom.scroll).h;
 			// Keep the sticky header's height clear above the row.
 			let group = GROUP_H * zoom;
 			let at = list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest);
@@ -2272,9 +2272,9 @@ fn reveal_preview_focus<A: 'static>(ui: &mut Ui<A>, dom: Dom, ps: &mut PickerSta
 	ps.pv_focus = focused;
 	let Some(section) = focused else { return };
 	let top = ui.offset_in(section, dom.pv)[1] - ui.node(dom.pv).layout().border[0];
-	let h = ui.box_size(section)[1];
+	let h = ui.box_size(section).h;
 	let [left, current] = ui.node(dom.pv).scroll;
-	let view_h = ui.client_size(dom.pv)[1];
+	let view_h = ui.client_size(dom.pv).h;
 	let at = list::reveal_offset(top, h, current, view_h, RevealAt::Nearest);
 	if (at - current).abs() > 0.5 {
 		ui.scroll_to(dom.pv, left, at.max(0.0), ScrollBehavior::Instant);

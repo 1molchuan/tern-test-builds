@@ -7,8 +7,9 @@
 //! [`svg`]), and wraps effect groups in
 //! [`gfx::Layer`]s; the renderer reuses each layer's raster across frames
 //! while its content is unchanged. Repaints are driven by
-//! [`crate::Dirty::PAINT`]. The same property trees drive [`client_rect`]
-//! (`getBoundingClientRect`) and [`hit_test`].
+//! [`crate::Dirty::PAINT`]. The same property trees drive
+//! [`Document::rect`](crate::Document::rect) (`getBoundingClientRect`) and
+//! [`hit_test`].
 //!
 //! Content and geometry changes carry [`crate::Dirty::CONTENT`] until paint
 //! consumes them, even after layout clears its own flags. Composite-only
@@ -75,13 +76,13 @@ use stencil_color::Rgba;
 pub use self::{
 	background::stops as gradient_stops,
 	geometry::to_viewport,
-	hit::{Hits, client_rect, hit_test, hits, to_local},
+	hit::{Hits, hit_test, hits, to_local},
 	masks::MaskCache,
 	scrollbar::GRAB as SCROLLBAR_REACH,
 };
 pub(crate) use self::{
 	geometry::{has_transform, map_rect, to_parent, to_parent_content},
-	hit::shows_moves,
+	hit::{client_rect, shows_moves},
 };
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, ImageKey, NodeId, css::Property, gfx,
@@ -103,8 +104,8 @@ pub struct WindowCorners {
 
 impl WindowCorners {
 	/// The rounded viewport of a `width` × `height` document.
-	pub fn shape(self, [width, height]: [f32; 2]) -> (gfx::Rect, gfx::Radii) {
-		let rect = gfx::Rect::new(0.0, 0.0, width, height);
+	pub fn shape(self, size: gfx::Size) -> (gfx::Rect, gfx::Radii) {
+		let rect = gfx::Rect::new(0.0, 0.0, size.w, size.h);
 		(rect, gfx::Radii::all(self.radius).clamped(&rect))
 	}
 }
@@ -1964,7 +1965,7 @@ mod tests {
 
 	/// Renders the scene `doc` built last.
 	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
-		let [w, h] = doc.viewport;
+		let crate::gfx::Size { w, h } = doc.viewport;
 		let scale = doc.scale;
 		let (scene, mut glyphs) = doc.painted();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);

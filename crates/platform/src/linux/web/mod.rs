@@ -100,7 +100,7 @@ use super::{
 	window::Win,
 };
 use crate::{
-	ClipboardData, Cursor, EditCommand, Event, Point, PointerButton, Rect, WebInspector, WebNav,
+	ClipboardData, Cursor, EditCommand, Event, Point64, PointerButton, Rect64, WebInspector, WebNav,
 	WebStore, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 	conventions::{Held, MultiClick, Press},
 	linux::now,
@@ -195,7 +195,7 @@ impl Web {
 	}
 
 	/// `pos` (window points) in device px of the page's frames.
-	fn to_page(&self, pos: Point) -> (f64, f64) {
+	fn to_page(&self, pos: Point64) -> (f64, f64) {
 		let page = self.present.borrow().page();
 		let (sx, sy) = self.density();
 		((pos.x - page.x) * sx, (pos.y - page.y) * sy)
@@ -210,7 +210,7 @@ struct Over {
 	/// The strip.
 	strip: usize,
 	/// Where, in window points.
-	pos:   Point,
+	pos:   Point64,
 }
 
 /// A window's web views, back to front.
@@ -248,7 +248,7 @@ impl WebViews {
 	/// Adds a web view loading `url` at `rect` (points) to `win`, its data
 	/// in `store`; a page that cannot exist reports why
 	/// ([`WebViewEvent::Failed`]).
-	pub fn create(&self, win: &Win, url: &str, rect: Rect, store: WebStore<'_>) -> WebViewId {
+	pub fn create(&self, win: &Win, url: &str, rect: Rect64, store: WebStore<'_>) -> WebViewId {
 		let id = WebViewId::next();
 		let shared = &win.shared;
 		let made = match (win.wayland(), win.x11()) {
@@ -331,7 +331,7 @@ impl WebViews {
 
 	/// Moves web view `id` to `rect` (points) with `look`; shows with the
 	/// window's next commit (Wayland) or at once (X11).
-	pub fn place(&self, win: &Win, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+	pub fn place(&self, win: &Win, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
 		let Some(web) = self.find(id) else {
 			return;
 		};
@@ -621,7 +621,7 @@ impl WebViews {
 		let _span = tracing::trace_span!("web_events", count = events.len()).entered();
 		for (id, mut event) in events {
 			if let WebViewEvent::ContextMenu(menu) = &mut event {
-				menu.at = self.menu_at(id);
+				menu.at = self.menu_at(id).into();
 			}
 			win.dispatch(Event::WebView { id, event });
 		}
@@ -703,7 +703,7 @@ impl WebViews {
 
 	/// The frontmost web view taking the pointer at `pos` (window points):
 	/// showing there, interactive or taking the wheel.
-	fn view_at(&self, pos: Point) -> Option<WebViewId> {
+	fn view_at(&self, pos: Point64) -> Option<WebViewId> {
 		self
 			.views
 			.borrow()
@@ -715,9 +715,9 @@ impl WebViews {
 
 	/// `pos` (window points) relative to web view `view`'s window, while it
 	/// shows.
-	fn local(&self, view: WebViewId, pos: Point) -> Option<Point> {
+	fn local(&self, view: WebViewId, pos: Point64) -> Option<Point64> {
 		let (x, y) = self.find(view)?.present.borrow().strip_origin(0)?;
-		Some(Point { x: pos.x - x, y: pos.y - y })
+		Some(Point64 { x: pos.x - x, y: pos.y - y })
 	}
 
 	/// The pointer came into `win` (`entered`) or moved within it to `pos`
@@ -725,7 +725,7 @@ impl WebViews {
 	/// crosses between the app and the frontmost page there as their
 	/// surfaces' enters and leaves would (not while a button is held: what
 	/// it was pressed on keeps it), then moves.
-	pub fn pointer_at(&self, win: &Win, pos: Point, entered: bool) {
+	pub fn pointer_at(&self, win: &Win, pos: Point64, entered: bool) {
 		if self.cross(win, pos, entered) {
 			return;
 		}
@@ -739,7 +739,7 @@ impl WebViews {
 	/// A mouse button (evdev `code`) went down or up at `pos` (window
 	/// points; see [`pointer_at`](Self::pointer_at)): to the page there, else
 	/// the app.
-	pub fn button_at(&self, win: &Win, pos: Point, code: u32, pressed: bool) {
+	pub fn button_at(&self, win: &Win, pos: Point64, code: u32, pressed: bool) {
 		self.cross(win, pos, false);
 		if self.pointing() {
 			self.pointer_button(win, code, pressed);
@@ -751,7 +751,7 @@ impl WebViews {
 	/// Moves the pointer from what it is over to what takes it at `pos`
 	/// (from outside the window when `entered`); `true` when it did (the
 	/// enter carried the motion).
-	fn cross(&self, win: &Win, pos: Point, entered: bool) -> bool {
+	fn cross(&self, win: &Win, pos: Point64, entered: bool) -> bool {
 		let target = self.view_at(pos);
 		let current = self.over.get().map(|over| over.view);
 		let held = self.pressed() || win.shared.seat.buttons.get() != 0;
@@ -776,7 +776,7 @@ impl WebViews {
 	/// A finger touched down at `pos` (window points) where the pages'
 	/// windows take no input (X11): to the frontmost page taking input
 	/// there, which keeps the touch (`false`: none, the app's).
-	pub fn touch_down_at(&self, win: &Win, id: i32, pos: Point) -> bool {
+	pub fn touch_down_at(&self, win: &Win, id: i32, pos: Point64) -> bool {
 		let Some(view) = self.view_at(pos) else {
 			return false;
 		};
@@ -793,7 +793,7 @@ impl WebViews {
 
 	/// A finger of web view `view` touched down, moved or lifted at `pos`
 	/// (window points; see [`touch_down_at`](Self::touch_down_at)).
-	pub fn touch_at(&self, win: &Win, view: WebViewId, id: i32, phase: TouchPhase, pos: Point) {
+	pub fn touch_at(&self, win: &Win, view: WebViewId, id: i32, phase: TouchPhase, pos: Point64) {
 		let Some(web) = self.find(view) else {
 			return;
 		};
@@ -817,14 +817,14 @@ impl WebViews {
 
 	/// The pointer entered strip `strip` of web view `view` at `local`
 	/// (surface-local points).
-	pub fn pointer_enter(&self, win: &Win, view: WebViewId, strip: usize, local: Point) {
+	pub fn pointer_enter(&self, win: &Win, view: WebViewId, strip: usize, local: Point64) {
 		let Some(web) = self.find(view) else {
 			return;
 		};
 		let Some((x, y)) = web.present.borrow().strip_origin(strip) else {
 			return;
 		};
-		let pos = Point { x: x + local.x, y: y + local.y };
+		let pos = Point64 { x: x + local.x, y: y + local.y };
 		let over = Over { view, strip, pos };
 		self.over.set(Some(over));
 		match self.interactive(over) {
@@ -851,7 +851,7 @@ impl WebViews {
 	}
 
 	/// Pointer motion to `local` on the strip it is over.
-	pub fn pointer_motion(&self, win: &Win, local: Point) {
+	pub fn pointer_motion(&self, win: &Win, local: Point64) {
 		let Some(mut over) = self.over.get() else {
 			return;
 		};
@@ -861,7 +861,7 @@ impl WebViews {
 		let Some((x, y)) = web.present.borrow().strip_origin(over.strip) else {
 			return;
 		};
-		over.pos = Point { x: x + local.x, y: y + local.y };
+		over.pos = Point64 { x: x + local.x, y: y + local.y };
 		self.over.set(Some(over));
 		match self.interactive(over) {
 			Some((web, (x, y))) => {
@@ -951,7 +951,7 @@ impl WebViews {
 		strip: usize,
 		id: i32,
 		phase: TouchPhase,
-		local: Point,
+		local: Point64,
 	) {
 		let Some(web) = self.find(view) else {
 			return;
@@ -959,7 +959,7 @@ impl WebViews {
 		let Some((sx0, sy0)) = web.present.borrow().strip_origin(strip) else {
 			return;
 		};
-		let pos = Point { x: sx0 + local.x, y: sy0 + local.y };
+		let pos = Point64 { x: sx0 + local.x, y: sy0 + local.y };
 		if phase == TouchPhase::Down {
 			self.focus_page(win, view);
 		}
@@ -1033,14 +1033,14 @@ impl WebViews {
 
 	/// Where the context menu web view `id` asked for opens (window points):
 	/// at the pointer over it, else in its middle (the Menu key).
-	fn menu_at(&self, id: WebViewId) -> Point {
+	fn menu_at(&self, id: WebViewId) -> Point64 {
 		if let Some(over) = self.over.get().filter(|over| over.view == id) {
 			return over.pos;
 		}
 		let page = self
 			.find(id)
 			.map_or_default(|web| web.present.borrow().page());
-		Point { x: page.x + page.width / 2.0, y: page.y + page.height / 2.0 }
+		Point64 { x: page.x + page.width / 2.0, y: page.y + page.height / 2.0 }
 	}
 }
 
@@ -1156,8 +1156,8 @@ fn relayout(win: &Win, web: &Web) {
 	} else {
 		1.0
 	};
-	let (css_w, css_h) = if look.size.width > 0.0 && look.size.height > 0.0 {
-		(look.size.width, look.size.height)
+	let (css_w, css_h) = if look.size.w > 0.0 && look.size.h > 0.0 {
+		(f64::from(look.size.w), f64::from(look.size.h))
 	} else {
 		(rect.width / zoom, rect.height / zoom)
 	};

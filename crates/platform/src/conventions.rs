@@ -7,7 +7,7 @@
 
 use crate::{EditCommand, Key, Modifiers};
 #[cfg(not(target_os = "ios"))]
-use crate::{Point, PointerButton};
+use crate::{Point64, PointerButton};
 
 /// Which platform's keyboard conventions apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,7 +328,7 @@ pub struct Press {
 	/// Host clock time of the press, in seconds.
 	pub time:   f64,
 	/// Where it happened.
-	pub pos:    Point,
+	pub pos:    Point64,
 	/// Button pressed.
 	pub button: PointerButton,
 	/// Click count it was reported with.
@@ -343,7 +343,7 @@ impl Press {
 	pub fn next(
 		last: Option<Self>,
 		time: f64,
-		pos: Point,
+		pos: Point64,
 		button: PointerButton,
 		limits: MultiClick,
 	) -> Self {
@@ -487,7 +487,7 @@ mod tests {
 	#[test]
 	fn multi_clicks_need_same_button_close_in_time_and_space() {
 		let limits = MultiClick { interval: 0.5, slop: 4.0 };
-		let at = |x| Point { x, y: 0.0 };
+		let at = |x| Point64 { x, y: 0.0 };
 		let first = Press::next(None, 0.0, at(0.0), PointerButton::Primary, limits);
 		let second = Press::next(Some(first), 0.4, at(3.0), PointerButton::Primary, limits);
 		let third = Press::next(Some(second), 0.8, at(3.0), PointerButton::Primary, limits);
@@ -504,7 +504,7 @@ mod tests {
 	fn taps_tolerate_a_fingertip_but_keep_the_interval_and_wider_slops() {
 		let clicks = MultiClick { interval: 0.5, slop: 2.0 };
 		let taps = clicks.for_taps();
-		let at = |x| Point { x, y: 0.0 };
+		let at = |x| Point64 { x, y: 0.0 };
 		let primary = PointerButton::Primary;
 		let first = Press::next(None, 0.0, at(0.0), primary, taps);
 		assert_eq!(Press::next(Some(first), 0.3, at(TAP_SLOP), primary, taps).clicks, 2);

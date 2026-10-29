@@ -713,7 +713,7 @@ fn remember_scroll(app: &mut Tern) {
 /// panes growing into it ([`super::stage::grow_from`]). One resize each way.
 fn sync_width(app: &mut Tern, open: bool) {
 	let width = clamp_width(app, app.session.settings.file_tree.width);
-	let panel = app.ui.viewport[0];
+	let panel = app.ui.viewport.w;
 	let over = open && panel - f32::from(width) < NARROW;
 	let want = (if open && !over { width } else { 0 }, over);
 	let root = app.tree.root;
@@ -784,7 +784,7 @@ fn sync_width(app: &mut Tern, open: bool) {
 /// `width` within [`MIN_TREE_WIDTH`]…min([`MAX_TREE_WIDTH`], 45% of the
 /// window).
 fn clamp_width(app: &Tern, width: u16) -> u16 {
-	let max = (app.ui.viewport[0] * 0.45).max(f32::from(MIN_TREE_WIDTH)) as u16;
+	let max = (app.ui.viewport.w * 0.45).max(f32::from(MIN_TREE_WIDTH)) as u16;
 	width.clamp(MIN_TREE_WIDTH, MAX_TREE_WIDTH.min(max))
 }
 

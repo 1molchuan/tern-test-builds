@@ -20,7 +20,7 @@ pub struct Capture {
 	/// device px large, removed once the screenshot is read back.
 	pub page:     gfx::ImageId,
 	/// The viewport, CSS px.
-	pub viewport: [f32; 2],
+	pub viewport: gfx::Size,
 	/// Device px per CSS px.
 	pub scale:    f32,
 	/// The canvas color under the page (translucent for glass, which has no
@@ -31,10 +31,11 @@ pub struct Capture {
 impl Capture {
 	/// The page alone, as large as the viewport.
 	pub fn plain(self) -> Composed {
-		let bounds = gfx::Rect::new(0.0, 0.0, self.viewport[0], self.viewport[1]);
+		let gfx::Size { w, h } = self.viewport;
+		let bounds = gfx::Rect::new(0.0, 0.0, w, h);
 		let mut scene = gfx::Scene::new();
 		scene.image(bounds, gfx::Radii::ZERO, self.page, 1.0, gfx::Sampling::Linear);
-		Composed { scene, size: self.viewport, clear: Rgba::TRANSPARENT }
+		Composed { scene, size: [w, h], clear: Rgba::TRANSPARENT }
 	}
 }
 
@@ -91,14 +92,15 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 		return;
 	};
 	let _span = tracing::debug_span!("screenshot").entered();
-	let ([w, h], scale) = (doc.viewport, doc.scale);
+	let (viewport, scale) = (doc.viewport, doc.scale);
+	let gfx::Size { w, h } = viewport;
 	let px = |v: f32| (v * scale).round() as u32;
 	let canvas = crate::paint::canvas_color(doc);
 	let mut glyphs = crate::frame::GlyphSource { fonts: &mut doc.fonts };
 	let page =
 		renderer.render_to_texture(gpu, &doc.paint.scene, &mut glyphs, px(w), px(h), scale, canvas);
 	let Composed { scene, size: [fw, fh], clear } =
-		compose(Capture { page, viewport: [w, h], scale, canvas });
+		compose(Capture { page, viewport, scale, canvas });
 	let image = renderer.render_to_image(gpu, &scene, &mut glyphs, px(fw), px(fh), scale, clear);
 	renderer.remove_image(page);
 	doc.screenshot.taken = Some(image);

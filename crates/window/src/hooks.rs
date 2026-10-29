@@ -119,15 +119,15 @@ pub(crate) struct WindowDriver<'a, D: Doc> {
 	window:   &'a mut DocWindow<D>,
 	/// Its host.
 	host:     &'a mut Host,
-	/// The viewport when this was made: width, height (CSS px), scale.
-	viewport: [f32; 3],
+	/// The viewport when this was made: size (CSS px), scale.
+	viewport: (Size, f32),
 }
 
 impl<'a, D: Doc> WindowDriver<'a, D> {
 	/// Lends `window` and its `host`.
 	pub(crate) fn new(window: &'a mut DocWindow<D>, host: &'a mut Host) -> Self {
 		let ui = window.doc.ui();
-		let viewport = [ui.viewport[0], ui.viewport[1], ui.scale];
+		let viewport = (ui.viewport, ui.scale);
 		Self { window, host, viewport }
 	}
 }
@@ -202,13 +202,13 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 		self.host.request_frame();
 	}
 
-	fn viewport(&self) -> [f32; 3] {
+	fn viewport(&self) -> (Size, f32) {
 		self.viewport
 	}
 
 	fn set_viewport(&mut self, width: f32, height: f32, _scale: Option<f32>) {
-		self.viewport[..2].copy_from_slice(&[width, height]);
-		let size = Size { width: f64::from(width), height: f64::from(height) };
+		let size = Size::new(width, height);
+		self.viewport.0 = size;
 		self.host.set_content_size(size);
 	}
 

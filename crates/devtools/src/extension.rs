@@ -228,8 +228,8 @@ impl<D: Doc> Extension<D> for Devtools {
 fn options(title: String) -> WindowOptions {
 	WindowOptions {
 		title,
-		size: Size { width: 1180.0, height: 780.0 },
-		min_size: Size { width: 640.0, height: 360.0 },
+		size: Size::new(1180.0, 780.0),
+		min_size: Size::new(640.0, 360.0),
 		titlebar_height: 32.0,
 		traffic_lights_x: 10.0,
 		chrome: stencil_platform::Chrome::Integrated,

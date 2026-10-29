@@ -72,7 +72,7 @@ use android_activity::{
 };
 pub use host::{Host, Proxy};
 
-use crate::{App, Event, Point, Size, WindowOptions, conventions::Press, menu::Entry};
+use crate::{App, Event, Point64, Size64, WindowOptions, conventions::Press, menu::Entry};
 
 /// The activity `android_main` received.
 static ACTIVITY: OnceLock<AndroidApp> = OnceLock::new();
@@ -135,7 +135,7 @@ pub(crate) struct State {
 	/// Its window, while it has one.
 	window:        RefCell<Option<NativeWindow>>,
 	/// The view's size in points.
-	size:          Cell<Size>,
+	size:          Cell<Size64>,
 	/// The full native surface's last measured size, in device pixels.
 	surface_size:  Cell<[u32; 2]>,
 	/// Visible content inside that surface, in device pixels.
@@ -180,7 +180,7 @@ pub(crate) struct State {
 	/// The last mouse, touch or pen press (multi-click counting).
 	last_press:    Cell<Option<Press>>,
 	/// Where the mouse is, while over the view.
-	mouse:         Cell<Option<Point>>,
+	mouse:         Cell<Option<Point64>>,
 	/// Set while a [`Proxy::wake`] waits for the loop.
 	wake_queued:   Arc<AtomicBool>,
 }
@@ -192,7 +192,7 @@ impl State {
 			ime: ime::Ime::new(&activity).expect("initialize Android's input connection"),
 			activity,
 			window: RefCell::new(None),
-			size: Cell::new(Size::default()),
+			size: Cell::new(Size64::default()),
 			surface_size: Cell::new([0, 0]),
 			content: Cell::new([0, 0, 0, 0]),
 			content_valid: Cell::new(false),
@@ -246,7 +246,7 @@ impl State {
 	/// Publishes content and surface geometry before app callbacks. A raw
 	/// resize can arrive before the matching content rectangle: wait for
 	/// that callback rather than showing the old viewport at the new size.
-	fn measure(&self, content_changed: bool) -> Option<(Size, f64)> {
+	fn measure(&self, content_changed: bool) -> Option<(Size64, f64)> {
 		let window = self.window.borrow();
 		let Some(window) = window.as_ref() else {
 			if content_changed {
@@ -282,16 +282,16 @@ impl State {
 		self.content.set(content);
 		let scale = self.scale.get();
 		let size =
-			Size { width: f64::from(content[2]) / scale, height: f64::from(content[3]) / scale };
+			Size64 { width: f64::from(content[2]) / scale, height: f64::from(content[3]) / scale };
 		self.size.set(size);
 		Some((size, scale))
 	}
 
 	/// Window-local native input as content-local logical coordinates.
-	fn point(&self, x: f32, y: f32) -> Point {
+	fn point(&self, x: f32, y: f32) -> Point64 {
 		let [left, top, ..] = self.content.get();
 		let scale = self.scale.get();
-		Point {
+		Point64 {
 			x: (f64::from(x) - f64::from(left)) / scale,
 			y: (f64::from(y) - f64::from(top)) / scale,
 		}
@@ -533,7 +533,7 @@ impl Looper {
 			return;
 		}
 		self.reported = Some(geometry);
-		self.app.resized(&mut self.host, size, scale);
+		self.app.resized(&mut self.host, size.into(), scale);
 		self.frame();
 	}
 

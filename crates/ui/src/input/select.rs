@@ -190,7 +190,7 @@ fn nearest_ifc(doc: &Document, element: NodeId, pos: [f32; 2]) -> Option<(NodeId
 			.filter(|inline| has_text(doc, inline))
 			.peekable();
 		if held.peek().is_some() {
-			let rect = paint::client_rect(doc, node);
+			let rect = doc.rect_now(node);
 			let across = (rect.x - pos[0]).max(pos[0] - (rect.x + rect.w)).max(0.0);
 			for inline in held {
 				let Some(down) = ifc_distance(doc, node, inline, pos) else {

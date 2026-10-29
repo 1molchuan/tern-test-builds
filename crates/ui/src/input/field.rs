@@ -848,7 +848,7 @@ pub(super) fn reveal(doc: &mut Document, node: NodeId, follow: bool) {
 	scroll = scroll.clamp(0.0, (text_width + CARET_WIDTH - width).max(0.0));
 	let origin = inline.origin;
 	let old = input.scroll_x;
-	let rect = paint::client_rect(doc, node);
+	let rect = doc.rect_now(node);
 	doc.input.caret =
 		Some([rect.x + origin[0] + x - scroll, rect.y + origin[1] + y, CARET_WIDTH, h]);
 	if scroll != old {
@@ -895,12 +895,12 @@ fn reveal_textarea(doc: &mut Document, node: NodeId, follow: bool) {
 		let top = origin[1] - l.border[0] + y;
 		let (pad, client, max) = (l.padding, doc.client_size(node), doc.max_scroll(node));
 		scroll = [
-			follow_axis(left - pad[3], left + CARET_WIDTH + pad[1], client[0], old[0]),
-			follow_axis(top - pad[0], top + h + pad[2], client[1], old[1]),
+			follow_axis(left - pad[3], left + CARET_WIDTH + pad[1], client.w, old[0]),
+			follow_axis(top - pad[0], top + h + pad[2], client.h, old[1]),
 		];
 		scroll = [scroll[0].clamp(0.0, max[0]), scroll[1].clamp(0.0, max[1])];
 	}
-	let rect = paint::client_rect(doc, node);
+	let rect = doc.rect_now(node);
 	doc.input.caret = Some([
 		rect.x + origin[0] + x - scroll[0],
 		rect.y + origin[1] + y - scroll[1],

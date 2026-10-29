@@ -306,7 +306,7 @@ fn a_task_box_toggles_with_a_one_byte_edit() {
 	}
 	assert_eq!(boxes.len(), 2);
 	let edited = a.edited;
-	let r = stencil_ui::paint::client_rect(&a.ui, boxes[0]);
+	let r = a.ui.rect_now(boxes[0]);
 	a.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	next(&mut a);
 	assert_eq!(a.text(), "- [x] open\n- [x] done\n");

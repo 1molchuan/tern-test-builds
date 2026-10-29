@@ -49,7 +49,6 @@ use stencil_kit::motion::Spring;
 use stencil_ui::{
 	Event, EventKind, InlineStyle, Key, NodeId, PointerButton, ScrollPhase, SwipeDirection,
 	css::{Length, Position, Property as P, TimingFunction, TransformFn, Value},
-	paint::client_rect,
 	ui,
 };
 use stencil_window::grammar::Grammar;
@@ -952,7 +951,7 @@ pub fn fit(app: &mut Tern) {
 		return;
 	}
 	let stage = app.ui.box_size(app.stage.root());
-	if stage != app.peek.geometry.stage {
+	if [stage.w, stage.h] != app.peek.geometry.stage {
 		sync_geometry(app);
 		sync_views(app);
 	}
@@ -973,11 +972,11 @@ fn images(p: &Peek) -> (NodeId, Vec<(u64, NodeId)>) {
 pub fn candidates(app: &Tern) -> (Option<u64>, Vec<(u64, bool)>) {
 	let selected = app.peek.selection().map(|(_, tab)| tab);
 	let (host, shown) = images(&app.peek);
-	let viewport = client_rect(&app.ui, host);
+	let viewport = app.ui.rect_now(host);
 	let tabs = shown
 		.into_iter()
 		.map(|(tab, node)| {
-			let r = client_rect(&app.ui, node);
+			let r = app.ui.rect_now(node);
 			let visible = r.w > 0.0
 				&& r.h > 0.0
 				&& r.x < viewport.x + viewport.w
@@ -1034,8 +1033,7 @@ pub fn ready(app: &Tern) -> bool {
 	if !shown.is_empty()
 		&& (!app.ui.node(host).layout().has_box
 			|| shown.iter().any(|&(_, node)| {
-				!app.ui.node(node).layout().has_box
-					|| app.ui.box_size(node).iter().any(|&size| size <= 0.0)
+				!app.ui.node(node).layout().has_box || app.ui.box_size(node).is_empty()
 			})) {
 		return false;
 	}
@@ -1063,7 +1061,7 @@ fn sync_views(app: &mut Tern) {
 
 /// Measures the stage and lays out the strip and the grid's columns.
 fn sync_geometry(app: &mut Tern) {
-	let [w, h] = app.ui.box_size(app.stage.root());
+	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(app.stage.root());
 	let n = app.session.space_tabs(app.session.space).len().max(1);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of tabs")]
 	let nf = n as f32;

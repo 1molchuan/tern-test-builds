@@ -11,7 +11,6 @@ use stencil_ui::{
 		Value, parse_value,
 		physics::{FollowParams, FollowState},
 	},
-	paint::client_rect,
 };
 
 fn document() -> (Document, NodeId) {
@@ -100,21 +99,21 @@ fn grammar_parses_serializes_and_rejects() {
 #[test]
 fn css_follow_moves_real_geometry_without_overwriting_transform() {
 	let (mut doc, node) = document();
-	let initial = client_rect(&doc, node);
+	let initial = doc.rect_now(node);
 	doc.add_class(node, "move");
 	doc.flush();
 	assert!(doc.follow_active(node));
 	assert_eq!(doc.follow_sample(node).unwrap().position, [0.0; 2]);
 	doc.update(100.0);
 	let state = doc.follow_sample(node).unwrap();
-	let moved = client_rect(&doc, node);
+	let moved = doc.rect_now(node);
 	assert!(state.position[0] > 0.0 && state.position[0] < 135.0);
 	assert!((f64::from(moved.x - initial.x) - state.position[0]).abs() < 0.001);
 	assert!((moved.w - initial.w).abs() < 0.0001, "authored scale remains intact");
 	doc.add_class(node, "cancel");
 	doc.flush();
 	assert!(doc.follow_sample(node).is_none());
-	assert_eq!(client_rect(&doc, node), initial);
+	assert_eq!(doc.rect_now(node), initial);
 }
 
 #[test]

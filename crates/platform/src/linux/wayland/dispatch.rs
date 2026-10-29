@@ -101,7 +101,7 @@ use crate::linux::{
 	web::{self, BufferData, WebFrame, WebSurface},
 };
 use crate::{
-	Point, ScrollPhase,
+	Point64, ScrollPhase,
 	linux::{
 		keyboard::{Keyboard, Names, StateFrom},
 		shared::{Axes, Shared},
@@ -655,7 +655,7 @@ impl Dispatch<WlPointer, ()> for State {
 					};
 					wl_seat.enter_serial.set(serial);
 					seat.pointer_focus.set(Some(win.id));
-					let local = Point { x: surface_x, y: surface_y };
+					let local = Point64 { x: surface_x, y: surface_y };
 					win.webviews.pointer_enter(&win, at.view, at.strip, local);
 					return;
 				}
@@ -672,7 +672,7 @@ impl Dispatch<WlPointer, ()> for State {
 				wl_seat.enter_serial.set(serial);
 				seat.pointer_focus.set(Some(win.id));
 				toplevel.set_strip(strip);
-				let pos = toplevel.content_pos(Point { x: surface_x, y: surface_y });
+				let pos = toplevel.content_pos(Point64 { x: surface_x, y: surface_y });
 				win.pointer_enter(pos, strip.is_some());
 			},
 			wl_pointer::Event::Leave { .. } => {
@@ -692,7 +692,7 @@ impl Dispatch<WlPointer, ()> for State {
 			},
 			wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
 				if let Some(win) = state.pointer_window() {
-					let pos = Point { x: surface_x, y: surface_y };
+					let pos = Point64 { x: surface_x, y: surface_y };
 					if win.webviews.pointing() {
 						win.webviews.pointer_motion(&win, pos);
 					} else if let Some(toplevel) = win.wayland() {
@@ -888,7 +888,7 @@ impl Dispatch<WlTouch, ()> for State {
 						return;
 					};
 					state.wl.seat.serial.set(serial);
-					let pos = Point { x, y };
+					let pos = Point64 { x, y };
 					let web = Some((at.view, at.strip));
 					seat.touches.borrow_mut().push(Touch {
 						id,
@@ -903,7 +903,7 @@ impl Dispatch<WlTouch, ()> for State {
 				}
 				if let Some(win) = state.window_of(&surface) {
 					state.wl.seat.serial.set(serial);
-					win.touch_down(id, Point { x, y });
+					win.touch_down(id, Point64 { x, y });
 				}
 			},
 			wl_touch::Event::Motion { id, x, y, .. } => {
@@ -912,7 +912,7 @@ impl Dispatch<WlTouch, ()> for State {
 					let Some(touch) = touches.iter_mut().find(|t| t.id == id) else {
 						return;
 					};
-					touch.pos = Point { x, y };
+					touch.pos = Point64 { x, y };
 					*touch
 				};
 				if let Some(win) = state.window(touch.window) {

@@ -47,7 +47,7 @@ use stencil_textbuf::segment;
 #[cfg(doc)]
 use super::InputState;
 use super::{EditCommand, Event, EventKind, UiOf, dispatch::dispatch, field::CARET_WIDTH, focus};
-use crate::{Document, NodeId, gfx, paint};
+use crate::{Document, NodeId, gfx};
 
 #[cfg(test)]
 mod tests;
@@ -177,7 +177,7 @@ pub(super) fn publish_caret(doc: &mut Document, node: NodeId) {
 		return;
 	};
 	let rect = state.caret.unwrap_or_else(|| {
-		let rect = paint::client_rect(doc, node);
+		let rect = doc.rect_now(node);
 		let height = doc.node(node).style.computed.font_size();
 		gfx::Rect::new(rect.x, rect.y, CARET_WIDTH, height)
 	});

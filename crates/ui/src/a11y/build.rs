@@ -899,7 +899,7 @@ fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>) -> Node {
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		window.set_label(title);
 	}
-	window.set_bounds(ak_rect(gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1])));
+	window.set_bounds(ak_rect(gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h)));
 	window.set_children(kids);
 	window
 }

@@ -1438,7 +1438,7 @@ fn update_hover<A: 'static>(app: &mut A, ui_of: UiOf<A>, hit_test: HitTest<'_>) 
 	}
 	// A drag released beyond the window's edge leaves the pointer there
 	// (no exit follows): what moved waits for it to come back.
-	let [w, h] = doc.viewport;
+	let crate::gfx::Size { w, h } = doc.viewport;
 	if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > w || pos[1] > h {
 		return false;
 	}

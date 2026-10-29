@@ -853,6 +853,7 @@ fn mode_of(app: &Tern, pane: u64) -> Mode {
 pub fn plan(app: &mut Tern) {
 	let _span = tracing::trace_span!("pip_layout").entered();
 	let size = app.ui.box_size(app.stage.root());
+	let size = [size.w, size.h];
 	app.pip.stage = size;
 	let (placed, tabs) = compute(app, size);
 	app.pip.next = placed;
@@ -1218,14 +1219,14 @@ pub fn note_popped(app: &mut Tern, before: &[(u64, Rect)]) {
 		.copied()
 		.collect();
 	// A popped browser block's page keeps the size it had in the split.
-	let [sw, sh] = app.ui.box_size(app.stage.root());
+	let gfx::Size { w: sw, h: sh } = app.ui.box_size(app.stage.root());
 	for (id, r) in app.pip.popped.clone() {
 		let page = app
 			.stage
 			.web(id)
 			.map(stencil_kit::browser::BrowserView::page);
 		if let Some(page) = page {
-			let [pw, ph] = app.ui.box_size(page);
+			let gfx::Size { w: pw, h: ph } = app.ui.box_size(page);
 			let size = if pw > 0.0 && ph > 0.0 {
 				(pw, ph)
 			} else {
@@ -3240,7 +3241,7 @@ pub fn requested_size(app: &Tern, pane: u64, want: (f32, f32)) -> Result<(f32, f
 		.pip(pane)
 		.ok_or("size not applied: block is not floating")?
 		.owner;
-	let [sw, sh] = app.ui.box_size(app.stage.root());
+	let gfx::Size { w: sw, h: sh } = app.ui.box_size(app.stage.root());
 	let frame = (sw > 0.0 && sh > 0.0).then(|| {
 		let rects = laid_rects(tab);
 		let o = rects
@@ -3349,6 +3350,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	tidy(app);
 	let leaning = step_leans(app);
 	let size = app.ui.box_size(app.stage.root());
+	let size = [size.w, size.h];
 	let floating = !app.pip.laid.is_empty() || app.session.tab().is_some_and(|t| !t.pips.is_empty());
 	if floating && size != app.pip.stage && app.pip.drag.is_none() {
 		app.render();

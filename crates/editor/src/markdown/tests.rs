@@ -11,7 +11,7 @@ use stencil_textbuf::{Rope, Transaction, encoding};
 use stencil_thread::Wake;
 use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Key, Modifiers, Pointer, PointerButton, PointerType, TextPos,
-	Ui, gfx::Rect, paint,
+	Ui, gfx::Rect,
 };
 
 mod glue;
@@ -408,7 +408,7 @@ fn a_click_past_a_line_end_lands_at_that_line_end() {
 	            numbered\n\n> Quoted line.\n\nLast.\n";
 	let mut app = app(text);
 	let col = app.md().col;
-	let col = paint::client_rect(&app.ui, col);
+	let col = app.ui.rect_now(col);
 	let mut now = 16.0;
 	for line in [
 		"# Title",
@@ -644,7 +644,7 @@ fn the_marked_text_shows_at_the_caret_under_a_zoom() {
 		let pos = md.editor.preedit().expect("composing").pos;
 		let at = md.editor.coords_at_pos(ui, pos, 1).expect("laid out");
 		let el = md.preedit_el.expect("the marked text shows");
-		let r = paint::client_rect(ui, el);
+		let r = ui.rect_now(el);
 		assert!(
 			(r.x - at.x).abs() < 0.5 && (r.y - at.y).abs() < 0.5 && (r.h - at.h).abs() < 0.5,
 			"zoom {zoom}: the marked text at {r:?}, the caret at {at:?}"

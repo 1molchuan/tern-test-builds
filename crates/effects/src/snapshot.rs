@@ -399,8 +399,8 @@ fn css_transition(doc: &Document, node: NodeId) -> Option<(SnapshotTransition, f
 		"poof" => SnapshotTransition::Poof { seed: 0, spread: 0.2, blur: 6.0 },
 		"genie" => {
 			let target = if let Some(Target([x, y, w, h])) = style.get(target()).native::<Target>() {
-				let cx = style.length_context(doc.viewport[0]);
-				let cy = style.length_context(doc.viewport[1]);
+				let cx = style.length_context(doc.viewport.w);
+				let cy = style.length_context(doc.viewport.h);
 				gfx::Rect::new(
 					x.resolve(&cx),
 					y.resolve(&cy),

@@ -36,7 +36,7 @@ fn assert_fits(session: &mut Session<Tern>, px: u16) {
 	let &[face] = faces.as_slice() else {
 		panic!("at {px} px: one session icon in the strip, not {faces:?}");
 	};
-	let [w, h] = ui.box_size(face);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(face);
 	let ink = ui.glyph_ink(face).expect("the icon's ink");
 	let share = ink.w.max(ink.h) / w.min(h);
 	let off = [ink.x + (ink.w - w) / 2.0, ink.y + (ink.h - h) / 2.0];

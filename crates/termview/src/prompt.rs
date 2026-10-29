@@ -851,7 +851,7 @@ impl Bars {
 			}
 			ui.flush();
 			// A grid not laid out (a hidden tab's) measures on a later draw.
-			if ui.box_size(self.host)[0] > 0.0 {
+			if ui.box_size(self.host).w > 0.0 {
 				for slot in self.slots.iter_mut().filter(|s| stale(s)) {
 					slot.measure(ui, cell);
 				}
@@ -931,7 +931,7 @@ impl Slot {
 		};
 		ui.remove_class(self.el, "measure");
 		self.cell = Some(cell);
-		let full = ui.box_size(l)[0];
+		let full = ui.box_size(l).w;
 		let spans: Vec<Span> = self.dir.iter().map(|(s, _)| s.clone()).collect();
 		let chars =
 			|cut: usize| -> usize { shorten(&spans, cut).iter().map(|t| t.chars().count()).sum() };
@@ -947,12 +947,12 @@ impl Slot {
 			.right
 			.iter()
 			.zip(right)
-			.map(|(&c, s)| (ui.box_size(c)[0], rank(s)))
+			.map(|(&c, s)| (ui.box_size(c).w, rank(s)))
 			.collect();
 		let sum: f32 = widths.iter().map(|w| w.0).sum();
 		#[expect(clippy::cast_precision_loss, reason = "a few segments")]
 		let gap = if widths.len() > 1 {
-			((ui.box_size(r)[0] - sum) / (widths.len() - 1) as f32).max(0.0)
+			((ui.box_size(r).w - sum) / (widths.len() - 1) as f32).max(0.0)
 		} else {
 			0.0
 		};
@@ -1113,7 +1113,7 @@ impl PromptSample {
 	fn metrics<A: 'static>(&mut self, ui: &Ui<A>) -> Option<Metrics> {
 		if self.metrics.is_none() {
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
-			let w = ui.box_size(self.probe)[0] / PROBE as f32;
+			let w = ui.box_size(self.probe).w / PROBE as f32;
 			if w <= 0.0 {
 				return None;
 			}
@@ -1141,7 +1141,7 @@ impl PromptSample {
 			clippy::cast_sign_loss,
 			reason = "clamped to u16 before the cast"
 		)]
-		let cols = (ui.box_size(self.rows_el)[0] / m.w)
+		let cols = (ui.box_size(self.rows_el).w / m.w)
 			.floor()
 			.clamp(0.0, f32::from(u16::MAX)) as u16;
 		if cols == 0 {

@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use stencil_ui::{
-	EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Rect, paint,
+	EditCommand, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, Ui, gfx::Rect,
 };
 
 use super::{Op, TURNS, Turn, op_command, picked};
@@ -43,7 +43,7 @@ fn dom_at(app: &mut App, pos: usize) -> NodeId {
 /// `el`'s rect as drawn (viewport px, transforms included).
 fn rect(app: &mut App, el: NodeId) -> Rect {
 	app.ui.flush();
-	paint::client_rect(&app.ui, el)
+	app.ui.rect_now(el)
 }
 
 /// Sends a pointer event.
@@ -337,7 +337,7 @@ fn assert_menu_inside(app: &mut App, what: &str) -> Vec<NodeId> {
 	collect(ui, root, "mi", &mut rows);
 	assert!(!rows.is_empty(), "{what} lists entries");
 	for &row in &rows {
-		let b = paint::client_rect(ui, row);
+		let b = ui.rect_now(row);
 		assert!(
 			b.x >= r.x - 0.5
 				&& b.y >= r.y - 0.5
@@ -424,7 +424,7 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	let pos = near[0].expect("a block");
 	let el = dom_at(&mut app, pos);
 	let (md, ui, _) = app.parts();
-	let r = paint::client_rect(ui, el);
+	let r = ui.rect_now(el);
 	let pane = super::super::place::pane(ui, md.root);
 	let dy = r.y - (pane.y + pane.h / 2.0);
 	let [sx, sy] = ui.node(md.root).scroll;
@@ -446,7 +446,7 @@ fn the_menus_stay_inside_the_pane_near_its_edges() {
 	let (md, ui, _) = app.parts();
 	let pane = super::super::place::pane(ui, md.root);
 	assert!(r.y >= pane.y - 0.5 && r.bottom() <= pane.bottom() + 0.5, "{r:?} in {pane:?}");
-	assert!(ui.scroll_size(glass)[1] > ui.client_size(glass)[1] + 1.0, "its rows scroll");
+	assert!(ui.scroll_size(glass).h > ui.client_size(glass).h + 1.0, "its rows scroll");
 	assert!(ui.user_scrollable(glass)[1], "the glass is the scroller");
 }
 

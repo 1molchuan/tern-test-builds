@@ -2,7 +2,7 @@
 //! ⌘⏎, Esc restoring the original, opening on a click.
 
 use stencil_markdown::edit::{Attrs, NodeType};
-use stencil_ui::{InputEvent, Key, Modifiers, paint};
+use stencil_ui::{InputEvent, Key, Modifiers};
 
 use super::{changed, open_at};
 use crate::markdown::tests::{App, app, frame};
@@ -119,7 +119,7 @@ fn clicking_a_figure_opens_its_source_inside_the_pane() {
 		let (md, ui, _) = app.parts();
 		let dom = md.editor.view().node_dom(pos).expect("drawn");
 		ui.flush();
-		paint::client_rect(ui, dom)
+		ui.rect_now(dom)
 	};
 	app.click(r.x + r.w / 2.0, r.y + r.h / 2.0);
 	// The popover opens once the press is done (a timer the host runs).
@@ -128,7 +128,7 @@ fn clicking_a_figure_opens_its_source_inside_the_pane() {
 	let (md, ui, _) = app.parts();
 	let s = md.chrome.source.as_ref().expect("the click opened it");
 	assert_eq!(ui.input_value(s.input), "graph TD\n  A --> B");
-	let pop = paint::client_rect(ui, s.pop);
+	let pop = ui.rect_now(s.pop);
 	let pane = crate::markdown::chrome::place::pane(ui, md.root);
 	assert!(pop.y >= pane.y && pop.bottom() <= pane.bottom() + 0.5, "{pop:?} in {pane:?}");
 	// Editing the diagram rewrites its fence's text only.

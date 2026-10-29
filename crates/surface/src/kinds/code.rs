@@ -899,8 +899,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let gutter = digits(s.start + n.saturating_sub(1)) as f32 * cx.env.cell.0;
 	ui.style(dom.body)
 		.var("--sf-gw", Length::Px(cx.st.css(gutter)));
-	let width = ui.client_size(dom.lines)[0];
-	let width = if width > 0.0 { width } else { ui.viewport[0] };
+	let width = ui.client_size(dom.lines).w;
+	let width = if width > 0.0 { width } else { ui.viewport.w };
 	s.reflow(ui, dom.lines, width - gutter, cx.env.cell.0, cx.st.line, changed || rewrapped);
 	let window = s.window_wanted(ui, dom.lines);
 	s.sync_rows(ui, dom, window);
@@ -1006,7 +1006,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some(dom) = s.dom else {
 		return;
 	};
-	let width = cx.ui.client_size(dom.lines)[0];
+	let width = cx.ui.client_size(dom.lines).w;
 	if width > 0.0 {
 		#[expect(clippy::cast_precision_loss, reason = "a digit count")]
 		let gutter = digits(s.start + s.lines.len().saturating_sub(1)) as f32 * cx.env.cell.0;

@@ -587,7 +587,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			.map(|i| inks.tone(crate::look::Tone::Ansi(i)).to_rgba8().rgb());
 		corrector.prepare(min, grid_bg, &anchors);
 	}
-	let window_h = cx.doc.viewport[1].max(1.0);
+	let window_h = cx.doc.viewport.h.max(1.0);
 	for (r, row) in rows.iter_mut().enumerate() {
 		let Some(runs) = &row.runs else {
 			continue;

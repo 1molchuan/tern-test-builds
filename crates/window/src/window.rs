@@ -1096,7 +1096,7 @@ impl<D: Doc> DocWindow<D> {
 		// compositor's window menu.
 		#[cfg(target_os = "linux")]
 		if let Event::PointerDown { pos, button: PointerButton::Secondary, .. } = event
-			&& self.doc.ui().drag_region_at(pos.x as f32, pos.y as f32)
+			&& self.doc.ui().drag_region_at(pos.x, pos.y)
 		{
 			host.show_window_menu(pos);
 			return true;
@@ -1104,7 +1104,7 @@ impl<D: Doc> DocWindow<D> {
 		if let Event::PointerDown { pos, button: PointerButton::Primary, mods, clicks, pointer } =
 			event
 		{
-			let (x, y) = (pos.x as f32, pos.y as f32);
+			let (x, y) = (pos.x, pos.y);
 			if self.doc.ui().drag_region_at(x, y) {
 				if clicks == 2 {
 					host.titlebar_double_click();
@@ -1144,8 +1144,8 @@ impl<D: Doc> DocWindow<D> {
 				let samples = predicted
 					.iter()
 					.map(|s| PointerSample {
-						x:        s.pos.x as f32,
-						y:        s.pos.y as f32,
+						x:        s.pos.x,
+						y:        s.pos.y,
 						pressure: s.pressure,
 						tilt:     s.tilt,
 						time:     self.doc_time(s.time),
@@ -1410,7 +1410,7 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::FocusTextField { id, at } => convert::text_field_node(self.doc.ui(), id)
 				.is_some_and(|node| {
-					self.dispatch(InputEvent::FocusField { node, x: at.x as f32, y: at.y as f32 })
+					self.dispatch(InputEvent::FocusField { node, x: at.x, y: at.y })
 				}),
 			other => self.input(host, other, time),
 		}
@@ -1554,13 +1554,13 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self
 			.doc
 			.ui()
-			.set_viewport(size.width as f32, size.height as f32, scale as f32);
+			.set_viewport(size.w, size.h, scale as f32);
 		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
 			#[cfg(not(target_os = "android"))]
 			{
 				let px = |v: f64| (v * scale).round() as u32;
-				surface.configure(&self.gpu, px(size.width), px(size.height));
+				surface.configure(&self.gpu, px(f64::from(size.w)), px(f64::from(size.h)));
 			}
 			#[cfg(target_os = "android")]
 			{

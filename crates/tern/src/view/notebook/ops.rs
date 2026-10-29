@@ -646,7 +646,7 @@ fn scroll_page(app: &mut Tern, id: u64, dir: f32) {
 	let Some(scroll) = app.stage.notebook(id).map(|v| v.scroll) else {
 		return;
 	};
-	let height = app.ui.box_size(scroll)[1];
+	let height = app.ui.box_size(scroll).h;
 	let top = app.ui.node(scroll).scroll[1];
 	app.ui
 		.scroll_to(scroll, 0.0, dir.mul_add(height * 0.9, top), ScrollBehavior::Smooth);

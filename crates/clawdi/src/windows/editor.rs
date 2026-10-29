@@ -240,8 +240,8 @@ impl PatternEditor {
 	pub fn options() -> WindowOptions {
 		WindowOptions {
 			title: TITLE.into(),
-			size: Size { width: 920.0, height: 720.0 },
-			min_size: Size { width: 860.0, height: 660.0 },
+			size: Size::new(920.0, 720.0),
+			min_size: Size::new(860.0, 660.0),
 			chrome: Chrome::Integrated,
 			titlebar_height: 40.0,
 			traffic_lights_x: 14.0,

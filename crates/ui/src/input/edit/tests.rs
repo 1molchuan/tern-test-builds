@@ -253,7 +253,7 @@ fn the_reported_caret_is_the_ime_rect_while_focused() {
 		.input
 		.caret
 		.expect("text input is on before any report");
-	let top = crate::paint::client_rect(&app.ui, node).y;
+	let top = app.ui.rect_now(node).y;
 	assert_eq!([first[0], first[1]], [0.0, top], "at the element");
 
 	let caret = gfx::Rect::new(40.0, 60.0, 2.0, 18.0);
@@ -316,7 +316,7 @@ fn assistive_technologies_read_the_text_window_and_move_its_selection() {
 		.collect();
 	assert_eq!(lines, [Some("fn main() {\n"), Some("\tgo();\n"), Some("}")]);
 	let second = run(&update, n.children()[1]);
-	let top = f64::from(crate::paint::client_rect(&app.ui, node).y);
+	let top = f64::from(app.ui.rect_now(node).y);
 	assert_eq!(second.bounds().map(|b| b.y0), Some(top + 20.0), "the line's reported box");
 	let sel = |at| TextPosition { node: n.children()[1], character_index: at };
 	assert_eq!(n.text_selection(), Some(&TextSelection { anchor: sel(1), focus: sel(5) }));

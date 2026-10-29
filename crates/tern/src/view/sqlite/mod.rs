@@ -1912,7 +1912,7 @@ pub fn fit(app: &mut Tern) {
 	let zoom = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.sqlite_views() {
-		let width = ui.box_size(view.root)[0] / zoom;
+		let width = ui.box_size(view.root).w / zoom;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -2191,7 +2191,7 @@ fn grip_move(app: &mut Tern, id: u64, ev: &Event) {
 	let Some((x0, w0)) = view.grip else {
 		return;
 	};
-	let room = (app.ui.box_size(view.root)[0] / zoom - 240.0).max(f32::from(MIN_SHEET_WIDTH));
+	let room = (app.ui.box_size(view.root).w / zoom - 240.0).max(f32::from(MIN_SHEET_WIDTH));
 	let raw = (w0 + (x0 - ev.x) / zoom)
 		.clamp(f32::from(MIN_SHEET_WIDTH), room.min(f32::from(MAX_SHEET_WIDTH)));
 	#[expect(

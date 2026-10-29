@@ -12,73 +12,7 @@ use std::{
 use parking_lot::Mutex;
 use stencil_color::Rgba;
 
-use crate::limits::MAX_SHAPES;
-
-/// Axis-aligned rectangle in logical px.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct Rect {
-	/// Left edge.
-	pub x: f32,
-	/// Top edge.
-	pub y: f32,
-	/// Width.
-	pub w: f32,
-	/// Height.
-	pub h: f32,
-}
-
-impl Rect {
-	/// Rectangle from origin and size.
-	pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
-		Self { x, y, w, h }
-	}
-
-	/// Right edge.
-	pub fn right(&self) -> f32 {
-		self.x + self.w
-	}
-
-	/// Bottom edge.
-	pub fn bottom(&self) -> f32 {
-		self.y + self.h
-	}
-
-	/// True when the rectangle covers no area.
-	pub fn is_empty(&self) -> bool {
-		self.w <= 0.0 || self.h <= 0.0
-	}
-
-	/// Overlap of two rectangles (empty with zero size when disjoint).
-	pub fn intersect(&self, o: &Self) -> Self {
-		let x = self.x.max(o.x);
-		let y = self.y.max(o.y);
-		let r = self.right().min(o.right());
-		let b = self.bottom().min(o.bottom());
-		Self { x, y, w: (r - x).max(0.0), h: (b - y).max(0.0) }
-	}
-
-	/// Smallest rectangle containing both.
-	pub fn union(&self, o: &Self) -> Self {
-		let x = self.x.min(o.x);
-		let y = self.y.min(o.y);
-		Self { x, y, w: self.right().max(o.right()) - x, h: self.bottom().max(o.bottom()) - y }
-	}
-
-	/// Rectangle grown by `d` on every side (shrunk when negative).
-	pub fn outset(&self, d: f32) -> Self {
-		Self { x: self.x - d, y: self.y - d, w: self.w + 2.0 * d, h: self.h + 2.0 * d }
-	}
-
-	/// Rectangle moved by `(dx, dy)`.
-	pub fn translate(&self, dx: f32, dy: f32) -> Self {
-		Self { x: self.x + dx, y: self.y + dy, ..*self }
-	}
-
-	/// True when the rectangles overlap with positive area.
-	pub fn intersects(&self, o: &Self) -> bool {
-		self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
-	}
-}
+use crate::{Rect, limits::MAX_SHAPES};
 
 /// Per-corner elliptical radii `[rx, ry]`, CSS `border-radius` order.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]

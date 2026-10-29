@@ -2058,7 +2058,7 @@ impl CodeView {
 					.var("--ed-lh", Length::Px(h / self.zoom));
 				ui.flush();
 			}
-			let w = ui.box_size(self.probe)[0] / PROBE as f32;
+			let w = ui.box_size(self.probe).w / PROBE as f32;
 			if w <= 0.0 {
 				return false;
 			}
@@ -2079,7 +2079,8 @@ impl CodeView {
 		}
 		// The layout box, before transforms: a PiP morph scales the box
 		// without resizing it.
-		let size = ui.box_size(self.root);
+		let gfx::Size { w, h } = ui.box_size(self.root);
+		let size = [w, h];
 		if size != self.size {
 			let wrapping = self.map.wraps();
 			match self.pending {

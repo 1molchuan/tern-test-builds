@@ -4,7 +4,6 @@
 //! Styled by `styles/clawdi.css`; the painted layers live in
 //! [`super::paint`].
 
-use stencil_platform::{Rect, Size};
 use stencil_ui::{
 	NodeId, Tag, Ui,
 	css::{Property as P, TransformFn},
@@ -13,6 +12,7 @@ use stencil_ui::{
 use super::{Pet, paint::ease_out_back};
 use crate::{
 	assets::{ANTHROPIC_LOGO, OPENAI_LOGO},
+	geom::{Rect, Size},
 	state::{EditPop, PetPose, RenderState, SpeechKind},
 };
 
@@ -183,7 +183,7 @@ impl Chrome {
 			// Airborne progress freezes at 1 on landing.
 			let f = (q / pop.flight_time).min(1.0);
 			let pop_in = 0.7 + 0.3 * f64::from(ease_out_back((q / 0.1).min(1.0) as f32));
-			let [w, h] = ui.box_size(node.el);
+			let stencil_ui::gfx::Size { w, h } = ui.box_size(node.el);
 			let (w, h) = (f64::from(w), f64::from(h));
 			let apex = pop.rise * cat.height;
 			let full = 4.0 * apex * pop.angle.cos() / pop.angle.sin();

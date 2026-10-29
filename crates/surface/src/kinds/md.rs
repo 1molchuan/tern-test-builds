@@ -289,7 +289,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		*s.marks.borrow_mut() = marks.expect("changed marks were read");
 	}
 	let changed = pass.props && s.source != source;
-	let width = cx.ui.box_size(el)[0];
+	let width = cx.ui.box_size(el).w;
 	let wrap = (cx.st.line, cx.cols(width));
 	if s.wrap != wrap {
 		// Rewrapped: every chunk's estimate is made again.

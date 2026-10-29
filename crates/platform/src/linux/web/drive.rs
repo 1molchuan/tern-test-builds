@@ -46,8 +46,8 @@ use super::{
 	webkit::{self, Report, json_string},
 };
 use crate::{
-	ClipboardData, DialogKind, DownloadState, WebAnswer, WebCall, WebCookie, WebEdit, WebPageEvent,
-	WebScript, WebViewEvent, WebWorld,
+	ClipboardData, DialogKind, DownloadState, Rect64, WebAnswer, WebCall, WebCookie, WebEdit,
+	WebPageEvent, WebScript, WebViewEvent, WebWorld,
 	linux::shared::Shared,
 	webdrive::{
 		ARGS, FRAME, MESSAGE, allow_rules, eval_body, fnv, host_allowed, host_of, tagged, unique_path,
@@ -675,7 +675,7 @@ impl Inner {
 				self.eval(call, &function, &args, world, frame)
 			},
 			WebCall::Capture { rect, full, scale, format } => {
-				capture::capture(self, rect, full, scale, format, call)
+				capture::capture(self, rect.map(Rect64::from), full, scale, format, call)
 			},
 			WebCall::Pdf => capture::pdf(self, call),
 			WebCall::Input(steps) => play::play(self, steps, call),

@@ -296,6 +296,7 @@ mod mac;
 pub mod menu;
 mod permission;
 mod plist;
+mod points;
 #[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
 mod rotate_cursor;
 #[cfg(feature = "secrets")]
@@ -397,6 +398,7 @@ pub use plist::{PlistValue, agent_plist};
 pub use share::{ShareData, ShareMenu};
 #[cfg(feature = "sound")]
 pub use sound::Sound;
+pub use stencil_geom::{Point, Rect, Size};
 pub use stencil_input::{
 	Blob, Code, Cursor, DragData, DragKinds, DragOps, DropOp, EditCommand, Key, Modifiers,
 	PencilAction, PencilGesture, Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection,
@@ -423,36 +425,7 @@ pub use webview::{
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};
 
-/// Width and height in points (top-left origin coordinate space).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Size {
-	/// Horizontal extent in points.
-	pub width:  f64,
-	/// Vertical extent in points.
-	pub height: f64,
-}
-
-/// A position in view points, origin at the top-left corner of the view.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Point {
-	/// Distance from the left edge.
-	pub x: f64,
-	/// Distance from the top edge.
-	pub y: f64,
-}
-
-/// An axis-aligned rectangle in view points (top-left origin).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Rect {
-	/// Left edge.
-	pub x:      f64,
-	/// Top edge.
-	pub y:      f64,
-	/// Width.
-	pub width:  f64,
-	/// Height.
-	pub height: f64,
-}
+pub(crate) use points::{Point64, Rect64, Size64};
 
 /// Configuration of a window: the first one, opened by [`run`], and on
 /// macOS, Linux and Windows the ones opened through `Host::open_window`.
@@ -736,8 +709,8 @@ impl Default for WindowOptions {
 	fn default() -> Self {
 		Self {
 			title:            String::new(),
-			size:             Size { width: 1440.0, height: 900.0 },
-			min_size:         Size { width: 720.0, height: 480.0 },
+			size:             Size::new(1440.0, 900.0),
+			min_size:         Size::new(720.0, 480.0),
 			background:       stencil_color::Rgba::WHITE,
 			titlebar_height:  0.0,
 			traffic_lights_x: 0.0,

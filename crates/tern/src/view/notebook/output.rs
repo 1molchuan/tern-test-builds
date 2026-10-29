@@ -831,7 +831,7 @@ fn dark(ui: &Ui<Tern>) -> bool {
 /// The part of the viewport where `root`'s content shows (its own box when
 /// it scrolls).
 fn visible(ui: &mut Ui<Tern>, root: NodeId, scrolled: bool) -> gfx::Rect {
-	let [w, h] = ui.viewport;
+	let gfx::Size { w, h } = ui.viewport;
 	let page = gfx::Rect { x: 0.0, y: 0.0, w, h };
 	if !scrolled {
 		return page;

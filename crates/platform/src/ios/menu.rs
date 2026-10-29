@@ -21,7 +21,7 @@ use super::{
 	view::StencilView,
 };
 use crate::{
-	EditCommand, Event, Menu, Point, Rect, Role,
+	EditCommand, Event, Menu, Point64, Rect64, Role,
 	conventions::Keymap,
 	menu::{self, Command, Entry, Target},
 };
@@ -61,7 +61,7 @@ pub fn perform(command: Command) -> Option<Event> {
 }
 
 /// Shows `menu` as a sheet pointing at `at`, replacing an open one.
-pub fn popup(view: &StencilView, controller: &StencilViewController, menu: &Menu, at: Point) {
+pub fn popup(view: &StencilView, controller: &StencilViewController, menu: &Menu, at: Point64) {
 	close(view);
 	let entries = menu::resolve(menu, Target::Web(Keymap::Apple), &crate::app_identity().name);
 	present(view, controller, None, &entries, at);
@@ -85,7 +85,7 @@ fn present(
 	controller: &StencilViewController,
 	title: Option<&str>,
 	entries: &[Entry],
-	at: Point,
+	at: Point64,
 ) {
 	let title = title.map(ns);
 	let header = entries.iter().find_map(|entry| match entry {
@@ -147,7 +147,7 @@ fn present(
 				add(&sheet, &share.label, uikit::ACTION_STYLE_DEFAULT, true, move || {
 					OPEN.with_borrow_mut(|open| *open = None);
 					if let (Some(view), Some(parent)) = (target.load(), parent.load()) {
-						let anchor = Rect { x: at.x, y: at.y, width: 1.0, height: 1.0 };
+						let anchor = Rect64 { x: at.x, y: at.y, width: 1.0, height: 1.0 };
 						if let Err(e) = share::share(&view, &parent, &data, anchor) {
 							tracing::warn!(error = %e, "cannot share from the menu");
 						}
@@ -160,7 +160,7 @@ fn present(
 	}
 	let cancel = target.clone();
 	add(&sheet, "Cancel", uikit::ACTION_STYLE_CANCEL, true, move || finish(&cancel, None));
-	anchor(&sheet, view, Rect { x: at.x, y: at.y, width: 1.0, height: 1.0 });
+	anchor(&sheet, view, Rect64 { x: at.x, y: at.y, width: 1.0, height: 1.0 });
 	OPEN.with_borrow_mut(|open| *open = Some(sheet.clone()));
 	// SAFETY: presenting a fresh controller from the window's root.
 	let _: () = unsafe {
@@ -175,7 +175,7 @@ fn present(
 
 /// Points `presented`'s popover (iPad) at `rect` in `view`; no-op where it
 /// presents as a sheet.
-pub fn anchor(presented: &AnyObject, view: &StencilView, rect: Rect) {
+pub fn anchor(presented: &AnyObject, view: &StencilView, rect: Rect64) {
 	// SAFETY: `popoverPresentationController` is nil on phones; its source
 	// setters take a view and a `CGRect`.
 	unsafe {

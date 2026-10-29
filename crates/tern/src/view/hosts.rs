@@ -666,7 +666,7 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	};
 	stencil_kit::focus::contain(&mut app.ui, card);
 	let r = app.ui.rect(card);
-	let [vw, vh] = app.ui.viewport;
+	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let left = x.min(vw - r.w - EDGE).max(EDGE);
 	let top = y.min(vh - r.h - EDGE).max(EDGE);
 	// The card follows the font size: its px are at its zoom.

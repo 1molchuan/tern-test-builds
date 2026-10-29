@@ -53,8 +53,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
 	css::{Length, Property},
-	paint::client_rect,
-};
+	};
 
 use super::{
 	chips::{append_icon, keycap},
@@ -155,7 +154,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 			Some(r)
 		}
 	});
-	let height = host.map_or_default(|h| cx.ui.client_size(h)[1]);
+	let height = host.map_or_default(|h| cx.ui.client_size(h).h);
 	if height > 0.0 && (height - pf.height).abs() > 0.5 {
 		pf.height = height;
 		cx.ui.style(el).set(Property::Height, cx.st.css(height));
@@ -164,7 +163,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	if cx.ui.has_class(root, "sheet") != sheet {
 		cx.ui.toggle_class(root, "sheet", sheet);
 	}
-	let rail = !sheet && cx.st.css(cx.ui.client_size(el)[0]) < RAIL_BELOW;
+	let rail = !sheet && cx.st.css(cx.ui.client_size(el).w) < RAIL_BELOW;
 	if cx.ui.has_class(root, "rail") != rail {
 		cx.ui.toggle_class(root, "rail", rail);
 	}
@@ -198,7 +197,7 @@ fn fit_menu<A: HasUi>(cx: &mut Cx<'_, A>, pf: &mut Pf) {
 		return;
 	};
 	let Some(pop) = ui.parent(menu) else { return };
-	let (pop, lbl) = (client_rect(ui, pop), client_rect(ui, lbl));
+	let (pop, lbl) = (ui.rect_now(pop), ui.rect_now(lbl));
 	let room = cx.st.css(pop.x + pop.w - lbl.x).floor();
 	if pf
 		.menu

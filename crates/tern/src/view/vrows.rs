@@ -40,7 +40,7 @@ pub fn row<A>(ui: &mut Ui<A>) -> NodeId {
 /// `scroller`'s viewport, as last laid out.
 pub fn visible<A>(ui: &Ui<A>, rows: NodeId, scroller: NodeId) -> Range<usize> {
 	let top = ui.node(scroller).scroll[1] - ui.offset_in(rows, scroller)[1];
-	let bottom = top + ui.client_size(scroller)[1];
+	let bottom = top + ui.client_size(scroller).h;
 	match (ui.item_at(rows, top), ui.item_at(rows, (bottom - 0.5).max(top))) {
 		(Some(first), Some(last)) => first..last + 1,
 		_ => 0..0,

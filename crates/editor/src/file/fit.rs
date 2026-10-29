@@ -221,7 +221,7 @@ fn read<A: 'static>(ui: &Ui<A>, p: &Parts) -> Option<Widths> {
 	}
 	let z = ui.node(p.bar).style().computed.zoom();
 	let x = |n: NodeId| ui.offset_in(n, p.bar)[0] / z;
-	let w = |n: NodeId| if has(n) { ui.box_size(n)[0] / z } else { 0.0 };
+	let w = |n: NodeId| if has(n) { ui.box_size(n).w / z } else { 0.0 };
 	// A part runs from its left edge to the next shown part's (the gap
 	// between them goes with it).
 	let span = |part: NodeId, next: &[NodeId]| {

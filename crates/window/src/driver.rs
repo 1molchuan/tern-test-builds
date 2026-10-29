@@ -75,8 +75,8 @@ pub trait Driver {
 	/// value, `None` follows the system again (the driver remembers it).
 	fn emulate(&mut self, emulation: &Emulation);
 
-	/// The viewport: width and height in CSS px, device scale.
-	fn viewport(&self) -> [f32; 3];
+	/// The viewport: its size in CSS px and the device scale.
+	fn viewport(&self) -> (gfx::Size, f32);
 
 	/// Resizes the viewport (a window's content; headless, the session's
 	/// viewport) to `width` × `height` CSS px, at device `scale` when given

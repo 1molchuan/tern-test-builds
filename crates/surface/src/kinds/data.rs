@@ -160,11 +160,11 @@ fn kv<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let line = cx.env.cell.1.max(1.0);
 	let cw = cx.env.cell.0.max(1.0);
 	let zoom = cx.st.zoom;
-	let measured_width = cx.ui.box_size(el)[0];
+	let measured_width = cx.ui.box_size(el).w;
 	let width = if measured_width > 0.0 {
 		measured_width
 	} else {
-		cx.ui.viewport[0]
+		cx.ui.viewport.w
 	};
 	let ui = &mut *cx.ui;
 	let s = m.state::<Kv>();
@@ -815,7 +815,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let cell = cx.env.cell.0;
 	let zoom = cx.st.zoom;
 	let pad = CELL_PAD * zoom;
-	let available = cx.ui.box_size(el)[0] + pad;
+	let available = cx.ui.box_size(el).w + pad;
 	let ui = &mut *cx.ui;
 	let s = m.state::<Table>();
 	let Some(grid) = s.grid else { return };
@@ -825,7 +825,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	#[expect(clippy::cast_precision_loss, reason = "a small constant")]
 	let cw = s
 		.zeros
-		.map(|z| ui.box_size(z)[0] / PROBE as f32)
+		.map(|z| ui.box_size(z).w / PROBE as f32)
 		.filter(|w| *w > 0.0)
 		.unwrap_or(cell)
 		.max(1.0);
@@ -837,7 +837,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.iter()
 		.enumerate()
 		.map(|(i, &n)| {
-			let head = s.measures.get(i).map_or_default(|&h| ui.box_size(h)[0]);
+			let head = s.measures.get(i).map_or_default(|&h| ui.box_size(h).w);
 			(n as f32 * cw + pad).max(head).ceil()
 		})
 		.collect();

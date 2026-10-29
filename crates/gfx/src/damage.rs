@@ -16,9 +16,10 @@ use stencil_color::Rgba;
 
 use crate::{
 	renderer::ImageEntry,
+	Rect,
 	scene::{
 		BlendMode, Cmd, Dash, Filter, GlyphEffect, GlyphInstance, ImageId, Layer, Mask, Paint, Radii,
-		Rect, Scene, Shadow, ShapeSet, Stop, Tile,
+		Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 

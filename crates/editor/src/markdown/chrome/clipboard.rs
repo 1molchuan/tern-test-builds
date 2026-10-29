@@ -32,7 +32,7 @@ use stencil_markdown::edit::{
 };
 use stencil_ui::{
 	BeforeInput, DragData, DropOp, EditCommand, Event, NodeId, Tag, Ui, css::Property as P,
-	gfx::Rect, paint,
+	gfx::Rect,
 };
 
 use super::source::run;
@@ -440,7 +440,7 @@ fn target<A: 'static>(
 ) -> Option<Target> {
 	ui.flush();
 	// Beside the column a drop lands on the line there.
-	let r = paint::client_rect(ui, ed.editor.root());
+	let r = ui.rect_now(ed.editor.root());
 	let x = x.clamp(r.x + 1.0, (r.x + r.w - 1.0).max(r.x + 1.0));
 	let y = y.clamp(r.y + 1.0, (r.y + r.h - 1.0).max(r.y + 1.0));
 	let at = ed.editor.view().pos_at_coords(ui, x, y)?;
@@ -487,7 +487,7 @@ fn show<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, target: Target) {
 		return;
 	};
 	let el = line(ed, ui);
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col);
 	let z = if z > 0.0 { z } else { 1.0 };
 	ui.style(el)
@@ -524,7 +524,7 @@ fn target_rect<A: 'static>(
 		Target::Empty(pos) => {
 			let rp = doc.resolve(pos);
 			let dom = view.node_dom(rp.before(rp.depth()))?;
-			let r = paint::client_rect(ui, dom);
+			let r = ui.rect_now(dom);
 			Some((Rect::new(r.x, r.y + (r.h - THICK) / 2.0, r.w, THICK), false))
 		},
 		Target::Between(pos) => {
@@ -532,11 +532,11 @@ fn target_rect<A: 'static>(
 			let before = rp
 				.node_before()
 				.and_then(|n| view.node_dom(pos - n.node_size()))
-				.map(|d| paint::client_rect(ui, d));
+				.map(|d| ui.rect_now(d));
 			let after = rp
 				.node_after()
 				.and_then(|_| view.node_dom(pos))
-				.map(|d| paint::client_rect(ui, d));
+				.map(|d| ui.rect_now(d));
 			let (y, edge) = match (before, after) {
 				(Some(b), Some(a)) => ((b.y + b.h + a.y) / 2.0, a),
 				(Some(b), None) => (b.y + b.h, b),

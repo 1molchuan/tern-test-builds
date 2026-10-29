@@ -540,7 +540,7 @@ impl Views {
 fn host_look(look: &WebLook, out: &mut WebViewLook) {
 	let f = f64::from;
 	out.radius = look.radius.map(f);
-	out.size = Size { width: f(look.size[0]), height: f(look.size[1]) };
+	out.size = Size::new(look.size[0], look.size[1]);
 	out.transform = look.transform.map(|m| m.map(f));
 	out.zoom = f(look.zoom);
 	out.page_zoom = f(look.page_zoom);
@@ -583,6 +583,6 @@ fn offstage(doc: &Document, node: NodeId) -> Option<[f32; 4]> {
 }
 
 /// `[x, y, w, h]` in CSS px as the host's rectangle (view points).
-fn host_rect([x, y, w, h]: [f32; 4]) -> Rect {
-	Rect { x: f64::from(x), y: f64::from(y), width: f64::from(w), height: f64::from(h) }
+const fn host_rect([x, y, w, h]: [f32; 4]) -> Rect {
+	Rect::new(x, y, w, h)
 }

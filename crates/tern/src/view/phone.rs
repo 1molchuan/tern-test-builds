@@ -503,7 +503,7 @@ pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 /// Whether the window should show the shell: a phone client's, at most
 /// [`COMPACT`] px wide.
 fn wanted(app: &Tern) -> bool {
-	let width = app.ui.viewport[0];
+	let width = app.ui.viewport.w;
 	(CLIENT || app.phone.client) && width > 0.0 && width <= COMPACT
 }
 

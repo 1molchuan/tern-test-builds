@@ -24,7 +24,7 @@ use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
 use super::{webcall::js_error, webview::Target};
 use crate::{
-	ImageEncoding, Rect, WebAnswer, WebViewEvent,
+	ImageEncoding, Rect64, WebAnswer, WebViewEvent,
 	webdrive::{EXTENT, MAX_PIXELS},
 };
 
@@ -33,7 +33,7 @@ use crate::{
 /// arguments answer at once.
 pub fn capture(
 	web: &WKWebView,
-	rect: Option<Rect>,
+	rect: Option<Rect64>,
 	full: bool,
 	scale: f64,
 	format: ImageEncoding,

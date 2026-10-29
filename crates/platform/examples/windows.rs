@@ -36,17 +36,17 @@ mod mac {
 	};
 
 	/// Card size in points.
-	const CARD: Size = Size { width: 340.0, height: 640.0 };
+	const CARD: Size = Size::new(340.0, 640.0);
 	/// Popup size in points.
-	const POPUP: Size = Size { width: 680.0, height: 700.0 };
+	const POPUP: Size = Size::new(680.0, 700.0);
 	/// Gap between the card and the popup.
-	const GAP: f64 = 10.0;
+	const GAP: f32 = 10.0;
 	/// Duration of the popup's droplet in seconds.
 	const DROPLET: f64 = 0.6;
 	/// Side of the droplet's starting square in points.
-	const DROPLET_START: f64 = 48.0;
+	const DROPLET_START: f32 = 48.0;
 	/// Corner radius of the grown droplet in points.
-	const DROPLET_RADIUS: f64 = 12.0;
+	const DROPLET_RADIUS: f32 = 12.0;
 
 	/// The demo draws no text.
 	struct NoGlyphs;
@@ -80,12 +80,11 @@ mod mac {
 	/// The droplet clip `t` (0 to 1, eased out) of the way from a small square
 	/// at the center of `size` to all of it.
 	fn droplet(size: Size, t: f64) -> (Rect, f64) {
-		let t = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3);
-		let width = DROPLET_START + (size.width - DROPLET_START) * t;
-		let height = DROPLET_START + (size.height - DROPLET_START) * t;
-		let rect =
-			Rect { x: (size.width - width) / 2.0, y: (size.height - height) / 2.0, width, height };
-		(rect, DROPLET_START / 2.0 + (DROPLET_RADIUS - DROPLET_START / 2.0) * t)
+		let t = (1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)) as f32;
+		let w = DROPLET_START + (size.w - DROPLET_START) * t;
+		let h = DROPLET_START + (size.h - DROPLET_START) * t;
+		let rect = Rect::new((size.w - w) / 2.0, (size.h - h) / 2.0, w, h);
+		(rect, f64::from(DROPLET_START / 2.0 + (DROPLET_RADIUS - DROPLET_START / 2.0) * t))
 	}
 
 	/// One window's renderer and swapchain.
@@ -113,18 +112,13 @@ mod mac {
 		/// Rounded translucent panels over a transparent background; a
 		/// growing droplet only tints its clip.
 		fn scene(&self) -> Scene {
-			let (w, h) = (self.size.width as f32, self.size.height as f32);
+			let Size { w, h } = self.size;
 			let mut scene = Scene::new();
 			let tint = match self.role {
 				Role::Card { .. } => Rgba::from(Rgb8::new(40, 90, 220)).with_alpha(0.35),
 				Role::Popup(Droplet::Growing(_, rect, radius)) => {
 					scene.fill(
-						stencil_gfx::Rect::new(
-							rect.x as f32,
-							rect.y as f32,
-							rect.width as f32,
-							rect.height as f32,
-						),
+						rect,
 						Radii::all(radius as f32),
 						&Paint::Solid(Rgba::from(Rgb8::new(220, 70, 40)).with_alpha(0.2)),
 					);
@@ -154,13 +148,13 @@ mod mac {
 	/// The popup frame beside `card`: right of it with a gap, or left when
 	/// that would leave `area`; y clamped into `area`.
 	fn beside(card: Rect, area: Rect) -> Rect {
-		let mut x = card.x + card.width + GAP;
-		if x + POPUP.width > area.x + area.width {
-			x = card.x - GAP - POPUP.width;
+		let mut x = card.right() + GAP;
+		if x + POPUP.w > area.right() {
+			x = card.x - GAP - POPUP.w;
 		}
-		let bottom = (area.y + area.height - POPUP.height).max(area.y);
+		let bottom = (area.bottom() - POPUP.h).max(area.y);
 		let y = card.y.clamp(area.y, bottom);
-		Rect { x, y, width: POPUP.width, height: POPUP.height }
+		Rect::new(x, y, POPUP.w, POPUP.h)
 	}
 
 	/// Places `popup` beside the card window.
@@ -211,8 +205,8 @@ mod mac {
 			if let Some(surface) = &mut self.surface {
 				surface.configure(
 					&self.gpu,
-					(size.width * scale).round() as u32,
-					(size.height * scale).round() as u32,
+					(f64::from(size.w) * scale).round() as u32,
+					(f64::from(size.h) * scale).round() as u32,
 				);
 			}
 		}
@@ -285,9 +279,9 @@ mod mac {
 			icon:   None,
 			bundle: stencil_platform::BundleConfig::DEFAULT,
 		});
-		let mut args = std::env::args().skip(1).map(|arg| arg.parse::<f64>());
+		let mut args = std::env::args().skip(1).map(|arg| arg.parse::<f32>());
 		let position = match (args.next(), args.next()) {
-			(Some(Ok(x)), Some(Ok(y))) => Some(Point { x, y }),
+			(Some(Ok(x)), Some(Ok(y))) => Some(Point::new(x, y)),
 			_ => None,
 		};
 		let gpu = Rc::new(Gpu::new().expect("gpu"));

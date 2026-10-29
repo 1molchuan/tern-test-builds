@@ -18,7 +18,7 @@ use stencil_markdown::edit::{
 	},
 };
 use stencil_ui::{
-	Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, paint, ui,
+	Event, EventKind, Key, KeyPress, Modifiers, NodeId, Tag, Ui, gfx::Rect, ui,
 };
 
 use super::{
@@ -178,7 +178,7 @@ fn show_hovered<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, a: NodeI
 		return;
 	};
 	ui.flush();
-	let under = paint::client_rect(ui, a);
+	let under = ui.rect_now(a);
 	show(ed, ui, Shown { href, title, at: Some(at), under }, false);
 }
 

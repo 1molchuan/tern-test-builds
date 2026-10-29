@@ -664,7 +664,7 @@ fn place(app: &mut Tern) {
 		.map(|b| app.ui.rect(b.button))
 		.filter(|r| r.w > 0.0 && r.h > 0.0);
 	let r = app.ui.rect(root);
-	let [vw, vh] = app.ui.viewport;
+	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let (left, top) = match anchor {
 		Some(a) => {
 			let below = a.y + a.h + GAP;

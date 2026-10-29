@@ -133,8 +133,8 @@ use super::{
 use crate::Tray;
 use crate::{
 	App, Backdrop, Chrome, Cursor, Decorations, DragData, DragOps, EditCommand, Event, FrameTime,
-	Image, Material, Menu, Point, Pointer, PointerButton, PointerType, Rect, Role, ScrollPhase,
-	Size, WindowOptions,
+	Image, Material, Menu, Point64, Pointer, PointerButton, PointerType, Rect64, Role, ScrollPhase,
+	Size64, WindowOptions,
 	conventions::{self, Binding, Keymap, MultiClick, Press, TextInput},
 	menu::{Command, Entry, Target, find_accelerator, resolve},
 };
@@ -280,7 +280,7 @@ struct Popup {
 	/// Its resolved rows.
 	entries: Vec<Entry>,
 	/// Its top-left corner in view points.
-	at:      Point,
+	at:      Point64,
 }
 
 /// A popup menu being tracked (a modal loop is running).
@@ -318,7 +318,7 @@ pub struct Shared {
 	/// A proxy wake waits for delivery on the window's thread.
 	pub(super) wake_queued:  Arc<AtomicBool>,
 	/// Minimum client size in points.
-	min_size:                Size,
+	min_size:                Size64,
 	/// Background painted until the first frame (`None` for a translucent
 	/// window, which has no redirection surface to paint).
 	background:              Option<HBRUSH>,
@@ -329,7 +329,7 @@ pub struct Shared {
 	/// The window's material: DWM draws a backdrop behind it.
 	material:                Option<Material>,
 	/// The app's maximize control in view points ([`Host::set_maximize_rect`]).
-	maximize_button:         Cell<Option<Rect>>,
+	maximize_button:         Cell<Option<Rect64>>,
 	/// The pointer is over the maximize control, a non-client area
 	/// (`HTMAXBUTTON`), and the app was told it moved there.
 	on_maximize:             Cell<bool>,
@@ -352,7 +352,7 @@ pub struct Shared {
 	/// Client size (px) and DPI last delivered to [`App::resized`].
 	delivered:               Cell<Option<(i32, i32, u32)>>,
 	/// Client size in points.
-	pub size:                Cell<Size>,
+	pub size:                Cell<Size64>,
 	/// Device px per point.
 	pub scale:               Cell<f64>,
 	/// Requested cursor.
@@ -377,7 +377,7 @@ pub struct Shared {
 	/// A left-button press is being dispatched (window drags allowed).
 	pub pressing:            Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
-	caret:                   Cell<Option<Rect>>,
+	caret:                   Cell<Option<Rect64>>,
 	/// The IME is enabled while text input is on ([`Self::set_ime`]).
 	ime:                     Cell<bool>,
 	/// A non-empty IME composition was reported.
@@ -536,9 +536,9 @@ pub fn open(options: &WindowOptions, app: Box<dyn App>) -> Rc<Shared> {
 		frame::show_layered(hwnd);
 	}
 	shared.init_frame();
-	shared.place(options.size);
-	if let Some(at) = options.position {
-		system::set_window_frame(hwnd, Rect { x: at.x, y: at.y, ..system::window_frame(hwnd) });
+	shared.place(options.size.into());
+	if let Some(at) = options.position.map(Point64::from) {
+		system::set_window_frame(hwnd, Rect64 { x: at.x, y: at.y, ..system::window_frame(hwnd) });
 	}
 	shared.attach(app);
 	if options.visible {
@@ -731,7 +731,7 @@ impl Shared {
 		Self {
 			hwnd: Cell::new(ptr::null_mut()),
 			wake_queued: Arc::new(AtomicBool::new(false)),
-			min_size: options.min_size,
+			min_size: options.min_size.into(),
 			background,
 			chrome: Cell::new(options.chrome),
 			// A bare window shows only the app's pixels.
@@ -747,7 +747,7 @@ impl Shared {
 			framed: Cell::new(false),
 			timer_deadline: Cell::new(None),
 			delivered: Cell::new(None),
-			size: Cell::new(options.size),
+			size: Cell::new(options.size.into()),
 			scale: Cell::new(1.0),
 			cursor: Cell::new(Cursor::Default),
 			tracking: Cell::new(false),
@@ -918,7 +918,7 @@ impl Shared {
 
 	/// Where the app draws its maximize control (view points), which the
 	/// custom frame reports as the maximize button.
-	pub fn set_maximize_rect(&self, rect: Option<Rect>) {
+	pub fn set_maximize_rect(&self, rect: Option<Rect64>) {
 		self.maximize_button.set(rect);
 	}
 
@@ -983,7 +983,7 @@ impl Shared {
 			unsafe { TrackMouseEvent(&mut track) };
 		}
 		self.dispatch(Event::PointerMove {
-			pos:     self.point(input::lparam_point(self.client_lparam(lparam))),
+			pos:     self.point(input::lparam_point(self.client_lparam(lparam))).into(),
 			pressed: false,
 			pointer: Pointer::MOUSE,
 			mods:    input::held().modifiers(Keymap::Pc),
@@ -1246,7 +1246,7 @@ impl Shared {
 
 	/// Centers the window on its monitor's work area with a client area of
 	/// `size` points at the window's DPI.
-	fn place(&self, size: Size) {
+	fn place(&self, size: Size64) {
 		let (width, height) = self.frame_size(size);
 		let work = monitor_rect(self.hwnd(), true);
 		let width = width.min(work.right - work.left);
@@ -1270,7 +1270,7 @@ impl Shared {
 	/// Outer window size (px) whose client area is `size` points at the
 	/// window's DPI, styles and menu bar (one row); the custom frame has no
 	/// caption or top border.
-	fn frame_size(&self, size: Size) -> (i32, i32) {
+	fn frame_size(&self, size: Size64) -> (i32, i32) {
 		let hwnd = self.hwnd();
 		// SAFETY: plain queries of this window.
 		let (dpi, style, ex_style, menu) = unsafe {
@@ -1423,7 +1423,7 @@ impl Shared {
 		self.scale.set(scale);
 		self
 			.size
-			.set(Size { width: f64::from(width) / scale, height: f64::from(height) / scale });
+			.set(Size64 { width: f64::from(width) / scale, height: f64::from(height) / scale });
 		(width, height, dpi)
 	}
 
@@ -1442,7 +1442,7 @@ impl Shared {
 		let requested = self.frame_requested.replace(false);
 		let now = clock::now();
 		let ran = self.with_client(|app, host| {
-			app.resized(host, size, scale);
+			app.resized(host, size.into(), scale);
 			app.frame(host, FrameTime { now, target: now });
 		});
 		if ran.is_none() {
@@ -1667,7 +1667,7 @@ impl Shared {
 	/// Prepares a drag of `data` out of the window (see
 	/// [`Host::start_drag`]) while a pointer press or pressed move is being
 	/// handled; runs it after the callback.
-	pub fn start_drag(&self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+	pub fn start_drag(&self, data: &DragData, image: Option<(&Image, Point64)>, allowed: DragOps) {
 		let buttons = self.buttons.get();
 		if !self.drag.sourcing() || buttons == 0 {
 			return;
@@ -1710,7 +1710,7 @@ impl Shared {
 			(16, PointerButton::Forward),
 		] {
 			if buttons & bit != 0 {
-				self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
+				self.dispatch(Event::PointerUp { pos: pos.into(), button, pointer: Pointer::MOUSE, mods });
 			}
 		}
 		self.dispatch(Event::DragEnded(op));
@@ -1942,9 +1942,9 @@ impl Shared {
 	}
 
 	/// Converts a client-area `lParam` point (px) to view points.
-	fn point(&self, (x, y): (i32, i32)) -> Point {
+	fn point(&self, (x, y): (i32, i32)) -> Point64 {
 		let scale = self.scale.get();
-		Point { x: f64::from(x) / scale, y: f64::from(y) / scale }
+		Point64 { x: f64::from(x) / scale, y: f64::from(y) / scale }
 	}
 
 	/// Hover or drag movement; arms the leave notification.
@@ -1965,7 +1965,7 @@ impl Shared {
 		}
 		let buttons = (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON) as WPARAM;
 		self.dispatch(Event::PointerMove {
-			pos:     self.point(input::lparam_point(lparam)),
+			pos:     self.point(input::lparam_point(lparam)).into(),
 			pressed: wparam & buttons != 0,
 			pointer: Pointer::MOUSE,
 			mods:    input::held().modifiers(Keymap::Pc),
@@ -1996,7 +1996,7 @@ impl Shared {
 			self.last_press.set(Some(press));
 			self.pressing.set(button == PointerButton::Primary);
 			self.dispatch(Event::PointerDown {
-				pos,
+				pos: pos.into(),
 				button,
 				clicks: press.clicks,
 				pointer: Pointer::MOUSE,
@@ -2010,7 +2010,7 @@ impl Shared {
 				// SAFETY: releases this thread's capture.
 				unsafe { ReleaseCapture() };
 			}
-			self.dispatch(Event::PointerUp { pos, button, pointer: Pointer::MOUSE, mods });
+			self.dispatch(Event::PointerUp { pos: pos.into(), button, pointer: Pointer::MOUSE, mods });
 		}
 	}
 
@@ -2054,7 +2054,7 @@ impl Shared {
 					1
 				};
 				self.dispatch(Event::PointerDown {
-					pos,
+					pos: pos.into(),
 					button: PointerButton::Primary,
 					clicks,
 					pointer,
@@ -2063,10 +2063,15 @@ impl Shared {
 			},
 			WM_POINTERUP if down => {
 				self.contacts.borrow_mut().retain(|&held| held != id);
-				self.dispatch(Event::PointerUp { pos, button: PointerButton::Primary, pointer, mods });
+				self.dispatch(Event::PointerUp {
+					pos: pos.into(),
+					button: PointerButton::Primary,
+					pointer,
+					mods,
+				});
 			},
 			WM_POINTERUPDATE if down || hovering => {
-				self.dispatch(Event::PointerMove { pos, pressed: down, pointer, mods });
+				self.dispatch(Event::PointerMove { pos: pos.into(), pressed: down, pointer, mods });
 			},
 			_ => {},
 		}
@@ -2117,7 +2122,7 @@ impl Shared {
 		let mut client = POINT { x, y };
 		// SAFETY: converts a screen point for this window.
 		unsafe { ScreenToClient(self.hwnd(), &mut client) };
-		let pos = self.point((client.x, client.y));
+		let pos: crate::Point = self.point((client.x, client.y)).into();
 		let notches = input::wheel_notches(wparam);
 		let size = self.size.get();
 		let (mut dx, mut dy) = if horizontal {
@@ -2217,7 +2222,7 @@ impl Shared {
 
 	/// Enables (`Some`, with the caret rect in view points) or disables text
 	/// input and the IME (unless [`Self::set_ime`] turned it off).
-	pub fn set_text_input(&self, caret: Option<Rect>) {
+	pub fn set_text_input(&self, caret: Option<Rect64>) {
 		let previous = self.caret.replace(caret);
 		let hwnd = self.hwnd();
 		match (previous, caret) {
@@ -2369,7 +2374,7 @@ impl Shared {
 	/// window first; ignored in full screen). A menu bar wrapped onto more
 	/// rows than `AdjustWindowRectExForDpi` assumes is corrected for
 	/// afterwards.
-	pub fn set_content_size(&self, size: Size) {
+	pub fn set_content_size(&self, size: Size64) {
 		if self.is_fullscreen() {
 			return;
 		}
@@ -2561,7 +2566,7 @@ impl Shared {
 
 	/// Queues `menu` as the context menu shown at `at` (view points) after
 	/// the current callback; an open popup (or tray) menu is closed first.
-	pub fn popup_menu(&self, menu: &Menu, at: Point) {
+	pub fn popup_menu(&self, menu: &Menu, at: Point64) {
 		let entries = resolve(menu, Target::Windows, &self.title);
 		let replaced = self.popup.replace(Some(Popup { entries, at })).is_some();
 		if self.open_menu.get().is_some() {

@@ -105,7 +105,7 @@ fn model_fences_draw_as_they_stream_and_show_an_empty_finish_as_code() {
 	let size = app.ui.box_size(stage(&app.ui, handle.root));
 	let figure = app.ui.box_size(with_class(&app.ui, handle.root, "m3d")[0]);
 	assert!(
-		size[0] == figure[0] && size[1] == 320.0,
+		size.w == figure.w && size.h == 320.0,
 		"the figure's width, a fixed height: {size:?} in {figure:?}"
 	);
 	assert_eq!(head(&app.ui, handle.root), "obj", "nothing has arrived");
@@ -215,7 +215,7 @@ fn a_model_fence_shown_as_code_keeps_its_lines_deep_in_a_window() {
 	for top in [0.0, 3000.0, 6000.0] {
 		app.ui.set_scroll(scroller, 0.0, top);
 		app.ui.update(0.0);
-		let height = app.ui.box_size(handle.root)[1];
+		let height = app.ui.box_size(handle.root).h;
 		assert!(height > 600.0 * 20.0, "as tall as its lines at {top}: {height}");
 	}
 	assert!(with_class(&app.ui, handle.root, "m3d").is_empty());

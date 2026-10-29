@@ -867,8 +867,8 @@ fn place(app: &mut Tern, fresh: bool) {
 	// box: the rect is mid open animation, scaled down).
 	ui.set_style(root, InlineStyle::new().with(P::MinWidth, was_w / z));
 	ui.flush();
-	let [w, h] = ui.box_size(root);
-	let [vw, vh] = ui.viewport;
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
+	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let (style, up) = if let Some(r) = anchor {
 		let left = r.x.min(vw - w - EDGE).max(EDGE);
 		let top = r.y + r.h + gap;

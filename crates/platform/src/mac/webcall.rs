@@ -493,7 +493,7 @@ impl Driver {
 				None
 			},
 			WebCall::Capture { rect, full, scale, format } => {
-				webcapture::capture(&web, rect, full, scale, format, target(), call)
+				webcapture::capture(&web, rect.map(Into::into), full, scale, format, target(), call)
 			},
 			WebCall::Pdf => {
 				webcapture::pdf(&web, target(), call);

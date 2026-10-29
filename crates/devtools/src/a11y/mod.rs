@@ -21,7 +21,6 @@ use stencil_ui::{
 		self,
 		accesskit::{self, Action, Node, Role, Toggled},
 	},
-	paint,
 };
 
 use crate::{
@@ -276,7 +275,7 @@ fn build(
 				name: name(n),
 			})
 			.collect();
-		let rect = paint::client_rect(doc, sel);
+		let rect = doc.rect_now(sel);
 		let bounds = Some([rect.x, rect.y, rect.w, rect.h]);
 		match nodes.get(&a11y::node_id(sel)) {
 			Some(n) => Detail {

@@ -11,7 +11,7 @@ use super::{
 	dispatch::{dispatch, flush_pending},
 	edit, field, focus, set_chain,
 };
-use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y, paint};
+use crate::{Document, NodeId, ScrollBehavior, ScrollBlock, Tag, a11y};
 
 /// Distance of an item scroll (`ScrollUnit::Item`), CSS px: an arrow key's
 /// line.
@@ -92,7 +92,7 @@ pub fn perform<A: 'static>(app: &mut A, ui_of: UiOf<A>, request: &ActionRequest)
 			_ => false,
 		},
 		Action::ShowContextMenu => {
-			let rect = paint::client_rect(doc, target);
+			let rect = doc.rect_now(target);
 			let center = [rect.x + rect.w * 0.5, rect.y + rect.h * 0.5];
 			context_menu(app, ui_of, target, center, Pointer::MOUSE)
 		},
@@ -176,7 +176,7 @@ fn edit_select<A: 'static>(
 
 /// A pointer event of `kind` with `button` at the center of `target`.
 fn pointer_event(doc: &Document, kind: EventKind, target: NodeId, button: PointerButton) -> Event {
-	let rect = paint::client_rect(doc, target);
+	let rect = doc.rect_now(target);
 	let mut event = Event::new(kind, target);
 	event.x = rect.x + rect.w * 0.5;
 	event.y = rect.y + rect.h * 0.5;
@@ -312,7 +312,8 @@ fn scroll_by(
 		ITEM_SCROLL
 	} else {
 		// Chromium's page step: most of the view, keeping some overlap.
-		let size = doc.client_size(target)[axis];
+		let size = doc.client_size(target);
+		let size = if axis == 0 { size.w } else { size.h };
 		(size * 0.875).max(size - ITEM_SCROLL).max(ITEM_SCROLL)
 	};
 	let mut to = doc.node(target).scroll;

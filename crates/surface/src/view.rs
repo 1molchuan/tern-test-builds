@@ -101,8 +101,7 @@ use stencil_ui::{
 	css::{Keyword, Length, Property, TimingFunction},
 	gfx,
 	input::Preedit,
-	paint::client_rect,
-};
+	};
 
 use crate::{
 	clock::{Rate, Timer},
@@ -1384,7 +1383,7 @@ impl<'a, A: HasUi> Cx<'a, A> {
 		let width = if width > 0.0 {
 			width
 		} else {
-			self.ui.viewport[0]
+			self.ui.viewport.w
 		};
 		if width > 0.0 && self.env.cell.0 > 0.0 {
 			((width / self.env.cell.0) as usize).max(ESTIMATE_COLS)
@@ -2009,7 +2008,7 @@ impl View {
 	pub fn height<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
 		let main = self.st.borrow().regions[0];
 		ui.flush();
-		ui.box_size(main)[1]
+		ui.box_size(main).h
 	}
 
 	/// Everything queued since the last call, oldest first.
@@ -2770,7 +2769,7 @@ fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 	if cx.st.folded {
 		for row in std::mem::take(&mut cx.st.fold_due) {
 			if cx.ui.contains(row) {
-				let h = cx.ui.box_size(row)[1];
+				let h = cx.ui.box_size(row).h;
 				if h > 0.0 {
 					cx.st.fold_h.insert(row, h);
 				}
@@ -2784,7 +2783,7 @@ fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 		return;
 	}
 	for row in composer_rows(cx) {
-		let h = cx.ui.box_size(row)[1];
+		let h = cx.ui.box_size(row).h;
 		if h > 0.0 {
 			cx.st.fold_h.insert(row, h);
 		}
@@ -2793,7 +2792,7 @@ fn measure_fold<A: HasUi>(cx: &mut Cx<'_, A>) {
 
 /// Moves a row from its last laid-out height to its new cap without a flush.
 fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
-	let from = cx.st.css(cx.ui.box_size(row)[1]);
+	let from = cx.st.css(cx.ui.box_size(row).h);
 	let to = cx.st.css(height);
 	if let Some(anim) = cx.st.fold_anims.remove(&row) {
 		cx.ui.anim_cancel(anim);
@@ -3929,7 +3928,7 @@ fn revive<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 /// running flip included, which this one takes over).
 fn arm_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, ms: Option<f64>) {
 	let main = st.regions[0];
-	let from = client_rect(ui, main).y;
+	let from = ui.rect_now(main).y;
 	if let Some(anim) = st.flip_anim.take() {
 		ui.anim_cancel(anim);
 	}
@@ -3947,7 +3946,7 @@ fn settle_flip<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
 		return false;
 	};
 	let main = st.regions[0];
-	let by = flip.from - client_rect(ui, main).y;
+	let by = flip.from - ui.rect_now(main).y;
 	if by.abs() < 0.5 {
 		flip.tries = flip.tries.saturating_sub(1);
 		st.flip = (flip.tries > 0).then_some(flip);
@@ -4428,7 +4427,7 @@ fn scroll<A: HasUi>(cx: &mut Cx<'_, A>) {
 	};
 	let [left, top] = cx.ui.node(scroller).scroll;
 	let line = cx.st.css(cx.env.cell.1).max(1.0);
-	let page = (cx.ui.client_size(scroller)[1] - line).max(line);
+	let page = (cx.ui.client_size(scroller).h - line).max(line);
 	#[expect(clippy::cast_precision_loss, reason = "a handful of key presses")]
 	let steps = steps as f32;
 	let to = match by {
@@ -4501,7 +4500,7 @@ fn spacing<A: 'static>(ui: &Ui<A>, main: NodeId) -> (f32, f32) {
 /// Runs pending fits; true only when they changed the rendered document.
 fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	cx.ui.flush();
-	let widths = cx.st.regions.map(|el| cx.ui.box_size(el)[0]);
+	let widths = cx.st.regions.map(|el| cx.ui.box_size(el).w);
 	let resized = widths != cx.st.widths;
 	cx.st.widths = widths;
 	let mut due = std::mem::take(&mut cx.st.refit);
@@ -4516,7 +4515,8 @@ fn fit_pass<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		// even when another trigger runs the fit.
 		let boxed = when.box_size
 			&& m.as_mut().is_some_and(|m| {
-				let size = ui.box_size(m.el);
+				let gfx::Size { w, h } = ui.box_size(m.el);
+				let size = [w, h];
 				std::mem::replace(&mut m.size, size) != size
 			});
 		let scrolled = when.scroll

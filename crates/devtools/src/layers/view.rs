@@ -11,7 +11,7 @@ use stencil_icons::Icon;
 use stencil_ui::{
 	Event, EventKind, Key, NodeId, PaintCx, Painter, ScrollBlock, Tag, Ui, VarColor,
 	color::Rgba,
-	gfx::{Paint, Radii, Rect},
+	gfx::{Paint, Radii, Rect, Size},
 	ui,
 };
 
@@ -26,7 +26,7 @@ use crate::{
 #[derive(Default)]
 struct Map {
 	/// The viewport in CSS px.
-	viewport: [f32; 2],
+	viewport: Size,
 	/// Every layer's viewport rect.
 	rects:    Vec<[f32; 4]>,
 	/// The selected layer.
@@ -326,7 +326,7 @@ fn map_painter(data: Rc<RefCell<Map>>) -> Painter {
 			color.sync(cx.style, var);
 		}
 		let r = cx.content;
-		let [vw, vh] = map.viewport;
+		let Size { w: vw, h: vh } = map.viewport;
 		if vw <= 0.0 || vh <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
 			return;
 		}

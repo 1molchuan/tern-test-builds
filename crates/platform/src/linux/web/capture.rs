@@ -22,7 +22,7 @@ use stencil_color::Rgba8;
 
 use super::drive::{Inner, SETTLE};
 use crate::{
-	ImageEncoding, Rect, WebAnswer, WebViewSnapshot, WebWorld,
+	ImageEncoding, Rect64, WebAnswer, WebViewSnapshot, WebWorld,
 	webdrive::{EXTENT, MAX_PIXELS},
 };
 
@@ -51,7 +51,7 @@ struct Still {
 /// answer at once.
 pub fn capture(
 	inner: &Rc<Inner>,
-	rect: Option<Rect>,
+	rect: Option<Rect64>,
 	full: bool,
 	scale: f64,
 	format: ImageEncoding,
@@ -77,7 +77,7 @@ pub fn capture(
 		};
 		let area = match rect.filter(|_| !full) {
 			Some(rect) => rect,
-			None => Rect {
+			None => Rect64 {
 				x:      0.0,
 				y:      0.0,
 				width:  f64::from(still.image.width) / still.scale,
@@ -320,7 +320,7 @@ fn grab(
 
 /// The CSS px `area` of `still` at `width` × `height` px: box-filtered
 /// down, bilinear up, transparent past the still; premultiplied RGBA.
-fn resample(still: &Still, area: Rect, width: u32, height: u32) -> Vec<[f32; 4]> {
+fn resample(still: &Still, area: Rect64, width: u32, height: u32) -> Vec<[f32; 4]> {
 	let image = &still.image;
 	let (sw, sh) = (image.width as usize, image.height as usize);
 	let (ow, oh) = (width as usize, height as usize);
@@ -534,7 +534,7 @@ mod tests {
 	#[test]
 	fn resampling_keeps_flat_color_and_halves_by_area() {
 		let flat = still(8, 6, 2.0, [200, 100, 50, 255]);
-		let area = Rect { x: 0.0, y: 0.0, width: 4.0, height: 3.0 };
+		let area = Rect64 { x: 0.0, y: 0.0, width: 4.0, height: 3.0 };
 		for (w, h) in [(2, 1), (4, 3), (13, 9)] {
 			let out = resample(&flat, area, w, h);
 			assert!(out.iter().all(|p| {
@@ -546,14 +546,14 @@ mod tests {
 		// Left half white, right half black: halved, the boundary pixel mixes.
 		let mut split = still(4, 1, 1.0, [0, 0, 0, 255]);
 		split.image.rgba[..8].copy_from_slice(&[255, 255, 255, 255, 255, 255, 255, 255]);
-		let out = resample(&split, Rect { x: 0.0, y: 0.0, width: 4.0, height: 1.0 }, 2, 1);
+		let out = resample(&split, Rect64 { x: 0.0, y: 0.0, width: 4.0, height: 1.0 }, 2, 1);
 		assert!((out[0][0] - 255.0).abs() < 0.5 && out[1][0].abs() < 0.5);
 	}
 
 	#[test]
 	fn areas_past_the_still_are_transparent() {
 		let flat = still(4, 4, 1.0, [10, 20, 30, 255]);
-		let out = resample(&flat, Rect { x: 8.0, y: 0.0, width: 2.0, height: 2.0 }, 2, 2);
+		let out = resample(&flat, Rect64 { x: 8.0, y: 0.0, width: 2.0, height: 2.0 }, 2, 2);
 		assert!(out.iter().all(|p| p[3] == 0.0));
 	}
 

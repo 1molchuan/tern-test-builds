@@ -26,8 +26,8 @@ use crate::ShareData;
 use crate::Tray;
 use crate::{
 	Accelerator, Backdrop, ClipboardData, Contents, Cursor, DialogId, DialogResult, Display, DropOp,
-	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, SaveDialog,
-	Size, TextFieldFrame, TextInput,
+	Event, HostError, KeepAwake, Menu, MessageBox, OpenDialog, Point, Progress, Rect, Rect64,
+	SaveDialog, Size, TextFieldFrame, TextInput,
 	menu::{self, Target},
 };
 #[cfg(feature = "webview")]
@@ -78,7 +78,7 @@ impl Host {
 	/// Visible content size in points, inside the system bars and above
 	/// the software keyboard; the native surface can be larger.
 	pub fn size(&self) -> Size {
-		self.state.size.get()
+		self.state.size.get().into()
 	}
 
 	/// The full native swapchain extent in device pixels.
@@ -589,13 +589,13 @@ impl Host {
 	/// and its scale.
 	pub fn displays(&self) -> Vec<Display> {
 		let size = self.state.size.get();
-		let frame = Rect { x: 0.0, y: 0.0, width: size.width, height: size.height };
+		let frame = Rect::from(Rect64 { x: 0.0, y: 0.0, width: size.width, height: size.height });
 		vec![Display { frame, work_area: frame, scale: self.state.scale.get(), primary: true }]
 	}
 
 	/// Where the mouse is while over the window; `None` for touches.
 	pub fn cursor_position(&self) -> Option<Point> {
-		self.state.mouse.get()
+		self.state.mouse.get().map(Point::from)
 	}
 
 	/// Keeps the screen on while `Some` (`FLAG_KEEP_SCREEN_ON`); `None` lets

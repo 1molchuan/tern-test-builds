@@ -89,7 +89,7 @@ impl Host {
 	/// Current view size in points: the window without the safe-area
 	/// insets (status bar, notch, home indicator) and the software keyboard.
 	pub fn size(&self) -> Size {
-		self.view.size()
+		self.view.size().into()
 	}
 
 	/// Device pixels per point (the display's scale).
@@ -345,7 +345,7 @@ impl Host {
 	/// as [`Event::Command`](crate::Event::Command)), then
 	/// [`Event::MenuClosed`](crate::Event::MenuClosed).
 	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		menu::popup(&self.view, &self.controller, menu, at);
+		menu::popup(&self.view, &self.controller, menu, at.into());
 	}
 
 	/// Dismisses the open menu sheet;
@@ -448,7 +448,7 @@ impl Host {
 	/// [`HostError::Failed`] for empty `data`.
 	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, anchor: Rect) -> Result<(), HostError> {
-		share::share(&self.view, &self.controller, data, anchor)
+		share::share(&self.view, &self.controller, data, anchor.into())
 	}
 
 	/// A warning haptic: phones have no system beep.
@@ -579,7 +579,7 @@ impl Host {
 		rect: Rect,
 		_store: crate::WebStore<'_>,
 	) -> WebViewId {
-		self.webviews.create(&self.view, url, rect)
+		self.webviews.create(&self.view, url, rect.into())
 	}
 
 	/// No-op: iOS keeps every page in the app's default website data store
@@ -638,7 +638,7 @@ impl Host {
 	/// wheel apart from touches: `look.wheel` follows them.
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self.webviews.update(id, rect, look);
+		self.webviews.update(id, rect.into(), look);
 	}
 
 	/// Stacks the web views in `order`, back to front

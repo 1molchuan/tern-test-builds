@@ -14,7 +14,7 @@ pub mod view;
 use std::path::PathBuf;
 
 use record::{Change, Recording};
-use stencil_ui::{EventKind, InputEvent, NodeId, paint};
+use stencil_ui::{EventKind, InputEvent, NodeId, gfx::Size, paint};
 use stencil_window::Driver;
 
 use crate::{agent::Cx, elements::selector, overlay::Overlay};
@@ -173,8 +173,8 @@ pub struct State {
 	replay:    Option<Replay>,
 	/// The replay's pace.
 	speed:     Speed,
-	/// The viewport last recorded (`[width, height]`).
-	viewport:  [f32; 2],
+	/// The viewport size last recorded.
+	viewport:  Size,
 	/// The model is stale and republishes now.
 	dirty:     bool,
 	/// The last step absorbed input since the last publish (republished at
@@ -232,11 +232,11 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 	match request {
 		Request::Record(on) => {
 			if on {
-				let [width, height, _] = cx.target.viewport();
-				state.viewport = [width, height];
+				let (size, _) = cx.target.viewport();
+				state.viewport = size;
 				state
 					.rec
-					.start(format!("size {} {}", record::num(width), record::num(height)));
+					.start(format!("size {} {}", record::num(size.w), record::num(size.h)));
 				state.status.clear();
 				state.replay = None;
 				state.saved = None;
@@ -301,11 +301,11 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, requ
 /// next step when it is due.
 pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	if state.recording {
-		let [width, height, _] = cx.target.viewport();
-		if state.viewport != [width, height] {
-			state.viewport = [width, height];
+		let (size, _) = cx.target.viewport();
+		if state.viewport != size {
+			state.viewport = size;
 			let at = state.clock.read(cx);
-			state.rec.size(at, width, height);
+			state.rec.size(at, size.w, size.h);
 		}
 	}
 	replay(state, cx);

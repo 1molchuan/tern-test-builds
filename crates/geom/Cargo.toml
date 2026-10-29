@@ -1,0 +1,10 @@
+[package]
+name = "stencil-geom"
+description = "Logical-pixel geometry shared by Stencil's host, renderer and document: points, sizes and axis-aligned rectangles in f32 CSS px."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true

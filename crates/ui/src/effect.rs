@@ -181,7 +181,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 		return;
 	};
 	let px = |v: f32| (v * doc.scale).round() as u32;
-	let [w, h] = doc.viewport;
+	let gfx::Size { w, h } = doc.viewport;
 	let clear = paint::canvas_color(doc);
 	let mut glyphs = crate::frame::GlyphSource { fonts: &mut doc.fonts };
 	let image = renderer.render_to_texture(
@@ -206,7 +206,7 @@ pub(crate) fn end_scene(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::
 
 /// The knockout and the captured frame over the whole `viewport` at
 /// progress `t`.
-fn compose(scene: &mut gfx::Scene, playing: &Playing, t: f32, [w, h]: [f32; 2]) {
+fn compose(scene: &mut gfx::Scene, playing: &Playing, t: f32, gfx::Size { w, h }: gfx::Size) {
 	let bounds = gfx::Rect::new(0.0, 0.0, w, h);
 	let (filters, opacity) = match playing.effect {
 		Effect::Filter(filter) => {

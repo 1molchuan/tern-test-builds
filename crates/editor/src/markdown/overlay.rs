@@ -35,7 +35,7 @@ use stencil_ui::{
 	NodeKind, PaintCx, Painter, Tag, TextPos, Ui, VarColor,
 	color::Rgba,
 	css::{Length, Property as P},
-	gfx, paint,
+	gfx,
 };
 
 use super::MarkdownEditor;
@@ -222,7 +222,7 @@ pub fn update<A: 'static>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) {
 	// is pending, so a column read first could predate a resize that moved
 	// it.
 	ui.flush();
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let to_col = |r: gfx::Rect| gfx::Rect::new(r.x - col.x, r.y - col.y, r.w, r.h);
 	let editable = ed.editor.editable();
 	let mut sel = std::mem::take(&mut ed.overlay.borrow_mut().sel);
@@ -322,7 +322,7 @@ fn sync_preedit<A: 'static>(
 		.set(P::LineHeight, Length::Px(at.h / z))
 		.set(P::FontSize, size / z);
 	ui.flush();
-	let r = paint::client_rect(ui, el);
+	let r = ui.rect_now(el);
 	Some(gfx::Rect::new(r.x + r.w, at.y, 0.0, at.h))
 }
 
@@ -443,7 +443,7 @@ fn block_rect<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>, pos: usize) -> Option
 		rp.pos()
 	};
 	let dom = ed.editor.view().node_dom(before)?;
-	let r = paint::client_rect(ui, dom);
+	let r = ui.rect_now(dom);
 	(r.h > 0.0).then_some(r)
 }
 
@@ -458,9 +458,9 @@ pub fn update_marks<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &sten
 	let hunks = ed.git.hunks();
 	if !hunks.is_empty() && !text.is_empty() {
 		ui.flush();
-		let col = paint::client_rect(ui, ed.col);
-		let column = paint::client_rect(ui, ed.editor.root());
-		let view = paint::client_rect(ui, ed.root);
+		let col = ui.rect_now(ed.col);
+		let column = ui.rect_now(ed.editor.root());
+		let view = ui.rect_now(ed.root);
 		let x = column.x - col.x - MARK_GAP * ui.current_zoom(ed.col);
 		let last = text.len_lines() - 1;
 		let line_at = |ui: &mut Ui<A>, y: f32| {

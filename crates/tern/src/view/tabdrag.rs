@@ -306,12 +306,16 @@ fn place(app: &mut Tern) {
 		let axis = usize::from(p.vertical);
 		p.slots = nodes
 			.iter()
-			.map(|&(id, node)| Slot {
-				id,
-				node,
-				start: app.ui.offset_in(node, host)[axis] / p.zoom,
-				size: app.ui.box_size(node)[axis] / p.zoom,
-				shift: 0.0,
+			.map(|&(id, node)| {
+				let size = app.ui.box_size(node);
+				let len = if p.vertical { size.h } else { size.w };
+				Slot {
+					id,
+					node,
+					start: app.ui.offset_in(node, host)[axis] / p.zoom,
+					size: len / p.zoom,
+					shift: 0.0,
+				}
 			})
 			.collect();
 		let Some(from) = p.slots.iter().position(|s| s.id == p.id) else {

@@ -188,8 +188,8 @@ impl App for Smoke {
 	fn resized(&mut self, host: &mut Host, size: Size, scale: f64) {
 		eprintln!(
 			"resized: {}x{} @{scale} live {} fullscreen {} inset {}",
-			size.width,
-			size.height,
+			size.w,
+			size.h,
 			host.live_resizing(),
 			host.is_fullscreen(),
 			host.traffic_lights_inset()
@@ -233,8 +233,8 @@ fn main() {
 	});
 	let options = WindowOptions {
 		title: String::from("Stencil"),
-		size: Size { width: 1440.0, height: 900.0 },
-		min_size: Size { width: 900.0, height: 600.0 },
+		size: Size::new(1440.0, 900.0),
+		min_size: Size::new(900.0, 600.0),
 		background: Rgba::from_u32(0x00ef_efec),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,

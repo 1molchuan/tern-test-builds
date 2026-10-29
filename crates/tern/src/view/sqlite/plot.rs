@@ -791,7 +791,7 @@ const fn type_code(ty: ColumnType) -> &'static str {
 /// these px and the `<svg>`'s `viewBox` maps them onto the box, so its
 /// ticks, titles and marks scale with the sheet.
 fn chart_size(ui: &mut Ui<Tern>, chart: NodeId) -> [f32; 2] {
-	let [w, h] = ui.box_size(chart);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(chart);
 	let z = ui.current_zoom(chart);
 	[w / z, h / z]
 }
@@ -1866,7 +1866,7 @@ fn capture(app: &mut Tern, id: u64, then: impl FnOnce(&mut Tern, stencil_image::
 		move |capture| framing.compose(capture),
 		move |app: &mut Tern, image| {
 			let r = app.ui.rect(chart);
-			let vw = app.ui.viewport[0].max(1.0);
+			let vw = app.ui.viewport.w.max(1.0);
 			let scale = image.width as f32 / vw;
 			let x0 = ((r.x * scale).round().max(0.0) as u32).min(image.width);
 			let y0 = ((r.y * scale).round().max(0.0) as u32).min(image.height);

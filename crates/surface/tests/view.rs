@@ -14,8 +14,8 @@ use stencil_ui::{
 	EditCommand, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
 	TextPos, Ui,
 	css::{self, FontFamily, GenericFamily, Keyword, Property},
-	paint::client_rect,
-};
+	gfx,
+	};
 
 struct App {
 	ui: Ui<Self>,
@@ -817,16 +817,16 @@ fn image_previews_scale_both_axes_under_height_and_width_limits() {
 		pane.app.ui.flush();
 		let image = pane.el("image").expect("drawn image");
 		let frame = pane.app.ui.children(image)[0];
-		assert_eq!(pane.app.ui.box_size(frame), [17.0, 34.0]);
+		assert_eq!(pane.app.ui.box_size(frame), gfx::Size::new(17.0, 34.0));
 
 		pane.frame(json!([["set", "image", {"max": {"h": "2lines", "w": "1ch"}}]]));
 		pane.sync();
-		let [w, h] = pane.app.ui.box_size(frame);
+		let gfx::Size { w, h } = pane.app.ui.box_size(frame);
 		assert!((w - 7.2).abs() < 0.02 && (h - 14.4).abs() < 0.02, "{w} × {h}");
 
 		pane.frame(json!([["set", "image", {"max": {"h": "4lines"}}]]));
 		pane.sync();
-		assert_eq!(pane.app.ui.box_size(frame), [34.0, 68.0]);
+		assert_eq!(pane.app.ui.box_size(frame), gfx::Size::new(34.0, 68.0));
 	}
 }
 
@@ -899,7 +899,7 @@ fn image_children_draw_over_the_picture_and_survive_its_changes() {
 	);
 	assert_eq!(
 		pane.app.ui.box_size(over),
-		[pane.app.ui.box_size(image)[0], 40.0],
+		gfx::Size::new(pane.app.ui.box_size(image).w, 40.0),
 		"over the picture"
 	);
 }
@@ -1343,12 +1343,12 @@ fn media_slots_take_a_default_height_fill_a_sized_column_and_obey_max() {
 	]}]]));
 	pane.sync();
 	pane.app.ui.flush();
-	let h = |id: &str| client_rect(&pane.app.ui, pane.el(id).expect("drawn")).h;
+	let h = |id: &str| pane.app.ui.rect_now(pane.el(id).expect("drawn")).h;
 	let line = h("capped") / 4.0;
 	assert!(line > 10.0, "a line is {line}px");
 	assert!((h("flow") - 20.0 * line).abs() < 1.0, "default {}", h("flow"));
 	assert!((h("fill") - 40.0 * line).abs() < 1.0, "filled {}", h("fill"));
-	assert!(client_rect(&pane.app.ui, pane.el("flow").expect("drawn")).w > 700.0, "full width");
+	assert!(pane.app.ui.rect_now(pane.el("flow").expect("drawn")).w > 700.0, "full width");
 }
 
 #[test]
@@ -1993,7 +1993,7 @@ fn a_clamped_code_preview_mounts_only_its_rows_and_still_scrolls_sideways() {
 	let body = pane.child(pane.el("c").expect("code"), "sf-code-body");
 	let ui = &pane.app.ui;
 	assert!(
-		ui.scroll_size(body)[0] > ui.client_size(body)[0] + 100.0,
+		ui.scroll_size(body).w > ui.client_size(body).w + 100.0,
 		"a long line scrolls sideways"
 	);
 	pane.click(pane.child(pane.el("c").expect("code"), "sf-code-more"));
@@ -2315,7 +2315,7 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 		pane.app.ui.update(pane.now);
 		pane.sync();
 		let line = pane.el("line").expect("composer line");
-		let full = pane.app.ui.box_size(line)[1];
+		let full = pane.app.ui.box_size(line).h;
 		assert!(full >= 34.0, "both draft lines fit while focused");
 
 		pane.focused = false;
@@ -2323,7 +2323,7 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 		pane.now = 1120.0;
 		pane.app.ui.update(pane.now);
 		pane.sync();
-		let closing = pane.app.ui.box_size(line)[1];
+		let closing = pane.app.ui.box_size(line).h;
 		if still {
 			assert!(closing < 0.5, "reduced motion closes immediately");
 		} else {
@@ -2332,7 +2332,7 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 
 		pane.focused = true;
 		pane.sync();
-		let reversed = pane.app.ui.box_size(line)[1];
+		let reversed = pane.app.ui.box_size(line).h;
 		if !still {
 			assert!((reversed - closing).abs() < 0.5, "reversal starts at the drawn height");
 		}
@@ -2340,13 +2340,13 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 		pane.app.ui.update(pane.now);
 		pane.sync();
 		assert!(
-			(pane.app.ui.box_size(line)[1] - full).abs() < 0.5,
+			(pane.app.ui.box_size(line).h - full).abs() < 0.5,
 			"refocusing restores the entire draft"
 		);
 		pane.frame(json!([["set", "ed", {"text": "first\nsecond\nthird\nfourth"}]]));
 		pane.sync();
 		assert!(
-			pane.app.ui.box_size(line)[1] > full + 20.0,
+			pane.app.ui.box_size(line).h > full + 20.0,
 			"the landed animation does not cap later typing"
 		);
 	}
@@ -3085,10 +3085,10 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
 	// The first frame measures new unfocused rows before their fold starts.
 	let line = pane.el("n.line").expect("line drawn");
-	assert!(pane.app.ui.box_size(line)[1] > 0.0, "the line starts from its height");
+	assert!(pane.app.ui.box_size(line).h > 0.0, "the line starts from its height");
 	pane.now += 400.0;
 	pane.app.ui.update(pane.now);
-	assert_eq!(pane.app.ui.box_size(line)[1], 0.0, "the line folds to nothing");
+	assert_eq!(pane.app.ui.box_size(line).h, 0.0, "the line folds to nothing");
 	// Focus back: the element stays (CSS hides it); the name follows OSC 2.
 	pane.focused = true;
 	pane.caption = "Budget".into();
@@ -3100,11 +3100,11 @@ fn the_caption_rides_the_composer_and_follows_its_rebuild() {
 	pane.now += 400.0;
 	pane.app.ui.update(pane.now);
 	pane.sync();
-	let back = pane.app.ui.box_size(line)[1];
+	let back = pane.app.ui.box_size(line).h;
 	assert!(back > 0.0, "the line is back");
 	pane.frame(json!([["set", "n.ed", {"text": "one\ntwo\nthree", "cursor": 13}]]));
 	pane.sync();
-	assert!(pane.app.ui.box_size(line)[1] > back, "three lines are taller than the cap");
+	assert!(pane.app.ui.box_size(line).h > back, "three lines are taller than the cap");
 	// omp rebuilds its composer under a new id: the caption moves with it,
 	// and a program-driven redraw of the bar leaves it in place.
 	pane.frame(json!([["del", "n"], ["add", "n2", "g", null, composer("n2")]]));
@@ -3142,7 +3142,7 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 		.find(|&a| pane.app.ui.has_class(a, "sf-dock"))
 		.expect("the dock region");
 	let line = pane.el("n.line").expect("line drawn");
-	let open = pane.app.ui.box_size(line)[1];
+	let open = pane.app.ui.box_size(line).h;
 	assert!(open > 0.0);
 	// Kept open: unfocused, the composer keeps its height; the caret still
 	// holds steady.
@@ -3154,14 +3154,14 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 	pane.sync();
 	assert!(pane.app.ui.has_class(dock, "sf-unfocused"));
 	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
-	assert_eq!(pane.app.ui.box_size(line)[1], open, "the line stays open");
+	assert_eq!(pane.app.ui.box_size(line).h, open, "the line stays open");
 	// The default: turning folding back on folds the unfocused composer.
 	pane.fold = true;
 	pane.sync();
 	pane.now += 400.0;
 	pane.app.ui.update(pane.now);
 	assert!(pane.app.ui.has_class(dock, "sf-folded"));
-	assert_eq!(pane.app.ui.box_size(line)[1], 0.0, "the line folds to nothing");
+	assert_eq!(pane.app.ui.box_size(line).h, 0.0, "the line folds to nothing");
 	// And keeping it open again unfolds it while still unfocused.
 	pane.fold = false;
 	pane.sync();
@@ -3169,7 +3169,7 @@ fn an_unfocused_composer_folds_unless_the_host_keeps_it_open() {
 	pane.app.ui.update(pane.now);
 	pane.sync();
 	assert!(!pane.app.ui.has_class(dock, "sf-folded"));
-	assert!(pane.app.ui.box_size(line)[1] > 0.0, "the line is back");
+	assert!(pane.app.ui.box_size(line).h > 0.0, "the line is back");
 }
 
 #[test]
@@ -3624,7 +3624,7 @@ fn ids_and_heads_beside_a_long_command_show_whole() {
 		if i % 3 == 2 {
 			continue; // the command cuts
 		}
-		let shown = ui.client_size(cell)[0] - 14.0;
+		let shown = ui.client_size(cell).w - 14.0;
 		let needed = ui
 			.node(cell)
 			.layout()
@@ -4232,8 +4232,8 @@ fn meter_cells_draw_a_bar_sized_to_their_column_and_patch_back_to_text() {
 	assert!(attr(ui, bars[1], "data-level").is_none());
 	let cell = ui.parent(bars[0]).expect("cell");
 	assert!(ui.has_class(cell, "sf-tbl-c") && ui.has_class(cell, "meter"));
-	assert!(ui.client_size(cell)[0] >= 8.0 * 7.0, "a meter column keeps the bar's floor");
-	assert!(ui.client_size(bars[0])[0] > 40.0, "the bar spans its cell");
+	assert!(ui.client_size(cell).w >= 8.0 * 7.0, "a meter column keeps the bar's floor");
+	assert!(ui.client_size(bars[0]).w > 40.0, "the bar spans its cell");
 	// Back to text: the cell drops the bar and shows spans.
 	pane.frame(json!([["set", "t", table(json!("n/a"))["p"].clone()]]));
 	pane.sync();
@@ -4264,7 +4264,7 @@ fn truncated_labels_sharing_a_row_fit_it_and_regrow() {
 			let el = pane.el(id).expect("label drawn");
 			let ui = &pane.app.ui;
 			assert!(
-				ui.scroll_size(el)[0] <= ui.client_size(el)[0] + 0.5,
+				ui.scroll_size(el).w <= ui.client_size(el).w + 0.5,
 				"{id} fits its width at {width}px"
 			);
 			ui.text_content(el)
@@ -4527,7 +4527,7 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 		pane.app.ui.offset_in(all(pane, "#pk-a17")[0], list)[1] - pane.app.ui.node(list).scroll[1]
 	};
 	let before = row_at(&pane);
-	assert!(before >= 0.0 && before < pane.app.ui.client_size(list)[1], "the row is visible");
+	assert!(before >= 0.0 && before < pane.app.ui.client_size(list).h, "the row is visible");
 	pane.frame(json!([["set", "pk", {"items": items(0.2)}]]));
 	pane.sync();
 	assert_eq!(row_at(&pane), before, "a cost tick keeps the visible row in place");
@@ -4615,9 +4615,9 @@ fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
 			.filter(|&id| {
 				ui.is_attached(id) && ui.has_class(id, "pk-row") && !ui.has_class(id, "sf-hidden")
 			})
-			.map(|row| ui.offset_in(row, list)[1] + ui.box_size(row)[1])
+			.map(|row| ui.offset_in(row, list)[1] + ui.box_size(row).h)
 			.fold(0.0_f32, f32::max);
-		(bottom, ui.client_size(list)[1])
+		(bottom, ui.client_size(list).h)
 	};
 	let (short_bottom, short_h) = reach(&pane);
 	assert!(short_bottom >= short_h, "the short list is filled: {short_bottom} < {short_h}");
@@ -4799,7 +4799,7 @@ fn a_picker_preview_follows_the_focused_section() {
 		let ui = &pane.app.ui;
 		let el = pane.el(id).expect("the block is drawn");
 		let top = ui.offset_in(el, pv)[1] - ui.node(pv).scroll[1];
-		top >= 0.0 && top + ui.box_size(el)[1] <= ui.client_size(pv)[1] + 0.5
+		top >= 0.0 && top + ui.box_size(el).h <= ui.client_size(pv).h + 0.5
 	};
 	assert!(!shown(&pane, "b0"), "the blocks start below the fold");
 	pane.frame(json!([["set", "pk", {"focus": "preview"}],
@@ -4847,12 +4847,12 @@ fn a_section_focused_while_the_preview_is_hidden_shows_once_it_widens() {
 	pane.app.ui.set_viewport(800.0, 600.0, 1.0);
 	pane.sync();
 	let ui = &pane.app.ui;
-	let view_h = ui.client_size(pv)[1];
+	let view_h = ui.client_size(pv).h;
 	assert!(view_h > 0.0, "the wide sheet shows its preview");
 	let el = pane.el("b0").expect("the block is drawn");
 	let top = ui.offset_in(el, pv)[1] - ui.node(pv).scroll[1];
 	assert!(
-		top >= 0.0 && top + ui.box_size(el)[1] <= view_h + 0.5,
+		top >= 0.0 && top + ui.box_size(el).h <= view_h + 0.5,
 		"the focused block ({top}) is in the preview's view ({view_h})"
 	);
 }
@@ -6062,7 +6062,7 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	let ui = &mut pane.app.ui;
 	assert!(ui.is_attached(col) && ui.has_class(col, "sf-ghost"), "it stays, leaving");
 	assert!(ui.attr(col, "inert").is_some() && ui.attr(col, "aria-hidden").is_some());
-	assert!(ui.box_size(col)[0] > 0.0 && ui.box_size(col)[1] > 0.0, "still laid out where it was");
+	assert!(ui.box_size(col).w > 0.0 && ui.box_size(col).h > 0.0, "still laid out where it was");
 	let r = ui.rect(col);
 	let hit = stencil_ui::paint::hit_test(ui.document(), r.x + 4.0, r.y + r.h / 2.0);
 	assert!(
@@ -6099,18 +6099,18 @@ fn a_dock_node_with_an_exit_stays_inert_until_it_is_over_and_a_return_cancels_it
 	// stays, its height held, while it fades; then it goes in one step (what
 	// it held up glides on transforms alone). A return mid-exit takes over its
 	// room: the ghost goes at once.
-	let height = pane.app.ui.box_size(act)[1];
+	let height = pane.app.ui.box_size(act).h;
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
 	pane.sync();
 	assert!(pane.app.ui.has_class(act, "sf-ghost"), "the old line leaves as a ghost");
 	elapse(&mut pane, 60.0);
-	assert_eq!(pane.app.ui.box_size(act)[1], height, "its height holds while it fades");
+	assert_eq!(pane.app.ui.box_size(act).h, height, "its height holds while it fades");
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, line(vec![todo])]]));
 	pane.sync();
 	assert!(!pane.app.ui.contains(act), "the return removes the old line");
 	assert!(with_class(&pane, "sf-ghost").is_empty(), "no ghost is left");
 	let new = pane.el("act").expect("the new line");
-	assert!(pane.app.ui.box_size(new)[1] >= 26.0, "it takes its full height at once");
+	assert!(pane.app.ui.box_size(new).h >= 26.0, "it takes its full height at once");
 	// Leaving for good: gone once its exit is over, height and all.
 	pane.frame(json!([["del", "act"], ["add", "act", "dock", null, {"id": "act", "k": "col"}]]));
 	pane.sync();
@@ -6210,7 +6210,7 @@ fn editor_line_decorations_never_enter_native_copy_or_cursor_offsets() {
 	let hints = with_class(&pane, "sf-ed-virt");
 	let last = *hints.last().expect("trailing empty line has virtual text");
 	assert_eq!(pane.app.ui.text_content(last), "empty line hint");
-	assert!(client_rect(&pane.app.ui, last).y > client_rect(&pane.app.ui, hints[1]).y);
+	assert!(pane.app.ui.rect_now(last).y > pane.app.ui.rect_now(hints[1]).y);
 }
 
 #[test]
@@ -6248,7 +6248,7 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		.into_iter()
 		.zip([first, tail])
 	{
-		let rect = client_rect(ui, gutter);
+		let rect = ui.rect_now(gutter);
 		assert!((rect.y - row.y).abs() < 0.5, "gutter follows its source line");
 		assert!(rect.h <= row.h + 0.5, "gutter never wraps");
 		assert!(rect.x + rect.w <= row.x + 0.5, "gutter stays outside the source text");
@@ -6263,7 +6263,7 @@ fn nowrap_clips_a_long_line_instead_of_wrapping_it() {
 		let ed = pane.el("ed").expect("editor drawn");
 		let ui = &pane.app.ui;
 		let scroll = ui.children(ed)[0];
-		(ui.scroll_size(scroll)[0], ui.client_size(scroll)[0])
+		(ui.scroll_size(scroll).w, ui.client_size(scroll).w)
 	};
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -6308,7 +6308,7 @@ fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
 		let ed = pane.el("top").expect("editor drawn");
 		let ui = &pane.app.ui;
 		let flow = ui.children(ui.children(ed)[0])[0];
-		ui.box_size(flow)[1] / 20.0
+		ui.box_size(flow).h / 20.0
 	};
 	let top = scroll_top(&pane, "top");
 	assert!(top > 0.0, "the topline scrolls the field");
@@ -6338,7 +6338,7 @@ fn topline_scrolls_to_the_named_line_and_ignores_the_caret() {
 	let ed = pane.el("top").expect("editor drawn");
 	let ui = &pane.app.ui;
 	let scroll = ui.children(ed)[0];
-	let max = ui.scroll_size(scroll)[1] - ui.client_size(scroll)[1];
+	let max = ui.scroll_size(scroll).h - ui.client_size(scroll).h;
 	assert!((scroll_top(&pane, "top") - max).abs() < 0.5, "topline clamps at the end");
 }
 
@@ -6405,7 +6405,7 @@ fn svg_transcripts_keep_their_height_when_remounted_and_resized() {
 		panic!("the complete transcript draws the figure");
 	};
 	let md = pane.el("m").expect("Markdown mounted");
-	let top = pane.app.ui.offset_in(svg, md)[1] + pane.app.ui.box_size(svg)[1] - 80.0;
+	let top = pane.app.ui.offset_in(svg, md)[1] + pane.app.ui.box_size(svg).h - 80.0;
 	let height = pane.view.height(&mut pane.app.ui);
 	pane.hide(true);
 	pane.sync();
@@ -6446,7 +6446,7 @@ fn nested_windows_keep_their_geometry_through_remounts_and_resizes() {
 		pane.app.ui.flush();
 		let reply = pane.el("reply").expect("the column is mounted");
 		let t60 = pane.el("t60").expect("the read child is mounted");
-		(pane.app.ui.offset_in(t60, reply)[1], pane.app.ui.box_size(reply)[1])
+		(pane.app.ui.offset_in(t60, reply)[1], pane.app.ui.box_size(reply).h)
 	};
 	// Read down to the middle the way a host scrolls: the window mounts and
 	// measures the children on the way.
@@ -6877,7 +6877,7 @@ fn chart_marks_draw_across_the_bars_in_one_domain_with_their_tone_and_tooltip() 
 	assert_eq!(attr(&pane, b[0], "title").as_deref(), Some("run 1"));
 	assert_eq!(attr(&pane, mk[0], "title").as_deref(), Some("target 8 req/s"));
 	// The line sits at its value: 40% up the bars' box.
-	let (area, line) = (client_rect(ui, bars), client_rect(ui, mk[0]));
+	let (area, line) = (ui.rect_now(bars), ui.rect_now(mk[0]));
 	let center = line.y + line.h / 2.0;
 	assert!((area.y + area.h * 0.6 - center).abs() < 2.0, "{center} in {area:?}");
 	// `min` and `max` fix the domain; values outside clamp to its edges.
@@ -6964,7 +6964,7 @@ fn job_card(name: &str, n: u32) -> Value {
 
 /// Points at the middle of node `id`, and the frame after the move ticks.
 fn point_at(pane: &mut Pane, id: &str) {
-	let r = client_rect(&pane.app.ui, pane.el(id).expect("drawn"));
+	let r = pane.app.ui.rect_now(pane.el(id).expect("drawn"));
 	pane.move_to((r.x + r.w / 2.0, r.y + r.h / 2.0));
 	wait(pane, 0.0);
 }
@@ -6997,7 +6997,7 @@ fn a_hovercard_opens_once_the_pointer_rests_on_its_node_and_closes_after_it_leav
 	wait(&mut pane, 300.0);
 	assert!(pane.app.ui.input().tooltip().is_none(), "no tooltip over the card");
 	// Beside the pill, clear of it.
-	let (p, c) = (client_rect(&pane.app.ui, pill), client_rect(&pane.app.ui, card));
+	let (p, c) = (pane.app.ui.rect_now(pill), pane.app.ui.rect_now(card));
 	assert!(c.y + c.h <= p.y + 0.5 || c.y >= p.y + p.h - 0.5, "{c:?} clear of {p:?}");
 	assert!(c.w > 0.0 && c.h > 0.0);
 
@@ -7029,7 +7029,7 @@ fn a_press_closes_a_hovercard_until_the_pointer_comes_back() {
 	point_at(&mut pane, "pill");
 	wait(&mut pane, 360.0);
 	assert_eq!(with_class(&pane, "sf-hovercard").len(), 1);
-	let r = client_rect(&pane.app.ui, pane.el("pill").expect("pill"));
+	let r = pane.app.ui.rect_now(pane.el("pill").expect("pill"));
 	pane.press((r.x + 2.0, r.y + r.h / 2.0), 1);
 	pane.release((r.x + 2.0, r.y + r.h / 2.0));
 	wait(&mut pane, 16.0);
@@ -7073,7 +7073,7 @@ fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_ne
 		pane.app.ui.children(el)[0]
 	};
 	let rest_on = |pane: &mut Pane, el: NodeId| {
-		let r = client_rect(&pane.app.ui, el);
+		let r = pane.app.ui.rect_now(el);
 		pane.move_to((r.x + 40.0, r.y + r.h / 2.0));
 		wait(pane, 0.0);
 	};
@@ -7100,7 +7100,7 @@ fn an_agent_brief_card_opens_over_its_row_and_lets_the_pointer_through_to_the_ne
 
 	// C's row lies under B's card; the pointer reaches it through the card.
 	let c = row(&pane, "C");
-	let (cr, kr) = (client_rect(&pane.app.ui, c), client_rect(&pane.app.ui, card));
+	let (cr, kr) = (pane.app.ui.rect_now(c), pane.app.ui.rect_now(card));
 	assert!(kr.y < cr.y + cr.h / 2.0 && cr.y + cr.h / 2.0 < kr.y + kr.h, "{kr:?} covers {cr:?}");
 	rest_on(&mut pane, c);
 	wait(&mut pane, 16.0);

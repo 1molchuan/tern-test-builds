@@ -8,6 +8,8 @@
 
 pub mod view;
 
+use stencil_ui::gfx::Size;
+
 use crate::agent::Cx;
 
 /// A device the toolbar emulates.
@@ -41,10 +43,10 @@ pub const PRESETS: &[Preset] = &[
 pub struct Model {
 	/// Bumped on every republish.
 	pub version:  u64,
-	/// The viewport: width and height in CSS px, device scale.
-	pub viewport: [f32; 3],
+	/// The viewport: its size in CSS px and the device scale.
+	pub viewport: (Size, f32),
 	/// The window's own viewport while the toolbar emulates another.
-	pub original: Option<[f32; 3]>,
+	pub original: Option<(Size, f32)>,
 	/// The preset the viewport is ([`PRESETS`] index); `None`: Responsive.
 	pub preset:   Option<usize>,
 }
@@ -74,7 +76,7 @@ pub enum Request {
 #[derive(Debug, Default)]
 pub struct State {
 	/// The window's own viewport, from the first emulated size until reset.
-	original: Option<[f32; 3]>,
+	original: Option<(Size, f32)>,
 	/// A request changed something: republish now.
 	dirty:    bool,
 }
@@ -88,22 +90,23 @@ const MAX_SIDE: f32 = 10_000.0;
 pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model, request: Request) {
 	state.dirty = true;
 	let now = cx.target.viewport();
-	let original = *state.original.get_or_insert(now);
+	let (_, original_scale) = *state.original.get_or_insert(now);
+	let (size, _) = now;
 	match request {
 		Request::Set { width, height, scale } => {
 			let scale = scale
 				.filter(|s| s.is_finite() && *s > 0.0)
 				.map(|s| s.clamp(0.5, 5.0));
 			cx.target
-				.set_viewport(side(width, now[0]), side(height, now[1]), scale);
+				.set_viewport(side(width, size.w), side(height, size.h), scale);
 		},
 		Request::Preset(index) => {
 			if let Some(p) = PRESETS.get(index) {
 				cx.target
-					.set_viewport(p.width, p.height, Some(p.scale.unwrap_or(original[2])));
+					.set_viewport(p.width, p.height, Some(p.scale.unwrap_or(original_scale)));
 			}
 		},
-		Request::Rotate => cx.target.set_viewport(now[1], now[0], None),
+		Request::Rotate => cx.target.set_viewport(size.h, size.w, None),
 		Request::Reset => reset(state, cx),
 	}
 }
@@ -120,8 +123,9 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, model: &mut Model) {
 	state.dirty = false;
 	model.viewport = viewport;
 	model.original = state.original;
+	let (size, scale) = viewport;
 	model.preset = PRESETS.iter().position(|p| {
-		p.width == viewport[0] && p.height == viewport[1] && p.scale.is_none_or(|s| s == viewport[2])
+		p.width == size.w && p.height == size.h && p.scale.is_none_or(|s| s == scale)
 	});
 	cx.bump(&mut model.version);
 }
@@ -133,10 +137,10 @@ pub(crate) fn detach(state: &mut State, cx: &mut Cx<'_>) {
 
 /// Restores the window's own viewport, if the toolbar changed it.
 fn reset(state: &mut State, cx: &mut Cx<'_>) {
-	if let Some([width, height, scale]) = state.original.take()
-		&& cx.target.viewport() != [width, height, scale]
+	if let Some((size, scale)) = state.original.take()
+		&& cx.target.viewport() != (size, scale)
 	{
-		cx.target.set_viewport(width, height, Some(scale));
+		cx.target.set_viewport(size.w, size.h, Some(scale));
 	}
 }
 
@@ -151,6 +155,8 @@ const fn side(value: f32, fallback: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+	use stencil_ui::gfx::Size;
+
 	use super::{PRESETS, Request as R};
 	use crate::{Request, testing::Pair};
 
@@ -161,29 +167,29 @@ mod tests {
 		let phone = PRESETS.iter().position(|d| d.name == "iPhone 15").unwrap();
 		p.send(Request::Device(R::Preset(phone)));
 		p.settle();
-		assert_eq!(p.target.viewport, [393.0, 852.0, 3.0]);
+		assert_eq!(p.target.viewport, (Size::new(393.0, 852.0), 3.0));
 		assert_eq!(p.front.model().device.preset, Some(phone));
 
 		p.send(Request::Device(R::Rotate));
 		p.settle();
-		assert_eq!(p.target.viewport, [852.0, 393.0, 3.0]);
+		assert_eq!(p.target.viewport, (Size::new(852.0, 393.0), 3.0));
 		assert_eq!(p.front.model().device.preset, None);
 
 		p.send(Request::Device(R::Preset(0)));
 		p.settle();
 		assert_eq!(
 			p.target.viewport,
-			[1440.0, 900.0, 1.0],
+			(Size::new(1440.0, 900.0), 1.0),
 			"desktop presets keep the window's scale"
 		);
 
 		p.send(Request::Device(R::Set { width: 900.4, height: 10.0, scale: Some(2.0) }));
 		p.settle();
-		assert_eq!(p.target.viewport, [900.0, 50.0, 2.0]);
-		assert_eq!(p.front.model().device.original, Some([1024.0, 768.0, 1.0]));
+		assert_eq!(p.target.viewport, (Size::new(900.0, 50.0), 2.0));
+		assert_eq!(p.front.model().device.original, Some((Size::new(1024.0, 768.0), 1.0)));
 
 		p.inspector.detach(&mut p.target);
-		assert_eq!(p.target.viewport, [1024.0, 768.0, 1.0]);
+		assert_eq!(p.target.viewport, (Size::new(1024.0, 768.0), 1.0));
 	}
 
 	#[test]
@@ -191,10 +197,10 @@ mod tests {
 		let mut p = Pair::default();
 		p.send(Request::Device(R::Preset(1)));
 		p.settle();
-		assert_eq!(p.target.viewport, [1280.0, 800.0, 1.0]);
+		assert_eq!(p.target.viewport, (Size::new(1280.0, 800.0), 1.0));
 		p.send(Request::Device(R::Reset));
 		p.settle();
-		assert_eq!(p.target.viewport, [1024.0, 768.0, 1.0]);
+		assert_eq!(p.target.viewport, (Size::new(1024.0, 768.0), 1.0));
 		assert_eq!(p.front.model().device.original, None);
 	}
 }

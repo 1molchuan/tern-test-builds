@@ -466,12 +466,12 @@ fn mods(value: &Json) -> Result<Modifiers, String> {
 
 /// The rectangle JSON `value` describes.
 fn rect(value: &Json) -> Result<stencil_platform::Rect, String> {
-	Ok(stencil_platform::Rect {
-		x:      f64_field(value, "x")?,
-		y:      f64_field(value, "y")?,
-		width:  f64_field(value, "width")?,
-		height: f64_field(value, "height")?,
-	})
+	Ok(stencil_platform::Rect::new(
+		f64_field(value, "x")? as f32,
+		f64_field(value, "y")? as f32,
+		f64_field(value, "width")? as f32,
+		f64_field(value, "height")? as f32,
+	))
 }
 
 /// `value`'s `world` (default: the page's).

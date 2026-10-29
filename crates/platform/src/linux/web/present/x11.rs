@@ -48,7 +48,7 @@ use x11rb::{
 
 use super::{Effects, region, slot_failed, still};
 use crate::{
-	Point, Rect, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot,
+	Point64, Rect64, WebViewId, WebViewLook, WebViewSnapshot,
 	linux::{
 		now,
 		web::{
@@ -221,7 +221,7 @@ pub struct Presenter {
 	/// The server has SHAPE.
 	shape:   bool,
 	/// The page's rectangle (window points).
-	page:    Rect,
+	page:    Rect64,
 	/// The look in effect.
 	look:    WebViewLook,
 	/// The app shows it.
@@ -303,7 +303,7 @@ impl Presenter {
 			gc,
 			target,
 			shape,
-			page: Rect::default(),
+			page: Rect64::default(),
 			look: WebViewLook::default(),
 			visible: true,
 			rects: Vec::new(),
@@ -324,7 +324,7 @@ impl Presenter {
 	}
 
 	/// The page's rectangle (window points).
-	pub const fn page(&self) -> Rect {
+	pub const fn page(&self) -> Rect64 {
 		self.page
 	}
 
@@ -344,7 +344,7 @@ impl Presenter {
 	}
 
 	/// Whether the page shows at `pos` (window points).
-	pub fn shows_at(&self, pos: Point) -> bool {
+	pub fn shows_at(&self, pos: Point64) -> bool {
 		let scale = self.x.scale.get();
 		let (px, py) = (pos.x * scale, pos.y * scale);
 		self.bounds.is_some()
@@ -358,7 +358,7 @@ impl Presenter {
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it), at once.
-	pub fn place(&mut self, page: Rect, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: Rect64, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
 			self.look.clone_from(look);
@@ -377,27 +377,9 @@ impl Presenter {
 	/// Recomputes the visible part in window pixels.
 	fn layout(&mut self) {
 		let scale = self.x.scale.get();
-		let px = |r: Rect| Rect {
-			x:      r.x * scale,
-			y:      r.y * scale,
-			width:  r.width * scale,
-			height: r.height * scale,
-		};
-		let look = WebViewLook {
-			clip: self.look.clip.map(px),
-			radius: self.look.radius.map(|r| r * scale),
-			holes: self
-				.look
-				.holes
-				.iter()
-				.map(|h| WebViewHole { rect: px(h.rect), radius: h.radius.map(|r| r * scale) })
-				.collect(),
-			..self.look.clone()
-		};
-		let page = px(self.page);
-		let mut rects = region(page, &look, true);
+		let mut rects = region(self.page, &self.look, true, scale);
 		if rects.len() > MAX_RECTS {
-			rects = region(page, &look, false);
+			rects = region(self.page, &self.look, false, scale);
 			rects.truncate(MAX_RECTS);
 		}
 		self.rects = rects;

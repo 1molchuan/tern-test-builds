@@ -593,7 +593,7 @@ fn open_request(id: u64, block: &ScreenBlock, fit: Option<[u32; 2]>) -> Open {
 
 /// The canvas's box in device px (`None` before layout).
 fn canvas_px(ui: &Ui<Tern>, view: &ScreenView) -> Option<[u32; 2]> {
-	let [w, h] = ui.box_size(view.stage);
+	let gfx::Size { w, h } = ui.box_size(view.stage);
 	#[expect(
 		clippy::cast_possible_truncation,
 		clippy::cast_sign_loss,

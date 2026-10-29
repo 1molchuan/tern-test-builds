@@ -82,7 +82,7 @@ use stencil_markdown::edit::{
 use stencil_markdown_view::Hooks;
 use stencil_textbuf::{ChangeSet, Selection, Selections, Transaction};
 use stencil_thread::Wake;
-use stencil_ui::{NodeId, Ui, paint, ui};
+use stencil_ui::{NodeId, Ui, ui};
 
 use self::{find::MarkdownFind, input::Did, nodes::KitViews, overlay::Overlay};
 use crate::EditorHost;
@@ -564,7 +564,7 @@ impl MarkdownEditor {
 
 	/// The scroller's viewport (viewport px).
 	fn viewport<A: 'static>(&self, ui: &Ui<A>) -> stencil_ui::gfx::Rect {
-		paint::client_rect(ui, self.root)
+		ui.rect_now(self.root)
 	}
 
 	/// Where the view stands for the mode toggle (⌘E): the caret when it is
@@ -588,7 +588,7 @@ impl MarkdownEditor {
 	fn top_block<A: 'static>(&self, ui: &mut Ui<A>) -> (usize, f32) {
 		ui.flush();
 		let view = self.viewport(ui);
-		let left = paint::client_rect(ui, self.editor.root()).x + 1.0;
+		let left = ui.rect_now(self.editor.root()).x + 1.0;
 		let doc = &self.editor.state().doc;
 		let Some(at) = self.editor.view().pos_at_coords(ui, left, view.y + 1.0) else {
 			return (0, 0.0);
@@ -858,7 +858,8 @@ impl MarkdownEditor {
 		if stencil_code::within(ui, self.root, "pip-moving") {
 			return;
 		}
-		let size = ui.box_size(self.root);
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.root);
+		let size = [w, h];
 		if size != self.size {
 			self.size = size;
 			self.dirty = true;

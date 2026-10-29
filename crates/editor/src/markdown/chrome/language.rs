@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use stencil_markdown::edit::{Attrs, Cx, Fence, NodeType};
-use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, paint, ui};
+use stencil_ui::{Event, EventKind, Key, NodeId, ScrollBlock, Ui, ui};
 
 use super::{
 	place::Side,
@@ -183,7 +183,7 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 	});
 	ed.chrome.language = Some(Menu { pop: r.root, rows, langs, index, pos });
 	ui.flush();
-	let under = paint::client_rect(ui, chip);
+	let under = ui.rect_now(chip);
 	put(ed, ui, r.root, under, Side::Below);
 	highlight(ed, ui, index);
 	// After the press that opened it, which focuses the document.

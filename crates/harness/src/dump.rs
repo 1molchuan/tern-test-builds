@@ -103,8 +103,8 @@ impl<'a> Header<'a> {
 			shot,
 			page,
 			viewport: ViewportInfo {
-				width:               doc.viewport[0],
-				height:              doc.viewport[1],
+				width:               doc.viewport.w,
+				height:              doc.viewport.h,
 				device_scale_factor: doc.scale,
 			},
 			theme,
@@ -297,7 +297,7 @@ pub fn paths(doc: &Document, node: NodeId) -> (String, String) {
 
 /// Dumps one element. `doc` must be flushed.
 fn element(doc: &Document, node: NodeId, path: String, nth: String) -> Element {
-	let r = paint::client_rect(doc, node);
+	let r = doc.rect_now(node);
 	let n = doc.node(node);
 	let style = &n.style().computed;
 	let shown = !style.is(Property::Display, Keyword::None)
@@ -498,7 +498,7 @@ pub fn pick_json(doc: &mut Document, x: f32, y: f32) -> Json {
 		return Json::Null;
 	};
 	let (path, nth) = paths(doc, node);
-	let r = paint::client_rect(doc, node);
+	let r = doc.rect_now(node);
 	json!({ "path": path, "nth": nth, "rect": [r.x, r.y, r.w, r.h] })
 }
 

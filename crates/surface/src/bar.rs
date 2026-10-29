@@ -93,7 +93,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 		return true;
 	};
-	let width = cx.ui.box_size(el)[0];
+	let width = cx.ui.box_size(el).w;
 	let key = (el, width, bar.subtree());
 	if width <= 0.0 || (!cx.st.bar.due && cx.st.bar.fitted == Some(key)) {
 		return false;
@@ -162,7 +162,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 			cx.ui.flush();
 			let over = overflow(cx.ui, el);
 			if over > SLACK {
-				let width = cx.st.css(cx.ui.box_size(place)[0] - over);
+				let width = cx.st.css(cx.ui.box_size(place).w - over);
 				cx.ui.style(place).set(Property::MaxWidth, width);
 			}
 		}
@@ -191,12 +191,12 @@ fn child<'d>(doc: &'d Document, bar: &'d Node, role: &str) -> Option<&'d Node> {
 /// for its narrowest fact once its items reach `over` px past the bar.
 fn fact_fits<A: HasUi>(cx: &Cx<'_, A>, extras: &Node, el: Option<NodeId>, over: f32) -> bool {
 	let Some(el) = el else { return false };
-	let room = cx.ui.box_size(el)[0] - over;
+	let room = cx.ui.box_size(el).w - over;
 	cx.doc()
 		.children(extras)
 		.filter(|n| n.kind() == Kind::Seg)
 		.filter_map(|n| cx.st.nodes.get(n.id()))
-		.any(|m| cx.ui.box_size(m.el)[0] <= room + SLACK)
+		.any(|m| cx.ui.box_size(m.el).w <= room + SLACK)
 }
 
 /// Overflow (px) under [`SLACK`] counts as fitting: layout widths are

@@ -14,6 +14,7 @@ use crate::{
 		Calc, GridLine as CssGridLine, Keyword as K, Length, LengthContext, Property as P, TrackSize,
 		Value,
 	},
+	gfx,
 };
 
 /// Style-independent facts about the box being converted.
@@ -39,7 +40,7 @@ const fn calc_ptr(calc: &Calc) -> *const () {
 }
 
 /// Resolves a calc handle produced by [`calc_ptr`] against `basis`.
-pub(super) fn resolve_calc(ptr: *const (), basis: f32, viewport: [f32; 2]) -> f32 {
+pub(super) fn resolve_calc(ptr: *const (), basis: f32, viewport: gfx::Size) -> f32 {
 	// SAFETY: every calc handle points at a `Calc` boxed inside a
 	// `ComputedStyle` that the node's `BoxData::computed` keeps alive for as
 	// long as the converted Taffy style holding the handle exists.
@@ -48,17 +49,17 @@ pub(super) fn resolve_calc(ptr: *const (), basis: f32, viewport: [f32; 2]) -> f3
 }
 
 /// A length context for used values (`em` is already px in computed values).
-const fn context(basis: f32, viewport: [f32; 2]) -> LengthContext {
+const fn context(basis: f32, viewport: gfx::Size) -> LengthContext {
 	LengthContext {
 		em:              16.0,
 		percent_base:    basis,
-		viewport_width:  viewport[0],
-		viewport_height: viewport[1],
+		viewport_width:  viewport.w,
+		viewport_height: viewport.h,
 	}
 }
 
 /// A `<length-percentage>`.
-fn lp(l: &Length, vp: [f32; 2]) -> LengthPercentage {
+fn lp(l: &Length, vp: gfx::Size) -> LengthPercentage {
 	match l {
 		Length::Px(v) => LengthPercentage::length(*v),
 		Length::Percent(p) => LengthPercentage::percent(p / 100.0),
@@ -68,7 +69,7 @@ fn lp(l: &Length, vp: [f32; 2]) -> LengthPercentage {
 }
 
 /// A `<length-percentage> | auto`.
-fn lpa(v: &Value, vp: [f32; 2]) -> LengthPercentageAuto {
+fn lpa(v: &Value, vp: gfx::Size) -> LengthPercentageAuto {
 	match v {
 		Value::Length(Length::Px(v)) => LengthPercentageAuto::length(*v),
 		Value::Length(Length::Percent(p)) => LengthPercentageAuto::percent(p / 100.0),
@@ -80,7 +81,7 @@ fn lpa(v: &Value, vp: [f32; 2]) -> LengthPercentageAuto {
 }
 
 /// A `<length-percentage>` with keywords as zero.
-fn lp_or_zero(v: &Value, vp: [f32; 2]) -> LengthPercentage {
+fn lp_or_zero(v: &Value, vp: gfx::Size) -> LengthPercentage {
 	match v {
 		Value::Length(l) => lp(l, vp),
 		Value::Number(n) => LengthPercentage::length(*n),
@@ -89,7 +90,7 @@ fn lp_or_zero(v: &Value, vp: [f32; 2]) -> LengthPercentage {
 }
 
 /// A size (`width`, `height`, `flex-basis`).
-fn dimension(v: &Value, vp: [f32; 2]) -> Dimension {
+fn dimension(v: &Value, vp: gfx::Size) -> Dimension {
 	match v {
 		Value::Length(Length::Px(v)) => Dimension::length(*v),
 		Value::Length(Length::Percent(p)) => Dimension::percent(p / 100.0),
@@ -145,7 +146,7 @@ fn align_content(k: Option<K>) -> Option<AlignContent> {
 }
 
 /// Minimum track sizing function.
-fn min_track(t: &TrackSize, vp: [f32; 2]) -> MinTrackSizingFunction {
+fn min_track(t: &TrackSize, vp: gfx::Size) -> MinTrackSizingFunction {
 	match t {
 		TrackSize::Length(Length::Px(v)) => MinTrackSizingFunction::length(*v),
 		TrackSize::Length(Length::Percent(p)) => MinTrackSizingFunction::percent(p / 100.0),
@@ -159,7 +160,7 @@ fn min_track(t: &TrackSize, vp: [f32; 2]) -> MinTrackSizingFunction {
 }
 
 /// Maximum track sizing function.
-fn max_track(t: &TrackSize, vp: [f32; 2]) -> MaxTrackSizingFunction {
+fn max_track(t: &TrackSize, vp: gfx::Size) -> MaxTrackSizingFunction {
 	match t {
 		TrackSize::Length(Length::Px(v)) => MaxTrackSizingFunction::length(*v),
 		TrackSize::Length(Length::Percent(p)) => MaxTrackSizingFunction::percent(p / 100.0),
@@ -192,7 +193,7 @@ fn grid_line(line: CssGridLine) -> GridPlacement {
 }
 
 /// A `grid-template-*` track list.
-fn tracks(v: &Value, vp: [f32; 2]) -> Vec<GridTemplateComponent<String>> {
+fn tracks(v: &Value, vp: gfx::Size) -> Vec<GridTemplateComponent<String>> {
 	match v {
 		Value::GridTracks(list) => list
 			.iter()
@@ -206,7 +207,7 @@ fn tracks(v: &Value, vp: [f32; 2]) -> Vec<GridTemplateComponent<String>> {
 }
 
 /// Converts `cs` for a box with `flags`.
-pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: [f32; 2]) -> Style {
+pub(super) fn taffy_style(cs: &ComputedStyle, flags: BoxFlags, vp: gfx::Size) -> Style {
 	// Sticky insets apply at paint time (`paint::geometry::sticky_offset`),
 	// not as relative offsets.
 	let positioned = !matches!(cs.keyword(P::Position), None | Some(K::Static | K::Sticky));

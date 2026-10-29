@@ -26,9 +26,10 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, SLOT, Shared, Slot, SvgRasterCache,
 		SvgRasterEntry, Tex,
 	},
+	Rect,
 	scene::{
 		BlendMode, Cmd, Dash, Filter, Fragment, FragmentId, Layer, LineStyle, Mask, Paint, Radii,
-		Rect, Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
+		Sampling, Scene, Shadow, ShapeSet, Stop, Tile,
 	},
 };
 

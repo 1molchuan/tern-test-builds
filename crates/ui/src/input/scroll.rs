@@ -93,8 +93,8 @@ pub(super) fn snap_size(size: f32, location: f32) -> f32 {
 /// both extents are pixel-snapped (`scrollWidth`/`scrollHeight` and
 /// `clientWidth`/`clientHeight` are whole CSS px), so the limit is whole too.
 fn max_scroll(doc: &Document, node: NodeId) -> [f32; 2] {
-	let size = doc.scroll_size(node);
-	let client = doc.client_size(node);
+	let (size, client) = (doc.scroll_size(node), doc.client_size(node));
+	let (size, client) = ([size.w, size.h], [client.w, client.h]);
 	let l = &doc.node(node).layout;
 	let origin = [l.x + l.border[3], l.y + l.border[0]];
 	std::array::from_fn(|axis| {
@@ -255,10 +255,10 @@ impl Document {
 			let client = self.client_size(scroller);
 			let style = &n.style.computed;
 			let pad = [
-				style.px(Property::ScrollPaddingTop, client[1]),
-				style.px(Property::ScrollPaddingRight, client[0]),
-				style.px(Property::ScrollPaddingBottom, client[1]),
-				style.px(Property::ScrollPaddingLeft, client[0]),
+				style.px(Property::ScrollPaddingTop, client.h),
+				style.px(Property::ScrollPaddingRight, client.w),
+				style.px(Property::ScrollPaddingBottom, client.h),
+				style.px(Property::ScrollPaddingLeft, client.w),
 			];
 			// Relative to the visible padding box.
 			let x = offset[0] - border[3] - current[0];
@@ -266,13 +266,13 @@ impl Document {
 			let max = max_scroll(self, scroller);
 			let left = align_axis(
 				x,
-				x + size[0],
+				x + size.w,
 				pad[3],
-				client[0] - pad[1],
+				client.w - pad[1],
 				current[0],
 				ScrollBlock::Nearest,
 			);
-			let top = align_axis(y, y + size[1], pad[0], client[1] - pad[2], current[1], block);
+			let top = align_axis(y, y + size.h, pad[0], client.h - pad[2], current[1], block);
 			let clamped = [left.clamp(0.0, max[0]), top.clamp(0.0, max[1])];
 			let snapped =
 				snap::target(self, scroller, current, clamped, [true; 2], Strategy::EndPosition);

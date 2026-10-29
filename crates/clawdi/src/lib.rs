@@ -19,6 +19,7 @@ use stencil_window::{Json, Mode, Shared};
 pub mod agents;
 pub mod assets;
 pub mod features;
+pub mod geom;
 pub mod motion;
 pub mod pattern;
 pub mod pet;

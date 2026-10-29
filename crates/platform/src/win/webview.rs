@@ -97,7 +97,7 @@ use super::{
 	window::{Shared, WM_WEBVIEW, web_callback},
 };
 use crate::{
-	Event, Rect, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
+	Event, Rect64, WebInspector, WebNav, WebViewEvent, WebViewId, WebViewLook, WebViewSnapshot,
 };
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
@@ -132,7 +132,7 @@ struct Entry {
 	/// An address to load once the controller exists.
 	pending:    Option<String>,
 	/// Its place in points.
-	rect:       Rect,
+	rect:       Rect64,
 	/// Shown.
 	visible:    bool,
 	/// Focus was asked for and has not landed: the controller does not exist
@@ -192,7 +192,7 @@ impl WebViews {
 	}
 
 	/// Adds a web view loading `url` at `rect` to `shared`'s window.
-	pub fn create(&self, shared: &Rc<Shared>, url: &str, rect: Rect) -> WebViewId {
+	pub fn create(&self, shared: &Rc<Shared>, url: &str, rect: Rect64) -> WebViewId {
 		let id = WebViewId::next();
 		let frame = frame_window(shared.hwnd());
 		self.views.borrow_mut().push(Entry {
@@ -267,7 +267,7 @@ impl WebViews {
 	/// `WebView2` registration id arrives asynchronously, and Windows 11's
 	/// `WebView2` already draws overlay scrollbars. A page the new look hides
 	/// or stops taking input gives the window the focus it held.
-	pub fn update(&self, shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+	pub fn update(&self, shared: &Shared, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
 		let released = {
 			let mut views = self.views.borrow_mut();
 			let Some(entry) = views.iter_mut().find(|e| e.id == id) else {
@@ -712,11 +712,11 @@ fn place(entry: &mut Entry, scale: f64) {
 	let px = |v: f64| (v * scale).round() as i32;
 	let r = entry.rect;
 	let look = &entry.look;
-	let shown = look.clip.map_or(r, |c| {
+	let shown = look.clip.map(Rect64::from).map_or(r, |c| {
 		let (x, y) = (r.x.max(c.x), r.y.max(c.y));
 		let right = (r.x + r.width).min(c.x + c.width);
 		let bottom = (r.y + r.height).min(c.y + c.height);
-		Rect { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
+		Rect64 { x, y, width: (right - x).max(0.0), height: (bottom - y).max(0.0) }
 	});
 	let (left, top) = (px(shown.x), px(shown.y));
 	// SAFETY: this thread's own child window.
@@ -768,7 +768,7 @@ fn place(entry: &mut Entry, scale: f64) {
 		let radius = look.radius.map(|v| px(v * look.zoom));
 		let region = rounded_region(page, radius);
 		for hole in &look.holes {
-			let h = hole.rect;
+			let h = Rect64::from(hole.rect);
 			let cut = rounded_region(
 				RECT {
 					left:   px(h.x) - left,

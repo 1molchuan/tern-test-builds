@@ -765,7 +765,7 @@ mod tests {
 		};
 		float(&mut app, "'tl'", "{0.4, 0.3}").expect("a share of the frame");
 		// The owner is the tab's only leaf now: its frame is the stage's width.
-		let [sw, _] = app.ui.box_size(app.stage.root());
+		let sw = app.ui.box_size(app.stage.root()).w;
 		let pip = app.session.pip(right).expect("it floats").clone();
 		assert_eq!((pip.owner, pip.corner), (left, Corner::TopLeft));
 		assert_eq!(pip.size.0, (0.4 * sw).round());

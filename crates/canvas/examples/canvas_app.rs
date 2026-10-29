@@ -339,8 +339,8 @@ impl App {
 fn options() -> WindowOptions {
 	WindowOptions {
 		title: "Canvas".into(),
-		size: stencil_platform::Size { width: 1440.0, height: 900.0 },
-		min_size: stencil_platform::Size { width: 640.0, height: 480.0 },
+		size: stencil_platform::Size::new(1440.0, 900.0),
+		min_size: stencil_platform::Size::new(640.0, 480.0),
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
 		chrome: stencil_platform::Chrome::Integrated,

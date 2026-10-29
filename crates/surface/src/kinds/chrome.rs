@@ -313,7 +313,7 @@ pub fn lift<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return false;
 	}
 	let r = ui.rect(st.regions[1]);
-	let height = ui.viewport[1];
+	let height = ui.viewport.h;
 	let docked = r.w > 0.0 && r.h > 0.0 && r.y > 0.0 && r.y < height;
 	let mut moved = false;
 	for t in st.toasts.values_mut() {
@@ -435,8 +435,8 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		.filter_map(|(_, _, id)| cx.st.nodes.get(id).map(|k| (id.clone(), k.el)))
 		.collect();
 	let ui = &mut *cx.ui;
-	let available = ui.box_size(row)[0];
-	let widths: Vec<f32> = segs.iter().map(|&(_, el)| ui.box_size(el)[0]).collect();
+	let available = ui.box_size(row).w;
+	let widths: Vec<f32> = segs.iter().map(|&(_, el)| ui.box_size(el).w).collect();
 	let cell = cx.env.cell.0;
 	let surface = cx.surface;
 	let doc = surface.doc();

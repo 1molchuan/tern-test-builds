@@ -482,7 +482,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 			&& open.doc.as_ref().is_none_or(|d| d.patchable),
 		query: open.search.as_ref().map_or_default(|s| s.query.clone()),
 		wrap: (settings.diff_wrap && matches!(show, Show::Diff(_)))
-			.then(|| wrap_width(app.ui.client_size(n.scroll))),
+			.then(|| {
+				let s = app.ui.client_size(n.scroll);
+				wrap_width([s.w, s.h])
+			}),
 		one: (settings.diff_hunk_view && matches!(show, Show::Diff(_))).then_some(open.hunk),
 		reveal,
 	};
@@ -1068,6 +1071,7 @@ pub fn refit(app: &mut Tern, id: u64) {
 		return;
 	};
 	let size = app.ui.client_size(diff.n.scroll);
+	let size = [size.w, size.h];
 	let rewrap = diff
 		.body
 		.key

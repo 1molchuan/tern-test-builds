@@ -25,7 +25,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{EventTarget, HtmlIFrameElement};
 
 use super::shared::{Handler, Listener, Shared};
-use crate::{Event, Rect, WebNav, WebViewEvent, WebViewId, WebViewLook};
+use crate::{Event, Rect64, WebNav, WebViewEvent, WebViewId, WebViewLook};
 
 /// One frame over the canvas.
 struct Frame {
@@ -38,7 +38,7 @@ struct Frame {
 	/// The address last asked for (what a cross-origin frame reports).
 	url:       String,
 	/// Its place over the canvas, in CSS px.
-	rect:      Rect,
+	rect:      Rect64,
 	/// How it shows.
 	look:      WebViewLook,
 }
@@ -66,7 +66,7 @@ fn remove(frame: Frame) {
 
 /// Adds a frame loading `url` (blank while empty) at `rect` over `shared`'s
 /// canvas.
-pub fn create(shared: &Shared, url: &str, rect: Rect) -> WebViewId {
+pub fn create(shared: &Shared, url: &str, rect: Rect64) -> WebViewId {
 	let id = WebViewId::next();
 	let element = shared
 		.document
@@ -124,7 +124,7 @@ fn place(shared: &Shared, frame: &Frame) {
 	let r = frame.rect;
 	let style = frame.element.style();
 	let look = &frame.look;
-	let page = (look.size.width, look.size.height);
+	let page = (f64::from(look.size.w), f64::from(look.size.h));
 	let (at, size) = match &look.transform {
 		None if (look.zoom - 1.0).abs() > 1e-6 => ((origin.x + r.x, origin.y + r.y), page),
 		None => ((origin.x + r.x, origin.y + r.y), (r.width, r.height)),
@@ -152,8 +152,10 @@ fn mask(frame: &Frame) {
 		return;
 	}
 	let r = frame.rect;
-	let local = |x: Rect| Rect { x: x.x - r.x, y: x.y - r.y, ..x };
-	let shown = look.clip.map_or(Rect { x: 0.0, y: 0.0, ..r }, local);
+	let local = |x: Rect64| Rect64 { x: x.x - r.x, y: x.y - r.y, ..x };
+	let shown = look
+		.clip
+		.map_or(Rect64 { x: 0.0, y: 0.0, ..r }, |clip| local(clip.into()));
 	// Holes paint black into a luminance mask inside the image, so
 	// overlapping holes stay cut; the image's alpha masks the frame.
 	let mut svg = format!(
@@ -167,7 +169,8 @@ fn mask(frame: &Frame) {
 		sh = shown.height.max(0.0),
 	);
 	for hole in &look.holes {
-		let _ = write!(svg, "<path fill='black' d='{}'/>", rounded(local(hole.rect), hole.radius));
+		let path = rounded(local(hole.rect.into()), hole.radius);
+		let _ = write!(svg, "<path fill='black' d='{path}'/>");
 	}
 	svg.push_str(
 		"</mask></defs><rect width='100%' height='100%' fill='white' mask='url(#m)'/></svg>",
@@ -187,7 +190,7 @@ fn mask(frame: &Frame) {
 
 /// An SVG path of `rect` with corner radii `radius` (top-left, top-right,
 /// bottom-right, bottom-left), clamped to fit.
-fn rounded(rect: Rect, radius: [f64; 4]) -> String {
+fn rounded(rect: Rect64, radius: [f64; 4]) -> String {
 	let (x0, y0) = (rect.x, rect.y);
 	let (x1, y1) = (rect.x + rect.width.max(0.0), rect.y + rect.height.max(0.0));
 	let fit = (x1 - x0).min(y1 - y0) / 2.0;
@@ -212,7 +215,7 @@ fn rounded(rect: Rect, radius: [f64; 4]) -> String {
 /// a cross-origin frame's document. `look.isolated` sandboxes the frame
 /// (`allow-scripts` only: an opaque origin) with no referrer; a change
 /// reloads the page, as a sandbox only applies to the next navigation.
-pub fn update(shared: &Shared, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
+pub fn update(shared: &Shared, id: WebViewId, rect: Rect64, look: Option<&WebViewLook>) {
 	let mut frames = shared.webviews.0.borrow_mut();
 	let Some(frame) = frames.iter_mut().find(|f| f.id == id) else {
 		return;

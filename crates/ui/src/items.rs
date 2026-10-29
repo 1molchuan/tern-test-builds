@@ -1059,7 +1059,8 @@ impl Document {
 				self.offset_in(container, scroller)[axis] - pad
 					+ if axis == 1 { border[0] } else { border[3] }
 			};
-		let client = self.client_size(scroller)[axis];
+		let client = self.client_size(scroller);
+		let client = if axis == 1 { client.h } else { client.w };
 		let cs = &n.style.computed;
 		let view = if axis == 1 {
 			[cs.px(P::ScrollPaddingTop, client), client - cs.px(P::ScrollPaddingBottom, client)]

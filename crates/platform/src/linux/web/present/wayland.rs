@@ -35,7 +35,7 @@ use wayland_protocols::wp::{
 
 use super::{Effects, region, slot_failed, still};
 use crate::{
-	Rect, WebViewId, WebViewLook, WebViewSnapshot,
+	Rect64, WebViewId, WebViewLook, WebViewSnapshot,
 	linux::{
 		now,
 		wayland::Conn,
@@ -187,7 +187,7 @@ pub struct Presenter {
 	/// The rectangles they show (window points), as last laid out.
 	rects:      Vec<[i32; 4]>,
 	/// The page's rectangle (window points).
-	page:       Rect,
+	page:       Rect64,
 	/// The look in effect.
 	look:       WebViewLook,
 	/// The app shows it.
@@ -233,7 +233,7 @@ impl Presenter {
 			view,
 			strips: Vec::new(),
 			rects: Vec::new(),
-			page: Rect::default(),
+			page: Rect64::default(),
 			look: WebViewLook::default(),
 			visible: true,
 			mapped: false,
@@ -281,7 +281,7 @@ impl Presenter {
 	}
 
 	/// The page's rectangle (window points).
-	pub const fn page(&self) -> Rect {
+	pub const fn page(&self) -> Rect64 {
 		self.page
 	}
 
@@ -299,7 +299,7 @@ impl Presenter {
 	}
 
 	/// Whether the page shows at `pos` (window points).
-	pub fn shows_at(&self, pos: crate::Point) -> bool {
+	pub fn shows_at(&self, pos: crate::Point64) -> bool {
 		self.showing()
 			&& self.rects.iter().any(|r| {
 				pos.x >= f64::from(r[0])
@@ -323,7 +323,7 @@ impl Presenter {
 
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it); goes out with the window's next commit.
-	pub fn place(&mut self, page: Rect, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: Rect64, look: Option<&WebViewLook>, visible: bool) {
 		self.page = page;
 		if let Some(look) = look {
 			self.look.clone_from(look);
@@ -364,9 +364,9 @@ impl Presenter {
 
 	/// Recomputes the rectangles and makes or drops strips to match.
 	fn layout(&mut self, wl: &Conn) {
-		let mut rects = region(self.page, &self.look, true);
+		let mut rects = region(self.page, &self.look, true, 1.0);
 		if rects.len() > MAX_STRIPS {
-			rects = region(self.page, &self.look, false);
+			rects = region(self.page, &self.look, false, 1.0);
 			rects.truncate(MAX_STRIPS);
 		}
 		self.rects = rects;

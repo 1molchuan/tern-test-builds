@@ -349,7 +349,7 @@ impl App for Launcher {
 				urls: vec!["https://stencil.so".to_owned()],
 				..Default::default()
 			};
-			let anchor = platform::Rect { x: 1.0, y: 2.0, width: 3.0, height: 4.0 };
+			let anchor = platform::Rect::new(1.0, 2.0, 3.0, 4.0);
 			app.system.share(data, anchor);
 		});
 		ui.on(register, EventKind::Click, |app: &mut Self, _| {

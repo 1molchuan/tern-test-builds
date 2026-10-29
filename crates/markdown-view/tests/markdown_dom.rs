@@ -605,7 +605,7 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	handle.set_source(&mut app.ui, &partial);
 	app.ui.update(0.0);
 	let svg = drawing(&app.ui, handle.root).expect("the partial figure draws");
-	assert_eq!(app.ui.box_size(svg), [300.0, 100.0], "sized by the root tag, as written");
+	assert_eq!(app.ui.box_size(svg), stencil_ui::gfx::Size::new(300.0, 100.0), "sized by the root tag, as written");
 
 	// A finished source that does not parse shows as its code.
 	handle.set_streaming(false);
@@ -627,7 +627,7 @@ fn svg_fences_draw_as_they_stream_and_show_a_broken_finish_as_code() {
 	handle.set_source(&mut app.ui, wide);
 	app.ui.update(0.0);
 	let svg = drawing(&app.ui, handle.root).expect("the finished figure draws");
-	let [w, h] = app.ui.box_size(svg);
+	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(svg);
 	assert!(w < 800.0 && (w / h - 10.0).abs() < 0.01, "{w}×{h}");
 }
 
@@ -885,7 +885,7 @@ fn a_long_code_block_lays_out_only_the_line_groups_near_view() {
 	// A group never laid out stands in by its lines at kit's estimated
 	// code line (21.25px).
 	let far = groups[100];
-	assert_eq!(app.ui.box_size(far)[1], 64.0 * 21.25);
+	assert_eq!(app.ui.box_size(far).h, 64.0 * 21.25);
 	assert!(!group_laid_out(&app.ui, far), "a far group lays out no lines");
 
 	let at = source.find("line-09000").expect("match");
@@ -1051,7 +1051,7 @@ fn grouped_code_lines_stack_one_per_row_across_groups() {
 		"both groups are near the viewport"
 	);
 	// 64 lines then 36: the newline ending a group adds no row.
-	let [a, b] = [groups[0], groups[1]].map(|group| app.ui.box_size(group)[1]);
+	let [a, b] = [groups[0], groups[1]].map(|group| app.ui.box_size(group).h);
 	assert!(a > 0.0 && (a / 64.0 - b / 36.0).abs() < 0.5, "one row per line: {a} {b}");
 	assert!(
 		(app.ui.rect(groups[1]).y - (app.ui.rect(groups[0]).y + a)).abs() < 0.5,

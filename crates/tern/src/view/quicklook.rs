@@ -273,7 +273,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 /// so its box is window px: the size grows with the font size, as its
 /// text and chrome do.
 fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
-	let [vw, vh] = app.ui.viewport;
+	let stencil_ui::gfx::Size { w: vw, h: vh } = app.ui.viewport;
 	let zoom = super::zoom::factor(app);
 	let w = (WIDTH * zoom).min(vw - 2.0 * EDGE);
 	let h = ((if page { HEIGHT + 60.0 } else { HEIGHT }) * zoom).min(vh - 2.0 * EDGE);

@@ -27,7 +27,7 @@ use super::{
 use crate::{
 	Atom, ComputedStyle, Dirty, Document, NodeId, NodeKind, Tag,
 	css::{Keyword as K, Length, Property as P, PseudoElement, Value},
-	style, text,
+	gfx, style, text,
 };
 
 /// What kind of box a node generates.
@@ -1172,7 +1172,7 @@ impl Tree<'_> {
 	/// for absolute boxes without a positioned ancestor, else the nearest
 	/// positioned or transformed ancestor, however deep.
 	fn containing_block(&self, c: NodeId, root: NodeId) -> (NodeId, [f32; 2], [f32; 2]) {
-		let viewport = (root, self.doc.viewport, [0.0, 0.0]);
+		let viewport = (root, [self.doc.viewport.w, self.doc.viewport.h], [0.0, 0.0]);
 		if self.doc.nodes[c].layout.data.fixed {
 			return viewport;
 		}
@@ -2196,7 +2196,7 @@ enum Boundary {
 /// `last`. Padding and borders may change too inside a `border-box` that
 /// holds them before and after (they size its content, not its box).
 /// `None` when anything else changed.
-fn moved(old: &Style, new: &Style, last: &LayoutInput, viewport: [f32; 2]) -> Option<Point<f32>> {
+fn moved(old: &Style, new: &Style, last: &LayoutInput, viewport: gfx::Size) -> Option<Point<f32>> {
 	let axis = |start: [taffy::LengthPercentageAuto; 2], end: [taffy::LengthPercentageAuto; 2]| {
 		if start[0] == start[1] && end[0] == end[1] {
 			return Some(0.0);
@@ -2458,8 +2458,8 @@ impl Tree<'_> {
 		let root = self.doc.root();
 		let viewport = self.doc.viewport;
 		compute_root_layout(self, tid(root), Size {
-			width:  AvailableSpace::Definite(viewport[0]),
-			height: AvailableSpace::Definite(viewport[1]),
+			width:  AvailableSpace::Definite(viewport.w),
+			height: AvailableSpace::Definite(viewport.h),
 		});
 	}
 

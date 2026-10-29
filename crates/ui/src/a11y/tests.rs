@@ -378,7 +378,7 @@ fn check_rects(platform: &Platform, app: &App, nodes: &[NodeId], step: &str) {
 			.node_by_tree_local_id(node_id(id), TreeId::ROOT)
 			.expect("held");
 		let b = held.bounding_box().expect("bounds");
-		let r = crate::paint::client_rect(&app.ui, id);
+		let r = app.ui.rect_now(id);
 		let near = |a: f64, b: f32| (a - f64::from(b)).abs() < 1e-3;
 		assert!(
 			near(b.x0, r.x) && near(b.y0, r.y) && near(b.x1, r.right()) && near(b.y1, r.bottom()),
@@ -574,7 +574,7 @@ fn changes_away_from_the_focus_may_wait() {
 	app.ui.set_style(tall, "height:200px;margin:0");
 	app.ui.append_text(tall, "Tall");
 	app.ui.update(0.0);
-	let r = crate::paint::client_rect(&app.ui, scroller);
+	let r = app.ui.rect_now(scroller);
 	let wheel = InputEvent::Wheel {
 		x:        r.x + 5.0,
 		y:        r.y + 5.0,

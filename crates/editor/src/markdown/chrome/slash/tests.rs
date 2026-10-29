@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use stencil_markdown::edit::NodeType;
-use stencil_ui::{InputEvent, Key, Modifiers, Pointer, ScrollPhase, gfx::Rect, paint};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer, ScrollPhase, gfx::Rect};
 
 use super::{ENTRIES, Open, open_at};
 use crate::markdown::tests::{App, app, frame, goto};
@@ -45,7 +45,7 @@ fn labels(app: &mut App) -> Vec<&'static str> {
 
 /// The rect of `node` (viewport px).
 fn rect(app: &App, node: stencil_ui::NodeId) -> Rect {
-	paint::client_rect(&app.ui, node)
+	app.ui.rect_now(node)
 }
 
 /// The pane the palette stays inside (the scroller less its scrollbars'

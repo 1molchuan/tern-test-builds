@@ -425,7 +425,7 @@ impl Remote {
 					None => app.session.current_host(),
 				};
 				let at = app.ui.viewport;
-				hosts::open_popover(app, id, at[0] * 0.5 - 170.0, 64.0);
+				hosts::open_popover(app, id, at.w * 0.5 - 170.0, 64.0);
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Hosts => {

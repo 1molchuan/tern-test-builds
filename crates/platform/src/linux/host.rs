@@ -19,7 +19,8 @@ use crate::Tray;
 use crate::{
 	Accelerator, App, Backdrop, ClipboardData, Contents, Cursor, Decorations, DialogId, Display,
 	DragData, DragOps, DropOp, Event, HostError, Image, KeepAwake, Menu, MessageBox, OpenDialog,
-	Point, Progress, Rect, SaveDialog, Size, TextFieldFrame, TextInput, WindowOptions, menu,
+	Point, Point64, Progress, Rect, Rect64, SaveDialog, Size, TextFieldFrame, TextInput,
+	WindowOptions, menu,
 };
 #[cfg(feature = "webview")]
 use crate::{EditCommand, WebNav, WebViewId};
@@ -58,7 +59,7 @@ impl Host {
 
 	/// Current content size in points.
 	pub fn size(&self) -> Size {
-		self.win.size.get()
+		self.win.size.get().into()
 	}
 
 	/// Device pixels per point: on Wayland the compositor's fractional
@@ -103,7 +104,7 @@ impl Host {
 	/// [`App::resized`](crate::App::resized) after the current callback)
 	/// unless the server dictates the size (maximized, full screen, tiled).
 	pub fn set_content_size(&mut self, size: Size) {
-		self.win.set_content_size(size);
+		self.win.set_content_size(size.into());
 	}
 
 	/// Whether the user is resizing the window interactively (the
@@ -247,7 +248,7 @@ impl Host {
 	/// window managers answer). Only effective while handling a pointer
 	/// press.
 	pub fn show_window_menu(&mut self, at: Point) {
-		self.win.show_window_menu(at);
+		self.win.show_window_menu(at.into());
 	}
 
 	/// Focuses (`Some`) or blurs (`None`) text input. While focused, the
@@ -261,7 +262,7 @@ impl Host {
 	/// text (through the locale's compose sequences) and
 	/// [`Event::Command`](crate::Event::Command)s.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.win.set_text_input(input.map(|input| input.caret));
+		self.win.set_text_input(input.map(|input| input.caret.into()));
 	}
 
 	/// Always `false`: the input method reads no field
@@ -559,7 +560,8 @@ impl Host {
 	/// through, so apps there poll the cursor and switch
 	/// [`set_click_through`](Self::set_click_through).
 	pub fn set_input_region(&mut self, rects: Option<&[Rect]>) {
-		self.win.set_input_region(rects);
+		let rects: Option<Vec<Rect64>> = rects.map(|rects| rects.iter().map(|&r| r.into()).collect());
+		self.win.set_input_region(rects.as_deref());
 	}
 
 	/// No-op: the host runs no tray icon (neither a status notifier item,
@@ -589,6 +591,7 @@ impl Host {
 	/// the URLs) as text.
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
 		let shared = &self.win.shared;
+		let image = image.map(|(image, at)| (image, Point64::from(at)));
 		shared.server.request_drag(&self.win, data, image, allowed);
 	}
 
@@ -682,7 +685,7 @@ impl Host {
 	/// has the layer shell), else `None`.
 	pub fn cursor_position(&self) -> Option<Point> {
 		let shared = &self.win.shared;
-		shared.server.cursor_position(shared)
+		shared.server.cursor_position(shared).map(Point::from)
 	}
 
 	/// Turns the global input monitor on or off for this window: while on,
@@ -776,7 +779,7 @@ impl Host {
 		rect: Rect,
 		store: crate::WebStore<'_>,
 	) -> WebViewId {
-		self.win.webviews.create(&self.win, url, rect, store)
+		self.win.webviews.create(&self.win, url, rect.into(), store)
 	}
 
 	/// Erases every cookie, storage and cache entry of `store` (a private
@@ -874,7 +877,7 @@ impl Host {
 	/// ([`webviews_in_step`](Self::webviews_in_step)).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&crate::WebViewLook>) {
-		self.win.webviews.place(&self.win, id, rect, look);
+		self.win.webviews.place(&self.win, id, rect.into(), look);
 	}
 
 	/// Stacks web views in `order`, back to front, above the ones it leaves
@@ -1012,7 +1015,7 @@ impl Window {
 	/// window is placed, at the origin for others (Wayland hides where
 	/// toplevels are).
 	pub fn frame(&self) -> Rect {
-		self.win.frame()
+		self.win.frame().into()
 	}
 
 	/// Moves and resizes the window's content area (screen points, top-left
@@ -1025,7 +1028,7 @@ impl Window {
 	/// toplevels).
 	pub fn set_frame(&self, frame: Rect) {
 		if self.is_open() {
-			self.win.set_frame(frame);
+			self.win.set_frame(frame.into());
 		}
 	}
 

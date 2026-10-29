@@ -463,6 +463,7 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	app.pane_drag.hover = hover;
 	let (overlay, label) = (app.pane_drag.overlay, app.pane_drag.label);
 	let stage = app.ui.box_size(app.stage.root());
+	let stage = [stage.w, stage.h];
 	let size = app
 		.pane_drag
 		.dragging
@@ -527,6 +528,7 @@ pub fn show_zone(app: &mut Tern, zone: Option<(Rect, &str)>) {
 /// itself, as a centered card) labeled as given, or hides it.
 pub fn show_on_pane(app: &mut Tern, target: Option<(u64, Place, &str)>) {
 	let stage = app.ui.box_size(app.stage.root());
+	let stage = [stage.w, stage.h];
 	let area = target.and_then(|(pane, place, label)| {
 		let r = pane_rect(app, pane)?;
 		Some((pane, zone(r, place, stage, crate::session::pip::TERMINAL_SIZE), place, label))

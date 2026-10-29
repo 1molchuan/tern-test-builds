@@ -26,7 +26,7 @@ use stencil_markdown::{
 	is_model_fence,
 };
 use stencil_ui::{
-	Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, paint, ui,
+	Event, EventKind, Key, KeyPress, NodeId, Ui, css::Property as P, gfx::Rect, ui,
 };
 
 use super::place::{Placement, Side, place};
@@ -251,7 +251,7 @@ fn follow<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>) {
 		return;
 	};
 	ui.flush();
-	let anchor = paint::client_rect(ui, dom);
+	let anchor = ui.rect_now(dom);
 	put(ed, ui, pop, anchor, Side::Below);
 }
 
@@ -428,7 +428,7 @@ pub(super) fn put<A: 'static>(
 ) -> Placement {
 	ui.style(pop).clear(P::MaxHeight).clear(P::MaxWidth);
 	ui.flush();
-	let mut size = paint::client_rect(ui, pop);
+	let mut size = ui.rect_now(pop);
 	let bounds = super::place::pane(ui, ed.root);
 	let zoom = ui.current_zoom(ed.col);
 	let room = bounds.w - 2.0 * MARGIN;
@@ -437,10 +437,10 @@ pub(super) fn put<A: 'static>(
 		let z = if zoom > 0.0 { zoom } else { 1.0 };
 		ui.style(pop).set(P::MaxWidth, (room / z).floor());
 		ui.flush();
-		size = paint::client_rect(ui, pop);
+		size = ui.rect_now(pop);
 	}
 	let p = place(anchor, [size.w, size.h], bounds, GAP, MARGIN, prefer);
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col);
 	let [x, y] = p.local(col, z);
 	let z = if z > 0.0 { z } else { 1.0 };

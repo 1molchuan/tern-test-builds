@@ -498,8 +498,8 @@ fn scroll_to_show<A: 'static>(ui: &mut Ui<A>, list: NodeId, node: NodeId) {
 	// In layout px (the glass's opening scale aside).
 	ui.flush();
 	let y = ui.scrolled_offset_in(node, list)[1];
-	let h = ui.box_size(node)[1];
-	let view = ui.client_size(list)[1];
+	let h = ui.box_size(node).h;
+	let view = ui.client_size(list).h;
 	let top = ui.node(list).scroll[1];
 	let to = if y < 0.0 {
 		top + y
@@ -535,8 +535,8 @@ fn put<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, force: bool) {
 	// list as tall as its rows, up to the cap.
 	ui.style(list).set(P::MaxHeight, MAX_H);
 	ui.flush();
-	let [w, natural_h] = ui.box_size(pop);
-	let chrome_h = natural_h - ui.box_size(list)[1];
+	let stencil_ui::gfx::Size { w, h: natural_h } = ui.box_size(pop);
+	let chrome_h = natural_h - ui.box_size(list).h;
 	let h = natural_h.min(MAX_H * z);
 	let p = place(anchor, [w, h], pane, GAP * z, MARGIN * z, Side::Below);
 	let max_h = p.max_h.min(MAX_H * z);

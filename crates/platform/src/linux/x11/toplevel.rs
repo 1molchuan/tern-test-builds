@@ -41,7 +41,7 @@ use x11rb::{
 
 use super::{Conn, raw};
 use crate::{
-	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Level, Point, Rect, Size, WindowOptions,
+	Backdrop, Chrome, Cursor, Decorations, KeepAwake, Level, Point64, Rect64, Size64, WindowOptions,
 	app_identity,
 	linux::{
 		GpuSurface,
@@ -92,9 +92,9 @@ pub struct Toplevel {
 	/// It takes no focus until [`make_key`](Self::make_key).
 	passive:      bool,
 	/// The smallest content size in points.
-	min_size:     Size,
+	min_size:     Size64,
 	/// The one content size of a window the user cannot resize.
-	fixed:        Cell<Option<Size>>,
+	fixed:        Cell<Option<Size64>>,
 	/// Where the content's top-left corner was asked to be (pixels), which
 	/// `WM_NORMAL_HINTS` carries from then on.
 	placed:       Cell<Option<(i32, i32)>>,
@@ -146,8 +146,8 @@ impl Toplevel {
 		let xcb = x.xcb;
 		let scale = x.scale.get();
 		let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as u16;
-		let (width, height) = (px(options.size.width), px(options.size.height));
-		let placed = options.position.map(|at| screen_pixels(at, scale));
+		let (width, height) = (px(f64::from(options.size.w)), px(f64::from(options.size.h)));
+		let placed = options.position.map(|at| screen_pixels(at.into(), scale));
 		let compositing = compositing(x);
 		let material = options.material.is_some() && compositing;
 		let bare = options.chrome == Chrome::Bare && compositing;
@@ -306,8 +306,8 @@ impl Toplevel {
 			decorated: Cell::new(decorated),
 			material,
 			passive: options.non_activating,
-			min_size: options.min_size,
-			fixed: Cell::new((!options.resizable).then_some(options.size)),
+			min_size: options.min_size.into(),
+			fixed: Cell::new((!options.resizable).then(|| options.size.into())),
 			placed: Cell::new(placed),
 			moving: Cell::new(false),
 			input: RefCell::new(None),
@@ -377,10 +377,10 @@ impl Toplevel {
 	// --------------------------------------------------------- configure
 
 	/// The window's size and states in points.
-	fn current(&self) -> (Size, States) {
+	fn current(&self) -> (Size64, States) {
 		let scale = self.x.scale.get();
 		let (width, height) = self.pixels.get();
-		let size = Size { width: f64::from(width) / scale, height: f64::from(height) / scale };
+		let size = Size64 { width: f64::from(width) / scale, height: f64::from(height) / scale };
 		let wm = self.wm_states.get();
 		let states = States {
 			activated: self.active.get(),
@@ -485,7 +485,7 @@ impl Toplevel {
 	/// gravity).
 	fn set_size_hints(&self) {
 		let scale = self.x.scale.get();
-		let px = |size: Size| {
+		let px = |size: Size64| {
 			let px = |v: f64| (v * scale).round().clamp(1.0, f64::from(i16::MAX)) as i32;
 			(px(size.width), px(size.height))
 		};
@@ -568,7 +568,7 @@ impl Toplevel {
 	}
 
 	/// No-op: the window already has the size the app is told.
-	pub const fn resized(&self, _win: &Win, _size: Size, _scale: f64) {}
+	pub const fn resized(&self, _win: &Win, _size: Size64, _scale: f64) {}
 
 	/// Asks the window manager, in one configure request, for a content
 	/// size of `size` points (a window the user cannot resize changes its
@@ -577,7 +577,7 @@ impl Toplevel {
 	/// gravity, so the window manager places the content, not its frame,
 	/// there) and [`frame`](Self::frame) reports it until the window
 	/// manager answers.
-	pub fn request_geometry(&self, _win: &Win, at: Option<Point>, size: Option<Size>) {
+	pub fn request_geometry(&self, _win: &Win, at: Option<Point64>, size: Option<Size64>) {
 		let scale = self.x.scale.get();
 		let mut aux = ConfigureWindowAux::new();
 		let mut hints = false;
@@ -736,14 +736,14 @@ impl Toplevel {
 
 	/// The content area in screen points: where it was moved to while the
 	/// window manager has not answered the move yet.
-	pub fn frame(&self, win: &Win) -> Rect {
+	pub fn frame(&self, win: &Win) -> Rect64 {
 		let size = win.size.get();
 		let scale = self.x.scale.get();
 		let (x, y) = match self.placed.get() {
 			Some(placed) if self.moving.get() || !self.mapped.get() => placed,
 			_ => self.root_origin().unwrap_or_default(),
 		};
-		Rect {
+		Rect64 {
 			x:      f64::from(x) / scale,
 			y:      f64::from(y) / scale,
 			width:  size.width,
@@ -813,9 +813,9 @@ impl Toplevel {
 	/// window again (`None`: the default shape). A repeat of the current
 	/// shape sends nothing. Without the SHAPE extension the whole window
 	/// keeps the pointer.
-	pub fn set_input_region(&self, rects: Option<&[Rect]>) {
+	pub fn set_input_region(&self, rects: Option<&[Rect64]>) {
 		let scale = self.x.scale.get();
-		let pixels = |rect: &Rect| outward(rect, scale);
+		let pixels = |rect: &Rect64| outward(rect, scale);
 		let mut input = self.input.borrow_mut();
 		let same = match (input.as_deref(), rects) {
 			(None, None) => true,
@@ -859,7 +859,7 @@ impl Toplevel {
 
 	/// Opens the window manager's window menu at `at` for the press being
 	/// handled (`_GTK_SHOW_WINDOW_MENU`, which needs the pointer released).
-	pub fn show_window_menu(&self, _win: &Win, at: Point) {
+	pub fn show_window_menu(&self, _win: &Win, at: Point64) {
 		let Some((x, y)) = self.root_origin() else {
 			return;
 		};
@@ -923,7 +923,7 @@ impl Toplevel {
 
 	/// The resize edge at `pos`: a band inside the edges (the window manager
 	/// draws no frame to resize from).
-	pub fn edge_at(&self, win: &Win, pos: Point, _on_frame: bool) -> Option<Edge> {
+	pub fn edge_at(&self, win: &Win, pos: Point64, _on_frame: bool) -> Option<Edge> {
 		Edge::within(pos, win.size.get())
 	}
 
@@ -986,7 +986,7 @@ fn net_states(atoms: &super::Atoms, options: &WindowOptions) -> Vec<u32> {
 
 /// The root-window pixel of screen point `at` (the same scale on every
 /// monitor), within X's 16-bit coordinates.
-fn screen_pixels(at: Point, scale: f64) -> (i32, i32) {
+fn screen_pixels(at: Point64, scale: f64) -> (i32, i32) {
 	let px = |v: f64| {
 		(v * scale)
 			.round()

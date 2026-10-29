@@ -17,7 +17,7 @@
 use std::cell::RefCell;
 
 use stencil_textbuf::segment;
-use stencil_ui::{Document, NodeId, ScrollBehavior, ScrollBlock, gfx::Rect, paint};
+use stencil_ui::{Document, NodeId, ScrollBehavior, ScrollBlock, gfx::Rect};
 
 use super::DocView;
 use crate::edit::{
@@ -527,8 +527,8 @@ pub fn scroller(ui: &mut Document, node: NodeId) -> Option<NodeId> {
 
 /// The visible part (viewport px) of scroll container `s`.
 fn visible_rect(ui: &Document, s: NodeId) -> Rect {
-	let rect = paint::client_rect(ui, s);
-	let [w, h] = ui.client_size(s);
+	let rect = ui.rect_now(s);
+	let stencil_ui::gfx::Size { w, h } = ui.client_size(s);
 	Rect::new(rect.x, rect.y, w, h)
 }
 
@@ -600,7 +600,7 @@ pub fn page(
 	};
 	let caret = caret_coords(view, ui, doc, head, assoc)?;
 	let x = goal.unwrap_or(caret.x);
-	let h = ui.client_size(s)[1];
+	let h = ui.client_size(s).h;
 	let moved = scroll_by(ui, s, f32::from(dir) * h);
 	if moved.abs() < 1.0 {
 		return Some((edge(), Some(x)));

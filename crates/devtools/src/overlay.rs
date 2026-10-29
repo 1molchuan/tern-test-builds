@@ -13,7 +13,7 @@
 
 use std::borrow::Cow;
 
-use stencil_ui::{Document, NodeId, Tag, css::Property, paint};
+use stencil_ui::{Document, NodeId, Tag, css::Property, gfx::Size};
 
 use crate::{link::Highlight, node};
 
@@ -248,7 +248,7 @@ struct Geometry {
 impl Geometry {
 	/// The inline styles of margin, border, padding and label, plus the
 	/// label text, in the overlay's CSS px (viewport px over `zoom`).
-	fn styles(&self, viewport: [f32; 2], zoom: f32) -> [String; 5] {
+	fn styles(&self, viewport: Size, zoom: f32) -> [String; 5] {
 		let z = |v: f32| v / zoom.max(0.01);
 		let ring = |rect: [f32; 4], widths: [f32; 4], color: &str, fill: &str| {
 			format!(
@@ -291,14 +291,14 @@ impl Geometry {
 		// inside its top.
 		let outer = self.margin.unwrap_or(self.border);
 		let (h, gap) = (22.0, 6.0);
-		let y = if outer[1] + outer[3] + gap + h <= viewport[1] {
+		let y = if outer[1] + outer[3] + gap + h <= viewport.h {
 			outer[1] + outer[3] + gap
 		} else if outer[1] - gap - h >= 0.0 {
 			outer[1] - gap - h
 		} else {
 			outer[1].max(0.0) + gap
 		};
-		let x = outer[0].clamp(0.0, (viewport[0] - 120.0).max(0.0));
+		let x = outer[0].clamp(0.0, (viewport.w - 120.0).max(0.0));
 		let label = format!(
 			"position:absolute;left:{}px;top:{}px;height:{}px;display:flex;align-items:center;gap:\
 			 8px;padding:0 8px;border-radius:4px;background:#fff;color:#1d1d1f;box-shadow:0 0 0 1px \
@@ -317,11 +317,11 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 	if !doc.contains(node) || !doc.is_attached(node) || doc.node(node).is_text() {
 		return None;
 	}
-	let r = paint::client_rect(doc, node);
+	let r = doc.rect_now(node);
 	let n = doc.node(node);
 	let base = doc
 		.parent(node)
-		.map_or(doc.viewport[0], |p| doc.node(p).layout().width);
+		.map_or(doc.viewport.w, |p| doc.node(p).layout().width);
 	let style = &n.style().computed;
 	let margins =
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]

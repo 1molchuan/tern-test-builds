@@ -188,7 +188,7 @@ fn a_glance_shows_no_caret_and_needs_no_frames() {
 	let now = ui.now + 600.0;
 	assert!(!md.tick(ui, doc, now), "nothing to blink at a glance");
 	app.ui.update(now);
-	let r = stencil_ui::paint::client_rect(&app.ui, over);
+	let r = app.ui.rect_now(over);
 	assert!(r.w == 0.0 && r.h == 0.0, "the overlay is hidden: {r:?}");
 }
 
@@ -204,7 +204,7 @@ fn an_ime_composition_shows_marked_text_then_commits_once() {
 	let el = app.md().preedit_el.expect("the marked text shows");
 	assert_eq!(app.ui.text_content(el), "にほ");
 	assert_eq!(app.text(), text, "composing writes nothing");
-	let r = stencil_ui::paint::client_rect(&app.ui, el);
+	let r = app.ui.rect_now(el);
 	assert!((r.x - before.x).abs() < 1.0, "at the caret: {r:?} {before:?}");
 	app.send(InputEvent::Text("日本".into()));
 	after(&mut app, 16.0);
@@ -228,7 +228,7 @@ fn the_caret_moves_with_text_a_resize_reflows_in_the_same_frame() {
 		after(&mut app, 16.0);
 		let over = app.md().over;
 		let cell = app.md().overlay.borrow().caret.expect("a caret");
-		let o = stencil_ui::paint::client_rect(&app.ui, over);
+		let o = app.ui.rect_now(over);
 		let drawn = cell.translate(o.x, o.y);
 		let text = app.caret().expect("a caret");
 		assert!(

@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use stencil_platform::Point;
 use stencil_ui::gfx;
 
 use crate::{
+	geom::Point,
 	pattern::PatternModel,
 	render::{
 		PetSkin,

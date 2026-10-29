@@ -54,7 +54,7 @@ use stencil_markdown::{
 };
 use stencil_ui::{
 	Event, EventKind, Handle as _, Key, KeyPress, NodeId, PointerButton, PointerType, Ui,
-	css::Property as P, paint, ui,
+	css::Property as P, ui,
 };
 
 use super::{
@@ -249,7 +249,7 @@ fn block_at<A: 'static>(
 	x: f32,
 	y: f32,
 ) -> Option<(usize, usize)> {
-	let col = paint::client_rect(ui, ed.editor.root());
+	let col = ui.rect_now(ed.editor.root());
 	if col.w < 2.0 || y < col.y || y > col.bottom() {
 		return None;
 	}
@@ -265,7 +265,7 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, us
 		return hide(ed, ui);
 	};
 	ui.flush();
-	let rect = paint::client_rect(ui, el);
+	let rect = ui.rect_now(el);
 	let doc = &ed.editor.state().doc;
 	let item = doc
 		.resolve(unit.0)
@@ -274,7 +274,7 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, us
 	// A list item's handle sits left of its marker (drawn in the list's
 	// padding), never over it.
 	let left = match ui.parent(el) {
-		Some(list) if item => paint::client_rect(ui, list).x,
+		Some(list) if item => ui.rect_now(list).x,
 		_ => rect.x,
 	};
 	let line = Selection::find_from(&doc.resolve(unit.0 + 1), 1, true)
@@ -283,7 +283,7 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usize, us
 		.and_then(|h| ed.editor.coords_at_pos(ui, h, 1))
 		.filter(|l| l.y >= rect.y - 1.0 && l.bottom() <= rect.bottom() + 1.0);
 	let mid = line.map_or_else(|| rect.y + rect.h.min(HANDLE_H) / 2.0, |l| l.y + l.h / 2.0);
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col).max(0.01);
 	ui.style(els.root)
 		.set(P::Top, ((mid - HANDLE_H / 2.0 - col.y) / z).round())
@@ -606,7 +606,7 @@ fn start<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, press: Press) -
 
 /// Viewport (`x`, `y`) in the column's px.
 fn col_point<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, x: f32, y: f32) -> (f32, f32) {
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(ed.col).max(0.01);
 	((x - col.x) / z, (y - col.y) / z)
 }
@@ -618,7 +618,7 @@ fn geometry<A: 'static>(ui: &Ui<A>, el: Option<NodeId>, col: NodeId) -> Option<(
 	if !ui.node(el).layout().has_box || ui.ancestors(el).any(|a| ui.skips_contents(a)) {
 		return None;
 	}
-	Some((ui.offset_in(el, col)[1], ui.box_size(el)[1]))
+	Some((ui.offset_in(el, col)[1], ui.box_size(el).h))
 }
 
 /// Sets `el`'s vertical translation (column px).
@@ -1165,7 +1165,7 @@ fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, m
 		open.close(ui);
 	}
 	ui.flush();
-	let anchor = paint::client_rect(ui, els.grip);
+	let anchor = ui.rect_now(els.grip);
 	let menu = menu
 		.class("mde-block-menu")
 		.invoker(els.grip)
@@ -1175,8 +1175,8 @@ fn show_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, els: Els, m
 	let size = ui.box_size(root);
 	let z = ui.current_zoom(root).max(0.01);
 	let bounds = super::place::pane(ui, ed.root);
-	let (h, margin) = (size[1] * z, 8.0);
-	let mut p = place(anchor, [size[0] * z, h], bounds, 4.0, margin, Side::Below);
+	let (h, margin) = (size.h * z, 8.0);
+	let mut p = place(anchor, [size.w * z, h], bounds, 4.0, margin, Side::Below);
 	if p.max_h < h && h <= bounds.h - 2.0 * margin {
 		// Too tall for either side of the grip but not for the pane: it
 		// slides over the grip's line to show whole, as a context menu does.

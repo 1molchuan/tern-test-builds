@@ -272,7 +272,7 @@ pub fn select(doc: &mut Document) {
 		let shows = if held {
 			doc.visible_part(c).map_or(line, |[_, bottom]| bottom)
 		} else {
-			border + line + doc.client_size(c)[1]
+			border + line + doc.client_size(c).h
 		};
 		let mut slots = SmallVec::new();
 		let node = match pick(doc, c, c, 0.0, [border + line, shows], &mut slots) {

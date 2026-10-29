@@ -41,7 +41,8 @@ use web_sys::{
 
 use super::{input, shared::Shared};
 use crate::{
-	Blob, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point, conventions::Held,
+	Blob, DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point, Point64,
+	conventions::Held,
 };
 
 /// `DataTransfer` type marking this page's own drags; its value is the
@@ -66,7 +67,7 @@ struct Outgoing {
 	/// What the drag carries.
 	data:    DragData,
 	/// Drag image and the point of it held under the pointer (image points).
-	image:   Option<(Image, Point)>,
+	image:   Option<(Image, Point64)>,
 	/// What targets may do.
 	allowed: DragOps,
 }
@@ -79,7 +80,7 @@ pub struct Drag {
 	inside:    Cell<bool>,
 	/// Position, modifiers and allowed operations last delivered for the drag
 	/// over the canvas.
-	last:      Cell<Option<(Point, Modifiers, DragOps)>>,
+	last:      Cell<Option<(Point64, Modifiers, DragOps)>>,
 	/// The app's answer for the drag over the canvas (`None` rejects).
 	answer:    Cell<Option<DropOp>>,
 	/// Allowed operations of the [`Event::DragEnter`]/[`Event::DragOver`]
@@ -150,7 +151,7 @@ impl Drag {
 /// capture), or, anywhere else, delivers [`Event::DragEnded`] with `None`
 /// once the callback returns. A second call on the same press replaces the
 /// first, which ends with `DragEnded(None)`.
-pub fn start(shared: &Shared, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+pub fn start(shared: &Shared, data: &DragData, image: Option<(&Image, Point64)>, allowed: DragOps) {
 	let Some(pointer) = shared.drag.pressing.get().filter(|_| !allowed.is_empty()) else {
 		// Queued: the app is in a callback.
 		shared.dispatch(Event::DragEnded(None));
@@ -290,7 +291,7 @@ pub fn drag_enter(shared: &Shared, event: &web_sys::Event) {
 	shared.drag.last.set(Some(sample));
 	// A queued enter leaves the drag rejected until the app answers.
 	shared.drag.answer.set(None);
-	shared.dispatch(Event::DragEnter { pos, kinds: kinds(&transfer), allowed, mods });
+	shared.dispatch(Event::DragEnter { pos: pos.into(), kinds: kinds(&transfer), allowed, mods });
 	answer(shared, event, &transfer);
 }
 
@@ -313,7 +314,7 @@ pub fn drag_over(shared: &Shared, event: &web_sys::Event) {
 fn over(shared: &Shared, event: &DragEvent, transfer: &DataTransfer) {
 	let sample @ (pos, mods, allowed) = sample(shared, event, transfer);
 	if shared.drag.last.replace(Some(sample)) != Some(sample) {
-		shared.dispatch(Event::DragOver { pos, allowed, mods });
+		shared.dispatch(Event::DragOver { pos: pos.into(), allowed, mods });
 	}
 	answer(shared, event, transfer);
 }
@@ -323,7 +324,7 @@ fn sample(
 	shared: &Shared,
 	event: &DragEvent,
 	transfer: &DataTransfer,
-) -> (Point, Modifiers, DragOps) {
+) -> (Point64, Modifiers, DragOps) {
 	(
 		input::position(event),
 		Held::of_mouse(event).modifiers(shared.keymap),
@@ -383,7 +384,7 @@ pub fn drop(shared: &Shared, event: &web_sys::Event) {
 		shared.dispatch(Event::DragLeave);
 		return;
 	};
-	let pos = input::position(event);
+	let pos = Point::from(input::position(event));
 	if let Some(data) = own_data(&transfer) {
 		shared.dispatch(Event::Drop { pos, data, op });
 		return;
@@ -543,8 +544,8 @@ fn drop_op(drop_effect: &str) -> Option<DropOp> {
 /// translucent square held at its center.
 fn drag_image(
 	shared: &Shared,
-	image: Option<(Image, Point)>,
-) -> Option<(HtmlCanvasElement, Point)> {
+	image: Option<(Image, Point64)>,
+) -> Option<(HtmlCanvasElement, Point64)> {
 	let body = shared.document.body()?;
 	let canvas = shared
 		.document
@@ -588,7 +589,7 @@ fn drag_image(
 			context.set_line_width(scale);
 			context.stroke_rect(scale / 2.0, scale / 2.0, side - scale, side - scale);
 			let half = DEFAULT_IMAGE / 2.0;
-			((DEFAULT_IMAGE, DEFAULT_IMAGE), Point { x: half, y: half })
+			((DEFAULT_IMAGE, DEFAULT_IMAGE), Point64 { x: half, y: half })
 		},
 	};
 	let (width, height) = (format!("{}px", size.0), format!("{}px", size.1));

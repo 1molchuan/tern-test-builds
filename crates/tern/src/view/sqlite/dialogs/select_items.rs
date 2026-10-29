@@ -120,7 +120,8 @@ pub(super) struct Fk {
 fn place(ui: &mut Ui<Tern>, card: NodeId, anchor: NodeId, root: NodeId) {
 	let z = ui.current_zoom(root);
 	let (c, a) = (ui.rect(card), ui.rect(anchor));
-	let [w, h] = ui.box_size(root).map(|v| v / z);
+	let size = ui.box_size(root);
+	let (w, h) = (size.w / z, size.h / z);
 	let (dx, dy, ch) = ((a.x - c.x) / z, (a.y - c.y) / z, c.h / z);
 	let left = dx.clamp(12.0, (c.w / z - w - 12.0).max(12.0));
 	let below = dy + a.h / z + 6.0;

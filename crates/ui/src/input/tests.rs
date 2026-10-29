@@ -402,7 +402,7 @@ fn content_moving_under_a_still_pointer_updates_hover() {
 	// A drag released beyond the window's edge leaves the pointer there:
 	// what moves meanwhile waits for it to come back.
 	send(&mut app, move_to(), Some(a));
-	app.ui.input.pointer = Some([app.ui.viewport[0] + 10.0, 1.0]);
+	app.ui.input.pointer = Some([app.ui.viewport.w + 10.0, 1.0]);
 	app.ui.input.moved(b);
 	assert!(!update_hover(&mut app, ui_of, &at_b), "not beyond the window's edge");
 	app.ui.input.pointer = Some([1.0, 1.0]);
@@ -1771,7 +1771,7 @@ fn overwrite_mode_types_over_graphemes_up_to_the_line_break() {
 fn textarea_scrolls_to_keep_the_caret_visible() {
 	let (mut app, area) = textarea_app("");
 	app.ui.host.smooth_scroll = false;
-	let height = app.ui.client_size(area)[1];
+	let height = app.ui.client_size(area).h;
 	assert!(height > 0.0, "two lines tall by default");
 	for line in ["1", "2", "3", "4", "5"] {
 		send(&mut app, InputEvent::Text(line.into()), None);

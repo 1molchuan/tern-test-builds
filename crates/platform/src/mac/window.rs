@@ -39,7 +39,7 @@ use super::{
 	menu, system,
 	view::{StencilView, ViewConfig},
 };
-use crate::{App, Chrome, Event, Level, Material, Point, Rect, WindowOptions};
+use crate::{App, Chrome, Event, Level, Material, Point64, Rect64, Size64, WindowOptions};
 
 /// An open window and its delegate (the window only weakly references its
 /// delegate).
@@ -475,7 +475,8 @@ fn forget_window(delegate: usize) {
 /// Creates and configures a window, registers it, attaches the app and
 /// shows the window (unless `options.visible` is off).
 pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn App>) -> Window {
-	let content = NSRect::new(NSPoint::ZERO, NSSize::new(options.size.width, options.size.height));
+	let size = Size64::from(options.size);
+	let content = NSRect::new(NSPoint::ZERO, NSSize::new(size.width, size.height));
 	let bare = options.chrome == Chrome::Bare;
 	let system = options.chrome == Chrome::System;
 	let mut style = if bare {
@@ -535,7 +536,8 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	if options.click_through {
 		window.setIgnoresMouseEvents(true);
 	}
-	window.setContentMinSize(NSSize::new(options.min_size.width, options.min_size.height));
+	let min_size = Size64::from(options.min_size);
+	window.setContentMinSize(NSSize::new(min_size.width, min_size.height));
 	window.setTabbingMode(NSWindowTabbingMode::Disallowed);
 	window.setAcceptsMouseMovedEvents(true);
 
@@ -567,8 +569,8 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 		view.layout_traffic_lights();
 		view.observe_titlebar_frames(&titlebar_views(&window));
 	}
-	match options.position {
-		Some(Point { x, y }) => {
+	match options.position.map(Point64::from) {
+		Some(Point64 { x, y }) => {
 			window.setFrameTopLeftPoint(NSPoint::new(x, primary_screen_height(mtm) - y));
 		},
 		None => window.center(),
@@ -581,8 +583,8 @@ pub fn open_window(mtm: MainThreadMarker, options: &WindowOptions, app: Box<dyn 
 	});
 	let handle = Window::new(window.clone(), view.clone());
 	tracing::info!(
-		width = options.size.width,
-		height = options.size.height,
+		width = size.width,
+		height = size.height,
 		scale = window.backingScaleFactor(),
 		"window created"
 	);
@@ -634,8 +636,8 @@ fn primary_screen_height(mtm: MainThreadMarker) -> f64 {
 
 /// An AppKit screen rect (bottom-left origin, y up) in top-left screen
 /// points (y down from the primary screen's top).
-pub fn rect_from_screen(mtm: MainThreadMarker, rect: NSRect) -> Rect {
-	Rect {
+pub fn rect_from_screen(mtm: MainThreadMarker, rect: NSRect) -> Rect64 {
+	Rect64 {
 		x:      rect.origin.x,
 		y:      primary_screen_height(mtm) - rect.origin.y - rect.size.height,
 		width:  rect.size.width,
@@ -644,7 +646,7 @@ pub fn rect_from_screen(mtm: MainThreadMarker, rect: NSRect) -> Rect {
 }
 
 /// A top-left screen rect as an AppKit screen rect (bottom-left origin).
-pub fn rect_to_screen(mtm: MainThreadMarker, rect: Rect) -> NSRect {
+pub fn rect_to_screen(mtm: MainThreadMarker, rect: Rect64) -> NSRect {
 	NSRect::new(
 		NSPoint::new(rect.x, primary_screen_height(mtm) - rect.y - rect.height),
 		NSSize::new(rect.width, rect.height),

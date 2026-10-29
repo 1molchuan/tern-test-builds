@@ -18,7 +18,7 @@
 //! instead (not primary) until every finger lifted.
 
 use crate::{
-	Event, Modifiers, PencilAction, Point, Pointer, PointerButton, PointerType, ScrollPhase,
+	Event, Modifiers, PencilAction, Point64, Pointer, PointerButton, PointerType, ScrollPhase,
 };
 
 /// How far (points) two fingers move before they commit: their centroid
@@ -40,7 +40,7 @@ pub struct Touch {
 	/// The `UITouch`'s address: stable while the contact lasts.
 	pub key:      usize,
 	/// Position in view points.
-	pub pos:      Point,
+	pub pos:      Point64,
 	/// Finger or pencil.
 	pub kind:     PointerType,
 	/// Normalized force (0 when the screen reports none).
@@ -61,7 +61,7 @@ struct Contact {
 	/// Its pointer id.
 	id:  u32,
 	/// Last position.
-	pos: Point,
+	pos: Point64,
 }
 
 /// What the finger contacts are doing.
@@ -76,11 +76,11 @@ enum Mode {
 	Raw { primary: u32 },
 	/// Two fingers that have not committed yet: their distance and
 	/// centroid when the second landed.
-	Undecided { span: f64, centroid: Point },
+	Undecided { span: f64, centroid: Point64 },
 	/// A pinch: the fingers' last distance.
 	Pinch { span: f64 },
 	/// A two-finger swipe: the fingers' last centroid.
-	Swipe { centroid: Point },
+	Swipe { centroid: Point64 },
 	/// A gesture ended or was canceled; waiting for every finger to lift.
 	Done,
 }
@@ -181,7 +181,7 @@ impl Fingers {
 			(Mode::Swipe { centroid }, _) => {
 				self.mode = Mode::Done;
 				vec![Event::FingerSwipe {
-					pos:   centroid,
+					pos:   centroid.into(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Canceled,
@@ -243,7 +243,7 @@ impl Fingers {
 			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Ended)],
 			Mode::Swipe { centroid } => {
 				vec![Event::FingerSwipe {
-					pos:   centroid,
+					pos:   centroid.into(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Ended,
@@ -268,7 +268,7 @@ impl Fingers {
 			Mode::Pinch { .. } => vec![self.magnify(0.0, ScrollPhase::Canceled)],
 			Mode::Swipe { centroid } => {
 				vec![Event::FingerSwipe {
-					pos:   centroid,
+					pos:   centroid.into(),
 					dx:    0.0,
 					dy:    0.0,
 					phase: ScrollPhase::Canceled,
@@ -310,13 +310,13 @@ impl Fingers {
 					self.mode = Mode::Swipe { centroid: now_centroid };
 					vec![
 						Event::FingerSwipe {
-							pos:   centroid,
+							pos:   centroid.into(),
 							dx:    0.0,
 							dy:    0.0,
 							phase: ScrollPhase::Began,
 						},
 						Event::FingerSwipe {
-							pos:   now_centroid,
+							pos:   now_centroid.into(),
 							dx:    now_centroid.x - centroid.x,
 							dy:    now_centroid.y - centroid.y,
 							phase: ScrollPhase::Changed,
@@ -343,7 +343,7 @@ impl Fingers {
 				}
 				self.mode = Mode::Swipe { centroid: now };
 				vec![Event::FingerSwipe {
-					pos:   now,
+					pos:   now.into(),
 					dx:    now.x - centroid.x,
 					dy:    now.y - centroid.y,
 					phase: ScrollPhase::Changed,
@@ -372,7 +372,7 @@ impl Fingers {
 	}
 
 	/// The first two finger contacts' distance and centroid.
-	fn pair(&self) -> Option<(f64, Point)> {
+	fn pair(&self) -> Option<(f64, Point64)> {
 		let [a, b] = [self.contacts.first()?.pos, self.contacts.get(1)?.pos];
 		Some((distance(a, b), midpoint(a, b)))
 	}
@@ -383,7 +383,7 @@ impl Fingers {
 			Some((_, centroid)) => centroid,
 			None => self.contacts.first().map_or_default(|c| c.pos),
 		};
-		Event::Magnify { pos, delta, phase }
+		Event::Magnify { pos: pos.into(), delta, phase }
 	}
 }
 
@@ -403,7 +403,7 @@ const fn pointer(id: u32, touch: &Touch, primary: bool) -> Pointer {
 /// Touch `touch` landing as pointer `id`.
 fn press(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerDown {
-		pos:     touch.pos,
+		pos:     touch.pos.into(),
 		button:  PointerButton::Primary,
 		clicks:  touch.clicks.max(1),
 		pointer: pointer(id, touch, primary),
@@ -414,7 +414,7 @@ fn press(id: u32, touch: &Touch, primary: bool) -> Event {
 /// Touch `touch` moving as pointer `id`.
 fn drag(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerMove {
-		pos:     touch.pos,
+		pos:     touch.pos.into(),
 		pressed: true,
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
@@ -424,7 +424,7 @@ fn drag(id: u32, touch: &Touch, primary: bool) -> Event {
 /// Touch `touch` lifting as pointer `id`.
 fn release(id: u32, touch: &Touch, primary: bool) -> Event {
 	Event::PointerUp {
-		pos:     touch.pos,
+		pos:     touch.pos.into(),
 		button:  PointerButton::Primary,
 		pointer: pointer(id, touch, primary),
 		mods:    Modifiers::default(),
@@ -432,13 +432,13 @@ fn release(id: u32, touch: &Touch, primary: bool) -> Event {
 }
 
 /// The distance between `a` and `b`.
-fn distance(a: Point, b: Point) -> f64 {
+fn distance(a: Point64, b: Point64) -> f64 {
 	(a.x - b.x).hypot(a.y - b.y)
 }
 
 /// The point halfway between `a` and `b`.
-const fn midpoint(a: Point, b: Point) -> Point {
-	Point { x: f64::midpoint(a.x, b.x), y: f64::midpoint(a.y, b.y) }
+const fn midpoint(a: Point64, b: Point64) -> Point64 {
+	Point64 { x: f64::midpoint(a.x, b.x), y: f64::midpoint(a.y, b.y) }
 }
 
 /// Apple Pencil's tilt as W3C Pointer Events `[tiltX, tiltY]` in degrees,
@@ -495,7 +495,7 @@ mod tests {
 	fn touch(key: usize, x: f64, y: f64) -> Touch {
 		Touch {
 			key,
-			pos: Point { x, y },
+			pos: Point64 { x, y },
 			kind: PointerType::Touch,
 			pressure: 0.0,
 			tilt: [0.0, 0.0],
@@ -576,7 +576,7 @@ mod tests {
 			unreachable!()
 		};
 		assert!(delta.abs() < 1e-9);
-		assert_eq!(pos, Point { x: 150.0, y: 100.0 });
+		assert_eq!(pos, crate::Point::new(150.0, 100.0));
 		let step = moved(&mut f, &[touch(2, 280.0, 100.0)]);
 		let Event::Magnify { delta, phase, .. } = step[0] else {
 			unreachable!()
@@ -735,7 +735,7 @@ mod tests {
 		let steps: Vec<(f64, f64)> = events
 			.iter()
 			.map(|(event, time)| match event {
-				Event::PointerMove { pos, .. } => (pos.x, *time),
+				Event::PointerMove { pos, .. } => (f64::from(pos.x), *time),
 				other => panic!("{other:?}"),
 			})
 			.collect();
@@ -750,7 +750,7 @@ mod tests {
 		assert!(matches!(
 			events[..],
 			[(Event::Magnify { pos, phase: ScrollPhase::Began, .. }, time)]
-				if (pos == Point { x: 78.0, y: 0.0 }) && time == 6.0
+				if pos == crate::Point::new(78.0, 0.0) && time == 6.0
 		));
 	}
 

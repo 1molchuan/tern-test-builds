@@ -1295,7 +1295,7 @@ impl System {
 		let want = &self.want;
 		let share = self.sharing.as_ref().map(|(data, anchor)| {
 			let mut share = share_json(data);
-			share["anchor"] = json!([anchor.x, anchor.y, anchor.width, anchor.height]);
+			share["anchor"] = json!([anchor.x, anchor.y, anchor.w, anchor.h]);
 			share
 		});
 		let associations = associations();
@@ -1622,7 +1622,7 @@ fn progress_json(progress: Progress) -> Value {
 /// A display as JSON (rects as `[x, y, w, h]` in screen points).
 #[cfg(not(target_arch = "wasm32"))]
 fn display_json(d: &Display) -> Value {
-	let rect = |r: platform::Rect| [r.x, r.y, r.width, r.height];
+	let rect = |r: platform::Rect| [r.x, r.y, r.w, r.h];
 	json!({
 		"frame": rect(d.frame),
 		"workArea": rect(d.work_area),

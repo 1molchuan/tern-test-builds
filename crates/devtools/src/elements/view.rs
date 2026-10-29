@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui, paint};
+use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, Tag, Ui};
 
 use super::{Badges, Copy, Crumb, Request as R, Row, RowKind, STATES};
 use crate::{
@@ -771,9 +771,9 @@ fn edit(dt: &mut Front, i: usize, field: Field) {
 	let panel = &dt.panels.elements;
 	let anchor = part_span(dt, i, &field);
 	let rows = panel.list.el;
-	let origin = paint::client_rect(&dt.ui, rows);
+	let origin = dt.ui.rect_now(rows);
 	let (left, width) = anchor.map_or((24.0, 160.0), |a| {
-		let r = paint::client_rect(&dt.ui, a);
+		let r = dt.ui.rect_now(a);
 		let left = if field == Field::Add { r.x + r.w } else { r.x };
 		(left - origin.x, r.w.max(60.0) + 24.0)
 	});

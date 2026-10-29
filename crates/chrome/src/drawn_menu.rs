@@ -149,7 +149,7 @@ impl DrawnMenu {
 /// Whether viewport point `pos` is over popover `root` or one of its open
 /// submenus (which hang outside its box).
 fn over<A: 'static>(ui: &Ui<A>, root: NodeId, pos: Point) -> bool {
-	hit_test(ui, pos.x as f32, pos.y as f32)
+	hit_test(ui, pos.x, pos.y)
 		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|a| a == root))
 }
 
@@ -325,11 +325,11 @@ mod tests {
 			.find(|&n| doc.ui.text_content(n).starts_with(label))
 			.unwrap_or_else(|| panic!("no row {label}"));
 		let r = doc.ui.rect(node);
-		Point { x: f64::from(r.x + r.w / 2.0), y: f64::from(r.y + r.h / 2.0) }
+		Point::new(r.x + r.w / 2.0, r.y + r.h / 2.0)
 	}
 
 	fn click(doc: &mut Page, at: Point) {
-		let (x, y) = (at.x as f32, at.y as f32);
+		let (x, y) = (at.x, at.y);
 		let button = PointerButton::Primary;
 		let pointer = stencil_ui::Pointer::MOUSE;
 		let mods = Modifiers::default();

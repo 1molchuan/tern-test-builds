@@ -36,7 +36,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::json;
 use stencil_color::Rgba;
-use stencil_platform::{Chrome as WindowChrome, Level, Point, Rect, Size};
+use stencil_platform::{Chrome as WindowChrome, Level};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use stencil_platform::{Display, Host};
 use stencil_system::{GlobalInput, HasSystem, System, SystemEvent};
@@ -50,6 +50,7 @@ use self::{
 	windows::Windows,
 };
 use crate::{
+	geom::{Point, Rect, Size},
 	motion::{FrameRateTier, layout::CatLayout},
 	render::Compositor,
 	shared::Data,
@@ -77,8 +78,8 @@ const FRAME_SETTLE_MS: f64 = 250.0;
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: "Clawdi".to_owned(),
-		size: place::window_size(crate::features::settings::Settings::default().pet_size),
-		min_size: Size { width: 1.0, height: 1.0 },
+		size: place::window_size(crate::features::settings::Settings::default().pet_size).into(),
+		min_size: stencil_platform::Size::new(1.0, 1.0),
 		background: Rgba::TRANSPARENT,
 		chrome: WindowChrome::Bare,
 		resizable: false,
@@ -174,7 +175,7 @@ pub struct Pet {
 	/// The rects the window takes clicks over (Linux's input region; kept
 	/// to reuse its allocation).
 	#[cfg(target_os = "linux")]
-	input_region:       Vec<Rect>,
+	input_region:       Vec<stencil_platform::Rect>,
 	/// The window's display may have changed.
 	displays_dirty:     bool,
 	/// The pattern editor window.
@@ -296,9 +297,9 @@ impl Pet {
 
 	/// The view's size (points).
 	pub fn view_size(&self) -> Size {
-		let [width, height] = self.ui.viewport;
-		if width > 0.0 && height > 0.0 {
-			Size { width: f64::from(width), height: f64::from(height) }
+		let viewport = self.ui.viewport;
+		if viewport.w > 0.0 && viewport.h > 0.0 {
+			viewport.into()
 		} else {
 			Size { width: self.frame.width, height: self.frame.height }
 		}
@@ -472,11 +473,11 @@ impl Pet {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn update_displays(&mut self, displays: &[Display]) {
 		if let Some(primary) = place::primary(displays) {
-			self.primary_height = primary.frame.height;
+			self.primary_height = f64::from(primary.frame.h);
 		}
 		if let Some(display) = place::display_of(self.frame, displays) {
-			self.screen_height = display.frame.height;
-			self.work_area = display.work_area;
+			self.screen_height = f64::from(display.frame.h);
+			self.work_area = display.work_area.into();
 		}
 	}
 
@@ -515,12 +516,13 @@ impl Pet {
 		}
 		let stretched = self.state.pose == PetPose::StretchEnd;
 		self.input_region.clear();
+		let platform = stencil_platform::Rect::from;
 		self
 			.input_region
-			.extend(CatHitTester::hit_boxes(self.cat_rect(), stretched));
+			.extend(CatHitTester::hit_boxes(self.cat_rect(), stretched).map(platform));
 		self
 			.input_region
-			.extend_from_slice(&self.chrome.interactive);
+			.extend(self.chrome.interactive.iter().copied().map(platform));
 		host.set_input_region(Some(&self.input_region));
 	}
 
@@ -597,13 +599,13 @@ impl Doc for Pet {
 		let displays = host.displays();
 		let frame = place::initial_frame(self.shared.borrow().settings(), &displays);
 		let window = host.window();
-		window.set_frame(frame);
+		window.set_frame(frame.into());
 		window.show(false);
 		self.frame = frame;
 		self.frame_settle_until = self.ui.now + FRAME_SETTLE_MS;
 		self.update_displays(&displays);
 		if let Some(mouse) = host.cursor_position() {
-			self.mouse = mouse;
+			self.mouse = mouse.into();
 		}
 		#[cfg(target_os = "macos")]
 		self.check_permissions();
@@ -660,15 +662,15 @@ impl Doc for Pet {
 		let before = self.frame;
 		let now = self.ui.now;
 		if now < self.frame_settle_until || now >= self.frame_due {
-			self.frame = window.frame();
+			self.frame = window.frame().into();
 			self.frame_due = now + FRAME_REFRESH_MS;
 		}
 		if let Some(mouse) = host.cursor_position() {
-			self.mouse = mouse;
+			self.mouse = mouse.into();
 		}
 		self.sync_drag();
 		if let Some(frame) = self.pending_frame.take() {
-			window.set_frame(frame);
+			window.set_frame(frame.into());
 			self.frame = frame;
 			self.frame_settle_until = now + FRAME_SETTLE_MS;
 		}

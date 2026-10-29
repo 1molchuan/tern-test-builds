@@ -273,8 +273,8 @@ fn place(app: &mut Tern) {
 		stage.grid(pane)?.cell_rect(ui, row, start, 1)
 	});
 	// Its layout box: the rect is mid open animation (scaled down).
-	let [w, h] = ui.box_size(root);
-	let [vw, vh] = ui.viewport;
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
+	let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 	let style = if let Some(r) = anchor {
 		let left = (r.x - inset).min(vw - w - EDGE).max(EDGE);
 		let top = r.y + r.h + gap;

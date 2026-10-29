@@ -834,7 +834,7 @@ mod tests {
 			.unwrap();
 		assert_eq!(rows.len(), PromptStyle::ALL.len());
 		for row in rows {
-			assert!(app.ui.box_size(row)[1] > 0.0, "every preset's sample drew");
+			assert!(app.ui.box_size(row).h > 0.0, "every preset's sample drew");
 		}
 	}
 

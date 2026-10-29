@@ -25,8 +25,9 @@ use parking_lot::RwLock;
 use stencil_color::Rgba;
 
 use crate::{
+	Rect,
 	bins::{self, BinDisc},
-	scene::{Rect, Tile},
+	scene::Tile,
 };
 
 /// Parameter vectors a [`Filter::Custom`](crate::Filter::Custom) pass reads:

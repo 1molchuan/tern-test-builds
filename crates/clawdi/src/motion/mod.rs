@@ -11,7 +11,7 @@
 //! [`StretchSequence`], [`Hunting`]) are `start(now)` / `sample(now)` state
 //! machines whose frames say what to write into the render state.
 
-use stencil_platform::Point;
+use crate::geom::Point;
 
 pub mod ease;
 pub mod layout;

@@ -1305,8 +1305,9 @@ impl ModelView {
 			self.mark_bound(ui);
 		}
 		self.flush(ui);
-		let size = ui.box_size(self.stage_el);
-		if size[0] > 0.0 && size[1] > 0.0 && size != self.view {
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.stage_el);
+		let size = [w, h];
+		if w > 0.0 && h > 0.0 && size != self.view {
 			self.view = size;
 			let glance = within(ui, self.root, "pip-glance");
 			if glance && !self.glance {

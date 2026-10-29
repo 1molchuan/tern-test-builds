@@ -18,7 +18,8 @@ use crate::Rect;
 #[cfg(feature = "tray")]
 use crate::Tray;
 use crate::{
-	Backdrop, Cursor, DragData, DragOps, DropOp, Image, Menu, Point, Size, TextFieldFrame, TextInput,
+	Backdrop, Cursor, DragData, DragOps, DropOp, Image, Menu, Point, Point64, Rect64, Size,
+	TextFieldFrame, TextInput,
 };
 #[cfg(feature = "share")]
 use crate::{HostError, ShareData};
@@ -54,7 +55,7 @@ impl Host {
 
 	/// Current canvas size in points (CSS px).
 	pub fn size(&self) -> Size {
-		self.shared.size()
+		self.shared.size().into()
 	}
 
 	/// Device pixels per point (`devicePixelRatio`).
@@ -132,7 +133,8 @@ impl Host {
 	/// [`Event::Command`](crate::Event::Command), and the caret places the
 	/// IME candidate window.
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
-		self.shared.set_text_input(input.map(|input| input.caret));
+		self.shared
+			.set_text_input(input.map(|input| Rect64::from(input.caret)));
 	}
 
 	/// A finger or pen tapped (a press that clicked, reported after the text
@@ -221,7 +223,7 @@ impl Host {
 	/// then [`Event::MenuClosed`](crate::Event::MenuClosed); keyboard focus
 	/// returns to the canvas (or the text-input element).
 	pub fn popup_menu(&mut self, menu: &Menu, at: Point) {
-		self.shared.request_popup(menu, at);
+		self.shared.request_popup(menu, at.into());
 	}
 
 	/// Closes the open context menu (Electron `closePopup`);
@@ -317,6 +319,7 @@ impl Host {
 	/// page for the browser to render (Safari may show its default image
 	/// instead).
 	pub fn start_drag(&mut self, data: &DragData, image: Option<(&Image, Point)>, allowed: DragOps) {
+		let image = image.map(|(image, at)| (image, Point64::from(at)));
 		drag::start(&self.shared, data, image, allowed);
 	}
 
@@ -373,7 +376,7 @@ impl Host {
 		rect: Rect,
 		_store: crate::WebStore<'_>,
 	) -> WebViewId {
-		webview::create(&self.shared, url, rect)
+		webview::create(&self.shared, url, Rect64::from(rect))
 	}
 
 	/// No-op: a page cannot erase other sites' data in the browser's store
@@ -434,7 +437,7 @@ impl Host {
 	/// the clip and holes (none on a transformed frame).
 	#[cfg(feature = "webview")]
 	pub fn place_webview(&mut self, id: WebViewId, rect: Rect, look: Option<&WebViewLook>) {
-		webview::update(&self.shared, id, rect, look);
+		webview::update(&self.shared, id, Rect64::from(rect), look);
 	}
 
 	/// Stacks the web views in `order`, back to front (`z-index`); views it

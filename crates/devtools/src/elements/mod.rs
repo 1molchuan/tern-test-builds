@@ -19,7 +19,6 @@ use rustc_hash::FxHashSet;
 use stencil_ui::{
 	AttrValue, Document, ElementState, EventKind, InlineStyle, NodeId, NodeKind, ScrollBlock,
 	css::{self, Keyword, Property},
-	paint,
 };
 use stencil_webview::WebDocument as _;
 
@@ -1365,7 +1364,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 	let mut marks = Vec::new();
 	for (i, &node) in state.overlays.iter().enumerate() {
 		let color = LAYOUT_COLORS[i % LAYOUT_COLORS.len()];
-		let r = paint::client_rect(doc, node);
+		let r = doc.rect_now(node);
 		marks.push(Mark {
 			rect:    [r.x, r.y, r.w, r.h],
 			fill:    None,
@@ -1378,7 +1377,7 @@ fn draw_overlays(state: &mut State, cx: &mut Cx<'_>) {
 			if k.is_text() || !k.layout().has_box {
 				continue;
 			}
-			let r = paint::client_rect(doc, kid);
+			let r = doc.rect_now(kid);
 			marks.push(Mark {
 				rect:    [r.x, r.y, r.w, r.h],
 				fill:    Some(Cow::Owned(format!("rgb(from {color} r g b/8%)"))),
@@ -1580,13 +1579,13 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	}
 	out.push(Section { title: "State", rows: st });
 	let l = n.layout();
-	let r = paint::client_rect(doc, node);
+	let r = doc.rect_now(node);
 	let mut lay = vec![
 		row("hasBox", l.has_box.to_string()),
 		row("offset", pair(l.x, l.y)),
 		row("box size", pair(l.width, l.height)),
 		row("client size", {
-			let [w, h] = doc.client_size(node);
+			let stencil_ui::gfx::Size { w, h } = doc.client_size(node);
 			pair(w, h)
 		}),
 		row("client rect", format!("{} {} {} {}", num(r.x), num(r.y), num(r.w), num(r.h))),
@@ -1594,7 +1593,7 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 		row("padding", sides(l.padding)),
 		row("scroll", pair(n.scroll[0], n.scroll[1])),
 		row("scroll size", {
-			let [w, h] = doc.scroll_size(node);
+			let stencil_ui::gfx::Size { w, h } = doc.scroll_size(node);
 			pair(w, h)
 		}),
 	];

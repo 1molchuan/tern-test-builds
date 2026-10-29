@@ -40,7 +40,6 @@ use stencil_markdown::{
 use stencil_platform::{AccelMods, Accelerator, Keymap};
 use stencil_ui::{
 	Component, Event, EventKind, Key, KeyPress, NodeId, Tag, Ui, css::Property as P, gfx::Rect,
-	paint,
 };
 
 use super::{
@@ -438,7 +437,8 @@ fn update<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, moved: bool) {
 	}
 	let now = ui.now;
 	let allowed = allowed(ed, ui);
-	let size = ui.box_size(ed.root);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(ed.root);
+	let size = [w, h];
 	let state = ed.editor.state();
 	let b = &mut ed.chrome.bubble;
 	let (sel_changed, changed) = match &b.seen {
@@ -604,7 +604,7 @@ fn disable<A: 'static>(ui: &mut Ui<A>, b: NodeId, off: bool) {
 
 /// The visible pane ([`super::place::pane`]) inside the window's viewport.
 fn pane<A: 'static>(ed: &MarkdownEditor, ui: &Ui<A>) -> Rect {
-	let [w, h] = ui.viewport;
+	let stencil_ui::gfx::Size { w, h } = ui.viewport;
 	super::place::pane(ui, ed.root).intersect(&Rect::new(0.0, 0.0, w, h))
 }
 
@@ -638,9 +638,9 @@ fn place_bar<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> bool {
 	let was = ed.chrome.bubble.shown;
 	ui.remove_attr(root, "hidden");
 	ui.flush();
-	let [w, h] = ui.box_size(root);
+	let stencil_ui::gfx::Size { w, h } = ui.box_size(root);
 	let p = place_over(sel, [w, h], pane);
-	let col = paint::client_rect(ui, ed.col);
+	let col = ui.rect_now(ed.col);
 	let z = ui.current_zoom(root);
 	let [x, y] = p.local(col, z);
 	ui.style(root).set(P::Left, x).set(P::Top, y);
@@ -793,7 +793,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: b
 	let anchor = ui.rect(button);
 	let pane = pane(ed, ui);
 	let size = ui.box_size(handle.root);
-	let p = place(anchor, size, pane, MENU_GAP, MARGIN, Side::Below);
+	let p = place(anchor, [size.w, size.h], pane, MENU_GAP, MARGIN, Side::Below);
 	let z = ui.current_zoom(handle.root);
 	let z = if z > 0.0 { z } else { 1.0 };
 	ui.style(handle.root)

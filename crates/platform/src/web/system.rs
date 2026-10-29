@@ -16,7 +16,7 @@ use super::{
 	host::Host,
 	shared::{DARK_QUERY, Shared},
 };
-use crate::{Accelerator, Display, Event, HostError, KeepAwake, Point, Progress, Rect};
+use crate::{Accelerator, Display, Event, HostError, KeepAwake, Point, Progress, Rect64};
 
 /// Group B host services: dock-like state, documents, global shortcuts and
 /// system state.
@@ -211,14 +211,19 @@ pub fn displays(shared: &Shared) -> Vec<Display> {
 			.and_then(|value| value.as_f64())
 			.unwrap_or(0.0)
 	};
-	let frame = Rect { x: 0.0, y: 0.0, width: number("width"), height: number("height") };
-	let work_area = Rect {
+	let frame = Rect64 { x: 0.0, y: 0.0, width: number("width"), height: number("height") };
+	let work_area = Rect64 {
 		x:      number("availLeft"),
 		y:      number("availTop"),
 		width:  number("availWidth"),
 		height: number("availHeight"),
 	};
-	vec![Display { frame, work_area, scale: shared.window.device_pixel_ratio(), primary: true }]
+	vec![Display {
+		frame:     frame.into(),
+		work_area: work_area.into(),
+		scale:     shared.window.device_pixel_ratio(),
+		primary:   true,
+	}]
 }
 
 /// Holds (`Some`, either kind) or releases (`None`) a screen wake lock,

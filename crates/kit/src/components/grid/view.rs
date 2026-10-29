@@ -607,11 +607,11 @@ impl Grid {
 	/// as laid out (the window's size before the first layout), in the
 	/// grid's px (window px over its zoom).
 	pub(super) fn viewport<A: 'static>(&self, ui: &Ui<A>) -> ([f32; 2], [f32; 2]) {
-		let [w, h] = ui.client_size(self.scroller);
+		let gfx::Size { w, h } = ui.client_size(self.scroller);
 		let client = if w > 0.0 && h > 0.0 {
 			[w, h]
 		} else {
-			ui.viewport
+			[ui.viewport.w, ui.viewport.h]
 		};
 		let z = self.zoom(ui);
 		let [left, top] = ui.node(self.scroller).scroll;

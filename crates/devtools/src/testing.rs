@@ -6,6 +6,7 @@ use serde_json::{Value as Json, json};
 use stencil_thread::Wake;
 use stencil_ui::{
 	Document, EventKind, HasUi, InputEvent, Modifiers, NodeId, Pointer, PointerButton, Ui,
+	gfx::Size,
 };
 use stencil_window::{Driver, Emulation, GpuMemory, Lent, Opening, Synced, Timeline};
 
@@ -29,8 +30,8 @@ impl stencil_window::Doc for App {}
 pub struct Fake {
 	/// The inspected app.
 	pub app:      App,
-	/// The viewport (`[width, height, scale]`).
-	pub viewport: [f32; 3],
+	/// The viewport: size (CSS px), scale.
+	pub viewport: (Size, f32),
 	/// The media last emulated.
 	pub media:    Emulation,
 	/// The timeline last set.
@@ -57,7 +58,7 @@ impl Default for Fake {
 		ui.set_viewport(1024.0, 768.0, 1.0);
 		Self {
 			app:      App { ui },
-			viewport: [1024.0, 768.0, 1.0],
+			viewport: (Size::new(1024.0, 768.0), 1.0),
 			media:    Emulation::default(),
 			clock:    None,
 			ran:      Vec::new(),
@@ -135,13 +136,13 @@ impl Driver for Fake {
 		self.media = *emulation;
 	}
 
-	fn viewport(&self) -> [f32; 3] {
+	fn viewport(&self) -> (Size, f32) {
 		self.viewport
 	}
 
 	fn set_viewport(&mut self, width: f32, height: f32, scale: Option<f32>) {
-		self.viewport = [width, height, scale.unwrap_or(self.viewport[2])];
-		self.app.ui.set_viewport(width, height, self.viewport[2]);
+		self.viewport = (Size::new(width, height), scale.unwrap_or(self.viewport.1));
+		self.app.ui.set_viewport(width, height, self.viewport.1);
 	}
 
 	fn timeline(&mut self, timeline: Timeline) {

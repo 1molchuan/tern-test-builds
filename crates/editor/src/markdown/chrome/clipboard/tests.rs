@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use stencil_ui::{
 	BeforeInput, DragData, DragOps, DropOp, EditCommand, HostRequest, InputEvent, Modifiers,
-	Pointer, PointerButton, paint,
+	Pointer, PointerButton,
 };
 
 use crate::markdown::{
@@ -75,7 +75,7 @@ fn drop_line(app: &mut App) -> Option<stencil_ui::gfx::Rect> {
 	let el = app.md().chrome.clipboard.line?;
 	app.ui
 		.has_class(el, "on")
-		.then(|| paint::client_rect(&app.ui, el))
+		.then(|| app.ui.rect_now(el))
 }
 
 #[test]
@@ -173,7 +173,7 @@ fn copy_mermaid_source_copies_the_diagram_under_the_menu() {
 		let pos = md.editor.state().doc.resolve(pos).before(1);
 		let dom = md.editor.view().node_dom(pos).expect("figure");
 		ui.flush();
-		(pos, paint::client_rect(ui, dom))
+		(pos, ui.rect_now(dom))
 	};
 	right_click(&mut app, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	assert_eq!(app.md().chrome.clipboard.menu.diagram.as_deref(), Some(src), "at {pos}");

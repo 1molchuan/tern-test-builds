@@ -660,8 +660,8 @@ fn show_list<A: HasUi>(ui: &mut Ui<A>, root: NodeId, all: bool) {
 		.set(P::Top, (r.y + r.h + gap) / z)
 		.set(P::MinWidth, r.w / z);
 	ui.rect(list);
-	let [_, h] = ui.box_size(list);
-	let vh = ui.viewport[1];
+	let stencil_ui::gfx::Size { w: _, h } = ui.box_size(list);
+	let vh = ui.viewport.h;
 	if r.y + r.h + gap + h > vh - 8.0 * z && r.y - gap - h >= 8.0 * z {
 		ui.style(list).set(P::Top, (r.y - gap - h) / z);
 	}

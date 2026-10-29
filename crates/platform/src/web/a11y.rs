@@ -40,7 +40,7 @@ use wasm_bindgen::JsCast;
 use web_sys::{Document, Element, HtmlCanvasElement, HtmlElement, Text};
 
 use super::shared::Shared;
-use crate::{Event, Point, Size};
+use crate::{Event, Point64, Size64};
 
 /// Mirrors created on the page so far, for element ids unique across mounts.
 static MIRRORS: AtomicU32 = AtomicU32::new(0);
@@ -97,10 +97,10 @@ struct Tree {
 	focus:  Option<NodeId>,
 	/// Canvas size in points: the container's box and the frame of a root
 	/// without bounds.
-	size:   Size,
+	size:   Size64,
 	/// Container placement last applied (canvas origin in its offset parent,
 	/// canvas size).
-	placed: Option<(Point, Size)>,
+	placed: Option<(Point64, Size64)>,
 }
 
 /// A node and its element.
@@ -194,7 +194,7 @@ impl Mirror {
 
 	/// Places the container over the canvas: `origin` is the canvas's content
 	/// box in its offset parent, `size` its CSS size.
-	pub fn place(&self, origin: Point, size: Size) {
+	pub fn place(&self, origin: Point64, size: Size64) {
 		let mut tree = self.tree.borrow_mut();
 		if tree.placed == Some((origin, size)) {
 			return;

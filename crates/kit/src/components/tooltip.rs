@@ -251,7 +251,7 @@ impl TooltipLayer {
 		if let Some(bar) = bar {
 			at.rect = band(tip.rect, doc.rect(bar));
 		}
-		let ([x, y], above) = place(&at, side, size, doc.viewport);
+		let ([x, y], above) = place(&at, side, size, [doc.viewport.w, doc.viewport.h]);
 		// Placed in window px; an app's sheet may zoom the overlay, which
 		// multiplies the px written into its style.
 		let zoom = doc.current_zoom(node);

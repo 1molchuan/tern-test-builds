@@ -1,8 +1,6 @@
 //! Cursor following: the rig's layered offsets toward the pointer.
 
-use stencil_platform::Point;
-
-use crate::state::TrackingOffsets;
+use crate::{geom::Point, state::TrackingOffsets};
 
 /// Eases the pupils, eyes, face and body toward the cursor, each layer by its
 /// own amount, normalized to the 120 Hz reference tick so the rig settles in

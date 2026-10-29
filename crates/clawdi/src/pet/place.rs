@@ -2,10 +2,11 @@
 //! (`settings.json`'s `petPosition`, in AppKit's bottom-left space) and the
 //! display the window is on.
 
-use stencil_platform::{Display, Point, Rect, Size};
+use stencil_platform::Display;
 
 use crate::{
 	features::settings::{Settings, StoredPoint},
+	geom::{Point, Rect, Size},
 	motion::layout::WindowGeometry,
 };
 
@@ -40,7 +41,7 @@ pub fn primary(displays: &[Display]) -> Option<&Display> {
 pub fn display_of(frame: Rect, displays: &[Display]) -> Option<&Display> {
 	displays
 		.iter()
-		.map(|display| (overlap(display.frame, frame), display))
+		.map(|display| (overlap(display.frame.into(), frame), display))
 		.filter(|(area, _)| *area > 0.0)
 		.reduce(|best, next| if next.0 > best.0 { next } else { best })
 		.map(|(_, display)| display)
@@ -76,14 +77,18 @@ pub fn origin_from_stored(stored: StoredPoint, size: Size, primary_height: f64) 
 pub fn initial_frame(settings: &Settings, displays: &[Display]) -> Rect {
 	let size = window_size(settings.pet_size);
 	let primary_display = primary(displays);
-	let primary_height = primary_display.map_or(FALLBACK_WORK_AREA.height, |d| d.frame.height);
-	let work_areas: Vec<Rect> = displays.iter().map(|display| display.work_area).collect();
+	let primary_height =
+		primary_display.map_or(FALLBACK_WORK_AREA.height, |d| f64::from(d.frame.h));
+	let work_areas: Vec<Rect> = displays
+		.iter()
+		.map(|display| display.work_area.into())
+		.collect();
 	let stored = settings
 		.pet_position
 		.map(|stored| origin_from_stored(stored, size, primary_height))
 		.filter(|origin| WindowGeometry::is_visible(*origin, size, &work_areas));
 	let origin = stored.unwrap_or_else(|| {
-		let work_area = primary_display.map_or(FALLBACK_WORK_AREA, |d| d.work_area);
+		let work_area = primary_display.map_or(FALLBACK_WORK_AREA, |d| d.work_area.into());
 		WindowGeometry::default_position(work_area, size)
 	});
 	Rect { x: origin.x, y: origin.y, width: size.width, height: size.height }
@@ -112,7 +117,7 @@ mod tests {
 	}
 
 	fn display(frame: Rect, primary: bool) -> Display {
-		Display { frame, work_area: frame, scale: 2.0, primary }
+		Display { frame: frame.into(), work_area: frame.into(), scale: 2.0, primary }
 	}
 
 	#[test]
@@ -136,8 +141,8 @@ mod tests {
 	#[test]
 	fn initial_frame_falls_back_to_the_default_spot_off_screen() {
 		let display = Display {
-			frame:     Rect { x: 0.0, y: 0.0, width: 1728.0, height: 1117.0 },
-			work_area: Rect { x: 0.0, y: 38.0, width: 1728.0, height: 1079.0 },
+			frame:     stencil_platform::Rect::new(0.0, 0.0, 1728.0, 1117.0),
+			work_area: stencil_platform::Rect::new(0.0, 38.0, 1728.0, 1079.0),
 			scale:     2.0,
 			primary:   true,
 		};

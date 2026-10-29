@@ -188,7 +188,6 @@ use stencil_ui::{
 	css::{Length, Property as P, TransformFn},
 	gfx,
 	input::{FLING_DECAY, FLING_MIN, FLING_STOP, Preedit},
-	paint::client_rect,
 	sheet,
 	style::text_style,
 	text, ui,
@@ -1486,7 +1485,7 @@ impl Grid {
 	pub fn set_aside<A: 'static>(&mut self, ui: &mut Ui<A>, width: Option<f32>) {
 		let w = width.map_or_default(|want| {
 			ui.flush();
-			want.min(ui.box_size(self.root)[0] * ASIDE_SHARE).round()
+			want.min(ui.box_size(self.root).w * ASIDE_SHARE).round()
 		});
 		if (w - self.aside).abs() < 0.5 {
 			return;
@@ -1555,7 +1554,7 @@ impl Grid {
 			return true;
 		}
 		ui.flush();
-		let held = |el: NodeId, h: f32| (ui.box_size(el)[1] - h).abs() < 0.01;
+		let held = |el: NodeId, h: f32| (ui.box_size(el).h - h).abs() < 0.01;
 		!self.stale
 			&& self
 				.anchors
@@ -1867,7 +1866,7 @@ impl Grid {
 		let resized = self.metrics.is_none_or(|m| m.font != font) || self.scale != ui.scale;
 		if refaced || resized {
 			#[expect(clippy::cast_precision_loss, reason = "a small constant")]
-			let advance = ui.box_size(self.probe)[0] / PROBE as f32;
+			let advance = ui.box_size(self.probe).w / PROBE as f32;
 			if advance <= 0.0 {
 				return Fit::default();
 			}
@@ -1889,13 +1888,13 @@ impl Grid {
 		};
 		// The layout box, before transforms: a grid moved or scaled by a
 		// transform (a host's peek or zoom animation) never reflows.
-		let [w, h] = ui.box_size(self.root);
+		let gfx::Size { w, h } = ui.box_size(self.root);
 		let Some((cols, rows)) = grid_size(w - self.aside, h, m, self.options.padding) else {
 			return Fit::default();
 		};
 		let redocked = self
 			.docked
-			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock)[1])));
+			.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock).h)));
 		// The content ends above the dock on the element's bottom edge, and
 		// the scrollbar's track spans the element: both follow every px.
 		let grown = (h - self.box_h).abs() >= 0.5;
@@ -2294,7 +2293,7 @@ impl Grid {
 					.iter_mut()
 					.find(|b| b.key == key)
 					.map_or_default(|b| {
-						b.height = ui.box_size(b.el)[1];
+						b.height = ui.box_size(b.el).h;
 						b.height
 					});
 				Span { row, h: f64::from(h).max(row_h) }
@@ -2326,7 +2325,7 @@ impl Grid {
 		let dock = if self.blocks.is_empty() {
 			0.0
 		} else {
-			ui.box_size(self.dock)[1]
+			ui.box_size(self.dock).h
 		};
 		// What ends above the dock takes its height itself: a custom property
 		// on `.tv` would restyle every surface block whenever the dock grows.
@@ -2371,7 +2370,7 @@ impl Grid {
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
 		let floor = if dock > 0.0 {
-			f64::from(ui.box_size(self.root)[1] - 2.0 * self.options.padding.1)
+			f64::from(ui.box_size(self.root).h - 2.0 * self.options.padding.1)
 		} else {
 			segments::rows(rows) * row_h
 		};
@@ -3109,8 +3108,8 @@ impl Grid {
 		}
 		// The track stays laid out while invisible. A dock this draw moved
 		// moves its end by the same amount, through the pane's transforms.
-		let r = client_rect(ui, self.bar);
-		let scale = match ui.box_size(self.bar)[1] {
+		let r = ui.rect_now(self.bar);
+		let scale = match ui.box_size(self.bar).h {
 			h if h > 0.0 => r.h / h,
 			_ => 1.0,
 		};

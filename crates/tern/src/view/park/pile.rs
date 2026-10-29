@@ -534,7 +534,8 @@ pub(super) fn fit(app: &mut Tern) {
 /// Zooms the pile for the stage's size times the size it was given (at its
 /// own size, none) and puts it in its place.
 fn wear(app: &mut Tern) {
-	let z = zoom(app.ui.box_size(app.stage.root())) * app.session.settings.park_pile_size;
+	let stage = app.ui.box_size(app.stage.root());
+	let z = zoom([stage.w, stage.h]) * app.session.settings.park_pile_size;
 	if app.park.pile.zoom != z {
 		app.park.pile.zoom = z;
 		let root = app.park.pile.root;
@@ -569,7 +570,7 @@ fn center(stage: f32, z: f32, share: f32) -> f32 {
 
 /// Puts the pile where the settings rest it on the stage's bottom edge.
 fn place(app: &mut Tern) {
-	let stage = app.ui.box_size(app.stage.root())[0];
+	let stage = app.ui.box_size(app.stage.root()).w;
 	let z = app.park.pile.worn();
 	let share = app.session.settings.park_pile;
 	if app.park.pile.placed == Some([stage, z, share]) {
@@ -614,7 +615,7 @@ fn drag(app: &mut Tern, ev: &mut Event) {
 		return;
 	};
 	let (dx, dy) = (ev.x - press.at[0], ev.y - press.at[1]);
-	let stage = app.ui.box_size(app.stage.root())[0];
+	let stage = app.ui.box_size(app.stage.root()).w;
 	let from = match press.gesture {
 		Gesture::Size(from) => {
 			ev.stop();
@@ -679,7 +680,7 @@ pub(super) fn size(app: &mut Tern, to: f32) {
 /// Rests the pile with its center as near `share` of the stage's width as
 /// keeps it inside, and keeps that place (a slide, scenarios).
 pub(super) fn put(app: &mut Tern, share: f32) {
-	let stage = app.ui.box_size(app.stage.root())[0];
+	let stage = app.ui.box_size(app.stage.root()).w;
 	if stage <= 0.0 {
 		return;
 	}

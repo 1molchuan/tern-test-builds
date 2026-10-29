@@ -1,6 +1,6 @@
 //! Curious head tilt at a cursor lingering near the cat.
 
-use stencil_platform::Point;
+use crate::geom::Point;
 
 /// Curious head tilt toward a cursor that lingers near the cat.
 ///

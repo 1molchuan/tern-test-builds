@@ -30,8 +30,7 @@ use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, css::Property as P, gfx,
-	paint::client_rect,
-};
+	};
 
 use crate::{
 	icons,
@@ -357,16 +356,17 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	// Placed in the layer's CSS px (window px over its zoom), where the card's
 	// `left`/`top` and the constants are.
 	let css = |v: f32| cx.st.css(v);
-	let (lr, ar) = (client_rect(ui, layer), client_rect(ui, target));
+	let (lr, ar) = (ui.rect_now(layer), ui.rect_now(target));
 	let mut ar = gfx::Rect { x: css(ar.x - lr.x), y: css(ar.y - lr.y), w: css(ar.w), h: css(ar.h) };
 	if matches!(o.anchor, Some(Anchor::Caret(_))) {
 		ar.x -= CARET_INSET;
 	}
 	// The card's natural height, even while capped: the body scrolls what
 	// the cap hides.
-	let [w, h] = ui.box_size(card);
-	let natural = css(h - ui.client_size(body)[1] + ui.scroll_size(body)[1]);
-	let at = place(ar, [css(w), natural], ui.box_size(layer).map(css), side);
+	let gfx::Size { w, h } = ui.box_size(card);
+	let natural = css(h - ui.client_size(body).h + ui.scroll_size(body).h);
+	let layer = ui.box_size(layer);
+	let at = place(ar, [css(w), natural], [css(layer.w), css(layer.h)], side);
 	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
 	if natural > at.max_h {
 		style = style.with(P::MaxHeight, at.max_h);

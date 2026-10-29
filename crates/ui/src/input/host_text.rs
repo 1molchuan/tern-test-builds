@@ -73,7 +73,7 @@ impl Document {
 				n.tag().is_some_and(Tag::is_text_field) && self.takes_handwriting(*node)
 			})
 			.filter_map(|(node, _)| {
-				let frame = paint::client_rect(self, node);
+				let frame = self.rect_now(node);
 				let shown = frame.intersect(&rect);
 				if shown.is_empty() {
 					return None;
@@ -106,7 +106,7 @@ impl Document {
 		} else {
 			[n.input.scroll_x, 0.0]
 		};
-		let border = paint::client_rect(self, node);
+		let border = self.rect_now(node);
 		let (dx, dy) = (border.x + origin[0] - scroll[0], border.y + origin[1] - scroll[1]);
 		let mut geom = LineGeom::default();
 		glyphs::lines(para, value)

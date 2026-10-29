@@ -409,8 +409,8 @@ impl<A: HasUi> ColorPicker<A> {
 		let r = ui.rect(anchor);
 		let handle = self.open(ui, r.x, r.y + r.h + 4.0);
 		ui.rect(handle.root);
-		let [w, h] = ui.box_size(handle.root);
-		let [vw, vh] = ui.viewport;
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(handle.root);
+		let stencil_ui::gfx::Size { w: vw, h: vh } = ui.viewport;
 		let left = r.x.min(vw - w - 8.0).max(8.0);
 		let below = r.y + r.h + 4.0;
 		let top = if below + h > vh - 8.0 && r.y - 4.0 - h >= 8.0 {

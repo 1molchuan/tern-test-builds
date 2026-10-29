@@ -320,7 +320,7 @@ fn atoms_are_one_caret_stop_and_positions_round_trip_around_them() {
 		let dom = view.node_dom(pos).expect("drawn");
 		assert_eq!(view.node_from_dom(&app.ui, dom), Some(pos));
 		// A click on it is in it, at one of its edges.
-		let r = stencil_ui::paint::client_rect(&app.ui, dom);
+		let r = app.ui.rect_now(dom);
 		assert!(r.w > 0.0 && r.h > 0.0, "{pos}: laid out {r:?}");
 		let hit = view
 			.pos_at_coords(&mut app.ui, r.x + r.w / 2.0, r.y + r.h / 2.0)

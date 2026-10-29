@@ -1,6 +1,7 @@
-//! Box geometry shared by painting, hit testing and `client_rect`: local
-//! transforms (with `transform-origin`), parent perspective, the box-to-parent
-//! matrix chain, projection and rounded-rect containment.
+//! Box geometry shared by painting, hit testing and node rects
+//! (`Document::rect_now`): local transforms (with `transform-origin`), parent
+//! perspective, the box-to-parent matrix chain, projection and rounded-rect
+//! containment.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 
@@ -151,6 +152,7 @@ pub fn sticky_offset(doc: &Document, node: NodeId) -> [f32; 2] {
 	};
 	let sl = &doc.node(scroller).layout;
 	let client = doc.client_size(scroller);
+	let client = [client.w, client.h];
 	let scroll = doc.node(scroller).scroll;
 	// Rects in the scroll container's padding-box content space (scrolled
 	// content coordinates).

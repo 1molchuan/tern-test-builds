@@ -232,22 +232,22 @@ fn mouse(
 			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
 			let press = Press::next(state.last_press.get(), time, pos, button, MULTI_CLICK);
 			state.last_press.set(Some(press));
-			Event::PointerDown { pos, button, clicks: press.clicks, pointer, mods }
+			Event::PointerDown { pos: pos.into(), button, clicks: press.clicks, pointer, mods }
 		},
 		MotionAction::ButtonRelease | MotionAction::Up => {
 			let button = button(motion.action_button()).unwrap_or(PointerButton::Primary);
-			Event::PointerUp { pos, button, pointer, mods }
+			Event::PointerUp { pos: pos.into(), button, pointer, mods }
 		},
 		MotionAction::Move | MotionAction::HoverMove | MotionAction::HoverEnter => {
 			state.mouse.set(Some(pos));
-			Event::PointerMove { pos, pressed, pointer, mods }
+			Event::PointerMove { pos: pos.into(), pressed, pointer, mods }
 		},
 		MotionAction::HoverExit => {
 			state.mouse.set(None);
 			Event::PointerLeave
 		},
 		MotionAction::Scroll => Event::Scroll {
-			pos,
+			pos: pos.into(),
 			dx: f64::from(actor.axis_value(Axis::Hscroll)) * LINE,
 			dy: -f64::from(actor.axis_value(Axis::Vscroll)) * LINE,
 			precise: false,

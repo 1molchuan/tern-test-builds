@@ -1,6 +1,6 @@
 //! Layout tests over styled documents.
 
-use crate::{Document, NodeId, Tag, css::Property as P};
+use crate::{Document, NodeId, Tag, css::Property as P, gfx::Size};
 
 /// A document with `css` registered, `html,body` margin-free.
 fn doc(css: &str) -> Document {
@@ -27,7 +27,7 @@ fn el(doc: &mut Document, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 /// `[x, y, w, h]` of a node relative to the body.
 fn rect(doc: &Document, node: NodeId) -> [f32; 4] {
 	let [x, y] = doc.offset_in(node, doc.body());
-	let [w, h] = doc.box_size(node);
+	let Size { w, h } = doc.box_size(node);
 	[x, y, w, h]
 }
 
@@ -127,7 +127,7 @@ fn zero_fr_rows_collapse_accordion() {
 	d.flush();
 	assert_eq!(rect(&d, acc)[3], 0.0);
 	assert_eq!(rect(&d, wrap)[3], 0.0);
-	assert_eq!(d.scroll_size(wrap)[1], 100.0);
+	assert_eq!(d.scroll_size(wrap).h, 100.0);
 	d.add_class(acc, "open");
 	d.add_sheet("open.css", ".acc.open{grid-template-rows:1fr}");
 	d.flush();
@@ -280,7 +280,7 @@ fn textarea_wraps_its_value_and_scrolls_the_overflow() {
 	let tops: Vec<f32> = para.lines.iter().map(|line| line.y).collect();
 	assert_eq!(tops, [0.0, 20.0, 40.0, 60.0]);
 	assert_eq!(para.caret(0, 13), (0.0, 60.0, 20.0), "the caret after the final break");
-	assert_eq!(d.scroll_size(area), [50.0, 80.0]);
+	assert_eq!(d.scroll_size(area), Size::new(50.0, 80.0));
 	assert_eq!(d.max_scroll(area), [0.0, 30.0]);
 
 	d.set_scroll(area, 0.0, 30.0);
@@ -358,7 +358,7 @@ fn button_content_is_centered_vertically() {
 	let flex = el(&mut d, body, Tag::Button, "f");
 	d.append_text(flex, "Review");
 	d.flush();
-	assert_eq!(d.box_size(block)[1], 26.0);
+	assert_eq!(d.box_size(block).h, 26.0);
 	let ifc = d.node(block).layout.inline.as_ref().expect("button label");
 	assert_eq!(ifc.paragraph.height, 16.0);
 	assert_eq!(ifc.origin[1], 5.0, "(26 - 16) / 2");
@@ -377,10 +377,10 @@ fn replaced_height_follows_ratio_under_max_width() {
 	let fixed = el(&mut d, fig, Tag::Svg, "w");
 	d.set_intrinsic(fixed, Some([200.0, 50.0]));
 	d.flush();
-	let [w, h] = d.box_size(svg);
+	let Size { w, h } = d.box_size(svg);
 	assert_eq!(w, 600.0);
 	assert!((h - 600.0 * 241.45 / 726.17).abs() < 0.02, "{h}");
-	assert_eq!(d.box_size(fixed), [100.0, 25.0], "auto height follows a CSS width");
+	assert_eq!(d.box_size(fixed), Size::new(100.0, 25.0), "auto height follows a CSS width");
 }
 
 #[test]
@@ -448,10 +448,10 @@ fn scroll_height_counts_block_end_margins_and_empty_boxes() {
 	el(&mut d, flow, Tag::Div, "t");
 	d.flush();
 	// 4 padding + 10 margin + 200 + 10 collapsed end margin + 78 padding.
-	assert_eq!(d.scroll_size(s)[1], 302.0);
+	assert_eq!(d.scroll_size(s).h, 302.0);
 	el(&mut d, s, Tag::Div, "");
 	d.flush();
-	assert_eq!(d.scroll_size(s)[1], 302.0, "an empty trailing box sits after the collapsed margin");
+	assert_eq!(d.scroll_size(s).h, 302.0, "an empty trailing box sits after the collapsed margin");
 }
 
 #[test]
@@ -477,11 +477,11 @@ fn fr_accordion_groups_do_not_shrink_in_scrolling_column() {
 	}
 	d.flush();
 	for (i, &(group, head)) in groups.iter().enumerate() {
-		assert_eq!(d.box_size(head)[1], 28.0);
-		assert_eq!(d.box_size(group)[1], 159.0, "28 + 4×32 + 3×1");
+		assert_eq!(d.box_size(head).h, 28.0);
+		assert_eq!(d.box_size(group).h, 159.0, "28 + 4×32 + 3×1");
 		assert_eq!(d.node(group).layout.y, i as f32 * (159.0 + 14.0));
 	}
-	assert_eq!(d.scroll_size(side)[1], 3.0 * 159.0 + 2.0 * 14.0);
+	assert_eq!(d.scroll_size(side).h, 3.0 * 159.0 + 2.0 * 14.0);
 }
 
 #[test]
@@ -502,8 +502,8 @@ fn stretched_item_is_never_narrower_than_its_padding() {
 	let pre = el(&mut d, src, Tag::Pre, "");
 	d.append_text(pre, "flowchart LR\n  a --> b");
 	d.flush();
-	assert_eq!(d.box_size(src)[0], 0.0);
-	assert_eq!(d.box_size(head), [32.0, 38.0], "content box floors at 0");
+	assert_eq!(d.box_size(src).w, 0.0);
+	assert_eq!(d.box_size(head), Size::new(32.0, 38.0), "content box floors at 0");
 }
 
 #[test]
@@ -517,7 +517,7 @@ fn absolute_without_positioned_ancestor_uses_initial_containing_block() {
 	let cv = el(&mut d, w, Tag::Div, "cv");
 	let half = el(&mut d, body, Tag::Div, "half");
 	d.flush();
-	assert_eq!(d.box_size(body)[1], 0.0, "body has auto height and no in-flow content");
+	assert_eq!(d.box_size(body).h, 0.0, "body has auto height and no in-flow content");
 	for (node, expected) in [(cv, [0.0, 0.0, 800.0, 600.0]), (half, [10.0, 20.0, 400.0, 150.0])] {
 		assert_eq!(super::layout_parent(&d, node), Some(d.root()));
 		let l = &d.node(node).layout;
@@ -540,8 +540,8 @@ fn absolute_max_content_width_ignores_insets_but_not_max_width() {
 	el(&mut d, two, Tag::Div, "c");
 	el(&mut d, two, Tag::Div, "c");
 	d.flush();
-	assert_eq!(d.box_size(one), [500.0, 10.0]);
-	assert_eq!(d.box_size(two), [700.0, 10.0]);
+	assert_eq!(d.box_size(one), Size::new(500.0, 10.0));
+	assert_eq!(d.box_size(two), Size::new(700.0, 10.0));
 }
 
 #[test]
@@ -616,7 +616,7 @@ fn text_fit_shrinks_a_word_into_its_box() {
 	assert!(plain_line.width > 60.0, "the word overflows: {}", plain_line.width);
 	assert!((fitted_line.width - 60.0).abs() < 0.01, "it fits: {}", fitted_line.width);
 	assert!(fitted_line.runs[0].size < 10.0, "set smaller: {}", fitted_line.runs[0].size);
-	assert!(d.box_size(fitted)[1] < d.box_size(plain)[1], "its line is shorter");
+	assert!(d.box_size(fitted).h < d.box_size(plain).h, "its line is shorter");
 }
 
 #[test]
@@ -636,7 +636,7 @@ fn line_clamp_keeps_n_lines_and_ends_the_last_with_an_ellipsis() {
 	d.append_text(short, "short");
 	d.flush();
 	for node in [wk, std] {
-		assert_eq!(d.box_size(node)[1], 40.0, "the box ends after the second line");
+		assert_eq!(d.box_size(node).h, 40.0, "the box ends after the second line");
 		let lines = &d
 			.node(node)
 			.layout
@@ -691,10 +691,10 @@ fn line_relative_vertical_align_uses_the_line_box_edges() {
 			.lines[0]
 			.baseline
 	};
-	assert_eq!(d.box_size(bottom)[1], 20.0, "a line-high bottom box leaves the line alone");
+	assert_eq!(d.box_size(bottom).h, 20.0, "a line-high bottom box leaves the line alone");
 	assert_eq!(rect(&d, b)[1], rect(&d, bottom)[1], "its bottom on the line bottom");
 	assert_eq!(baseline(&d, bottom), baseline(&d, plain));
-	assert_eq!(d.box_size(top)[1], 30.0, "a taller top box grows the line below");
+	assert_eq!(d.box_size(top).h, 30.0, "a taller top box grows the line below");
 	assert_eq!(rect(&d, t)[1], rect(&d, top)[1], "its top on the line top");
 	assert_eq!(baseline(&d, top), baseline(&d, plain), "the text keeps its baseline");
 }
@@ -809,7 +809,7 @@ fn a_growing_block_moves_a_clean_sibling_with_its_contents() {
 	assert_eq!(rect(&d, inner), [10.0, 20.0, 190.0, 30.0]);
 	d.set_text(text, "a first block that now wraps onto more lines at this narrow width");
 	d.flush();
-	let grown = d.box_size(first)[1];
+	let grown = d.box_size(first).h;
 	assert!(grown >= 40.0, "the first block wraps: {grown}");
 	assert_eq!(rect(&d, second)[1], grown, "the sibling moves down");
 	assert_eq!(rect(&d, inner), [10.0, grown, 190.0, 30.0], "its contents move with it");
@@ -961,8 +961,8 @@ fn a_change_in_a_hidden_subtree_is_laid_out_when_shown() {
 	assert_eq!(d.flush_times.laid_out, 0, "nothing is laid out while hidden");
 	d.remove_class(p, "hide");
 	d.flush();
-	assert!(d.box_size(w)[1] >= 60.0, "the new text is laid out: {:?}", d.box_size(w));
-	assert_eq!(rect(&d, after)[1], d.box_size(w)[1], "the sibling moves below it");
+	assert!(d.box_size(w).h >= 60.0, "the new text is laid out: {:?}", d.box_size(w));
+	assert_eq!(rect(&d, after)[1], d.box_size(w).h, "the sibling moves below it");
 
 	// The same through `relayout`: hidden, changed, shown.
 	let (d, nodes, _) = relayout(css, build, |d, nodes| {
@@ -970,7 +970,7 @@ fn a_change_in_a_hidden_subtree_is_laid_out_when_shown() {
 		d.flush();
 		d.remove_class(nodes[0], "hide");
 	});
-	assert!(d.box_size(nodes[1])[1] >= 60.0);
+	assert!(d.box_size(nodes[1]).h >= 60.0);
 }
 
 #[test]
@@ -1077,7 +1077,7 @@ fn a_slot_moved_past_the_rows_updates_the_scrollable_overflow() {
 			.all(|&n| d.inclusive_ancestors(n).any(|a| a == side)),
 		"laid out above the side panel: {laid_out:?}"
 	);
-	assert_eq!(d.scroll_size(scroller)[1], 2624.0);
+	assert_eq!(d.scroll_size(scroller).h, 2624.0);
 }
 
 #[test]
@@ -1093,7 +1093,7 @@ fn content_overflowing_a_boundary_updates_the_overflow_above_it() {
 	);
 	let scroller = nodes[1];
 	assert!(
-		d.scroll_size(scroller)[0] > d.client_size(scroller)[0] + 100.0,
+		d.scroll_size(scroller).w > d.client_size(scroller).w + 100.0,
 		"{:?} {:?}",
 		d.scroll_size(scroller),
 		d.client_size(scroller)
@@ -1187,7 +1187,7 @@ fn a_fixed_box_grows_with_its_text_without_its_ancestors() {
 		d.set_text(nodes[2], "a tooltip long enough to wrap onto more lines");
 	});
 	assert!(laid_out.iter().all(|&n| n == nodes[1]), "{laid_out:?}");
-	assert!(d.box_size(nodes[1])[1] >= 40.0);
+	assert!(d.box_size(nodes[1]).h >= 40.0);
 }
 
 #[test]
@@ -1365,8 +1365,8 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 			.count()
 	};
 	assert!(d.node(children[0]).layout.has_box);
-	assert_eq!(d.box_size(items[0])[1], 120.0);
-	assert_eq!(d.box_size(items[99])[1], 50.0, "far items stand in at their intrinsic size");
+	assert_eq!(d.box_size(items[0]).h, 120.0);
+	assert_eq!(d.box_size(items[99]).h, 50.0, "far items stand in at their intrinsic size");
 	assert!(!d.node(children[99]).layout.has_box);
 	assert!(laid_out(&d) < 10, "within a viewport of the scrollport: {}", laid_out(&d));
 
@@ -1377,13 +1377,13 @@ fn content_visibility_auto_lays_out_only_what_its_clip_viewport_nears() {
 		.iter()
 		.position(|&i| {
 			let y = d.offset_in(i, s)[1];
-			y + d.box_size(i)[1] > top
+			y + d.box_size(i).h > top
 		})
 		.expect("an item shows");
 	assert!(d.node(children[shown]).layout.has_box, "what shows is laid out");
-	assert_eq!(d.box_size(items[shown])[1], 120.0);
+	assert_eq!(d.box_size(items[shown]).h, 120.0);
 	assert!(!d.node(children[0]).layout.has_box, "far behind, skipped again");
-	assert_eq!(d.box_size(items[0])[1], 120.0, "keeping its remembered size");
+	assert_eq!(d.box_size(items[0]).h, 120.0, "keeping its remembered size");
 	assert!(laid_out(&d) < 20, "{}", laid_out(&d));
 }
 
@@ -1404,7 +1404,7 @@ fn layout_revisions_follow_subtree_geometry_not_layout_passes() {
 	d.flush();
 	let changed = d.layout_revision(holder);
 	assert!(changed > initial, "descendant width changes reach a fixed-size ancestor");
-	assert_eq!(d.box_size(holder), [200.0, 100.0]);
+	assert_eq!(d.box_size(holder), Size::new(200.0, 100.0));
 	assert_eq!(d.layout_revision(other), unrelated, "an unrelated subtree stays unchanged");
 	assert_eq!(d.layout_revision(child), changed);
 
@@ -1460,7 +1460,7 @@ fn scroll_into_view_lays_out_a_skipped_ancestor() {
 fn revealed_contents_paint_and_hit_test_again() {
 	let (mut d, s, _, children) = skippable_list(100, "");
 	let hit = |d: &Document, el: NodeId| {
-		let r = crate::paint::client_rect(d, el);
+		let r = d.rect_now(el);
 		crate::paint::hit_test(d, r.x + 1.0, r.y + 1.0)
 	};
 	assert_eq!(hit(&d, children[0]), Some(children[0]));
@@ -1590,8 +1590,8 @@ fn absolute_column_flex_lays_items_out_at_its_shrink_to_fit_width() {
 		el(&mut d, wrap, Tag::Div, "");
 	}
 	d.flush();
-	assert_eq!(d.box_size(wrap), [197.0, 40.0], "two 90px boxes a line");
-	assert_eq!(d.box_size(hint), [197.0, 60.0]);
+	assert_eq!(d.box_size(wrap), Size::new(197.0, 40.0), "two 90px boxes a line");
+	assert_eq!(d.box_size(hint), Size::new(197.0, 60.0));
 }
 
 #[test]

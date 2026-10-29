@@ -116,7 +116,7 @@ use super::{
 	desktop, fail,
 	shared::{Axes, Message, Server, Shared},
 };
-use crate::{App, Display, Rect, WindowOptions, app_identity};
+use crate::{App, Display, Rect64, WindowOptions, app_identity};
 
 /// Largest app icon render handed to the compositor as a toplevel icon
 /// (the 1024 px one would take 4 MiB of shared memory).
@@ -449,16 +449,28 @@ impl Conn {
 			.iter()
 			.enumerate()
 			.map(|(i, output)| {
+				let frame = Self::screen(output).into();
 				let scale = f64::from(output.scale.max(1));
-				let frame = Rect {
-					x:      f64::from(output.origin.0),
-					y:      f64::from(output.origin.1),
-					width:  f64::from(output.size.0) / scale,
-					height: f64::from(output.size.1) / scale,
-				};
 				Display { frame, work_area: frame, scale, primary: i == 0 }
 			})
 			.collect()
+	}
+
+	/// The outputs' frames as [`displays`](Self::displays) has them, in
+	/// full precision.
+	pub fn screens(&self) -> Vec<Rect64> {
+		self.outputs.borrow().iter().map(Self::screen).collect()
+	}
+
+	/// `output`'s frame in the compositor's space (points).
+	fn screen(output: &Output) -> Rect64 {
+		let scale = f64::from(output.scale.max(1));
+		Rect64 {
+			x:      f64::from(output.origin.0),
+			y:      f64::from(output.origin.1),
+			width:  f64::from(output.size.0) / scale,
+			height: f64::from(output.size.1) / scale,
+		}
 	}
 
 	/// Sends what the loop queued; exits on a broken connection.

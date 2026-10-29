@@ -178,7 +178,7 @@ pub(super) fn grab(doc: &mut Document, node: NodeId) -> [f32; 2] {
 	doc.input.motions.extend(motions);
 	let over = doc.node(node).input.overscroll;
 	let dim = doc.client_size(node);
-	[stretch_of(over[0], dim[0]), stretch_of(over[1], dim[1])]
+	[stretch_of(over[0], dim.w), stretch_of(over[1], dim.h)]
 }
 
 /// A pan step: scrolls `node` by `delta` (scroll-delta convention; a
@@ -217,7 +217,7 @@ pub(super) fn drag(
 		}
 	}
 	let dim = doc.client_size(node);
-	set_overscroll(doc, node, [resist(stretch[0], dim[0]), resist(stretch[1], dim[1])]);
+	set_overscroll(doc, node, [resist(stretch[0], dim.w), resist(stretch[1], dim.h)]);
 }
 
 /// The pan of `node` ended (`canceled`: taken away): momentum at

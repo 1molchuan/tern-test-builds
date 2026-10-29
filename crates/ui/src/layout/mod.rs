@@ -68,7 +68,11 @@ pub use taffy::AvailableSpace;
 
 use self::inline::AnonBox;
 pub use self::inline::Fragments;
-use crate::{ComputedStyle, Document, NodeId, text};
+use crate::{
+	ComputedStyle, Document, NodeId,
+	gfx::Size,
+	text,
+};
 
 /// Content measure of a leaf box whose size the layout cannot know, such as
 /// a painter-backed element whose height follows its width (apps register it
@@ -385,28 +389,28 @@ impl Document {
 		}
 	}
 
-	/// Border-box size `[width, height]` (`offsetWidth`/`offsetHeight`).
-	pub fn box_size(&self, node: NodeId) -> [f32; 2] {
+	/// Border-box size (`offsetWidth`/`offsetHeight`) from the last layout.
+	pub fn box_size(&self, node: NodeId) -> Size {
 		let l = &self.nodes[node].layout;
-		[l.width, l.height]
+		Size::new(l.width, l.height)
 	}
 
 	/// Padding-box size (`clientWidth`/`clientHeight`; overlay scrollbars take
-	/// no space).
-	pub fn client_size(&self, node: NodeId) -> [f32; 2] {
+	/// no space) from the last layout.
+	pub fn client_size(&self, node: NodeId) -> Size {
 		let l = &self.nodes[node].layout;
-		[
+		Size::new(
 			(l.width - l.border[1] - l.border[3]).max(0.0),
 			(l.height - l.border[0] - l.border[2]).max(0.0),
-		]
+		)
 	}
 
 	/// Scrollable size (`scrollWidth`/`scrollHeight`): at least the client
 	/// size.
-	pub fn scroll_size(&self, node: NodeId) -> [f32; 2] {
-		let [w, h] = self.client_size(node);
+	pub fn scroll_size(&self, node: NodeId) -> Size {
+		let Size { w, h } = self.client_size(node);
 		let l = &self.nodes[node].layout;
-		[l.scroll_width.max(w), l.scroll_height.max(h)]
+		Size::new(l.scroll_width.max(w), l.scroll_height.max(h))
 	}
 
 	/// Border-box offset through layout and scrolling, ignoring transforms.

@@ -112,7 +112,7 @@ impl CaretList {
 		// Window px, in the popover's own px: it follows the font size
 		// (complete.css).
 		let z = ui.current_zoom(r.root);
-		let [vw, vh] = ui.viewport;
+		let (vw, vh) = (ui.viewport.w, ui.viewport.h);
 		let left = caret.x.min(WIDTH.mul_add(-z, vw)).max(8.0) / z;
 		let below = caret.y + caret.h + GAP;
 		let style = if HEIGHT.mul_add(z, below) > vh && caret.y > HEIGHT * z {

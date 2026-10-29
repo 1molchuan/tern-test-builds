@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 
 use stencil_markdown::edit::commands::core::set_node_selection;
 use stencil_ui::{
-	EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton, gfx::Rect, paint,
+	EditCommand, InputEvent, Key, Modifiers, Pointer, PointerButton, gfx::Rect,
 };
 
 use super::{MARGIN, place_over, run};
@@ -413,7 +413,7 @@ fn the_bar_shifts_inside_a_narrow_pane() {
 	// The last word of the first visual line, at the column's right edge.
 	let (md, ui, _) = app.parts();
 	let start = md.editor.coords_at_pos(ui, 1, 1).expect("laid out");
-	let text = paint::client_rect(ui, md.editor.root());
+	let text = ui.rect_now(md.editor.root());
 	let at = md
 		.editor
 		.view()

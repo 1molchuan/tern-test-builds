@@ -6,7 +6,7 @@
 //! rects carry over unchanged; screen-space helpers ([`WindowGeometry`]) are
 //! converted from AppKit's bottom-left, y-up screen space and say so.
 
-use stencil_platform::{Point, Rect, Size};
+use crate::geom::{Point, Rect, Size};
 
 /// A hit shape normalized to the cat draw rect (0…1 across it, y down).
 #[derive(Clone, Copy, Debug)]

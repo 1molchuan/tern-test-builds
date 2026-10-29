@@ -181,7 +181,7 @@ fn a_scaled_ancestor_leaves_the_visible_page_area_unscaled() {
 	app.frame();
 	assert!(CanvasView::sync_view(&mut app, 1));
 	let surface = app.view().surface();
-	let [w, h] = app.ui.box_size(surface);
+	let stencil_ui::gfx::Size { w, h } = app.ui.box_size(surface);
 	assert!(w > 500.0, "surface laid out unscaled");
 	let view = app.view().editor().view();
 	assert_eq!(view, DVec2::new(f64::from(w), f64::from(h)), "the view the painter draws");
@@ -628,7 +628,7 @@ fn the_minimap_toggles_and_a_drag_in_it_pans_the_view() {
 	// The fit the press froze, with the view as the press measured it.
 	let map = {
 		let editor = app.view().editor();
-		let [w, h] = app.ui.box_size(panel);
+		let stencil_ui::gfx::Size { w, h } = app.ui.box_size(panel);
 		let size = DVec2::new(f64::from(w), f64::from(h));
 		minimap::Map::fit(editor.doc().content(), before.visible(editor.view()), size).expect("fits")
 	};

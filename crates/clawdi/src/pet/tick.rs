@@ -5,10 +5,9 @@
 
 use std::f64::consts::PI;
 
-use stencil_platform::{Point, Rect};
-
 use crate::{
 	agents::reaction::{AgentReaction, Animation, Sound as ReactionSound},
+	geom::{Point, Rect},
 	motion::{
 		CuriosityModel, CursorTracking, EditPopSpawner, FrameRateTier, HeatModel, Hunting,
 		JumpSequence, KneadMotion, PoseControl, PurrState, ReactionMotion, ReleaseBlockers,

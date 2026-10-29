@@ -91,8 +91,9 @@ pub use renderer::Renderer;
 pub use scene::{
 	BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphImage, GlyphInstance, GlyphKey,
 	GlyphSource, ImageId, ImageLease, Layer, LineStyle, LinearGradient, Mask, Mesh, MeshVertex,
-	Paint, RadialGradient, Radii, Rect, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
+	Paint, RadialGradient, Radii, Sampling, Scene, Shadow, Shape, ShapeSet, Stop, Tile,
 };
+pub use stencil_geom::{Point, Rect, Size};
 pub use scope::ErrorScope;
 pub use surface::{Presented, Surface};
 pub use svg::{Svg, SvgGradient};

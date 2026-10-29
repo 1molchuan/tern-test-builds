@@ -5,12 +5,12 @@
 //! (`move`, `click`, `global-input key|scroll`, …).
 
 use stencil_harness::{CommandError, Settle, scenario::World as WorldCmd};
-use stencil_platform::Point;
 use stencil_window::grammar::Grammar;
 
 use super::Pet;
 use crate::{
 	agents::{AgentNews, Ask, FileEdit, reaction::Animation},
+	geom::Point,
 	motion::SleepModel,
 	pet::menu::skin_key,
 	render::PetSkin,

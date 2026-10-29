@@ -98,7 +98,7 @@ impl<S: 'static> Rows<S> {
 
 	/// Rows `scroller` shows at once.
 	pub fn page(&self, ui: &Ui<Front>, scroller: NodeId) -> usize {
-		(ui.client_size(scroller)[1] / self.stride).ceil() as usize
+		(ui.client_size(scroller).h / self.stride).ceil() as usize
 	}
 
 	/// Re-runs `fill` on every mounted row.

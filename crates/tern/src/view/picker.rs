@@ -1104,7 +1104,7 @@ fn place_at_cursor(app: &mut Tern) {
 		return;
 	}
 	let size = app.ui.rect(app.picker.card);
-	let [vw, vh] = app.ui.viewport;
+	let stencil_ui::gfx::Size { w: vw, h: vh } = app.ui.viewport;
 	let left = r.x.min(vw - size.w - 12.0).max(12.0);
 	let below = r.y + r.h + 6.0;
 	let top = if below + size.h > vh - 12.0 {
@@ -1126,7 +1126,7 @@ fn place_over(app: &mut Tern, pane: u64) -> bool {
 		return false;
 	}
 	let size = app.ui.rect(app.picker.card);
-	let [vw, vh] = app.ui.viewport;
+	let stencil_ui::gfx::Size { w: vw, h: vh } = app.ui.viewport;
 	let left = (r.x + (r.w - size.w) / 2.0)
 		.min(vw - size.w - 12.0)
 		.max(12.0);

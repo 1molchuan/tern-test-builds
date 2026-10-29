@@ -220,6 +220,7 @@ fn tip(app: &mut Tern, id: u64, node: Option<u32>, vx: f32, vy: f32) {
 	ui.toggle_class(card, "on", true);
 	let area = ui.rect(graph);
 	let size = ui.box_size(card);
+	let size = [size.w, size.h];
 	let (x, y) = (vx - area.x, vy - area.y);
 	let left = if x + TIP_GAP + size[0] > area.w {
 		(x - TIP_GAP - size[0]).max(4.0)

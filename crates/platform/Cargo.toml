@@ -47,6 +47,7 @@ bytemuck.workspace = true
 serde.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
+stencil-geom.workspace = true
 stencil-input.workspace = true
 stencil-sys.workspace = true
 stencil-thread.workspace = true

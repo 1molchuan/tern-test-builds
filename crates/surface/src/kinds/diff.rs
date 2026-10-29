@@ -1059,7 +1059,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 /// `mode:auto`: split when the block is wider than [`SPLIT_CELLS`] cells.
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let root = m.el;
-	let width = cx.ui.box_size(root)[0];
+	let width = cx.ui.box_size(root).w;
 	let cell = cx.env.cell.0.max(1.0);
 	let s = m.state::<DiffState>();
 	let Some(dom) = s.dom.filter(|_| s.auto) else {

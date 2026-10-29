@@ -81,8 +81,7 @@ use stencil_ui::{
 	css::{Property as P, TransformFn},
 	gfx,
 	input::{Preedit, selection_range},
-	paint::client_rect,
-};
+	};
 use xutf::Text as _;
 
 use self::markdown::{Look, Preview};
@@ -1511,7 +1510,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			.iter()
 			.copied()
 			.filter(|&child| cx.ui.has_class(child, "sf-ed-gutter"))
-			.map(|child| cx.ui.box_size(child)[0])
+			.map(|child| cx.ui.box_size(child).w)
 			.fold(0.0_f32, f32::max);
 		cx.ui.style(flow).set(P::PaddingLeft, cx.st.css(width));
 	}
@@ -1539,7 +1538,7 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let s = client_rect(ui, scroll);
+	let s = ui.rect_now(scroll);
 	let at = ui.node(scroll).scroll;
 	let view = ui.client_size(scroll);
 	let content = ui.scroll_size(scroll);
@@ -1547,23 +1546,23 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		// The program owns the scroll: the named line sits at the top and the
 		// caret does not move it.
 		if let Some(top) = top {
-			let max = (content[1] - view[1]).max(0.0);
-			let scale = if view[1] > 0.0 { s.h / view[1] } else { 1.0 };
+			let max = (content.h - view.h).max(0.0);
+			let scale = if view.h > 0.0 { s.h / view.h } else { 1.0 };
 			let y = line_rect(ui, ed, top)
 				.map_or_default(|r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
 				.clamp(0.0, max);
 			ui.set_scroll(scroll, at[0], y);
 			return;
 		}
-		let c = client_rect(ui, caret);
+		let c = ui.rect_now(caret);
 		let top = c.y - s.y + at[1];
-		let y = reveal(top, top + c.h, at[1], view[1], content[1]);
+		let y = reveal(top, top + c.h, at[1], view.h, content.h);
 		ui.set_scroll(scroll, at[0], y);
 	} else {
-		let c = client_rect(ui, caret);
+		let c = ui.rect_now(caret);
 		let air = cx.env.cell.0;
 		let left = c.x - s.x + at[0];
-		let x = reveal(left - air, left + c.w + air, at[0], view[0], content[0]);
+		let x = reveal(left - air, left + c.w + air, at[0], view.w, content.w);
 		ui.set_scroll(scroll, x, at[1]);
 	}
 }
@@ -1579,8 +1578,8 @@ fn place_gutters<A: 'static>(ui: &mut Ui<A>, ed: &Ed, zoom: f32) {
 	let Some(runs) = runs(ui, flow, d.text.len()) else {
 		return;
 	};
-	let origin = client_rect(ui, flow);
-	let height = ui.client_size(flow)[1];
+	let origin = ui.rect_now(flow);
+	let height = ui.client_size(flow).h;
 	let scale = if height > 0.0 { origin.h / height } else { 1.0 };
 	for i in 0..ui.children(flow).len() {
 		let gutter = ui.children(flow)[i];
@@ -1635,7 +1634,7 @@ fn place_caret<A: 'static>(ui: &mut Ui<A>, ed: &mut Ed, zoom: f32) {
 	if ui.parent(caret).is_none() {
 		return;
 	}
-	let drawn = client_rect(ui, caret);
+	let drawn = ui.rect_now(caret);
 	let laid = [drawn.x - ed.nudge[0], drawn.y - ed.nudge[1]];
 	let at = ed.selection().0;
 	let to = match &d.preedit {

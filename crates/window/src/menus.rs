@@ -173,7 +173,7 @@ impl Menus {
 		match self.take_request() {
 			Some(Request::Open(popup)) => {
 				let [x, y] = popup.at;
-				host.popup_menu(&popup.menu, Point { x: f64::from(x), y: f64::from(y) });
+				host.popup_menu(&popup.menu, Point::new(x, y));
 			},
 			Some(Request::Close) => host.close_popup_menu(),
 			None => {},

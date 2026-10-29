@@ -10,22 +10,11 @@ use stencil_ui::{
 	a11y::{self, accesskit},
 	gfx,
 	input::Pencil,
-	paint,
 };
 
 /// Smallest pinch step factor handed to the document: a magnification at or
 /// below -1 would flip or zero the scale, so it clamps to a tiny positive one.
 const MIN_SCALE: f64 = 1e-3;
-
-/// Document → platform rect (CSS px are view points).
-fn host_rect(rect: gfx::Rect) -> platform::Rect {
-	platform::Rect {
-		x:      f64::from(rect.x),
-		y:      f64::from(rect.y),
-		width:  f64::from(rect.w),
-		height: f64::from(rect.h),
-	}
-}
 
 /// The document's text input as the host takes it (`None`: off): the
 /// focused input's caret, accessibility id and whether it takes prose (its
@@ -39,7 +28,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 		.filter(|&node| fields && doc.takes_handwriting(node))
 		.map(|node| text_field(doc, node));
 	Some(platform::TextInput {
-		caret: host_rect(gfx::Rect::new(x, y, w, h)),
+		caret: gfx::Rect::new(x, y, w, h),
 		element: focused.map_or_default(|node| a11y::node_id(node).0),
 		autocorrect: focused.is_some_and(|node| doc.spellchecks(node)),
 		field,
@@ -52,7 +41,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 	let [x, y, w, h] = menu.rect;
 	platform::EditMenu {
-		rect:       host_rect(gfx::Rect::new(x, y, w, h)),
+		rect:       gfx::Rect::new(x, y, w, h),
 		copy:       menu.copy,
 		cut:        menu.cut,
 		paste:      menu.paste,
@@ -68,7 +57,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 		.field_lines(node)
 		.into_iter()
 		.map(|line| platform::TextLine {
-			rect:  host_rect(line.rect),
+			rect:  line.rect,
 			stops: line
 				.stops
 				.into_iter()
@@ -78,7 +67,7 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 		.collect();
 	platform::TextField {
 		id: a11y::node_id(node).0,
-		frame: host_rect(paint::client_rect(doc, node)),
+		frame: doc.rect_now(node),
 		text: input.value.clone(),
 		selection: (input.anchor, input.caret),
 		lines,
@@ -87,12 +76,11 @@ fn text_field(doc: &Document, node: NodeId) -> platform::TextField {
 
 /// The text fields taking handwriting in `rect` as the host names them.
 pub fn text_fields(doc: &Document, rect: platform::Rect) -> Vec<platform::TextFieldFrame> {
-	let rect = gfx::Rect::new(rect.x as f32, rect.y as f32, rect.width as f32, rect.height as f32);
 	doc.handwriting_fields(rect)
 		.into_iter()
 		.map(|(node, frame)| platform::TextFieldFrame {
 			id:    a11y::node_id(node).0,
-			frame: host_rect(frame),
+			frame,
 		})
 		.collect()
 }
@@ -114,7 +102,7 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 		pixels:   image.pixels.clone(),
 		template: false,
 	};
-	(bitmap, platform::Point { x: f64::from(x), y: f64::from(y) })
+	(bitmap, platform::Point::new(x, y))
 }
 
 /// Translates a platform event into a document input event; `None` for
@@ -126,19 +114,19 @@ pub fn host_drag_image(image: &DragImage) -> (platform::Image, platform::Point) 
 pub fn translate(event: Event) -> Option<InputEvent> {
 	Some(match event {
 		Event::PointerDown { pos, button, clicks, pointer, mods } => {
-			InputEvent::PointerDown { x: pos.x as f32, y: pos.y as f32, button, clicks, pointer, mods }
+			InputEvent::PointerDown { x: pos.x, y: pos.y, button, clicks, pointer, mods }
 		},
 		Event::PointerUp { pos, button, pointer, mods } => {
-			InputEvent::PointerUp { x: pos.x as f32, y: pos.y as f32, button, pointer, mods }
+			InputEvent::PointerUp { x: pos.x, y: pos.y, button, pointer, mods }
 		},
 		Event::PointerMove { pos, pointer, mods, .. } => {
-			InputEvent::PointerMove { x: pos.x as f32, y: pos.y as f32, pointer, mods }
+			InputEvent::PointerMove { x: pos.x, y: pos.y, pointer, mods }
 		},
 		Event::PointerCancel { id } => InputEvent::PointerCancel { id },
 		Event::PointerLeave => InputEvent::PointerLeave,
 		Event::Scroll { pos, dx, dy, precise, phase, momentum, mods } => InputEvent::Wheel {
-			x: pos.x as f32,
-			y: pos.y as f32,
+			x: pos.x,
+			y: pos.y,
 			dx: dx as f32,
 			dy: dy as f32,
 			precise,
@@ -147,30 +135,30 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 			mods,
 		},
 		Event::Magnify { pos, delta, phase } => InputEvent::Magnify {
-			x: pos.x as f32,
-			y: pos.y as f32,
+			x: pos.x,
+			y: pos.y,
 			scale: (1.0 + delta).max(MIN_SCALE) as f32,
 			phase,
 		},
 		Event::Rotate { pos, degrees, phase } => {
-			InputEvent::Rotate { x: pos.x as f32, y: pos.y as f32, degrees: degrees as f32, phase }
+			InputEvent::Rotate { x: pos.x, y: pos.y, degrees: degrees as f32, phase }
 		},
-		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x as f32, y: pos.y as f32 },
+		Event::SmartMagnify { pos } => InputEvent::SmartMagnify { x: pos.x, y: pos.y },
 		Event::Swipe { pos, direction } => {
-			InputEvent::Swipe { x: pos.x as f32, y: pos.y as f32, direction }
+			InputEvent::Swipe { x: pos.x, y: pos.y, direction }
 		},
 		Event::FingerSwipe { pos, dx, dy, phase } => InputEvent::FingerSwipe {
-			x: pos.x as f32,
-			y: pos.y as f32,
+			x: pos.x,
+			y: pos.y,
 			dx: dx as f32,
 			dy: dy as f32,
 			phase,
 		},
 		Event::Pressure { pos, stage, pressure } => {
-			InputEvent::Pressure { x: pos.x as f32, y: pos.y as f32, stage, pressure }
+			InputEvent::Pressure { x: pos.x, y: pos.y, stage, pressure }
 		},
 		Event::Pencil { gesture, phase, preferred, pos } => {
-			let pencil = Pencil { gesture, preferred, hover: pos.map(|p| [p.x as f32, p.y as f32]) };
+			let pencil = Pencil { gesture, preferred, hover: pos.map(|p| [p.x, p.y]) };
 			InputEvent::Pencil { pencil, phase }
 		},
 		Event::Key { key, code, unshifted, mods, repeat, down: true, .. } => InputEvent::KeyDown {
@@ -188,14 +176,14 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		Event::SelectText { anchor, focus } => InputEvent::Select { anchor, focus },
 		Event::WindowFocus(focused) => InputEvent::WindowFocus(focused),
 		Event::DragEnter { pos, kinds, allowed, mods } => {
-			InputEvent::DragEnter { x: pos.x as f32, y: pos.y as f32, kinds, allowed, mods }
+			InputEvent::DragEnter { x: pos.x, y: pos.y, kinds, allowed, mods }
 		},
 		Event::DragOver { pos, allowed, mods } => {
-			InputEvent::DragOver { x: pos.x as f32, y: pos.y as f32, allowed, mods }
+			InputEvent::DragOver { x: pos.x, y: pos.y, allowed, mods }
 		},
 		Event::DragLeave => InputEvent::DragLeave,
 		Event::Drop { pos, data, op } => {
-			InputEvent::Drop { x: pos.x as f32, y: pos.y as f32, data, op }
+			InputEvent::Drop { x: pos.x, y: pos.y, data, op }
 		},
 		Event::DragEnded(op) => InputEvent::DragEnd(op),
 		Event::Fullscreen(_)

@@ -16,6 +16,7 @@ use super::{
 use crate::{
 	Document, NodeId,
 	css::{Keyword, Property, Value},
+	gfx,
 };
 
 /// Discrete mouse-wheel ticks carry no end phase: a scroll made of them ends
@@ -80,6 +81,7 @@ fn positions(doc: &Document, container: NodeId, axes: [bool; 2]) -> [SmallVec<[P
 	let n = doc.node(container);
 	let border = n.layout.border;
 	let client = doc.client_size(container);
+	let client = [client.w, client.h];
 	let style = &n.style.computed;
 	// Snapport `[start, end]` per axis in visible padding-box coordinates.
 	let port = [
@@ -108,6 +110,7 @@ fn positions(doc: &Document, container: NodeId, axes: [bool; 2]) -> [SmallVec<[P
 				let offset = doc.offset_in(node, container);
 				let start = [offset[0] - border[3], offset[1] - border[0]];
 				let size = doc.box_size(node);
+				let size = [size.w, size.h];
 				let always =
 					el.style.computed.keyword(Property::ScrollSnapStop) == Some(Keyword::Always);
 				for axis in 0..2 {
@@ -203,8 +206,8 @@ fn pick(
 }
 
 /// The proximity range of `ty` on each axis of a `client`-sized scrollport.
-fn ranges(ty: SnapType, client: [f32; 2]) -> [Option<f32>; 2] {
-	client.map(|size| (!ty.mandatory).then_some(size * PROXIMITY_RATIO))
+fn ranges(ty: SnapType, client: gfx::Size) -> [Option<f32>; 2] {
+	[client.w, client.h].map(|size| (!ty.mandatory).then_some(size * PROXIMITY_RATIO))
 }
 
 /// Where a scroll of snap container `node` from `start` that would land at

@@ -72,7 +72,7 @@ use super::{
 	web,
 	window::Win,
 };
-use crate::{App, Display, HostError, Point, Rect, WindowOptions};
+use crate::{App, Display, HostError, Point64, Rect64, WindowOptions};
 
 x11rb::atom_manager! {
 	/// The atoms the host speaks, interned once.
@@ -493,7 +493,7 @@ impl Conn {
 	/// marked, their work areas cut to the window manager's.
 	pub fn displays(&self) -> Vec<Display> {
 		let scale = self.scale.get();
-		let points = |[x, y, w, h]: [i32; 4]| Rect {
+		let points = |[x, y, w, h]: [i32; 4]| Rect64 {
 			x:      f64::from(x) / scale,
 			y:      f64::from(y) / scale,
 			width:  f64::from(w) / scale,
@@ -510,8 +510,8 @@ impl Conn {
 					.and_then(|area| intersect(monitor.rect, area))
 					.unwrap_or(monitor.rect);
 				Display {
-					frame: points(monitor.rect),
-					work_area: points(work),
+					frame: points(monitor.rect).into(),
+					work_area: points(work).into(),
 					scale,
 					primary: monitor.primary,
 				}
@@ -520,10 +520,10 @@ impl Conn {
 	}
 
 	/// The pointer's position on the screen in points.
-	pub fn cursor_position(&self) -> Option<Point> {
+	pub fn cursor_position(&self) -> Option<Point64> {
 		let reply = self.xcb.query_pointer(self.root).ok()?.reply().ok()?;
 		let scale = self.scale.get();
-		Some(Point { x: f64::from(reply.root_x) / scale, y: f64::from(reply.root_y) / scale })
+		Some(Point64 { x: f64::from(reply.root_x) / scale, y: f64::from(reply.root_y) / scale })
 	}
 
 	/// Starts (`on`) or stops delivering every key down and wheel notch on

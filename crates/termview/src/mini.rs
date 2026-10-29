@@ -35,8 +35,7 @@ use stencil_ui::{
 	css::{Length, Property as P},
 	gfx,
 	input::PaintedSelection,
-	paint::client_rect,
-};
+	};
 
 use crate::{
 	Metrics,
@@ -445,7 +444,7 @@ impl PaintedSelection for Claim {
 		if !doc.contains(inner.rows_el) {
 			return Vec::new();
 		}
-		let origin = client_rect(doc, inner.rows_el);
+		let origin = doc.rect_now(inner.rows_el);
 		let frame = inner.frame.borrow();
 		frame
 			.rows

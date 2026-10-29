@@ -1181,7 +1181,7 @@ impl<'a> Emitter<'a> {
 		let g = BoxGeom::of(doc, node, origin, self.snap);
 		if paints_canvas {
 			let canvas = BoxGeom {
-				border:  gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1]),
+				border:  gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h),
 				radii:   gfx::Radii::ZERO,
 				widths:  [0.0; 4],
 				padding: [0.0; 4],
@@ -1892,7 +1892,7 @@ mod tests {
 
 	/// Renders the scene `doc` built last.
 	fn render(doc: &mut Document, gpu: &gfx::Gpu, renderer: &mut gfx::Renderer) -> gfx::Image {
-		let [w, h] = doc.viewport;
+		let crate::gfx::Size { w, h } = doc.viewport;
 		let scale = doc.scale;
 		let (scene, mut glyphs) = doc.painted();
 		let (w, h) = ((w * scale) as u32, (h * scale) as u32);

@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use stencil_code::OpenTarget;
-use stencil_ui::{InputEvent, Key, Modifiers, Pointer, paint};
+use stencil_ui::{InputEvent, Key, Modifiers, Pointer};
 
 use super::{AWAY_MS, Act, HOVER_MS, button};
 use crate::markdown::tests::{App, app, frame};
@@ -50,7 +50,7 @@ fn hover_shows_the_card_after_the_delay_and_leaving_hides_it() {
 	// The card sits under the link, inside the pane.
 	let (md, ui, _) = app.parts();
 	let pop = md.chrome.card.pop().expect("open");
-	let r = paint::client_rect(ui, pop);
+	let r = ui.rect_now(pop);
 	let pane = crate::markdown::chrome::place::pane(ui, md.root);
 	assert!(
 		r.y >= y && r.bottom() <= pane.bottom() && r.right() <= pane.right(),
@@ -83,9 +83,9 @@ fn in_a_narrow_scrolling_pane_the_card_keeps_off_the_scrollbar() {
 	show_card(&mut app);
 	let (md, ui, _) = app.parts();
 	let pane = crate::markdown::chrome::place::pane(ui, md.root);
-	let whole = paint::client_rect(ui, md.root);
+	let whole = ui.rect_now(md.root);
 	assert!(pane.w < whole.w, "the scrollbar's strip is left out: {pane:?} of {whole:?}");
-	let r = paint::client_rect(ui, md.chrome.card.pop().expect("open"));
+	let r = ui.rect_now(md.chrome.card.pop().expect("open"));
 	assert!(r.x >= pane.x && r.right() <= pane.right() + 0.5, "{r:?} in {pane:?}");
 }
 

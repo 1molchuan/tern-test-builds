@@ -20,7 +20,7 @@ use stencil_code::{
 };
 use stencil_markdown::edit::{Node, Selection as TreeSelection};
 use stencil_textbuf::{Rope, Selection};
-use stencil_ui::{Ui, gfx, paint};
+use stencil_ui::{Ui, gfx};
 
 use super::{
 	MarkdownEditor,
@@ -193,8 +193,8 @@ pub(super) fn marks<A: 'static>(
 		return;
 	}
 	ui.flush();
-	let view = paint::client_rect(ui, ed.root);
-	let column = paint::client_rect(ui, ed.editor.root());
+	let view = ui.rect_now(ed.root);
+	let column = ui.rect_now(ed.editor.root());
 	let size = ed.editor.state().doc.content().size();
 	let x = column.x + 1.0;
 	let first = ed

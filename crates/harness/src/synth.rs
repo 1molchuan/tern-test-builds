@@ -130,7 +130,7 @@ impl Touches {
 	/// `down` for a finger already down; any other action for one that is
 	/// not.
 	pub fn run(&mut self, id: u32, action: TouchAction) -> Result<Script, String> {
-		let at = |[x, y]: [f32; 2]| Point { x: f64::from(x), y: f64::from(y) };
+		let at = |[x, y]: [f32; 2]| Point::new(x, y);
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let held = self.down.iter().position(|(i, _)| *i == id);
 		let index = || held.ok_or_else(|| format!("touch: {id} is not down"));
@@ -155,8 +155,11 @@ impl Touches {
 				(1..=steps)
 					.map(|i| {
 						let t = f64::from(i) / f64::from(steps);
-						let pos =
-							Point { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+						let lerp = |a: f32, b: f32| {
+							let a = f64::from(a);
+							(a + (f64::from(b) - a) * t) as f32
+						};
+						let pos = Point::new(lerp(from.x, to.x), lerp(from.y, to.y));
 						(1, Event::PointerMove { pos, pressed: true, pointer, mods })
 					})
 					.collect()

@@ -282,7 +282,7 @@ impl Geometry {
 				Some(parent) => ([parent.content[0] + l.x, parent.content[1] + l.y], parent.inner),
 				None => (
 					[l.x, l.y],
-					Clips::viewport(gfx::Rect::new(0.0, 0.0, doc.viewport[0], doc.viewport[1])),
+					Clips::viewport(gfx::Rect::new(0.0, 0.0, doc.viewport.w, doc.viewport.h)),
 				),
 			};
 			let cs = &node.style.computed;
@@ -548,7 +548,7 @@ fn judge(doc: &mut Document, geometry: &mut Geometry, focus: &Focus, id: NodeId)
 	let Some(place) = geometry.place(doc, id) else {
 		return false;
 	};
-	let [w, h] = doc.box_size(id);
+	let crate::gfx::Size { w, h } = doc.box_size(id);
 	let rect = [place.origin[0], place.origin[1], w, h];
 	let v = doc.nodes[id].visibility;
 	let near = touches(rect, place.clip.near);
@@ -648,7 +648,7 @@ impl Document {
 	/// only their visible rows read it.
 	pub fn visible_part(&self, node: NodeId) -> Option<[f32; 2]> {
 		let place = Geometry::default().place(self, node)?;
-		let [w, h] = self.box_size(node);
+		let crate::gfx::Size { w, h } = self.box_size(node);
 		let clip = place.clip.exact;
 		let top = (clip.y - place.origin[1]).clamp(0.0, h);
 		let across = clip.w > 0.0 && place.origin[0] <= clip.right() && place.origin[0] + w >= clip.x;

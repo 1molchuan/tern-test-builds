@@ -135,7 +135,7 @@ impl Panel {
 	/// Returns whether its geometry moved.
 	pub fn fit<A: 'static>(&mut self, ui: &mut Ui<A>, opened: bool, zoom: f32) -> bool {
 		if self.wraps {
-			let width = ui.box_size(self.clip)[0];
+			let width = ui.box_size(self.clip).w;
 			if let Some(fits) = self.mini.cols_for(width) {
 				self
 					.mini
@@ -199,7 +199,7 @@ impl Panel {
 		}
 		let (root, clip) = (self.mini.root(), self.clip);
 		if scrolls && self.follow && !self.unpinned {
-			let (client, total) = (ui.client_size(el)[1], ui.scroll_size(el)[1]);
+			let (client, total) = (ui.client_size(el).h, ui.scroll_size(el).h);
 			ui.set_scroll(el, 0.0, (total - client).max(0.0));
 		}
 		// Intersect in the block's untransformed border-box space: ancestor
@@ -207,9 +207,9 @@ impl Panel {
 		let root_y = ui.scrolled_offset_in(root, el)[1];
 		let clip_y = ui.scrolled_offset_in(clip, el)[1];
 		let mut lo = root_y.max(clip_y).max(0.0);
-		let mut hi = (root_y + ui.box_size(root)[1])
-			.min(clip_y + ui.box_size(clip)[1])
-			.min(ui.box_size(el)[1]);
+		let mut hi = (root_y + ui.box_size(root).h)
+			.min(clip_y + ui.box_size(clip).h)
+			.min(ui.box_size(el).h);
 		if let Some((top, bottom)) = visible {
 			lo = lo.max(top);
 			hi = hi.min(bottom);
@@ -334,8 +334,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 			let Some(panel) = m.state::<Term>().panel.as_mut() else {
 				return;
 			};
-			let (top, [_, client], [_, total]) =
-				(ui.node(el).scroll[1], ui.client_size(el), ui.scroll_size(el));
+			let (top, client, total) =
+				(ui.node(el).scroll[1], ui.client_size(el).h, ui.scroll_size(el).h);
 			panel.unpinned = top + client < total - PIN_SLACK;
 			st.refit.push(key.clone());
 			st.dirty = true;

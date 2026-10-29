@@ -64,7 +64,7 @@ use super::{
 };
 use crate::{
 	App, Code, EditCommand, EditMenu, Event, FrameTime, Key, Modifiers, PencilAction, PencilGesture,
-	Point, Pointer, PointerSample, PointerType, Rect, ScrollPhase, Size, TextFieldFrame, TextInput,
+	Point64, Pointer, PointerSample, PointerType, Rect64, ScrollPhase, Size64, TextFieldFrame, TextInput,
 	conventions::{self, Binding, Held, Keymap},
 	drawables::MetalLayer,
 	menu::{self, Entry},
@@ -139,7 +139,7 @@ pub struct ViewIvars {
 	/// `CACurrentMediaTime` at which `timer` fires.
 	timer_deadline: Cell<f64>,
 	/// The size and scale last reported through `resized`.
-	reported: Cell<Option<(Size, f64)>>,
+	reported: Cell<Option<(Size64, f64)>>,
 	/// The frame of a size change is running ([`StencilView::notify_resize`]).
 	resizing: Cell<bool>,
 	/// What the input system reads and edits: the focused field and the
@@ -205,7 +205,7 @@ pub struct ViewIvars {
 	/// view performs are the ones it offers.
 	edit_items: Cell<Option<EditMenu>>,
 	/// What the last edit menu points at, view points.
-	edit_rect: Cell<Rect>,
+	edit_rect: Cell<Rect64>,
 }
 
 define_class!(
@@ -780,7 +780,7 @@ define_class!(
 			cg(fields
 				.iter()
 				.find(|field| Some(field.id) == id)
-				.map_or_default(|field| field.frame))
+				.map_or_default(|field| field.frame.into()))
 		}
 
 		#[unsafe(method(indirectScribbleInteraction:focusElementIfNeeded:referencePoint:completion:))]
@@ -792,7 +792,7 @@ define_class!(
 			completion: &DynBlock<dyn Fn(*mut AnyObject)>,
 		) {
 			if let Some(id) = element_id(element) {
-				self.dispatch(Event::FocusTextField { id, at: to_point(point) });
+				self.dispatch(Event::FocusTextField { id, at: to_point(point).into() });
 			}
 			let focused = self.ivars().document.borrow().field().is_some();
 			let this: &AnyObject = self;
@@ -807,13 +807,13 @@ define_class!(
 );
 
 /// `rect` as a `CGRect`.
-const fn cg(rect: Rect) -> CGRect {
+const fn cg(rect: Rect64) -> CGRect {
 	uikit::rect(rect.x, rect.y, rect.width, rect.height)
 }
 
 /// `point` in view points.
-const fn to_point(point: CGPoint) -> Point {
-	Point { x: point.x, y: point.y }
+const fn to_point(point: CGPoint) -> Point64 {
+	Point64 { x: point.x, y: point.y }
 }
 
 /// The text field id of a Scribble element identifier (the `NSNumber`s
@@ -1029,13 +1029,13 @@ impl StencilView {
 	/// answers [`Event::FindTextFields`] (none while it is busy).
 	fn find_text_fields(&self, rect: CGRect) -> Vec<TextFieldFrame> {
 		self.ivars().text_fields.replace(Vec::new());
-		let rect = Rect {
+		let rect = Rect64 {
 			x:      rect.origin.x,
 			y:      rect.origin.y,
 			width:  rect.size.width,
 			height: rect.size.height,
 		};
-		self.dispatch(Event::FindTextFields { rect });
+		self.dispatch(Event::FindTextFields { rect: rect.into() });
 		self.ivars().text_fields.borrow().clone()
 	}
 
@@ -1108,7 +1108,7 @@ impl StencilView {
 			menu: RefCell::new(Vec::new()),
 			edit_menu: OnceCell::new(),
 			edit_items: Cell::new(None),
-			edit_rect: Cell::new(Rect::default()),
+			edit_rect: Cell::new(Rect64::default()),
 		});
 		let frame = uikit::rect(0.0, 0.0, 0.0, 0.0);
 		// SAFETY: `initWithFrame:` is UIView's designated initializer.
@@ -1291,7 +1291,7 @@ impl StencilView {
 			(pos, moved, flags)
 		};
 		let scroll = Event::Scroll {
-			pos: to_point(pos),
+			pos: to_point(pos).into(),
 			dx: -moved.x,
 			dy: -moved.y,
 			precise: true,
@@ -1402,9 +1402,9 @@ impl StencilView {
 	}
 
 	/// The view's size in points.
-	pub(crate) fn size(&self) -> Size {
+	pub(crate) fn size(&self) -> Size64 {
 		let size = uikit::bounds(self).size;
-		Size { width: size.width, height: size.height }
+		Size64 { width: size.width, height: size.height }
 	}
 
 	/// Device pixels per point.
@@ -1538,8 +1538,8 @@ impl StencilView {
 			}
 		});
 		iv.edit_items.set(Some(*menu));
-		iv.edit_rect.set(menu.rect);
-		let r = menu.rect;
+		let r = Rect64::from(menu.rect);
+		iv.edit_rect.set(r);
 		let at = CGPoint::new(r.x + r.width / 2.0, r.y);
 		let no_identifier: Option<&AnyObject> = None;
 		// SAFETY: `isFirstResponder` and `becomeFirstResponder` take nothing
@@ -1974,7 +1974,7 @@ impl StencilView {
 		let id = iv.fingers.borrow_mut().hover_id();
 		iv.pencil_hover.set(true);
 		let moved = Event::PointerMove {
-			pos:     to_point(pos),
+			pos:     to_point(pos).into(),
 			pressed: false,
 			pointer: Pointer {
 				kind: PointerType::Pen,
@@ -2044,7 +2044,7 @@ impl StencilView {
 				.map_or_default(|touch| self.samples(touch, event, true))
 				.into_iter()
 				.map(|sample| PointerSample {
-					pos:      sample.pos,
+					pos:      sample.pos.into(),
 					pressure: sample.pressure,
 					tilt:     sample.tilt,
 					time:     sample.time,
@@ -2177,7 +2177,7 @@ impl StencilView {
 		};
 		Touch {
 			key: touch_key(touch),
-			pos: Point { x: pos.x, y: pos.y },
+			pos: Point64 { x: pos.x, y: pos.y },
 			kind: if pencil {
 				PointerType::Pen
 			} else {
@@ -2343,7 +2343,7 @@ impl StencilView {
 		let now = CACurrentMediaTime();
 		self.set_resizing(true);
 		let ran = self.with_client(|app, host| {
-			app.resized(host, size, scale);
+			app.resized(host, size.into(), scale);
 			app.frame(host, FrameTime { now, target: now });
 		});
 		self.set_resizing(false);
@@ -2432,7 +2432,7 @@ fn touch_key(touch: &UITouch) -> usize {
 /// When a `UIPencilInteractionTap` or `UIPencilInteractionSqueeze` happened
 /// (`timestamp`, on the `CACurrentMediaTime` clock) and where its
 /// `hoverPose` had Apple Pencil over the view (`None` out of hover range).
-fn pencil_pose(action: &AnyObject) -> (f64, Option<Point>) {
+fn pencil_pose(action: &AnyObject) -> (f64, Option<crate::Point>) {
 	// SAFETY: `timestamp` returns an `NSTimeInterval`.
 	let time: f64 = unsafe { msg_send![action, timestamp] };
 	if !action.class().responds_to(sel!(hoverPose)) {
@@ -2444,7 +2444,7 @@ fn pencil_pose(action: &AnyObject) -> (f64, Option<Point>) {
 	let pos = pose.map(|pose| {
 		// SAFETY: `location` returns a `CGPoint` in the interaction's view.
 		let at: CGPoint = unsafe { msg_send![&*pose, location] };
-		Point { x: at.x, y: at.y }
+		Point64 { x: at.x, y: at.y }.into()
 	});
 	(time, pos)
 }

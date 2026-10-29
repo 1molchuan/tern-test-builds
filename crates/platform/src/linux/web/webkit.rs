@@ -792,7 +792,7 @@ unsafe extern "C" fn on_context_menu(
 		};
 		tracing::debug!(context, "page context menu asked for");
 		(hooks.report)(WebViewEvent::ContextMenu(WebContextMenu {
-			at:        crate::Point::default(),
+			at:        crate::Point::ZERO,
 			link:      uri(HIT_LINK, api.webkit_hit_test_result_get_link_uri),
 			image:     uri(HIT_IMAGE, api.webkit_hit_test_result_get_image_uri),
 			editable:  context & HIT_EDITABLE != 0,

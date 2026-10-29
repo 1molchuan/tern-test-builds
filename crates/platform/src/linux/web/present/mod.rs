@@ -25,7 +25,7 @@ use super::{
 	egl,
 	engine::{Format, Frame},
 };
-use crate::{Rect, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot};
+use crate::{Rect64, WebViewHole, WebViewId, WebViewLook, WebViewSnapshot};
 
 /// What the presenter asks of the page after a call.
 #[derive(Debug, Default)]
@@ -80,7 +80,7 @@ impl Presenter {
 	}
 
 	/// The page's rectangle (window points).
-	pub const fn page(&self) -> Rect {
+	pub const fn page(&self) -> Rect64 {
 		each!(self, p => p.page())
 	}
 
@@ -97,7 +97,7 @@ impl Presenter {
 
 	/// Whether the page shows and takes the pointer at `pos` (window
 	/// points): in its visible part, interactive or taking the wheel.
-	pub fn takes_input_at(&self, pos: crate::Point) -> bool {
+	pub fn takes_input_at(&self, pos: crate::Point64) -> bool {
 		let look = self.look();
 		(look.interactive || look.wheel) && each!(self, p => p.shows_at(pos))
 	}
@@ -105,7 +105,7 @@ impl Presenter {
 	/// Moves the page to `page` (window points) with `look` (and shows or
 	/// hides it): with the window's next commit (Wayland), or at once
 	/// (X11).
-	pub fn place(&mut self, page: Rect, look: Option<&WebViewLook>, visible: bool) {
+	pub fn place(&mut self, page: Rect64, look: Option<&WebViewLook>, visible: bool) {
 		each!(self, p => p.place(page, look, visible));
 	}
 
@@ -209,23 +209,24 @@ fn slot_failed(what: &'static str, error: impl std::fmt::Display) {
 	}
 }
 
-/// The visible part of a page at `page` with `look`, as rectangles
-/// `[x0, y0, x1, y1]` in whole units of `page` (window points on Wayland,
-/// pixels on X11; the page rounded to them): within the clip, less the
-/// rounded corners and holes (`round`: their radii cut as steps of a unit,
-/// else square), largest first.
-pub fn region(page: Rect, look: &WebViewLook, round: bool) -> Vec<[i32; 4]> {
-	let whole = |r: Rect| -> [i32; 4] {
+/// The visible part of a page at `page` (window points) with `look`, as
+/// rectangles `[x0, y0, x1, y1]` in whole units of `scale` per point
+/// (window points on Wayland at 1, pixels on X11; the page rounded to
+/// them): within the clip, less the rounded corners and holes (`round`:
+/// their radii cut as steps of a unit, else square), largest first.
+pub fn region(page: Rect64, look: &WebViewLook, round: bool, scale: f64) -> Vec<[i32; 4]> {
+	let whole = |r: Rect64| -> [i32; 4] {
+		let (x, y, width, height) = (r.x * scale, r.y * scale, r.width * scale, r.height * scale);
 		[
-			r.x.round() as i32,
-			r.y.round() as i32,
-			(r.x + r.width.max(0.0)).round() as i32,
-			(r.y + r.height.max(0.0)).round() as i32,
+			x.round() as i32,
+			y.round() as i32,
+			(x + width.max(0.0)).round() as i32,
+			(y + height.max(0.0)).round() as i32,
 		]
 	};
 	let mut bounds = whole(page);
 	if let Some(clip) = look.clip {
-		let c = whole(clip);
+		let c = whole(clip.into());
 		bounds = [bounds[0].max(c[0]), bounds[1].max(c[1]), bounds[2].min(c[2]), bounds[3].min(c[3])];
 	}
 	if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
@@ -233,7 +234,7 @@ pub fn region(page: Rect, look: &WebViewLook, round: bool) -> Vec<[i32; 4]> {
 	}
 	let zoom = if look.zoom > 0.0 { look.zoom } else { 1.0 };
 	let radius = if round {
-		look.radius.map(|r| r * zoom)
+		look.radius.map(|r| r * scale * zoom)
 	} else {
 		[0.0; 4]
 	};
@@ -243,7 +244,8 @@ pub fn region(page: Rect, look: &WebViewLook, round: bool) -> Vec<[i32; 4]> {
 		.collect();
 	for hole in &look.holes {
 		let WebViewHole { rect, radius } = *hole;
-		let cut = rounded(whole(rect), if round { radius } else { [0.0; 4] });
+		let radius = radius.map(|r| r * scale);
+		let cut = rounded(whole(rect.into()), if round { radius } else { [0.0; 4] });
 		for c in cut {
 			rects = rects.into_iter().flat_map(|r| subtract(r, c)).collect();
 		}
@@ -315,6 +317,7 @@ fn subtract(a: [i32; 4], b: [i32; 4]) -> Vec<[i32; 4]> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::Rect;
 
 	/// The area `rects` cover (they never overlap).
 	fn area(rects: &[[i32; 4]]) -> i64 {
@@ -333,16 +336,13 @@ mod tests {
 
 	#[test]
 	fn a_clipped_page_with_a_hole_shows_only_what_is_left() {
-		let page = Rect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 };
+		let page = Rect64 { x: 10.0, y: 20.0, width: 100.0, height: 50.0 };
 		let look = WebViewLook {
-			clip: Some(Rect { x: 0.0, y: 30.0, width: 500.0, height: 500.0 }),
-			holes: vec![WebViewHole {
-				rect:   Rect { x: 50.0, y: 40.0, width: 20.0, height: 10.0 },
-				radius: [0.0; 4],
-			}],
+			clip: Some(Rect::new(0.0, 30.0, 500.0, 500.0)),
+			holes: vec![WebViewHole { rect: Rect::new(50.0, 40.0, 20.0, 10.0), radius: [0.0; 4] }],
 			..WebViewLook::default()
 		};
-		let rects = region(page, &look, true);
+		let rects = region(page, &look, true, 1.0);
 		assert_eq!(area(&rects), 100 * 40 - 20 * 10);
 		assert!(!covers(&rects, 10, 25), "above the clip");
 		assert!(!covers(&rects, 55, 45), "inside the hole");
@@ -351,9 +351,9 @@ mod tests {
 
 	#[test]
 	fn rounded_corners_cut_only_the_corners() {
-		let page = Rect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
+		let page = Rect64 { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
 		let look = WebViewLook { radius: [8.0, 0.0, 0.0, 8.0], ..WebViewLook::default() };
-		let rects = region(page, &look, true);
+		let rects = region(page, &look, true, 1.0);
 		assert!(!covers(&rects, 0, 0) && !covers(&rects, 0, 39), "rounded corners");
 		assert!(covers(&rects, 39, 0) && covers(&rects, 39, 39), "square corners");
 		assert!(covers(&rects, 0, 20) && covers(&rects, 8, 0), "edges past the arcs");
@@ -362,11 +362,11 @@ mod tests {
 
 	#[test]
 	fn a_page_clipped_away_shows_nothing() {
-		let page = Rect { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
+		let page = Rect64 { x: 0.0, y: 0.0, width: 40.0, height: 40.0 };
 		let look = WebViewLook {
-			clip: Some(Rect { x: 100.0, y: 0.0, width: 10.0, height: 10.0 }),
+			clip: Some(Rect::new(100.0, 0.0, 10.0, 10.0)),
 			..WebViewLook::default()
 		};
-		assert!(region(page, &look, true).is_empty());
+		assert!(region(page, &look, true, 1.0).is_empty());
 	}
 }

@@ -1,6 +1,6 @@
 //! Mouse-shake detection (the hunting trigger).
 
-use stencil_platform::Point;
+use crate::geom::Point;
 
 /// Accumulates "shake energy" from fast, reversing, accelerating cursor
 /// motion; fires once the energy crosses [`ShakeDetector::TRIGGER_ENERGY`].

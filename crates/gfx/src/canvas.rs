@@ -106,7 +106,8 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
 		TARGET_FORMAT, Target, Tex, create_target, shared_mut,
 	},
-	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Rect, Scene},
+	Rect,
+	scene::{Cmd, Fragment, FragmentId, GlyphSource, ImageId, Scene},
 	timing::Stamp,
 };
 

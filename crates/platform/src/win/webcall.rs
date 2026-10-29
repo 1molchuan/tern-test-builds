@@ -95,7 +95,7 @@ use windows::{
 
 use super::{webfile::Scope, webview::report, window::Shared};
 use crate::{
-	DialogKind, DownloadState, ImageEncoding, Modifiers, PointerAction, PointerButton, Rect,
+	DialogKind, DownloadState, ImageEncoding, Modifiers, PointerAction, PointerButton, Rect64,
 	WebAnswer, WebCall, WebCookie, WebEdit, WebInput, WebPageEvent, WebScript, WebViewEvent,
 	WebViewId, WebWorld,
 	webdrive::{
@@ -827,7 +827,7 @@ impl Inner {
 				self.eval(&web, call, &function, &args, world, frame)
 			},
 			WebCall::Capture { rect, full, scale, format } => {
-				self.capture(&web, call, rect, full, scale, format)
+				self.capture(&web, call, rect.map(Rect64::from), full, scale, format)
 			},
 			WebCall::Pdf => {
 				let this = Rc::downgrade(self);
@@ -1039,7 +1039,7 @@ impl Inner {
 		self: &Rc<Self>,
 		web: &ICoreWebView2,
 		call: u64,
-		rect: Option<Rect>,
+		rect: Option<Rect64>,
 		full: bool,
 		scale: f64,
 		format: ImageEncoding,
@@ -1824,12 +1824,12 @@ fn image(answer: &Value, format: ImageEncoding) -> Result<WebAnswer, String> {
 /// whole document (`full`) at `scale` device px per CSS px, from the page's
 /// `[viewport width, viewport height, device pixel ratio, scroll x, scroll
 /// y, document width, document height]`.
-fn clip(metrics: [f64; 7], rect: Option<Rect>, full: bool, scale: f64) -> Result<Value, String> {
+fn clip(metrics: [f64; 7], rect: Option<Rect64>, full: bool, scale: f64) -> Result<Value, String> {
 	let [width, height, ratio, x, y, document_width, document_height] = metrics;
 	let area = if full {
-		Rect { x: 0.0, y: 0.0, width: document_width, height: document_height }
+		Rect64 { x: 0.0, y: 0.0, width: document_width, height: document_height }
 	} else {
-		rect.map_or(Rect { x, y, width, height }, |r| Rect {
+		rect.map_or(Rect64 { x, y, width, height }, |r| Rect64 {
 			x:      r.x + x,
 			y:      r.y + y,
 			width:  r.width,
@@ -2078,7 +2078,7 @@ mod tests {
 			viewport,
 			json!({ "x": 10.0, "y": 300.0, "width": 800.0, "height": 600.0, "scale": 1.0 })
 		);
-		let area = Rect { x: 5.0, y: 5.0, width: 20.0, height: 10.0 };
+		let area = Rect64 { x: 5.0, y: 5.0, width: 20.0, height: 10.0 };
 		let part = clip(metrics, Some(area), false, 1.0).expect("area");
 		assert_eq!(
 			(part["x"].as_f64(), part["y"].as_f64(), part["scale"].as_f64()),
@@ -2086,7 +2086,7 @@ mod tests {
 		);
 		let whole = clip(metrics, Some(area), true, 1.0).expect("document");
 		assert_eq!((whole["x"].as_f64(), whole["height"].as_f64()), (Some(0.0), Some(5000.0)));
-		assert!(clip(metrics, Some(Rect { width: 0.0, ..area }), false, 1.0).is_err());
+		assert!(clip(metrics, Some(Rect64 { width: 0.0, ..area }), false, 1.0).is_err());
 		assert!(clip(metrics, None, true, 100.0).is_err(), "past the most pixels");
 	}
 

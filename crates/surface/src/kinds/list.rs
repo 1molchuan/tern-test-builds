@@ -514,7 +514,7 @@ impl ListState {
 		let tallest = self
 			.drawn
 			.iter()
-			.map(|r| ui.box_size(r.view.el)[1])
+			.map(|r| ui.box_size(r.view.el).h)
 			.fold(0.0, f32::max);
 		if tallest <= self.row_h + 0.5 {
 			return false;
@@ -836,11 +836,11 @@ fn scroll_to_item<A: 'static>(
 			.get(item)
 			.map(|k| k.el)
 			.filter(|&el| ui.contains(el) && ui.parent(el) == Some(dom.slot))
-			.map(|el| (ui.offset_in(el, dom.scroller)[1], ui.box_size(el)[1]))
+			.map(|el| (ui.offset_in(el, dom.scroller)[1], ui.box_size(el).h))
 	};
 	let Some((top, h)) = span else { return false };
 	let [left, current] = ui.node(dom.scroller).scroll;
-	let view_h = ui.client_size(dom.scroller)[1];
+	let view_h = ui.client_size(dom.scroller).h;
 	let y = reveal_offset(top, h, current, view_h, at);
 	ui.scroll_to(dom.scroller, left, y, ScrollBehavior::Instant);
 	true

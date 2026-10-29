@@ -35,8 +35,7 @@
 use rustc_hash::FxHashMap;
 use stencil_term::Kind;
 use stencil_ui::{
-	HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx, paint::client_rect,
-};
+	HasUi, InlineStyle, NodeId, Tag, Ui, css::Property as P, gfx, };
 
 use crate::{
 	kinds::overlay::{self, Side},
@@ -324,12 +323,13 @@ pub(crate) fn fit<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// card's `left`/`top` are.
 	let zoom = cx.st.zoom;
 	let css = |v: f32| v / zoom;
-	let (lr, hr) = (client_rect(ui, layer), client_rect(ui, host));
+	let (lr, hr) = (ui.rect_now(layer), ui.rect_now(host));
 	let anchor = gfx::Rect { x: css(hr.x - lr.x), y: css(hr.y - lr.y), w: css(hr.w), h: css(hr.h) };
 	// Its natural height, even while capped.
-	let [w, h] = ui.box_size(el);
-	let natural = css(h - ui.client_size(el)[1] + ui.scroll_size(el)[1]);
-	let at = overlay::place(anchor, [css(w), natural], ui.box_size(layer).map(css), Side::Below);
+	let gfx::Size { w, h } = ui.box_size(el);
+	let natural = css(h - ui.client_size(el).h + ui.scroll_size(el).h);
+	let layer = ui.box_size(layer);
+	let at = overlay::place(anchor, [css(w), natural], [css(layer.w), css(layer.h)], Side::Below);
 	let mut style = InlineStyle::new().with(P::Left, at.x).with(P::Top, at.y);
 	if natural > at.max_h {
 		style = style.with(P::MaxHeight, at.max_h);

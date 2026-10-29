@@ -200,15 +200,7 @@ pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 			.csd
 			.maximize
 			.filter(|_| shown == Controls::Buttons)
-			.map(|node| {
-				let r = app.ui.rect(node);
-				stencil_platform::Rect {
-					x:      f64::from(r.x),
-					y:      f64::from(r.y),
-					width:  f64::from(r.w),
-					height: f64::from(r.h),
-				}
-			});
+			.map(|node| app.ui.rect(node));
 		host.set_maximize_rect(rect);
 	}
 	#[cfg(not(windows))]

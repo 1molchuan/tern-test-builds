@@ -263,7 +263,7 @@ fn quantized(value: f64, scale: f64) -> i64 {
 /// A point quantized at some resolution.
 type QPoint = (i64, i64);
 
-fn point_signature(point: stencil_platform::Point, scale: f64) -> QPoint {
+fn point_signature(point: crate::geom::Point, scale: f64) -> QPoint {
 	(quantized(point.x, scale), quantized(point.y, scale))
 }
 
@@ -921,10 +921,10 @@ mod tests {
 	use std::collections::HashMap;
 
 	use stencil_color::Rgba;
-	use stencil_platform::Point;
 
 	use super::*;
 	use crate::{
+		geom::Point,
 		motion::ScrollReaction,
 		pattern::{PresetStore, Spot},
 		render::scene::{PoseComponents, SceneNode},

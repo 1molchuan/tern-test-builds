@@ -291,7 +291,7 @@ pub fn fit(app: &mut Tern) {
 	let z = super::zoom::factor(app);
 	let Tern { ui, stage, .. } = app;
 	for view in stage.board_views() {
-		let width = ui.box_size(view.root)[0] / z;
+		let width = ui.box_size(view.root).w / z;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}

@@ -1,5 +1,5 @@
-//! Hit testing, `client_rect` and viewport → local mapping over the same paint
-//! order and property trees the painter uses.
+//! Hit testing, node rects (`Document::rect_now`) and viewport → local mapping
+//! over the same paint order and property trees the painter uses.
 
 use glam::Vec2;
 use rustc_hash::FxHashSet;

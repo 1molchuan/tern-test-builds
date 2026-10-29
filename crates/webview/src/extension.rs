@@ -125,7 +125,7 @@ impl<D: Doc> Extension<D> for WebViews {
 	fn menu(&mut self) -> Option<(stencil_platform::Menu, [f32; 2])> {
 		let page = self.asked.take()?;
 		let menu = page.menu();
-		let at = [page.what.at.x as f32, page.what.at.y as f32];
+		let at = [page.what.at.x, page.what.at.y];
 		self.shown = Some(page);
 		Some((menu, at))
 	}

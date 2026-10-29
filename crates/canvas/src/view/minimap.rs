@@ -328,7 +328,7 @@ fn pointer_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			ev.prevent();
 			ev.keep_focus();
 			inner.sync_size(ui);
-			let [w, h] = ui.box_size(node);
+			let stencil_ui::gfx::Size { w, h } = ui.box_size(node);
 			let reduced = ui.reduced_motion;
 			let mut st = inner.state.borrow_mut();
 			let st = &mut *st;

@@ -963,7 +963,7 @@ impl HexView {
 					.var("--ed-lh", Length::Px(h));
 				ui.flush();
 			}
-			let w = ui.box_size(self.probe)[0] / PROBE as f32;
+			let w = ui.box_size(self.probe).w / PROBE as f32;
 			if w > 0.0 {
 				let face = ui
 					.node(self.probe)
@@ -978,7 +978,8 @@ impl HexView {
 				relayout = true;
 			}
 		}
-		let size = ui.box_size(self.root);
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.root);
+		let size = [w, h];
 		if size != self.size {
 			self.size = size;
 			relayout = true;

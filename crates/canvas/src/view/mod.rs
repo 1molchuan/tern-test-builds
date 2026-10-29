@@ -293,7 +293,7 @@ impl Inner {
 	/// (untransformed); the surface's origin on screen.
 	fn sync_size<A: 'static>(&self, ui: &mut Ui<A>) -> [f32; 2] {
 		let r = ui.rect(self.surface);
-		let [w, h] = ui.box_size(self.surface);
+		let stencil_ui::gfx::Size { w, h } = ui.box_size(self.surface);
 		let size = DVec2::new(f64::from(w), f64::from(h));
 		let mut st = self.state.borrow_mut();
 		if size != st.size && size.x > 0.0 && size.y > 0.0 {

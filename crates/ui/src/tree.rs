@@ -763,7 +763,7 @@ pub struct Document {
 	root: NodeId,
 	body: NodeId,
 	/// Viewport size in CSS px.
-	pub viewport: [f32; 2],
+	pub viewport: gfx::Size,
 	/// Device pixels per CSS px.
 	pub scale: f32,
 	/// `prefers-reduced-motion: reduce`.
@@ -870,7 +870,7 @@ impl Document {
 			nodes,
 			root,
 			body,
-			viewport: [800.0, 600.0],
+			viewport: gfx::Size::new(800.0, 600.0),
 			scale: 1.0,
 			reduced_motion: false,
 			reduced_transparency: false,

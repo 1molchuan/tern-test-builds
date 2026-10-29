@@ -28,7 +28,7 @@ use crate::GlobalInput;
 #[cfg(feature = "webview")]
 use crate::WebViewId;
 use crate::{
-	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point, WindowOptions,
+	App, ClipboardData, DragData, DragOps, DropOp, Event, Image, Point64, WindowOptions,
 	conventions::Held,
 };
 
@@ -92,7 +92,7 @@ pub struct Touch {
 	/// The window it landed on.
 	pub window:  u64,
 	/// Last position.
-	pub pos:     Point,
+	pub pos:     Point64,
 	/// The first finger down.
 	pub primary: bool,
 	/// The web view and strip it landed on (positions are the strip's on
@@ -114,7 +114,7 @@ pub struct Seat {
 	/// The window the input method is enabled on.
 	pub text_focus:     Cell<Option<u64>>,
 	/// Pointer position over its window.
-	pub pointer_pos:    Cell<Point>,
+	pub pointer_pos:    Cell<Point64>,
 	/// Mouse buttons held (bit per [`crate::PointerButton`]).
 	pub buttons:        Cell<u8>,
 	/// A touchpad scroll gesture is in progress (its next step continues it).
@@ -347,7 +347,7 @@ impl Server {
 		&self,
 		win: &Win,
 		data: &DragData,
-		image: Option<(&Image, Point)>,
+		image: Option<(&Image, Point64)>,
 		allowed: DragOps,
 	) {
 		match self {
@@ -375,14 +375,14 @@ impl Server {
 	/// The pointer's position on the screen in points, where the server
 	/// tells: always on X11; on Wayland only while it is over (or a press
 	/// holds it on) one of the windows whose place is known, layer surfaces.
-	pub fn cursor_position(&self, shared: &Shared) -> Option<Point> {
+	pub fn cursor_position(&self, shared: &Shared) -> Option<Point64> {
 		match self {
 			Self::Wayland(_) => {
 				let seat = &shared.seat;
 				let win = seat.pointer_focus.get().and_then(|id| shared.window(id))?;
 				let origin = win.wayland()?.screen_origin()?;
 				let pos = seat.pointer_pos.get();
-				Some(Point { x: origin.x + pos.x, y: origin.y + pos.y })
+				Some(Point64 { x: origin.x + pos.x, y: origin.y + pos.y })
 			},
 			Self::X11(x) => x.cursor_position(),
 		}

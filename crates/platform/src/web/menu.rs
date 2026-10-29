@@ -23,7 +23,7 @@ use super::shared::{Listener, Shared, focus};
 #[cfg(feature = "share")]
 use crate::ShareData;
 use crate::{
-	Check, EditCommand, Event, Image, Menu, Point, Role,
+	Check, EditCommand, Event, Image, Menu, Point64, Role,
 	conventions::Keymap,
 	menu::{self, Command, Entry, Target},
 };
@@ -119,7 +119,7 @@ pub struct PendingPopup {
 	/// Its resolved rows.
 	entries: Vec<Entry>,
 	/// Top-left corner in view points.
-	at:      Point,
+	at:      Point64,
 }
 
 /// An open context menu.
@@ -207,7 +207,7 @@ impl Shared {
 	/// [`Host::popup_menu`](crate::Host::popup_menu): closes the open menu
 	/// (its [`Event::MenuClosed`] queued first) and shows `menu` once the
 	/// running callback returns.
-	pub fn request_popup(&self, menu: &Menu, at: Point) {
+	pub fn request_popup(&self, menu: &Menu, at: Point64) {
 		let pending = PendingPopup { entries: self.resolve(menu), at };
 		if self.pending_popup.replace(Some(pending)).is_some() {
 			// The replaced request never showed.

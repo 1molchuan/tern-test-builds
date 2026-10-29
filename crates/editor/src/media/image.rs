@@ -475,8 +475,8 @@ impl ImageView {
 			self.parse = None;
 			// The fitted size in device px (the window's until laid out),
 			// for the preview's scale.
-			let [w, h] = match ui.box_size(self.stage) {
-				[w, h] if w > 0.0 && h > 0.0 => [w, h],
+			let stencil_ui::gfx::Size { w, h } = match ui.box_size(self.stage) {
+				s if s.w > 0.0 && s.h > 0.0 => s,
 				_ => ui.viewport,
 			};
 			let target = [w * ui.scale, h * ui.scale];
@@ -690,6 +690,7 @@ impl ImageView {
 			return more;
 		};
 		let size = ui.box_size(self.stage);
+		let size = [size.w, size.h];
 		if size[0] <= 0.0 || size[1] <= 0.0 {
 			// Hidden (another tab, another mode): only the cover stays.
 			if !self.parked {

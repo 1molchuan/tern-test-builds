@@ -52,7 +52,6 @@ use stencil_ui::{
 	anim::{AnimId, Fill, Timing},
 	css::{Length, Property},
 	gfx,
-	paint::client_rect,
 	retention::{Recording, Styling},
 	ui,
 };
@@ -2005,9 +2004,10 @@ fn start_motion(
 	ghosts: &[(u64, NodeId)],
 	ms: f64,
 ) {
-	let [w, h] = {
+	let (w, h) = {
 		app.ui.flush();
-		app.ui.box_size(app.stage.root)
+		let size = app.ui.box_size(app.stage.root);
+		(size.w, size.h)
 	};
 	if w <= 0.0 || h <= 0.0 {
 		end_motion(app);
@@ -2312,9 +2312,9 @@ pub fn floor(app: &Tern) -> Floor {
 		.panes
 		.iter()
 		.filter(|v| tab.is_some_and(|t| t.root.contains(v.id)))
-		.map(|v| app.ui.box_size(v.bar)[1])
+		.map(|v| app.ui.box_size(v.bar).h)
 		.fold(0.0, f32::max);
-	let [w, h] = app.ui.box_size(app.stage.root);
+	let gfx::Size { w, h } = app.ui.box_size(app.stage.root);
 	Floor::new((MIN_COLS * cw, MIN_ROWS.mul_add(ch, head)), (w, h))
 }
 
@@ -2352,7 +2352,7 @@ fn drag_move(app: &mut Tern, ev: &mut Event) {
 	let Some(d) = app.stage.drag.as_mut() else {
 		return;
 	};
-	let r = client_rect(&app.ui, app.stage.root);
+	let r = app.ui.rect_now(app.stage.root);
 	if r.w <= 0.0 || r.h <= 0.0 {
 		return;
 	}
@@ -2919,6 +2919,7 @@ pub fn focus_grid(app: &mut Tern) {
 pub fn fit(app: &mut Tern) {
 	let _span = tracing::trace_span!("stage_fit").entered();
 	let size = app.ui.box_size(app.stage.root);
+	let size = [size.w, size.h];
 	if size[0] > 0.0 && size[1] > 0.0 {
 		app.session.stage_size = size;
 	}

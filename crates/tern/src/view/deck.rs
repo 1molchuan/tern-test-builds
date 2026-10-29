@@ -411,6 +411,7 @@ pub fn fit_faces(ui: &mut Ui<Tern>, parents: impl IntoIterator<Item = NodeId>) {
 				Some(&AttrValue::Num(at)) if at == f64::from(zoom)
 			);
 			let size = ui.box_size(node);
+			let size = [size.w, size.h];
 			// Laid out at no size (a hidden strip): fitted once it shows.
 			if fitted || size[0] <= 0.0 || size[1] <= 0.0 {
 				continue;

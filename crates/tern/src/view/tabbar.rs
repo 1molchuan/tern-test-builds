@@ -918,8 +918,10 @@ fn active_shows(app: &Tern, rows: &[TabRow]) -> bool {
 	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
 	let view = app.ui.client_size(host);
+	let view = [view.w, view.h];
 	let place = app.ui.offset_in(root, host);
 	let size = app.ui.box_size(root);
+	let size = [size.w, size.h];
 	(0..2).all(|axis| place[axis] + size[axis] > at[axis] && place[axis] < at[axis] + view[axis])
 }
 
@@ -1373,7 +1375,7 @@ fn placed(app: &mut Tern, rows: &[TabRow]) -> Vec<(u64, Rect)> {
 		.zip(&app.tabbar.items)
 		.map(|(row, item)| {
 			let [x, y] = app.ui.offset_in(item.root, host);
-			let [w, h] = app.ui.box_size(item.root);
+			let stencil_ui::gfx::Size { w, h } = app.ui.box_size(item.root);
 			let [dx, dy] = tabdrag::shift(app, item.root);
 			(row.id, Rect::new(x / zoom + dx, y / zoom + dy, w / zoom, h / zoom))
 		})
@@ -1826,7 +1828,7 @@ mod tests {
 		let icons = app.ui.query_all(".sl-plugin svg").unwrap();
 		assert_eq!(icons.len(), 2, "both segments show an icon");
 		for icon in icons {
-			assert_eq!(app.ui.box_size(icon), [12.0, 12.0]);
+			assert_eq!(app.ui.box_size(icon), stencil_ui::gfx::Size::new(12.0, 12.0));
 		}
 	}
 }

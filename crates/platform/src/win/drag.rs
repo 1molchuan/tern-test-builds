@@ -69,7 +69,7 @@ use super::{
 	window::Shared,
 };
 use crate::{
-	DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point,
+	DragData, DragKinds, DragOps, DropOp, Event, Image, Modifiers, Point64,
 	conventions::{Held, Keymap},
 };
 
@@ -105,7 +105,7 @@ pub fn init() {
 #[derive(Clone, Copy, PartialEq)]
 struct Over {
 	/// Pointer position.
-	pos:     Point,
+	pos:     Point64,
 	/// Modifier state.
 	mods:    Modifiers,
 	/// Operations the source allows.
@@ -257,7 +257,7 @@ impl Drag {
 	pub fn request(
 		&self,
 		data: &DragData,
-		image: Option<(&Image, Point)>,
+		image: Option<(&Image, Point64)>,
 		allowed: DragOps,
 		scale: f64,
 		buttons: u8,
@@ -387,7 +387,7 @@ impl IDropTarget_Impl for Target_Impl {
 		drag.over.set(Some(over));
 		drag.answer.set(None);
 		tracing::debug!(files = kinds.files, text = kinds.text, urls = kinds.urls, "drag entered");
-		shared.dispatch(Event::DragEnter { pos: over.pos, kinds, allowed, mods: over.mods });
+		shared.dispatch(Event::DragEnter { pos: over.pos.into(), kinds, allowed, mods: over.mods });
 		let reply = drag.reply(allowed);
 		// SAFETY: as above; out, the effect a drop here performs.
 		unsafe { *effect = reply };
@@ -416,7 +416,7 @@ impl IDropTarget_Impl for Target_Impl {
 		let over = Over { pos: client_point(&shared, pt), mods: modifiers(keys), allowed };
 		// OLE also polls while nothing changes: only changes are reported.
 		if drag.over.replace(Some(over)) != Some(over) {
-			shared.dispatch(Event::DragOver { pos: over.pos, allowed, mods: over.mods });
+			shared.dispatch(Event::DragOver { pos: over.pos.into(), allowed, mods: over.mods });
 		}
 		let reply = drag.reply(allowed);
 		// SAFETY: as above; out, the effect a drop here performs.
@@ -482,7 +482,7 @@ impl IDropTarget_Impl for Target_Impl {
 					urls = data.urls.len(),
 					"dropped"
 				);
-				shared.dispatch(Event::Drop { pos, data, op });
+				shared.dispatch(Event::Drop { pos: pos.into(), data, op });
 			},
 			_ if entered => {
 				tracing::debug!("drop rejected");
@@ -503,12 +503,12 @@ fn modifiers(keys: MODIFIERKEYS_FLAGS) -> Modifiers {
 }
 
 /// A screen point (px) in view points of the window of `shared`.
-fn client_point(shared: &Shared, pt: &POINTL) -> Point {
+fn client_point(shared: &Shared, pt: &POINTL) -> Point64 {
 	let mut client = windows_sys::Win32::Foundation::POINT { x: pt.x, y: pt.y };
 	// SAFETY: converts a screen point for this thread's window.
 	unsafe { ScreenToClient(shared.hwnd(), &mut client) };
 	let scale = shared.scale.get();
-	Point { x: f64::from(client.x) / scale, y: f64::from(client.y) / scale }
+	Point64 { x: f64::from(client.x) / scale, y: f64::from(client.y) / scale }
 }
 
 /// A `POINTL` as the `POINT` the drag-image helper takes.
@@ -730,7 +730,7 @@ pub fn drop_files(paths: &[PathBuf]) -> Vec<u16> {
 /// Attaches the drag image to `object` through the shell's drag-image
 /// helper: `image` at `scale` px per point held at its point, or a small
 /// translucent square in the highlight color held at its center.
-fn set_image(object: &IDataObject, image: Option<(&Image, Point)>, scale: f64) {
+fn set_image(object: &IDataObject, image: Option<(&Image, Point64)>, scale: f64) {
 	let px = |points: f64| (points * scale).round() as i32;
 	let (width, height, pixels, grab) = if let Some((image, at)) = image {
 		let points = |n: u32| f64::from(n) / image.scale.max(f64::MIN_POSITIVE);

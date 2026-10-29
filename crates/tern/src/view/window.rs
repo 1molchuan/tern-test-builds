@@ -79,8 +79,8 @@ impl Default for Launch {
 pub fn options() -> WindowOptions {
 	WindowOptions {
 		title: String::from("Tern"),
-		size: Size { width: 1280.0, height: 800.0 },
-		min_size: Size { width: f64::from(MIN_WINDOW.0), height: f64::from(MIN_WINDOW.1) },
+		size: Size::new(1280.0, 800.0),
+		min_size: Size::new(MIN_WINDOW.0 as f32, MIN_WINDOW.1 as f32),
 		background: stencil_color::Rgba::TRANSPARENT,
 		titlebar_height: 56.0,
 		traffic_lights_x: 18.0,
@@ -112,10 +112,13 @@ const GRIP_WIDTH: f64 = 64.0;
 /// gone, or moved away from under it.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn draggable(frame: Rect, displays: &[Display]) -> bool {
-	let y = frame.y + GRIP_DEPTH;
+	let (x, w) = (f64::from(frame.x), f64::from(frame.w));
+	let y = f64::from(frame.y) + GRIP_DEPTH;
 	displays.iter().map(|d| d.work_area).any(|area| {
-		let wide = (frame.x + frame.width).min(area.x + area.width) - frame.x.max(area.x);
-		(area.y..area.y + area.height).contains(&y) && wide >= GRIP_WIDTH
+		let (ax, ay) = (f64::from(area.x), f64::from(area.y));
+		let (aw, ah) = (f64::from(area.w), f64::from(area.h));
+		let wide = (x + w).min(ax + aw) - x.max(ax);
+		(ay..ay + ah).contains(&y) && wide >= GRIP_WIDTH
 	})
 }
 
@@ -128,12 +131,12 @@ fn draggable(frame: Rect, displays: &[Display]) -> bool {
 fn reopen(app: &mut Tern, host: &mut Host) {
 	let place = app.session.take_open_place();
 	if let Some((width, height)) = place.size {
-		host.set_content_size(Size { width, height });
+		host.set_content_size(Size::new(width as f32, height as f32));
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if let Some((x, y)) = place.at {
 		let window = host.window();
-		let frame = Rect { x, y, ..window.frame() };
+		let frame = Rect { x: x as f32, y: y as f32, ..window.frame() };
 		if draggable(frame, &host.displays()) {
 			window.set_frame(frame);
 		}
@@ -149,7 +152,10 @@ fn keep_place(app: &mut Tern, host: &Host) {
 	let frame = host.window().frame();
 	if app
 		.session
-		.set_window_place((size.width, size.height), Some((frame.x, frame.y)))
+		.set_window_place(
+			(f64::from(size.w), f64::from(size.h)),
+			Some((f64::from(frame.x), f64::from(frame.y))),
+		)
 	{
 		app.session.publish();
 	}
@@ -962,7 +968,7 @@ impl Tern {
 				let size = host.size();
 				if self
 					.session
-					.set_window_place((size.width, size.height), None)
+					.set_window_place((f64::from(size.w), f64::from(size.h)), None)
 				{
 					self.session.publish();
 				}
@@ -1249,15 +1255,15 @@ mod tests {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	#[test]
 	fn a_window_reopens_where_a_display_still_shows_its_top() {
-		let display = |x: f64, width: f64, height: f64| Display {
-			frame:     Rect { x, y: 0.0, width, height },
-			work_area: Rect { x, y: 25.0, width, height: height - 25.0 },
+		let display = |x: f32, w: f32, h: f32| Display {
+			frame:     Rect::new(x, 0.0, w, h),
+			work_area: Rect::new(x, 25.0, w, h - 25.0),
 			scale:     2.0,
 			primary:   x == 0.0,
 		};
 		let main = display(0.0, 1920.0, 1080.0);
 		let both = [main, display(1920.0, 2560.0, 1440.0)];
-		let at = |x: f64, y: f64| Rect { x, y, width: 1280.0, height: 800.0 };
+		let at = |x: f32, y: f32| Rect::new(x, y, 1280.0, 800.0);
 		assert!(draggable(at(2200.0, 100.0), &both), "on the second display");
 		assert!(!draggable(at(2200.0, 100.0), &[main]), "its display is gone");
 		// A maximized window's resize border hangs above the work area.

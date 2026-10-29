@@ -8,7 +8,7 @@ use super::{
 	BeforeInput, EditCommand, Event, EventKind, Key, KeyPress, Modifiers, Physical, Preedit, UiOf,
 	assist, dispatch::dispatch, edit, field, focus, select,
 };
-use crate::{Document, NodeId, Tag, paint};
+use crate::{Document, NodeId, Tag};
 
 /// The focused `<button>`, if any.
 fn focused_button(doc: &Document) -> Option<NodeId> {
@@ -205,7 +205,7 @@ pub(super) fn command<A: 'static>(app: &mut A, ui_of: UiOf<A>, command: EditComm
 		// selected value, offering Copy and Cut.
 		Some(node) if command == EditCommand::SelectAll && menu_field == Some(node) => {
 			let ran = field::command(doc, node, command);
-			let r = paint::client_rect(doc, node);
+			let r = doc.rect_now(node);
 			assist::field_menu(doc, node, [r.x, r.y, r.w, r.h]);
 			ran
 		},

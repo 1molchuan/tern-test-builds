@@ -703,7 +703,7 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, stage, .. } = app;
 	for view in stage.procs_views() {
 		// In the sheet's px (`.tn-procs` carries the font size's zoom).
-		let width = ui.box_size(view.root)[0] / z;
+		let width = ui.box_size(view.root).w / z;
 		if width <= 0.0 || (width - view.width).abs() < 1.0 {
 			continue;
 		}
@@ -1351,7 +1351,7 @@ fn list_key(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	let page = {
 		// Window px over the rows' (zoomed) stride.
-		let h = app.ui.client_size(list)[1] / super::zoom::factor(app);
+		let h = app.ui.client_size(list).h / super::zoom::factor(app);
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "rows in view")]
 		let rows = (h / stencil_kit::TREE_ROW) as usize;
 		if rows > 1 { rows - 1 } else { PAGE_ROWS }

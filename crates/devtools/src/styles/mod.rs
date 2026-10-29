@@ -27,7 +27,6 @@ use rustc_hash::FxHashMap;
 use stencil_ui::{
 	Cascade, DeclStatus, Document, NodeId, TracedDeclaration, TracedRule,
 	css::{self, DeclValue, Keyword, MediaQuery, Property, PseudoElement, Value},
-	paint,
 };
 
 use crate::{
@@ -1185,11 +1184,11 @@ fn box_model(doc: &Document, node: NodeId) -> Option<BoxModel> {
 	let style = &n.style().computed;
 	let base = doc
 		.parent(node)
-		.map_or(doc.viewport[0], |p| doc.node(p).layout().width);
+		.map_or(doc.viewport.w, |p| doc.node(p).layout().width);
 	let margin =
 		[Property::MarginTop, Property::MarginRight, Property::MarginBottom, Property::MarginLeft]
 			.map(|p| style.px(p, base));
-	let r = paint::client_rect(doc, node);
+	let r = doc.rect_now(node);
 	let (border, padding) = (n.layout().border, n.layout().padding);
 	let content = [
 		(r.w - border[1] - border[3] - padding[1] - padding[3]).max(0.0),

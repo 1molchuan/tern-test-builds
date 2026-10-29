@@ -101,8 +101,9 @@ impl Document {
 	/// viewport units ([`style::viewport_changed`]; style never reads the
 	/// scale).
 	pub fn set_viewport(&mut self, width: f32, height: f32, scale: f32) {
-		if self.viewport != [width, height] || self.scale != scale {
-			let old = std::mem::replace(&mut self.viewport, [width, height]);
+		let size = gfx::Size::new(width, height);
+		if self.viewport != size || self.scale != scale {
+			let old = std::mem::replace(&mut self.viewport, size);
 			self.scale = scale;
 			if old != self.viewport {
 				style::viewport_changed(self, old);
@@ -175,8 +176,8 @@ impl Document {
 	/// preferences.
 	pub const fn media_env(&self) -> css::MediaEnv {
 		css::MediaEnv {
-			width:                self.viewport[0],
-			height:               self.viewport[1],
+			width:                self.viewport.w,
+			height:               self.viewport.h,
 			reduced_motion:       self.reduced_motion,
 			reduced_transparency: self.reduced_transparency,
 			increased_contrast:   self.increased_contrast,
@@ -435,9 +436,16 @@ impl Document {
 	}
 
 	/// The node's border box in viewport CSS px after transforms
-	/// (`getBoundingClientRect`).
+	/// (`getBoundingClientRect`), laying out pending changes first.
 	pub fn rect(&mut self, node: NodeId) -> gfx::Rect {
 		self.flush();
+		self.rect_now(node)
+	}
+
+	/// [`Self::rect`] read from the last layout and paint state without
+	/// flushing pending changes (for painters, hit tests and other readers
+	/// holding only `&Document`).
+	pub fn rect_now(&self, node: NodeId) -> gfx::Rect {
 		paint::client_rect(self, node)
 	}
 

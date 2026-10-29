@@ -10,7 +10,7 @@
 
 use stencil_icons::Icon;
 use stencil_kit::{Menu, MenuItem};
-use stencil_ui::{Event, EventKind, Key, NodeId, Ui, ui};
+use stencil_ui::{Event, EventKind, Key, NodeId, Ui, gfx::Size, ui};
 
 use super::{PRESETS, Request as R};
 use crate::{
@@ -91,7 +91,7 @@ impl Panel {
 		if !dt.view().device {
 			return;
 		}
-		let (version, [width, height, scale], original, preset) = {
+		let (version, (Size { w: width, h: height }, scale), original, preset) = {
 			let model = &dt.model().device;
 			(model.version, model.viewport, model.original, model.preset)
 		};
@@ -115,8 +115,8 @@ impl Panel {
 			ui.set_attr(dpr, "title", dpr_title(scale));
 		}
 		let note = original
-			.filter(|o| *o != [width, height, scale])
-			.map_or_default(|[w, h, s]| {
+			.filter(|o| *o != (Size::new(width, height), scale))
+			.map_or_default(|(Size { w, h }, s)| {
 				format!("window {} × {} @{}", number(w), number(h), number(s))
 			});
 		ui.set_text(panel.note, &note);
@@ -142,7 +142,7 @@ fn apply(dt: &mut Front) {
 	let panel = &dt.panels.device;
 	let read = |node| dt.ui.input_value(node).trim().parse::<f32>().ok();
 	let (width, height, scale) = (read(panel.width), read(panel.height), read(panel.scale));
-	let [w, h, s] = dt.model().device.viewport;
+	let (Size { w, h }, s) = dt.model().device.viewport;
 	let width = width.unwrap_or(w);
 	let height = height.unwrap_or(h);
 	let scale = scale.filter(|v| (v - s).abs() > f32::EPSILON);
@@ -172,7 +172,7 @@ fn key(dt: &mut Front, ev: &mut Event, field: NodeId) {
 		Some(Key::Escape) => {
 			ev.prevent();
 			ev.stop();
-			let [w, h, s] = dt.model().device.viewport;
+			let (Size { w, h }, s) = dt.model().device.viewport;
 			let panel = &dt.panels.device;
 			for (field, value) in [(panel.width, w), (panel.height, h), (panel.scale, s)] {
 				dt.ui.set_input_value(field, &number(value));

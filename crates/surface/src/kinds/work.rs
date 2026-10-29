@@ -44,8 +44,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
 	css::{Length, Property as P, Value as CssValue},
-	paint::client_rect,
-};
+	};
 
 use crate::{
 	clock::{Format, Timer},
@@ -515,7 +514,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let Some(pop) = open_pop(ui, m) else {
 		return;
 	};
-	let (layer, pop_r) = (client_rect(ui, cx.st.regions[2]), client_rect(ui, pop));
+	let (layer, pop_r) = (ui.rect_now(cx.st.regions[2]), ui.rect_now(pop));
 	if layer.h <= 0.0 || pop_r.h <= 0.0 {
 		return;
 	}

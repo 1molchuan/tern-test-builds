@@ -90,6 +90,7 @@ use crate::{
 		self, ContentItem, CssWide, DeclValue, FontFamily, GenericFamily, Invalidation, Keyword,
 		Length, LengthContext, Property, PseudoElement, Scheme, Value,
 	},
+	gfx,
 	retention::Styling,
 	text,
 };
@@ -926,7 +927,7 @@ struct Shared {
 	/// It was its first style: the cascade had no previous custom properties.
 	first:    bool,
 	/// The viewport it was computed in (`vw` / `vh`).
-	viewport: [f32; 2],
+	viewport: gfx::Size,
 }
 
 impl Walk {
@@ -983,7 +984,7 @@ impl Walk {
 		style: Rc<ComputedStyle>,
 		blockify: bool,
 		first: bool,
-		viewport: [f32; 2],
+		viewport: gfx::Size,
 	) {
 		if self.shared.len() < SHARED {
 			let matched = matched.to_vec();
@@ -3427,9 +3428,9 @@ pub(crate) fn environment_changed(doc: &mut Document) {
 /// ([`ComputedStyle::reads_viewport`]) re-cascade, and those whose animation
 /// overlay alone read it re-apply it. A window resize restyles those
 /// elements (and whatever their changes reach) instead of the document.
-pub(crate) fn viewport_changed(doc: &mut Document, old: [f32; 2]) {
+pub(crate) fn viewport_changed(doc: &mut Document, old: gfx::Size) {
 	let now = doc.media_env();
-	let before = css::MediaEnv { width: old[0], height: old[1], ..now };
+	let before = css::MediaEnv { width: old.w, height: old.h, ..now };
 	let flipped: Vec<Rc<sheet::Rule>> = doc
 		.styles
 		.sheets

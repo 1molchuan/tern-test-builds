@@ -21,8 +21,7 @@ use stencil_kit::Theme;
 use stencil_surface::{Chat, Env, Hosts, Output, Place, View, view::TAB_WIDTH};
 use stencil_term::{Config, Screen};
 use stencil_ui::{
-	HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx, paint::client_rect,
-};
+	HasUi, InputEvent, Modifiers, NodeId, Pointer, Tag, Ui, color::Rgba8, gfx, };
 
 /// Page width in CSS px.
 const WIDTH: u32 = 980;
@@ -141,7 +140,7 @@ fn main() {
 			// The pointer rests on the jobs pill until its hover card opens
 			// ([`stencil_surface::hovercard::DELAY_MS`]).
 			if let Some(pill) = element(&app.ui, "jobs", panes[0]) {
-				let r = client_rect(&app.ui, pill);
+				let r = app.ui.rect_now(pill);
 				Ui::handle_input(&mut app, App::ui, InputEvent::PointerMove {
 					x:       r.x + r.w / 2.0,
 					y:       r.y + r.h / 2.0,
