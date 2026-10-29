@@ -18,8 +18,8 @@ static ASSOCIATIONS: OnceLock<Associations> = OnceLock::new();
 ///
 /// They are what the `register` / `unregister` commands and
 /// `stencil-system`'s registration register; the command line sets
-/// [`App::BUNDLE`](crate::App::BUNDLE)'s before the app boots (web builds
-/// call it themselves). Later calls are ignored (returns `false`).
+/// `App::BUNDLE`'s before the app boots (a web build, which has no bundle,
+/// handles none). Later calls are ignored (returns `false`).
 pub fn set_associations(associations: Associations) -> bool {
 	ASSOCIATIONS.set(associations).is_ok()
 }

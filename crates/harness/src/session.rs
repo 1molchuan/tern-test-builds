@@ -2226,7 +2226,7 @@ mod tests {
 		fields:    [stencil_ui::NodeId; 2],
 		/// The element the next wake focuses.
 		on_wake:   Option<stencil_ui::NodeId>,
-		/// The element the next update focuses, after the update's own
+		/// The element the next frame's fit focuses, after the frame's own
 		/// delivery of queued events.
 		on_update: Option<stencil_ui::NodeId>,
 		/// `focus N`, `focusin N` and `down` as handlers run.
@@ -2240,12 +2240,11 @@ mod tests {
 	}
 
 	impl Doc for Relay {
-		fn update(&mut self, now_ms: f64) -> bool {
-			let more = stencil_window::update(self, now_ms);
+		fn fit(&mut self, _now_ms: f64) -> bool {
 			if let Some(node) = self.on_update.take() {
 				self.ui.focus(node);
 			}
-			more
+			false
 		}
 
 		fn refresh(&mut self) {

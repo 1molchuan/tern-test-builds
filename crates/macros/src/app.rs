@@ -1,14 +1,26 @@
-//! `#[app(…)]` on an app's boot function: the `stencil_window::App` impl,
-//! for an app on the harness (the `harness` flag, or any of its keys such as
-//! `world`) the `stencil_harness::Harness` impl, and the binary's `main`
-//! (`stencil_harness::cli::run` on the harness, else
-//! `stencil_window::cli::run`).
+//! `#[app(…)]` on an app's boot function: the `stencil_window::App` impl on
+//! every target; natively, for an app on the harness (the `harness` flag, or
+//! any of its keys such as `world`) the `stencil_harness::Harness` impl, and
+//! the binary's `main` (`stencil_harness::cli::run` on the harness, else
+//! `stencil_window::cli::run`); on wasm32 the page's `mount`
+//! (`stencil_window::web::mount`), which the app's web build re-exports.
+//!
+//! The packaging, launch and inspection keys (`icon`, `bundle`, `web_views`,
+//! `value_flags`, `single_instance`, `argv`, `state`, `gpu_choice`) and the
+//! harness's apply natively only, so what they name may be native-only. On
+//! the web the app boots through `web_boot` (an `async fn(Vec<String>) ->
+//! Result<App, String>`) when given, which leaves the boot function
+//! native-only; else through the boot function in `Mode::Window`. An
+//! `extensions` entry may carry `#[cfg(…)]` to keep it to some targets.
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{
-	Expr, ExprLit, GenericArgument, ItemFn, Lit, LitStr, Meta, Path, PathArguments, ReturnType,
-	Token, Type, parse::Parser, punctuated::Punctuated, spanned::Spanned,
+	Attribute, Expr, ExprLit, GenericArgument, ItemFn, Lit, LitStr, Meta, Path, PathArguments,
+	ReturnType, Token, Type,
+	parse::{ParseStream, Parser},
+	punctuated::Punctuated,
+	spanned::Spanned,
 };
 
 /// The attribute's `key = value` arguments.
@@ -39,7 +51,10 @@ struct Args {
 	/// `extensions = [stencil_chrome::Chrome, Devtools::new()]` (`Default`
 	/// types or values implementing `stencil_window::Extension`, built for
 	/// every document).
-	extensions:    Option<Vec<Expr>>,
+	extensions:    Option<Vec<Entry>>,
+	/// `web_boot = crate::web::boot` (an `async fn(Vec<String>) ->
+	/// Result<App, String>`).
+	web_boot:      Option<Path>,
 	/// `state = Example::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
 	/// `gpu_choice = crate::gpu::choice` (a `fn() -> GpuChoice`).
@@ -63,6 +78,26 @@ struct Args {
 	single:        bool,
 	/// The bare `harness` flag.
 	harness:       bool,
+}
+
+/// An `extensions` entry: its attributes (`#[cfg(…)]`, keeping it to some
+/// targets), then the `Default` type or the value.
+struct Entry {
+	/// The entry's attributes.
+	attrs: Vec<Attribute>,
+	/// The type or value.
+	value: Expr,
+}
+
+/// Parses an [`Entry`]: outer attributes, then the expression.
+fn parse_entry(input: ParseStream<'_>) -> syn::Result<Entry> {
+	Ok(Entry { attrs: input.call(Attribute::parse_outer)?, value: input.parse()? })
+}
+
+/// An `extensions` entry from a list element (whose attributes syn kept on
+/// the expression).
+fn entry(expr: &Expr) -> syn::Result<Entry> {
+	parse_entry.parse2(quote!(#expr))
 }
 
 /// Pixel sizes of the PNG renders an `icon` provides.
@@ -170,7 +205,11 @@ impl Args {
 				"goldens" => args.goldens = Some(string(value)?),
 				"argv" => args.argv = Some(path(value)?),
 				"companions" => args.companions = Some(path(value)?),
-				"extensions" => args.extensions = Some(list(value)?),
+				"extensions" => {
+					let entries = list(value)?.iter().map(entry).collect::<syn::Result<_>>()?;
+					args.extensions = Some(entries);
+				},
+				"web_boot" => args.web_boot = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
 				"gpu_choice" => args.gpu_choice = Some(path(value)?),
 				"trace" => args.trace = Some(path(value)?),
@@ -195,7 +234,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, bundle, web_views, world, \
 						 window, help, value_flags, default_shots, appearances, timeout, goldens, argv, \
-						 companions, extensions, state, gpu_choice, trace, control_sources, \
+						 companions, extensions, web_boot, state, gpu_choice, trace, control_sources, \
 						 single_instance or harness",
 					));
 				},
@@ -254,13 +293,17 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	let window = args.window.ok_or_else(|| missing("window"))?;
 	let rt = quote!(::stencil_window);
 	let hx = quote!(::stencil_harness);
+	// What only native targets compile (the harness, the command line,
+	// packaging and launch), and what only the web does.
+	let native = quote!(#[cfg(not(target_arch = "wasm32"))]);
+	let web = quote!(#[cfg(target_arch = "wasm32")]);
 	let world = args
 		.world
 		.map_or_else(|| quote!(#hx::scenario::NoWorld<Self>), |world| quote!(#world));
 	let help = args.help.map(|v| quote!(const HELP: #hx::Help = #v;));
 	let value_flags = args
 		.value_flags
-		.map(|v| quote!(const VALUE_FLAGS: &'static [&'static str] = &#v;));
+		.map(|v| quote!(#native const VALUE_FLAGS: &'static [&'static str] = &#v;));
 	let default_shots = args
 		.default_shots
 		.map(|v| quote!(const DEFAULT_SHOTS: &'static [&'static str] = &#v;));
@@ -272,6 +315,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	);
 	let single = args.single.then(|| {
 		quote!(
+			#native
 			const SINGLE_INSTANCE: bool = true;
 		)
 	});
@@ -280,10 +324,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		.map(|name| quote!(const DISPLAY_NAME: &'static str = #name;));
 	let bundle = args
 		.bundle
-		.map(|v| quote!(const BUNDLE: #rt::BundleConfig = #v;));
+		.map(|v| quote!(#native const BUNDLE: #rt::BundleConfig = #v;));
 	let web_views = args
 		.web_views
-		.map(|v| quote!(const WEB_VIEWS: #rt::WebViewPolicy = #v;));
+		.map(|v| quote!(#native const WEB_VIEWS: #rt::WebViewPolicy = #v;));
 	let icon = args.icon.and_then(|prefix| {
 		let files = IconFiles::new(&prefix.value())?;
 		let include = |file: &str| {
@@ -299,6 +343,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		// `.icns` on macOS (bundle, Dock), the `.ico` on Windows, the PNGs
 		// elsewhere but Apple's (iOS icons come from its asset catalog).
 		Some(quote! {
+			#native
 			const ICON: ::std::option::Option<&'static #rt::AppIcon> = {
 				#[cfg(target_os = "macos")]
 				const ICNS: &[u8] = #icns;
@@ -328,6 +373,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let argv = args.argv.map(|f| {
 		quote! {
+			#native
 			fn argv(args: ::std::vec::Vec<::std::string::String>) -> ::std::vec::Vec<::std::string::String> {
 				#f(args)
 			}
@@ -342,14 +388,19 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let extensions = args.extensions.map(|list| {
 		// A path names a `Default` type; any other expression is the value.
-		let values = list.iter().map(|ext| match ext {
-			Expr::Path(ty) => quote!(<#ty as ::std::default::Default>::default()),
-			value => quote!(#value),
+		// Each is a statement of its own, so its `#[cfg(…)]` applies.
+		let entries = list.iter().map(|Entry { attrs, value }| {
+			let value = match value {
+				Expr::Path(ty) => quote!(<#ty as ::std::default::Default>::default()),
+				value => quote!(#value),
+			};
+			quote!(#(#attrs)* let extensions = extensions.with(#value);)
 		});
 		quote! {
 			fn extensions<D: #rt::Doc>() -> #rt::Extensions<D> {
-				#rt::Extensions::default()
-					#(.with(#values))*
+				let extensions = #rt::Extensions::default();
+				#(#entries)*
+				extensions
 			}
 		}
 	});
@@ -358,6 +409,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	);
 	let state = args.state.map(|f| {
 		quote! {
+			#native
 			fn state(&mut self) -> #rt::Json {
 				#f(self)
 			}
@@ -365,6 +417,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 	});
 	let gpu_choice = args.gpu_choice.map(|f| {
 		quote! {
+			#native
 			fn gpu_choice() -> #rt::GpuChoice {
 				#f()
 			}
@@ -377,10 +430,18 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
+	// The web boot: `web_boot`, which leaves the boot function native-only,
+	// else the boot function in a window.
+	let (item_cfg, web_boot) = match &args.web_boot {
+		Some(f) => (native.clone(), quote!(#f(args))),
+		None => (TokenStream::new(), quote!(async move { #boot(&args, #rt::Mode::Window) })),
+	};
 	let vis = &item.vis;
 	let main = format_ident!("main");
+	let mount = format_ident!("mount");
 	let (harness, cli) = if on_harness {
 		let harness = quote! {
+			#native
 			impl #hx::Harness for #app {
 				#help
 				#default_shots
@@ -399,6 +460,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		(TokenStream::new(), quote!(#rt::cli))
 	};
 	Ok(quote! {
+		#item_cfg
 		#item
 
 		impl #rt::App for #app {
@@ -415,11 +477,21 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 				#window()
 			}
 
+			#native
 			fn boot(
 				args: &[::std::string::String],
 				mode: #rt::Mode,
 			) -> ::std::result::Result<Self, ::std::string::String> {
 				#boot(args, mode)
+			}
+
+			#web
+			fn web_boot(
+				args: ::std::vec::Vec<::std::string::String>,
+			) -> impl ::std::future::Future<
+				Output = ::std::result::Result<Self, ::std::string::String>,
+			> {
+				#web_boot
 			}
 
 			#argv
@@ -434,8 +506,31 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 		/// The app binary's entry point: its command line
 		/// (`stencil_window::cli`, or `stencil_harness::cli` on the harness);
 		/// the binary's `main.rs` imports it.
+		#native
 		#vis fn #main() -> ::std::process::ExitCode {
 			#cli::run::<#app>()
+		}
+
+		/// The app's web entry point, exported to the page as `mount(canvas,
+		/// args)`: the app on `canvas`, booted from `args`
+		/// (`stencil_window::web::mount`); the app's web build re-exports it.
+		///
+		/// # Errors
+		/// No WebGPU, or the app does not boot.
+		#web
+		#[::stencil_window::web::wasm_bindgen::prelude::wasm_bindgen(
+			wasm_bindgen = ::stencil_window::web::wasm_bindgen,
+			wasm_bindgen_futures = ::stencil_window::web::wasm_bindgen_futures
+		)]
+		#[allow(clippy::future_not_send, reason = "WebGPU handles are JS objects of the page's thread")]
+		#vis async fn #mount(
+			canvas: ::stencil_window::web::HtmlCanvasElement,
+			args: ::std::vec::Vec<::std::string::String>,
+		) -> ::std::result::Result<
+			::stencil_window::web::Mounted,
+			::stencil_window::web::wasm_bindgen::JsError,
+		> {
+			#rt::web::mount::<#app>(canvas, args).await
 		}
 	})
 }
@@ -482,9 +577,11 @@ mod tests {
 		})
 		.expect("the options should parse");
 		let extensions = args.extensions.expect("extensions");
+		let values = extensions.iter().map(|entry| &entry.value);
 		let expected =
 			quote!(stencil_chrome::Chrome, stencil_devtools::Devtools::new().shortcut(false));
-		assert_eq!(quote!(#(#extensions),*).to_string(), expected.to_string());
+		assert_eq!(quote!(#(#values),*).to_string(), expected.to_string());
+		assert!(extensions.iter().all(|entry| entry.attrs.is_empty()));
 		let sources = args.sources.expect("control sources");
 		assert_eq!(quote!(#(#sources),*).to_string(), quote!(crate::ctl::PANE).to_string());
 		assert_eq!(parse_error(quote!(extensions = Chrome)), "expected a list `[A, B]`");
@@ -523,6 +620,49 @@ mod tests {
 			let part = part.to_string();
 			assert!(out.contains(&part), "{part} in {out}");
 		}
+	}
+
+	#[test]
+	fn extension_attributes_and_native_parts_keep_to_their_targets() {
+		let item = quote!(
+			fn boot(_: &[String], _: Mode) -> Result<Example, String> {
+				Ok(Example)
+			}
+		);
+		let attr = quote! {
+			name = "example", id = "com.example.app", window = options, harness,
+			extensions = [
+				stencil_chrome::Chrome,
+				#[cfg(not(target_arch = "wasm32"))] stencil_devtools::Devtools::new().shortcut(false)
+			]
+		};
+		let out = expand(attr, item.clone())
+			.expect("the app should expand")
+			.to_string();
+		let native = quote!(#[cfg(not(target_arch = "wasm32"))]);
+		let web = quote!(#[cfg(target_arch = "wasm32")]);
+		for part in [
+			quote!(#native let extensions = extensions.with(stencil_devtools::Devtools::new().shortcut(false));),
+			quote!(#native impl ::stencil_harness::Harness for Example),
+			quote!(#native fn main() -> ::std::process::ExitCode),
+			quote!(async move { boot(&args, ::stencil_window::Mode::Window) }),
+			quote!(::stencil_window::web::mount::<Example>(canvas, args).await),
+		] {
+			let part = part.to_string();
+			assert!(out.contains(&part), "{part} in {out}");
+		}
+		assert!(out.contains(&web.to_string()), "a web entry in {out}");
+		// The boot function itself (`fn boot (_ : …`), not the impl's `boot`.
+		let gated_boot = format!("{native} fn boot (_ :");
+		assert!(!out.contains(&gated_boot), "{out}");
+
+		let attr = quote!(name = "example", id = "com.example.app", window = options, web_boot = web::boot);
+		let out = expand(attr, item)
+			.expect("the app should expand")
+			.to_string();
+		assert!(out.contains(&gated_boot), "{gated_boot} in {out}");
+		let web_boot = quote!(web::boot(args)).to_string();
+		assert!(out.contains(&web_boot), "{web_boot} in {out}");
 	}
 
 	#[test]

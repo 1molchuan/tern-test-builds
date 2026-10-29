@@ -14,15 +14,20 @@ pub mod fonts;
 
 use crate::{daemon::websocket, session::Session, settings::Settings, view::Tern};
 
-/// Connects to the daemon at `url` (`ws[s]://…/wire?token=…`) and boots Tern
-/// over the sessions it keeps (their screens arrive before this resolves).
+/// Tern's web boot (`#[app(web_boot)]`, [`crate::view::app`]): connects to
+/// the daemon at the page's one argument, its address
+/// (`ws[s]://…/wire?token=…`), and boots Tern over the sessions it keeps
+/// (their screens arrive before this resolves).
 ///
 /// # Errors
-/// When the daemon cannot be reached, refuses the tab or the handshake
-/// breaks.
+/// When the page passed no single address, or the daemon cannot be
+/// reached, refuses the tab or the handshake breaks.
 #[expect(clippy::future_not_send, reason = "the socket is a JS object of the page's thread")]
 #[tracing::instrument(level = "debug", skip_all, name = "web_boot")]
-pub async fn boot(url: &str) -> Result<Tern, String> {
+pub async fn boot(args: Vec<String>) -> Result<Tern, String> {
+	let [url] = args.as_slice() else {
+		return Err(String::from("expected the daemon's address (ws[s]://…/wire?token=…)"));
+	};
 	let (client, welcome) = websocket::connect(url).await?;
 	let mut session = Session::new(Settings::load(), crate::session::home_dir(), false);
 	session.attach(client, welcome);

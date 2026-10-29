@@ -59,7 +59,19 @@ mod ui;
 /// harness with the bare `harness` flag or any of the harness's keys
 /// (`world`, `help`, `default_shots`, `appearances`, `timeout`, `goldens`,
 /// `companions`, `control_sources`); its crate then depends on
-/// `stencil-harness`.
+/// `stencil-harness` (natively: the harness, `main` and the packaging,
+/// launch and inspection keys `icon`, `bundle`, `web_views`, `value_flags`,
+/// `single_instance`, `argv`, `state` and `gpu_choice` compile on native
+/// targets only, so what they name may be native-only).
+///
+/// On wasm32 it emits the page's `mount(canvas, args)` instead of `main`
+/// (`stencil_window::web::mount`: the same identity, window options and
+/// extensions on a `<canvas>`), which the app's `cdylib` web crate
+/// re-exports (`pub use my_app::mount;`). The page's `args` boot the app
+/// through `web_boot` (an `async fn(Vec<String>) -> Result<App, String>`,
+/// `App::web_boot`: browser I/O is asynchronous) when given, which makes the
+/// boot function native-only; else through the boot function in
+/// `Mode::Window`.
 ///
 /// Keys: `name` (binary name) and `window` (`fn() -> WindowOptions`) are
 /// required; `value_flags`, `argv`, `state`, `gpu_choice` (functions;
@@ -77,7 +89,9 @@ mod ui;
 /// lists the `stencil_window::Extension`s of every document
 /// (`App::extensions`), each a `Default` type (a path) or an expression
 /// building one: every driver builds them fresh per document (none by
-/// default: no tooltips, no drawn context menus, no devtools).
+/// default: no tooltips, no drawn context menus, no devtools). An entry may
+/// carry attributes: `#[cfg(not(target_arch = "wasm32"))] Devtools` keeps
+/// it to native targets.
 /// `goldens` resolves beneath
 /// `STENCIL_FIXTURE_ROOT` (the app crate directory), defaulting to the checkout
 /// only outside `cfg(stencil_shipping)`. Explicit scenario paths need no root.

@@ -1,6 +1,6 @@
-//! Tern on the generic runtime ([`stencil_window::App`]): the window, the
-//! headless boot, the world commands scenario scripts (and `tern shot`)
-//! drive, and the `state` JSON.
+//! Tern's native half on the generic runtime (its `#[app]` is
+//! [`super::app`]'s): the window and headless boot, packaging, the world
+//! commands scenario scripts (and `tern shot`) drive, and the `state` JSON.
 //!
 //! [`World`] is the world commands' grammar: each variant's form says how it
 //! is spelled and its doc what it does (`tern help dev` lists them), with the
@@ -827,7 +827,7 @@ fn printed(text: &str) -> Vec<u8> {
 /// What `tern help` says: the window, the daemon's commands `main.rs` runs
 /// before the runtime, and the environment (`tern help dev` adds the
 /// [`World`] forms).
-const HELP: stencil_harness::Help = stencil_harness::Help {
+pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 	about:       "a multiplexing terminal",
 	commands:    &[
 		(
@@ -1020,35 +1020,12 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 /// The directory defaults to the current one. Headless: default settings
 /// (never saved), the system appearance (driven by the `appearance`
 /// command); `crates/tern/goldens` holds one scenario per screen. Other
-/// flags (launch services' `-psn_…`) are ignored.
-#[stencil_window::app(
-	name = "tern",
-	id = "so.stencil.tern",
-	display_name = "Tern",
-	icon = "assets/icon/tern",
-	world = World,
-	window = super::window::options,
-	help = HELP,
-	argv = exec_argv,
-	value_flags = ["--dir"],
-	default_shots = ["single", "split", "palette", "find", "tabs"],
-	appearances = [false, true],
-	goldens = "goldens",
-	state = Tern::state,
-	gpu_choice = crate::gpu::choice,
-	extensions = [
-		stencil_chrome::Chrome,
-		stencil_webview::WebViews,
-		stencil_devtools::Devtools::new().shortcut(false),
-		stencil_system::Integration,
-		stencil_spelling::Spelling,
-		stencil_secrets::Accounts,
-	],
-	trace = crate::trace,
-	control_sources = [crate::daemon::ctl::PANE],
-	bundle = BUNDLE,
-	web_views = WEB_VIEWS
-)]
+/// flags (launch services' `-psn_…`) are ignored. The native boot of Tern's
+/// `#[app]` ([`super::app::boot`]).
+///
+/// # Errors
+/// `--dir` lacks its value, the directory does not resolve, or the file to
+/// open does not open.
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_secrets::boot(mode);
 	let headless = mode == Mode::Headless;
@@ -1418,7 +1395,7 @@ const EXEC_FLAG: &str = "--exec=";
 /// command's own arguments into Tern's. Only a leading `-e` counts, as
 /// desktops start terminals (`X-TerminalArgExec`, KDE's and XFCE's
 /// terminal launchers); anywhere else it is an ordinary argument.
-fn exec_argv(args: Vec<String>) -> Vec<String> {
+pub(super) fn exec_argv(args: Vec<String>) -> Vec<String> {
 	match args.split_first() {
 		Some((flag, words)) if flag == "-e" && !words.is_empty() => {
 			let line = crate::browse::command_line(words).unwrap_or_default();

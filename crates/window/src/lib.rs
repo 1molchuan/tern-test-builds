@@ -13,7 +13,9 @@
 //!   `unregister` of its URL schemes and file types for the current user,
 //!   `bundle` into a macOS `.app`; the harness's command line adds `shot`,
 //!   `serve`, `ctl` and `--control`); [`#[app]`](app) on an app's
-//!   boot function implements [`App`] and emits the `main` calling it. The
+//!   boot function implements [`App`] and emits the `main` calling it, and
+//!   on wasm32 the exported `mount` a web page calls instead (`web::mount`:
+//!   the same identity, boot and extensions on a `<canvas>`). The
 //!   runtime sets the app's identity ([`App::identity`]: id, display name and
 //!   packaging metadata), associations (its [`App::BUNDLE`]'s) and web view
 //!   policy ([`App::WEB_VIEWS`]) before anything else, and takes `--open-url` /
@@ -192,7 +194,6 @@
 // `#[derive(Grammar)]` names this crate `::stencil_window`, here too.
 extern crate self as stencil_window;
 
-#[cfg(not(target_arch = "wasm32"))]
 mod app;
 #[cfg(not(target_arch = "wasm32"))]
 mod boot;
@@ -216,9 +217,10 @@ mod pane;
 pub mod perf;
 mod resample;
 mod shared;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 mod window;
 
-#[cfg(not(target_arch = "wasm32"))]
 pub use app::{App, Mode};
 #[cfg(not(target_arch = "wasm32"))]
 pub use channel::{Channel, ChannelHooks, ChannelWindow, set_channels};
@@ -234,7 +236,6 @@ pub use menus::no_menus_json;
 pub use pane::Pane;
 pub use serde_json::Value as Json;
 pub use shared::Shared;
-#[cfg(not(target_arch = "wasm32"))]
 pub use stencil_macros::app;
 use stencil_platform::{self as platform, Event, Host};
 pub use stencil_platform::{
@@ -246,7 +247,6 @@ pub use stencil_platform::{
 use stencil_thread::Wake;
 /// An app's diagnostics configuration, which [`App::trace`] adjusts
 /// (named here for `#[app(trace = …)]`).
-#[cfg(not(target_arch = "wasm32"))]
 pub use stencil_trace::Config as TraceConfig;
 pub use stencil_ui::gfx::{GpuChoice, RenderOptions};
 use stencil_ui::{Document, HasUi, HostRequest, Preferences, Ui, color::Rgba, paint};
@@ -294,21 +294,18 @@ pub trait Doc: HasUi + 'static {
 		false
 	}
 
-	/// Brings the document to document time `now_ms` (app time minus
-	/// `freeze-anims` spans): animations, due timers and callbacks, style,
-	/// layout, [`Doc::fit`] and hover. Returns whether another frame is
-	/// needed.
-	fn update(&mut self, now_ms: f64) -> bool {
-		update(self, now_ms)
-	}
-
 	/// Fits what depends on measured sizes (text cut to its box, virtualized
-	/// windows, terminal grids sized to their elements) to the frame's
-	/// layout, right after [`update`] laid the document out: reads cost no
-	/// further style or layout pass, and only a fit that writes the DOM
-	/// lays the document out once more, before hover and paint. Writes that
-	/// need no measurement belong in [`Doc::tick`].
-	fn fit(&mut self) {}
+	/// windows, terminal grids sized to their elements, observers of an
+	/// element's size or scroll offset) to the frame's layout at document
+	/// time `now_ms`, right after [`update`] laid the document out: reads
+	/// cost no further style or layout pass, and only a fit that writes the
+	/// DOM lays the document out once more (calling this again, up to four
+	/// times a frame), before hover and paint. Returns whether the app needs
+	/// another frame (a measured animation still running). Writes that need
+	/// no measurement belong in [`Doc::tick`].
+	fn fit(&mut self, _now_ms: f64) -> bool {
+		false
+	}
 
 	/// A [`Wake`] arrived: applies background results and changes made by
 	/// other documents.
@@ -479,17 +476,19 @@ impl Clipboard for ClipboardData {
 	}
 }
 
-/// The default [`Doc::update`]: document update, due callbacks, forced
-/// style and layout, [`Doc::fit`] (and style and layout again when it
-/// wrote), hover. Returns whether another frame is needed.
+/// Every driver's frame of `doc` at document time `now_ms` (app time minus
+/// `freeze-anims` spans): document update (animations, due timers), due
+/// callbacks, forced style and layout, [`Doc::fit`] (and style and layout
+/// again when it wrote), hover. Returns whether another frame is needed.
 pub fn update<D: Doc>(doc: &mut D, now_ms: f64) -> bool {
 	doc.ui().begin_layout_batch();
 	let animating = doc.ui().update(now_ms);
 	stencil_ui::run_callbacks(doc);
 	doc.ui().flush();
-	stencil_ui::finish_layout(doc, |doc| doc.fit());
+	let mut fitting = false;
+	stencil_ui::finish_layout(doc, |doc| fitting |= doc.fit(now_ms));
 	let hovered = Ui::update_hover(doc, D::ui);
-	animating || hovered || doc.ui().animating()
+	animating || hovered || fitting || doc.ui().animating()
 }
 
 /// `background` composited for an opaque surface: over white, unless the

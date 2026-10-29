@@ -24,6 +24,13 @@ thiserror.workspace = true
 tracing.workspace = true
 web-time.workspace = true
 
+# The web build's entry (`web::mount`, which `#[app]` exports to the page).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+console_error_panic_hook.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true
+
 [dev-dependencies]
 # The `effects` example only (never the src unit tests): its kit theme, the
 # chrome, devtools and spelling it registers, and the harness its world and

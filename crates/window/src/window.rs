@@ -589,8 +589,16 @@ impl<D: Doc> DocWindow<D> {
 	/// macOS, Linux and Windows
 	/// [`Chrome::Bare`](stencil_platform::Chrome::Bare), makes the swapchain
 	/// transparent), running the app's `extensions` around it
-	/// ([`App::extensions`](crate::App::extensions)).
-	pub fn new(gpu: Rc<Gpu>, doc: D, extensions: Extensions<D>, options: &WindowOptions) -> Self {
+	/// ([`App::extensions`](crate::App::extensions)): another window
+	/// ([`open`]) or the web build's canvas (`web::mount`). An app's main
+	/// window boots through its `App` only.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows, target_arch = "wasm32"))]
+	pub(crate) fn new(
+		gpu: Rc<Gpu>,
+		doc: D,
+		extensions: Extensions<D>,
+		options: &WindowOptions,
+	) -> Self {
 		Self::with_channel(gpu, doc, extensions, options, false)
 	}
 
@@ -773,11 +781,11 @@ impl<D: Doc> DocWindow<D> {
 		media.apply(&mut self.doc, &mut self.applied);
 	}
 
-	/// [`Doc::update`] to `now`, then the extensions
-	/// ([`Extension::updated`](crate::Extension::updated)). Returns whether
-	/// another frame is needed.
+	/// The document's frame at `now` ([`crate::update`]), then the
+	/// extensions ([`Extension::updated`](crate::Extension::updated)).
+	/// Returns whether another frame is needed.
 	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
-		let more = self.doc.update(now);
+		let more = crate::update(&mut self.doc, now);
 		self.extensions.updated(self.doc.ui()) || more
 	}
 

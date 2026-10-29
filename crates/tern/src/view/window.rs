@@ -738,7 +738,7 @@ impl Doc for Tern {
 		stage || pip || peek || park || git || launching || backlogged
 	}
 
-	fn fit(&mut self) {
+	fn fit(&mut self, _now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_fit").entered();
 		stage::fit(self);
 		peek::fit(self);
@@ -747,6 +747,7 @@ impl Doc for Tern {
 		super::prefs::fit(self);
 		// Last: whether this frame draws anyway is known once the fits wrote.
 		super::thumbs::retire(self);
+		false
 	}
 
 	fn sync(&mut self, host: &mut Host) {

@@ -783,7 +783,6 @@ fn key(app: &mut Tern, ev: &mut Event) {
 #[cfg(test)]
 mod tests {
 	use stencil_term::prompt_bar::design::Palette;
-	use stencil_window::Doc;
 
 	use super::*;
 	use crate::{session::Session, view::prefs};
@@ -828,7 +827,7 @@ mod tests {
 		prefs::open(&mut app, Some(prefs::Page::Terminal));
 		// The results build every page; those after Terminal keep its pickers.
 		kit::set_query(&mut app, "lean");
-		Doc::update(&mut app, 0.0);
+		stencil_window::update(&mut app, 0.0);
 		let rows = app
 			.ui
 			.query_all(".tn-ps-o[data-style] .tv-mini-rows")

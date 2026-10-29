@@ -136,7 +136,7 @@ pub fn exe() -> Option<&'static str> {
 
 /// Tern's diagnostics identity on top of `config`: a profile records
 /// gitoxide's coarse spans too. Every Tern process starts its diagnostics
-/// with it (`#[app(trace)]`, `main.rs`, the web module).
+/// with it (`#[app(trace)]`, which the web client's shares, and `main.rs`).
 pub fn trace(config: stencil_trace::Config<'_>) -> stencil_trace::Config<'_> {
 	config.with_profile("gix=info")
 }
@@ -157,5 +157,5 @@ static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 )]
 fn android_main(activity: stencil_platform::android::AndroidApp) {
 	stencil_platform::android::init(activity, c"tern");
-	let _ = view::world::main();
+	let _ = view::app::main();
 }

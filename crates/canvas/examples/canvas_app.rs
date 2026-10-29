@@ -191,10 +191,11 @@ impl Doc for App {
 		system
 	}
 
-	fn fit(&mut self) {
+	fn fit(&mut self, _now_ms: f64) -> bool {
 		if let Some(view) = &self.view {
 			view.fit(&mut self.ui);
 		}
+		false
 	}
 
 	fn paste(&mut self, clipboard: &dyn Clipboard) -> bool {

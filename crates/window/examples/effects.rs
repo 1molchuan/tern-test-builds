@@ -85,7 +85,7 @@ impl Doc for Gallery {
 		system
 	}
 
-	fn fit(&mut self) {
+	fn fit(&mut self, _now_ms: f64) -> bool {
 		let pressed = if self.ui.reduced_motion {
 			"true"
 		} else {
@@ -94,6 +94,7 @@ impl Doc for Gallery {
 		self
 			.ui
 			.set_attr(self.reduce_button, "aria-pressed", pressed);
+		false
 	}
 }
 fn node(ui: &mut Ui<Gallery>, parent: NodeId, tag: Tag, class: &str, text: &str) -> NodeId {

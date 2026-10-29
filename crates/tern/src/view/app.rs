@@ -1,0 +1,47 @@
+//! Tern as a [`stencil_window::App`] on every target (the `#[app]` of
+//! [`boot`]): natively the window, headless runs and the command line
+//! ([`super::world`]), in a browser tab the web client (`crate::web`), with
+//! the same identity and extensions (but the web views and devtools, which
+//! a page has none of).
+
+use super::Tern;
+
+/// Tern's native boot ([`super::world::boot`]); a browser tab boots through
+/// `crate::web::boot` instead.
+///
+/// # Errors
+/// As [`super::world::boot`].
+#[stencil_window::app(
+	name = "tern",
+	id = "so.stencil.tern",
+	display_name = "Tern",
+	icon = "assets/icon/tern",
+	world = super::world::World,
+	window = super::window::options,
+	help = super::world::HELP,
+	argv = super::world::exec_argv,
+	value_flags = ["--dir"],
+	default_shots = ["single", "split", "palette", "find", "tabs"],
+	appearances = [false, true],
+	goldens = "goldens",
+	state = Tern::state,
+	gpu_choice = crate::gpu::choice,
+	extensions = [
+		stencil_chrome::Chrome,
+		#[cfg(not(target_arch = "wasm32"))]
+		stencil_webview::WebViews,
+		#[cfg(not(target_arch = "wasm32"))]
+		stencil_devtools::Devtools::new().shortcut(false),
+		stencil_system::Integration,
+		stencil_spelling::Spelling,
+		stencil_secrets::Accounts,
+	],
+	trace = crate::trace,
+	control_sources = [crate::daemon::ctl::PANE],
+	bundle = super::world::BUNDLE,
+	web_views = super::world::WEB_VIEWS,
+	web_boot = crate::web::boot
+)]
+pub fn boot(args: &[String], mode: stencil_window::Mode) -> Result<Tern, String> {
+	super::world::boot(args, mode)
+}

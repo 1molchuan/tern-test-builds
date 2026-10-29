@@ -236,7 +236,7 @@ fn main() -> ExitCode {
 			stencil_window::perf::launch_mark("instance");
 			#[cfg(unix)]
 			stencil_sys::open_files::raise();
-			stencil_tern::view::world::main()
+			stencil_tern::view::app::main()
 		},
 	};
 	#[cfg(not(target_arch = "wasm32"))]

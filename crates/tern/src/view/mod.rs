@@ -43,6 +43,7 @@
 //! Browser navigation diagnostics include only the scheme and host.
 
 pub mod addstrip;
+pub mod app;
 pub mod ask;
 pub mod automation;
 pub mod banners;

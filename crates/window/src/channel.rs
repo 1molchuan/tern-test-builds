@@ -105,7 +105,7 @@ thread_local! {
 
 /// Gives each window this thread opens from now on the control channel
 /// `make` builds: `true` for the app's own windows
-/// ([`DocWindow::app`], [`open_app`](crate::open_app)), `false` for others.
+/// (its main window, [`open_app`](crate::open_app)), `false` for others.
 pub fn set_channels(make: fn(bool) -> Channel) {
 	CHANNELS.set(Some(make));
 }

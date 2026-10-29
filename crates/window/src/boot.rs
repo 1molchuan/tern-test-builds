@@ -17,7 +17,7 @@ impl<A: App> DocWindow<A> {
 	/// [`run`] adapts them), with its extensions ([`App::extensions`]), its
 	/// `state` and the app's control channel
 	/// ([`set_channels`](crate::set_channels)).
-	pub fn app(gpu: Rc<Gpu>, app: A, options: &WindowOptions) -> Self {
+	pub(crate) fn app(gpu: Rc<Gpu>, app: A, options: &WindowOptions) -> Self {
 		let mut window = Self::with_channel(gpu, app, A::extensions(), options, true);
 		window.state = Some(A::state);
 		window

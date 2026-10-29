@@ -1063,9 +1063,9 @@ impl Doc for PatternEditor {
 	}
 
 	/// Scrolls a newly selected preset into view.
-	fn fit(&mut self) {
+	fn fit(&mut self, _now_ms: f64) -> bool {
 		if !std::mem::take(&mut self.reveal) {
-			return;
+			return false;
 		}
 		let selected = self.model.selected_preset_id.as_deref();
 		if let Some(row) = self
@@ -1075,6 +1075,7 @@ impl Doc for PatternEditor {
 		{
 			self.ui.scroll_into_view(row.button, ScrollBlock::Nearest);
 		}
+		false
 	}
 
 	/// Follows the system appearance.

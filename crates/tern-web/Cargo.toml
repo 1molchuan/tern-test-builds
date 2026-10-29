@@ -9,21 +9,9 @@ authors.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
-# Empty on native targets; everything lives behind wasm32.
+# Empty on native targets; on wasm32 Tern's own `mount` (`#[app]`).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-console_error_panic_hook.workspace = true
-stencil-chrome.workspace = true
-stencil-platform.workspace = true
-stencil-secrets.workspace = true
-stencil-spelling.workspace = true
-stencil-system.workspace = true
 stencil-tern.workspace = true
-stencil-trace.workspace = true
-stencil-ui.workspace = true
-stencil-window.workspace = true
-wasm-bindgen.workspace = true
-wasm-bindgen-futures.workspace = true
-web-sys.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O3", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--enable-mutable-globals", "--enable-reference-types", "--enable-multivalue"]

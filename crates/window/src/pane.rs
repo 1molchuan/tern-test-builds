@@ -23,7 +23,7 @@ pub trait Pane {
 	fn waker(&mut self, wake: Wake);
 	/// [`Doc::tick`].
 	fn tick(&mut self, now_ms: f64) -> bool;
-	/// [`Doc::update`].
+	/// The frame pipeline ([`crate::update`]).
 	fn update(&mut self, now_ms: f64) -> bool;
 	/// [`Doc::refresh`].
 	fn refresh(&mut self);
@@ -81,7 +81,7 @@ impl<D: Doc> Pane for D {
 	}
 
 	fn update(&mut self, now_ms: f64) -> bool {
-		Doc::update(self, now_ms)
+		crate::update(self, now_ms)
 	}
 
 	fn refresh(&mut self) {

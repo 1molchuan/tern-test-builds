@@ -79,7 +79,7 @@
 			// The preload's request (same credentials and mode), reused.
 			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");
-			window.tern = await mount(canvas, wire.href);
+			window.tern = await mount(canvas, [wire.href]);
 			// Kept only once it got in, so a mistyped token never sticks.
 			if (given) try { storage?.setItem(TOKEN_KEY, given); } catch {}
 			status.remove();

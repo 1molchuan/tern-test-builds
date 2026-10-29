@@ -3222,7 +3222,7 @@ mod tests {
 		});
 		stencil_window::Doc::tick(&mut app, 1000.0);
 		app.ui.update(1000.0);
-		stencil_window::Doc::fit(&mut app);
+		stencil_window::Doc::fit(&mut app, 1000.0);
 		app.ui.update(1000.0);
 		Ui::handle_input(&mut app, |app: &mut Tern| &mut app.ui, InputEvent::PointerDown {
 			x,
@@ -3241,7 +3241,7 @@ mod tests {
 		});
 		deliver(&mut app);
 		// Only the input-frame update follows: no later tick or terminal wake.
-		stencil_window::Doc::update(&mut app, 1000.0);
+		stencil_window::update(&mut app, 1000.0);
 		let action = app
 			.carly
 			.last
