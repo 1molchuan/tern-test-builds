@@ -603,11 +603,15 @@ impl Doc for Tern {
 		self.woken = Some(woken);
 	}
 
-	/// Tern's theme and motion settings pick over the system's.
+	/// Tern's theme and motion settings pick over the system's. Only the
+	/// system appearance and motion feed the views, so only their changes
+	/// re-render; the others reach the document's media queries alone.
 	fn preferences(&mut self, system: Preferences) -> Preferences {
-		self.dark = system.dark;
-		self.system_motion = system.reduce_motion;
-		self.render();
+		if (self.dark, self.system_motion) != (system.dark, system.reduce_motion) {
+			self.dark = system.dark;
+			self.system_motion = system.reduce_motion;
+			self.render();
+		}
 		Preferences {
 			dark: self.dark_slot(),
 			reduce_motion: self
