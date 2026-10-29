@@ -109,16 +109,17 @@ Custom properties always inherit.
 | --- | --- |
 | `px` | CSS pixels |
 | `em` | The element's font size (for `font-size`, the parent's) |
+| `ch` | Half the element's font size (for `font-size`, the parent's). This is the CSS fallback for the width of `0`; Tern doesn't measure the glyph, so in most monospace fonts the real `0` is a little wider (about 0.6em) |
 | `vw`, `vh` | 1% of the window's width or height |
 | `%` | Percentage of the property's reference (containing block, etc.) |
 | `0` | A bare zero is a length |
 
-No other length unit parses: `rem`, `ch`, `ex`, `lh`, `vmin`, `vmax`, `dvh`, `cm`, `pt` and the rest are rejected with
+No other length unit parses: `rem`, `ex`, `lh`, `vmin`, `vmax`, `dvh`, `cm`, `pt` and the rest are rejected with
 `unsupported length unit`. Use `em` or `px`, or a `var()` from [CSS variables](variables.md).
 
 Bare numbers count as px only in SVG properties (`stroke-width`, `stroke-dashoffset`, `stroke-dasharray`).
 
-`em`, `vw` and `vh` compute to px, so inherited lengths (`letter-spacing`, …) inherit the absolute value.
+`em`, `ch`, `vw` and `vh` compute to px, so inherited lengths (`letter-spacing`, …) inherit the absolute value.
 
 ### Math functions
 
@@ -800,7 +801,7 @@ scoped sheet:
 
 ## Coming from the web
 
-- No `rem`, `ch`, `ex`, `lh`, `vmin`, `vmax`, dynamic viewport or absolute units: use `px`, `em`, `%`, `vw`, `vh`.
+- No `rem`, `ex`, `lh`, `vmin`, `vmax`, dynamic viewport or absolute units: use `px`, `em`, `ch`, `%`, `vw`, `vh`.
 - No `~` combinator and no `:has()`. Selector arguments are compound selectors only.
 - `:checked` and `:disabled` test attributes; there is no `:enabled`, `:link`, `:visited`, `:target` or form-state
   pseudo-class beyond those two.

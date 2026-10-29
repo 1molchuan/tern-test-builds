@@ -67,6 +67,10 @@ pub struct LengthContext {
 	pub viewport_height: f32,
 }
 
+/// Ems per `ch`: the CSS fallback for the `0` advance (CSS Values 4 §6.1.1),
+/// used because computed values are resolved without shaping text.
+pub const CH_EM: f32 = 0.5;
+
 /// A `<length-percentage>`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Length {
@@ -76,6 +80,9 @@ pub enum Length {
 	Percent(f32),
 	/// Multiples of the element's font size.
 	Em(f32),
+	/// Multiples of the `0` advance, approximated as half the element's font
+	/// size (the CSS fallback when the glyph is not measured).
+	Ch(f32),
 	/// Percent of the viewport width.
 	Vw(f32),
 	/// Percent of the viewport height.
@@ -95,6 +102,7 @@ impl Length {
 			Self::Px(v) => *v,
 			Self::Percent(p) => p / 100.0 * cx.percent_base,
 			Self::Em(e) => e * cx.em,
+			Self::Ch(c) => c * CH_EM * cx.em,
 			Self::Vw(v) => v / 100.0 * cx.viewport_width,
 			Self::Vh(v) => v / 100.0 * cx.viewport_height,
 			Self::Calc(c) => c.resolve(cx),
@@ -105,7 +113,12 @@ impl Length {
 	#[must_use]
 	pub fn is_zero(&self) -> bool {
 		match self {
-			Self::Px(v) | Self::Percent(v) | Self::Em(v) | Self::Vw(v) | Self::Vh(v) => is_zero(*v),
+			Self::Px(v)
+			| Self::Percent(v)
+			| Self::Em(v)
+			| Self::Ch(v)
+			| Self::Vw(v)
+			| Self::Vh(v) => is_zero(*v),
 			Self::Calc(_) => false,
 		}
 	}
@@ -125,6 +138,7 @@ impl Length {
 			Self::Px(v) => (Unit::Px, *v),
 			Self::Percent(v) => (Unit::Percent, *v),
 			Self::Em(v) => (Unit::Em, *v),
+			Self::Ch(v) => (Unit::Ch, *v),
 			Self::Vw(v) => (Unit::Vw, *v),
 			Self::Vh(v) => (Unit::Vh, *v),
 			Self::Calc(_) => return None,
@@ -158,6 +172,8 @@ pub enum Unit {
 	Percent,
 	/// `em`.
 	Em,
+	/// `ch`.
+	Ch,
 	/// `vw`.
 	Vw,
 	/// `vh`.
@@ -171,6 +187,7 @@ impl Unit {
 			Self::Px => Length::Px(v),
 			Self::Percent => Length::Percent(v),
 			Self::Em => Length::Em(v),
+			Self::Ch => Length::Ch(v),
 			Self::Vw => Length::Vw(v),
 			Self::Vh => Length::Vh(v),
 		}
@@ -260,6 +277,7 @@ impl fmt::Display for Length {
 			Self::Px(v) => write!(f, "{v}px"),
 			Self::Percent(v) => write!(f, "{v}%"),
 			Self::Em(v) => write!(f, "{v}em"),
+			Self::Ch(v) => write!(f, "{v}ch"),
 			Self::Vw(v) => write!(f, "{v}vw"),
 			Self::Vh(v) => write!(f, "{v}vh"),
 			Self::Calc(c) => write!(f, "calc({c})"),
@@ -1106,6 +1124,7 @@ fn length_from_unit(value: f32, unit: &str) -> Option<Length> {
 	Some(match unit.to_ascii_lowercase().as_str() {
 		"px" => Length::Px(value),
 		"em" => Length::Em(value),
+		"ch" => Length::Ch(value),
 		"vw" => Length::Vw(value),
 		"vh" => Length::Vh(value),
 		_ => return None,

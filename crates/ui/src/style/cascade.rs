@@ -700,8 +700,9 @@ fn absolutize(value: &mut Value, cx: &mut Units) {
 fn length(l: &mut Length, cx: &mut Units) {
 	match l {
 		Length::Px(v) => *v *= cx.zoom,
-		Length::Em(_) | Length::Vw(_) | Length::Vh(_) if !cx.relative => {},
+		Length::Em(_) | Length::Ch(_) | Length::Vw(_) | Length::Vh(_) if !cx.relative => {},
 		Length::Em(e) => *l = Length::Px(*e * cx.cx.em),
+		Length::Ch(c) => *l = Length::Px(*c * css::CH_EM * cx.cx.em),
 		Length::Vw(v) => {
 			cx.read_viewport = true;
 			*l = Length::Px(*v / 100.0 * cx.cx.viewport_width);

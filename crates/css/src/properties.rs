@@ -1724,7 +1724,8 @@ fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
 		let l = values::length(input, false)?;
 		let negative = matches!(
 			l,
-			Length::Px(v) | Length::Em(v) | Length::Vw(v) | Length::Vh(v) if v < 0.0
+			Length::Px(v) | Length::Em(v) | Length::Ch(v) | Length::Vw(v) | Length::Vh(v)
+				if v < 0.0
 		);
 		if negative || matches!(l, Length::Percent(_)) {
 			return invalid("expected a non-negative length or `none`");

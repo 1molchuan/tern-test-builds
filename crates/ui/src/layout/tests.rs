@@ -70,6 +70,22 @@ fn flex_row_gap_grow_and_ellipsis() {
 }
 
 #[test]
+fn ch_is_half_the_elements_font_size() {
+	// `ch` uses the CSS 0.5em fallback against the element's own font size,
+	// so an inherited `ch` width follows a child's larger font.
+	let mut d = doc(concat!(
+		".a{font-size:20px;width:10ch;height:1ch;padding-left:calc(2ch + 1px)}",
+		".b{font-size:40px;width:3ch;height:10px}",
+	));
+	let body = d.body();
+	let a = el(&mut d, body, Tag::Div, "a");
+	let b = el(&mut d, a, Tag::Div, "b");
+	d.flush();
+	assert_eq!(rect(&d, a), [0.0, 0.0, 100.0, 10.0]);
+	assert_eq!(rect(&d, b), [21.0, 0.0, 60.0, 10.0], "40px font: 1ch is 20px");
+}
+
+#[test]
 fn grid_auto_then_fr() {
 	let mut d =
 		doc(".g{display:grid;grid-template-columns:auto 1fr;width:300px}.k{width:50px;height:10px}");
